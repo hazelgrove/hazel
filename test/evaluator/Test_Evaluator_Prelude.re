@@ -3,12 +3,11 @@ open Language;
 
 module UG = Grammar.UnitGrammar;
 
-/* Up to the names of type variables: an expected result is elaborated from a
-   program of its own, whose binders are at other places. */
+/* Expectations are written in plain names, and statics names each type
+   binding by its site, so results are compared as written. */
 let testable_exp =
-    (~ignore_constructor_types=false, ~ignore_dynamic_errors=false, ()) =>
-  testable(
-    Fmt.using(Exp.show, Fmt.string),
+    (~ignore_constructor_types=false, ~ignore_dynamic_errors=false, ()) => {
+  let equal =
     Equality.(
       equality({
         ...syntactic_settings,
@@ -23,8 +22,11 @@ let testable_exp =
         ignore_list_types: true,
       })
     ).
-      exp,
+      exp;
+  testable(Fmt.using(Exp.show, Fmt.string), (a, b) =>
+    equal(TyVar_Util.exp_as_written(a), TyVar_Util.exp_as_written(b))
   );
+};
 let evaluate = unevaluated => {
   let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, unevaluated);
   result;
@@ -128,9 +130,8 @@ let eval_info_with_probes =
   EvalInfo.of_info_map(~probe_all=probes.all, ~targets, info_map);
 };
 
-/* The ids that `term` has, of its expressions and patterns. Elaboration gives a
-   new one, at each run, to what it puts into the tuple of one labeled entry, and
-   a reused result has the one of the run before. */
+/* The ids of the expressions and patterns in `term`. Inserted terms
+   have ids of their own, which may differ between runs. */
 let written_ids = (term: Exp.t): Id.Set.t => {
   let ids = ref(Id.Set.empty);
   let _ =
@@ -184,15 +185,14 @@ let value_comparison = (): value_comparison => {
   /* What each name in `resolved` stands for: an environment and a name in it */
   let read = Stdlib.Hashtbl.create(256);
   /* `e` without environments, where each name that a function reads from one says
-     from which: that of the closest closure around it. So a function directly
-     under a closure is the same with one of its own and without, if both have
-     the same values (`omitted_closure` in the evaluator leaves it out there).
-     Substitution knows which names are free, and gets for each its new name. */
+     from which: that of the closest closure around it. Substitution knows which
+     names are free, and gets for each its new name. */
   let resolved = (e: Exp.t): Exp.t => {
     let names_in = (env, body: Exp.t): Environment.t(Exp.t) =>
       switch (env) {
       | Environment.Empty => env
-      | E({ id, _ }) =>
+      | E({ id, _ })
+      | Fact({ id, _ }) =>
         Exp.free_vars(body)
         |> List.filter(~f=x => Option.is_some(Environment.lookup(env, x)))
         |> List.map(~f=x => {
@@ -396,6 +396,20 @@ let parse_with_probes =
   };
 };
 
+let get_probes_map = (code: string): Id.Map.t(list(Sample.t)) => {
+  let (_term, elaborated, _info_map, targets) = parse_with_probes(code);
+  let (_, state) =
+    Evaluator.evaluate(
+      ~eval_info=EvalInfo.of_targets(targets),
+      ~env=Builtins.env_init,
+      elaborated,
+    );
+  EvaluatorState.get_probes(state);
+};
+
+let get_all_samples = (code: string): list(Sample.t) =>
+  get_probes_map(code) |> Id.Map.to_alist |> List.concat_map(~f=snd);
+
 let elaborate = u => {
   ProgramEntries.check_in_full_run(u);
   let (_, elab) =
@@ -458,11 +472,30 @@ let known_fault = (name: string, is_repaired: unit => bool) =>
     }
   );
 
+let regression = (name, holds) =>
+  test_case(name, `Quick, () => check(bool, name, true, holds()));
+
 let step_limited =
   testable(
     Fmt.using(Evaluator.show_limited_result, Fmt.string),
     equal_limited_result,
   );
+/* A reproducible path through the steps offered by the editor.
+   Count how often it takes an alternative to the first step. */
+let choose_step = (seed, others) => {
+  let state = Stdlib.Random.State.make([|seed|]);
+  steps =>
+    if (List.is_empty(steps)) {
+      None;
+    } else {
+      let n = Stdlib.Random.State.int(state, List.length(steps));
+      if (n > 0) {
+        incr(others);
+      };
+      List.nth(steps, n);
+    };
+};
+
 /* `choose` takes one of the steps that are offered. */
 let single_step = (~choose=List.hd, exp: Exp.t) => {
   let step =
@@ -583,6 +616,26 @@ let full_preservation_test = (uexp: TermBase.exp_t): unit => {
   };
 };
 
+/* Printed with function bodies and ascriptions shown. */
+let printed_in = (ctx, exp: Language.Exp.t): string =>
+  Haz3lcore.ExpToSegment.(
+    exp_to_segment(
+      ~ctx,
+      ~settings={
+        ...
+          Settings.of_core(
+            ~inline=true,
+            ~fold_fn_bodies=`NoFold,
+            Language.CoreSettings.off,
+          ),
+        show_ascriptions: true,
+      },
+      exp,
+    )
+  )
+  |> EditingPrelude.print_seg;
+let printed_with_ascriptions =
+  printed_in(Haz3lcore.ExpToSegment.in_scope_everywhere);
 let testable_core_exp =
   testable(
     Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
@@ -689,3 +742,46 @@ let evaluates_to_type = (src: string, expected: Typ.term) => {
     Statics.Map.ty_of(Exp.rep_id(result), statics),
   );
 };
+
+/* Load a registered slide with its probes and run its assertions. */
+let slide_tests_pass = (~check_slide=(_, _) => (), name: string) =>
+  test_case(
+    name ++ " slide passes all its tests",
+    `Quick,
+    () => {
+      let slide =
+        List.Assoc.find_exn(
+          Docslides.Slides.all_slides,
+          name,
+          ~equal=String.equal,
+        );
+      let z =
+        Haz3lcore.PersistentZipper.from_backup_text(
+          slide.backup_text,
+          ~root=Exp,
+        );
+      let statics =
+        Haz3lcore.CachedStatics.init(
+          ~settings=CoreSettings.on,
+          ~is_dynamic_term=false,
+          ~root=Exp,
+          ~stitch=Fn.id,
+          z,
+        );
+      let (_, state) =
+        Evaluator.evaluate(
+          ~eval_info=EvalInfo.of_targets(statics.targets),
+          ~env=Builtins.env_init,
+          statics.elaborated,
+        );
+      check_slide(slide.backup_text, EvaluatorState.get_probes(state));
+      let results = TestResults.mk_results(EvaluatorState.get_tests(state));
+      check(bool, "has tests", true, results.total > 0);
+      check(
+        int,
+        TestResults.test_summary_str(results),
+        results.total,
+        results.passing,
+      );
+    },
+  );

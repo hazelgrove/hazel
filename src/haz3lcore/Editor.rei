@@ -5,6 +5,9 @@ module Model: {
   type t = {
     root: Language.Sort.t,
     state,
+    pending_edit: bool,
+    sample_source:
+      option((Language.Dynamics.Map.t, Util.Id.Map.t(Language.Any.t))),
     syntax: CachedSyntax.t,
   };
   let mk: (Zipper.t, ~root: Language.Sort.t) => t;

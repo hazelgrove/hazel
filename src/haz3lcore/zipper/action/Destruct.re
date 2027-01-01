@@ -27,6 +27,20 @@ let remove_selection = (z: t) => {
   (destroy_selection(z), grout_id);
 };
 
+let delete_selection = (z: t, ~root) =>
+  switch (z.selection.content, z.relatives) {
+  /* A deletion of nothing must leave both history stacks alone. The
+     sole implicit hole in an empty editor will only be put back. */
+  | ([], _)
+  | ([Grout({ spaces: 0, _ })], { siblings: ([], []), ancestors: [] }) =>
+    None
+  | ([_, ..._], _) =>
+    /* Normalizing a range within one token can consume the entire
+       selection, leaving only the characters that are to be kept. */
+    let z = Zipper.normalize_char_selection(z, ~root);
+    Some(remove_selection(z));
+  };
+
 /* Caret sits in a line's leading whitespace: only spaces between it
    and an actual linebreak (segment start doesn't count). Returns the
    space count and the linebreak's id. */
@@ -50,8 +64,8 @@ let left_neighbor_is_whitespace = (z: t): bool =>
   Zipper.generalized_neighbor(Left, z)
   |> Option.exists(~f=Piece.is_whitespace);
 
-let remove_neighbor = (d, z) =>
-  select(d, z) |> Option.map(~f=remove_selection);
+let remove_neighbor = (d, z, ~root) =>
+  select(d, z) |> Option.bind(~f=delete_selection(~root));
 
 let without_id = z => (z, None);
 
@@ -66,13 +80,13 @@ let unwrap_quote = (d: Direction.t, t: Token.t, z: t, ~root): option(t) => {
 
 let outer = (d: Direction.t, z: t, ~root) =>
   switch (Zipper.neighbor_token(d, z)) {
-  | None => remove_neighbor(d, z)
+  | None => remove_neighbor(d, z, ~root)
   | Some(t) when Token.is_string_or_comment(t) =>
     unwrap_quote(d, t, z, ~root) |> Option.map(~f=without_id)
   | Some(t) when Token.length(t) > 1 =>
     let t' = Token.rm_edge(d, t);
     Insert.replace_shard(d, t', z, ~root) |> Option.map(~f=without_id);
-  | Some(_) => remove_neighbor(d, z)
+  | Some(_) => remove_neighbor(d, z, ~root)
   };
 
 /* Remove the nth character of the right-neighbor token. */
@@ -104,9 +118,7 @@ let inner_right = (idx: int, z: t, ~root): option(t) =>
 
 let destruct = (d: Direction.t, z: t, ~root) =>
   switch (z.caret) {
-  | _ when !List.is_empty(z.selection.content) =>
-    let z = Zipper.normalize_char_selection(z, ~root);
-    Some(remove_selection(z));
+  | _ when !List.is_empty(z.selection.content) => delete_selection(z, ~root)
   | Outer => outer(d, z, ~root)
   | Inner(idx) =>
     (d == Left ? inner_left : inner_right)(idx, z, ~root)
@@ -148,9 +160,6 @@ let is_multiline_comment: option(Piece.t) => bool =
   | Some(Secondary(_) | Tile(_) | Grout(_) | Projector(_))
   | None => false;
 
-let destroy_line_selection = (z: t, ~root) =>
-  z |> Zipper.normalize_char_selection(~root) |> remove_selection;
-
 /* Delete from caret to start of line (Cmd+Backspace). Inside a multiline
  * comment, Select.to_linebreak steps by character and stops at the
  * comment's internal linebreak; normalizing keeps the rest of the comment.
@@ -181,20 +190,25 @@ let delete_to_line_start = (z: t, ~root) => {
       let z =
         Option.is_some(in_multiline_comment)
           ? Zipper.Caret.set(Outer, z) : z;
-      row_start(Zipper.generalized_neighbors(z))
+      z.caret == Outer && row_start(Zipper.generalized_neighbors(z))
         ? Some(z) : Zipper.do_until(Select.local(Left), row_start, z);
     };
-  let (z, _) as removed = destroy_line_selection(z, ~root);
-  switch (z.caret, Zipper.generalized_neighbor(Left, z)) {
-  | (Outer, left) when is_multiline_comment(left) =>
-    let* z = Move.by_char(Left, z);
-    let* z = Select.to_linebreak(Left, z);
-    Some(destroy_line_selection(z, ~root));
-  | (Outer | Inner(_), _) => Some(removed)
-  };
+  let removed = delete_selection(z, ~root);
+  let z = Option.value_map(removed, ~default=z, ~f=fst);
+  let removed_in_comment =
+    switch (z.caret, Zipper.generalized_neighbor(Left, z)) {
+    | (Outer, left) when is_multiline_comment(left) =>
+      let* z = Move.by_char(Left, z);
+      let* z = Select.to_linebreak(Left, z);
+      delete_selection(z, ~root);
+    | (Outer | Inner(_), _) => None
+    };
+  /* A row starting with the closing # has no comment text to delete. */
+  Option.first_some(removed_in_comment, removed);
 };
 
-let go_local = (d: Direction.t, chunk: Action.chunkiness, z: t, ~root) => {
+let go_local =
+    (~new_member, d: Direction.t, chunk: Action.chunkiness, z: t, ~root) => {
   /* a projector is taken away by backspace right after it, not by deleting
      what comes next */
   let stripped = d == Left && z.caret == Outer ? Triggers.destruct(z) : None;
@@ -211,7 +225,12 @@ let go_local = (d: Direction.t, chunk: Action.chunkiness, z: t, ~root) => {
       switch (d, leading_whitespace_context(z)) {
       | (Left, Some((n, lb_id))) when n > 0 =>
         let level =
-          Indentation.level_of(~target_id=lb_id, Zipper.unselect_and_zip(z));
+          Indentation.level_of(
+            ~root,
+            ~new_member,
+            ~target_id=lb_id,
+            Zipper.unselect_and_zip(z),
+          );
         delete_spaces(n > level ? 1 : min(2, n), z)
         |> Option.map(~f=without_id);
       | (Left | Right, None | Some(_)) => destruct(d, z, ~root)
@@ -219,22 +238,22 @@ let go_local = (d: Direction.t, chunk: Action.chunkiness, z: t, ~root) => {
     | Action.ByToken =>
       switch (z.caret) {
       /* The token under an inner caret is always on the right. */
-      | Inner(_) => remove_neighbor(Right, Caret.set(Outer, z))
+      | Inner(_) => remove_neighbor(Right, Caret.set(Outer, z), ~root)
       | Outer =>
         d == Left && left_neighbor_is_whitespace(z)
           ? hungry_delete(z, false) |> Option.map(~f=without_id)
-          : remove_neighbor(d, z)
+          : remove_neighbor(d, z, ~root)
       }
     }
   };
 };
 /* What it leaves is not settled: see Settle. */
-let go = (action: Action.destruct, z: t, ~root) =>
+let go = (~new_member=false, action: Action.destruct, z: t, ~root) =>
   switch (action) {
   /* a selection is what gets deleted, by every key */
   | Local(d, _)
   | Line(d) when !Selection.is_empty(z.selection) => destruct(d, z, ~root)
-  | Local(d, chunk) => go_local(d, chunk, z, ~root)
+  | Local(d, chunk) => go_local(~new_member, d, chunk, z, ~root)
   | Line(Left) => delete_to_line_start(z, ~root)
   | Line(Right) => None /* Not yet implemented */
   };

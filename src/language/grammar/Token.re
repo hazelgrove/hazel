@@ -116,8 +116,19 @@ let closing_stringlit_or_comment = (char, t: t): bool =>
   || is_quoted_label(t)
   && is_quoted_label_delim(char);
 
+/* Asked of every token when code is read again, and nearly none is one: the
+   first character settles it. */
 let is_string_or_comment = t =>
-  is_string(t) || is_comment(t) || is_quoted_label(t);
+  !String.is_empty(t)
+  && (
+    switch (t.[0]) {
+    | '"' => is_string(t)
+    | '#' => is_comment(t)
+    | '`' => is_quoted_label(t)
+    /* Each of the three begins with its delimiter. */
+    | _ => false
+    }
+  );
 let is_string_or_comment_delim = t =>
   is_string_delim(t) || is_comment_delim(t) || is_quoted_label_delim(t);
 
@@ -272,6 +283,7 @@ let keywords = [
 /* Keywords reserved only in type position: valid as variables and record
    labels in expressions/patterns, so kept out of the global [keywords] list. */
 let typ_keywords = ["poly", "abs", "rec"];
+let is_tpat_keyword = String.equal("nonrec");
 
 let is_keyword = match(regexp("^(" ++ concat("|", keywords) ++ ")$"));
 let is_typ_keyword =
@@ -283,13 +295,14 @@ let is_keyword_for_sort = (sort: Sort.t, t: t): bool =>
     switch (sort) {
     | Typ
     | Drv(Typ) => is_typ_keyword(t)
+    | TPat => is_tpat_keyword(t)
     | Any
     | Pat
-    | TPat
     | Rul
     | Exp
     | Mod
     | Sig
+    | Hyp
     | MPat
     | Label
     | Drv(Jdmt | Ctx | Prop | Exp | Pat | TPat) => false
@@ -343,16 +356,25 @@ let excluded_chars = {|"`#¿⧖\s\x00-\x1F\x7F\[\]\(\)\{\}|};
  * as before; the var/ctr regexps below drop all but `_` and `'`. */
 let non_name_chars = operator_chars ++ excluded_chars;
 
+/* A mark that joins the character before it, also a space, as a combining
+ * accent does. So it begins no token: after a space the text would be another.
+ * Within a name it is a character like any other. */
+let begins_token = {|(?![\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D\u0E33\u0EB3])|};
+
 /* UTF-8-aware rather than StringUtil.match: Js_of_ocaml.Regexp is
  * byte-oriented, so `¿` in a class excludes its two bytes independently --
  * rejecting `¢ £ ± ¬` and anything ending 0xBF -- and `\s` rejects anything
  * containing byte 0xA0. */
-let is_potential_operand =
+/* A name, or a number with a `.` in it. The number starts with a digit, as
+ * Menhir's does: `_.a` is a projection from `_`, not one token. */
+let is_word =
   unicode_match(
     unicode_regexp(
-      "^([^"
+      "^"
+      ++ begins_token
+      ++ "([^"
       ++ non_name_chars
-      ++ "]+)$|^([0-9_]+\\.(?:[^"
+      ++ "]+)$|^([0-9][0-9_]*\\.(?:[^"
       ++ non_name_chars
       ++ {|\^\$]|\.)*)$|},
     ),
@@ -383,8 +405,9 @@ let int_regexp = regexp("^-?\\d+[0-9_]*$");
 let is_float = match(regexp("^-?[0-9]*\\.?[0-9]*((e|E)-?[0-9]*)?$"));
 let is_arbitary_float = x =>
   !String.equal(x, ".") && !String.equal(x, "-") && is_float(x);
-let is_int = str =>
-  match(int_regexp, str) && Option.is_some(Bigint.of_string_opt(str));
+let int_value = str =>
+  match(int_regexp, str) ? Bigint.of_string_opt(str) : None;
+let is_int = str => Option.is_some(int_value(str));
 /* NOTE: The is_arbitary_int check is necessary to prevent
    minuses from being parsed as part of the int token. */
 
@@ -399,6 +422,25 @@ let is_float = str =>
   && is_arbitary_float(str)
   && Option.is_some(float_of_string_opt(str));
 
+/* A complete negative exponent is an operand too. Its minus is an
+   operator until Form.tokens_of_run sees the digits after it. */
+let has_negative_exponent = t =>
+  String.length(t) > 0
+  && Char.is_digit(t.[0])
+  && String.contains(t, '-')
+  && is_float(t);
+
+let is_potential_operand = t => is_word(t) || has_negative_exponent(t);
+
+/* A letter next to 1e-5 can join 1e or 5, breaking the number apart. */
+let operand_edge = (d: Direction.t, t) =>
+  has_negative_exponent(t)
+    ? {
+      let (left, right) = String.lsplit2_exn(t, ~on='-');
+      Direction.equal(d, Left) ? left : right;
+    }
+    : t;
+
 /* CASE. Hazel tells constructors from variables by capitalization, but most
  * of Unicode has no case at all. Caseless characters count as NON-uppercase,
  * so `日本語` and `😀foo` are variables while `Café` and `Foo😀` are
@@ -410,7 +452,8 @@ let uppercase_chars = {|\p{Lu}\p{Lt}|};
  * modifier-ish ones, which only ever prefix or suffix a token. `'` is
  * allowed in vars and capitalized names but may not start a name. What
  * may START a name additionally excludes digits, so `1abc` is not a name. */
-let name_start_class = "[^" ++ non_name_chars ++ {|0-9'?\^\$]|};
+let name_start_class =
+  begins_token ++ "[^" ++ non_name_chars ++ {|0-9'?\^\$]|};
 let name_rest_class = "[^" ++ non_name_chars ++ {|'?\^\$]|};
 let var_rest_class = "[^" ++ non_name_chars ++ {|?\^\$]|};
 
@@ -470,6 +513,7 @@ let label_breaking_words = [
   "case",
   "debug",
   "else",
+  "end",
   "eval",
   "fix",
   "forall",
@@ -489,8 +533,6 @@ let label_breaking_words = [
   "of_prop",
   "pause",
   "poly",
-  "proof_object",
-  "proof_of",
   "rec",
   "test",
   "then",
@@ -517,6 +559,7 @@ let base_typs = BaseAtom.base_typs;
 let is_base_typ = match(regexp("^(" ++ concat("|", base_typs) ++ ")$"));
 let is_typ_var = str =>
   is_var(str) || unicode_match(capitalized_name_regexp, str);
+let is_tpat_var = str => is_typ_var(str) && !is_tpat_keyword(str);
 
 /* List literals */
 let list_start = "[";
@@ -592,7 +635,7 @@ let is_implicit_hole_marker = t => String.equal(t, implicit_hole_marker);
  * OPERATOR hole (`1 <grout> 2`) that no operand marker can spell --
  * printing both shapes as `¿` made persisted text ambiguous AND
  * unparseable by the fast path (`1 ¿ 2` lexes as three operands),
- * dropping every reload of such a document into the quadratic
+ * dropping every reload of such a document into the slower
  * recovering parser. Same atomic-token character requirements as the
  * ¿ marker above. */
 let concave_hole_marker = "\xe2\xa7\x96"; /* ⧖ U+29D6 WHITE HOURGLASS */

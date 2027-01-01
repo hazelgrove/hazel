@@ -50,6 +50,26 @@ let is_chainable = (p1: Piece.t, p2: Piece.t): bool =>
   | _ => false
   };
 
+/* The same shapes and the same possible chains, at any sort.
+   A convex token cannot chain, even with an unmolded plus. Its
+   spelling affects the term but never the grouping. */
+let same_input = (a: Piece.t, b: Piece.t) =>
+  phys_equal(a, b)
+  || (
+    switch (a, b) {
+    | (Tile(x), Tile(y)) =>
+      Tile.same_header(x, y)
+      || (
+        switch (x.form, y.form) {
+        | (Tok(_), Tok(_)) => Piece.is_convex(a) && Piece.is_convex(b)
+        | _ => false
+        }
+      )
+    | (Secondary(_), Secondary(_)) => true
+    | _ => false
+    }
+  );
+
 module Stacks = {
   [@deriving show({ with_path: false })]
   type skel = t;
@@ -83,13 +103,12 @@ module Stacks = {
   let shapes = (~sort: Sort.t, p: Piece.t): (Nib.Shape.t, Nib.Shape.t) =>
     switch (p) {
     | Grout({ shape: Concave, _ }) =>
-      /* In Mod/Sig sort context, grout acts like a module/sig semicolon
-         (very loose) so that incomplete syntax between module items
-         doesn't absorb surrounding items into one broken body. */
+      /* A missing separator binds more loosely than a declaration but
+         more tightly than a written semicolon in either kind of body. */
       let prec =
         switch (sort) {
         | Mod
-        | Sig => Precedence.mod_seq
+        | Sig => Precedence.mod_gap
         | Drv(_)
         | Any
         | Pat
@@ -97,6 +116,7 @@ module Stacks = {
         | TPat
         | Rul
         | Exp
+        | Hyp
         | MPat
         | Label => Precedence.concave_grout
         };

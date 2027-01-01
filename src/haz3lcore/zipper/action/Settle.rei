@@ -31,6 +31,7 @@ let step: (~was: Zipper.t, Zipper.t, ~root: Sort.t) => Zipper.t;
  * they are settled, and is settled itself. */
 let trigger:
   (
+    ~on_projector: (Util.Id.t, Util.Id.t) => unit=?,
     ~loading: bool=?,
     ~ci: option(Language.Info.t)=?,
     Zipper.t,
@@ -44,6 +45,11 @@ let type_text:
     ~loading: bool=?,
     ~was: Zipper.t=?,
     ~auto_indent: bool=?,
+    /* Keep the preceding token separate. */
+    ~apart: bool=?,
+    /* Leave expansion to Perform while holes are temporarily marked. */
+    ~defer_triggers: bool=?,
+    ~on_projector: (Util.Id.t, Util.Id.t) => unit=?,
     list(string),
     Zipper.t,
     ~root: Sort.t

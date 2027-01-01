@@ -5,7 +5,7 @@ open TypReference;
 /* Consistency and precision (Typ), against the reference model, which unrolls
    both types and knows none of the rules that Typ goes by: on every pair of a
    small enumeration, with recursion that hands on a variable of a `poly`. Where
-   the model does not come to an end, Typ has to, within its limit. */
+   the model does not come to an end, Typ has to. */
 
 let rec to_typ = (t: TypReference.t): Typ.t => Typ.temp(term(t))
 and term = (t): Typ.term =>
@@ -60,8 +60,9 @@ let rec renamed = (t: TypReference.t): TypReference.t =>
 let most_work = 60_000;
 
 /* What is wrong with the answers for [a] and [b], if something is. */
-let wrong = (a: TypReference.t, b: TypReference.t): option(string) => {
-  let (ty_a, ty_b) = (to_typ(a), to_typ(b));
+let wrong =
+    (~first=to_typ, a: TypReference.t, b: TypReference.t): option(string) => {
+  let (ty_a, ty_b) = (first(a), to_typ(b));
   let before = TypWalk.work^;
   let met = Typ.meet(Ctx.empty, ty_a, ty_b);
   let work = TypWalk.work^ - before;
@@ -89,11 +90,13 @@ let wrong = (a: TypReference.t, b: TypReference.t): option(string) => {
   };
 };
 
-let check_all = (pairs: list((TypReference.t, TypReference.t))) => {
+let check_all = (~first=?, pairs: list((TypReference.t, TypReference.t))) => {
   let failures =
     List.filter_map(pairs, ~f=((a, b)) =>
       (
-        switch (wrong(a, b)) {
+        switch (wrong(~first?, a, b)) {
+        | exception Loop when Option.is_some(first) =>
+          Some("the guarded reference did not reach its head")
         | exception Loop => None
         | exception Stack_overflow => Some("does not end")
         | wrong => wrong
@@ -119,11 +122,16 @@ let check_all = (pairs: list((TypReference.t, TypReference.t))) => {
 };
 
 /* A quick run compares one of [every] pairs, the slow one all. */
-let enumerated = (~every=5, name, pairs) => [
+let enumerated = (~every=5, ~offset=0, ~first=?, name, pairs) => [
   test_case(name, `Quick, () =>
-    check_all(List.filteri(pairs(), ~f=(i, _) => i % every == 0))
+    check_all(
+      ~first?,
+      List.filteri(pairs(), ~f=(i, _) => i % every == offset),
+    )
   ),
-  test_case(name ++ ", all of them", `Slow, () => check_all(pairs())),
+  test_case(name ++ ", all of them", `Slow, () =>
+    check_all(~first?, pairs())
+  ),
 ];
 
 let int = Base("Int");
@@ -217,29 +225,104 @@ let permuted = (~every, params: list(string)) => {
      );
 };
 
+/* Two functions of [n] parameters, each with a `?` where the other has a type. Both
+   call themselves with the parameters rotated, and then the first with the first two
+   swapped, and the second with the first three in this order. */
+let in_two_orders = (order: list(string), n: int) => {
+  let params = List.take(["a", "b", "c", "d", "e", "f", "g"], n);
+  let define = (beside, order) =>
+    Poly(
+      params,
+      at(
+        Rec(
+          "F",
+          Abs(
+            params,
+            Prod(
+              beside
+              @ [
+                at(Var("F"), List.tl_exn(params) @ ["a"]),
+                at(Var("F"), order @ List.drop(params, 3)),
+              ],
+            ),
+          ),
+        ),
+        params,
+      ),
+    );
+  (
+    define([Var("a"), Hole], ["b", "a", "c"]),
+    define([Hole, Var("a")], order),
+  );
+};
+
+/* Even when the bounded reference stops, splitting the binder preserves the tree. */
+let same_tree = (single, split) =>
+  Typ.equal_up_to_aliases(Ctx.empty, single, split)
+  && Typ.equal_up_to_aliases(Ctx.empty, split, single);
+
+/* Split a generated recursion into two signature equations. Only the
+   implementation sees the split, the reference still unrolls one binder. */
+let through_sibling = t =>
+  switch (t) {
+  | App(Rec("F", body), [arg]) =>
+    let items = [
+      Sig.type_item(~id=Id.mk(), "F", to_typ(Var("G"))),
+      Sig.type_item(~id=Id.mk(), "G", to_typ(body)),
+    ];
+    let fn =
+      Typ.temp(
+        ProdProjection(
+          Typ.temp(Sig(Open(items))),
+          Label.temp(Label("F")),
+        ),
+      );
+    let ty = Typ.temp(TypParamAp(fn, to_typ(arg)));
+    let split = TypeDecl.read(Ctx.empty, Typ.resolve_vars(Ctx.empty, ty));
+    if (!same_tree(to_typ(t), split)) {
+      failf("splitting the binder changed %s", Typ.pretty_print(to_typ(t)));
+    };
+    split;
+  /* The split requires a recursive application. Reject all other inputs. */
+  | _ => failwith("expected a recursive application")
+  };
+
 /* With holes, each says what the other does not, so the meet is a third, of
    which the recursion can come up under other names than those it is made
    with. */
 let tests = (
   "Statics.TypReference",
-  enumerated(~every=29, "a recursion and its unrollings", () =>
-    List.concat_map(
-      definitions,
-      ~f=definition => {
-        let f = family(definition);
-        let g = family(~written_out=true, definition);
-        let under = t => List(Poly(["r"], t));
-        [
-          (call(f, int), call(g, int)),
-          (call(g, int), call(f, Hole)),
-          (call(f, int), call(f, bool)),
-          (call(f, int), call(g, bool)),
-          (under(call(f, int)), call(f, int)),
-          (call(f, bool), under(call(g, int))),
-        ];
-      },
+  enumerated(
+    /* Leave the growing argument at index zero to the full run. */
+    ~offset=43,
+    ~every=86,
+    ~first=through_sibling,
+    "two sibling equations agree with a single recursive binder",
+    () =>
+    List.concat_map(definitions, ~f=d =>
+      List.map([int, bool, Hole], ~f=arg =>
+        (call(family(d), int), call(family(d), arg))
+      )
     )
   )
+  @ enumerated(~every=71, "a recursion and its unrollings", () =>
+      List.concat_map(
+        definitions,
+        ~f=definition => {
+          let f = family(definition);
+          let g = family(~written_out=true, definition);
+          let under = t => List(Poly(["r"], t));
+          [
+            (call(f, int), call(g, int)),
+            (call(g, int), call(f, Hole)),
+            (call(f, int), call(f, bool)),
+            (call(f, int), call(g, bool)),
+            (under(call(f, int)), call(f, int)),
+            (call(f, bool), under(call(g, int))),
+          ];
+        },
+      )
+    )
   @ enumerated("a recursion and its unrolling, with holes", () =>
       List.filteri(definitions, ~f=(i, _) => i % 2 == 0)
       |> List.map(~f=({ around, argument }) => {
@@ -257,35 +340,75 @@ let tests = (
       permuted(~every=1, ["a", "b"]) @ permuted(~every=97, ["a", "b", "c"])
     )
   @ [
-    /* There are 5,040 orders of seven, so only the limit ends this. */
+    /* The meet has to be made for each order, beside every other: 6 of them with
+       four parameters, 266 with five. There are 5,040 orders of seven, so only the
+       limit ends that. */
     test_case(
-      "calls that permute seven parameters",
+      "calls that permute three to seven parameters",
+      `Quick,
+      () => {
+        let pairs = in_two_orders(["a", "c", "b"]);
+        check_all(
+          [pairs(3), pairs(4)] @ QuickAndSlow.in_full_run([pairs(7)]),
+        );
+        List.iter(
+          [(3, "yes"), (4, "yes"), (5, "stopped")]
+          @ QuickAndSlow.in_full_run([(6, "stopped"), (7, "stopped")]),
+          ~f=((n, answer)) => {
+            let (a, b) = pairs(n);
+            let before = TypWalk.work^;
+            check(
+              string,
+              Printf.sprintf("%d parameters", n),
+              answer,
+              switch (Typ.compare(Ctx.empty, to_typ(a), to_typ(b))) {
+              | Yes(_) => "yes"
+              | No => "no"
+              | Stopped => "stopped"
+              },
+            );
+            check(
+              Alcotest.bool,
+              "work",
+              true,
+              TypWalk.work^ - before <= most_work,
+            );
+          },
+        );
+      },
+    ),
+    /* `b, a, c` and `a, c, b` are one swap, rotated, so the two definitions above
+       come up in 5,040 pairs of orders. These come up in millions, and the
+       comparison before the meet has to stop. */
+    test_case(
+      "calls that permute seven parameters, in millions of pairs",
       `Slow,
       () => {
-        let params = ["a", "b", "c", "d", "e", "f", "g"];
-        let define = (beside, order) =>
-          at(
-            Rec(
-              "F",
-              Abs(
-                params,
-                Prod(
-                  beside
-                  @ [
-                    at(Var("F"), ["b", "c", "d", "e", "f", "g", "a"]),
-                    at(Var("F"), order @ ["d", "e", "f", "g"]),
-                  ],
-                ),
-              ),
-            ),
-            params,
-          );
-        check_all([
-          (
-            Poly(params, define([Var("a"), Hole], ["b", "a", "c"])),
-            Poly(params, define([Hole, Var("a")], ["a", "c", "b"])),
-          ),
-        ]);
+        let (a, b) = in_two_orders(["c", "b", "a"], 7);
+        check(
+          Alcotest.bool,
+          "stopped",
+          true,
+          switch (Typ.compare(Ctx.empty, to_typ(a), to_typ(b))) {
+          | Stopped => true
+          | Yes(_)
+          | No => false
+          },
+        );
+      },
+    ),
+    /* The meet of the two `G` in `F` calls the meet of the two `F` around it. Beside
+       these it is asked again, where nothing has that name. */
+    test_case(
+      "a meet inside another, and beside it",
+      `Quick,
+      () => {
+        let both = (x, y) => {
+          let g = f => Rec("G", List(Prod([x, y, f])));
+          let f = Rec("F", Prod([y, x, g(Var("F"))]));
+          Prod([f, g(f), f]);
+        };
+        check_all([(both(Hole, int), both(int, Hole))]);
       },
     ),
     /* Three functions defined by each other, of arguments that swap. The limit

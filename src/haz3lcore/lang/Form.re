@@ -84,8 +84,7 @@ let mk_post_c = (exp, prec, sort: Sort.t, child_sorts: list(Sort.t)) =>
 let mk_parens = (sort: Sort.t) => mk_op_c(LT, sort, [sort]);
 
 /* The definition rows of each family: every mold the family's label
- * takes, one row per out sort (exception: Dot's duplicate Typ row,
- * see below). All rows of a family share its outer-nib shape-role,
+ * takes, one row per out sort. All rows of a family share its outer-nib shape-role,
  * and (out sort -> mold) is a function on them (machine-checked in
  * test/Test_FormId.re). Rows at distinct out sorts never compete when
  * the requested sort matches a row, and competition between families
@@ -167,13 +166,11 @@ let rows_of: family => list(row) =
     ]
   | Dot => [
       mk_infix(Exp, ~r=Label, P.dot),
-      mk_infix(Typ, ~r=Label, P.type_dot),
-      /* deliberately duplicated Typ row: `.` is offered twice as a
-       * remold candidate at Typ (two historically distinct forms
-       * whose molds coincide) */
+      mk_infix(Pat, ~l=Exp, ~r=Label, P.dot),
       mk_infix(Typ, ~r=Label, P.type_dot),
       mk_infix(Drv(Exp), P.dot),
     ]
+  | DoubleDot => [mk_infix(Typ, ~r=Label, P.type_dot)]
   | TupleExtension => [mk_infix(Exp, P.plus), mk_infix(Typ, P.ap)]
   | Not => [mk_prefix(Exp, P.not_), mk_pre_c(L, P.neg, Drv(Exp), [])]
   | SumSingle => [mk_prefix(Typ, P.or_)]
@@ -211,22 +208,27 @@ let rows_of: family => list(row) =
   | ApEmpty => [
       mk_post_c(LT, P.ap, Exp, []),
       mk_post_c(LT, P.ap, Pat, []),
+      mk_post_c(LT, P.ap, MPat, []),
       mk_post_c(LT, P.ap, Drv(Exp), []),
     ]
   | Ap => [
       mk_post_c(LT, P.ap, Exp, [Exp]),
       mk_post_c(LT, P.ap, Pat, [Pat]),
+      mk_post_c(LT, P.ap, MPat, [Pat]),
       mk_post_c(LT, P.type_sum_ap, Typ, [Typ]),
       /* parameterized alias head: `type T(a, b) = …` */
       mk_post_c(LT, P.ap, TPat, [TPat]),
       mk_post_c(LT, P.ap, Drv(Exp), [Drv(Exp)]),
       mk_post_c(LT, P.ap, Drv(Pat), [Drv(Pat)]),
     ]
-  | ApExpTyp => [mk_post_c(L, P.ap, Exp, [Typ])]
+  | ApExpTyp => [
+      mk_post_c(L, P.ap, Exp, [Typ]),
+      mk_post_c(L, P.type_sum_ap, Typ, [Typ]),
+      mk_post_c(L, P.ap, Pat, [TPat]),
+      mk_post_c(L, P.ap, MPat, [TPat]),
+    ]
   | Case => [mk_op_c(L, Exp, [Rul]), mk_op_c(L, Drv(Exp), [Drv(Exp)])]
   | Test => [mk_op_c(L, Exp, [Exp])]
-  | ProofOf => [mk_op_c(L, Typ, [Exp])]
-  | ProofObject => [mk_op_c(L, Exp, [Exp])]
   | HintedTest => [mk_op_c(L, Exp, [Exp, Exp])]
   | Fun => [
       mk_pre_c(L, P.fun_, Exp, [Pat]),
@@ -306,8 +308,9 @@ let rows_of: family => list(row) =
       mk_pre_c(L, P.let_, Drv(Exp), [Drv(Pat), Drv(Exp)]),
       mk_pre_c(L, P.let_, Exp, [Pat, Exp]),
     ]
-  | Theorem => [mk_pre_c(L, P.let_, Exp, [Pat, Exp])]
+  | Theorem => [mk_pre_c(L, P.let_, Exp, [Hyp, Exp])]
   | TypeAlias => [mk_pre_c(L, P.let_, Exp, [TPat, Typ])]
+  | Nonrec => [mk_pre_c(L, P.fun_, TPat, [])]
   | ModBody => [mk_op_c(LT, Exp, [Mod]), mk_op_c(LT, Typ, [Sig])]
   | ModLet => [mk_pre_c'(L, P.let_, Mod, [Pat], Exp)]
   | ModType => [
@@ -317,6 +320,7 @@ let rows_of: family => list(row) =
   | ModuleExp => [mk_pre_c'(L, P.let_, Exp, [MPat, Exp], Exp)]
   | ModuleMod => [mk_pre_c'(L, P.let_, Mod, [MPat], Exp)]
   | SigLet => [mk_pre_c'(L, P.let_, Sig, [], Pat)]
+  | SigTypeAbstract => [mk_pre_c'(L, P.let_, Sig, [], TPat)]
   | SigModule => [mk_pre_c'(L, P.let_, Sig, [], MPat)];
 
 /* Join a family's rows with its label (FormId.label_of_family, the
@@ -405,6 +409,10 @@ let prefix_operators: list(Token.t) =
      )
   |> Token.sort_uniq;
 
+let contains_separator = t =>
+  String.contains(t, ',') || String.contains(t, ';');
+let is_separator = t => String.length(t) == 1 && contains_separator(t);
+
 /* Could this string be one token? Character classes decide, except for a
  * run of two or more operator characters, which is one token iff:
  * - it contains no separator (`,` `;` join nothing), and
@@ -414,8 +422,8 @@ let prefix_operators: list(Token.t) =
  *   an unknown run like `===` or `@@@` stays one token rather than splitting
  *   into operators with holes between them (except around type application
  *   brackets).
- * The accepted set is closed under prefixes but not under suffixes, so what
- * a run is cut into goes from left to right: see tokens_of_run. */
+ * Read from left to right, except that a negative exponent needs
+ * the complete word on each side of the minus. See tokens_of_run. */
 let is_potential_token = (t: Token.t): bool =>
   if (Token.is_potential_operator(t)) {
     let operand_may_start_after_first = () => {
@@ -429,8 +437,7 @@ let is_potential_token = (t: Token.t): bool =>
     let bracket_like = () =>
       Char.equal(t.[0], '>') || String.is_substring(t, ~substring="@<");
     Token.length(t) == 1
-    || !String.contains(t, ',')
-    && !String.contains(t, ';')
+    || !contains_separator(t)
     && (
       is_operator_prefix(t)
       || !bracket_like()
@@ -447,6 +454,22 @@ let is_potential_token = (t: Token.t): bool =>
     || Token.is_comment(t)
     || Token.is_quoted_label(t);
   };
+
+/* Wait for the whole word after the minus. In 1e-5a the 5 belongs
+   to 5a, so the minus remains subtraction. */
+let join_exponents = reversed => {
+  let rec go = (words, rest) =>
+    switch (rest) {
+    | [digits, "-", mantissa, ...before] =>
+      let number = mantissa ++ "-" ++ digits;
+      Token.has_negative_exponent(number)
+        ? go([number, ...words], before)
+        : go(["-", digits, ...words], [mantissa, ...before]);
+    | [word, ...before] => go([word, ...words], before)
+    | [] => words
+    };
+  go([], reversed);
+};
 
 /* What symbols and words that touch come apart into, typed from left to right:
  * `=>>` is one token, `+++` is `++` `+`, and `||-1` is `||` `-` `1`. Typed in
@@ -473,7 +496,7 @@ let tokens_of_run = (run: string): list(Token.t) =>
        | _ => [char, ...tokens]
        }
      )
-  |> List.rev;
+  |> join_exponents;
 
 /* These are tokens that have proven annoying as TyDi suggestions.
  * This category is doubly nominative in that it has proven hard
@@ -546,6 +569,12 @@ let is_infix_delimiter_op_prefix: Token.t => bool = {
   t => Hash_set.mem(tbl, t);
 };
 
+/* A lexeme the printer writes back as an operator tile: a hole that
+   records one (MakeTerm.lone_op) prints it between or before its
+   operands (ExpToSegment), where any other lexeme is dropped. */
+let is_op_lexeme = (t: Token.t): bool =>
+  Token.is_potential_operator(t) || is_infix_delimiter_op_prefix(t);
+
 /* Backup molds handed to delimiter prefixes in operator position. Mold
    identity, not token, is what tells a backup-molded `-` (pending `->`)
    from real infix minus or a labeled-tuple `=`. */
@@ -559,53 +588,75 @@ let infix_delimiter_prefix_molds: list(Mold.t) = [
   Mold.mk_bin(Precedence.concave_grout, Drv(Typ), []),
   Mold.mk_bin(Precedence.concave_grout, Drv(TPat), []),
 ];
+let concave_hole_molds =
+  infix_delimiter_prefix_molds
+  @ [
+    Mold.mk_bin(Precedence.concave_grout, Mod, []),
+    Mold.mk_bin(Precedence.concave_grout, Sig, []),
+  ];
 let is_infix_delimiter_prefix_mold = (m: Mold.t): bool =>
   List.mem(infix_delimiter_prefix_molds, m, ~equal=Mold.equal);
 
-/* Tokens that appear both as single-token labels and in other forms labels.
- * These have special put-down behavior to make sure we can actually enter
- * the single-delimiter variant during left-to-right entry */
-let amiguous_polymorphs: list(Token.t) = {
-  let single_token_labels =
-    forms
-    |> List.filter_map(~f=((_, { label, _ })) =>
-         switch (label) {
-         | [token] => Some(token)
-         | _ => None
-         }
-       )
-    |> Token.sort_uniq;
-  let appears_in_other_forms = (target_token: Token.t): bool => {
-    forms
-    |> List.exists(~f=((_, { label, _ })) =>
-         switch (label) {
-         | [token] when String.equal(token, target_token) => false
-         | label => List.mem(label, target_token, ~equal=Poly.equal)
-         }
-       );
-  };
-  single_token_labels |> List.filter(~f=appears_in_other_forms);
+/* Is the token one of a form's two or more delimiters? */
+let in_long_label: Token.t => bool = {
+  let tokens =
+    List.concat_map(forms, ~f=((_, { label, _ }: def)) =>
+      List.length(label) > 1 ? label : []
+    )
+    |> String.Set.of_list;
+  Set.mem(tokens);
 };
 
+/* A token in a longer label can also be a form on its own. Give
+   that reading a chance when typing from left to right. */
 let is_ambiguous_polymorph: Token.t => bool = {
-  let tbl = Hash_set.of_list((module String), amiguous_polymorphs);
-  t => Hash_set.mem(tbl, t);
+  let tokens =
+    List.filter_map(forms, ~f=((_, { label, _ }: def)) =>
+      switch (label) {
+      | [token] when in_long_label(token) => Some(token)
+      | _ => None
+      }
+    )
+    |> Hash_set.of_list((module String));
+  Hash_set.mem(tokens);
 };
 
 let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
   fun
-  | Var => (Token.is_var, [op(Exp), op(Pat)])
+  | Var => (Token.is_var, [op(Exp), op(Pat), op(Hyp)])
   | InfixDelimiterPrefix => (
       is_infix_delimiter_op_prefix,
       infix_delimiter_prefix_molds,
     )
   | ExplicitHole => (
       Token.is_explicit_hole,
-      [op(Exp), op(Pat), op(Typ), op(TPat), op(Drv(Typ)), op(Label)],
+      [
+        op(Exp),
+        op(Pat),
+        op(Typ),
+        op(TPat),
+        op(Drv(Typ)),
+        op(Label),
+        op(MPat),
+        op(Mod),
+        op(Sig),
+        op(Hyp),
+      ],
     )
   | ImplicitHoleMarker => (
       Token.is_implicit_hole_marker,
-      [op(Exp), op(Pat), op(Typ), op(TPat), op(Drv(Typ)), op(Label)],
+      [
+        op(Exp),
+        op(Pat),
+        op(Typ),
+        op(TPat),
+        op(Drv(Typ)),
+        op(Label),
+        op(MPat),
+        op(Mod),
+        op(Sig),
+        op(Hyp),
+      ],
     )
   /* the concave-grout marker is an OPERATOR hole: it molds as a bin
      at grout precedence, so the typing parse of `1 ⧖ 2` needs no
@@ -613,15 +664,15 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
      grout it stands for. Those are the delimiter-prefix backup molds;
      Piece.is_infix_delimiter_op_prefix also checks the token, so a
      `⧖` tile is not mistaken for a pending delimiter. */
-  | ConcaveHoleMarker => (
-      Token.is_concave_hole_marker,
-      infix_delimiter_prefix_molds,
-    )
+  | ConcaveHoleMarker => (Token.is_concave_hole_marker, concave_hole_molds)
   | LLMHole => (
       Token.is_llm_hole,
-      [op(Exp), op(Pat), op(Typ), op(TPat), op(Label)],
+      [op(Exp), op(Pat), op(Typ), op(TPat), op(Label), op(MPat)],
     )
-  | Wild => (Token.is_wild, [op(Pat), op(Typ), op(Drv(Exp)), op(Label)])
+  | Wild => (
+      Token.is_wild,
+      [op(Pat), op(Typ), op(Drv(Exp)), op(Label), op(MPat)],
+    )
   | String => (Token.is_string, [op(Exp), op(Pat)])
   | QuotedLabel => (
       Token.is_quoted_label,
@@ -647,7 +698,7 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
   | EmptyModule => (Token.is_empty_module, [op(Exp), op(Typ)])
   | Deferral => (Token.is_wild, [op(Exp)])
   | TyVar => (Token.is_typ_var, [op(Typ)])
-  | TyVarP => (Token.is_typ_var, [op(TPat)])
+  | TyVarP => (Token.is_tpat_var, [op(TPat)])
   | Ctr => (Token.is_ctr, [op(Exp), op(Pat)])
   | MPatName => ((t => Token.is_var(t) || Token.is_ctr(t)), [op(MPat)])
   | LabelName => (Token.is_label_name, [op(Label)])
@@ -724,6 +775,12 @@ module Expansion = {
     expansions
     |> List.find(~f=((_, s, _, _)) => s == sort)
     |> Option.map(~f=((_, _, lbl, dir)) => (lbl, dir));
+
+  /* Try to get expansion for a token in a specific sort context.
+     Returns None if no expansion exists for this sort. */
+  let try_get =
+      (sort: Sort.t, t: Token.t): option((FormLabel.t, Direction.t)) =>
+    in_sort(sort, expansions_of(t));
 
   /* Get expansion for a token in a specific sort context.
      Returns monotile if no expansion exists for this sort.
@@ -805,9 +862,6 @@ module Expansion = {
     let sort = effective_sort(~expansions, place, t);
     let (label, d) =
       switch (t) {
-      | _ when Token.is_string_delim(t) || Token.is_quoted_label_delim(t) =>
-        /* Special case for constructing string/label literals. */
-        ([t ++ t], Direction.Left)
       | "|" when Lazy.force(place.in_case) =>
         /* SPECIAL CASE: Case rule delimiter.
            Inside a case, always expand | to Rule form regardless of local sort.
@@ -821,7 +875,7 @@ module Expansion = {
            This bypasses `get` entirely for | inside case expressions, forcing
            the Rule form label. A more principled fix might register | for
            multiple sorts (Exp, Typ, etc.). */
-        (label_of(Compound(Rule)), Left)
+        (label_of(Compound(Rule)), Direction.Left)
       | "|" =>
         /* Outside case: | has no meaning, don't expand */
         ([t], Left)
@@ -1008,6 +1062,23 @@ let base_candidates: FormLabel.t => list((t, Mold.t)) = {
 let base_molds = (label: FormLabel.t): list(Mold.t) =>
   base_candidates(label) |> List.map(~f=snd);
 
+let word_classes = [
+  Token.is_unqualified_var,
+  Token.is_ctr,
+  Token.is_int,
+  Token.is_float,
+];
+let is_ordinary_word = token =>
+  !in_long_label(token) && List.exists(word_classes, ~f=is => is(token));
+
+/* Extending a number or name must leave the same choices in every
+   sort. A delimiter or the prefix of one can change those choices. */
+let same_word_molds = (a, b) =>
+  !in_long_label(a)
+  && !in_long_label(b)
+  && List.exists(word_classes, ~f=is => is(a) && is(b))
+  && List.equal(Mold.equal, base_molds([a]), base_molds([b]));
+
 /* Rows, labels, and (family, out-sort) molds are built once at
  * startup; accessors below are single table lookups. defs_tbl groups
  * the flat table by family (rows in defs_of_rows order). */
@@ -1193,9 +1264,8 @@ let classify_label = (sort: Sort.t, label: FormLabel.t): (t, Sort.t) => {
  * segment (Segment.parenthesize). classify_label can't be used for
  * this: parenthesization must always produce the Parens form, and at
  * Drv(Exp)/Drv(Pat) classify_label finds the Ap form first (see
- * same_label_rank). Sorts with no registered paren row (Rul, Mod,
- * Sig, MPat, Any, remaining Drv) do fall back to classify_label:
- * (Parens, Any) with the op fallback mold. */
+ * same_label_rank). At a sort with no grouping form the same
+ * fallback applies even if the sort has an application form. */
 let parens_form = (sort: Sort.t): (t, Sort.t) =>
   switch (sort) {
   | Exp
@@ -1206,7 +1276,7 @@ let parens_form = (sort: Sort.t): (t, Sort.t) =>
   | Drv(Exp)
   | Drv(Pat)
   | Drv(Typ) => (Compound(Parens), sort)
-  | _ => classify_label(sort, Token.tuple_lbl)
+  | _ => (Compound(Parens), Sort.Any)
   };
 
 let remold_candidates =

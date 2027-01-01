@@ -10,6 +10,11 @@ let is_drv_exp: t => option(DrvTermBase.Exp.t);
 let drv_hole: list(TermBase.Any.t) => DrvTermBase.type_hole;
 let is_mod: t => option(TermBase.Mod.t);
 let is_sig: t => option(TermBase.Sig.t);
+let is_hyp: t => option(TermBase.Hyp.t);
+let is_mpat: t => option(TermBase.MPat.t);
+let is_rul: t => option(TermBase.Rul.t);
+let is_label: t => option(TermBase.Label.t);
+
 /* Whether the term is a module expression (Exp Module) or a signature type
    (Typ Sig), not looking through parens. Unlike is_mod and is_sig, which
    select the module-item and signature-item sorts, this asks about the

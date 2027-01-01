@@ -108,15 +108,48 @@ module Model = {
     prefix ++ TheoremExercise.show_spec(spec) ++ "\n";
   };
 
+  /* That the lemmas change what the goal means */
+  let redefinitions = (model: t): option(list(Redefinitions.part)) => {
+    let { term: scratch, info_map, _ }: CachedStatics.t =
+      model.cells.lemmas.editor.statics;
+    Redefinitions.message(
+      ~prelude=model.cells.prelude.editor.statics.term,
+      ~scratch,
+      info_map,
+    );
+  };
+
   /* Editors whose problems should appear in the Problems sidebar. All three
      cells are always rendered (Prelude read-only, Theorem prove-only) and
      all are jumpable, so all are listed. */
   let get_problem_editors =
-      (model: t): list((option(string), list(CodeEditable.Model.t))) => [
-    (Some("Prelude"), [model.cells.prelude.editor]),
-    (Some("Lemmas"), [model.cells.lemmas.editor]),
-    (Some("Theorem"), [model.cells.theorem.editor]),
-  ];
+      (model: t): list((option(string), list(CellEditor.Model.t))) => {
+    /* The worker sends the Lemmas result to Prelude too. Only Lemmas
+       tracks its freshness. A frozen proof likewise keeps an old result.
+       Problems already shares current reports across all three editors. */
+    let without_result = (cell: CellEditor.Model.t) => {
+      ...cell,
+      result: EvalResult.Model.init,
+    };
+    let theorem = model.cells.theorem;
+    [
+      (Some("Prelude"), [without_result(model.cells.prelude)]),
+      (Some("Lemmas"), [model.cells.lemmas]),
+      (
+        Some("Theorem"),
+        [
+          Option.is_some(redefinitions(model))
+            ? without_result(theorem) : theorem,
+        ],
+      ),
+    ];
+  };
+};
+
+let stitch = (~prelude, ~lemmas, ~theorem) => {
+  let append = EditorUtil.append_exp(~modules=true);
+  let scratch = append(prelude, lemmas);
+  (scratch, append(scratch, theorem));
 };
 
 module Update = {
@@ -221,6 +254,18 @@ module Update = {
           prelude: new_cell,
         },
       };
+    /* Its result and samples come from the worker for a student too. */
+    | Prelude(ResultAction(result_action) as action)
+        when EvalResult.Update.applies_to_read_only(result_action) =>
+      let* new_cell =
+        CellEditor.Update.update(~settings, action, model.cells.prelude);
+      {
+        ...model,
+        cells: {
+          ...model.cells,
+          prelude: new_cell,
+        },
+      };
     | Prelude(_) =>
       print_endline("Instructor-only action");
       Updated.return_quiet(model);
@@ -316,17 +361,12 @@ module Update = {
       ).
         term;
 
-    let stitched_scratch =
-      EditorUtil.append_exp(just_prelude_term, just_lemmas_term);
-    let stitched_theorem =
-      stitched_scratch
-      |> EditorUtil.append_exp(
-           _,
-           just_prelude_term
-           |> Language.ProofHacks.strip_theorems
-           |> Language.Exp.replace_all_ids,
-         )
-      |> EditorUtil.append_exp(_, just_theorem_term);
+    let (stitched_scratch, stitched_theorem) =
+      stitch(
+        ~prelude=just_prelude_term,
+        ~lemmas=just_lemmas_term,
+        ~theorem=just_theorem_term,
+      );
 
     // Worker Setup
     let worker_request: ref(list((string, WorkerServer.Request.value))) =
@@ -336,41 +376,69 @@ module Update = {
     };
 
     // Calculate each cell
-    let cells: Model.cells =
-      Model.{
-        prelude:
-          model.cells.prelude
-          |> CellEditor.Update.calculate(
-               ~settings,
-               ~autoprobe_mode,
-               ~is_edited,
-               ~statics_mode,
-               ~queue_worker=Some(queue_worker("prelude")),
-               ~stitch=_ =>
-               just_prelude_term
-             ),
-        lemmas:
-          model.cells.lemmas
-          |> CellEditor.Update.calculate(
-               ~settings,
-               ~autoprobe_mode,
-               ~is_edited,
-               ~statics_mode,
-               ~queue_worker=Some(queue_worker("lemmas")),
-               ~stitch=_ =>
-               stitched_scratch
-             ),
-        theorem:
-          model.cells.theorem
-          |> CellEditor.Update.calculate(
-               ~settings,
-               ~autoprobe_mode,
-               ~is_edited,
-               ~statics_mode,
-               ~queue_worker=Some(queue_worker("theorem")),
-               ~stitch=_ =>
-               stitched_theorem
-             ),
+    let prelude =
+      model.cells.prelude
+      |> CellEditor.Update.calculate(
+           ~settings,
+           ~autoprobe_mode,
+           ~is_edited,
+           ~statics_mode,
+           ~queue_worker=Some(queue_worker("prelude")),
+           ~stitch=_ =>
+           just_prelude_term
+         );
+    let lemmas =
+      model.cells.lemmas
+      |> CellEditor.Update.calculate(
+           ~settings,
+           ~autoprobe_mode,
+           ~is_edited,
+           ~statics_mode,
+           ~queue_worker=Some(queue_worker("lemmas")),
+           ~stitch=_ =>
+           stitched_scratch
+         );
+    let model = {
+      ...model,
+      cells: {
+        ...model.cells,
+        prelude,
+        lemmas,
+      },
+    };
+    let theorem =
+      switch (Model.redefinitions(model)) {
+      | None =>
+        model.cells.theorem
+        |> CellEditor.Update.calculate(
+             ~settings,
+             ~autoprobe_mode,
+             ~is_edited,
+             ~statics_mode,
+             ~queue_worker=Some(queue_worker("theorem")),
+             ~stitch=_ =>
+             stitched_theorem
+           )
+      /* The steps of a proof are looked for again in the goal, and one that is
+         not found is dropped. While the lemmas change what the goal means, the
+         proof stays that of the last lemmas that did not, and only the editor
+         follows the caret. */
+      | Some(_) =>
+        let { editor, result }: CellEditor.Model.t = model.cells.theorem;
+        {
+          editor:
+            CodeEditable.Update.calculate(
+              ~settings,
+              ~autoprobe_mode,
+              ~is_edited,
+              ~statics_mode=Defer,
+              ~stitch=_ => stitched_theorem,
+              ~dynamics=EvalResult.Model.dynamics(result),
+              ~is_dynamic_term=false,
+              editor,
+            ),
+          result,
+        };
       };
 
     // Send to worker
@@ -395,7 +463,10 @@ module Update = {
 
     {
       ...model,
-      cells,
+      cells: {
+        ...model.cells,
+        theorem,
+      },
     };
   };
 };
@@ -548,6 +619,7 @@ module View = {
         model.cells.prelude,
       );
 
+    let redefinitions = Model.redefinitions(model);
     let lemmas_view =
       CellEditor.View.view(
         ~globals,
@@ -561,7 +633,29 @@ module View = {
           },
         ~inject=a => inject(Lemmas(a)),
         ~result_kind=`NoTheorems,
-        ~caption=CellCommon.caption("Lemmas / Scratch Space"),
+        ~caption=
+          Virtual_dom.Vdom.Node.div([
+            CellCommon.caption("Lemmas / Scratch Space"),
+            ...Option.to_list(redefinitions)
+               |> List.map(~f=message =>
+                    WebUtil.div_c(
+                      "cell-error",
+                      List.map(
+                        message,
+                        ~f=
+                          fun
+                          | Redefinitions.Text(s) =>
+                            Virtual_dom.Vdom.Node.text(s)
+                          /* As a name in the label of a step */
+                          | Code(s) =>
+                            WebUtil.span_c(
+                              "substituted-var",
+                              [Virtual_dom.Vdom.Node.text(s)],
+                            ),
+                      ),
+                    )
+                  ),
+          ]),
         ~lines=true,
         model.cells.lemmas,
       );
@@ -578,7 +672,9 @@ module View = {
           | _ => None
           },
         ~inject=a => inject(Theorem(a)),
-        ~result_kind=`JustTheorems,
+        /* The proof is kept, and shown again for the goal as it was. */
+        ~result_kind=
+          Option.is_some(redefinitions) ? `NoResults : `JustTheorems,
         ~caption=CellCommon.caption("Theorem (Prove-Only)"),
         ~lines=true,
         model.cells.theorem,
@@ -587,7 +683,16 @@ module View = {
     let score_view =
       Grading.score_view(
         Theorems.Model.get_score(model.cells.theorem.result.theorems)
-        |> Option.value(~default=(Float.nan, Float.nan)),
+        |> Option.value(~default=(Float.nan, Float.nan))
+        |> (
+          ((earned, total)) =>
+            switch (redefinitions) {
+            | None => (earned, total)
+            /* There is a theorem to prove, though none is known yet when the
+               page was loaded with these lemmas. */
+            | Some(_) => (0., Float.(total >= 1.) ? total : 1.)
+            }
+        ),
       );
 
     [

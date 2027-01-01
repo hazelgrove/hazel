@@ -1879,6 +1879,68 @@ let chat_system_tests = {
   ];
 };
 
+/* The sidebar tab identifies the same coding agent as a chat reply. */
+let filbert_tab = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let page =
+    Test_Undo.mk_model()
+    |> History.Update.calculate(
+         ~schedule_action=_ => (),
+         ~is_edited=false,
+         ~dynamics=false,
+       )
+    |> Test_EditSequence.page_node
+    |> H.unsafe_convert_exn;
+  let tab = H.select_first_exn(page, ~selector=".assistant-button .tab");
+  let icon = H.select_first_exn(tab, ~selector="svg");
+  let expected = Icons.filbert |> H.unsafe_convert_exn |> H.to_string_html;
+  check_string("chat icon", expected, H.to_string_html(icon));
+  check(
+    option(string),
+    "tab title",
+    Some("Open Filbert, Hazel’s coding agent"),
+    Test_ProbeDrawer.attribute(tab, "title"),
+  );
+};
+
+/* The model picker only shows the free-model note with a loaded catalogue. */
+let filbert_footnote = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let model: OpenRouter.AvailableLLMs.Model.llm_info = {
+    id: "local",
+    name: "Local",
+    pricing: {
+      prompt: "0",
+      completion: "0",
+    },
+    context_length: None,
+    supports_reasoning: false,
+  };
+  let settings = Settings.Model.init;
+  let agent_globals = {
+    ...settings.agent_globals,
+    available_llms: [model],
+  };
+  let globals =
+    Globals.Model.init(
+      ~settings={
+        ...settings,
+        agent_globals,
+      },
+      (),
+    );
+  let note =
+    AgentMainMenuView.view(~globals, ~signal=_ => Ui_effect.Ignore)
+    |> H.unsafe_convert_exn
+    |> H.select_first_exn(~selector=".llm-free-footnote")
+    |> H.inner_text;
+  check_bool(
+    "free-model note names Filbert",
+    true,
+    String.is_substring(note, ~substring="Filbert"),
+  );
+};
+
 let tests = (
   "Agent UX",
   slash_command_tests
@@ -1898,5 +1960,9 @@ let tests = (
   @ api_error_format_tests
   @ stream_accumulator_tests
   @ http_failure_tests
-  @ streaming_markdown_tests,
+  @ streaming_markdown_tests
+  @ [
+    test_case("sidebar identifies Filbert", `Quick, filbert_tab),
+    test_case("model picker names Filbert", `Quick, filbert_footnote),
+  ],
 );

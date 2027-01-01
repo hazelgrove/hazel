@@ -57,6 +57,7 @@ let alias_entry = (code: string, name: string): Ctx.tvar_entry =>
         | TVarEntry(_)
         | VarEntry(_)
         | ConstructorEntry(_)
+        | TheoremEntry(_)
         | LivelitEntry(_) => None
         }
       )
@@ -65,6 +66,16 @@ let alias_entry = (code: string, name: string): Ctx.tvar_entry =>
   |> Option.value_or_thunk(~default=() =>
        failf("no alias entry for %s", name)
      );
+
+/* The entry statics gives the value [name] in [code] */
+let value_entry = (code: string, name: string): Ctx.var_entry =>
+  Id.Map.fold(
+    statics(parse_exp(code)),
+    ~init=None,
+    ~f=(~key as _, ~data as info, found) =>
+    Option.first_some(found, Ctx.lookup_var(Info.ctx_of(info), name))
+  )
+  |> Option.value_or_thunk(~default=() => failf("no value %s", name));
 
 /* A recursive alias of two parameters: stored as
    `Rec(Tree, TypAbs((a, b), body))`. */
@@ -136,6 +147,55 @@ let tests = (
   "ContextInspector",
   [
     test_case(
+      "only the stepper's dollar names stay hidden",
+      `Quick,
+      () => {
+        List.iter(
+          ["$foo", "$e", "$v", "$Meta"],
+          ~f=name => {
+            let code = "let " ++ name ++ " = 1 in " ++ name ++ " + 1";
+            check(
+              list(string),
+              code,
+              [name ++ ":Int"],
+              types_at(code, ~at=name, [name ++ ":"]),
+            );
+          },
+        );
+        let builtins = Builtins.ctx_init(Some(Int));
+        let filtered = Ctx.filter_stepper_filter_variables(builtins);
+        check(
+          bool,
+          "stepper type present",
+          true,
+          Option.is_some(Ctx.lookup_tvar_as_written(builtins, "$Meta")),
+        );
+        check(
+          bool,
+          "stepper type",
+          true,
+          Option.is_none(Ctx.lookup_tvar_as_written(filtered, "$Meta")),
+        );
+        List.iter(
+          ["$e", "$v"],
+          ~f=name => {
+            check(
+              bool,
+              name,
+              true,
+              Option.is_some(Ctx.lookup_ctr(builtins, name)),
+            );
+            check(
+              bool,
+              name,
+              true,
+              Option.is_none(Ctx.lookup_ctr(filtered, name)),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
       "a multi-binder recursive alias shows its head and its self-reference",
       `Quick,
       () => {
@@ -162,7 +222,7 @@ let tests = (
         check(
           string,
           "rendered entry",
-          "type Other = rec Tree -> (abs a, b -> (+ Leaf(a) + Node(b, Tree(a, b))))",
+          "type Other = rec Tree -> abs a, b -> (+ Leaf(a) + Node(b, Tree(a, b)))",
           render(TVarEntry(other)),
         );
       },
@@ -179,7 +239,7 @@ let tests = (
         check(
           string,
           "rendered entry",
-          "type Tree = rec Tree -> (abs a, b -> (+ Leaf(a) + Node(b, Tree(a, b))))",
+          "type Tree = rec Tree -> abs a, b -> (+ Leaf(a) + Node(b, Tree(a, b)))",
           render(TVarEntry(other)),
         );
       },
@@ -195,9 +255,11 @@ let tests = (
             expected,
             render(TVarEntry(alias_entry(exporting, name))),
           );
-        shows(
+        check(
+          string,
           "M",
-          "type M = (F=(abs a -> (+ N + C(a))), I=(+ N + C(Int)), P=(abs a, b -> (a, b)), D=(abs d -> (Int, d)), L=(rec L -> (abs a -> (+ Nil + Cons(a, L(a))))), LI=(rec L -> (abs a -> (+ Nil + Cons(a, L(a)))))(Int))",
+          "M : { type F = abs a -> (+ N + C(a)); type I = F(Int); type P = abs a, b -> (a, b); type D = P(Int, _); type L = rec L -> abs a -> (+ Nil + Cons(a, L(a))); type LI = L(Int) }",
+          render(VarEntry(value_entry(exporting, "M"))),
         );
         /* Applying them expands no name. */
         shows("T", "type T = M.I");
@@ -260,6 +322,7 @@ let tests = (
                 | TVarEntry(_)
                 | VarEntry(_)
                 | ConstructorEntry(_)
+                | TheoremEntry(_)
                 | LivelitEntry(_) => None
                 }
               )

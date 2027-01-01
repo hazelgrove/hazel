@@ -2,6 +2,21 @@ open Virtual_dom.Vdom;
 open Node;
 open Util.WebUtil;
 
+/* Only the very alias being defined binds these recursive uses. */
+let alias_body = (tvar, id, ty) =>
+  switch (Language.Typ.written_term(ty)) {
+  | Rec(binder, body)
+      when
+        Option.equal(
+          Language.TyVar.equal,
+          Language.TPat.tyvar_of_utpat(binder),
+          Some(tvar),
+        )
+        && Language.Id.equal(Language.TPat.rep_id(binder), id) => body
+  /* Not this alias's own `rec` wrapper: show the type as it is. */
+  | _ => ty
+  };
+
 /* Inline `span` (not a `div`) so an alias name placed alongside
    another inline node — e.g. the `type` keyword — sits on the same
    line. The parent `.context-entry` is `display: flex` so it
@@ -27,6 +42,7 @@ let typ_of = (entry: Language.Ctx.entry): option(CodeViewable.own_typ) =>
       typ,
       of_constructor: true,
     })
+  | TheoremEntry(_)
   | TVarEntry({ kind: Abstract | Called(_), _ }) => None
   };
 
@@ -63,6 +79,7 @@ let context_entry_view =
       ({ name: tvar, id, kind, typ_kind, _ }: Language.Ctx.tvar_entry)
       : list(Node.t) => {
     let name = Language.TyVar.written(tvar);
+    let ctx = Language.Naming.defining(ctx, tvar);
     switch (kind) {
     | Abstract
     | Called(_) => [
@@ -71,20 +88,8 @@ let context_entry_view =
         Kind.view(~globals, ~ctx, ~typ_kind, kind),
       ]
     | Singleton(ty) =>
-      let unwrapped =
-        switch (Language.Typ.term_of(ty)) {
-        | Rec(binder, body)
-            when
-              Option.equal(
-                Language.TyVar.equal,
-                Language.TPat.tyvar_of_utpat(binder),
-                Some(tvar),
-              )
-              && Language.Id.equal(Language.TPat.rep_id(binder), id) => body
-        /* Not this alias's own `rec` wrapper: show the type as it is. */
-        | _ => ty
-        };
-      switch (Language.Typ.term_of(unwrapped)) {
+      let unwrapped = alias_body(tvar, id, ty);
+      switch (Language.Typ.written_term(unwrapped)) {
       | TypAbs(binder, body) => [
           div_name([
             typ_keyword,
@@ -116,7 +121,7 @@ let context_entry_view =
       | _ => [
           div_name([typ_keyword, alias_view(name)]),
           div_c("seperator", [text("=")]),
-          view_type(unwrapped),
+          view_type(~ctx, unwrapped),
         ]
       };
     };
@@ -137,7 +142,7 @@ let context_entry_view =
     div(
       ~attrs,
       [
-        div_name([text(name)]),
+        div_name([text(Language.TyVar.written(name))]),
         div_c("seperator", [text(":")]),
         ...own_type(),
       ],
@@ -155,6 +160,18 @@ let context_entry_view =
         div_name([text("^" ++ name)]),
         div_c("seperator", [text(":")]),
         ...own_type(),
+      ],
+    )
+  | TheoremEntry({ name, _ }) =>
+    div(
+      ~attrs=[
+        Attr.on_click(_ => globals.inject_global(jump_to(entry))),
+        clss(["context-entry", "code"]),
+      ],
+      [
+        div_name([text(name)]),
+        div(~attrs=[clss(["seperator"])], [text(":")]),
+        text("theorem"),
       ],
     )
   };

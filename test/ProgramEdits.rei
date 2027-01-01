@@ -31,8 +31,11 @@ type edit =
   | Type(int, change, place)
   /* the name of a module's type replaced by what it stands for */
   | Spell_out(int)
+  | Break_signature(int, string, bool)
   /* a number or pattern literal, and whether to edit a derivation term */
   | Number(int, bool)
+  /* Erase a binder or fill a pattern hole with a name or wildcard. */
+  | Binder(int, option(string))
   | Label(int, Label.term)
   /* a variable, and whether its uses are renamed too */
   | Rename(int, bool)
@@ -45,7 +48,11 @@ type edit =
   | Apply(int)
   /* an expression replaced by a literal, mostly of another type, and often
      the body of a function or an entry without a label */
-  | Misplace(int);
+  | Misplace(int)
+  /* Change only a module boundary or the identity used by a call. */
+  | Reseal(int)
+  | Move_member(int)
+  | Redirect(int);
 
 let gen: QCheck.Gen.t(edit);
 let show: edit => string;

@@ -1,6 +1,5 @@
 open Language;
 open Language.Statics;
-open HighLevelNodeMap.Public;
 open Poly;
 
 /*
@@ -20,26 +19,29 @@ open Poly;
 
 module Local = {
   module Utils = {
-    let get_individual_ids_of_let = (term: Info.t): (Id.t, Id.t, Id.t) => {
+    /* The definition a `let` or a binding item folds to; type definitions
+       are not folded. */
+    let def_id_of_binding = (term: Info.t): option(Id.t) =>
       switch (term) {
-      | InfoExp({ user_term: term, _ }) =>
-        switch (Exp.term_of(term)) {
-        | Let(pat, def, body) => (
-            Pat.rep_id(pat),
-            Exp.rep_id(def),
-            Exp.rep_id(body),
-          )
-        // We won't fold/abstract away type definitions, so no need for this helper to handle them yet
-        | _ => (Id.invalid, Id.invalid, Id.invalid)
+      | InfoExp({ user_term, _ }) =>
+        switch (Exp.term_of(user_term)) {
+        | Let(_, def, _)
+        | ModuleExp(_, def, _) => Some(Exp.rep_id(def))
+        | _ => None
         }
-      | _ => (Id.invalid, Id.invalid, Id.invalid)
+      | InfoMod({ user_term, _ }) =>
+        Option.bind(Mod.def(user_term), ~f=Any.is_exp)
+        |> Option.map(~f=Exp.rep_id)
+      | InfoDrv(_)
+      | InfoPat(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoSig(_)
+      | InfoHyp(_)
+      | InfoMPat(_)
+      | InfoLabel(_)
+      | Secondary(_) => None
       };
-    };
-
-    let get_def_id_of_let = (term: Info.t): Id.t => {
-      let (_, def, _) = get_individual_ids_of_let(term);
-      def;
-    };
   };
 
   module ViewUtils = {
@@ -115,9 +117,8 @@ module Local = {
         (~z: Zipper.t, ~ids: list(Id.t), ~info_map: Id.Map.t(Info.t), ~root) => {
       let def_ids =
         List.filter_map(ids, ~f=(id: Id.t) =>
-          Id.Map.find(info_map, id) |> Option.map(~f=Utils.get_def_id_of_let)
-        )
-        |> List.filter(~f=(id: Id.t) => id != Id.invalid);
+          Option.bind(Id.Map.find(info_map, id), ~f=Utils.def_id_of_binding)
+        );
       collapse_terms(~z, ~ids=def_ids, ~root);
     };
   };
@@ -166,7 +167,7 @@ module Local = {
           editor: Editor.t,
           agent_context: AgentContext.Model.t,
         )
-        : Zipper.t => {
+        : (Zipper.t, AgentContext.Model.t) => {
       let z = editor.state.zipper;
       /* callers that already hold this program's statics pass them: a
          fresh run here was most of a tool call's cost */
@@ -175,50 +176,59 @@ module Local = {
         | Some(m) => m
         | None => CompositionGo.Public.mk_statics(z)
         };
-      switch (HighLevelNodeMap.build(z, info_map)) {
-      | None => z
-      | Some(node_map) =>
-        let all_top_level_ids =
-          Id.Map.to_alist(node_map) |> List.map(~f=fst);
-        let expanded_ids =
-          List.filter_map(
-            ~f=(path: string) => path_to_id_opt(node_map, path),
-            agent_context.expanded_paths,
-          );
-        let ids_to_collapse =
-          all_top_level_ids
-          |> List.filter(~f=(id: Id.t) =>
-               !List.mem(expanded_ids, id, ~equal=Poly.equal)
-             );
+      let node_map = AgentContext.Utils.nodes(z, info_map);
+      let (view, ids) =
+        AgentContext.Utils.freshen_paths(agent_context, node_map);
+      /* A folded ancestor would hide the requested member. */
+      let expanded_ids =
+        List.concat_map(ids, ~f=id =>
+          HighLevelNodeMap.find(node_map, id).path
+        )
+        |> Id.Set.of_list;
+      let ids_to_collapse =
+        Id.Map.keys(node_map)
+        |> List.filter(~f=id => !Id.Set.mem(expanded_ids, id));
+      let folded =
         ViewUtils.collapse_definitions(
           ~z,
           ~ids=ids_to_collapse,
           ~info_map,
           ~root=editor.root,
         );
-      };
+      (folded, view);
     };
 
-    let print =
+    let print_with_view =
         (
           ~probe_map: Language.Sample.Map.t=Language.Sample.Map.empty,
           ~info_map: option(Statics.Map.t)=?,
           editor: Editor.t,
           agent_context: AgentContext.Model.t,
         )
-        : string => {
-      let z' = zipper_for_agent_context(~info_map?, editor, agent_context);
+        : (string, AgentContext.Model.t) => {
+      let (z', view) =
+        zipper_for_agent_context(~info_map?, editor, agent_context);
       let has_probes = !List.is_empty(z'.refractors.manuals);
-      if (has_probes) {
-        ProbeText.of_zipper(~projector_to_segment, ~probe_map, z');
-      } else {
-        print_zipper(z');
-      };
+      let text =
+        if (has_probes) {
+          ProbeText.of_zipper(
+            ~projector_to_segment,
+            ~info_map?,
+            ~probe_map,
+            z',
+          );
+        } else {
+          print_zipper(z');
+        };
+      (text, view);
     };
+
+    let print = (~probe_map=?, ~info_map=?, editor, view) =>
+      fst(print_with_view(~probe_map?, ~info_map?, editor, view));
 
     let segment_for_agent_context =
         (editor: Editor.t, agent_context: AgentContext.Model.t): Segment.t => {
-      let z' = zipper_for_agent_context(editor, agent_context);
+      let (z', _) = zipper_for_agent_context(editor, agent_context);
       Select.all(z').selection.content;
     };
   };
@@ -227,6 +237,7 @@ module Local = {
 module Public = {
   let print_segment = Local.Printer.print_segment;
   let print = Local.Printer.print;
+  let print_with_view = Local.Printer.print_with_view;
   [@for_tests]
   let print_zipper = Local.Printer.print_zipper;
   let segment_for_agent_context = Local.Printer.segment_for_agent_context;

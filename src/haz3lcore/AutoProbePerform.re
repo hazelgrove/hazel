@@ -25,13 +25,33 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
 
   let probe_for_piece = (id: Id.t): option(Id.t) =>
     switch (Statics.Map.lookup(id, statics)) {
-    | Some(InfoExp({ user_term: { term: Let(_, def, _), _ }, _ })) =>
+    | Some(
+        InfoExp({
+          user_term: { term: Let(_, def, _) | ModuleExp(_, def, _), _ },
+          _,
+        }),
+      ) =>
       Some(IdTagged.rep_id(def))
+    | Some(InfoMod({ user_term, _ })) =>
+      switch (Mod.def(user_term)) {
+      | Some(Exp(def)) => Some(Exp.rep_id(def))
+      | _ => None
+      }
     | Some(InfoExp({ user_term: { term: Seq(e1, _), _ }, _ })) =>
       Some(IdTagged.rep_id(e1))
     | Some(InfoExp({ user_term: { term: TyAlias(_), _ }, _ })) => None
     | Some(InfoExp({ user_term, _ })) => Some(IdTagged.rep_id(user_term))
     | _ => None
+    };
+
+  /* A module's items are separate definitions, like a chain of lets. */
+  let rec module_literal = (e: Exp.t) =>
+    switch (e.term) {
+    | Module(_) => true
+    | Parens(inner)
+    | Projector(_, inner)
+    | Asc(inner, _) => module_literal(inner)
+    | _ => false
     };
 
   let find_target = (starting_id: Id.t, ancestors: list(Id.t)): option(Id.t) => {
@@ -48,11 +68,30 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
             List.nth_exn(ancestors, idx - 1);
           };
         switch (Statics.Map.lookup(anc_id, statics)) {
-        | Some(InfoExp({ user_term: { term: Let(_, def, body), _ }, _ })) =>
-          if (Id.equal(child_id, IdTagged.rep_id(body))) {
+        | Some(InfoExp({ user_term, _ })) when module_literal(user_term) =>
+          walk(idx - 1)
+        | Some(
+            InfoExp({
+              user_term:
+                { term: Let(_, def, body) | ModuleExp(_, def, body), _ },
+              _,
+            }),
+          ) =>
+          if (Id.equal(child_id, Exp.rep_id(body))
+              || Id.equal(child_id, Exp.rep_id(def))
+              && module_literal(def)) {
             walk(idx - 1);
           } else {
-            Some(IdTagged.rep_id(def));
+            Some(Exp.rep_id(def));
+          }
+        | Some(InfoMod({ user_term, _ })) =>
+          switch (Mod.def(user_term)) {
+          | Some(Exp(def))
+              when
+                Id.equal(child_id, Exp.rep_id(def)) && module_literal(def) =>
+            walk(idx - 1)
+          | Some(Exp(def)) => Some(Exp.rep_id(def))
+          | _ => None
           }
         | Some(InfoExp({ user_term: { term: Seq(e1, e2), _ }, _ })) =>
           let e1_id = IdTagged.rep_id(e1);
@@ -137,8 +176,6 @@ let current_toplevel_def =
     (info_map: Statics.Map.t, z: Zipper.t): option(Id.t) => {
   let try_id = id => toplevel_def_body_id(~statics=info_map, ~id);
 
-  let from_indicated = () => Option.bind(Indicated.index(z), ~f=try_id);
-
   let from_left = () => {
     let (l_sibs, _) = ZipperBase.sibs_with_sel(z);
     /* trim right-end secondaries, then take the last piece (nearest non-secondary on the left). */
@@ -157,8 +194,12 @@ let current_toplevel_def =
       try_id(ancestor.id)
     );
 
-  [from_indicated, from_right, from_left, from_ancestor]
-  |> List.find_map(~f=f => f());
+  /* An indicated type can have no probe. Falling back to the braces there
+     would probe the whole module while editing a type declaration. */
+  switch (Indicated.index(z)) {
+  | Some(id) when Id.Map.mem(info_map, id) => try_id(id)
+  | _ => [from_right, from_left, from_ancestor] |> List.find_map(~f=f => f())
+  };
 };
 
 /* Program root id: the single `All`-mode anchor (expands to one probe per row).
@@ -224,11 +265,16 @@ let update_autoprobe =
         )
       }
     | Caret =>
-      let current_def = current_toplevel_def(info_map, z);
+      /* Statics can lag an edit; ignore anchors from stale info_map whose
+         syntax was just deleted so autoprobe_target does not retain them. */
+      let live = ProbePerform.live_target(~syntax);
+      let current_def =
+        current_toplevel_def(info_map, z) |> Option.filter(~f=live);
       /* Function-sugar: also anchor the param patterns so params are probed on the header line(s). */
       let current_params =
         Option.value_map(current_def, ~default=[], ~f=def_id =>
           ProbePerform.function_sugar_param_anchors(info_map, def_id)
+          |> List.filter(~f=live)
         );
       let anchors = Option.to_list(current_def) @ current_params;
       /* def body carries cursor following (gated on auto_focus); the param anchor is added without it, keeping focus on the body's first sample. */

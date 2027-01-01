@@ -29,7 +29,7 @@ change-deps:
 	opam update
 	opam install dune  # a new switch has only the compiler; no-op otherwise
 	dune build hazel.opam
-	LC_ALL=C opam install ./hazel.opam --deps-only --with-test --with-doc
+	LC_ALL=C opam install ./hazel.opam --deps-only --with-test --with-doc --with-dev-setup
 	opam lock .
 	sed -i'.old' '/host-/d' hazel.opam.locked  # remove host- lines which are arch-specific. Not using -i '' because of portability issues https://stackoverflow.com/questions/4247068/sed-command-with-i-option-failing-on-mac-but-works-on-linux
 	@if [ -z "$$SKIP_OPAM_REPO_BUMP" ] && ! git diff --quiet HEAD -- hazel.opam.locked; then \
@@ -70,10 +70,10 @@ watch-release: setup-instructor
 	dune build @src/fmt --auto-promote src --profile release --watch
 
 release: setup-instructor
-	dune build @src/fmt --auto-promote src --profile release
-
 release-student: setup-student
-	dune build @src/fmt --auto-promote src --profile dev # Uses dev profile for performance reasons. It may be worth it to retest since the ocaml upgrade
+
+release release-student:
+	dune build @src/fmt --auto-promote src --profile release
 
 echo-html-dir:
 	@echo $(HTML_DIR)
@@ -182,7 +182,8 @@ ci-coverage:
 # the tests but breaks deep self tail calls under js_of_ocaml.
 ci-check:
 	scripts/check_ppx_fuse_fun.sh
-	dune build @check --profile release
+	dune build @check scripts/check_typ.exe --profile release
+	bash scripts/check-typ.sh
 
 # The nightly extended run (.github/workflows/extended-tests.yml). QCHECK_LONG
 # puts qcheck-core in long mode, where it multiplies every ~count, max_gen and

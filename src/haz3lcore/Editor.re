@@ -19,6 +19,11 @@ module Model = {
   type t = {
     root: Sort.t,
     state,
+    pending_edit: bool,
+    /* Share the term index from before the first edit with retained
+       samples. Like syntax, this is editor-local and never persisted. */
+    [@opaque]
+    sample_source: option((Dynamics.Map.t, Id.Map.t(Any.t))),
     [@opaque]
     syntax: CachedSyntax.t /* Calculated */
   };
@@ -29,6 +34,8 @@ module Model = {
       zipper,
       col_target: None,
     },
+    pending_edit: false,
+    sample_source: None,
     syntax: CachedSyntax.init(zipper),
   };
 
@@ -159,7 +166,7 @@ module Update = {
         a: Action.t,
         old_statics: CachedStatics.t,
         old_dynamics: Dynamics.Map.t,
-        { state, syntax, root }: Model.t,
+        { state, syntax, root, sample_source, _ }: Model.t,
       )
       : Action.Result.t(Model.t) => {
     open Result.Syntax;
@@ -190,6 +197,8 @@ module Update = {
         zipper,
       },
       syntax,
+      sample_source,
+      pending_edit: Action.is_edit(a),
     };
   };
 
@@ -200,16 +209,15 @@ module Update = {
         ~is_edited,
         statics: CachedStatics.t,
         new_dynamics: Dynamics.Map.t,
-        { syntax, state, root }: Model.t,
+        { syntax, state, root, pending_edit, sample_source }: Model.t,
       )
       : Model.t => {
-    /* 1. Recalculate the autocomplete buffer if necessary.
-     * Uses ci_for_completion (which prefers the left-neighbor tile,
-     * falling back to ci_of) so that the automatic post-edit buffer
-     * recompute is consistent with Perform.go's explicit
-     * Buffer(Set(TyDi)) path. */
+    /* Recalculating the page on undo or redo also sets is_edited.
+       Only a fresh edit in this editor should request a suggestion or
+       move the probe cursor to the indicated term. */
+    let edited_here = pending_edit && is_edited;
     let zipper =
-      if (settings.assist && settings.statics && is_edited) {
+      if (edited_here && settings.assist && settings.statics) {
         Buffer.set_tydi_buffer(
           Indicated.ci_for_completion(state.zipper, statics.info_map),
           state.zipper,
@@ -222,6 +230,7 @@ module Update = {
      * input changes (info_map/dyn_map/elaborated refs) and chooses
      * between full `mk`, shape-only refresh, or cheap selection-only
      * update — so callers don't need to plumb "statics changed" signals. */
+    let before = syntax.semantic_terms;
     let syntax = is_edited ? CachedSyntax.mark_old(syntax) : syntax;
     let syntax =
       CachedSyntax.calculate(
@@ -238,7 +247,7 @@ module Update = {
      *    refractors (manuals/ephemerals). */
     let zipper =
       ProbeFocus.editor_effects(
-        ~is_edited,
+        ~is_edited=edited_here,
         ~syntax,
         ~info_map=statics.info_map,
         ~dynamics=new_dynamics,
@@ -273,6 +282,30 @@ module Update = {
         );
       };
 
+    /* Pending evaluation reuses the same map. Even a second alignment
+       pass can select a sample from a call deleted by an earlier edit. */
+    let sample_source =
+      switch (sample_source) {
+      | Some((samples, _)) when phys_equal(samples, new_dynamics) => sample_source
+      | None
+      | Some(_) =>
+        edited_here && !Id.Map.is_empty(new_dynamics)
+          ? Some((new_dynamics, Lazy.force(before))) : None
+      };
+    let focus = zipper.refractors.sample_focus;
+    let zipper =
+      (edited_here || Option.is_some(sample_source))
+      && (
+        !List.is_empty(focus.call_stack)
+        || Option.is_some(focus.pinned_stack)
+      )
+        ? ProbeFocus.after_edit(
+            ~sample_terms=?Option.map(sample_source, ~f=snd),
+            ~before=Lazy.force(before),
+            ~after=Lazy.force(syntax.semantic_terms),
+            zipper,
+          )
+        : zipper;
     Model.{
       root,
       state: {
@@ -280,6 +313,8 @@ module Update = {
         zipper,
       },
       syntax,
+      sample_source,
+      pending_edit: false,
     };
   };
 };

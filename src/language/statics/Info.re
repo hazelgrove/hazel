@@ -45,6 +45,9 @@ type label_inference('a) =
   | MultiLabelInference({
       reordered: bool,
       introduced_labels: list(LabeledTuple.label),
+      /* The values of the entries, by their ids, in the order of the fields
+         they were matched with. */
+      matched: list(Id.t),
     });
 
 /* That of a value lifted into a tuple of each of [labels], one in the other,
@@ -71,11 +74,13 @@ let singleton_label_inferences =
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type program = {
   program_term: Exp.t, /* The expression with this id there */
-  /* The casts and the fixpoint that statics put around it, outermost first.
-     Each has an id of its own that is in no syntax. So it has no Info, which
-     the lists of errors and the cursor would come upon, but is kept here. */
+  /* Casts, fixpoints and singleton tuples inserted around the expression,
+     outermost first. Each has a stable id for reuse. They have no Info
+     of their own for the cursor or the error list. */
   inserted: list(Exp.t),
-  co_ctx: CoCtx.t, /* At least the names that program_term depends on */
+  /* At least the names that program_term depends on. Only the keys
+     matter here. For use sites, read the expression's own co_ctx. */
+  co_ctx: CoCtx.t,
   probe_targets: SubexpProbeTargets.t /* At least the probes inside it */
 };
 
@@ -96,6 +101,12 @@ type exp = {
      are the `typfun`'s, the context around that. */
   typ_ctx: Ctx.t,
   ana: Typ.t, /* Parental type expectations  */
+  /* For a containing module still being checked. Where the expression
+     disagrees with its signature, its type as defined and with those
+     members left unknown to the items that follow. */
+  disputed: option((Typ.t, Typ.t)),
+  /* Which thing it is, and which its parts are (Path). */
+  known: Known.t,
   elab_syn_ty: Typ.t, /* Synthesized type of the elaborated expression */
   syn_ty: Typ.t, /* Synthesized type of the user's expression, errors included */
   marks: list(Mark.t), /* Error marks from statics */
@@ -114,7 +125,8 @@ type pat = {
   elab_term: Pat.t,
   ancestors,
   ctx: Ctx.t,
-  co_ctx: CoCtx.t,
+  co_ctx: CoCtx.t, /* of the pattern's scope */
+  typ_co_ctx: CoCtx.t, /* what the types written in the pattern use */
   probe_targets: SubexpProbeTargets.t, /* Equality witness for incremental eval cache invalidation */
   ana: Typ.t,
   syn_ty: Typ.t, /* What the pattern demands on its own, built from its parts' syn_ty */
@@ -131,14 +143,17 @@ type pat = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type typ = {
   user_term: Typ.t,
+  ty: Typ.t, /* the type the annotation denotes: [user_term] closed (TypeDecl.close) */
   ancestors,
   ctx: Ctx.t,
+  /* What the type uses of the values in scope: the modules its paths start at,
+     and what the expressions in it use. */
+  co_ctx: CoCtx.t,
   expects: TypExpectation.t,
   typ_kind: TypKind.t,
   cls: Cls.t,
   marks: list(Mark.t),
-  message: option(Message.t), /* Some(TypOk(_)) when marks = [] */
-  warnings: list(Warning.list_item),
+  message: option(Message.t) /* Some(TypOk(_)) when marks = [] */
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -146,10 +161,10 @@ type tpat = {
   user_term: TPat.t,
   ancestors,
   ctx: Ctx.t,
+  co_ctx: CoCtx.t, /* what the terms in a hole in it use */
   cls: Cls.t,
   marks: list(Mark.t),
-  message: option(Message.t), /* Some(TPatOk(_)) when marks = [] */
-  warnings: list(Warning.list_item),
+  message: option(Message.t) /* Some(TPatOk(_)) when marks = [] */
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -160,6 +175,10 @@ type mod_ = {
   sort: Sort.t,
   ctx: Ctx.t,
   ancestors,
+  marks: list(Mark.t),
+  ty: option(Typ.t), /* of the binder a let or module item declares; a type item's definition */
+  co_ctx: CoCtx.t, /* of the item and the items after it, its bindings consumed */
+  scope_co_ctx: CoCtx.t /* of the items after it, which its bindings scope over */
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -171,14 +190,27 @@ type sig_ = {
   ctx: Ctx.t,
   ancestors,
   marks: list(Mark.t),
+  member: option(Sig.member) /* the member the item declares, as [ctx] names its types */
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type mpat = {
+  in_signature: bool,
   id: Id.t,
   user_term: MPat.t,
   cls: Cls.t,
   sort: Sort.t,
+  ctx: Ctx.t,
+  ancestors,
+  marks: list(Mark.t),
+};
+
+/* The name of a fact has no type. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type hyp = {
+  id: Id.t,
+  user_term: Hyp.t,
+  cls: Cls.t,
   ctx: Ctx.t,
   ancestors,
   marks: list(Mark.t),
@@ -191,11 +223,11 @@ type label = {
   ctx: Ctx.t,
   ancestors,
   marks: list(Mark.t),
-  /* Available labels when in dot-access position */
-  dot_labels: list(string),
-  /* Those of them that name a type function where a type is expected, and so
-     are to be applied */
-  labels_to_apply: list(string),
+  /* Available labels when in dot-access position. Made when they are shown: each
+     dot after a module can offer all that is in it. */
+  dot_labels: lazy_t(list(string)),
+  /* Type functions in a type, and constructors with payloads. */
+  labels_to_apply: lazy_t(list(string)),
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -216,6 +248,7 @@ type t =
   | InfoTPat(tpat)
   | InfoMod(mod_)
   | InfoSig(sig_)
+  | InfoHyp(hyp)
   | InfoMPat(mpat)
   | InfoLabel(label)
   | Secondary(secondary);
@@ -225,13 +258,13 @@ type t =
 let sort_of: t => Sort.t =
   fun
   | InfoDrv(drv) => Drv(DrvInfo.sort_of(drv))
-  | InfoExp({ cls: Mod(_), _ }) => Mod
   | InfoExp(_) => Exp
   | InfoPat(_) => Pat
   | InfoTyp(_) => Typ
   | InfoTPat(_) => TPat
   | InfoMod(_) => Mod
   | InfoSig(_) => Sig
+  | InfoHyp(_) => Hyp
   | InfoMPat(_) => MPat
   | InfoLabel(_) => Label
   | Secondary(s) => s.sort;
@@ -251,6 +284,7 @@ let refine_sort_from_mold =
     | Some(
         InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
         InfoSig(_) |
+        InfoHyp(_) |
         InfoMPat(_) |
         InfoLabel(_) |
         Secondary(_),
@@ -266,6 +300,7 @@ let refine_sort_from_mold =
   | Mod
   | Sig
   | MPat
+  | Hyp
   | Label => mold_out
   };
 
@@ -275,6 +310,7 @@ let class_of: t => string =
   | (
       InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
       InfoSig(_) |
+      InfoHyp(_) |
       InfoMPat(_) |
       InfoLabel(_) |
       Secondary(_)
@@ -290,6 +326,7 @@ let cls_of: t => Cls.t =
   | InfoTPat({ cls, _ })
   | InfoMod({ cls, _ })
   | InfoSig({ cls, _ })
+  | InfoHyp({ cls, _ })
   | InfoMPat({ cls, _ })
   | InfoLabel({ cls, _ })
   | Secondary({ cls, _ }) => cls;
@@ -300,9 +337,13 @@ let cls_of: t => Cls.t =
 let is_type_variable = ({ ctx, ancestors, _ }: typ, name: TyVar.t): bool =>
   switch (Ctx.lookup_tvar(ctx, name)) {
   | Some(Abstract) => true
-  | Some(Singleton({ term: Rec(_), _ } as def)) =>
-    List.mem(ancestors, Typ.rep_id(def), ~equal=Id.equal)
-  | Some(Singleton(_) | Called(_))
+  | Some(Singleton(def)) =>
+    switch (Typ.written_term(def)) {
+    | Rec(_) => List.mem(ancestors, Typ.rep_id(def), ~equal=Id.equal)
+    /* Only a recursive binder can contain a use of its own definition here. */
+    | _ => false
+    }
+  | Some(Called(_))
   | None => false
   };
 
@@ -325,17 +366,43 @@ let is_type_parameter = ({ message, marks, _ }: tpat): bool =>
     false
   };
 
+/* A source name can be shadowed. An evaluated primitive already names
+   the function it denotes, even under a new binding of the same name. */
+let builtin_function_type = (~ctx, ~syn_ty: Typ.t, term: Exp.term) =>
+  switch (term) {
+  | Var(name) =>
+    let* entry = Ctx.lookup_var(ctx, name);
+    switch (TyVar.site(entry.name)) {
+    | Some(Builtin) => Typ.written_arrow(entry.typ) ? Some(entry.typ) : None
+    | Some(Binder(_) | PathRoot(_))
+    | None => None
+    };
+  | BuiltinFun(_) => Typ.written_arrow(syn_ty) ? Some(syn_ty) : None
+  /* Only these two references name a primitive. Computing the same value
+     with any other expression does not make that expression a reference. */
+  | _ => None
+  };
+
 /* Display label for a term's cls. The parser always builds numeric
    negation as the Int op; statics may re-kind it (replace_un_op_cls),
    so UnOp labels come from the elaborated op. A type variable pattern
    is a parameter or an alias according to its statics. */
 let cls_label = (info: t): string =>
   switch (cls_of(info), info) {
+  | (Exp(Var) as cls, InfoExp({ ctx, syn_ty, user_term, _ })) =>
+    Option.is_some(builtin_function_type(~ctx, ~syn_ty, user_term.term))
+      ? Cls.show(Exp(BuiltinFun)) : Cls.show(cls)
   | (Exp(UnOp(_)) as cls, InfoExp({ elab_term, _ })) =>
     switch (Exp.term_of(elab_term)) {
     | UnOp(op, _) => Operators.show_unop(op)
     | _ => Cls.show(cls)
     }
+  | (
+      Pat(ApFunc),
+      InfoPat({ user_term: { term: TypeParams(_, tp), _ }, _ }),
+    ) =>
+    List.length(TPat.binders_of(tp)) > 1
+      ? "Type parameters" : "Type parameter"
   | (TPat(Var), InfoTPat(tpat)) when is_type_parameter(tpat) => "Type parameter"
   | (TPat(Var) as cls, InfoTPat({ message, _ })) =>
     switch (message) {
@@ -344,6 +411,8 @@ let cls_label = (info: t): string =>
        keeps the class name. */
     | _ => Cls.show(cls)
     }
+  /* Each class supplies its own label. Only a contextual refinement
+     above can replace it, regardless of the accompanying info. */
   | (cls, _) => Cls.show(cls)
   };
 
@@ -356,6 +425,7 @@ let any_of: t => option(Any.t) =
   | InfoTPat({ user_term, _ }) => Some(TPat(user_term))
   | InfoMod({ user_term, _ }) => Some(Mod(user_term))
   | InfoSig({ user_term, _ }) => Some(Sig(user_term))
+  | InfoHyp({ user_term, _ }) => Some(Hyp(user_term))
   | InfoMPat({ user_term, _ }) => Some(MPat(user_term))
   | InfoLabel({ user_term, _ }) => Some(Label(user_term))
   | Secondary(_) => None;
@@ -369,6 +439,7 @@ let ctx_of: t => Ctx.t =
   | InfoTPat({ ctx, _ })
   | InfoMod({ ctx, _ })
   | InfoSig({ ctx, _ })
+  | InfoHyp({ ctx, _ })
   | InfoMPat({ ctx, _ })
   | InfoLabel({ ctx, _ })
   | Secondary({ ctx, _ }) => ctx;
@@ -393,6 +464,7 @@ let typ_ctx_of = (info: t): Ctx.t =>
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => ctx_of(info)
@@ -417,38 +489,49 @@ let map_label_inference_ctx =
   | None => Some(li)
   };
 
-let rec map_exp_ctx = (f: Ctx.t => option(Ctx.t), i: exp): option(exp) => {
+let rec map_exp_ctx =
+        (~parents=Option.some, f: Ctx.t => option(Ctx.t), i: exp)
+        : option(exp) => {
+  let* ancestors = parents(i.ancestors);
   let* ctx = f(i.ctx);
   let* typ_ctx = phys_equal(i.typ_ctx, i.ctx) ? Some(ctx) : f(i.typ_ctx);
   let+ label_inference =
-    map_label_inference_ctx(map_exp_ctx(f), i.label_inference);
+    map_label_inference_ctx(map_exp_ctx(~parents, f), i.label_inference);
   {
     ...i,
+    ancestors,
     ctx,
     typ_ctx,
     label_inference,
   };
 };
 
-let rec map_pat_ctx = (f: Ctx.t => option(Ctx.t), i: pat): option(pat) => {
+let rec map_pat_ctx =
+        (~parents=Option.some, f: Ctx.t => option(Ctx.t), i: pat)
+        : option(pat) => {
+  let* ancestors = parents(i.ancestors);
   let* ctx = f(i.ctx);
   let+ label_inference =
-    map_label_inference_ctx(map_pat_ctx(f), i.label_inference);
+    map_label_inference_ctx(map_pat_ctx(~parents, f), i.label_inference);
   {
     ...i,
+    ancestors,
     ctx,
     label_inference,
   };
 };
 
-let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
-  let exp = map_exp_ctx(f);
-  let pat = map_pat_ctx(f);
+let map_ctx =
+    (~parents=Option.some, f: Ctx.t => option(Ctx.t), info: t): option(t) => {
+  let exp = map_exp_ctx(~parents, f);
+  let pat = map_pat_ctx(~parents, f);
   switch (info) {
   | InfoDrv(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoDrv({
       ...i,
+      ancestors,
       ctx,
     });
   | InfoExp(i) =>
@@ -458,39 +541,59 @@ let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
     let+ i = pat(i);
     InfoPat(i);
   | InfoTyp(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoTyp({
       ...i,
+      ancestors,
       ctx,
     });
   | InfoTPat(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoTPat({
       ...i,
+      ancestors,
       ctx,
     });
   | InfoMod(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoMod({
       ...i,
+      ancestors,
       ctx,
     });
   | InfoSig(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoSig({
       ...i,
+      ancestors,
+      ctx,
+    });
+  | InfoHyp(i) =>
+    let* ancestors = parents(i.ancestors);
+    let+ ctx = f(i.ctx);
+    InfoHyp({
+      ...i,
+      ancestors,
       ctx,
     });
   | InfoMPat(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoMPat({
       ...i,
+      ancestors,
       ctx,
     });
   | InfoLabel(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoLabel({
       ...i,
+      ancestors,
       ctx,
     });
   | Secondary(i) =>
@@ -511,14 +614,30 @@ let all_ancestors_of: t => ancestors =
   | InfoTPat({ ancestors, _ })
   | InfoMod({ ancestors, _ })
   | InfoSig({ ancestors, _ })
+  | InfoHyp({ ancestors, _ })
   | InfoMPat({ ancestors, _ })
   | InfoLabel({ ancestors, _ }) => ancestors
   | Secondary(_) => []; //TODO
 
-let ancestors_of = (info: t): ancestors =>
-  List.filter(all_ancestors_of(info), ~f=id => !Id.is_implicit(id));
+let written = id => !Id.is_implicit(id);
 
-let parent_id_of: t => option(Id.t) = info => info |> ancestors_of |> List.hd;
+let ancestors_of = (info: t): ancestors =>
+  List.filter(all_ancestors_of(info), ~f=written);
+
+/* A warning at each let in a chain must not walk up the whole
+   chain at each step to find its immediate written parent. */
+let find_ancestor = (~within=Int.max_value, ~f, info) => {
+  let rec go = (n, ids) =>
+    switch (ids) {
+    | [] => None
+    | [_, ..._] when n <= 0 => None
+    | [id, ...rest] when !written(id) => go(n, rest)
+    | [id, ...rest] => f(id) ? Some(id) : go(n - 1, rest)
+    };
+  go(within, all_ancestors_of(info));
+};
+
+let parent_id_of = info => find_ancestor(~f=_ => true, info);
 
 let id_of: t => Id.t =
   fun
@@ -529,6 +648,7 @@ let id_of: t => Id.t =
   | InfoTPat(i) => TPat.rep_id(i.user_term)
   | InfoMod({ id, _ })
   | InfoSig({ id, _ })
+  | InfoHyp({ id, _ }) => id
   | InfoMPat({ id, _ }) => id
   | InfoLabel(i) => Label.rep_id(i.user_term)
   | Secondary(s) => s.id;
@@ -539,11 +659,12 @@ let marks_of: t => list(Mark.t) =
   | InfoPat({ marks, _ }) => marks
   | InfoTyp({ marks, _ })
   | InfoTPat({ marks, _ })
-  | InfoSig({ marks, _ })
+  | InfoHyp({ marks, _ })
+  | InfoLabel({ marks, _ })
   | InfoMPat({ marks, _ })
-  | InfoLabel({ marks, _ }) => marks
+  | InfoMod({ marks, _ })
+  | InfoSig({ marks, _ }) => marks
   | InfoDrv(_) /* Drv errors are tracked separately via DrvInfo.error_of. */
-  | InfoMod(_)
   | Secondary(_) => [];
 
 /* Determines whether any term is in an error hole. Drv info uses its own
@@ -557,6 +678,7 @@ let is_error = (ci: t): bool =>
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => !List.is_empty(marks_of(ci))
@@ -565,12 +687,13 @@ let is_error = (ci: t): bool =>
 let warnings_of: t => list(Warning.list_item) =
   fun
   | InfoExp({ warnings, _ })
-  | InfoPat({ warnings, _ })
-  | InfoTyp({ warnings, _ })
-  | InfoTPat({ warnings, _ }) => warnings
+  | InfoPat({ warnings, _ }) => warnings
+  | InfoTyp(_)
+  | InfoTPat(_)
   | InfoDrv(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => [];
@@ -591,7 +714,8 @@ let is_typable_term: option(t) => bool =
     ) =>
     false
   | Some(
-      InfoTyp(_) | InfoTPat(_) | InfoMod(_) | InfoSig(_) | InfoMPat(_) |
+      InfoTyp(_) | InfoTPat(_) | InfoMod(_) | InfoSig(_) | InfoHyp(_) |
+      InfoMPat(_) |
       InfoLabel(_) |
       InfoDrv(_) |
       Secondary(_),
@@ -603,26 +727,45 @@ let is_typable_term: option(t) => bool =
 let exp_co_ctx: exp => CoCtx.t = ({ co_ctx, _ }) => co_ctx;
 let exp_probe_targets: exp => SubexpProbeTargets.t = ({ probe_targets, _ }) => probe_targets;
 let pat_probe_targets: pat => SubexpProbeTargets.t = ({ probe_targets, _ }) => probe_targets;
-let pat_ctx: pat => Ctx.t = ({ ctx, _ }) => ctx;
 let pat_constraint: pat => Coverage.Constraint.t = ({ constraint_, _ }) => constraint_;
 
 /* Thin dispatcher; detection logic lives in Mark.is_syntax_error. */
 let is_syntax_error = (ci: t): bool =>
   Mark.is_syntax_error(sort_of(ci), marks_of(ci));
 
+/* The dot and its label indicate the same projection. */
+let projection_label = (info: t) =>
+  switch (info) {
+  | InfoExp({ user_term: { term: Dot(_, label), _ }, _ }) => Some(label)
+  | InfoTyp({ user_term, _ }) =>
+    switch (Typ.written_term(user_term)) {
+    | ProdProjection(_, label)
+    | Path(Select(_, _, label)) => Some(label)
+    /* Only selections and product projections end in a label. */
+    | _ => None
+    }
+  /* Other nodes have no projection label. */
+  | _ => None
+  };
+
 let is_label = (info: t): bool =>
   switch (info) {
-  | InfoTyp({ user_term: { term: Label(_), _ }, _ })
+  | InfoTyp({ user_term, _ }) =>
+    switch (Typ.written_term(user_term)) {
+    | Label(_) => true
+    /* Only a literal label counts at this site. */
+    | _ => false
+    }
   | InfoExp({ user_term: { term: LabelLit(_), _ }, _ })
   | InfoPat({ user_term: { term: LabelLit(_), _ }, _ })
   | InfoLabel(_) => true
   | InfoExp(_)
   | InfoPat(_)
-  | InfoTyp(_)
   | InfoDrv(_)
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | Secondary(_) => false
   };
@@ -634,9 +777,22 @@ let projector_kind_of = (info: t): option(ProjectorKind.t) =>
     Some(kind)
   | InfoPat({ user_term: { term: Projector({ kind, _ }, _), _ }, _ }) =>
     Some(kind)
-  | InfoTyp({ user_term: { term: Projector({ kind, _ }, _), _ }, _ }) =>
-    Some(kind)
-  | _ => None
+  | InfoTyp({ user_term, _ }) =>
+    switch (Typ.written_term(user_term)) {
+    | Projector({ kind, _ }, _) => Some(kind)
+    /* Only a projector stores a projector kind. */
+    | _ => None
+    }
+  | InfoDrv(_)
+  | InfoExp(_)
+  | InfoPat(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoHyp(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => None
   };
 
 let typ_is_constructor_expected = t =>
@@ -651,7 +807,9 @@ let typ_is_constructor_expected = t =>
   | {
       expects:
         TypExpectation.TypeExpected | TypExpectation.AnyKindExpected |
-        TypExpectation.ProductExpected,
+        TypExpectation.ProductExpected |
+        TypExpectation.EntryExpected |
+        TypExpectation.ProjectionExpected,
       _,
     } =>
     false
@@ -669,8 +827,19 @@ let typ_is_constructor_expected = t =>
 let get_binding_site = (info: t): option(Id.t) => {
   /* Use the declaration selected by statics, including through aliases
      and module projections. Capitalized module names bind as variables. */
-  let ctr_binding_id = (~ctx, ~ana, name) =>
-    switch (MatchedTyp.ana_ctr_decl(ctx, name, ana)) {
+  let ctr_binding_id = (~ctx, ~ana, ~syn_ty, name) => {
+    /* A synthetic arrow or poly demands an argument but says nothing
+       about which declaration the application found in the result type. */
+    let (ctx, target) =
+      switch (Typ.written_term(ana), Typ.written_term(syn_ty)) {
+      | (Poly(_), Poly(binder, body)) when Typ.is_syn_plus(ana) =>
+        let (ctx, _, body) = Typ.under_binder(ctx, binder, body);
+        (ctx, body);
+      | (Arrow(_) | Poly(_), _) when Typ.is_syn_plus(ana) => (ctx, syn_ty)
+      /* A written type selects the declaration. */
+      | _ => (ctx, ana)
+      };
+    switch (MatchedTyp.ana_ctr_decl(ctx, name, target)) {
     | DeclaredInAna(id) => id
     | NotInAna =>
       switch (Ctx.lookup_ctr(ctx, name)) {
@@ -681,6 +850,7 @@ let get_binding_site = (info: t): option(Id.t) => {
         Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
       }
     };
+  };
   switch (info) {
   | InfoExp({ user_term: { term: Var(name), _ }, ctx, _ })
   /* A capitalized name that statics found to be a variable, a module: its
@@ -697,19 +867,52 @@ let get_binding_site = (info: t): option(Id.t) => {
     | Some(Constructor(_))
     | None => None
     }
-  | InfoExp({ user_term: { term: Constructor(name, _), _ }, ctx, ana, _ }) =>
-    ctr_binding_id(~ctx, ~ana, name)
-  | InfoPat({ user_term: { term: Constructor(name, _), _ }, ctx, ana, _ }) =>
-    ctr_binding_id(~ctx, ~ana, name)
-  /* A Var where a constructor is expected is that constructor's own
-     binding site in a sum, not a reference to a type variable */
-  | InfoTyp({ user_term: { term: Var(_), _ }, _ } as typ_info)
-      when typ_is_constructor_expected(typ_info) =>
-    None
-  | InfoTyp({ user_term: { term: Var(name), _ }, ctx, _ }) =>
-    let* id = Ctx.lookup_tvar_id(ctx, name);
-    Id.equal(id, Id.invalid) ? None : Some(id);
-  | _ => None
+  | InfoExp({
+      user_term: { term: Constructor(name, _), _ },
+      ctx,
+      ana,
+      syn_ty,
+      _,
+    }) =>
+    ctr_binding_id(~ctx, ~ana, ~syn_ty, name)
+  | InfoPat({
+      user_term: { term: Constructor(name, _), _ },
+      ctx,
+      ana,
+      syn_ty,
+      _,
+    }) =>
+    ctr_binding_id(~ctx, ~ana, ~syn_ty, name)
+  | InfoTyp({ user_term, ctx, expects, _ } as typ_info) =>
+    let* name = Typ.var_of(user_term);
+    /* A constructor's own binding site in a sum is not a reference. */
+    if (typ_is_constructor_expected(typ_info)) {
+      None;
+    } else {
+      let* id =
+        switch (expects) {
+        | ProjectionExpected =>
+          let+ { id, _ } = Ctx.lookup_var_named(ctx, name);
+          id;
+        | TypeExpected
+        | AnyKindExpected
+        | ProductExpected
+        | EntryExpected
+        | ConstructorExpected(_)
+        | VariantExpected(_) => Ctx.lookup_tvar_id(ctx, name)
+        };
+      Id.equal(id, Id.invalid) ? None : Some(id);
+    };
+  | InfoDrv(_)
+  | InfoExp(_)
+  | InfoPat(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoHyp(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => None
   };
 };
 

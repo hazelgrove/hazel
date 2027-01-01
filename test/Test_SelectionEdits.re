@@ -113,10 +113,11 @@ let preceding_projector = (z: Zipper.t, a) =>
 
 let faults = (z: Zipper.t) => {
   let selected = !Selection.is_empty(z.selection);
+  let apply = Test_RoundtripFuzz.apply_from(z);
   let expected = selected ? Some(without_selection(z)) : None;
   let keys = selected ? selection_deletions : deletions;
   let check = a => {
-    let after = Test_RoundtripFuzz.apply(z, a);
+    let after = apply(a);
     let fault = msg => Some(Action.show(a) ++ ": " ++ msg);
     if (!caret_is_in_a_token(after)) {
       fault("caret_is_in_a_token");
@@ -173,7 +174,7 @@ let selection_edits = (((start, _, _) as case, last)) => {
 
 let law =
   QuickAndSlow.law(
-    ~quick=20,
+    ~quick=18,
     ~count=1000,
     ~aims=[completed_case],
     "inner carets stay in tokens and deletions remove the selection, keeping literal delimiters",
@@ -184,9 +185,77 @@ let law =
     selection_edits,
   );
 
+/* Random edits can change a projector and toggle a probe, but seldom
+   do both on the same term. The probe must stay on the visible piece. */
+let probe_follows_projector = () => {
+  let step = (z, action) => {
+    let z = Test_Editing.perform(z, [Select(All), action]);
+    switch (Zipper.zip(z), z.refractors.manuals) {
+    | ([piece], [(id, _)]) =>
+      Alcotest.check(
+        Alcotest.bool,
+        Action.show(action),
+        true,
+        Id.equal(id, Piece.id(piece)),
+      )
+    | _ =>
+      Alcotest.fail(
+        "expected one piece with one probe after " ++ Action.show(action),
+      )
+    };
+    z;
+  };
+  let start = AtOnce.zipper({|"a"|});
+  let projected =
+    List.fold_left(
+      [
+        Action.Probe(ToggleManual),
+        Project(SetIndicated(Specific(TextArea))),
+        Project(SetIndicated(Specific(Fold))),
+      ],
+      ~init=start,
+      ~f=step,
+    );
+  ignore(step(projected, Project(RemoveIndicated)));
+};
+
+/* Splitting a word with a space leaves a hole that owes that space.
+   Deleting the selected suffix has to settle it on the same side as Cut. */
+let delete_suffix =
+  Alcotest.test_case(
+    "Delete a selected suffix by a space",
+    `Quick,
+    () => {
+      let z = Option.value_exn(Parser.to_zipper(~root=Exp, "let x"));
+      let actions: list(Action.t) = [
+        Move(Local(Left, ByToken)),
+        Move(Local(Left, ByToken)),
+        Move(Local(Left, ByToken)),
+        Move(Local(Right, ByChar)),
+        Insert(" "),
+        Select(Resize(Local(Right, ByToken))),
+      ];
+      let z = List.fold_left(actions, ~init=z, ~f=Test_RoundtripFuzz.apply);
+      Alcotest.(check(bool))(
+        "suffix selected",
+        true,
+        !Selection.is_empty(z.selection),
+      );
+      Alcotest.(check(list(string)))("deletions agree", [], faults(z));
+    },
+  );
+
 let tests = (
   "Editing.Selections",
-  law
+  [
+    Alcotest.test_case(
+      "a probe follows a selected term into, between and out of projectors",
+      `Quick,
+      probe_follows_projector,
+    ),
+    delete_suffix,
+    ...law,
+  ]
   @ [
     Alcotest.test_case("select by token past an inner anchor", `Quick, () =>
       List.iter(

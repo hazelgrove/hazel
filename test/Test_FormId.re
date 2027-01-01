@@ -116,9 +116,7 @@ let check_family_grouping = (): unit => {
 };
 
 /* family uniqueness: within a family, (out sort -> mold) is a
-   function — rows sharing an out sort must have identical molds
-   (the Dot family's duplicate Typ row — the historical
-   DotTyp/ProdProjection pair — is the one such case). */
+   function — rows sharing an out sort must have identical molds. */
 let check_family_uniqueness = (): unit =>
   List.iter(
     ~f=
@@ -427,15 +425,81 @@ let check_same_label_order = (): unit => {
   );
 };
 
+/* The ends of a tile and of each of its shards come from its row,
+   even if another row or shard was just read with that id. */
+let check_nibs = () => {
+  let id = Util.Id.mk();
+  let ends = testable(Fmt.using(Nibs.show, Fmt.string), Nibs.equal);
+  List.iter(
+    Form.forms,
+    ~f=((family, def: Form.def)) => {
+      let name = Form.show_family(family);
+      let tile: Tile.t = {
+        id,
+        form: Compound(family),
+        sort: def.mold.out,
+        shards: List.mapi(def.label, ~f=(i, _) => i),
+        children: List.map(def.mold.in_, ~f=_ => []),
+      };
+      let pair = Tile.nibs(tile);
+      check(ends, name, def.mold.nibs, pair);
+      List.iter(tile.shards, ~f=index =>
+        check(
+          ends,
+          name ++ " shard " ++ Int.to_string(index),
+          Mold.nibs(~index, def.mold),
+          Tile.nibs(Tile.shard_of(tile, index)),
+        )
+      );
+      check(
+        bool,
+        name ++ " reused",
+        true,
+        phys_equal(pair, Tile.nibs(tile)),
+      );
+    },
+  );
+};
+
 let tests = (
   "FormId",
   [
+    test_case("shards keep the ends of the current mold", `Quick, check_nibs),
     test_case(
       "family is the (label, shape-role) quotient of the definition rows",
       `Quick,
       check_family_grouping,
     ),
     test_case("same-label candidate order", `Quick, check_same_label_order),
+    /* A hole typed where a module item, signature item or module name goes
+       is molded at that sort; with an expression mold there it would be
+       styled as sort-inconsistent rather than as a hole. */
+    test_case(
+      "hole forms have a mold at every sort a hole is typed in", `Quick, () =>
+      List.iter(
+        ~f=
+          (form: Form.atomic_form) => {
+            let (_, molds) = Form.get_atomic_form(form);
+            List.iter(
+              ~f=
+                (sort: Sort.t) =>
+                  check(
+                    bool,
+                    Form.show_atomic_form(form)
+                    ++ " at "
+                    ++ Sort.to_string(sort),
+                    true,
+                    List.exists(
+                      ~f=(m: Mold.t) => Sort.equal(m.out, sort),
+                      molds,
+                    ),
+                  ),
+              Sort.[Exp, Pat, Typ, TPat, Mod, Sig, MPat],
+            );
+          },
+        [Form.ExplicitHole, Form.ImplicitHoleMarker],
+      )
+    ),
     test_case(
       "family uniqueness: (out sort -> mold) is a function; labels agree",
       `Quick,

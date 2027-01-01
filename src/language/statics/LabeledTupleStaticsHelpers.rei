@@ -44,7 +44,7 @@ let mislabels_sole_field: (Ctx.t, ~field: Typ.t, TupleEntry.t(Typ.t)) => bool;
 let literal_entries: Exp.t => option(list(TupleEntry.t(Exp.t)));
 /* The branches of an if or a case, the end of a let, and any other part of an
    expression that gives its value and is of its type */
-let value_positions: Exp.t => list(Exp.t);
+let exists_in_value_positions: (~f: Exp.t => bool, Exp.t) => bool;
 /* The entries of a tuple literal with labels of its own, also in parentheses,
    without the labels that it repeats.
    Where a tuple of one label is expected, it is not put into one, as any other
@@ -83,8 +83,8 @@ let is_constructed_exp: (Ctx.t, Exp.t) => bool;
 let is_constructed_pat: Pat.t => bool;
 /* The type of a tuple's entry that is written without a label, given its value
    and that value's type. It has none when the program runs either, so none may
-   be expected of it, unless it is a hole, which may be filled with one. */
-let type_of_unlabeled: (Exp.t, Typ.t) => TupleEntry.t(Typ.t);
+   be expected of it, unless it is a hole before elaboration. */
+let type_of_unlabeled: (Ctx.t, Exp.t, Typ.t) => TupleEntry.t(Typ.t);
 
 type partial_application = {
   /* The function's fields, each with the argument or deferral that goes there,

@@ -43,3 +43,8 @@
  (name dead_code_marks)
  (modules dead_code_marks)
  (libraries reason ppxlib str))
+
+(executable
+ (name check_typ)
+ (modules check_typ)
+ (libraries sexplib compiler-libs.common))
