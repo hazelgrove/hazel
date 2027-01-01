@@ -6,7 +6,7 @@ let conaps:
 let deferredaps:
   (
     ~x_id: Haz3lcore.Id.t,
-    ~supplied_id: Haz3lcore.Id.t,
+    ~supplied_id: option(Haz3lcore.Id.t),
     ~deferred_id: Haz3lcore.Id.t
   ) =>
   ExplainThisForm.group;

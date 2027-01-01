@@ -25,31 +25,14 @@ module Local = {
        */
       switch (node.info) {
       | InfoExp({ user_term: term, _ }) =>
-        switch (Exp.term_of(term)) {
-        | Let(pat, def, body) =>
+        switch (DefForm.binding_ids(term)) {
+        | Some((pat, def, body)) =>
           switch (inner_term) {
-          | Pat => Pat.rep_id(pat)
-          | Def => Exp.rep_id(def)
-          | Body => Exp.rep_id(body)
+          | Pat => pat
+          | Def => def
+          | Body => body
           }
-        | TyAlias(tpat, tdef, body) =>
-          switch (inner_term) {
-          | Pat => TPat.rep_id(tpat)
-          | Def => Typ.rep_id(tdef)
-          | Body => Exp.rep_id(body)
-          }
-        | ModuleExp(mp, def, body) =>
-          switch (inner_term) {
-          | Pat => MPat.rep_id(mp)
-          | Def => Exp.rep_id(def)
-          | Body => Exp.rep_id(body)
-          }
-        | _ =>
-          raise(
-            Failure(
-              "UNIMPLEMENTED_NODE_TYPE: Only let, type alias, and module expressions are currently supported as nodes",
-            ),
-          )
+        | None => raise(Failure("Expected a binding"))
         }
       | InfoMod({ user_term: item, _ }) =>
         let part =
@@ -75,23 +58,6 @@ module Local = {
         )
       };
     };
-
-    /* Module members are nodes of their own. Their pat/def ids are real
-       syntax; they end at their `;` and have no body to edit. */
-    let is_module_member = (node: node): bool =>
-      switch (node.info) {
-      | InfoMod(_) => true
-      | InfoDrv(_)
-      | InfoExp(_)
-      | InfoPat(_)
-      | InfoTyp(_)
-      | InfoTPat(_)
-      | InfoSig(_)
-      | InfoHyp(_)
-      | InfoMPat(_)
-      | InfoLabel(_)
-      | Secondary(_) => false
-      };
 
     let member_body_error = (what: string) =>
       Error(
@@ -170,63 +136,28 @@ module Local = {
   };
 
   module PerformUtils = {
-    let edit_action_to_static_error_scrutiny =
-        (~edit_action: Action.Structural.t): (bool, bool, bool) => {
-      // Returns (of_pat, of_def, of_body), i.e. which parts of the program to check for static errors.
-      switch (edit_action) {
-      | Update(Definition, _, _) => (true, true, false)
-      | Update(Body, _, _) => (true, true, true)
-      | Update(Pattern, _, _) => (true, false, false)
-      | Update(BindingClause, _, _) => (false, true, false)
-      | Insert(_, _, _) => (false, false, false)
-      | Delete(BindingClause, _) => (false, true, false)
-      | Delete(Body, _) => (false, false, true)
-      | Delete(Definition | Pattern, _) => (false, false, false)
-      };
-    };
-
     let static_error_check =
         (
-          ~edit_action: Action.Structural.t,
-          ~initial_node: option(node),
+          ~target: Action.Structural.target,
+          ~initial_node: node,
           ~initial_info_map: Id.Map.t(Info.t),
-          ~new_node: node,
+          ~new_info: Info.t,
           ~new_info_map: Id.Map.t(Info.t),
         )
         : option(string) => {
-      /*
-       A localized static error check to ensure that newly inserted segments do not introduce any errors.
-
-       This is a localized check, as obligations occuring elsewhere in the program are inevitable for
-       many types of edits.
-
-       of_pat, of_def, and of_body are used to specify which parts of the program to check for errors.
-       */
-      let (of_pat, of_def, of_body) =
-        edit_action_to_static_error_scrutiny(~edit_action);
-      let initial_errors =
-        switch (initial_node) {
-        | None => []
-        | Some(initial_node) =>
-          let initial_subtree =
-            GeneralTreeUtils.subtree_of(
-              ~info=initial_node.info,
-              ~orig_info_map=initial_info_map,
-              ~of_pat,
-              ~of_def,
-              ~of_body,
-            );
-          ErrorPrint.all(initial_subtree);
-        };
-      let new_subtree =
+      /* Edits may leave obligations elsewhere in the program. Compare
+         only the affected parts, in their respective typing contexts. */
+      let errors = (info, orig_info_map) =>
         GeneralTreeUtils.subtree_of(
-          ~info=new_node.info,
-          ~orig_info_map=new_info_map,
-          ~of_pat,
-          ~of_def,
-          ~of_body,
-        );
-      let new_errors = ErrorPrint.all(new_subtree);
+          ~target,
+          ~before=initial_node.info,
+          ~initial_info_map,
+          ~info,
+          ~orig_info_map,
+        )
+        |> ErrorPrint.all;
+      let initial_errors = errors(initial_node.info, initial_info_map);
+      let new_errors = errors(new_info, new_info_map);
       if (List.length(new_errors) > List.length(initial_errors)) {
         Some(
           "Not applying the action you requested as it would have the following static error(s): "
@@ -268,7 +199,13 @@ module Local = {
       };
       let fuses = (l: option(Token.t), r: option(Token.t)): bool =>
         switch (l, r) {
-        | (Some(l), Some(r)) => Form.is_potential_token(Token.append(l, r))
+        | (Some(l), Some(r)) =>
+          Form.is_potential_token(
+            Token.append(
+              Token.operand_edge(Right, l),
+              Token.operand_edge(Left, r),
+            ),
+          )
         | _ => false
         };
       let space = () =>
@@ -615,6 +552,7 @@ module Local = {
         : {
           ...Zipper.unzip(next),
           refractors: z.refractors,
+          clamped_comments: z.clamped_comments,
         };
     };
 
@@ -1244,12 +1182,15 @@ module Local = {
         switch (build(new_z, new_info_map)) {
         | None => Error(Action.Failure.Cant_derive_local_AST_information)
         | Some(new_node_map) =>
+          /* The binder is unchanged. A nested binding under the caret
+             would omit its continuation from the definition check. */
+          let binding_node = path_to_node(new_node_map, path);
           switch (
             PerformUtils.static_error_check(
-              ~edit_action=e,
-              ~initial_node=Some(initial_node),
+              ~target=Definition,
+              ~initial_node,
               ~initial_info_map,
-              ~new_node=node_of_cursor(new_node_map, new_z, new_info_map),
+              ~new_info=binding_node.info,
               ~new_info_map,
             )
           ) {
@@ -1265,7 +1206,6 @@ module Local = {
             let z_after_projectors =
               try({
                 let fresh_syn = CachedSyntax.init(new_z);
-                let binding_node = path_to_node(new_node_map, path);
                 let def_id = Utils.get_inner_term_id(Def, binding_node);
                 switch (
                   Select.term(
@@ -1294,11 +1234,14 @@ module Local = {
               | Failure(_) => new_z
               };
             Ok(z_after_projectors);
-          }
+          };
         };
       };
     | Update(Body, path, code)
-        when Utils.is_module_member(path_to_node(initial_node_map, path)) =>
+        when
+          GeneralTreeUtils.is_module_member(
+            path_to_node(initial_node_map, path).info,
+          ) =>
       ignore(code);
       Utils.member_body_error("update the body");
     | Update(Body, path, code) =>
@@ -1315,10 +1258,14 @@ module Local = {
         | Some(new_node_map) =>
           switch (
             PerformUtils.static_error_check(
-              ~edit_action=e,
-              ~initial_node=Some(initial_node),
+              ~target=Body,
+              ~initial_node,
               ~initial_info_map,
-              ~new_node=node_of_cursor(new_node_map, new_z, new_info_map),
+              /* Replacing the body preserves the binding tile. The new
+                 body may shadow its name or end at a different binding. */
+              ~new_info=
+                HighLevelNodeMap.find(new_node_map, id_of(initial_node)).
+                  info,
               ~new_info_map,
             )
           ) {
@@ -1354,11 +1301,11 @@ module Local = {
           let new_node = node_of_cursor(new_node_map, new_z, new_info_map);
           switch (
             PerformUtils.static_error_check(
-              ~edit_action=e,
+              ~target=Pattern,
               ~initial_info_map,
-              ~initial_node=Some(initial_node),
+              ~initial_node,
               ~new_info_map,
-              ~new_node,
+              ~new_info=new_node.info,
             )
           ) {
           | Some(e) =>
@@ -1376,92 +1323,26 @@ module Local = {
               |> OptUtil.get_or_fail(
                    "Failed trying to rename all occurences of the pattern. Could not find the new pattern in the statics map.",
                  );
-            let old_bindings = GeneralTreeUtils.pattern_bindings(old_pat);
-            let names = List.map(~f=(b: Binding.t) => b.name);
-            let old_names = names(old_bindings);
-            let new_names =
-              names(GeneralTreeUtils.pattern_bindings(new_pat));
-            /* Old pattern binding no names (hole/wild) has no use sites to
-               rewrite; any other bound-name count change makes old→new use
-               site mapping ambiguous, so reject rather than silently leaving
-               stale references. */
-            if (!List.is_empty(old_names)
-                && List.length(old_names) != List.length(new_names)) {
-              Error(
-                Action.Failure.Composition_action_failure(
-                  "Cannot rewrite use sites: the old pattern binds "
-                  ++ string_of_int(List.length(old_names))
-                  ++ " name(s) ("
-                  ++ String.concat(~sep=", ", old_names)
-                  ++ ") but the new pattern binds "
-                  ++ string_of_int(List.length(new_names))
-                  ++ " ("
-                  ++ String.concat(~sep=", ", new_names)
-                  ++ "). Keep the same number of bound names, or update the definition and body references explicitly.",
-                ),
-              );
-            } else {
-              /* Capture pre-check: statics won't flag capture (the reference
-                 still resolves), so reject genuinely-new names that already
-                 occur anywhere in this binding's scope. Conservative:
-                 over-rejects some shadow-safe cases. */
-              let added_names =
-                List.filter(
-                  ~f=n => !List.mem(old_names, n, ~equal=Poly.equal),
-                  new_names,
-                );
-              let scope_root = id_of(initial_node);
-              let taken_name =
-                List.find(
-                  ~f=
-                    GeneralTreeUtils.name_occurs_within(
-                      ~root_id=scope_root,
-                      ~info_map=initial_info_map,
-                    ),
-                  added_names,
-                );
-              switch (taken_name) {
-              | Some(name) =>
-                Error(
-                  Action.Failure.Composition_action_failure(
-                    "Not renaming to \""
-                    ++ name
-                    ++ "\": that name already occurs as a binder or variable reference within this binding's scope, so the rename could silently change which binding existing references point to. Choose a name that is unused in this scope.",
-                  ),
-                )
-              | None =>
-                let final_z =
-                  List.is_empty(old_names)
-                    ? new_z
-                    : GeneralTreeUtils.update_use_sites_of_pat(
-                        ~z=new_z,
-                        ~info_map=initial_info_map,
-                        ~old_bindings,
-                        ~new_names,
-                      );
-                /* Belt-and-suspenders: re-validate after the use-site rewrite;
-                   anything the pre-checks missed must not grow the error count. */
-                let initial_errors = ErrorPrint.all(initial_info_map);
-                let final_errors = ErrorPrint.all(mk_statics(final_z));
-                if (List.length(final_errors) > List.length(initial_errors)) {
-                  Error(
-                    Action.Failure.Composition_action_failure(
-                      "Not applying the rename: rewriting the use sites would introduce new static error(s): "
-                      ++ String.concat(~sep=", ", final_errors),
-                    ),
-                  );
-                } else {
-                  Ok(final_z);
-                };
-              };
-            };
+            BindingRename.changes(old_pat, new_pat)
+            |> Result.bind(~f=changes =>
+                 BindingRename.apply(
+                   ~before=initial_info_map,
+                   ~recheck=mk_statics,
+                   changes,
+                   new_z,
+                 )
+               )
+            |> Result.map_error(~f=reason =>
+                 Action.Failure.Composition_action_failure(reason)
+               );
           };
         };
       };
     | Update(BindingClause, path, code) =>
       let initial_node = path_to_node(initial_node_map, path);
       let target_id = path_to_id(initial_node_map, path);
-      let root = Utils.is_module_member(initial_node) ? Sort.Mod : Sort.Exp;
+      let member = GeneralTreeUtils.is_module_member(initial_node.info);
+      let root = member ? Sort.Mod : Sort.Exp;
       switch (
         PerformUtils.overwrite_term(
           ~root,
@@ -1475,16 +1356,28 @@ module Local = {
       | Error(e) => Error(e)
       | Ok(new_z) =>
         let new_info_map = mk_statics(new_z);
-        switch (build(new_z, new_info_map)) {
+        /* A replacement made entirely of unnamed headers can leave the
+           outline empty. Its syntax still bounds the clause check. */
+        let clause =
+          HighLevelNodeMap.nearest_form(new_z, new_info_map, Left)
+          |> Option.filter(~f=info =>
+               member
+               || Option.is_some(
+                    Info.any_of(info)
+                    |> Option.bind(~f=Any.is_exp)
+                    |> Option.bind(~f=DefForm.parts),
+                  )
+             );
+        switch (clause) {
         | None => Error(Action.Failure.Cant_derive_local_AST_information)
-        | Some(new_node_map) =>
+        | Some(new_info) =>
           switch (
             PerformUtils.static_error_check(
-              ~edit_action=e,
+              ~target=BindingClause,
               ~initial_info_map,
-              ~initial_node=Some(initial_node),
+              ~initial_node,
               ~new_info_map,
-              ~new_node=node_of_cursor(new_node_map, new_z, new_info_map),
+              ~new_info,
             )
           ) {
           | Some(e) =>
@@ -1503,7 +1396,9 @@ module Local = {
       // todo: figure out a better method than magic space
       let target_id = path_to_id(initial_node_map, path);
       let is_member =
-        Utils.is_module_member(path_to_node(initial_node_map, path));
+        GeneralTreeUtils.is_module_member(
+          path_to_node(initial_node_map, path).info,
+        );
       switch (
         is_member
           ? PerformUtils.insert_member(
@@ -1542,7 +1437,9 @@ module Local = {
       // todo: figure out a better method than magic space
       let target_id = path_to_id(initial_node_map, path);
       let is_member =
-        Utils.is_module_member(path_to_node(initial_node_map, path));
+        GeneralTreeUtils.is_module_member(
+          path_to_node(initial_node_map, path).info,
+        );
       switch (
         is_member
           ? PerformUtils.insert_member(
@@ -1586,7 +1483,10 @@ module Local = {
         syntax,
       );
     | Delete(Body, path)
-        when Utils.is_module_member(path_to_node(initial_node_map, path)) =>
+        when
+          GeneralTreeUtils.is_module_member(
+            path_to_node(initial_node_map, path).info,
+          ) =>
       Utils.member_body_error("delete the body")
     | Delete(Body, path) =>
       let node = path_to_node(initial_node_map, path);

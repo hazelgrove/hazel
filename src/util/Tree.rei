@@ -16,6 +16,8 @@ type pos =
     `Children(2, Children(1, Value))` gives `(1, Children(2, Value))`.
     Raises on `Value`. */
 let pos_split_last: pos => (int, pos);
+/** Inverse of `pos_split_last`: the path to child `i` of the node at `pos`. */
+let pos_child: (pos, int) => pos;
 /** The longest prefix of the path whose nodes all satisfy the predicate.
     Child indices past the end are clamped to the last child. */
 let farthest_cond: ('a => bool, p('a), pos) => pos;
