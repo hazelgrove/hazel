@@ -109,48 +109,43 @@ let incremental_switch = () => {
 };
 
 /* A rejected settings import must not overwrite the current switch. */
-let settings_format = () => {
-  let initial = Settings.Model.init;
-  let off = {
-    ...initial,
-    core: {
-      ...initial.core,
-      incremental_eval: false,
-    },
-  };
-  HazelDB.kv_clear();
-  Exn.protect(
-    ~finally=HazelDB.kv_clear,
-    ~f=() => {
-      Settings.Store.import(Settings.Store.serialize(off));
-      check(
-        bool,
-        "switch round trip",
-        false,
-        Settings.Store.load().core.incremental_eval,
-      );
-      List.iter(
-        ["()", "((format 1))", "((format 3))", "(", "((format 2))"],
-        ~f=data => {
-          check_raises(
-            "reject unsupported format",
-            Settings.Store.Unsupported_format(
-              "Unsupported settings format. Expected format 2.",
-            ),
-            () =>
-            Settings.Store.import(data)
-          );
-          check(
-            bool,
-            "switch unchanged",
-            false,
-            Settings.Store.load().core.incremental_eval,
-          );
-        },
-      );
-    },
-  );
-};
+let settings_format =
+  TestStore.with_clean_store(() => {
+    let initial = Settings.Model.init;
+    let off = {
+      ...initial,
+      core: {
+        ...initial.core,
+        incremental_eval: false,
+      },
+    };
+    Settings.Store.import(Settings.Store.serialize(off));
+    check(
+      bool,
+      "switch round trip",
+      false,
+      Settings.Store.load().core.incremental_eval,
+    );
+    List.iter(
+      ["()", "((format 1))", "((format 3))", "(", "((format 2))"],
+      ~f=data => {
+        check_raises(
+          "reject unsupported format",
+          Settings.Store.Unsupported_format(
+            "Unsupported settings format. Expected format 2.",
+          ),
+          () =>
+          Settings.Store.import(data)
+        );
+        check(
+          bool,
+          "switch unchanged",
+          false,
+          Settings.Store.load().core.incremental_eval,
+        );
+      },
+    );
+  });
 
 let tests = (
   "SettingsPanel",
