@@ -407,15 +407,16 @@ let quantify_pat = (~ctx: Ctx.t, ~def=?, p: Pat.t): (Pat.t, list(variable)) =>
   | Definition(variables) => (p, variables)
   };
 
-let resolve_written = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
+let resolve_written = (~close=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
   Typ.resolve_vars(
+    ~close?,
     ~on_line=(ctx, p) => fst(quantify_pat(~ctx, p)),
     ctx,
     ty,
   );
 
-let resolve_item = (ctx: Ctx.t, item: Sig.t): Sig.t =>
-  switch (resolve_written(ctx, Typ.temp(Sig(Open([item]))))) {
+let resolve_item = (~close, ctx: Ctx.t, item: Sig.t): Sig.t =>
+  switch (resolve_written(~close, ctx, Typ.temp(Sig(Open([item]))))) {
   | { term: Sig(Open([item])), _ } => item
   | _ => item
   };

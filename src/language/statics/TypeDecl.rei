@@ -107,6 +107,10 @@ let closed_of_scopes: list(sig_item_scope) => ClosedSig.t(Sig.t);
    Ill-kinded parts of the items are unknown, as in any type statics holds. */
 let close: (~known: Typ.t => option(TypKind.t)=?, Ctx.t, Typ.t) => Typ.t;
 
+/* ImplicitQuantification.resolve_written for a type that is in the program: a path in
+   it is read through the signatures written in it, too. */
+let resolve_written: (Ctx.t, Typ.t) => Typ.t;
+
 /* At the annotation itself a diagnostic can still say which names
    were written free. Before taking the type elsewhere use [read], so
    that a later binding cannot capture them. */

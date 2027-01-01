@@ -5187,18 +5187,23 @@ let type_along = (ctx, path, x): option(along) => {
    itself, and its module X has one or may have one. G does not get a type member by
    that: this only reads the path. The module `G.X`, if it is so. [site]: the path as
    written. */
-let at_member = (~site: t, ctx, path, x): option(t) => {
-  let* ty = path_value_type(ctx, path);
+let at_member = (~site: t, ~close=?, ctx, path, x): option(t) => {
+  /* A call or a view in the path can have a signature that is still as written. Only
+     the question is asked with it closed. */
+  let* asked =
+    has_open_sig(path)
+      ? Option.map(close, ~f=close => close(ctx, path)) : Some(path);
+  let* ty = path_value_type(ctx, asked);
   let* (_, s) = signature_head(ctx, ty);
   let items = Sig.items(s);
   let* () =
     Option.some_if(
       Option.is_none(Sig.type_name_id(items, x))
       && List.exists(items, ~f=Sig.declares_module(x))
-      && !may_declare_type(ctx, path, s),
+      && !may_declare_type(ctx, asked, s),
       (),
     );
-  let inner = {
+  let inner = path => {
     let label =
       IdTagged.derived(
         ~salt="along-label",
@@ -5211,7 +5216,7 @@ let at_member = (~site: t, ctx, path, x): option(t) => {
       Grammar.Path(Select(path, ModuleStep, label)),
     );
   };
-  Option.some_if(Option.is_some(type_along(ctx, inner, x)), inner);
+  Option.some_if(Option.is_some(type_along(ctx, inner(asked), x)), inner(path));
 };
 
 /* Only paths in annotations can read a value name. Look through nested
@@ -5282,13 +5287,13 @@ let names_type_along = (ctx, item: Sig.t) =>
     )
   )
 let rec resolve_vars =
-        (~in_hole=false, ~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
+        (~in_hole=false, ~on_line=(_, p) => p, ~close=?, ctx: Ctx.t, ty: t): t => {
   /* Only a value can root a module path. All selections in its
      receiver are submodules, whether parenthesized or bare. */
   let module_prefix = p =>
     TypWalk.map_value_path(
       ~written=true,
-      ~in_type=resolve_vars(~in_hole, ~on_line, ctx),
+      ~in_type=resolve_vars(~in_hole, ~on_line, ~close?, ctx),
       (go, p) => {
         let (term, wrap) = unwrap(p);
         switch (term) {
@@ -5303,7 +5308,7 @@ let rec resolve_vars =
         | Projector(_) => go(p)
         | _ =>
           switch (module_root_name(term)) {
-          | None => resolve_vars(~in_hole, ~on_line, ctx, p)
+          | None => resolve_vars(~in_hole, ~on_line, ~close?, ctx, p)
           | Some(x) =>
             switch (Ctx.lookup_root_in_term(ctx, x)) {
             | Some(name) when !TyVar.equal(x, name) => Var(name) |> wrap
@@ -5316,7 +5321,7 @@ let rec resolve_vars =
     );
   let under = (tp, body) => {
     let (ctx, tp) = bind_tpat_abstract(~site=false, ctx, tp);
-    (tp, resolve_vars(~in_hole, ~on_line, ctx, body));
+    (tp, resolve_vars(~in_hole, ~on_line, ~close?, ctx, body));
   };
   /* In steps, as a written type can be deep ([normalize]). */
   let visits = TypWalk.visits();
@@ -5345,7 +5350,7 @@ let rec resolve_vars =
       let left =
         switch (kind, label.term) {
         | (TypeStep, Label(x)) =>
-          Option.value(at_member(~site=ty, ctx, left, x), ~default=left)
+          Option.value(at_member(~site=ty, ~close?, ctx, left, x), ~default=left)
         | (TypeStep | ModuleStep, _) => left
         };
       return(Path(Select(left, kind, label)) |> rewrap);
@@ -5360,7 +5365,7 @@ let rec resolve_vars =
       return(Rec(tp, body) |> rewrap);
     | Sig(Open(items)) =>
       return(
-        Sig(Open(resolve_vars_in_items(~in_hole, ~on_line, ctx, items)))
+        Sig(Open(resolve_vars_in_items(~in_hole, ~on_line, ~close?, ctx, items)))
         |> rewrap,
       )
     /* Leaves: no type variables in them. */
@@ -5402,7 +5407,7 @@ let rec resolve_vars =
 /* resolve_vars in `type tp = def`, and ctx with its name as written: a name to
    leave to what the declaration is part of. */
 and resolve_vars_in_decl =
-    (~on_line=(_, p) => p, ctx: Ctx.t, tp: TPat.t, def: t)
+    (~on_line=(_, p) => p, ~close=?, ctx: Ctx.t, tp: TPat.t, def: t)
     : (Ctx.t, TPat.t, t) => {
   let (head, params) = head_and_params(tp);
   let bound_as = kind =>
@@ -5416,7 +5421,7 @@ and resolve_vars_in_decl =
     List.fold_map(params, ~init=bound_as(Abstract), ~f=(ctx, p) =>
       bind_tpat_abstract(~site=false, ctx, p)
     );
-  let def = resolve_vars(~in_hole=true, ~on_line, def_ctx, def);
+  let def = resolve_vars(~in_hole=true, ~on_line, ~close?, def_ctx, def);
   let rec with_params = (tp: TPat.t): TPat.t =>
     switch (tp.term) {
     | Parens(inner) => {
@@ -5450,7 +5455,7 @@ and resolve_vars_in_decl =
    signature is still source. Like the other local binders, its items
    must still work when a step copies them with fresh ids. */
 and resolve_vars_in_items =
-    (~in_hole, ~on_line, ctx: Ctx.t, items: list(Sig.t)): list(Sig.t) => {
+    (~in_hole, ~on_line, ~close=?, ctx: Ctx.t, items: list(Sig.t)): list(Sig.t) => {
   let types = Hashtbl.create((module String));
   Sig.declarations(items)
   |> List.folding_map(~init=ctx, ~f=(ctx, (item: Sig.t, declares)) => {
@@ -5461,7 +5466,7 @@ and resolve_vars_in_items =
        };
        switch (item.term) {
        | SigType(tp, Some(def)) when in_hole && Option.is_some(declares) =>
-         let (ctx, tp, def) = resolve_vars_in_decl(~on_line, ctx, tp, def);
+         let (ctx, tp, def) = resolve_vars_in_decl(~on_line, ~close?, ctx, tp, def);
          (
            ctx,
            {
@@ -5477,7 +5482,7 @@ and resolve_vars_in_items =
            };
          let (ctx_def, tp') = bind_member_params(outer, tp);
          let def =
-           Option.map(def, ~f=resolve_vars(~in_hole, ~on_line, ctx_def));
+           Option.map(def, ~f=resolve_vars(~in_hole, ~on_line, ~close?, ctx_def));
          let item: Sig.t = {
            ...item,
            term: SigType(tp', def),
@@ -5506,7 +5511,7 @@ and resolve_vars_in_items =
            };
          let item' =
            TermBase.Sig.map_term(
-             ~f_typ=(_, ty) => resolve_vars(~in_hole, ~on_line, ctx, ty),
+             ~f_typ=(_, ty) => resolve_vars(~in_hole, ~on_line, ~close?, ctx, ty),
              item,
            );
          /* TypeDecl closes the signature before any projection can inspect it. */
@@ -5585,7 +5590,8 @@ and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
   };
 };
 
-let resolve_vars = (~on_line=?, ctx, ty) => resolve_vars(~on_line?, ctx, ty);
+let resolve_vars = (~on_line=?, ~close=?, ctx, ty) =>
+  resolve_vars(~on_line?, ~close?, ctx, ty);
 
 let is_module = (ctx, ty) => Option.is_some(signature_head(ctx, ty));
 

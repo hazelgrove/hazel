@@ -384,7 +384,14 @@ let shared_binders: (Ctx.t, TPat.t, t, TPat.t, t) => option((TPat.t, t, t));
    where the ctx is in scope that it is read in: a type that the user wrote is
    resolved by ImplicitQuantification.resolve_written. Resolving a resolved
    type changes nothing. */
-let resolve_vars: (~on_line: (Ctx.t, Pat.t) => Pat.t=?, Ctx.t, t) => t;
+let resolve_vars:
+  (
+    ~on_line: (Ctx.t, Pat.t) => Pat.t=?,
+    ~close: (Ctx.t, t) => t=?,
+    Ctx.t,
+    t
+  ) =>
+  t;
 
 /* Whether a value checked at `poly tp -> body` is put under a `typfun` for it:
    each binder can be named, and the body says something. */

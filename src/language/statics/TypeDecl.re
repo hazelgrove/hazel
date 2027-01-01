@@ -354,7 +354,9 @@ let rec resolve_in =
            },
          );
        let params = List.rev(rev_params);
-       let def = ImplicitQuantification.resolve_written(ctx_def, def);
+       let close = close_in(~scope, ~own, ~known=?None);
+       let def =
+         ImplicitQuantification.resolve_written(~close, ctx_def, def);
        /* What a line of a signature quantifies is that line's own binder by now,
           and no name that closing could mean by another. */
        let kind_of = ty => {
@@ -566,7 +568,11 @@ and sig_item_scopes_in =
         && Option.exists(Sig.typ_of_item(written), ~f=ty =>
              List.exists(Typ.mentioned_vars(ty), ~f=is_left)
            )
-          ? ImplicitQuantification.resolve_item(ctx, written) : written;
+          ? ImplicitQuantification.resolve_item(
+              ~close=close_in(~scope, ~own, ~known?),
+              ctx,
+              written,
+            ) : written;
       };
       let refer = ty =>
         Typ.write_out_along(~siblings, ctx, ty)
@@ -720,6 +726,7 @@ let resolve = (ctx, tp, def) =>
   resolve_in(~scope=closing(), ~own=[], ctx, tp, def);
 let close = (~known=?, ctx, ty) =>
   close_in(~scope=closing(), ~own=[], ~known?, ctx, ty);
+let resolve_written = ImplicitQuantification.resolve_written(~close);
 let sig_item_scopes = (~known=?, ctx, items) =>
   sig_item_scopes_in(~scope=closing(), ~own=[], ~known?, ctx, items);
 
