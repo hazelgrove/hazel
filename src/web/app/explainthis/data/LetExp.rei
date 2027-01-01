@@ -31,7 +31,7 @@ let lets_int:
   (
     ~def_id: Haz3lcore.Id.t,
     ~pat_id: Haz3lcore.Id.t,
-    ~i: Bigint.t,
+    ~i: string,
     ~body_id: Haz3lcore.Id.t
   ) =>
   ExplainThisForm.group;
@@ -39,7 +39,7 @@ let lets_sint:
   (
     ~def_id: Haz3lcore.Id.t,
     ~pat_id: Haz3lcore.Id.t,
-    ~i: int,
+    ~i: string,
     ~body_id: Haz3lcore.Id.t
   ) =>
   ExplainThisForm.group;
@@ -47,7 +47,7 @@ let lets_float:
   (
     ~def_id: Haz3lcore.Id.t,
     ~pat_id: Haz3lcore.Id.t,
-    ~f: float,
+    ~f: string,
     ~body_id: Haz3lcore.Id.t
   ) =>
   ExplainThisForm.group;

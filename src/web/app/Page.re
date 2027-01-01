@@ -1177,6 +1177,10 @@ module View = {
       ),
       sidebar,
       bottom_bar,
+      div(
+        ~attrs=[Attr.id("copy-toast"), Attr.create("role", "status")],
+        [],
+      ),
       ContextInspector.view(~globals, cursor.info),
       HoverRuleSpec.view(~globals),
     ];
