@@ -73,6 +73,7 @@ type statement = {
   own_tvars: list(ImplicitQuantification.variable),
 };
 type mode = {
+  defining: list(string),
   scope: ImplicitQuantification.scope,
   ana_written: bool,
   is_in_filter: bool,

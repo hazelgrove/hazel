@@ -1243,6 +1243,7 @@ let check_position = (term, ana, positions) => {
       own_tvars,
     };
     let mode: DefinitionWalk.mode = {
+      defining: [],
       scope,
       ana_written: false,
       is_in_filter,
@@ -1465,6 +1466,7 @@ let distinct_positions = () => {
   let check_once = (previous, ana_written, source) => {
     let pass = DefinitionWalk.start(~previous, ~probe_ids);
     let mode: DefinitionWalk.mode = {
+      defining: [],
       ana_written,
       scope: ImplicitQuantification.empty_scope,
       is_in_filter: false,
@@ -1531,6 +1533,12 @@ let distinct_positions = () => {
 let tests = (
   "Types by definition",
   [
+    replace((
+      "Renaming a module changes a failed self-reference in its unchanged body",
+      "module M = {let x=1; let f=fun n -> M.f(n)} in 0",
+      "M",
+      "N",
+    )),
     replace((
       "A later definition changes an earlier alias",
       "module M={type A=B; type B=Int; let x:A=1} in M.x",

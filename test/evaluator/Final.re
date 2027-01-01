@@ -588,6 +588,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
     has_mark(
       info,
       fun
+      | ModuleSelfReference(y)
       | Free(y) => String.equal(x, y)
       | _ => false,
     )
@@ -596,6 +597,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
     has_mark(
       info,
       fun
+      | ModuleSelfReference(d)
       | FreeConstructor(d) => String.equal(c, d)
       | _ => false,
     )

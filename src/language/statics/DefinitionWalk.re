@@ -73,6 +73,7 @@ type statement = {
   own_tvars: list(ImplicitQuantification.variable),
 };
 type mode = {
+  defining: list(string),
   scope: ImplicitQuantification.scope,
   ana_written: bool,
   is_in_filter: bool,
@@ -287,6 +288,10 @@ let same_statement = (a: statement, b: statement) =>
 
 let same_mode = (a, b) =>
   Bool.equal(a.ana_written, b.ana_written)
+  && (
+    phys_equal(a.defining, b.defining)
+    || List.equal(String.equal, a.defining, b.defining)
+  )
   && Bool.equal(a.is_in_filter, b.is_in_filter)
   && ImplicitQuantification.same_scope(a.scope, b.scope);
 

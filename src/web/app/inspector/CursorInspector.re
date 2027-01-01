@@ -412,6 +412,7 @@ let core_mark_err_view =
     | DotOperatorRequiresTuple
     | TupleExtensionRequiresTuples
     | LabelNotFound(_)
+    | ModuleSelfReference(_)
     | ModuleMissingMembers(_)
     | ModuleMemberNotFound(_)
     | ModuleMemberIsType(_)
@@ -928,6 +929,7 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
   | ExpectedTheoremName
   | ExpectedStringLiteral
   | IsMulti
+  | ModuleSelfReference(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
@@ -997,6 +999,7 @@ let exp_mark_err_view =
           DotOperatorRequiresTuple |
           TupleExtensionRequiresTuples |
           LabelNotFound(_) |
+          ModuleSelfReference(_) |
           ModuleMissingMembers(_) |
           ModuleMemberNotFound(_) |
           ModuleMemberIsType(_) |
@@ -1151,6 +1154,8 @@ let exp_mark_err_view =
     div_err(label_not_found_view(~view_type, name, labels))
   | HiddenType(error) =>
     div_err([text(Haz3lcore.ErrorPrint.hidden_type(error))])
+  | ModuleSelfReference(name) =>
+    div_err([text(Haz3lcore.ErrorPrint.module_self_reference(name))])
   | ModuleMissingMembers(names) =>
     div_err(
       parts_view(
@@ -1416,6 +1421,7 @@ let mod_view =
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
+      ModuleSelfReference(_) |
       ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
@@ -1622,6 +1628,7 @@ let tpat_view =
       | ExpectedTheoremName
       | ExpectedStringLiteral
       | IsMulti
+      | ModuleSelfReference(_)
       | ModuleMissingMembers(_)
       | ModuleMemberNotFound(_)
       | ModuleMemberIsType(_)
@@ -1751,6 +1758,7 @@ let label_info_view =
       TypWantProduct(_) |
       TypDotOnType(_) |
       TypWantModule(_) |
+      ModuleSelfReference(_) |
       ModuleMissingMembers(_) |
       ModuleTypeMemberMismatch(_) |
       SigDuplicateMember(_) |
@@ -1821,6 +1829,7 @@ let sig_view =
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
+      ModuleSelfReference(_) |
       ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
@@ -1895,6 +1904,7 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       BadTrivAp(_) |
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
+      ModuleSelfReference(_) |
       ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
