@@ -5,7 +5,8 @@ let rec fits = (ctx, e, ty) => {
   switch (RecursiveBinding.definition_head(e).term, ty.term) {
   | (_, Unknown(_)) => true
   | (Tuple(es), _) when RecursiveBinding.has_function(e) =>
-    let ty = LabeledTupleStaticsHelpers.labels_missing_around(ctx,ty,es)
+    let ty =
+      LabeledTupleStaticsHelpers.labels_missing_around(ctx, ty, es)
       |> Option.value_map(~default=ty, ~f=snd);
     let (es, tys) =
       MatchedTyp.prod_strict(ctx, es, TupleEntry.term_claim, ty);
@@ -17,7 +18,11 @@ let rec fits = (ctx, e, ty) => {
   /* Peel exactly the labels which statics can lift, stopping even
      for recursive products made entirely of singleton labels. */
   | (_, Prod([_])) when Exp.is_fun(e) =>
-    Option.exists(LabeledTupleStaticsHelpers.sole_labeled_field(ctx,ty),~f=((_,_,inner)) => fits(ctx,e,inner))
+    Option.exists(
+      LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ty),
+      ~f=((_, _, inner)) =>
+      fits(ctx, e, inner)
+    )
   /* Exp.is_fun classifies every remaining head. Only delayed functions
      need an arrow, plain values impose no recursive requirement. */
   | _ => !Exp.is_fun(e) || Typ.is_function(ctx, ty)

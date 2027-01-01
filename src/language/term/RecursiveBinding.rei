@@ -11,7 +11,9 @@ type group = {
   delayed: list(TermBase.Exp.t),
 };
 
-let group: (~lookup: TyVar.t => option(TermBase.Typ.t)=?, Pat.t, TermBase.Exp.t) => group;
+let group:
+  (~lookup: TyVar.t => option(TermBase.Typ.t)=?, Pat.t, TermBase.Exp.t) =>
+  group;
 let outside: (group, TermBase.Exp.t) => bool;
 let binds: (~except: TermBase.Exp.t=?, group, string) => bool;
 let pattern: (group, Pat.t) => Pat.t;

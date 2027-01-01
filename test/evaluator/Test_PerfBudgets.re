@@ -1545,14 +1545,21 @@ let module_cache_test = () => {
 /* Doubling mixed let depth must not double the passes at every level. */
 let nested_tuple_checks = () => {
   let calls = depth => {
-    let src = List.fold(List.init(depth, ~f=Fn.id), ~init="0", ~f=(e,i) =>
-      Printf.sprintf("let (f%d,x%d) = (fun _ -> 1,(%s)) in x%d",i,i,e,i));
+    let src =
+      List.fold(List.init(depth, ~f=Fn.id), ~init="0", ~f=(e, i) =>
+        Printf.sprintf("let (f%d,x%d) = (fun _ -> 1,(%s)) in x%d", i, i, e, i)
+      );
     let exp = parse_exp(src);
     function_calls(() => ignore(StandaloneProgram.statics_and_elab(exp)));
   };
   let small = calls(3);
   let large = calls(6);
-  check(bool,Printf.sprintf("nested tuple checks: %d to %d calls",small,large),true,large < 5 * small);
+  check(
+    bool,
+    Printf.sprintf("nested tuple checks: %d to %d calls", small, large),
+    true,
+    large < 5 * small,
+  );
 };
 
 /* The extra work to compute a sibling is independent of recursion depth. */

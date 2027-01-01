@@ -408,7 +408,8 @@ let apart =
     };
     /* The head is in scope in the definition and below the item. The
        parameters belong to the definition alone. */
-    let declaration = (~member=?, ~sibling=?, ~definition=?, scope, tp: TPat.t) => {
+    let declaration =
+        (~member=?, ~sibling=?, ~definition=?, scope, tp: TPat.t) => {
       let rec head = (tp: TPat.t) =>
         switch (tp.term) {
         | Var(x) =>
@@ -701,13 +702,15 @@ let apart =
     }
     and definition = (~item=?, ~member=?, scope, p, d) => {
       let alias = x =>
-        switch (lookup(None,x,Map.find_multi(scope.types,TyVar.written(x)))) {
+        switch (
+          lookup(None, x, Map.find_multi(scope.types, TyVar.written(x)))
+        ) {
         | Some(b) => b.definition
-        | None => Option.bind(ctx,~f=ctx => Ctx.lookup_alias(ctx,x))
+        | None => Option.bind(ctx, ~f=ctx => Ctx.lookup_alias(ctx, x))
         };
       let group =
         RecursiveBinding.possible(Pat.get_num_of_vars(p), d)
-          ? Some(RecursiveBinding.group(~lookup=alias,p, d)) : None;
+          ? Some(RecursiveBinding.group(~lookup=alias, p, d)) : None;
       let inside = ref(scope);
       let bound = bs =>
         Option.iter(group, ~f=g =>
@@ -726,15 +729,13 @@ let apart =
         ...inside^,
         in_definition: true,
       };
-      let at_let = Option.is_none(MPat.of_pat(p));
       let d =
         E.map_term(
           ~f_typ=in_type(inner),
           ~f_exp=
             (go, e) =>
               Option.exists(group, ~f=g => RecursiveBinding.outside(g, e))
-                ? expr(outer, e)
-                : exp(~let_rhs=?Option.some_if(at_let, d), inner, go, e),
+                ? expr(outer, e) : exp(~let_rhs=d, inner, go, e),
           d,
         );
       (below, p, d);
@@ -873,7 +874,8 @@ let apart =
       | Some(e) => e
       | None =>
         switch (visible(scope, x), ctx) {
-        | ([b, ..._], _) => Option.exists(b.definition, ~f=same) ? body : restore()
+        | ([b, ..._], _) =>
+          Option.exists(b.definition, ~f=same) ? body : restore()
         | ([], None) => body
         | ([], Some(ctx)) =>
           /* Compare the family while it is still polymorphic. Two
@@ -995,7 +997,7 @@ let apart =
         );
         wrap(TypFun(tp, body, n));
       | TyAlias(tp, def, body) =>
-        let (below, inside, tp) = declaration(~definition=def,scope, tp);
+        let (below, inside, tp) = declaration(~definition=def, scope, tp);
         let member = empty();
         let below = constructors(below, member, def);
         outside(
@@ -1032,10 +1034,7 @@ let apart =
           );
         let below = add_value(scope, bind(~member, ~site?, ~label=x, name));
         let inside = RecursiveBinding.possible(Some(1), d) ? below : scope;
-        (
-          below,
-          Mod.with_def(item, expr(~at_let=!Token.is_ctr(x), inside, d)),
-        );
+        (below, Mod.with_def(item, expr(~at_let=true, inside, d)));
       | ModLet(p, d)
       | ModRenamed(_, p, d) when Option.is_none(SugaredLet.detect(p)) =>
         let (below, p, d) = definition(~item, ~member, scope, p, d);
@@ -1057,7 +1056,8 @@ let apart =
           }: Mod.t,
         );
       | ModType(tp, def) =>
-        let (below, inside, tp) = declaration(~definition=def,~member, scope, tp);
+        let (below, inside, tp) =
+          declaration(~definition=def, ~member, scope, tp);
         let below = constructors(below, member, def);
         (
           below,
