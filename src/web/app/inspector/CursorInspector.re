@@ -2068,7 +2068,12 @@ let hidden_errors_view = (~own_error, folded_error_ids) =>
 
 /* The panel and the bar share diagnostic priority and the hidden count. */
 let inspector_contents =
-    (~place, ~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t), ci) => {
+    (
+      ~place,
+      ~globals: Globals.t,
+      cursor: Cursor.cursor(Editors.Update.t),
+      ci,
+    ) => {
   let folded_error_ids = cursor.folded_error_ids;
   /* Look up projector error for the indicated piece */
   let projector_error =
@@ -2084,7 +2089,8 @@ let inspector_contents =
   let contents =
     switch (statics_error, projector_error, folded_error_ids) {
     | (true, _, _)
-    | (false, None, []) => view_of_info(~place, ~globals, ~entry_value=cursor.entry_value, ci)
+    | (false, None, []) =>
+      view_of_info(~place, ~globals, ~entry_value=cursor.entry_value, ci)
     | (false, Some(err), _) => [div_err([text(err.message)])]
     | (false, None, [_, ..._]) => []
     };
@@ -2115,13 +2121,14 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
     switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
     | None => err_view("Whitespace or Comment")
     | Some(ci) =>
-      let (status, contents) = inspector_contents(~place=Bar, ~globals, cursor, ci);
+      let (status, contents) =
+        inspector_contents(~place=Bar, ~globals, cursor, ci);
       bar_view([
         div(
           ~attrs=[Attr.id("cursor-inspector"), clss([status])],
           [term_view(~globals, ~status, ci), ...contents],
         ),
-      ])
+      ]);
     };
   };
 };

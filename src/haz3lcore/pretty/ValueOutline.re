@@ -97,6 +97,7 @@ let group_by =
 
 let group =
     (
+      ~reveal=false,
       ~reference=?,
       ~noun=?,
       ~inline,
@@ -107,6 +108,7 @@ let group =
       items,
     ) =>
   group_by(
+    ~reveal,
     ~reference?,
     ~noun?,
     ~inline,
