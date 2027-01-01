@@ -387,8 +387,10 @@ let draws_on = (kind, model, term: Exp.t) => {
     );
     draw(p);
     true;
+  | [Tile(_) | Grout(_)] => false
+  | [Secondary(_)]
   | [] => fail("lost the projected term")
-  | _ => false
+  | [_, _, ..._] => fail("expected a single printed piece")
   };
 };
 

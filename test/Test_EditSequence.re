@@ -738,6 +738,8 @@ let inspect_unfinished_binding =
       );
       switch (inspected^) {
       | Some(InfoPat({ user_term: { term: Var("n"), _ }, _ })) => ()
+      /* Every other inspector result, including no selection, fails:
+         this click must identify exactly the pattern binding n. */
       | _ => Alcotest.fail("expected to inspect the binding of n")
       };
     },
