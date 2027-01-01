@@ -1336,6 +1336,8 @@ let call_errors = source => {
              ExpectationMismatch(_),
            ) =>
            "mismatch at " ++ l
+         /* Reject every unclassified mark, even one both programs share.
+            Otherwise the comparison could pass for unrelated errors. */
          | _ =>
            Alcotest.fail(
              String.concat(
