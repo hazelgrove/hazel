@@ -111,6 +111,27 @@ let with_omitted_closure =
     closed;
   };
 
+/* Publish at the end of the expression's timeline, including any work
+   replayed by a cache hit. */
+let publish_completed =
+    (
+      outbox: option(ref(IncrEval.outbox(EvaluatorState.t))),
+      ~steps,
+      add,
+      id,
+      entry,
+    ) =>
+  switch (outbox) {
+  | Some(outbox) =>
+    outbox :=
+      IncrEval.set_outbox_completed(
+        ~steps,
+        add(id, entry, outbox^.completed),
+        outbox^,
+      )
+  | None => ()
+  };
+
 let rec evaluate =
         // Constants
         (
@@ -458,16 +479,13 @@ let rec evaluate =
       | Some(entry) =>
         // Evaluation cache hit: reuse previous result
         state := EvaluatorState.append(state^, entry.state);
-        switch (outbox) {
-        | Some(outbox) =>
-          outbox :=
-            IncrEval.set_outbox_completed(
-              ~steps=state^.step_count,
-              IncrEval.add_reused(expr_id, entry, outbox^.completed),
-              outbox^,
-            )
-        | None => ()
-        };
+        publish_completed(
+          outbox,
+          ~steps=state^.step_count,
+          IncrEval.add_reused,
+          expr_id,
+          entry,
+        );
         update_outbox_current(state^);
         // Add the entry to the next incremental evaluation cache, with those
         // for all descendants skipped by this hit
@@ -511,16 +529,13 @@ let rec evaluate =
             state: EvaluatorState.clear_transient(state^),
           };
 
-          switch (outbox) {
-          | Some(outbox) =>
-            outbox :=
-              IncrEval.set_outbox_completed(
-                ~steps=state^.step_count,
-                IncrEval.add_entry(expr_id, entry, outbox^.completed),
-                outbox^,
-              )
-          | None => ()
-          };
+          publish_completed(
+            outbox,
+            ~steps=state^.step_count,
+            IncrEval.add_entry,
+            expr_id,
+            entry,
+          );
           cache := IncrEval.add_entry(expr_id, entry, cache^);
           Trampoline.return(final_value);
         };
