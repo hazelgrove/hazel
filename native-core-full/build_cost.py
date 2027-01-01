@@ -24,11 +24,19 @@ def seconds():
     r = resource.getrusage(resource.RUSAGE_CHILDREN)
     return r.ru_utime + r.ru_stime
 
+def sample(tag, phase):
+    # Linux host totals let the reader check for interference from other jobs.
+    with open('/proc/stat') as stat:
+        cpu = stat.readline().strip()
+    print(tag, phase, time.time(), *os.getloadavg(), cpu, file=sys.stderr, flush=True)
+
 def timed(tag, cmd, cwd):
+    sample(tag, 'start')
     with (out/(tag+'.log')).open('wb') as log:
         cpu, t = seconds(), time.monotonic()
         code = subprocess.call(cmd, cwd=cwd, stdout=log, stderr=subprocess.STDOUT)
         wall, used = time.monotonic()-t, seconds()-cpu
+    sample(tag, 'end')
     print(tag,code,used,wall,jobs,sep='\t',flush=True)
     if code:
         raise SystemExit(code)
