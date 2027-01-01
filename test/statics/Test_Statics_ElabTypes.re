@@ -430,17 +430,19 @@ let binding_of = (env, p, e, ty) =>
   };
 
 /* Among surviving exports of the same owner use the first
-   label in path order, independent of declaration order. */
-let export_owner = (siblings, name, label) =>
+   place in path order, independent of declaration order. */
+let export_owner = (siblings, name, (head, rest) as place) =>
   Ctx.TyVarMap.update(
     siblings,
     name,
     ~f=
       fun
-      | Some(Grammar.ValueRoot(old) as root)
-          when Known.compare_places([old], [label]) <= 0 => root
-      | Some(Grammar.ValueRoot(_) | TypeRoot(_))
-      | None => Grammar.ValueRoot(label),
+      | Some((old_head, old_rest) as old)
+          when
+            Known.compare_places([old_head, ...old_rest], [head, ...rest])
+            <= 0 => old
+      | Some(_)
+      | None => place,
   );
 
 /* Only a signature that reaches the result can bind its siblings.
@@ -463,17 +465,40 @@ let returned = (exports, outside, ty) => {
       };
     };
   let close = (siblings, ty) => {
-    let leaves = name => Ctx.TyVarMap.mem(siblings, name) && local(name);
+    let place_of = name =>
+      local(name) ? Ctx.TyVarMap.find(siblings, name) : None;
     let reveal =
       TypWalk.once((go, t) =>
         switch (t.term) {
-        | Unknown(Erased(path))
-            when Option.exists(Typ.long_path_root(path), ~f=leaves) => path
+        | Unknown(Erased(path)) =>
+          switch (Option.bind(Typ.long_path_root(path), ~f=place_of)) {
+          | Some((_, rest)) =>
+            List.is_empty(rest)
+              ? path
+              : TypWalk.map_roots(
+                  root =>
+                    switch (root.term) {
+                    | Var(_) => Typ.project(~last=ModuleStep, root, rest)
+                    /* Only the root variable starts the erased path. */
+                    | _ => root
+                    },
+                  path,
+                )
+          | None => go(t)
+          }
         /* Only an erased unknown holds a retained owner path. */
         | _ => go(t)
         }
       );
-    let closed = Typ.bind_paths(~siblings, Typ.map_term(~f_typ=reveal, ty));
+    let roots = {
+      let acc = ref(Ctx.TyVarMap.empty);
+      Ctx.TyVarMap.iteri(siblings, ~f=(~key, ~data as (head, _)) =>
+        acc := Ctx.TyVarMap.set(acc^, ~key, ~data=Grammar.ValueRoot(head))
+      );
+      acc^;
+    };
+    let closed =
+      Typ.bind_paths(~siblings=roots, Typ.map_term(~f_typ=reveal, ty));
     preserve(ty, closed);
     closed;
   };
@@ -951,7 +976,21 @@ let rec type_of =
               List.iter(names.values, ~f=((x, label)) =>
                 switch (binding(vars, x)) {
                 | Some((name, Some(t))) when Typ.is_module(Ctx.empty, t) =>
-                  siblings := export_owner(siblings^, name, label)
+                  siblings := export_owner(siblings^, name, (label, []));
+                  if (Lazy.is_val(exports)) {
+                    Option.iter(
+                      ObjectTable.find(Lazy.force(exports), t), ~f=inner =>
+                      Ctx.TyVarMap.iteri(
+                        inner, ~f=(~key as own, ~data as (head, rest)) =>
+                        siblings :=
+                          export_owner(
+                            siblings^,
+                            own,
+                            (label, [head, ...rest]),
+                          )
+                      )
+                    );
+                  };
                 | Some((_, Some(_) | None))
                 | None => ()
                 }
@@ -2657,6 +2696,13 @@ let f = fun (x : Int) ->
       { module M = Mid; module N = { module O = Outer; let km = Mid.make(y); let ko = Outer.make(x) } } in
 let p = f(1)(2)(3) in
 p.M.read(p.N.km) + p.N.O.read(p.N.ko)|},
+          {|type Key = { type T; let make : Int -> T; let read : T -> Int } in
+module A : Key = { type T = Int; let make = fun n -> n; let read = fun t -> t } in
+let f3 = fun (n : Int) ->
+  module Local : Key = A in
+  {module I = {module M = Local}; let key = Local.make(n)} in
+let p = f3(1) in
+p.I.M.read(p.key)|},
           {|type C = { type T; let v : T; let read : T -> Int } in
 let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in
 let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
