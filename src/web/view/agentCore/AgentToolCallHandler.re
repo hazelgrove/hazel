@@ -61,7 +61,11 @@ let apply_overlay_action =
       ),
     )
   | Some(node_map) =>
-    let syntax = CachedSyntax.init(z);
+    /* A preceding structural edit in the same reply leaves editor.syntax stale
+       until Editor.Update.calculate runs; otherwise reuse the current cache. */
+    let syntax =
+      editor.editor.pending_edit || editor.editor.syntax.old
+        ? CachedSyntax.init(z) : editor.editor.syntax;
     let (new_z, paths_to_expand, n_changed, unresolved) =
       List.fold_left(
         ~f=
@@ -108,6 +112,16 @@ let apply_overlay_action =
             new_editor_model,
           );
         } else {
+          let syntax =
+            CachedSyntax.calculate(
+              ~show_implicit_quantifiers=
+                syntax.shape_show_implicit_quantifiers,
+              new_z,
+              syntax.shape_info_map,
+              syntax.shape_dyn_map,
+              ~elaborated=syntax.shape_elaborated,
+              syntax,
+            );
           {
             ...editor,
             editor: {
@@ -116,7 +130,7 @@ let apply_overlay_action =
                 ...editor.editor.state,
                 zipper: new_z,
               },
-              syntax: CachedSyntax.init(new_z),
+              syntax,
             },
           };
         };
@@ -332,8 +346,7 @@ let update =
             let z = ProbePerform.add_manual(~syntax, id, info_map, z);
             Some((z, true));
           | RemoveProbe(_) =>
-            let target_ids = ProbeTargets.target_subterm_ids(id, info_map);
-            let z = ProbePerform.rm_manual(target_ids, z);
+            let z = ProbePerform.remove_probe_at(id, info_map, z);
             Some((z, false));
           | ToggleProbe(_) =>
             let z = ProbePerform.toggle_manual(~syntax, id, ~info_map, z);

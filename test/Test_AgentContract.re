@@ -492,6 +492,123 @@ let overlay_round_trip = (initial, first, kind, place) => {
   same_pins(expected, probe(two, "remove_" ++ kind, other));
 };
 
+/* Removing a runtime probe leaves a statics pin on the same binding, and vice versa. */
+let removal_respects_pin_kind = () => {
+  let initial = start("let a = 1 in a");
+  let with_statics = probe(initial, "place_statics", "a");
+  check(
+    bool,
+    "statics pin placed",
+    false,
+    List.is_empty(zipper(with_statics).refractors.manuals),
+  );
+  let after_rm_probe = probe(with_statics, "remove_probe", "a");
+  check(
+    bool,
+    "remove_probe preserves statics pin",
+    true,
+    Poly.equal(
+      zipper(with_statics).refractors.manuals,
+      zipper(after_rm_probe).refractors.manuals,
+    ),
+  );
+  let with_probe = probe(initial, "place_probe", "a");
+  check(
+    bool,
+    "probe pin placed",
+    false,
+    List.is_empty(zipper(with_probe).refractors.manuals),
+  );
+  let after_rm_statics = probe(with_probe, "remove_statics", "a");
+  check(
+    bool,
+    "remove_statics preserves probe pin",
+    true,
+    Poly.equal(
+      zipper(with_probe).refractors.manuals,
+      zipper(after_rm_statics).refractors.manuals,
+    ),
+  );
+};
+
+/* Pinning a probe reuses current syntax cache and refreshes after a preceding edit. */
+let pin_reuses_syntax_cache = () => {
+  let z = Select.all(AtOnce.zipper("let a = 1 in a"));
+  let (agent, cell) = from_zipper(z);
+  let info_map = Test_AgentTools.mk_statics(z);
+  let syntax =
+    CachedSyntax.calculate(
+      ~show_implicit_quantifiers=false,
+      z,
+      info_map,
+      Language.Dynamics.Map.empty,
+      cell.editor.editor.syntax,
+    );
+  let initial = (
+    agent,
+    {
+      ...cell,
+      editor: {
+        ...cell.editor,
+        editor: {
+          ...cell.editor.editor,
+          syntax,
+        },
+      },
+    },
+  );
+  let before_syntax = snd(initial).editor.editor.syntax;
+  let after = probe(initial, "place_probe", "a");
+  let after_syntax = snd(after).editor.editor.syntax;
+  check(
+    bool,
+    "pin keeps cached segment",
+    true,
+    phys_equal(before_syntax.segment, after_syntax.segment),
+  );
+  check(
+    bool,
+    "pin keeps cached term_data",
+    true,
+    phys_equal(before_syntax.term_data, after_syntax.term_data),
+  );
+  check(
+    bool,
+    "pin keeps shape_info_map",
+    true,
+    phys_equal(before_syntax.shape_info_map, after_syntax.shape_info_map),
+  );
+  check(
+    bool,
+    "pin refreshes cached_manuals",
+    true,
+    phys_equal(
+      zipper(after).refractors.manuals,
+      after_syntax.cached_manuals,
+    ),
+  );
+  let (edited, _) =
+    edit(initial, "insert_after", "a", Some("let b = 2 in"));
+  check(
+    bool,
+    "structural edit marks pending_edit",
+    true,
+    snd(edited).editor.editor.pending_edit,
+  );
+  let probed = probe(edited, "place_probe", "b");
+  let manuals = zipper(probed).refractors.manuals;
+  check(bool, "probe placed on new binding", false, List.is_empty(manuals));
+  let term_data = snd(probed).editor.editor.syntax.term_data;
+  List.iter(manuals, ~f=((id, _)) =>
+    check(
+      bool,
+      "probed id exists in refreshed term_data",
+      true,
+      Util.Id.Map.mem(term_data, id),
+    )
+  );
+};
+
 /* Placing and removing pins matches hand placement and preserves the selection. */
 let probes = ((text, first)) => {
   let code = "let a = " ++ text ++ " in\nlet b = 2 in b";
@@ -983,6 +1100,16 @@ let tests = (
       "plan summaries format milliseconds as seconds",
       `Quick,
       elapsed_time_in_seconds,
+    ),
+    test_case(
+      "probe and statics removal filter by kind",
+      `Quick,
+      removal_respects_pin_kind,
+    ),
+    test_case(
+      "probe pin reuses syntax cache and handles pending edits",
+      `Quick,
+      pin_reuses_syntax_cache,
     ),
     test_case("null path prepends", `Quick, () =>
       optional_path("insert_before", "1", "let a = 2 in\n1")
