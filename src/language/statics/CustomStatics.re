@@ -395,6 +395,8 @@ let read_label_argument = (e: Exp.t): Exp.t =>
       ...e,
       term: Invalid("_"),
     }
+  /* Only a bare identifier or underscore changes meaning here. Preserve every
+     other argument for the label check. */
   | _ => e
   };
 
