@@ -127,6 +127,82 @@ let parse_table_tests = {
       )
     ),
     test_case(
+      "parse_table: outer row ascription does not rewrite scoped type names in cells",
+      `Quick,
+      () => {
+        let has_invalid_typ = (e: Exp.t): bool => {
+          let found = ref(false);
+          let _: Exp.t =
+            Exp.map_term(
+              ~f_typ=
+                (continue, ty) => {
+                  switch (ty.term) {
+                  | Unknown(Hole(Invalid(_))) => found := true
+                  | _ => ()
+                  };
+                  continue(ty);
+                },
+              e,
+            );
+          found^;
+        };
+        List.iter(
+          [
+            "[(a=(? : {let x : T}), b=0) : ?]",
+            "[(a={ let x = 1 } : { let x : T }, b=2) : (a=?, b=Int)]",
+          ],
+          ~f=program => {
+            let parsed =
+              Parser.to_term(program, ~root=Sort.Exp)
+              |> Option.value_or_thunk(~default=() =>
+                   fail("Failed to parse table: " ++ program)
+                 );
+            switch (TableCore.parse_table(parsed)) {
+            | Some((headers, [[cell_a, _]])) =>
+              check(
+                list(option(string)),
+                program ++ " headers",
+                [Some("a"), Some("b")],
+                headers,
+              );
+              check(
+                bool,
+                program ++ " cell a has no Invalid type node",
+                false,
+                has_invalid_typ(cell_a),
+              );
+            | _ => fail("expected 1x2 table for: " ++ program)
+            };
+          },
+        );
+        /* When lexical ctx is threaded, outer row ascriptions with open
+           signatures also resolve scoped type names rather than Invalid. */
+        let ctx =
+          Ctx.extend_alias(
+            Ctx.empty,
+            TyVar.of_written("T"),
+            Id.invalid,
+            Typ.temp(Atom(Int)),
+          );
+        let outer_scoped =
+          Parser.to_term(
+            "[(a={ let x = 1 }, b=2) : (a={ let x : T }, b=Int)]",
+            ~root=Sort.Exp,
+          )
+          |> Option.value_exn;
+        switch (TableCore.parse_table(~ctx, outer_scoped)) {
+        | Some((_, [[cell_a, _]])) =>
+          check(
+            bool,
+            "outer row asc resolves T with ctx",
+            false,
+            has_invalid_typ(cell_a),
+          )
+        | _ => fail("expected 1x2 table for outer_scoped")
+        };
+      },
+    ),
+    test_case(
       "parse_table: non-list returns None",
       `Quick,
       () => {
