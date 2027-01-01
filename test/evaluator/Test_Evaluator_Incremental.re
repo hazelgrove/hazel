@@ -2027,11 +2027,8 @@ let test_reuse_provenance_distinguishes_pattern_shapes = () => {
   );
 };
 
-/* Top-level application of a partially-applied (hence cast) function. The
- * cast-distribution fix makes the inner application reuse the call site's id;
- * at top level (call_stack==[], id in info_map) that id reaches IncrEval's
- * cache, where before it was a fresh (uncached) id. These guard against
- * re-entrant same-id caching corrupting the result or dirty propagation. */
+/* A top-level call through a cast is cached at the call site.
+   Check both reuse and invalidation when a captured argument changes. */
 let test_toplevel_cast_reuse = () => {
   let exp =
     parse_exp(
@@ -3125,9 +3122,8 @@ let test_type_functions_after_edit = () => {
   );
 };
 
-/* Applying a function through an ascription evaluates the function's value
- * once more, at the application. It is `h`'s inner function, whose `n` is
- * the argument of `h`, not the outer `n` in scope at the application. */
+/* The inner function of h must see the argument of h as its n, even
+   when called through an ascription in the scope of the outer n. */
 let test_ascribed_function_value_edit = () => {
   let exp =
     parse_exp(

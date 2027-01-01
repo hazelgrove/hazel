@@ -64,7 +64,7 @@ module EvaluatorEVMode: {
 
 module Eval = Transition(EvaluatorEVMode);
 
-let rec evaluate =
+let rec evaluate_trampoline =
         // Constants
         (
           ~prev: EvaluatorState.incr_eval=IncrEval.empty,
@@ -99,7 +99,7 @@ let rec evaluate =
    * running. */
 
   let evaluate =
-    evaluate(~same, ~prev, ~track_reuse, ~cache, ~eval_info, ~outbox);
+    evaluate_trampoline(~same, ~prev, ~track_reuse, ~cache, ~eval_info, ~outbox);
   let expr_id = DHExp.rep_id(exp);
   /* What the program has here, if this is one of its expressions, evaluated in
    * its place (EvalInfo.find_opt). Keep the last projection through
@@ -404,11 +404,6 @@ let rec evaluate =
   );
 };
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type limited_result =
-  | LimitedCompleted((Exp.t, EvaluatorState.t))
-  | StepLimitExceeded;
-
 let completed =
     (~cache: EvaluatorState.incr_eval, state: EvaluatorState.t)
     : EvaluatorState.t => {
@@ -451,7 +446,7 @@ let prepare_evaluation =
   let state = ref(EvaluatorState.empty);
   let cache = ref(IncrEval.empty);
   let result =
-    evaluate(
+    evaluate_trampoline(
       ~same=Equality.syntactic_with_annotations_remembering(),
       ~prev,
       ~track_reuse,
@@ -469,6 +464,92 @@ let prepare_evaluation =
     );
   (() => completed(~cache=cache^, state^), result);
 };
+
+let evaluate =
+    (
+      ~prev: EvaluatorState.incr_eval=IncrEval.empty,
+      ~eval_info: EvalInfo.t=EvalInfo.empty,
+      ~env,
+      d: DHExp.t,
+    )
+    : (Exp.t, EvaluatorState.t) => {
+  let (final_state, result) =
+    prepare_evaluation(
+      ~prev,
+      ~eval_info,
+      ~env,
+      ~reuse_map=None,
+      ~outbox=None,
+      d,
+    );
+  /* Must be sequenced before asking for the state: running the trampoline is what
+     populates it, and tuple components are evaluated right-to-left. */
+  let value = finish(~env, Trampoline.run(result));
+  (value, final_state());
+};
+
+/* evaluate, also returning the work it did: the steps its trampoline
+   actually took. A reused result costs the one step that fetches it. That
+   is not EvaluatorState's step_count, which counts a reused subtree's
+   steps again, to keep probe samples' step bounds in line: step_count is
+   the same with or without reuse, and this is not. Deterministic for a
+   given program and cache, so tests can hold it to a budget
+   (Test_PerfBudgets) where a time would vary with the machine. */
+let evaluate_counting_work_limited =
+    (
+      ~step_limit: int,
+      ~prev: EvaluatorState.incr_eval=IncrEval.empty,
+      ~eval_info: EvalInfo.t=EvalInfo.empty,
+      ~env,
+      d: DHExp.t,
+    )
+    : option(((Exp.t, EvaluatorState.t), int)) => {
+  let (final_state, result) =
+    prepare_evaluation(
+      ~prev,
+      ~eval_info,
+      ~env,
+      ~reuse_map=None,
+      ~outbox=None,
+      d,
+    );
+  switch (
+    Trampoline.Yielding.run_slice(
+      ~step_budget=step_limit,
+      Trampoline.Yielding.start(result),
+    )
+  ) {
+  | SliceDone(x, steps) => Some(((finish(~env, x), final_state()), steps))
+  | SliceYielded(_) => None
+  };
+};
+
+let evaluate_counting_work =
+    (
+      ~prev: EvaluatorState.incr_eval=IncrEval.empty,
+      ~eval_info: EvalInfo.t=EvalInfo.empty,
+      ~env,
+      d: DHExp.t,
+    )
+    : ((Exp.t, EvaluatorState.t), int) =>
+  switch (
+    evaluate_counting_work_limited(
+      ~step_limit=Int.max_value,
+      ~prev,
+      ~eval_info,
+      ~env,
+      d,
+    )
+  ) {
+  | Some(result) => result
+  /* an unbounded slice runs to the end */
+  | None => failwith("evaluate_counting_work: slice yielded")
+  };
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type limited_result =
+  | LimitedCompleted((Exp.t, EvaluatorState.t))
+  | StepLimitExceeded;
 
 let evaluate_and_limit =
     (
@@ -560,85 +641,4 @@ let yielding_step_count = (evaluation: yielding_evaluation): int => {
   let Trampoline.Yielding.Continuation(_, _, step_counter) =
     evaluation.continuation;
   step_counter;
-};
-
-/* evaluate, also returning the work it did: the steps its trampoline
-   actually took. A reused result costs the one step that fetches it. That
-   is not EvaluatorState's step_count, which counts a reused subtree's
-   steps again, to keep probe samples' step bounds in line: step_count is
-   the same with or without reuse, and this is not. Deterministic for a
-   given program and cache, so tests can hold it to a budget
-   (Test_PerfBudgets) where a time would vary with the machine. */
-let evaluate_counting_work_limited =
-    (
-      ~step_limit: int,
-      ~prev: EvaluatorState.incr_eval=IncrEval.empty,
-      ~eval_info: EvalInfo.t=EvalInfo.empty,
-      ~env,
-      d: DHExp.t,
-    )
-    : option(((Exp.t, EvaluatorState.t), int)) => {
-  let (final_state, result) =
-    prepare_evaluation(
-      ~prev,
-      ~eval_info,
-      ~env,
-      ~reuse_map=None,
-      ~outbox=None,
-      d,
-    );
-  switch (
-    Trampoline.Yielding.run_slice(
-      ~step_budget=step_limit,
-      Trampoline.Yielding.start(result),
-    )
-  ) {
-  | SliceDone(x, steps) => Some(((finish(~env, x), final_state()), steps))
-  | SliceYielded(_) => None
-  };
-};
-
-let evaluate_counting_work =
-    (
-      ~prev: EvaluatorState.incr_eval=IncrEval.empty,
-      ~eval_info: EvalInfo.t=EvalInfo.empty,
-      ~env,
-      d: DHExp.t,
-    )
-    : ((Exp.t, EvaluatorState.t), int) =>
-  switch (
-    evaluate_counting_work_limited(
-      ~step_limit=Int.max_value,
-      ~prev,
-      ~eval_info,
-      ~env,
-      d,
-    )
-  ) {
-  | Some(result) => result
-  /* an unbounded slice runs to the end */
-  | None => failwith("evaluate_counting_work: slice yielded")
-  };
-
-let evaluate =
-    (
-      ~prev: EvaluatorState.incr_eval=IncrEval.empty,
-      ~eval_info: EvalInfo.t=EvalInfo.empty,
-      ~env,
-      d: DHExp.t,
-    )
-    : (Exp.t, EvaluatorState.t) => {
-  let (final_state, result) =
-    prepare_evaluation(
-      ~prev,
-      ~eval_info,
-      ~env,
-      ~reuse_map=None,
-      ~outbox=None,
-      d,
-    );
-  /* Must be sequenced before asking for the state: running the trampoline is what
-     populates it, and tuple components are evaluated right-to-left. */
-  let value = finish(~env, Trampoline.run(result));
-  (value, final_state());
 };
