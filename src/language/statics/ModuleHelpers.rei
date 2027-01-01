@@ -25,6 +25,8 @@ let collect_module_refs_in_typ: (Ctx.t, Id.t, Typ.t) => CoCtx.t;
 let collect_pat_type_refs:
   (Ctx.t, Grammar.pat_t(IdTagged.IdTag.t)) => CoCtx.t;
 
+let collect_type_exports:
+  (Ctx.t, ~ana: Typ.t, list(Mod.t)) => list(type_export);
 /* The type aliases that a definition checked against [ana] exports to the
    name it is bound to, as one labeled tuple type. None when it exports
    none: it is not a module, or is one under an implicit `typfun`. */

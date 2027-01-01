@@ -28,6 +28,7 @@ let venn_regions:
   (list(('a, 'a)), list('a), list('a));
 /* Whether the sum has a hole in it, for entries not said. */
 let has_bad_entry: t('a) => bool;
+let has_good_entry: t('a) => bool;
 
 /* [size]: of a payload. Those of the constructors both have are met smallest
    first, then by name, so neither the answer nor the time depends on the order

@@ -200,3 +200,5 @@ let type_arguments_message:
 
 /* The type variables rule 1 quantifies over. Exported for the tests. */
 let free_tvars: (~ctx: Ctx.t, list(Typ.t)) => list((string, option(Id.t)));
+
+let is_wrapped_for_a_mention: (~ctx: Ctx.t, ~ana: Typ.t, Exp.t) => bool;

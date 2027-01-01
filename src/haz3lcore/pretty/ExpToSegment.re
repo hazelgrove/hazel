@@ -424,7 +424,7 @@ let rec stays_type = (typ: Typ.t): bool =>
   | Rec(_, t)
   | Poly(_, t)
   | TypAbs(_, t) => stays_type(t)
-  | Unknown(Hole(EmptyHole) | Internal | SynSwitch)
+  | Unknown(Hole(EmptyHole) | Internal | SynSwitch | Gap)
   | Var(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -567,7 +567,7 @@ let rec sides = (piece: Any.t): sides => {
     | Rec(_)
     | Poly(_)
     | TypAbs(_) => prefix(Precedence.fun_)
-    | Unknown(Hole(Invalid(_) | EmptyHole) | Internal | SynSwitch)
+    | Unknown(Hole(Invalid(_) | EmptyHole) | Internal | SynSwitch | Gap)
     | Deferral
     | Var(_)
     | Atom(_)
@@ -711,7 +711,7 @@ let rec holds_other_sort = (~in_binder=false, typ: Typ.t): bool => {
         | Variant(_) => false,
     )
   /* Atomic, or in brackets of its own, which the outer ones don't change */
-  | Unknown(Hole(EmptyHole) | Internal | SynSwitch)
+  | Unknown(Hole(EmptyHole) | Internal | SynSwitch | Gap)
   | Deferral
   | Var(_)
   | Atom(_)
@@ -1972,7 +1972,7 @@ and parenthesize_typ =
   // Indivisible forms dont' change
   | Var(_)
   | Unknown(Hole(Invalid(_)))
-  | Unknown(Internal)
+  | Unknown(Internal | Gap)
   | Unknown(SynSwitch)
   | Unknown(Hole(EmptyHole))
   | Atom(_)
@@ -4797,7 +4797,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     wrap(typ, invalid_to_pretty(typ |> Typ.rep_id, Sort.Typ, s))
   | Deferral =>
     wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, Token.wild))
-  | Unknown(Internal)
+  | Unknown(Internal | Gap)
   | Unknown(SynSwitch)
   | Unknown(Hole(EmptyHole)) =>
     wrap(

@@ -107,7 +107,9 @@ type exp = {
   message: Message.t, /* DERIVED: non-error inspector payload (Exp only) */
   warnings: list(Warning.list_item),
   label_inference: option(label_inference(exp)), /* Label inference information for the tuple */
-  inferred_label: option(LabeledTuple.label) /* Inferred label for an expression within the tuple */
+  inferred_label: option(LabeledTuple.label), /* Inferred label for an expression within the tuple */
+  slicer: Slicer.t,
+  ana_slicer: Slicer.parent_ana,
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -128,6 +130,8 @@ type pat = {
   constraint_: Coverage.Constraint.t,
   label_inference: option(label_inference(pat)),
   inferred_label: option(LabeledTuple.label),
+  slicer: Slicer.t,
+  ana_slicer: Slicer.parent_ana,
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -141,6 +145,8 @@ type typ = {
   marks: list(Mark.t),
   message: option(Message.t), /* Some(TypOk(_)) when marks = [] */
   warnings: list(Warning.list_item),
+  slicer: Slicer.t,
+  ana_slicer: Slicer.parent_ana,
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -152,6 +158,7 @@ type tpat = {
   marks: list(Mark.t),
   message: option(Message.t), /* Some(TPatOk(_)) when marks = [] */
   warnings: list(Warning.list_item),
+  ana_slicer: Slicer.parent_ana,
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -162,6 +169,8 @@ type mod_ = {
   sort: Sort.t,
   ctx: Ctx.t,
   ancestors,
+  slicer: Slicer.t,
+  ana_slicer: Slicer.parent_ana,
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -173,6 +182,7 @@ type sig_ = {
   ctx: Ctx.t,
   ancestors,
   marks: list(Mark.t),
+  ana_slicer: Slicer.parent_ana,
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -184,6 +194,7 @@ type mpat = {
   ctx: Ctx.t,
   ancestors,
   marks: list(Mark.t),
+  ana_slicer: Slicer.parent_ana,
 };
 
 /* The name of a fact has no type. */
@@ -562,6 +573,77 @@ let id_of: t => Id.t =
   | InfoMPat({ id, _ }) => id
   | InfoLabel(i) => Label.rep_id(i.user_term)
   | Secondary(s) => s.id;
+
+let rule_slicer: t => option(Slicer.t) =
+  fun
+  | InfoExp({ slicer, _ })
+  | InfoPat({ slicer, _ })
+  | InfoTyp({ slicer, _ })
+  | InfoMod({ slicer, _ }) => Some(slicer)
+  | InfoDrv(_)
+  | InfoTPat(_)
+  | InfoSig(_)
+  | InfoHyp(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => None;
+
+let ana_slicer_of: t => option(Slicer.parent_ana) =
+  fun
+  | InfoExp({ ana_slicer, _ })
+  | InfoPat({ ana_slicer, _ })
+  | InfoTyp({ ana_slicer, _ })
+  | InfoTPat({ ana_slicer, _ })
+  | InfoMod({ ana_slicer, _ })
+  | InfoSig({ ana_slicer, _ })
+  | InfoMPat({ ana_slicer, _ }) => Some(ana_slicer)
+  | InfoDrv(_)
+  | InfoHyp(_)
+  | InfoLabel(_)
+  | Secondary(_) => None;
+
+let with_ana_slicer = (ana_slicer: Slicer.parent_ana, info: t): t =>
+  switch (info) {
+  | InfoExp(i) =>
+    InfoExp({
+      ...i,
+      ana_slicer,
+    })
+  | InfoPat(i) =>
+    InfoPat({
+      ...i,
+      ana_slicer,
+    })
+  | InfoTyp(i) =>
+    InfoTyp({
+      ...i,
+      ana_slicer,
+    })
+  | InfoTPat(i) =>
+    InfoTPat({
+      ...i,
+      ana_slicer,
+    })
+  | InfoMod(i) =>
+    InfoMod({
+      ...i,
+      ana_slicer,
+    })
+  | InfoSig(i) =>
+    InfoSig({
+      ...i,
+      ana_slicer,
+    })
+  | InfoMPat(i) =>
+    InfoMPat({
+      ...i,
+      ana_slicer,
+    })
+  | InfoDrv(_)
+  | InfoHyp(_)
+  | InfoLabel(_)
+  | Secondary(_) => info
+  };
 
 let marks_of: t => list(Mark.t) =
   fun

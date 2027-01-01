@@ -315,6 +315,12 @@ let value_positions = (e: Exp.t): list(Exp.t) =>
   | Module(_) => []
   };
 
+let rec value_leaves = (e: Exp.t): list(Exp.t) =>
+  switch (value_positions(e)) {
+  | [] => [e]
+  | parts => List.concat_map(parts, ~f=value_leaves)
+  };
+
 /* The entries of a tuple literal */
 let literal_entries = (e: Exp.t): option(list(TupleEntry.t(Exp.t))) =>
   switch (e.term) {

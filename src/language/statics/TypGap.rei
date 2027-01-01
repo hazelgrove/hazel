@@ -1,0 +1,48 @@
+let gap: Typ.t;
+let is_gap: Typ.t => bool;
+type entry = TupleEntry.t(Typ.t);
+let gap_entry: entry;
+let written_label: entry => option(Label.t);
+let entry_name: entry => option(string);
+let is_gap_entry: entry => bool;
+let with_value: (entry, Typ.t) => entry;
+let without_value: entry => entry;
+let children: Typ.t => list(Typ.t);
+let entries: Typ.t => list(entry);
+let named_entry: (Typ.t, string) => option(entry);
+let named_value: (Typ.t, string) => option(Typ.t);
+let gap_row: ConstructorMap.variant(Typ.t);
+let rebuild: (Typ.t, (int, Typ.t) => Typ.t) => Typ.t;
+let rebuild_entries: (Typ.t, (int, entry) => entry) => Typ.t;
+let only_entry: (Typ.t, string, ~value: Typ.t) => Typ.t;
+let hollow: Typ.t => Typ.t;
+let all_gaps: Typ.t => bool;
+let or_gap: Typ.t => Typ.t;
+type mode =
+  | Join
+  | Meet
+  | Diff;
+let equal_mode: (mode, mode) => bool;
+let kept_marker: Typ.t;
+let is_marker: Typ.t => bool;
+let with_deferrals_read: (~written: Typ.t, Typ.t, Typ.t) => Typ.t;
+let slice_join: (Ctx.t, Typ.t, Typ.t) => option(Typ.t);
+let slice_meet: (Ctx.t, Typ.t, Typ.t) => Typ.t;
+let slice_diff: (Ctx.t, Typ.t, Typ.t) => Typ.t;
+let slice_join_normal: (Ctx.t, Typ.t, Typ.t) => option(Typ.t);
+let slice_join_into: (Ctx.t, list(Typ.t), Typ.t) => list(Typ.t);
+let slice_join_all: (Ctx.t, list(Typ.t)) => option(Typ.t);
+let unparen: Typ.t => Typ.t;
+let computed: Typ.t => bool;
+let equal: (Typ.t, Typ.t) => bool;
+let leq: (Ctx.t, Typ.t, Typ.t) => bool;
+let subterm_paths: Typ.t => list(list(int));
+let spine_to: (Typ.t, list(int)) => Typ.t;
+let gap_at: (Typ.t, list(int)) => Typ.t;
+let known: Typ.t => Typ.t;
+let has_gap: Typ.t => bool;
+let at: (Typ.t, list(int)) => option(Typ.t);
+let paths: Typ.t => list(list(int));
+let keep: (Typ.t, list(list(int))) => Typ.t;
+let is_prefix: (list(int), list(int)) => bool;
+let reduced: (Ctx.t, Typ.t) => Typ.t;

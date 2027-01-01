@@ -1861,6 +1861,7 @@ let references = (ty: Typ.t): list(reference) => {
     | TypAbs(_)
     | TypParamAp(_)
     | TypTuple(_)
+    | Unknown(Gap)
     | Sig(_) => fail("not generated: " ++ Typ.show(ty))
     };
   };

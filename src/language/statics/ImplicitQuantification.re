@@ -747,6 +747,13 @@ let place = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): place =>
   | Deferral(_) => Inside([])
   };
 
+let is_wrapped_for_a_mention = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): bool =>
+  switch (place(~ctx, ~ana, e)) {
+  | Inside([Exp(itself)]) => phys_equal(itself, e)
+  | Inside(_)
+  | Around => false
+  };
+
 /* An implicit `typfun` around [e]. [depth] counts the implicit `typfun`s
    already around [e] (a term checked against `poly a -> poly b -> t` is
    wrapped twice), so that each gets its own ids. They are derived from

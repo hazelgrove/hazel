@@ -26,6 +26,68 @@ module Map = {
          ~init=m,
        );
 
+  let settle_ana_slicers = (m: t): t => {
+    let written: Hashtbl.t(Id.t, (int, Slicer.fn)) =
+      Hashtbl.create((module Id));
+    let is_wrapper = id =>
+      Id.is_implicit(id)
+      && (
+        switch (Id.Map.find(m, id)) {
+        | Some(Info.InfoExp(_)) => true
+        | _ => false
+        }
+      );
+    let rec placed = (~writer, ~through, id, rank, ancestors) =>
+      switch (ancestors) {
+      | [] => None
+      | [a, ...ancestors] =>
+        if (Id.equal(a, writer)) {
+          Some((id, rank));
+        } else if (Id.equal(a, id)) {
+          placed(~writer, ~through, id, rank, ancestors);
+        } else if (through && is_wrapper(a)) {
+          placed(~writer, ~through, a, 0, ancestors);
+        } else {
+          placed(~writer, ~through, id, rank + 1, ancestors);
+        }
+      };
+    let write = (writer, (child, fn)) =>
+      Id.Map.find(m, child)
+      |> Option.bind(~f=info =>
+           placed(
+             ~writer,
+             ~through=!Id.is_implicit(writer),
+             child,
+             0,
+             Info.all_ancestors_of(info),
+           )
+         )
+      |> Option.iter(~f=((id, rank)) =>
+           switch (Hashtbl.find(written, id)) {
+           | Some((nearer, _)) when nearer < rank => ()
+           | _ => Hashtbl.set(written, ~key=id, ~data=(rank, fn))
+           }
+         );
+    Id.Map.iteri(m, ~f=(~key, ~data) =>
+      if (Id.equal(key, Info.id_of(data))) {
+        Info.rule_slicer(data)
+        |> Option.iter(~f=(rule: Slicer.t) =>
+             List.iter(rule.ana_of, ~f=write(key))
+           );
+      }
+    );
+    let settled: ObjectTable.t(Info.t, Info.t) = ObjectTable.create();
+    Id.Map.map(m, ~f=info =>
+      switch (Hashtbl.find(written, Info.id_of(info))) {
+      | Some((rank, fn)) =>
+        ObjectTable.find_or_add(settled, info, () =>
+          Info.with_ana_slicer(Slicer.Written(rank, fn), info)
+        )
+      | None => info
+      }
+    );
+  };
+
   let error_ids = (info_map: t): list(Id.t) =>
     Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc)
       /* Second clause is to eliminate non-representative ids,
@@ -1685,6 +1747,7 @@ module type ExpressionStatics = {
       ~mark_mismatch: bool=?,
       ~refined_by_ana: bool=?,
       ~written_size: int=?,
+      ~slicer: Slicer.t=?,
       Map.t
     ) =>
     (Info.exp, Exp.t, Map.t);

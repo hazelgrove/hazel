@@ -70,6 +70,471 @@ include StaticsBase;
 let add_info = Map.add_info;
 let add_missing_info = Map.add_missing_info;
 
+let slice_var = (me: Id.t, binder: Id.t): Slicer.t => {
+  syn: (_, q) =>
+    Slicer.is_gap(q)
+      ? Slicer.gap
+      : {
+        kept: Id.Set.singleton(me),
+        gamma: [(binder, q)],
+      },
+  ana_of: [],
+};
+
+let slice_ascription = (me: Id.t, child: Id.t, ann: Typ.t): Slicer.t => {
+  let cut = (eng: Slicer.engine, q) =>
+    Slicer.mine(me, [eng.annotation(ann, q)]);
+  {
+    syn: cut,
+    ana_of: [(child, cut)],
+  };
+};
+
+let slice_within =
+    (ctx: Ctx.t, me: Id.t, syn_ty: Typ.t, s: Slicer.t): Slicer.t => {
+  ...s,
+  syn: (eng, q) =>
+    Slicer.is_gap(q)
+      ? Slicer.gap
+      : Slicer.mine(
+          me,
+          [
+            s.syn(eng, Slicer.within(ctx, syn_ty, q)),
+            Slicer.ask(eng, me, Ana, Slicer.beyond(ctx, syn_ty, q)),
+          ],
+        ),
+};
+
+let slice_cast_unknown =
+    (ctx: Ctx.t, me: Id.t, ~ana: Typ.t, syn_ty: Typ.t, s: Slicer.t): Slicer.t => {
+  let within = slice_within(ctx, me, syn_ty, s);
+  let evidence = lazy(Slicer.label_evidence(ctx, ana));
+  {
+    ...within,
+    syn: (eng, q) =>
+      Slicer.is_gap(q)
+        ? Slicer.gap
+        : Slicer.union([
+            within.syn(eng, q),
+            Option.value_map(
+              Lazy.force(evidence),
+              ~default=Slicer.gap,
+              ~f=Slicer.ask(eng, me, Ana),
+            ),
+          ]),
+  };
+};
+let slice_mismatch =
+    (ctx: Ctx.t, me: Id.t, ~ana: Typ.t, own_ty: Typ.t, s: Slicer.t): Slicer.t => {
+  let own = lazy(Slicer.conflict_evidence(ctx, ana, own_ty));
+  let expected = lazy(Slicer.conflict_evidence(ctx, own_ty, ana));
+  let settled_either_way = q =>
+    TypGap.leq(ctx, q, Lazy.force(own))
+    && TypGap.leq(ctx, q, Lazy.force(expected));
+  {
+    ...s,
+    syn: (eng, q) => {
+      let q = TypGap.known(q);
+      let shape_only =
+        !List.is_empty(TypGap.children(q)) && TypGap.all_gaps(q);
+      let with_expected = q =>
+        TypGap.slice_join(ctx, q, Lazy.force(expected));
+      let in_full = () => TypGap.slice_meet(ctx, Typ.normalize(ctx, ana), q);
+      let (from_ana, from_rule) =
+        if (!eng.probed(me) && settled_either_way(q)) {
+          (shape_only ? TypGap.gap : q, q);
+        } else {
+          let from_ana =
+            switch (with_expected(q)) {
+            | Some(_) as joined => joined
+            | None => with_expected(in_full())
+            };
+          (Option.value(from_ana, ~default=q), Lazy.force(own));
+        };
+      Slicer.mine(
+        me,
+        Slicer.is_gap(q)
+          ? [] : [Slicer.ask(eng, me, Ana, from_ana), s.syn(eng, from_rule)],
+      );
+    },
+  };
+};
+
+let slice_signed_members = (me: Id.t, s: Slicer.t): Slicer.t => {
+  ...s,
+  syn: (eng, q) => {
+    let q = TypGap.known(q);
+    let names =
+      TypGap.rebuild_entries(TypGap.unparen(q), (_, e) =>
+        TypGap.is_gap_entry(e) ? e : TypGap.without_value(e)
+      );
+    let shape_only =
+      !List.is_empty(TypGap.children(q)) && TypGap.all_gaps(q);
+    Slicer.mine(
+      me,
+      [
+        shape_only ? Slicer.gap : Slicer.ask(eng, me, Ana, q),
+        List.is_empty(TypGap.entries(q)) ? Slicer.gap : s.syn(eng, names),
+      ],
+    );
+  },
+};
+
+let slice_join =
+    (
+      me: Id.t,
+      ~whole: Typ.t,
+      ~inner: Typ.t => Typ.t=q => q,
+      ~outer: Typ.t => Typ.t=q => q,
+      arms: list((Id.t, Typ.t)),
+    )
+    : Slicer.t => {
+  syn: (eng, q) =>
+    Slicer.mine(me, Slicer.split(eng, ~case=me, ~whole, arms, inner(q))),
+  ana_of: List.map(arms, ~f=((id, _)) => (id, Slicer.up(me, outer))),
+};
+
+let slice_tuple =
+    (
+      ctx: Ctx.t,
+      me: Id.t,
+      ana: Typ.t,
+      ~written: list(Slicer.written_entry),
+      ~shell: Id.t => list(Id.t)=id => [id],
+      items: list((Slicer.written_entry, option(string))),
+    )
+    : Slicer.t => {
+  let own_place = entry =>
+    Slicer.keep(
+      switch (Slicer.label_marks(entry)) {
+      | [] => shell(TupleEntry.value(entry))
+      | marks => marks
+      },
+      [],
+    );
+  let slot_of = (i, entry, inferred) =>
+    Slicer.label_index(
+      ctx,
+      ana,
+      i,
+      Option.first_some(TupleEntry.known_label_name(entry), inferred),
+    );
+  let expected_name = (eng, slot) =>
+    Slicer.ask(
+      eng,
+      me,
+      Ana,
+      Slicer.wrap_entry(ctx, ana, slot, TypGap.without_value),
+    );
+  let placing = (eng, i) =>
+    Slicer.labels_placing(ctx, ana, written, i)
+    |> List.map(~f=((slot, marks)) =>
+         Slicer.keep(marks, [expected_name(eng, slot)])
+       );
+  {
+    syn: (eng, q) => {
+      let q = Slicer.is_gap(q) ? q : Slicer.shaped(ctx, q);
+      Slicer.keep(
+        [me],
+        List.concat_mapi(
+          items,
+          ~f=(i, (entry, inferred)) => {
+            let asked = Slicer.slot(q, i);
+            let value = TupleEntry.value(asked);
+            let named = Slicer.labelled(asked);
+            let from_ana = named && Option.is_some(inferred);
+            TypGap.is_gap_entry(asked)
+              ? []
+              : Slicer.is_marker(value)
+                  ? [own_place(entry)]
+                  : [
+                    Slicer.keep(
+                      named ? Slicer.label_marks(entry) : [],
+                      [
+                        Slicer.ask(eng, TupleEntry.value(entry), Syn, value),
+                        ...Slicer.is_gap(value)
+                             ? []
+                             : Slicer.labels_placing(ctx, ana, written, i)
+                               |> List.map(~f=((_, marks)) =>
+                                    Slicer.keep(marks, [])
+                                  ),
+                      ],
+                    ),
+                    ...from_ana
+                         ? [
+                           expected_name(eng, slot_of(i, entry, inferred)),
+                         ]
+                         : [],
+                  ];
+          },
+        ),
+      );
+    },
+    ana_of:
+      List.mapi(items, ~f=(i, (entry, inferred)) =>
+        (
+          TupleEntry.value(entry),
+          (eng, q) => {
+            let slot = slot_of(i, entry, inferred);
+            let placed_by_name =
+              List.length(items) == 1
+              || slot != i
+              || Slicer.moved(ctx, ana, written, i);
+            Slicer.keep(
+              [me, ...placed_by_name ? Slicer.label_marks(entry) : []],
+              [
+                Slicer.ask(eng, me, Ana, Slicer.wrap_slot(ctx, ana, slot, q)),
+                ...placing(eng, i),
+              ],
+            );
+          },
+        )
+      ),
+  };
+};
+
+let rec singleton_labels =
+        (inference: option(Info.label_inference(Info.exp))): list(string) =>
+  switch (inference) {
+  | Some(SingletonLabelInference({ label, pre_labeled_info })) => [
+      label,
+      ...singleton_labels(pre_labeled_info.label_inference),
+    ]
+  | Some(MultiLabelInference(_))
+  | None => []
+  };
+
+let slice_lifted =
+    (
+      ctx: Ctx.t,
+      me: Id.t,
+      ~parent: option(Id.t),
+      ~labels: list(string),
+      ~inner_labels: list(string),
+      ~leaves: list((Id.t, Typ.t)),
+      own_ty: Typ.t,
+      s: Slicer.t,
+    )
+    : Slicer.t => {
+  let all_labels = labels @ inner_labels;
+  let in_labels = (labels, q) =>
+    List.fold_right(labels, ~init=q, ~f=(l, ty) =>
+      Prod([Typ.labeled_entry(l, ty)]) |> Typ.temp
+    );
+  let rec under = (labels, q): option(Typ.t) =>
+    switch (labels, TypGap.entries(q)) {
+    | ([], _) => Some(q)
+    | (_, _) when Slicer.is_gap(q) => Some(TypGap.gap)
+    | ([l, ...inner], [entry]) =>
+      TypGap.is_gap_entry(entry)
+      || Option.exists(TypGap.entry_name(entry), ~f=String.equal(l))
+        ? under(inner, TupleEntry.value(entry)) : None
+    | _ => None
+    };
+  let own_head = Typ.weak_head_normalize(ctx, own_ty);
+  let labelled_itself = Option.is_some(under(all_labels, own_head));
+  let lifted_part = q =>
+    switch (under(all_labels, q)) {
+    | Some(part)
+        when !labelled_itself || Option.is_some(under(all_labels, part)) =>
+      under(labels, q)
+    | _ => None
+    };
+  let not_labelled = (eng: Slicer.engine) =>
+    switch (leaves) {
+    | [_, _, ..._] =>
+      List.map(leaves, ~f=((leaf, ty)) =>
+        Slicer.ask(eng, leaf, Syn, Slicer.outermost(ty))
+      )
+      |> Slicer.union
+    | _ => Slicer.ask(eng, me, Syn, Slicer.outermost(own_head))
+    };
+  let within_labels = (eng: Slicer.engine): Slicer.engine => {
+    ...eng,
+    query: (id, side, q) =>
+      Id.equal(id, me) && Slicer.equal_side(side, Ana)
+        ? eng.query(me, Ana, in_labels(labels, q)) : eng.query(id, side, q),
+  };
+  {
+    syn: (eng, q) =>
+      switch (Slicer.is_gap(q) ? None : lifted_part(q)) {
+      | Some(part) =>
+        Slicer.mine(
+          me,
+          [
+            eng.query(me, Ana, in_labels(labels, TypGap.gap)),
+            Slicer.is_gap(part)
+              ? Slicer.gap : s.syn(within_labels(eng), part),
+            not_labelled(eng),
+          ],
+        )
+      | None => s.syn(eng, q)
+      },
+    ana_of:
+      Option.value_map(parent, ~default=[], ~f=parent =>
+        [
+          (
+            parent,
+            (eng: Slicer.engine, q) =>
+              Slicer.is_gap(q)
+                ? Slicer.gap
+                : Slicer.mine(
+                    me,
+                    [
+                      eng.query(
+                        me,
+                        Ana,
+                        Option.is_some(lifted_part(q))
+                          ? q : in_labels(all_labels, q),
+                      ),
+                      not_labelled(eng),
+                    ],
+                  ),
+          ),
+        ]
+      )
+      @ List.filter(s.ana_of, ~f=((c, _)) =>
+          !Id.equal(c, me) && !Option.exists(parent, ~f=Id.equal(c))
+        ),
+  };
+};
+
+let first_mention = (wrapped: Exp.t, e: Exp.t, m: Map.t): option(Id.t) => {
+  let binders =
+    switch (Exp.term_of(wrapped)) {
+    | TypFun(tp, _, _) => List.map(TPat.binders_of(tp), ~f=TPat.rep_id)
+    | _ => []
+    };
+  let found = ref(None);
+  let is_mention = (t: Typ.t) =>
+    switch (Id.Map.find(m, Typ.rep_id(t))) {
+    | Some(Info.InfoTyp({ user_term: { term: Var(x), _ }, ctx, _ })) =>
+      Ctx.lookup_tvar_id(ctx, x)
+      |> Option.exists(~f=List.mem(binders, _, ~equal=Id.equal))
+    | _ => false
+    };
+  ignore(
+    Exp.map_term(
+      ~f_typ=
+        (continue, t) => {
+          if (Option.is_none(found^) && is_mention(t)) {
+            found := Some(Typ.rep_id(t));
+          };
+          continue(t);
+        },
+      e,
+    ): Exp.t,
+  );
+  found^;
+};
+
+let slice_implicit_typfun =
+    (
+      ctx: Ctx.t,
+      me: Id.t,
+      ~ana: Typ.t,
+      ~wrapper: Id.t,
+      ~binders: list(Id.t),
+      ~is_expected: bool,
+      ~mention: option(Id.t),
+      ~conflict: Typ.t,
+      ~outer: Slicer.t,
+      ~inner: Slicer.t,
+    )
+    : Slicer.t => {
+  let expected_poly =
+    lazy({
+      let head = MatchedTyp.head(ctx, ana);
+      switch (head.term) {
+      | Poly(tp, _) when is_expected => (
+          TPat.binders_of(tp)
+          |> List.concat_map(~f=b => IdTagged.ids(b))
+          |> List.filter(~f=Id.is_implicit),
+          TypGap.rebuild(head, (_, _) => TypGap.kept_marker),
+        )
+      | _ => ([], TypGap.gap)
+      };
+    });
+  let lift = (eng, q) => {
+    let lifted =
+      Slicer.ana_of(outer, me)
+      |> Option.value(~default=(eng, q) => Slicer.ask(eng, wrapper, Ana, q));
+    let (binder, shape) = Lazy.force(expected_poly);
+    Slicer.is_gap(q)
+      ? Slicer.gap
+      : Slicer.keep(
+          Option.to_list(mention),
+          [
+            lifted(eng, q),
+            List.is_empty(binder)
+              ? Slicer.ask(eng, wrapper, Ana, shape) : Slicer.gap,
+          ],
+        );
+  };
+  let in_body = (f: Slicer.fn): Slicer.fn =>
+    (eng, q) =>
+      f(
+        {
+          ...eng,
+          query: (id, side, q') =>
+            Id.equal(id, me) && Slicer.equal_side(side, Ana)
+              ? lift(eng, q') : eng.query(id, side, q'),
+        },
+        q,
+      );
+  let under_wrapper = (f: Slicer.fn): Slicer.fn =>
+    (eng, q) =>
+      f(
+        {
+          ...eng,
+          query: (id, side, q') =>
+            Id.equal(id, me) && Slicer.equal_side(side, Syn)
+              ? in_body(inner.syn, eng, q') : eng.query(id, side, q'),
+        },
+        q,
+      );
+  {
+    syn:
+      Slicer.rename(
+        wrapper,
+        me,
+        {
+          syn: (eng, q) =>
+            Slicer.is_gap(q)
+              ? Slicer.gap
+              : {
+                let (binder, shape) = Lazy.force(expected_poly);
+                Slicer.keep(
+                  Option.to_list(mention) @ binders @ binder,
+                  [
+                    under_wrapper(outer.syn, eng, q),
+                    Slicer.is_gap(conflict) || !eng.probed(me)
+                      ? Slicer.gap : in_body(inner.syn, eng, conflict),
+                    Slicer.ask(eng, wrapper, Ana, shape),
+                  ],
+                );
+              },
+          ana_of: [],
+        },
+      ).
+        syn,
+    ana_of: List.map(inner.ana_of, ~f=((id, f)) => (id, in_body(f))),
+  };
+};
+let slice_passing_ana =
+    (~around: Id.t, ~child: option(Id.t)=?, me: Id.t, s: Slicer.t): Slicer.t => {
+  ...s,
+  ana_of:
+    List.concat_map(s.ana_of, ~f=((id, f)) =>
+      Id.equal(id, me)
+        ? [
+          (id, (eng, q) => Slicer.ask(eng, around, Ana, q)),
+          ...Option.to_list(child) |> List.map(~f=child => (child, f)),
+        ]
+        : [(id, f)]
+    ),
+};
+
 /* A dot asks for all the labels that can follow it. Judge their kinds
    only if a type function would need to be applied at that dot. */
 type product = {
@@ -390,6 +855,942 @@ let ignored_info = (~ctx, ~ana: Typ.t, ~ancestors, e: Exp.t): Info.exp => {
   },
   label_inference: None,
   inferred_label: None,
+  slicer: Slicer.opaque,
+  ana_slicer: Slicer.Made,
+};
+
+let rec annotates_parts = (ctx: Ctx.t, p: Pat.t): bool =>
+  switch (Pat.term_of(p)) {
+  | Asc(p, ann) =>
+    !
+      List.is_empty(
+        TypGap.children(TypGap.unparen(Typ.weak_head_normalize(ctx, ann))),
+      )
+    || annotates_parts(ctx, p)
+  | Parens(p)
+  | Projector(_, p) => annotates_parts(ctx, p)
+  | Tuple(ps) =>
+    List.exists(ps, ~f=e => annotates_parts(ctx, TupleEntry.value(e)))
+  | ListLit(ps) => List.exists(ps, ~f=annotates_parts(ctx))
+  | Cons(p, q)
+  | Ap(p, q) => annotates_parts(ctx, p) || annotates_parts(ctx, q)
+  | _ => false
+  };
+
+let slice_pattern_within =
+    (ctx: Ctx.t, p: Pat.t, ~ana: Typ.t, syn_ty: Typ.t, s: Slicer.t): Slicer.t => {
+  let me = Pat.rep_id(p);
+  let is_variable =
+    switch (p.term) {
+    | Var(_) => true
+    | _ => false
+    };
+  let relabelled = q =>
+    annotates_parts(ctx, p)
+      ? Slicer.entries_relabelled(ctx, ~beside=syn_ty, ana, q) : TypGap.gap;
+  let shares = q => {
+    let relabelled = relabelled(q);
+    if (Slicer.is_gap(relabelled)) {
+      (q, Slicer.beyond(ctx, syn_ty, q));
+    } else {
+      let own = TypGap.slice_diff(ctx, q, relabelled);
+      let outside =
+        TypGap.slice_join(ctx, relabelled, Slicer.beyond(ctx, syn_ty, own))
+        |> Option.value(~default=q);
+      (own, outside);
+    };
+  };
+  {
+    ...s,
+    syn: (eng, q) =>
+      if (Slicer.is_gap(q)) {
+        Slicer.gap;
+      } else {
+        let (own, outside) = shares(q);
+        let own = Slicer.within(ctx, syn_ty, own);
+        let expected = Slicer.ask(eng, me, Ana, outside);
+        Slicer.is_gap(own) && !is_variable
+          ? expected : Slicer.mine(me, [s.syn(eng, own), expected]);
+      },
+  };
+};
+
+let slice_lifted_pattern =
+    (
+      ctx: Ctx.t,
+      me: Id.t,
+      ~original: Id.t,
+      ~labels: list(string),
+      own_ty: Typ.t,
+    )
+    : Slicer.t => {
+  let with_labels = q =>
+    List.fold_right(labels, ~init=q, ~f=(l, ty) =>
+      Prod([Typ.labeled_entry(l, ty)]) |> Typ.temp
+    );
+  let under = q =>
+    List.fold(labels, ~init=q, ~f=(q, l) =>
+      TypGap.named_value(q, l) |> Option.value(~default=TypGap.gap)
+    );
+  let not_labelled = eng =>
+    Slicer.ask(
+      eng,
+      original,
+      Syn,
+      Slicer.outermost(Typ.weak_head_normalize(ctx, own_ty)),
+    );
+  let lifted = (eng: Slicer.engine, q, outs) =>
+    Slicer.is_gap(q)
+      ? Slicer.gap : Slicer.mine(me, [not_labelled(eng), ...outs]);
+  {
+    syn: (eng, q) =>
+      lifted(
+        eng,
+        q,
+        [
+          Slicer.ask(eng, original, Syn, under(q)),
+          eng.query(me, Ana, with_labels(TypGap.gap)),
+        ],
+      ),
+    ana_of: [
+      (
+        original,
+        (eng, q) =>
+          lifted(eng, q, [Slicer.ask(eng, me, Ana, with_labels(q))]),
+      ),
+    ],
+  };
+};
+
+let slice_list_pattern =
+    (
+      ctx: Ctx.t,
+      me: Id.t,
+      ~inner_ty: Typ.t,
+      ~whole: Typ.t,
+      items: list((Id.t, Typ.t)),
+    )
+    : Slicer.t => {
+  syn: (eng, q) =>
+    Slicer.keep(
+      [],
+      Slicer.split(eng, ~case=me, ~whole, items, Slicer.element(ctx, q)),
+    ),
+  ana_of:
+    List.map(items, ~f=((id, _)) =>
+      (
+        id,
+        (eng, q) => {
+          let (itself, siblings) =
+            List.partition_tf(items, ~f=((j, _)) => Id.equal(j, id));
+          let (_, from_items) =
+            siblings
+            @ itself
+            |> List.fold_map(
+                 ~init=Slicer.beyond(ctx, inner_ty, q), ~f=(rest, (j, ty)) =>
+                 (
+                   Slicer.beyond(ctx, ty, rest),
+                   Slicer.ask(eng, j, Syn, Slicer.within(ctx, ty, rest)),
+                 )
+               );
+          Slicer.mine(
+            me,
+            [
+              Slicer.ask(
+                eng,
+                me,
+                Ana,
+                Slicer.list_of(Slicer.given_by(ctx, inner_ty, q)),
+              ),
+              ...from_items,
+            ],
+          );
+        },
+      )
+    ),
+};
+
+let slice_cons_pattern =
+    (ctx: Ctx.t, me: Id.t, ~inner_ty: Typ.t, hd: Id.t, tl: Id.t): Slicer.t => {
+  let from_elem = (eng, elem) =>
+    Slicer.mine(
+      me,
+      [
+        Slicer.ask(
+          eng,
+          me,
+          Ana,
+          Slicer.list_of(Slicer.given_by(ctx, inner_ty, elem)),
+        ),
+        Slicer.ask(eng, hd, Syn, Slicer.beyond(ctx, inner_ty, elem)),
+      ],
+    );
+  {
+    syn: (eng, q) =>
+      Slicer.keep([], [Slicer.ask(eng, hd, Syn, Slicer.element(ctx, q))]),
+    ana_of: [
+      (hd, from_elem),
+      (tl, (eng, q) => from_elem(eng, Slicer.element(ctx, q))),
+    ],
+  };
+};
+
+let slice_of_result = (me: Id.t): Slicer.fn =>
+  (eng, q) =>
+    Slicer.is_gap(q)
+      ? Slicer.gap
+      : Slicer.mine(me, [Slicer.ask(eng, me, Ana, Slicer.part(q, 1))]);
+
+let names_module = (ctx: Ctx.t, name: TyVar.t): bool =>
+  switch (
+    Ctx.lookup_var(ctx, TyVar.written(name)),
+    Ctx.lookup_tvar_id(ctx, name),
+  ) {
+  | (Some({ id, _ }), Some(at)) => Id.equal(id, at)
+  | _ => false
+  };
+
+let rec within_module = (ctx: Ctx.t, t: Typ.t): bool =>
+  switch (Typ.term_of(t)) {
+  | Var(name) => names_module(ctx, name)
+  | Parens(inner)
+  | ProdProjection(inner, _) => within_module(ctx, inner)
+  | _ => false
+  };
+
+let member_source =
+    (ctx: Ctx.t, ~ana: Typ.t, def: Exp.t, m: Map.t): Slicer.type_members =>
+  switch (Exp.strip_wrappers(def).term) {
+  | Module(items) =>
+    Declared(
+      List.map(
+        ModuleHelpers.collect_type_exports(ctx, ~ana, items),
+        ~f=(x: ModuleHelpers.type_export) =>
+        {
+          Slicer.name: x.name,
+          binder: x.binding_id,
+          typ: x.typ,
+          nested:
+            switch (Id.Map.find(m, x.binding_id)) {
+            | Some(Info.InfoPat(_)) => true
+            | _ => false
+            },
+        }
+      ),
+    )
+  | Var(rhs)
+  | Constructor(rhs, _) =>
+    let rhs = TyVar.of_written(rhs);
+    switch (Ctx.lookup_alias(ctx, rhs), Ctx.lookup_tvar_id(ctx, rhs)) {
+    | (Some(ty), Some(id)) => Renamed(Exp.rep_id(def), id, ty)
+    | _ => Declared([])
+    };
+  | _ => Declared([])
+  };
+
+let rec pattern_spine = (p: Pat.t): list(Pat.t) =>
+  switch (p.term) {
+  | Parens(inner)
+  | Projector(_, inner)
+  | Asc(inner, _) => [p, ...pattern_spine(inner)]
+  | _ => [p]
+  };
+
+let slice_type_members =
+    (
+      ctx: Ctx.t,
+      ~ana: Typ.t,
+      ~local: TyVar.t,
+      ~def: Exp.t,
+      p: Pat.t,
+      m: Map.t,
+    )
+    : Map.t => {
+  let source = member_source(ctx, ~ana, def, m);
+  let types = Slicer.exports_type(source);
+  let written = pattern_spine(p);
+  let spine = List.map(written, ~f=Pat.rep_id);
+  let with_members = (info: Info.pat): Info.pat => {
+    ...info,
+    slicer: {
+      ...info.slicer,
+      syn: (eng, q) =>
+        !Slicer.is_gap(q)
+        && Slicer.demands_types(ctx, ~name=local, ~types, ~values=info.ty, q)
+          ? Slicer.keep(spine, Slicer.members(~name=local, ~source, eng, q))
+          : info.slicer.syn(eng, q),
+    },
+  };
+  Slicer.has_members(source)
+    ? List.fold(written, ~init=m, ~f=(m, p) =>
+        switch (Map.lookup_pat(Pat.rep_id(p), m)) {
+        | Some(info) =>
+          add_info(Pat.info_ids(p), Info.InfoPat(with_members(info)), m)
+        | None => m
+        }
+      )
+    : m;
+};
+
+let slice_type_decl =
+    (ctx_body: Ctx.t, typat: TPat.t, decl: TypeDecl.t)
+    : (list(Id.t), Slicer.fn) => {
+  let binders =
+    List.dedup_and_sort(
+      ~compare=Id.compare,
+      [TPat.rep_id(decl.binder), TPat.rep_id(typat)],
+    );
+  let head =
+    List.is_empty(decl.params)
+      ? decl.binder : TPat.temp(Param(decl.binder, decl.params));
+  let rec names_alias = a =>
+    switch (Typ.term_of(TypGap.unparen(a))) {
+    | Var(x) =>
+      Ctx.lookup_tvar_id(ctx_body, x)
+      |> Option.for_all(~f=id => List.mem(binders, id, ~equal=Id.equal))
+    | TypParamAp(family, _) => names_alias(family)
+    | _ => true
+    };
+  let rec defined = (eng: Slicer.engine, a) =>
+    if (Slicer.is_gap(a)) {
+      Slicer.gap;
+    } else {
+      let o =
+        eng.annotation(
+          decl.def,
+          Slicer.folded(a) && names_alias(a)
+            ? Slicer.applied(head, decl.def, a)
+            : Slicer.without_params(head, a),
+        );
+      let (recursive, gamma) =
+        List.partition_tf(o.gamma, ~f=((b, q)) =>
+          List.mem(binders, b, ~equal=Id.equal) && Slicer.folded(q)
+        );
+      Slicer.keep(
+        Slicer.alias_head(typat),
+        [
+          {
+            ...o,
+            gamma,
+          },
+          ...Slicer.folded(a) || Slicer.closed_rec(a)
+               ? [] : List.map(recursive, ~f=((_, q)) => defined(eng, q)),
+        ],
+      );
+    };
+  (binders, defined);
+};
+
+let slice_type_params = (me: Id.t, typat: TPat.t): list((Id.t, Slicer.fn)) =>
+  List.map(Slicer.alias_params(typat), ~f=b =>
+    (
+      b,
+      (_, q) =>
+        Slicer.is_gap(q)
+          ? Slicer.gap : Slicer.keep([me, ...Slicer.alias_head(typat)], []),
+    )
+  );
+
+let slice_alias =
+    (me: Id.t, ctx_body: Ctx.t, typat: TPat.t, decl: TypeDecl.t, body: Id.t)
+    : Slicer.t => {
+  let (binders, defined) = slice_type_decl(ctx_body, typat, decl);
+  {
+    syn: (eng, q) => {
+      let o = Slicer.ask(eng, body, Syn, q);
+      Slicer.mine(
+        me,
+        [
+          Slicer.discharge(binders, o),
+          ...Slicer.assumptions_apart(binders, ~ctx=ctx_body, o)
+             |> List.map(~f=defined(eng)),
+        ],
+      );
+    },
+    ana_of: [
+      (body, Slicer.up(me, Typ.subst(decl.typ, decl.binder))),
+      ...List.map(binders, ~f=b =>
+           (b, (eng, a) => Slicer.mine(me, [defined(eng, a)]))
+         )
+         @ slice_type_params(me, typat),
+    ],
+  };
+};
+
+type signature_line = {
+  name: string,
+  binder: Pat.t,
+  ascribed: Pat.t,
+  headers: list(Pat.t),
+};
+
+let rec signature_lines = (expanded: Exp.t): list(signature_line) => {
+  let rec line = (headers, p: Pat.t) =>
+    switch (p.term) {
+    | Asc(binder, _)
+        when ImplicitQuantification.has_implicit_id(IdTagged.ids(p)) =>
+      Pat.is_var(binder)
+      |> Option.map(~f=name =>
+           {
+             name,
+             binder,
+             ascribed: p,
+             headers,
+           }
+         )
+      |> Option.to_list
+    | Asc(inner, _)
+    | Ap(inner, _) => line([p, ...headers], inner)
+    | Parens(inner)
+    | Projector(_, inner) => line(headers, inner)
+    | _ => []
+    };
+  switch (expanded.term) {
+  | Let(p, _, body) => line([], p) @ signature_lines(body)
+  | TyAlias(_, _, body) => signature_lines(body)
+  | _ => []
+  };
+};
+
+let slice_signature_lines =
+    (ctx: Ctx.t, me: Id.t, signature: Typ.t, expanded: Exp.t, m: Map.t): Map.t => {
+  let entries = TypGap.entries(signature);
+  let leaving =
+    Typ.normalize(~expand=name =>
+      Option.is_none(Ctx.lookup_tvar(ctx, name))
+    );
+  signature_lines(expanded)
+  |> List.concat_map(~f=line =>
+       List.map([line.ascribed, ...line.headers], ~f=p => (line, p))
+     )
+  |> List.fold(~init=m, ~f=(m, ({ name, binder, ascribed, _ }, p)) =>
+       switch (Map.lookup_pat(Pat.rep_id(p), m)) {
+       | Some(info) =>
+         let cut = (eng, q) =>
+           Slicer.keep(
+             [Pat.rep_id(ascribed), Pat.rep_id(binder)],
+             [
+               Slicer.ask(
+                 eng,
+                 me,
+                 Ana,
+                 Slicer.projection(name, entries, leaving(info.ctx, q)),
+               ),
+             ],
+           );
+         add_info(
+           [Pat.rep_id(p)],
+           Info.InfoPat({
+             ...info,
+             slicer: {
+               syn: cut,
+               ana_of: [(Pat.rep_id(binder), cut)],
+             },
+           }),
+           m,
+         );
+       | None => m
+       }
+     );
+};
+
+let slice_module =
+    (
+      ctx: Ctx.t,
+      me: Id.t,
+      ~signature: Typ.t,
+      ~actual: Typ.t,
+      ~written: list(string),
+      ~placed: list(string),
+      expanded: Id.t,
+    )
+    : Slicer.t => {
+  let pass = Slicer.pass(me, expanded);
+  let by_position =
+    lazy({
+      let expected = TypGap.entries(Slicer.shaped(ctx, signature));
+      List.length(expected) > 1
+      && List.length(expected) == List.length(written)
+      && List.exists(expected, ~f=e => !Slicer.labelled(e));
+    });
+  let moved = name => {
+    let at = names =>
+      List.findi(names, ~f=(_, n) => String.equal(n, name))
+      |> Option.map(~f=fst);
+    !Option.equal(Int.equal, at(written), at(placed));
+  };
+  let placing = (eng, q) =>
+    TypGap.entries(q)
+    |> List.filter(~f=e => !TypGap.is_gap_entry(e))
+    |> List.filter_map(~f=TypGap.entry_name)
+    |> List.filter(~f=moved)
+    |> List.map(~f=name =>
+         Slicer.ask(
+           eng,
+           me,
+           Ana,
+           TypGap.rebuild_entries(TypGap.unparen(signature), (_, e) =>
+             Option.exists(TypGap.entry_name(e), ~f=String.equal(name))
+               ? TypGap.without_value(e) : TypGap.gap_entry
+           ),
+         )
+       );
+  {
+    ...pass,
+    syn: (eng, q) =>
+      if (Slicer.is_gap(q)) {
+        Slicer.gap;
+      } else if (!eng.probed(me)
+                 && Slicer.members_annotated(ctx, signature, actual)) {
+        Slicer.mine(me, [Slicer.ask(eng, me, Ana, q)]);
+      } else {
+        Slicer.keep(
+          [],
+          [
+            pass.syn(eng, q),
+            Lazy.force(by_position)
+              ? pass.syn(
+                  eng,
+                  TypGap.rebuild_entries(TypGap.unparen(actual), (_, e) =>
+                    TypGap.without_value(e)
+                  ),
+                )
+              : Slicer.gap,
+            ...placing(eng, q),
+          ],
+        );
+      },
+  };
+};
+
+let slice_sugared = (p: Pat.t, ~f_name: Pat.t, ~def: Exp.t, m: Map.t): Map.t => {
+  let (args, ret_ty) =
+    switch (FunctionSugar.detect(p)) {
+    | Some((_, args, ret_ty)) => (args, ret_ty)
+    | None => ([], None)
+    };
+  let surface =
+    FunctionSugar.surface_of(p)
+    @ (
+      switch (ret_ty) {
+      | Some(ty) => [(Id.next(Typ.rep_id(ty)), Pat.rep_id(p))]
+      | None => []
+      }
+    );
+  let lift = (surface, ancestors) =>
+    List.concat_map(ancestors, ~f=a =>
+      switch (List.Assoc.find(surface, a, ~equal=Id.equal)) {
+      | Some(user) => [user, a]
+      | None => [a]
+      }
+    );
+  let m =
+    List.fold(surface, ~init=m, ~f=(m, (inner, user)) =>
+      switch (Map.lookup_exp(inner, m)) {
+      | Some(info) =>
+        add_info(
+          [inner],
+          Info.InfoExp({
+            ...info,
+            ancestors: [user, Pat.rep_id(f_name), ...info.ancestors],
+          }),
+          m,
+        )
+      | None => m
+      }
+    );
+  List.fold(
+    [Exp.rep_id(def), ...List.map(args, ~f=Pat.rep_id)],
+    ~init=m,
+    ~f=(m, id) =>
+    switch (Id.Map.find(m, id)) {
+    | Some(Info.InfoExp(info)) =>
+      add_info(
+        [id],
+        Info.InfoExp({
+          ...info,
+          ancestors: lift(surface, info.ancestors),
+        }),
+        m,
+      )
+    | Some(Info.InfoPat(info)) =>
+      add_info(
+        [id],
+        Info.InfoPat({
+          ...info,
+          ancestors:
+            lift(
+              List.filter(surface, ~f=((inner, _)) =>
+                List.find(info.ancestors, ~f=a => !Id.equal(a, id))
+                |> Option.exists(~f=Id.equal(inner))
+              ),
+              info.ancestors,
+            ),
+        }),
+        m,
+      )
+    | _ => m
+    }
+  );
+};
+
+let slice_types = (syn: Slicer.fn): Slicer.t => {
+  syn,
+  ana_of: [],
+};
+
+let slice_components = (me: Id.t, utyp: Typ.t): Slicer.fn =>
+  (eng, q) => {
+    let term = Typ.term_of(utyp);
+    let only_poly = List.exists(TypGap.children(q), ~f=TypGap.is_marker);
+    let shell =
+      switch (term) {
+      | Poly(tp, _) when ImplicitQuantification.is_implicit_tpat(tp) =>
+        let binders = List.map(TPat.binders_of(tp), ~f=TPat.rep_id);
+        [me, ...only_poly ? [] : binders];
+      | Poly(tp, _) when only_poly => [
+          me,
+          ...List.map(TPat.binders_of(tp), ~f=TPat.rep_id),
+        ]
+      | Poly(tp, _)
+      | TypAbs(tp, _)
+      | Rec(tp, _) => [me, ...Slicer.binder_shape(tp)]
+      | _ => [me]
+      };
+    let q = TypGap.unparen(q);
+    switch (term, Typ.term_of(q)) {
+    | (Prod(items), Prod(asked))
+        when List.length(items) == List.length(asked) =>
+      Slicer.mine(
+        me,
+        List.map2_exn(items, asked, ~f=(item, asked) =>
+          TypGap.is_gap_entry(asked)
+            ? Slicer.gap
+            : Slicer.is_marker(TupleEntry.value(asked))
+                ? Slicer.keep(Slicer.label_marks(item), [])
+                : Slicer.keep(
+                    Slicer.labelled(asked) ? Slicer.label_marks(item) : [],
+                    [
+                      Slicer.ask(
+                        eng,
+                        Typ.rep_id(TupleEntry.value(item)),
+                        Syn,
+                        TupleEntry.value(asked),
+                      ),
+                    ],
+                  )
+        ),
+      )
+    | (Prod(items), _) =>
+      Slicer.mine(
+        me,
+        List.map(
+          items,
+          ~f=item => {
+            let value = TupleEntry.value(item);
+            Slicer.keep(
+              Slicer.label_marks(item),
+              [Slicer.ask(eng, Typ.rep_id(value), Syn, value)],
+            );
+          },
+        ),
+      )
+    | _ =>
+      let ts = TypGap.children(utyp);
+      let qs =
+        switch (term, Typ.term_of(q)) {
+        | (Sum(_), Sum(_)) => TypGap.children(Slicer.aligned(utyp, q))
+        | (TypAbs(_), TypAbs(_)) => TypGap.children(q)
+        | (TypAbs(_), _) => [q]
+        | _ => TypGap.children(q)
+        };
+      let qs = List.map(qs, ~f=q => TypGap.is_marker(q) ? TypGap.gap : q);
+      let asked = List.length(ts) == List.length(qs) ? qs : ts;
+      Slicer.keep(
+        shell,
+        List.map2_exn(ts, asked, ~f=(t, q) =>
+          Slicer.ask(eng, Typ.rep_id(t), Syn, q)
+        ),
+      );
+    };
+  };
+
+let slice_typ_var = (ctx: Ctx.t, me: Id.t, name: TyVar.t): Slicer.fn =>
+  (eng, q) =>
+    switch (Ctx.lookup_tvar_id(ctx, name)) {
+    | Some(id) =>
+      slice_var(me, id).syn(
+        eng,
+        switch (Ctx.lookup_alias(ctx, name)) {
+        | Some(alias) when names_module(ctx, name) =>
+          Slicer.marked_members(ctx, alias, q)
+        | _ => q
+        },
+      )
+    | None => Slicer.leaf(me, q)
+    };
+
+let slice_typ_param_ap =
+    (ctx: Ctx.t, me: Id.t, t1: Typ.t, t2: Typ.t): Slicer.fn => {
+  let slots = TypDeferral.slots(t2);
+  let deferred = TypDeferral.has_deferral(t2);
+  let arguments_shell =
+    (Option.is_some(TypDeferral.group(t2)) ? [Typ.rep_id(t2)] : [])
+    @ List.filter_map(slots, ~f=slot =>
+        switch (Typ.term_of(slot)) {
+        | Deferral => Some(Typ.rep_id(slot))
+        | _ => None
+        }
+      );
+  let instance = (eng: Slicer.engine, q) => {
+    let q =
+      switch (Typ.term_of(q)) {
+      | TypAbs(_, body) when deferred => body
+      | _ => q
+      };
+    let qa =
+      switch (Typ.term_of(TypGap.unparen(Typ.weak_head_normalize(ctx, t1)))) {
+      | Rec(_, { term: TypAbs(p, body), _ })
+      | TypAbs(p, body) =>
+        let qs = snd(Slicer.instance(ctx, TPat.tyvars_of(p), body, q));
+        List.length(slots) == List.length(qs)
+          ? qs : List.map(slots, ~f=TypGap.known);
+      | _ => List.map(slots, ~f=TypGap.known)
+      };
+    Slicer.mine(
+      me,
+      [
+        Slicer.ask(eng, Typ.rep_id(t1), Syn, q),
+        ...List.map2_exn(slots, qa, ~f=(slot, q) =>
+             Slicer.ask(eng, Typ.rep_id(slot), Syn, q)
+           ),
+      ]
+      @ [Slicer.keep(arguments_shell, [])],
+    );
+  };
+  let folded = (eng: Slicer.engine, q) => {
+    let qa = Slicer.part(q, 1);
+    let family = Slicer.part(q, 0);
+    let qf =
+      Slicer.is_gap(family)
+        ? family
+        : TypGap.with_deferrals_read(
+            ~written=TypGap.unparen(t1),
+            TypGap.unparen(family),
+            TypGap.unparen(qa),
+          );
+    let arity_only =
+      Slicer.is_gap(qa) && Option.is_some(TypDeferral.group(t2));
+    let head =
+      switch (Typ.term_of(TypGap.unparen(t1))) {
+      | Var(name) when !Slicer.is_gap(qf) =>
+        Ctx.lookup_tvar_id(ctx, name)
+        |> Option.map(~f=id =>
+             {
+               Slicer.kept: Id.Set.singleton(Typ.rep_id(t1)),
+               gamma: [(id, q)],
+             }
+           )
+      | _ => None
+      };
+    Slicer.mine(
+      me,
+      [
+        switch (head) {
+        | Some(o) => o
+        | None =>
+          Slicer.is_gap(qf) && !Slicer.is_gap(qa)
+            ? Slicer.keep([Typ.rep_id(t1)], [])
+            : Slicer.ask(eng, Typ.rep_id(t1), Syn, qf)
+        },
+        arity_only ? Slicer.gap : Slicer.ask(eng, Typ.rep_id(t2), Syn, qa),
+        Slicer.keep(arity_only || deferred ? arguments_shell : [], []),
+      ],
+    );
+  };
+  (eng, q) =>
+    switch (Typ.term_of(TypGap.unparen(q))) {
+    | TypParamAp(_) => folded(eng, TypGap.unparen(q))
+    | _ => instance(eng, TypGap.unparen(q))
+    };
+};
+
+let slice_typ_projection =
+    (ctx: Ctx.t, me: Id.t, utyp: Typ.t, t: Typ.t, label: Label.t): Slicer.fn => {
+  let of_module = within_module(ctx, t);
+  let index_in = (whole: Typ.t) =>
+    Option.bind(Label.name(label), ~f=name =>
+      List.findi(TypGap.entries(whole), ~f=(_, e) =>
+        Option.exists(TypGap.entry_name(e), ~f=String.equal(name))
+      )
+    )
+    |> Option.map(~f=fst);
+  let projected = (eng: Slicer.engine, q: Typ.t) => {
+    let whole = Typ.weak_head_normalize(ctx, t);
+    let asked =
+      switch (index_in(whole), Label.name(label)) {
+      | (Some(_), Some(name)) when of_module => Slicer.member(name, q)
+      | (Some(i), _) =>
+        Slicer.wrap_entry(ctx, whole, i, TypGap.with_value(_, q))
+      | (None, _) => t
+      };
+    Slicer.keep(
+      [me, Label.rep_id(label)],
+      [Slicer.ask(eng, Typ.rep_id(t), Syn, asked)],
+    );
+  };
+  (eng, q) =>
+    switch (Typ.term_of(TypGap.unparen(q))) {
+    | ProdProjection(qt, _) =>
+      switch (index_in(qt)) {
+      | Some(i) =>
+        projected(
+          eng,
+          TupleEntry.value(Slicer.slot(TypGap.unparen(qt), i)),
+        )
+      | None =>
+        let whole = Typ.weak_head_normalize(ctx, utyp);
+        switch (Typ.term_of(whole)) {
+        | ProdProjection(_) => slice_components(me, utyp, eng, q)
+        | _ => projected(eng, TypGap.known(whole))
+        };
+      }
+    | _ =>
+      projected(eng, of_module ? Slicer.marked_members(ctx, utyp, q) : q)
+    };
+};
+
+let slice_typ_extension =
+    (ctx: Ctx.t, me: Id.t, utyp: Typ.t, t1: Typ.t, t2: Typ.t): Slicer.fn =>
+  (eng, q) =>
+    switch (Typ.term_of(TypGap.unparen(q))) {
+    | ProdExtension(_) => slice_components(me, utyp, eng, q)
+    | _ =>
+      let (q1, q2) =
+        Slicer.extension(ctx, t1, t2, q) |> Option.value(~default=(t1, t2));
+      Slicer.mine(
+        me,
+        [
+          Slicer.ask(eng, Typ.rep_id(t1), Syn, q1),
+          Slicer.ask(eng, Typ.rep_id(t2), Syn, q2),
+        ],
+      );
+    };
+
+let slice_rec = (ctx: Ctx.t, me: Id.t, utyp: Typ.t, utpat: TPat.t): Slicer.t => {
+  let binder = TPat.rep_id(utpat);
+  {
+    syn: (eng, q) =>
+      slice_components(
+        me,
+        utyp,
+        eng,
+        switch (Typ.term_of(TypGap.unparen(q))) {
+        | Rec(qtp, _) =>
+          switch (Typ.unroll(ctx, TypGap.unparen(q))) {
+          | Some(unrolled) => Typ.temp(Rec(qtp, unrolled))
+          | None => q
+          }
+        | _ => Typ.temp(Rec(utpat, q))
+        },
+      ),
+    ana_of: [
+      (
+        binder,
+        (eng, q) => {
+          let own =
+            switch (Typ.term_of(TypGap.unparen(q))) {
+            | Var(v) =>
+              List.mem(TPat.tyvars_of(utpat), v, ~equal=TyVar.equal)
+            | _ => false
+            };
+          Slicer.is_gap(q)
+            ? Slicer.gap
+            : Slicer.keep(
+                [me, binder],
+                [Slicer.ask(eng, me, Syn, own ? utyp : q)],
+              );
+        },
+      ),
+    ],
+  };
+};
+
+let slice_signature = (ctx: Ctx.t, me: Id.t, items: list(Sig.t)): Slicer.t => {
+  let declared = (item: Sig.t) =>
+    switch (item.term) {
+    | SigLet(pat) =>
+      Typ.sig_let_field(pat)
+      |> Option.map(~f=((name, typ)) =>
+           (name, typ, List.map(pattern_spine(pat), ~f=Pat.rep_id))
+         )
+    | SigModule(mp) =>
+      let { name, name_pat, typ }: MPat.parts = MPat.parts(mp);
+      Option.map(name, ~f=name =>
+        (name, typ, [MPat.rep_id(mp), MPat.rep_id(name_pat)])
+      );
+    | _ => None
+    };
+  let types =
+    List.fold(
+      items,
+      ~init=(ctx, []),
+      ~f=((ctx, acc), item) => {
+        let inside = TypeDecl.bind_sig_item(ctx, item);
+        let found =
+          switch (item.term) {
+          | SigType(tp, t) =>
+            TypeDecl.resolve(ctx, tp, t)
+            |> Option.map(~f=decl => {
+                 let id = IdTagged.rep_id(item);
+                 let typat = TPat.to_written(tp);
+                 let (binders, defined) =
+                   slice_type_decl(inside, typat, decl);
+                 List.map(binders, ~f=b =>
+                   (
+                     b,
+                     (
+                       (eng, a) => Slicer.keep([me, id], [defined(eng, a)])
+                     ),
+                   )
+                 )
+                 @ slice_type_params(id, typat);
+               })
+            |> Option.value(~default=[])
+          | _ => []
+          };
+        (inside, found @ acc);
+      },
+    )
+    |> snd;
+  {
+    syn: (eng, q) => {
+      let q = TypGap.unparen(Typ.desugar_sig(ctx, q));
+      Slicer.mine(
+        me,
+        List.filter_map(items, ~f=item =>
+          Option.bind(declared(item), ~f=((name, typ, spine)) =>
+            TypGap.named_entry(q, name)
+            |> Option.map(~f=entry =>
+                 Slicer.keep(
+                   [IdTagged.rep_id(item), ...spine],
+                   Option.to_list(typ)
+                   |> List.map(~f=t =>
+                        Slicer.ask(
+                          eng,
+                          Typ.rep_id(t),
+                          Syn,
+                          TupleEntry.value(entry),
+                        )
+                      ),
+                 )
+               )
+          )
+        ),
+      );
+    },
+    ana_of: types,
+  };
 };
 
 /* only_type is set when the caller reads nothing but the type of the
@@ -404,6 +1805,792 @@ let ignored_info = (~ctx, ~ana: Typ.t, ~ancestors, e: Exp.t): Info.exp => {
    All of these take only_type as a required argument, so that a new rule cannot
    forget to pass it on: one full pass where the type would do makes the time
    exponential in the nesting of recursive lets (see Let). */
+let slice_ctr_name =
+    (ctx: Ctx.t, name: string, ana: Typ.t, ty: option(option(Typ.t)))
+    : Slicer.ctr => {
+  let { entry, _ }: ConstructorStaticsHelpers.resolved =
+    ConstructorStaticsHelpers.resolve(ctx, name, ana, ty);
+  {
+    name,
+    head:
+      Option.bind(entry, ~f=(e: Ctx.var_entry) =>
+        Ctx.result_head_name_of(e.typ)
+      ),
+  };
+};
+
+let slice_ctr =
+    (
+      ctx: Ctx.t,
+      me: Id.t,
+      name: string,
+      ~ana: Typ.t,
+      ~resolved: Lazy.t(ConstructorStaticsHelpers.resolved),
+    )
+    : Slicer.t => {
+  let ctr =
+    lazy({
+      let { entry, _ }: ConstructorStaticsHelpers.resolved =
+        Lazy.force(resolved);
+      let ctr: Slicer.ctr = {
+        name,
+        head:
+          Option.bind(entry, ~f=(e: Ctx.var_entry) =>
+            Ctx.result_head_name_of(e.typ)
+          ),
+      };
+      ctr;
+    });
+  let instance = q =>
+    switch (Lazy.force(resolved)) {
+    | { entry: Some({ typ: { term: Poly(tp, body), _ }, _ }), typ, _ }
+        when !ConstructorStaticsHelpers.is_poly(typ) =>
+      let folded =
+        Slicer.instantiated(ctx, TPat.tyvars_of(tp), body, ana, q);
+      let projected = result =>
+        switch (Typ.term_of(TypGap.unparen(result))) {
+        | ProdProjection(_) => true
+        | _ => false
+        };
+      switch (
+        Typ.term_of(TypGap.unparen(q)),
+        Typ.term_of(TypGap.unparen(ana)),
+      ) {
+      | (Arrow(qa, qr), Arrow(_, result))
+          when !Slicer.is_gap(folded) && Slicer.is_gap(qr) =>
+        Typ.temp(
+          Arrow(
+            TypGap.gap,
+            Slicer.variant(ctx, result, Lazy.force(ctr), qa),
+          ),
+        )
+      | (Arrow(qa, qr), Arrow(_, result))
+          when !Slicer.is_gap(folded) && projected(result) =>
+        Typ.temp(
+          Arrow(
+            TypGap.gap,
+            Slicer.is_gap(qa)
+              ? qr
+              : TypGap.slice_join(
+                  ctx,
+                  Slicer.variant(ctx, result, Lazy.force(ctr), qa),
+                  qr,
+                )
+                |> Option.value(~default=qr),
+          ),
+        )
+      | _ when !Slicer.is_gap(folded) && projected(ana) => q
+      | _ => folded
+      };
+    | _ => TypGap.gap
+    };
+  let join = (a, b) =>
+    TypGap.slice_join(ctx, a, b) |> Option.value(~default=a);
+  let rec in_family = (owner, q) =>
+    switch (Typ.term_of(TypGap.unparen(q))) {
+    | Arrow(_) =>
+      TypGap.rebuild(TypGap.unparen(q), (i, part) =>
+        i == 1 ? in_family(owner, part) : part
+      )
+    | Var(_)
+    | TypParamAp(_) => Typ.unfold_to_family(ctx, ~owner, q)
+    | _ => q
+    };
+  {
+    syn: (eng, q) => {
+      let ctr = Lazy.force(ctr);
+      let q =
+        Option.value_map(ctr.head, ~default=q, ~f=owner =>
+          in_family(owner, q)
+        );
+      let own_type =
+        Option.both(Ctx.result_head_name_of(ana), ctr.head)
+        |> Option.exists(~f=((a, b)) => TyVar.equal(a, b));
+      let declared = q =>
+        Slicer.is_gap(q)
+          ? Slicer.gap
+          : {
+            kept: Id.Set.singleton(me),
+            gamma: Slicer.declared(ctx, ctr, q),
+          };
+      let { entry, marks, _ }: ConstructorStaticsHelpers.resolved =
+        Lazy.force(resolved);
+      let from_ana = Option.is_none(entry) && List.is_empty(marks);
+      from_ana && !Slicer.reads_no_argument(ctx, ctr, q)
+        ? Slicer.mine(
+            me,
+            [
+              Slicer.ask(
+                eng,
+                me,
+                Ana,
+                join(q, Slicer.sum_head(ctx, ana, ctr)),
+              ),
+              own_type ? declared(q) : Slicer.gap,
+            ],
+          )
+        : Slicer.mine(
+            me,
+            [declared(q), Slicer.ask(eng, me, Ana, instance(q))],
+          );
+    },
+    ana_of: [],
+  };
+};
+
+let slice_fn_position =
+    (
+      ctx: Ctx.t,
+      me: Id.t,
+      fid: Id.t,
+      ~result_by_ctr: bool,
+      ~ctr_ana: option((string, Typ.t)),
+    )
+    : Slicer.fn =>
+  switch (ctr_ana) {
+  | None => Slicer.made(me)
+  | Some((name, ana)) =>
+    let ctr = lazy(slice_ctr_name(ctx, name, ana, None));
+    (
+      (eng, q) =>
+        if (Slicer.is_gap(q)) {
+          Slicer.gap;
+        } else {
+          let ctr = Lazy.force(ctr);
+          let qa =
+            Slicer.is_gap(Slicer.part(q, 0))
+              ? Slicer.part(q, 1)
+              : {
+                let v = Slicer.variant(ctx, ana, ctr, Slicer.part(q, 0));
+                TypGap.slice_join(ctx, v, Slicer.part(q, 1))
+                |> Option.value(~default=v);
+              };
+          let names_ctr =
+            !Slicer.is_unknown(Slicer.part(q, 0))
+            || result_by_ctr
+            && !Slicer.is_unknown(Slicer.part(q, 1));
+          Slicer.keep(
+            names_ctr ? [me, fid] : [me],
+            [
+              Slicer.ask(
+                eng,
+                me,
+                Ana,
+                Slicer.is_gap(qa) || !names_ctr
+                  ? qa
+                  : TypGap.slice_join(
+                      ctx,
+                      qa,
+                      Slicer.sum_head(ctx, ana, ctr),
+                    )
+                    |> Option.value(~default=qa),
+              ),
+            ],
+          );
+        }
+    );
+  };
+
+let slice_ap =
+    (
+      ctx: Ctx.t,
+      me: Id.t,
+      ~fn: Id.t,
+      ~fn_ty: Typ.t,
+      ~arg: Id.t,
+      ~fn_position: Slicer.fn,
+    )
+    : Slicer.t => {
+  let of_fn = (i, eng, q) =>
+    Slicer.mine(
+      me,
+      [Slicer.ask(eng, fn, Syn, Slicer.wrap(ctx, fn_ty, i, q))],
+    );
+  {
+    syn: of_fn(1),
+    ana_of: [(fn, fn_position), (arg, of_fn(0))],
+  };
+};
+
+let slice_typ_ap =
+    (
+      ctx: Ctx.t,
+      me: Id.t,
+      ~fn: Id.t,
+      ~literal: option((list(Id.t), Id.t)),
+      ~binder: option(TPat.t),
+      ~body: Typ.t,
+      ~written: Typ.t,
+    )
+    : Slicer.t => {
+  syn: (eng, q) =>
+    switch (binder) {
+    | None => Slicer.mine(me, [])
+    | Some(tp) =>
+      let binders = TPat.binders_of(tp);
+      let (q_body, arg_qs) =
+        Slicer.instance(
+          ctx,
+          List.map(binders, ~f=b =>
+            TPat.tyvar_of_utpat(b)
+            |> Option.value(~default=TyVar.of_written(""))
+          ),
+          body,
+          q,
+        );
+      let unread = List.for_all(arg_qs, ~f=Slicer.is_gap) ? literal : None;
+      let arity_read =
+        List.length(binders) > 1
+        && !Slicer.is_gap(q)
+        && Option.is_none(unread);
+      let arg_q =
+        switch (arg_qs) {
+        | [one] => one
+        | qs when !arity_read && List.for_all(qs, ~f=Slicer.is_gap) => TypGap.gap
+        | qs => TypTuple(qs) |> Typ.temp
+        };
+      Slicer.mine(
+        me,
+        [
+          switch (unread) {
+          | Some((typfun, written_body)) =>
+            Slicer.keep(
+              typfun,
+              [Slicer.ask(eng, written_body, Syn, q_body)],
+            )
+          | None =>
+            Slicer.ask(
+              eng,
+              fn,
+              Syn,
+              Slicer.is_gap(q_body) && !arity_read
+                ? TypGap.gap : Poly(tp, q_body) |> Typ.temp,
+            )
+          },
+          Slicer.is_gap(arg_q) ? Slicer.gap : eng.annotation(written, arg_q),
+        ],
+      );
+    },
+  ana_of: [(fn, Slicer.made(me))],
+};
+
+let slice_deferred_ap =
+    (
+      ctx: Ctx.t,
+      me: Id.t,
+      ~fn: Id.t,
+      ~fn_ty: Typ.t,
+      ~ty_in: Typ.t,
+      ~fn_position: Slicer.fn,
+      ~written: list(TupleEntry.t(Exp.t)),
+      partial: LabeledTupleStaticsHelpers.partial_application,
+    )
+    : Slicer.t => {
+  let args = List.map(partial.placed, ~f=snd);
+  let entry_of = TupleEntry.map(Exp.rep_id);
+  let written = List.map(written, ~f=entry_of);
+  let deferred =
+    List.filter_mapi(args, ~f=(slot, arg) =>
+      Exp.deferral_number(TupleEntry.value(arg))
+      |> Option.map(~f=number => (number, slot))
+    )
+    |> List.sort(~compare=((a, _), (b, _)) => Int.compare(a, b))
+    |> List.map(~f=snd);
+  let id_at = slot =>
+    Exp.rep_id(TupleEntry.value(List.nth_exn(args, slot)));
+  let marks_at = slot => Slicer.label_marks(List.nth_exn(args, slot));
+  let domain = (at: (int, TypGap.entry) => TypGap.entry): Typ.t => {
+    let shape = Slicer.shaped(ctx, ty_in);
+    List.length(TypGap.entries(shape)) == List.length(args)
+      ? TypGap.or_gap(TypGap.rebuild_entries(shape, at))
+      : TupleEntry.value(at(0, Unlabeled(ty_in)));
+  };
+  let of_fn = (eng, dom, cod) =>
+    Slicer.ask(
+      eng,
+      fn,
+      Syn,
+      Slicer.is_gap(dom) && Slicer.is_gap(cod)
+        ? TypGap.gap
+        : TypGap.rebuild(Slicer.shaped(ctx, fn_ty), (i, _) =>
+            i == 0 ? dom : cod
+          ),
+    );
+  let only = (slot, f) =>
+    domain((i, field) => i == slot ? f(field) : TypGap.gap_entry);
+  let placing = (eng, slot) =>
+    Slicer.labels_placing(ctx, ty_in, written, slot)
+    |> List.map(~f=((named, marks)) =>
+         Slicer.keep(
+           marks,
+           [of_fn(eng, only(named, TypGap.without_value), TypGap.gap)],
+         )
+       );
+  let by_name = slot => Slicer.moved(ctx, ty_in, written, slot);
+  let left_alone =
+    switch (deferred) {
+    | [slot] =>
+      List.nth(partial.placed, slot)
+      |> Option.exists(~f=((field, _)) =>
+           phys_equal(TupleEntry.value(field), partial.left)
+         )
+    | _ => false
+    };
+  {
+    syn: (eng, q) =>
+      if (Slicer.is_gap(q)) {
+        Slicer.gap;
+      } else {
+        let (dom, cod) = (Slicer.part(q, 0), Slicer.part(q, 1));
+        let asked = k =>
+          left_alone ? Grammar.Unlabeled(dom) : Slicer.slot(dom, k);
+        let wanted =
+          List.mapi(deferred, ~f=(k, slot) => (slot, asked(k)))
+          |> List.filter(~f=((_, e)) => !TypGap.is_gap_entry(e));
+        let query =
+          domain((slot, field) =>
+            switch (List.Assoc.find(wanted, slot, ~equal=Int.equal)) {
+            | Some(e) => TypGap.with_value(field, TupleEntry.value(e))
+            | None => TypGap.gap_entry
+            }
+          );
+        let ids = List.map(deferred, ~f=id_at);
+        let only_written_labels =
+          !List.is_empty(wanted)
+          && List.for_all(wanted, ~f=((slot, e)) =>
+               Slicer.is_gap(TupleEntry.value(e))
+               && !List.is_empty(marks_at(slot))
+             );
+        Slicer.keep(
+          [me, ...Slicer.is_gap(dom) ? List.take(ids, 1) : ids],
+          [
+            of_fn(eng, only_written_labels ? TypGap.gap : query, cod),
+            ...List.concat_map(wanted, ~f=((slot, e)) =>
+                 [
+                   Slicer.keep(
+                     by_name(slot) || Slicer.labelled(e)
+                       ? marks_at(slot) : [],
+                     [],
+                   ),
+                   ...placing(eng, slot),
+                 ]
+               ),
+          ],
+        );
+      },
+    ana_of: [
+      (fn, fn_position),
+      ...List.mapi(args, ~f=(slot, _) =>
+           (
+             id_at(slot),
+             (eng, q) =>
+               Slicer.keep(
+                 [me, ...by_name(slot) ? marks_at(slot) : []],
+                 [
+                   of_fn(
+                     eng,
+                     Slicer.is_gap(q)
+                       ? TypGap.gap : only(slot, TypGap.with_value(_, q)),
+                     TypGap.gap,
+                   ),
+                   ...placing(eng, slot),
+                 ],
+               ),
+           )
+         ),
+    ],
+  };
+};
+
+let rec unannotated = (p: Pat.t): bool =>
+  switch (Pat.term_of(p)) {
+  | Var(_)
+  | Wild
+  | EmptyHole => true
+  | Parens(p) => unannotated(p)
+  | Asc(_, t) => Slicer.is_unknown(t)
+  | Tuple(ps) => List.for_all(ps, ~f=e => unannotated(TupleEntry.value(e)))
+  | _ => false
+  };
+
+let expected_supplies =
+    (ctx: Ctx.t, p: Pat.t, own: Typ.t, expected: Typ.t): bool =>
+  unannotated(p)
+  && !Slicer.is_unknown(expected)
+  && (
+    Slicer.is_unknown(own)
+    || Slicer.covers(ctx, expected, Slicer.written_parts(own))
+  );
+
+let slice_fun =
+    (
+      ctx: Ctx.t,
+      me: Id.t,
+      ~ana: Typ.t,
+      ~mode_pat: Typ.t,
+      ~recorded: bool,
+      p: Info.pat,
+      body: Id.t,
+    )
+    : Slicer.t => {
+  let pid = Pat.rep_id(p.user_term);
+  let from_ana = (i, eng, q) =>
+    Slicer.ask(eng, me, Ana, Slicer.wrap(ctx, ana, i, q));
+  let expected =
+    lazy(
+      !recorded && expected_supplies(ctx, p.user_term, p.syn_ty, mode_pat)
+    );
+  {
+    syn: (eng, q) => {
+      let domain = Slicer.part(q, 0);
+      let written = () =>
+        Slicer.asks_only_unknowns(ctx, p.ty, domain) ? TypGap.gap : domain;
+      Slicer.mine(
+        me,
+        [
+          Lazy.force(expected)
+            ? from_ana(0, eng, domain) : Slicer.ask(eng, pid, Syn, written()),
+          Slicer.ask(eng, body, Syn, Slicer.part(q, 1)),
+        ],
+      );
+    },
+    ana_of: [
+      (
+        pid,
+        (eng, q) =>
+          Slicer.mine(
+            me,
+            [
+              from_ana(0, eng, Slicer.given_by(ctx, mode_pat, q)),
+              Slicer.ask(eng, pid, Syn, Slicer.beyond(ctx, mode_pat, q)),
+            ],
+          ),
+      ),
+      (
+        body,
+        (eng, q) =>
+          Slicer.keep(
+            Typ.is_syn_switch(ana) ? [] : [me],
+            [from_ana(1, eng, q)],
+          ),
+      ),
+    ],
+  };
+};
+
+let slice_typ_fun =
+    (
+      ctx: Ctx.t,
+      me: Id.t,
+      ~ana: Typ.t,
+      ~expected: option(TPat.t),
+      ~mode_body: Typ.t,
+      tp: TPat.t,
+      body: Id.t,
+    )
+    : Slicer.t => {
+  let own = TPat.binders_of(tp);
+  let as_expected = q => {
+    let expected =
+      Option.value_map(expected, ~default=[], ~f=TPat.binders_of);
+    switch (List.zip(expected, own)) {
+    | Unequal_lengths => q
+    | Ok(pairs) =>
+      let (names, binders) =
+        List.filter_map(pairs, ~f=((exp_b, own_b)) =>
+          Option.both(
+            TPat.tyvar_of_utpat(exp_b),
+            TPat.tyvar_of_utpat(own_b),
+          )
+          |> Option.map(~f=((name, _)) =>
+               ((Var(name): Typ.term) |> Typ.temp, own_b)
+             )
+        )
+        |> List.unzip;
+      Typ.subst_many(names, binders, q);
+    };
+  };
+  let shell = q => {
+    let used = Typ.free_vars(q);
+    [
+      me,
+      ...Slicer.binder_shape(tp)
+         @ (
+           List.filter(own, ~f=b =>
+             Option.exists(
+               TPat.tyvar_of_utpat(b),
+               ~f=List.mem(used, _, ~equal=TyVar.equal),
+             )
+           )
+           |> List.map(~f=TPat.rep_id)
+         ),
+    ];
+  };
+  {
+    syn: (eng, q) => {
+      let q = Slicer.body_under(tp, q);
+      Slicer.keep(shell(q), [Slicer.ask(eng, body, Syn, q)]);
+    },
+    ana_of: [
+      (
+        body,
+        (eng, q) =>
+          Slicer.keep(
+            Slicer.is_gap(Slicer.within(ctx, mode_body, q))
+              ? [me] : shell(q),
+            [
+              Slicer.ask(
+                eng,
+                me,
+                Ana,
+                Slicer.wrap(ctx, ana, 0, as_expected(q)),
+              ),
+            ],
+          ),
+      ),
+    ],
+  };
+};
+
+let signed_by = (ctx: Ctx.t, def: Exp.t, ana: Typ.t, q: Typ.t): bool =>
+  switch (Exp.term_of(Exp.strip_wrappers(def))) {
+  | Module(_) =>
+    let signed = Slicer.labels(MatchedTyp.head(ctx, ana));
+    let asked = Slicer.labels(q);
+    !List.is_empty(asked)
+    && List.for_all(asked, ~f=l => List.mem(signed, l, ~equal=String.equal));
+  | _ => false
+  };
+
+let rec placed_entries =
+        (ctx: Ctx.t, p: Pat.t, e: Exp.t, m: Map.t)
+        : list((Id.t, Id.t, Slicer.engine => list(Slicer.out))) => {
+  let bare = Pat.strip_wrappers(p);
+  let evidence = (ps, ana, ~claim, written, ~entry_label, slot, eng) =>
+    Slicer.placing_evidence(ctx, ana, ~claim, written, slot)
+    |> List.map(
+         ~f=
+           fun
+           | Slicer.PlaceLabel(j) =>
+             Slicer.keep(Slicer.label_marks(List.nth_exn(ps, j)), [])
+           | PlaceShape(j) =>
+             Slicer.ask(
+               eng,
+               Pat.rep_id(TupleEntry.value(List.nth_exn(ps, j))),
+               Syn,
+               Slicer.kept_marker,
+             )
+           | EntryLabel(k) => entry_label(eng, k),
+       );
+  let at_slots = (ps, evidence) =>
+    List.mapi(ps, ~f=(slot, entry) =>
+      (
+        Pat.rep_id(bare),
+        Pat.rep_id(TupleEntry.value(entry)),
+        evidence(slot),
+      )
+    );
+  let of_leaf = (ps, leaf: Exp.t) =>
+    switch (Exp.term_of(leaf), Map.lookup_exp(Exp.rep_id(leaf), m)) {
+    | (Tuple(es), Some({ ana, _ })) when List.length(es) == List.length(ps) =>
+      let written = List.map(es, ~f=Slicer.exp_entry);
+      let inside =
+        Slicer.slots(ctx, ana, written)
+        |> List.concat_mapi(~f=(slot, at) =>
+             placed_entries(
+               ctx,
+               TupleEntry.value(List.nth_exn(ps, slot)),
+               TupleEntry.value(List.nth_exn(es, at)),
+               m,
+             )
+           );
+      at_slots(
+        ps,
+        evidence(
+          ps, ana, ~claim=TupleEntry.term_claim, written, ~entry_label=(_, k) =>
+          Slicer.keep(Slicer.label_marks(List.nth_exn(es, k)), [])
+        ),
+      )
+      @ inside;
+    | (_, Some({ ana, syn_ty, _ })) =>
+      let own = Slicer.shaped(ctx, syn_ty);
+      let written = TypGap.entries(own);
+      List.length(written) == List.length(ps)
+        ? at_slots(
+            ps,
+            evidence(
+              ps, ana, ~claim=Typ.label_claim, written, ~entry_label=(eng, k) =>
+              Slicer.ask(
+                eng,
+                Exp.rep_id(leaf),
+                Syn,
+                TypGap.rebuild_entries(own, (j, entry) =>
+                  j == k ? TypGap.without_value(entry) : TypGap.gap_entry
+                ),
+              )
+            ),
+          )
+        : [];
+    | _ => []
+    };
+  switch (Pat.term_of(bare)) {
+  | Tuple(ps) =>
+    LabeledTupleStaticsHelpers.value_leaves(e)
+    |> List.concat_map(~f=of_leaf(ps))
+  | _ => []
+  };
+};
+
+let slice_placed_entries = (ctx: Ctx.t, p: Pat.t, e: Exp.t, m: Map.t): Map.t =>
+  List.fold(
+    placed_entries(ctx, p, e, m), ~init=m, ~f=(m, (tuple, entry, evidence)) =>
+    switch (Id.Map.find(m, tuple)) {
+    | Some(Info.InfoPat({ slicer, _ } as info)) =>
+      add_info(
+        [tuple],
+        Info.InfoPat({
+          ...info,
+          slicer: Slicer.keeping_for(entry, evidence, slicer),
+        }),
+        m,
+      )
+    | _ => m
+    }
+  );
+
+let slice_let =
+    (
+      ~expects_first_typing: bool=false,
+      ctx: Ctx.t,
+      me: Id.t,
+      p: Pat.t,
+      p_info: Info.pat,
+      def: Info.exp,
+      body: Id.t,
+    )
+    : Slicer.t => {
+  let pid = Pat.rep_id(p_info.user_term);
+  let did = Exp.rep_id(def.user_term);
+  {
+    syn: (eng, q) => Slicer.mine(me, [Slicer.ask(eng, body, Syn, q)]),
+    ana_of: [
+      (body, Slicer.up(me, q => q)),
+      (
+        pid,
+        (eng, q) =>
+          Slicer.mine(
+            me,
+            [
+              signed_by(ctx, def.user_term, def.ana, q)
+                ? Slicer.keep([did], [Slicer.ask(eng, did, Ana, q)])
+                : Slicer.ask(
+                    eng,
+                    did,
+                    Syn,
+                    Slicer.matched_width(
+                      p,
+                      ~named=eng.named(def.elab_syn_ty, q),
+                      q,
+                    ),
+                  ),
+            ],
+          ),
+      ),
+      (
+        did,
+        (eng, q) =>
+          Slicer.mine(
+            me,
+            [
+              Slicer.ask(
+                eng,
+                pid,
+                Syn,
+                Slicer.given_by(ctx, p_info.syn_ty, q),
+              ),
+              expects_first_typing
+                ? Slicer.ask(
+                    eng,
+                    did,
+                    Syn,
+                    Slicer.within(
+                      ctx,
+                      def.ana,
+                      Slicer.beyond(ctx, p_info.syn_ty, q),
+                    ),
+                  )
+                : Slicer.gap,
+            ],
+          ),
+      ),
+    ],
+  };
+};
+
+let slice_fix =
+    (ctx: Ctx.t, me: Id.t, ~ana: Typ.t, p: Pat.t, ~own_ty: Typ.t, body: Id.t)
+    : Slicer.t => {
+  let pid = Pat.rep_id(p);
+  let quantified_outside = Slicer.both_quantify(own_ty, ana);
+  let binder = (eng, q) =>
+    Slicer.mine(
+      me,
+      expected_supplies(ctx, p, own_ty, ana)
+        ? [Slicer.ask(eng, me, Ana, q)]
+        : quantified_outside
+            ? [
+              Slicer.ask(eng, me, Ana, Slicer.within(ctx, ana, q)),
+              Slicer.ask(eng, pid, Syn, Slicer.beyond(ctx, ana, q)),
+            ]
+            : [
+              Slicer.ask(eng, pid, Syn, Slicer.within(ctx, own_ty, q)),
+              Slicer.ask(eng, me, Ana, Slicer.beyond(ctx, own_ty, q)),
+            ],
+    );
+  {
+    syn: binder,
+    ana_of: [(pid, Slicer.up(me, q => q)), (body, binder)],
+  };
+};
+
+let slice_match =
+    (
+      me: Id.t,
+      ~whole: Typ.t,
+      ~scrut: Info.exp,
+      arms: list((Id.t, Typ.t)),
+      ps: list(Pat.t),
+    )
+    : Slicer.t => {
+  let branches = slice_join(me, ~whole, arms);
+  {
+    ...branches,
+    ana_of:
+      branches.ana_of
+      @ List.map(ps, ~f=p =>
+          (
+            Pat.rep_id(p),
+            (eng: Slicer.engine, q) =>
+              Slicer.mine(
+                me,
+                [
+                  Slicer.ask(
+                    eng,
+                    Exp.rep_id(scrut.user_term),
+                    Syn,
+                    Slicer.matched_width(
+                      p,
+                      ~named=eng.named(scrut.elab_syn_ty, q),
+                      q,
+                    ),
+                  ),
+                ],
+              ),
+          )
+        ),
+  };
+};
+
 let rec any_to_info_map =
         (
           ~only_type: bool,
@@ -734,6 +2921,34 @@ and uexp_to_info_map =
           Option.first_some(source.label_inference, inner.label_inference),
         marks,
         message: source.message,
+        slicer:
+          slice_implicit_typfun(
+            ctx,
+            Exp.rep_id(uexp),
+            ~ana,
+            ~wrapper=Exp.rep_id(wrapped),
+            ~binders=
+              switch (wrapped.term) {
+              | TypFun(tp, _, _) =>
+                List.map(TPat.binders_of(tp), ~f=TPat.rep_id)
+              | _ => []
+              },
+            ~is_expected=List.is_empty(own_tvars),
+            ~mention=
+              List.is_empty(own_tvars)
+              && ImplicitQuantification.is_wrapped_for_a_mention(
+                   ~ctx,
+                   ~ana,
+                   uexp,
+                 )
+                ? first_mention(wrapped, uexp, m) : None,
+            ~conflict=
+              Typ.is_consistent(inner.ctx, inner.ana, inner.syn_ty)
+                ? TypGap.gap
+                : Slicer.conflict_evidence(inner.ctx, inner.syn_ty, inner.ana),
+            ~outer=source.slicer,
+            ~inner=inner.slicer,
+          ),
       };
       /* If the body itself was lifted, the cursor is on its innermost
          entry, inside the implicit function. A lift around the function
@@ -744,7 +2959,37 @@ and uexp_to_info_map =
         | Some(MultiLabelInference(_))
         | None => entry
         };
-      let m = add_info(Exp.info_ids(uexp), InfoExp(visible(written)), m);
+      let wrapper = Exp.rep_id(wrapped);
+      let me = Exp.rep_id(uexp);
+      let nested =
+        List.take_while(inner.ancestors, ~f=a => !Id.equal(a, wrapper))
+        |> List.filter_map(~f=id =>
+             Id.is_implicit(id)
+               ? Map.lookup_exp(id, m) |> Option.map(~f=info => (id, info))
+               : None
+           );
+      let passing = (~child=?, info: Info.exp): Info.exp => {
+        ...info,
+        slicer: slice_passing_ana(~around=wrapper, ~child?, me, info.slicer),
+      };
+      let m =
+        List.fold(
+          nested,
+          ~init=add_info(Exp.info_ids(uexp), InfoExp(visible(written)), m),
+          ~f=(m, (id, info)) =>
+          Map.replace_exp(id, passing(info), m)
+        )
+        |> Map.replace_exp(
+             wrapper,
+             {
+               ...
+                 passing(
+                   ~child=?Option.map(List.last(nested), ~f=fst),
+                   entry,
+                 ),
+               marks: [],
+             },
+           );
       /* The enclosing expression uses the elaboration of the whole wrapper. */
       let value = visible(info);
       (
@@ -807,6 +3052,7 @@ and uexp_to_info_map_core =
         ~refined_by_ana=false,
         /* How many entries a tuple is written with, for that mark. */
         ~written_size: option(int)=?,
+        ~slicer: option(Slicer.t)=?,
         m: Map.t,
       )
       : (Info.exp, Exp.t, Map.t) => {
@@ -852,6 +3098,19 @@ and uexp_to_info_map_core =
       | (None, _) => None
       };
     let casts = casts(program_term);
+    let self_id = Exp.rep_id(user_term);
+    let slicer = {
+      let s = Option.value(slicer, ~default=Slicer.default(self_id));
+      switch (settled, mismatch) {
+      | (None, _) => s
+      | (Some(_), Some(_)) =>
+        switch (user_term.term) {
+        | Module(_) when !mark_mismatch => slice_signed_members(self_id, s)
+        | _ => slice_mismatch(ctx, self_id, ~ana, elab_syn_ty, s)
+        }
+      | (Some(_), None) => slice_within(ctx, self_id, elab_syn_ty, s)
+      };
+    };
     let (elab_syn_ty, casts) =
       switch (settled) {
       | Some(ty) => (
@@ -865,7 +3124,6 @@ and uexp_to_info_map_core =
       | None => (elab_syn_ty, casts)
       };
     let elab_term = with_casts(program_term, casts);
-    let self_id = Exp.rep_id(user_term);
     let probe_targets =
       SubexpProbeTargets.add_self(
         ~is_probed=Id.Map.mem(probe_ids, self_id),
@@ -896,10 +3154,13 @@ and uexp_to_info_map_core =
       },
       label_inference,
       inferred_label,
+      slicer,
+      ana_slicer: Slicer.Made,
     };
     (info, elab_term, add_info(Exp.info_ids(user_term), InfoExp(info), m));
   };
-  let ancestors_inclusive = [Exp.rep_id(uexp)] @ ancestors;
+  let me = Exp.rep_id(uexp);
+  let ancestors_inclusive = [me] @ ancestors;
   let ignored =
     only_type ? parts_type_ignores(~reads_binders, ctx, uexp) : [];
   let go =
@@ -1028,6 +3289,24 @@ and uexp_to_info_map_core =
           {
             ...written,
             label_inference: info.label_inference,
+            slicer:
+              slice_lifted(
+                ctx,
+                me,
+                ~parent=List.hd(ancestors),
+                ~labels,
+                ~inner_labels=singleton_labels(written.label_inference),
+                ~leaves=
+                  List.filter_map(
+                    LabeledTupleStaticsHelpers.value_leaves(uexp), ~f=leaf =>
+                    Map.lookup_exp(Exp.rep_id(leaf), m)
+                    |> Option.map(~f=(leaf: Info.exp) =>
+                         (Exp.rep_id(leaf.user_term), leaf.elab_syn_ty)
+                       )
+                  ),
+                written.elab_syn_ty,
+                written.slicer,
+              ),
           },
         m,
       );
@@ -1208,6 +3487,7 @@ and uexp_to_info_map_core =
         ~elab_syn_ty=t_ty,
         ~marks=[],
         ~mark_mismatch=!marked_in_type,
+        ~slicer=slice_ascription(me, Exp.rep_id(e.user_term), t2),
         ~co_ctx=CoCtx.union([e.co_ctx, typ_refs]),
         ~probe_targets=e.probe_targets,
         m,
@@ -1324,6 +3604,22 @@ and uexp_to_info_map_core =
         | None =>
           Typ.meet_all(~empty=Unknown(Internal) |> Typ.temp, ctx, syn_tys)
         };
+      let list_slicer = {
+        let whole =
+          Option.value(meet_ty, ~default=Unknown(Internal) |> Typ.temp);
+        slice_within(
+          ctx,
+          me,
+          List(whole) |> Typ.temp,
+          slice_join(
+            me,
+            ~whole,
+            ~inner=q => Slicer.element(ctx, q),
+            ~outer=Slicer.list_of,
+            List.zip_exn(ids, syn_tys),
+          ),
+        );
+      };
       /* Checked against `[t]`, a literal is a list of `t` where it is
          written: its elements are cast to `t` and it carries `t`. Elements
          inconsistent with `t` keep their own meet, so the marks stay on
@@ -1373,6 +3669,7 @@ and uexp_to_info_map_core =
           );
         add(
           ~elab_term=ListLit((ds, unknown)) |> rewrap,
+          ~slicer=list_slicer,
           ~elab_syn_ty=syn_no_meet,
           ~syn_ty=list_syn_ty,
           ~marks=
@@ -1391,6 +3688,7 @@ and uexp_to_info_map_core =
             ListLit((ds, embedded_typ(ctx, ty) |> Typ.all_ids_temp))
             |> rewrap,
           ~elab_syn_ty=List(ty) |> Typ.temp,
+          ~slicer=list_slicer,
           ~syn_ty=list_syn_ty,
           ~marks=[],
           ~co_ctx=CoCtx.union(List.map(~f=Info.exp_co_ctx, es)),
@@ -1429,8 +3727,42 @@ and uexp_to_info_map_core =
           embedded_typ(ctx, inner_elab_syn_ty) |> Typ.all_ids_temp,
         )
         |> rewrap;
+      let hd_id = Exp.rep_id(hd.user_term);
       add(
         ~elab_term,
+        ~slicer={
+          syn: (eng, q) =>
+            Slicer.mine(
+              me,
+              [Slicer.ask(eng, hd_id, Syn, Slicer.element(ctx, q))],
+            ),
+          ana_of: [
+            (hd_id, Slicer.up(me, Slicer.list_of)),
+            (
+              Exp.rep_id(tl.user_term),
+              (eng, q) =>
+                Slicer.mine(
+                  me,
+                  [
+                    Slicer.ask(
+                      eng,
+                      hd_id,
+                      Syn,
+                      Slicer.part(
+                        Slicer.inferred_part(
+                          ana,
+                          List(inner_elab_syn_ty) |> Typ.temp,
+                          TypGap.unparen(q),
+                        ),
+                        0,
+                      ),
+                    ),
+                    Slicer.ask(eng, me, Ana, q),
+                  ],
+                ),
+            ),
+          ],
+        },
         ~elab_syn_ty=List(inner_elab_syn_ty) |> Typ.temp,
         ~syn_ty=
           List(
@@ -1487,6 +3819,20 @@ and uexp_to_info_map_core =
           ),
         )
         |> Typ.temp;
+      let concat_slicer = {
+        let element = q => Slicer.list_of(Slicer.element(ctx, q));
+        slice_join(
+          me,
+          ~whole=
+            Option.value(elem_meet, ~default=Unknown(Internal) |> Typ.temp),
+          ~inner=element,
+          ~outer=element,
+          List.zip_exn(
+            ids,
+            List.map([elem_ty1, elem_ty2], ~f=Slicer.list_of),
+          ),
+        );
+      };
       /* The elements of both go on under one type. */
       let concat = elem_ty => {
         let cast = cast_unless_equal(ctx, List(elem_ty) |> Typ.temp);
@@ -1504,6 +3850,7 @@ and uexp_to_info_map_core =
         add(
           ~elab_term=concat(Unknown(Internal) |> Typ.temp),
           ~elab_syn_ty=syn_no_meet,
+          ~slicer=concat_slicer,
           ~syn_ty,
           ~marks=
             should_emit_nomeet_mark(ctx, ana, syn_no_meet)
@@ -1526,6 +3873,7 @@ and uexp_to_info_map_core =
         add(
           ~elab_term=concat(elem_ty),
           ~elab_syn_ty=List(elem_ty) |> Typ.temp,
+          ~slicer=concat_slicer,
           ~syn_ty,
           ~marks=[],
           ~co_ctx=CoCtx.union([e1.co_ctx, e2.co_ctx]),
@@ -1561,6 +3909,12 @@ and uexp_to_info_map_core =
       add(
         ~elab_term=Var(name) |> rewrap,
         ~elab_syn_ty=syn_v,
+        ~slicer=?
+          Ctx.lookup_var(ctx, name)
+          |> Option.filter(~f=(v: Ctx.var_entry) =>
+               !Id.equal(v.id, Id.invalid)
+             )
+          |> Option.map(~f=(v: Ctx.var_entry) => slice_var(me, v.id)),
         ~marks=marks_v,
         ~co_ctx,
         m,
@@ -1569,6 +3923,7 @@ and uexp_to_info_map_core =
       let (e, e_elab, m) = go(~ana, e, m);
       add(
         ~elab_term=DynamicErrorHole(e_elab, err) |> rewrap,
+        ~slicer=Slicer.pass(me, Exp.rep_id(e.user_term)),
         ~elab_syn_ty=e.elab_syn_ty,
         ~syn_ty=e.syn_ty,
         ~marks=e.marks,
@@ -1581,6 +3936,7 @@ and uexp_to_info_map_core =
       add(
         ~elab_term=Parens(e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
+        ~slicer=Slicer.pass(me, Exp.rep_id(e.user_term)),
         ~syn_ty=e.syn_ty,
         /* What is inside is marked. */
         ~mark_mismatch=false,
@@ -1594,6 +3950,7 @@ and uexp_to_info_map_core =
       add(
         ~elab_term=Projector(data, e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
+        ~slicer=Slicer.pass(me, Exp.rep_id(e.user_term)),
         ~syn_ty=e.syn_ty,
         /* What is inside is marked. */
         ~mark_mismatch=false,
@@ -1784,6 +4141,23 @@ and uexp_to_info_map_core =
         add(
           ~elab_term,
           ~elab_syn_ty=ty,
+          ~slicer={
+            syn: (eng, q) =>
+              switch (
+                Slicer.extension(ctx, t1.elab_syn_ty, t2.elab_syn_ty, q)
+              ) {
+              | Some((q1, q2)) =>
+                Slicer.mine(
+                  me,
+                  [
+                    Slicer.ask(eng, Exp.rep_id(t1.user_term), Syn, q1),
+                    Slicer.ask(eng, Exp.rep_id(t2.user_term), Syn, q2),
+                  ],
+                )
+              | None => Slicer.made(me, eng, q)
+              },
+            ana_of: [],
+          },
           ~marks=[],
           ~co_ctx,
           ~probe_targets,
@@ -1952,6 +4326,29 @@ and uexp_to_info_map_core =
         ~elab_term,
         ~casts,
         ~elab_syn_ty,
+        ~slicer=
+          slice_tuple(
+            ctx,
+            me,
+            ana,
+            ~written=
+              List.map(
+                taken,
+                ~f=TupleEntry.map(((_, value)) => Exp.rep_id(value)),
+              ),
+            List.map(inferred_es, ~f=((inferred, entry)) =>
+              (
+                TupleEntry.map(((_, value)) => Exp.rep_id(value), entry),
+                inferred,
+              )
+            ),
+            ~shell=id =>
+            List.map(taken, ~f=entry => snd(TupleEntry.value(entry)))
+            |> List.filter(~f=value => Id.equal(Exp.rep_id(value), id))
+            |> List.concat_map(~f=value =>
+                 [id, Exp.rep_id(Exp.strip_wrappers(value))]
+               )
+          ),
         ~syn_ty=Prod(syn_tys) |> Typ.temp,
         /* The errors on its labels may already say why it does not fit. */
         ~mark_mismatch=
@@ -2141,6 +4538,33 @@ and uexp_to_info_map_core =
       add(
         ~elab_term=Dot(e1_elab, l_elab) |> rewrap,
         ~elab_syn_ty,
+        ~slicer={
+          syn: (eng, q) => {
+            let field = q =>
+              switch (l.term, ty.term) {
+              | (Label(name), Prod(ts)) => Slicer.projection(name, ts, q)
+              | (Label(name), List({ term: Prod(ts), _ })) =>
+                Slicer.list_of(
+                  Slicer.projection(name, ts, Slicer.part(q, 0)),
+                )
+              | _ => TypGap.gap
+              };
+            Slicer.is_gap(q)
+              ? Slicer.gap
+              : Slicer.keep(
+                  [me, Label.rep_id(l)],
+                  [
+                    Slicer.ask(
+                      eng,
+                      Exp.rep_id(info_e1.user_term),
+                      Syn,
+                      field(q),
+                    ),
+                  ],
+                );
+          },
+          ana_of: [],
+        },
         ~marks=dot_marks,
         ~co_ctx=CoCtx.union([info_e1.co_ctx, label_co_ctx]),
         ~probe_targets=info_e1.probe_targets,
@@ -2220,6 +4644,7 @@ and uexp_to_info_map_core =
             body_elab,
           )
           |> rewrap,
+        ~slicer=Slicer.pass(me, Exp.rep_id(body.user_term)),
         ~elab_syn_ty=body.elab_syn_ty,
         ~syn_ty=body.syn_ty,
         ~marks=[],
@@ -2235,6 +4660,7 @@ and uexp_to_info_map_core =
       let (body, body_elab, m) = go(~ana, body, m);
       add(
         ~elab_term=Filter(Residue(i, act), body_elab) |> rewrap,
+        ~slicer=Slicer.pass(me, Exp.rep_id(body.user_term)),
         ~elab_syn_ty=body.elab_syn_ty,
         ~syn_ty=body.syn_ty,
         ~marks=[],
@@ -2247,6 +4673,7 @@ and uexp_to_info_map_core =
       let (e2, e2_elab, m) = go(~ana, e2, m);
       add(
         ~elab_term=Seq(e1_elab, e2_elab) |> rewrap,
+        ~slicer=Slicer.pass(me, Exp.rep_id(e2.user_term)),
         ~elab_syn_ty=e2.elab_syn_ty,
         ~syn_ty=e2.syn_ty,
         ~marks=[],
@@ -2256,7 +4683,7 @@ and uexp_to_info_map_core =
         m,
       );
     | Constructor(ctr, ty) =>
-      let ({ annotation, type_args, typ: syn_ty, marks }: ConstructorStaticsHelpers.resolved) =
+      let ({ annotation, type_args, typ: syn_ty, marks, _ }: ConstructorStaticsHelpers.resolved) as resolved =
         ConstructorStaticsHelpers.resolve(ctx, ctr, ana, ty);
       /* Where elaboration has recorded a type, the constructor is known. */
       let stands_for =
@@ -2267,12 +4694,13 @@ and uexp_to_info_map_core =
         };
       switch (marks, stands_for) {
       /* A module, whose name is written as a constructor's is */
-      | (_, Some(Variable({ name, typ, _ }))) =>
+      | (_, Some(Variable({ name, typ, id: binder, _ }))) =>
         let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
         let (info, elab_term, m) =
           add(
             ~elab_term=Var(name) |> rewrap,
             ~elab_syn_ty=typ,
+            ~slicer=slice_var(me, binder),
             ~marks=[],
             ~co_ctx,
             m,
@@ -2320,6 +4748,7 @@ and uexp_to_info_map_core =
           ~elab_term,
           ~casts=d => is_ap_head ? [] : add_cast(ascribe_constructor, d, []),
           ~elab_syn_ty=syn_ty,
+          ~slicer=slice_ctr(ctx, me, ctr, ~ana, ~resolved=lazy(resolved)),
           ~refined_by_ana=true,
           ~marks,
           ~co_ctx=CoCtx.empty,
@@ -2381,6 +4810,19 @@ and uexp_to_info_map_core =
           | None => Arrow(syn, syn) |> Typ.temp
           };
         let (fn, fn_elab, m) = go(~ana=fn_ana, ~is_ap_head=true, fn, m);
+        let slice_fn = (fn: Info.exp) =>
+          slice_fn_position(
+            ctx,
+            me,
+            Exp.rep_id(fn.user_term),
+            ~result_by_ctr=true,
+            ~ctr_ana=
+              Option.bind(Exp.ctr_name(fn.user_term), ~f=name =>
+                ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, name)
+                |> Option.bind(~f=MatchedTyp.arrow(ctx))
+                |> Option.map(~f=_ => (name, ana))
+              ),
+          );
         switch (custom_statics) {
         | Some(kind) =>
           CustomStatics.custom_statics_ap(
@@ -2410,6 +4852,15 @@ and uexp_to_info_map_core =
               m,
             );
           let elab_term = Ap(dir, fn_elab, arg_elab) |> rewrap;
+          let slicer =
+            slice_ap(
+              ctx,
+              me,
+              ~fn=Exp.rep_id(fn.user_term),
+              ~fn_ty=fn.elab_syn_ty,
+              ~arg=Exp.rep_id(arg.user_term),
+              ~fn_position=slice_fn(fn),
+            );
           let co_ap = CoCtx.union([fn.co_ctx, arg.co_ctx]);
           let probe_targets_ap =
             SubexpProbeTargets.union_all([
@@ -2421,6 +4872,7 @@ and uexp_to_info_map_core =
             ? add(
                 ~elab_term,
                 ~elab_syn_ty=ty_out,
+                ~slicer,
                 ~marks=[BadTrivAp(ty_in)],
                 ~co_ctx=co_ap,
                 ~probe_targets=probe_targets_ap,
@@ -2429,6 +4881,7 @@ and uexp_to_info_map_core =
             : add(
                 ~elab_term,
                 ~elab_syn_ty=ty_out,
+                ~slicer,
                 ~marks=[],
                 ~co_ctx=co_ap,
                 ~probe_targets=probe_targets_ap,
@@ -2507,6 +4960,27 @@ and uexp_to_info_map_core =
         ~elab_term,
         ~casts,
         ~elab_syn_ty,
+        ~slicer=
+          slice_typ_ap(
+            ctx,
+            me,
+            ~fn=Exp.rep_id(fn.user_term),
+            ~literal=
+              switch (Exp.term_of(Exp.strip_wrappers(fn.user_term))) {
+              | TypFun(_, written_body, _) =>
+                Some((
+                  [
+                    Exp.rep_id(fn.user_term),
+                    Exp.rep_id(Exp.strip_wrappers(fn.user_term)),
+                  ],
+                  Exp.rep_id(written_body),
+                ))
+              | _ => None
+              },
+            ~binder=option_name,
+            ~body=ty_body,
+            ~written=utyp,
+          ),
         ~marks,
         ~co_ctx=fn.co_ctx,
         ~probe_targets=fn.probe_targets,
@@ -2532,6 +5006,20 @@ and uexp_to_info_map_core =
         | None => Arrow(syn, syn) |> Typ.temp
         };
       let (fn, fn_elab, m) = go(~ana=fn_ana, fn, m);
+      let fn_id = Exp.rep_id(fn.user_term);
+      let fn_position =
+        slice_fn_position(
+          ctx,
+          me,
+          fn_id,
+          ~result_by_ctr=true,
+          ~ctr_ana=
+            Option.bind(Exp.ctr_name(fn.user_term), ~f=name =>
+              ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, name)
+              |> Option.bind(~f=MatchedTyp.arrow(ctx))
+              |> Option.map(~f=_ => (name, ana))
+            ),
+        );
       let arg_values = List.map(~f=TupleEntry.value, args);
       let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
       /* As for a tuple */
@@ -2613,6 +5101,7 @@ and uexp_to_info_map_core =
                 fields,
                 args,
               );
+            let written = args;
             let (fields, args) = List.unzip(partial.placed);
             let arg_values = List.map(args, ~f=TupleEntry.value);
             let ty_ins = List.map(fields, ~f=TupleEntry.value);
@@ -2710,6 +5199,17 @@ and uexp_to_info_map_core =
                   partial,
                 ),
               ~elab_syn_ty=Arrow(partial.left, ty_out) |> Typ.temp,
+              ~slicer=
+                slice_deferred_ap(
+                  ctx,
+                  me,
+                  ~fn=fn_id,
+                  ~fn_ty=fn.elab_syn_ty,
+                  ~ty_in,
+                  ~fn_position,
+                  ~written,
+                  partial,
+                ),
               ~marks,
               ~co_ctx=CoCtx.union([fn_co_ctx, arg_co_ctx]),
               ~probe_targets=
@@ -2735,6 +5235,10 @@ and uexp_to_info_map_core =
                 DeferredAp(fn_elab, TupleEntry.with_values(args, args_elabs))
                 |> rewrap,
               ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
+              ~slicer={
+                ...Slicer.default(me),
+                ana_of: [(fn_id, fn_position)],
+              },
               ~marks=[
                 IsBadPartialAp(
                   ArityMismatch({
@@ -2792,6 +5296,16 @@ and uexp_to_info_map_core =
       add(
         ~elab_term,
         ~elab_syn_ty=elab_syn_ty_fun,
+        ~slicer=
+          slice_fun(
+            ctx,
+            me,
+            ~ana,
+            ~mode_pat,
+            ~recorded=Option.is_some(typ),
+            p,
+            Exp.rep_id(e.user_term),
+          ),
         ~syn_ty=Arrow(p.ty, e.syn_ty) |> Typ.temp,
         ~marks=marks_fun,
         ~co_ctx=CoCtx.union([CoCtx.mk(ctx, p.ctx, e.co_ctx), pat_typ_refs]),
@@ -2884,6 +5398,16 @@ and uexp_to_info_map_core =
         go(~ctx=ctx_body, ~ana=mode_body, ~chain, body, m);
       add(
         ~elab_term=TypFun(utpat, body_elab, tfname) |> rewrap,
+        ~slicer=
+          slice_typ_fun(
+            ctx,
+            me,
+            ~ana,
+            ~expected=name_expected_opt,
+            ~mode_body,
+            utpat,
+            Exp.rep_id(body.user_term),
+          ),
         ~elab_syn_ty=quantified(body.elab_syn_ty),
         ~syn_ty=quantified(body.syn_ty),
         ~marks=[],
@@ -2904,9 +5428,13 @@ and uexp_to_info_map_core =
          that holds the let exports. */
       let (rewritten_info, rewritten_elab, m) =
         go(~ana, ~reads_binders=true, rewritten, m);
-      let m = FunctionSugar.add_binder_infos(m, ~user_pat=p, ~f_name);
+      let m =
+        slice_sugared(p, ~f_name, ~def, m)
+        |> FunctionSugar.add_binder_infos(_, ~user_pat=p, ~f_name)
+        |> FunctionSugar.enclose(~user_pat=p);
       add(
         ~elab_term=rewritten_elab,
+        ~slicer=rewritten_info.slicer,
         ~elab_syn_ty=rewritten_info.elab_syn_ty,
         ~syn_ty=rewritten_info.syn_ty,
         ~marks=rewritten_info.marks,
@@ -3120,7 +5648,7 @@ and uexp_to_info_map_core =
         let+ def_info = Info.map_exp_ctx(retail, def_info);
         (def_info, def_elab, m);
       };
-      let (def, def_elab, p_ana_ctx, m, ty_p_ana) =
+      let (def, def_elab, p_ana_ctx, m, ty_p_ana, expects_first_typing) =
         if (!is_rec) {
           /* The probe only if is_rec has run it: where an annotation, or an
              ascription of the definition, says that the let is not recursive,
@@ -3133,7 +5661,7 @@ and uexp_to_info_map_core =
             };
           let ty_p_ana = def.elab_syn_ty;
           let p_ana' = binder_info(~ana=ty_p_ana, p);
-          (def, def_elab, p_ana'.ctx, m, ty_p_ana);
+          (def, def_elab, p_ana'.ctx, m, ty_p_ana, false);
         } else {
           let (def_base, def_base_elab, _) = Lazy.force(probe);
           let ty_p_ana = def_base.elab_syn_ty;
@@ -3147,12 +5675,13 @@ and uexp_to_info_map_core =
           | Some((def, def_elab, m)) =>
             /* Where the probe is reused, pass 2 would give its type, so
                ana_ty_fn would pick p_syn.ty, and pass 3 would repeat it. */
-            (def, def_elab, def_ctx, m, ty_p_ana)
+            (def, def_elab, def_ctx, m, ty_p_ana, false)
           | None =>
             let (def_base2, _, _) =
               go_def(~ctx=def_ctx, ~ana=p_syn.ty, ~only_type=true, def, m);
             let ana_ty_fn = ((ty_fn1, ty_fn2), ty_p) => {
-              Typ.is_syn_switch(ty_p) && !Typ.equal(ty_fn1, ty_fn2)
+              Typ.is_syn_switch(ty_p)
+              && !Typ.equal_up_to_aliases(ctx, ty_fn1, ty_fn2)
                 ? ty_fn1 : ty_p;
             };
             let ana =
@@ -3190,14 +5719,15 @@ and uexp_to_info_map_core =
                 )
               };
             let (def, def_elab, m) = go_def(~ctx=def_ctx, ~ana, def, m);
-            (def, def_elab, def_ctx, m, ty_p_ana);
+            let expects_first_typing = !Typ.equal(ana, p_syn.ty);
+            (def, def_elab, def_ctx, m, ty_p_ana, expects_first_typing);
           };
         };
       /* M.T is meaningful inside this binding only. Expand the local
          alias in both result types before returning to the outer scope. */
-      let (p_ana_ctx, leaving) =
+      let (p_ana_ctx, leaving, slice_members) =
         switch (Pat.only_binding(p)) {
-        | None => (p_ana_ctx, Fn.id)
+        | None => (p_ana_ctx, Fn.id, Fn.id)
         | Some({ name, id }) =>
           switch (
             ModuleHelpers.definition_type_exports(
@@ -3206,11 +5736,21 @@ and uexp_to_info_map_core =
               def_written,
             )
           ) {
-          | None => (p_ana_ctx, Fn.id)
+          | None => (p_ana_ctx, Fn.id, Fn.id)
           | Some(exports_ty) =>
             let local = TyVar.of_written(name);
             let inner = Typ.extend_alias(p_ana_ctx, local, id, exports_ty);
-            (inner, Typ.normalize(~expand=TyVar.equal(local), inner));
+            (
+              inner,
+              Typ.normalize(~expand=TyVar.equal(local), inner),
+              slice_type_members(
+                ctx,
+                ~ana=p_syn.ty,
+                ~local,
+                ~def=def_written,
+                p,
+              ),
+            );
           }
         };
       let (body, body_elab, m) = go(~ctx=p_ana_ctx, ~ana, body, m);
@@ -3224,6 +5764,8 @@ and uexp_to_info_map_core =
           p,
           m,
         );
+      let m = slice_members(m);
+      let m = slice_placed_entries(ctx, p, def.user_term, m);
       let syn_ty_let = leaving(body.elab_syn_ty);
       let p_constraint = Info.pat_constraint(p_ana);
       let marks_let =
@@ -3331,6 +5873,16 @@ and uexp_to_info_map_core =
         cast_for_let_labels(ctx, p_elab, p_ana.ty, value, value_ty, m);
       add(
         ~elab_term=Let(p_elab, value, body_elab) |> rewrap,
+        ~slicer=
+          slice_let(
+            ~expects_first_typing,
+            ctx,
+            me,
+            p,
+            p_ana,
+            def,
+            Exp.rep_id(body.user_term),
+          ),
         ~elab_syn_ty=syn_ty_let,
         ~syn_ty=leaving(body.syn_ty),
         ~marks=marks_let,
@@ -3377,6 +5929,7 @@ and uexp_to_info_map_core =
       let (e2, e2_elab, m) = go(~ctx=body_ctx, ~ana, e2, m);
       add(
         ~elab_term=Theorem(name_elab, e1_elab, e2_elab) |> rewrap,
+        ~slicer=Slicer.pass(me, Exp.rep_id(e2.user_term)),
         ~elab_syn_ty=e2.elab_syn_ty,
         ~marks=[],
         ~co_ctx=CoCtx.union([name_co_ctx, e1'.co_ctx, e2.co_ctx]),
@@ -3400,6 +5953,8 @@ and uexp_to_info_map_core =
         fixpoint(ctx, ~whole=body_ana, p_elab, e_elab, e'.elab_syn_ty, env);
       add(
         ~elab_term=fixf |> rewrap,
+        ~slicer=
+          slice_fix(ctx, me, ~ana, p, ~own_ty=p'.syn_ty, Exp.rep_id(e)),
         ~elab_syn_ty=body_ana,
         ~syn_ty=p'.syn_ty,
         ~mark_mismatch=false,
@@ -3431,6 +5986,12 @@ and uexp_to_info_map_core =
           )
           |> rewrap,
         ~elab_syn_ty=syn_if,
+        ~slicer=
+          slice_join(
+            me,
+            ~whole=syn_if,
+            List.zip_exn(branch_ids, [cons.elab_syn_ty, alt.elab_syn_ty]),
+          ),
         ~syn_ty=
           meet_syn_types(ctx, ~settled=syn_if, [cons.syn_ty, alt.syn_ty]),
         ~marks=cms_if,
@@ -3535,6 +6096,14 @@ and uexp_to_info_map_core =
       add(
         ~elab_term,
         ~elab_syn_ty=syn_ty_match,
+        ~slicer=
+          slice_match(
+            me,
+            ~whole=syn_ty_match,
+            ~scrut,
+            List.zip_exn(branch_ids, e_syn_tys),
+            ps,
+          ),
         ~syn_ty=
           meet_syn_types(
             ctx,
@@ -3585,6 +6154,14 @@ and uexp_to_info_map_core =
           );
         add(
           ~elab_term=body_elab,
+          ~slicer=
+            slice_alias(
+              me,
+              ctx_body,
+              TPat.to_written(typat),
+              decl,
+              Exp.rep_id(body),
+            ),
           ~elab_syn_ty=ty_escape,
           ~syn_ty=Typ.subst(ty_def, decl.binder, syn_ty_body),
           ~marks=[],
@@ -3635,6 +6212,7 @@ and uexp_to_info_map_core =
         add(
           ~elab_term=body_elab,
           ~elab_syn_ty=ty_body,
+          ~slicer=Slicer.pass(me, Exp.rep_id(body)),
           ~syn_ty=syn_ty_body,
           ~marks=[],
           ~co_ctx=CoCtx.union([co_ctx, typ_refs]),
@@ -3669,6 +6247,7 @@ and uexp_to_info_map_core =
       | Some(_) =>
         add(
           ~elab_term=body_elab,
+          ~slicer=Slicer.pass(me, Exp.rep_id(body.user_term)),
           ~elab_syn_ty=body.elab_syn_ty,
           ~syn_ty=body.syn_ty,
           ~marks=[],
@@ -3680,6 +6259,7 @@ and uexp_to_info_map_core =
           when Typ.fast_equal(Unknown(Internal) |> Typ.temp, typ.user_term) =>
         add(
           ~elab_term=body_elab,
+          ~slicer=Slicer.pass(me, Exp.rep_id(body.user_term)),
           ~elab_syn_ty=body.elab_syn_ty,
           ~syn_ty=body.syn_ty,
           ~marks=[],
@@ -3690,6 +6270,7 @@ and uexp_to_info_map_core =
       | None =>
         add(
           ~elab_term=body_elab,
+          ~slicer=Slicer.pass(me, Exp.rep_id(body.user_term)),
           ~elab_syn_ty=body.elab_syn_ty,
           ~syn_ty=body.syn_ty,
           ~marks=[
@@ -3725,7 +6306,8 @@ and uexp_to_info_map_core =
       let (expanded_info, expanded_elab, m) = go(lowered.expanded, m);
       let m =
         ModuleHelpers.reclassify_expanded_module_items(items, m)
-        |> ModuleHelpers.mark_members(lowered.too_many);
+        |> ModuleHelpers.mark_members(lowered.too_many)
+        |> slice_signature_lines(ctx, me, signature, lowered.expanded);
       /* The expansion synthesizes the tuple of exported names. Each
          name has its binding's type there. The pattern that bound it
          may have taken it out of a larger value, as in
@@ -3739,6 +6321,25 @@ and uexp_to_info_map_core =
       let add = (~mark_mismatch) =>
         add(
           ~elab_term=module_elab,
+          ~slicer=
+            slice_module(
+              ctx,
+              me,
+              ~signature,
+              ~actual=actual_ty,
+              ~written=
+                List.map(
+                  ModuleHelpers.value_exports(items),
+                  ~f=(x: ModuleHelpers.value_export) =>
+                  x.name
+                ),
+              ~placed=
+                List.map(
+                  lowered.value_exports, ~f=(x: ModuleHelpers.value_export) =>
+                  x.name
+                ),
+              Exp.rep_id(lowered.expanded),
+            ),
           ~elab_syn_ty=actual_ty,
           ~marks=[],
           ~mark_mismatch,
@@ -3823,6 +6424,7 @@ and uexp_to_info_map_core =
       add(
         ~elab_term=List.last_exn(path),
         ~casts=_ => List.drop_last_exn(path),
+        ~slicer=expanded_info.slicer,
         ~elab_syn_ty=expanded_info.elab_syn_ty,
         ~syn_ty=expanded_info.syn_ty,
         ~marks=expanded_info.marks,
@@ -3852,6 +6454,14 @@ and uexp_to_info_map_core =
         ...info,
         elab_syn_ty: ty,
         elab_term: elab,
+        slicer:
+          slice_cast_unknown(
+            ctx,
+            Exp.rep_id(uexp),
+            ~ana,
+            info.elab_syn_ty,
+            info.slicer,
+          ),
       };
       (info, elab, Map.replace_exp(Exp.rep_id(uexp), info, m));
     } else {
@@ -3963,7 +6573,8 @@ and upat_to_info_map =
     : (Info.pat, Pat.t, Map.t) => {
   let ana = TypSource.stamp_below(ancestors, ana);
   let (term, rewrap) = Pat.unwrap(upat);
-  let ancestors_inclusive = [Pat.rep_id(upat)] @ ancestors;
+  let me = Pat.rep_id(upat);
+  let ancestors_inclusive = [me] @ ancestors;
   let duplicate_bindings =
     switch (duplicate_bindings) {
     | Some(names) => names
@@ -3994,6 +6605,7 @@ and upat_to_info_map =
         ~mark_mismatch=true,
         /* How many entries a tuple is written with, for that mark. */
         ~written_size: option(int)=?,
+        ~slicer: Slicer.t=Slicer.default(Pat.rep_id(user_term)),
         m: Id.Map.t(Info.t),
       )
       : (Info.pat, Pat.t, Map.t) => {
@@ -4069,6 +6681,8 @@ and upat_to_info_map =
       constraint_: constraint_',
       label_inference,
       inferred_label,
+      slicer: slice_pattern_within(ctx, user_term, ~ana, syn_ty, slicer),
+      ana_slicer: Slicer.Made,
     };
     (info, elab_term, add_info(Pat.info_ids(user_term), InfoPat(info), m));
   };
@@ -4141,7 +6755,8 @@ and upat_to_info_map =
      [inner_labels] go between [l] and the pattern, outermost first. The info of
      the entry comes with it. */
   let lift_into_singleton = (~inner_labels=[], l, entry_ty, m) => {
-    let original = Pat.fresh(term);
+    let original =
+      IdTagged.derived(~salt="singleton pattern", Pat.rep_id(upat), term);
     /* In a tuple of each inner label */
     let within = (~f, x) => List.fold_right(inner_labels, ~init=x, ~f);
     let singleton = p =>
@@ -4176,6 +6791,14 @@ and upat_to_info_map =
       add(
         ~user_term=singleton(original),
         ~elab_term=singleton(entry_elab),
+        ~slicer=
+          slice_lifted_pattern(
+            ctx,
+            me,
+            ~original=Pat.rep_id(original),
+            ~labels=[l, ...inner_labels],
+            entry.syn_ty,
+          ),
         ~ctx=entry.ctx,
         ~rule_ty=singleton_type(entry.ty),
         ~syn_ty=singleton_type(entry.syn_ty),
@@ -4418,6 +7041,17 @@ and upat_to_info_map =
           List.map(~f=Info.pat_probe_targets, infos),
         );
       let elem_meet = Typ.meet_all(~empty=unknown, ctx, tys);
+      let slicer =
+        slice_list_pattern(
+          ctx,
+          me,
+          ~inner_ty=mode,
+          ~whole=Option.value(elem_meet, ~default=unknown),
+          List.zip_exn(
+            ids,
+            List.map(~f=(info: Info.pat) => info.syn_ty, infos),
+          ),
+        );
       let syn_ty =
         List(
           meet_syn_types(
@@ -4432,6 +7066,7 @@ and upat_to_info_map =
         let syn_no_meet = SynTy.meet_of(List, Unknown(Internal) |> Typ.temp);
         add(
           ~elab_term=ListLit(ps_elabs) |> rewrap,
+          ~slicer,
           ~rule_ty=syn_no_meet,
           ~syn_ty,
           ~marks=
@@ -4445,6 +7080,7 @@ and upat_to_info_map =
       | Some(ty) =>
         add(
           ~elab_term=ListLit(ps_elabs) |> rewrap,
+          ~slicer,
           ~rule_ty=List(ty) |> Typ.temp,
           ~syn_ty,
           ~marks=[],
@@ -4495,6 +7131,14 @@ and upat_to_info_map =
           : info.constraint_;
       add(
         ~elab_term=Cons(hd_elab, tl_elab) |> rewrap,
+        ~slicer=
+          slice_cons_pattern(
+            ctx,
+            me,
+            ~inner_ty,
+            Pat.rep_id(hd.user_term),
+            Pat.rep_id(tl.user_term),
+          ),
         ~rule_ty=List(hd.ty) |> Typ.temp,
         ~syn_ty=
           List(
@@ -4723,6 +7367,23 @@ and upat_to_info_map =
             ),
           ),
         ~elab_term=Tuple(ps_elabs) |> rewrap,
+        ~slicer=
+          slice_tuple(
+            ctx,
+            me,
+            ana,
+            ~written=
+              List.map(
+                taken,
+                ~f=TupleEntry.map(((_, value)) => Pat.rep_id(value)),
+              ),
+            List.map(inferred_ps, ~f=((inferred, entry)) =>
+              (
+                TupleEntry.map(((_, value)) => Pat.rep_id(value), entry),
+                inferred,
+              )
+            ),
+          ),
         m,
       );
     | LabelLit(name) =>
@@ -4737,6 +7398,7 @@ and upat_to_info_map =
       let (p, p_elab, m) = go(~ctx, ~ana, ~is_ap_head, ~not_a_name, p, m);
       add(
         ~elab_term=Parens(p_elab) |> rewrap,
+        ~slicer=Slicer.pass(me, Pat.rep_id(p.user_term)),
         ~rule_ty=p.ty,
         ~mark_mismatch=false,
         ~syn_ty=p.syn_ty,
@@ -4750,6 +7412,7 @@ and upat_to_info_map =
       let (p, p_elab, m) = go(~ctx, ~ana, ~is_ap_head, ~not_a_name, p, m);
       add(
         ~elab_term=Projector(data, p_elab) |> rewrap,
+        ~slicer=Slicer.pass(me, Pat.rep_id(p.user_term)),
         ~rule_ty=p.ty,
         ~mark_mismatch=false,
         ~syn_ty=p.syn_ty,
@@ -4774,6 +7437,23 @@ and upat_to_info_map =
         };
       add(
         ~elab_term=Constructor(ctr, Some(elab_ty)) |> rewrap,
+        ~slicer=
+          slice_ctr(
+            ctx,
+            me,
+            ctr,
+            ~ana,
+            ~resolved=
+              lazy(
+                ConstructorStaticsHelpers.resolve(
+                  ~allow_poly=false,
+                  ctx,
+                  ctr,
+                  ana,
+                  ty,
+                )
+              ),
+          ),
         ~rule_ty=syn_ctr,
         ~marks=cms_ctr,
         /* A missing argument is what keeps the arrow type from fitting
@@ -4854,6 +7534,31 @@ and upat_to_info_map =
         };
       add(
         ~elab_term=Ap(fn_elab, arg_elab) |> rewrap,
+        ~slicer={
+          let fid = Pat.rep_id(fn'.user_term);
+          let known_ctr =
+            Option.bind(ctr, ~f=name =>
+              ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, name)
+              |> Option.map(~f=_ => (name, ana))
+            );
+          slice_ap(
+            ctx,
+            me,
+            ~fn=fid,
+            ~fn_ty=fn'.syn_ty,
+            ~arg=Pat.rep_id(arg.user_term),
+            ~fn_position=
+              Option.is_some(known_ctr)
+                ? slice_fn_position(
+                    ctx,
+                    me,
+                    fid,
+                    ~result_by_ctr=false,
+                    ~ctr_ana=known_ctr,
+                  )
+                : slice_of_result(me),
+          );
+        },
         ~rule_ty=ty_out,
         ~syn_ty=syn_out,
         ~marks=[],
@@ -4904,6 +7609,7 @@ and upat_to_info_map =
         misfit ? MisfitAscription.mark(ctx, ~ann, ~ana, m) : (false, m);
       add(
         ~elab_term=Asc(p_elab, embedded_typ(ctx, ann_ty)) |> rewrap,
+        ~slicer=slice_ascription(me, Pat.rep_id(p.user_term), ann),
         ~rule_ty=ann_ty,
         ~marks=[],
         ~mark_mismatch=!marked_in_type,
@@ -5225,6 +7931,7 @@ and resolved_utyp_to_info_map_once =
     Kinding.kind_of_typ(~known=known(m), ~forms=seen.forms, ctx, utyp);
   let ids = Typ.info_ids(utyp);
   let term = IdTagged.term_of(utyp);
+  let me = Typ.rep_id(utyp);
   let status_for_node =
       (
         ~expects=expects,
@@ -5441,10 +8148,30 @@ and resolved_utyp_to_info_map_once =
       };
     };
   };
+  let sliced = (s: Slicer.t): Slicer.t => {
+    ...s,
+    syn: (eng, q) =>
+      Slicer.is_gap(q)
+        ? Slicer.gap
+        : s.syn(
+            eng,
+            switch (term, Typ.term_of(TypGap.unparen(q))) {
+            | (Rec(_) | Parens(_) | Projector(_) | Var(_), _) => q
+            | (_, Rec(_, body)) =>
+              let whole = Typ.weak_head_normalize(ctx, utyp);
+              switch (Typ.term_of(whole)) {
+              | Rec(_) => q
+              | _ => Slicer.is_gap(body) ? whole : body
+              };
+            | _ => q
+            },
+          ),
+  };
   let add_with_status =
       (
         ~expects=expects,
         ~utyp=utyp,
+        ~slicer=slice_types(slice_components(me, utyp)),
         ~typ_kind=kind(m),
         ~marks: list(Mark.t),
         ~message: option(Message.t),
@@ -5471,6 +8198,8 @@ and resolved_utyp_to_info_map_once =
       typ_kind,
       warnings,
       user_term: utyp,
+      slicer: sliced(slicer),
+      ana_slicer: Slicer.Made,
     };
     (info, add_info(ids, InfoTyp(info), m));
   };
@@ -5481,6 +8210,7 @@ and resolved_utyp_to_info_map_once =
         ~status=?,
         ~ap_kinds: option((TypKind.t, list(option(TypKind.t))))=?,
         ~warnings=[],
+        ~slicer=?,
         m,
       ) => {
     let (marks, ok_msg) =
@@ -5498,6 +8228,7 @@ and resolved_utyp_to_info_map_once =
       ~marks,
       ~message=Option.map(~f=x => Message.TypOk(x), ok_msg),
       ~warnings,
+      ~slicer?,
       m,
     );
   };
@@ -5622,12 +8353,13 @@ and resolved_utyp_to_info_map_once =
         )
         |> (((_, _, m)) => m);
       };
+    let slicer = slice_types(slice_typ_projection(ctx, me, utyp, t, label));
     switch (expects) {
     | TypeExpected
     | ProductExpected
-    | AnyKindExpected => add(~typ_kind, ~status, m)
+    | AnyKindExpected => add(~typ_kind, ~status, ~slicer, m)
     | ConstructorExpected(_)
-    | VariantExpected(_) => add(~typ_kind, m)
+    | VariantExpected(_) => add(~typ_kind, ~slicer, m)
     };
   /* Whatever the form: only this node's info can be read (see
      any_to_info_map). */
@@ -5644,9 +8376,9 @@ and resolved_utyp_to_info_map_once =
     add(m);
   | Unknown(_) => add(m)
   | DrvQuoteTy(_)
-  | Atom(_)
+  | Atom(_) => add(m)
   /* Names are resolved in this function's status rules */
-  | Var(_) => add(m)
+  | Var(name) => add(~slicer=slice_types(slice_typ_var(ctx, me, name)), m)
   | List(t) => add(go(t, m) |> snd)
   | Parens(t)
   | Projector(_, t) =>
@@ -5656,6 +8388,10 @@ and resolved_utyp_to_info_map_once =
     | ProductExpected =>
       let (inner_info, m) = go(~expects, t, m);
       add_with_status(
+        ~slicer=
+          slice_types((eng, q) =>
+            Slicer.mine(me, [Slicer.ask(eng, Typ.rep_id(t), Syn, q)])
+          ),
         ~marks=inner_info.marks,
         ~message=inner_info.message,
         m,
@@ -5705,7 +8441,11 @@ and resolved_utyp_to_info_map_once =
     /* Even when ill-kinded, the application has the kind its callee and
        arity give it, or an unknown kind: it or its argument carries the
        mark, so `Result(Option, _)(Int)` is not marked again. */
-    add(~ap_kinds=(fn_kind, slot_kinds), m);
+    add(
+      ~ap_kinds=(fn_kind, slot_kinds),
+      ~slicer=slice_types(slice_typ_param_ap(ctx, me, t1, t2)),
+      m,
+    );
   | TypTuple(ts) =>
     /* `TypTuple` is the multi-arg bundle in a `TypParamAp`; the
        node itself is checked at its parent's site. Recurse so each
@@ -5742,7 +8482,7 @@ and resolved_utyp_to_info_map_once =
   | ProdExtension(t1, t2) =>
     let m = go(~expects=ProductExpected, t1, m) |> snd;
     let m = go(~expects=ProductExpected, t2, m) |> snd;
-    add(m);
+    add(~slicer=slice_types(slice_typ_extension(ctx, me, utyp, t1, t2)), m);
   | Deferral =>
     /* It stands for the type argument supplied later, of kind `Type`. */
     add_with_status(
@@ -5878,7 +8618,12 @@ and resolved_utyp_to_info_map_once =
         | [] => m
         | operands => mark_own_entries(publish(m), tbody, operands)
         };
-      add(~typ_kind, ~warnings=Warning.rec_type(ctx, utpat, utyp), m);
+      add(
+        ~typ_kind,
+        ~warnings=Warning.rec_type(ctx, utpat, utyp),
+        ~slicer=slice_rec(ctx, me, utyp, utpat),
+        m,
+      );
     | None =>
       let m =
         record_type(
@@ -5901,7 +8646,22 @@ and resolved_utyp_to_info_map_once =
           m,
         )
         |> snd;
-      add(~typ_kind, m);
+      add(
+        ~typ_kind,
+        ~slicer={
+          syn: slice_components(me, utyp),
+          ana_of: [
+            (
+              TPat.rep_id(utpat),
+              (eng, q) =>
+                Slicer.is_gap(q)
+                  ? Slicer.gap
+                  : Slicer.mine(me, [Slicer.ask(eng, me, Syn, q)]),
+            ),
+          ],
+        },
+        m,
+      );
     };
   | Sig(items) =>
     /* The names are the labels of the signature's tuple, and repeated as those
@@ -5939,7 +8699,7 @@ and resolved_utyp_to_info_map_once =
           (TypeDecl.bind_sig_item(ctx, item), m);
         },
       );
-    add(m);
+    add(~slicer=slice_signature(ctx, me, items), m);
   };
 }
 and utpat_to_info_map =
@@ -6065,6 +8825,7 @@ and utpat_to_info_map =
       warnings,
       ctx,
       user_term: utpat,
+      ana_slicer: Slicer.Made,
     };
     (info, Written.put(pending, ids, InfoTPat(info), m));
   };
@@ -6238,7 +8999,7 @@ and variant_to_info_map =
       uty: ConstructorMap.variant(Typ.t),
     ) => {
   open TypExpectation;
-  let go = expects =>
+  let go = (~ancestors=ancestors, expects) =>
     record_type(~only_type, ~ctx, ~ancestors, ~expects, ~seen);
   switch (uty) {
   | BadEntry(uty) =>
@@ -6260,7 +9021,14 @@ and variant_to_info_map =
       |> snd;
     let m =
       switch (param) {
-      | Some(param_ty) => go(TypeExpected, param_ty, m) |> snd
+      | Some(param_ty) =>
+        go(
+          ~ancestors=List.take(ann.ids, 1) @ ancestors,
+          TypeExpected,
+          param_ty,
+          m,
+        )
+        |> snd
       | None => m
       };
     (m, [ctr, ...ctrs]);
@@ -6328,6 +9096,8 @@ and mod_to_info_map =
         sort: Mod,
         ctx,
         ancestors,
+        slicer: Slicer.default(IdTagged.rep_id(m_term)),
+        ana_slicer: Slicer.Made,
       }),
       m,
     );
@@ -6416,9 +9186,11 @@ and sig_to_info_map =
         marks,
         ctx,
         ancestors,
+        ana_slicer: Slicer.Made,
       }),
       m,
     );
+  let ancestors = [IdTagged.rep_id(s_term), ...ancestors];
   switch (s_term.term) {
   | Invalid(token) => (
       CoCtx.empty,
@@ -6558,6 +9330,7 @@ and mpat_to_info_map =
         marks:
           Id.Map.find(m, IdTagged.rep_id(mp))
           |> Option.value_map(~default=[], ~f=Info.marks_of),
+        ana_slicer: Slicer.Made,
       }),
       m,
     );
@@ -6769,7 +9542,7 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
       },
     e,
   );
-  (m_ref^, elab);
+  (Map.settle_ana_slicers(m_ref^), elab);
 };
 
 /* Polymorphic compare and hash take 0.0 and -0.0 as equal, so a key holding

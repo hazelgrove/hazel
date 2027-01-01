@@ -146,7 +146,26 @@ let unsourced = (ty: Typ.t): Typ.t => {
   go(ty);
 };
 
-let sources_in = (map: StaticsBase.Map.t): (list(Id.t) => list(Id.t)) => {
+let written_in = (written: Id.Map.t(Id.t), key: Id.t, tp: TPat.t, body: Id.t) =>
+  List.fold(
+    [key, ...List.map(TPat.binders_of(tp), ~f=TPat.rep_id)],
+    ~init=written,
+    ~f=(written, key) =>
+    Id.Map.set(written, ~key, ~data=body)
+  );
+
+type lookup = {
+  nodes: list(Id.t) => list(Id.t),
+  written: list(Id.t) => list(Id.t),
+};
+
+let distinct = (ids: list(Id.t)): list(Id.t) =>
+  List.fold_right(ids, ~init=[], ~f=(id, acc) =>
+    List.mem(acc, id, ~equal=Id.equal) ? acc : [id, ...acc]
+  )
+  |> Typ.valid_ids;
+
+let lookup_in = (map: StaticsBase.Map.t): lookup => {
   let stamped =
     lazy(
       Id.Map.fold(map, ~init=Id.Map.empty, ~f=(~key, ~data as _, acc) =>
@@ -177,7 +196,26 @@ let sources_in = (map: StaticsBase.Map.t): (list(Id.t) => list(Id.t)) => {
         }
       )
     );
-  ids =>
+  let implied =
+    lazy(
+      Id.Map.fold(map, ~init=Lazy.force(surface), ~f=(~key, ~data, acc) =>
+        switch (data) {
+        | InfoExp({ user_term: { term: TypFun(tp, body, _), _ }, _ })
+            when Id.is_implicit(key) =>
+          written_in(acc, key, tp, Exp.rep_id(body))
+        | InfoTyp({ user_term: { term: Poly(tp, body), _ }, _ })
+            when Id.is_implicit(key) =>
+          written_in(acc, key, tp, Typ.rep_id(body))
+        | _ => acc
+        }
+      )
+    );
+  let rec to_written = id =>
+    switch (Id.Map.find(Lazy.force(implied), id)) {
+    | Some(written) when !Id.equal(written, id) => to_written(written)
+    | _ => id
+    };
+  let own = (ids, place) =>
     Typ.valid_ids(ids)
     |> List.filter_map(~f=id =>
          switch (Id.Map.find(Lazy.force(stamped), id)) {
@@ -185,29 +223,36 @@ let sources_in = (map: StaticsBase.Map.t): (list(Id.t) => list(Id.t)) => {
          | None => Id.Map.mem(map, id) ? Some(id) : None
          }
        )
-    |> List.map(~f=id =>
-         Option.value(Id.Map.find(Lazy.force(surface), id), ~default=id)
-       )
+    |> List.map(~f=place)
     |> List.filter_map(~f=id =>
          Option.map(Id.Map.find(map, id), ~f=StaticsBase.Info.id_of)
        )
-    |> List.fold_right(~init=[], ~f=(id, acc) =>
-         List.mem(acc, id, ~equal=Id.equal) ? acc : [id, ...acc]
-       )
-    |> Typ.valid_ids;
+    |> distinct;
+  {
+    nodes: ids =>
+      own(ids, id =>
+        Option.value(Id.Map.find(Lazy.force(surface), id), ~default=id)
+      ),
+    written: ids => own(ids, to_written),
+  };
 };
 
-let recent: ref(list((StaticsBase.Map.t, list(Id.t) => list(Id.t)))) =
-  ref([]);
+let recent: ref(list((StaticsBase.Map.t, lookup))) = ref([]);
+
+let lookup = (map: StaticsBase.Map.t): lookup =>
+  switch (List.find(recent^, ~f=((m, _)) => phys_equal(m, map))) {
+  | Some((_, found)) => found
+  | None =>
+    let found = lookup_in(map);
+    recent := List.take([(map, found), ...recent^], 4);
+    found;
+  };
 
 let sources = (map: StaticsBase.Map.t): (list(Id.t) => list(Id.t)) =>
-  switch (List.find(recent^, ~f=((m, _)) => phys_equal(m, map))) {
-  | Some((_, find)) => find
-  | None =>
-    let find = sources_in(map);
-    recent := List.take([(map, find), ...recent^], 4);
-    find;
-  };
+  lookup(map).written;
+
+let nodes = (map: StaticsBase.Map.t): (list(Id.t) => list(Id.t)) =>
+  lookup(map).nodes;
 
 let marks = (sources: list(Id.t)): Id.Set.t =>
   List.fold(sources, ~init=Id.Set.empty, ~f=(acc, id) =>
