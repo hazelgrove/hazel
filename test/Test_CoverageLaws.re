@@ -454,14 +454,14 @@ let matches_from = gen =>
     gen,
   );
 
-let gen_match = (~min_arms=1, gen_type, gen_pat) =>
+let gen_match = (~min_arms=1, ~max_arms=6, gen_type, gen_pat) =>
   QCheck.Gen.(
     gen_type
     >>= (
       ty =>
         map(
           arms => (ty, arms),
-          list_size(int_range(min_arms, 6), gen_pat(ty)),
+          list_size(int_range(min_arms, max_arms), gen_pat(ty)),
         )
     )
   );
@@ -747,6 +747,51 @@ let needs_void = (aim, ty, holds) =>
     QuickAndSlow.reach(aim);
     true;
   };
+
+/* Vary the constructor tables themselves, including sums inside sums.
+   Each type is inhabited and small enough to list every value. */
+let rec finite_type = depth => {
+  open QCheck.Gen;
+  let bool = return(Bool);
+  if (depth == 0) {
+    bool;
+  } else {
+    let sub = finite_type(depth - 1);
+    let pair = map2(pair_type, sub, sub);
+    let sum =
+      map(
+        args =>
+          Sum(
+            List.mapi(args, ~f=(i, arg) => ("C" ++ Int.to_string(i), arg)),
+          ),
+        list_size(int_range(1, 4), option(sub)),
+      );
+    oneof_weighted([(1, bool), (2, pair), (4, sum)]);
+  };
+};
+
+/* Listing the values gives exactly the same verdict and redundant arms. */
+let agrees_with_listing_values = ((ty, arms)) => {
+  let vs = values(ty);
+  let { exhaustiveness, redundant_rows }: Coverage.CheckMatrix.t =
+    check((ty, arms));
+  let exhaustive =
+    switch (exhaustiveness) {
+    | Exhaustive => true
+    | Inexhaustive(_) => false
+    };
+  let redundant =
+    List.filter_mapi(arms, ~f=(idx, arm) =>
+      surely_covered(
+        arms,
+        idx,
+        List.filter(vs, ~f=matches(~holes=false, arm)),
+      )
+        ? Some(idx) : None
+    );
+  exhaustive == List.for_all(vs, ~f=covered(~holes=false, arms))
+  && redundant == List.sort(redundant_rows, ~compare=Int.compare);
+};
 
 /* Every value of a complete match has a possible arm. */
 let every_value_has_a_possible_arm = ((ty, arms)) =>
@@ -2468,6 +2513,17 @@ let tests = (
         gen_own_pat(ty)
       ),
       literal_arms_leave_a_fresh_literal,
+    ),
+    QuickAndSlow.law(
+      ~quick=60,
+      ~count=1000,
+      "agrees_with_listing_values",
+      matches_from(
+        gen_match(~max_arms=8, finite_type(2), ty =>
+          gen_pat(~clean=true, ty)
+        ),
+      ),
+      agrees_with_listing_values,
     ),
     law(
       [complete],
