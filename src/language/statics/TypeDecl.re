@@ -223,6 +223,8 @@ let rec argument = (ctx: Ctx.t, input, x) => {
   switch (term) {
   | Parens(a) => wrap(Parens(argument(ctx, input, a)))
   | Projector(d, a) => wrap(Projector(d, argument(ctx, input, a)))
+  /* The wrapper stays outside the lifted value. Every payload, whatever
+     its form, is checked against the parameter below. */
   | _ =>
     let lift =
       switch (
