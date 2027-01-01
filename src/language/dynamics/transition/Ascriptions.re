@@ -1080,6 +1080,12 @@ let rec list_element_type = (ds, from, ty) => {
   };
 };
 
+/* A stuck cons or append has no elements to rearrange yet. Keep what
+   both casts say, as on a literal. If they disagree the operands show
+   the failed cast and the operation carries the requested type. */
+let stuck_element_type = (from, ty) =>
+  list_element_type([], from, ty) |> Option.value(~default=ty);
+
 /* Whether all elements already satisfy the cast. A label hole can
    still block it, and a module may have an item to seal. Only cons
    and append can keep the elements of the very same module type. */
@@ -1435,12 +1441,13 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (Cons(d1, d2, ty0), List(ty)) =>
       let d1' = cast_part(d1, ty);
       let d2' = cast_part(d2, t);
-      phys_equal(d1', d1) && phys_equal(d2', d2) && same_cast(ty0, ty)
+      let stored = stuck_element_type(ty0, ty);
+      phys_equal(d1', d1) && phys_equal(d2', d2) && same_cast(ty0, stored)
         ? Some(e)
         : Some(
             IdTagged.fast_copy(
               DHExp.rep_id(e),
-              Cons(d1', d2', ty) |> DHExp.fresh,
+              Cons(d1', d2', stored) |> DHExp.fresh,
             ),
           );
     | (TypFun(tp, body, name), Poly(tp', t')) =>
@@ -1596,14 +1603,14 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       | Undefined(_)
       | Defined(_) => None
       }
-    | (ListConcat(d1, d2, _), List(ty)) =>
+    | (ListConcat(d1, d2, from), List(ty)) =>
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
           ListConcat(
             recur(Asc(d1, t) |> DHExp.fresh),
             recur(Asc(d2, t) |> DHExp.fresh),
-            ty,
+            stuck_element_type(from, ty),
           )
           |> DHExp.fresh,
         ),
