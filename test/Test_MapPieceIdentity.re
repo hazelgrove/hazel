@@ -714,10 +714,91 @@ let law = {
   );
 };
 
+/* Reusing a child gives exactly what a fresh walk gives, down to ids and
+   owed spaces, without consulting a single tile's mold again. */
+let reuses_grouted_child = case => {
+  let inside = child => List.hd_exn(Segment.inner_regrout([child]));
+  let child = inside(Zipper.zip(Case.zipper(case)));
+  let before = TypingWork.total^;
+  let again = inside(child);
+  let work = TypingWork.total^ - before;
+  let fresh = inside(Old.map_deep(List.map(~f=Fn.id), child));
+  (
+    Poly.equal(again, fresh)
+    || QCheck.Test.fail_report("reuses_grouted_child: different pieces")
+  )
+  && (
+    phys_equal(child, again)
+    || QCheck.Test.fail_report("reuses_grouted_child: rebuilt the child")
+  )
+  && (
+    work == 0
+    || QCheck.Test.fail_reportf("reuses_grouted_child: %d extra visits", work)
+  );
+};
+
+let regrout_law =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=100,
+    "a grouted child agrees with a fresh walk and costs no tile visits",
+    Case.arb,
+    reuses_grouted_child,
+  );
+
 let tests = (
   "MapPieceIdentity",
   [
     law,
+    test_case(
+      "only a regrouted child can be reused",
+      `Quick,
+      () => {
+        let inside = child =>
+          switch (
+            Segment.regrout(
+              Nib.Shape.(concave(), concave()),
+              [Piece.mk_tile(Form.parens_form(Exp), [child])],
+            )
+          ) {
+          | [Tile({ children: [child], _ })] => child
+          | _ => fail("expected parentheses")
+          };
+        let hole = child => List.hd_exn(Segment.convex_grout(child)).id;
+        let blank = [Piece.mk_secondary(Id.mk(), Token.space)];
+        let shallow =
+          Segment.regrout(
+            ~deep=false,
+            Nib.Shape.(concave(), concave()),
+            [Piece.mk_tile(Form.parens_form(Exp), [blank])],
+          );
+        switch (shallow) {
+        | [Tile({ children: [kept], _ })] =>
+          check(
+            bool,
+            "shallow pass leaves the child alone",
+            true,
+            phys_equal(blank, kept),
+          )
+        | _ => fail("expected parentheses")
+        };
+        let child = inside(blank);
+        check(bool, "same child", true, phys_equal(child, inside(child)));
+        check(
+          bool,
+          "fresh hole",
+          false,
+          Id.equal(hole(child), hole(inside(blank))),
+        );
+        let filled = segment_of("1") @ child;
+        check(
+          int,
+          "hole filled",
+          0,
+          List.length(Segment.convex_grout(inside(filled))),
+        );
+      },
+    ),
     test_case(
       "the generator can delete the head of a list and retype it",
       `Quick,
@@ -874,5 +955,6 @@ let tests = (
         );
       },
     ),
-  ],
+  ]
+  @ regrout_law,
 );
