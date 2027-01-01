@@ -414,21 +414,22 @@ let probe_parts = (~mode, text) => {
     | `Bare => (false, Token.space)
     | `Characters => (false, "")
     };
+  /* A gap leaves a written call in the editor, with its own parentheses. */
+  let invokes = ((at, t), left) =>
+    at + String.length(t) == left && Triggers.is_refractor_trigger(t);
   let rec scan = (stack, probes, omit, tokens) =>
     switch (tokens) {
     /* The lexer gives ^^probe() a single () token. Its empty argument
        prints as ¿, unlike the unit argument in ^^probe(()). For () the
        editor expands only plain names, leaving ^^probe_table() written. */
-    | [(at, t) as trigger, (left, "()") as empty, ...rest]
+    | [(_, t) as trigger, (left, "()") as empty, ...rest]
         when
           Poly.equal(mode, `Characters)
-          && at
-          + String.length(t) == left
           && Token.is_projector_invoke(t)
-          && Triggers.is_refractor_trigger(t) =>
+          && invokes(trigger, left) =>
       scan(stack, [t, ...probes], [empty, trigger, ...omit], rest)
-    | [(_, t) as trigger, (_, "(") as left, ...rest]
-        when Triggers.is_refractor_trigger(t) =>
+    | [(_, t) as trigger, (at, "(") as left, ...rest]
+        when invokes(trigger, at) =>
       let omit = grouped ? [trigger, ...omit] : [left, trigger, ...omit];
       scan([true, ...stack], [t, ...probes], omit, rest);
     | [(_, "("), ...rest] => scan([false, ...stack], probes, omit, rest)
@@ -1505,6 +1506,13 @@ let probe_text =
       changed("^^probe(x + 1) * (2 + 3)", "^^probe(x + 1) * 2 + 3");
       changed({|^^probe(x + 1) * "a"|}, {|^^probe(x + 1 * "a¿")|});
       changed("^^probe(x + 1) * 2", "^^statics(x + 1 * 2)");
+      let spaced = "^^probe(x + 1) * ^^probe (2)";
+      Alcotest.(check(bool))(
+        "the second call stays written when the first probe moves",
+        true,
+        local_text_change(spaced, Option.value_exn(editor_zipper(spaced))),
+      );
+      changed(spaced, "^^probe(x + 1 *  ^^probe(2))");
       let empty = "^^probe(x + 1) * ^^probe()";
       changed(empty, "^^probe(x + 1 * ^^probe(()))");
       changed(empty, "^^probe(x + 1 * ^^statics(¿))");
