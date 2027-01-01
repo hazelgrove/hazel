@@ -289,6 +289,20 @@ let tests = (
       },
     ),
     test_case(
+      "a malformed card renderer payload is rejected rather than kept",
+      `Quick,
+      () => {
+        let fresh = Sexplib.Sexp.to_string(ProbeProj.M.sexp_of_model(plain));
+        let bad = "(2 ((active_renderer ((card (bogus)))) (drawer_mode false) (rich_off false)))";
+        check(
+          string,
+          "normalized to fresh probe",
+          fresh,
+          ProbeProj.restore_model_string(bad),
+        );
+      },
+    ),
+    test_case(
       "a probe can opt out of automatic card views and back in",
       `Quick,
       () => {
