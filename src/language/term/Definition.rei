@@ -360,6 +360,8 @@ let may_have_module: (scope, value) => bool;
    of a type, or in what a path is made with: also in an argument of it, as in
    `F(G@<?>(A)).T`. */
 let is_a_hole: head => bool;
+/* But for the `?` of `[]`, which is settled ([Of_no_value]). */
+let can_be_filled: head => bool;
 let has_a_hole_or_gap: (scope, value) => bool;
 /* The same of a path: whether [f], which holds of no [One], holds of a hidden thing in
    it. */

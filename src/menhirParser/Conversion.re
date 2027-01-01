@@ -1125,7 +1125,7 @@ and Typ: {
     /* Otherwise Menhir's AST has only Internal and EmptyHole unknowns (both
        print as `?`), plus InvalidTyp for invalid tokens. */
     | Unknown(Hole(Invalid(s))) => InvalidTyp(s)
-    | Unknown(Erased(_) | Internal) => UnknownType(Internal)
+    | Unknown(Erased(_) | Internal | Of_no_value) => UnknownType(Internal)
     | Unknown(Hole(EmptyHole) | SynSwitch) => UnknownType(EmptyHole)
     | Poly(tp, t) => PolyType(TPat.of_core(tp), of_core(t))
     | TypAbs(tp, t) => TypAbsType(TPat.of_core(tp), of_core(t))

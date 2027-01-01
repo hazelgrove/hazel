@@ -28,7 +28,8 @@ type branches = {
 let branches:
   (Ctx.t, ~ana: Typ.t, ~branching: Id.t, list((Typ.t, Known.t))) => branches;
 /* What all of these things know, of the type that theirs are joined to: the
-   [branches], or without them the elements of a list. */
+   [branches], or without them the elements of a list. Of none it is that there is no
+   thing, and that joined to any other is the other. */
 let common: (~branches: branches=?, Ctx.t, Typ.t, list(Known.t)) => Known.t;
 
 /* The path of an expression, if the modules it names are in scope. */

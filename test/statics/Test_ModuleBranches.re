@@ -488,12 +488,16 @@ let gen_grouping =
       bool,
     )
   );
+let is_a_hole =
+  fun
+  | Hole => true
+  | Of(_)
+  | Empty => false;
 /* A hole beside a thing that no branch hides is that one or another, in the group that
    has both: so the groups matter. What a call of the function gives is such a thing. And
    beside a hole a hidden module can be one with a submodule of another, or with what is
-   made of one, which it is not in a group without the hole. An empty list is such a hole
-   in the type of its elements. That is a fault: no value of it says which module it is of,
-   and a program with one can be accepted that gets stuck. */
+   made of one, which it is not in a group without the hole. An empty list is no hole, unless
+   its branch has one at another entry: then what the others hide has a gap there. */
 let depends_on_groups = program =>
   List.existsi(
     program.kinds,
@@ -504,18 +508,15 @@ let depends_on_groups = program =>
           ~f=
             fun
             | Again => None
-            | Parts(parts) => List.nth(parts, i),
+            | Parts(parts) =>
+              switch (List.nth(parts, i)) {
+              | Some(Empty) when List.exists(parts, ~f=is_a_hole) =>
+                Some(Hole)
+              | part => part
+              },
         );
       let has_a_call = List.length(parts) < List.length(program.branches);
-      let has_a_hole =
-        List.exists(
-          parts,
-          ~f=
-            fun
-            | Hole => true
-            | Of(_)
-            | Empty => false,
-        );
+      let has_a_hole = List.exists(parts, ~f=is_a_hole);
       let forms =
         List.filter_map(
           parts,
@@ -529,18 +530,9 @@ let depends_on_groups = program =>
             | Empty => None,
         )
         |> List.dedup_and_sort(~compare=Int.compare);
-      let has_an_empty_one =
-        List.exists(
-          parts,
-          ~f=
-            fun
-            | Empty => true
-            | Of(_)
-            | Hole => false,
-        );
       has_a_hole
       && (has_a_call || List.mem(forms, 0, ~equal=Int.equal))
-      || (has_a_hole || has_a_call || has_an_empty_one)
+      || (has_a_hole || has_a_call)
       && List.length(forms) > 1;
     },
   );
@@ -600,33 +592,94 @@ let law = (~quick, ~count, name, property, ~print, gen) => {
     },
   );
 };
+/* EXAMPLES beside `[]`, of which no element has the type that another branch hides. The
+   laws draw no name for `[]`, and no list of modules. */
+let beside_an_empty_list = {
+  let hides_x = body => "(" ++ definition("X") ++ body ++ ")";
+  let has_error = (~before="", branches, use) =>
+    Test_ModuleDesign.read(
+      signature
+      ++ definition("Y")
+      ++ before
+      ++ fmt("let f = fun (i : Int) -> %s in %s", branches, use),
+    )
+    |> Test_Statics_Prelude.statics
+    |> Test_Statics_Prelude.errors
+    |> List.is_empty
+    |> (!);
+  let listed = "case f(1) | [v] => Y.read(v) | _ => 0 end";
+  let one_of = (one, other) => fmt("if i == 0 then %s else %s", one, other);
+  let case = (name, expected, actual) =>
+    Alcotest.test_case(name, `Quick, () =>
+      Alcotest.check(
+        Alcotest.bool,
+        "has an error",
+        expected,
+        Lazy.force(actual),
+      )
+    );
+  let goes_out = case(_, true);
+  let is_right = case(_, false);
+  [
+    goes_out(
+      "a hidden type goes out beside [] in an inner if",
+      lazy(
+        has_error(one_of("[]", one_of("[]", hides_x("[X.x]"))), listed)
+      ),
+    ),
+    goes_out(
+      "a hidden type goes out beside a name for []",
+      lazy(
+        has_error(
+          ~before="let e = [] in ",
+          one_of("e", hides_x("[X.x]")),
+          listed,
+        )
+      ),
+    ),
+    is_right(
+      "a written hole can be of a hidden type",
+      lazy(has_error(one_of("[?]", hides_x("[X.x]")), "0")),
+    ),
+    is_right(
+      "a module beside [] names the type of a value of it",
+      lazy(
+        has_error(
+          one_of("[]", hides_x("[{ module m = X; let v = X.x }]")),
+          "case f(1) | [r] => r.m.read(r.v) | _ => 0 end",
+        )
+      ),
+    ),
+  ];
+};
 let two_or_three = Gen.int_range(2, 3);
 let tests = (
   "Statics.ModuleBranches",
-  law(
-    ~quick=6,
-    ~count=400,
-    "a module that one branch hides can be bound before them",
-    moving_out,
-    ~print,
-    Gen.map(
-      program => (program, program),
-      Gen.oneof([
-        gen_program(
-          ~forms=[Tuple, Members],
-          ~count=two_or_three,
-          ~with_holes=false,
-          (),
-        ),
-        gen_program(
-          ~forms=[Tuple, Members],
-          ~count=two_or_three,
-          ~with_holes=true,
-          (),
-        ),
-      ]),
-    ),
-  )
+  beside_an_empty_list
+  @ law(
+      ~quick=6,
+      ~count=400,
+      "a module that one branch hides can be bound before them",
+      moving_out,
+      ~print,
+      Gen.map(
+        program => (program, program),
+        Gen.oneof([
+          gen_program(
+            ~forms=[Tuple, Members],
+            ~count=two_or_three,
+            ~with_holes=false,
+            (),
+          ),
+          gen_program(
+            ~forms=[Tuple, Members],
+            ~count=two_or_three,
+            ~with_holes=true,
+            (),
+          ),
+        ]),
+      ),
+    )
   @ law(
       ~quick=6,
       ~count=400,

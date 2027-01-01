@@ -2545,7 +2545,7 @@ and uexp_to_info_map_core =
         switch (carried_elem_typ(ctx, elem_ty, syn_tys)) {
         | Some(_) as carried => carried
         | None =>
-          Typ.meet_all(~empty=Unknown(Internal) |> Typ.temp, ctx, syn_tys)
+          Typ.meet_all(~empty=Unknown(Of_no_value) |> Typ.temp, ctx, syn_tys)
         };
       /* Checked against `[t]`, a literal is a list of `t` where it is
          written: its elements are cast to `t` and it carries `t`. Elements
