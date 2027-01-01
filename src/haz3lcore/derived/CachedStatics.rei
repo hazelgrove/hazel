@@ -18,9 +18,10 @@ let is_placeholder: Language.Exp.t => bool;
 let too_deep: t;
 let is_too_deep: t => bool;
 let up_to_date: (Zipper.t, t) => t;
+/* Pass the same effective Probe all value used to key these targets. */
 let compute_targets:
   (
-    ~settings: Language.CoreSettings.t,
+    ~probe_all: bool,
     ~term: Language.Exp.t,
     ~info_map: Language.Statics.Map.t,
     ~probe_ids: Language.Id.Map.t(unit)

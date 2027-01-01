@@ -1184,7 +1184,7 @@ module View = {
       | Documentation(m) =>
         switch (List.nth(m.scratchpads, m.current)) {
         | Some({ kind: Code({ editor, _ }), dormant: false, _ })
-            when globals.settings.core.dynamics =>
+            when Language.CoreSettings.evaluating(globals.settings.core) =>
           let tail = globals.settings.tail_probe;
           Some(
             CellEditor.View.dynamics(
@@ -1205,7 +1205,8 @@ module View = {
     /* Both panels use the same collection for the current slide. */
     let problem_collection =
       Haz3lcore.ProblemCollection.make(
-        ~display_warnings=globals.settings.core.display_warnings,
+        ~display_warnings=
+          Language.CoreSettings.showing_warnings(globals.settings.core),
         List.map(
           ~f=
             ((label, cells: list(CellEditor.Model.t))) =>

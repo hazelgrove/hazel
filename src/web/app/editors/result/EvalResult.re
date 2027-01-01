@@ -249,7 +249,7 @@ module Model = {
   let current = (model: t) => {
     let dynamics =
       switch (model.cached_settings) {
-      | Calculated(settings) => settings.dynamics
+      | Calculated(settings) => Language.CoreSettings.evaluating(settings)
       | Pending => true
       };
     shown(~dynamics, Calc.get_value(model.result));
@@ -587,7 +587,7 @@ module Update = {
     let checked = Option.is_none(statics.catch_up);
     let reask =
       checked
-      && Calc.get_value(settings).dynamics
+      && CoreSettings.evaluating(Calc.get_value(settings))
       && Model.must_ask_again(model);
     let elab =
       Calc.set(~eq=same_program, statics.elaborated, elab)
@@ -622,7 +622,7 @@ module Update = {
       lazy(
         EvalInfo.of_info_map(
           ~targets=Calc.get_value(targets),
-          ~probe_all=Calc.get_value(settings).probe_all,
+          ~probe_all=CoreSettings.probing_all(Calc.get_value(settings)),
           statics.info_map,
         )
       );
@@ -635,7 +635,7 @@ module Update = {
         and.calc settings = settings
         and.calc _ = targets;
         switch (queue_worker) {
-        | _ when !checked || !settings.dynamics =>
+        | _ when !checked || !Language.CoreSettings.evaluating(settings) =>
           asked := None;
           ProgramResult.awaiting_worker_ack;
         | _ when Haz3lcore.CachedStatics.is_too_deep(statics) =>
@@ -693,7 +693,7 @@ module Update = {
     let pending_eval_ids =
       switch (result) {
       | NewValue(ProgramResult.ResultPending(AwaitingWorkerAck)) =>
-        if (Calc.get_value(settings).dynamics) {
+        if (CoreSettings.evaluating(Calc.get_value(settings))) {
           switch (queue_worker) {
           | Some(_) => EvalWorklist.pending_ids(statics.info_map)
           | None => Id.Map.empty
@@ -769,7 +769,7 @@ module Update = {
         | (ProgramResult.ResultFail(_), _) when !result_row => None
         | (ProgramResult.ResultFail(NestedTooDeeply(_)), _) => None
         | (ProgramResult.ResultPending(_), None) =>
-          Calc.get_value(settings).dynamics
+          CoreSettings.evaluating(Calc.get_value(settings))
             ? dynamics |> Calc.get_saved(None) : None
         | (ProgramResult.ResultFail(_), _) =>
           received ? Calc.get_saved(None, dynamics) : None
@@ -869,7 +869,7 @@ module Update = {
       };
 
     let theorems =
-      Calc.get_value(settings).dynamics
+      CoreSettings.evaluating(Calc.get_value(settings))
         ? theorems
           |> Theorems.Update.calculate(~settings, ~statics, ~dynamics)
         : theorems;
@@ -1290,7 +1290,10 @@ module View = {
         editor,
       );
     switch (
-      Model.shown(~dynamics=globals.settings.core.dynamics, result),
+      Model.shown(
+        ~dynamics=Language.CoreSettings.evaluating(globals.settings.core),
+        result,
+      ),
       model.display,
     ) {
     | (Nothing, _) => []
@@ -1396,7 +1399,7 @@ module View = {
     | `EvalResults
     | `StatusLine
     | `NoTheorems
-    | `JustTheorems when globals.settings.core.dynamics =>
+    | `JustTheorems when CoreSettings.evaluating(globals.settings.core) =>
       let result =
         result_kind == `JustTheorems || result_kind == `StatusLine
           ? [] : footer(~globals, ~signal, ~inject, ~selected, ~locked, model);
@@ -1422,7 +1425,8 @@ module View = {
     // Just showing elaboration because evaluation is off:
     | `EvalResults
     | `StatusLine
-    | `NoTheorems when globals.settings.core.elaborate =>
+    | `NoTheorems
+        when Language.CoreSettings.elaborating(globals.settings.core) =>
       let result = [
         text("Evaluation disabled, showing elaboration:"),
         switch (Model.get_elaboration(model)) {
@@ -1443,7 +1447,8 @@ module View = {
       (result, (_ => []));
 
     // test forms keep pass/fail sigils but no result footer (tutorial mode)
-    | `TestSigilsOnly when globals.settings.core.dynamics => (
+    | `TestSigilsOnly
+        when Language.CoreSettings.evaluating(globals.settings.core) => (
         [],
         test_overlay,
       )

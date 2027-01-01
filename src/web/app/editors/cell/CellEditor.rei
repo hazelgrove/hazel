@@ -36,6 +36,7 @@ module Update: {
       ~drawers: bool=?,
       ~is_edited: bool,
       ~statics_mode: StaticsMode.t=?,
+      ~schedule_refresh: unit => unit=?,
       ~queue_worker: option(WorkerServer.Request.value => int),
       ~stitch: Language.Exp.t => Language.Exp.t,
       ~ana: Language.Typ.t=?,

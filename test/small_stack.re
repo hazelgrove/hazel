@@ -537,10 +537,7 @@ let page = () => {
   check_true("checking the chain", List.is_empty(statics.error_ids));
   let all_targets =
     CachedStatics.compute_targets(
-      ~settings={
-        ...CoreSettings.on,
-        probe_all: true,
-      },
+      ~probe_all=true,
       ~term=statics.term,
       ~info_map=statics.info_map,
       ~probe_ids=Id.Map.empty,

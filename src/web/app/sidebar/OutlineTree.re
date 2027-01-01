@@ -99,7 +99,7 @@ let request =
      A partial run replaces just the tests it has reached. A failed run is
      final: EvalResult keeps only what that run itself had sent. */
   let (complete, results) =
-    if (!settings.statics || !settings.dynamics) {
+    if (!CoreSettings.evaluating(settings)) {
       (true, None);
     } else if (checked
                && Option.exists(

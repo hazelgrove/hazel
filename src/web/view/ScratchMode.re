@@ -1143,11 +1143,6 @@ module Update = {
          DerivationExerciseMode.Update.calculate, which consumes the shared
          debounce itself; consuming it here too would swallow force_on_next
          before RefreshStatics reaches the derivation. */
-      let statics_mode =
-        CodeWithStatics.StaticsDebounce.consume(
-          ~is_edited, ~schedule_refresh=() =>
-          schedule_action(RefreshStatics)
-        );
       let requests = EvalRequest.mk();
       let new_ed =
         CellEditor.Update.calculate(
@@ -1156,7 +1151,7 @@ module Update = {
           ~tail_probe,
           ~drawers=true,
           ~is_edited,
-          ~statics_mode,
+          ~schedule_refresh=() => schedule_action(RefreshStatics),
           ~queue_worker=Some(EvalRequest.queue(requests, "")),
           ~stitch=Fn.id,
           editor,

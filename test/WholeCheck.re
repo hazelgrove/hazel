@@ -186,10 +186,7 @@ let programs_agree = (r, (info_map, program), actual: CachedStatics.t) => {
   );
   let targets =
     CachedStatics.compute_targets(
-      ~settings={
-        ...CoreSettings.on,
-        probe_all: actual.probe_all,
-      },
+      ~probe_all=actual.probe_all,
       ~term=actual.term,
       ~info_map,
       ~probe_ids=actual.probe_ids,

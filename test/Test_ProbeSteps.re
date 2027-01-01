@@ -156,7 +156,7 @@ let targets = (~full, z: Zipper.t): Sample.targets => {
     full ? Some(span(z)) : None,
     CachedStatics.compute_targets(
       ~term=term(z),
-      ~settings=CoreSettings.on,
+      ~probe_all=CoreSettings.probing_all(CoreSettings.on),
       ~info_map,
       ~probe_ids=CachedStatics.probe_ids_of_zipper(z),
     ),

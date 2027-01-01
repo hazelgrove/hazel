@@ -171,12 +171,41 @@ module Update = {
         ~drawers=false,
         ~is_edited,
         ~statics_mode=StaticsMode.Normal,
+        ~schedule_refresh=?,
         ~queue_worker,
         ~stitch,
         ~ana=?,
         { editor, result }: Model.t,
       )
       : Model.t => {
+    /* With no consumer the elaboration can be a placeholder. Even when
+       Elaboration stayed on, a deferred edit can leave the old program. */
+    let resume =
+      switch (Util.Calc.get_saved_opt(result.cached_settings)) {
+      | None => false
+      | Some(previous) =>
+        Language.CoreSettings.(
+          needs_elaboration(settings)
+          && !needs_elaboration(previous)
+          || evaluating(settings)
+          && !evaluating(previous)
+          && (is_edited || Option.is_some(editor.statics.catch_up))
+        )
+      };
+    /* A single cell owns its timer. Decide before scheduling so an immediate
+       refresh cancels any pending one. Stitched cells share their mode's timer. */
+    let statics_mode =
+      switch (schedule_refresh) {
+      | Some(schedule_refresh) =>
+        if (resume) {
+          CodeWithStatics.StaticsDebounce.force_on_next := true;
+        };
+        CodeWithStatics.StaticsDebounce.consume(
+          ~is_edited,
+          ~schedule_refresh,
+        );
+      | None => resume ? StaticsMode.Force : statics_mode
+      };
     /* First pass: calculate editor with current dynamics (may be stale) */
     let editor =
       CodeEditable.Update.calculate(
@@ -261,7 +290,7 @@ module Update = {
        while the drawer that produced it is present. */
     let syntax = editor.editor.syntax;
     let proofs =
-      drawers && settings.dynamics
+      drawers && Language.CoreSettings.evaluating(settings)
         ? Theorems.drawers(
             ~measured=syntax.measured,
             ~settings,
@@ -275,7 +304,8 @@ module Update = {
       ) {
       | (Some(span), Some({ exp: Some(_), _ } as ps))
           when
-            settings.dynamics && Language.Sample.equal_span_ref(span, ps.span) => [
+            Language.CoreSettings.evaluating(settings)
+            && Language.Sample.equal_span_ref(span, ps.span) => [
           (CachedSyntax.Steps(span), ProbeSteps.rows(~settings, ps)),
           ...proofs,
         ]

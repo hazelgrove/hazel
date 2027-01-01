@@ -1979,7 +1979,9 @@ let view_of_info =
     @ (
       switch (Info.warnings_of(ci)) {
       | [_, ..._] as warnings
-          when globals.settings.core.display_warnings && !Info.is_error(ci) => [
+          when
+            Language.CoreSettings.showing_warnings(globals.settings.core)
+            && !Info.is_error(ci) => [
           warning_view(~in_sidebar=false, warnings),
         ]
       | []
@@ -2083,7 +2085,8 @@ let inspector_view =
   let status =
     own_error || !List.is_empty(folded_error_ids)
       ? errc
-      : Info.is_warning(ci) && globals.settings.core.display_warnings
+      : Info.is_warning(ci)
+        && Language.CoreSettings.showing_warnings(globals.settings.core)
           ? warnc : okc;
   div(
     ~attrs=[Attr.id("cursor-inspector"), clss([status])],

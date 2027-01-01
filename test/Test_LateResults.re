@@ -344,7 +344,7 @@ let belongs_to_cell =
   );
   require(Option.is_none(statics.catch_up), "unchecked edit");
   require(
-    settings.dynamics
+    Language.CoreSettings.evaluating(settings)
     && Language.CoreSettings.eq_ignoring_stepper_modals(
          settings,
          msg.job.settings,
@@ -841,7 +841,10 @@ let play = (~after=_ => (), { source, steps, _ }: LateHistory.t) =>
         },
       );
       finish();
-      if (!history(page).current.globals.settings.core.dynamics) {
+      if (!
+            Language.CoreSettings.evaluating(
+              history(page).current.globals.settings.core,
+            )) {
         run(Dynamics);
         finish();
       };

@@ -111,8 +111,7 @@ module Update = {
       | Select(Resize(Local(_))) => true
       | _ => false
       };
-    settings.assist
-    && settings.statics
+    CoreSettings.completing(settings)
     && a != Buffer(Accept)
     && !(
          Selection.non_empty_parsed_buffer(state.zipper.selection)
@@ -253,7 +252,7 @@ module Update = {
        move the probe cursor to the indicated term. */
     let edited_here = pending_edit && is_edited;
     let zipper =
-      if (edited_here && settings.assist && settings.statics) {
+      if (edited_here && CoreSettings.completing(settings)) {
         Buffer.set_tydi_buffer(
           Indicated.ci_for_completion(state.zipper, statics.info_map),
           state.zipper,
@@ -345,7 +344,7 @@ module Update = {
     /* Follow the last expression of the checked program. Moving its
        probe to an unchecked id would force a check and a worker request
        on each key. Turning the drawer off still removes it at once. */
-    let on = tail_probe && settings.dynamics;
+    let on = tail_probe && Language.CoreSettings.evaluating(settings);
     let zipper =
       on
       && Option.is_some(statics.catch_up)

@@ -986,7 +986,7 @@ module View = {
         ]
         @ [
           label_view(~pos, ~res, ~label, ~abbr=None),
-          if (globals.settings.core.dynamics) {
+          if (Language.CoreSettings.evaluating(globals.settings.core)) {
             result_btn_view(~res);
           } else {
             none;

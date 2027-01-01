@@ -483,7 +483,7 @@ let tests = (
           let run_samples = probe_id => {
             let targets =
               Haz3lcore.CachedStatics.compute_targets(
-                ~settings=CoreSettings.on,
+                ~probe_all=CoreSettings.probing_all(CoreSettings.on),
                 ~term=e,
                 ~info_map=m,
                 ~probe_ids=Id.Map.singleton(probe_id, ()),
@@ -763,10 +763,7 @@ let tests = (
         let info_map = statics(term);
         let targets = (id, probe_all) =>
           Haz3lcore.CachedStatics.compute_targets(
-            ~settings={
-              ...CoreSettings.on,
-              probe_all,
-            },
+            ~probe_all,
             ~term,
             ~info_map,
             ~probe_ids=Id.Map.singleton(id, ()),

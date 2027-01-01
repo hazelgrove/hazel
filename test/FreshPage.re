@@ -160,6 +160,10 @@ let compare = (~errors, page) => {
   List.iter2_exn(
     cells(fresh),
     cells(page),
-    ~f=check_cell(~dynamics=current.globals.settings.core.dynamics),
+    ~f=
+      check_cell(
+        ~dynamics=
+          Language.CoreSettings.evaluating(current.globals.settings.core),
+      ),
   );
 };

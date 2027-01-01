@@ -122,10 +122,7 @@ let eval_info_with_probes =
     (probes: probes, term: Exp.t, info_map: Statics.Map.t): EvalInfo.t => {
   let targets =
     Haz3lcore.CachedStatics.compute_targets(
-      ~settings={
-        ...CoreSettings.on,
-        probe_all: probes.all,
-      },
+      ~probe_all=probes.all,
       ~term,
       ~info_map,
       ~probe_ids=probe_ids(probes),

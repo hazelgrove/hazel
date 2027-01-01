@@ -466,10 +466,6 @@ module Update = {
         model: Model.t,
       )
       : Model.t => {
-    let statics_mode =
-      CodeWithStatics.StaticsDebounce.consume(~is_edited, ~schedule_refresh=() =>
-        schedule_action(RefreshStatics)
-      );
     let (config_type, ed) = List.nth_exn(model.configs, model.current);
     let requests = EvalRequest.mk();
     let new_ed =
@@ -477,7 +473,7 @@ module Update = {
         ~settings,
         ~autoprobe_mode,
         ~is_edited,
-        ~statics_mode,
+        ~schedule_refresh=() => schedule_action(RefreshStatics),
         /* the Shortcuts slide is checked against the known action set */
         ~ana=?Model.expected_type(config_type),
         ~queue_worker=Some(EvalRequest.queue(requests, "")),
