@@ -100,9 +100,9 @@ let argument_slots = (s, ~used, types, n) => {
     List.map(es, ~f=(e: Part.entry(value)) => TupleEntry.value(e.value)),
   );
   switch (products) {
-  | [] => Some(List.init(n, ~f=_ => ([], [])))
+  | [] => Some((false, List.init(n, ~f=_ => ([], []))))
   | _ when List.exists(products, ~f=es => List.length(es) != n) => None
-  | _ => Some(List.map(List.transpose_exn(products), ~f=slot))
+  | _ => Some((true, List.map(List.transpose_exn(products), ~f=slot)))
   };
 };
 
@@ -130,7 +130,7 @@ let tuple_argument = (s, ~used, types, xs, q: path) => {
   let n = List.length(xs);
   Option.bind(
     argument_slots(s, ~used, types, n),
-    ~f=slots => {
+    ~f=((has_product, slots)) => {
       let entry = ((claims, types), (x, y)) => {
         let (a, b) = (
           TupleEntry.value_claim(x),
@@ -147,11 +147,21 @@ let tuple_argument = (s, ~used, types, xs, q: path) => {
       switch (q.root) {
       | Tuple(ys) => List.length(ys) == n ? compare(ys) : None
       | _ =>
+        let project = () =>
+          compare(List.map2_exn(slots, xs, ~f=projection(s, q)));
         switch (Option.map(Lazy.force(q.typ), ~f=head_of(s))) {
-        | Some(Prod(_) | Unknown(_)) =>
-          compare(List.map2_exn(slots, xs, ~f=projection(s, q)))
+        /* Without a product constraint even the arity depends on the
+           hole. A cast needs an answer that holds for every filling. */
+        | Some(Unknown(_)) when !has_product =>
+          if (s.casts) {
+            None;
+          } else {
+            used := true;
+            project();
+          }
+        | Some(Prod(_) | Unknown(_)) => project()
         | _ => None
-        }
+        };
       };
     },
   );

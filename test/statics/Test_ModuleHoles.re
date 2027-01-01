@@ -1125,9 +1125,11 @@ let known_inputs =
           )
         );
       let at = Test_Statics_Naming.read(ctx);
-      let check = (left, right, expected) => {
+      let check = (~casts=false, left, right, expected) => {
         let actual =
-          switch (Compare.types(Consistent, ctx, at(left), at(right))) {
+          switch (
+            Compare.types(~casts, Consistent, ctx, at(left), at(right))
+          ) {
           | Yes(used) => Some(Lazy.force(used))
           | No => None
           | Stopped => Alcotest.fail("comparison stopped")
@@ -1139,6 +1141,13 @@ let known_inputs =
         );
       };
       check("f(p).T", "f(q).T", Some(true));
+      List.iter(
+        ["f(()).T", "f((),()).T", "f(a=p.a,b=p.b).T"],
+        ~f=right => {
+          check("f(p).T", right, Some(true));
+          check(~casts=true, "f(p).T", right, None);
+        },
+      );
       check("f(a=1,b=2).T", "f(1,2).T", None);
       check("f(a=1,1,2).T", "f(1,2,1).T", None);
       check("f(1).T", "f(2).T", None);
