@@ -398,6 +398,20 @@ let tests = (
       "The stepper keeps the outer f for a plain entry",
       "let f = fun _ -> 8 in let (f, x) = (fun n -> if n < 1 then 3 else f(n - 1), f(1)) in (f(2), x)",
     ),
+    test_case("The definition type orders fields before recursion", `Quick, () =>
+      parse_and_evaluate_test(
+        "7",
+        "let x = 7 in let (f,x) = ((b=9,a=fun n -> x) : (a=Int -> Int,b=Int)) in f(0)",
+      )
+    ),
+    test_case(
+      "A nested definition alias orders fields before recursion", `Quick, () =>
+      parse_and_evaluate_test(
+        "1",
+        {|type T = (a=Int -> Int,b=Int) in let f = fun _ -> 8 in
+          let ((f,x),y) = (((b=9,a=fun n -> if n < 1 then 1 else f(n - 1)),0) : (T,Int)) in f(1)|},
+      )
+    ),
     test_case("The pattern type supplies the labels for recursion", `Quick, () =>
       parse_and_evaluate_test(
         "2",

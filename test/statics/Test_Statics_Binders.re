@@ -483,7 +483,7 @@ let groups = rs => {
   let plain = pick(["x + 1", "f(0)", "x + f(1)"], rs);
   let other = Programs.gen_int(rs);
   let pair = (a, b) => "(" ++ a ++ ", " ++ b ++ ")";
-  let shape = below(3, rs);
+  let shape = below(4, rs);
   let wrap =
     pick(
       [Fn.id, x => "(outer=" ++ x ++ ")", x => "(outer=(inner=" ++ x ++ "))"],
@@ -496,6 +496,21 @@ let groups = rs => {
     | 0 => (
         "(a=f, b=x, c=g)",
         (v => wrap("(b=" ++ v ++ ", c=" ++ g ++ ", a=" ++ f ++ ")")),
+      )
+    | 2 => (
+        "(f, x, g)",
+        (
+          v =>
+            wrap(
+              "((b="
+              ++ v
+              ++ ", c="
+              ++ g
+              ++ ", a="
+              ++ f
+              ++ ") : (a=Int -> Int, b=Int, c=Int -> Int))",
+            )
+        ),
       )
     | 1 => ("((x, f), g)", (v => pair(pair(v, f), g)))
     | _ => ("(f, x, g)", (v => "( " ++ f ++ ", " ++ v ++ ", " ++ g ++ ")"))
