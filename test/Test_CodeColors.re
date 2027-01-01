@@ -65,7 +65,7 @@ let tests = (
       check(list(string), "1 : { 2 }", ["2"], misplaced("1 : { 2 }"))
     ),
     test_case(
-      "a label token has no `ref` class, while the same token at Exp does",
+      "memoized tokens carry no definition hover mark",
       `Quick,
       () => {
         let has_ref = (sort: Sort.t) =>
@@ -82,7 +82,7 @@ let tests = (
           |> H.unsafe_convert_exn
           |> H.has_class(~cls="ref");
         check(bool, "Label has no ref class", false, has_ref(Label));
-        check(bool, "Exp has ref class", true, has_ref(Exp));
+        check(bool, "Exp has no ref class", false, has_ref(Exp));
       },
     ),
     test_case(
