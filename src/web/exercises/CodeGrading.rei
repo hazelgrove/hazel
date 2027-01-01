@@ -162,10 +162,10 @@ module ImplGradingReport: {
   let individual_report:
     (
       int,
-      ~signal_jump: 'a => Virtual_dom__.Effect.t(unit),
+      ~signal_jump: Util.Id.t => Virtual_dom__.Effect.t(unit),
       ~hint: CodeExercise.hint,
       ~status: Language.TestStatus.t,
-      ('a, 'b),
+      (Util.Id.t, 'b),
       ~editing_impl_grd_rep: bool,
       ~globals: Globals.t,
       ~select_textbox: Virtual_dom__.Effect.t(unit)

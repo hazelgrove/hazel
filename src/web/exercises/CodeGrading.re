@@ -943,10 +943,13 @@ module ImplGradingReport = {
         @ [
           label([text("Hint: ")]),
           input(
+            /* Confirm reads the draft from the DOM. Set only its initial
+               value, and start a fresh field if the test changes. */
+            ~key=Id.to_string(id),
             ~attrs=[
               Attr.classes(["test-hint", "test-instance"]),
               Attr.id("impl-hint-input-" ++ string_of_int(i)),
-              Attr.value(hint),
+              Attr.create("value", hint),
               Attr.create("min", "0"),
               /* The row's jump would take focus back to Hidden Tests. */
               Attr.on_click_js_of_ocaml(_ => Effect.Stop_propagation),

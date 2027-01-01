@@ -178,17 +178,60 @@ let grading_box_has_largest_number = () => {
   check(option(string), "max", Some("2147483647"), max);
 };
 
+let instructor_globals = () =>
+  Web.Globals.Model.init(
+    ~settings={
+      ...Web.Settings.Model.init,
+      instructor_mode: true,
+    },
+    (),
+  );
+
+/* Moving focus to the next field redraws the report before Confirm reads it. */
+let draft_hint = () =>
+  Test_HazelDOM.with_page(() => {
+    module Node = Virtual_dom.Vdom.Node;
+    module Js = Js_of_ocaml.Js;
+    let globals = instructor_globals();
+    let row = id =>
+      Web.CodeGrading.ImplGradingReport.individual_report(
+        0,
+        ~signal_jump=_ => Virtual_dom.Vdom.Effect.Ignore,
+        ~hint="zero",
+        ~status=Pass,
+        (id, []),
+        ~editing_impl_grd_rep=true,
+        ~globals,
+        ~select_textbox=Virtual_dom.Vdom.Effect.Ignore,
+      );
+    let field = el => Js.Unsafe.get(Js.Unsafe.get(el, "childNodes"), 2);
+    let value = el => Js.to_string(Js.Unsafe.get(field(el), "value"));
+    let id = Id.mk();
+    let previous = row(id);
+    let el = Node.to_dom_js_of_ocaml(previous);
+    check(string, "saved hint", "zero", value(el));
+    Js.Unsafe.set(field(el), "value", Js.string("draft"));
+    let current = row(id);
+    let next =
+      Node.Patch.apply_js_of_ocaml(
+        Node.Patch.create(~previous, ~current),
+        el,
+      );
+    check(string, "draft survives redraw", "draft", value(next));
+    let changed =
+      Node.Patch.create(~previous=current, ~current=row(Id.mk()));
+    check(
+      string,
+      "another test has its own hint",
+      "zero",
+      value(Node.Patch.apply_js_of_ocaml(changed, next)),
+    );
+  });
+
 /* All three point editors can be open at once, and Confirm looks its box up
    by id, so no two may share one. */
 let grading_boxes_have_distinct_ids = () => {
-  let globals =
-    Web.Globals.Model.init(
-      ~settings={
-        ...Web.Settings.Model.init,
-        instructor_mode: true,
-      },
-      (),
-    );
+  let globals = instructor_globals();
   let ignore = Virtual_dom.Vdom.Effect.Ignore;
   let syntax_report: Web.CodeGrading.SyntaxReport.t = {
     hinted_results: [],
@@ -261,6 +304,7 @@ let grading_boxes_have_distinct_ids = () => {
 let tests = (
   "GradingReport",
   [
+    test_case("keep a draft hint with its test", `Quick, draft_hint),
     test_case(
       "a grading box reads the number as the browser does",
       `Quick,
