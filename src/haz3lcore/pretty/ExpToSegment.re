@@ -4698,37 +4698,47 @@ and mpat_to_seg =
     (~settings: Settings.t, ~in_module=false, mp: MPat.t): Segment.t => {
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
   let (@) = concat_segment(~secondary=settings.secondary);
-  let post = (inner: MPat.t, form, children) => {
+  let head = (~right, inner: MPat.t) => {
     let render = mpat_to_seg(~settings, ~in_module);
-    let head =
+    /* MPat has no parentheses. A suffix would bind to the last
+       operand of a broken name, or a parameter to the ascribed type.
+       Keep the visible id and outer spacing on the grouping fold. */
+    let needs_fold =
       switch (inner.term) {
-      /* MPat has no parentheses. An exposed colon would attach the
-         parameter to the type. Restore the grouping fold, keeping its
-         visible id and gaps outside the newly printed colon. */
-      | Asc(_) =>
-        let syntax =
-          Segment.parenthesize(
-            ~sort=Exp,
-            render(IdTagged.fast_copy(Id.mk(), inner)),
-          );
-        wrap(
-          inner,
-          [
-            Projector(
-              ProjectorCore.mk(~id=MPat.rep_id(inner), Fold, syntax, ""),
-            ),
-          ],
-        );
+      | Asc(_) => Precedence.right_takes_operand(~left=Precedence.asc, ~right)
+      | MultiHole(pieces) =>
+        Option.exists(
+          hole_sides(MPat, inner.annotation, pieces).open_at(Right), ~f=left =>
+          Precedence.right_takes_operand(~left, ~right)
+        )
       | Var(_)
       | Invalid(_)
       | EmptyHole
-      | MultiHole(_)
       | Arguments(_)
-      | TypeParams(_) => render(inner)
+      | TypeParams(_) => false
       };
+    if (needs_fold) {
+      let syntax =
+        Segment.parenthesize(
+          ~sort=Exp,
+          render(IdTagged.fast_copy(Id.mk(), inner)),
+        );
+      wrap(
+        inner,
+        [
+          Projector(
+            ProjectorCore.mk(~id=MPat.rep_id(inner), Fold, syntax, ""),
+          ),
+        ],
+      );
+    } else {
+      render(inner);
+    };
+  };
+  let post = (inner, form, children) => {
     wrap(
       mp,
-      head
+      head(~right=Precedence.ap, inner)
       @ [
         mk_form(
           ~secondary=settings.secondary,
@@ -4749,7 +4759,7 @@ and mpat_to_seg =
   | Var(name) =>
     wrap(mp, text_to_pretty(mp |> MPat.rep_id, Sort.MPat, name))
   | Asc(inner, typ) =>
-    let inner_seg = mpat_to_seg(~settings, ~in_module, inner);
+    let inner_seg = head(~right=Precedence.asc, inner);
     let typ_seg = typ_to_pretty(~settings, typ);
     let typ_seg =
       in_module

@@ -699,6 +699,26 @@ let ascribed_parameters =
   );
 
 let projected_syntax = [
+  preserves_grouping("module ^^fold(M + N)@<a> = 1 in M", (e: Language.Exp.t) =>
+    switch (e.term) {
+    | ModuleExp(
+        { term: TypeParams({ term: MultiHole(_), _ }, _), _ },
+        _,
+        _,
+      ) =>
+      check(int, "malformed binder diagnostics", 5, error_sites(e))
+    /* Only this nesting keeps the parameter outside the broken name. */
+    | _ => fail("the type parameter moved into the malformed name")
+    }
+  ),
+  reprint_test(
+    "a parameter follows the whole broken name",
+    "module ^^fold(M + N)(x) = 1 in M",
+  ),
+  reprint_test(
+    "an ascription follows the whole broken name",
+    "module ^^fold(M + N) : Int = 1 in M",
+  ),
   preserves_grouping(
     "module ^^fold(M : Int)(x) = 1 in M", (e: Language.Exp.t) =>
     switch (e.term) {
