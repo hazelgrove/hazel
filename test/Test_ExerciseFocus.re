@@ -206,6 +206,7 @@ let derivation_exercise = (pos): page =>
 
 let theorem_exercise =
     (
+      ~instructor_mode=true,
       ~to_cell: CellEditor.Update.t => TheoremExerciseMode.Update.t,
       cell: TheoremExerciseMode.Model.cells => CellEditor.Model.t,
     )
@@ -222,7 +223,7 @@ let theorem_exercise =
       }),
     ~update=
       TheoremExerciseMode.Update.update(
-        ~settings=settings(~instructor_mode=true),
+        ~settings=settings(~instructor_mode),
       ),
     ~calculate=TheoremExerciseMode.Update.calculate,
     ~to_cell,
@@ -340,6 +341,24 @@ let tests = (
             cells => cells.prelude,
           ),
         )
+      ),
+      test_case(
+        "Theorem exercise for students, Prelude settles",
+        `Quick,
+        () => {
+          let page =
+            theorem_exercise(
+              ~instructor_mode=false,
+              ~to_cell=action => Prelude(action),
+              cells => cells.prelude,
+            );
+          check(
+            bool,
+            "prelude worker reply settles in student mode",
+            false,
+            EvalResult.Model.eval_is_pending(page.cell().result),
+          );
+        },
       ),
       test_case("Theorem exercise, Lemmas", `Quick, () =>
         keeps_what_is_chosen(

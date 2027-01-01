@@ -238,7 +238,28 @@ module Update = {
           prelude: new_cell,
         },
       };
-    | Prelude(_) =>
+    | Prelude(DrawerRows(_) as action) =>
+      let* new_cell =
+        CellEditor.Update.update(~settings, action, model.cells.prelude);
+      {
+        ...model,
+        cells: {
+          ...model.cells,
+          prelude: new_cell,
+        },
+      };
+    | Prelude(ResultAction(ra) as action)
+        when EvalResult.Update.applies_to_read_only(ra) =>
+      let* new_cell =
+        CellEditor.Update.update(~settings, action, model.cells.prelude);
+      {
+        ...model,
+        cells: {
+          ...model.cells,
+          prelude: new_cell,
+        },
+      };
+    | Prelude(MainEditor(_) | ResultAction(_)) =>
       print_endline("Instructor-only action");
       Updated.return_quiet(model);
     | Lemmas(action) =>
