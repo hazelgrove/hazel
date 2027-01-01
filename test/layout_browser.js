@@ -178,6 +178,22 @@ async function harness(browser, url, check) {
   return {page, key, counts, check, errors, scrolls: {}};
 }
 
+// Exercise the pointer click counter as well as the selection actions.
+async function statementClicks(page) {
+  await scratch(page, "a; b; c; d", "d");
+  const r = await code(page).getByText(";", {exact: true}).nth(1).boundingBox();
+  for (let click = 1; click <= 4; ++click) {
+    await page.mouse.click(r.x + r.width / 3, r.y + r.height / 2);
+    await frames(page);
+    if (click >= 3) {
+      await page.keyboard.press("Control+c");
+      await frames(page);
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()),
+        click === 3 ? "b;" : "b; c; d", "selection after click " + click);
+    }
+  }
+}
+
 async function editing({page, key, scrolls}) {
   await scratch(page, "let x = 1 in\nlet y = x + 2 in\nx + y", "y");
   await probe(page, "x", 0);
@@ -622,6 +638,108 @@ async function undoDrawer({page, check}) {
   }
 }
 
+// The editor opens the fixed menu at the bottom corner of the clicked caret.
+async function menuAtPointer(page) {
+  await page.setViewportSize({width: 1050, height: 720});
+  await scratch(page, "42", "42");
+  // Older browsers also apply layout containment to size query containers.
+  await page.locator("#main").evaluate(pane => {
+    if (getComputedStyle(pane).containerType.includes("size")) pane.style.contain = "layout";
+  });
+  const caret = await page.locator(".code-editor.selected #caret").boundingBox();
+  const x = Math.round(caret.x);
+  const y = Math.floor(caret.y + caret.height);
+  await page.mouse.click(x, y, {button: "right"});
+  const menu = page.locator("#main #editor-context-menu");
+  await menu.waitFor();
+  await settle(page);
+  const box = await menu.boundingBox();
+  near(box.x, x, "menu at pointer horizontally");
+  near(box.y, y, "menu at pointer vertically");
+  await page.keyboard.press("Escape");
+  await settle(page);
+}
+
+// Results stay flush with the code and supply any space they already occupy.
+async function resultSpace(page, main) {
+  const result = main.locator(".cell-result").first();
+  const tall = await main.evaluate(m => Math.ceil(m.clientHeight * 1.25));
+  await result.evaluate((el, h) => { el.style.minHeight = h + "px"; }, tall);
+  await settle(page);
+  const bounds = await main.evaluate(m => {
+    const code = m.querySelector(".code-scroll").getBoundingClientRect();
+    const result = m.querySelector(".cell-result").getBoundingClientRect();
+    return {gap: result.top - code.bottom, height: m.scrollHeight,
+      content: code.height + result.height};
+  });
+  near(bounds.gap, 0, "result follows the code");
+  near(bounds.height, bounds.content, "tall result supplies the scroll range");
+  await result.click({position: {x: 8, y: 8}});
+  await result.evaluate(el => el.style.removeProperty("min-height"));
+}
+
+// Every program scrolls until its last line reaches the top of the pane.
+// A one-line program already starts near the top, so its range is at most
+// the cell's own top padding.
+async function pageEnd(page) {
+  // firstFit can leave the sample bar open. Start with the normal Scratch height.
+  const bar = page.locator("#sample-focus-bar");
+  const main = page.locator("#main");
+  const programs = [
+    [1, "1", "1"],
+    [2, "let x = 1 in\n42", "42"],
+    [6, "1+\n".repeat(5) + "42", "42"],
+    [29, "let x = 1 in\n".repeat(28) + "43", "43"],
+  ];
+  for (const [lines, source, token] of programs) {
+    await page.setViewportSize({width: 820, height: 600});
+    await bar.evaluate(el => { el.style.height = "0px"; });
+    await settle(page);
+    await scratch(page, source, token);
+    const heights = lines === 29
+      ? [[600, "0px"], [400, "100px"], [600, "0px"]]
+      : [[600, "0px"], [400, "100px"]];
+    for (const [height, barHeight] of heights) {
+      await page.setViewportSize({width: 820, height});
+      await bar.evaluate((el, h) => { el.style.height = h; }, barHeight);
+      await settle(page);
+      await main.evaluate(m => { m.scrollTop = m.scrollHeight; });
+      await settle(page);
+      const {top, caretTop, prevBottom, range, padding, target} = await main.evaluate(m => {
+        const box = m.getBoundingClientRect();
+        const ed = m.querySelector(".code-editor.selected");
+        const row = ed.querySelector("#caret").getBoundingClientRect();
+        const above = Array.from(ed.querySelectorAll(".code .token"),
+          t => t.getBoundingClientRect()).filter(r => r.top < row.top - 1);
+        return {
+          top: box.top,
+          caretTop: row.top,
+          prevBottom: above.length ? Math.max(...above.map(r => r.bottom)) : null,
+          range: m.scrollHeight - m.clientHeight,
+          padding: parseFloat(getComputedStyle(ed).paddingTop),
+          target: document.elementFromPoint(box.left + 8, box.bottom - 8).id
+        };
+      });
+      const label = lines + " lines at height " + height;
+      assert(Math.abs(caretTop - top) <= 2,
+        label + ": last caret top " + caretTop + " vs pane top " + top);
+      assert((await position(page)).visible, label + ": caret visible");
+      if (lines === 1) {
+        assert.equal(prevBottom, null, label + ": no line above");
+        assert(range > 0 && range <= Math.ceil(padding),
+          label + ": one-line range " + range + " exceeds cell padding " + padding);
+      } else {
+        assert(prevBottom !== null && prevBottom <= top,
+          label + ": line above bottom " + prevBottom + " still below pane top " + top);
+      }
+      assert.equal(target, "main", label + ": empty space lets pointer events through");
+    }
+  }
+  await bar.evaluate(el => el.style.removeProperty("height"));
+  await settle(page);
+  await resultSpace(page, main);
+}
+
 /* Left and Right on one line never alternate which edge is clipped.
    If the row fits without padding, it must be fully visible. */
 async function tinyPane({page, scrolls}) {
@@ -654,10 +772,65 @@ async function tinyPane({page, scrolls}) {
   }
 }
 
+// Reproduce a result cell's isolation with a panel overlapping the menu.
+async function editorMenu(page) {
+  await scratch(page, "1", "1");
+  const editor = page.locator(".code-editor.selected").first();
+  await editor.evaluate(e => e.style.isolation = "isolate");
+  const menu = page.locator("#editor-context-menu");
+  const caret = editor.locator("#caret");
+  const open = async () => {
+    await code(page).getByText("1", {exact: true}).first().click({
+      button: "right", position: {x: 1, y: 5}
+    });
+    await menu.waitFor();
+    await settle(page);
+  };
+  await open();
+  await menu.locator(".named-menu-item").first().dispatchEvent("wheel");
+  await settle(page);
+  assert(await menu.isVisible(), "scrolling a menu row keeps the menu open");
+  const start = await caret.boundingBox();
+  const box = await menu.boundingBox();
+  near(box.x, start.x, "menu left edge");
+  near(box.y, start.y + start.height, "menu top edge");
+  assert.equal(await menu.evaluate(m => getComputedStyle(m.parentElement).backgroundColor),
+    "rgba(0, 0, 0, 0)", "the backdrop is transparent");
+  assert(await menu.evaluate(m => {
+    const panel = document.createElement("div");
+    panel.id = "cover";
+    panel.style.cssText = "position:fixed;inset:0;z-index:999";
+    document.body.append(panel);
+    const r = m.getBoundingClientRect();
+    return m.contains(document.elementFromPoint(r.left + 12, r.top + 12));
+  }), "the editor menu receives clicks above a neighbouring panel");
+  const dismiss = async () => {
+    await page.mouse.click(start.x + 45, start.y + start.height / 2);
+    await menu.waitFor({state: "detached"});
+    await settle(page);
+  };
+  await dismiss();
+  near((await caret.boundingBox()).x, start.x, "caret under the panel");
+  await page.locator("#cover").evaluate(e => e.remove());
+  await open();
+  await dismiss();
+  assert((await caret.boundingBox()).x > start.x + 2, "uncovered editor moves the caret");
+  await open();
+  await page.mouse.move(start.x + 45, start.y + start.height / 2);
+  await page.mouse.wheel(0, 90);
+  await menu.waitFor({state: "detached"});
+  await settle(page);
+  await open();
+  await page.keyboard.press("Escape");
+  await menu.waitFor({state: "detached"});
+  await editor.evaluate(e => e.style.removeProperty("isolation"));
+}
+
 async function run(url, check) {
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM || "/usr/bin/chromium"});
   try {
     const h = await harness(browser, url, check);
+    if (check) await statementClicks(h.page);
     await editing(h);
     await fontAndScroll(h);
     await samples(h);
@@ -670,7 +843,10 @@ async function run(url, check) {
     await slides(h);
     if (check) {
       await breadcrumbs(h.page);
+      await editorMenu(h.page);
       await firstFit(h, true);
+      await pageEnd(h.page);
+      await menuAtPointer(h.page);
       await tinyPane(h);
     }
     const stats = await h.page.evaluate(() => {
