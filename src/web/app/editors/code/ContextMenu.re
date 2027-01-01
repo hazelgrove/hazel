@@ -515,16 +515,14 @@ module Layer =
       let combine = ((), ()) => ();
     };
     let init = ((), _) => ();
-    let show = el => {
-      let layer = Js.Unsafe.coerce(el);
-      if (Js.to_bool(layer##.isConnected)
-          && Js.Optdef.test(layer##.showPopover)
-          && !Js.to_bool(layer##matches(Js.string(":popover-open")))) {
-        Js.Unsafe.meth_call(layer, "showPopover", [||]) |> ignore;
+    let show = el =>
+      if (JsUtil.connected(el)
+          && Js.Optdef.test(Js.Unsafe.get(el, "showPopover"))
+          && !Js.to_bool(el##matches(Js.string(":popover-open")))) {
+        Js.Unsafe.meth_call(el, "showPopover", [||]) |> ignore;
         /* A closed popover has no box for the first layout pass. */
         FloatingElement.update_all();
       };
-    };
     let on_mount = `Schedule_animation_frame(((), (), el) => show(el));
     let update = (~old_input as (), ~new_input as (), (), el) => show(el);
     let destroy = ((), (), _) => ();
