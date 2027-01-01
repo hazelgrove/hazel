@@ -1394,6 +1394,12 @@ let pending_reply = () =>
     send(Globals(SetMetaDown(true)));
     send(Globals(start));
     send(Globals(SetMetaDown(false)));
+    let metrics =
+      FontMetrics.{
+        row_height: 23.,
+        col_width: 13.,
+      };
+    send(Globals(SetFontMetrics(metrics)));
     send(dispatch);
     let worker_result: CellEditor.Update.t =
       ResultAction(UpdateResult(ResultFail(Timeout)));
@@ -1411,6 +1417,15 @@ let pending_reply = () =>
     check_queue([]);
     reported("Could not save", () => flush(~fail_open=true, ()));
     finish(false);
+    check(
+      bool,
+      "font measurements survive import failure",
+      true,
+      FontMetrics.equal(
+        metrics,
+        page^.current.current.globals.live.font_metrics,
+      ),
+    );
     let expected_replies = List.rev([dispatch, ...mode_replies]);
     check(
       pair(bool, int),

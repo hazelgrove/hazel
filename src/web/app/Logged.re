@@ -311,7 +311,10 @@ module Update = {
       }
     /* The file has not changed storage while the reader is running.
        Let a pending save finish even if the reader later fails. */
-    | (Reading | Saving, Globals(SetMetaDown(_)) as action)
+    | (
+        Reading | Saving,
+        Globals(SetFontMetrics(_) | SetMetaDown(_)) as action,
+      )
     | (Reading, Save as action)
     | (Reading, Globals(FinishImportAll(_)) as action)
     | (Saving, ImportFinished(_) as action)
@@ -344,7 +347,7 @@ module Update = {
       Page.Update.schedule_reply(schedule_action, action);
       return_quiet(model);
     /* Pause all other actions until we know which page survives; replies
-       and modifier releases are handled above. */
+       and changes to the live environment are handled above. */
     | (
         Reading | Saving,
         Globals(_) | Editors(_) | ExplainThis(_) | MakeActive(_) | Benchmark(_) |
