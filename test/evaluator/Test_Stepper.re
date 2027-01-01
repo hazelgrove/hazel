@@ -1444,6 +1444,14 @@ m.two@<Int>(4)|},
     test_case("Two casts pushed into a stuck case", `Quick, () =>
       stepper_agrees("(fix _ -> case () | `a` => _ end):`a`")
     ),
+    test_case(
+      "The stepper agrees on a recursive cast through a hidden conditional",
+      `Quick,
+      () =>
+      stepper_agrees(
+        "(hide undefined in if ? then ? else ?):(rec X -> (x=?))",
+      )
+    ),
     /* The stepper has the module in the branch, the evaluator its name. */
     test_case("A cast pushed onto a guarded module in a branch", `Quick, () =>
       List.iter(
