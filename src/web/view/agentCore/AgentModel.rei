@@ -2,6 +2,7 @@
 type llm_error_origin =
   | MainRequest(int)
   | CompactionRequest(int);
+let next_flight: unit => int;
 module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type prompting = {

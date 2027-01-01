@@ -9,7 +9,7 @@ module CompletionDisplay = {
 };
 
 module Model = {
-  [@deriving (show({ with_path: false }), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = {
     captions: bool,
     secondary_icons: bool,
@@ -26,10 +26,10 @@ module Model = {
     quiver_flagpole: bool,
     quiver: bool, /* Show completion visualization (quiver arrows) */
     autoprobe_mode: Haz3lcore.AutoProbe.t,
+    [@equal phys_equal]
     agent_globals: AgentGlobals.Model.t,
     line_numbers: bool,
     relative_line_numbers: bool,
-    cap_undo_stack: bool,
     show_row_lines: bool,
     show_incremental_deco: bool,
     /* Shortcut overrides derived from the Shortcuts config slide: a
@@ -108,7 +108,6 @@ module Model = {
     agent_globals: AgentGlobals.init(),
     line_numbers: false,
     relative_line_numbers: false,
-    cap_undo_stack: false,
     show_row_lines: false,
     show_incremental_deco: false,
     shortcut_overrides: [],
@@ -153,14 +152,33 @@ module Model = {
     state.show
     && panel_available(~tutorial_reference_available, settings, state.panel);
 
+  /* A hovered span belongs to the current rendering. Its id can disappear
+     on a history restore, and has no meaning across sessions. */
+  let without_hover = (settings: t): t =>
+    switch (settings.explainThis.highlight) {
+    | One(_) => {
+        ...settings,
+        explainThis: {
+          ...settings.explainThis,
+          highlight: NoHighlight,
+        },
+      }
+    | NoHighlight
+    | All => settings
+    };
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = t;
+
+  /* An autosave can run while the mouse is over a span. */
+  let sexp_of_persistent = settings => sexp_of_t(without_hover(settings));
 };
 
 module Store = {
   exception Unsupported_format(string);
 
-  let version = "2";
+  /* The optional history cap was removed from the settings record. */
+  let version = "3";
   let reject = () =>
     raise(
       Unsupported_format(
@@ -243,14 +261,33 @@ module Update = {
     | CompletionDisplay(CompletionDisplay.t)
     | AutoprobeMode
     | SetAutoprobe(Haz3lcore.AutoProbe.t)
+    /* Entering a Probes lesson or restoring the user's choice on exit */
+    | SetAutoprobeQuiet(Haz3lcore.AutoProbe.t)
     | SampleStickyInPlace
     | ToggleLineNumbers
     | ToggleRelativeLineNumbers
-    | CapUndoStack
     | ShowRowLines
     | ShowIncrementalDeco
     | SetShortcutOverrides(list((string, option(string))))
     | SimpleIndication;
+
+  /* Preferences are live across every slide, including agent settings. */
+  let change = after => Updated.return(~scroll=Never, ~historic=false, after);
+
+  let return_for =
+      (~before: Model.t, action: t, after: Model.t): Updated.t(Model.t) =>
+    switch (action) {
+    | SetAutoprobeQuiet(_) =>
+      Updated.return(~scroll=Never, ~historic=false, ~logged=false, after)
+    /* The mouse passes over an ExplainThis span: nothing to save or log. */
+    | ExplainThis(SetHighlight(Hover(_) | UnsetHover)) =>
+      Updated.return_quiet(after)
+    /* Sent after every evaluation of the Shortcuts config slide, so the edit
+       to the slide is the undo step, and there may be nothing new. */
+    | SetShortcutOverrides(_) when Model.equal(before, after) =>
+      Updated.return_quiet(before)
+    | _ => change(after)
+    };
 
   /* `mode` is the current editor mode, whose sidebar ToggleShow and
      SwitchPanel act on. */
@@ -628,7 +665,8 @@ module Update = {
               }
             ),
         }
-      | SetAutoprobe(mode) => {
+      | SetAutoprobe(mode)
+      | SetAutoprobeQuiet(mode) => {
           ...settings,
           autoprobe_mode: mode,
         }
@@ -648,10 +686,6 @@ module Update = {
           ...settings,
           relative_line_numbers: !settings.relative_line_numbers,
         }
-      | CapUndoStack => {
-          ...settings,
-          cap_undo_stack: !settings.cap_undo_stack,
-        }
       | ShowRowLines => {
           ...settings,
           show_row_lines: !settings.show_row_lines,
@@ -670,15 +704,7 @@ module Update = {
         }
       }
     )
-    |> Updated.return(
-         ~scroll=Never,
-         ~historic=
-           switch (action) {
-           /* Only opening or closing the stepper settings is outside history. */
-           | Evaluation(ShowSettings) => false
-           | _ => true
-           },
-       );
+    |> return_for(~before=settings, action);
   };
 };
 

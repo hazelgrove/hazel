@@ -94,55 +94,56 @@ let tests = (
     ),
     test_case("page startup initializes a saved Probes lesson", `Quick, () =>
       with_settings((autoprobe, _enter) => {
-        let globals = Globals.Model.init();
-        let globals = {
-          ...globals,
-          settings: {
-            ...globals.settings,
-            autoprobe_mode: autoprobe^,
-          },
+        let settings = {
+          ...Settings.Model.init,
+          autoprobe_mode: autoprobe^,
         };
-        let editors: Editors.Model.t =
-          Tutorial({
-            current: 0,
-            exercises: [
-              TutorialsMode.Exercise.of_model(
-                TutorialMode.Model.of_spec(
-                  ~settings=globals.settings.core,
-                  ~instructor_mode=false,
-                  lesson("Probes / Arithmetic and Holes"),
-                ),
-              ),
-            ],
-          });
-        let model: Page.Model.t = {
-          globals,
-          editors,
-          explain_this: ExplainThisModel.init,
-          selection: Editors.Selection.default_selection(editors),
-        };
+        let model =
+          OneLessonPage.of_lesson(
+            ~settings,
+            lesson("Probes / Arithmetic and Holes"),
+          );
         let requested = ref([]);
-        let _ =
-          Page.Update.update(
+        let initial: History.Model.t = {
+          current: model,
+          undo_stack: [],
+          redo_stack: [],
+        };
+        let update = (page, action) =>
+          History.Update.update(
             ~import_log=_ => (),
             ~get_log_and=_ => (),
             ~schedule_action=a => requested := [a, ...requested^],
-            Start,
-            model,
+            action,
+            page,
+          );
+        let started = update(initial, Start);
+        let ready =
+          List.fold(
+            List.rev(requested^),
+            ~init=started.model,
+            ~f=(page, action) => {
+              let result = update(page, action);
+              check(
+                bool,
+                "the log already has the arrival",
+                false,
+                result.logged,
+              );
+              result.model;
+            },
           );
         check(
           bool,
-          "startup schedules auto-probe Off",
+          "startup sets auto-probe Off",
           true,
-          List.exists(
-            ~f=
-              a =>
-                switch (a) {
-                | Page.Update.Globals(Set(SetAutoprobe(Off))) => true
-                | _ => false
-                },
-            requested^,
-          ),
+          AutoProbe.equal(ready.current.globals.settings.autoprobe_mode, Off),
+        );
+        check(
+          int,
+          "startup adds no undo step",
+          0,
+          List.length(ready.undo_stack),
         );
         check(
           bool,

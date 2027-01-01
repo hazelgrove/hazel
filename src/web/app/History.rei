@@ -1,8 +1,35 @@
+let capped_undo_stack_size: int;
+/* How many of the newest entries on each stack keep evaluation results. */
+let entries_with_results: int;
+let slim_editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t;
+let slim_cell: (~drop_results: bool, CellEditor.Model.t) => CellEditor.Model.t;
+let slim: (~drop_results: bool=?, Page.Model.t) => Page.Model.t;
 module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type state = Page.Model.t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
+  type change =
+    | Added
+    | Deleted
+    | Replaced
+    | Renamed;
+
+  /* An edit follows its slide through position changes. While that slide
+     is absent only the inverse of the same layout step can bring it back. */
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type scope =
+    | Slide(int)
+    | Hidden(Haz3lcore.Id.t)
+    | Layout({
+        change,
+        before: int,
+        after: int,
+        id: Haz3lcore.Id.t,
+      });
+
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type entry = {
+    scope,
     state,
     focus: option(Haz3lcore.FocusEffect.snapshot),
   };

@@ -297,17 +297,19 @@ module Update = {
           agent_globals_action, model.globals.settings.agent_globals, action =>
           schedule_action(Globals(SetAgentGlobals(action)))
         );
+      let before = model.globals.settings;
+      let* settings =
+        Settings.Update.change({
+          ...before,
+          agent_globals,
+        });
       {
         ...model,
         globals: {
           ...model.globals,
-          settings: {
-            ...model.globals.settings,
-            agent_globals,
-          },
+          settings,
         },
-      }
-      |> Updated.return(~scroll=Never);
+      };
     | JumpToTile(id) => jump_to_tile(id)
     | JumpToTileInActiveEditor(id) =>
       let cursor_info =
@@ -378,30 +380,28 @@ module Update = {
       |> return_quiet
     | FinishImportAll(None) => model |> return_quiet
     | FinishImportAll(Some(data)) =>
+      let all = Export.parse_all(data);
       /* A file need not replace everything that is open. */
       Store.save(model);
-      switch (
-        Export.import_all(
-          ~import_log,
-          data,
-          ~exercise_specs=ExerciseSettings.exercises,
-          ~tutorial_lessons=TutorialSettings.lessons,
-        )
-      ) {
-      | exception (Settings.Store.Unsupported_format(message)) =>
-        Dom_html.window##alert(Js.string(message));
-        return_quiet(model);
-      | () =>
-        /* the imported color scheme: the theme is applied at startup, not
-           by whichever mode is open */
-        ConfigurationMode.apply_theme_at_startup();
-        /* Not the live culling range: the imported program may be shorter,
-           and the range would hide its probes until the scroll position
-           caught up. */
-        Store.load()
-        |> Model.keep_environment(~live_rows=false, ~from=model)
-        |> return;
-      };
+      Export.import_all(
+        ~import_log,
+        all,
+        ~exercise_specs=ExerciseSettings.exercises,
+        ~tutorial_lessons=TutorialSettings.lessons,
+      );
+      /* the imported color scheme: the theme is applied at startup, not
+         by whichever mode is open */
+      ConfigurationMode.apply_theme_at_startup();
+      /* Not the live culling range: the imported program may be shorter,
+         and the range would hide its probes until the scroll position
+         caught up. */
+      let imported = Store.load();
+      TutorialSlideInit.set_user_autoprobe(
+        imported.globals.settings.autoprobe_mode,
+      );
+      imported
+      |> Model.keep_environment(~live_rows=false, ~from=model)
+      |> return;
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {
@@ -571,6 +571,64 @@ module Update = {
     };
   };
 
+  let finish_update = (~schedule_action: t => unit, model: Model.t) => {
+    /* The selection is held apart from the editors it points into, so any
+       edit or slide switch may strand it. */
+    let model = {
+      ...model,
+      selection:
+        Editors.Selection.clamp(~selection=model.selection, model.editors),
+    };
+    let lesson =
+      switch (model.editors) {
+      | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
+      | Scratch(_)
+      | Documentation(_)
+      | Exercises(_)
+      | Config(_) => None
+      };
+    TutorialSlideInit.maybe_apply_on_change(
+      ~autoprobe=model.globals.settings.autoprobe_mode,
+      ~set_autoprobe=
+        m => schedule_action(Globals(Set(SetAutoprobeQuiet(m)))),
+      lesson,
+    );
+    model;
+  };
+
+  /* Undo restores the program. Keep the current panels and assistant, even
+     when an entry has been slimmed or recalculated. Imports and recovery
+     replace preferences too, so only share Model.keep_environment with them. */
+  let restore = (~schedule_action, ~from: Model.t, state: Model.t) => {
+    let editors = Editors.Store.leave(~from=from.editors, state.editors);
+    let settings = Settings.Model.without_hover(from.globals.settings);
+    /* Shortcuts bindings are the result of the program on this config
+       slide. Restore them immediately, before its next evaluation. */
+    let settings =
+      switch (editors) {
+      | Config(m)
+          when
+            Poly.equal(
+              ConfigurationMode.Model.get_current_config_type(m),
+              Shortcuts,
+            ) => {
+          ...settings,
+          shortcut_overrides: state.globals.settings.shortcut_overrides,
+        }
+      | _ => settings
+      };
+    let state = {
+      ...from,
+      selection: state.selection,
+      editors,
+      globals: {
+        ...from.globals,
+        settings,
+      },
+    };
+    Model.keep_environment(~from, state) |> finish_update(~schedule_action);
+  };
+
   let update = (~import_log, ~get_log_and, ~schedule_action, action, model) => {
     let* model =
       update_model(
@@ -580,26 +638,7 @@ module Update = {
         action,
         model,
       );
-    /* The selection is held apart from the editors it points into, so any
-       edit or slide switch may strand it. */
-    let model = {
-      ...model,
-      selection:
-        Editors.Selection.clamp(~selection=model.selection, model.editors),
-    };
-    /* Synchronize after every update, including startup and mode changes.
-       Only Probes lessons apply overrides; leaving restores user settings. */
-    let lesson =
-      switch (model.editors) {
-      | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
-      | _ => None
-      };
-    TutorialSlideInit.maybe_apply_on_change(
-      ~autoprobe=model.globals.settings.autoprobe_mode,
-      ~set_autoprobe=m => schedule_action(Globals(Set(SetAutoprobe(m)))),
-      lesson,
-    );
-    model;
+    finish_update(~schedule_action, model);
   };
 
   let calculate =
@@ -1210,7 +1249,14 @@ module View = {
     );
     div(
       ~attrs=[Attr.id("page"), ...handlers(~inject, model)],
-      [FontSpecimen.view]
+      [
+        FontSpecimen.view,
+        div(
+          ~key=Editors.Model.editor_key(model.editors),
+          ~attrs=[Attr.id("history-toast"), Attr.create("role", "status")],
+          [],
+        ),
+      ]
       @ main_view(~log_model, ~get_log_and, ~cursor, ~inject, model),
     );
   };

@@ -1,0 +1,35 @@
+open Util;
+
+/* Bump this once for an incompatible change to any downloadable data. */
+let version = 3;
+
+let message = "This file was exported by a different version of Hazel and can't be imported.";
+exception Refused;
+
+[@deriving yojson]
+type envelope('a) = {
+  format: int,
+  data: 'a,
+};
+
+let write = data =>
+  yojson_of_envelope(
+    Fn.id,
+    {
+      format: version,
+      data,
+    },
+  );
+
+/* Decode the payload only after accepting the complete envelope. */
+let read = (decode, file) =>
+  try({
+    let envelope =
+      file |> Yojson.Safe.from_string |> envelope_of_yojson(Fn.id);
+    if (envelope.format != version) {
+      raise(Refused);
+    };
+    decode(envelope.data);
+  }) {
+  | _ => raise(Refused)
+  };

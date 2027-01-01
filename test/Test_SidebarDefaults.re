@@ -115,8 +115,8 @@ let with_clean_tutorial_state = f => {
 /* Switching to Config opens both editors. For the sidebar checks only
    their mode matters, so give them short saved programs. The full run
    also exercises the built-in slides. */
-let small_config = () =>
-  if (QuickAndSlow.is_quick_run) {
+let small_config = (~always=false, ()) =>
+  if (always || QuickAndSlow.is_quick_run) {
     let slides =
       List.map(ConfigurationMode.Model.all_of_config_type, ~f=kind =>
         (
@@ -555,6 +555,7 @@ let customized =
   |> with_state(Exercises, state(Problems, true))
   |> with_state(Config, state(HelpfulAssistant, true));
 
+/* A saved settings record must load with every field unchanged. */
 let store_round_trip = () => {
   HazelDB.kv_clear();
   Exn.protect(
@@ -566,10 +567,11 @@ let store_round_trip = () => {
           Settings.Store.load(),
         );
         Settings.Store.save(customized);
-        check_all_modes(
-          "saved per-mode sidebars round-trip",
-          mode => state_in(mode, customized),
-          Settings.Store.load(),
+        check(
+          string,
+          "saved settings round-trip",
+          Settings.Store.serialize(customized),
+          Settings.Store.serialize(Settings.Store.load()),
         );
         /* Corrupt data falls back to the defaults rather than throwing */
         HazelDB.kv_save(settings_key, "((not valid sexp");
@@ -596,7 +598,7 @@ let with_sidebar_fields =
     };
   switch (Settings.Store.sexp_of_t(settings)) {
   | List(fields) => List(List.map(fields, ~f=rewrite)) |> to_string
-  | Atom(_) => fail("settings should serialize to a record")
+  | _ => fail("expected versioned settings")
   };
 };
 
@@ -607,42 +609,44 @@ let is_by_mode_field = (field: Sexplib.Sexp.t) =>
   | List(_) => false
   };
 
-let legacy_settings_load = () => {
+/* An incompatible sidebar must reset the whole record without throwing. */
+let incompatible_settings = () => {
   HazelDB.kv_clear();
   Exn.protect(
     ~f=
       () => {
-        /* A blob from before per-mode sidebars: one global `show`/`panel`,
-           no `by_mode`. It still loads, keeping its other settings, with
-           every mode at its default sidebar. */
-        let other = {
-          ...Settings.Model.init,
-          captions: false,
-        };
-        HazelDB.kv_save(
-          settings_key,
-          other
+        let data =
+          customized
           |> with_sidebar_fields(fields =>
                Sexplib.Sexp.[
-                 List([Atom("show"), Atom("true")]),
-                 List([Atom("panel"), Atom("Probes")]),
-                 ...List.filter(fields, ~f=f => !is_by_mode_field(f)),
+                 List([Atom("unknown"), Atom("true")]),
+                 ...fields,
                ]
-             ),
-        );
-        let loaded = Settings.Store.load();
+             );
         check(
           bool,
-          "legacy blob keeps other settings",
+          "sidebar changed",
           false,
-          loaded.captions,
+          String.equal(data, Settings.Store.serialize(customized)),
         );
-        check_all_modes(
-          "legacy blob loads per-mode defaults",
-          default_for,
-          loaded,
+        HazelDB.kv_save(settings_key, data);
+        check(
+          string,
+          "incompatible settings load the store default",
+          Settings.Store.serialize(Settings.Store.default()),
+          Settings.Store.serialize(Settings.Store.load()),
         );
+      },
+    ~finally=() => HazelDB.kv_clear(),
+  );
+};
 
+/* Missing modes get defaults, and a saved mode keeps its panel. */
+let partial_settings_load = () => {
+  HazelDB.kv_clear();
+  Exn.protect(
+    ~f=
+      () => {
         /* A blob whose by_mode lacks some modes defaults just those */
         HazelDB.kv_save(
           settings_key,
@@ -834,7 +838,7 @@ let import_log_from =
     |> source_sidebar
     |> Page.Model.with_live(live);
   let data =
-    Export.yojson_of_all({
+    Export.to_json({
       settings: "",
       explainThisModel: "",
       scratch: "",
@@ -1196,9 +1200,14 @@ let tests = (
       store_round_trip,
     ),
     test_case(
-      "legacy and partial settings blobs load",
+      "incompatible settings load the store default",
       `Quick,
-      legacy_settings_load,
+      incompatible_settings,
+    ),
+    test_case(
+      "added modes get their own defaults",
+      `Quick,
+      partial_settings_load,
     ),
     test_case(
       "TaskReference outside Tutorial is normalized on load",

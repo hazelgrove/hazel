@@ -102,6 +102,97 @@ module Model = {
 
   let scratchpad_names = (model: t): list(string) =>
     List.map(~f=(s: Scratchpad.t) => s.name, model.scratchpads);
+
+  module Slides = Store.Slides(Scratchpad);
+
+  let map_editors =
+      (
+        ~editor: Editor.t => Editor.t,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t,
+        model: t,
+      )
+      : t => {
+    current: model.current,
+    scratchpads:
+      Slides.map_caches(
+        model.scratchpads, ~f=(sp: Scratchpad.t): Scratchpad.t =>
+        {
+          name: sp.name,
+          dormant: sp.dormant,
+          kind:
+            switch (sp.kind) {
+            | Code(code) =>
+              Code({
+                agent: code.agent,
+                editor: cell(code.editor),
+              })
+            | Drv(dm) =>
+              Drv(
+                DerivationExerciseMode.Model.map_editors(~editor, ~cell, dm),
+              )
+            },
+        }
+      ),
+  };
+  /* The selected timeline node and Restore Original target describe the
+     program being previewed, even though the chat stays live. */
+  let with_preview = (~from: Agent.Model.t, agent: Agent.Model.t) =>
+    phys_equal(from.restore_editor_state, agent.restore_editor_state)
+    && phys_equal(from.active_timeline_node, agent.active_timeline_node)
+      ? agent
+      : {
+        ...agent,
+        restore_editor_state: from.restore_editor_state,
+        active_timeline_node: from.active_timeline_node,
+      };
+
+  /* No conversation in a program snapshot. A shared placeholder keeps the
+     editor shape that calculate and the history cache pass both use. */
+  let no_chats = lazy(Agent.Utils.init());
+  /* Only a removed slide needs its conversation saved. Use the same
+     idle state as reopening it, so old requests cannot resume. */
+  let snapshot = (~removed, m: t): t => {
+    let slide = List.nth_exn(m.scratchpads, m.current);
+    let saved =
+      switch (slide.kind) {
+      | Drv(_) => slide
+      | Code(c) =>
+        let agent =
+          removed
+            ? Agent.Persistent.(unpersist(persist(c.agent)))
+            : Lazy.force(no_chats);
+        {
+          ...slide,
+          kind:
+            Code({
+              ...c,
+              agent: with_preview(~from=c.agent, agent),
+            }),
+        };
+      };
+    {
+      current: 0,
+      scratchpads: [saved],
+    };
+  };
+
+  /* A surviving slide owns its current name and conversation. */
+  let restore_edit = (~live: Scratchpad.t, saved: Scratchpad.t): Scratchpad.t => {
+    let kind: Scratchpad.kind =
+      switch (live.kind, saved.kind) {
+      | (Code(now), Code(c)) =>
+        Code({
+          ...c,
+          agent: with_preview(~from=c.agent, now.agent),
+        })
+      | (Drv(_), Drv(_)) => saved.kind
+      | _ => assert(false)
+      };
+    {
+      ...live,
+      kind,
+    };
+  };
 };
 
 /* Per-slide IndexedDB persistence. Each scratchpad's editor and agent
@@ -110,7 +201,7 @@ module Model = {
 
    Key layout:
      <prefix>:_meta         → slide_meta (current_index, names)
-     <prefix>:<name>        → CellEditor.Model.persistent
+     <prefix>:<name>        → Scratchpad.kind_persistent
      <prefix>:<name>:agent  → Agent.Persistent.t */
 module Persist = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -138,6 +229,20 @@ module Persist = {
     && !List.exists(keys(name), ~f=List.mem(used, ~equal=String.equal));
   };
 
+  /* A deleted slide's name may have been taken while it was away. */
+  let restored_name = (prefix, model, name) => {
+    let is_free =
+      keys_are_free(prefix, ~names=Model.scratchpad_names(model));
+    if (is_free(name)) {
+      name;
+    } else {
+      Sequence.unfold(~init=1, ~f=i =>
+        Some((name ++ " (restored " ++ Int.to_string(i) ++ ")", i + 1))
+      )
+      |> Sequence.find_exn(~f=is_free);
+    };
+  };
+
   let save_meta = (prefix: string, m: slide_meta): unit => {
     let key = meta_key(prefix);
     let serialized = m |> sexp_of_slide_meta |> Sexplib.Sexp.to_string;
@@ -161,28 +266,18 @@ module Persist = {
     HazelDB.kv_save(key, serialized);
   };
 
-  /* Load a slide blob. Tries the new schema first; on parse failure,
-     falls back to legacy CellEditor-only blobs and wraps them as a Code kind. */
   let load_slide_kind =
       (prefix: string, name: string): option(Scratchpad.kind_persistent) =>
     switch (HazelDB.kv_get(slide_key(prefix, name))) {
     | None => None
     | Some(data) =>
-      let sexp = Sexplib.Sexp.of_string(data);
-      switch (Scratchpad.kind_persistent_of_sexp(sexp)) {
-      | k => Some(k)
-      | exception _ =>
-        switch (CellEditor.Model.persistent_of_sexp(sexp)) {
-        | e =>
-          Some(
-            Scratchpad.CodePersist({
-              editor: Some(e),
-              agent: Agent.Persistent.persist(Agent.Utils.init()),
-            }),
-          )
-        | exception _ => None
-        }
-      };
+      try(
+        Some(
+          data |> Sexplib.Sexp.of_string |> Scratchpad.kind_persistent_of_sexp,
+        )
+      ) {
+      | _ => None
+      }
     };
 
   let save_agent =
@@ -300,19 +395,11 @@ module Persist = {
   };
 
   let save_left = (prefix: string, ~from: Model.t, to_: Model.t): unit => {
-    Store.off_screen_unsaved(
+    Model.Slides.off_screen_unsaved(
       ~from=(from.current, from.scratchpads),
       (to_.current, to_.scratchpads),
     )
     |> List.iter(~f=save_slide(~autosave=false, prefix));
-    /* Undo can go back to before the slide was first opened: its placeholder
-       will be hydrated from the store. */
-    let left = List.nth_exn(from.scratchpads, from.current);
-    if (List.exists(to_.scratchpads, ~f=sp =>
-          sp.dormant && String.equal(sp.name, left.name)
-        )) {
-      save_slide(~autosave=false, prefix, left);
-    };
   };
 
   let load_scratchpad =
@@ -842,26 +929,26 @@ module Update = {
           current,
         },
       );
-    | AddSlide =>
-      WorkerClient.cancel();
-      Updated.return(
-        add_new_slide(
-          ~kind=NewCode,
-          ~settings=settings.core,
-          model,
-          is_documentation,
-        ),
-      );
+    | AddSlide
     | AddDrvSlide =>
-      WorkerClient.cancel();
-      Updated.return(
+      let kind =
+        switch (action) {
+        | AddSlide => NewCode
+        | _ => NewDrv
+        };
+      let next =
         add_new_slide(
-          ~kind=NewDrv,
+          ~kind,
           ~settings=settings.core,
           model,
           is_documentation,
-        ),
-      );
+        );
+      if (phys_equal(model, next)) {
+        return_quiet(model);
+      } else {
+        WorkerClient.cancel();
+        Updated.return(next);
+      };
     | RenameSlide =>
       let current = List.nth_exn(model.scratchpads, model.current);
       let new_name =
@@ -880,6 +967,8 @@ module Update = {
 
       switch (new_name) {
       | None => model |> return_quiet
+      | Some(name) when String.equal(name, current.name) =>
+        return_quiet(model)
       | Some(new_name) =>
         let new_sp =
           ListUtil.put_nth(
@@ -901,7 +990,6 @@ module Update = {
           "Are you SURE you want to delete this slide? You will lose any existing code that you have written, and course staff have no way to restore it!",
         );
       if (confirmed) {
-        WorkerClient.cancel();
         let new_sp =
           ListUtil.remove_nth(model.current, model.scratchpads)
           |> Option.value(~default=model.scratchpads);
@@ -925,7 +1013,15 @@ module Update = {
                   current: max(model.current - 1, 0),
                 },
               );
-        Updated.return(m);
+        if (List.is_empty(m.scratchpads)) {
+          /* The name prompt for the replacement was cancelled. */
+          return_quiet(
+            model,
+          );
+        } else {
+          WorkerClient.cancel();
+          Updated.return(m);
+        };
       } else {
         model |> return_quiet;
       };

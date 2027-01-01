@@ -42,6 +42,15 @@ module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = (int, list(Scratchpad.persistent));
   let scratchpad_names: t => list(string);
+  let map_editors:
+    (
+      ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t,
+      ~cell: CellEditor.Model.t => CellEditor.Model.t,
+      t
+    ) =>
+    t;
+  let snapshot: (~removed: bool, t) => t;
+  let restore_edit: (~live: Scratchpad.t, Scratchpad.t) => Scratchpad.t;
 };
 module Persist: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -52,6 +61,7 @@ module Persist: {
   let meta_key: string => string;
   let slide_key: (string, string) => string;
   let agent_key: (string, string) => string;
+  let restored_name: (string, Model.t, string) => string;
   let save_meta: (string, slide_meta) => unit;
   let load_meta: string => option(slide_meta);
   let save_slide_kind: (string, string, Scratchpad.kind_persistent) => unit;

@@ -29,6 +29,11 @@ module Model = {
     };
   };
 
+  let drop_caches = (model: t): t => {
+    cached_elab_subst: Calc.Pending,
+    root: StepperBase.Stepper.drop_caches(model.root),
+  };
+
   let get_validity = (m: t) => StepperBase.Stepper.get_validity(m.root);
 };
 

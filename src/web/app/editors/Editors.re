@@ -21,6 +21,38 @@ module Model = {
     | Config(_) => Config
     | Tutorial(_) => Tutorial;
 
+  let current_index: t => int =
+    fun
+    | Scratch(m)
+    | Documentation(m) => m.current
+    | Exercises(m) => m.current
+    | Config(m) => m.current
+    | Tutorial(m) => m.current;
+
+  /* Even a layout step needs at most the slide being left. Its position
+     belongs to history, so all saved editor lists are singletons. */
+  let snapshot = (~removed, model: t): t =>
+    switch (model) {
+    | Scratch(m) => Scratch(ScratchMode.Model.snapshot(~removed, m))
+    | Documentation(m) =>
+      Documentation(ScratchMode.Model.snapshot(~removed, m))
+    | Exercises(m) =>
+      Exercises({
+        current: 0,
+        exercises: [ExercisesMode.Model.get_current(m)],
+      })
+    | Tutorial(m) =>
+      Tutorial({
+        current: 0,
+        exercises: [List.nth_exn(m.exercises, m.current)],
+      })
+    | Config(m) =>
+      Config({
+        current: 0,
+        configs: [ConfigurationMode.Model.get_current_config(m)],
+      })
+    };
+
   let mode_string: t => string =
     fun
     | Scratch(_) => "Scratch"
@@ -63,13 +95,10 @@ module Model = {
   /* Identity of the editor Page.Update.get_editor returns: stable across
      frames of the same editor, distinct across slides/exercises/modes. For
      after-display caches (RefractorShift) and culling-range resets. */
-  let editor_key: t => string =
-    fun
-    | Scratch(m) => "scratch:" ++ string_of_int(m.current)
-    | Documentation(m) => "documentation:" ++ string_of_int(m.current)
-    | Tutorial(m) => "tutorial:" ++ string_of_int(m.current)
-    | Config(m) => "config:" ++ string_of_int(m.current)
-    | Exercises(m) => "exercises:" ++ string_of_int(m.current);
+  let editor_key = model =>
+    String.lowercase(EditorMode.show(mode_of(model)))
+    ++ ":"
+    ++ string_of_int(current_index(model));
 
   /* Auxiliary classes on the main div, so CSS can target derivation-kind
      scratchpads inside the unified Scratch/Documentation modes. */
@@ -90,51 +119,44 @@ module Model = {
     | Config(_) => []
     };
   };
+
+  /* Map over every editor a mode holds: [cell] runs on every
+     [CellEditor.Model.t], and [editor] runs on every [Haz3lcore.Editor.t]
+     (both inside cells and in stitched modes' part-editor records).
+     What a mode computed from its editors is out of date afterwards, so its
+     map_editors empties that for [calculate] to fill, and names every field of
+     its record so that a new one has to be considered.
+     Exhaustive over all modes, slide kinds, and exercise kinds so
+     mode-agnostic passes (such as undo history slimming) cover new modes
+     automatically. */
+  let map_editors =
+      (
+        ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t=Fn.id,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t=Fn.id,
+        model: t,
+      )
+      : t => {
+    let cell = c => c |> cell |> CellEditor.Model.map_editor(editor);
+    switch (model) {
+    | Scratch(m) => Scratch(ScratchMode.Model.map_editors(~editor, ~cell, m))
+    | Documentation(m) =>
+      Documentation(ScratchMode.Model.map_editors(~editor, ~cell, m))
+    | Config(m) => Config(ConfigurationMode.Model.map_editors(~cell, m))
+    | Tutorial(m) =>
+      Tutorial(TutorialsMode.Model.map_editors(~editor, ~cell, m))
+    | Exercises(m) =>
+      Exercises(ExercisesMode.Model.map_editors(~editor, ~cell, m))
+    };
+  };
 };
 
-/* Legacy-friendly wrapper for the Store.Mode key. Old persisted values
-   may read as "Derivations"; we accept that during deserialization and
-   coerce to Scratch. */
-module StoreMode = {
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type t = Model.mode;
-  let key_string = Store.key_to_string(Store.Mode);
-  let default = (): Model.mode => Tutorial;
-
-  let serialize = (data: t) => data |> sexp_of_t |> Sexplib.Sexp.to_string;
-
-  let deserialize = (data: string, default: t) =>
-    switch (Sexplib.Sexp.of_string(data)) {
-    | sexp =>
-      switch (t_of_sexp(sexp)) {
-      | m => m
-      | exception _ =>
-        /* Legacy: was "Derivations" or otherwise unparseable; fall back. */
-        switch (sexp) {
-        | Sexplib.Sexp.Atom("Derivations") => Model.Scratch
-        | _ =>
-          print_endline("Could not deserialize " ++ key_string ++ ".");
-          default;
-        }
-      }
-    | exception _ =>
-      print_endline("Could not deserialize " ++ key_string ++ ".");
-      default;
-    };
-
-  let save = (data: t): unit =>
-    HazelDB.kv_save(key_string, serialize(data));
-
-  let load = (): t =>
-    switch (HazelDB.kv_get(key_string)) {
-    | Some(data) => deserialize(data, default())
-    | None =>
-      switch (Store.legacy_get(key_string)) {
-      | None => default()
-      | Some(data) => deserialize(data, default())
-      }
-    };
-};
+module StoreMode =
+  Store.F({
+    [@deriving (show({ with_path: false }), sexp, yojson)]
+    type t = Model.mode;
+    let key = Store.Mode;
+    let default = (): t => Tutorial;
+  });
 
 module Store = {
   let scratch_defaults = () => {
@@ -264,6 +286,66 @@ module Store = {
       };
     };
 
+  let active_agent = (model: Model.t) =>
+    switch (model) {
+    | Scratch(m)
+    | Documentation(m) =>
+      switch (List.nth_exn(m.scratchpads, m.current).kind) {
+      | Code(c) => Some(c.agent)
+      | Drv(_) => None
+      }
+    | Exercises(_)
+    | Tutorial(_)
+    | Config(_) => None
+    };
+
+  /* A slide kept in memory shares the outgoing agent even across a rename. */
+  let replace_agent = (~old, agent, next: Model.t) => {
+    let replace = (m: ScratchMode.Model.t) => {
+      ...m,
+      scratchpads:
+        List.map(m.scratchpads, ~f=s =>
+          switch (s.kind) {
+          | Code(c) when phys_equal(c.agent, old) => {
+              ...s,
+              kind:
+                Code({
+                  ...c,
+                  agent,
+                }),
+            }
+          | Code(_)
+          | Drv(_) => s
+          }
+        ),
+    };
+    switch (next) {
+    | Scratch(m) => Model.Scratch(replace(m))
+    | Documentation(m) => Documentation(replace(m))
+    | Exercises(_)
+    | Tutorial(_)
+    | Config(_) => next
+    };
+  };
+
+  /* The assistant can only edit the visible slide. Retire its work before
+     saving a departure, whether by a page action or by history navigation. */
+  let leave = (~from, next) => {
+    let next =
+      switch (active_agent(from)) {
+      | None => next
+      | Some(old) =>
+        let present = id =>
+          Option.exists(active_agent(next), ~f=a =>
+            Id.Map.mem(a.chat_system.chat_map, id)
+          );
+        let idle = Agent.Update.release_if_missing(~present, old);
+        phys_equal(idle, old) ? next : replace_agent(~old, idle, next);
+      };
+    save_left(~from, next);
+    next;
+  };
+
   let reset = (~settings, ~instructor_mode) => {
     StoreMode.save(Tutorial);
     HazelDB.kv_clear();
@@ -345,6 +427,8 @@ module Update = {
           m,
         );
       Model.Exercises(m');
+    | (Scratch(AgentAction(_)), Exercises(_) | Tutorial(_) | Config(_)) =>
+      model |> return_quiet
     | (Tutorial(_), Exercises(_))
     | (Tutorial(_), Scratch(_))
     | (Tutorial(_), Documentation(_))
@@ -362,6 +446,10 @@ module Update = {
     | (SwitchMode(Config), Config(_))
     | (SwitchMode(Exercises), Exercises(_)) => model |> return_quiet
     | (SwitchMode(Tutorial), Tutorial(_)) => model |> raise_invalid_action
+    /* Switching modes (and ShowConfig below) is navigation, like switching
+       slides within a mode, so it is not undoable: recording it would make
+       the first Cmd+Z after opening a slide restore the previous mode's
+       editor instead of undoing an edit. */
     | (SwitchMode(mode), _) =>
       WorkerClient.cancel();
       (
@@ -395,25 +483,26 @@ module Update = {
           )
         }
       )
-      |> return;
+      |> return(~historic=false);
     | (ShowConfig(config_type), Config(m)) =>
       let next = ConfigurationMode.Model.switch_config(config_type, m);
       if (next.current != m.current) {
         WorkerClient.cancel();
       };
-      Model.Config(next) |> return;
+      Model.Config(next) |> return(~historic=false);
     | (ShowConfig(config_type), _) =>
       WorkerClient.cancel();
       let config = Store.load_config(~settings=globals.settings.core);
       Model.Config(
         ConfigurationMode.Model.switch_config(config_type, config),
       )
-      |> return;
+      |> return(~historic=false);
     };
   };
 
   let update =
       (~globals: Globals.t, ~schedule_action, ~schedule_global, action, model) => {
+    let evaluating = Option.is_some(WorkerClient.latest_request^);
     let updated =
       update_model(
         ~globals,
@@ -422,8 +511,25 @@ module Update = {
         action,
         model,
       );
-    Store.save_left(~from=model, updated.model);
-    updated;
+    let updated = {
+      ...updated,
+      model: Store.leave(~from=model, updated.model),
+    };
+    /* Slide switches cancel the worker during update, before calculate
+       queues the next batch. Even choosing the same slide can cancel it.
+       Any pending cells kept in this mode must ask again when shown. */
+    if (evaluating && Option.is_none(WorkerClient.latest_request^)) {
+      let retry = (cell: CellEditor.Model.t) => {
+        ...cell,
+        result: EvalResult.Model.ask_again(cell.result),
+      };
+      {
+        ...updated,
+        model: Model.map_editors(~cell=retry, updated.model),
+      };
+    } else {
+      updated;
+    };
   };
 
   let calculate =

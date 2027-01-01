@@ -33,6 +33,12 @@ module Model = {
     get_current_config(model) |> fst;
   };
 
+  let map_editors =
+      (~cell: CellEditor.Model.t => CellEditor.Model.t, model: t): t => {
+    current: model.current,
+    configs: List.map(model.configs, ~f=((ty, c)) => (ty, cell(c))),
+  };
+
   /* `configs` is built by mapping over `all_of_config_type`, so a config's
      position in that enumeration is its index into `configs`. */
   let switch_config = (config_type: config_type, model: t): t =>
@@ -419,10 +425,16 @@ module Update = {
           ),
       };
     | SwitchConfig(i) =>
-      Updated.return({
-        ...model,
-        current: i,
-      })
+      if (i != model.current) {
+        WorkerClient.cancel();
+      };
+      Updated.return(
+        ~historic=false,
+        {
+          ...model,
+          current: i,
+        },
+      );
     | ResetCurrent =>
       let (config_type, _) = Model.get_current_config(model);
       let source = Model.default_source(config_type);

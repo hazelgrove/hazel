@@ -221,22 +221,51 @@ let copy_text = (str: string): unit =>
     [|Js.Unsafe.inject(Js.string(str))|],
   );
 
-let show_copy_toast = (): unit => {
-  Js.Opt.iter(
-    Dom_html.document##getElementById(Js.string("copy-toast")),
-    toast => {
-      toast##.classList##add(Js.string("show"));
-      ignore(
-        Dom_html.window##setTimeout(
-          Js.wrap_callback(() => {
-            toast##.classList##remove(Js.string("show"))
-          }),
-          Js.float(2000.0),
-        ),
-      );
-    },
-  );
+/* A repeat (for example holding Undo) renews the same notice. */
+let toast = id => {
+  let timer = ref(None);
+  let hide = () => {
+    Option.iter(
+      timer^,
+      ~f=((t, clear)) => {
+        Dom_html.window##clearTimeout(t);
+        clear();
+      },
+    );
+  };
+  let show = message =>
+    Option.iter(
+      get_elem_by_id_opt(id),
+      ~f=el => {
+        hide();
+        Option.iter(message, ~f=text =>
+          el##.textContent := Js.some(Js.string(text))
+        );
+        el##.classList##add(Js.string("show"));
+        let clear = () => {
+          timer := None;
+          el##.classList##remove(Js.string("show"));
+        };
+        let t =
+          Dom_html.window##setTimeout(
+            Js.wrap_callback(clear),
+            Js.float(2000.0),
+          );
+        timer := Some((t, clear));
+      },
+    );
+  (show, hide);
 };
+
+let show_copy_toast = {
+  let (show, _) = toast("copy-toast");
+  () => show(None);
+};
+let (show_history_toast, hide_history_toast) = {
+  let (show, hide) = toast("history-toast");
+  (message => show(Some(message)), hide);
+};
+
 /* Clipboard access as Effects. Both directions go through the async
    Clipboard API, because the editor's key handlers run with focus on a
    non-editable div and Firefox refuses to dispatch native copy/paste

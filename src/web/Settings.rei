@@ -25,7 +25,6 @@ module Model: {
     agent_globals: AgentGlobals.Model.t,
     line_numbers: bool,
     relative_line_numbers: bool,
-    cap_undo_stack: bool,
     show_row_lines: bool,
     show_incremental_deco: bool,
     shortcut_overrides: list((string, option(string))),
@@ -33,6 +32,7 @@ module Model: {
   };
   let init: t;
   let completion_display: t => CompletionDisplay.t;
+  let without_hover: t => t;
   /* Whether `panel` can be shown at all right now, given the settings and
      whether there is a tutorial reference. */
   let panel_available:
@@ -112,14 +112,16 @@ module Update: {
     | CompletionDisplay(CompletionDisplay.t)
     | AutoprobeMode
     | SetAutoprobe(Haz3lcore.AutoProbe.t)
+    | SetAutoprobeQuiet(Haz3lcore.AutoProbe.t)
     | SampleStickyInPlace
     | ToggleLineNumbers
     | ToggleRelativeLineNumbers
-    | CapUndoStack
     | ShowRowLines
     | ShowIncrementalDeco
     | SetShortcutOverrides(list((string, option(string))))
     | SimpleIndication;
+  /* A settings change, also used for the separate SetAgentGlobals action. */
+  let change: Model.t => Updated.t(Model.t);
   /* `mode` is the current editor mode, whose sidebar ToggleShow and
      SwitchPanel act on. */
   let update:

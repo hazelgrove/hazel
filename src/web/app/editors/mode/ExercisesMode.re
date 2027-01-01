@@ -118,6 +118,33 @@ module Model = {
 
   let get_current = (m: t) => List.nth_exn(m.exercises, m.current);
 
+  /* Undo edits the exercise, leaving its title and prompt panels as they are. */
+  let restore_current = (m: t, saved: exercise): t => {
+    let exercise: exercise =
+      switch (get_current(m), saved) {
+      | (Code(live), Code(c)) =>
+        Code({
+          ...c,
+          editing_flags: live.editing_flags,
+        })
+      | (Derivation(live), Derivation(d)) =>
+        Derivation({
+          ...d,
+          editing_flags: live.editing_flags,
+        })
+      | (Theorem(live), Theorem(t)) =>
+        Theorem({
+          ...t,
+          editing_flags: live.editing_flags,
+        })
+      | _ => assert(false)
+      };
+    {
+      ...m,
+      exercises: ListUtil.put_nth(m.current, exercise, m.exercises),
+    };
+  };
+
   let get_exercise_module_name = (e: exercise): string =>
     switch (e) {
     | Code(e) => e.editors.module_name
@@ -177,6 +204,35 @@ module Model = {
     | Theorem(e) => TheoremExerciseMode.Model.get_problem_editors(e)
     };
   };
+
+  module Slides =
+    Store.Slides({
+      type t = exercise;
+    });
+
+  let map_editors =
+      (
+        ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t,
+        model: t,
+      )
+      : t => {
+    current: model.current,
+    exercises:
+      Slides.map_caches(
+        model.exercises,
+        ~f=
+          fun
+          | Code(e) =>
+            Code(CodeExerciseMode.Model.map_editors(~editor, ~cell, e))
+          | Derivation(e) =>
+            Derivation(
+              DerivationExerciseMode.Model.map_editors(~editor, ~cell, e),
+            )
+          | Theorem(e) =>
+            Theorem(TheoremExerciseMode.Model.map_editors(~cell, e)),
+      ),
+  };
 };
 
 module StoreExerciseKey =
@@ -233,7 +289,7 @@ module Store = {
   };
 
   let save_left = (~from: Model.t, to_: Model.t) =>
-    Store.off_screen_unsaved(
+    Model.Slides.off_screen_unsaved(
       ~from=(from.current, from.exercises),
       (to_.current, to_.exercises),
     )
