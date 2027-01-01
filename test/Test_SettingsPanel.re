@@ -126,8 +126,21 @@ let settings_format =
       false,
       Settings.Store.load().core.incremental_eval,
     );
+    /* The fields must decode successfully if the version check is removed. */
+    let with_header = (settings, header) =>
+      String.substr_replace_first(
+        Settings.Store.serialize(settings),
+        ~pattern="(format 2)",
+        ~with_=header,
+      );
     List.iter(
-      ["()", "((format 1))", "((format 3))", "(", "((format 2))"],
+      [
+        with_header(initial, ""),
+        with_header(initial, "(format 1)"),
+        with_header(initial, "(format 3)"),
+        "(",
+        "((format 2))",
+      ],
       ~f=data => {
         check_raises(
           "reject unsupported format",
@@ -144,6 +157,22 @@ let settings_format =
           Settings.Store.load().core.incremental_eval,
         );
       },
+    );
+    HazelDB.kv_save(
+      Settings.Store.key_string,
+      with_header(off, "(format 1)"),
+    );
+    check(
+      bool,
+      "incompatible local preferences use defaults",
+      true,
+      Settings.Store.load().core.incremental_eval,
+    );
+    check(
+      string,
+      "export writes the current format after fallback",
+      Settings.Store.serialize(initial),
+      Settings.Store.export(),
     );
   });
 
