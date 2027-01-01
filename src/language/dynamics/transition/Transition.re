@@ -1431,7 +1431,11 @@ module Transition = (EV: EV_MODE) => {
               );
             switch (l.term) {
             | Many(_) => Label.map_term(~f_label=(go, l) => copy(go(l)), l)
-            | _ => copy(l)
+            | Label(_) => copy(l)
+            | Invalid(_)
+            | EmptyHole
+            | ExplicitNonlabel
+            | MultiHole(_) => assert(false)
             };
           };
           let mapped =
