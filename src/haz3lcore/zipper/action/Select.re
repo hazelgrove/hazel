@@ -920,9 +920,14 @@ let to_inner = (d: Direction.t, target, z: t) => {
   switch (z.selection.content, z.selection.anchor_caret) {
   | ([_], Inner(anchor)) when target == anchor =>
     Zipper.directional_unselect(d, z)
-  | ([_], Inner(anchor)) =>
-    Zipper.set_focus(z, target < anchor ? Left : Right)
-    |> Zipper.Caret.set(Inner(target))
+  | ([_], Inner(anchor)) => {
+      ...z,
+      caret: Inner(target),
+      selection: {
+        ...z.selection,
+        focus: target < anchor ? Left : Right,
+      },
+    }
   | ([], _)
   | ([_], Outer)
   | ([_, _, ..._], _) => Zipper.Caret.set(Inner(target), z)

@@ -909,6 +909,14 @@ let tests = (
   [
     examples,
     at_boundary,
+    Alcotest.test_case(
+      "Word selection crosses the original anchor in either direction",
+      `Quick,
+      () => {
+        ignore(word_boundary(({|"abcd"|}, 2, 3)));
+        ignore(word_boundary(({|"abcd"|}, 3, 2)));
+      },
+    ),
     word_history,
     empty_delete,
     ...law(
