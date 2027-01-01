@@ -151,6 +151,8 @@ let clipboard = [
 ];
 
 let mac = [
+  example("1+ ¦23", [key(~ctrl=true, Mac, "t")], "1+2 ¦3"),
+  example("1+¦()", [key(~ctrl=true, Mac, "t")], "1(+¦)"),
   example({|"🇦 ¦🇧x"|}, [key(~ctrl=true, Mac, "t")], {|"🇦🇧 ¦x"|}),
   example("ab+\nx¦yz", [key(Mac, "Home")], "ab+\n¦xyz"),
   example("ab+\nx¦yz", [key(Mac, "End")], "ab+\nxyz¦"),

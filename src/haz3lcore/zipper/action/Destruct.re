@@ -332,7 +332,12 @@ let transpose_across = (z, ~root) => {
     let* (z, _) = destruct(Right, z, ~root);
     let* z = Move.by_char(Left, z);
     let* z = Settle.type_text(~auto_indent=false, [right_c], z, ~root);
-    Move.by_char(Right, z);
+    /* Settling can put an implicit hole before the displaced character.
+       Cross the character itself, even when the hole takes a caret step. */
+    switch (z.caret) {
+    | Outer => Zipper.move_over(Right, 1, z)
+    | Inner(_) => Move.by_char(Right, z)
+    };
   | (Outer | Inner(_), None | Some(_)) =>
     let* (z1, _) = destruct(Left, z, ~root);
     let* (z2, _) = destruct(Right, z1, ~root);
