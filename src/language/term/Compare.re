@@ -765,6 +765,9 @@ let run = (~branching=?, s, question): answer => {
           switch (p.root, q.root) {
           | (Tuple(xs), _) => tuple_argument(s, ~used, types, xs, q)
           | (_, Tuple(ys)) => tuple_argument(s, ~used, types, ys, p)
+          /* Only a written Tuple supplies entries to decompose.
+             For any two other roots, either the types force a unique
+             value or same_path must decide by their roots and steps. */
           | _ =>
             switch (unique(s, inputs, p, q)) {
             | Some(_) as yes => yes
