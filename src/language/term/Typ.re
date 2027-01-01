@@ -1027,21 +1027,31 @@ let map_dependencies_at = (~f) => {
     switch (term_of(sel)) {
     | TypeMember({ up: depth, root: ValueRoot(name) }) when depth >= up =>
       Some((depth - up, call, [name, ...labels]))
-    | Path(Select(left, ModuleStep, { term: Label(name), _ })) =>
-      owner(~call, up, left, [name, ...labels])
-    | Path(Call(fn, arg)) =>
-      switch (owner(~call=true, up, fn, labels)) {
-      | Some(_) as found => found
-      | None => owner(~call=true, up, arg, labels)
+    | Path(step) =>
+      switch (step) {
+      | Select(left, ModuleStep, { term: Label(name), _ }) =>
+        owner(~call, up, left, [name, ...labels])
+      | Select(_, TypeStep, _)
+      | Select(_, ModuleStep, _)
+      | Literal(_)
+      | Hidden(_)
+      | This => None
+      | Call(fn, arg) =>
+        switch (owner(~call=true, up, fn, labels)) {
+        | Some(_) as found => found
+        | None => owner(~call=true, up, arg, labels)
+        }
+      | Instantiate(p, _) => owner(~call=true, up, p, labels)
+      | Narrow(p, _) => owner(~call, up, p, labels)
       }
     | Prod(entries) =>
       List.find_map(entries, ~f=e =>
         owner(~call, up, TupleEntry.value(e), labels)
       )
-    | Path(Instantiate(p, _)) => owner(~call=true, up, p, labels)
     | Parens(p)
-    | Projector(_, p)
-    | Path(Narrow(p, _)) => owner(~call, up, p, labels)
+    | Projector(_, p) => owner(~call, up, p, labels)
+    /* Only a path to a sibling value owns this selection; other types
+       are visited by the outer reference traversal. */
     | _ => None
     };
   map_refs_out(
@@ -3629,6 +3639,8 @@ let same_path = (~same_type, a, b) => {
       | (Path(Instantiate(f, x)), Path(Instantiate(g, y))) =>
         same(f, g) && same_type(x, y)
       | (Path(Hidden(h)), Path(Hidden(k))) => Thing.equal(h.thing, k.thing)
+      /* Only matching path steps above expose type arguments or hidden
+         identities; other pairs compare structurally via [fast_equal]. */
       | _ => fast_equal(a, b)
       }
     );
@@ -4043,7 +4055,12 @@ let canonical_path = {
             switch (root) {
             | Tuple(es) =>
               temp(Prod(List.map(es, ~f=TupleEntry.map(written))))
-            | _ => typ_of_path(s, Itself(root))
+            | Module(_)
+            | Ended(_)
+            | The(_)
+            | Literal(_)
+            | Unfinished(_)
+            | Nobody => typ_of_path(s, Itself(root))
             };
           List.fold_right(steps, ~init=start, ~f=(step, p) =>
             switch (step) {
@@ -5182,6 +5199,8 @@ let rec resolve_vars =
         | Path(_)
         | Parens(_)
         | Projector(_) => go(p)
+        /* After path steps and wrappers, check for a value root; any other
+           type form cannot name a value and resolves as a type. */
         | _ =>
           switch (module_root_name(term)) {
           | None => resolve_vars(~in_hole, ~on_line, ctx, p)
