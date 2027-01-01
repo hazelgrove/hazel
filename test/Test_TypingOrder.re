@@ -145,6 +145,9 @@ let template =
     ]
   | (ListLit | ModBody | Parens, _) => [String.concat(body())]
   | (Cons, _) => [String.concat(outside(l) @ body() @ outside(r))]
+  /* Every mold specifies the full sequence of delimiters and slots.
+     That suffices for spelling even a new form unless it needs the
+     contextual disambiguation or adjacency handled above. */
   | _ => [spaced(outside(l) @ body() @ outside(r))]
   };
 };
