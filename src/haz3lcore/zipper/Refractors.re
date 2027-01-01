@@ -16,6 +16,7 @@ open Util;
  * | Display settings  | ProbeProj.Settings.s            | Global     | No                |
  * | Window offsets    | ProbeProj.Settings.offset       | Per-probe  | No                |
  * | Sample lengths    | ProbeProj.SampleLength.lengths  | Per-sample | No                |
+ * | Outline folds     | ProbeProj.sample_folds          | Per-sample | No                |
  *
  * Per-editor state is stored in the zipper and flows through model updates.
  * Global/per-probe state in ProbeProj.re uses mutable refs for simplicity.
