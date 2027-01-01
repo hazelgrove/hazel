@@ -98,6 +98,9 @@ let zip_colorings:
   (list(Haz3lcore.Piece.t), list(Haz3lcore.Id.t)) =>
   list((Haz3lcore.Id.t, Haz3lcore.Id.t));
 
+/* A Hazel string literal in an explanation's Markdown. */
+let string_literal: string => string;
+
 /* Links labelled with the names they stand for, `a` and `b`. */
 let named_links: list((string, Haz3lcore.Id.t)) => string;
 

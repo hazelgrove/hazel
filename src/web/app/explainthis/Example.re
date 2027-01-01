@@ -150,6 +150,32 @@ let rec zip_colorings =
   | (_, []) => []
   };
 
+/* Markdown folds a newline inside a code span into a space. Keep the
+   breaks between spans, and use more backticks than the text contains. */
+let string_literal = (s: string): string => {
+  let span = line => {
+    let ticks =
+      String.make(1 + String.count(line, ~f=Char.equal('`')), '`');
+    /* Spaces separate a leading or trailing backtick from its delimiter.
+       Markdown strips one on either side unless the entire span is spaces. */
+    let content =
+      if (String.is_empty(line)) {
+        " ";
+      } else if (String.for_all(line, ~f=Char.equal(' '))
+                 || String.is_prefix(line, ~prefix="\"")
+                 && String.is_suffix(line, ~suffix="\"")) {
+        line;
+      } else {
+        " " ++ line ++ " ";
+      };
+    ticks ++ content ++ ticks;
+  };
+  Token.string_quote(s)
+  |> String.split_lines
+  |> List.map(~f=span)
+  |> String.concat(~sep="\n");
+};
+
 /* Links labelled with the names they stand for, `a` and `b` */
 let named_links = (named: list((string, Id.t))): string => {
   let link = ((name, id)) =>

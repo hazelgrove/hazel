@@ -1580,8 +1580,9 @@ let capitalized_reference_case =
   );
 
 /* What the sidebar says about the sub-term of `src` that prints as `at`. Links
-   carry fresh ids, so each is rewritten to the text of the term it points to. */
-let explanation_of = (src: string, at: string): option(string) => {
+   carry fresh ids. Resolve them to the terms for comparisons, and keep them
+   intact when rendering the Markdown. */
+let explanation_of = (~resolve=true, src: string, at: string): option(string) => {
   let info_map = info_map_of(src);
   let resolve_links = (msg: string): string =>
     Id.Map.fold(info_map, ~init=msg, ~f=(~key as id, ~data as _, msg) =>
@@ -1598,13 +1599,44 @@ let explanation_of = (src: string, at: string): option(string) => {
          switch (ET.decide(~docs, ~indicated=None, Some(info))) {
          | ET.Prose(msg)
          | ET.Markdown(msg) => Some(msg)
-         | ET.Doc(d) => Some(resolve_links(d.explanation))
+         | ET.Doc(d) =>
+           Some(resolve ? resolve_links(d.explanation) : d.explanation)
          | ET.NoDoc
          | ET.DrvSyntax(_) => None
          }
        | _ => None
        }
      );
+};
+
+/* The literal must survive the Markdown parser in all three explanations. */
+let string_pattern_text = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let literal = {|"more than twenty letters `a` and ``b``"|};
+  let check = (~breaks=0, src, at, expected) => {
+    let msg = explanation_of(~resolve=false, src, at) |> Option.value_exn;
+    let (nodes, _) = ET.mk_translation(~globals, ~inject=_ => (), msg);
+    let rendered = List.map(nodes, ~f=H.unsafe_convert_exn);
+    let select = selector =>
+      List.concat_map(rendered, ~f=node => H.select(node, ~selector));
+    Alcotest.(check(list(string)))(
+      at,
+      expected,
+      List.map(select(".code"), ~f=H.inner_text),
+    );
+    Alcotest.(check(int))(
+      "line breaks",
+      breaks,
+      List.length(select("br")),
+    );
+  };
+  let fn = "fun " ++ literal ++ " -> 2";
+  let binding = "let " ++ literal ++ " = " ++ literal ++ " in 2";
+  check(fn, literal, [literal, literal]);
+  check(fn, fn, [literal]);
+  check(binding, binding, [literal]);
+  let multiline = "fun \"first\nlast\" -> 2";
+  check(~breaks=1, multiline, multiline, ["\"first", "last\""]);
 };
 
 /* (name, program, sub-term, explanation) */
@@ -2158,6 +2190,11 @@ let tests = (
           ),
         )
       )
+    ),
+    Alcotest.test_case(
+      "string patterns retain backticks and line breaks",
+      `Quick,
+      string_pattern_text,
     ),
     QCheck_alcotest.to_alcotest(qcheck_explainthis_does_not_crash),
     Alcotest.test_case(
