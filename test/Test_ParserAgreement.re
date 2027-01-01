@@ -416,8 +416,17 @@ let probe_parts = (~mode, text) => {
     };
   let rec scan = (stack, probes, omit, tokens) =>
     switch (tokens) {
+    /* The lexer gives ^^probe() a single () token. Its empty argument
+       prints as ¿, unlike the unit argument in ^^probe(()). */
+    | [(at, t) as trigger, (left, "()") as empty, ...rest]
+        when
+          Poly.equal(mode, `Characters)
+          && at
+          + String.length(t) == left
+          && Triggers.is_refractor_trigger(t) =>
+      scan(stack, [t, ...probes], [empty, trigger, ...omit], rest)
     | [(_, t) as trigger, (_, "(") as left, ...rest]
-        when Option.is_some(Triggers.refractor_of_invoke_token(t)) =>
+        when Triggers.is_refractor_trigger(t) =>
       let omit = grouped ? [trigger, ...omit] : [left, trigger, ...omit];
       scan([true, ...stack], [t, ...probes], omit, rest);
     | [(_, "("), ...rest] => scan([false, ...stack], probes, omit, rest)
@@ -1471,6 +1480,7 @@ let probe_text =
           {|^^probe(x + 1) * "a|},
           "^^probe(x + 1) * #a",
           "^^probe(x + 1) * `a",
+          "^^probe(x + 1) * ^^probe()",
         ],
         ~f=text =>
         Alcotest.(check(list(string)))(text, [], outcome(text).broken)
@@ -1493,6 +1503,9 @@ let probe_text =
       changed("^^probe(x + 1) * (2 + 3)", "^^probe(x + 1) * 2 + 3");
       changed({|^^probe(x + 1) * "a"|}, {|^^probe(x + 1 * "a¿")|});
       changed("^^probe(x + 1) * 2", "^^statics(x + 1 * 2)");
+      let empty = "^^probe(x + 1) * ^^probe()";
+      changed(empty, "^^probe(x + 1 * ^^probe(()))");
+      changed(empty, "^^probe(x + 1 * ^^statics(¿))");
     },
   );
 
