@@ -858,19 +858,6 @@ and remold_typ_uni =
       /* Such as the `;` after `type T = Int` in a module, which the parent
          reads. */
       | None => (acc, shape, seg)
-      /* A convex-left token on a new line after a convex type will leave an
-         implicit item separator when regrouted; return to the enclosing
-         module or signature now so molds match after regrouting. */
-      | Some(t)
-          when
-            shape == Nib.Shape.Convex
-            && fst(Tile.shapes(t)) == Nib.Shape.Convex
-            && after_linebreak(acc)
-            && in_item_list(parent_sorts) => (
-          acc,
-          shape,
-          seg,
-        )
       /* In {module M : Int ()}, start a new operand as after a
          signature separator. Passing on Int's convex shape would
          make () a call on the annotation. */
@@ -891,6 +878,19 @@ and remold_typ_uni =
             ) => (
           acc,
           Nib.Shape.concave(),
+          seg,
+        )
+      /* A convex-left token on a new line after a convex type will leave an
+         implicit item separator when regrouted; return to the enclosing
+         module or signature now so molds match after regrouting. */
+      | Some(t)
+          when
+            shape == Nib.Shape.Convex
+            && fst(Tile.shapes(t)) == Nib.Shape.Convex
+            && after_linebreak(acc)
+            && in_item_list(parent_sorts) => (
+          acc,
+          shape,
           seg,
         )
       | Some(t) when !Tile.has_end(Right, t) => remold_unclosed(acc, t, tl)

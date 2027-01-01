@@ -1847,16 +1847,6 @@ let annotations_to_types =
       );
     ();
   };
-  let f_exp = (continue, e: Exp.t) => {
-    entries := IdTagged.trace_node(~leading_plus=false, entries^, e);
-    switch (e.term) {
-    | DrvQuote(d, _) =>
-      trace_drv(d);
-      e;
-    /* Every other expression form is walked by [continue]. */
-    | _ => continue(e)
-    };
-  };
   let is_any = (ty: Typ.t) =>
     switch (any) {
     | Typ(whole) => phys_equal(whole, ty)
@@ -1900,14 +1890,19 @@ let annotations_to_types =
     };
   /* A qualified constructor also shows the path and type arguments
      recorded in its result. They must survive an incremental edit. */
-  let f_exp = (go, e: Exp.t) => {
+  let f_exp = (continue, e: Exp.t) => {
+    entries := IdTagged.trace_node(~leading_plus=false, entries^, e);
     switch (e.term) {
+    | DrvQuote(d, _) =>
+      trace_drv(d);
+      e;
     | Constructor(_, Some(Some(schema)))
         when IdTagged.IdTag.selected(e.annotation) =>
-      types := [schema, ...types^]
-    | _ => ()
+      types := [schema, ...types^];
+      continue(e);
+    /* Every other expression form is walked by [continue]. */
+    | _ => continue(e)
     };
-    f(go, e);
   };
   let _ =
     TermBase.Any.map_term(
