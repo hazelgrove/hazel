@@ -918,39 +918,46 @@ and Typ: {
   /* [subst(v, x, t)] replaces the free occurrences of [x] in [t] with [v].
      It renames a [rec] binder that would capture a free variable of [v];
      types are compared up to such renaming (see [eq]). */
-  let rec subst = (v: t, x: string, e: t): t => {
-    let (term, rewrap: term => t) = IdTagged.unwrap(e);
-    let go = subst(v, x);
-    switch (term) {
-    | Hole(_) => e
-    | Quote(_) => e
-    | Var(x') => String.equal(x', x) ? v : e
-    | Num => e
-    | Bool => e
-    | Arrow(t1, t2) => Arrow(go(t1), go(t2)) |> rewrap
-    | Prod(t1, t2) => Prod(go(t1), go(t2)) |> rewrap
-    | Unit => e
-    | Sum(t1, t2) => Sum(go(t1), go(t2)) |> rewrap
-    | Rec(tp, body) =>
-      switch (bound_var(tp)) {
-      | Some(y) when String.equal(x, y) => e
-      | Some(y)
-          when Set.mem(free_vars(v), y) && Set.mem(free_vars(body), x) =>
-        let taken = Set.union(free_vars(v), free_vars(body));
-        let name = Var.free_name(y, Set.to_list(taken));
-        let body = subst(IdTagged.fresh(Var(name): term), y, body);
-        let tp: tpat_t = {
-          ...tp,
-          term: Var(name),
-        };
-        Rec(tp, go(body)) |> rewrap;
-      | Some(_)
-      | None => Rec(tp, go(body)) |> rewrap
-      }
-    | Parens(t) => Parens(go(t)) |> rewrap
-    | TypHole => e
-    };
-  };
+  let rec subst = (v: t, x: string, e: t): t =>
+    map_term(
+      ~f_typ=
+        (continue, e: t) =>
+          switch (IdTagged.term_of(e)) {
+          | Hole(_) => e
+          | Var(y) => String.equal(x, y) ? v : e
+          | Rec(tp, body) =>
+            switch (bound_var(tp)) {
+            | Some(y) when String.equal(x, y) => e
+            | Some(y)
+                when
+                  Set.mem(free_vars(v), y) && Set.mem(free_vars(body), x) =>
+              let taken = Set.union(free_vars(v), free_vars(body));
+              let name = Var.free_name(y, Set.to_list(taken));
+              let body = subst(IdTagged.fresh(Var(name): term), y, body);
+              let tp: tpat_t = {
+                ...tp,
+                term: Var(name),
+              };
+              continue({
+                ...e,
+                term: Rec(tp, body),
+              });
+            | Some(_)
+            | None => continue(e)
+            }
+          | Quote(_)
+          | Num
+          | Bool
+          | Arrow(_)
+          | Prod(_)
+          | Unit
+          | Sum(_)
+          | Parens(_)
+          | TypHole => continue(e)
+          },
+      ~f_tpat=(_, tp) => tp,
+      e,
+    );
 
   let fresh: term => t = IdTagged.fresh;
 
