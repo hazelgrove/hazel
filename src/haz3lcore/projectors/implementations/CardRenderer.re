@@ -97,7 +97,12 @@ let mode_class = (mode: mode) =>
   };
 
 let projector_attrs = (mode: mode, sort: Sort.t) =>
-  Attr.classes(["projector", "card", Sort.show(sort), mode_class(mode)]);
+  Attr.classes([
+    "projector",
+    "card",
+    Sort.class_of(sort),
+    mode_class(mode),
+  ]);
 
 module Singleton = {
   let view =
@@ -171,7 +176,7 @@ module Hand = {
       [
         Node.div(
           ~attrs=[
-            Attr.classes(["hand", Sort.show(sort)]),
+            Attr.classes(["hand", Sort.class_of(sort)]),
             Attr.create(
               "style",
               Printf.sprintf(
@@ -199,7 +204,8 @@ let render =
       ~info: info,
       ~exp as _: Exp.t,
       ~value: value,
-      ~view_seg as _: (Sort.t, Segment.t) => Node.t,
+      ~view_seg as
+        _: (~classes: Id.t => list(string), Sort.t, Segment.t) => Node.t,
       ~model: m,
       ~local: a => Ui_effect.t(unit),
       ~parent: external_action => Ui_effect.t(unit),

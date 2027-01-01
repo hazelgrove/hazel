@@ -304,18 +304,7 @@ let refine_sort_from_mold =
   | Label => mold_out
   };
 
-let class_of: t => string =
-  fun
-  | InfoDrv(drv) => DrvInfo.sort_of(drv) |> DrvSort.class_of
-  | (
-      InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
-      InfoSig(_) |
-      InfoHyp(_) |
-      InfoMPat(_) |
-      InfoLabel(_) |
-      Secondary(_)
-    ) as i =>
-    sort_of(i) |> Sort.show;
+let class_of = (i: t): string => sort_of(i) |> Sort.class_of;
 
 let cls_of: t => Cls.t =
   fun
@@ -337,9 +326,13 @@ let cls_of: t => Cls.t =
 let is_type_variable = ({ ctx, ancestors, _ }: typ, name: TyVar.t): bool =>
   switch (Ctx.lookup_tvar(ctx, name)) {
   | Some(Abstract) => true
-  | Some(Singleton({ term: Rec(_), _ } as def)) =>
-    List.mem(ancestors, Typ.rep_id(def), ~equal=Id.equal)
-  | Some(Singleton(_) | Called(_))
+  | Some(Singleton(def)) =>
+    switch (Typ.written_term(def)) {
+    | Rec(_) => List.mem(ancestors, Typ.rep_id(def), ~equal=Id.equal)
+    /* Only a recursive binder can contain a use of its own definition here. */
+    | _ => false
+    }
+  | Some(Called(_))
   | None => false
   };
 
@@ -362,12 +355,32 @@ let is_type_parameter = ({ message, marks, _ }: tpat): bool =>
     false
   };
 
+/* A source name can be shadowed. An evaluated primitive already names
+   the function it denotes, even under a new binding of the same name. */
+let builtin_function_type = (~ctx, ~syn_ty: Typ.t, term: Exp.term) =>
+  switch (term) {
+  | Var(name) =>
+    let* entry = Ctx.lookup_var(ctx, name);
+    switch (TyVar.site(entry.name)) {
+    | Some(Builtin) => Typ.written_arrow(entry.typ) ? Some(entry.typ) : None
+    | Some(Binder(_) | PathRoot(_))
+    | None => None
+    };
+  | BuiltinFun(_) => Typ.written_arrow(syn_ty) ? Some(syn_ty) : None
+  /* Only these two references name a primitive. Computing the same value
+     with any other expression does not make that expression a reference. */
+  | _ => None
+  };
+
 /* Display label for a term's cls. The parser always builds numeric
    negation as the Int op; statics may re-kind it (replace_un_op_cls),
    so UnOp labels come from the elaborated op. A type variable pattern
    is a parameter or an alias according to its statics. */
 let cls_label = (info: t): string =>
   switch (cls_of(info), info) {
+  | (Exp(Var) as cls, InfoExp({ ctx, syn_ty, user_term, _ })) =>
+    Option.is_some(builtin_function_type(~ctx, ~syn_ty, user_term.term))
+      ? Cls.show(Exp(BuiltinFun)) : Cls.show(cls)
   | (Exp(UnOp(_)) as cls, InfoExp({ elab_term, _ })) =>
     switch (Exp.term_of(elab_term)) {
     | UnOp(op, _) => Operators.show_unop(op)
@@ -387,6 +400,8 @@ let cls_label = (info: t): string =>
        keeps the class name. */
     | _ => Cls.show(cls)
     }
+  /* Each class supplies its own label. Only a contextual refinement
+     above can replace it, regardless of the accompanying info. */
   | (cls, _) => Cls.show(cls)
   };
 
@@ -463,38 +478,49 @@ let map_label_inference_ctx =
   | None => Some(li)
   };
 
-let rec map_exp_ctx = (f: Ctx.t => option(Ctx.t), i: exp): option(exp) => {
+let rec map_exp_ctx =
+        (~parents=Option.some, f: Ctx.t => option(Ctx.t), i: exp)
+        : option(exp) => {
+  let* ancestors = parents(i.ancestors);
   let* ctx = f(i.ctx);
   let* typ_ctx = phys_equal(i.typ_ctx, i.ctx) ? Some(ctx) : f(i.typ_ctx);
   let+ label_inference =
-    map_label_inference_ctx(map_exp_ctx(f), i.label_inference);
+    map_label_inference_ctx(map_exp_ctx(~parents, f), i.label_inference);
   {
     ...i,
+    ancestors,
     ctx,
     typ_ctx,
     label_inference,
   };
 };
 
-let rec map_pat_ctx = (f: Ctx.t => option(Ctx.t), i: pat): option(pat) => {
+let rec map_pat_ctx =
+        (~parents=Option.some, f: Ctx.t => option(Ctx.t), i: pat)
+        : option(pat) => {
+  let* ancestors = parents(i.ancestors);
   let* ctx = f(i.ctx);
   let+ label_inference =
-    map_label_inference_ctx(map_pat_ctx(f), i.label_inference);
+    map_label_inference_ctx(map_pat_ctx(~parents, f), i.label_inference);
   {
     ...i,
+    ancestors,
     ctx,
     label_inference,
   };
 };
 
-let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
-  let exp = map_exp_ctx(f);
-  let pat = map_pat_ctx(f);
+let map_ctx =
+    (~parents=Option.some, f: Ctx.t => option(Ctx.t), info: t): option(t) => {
+  let exp = map_exp_ctx(~parents, f);
+  let pat = map_pat_ctx(~parents, f);
   switch (info) {
   | InfoDrv(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoDrv({
       ...i,
+      ancestors,
       ctx,
     });
   | InfoExp(i) =>
@@ -504,45 +530,59 @@ let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
     let+ i = pat(i);
     InfoPat(i);
   | InfoTyp(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoTyp({
       ...i,
+      ancestors,
       ctx,
     });
   | InfoTPat(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoTPat({
       ...i,
+      ancestors,
       ctx,
     });
   | InfoMod(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoMod({
       ...i,
+      ancestors,
       ctx,
     });
   | InfoSig(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoSig({
       ...i,
+      ancestors,
       ctx,
     });
   | InfoHyp(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoHyp({
       ...i,
+      ancestors,
       ctx,
     });
   | InfoMPat(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoMPat({
       ...i,
+      ancestors,
       ctx,
     });
   | InfoLabel(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoLabel({
       ...i,
+      ancestors,
       ctx,
     });
   | Secondary(i) =>
@@ -568,10 +608,25 @@ let all_ancestors_of: t => ancestors =
   | InfoLabel({ ancestors, _ }) => ancestors
   | Secondary(_) => []; //TODO
 
-let ancestors_of = (info: t): ancestors =>
-  List.filter(all_ancestors_of(info), ~f=id => !Id.is_implicit(id));
+let written = id => !Id.is_implicit(id);
 
-let parent_id_of: t => option(Id.t) = info => info |> ancestors_of |> List.hd;
+let ancestors_of = (info: t): ancestors =>
+  List.filter(all_ancestors_of(info), ~f=written);
+
+/* A warning at each let in a chain must not walk up the whole
+   chain at each step to find its immediate written parent. */
+let find_ancestor = (~within=Int.max_value, ~f, info) => {
+  let rec go = (n, ids) =>
+    switch (ids) {
+    | [] => None
+    | [_, ..._] when n <= 0 => None
+    | [id, ...rest] when !written(id) => go(n, rest)
+    | [id, ...rest] => f(id) ? Some(id) : go(n - 1, rest)
+    };
+  go(within, all_ancestors_of(info));
+};
+
+let parent_id_of = info => find_ancestor(~f=_ => true, info);
 
 let id_of: t => Id.t =
   fun
@@ -586,6 +641,23 @@ let id_of: t => Id.t =
   | InfoMPat({ id, _ }) => id
   | InfoLabel(i) => Label.rep_id(i.user_term)
   | Secondary(s) => s.id;
+
+let callee = (info: t) =>
+  switch (info) {
+  | InfoExp({ user_term: { term: Ap(_, head, _), _ }, _ }) =>
+    Some(Exp.strip_wrappers(head))
+  /* Only a value application has a callee for a call sample. */
+  | _ => None
+  };
+
+let var_callee = info => {
+  let* head = callee(info);
+  switch (head.term) {
+  | Var(name) => Some((Exp.rep_id(head), name))
+  /* Only a variable has a name and a variable use site to resolve. */
+  | _ => None
+  };
+};
 
 let marks_of: t => list(Mark.t) =
   fun
@@ -667,15 +739,34 @@ let pat_constraint: pat => Coverage.Constraint.t = ({ constraint_, _ }) => const
 let is_syntax_error = (ci: t): bool =>
   Mark.is_syntax_error(sort_of(ci), marks_of(ci));
 
+/* The dot and its label indicate the same projection. */
+let projection_label = (info: t) =>
+  switch (info) {
+  | InfoExp({ user_term: { term: Dot(_, label), _ }, _ }) => Some(label)
+  | InfoTyp({ user_term, _ }) =>
+    switch (Typ.written_term(user_term)) {
+    | ProdProjection(_, label)
+    | Path(Select(_, _, label)) => Some(label)
+    /* Only selections and product projections end in a label. */
+    | _ => None
+    }
+  /* Other nodes have no projection label. */
+  | _ => None
+  };
+
 let is_label = (info: t): bool =>
   switch (info) {
-  | InfoTyp({ user_term: { term: Label(_), _ }, _ })
+  | InfoTyp({ user_term, _ }) =>
+    switch (Typ.written_term(user_term)) {
+    | Label(_) => true
+    /* Only a literal label counts at this site. */
+    | _ => false
+    }
   | InfoExp({ user_term: { term: LabelLit(_), _ }, _ })
   | InfoPat({ user_term: { term: LabelLit(_), _ }, _ })
   | InfoLabel(_) => true
   | InfoExp(_)
   | InfoPat(_)
-  | InfoTyp(_)
   | InfoDrv(_)
   | InfoTPat(_)
   | InfoMod(_)
@@ -683,28 +774,6 @@ let is_label = (info: t): bool =>
   | InfoHyp(_)
   | InfoMPat(_)
   | Secondary(_) => false
-  };
-
-/* Extract the projector kind from an info, if it represents a projector term */
-let projector_kind_of = (info: t): option(ProjectorKind.t) =>
-  switch (info) {
-  | InfoExp({ user_term: { term: Projector({ kind, _ }, _), _ }, _ }) =>
-    Some(kind)
-  | InfoPat({ user_term: { term: Projector({ kind, _ }, _), _ }, _ }) =>
-    Some(kind)
-  | InfoTyp({ user_term: { term: Projector({ kind, _ }, _), _ }, _ }) =>
-    Some(kind)
-  | InfoDrv(_)
-  | InfoExp(_)
-  | InfoPat(_)
-  | InfoTyp(_)
-  | InfoTPat(_)
-  | InfoMod(_)
-  | InfoSig(_)
-  | InfoHyp(_)
-  | InfoMPat(_)
-  | InfoLabel(_)
-  | Secondary(_) => None
   };
 
 let typ_is_constructor_expected = t =>
@@ -727,6 +796,22 @@ let typ_is_constructor_expected = t =>
     false
   };
 
+let var_binding_site = (ctx, name) =>
+  switch (Ctx.lookup_value(ctx, name)) {
+  | Some(Variable({ id, _ })) => Id.equal(id, Id.invalid) ? None : Some(id)
+  | Some(Constructor(_))
+  | None => None
+  };
+
+/* The selected name, including through an unknown receiver. */
+let selection_label = info =>
+  switch (info) {
+  | InfoPat({ user_term: { term: Qualified(_, label), _ }, _ }) =>
+    Some(label)
+  /* Only patterns extend the projections with a qualified label. */
+  | _ => projection_label(info)
+  };
+
 /* If the info represents some kind of name binding which
    exists in the context, return the id where the binding occurs.
 
@@ -736,14 +821,14 @@ let typ_is_constructor_expected = t =>
    constructor's name being introduced, not a tvar reference; we
    return `None` there so the `var_highlight_ids` fallback uses the
    declaration's own id as the binding site. */
-let get_binding_site = (info: t): option(Id.t) => {
+let binding_site = (~written, info: t): option(Id.t) => {
   /* Use the declaration selected by statics, including through aliases
      and module projections. Capitalized module names bind as variables. */
   let ctr_binding_id = (~ctx, ~ana, ~syn_ty, name) => {
     /* A synthetic arrow or poly demands an argument but says nothing
        about which declaration the application found in the result type. */
     let (ctx, target) =
-      switch ((ana: Typ.t).term, (syn_ty: Typ.t).term) {
+      switch (Typ.written_term(ana), Typ.written_term(syn_ty)) {
       | (Poly(_), Poly(binder, body)) when Typ.is_syn_plus(ana) =>
         let (ctx, _, body) = Typ.under_binder(ctx, binder, body);
         (ctx, body);
@@ -754,31 +839,39 @@ let get_binding_site = (info: t): option(Id.t) => {
     switch (MatchedTyp.ana_ctr_decl(ctx, name, target)) {
     | DeclaredInAna(id) => id
     | NotInAna =>
-      switch (Ctx.lookup_ctr(ctx, name)) {
-      | Some(entry) when !Id.equal(entry.id, Id.invalid) => Some(entry.id)
-      | None
-      | Some(_) =>
-        let* entry = Ctx.lookup_var(ctx, name);
-        Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
-      }
+      let* entry = Ctx.lookup_ctr(ctx, name);
+      Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
     };
   };
+  let variable = (ctx, name) => {
+    let* entry = Ctx.lookup_var(ctx, name);
+    Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
+  };
   switch (info) {
-  | InfoExp({ user_term: { term: Var(name), _ }, ctx, _ })
-  /* A capitalized name that statics found to be a variable, a module: its
-     class says so, whatever constructors share the name. */
+  /* Statics records a variable use even for a capitalized module name,
+     but none for the metavariables in a filter. */
   | InfoExp({
-      cls: Exp(Var),
-      user_term: { term: Constructor(name, _), _ },
+      user_term: { term: Var(name) | Constructor(name, _), _ },
+      co_ctx,
+      ctx,
+      _,
+    })
+      when CoCtx.has_any(co_ctx, [name]) =>
+    variable(ctx, name)
+  | InfoExp({
+      user_term: { term: Var(_) | Constructor(_, Some(None)), _ },
+      _,
+    }) =>
+    None
+  | InfoDrv({
+      term:
+        Exp({ term: Quote(name), _ }) | Pat({ term: Quote(name), _ }) |
+        Typ({ term: Quote(name), _ }) |
+        TPat({ term: Quote(name), _ }),
       ctx,
       _,
     }) =>
-    switch (Ctx.lookup_value(ctx, name)) {
-    | Some(Variable({ id, _ })) =>
-      Id.equal(id, Id.invalid) ? None : Some(id)
-    | Some(Constructor(_))
-    | None => None
-    }
+    variable(ctx, name)
   | InfoExp({
       user_term: { term: Constructor(name, _), _ },
       ctx,
@@ -795,27 +888,99 @@ let get_binding_site = (info: t): option(Id.t) => {
       _,
     }) =>
     ctr_binding_id(~ctx, ~ana, ~syn_ty, name)
-  /* A Var where a constructor is expected is that constructor's own
-     binding site in a sum, not a reference to a type variable */
-  | InfoTyp({ user_term: { term: Var(_), _ }, _ } as typ_info)
-      when typ_is_constructor_expected(typ_info) =>
-    None
-  /* At a single dot the root can only name a value. */
-  | InfoTyp({
-      user_term: { term: Var(name), _ },
-      expects: ProjectionExpected,
-      ctx,
-      _,
-    }) =>
-    let* { id, _ } = Ctx.lookup_var_named(ctx, name);
-    Id.equal(id, Id.invalid) ? None : Some(id);
-  | InfoTyp({ user_term: { term: Var(name), _ }, ctx, _ }) =>
-    let* id = Ctx.lookup_tvar_id(ctx, name);
-    Id.equal(id, Id.invalid) ? None : Some(id);
+  | InfoTyp({ user_term, ctx, expects, _ } as typ_info) =>
+    let* name = Typ.var_of(user_term);
+    /* A constructor's own binding site in a sum is not a reference. */
+    if (typ_is_constructor_expected(typ_info)) {
+      None;
+    } else {
+      let* id =
+        switch (expects) {
+        | ProjectionExpected =>
+          let+ { id, _ } = Ctx.lookup_var_named(ctx, name);
+          id;
+        | TypeExpected
+        | AnyKindExpected
+        | ProductExpected
+        | EntryExpected
+        | ConstructorExpected(_)
+        | VariantExpected(_) =>
+          let+ { id, written_at, _ } = Ctx.lookup_tvar_entry(ctx, name);
+          /* An edit targets the written name even if its binder is implicit
+             or identified by the parentheses around the parameter. */
+          written ? Option.value(written_at, ~default=id) : id;
+        };
+      Id.equal(id, Id.invalid) ? None : Some(id);
+    };
   | InfoDrv(_)
-  | InfoExp(_)
-  | InfoPat(_)
-  | InfoTyp(_)
+  /* The binders are not uses, and the other forms are not names. A livelit's
+     name is one, but livelits are built in and have no binding site. */
+  | InfoExp({
+      user_term:
+        {
+          term:
+            Invalid(_) | EmptyHole | MultiHole(_) | DynamicErrorHole(_) |
+            Deferral(_) |
+            Undefined |
+            Atom(_) |
+            DrvQuote(_) |
+            ListLit(_) |
+            Fun(_) |
+            TypFun(_) |
+            Tuple(_) |
+            LabelLit(_) |
+            Dot(_) |
+            LivelitName(_) |
+            Let(_) |
+            Theorem(_) |
+            Forall(_) |
+            FixF(_) |
+            TyAlias(_) |
+            Use(_) |
+            Ap(_) |
+            TypAp(_) |
+            DeferredAp(_) |
+            If(_) |
+            Seq(_) |
+            Test(_) |
+            HintedTest(_) |
+            Filter(_) |
+            Closure(_) |
+            Parens(_) |
+            Projector(_) |
+            Cons(_) |
+            ListConcat(_) |
+            UnOp(_) |
+            BinOp(_) |
+            BuiltinFun(_) |
+            Match(_) |
+            TupleExtension(_) |
+            Asc(_) |
+            Module(_) |
+            ModuleExp(_),
+          _,
+        },
+      _,
+    })
+  | InfoPat({
+      user_term:
+        {
+          term:
+            Invalid(_) | EmptyHole | MultiHole(_) | Wild | Atom(_) | ListLit(_) |
+            Cons(_) |
+            Var(_) |
+            Tuple(_) |
+            LabelLit(_) |
+            Qualified(_) |
+            TypeParams(_) |
+            Parens(_) |
+            Projector(_) |
+            Ap(_) |
+            Asc(_),
+          _,
+        },
+      _,
+    })
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
@@ -825,6 +990,9 @@ let get_binding_site = (info: t): option(Id.t) => {
   | Secondary(_) => None
   };
 };
+
+let get_binding_site = binding_site(~written=false);
+let written_binding_site = binding_site(~written=true);
 
 let rec pre_labeled_info = (info: t): t =>
   switch (info) {

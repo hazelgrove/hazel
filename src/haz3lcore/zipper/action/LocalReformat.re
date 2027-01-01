@@ -230,7 +230,7 @@ type child_plan =
   | Shift(int)
   | Leave;
 
-let plan_tile = (full: Segment.t, t: Tile.t): list(child_plan) =>
+let plan_tile = (~root, full: Segment.t, t: Tile.t): list(child_plan) =>
   t.children
   |> List.map(~f=child =>
        switch (first_linebreak(child)) {
@@ -240,7 +240,12 @@ let plan_tile = (full: Segment.t, t: Tile.t): list(child_plan) =>
            Fix;
          } else {
            let canonical =
-             Indentation.level_of(~local=false, ~target_id=lb_id, full);
+             Indentation.level_of(
+               ~root,
+               ~local=false,
+               ~target_id=lb_id,
+               full,
+             );
            let delta = canonical - current;
            if (delta == 0) {
              Leave;
@@ -357,7 +362,8 @@ let follow_pasted_comments =
   };
 
 let go_region =
-    (~before_pieces: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
+    (~root=Sort.Exp, ~before_pieces: option(Id.Map.t(unit)), z: Zipper.t)
+    : Zipper.t =>
   switch (before_pieces) {
   | None => z
   | Some(before) =>
@@ -368,7 +374,7 @@ let go_region =
     switch (new_lbs) {
     | [] => z
     | [(first_id, first_cur), ..._] =>
-      let indent_map = Indentation.level_map(full);
+      let indent_map = Indentation.level_map(~root, full);
       let settled = Id.Map.is_empty(incomplete_ids(full));
       let targets =
         settled
@@ -396,6 +402,7 @@ let go_region =
 /* Callers follow comments once, after any leading delimiter moves too. */
 let go_with_seg =
     (
+      ~root=Sort.Exp,
       ~before: option(Id.Map.t(unit)),
       ~full: Segment.t,
       ~levels: Lazy.t(Id.Map.t(int)),
@@ -416,7 +423,7 @@ let go_with_seg =
       let plans =
         find_tiles(completed, full)
         |> List.filter_map(~f=(t: Tile.t) => {
-             let child_plans = plan_tile(full, t);
+             let child_plans = plan_tile(~root, full, t);
              List.exists(
                ~f=
                  fun
@@ -436,13 +443,14 @@ let go_with_seg =
     };
   };
 
-let go = (~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
+let go =
+    (~root=Sort.Exp, ~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
   switch (before) {
   | None => z
   | Some(_) =>
     let full = Zipper.unselect_and_zip(z);
-    let levels = lazy(Indentation.level_map(full));
-    let updated = go_with_seg(~before, ~full, ~levels, z);
+    let levels = lazy(Indentation.level_map(~root, full));
+    let updated = go_with_seg(~root, ~before, ~full, ~levels, z);
     phys_equal(updated, z)
       ? z : follow_auto_comments(~before_seg=full, updated);
   };

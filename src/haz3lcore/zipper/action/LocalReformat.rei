@@ -20,13 +20,16 @@ let set_lb_indents: (Id.Map.t(int), Zipper.t) => Zipper.t;
 let follow_pasted_comments:
   (~before_pieces: option(Id.Map.t(unit)), ZipperBase.t) => ZipperBase.t;
 let go_region:
-  (~before_pieces: option(Id.Map.t(unit)), Zipper.t) => Zipper.t;
+  (~root: Sort.t=?, ~before_pieces: option(Id.Map.t(unit)), Zipper.t) =>
+  Zipper.t;
 let go_with_seg:
   (
+    ~root: Sort.t=?,
     ~before: option(Id.Map.t(unit)),
     ~full: Segment.t,
     ~levels: Lazy.t(Id.Map.t(int)),
     Zipper.t
   ) =>
   Zipper.t;
-let go: (~before: option(Id.Map.t(unit)), Zipper.t) => Zipper.t;
+let go:
+  (~root: Sort.t=?, ~before: option(Id.Map.t(unit)), Zipper.t) => Zipper.t;

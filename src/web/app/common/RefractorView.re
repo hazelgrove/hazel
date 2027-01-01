@@ -26,10 +26,11 @@ let measurement_of_term =
 /* Build refractor data from editor state.
  * This is analogous to ProjectorView.Model.mk but specialized for refractors.
  */
-/* visible rows of a refractor: anchor rows extended down by drawer height
- * (Tab(n) in refractor_rows), so a partially-visible drawer isn't culled early */
+/* Keep a probe mounted until the last row of its drawer has left the
+   viewport, including the space that a projector takes above it. */
 let row_range =
     (
+      ~measured,
       ~refractor_rows: Id.Map.t(int),
       id: Id.t,
       measurement: Measured.measurement,
@@ -37,11 +38,15 @@ let row_range =
     : (int, int) => {
   let drawer_rows =
     Id.Map.find(refractor_rows, id) |> Option.value(~default=0);
-  (measurement.origin.row, measurement.last.row + drawer_rows);
+  let extra =
+    drawer_rows == 0
+      ? 0 : Measured.drawer_shift(measurement.last.row, measured);
+  (measurement.origin.row, measurement.last.row + extra + drawer_rows);
 };
 
 let mk_data =
     (
+      ~tail=None,
       ~refractors: Zipper.Refractor.Map.t,
       ~syntax: CachedSyntax.t,
       ~indicated: option(Indicated.piece),
@@ -58,19 +63,51 @@ let mk_data =
   /* measure + cull BEFORE building per-refractor data: in All mode there are
    * hundreds of refractors but few on screen, so building all then discarding dominated cost */
   Id.Map.to_alist(refractors)
-  |> List.filter_map(~f=((id, entry)) =>
-       measurement_of_term(id, term_data, measured)
-       |> Option.map(~f=measurement => (id, entry, measurement))
+  |> List.filter_map(~f=((id, entry: Refractors.entry)) => {
+       incr(ProjectorView.ViewCache.candidates);
+       let program_value =
+         ProjectorInfo.is_program_value(~tail, id, entry.kind, entry.model);
+       (
+         if (program_value) {
+           /* For culling, including when only the value is visible.
+              The value itself follows the text in normal flow. */
+           let last =
+             Util.Point.{
+               row: max(0, Measured.total_rows(measured) - 1),
+               col: 0,
+             };
+           Some(
+             Measured.{
+               origin: last,
+               last,
+             },
+           );
+         } else {
+           measurement_of_term(id, term_data, measured);
+         }
+       )
+       |> Option.map(~f=measurement =>
+            (id, entry, measurement, program_value)
+          );
+     })
+  |> Globals.VisibleRows.filter(
+       visible, _, ((id, _, measurement, program_value)) =>
+       program_value
+         ? (measurement.origin.row, Int.max_value)
+         : row_range(
+             ~measured,
+             ~refractor_rows,
+             CachedSyntax.rows_key(id, term_data),
+             measurement,
+           )
      )
-  |> Globals.VisibleRows.filter(visible, _, ((id, _, measurement)) =>
-       row_range(~refractor_rows, id, measurement)
-     )
-  |> List.map(~f=((id, entry, measurement)) => {
+  |> List.map(~f=((id, entry, measurement, _)) => {
        let syntax_piece = CachedSyntax.refractor_syntax_piece(id, term_data);
        let p = Refractors.to_projector(syntax_piece, id, entry);
        let info =
          /* as the shapes were computed */
          ProjectorInfo.mk_info(
+           ~tail,
            ~show_implicit_quantifiers=syntax.shape_show_implicit_quantifiers,
            p,
            ~sample_focus,
@@ -115,35 +152,91 @@ let all =
     (
       inject: Action.t => Ui_effect.t(unit),
       make_active,
+      ~drawer,
+      ~proofs,
+      ~measured,
       ~globals: Globals.t,
-      ~visible: option(Globals.VisibleRows.t)=?,
-      ~refractor_rows: Id.Map.t(int)=Id.Map.empty,
       refractor_data: list(ProjectorView.Model.projector_data),
       refractor_list: list(Id.t),
     ) => {
-  /* usually a no-op (mk_data already culls); kept for callers without visibility info */
-  let get_row_range = (d: ProjectorView.Model.projector_data) =>
-    row_range(~refractor_rows, d.p.id, d.measurement);
+  let font_metrics = globals.live.font_metrics;
+  /* A proof and an open probe can share a line. Only a probe with
+     actual below content needs a column. The program value is always
+     after the last line. */
+  let proofs =
+    List.filter_map(proofs, ~f=((id, node)) =>
+      Measured.find_opt_by_id(id, measured)
+      |> Option.map(~f=(m: Measured.measurement) =>
+           (id, m.last, node, ref(false))
+         )
+    );
+  let by_row =
+    List.fold(
+      proofs,
+      ~init=Util.IntMap.empty,
+      ~f=(map, (_, pt: Util.Point.t, _, shared)) =>
+      Util.IntMap.add(pt.row, shared, map)
+    );
+  let shift = row => Measured.drawer_shift(row, measured);
+  let share_with_proof = row =>
+    switch (Util.IntMap.find_opt(row, by_row)) {
+    | Some(shared) =>
+      shared := true;
+      true;
+    | None => false
+    };
   let (base_views, overlay_views) =
     refractor_data
-    |> Globals.VisibleRows.filter(visible, _, get_row_range)
     |> List.sort(~compare=ProjectorView.by_measurement)
     |> List.map(~f=data =>
          ProjectorView.split_views(
            inject,
            make_active,
            ~globals,
+           ~drawer,
+           ~below_line=row => (shift(row), share_with_proof(row)),
            ~skip_inline=true,
            data,
            refractor_list,
          )
        )
     |> List.unzip;
+  let proof_views =
+    List.map(proofs, ~f=((id, last: Util.Point.t, node, shared)) =>
+      Virtual_dom.Vdom.(
+        Node.div(
+          ~key="proof-" ++ Id.to_string(id),
+          ~attrs=[
+            Attr.classes(["projector", "proof"]),
+            DecUtil.abs_style(
+              Measured.{
+                origin: last,
+                last,
+              },
+              ~font_metrics,
+            ),
+          ],
+          [
+            ProjectorView.below_wrapper(
+              font_metrics,
+              last.col,
+              ~program_value=false,
+              ~shift=shift(last.row),
+              ~shared=shared^,
+              node,
+            ),
+          ],
+        )
+      )
+    );
   let overlay_views = List.filter_opt(overlay_views);
   [
     div_c(
       "refractors",
-      [div_c("base", base_views), div_c("overlays", overlay_views)],
+      [
+        div_c("base", base_views @ proof_views),
+        div_c("overlays", overlay_views),
+      ],
     ),
   ];
 };

@@ -12,13 +12,22 @@ let shallow_complete_segment: Segment.t => Segment.t;
 exception Found_indent(int);
 let level_map:
   (
+    ~root: Sort.t=?,
     ~ignore_indent: Id.t => bool=?,
     ~opening_indent: (Id.t, int) => int=?,
     Segment.t
   ) =>
   Id.Map.t(int);
 /* Local edits use the visible opener. Reformatting uses its computed level. */
-let level_of: (~local: bool, ~target_id: Id.t, Segment.t) => int;
+let level_of:
+  (
+    ~root: Sort.t=?,
+    ~new_member: bool=?,
+    ~local: bool,
+    ~target_id: Id.t,
+    Segment.t
+  ) =>
+  int;
 /* Column of each multiline comment's opening `#` */
 let comment_columns:
   (~restart: Tile.piece => bool=?, Segment.t) => Id.Map.t(int);

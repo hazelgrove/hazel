@@ -1659,7 +1659,9 @@ let pending_delimiter_tests = [
           parse_with_caret("case x\n| A =>\n  1\n  ¦\nend"),
           string_to_ltr_actions("| B ="),
         );
-      let expected = "case x\n| A =>\n  1\n| B =>¦?\nend";
+      /* Completing a shard leaves room for its operand. Accepting
+         the text buffer types only the remaining character. */
+      let expected = "case x\n| A =>\n  1\n| B => ¦?\nend";
       let tab = CompletionQuery.tab_action(z) |> Option.value_exn;
       check(string, "Tab", expected, perform(z, [tab]) |> printer);
       check(
@@ -1677,7 +1679,7 @@ let pending_delimiter_tests = [
       check(
         string,
         "accepted buffer",
-        expected,
+        "case x\n| A =>\n  1\n| B =>¦?\nend",
         perform(~settings=reindent_on, z, [Buffer(Accept)]) |> printer,
       );
     },

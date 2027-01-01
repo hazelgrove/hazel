@@ -7,7 +7,6 @@ module Local: {
     | Body;
   module Utils: {
     let get_inner_term_id: (inner_term, node) => Language.Id.t;
-    let is_module_member: node => bool;
     let member_body_error: string => Core._result('a, Action.Failure.t);
   };
   let segment_of_term:
@@ -23,17 +22,6 @@ module Local: {
     ) =>
     option((Segment.t, option(Segment.t)));
   module PerformUtils: {
-    let edit_action_to_static_error_scrutiny:
-      (~edit_action: Action.Structural.t) => (bool, bool, bool);
-    let static_error_check:
-      (
-        ~edit_action: Action.Structural.t,
-        ~initial_node: option(node),
-        ~initial_info_map: Language.Id.Map.t(Language.Info.t),
-        ~new_node: node,
-        ~new_info_map: Language.Id.Map.t(Language.Info.t)
-      ) =>
-      option(string);
     let pad_fusing_edges: (Zipper.t, Segment.t) => Segment.t;
     let is_linebreak: Piece.t => bool;
     let is_binding_tile: Piece.t => bool;

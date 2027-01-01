@@ -30,11 +30,17 @@ let is_delimiter = (t: Tile.t, shard: int): bool =>
 let first_tokens = (~local=false, seg) => {
   let map = ref(Id.Map.empty);
   let line = (id, first) => {
-    let key: key =
-      Option.bind(first, ~f=((t, index)) =>
-        is_delimiter(t, index) ? Some((t.id, index)) : None
-      );
-    map := Id.Map.set(map^, ~key=id, ~data=key);
+    switch (first) {
+    /* Erasing a brace before a member separator must not move that
+       separator into the reopened body. Only a line for the body
+       itself follows its indentation when it loses a delimiter. */
+    | Some((t, _)) when Tile.is_semi(t) => ()
+    | _ =>
+      let key: key =
+        Option.filter(first, ~f=((t, index)) => is_delimiter(t, index))
+        |> Option.map(~f=((t: Tile.t, index)) => (t.id, index));
+      map := Id.Map.set(map^, ~key=id, ~data=key);
+    };
   };
   let opening = Indentation.opening_indents(~local, ~line, seg);
   (map^, opening);
@@ -99,7 +105,14 @@ let corrected = (z: Zipper.t, (id, index)) => {
    Deletion can reopen a tile but merely exposing an existing
    delimiter should not move it. */
 let after_edit =
-    (~enabled: bool, ~edit: edit, ~before: Zipper.t, z: Zipper.t): Zipper.t => {
+    (
+      ~root: Sort.t,
+      ~enabled: bool,
+      ~edit: edit,
+      ~before: Zipper.t,
+      z: Zipper.t,
+    )
+    : Zipper.t => {
   let check_leading =
     switch (edit) {
     | Completion
@@ -156,6 +169,7 @@ let after_edit =
     let levels =
       lazy(
         Indentation.level_map(
+          ~root,
           ~ignore_indent=Id.Map.mem(lost),
           ~opening_indent,
           full,
@@ -163,6 +177,7 @@ let after_edit =
       );
     let updated =
       LocalReformat.go_with_seg(
+        ~root,
         ~before=LocalReformat.snapshot_seg(~enabled, before),
         ~full,
         ~levels,

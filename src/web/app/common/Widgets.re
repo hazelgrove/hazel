@@ -12,9 +12,13 @@ let button = (~clss=[], ~tooltip="", icon, action) =>
     [icon],
   );
 
-let button_named = (~tooltip="", icon, action) =>
+let button_named = (~attrs=[], ~tooltip="", icon, action) =>
   div(
-    ~attrs=[clss(["named-menu-item"]), Attr.on_click_js_of_ocaml(action)],
+    ~attrs=[
+      clss(["named-menu-item"]),
+      Attr.on_click_js_of_ocaml(action),
+      ...attrs,
+    ],
     [button(icon, _ => Effect.Ignore), div([text(tooltip)])],
   );
 
@@ -48,28 +52,6 @@ let toggle = (~tooltip="", label, active, action) =>
     ],
     [div_c("toggle-knob", [text(label)])],
   );
-
-let toggle_named = (~name="", ~tooltip=?, icon, active, action) => {
-  let tooltip_attrs =
-    switch (tooltip) {
-    | Some(t) => [Attr.title(t)]
-    | None => []
-    };
-  div(
-    ~attrs=
-      [
-        clss(["named-menu-item"] @ (active ? ["active"] : [])),
-        Attr.on_pointerdown_js_of_ocaml(action),
-      ]
-      @ tooltip_attrs,
-    [
-      toggle(~tooltip=Option.value(~default="", tooltip), icon, active, _ =>
-        Effect.Ignore
-      ),
-      div([text(name)]),
-    ],
-  );
-};
 
 let file_select_button_named =
     (~tooltip="", ~accept=[`Extension("json")], id, icon, on_input) =>

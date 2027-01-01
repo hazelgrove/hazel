@@ -8,11 +8,12 @@
 
 open Poly;
 /* Remove non-contentful items (whitespace and concave grout) */
-let trim_non_content: Segment.t => Segment.t =
+let trim_non_content = (~members, seg: Segment.t) =>
   List.filter_map(
+    seg,
     ~f=
       fun
-      | Piece.Grout({ shape: Concave, _ }) => None
+      | Piece.Grout({ shape: Concave, _ }) when !members => None
       | Secondary(s) when Secondary.is_space(s) => None
       | p => Some(p),
   );
@@ -184,16 +185,16 @@ let is_incomplete_case_rule = (p: Piece.t): bool =>
   | _ => false
   };
 
-/* Module members: `;`-separated ModLets have no `in` to exempt them from
-   the incrementor rule, so without a reset each member's body indent
-   compounds diagonally. A linebreak after a module semicolon returns to
-   member level (one step inside the braces). The Exp `;` (Seq) shares the
-   label but not the sort, and keeps its level as before. */
-let is_module_semi = (p: Piece.t): bool =>
-  switch (p) {
-  | Tile(t) when Tile.is_semi(t) => Tile.mold(t).out == Sort.Mod
-  | _ => false
-  };
+/* After a member, return to its own level. The operator gap of
+   a missing semicolon can be on either side of the line break. */
+let member_boundary = (prev, next) => {
+  let gap =
+    fun
+    | Piece.Grout({ shape: Concave, _ }) => true
+    | _ => false;
+  Option.exists(prev, ~f=p => Piece.is_semi(p) || gap(p))
+  || Option.exists(next, ~f=gap);
+};
 
 /* Linebreaks following these tiles should increment the indent. Basically
  * any non-infix-operator tiles which are concave on the right, except
@@ -214,14 +215,19 @@ let is_incrementor = (p: Piece.t): bool =>
 /* Exception for short-circuit lookup of single linebreak's indentation */
 exception Found_indent(int);
 
-/* On the first row of a child the partitioner counts from the child's
-   start, not from the column on the screen: a line after `( ` stays out of
-   the unfinished part only if it is no deeper than that. */
-let first_row_limit = (part: Segment.t): int => {
+/* Use the partitioner's starting level. Only a member body inherits
+   the indentation of its opening line. Elsewhere the child starts at
+   the spaces on its own first row. */
+let first_row_limit = (start, part: Segment.t): int => {
   let (spaces, rest) = Segment.split_space_run(part);
-  let (row, _) = List.split_while(rest, ~f=p => !Piece.is_linebreak(p));
-  List.for_all(row, ~f=Piece.is_complete)
-    ? Int.max_value : List.length(spaces);
+  let rec first =
+    fun
+    | [] => Int.max_value
+    | [p, ..._] when Piece.is_linebreak(p) => Int.max_value
+    | [Piece.Tile(t), ..._] when !Tile.is_complete(t) =>
+      CanonicalCompletion.opening_indent(start, List.length(spaces), t)
+    | [_, ...rest] => first(rest);
+  first(rest);
 };
 
 /* The walk consumes the canonical completion's partitioner — the same
@@ -248,6 +254,8 @@ let first_row_limit = (part: Segment.t): int => {
 let rec go =
         (
           ~not_top,
+          ~new_member=false,
+          ~root: Sort.t,
           ~pending_close=false,
           ~pending=Id.Set.empty,
           ~opening_indent=(_, level) => level,
@@ -261,43 +269,65 @@ let rec go =
   /* Only the last partition of a real child can meet its typed
      closer. A blank line ending any earlier partition still belongs
      to the open block above it. Read layout before trimming spaces. */
-  let parts =
-    CanonicalCompletion.partition_segment(
-      ~absorb_empty_lines=true,
-      ~ignore_indent?,
-      seg,
-    );
-  let last = List.length(parts) - 1;
-  List.foldi(
-    parts,
-    ~init=(into, None),
-    ~f=(i, (into, boundary), (part, incomplete)) => {
-      let first = List.hd(incomplete);
-      let (into, next) =
-        go_part(
-          ~boundary,
-          ~first,
-          ~not_top,
-          ~pending_close=pending_close || not_top && i < last,
-          ~pending,
-          ~opening_indent,
-          ~ignore_indent?,
-          ~target_id?,
-          ~into,
-          base,
-          part,
-        );
+  let members = root == Mod || root == Sig;
+  /* Keep open forms for the partition. Shallow completion will indent
+     a new line inside one, but leave a flush sibling out. */
+  let first =
+    members && not_top ? Some(CanonicalCompletion.member_level(base)) : None;
+  let indent = (~more=false, into, line) => {
+    let parts =
+      CanonicalCompletion.partition_segment(
+        ~absorb_empty_lines=true,
+        ~first?,
+        ~ignore_indent?,
+        line,
+      );
+    let last = List.length(parts) - 1;
+    List.foldi(
+      parts,
+      ~init=(into, None),
+      ~f=(i, (into, boundary), (part, incomplete)) => {
+        let opening = List.hd(incomplete);
+        let (into, next) =
+          go_part(
+            ~boundary,
+            ~first=opening,
+            ~not_top,
+            ~members,
+            ~new_member,
+            ~pending_close=pending_close || not_top && (more || i < last),
+            ~pending,
+            ~opening_indent,
+            ~ignore_indent?,
+            ~target_id?,
+            ~into,
+            base,
+            part,
+          );
 
-      (into, Option.map(next, ~f=min(first_row_limit(part))));
-    },
-  )
-  |> fst;
+        (into, Option.map(next, ~f=min(first_row_limit(first, part))));
+      },
+    )
+    |> fst;
+  };
+  members && List.exists(seg, ~f=p => !Piece.is_complete(p))
+    /* Only the last member can meet the enclosing brace. */
+    ? {
+      let lines = CanonicalCompletion.member_lines(~sort=root, seg);
+      let last = List.length(lines) - 1;
+      List.foldi(lines, ~init=into, ~f=(i, into, line) =>
+        indent(~more=i < last, into, line)
+      );
+    }
+    : indent(into, seg);
 }
 and go_part =
     (
       ~boundary,
       ~first: option(Tile.t),
       ~not_top,
+      ~new_member,
+      ~members,
       ~pending_close,
       ~pending,
       ~opening_indent,
@@ -311,7 +341,7 @@ and go_part =
      tile after indentation. Shallow completion preserves its id. */
   let next_boundary = ref(None);
   let completed = ref([]);
-  let trimmed = trim_non_content(seg);
+  let trimmed = trim_non_content(~members, seg);
   let complete_trimmed_seg =
     if (not_top && !pending_close) {
       let (prefix, trailing_lb) = split_trailing_linebreak(trimmed);
@@ -320,13 +350,6 @@ and go_part =
       shallow_complete_segment'(~completed, trimmed);
     };
   let pending = List.fold_left(~f=Id.Set.add, ~init=pending, completed^);
-  /* children of `t`, each with whether a typed shard follows it */
-  let children = (t: Tile.t) => {
-    let last = List.length(t.children) - 1;
-    List.mapi(t.children, ~f=(i, child) =>
-      (i == last && Id.Set.mem(pending, t.id), child)
-    );
-  };
   let context = compute_context(complete_trimmed_seg);
   /* Mark pieces whose immediate predecessor (in the trimmed segment)
      is a linebreak: a run of linebreaks must share one indent, not
@@ -363,12 +386,12 @@ and go_part =
                  enclosing tile's level regardless of what precedes it
                  (even an unfinished inner incrementor or any future
                  piece kind); `prev` is a fixed `option`. */
-              | (None | Some(_), None) when not_top && !pending_close => base
+              | (None | Some(_), None)
+                  when not_top && !pending_close && !(members && new_member) => base
               | (_, Some(next)) when Piece.is_comma(next) => base + 2
               | (Some(prev), _) when Piece.is_comma(prev) => base + 2
-              /* module members: reset to member level, one step inside
-                 the braces (their `;` has no `in` to exempt it) */
-              | (Some(prev), _) when is_module_semi(prev) => base + 2
+              | _ when members && member_boundary(prev, effective_next) =>
+                not_top ? base + 2 : base
               /* Only the linebreak directly before a rule sets its margin.
                  Looking through blank lines here would take Enter out of
                  the previous arm before the user types anything. */
@@ -387,6 +410,15 @@ and go_part =
                  keep the running level, even for a one-line arm. */
               | (None | Some(_), Some(_))
                   when Option.exists(effective_next, ~f=Piece.is_case_rule) => level
+              /* Enter makes room for another member. Formatting a
+                 closing brace itself still brings it back to base. */
+              | _
+                  when
+                    members
+                    && not_top
+                    && (new_member || Option.is_some(next))
+                    && Option.is_none(effective_next) =>
+                base + 2
               /* The last line of a child. With its closer typed, this
                  is the closer's line, at the tile's level (a typed
                  leading delimiter dedents its line). With the closer
@@ -443,50 +475,45 @@ and go_part =
             };
             /* Local edits leave the opener where the user put it. */
             let opening = opening_indent(t.id, level);
-            switch (target_id) {
-            | Some(_) =>
-              /* target mode: just recurse, don't accumulate */
-              List.iter(
-                ~f=
-                  ((pending_close, child)) =>
-                    ignore(
-                      go(
-                        ~not_top=true,
-                        ~pending_close,
-                        ~pending,
-                        ~opening_indent,
-                        ~ignore_indent?,
-                        ~target_id?,
-                        opening,
-                        child,
-                      ),
-                    ),
-                children(t),
+            /* An inline member has its own level even on the brace line. */
+            let opening =
+              members && not_top
+                ? max(opening, CanonicalCompletion.member_level(base))
+                : opening;
+            let last_child = List.length(t.children) - 1;
+            let map =
+              List.foldi(
+                t.children,
+                ~init=map,
+                ~f=(i, into, child) => {
+                  let root =
+                    Mold.child_sort(
+                      Tile.mold(t),
+                      List.nth_exn(t.shards, i),
+                    );
+                  go(
+                    ~not_top=true,
+                    ~root,
+                    ~pending_close=
+                      i == last_child && Id.Set.mem(pending, t.id),
+                    ~pending,
+                    ~opening_indent,
+                    ~ignore_indent?,
+                    ~new_member,
+                    ~target_id?,
+                    ~into,
+                    opening,
+                    child,
+                  );
+                },
               );
-              (level, map);
-            | None =>
-              let map =
-                List.fold_left(
-                  ~f=
-                    (into, (pending_close, child)) =>
-                      go(
-                        ~not_top=true,
-                        ~pending_close,
-                        ~pending,
-                        ~opening_indent,
-                        ~ignore_indent?,
-                        ~into,
-                        opening,
-                        child,
-                      ),
-                  ~init=map,
-                  children(t),
-                );
-              (level, map);
-            };
+            (level, map);
           };
         },
-      ~init=(base, into),
+      ~init=(
+        members && not_top ? CanonicalCompletion.member_level(base) : base,
+        into,
+      ),
       complete_trimmed_seg,
       context,
     );
@@ -494,8 +521,9 @@ and go_part =
 };
 
 let level_map =
-    (~ignore_indent=?, ~opening_indent=?, seg: Segment.t): Id.Map.t(int) =>
-  go(~not_top=false, ~ignore_indent?, ~opening_indent?, 0, seg);
+    (~root=Sort.Exp, ~ignore_indent=?, ~opening_indent=?, seg: Segment.t)
+    : Id.Map.t(int) =>
+  go(~not_top=false, ~root, ~ignore_indent?, ~opening_indent?, 0, seg);
 
 /* === Helper functions for user-managed indentation === */
 
@@ -623,10 +651,28 @@ let opening_indents = (~local=true, ~line=(_, _) => (), seg) => {
 
 /* Look up indentation for a single linebreak by ID.
  * Uses exception-based short-circuit for efficiency. */
-let level_of = (~local, ~target_id: Id.t, seg: Segment.t): int =>
+let level_of =
+    (
+      ~root=Sort.Exp,
+      ~new_member=false,
+      ~local,
+      ~target_id: Id.t,
+      seg: Segment.t,
+    )
+    : int =>
   try({
     let opening_indent = local ? Some(opening_indents(seg)) : None;
-    ignore(go(~not_top=false, ~opening_indent?, ~target_id, 0, seg));
+    ignore(
+      go(
+        ~not_top=false,
+        ~root,
+        ~new_member,
+        ~opening_indent?,
+        ~target_id,
+        0,
+        seg,
+      ),
+    );
     0;
   }) {
   /* Not found, default to 0 */
@@ -746,7 +792,7 @@ let follow_comments = (~before: Id.Map.t(int), seg: Segment.t): Segment.t => {
    Also strips trailing spaces before linebreaks. */
 let fix_indentation_in_segment =
     (indent_map: Id.Map.t(int), seg: Segment.t): Segment.t =>
-  seg |> strip_trailing_whitespace |> fix_leading_indentation(indent_map);
+  seg |> fix_leading_indentation(indent_map) |> strip_trailing_whitespace;
 
 /* Whole-buffer re-indentation (the Format(Indent) action; also runs
  * before spacing normalization in Format(Spacing)). Rewrites only the
