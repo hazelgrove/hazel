@@ -458,10 +458,11 @@ module Session = {
 
   let zipper = code =>
     Option.value_exn(Haz3lcore.Parser.to_zipper(~root=Exp, code));
+  let goal = "theorem goal = forall n : Int -> same(n) == n in ";
   let spec = {
     ...Web.TheoremExercise.blank_spec(~title="same", ~module_name="Same"),
     prelude: zipper("let same = fun x : Int -> x in ?"),
-    theorem: zipper("theorem goal = forall n : Int -> same(n) == n in ()"),
+    theorem: zipper(goal ++ "()"),
   };
 
   let steps = (model: Mode.Model.t) =>
@@ -475,19 +476,23 @@ module Session = {
 
   /* A proof of a step of evaluation and one that cites a lemma. The caret is
      in the lemmas, after the name of a finished definition. */
-  let proof = name => {
+  let proof = (~exercise=spec, ~statement=spec.theorem, ~target=?, name) => {
     let last = " = 1 in ?";
     let lemmas =
       "theorem assumed = forall x : Int -> forall y : Int -> (x == y) == true in let "
       ++ name
       ++ last;
-    let base = Mode.Model.of_spec(spec);
+    let base = Mode.Model.of_spec(exercise);
     let model =
       {
         ...base,
         cells: {
           ...base.cells,
           lemmas: Test_LineNumbers.cell(lemmas),
+          theorem:
+            Web.CellEditor.Model.mk(
+              Haz3lcore.Editor.Model.mk(~root=Exp, statement),
+            ),
         },
       }
       |> calculate(~is_edited=true)
@@ -498,7 +503,7 @@ module Session = {
         edit(_, Move(Local(Left, ByChar))),
         model,
       );
-    let id = Exp.rep_id(term(spec.theorem));
+    let id = Option.value(target, ~default=Exp.rep_id(term(statement)));
     let step = (model: Mode.Model.t, action) => {
       let theorems = model.cells.theorem.result.theorems;
       let (n, _) =
@@ -525,13 +530,203 @@ module Session = {
     );
   };
 
+  let proved = (label, model) =>
+    check(
+      option(pair(float(0.), float(0.))),
+      label,
+      Some((1., 2.)),
+      score(model),
+    );
+
+  let reopen = (exercise, saved) =>
+    Mode.Model.unpersist(exercise, saved)
+    |> calculate(~is_edited=true)
+    |> answered;
+
+  /* Keep the proved tile intact when the assignment drops a different theorem. */
+  let shifted_goal = () => {
+    let pieces = Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true);
+    let prefix =
+      zipper("theorem earlier = true in ?") |> pieces |> List.drop_last_exn;
+    let statement = Haz3lcore.Zipper.unzip(prefix @ pieces(spec.theorem));
+    let exercise = {
+      ...spec,
+      theorem: statement,
+    };
+    let model =
+      proof(
+        ~exercise,
+        ~statement,
+        ~target=Exp.rep_id(term(spec.theorem)),
+        "sam",
+      );
+    check(
+      option(pair(float(0.), float(0.))),
+      "both declarations present",
+      Some((2., 3.)),
+      score(model),
+    );
+    let saved = Mode.Model.persist(model);
+    check(
+      bool,
+      "untouched assignment",
+      true,
+      Option.is_none(saved.statement),
+    );
+    proved("after removing the earlier theorem", reopen(spec, saved));
+  };
+
+  /* The score alone would miss a proof moving to the other occurrence. */
+  let repeated_goal = () => {
+    let exercise = () => {
+      ...spec,
+      theorem: zipper(goal ++ goal ++ "()"),
+    };
+    let check_first = (label, model: Mode.Model.t) => {
+      let id = Exp.rep_id(term(model.spec.theorem));
+      let first =
+        Id.Map.find_exn(model.cells.theorem.result.theorems.thm_map, id);
+      check(
+        option(bool),
+        label,
+        Some(true),
+        Web.StepperView.Model.get_validity(first.stepper_view),
+      );
+      check(
+        option(pair(float(0.), float(0.))),
+        label,
+        Some((1., 3.)),
+        score(model),
+      );
+    };
+    let start = exercise();
+    let model = proof(~exercise=start, ~statement=start.theorem, "sam");
+    check_first("only the first goal is proved", model);
+    check_first(
+      "only the first goal is proved after a fresh parse",
+      reopen(exercise(), Mode.Model.persist(model)),
+    );
+  };
+
+  /* A pasted copy and a correction matching a local statement both get new tile IDs. */
+  let same_goal = corrected => {
+    let text = Haz3lcore.PersistentZipper.to_string(spec.theorem);
+    let exercise =
+      corrected
+        ? {
+          ...spec,
+          theorem: zipper("theorem goal = forall n : Int -> n == n in ()"),
+        }
+        : spec;
+    let statement =
+      Test_Editing.perform(exercise.theorem, [Select(All), Paste(text)]);
+    check(
+      string,
+      "same statement",
+      text,
+      Haz3lcore.PersistentZipper.to_string(statement),
+    );
+    check(
+      bool,
+      "new goal id",
+      false,
+      Id.equal(
+        Exp.rep_id(term(statement)),
+        Exp.rep_id(term(spec.theorem)),
+      ),
+    );
+    let model = proof(~exercise, ~statement, "sam");
+    proved("after paste", model);
+    let again = reopen(spec, Mode.Model.persist(model));
+    proved("after reload", again);
+    proved("after a second save", reopen(spec, Mode.Model.persist(again)));
+  };
+
+  /* Student export carries the proof but omits the instructor's edits. */
+  let exported_proof = (~fold=false) =>
+    TestStore.with_clean_store(() => {
+      open Web;
+      let id = Exercise.id_of(Test_SaveLeft.spec_of(`Theorem));
+      let exercise = {
+        ...spec,
+        id,
+      };
+      let model = proof(~exercise, "sam");
+      let model =
+        if (fold) {
+          let instructor = {
+            ...settings,
+            instructor_mode: true,
+          };
+          let edit_theorem = (model, action) => {
+            let updated =
+              Mode.Update.update(
+                ~settings=instructor,
+                Theorem(MainEditor(Perform(action))),
+                model,
+              );
+            updated.model |> calculate(~is_edited=updated.is_edit) |> answered;
+          };
+          let model =
+            Fn.apply_n_times(
+              ~n=String.length(" in ()"),
+              edit_theorem(_, Move(Local(Left, ByChar))),
+              model,
+            )
+            |> edit_theorem(_, Project(SetIndicated(Specific(Fold))));
+          let stmt = model.cells.theorem.editor.editor.state.zipper;
+          check(
+            bool,
+            "goal has fold",
+            true,
+            String.is_substring(
+              Haz3lcore.PersistentZipper.to_string(stmt),
+              ~substring="^^fold(n)",
+            ),
+          );
+          check(
+            bool,
+            "same goal id",
+            true,
+            Id.equal(
+              Exp.rep_id(term(stmt)),
+              Exp.rep_id(term(spec.theorem)),
+            ),
+          );
+          model;
+        } else {
+          model;
+        };
+      proved("before export", model);
+      ExercisesMode.Store.save_exercise(
+        Theorem({
+          ...model,
+          title: "local title",
+        }),
+      );
+      let file =
+        ExercisesMode.Store.export(
+          ~settings=settings.core,
+          ~instructor_mode=false,
+        )
+        |> ExercisesMode.Store.read_export;
+      let raw = List.Assoc.find_exn(file.exercise_data, id, ~equal=Id.equal);
+      switch (ExercisesMode.Store.decode_exercise(raw)) {
+      | Some(PTheorem(saved)) =>
+        check(option(string), "no local title", None, saved.title);
+        proved("student export", reopen(exercise, saved));
+      | None
+      | Some(PCode(_) | PDerivation(_)) => fail("expected theorem")
+      };
+    });
+
   let refused = model => Option.is_some(Mode.Model.redefinitions(model));
 
   let reload = model =>
     Mode.Model.persist(model)
     |> Mode.Model.sexp_of_persistent
     |> Mode.Model.persistent_of_sexp
-    |> Mode.Model.unpersist(~settings=settings.core, spec);
+    |> Mode.Model.unpersist(spec);
 
   /* `name` gets the letters of `typed`, one after the other. `refuses` is the
      one that makes it a name of the exercise. */
@@ -819,10 +1014,7 @@ k(false); h(true)|},
       "a refused name is reported at the lemmas and by the grader, and nothing is proved",
       `Quick,
       () => {
-        let spec: Web.TheoremExercise.spec =
-          List.find_exn(theorem_exercises, ~f=spec =>
-            String.equal(spec.module_name, "Ex_ReverseReverse")
-          );
+        let spec = Session.spec;
         let model = lemmas => {
           let base = Web.TheoremExerciseMode.Model.of_spec(spec);
           let cell = Test_LineNumbers.cell(lemmas);
@@ -865,28 +1057,37 @@ k(false); h(true)|},
             Web.TheoremExerciseMode.Model.persist(model),
           ).
             summary;
-        let text = "This exercise already defines `rev`. Choose another name.";
+        let text = "This exercise already defines `same`. Choose another name.";
         List.iter(
-          [("let rev = 0 in ?", true), ("let mine = 0 in ?", false)],
+          [("let same = 0 in ?", true), ("let mine = 0 in ?", false)],
           ~f=((lemmas, refused)) => {
             let model = model(lemmas);
-            let shows = selector =>
-              Test_LineNumbers.renders(selector, shown(model));
-            let texts = selector =>
-              Test_LineNumbers.select(selector, shown(model))
-              |> List.map(~f=Test_LineNumbers.H.inner_text);
+            let page = shown(model);
             check(
               list(string),
               "names in the line, " ++ lemmas,
-              refused ? ["rev"] : [],
-              texts(".cell-error .substituted-var"),
+              refused ? ["same"] : [],
+              Test_LineNumbers.select(".cell-error .substituted-var", page)
+              |> List.map(~f=Test_LineNumbers.H.inner_text),
             );
-            check(bool, "proof, " ++ lemmas, !refused, shows(".theorems"));
             check(
               bool,
-              "grader, " ++ lemmas,
+              "proof, " ++ lemmas,
+              !refused,
+              Test_LineNumbers.renders(".theorems", page),
+            );
+            let local = {
+              ...model,
+              cells: {
+                ...model.cells,
+                prelude: Test_LineNumbers.cell("let mine = 1 in ?"),
+              },
+            };
+            check(
+              bool,
+              "grader uses the assigned Prelude, " ++ lemmas,
               refused,
-              String.is_substring(summary(model), ~substring=text),
+              String.is_substring(summary(local), ~substring=text),
             );
           },
         );
@@ -919,6 +1120,32 @@ k(false); h(true)|},
           |> List.sort(~compare=String.compare),
         );
       },
+    ),
+    test_case(
+      "a proof survives removal of an earlier theorem",
+      `Quick,
+      Session.shifted_goal,
+    ),
+    test_case(
+      "identical theorem declarations keep separate proofs",
+      `Quick,
+      Session.repeated_goal,
+    ),
+    test_case("proof after pasting the same goal", `Slow, () =>
+      Session.same_goal(false)
+    ),
+    test_case("proof after a correction matches the local goal", `Slow, () =>
+      Session.same_goal(true)
+    ),
+    test_case(
+      "student export replays the proof",
+      `Slow,
+      Session.exported_proof(~fold=false),
+    ),
+    test_case(
+      "student export replays the proof of a folded goal",
+      `Slow,
+      Session.exported_proof(~fold=true),
     ),
     test_case("a proof stays while a name is refused", `Quick, () =>
       Session.keeps_the_proof(~name="sam", ~typed="es", ~refuses=0, ())
