@@ -18,4 +18,10 @@ let to_text:
   ) =>
   string;
 let of_text:
-  (~implicit_hole: string=?, ~root: Sort.t, string) => option(Zipper.t);
+  (
+    ~spans: ref(SourceSpans.t)=?,
+    ~implicit_hole: string=?,
+    ~root: Sort.t,
+    string
+  ) =>
+  option(Zipper.t);

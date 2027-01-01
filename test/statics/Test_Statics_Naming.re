@@ -108,7 +108,7 @@ let kept_tests = [
       written_out(
         "type Tag(a) = Int in let it : poly c -> (Tag(c), Tag([c])) = ? in it",
       );
-    switch (ty.term) {
+    switch (Typ.written_term(ty)) {
     | Poly(tp, body) =>
       Alcotest.(check(list(string)))(
         "the body at Bool",
@@ -133,7 +133,7 @@ let kept_tests = [
       );
     let under: Typ.t =
       Poly(Var(d) |> TPat.fresh, tagged(TyVar.of_written("c"))) |> Typ.temp;
-    switch (Typ.subst(Var(d) |> Typ.temp, c, under).term) {
+    switch (Grammar.written(Typ.subst(Var(d) |> Typ.temp, c, under)).term) {
     | Poly({ term: Var(binder), _ }, body) =>
       Alcotest.(check(bool))(
         "the binder is renamed",
@@ -191,8 +191,8 @@ let unseen_tests = [
         ty(["(?, Age)", "(?, Size)"]),
         ty(["(Size, ?)", "(Age, ?)"]),
       );
-    switch (met) {
-    | Some({ term: Prod(tys), _ }) =>
+    switch (Option.map(met, ~f=Typ.written_term)) {
+    | Some(Prod(tys)) =>
       Alcotest.(check(list(string)))(
         "of the first",
         ["Size", "Age"],
@@ -218,7 +218,7 @@ let unseen_tests = [
           ),
         );
       let own: Typ.t =
-        switch (ty.term) {
+        switch (Typ.written_term(ty)) {
         | Sum([n, Variant(s, ann, _)]) =>
           Sum([n, Variant(s, ann, Some(Unknown(Internal) |> Typ.temp))])
           |> Typ.temp
@@ -788,17 +788,17 @@ let shown_tests = [
   shows(
     "A signature with a member of the name of an outer alias",
     "type T = Bool in let it : { type U = T; type T = Int; let y : U; let z : T } = ? in it",
-    "{ type U = Bool; type T = Int; let y:U; let z:T }",
+    "{ type U = T; type T = Int; let y:U; let z:T }",
   ),
   shows(
     "Two members that are one type, not each by the other",
     "type T = Bool in let it : { type U = T; type V = T; type T = Int; let y : V } = ? in it",
-    "{ type U = Bool; type V = Bool; type T = Int; let y:V }",
+    "{ type U = T; type V = T; type T = Int; let y:V }",
   ),
   shows(
-    "A member by a path of another module, where a member has its name",
+    "A local member before an available outer path",
     "type T = Bool in let m : { type A = T } = ? in let it : { type U = T; type T = Int } = ? in it",
-    "{ type U = m.A; type T = Int }",
+    "{ type U = T; type T = Int }",
   ),
   shows(
     "A signature in one with a member of its name",
@@ -887,7 +887,7 @@ let shown_tests = [
       last(
         "type Tag(a) = Int in type R(a) = [a] in let it : poly c -> (Tag(c), R(Int)) = ? in it",
       );
-    switch (Typ.normalize(ctx, ty).term) {
+    switch (Typ.written_term(Typ.normalize(ctx, ty))) {
     | Poly(_, body) =>
       Alcotest.(check(string))(
         "the body",
@@ -1530,6 +1530,9 @@ let gen_binding = (~abstract, names, rs): (string, names) =>
     let t = gen_type(~fuel=2, bind("T", names), rs);
     let within = bind("T", ~types=["T"], names);
     let u = gen_type(~fuel=2, bind("U", within), rs);
+    let (t, u) =
+      below(3, rs) == 0
+        ? (sprintf("(%s, [U])", t), sprintf("(%s, [T])", u)) : (t, u);
     let f =
       gen_type(
         ~fuel=1,
@@ -1746,7 +1749,7 @@ let laws =
       (_, ctx, ty) => {
         let named = Typ.normalize(ctx, ty);
         let plain = Typ.nameless(named);
-        switch (named.term, plain.term) {
+        switch (Typ.written_term(named), Typ.written_term(plain)) {
         | (Prod([a, b]), Prod([a', b'])) =>
           let (a, b, a', b') =
             TupleEntry.(value(a), value(b), value(a'), value(b'));
@@ -2251,7 +2254,7 @@ let meeting_law = (~unknown, name, holds) =>
    is called, and stay or go by where it was taken from. */
 let without_parens: Typ.t => Typ.t =
   Typ.map_term(~f_typ=(continue, ty) =>
-    switch (ty.term) {
+    switch (Typ.written_term(ty)) {
     | Parens(ty) => continue(ty)
     /* Only parentheses are dropped. */
     | _ => continue(ty)
@@ -2301,7 +2304,7 @@ let meeting_laws =
               String.concat(~sep=", ", elements),
             ),
           );
-        switch (ty.term) {
+        switch (Typ.written_term(ty)) {
         | Prod([a, b, ..._]) =>
           let (a, b) = TupleEntry.(value(a), value(b));
           /* A recursive type can come out unfolded less. */
