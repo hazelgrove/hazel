@@ -26,14 +26,53 @@ let type_entries_kept = (ctx: Ctx.t): list(string) =>
         Some(TyVar.written(name))
       | VarEntry(_)
       | ConstructorEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => None,
+  );
+
+let var = (name: string, ctx: Ctx.t): Ctx.t =>
+  Typ.bind_var(ctx, ~name, ~typ=Typ.fresh_atom(Int), ~id=Id.mk(), ()) |> fst;
+
+let theorem = (name: string, ctx: Ctx.t): Ctx.t =>
+  Ctx.extend_theorem(
+    ctx,
+    {
+      name,
+      id: Id.mk(),
+      prop: Exp.fresh(Atom(Bool(true))),
+    },
+  );
+
+let entries_kept = (ctx: Ctx.t): list(string) =>
+  List.map(
+    Ctx.filter_shadowed(ctx).entries,
+    ~f=
+      fun
+      | VarEntry({ name, _ }) => "var " ++ TyVar.written(name)
+      | TheoremEntry({ name, _ }) => "theorem " ++ name
+      | ConstructorEntry({ name, _ }) =>
+        "constructor " ++ TyVar.written(name)
+      | TVarEntry({ name, _ }) => "type " ++ TyVar.show(name)
+      | LivelitEntry({ name, _ }) => "livelit " ++ name,
   );
 
 let tests = (
   "Ctx",
   [
+    test_case("filter_shadowed: a theorem hides only theorems", `Quick, () =>
+      check(
+        list(string),
+        "entries kept",
+        ["theorem t", "var t"],
+        Ctx.empty
+        |> var("t")
+        |> theorem("t")
+        |> theorem("t")
+        |> entries_kept,
+      )
+    ),
     test_case(
-      "a proof's path follows the current value binding even if it stops being a module",
+      "a path follows the current value binding even if it stops being a module",
       `Quick,
       () => {
         let bind = (ctx, typ) =>
@@ -45,24 +84,14 @@ let tests = (
           };
         let (first, m) = bind(Ctx.empty, signature);
         let (second, shadow) = bind(first, Typ.fresh_atom(Int));
-        let proof = () =>
-          Typ.fresh(ProofOf(Test_Statics_Prelude.parse_exp("1 : m.T")));
+        let path = () => Test_Statics_Prelude.parse_typ("m.T");
         let root = (ctx, ty) =>
-          switch (Typ.resolve_vars(ctx, ty).term) {
-          | ProofOf({
-              term:
-                Asc(
-                  _,
-                  {
-                    term: Path(Select({ term: Var(x), _ }, TypeStep, _)),
-                    _,
-                  },
-                ),
-              _,
-            }) => x
-          | _ => fail("expected a path inside a proof")
+          switch (Typ.written_term(Typ.resolve_vars(ctx, ty))) {
+          | Path(Select(root, TypeStep, _)) =>
+            Option.value_exn(Typ.var_of(root))
+          | _ => fail("expected a module path")
           };
-        let same = proof();
+        let same = path();
         check(
           bool,
           "first binding",
@@ -79,7 +108,7 @@ let tests = (
           bool,
           "fresh or reused",
           true,
-          TyVar.equal(root(second, proof()), root(second, same)),
+          TyVar.equal(root(second, path()), root(second, same)),
         );
         check(
           bool,
@@ -102,13 +131,45 @@ let tests = (
             ~typ=Typ.fresh_atom(Int),
             (),
           );
-        let (ctx, _) =
-          Typ.bind_path_root(
+        let source = Id.mk();
+        let (ctx, root) =
+          Typ.bind_local(
             ctx,
             ~name="m",
-            ~id=Id.mk(),
+            ~path_only=true,
+            ~binder=IdTagged.mk_internal([Id.mk_implicit(), source], ()),
             ~typ=Typ.fresh(Sig(Closed(ClosedSig.of_items([])))),
           );
+        let written = TyVar.at("m", Binder(id));
+        check(
+          bool,
+          "the outer path is still its own",
+          true,
+          Option.exists(
+            Ctx.lookup_root_in_term(ctx, written),
+            ~f=TyVar.equal(written),
+          ),
+        );
+        check(
+          bool,
+          "an earlier path follows its member",
+          true,
+          Option.exists(
+            Ctx.lookup_root_in_term(ctx, TyVar.at("m", Binder(source))),
+            ~f=TyVar.equal(root),
+          ),
+        );
+        let renamed =
+          TyVar.fresh(
+            ~taken=x => Option.is_some(TyVar.as_written(x)),
+            TyVar.of_written("m"),
+          );
+        check(
+          bool,
+          "a renaming is not written m",
+          true,
+          Option.is_none(Ctx.lookup_root_in_term(ctx, renamed)),
+        );
         let visible = Ctx.lookup_var(Ctx.filter_shadowed(ctx), "m");
         check(
           bool,

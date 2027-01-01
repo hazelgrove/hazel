@@ -4,34 +4,40 @@
 open Language;
 
 /* A labeled entry of a tuple is no term, so it is never evaluated: at its `=`
- * or its label, a probe is on its value. Any other id is itself. */
+ * or its label, a probe is on its value. A sugared function header (`f(x)`,
+ * `f@<a>`) is desugared before evaluation, so a probe on it is on its name.
+ * Any other id is itself. */
 let rec entry_to_value = (id: Id.t, info_map: Statics.Map.t): Id.t => {
-  let value =
+  let next =
     switch (Statics.Map.lookup(id, info_map)) {
     | Some(InfoLabel(_)) =>
       Statics.Map.parent_term_of(info_map, id)
       |> Option.bind(~f=Any.value_at_label(id))
+      |> Option.map(~f=Any.rep_id)
     | info =>
       info
       |> Option.bind(~f=Info.any_of)
       |> Option.bind(~f=Any.value_at_eq(id))
+      |> Option.map(~f=Any.rep_id)
     };
-  switch (value) {
-  | Some(value) => entry_to_value(Any.rep_id(value), info_map)
-  | None => id
+  switch (next) {
+  | Some(next_id) when !Id.equal(next_id, id) =>
+    entry_to_value(next_id, info_map)
+  | Some(_)
+  | None => FunctionSugar.sample_id(id, info_map)
   };
 };
 
-let rec target_subterm_ids =
-        (~drill_let=true, id: Id.t, info_map: Statics.Map.t) => {
+let rec targets =
+        (~accept, ~drill_let=true, id: Id.t, info_map: Statics.Map.t) => {
   let id = entry_to_value(id, info_map);
   /* Stop at the bound value, even if it starts with another binding.
      A function written with arguments on its binder also probes them. */
   let definition = (~pat=?, def) => {
-    let ids =
-      target_subterm_ids(~drill_let=false, Exp.rep_id(def), info_map);
+    let ids = targets(~accept, ~drill_let=false, Exp.rep_id(def), info_map);
     switch (Option.bind(pat, ~f=SugaredLet.detect)) {
-    | Some((_, args, _)) => ids @ List.map(args, ~f=Pat.rep_id)
+    | Some((_, args, _)) =>
+      ids @ List.map(SugaredLet.value_params(args), ~f=Pat.rep_id)
     | None => ids
     };
   };
@@ -51,25 +57,28 @@ let rec target_subterm_ids =
   | Some(InfoExp({ user_term: { term: Let(pat, def, _), _ } as e, _ }))
       when drill_let =>
     binding(~pat, e, def)
-  | Some(InfoExp({ user_term: { term: ModuleExp(_, def, _), _ } as e, _ }))
+  | Some(
+      InfoExp({ user_term: { term: ModuleExp(mp, def, _), _ } as e, _ }),
+    )
       when drill_let =>
-    binding(e, def)
+    binding(~pat=MPat.to_pat(mp), e, def)
   | Some(InfoMod({ user_term: item, _ })) =>
     switch (Mod.def(item)) {
     | Some(Exp(def)) =>
       switch (item.term) {
       | ModLet(pat, _) => definition(~pat, def)
-      | ModuleMod(_)
+      | ModuleMod(mp, _) => definition(~pat=MPat.to_pat(mp), def)
       | ModRenamed(_)
       | ModVal(_) => definition(def)
-      | ModExp(_) => target_subterm_ids(Exp.rep_id(def), info_map)
+      | ModExp(_) => targets(~accept, Exp.rep_id(def), info_map)
       | Invalid(_)
       | EmptyHole
       | MultiHole(_)
       | ModType(_) => []
       }
     | Some(
-        Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) |
+        Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | Hyp(_) |
+        MPat(_) |
         Label(_) |
         Any(_),
       )
@@ -101,13 +110,24 @@ let rec target_subterm_ids =
       ]
     | _ => [id]
     }
-  | info when !Info.is_typable_term(info) => []
+  | info when !accept(info) => []
   /* rep_id: multi-tile forms (tuples, lists, case) must match between probe_map and the evaluator. */
   | Some(InfoExp({ user_term, _ })) => [IdTagged.rep_id(user_term)]
   | Some(InfoPat({ user_term, _ })) => [Pat.rep_id(user_term)]
   | _ => [id]
   };
 };
+
+/* A declaration can show its type without ever being evaluated. */
+let target_subterm_ids = (~drill_let=?, id, info_map) =>
+  targets(
+    ~accept=MultiProbe.can_sample(info_map),
+    ~drill_let?,
+    id,
+    info_map,
+  );
+let statics_targets = (id, info_map) =>
+  targets(~accept=Info.is_typable_term, id, info_map);
 
 type probe_status =
   | Manual(list(Id.t))
@@ -120,7 +140,8 @@ type probe_status =
 let probe_status =
     (id: Id.t, info_map: Statics.Map.t, refractors: Zipper.Refractor.t)
     : probe_status => {
-  let target_ids = target_subterm_ids(id, info_map);
+  /* Look for either kind, including a type on a signature member. */
+  let target_ids = statics_targets(id, info_map);
   /* ANY (not ALL) target id: else a cleaned-up sibling target (remove_colliding_probes dropping a single-line fun's pat probe) makes the toggle re-add forever instead of removing. */
   let manual_entries =
     List.filter_map(

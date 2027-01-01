@@ -1,3 +1,4 @@
+let invocations: Segment.t => Segment.t;
 let measured_no_projectors: Segment.t => Measured.t;
 let of_segment:
   (

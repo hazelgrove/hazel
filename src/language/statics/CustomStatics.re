@@ -59,7 +59,7 @@ let analyze_tuple_argument = (module S: ExpressionStatics, ~ctx, m, tup) => {
     ~error_override=BuiltinError(ArgumentMustBeTuple),
     ~extract_entries=
       typ =>
-        switch (Typ.tuple_type(typ)) {
+        switch (Typ.written_tuple(typ)) {
         | Entries(entries) => Success(entries)
         | MayBeTuple => Unknown
         | NoTuple => Failure
@@ -76,9 +76,9 @@ let analyze_table_argument = (module S: ExpressionStatics, ~ctx, m, table) => {
     ~error_override=BuiltinError(ArgumentMustBeListOfTuples),
     ~extract_entries=
       typ =>
-        switch (typ.term) {
+        switch (Typ.written_term(typ)) {
         | List(row) =>
-          switch (Typ.tuple_type(MatchedTyp.head(ctx, row))) {
+          switch (Typ.tuple_type(ctx, row)) {
           | Entries(entries) => Success(entries)
           | MayBeTuple => Unknown
           | NoTuple => Failure
@@ -99,7 +99,6 @@ let analyze_table_argument = (module S: ExpressionStatics, ~ctx, m, table) => {
         | Projector(_)
         | Rec(_)
         | Poly(_)
-        | ProofOf(_)
         | Path(_)
         | ProdProjection(_)
         | ProdExtension(_)
@@ -126,7 +125,6 @@ let is_malformed_label = (label: Exp.t): bool =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -696,7 +694,7 @@ let to_lvs_statics =
   let arg_ty = refined_by_ana(arg_info);
   let add = add_builtin_ap((module S), ~annotation, ~fn_info, ~arg_info);
 
-  switch (Typ.tuple_type(MatchedTyp.head(ctx, arg_ty))) {
+  switch (Typ.tuple_type(ctx, arg_ty)) {
   | Entries(entries) =>
     switch (entries_with_labels(entries)) {
     | Some(entries) =>
@@ -758,7 +756,7 @@ let omit_all_labels_statics =
     let arg_ty = refined_by_ana(arg_info);
     let add = add_builtin_ap((module S), ~annotation, ~fn_info, ~arg_info);
 
-    switch (Typ.tuple_type(MatchedTyp.head(ctx, arg_ty))) {
+    switch (Typ.tuple_type(ctx, arg_ty)) {
     | Entries(entries) =>
       add(
         ~elab_syn_ty=LabelOperations.(type_(omit_all(entries))),

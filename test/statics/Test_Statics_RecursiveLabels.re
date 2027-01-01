@@ -296,6 +296,15 @@ let tests = (
       ++ "let u : ? = 1 in let w : R20 = u in w"
       ++ String.concat(List.init(20, ~f=_ => ".x")),
     ),
+    /* It calls itself, in an argument that K does not need. */
+    evaluates_to(
+      "a value lifted into one recursive type function twenty times over",
+      "1",
+      "type K(a, b) = a in type F(a) = (x = K(a, F(a))) in let w : "
+      ++ nested(~depth=20, "F(", "Int", ")")
+      ++ " = 1 in w"
+      ++ String.concat(List.init(20, ~f=_ => ".x")),
+    ),
     /* No number of labels lifts a value into these. */
     one_error(
       "nothing but labels, by two types in turn",
@@ -309,6 +318,10 @@ let tests = (
     one_error(
       "nothing but labels, at growing arguments",
       "type R(a) = (x = R([a])) in let r : R(Int) = 1 in r",
+    ),
+    one_error(
+      "nothing but labels, at arguments that double",
+      "type R(a) = (x = R((a, a))) in let r : R(Int) = 1 in r",
     ),
     one_error(
       "nothing but labels, for a pattern",

@@ -698,7 +698,10 @@ module Update = {
         switch (globals.live.visible_rows) {
         | Some(_) as rows when tracked => rows
         | None when tracked =>
-          Globals.VisibleRows.measure(~font_metrics=globals.live.font_metrics)
+          JsUtil.code_viewport_geometry()
+          |> Globals.VisibleRows.of_viewport(
+               ~font_metrics=globals.live.font_metrics,
+             )
         | Some(_)
         | None => None
         };
@@ -1068,14 +1071,26 @@ module View = {
   /* Calculate can still see the previous slide. Once the view is drawn,
      a missing scroll container means the whole editor fits, so clear any
      previous range, even if the editor key stayed the same. */
-  let follow_rows = ({ globals, editors, _ }: Model.t): option(Update.t) =>
+  let follow =
+      (~scrolled=?, { globals, editors, _ }: Model.t): option(Update.t) =>
     if (Editors.Model.tracks_visible_rows(~settings=globals.settings, editors)) {
       let rows =
-        Globals.VisibleRows.measure(~font_metrics=globals.live.font_metrics);
+        JsUtil.code_viewport_geometry(~scrolled?, ())
+        |> Globals.VisibleRows.of_viewport(
+             ~font_metrics=globals.live.font_metrics,
+           );
       Globals.VisibleRows.changed(globals.live.visible_rows, rows)
         ? Some(Update.Globals(UpdateVisibleRows(rows))) : None;
     } else {
       None;
+    };
+
+  /* A visible-row change already redraws the bar. Otherwise a resize
+     can be the only reason to refit the displayed call path. */
+  let follow_rows = page =>
+    switch (follow(page)) {
+    | None when SampleFocusBar.needs_reflow() => Some(Update.Globals(Redraw))
+    | action => action
     };
 
   let main_view =
@@ -1139,14 +1154,15 @@ module View = {
         ~indicated_id,
       );
 
-    let on_scroll = (_evt: Js.t(Dom_html.event)) =>
+    let on_scroll = (evt: Js.t(Dom_html.event)) =>
       Option.value_map(
-        follow_rows(model),
+        follow(~scrolled=?Js.Opt.to_option(evt##.currentTarget), model),
         ~default=Effect.Ignore,
         ~f=inject,
       );
 
-    [
+    let contents = [
+      FontSpecimen.view,
       top_bar(~globals, ~inject, ~editors),
       closure_cursor_bar,
       div(
@@ -1162,7 +1178,16 @@ module View = {
       ),
       sidebar,
       bottom_bar,
+      div(
+        ~attrs=[Attr.id("copy-toast"), Attr.create("role", "status")],
+        [],
+      ),
       ContextInspector.view(~globals, cursor.info),
+    ];
+    /* The fixed page is its own stacking context. A preview inside it
+       would receive neither clicks nor scrolls through the palette. */
+    [
+      div(~attrs=[Attr.id("page-layout")], contents),
       HoverRuleSpec.view(~globals),
     ];
   };
@@ -1174,6 +1199,7 @@ module View = {
         ~inject: Update.t => Ui_effect.t(unit),
         model: Model.t,
       ) => {
+    ProjectorView.ViewCache.new_frame();
     /* projector views can only dispatch external_actions, so toggles that
      * update global Settings call out through these refs */
     Haz3lcore.ProbeProj.Settings.on_sticky_toggle :=
@@ -1185,10 +1211,11 @@ module View = {
       ~overrides=model.globals.settings.shortcut_overrides,
       cursor.contextual_actions,
     );
+    /* incr_dom makes the root focusable. Keep the focus target and its
+       keyboard handlers together, outside the fixed grid. */
     div(
       ~attrs=[Attr.id("page"), ...handlers(~inject, model)],
-      [FontSpecimen.view]
-      @ main_view(~log_model, ~get_log_and, ~cursor, ~inject, model),
+      main_view(~log_model, ~get_log_and, ~cursor, ~inject, model),
     );
   };
 };

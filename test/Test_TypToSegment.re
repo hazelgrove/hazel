@@ -36,9 +36,9 @@ let typ = (src: string): Typ.t =>
   | _ => Alcotest.failf("could not parse the type `%s`", src)
   };
 
-/* What each value member of a signature says when it is read on its own: a
-   type member is in scope in its own definition and in the items after it, and
-   each use stands for that definition (2955/F16). */
+/* Read each value member on its own. It can name types already
+   declared, whose definitions can use the other type members anywhere
+   in this signature (2955/F16, #1128). */
 let members_read = (src: string): list((string, Typ.t)) => {
   let ty =
     switch (Test_Statics_Prelude.parse_exp("? : " ++ src).term) {
@@ -58,6 +58,7 @@ let members_read = (src: string): list((string, Typ.t)) => {
     |> List.filter_map(~f=(m: Sig.member) =>
          switch (m) {
          | Val(x, ty) => Some((x, ty))
+         | TypeAbstract(_)
          | TypeManifest(_) => None
          }
        )
@@ -73,9 +74,14 @@ let signature_tests = [
     List.iter(
       [
         ("{ type T = Int; let x : T }", [("x", "Int")]),
-        /* A capitalized name that nothing binds is unknown, and not quantified. */
+        /* U is visible in a type definition above it. In a nonrec
+           definition or an earlier value, U remains unknown. */
         (
           "{ type T = U; type U = Int; let x : T; let y : U }",
+          [("x", "Int"), ("y", "Int")],
+        ),
+        (
+          "{ type nonrec T = U; type U = Int; let x : T; let y : U }",
           [("x", "?"), ("y", "Int")],
         ),
         (
@@ -473,7 +479,7 @@ let region_tests = [
       let src = "let f = fun (m : { module I : { type T = Int }; let x : I.T }) -> m in let it = f in it";
       let (ctx, ty) = Test_Statics_Naming.last(src);
       let ty =
-        switch (ty.term) {
+        switch (Typ.written_term(ty)) {
         | Arrow(arg, _) => arg
         | _ => fail("expected a function")
         };
@@ -537,8 +543,17 @@ let dynamic_ids_and_printed =
 };
 
 /* A type as statics gives one to be shown: with its signatures closed, which
-   applying a written type function to its arguments relies on. */
-let closed = QCheck.map_same_type(TypeDecl.close(Ctx.empty));
+   applying a written type function to its arguments relies on. Shrink
+   candidates must stay closed as well. */
+let closed = (arb: QCheck.arbitrary(Typ.t)): QCheck.arbitrary(Typ.t) => {
+  let close = TypeDecl.close(Ctx.empty);
+  let arb = QCheck.map_same_type(close, arb);
+  switch (arb.shrink) {
+  | None => arb
+  | Some(shrink) =>
+    QCheck.set_shrink(t => QCheck.Iter.map(close, shrink(t)), arb)
+  };
+};
 
 /* The ids of the holes that print as their one piece, with nothing of their
    own: the malformed label of `x. (?)` is one. */
@@ -614,13 +629,13 @@ let every_tile_is_green = (dynamic_typ: Typ.t): bool => {
    one, `(abs t -> ?)(Int)`: nothing there should be green. */
 let rec says_nothing = (typ: Typ.t): bool => {
   let is_unknown = (typ: Typ.t) =>
-    switch (Typ.term_of(typ)) {
+    switch (Typ.written_term(typ)) {
     | Unknown(_) => true
     /* A name or a projection says something, whatever it stands for. */
     | _ => false
     };
-  switch (Typ.term_of(typ)) {
-  | TypParamAp(_) => is_unknown(Typ.weak_head_normalize(Ctx.empty, typ))
+  switch (Typ.written_term(typ)) {
+  | TypParamAp(_) => is_unknown(Typ.head(Ctx.empty, typ))
   | Parens(typ) => says_nothing(typ)
   /* As above. */
   | _ => is_unknown(typ)
@@ -700,13 +715,13 @@ let count_tests =
             Some(int()),
           );
         let hole = unknown(Hole(MultiHole([Typ(sum([variant]))])));
-        switch (PadIds.pad_typ_ids(hole).term) {
-        | Unknown(
-            Hole(
-              MultiHole([Typ({ term: Sum([Variant(_, ann, _)]), _ })]),
-            ),
-          ) =>
-          check(Alcotest.int, "name and argument", 2, List.length(ann.ids))
+        switch (Typ.written_term(PadIds.pad_typ_ids(hole))) {
+        | Unknown(Hole(MultiHole([Typ(ty)]))) =>
+          switch (Language.Typ.written_term(ty)) {
+          | Sum([Variant(_, ann, _)]) =>
+            check(Alcotest.int, "name and argument", 2, List.length(ann.ids))
+          | _ => fail("lost the variant")
+          }
         | _ => fail("lost the sum inside the hole")
         };
       },
@@ -834,15 +849,17 @@ let printed_vars = (~ctx=?, typ: Typ.t): list((string, string)) => {
 
 /* An implicit `poly a -> body`. */
 let implicit_poly = (body: Typ.t): Typ.t =>
-  IdTagged.mk_internal(
-    [Id.mk_implicit()],
-    Poly(
-      IdTagged.mk_internal(
-        [Id.mk_implicit()],
-        Var(TyVar.of_written("a")): TPat.term,
-      ),
-      body,
-    ): Typ.term,
+  Grammar.typ(
+    IdTagged.mk_internal(
+      [Id.mk_implicit()],
+      Poly(
+        IdTagged.mk_internal(
+          [Id.mk_implicit()],
+          Var(TyVar.of_written("a")): TPat.term,
+        ),
+        body,
+      ): Typ.term,
+    ),
   );
 
 let applied_tests = [
@@ -1021,18 +1038,22 @@ let shown_var_tests = [
     () => {
       /* An alias expanded twice repeats its rec binder node, ids and all. */
       let rec_e =
-        IdTagged.mk_internal(
-          [Id.mk()],
-          Rec(
-            IdTagged.mk_internal(
-              [Id.mk()],
-              Var(TyVar.of_written("E")): TPat.term,
-            ),
-            IdTagged.mk_internal(
-              [Id.mk()],
-              Var(TyVar.of_written("E")): Typ.term,
-            ),
-          ): Typ.term,
+        Grammar.typ(
+          IdTagged.mk_internal(
+            [Id.mk()],
+            Rec(
+              IdTagged.mk_internal(
+                [Id.mk()],
+                Var(TyVar.of_written("E")): TPat.term,
+              ),
+              Grammar.typ(
+                IdTagged.mk_internal(
+                  [Id.mk()],
+                  Var(TyVar.of_written("E")): Typ.term,
+                ),
+              ),
+            ): Typ.term,
+          ),
         );
       check(
         list(pair(string, string)),
@@ -1058,7 +1079,11 @@ let shown_var_tests = [
           IdTagged.mk_internal([binder], Var(bound): TPat.term),
           Prod([
             Unlabeled(arg),
-            Unlabeled(IdTagged.mk_internal([use], Var(bound): Typ.term)),
+            Unlabeled(
+              Grammar.typ(
+                IdTagged.mk_internal([use], Var(bound): Typ.term),
+              ),
+            ),
           ])
           |> Typ.temp,
         )
@@ -1276,6 +1301,66 @@ let repeated_written_parens_kept =
     },
   );
 
+let repeated_incomplete_type_keeps_masks =
+  test_case(
+    "repeated incomplete type keeps its incomplete masks on every copy",
+    `Quick,
+    () => {
+      let parse_ty = src =>
+        switch (Test_Statics_Prelude.parse_exp("? : " ++ src).term) {
+        | Asc(_, t) => t
+        /* the program is an ascription; any other parse is a failure */
+        | _ => failf("not an ascription: %s", src)
+        };
+      let print = ty =>
+        Printer.of_segment(
+          ~holes="?",
+          TypToSegment.typ_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings,
+            ty,
+          ),
+        );
+      List.iter(
+        ["[ (Int -> Bool ]", "[+ A(Int]", "{ let a : (Int -> Bool }"],
+        ~f=src => {
+          let t1 = parse_ty(src);
+          let t2 = parse_ty(src);
+          let pair = (a, b) => IdTagged.FreshGrammar.Typ.prod([a, b]);
+          check(
+            string,
+            "shared copy of `" ++ src ++ "` prints like distinct copies",
+            print(pair(t1, t2)),
+            print(pair(t1, t1)),
+          );
+        },
+      );
+      /* Exact reproducer: `let x : [ (Int -> Bool ] = ? in ((x, x) : Int)` */
+      let prog =
+        Test_Statics_Prelude.parse_exp(
+          "let x : [ (Int -> Bool ] = ? in ((x, x) : Int)",
+        );
+      let (info_map, _) =
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), prog);
+      let tuple_exp =
+        switch (prog.term) {
+        | Let(_, _, { term: Parens({ term: Asc(e, _), _ }), _ }) => e
+        | _ => fail("expected let ... in ((x, x) : Int)")
+        };
+      let inferred =
+        switch (Id.Map.find(info_map, Exp.rep_id(tuple_exp))) {
+        | Some(Info.InfoExp({ syn_ty, _ })) => syn_ty
+        | _ => fail("expected InfoExp for (x, x)")
+        };
+      check(
+        string,
+        "inferred type of (x, x) has no spurious closing paren",
+        "([(Int -> Bool], [(Int -> Bool])",
+        print(inferred),
+      );
+    },
+  );
+
 let tests = [
   ("TypToSegment.Signatures", signature_tests),
   ("TypToSegment.Regions", region_tests),
@@ -1286,10 +1371,77 @@ let tests = [
     "TypToSegment.Ids",
     count_tests
     @ [
+      test_case(
+        "Opening a module does not change the static colour",
+        `Quick,
+        () => {
+          let receiver = typ("rec R -> { module Self : R; type T = Int }");
+          let path = Typ.project(receiver, ["Self", "T"]);
+          let (_, ids) = shown_diff(~settings, ~against=path, path);
+          check(bool, "nothing dynamic", true, Id.Set.is_empty(ids));
+        },
+      ),
+      test_case(
+        "Referring to a sibling does not change the static colour",
+        `Quick,
+        () => {
+          let sig_ = ty => TypeDecl.close(Ctx.empty, typ(ty));
+          let before = sig_("{ type T = Int; type U = T }");
+          let after = sig_("{ type T = Int; type U = Bool }");
+          let changes = t => {
+            let (_, ids) = shown_diff(~settings, ~against=before, t);
+            !Id.Set.is_empty(ids);
+          };
+          check(bool, "same member", false, changes(before));
+          check(bool, "changed member", true, changes(after));
+          List.iter(
+            [
+              "{ type T; let x : T }",
+              "{ module N : { type T }; let y : N.T }",
+              "{ type T = Int; module N : { type U = T } }",
+            ],
+            ~f=text => {
+              let t = sig_(text);
+              let (_, ids) = shown_diff(~settings, ~against=t, t);
+              check(bool, text, true, Id.Set.is_empty(ids));
+            },
+          );
+        },
+      ),
       labeled_singleton_ids_emitted,
       malformed_label_test,
       labeled_singleton_sum_entry_ids_emitted,
       repeated_written_parens_kept,
+      repeated_incomplete_type_keeps_masks,
+      test_case(
+        "closed shrink candidates contain no open signatures",
+        `Quick,
+        () => {
+          let closed_ty =
+            TypeDecl.close(Ctx.empty, typ("(abs a -> { let x : a })(Int)"));
+          check(bool, "seed is closed", false, Typ.has_open_sig(closed_ty));
+          let shrink = Option.value_exn(quick_types.shrink);
+          let count = ref(0);
+          shrink(
+            closed_ty,
+            cand => {
+              incr(count);
+              check(
+                bool,
+                "shrink candidate has no open signature: "
+                ++ Typ.pretty_print(cand),
+                false,
+                Typ.has_open_sig(cand),
+              );
+              ignore(
+                dynamic_ids_and_printed(~static_typ=cand, ~dynamic_typ=cand),
+              );
+              ignore(says_nothing(cand));
+            },
+          );
+          check(bool, "produced shrink candidates", true, count^ > 0);
+        },
+      ),
     ]
     @ qcheck_dynamic_ids_are_emitted
     @ qcheck_fully_dynamic_colours_everything

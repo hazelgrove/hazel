@@ -94,6 +94,18 @@ in
 id@<Int>(3)
 ```
 
+You can put the same parameter groups on the name of a definition.
+
+```hazel
+let id@<a>(x : a) = x in id@<Int>(3)
+```
+
+The group `@<a>` binds `a` in every later parameter, the result
+annotation and the body. Groups can alternate. For example,
+`let first(x : Int)@<a>(y : a) : Int = x in first(3)@<Bool>(true)`
+gives `3`. Each group stands for one `fun` or `typfun`.
+The same shorthand works on [module definitions](modules.md#parameters-on-a-definition).
+
 The type of a `typfun` is a `poly` type, with the same binders. Several
 type variables can be bound at once, and one type application then
 supplies all of them:
@@ -277,11 +289,15 @@ What meets in several files:
 - **Which binding quantifies.** A `let` does, and so does each `let` line of a
   signature, for itself: after
   `module M : { let id : a -> a } = { let id = fun x -> x }`, write
-  `M.id@<Int>(1)`. A `module` does not, nor does a
-  signature's `module` line, and neither does a `type`. So with
-  `type Stack(a) = { let empty : [a] }`, `module M : Stack(a) = …` has the error
-  that `a` is not found. A polymorphic module is written out:
-  `module M : poly a -> Stack(a) = …`.
+  `M.id@<Int>(1)`. A module function quantifies like a `let`, in order of
+  first use in its parameters and result. For example,
+  `module Table(K : Key(k), V : Sum(v)) = …` takes
+  `Table@<String, Int>(Name, Price)` when neither name is already bound.
+  A `module` annotation on the name itself, a signature's `module` line and
+  a `type` do not quantify. With `type Stack(a) = { let empty : [a] }`,
+  `module M : Stack(a) = …` reports that `a` is not found. Inserting a type
+  parameter here would turn `M` into a function and make `M.empty` invalid.
+  Write `module M : poly a -> Stack(a) = …` to do that explicitly.
 - **Tests in a definition.** A `typfun` that goes around a whole definition goes
   around its tests, too, and they run only where it is given a type: in
   `let f : a -> Int = (test (let _ : Option(a) = None in false) end; fun x -> 1)
@@ -438,7 +454,8 @@ unknown kind, which is enough as every parameter has kind `Type`. The body is
 then checked with `R` at the kind found, so `R(a)` and a bare `R` in one body
 are not both well kinded. Where the body's kind is that of `R` itself (`rec R
 -> R`), or is not finite (`rec R -> abs a -> R`), what stays unknown is
-consistent with any kind, and the type is a loop (see *Loops*).
+consistent with any kind, and the type is an error (see *Contractive
+definitions*).
 
 `Kinding.erase_kind_errors` replaces the ill-kinded parts of a type with
 `?`: an unapplied type function, or an application with the wrong number
@@ -676,23 +693,27 @@ that takes no label takes none for any argument: in `F(?)` with
 `type F(a) = (a, Int)` the first entry is `(?)`, and not a `?` that could still
 be labeled (`TupleEntry.map_types`).
 
-### Loops
+### Contractive definitions
 
-A recursive type stands for a type only when it is *contractive*: the head of
-its definition, with its own binder abstract, reduces to a type former or to
-another variable. The reductions are the ones types are compared by: alias
-expansion, projection, β, and the unfolding of recursive families. So
-`type F(a) = F(a)` is a loop, and so is `type F(a) = Id(F(a))` where
-`type Id(t) = t`; `type F(a) = Id([F(a)])` is not. `Typ.non_contractive`
-decides this. A loop gets a warning where it is defined, does not unroll or
-unfold, and so has no constructors and no values.
+A definition is *contractive* (Amadio and Cardelli) if looking for its head does
+not lead back to it: the head is a type former or another variable. The
+reductions on the way are the ones types are compared by: alias expansion,
+projection, β, and the unfolding of recursive families. So `type F(a) = F([a])`
+is not contractive, nor is `type F(a) = Id(F(a))` where `type Id(t) = t`;
+`type F(a) = Id([F(a)])` is. This looks through type functions and projections,
+so it says more than a condition on what is written.
+
+`Definition.is_contractive` decides it. A definition that is not contractive is
+an error at its name, and reads `?`: "The type T is only defined as itself. For
+a type without values, write Void". So every type that has been read has a head,
+and nothing after that has a case for one without.
 
 ### Comparing recursive types
 
 `Typ.meet` never needs to unroll two uses of *one* family. A parameter
 *matters* if the definition uses it outside the family's own recursive calls,
 or passes it to a parameter of one that matters: the least such set
-(`Typ.usage`). Two uses are the same type exactly when their arguments agree
+(`Definition.uses_of_parameters`). Two uses are the same type exactly when their arguments agree
 on the parameters that matter. A difference in one that matters shows at a
 finite depth: follow the calls that pass it on to the place that uses it. A
 difference in another never shows. So `Ph(Int)` and `Ph(Bool)` are one type
@@ -717,23 +738,10 @@ bound on the way differ: for `type F(b) = [poly p -> (b, F(p))]` each step
 brings a new `p`. And a function hands on `?` to itself for an argument that
 does not matter, so no such argument is in either side of a pair.
 
-Before it unrolls two recursive functions, the meet compares their
-definitions, with one name for both. That decides functions whose arguments
-grow alike. The meet of the definitions is that of the types if neither has a
-`?` where the other has a parameter or a call of itself, or if it is one of the
-two, and the meet of the arguments is those of the same one. Any other meet of
-definitions can say more than the two types do: that of `F(a) = + N + C(a)` and
-`G(a) = + N + C(?)` has `a`, but `F(?)` and `G(Int)` both have `?` there.
-Where the definitions say that one type is less precise, the unrollings are
-asked too, as it may not be at the arguments it has.
-
-One definition can also spell out a step of the other. For example,
-`F(a) = (a, F([a]))` and `G(a) = (a, ([a], G([[a]])))` agree at every
-argument. To see this, compare the two bodies at an arbitrary `a`. After
-two pairs with the same first component the question comes back at
-`[[a]]`. Since the argument was arbitrary and a constructor was matched,
-the comparison can stop there. The same reasoning applies to two
-recursive entries.
+Two definitions that are written alike, up to the names in them, count as one,
+so their uses are compared by the arguments that matter too. Any other two are
+unrolled, also if one only has a `?` where the other has `Bool`, or writes out a
+step of its recursion.
 
 How a type is written says nothing: a type is what it reduces to. So where the
 meet asks whether a type is `?`, or whether a call has come up before, it asks
@@ -741,16 +749,27 @@ that of the reduced type. `Const(?, Int)` is a `?`, and `T(Id(a))` hands on `a`.
 When checking a deferred application, `Kinding.judge` exposes a hole under
 a recursive binder so that `(rec R -> ?)(_)` stays a hole like `?(_)`.
 
-If no recursive call changes an argument that matters, there are finitely many
-pairs, and this ends. Otherwise it may not. So what is below a function that is
-called again in another pair is limited, by all the work it takes: pairs,
-reductions and unrollings (`TypWalk.work`). Past the limit two
-types count as different, though they may be the same. Issue #3384 says why
-there is no simple way to decide this. An argument that does not matter counts
-as one that does where it is inside another argument, as `Ph([b])` in
-`type G(b) = [(b, G(Ph([b])))]`, or where the call of the function itself is in
-parentheses or has a deferred slot, `(F)([a], Int)` or `F([a], _)(Int)`. If it
-grows there, the limit is reached.
+A definition *grows* if an argument that matters comes back to itself with
+something around it, as `F(a)` calls `F([a])`. If none does that a comparison
+leads to, there are finitely many pairs, and it ends. Otherwise it may not: it
+stops after 1,000 heads of growing definitions (`Compare.max_heads`). Then it has
+found neither that the two are the same nor that they differ, and the error says
+so. Issue #3384 says why there is no simple way to decide this.
+
+Finitely many pairs can still be too many. Two definitions of seven parameters that
+call themselves with these in other orders can come up in millions of pairs. So a
+comparison also stops after 40,000 uses of definitions that it has met before
+(`Compare.max_uses_again`), which takes about a second.
+
+Two consistent types can also be too much to write down together. If
+`F(a, b, c, d, e)` calls itself with its parameters in two other orders, and a
+second definition does so in others, with a `?` where the first has a type, their
+meet is a third definition, and it has to be made for each order again beside
+every other. So the meet stops too, after 50 uses of two definitions inside a use
+of the same two at other arguments (`Typ.max_orders`). Two orders of three
+parameters are decided, of four it depends on the orders, and those of five are not. The types are then not
+taken as consistent, with the same error. What is neither a comparison nor a meet
+has no limit: it goes into each definition that grows once.
 
 Each pair is settled once in a comparison, so the work is in proportion to
 what is written. Records whose fields name other records are written small and
@@ -810,7 +829,7 @@ Focused coverage lives in:
   head demands its own entries. Normalization preserves the type and a
   second pass leaves it unchanged. Random chains and circles check for one
   mark per head cycle, on a field of that cycle. The generator covers aliases,
-  modules and type functions. It leaves out proof types.
+  modules and type functions.
   `Test_Statics_Marks.re` checks that a wrong type keeps its marks in a
   larger type.
 - `test/statics/Test_Statics_ParameterizedTypes.re` for kind errors,

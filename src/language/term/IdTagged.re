@@ -64,24 +64,27 @@ module IdTag = {
        tokens). Printing uses it verbatim after validating it still
        matches the term's value; None for rebuilt/internal terms. */
     lexeme: option(string),
-    /* The checked path of a free value in a proposition. It is kept
-       beside the expression, including when a cast outlives the
-       module aliases in scope here. Constructors keep their name. */
-    [@default None]
-    quoted: option(quoted),
+    /* Evidence from checking module paths. No runtime test or
+       representation is attached to the value itself. */
+    [@default Unchecked]
+    checked,
     /* The names a type was written by, before they were written out, for
-       showing it (Naming). No part of what the type is:
-       comparison and hashing do not see it. */
+       showing it. Comparison and hashing do not see them. */
     [@equal (_, _) => true]
     called: names,
   }
-  and quoted =
-    | FreeName(TyVar.t)
-    | ModulePath(Grammar.typ_t(t))
-    /* The variable a signature hole can quote. Once supplied, its
-       value is shared, like a closure's environment. It is never
-       displayed, renamed, or evaluated as part of this syntax. */
-    | HoleInput(TyVar.t, [@show.opaque] Environment.t(Grammar.exp_t(t)))
+  and checked =
+    | Unchecked
+    /* A selection's receiver was a path before substitution. A
+       constructor needs its qualified spelling for display. In a
+       type, opening a sibling can put a signature at the root. */
+    | Selected
+    /* An alias may still be in scope after a step that removed
+       the equation with its owner. Remember that owner too. */
+    | SelectedAt(Grammar.typ_t(t))
+    /* A binding can export one or more values at types relative to
+       another member, e.g. x : I.T. Stepping x to 1 loses that path. */
+    | Exports(list((string, Grammar.typ_t(t))))
   and names =
     /* The outermost first, `U` before `T` in `type U = T`. Empty for any other
        term, and for a type that no name was given to. */
@@ -106,7 +109,7 @@ module IdTag = {
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
-    quoted: None,
+    checked: Unchecked,
     called: Names([]),
   };
 
@@ -117,7 +120,7 @@ module IdTag = {
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
-    quoted: None,
+    checked: Unchecked,
     called: Names([]),
   };
 
@@ -137,7 +140,7 @@ module IdTag = {
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
-    quoted: None,
+    checked: Unchecked,
     called: Names([]),
   };
 
@@ -155,7 +158,7 @@ module IdTag = {
     secondary,
     incomplete,
     lexeme,
-    quoted: None,
+    checked: Unchecked,
     called: Names([]),
   };
 
@@ -175,6 +178,36 @@ module IdTag = {
   let is_hole_parens = (ann: t) =>
     Option.equal(String.equal, ann.lexeme, Some("("));
 
+  let selected = tag =>
+    switch (tag.checked) {
+    | Selected
+    | SelectedAt(_) => true
+    | Unchecked
+    | Exports(_) => false
+    };
+
+  /* Copies of a checked binding have different occurrence ids. The
+     member names and equations still have to agree for cache reuse. */
+  let same_check = (a, b) =>
+    phys_equal(a, b)
+    || (
+      switch (a, b) {
+      | (SelectedAt(x), SelectedAt(y)) =>
+        phys_equal(x, y) || Grammar.equal_typ_t((_, _) => true, x, y)
+      | (Exports(xs), Exports(ys)) =>
+        List.equal(
+          ((x, t), (y, u)) =>
+            String.equal(x, y)
+            && (
+              phys_equal(t, u) || Grammar.equal_typ_t((_, _) => true, t, u)
+            ),
+          xs,
+          ys,
+        )
+      | _ => false
+      }
+    );
+
   /* Display-significant, id-free projection of an annotation: lexemes
      (editing an unknown operator @@ -> @@@ changes display and
      stuck-application semantics) and shard-provenance masks (typing the
@@ -191,6 +224,8 @@ module IdTag = {
     masks: list((list(int), list((int, int)))),
     /* a sum type written with one (ConstructorMap.has_leading_plus) */
     leading_plus: bool,
+    [@equal same_check]
+    evidence: checked,
   };
 
   let annotation_entry_of = (~leading_plus, ann: t): annotation_entry => {
@@ -203,6 +238,7 @@ module IdTag = {
         )
       ),
     leading_plus,
+    evidence: ann.checked,
   };
 };
 
@@ -327,7 +363,7 @@ let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
       secondary: IdTag.empty_secondary,
       incomplete: [],
       lexeme: annotation.lexeme,
-      quoted: annotation.quoted,
+      checked: annotation.checked,
       called: annotation.called,
     },
   };
@@ -361,23 +397,42 @@ let replace_temp = ({ term, annotation }: t('a)): t('a) => {
   annotation: IdTag.replace_temp(annotation),
 };
 
-let names = (x: t('a)): IdTag.names => x.annotation.called;
-let called = (x: t('a)): list(IdTag.called) =>
+let checked_selection = (x: t('a)): t('a) =>
+  if (IdTag.selected(x.annotation)) {
+    x;
+  } else {
+    incr(built);
+    {
+      ...x,
+      annotation: {
+        ...x.annotation,
+        checked: Selected,
+      },
+    };
+  };
+
+let names = (x: Grammar.typ_t(IdTag.t)): IdTag.names =>
+  Grammar.written(x).annotation.called;
+let called = (x: Grammar.typ_t(IdTag.t)): list(IdTag.called) =>
   switch (names(x)) {
   | Names(names) => names
   | Disagree(_) => []
   };
-let with_names = (called: IdTag.names, x: t('a)): t('a) => {
+let with_names =
+    (called: IdTag.names, x: Grammar.typ_t(IdTag.t)): Grammar.typ_t(IdTag.t) => {
   incr(built);
-  {
+  let x = Grammar.written(x);
+  Grammar.typ({
     ...x,
     annotation: {
       ...x.annotation,
       called,
     },
-  };
+  });
 };
-let with_called = (names: list(IdTag.called)): (t('a) => t('a)) =>
+let with_called =
+    (names: list(IdTag.called))
+    : (Grammar.typ_t(IdTag.t) => Grammar.typ_t(IdTag.t)) =>
   with_names(Names(names));
 
 type annotation_entry = IdTag.annotation_entry;
@@ -400,7 +455,8 @@ let trace_node =
   nodes: nodes + 1,
   annotated:
     switch (t.annotation) {
-    | { lexeme: None, incomplete: [], _ } when !leading_plus => annotated
+    | { lexeme: None, incomplete: [], checked: Unchecked, _ }
+        when !leading_plus => annotated
     | annotation => [
         (nodes, IdTag.annotation_entry_of(~leading_plus, annotation)),
         ...annotated,
@@ -418,7 +474,7 @@ let same_annotation_entry =
       { lexeme: None, incomplete: [], _ },
       { lexeme: None, incomplete: [], _ },
     ) =>
-    true
+    IdTag.same_check(a.checked, b.checked)
   | (
       { lexeme: Some(_) | None, incomplete: [] | [_, ..._], _ },
       { lexeme: Some(_) | None, incomplete: [] | [_, ..._], _ },

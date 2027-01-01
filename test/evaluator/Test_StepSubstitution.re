@@ -3,9 +3,8 @@ open Language;
 open Test_Evaluator_Prelude;
 module H = Virtual_dom_test_helpers.Node_helpers;
 
-/* Steps that substitute into a body (let, module item, theorem, function
-   and type application, fixpoint unrolling, case selection) record which names they
-   substitute, so the stepper can show them next to the step. */
+/* A step records which names it substitutes, so the stepper can show
+   them next to the step. A theorem step records the name of its fact. */
 
 let step_kind =
   testable(Fmt.using(Transition.show_step_kind, Fmt.string), Poly.equal);
@@ -26,8 +25,47 @@ let step_kinds = (s: string): list(Transition.step_kind) => {
   kinds^;
 };
 
-let popup_matches_label = (Transition.{ label, popup }) =>
-  Bool.equal(String.is_suffix(label, ~suffix="..."), !List.is_empty(popup));
+/* The text as it is drawn. H.inner_text strips each piece and joins them with
+   spaces. */
+let rec drawn_text = (node: H.t): string =>
+  switch (node) {
+  | Text(text) => text
+  | Element({ children, _ }) =>
+    String.concat(List.map(children, ~f=drawn_text))
+  | Widget => ""
+  };
+
+/* What the view of a step shows: its line, the names in the code font, and
+   whether they are in a popup. */
+let view = (kind: Transition.step_kind): (string, list(string), bool) => {
+  let node = Web.SingleStep.justification_view(kind) |> H.unsafe_convert_exn;
+  let names = node =>
+    List.map(H.select(node, ~selector=".substituted-var"), ~f=H.inner_text);
+  switch (node) {
+  | Text(line) => (line, [], false)
+  | Element(_) =>
+    switch (H.select_first(node, ~selector=".substitutions-hint")) {
+    | Some(hint) => (H.inner_text(hint), names(node), true)
+    | None => (drawn_text(node), names(node), false)
+    }
+  | Widget => fail("a widget as a step's label")
+  };
+};
+
+/* The names are in the line, in the code font, or in the popup that the line's
+   "..." stands for. */
+let names_have_a_place = (kind: Transition.step_kind): bool => {
+  let (line, names, in_popup) = view(kind);
+  String.is_suffix(
+    line,
+    ~suffix=in_popup ? "..." : String.concat(~sep=", ", names),
+  )
+  && List.equal(
+       String.equal,
+       names,
+       Transition.stepper_justification(kind).names,
+     );
+};
 
 /* Stepping `s` takes a step of exactly this kind, which the stepper shows
    like this. */
@@ -35,22 +73,20 @@ let check_step = (s: string, ~kind, ~justification, ~hover_vars) => {
   let kinds = step_kinds(s);
   check(
     list(step_kind),
-    "steps with a missing or unexpected popup",
+    "steps with names that are not shown",
     [],
-    List.filter(kinds, ~f=kind =>
-      !popup_matches_label(Transition.stepper_justification(kind))
-    ),
+    List.filter(kinds, ~f=kind => !names_have_a_place(kind)),
   );
   if (!List.mem(kinds, kind, ~equal=Poly.equal)) {
     check(list(step_kind), "no such step", [kind], kinds);
   };
-  let Transition.{ label, popup } = Transition.stepper_justification(kind);
-  check(string, "justification", justification, label);
-  check(list(string), "hover vars", hover_vars, popup);
+  let (line, names, in_popup) = view(kind);
+  check(string, "justification", justification, line);
+  check(list(string), "hover vars", hover_vars, in_popup ? names : []);
 };
 
-/* Every name is shown exactly once: in the line, or else in the popup that the
-   line's "..." stands for, which Tab reaches. */
+/* Every name is shown exactly once, in the code font: in the line, or else in
+   the popup that the line's "..." stands for, which Tab reaches. */
 let names_shown_once =
   QCheck.Test.make(
     ~name="The view shows every name once, in the line or in the popup",
@@ -62,38 +98,34 @@ let names_shown_once =
       )
     ),
     names => {
-      let node =
-        Web.SingleStep.justification_view(LetBind(names))
-        |> H.unsafe_convert_exn;
+      let (line, shown, in_popup) = view(LetBind(names));
       let in_line =
         List.is_empty(names)
           ? "substitution"
           : "substitution for " ++ String.concat(~sep=", ", names);
-      switch (node) {
-      | Text(line) => String.equal(line, in_line)
-      | Element(_) =>
-        String.equal(
-          H.inner_text(
-            H.select_first_exn(node, ~selector=".substitutions-hint"),
-          ),
-          "substitution for ...",
-        )
-        && List.equal(
-             String.equal,
-             List.map(
-               H.select(node, ~selector=".substituted-var"),
-               ~f=H.inner_text,
-             ),
-             names,
-           )
-        && String.is_substring(
-             H.to_string_html(node),
-             ~substring="tabindex=\"0\"",
-           )
-      | Widget => false
-      };
+      List.equal(String.equal, shown, names)
+      && String.equal(line, in_popup ? "substitution for ..." : in_line)
+      && Bool.equal(
+           in_popup,
+           Web.SingleStep.justification_view(LetBind(names))
+           |> H.unsafe_convert_exn
+           |> H.to_string_html
+           |> String.is_substring(~substring="tabindex=\"0\""),
+         );
     },
   );
+
+/* A theorem's name replaces nothing. */
+let popup_headings = () => {
+  let heading = kind =>
+    Web.SingleStep.justification_view(kind)
+    |> H.unsafe_convert_exn
+    |> H.select_first_exn(~selector=".substitutions-label")
+    |> H.inner_text;
+  let names = ["addition_is_commutative"];
+  check(string, "let", "substituted", heading(LetBind(names)));
+  check(string, "theorem", "theorem", heading(TheoremBind(names)));
+};
 
 /* A user can choose between substituting the whole right-hand side and
    stepping inside it. Only an abbreviated label should offer a popup. */
@@ -105,7 +137,7 @@ let offered_labels = {
     ~quick=120,
     ~count=1000,
     ~aims=[compared, plain, abbreviated],
-    "A step offers a popup exactly when its label elides names",
+    "A step shows the names it substitutes, in the line or in a popup",
     QCheck_Util.arb_exp(~minimal_idents=true, 5),
     rhs => {
       open IdTagged.FreshGrammar;
@@ -123,11 +155,9 @@ let offered_labels = {
         steps,
         ~f=step => {
           let kind = EvaluatorStep.get_step_kind(step);
-          let shown = Transition.stepper_justification(kind);
-          QuickAndSlow.reach(
-            List.is_empty(shown.popup) ? plain : abbreviated,
-          );
-          popup_matches_label(shown);
+          let (_, _, in_popup) = view(kind);
+          QuickAndSlow.reach(in_popup ? abbreviated : plain);
+          names_have_a_place(kind);
         },
       );
     },
@@ -139,6 +169,7 @@ let tests = (
   offered_labels
   @ [
     QCheck_alcotest.to_alcotest(~speed_level=`Quick, names_shown_once),
+    test_case("The popup says what its names are", `Quick, popup_headings),
     test_case("Short names stand in the line, however many", `Quick, () =>
       check_step(
         "let (a, b, c, d) = (1, 2, 3, 4) in a + d",
@@ -265,11 +296,11 @@ let tests = (
         ~hover_vars=[],
       )
     ),
-    test_case("Theorem substitution names the theorem", `Quick, () =>
+    test_case("The theorem step names the fact", `Quick, () =>
       check_step(
         "theorem p = 1 in 2",
         ~kind=TheoremBind(["p"]),
-        ~justification="theorem substitution for p",
+        ~justification="theorem p",
         ~hover_vars=[],
       )
     ),
@@ -317,6 +348,14 @@ let tests = (
         );
         check_step(
           "let f : ? = typfun b, ? -> 1 in let g : poly a, b -> ? = f in g@<Int, Bool>",
+          ~kind=TypFunAp(["b1", "b"]),
+          ~justification="apply type function, substituting b1, b",
+          ~hover_vars=[],
+        );
+        /* Mentioning the renamed parameter must not also displace
+           its sibling. */
+        check_step(
+          "let f : ? = typfun b, ? -> fun (x : b) -> x in let g : poly a, b -> ? = f in g@<Int, Bool>",
           ~kind=TypFunAp(["b1", "b"]),
           ~justification="apply type function, substituting b1, b",
           ~hover_vars=[],

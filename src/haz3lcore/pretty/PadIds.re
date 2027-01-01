@@ -20,7 +20,9 @@ open Language;
    Padding and replacement ids are DERIVED (hash of ~base + counter),
    not minted: printing must be a pure function of the term. Fresh ids
    here would make double-prints of the same term differ. ~base defaults to
-   the first id; pass it explicitly where ids can be empty. */
+   the first id; pass it explicitly where ids can be empty. A term without
+   either has nothing of its own to derive from. It gets a fresh base, as a
+   constant one would give two such terms the same ids. */
 let pad_ids =
     (
       ~forbidden: list(Id.t)=[],
@@ -30,16 +32,19 @@ let pad_ids =
     )
     : list(Id.t) => {
   let base =
-    switch (base, ids) {
-    | (Some(b), _) => b
-    | (None, [id, ..._]) => id
-    | (None, []) => Id.invalid
-    };
+    lazy(
+      switch (base, ids) {
+      | (Some(b), _) => b
+      | (None, [id, ..._]) => id
+      | (None, []) => Id.mk()
+      }
+    );
   let counter = ref(0);
   let forbidden_set = ref(Id.Set.of_list(forbidden));
   let rec derived = () => {
     incr(counter);
-    let cand = Id.derive(~salt="pad" ++ string_of_int(counter^), base);
+    let cand =
+      Id.derive(~salt="pad" ++ string_of_int(counter^), Lazy.force(base));
     Id.Set.mem(forbidden_set^, cand) ? derived() : cand;
   };
   let replace = id =>
@@ -61,7 +66,7 @@ let pad_ids =
 };
 
 let necessary_ids: Typ.t => int = ty =>
-  switch (ty.term) {
+  switch (Typ.written_term(ty)) {
   /* "()", "Void" and "{}" print from rep_id */
   | Prod([]) => 1
   | Sum([]) => 1
@@ -83,6 +88,7 @@ let necessary_ids: Typ.t => int = ty =>
 let necessary_tpat_ids: TPat.t => int = tp =>
   switch (tp.term) {
   | Tuple(tps) => List.length(tps) - 1
+  | Nonrec(_) => 1
   | Param(_, params) => 1 + max(0, List.length(params) - 1)
   | Var(_)
   | Parens(_)
@@ -120,7 +126,7 @@ let pad_typ_ids: Typ.t => Typ.t =
   Typ.map_term(
     ~f_typ=
       (cont, ty) => {
-        let current_ids = ty.annotation.ids;
+        let current_ids = Typ.ids(ty);
         let needed_ids = necessary_ids(ty);
         let ids =
           current_ids
@@ -128,18 +134,20 @@ let pad_typ_ids: Typ.t => Typ.t =
               Id.mk()
             );
         let term: Typ.term =
-          switch (ty.term) {
+          switch (Typ.written_term(ty)) {
           | Sum(variants) => Sum(List.map(~f=pad_variant_ann, variants))
           /* Only a sum has variants. */
           | term => term
           };
-        cont({
-          term,
-          annotation: {
-            ...ty.annotation,
-            ids,
-          },
-        });
+        cont(
+          Grammar.typ({
+            term,
+            annotation: {
+              ...Grammar.written(ty).annotation,
+              ids,
+            },
+          }),
+        );
       },
     ~f_tpat=
       (cont, tp) => {

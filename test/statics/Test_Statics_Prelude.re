@@ -77,11 +77,22 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (IsMulti, IsMulti) => true
   | (FreeConstructor(c1), FreeConstructor(c2)) => Constructor.equal(c1, c2)
   | (
-      ExpectationMismatch({ ana: a1, syn: s1, written_size: w1 }),
-      ExpectationMismatch({ ana: a2, syn: s2, written_size: w2 }),
+      ExpectationMismatch({
+        ana: a1,
+        syn: s1,
+        written_size: w1,
+        is_undecided: u1,
+      }),
+      ExpectationMismatch({
+        ana: a2,
+        syn: s2,
+        written_size: w2,
+        is_undecided: u2,
+      }),
     ) =>
     typ_equal(a1, a2)
     && typ_equal(s1, s2)
+    && Bool.equal(u1, u2)
     && Option.equal(Int.equal, w1, w2)
   | (Free(v1), Free(v2)) => Var.equal(v1, v2)
   | (InexhaustiveMatch(ms1, ex1), InexhaustiveMatch(ms2, ex2)) =>
@@ -104,13 +115,13 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (TupleExtensionRequiresTuples, TupleExtensionRequiresTuples) => true
   | (LabelNotFound(l1, ls1), LabelNotFound(l2, ls2)) =>
     String.equal(l1, l2) && List.equal(String.equal, ls1, ls2)
-  | (ProofEscapes(x), ProofEscapes(y)) => String.equal(x, y)
   | (ModuleMissingMembers(ns1), ModuleMissingMembers(ns2)) =>
     List.equal(String.equal, ns1, ns2)
   | (ModuleMemberNotFound(nf1), ModuleMemberNotFound(nf2)) =>
     Mark.equal_member_not_found(nf1, nf2)
   | (ModuleMemberIsType(n1), ModuleMemberIsType(n2)) => String.equal(n1, n2)
   | (SigDuplicateMember(m1), SigDuplicateMember(m2)) => Sig.same_kind(m1, m2)
+  | (HiddenType(a), HiddenType(b)) => Mark.equal_hidden_error(a, b)
   | (ModuleTypeMemberNotFound(mm1, nf1), ModuleTypeMemberNotFound(mm2, nf2)) =>
     TypExpectation.equal_module_member(mm1, mm2)
     && Mark.equal_member_not_found(nf1, nf2)
@@ -129,11 +140,12 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
     String.equal(n1, n2) && typ_equal(e1, e2) && typ_equal(a1, a2)
   | (BadOperator(s1), BadOperator(s2)) => String.equal(s1, s2)
   | (BadLivelitModel(t1), BadLivelitModel(t2)) => typ_equal(t1, t2)
-  | (BadTheorem(t1), BadTheorem(t2)) => typ_equal(t1, t2)
   | (Redundant, Redundant) => true
   | (CtrPatMissingArg(a), CtrPatMissingArg(b)) => Constructor.equal(a, b)
+  | (CtrExtraArg(a), CtrExtraArg(b)) => Constructor.equal(a, b)
   | (ExpectedConstructor, ExpectedConstructor) => true
   | (ExpectedSignatureName, ExpectedSignatureName) => true
+  | (ExpectedTheoremName, ExpectedTheoremName) => true
   | (ExpectedStringLiteral, ExpectedStringLiteral) => true
   | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)
   | (
@@ -150,8 +162,10 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
     TypKind.equal(a, b)
   | (TypDuplicateConstructor(c1), TypDuplicateConstructor(c2)) =>
     Constructor.equal(c1, c2)
+  | (TypWantPath, TypWantPath)
   | (TypWantTypeFoundAp, TypWantTypeFoundAp) => true
   | (TypWantProduct(t1), TypWantProduct(t2)) => typ_equal(t1, t2)
+  | (TypOnlyItself(n1), TypOnlyItself(n2)) => String.equal(n1, n2)
   | (TypEntryDependsOnItself(t1), TypEntryDependsOnItself(t2)) =>
     typ_equal(t1, t2)
   | (TypWantConstructorFoundType(t1), TypWantConstructorFoundType(t2)) =>
@@ -193,14 +207,12 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
-      ProofEscapes(_) |
       ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
       SigDuplicateMember(_) |
       BadOperator(_) |
       BadLivelitModel(_) |
-      BadTheorem(_) |
       IsLivelitName(_) |
       ExpectationMismatch(_) |
       ModuleTypeMemberMismatch(_) |
@@ -218,23 +230,28 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       TypParamApplyArityMismatch(_) |
       TypFunApplyArityMismatch(_) |
       TypDuplicateConstructor(_) |
+      TypWantPath |
       TypWantTypeFoundAp |
       TypWantProduct(_) |
+      HiddenType(_) |
       ModuleTypeMemberNotFound(_) |
       TypDotOnType(_) |
       TypWantModule(_) |
       TypEntryDependsOnItself(_) |
+      TypOnlyItself(_) |
       TypWantConstructorFoundType(_) |
       TypWantConstructorFoundAp |
       TypParseFailure |
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |
+      CtrExtraArg(_) |
       CompareFun(_) |
       NoMeet(_) |
       Redundant |
       ExpectedConstructor |
       ExpectedSignatureName |
+      ExpectedTheoremName |
       ExpectedStringLiteral |
       IsMulti |
       DuplicateLabel(_) |
@@ -259,14 +276,13 @@ let testable_issue: testable(issue) =
 /* Whether a type has a name in it, free or bound. */
 let has_names: Typ.t => bool =
   TypWalk.somewhere((ty: Typ.t) =>
-    switch (ty.term) {
+    switch (Typ.written_term(ty)) {
     | Var(_)
     | TypeMember(_)
     | Poly(_)
     | TypAbs(_)
     | Rec(_)
     | Sig(_)
-    | ProofOf(_)
     /* A hole can hold types. */
     | Unknown(_) => true
     | Atom(_)
@@ -287,49 +303,43 @@ let has_names: Typ.t => bool =
     }
   );
 
+/* A path can depend on a maker bound after its argument, or the
+   other way around. Check the declaration at the maker's site.
+   Only value roots covered by that very path may have departed. */
+let declared_hidden = (map: Statics.Map.t, t) =>
+  switch (Option.bind(Typ.long_path_root(t), ~f=TyVar.site)) {
+  | Some(Binder(id)) =>
+    switch (Id.Map.find(map, id)) {
+    | Some(InfoPat(p)) => Option.is_some(Typ.hidden_path(p.ctx, t))
+    | _ => false
+    }
+  | _ => false
+  };
+
 /* The types statics gives a term that name a type variable its context does
    not bind. Statics resolves every name in a type that enters it to the binding
    it means, and calls one that nothing binds unknown: a name left over is read
    as unknown, so nothing that is checked against it is an error. */
 let unresolved_types = (map: Statics.Map.t): list(string) => {
-  /* In the proposition of a proof type, a name with an error that nothing binds
-     it is left as written. That matches no binder, but resolving it again below
-     a binder of its name, as is done here, would. */
-  let unbound =
-    Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
-      switch (info) {
-      | InfoTyp({
-          user_term: { term: Var(x), _ },
-          marks: [TypFreeTypeVariable(_), ..._],
-          _,
-        }) => [
-          x,
-          ...acc,
-        ]
-      | InfoTyp(_)
-      | InfoPat(_)
-      | InfoExp(_)
-      | InfoDrv(_)
-      | InfoTPat(_)
-      | InfoMod(_)
-      | InfoSig(_)
-      | InfoMPat(_)
-      | InfoLabel(_)
-      | Secondary(_) => acc
-      }
-    );
-  let has_unbound = (ty: Typ.t): bool => {
-    let found = ref(false);
-    let f_typ = (continue, ty: Typ.t) => {
-      switch (ty.term) {
-      | Var(x) when List.mem(unbound, x, ~equal=TyVar.equal) => found := true
-      /* The names of any other form are in a type inside. */
-      | _ => ()
-      };
-      continue(ty);
-    };
-    ignore(Typ.map_term(~f_typ, ty));
-    found^;
+  /* A final result and a diagnosed escape can have a local
+     owner's abstract type. Check every such path against the exact
+     binder and declaration. The arguments still need checking. */
+  let needs_binding = (ty, x) => {
+    let checked =
+      Typ.map_term(
+        ~f_typ=
+          TypWalk.once((go, t) =>
+            switch (Typ.written_term(t)) {
+            | Path(Select(owner, TypeStep, _)) when declared_hidden(map, t) =>
+              /* Visit the root of each type argument too. It can
+                 be a selection with its own departing binder. */
+              go(Typ.temp(TypTuple(TypWalk.path_types(owner))))
+            | _ => go(t)
+            }
+          ),
+        ty,
+      );
+    List.mem(Typ.free_vars(checked), x, ~equal=TyVar.equal);
   };
   /* One type is recorded at many terms, so it is asked about once in a ctx. */
   let in_ctx = ObjectTable.create();
@@ -344,9 +354,9 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
            List.exists(free, ~f=x =>
              Option.is_none(Ctx.lookup_tvar(ctx, x))
              && Option.is_none(Ctx.lookup_var_named(ctx, x))
+             && needs_binding(ty, x)
            )
-           || !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty)
-           && !has_unbound(ty);
+           || !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty);
          },
        );
   Id.Map.fold(
@@ -374,12 +384,15 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
         @ acc
       | InfoTyp({
           ctx,
-          user_term: { term: Var(x), _ } as ty,
+          user_term: ty,
           expects: TypeExpected | AnyKindExpected,
           marks: [],
           _,
         })
-          when Option.is_none(Ctx.lookup_tvar(ctx, x)) => [
+          when
+            Option.exists(Typ.var_of(ty), ~f=x =>
+              Option.is_none(Ctx.lookup_tvar(ctx, x))
+            ) => [
           "a name with no error: " ++ Typ.show(ty),
           ...acc,
         ]
@@ -389,6 +402,7 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
       | InfoMod(_)
       | InfoSig(_)
       | InfoMPat(_)
+      | InfoHyp(_)
       | InfoLabel(_)
       | Secondary(_) => acc
       };
@@ -430,6 +444,12 @@ let statics = term => {
 /* Test-only helpers for inspecting the statics map. Kept here rather than in
    StaticsBase since nothing in production code consumes them. */
 type errors_map = Id.Map.t(list(Mark.t));
+
+/* Each info in the statics map, once. */
+let infos_in = map =>
+  Id.Map.fold(map, ~init=[], ~f=(~key as id, ~data as info, infos) =>
+    Id.equal(id, Info.id_of(info)) ? [info, ...infos] : infos
+  );
 
 let errors = (map: Statics.Map.t): list((Id.t, list(Mark.t))) =>
   Id.Map.fold(map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
@@ -484,6 +504,7 @@ let parse_typ = (s: string): Typ.t =>
   | Some(Typ(ty)) => ty
   | Some(
       Exp(_) | Pat(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) |
+      Hyp(_) |
       Label(_) |
       Any(_),
     )
@@ -716,23 +737,12 @@ let messages = (map: Statics.Map.t): list(string) =>
      )
   |> List.sort(~compare=String.compare);
 
-/* A proposition keeps its written syntax in the program and proof
-   type. Its elaboration, with local aliases resolved and signatures
-   closed, is the one checked at the statement's source id. */
-let checked_statement = (info_map, statement) =>
-  switch (Statics.Map.lookup_exp(Exp.rep_id(statement), info_map)) {
-  | Some(info) => info.elab_term
-  | None => statement
-  };
-
 /* A signature is open as written, and statics closes it (TypeDecl.close)
    wherever the type it is part of is well formed: no type statics uses,
    in the info map, its contexts or the elaborated term, is an open
    signature. Where a type is a sort error (a signature in a label's
    place, or where a sum expects a constructor) it is left as written, and
-   is only compared as written, never read as a type. A proof type's
-   proposition is held as written too, in the type, in a proof object
-   and in a theorem. Check its elaboration at the statement's own entry.
+   is only compared as written, never read as a type.
    Types held only for messages are outside this law. The generator
    writes signatures, but never in those sort error places, so the
    tests for them place signatures by hand. */
@@ -749,7 +759,7 @@ let open_signatures_of = (term: Exp.t): list(string) => {
       Language.Typ.map_term(
         ~f_typ=
           (continue, t: Language.Typ.t) =>
-            switch (t.term) {
+            switch (Typ.written_term(t)) {
             | Sig(Open(_)) =>
               found := [where, ...found^];
               continue(t);
@@ -762,7 +772,6 @@ let open_signatures_of = (term: Exp.t): list(string) => {
                 }
               );
               t;
-            | ProofOf(_) => t
             | Sig(Closed(_))
             | Unknown(_)
             | Atom(_)
@@ -790,16 +799,21 @@ let open_signatures_of = (term: Exp.t): list(string) => {
         ty,
       ),
     );
+  /* Each entry once: the builtins are in the ctx of every info. */
+  let seen = Language.ObjectTable.create();
   let check_ctx = (where, ctx: Language.Ctx.t) =>
     List.iter(ctx.entries, ~f=entry =>
-      switch (entry) {
-      | VarEntry({ typ, _ })
-      | ConstructorEntry({ typ, _ }) => check(where ++ " context", typ)
-      | TVarEntry({ kind: Singleton(typ), _ }) =>
-        check(where ++ " context", typ)
-      | TVarEntry({ kind: Abstract | Called(_), _ })
-      | LivelitEntry(_) => ()
-      }
+      Language.ObjectTable.find_or_add(seen, entry, () =>
+        switch (entry) {
+        | VarEntry({ typ, _ })
+        | ConstructorEntry({ typ, _ }) => check(where ++ " context", typ)
+        | TVarEntry({ kind: Singleton(typ), _ }) =>
+          check(where ++ " context", typ)
+        | TVarEntry({ kind: Abstract | Called(_), _ })
+        | TheoremEntry(_)
+        | LivelitEntry(_) => ()
+        }
+      )
     );
   Language.Id.Map.iteri(info_map, ~f=(~key as _, ~data as info) =>
     switch (info) {
@@ -819,6 +833,7 @@ let open_signatures_of = (term: Exp.t): list(string) => {
       switch (member) {
       | Some(Val(_, ty) | TypeManifest(_, ty)) =>
         check("signature member", ty)
+      | Some(TypeAbstract(_))
       | None => ()
       };
       check_ctx("signature item", ctx);
@@ -826,31 +841,12 @@ let open_signatures_of = (term: Exp.t): list(string) => {
     | InfoMPat({ ctx, _ }) => check_ctx("module pattern", ctx)
     | Secondary({ ctx, _ }) => check_ctx("secondary", ctx)
     | InfoLabel({ ctx, _ }) => check_ctx("label", ctx)
+    | InfoHyp({ ctx, _ }) => check_ctx("fact", ctx)
     | InfoDrv(_) => ()
     }
   );
-  /* The same proposition as in ProofOf is copied into the program.
-     Its local names must still bind when a step freshens their ids
-     (Typ.resolve_vars_in_items). Follow the checked copy for this law,
-     just as for any other expression, including nested statements. */
-  let checked = checked_statement(info_map);
   ignore(
     Language.Exp.map_term(
-      ~f_exp=
-        (continue, e: Exp.t) =>
-          switch (e.term) {
-          | Theorem(p, statement, body) =>
-            continue({
-              ...e,
-              term: Theorem(p, checked(statement), body),
-            })
-          | ProofObject(statement) =>
-            continue({
-              ...e,
-              term: ProofObject(checked(statement)),
-            })
-          | _ => continue(e)
-          },
       /* check walks the whole type, skipping what the model leaves alone */
       ~f_typ=
         (_, t) => {
@@ -900,3 +896,15 @@ let text_without_tag_ids = (text: string): string =>
     [first, ...List.map(rest, ~f=String.lstrip(~drop=Char.is_hex_digit))]
     |> String.concat(~sep="~")
   };
+
+/* The errors of [term] each time it is checked, as the same objects in another
+   program, like what is around an edit. */
+let errors_each_time =
+    (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t): list(list(string)) =>
+  List.init(4, ~f=n =>
+    Seq(Exp.fresh(Atom(Int(Bigint.of_int(n)))), term)
+    |> Exp.fresh
+    |> Statics.mk(CoreSettings.on, ctx)
+    |> fst
+    |> Haz3lcore.ErrorPrint.all
+  );

@@ -82,7 +82,7 @@ let stable_ids = exp => {
 let tight_co_ctx = exp => {
   open Language;
   let (map, _) = StandaloneProgram.statics_and_elab(exp);
-  /* $hole marks a hole. Source free_vars omits modules written as
+  /* Source free_vars omits modules written as
      constructors and reads in types, recorded at the type id. */
   let in_type = (use: CoCtx.entry) =>
     Option.is_some(Statics.Map.lookup_typ(use.id, map));
@@ -90,10 +90,9 @@ let tight_co_ctx = exp => {
     let read = Exp.free_vars(e);
     let names =
       Statics.Map.lookup_exp(Exp.rep_id(e), map)
-      |> Option.value_map(~default=[], ~f=Info.exp_co_ctx);
-    List.iter(names, ~f=((x, uses)) =>
-      if (!String.equal(x, "$hole")
-          && !Token.is_ctr(x)
+      |> Option.value_map(~default=CoCtx.empty, ~f=Info.exp_co_ctx);
+    List.iter(names.uses, ~f=((x, uses)) =>
+      if (!Token.is_ctr(x)
           && !List.mem(read, x, ~equal=String.equal)
           && (List.is_empty(uses) || !List.for_all(uses, ~f=in_type))) {
         QCheck.Test.fail_reportf(
@@ -203,8 +202,8 @@ let random_laws =
 let forms = () =>
   List.iter(
     [
-      "theorem [] = fun _ -> undefined in undefined",
-      "module M={} in type S=+M in proof_object M==M end",
+      "theorem t = fun _ -> undefined in undefined",
+      "module M={} in type S=+M in theorem t = M==M in 1",
       /* The tuple type crosses the module boundary inside an ascription. */
       "((module M = { type T = (Int, Int) } in ((1, 2) : M.T)), 7) : ((Int, Int), Int)",
       "(x=()):: (module x = () in _)",
@@ -214,14 +213,12 @@ let forms = () =>
          a module binding keeps its own id. */
       "hint `x` (_=_) test true end",
       "(module M = () in _) : (x=())",
-      "let y = 1 in proof_object y == 3 end",
-      /* The empty list reads x through its inferred element type. */
-      "let x=true in proof_object x end :: []",
-      "let x=true in theorem p=x in p :: []",
-      "let x=true in {let y=1; let ps=proof_object x end :: []}",
-      "let y = 1 in type P = proof_of y == 3 end in fun (p:P) -> p",
+      "let y = 1 in theorem t = y == 3 in ()",
+      "theorem (x, y) = true in fun z -> z",
+      /* Outside definitions the elaboration still has the whole pattern. */
+      "case undefined | _ @< ? > => () end",
+      "fun (x::xs) @< t > -> ()",
       "{ let x = 1; let f = fun (p:{ ? }) -> p; type S = { ? } }",
-      "let x = 1 in type T = + A + B(proof_of x == 3 end) in case A | A => 1 | B(_) => 2 end",
       "let f = ((fun x -> x) : Int -> Int) in f",
       "let f : ? = (fun n -> f(n)) in f",
       "((1 : ?)) : Int",
@@ -255,6 +252,7 @@ let forms = () =>
       "let f = fun (x : a) -> x in f(1)",
       /* A tuple's type out of a module, inside an ascribed tuple (3538/F11) */
       "((module M = { type T = (Int, Int) } in ((1, 2) : M.T)), 7) : ((Int, Int), Int)",
+      /* A module binding that a cast is put around */
       "module B = { type T = Bool } in let y : B.T = (module B = { type T = Int } in true) in y",
       "type T = Int in module B = { type T = Bool; let x = true } in B.x",
       "module B = { type T = Int; let x : T = 1 } in let y : B.T = (module B = { type T = Bool; let x = true } in B.x) in y",
@@ -299,7 +297,7 @@ let quick_programs =
     [
       "docs/reference/cards.hz",
       "docs/reference/livelits-builtins.hz",
-      "docs/reference/modules.hz",
+      "docs/reference/module-signatures.hz",
       "docs/reference/probes.hz",
       "docs/reference/projectors.hz",
       "docs/reference/tables.hz",

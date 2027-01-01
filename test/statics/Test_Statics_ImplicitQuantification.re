@@ -94,7 +94,7 @@ let elab_binders =
         },
       ~f_typ=
         (continue, t) => {
-          switch (t.term) {
+          switch (Typ.written_term(t)) {
           | Poly(tp, _) => polys := [entry(tp), ...polys^]
           /* only these nodes are collected; map_term visits every node */
           | _ => ()
@@ -190,8 +190,7 @@ let exp_forms: list((string, bool, Exp.term)) = {
     ("a sequence", false, Seq(e, e)),
     ("a test", false, Test(e)),
     ("a hinted test", false, HintedTest(e, e)),
-    ("a theorem", false, Theorem(p, e, e)),
-    ("a proof", true, ProofObject(e)),
+    ("a theorem", false, Theorem(Hyp.fresh(Var("t")), e, e)),
     ("a forall", true, Forall(p, e)),
     ("a fixpoint", false, FixF(p, e, None)),
     ("parentheses", false, Parens(one)),
@@ -303,11 +302,6 @@ let typ_forms: list((string, list(Typ.t), Typ.t)) = {
       "a variable free beside a binder of its name",
       [a],
       prod([Typ.fresh(Poly(tpat_var("a"), typ_var("a"))), a]),
-    ),
-    (
-      "a proof",
-      [],
-      Typ.fresh(ProofOf(Exp.fresh(Asc(Exp.fresh(EmptyHole), a)))),
     ),
   ];
 };
@@ -425,7 +419,7 @@ let tests = (
       () => {
         let not_poly =
           List.filter(typ_forms, ~f=((_, _, t)) =>
-            switch (t.term) {
+            switch (Typ.written_term(t)) {
             | Poly(_) => false
             /* every form but the one this test leaves out */
             | _ => true
@@ -490,7 +484,7 @@ let tests = (
         ~f=((name, first_uses, t)) => {
           let expected =
             List.map(first_uses, ~f=use =>
-              switch (Typ.term_of(use)) {
+              switch (Typ.written_term(use)) {
               | Var(x) => TyVar.written(x)
               /* The first use of a variable is one. */
               | _ => fail("no variable")
@@ -506,10 +500,16 @@ let tests = (
           );
           /* The annotation of a `let` is quantified over just those. */
           let p = Pat.fresh(Asc(Pat.fresh(Var("x")), t));
-          switch (
-            fst(ImplicitQuantification.quantify_pat(~ctx=Ctx.empty, p)).term
-          ) {
-          | Asc(_, { term: Poly(tp, body), _ })
+          let annotation =
+            switch (
+              fst(ImplicitQuantification.quantify_pat(~ctx=Ctx.empty, p)).
+                term
+            ) {
+            | Asc(_, ty) => Some(Typ.written_term(ty))
+            | _ => None
+            };
+          switch (annotation) {
+          | Some(Poly(tp, body))
               when ImplicitQuantification.is_implicit_tpat(tp) =>
             check(
               list(string),
@@ -846,6 +846,7 @@ let tests = (
                   | Ctx.TVarEntry({ name, _ }) => Some(TyVar.written(name))
                   | VarEntry(_)
                   | ConstructorEntry(_)
+                  | TheoremEntry(_)
                   | LivelitEntry(_) => None,
               )
               @ acc
@@ -993,11 +994,13 @@ let tests = (
         let id = parse_exp({|let id : a -> a = fun x -> x in id|});
         let poly = Option.value_exn(type_of(~static_map=statics(id), id));
         switch (parse_exp({|? : ^^fold(Int)|}).term) {
-        | Asc(_, { term: Projector(data, _), _ } as folded) =>
-          let folded: Typ.t = {
-            ...folded,
-            term: Projector(data, poly),
-          };
+        | Asc(_, folded) =>
+          let data =
+            switch (Typ.written_term(folded)) {
+            | Projector(data, _) => data
+            | _ => fail("not a folded type")
+            };
+          let folded: Typ.t = Typ.with_term(folded, Projector(data, poly));
           check(
             string,
             "hidden",
@@ -1392,20 +1395,50 @@ y@<Int>|},
       },
     ),
     test_case(
-      "a `module` quantifies nothing, and the lines of its signature do",
+      "a module function quantifies its header like a let",
+      `Quick,
+      () => {
+        let order = "type Order(a) = { let le : (a, a) -> Bool } in module IntO : Order(Int) = { let le = fun (x, y) -> x <= y } in ";
+        let make = order ++ "module F(O : Order(a)) = { let le = O.le } in ";
+        check(
+          bool,
+          "suggest the type argument",
+          true,
+          List.exists(
+            messages(make ++ "F(IntO)"),
+            ~f=
+              String.is_substring(
+                _,
+                ~substring="it needs a type argument, e.g. F@<Int>",
+              ),
+          ),
+        );
+        List.iter(
+          ~f=no_errors,
+          [
+            order
+            ++ "module F(A : Int)(O : Order(a)) = { let le = O.le } in F@<Int>(1)(IntO).le(1,2)",
+            "type Empty(a) = { let xs : [a] } in module F() : Empty(a) = { let xs = [] } in F@<Int>().xs",
+            "type a = Int in module F(x : a)(y : b) = { let n = x + 1 } in F@<Bool>(1)(true).n",
+            "module F(x : b)@<a>(y : a) = { let pair = (x,y) } in F@<Int>(1)@<Bool>(true).pair",
+            "module M = fun (x : a) -> x in M@<Int>(1)",
+            "module N = { module M = fun (x : a) -> x } in N.M@<Int>(1)",
+          ],
+        );
+      },
+    ),
+    test_case(
+      "a module annotation quantifies nothing, and the let lines of its signature do",
       `Quick,
       () => {
         let stack = "type Stack(a) = { let empty : [a]; let push : a -> [a] -> [a] } in ";
         let def = " = { let empty = []; let push = fun x -> fun s -> x::s } in ";
-        /* Nothing binds the `a`, neither of an annotation nor of a definition,
-           at a module and at one in a module. */
+        /* Nothing binds the `a` of the annotation, even on a member. */
         List.iter(
           ~f=has_error,
           [
             stack ++ "module M : Stack(a)" ++ def ++ "M",
-            "module M = fun (x : a) -> x in M",
             "module N = { module M : [a] = [] } in N",
-            "module N = { module M = fun (x : a) -> x } in N",
           ],
         );
         /* Nor of a signature's line for a module. */
@@ -2133,7 +2166,7 @@ let y : O.I.T = ? in y|},
               "let x : (abs a -> Int)(Bool) = 1 + (let _ = ([] : [a]) in 0)",
             ),
             used(
-              "let _ : proof_of (type a = Int in true) end = (fun (_ : [a]) -> proof_object (type a = Int in true) end)([])",
+              "theorem t = (type a = Int in true) in let _ = (fun (_ : [a]) -> true)([])",
             ),
             used("let g : [poly a -> a -> a] = (fun (_ : [a]) -> [])([])"),
             used(
@@ -2166,12 +2199,16 @@ let y : O.I.T = ? in y|},
             used(
               "let _ = (module a = { module P = { let x = 1 } } in ([] : [a]))",
             ),
-            /* Uses in the types of signatures and in propositions count. */
+            /* Uses in signatures and theorem statements count. */
             used("type S = { type T = a; let x : T }"),
             used(
               "let m : { type T = a; let x : Int } = { type T = a; let x = 1 }",
             ),
-            used("type T = proof_of ([] : [a]) == [] end"),
+            /* Only scope is at issue. Inspect the list shape without
+               asking whether its elements support equality. */
+            used(
+              "theorem t = case ([] : [a]) | [] => true | _ :: _ => false end",
+            ),
             id
             ++ {|let f : a -> a = let m : { type a = Int; let x : a } = { type a = Int; let x = 1 } in id in f@<Bool>(true)|},
             /* A `poly` further inside gets its `typfun`, if it is not named. */

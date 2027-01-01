@@ -115,6 +115,7 @@ let hole = (x: Any.t): Any.t =>
   /* As the item that stands for the rest of them: see [sequence]. */
   | Mod(_) => Mod(IdTagged.fresh(Invalid(flat_ellipses): Mod.term))
   | Sig(_) => Sig(IdTagged.fresh(Invalid(flat_ellipses): Sig.term))
+  | Hyp(_) => Hyp(IdTagged.fresh(Var(flat_ellipses): Hyp.term))
   | MPat(_) => MPat(IdTagged.fresh(Var(flat_ellipses): MPat.term))
   | Rul(_) => Rul(IdTagged.fresh(Invalid(flat_ellipses): Rul.term))
   | Drv(_)
@@ -151,6 +152,7 @@ let layer = (root, f: Any.t => Any.t) => {
     ~f_tpat=visit(x => TPat(x), x => Option.value_exn(Any.is_tpat(x))),
     ~f_mod=visit(x => Mod(x), x => Option.value_exn(Any.is_mod(x))),
     ~f_sig=visit(x => Sig(x), x => Option.value_exn(Any.is_sig(x))),
+    ~f_hyp=visit(x => Hyp(x), x => Option.value_exn(Any.is_hyp(x))),
     ~f_mpat=visit(x => MPat(x), x => Option.value_exn(Any.is_mpat(x))),
     ~f_rul=visit(x => Rul(x), x => Option.value_exn(Any.is_rul(x))),
     ~f_label=visit(x => Label(x), x => Option.value_exn(Any.is_label(x))),
@@ -220,7 +222,6 @@ and visible = (cleanup, e: Exp.t): Exp.t =>
   | TypFun(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -267,21 +268,25 @@ let guard = limit => {
    the regular walk so binders, variant names and pieces count too. */
 let rec check_syntax = (check, node: Any.t) => {
   check();
+  let simple = ty =>
+    switch (Typ.written_term(ty)) {
+    | List(_)
+    | Arrow(_)
+    | TypTuple(_)
+    | TypParamAp(_)
+    | ProdExtension(_)
+    | Parens(_)
+    | Projector(_)
+    | Atom(_)
+    | Label(_)
+    | Deferral
+    | DrvQuoteTy(_)
+    | Var(_) => true
+    /* Other forms need the full syntax walk to count binders, labels and pieces. */
+    | _ => false
+    };
   switch (node) {
-  | Typ(
-      {
-        term:
-          List(_) | Arrow(_) | TypTuple(_) | TypParamAp(_) | ProdExtension(_) |
-          Parens(_) |
-          Projector(_) |
-          Atom(_) |
-          Label(_) |
-          Deferral |
-          DrvQuoteTy(_) |
-          Var(_),
-        _,
-      } as t,
-    ) =>
+  | Typ(t) when simple(t) =>
     List.iter(TypWalk.parts(t), ~f=t => check_syntax(check, Typ(t)))
   | _ =>
     ignore(
@@ -312,6 +317,7 @@ let prepare = (~cleanup, ~check, ~syntax, node) => {
     ~f_tpat=step,
     ~f_mod=step,
     ~f_mpat=step,
+    ~f_hyp=step,
     ~f_sig=step,
     ~f_rul=step,
     ~f_label=
@@ -465,48 +471,63 @@ let sequence = (limit, node: Any.t): option(sequence) => {
         }),
       s => Unlabeled(p(s)),
     )
-  | Typ({ term: Prod(xs), annotation }) =>
-    make(
-      ~least=1,
-      xs,
-      ys =>
-        Typ({
-          term: Prod(ys),
-          annotation: ann(annotation),
-        }),
-      s => Unlabeled(t(s)),
-    )
-  | Typ({ term: TypTuple(xs), annotation }) =>
-    make(
-      ~least=1,
-      xs,
-      ys =>
-        Typ({
-          term: TypTuple(ys),
-          annotation: ann(annotation),
-        }),
-      t,
-    )
-  | Typ({ term: Sum(xs), annotation }) =>
-    make(
-      xs,
-      ys =>
-        Typ({
-          term: Sum(ys),
-          annotation: ann(annotation),
-        }),
-      s => ConstructorMap.Variant(s, ConstructorMap.empty_variant_ann, None),
-    )
-  | Typ({ term: Sig(sig_), annotation }) =>
-    make(
-      Sig.items(sig_),
-      ys =>
-        Typ({
-          term: Sig(Open(ys)),
-          annotation: ann(annotation),
-        }),
-      s => IdTagged.fresh(Invalid(s): Sig.term),
-    )
+  | Typ(ty) =>
+    let annotation = Grammar.written(ty).annotation;
+    switch (Typ.written_term(ty)) {
+    | Prod(xs) =>
+      make(
+        ~least=1,
+        xs,
+        ys =>
+          Typ(
+            Grammar.typ({
+              term: Prod(ys),
+              annotation: ann(annotation),
+            }),
+          ),
+        s => Unlabeled(t(s)),
+      )
+    | TypTuple(xs) =>
+      make(
+        ~least=1,
+        xs,
+        ys =>
+          Typ(
+            Grammar.typ({
+              term: TypTuple(ys),
+              annotation: ann(annotation),
+            }),
+          ),
+        t,
+      )
+    | Sum(xs) =>
+      make(
+        xs,
+        ys =>
+          Typ(
+            Grammar.typ({
+              term: Sum(ys),
+              annotation: ann(annotation),
+            }),
+          ),
+        s =>
+          ConstructorMap.Variant(s, ConstructorMap.empty_variant_ann, None),
+      )
+    | Sig(sig_) =>
+      make(
+        Sig.items(sig_),
+        ys =>
+          Typ(
+            Grammar.typ({
+              term: Sig(Open(ys)),
+              annotation: ann(annotation),
+            }),
+          ),
+        s => IdTagged.fresh(Invalid(s): Sig.term),
+      )
+    /* Only the collections above can be shortened by omitting entries. */
+    | _ => None
+    };
   | Exp({ term: Module(xs), annotation }) =>
     make(
       xs,
@@ -659,8 +680,13 @@ let token = (node: Any.t): option((string, int => Any.t)) => {
   | Exp({ term: Undefined, _ }) => cut(exp, Token.undefined)
   | Pat({ term: Var(s) | Constructor(s, _) | LabelLit(s), _ }) =>
     cut(pat, s)
-  | Typ({ term: Var(x), _ }) => cut(typ, TyVar.written(x))
-  | Typ({ term: Label(s), _ }) => cut(typ, s)
+  | Typ(ty) =>
+    switch (Typ.written_term(ty)) {
+    | Var(x) => cut(typ, TyVar.written(x))
+    | Label(s) => cut(typ, s)
+    /* Only names and labels supply a single string to truncate. */
+    | _ => None
+    }
   | TPat({ term: Var(x), _ }) =>
     cut(
       s => TPat(TPat.fresh(Var(TyVar.of_written(s)))),
@@ -827,26 +853,18 @@ let group = (~cleanup, ~first, ~enclosed, room, budget, width, node, offer) => {
     };
   };
 
-  switch (sequence(room, node), first, node) {
+  switch (sequence(room, node), first, Any.is_module_or_sig(node)) {
   | (None, _, _)
   /* A single declaration has no following items to elide. Its name
      and body can take the remaining space like any other slots. */
-  | (
-      Some({ count: 1, _ }),
-      _,
-      Exp({ term: Module(_), _ }) | Typ({ term: Sig(_), _ }),
-    ) => (
+  | (Some({ count: 1, _ }), _, true) => (
       false,
       trial(~complete=true, node),
     )
   /* A run of declarations keeps a prefix of whole items. Opening
      individual slots would produce a row of identical ellipses, or a
      declaration with just its type missing. */
-  | (
-      Some({ count, build, _ }),
-      _,
-      Exp({ term: Module(_), _ }) | Typ({ term: Sig(_), _ }),
-    ) =>
+  | (Some({ count, build, _ }), _, true) =>
     if (count == 0
         || !
              batch(~cleanup, room, budget, width, offer, count, n =>
@@ -980,11 +998,23 @@ let shorten = (~show_implicit_quantifiers=true, ~render, available, root) => {
           Poly.(cleanup != Syntax) ? Pat(pattern(p)) : original,
         )
       | Mod(item) => (cleanup, Mod(Mod.module_item_as_written(item)))
+      /* The last member can force a binder around the whole signature
+         to name an outer T apart from its own T. Guard the scope before
+         choosing names. If it is too large even for this trial, mark
+         the scope as a whole instead of guessing the spelling of a prefix. */
+      | Typ(t) when Poly.(cleanup != Syntax) && TermBase.holds_other_terms(t) => (
+          Syntax,
+          switch (whole(~cleanup=Syntax, limit, original)) {
+          | None => hole(original)
+          | Some(_) => Typ(Typ.written_apart(Typ.cut_to_show(t)))
+          },
+        )
       | Typ(_) => (Syntax, original)
       | TPat(_)
       | Rul(_)
       | Drv(_)
       | Sig(_)
+      | Hyp(_)
       | MPat(_)
       | Label(_)
       | Any(_) => (cleanup, original)
@@ -1085,13 +1115,23 @@ let shorten = (~show_implicit_quantifiers=true, ~render, available, root) => {
                       credit,
                     )) {
                 remaining := 0;
-                /* A list prefix, like a cut token, can spend unused room.
+                /* A sequence prefix, like a cut token, can spend unused room.
                    Credit the columns it took in this very context. */
                 let retry =
                   switch (slot.shown) {
                   /* Leave an opened field to its own pending retries. */
-                  | Exp({ term: ListLit(_), _ }) =>
+                  | Exp({ term: ListLit(_) | Tuple(_) | Module(_), _ })
+                  | Pat({ term: ListLit(_) | Tuple(_), _ }) =>
                     phys_equal(pending, cut_short^)
+                  | Typ(ty) =>
+                    switch (Typ.written_term(ty)) {
+                    | Prod(_)
+                    | TypTuple(_)
+                    | Sum(_)
+                    | Sig(_) => phys_equal(pending, cut_short^)
+                    /* Without a collection to reopen, retry only a token. */
+                    | _ => Option.is_some(token(slot.shown))
+                    }
                   | x => Option.is_some(token(x))
                   };
                 if (budget < limit && retry) {

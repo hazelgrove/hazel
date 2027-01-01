@@ -98,20 +98,16 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
     let subst =
       TypWalk.once_in_term((_, typ) => Typ.subst(s, tpat, typ), Fn.id);
     let envs = ref(Id.Map.empty);
-    let rec go_env = (env: Environment.t(t)): Environment.t(t) =>
-      switch (env) {
-      | Empty => Empty
-      | E({ id, binding: (name, value), prev_env, cached_search_tree: _ }) =>
-        switch (Id.Map.find(envs^, id)) {
-        | Some(env) => env
-        | None =>
-          let env' =
-            Environment.extend(~id, go_env(prev_env), (name, go(value)));
-          envs := Id.Map.set(envs^, ~key=id, ~data=env');
-          env';
-        }
-      }
-    and in_env = env => into_closures ? go_env(env) : env
+    let once = (id, rebuild) =>
+      switch (Id.Map.find(envs^, id)) {
+      | Some(env) => env
+      | None =>
+        let env = rebuild();
+        envs := Id.Map.set(envs^, ~key=id, ~data=env);
+        env;
+      };
+    let rec in_env = env =>
+      into_closures ? Environment.map(~once, go, env) : env
     and go = exp =>
       Exp.map_term(
         ~f_typ=(_, typ) => subst(typ),
@@ -159,7 +155,6 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
             | Seq(_)
             | Let(_)
             | Theorem(_)
-            | ProofObject(_)
             | Forall(_)
             | Ap(_)
             | BuiltinFun(_)
@@ -273,8 +268,8 @@ let rec constructor_type = (d: t): option(Typ.t) =>
   switch (term_of(d)) {
   | Constructor(_, Some(Some(ty))) => Some(ty)
   | TypAp(d, tau) =>
-    switch (constructor_type(d)) {
-    | Some({ term: Poly(tpat, body), _ }) =>
+    switch (Option.map(constructor_type(d), ~f=Typ.written_term)) {
+    | Some(Poly(tpat, body)) =>
       let (binders, args) = type_args(tpat, tau);
       Some(Typ.subst_many(args, binders, body));
     /* It takes no type. */
@@ -422,15 +417,12 @@ let rec comparable = (values: list(t)): bool =>
       let read = (term: term) =>
         switch (term) {
         | Constructor(_, Some(Some(ty))) => Some((ty, None))
-        | Ap(
-            _,
-            {
-              term: Constructor(c, Some(Some({ term: Arrow(_, ty), _ }))),
-              _,
-            },
-            arg,
-          ) =>
-          Some((ty, Some((c, arg))))
+        | Ap(_, { term: Constructor(c, Some(Some(schema))), _ }, arg) =>
+          switch (Typ.written_term(schema)) {
+          | Arrow(_, ty) => Some((ty, Some((c, arg))))
+          /* Only an arrow schema gives the result of a constructor application. */
+          | _ => None
+          }
         | _ => None
         };
       Option.exists(
@@ -494,7 +486,6 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (Var(_), _)
   | (Let(_), _)
   | (Theorem(_), _)
-  | (ProofObject(_), _)
   | (Forall(_), _)
   | (FixF(_), _)
   | (TyAlias(_), _)
@@ -579,32 +570,8 @@ let rec poly_equal = (d1, d2): option(bool) => {
      values needs only the value members, matched by name. */
   | (Module(items1), Module(items2)) =>
     let* pairs = Mod.paired_bindings(items1, items2);
-    List.fold_left(
-      ~f=
-        (eq, (_, (v1, v2))) => {
-          let* eq = eq;
-          let+ v_eq = poly_equal(v1, v2);
-          eq && v_eq;
-        },
-      ~init=Some(true),
-      pairs,
-    );
+    ListUtil.forall_opt(((_, (v1, v2))) => poly_equal(v1, v2), pairs);
   | (Module(_), _) => None
   | (ModuleExp(_), _) => None
   };
 };
-
-let rec with_items_in_front = (items: list(Mod.t), rest: t): t =>
-  switch (rest.term) {
-  | Module(rest_items) => {
-      ...rest,
-      term: Module(Mod.in_front(items, ~rest=rest_items)),
-    }
-  /* The environment is that of the later items of a module that is stuck, and has
-     names that [items] may mention otherwise: they ran before it. */
-  | Closure(env, d) =>
-    with_items_in_front(items, Substitution.in_exp(env, d))
-  /* Transition.re gives it a module, or one in a closure, and the rules of those
-     two make nothing else of them. */
-  | _ => failwith("DHExp.with_items_in_front: not a module")
-  };

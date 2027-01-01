@@ -789,6 +789,22 @@ module View = {
       }
     };
 
+  /* True when a click location falls within the measured extent of
+     the current selection (approximated by its first/last pieces).
+     Right-click uses this to keep the selection alive so the context
+     menu's Cut/Copy can act on it. */
+  let click_in_selection =
+      (~selection: Segment.t, ~measured: Measured.t, click: Point.t): bool =>
+    switch (selection) {
+    | [] => false
+    | [first, ..._] as content =>
+      switch (Measured.extent(first, List.last_exn(content), measured)) {
+      | None => false
+      | Some({ origin, last }) =>
+        Point.compare(click, origin) >= 0 && Point.compare(click, last) <= 0
+      }
+    };
+
   let view =
       (
         ~globals: Globals.t,
@@ -931,17 +947,6 @@ module View = {
           @ (
             switch (model.context_menu) {
             | Some(_) => [
-                /* Backdrop for scroll-close. Click handling is done via
-                   ContextMenuListener's document-level event listener. */
-                Node.div(
-                  ~attrs=[
-                    Attr.classes(["context-menu-backdrop"]),
-                    Attr.on_wheel_js_of_ocaml(_ =>
-                      inject(ContextMenu(ContextMenu.Model.Close))
-                    ),
-                  ],
-                  [],
-                ),
                 ContextMenu.view(
                   ~inject=perform_from_menu,
                   ~inject_menu=a => inject(ContextMenu(a)),
@@ -1013,7 +1018,6 @@ module View = {
         ),
         model.editor.syntax.projector_list,
       );
-    ProjectorView.ViewCache.log_frame();
     /* The nut-menu setting paints what was reused (frozen tint). Pending
      * evaluation highlights are transient progress feedback, so keep them on
      * while the worker is running. */
@@ -1066,34 +1070,6 @@ module View = {
         ? Some(Keyboard.mouse_modifier_chunk(globals.settings.core)) : None;
     };
 
-    /* True when a click location falls within the measured extent of
-       the current selection (approximated by its first/last pieces).
-       Right-click uses this to keep the selection alive so the context
-       menu's Cut/Copy can act on it. */
-    let click_in_selection = (click: Point.t): bool => {
-      let z = model.editor.state.zipper;
-      switch (z.selection.content) {
-      | [] => false
-      | [first, ..._] as content =>
-        let measured = model.editor.syntax.measured;
-        switch (
-          try(
-            Some((
-              Measured.find_p(first, measured),
-              Measured.find_p(List.last_exn(content), measured),
-            ))
-          ) {
-          | _ => None
-          }
-        ) {
-        | None => false
-        | Some((head, tail)) =>
-          Point.compare(click, head.origin) >= 0
-          && Point.compare(click, tail.last) <= 0
-        };
-      };
-    };
-
     let move_or_select = (mouse: Pointer.Event.t, pointer_id: int) =>
       switch (mouse) {
       | { button: Left, shift: Down, _ } =>
@@ -1140,7 +1116,11 @@ module View = {
             ),
           ]
           @ (
-            click_in_selection(loc(mouse))
+            click_in_selection(
+              ~selection=model.editor.state.zipper.selection.content,
+              ~measured=model.editor.syntax.measured,
+              loc(mouse),
+            )
               ? [] : [inject(Perform(Move(Point(loc(mouse), None))))]
           )
           @ [inject(ContextMenu(ContextMenu.Model.Toggle))],
@@ -1153,6 +1133,16 @@ module View = {
         /* Check how many clicks have happened recently
          * and cycle between options on-click */
         switch (click_count mod 3 + 1) {
+        | 1
+            when
+              click_count > 0
+              && Option.exists(
+                   List.last(model.editor.state.zipper.selection.content),
+                   ~f=Piece.is_sequence_separator,
+                 ) =>
+          /* A fourth click extends the statement to its sequence. */
+          MouseState.pointerdown_no_count(loc(mouse));
+          inject(Perform(Select(Term(Current))));
         | 1 =>
           /* prepare to drag if the mouse moves */
           PointerCapture.set(mouse.current_target, pointer_id);
@@ -1248,6 +1238,13 @@ module View = {
         Key.listener(~f=key =>
           switch (dispatch_key(model, key)) {
           | Escape(dir) => Effect.Many([Effect.Prevent_default, escape(dir)])
+          | Copy
+          | Cut
+              when
+                Haz3lcore.Selection.is_empty(
+                  model.editor.state.zipper.selection,
+                ) =>
+            Effect.Many([Effect.Prevent_default, Effect.Stop_propagation])
           | Copy =>
             Effect.Many([
               copy_selection(),
@@ -1298,6 +1295,7 @@ module View = {
         /* Tag the active cell so a sidebar jump can move DOM focus to it
            (see JsUtil.active_cell_id / FocusEffect). */
         selected ? Attr.id(JsUtil.active_cell_id) : Attr.empty,
+        WebUtil.writing_assistant_opt_out,
         key_handler_attr,
         Attr.on_contextmenu_js_of_ocaml(evt =>
           switch (Pointer.Event.mk(evt)) {

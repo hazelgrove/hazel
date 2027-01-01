@@ -50,6 +50,34 @@ let promise_law = {
   );
 };
 
+let member_reads = {
+  let cases = QuickAndSlow.aim(~minimum=1, "reads by case");
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=24,
+    ~aims=[cases],
+    "Reading a generated module member by its label gives that member",
+    QCheck.make(~print=Fn.id, Programs.gen_member_read),
+    src => {
+      let exp = Programs.parse(src);
+      if (Programs.has(
+            fun
+            | Match(_) => true
+            | _ => false,
+            exp,
+          )) {
+        QuickAndSlow.reach(cases);
+      };
+      let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+      let result =
+        Test_Evaluator_Prelude.(printed_with_ascriptions(evaluate(elab)));
+      List.is_empty(Statics.Map.error_ids(info))
+      && String.equal(result, "7")
+      || QCheck.Test.fail_report("Expected 7, got " ++ result);
+    },
+  );
+};
+
 /* N.T is String at the ascription outside the inner module. */
 let is_type_of_outer_module = () => {
   let (info_map, _) =
@@ -152,8 +180,9 @@ let test_spell_out = () => {
     ++ ty
     ++ " } in module N = { type U = String } in (1 : M.T)";
   edits_reach(modules("N.U"), spell, [modules("Int")]);
-  let proof = "module M = { let x = 1; type T = proof_of x == 1 end } in (? : M.T)";
-  edits_reach(proof, spell, [proof]);
+  let first = "module M = { type T = Int } in theorem t = (1 : ";
+  let theorem = ty => first ++ ty ++ ") == 1 in ()";
+  edits_reach(theorem("M.T"), spell, [theorem("Int")]);
   let parens = "module M = { type (T) = Int } in ";
   edits_reach(parens ++ "(1 : M.T)", spell, [parens ++ "(1 : Int)"]);
 };
@@ -320,6 +349,6 @@ let tests = (
       let start = "type T = Int in let x : T = 2 in ";
       reaches_shrink(start ++ "x + 2", start ++ "1 + 2");
     }),
-    ...promise_law,
+    ...member_reads @ promise_law,
   ],
 );

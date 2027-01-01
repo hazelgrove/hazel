@@ -19,14 +19,37 @@ let combine_result = (r1: match_result, r2: match_result): match_result =>
  * Collected during pattern matching when patterns are targeted. */
 type sample_closures = list((CallStack.t, int, int) => Sample.t);
 
+/* A failed head settles the match. An uncertain one still needs the
+   tail, which may rule out the arm. Visit the head first for probes. */
+let match_cons = (recur, p, tail, d) => {
+  let* (x, xs) = Unboxing.unbox(Cons, d);
+  switch (recur(p, x)) {
+  | DoesNotMatch => DoesNotMatch
+  | (Matches(_) | IndetMatch) as head => combine_result(head, tail(xs))
+  };
+};
+
+/* A literal has a known length. On an open list, compare its known
+   prefix before asking how long the tail is. */
+let rec match_list_lit = (recur, ps, d) =>
+  switch (ps, DHExp.term_of(d)) {
+  | ([p, ...ps], Cons(_)) =>
+    match_cons(
+      recur,
+      p,
+      xs => match_list_lit(recur, ps, Ascriptions.transition_multiple(xs)),
+      d,
+    )
+  /* For [] or a value without an exposed cons, unbox the length once. */
+  | _ =>
+    let* vs = Unboxing.unbox(ListLitn(List.length(ps)), d);
+    List.map2_exn(ps, vs, ~f=recur)
+    |> List.fold_left(~f=combine_result, ~init=Matches([]));
+  };
+
 /* Core pattern matching logic - just a switch on pattern structure */
 let match_pattern =
-    (
-      close_type,
-      recur: (Pat.t, DHExp.t) => match_result,
-      dp: Pat.t,
-      d: DHExp.t,
-    )
+    (recur: (Pat.t, DHExp.t) => match_result, dp: Pat.t, d: DHExp.t)
     : match_result =>
   switch (DHPat.term_of(dp)) {
   | Invalid(_)
@@ -37,18 +60,13 @@ let match_pattern =
     let V(_, kind) = Atom.unpack(c);
     let* d' = Unboxing.unbox(Atom(kind), d);
     Atom.equal(c, Atom.repack(kind, d')) ? Matches([]) : DoesNotMatch;
-  | ListLit(xs) =>
-    let* s' = Unboxing.unbox(ListLitn(List.length(xs)), d);
-    List.map2_exn(xs, s', ~f=recur)
-    |> List.fold_left(~f=combine_result, ~init=Matches([]));
-  | Cons(x, xs) =>
-    let* (x', xs') = Unboxing.unbox(Cons, d);
-    let* m_x = recur(x, x');
-    let* m_xs = recur(xs, xs');
-    Matches(m_x @ m_xs);
+  | ListLit(xs) => match_list_lit(recur, xs, d)
+  | Cons(x, xs) => match_cons(recur, x, recur(xs, _), d)
   | Constructor(ctr, _) =>
     let* () = Unboxing.unbox(SumNoArg(ctr), d);
     Matches([]);
+  | Qualified(_)
+  | TypeParams(_) => IndetMatch
   | Ap(c, p2) =>
     switch (Pat.ctr_name(c)) {
     | Some(ctr) =>
@@ -118,7 +136,7 @@ let match_pattern =
     };
   | Parens(p)
   | Projector(_, p) => recur(p, d)
-  | Asc(p, t1) => recur(p, Ascriptions.cast(d, close_type(t1)))
+  | Asc(p, t1) => recur(p, Ascriptions.cast(d, t1))
   };
 
 /* Record a sample closure if this pattern is targeted and matched */
@@ -153,7 +171,6 @@ let record_sample =
 /* Main matching function - coordinates pattern matching and sample recording */
 let rec matches_inner =
         (
-          close_type,
           targets: Sample.targets,
           sample_closures: ref(sample_closures),
           dp: Pat.t,
@@ -163,9 +180,9 @@ let rec matches_inner =
   let d = Ascriptions.transition_multiple(d);
   let pat_id = Pat.rep_id(dp);
   let maybe_spec = Id.Map.find(targets, pat_id);
-  let recur = matches_inner(close_type, targets, sample_closures);
+  let recur = matches_inner(targets, sample_closures);
 
-  let result = match_pattern(close_type, recur, dp, d);
+  let result = match_pattern(recur, dp, d);
   record_sample(sample_closures, pat_id, maybe_spec, d, result);
   result;
 };
@@ -176,10 +193,9 @@ type matches_and_samples = {
 };
 
 let matches =
-    (~close_type=t => t, targets: Sample.targets, dp: Pat.t, d: DHExp.t)
-    : matches_and_samples => {
+    (targets: Sample.targets, dp: Pat.t, d: DHExp.t): matches_and_samples => {
   let sample_closures = ref([]);
-  let result = matches_inner(close_type, targets, sample_closures, dp, d);
+  let result = matches_inner(targets, sample_closures, dp, d);
   {
     matches: result,
     samples: sample_closures^,

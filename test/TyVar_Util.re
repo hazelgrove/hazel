@@ -12,65 +12,49 @@ let renamed = (x: string, n: int): TyVar.t => {
   go([], 1);
 };
 
-/* A term with each type variable named as it is written, forgetting which
-   binding it names: for comparing against a term written in plain names,
-   where no two bindings in play share one. */
-let as_written = (x: TyVar.t): TyVar.t =>
-  TyVar.of_written(TyVar.written(x));
-
-let f_typ = (continue: Typ.t => Typ.t, ty: Typ.t): Typ.t =>
-  switch (ty.term) {
-  | Var(x) =>
-    continue({
-      ...ty,
-      term: Var(as_written(x)),
-    })
-  | TypeMember(r) => Typ.member_as_written(r)
-  | _ => continue(ty)
-  };
-
-let f_tpat = (continue: TPat.t => TPat.t, tp: TPat.t): TPat.t =>
-  continue(TPat.to_written(tp));
-
-/* [ty] with each free type variable named as it is written. A name that two of
-   them are written as stays apart: the plain name would not say which of the
-   two is meant. */
-let free_as_written = (ty: Typ.t): Typ.t => {
-  let free = Typ.free_vars(ty);
-  List.fold(
-    free,
-    ~init=ty,
-    ~f=(ty, x) => {
-      let name = TyVar.written(x);
-      List.count(free, ~f=y => String.equal(TyVar.written(y), name)) == 1
-        ? Typ.subst(
-            Var(TyVar.of_written(name)) |> Typ.temp,
-            Var(x) |> TPat.temp,
-            ty,
-          )
-        : ty;
-    },
-  );
-};
-
-/* Likewise, and with each binder in it and each mention of a signature's type
-   member as the name it is written as. */
-let typ_as_written = (ty: Typ.t): Typ.t => {
-  let ty = free_as_written(ty);
-  let apart =
-    List.filter(Typ.free_vars(ty), ~f=x =>
-      Option.is_none(TyVar.as_written(x))
+/* Expectations use plain names. Only forget sites when one spelling
+   denotes a single variable. Otherwise keep both binders and uses intact
+   and let Equality compare them under its scoped alpha renaming. */
+let as_written = (term: Any.t): Any.t => {
+  let map = f =>
+    Any.map_term(
+      ~f_typ=
+        TypWalk.once((go, ty) =>
+          switch (Typ.written_term(ty)) {
+          | Var(x) => Typ.with_term(ty, Var(f(x)))
+          | _ => go(ty)
+          }
+        ),
+      ~f_tpat=
+        (go, tp) =>
+          switch (tp.term) {
+          | Var(x) => {
+              ...tp,
+              term: Var(f(x)),
+            }
+          | _ => go(tp)
+          },
+      term,
     );
-  Typ.map_term(
-    ~f_typ=
-      (continue, ty) =>
-        switch (ty.term) {
-        | Var(x) when List.mem(apart, x, ~equal=TyVar.equal) => ty
-        | _ => f_typ(continue, ty)
-        },
-    ~f_tpat,
-    ty,
+  let names = Hashtbl.create((module String));
+  let shared = Hash_set.create((module String));
+  ignore(
+    map(x => {
+      let name = TyVar.written(x);
+      let first = Hashtbl.find_or_add(names, name, ~default=() => x);
+      if (!TyVar.equal(first, x)) {
+        Hash_set.add(shared, name);
+      };
+      x;
+    }),
   );
+  map(x => {
+    let name = TyVar.written(x);
+    Hash_set.mem(shared, name) ? x : TyVar.of_written(name);
+  });
 };
 
-let exp_as_written = (e: Exp.t): Exp.t => Exp.map_term(~f_typ, ~f_tpat, e);
+let typ_as_written = ty =>
+  as_written(Typ(ty)) |> Any.is_typ |> Option.value_exn;
+let exp_as_written = e =>
+  as_written(Exp(e)) |> Any.is_exp |> Option.value_exn;

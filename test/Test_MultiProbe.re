@@ -590,6 +590,117 @@ m.x # no probe #|},
 /* MODULE KEYWORD WITH SIGNATURE - probes should only appear on
  * the definition expression, not the signature or the body. */
 let module_sig_tests = [
+  test_case(
+    "A signature pattern has a type probe but no value probe",
+    `Quick,
+    () => {
+      let run = source => {
+        let z = Option.value_exn(Parser.to_zipper(~root=Exp, source));
+        let MakeTerm.{ term, _ } = MakeTerm.go(Zipper.unselect_and_zip(z));
+        let (info_map, _) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+        let syntax =
+          CachedSyntax.mk(
+            ~show_implicit_quantifiers=true,
+            z,
+            ~info_map,
+            ~dyn_map=Id.Map.empty,
+          );
+        let ids =
+          Id.Map.to_alist(info_map)
+          |> List.filter_map(~f=((id, i: Info.t)) =>
+               switch (i) {
+               | InfoPat(_) when !MultiProbe.can_sample(info_map, Some(i)) =>
+                 Some(id)
+               | _ => None
+               }
+             );
+        check(bool, source, true, !List.is_empty(ids));
+        List.iter(
+          ids,
+          ~f=id => {
+            check(
+              bool,
+              "no value",
+              false,
+              ProbePerform.can_probe(id, info_map),
+            );
+            check(
+              bool,
+              "a type",
+              true,
+              ProbePerform.can_statics(id, info_map),
+            );
+            let check_visible = (expected, z: Zipper.t) =>
+              check(
+                bool,
+                source,
+                expected,
+                switch (ProbeTargets.probe_status(id, info_map, z.refractors)) {
+                | Statics([_]) => true
+                | _ => false
+                },
+              );
+            let toggle = ProbePerform.toggle_statics(~syntax, id, info_map);
+            let shown = toggle(z);
+            check_visible(true, shown);
+            check_visible(false, toggle(shown));
+            let place = ProbePerform.place_statics_at(~syntax, id, info_map);
+            let placed = place(place(z));
+            check_visible(true, placed);
+            check_visible(
+              false,
+              ProbePerform.remove_statics_at(id, info_map, placed),
+            );
+          },
+        );
+      };
+      run("module M : { let x : Int } = { let x = 1 } in M.x");
+      run("type S = { module N : { let f : Bool } } in 0");
+    },
+  ),
+  test_case(
+    "Signature patterns have no sample, including under an ascription",
+    `Quick,
+    () => {
+      let source = "type S = { let empty : Int; module N : { let f : Bool } } in { let value = 0 }";
+      let (info, _) =
+        StandaloneProgram.statics_and_elab(AtOnce.exp(source));
+      let places =
+        Id.Map.to_alist(info)
+        |> List.filter_map(~f=((id, i: Info.t)) =>
+             switch (i) {
+             | InfoPat({ user_term: { term: Var(x), _ }, _ }) =>
+               Some((x, ProbePerform.can_probe(id, info)))
+             | InfoPat({ user_term: { term: Asc(_), _ }, _ }) =>
+               Some(("ascription", ProbePerform.can_probe(id, info)))
+             | _ => None
+             }
+           )
+        |> List.dedup_and_sort(~compare=Poly.compare);
+      check(
+        list(pair(string, bool)),
+        source,
+        [
+          ("ascription", false),
+          ("empty", false),
+          ("f", false),
+          ("value", true),
+        ],
+        places,
+      );
+    },
+  ),
+  test_probe_placement(
+    ~name="Type members do not supply value probes",
+    ~code=
+      {|{
+  type S = {
+    let x : Int # no probe #
+  };
+  let x = 1 # 1 #
+} # { type S = { let x : Int }; let x = 1 } #|},
+  ),
   test_probe_placement(
     ~name="Module keyword with sig - no probe on sig items or body",
     ~code=
@@ -671,14 +782,13 @@ in f(1, true)      # no probe #|},
   ),
 ];
 
-/* Whether a type probe can stand at each item of a module, by what the item
-   begins with. */
-let module_item_type_probe_tests = [
+/* Both controls are available on an item with a value. */
+let module_item_probe = (kind, can_probe) =>
   test_case(
-    "A type probe stands at a module's item that defines a value",
+    "A " ++ kind ++ " probe stands at a module's item that defines a value",
     `Quick,
     () => {
-      let program = "{ type T = Int; let x : T = 1; let f(y) = y; module N = { let z = 2 } }";
+      let program = "{ type T = Int; let x : T = 1; let f = fun n -> let y = n + 1 in y * 2; let g(y) = y; module N = { let z = 2 } }";
       let zipper = Option.value_exn(Parser.to_zipper(~root=Exp, program));
       let MakeTerm.{ term, _ } =
         MakeTerm.go(Zipper.unselect_and_zip(zipper));
@@ -689,11 +799,11 @@ let module_item_type_probe_tests = [
         |> List.filter_map(~f=((id, info: Info.t)) =>
              switch (info) {
              | InfoMod({ user_term: { term: ModType(_), _ }, _ }) =>
-               Some(("type", ProbePerform.can_statics(id, info_map)))
+               Some(("type", can_probe(id, info_map)))
              | InfoMod({ user_term: { term: ModLet(_), _ }, _ }) =>
-               Some(("let", ProbePerform.can_statics(id, info_map)))
+               Some(("let", can_probe(id, info_map)))
              | InfoMod({ user_term: { term: ModuleMod(_), _ }, _ }) =>
-               Some(("module", ProbePerform.can_statics(id, info_map)))
+               Some(("module", can_probe(id, info_map)))
              | _ => None
              }
            )
@@ -705,7 +815,10 @@ let module_item_type_probe_tests = [
         items,
       );
     },
-  ),
+  );
+let module_item_type_probe_tests = [
+  module_item_probe("type", ProbePerform.can_statics),
+  module_item_probe("value", ProbePerform.can_probe),
 ];
 
 let tests = [

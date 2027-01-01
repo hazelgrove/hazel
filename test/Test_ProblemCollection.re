@@ -889,6 +889,7 @@ let highest_decides = (sort: Language.Sort.t, ()) => {
   check_syntax_error(sort, [IsMulti, TypParseFailure], false);
   check_syntax_error(sort, [Redundant], false);
   check_syntax_error(sort, [CtrPatMissingArg("B")], false);
+  check_syntax_error(sort, [CtrExtraArg("B")], false);
   /* A higher-ranked static error hides the bad token. */
   check_syntax_error(sort, [BadToken("?"), Free("x")], false);
 };
@@ -1347,14 +1348,6 @@ let check_row_statuses = (~rows=".problem-row", code, expected) => {
 
 let test_warning_message = () => {
   check_row_statuses("let x = 1 in 2", ["Warning: Variable x is unused."]);
-  check_row_statuses(
-    "type T = T in 1",
-    ["Warning: Type T is defined as itself."],
-  );
-  check_row_statuses(
-    "let x : rec a -> a = ? in x",
-    ["Warning: Recursive type rec a is defined as itself."],
-  );
 };
 
 let tests = [

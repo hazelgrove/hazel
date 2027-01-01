@@ -116,6 +116,7 @@ module Stacks = {
         | TPat
         | Rul
         | Exp
+        | Hyp
         | MPat
         | Label => Precedence.concave_grout
         };

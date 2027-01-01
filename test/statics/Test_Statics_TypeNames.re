@@ -31,6 +31,7 @@ let types_of = (map: Statics.Map.t, exp: string): list(string) =>
     | InfoTPat(_)
     | InfoMod(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoLabel(_)
     | InfoDrv(_)
@@ -224,7 +225,7 @@ let design_tests =
           )
           ++ bind(c, "make(1)")
           ++ sprintf(" in (%s.read(%s.start), make(1).start)", c, c),
-          [(c ++ ".start", c ++ ".T"), ("make(1).start", "Int")],
+          [(c ++ ".start", c ++ ".T"), ("make(1).start", "make(1).T")],
           ~whole="(Int, Int)",
           ~value="(1, 1)",
         ),
@@ -323,9 +324,9 @@ let agreement_tests = [
     ],
   ),
   check(
-    "A module in a labeled tuple has no path, so its members stand alone",
+    "A module in a labeled tuple has a path, as one in a module has",
     "let p = (a={ type T = Int; let x : T = 1 }) in p.a.x",
-    [("p.a.x", "Int")],
+    [("p.a.x", "p.a.T")],
     ~whole="Int",
   ),
   check(
@@ -369,24 +370,29 @@ let print_tests = {
     );
   [
     test(
-      "Where an outer variable is written like a member, it is renamed",
+      "A definition sees the later member of the same name",
       "typfun T -> (? : { type U = T; type T = Int; let y : U; let z : T })",
-      "typfun T1 -> (?:{ type U = T1; type T = Int; let y:U; let z:T })",
+      "typfun T -> (?:{ type U = T; type T = Int; let y:U; let z:T })",
     ),
     test(
-      "Not where a binder inside has that name too",
+      "A nonrec definition can use the outer variable",
+      "typfun T -> (? : { type nonrec U = T; type T = Int; let y : U; let z : T })",
+      "typfun T -> (?:{ type nonrec U = T; type T = Int; let y:U; let z:T })",
+    ),
+    test(
+      "A binder inside can have that name too",
       "typfun T -> (? : { type U = (poly T -> T); type T = Int; let x : T })",
       "typfun T -> (?:{ type U = poly T -> T; type T = Int; let x:T })",
     ),
     test(
       "Where it is used in a signature in another",
       "typfun T -> (? : { let m : { let x : T }; type T = Int; let y : T })",
-      "typfun T1 -> (?:{ let m:{ let x:T1 }; type T = Int; let y:T })",
+      "typfun T -> (?:{ let m:{ let x:T }; type T = Int; let y:T })",
     ),
     test(
       "Where the member is a type function with a parameter of its name",
       "typfun T -> (? : { let a : T; type T(T) = [T]; let x : T(Bool) })",
-      "typfun T1 -> (?:{ let a:T1; type T = abs T -> [T]; let x:T(Bool) })",
+      "typfun T -> (?:{ let a:T; type T = abs T -> [T]; let x:T(Bool) })",
     ),
   ];
 };

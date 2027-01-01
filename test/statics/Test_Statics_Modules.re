@@ -157,7 +157,7 @@ let test_member_label_is_the_member =
       let projection =
         exp_infos_at(src, is_dot)
         |> List.for_all(~f=(info: Language.Info.exp) =>
-             switch (info.cls, Language.Typ.term_of(info.elab_syn_ty)) {
+             switch (info.cls, Language.Typ.written_term(info.elab_syn_ty)) {
              | (Exp(ModuleProjection), Atom(Int)) => true
              | _ => false
              }
@@ -457,7 +457,6 @@ let expressions_holding = (t: string): list((string, string)) => [
   ("later case rule", "case x | 0 => 0 | (y : " ++ t ++ ") => y end"),
   ("forall", "forall (y : " ++ t ++ ") -> true"),
   ("fix", "fix (y : " ++ t ++ ") -> y"),
-  ("theorem", "theorem (y : " ++ t ++ ") = true in 1"),
   ("use", "use " ++ t ++ " in 1"),
   ("let", "let y : " ++ t ++ " = x in y"),
   ("alias", "type A = " ++ t ++ " in x"),
@@ -475,8 +474,6 @@ let expressions_holding = (t: string): list((string, string)) => [
   ("sum type of one constructor", "(x : (+A(" ++ t ++ ")))"),
   ("tuple type", "(x : (Int, l = " ++ t ++ "))"),
   ("types side by side", "(x : (Int " ++ t ++ "))"),
-  ("proof type", "(x : proof_of (x : " ++ t ++ ") == x end)"),
-  ("proof", "proof_object (x : " ++ t ++ ") == x end"),
   ("label", "((x : " ++ t ++ ") = 1)"),
   ("label in a tuple", "((x : " ++ t ++ ") = 1, 2)"),
 ];
@@ -500,61 +497,6 @@ let test_paths_in_a_function_at_its_own_name =
          wants_module,
        )
      );
-
-/* A proof type is resolved where it is written, before statics reads the
-   expression in it. A module bound in that expression is the root of the paths
-   in its scope there, and not an outer one of its name. */
-let test_paths_in_a_proof_type =
-  [
-    ("let", t => "let m = { type T = " ++ t ++ " } in (1 : m.T)"),
-    ("module", t => "module m = { type T = " ++ t ++ " } in (1 : m.T)"),
-    ("fun", t => "(fun (m : { type T = " ++ t ++ " }) -> (1 : m.T))(?)"),
-    (
-      "the sugar for functions",
-      t => "let f(m : { type T = " ++ t ++ " }) : m.T = 1 in f(?)",
-    ),
-    ("case", t => "case ? | (m : { type T = " ++ t ++ " }) => (1 : m.T) end"),
-    (
-      "let in a module",
-      t => "{ let m = { type T = " ++ t ++ " }; let x : m.T = 1 }.x",
-    ),
-    (
-      "module in a module",
-      t => "{ module m = { type T = " ++ t ++ " }; let x : m.T = 1 }.x",
-    ),
-  ]
-  |> List.concat_map(~f=((binder, e)) => {
-       let in_proof = (~outer, ~inner) =>
-         "let m = { type T = "
-         ++ outer
-         ++ " } in fun (p : proof_of ("
-         ++ e(inner)
-         ++ "; true) end) -> p";
-       [
-         reports_errors(
-           0,
-           "A proof type's path reads the module bound inside it by " ++ binder,
-           in_proof(~outer="Bool", ~inner="Int"),
-         ),
-         reports_errors(
-           1,
-           "and not the outer one: " ++ binder,
-           in_proof(~outer="Int", ~inner="Bool"),
-         ),
-       ];
-     })
-  |> List.append([
-       reports_errors(
-         1,
-         "A recursive function's name in a proof type is not an outer module",
-         "let f = { type T = Int } in fun (p : proof_of (let f = fun x -> (1 : f.T) in true) end) -> p",
-       ),
-       reports_errors(
-         1,
-         "nor is one of two such functions",
-         "let f = { type T = Int } in fun (p : proof_of (let (f, g) = (fun x -> (1 : f.T), fun x -> 1) in true) end) -> p",
-       ),
-     ]);
 
 let test_paths_in_a_function_at_an_outer_module =
   expressions_holding("m.T")
@@ -585,7 +527,7 @@ let used_in_body = (source): list(string) => {
   | Fun(_, body, _, _) =>
     switch (Language.Id.Map.find(statics(e), Language.Exp.rep_id(body))) {
     | Some(InfoExp({ co_ctx, _ })) =>
-      co_ctx
+      co_ctx.uses
       |> List.map(~f=fst)
       |> List.dedup_and_sort(~compare=String.compare)
     | _ => Alcotest.fail("no expression info for the body of " ++ source)
@@ -627,12 +569,11 @@ let path_root_binding_site = (program: string, root: string): option(string) => 
     Language.Id.Map.fold(
       map, ~init=[], ~f=(~key as _, ~data as info: Language.Info.t, acc) =>
       switch (info) {
-      | InfoTyp({
-          user_term: { term: Var(x), _ },
-          expects: ProjectionExpected,
-          _,
-        })
-          when String.equal(Language.TyVar.written(x), root) => [
+      | InfoTyp({ user_term, expects: ProjectionExpected, _ })
+          when
+            Option.exists(Language.Typ.var_of(user_term), ~f=x =>
+              String.equal(Language.TyVar.written(x), root)
+            ) => [
           info,
           ...acc,
         ]
@@ -940,7 +881,7 @@ let test_error_shorthand_parameter_hole_does_not_assume =
 let is_atom_vs = (ana_cls, syn_cls, m: Language.Mark.t) =>
   switch (m) {
   | ExpectationMismatch({ ana, syn, _ }) =>
-    switch (Language.Typ.term_of(ana), Language.Typ.term_of(syn)) {
+    switch (Language.Typ.written_term(ana), Language.Typ.written_term(syn)) {
     | (Atom(a), Atom(s)) =>
       Language.Atom.equal_cls(a, ana_cls)
       && Language.Atom.equal_cls(s, syn_cls)
@@ -1194,7 +1135,7 @@ let test_item_scope_references_are_variables =
         |> List.concat_map(~f=((_, info: Language.Info.t)) =>
              switch (info) {
              | InfoMod({ scope_co_ctx, _ }) =>
-               List.concat_map(~f=snd, scope_co_ctx)
+               List.concat_map(~f=snd, scope_co_ctx.uses)
              | _ => []
              }
            );
@@ -1245,6 +1186,87 @@ let test_shadowing =
     {|{ let x = 1; let x = "hello" }|},
     Some(sig_([val_("x", string())])),
   );
+
+/* The signature exports each name once, from its last binding.
+   Even in a duplicate pattern the value comes from the last occurrence. */
+let last_bindings = {
+  /* Draw each item with the type of every binding, including occurrences
+     of the same name with different types. */
+  let integer = int();
+  let boolean = bool();
+  let arg = unknown(Internal);
+  let fn = arrow(arg, integer);
+  let nested = sig_([val_("a", integer)]);
+  let item =
+    QCheck.Gen.(
+      let name = oneof_list(Test_Statics_TypeEquality.labels);
+      let single = (ty, text) => map(x => (text(x), [(x, ty)]), name);
+      oneof([
+        map(
+          ((x, y)) =>
+            (
+              Printf.sprintf("let (%s: Int, %s: Bool) = (1, true)", x, y),
+              String.equal(x, y)
+                ? [(x, boolean)] : [(x, integer), (y, boolean)],
+            ),
+          pair(name, name),
+        ),
+        single(nested, x => "module " ++ x ++ " = { let a = 1 }"),
+        single(fn, f => "let " ++ f ++ "(a) = a + 1"),
+        single(arrow(arg, fn), f =>
+          Printf.sprintf("let %s(a)(%s) = %s + 1", f, f, f)
+        ),
+        /* The head of an application pattern binds nothing. */
+        single(integer, x => Printf.sprintf("let (%s(%s: Int)) = 1", x, x)),
+      ])
+    );
+  let program = items =>
+    "{ " ++ String.concat(~sep="; ", List.map(items, ~f=fst)) ++ " }";
+  QuickAndSlow.law(
+    ~quick=24,
+    ~count=100,
+    "exports keep their types and order until a later item shadows them",
+    QCheck.make(~print=program, QCheck.Gen.(list_size(1 -- 5, item))),
+    items => {
+      let bindings = List.map(items, ~f=snd);
+      let expected =
+        List.concat_mapi(
+          bindings,
+          ~f=(i, fields) => {
+            let later = List.concat(List.drop(bindings, i + 1));
+            List.filter(fields, ~f=((name, _)) =>
+              !List.Assoc.mem(later, name, ~equal=String.equal)
+            );
+          },
+        );
+      let expected =
+        expected_typ(
+          sig_(
+            List.map(expected, ~f=((name, ty: Language.Typ.t)) =>
+              switch (Language.Typ.written_term(ty)) {
+              | Sig(_) => mod_(name, ty)
+              | _ => val_(name, ty)
+              }
+            ),
+          ),
+        );
+      switch (type_of(parse_exp(program(items)))) {
+      | Some(actual) when typ_equal(expected, actual) => true
+      | (Some(_) | None) as actual =>
+        QCheck.Test.fail_report(
+          "expected "
+          ++ Language.Typ.pretty_print(expected)
+          ++ ", got "
+          ++ Option.value_map(
+               actual,
+               ~default="no type",
+               ~f=Language.Typ.pretty_print,
+             ),
+        )
+      };
+    },
+  );
+};
 
 /* Test type alias in module: the member keeps referring to the exported
    type member, which the signature binds. */
@@ -1687,7 +1709,11 @@ let test_type_member_mismatch_on_the_definition =
           marks_at(
             src,
             fun
-            | InfoTyp({ user_term: { term: Atom(Bool), _ }, _ }) => true
+            | InfoTyp({ user_term, _ }) =>
+              switch (Language.Typ.written_term(user_term)) {
+              | Atom(Bool) => true
+              | _ => false
+              }
             | _ => false,
           ),
         ),
@@ -2510,12 +2536,14 @@ let f : poly a -> {type T = Int; let v : a -> Int} =
 let m = f@<T> in
 m.v(1)|},
     fun
-    | ExpectationMismatch({
-        ana: { term: Var(t), _ },
-        syn: { term: Atom(Int), _ },
-        _,
-      }) =>
-      String.equal(Language.TyVar.written(t), "T")
+    | ExpectationMismatch({ ana, syn, _ }) =>
+      switch (
+        Language.Typ.written_term(ana),
+        Language.Typ.written_term(syn),
+      ) {
+      | (Var(t), Atom(Int)) => String.equal(Language.TyVar.written(t), "T")
+      | _ => false
+      }
     | _ => false,
   );
 
@@ -2751,7 +2779,10 @@ let test_member_before_type_member_mismatch =
     fun
     | ExpectationMismatch({ ana, syn, _ }) =>
       /* The outer `T`, by its name. */
-      switch (Language.Typ.term_of(ana), Language.Typ.term_of(syn)) {
+      switch (
+        Language.Typ.written_term(ana),
+        Language.Typ.written_term(syn),
+      ) {
       | (Var(t), Atom(Int)) => String.equal(Language.TyVar.written(t), "T")
       | _ => false
       }
@@ -2759,29 +2790,26 @@ let test_member_before_type_member_mismatch =
   );
 
 /* `y : T` means the outer `U`, Bool, whatever the inner signature names U. */
+let is_t_of = (name, ty) =>
+  switch (Language.Typ.written_term(ty)) {
+  | Path(Select(root, TypeStep, { term: Label("T"), _ })) =>
+    Option.exists(Language.Typ.var_of(root), ~f=m =>
+      String.equal(Language.TyVar.written(m), name)
+    )
+  | _ => false
+  };
+
 let test_nested_member_keeps_outer_meaning =
   single_mark_test(
     "A nested signature's member keeps the outer meaning of a name it shadows",
     {|type U = Bool in let g = fun (m : { type T = U; let f : { type U = Int; let y : T } }) -> (m.f.y : Int) in g|},
     /* `m.f.y` is `m.T`: the outer signature's `T`, which is the outer `U` */
     fun
-    | ExpectationMismatch({
-        ana: { term: Atom(Int), _ },
-        syn:
-          {
-            term:
-              Path(
-                Select(
-                  { term: Var(m), _ },
-                  TypeStep,
-                  { term: Label("T"), _ },
-                ),
-              ),
-            _,
-          },
-        _,
-      }) =>
-      String.equal(Language.TyVar.written(m), "m")
+    | ExpectationMismatch({ ana, syn, _ }) =>
+      switch (Language.Typ.written_term(ana)) {
+      | Atom(Int) => is_t_of("m", syn)
+      | _ => false
+      }
     | _ => false,
   );
 
@@ -2825,7 +2853,11 @@ let test_error_sig_module_member_roots_path =
     {|module P = { type U = Bool } in
 module M : { module P : { type U = Int }; let x : P.U } = { module P = { type U = Int }; let x = true } in
 M.x|},
-    is_int_vs(Bool),
+    fun
+    | Language.Mark.ExpectationMismatch({ ana, syn, _ }) =>
+      String.equal(Language.Typ.pretty_print(ana), "P.U")
+      && String.equal(Language.Typ.pretty_print(syn), "Bool")
+    | _ => false,
   );
 
 /* The middle of a path names a sub-module; only its end names a type. */
@@ -2840,14 +2872,13 @@ let f = fun (x : M.P.U) -> x in f|};
           (label: string, info: Language.Info.t)
           : option(option(Language.Message.t)) =>
         switch (info) {
-        | InfoTyp({
-            user_term:
-              { term: Path(Select(_, _, { term: Label(l), _ })), _ },
-            message,
-            _,
-          })
-            when String.equal(l, label) =>
-          Some(message)
+        | InfoTyp({ user_term, message, _ }) =>
+          switch (Language.Typ.written_term(user_term)) {
+          | Path(Select(_, _, { term: Label(l), _ }))
+              when String.equal(l, label) =>
+            Some(message)
+          | _ => None
+          }
         | _ => None
         };
       switch (
@@ -2936,13 +2967,13 @@ f({ let x = 1; type x = { type U = Bool } })(true)|},
     Some(bool()),
   );
 
-/* `type T = T` is read as `rec T -> T`; unrolling it makes no progress. */
+/* `type T = Id(T)` is an error, and T is unknown. */
 let test_self_looping_type_member_is_a_mismatch =
   has_mark_test(
-    "A self-looping type member checked against a signature is a mismatch",
-    {|let g = fun (m : { type T = T; let v : T }) -> (m.v : { let q : Int }) in g|},
+    "A type member that is only itself is an error, and fits any type",
+    {|type Id(a) = a in let g = fun (m : { type T = Id(T); let v : T }) -> (m.v : { let q : Int }) in g|},
     fun
-    | Language.Mark.ExpectationMismatch(_) => true
+    | Language.Mark.TypOnlyItself("T") => true
     | _ => false,
   );
 
@@ -3083,8 +3114,8 @@ y && true|},
 
 /* ===== CLOSED SIGNATURES ===== */
 
-/* `f@<T>` into `{ let v : a; type T = a }`: the member T is written in terms
-   of the applied T, not of itself. */
+/* In `f@<T>` the member T is defined by the applied T. Give that outer
+   parameter its own name in the expectation so a self-reference fails. */
 let test_type_argument_in_own_definition_not_captured =
   fully_consistent_typecheck(
     "A type argument substituted into a same-named member's own definition is not captured",
@@ -3093,10 +3124,10 @@ let test_type_argument_in_own_definition_not_captured =
 typfun T -> f@<T>|},
     Some(
       poly(
-        TPat.var("T"),
+        TPat.var("a"),
         arrow(
-          var("T"),
-          closed_sig_([val_("v", var("T")), type_("T", var("T"))]),
+          var("a"),
+          closed_sig_([val_("v", var("a")), type_("T", var("a"))]),
         ),
       ),
     ),
@@ -3150,7 +3181,11 @@ let test_rec_signature_binder_is_closed =
    not fit, here all of it. */
 let is_annotation: Language.Info.t => bool =
   fun
-  | InfoTyp({ user_term: { term: Atom(Bool), _ }, _ }) => true
+  | InfoTyp({ user_term, _ }) =>
+    switch (Language.Typ.written_term(user_term)) {
+    | Atom(Bool) => true
+    | _ => false
+    }
   | _ => false;
 
 let test_annotated_member_checked_against_signature =
@@ -3570,7 +3605,7 @@ let test_duplicate_value_member_on_later_item =
           |> Option.map(~f=Language.Sig.member_of_item)
         ) {
         | Some(Some(Val("x", ty))) =>
-          switch (Language.Typ.term_of(ty)) {
+          switch (Language.Typ.written_term(ty)) {
           | Atom(Bool) => true
           | _ => false
           }
@@ -3793,22 +3828,7 @@ let test_member_through_path_mismatch_names_path =
     "A member read through its path reports the path in a mismatch",
     {|module M = { type T = Bool; let x : T = true } in M.x + 1|},
     fun
-    | ExpectationMismatch({
-        syn:
-          {
-            term:
-              Path(
-                Select(
-                  { term: Var(m), _ },
-                  TypeStep,
-                  { term: Label("T"), _ },
-                ),
-              ),
-            _,
-          },
-        _,
-      }) =>
-      String.equal(Language.TyVar.written(m), "M")
+    | ExpectationMismatch({ syn, _ }) => is_t_of("M", syn)
     | _ => false,
   );
 
@@ -4033,13 +4053,13 @@ let typ_infos_at =
   | infos => infos
   };
 let is_root = (name, info: Language.Info.typ) =>
-  switch (info.user_term.term, info.expects) {
+  switch (Language.Typ.written_term(info.user_term), info.expects) {
   | (Var(x), ProjectionExpected | EntryExpected) =>
     String.equal(Language.TyVar.written(x), name)
   | _ => false
   };
 let is_path_to = (label, info: Language.Info.typ) =>
-  switch (info.user_term.term) {
+  switch (Language.Typ.written_term(info.user_term)) {
   | ProdProjection(_, { term: Label(l), _ })
   | Path(Select(_, _, { term: Label(l), _ })) => String.equal(l, label)
   | _ => false
@@ -4155,7 +4175,8 @@ let test_projection_carriers = [
     () => {
       let src = {|module M = { module P = ? } in let x : M.P.T = 1 in x|};
       switch (message_at(src, is_path_to("P"))) {
-      | Some(TypOk(ModulePath({ signature: { term: Unknown(_), _ }, _ }))) =>
+      | Some(TypOk(ModulePath({ signature, _ })))
+          when Language.Typ.written_unknown(signature) =>
         ()
       | _ => Alcotest.fail(src)
       };
@@ -4184,7 +4205,8 @@ let test_module_path_root_messages =
       | _ => Alcotest.fail("M is not described as a module")
       };
       switch (message_at({|fun m -> let x : m.T = 1 in x|}, is_root("m"))) {
-      | Some(TypOk(ModulePath({ signature: { term: Unknown(_), _ }, _ }))) =>
+      | Some(TypOk(ModulePath({ signature, _ })))
+          when Language.Typ.written_unknown(signature) =>
         ()
       | _ => Alcotest.fail("m is not described as a possible module")
       };
@@ -4194,7 +4216,13 @@ let test_module_path_root_messages =
           is_root("pt"),
         )
       ) {
-      | Some(TypOk(TypeAlias(_, { term: Prod(_), _ }))) => ()
+      | Some(TypOk(TypeAlias(_, ty)))
+          when
+            switch (Language.Typ.written_term(ty)) {
+            | Prod(_) => true
+            | _ => false
+            } =>
+        ()
       | _ => Alcotest.fail("pt is not described as an alias of a tuple")
       };
       switch (
@@ -4203,7 +4231,13 @@ let test_module_path_root_messages =
           is_root("MT"),
         )
       ) {
-      | Some(TypOk(TypeAlias(_, { term: Sig(_), _ }))) => ()
+      | Some(TypOk(TypeAlias(_, ty)))
+          when
+            switch (Language.Typ.written_term(ty)) {
+            | Sig(_) => true
+            | _ => false
+            } =>
+        ()
       | _ => Alcotest.fail("MT is not described as an alias of a signature")
       };
     },
@@ -4484,7 +4518,7 @@ let test_sig_type_members_by_definition =
         signature,
         parse_typ(field),
         {
-          switch (closed_typ(signature).term) {
+          switch (Language.Typ.written_term(closed_typ(signature))) {
           | Sig(s) =>
             Language.Sig.find_value(Language.Typ.sig_members(s), "x")
             |> Option.value_exn
@@ -4580,25 +4614,35 @@ let test_sig_module_unknown =
     {|module M : { module N } = { module N = { let x = 1 } } in M.N.x + 1|},
   );
 
-let test_sig_shadowing_does_not_capture_outer_poly =
+let test_sig_type_shadows_parameter =
   reports_errors(
-    1,
-    "A signature's type member does not capture a type parameter around it that an earlier member names",
+    0,
+    "A signature's type member hides an outer parameter in an earlier type member",
     {|let f : poly a -> { type F(b) = (a, b); type a = Bool; type G(b) = F(b); let x : G(String) } = typfun a -> { type F(b) = (a, b); type a = Bool; type G(b) = F(b); let x = (true, "hi") } in (f@<Int>).x|},
   );
 
-let test_sig_shadowing_does_not_capture_outer_sig_member =
+let test_sig_type_shadows_outer_member =
   fully_consistent_typecheck(
-    "A signature's type member does not capture one of the signature around it that an earlier member names",
-    {|let m : { type T = Int; let n : { type A = T; type T = Bool; type C = A; let x : C } } = { type T = Int; let n = { type A = T; type T = Bool; type C = A; let x = 1 } } in m.n.x + 1|},
-    Some(int()),
+    "An earlier type member sees the local type in a nested signature",
+    {|let m : { type T = Int; let n : { type A = T; type T = Bool; type C = A; let x : C } } = { type T = Int; let n = { type A = T; type T = Bool; type C = A; let x = true } } in m.n.x|},
+    Some(bool()),
   );
 
-let test_sig_unbound_not_captured_by_later_member =
-  reports_errors(
-    1,
-    "A name that a signature's type member leaves unbound is not one declared below it",
-    {|type S = { type A = B; type B = Int; type C = A; let x : C } in fun (m : S) -> (m.x : Bool)|},
+let test_sig_type_refers_forward =
+  Alcotest.test_case(
+    "A later type determines the mismatch at a use of the earlier one",
+    `Quick,
+    () => {
+      let source = {|type S = { type A = B; type B = Int; type C = A; let x : C } in fun (m : S) -> (m.x : Bool)|};
+      let check = (where, marks) =>
+        Alcotest.(check(list(string)))(
+          where,
+          ["ExpectationMismatch"],
+          List.map(marks, ~f=Language.Mark.Variants.to_name),
+        );
+      check("at m.x", marks_at(source, is_dot));
+      check("in the whole program", marks_of(source));
+    },
   );
 
 let test_sig_recursive_sig_member =
@@ -4798,7 +4842,9 @@ let test_nested_module_definitions_checked_once = {
    signature, so it is the member's definition. */
 let test_sig_type_member_in_scope =
   Alcotest.test_case(
-    "a signature's type member is in scope in the items after it", `Quick, () =>
+    "a signature's type member scopes over type items and later values",
+    `Quick,
+    () =>
     List.iter(
       [
         (
@@ -4834,19 +4880,19 @@ let test_sig_type_member_in_scope =
           "Int",
           {|type T = Bool in module M : { type T = Int; let x : T } = { type T = Int; let x = 3 } in M.x|},
         ),
-        /* [U] is the outer [T], also where the member [T] shadows it */
+        /* The local [T] is visible in the earlier definition of [U]. */
         (
-          "Bool",
-          {|type T = Bool in module M : { type U = T; type T = Int; let x : U; let y : T } = { type U = T; type T = Int; let x = true; let y = 3 } in M.x && true|},
+          "Int",
+          {|type T = Bool in module M : { type U = T; type T = Int; let x : U; let y : T } = { type U = T; type T = Int; let x = 2; let y = 3 } in M.x + 1|},
         ),
         (
           "Bool",
           {|type T = Bool in type U = T in let m : { type T = Int; let x : U; let y : T } = { type T = Int; let x = true; let y = 2 } in m.x && true|},
         ),
-        /* a nested signature sees the outer signature's members */
+        /* The nested signature has its own group. */
         (
-          "Int",
-          {|module M : { type T = Int; let n : { type U = T; type T = Bool; let y : U; let z : T } } = { type T = Int; let n = { type U = T; type T = Bool; let y = 3; let z = true } } in M.n.y|},
+          "Bool",
+          {|module M : { type T = Int; let n : { type U = T; type T = Bool; let y : U; let z : T } } = { type T = Int; let n = { type U = T; type T = Bool; let y = false; let z = true } } in M.n.y|},
         ),
         (
           "(Bool, Int)",
@@ -5037,6 +5083,7 @@ let test_sig_let_name =
           ana: bool,
           syn: int,
           written_size: None,
+          is_undecided: false,
         });
       List.iter(
         [
@@ -5277,103 +5324,6 @@ let test_sig_base_type_item_not_exported =
     },
   );
 
-let test_proof_escape =
-  Alcotest.test_case(
-    "A proof in a result type cannot outlive the value it names",
-    `Quick,
-    () => {
-      let escapes = (name, source) => {
-        let names =
-          marks_of(source)
-          |> List.filter_map(
-               ~f=
-                 fun
-                 | Language.Mark.ProofEscapes(x) => Some(x)
-                 | _ => None,
-             )
-          |> List.dedup_and_sort(~compare=String.compare);
-        Alcotest.(check(list(string)))(source, [name], names);
-      };
-      List.iter(
-        [
-          "let x=true in {type T=proof_of x end}",
-          "fun (x : Int, p : proof_of (let g(y) = 1 in x) == 1 end) -> p",
-          "let m = (let x=true in { type T = proof_of x end;let a=1}) in let x=false in (m : {type T=proof_of x end;let a:Int}).a",
-          "fun (x:Bool) -> {type T=proof_of x end}",
-          "case true | x => {type T=proof_of x end} end",
-          "{let x=true;type T=proof_of x end}",
-          "{let x=true;module I={type T=proof_of x end}}",
-          "({let x=true;type T=proof_of x end}:{let x:Bool;type T=proof_of x end}).x",
-          "type S = { let x : Bool; type P = proof_of x end } in 1",
-          "let x=true in type P=proof_of x end in (?:P)",
-          "let x=true in theorem p=x in p",
-          "module x={let y=true} in {type T=proof_of x.y end}",
-          "let (x,y)=(true,1) in [{type T=proof_of x end}]",
-          "let x=true in proof_object x end :: []",
-          "let x=true in (fun (a:proof_of x end) -> a)",
-          "let x=true in type P=proof_of x end in fun x -> (?:P)",
-        ],
-        ~f=escapes("x"),
-      );
-      List.iter(
-        [
-          "module M = { let y = true } in { type T = proof_of M.y end }",
-          "module M = { type T = Bool } in type N = Int in let p : proof_of module N = M in (true : N.T) == true end = ? in p",
-          "{ module M = { let y = true }; type T = proof_of M.y end }",
-          "type S = { module M : { let y : Bool }; type P = proof_of M.y end } in 1",
-          "module M = { let y = true } in (?:proof_of M.y end)",
-          "module M = { let y = true } in let f=fun v -> (?:proof_of M.y end) in f",
-        ],
-        ~f=escapes("M"),
-      );
-      escapes(
-        "N",
-        "module M = { let y = true } in module N=M in {type T=proof_of N.y end}",
-      );
-      List.iter(
-        [
-          "module M = { let y = true } in {type T=proof_of (module M={let y=false} in M.y) end}",
-          "module M = { type T = Bool } in {type P = proof_of (true : M.T) end}",
-          "let m = { type T = Bool } in {type P = proof_of (true : m.T) end}",
-          "module M = { let y = true } in type S=+M in {type P = proof_of M==M end}",
-          "let x = true in ({ type T = proof_of x end; let a = 1 } : { type T = proof_of x end; let a : Int }).a",
-          "let x = true in let n = {type P=proof_of x end;let a=5} in let f = fun (m : {type P = proof_of x end; let a:Int}) -> m.a in let x = false in f(n)",
-          "let x=true in let m = {type T=proof_of x end} in let n = (let x=false in m) in 1",
-          "let x=true in {type T=proof_of (let x=false in x) end}",
-          "let x=true in ({let f=fun (y:proof_of x end) -> y;let z=3}).z",
-          "let x=true in type P=proof_of x end in let f=fun x -> (?:P) in 0",
-        ],
-        ~f=source =>
-        Alcotest.(check(int))(source, 0, List.length(marks_of(source)))
-      );
-    },
-  );
-
-let test_proof_of_binding_scoping =
-  Alcotest.test_case(
-    "proof_of types resolve pattern, function-sugar, ModuleExp, and unit-tuple bindings like statics",
-    `Quick,
-    () => {
-      List.iter(
-        [
-          "let m = { type T = Int } in fun (p : proof_of ((fun (m : { type T = Bool }, x : m.T) -> x)({ type T = Bool }, true)) end) -> p",
-          "let m = { type T = Int } in fun (p : proof_of (let f(x : m.T)(m : { type T = Bool }) : m.T = true in f(1)({ type T = Bool })) end) -> p",
-          "let m = { type T = () } in type P = proof_of (let m = (() : m.T) in true) end in let m = { type T = Int } in fun (p : P) -> p",
-        ],
-        ~f=prog =>
-        Alcotest.(check(int))(prog, 0, List.length(marks_of(prog)))
-      );
-      List.iter(
-        [
-          "let m = { type T = Bool } in fun (p : proof_of ((fun (m : { type T = Int }, x : m.T) -> x)({ type T = Int }, true)) end) -> p",
-          "module M = { type T = Int } in fun (p : proof_of (module M = fun x -> (1 : M.T) in true) end) -> p",
-        ],
-        ~f=prog =>
-        Alcotest.(check(bool))(prog, true, !List.is_empty(marks_of(prog)))
-      );
-    },
-  );
-
 let test_labeled_pattern_scope =
   Alcotest.test_case(
     "Labels pair fields without changing the scope of an earlier module",
@@ -5470,31 +5420,21 @@ let test_dependent_tuple_pattern_path_does_not_escape =
         );
       let has_embedded_int =
         switch (elab.term) {
-        | Fun(
-            _,
-            _,
-            Some({ term: Prod([_, Unlabeled({ term: Atom(Int), _ })]), _ }),
-            _,
-          ) =>
-          true
+        | Fun(_, _, Some(ty), _) =>
+          switch (Language.Typ.written_term(ty)) {
+          | Prod([_, Unlabeled(arg)]) =>
+            switch (Language.Typ.written_term(arg)) {
+            | Atom(Int) => true
+            | _ => false
+            }
+          | _ => false
+          }
         | _ => false
         };
       Alcotest.(check(bool))(
         "Fun embeds Int, not ?, for m.T",
         true,
         has_embedded_int,
-      );
-      let theorem_prog = "let t = (theorem (m : { type T = Int }) = true in (1 : m.T)) in let b : Bool = t in b";
-      Alcotest.(check(bool))(
-        "Theorem body path leaves scope so mismatch against Bool is reported",
-        true,
-        List.exists(
-          ~f=
-            fun
-            | Language.Mark.ExpectationMismatch(_) => true
-            | _ => false,
-          marks_of(theorem_prog),
-        ),
       );
     },
   );
@@ -5577,15 +5517,17 @@ let closed_output_test = (name, source) =>
 
 let closed_output_tests = [
   Alcotest.test_case(
-    "A quoted signature binds its own types even at an item hole", `Quick, () =>
+    "A signature in a theorem binds its own types even at an item hole",
+    `Quick,
+    () =>
     List.iter(
       [
         "theorem x = type x = { ? } in () in []",
-        "theorem p = type A(t) = { type B = t; ? } in true in p",
-        "theorem p = type A=Bool in let m:{ let x:A } = {let x=true} in m.x in p",
-        "proof_object let m = {type T=Int; type U={type V=T; ?}} in true end",
-        "proof_object (typfun t -> fun (m : {type U=t; ?}) -> true)@<Int>({type U=Int}) end",
-        "proof_object let x=1 in let m:{?} = {} in true end",
+        "theorem p = type A(t) = { type B = t; ? } in true in 1",
+        "theorem p = type A=Bool in let m:{ let x:A } = {let x=true} in m.x in 1",
+        "theorem t = let m = {type T=Int; type U={type V=T; ?}} in true in 1",
+        "theorem t = (typfun t -> fun (m : {type U=t; ?}) -> true)@<Int>({type U=Int}) in 1",
+        "theorem t = let x=1 in let m:{?} = {} in true in 1",
       ],
       ~f=source => {
         ignore(statics(parse_exp(source)));
@@ -5595,15 +5537,15 @@ let closed_output_tests = [
   ),
   closed_output_test(
     "Checking the statement of a theorem closes its signature",
-    {|theorem _ = () : {} in ()|},
+    {|theorem t = () : {} in ()|},
   ),
   closed_output_test(
-    "Checking a quoted type argument closes its signature",
-    {|theorem [] = [() @< {} >] in ()|},
+    "Checking a type argument in a theorem closes its signature",
+    {|theorem t = [() @< {} >] in ()|},
   ),
   closed_output_test(
-    "Checking a quoted function closes its parameter signature",
-    {|proof_object (fun (m : { type T = Bool; let x : T }) -> m.x)({type T = Bool; let x = true}) end|},
+    "Checking a function in a theorem closes its parameter signature",
+    {|theorem t = (fun (m : { type T = Bool; let x : T }) -> m.x)({type T = Bool; let x = true}) in 1|},
   ),
   closed_output_test(
     "An annotated module's signature is closed",
@@ -5697,7 +5639,7 @@ let test_name_twice_in_sig =
           Language.TermBase.Exp.map_term(
             ~f_typ=
               (continue, ty) => {
-                switch (ty.term) {
+                switch (Language.Typ.written_term(ty)) {
                 | Sig(Open([_, item, ..._])) =>
                   second := [Language.Sig.rep_id(item)]
                 /* Only the outer signature has more than one item. */
@@ -5728,28 +5670,11 @@ let test_name_twice_in_sig =
 /* One dot selects the module, two select the type, under any binder. */
 let test_path_root_by_namespace =
   Alcotest.test_case(
-    "The spelling of the projection selects its namespace in a quote, signature or program",
+    "The spelling of the projection selects its namespace in a signature or program",
     `Quick,
     () =>
     List.iter(
       [
-        /* In an expression of a type. */
-        (
-          {|module M = { type T = Int } in type P = proof_of type M = { type T = Bool } in (true : M..T) == true end in 1|},
-          [],
-        ),
-        (
-          {|module M = { type T = Int } in type P = proof_of type M = Int in (1 : M.T) == 1 end in 1|},
-          [],
-        ),
-        (
-          {|module M = { type T = Int } in type P = proof_of type A = { type T = Bool } in type M = A in type A = Int in (true : M..T) == true end in 1|},
-          [],
-        ),
-        (
-          {|module M = { type T = Int } in type P = proof_of type A = Int in type M = A in type A = { type T = Bool } in (1 : M.T) == 1 end in 1|},
-          [],
-        ),
         /* In a signature. */
         (
           {|type S = { module M : { type T = Int }; type M(a) = { type T = a }; let x : M.T } in fun (m : S) -> m.x + 1|},
@@ -5760,8 +5685,8 @@ let test_path_root_by_namespace =
           [],
         ),
         (
-          {|module M = { type T = Int } in type S = { type M = M; let x : M.T } in fun (m : S) -> m.x + 1|},
-          [],
+          {|type Id(a) = a in module M = { type T = Int } in type S = { type M = Id(M); let x : M.T } in fun (m : S) -> m.x + 1|},
+          ["TypOnlyItself"],
         ),
         (
           {|type m = { type T = Int } in type S = { type R = (a=Int); let m : R; let x : m..T } in fun (s : S) -> s.x + 1|},
@@ -5776,8 +5701,10 @@ let test_path_root_by_namespace =
           {|module M = { type T = Int } in type M = + Nil + Cons(M) in let x : M.T = 1 in x|},
           [],
         ),
-        /* The bare recursive type has no entries. */
-        ({|type S = { type M = M; let x : M..T } in 1|}, ["TypWantProduct"]),
+        (
+          {|type Id(a) = a in type S = { type M = Id(M); let x : M..T } in 1|},
+          ["TypOnlyItself"],
+        ),
       ],
       ~f=((program, marks)) =>
       Alcotest.(check(list(string)))(
@@ -5860,7 +5787,12 @@ let module_and_let_report_the_same = (expected: Language.Typ.t): bool => {
 
 let tests = (
   "Statics.Modules",
-  [
+  last_bindings
+  @ [
+    no_marks_test(
+      "A cast inside a recursive signature closes the target's binder",
+      "let m : { let a : ? } = { let a = fun _ -> 1 } in (m : rec R -> { let a : (R, { let x : Int }) -> Int })",
+    ),
     no_marks_test(
       "One dot selects from a module even under a type of the same name",
       "module S={type A=Bool} in type S={type A=Int} in ((true:S.A),(1:S..A))",
@@ -5918,163 +5850,8 @@ let tests = (
       {|module Int = {type T=Bool;let x:T=true} in (Int.x:Int)|},
     ),
     no_marks_test(
-      "A quoted module path follows the local value binder",
-      {|({type P=proof_of let m={type T=Bool} in (true:m.T) end;let y=1}:{type P=proof_of let n={type T=Bool} in (true:n.T) end;let y:Int}).y|},
-    ),
-    no_marks_test(
-      "A local path and a type projection can have different binders",
-      {|({type P=proof_of let m={type T=Bool} in type m=(T=Int) in let _=(1:m..T) in (true:m.T) end;let y=1}:{type P=proof_of let k={type T=Bool} in type m=(T=Int) in let _=(1:m..T) in (true:k.T) end;let y:Int}).y|},
-    ),
-    single_mark_test(
-      "Exchanging two binders changes the meaning of a quoted module path",
-      {|({type P=proof_of let a={type T=Bool} in let b={type T=Int} in let _=([]:[a.T]) in true end;let y=1}:{type P=proof_of let b={type T=Bool} in let a={type T=Int} in let _=([]:[a.T]) in true end;let y:Int}).y|},
-      fun
-      | Language.Mark.ModuleTypeMemberMismatch({ name: "P", _ }) => true
-      | _ => false,
-    ),
-    no_marks_test(
-      "A proposition sees another name of the same module",
-      {|module A={let x=1} in module B=A in let m:{type P=proof_of B.x==1 end}={type P=proof_of A.x==1 end} in 1|},
-    ),
-    no_marks_test(
-      "A quoted module selection keeps its site through a shadow",
-      {|module A={module I={let x=true}} in let b=A.I in let p:proof_of A.I.x end=? in module A={} in let _:proof_of b.x end=p in 1|},
-    ),
-    no_marks_test(
-      "The quoted owner may also have a second exported name",
-      {|module A={let x=true} in module P={module I=A} in let p:proof_of A.x end=? in let _:proof_of P.I.x end=p in 1|},
-    ),
-    inconsistent_typecheck(
-      "Distinct modules with the same name in two propositions",
-      {|module A={let x=true} in let p:proof_of A.x end=? in module A={let x=false} in let _:proof_of A.x end=p in 1|},
-    ),
-    inconsistent_typecheck(
-      "Copies of a module are distinct in a proposition",
-      {|module A={let x=true} in module B={let x=true} in let p:proof_of A.x end=? in let _:proof_of B.x end=p in 1|},
-    ),
-    inconsistent_typecheck(
-      "An inner binder of a quotation shadows a free module alias",
-      {|module A={let x=true} in module B=A in let p:proof_of (module B={let x=false} in B.x) end=? in let _:proof_of (module B={let x=false} in A.x) end=p in 1|},
-    ),
-    inconsistent_typecheck(
-      "Free scalar occurrences have sites too",
-      {|let x=true in let p:proof_of x end=? in let x=false in let _:proof_of x end=p in 1|},
-    ),
-    no_marks_test(
-      "Values introduced by the quoted expression compare up to renaming",
-      {|let x=false in let p:proof_of (let x=true in x) end=? in let _:proof_of (let y=true in y) end=p in 1|},
-    ),
-    no_marks_test(
-      "A constructor declared in a quotation shadows an outer module",
-      {|module M={let x=1} in let p:proof_of (type S=+M in M==M) end=? in module M={let x=2} in let _:proof_of (type S=+M in M==M) end=p in 1|},
-    ),
-    no_marks_test(
-      "A constructor brought back by a type alias shadows a module too",
-      {|type V=+M in module M={let x=1} in let p:proof_of (type S=V in M==M) end=? in module M={let x=2} in let _:proof_of (type S=V in M==M) end=p in 1|},
-    ),
-    no_marks_test(
-      "An open annotation in a quoted expression can take a parameter",
-      {|type F(a)=proof_of let _: {let x:[a]} = {let x=[]} in true end in fun (p:F(Bool))->(p:proof_of let _: {let x:[Bool]} = {let x=[]} in true end)|},
-    ),
-    inconsistent_typecheck(
-      "Different arguments of a type function reach its quoted annotations",
-      {|type F(a)={type P=proof_of let _=([]:[a]) in true end} in fun (m:F(Int)) -> (m:F(Bool))|},
-    ),
-    inconsistent_typecheck(
-      "An argument used in a proposition matters in a recursive signature",
-      {|type F(a)={type P=proof_of let _=([]:[a]) in true end;let l:[F(a)]} in fun (m:F(Int)) -> (m:F(Bool))|},
-    ),
-    inconsistent_typecheck(
-      "Folding preserves equality of arguments used by a proposition",
-      {|type F(a)={type P=proof_of let _=([]:[a]) in true end;type K=[F(a)]} in fun (m:F(Int)) -> (m:F(?))|},
-    ),
-    no_marks_test(
       "An argument used only as an ordinary type can still meet a hole",
       {|type F(a)={type P=a;type K=[F(a)]} in fun (m:F(Int)) -> (m:F(?))|},
-    ),
-    inconsistent_typecheck(
-      "A quotation can observe the argument of the next recursive call",
-      {|type F(a,b)={type P=proof_of let _=([]:[a]) in true end;type K=[F(b,a)]} in fun (m:F(Int,Int)) -> (m:F(Int,?))|},
-    ),
-    inconsistent_typecheck(
-      "A recursive signature sees an argument of a quoted signature",
-      {|type F(a)={type P=proof_of let _:{let x:[a]}={let x=[]} in true end;let l:[F(a)]} in fun (m:F(Int)) -> (m:F(Bool))|},
-    ),
-    no_marks_test(
-      "A parameter erased by a constant alias stays unused inside a quotation",
-      {|type K(b)=Int in type F(a)={type P=proof_of (1:K(a))==1 end;let l:[F(a)]} in fun (m:F(Int)) -> (m:F(Bool))|},
-    ),
-    no_marks_test(
-      "A recursive call does not observe a parameter hidden in its proposition",
-      {|type F(a)={type P=proof_of type a=Int in let _=([]:[a]) in true end;let l:[F(a)]} in fun (m:F(Int)) -> (m:F(Bool))|},
-    ),
-    inconsistent_typecheck(
-      "An explicit abstraction binds through a quotation too",
-      {|type F=abs a -> {type P=proof_of let _=([]:[a]) in true end} in fun (m:F(Int)) -> (m:F(Bool))|},
-    ),
-    inconsistent_typecheck(
-      "The argument of a module member reaches a quoted annotation",
-      {|module A={type F(a)=proof_of let _=([]:[a]) in true end} in fun (m:A.F(Int)) -> (m:A.F(Bool))|},
-    ),
-    no_marks_test(
-      "An argument reaches the annotation of a pattern in a proposition",
-      {|type F(a)={type P=proof_of (fun (xs:[a])->true)([]) end} in fun (m:F(Int)) -> (m:{type P=proof_of (fun (ys:[Int])->true)([]) end})|},
-    ),
-    no_marks_test(
-      "An inner declaration in a proposition has its own parameter",
-      {|type F(a)={type P=proof_of type a=Int in let _=([]:[a]) in true end} in fun (m:F(Int)) -> (m:F(Bool))|},
-    ),
-    no_marks_test(
-      "A quoted signature can use a local type parameter",
-      {|let p=proof_object type F(a)=a in let _=(fun (m:{let x:F(Int)})->m.x) in true end in (p:proof_of type F(a)=a in let _=(fun (m:{let x:F(Int)})->m.x) in true end)|},
-    ),
-    inconsistent_typecheck(
-      "The argument of a local alias in a quoted signature matters",
-      {|let p=proof_object type F(a)=a in let _=(fun (m:{let x:F(Int)})->m.x) in true end in (p:proof_of type F(a)=a in let _=(fun (m:{let x:F(Bool)})->m.x) in true end)|},
-    ),
-    inconsistent_typecheck(
-      "The argument of a module path inside a quoted signature matters",
-      {|module M={type F(a)=a} in let p=proof_object let _=(fun (m:{let x:M.F(Int)})->m.x) in true end in (p:proof_of let _=(fun (m:{let x:M.F(Bool)})->m.x) in true end)|},
-    ),
-    no_marks_test(
-      "A statement and its proof type read the same quoted signature",
-      {|let p=proof_object ({type T=Bool;let x=true}:{type T=Bool;let x:T}).x end in (p:proof_of ({type T=Bool;let x=true}:{type T=Bool;let x:T}).x end)|},
-    ),
-    no_marks_test(
-      "Two names of the same type agree inside a proposition",
-      {|module M={type T=Bool} in module N=M in let p=proof_object (true:M.T) end in module M={} in (p:proof_of (true:N.T) end)|},
-    ),
-    no_marks_test(
-      "A type in a pattern in a proposition has the same aliases",
-      {|module M={type T=Bool} in let p:proof_of (fun (x:M.T)->x)(true) end=? in (p:proof_of (fun (y:Bool)->y)(true) end)|},
-    ),
-    inconsistent_typecheck(
-      "The proposition must agree as well as the types in it",
-      {|module M={type T=Bool} in module N=M in let p=proof_object (true:M.T) end in (p:proof_of (false:N.T) end)|},
-    ),
-    inconsistent_typecheck(
-      "A hole consistent with an annotation does not make proofs equal",
-      {|module M={type T=Bool} in let p:proof_of (true:M.T) end=? in (p:proof_of (true:?) end)|},
-    ),
-    inconsistent_typecheck(
-      "Different annotations can make different propositions",
-      {|module M={type T=Int} in module N={type T=Bool} in let p:proof_of (?:M.T)==? end=? in (p:proof_of (?:N.T)==? end)|},
-    ),
-    no_marks_test(
-      "The annotation in a proposition can leave its module",
-      {|let it=(module A={type T=Int} in {type P=proof_of (1:A.T)==1 end}) in (it:{type P=proof_of (1:Int)==1 end})|},
-    ),
-    no_marks_test(
-      "A proposition can use the type member of its own signature",
-      {|let m:{type T=Int;type P=proof_of (1:T)==1 end}={type T=Int;type P=proof_of (1:T)==1 end} in m|},
-    ),
-    no_marks_test(
-      "A local type in a proposition is closed on export",
-      {|let m=type T=Int in {type P=proof_of (1:T)==1 end} in (m:{type P=proof_of (1:Int)==1 end})|},
-    ),
-    no_marks_test(
-      "An inner binder keeps its type when a proof is exported",
-      {|let m=type T=Int in {type P=proof_of type T=Bool in (true:T) end} in (m:{type P=proof_of type T=Bool in (true:T) end})|},
     ),
     inconsistent_typecheck(
       "A single dot requires a module even with a tuple type in scope",
@@ -6141,6 +5918,10 @@ let tests = (
     test_single_binding,
     test_multiple_bindings,
     test_shadowing,
+    no_marks_test(
+      "A theorem name shadows neither a module nor a type path",
+      "let m={type T=Bool; let x=true} in theorem m=m.x in (m.x:m.T)",
+    ),
     test_type_alias,
     test_bare_expression,
     test_module_access,
@@ -6229,6 +6010,13 @@ let tests = (
     has_mark_test(
       "A sibling closes the label of a tuple entry even without a module name",
       {|(? : { type T = ?; let v : (T, Int) }).v.a|},
+      fun
+      | Language.Mark.LabelNotFound("a", []) => true
+      | _ => false,
+    ),
+    has_mark_test(
+      "A label stays closed where the name of the module ends",
+      {|(let m = (? : { type T = ?; let v : (T, Int) }) in m.v).a|},
       fun
       | Language.Mark.LabelNotFound("a", []) => true
       | _ => false,
@@ -6387,6 +6175,21 @@ let tests = (
     test_later_declaration_is_not_the_member,
     test_first_type_member_scopes_later_items,
     test_sig_let_not_a_name,
+    single_mark_test(
+      "A signature cannot discard the parameters of a module declaration",
+      {|type S = { module M@<a>(x : Int) : Int } in 1|},
+      not_a_name,
+    ),
+    single_mark_test(
+      "An item with type parameters in a signature needs one name",
+      {|type S = { let f(x : Int)@<a> : Int } in 1|},
+      not_a_name,
+    ),
+    single_mark_test(
+      "A declaration cannot discard curried parameters",
+      {|type S = { module M(x)(y) : Int } in 1|},
+      not_a_name,
+    ),
     test_sig_let_wildcard_not_a_name,
     test_sig_let_hole_declares_nothing,
     test_sig_let_not_a_name_declares_nothing,
@@ -6458,6 +6261,19 @@ let tests = (
             "type R = {type F(a)=+X(R..F(a))+Y; let f : R..F(Int->Int)} in fun (m:R) -> m == m",
             false,
           ),
+          /* A function in the argument of the family's own argument */
+          (
+            "type R(a) = {type F(b)=b; let f : F(a); let next : [R(a)]} in fun (m : R(R(Int -> Int))) -> m == m",
+            true,
+          ),
+          (
+            "type R(a) = {type P=(l=a); module f : P..l; let next : [R(a)]} in fun (m : R(R({let f : Int -> Int}))) -> m == m",
+            true,
+          ),
+          (
+            "type R(a) = {type F(b)=b; let f : F(a); let next : [R(a)]} in fun (m : R(R(Int))) -> m == m",
+            false,
+          ),
         ],
         ~f=((source, has_function)) => {
           let marks = marks_of(source);
@@ -6468,12 +6284,18 @@ let tests = (
             | (
                 [
                   Language.Mark.CompareFun({
-                    found: { members: ["f"], _ },
+                    found: { members: ["f", ...rest], ty },
                     _,
                   }),
                 ],
                 true,
-              )
+              ) =>
+              List.for_all(rest, ~f=String.equal("f"))
+              && !
+                   String.is_substring(
+                     Language.Typ.pretty_print(ty),
+                     ~substring="argument",
+                   )
             | ([], false) => true
             | _ => false
             },
@@ -6602,9 +6424,9 @@ let tests = (
     test_sig_module_names_types_above,
     test_sig_module_unknown,
     test_name_twice_in_pattern,
-    test_sig_shadowing_does_not_capture_outer_poly,
-    test_sig_shadowing_does_not_capture_outer_sig_member,
-    test_sig_unbound_not_captured_by_later_member,
+    test_sig_type_shadows_parameter,
+    test_sig_type_shadows_outer_member,
+    test_sig_type_refers_forward,
     test_sig_recursive_sig_member,
     test_module_shadowing_tvar_keeps_variable_types,
     test_ascription_under_shadowing_module_keeps_expected_type,
@@ -6723,7 +6545,7 @@ let tests = (
               Alcotest.(check(bool))(
                 source,
                 true,
-                switch (fn.elab_syn_ty.term) {
+                switch (Language.Typ.written_term(fn.elab_syn_ty)) {
                 | Arrow(_, result) =>
                   Typ.equal_up_to_aliases(fn.ctx, result, FTemp.Typ.int())
                 | _ => false
@@ -6754,12 +6576,14 @@ let tests = (
       "The type of a fixpoint leaves the scope of its tuple binder",
       {|let (_, y) = fix (m : { type T = Int }, x : m.T) -> ({ type T = Int }, 1) in let z : String = y in z|},
       fun
-      | Language.Mark.ExpectationMismatch({
-          ana: { term: Atom(String), _ },
-          syn: { term: Atom(Int), _ },
-          _,
-        }) =>
-        true
+      | Language.Mark.ExpectationMismatch({ ana, syn, _ }) =>
+        switch (
+          Language.Typ.written_term(ana),
+          Language.Typ.written_term(syn),
+        ) {
+        | (Atom(String), Atom(Int)) => true
+        | _ => false
+        }
       | _ => false,
     ),
     fully_consistent_typecheck(
@@ -6767,16 +6591,105 @@ let tests = (
       {|module m = { type T = Bool } in let (_, y) = fix (m : { type T = Int }, x : m.T) -> ({ type T = Int }, 1) in y+1|},
       Some(int()),
     ),
-    test_proof_escape,
-    test_proof_of_binding_scoping,
     test_sig_base_type_item_not_exported,
     test_type_hole_head_stands_for_missing_members,
     test_hole_fn_shorthand_stands_for_missing_members,
     test_path_root_by_namespace,
+    Alcotest.test_case(
+      "Sealing hides a type even when a module or value of the same name stays visible",
+      `Quick,
+      () => {
+        /* A sealed argument's elaborated type must not retain a TypeRoot
+           for a type member that the signature hid, even when a module or
+           value of the same name stays visible. */
+        let sealed_arg_x_typ = (~pred, src) => {
+          Alcotest.(check(list(string)))(
+            "no static errors: " ++ src,
+            [],
+            List.map(marks_of(src), ~f=Language.Mark.show),
+          );
+          let infos = exp_infos_at(src, pred);
+          let outer = List.hd_exn(infos);
+          switch (Language.Typ.head_sig(outer.ctx, outer.elab_syn_ty)) {
+          | Some(s) =>
+            switch (
+              Language.Sig.find_value(
+                Language.Sig.members(Language.Sig.items(s)),
+                "x",
+              )
+            ) {
+            | Some(ty) => ty
+            | None =>
+              Alcotest.fail("no member x in sealed signature: " ++ src)
+            }
+          | None => Alcotest.fail("expected signature type: " ++ src)
+          };
+        };
+        let is_module_with_x =
+          fun
+          | Language.Info.InfoExp({
+              user_term: { term: Module(items), _ },
+              _,
+            }) =>
+            List.exists(items, ~f=item =>
+              List.mem(Language.Mod.labels(item), "x", ~equal=String.equal)
+            )
+          /* Only the literal argument defining x carries the view we inspect. */
+          | _ => false;
+        let is_sealed_a0 =
+          fun
+          | Language.Info.InfoExp({
+              user_term: { term: Constructor("A0", _), _ },
+              _,
+            }) =>
+            true
+          /* The only ascribed receiver in this fixture is the use of A0. */
+          | _ => false;
+        let int_arrow_int = arrow(int(), int());
+        let check_resolved = (label, ~pred, src) => {
+          let ty = sealed_arg_x_typ(~pred, src);
+          Alcotest.(check(bool))(
+            label ++ ": got " ++ Language.Typ.pretty_print(ty),
+            true,
+            Language.Equality.semantic.typ(ty, int_arrow_int),
+          );
+          Alcotest.(check(bool))(
+            label ++ ": no dangling member ref",
+            false,
+            Language.Typ.needs_owner(ty),
+          );
+        };
+        check_resolved(
+          "hidden type T alongside kept module T",
+          ~pred=is_module_with_x,
+          "let f(m : { module T : {}; let x : ? }) = m.x(\"hello\") in f({ type T = Int; module T = {}; let x : T -> Int = fun y -> y + 1 })",
+        );
+        check_resolved(
+          "hidden type t alongside kept value t",
+          ~pred=is_module_with_x,
+          "let f(m : { let t : Int; let x : ? }) = m.x(\"hello\") in f({ type t = Int; let t = 1; let x : t -> Int = fun y -> y + 1 })",
+        );
+        check_resolved(
+          "hidden M.T alongside kept module M.T",
+          ~pred=is_sealed_a0,
+          "module A0 = { module M = { type T = Int; module T = {} }; let x : M.T -> Int = fun y -> y + 1 } in (A0 : { module M : { module T : {} }; let x : ? }).x(\"hello\")",
+        );
+        /* When type T itself stays visible alongside module T, T is kept. */
+        let kept =
+          sealed_arg_x_typ(
+            ~pred=is_module_with_x,
+            "let f(m : { type T; module T : {}; let x : ? }) = m in f({ type T = Int; module T = {}; let x : T -> Int = fun y -> y + 1 })",
+          );
+        Alcotest.(check(bool))(
+          "kept type T stays T -> Int",
+          true,
+          Language.Typ.needs_owner(kept),
+        );
+      },
+    ),
   ]
   @ test_wrapped_path_roots
   @ test_paths_in_a_function_at_its_own_name
-  @ test_paths_in_a_proof_type
   @ test_paths_in_a_function_at_an_outer_module
   @ QuickAndSlow.law(
       ~quick=8,

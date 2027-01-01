@@ -1,22 +1,34 @@
+let only_itself: string => string;
+let comparison_stopped: string;
+/* Whether the comparison of two of these types was stopped. */
+let is_stopped: (Language.Ctx.t, list(Language.Typ.t)) => bool;
+let want_path: string;
+let constructor_path: string;
 type part = Language.Message.part;
 /* [what] names the sort of member, e.g. "type member". */
 let member_not_found_parts:
   (string, Language.Mark.member_not_found) => list(part);
 let type_member_mismatch_parts:
-  (string, ~expected: Language.Typ.t, ~actual: Language.Typ.t) => list(part);
+  (
+    ~ctx: Language.Ctx.t,
+    string,
+    ~expected: Language.Typ.t,
+    ~actual: Language.Typ.t
+  ) =>
+  list(part);
 let module_missing_members_parts: list(string) => list(part);
-/* Whether a module of type [syn] fits [ana] once that is written at it, and what
-   an error then adds to say so. */
-let fits_at_written_signature:
-  (Language.Ctx.t, ~ana: Language.Typ.t, ~syn: Language.Typ.t) => bool;
-let write_signature: string;
-let proof_escapes: string => string;
+/* How to ascribe a module when the ascription would fix the mismatch. */
+let signature_hint:
+  (Language.Ctx.t, ~ana: Language.Typ.t, ~syn: Language.Typ.t) =>
+  option(string);
+let hidden_type: Language.Mark.hidden_error => string;
 /* A labeled tuple, in a term or a type, lacking the label projected. */
 /* The first few of [names], and how many more there are. */
 let some_of:
   (~sep: list(part)=?, ~as_part: string => part, list(string)) => list(part);
 let label_not_found_parts: (string, list(string)) => list(part);
 let dot_requires_module_or_tuple_parts: list(part);
+let defined_later_parts: string => list(part);
 /* The root of a type path (`N` in `N.T`). */
 let free_path_root_parts: string => list(part);
 /* For a name no type has: a module's says that it is one. */

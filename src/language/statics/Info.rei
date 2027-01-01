@@ -44,6 +44,8 @@ type exp = {
      disagrees with its signature, its type as defined and with those
      members left unknown to the items that follow. */
   disputed: option((Typ.t, Typ.t)),
+  /* Which thing it is, and which its parts are (Path). */
+  known: Known.t,
   elab_syn_ty: Typ.t,
   syn_ty: Typ.t,
   marks: list(Mark.t),
@@ -88,8 +90,7 @@ type typ = {
   typ_kind: TypKind.t,
   cls: Cls.t,
   marks: list(Mark.t),
-  message: option(Message.t), /* Some(TypOk(_)) when marks = [] */
-  warnings: list(Warning.list_item),
+  message: option(Message.t) /* Some(TypOk(_)) when marks = [] */
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type tpat = {
@@ -99,8 +100,7 @@ type tpat = {
   co_ctx: CoCtx.t, /* what the terms in a hole in it use */
   cls: Cls.t,
   marks: list(Mark.t),
-  message: option(Message.t), /* Some(TPatOk(_)) when marks = [] */
-  warnings: list(Warning.list_item),
+  message: option(Message.t) /* Some(TPatOk(_)) when marks = [] */
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type mod_ = {
@@ -111,8 +111,6 @@ type mod_ = {
   ctx: Ctx.t,
   ancestors,
   marks: list(Mark.t),
-  /* Module identities at the point their owner and aliases are in scope. */
-  exported_modules: list((string, Typ.t, Ctx.module_aliases)),
   ty: option(Typ.t), /* of the binder a let or module item declares; a type item's definition */
   co_ctx: CoCtx.t, /* of the item and the items after it, its bindings consumed */
   scope_co_ctx: CoCtx.t /* of the items after it, which its bindings scope over */
@@ -130,10 +128,22 @@ type sig_ = {
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type mpat = {
+  in_signature: bool,
   id: Util.Id.t,
   user_term: MPat.t,
   cls: Cls.t,
   sort: Sort.t,
+  ctx: Ctx.t,
+  ancestors,
+  marks: list(Mark.t),
+};
+
+/* The name of a fact has no type. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type hyp = {
+  id: Util.Id.t,
+  user_term: Hyp.t,
+  cls: Cls.t,
   ctx: Ctx.t,
   ancestors,
   marks: list(Mark.t),
@@ -145,11 +155,12 @@ type label = {
   ctx: Ctx.t,
   ancestors,
   marks: list(Mark.t),
-  /* Available labels when in dot-access position */
-  dot_labels: list(string),
+  /* Available labels when in dot-access position. Made when they are shown: each
+     dot after a module can offer all that is in it. */
+  dot_labels: lazy_t(list(string)),
   /* Those of them that name a type function where a type is expected, and so
      are to be applied */
-  labels_to_apply: list(string),
+  labels_to_apply: lazy_t(list(string)),
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type secondary = {
@@ -167,6 +178,7 @@ type t =
   | InfoTPat(tpat)
   | InfoMod(mod_)
   | InfoSig(sig_)
+  | InfoHyp(hyp)
   | InfoMPat(mpat)
   | InfoLabel(label)
   | Secondary(secondary);
@@ -177,6 +189,8 @@ let class_of: t => string;
 let cls_of: t => Cls.t;
 let is_type_variable: (typ, TyVar.t) => bool;
 let is_type_parameter: tpat => bool;
+let builtin_function_type:
+  (~ctx: Ctx.t, ~syn_ty: Typ.t, Exp.term) => option(Typ.t);
 let cls_label: t => string;
 let any_of: t => option(Any.t);
 let ctx_of: t => Ctx.t;
@@ -208,6 +222,7 @@ let exp_probe_targets: exp => SubexpProbeTargets.t;
 let pat_probe_targets: pat => SubexpProbeTargets.t;
 let pat_constraint: pat => Coverage.Constraint.t;
 let is_syntax_error: t => bool;
+let projection_label: t => option(Label.t);
 let is_label: t => bool;
 let projector_kind_of: t => option(ProjectorKind.t);
 let get_binding_site: t => option(Util.Id.t);

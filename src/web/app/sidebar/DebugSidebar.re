@@ -258,6 +258,7 @@ let ctx_entry_node = (~globals, ~ctx, entry: Ctx.entry): Node.t => {
       None,
     )
   | LivelitEntry(_) => ctx_row(text("livelit"), None)
+  | TheoremEntry({ name, _ }) => ctx_row(text("theorem " ++ name), None)
   };
 };
 
@@ -289,20 +290,23 @@ let co_ctx_entry_node =
   );
 };
 
-let co_ctx_view_rendered = (~globals, ~ctx, co_ctx: CoCtx.t): Node.t =>
-  switch (co_ctx) {
+/* Display and copy the same rows, with a hole separate from any name. */
+let co_ctx_rows = (~entry, ~marker, co_ctx: CoCtx.t) =>
+  List.map(co_ctx.uses, ~f=((name, entries)) => entry(name, entries))
+  @ (co_ctx.has_hole ? [marker("(contains a hole)")] : []);
+
+let co_ctx_view_rendered = (~globals, ~ctx, co_ctx: CoCtx.t): Node.t => {
+  let rows =
+    co_ctx_rows(
+      ~entry=co_ctx_entry_node(~globals, ~ctx),
+      ~marker=s => div_c("debug-coctx-var debug-ctx-empty", [text(s)]),
+      co_ctx,
+    );
+  switch (rows) {
   | [] => div_c("debug-ctx-empty", [text("(empty)")])
-  | _ =>
-    div_c(
-      "debug-coctx",
-      List.map(
-        ~f=
-          ((name, entries)) =>
-            co_ctx_entry_node(~globals, ~ctx, name, entries),
-        co_ctx,
-      ),
-    )
+  | [_, ..._] => div_c("debug-coctx", rows)
   };
+};
 
 /* Copy the ctx/co_ctx layout as syntax (raw mode copies `show`). */
 let ctx_entry_text = (entry: Ctx.entry): string =>
@@ -323,6 +327,7 @@ let ctx_entry_text = (entry: Ctx.entry): string =>
   | TVarEntry({ name, kind: Called(called), _ }) =>
     "type " ++ TyVar.show(name) ++ ", called " ++ called
   | LivelitEntry(_) => "livelit"
+  | TheoremEntry({ name, _ }) => "theorem " ++ name
   };
 
 let ctx_to_text = (ctx: Ctx.t): string =>
@@ -331,30 +336,21 @@ let ctx_to_text = (ctx: Ctx.t): string =>
   | entries => String.concat(~sep="\n", List.map(~f=ctx_entry_text, entries))
   };
 
-let co_ctx_to_text = (co_ctx: CoCtx.t): string =>
-  switch (co_ctx) {
+let co_ctx_to_text = (co_ctx: CoCtx.t): string => {
+  let entry = (name, entries) =>
+    name
+    ++ String.concat(
+         ~sep="",
+         List.map(entries, ~f=(e: CoCtx.entry) =>
+           "\n  : " ++ typ_to_text(~settings=code_settings, e.expected_ty)
+         ),
+       );
+  let rows = co_ctx_rows(~entry, ~marker=Fn.id, co_ctx);
+  switch (rows) {
   | [] => "(empty)"
-  | _ =>
-    String.concat(
-      ~sep="\n",
-      List.map(
-        ~f=
-          ((name, entries)) =>
-            name
-            ++ String.concat(
-                 ~sep="",
-                 List.map(
-                   ~f=
-                     (e: CoCtx.entry) =>
-                       "\n  : "
-                       ++ typ_to_text(~settings=code_settings, e.expected_ty),
-                   entries,
-                 ),
-               ),
-        co_ctx,
-      ),
-    )
+  | [_, ..._] => String.concat(~sep="\n", rows)
   };
+};
 
 let field_ctx = (~globals, ~raw, label: string, ctx: Ctx.t): Node.t =>
   field_collapsible(
@@ -524,7 +520,6 @@ let typ_view = (~globals, ~raw, info: Info.typ): list(Node.t) =>
       field_str("expects", TypExpectation.show(info.expects)),
       field_str("typ_kind", TypKind.to_string(info.typ_kind)),
       field_str("marks", marks_str(info.marks)),
-      field_str("warnings", warnings_str(info.warnings)),
       field_ctx(~globals, ~raw, "ctx", info.ctx),
     ]
   );
@@ -537,7 +532,6 @@ let tpat_view = (~globals, ~raw, info: Info.tpat): list(Node.t) =>
       field_str("ancestors", ancestors_str(info.ancestors)),
       field_any(~globals, ~raw, "user_term", TPat(info.user_term)),
       field_str("marks", marks_str(info.marks)),
-      field_str("warnings", warnings_str(info.warnings)),
       field_ctx(~globals, ~raw, "ctx", info.ctx),
     ]
   );
@@ -594,14 +588,25 @@ let label_view = (~globals, ~raw, l: Info.label): list(Node.t) =>
       field_str("marks", marks_str(l.marks)),
       field_str(
         "dot_labels",
-        "[" ++ String.concat(~sep=", ", l.dot_labels) ++ "]",
+        "[" ++ String.concat(~sep=", ", Lazy.force(l.dot_labels)) ++ "]",
       ),
       field_str(
         "labels_to_apply",
-        "[" ++ String.concat(~sep=", ", l.labels_to_apply) ++ "]",
+        "[" ++ String.concat(~sep=", ", Lazy.force(l.labels_to_apply)) ++ "]",
       ),
       field_str("ancestors", ancestors_str(l.ancestors)),
       field_ctx(~globals, ~raw, "ctx", l.ctx),
+    ]
+  );
+
+let hyp_view = (~globals, ~raw, h: Info.hyp): list(Node.t) =>
+  section(~globals, "InfoHyp", () =>
+    [
+      field_str("id", id_str(h.id)),
+      field_str("cls", Cls.show(h.cls)),
+      field_str("marks", marks_str(h.marks)),
+      field_str("ancestors", ancestors_str(h.ancestors)),
+      field_ctx(~globals, ~raw, "ctx", h.ctx),
     ]
   );
 
@@ -618,6 +623,7 @@ let info_view = (~globals, ~raw, ci: Info.t): list(Node.t) =>
   | InfoSig(s) => sig_view(~globals, ~raw, s)
   | InfoMPat(m) => mpat_view(~globals, ~raw, m)
   | InfoLabel(l) => label_view(~globals, ~raw, l)
+  | InfoHyp(h) => hyp_view(~globals, ~raw, h)
   | Secondary(s) => secondary_view(~globals, s)
   | InfoDrv(d) => drv_view(~globals, d)
   };

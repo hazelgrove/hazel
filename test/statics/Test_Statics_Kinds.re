@@ -2,8 +2,9 @@ open Language;
 open Test_Statics_Prelude;
 
 /* In an error-free program of hole-free types, an entry agrees with the
-   same entry after one unrolling. No type reduces to a hole. Normalization
-   preserves the type and a second pass leaves it unchanged.
+   same entry after one unrolling. Only an isolated deferred slot has a hole
+   as its head. Normalization preserves the type and a second pass leaves
+   it unchanged.
 
    An alias needs its own entries exactly when finding its head demands
    them. Each circle of entries that need one another's heads has one
@@ -21,8 +22,8 @@ open Test_Statics_Prelude;
    Generated: declarations with several parameters, recursive ones too, modules
    of such definitions, `rec`, `abs` and `poly`, applications in full, with
    deferred slots, and curried, sums, records, and entries of modules and of
-   records, extensions of tuple types and signatures. Not generated: the types
-   of proofs. */
+   records, extensions of tuple types and signatures. In wild programs a
+   label can repeat. Not generated: the types of proofs. */
 
 type member =
   | ValueMember
@@ -356,11 +357,14 @@ module Gen = {
       Rec(x, typ(bind_own(x, k, env), k, fuel, rs));
     };
     /* And so can an entry. */
+    let fields = (part, rs) => {
+      let first = env.wild && one_in(3, rs) ? "y" : "x";
+      Record([(first, part(rs)), ("y", part(rs))]);
+    };
     let entry = rs => {
       let part = rs => typ(env, Type, fuel / 2, rs);
       bool(rs)
-        ? recursive_entry(part(rs), rs)
-        : Entry(Record([("x", part(rs)), ("y", part(rs))]), "y");
+        ? recursive_entry(part(rs), rs) : Entry(fields(part, rs), "y");
     };
     let forms =
       switch (k) {
@@ -370,7 +374,7 @@ module Gen = {
           (rs => List(part(env, rs))),
           (rs => Arrow(part(env, rs), part(env, rs))),
           (rs => Tuple(part(env, rs), part(env, rs))),
-          (rs => Record([("x", part(env, rs)), ("y", part(env, rs))])),
+          fields(part(env)),
           (
             rs => Sum(List.init(1 + int_bound(1, rs), ~f=_ => part(env, rs)))
           ),
@@ -408,8 +412,9 @@ module Gen = {
     };
   };
 
-  /* `rec R -> abs a -> R` or `R(a) = R`: of its kind there is only known what
-     it is written with, and the rest is unknown. */
+  /* A loop at the name itself, as in type T = abs a -> T, is marked
+     there and reads ?. A parameter list has its own mark, leaving the
+     name its written kind. An inner rec R -> R has its own binder too. */
   let loop = (name, rs): decl => {
     let (params, abs) = (
       params(int_bound(2, rs), rs),
@@ -417,11 +422,16 @@ module Gen = {
     );
     let under = t => List.is_empty(abs) ? t : Abs(abs, t);
     let arrows = (xs, kind) => TypKind.arrows(proper(xs), kind);
+    /* A bare V = V re-exports the preceding V. In that case put
+       the loop under its own recursive binder. */
+    let direct = bool(rs) && !(List.is_empty(params) && List.is_empty(abs));
     {
       name,
       params,
-      def: bool(rs) ? under(Var(name)) : Rec("R", under(Var("R"))),
-      kind: arrows(params, arrows(abs, Unknown)),
+      def: direct ? under(Var(name)) : Rec("R", under(Var("R"))),
+      kind:
+        direct && List.is_empty(params)
+          ? Unknown : arrows(params, arrows(abs, Unknown)),
     };
   };
 
@@ -476,6 +486,23 @@ module Gen = {
             (inside, [d, ...ds]);
           },
         );
+      /* The kind is fixed by the head even through a growing cycle. */
+      let ds =
+        if (one_in(3, rs)) {
+          let family = (name, other) => {
+            name,
+            params: ["a"],
+            def:
+              Tuple(
+                Var("a"),
+                List(Ap(Var(other), [Some(List(Var("a")))])),
+              ),
+            kind: TypKind.arrows([Type], Type),
+          };
+          [family("Even", "Odd"), family("Odd", "Even"), ...ds];
+        } else {
+          ds;
+        };
       let entries = List.map(ds, ~f=d => (ModuleEntry(m, d.name), d.kind));
       (
         Module(m, List.rev(ds)),
@@ -807,6 +834,57 @@ module Entries = {
 
   let program = t => uses(definition(t), t);
 
+  /* The same graph, one type member per entry. A one-edge alias
+     loop needs a second name here: a literal x = x re-exports x.
+     This leaves the number of circles and all their uses unchanged. */
+  let bridge = i => label(i) ++ "Again";
+  let module_items = ({ entries, family, extends } as t) => {
+    let arg = family ? Var("t") : Int;
+    let make = (name, def): decl => {
+      name,
+      def,
+      params: family ? ["t"] : [],
+      kind: family ? TypKind.arrows([Type], Type) : Type,
+    };
+    List.concat_mapi(
+      entries,
+      ~f=(i, entry) => {
+        let here = make(label(i));
+        let get = (j, arg) => at(t, Var(label(j)), arg);
+        switch (entry) {
+        | Given => [here(arg)]
+        /* Follow the same edge through a sibling field, or give a
+           whole family a parameterless alias. */
+        | Same(j) when extends => [
+            here(Entry(at(t, Var(bridge(i)), arg), "link")),
+            make(
+              bridge(i),
+              Record([("link", get(j, List(arg))), ("other", Int)]),
+            ),
+          ]
+        | Same(j) when family => [
+            {
+              ...here(Var(bridge(i))),
+              params: [],
+            },
+            make(bridge(i), get(j, List(arg))),
+          ]
+        | Same(j) when i == j => [
+            here(at(t, Var(bridge(i)), List(arg))),
+            make(bridge(i), get(i, arg)),
+          ]
+        | Same(j) => [here(get(j, List(arg)))]
+        | Lists(js) => [
+            here(
+              List.map(js, ~f=j => List(get(j, arg)))
+              |> List.reduce_exn(~f=(a, b) => Tuple(a, b)),
+            ),
+          ]
+        };
+      },
+    );
+  };
+
   /* The entries that finding the head of entry [i] comes to after it. */
   let on_the_way = ({ entries, _ }, i): list(int) => {
     let rec go = (seen, i) =>
@@ -860,11 +938,16 @@ module Entries = {
       };
     uses(definition(~via, t), t);
   };
+  let members = entries => [Module("M", module_items(entries))];
   let arb = (~most) =>
     QCheck.make(
       QCheck.Gen.pair(gen(~circles=true, ~most), QCheck.Gen.bool),
       ~shrink=((t, call)) => QCheck.Iter.map(t => (t, call), shrink(t)),
-      ~print=sample => Print.program(circle_program(sample)),
+      ~print=
+        sample =>
+          Print.program(circle_program(sample))
+          ++ "\n"
+          ++ Print.program(members(fst(sample))),
     );
 };
 
@@ -906,6 +989,14 @@ let recorded = (m: Statics.Map.t): list((string, TypKind.t)) =>
       })
         when !List.mem(['R', 'S'], name.[0], ~equal=Char.equal) => [
         (name, kind),
+        ...kinds,
+      ]
+    | InfoTPat({
+        user_term: { term: Var(_), _ },
+        marks: [TypOnlyItself(name)],
+        _,
+      }) => [
+        (name, TypKind.Unknown),
         ...kinds,
       ]
     /* Only the names of declarations are sought. */
@@ -971,12 +1062,15 @@ let judged = (info: Info.typ) => {
   };
 };
 
-/* No reduction of a hole-free type with no error introduces a hole. */
+/* Among the nodes of a valid hole-free type, only a deferred slot read
+   apart from its application has an unknown head. */
 let no_silent_unknown = (info: Info.typ) => {
   let t = judged(info);
-  !Typ.has_unknown(Typ.weak_head_normalize(info.ctx, t))
+  let slot = TypDeferral.is_deferral(t);
+  Bool.equal(Typ.has_unknown(Typ.head(info.ctx, t)), slot)
+  && Bool.equal(Typ.is_unknown(info.ctx, t), slot)
   && !Typ.has_unknown(Typ.normalize(info.ctx, t))
-  || says(info, "reduced to a type containing ?");
+  || says(info, "unexpected hole status in head, view or normal form");
 };
 
 /* A normal form is its own normal form. */
@@ -1031,15 +1125,14 @@ let recursive_arguments =
     )
   );
 
-/* Taking an entry commutes with unrolling its recursive operand once. */
-let entry_is_entry_of_unrolling = ((ctx, recursive, label)) => {
-  let body = Option.value_exn(Typ.unroll(ctx, recursive));
-  let entry = t =>
-    Typ.weak_head_normalize(ctx, Typ.temp(ProdProjection(t, label)));
+/* An entry of a recursive type is the entry of its head. */
+let entry_is_entry_of_head = ((ctx, recursive, label)) => {
+  let body = Typ.head(ctx, recursive);
+  let entry = t => Typ.head(ctx, Typ.temp(ProdProjection(t, label)));
   let (a, b) = (entry(recursive), entry(body));
   same_type(ctx, a, b)
   || QCheck.Test.fail_reportf(
-       "entry_is_entry_of_unrolling: %s versus %s",
+       "entry_is_entry_of_head: %s versus %s",
        Typ.pretty_print(a),
        Typ.pretty_print(b),
      );
@@ -1064,21 +1157,22 @@ let entries = {
   let check = items => {
     let projections =
       List.filter_map(checked_types(items), ~f=info =>
-        switch (judged(info).term) {
+        switch (Typ.written_term(judged(info))) {
         | ProdProjection(operand, l) =>
-          let ty = Typ.weak_head_normalize(info.ctx, operand);
-          Option.map(Typ.recursive_head(ty), ~f=_ => (info.ctx, ty, l));
+          Option.map(Typ.folded(info.ctx, operand), ~f=ty =>
+            (info.ctx, ty, l)
+          )
         /* Only projections can witness the law. */
         | _ => None
         }
       );
     QCheck.assume(!List.is_empty(projections));
-    List.for_all(projections, ~f=entry_is_entry_of_unrolling);
+    List.for_all(projections, ~f=entry_is_entry_of_head);
   };
   QuickAndSlow.law(
     ~quick=6,
     ~count=500,
-    "entry_is_entry_of_unrolling",
+    "entry_is_entry_of_head",
     ~slow_cases=arb_program(with_entries(12)),
     arb_program(with_entries(5)),
     check,
@@ -1149,7 +1243,7 @@ let marked_entries = (entries: Entries.t, m): list(int) => {
   let field = (child, parent) => {
     open Util.OptUtil.Syntax;
     let* product = Statics.Map.lookup_typ(parent, m);
-    switch (product.user_term.term) {
+    switch (Typ.written_term(product.user_term)) {
     | Prod(fields) =>
       let* (name, _) =
         List.find_map(fields, ~f=entry =>
@@ -1164,20 +1258,36 @@ let marked_entries = (entries: Entries.t, m): list(int) => {
     | _ => None
     };
   };
+  let member = parent =>
+    switch (Id.Map.find(m, parent)) {
+    | Some(InfoMod({ user_term: { term: ModType(tp, _), _ }, _ })) =>
+      Option.bind(TPat.head_name_of(tp), ~f=x =>
+        List.findi(entries.entries, ~f=(i, _) =>
+          String.equal(Entries.label(i), TyVar.written(x))
+          || String.equal(Entries.bridge(i), TyVar.written(x))
+        )
+        |> Option.map(~f=fst)
+      )
+    /* Only a type item can supply a vertex of this generated module graph. */
+    | _ => None
+    };
   /* The dot can be under another binder or in an entry of its own. */
   let rec defining = (child, ancestors) =>
     switch (ancestors) {
     | [] => None
     | [parent, ...rest] =>
-      switch (field(child, parent)) {
+      switch (Option.first_some(field(child, parent), member(parent))) {
       | Some(_) as entry => entry
       | None => defining(parent, rest)
       }
     };
   let marked =
     List.filter_map(types_in(m), ~f=info =>
-      switch (info.user_term.term, info.marks) {
-      | (ProdProjection(_), [TypEntryDependsOnItself(_)]) =>
+      switch (Typ.written_term(info.user_term), info.marks) {
+      | (
+          ProdProjection(_) | TypParamAp(_) | Var(_),
+          [TypEntryDependsOnItself(_)],
+        ) =>
         defining(Typ.rep_id(info.user_term), info.ancestors)
       /* Any other mark is counted below. */
       | _ => None
@@ -1189,8 +1299,8 @@ let marked_entries = (entries: Entries.t, m): list(int) => {
   marked;
 };
 
-/* An entry has the error if and only if finding its head comes back to it: each
-   circle of entries has one mark, on a projection that is part of the circle. */
+/* Following the head of an entry can come back to it. Each such
+   circle has one mark, on a projection or type item on that circle. */
 let one_mark_per_circle = (entries: Entries.t, m) => {
   let marked = marked_entries(entries, m);
   let circles = Entries.circles(entries);
@@ -1204,11 +1314,12 @@ let entry_has_error_iff_head_needs_itself = ((entries, _) as sample) =>
   one_mark_per_circle(
     entries,
     statics(parse(Entries.circle_program(sample))),
-  );
+  )
+  && one_mark_per_circle(entries, statics(parse(Entries.members(entries))));
 
 let circles =
   QuickAndSlow.law(
-    ~quick=6,
+    ~quick=1,
     ~count=1000,
     "entry_has_error_iff_head_needs_itself",
     Entries.arb(~most=8),
@@ -1230,7 +1341,7 @@ let qcheck_well_kinded =
           says(info, "has a kind error");
         } else {
           /* A member's uses, including in later items, must know its kind. */
-          switch (info.user_term.term, info.typ_kind) {
+          switch (Typ.written_term(info.user_term), info.typ_kind) {
           | (Var(x), Unknown) when String.equal(TyVar.written(x), "Z") =>
             says(info, "lost the kind of the member")
           | _ => ()
@@ -1378,7 +1489,7 @@ let qcheck_one_mark = {
    ill-kinded part. */
 let has_hole =
   TypWalk.somewhere(ty =>
-    switch (ty.term) {
+    switch (Typ.written_term(ty)) {
     | Unknown(Hole(EmptyHole | MultiHole(_))) => true
     /* No other form stands for an ill-kinded type. */
     | _ => false
@@ -1387,7 +1498,9 @@ let has_hole =
 
 /* Reusing the recorded kinds must give exactly the same recovery. */
 let check_recorded = (m, info: Info.typ) => {
-  let ty = TypeDecl.close(info.ctx, info.user_term);
+  /* The kind belongs to the closed type in the map. In particular,
+     a definition that only returns to itself has become ? there. */
+  let ty = info.ty;
   let own = Kinding.kind_of_typ(info.ctx, ty);
   if (!TypKind.equal(own, info.typ_kind)) {
     says(
@@ -1411,7 +1524,7 @@ let check_recorded = (m, info: Info.typ) => {
 
 let deferred_entry =
   Alcotest.test_case(
-    "Deferred calls distinguish a loop from an unknown after an error",
+    "A deferred call of a type that is being defined takes what it leaves open",
     `Quick,
     () => {
       let check = (marks, src) => {
@@ -1424,18 +1537,18 @@ let deferred_entry =
         );
         List.iter(types_in(m), ~f=info => ignore(check_recorded(m, info)));
       };
-      /* On a loop each row consumes the slots left by the previous
-         one. Once filled, the loop can defer another row. */
+      /* What S takes is not known when its calls are read, but a call takes as
+         many as it leaves open, and S as many as its last one does. */
       List.iter(
         [
           "module M1 = { type N2(a) = (rec S -> S(_, Int)(Int)(Int, Int, _)(_, _)); type N3(c, a) = c } in 0",
           "type A = rec S -> S(_)(_, _) in 0",
           "type A = A(_, _)(_) in 0",
           "let x : (rec S -> S(_, _)(Int, _)(Int, Int)) = ? in 0",
+          "type A = rec S -> S(_, _)(Int, _)(Int)(_) in 0",
         ],
         ~f=check(["Type parameter application: TypParamApplyArityMismatch"]),
       );
-      check([], "type A = rec S -> S(_, _)(Int, _)(Int)(_) in 0");
       /* The first definition is bound while the errors are recorded. Its
          unbound u is not the binder of the same name further in. */
       let errors = binder =>
@@ -1451,13 +1564,21 @@ let deferred_entry =
         errors("v"),
         errors("u"),
       );
+      /* What is only itself is unknown, and so is a call of it. */
       List.iter(
         [
           "let x : (rec Self -> (x=(rec R2 -> R2)(_, _), y=Self..x))..y = ? in 0",
-          "type D = rec R -> R in let x : (rec S -> (y=[S..x], x=D(_)))..y = ? in 0",
           "let x : (rec S -> (x=(rec R -> R)(_), y=S..x, z=S..y))..z = ? in 0",
         ],
-        ~f=check(["Type parameter application: TypKindMismatch"]),
+        ~f=
+          check([
+            "Parenthesized type: TypOnlyItself",
+            "Recursive type: TypOnlyItself",
+          ]),
+      );
+      check(
+        ["Recursive type: TypOnlyItself"],
+        "type D = rec R -> R in let x : (rec S -> (y=[S..x], x=D(_)))..y = ? in 0",
       );
       List.iter(
         [
@@ -1506,7 +1627,7 @@ let qcheck_recorded =
             | [parent, ..._] =>
               Option.value_map(
                 Statics.Map.lookup_typ(parent, m), ~default=true, ~f=parent =>
-                Typ.is_sig(parent.user_term)
+                Typ.written_sig(parent.user_term)
               )
             | [] => true
             };
@@ -1530,6 +1651,65 @@ let qcheck_recorded =
         },
       );
       true;
+    },
+  );
+
+let repeated_fields =
+  Alcotest.test_case(
+    "a repeated field keeps its duplicate marks and drops its label",
+    `Quick,
+    () => {
+      let check_field = (~extra_marks=[], defs, ty, rhs) => {
+        let src = defs ++ "let v : " ++ ty ++ " = " ++ rhs ++ " in v.y";
+        let exp = AtOnce.exp(src);
+        let (m, _) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+        let sorted =
+          List.sort(~compare=(a, b) =>
+            String.compare(show_issue(a), show_issue(b))
+          );
+        Alcotest.(check(list(testable_issue)))(
+          src,
+          sorted([
+            Marks([DuplicateLabel("y", FTemp.Typ.label("y"))]),
+            Marks([DuplicateLabel("y", FTemp.Typ.label("y"))]),
+            ...extra_marks,
+          ]),
+          sorted(List.map(errors(m), ~f=((_, ms)) => Marks(ms))),
+        );
+        Alcotest.(check(option(testable_typ)))(
+          src,
+          Some(
+            List.is_empty(extra_marks)
+              ? Typ.temp(Atom(Int)) : Typ.temp(Unknown(Internal)),
+          ),
+          synthesized_type(m, exp),
+        );
+      };
+      let pair = "(y=Int, y=Bool)";
+      let not_found = [Marks([LabelNotFound("y", [])])];
+      check_field(~extra_marks=not_found, "", pair, "(1, true)");
+      check_field(
+        ~extra_marks=not_found,
+        "",
+        "(box=" ++ pair ++ ")..box",
+        "(1, true)",
+      );
+      /* Extending `(y=Int)` with `(y=Int, y=Bool)` drops the repeated labels
+         on the right, leaving `(y=Int, Int, Bool)`. */
+      check_field("", "((y=Int) ... " ++ pair ++ ")", "(y=1, 2, true)");
+      check_field(
+        ~extra_marks=not_found,
+        "type Id(a) = a in ",
+        "Id(" ++ pair ++ ")",
+        "(1, true)",
+      );
+      check_field(
+        ~extra_marks=not_found,
+        "type F(a,b) = (y=a, y=b) in ",
+        "F(Int,Bool)",
+        "(1, true)",
+      );
     },
   );
 
@@ -1665,8 +1845,8 @@ let through_a_type_function =
     )
   );
 
-let check_type_errors = (name, programs) =>
-  Alcotest.test_case(name, `Quick, () =>
+let check_type_errors = (~speed=`Quick, name, programs) =>
+  Alcotest.test_case(name, speed, () =>
     List.iter(programs, ~f=((program, errors)) =>
       Alcotest.(check(list(string)))(
         program,
@@ -1714,7 +1894,7 @@ let from_an_unknown_type =
         ],
       ),
       (
-        "(type y = ? in ?) : proof_of ? : y.x end",
+        "theorem t = ((type y = ? in ?) : y.x) in ()",
         ["Module reference: TypFreeTypeVariable"],
       ),
       ("1 : Nope.b", ["Module reference: TypFreeTypeVariable"]),
@@ -1737,8 +1917,8 @@ let recursive_entries =
   check_type_errors(
     "An alias may contain a recursive field but cannot depend on it for its shape",
     [
-      /* Each rec and its parentheses report that t need not be a tuple.
-         Both uses of t demand A's entries, but A is written just once. */
+      /* Each rec and its parentheses report that t need not be a tuple. So
+         Twice is `?`, and its use has no error of its own. */
       (
         "type Twice(t) = (rec R -> t) ... (rec S -> t) in type A = Twice(A) in 1",
         [
@@ -1746,7 +1926,6 @@ let recursive_entries =
           "Parenthesized type: TypWantProduct",
           "Recursive type: TypWantProduct",
           "Recursive type: TypWantProduct",
-          "Type variable: TypWantProduct",
         ],
       ),
       ("type A = (a=A..b)..a in 1", ["Type variable: TypWantProduct"]),
@@ -1764,7 +1943,7 @@ let recursive_entries =
         "type A = (a=(b=A))..a..b..c in 1",
         ["Type variable: TypWantProduct"],
       ),
-      ("type A = (a=A)..a in 1", []),
+      ("type A = (a=A)..a in 1", ["Type alias: TypOnlyItself"]),
       ("type A = (a=Int, b=[A]) in 1", []),
       ("type A = (a=(b=Int, c=A))..a..b in 1", []),
       ("type A = (a=A)..c..d in 1", ["Label: InvalidLabel"]),
@@ -1806,7 +1985,7 @@ let recursive_applications =
       /* A projection selects a type member. A value of the same name
          contributes nothing to its head, so the value's annotation
          cannot force a circular lookup. If there is only the value,
-         the missing type is the error and A is unknown. */
+         it could be a module, and its annotation is asked. */
       (
         "type A = { type b = A..c }..b in 1",
         ["Type variable: TypWantProduct"],
@@ -1817,11 +1996,11 @@ let recursive_applications =
       ),
       (
         "type A = { let b : A..c }..b in 1",
-        ["Module member: ModuleTypeMemberNotFound"],
+        ["Type variable: TypWantProduct"],
       ),
       (
         "type A = { type B = Int; let a : A..b }..a in 1",
-        ["Module member: ModuleTypeMemberNotFound"],
+        ["Type variable: TypWantProduct"],
       ),
       ("type A = { type b = (c=Int); let b : A..c }..b in 1", []),
       (
@@ -1842,6 +2021,119 @@ let recursive_applications =
     ],
   );
 
+/* 3705/F19 */
+let only_back_to_itself =
+  check_type_errors(
+    "A definition that only comes back to itself has an error and a head",
+    [
+      ("type x(?) = x in 1", ["Parameterized type alias: TypOnlyItself"]),
+      (
+        "type x(?) = x in 1 : x(Int)",
+        ["Parameterized type alias: TypOnlyItself"],
+      ),
+      ("type x(?) = (x) in 1", ["Parameterized type alias: TypOnlyItself"]),
+      /* The mark is on the head, with its parameters. */
+      (
+        "type x(?, a) = x in 1",
+        [
+          "Parameterized type alias: TypOnlyItself",
+          "Parameterized type alias: TypOnlyItself",
+        ],
+      ),
+      (
+        "type x(?) = abs a -> x in 1",
+        ["Parameterized type alias: TypOnlyItself"],
+      ),
+      (
+        "type x(a) = abs ? -> x([a]) in 1",
+        ["Parameterized type alias: TypOnlyItself"],
+      ),
+      (
+        "type x(?) = rec y -> x in 1",
+        ["Parameterized type alias: TypOnlyItself"],
+      ),
+      (
+        "module M = { type x(?) = x; let a = 1 } in M.a",
+        ["Parameterized type alias: TypOnlyItself"],
+      ),
+      ("1 : rec x -> abs ? -> x", ["Recursive type: TypOnlyItself"]),
+      /* An application gives a type, whatever is known of the parameters. */
+      ("type x(?) = x(Int) in 1", []),
+      ("type x(?) = abs a -> + A(a) in 1", []),
+      ("type T = T ... (a=Int) in 1 : T", ["Type variable: TypWantProduct"]),
+      ("type T = (a=Int) ... T in 1 : T", ["Type variable: TypWantProduct"]),
+      (
+        "type T = T ... T in 1 : T",
+        ["Type variable: TypWantProduct", "Type variable: TypWantProduct"],
+      ),
+      (
+        "type T = T ... (a=Int) in type U = (T, Int) in (1, 2) : U",
+        ["Type variable: TypWantProduct"],
+      ),
+      (
+        "type T = (x=T ... (a=Int), y=Int)..x in 1 : T",
+        ["Type variable: TypWantProduct"],
+      ),
+      (
+        "type I(a) = a in type T = I(T ... (a=Int)) in 1 : T",
+        ["Type variable: TypWantProduct"],
+      ),
+      (
+        "type I(a) = a in type T = I(T) ... (a=Int) in 1 : T",
+        ["Type variable: TypWantProduct"],
+      ),
+      /* The extension has a tuple, whose entry comes back. */
+      ("type P(a, b) = b in type T = P(Int, (x=T) ... (a=Int)) in ? : T", []),
+    ],
+  );
+
+/* A definition whose head is only itself has one error and no other: that there is
+   nothing else, or that it is no tuple where it is extended. */
+let only_itself_is_one_error = ((extended, program)) =>
+  List.equal(
+    String.equal,
+    Test_Statics_AlphaRenaming.errors(parse_exp(program))
+    |> List.map(~f=error => List.last_exn(String.split(error, ~on=' ')))
+    |> List.dedup_and_sort(~compare=String.compare),
+    [extended ? "TypWantProduct" : "TypOnlyItself"],
+  );
+
+/* The way back goes through brackets, type functions that give their argument, and
+   extensions, or through binders where the number of parameters is a hole. */
+let only_itself = {
+  let draw = {
+    open QCheck.Gen;
+    let+ with_hole = bool
+    and+ ways = list_size(int_range(0, 4), int_range(0, 3))
+    and+ is_used = bool;
+    let around = (def, way) =>
+      switch (with_hole, way) {
+      | (_, 0) => "(" ++ def ++ ")"
+      | (true, 1) => "(abs a -> " ++ def ++ ")"
+      | (true, _) => "(abs ? -> " ++ def ++ ")"
+      | (false, 1) => "Second(Int, " ++ def ++ ")"
+      | (false, 2) => "(" ++ def ++ " ... (a=Int))"
+      | (false, _) => "((b=Int) ... " ++ def ++ ")"
+      };
+    (
+      !with_hole && List.exists(ways, ~f=way => way >= 2),
+      "type Second(a, b) = b in type T"
+      ++ (with_hole ? "(?)" : "")
+      ++ " = "
+      ++ List.fold(ways, ~init=with_hole ? "T" : "Second(Int, T)", ~f=around)
+      ++ " in 1"
+      ++ (is_used && !with_hole ? " : T" : ""),
+    );
+  };
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=200,
+    "only_itself_is_one_error",
+    QCheck.make(draw, ~print=snd),
+    only_itself_is_one_error,
+  );
+};
+
 let extension_is_explained =
   Alcotest.test_case(
     "What keeps an extension from being determined is said under a projection too",
@@ -1856,7 +2148,7 @@ let extension_is_explained =
       |> List.filter_map(~f=(info: Info.t) =>
            switch (info) {
            | InfoTyp({
-               user_term: { term: ProdExtension(_), _ } as ty,
+               user_term: ty,
                message:
                  Some(
                    TypOk(
@@ -1865,7 +2157,10 @@ let extension_is_explained =
                  ),
                _,
              }) =>
-             Some(Typ.rep_id(ty))
+             switch (Typ.written_term(ty)) {
+             | ProdExtension(_) => Some(Typ.rep_id(ty))
+             | _ => None
+             }
            /* Only the extension is sought. */
            | _ => None
            }
@@ -1879,12 +2174,14 @@ let tests = (
   "Statics.Kinds",
   entries
   @ alias_needs_itself
+  @ only_itself
   @ circles
   @ qcheck_well_kinded
   @ qcheck_recorded
   @ qcheck_one_mark
   @ taking_from_a_parameter
   @ [
+    only_back_to_itself,
     {
       /* Each level uses its own binder. Closing the next signature twice
          per binder makes even these short definitions impractical. */
@@ -1910,22 +2207,28 @@ let tests = (
         ++ chain(~explicit, ~project, n)
         ++ " in 1";
       check_type_errors(
+        ~speed=`Slow,
         "Nested signatures keep each self reference at the kind of its own binder",
         [
           (nested(17), []),
           (nested(~explicit=true, 17), []),
           (nested(~project=true, 12), []),
-          (
-            "type R = { type U(a) = {let n:a; let m:R(a)} }..U in fun (m:R(Int)) -> (m.n:Bool)",
-            ["Module projection: ExpectationMismatch"],
-          ),
-          (
-            "type R = rec R -> {type U(a) = {let n:a; let m:R}}..U in 1",
-            ["Type variable: TypKindMismatch"],
-          ),
         ],
       );
     },
+    check_type_errors(
+      "Recursive projections check both the result and the kind of the binder",
+      [
+        (
+          "type R = { type U(a) = {let n:a; let m:R(a)} }..U in fun (m:R(Int)) -> (m.n:Bool)",
+          ["Module projection: ExpectationMismatch"],
+        ),
+        (
+          "type R = rec R -> {type U(a) = {let n:a; let m:R}}..U in 1",
+          ["Type variable: TypKindMismatch"],
+        ),
+      ],
+    ),
     check_type_errors(
       "A signature sees its enclosing binder at its kind and keeps recursive entries",
       [
@@ -2396,13 +2699,18 @@ let tests = (
           "type R={type F(a)=(a,Option(R..F(a)))} in let y:R..F(Int)=(1, None) in (y:R..F(Bool))",
           ["Variable reference: ExpectationMismatch"],
         ),
+        /* F is only itself and reads `?`, which is an error at F. */
+        (
+          "type R={type F(a)=R..F(a)} in 1",
+          ["Module projection: TypEntryDependsOnItself"],
+        ),
         (
           "type R={type F(a)=R..F(a)} in (true:R..F(Int))",
-          ["Boolean literal: ExpectationMismatch"],
+          ["Module projection: TypEntryDependsOnItself"],
         ),
         (
           "type R={type F(a)=R..G(a);type G(a)=R..F(a)} in (1 : R..F(Bool))",
-          ["Number literal: ExpectationMismatch"],
+          ["Module projection: TypEntryDependsOnItself"],
         ),
       ],
     ),
@@ -2499,8 +2807,9 @@ let tests = (
           ["Type parameter application: TypKindMismatch"],
         ),
         (
+          /* As above, F is only itself. */
           "type R={type F(a,b)=R..F(_,b)(a)} in let x:R..F(Int,Bool)=1 in x",
-          ["Number literal: ExpectationMismatch"],
+          ["Module projection: TypEntryDependsOnItself"],
         ),
       ],
     ),
@@ -2518,7 +2827,7 @@ let tests = (
         ),
         (
           "fun (m:rec X -> rec Y -> X) -> (1:m.T)",
-          ["Module reference: TypWantModule"],
+          ["Recursive type: TypOnlyItself"],
         ),
         (
           "fun (m:rec X -> rec Y -> (T=Int)) -> (1:m.T)",
@@ -2570,7 +2879,11 @@ let tests = (
         ),
         (
           "type V = (rec R -> R)(_, Option) in 0",
-          ["Type variable: TypKindMismatch"],
+          [
+            "Parenthesized type: TypOnlyItself",
+            "Recursive type: TypOnlyItself",
+            "Type variable: TypKindMismatch",
+          ],
         ),
       ],
     ),
@@ -2592,19 +2905,22 @@ let tests = (
       ],
     ),
     check_type_errors(
-      "A loop through more or fewer arguments still has no entries",
+      "A type that is only itself at more or fewer arguments is one error",
       [
+        ("type X(?) = X in 1", ["Parameterized type alias: TypOnlyItself"]),
+        ("type X = abs ? -> X in 1", ["Type alias: TypOnlyItself"]),
+        ("type X(?) = Int in 1", []),
         (
           "type X = X(Int) in let x : X ... (a=Int) = ? in x",
-          ["Type variable: TypWantProduct"],
+          ["Type alias: TypOnlyItself"],
         ),
         (
           "type X(t) = X(t)(Int) in let x : X(Int)..a = ? in x",
-          ["Type parameter application: TypWantProduct"],
+          ["Parameterized type alias: TypOnlyItself"],
         ),
         (
           "type X = abs a -> X in let x : X(Int)..a = ? in x",
-          ["Type parameter application: TypWantProduct"],
+          ["Type alias: TypOnlyItself"],
         ),
       ],
     ),
@@ -2613,7 +2929,7 @@ let tests = (
       [
         (
           "type First(a,b) = a in type A = (x=rec S -> First(S,A..x), y=A..x) in 1 : A..y",
-          ["Number literal: ExpectationMismatch"],
+          ["Recursive type: TypOnlyItself"],
         ),
         (
           "type First(a,b) = a in type A = (x=rec S -> First(A..x,S)) in 1",
@@ -2630,11 +2946,11 @@ let tests = (
       [
         (
           "type A = rec B -> A in let x : A ... (z=Int) = ? in x",
-          ["Type variable: TypWantProduct"],
+          ["Type alias: TypOnlyItself"],
         ),
         (
           "type A(t) = rec B -> A([t]) in let x : A(Int)..z = ? in x",
-          ["Type parameter application: TypWantProduct"],
+          ["Parameterized type alias: TypOnlyItself"],
         ),
         (
           "type A = (x=rec S -> A..x) in let x : A..x ... (z=Int) = ? in x",
@@ -2642,7 +2958,7 @@ let tests = (
         ),
         (
           "type A = (x=rec S -> rec U -> S, y=A..x) in 1 : A..y",
-          ["Number literal: ExpectationMismatch"],
+          ["Recursive type: TypOnlyItself"],
         ),
         (
           "type A = rec S -> (x=Int, y=A..x, z=[S]) in true : (A ... (w=Int))..y",
@@ -2885,14 +3201,12 @@ let tests = (
             "(a=A..b,b=Int)",
             fun
             | Some(
-                Message.TypOk(
-                  WHNormalizedTo({
-                    whnormalized: { term: Atom(Int), _ },
-                    _,
-                  }),
-                ),
+                Message.TypOk(WHNormalizedTo({ whnormalized: lazy(ty), _ })),
               ) =>
-              true
+              switch (Typ.written_term(ty)) {
+              | Atom(Int) => true
+              | _ => false
+              }
             /* Only the resolved entry explains this use. */
             | _ => false,
           ),
@@ -2928,9 +3242,7 @@ let tests = (
         check(
           "if branches",
           "type A = (A ... (b = Int), x = Int) in let p : A ... (c = Bool) = ? in let q : (?, x = Int, c = Bool) = ? in let v = if true then p else q in v + 1",
-          [
-            "Expecting type Int but got inconsistent type (A ... (b=Int), x=Int, c=Bool)",
-          ],
+          ["Expecting type Int but got inconsistent type A ... (c=Bool)"],
         );
         check(
           "list elements",
@@ -2949,36 +3261,31 @@ let tests = (
       },
     ),
     Alcotest.test_case(
-      "Deferred loop application reports TypeFunction in AnyKindExpected position",
+      "A rejected type function leaves no arrow kind on the enclosing rec",
       `Quick,
       () => {
         let m =
           statics(
-            Test_Statics_ParameterizedTypes.parse_menhir_exp(
-              "type F = (rec R -> R)(_) in 0",
+            parse_exp(
+              "let x : (rec R -> (rec S -> abs a -> S), Int) = ? in 0",
             ),
           );
-        Alcotest.(check(bool))(
-          "(rec R -> R)(_) is a TypeFunction",
-          true,
-          types_in(m)
-          |> List.exists(~f=(info: Info.typ) =>
-               switch (info.user_term.term, info.message) {
-               | (
-                   TypParamAp(_),
-                   Some(
-                     Message.TypOk(
-                       Message.TypeFunction(_, Arrow([Type], Unknown)),
-                     ),
-                   ),
-                 ) =>
-                 true
-               /* Only the deferred application is checked here. */
-               | _ => false
-               }
-             ),
+        Alcotest.(check(list(string)))(
+          "only the inner definition is rejected",
+          [
+            "Parenthesized type: TypOnlyItself",
+            "Recursive type: TypOnlyItself",
+          ],
+          Test_Statics_AlphaRenaming.errors_in(m),
         );
+        List.iter(types_in(m), ~f=info => ignore(check_recorded(m, info)));
       },
+    ),
+    fully_consistent_typecheck(
+      ~normalize=true,
+      "An extended tuple shares its labels but takes each call's argument",
+      "type A(t) = (x=A([t])..y) ... (y=t) in ((?:A(Int)..x), (?:A(Bool)..x))",
+      Some(parse_typ("([Int], [Bool])")),
     ),
     extension_is_explained,
     Alcotest.test_case(
@@ -2996,5 +3303,6 @@ let tests = (
         );
       },
     ),
+    repeated_fields,
   ],
 );

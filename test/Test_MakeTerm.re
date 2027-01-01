@@ -51,13 +51,15 @@ let terms_have_right_sorts =
     | Drv(_) => "Drv"
     | Mod(_) => "Mod"
     | Sig(_) => "Sig"
+    | Hyp(_) => "Hyp"
     | MPat(_) => "MPat"
     | Label(_) => "Label"
     | Any(_) => "Any";
   let sorts = ref(Util.Id.Map.empty);
   let see = (wrap, continue, tm) => {
-    List.iter(IdTagged.ids(tm), ~f=id =>
-      sorts := Util.Id.Map.add_multi(sorts^, ~key=id, ~data=sort(wrap(tm)))
+    let any = wrap(tm);
+    List.iter(Any.ids(any), ~f=id =>
+      sorts := Util.Id.Map.add_multi(sorts^, ~key=id, ~data=sort(any))
     );
     continue(tm);
   };
@@ -69,6 +71,7 @@ let terms_have_right_sorts =
       ~f_tpat=see(tp => Grammar.TPat(tp)),
       ~f_mod=see(m => Grammar.Mod(m)),
       ~f_sig=see(s => Grammar.Sig(s)),
+      ~f_hyp=see(h => Grammar.Hyp(h)),
       ~f_mpat=see(mp => Grammar.MPat(mp)),
       ~f_label=see(l => Grammar.Label(l)),
       term,
@@ -339,28 +342,30 @@ let fuzz_parse =
 let programs_parse_right = () =>
   List.iter(
     [
-      QuickAndSlow.is_quick_run
-        ? "let f = fun x -> [x] in f(1)"
-        : "let f = fun (a=x, y) -> case x | 1 => [y] | _ => [] end in\nlet t : (Int, [Bool]) = (1, [true]) in\ntype T = Int + Bool in f(t)",
+      "let f = fun (a=x, y) -> case x | 1 => [y] | _ => [] end in\nlet t : (Int, [Bool]) = (1, [true]) in\ntype T = Int + Bool in f(t)",
       "?:1(",
       "{ ? !!! 1 }",
-      ...QuickAndSlow.is_quick_run
-           ? ["{ let x = 1 let y = 2 }", "1 : { let a let b }"]
-           : Array.to_list(programs),
+      "{ let x = 1 let y = 2 }",
+      "1 : { let a let b }",
+      ...Array.to_list(programs),
     ],
     ~f=s => {
-      let typed =
-        Haz3lcore.Zipper.unselect_and_zip(
-          ~erase_buffer=true,
-          Test_RoundtripFuzz.type_string("typed: " ++ s, s),
+      /* Each character typed has the statics of all before it made. The quick
+         run types the short programs, and reads the long ones only at once. */
+      if (!QuickAndSlow.is_quick_run || String.length(s) <= 24) {
+        let typed =
+          Haz3lcore.Zipper.unselect_and_zip(
+            ~erase_buffer=true,
+            Test_RoundtripFuzz.type_string("typed: " ++ s, s),
+          );
+        let (masks, completed) = Test_RoundtripFuzz.complete(typed);
+        check(
+          list(string),
+          "typed: " ++ s,
+          [],
+          parse_faults(~masks, completed),
         );
-      let (masks, completed) = Test_RoundtripFuzz.complete(typed);
-      check(
-        list(string),
-        "typed: " ++ s,
-        [],
-        parse_faults(~masks, completed),
-      );
+      };
       switch (Haz3lcore.Parser.to_segment(~root=Exp, s)) {
       | Some(seg) => check(list(string), s, [], parse_faults(seg))
       | None => Alcotest.fail("Failed to parse: " ++ s)
@@ -620,6 +625,7 @@ let any_sort_tag = (a: Language.Any.t): string =>
   | Drv(_) => "Drv"
   | Mod(_) => "Mod"
   | Sig(_) => "Sig"
+  | Hyp(_) => "Hyp"
   | MPat(_) => "MPat"
   | Label(_) => "Label"
   | Any(_) => "Any"
@@ -634,6 +640,7 @@ let concrete_sorts: list((Haz3lcore.Sort.t, string)) = [
   (Mod, "Mod"),
   (Sig, "Sig"),
   (MPat, "MPat"),
+  (Hyp, "Hyp"),
   (Label, "Label"),
 ];
 
@@ -657,10 +664,51 @@ let in_alias_def = bracket =>
     ...hole_seg(),
   ]);
 
+/* Removing the t releases the equals sign. The remaining in still owns it. */
+let copy_across_caret = () => {
+  open Haz3lcore;
+  let move = (dir, n) =>
+    List.init(n, ~f=_ => Action.Move(Local(dir, ByChar)));
+  let z =
+    EditorWork.perform(
+      EditorWork.zipper_of("let x = 1 in x"),
+      move(Left, 11) @ [Destruct(Local(Left, ByChar)), ...move(Right, 5)],
+    );
+  let complete = z =>
+    CanonicalCompletion.for_make_term(Zipper.zip(z)).completed_seg;
+  let (l, r) = z.relatives.siblings;
+  check(string, "left", "le x =", Test_RoundtripFuzz.print_g(l));
+  check(string, "right", " 1 in x", Test_RoundtripFuzz.print_g(r));
+  let expected = complete(z);
+  check(
+    string,
+    "owner took back =",
+    "let x = 1 in x",
+    Test_RoundtripFuzz.print_g(expected),
+  );
+  let check_copy = (name, z) =>
+    check(
+      EditingPrelude.segment,
+      name,
+      expected,
+      complete(EditorWork.fresh_copy(z)),
+    );
+  check_copy("caret after =", z);
+  check_copy(
+    "selected =",
+    EditorWork.perform(z, [Select(Resize(Local(Left, ByChar)))]),
+  );
+};
+
 let tests =
   Fresh.(
     "MakeTerm",
     Exp.[
+      test_case(
+        "A fresh copy keeps the owner across the caret",
+        `Quick,
+        copy_across_caret,
+      ),
       test_case(
         "Two inner offsets in 123 hash differently",
         `Quick,
@@ -770,8 +818,9 @@ let tests =
               let text = String.make(n, 'y') ++ " : (a=Int) ... B";
               exp_check(parens(parse_exp(text)), "(" ++ text ++ ")");
             },
+          /* Either side of the 100-character cut at each blank. */
           QuickAndSlow.is_quick_run
-            ? [80, 84, 90, 98, 100] : List.range(80, 101),
+            ? [84, 85, 88, 89, 96, 97, 98, 99] : List.range(80, 101),
         )
       ),
       /* Test_ParserPieces finds wrong splits, but not that text is split too
@@ -1231,6 +1280,37 @@ x",
       test_case("Scientific notation floating point", `Quick, () =>
         exp_check(float(1.2e30), "1.2e30")
       ),
+      test_case("Scientific notation with negative exponent", `Quick, () =>
+        exp_check(float(1e-5), "1e-5")
+      ),
+      test_case(
+        "Scientific notation with fraction and negative exponent", `Quick, () =>
+        exp_check(float(2.5e-10), "2.5E-10")
+      ),
+      test_case("Negative exponent literal as subtraction operand", `Quick, () =>
+        exp_check(
+          bin_op(Float(Minus), float(1e-5), float(2.)),
+          "1e-5 -. 2.",
+        )
+      ),
+      test_case("Exponent-like variable minus int is subtraction", `Quick, () =>
+        exp_check(bin_op(Int(Minus), var("_1e"), int(1)), "_1e-1")
+      ),
+      test_case("Name after unfinished exponent is subtraction", `Quick, () =>
+        exp_check(bin_op(Int(Minus), invalid("1e"), var("x")), "1e-x")
+      ),
+      test_case("Letter after negative exponent is subtraction", `Quick, () =>
+        exp_check(
+          bin_op(Int(Minus), invalid("1e"), invalid("5a")),
+          "1e-5a",
+        )
+      ),
+      test_case("Parens after unfinished exponent are subtracted", `Quick, () =>
+        exp_check(
+          bin_op(Int(Minus), invalid("1e"), parens(var("x"))),
+          "1e-(x)",
+        )
+      ),
       test_case("group_by_label flips variable to label sort", `Quick, () => {
         exp_check(
           ap(
@@ -1592,7 +1672,36 @@ x",
           )
         }
       ),
-      test_case("A semicolon ends an unfinished signature item", `Quick, () =>
+      test_case("Signature with abstract type member", `Quick, () =>
+        exp_check(
+          let_(
+            Pat.asc(
+              Pat.var("m"),
+              Typ.sig_([
+                Language.Sig.fresh(SigType(TPat.var("T"), None)),
+                Sig.sig_let(Pat.asc(Pat.var("x"), Typ.var("T"))),
+              ]),
+            ),
+            module_([
+              Mod.mod_type(TPat.var("T"), Typ.int()),
+              Mod.mod_let(Pat.var("x"), int(1)),
+            ]),
+            var("m"),
+          ),
+          {|let m : { type T; let x : T } = { type T = Int; let x = 1 } in m|},
+        )
+      ),
+      test_case("Signature with only an abstract type member", `Quick, () =>
+        exp_check(
+          ty_alias(
+            TPat.var("S"),
+            Typ.sig_([Language.Sig.fresh(SigType(TPat.var("T"), None))]),
+            int(1),
+          ),
+          {|type S = { type T } in 1|},
+        )
+      ),
+      test_case("A semicolon ends a hidden type declaration", `Quick, () =>
         List.iter(
           [
             (
@@ -1611,7 +1720,7 @@ x",
               MPat.asc(
                 MPat.var("M"),
                 Typ.sig_([
-                  Sig.sig_type(TPat.var("T"), Typ.empty_hole()),
+                  Language.Sig.fresh(SigType(TPat.var("T"), None)),
                   item,
                 ]),
               ),
@@ -1711,11 +1820,12 @@ x",
         `Quick,
         () => {
           let int_to_bool = (continue, t: Language.Typ.t): Language.Typ.t =>
-            switch (t.term) {
-            | Atom(Int) => {
-                ...t,
+            switch (Language.Typ.written_term(t)) {
+            | Atom(Int) =>
+              Language.Grammar.typ({
+                ...Language.Grammar.written(t),
                 term: Atom(Bool),
-              }
+              })
             | _ => continue(t)
             };
           check(
@@ -1793,15 +1903,15 @@ x",
       ),
       test_case("Cross-sort kid: list type", `Quick, () =>
         switch (in_alias_def(bracket_at(ListLit, Exp)).term) {
-        | TyAlias(
-            _,
-            {
-              term: List({ term: Unknown(Hole(MultiHole([Exp(_)]))), _ }),
-              _,
-            },
-            _,
-          ) =>
-          ()
+        | TyAlias(_, ty, _) =>
+          switch (Language.Typ.written_term(ty)) {
+          | List(inner) =>
+            switch (Language.Typ.written_term(inner)) {
+            | Unknown(Hole(MultiHole([Exp(_)]))) => ()
+            | _ => Alcotest.fail("expected a cross-sort hole")
+            }
+          | _ => Alcotest.fail("expected a list type")
+          }
         | _ => Alcotest.fail("expected a list type of a cross-sort hole")
         }
       ),
@@ -1847,21 +1957,23 @@ x",
         List.iter(concrete_sorts, ~f=((sort, tag)) =>
           if (!Language.Sort.equal(sort, Typ)) {
             switch (in_alias_def(bracket_at(Parens, sort)).term) {
-            | TyAlias(
-                _,
-                {
-                  term:
-                    Parens({ term: Unknown(Hole(MultiHole([kid]))), _ }),
-                  _,
-                },
-                _,
-              ) =>
+            | TyAlias(_, ty, _) =>
+              let kid =
+                switch (Language.Typ.written_term(ty)) {
+                | Parens(inner) =>
+                  switch (Language.Typ.written_term(inner)) {
+                  | Unknown(Hole(MultiHole([kid]))) => kid
+                  | _ =>
+                    Alcotest.fail("expected a cross-sort hole for " ++ tag)
+                  }
+                | _ => Alcotest.fail("expected type parens for " ++ tag)
+                };
               check(
                 Alcotest.string,
                 "typ_kid " ++ tag,
                 tag,
                 any_sort_tag(kid),
-              )
+              );
             | _ =>
               Alcotest.fail(
                 "expected type parens around cross-sort hole for " ++ tag,
@@ -1961,11 +2073,11 @@ x",
         () => {
           let sig_items = src =>
             switch (parse_exp(src).term) {
-            | Let(
-                { term: Asc(_, { term: Sig(Open(items)), _ }), _ },
-                _,
-                _,
-              ) => items
+            | Let({ term: Asc(_, ty), _ }, _, _) =>
+              switch (Language.Typ.written_term(ty)) {
+              | Sig(Open(items)) => items
+              | _ => Alcotest.fail("expected a signature: " ++ src)
+              }
             | _ => Alcotest.fail("expected a signature ascription: " ++ src)
             };
           let check_sig = (src, expected) =>
@@ -1985,9 +2097,11 @@ x",
             "let s : { let x : Int 1abc } = ? in s",
             [SigLet, MultiHole],
           );
+          /* A declaration can only begin another item. Keep the missing
+             separator as a hole between the two declarations. */
           check_sig(
             "let s : { let x : Int let y : Int } = ? in s",
-            [SigLet, MultiHole],
+            [SigLet, SigLet],
           );
           /* An operator keeps both operands in one broken item. */
           switch (sig_items("let s : { let x : Int; x + 1 } = ? in s")) {
@@ -2008,14 +2122,13 @@ x",
               let sig_body =
                 tile_at(Typ, ["{", "}"], [[bracket_at(Parens, sort)]]);
               switch (in_alias_def(sig_body).term) {
-              | TyAlias(
-                  _,
-                  {
-                    term: Sig(Open([{ term: MultiHole([Exp(e)]), _ }])),
-                    _,
-                  },
-                  _,
-                ) =>
+              | TyAlias(_, ty, _) =>
+                let e =
+                  switch (Language.Typ.written_term(ty)) {
+                  | Sig(Open([{ term: MultiHole([Exp(e)]), _ }])) => e
+                  | _ =>
+                    Alcotest.fail("expected a signature hole for " ++ tag)
+                  };
                 let kid: Language.Any.t =
                   switch (e.term) {
                   | Parens({ term: MultiHole([kid]), _ }) => kid
@@ -2055,10 +2168,13 @@ x",
               Option.is_none(Haz3lcore.MakeTerm.for_projection(seg)),
             );
           expect_some("Exp", "Exp", seg_of(Exp, "1 + 2"));
+          expect_some("Exp unit", "Exp", seg_of(Exp, "()"));
           expect_none("Exp bare tuple", seg_of(Exp, "1, 2"));
           expect_some("Pat", "Pat", seg_of(Pat, "x"));
+          expect_some("Pat unit", "Pat", seg_of(Pat, "()"));
           expect_none("Pat bare tuple", seg_of(Pat, "x, y"));
           expect_some("Typ", "Typ", seg_of(Typ, "Int"));
+          expect_some("Typ unit", "Typ", seg_of(Typ, "()"));
           expect_none("Typ bare prod", seg_of(Typ, "Int, Bool"));
           expect_some("Drv", "Drv", seg_of(Drv(Exp), "A"));
           expect_none("Drv bare tuple", seg_of(Drv(Exp), "A, B"));
@@ -2441,6 +2557,55 @@ x",
         },
       ),
       test_case(
+        "A constructor payload and its slots have their final types in TermMap",
+        `Quick,
+        () => {
+          open Language;
+          let z = AtOnce.zipper("type T = + Int(_, ^^fold(_)) in ?");
+          let Haz3lcore.MakeTerm.{ term, terms, _ } =
+            Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
+          let payload =
+            switch (term.term) {
+            | TyAlias(_, ty, _) =>
+              switch (Typ.written_term(ty)) {
+              | Sum([Variant("Int", _, Some(t))]) => t
+              | _ => fail(Exp.show(term))
+              }
+            /* A rejected entry has no payload to inspect. */
+            | _ => fail(Exp.show(term))
+            };
+          let types =
+            switch (Typ.written_term(payload)) {
+            | Prod([Unlabeled(slot), Unlabeled(folded)]) =>
+              switch (Typ.written_term(slot), Typ.written_term(folded)) {
+              | (
+                  Unknown(Hole(Invalid("_"))) as invalid,
+                  Projector(_, inner),
+                )
+                  when Poly.equal(invalid, Typ.written_term(inner)) => [
+                  payload,
+                  slot,
+                  folded,
+                  inner,
+                ]
+              | _ => fail(Typ.show(payload))
+              }
+            /* A plain and a folded underscore must both be invalid types. */
+            | _ => fail(Typ.show(payload))
+            };
+          let at_tile = (t: Language.Typ.t) =>
+            Id.Map.find_exn(terms, Typ.rep_id(t));
+          check(
+            Alcotest.list(
+              Alcotest.testable(Fmt.using(Any.show, Fmt.string), Poly.equal),
+            ),
+            "the editor sees the parsed types",
+            List.map(types, ~f=t => Grammar.Typ(t)),
+            List.map(types, ~f=at_tile),
+          );
+        },
+      ),
+      test_case(
         "labeled constructor payload `=` tiles stay owned by the payload tuple in TermMap and TermData",
         `Quick,
         () => {
@@ -2461,26 +2626,18 @@ x",
             Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
           let (payload_id, eq_ids) =
             switch (term.term) {
-            | Language.Grammar.TyAlias(
-                _,
-                {
-                  term:
-                    Language.Grammar.Sum([
-                      Language.ConstructorMap.Variant(
-                        "C",
-                        _,
-                        Some(
-                          { term: Language.Grammar.Prod(entries), _ } as payload,
-                        ),
-                      ),
-                    ]),
-                  _,
-                },
-                _,
-              ) => (
-                Language.Typ.rep_id(payload),
-                Language.TupleEntry.eq_ids(entries),
-              )
+            | Language.Grammar.TyAlias(_, ty, _) =>
+              switch (Language.Typ.written_term(ty)) {
+              | Sum([Variant("C", _, Some(payload))]) =>
+                switch (Language.Typ.written_term(payload)) {
+                | Prod(entries) => (
+                    Language.Typ.rep_id(payload),
+                    Language.TupleEntry.eq_ids(entries),
+                  )
+                | _ => Alcotest.fail("Expected product payload")
+                }
+              | _ => Alcotest.fail("Expected variant C")
+              }
             | _ => Alcotest.fail("Expected sum type with labeled payload")
             };
           check(Alcotest.int, "two `=` tiles", 2, List.length(eq_ids));
@@ -2543,32 +2700,30 @@ x",
                 {
                   term:
                     Language.Grammar.Let(
-                      {
-                        term:
-                          Language.Grammar.Asc(
-                            _,
-                            {
-                              term:
-                                Language.Grammar.TypParamAp(
-                                  _,
-                                  { term: Language.Grammar.TypTuple(_), _ } as args,
-                                ),
-                              _,
-                            },
-                          ),
-                        _,
-                      },
+                      { term: Language.Grammar.Asc(_, ty), _ },
                       _,
                       _,
                     ),
                   _,
                 },
               ) =>
-              Language.Typ.rep_id(args)
+              switch (Language.Typ.written_term(ty)) {
+              | TypParamAp(_, args) =>
+                switch (Language.Typ.written_term(args)) {
+                | TypTuple(_) => Language.Typ.rep_id(args)
+                | _ => Alcotest.fail("Expected TypTuple args")
+                }
+              | _ => Alcotest.fail("Expected TypParamAp")
+              }
             | _ => Alcotest.fail("Expected TypParamAp with TypTuple args")
             };
           switch (Language.Id.Map.find_exn(terms, args_id)) {
-          | Language.Grammar.Typ({ term: Language.Grammar.TypTuple(_), _ }) =>
+          | Language.Grammar.Typ(ty)
+              when
+                switch (Language.Typ.written_term(ty)) {
+                | TypTuple(_) => true
+                | _ => false
+                } =>
             ()
           | other =>
             Alcotest.fail(
@@ -2698,17 +2853,20 @@ module InvalidText = {
           },
         )
       ),
-      /* Inside the first declaration, the second `let` opens an expression.
-         The operator joins `a` and that unfinished expression in one broken
-         pattern. A space leaves `let a` an item of its own. */
+      /* An operator joins `a` and an unfinished expression in one
+         broken pattern. A space lets the second `let` start an item. */
       test_case(
         "An unknown operator after a declaration's name",
         `Quick,
         () => {
           let items = (text: string): list(Sig.term) =>
             switch (Option.value_exn(Typed.read(text)).term) {
-            | Asc(_, { term: Sig(items), _ }) =>
-              List.map(Sig.items(items), ~f=(item: Sig.t) => item.term)
+            | Asc(_, ty) =>
+              switch (Language.Typ.written_term(ty)) {
+              | Sig(items) =>
+                List.map(Sig.items(items), ~f=(item: Sig.t) => item.term)
+              | _ => []
+              }
             | _ => []
             };
           let unfinished_let_b = (e: Exp.t) =>
@@ -2736,8 +2894,8 @@ module InvalidText = {
             "joined by a space",
             true,
             switch (items("1 : { let a let b }")) {
-            | [SigLet({ term: Var("a"), _ }), MultiHole([Exp(e)])] =>
-              unfinished_let_b(e)
+            | [SigLet({ term: Var("a"), _ }), SigLet({ term: Var("b"), _ })] =>
+              true
             | _ => false
             },
           );
@@ -2765,10 +2923,10 @@ module InvalidText = {
               Exp.map_term(
                 ~f_typ=
                   (continue, t) => {
-                    switch (t.term) {
-                    | Sig(_) => of_sigs := IdTagged.ids(t) @ of_sigs^
+                    switch (Language.Typ.written_term(t)) {
+                    | Sig(_) => of_sigs := Typ.ids(t) @ of_sigs^
                     /* Every non-signature id must be disjoint from the signature. */
-                    | _ => of_others := IdTagged.ids(t) @ of_others^
+                    | _ => of_others := Typ.ids(t) @ of_others^
                     };
                     continue(t);
                   },

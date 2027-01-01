@@ -67,7 +67,7 @@ let of_info_map =
      the suffix matter. Keep the enclosing module's probes as a bound. */
   let suffixes = ref([]);
   let record_suffixes = (program, items) => {
-    let names = CoCtx.program_names([]);
+    let names = CoCtx.program_names(CoCtx.empty);
     let rec go = items =>
       switch (items) {
       | [] => ()
@@ -113,6 +113,7 @@ let of_info_map =
       | InfoSig(_)
       | InfoMPat(_)
       | InfoLabel(_)
+      | InfoHyp(_)
       | Secondary(_) => None
       }
     );

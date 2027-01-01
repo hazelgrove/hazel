@@ -167,14 +167,10 @@ let edit_law = (~quick, ~count, ~require_comparison, programs, name) => {
   );
 };
 
-/* x occurs in the closed annotation even where the source says only
-   T or ?. A stale value in a signature hole prints exactly the same. */
-let test_quoted_inputs = () =>
+let test_edits_around_signatures = () =>
   List.iter(
     [
-      "let x = 1 in type T = proof_of x == 2 end in fun (a:T) -> a",
       "let x = 1 in type T = { ? } in fun (a:T) -> a",
-      "let x = 1 in type T = + A + B(proof_of x == 3 end) in A",
       "{ let x = 1; let f = fun (a:{ 0 @@ 2 }) -> a }",
       "{ let x = 1; type T = { ? }; let x = 5; let f = fun (a:T) -> a }",
       "module A = { let v = 1 } in module B = A in { let y = 0; type T = { ? } }",
@@ -358,10 +354,9 @@ let test_probed_module_is_labeled = () => {
   );
 };
 
-/* The body of a `let` is evaluated directly under a closure, which gives a
-   function there its values, so it gets none of its own. The sample at the
-   function has the closure all the same (`omitted_closure` in the evaluator), or
-   it would not say what `x` is. The edit puts the function there. */
+/* The body of a `let` evaluates under its environment (`SetEnv`), and a
+   function there gets its own closure so its sample knows what `x` is. The edit
+   puts the function under a second `let`. */
 let test_sampled_function_has_closure = () => {
   let probes: Test_Evaluator_Prelude.probes = {
     all: true,
@@ -461,10 +456,9 @@ let test_ascribed_fixpoint = () => {
   );
 };
 
-/* The written value stays put. Its type changes the cast inside the
-   inserted tuple or the fixpoint around it. Check results and samples
-   after the edit and again after undoing it. */
-let test_edit_lift = () => {
+/* The written value stays put. Check results and samples after editing
+   the type around it and again after undoing the edit. */
+let test_edit_cast = () => {
   let probes: Test_Evaluator_Prelude.probes = {
     all: true,
     own: [],
@@ -480,6 +474,10 @@ let test_edit_lift = () => {
       [(probes, exp), (probes, edited), (probes, exp)],
     );
   };
+  /* The outer cast replaces the type at the inner cast's id without
+     an ascription step there. */
+  edit("(1 : ?) : (%s)", "Float -> Int", "Float -> ?");
+  /* A lift changes the cast inside the tuple or the enclosing fixpoint. */
   edit("type T = + C((a=%s)) in C(fun n -> n)", "?", "? -> Int");
   edit("let f : (a=%s) -> Int = ? in f(fun n -> n)", "? -> ?", "? -> Int");
   edit("let f : %s = fun n -> f in f", "(b=?)", "(a=(b=?))");
@@ -567,9 +565,9 @@ let tests = (
     )
   @ [
     Alcotest.test_case(
-      "An edit to a value quoted by an annotation",
+      "An edit to a value beside a signature hole",
       `Quick,
-      test_quoted_inputs,
+      test_edits_around_signatures,
     ),
     Alcotest.test_case(
       "Editing the pattern can change which arm matches",
@@ -614,9 +612,9 @@ let tests = (
       test_ascribed_fixpoint,
     ),
     Alcotest.test_case(
-      "Editing the type that gives a value a label",
+      "Editing a cast pushed through parentheses or a lift",
       `Quick,
-      test_edit_lift,
+      test_edit_cast,
     ),
     Alcotest.test_case(
       "The reports of a test that a type gives a label",

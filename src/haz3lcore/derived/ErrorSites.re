@@ -15,7 +15,7 @@ let visible = (measured, id) =>
     ? Measured.has_id(id, measured)
     : Option.is_some(Measured.find_opt_by_id(id, measured));
 
-let locate = (~info_map, ~is_measured, id) => {
+let located_by = (~info_map, ~is_measured, id) => {
   let rec on_body = e => {
     open Util.OptUtil.Syntax;
     let* body = ImplicitQuantification.split_implicit_typfun(e);
@@ -41,7 +41,7 @@ let locate = (~info_map, ~is_measured, id) => {
 };
 
 let located = (~info_map, ~measured, id) =>
-  locate(~info_map, ~is_measured=visible(measured), id);
+  located_by(~info_map, ~is_measured=visible(measured), id);
 
 /* The parentheses directly around the tuple or tuple type `id`, which are
    part of its syntax as the user sees it, so are drawn as part of its mark. */
@@ -67,18 +67,21 @@ let enclosing_parens = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
       )
         when Id.equal(Pat.rep_id(tuple), id) =>
       Some(parent)
+    | Some(InfoTyp({ user_term, _ })) =>
+      switch (Typ.written_term(user_term)) {
+      | Parens(tuple) when Id.equal(Typ.rep_id(tuple), id) =>
+        switch (Typ.written_tuple(tuple)) {
+        | Entries(_) => Some(parent)
+        | MayBeTuple
+        | NoTuple => None
+        }
+      /* Only the immediate enclosing parentheses can own this tuple. */
+      | _ => None
+      }
     | Some(
-        InfoTyp({
-          user_term: { term: Parens({ term: Prod(_), _ } as tuple), _ },
-          _,
-        }),
-      )
-        when Id.equal(Typ.rep_id(tuple), id) =>
-      Some(parent)
-    | Some(
-        InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoDrv(_) | InfoTPat(_) |
-        InfoMod(_) |
+        InfoExp(_) | InfoPat(_) | InfoDrv(_) | InfoTPat(_) | InfoMod(_) |
         InfoSig(_) |
+        InfoHyp(_) |
         InfoMPat(_) |
         InfoLabel(_) |
         Secondary(_),
@@ -107,30 +110,9 @@ let is_projection_label = (id: Id.t, label: Label.t): bool =>
    its enclosing projection. */
 let enclosing_projection = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) => {
   let projection_at = parent =>
-    switch (Statics.Map.lookup(parent, info_map)) {
-    | Some(
-        InfoExp({ user_term: { term: Dot(_, label), _ }, _ }) |
-        InfoTyp({
-          user_term:
-            {
-              term: ProdProjection(_, label) | Path(Select(_, _, label)),
-              _,
-            },
-          _,
-        }),
-      )
-        when is_projection_label(id, label) =>
-      true
-    | Some(
-        InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoDrv(_) | InfoTPat(_) |
-        InfoMod(_) |
-        InfoSig(_) |
-        InfoMPat(_) |
-        InfoLabel(_) |
-        Secondary(_),
-      )
-    | None => false
-    };
+    Statics.Map.lookup(parent, info_map)
+    |> Option.bind(~f=Info.projection_label)
+    |> Option.exists(~f=is_projection_label(id));
   /* A MultiHole label can put its id before the enclosing dot.
      Neither case needs the rest of the path to the root. */
   Option.bind(
@@ -142,7 +124,7 @@ let enclosing_projection = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
 /* The terms whose syntax draws the marks on `ids`, each once. */
 let sites = (~info_map, ~is_measured, ids) =>
   List.concat_map(ids, ~f=id =>
-    switch (locate(~info_map, ~is_measured, id)) {
+    switch (located_by(~info_map, ~is_measured, id)) {
     | Some(shown) when Id.equal(shown, id) =>
       switch (enclosing_projection(~info_map, id)) {
       | Some(proj) when is_measured(proj) => [proj]
@@ -189,3 +171,17 @@ let drawn = {
     };
   };
 };
+
+/* The marks on `ids` that the projector `id` folds away: shown at it, but
+   on syntax it hides. */
+let folded_into =
+    (~info_map: Statics.Map.t, ~measured: Measured.t, id: Id.t, ids)
+    : list(Id.t) =>
+  List.filter(ids, ~f=error =>
+    !Id.equal(error, id)
+    && Option.equal(
+         Id.equal,
+         located(~info_map, ~measured, error),
+         Some(id),
+       )
+  );

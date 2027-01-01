@@ -75,7 +75,8 @@ let discarded_argument_test =
             bool,
             Printf.sprintf("%s takes %d", uses, work),
             true,
-            work < 10_000,
+            /* Fewer steps than the argument has parts. */
+            work < Int.pow(2, levels),
           );
         },
       );
@@ -195,6 +196,7 @@ let d = D(true) in
             ana: Atom(Int) |> Typ.temp,
             syn: Atom(Bool) |> Typ.temp,
             written_size: None,
+            is_undecided: false,
           }),
         ],
         {|let c : Option(Int) = Some(true) in c|},
@@ -487,10 +489,16 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
           ("", "poly a, ? -> (a, ?) -> a"),
           ("", "poly ? -> ? -> ?"),
         ];
-        let binders = ["a", "b", "c", "?"];
+        /* Pair the unnamed binder with a name from the annotation
+           and one outside it. The full run tries every pair of names. */
+        let binders =
+          QuickAndSlow.is_quick_run ? ["a", "c", "?"] : ["a", "b", "c", "?"];
         List.iter(expected, ~f=((defs, ty)) =>
           List.iter(List.cartesian_product(binders, binders), ~f=((x, y)) =>
-            if (String.equal(x, "?") || !String.equal(x, y)) {
+            if (String.equal(x, "?")
+                || String.equal(y, "?")
+                || !QuickAndSlow.is_quick_run
+                && !String.equal(x, y)) {
               no_errors(
                 "typfun " ++ x ++ ", " ++ y ++ " as " ++ defs ++ ty,
                 Printf.sprintf(
@@ -629,6 +637,13 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
           List.exists(marks, ~f=m =>
             Mark.Variants.to_rank(m) == want_ctr_rank
           );
+        List.iter(
+          ["(Int)", "[Int]", "(Int)(Bool)", "(Int, Bool)"],
+          ~f=entry => {
+            let text = "type V = + " ++ entry ++ " + Nil in ?";
+            check(bool, text, true, has_want_ctr(editor_marks(text)));
+          },
+        );
         check(
           bool,
           "parenthesized sum variant: + (A) + B",
@@ -757,20 +772,30 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
         );
       },
     ),
-    /* No kind, or no finite one, solves these; each is a loop, with a warning
-       of its own, or needs no more than the callee's kind. */
+    /* No kind, or no finite one, solves these but the last, which needs no more
+       than the callee's kind. */
     test_case("a rec whose body's kind depends on its variable", `Quick, () =>
       List.iter(
         [
-          "type T = rec R -> R in ?",
-          "type T = rec R -> abs a -> R in ?",
-          "type T = rec R -> abs a -> R(a) in ?",
-          "type T = rec R -> rec S -> R in ?",
-          "type F(x) = [x] in type T = rec R -> F(R) in let x : T = [[]] in x",
-          "type F(x) = x in type T = rec R -> F(R) in ?",
+          ("type T = rec R -> R in ?", ["R"]),
+          ("type T = rec R -> abs a -> R in ?", ["R"]),
+          ("type T = rec R -> abs a -> R(a) in ?", ["R"]),
+          ("type T = rec R -> rec S -> R in ?", ["R"]),
+          ("type F(x) = x in type T = rec R -> F(R) in ?", ["R"]),
+          (
+            "type F(x) = [x] in type T = rec R -> F(R) in let x : T = [[]] in x",
+            [],
+          ),
         ],
-        ~f=src =>
-        no_errors(src, src)
+        ~f=((src, only_itself)) =>
+        check(
+          list(string),
+          src,
+          List.map(only_itself, ~f=x => Mark.show(TypOnlyItself(x))),
+          errors(statics(parse_exp(src)))
+          |> List.concat_map(~f=snd)
+          |> List.map(~f=Mark.show),
+        )
       )
     ),
     test_case(
@@ -810,8 +835,12 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
           TypKind.Arrow([TypKind.Type], type_to_type),
           find_kind(
             (ti: Info.typ) =>
-              switch (ti.user_term.term) {
-              | TypAbs(_, { term: TypAbs(_, _), _ }) => true
+              switch (Typ.written_term(ti.user_term)) {
+              | TypAbs(_, body) =>
+                switch (Language.Typ.written_term(body)) {
+                | TypAbs(_) => true
+                | _ => false
+                }
               /* Only the curried `abs` is sought. */
               | _ => false
               },
@@ -824,9 +853,11 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
           type_to_type,
           find_kind(
             (ti: Info.typ) =>
-              switch (ti.user_term.term) {
-              | TypParamAp({ term: Var(v), _ }, _) =>
-                String.equal(TyVar.written(v), "C")
+              switch (Typ.written_term(ti.user_term)) {
+              | TypParamAp(callee, _) =>
+                Option.exists(Language.Typ.var_of(callee), ~f=v =>
+                  String.equal(TyVar.written(v), "C")
+                )
               /* Only an application of `C` is sought. */
               | _ => false
               },
@@ -839,9 +870,11 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
           TypKind.Type,
           find_kind(
             (ti: Info.typ) =>
-              switch (ti.user_term.term) {
-              | TypParamAp({ term: Var(v), _ }, _) =>
-                String.equal(TyVar.written(v), "C1")
+              switch (Typ.written_term(ti.user_term)) {
+              | TypParamAp(callee, _) =>
+                Option.exists(Language.Typ.var_of(callee), ~f=v =>
+                  String.equal(TyVar.written(v), "C1")
+                )
               /* Only an application of `C1` is sought. */
               | _ => false
               },
@@ -854,13 +887,13 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
           type_to_type,
           find_kind(
             (ti: Info.typ) =>
-              switch (ti.user_term.term) {
-              | Parens({
-                  term:
-                    Path(Select(_, TypeStep, { term: Label("Box"), _ })),
-                  _,
-                }) =>
-                true
+              switch (Typ.written_term(ti.user_term)) {
+              | Parens(ty) =>
+                switch (Language.Typ.written_term(ty)) {
+                | Path(Select(_, TypeStep, { term: Label("Box"), _ })) =>
+                  true
+                | _ => false
+                }
               /* Only the projection of `Box` is sought. */
               | _ => false
               },
@@ -873,8 +906,8 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
           TypKind.Unknown,
           find_kind(
             (ti: Info.typ) =>
-              switch (ti.user_term.term) {
-              | TypParamAp({ term: Unknown(_), _ }, _) => true
+              switch (Typ.written_term(ti.user_term)) {
+              | TypParamAp(t, _) => Language.Typ.written_unknown(t)
               /* Only an applied hole is sought. */
               | _ => false
               },
@@ -887,7 +920,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
           TypKind.Unknown,
           find_kind(
             (ti: Info.typ) =>
-              switch (ti.user_term.term) {
+              switch (Typ.written_term(ti.user_term)) {
               | Var(v) => String.equal(TyVar.written(v), "Foo")
               /* Only the reference to `Foo` is sought. */
               | _ => false
@@ -1013,8 +1046,8 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
             /* Only the hole is sought. */
             | _ => false,
           );
-        let forms = ty => [ty, Typ.weak_head_normalize(ctx, ty)];
-        switch (Typ.weak_head_normalize(ctx, ana).term) {
+        let forms = ty => [ty, Typ.head(ctx, ty)];
+        switch (Typ.written_term(Typ.head(ctx, ana))) {
         | Prod([Unlabeled(a), Unlabeled(b)]) =>
           List.iter(forms(a), ~f=a =>
             List.iter(
@@ -1038,40 +1071,39 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
       },
     ),
     test_case(
-      "a type that only reduces to itself has no values",
+      "a type that only reduces to itself is an error, and unknown",
       `Quick,
       () => {
-        /* Each defines `F` by a loop that shows no type former, directly or
-           through other aliases, so neither `"s"` nor its use as an Int can
-           be right; and each is warned of where it is defined. */
-        let loops = (alias, f) => {
+        /* Each defines `F` by a way back to it that shows no type former,
+           directly or through other aliases. That is the one error. */
+        let not_contractive = (alias, f) => {
           let src =
             alias
             ++ " in let x : "
             ++ f
             ++ {| = "s" in let y : Int = x in y + 1|};
           let infos = statics(parse_exp(src));
-          check(int, src, 2, List.length(errors(infos)));
           check(
-            int,
-            src ++ ": warned",
-            1,
-            Id.Map.count(infos, ~f=info =>
-              List.exists(
-                Info.warnings_of(info),
-                ~f=Warning.equal_list_item(TPat(NonContractive("F"))),
-              )
-            ),
+            list(string),
+            src,
+            [Mark.show(TypOnlyItself("F"))],
+            List.concat_map(errors(infos), ~f=snd) |> List.map(~f=Mark.show),
           );
         };
-        loops("type F(a) = F(a)", "F(Int)");
-        loops("type Id(t) = t in type F(a) = Id(F(a))", "F(Int)");
-        loops("type Id(t) = t in type F = Id(F)", "F");
-        loops("type Id(t) = t in type F(a) = Id(Id(F([a])))", "F(Int)");
-        loops("type Snd(t, u) = u in type F(a) = Snd(a, F(a))", "F(Int)");
-        loops("type F = (l=F, m=Int)..l", "F");
+        not_contractive("type F(a) = F([a])", "F(Int)");
+        not_contractive("type Id(t) = t in type F(a) = Id(F(a))", "F(Int)");
+        not_contractive("type Id(t) = t in type F = Id(F)", "F");
+        not_contractive(
+          "type Id(t) = t in type F(a) = Id(Id(F([a])))",
+          "F(Int)",
+        );
+        not_contractive(
+          "type Snd(t, u) = u in type F(a) = Snd(a, F(a))",
+          "F(Int)",
+        );
+        not_contractive("type F = (l=F, m=Int)..l", "F");
         /* Through a recursive family that returns its argument. */
-        loops(
+        not_contractive(
           "type Fst(t, u) = t in type G(t) = Fst(t, G(t)) in type F = G(F)",
           "F",
         );

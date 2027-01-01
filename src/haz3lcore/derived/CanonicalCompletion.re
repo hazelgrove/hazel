@@ -67,7 +67,8 @@
  *   deleting the second `let` of a chain must not absorb the first
  *   definition), a SORT CLAMP (a clippable interior slot shrinks to
  *   a fitting span: `let a = 1 in let b = 2 in b` with the second
- *   `let` deleted restores at `b`), and unmatched-opener crossing.
+ *   `let` deleted restores at `b`), the sort after a closer, and
+ *   unmatched-opener crossing.
  * - RULE MACHINERY (the variadic-emulation family — dissolves if
  *   case ever becomes one n-ary form): a NAKED rule tile only exists
  *   once a case is broken, so rules wall placement for shards whose
@@ -229,7 +230,9 @@ let sort_fits = (out: Sort.t, s: Sort.t): bool =>
  * falls back to the status quo (no clip), never to a wrong clip.
  * Returns the index (relative to the given pieces) of the first
  * unfittable tile, or None. */
-let scan_frontier = (~start: Sort.t, pieces: list(Piece.t)): option(int) => {
+let scan_frontier =
+    (~pattern_tail=false, ~start: Sort.t, pieces: list(Piece.t))
+    : option(int) => {
   let rec go = (j, sorts: list(Sort.t), ps) =>
     switch (ps) {
     | [] => None
@@ -247,7 +250,14 @@ let scan_frontier = (~start: Sort.t, pieces: list(Piece.t)): option(int) => {
             |> List.filter(~f=(m: Mold.t) =>
                  List.exists(~f=sr => sort_fits(m.out, sr), sorts)
                );
-          if (List.is_empty(fitting)) {
+          /* A comma can continue the type OR return to the surrounding
+             pattern. Either reading suffices, even before a literal. */
+          if (pattern_tail
+              && List.exists(molds, ~f=(m: Mold.t) =>
+                   Sort.equal(m.out, Pat) && Mold.is_infix_op(m)
+                 )) {
+            None;
+          } else if (List.is_empty(fitting)) {
             Some(j);
           } else {
             let opened =
@@ -362,8 +372,8 @@ let prefix_of_witness =
   };
 
 /* A whole span can inhabit a slot if the frontier scan never fires */
-let span_fits_sort = (ps: Segment.t, s: Sort.t): bool =>
-  Option.is_none(scan_frontier(~start=s, ps));
+let span_fits_sort = (~pattern_tail=false, ps: Segment.t, s: Sort.t): bool =>
+  Option.is_none(scan_frontier(~pattern_tail, ~start=s, ps));
 
 /* Only non-Exp slots clip: nearly every label has an Exp mold, so an
  * Exp frontier is vacuous. Rul defers to the case-wrap machinery. */
@@ -371,6 +381,7 @@ let clippable_sort = (s: Sort.t): bool =>
   switch (s) {
   | Pat
   | TPat
+  | Hyp
   | MPat
   | Typ => true
   | Exp
@@ -577,7 +588,12 @@ type opener_action =
  * position asc, same-position ties later-tile-first (later closer
  * outermost). */
 let opener_schedule =
-    (subseg: Segment.t, ~only: option(Id.t)=None, incomplete: list(Tile.t))
+    (
+      ~sort,
+      subseg: Segment.t,
+      ~only: option(Id.t)=None,
+      incomplete: list(Tile.t),
+    )
     : list((int, int, Tile.t, opener_action)) => {
   /* ~only restricts which tiles get PLACED; the full incomplete list
      still provides context (crossing clamps against other unmatched
@@ -746,6 +762,17 @@ let opener_schedule =
         };
       go(at, inside, at);
     };
+    /* The frontier only grows, so a rejected tile rules out every
+       start up to that tile. Restart beyond it to visit each stretch
+       once, even when several annotations precede the closer. */
+    let earliest_start = (start, at, idx) => {
+      let rec fit = (j, span) =>
+        switch (scan_frontier(~start, span)) {
+        | None => j
+        | Some(k) => fit(j + k + 1, List.drop(span, k + 1))
+        };
+      at >= idx ? at : fit(at, List.take(List.drop(subseg, at), idx - at));
+    };
     /* Sort clamp: a convex-left opener whose interior slot is a
        clippable sort can't absorb left material that won't inhabit
        it — the head restored to `... in b = 2 in b` lands at b (Pat
@@ -755,22 +782,88 @@ let opener_schedule =
       let last = Tile.l_shard(t) - 1;
       let (head_l, _) = Mold.nibs(~index=0, Tile.mold(t));
       let (_, slot_r) = Mold.nibs(~index=last, Tile.mold(t));
-      let slice = (a, b) =>
-        ListUtil.split_n(b, subseg) |> fst |> ListUtil.split_n(a) |> snd;
       switch (head_l.shape) {
       | Concave(_) => at
       | Convex =>
         if (clippable_sort(slot_r.sort)) {
-          let rec fit = j =>
-            j >= idx || span_fits_sort(slice(j, idx), slot_r.sort)
-              ? j : fit(j + 1);
-          let j = fit(at);
+          let j = earliest_start(slot_r.sort, at, idx);
           j == at ? at : skip_space(idx, j);
         } else {
           at;
         }
       };
     };
+    /* A fold or an operand hole has no mold. Use the same local
+       sort as the definition scan, starting at this segment's sort. */
+    let local_sorts =
+      lazy(
+        List.folding_map(subseg, ~init=sort, ~f=(local, piece) =>
+          switch (piece) {
+          | Piece.Tile(t) => (Segment.next_sort(local, t), local)
+          | Secondary(_)
+          | Grout(_)
+          | Projector(_) => (local, local)
+          }
+        )
+        |> Array.of_list
+      );
+    let start_sort = j =>
+      switch (pieces[j]) {
+      /* A label names a field. The opener wraps the whole field,
+         whose sort comes from the surrounding tuple. */
+      | Tile({ sort: Label, _ })
+      | Projector(_)
+      | Grout({ shape: Convex, _ }) => Some(Lazy.force(local_sorts)[j])
+      | Tile(o) => Some(Tile.mold(o).out)
+      | Secondary(_)
+      | Grout({ shape: Concave, _ }) => None
+      };
+    /* A closer ends the sort changes inside its brackets. Restart the
+       frontier at the wrapped operand's sort: in `x : Int) -> Int`,
+       the arrow continues a type but cannot continue a pattern.
+       Try each sort once, keeping the maximal span if none fits. */
+    let clamp_continuation = (t: Tile.t, at, idx) =>
+      switch (snd(Tile.shapes(t))) {
+      | Concave(_) => at
+      | Convex =>
+        let first = skip_space(idx, at);
+        let after = lazy(List.drop(subseg, idx + 1));
+        /* A type cannot wrap a later pattern ascription. */
+        let earliest_type = lazy(earliest_start(Typ, first, idx));
+        let rec fit = (j, rejected) =>
+          if (j >= idx) {
+            at;
+          } else {
+            switch (start_sort(j)) {
+            | Some(s) when j == first || !operand_to_left(pieces, j) =>
+              /* In a pattern the receiver of a qualified constructor
+                 is an expression. The brackets enclose the whole
+                 pattern, so its continuation must still fit Pat. */
+              let s =
+                Sort.equal(sort, Pat) && Sort.equal(s, Exp) ? Sort.Pat : s;
+              let pattern_tail =
+                Sort.equal(s, Typ)
+                && List.mem(rejected, Sort.Pat, ~equal=Sort.equal);
+              if (pattern_tail && j < Lazy.force(earliest_type)) {
+                fit(Lazy.force(earliest_type), rejected);
+              } else if (List.mem(rejected, s, ~equal=Sort.equal)) {
+                fit(j + 1, rejected);
+              } else if (!clippable_sort(s)
+                         || span_fits_sort(
+                              ~pattern_tail,
+                              Lazy.force(after),
+                              s,
+                            )) {
+                j == first ? at : j;
+              } else {
+                fit(j + 1, [s, ...rejected]);
+              };
+            | None
+            | Some(_) => j == first ? at : fit(j + 1, rejected)
+            };
+          };
+        fit(first, []);
+      };
     /* Leading junction drops: a CONCAVE-LEFT leading shard (rules —
        bin-molded tiles) is shape-qualified to fill an operator hole,
        so it takes a unique sort-legal junction within its span over
@@ -931,6 +1024,7 @@ let opener_schedule =
                   ),
                   idx,
                 );
+              let at = clamp_continuation(t, at, idx);
               switch (witness_for(t, at, idx)) {
               | Some((j, sp)) => (j, idx, t, ReplaceWitness(sp))
               | None =>
@@ -948,10 +1042,15 @@ let opener_schedule =
 };
 
 let insert_openers =
-    (subseg: Segment.t, ~only: option(Id.t)=None, incomplete: list(Tile.t))
+    (
+      ~sort,
+      subseg: Segment.t,
+      ~only: option(Id.t)=None,
+      incomplete: list(Tile.t),
+    )
     : (Segment.t, list((Id.t, Language.IdTagged.IdTag.shard_prefix))) => {
   let scheduled =
-    opener_schedule(subseg, ~only, incomplete)
+    opener_schedule(~sort, subseg, ~only, incomplete)
     |> List.map(~f=((at, idx, t: Tile.t, act)) =>
          (at, idx, leading_shards(t), t.id, act)
        );
@@ -1018,9 +1117,14 @@ let shard_trailing_hole = (t: Tile.t, shard_idx: int): option(Grout.shape) => {
  * computed insertion index. Openers absorb existing content rightward,
  * so no hole follows. */
 let leading_insertions =
-    (subseg: Segment.t, ~only: option(Id.t)=None, incomplete: list(Tile.t))
+    (
+      ~sort,
+      subseg: Segment.t,
+      ~only: option(Id.t)=None,
+      incomplete: list(Tile.t),
+    )
     : list(insertion) =>
-  opener_schedule(subseg, ~only, incomplete)
+  opener_schedule(~sort, subseg, ~only, incomplete)
   |> List.filter_map(~f=((at, _, t: Tile.t, act)) =>
        List.nth(subseg, at)
        |> Option.map(~f=p =>
@@ -1167,16 +1271,14 @@ let continuation_line = (incomplete_acc: list(Tile.t), rest: Segment.t): bool =>
     let tok = Tile.token(t, 0);
     incomplete_acc
     |> List.exists(~f=(it: Tile.t) => {
-         let missing =
-           Tile.missing_shard_indices(it) |> List.map(~f=Tile.token(it));
-         missing
+         Tile.missing_tokens(it)
          |> List.exists(~f=dt =>
               Token.length(tok) < Token.length(dt)
               && String.equal(
                    String.sub(dt, ~pos=0, ~len=Token.length(tok)),
                    tok,
                  )
-            );
+            )
        });
   | _ => false
   };
@@ -2009,8 +2111,15 @@ let declaration = (sort, t: Tile.t) =>
   if (Tile.is_definition_form(t)
       && Tile.has_end(Left, t)
       && !Tile.has_end(Right, t)) {
-    switch (Form.Expansion.try_get(sort, Tile.token(t, 0))) {
-    | Some((label, _)) when Tile.r_shard(t) < List.length(label) =>
+    let item =
+      switch (sort, t.form, Tile.r_shard(t)) {
+      /* "type" alone would choose the abstract form. */
+      | (Sort.Sig, Compound(TypeAlias), 1) => Some(["type", "="])
+      | _ =>
+        Option.map(Form.Expansion.try_get(sort, Tile.token(t, 0)), ~f=fst)
+      };
+    switch (item) {
+    | Some(label) when Tile.r_shard(t) < List.length(label) =>
       let (form, sort) = Form.classify_label(sort, label);
       Some({
         ...t,
@@ -2029,47 +2138,54 @@ let declaration = (sort, t: Tile.t) =>
    semicolons. Give the opener the same form it would have at the start
    of an item, before completing any missing delimiters. Keep the grout
    marking the gap, and leave complete expressions and operands alone. */
-let module_items = (~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t => {
+let module_items = (~only_tile, ~sort, ~after_gap, seg: Segment.t) => {
   let ((_, changed), items) =
     List.fold_map(
-      seg, ~init=(after_gap, false), ~f=((at_item, changed), p: Piece.t) =>
-      switch (p) {
-      | Secondary(_) => ((at_item, changed), p)
-      | Grout(g) => ((Poly.equal(g.shape, Concave), changed), p)
-      | Tile(t) when Tile.is_semi(t) => ((true, changed), p)
-      | Tile(t) when at_item && Option.for_all(only_tile, ~f=Id.equal(t.id)) =>
+      seg,
+      ~init=(after_gap ? `Item : `Operand, false),
+      ~f=((place, changed), p: Piece.t) =>
+      switch (place, p) {
+      | (`Child, _)
+      | (_, Secondary(_)) => ((place, changed), p)
+      | (_, Grout(g)) => (
+          (Poly.equal(g.shape, Concave) ? `Item : `Operand, changed),
+          p,
+        )
+      | (_, Tile(t)) when Tile.is_semi(t) => ((`Item, changed), p)
+      /* Past an unclosed form the rest belongs to its child. A
+         semicolon in `(x; let y` cannot start a signature item. */
+      | (`Item, Tile(t))
+          when
+            !Tile.has_end(Right, t)
+            && Option.for_all(only_tile, ~f=Id.equal(t.id)) =>
         switch (declaration(sort, t)) {
-        | Some(t) => ((false, true), Piece.Tile(t))
-        | None => ((false, changed), p)
+        | Some(item) => ((`Operand, true), Piece.Tile(item))
+        | None => ((`Child, changed), p)
         }
-      | Tile(_)
-      | Projector(_) => ((false, changed), p)
+      | (_, Tile(t)) when !Tile.has_end(Right, t) => ((`Child, changed), p)
+      | (_, Tile(_) | Projector(_)) => ((`Operand, changed), p)
       }
     );
-  if (after_gap) {
-    /* A line read in the preceding item's type can open forms of
-       its own. Read it as after a semicolon: in `type T = w` with
-       `rec x -> a` below, the second line no longer starts a type. */
-    fst(
-      Segment.settle_reading(~was=[], ~keep_forms=_ => false, items, sort),
-    );
-  } else {
-    changed ? Segment.remold(items, sort) : seg;
-  };
+  (changed, items);
 };
 
-/* After a missing semicolon, a type or pattern can have taken the
-   following item as its own (even the word module as a type name).
-   Remold each run at its own sort before completion regrouts it. */
-let item_lines = (~only_tile, ~after_gap, sort, seg: Segment.t) =>
-  Segment.map_item_lines(
-    seg,
-    ~f=(gap, line) => {
-      let after_gap = after_gap || gap;
-      after_gap || Sort.equal(sort, Mod)
-        ? module_items(~only_tile, ~sort, ~after_gap, line) : line;
-    },
+/* Recognize declarations before splitting at the gaps. An opening
+   `let` that belongs to a signature has no `in` to wait for. Another
+   declaration may follow it on the same line. */
+let item_lines = (~only_tile, ~after_gap, sort, seg: Segment.t) => {
+  let (changed, items) = module_items(~only_tile, ~sort, ~after_gap, seg);
+  Segment.map_item_lines(items, ~f=(gap, line) =>
+    if (after_gap || gap) {
+      /* Start as after a semicolon. A line such as `rec x -> a` may
+         otherwise have been read at the preceding item's type. */
+      fst(
+        Segment.settle_reading(~was=[], ~keep_forms=_ => false, line, sort),
+      );
+    } else {
+      changed ? Segment.remold(line, sort) : line;
+    }
   );
+};
 
 let join_items = (seg, results) => {
   let made = List.concat_map(results, ~f=r => r.completed_seg);
@@ -2321,6 +2437,7 @@ let rec complete_segment =
     | Rul
     | Mod
     | Sig
+    | Hyp
     | MPat
     | Label
     | Drv(_) => []
@@ -2425,7 +2542,9 @@ let rec complete_segment =
         };
       let leading =
         Tile.l_shard(t) > 0
-          ? switch (opener_schedule(subseg, ~only=Some(t.id), incomplete)) {
+          ? switch (
+              opener_schedule(~sort, subseg, ~only=Some(t.id), incomplete)
+            ) {
             | [(_, _, _, ReplaceWitness(_)), ..._] => 0
             | [(_, _, _, ReplaceJunction), ..._] => 1
             | _ => 2
@@ -2476,105 +2595,125 @@ let rec complete_segment =
           | _ => false,
         sg,
       );
-    let completed_parts =
+    let (_, completed_parts) =
       partitioned
-      |> List.mapi(~f=(pi, (subseg, incomplete, wraps)) => {
-           let content_follows =
-             List.filteri(~f=(qi, _) => qi > pi, partitioned)
-             |> List.exists(~f=((sg, _, _)) => has_content(sg));
-           let chosen =
-             switch (only_tile) {
-             | Some(id) =>
-               incomplete
-               |> List.filter(~f=(t: Tile.t) => Id.equal(t.id, id))
-             | None =>
-               !List.is_empty(wraps)
-                 ? [] : choose(subseg, incomplete) |> Option.to_list
-             };
-           let chosen_id =
-             switch (chosen) {
-             | [t] => Some(t.id)
-             | _ => None
-             };
-           let wrap_ins =
-             wraps
-             |> List.concat_map(~f=((l_idx, r_idx, wrap_id)) =>
-                  switch (List.nth(subseg, l_idx), List.nth(subseg, r_idx)) {
-                  | (Some(lp), Some(rp)) => [
-                      {
-                        adjacent_id: Piece.id(lp),
-                        side: Direction.Left,
-                        delimiters: [
-                          {
-                            text: "case",
-                            leading_hole: false,
-                            trailing_hole: None,
-                            typed_len: None,
-                            of_shard: Some((wrap_id, 0)),
-                          },
-                        ],
-                      },
-                      {
-                        adjacent_id: Piece.id(rp),
-                        side: Direction.Right,
-                        delimiters: [
-                          {
-                            text: "end",
-                            leading_hole: false,
-                            trailing_hole: None,
-                            typed_len: None,
-                            of_shard: Some((wrap_id, 1)),
-                          },
-                        ],
-                      },
-                    ]
-                  | _ => []
-                  }
-                );
-           let static_ins =
-             (
+      |> List.fold_mapi(
+           ~init=false,
+           ~f=(pi, after_body, (subseg, incomplete, wraps)) => {
+             let content_follows =
+               List.filteri(~f=(qi, _) => qi > pi, partitioned)
+               |> List.exists(~f=((sg, _, _)) => has_content(sg));
+             let chosen =
+               switch (only_tile) {
+               | Some(id) =>
+                 incomplete
+                 |> List.filter(~f=(t: Tile.t) => Id.equal(t.id, id))
+               | None =>
+                 after_body || !List.is_empty(wraps)
+                   ? [] : choose(subseg, incomplete) |> Option.to_list
+               };
+             let chosen_id =
+               switch (chosen) {
+               | [t] => Some(t.id)
+               | _ => None
+               };
+             let wrap_ins =
+               wraps
+               |> List.concat_map(~f=((l_idx, r_idx, wrap_id)) =>
+                    switch (
+                      List.nth(subseg, l_idx),
+                      List.nth(subseg, r_idx),
+                    ) {
+                    | (Some(lp), Some(rp)) => [
+                        {
+                          adjacent_id: Piece.id(lp),
+                          side: Direction.Left,
+                          delimiters: [
+                            {
+                              text: "case",
+                              leading_hole: false,
+                              trailing_hole: None,
+                              typed_len: None,
+                              of_shard: Some((wrap_id, 0)),
+                            },
+                          ],
+                        },
+                        {
+                          adjacent_id: Piece.id(rp),
+                          side: Direction.Right,
+                          delimiters: [
+                            {
+                              text: "end",
+                              leading_hole: false,
+                              trailing_hole: None,
+                              typed_len: None,
+                              of_shard: Some((wrap_id, 1)),
+                            },
+                          ],
+                        },
+                      ]
+                    | _ => []
+                    }
+                  );
+             let static_ins =
+               (
+                 Option.is_none(chosen_id)
+                   ? []
+                   : leading_insertions(
+                       ~sort,
+                       subseg,
+                       ~only=chosen_id,
+                       incomplete,
+                     )
+               )
+               @ middle_insertions(chosen)
+               @ wrap_ins;
+             /* aggregate-append viz anchor: the partition's last piece (the
+                linebreak or its indentation for blank-line partitions) */
+             let aggregate_anchor = List.last(subseg);
+             let wrap_inserts =
+               wraps
+               |> List.concat_map(~f=((l_idx, r_idx, id)) => {
+                    let (l, r) = case_wrap_shards(id);
+                    [(l_idx, l), (r_idx + 1, r)];
+                  });
+             let subseg = splice_at_indices(subseg, wrap_inserts);
+             /* interior gaps are filled in place before shard insertion */
+             let subseg =
+               subseg
+               |> List.map(~f=(pc: Piece.t) =>
+                    switch (pc) {
+                    | Tile(t)
+                        when
+                          !Tile.is_complete(t)
+                          && Option.equal(Id.equal, chosen_id, Some(t.id)) =>
+                      Piece.Tile(complete_middle_shards(~reserve_id, t))
+                    | pc => pc
+                    }
+                  );
+             let (subseg, opener_abs) =
                Option.is_none(chosen_id)
-                 ? []
-                 : leading_insertions(subseg, ~only=chosen_id, incomplete)
-             )
-             @ middle_insertions(chosen)
-             @ wrap_ins;
-           /* aggregate-append viz anchor: the partition's last piece (the
-              linebreak or its indentation for blank-line partitions) */
-           let aggregate_anchor = List.last(subseg);
-           let wrap_inserts =
-             wraps
-             |> List.concat_map(~f=((l_idx, r_idx, id)) => {
-                  let (l, r) = case_wrap_shards(id);
-                  [(l_idx, l), (r_idx + 1, r)];
-                });
-           let subseg = splice_at_indices(subseg, wrap_inserts);
-           /* interior gaps are filled in place before shard insertion */
-           let subseg =
-             subseg
-             |> List.map(~f=(pc: Piece.t) =>
-                  switch (pc) {
-                  | Tile(t)
-                      when
-                        !Tile.is_complete(t)
-                        && Option.equal(Id.equal, chosen_id, Some(t.id)) =>
-                    Piece.Tile(complete_middle_shards(~reserve_id, t))
-                  | pc => pc
-                  }
-                );
-           let (subseg, opener_abs) =
-             Option.is_none(chosen_id)
-               ? (subseg, [])
-               : insert_openers(subseg, ~only=chosen_id, incomplete);
-           let (subseg, trail_ins, abs) =
-             place_trailing_shards(
-               ~aggregate_anchor,
-               ~content_follows,
-               subseg,
-               chosen,
+                 ? (subseg, [])
+                 : insert_openers(~sort, subseg, ~only=chosen_id, incomplete);
+             let (subseg, trail_ins, abs) =
+               place_trailing_shards(
+                 ~aggregate_anchor,
+                 ~content_follows,
+                 subseg,
+                 chosen,
+               );
+             /* The new brace may put the next line back at member level.
+                Let item_lines read it there before supplying an in. */
+             let after_body =
+               after_body
+               || (Sort.equal(sort, Mod) || Sort.equal(sort, Sig))
+               && List.exists(chosen, ~f=open_body);
+             (
+               after_body,
+               (subseg, trail_ins @ static_ins, opener_abs @ abs, chosen),
              );
-           (subseg, trail_ins @ static_ins, opener_abs @ abs, chosen);
-         });
+           },
+         );
     let insertions =
       List.concat_map(~f=((_, ins, _, _)) => ins, completed_parts);
     let seg_with_shards =
@@ -3235,7 +3374,7 @@ let needs_level = (~sort, p: Piece.t) =>
   && Piece.is_case_rule(p)
   || (
     switch (sort, p) {
-    | (Mod | Sig, Grout({ shape: Concave, _ })) => true
+    | (Mod | Sig, _) => Segment.item_hole(p)
     | _ => false
     }
   );

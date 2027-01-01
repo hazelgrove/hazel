@@ -753,8 +753,6 @@ let kinds_decided = (exp: Exp.t): list(string) => {
           };
           continue(p);
         },
-      /* a type quotes the program's own expressions, in a `proof_of` */
-      ~f_typ=(_, ty) => ty,
       exp,
     );
   List.rev(found^);
@@ -786,7 +784,7 @@ let numbers_are_decided_once_test =
                 },
             ~f_typ=
               (continue, ty) =>
-                switch (ty.term) {
+                switch (Language.Typ.written_term(ty)) {
                 | Atom(Int) => IdTagged.FreshGrammar.Typ.float()
                 /* any other type is kept */
                 | _ => continue(ty)

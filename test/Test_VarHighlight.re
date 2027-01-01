@@ -83,8 +83,11 @@ let find_tvar_refs =
   Id.Map.fold(
     nodes(info_map), ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (info) {
-    | InfoTyp({ user_term: { term: Var(n), _ }, _ } as ti)
-        when String.equal(TyVar.written(n), name) => [
+    | InfoTyp({ user_term, _ } as ti)
+        when
+          Option.exists(Typ.var_of(user_term), ~f=n =>
+            String.equal(TyVar.written(n), name)
+          ) => [
         (id, ti),
         ...acc,
       ]
@@ -376,11 +379,14 @@ let find_ctr_def =
     | None =>
       switch (info) {
       | InfoTyp({
-          user_term: { term: Var(n), _ },
+          user_term,
           expects: ConstructorExpected(_, _) | VariantExpected(_),
           _,
         })
-          when String.equal(TyVar.written(n), name) =>
+          when
+            Option.exists(Typ.var_of(user_term), ~f=n =>
+              String.equal(TyVar.written(n), name)
+            ) =>
         Some((id, info))
       | _ => None
       }
@@ -596,13 +602,13 @@ let test_ctr_at_result_type = (name, program) =>
     `Quick,
     () => {
       let info_map = statics(parse_exp(program));
-      let (def_id, _) = Option.value_exn(find_ctr_def(info_map, "B"));
-      let uses = find_ctr_refs(info_map, "B");
-      check(int, "B is used twice", 2, List.length(uses));
+      let (def_id, _) = Option.value_exn(find_ctr_def(info_map, "Other"));
+      let uses = find_ctr_refs(info_map, "Other");
+      check(int, "Other is used twice", 2, List.length(uses));
       List.iter(uses, ~f=((_, use)) =>
         check(
           option(string),
-          "binding site of B",
+          "binding site of Other",
           Some(Id.to_string(def_id)),
           Info.get_binding_site(use) |> Option.map(~f=Id.to_string),
         )
@@ -1219,6 +1225,34 @@ let test_value_member_highlight = {
           );
         },
       );
+      let members = "module M={type T(a)= + Box(a);module Box={let code=1}} in module N=M in ";
+      List.iter(
+        [
+          "N.Box@<Int>(1)",
+          "let x:M.T(Int)=Box(1) in case x | N.Box(v)=>v end",
+        ],
+        ~f=use => {
+          let map = statics(parse_exp(members ++ use));
+          let (id, _) = Option.value_exn(find_ctr_def(map, "Box"));
+          let selected = label(map, "Box");
+          let parent =
+            Info.parent_id_of(selected)
+            |> Option.value_exn
+            |> Id.Map.find_exn(map);
+          List.iter([selected, parent], ~f=info =>
+            check(
+              bool,
+              "the selected constructor in " ++ use,
+              true,
+              Option.exists(
+                Statics.Map.binding_site_of(map, info),
+                ~f=Id.equal(id),
+              ),
+            )
+          );
+        },
+      );
+      check_member(~name="Box", members ++ "N.Box.code");
       check_member("module M = { let x = 1 } in M.x");
       check_member("let m = { let (x, y) = (1, 2) } in (m).x");
       check_member("let m : { let x : Int } = ? in m.x");
@@ -1269,8 +1303,10 @@ let test_sig_module_highlight =
       let root =
         having("path from B", info =>
           switch (info) {
-          | InfoTyp({ user_term: { term: Var(x), _ }, _ }) =>
-            String.equal(TyVar.written(x), "B")
+          | InfoTyp({ user_term, _ }) =>
+            Option.exists(Typ.var_of(user_term), ~f=x =>
+              String.equal(TyVar.written(x), "B")
+            )
           | _ => false
           }
         );
@@ -1297,17 +1333,14 @@ let recursive_label =
           Id.Map.fold(
             nodes(m), ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
             switch (info) {
-            | InfoTyp({
-                user_term:
-                  {
-                    term: ProdProjection(_, { term: Label("item"), _ }),
-                    _,
-                  },
-                _,
-              }) => [
-                Statics.Map.binding_site_of(m, info),
-                ...acc,
-              ]
+            | InfoTyp({ user_term, _ }) =>
+              switch (Typ.written_term(user_term)) {
+              | ProdProjection(_, { term: Label("item"), _ }) => [
+                  Statics.Map.binding_site_of(m, info),
+                  ...acc,
+                ]
+              | _ => acc
+              }
             /* Only the two uses of item, not the declaring label. */
             | _ => acc
             }
@@ -1364,15 +1397,15 @@ let tests = (
     test_ctr_use_from_outside_module,
     test_ctr_at_result_type(
       "Constructor: a sum given a local name keeps its constructors' definitions",
-      "module M = { type T = + A + B(Int) } in type T = M.T in case B(0) | B(_) => 1 | A => 2 end",
+      "module M = { type T = + A + Other(Int) } in type T = M.T in case Other(0) | Other(_) => 1 | A => 2 end",
     ),
     test_ctr_at_result_type(
       "Constructor: explicit and implicit uses select the same module declaration",
-      "module M = { type T(a) = + B(a) } in let x : M.T(Int) = B@<Int>(1) in case x | B(_) => 2 end",
+      "module M = { type T(a) = + Other(a) } in let x : M.T(Int) = Other@<Int>(1) in case x | Other(_) => 2 end",
     ),
     test_ctr_at_result_type(
       "Constructor: an extra argument keeps the declaration in the result type",
-      "module M = { type T = + B } in let x : M.T = B(1) in case x | B(_) => 2 end",
+      "module M = { type T = + Other } in let x : M.T = Other(1) in case x | Other(_) => 2 end",
     ),
     recursive_label,
     test_qualified_type_label_highlight,
@@ -1408,6 +1441,7 @@ let tests = (
                 InfoTPat(_) |
                 InfoMod(_) |
                 InfoSig(_) |
+                InfoHyp(_) |
                 InfoMPat(_) |
                 InfoDrv(_) |
                 Secondary(_),

@@ -11,9 +11,9 @@ let is_finished: DHExp.t => bool;
    if that shows, or gives, the labels it asks for */
 let cast_to_labels: (~fn: DHExp.t, DHExp.t) => option(DHExp.t);
 
-/* [ty] with its recursive structure exposed, as statics finds a sum
-   (Typ.unfold_recursive); None for a self-loop. */
-let unroll: Typ.t => option(Typ.t);
+/* What a type is, as statics finds it (Typ.head). */
+let view_of: Typ.t => Typ.View.t;
+let head_of: Typ.t => Typ.t;
 
 /* Constructor compatibility, directly after unrolling the first
    type or remembered by hash. A payload checks its own signature. */

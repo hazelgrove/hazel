@@ -256,9 +256,90 @@ let pause_fac_program = (body: string): Exp.t =>
     ),
   );
 
+let filtered_if = rs => {
+  open Test_Evaluator_ListTypes;
+  let ty = random_ty(rs);
+  let left = exp(~size=0, less(ty, rs), rs);
+  let right = exp(~size=0, less(ty, rs), rs);
+  let body = (a, b) =>
+    Printf.sprintf(
+      "(debug () in if ? then %s else %s) : %s",
+      a,
+      b,
+      print_ty(ty),
+    );
+  switch (below(3, rs)) {
+  | 0 => body(left, right)
+  | 1 => "let x = " ++ left ++ " in " ++ body("x", right)
+  | _ => "let x = " ++ right ++ " in " ++ body(left, "x")
+  };
+};
+
+/* Saving and taking the first offered step must give the evaluator's result, casts included. */
+let same_conditional_result = src => {
+  check(
+    testable_core_exp,
+    src,
+    parse_and_evaluate(src),
+    step_to_value(src),
+  );
+};
+
+let waiting_if = rs => {
+  open Test_Evaluator_ListTypes;
+  let ty = random_ty(rs);
+  let branch = () => exp(~size=1, less(ty, rs), rs);
+  let body = Printf.sprintf("if ? then %s else %s", branch(), branch());
+  let cast = e => Printf.sprintf("(%s) : %s", e, print_ty(ty));
+  (cast(body), cast("debug () in " ++ body));
+};
+
+/* Until the guard decides, the cast and both branches stay where elaboration put them. */
+let cast_waits_for_guard = ((plain, filtered)) => {
+  let close = Substitution.in_exp(Builtins.env_init);
+  /* A bare ? directs elaboration but imposes no run-time check. */
+  let expected =
+    switch (close(elaborate(parse_exp(plain)))) {
+    | { term: Asc(inner, ty), _ } when Typ.written_unknown(ty) => inner
+    | e => e
+    };
+  check(
+    testable_core_exp,
+    "cast_waits_for_guard: evaluation",
+    expected,
+    parse_and_evaluate(filtered),
+  );
+  check(
+    testable_core_exp,
+    "cast_waits_for_guard: stepping",
+    expected,
+    close(step_to_value(filtered)),
+  );
+  true;
+};
+/* Whether the filter in `src` takes the first step by itself. */
+let is_hidden = src =>
+  switch (
+    EvaluatorStep.get_status(
+      ~settings=CoreSettings.on,
+      elaborate(parse_exp(src)),
+      Environment.empty,
+    )
+  ) {
+  | AutoStep(_) => true
+  | AvailableSteps(_) => false
+  };
+
 let tests = (
   "Evaluator.Stepper",
   [
+    regression("a filter hides the step it spells out", () =>
+      is_hidden("hide 1 + 2 in 1 + 2")
+    ),
+    /* Statics leaves $e and $v variables. Equality looks for constructors. */
+    known_fault("$e and $v in a filter match nothing", () =>
+      is_hidden("hide $e in 1 + 2") || is_hidden("hide $v + $v in 1 + 2")
+    ),
     test_case(
       "Simple arithmetic",
       `Quick,
@@ -603,7 +684,7 @@ let tests = (
       },
     ),
     /* The value put into `w` mentions a `y` that is not the member (#2493/F53).
-       The member's binder steps aside, and the item shows it. */
+       Keep the export and name the free variable outside the module. */
     test_case(
       "Stepper: a module item does not capture a value's variable",
       `Quick,
@@ -628,7 +709,7 @@ let tests = (
           "every state reads as it means",
           [
             "(fun x -> { let y = 1; let w = x }.w == 1)(y)",
-            "{ let (y=y') = 1; let w = y }.w == 1",
+            "(let y' = y in { let y = 1; let w = y' }).w == 1",
             "y == 1",
           ],
           List.rev(states^),
@@ -770,7 +851,11 @@ m.two@<Int>(4)|},
     ),
     no_marks_when_stepped(
       "Stepper: an unrolled function of two type variables",
-      "type L(a) = + Nil + Cons(a, L(a)) in let map : poly a, b -> (a -> b, L(a)) -> L(b) = typfun a, b -> fun (f, l) -> case l | Nil => Nil | Cons(h, t) => Cons(f(h), map@<a, b>(f, t)) end in map@<Int, String>(string_of_int, Cons(5, Nil))",
+      /* One recursive call suffices. The full suite also checks the
+         constructors of a user-defined list at every step. */
+      QuickAndSlow.is_quick_run
+        ? "let map : poly a, b -> (a -> b, [a]) -> [b] = typfun a, b -> fun (f, l) -> case l | [] => [] | h :: t => f(h) :: map@<a, b>(f, t) end in map@<Int, String>(string_of_int, [5])"
+        : "type L(a) = + Nil + Cons(a, L(a)) in let map : poly a, b -> (a -> b, L(a)) -> L(b) = typfun a, b -> fun (f, l) -> case l | Nil => Nil | Cons(h, t) => Cons(f(h), map@<a, b>(f, t)) end in map@<Int, String>(string_of_int, Cons(5, Nil))",
     ),
     /* 2892/F13: as above, and with the type written elsewhere. */
     no_marks_when_stepped(
@@ -879,6 +964,18 @@ m.two@<Int>(4)|},
       "Stepper: a written recursive type function",
       "type T = rec R -> rec S -> abs a -> + Leaf + One(a, R(a)) + Two(a, S(a)) in let x : T(Int) = One(1, Two(2, Leaf)) in case x | One(m, Two(n, Leaf)) => m + n | _ => 0 end",
     ),
+    test_case(
+      "A filtered if in a list keeps the same cast (#2514)", `Quick, () =>
+      same_conditional_result("[(), (debug () in if ? then () else B)]")
+    ),
+    test_case("A cast waits on a conditional with a bound name", `Quick, () =>
+      same_conditional_result("let x=1 in (if ? then x else x):Int")
+    ),
+    test_case("A filter does not change a cast over a bound name", `Quick, () =>
+      same_conditional_result(
+        "let x=1 in (debug () in if ? then x else x):Int",
+      )
+    ),
     /* #2331: a `pause` filter directly around a redex made
        EvaluatorStep.persist raise "exp_idx: e1 not found in e2", crashing
        the stepper. Every step offered along the way must persist and
@@ -934,7 +1031,12 @@ m.two@<Int>(4)|},
         let _ =
           step_through(
             ~on_state=(exp, _) => check_all(exp),
-            pause_fac_program("fac(3) + fac(3)"),
+            /* Two equal siblings, each with a pause directly around it.
+               Every state costs two tree walks per subexpression. */
+            pause_fac_program(
+              QuickAndSlow.is_quick_run
+                ? "fac(1) + fac(1)" : "fac(3) + fac(3)",
+            ),
           );
         ();
       },
@@ -1191,7 +1293,7 @@ m.two@<Int>(4)|},
              as type patterns, as `$a` is. */
           (
             "let $a = of_alfa_tpat a end in of_alfa_typ rec $a is Num end",
-            "of_alfa_typ rec a is Num -> end",
+            "of_alfa_typ rec a is Num -> ? end",
           ),
           (
             "let $p = of_prop Truth end in of_prop $p $p end",
@@ -1298,22 +1400,6 @@ m.two@<Int>(4)|},
               {|{ let x = 1 + 1; let y = 1 + 1; let ? = 1 }|},
               {|{ let x = 2; let y = 2; let ? = 1 }|},
             ),
-            (
-              {|(({ let x = !false; type T = proof_of x end } : ?) : { type T = proof_of true end; let x : Bool }).x|},
-              "true",
-            ),
-            (
-              {|let x = !false in { type T = proof_of x end }|},
-              {|{ type T = proof_of true end }|},
-            ),
-            (
-              {|(fun x -> { type T = proof_of x end })(!false)|},
-              {|{ type T = proof_of true end }|},
-            ),
-            (
-              {|case !false | x => { type T = proof_of x end } end|},
-              {|{ type T = proof_of true end }|},
-            ),
             /* What does not quote it can be bound before. */
             ("let $x = of_alfa_exp 2 end in 1 + 1", "2"),
           ],
@@ -1376,11 +1462,6 @@ m.two@<Int>(4)|},
             (Transition.LetBind(["$x"]), "let $x = 1 + 1 in 2", true),
             (ModuleBind(["$x"]), "{ let $x = 1 + 1; let y = 2 }", true),
             (ModuleDiscardExp, "{ 1 + 1; let y = 2 }", false),
-            (
-              ModuleBind(["x"]),
-              "{ let x = !false; type T = proof_of x end }",
-              false,
-            ),
             (
               ModuleBind(["$x"]),
               "{ let $x = 1 + 1; let y = of_alfa_exp $x end }",
@@ -1453,5 +1534,51 @@ m.two@<Int>(4)|},
         },
       )
     ),
-  ],
+    test_case("Two casts pushed into a stuck case", `Quick, () =>
+      stepper_agrees("(fix _ -> case () | `a` => _ end):`a`")
+    ),
+    /* The stepper has the module in the branch, the evaluator its name. */
+    test_case("A cast pushed onto a guarded module in a branch", `Quick, () =>
+      List.iter(
+        ~f=stepper_agrees(~testable=testable_core_exp),
+        [
+          "let m : { let x : Int; ? } = { let x = 1; ? } in (if ? then m else m) : { ? }",
+          "let m : { let x : Int; ? } = { let x = 1; ? } in (case ? | 1 => m | _ => m end) : { ? }",
+        ],
+      )
+    ),
+    test_case(
+      "a theorem doesn't hide a variable of its name",
+      `Quick,
+      () => {
+        let program = "let t = 5 in theorem t = 1 == 1 in t + 1";
+        check(
+          step_limited,
+          program,
+          LimitedCompleted((
+            IdTagged.FreshGrammar.Exp.int(6),
+            EvaluatorState.empty,
+          )),
+          full_small_step_reduction(elaborate(parse_exp(program))),
+        );
+      },
+    ),
+  ]
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=100,
+      "cast_waits_for_guard",
+      QCheck.make(~print=snd, waiting_if),
+      cast_waits_for_guard,
+    )
+  @ QuickAndSlow.law(
+      ~quick=3,
+      ~count=100,
+      "Stepping a filtered if agrees with evaluation including casts",
+      QCheck.make(~print=Fn.id, filtered_if),
+      src => {
+        same_conditional_result(src);
+        true;
+      },
+    ),
 );

@@ -58,7 +58,6 @@ let subtree_of =
       | LivelitName(_)
       | Var(_)
       | Theorem(_)
-      | ProofObject(_)
       | Forall(_)
       | FixF(_)
       | Use(_)
@@ -93,6 +92,7 @@ let subtree_of =
     | InfoTPat(_)
     | InfoLabel(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoDrv(_)
     | Secondary(_) => raise(Failure("Current node is not an expression"))
@@ -107,16 +107,19 @@ let subtree_of =
 
 /* Match names in the order they occur on the two sides of a pattern
    edit. A function definition also binds its arguments in the definition. */
-let pattern_bindings = (curr: Info.t): Binding.s =>
-  switch (curr) {
-  | InfoPat({ user_term: p, _ }) =>
-    switch (SugaredLet.detect(p)) {
-    | Some((f, args, _)) => List.concat_map([f, ...args], ~f=Pat.bindings)
-    | None => Pat.bindings(p)
-    }
-  | InfoMPat({ user_term: mp, _ }) => Pat.bindings(MPat.to_pat(mp))
-  | _ => raise(Failure("Expected a value or module pattern"))
+let pattern_bindings = (curr: Info.t): Binding.s => {
+  let p =
+    switch (curr) {
+    | InfoPat({ user_term: p, _ }) => p
+    | InfoMPat({ user_term: mp, _ }) => MPat.to_pat(mp)
+    | _ => raise(Failure("Expected a value or module pattern"))
+    };
+  switch (SugaredLet.detect(p)) {
+  | Some((f, args, _)) =>
+    List.concat_map([f, ...SugaredLet.value_params(args)], ~f=Pat.bindings)
+  | None => Pat.bindings(p)
   };
+};
 
 /* Check the whole scope conservatively, even under local shadowing. A module
    item's scope is the rest of the literal, including bare expression items.
@@ -143,13 +146,12 @@ let name_occurs_within =
     | InfoMPat({ user_term: { term: Var(n), _ }, _ })
     | InfoPat({ user_term: { term: Var(n), _ }, _ }) =>
       String.equal(n, name)
-    | InfoTPat({ user_term: { term: Var(n), _ }, _ })
-    | InfoTyp({
-        user_term: { term: Var(n), _ },
-        expects: ProjectionExpected,
-        _,
-      }) =>
+    | InfoTPat({ user_term: { term: Var(n), _ }, _ }) =>
       String.equal(TyVar.written(n), name)
+    | InfoTyp({ user_term, expects: ProjectionExpected, _ }) =>
+      Option.exists(Typ.var_of(user_term), ~f=n =>
+        String.equal(TyVar.written(n), name)
+      )
     | InfoExp(_)
     | InfoPat(_)
     | InfoDrv(_)
@@ -157,6 +159,7 @@ let name_occurs_within =
     | InfoTPat(_)
     | InfoMod(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoLabel(_)
     | Secondary(_) => false
@@ -184,23 +187,35 @@ let update_use_sites_of_pat =
       (binding.id, (binding.name, name))
     )
     |> Id.Map.of_list;
-  Id.Map.fold(info_map, ~init=z, ~f=(~key as id, ~data as info, z) =>
-    switch (info) {
-    | InfoExp({ user_term: { term: Var(_) | Constructor(_), _ }, _ })
-    | InfoTyp({ user_term: { term: Var(_), _ }, _ }) =>
-      switch (
-        Option.bind(Info.get_binding_site(info), ~f=Id.Map.find(changes))
-      ) {
-      | Some((before, after)) when !String.equal(before, after) =>
-        switch (Select.tile(id, z)) {
-        | Some(selected) =>
-          Parser.to_zipper(~root=Exp, ~zipper_init=selected, after)
-          |> Option.value(~default=z)
-        | None => z
-        }
-      | _ => z
-      }
-    | _ => z
-    }
+  Id.Map.fold(
+    info_map,
+    ~init=z,
+    ~f=(~key as id, ~data as info, z) => {
+      let reference =
+        switch (info) {
+        | InfoExp({ user_term: { term: Var(_) | Constructor(_), _ }, _ }) =>
+          true
+        | InfoTyp({ user_term, _ }) => Option.is_some(Typ.var_of(user_term))
+        /* Only occurrences of names can refer to a renamed binding. */
+        | _ => false
+        };
+      if (reference) {
+        switch (
+          Option.bind(Info.get_binding_site(info), ~f=Id.Map.find(changes))
+        ) {
+        | Some((before, after)) when !String.equal(before, after) =>
+          switch (Select.tile(id, z)) {
+          | Some(selected) =>
+            Parser.to_zipper(~root=Exp, ~zipper_init=selected, after)
+            |> Option.value(~default=z)
+          | None => z
+          }
+        | None
+        | Some(_) => z
+        };
+      } else {
+        z;
+      };
+    },
   );
 };

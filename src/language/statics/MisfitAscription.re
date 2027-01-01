@@ -28,7 +28,7 @@ type misfits = {
    variables to ann's and binding them abstractly), while ann and ana agree in
    form and at most one of the parts within has more wrong with it than
    labels. Written-side type variables and aliases, projections, signatures,
-   proof types, and forms that differ are taken whole, and so is a projector,
+   and forms that differ are taken whole, and so is a projector,
    but for the labels in it. ann is read as the type it stands for in statics,
    where an ill-kinded or unbound part, which has a mark of its own, is
    unknown. With `any_kind`, ann may be a type
@@ -170,32 +170,23 @@ let rec misfits =
     };
     /* Step into the callee and the arguments of an application, as only that
        of one type function can fail to fit by them. */
-    let in_application = (ann_fn, ann_arg) =>
-      switch (Typ.weak_head_normalize(~apply=false, ctx, ana).term) {
-      | TypParamAp(ana_fn, ana_arg)
-          when
-            StaticsBase.same_type_function(
-              ctx,
-              TypeDecl.read(~any_kind=true, ctx, ann_fn),
-              ana_fn,
-            )
-            && !TypDeferral.has_deferral(ann_arg)
-            && !TypDeferral.has_deferral(ana_arg) =>
+    let in_application = ann => {
+      let (ann_fn, ann_args) = Typ.head_and_args(ann);
+      let owner = TypeDecl.read(~any_kind=true, ctx, ann_fn);
+      switch (Typ.called_by_family(ctx, ~owner, ana)) {
+      | Some(ana_args)
+          when !List.exists(ann_args @ ana_args, ~f=TypDeferral.has_deferral) =>
         let go = (ann, ana) =>
           misfits(~any_kind=true, ~known, ctx, ~ann, ~ana);
-        switch (
-          List.map2(
-            TypDeferral.slots(ann_arg),
-            TypDeferral.slots(ana_arg),
-            ~f=go,
-          )
-        ) {
-        | Ok(parts) => within_parts([go(ann_fn, ana_fn), ...parts])
+        let slots = List.concat_map(~f=TypDeferral.slots);
+        switch (List.map2(slots(ann_args), slots(ana_args), ~f=go)) {
+        | Ok(parts) => within_parts([go(ann_fn, owner), ...parts])
         | Unequal_lengths => None
         };
-      /* Only an application has arguments. */
-      | _ => None
+      | Some(_)
+      | None => None
       };
+    };
     /* The misfits of a tuple type whose labels are not those of ana, if they
        are what is wrong with it */
     let labels_misfit = (entries: list(TupleEntry.t(Typ.t))) => {
@@ -244,7 +235,7 @@ let rec misfits =
       };
     };
     let within =
-      switch (ann.term, Typ.weak_head_normalize(ctx, ana).term) {
+      switch (Typ.written_term(ann), Typ.view(ctx, ana)) {
       | (Parens(inner), _) => go(inner, ana)
       /* A projector hides the parts of its type, so it is what holds them,
          but a label within it still has its own error. */
@@ -269,29 +260,41 @@ let rec misfits =
         Option.bind(sum_args(anns, anas), ~f=pairs =>
           within_parts(List.map(pairs, ~f=((ann, ana)) => go(ann, ana)))
         )
-      | (TypParamAp(ann_fn, ann_arg), _) => in_application(ann_fn, ann_arg)
-      | (Rec(ann_tp, ann_body), Rec(ana_tp, ana_body)) =>
-        under_binders(
-          ~typ_kind=Kinding.kind_of_typ(~known, ctx, ann_ty),
-          (ann_tp, ann_body),
-          (ana_tp, ana_body),
-        )
+      | (TypParamAp(_), _) => in_application(ann)
+      /* As ana writes it, if it is a recursive type too. */
+      | (Rec(ann_tp, ann_body), _) =>
+        let written =
+          List.find_map([ana, ...Typ.calls(ctx, ana)], ~f=ty =>
+            switch (Typ.written_term(Typ.strip_wrappers(ty))) {
+            | Rec(tp, body) => Some((tp, body))
+            /* No other form is a recursive type. */
+            | _ => None
+            }
+          );
+        switch (written) {
+        | Some((ana_tp, ana_body)) =>
+          under_binders(
+            ~typ_kind=Kinding.kind_of_typ(~known, ctx, ann_ty),
+            (ann_tp, ann_body),
+            (ana_tp, ana_body),
+          )
+        | None => None
+        };
       | (Poly(ann_tp, ann_body), Poly(ana_tp, ana_body))
       | (TypAbs(ann_tp, ann_body), TypAbs(ana_tp, ana_body)) =>
         under_binders((ann_tp, ann_body), (ana_tp, ana_body))
       /* Forms that differ, and written-side type variables/aliases,
-         projections/extensions, signatures, and proof types, are marked
+         projections/extensions, and signatures are marked
          whole. A TypTuple is only ever the arguments of an application, and
          a Deferral one of them. */
       | (
-          List(_) | Arrow(_) | Sum(_) | Rec(_) | Poly(_) | Unknown(_) | Atom(_) |
+          List(_) | Arrow(_) | Sum(_) | Poly(_) | Unknown(_) | Atom(_) |
           DrvQuoteTy(_) |
           Var(_) |
           TypAbs(_) |
           TypTuple(_) |
           Deferral |
           Label(_) |
-          ProofOf(_) |
           Path(_) |
           ProdProjection(_) |
           ProdExtension(_) |
@@ -328,6 +331,7 @@ let mark = (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t, m: Map.t): (bool, Map.t) => {
           part,
           [
             ExpectationMismatch({
+              is_undecided: false,
               ana,
               syn:
                 Typ.strip_wrappers(part)
@@ -337,7 +341,7 @@ let mark = (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t, m: Map.t): (bool, Map.t) => {
                      ctx,
                    ),
               written_size:
-                switch (Typ.strip_wrappers(part).term) {
+                switch (Typ.written_term(Typ.strip_wrappers(part))) {
                 | Prod(entries) => Some(List.length(entries))
                 /* Only a Prod is written with entries. For any other form, one
                    added later too, the message counts the type it stands

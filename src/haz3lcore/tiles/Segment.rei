@@ -27,9 +27,12 @@ let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
 /* Whether a labeled-tuple `=` takes, as its label, an operand with this shape
    to its left */
 let label_fits_after: Nib.Shape.t => bool;
-/* A complete definition ending in in, or a written semicolon. */
-let ends_item: Piece.t => bool;
+/* A declaration already at signature sort starts an item, even after
+   a missing separator on the same line. */
+let starts_declaration: Piece.t => bool;
+let item_hole: Piece.t => bool;
 let is_item_gap: (array(Piece.t), int) => bool;
+let has_item_gap: t => bool;
 /* Apply f to each run between implicit item separators, flagging the runs after the first. */
 let map_item_lines: (t, ~f: (bool, t) => t) => t;
 /* Whether the next token starts another item. The pieces preceding
@@ -51,14 +54,27 @@ module Trim: {
 let shared_piece: (Piece.t, Piece.t) => bool;
 /* The first segment if the second has the same pieces, in memory. */
 let shared: (t, t) => t;
-/* ~deep=false when each child has already been regrouted. */
+/* ~deep=false when each child has already been regrouted.
+   An operand hole whose id satisfies [protect] stands as an operand. */
 let regrout:
-  (~deep: bool=?, (Nib.Shape.t, Nib.Shape.t), t) => list(Piece.piece);
+  (
+    ~deep: bool=?,
+    ~protect: Util.Id.t => bool=?,
+    (Nib.Shape.t, Nib.Shape.t),
+    t
+  ) =>
+  list(Piece.piece);
 let regrout_affix:
-  (~deep: bool=?, Util.Direction.t, t, Nib.Shape.t) =>
+  (
+    ~deep: bool=?,
+    ~protect: option(Util.Id.t => bool),
+    Util.Direction.t,
+    t,
+    Nib.Shape.t
+  ) =>
   (Trim.t, Nib.Shape.t, t);
 let split_by_matching: (Util.Id.t, t) => Util.Aba.t(t, Tile.t);
-let inner_regrout: list(t) => list(t);
+let inner_regrout: (~protect: Util.Id.t => bool=?, list(t)) => list(t);
 let reassemble: t => t;
 let is_open_case: Piece.t => bool;
 let place_inside:
@@ -70,6 +86,9 @@ let member_in: Tile.t => Tile.t;
 let take_in: t => option((Tile.t, t));
 let count_tokens: t => int;
 let split_tokens: (int, t) => (t, t);
+/* Split off the suffix of shared tiles and intervening gaps.
+   [before] has already had secondary pieces and grout removed. */
+let split_unchanged_suffix: (~before: t, t) => (t, t);
 /* [joined] sees each token that becomes a shard of a different tile
    when a change of sort makes the enclosing forms read differently. */
 let settle:
@@ -122,6 +141,7 @@ let deep_tile_complete: Piece.segment => bool;
 let complete_through_children: Tile.t => bool;
 let parenthesize: (~sort: Sort.t=?, t) => Piece.t;
 let unparenthesize: t => t;
+let ends_item: Piece.t => bool;
 let split_space_run: t => (list(Piece.t), t);
 let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));
 let map_deep: (t => t, Piece.segment) => t;
@@ -144,6 +164,7 @@ module IDs: {
       Util.Id.t
     ) =>
     Util.Id.t;
+  let map: (Util.Id.t => Util.Id.t, t) => t;
   let replace:
     (
       ~make: unit => Util.Id.t=?,

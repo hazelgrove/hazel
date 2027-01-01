@@ -1529,15 +1529,6 @@ let high_level_node_map_tests = (
       () => {
         let z = Test_Editing.parse_zipper("{ let x = 1; let y = x ¦+ 1 }");
         let info_map = mk_statics(z);
-        let start_point = Indicated.ci_of(z, info_map) |> Option.value_exn;
-        check(
-          bool,
-          "the sum has a top-level term",
-          true,
-          Option.is_some(
-            HighLevelNodeMap.Utils.top_level_term_of(~start_point, ~info_map),
-          ),
-        );
         List.iter(
           [Move.to_start(z), z, Move.to_end(z)],
           ~f=z => {
@@ -3199,7 +3190,7 @@ let agent_context_tests = (
         let ctx = AgentContext.Utils.init();
         let ctx = AgentContext.Utils.add_paths(["a", "nonexistent"], ctx);
         let node_map = build_node_map("let a = 1 in a");
-        let ctx = AgentContext.Utils.freshen_paths(ctx, node_map);
+        let (ctx, _) = AgentContext.Utils.freshen_paths(ctx, node_map);
         check(
           int,
           "freshen removes stale",
@@ -3221,7 +3212,7 @@ let agent_context_tests = (
         let ctx = AgentContext.Utils.init();
         let ctx = AgentContext.Utils.add_paths(["M", "nonexistent"], ctx);
         let node_map = build_node_map("module M = { let x = 1 } in M.x");
-        let ctx = AgentContext.Utils.freshen_paths(ctx, node_map);
+        let (ctx, _) = AgentContext.Utils.freshen_paths(ctx, node_map);
         check(int, "freshen keeps M", 1, List.length(ctx.expanded_paths));
         check(
           bool,
@@ -3897,10 +3888,10 @@ let general_tree_refs_tests = (
             "module M = { let q = { type T = Int }; let v : q.T = 1 } in M.v",
           ),
           (
-            "module M = { let x = true } in type P = proof_of M.x end in M.x",
+            "module M = { let x = true } in theorem t = M.x in M.x",
             "M",
             "Q",
-            "module Q = { let x = true } in type P = proof_of Q.x end in Q.x",
+            "module Q = { let x = true } in theorem t = Q.x in Q.x",
           ),
         ],
         ~f=((code, path, name, expected)) =>
@@ -4679,6 +4670,14 @@ let paste_funnel_tests = (
         "insert_let_eval",
       )
     }),
+    test_case("module also needs a binder", `Quick, () =>
+      expect_failure_mentioning(
+        "let x = 1 in x",
+        Insert(Before, "x", "module eval = { let a = 1 }"),
+        ["Note: `eval` is a reserved keyword"],
+        "insert_module_eval",
+      )
+    ),
     /* A reserved word where a binder is due is refused by name, whatever
        brackets, punctuation or comments come before it. */
     test_case("keyword where a binder is due is named", `Quick, () =>
@@ -4688,7 +4687,7 @@ let paste_funnel_tests = (
           ("let [[test]] = 1 in", "test"),
           ("let f = fun (eval, y) -> y in", "eval"),
           ("let {eval = 1 in", "eval"),
-          ("let =debug = 1 in", "debug"),
+          ("module # c # test = {} in", "test"),
           ("let # c # eval = 1 in", "eval"),
         ],
         ~f=((code, word)) =>
@@ -4708,6 +4707,7 @@ let paste_funnel_tests = (
         let same = code => (code, code);
         List.iter(
           [
+            same("module M = test true end in"),
             same("let () = test true end in"),
             same("let (_) = test true end in"),
             same("let ? = test true end in"),
@@ -4723,6 +4723,122 @@ let paste_funnel_tests = (
             apply_and_render("let a = 1 in a", Insert(After, "a", code)),
           )
         );
+      },
+    ),
+    test_case(
+      "missing binder before = or -> does not flag body keywords as reserved binders",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "let = if true then 1 else 2 in 3",
+          "fun -> if true then 1 else 2",
+          "type = rec a -> a in 1",
+        ],
+        ~f=code => {
+          check(
+            option(string),
+            "find_reserved_binder: " ++ code,
+            None,
+            CompositionGo.Local.PerformUtils.find_reserved_binder(code),
+          );
+          switch (
+            CompositionGo.Local.PerformUtils.introduce(Zipper.init(), code)
+          ) {
+          | Ok(_) => ()
+          | Error(err) =>
+            Alcotest.failf(
+              "introduce rejected `%s`: %s",
+              code,
+              Action.Failure.show(err),
+            )
+          };
+        },
+      )
+    ),
+    test_case(
+      "oversized diagnostics use only complete runs at the start",
+      `Quick,
+      () => {
+        module U = CompositionGo.Local.PerformUtils;
+        let long = String.make(120000, 'a');
+        let code = "let x = " ++ long ++ " ===";
+        switch (U.introduce_slow(~root=Exp, Zipper.init(), code)) {
+        | Error(Action.Failure.Composition_action_failure(msg)) =>
+          check(
+            bool,
+            "the rejection explains the limit",
+            true,
+            contains_str(~needle="too large", msg),
+          )
+        | _ => fail("expected oversized edit to fail")
+        };
+        let pad = String.make(1024 - String.length("let eval"), ' ');
+        check(
+          option(string),
+          "an unbounded suffix is skipped",
+          None,
+          U.find_reserved_binder(long ++ " let eval = "),
+        );
+        check(
+          option(string),
+          "partial name",
+          None,
+          U.find_reserved_binder(pad ++ "let evalStep = " ++ long),
+        );
+        check(
+          option(string),
+          "first word is not a binder",
+          None,
+          U.find_reserved_binder("eval " ++ long),
+        );
+        check(
+          option(string),
+          "complete name",
+          Some("eval"),
+          U.find_reserved_binder("let eval = " ++ long),
+        );
+      },
+    ),
+    test_case(
+      "reserved binder note survives unrecognized tokens in oversized edits",
+      `Quick,
+      () => {
+        List.iter(
+          [
+            ("let eval = 1 === 2", Some("eval")),
+            ("let x = 1 === 2 in let eval = 3 in x", Some("eval")),
+            ("let x = 1 === 2 in x", None),
+          ],
+          ~f=((code, expected)) =>
+          check(
+            option(string),
+            code,
+            expected,
+            CompositionGo.Local.PerformUtils.find_reserved_binder(code),
+          )
+        );
+        let pad =
+          String.make(CompositionGo.Local.PerformUtils.max_chunk_chars, ' ');
+        let oversized = "let eval = 1 === 2 in " ++ pad ++ "1";
+        switch (
+          CompositionGo.Local.PerformUtils.introduce(
+            ~fast=true,
+            Zipper.init(),
+            oversized,
+          )
+        ) {
+        | Error(Action.Failure.Composition_action_failure(msg)) =>
+          check(
+            bool,
+            "oversized edit names reserved keyword: " ++ msg,
+            true,
+            contains_str(~needle="`eval` is a reserved keyword", msg),
+          )
+        | Ok(_) => Alcotest.fail("expected oversized edit to fail")
+        | Error(err) =>
+          Alcotest.fail("unexpected error: " ++ Action.Failure.show(err))
+        };
       },
     ),
     test_case("insert of `let evalStep = ...` succeeds", `Quick, () => {
@@ -5269,6 +5385,30 @@ let oversized_literal = () =>
 let module_member_tests = (
   "AgentTools.ModuleMembers",
   [
+    test_case(
+      "expanding a member keeps the route to it open",
+      `Quick,
+      () => {
+        let z =
+          mk_zipper(
+            "module M = { let x = 111; module N = { let y = 222; let z = 333 } } in M.x",
+          );
+        let editor = Editor.Model.mk(z, ~root=Exp);
+        let shown = path => {
+          let ctx =
+            AgentContext.Utils.add_paths([path], AgentContext.Utils.init());
+          let text = CompositionView.Public.print(editor, ctx);
+          let has = substring => String.is_substring(text, ~substring);
+          check(
+            list(bool),
+            text,
+            path == "M/x" ? [true, false, false] : [false, true, false],
+            List.map(["111", "222", "333"], ~f=has),
+          );
+        };
+        List.iter(["M/x", "M/N/y"], ~f=shown);
+      },
+    ),
     test_case(
       "a module's definition is folded, a member or not",
       `Quick,

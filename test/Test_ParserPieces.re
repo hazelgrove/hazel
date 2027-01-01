@@ -79,9 +79,9 @@ let reads_as_typed =
 };
 
 /* The code as a file or a paste has it: regrouted as a whole. */
-let as_pasted = z =>
+let as_pasted = (z: Zipper.t) =>
   Zipper.unselect_and_zip(~erase_buffer=true, z)
-  |> Segment.regrout(Nib.Shape.(concave(), concave()));
+  |> Zipper.regrout_segment(z.refractors);
 
 /* The pieces that a pasted text is read in, joined, are the program that typing
    it gives. */
@@ -186,7 +186,7 @@ let in_child = ((source, depth)) => {
   |> enter;
 };
 
-let gen_line =
+let gen_expression =
   QCheck.Gen.(
     map(
       Test_TypingOrder.text_of,
@@ -195,6 +195,14 @@ let gen_line =
         Test_TypingOrder.gen_tree(E, 1),
       ]),
     )
+  );
+
+let gen_line =
+  QCheck.Gen.(
+    oneof_weighted([
+      (3, gen_expression),
+      (1, map(line => "^^probe(" ++ line ++ ")", gen_expression)),
+    ])
   );
 
 /* Many short lines put many cuts in one program without a deep tree. Half of the
@@ -278,7 +286,9 @@ let arb_exp_text = (~fuel=?, ()) => {
   );
 };
 
-/* A module body: the text between the braces of a module of these members. */
+/* A module body is the child of the final pair of braces. To keep
+   a free name free, printing can put a binding before the module,
+   as in let x' = x in { let x = _; x' }. */
 let member = ((kind, e, t)): AST.mod_item =>
   switch (kind) {
   | 0 => ModItemExp(e)
@@ -288,10 +298,19 @@ let member = ((kind, e, t)): AST.mod_item =>
   | _ => ModItemModule(VarMPat("M"), e)
   };
 
-let body_text = ((members, inline)) =>
-  print_program(~inline, Module(List.map(~f=member, members)))
-  |> String.chop_prefix_exn(~prefix="{")
-  |> String.chop_suffix_exn(~suffix="}");
+let body_text = ((members, inline)) => {
+  let seg =
+    QCheck_Util.generated_segment(
+      ~settings=ExpToSegment.Settings.editable(~inline),
+      Module(List.map(~f=member, members)),
+    );
+  switch (List.last_exn(seg)) {
+  | Piece.Tile({ form: Compound(ModBody), children: [body], _ }) =>
+    Printer.of_segment(~holes="?", ~refractors=[], body)
+  | _ =>
+    failwith("no module body in " ++ Printer.of_segment(~holes="?", seg))
+  };
+};
 
 let arb_body_text = (~fuel=?, ()) =>
   QCheck.(
@@ -434,6 +453,8 @@ let arb_tokens_with = (~often) => {
     "#c#",
     "#c##d#",
     "^^probe(",
+    "^^probe()x",
+    "^^probe()^^probe()",
     "^^probe(a +)",
     "^^probe(- a )",
     "^^fold(",
@@ -482,7 +503,15 @@ let arb_tokens_with = (~often) => {
       map3(
         (arg, sep, rest) =>
           [("^^probe(" ++ arg ++ ")", " "), (sep, " "), ...rest],
-        oneof_list(["a + b", "a +", "f(x)", "let x in a", "a, b"]),
+        oneof_list([
+          "a + b",
+          "a +",
+          "f(x)",
+          "let x in a",
+          "a, b",
+          "",
+          "^^statics(a)",
+        ]),
         oneof_list([";", ";", "*", "+", ","]),
         QCheck.gen(any),
       )
@@ -668,13 +697,20 @@ let place_law = {
 };
 
 /* The visits that reading a text takes. */
-let visits_to_read = ({ text, root, child_of }) => {
+let visits_to_read = (~manuals=?, { text, root, child_of }) => {
   let zipper_init = Option.map(child_of, ~f=in_child);
   let before = TypingWork.total^;
   let checks = TypingWork.cut_checks^;
-  Haz3lcore.Parser.to_zipper(~zipper_init?, text, ~root)
-  |> Option.value_exn
-  |> ignore;
+  let z =
+    Haz3lcore.Parser.to_zipper(~zipper_init?, text, ~root) |> Option.value_exn;
+  Option.iter(manuals, ~f=n =>
+    Alcotest.check(
+      Alcotest.int,
+      "manuals read",
+      n,
+      List.length(z.refractors.manuals),
+    )
+  );
   (TypingWork.total^ - before, TypingWork.cut_checks^ - checks);
 };
 
@@ -715,7 +751,10 @@ let growth_law =
     ~count=120,
     "each further line costs the same to read, in any surroundings",
     QCheck.(
-      pair(make(gen_line), oneof_list(surroundings))
+      /* Expanding a trigger restores inner cuts (Parser.read) for a fresh
+         delimiter check. Measure probe growth at top level in probe_work.
+         The equivalence law above draws probes in all surroundings. */
+      pair(make(gen_expression), oneof_list(surroundings))
       |> set_print(((line, surrounding)) =>
            show_reading(surrounding([line])) ++ ", the line repeated"
          )
@@ -726,6 +765,98 @@ let growth_law =
     )
     |> Result.iter_error(~f=QCheck.Test.fail_report)
     |> (() => true)
+  );
+
+let probe_bindings = (~probed, n): reading => {
+  let line = i => {
+    let value = Int.to_string(1000 + i);
+    let rhs = probed ? "^^probe(" ++ value ++ ")" : value;
+    Printf.sprintf("let x%d = %s in\n", i, rhs);
+  };
+  {
+    text: String.concat(List.init(n, ~f=line)) ++ "x0",
+    root: Exp,
+    child_of: None,
+  };
+};
+
+/* The extra work of adding a probe per line grows with the number of lines. */
+let probe_work = () => {
+  let visits = (~probed, n) =>
+    fst(
+      visits_to_read(~manuals=probed ? n : 0, probe_bindings(~probed, n)),
+    );
+  let extra = n => visits(~probed=true, n) - visits(~probed=false, n);
+  grows_in_step(
+    "extra visits for probes",
+    64,
+    extra(64),
+    extra(128),
+    extra(256),
+  )
+  |> Result.iter_error(~f=Alcotest.fail);
+};
+
+/* Every snapshot agrees with a list of the latest manual for each id,
+   even after replacements, removals and a return to an older snapshot. */
+let manual_membership = edits => {
+  let ids = Array.init(4, ~f=_ => Id.mk());
+  let snapshot = ((z: Zipper.t, expected)) =>
+    Refractors.RefractorList.equal(expected, z.refractors.manuals)
+    && Array.for_all(ids, ~f=id =>
+         Bool.equal(
+           List.Assoc.mem(expected, id, ~equal=Id.equal),
+           Zipper.has_manual(z, id),
+         )
+       );
+  let edit = (history, (i, action, model)) => {
+    let (z, entries) = List.hd_exn(history);
+    let id = ids[i];
+    let without = List.Assoc.remove(_, id, ~equal=Id.equal);
+    let next =
+      switch (action) {
+      | None => (Zipper.update_manuals(without, z), without(entries))
+      | Some(probe) =>
+        let kind: ProjectorCore.Kind.t = probe ? Probe : Statics;
+        let added = Zipper.add_manual(~model, id, kind, z);
+        if (!List.Assoc.mem(entries, id, ~equal=Id.equal)) {
+          Alcotest.(check(bool))(
+            "insertion shares the old list",
+            true,
+            phys_equal(
+              List.tl_exn(added.refractors.manuals),
+              z.refractors.manuals,
+            ),
+          );
+        };
+        let entry: Refractors.entry = {
+          kind,
+          model,
+        };
+        (added, [(id, entry), ...without(entries)]);
+      };
+    [next, ...history];
+  };
+  List.fold(edits, ~init=[(Zipper.init(), [])], ~f=edit)
+  |> List.for_all(~f=snapshot);
+};
+
+let manual_law =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=1000,
+    "manual membership and replacement follow each snapshot",
+    QCheck.(
+      list_size(
+        Gen.int_bound(16),
+        triple(
+          int_bound(3),
+          option(bool),
+          make(~print=x => x, gen_expression),
+        ),
+      )
+    ),
+    manual_membership,
   );
 
 /* KNOWN: [each_line_costs_the_same] fails for these. There is no place for a cut
@@ -948,6 +1079,15 @@ let tests = (
   "Parser: pieces read as the whole",
   after_a_cut
   @ [
+    same(
+      "a module whose print binds a free name before the braces",
+      ~root=Mod,
+      ~min_segment_size=1,
+      body_text((
+        [(1, Deferral, IntType), (0, Var("x"), IntType)],
+        false,
+      )),
+    ),
     /* The `;` ends no item of the module, as the type arguments are open. */
     same(
       "a let after a semicolon in open type arguments",
@@ -1337,7 +1477,9 @@ let tests = (
   @ place_law
   @ lines_law
   @ growth_law
+  @ manual_law
   @ [
+    Alcotest.test_case("extra work per manual probe", `Slow, probe_work),
     Alcotest.test_case("inner bindings in a module member", `Slow, () =>
       each_line_costs_the_same(~n=64, n =>
         {
@@ -1401,7 +1543,7 @@ let tests = (
       ~slow_cases=arb_exp_text(),
       ~min_segment_size=1,
       ~root=Exp,
-      arb_exp_text(~fuel=2, ()),
+      arb_exp_text(~fuel=1, ()),
       exp_text,
     )
   @ law(

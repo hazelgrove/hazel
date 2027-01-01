@@ -65,7 +65,7 @@ let graph = ty => {
       );
       id;
     };
-    switch (ty.term) {
+    switch (Typ.written_term(ty)) {
     | Rec(tp, body) =>
       let id = alloc();
       let body = build(bind(tp, Recursive(id)), body);
@@ -126,8 +126,12 @@ let graph = ty => {
         Typ.sig_members(s)
         |> List.map(~f=(m: Sig.member) =>
              switch (m) {
-             | Val(n, t) => ("value:" ++ n, normal(t))
-             | TypeManifest(n, t) => ("type:" ++ n, normal(t))
+             | Val(n, t) => ("value:" ++ n, Some(normal(t)))
+             | TypeManifest(n, t) => ("type:" ++ n, Some(normal(t)))
+             | TypeAbstract(n, ps) => (
+                 "hidden:" ++ n ++ "/" ++ Int.to_string(List.length(ps)),
+                 None,
+               )
              }
            )
         |> List.sort(~compare=((a, _), (b, _)) => String.compare(a, b));
@@ -136,7 +140,7 @@ let graph = ty => {
           Sig.has_hole_item(Sig.items(s))
             ? "signature with hole" : "signature",
           List.map(members, ~f=((name, t)) =>
-            put(Shape(name, [sub(t)]))
+            put(Shape(name, List.map(Option.to_list(t), ~f=sub)))
           ),
         ),
       );
@@ -145,7 +149,6 @@ let graph = ty => {
     | DrvQuoteTy(_)
     | Deferral
     | Label(_)
-    | ProofOf(_)
     | Path(_)
     | TypeMember(_) => put(Leaf(ty))
     };

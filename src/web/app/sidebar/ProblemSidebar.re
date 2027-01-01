@@ -47,7 +47,6 @@ let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
   /* Warnings share one rendering across all sorts. Errors take precedence. */
   | _ when Language.Info.is_warning(ci) && !Language.Info.is_error(ci) =>
     CursorInspector.warning_view(
-      ~globals,
       ~in_sidebar=true,
       Language.Info.warnings_of(ci),
     )
@@ -67,8 +66,9 @@ let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
     CursorInspector.mpat_view(cls, user_term, marks)
   | InfoMod({ cls, user_term, marks, ty, ctx, _ }) =>
     CursorInspector.mod_view(~globals, ~ctx, cls, ~user_term, ~marks, ~ty)
-  | InfoSig({ cls, marks, member, ctx, _ }) =>
-    CursorInspector.sig_view(~globals, ~ctx, cls, ~marks, ~member)
+  | InfoSig(info) => CursorInspector.sig_view(~globals, info)
+  | InfoHyp({ cls, _ }) =>
+    span_c("problem-description", [text(Language.Cls.show(cls))])
   | Secondary(_) => div([])
   };
 

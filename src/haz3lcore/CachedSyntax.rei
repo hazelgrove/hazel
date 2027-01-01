@@ -5,6 +5,7 @@ type t = {
   selection_ids: list(Id.t),
   term_data: TermData.t,
   terms: TermMap.t,
+  semantic_terms: Lazy.t(TermMap.t),
   projector_list: list(Id.t),
   projectors: Id.Map.t(Base.projector),
   shape_map: ProjectorCore.Shape.Map.t,

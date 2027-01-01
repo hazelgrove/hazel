@@ -166,6 +166,7 @@ let rows_of: family => list(row) =
     ]
   | Dot => [
       mk_infix(Exp, ~r=Label, P.dot),
+      mk_infix(Pat, ~l=Exp, ~r=Label, P.dot),
       mk_infix(Typ, ~r=Label, P.type_dot),
       mk_infix(Drv(Exp), P.dot),
     ]
@@ -207,22 +208,27 @@ let rows_of: family => list(row) =
   | ApEmpty => [
       mk_post_c(LT, P.ap, Exp, []),
       mk_post_c(LT, P.ap, Pat, []),
+      mk_post_c(LT, P.ap, MPat, []),
       mk_post_c(LT, P.ap, Drv(Exp), []),
     ]
   | Ap => [
       mk_post_c(LT, P.ap, Exp, [Exp]),
       mk_post_c(LT, P.ap, Pat, [Pat]),
+      mk_post_c(LT, P.ap, MPat, [Pat]),
       mk_post_c(LT, P.type_sum_ap, Typ, [Typ]),
       /* parameterized alias head: `type T(a, b) = …` */
       mk_post_c(LT, P.ap, TPat, [TPat]),
       mk_post_c(LT, P.ap, Drv(Exp), [Drv(Exp)]),
       mk_post_c(LT, P.ap, Drv(Pat), [Drv(Pat)]),
     ]
-  | ApExpTyp => [mk_post_c(L, P.ap, Exp, [Typ])]
+  | ApExpTyp => [
+      mk_post_c(L, P.ap, Exp, [Typ]),
+      mk_post_c(L, P.type_sum_ap, Typ, [Typ]),
+      mk_post_c(L, P.ap, Pat, [TPat]),
+      mk_post_c(L, P.ap, MPat, [TPat]),
+    ]
   | Case => [mk_op_c(L, Exp, [Rul]), mk_op_c(L, Drv(Exp), [Drv(Exp)])]
   | Test => [mk_op_c(L, Exp, [Exp])]
-  | ProofOf => [mk_op_c(L, Typ, [Exp])]
-  | ProofObject => [mk_op_c(L, Exp, [Exp])]
   | HintedTest => [mk_op_c(L, Exp, [Exp, Exp])]
   | Fun => [
       mk_pre_c(L, P.fun_, Exp, [Pat]),
@@ -302,8 +308,9 @@ let rows_of: family => list(row) =
       mk_pre_c(L, P.let_, Drv(Exp), [Drv(Pat), Drv(Exp)]),
       mk_pre_c(L, P.let_, Exp, [Pat, Exp]),
     ]
-  | Theorem => [mk_pre_c(L, P.let_, Exp, [Pat, Exp])]
+  | Theorem => [mk_pre_c(L, P.let_, Exp, [Hyp, Exp])]
   | TypeAlias => [mk_pre_c(L, P.let_, Exp, [TPat, Typ])]
+  | Nonrec => [mk_pre_c(L, P.fun_, TPat, [])]
   | ModBody => [mk_op_c(LT, Exp, [Mod]), mk_op_c(LT, Typ, [Sig])]
   | ModLet => [mk_pre_c'(L, P.let_, Mod, [Pat], Exp)]
   | ModType => [
@@ -313,6 +320,7 @@ let rows_of: family => list(row) =
   | ModuleExp => [mk_pre_c'(L, P.let_, Exp, [MPat, Exp], Exp)]
   | ModuleMod => [mk_pre_c'(L, P.let_, Mod, [MPat], Exp)]
   | SigLet => [mk_pre_c'(L, P.let_, Sig, [], Pat)]
+  | SigTypeAbstract => [mk_pre_c'(L, P.let_, Sig, [], TPat)]
   | SigModule => [mk_pre_c'(L, P.let_, Sig, [], MPat)];
 
 /* Join a family's rows with its label (FormId.label_of_family, the
@@ -414,8 +422,8 @@ let is_separator = t => String.length(t) == 1 && contains_separator(t);
  *   an unknown run like `===` or `@@@` stays one token rather than splitting
  *   into operators with holes between them (except around type application
  *   brackets).
- * The accepted set is closed under prefixes but not under suffixes, so what
- * a run is cut into goes from left to right: see tokens_of_run. */
+ * Read from left to right, except that a negative exponent needs
+ * the complete word on each side of the minus. See tokens_of_run. */
 let is_potential_token = (t: Token.t): bool =>
   if (Token.is_potential_operator(t)) {
     let operand_may_start_after_first = () => {
@@ -447,6 +455,22 @@ let is_potential_token = (t: Token.t): bool =>
     || Token.is_quoted_label(t);
   };
 
+/* Wait for the whole word after the minus. In 1e-5a the 5 belongs
+   to 5a, so the minus remains subtraction. */
+let join_exponents = reversed => {
+  let rec go = (words, rest) =>
+    switch (rest) {
+    | [digits, "-", mantissa, ...before] =>
+      let number = mantissa ++ "-" ++ digits;
+      Token.has_negative_exponent(number)
+        ? go([number, ...words], before)
+        : go(["-", digits, ...words], [mantissa, ...before]);
+    | [word, ...before] => go([word, ...words], before)
+    | [] => words
+    };
+  go([], reversed);
+};
+
 /* What symbols and words that touch come apart into, typed from left to right:
  * `=>>` is one token, `+++` is `++` `+`, and `||-1` is `||` `-` `1`. Typed in
  * another order, Settle cuts them like this too. */
@@ -472,7 +496,7 @@ let tokens_of_run = (run: string): list(Token.t) =>
        | _ => [char, ...tokens]
        }
      )
-  |> List.rev;
+  |> join_exponents;
 
 /* These are tokens that have proven annoying as TyDi suggestions.
  * This category is doubly nominative in that it has proven hard
@@ -564,6 +588,12 @@ let infix_delimiter_prefix_molds: list(Mold.t) = [
   Mold.mk_bin(Precedence.concave_grout, Drv(Typ), []),
   Mold.mk_bin(Precedence.concave_grout, Drv(TPat), []),
 ];
+let concave_hole_molds =
+  infix_delimiter_prefix_molds
+  @ [
+    Mold.mk_bin(Precedence.concave_grout, Mod, []),
+    Mold.mk_bin(Precedence.concave_grout, Sig, []),
+  ];
 let is_infix_delimiter_prefix_mold = (m: Mold.t): bool =>
   List.mem(infix_delimiter_prefix_molds, m, ~equal=Mold.equal);
 
@@ -593,7 +623,7 @@ let is_ambiguous_polymorph: Token.t => bool = {
 
 let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
   fun
-  | Var => (Token.is_var, [op(Exp), op(Pat)])
+  | Var => (Token.is_var, [op(Exp), op(Pat), op(Hyp)])
   | InfixDelimiterPrefix => (
       is_infix_delimiter_op_prefix,
       infix_delimiter_prefix_molds,
@@ -610,6 +640,7 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
         op(MPat),
         op(Mod),
         op(Sig),
+        op(Hyp),
       ],
     )
   | ImplicitHoleMarker => (
@@ -624,6 +655,7 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
         op(MPat),
         op(Mod),
         op(Sig),
+        op(Hyp),
       ],
     )
   /* the concave-grout marker is an OPERATOR hole: it molds as a bin
@@ -632,10 +664,7 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
      grout it stands for. Those are the delimiter-prefix backup molds;
      Piece.is_infix_delimiter_op_prefix also checks the token, so a
      `⧖` tile is not mistaken for a pending delimiter. */
-  | ConcaveHoleMarker => (
-      Token.is_concave_hole_marker,
-      infix_delimiter_prefix_molds,
-    )
+  | ConcaveHoleMarker => (Token.is_concave_hole_marker, concave_hole_molds)
   | LLMHole => (
       Token.is_llm_hole,
       [op(Exp), op(Pat), op(Typ), op(TPat), op(Label), op(MPat)],
@@ -669,7 +698,7 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
   | EmptyModule => (Token.is_empty_module, [op(Exp), op(Typ)])
   | Deferral => (Token.is_wild, [op(Exp)])
   | TyVar => (Token.is_typ_var, [op(Typ)])
-  | TyVarP => (Token.is_typ_var, [op(TPat)])
+  | TyVarP => (Token.is_tpat_var, [op(TPat)])
   | Ctr => (Token.is_ctr, [op(Exp), op(Pat)])
   | MPatName => ((t => Token.is_var(t) || Token.is_ctr(t)), [op(MPat)])
   | LabelName => (Token.is_label_name, [op(Label)])
@@ -1234,9 +1263,8 @@ let classify_label = (sort: Sort.t, label: FormLabel.t): (t, Sort.t) => {
  * segment (Segment.parenthesize). classify_label can't be used for
  * this: parenthesization must always produce the Parens form, and at
  * Drv(Exp)/Drv(Pat) classify_label finds the Ap form first (see
- * same_label_rank). Sorts with no registered paren row (Rul, Mod,
- * Sig, MPat, Any, remaining Drv) do fall back to classify_label:
- * (Parens, Any) with the op fallback mold. */
+ * same_label_rank). At a sort with no grouping form the same
+ * fallback applies even if the sort has an application form. */
 let parens_form = (sort: Sort.t): (t, Sort.t) =>
   switch (sort) {
   | Exp
@@ -1247,7 +1275,7 @@ let parens_form = (sort: Sort.t): (t, Sort.t) =>
   | Drv(Exp)
   | Drv(Pat)
   | Drv(Typ) => (Compound(Parens), sort)
-  | _ => classify_label(sort, Token.tuple_lbl)
+  | _ => (Compound(Parens), Sort.Any)
   };
 
 let remold_candidates =

@@ -9,6 +9,7 @@ type t = {
 let prepare =
     (
       ~as_shown=false,
+      ~on_multi=?,
       ~settings: ExpToSegment.Settings.t,
       ~ctx as ctx_opt: option(Ctx.t)=?,
       typ: Typ.t,
@@ -30,8 +31,11 @@ let prepare =
   let typ =
     (as_shown ? Typ.as_shown(shown) : shown)
     |> Typ.cut_to_show
-    |> Typ.forget_tokens
-    |> Typ.members_as_written;
+    |> Typ.forget_tokens(~on_multi?)
+    /* [show] already chose the spelling and tag of each occurrence.
+       Otherwise keep sibling references until all names are chosen.
+       A name may need binding outside the signature, before grouping. */
+    |> (t => Option.is_some(ctx_opt) ? Typ.written_apart(t) : t);
   /* [finish] knows the parentheses added for grouping by their ids, which
      [written] lacks. So ids are made distinct before any are added. */
   let (written, _) =
@@ -65,7 +69,7 @@ let to_segment = ({ typ, written, settings }) =>
   ExpToSegment.typ_to_pretty(~settings, typ)
   |> PrettySegment.select
   |> ExpToSegment.finish(~settings, ~written=Typ(written), Typ(typ))
-  |> ExpToSegment.uniquify_repeated_tiles;
+  |> ExpToSegment.uniquify_repeated_pieces;
 
 let diff_ids = (~ctx: Ctx.t, ~against: t, t: t) =>
   Typ.diff(~ctx, against.typ, t.typ) |> Id.Set.of_list;
@@ -77,12 +81,12 @@ let ids_sufficient = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
     Typ.map_term(
       ~f_typ=
         (cont, ty) => {
-          if (List.length(ty.annotation.ids) < PadIds.necessary_ids(ty)) {
+          if (List.length(Typ.ids(ty)) < PadIds.necessary_ids(ty)) {
             ok := false;
           };
           /* map_term visits the name as a Var. The application tile
              needs its own id on the variant, beside the name's. */
-          switch (ty.term) {
+          switch (Typ.written_term(ty)) {
           | Sum(variants) =>
             List.iter(
               ~f=
@@ -102,24 +106,19 @@ let ids_sufficient = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
   ok^;
 };
 
-/* Shown with no context to tell renamings apart, a type prints them apart. */
-let apart = (prepared: t): t => {
-  ...prepared,
-  typ: Typ.written_apart(prepared.typ),
-};
-
 let typ_to_segment =
     (~settings: ExpToSegment.Settings.t, ~ctx: Ctx.t, typ: Typ.t)
     : Base.segment =>
-  prepare(~settings, ~ctx, typ) |> apart |> to_segment;
+  prepare(~settings, ~ctx, typ) |> to_segment;
 
 let typ_to_segment_for_view =
     (~settings: ExpToSegment.Settings.t, ~ctx: Ctx.t, typ: Typ.t)
     : Base.segment =>
-  prepare(~as_shown=true, ~settings, ~ctx, typ) |> apart |> to_segment;
+  prepare(~as_shown=true, ~settings, ~ctx, typ) |> to_segment;
 
 let shown_with_diff_ids =
     (
+      ~on_multi=?,
       ~against: option((Ctx.t, Typ.t)),
       ~settings: ExpToSegment.Settings.t,
       ~show: Typ.t => (Typ.t, Id.Map.t(Typ.shown_var)),
@@ -127,14 +126,21 @@ let shown_with_diff_ids =
     )
     : (Base.segment, Id.Map.t(Typ.shown_var), Id.Set.t) => {
   let (typ, shown) = show(typ);
-  let prepared = prepare(~as_shown=true, ~settings, typ);
+  let prepared = prepare(~as_shown=true, ~on_multi?, ~settings, typ);
+  /* The tagged view has opened sibling references to their names.
+     Compare the static type with the same references opened. */
   let ids =
-    Option.value_map(against, ~default=Id.Set.empty, ~f=((ctx, against)) =>
-      diff_ids(
-        ~ctx,
-        ~against=prepare(~as_shown=true, ~settings, against),
-        prepared,
-      )
+    Option.value_map(
+      against,
+      ~default=Id.Set.empty,
+      ~f=((ctx, against)) => {
+        let against = Typ.members_as_written(against);
+        diff_ids(
+          ~ctx,
+          ~against=prepare(~as_shown=true, ~settings, against),
+          prepared,
+        );
+      },
     );
   (to_segment(prepared), shown, ids);
 };
@@ -149,7 +155,7 @@ let typ_to_segment_with_diff_ids =
     : (Base.segment, Id.Set.t) => {
   let prepared = prepare(~as_shown=true, ~settings, ~ctx, typ);
   let against = prepare(~as_shown=true, ~settings, ~ctx, against);
-  (to_segment(apart(prepared)), diff_ids(~ctx, ~against, prepared));
+  (to_segment(prepared), diff_ids(~ctx, ~against, prepared));
 };
 
 let typ_to_segment_shown = (~settings, ~show, typ) => {

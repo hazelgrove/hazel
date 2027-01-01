@@ -21,7 +21,8 @@ module Shards: {
   type shard = (int, measurement);
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = list(shard);
-  let split_by_row: t => list(t);
+  let split_by_row:
+    (~measurement: 'a => measurement, list('a)) => list(list('a));
 };
 type line;
 type index;
@@ -44,6 +45,7 @@ let single_row: line => bool;
 let for_display:
   (t, Util.Id.Map.t(ProjectorCore.Shape.t), Util.Id.Map.t(int)) => bool;
 let empty: t;
+let with_test_shards: (t, Util.Id.t, option(Shards.t)) => t;
 let total_rows: t => int;
 /* Each row's line number, from the top. None for a row that a projector
    above it runs on into: it takes no number. */
@@ -51,7 +53,12 @@ let line_numbers: t => list(option(int));
 let find_shards: (~msg: string=?, Tile.t, t) => Shards.t;
 let find_w: (~msg: string=?, Secondary.t, t) => measurement;
 let find_g: (~msg: string=?, Grout.t, t) => measurement;
-let find_pr: (~msg: string=?, Base.projector, t) => measurement;
+let find_shards_opt: (Tile.t, t) => option(Shards.t);
+let find_w_opt: (Secondary.t, t) => option(measurement);
+let find_g_opt: (Grout.t, t) => option(measurement);
+/* A missing piece or requested shard leaves no span to draw. */
+let find_p_opt: (Piece.t, t) => option(measurement);
+let extent: (Piece.t, Piece.t, t) => option(measurement);
 let find_pr_opt: (Base.projector, t) => option(measurement);
 let find_p: (~msg: string=?, Piece.t, t) => measurement;
 /* Whether the piece has a place on screen. The syntax inside a projector has

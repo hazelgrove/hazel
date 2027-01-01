@@ -1,6 +1,7 @@
 /* String helpers. Lengths and positions are in grapheme clusters where
    noted, otherwise in bytes. Regexps are JavaScript's. */
 
+let repeat: (int, string) => string;
 /** Truncates to that many grapheme clusters and appends "...". */
 let abbreviate: (int, string) => string;
 type regexp = Js_of_ocaml.Regexp.regexp;

@@ -923,11 +923,19 @@ let settle =
   | Select(Resize(Local(Right, _)))
       when was.selection.mode == Buffer(Parsed) =>
     Settle.go(~was, z, ~root)
-  | _ when !Action.is_edit(a) => z
   | Paste(_) =>
     /* What is pasted stands before the caret now, and is settled in itself,
        whichever way it was read. */
-    Settle.go(~was, ~settled=fst(z.relatives.siblings), z, ~root) |> trigger
+    let z =
+      Settle.go(~was, ~settled=fst(z.relatives.siblings), z, ~root)
+      |> trigger;
+    /* A paste into an empty editor or over the whole program has no
+       surviving tiles. Avoid taking the pasted program apart. */
+    switch (was.relatives) {
+    | { ancestors: [], siblings: ([] | [Grout(_)], [] | [Grout(_)]) } => z
+    | _ => Reassociate.preserve_ids(~was, `Paste, z)
+    };
+  | _ when !Action.is_edit(a) => z
   | Reparse
   | Buffer(_)
   | Copy
@@ -1019,22 +1027,27 @@ let settle =
 
 let go =
     (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
-    : Action.Result.t(Zipper.t) => {
-  let (a, z) = resolve(~settings, ~root, a, state.zipper);
-  let reformat = reformat(~root, ~settings, a, z);
-  act(
-    ~settings,
-    ~statics,
-    ~syntax,
-    ~root,
-    a,
-    {
-      ...state,
-      zipper: z,
-    },
-  )
-  |> Result.map(~f=((z', grout_id)) =>
-       settle(~grout_id, ~statics, ~was=state.zipper, ~root, a, z')
-       |> reformat
-     );
-};
+    : Action.Result.t(Zipper.t) =>
+  switch (a) {
+  /* An image can give us no text. Refuse it before resolve removes
+     a selection that starts or ends inside a token. */
+  | Paste("") => Error(CantPaste)
+  | _ =>
+    let (a, z) = resolve(~settings, ~root, a, state.zipper);
+    let reformat = reformat(~root, ~settings, a, z);
+    act(
+      ~settings,
+      ~statics,
+      ~syntax,
+      ~root,
+      a,
+      {
+        ...state,
+        zipper: z,
+      },
+    )
+    |> Result.map(~f=((z', grout_id)) =>
+         settle(~grout_id, ~statics, ~was=state.zipper, ~root, a, z')
+         |> reformat
+       );
+  };

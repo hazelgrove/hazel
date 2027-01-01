@@ -140,7 +140,7 @@ module Typ = {
     Typ.map_term(
       ~f_typ=
         TypWalk.once((continue, ty) =>
-          switch (Typ.term_of(ty)) {
+          switch (Typ.written_term(ty)) {
           | Unknown(_) => Typ.temp(Unknown(Internal))
           /* Any other form is gone through for the unknown types in it. */
           | _ => continue(ty)
@@ -165,6 +165,7 @@ module Typ = {
             InfoSig(_) |
             InfoMPat(_) |
             InfoLabel(_) |
+            InfoHyp(_) |
             Secondary(_),
           )
         | None => None
@@ -179,13 +180,8 @@ module Typ = {
    * typed entry would suppress the suggestion exactly where it is
    * wanted. "=" (labeled-tuple element) and "{" (module literal)
    * derive singleton/empty products, inconsistent with the n-ary
-   * products in use; "proof_object" derives ProofOf(<hole>), and
-   * ProofOf consistency requires semantic exp equality. */
-  let deliberately_untyped: list(Token.t) = [
-    "=",
-    "{" ++ leading_expander,
-    "proof_object" ++ leading_expander,
-  ];
+   * products in use. */
+  let deliberately_untyped: list(Token.t) = ["=", "{" ++ leading_expander];
 
   let derive_table = (tokens: list(Token.t)): list((Token.t, Typ.t)) =>
     tokens
@@ -243,6 +239,7 @@ module Typ = {
     | InfoLabel(_)
     | InfoMod(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoDrv(_)
     | Secondary(_) => (_ => true)
@@ -333,6 +330,7 @@ let suggest_form =
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | InfoDrv(_)

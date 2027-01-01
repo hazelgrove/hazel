@@ -162,6 +162,82 @@ let format_at = (width, text) =>
 let format_keeps_the_program = (~text, ~once) =>
   Language.Printed.equal.exp(read_program(text), read_program(once));
 
+/* Only comment continuation rows can move, by the opening hash's shift
+   and stopping at column zero. The comment starts the first line. */
+let format_keeps_token_text = (~text, ~once) => {
+  let tokens = source =>
+    AtOnce.zipper(source)
+    |> Zipper.unselect_and_zip
+    |> Test_CompletionScoreboard.tokens_with_ids(
+         ~include_comments_and_projectors=true,
+       )
+    |> List.map(~f=snd);
+  let shift = Token.leading_spaces(once) - Token.leading_spaces(text);
+  let expected = token =>
+    Token.is_comment(token)
+      ? Token.shift_continuation_rows(shift, token) : token;
+  List.equal(
+    String.equal,
+    List.map(tokens(text), ~f=expected),
+    tokens(once),
+  );
+};
+
+/* CLI format prints exactly what the editor's Pretty action prints. */
+let format_matches_editor = (~text, ~once) => {
+  let formatted =
+    Test_Editing.perform(AtOnce.zipper(text), [Format(Pretty)]);
+  String.equal(Printer.of_zipper(~holes="?", formatted), once);
+};
+
+let gen_multiline_program = {
+  open QCheck.Gen;
+  let body = {
+    let* tail = oneof_list([" ", "\t", " \t "]);
+    let* blank = oneof_list(["", "    ", "\t"]);
+    let+ indent = oneof_list(["", " ", "    ", "\t"]);
+    "a" ++ tail ++ "\n" ++ blank ++ "\n" ++ indent ++ "b";
+  };
+  let* margin = oneof_list([" ", "  ", "      "]);
+  let* comment = body;
+  let* label = body;
+  let+ value = body;
+  margin
+  ++ "#"
+  ++ comment
+  ++ "#  \n("
+  ++ Token.label_quote(label)
+  ++ "="
+  ++ Token.string_quote(value)
+  ++ ")";
+};
+
+let formatting_multiline =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=100,
+    "formatting preserves multiline tokens and their program",
+    QCheck.make(~print=String.escaped, gen_multiline_program),
+    text => {
+      let once =
+        FormatSource.format(~implicit_hole="?", ~width=80, text)
+        |> Option.value_exn;
+      let fails = property =>
+        QCheck.Test.fail_reportf("%s: %S became %S", property, text, once);
+      (
+        format_keeps_token_text(~text, ~once)
+        || fails("format_keeps_token_text")
+      )
+      && (
+        format_keeps_the_program(~text, ~once)
+        || fails("format_keeps_the_program")
+      )
+      && (
+        format_matches_editor(~text, ~once) || fails("format_matches_editor")
+      );
+    },
+  );
+
 /* After Format, every minus of a number stands against its digits. */
 let format_puts_each_minus_on_its_digits = formatted =>
   !loose_sign(formatted);
@@ -274,7 +350,7 @@ let flat_tests = [
     List.iter(
       [
         (17, "[- 1] + 22", "[-1] + 22"),
-        (16, "(- 1) - y - z", "(-1) - y\n- z"),
+        (12, "(- 1) - y - z", "(-1) - y - z"),
       ],
       ~f=((width, input, expected)) => {
         let format = text =>
@@ -310,6 +386,30 @@ let flat_tests = [
       );
       check(string, "spacing", "-1 .x", once);
       check(string, "stable formatting", once, format_seg(once));
+    },
+  ),
+  test_case(
+    "Compound operands before a projection dot are formatted and wrapped",
+    `Quick,
+    () => {
+      check(
+        string,
+        "tuple before dot formatted",
+        "(aaaa = 1 + 2, bbbb = 3).aaaa",
+        format_seg("(aaaa=1+2,bbbb=3).aaaa"),
+      );
+      check(
+        string,
+        "tuple before dot wrapped at narrow width",
+        "(\n  aaaa = 1 + 2,\n  bbbb = 3\n).aaaa",
+        format_seg(~width=20, "(aaaa=1+2,bbbb=3).aaaa"),
+      );
+      check(
+        string,
+        "module before dot formatted",
+        "{\n  let x = 1;\n  let y = 2\n}.x",
+        format_seg("{let x=1;let y=2}.x"),
+      );
     },
   ),
   test_format(
@@ -452,9 +552,186 @@ let delimiter_tests = [
   test_format(~name="Empty parens", ~input="()", ~expected="()", ()),
 ];
 
+/* === Operator chains === */
+/* Give a known chain a random neighbour. Its distinctive first operand
+   lets us measure the actual starting column after layout. */
+let chain_programs = {
+  open QCheck.Gen;
+  let other = QCheck.gen(QCheck_Util.arb_exp_full(~size=2, ~fuel=2, ()));
+  let gen = {
+    let* e = map(ReadBack.defensive_print, other);
+    let* op = oneof_list([" + ", " * ", " - "]);
+    let* terms = list_size(int_range(1, 14), int_range(1, 999));
+    let chain =
+      String.concat(
+        ~sep=op,
+        ["probe", ...List.map(terms, ~f=Int.to_string)],
+      );
+    let+ input =
+      oneof_list([
+        "case " ++ chain ++ " | _ => " ++ e ++ " end",
+        "case " ++ chain ++ "\n# c #\n| _ => " ++ e ++ " end",
+        "case " ++ e ++ " | _ => " ++ chain ++ " end",
+        "if " ++ chain ++ " then (" ++ e ++ ") else 0",
+        "hint " ++ chain ++ " test " ++ e ++ " end",
+        "[(" ++ e ++ "), " ++ chain ++ "]",
+        "let x = [" ++ chain ++ "] in " ++ e,
+        "(" ++ chain ++ ", (" ++ e ++ "))",
+        "let x = (" ++ e ++ ") in " ++ chain,
+      ]);
+    (input, chain);
+  };
+  QCheck.make(~print=fst, gen);
+};
+
+/* A chain that fits from its first operand stays together. */
+let fitting_chain_stays_together = (~width, ~chain, once) => {
+  let start = String.substr_index_exn(once, ~pattern="probe");
+  let line =
+    String.prefix(once, start) |> String.split(~on='\n') |> List.last_exn;
+  Token.length(line)
+  + Token.length(chain) > width
+  || String.is_prefix(String.drop_prefix(once, start), ~prefix=chain);
+};
+
+let chain_law =
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=400,
+    "fitting chains stay together and formatting preserves the program",
+    chain_programs,
+    ((text, chain)) =>
+    List.for_all(
+      QuickAndSlow.share(~quick=1, ~key=text, [40, 80]),
+      ~f=width => {
+        let once = format_seg(~width, text);
+        let twice = format_seg(~width, once);
+        let fails = property =>
+          QCheck.Test.fail_reportf(
+            "%s at width %d: %s",
+            property,
+            width,
+            once,
+          );
+        (
+          fitting_chain_stays_together(~width, ~chain, once)
+          || fails("fitting_chain_stays_together")
+        )
+        && (
+          format_keeps_the_program(~text, ~once)
+          || fails("format_keeps_the_program")
+        )
+        && (
+          format_twice_changes_nothing(~once, ~twice)
+          || fails("format_twice_changes_nothing: " ++ twice)
+        );
+      },
+    )
+  );
+
+let chain_tests = [
+  test_format_seg(
+    ~name="Quoted expression fits before end",
+    ~width=17,
+    ~input="of_alfa_exp a + b end",
+    ~expected="of_alfa_exp a + b\nend",
+    (),
+  ),
+  test_case(
+    "Substitution argument",
+    `Quick,
+    () => {
+      /* The text parser can read the brackets as a list with division. */
+      let atom = (sort, token) =>
+        Piece.mk_tile(Form.classify_label(sort, [token]), []);
+      let arg = List.map(["a", "+", "b"], ~f=atom(Drv(Exp), _));
+      let subst =
+        Piece.mk_tile(
+          (Compound(Subst), Drv(Exp)),
+          [arg, [atom(Drv(Pat), "x")]],
+        );
+      let out =
+        PrettySegment.prettify(~width=8, [subst, atom(Drv(Exp), "y")])
+        |> Printer.of_segment(~holes="?");
+      check(bool, out, true, String.is_prefix(out, ~prefix="[ a + b\n"));
+    },
+  ),
+  test_format_seg(
+    ~name="Hint expression",
+    ~input="hint a + b test true end",
+    ~expected="hint a + b\ntest\n  true end",
+    (),
+  ),
+  test_format_seg(
+    ~name="Last list entry",
+    ~width=20,
+    ~input="[abcdefghijklmnop, a + b]",
+    ~expected="[\n  abcdefghijklmnop,\n  a + b\n]",
+    (),
+  ),
+  test_format_seg(
+    ~name="Single argument under a long callee",
+    ~width=12,
+    ~input="abcdefghij(a+b)",
+    ~expected="abcdefghij(\n  a + b\n)",
+    (),
+  ),
+  test_format_seg(
+    ~name="Standalone comment before the first rule",
+    ~width=10,
+    ~input="case a+b\n# c #\n| _ => x end",
+    ~expected="case a + b\n  # c #\n| _ => x\nend",
+    (),
+  ),
+  test_format_seg(
+    ~name="Fits despite the indentation reserve",
+    ~width=40,
+    ~input="a + abcdefghijklmnopqrstuvwxyzabc",
+    ~expected="a + abcdefghijklmnopqrstuvwxyzabc",
+    (),
+  ),
+];
+
 /* === Case expressions === */
 
 let case_tests = [
+  test_format_seg(
+    ~name="Quoted case",
+    ~input="of_alfa_exp case a + b | x => x end end",
+    ~expected="of_alfa_exp case a + b\n| x => x\nend\nend",
+    (),
+  ),
+  test_format(
+    ~name="Short infix scrutinee",
+    ~input="case 85 + 5 | total => (total, total) end",
+    ~expected="case 85 + 5\n| total => (total, total)\nend",
+    (),
+  ),
+  test_format_seg(
+    ~name="Scrutinee wider than the line after case",
+    ~width=16,
+    ~input="case alpha + beta | x => x end",
+    ~expected="case alpha\n  + beta\n| x => x\nend",
+    (),
+  ),
+  test_format_seg(
+    ~name="Nested case",
+    ~input="case a + b | x => case x + c | y => y end end",
+    ~expected="case a + b\n| x =>\n  case x + c\n  | y => y\n  end\nend",
+    (),
+  ),
+  test_format_seg(
+    ~name="Comment on the scrutinee",
+    ~input="case x + y # sum # | n => n end",
+    ~expected="case x + y # sum #\n| n => n\nend",
+    (),
+  ),
+  test_format_seg(
+    ~name="Unfinished case",
+    ~input="case a+b | x => x",
+    ~expected="case a + b\n| x => x",
+    (),
+  ),
   test_format(
     ~name="Case always breaks rules",
     ~input={|case x | 0 => "zero" | 1 => "one" end|},
@@ -717,6 +994,13 @@ let no_hanging: PrettySegment.settings = {
 };
 
 let hanging_delimiter_tests = [
+  test_format_seg(
+    ~name="Single entry fits under a hanging bracket",
+    ~width=15,
+    ~input="let p = [a + b] in p",
+    ~expected="let p = [\n  a + b\n] in\np",
+    (),
+  ),
   /* Default (true): opener stays on = line */
   test_format(
     ~name="Hanging on: tuple in let",
@@ -1115,8 +1399,18 @@ x|},
     ~width=20,
     ~input="let x = { 1 + 2 + 3 + 4 + 5 } in x",
     ~expected={|let x = {
+  1 + 2 + 3 + 4 + 5
+} in
+x|},
+    (),
+  ),
+  test_format_seg(
+    ~name="Block with a chain wider than its line",
+    ~width=20,
+    ~input="let x = { 1 + 2 + 3 + 4 + 5 + 6 } in x",
+    ~expected={|let x = {
   1 + 2 + 3
-  + 4 + 5
+  + 4 + 5 + 6
 } in
 x|},
     (),
@@ -1723,6 +2017,7 @@ f(2)",
 ];
 
 let tests = [
+  ("PrettyPrint.Multiline", formatting_multiline),
   ("PrettyPrint.Signs", formatting_signs @ known_faults),
   ("PrettyPrint.TrailingHoles", trailing_hole_tests),
   ("PrettyPrint.BlockFormBody", block_form_body_tests),
@@ -1730,6 +2025,7 @@ let tests = [
   ("PrettyPrint.Breaking", breaking_tests),
   ("PrettyPrint.Delimiters", delimiter_tests),
   ("PrettyPrint.Case", case_tests),
+  ("PrettyPrint.Chains", chain_tests @ chain_law),
   ("PrettyPrint.Modules", module_tests),
   ("PrettyPrint.Complex", complex_tests),
   ("PrettyPrint.CommaCompound", comma_compound_tests),

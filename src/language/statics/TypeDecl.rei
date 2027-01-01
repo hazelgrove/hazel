@@ -15,13 +15,25 @@ type t = {
      alias. Ill-kinded parts of [def], which are marked where they are
      written, are the unknown type. */
   meaning: Typ.alias_def,
-  /* The reduced and written operands that need the alias's own entries to determine its head,
-     as A in type A = (a=A.b).a. */
-  needs_entries_of_itself: Lazy.t(list((Typ.t, Typ.t))),
+  /* If it is not, it only leads back to itself, which is an error, and [def]
+     means `?` (Definition.is_contractive). */
+  is_contractive: bool,
+  /* The operands that need the alias's own entries to determine its head, as A in
+     type A = (a=A.b).a. */
+  needs_entries_of_itself: Lazy.t(list(list(Typ.t))),
   /* [meaning] as a type, with every unbound name in it unknown. */
   typ: Typ.t,
   /* What the name stands for while checking its own definition. */
   inside: Typ.t,
+  /* The scope on this line, including any needed forward references. */
+  peers: Ctx.t,
+  /* The scope in which typ is closed, shared by forward declarations. */
+  at: Ctx.t,
+  /* With the other names still in scope, for the public signature. */
+  equation: Typ.t,
+  circle: bool,
+  previous: bool,
+  reexport: bool,
 };
 
 /* The declaration `type tpat = def` where [ctx] is in scope. None when
@@ -29,16 +41,16 @@ type t = {
 let resolve: (Ctx.t, TPat.t, Typ.t) => option(t);
 
 /* The name is abstract in ctx while its definition is checked. */
-let needs_entries_of_itself: (Ctx.t, TyVar.t, Typ.t) => list((Typ.t, Typ.t));
+let needs_entries_of_itself: (Ctx.t, TyVar.t, Typ.t) => list(list(Typ.t));
 
 /* [ctx] extended with the alias, standing for [typ] or, by default, for its
    own meaning. */
 let bind: (~kind: Ctx.kind=?, Ctx.t, t) => Ctx.t;
 
-/* [ctx] extended with what the declaration's own definition may mention:
+/* The scope of the declaration extended with what its definition may mention,
    the alias, abstract unless the written definition refers to it, and
    the parameters. */
-let bind_in_def: (Ctx.t, t) => Ctx.t;
+let bind_in_def: t => Ctx.t;
 
 /* [ctx], where the alias is bound, extended with the constructors the
    declaration brings into scope: those of the sum its definition leads to
@@ -47,7 +59,7 @@ let bind_in_def: (Ctx.t, t) => Ctx.t;
    must not hide the polymorphic `Some` behind a monomorphic one, and neither
    must an alias of `M.IntOption`. An alias of a parameterized family,
    `type L = M.List`, gets the constructors the family's own definition would
-   give it. */
+   give it. A literal re-export leaves the constructors in scope unchanged. */
 let bind_constructors: (Ctx.t, t) => Ctx.t;
 
 /* [ctx] extended with the parameters of a declaration, each abstract. */
@@ -78,10 +90,10 @@ type sig_item_scope =
     ctx: Ctx.t,
   };
 
-/* Each item of a signature written where [ctx] is in scope, its names resolved
-   (Typ.resolve_vars), read in order. An item is read as the program's own
-   declarations are, where the members before it are bound: a type member by
-   [resolve], and its name is in scope in its own definition. */
+/* Read the resolved items in order. Type equations can also mention
+   themselves and the first later local type of a name. A literal
+   re-export or nonrec equation sees only the preceding scope. Head
+   parameters are local to the equation in either case. */
 let sig_item_scopes:
   (~known: Typ.t => option(TypKind.t)=?, Ctx.t, list(Sig.t)) =>
   list(sig_item_scope);
@@ -90,7 +102,7 @@ let sig_item_scopes:
 let closed_of_scopes: list(sig_item_scope) => ClosedSig.t(Sig.t);
 
 /* [ty], its names resolved, with every signature in it closed. In a closed
-   signature an item refers to a member before it by where it is, `this.T` or
+   signature an item refers to a sibling by where it is, `this.T` or
    `this.I.T` (Grammar.member_ref), and never by name, so a signature can be
    copied, compared and substituted into with no name captured. A member
    `type T(a) = def` is the type function `T = abs a -> def`. An outer alias
@@ -113,3 +125,12 @@ let annotation:
 let read:
   (~any_kind: bool=?, ~known: Typ.t => option(TypKind.t)=?, Ctx.t, Typ.t) =>
   Typ.t;
+
+/* [read], in the syntax of types that have been read. A signature as written
+   cannot be in the answer, whatever [ty] is. */
+let part:
+  (~any_kind: bool=?, ~known: Typ.t => option(TypKind.t)=?, Ctx.t, Typ.t) =>
+  Part.t;
+
+type reader = (Ctx.t, TPat.t, Typ.t) => option(t);
+let with_module: (Ctx.t, list(Mod.t), (Ctx.t, reader) => 'a) => 'a;

@@ -185,15 +185,14 @@ let value_comparison = (): value_comparison => {
   /* What each name in `resolved` stands for: an environment and a name in it */
   let read = Stdlib.Hashtbl.create(256);
   /* `e` without environments, where each name that a function reads from one says
-     from which: that of the closest closure around it. So a function directly
-     under a closure is the same with one of its own and without, if both have
-     the same values (`omitted_closure` in the evaluator leaves it out there).
-     Substitution knows which names are free, and gets for each its new name. */
+     from which: that of the closest closure around it. Substitution knows which
+     names are free, and gets for each its new name. */
   let resolved = (e: Exp.t): Exp.t => {
     let names_in = (env, body: Exp.t): Environment.t(Exp.t) =>
       switch (env) {
       | Environment.Empty => env
-      | E({ id, _ }) =>
+      | E({ id, _ })
+      | Fact({ id, _ }) =>
         Exp.free_vars(body)
         |> List.filter(~f=x => Option.is_some(Environment.lookup(env, x)))
         |> List.map(~f=x => {
@@ -396,6 +395,20 @@ let parse_with_probes =
     (term, elaborated, info_map, targets);
   };
 };
+
+let get_probes_map = (code: string): Id.Map.t(list(Sample.t)) => {
+  let (_term, elaborated, _info_map, targets) = parse_with_probes(code);
+  let (_, state) =
+    Evaluator.evaluate(
+      ~eval_info=EvalInfo.of_targets(targets),
+      ~env=Builtins.env_init,
+      elaborated,
+    );
+  EvaluatorState.get_probes(state);
+};
+
+let get_all_samples = (code: string): list(Sample.t) =>
+  get_probes_map(code) |> Id.Map.to_alist |> List.concat_map(~f=snd);
 
 let elaborate = u => {
   ProgramEntries.check_in_full_run(u);
@@ -604,10 +617,10 @@ let full_preservation_test = (uexp: TermBase.exp_t): unit => {
 };
 
 /* Printed with function bodies and ascriptions shown. */
-let printed_with_ascriptions = (exp: Language.Exp.t): string =>
+let printed_in = (ctx, exp: Language.Exp.t): string =>
   Haz3lcore.ExpToSegment.(
     exp_to_segment(
-      ~ctx=in_scope_everywhere,
+      ~ctx,
       ~settings={
         ...
           Settings.of_core(
@@ -621,6 +634,8 @@ let printed_with_ascriptions = (exp: Language.Exp.t): string =>
     )
   )
   |> EditingPrelude.print_seg;
+let printed_with_ascriptions =
+  printed_in(Haz3lcore.ExpToSegment.in_scope_everywhere);
 let testable_core_exp =
   testable(
     Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
@@ -727,3 +742,46 @@ let evaluates_to_type = (src: string, expected: Typ.term) => {
     Statics.Map.ty_of(Exp.rep_id(result), statics),
   );
 };
+
+/* Load a registered slide with its probes and run its assertions. */
+let slide_tests_pass = (~check_slide=(_, _) => (), name: string) =>
+  test_case(
+    name ++ " slide passes all its tests",
+    `Quick,
+    () => {
+      let slide =
+        List.Assoc.find_exn(
+          Docslides.Slides.all_slides,
+          name,
+          ~equal=String.equal,
+        );
+      let z =
+        Haz3lcore.PersistentZipper.from_backup_text(
+          slide.backup_text,
+          ~root=Exp,
+        );
+      let statics =
+        Haz3lcore.CachedStatics.init(
+          ~settings=CoreSettings.on,
+          ~is_dynamic_term=false,
+          ~root=Exp,
+          ~stitch=Fn.id,
+          z,
+        );
+      let (_, state) =
+        Evaluator.evaluate(
+          ~eval_info=EvalInfo.of_targets(statics.targets),
+          ~env=Builtins.env_init,
+          statics.elaborated,
+        );
+      check_slide(slide.backup_text, EvaluatorState.get_probes(state));
+      let results = TestResults.mk_results(EvaluatorState.get_tests(state));
+      check(bool, "has tests", true, results.total > 0);
+      check(
+        int,
+        TestResults.test_summary_str(results),
+        results.total,
+        results.passing,
+      );
+    },
+  );

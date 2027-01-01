@@ -46,8 +46,8 @@ let typ_constructors = {
       ++ "UnknownType(EmptyHole) TupleType ArrayType ArrowType TypVar "
       ++ "InvalidTyp PolyType TypAbsType TypParamAp TypTuple RecType LabelType TupLabelType IndicationTyp "
       ++ "ModuleProjection ProdProjection ProdExtension Sig Variant BadEntry InvalidTPat "
-      ++ "VarTPat ParamTPat TupleTPat ParenTPat SigItemLet SigItemType SigItemModule ParenPat AscPat AtomPat VarPat "
-      ++ "ConstructorPat TuplePat ConsPat ListPat ApPat InvalidPat "
+      ++ "VarTPat ParamTPat NonrecTPat TupleTPat ParenTPat SigItemLet SigItemType SigItemTypeAbstract SigItemModule ParenPat AscPat AtomPat VarPat "
+      ++ "ConstructorPat TuplePat ConsPat ListPat ApPat TypeParamsPat ArgumentsMPat TypeParamsMPat InvalidPat "
       ++ "TupLabelPat LabelPat IndicationPat InvalidMPat VarMPat AscMPat",
     ),
   nullary:
@@ -83,10 +83,7 @@ let exp_constructors = {
 };
 
 let switched_off = {
-  applied:
-    words(
-      "ProofObject ProofOfType BinHole BinHolePat BinHoleTyp BinHoleTPat",
-    ),
+  applied: words("BinHole BinHolePat BinHoleTyp BinHoleTPat"),
   nullary: [],
 };
 
@@ -263,7 +260,6 @@ let full_exp_coverage = (~quick, ()) =>
         ),
   );
 
-/* A type holds expressions only in `ProofOfType`, which is switched off. */
 let full_typ_coverage = (~until_reached, ()) =>
   check_generator_coverage(
     ~reached=[typ_constructors],
@@ -343,8 +339,7 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | LivelitAp => livelit_ap(Forward, livelit_name("^slider"), int(1))
       | Var => var("x")
       | Let => let_(Pat.empty_hole(), empty_hole(), empty_hole())
-      | Theorem => theorem(Pat.empty_hole(), empty_hole(), empty_hole())
-      | ProofObject => proof_object(Exp.empty_hole())
+      | Theorem => theorem(Hyp.empty_hole(), empty_hole(), empty_hole())
       | Forall => forall(Pat.empty_hole(), empty_hole())
       | FixF => fix_f(Pat.empty_hole(), empty_hole(), None)
       | TyAlias =>
@@ -448,7 +443,6 @@ let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
       | Parens => parens(unknown(Hole(EmptyHole)))
       | Rec => rec_(TPat.var("x"), unknown(Hole(EmptyHole)))
       | Poly => poly(TPat.var("x"), unknown(Hole(EmptyHole)))
-      | ProofOf => proof_of(Exp.var("x"))
       | EmptyHole => unknown(Hole(EmptyHole))
       | SynSwitch => unknown(SynSwitch)
       | Internal => unknown(Internal)
@@ -462,10 +456,11 @@ let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
       | Constructor => assert(false) // Excluded because there is no Typ constructor
       | Deferral => deferral()
       | ModuleRef => var("M")
-      | ModuleProjection => {
+      | ModuleProjection =>
+        Language.Grammar.typ({
           term: Path(Select(var("M"), TypeStep, Label.label("T"))),
           annotation: (),
-        }
+        })
       | ModuleMember => label("T")
       | Projector =>
         projector(
@@ -515,7 +510,11 @@ module SavedLists = {
           "still a list of Int",
           true,
           switch ((value |> Exp.sexp_of_t |> Exp.t_of_sexp).term) {
-          | ListLit(([], { term: Atom(Int), _ })) => true
+          | ListLit(([], ty)) =>
+            switch (Language.Typ.written_term(ty)) {
+            | Atom(Int) => true
+            | _ => false
+            }
           /* Intentionally a wildcard: only an empty list of Int will do, so
              any other term, of whatever form, fails. */
           | _ => false
@@ -540,19 +539,39 @@ let rec operands_fit = (fuel, e: MenhirParser.AST.exp) =>
   | _ => true
   };
 
+/* No tuple needs a field when the list budget is empty. */
+let rec empty_tuples: Sexplib.Sexp.t => bool =
+  fun
+  | List([Atom("TupleExp" | "TuplePat" | "TupleType"), List([_, ..._])]) =>
+    false
+  | List(children) => List.for_all(children, ~f=empty_tuples)
+  | Atom(_) => true;
+
 let check_exp_fuel = () => {
   List.iter(
     [0, 1, 2, 3],
     ~f=fuel => {
       let rand = Stdlib.Random.State.make([|42|]);
       let gen = MenhirParser.AST.gen_exp_full(~size=0, ~fuel, ());
-      for (_i in 1 to 500) {
+      /* Fuel 2 first admits focused draws. At seed 42 the old generator
+         makes a nonempty tuple in a module on draw 718 at that fuel. */
+      let draws = !QuickAndSlow.is_quick_run ? 1000 : fuel == 2 ? 750 : 200;
+      for (i in 1 to draws) {
         let e = QCheck.Gen.generate1(~rand, gen);
+        let tree = MenhirParser.AST.sexp_of_exp(e);
+        if (!empty_tuples(tree)) {
+          failf(
+            "Tuple fields at size 0, fuel %d, draw %d: %s",
+            fuel,
+            i,
+            Sexplib.Sexp.to_string_hum(tree),
+          );
+        };
         if (!operands_fit(fuel, e)) {
           failf(
             "Expression operand exceeds fuel %d: %s",
             fuel,
-            Sexplib.Sexp.to_string_hum(MenhirParser.AST.sexp_of_exp(e)),
+            Sexplib.Sexp.to_string_hum(tree),
           );
         };
       };
@@ -584,7 +603,7 @@ let tests = (
       full_typ_coverage(~until_reached=false),
     ),
     test_case(
-      "Generated expression operands fit the fuel",
+      "Generated expressions respect fuel and an empty tuple budget",
       `Quick,
       check_exp_fuel,
     ),
@@ -663,7 +682,7 @@ let tests = (
                   cls_testable,
                   Typ.show_cls(cls) ++ " Equivalency",
                   cls,
-                  Typ.cls_of_term(sample_type(cls).term),
+                  Typ.cls_of_term(Grammar.written(sample_type(cls)).term),
                 )
               }
             },

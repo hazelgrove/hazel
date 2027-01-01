@@ -303,10 +303,7 @@ let derive_typ_tests = [
         (
           [],
           Some(
-            Message.TypeAlias(
-              TyVar.of_written("A"),
-              Typ.weak_head_normalize(ctx, ty),
-            ),
+            Message.TypeAlias(TyVar.of_written("A"), Typ.head(ctx, ty)),
           ),
         ),
         status,
@@ -591,7 +588,7 @@ let derive_typ_tests = [
   ),
 ];
 
-let warned = item => Some(Warnings([item]));
+let only_itself = name => Some(Marks([TypOnlyItself(name)]));
 let mismatch = (ana, syn) =>
   Some(
     Marks([
@@ -599,6 +596,7 @@ let mismatch = (ana, syn) =>
         ana,
         syn,
         written_size: None,
+        is_undecided: false,
       }),
     ]),
   );
@@ -619,6 +617,7 @@ let uses_of = (map: Statics.Map.t, var: string): list(Info.exp) => {
     | InfoTPat(_)
     | InfoMod(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoLabel(_)
     | Secondary(_) => acc
@@ -707,10 +706,11 @@ let x : T = (output=[B(A)]) in
       Some(FTemp.Typ.int()),
     ),
     fully_consistent_typecheck(
-      "the same shadowing inside a module (haz3lcore's Skel.Stacks)",
+      "name the outer type before the group to keep haz3lcore's Skel.Stacks",
       {|type T = + A + B(T) in
+type Outer = T in
 module Stacks = {
-  type Skel = T;
+  type Skel = Outer;
   type T = (output=[Skel]);
   let x : T = (output=[B(A)])
 } in
@@ -973,17 +973,18 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       ),
     ),
     test_case(
-      "A self-referential alias is warned and does not loop (#1621)",
-      `Quick,
-      () =>
+      "A missing re-export is an error and does not loop (#1621)", `Quick, () =>
       annotated_tree_test(
         ~source="type y = y in type ? = y in ?",
         "Marks and warnings",
         FTemp.Typ.unknown(Internal),
         FIError.Exp.(
           ty_alias(
-            FIError.TPat.var(~ann=warned(TPat(NonContractive("y"))), "y"),
-            FIError.Typ.var("y"),
+            FIError.TPat.var("y"),
+            FIError.Typ.var(
+              ~ann=Some(Marks([TypFreeTypeVariable("y")])),
+              "y",
+            ),
             ty_alias(
               FIError.TPat.empty_hole(),
               FIError.Typ.var("y"),
@@ -994,37 +995,32 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       )
     ),
     test_case(
-      "No value has a type defined as itself",
+      "A type defined as itself is an error, and unknown",
       `Quick,
       () => {
-        let t = FTemp.Typ.var("T");
-        let loop = FTemp.Typ.(rec_(FTemp.TPat.var("T"), var("T")));
+        let loop = FTemp.Typ.unknown(Internal);
         annotated_tree_test(
           ~source=
-            "type T = T in let a : T = 1 in let b : T = [1] in let c : T = fun (x : Int) -> x in (a, b, c)",
+            "type T = rec t -> t in let a : T = 1 in let b : T = [1] in let c : T = fun (x : Int) -> x in (a, b, c)",
           "Marks and warnings",
-          FTemp.Typ.(prod([loop, loop, loop])),
+          FTemp.Typ.(prod([parens(loop), parens(loop), parens(loop)])),
           FIError.Exp.(
             ty_alias(
-              FIError.TPat.var(
-                ~ann=warned(TPat(NonContractive("T"))),
-                "T",
+              FIError.TPat.var("T"),
+              FIError.Typ.rec_(
+                ~ann=only_itself("t"),
+                FIError.TPat.var("t"),
+                FIError.Typ.var("t"),
               ),
-              FIError.Typ.var("T"),
               let_(
                 FIError.Pat.(asc(var("a"), FIError.Typ.var("T"))),
-                int(~ann=mismatch(t, FTemp.Typ.int()), 1),
+                int(1),
                 let_(
                   FIError.Pat.(asc(var("b"), FIError.Typ.var("T"))),
-                  list_lit(
-                    ~ty=FIError.Typ.unknown(SynSwitch),
-                    ~ann=mismatch(t, FTemp.Typ.(list(int()))),
-                    [int(1)],
-                  ),
+                  list_lit(~ty=FIError.Typ.unknown(SynSwitch), [int(1)]),
                   let_(
                     FIError.Pat.(asc(var("c"), FIError.Typ.var("T"))),
                     fn(
-                      ~ann=mismatch(t, FTemp.Typ.(arrow(int(), int()))),
                       FIError.Pat.(
                         parens(asc(var("x"), FIError.Typ.int()))
                       ),
@@ -1042,21 +1038,22 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       },
     ),
     test_case(
-      "A variable or hole of a type defined as itself is that type",
+      "A variable or hole of a type defined as itself is unknown",
       `Quick,
       () => {
-        let loop = FTemp.Typ.(rec_(FTemp.TPat.var("T"), var("T")));
+        let loop = FTemp.Typ.unknown(Internal);
         annotated_tree_test(
-          ~source="type T = T in fun (x : T) -> ((x : T), (? : T))",
+          ~source="type T = rec t -> t in fun (x : T) -> ((x : T), (? : T))",
           "Marks and warnings",
-          FTemp.Typ.(arrow(loop, prod([loop, loop]))),
+          FTemp.Typ.(arrow(loop, prod([parens(loop), parens(loop)]))),
           FIError.Exp.(
             ty_alias(
-              FIError.TPat.var(
-                ~ann=warned(TPat(NonContractive("T"))),
-                "T",
+              FIError.TPat.var("T"),
+              FIError.Typ.rec_(
+                ~ann=only_itself("t"),
+                FIError.TPat.var("t"),
+                FIError.Typ.var("t"),
               ),
-              FIError.Typ.var("T"),
               fn(
                 FIError.Pat.(parens(asc(var("x"), FIError.Typ.var("T")))),
                 parens(
@@ -1086,21 +1083,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
         "Coverage.all_ctrs_of_typ no infinite recursion on nested non-productive Rec",
         `Quick,
         () => {
-          let rec_type =
-            FTemp.Typ.(
-              rec_(
-                FTemp.TPat.var("x"),
-                rec_(FTemp.TPat.var("y"), var("x")),
-              )
-            );
-          let mismatch =
-            Marks([
-              ExpectationMismatch({
-                ana: rec_type,
-                syn: FTemp.Typ.prod([]),
-                written_size: Some(0),
-              }),
-            ]);
+          let rec_type = FTemp.Typ.unknown(Internal);
           annotated_tree_test(
             "fun (() : rec x -> rec y -> x) -> []",
             FTemp.Typ.(arrow(rec_type, list(unknown(Internal)))),
@@ -1108,10 +1091,10 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
               fn(
                 FIError.Pat.(
                   asc(
-                    tuple(~ann=Some(mismatch), []),
+                    tuple([]),
                     FIError.Typ.(
                       rec_(
-                        ~ann=warned(Typ(NonContractive("x"))),
+                        ~ann=only_itself("x"),
                         FIError.TPat.var("x"),
                         rec_(FIError.TPat.var("y"), var("x")),
                       )
@@ -1132,21 +1115,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
         "Coverage.all_ctrs_of_typ no infinite recursion on Rec with hole binder",
         `Quick,
         () => {
-          let rec_type =
-            FTemp.Typ.(
-              rec_(
-                FTemp.TPat.var("x"),
-                rec_(FTemp.TPat.empty_hole(), var("x")),
-              )
-            );
-          let mismatch =
-            Marks([
-              ExpectationMismatch({
-                ana: rec_type,
-                syn: FTemp.Typ.prod([]),
-                written_size: Some(0),
-              }),
-            ]);
+          let rec_type = FTemp.Typ.unknown(Internal);
           annotated_tree_test(
             "fun (() : rec x -> rec ? -> x) -> 132032.832758",
             FTemp.Typ.(arrow(rec_type, float())),
@@ -1154,10 +1123,10 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
               fn(
                 FIError.Pat.(
                   asc(
-                    tuple(~ann=Some(mismatch), []),
+                    tuple([]),
                     FIError.Typ.(
                       rec_(
-                        ~ann=warned(Typ(NonContractive("x"))),
+                        ~ann=only_itself("x"),
                         FIError.TPat.var("x"),
                         rec_(FIError.TPat.empty_hole(), var("x")),
                       )
@@ -1251,10 +1220,10 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       Some(FTemp.Typ.int()),
     ),
     test_case(
-      "A written self-loop is warned where it is written and meets no other type",
+      "A written type defined as itself is an error where it is written, and unknown",
       `Quick,
       () => {
-        let loop = FTemp.Typ.(rec_(FTemp.TPat.var("x"), var("x")));
+        let loop = FTemp.Typ.unknown(Internal);
         annotated_tree_test(
           ~source="fun (y : rec x -> x) -> (y : Int)",
           "Marks and warnings",
@@ -1267,7 +1236,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
                     var("y"),
                     FIError.Typ.(
                       rec_(
-                        ~ann=warned(Typ(NonContractive("x"))),
+                        ~ann=only_itself("x"),
                         FIError.TPat.var("x"),
                         var("x"),
                       )
@@ -1275,12 +1244,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
                   ),
                 )
               ),
-              parens(
-                asc(
-                  var(~ann=mismatch(FTemp.Typ.int(), loop), "y"),
-                  FIError.Typ.int(),
-                ),
-              ),
+              parens(asc(var("y"), FIError.Typ.int())),
               None,
               None,
             )
@@ -1289,10 +1253,10 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       },
     ),
     test_case(
-      "A self-loop in parentheses is warned and does not loop",
+      "So it is in parentheses",
       `Quick,
       () => {
-        let loop = FTemp.Typ.(rec_(FTemp.TPat.var("x"), parens(var("x"))));
+        let loop = FTemp.Typ.unknown(Internal);
         annotated_tree_test(
           ~source="fun (y : rec x -> (x)) -> (y : Int)",
           "Marks and warnings",
@@ -1305,7 +1269,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
                     var("y"),
                     FIError.Typ.(
                       rec_(
-                        ~ann=warned(Typ(NonContractive("x"))),
+                        ~ann=only_itself("x"),
                         FIError.TPat.var("x"),
                         parens(var("x")),
                       )
@@ -1313,12 +1277,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
                   ),
                 )
               ),
-              parens(
-                asc(
-                  var(~ann=mismatch(FTemp.Typ.int(), loop), "y"),
-                  FIError.Typ.int(),
-                ),
-              ),
+              parens(asc(var("y"), FIError.Typ.int())),
               None,
               None,
             )
@@ -1327,13 +1286,10 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       },
     ),
     test_case(
-      "A self-loop under a binder is warned for the binder it loops to",
+      "The error is at the binder that it comes back to",
       `Quick,
       () => {
-        let ty =
-          FTemp.Typ.(
-            rec_(FTemp.TPat.var("x"), rec_(FTemp.TPat.var("y"), var("x")))
-          );
+        let ty = FTemp.Typ.unknown(Internal);
         annotated_tree_test(
           ~source="fun (f : rec x -> rec y -> x) -> f",
           "Marks and warnings",
@@ -1346,7 +1302,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
                     var("f"),
                     FIError.Typ.(
                       rec_(
-                        ~ann=warned(Typ(NonContractive("x"))),
+                        ~ann=only_itself("x"),
                         FIError.TPat.var("x"),
                         rec_(FIError.TPat.var("y"), var("x")),
                       )
@@ -1363,13 +1319,10 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       },
     ),
     test_case(
-      "A self-loop under a vacuous binder is warned only for the inner binder",
+      "The error is only at the inner binder",
       `Quick,
       () => {
-        let ty =
-          FTemp.Typ.(
-            rec_(FTemp.TPat.var("x"), rec_(FTemp.TPat.var("y"), var("y")))
-          );
+        let ty = FTemp.Typ.(rec_(FTemp.TPat.var("x"), unknown(Internal)));
         annotated_tree_test(
           ~source="fun (f : rec x -> rec y -> y) -> f",
           "Marks and warnings",
@@ -1384,7 +1337,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
                       rec_(
                         FIError.TPat.var("x"),
                         rec_(
-                          ~ann=warned(Typ(NonContractive("y"))),
+                          ~ann=only_itself("y"),
                           FIError.TPat.var("y"),
                           var("y"),
                         ),
@@ -1402,13 +1355,10 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       },
     ),
     test_case(
-      "A self-loop to a shadowing binder is warned only for that binder",
+      "The error is only at a shadowing binder",
       `Quick,
       () => {
-        let ty =
-          FTemp.Typ.(
-            rec_(FTemp.TPat.var("x"), rec_(FTemp.TPat.var("x"), var("x")))
-          );
+        let ty = FTemp.Typ.(rec_(FTemp.TPat.var("x"), unknown(Internal)));
         annotated_tree_test(
           ~source="fun (f : rec x -> rec x -> x) -> f",
           "Marks and warnings",
@@ -1423,7 +1373,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
                       rec_(
                         FIError.TPat.var("x"),
                         rec_(
-                          ~ann=warned(Typ(NonContractive("x"))),
+                          ~ann=only_itself("x"),
                           FIError.TPat.var("x"),
                           var("x"),
                         ),

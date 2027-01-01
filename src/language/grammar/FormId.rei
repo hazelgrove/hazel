@@ -74,8 +74,6 @@ type family =
   | ApExpTyp
   | Case
   | Test
-  | ProofOf
-  | ProofObject
   | HintedTest
   | Fun
   | Fix
@@ -116,8 +114,10 @@ type family =
   | Let
   | Theorem
   | TypeAlias
+  | Nonrec
   | ModBody
   | ModLet
+  | SigTypeAbstract
   | ModType
   | ModuleExp
   | ModuleMod

@@ -19,8 +19,7 @@ let auto_focus = (z: Zipper.t): bool =>
   Option.is_none(z.refractors.sample_focus.pinned_stack);
 
 let has_probe = (id: Id.t, z: Zipper.t): bool =>
-  Option.is_some(List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal))
-  || Id.Map.mem(z.refractors.multis.ephemerals, id);
+  Zipper.has_manual(z, id) || Id.Map.mem(z.refractors.multis.ephemerals, id);
 
 /* Carry over the ephemeral entry's model; a fresh default would visibly reset
  * the probe once the ephemeral is filtered out on the next rebuild. */
@@ -128,12 +127,26 @@ let move_probes_to_values = (~info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
     z.refractors.manuals,
   );
 
-/* After edits, probes can reflow onto the same line; keep the rightmost, drop the rest. */
+/* Statics may lag an edit. Only look inside projectors if both indexes
+   miss: a folded comment has neither a term nor a visible measurement.
+   Nested projectors have their own entries in syntax.projectors. */
+let live_target = (~syntax: CachedSyntax.t, id) =>
+  Id.Map.mem(syntax.term_data, id)
+  || Option.is_some(Measured.find_opt_by_id(id, syntax.measured))
+  || Id.Map.exists(syntax.projectors, ~f=p =>
+       Segment.exists_deep(
+         ~f=piece => Id.equal(Piece.id(piece), id),
+         [p.syntax],
+       )
+     );
+
+/* Drop probes whose syntax was deleted. Of those that reflow onto the
+   same line, keep the rightmost. */
 let remove_colliding_probes = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t => {
-  let row_to_probes =
+  let (row_to_probes, departed) =
     List.fold_right(
       ~f=
-        ((probe_id, _), acc) =>
+        ((probe_id, _), (acc, departed)) =>
           switch (
             TermData.extreme_measures(
               probe_id,
@@ -144,15 +157,19 @@ let remove_colliding_probes = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =
           | Some((_, end_pt)) =>
             let existing =
               IntMap.find_opt(end_pt.row, acc) |> Option.value(~default=[]);
-            IntMap.add(
-              end_pt.row,
-              [(probe_id, end_pt.col), ...existing],
-              acc,
+            (
+              IntMap.add(
+                end_pt.row,
+                [(probe_id, end_pt.col), ...existing],
+                acc,
+              ),
+              departed,
             );
-          | None => acc
+          | None when live_target(~syntax, probe_id) => (acc, departed)
+          | None => (acc, [probe_id, ...departed])
           },
       z.refractors.manuals,
-      ~init=IntMap.empty,
+      ~init=(IntMap.empty, []),
     );
 
   let ids_to_remove =
@@ -168,10 +185,8 @@ let remove_colliding_probes = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =
           to_remove @ acc;
         },
       row_to_probes,
-      [],
+      departed,
     );
-
-  /* 3. Remove colliding probes */
   rm_manual(ids_to_remove, z);
 };
 
@@ -264,24 +279,33 @@ let rm_suppression = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
 
 let add_ids_from_multi_term =
     (~syntax: CachedSyntax.t, ~info_map: Statics.Map.t, z: Zipper.t): Zipper.t => {
-  let auto_ids =
-    Id.Map.to_alist(z.refractors.multis.ids) |> List.map(~f=fst);
+  /* Prune anchors before rebuilding their ephemerals and suppressions. */
+  let anchors =
+    Id.Map.filter_keys(z.refractors.multis.ids, ~f=live_target(~syntax));
   let all_ids =
-    List.concat_map(~f=ids_from_term(~syntax, ~info_map), auto_ids);
-  let z =
-    Zipper.update_suppressed(
-      suppressed =>
-        Id.Map.filteri(suppressed, ~f=(~key as id, ~data as _) =>
-          List.mem(all_ids, id, ~equal=Id.equal)
-        ),
-      z,
+    List.concat_map(
+      ~f=ids_from_term(~syntax, ~info_map),
+      Id.Map.keys(anchors),
     );
-  let manual_ids = List.map(~f=fst, z.refractors.manuals);
+  let z =
+    Zipper.update_refractors(z, r =>
+      {
+        ...r,
+        multis: {
+          ...r.multis,
+          ids: anchors,
+          suppressed:
+            Id.Map.filter_keys(r.multis.suppressed, ~f=id =>
+              List.mem(all_ids, id, ~equal=Id.equal)
+            ),
+        },
+      }
+    );
   let ids =
     List.filter(
       ~f=
         id =>
-          !List.mem(manual_ids, id, ~equal=Id.equal)
+          !Zipper.has_manual(z, id)
           && !Id.Map.mem(z.refractors.multis.suppressed, id),
       all_ids,
     );
@@ -518,6 +542,17 @@ let function_sugar_param_anchors =
     (info_map: Statics.Map.t, def_id: Id.t): list(Id.t) => {
   let anchors = {
     let* ci = Statics.Map.lookup(def_id, info_map);
+    /* A call in the continuation belongs to its caller. Only the
+       definition itself receives the written value parameters. */
+    let anchor = (pat, def: Exp.t) =>
+      if (Id.equal(def_id, Exp.rep_id(def))) {
+        SugaredLet.detect(pat)
+        |> Option.map(~f=((_, args, _)) =>
+             List.map(SugaredLet.value_params(args), ~f=Pat.rep_id)
+           );
+      } else {
+        None;
+      };
     let rec climb = (ancs: list(Id.t)): option(list(Id.t)) =>
       switch (ancs) {
       | [] => None
@@ -531,15 +566,12 @@ let function_sugar_param_anchors =
               _,
             }),
           ) =>
-          /* Anchor params only when def_id is THIS let's def (the fn body); if it's the `in` body (a call site) the params are someone else's. Stop at the first let either way. */
-          if (Id.equal(def_id, IdTagged.rep_id(def))) {
-            SugaredLet.detect(pat)
-            |> Option.map(~f=((_, args, _)) =>
-                 List.map(args, ~f=Pat.rep_id)
-               );
-          } else {
-            None;
-          }
+          anchor(pat, def)
+        | Some(
+            InfoExp({ user_term: { term: ModuleExp(mp, def, _), _ }, _ }),
+          )
+        | Some(InfoMod({ user_term: { term: ModuleMod(mp, def), _ }, _ })) =>
+          anchor(MPat.to_pat(mp), def)
         | _ => climb(rest)
         }
       };
@@ -663,7 +695,7 @@ let can_statics = (id: Id.t, info_map: Statics.Map.t): bool => {
   let typable = id => Info.is_typable_term(Statics.Map.lookup(id, info_map));
   switch (Statics.Map.lookup(id, info_map)) {
   | Some(InfoMod(_)) =>
-    switch (target_subterm_ids(id, info_map)) {
+    switch (statics_targets(id, info_map)) {
     | [] => false
     | targets => List.for_all(~f=typable, targets)
     }
@@ -678,7 +710,7 @@ let toggle_statics =
   if (!can_statics(id, info_map)) {
     z;
   } else {
-    let target_ids = target_subterm_ids(id, info_map);
+    let target_ids = statics_targets(id, info_map);
     let add_statics = z =>
       List.fold_left(
         ~f=(z, id) => Zipper.add_manual(id, Statics, z),
@@ -702,7 +734,7 @@ let place_statics_at =
   if (!can_statics(id, info_map)) {
     z;
   } else {
-    let target_ids = target_subterm_ids(id, info_map);
+    let target_ids = statics_targets(id, info_map);
     let add_statics = z =>
       List.fold_left(
         ~f=(z, tid) => Zipper.add_manual(tid, Statics, z),
@@ -722,7 +754,7 @@ let place_statics_at =
 /** Remove only statics manual entries for targets of this path; leaves probes intact. */
 let remove_statics_at =
     (id: Id.t, info_map: Statics.Map.t, z: Zipper.t): Zipper.t => {
-  let target_ids = target_subterm_ids(id, info_map);
+  let target_ids = statics_targets(id, info_map);
   Zipper.update_manuals(
     manuals =>
       List.filter(

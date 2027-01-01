@@ -662,8 +662,16 @@ let exchange = () => {
   check(Segment.ids(before), after, Id.Map.empty, Id.Map.empty, m);
   /* The same id on different lines has no single owner. Test the
      initial index and an update with one surviving line. */
-  let shared = (~previous=?, piece) => {
-    let seg = lines(piece, piece);
+  /* Use the two different shards of a pair. Repeating one shard
+     would be a malformed tile, rejected even by the whole reader. */
+  let pair =
+    switch (List.hd_exn(Test_Memo.parse_segment("(1)"))) {
+    | Piece.Tile(t) => t
+    | _ => Alcotest.fail("expected parentheses")
+    };
+  let shard = i => Piece.Tile(Tile.shard_of(pair, i));
+  let seg = lines(shard(0), shard(1));
+  let shared = (~previous=?, prior) => {
     let m =
       Measured.of_program_segment(
         ~previous?,
@@ -671,10 +679,13 @@ let exchange = () => {
         Id.Map.empty,
         Id.Map.empty,
       );
-    check(Segment.ids(before), seg, Id.Map.empty, Id.Map.empty, m);
+    check(Segment.ids(prior), seg, Id.Map.empty, Id.Map.empty, m);
   };
-  shared(a);
-  shared(~previous, b);
+  shared(before);
+  let prior = lines(shard(0), b);
+  let previous =
+    Measured.of_program_segment(prior, Id.Map.empty, Id.Map.empty);
+  shared(~previous, prior);
 };
 
 /* A mark can reach its two ends in the opposite order to the

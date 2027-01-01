@@ -18,13 +18,12 @@ let name_id: t => option(Id.t);
 let has_hole: t => bool;
 let temp: term => t;
 /* The module name pattern as a value pattern, keeping its ids: a module
-   binding is a value binding, checked and matched as one. What `module` binds
-   is not quantified, though (ImplicitQuantification), so the name is marked, by
-   a second id, which is nowhere in the program: [names_module]. */
+   binding is a value binding, checked and matched as one. An annotation on
+   the module name does not quantify (ImplicitQuantification), so the name
+   carries an extra id, nowhere in the program: [names_module]. */
 let to_pat: t => TermBase.Pat.t;
 let names_module: TermBase.Pat.t => bool;
 /* Undo to_pat, recognizing also a capitalized name without a marker. */
 let of_pat: TermBase.Pat.t => option(t);
-/* The ids of a copy, under [id], of a node that had [ids]: a marked name stays
-   marked. */
-let renamed_ids: (list(Id.t), Id.t) => list(Id.t);
+/* Add the old name's marker, if any, to the ids of a copy. */
+let renamed_ids: (list(Id.t), list(Id.t)) => list(Id.t);

@@ -75,7 +75,7 @@ let rec pairs = (~around=None, seg: Segment.t): list((pair, Segment.t)) =>
       switch (tile.form, tile.children) {
       | (Compound(Parens), [inside]) =>
         let left = beside(List.rev(before));
-        /* `proof_of(1)`: the keyword and what follows it stay two tokens. */
+        /* `test(1)`: the keyword and what follows it stay two tokens. */
         let space =
           Option.is_none(left)
             ? [Piece.Secondary(Haz3lcore.Secondary.mk_space(Id.mk()))] : [];
@@ -224,14 +224,14 @@ module Exceptions = {
    gives up. */
 let reads_back = (program: Exp.t): bool => {
   let printed = text(print(program));
-  same(program, AtOnce.exp(printed))
+  same(program, Test_Printed.read(printed))
   && Option.for_all(menhir(printed), ~f=same(program));
 };
 
 /* The print, read and printed again, is the same text. */
 let second_print_is_the_same = (program: Exp.t): bool => {
   let printed = text(print(program));
-  String.equal(printed, text(print(AtOnce.exp(printed))));
+  String.equal(printed, text(print(Test_Printed.read(printed))));
 };
 
 /* The pairs of parentheses that a print can do without: without that one pair,
@@ -242,7 +242,7 @@ let needless = (program: Exp.t): list(pair) =>
     ~f=((pair, without)) => {
       let printed = text(without);
       Option.exists(menhir(printed), ~f=same(program))
-      && same(program, AtOnce.exp(printed))
+      && same(program, Test_Printed.read(printed))
         ? Some(pair) : None;
     },
   );
@@ -283,6 +283,7 @@ module Programs = {
     Pat,
     Typ,
     MPat,
+    Hyp,
     TPat,
     Mod,
     Sig,
@@ -340,6 +341,10 @@ module Programs = {
     switch (sort) {
     /* A pattern is applied only if it is a constructor. */
     | Pat when (family == Ap || family == ApEmpty) && i == 0 => []
+    /* Only an unapplied or already parameterized module name takes a
+       parameter. In M:A(x) it is A that takes x, as in appliedMPat. */
+    | MPat when family == Ap || family == ApEmpty || family == ApExpTyp =>
+      of_sort(MPat) |> List.filter(~f=((g, _): form) => g != TypeAsc)
     /* As an entry of a sum, an application is a constructor with its
        argument, which has no parentheses around it. */
     | Typ when family == Plus || family == SumSingle =>
@@ -492,6 +497,11 @@ let prints_as = ((source, printed)) =>
 /* Prints that were wrong, and one for each way of grouping: by precedence, to
    the left, to the right. */
 let examples = [
+  ("type t = ((A .. x) . x) in x", "type t = A..x.x in x"),
+  ("type t = ((rec a -> A) . x) in x", "type t = (rec a -> A).x in x"),
+  ("type t = ((+ A) @< (A, A) >) in x", "type t = (+ A)@<(A, A)> in x"),
+  ("type t = ((A -> B)@<T>) in x", "type t = (A -> B)@<T> in x"),
+  ("type t = (F@<A>)@<B> in x", "type t = F@<A>@<B> in x"),
   ("(x * y) + z", "x * y + z"),
   ("x * (y + z)", "x * (y + z)"),
   ("(x - y) - z", "x - y - z"),
@@ -623,6 +633,17 @@ let read_by_menhir =
 let tests = (
   "ExpToSegment: Parentheses",
   [
+    Alcotest.test_case("a unit after a module annotation", `Quick, () =>
+      List.iter(
+        [
+          "module M:A () = x in x",
+          "{ module M:(A -> A) () = x }",
+          "type t = { module M:A ()(x) } in x",
+        ],
+        ~f=src =>
+        ignore(holds(src, Programs.read(src)))
+      )
+    ),
     Alcotest.test_case("examples", `Quick, () =>
       List.iter(examples, ~f=prints_as)
     ),
@@ -702,13 +723,15 @@ let tests = (
             list(pair(string, int)),
             "counts",
             [
-              ("prints compared", 6839),
-              ("prints that Menhir gives up on", 282),
-              ("pairs needed", 2244),
-              ("a tuple or a labeled entry", 50),
+              ("prints compared", 6775),
+              ("prints that Menhir gives up on", 449),
+              /* Both readers now keep the inner sum in + + A, so the pair
+                 in + (+ A) counts under the sum exception. */
+              ("pairs needed", 2233),
+              ("a tuple or a labeled entry", 95),
               ("a looser form in a tighter one", 558),
               ("the type of a pattern", 3),
-              ("a sum type in another type", 18),
+              ("a sum type in another type", 19),
               ("an operand of `...`", 29),
             ],
             counts(List.map(programs, ~f=snd)),

@@ -1,7 +1,6 @@
 open Util;
 open Language;
 open Language.Statics;
-open OptUtil.Syntax;
 open Poly;
 
 module Utils = {
@@ -60,7 +59,6 @@ module Utils = {
     | LivelitName(_)
     | TyAlias(_)
     | Theorem(_, _, _)
-    | ProofObject(_)
     | Forall(_, _)
     | Projector(_, _)
     | Var(_)
@@ -68,105 +66,6 @@ module Utils = {
     | ModuleExp(_, def, body) => [def, body]
     | DrvQuote(_) => []
     };
-  };
-
-  let top_level_term_of =
-      (~start_point: Info.t, ~info_map: Id.Map.t(Info.t)): option(Info.t) => {
-    let initial_nominee =
-      switch (start_point) {
-      | InfoExp({ user_term: term, _ }) =>
-        switch (Exp.term_of(term)) {
-        | Let(_) => Some(start_point) // if it is a let binding, then this term is a nominee
-        | TyAlias(_) => Some(start_point) // if it is a type binding, then this term is a nominee
-        | ModuleExp(_) => Some(start_point) // if it is a module binding, then this term is a nominee
-        | Module(_) => Some(start_point)
-        | _ => None
-        }
-      | _ => None
-      };
-
-    let rec search_for_top_level_node =
-            (
-              ~candidates: list(Id.t),
-              ~departure_point: Info.t,
-              ~nominee: option(Info.t),
-            ) => {
-      switch (candidates) {
-      | [candidate, ...rest] =>
-        let candidate = Id.Map.find_exn(info_map, candidate);
-        let nominee =
-          switch (candidate) {
-          | InfoExp({ user_term: term, _ }) =>
-            switch (Exp.term_of(term)) {
-            | Let(pat, def, body) =>
-              let pat_id = Pat.rep_id(pat);
-              let def_id = Exp.rep_id(def);
-              let body_id = Exp.rep_id(body);
-              /* Fn-sugar lets desugar to Let(f, Fun(args, def), body) in
-                 statics, so the ancestor chain reaches this Let via the
-                 synthetic Fun wrapper rather than pat/def/body directly;
-                 any chain position is necessarily inside the binding. */
-              if (Option.is_some(SugaredLet.detect(pat))
-                  || Id.equal(def_id, Info.id_of(departure_point))
-                  || Id.equal(body_id, Info.id_of(departure_point))
-                  || Id.equal(pat_id, Info.id_of(departure_point))) {
-                // if it is, then set this is as the new nominee for the top-level node
-                Some(
-                  candidate,
-                );
-              } else {
-                nominee;
-              };
-            | TyAlias(tpat, tdef, body) =>
-              let tpat_id = TPat.rep_id(tpat);
-              let tdef_id = Typ.rep_id(tdef);
-              let body_id = Exp.rep_id(body);
-              if (Id.equal(tdef_id, Info.id_of(departure_point))
-                  || Id.equal(body_id, Info.id_of(departure_point))
-                  || Id.equal(tpat_id, Info.id_of(departure_point))) {
-                Some(candidate);
-              } else {
-                nominee;
-              };
-            /* A literal holds the items that build_children puts in the
-               outline. The caret may also be on the braces themselves. */
-            | Module(_) => Some(candidate)
-            | ModuleExp(mp, def, body) =>
-              let mp_id = MPat.rep_id(mp);
-              let def_id = Exp.rep_id(def);
-              let body_id = Exp.rep_id(body);
-              if (Id.equal(def_id, Info.id_of(departure_point))
-                  || Id.equal(body_id, Info.id_of(departure_point))
-                  || Id.equal(mp_id, Info.id_of(departure_point))) {
-                Some(candidate);
-              } else {
-                nominee;
-              };
-            | _ => nominee
-            }
-          | _ => nominee
-          };
-        search_for_top_level_node(
-          ~candidates=rest,
-          ~departure_point=candidate,
-          ~nominee,
-        );
-      | [] => nominee
-      };
-    };
-
-    search_for_top_level_node(
-      ~candidates=Info.ancestors_of(start_point),
-      ~departure_point=start_point,
-      ~nominee=initial_nominee,
-    );
-  };
-
-  let get_oldest_ancestor =
-      (info: Info.t, info_map: Id.Map.t(Info.t)): Info.t => {
-    List.last(Info.ancestors_of(info))
-    |> Option.bind(~f=Id.Map.find(info_map))
-    |> Option.value(~default=info);
   };
 };
 
@@ -177,6 +76,8 @@ module Namer = {
 
   let rec mk_name_from_pat = (pat: TermBase.pat_t) => {
     switch (pat.term) {
+    | Qualified(_, l) =>
+      Option.value(Label.name(l), ~default="{constructor}")
     | Var(name)
     | Constructor(name, _)
     | LabelLit(name) => name
@@ -211,6 +112,7 @@ module Namer = {
     | MultiHole(_) => "{multi hole}"
     /* Fn-definition sugar `let f(x, y) = ...`: the binding is addressed by
        the bare head name; collisions fall to the #k ambiguity machinery. */
+    | TypeParams(pat1, _)
     | Ap(pat1, _) => mk_name_from_pat(pat1)
     | Atom(_) => "{atom}"
     | Invalid(_) => "{invalid}"
@@ -222,6 +124,7 @@ module Namer = {
     switch (tpat.term) {
     | Var(name) => TyVar.written(name)
     | Invalid(name) => name
+    | Nonrec(head)
     | Param(head, _) => mk_name_from_tpat(head)
     | Tuple(tps) =>
       "("
@@ -236,6 +139,8 @@ module Namer = {
   let rec mk_name_from_mpat = (mp: MPat.t) => {
     switch (mp.term) {
     | Var(name) => name
+    | Arguments(mp_inner, _)
+    | TypeParams(mp_inner, _)
     | Asc(mp_inner, _) => mk_name_from_mpat(mp_inner)
     | Invalid(name) => name
     | EmptyHole => "{empty module pattern hole}"
@@ -468,6 +373,7 @@ let rec build_children =
                   | Some(Typ(typ)) => Some(typ_to_info(typ))
                   | Some(
                       Pat(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) |
+                      Hyp(_) |
                       MPat(_) |
                       Label(_) |
                       Any(_),
@@ -662,6 +568,7 @@ let binding_id_to_syntax_projector_target_id =
     | InfoTyp(_)
     | InfoTPat(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoLabel(_)
     | Secondary(_) => None
@@ -867,16 +774,12 @@ let node_of_cursor =
 };
 
 let build = (zipper: Zipper.t, info_map: Id.Map.t(Info.t)): option(t) => {
-  // Move to a valid, non-secondary, non-grout, non-convex term
-  switch (
-    {
-      let* current_term = nearest_form(zipper, info_map, Left);
-      Utils.top_level_term_of(~start_point=current_term, ~info_map);
-    }
-  ) {
+  /* The caret can be outside every binding even when another branch
+     contains one. Use the same program root that statics checked. */
+  let root = MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term;
+  switch (Id.Map.find(info_map, Exp.rep_id(root))) {
   | None => None
-  | Some(top_level_term) =>
-    let oldest_ancestor = Utils.get_oldest_ancestor(top_level_term, info_map);
+  | Some(oldest_ancestor) =>
     let dummy_root = Id.mk();
     // This info is NEVER used, just for the sake of the algorithm and
     // to avoid making this an optional type solely for the dummy root...
