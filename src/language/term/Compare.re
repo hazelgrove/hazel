@@ -113,8 +113,9 @@ let argument_slots = (s, ~used, types, n) => {
   );
   switch (products) {
   | [] => Some((false, List.init(n, ~f=_ => ([], []))))
-  | _ when List.exists(products, ~f=es => List.length(es) != n) => None
-  | _ => Some((true, List.map(List.transpose_exn(products), ~f=slot)))
+  | [_, ..._] =>
+    List.exists(products, ~f=es => List.length(es) != n)
+      ? None : Some((true, List.map(List.transpose_exn(products), ~f=slot)))
   };
 };
 
