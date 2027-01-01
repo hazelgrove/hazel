@@ -565,12 +565,18 @@ let follows_row = (main, caret, (row, h, quarters, (again, jump))) => {
   let top = 100. +. float_of_int(row) *. height;
   let (before, after) =
     draw(main, caret, ~pane, ~top, ~height, ~again, ~jump);
+  let delta =
+    JsUtil.reveal_delta(
+      jump ? WithMargin : Minimal,
+      ~viewport=(before, before +. pane),
+      ~element=(top, top +. height),
+    );
   let scroll = {
     top,
     height,
     pane,
     before,
-    after,
+    after: before +. delta,
   };
   let require = (name, holds) =>
     holds
@@ -583,15 +589,22 @@ let follows_row = (main, caret, (row, h, quarters, (again, jump))) => {
          before,
          after,
        );
-  if (Float.(height > pane)) {
-    require("tall row starts at the top", Float.equal(after, top));
-  } else if (jump) {
-    require("jump room", jump_room(scroll));
-  } else {
-    require("stays put", stays_put(scroll))
-    && require("visible", visible(scroll))
-    && require("minimal", minimal(scroll));
-  };
+  let landed = Float.(abs(after - scroll.after) < 0.001);
+  let edge =
+    !jump
+    && Float.(height <= pane && abs(delta) <= 1. && equal(before, after));
+  require("frame follows request within one pixel", landed || edge)
+  && (
+    if (Float.(height > pane)) {
+      require("tall row starts at the top", Float.equal(scroll.after, top));
+    } else if (jump) {
+      require("jump room", jump_room(scroll));
+    } else {
+      require("stays put", stays_put(scroll))
+      && require("visible", visible(scroll))
+      && require("minimal", minimal(scroll));
+    }
+  );
 };
 
 let law =

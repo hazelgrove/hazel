@@ -603,17 +603,20 @@ let reveal_caret =
     find_scroll_container(caret),
     ~f=container => {
       let bounds = container##getBoundingClientRect;
-      adjust_scroll(
-        container,
-        reveal_delta(
-          mode,
-          ~viewport=(
-            Js.to_float(bounds##.top),
-            Js.to_float(bounds##.bottom),
-          ),
-          ~element=span(origin##.top, style##.top, style##.height),
-        ),
-      );
+      let top = Js.to_float(bounds##.top);
+      let bottom = Js.to_float(bounds##.bottom);
+      let (first, last) = span(origin##.top, style##.top, style##.height);
+      let delta =
+        reveal_delta(mode, ~viewport=(top, bottom), ~element=(first, last));
+      /* The caret SVG can extend a pixel beyond the visible text.
+         Match FloatingElement.clip_span at the edge, but scroll the
+         full distance when the row needs to move. */
+      let fits = Float.(last - first <= bottom - top);
+      switch (mode) {
+      | Minimal when fits && Float.(abs(delta) <= 1.) => ()
+      | Minimal
+      | WithMargin => adjust_scroll(container, delta)
+      };
     },
   );
 };

@@ -107,6 +107,7 @@
 
 /* Above the editor toolbar (31), as the original backpack was. Fixed
    positioning is maintained by FloatingElement, escaping #main's clip. */
+.chip-at-caret .quiver-chip-body,
 .quiver-flagpole { z-index: 32; }
 .quiver-flagpole .quiver-chip-body { transform: none; }
 .quiver-flagpole-stem {

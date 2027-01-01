@@ -259,6 +259,18 @@ let measure_one = (el: Js.t(Dom_html.element)): option(unit => unit) => {
             Some(dir),
           );
         };
+      /* A chip centered on its anchor may overlap the toolbar. Leave
+         buttons clickable there, and allow modifier-clicks in the editor. */
+      let pass_through =
+        get_data_string(el, "pass-through-above")
+        |> Option.bind(~f=JsUtil.get_elem_by_id_opt)
+        |> Option.map(~f=pane => {
+             let edge = Js.to_float(AfterLayout.bounds(pane)##.top);
+             /* Include the CSS transform at the new fixed position. */
+             let drawn = Js.to_float(AfterLayout.bounds(el)##.top);
+             let placed = Js.to_float(Js.parseFloat(el##.style##.top));
+             Float.(viewport_top + (drawn - placed) < edge);
+           });
       let visible =
         Option.is_some(shown)
         && (
@@ -280,6 +292,9 @@ let measure_one = (el: Js.t(Dom_html.element)): option(unit => unit) => {
               Js.string(sprintf("%fpx", shift)),
               Js.undefined,
             );
+          Option.iter(pass_through, ~f=through =>
+            el##.style##.pointerEvents := Js.string(through ? "none" : "auto")
+          );
           el##.style##.top := Js.string(sprintf("%fpx", viewport_top));
           el##.style##.left := Js.string(sprintf("%fpx", viewport_left));
           el##.style##.visibility := Js.string(visible ? "visible" : "hidden");

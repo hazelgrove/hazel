@@ -194,7 +194,68 @@ async function statementClicks(page) {
   }
 }
 
-async function editing({page, key, scrolls}) {
+// A bounding box includes clipped pixels. Temporarily make the chip a hit
+// target to check that the top bar really paints underneath it.
+async function checkChip(page) {
+  const chip = page.locator(".chip-at-caret .quiver-chip-body");
+  assert.match(await chip.innerText(), /\)/, "the chip offers the missing bracket");
+  const hit = await chip.evaluate(el => {
+    const pane = document.querySelector("#main").getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + 2;
+    const through = document.elementFromPoint(x, y)?.closest("#top-bar") != null;
+    const previous = el.style.pointerEvents;
+    el.style.pointerEvents = "auto";
+    const above = el.contains(document.elementFromPoint(x, y));
+    el.style.pointerEvents = previous;
+    return {straddles: y < pane.top && r.bottom > pane.top, above, through};
+  });
+  assert.deepEqual(hit, {straddles: true, above: true, through: true});
+  await page.locator("#main").evaluate(el => { el.scrollTop += 40; });
+  await settle(page);
+  assert(await chip.isHidden(), "the chip leaves with its row");
+  await page.locator("#main").evaluate(el => { el.scrollTop -= 80; });
+  await settle(page);
+  assert(await chip.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+  }), "the chip takes modifier-clicks again inside the pane");
+}
+
+async function firstRow(page) {
+  const lines = Array.from({length: 36}, (_, i) => "let a" + i + " = " + i + " in");
+  await scratch(page, lines.join("\n") + "\na18", "a0");
+  await focus(page, "a18", 1);
+  await page.keyboard.press("F12");
+  await settle(page);
+  const pane = await page.locator("#main").boundingBox();
+  const definition = code(page).getByText("a18", {exact: true}).first();
+  near((await definition.boundingBox()).y, pane.y + pane.height / 10, "definition jump");
+  await focus(page, "18");
+  await definition.evaluate(token => {
+    const main = document.querySelector("#main");
+    main.scrollTop += token.getBoundingClientRect().top - main.getBoundingClientRect().top;
+  });
+  await settle(page);
+  const start = await position(page);
+  assert(start.top > 0 && start.visible);
+  near(start.y, pane.y, "first visible row");
+  for (const key of ["7", "ArrowLeft", "ArrowRight", "Backspace", "ArrowDown", "ArrowUp"]) {
+    await page.keyboard.press(key);
+    await settle(page);
+    const next = await position(page);
+    assert.equal(next.top, start.top, key + " on a visible row");
+    if (key === "7") assert(await code(page).getByText("187", {exact: true}).count());
+    if (key === "ArrowDown") assert(next.y > start.y);
+    if (key === "ArrowUp") near(next.y, start.y, "back on the first row");
+  }
+  await page.keyboard.type(" + (");
+  await settle(page);
+  assert.equal((await position(page)).top, start.top, "incomplete expression");
+  await checkChip(page);
+}
+
+async function editing({page, key, scrolls, check}) {
   await scratch(page, "let x = 1 in\nlet y = x + 2 in\nx + y", "y");
   await probe(page, "x", 0);
   await focus(page, "x", 2);
@@ -204,10 +265,15 @@ async function editing({page, key, scrolls}) {
   for (let i = 0; i < 13; ++i) {
     const next = await key("enter", "Enter");
     assert(next.visible, "caret after Enter " + i);
-    if (last.top > 0) near(next.y, last.y, "typing at the margin");
+    if (last.top > 0) near(next.y, last.y, "typing at the bottom");
     last = next;
   }
-  assert(last.top > 0, "typing must reach the bottom margin");
+  assert(last.top > 0, "typing must reach the bottom edge");
+  if (check) {
+    const pane = await page.locator("#main").boundingBox();
+    const caret = await page.locator("#caret").boundingBox();
+    near(caret.y + caret.height, pane.y + pane.height, "typing scrolls just enough");
+  }
   await page.setViewportSize({width: 820, height: 250});
   await settle(page);
   const smaller = await position(page);
@@ -675,6 +741,7 @@ async function run(url, check) {
   try {
     const h = await harness(browser, url, check);
     if (check) await statementClicks(h.page);
+    if (check) await firstRow(h.page);
     await editing(h);
     await fontAndScroll(h);
     await samples(h);
@@ -722,7 +789,7 @@ async function main() {
     keys.forEach((n, i) => assert(n <= base.counts[name][i],
       name + " key " + i + " used " + n + " layouts against " + base.counts[name][i]));
   }
-  for (const group of ["typing", "samples", "rows", "cells"]) {
+  for (const group of ["samples", "rows", "cells"]) {
     assert.deepEqual(branch.scroll[group], base.scroll[group], group + " scrolled place");
   }
 }
