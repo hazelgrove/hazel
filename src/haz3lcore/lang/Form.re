@@ -816,7 +816,7 @@ module Expansion = {
      The separator itself belongs to the enclosing body. */
   let effective_sort =
       (~expansions, { local, parent, _ }: place, t: Token.t): Sort.t => {
-    let in_body = parent == Mod || parent == Sig;
+    let in_body = Sort.has_members(parent);
     if (String.equal(t, ";") && in_body) {
       parent;
     } else {

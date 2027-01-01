@@ -513,7 +513,7 @@ let skel_of = (~sort: Sort.t, level: level): Skel.t => {
     );
   switch (level.skel) {
   | Some(skel)
-      when sort != Mod && sort != Sig || !has_concave_grout(level.pieces) => skel
+      when !Sort.has_members(sort) || !has_concave_grout(level.pieces) => skel
   | Some(_)
   | None => Segment.skel(~sort, level.seg)
   };
@@ -1174,7 +1174,7 @@ let item_body = (sort: Sort.t, skel: Skel.t, level: level) =>
   switch (skel) {
   | Bin(first, (ops, middle), last)
       when
-        (sort == Mod || sort == Sig)
+        Sort.has_members(sort)
         && List.for_all(ops, ~f=i => Piece.is_grout(level.pieces[i])) =>
     let (line_ends, on_one_line) =
       List.partition_tf(ops, ~f=Segment.is_item_gap(level.pieces));

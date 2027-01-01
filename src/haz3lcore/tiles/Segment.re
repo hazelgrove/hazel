@@ -300,8 +300,7 @@ let after_item_gap = (place: Form.Expansion.place, before: t) => {
     | [p, ...ps] when !gap && item_hole(p) => scan(true, line, ps)
     | _ => gap && line
     };
-  (Sort.equal(place.parent, Mod) || Sort.equal(place.parent, Sig))
-  && scan(false, false, before);
+  Sort.has_members(place.parent) && scan(false, false, before);
 };
 
 /* At module or signature sort, give each run of items between
@@ -394,7 +393,7 @@ let skip_secondary_and_grout = (p: Piece.t): bool =>
    not take that many frames. A [_uni] function stops at the first tile that
    another sort's run has, and also returns the shape there and the rest. */
 let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t): t =>
-  if (Sort.equal(s, Mod) || Sort.equal(s, Sig)) {
+  if (Sort.has_members(s)) {
     /* The sort restarts, but there is still an operand on the
        left. If the next token can continue it, as in 1 followed
        by (2), that reading removes the gap when regrouted. */
@@ -1729,21 +1728,7 @@ let after_tile = (~skip_labels, t: Tile.t): option(Sort.t) =>
     let right = snd(Tile.nibs(t)).sort;
     skip_labels && Sort.equal(right, Label) ? None : Some(right);
   };
-let in_item = (sort: Sort.t): Sort.t =>
-  switch (sort) {
-  | Mod
-  | Sig => Exp
-  | Drv(_)
-  | Any
-  | Pat
-  | Typ
-  | TPat
-  | Rul
-  | Exp
-  | Hyp
-  | MPat
-  | Label => sort
-  };
+let in_item = (sort: Sort.t): Sort.t => Sort.has_members(sort) ? Exp : sort;
 
 let next_sort = (sort, t) =>
   switch (after_tile(~skip_labels=true, t)) {

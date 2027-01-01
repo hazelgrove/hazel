@@ -578,8 +578,6 @@ let rec opener_insertion_index = (sk: Skel.t, idx: int): option(int) => {
   };
 };
 
-let has_members = sort => Sort.equal(sort, Mod) || Sort.equal(sort, Sig);
-
 /* After erasing the operand and separator before a member its header
    can already have its final form. It cannot be the missing operand. */
 let written_member = (sort, p: Piece.t) =>
@@ -600,7 +598,7 @@ let written_member = (sort, p: Piece.t) =>
    expression or type an inserted opener would enclose. */
 let member_boundary = (p: Piece.t) =>
   switch (p) {
-  | Tile(t) when has_members(t.sort) =>
+  | Tile(t) when Sort.has_members(t.sort) =>
     Tile.is_semi(t) || written_member(t.sort, p)
   | _ => false
   };
@@ -772,7 +770,7 @@ let opener_schedule =
           | Tile(t)
               when
                 Segment.is_cut_at(place, t)
-                || !has_members(inside.parent)
+                || !Sort.has_members(inside.parent)
                 && member_boundary(pieces[j]) =>
             let next = skip_space(idx, j + 1);
             /* Around nothing, the two braces stay as far apart as the
@@ -1379,14 +1377,7 @@ let starts_rule = seg =>
   List.hd(seg) |> Option.exists(~f=Piece.is_case_rule);
 
 let open_body = t =>
-  !Tile.has_end(Right, t)
-  && (
-    switch (snd(Tile.nibs(t)).sort) {
-    | Mod
-    | Sig => true
-    | _ => false
-    }
-  );
+  !Tile.has_end(Right, t) && Sort.has_members(snd(Tile.nibs(t)).sort);
 
 /* A bar can belong to an open case through blank lines and comments.
    Only whitespace is empty when finding the next indented member. */
@@ -2327,13 +2318,28 @@ let end_member = (~reserve_id, ~sort, ~next, result, written) => {
   };
 };
 
+/* An orphaned chain of rules can grow a case around it only in these
+   two sorts. Derivations have their own rule forms. */
+let wraps_rules =
+  fun
+  | Sort.Exp
+  | Any => true
+  | Pat
+  | Typ
+  | TPat
+  | Rul
+  | Mod
+  | Sig
+  | Hyp
+  | MPat
+  | Label
+  | Drv(_) => false;
+
 /* A missing delimiter can reach across a separator. So can a declaration
    away from the start of its item, or a gap read at the preceding sort.
    Let the whole level decide. Damage inside a child stays in the child. */
 let needs_level = (~sort, seg) =>
-  switch (sort) {
-  | Sort.Mod
-  | Sig =>
+  if (Sort.has_members(sort)) {
     let rec go = (start, ps) =>
       switch (ps) {
       | [] => false
@@ -2345,10 +2351,11 @@ let needs_level = (~sort, seg) =>
         || go(Piece.is_semi(p) || start && Piece.is_secondary(p), rest)
       };
     go(true, seg);
-  | Exp
-  | Any =>
-    List.exists(seg, ~f=p => !Piece.is_complete(p) || Piece.is_case_rule(p))
-  | _ => List.exists(seg, ~f=p => !Piece.is_complete(p))
+  } else {
+    let rules = wraps_rules(sort);
+    List.exists(seg, ~f=p =>
+      !Piece.is_complete(p) || rules && Piece.is_case_rule(p)
+    );
   };
 
 /* Complete an unfinished member before the next line's declaration.
@@ -2456,7 +2463,7 @@ let complete_children = (~line, ~complete, seg: Segment.t) => {
         Tile.sorted_children(t)
         |> List.map(~f=((sort, child)) => {
              let line =
-               has_members(sort)
+               Sort.has_members(sort)
                  ? Content(member_level(level(current^))) : current^;
              complete(~line, ~sort, child);
            });
@@ -2499,7 +2506,7 @@ let complete_level =
       seg,
     ) => {
   let seg = Segment.take_back(seg);
-  let members = has_members(sort);
+  let members = Sort.has_members(sort);
   let read = (~after_gap, seg) => {
     let seg = members ? item_lines(~only_tile, ~after_gap, sort, seg) : seg;
     /* A missing delimiter beside a brace may decide whether the
@@ -2513,10 +2520,10 @@ let complete_level =
       Segment.exists_deep(
         ~f=
           fun
-          | Piece.Tile(t) =>
-            (Sort.equal(t.sort, Mod) || Sort.equal(t.sort, Sig))
-            && !Tile.is_complete(t)
-          | _ => false,
+          | Piece.Tile(t) => Sort.has_members(t.sort) && !Tile.is_complete(t)
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => false,
       );
     let child = (~line, ~sort, seg) =>
       if (outer_first && has_unfinished_item(seg)) {
@@ -2577,7 +2584,7 @@ let rec complete_segment =
         : completion_result => {
   let first =
     switch (line) {
-    | Content(n) when has_members(sort) => Some(n)
+    | Content(n) when Sort.has_members(sort) => Some(n)
     | _ => None
     };
   let partitioned = partition_segment(~use_indent_heuristic, ~first?, seg);
@@ -2590,34 +2597,18 @@ let rec complete_segment =
              (drop_dangling_grout(subseg), inc)
            );
 
-  /* Orphaned rule chains: per-partition case/end wrap spans (Exp/Any
-     sort only; drv has its own rule forms) */
+  /* A chain needs a rule at this level. Leave building the skeleton
+     to MakeTerm when there is none. */
   let wraps_of = subseg =>
-    switch (sort) {
-    | Exp
-    | Any =>
-      /* A chain needs a rule at this level. Leave building the skeleton
-         to MakeTerm when there is none. */
-      if (List.exists(subseg, ~f=Piece.is_case_rule)) {
-        switch (Segment.skel(subseg)) {
-        /* As for an opener, a partition may still lack operands.
-           Without a skeleton we cannot infer any rule spans. */
-        | exception _ => []
-        | skel => rule_chain_spans(~reserve_id, subseg, skel)
-        };
-      } else {
-        [];
-      }
-    | Pat
-    | Typ
-    | TPat
-    | Rul
-    | Mod
-    | Sig
-    | Hyp
-    | MPat
-    | Label
-    | Drv(_) => []
+    if (wraps_rules(sort) && List.exists(subseg, ~f=Piece.is_case_rule)) {
+      switch (Segment.skel(subseg)) {
+      /* As for an opener, a partition may still lack operands.
+         Without a skeleton we cannot infer any rule spans. */
+      | exception _ => []
+      | skel => rule_chain_spans(~reserve_id, subseg, skel)
+      };
+    } else {
+      [];
     };
   let partitioned =
     partitioned
@@ -2883,7 +2874,7 @@ let rec complete_segment =
                 Let item_lines read it there before supplying an in. */
              let after_body =
                after_body
-               || (Sort.equal(sort, Mod) || Sort.equal(sort, Sig))
+               || Sort.has_members(sort)
                && List.exists(chosen, ~f=open_body);
              (
                after_body,

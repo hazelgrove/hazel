@@ -6362,8 +6362,7 @@ let rec strip_synthesized_shards =
           && List.exists(after, ~f=(p: Piece.t) =>
                switch (p) {
                | Tile(t) =>
-                 (Sort.equal(t.sort, Mod) || Sort.equal(t.sort, Sig))
-                 && !Tile.has_end(Right, t)
+                 Sort.has_members(t.sort) && !Tile.has_end(Right, t)
                | _ => false
                }
              ) => (

@@ -74,8 +74,7 @@ let rec shallow_complete_segment = (seg: Segment.t): Segment.t => {
           !Tile.is_complete(t)
           /* An unfinished item still ends at its separator or closing
              brace. Absorbing the rest would indent all its siblings. */
-          && t.sort != Mod
-          && t.sort != Sig
+          && !Sort.has_members(t.sort)
           && !Tile.is_case_rule(t)
           && Tile.l_shard(t) == 0 =>
       List.rev([
@@ -191,7 +190,7 @@ let rec go =
           seg: Segment.t,
         )
         : Id.Map.t(int) => {
-  let members = root == Mod || root == Sig;
+  let members = Sort.has_members(root);
   /* Keep open forms for the partition. Shallow completion will indent
      a new line inside one, but leave a flush sibling out. */
   let first =

@@ -15,4 +15,5 @@ type t =
 let to_string: t => string;
 let class_of: t => string;
 let is_drv: t => bool;
+let has_members: t => bool;
 let all: list(t);

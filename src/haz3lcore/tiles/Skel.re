@@ -86,20 +86,8 @@ module Stacks = {
       /* A missing separator binds more loosely than a declaration but
          more tightly than a written semicolon in either kind of body. */
       let prec =
-        switch (sort) {
-        | Mod
-        | Sig => Precedence.mod_gap
-        | Drv(_)
-        | Any
-        | Pat
-        | Typ
-        | TPat
-        | Rul
-        | Exp
-        | Hyp
-        | MPat
-        | Label => Precedence.concave_grout
-        };
+        Sort.has_members(sort)
+          ? Precedence.mod_gap : Precedence.concave_grout;
       (Concave(prec), Concave(prec));
     | Grout({ shape: Convex, _ } as g) => Grout.shapes(g)
     | Tile(t) => Tile.shapes(t)
