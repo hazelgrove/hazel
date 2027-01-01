@@ -108,10 +108,6 @@ module Update = {
         ...model,
         editor,
       };
-    | ResultAction(Answer(_, _))
-        when Option.is_some(model.editor.statics.catch_up) =>
-      /* During deferred checking the old request id still matches. */
-      Updated.return_quiet(model)
     | ResultAction(action) =>
       let updated =
         EvalResult.Update.update(
@@ -181,7 +177,7 @@ module Update = {
     /* Save probe results reference before result calculation */
     let probes_before = EvalResult.Model.probe_results(result);
     /* Calculate result (may produce new dynamics from worker) */
-    let result =
+    let calculate_result = (editor, result) =>
       EvalResult.Update.calculate(
         ~result_row=!drawers,
         ~last_expression=editor.editor.syntax.last_expression,
@@ -196,6 +192,7 @@ module Update = {
         editor |> CodeEditable.Model.get_statics,
         result,
       );
+    let result = calculate_result(editor, result);
     /* Detect if dynamics changed (ensures cursor aligns with render-time dynamics).
      * Compare inner maps, not Option wrappers (Option.map creates new Some each call) */
     let probes_after = EvalResult.Model.probe_results(result);
@@ -217,6 +214,7 @@ module Update = {
       );
     let needs_second_pass =
       has_pending_focus || has_pending_cursor || dynamics_changed;
+    let first_statics = editor.statics;
     let editor =
       if (needs_second_pass) {
         /* Pass autoprobe_mode to second pass to avoid clear_autoprobe removing the probe */
@@ -224,7 +222,9 @@ module Update = {
           ~settings,
           ~autoprobe_mode,
           ~tail_probe,
-          ~is_edited=false, /* Not an edit, just resolving a pending cursor */
+          ~is_edited=false,
+          /* A forced check already ran. An explicit deferral still holds. */
+          ~statics_mode=statics_mode == StaticsMode.Defer ? Defer : Normal,
           ~stitch,
           ~ana?,
           ~dynamics=EvalResult.Model.dynamics(result),
@@ -234,6 +234,11 @@ module Update = {
       } else {
         editor;
       };
+    /* Resolving the cursor can also move an automatic probe. If that
+       changed the inputs, replace the request before the batch goes out. */
+    let result =
+      phys_equal(first_statics, editor.statics)
+        ? result : calculate_result(editor, result);
     /* Only now are auto-probes and the run's samples known. Both the
        layout and the view take this list. Keep a measurement precisely
        while the drawer that produced it is present. */

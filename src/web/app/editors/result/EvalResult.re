@@ -39,7 +39,7 @@ module Model = {
     streaming_outbox: Calc.saved(option(IncrEval.outbox(EvaluatorState.t))),
     streaming_state: Calc.saved(option(EvaluatorState.t)),
     pending_eval_ids: EvalWorklist.t,
-    /* The request still owed to this cell, including in undo history. */
+    /* The request still able to change this result, until its first final answer. */
     asked: option(int),
     settled: option(settled),
     display,
@@ -231,11 +231,21 @@ module Model = {
     | ResultOk(_) => Editor(None)
     };
 
+  let current = (model: t) => {
+    let dynamics =
+      switch (model.cached_settings) {
+      | Calculated(settings) => settings.dynamics
+      | Pending => true
+      };
+    shown(~dynamics, Calc.get_value(model.result));
+  };
+
   let eval_is_pending = (model: t): bool =>
-    switch (Calc.get_value(model.result)) {
-    | ProgramResult.ResultPending(_) => true
-    | ProgramResult.ResultOk(_)
-    | ProgramResult.ResultFail(_) => false
+    switch (current(model)) {
+    | Editor(Some(_)) => true
+    | Editor(None)
+    | Nothing
+    | Message(_) => false
     };
 
   /* The entries of the current evaluation so far, or of the last one if it
@@ -249,8 +259,24 @@ module Model = {
            )
       : model.incr_eval |> Calc.get_saved(IncrEval.empty);
 
-  let pending_eval_ids = (model: t): EvalWorklist.t =>
-    eval_is_pending(model) ? model.pending_eval_ids : Id.Map.empty;
+  /* Viewport tracking follows the worklist itself. Finishing a run or
+     switching evaluation off already empties it. */
+  let pending_eval_ids = (model: t): EvalWorklist.t => model.pending_eval_ids;
+
+  /* An answer can come to a state that did not ask for it: the page has gone
+     back to an earlier state meanwhile (undo), or on to a later one. */
+  let takes_answer = (request_id: int, model: t): bool =>
+    Option.equal(Int.equal, Some(request_id), model.asked);
+
+  /* A deferred edit revoked its run, or undo brought back a state waiting
+     on a cancelled one. The checked program can be unchanged in both cases. */
+  let must_ask_again = (model: t): bool =>
+    eval_is_pending(model)
+    && Option.value_map(
+         model.asked,
+         ~default=true,
+         ~f=WorkerClient.is_abandoned,
+       );
 
   let get_elaboration = (model: t): option(Exp.t) =>
     model.elab |> Calc.get_saved_opt;
@@ -278,10 +304,10 @@ module Update = {
     | ProbeStepperAction(StepperView.Update.t)
     | EvalEditorAction(CodeSelectable.Update.t)
     | UpdateResult(ProgramResult.t(ProgramResult.inner))
-    | Answer(int, t)
     /* The worker has taken the request. */
     | StartStreamingEval
     | MergeStreamingEval(IncrEval.outbox(EvaluatorState.t))
+    | Answer(int, t)
     | TheoremsAction(Theorems.Update.t);
 
   /* Whether a cell the user can't edit still takes this action: evaluation
@@ -289,10 +315,10 @@ module Update = {
      purpose, so a new action has to be classified here. */
   let rec applies_to_read_only = (action: t): bool =>
     switch (action) {
-    | Answer(_, a) => applies_to_read_only(a)
     | UpdateResult(_)
     | StartStreamingEval
     | MergeStreamingEval(_) => true
+    | Answer(_, action) => applies_to_read_only(action)
     | ToggleStepper
     | StepperAction(_)
     | ProbeStepperAction(_)
@@ -303,12 +329,6 @@ module Update = {
   // Update is meant to make minimal changes to the model, and calculate will do the rest.
   let rec update = (~settings, action, model: Model.t): Updated.t(Model.t) => {
     switch (action, model) {
-    /* The worker checks its request on receipt. The scheduled action
-       can reach another program or slide by the time it runs. */
-    | (Answer(id, a), _) =>
-      Option.equal(Int.equal, model.asked, Some(id))
-      && Model.eval_is_pending(model)
-        ? update(~settings, a, model) : Updated.return_quiet(model)
     | (ToggleStepper, { display: Stepper(_), _ }) =>
       {
         ...model,
@@ -352,19 +372,31 @@ module Update = {
         ...model,
         theorems,
       };
+    | (Answer(request_id, action), _) =>
+      Model.takes_answer(request_id, model)
+        ? update(~settings, action, model) : Updated.return_quiet(model)
     | (UpdateResult(result), _) =>
+      let (asked, pending_eval_ids) =
+        switch (result) {
+        | ProgramResult.ResultPending(_) => (
+            model.asked,
+            model.pending_eval_ids,
+          )
+        | ProgramResult.ResultOk(_)
+        | ProgramResult.ResultFail(_) => (None, Id.Map.empty)
+        };
       {
         ...model,
         result: Calc.NewValue(result),
-        asked: None,
-        pending_eval_ids:
-          switch (result) {
-          | ProgramResult.ResultPending(_) => model.pending_eval_ids
-          | ProgramResult.ResultOk(_)
-          | ProgramResult.ResultFail(_) => Id.Map.empty
-          },
+        asked,
+        pending_eval_ids,
       }
-      |> Updated.return_quiet
+      |> Updated.return_quiet;
+    /* A slice can reach the page first. Start the stream only once so
+       a delayed or repeated acknowledgement cannot erase it. */
+    | (StartStreamingEval, _)
+        when Calc.get_value(model.result) != ProgramResult.awaiting_worker_ack =>
+      Updated.return_quiet(model)
     | (StartStreamingEval, _) =>
       /* An acknowledgement changes progress only. AwaitingWorkerAck has
          already cleared the old stream. Keep the last samples and tests
@@ -381,6 +413,7 @@ module Update = {
         |> Option.value(~default=IncrEval.empty_outbox);
       {
         ...model,
+        result: Calc.NewValue(ProgramResult.evaluating),
         streaming_outbox:
           Calc.Calculated(Some(IncrEval.merge_outbox(stream, current))),
         streaming_state: Calc.Pending,
@@ -395,10 +428,12 @@ module Update = {
     };
   };
 
+  let same_program = Equality.for_evaluation(~remember=false, ()).exp;
+
   let calculate =
       (
         ~settings: CoreSettings.t,
-        ~queue_worker: option(WorkerServer.Request.value => unit),
+        ~queue_worker: option(WorkerServer.Request.value => int),
         ~result_row=true,
         ~last_expression=None,
         ~tail=None,
@@ -420,20 +455,20 @@ module Update = {
           probe_steps,
           display,
           theorems,
-        }: Model.t,
+        } as model: Model.t,
       ) => {
     // Check whether settings / elab / targets have changed
     let settings =
       cached_settings
       |> Calc.set(settings, ~eq=CoreSettings.eq_ignoring_stepper_modals);
-    let elab =
-      Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab);
-    /* A cancelled request or discarded reply needs replacing even
-       for the same inputs (undo or just a space). Wait for the check
-       so we never request another run of the old program. */
-    let abandoned =
-      Option.is_none(statics.catch_up)
-      && Option.exists(asked, ~f=WorkerClient.abandoned);
+    /* During the typing debounce, the old elaboration is still here. No
+       reply for it belongs to the editor now, even before the next request. */
+    let checked = Option.is_none(statics.catch_up);
+    let reask =
+      checked
+      && Calc.get_value(settings).dynamics
+      && Model.must_ask_again(model);
+    let elab = Calc.set(~eq=same_program, statics.elaborated, elab);
     let settled =
       Calc.is_new(elab)
         ? Option.map(settled, ~f=(s: Model.settled) =>
@@ -443,11 +478,12 @@ module Update = {
             }
           )
         : settled;
+    let elab = reask ? Calc.make_new(elab) : elab;
     let targets =
       Calc.set(
-        ~eq=Id.Map.equal(Sample.equal_capture_spec),
+        ~eq=Sample.equal_targets,
         ProbeSteps.targets(stepping, statics.targets),
-        abandoned ? Calc.Pending : cached_targets,
+        cached_targets,
       );
 
     /* Previous incremental map, if the last evaluation produced one. Pull
@@ -470,6 +506,7 @@ module Update = {
           statics.info_map,
         )
       );
+    let asked = ref(checked ? asked : None);
     let result =
       result
       |> {
@@ -478,18 +515,23 @@ module Update = {
         and.calc settings = settings
         and.calc _ = targets;
         switch (queue_worker) {
-        // Dynamics is off:
-        | _ when !settings.dynamics => ProgramResult.awaiting_worker_ack
+        | _ when !checked || !settings.dynamics =>
+          asked := None;
+          ProgramResult.awaiting_worker_ack;
         // Using the webworker:
         | Some(queue_worker) =>
-          queue_worker({
-            expr: elab,
-            eval_info_map: Lazy.force(eval_info_map),
-            prev: prev_incr,
-          });
+          asked :=
+            Some(
+              queue_worker({
+                expr: elab,
+                eval_info_map: Lazy.force(eval_info_map),
+                prev: prev_incr,
+              }),
+            );
           ProgramResult.awaiting_worker_ack;
         // Using the main thread:
         | None =>
+          asked := None;
           switch (
             WorkerServer.evaluate_sync({
               expr: elab,
@@ -505,7 +547,7 @@ module Update = {
               },
             )
           | Error(e) => ProgramResult.ResultFail(e)
-          }
+          };
         };
       };
 
@@ -596,12 +638,18 @@ module Update = {
             theorems,
             probe_map,
           });
+        | (ProgramResult.ResultPending(_), None) =>
+          /* Only keep the last samples while waiting for a new run. */
+          Calc.get_value(settings).dynamics
+            ? dynamics |> Calc.get_saved(None) : None
         /* A failure finishes the run. No old sample or proof may
            displace the error in a drawer. */
         | (ProgramResult.ResultFail(_), _) when !result_row => None
-        | (ProgramResult.ResultPending(_), None)
         | (ProgramResult.ResultFail(_), _) =>
-          dynamics |> Calc.get_saved(None)
+          /* Before the first acknowledgement, the saved dynamics still
+             belong to the previous program. */
+          Option.is_some(Calc.get_saved(None, model.streaming_outbox))
+            ? dynamics |> Calc.get_saved(None) : None
         | (ProgramResult.ResultOk({ state, _ }), _) =>
           Some(dynamics_of_state(state))
         };
@@ -738,7 +786,7 @@ module Update = {
         streaming_outbox: streaming_outbox |> Calc.save,
         streaming_state: streaming_state |> Calc.save,
         pending_eval_ids,
-        asked: Calc.get_value(settings).dynamics ? asked : None,
+        asked: asked^,
         settled: settled',
         probe_steps:
           ProbeSteps.calculate(
@@ -813,16 +861,7 @@ module Selection = {
           );
         Update.TheoremsAction(ci);
       };
-    let dynamics =
-      switch (Calc.get_saved_opt(mr.cached_settings)) {
-      | Some(settings) => settings.dynamics
-      | None => true
-      };
-    switch (
-      Model.shown(~dynamics, Calc.get_value(mr.result)),
-      selection,
-      mr.display,
-    ) {
+    switch (Model.current(mr), selection, mr.display) {
     | (Nothing, _, _)
     | (Message(_), Evaluation(_), Evaluation(_)) => Cursor.empty
     | (Message(_) | Editor(_), _, _) => of_selection()
