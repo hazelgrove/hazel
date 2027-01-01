@@ -34,6 +34,7 @@ let rm_edge = (d: Direction.t, t) =>
 let split_nth = Unicode.split_nth;
 let insert_nth = (idx, s, t) => Unicode.insert_nth(t, idx, s);
 let to_list = Unicode.to_list;
+[@for_tests]
 let of_list = Unicode.of_list;
 
 /* Token Recognition Predicates */
@@ -192,6 +193,21 @@ let realign_offset = (~before: string, ~after: string, k: int): int => {
   go(0, k, String.split(before, ~on='\n'), String.split(after, ~on='\n'));
 };
 
+/* Remember the byte position or indentation at the opening delimiter.
+   Hashes in strings and quoted labels do not open comments. A backslash
+   is an ordinary character, as in is_string. */
+let scan_delimiters = (at, quote, c) =>
+  switch (quote) {
+  | Some((delimiter, _)) => Char.equal(c, delimiter) ? None : quote
+  | None =>
+    Char.equal(c, '#') || Char.equal(c, '"') || Char.equal(c, '`')
+      ? Some((c, at)) : None
+  };
+
+let unclosed_at_end = (s: string): option((string, char)) =>
+  String.foldi(s, ~init=None, ~f=scan_delimiters)
+  |> Option.map(~f=((c, pos)) => (String.prefix(s, pos), c));
+
 /* Source indentation is recomputed for code, but leading whitespace inside
    a comment is content: a continuation row loses only as much as the row
    its comment opened on, so it keeps its place relative to the `#`, and one of
@@ -203,10 +219,8 @@ let trim_leading_code_whitespace = (s: string): string => {
   let result = Buffer.create(String.length(s));
   let quote = ref(None);
   let line_start = ref(true);
-  /* columns dropped from the current line, and from the line the open
-     comment started on */
+  /* Columns dropped from the current line. */
   let line_cut = ref(0);
-  let comment_cut = ref(0);
   String.iter(
     ~f=
       c =>
@@ -219,7 +233,7 @@ let trim_leading_code_whitespace = (s: string): string => {
                    && (
                      switch (quote^) {
                      | None => true
-                     | Some('#') => line_cut^ < comment_cut^
+                     | Some(('#', comment_cut)) => line_cut^ < comment_cut
                      | Some(_) => false
                      }
                    )) {
@@ -227,19 +241,7 @@ let trim_leading_code_whitespace = (s: string): string => {
         } else {
           Buffer.add_char(result, c);
           line_start := false;
-          switch (quote^) {
-          | Some(q) =>
-            if (Char.equal(c, q)) {
-              quote := None;
-            }
-          | None =>
-            if (Char.equal(c, '#')
-                || Char.equal(c, '"')
-                || Char.equal(c, '`')) {
-              quote := Some(c);
-              comment_cut := line_cut^;
-            }
-          };
+          quote := scan_delimiters(line_cut^, quote^, c);
         },
     s,
   );
@@ -282,6 +284,7 @@ let keywords = [
 /* Keywords reserved only in type position: valid as variables and record
    labels in expressions/patterns, so kept out of the global [keywords] list. */
 let typ_keywords = ["poly", "abs", "rec"];
+let is_tpat_keyword = String.equal("nonrec");
 
 let is_keyword = match(regexp("^(" ++ concat("|", keywords) ++ ")$"));
 let is_typ_keyword =
@@ -293,9 +296,9 @@ let is_keyword_for_sort = (sort: Sort.t, t: t): bool =>
     switch (sort) {
     | Typ
     | Drv(Typ) => is_typ_keyword(t)
+    | TPat => is_tpat_keyword(t)
     | Any
     | Pat
-    | TPat
     | Rul
     | Exp
     | Mod
@@ -365,7 +368,7 @@ let begins_token = {|(?![\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D\u0E33\
  * containing byte 0xA0. */
 /* A name, or a number with a `.` in it. The number starts with a digit, as
  * Menhir's does: `_.a` is a projection from `_`, not one token. */
-let is_potential_operand =
+let is_word =
   unicode_match(
     unicode_regexp(
       "^"
@@ -403,8 +406,9 @@ let int_regexp = regexp("^-?\\d+[0-9_]*$");
 let is_float = match(regexp("^-?[0-9]*\\.?[0-9]*((e|E)-?[0-9]*)?$"));
 let is_arbitary_float = x =>
   !String.equal(x, ".") && !String.equal(x, "-") && is_float(x);
-let is_int = str =>
-  match(int_regexp, str) && Option.is_some(Bigint.of_string_opt(str));
+let int_value = str =>
+  match(int_regexp, str) ? Bigint.of_string_opt(str) : None;
+let is_int = str => Option.is_some(int_value(str));
 /* NOTE: The is_arbitary_int check is necessary to prevent
    minuses from being parsed as part of the int token. */
 
@@ -418,6 +422,25 @@ let is_float = str =>
   !match(int_regexp, str)
   && is_arbitary_float(str)
   && Option.is_some(float_of_string_opt(str));
+
+/* A complete negative exponent is an operand too. Its minus is an
+   operator until Form.tokens_of_run sees the digits after it. */
+let has_negative_exponent = t =>
+  String.length(t) > 0
+  && Char.is_digit(t.[0])
+  && String.contains(t, '-')
+  && is_float(t);
+
+let is_potential_operand = t => is_word(t) || has_negative_exponent(t);
+
+/* A letter next to 1e-5 can join 1e or 5, breaking the number apart. */
+let operand_edge = (d: Direction.t, t) =>
+  has_negative_exponent(t)
+    ? {
+      let (left, right) = String.lsplit2_exn(t, ~on='-');
+      Direction.equal(d, Left) ? left : right;
+    }
+    : t;
 
 /* CASE. Hazel tells constructors from variables by capitalization, but most
  * of Unicode has no case at all. Caseless characters count as NON-uppercase,
@@ -537,6 +560,7 @@ let base_typs = BaseAtom.base_typs;
 let is_base_typ = match(regexp("^(" ++ concat("|", base_typs) ++ ")$"));
 let is_typ_var = str =>
   is_var(str) || unicode_match(capitalized_name_regexp, str);
+let is_tpat_var = str => is_typ_var(str) && !is_tpat_keyword(str);
 
 /* List literals */
 let list_start = "[";

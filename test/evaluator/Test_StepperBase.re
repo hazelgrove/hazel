@@ -63,13 +63,9 @@ module StepKindHelpers = {
 let mk_test_step =
     (~step_kind: StepperBase.step_kind_model, ~next_step=None, ())
     : StepperBase.step_model => {
-  expr: Calc.Pending,
-  editor: Calc.Pending,
+  ...StepperBase.init_step,
   step_kind,
   next_step,
-  hidden: Calc.Pending,
-  proof_validity: Calc.Pending,
-  editor_info_map: Calc.Pending,
 };
 
 // Helper constructors for InductionCase
