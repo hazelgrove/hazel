@@ -489,8 +489,14 @@ module Update = {
     EvalRequest.send(
       requests,
       ~pos_of_key=DerivationExercise.pos_of_key,
-      ~dispatch=(pos, action) =>
-      schedule_action(Editor(pos, ResultAction(action)))
+      ~asked=
+        pos =>
+          Option.bind(DerivationExercise.get_stitched_opt(pos, cells), ~f=c =>
+            c.result.asked
+          ),
+      ~dispatch=
+        (pos, action) =>
+          schedule_action(Editor(pos, ResultAction(action))),
     );
     /* The following section pulls statics back from cells into the editors
        There are many ad-hoc things about this code, including the fact that

@@ -279,8 +279,12 @@ module Update = {
         model.cells,
       );
     EvalRequest.send(
-      requests, ~pos_of_key=Tutorial.pos_of_key, ~dispatch=(pos, action) =>
-      schedule_action(Editor(pos, ResultAction(action)))
+      requests,
+      ~pos_of_key=Tutorial.pos_of_key,
+      ~asked=pos => Tutorial.get_stitched(pos, cells).result.asked,
+      ~dispatch=
+        (pos, action) =>
+          schedule_action(Editor(pos, ResultAction(action))),
     );
     /* The following section pulls statics back from cells into the editors
        There are many ad-hoc things about this code, including the fact that

@@ -21,6 +21,8 @@ type latest = {
   request: Request.t,
   callbacks,
   ack_retries: int,
+  /* The request_id that originally asked for each key in [request.batch]. */
+  owners: list((key, int)),
 };
 
 /* The live worker's latest coverage, and the last from each worker
@@ -264,32 +266,44 @@ let rec start_ack_timeout = (~cold_start, latest) => {
   );
 };
 
+let owner_of = (prev: latest, key: key): int =>
+  List.Assoc.find(prev.owners, key, ~equal=String.equal)
+  |> Option.value(~default=prev.request.request_id);
+
 /* A request supersedes the one in flight only for the keys it carries:
-   the rest of the old batch rides along, its replies still going to the
-   old callbacks. Otherwise a cell whose inputs have not changed since
-   never hears back (Next onto a task slide: the slide's Auto Probe
-   default re-requests YourImpl alone, and HiddenTests stayed empty).
+   the rest of the old batch rides along when its cell still owns that
+   request, its replies still going to the old callbacks. Otherwise a cell
+   whose inputs have not changed since never hears back (Next onto a task
+   slide: the slide's Auto Probe default re-requests YourImpl alone, and
+   HiddenTests stayed empty), while a cell whose request was cleared (such
+   as a hidden theorem goal) is dropped rather than holding back the batch.
 
    The old callbacks answer with the old request's number (EvalRequest), as
    they must: it is the one that a carried cell has kept. */
 let supersede =
-    (prev: option(latest), batch: Request.batch, callbacks: callbacks)
-    : (Request.batch, callbacks) =>
+    (
+      ~keep=(_, _) => true,
+      prev: option(latest),
+      ~request_id: int,
+      batch: Request.batch,
+      callbacks: callbacks,
+    )
+    : (Request.batch, callbacks, list((key, int))) => {
+  let fresh_owners = List.map(batch, ~f=((key, _)) => (key, request_id));
   switch (prev) {
-  | None => (batch, callbacks)
+  | None => (batch, callbacks, fresh_owners)
   | Some(prev) =>
-    /* Invariant: a key is absent from [batch] only because its inputs did not
-       change, so the old request's expr/prev for it are still current. A
-       caller that omits a cell for any other reason (say, after an edit)
-       would get the stale value evaluated and delivered as if fresh. */
     let carried =
       List.filter(prev.request.batch, ~f=((key, _)) =>
         !List.Assoc.mem(batch, key, ~equal=String.equal)
+        && keep(key, owner_of(prev, key))
       );
     switch (carried) {
-    | [] => (batch, callbacks)
+    | [] => (batch, callbacks, fresh_owners)
     | [_, ..._] =>
       let is_old = key => List.Assoc.mem(carried, key, ~equal=String.equal);
+      let carried_owners =
+        List.map(carried, ~f=((key, _)) => (key, owner_of(prev, key)));
       let split = (old_f, new_f, items) => {
         let (old, fresh) =
           List.partition_tf(items, ~f=((key, _)) => is_old(key));
@@ -312,13 +326,16 @@ let supersede =
               update,
             ),
         },
+        fresh_owners @ carried_owners,
       );
     };
   };
+};
 
 let request =
     (
       request: Request.t,
+      ~keep: (key, int) => bool,
       ~on_result: Response.t => unit,
       ~on_timeout: Request.batch => unit,
       ~on_ack: Request.batch => unit,
@@ -326,9 +343,11 @@ let request =
     )
     : unit => {
   clear_timeouts();
-  let (batch, callbacks) =
+  let (batch, callbacks, owners) =
     supersede(
+      ~keep,
       latest_request^,
+      ~request_id=request.request_id,
       request.batch,
       {
         on_result,
@@ -352,6 +371,7 @@ let request =
     request,
     callbacks,
     ack_retries: 0,
+    owners,
   };
   latest_request := Some(latest);
   post_evaluate(get_worker(), latest.request);

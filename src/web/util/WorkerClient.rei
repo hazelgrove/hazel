@@ -9,6 +9,7 @@ type latest = {
   request: WorkerServer.Request.t,
   callbacks,
   ack_retries: int,
+  owners: list((WorkerServer.key, int)),
 };
 let worker_coverage: unit => list(string);
 let latest_request: ref(option(latest));
@@ -45,11 +46,18 @@ let get_worker:
     ),
   );
 let supersede:
-  (option(latest), WorkerServer.Request.batch, callbacks) =>
-  (WorkerServer.Request.batch, callbacks);
+  (
+    ~keep: (WorkerServer.key, int) => bool=?,
+    option(latest),
+    ~request_id: int,
+    WorkerServer.Request.batch,
+    callbacks
+  ) =>
+  (WorkerServer.Request.batch, callbacks, list((WorkerServer.key, int)));
 let request:
   (
     WorkerServer.Request.t,
+    ~keep: (WorkerServer.key, int) => bool,
     ~on_result: WorkerServer.Response.t => unit,
     ~on_timeout: WorkerServer.Request.batch => unit,
     ~on_ack: WorkerServer.Request.batch => unit,

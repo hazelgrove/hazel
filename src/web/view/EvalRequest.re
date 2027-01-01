@@ -17,7 +17,7 @@ let queue = (t: t, key, value) => {
   request_id;
 };
 
-let send = (t: t, ~pos_of_key, ~dispatch) =>
+let send = (t: t, ~pos_of_key, ~asked, ~dispatch) =>
   switch (t^) {
   | None => ()
   | Some({ request_id, batch }) =>
@@ -31,6 +31,9 @@ let send = (t: t, ~pos_of_key, ~dispatch) =>
         request_id,
         batch: List.rev(batch),
       },
+      ~keep=
+        (key, owner_id) =>
+          Option.equal(Int.equal, asked(pos_of_key(key)), Some(owner_id)),
       ~on_result=
         List.iter(~f=((key, result)) =>
           answer(
@@ -52,7 +55,6 @@ let send = (t: t, ~pos_of_key, ~dispatch) =>
           answer(key, UpdateResult(ResultFail(Timeout)))
         ),
       ~on_ack=List.iter(~f=((key, _)) => answer(key, StartStreamingEval)),
-      ~on_stream=(key, stream) =>
-      answer(key, MergeStreamingEval(stream))
+      ~on_stream=(key, stream) => answer(key, MergeStreamingEval(stream)),
     );
   };

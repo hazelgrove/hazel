@@ -14,6 +14,7 @@ let send:
   (
     t,
     ~pos_of_key: WorkerServer.key => 'pos,
+    ~asked: 'pos => option(int),
     ~dispatch: ('pos, EvalResult.Update.t) => unit
   ) =>
   unit;
