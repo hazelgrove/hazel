@@ -315,7 +315,8 @@ let place_row_item = (row, el: Js.t(Dom_html.element)) => {
         write();
       },
     )
-  | _ =>
+  | Some(_)
+  | None =>
     Some(
       () => {
         el##.classList##remove(edge);
