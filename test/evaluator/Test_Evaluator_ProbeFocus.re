@@ -279,7 +279,7 @@ let only_value_probes_select = (ed: editor, { kinds, auto, steps, _ }) => {
         fail("a click on a type probe changed the sample focus");
       };
       m;
-    | (_, []) =>
+    | (Probe, []) =>
       QuickAndSlow.reach(empty_clicks);
       if (Option.exists(focus_of(m).anchor, ~f=r => Id.equal(r.probe_id, id))) {
         fail("an unevaluated probe selected a call");
