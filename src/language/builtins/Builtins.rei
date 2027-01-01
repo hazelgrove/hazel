@@ -1,3 +1,5 @@
+/* Builtin definitions and the initial environments for Hazel programs. */
+
 /* Every builtin is built once, at startup, and shared after that. */
 let fn_of: BuiltinFun.t => BuiltinsUtil.fn;
 let builtins: list(BuiltinsUtil.builtin);

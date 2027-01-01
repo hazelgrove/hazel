@@ -29,6 +29,8 @@ type ColorOverrides = ^^fold((
   `chrome-faint-text` = ColorValue,
   `chrome-toggle-track` = ColorValue,
   `editor-cell` = ColorValue,
+  # hue of surface-1, shared with the high-contrast scheme #
+  `surface-hue` = Float,
   # the sort plate's chroma factor, and the lightness it is pinned to #
   `cursor-tint` = Float, `cursor-level` = Float,
   # the lightness the stepper's next-step plate is pinned to #
@@ -80,12 +82,17 @@ let wash(c, t, sat) = at(color_saturate(c, sat), t) in
 let code_l = color_lightness(p.`code-background`) in
 let on_code(c, t, sat) =
   toward(code_l, color_saturate(c, sat), t) in
-# the plate behind an indicated tile: the sort's own hue, desaturated #
-# and pinned to one lightness. All three sorts share the pair. #
 # sample text: its shared place on the axis, moved on toward the ink by #
 # the scheme's own amount #
 let probe_text(c, t, sat) =
   wash(c, t +. (1. -. t) *. role.`probe-text-toward-ink`, sat) in
+# Add chroma even to a gray high-contrast surface. At the same hue and #
+# lightness, twice the chroma of a halfway mix is the sum. #
+let tint_surface(c, by) =
+  let tint = Oklch(color_lightness(c), by, role.`surface-hue`) in
+  color_saturate(color_mix(c, tint, 0.5), 2.) in
+# the plate behind an indicated tile: the sort's own hue, desaturated #
+# and pinned to one lightness. All three sorts share the pair. #
 let sort_plate(c) =
   color_with_lightness(
     color_saturate(c, role.`cursor-tint`), role.`cursor-level`) in
@@ -139,7 +146,7 @@ let sort_plate(c) =
       `type-pattern` = sort_plate(p.`type-pattern`),
       `label` = sort_plate(p.`label`),
       `derivation` = wash(p.`success`, 0.04, 0.25),
-      `module` = wash(p.`label`, 0.04, 0.25),
+      `module` = color_rotate(tint_surface(p.`surface-2`, 0.02), 25.),
       `signature` = wash(p.`type`, 0.04, 0.25),
       `module-pattern` = wash(p.`pattern`, 0.04, 0.25)
     ),
@@ -256,6 +263,7 @@ let light_roles(p : ColorPalette) : ColorOverrides = ^^fold((
   `chrome-faint-text` = p.`frame-1`,
   `chrome-toggle-track` = p.`frame-3`,
   `editor-cell` = p.`code-background`,
+  `surface-hue` = 90.,
   `cursor-tint` = 0.25,
   `cursor-level` = 95.,
   `step-next-level` = 85.,
@@ -338,6 +346,7 @@ let dark_roles(p : ColorPalette) : ColorOverrides = ^^fold((
   `chrome-toggle-track` = p.`frame-3`,
   `editor-cell` =
   color_with_lightness(color_saturate(p.`code-background`, 4. /. 3.), 30.),
+  `surface-hue` = 250.,
   `cursor-tint` = 0.3333,
   `cursor-level` = 40.,
   `step-next-level` = 31.,
@@ -940,9 +949,15 @@ let students
   ] = ([("Bob", 12, "blue"), ("Alice", 17, "green"), ("Eve", 13, "red")]) in
 let incorrect =
   # No static error. Dynamic error `undefined.favorite_color`#
-  nth(tfilter@<Student>(students, fun r -> r.name == "Alice"), 1).favorite_color in
+  nth(
+    tfilter@<Student>(students, fun r -> r.name == "Alice"),
+    1
+  ).favorite_color in
 let correct =
-  nth(tfilter@<Student>(students, fun r -> r.name == "Alice"), 0).favorite_color in
+  nth(
+    tfilter@<Student>(students, fun r -> r.name == "Alice"),
+    0
+  ).favorite_color in
 test correct == "green" end
 === errors-using-tables-midfinal.hz
 type Image = ? in
@@ -1095,7 +1110,7 @@ let result =
 result
 === example-programs-groupbyretentive.hz
 let get_value = fun (r : ?, label : String) ->
-  find(to_lvs(r), fun e ->e.label ==label).value in
+  find(to_lvs(r), fun e -> e.label == label).value in
 let add_rows = typfun row -> fun (r : row, rs : [row]) -> rs @ [r] in
 let add_col = fun (t : [?], c : String, vs : [?]) ->
   zip(t, vs) |> map(_, fun (r, v) -> from_lvs(to_lvs(r) @ [(c, v)])) in
@@ -1108,7 +1123,10 @@ let table_of_column = fun c, vs ->
   let t1 = add_rows@<?>(empty_table, map(vs, fun _ -> ())) in
   add_col(t1, c, vs) in
 let get_col = fun (t, c : String) ->
-  map(t, fun r -> to_lvs(r) |> find(_, fun label=l, value=v -> l == c)).value in
+  map(
+    t,
+    fun r -> to_lvs(r) |> find(_, fun label = l, value = v -> l == c)
+  ).value in
 let group_by_retentive = fun t, c ->
   let keys = get_col(t, c) |> remove_duplicates |> table_of_column("key", _) in
   let make_group = fun kr ->
@@ -1138,7 +1156,7 @@ let gradebook
 group_by_retentive(gradebook, "name")
 === example-programs-groupbysubtractive.hz
 let get_value = fun (r : ?, label : String) ->
-  find(to_lvs(r), fun e ->e.label == label).value in
+  find(to_lvs(r), fun e -> e.label == label).value in
 let add_rows = typfun row -> fun (r : row, rs : [row]) -> rs @ [r] in
 let add_col = fun (t : [?], c : String, vs : [?]) ->
   zip(t, vs) |> map(_, fun (r, v) -> from_lvs(to_lvs(r) @ [(c, v)])) in
@@ -1158,7 +1176,10 @@ let table_of_column = fun c, vs ->
   let t1 = add_rows@<?>(empty_table, map(vs, fun _ -> ())) in
   add_col(t1, c, vs) in
 let get_col = fun (t, c : String) ->
-  map(t, fun r -> to_lvs(r) |> find(_, fun (label=l, value=v) -> l == c)).value in
+  map(
+    t,
+    fun r -> to_lvs(r) |> find(_, fun (label = l, value = v) -> l == c)
+  ).value in
 let group_by_subtractive = fun t, c ->
   let keys = get_col(t, c) |> remove_duplicates |> table_of_column("key", _) in
   let make_group = fun kr ->
@@ -1609,7 +1630,10 @@ let ensures = [
 ] in
 # This is just the projection operator `.` If you use it directly you get the non-length requires/ensures constraints #
 let get_column2 = fun (t, c : String) ->
-  map(t, fun r -> to_lvs(r) |> find(_, fun label=l, value=v -> l == c)).value in
+  map(
+    t,
+    fun r -> to_lvs(r) |> find(_, fun label = l, value = v -> l == c)
+  ).value in
 # Examples #
 test get_column2(students, "name") == ["Bob", "Alice", "Eve"] end;
 test get_column2(students, "age") == [12, 17, 13] end;
@@ -1636,7 +1660,7 @@ let get_value = fun (r, c : String) ->
 test get_value((name = "Bob", age = 12), "name") == Some("Bob") end;
 test get_value((name = "Bob", age = 12), "age") == Some(12) end;
 # Using projection #
-test (name= "Bob", age=12).name == "Bob" end;
+test (name = "Bob", age = 12).name == "Bob" end;
 ?
 === table-api-aggregate-bin.hz
 type GradebookEntry = (
@@ -3231,7 +3255,10 @@ let int_compare = fun (first, second) ->
 # Idiomatically I think we would do this with a implicit comparator on tuples and then project them #
 let sort_by_columns = typfun r ->
   let get_values = fun (r, c : [String]) ->
-    (let entries = to_lvs(r) in filter_map(c, fun c -> find_opt(entries, fun (label=l, value=v) -> c == l))).value in
+    (
+      let entries = to_lvs(r) in
+      filter_map(c, fun c -> find_opt(entries, fun (label = l, value = v) -> c == l))
+    ).value in
   fun (t : [?], c : [String]) ->
     sort(
       (
@@ -3285,7 +3312,7 @@ let ensures = [
 # Idiomatically I think we would do this with a implicit comparator on tuples and then project them #
 # This could be done in a typesafe way if a function was passed to do the projection #
 let get_value = fun (r, c : String) ->
-  (to_lvs(r) |> find(_, fun (label=l, value=v) -> l == c)).value in
+  (to_lvs(r) |> find(_, fun (label = l, value = v) -> l == c)).value in
 let tsort = typfun r ->
   fun (t : [?], c : String, b : Bool) ->
     let sorted =
@@ -4958,105 +4985,32 @@ let slider_val = ^^livelit(^slider(85)) in
 # Internal Model: Int                                           #
 let current_mood = ^^livelit(^emotion(0)) in
 
-=== modules.hz
-# MODULES #
+=== module-signatures.hz
+# MODULE SIGNATURES #
 
-# Modules use curly-brace syntax with semicolon-separated items. #
-# The `module` keyword supports capitalized module names. #
-# Modules are syntactic sugar for labeled tuples. #
+# See Modules for an introduction. This slide covers signature details and errors. #
 
-# A. MODULE CONSTRUCTION AND ACCESS #
+# 1. SIGNATURE DETAILS #
 
-# 1. Defining and accessing a module #
-module Geometry = {
-  type Point = (Int, Int);
-  type Distance = Int;
-  let origin : Point = (0, 0);
-  let manhattan = fun (x, y) : Point -> x + y
-} in
+# Write a signature in curly braces in type position. #
+# { let name : Type; type T = Type; module Name : Type } #
+# Name can have any type, including another signature. #
+# A final `;` leaves a hole that can declare more members. #
+# To keep only x, write { let x : Int } with no final `;`. #
 
-let pt : Geometry.Point = (3, 4) in
-let dist : Geometry.Distance = Geometry.manhattan(pt) in
-
-# 2. Empty module #
-module Empty = {} in
-
-# 3. Lowercase `let` works too #
-let colors = {
-  let red = 1;
-  let green = 2;
-  let blue = 3
-} in
-let r = colors.red in
-
-# 4. Later bindings can reference earlier ones #
-module Counter = {
-  let start = 0;
-  let next = start + 1;
-  let after = next + 1
-} in
-
-# 5. Shadowing: last binding wins #
-module M = {
-  let x = 1;
-  let x = "hello"
-} in
-
-# 6. Test assertion inside a module #
-module M = {
-  test 1 + 1 == 2 end;
-  let result = 99
-} in
-
-# B. QUALIFIED TYPE ACCESS #
-
-# 7. Type aliases are accessible via dot notation in types #
-module Units = {
-  type Meters = Int;
-  type Seconds = Int
-} in
-let height : Units.Meters = 170 in
-let duration : Units.Seconds = 60 in
-
-# 8. Nested modules and nested type access #
-module Outer = {
-  module Inner = {
-    type T = Bool;
-    let value = true
-  }
-} in
-let b : Outer.Inner.T = Outer.Inner.value in
-
-# 9. Module aliasing propagates type exports #
-module Base = {type Id = Int} in
-module App = {
-  module Db = Base;
-  type UserId = Db.Id
-} in
-let uid : App.Db.Id = 42 in
-let uid2 : App.UserId = uid in
-
-# 10. Variable aliasing propagates type exports too #
-module M = {type T = Int} in
-let n = M in
-let x : n.T = 5 in
-
-# 11. Error: nonexistent type member #
-module M = {type Real = Int} in
-let bad : M.Fake = 1 in
-
-# C. MODULE SIGNATURES #
-
-# Signatures use curly-brace syntax in type position: #
-# { let name : Type; type T = Type; module Name : Signature } #
-
-# 12. Module matching its signature #
-module M : {let x : Int} = {let x = 42} in
-
-# 13. Empty signature #
+# Empty signature #
 module M : {} = {} in
 
-# A module declared in a signature #
+# Type members in a signature are checked #
+module M : {
+  type T = Int;
+  let x : T
+} = {
+  type T = Int;
+  let x = 4
+} in
+
+# Nested module declared in a signature #
 module Outer : {
   module Inner : {let x : Int};
   let y : Int
@@ -5066,10 +5020,15 @@ module Outer : {
 } in
 let v = Outer.Inner.x + Outer.y in
 
-# 14. Error: member type doesn't match signature #
+# Lowercase nested module in a signature #
+let outer : {let inner : {let x : Int}} = {let inner = {let x = 1}} in
+
+# 2. SIGNATURE ERRORS #
+
+# Error: member type doesn't match signature #
 module M : {let x : Int} = {let x = true} in
 
-# 15. Error: one matching, one non-matching member #
+# Error: one matching, one non-matching member #
 module M : {
   let x : Int;
   let y : Bool
@@ -5078,7 +5037,7 @@ module M : {
   let y = 2
 } in
 
-# 16. Error: module is missing a required member #
+# Error: module is missing a required member #
 module M : {
   let x : Int;
   let y : Bool;
@@ -5088,83 +5047,436 @@ module M : {
   let y = true
 } in
 
-# 17. Error: empty module missing all members #
+# Error: a nested module missing a member #
+module Outer : {
+  module Inner : {
+    let x : Int;
+    let y : Int
+  }
+} = {module Inner = {let x = 1}} in
+
+# Error: a destructured member with the wrong type #
+module P : {
+  let a : Int;
+  let b : Int
+} = {let (a, b) = (1, "s")} in
+
+# A hole binder may still bind the missing member: nothing is reported #
+module M : {
+  let x : Int;
+  let y : Int
+} = {
+  let x = 1;
+  let ? = 2
+} in
+
+# Error: empty module missing all members #
 module M : {
   let x : Int;
   let y : Bool
 } =
   {} in
 
-# Module sig as alias #
-type MT = {let x : Int} in
-let _ : MT = {let x = 4} in
-
-# D. SUGAR & LIMITATIONS #
-
-# Modules are syntactic sugar for labeled tuples. #
-# Module signatures are sugar for labeled tuple types. #
-
-# 18. Module values are labeled tuples #
-test () == {} end;
-test (x = 1) == {let x = 1} end;
-test
-  (
-    x = 1,
-    y = true
-  ) == {
-    let x = 1;
-    let y = true
-  } end;
-
-# 19. Signatures and tuple types are interchangeable #
-module Mm : {let x : Int} = {let x = 1} in
-let mt : {let x : Int} = (x = 1) in
-let tm : (x = Int) = {let x = 1} in
-let tt : (x = Int) = (x = 1) in
-
-# 20. Type errors work regardless of which sugar is used #
-module Mm : {let x : Int} = {let x = true} in
-let mt : {let x : Int} = (x = true) in
-let tm : (x = Int) = {let x = true} in
-let tt : (x = Int) = (x = true) in
-
-# No width subtyping yet: signatures must be precise. #
-
-# 21. Error: extra member not allowed by signature #
-module M : {
-  let x
-  : Int
-} = {
-  let x = 1;
-  let y = 2
-} in
-
-# 22. Error: extra member not allowed by empty signature #
-module M : {} = {let x = 1} in
-
-# 23. Items of a signature can name the types declared above them. #
-# Error: y is no Int #
-module M : {
-  type T = Int;
-  let x : T;
-  let y : T
-} = {
-  let x = 4;
-  let y = true
-} in
-
-# Limitation: the module is not checked to define the signature's types #
+# Error: type member differs from the signature's #
 module M : {
   type T = Int;
   let x : T
-} = {let x = 4} in
+} = {
+  type T = Bool;
+  let x = true
+} in
 
-# 24. Error: a member of another name than the signature's #
+# Error: a member declared twice in a signature #
+let d : {
+  let x : Int;
+  let x : Bool
+} = {let x = 1} in
+
+# Error: a signature declares a member by name #
+let e : {let (a, b) : (Int, Int)} = {} in
+
+# Error: a hole-typed member is still required #
 let m : {let x : ?} = {let y = 1} in
 
-# 25. Error: a tuple written with another label than the expected one #
-let m : (x = ?) = (y = 1) in
+# A type variable passed into a signature that declares a type member #
+# of the same name keeps its meaning: the member does not capture it. #
+let f
+  : poly a -> {
+    type X = Int;
+    let v : a -> Int
+  } =
+  typfun a -> {
+    type X = Int;
+    let v = fun x -> 1
+  } in
+let g = typfun X -> f@<X> in
 
+# 3. MEMBERS A SIGNATURE DOES NOT LIST #
+
+# A module written out as an argument may have extra members. #
+let greet = fun (m : {let name : String}) -> "hello " ++ m.name in
+let g1 =
+  greet(
+    {
+      let first = "Ada";
+      let name = first ++ "!"
+    }
+  ) in
+
+# Error: a variable must have exactly the members, so that none is #
+# dropped unseen #
+module Bob = {
+  let name = "Bob";
+  let email = "bob@example.com"
+} in
+let g2 = greet(Bob) in
+
+# Writing the signature at the module leaves out the others #
+let g3 = greet(Bob : {let name : String}) in
+module Named : {let name : String} = Bob in
+let g4 = greet(Named) in
+
+# Bob keeps all of its own #
+let e = Bob.email in
+
+# 4. TYPES THAT LOSE THEIR NAME #
+
+# An abstract type is named after its module, as in A.T. A value can #
+# outlive that name. Hazel still knows its type, but there is no way left #
+# to write it. #
+type Key = {
+  type T;
+  let make : Int -> T;
+  let read : T -> Int
+} in
+module A
+  : Key = {
+  type T = Int;
+  let make(n) = n;
+  let read(k) = k
+} in
+
+# Local exists only inside this definition. The cursor inspector shows #
+# the type of lost with a name like Local~1a2.T. #
+let lost =
+  module Local : Key = A in
+  Local.make(1) in
+
+# Error: no module in scope has this type, so nothing can read it #
+let k1 = A.read(lost) in
+
+# If the module has another name that is still in scope, nothing is lost #
+let kept =
+  module Local = A in
+  Local.make(1) in
+let k2 = A.read(kept) in
+
+# Return the module together with the value to keep the type usable #
+let (m, key) =
+  module Local : Key = A in
+  (Local, Local.make(1)) in
+let k3 = m.read(key) in
+
+# A shadowed module has lost its name too #
+module B : Key = A in
+let old = B.make(1) in
+module B : Key = A in
+
+# Error: B is the second module here, and old belongs to the first #
+let k4 = B.read(old) in
+
+# Error: each call of a function makes a new Local, so its types must not #
+# leave the function #
+let f1 = fun (n : Int) ->
+  module Local : Key = A in
+  Local.make(n) in
+
+# Error: the same holds for the types of a parameter #
+let f2 = fun (k : Key) -> k.make(1) in
+
+# The module can leave the function together with the value #
+let f3 = fun (n : Int) ->
+  module Local : Key = A in
+  {
+    module M = Local;
+    let key = Local.make(n)
+  } in
+let p = f3(1) in
+let k5 = p.M.read(p.key) in
+
+# Error: another call gives another module #
+let k6 = p.M.read(f3(2).key) in
+
+=== modules.hz
+# MODULES #
+
+# 1. MODULES #
+
+# A module groups definitions. Write them in braces, separated by semicolons. #
+# Use a dot to refer to a member from outside. #
+module Geometry = {
+  type Point = (Int, Int);
+  let origin : Point = (0, 0);
+  let add(p : Point, q : Point) =
+    let (x1, y1) = p in
+    let (x2, y2) = q in
+    (x1 + x2, y1 + y2)
+} in
+
+# Point is a type member, so Geometry.Point is a type. #
+let p : Geometry.Point = (3, 4) in
+test Geometry.add(p, Geometry.add(p, Geometry.origin)) == (6, 8) end;
+
+# A module can define a sum type. Its constructors are members too. #
+module Shape = {
+  type T = + Circle(Int) + Rect(Int, Int);
+  let area(s : T) =
+    case s
+    | Circle(r) => 3 * r * r
+    | Rect(w, h) => w * h
+    end
+} in
+let s : Shape.T = Shape.Rect(2, 5) in
+test Shape.area(s) == 10 end;
+
+# Modules can be nested. #
+module Units = {
+  module Length = {
+    type T = Int;
+    let km(n : Int) : T = n * 1000
+  };
+  let marathon = Length.km(42) + 195
+} in
+let distance : Units.Length.T = Units.marathon in
+
+# 2. SIGNATURES #
+
+# The type of a module is called a signature. It lists the members and #
+# their types. A signature can be given a name, like any other type. #
+type Stack = {
+  let empty : [Int];
+  let push : (Int, [Int]) -> [Int]
+} in
+module ListStack
+  : Stack = {
+  let count = 0;
+  let empty = [];
+  let push(x, s) = x :: s
+} in
+test ListStack.push(1, ListStack.empty) == [1] end;
+
+# Stack does not list count, so count is private. This is an error. #
+let error1 = ListStack.count in
+
+# 3. ABSTRACT TYPES #
+
+# A signature can declare a type without saying what it is. #
+# This is an abstract type. #
+type Counter = {
+  type T;
+  let start : T;
+  let next : T -> T;
+  let read : T -> Int
+} in
+module A
+  : Counter = {
+  type T = Int;
+  let start = 0;
+  let next(n) = n + 1;
+  let read(n) = n
+} in
+
+# Inside A, the type T is Int. Outside, A.T is some type that we know #
+# nothing about. We can pass A.start to A.next and A.read. #
+let one : A.T = A.next(A.start) in
+test A.read(one) == 1 end;
+
+# But we cannot add 1 to it. This is an error. #
+let error2 = A.start + 1 in
+
+# 4. ALIASES AND NEW ABSTRACT TYPES #
+
+# B is a second name for A. The types A.T and B.T are the same. #
+module B = A in
+test B.read(one) == 1 end;
+
+# The annotation makes T abstract again, so Other.T is a new type. #
+# Other.read does not accept a value of type A.T. This is an error. #
+module Other : Counter = A in
+let error3 = Other.read(one) in
+
+# 5. MODULES ARE VALUES #
+
+# A function can take a module as an argument. In the pattern of a let #
+# or a fun, use a lowercase name. A capitalized one is a constructor. #
+let count_to_two = fun (c : Counter) -> c.read(c.next(c.next(c.start))) in
+test count_to_two(A) == 2 end;
+
+# An if can choose between two modules. #
+module Tens
+  : Counter = {
+  type T = Int;
+  let start = 0;
+  let next(n) = n + 10;
+  let read(n) = n
+} in
+let c = if true then Tens else A in
+test c.read(c.next(c.start)) == 10 end;
+
+# 6. COERCION INSTEAD OF SUBTYPING #
+
+# Hazel has no subtyping on signatures. A function that expects a #
+# Counter needs a module with exactly this signature. #
+# N defines T in its signature, and Counter leaves it abstract. #
+module N = {
+  type T = Int;
+  let start = 5;
+  let next(n : Int) = n + 1;
+  let read(n : Int) = n
+} in
+
+# A type annotation coerces N to the signature Counter. #
+# A coercion can make types abstract and leave out members. #
+test count_to_two(N : Counter) == 7 end;
+
+# Without it, the call is an error. #
+let error4 = count_to_two(N) in
+
+# 7. MODULE FUNCTIONS #
+
+# A function can also return a module. Double takes a counter and #
+# returns one whose next calls the next of the first one twice. #
+module Double(X : Counter)
+  : Counter = {
+  type T = X.T;
+  let start = X.start;
+  let next(t) = X.next(X.next(t));
+  let read = X.read
+} in
+module D = Double(A) in
+test D.read(D.next(D.start)) == 2 end;
+
+# 8. SIGNATURES WITH PARAMETERS #
+
+# Order(a) is the signature of modules that can compare two values #
+# of type a. #
+type Order(a) = {let less : (a, a) -> Bool} in
+module Up : Order(Int) = {let less(x, y) = x < y} in
+
+# max works for every type that has an ordering. A lowercase type name #
+# that is not defined, like a here, becomes a type parameter. #
+# In a call, @<Int> passes the type Int for it. #
+let max(o : Order(a), x : a, y : a) = if o.less(x, y) then y else x in
+test max@<Int>(Up, 3, 5) == 5 end;
+
+# 9. MODULE FUNCTIONS WITH TYPE PARAMETERS #
+
+# Sorted makes sorted lists of any element type, given an ordering. #
+# T is abstract, so other code can build a T only with empty and insert. #
+# If less is an ordering, every T is sorted. #
+module Sorted(
+  O
+  : Order(a)
+) : {
+  type T;
+  let empty : T;
+  let insert : (a, T) -> T;
+  let to_list : T -> [a]
+} = {
+  type T = [a];
+  let empty = [];
+  let insert(x, t) =
+    case t
+    | [] => [x]
+    | y :: rest => if O.less(x, y) then x :: t else y :: insert(x, rest)
+    end;
+  let to_list(t) = t
+} in
+module Ints = Sorted@<Int>(Up) in
+let sorted = Ints.insert(3, Ints.insert(5, Ints.insert(4, Ints.empty))) in
+test Ints.to_list(sorted) == [3, 4, 5] end;
+
+# Separate several parameters by commas. Table adds up the values that #
+# are stored under the same key. #
+type Key(k) = {let same : (k, k) -> Bool} in
+type Sum(
+  v
+) = {
+  let zero : v;
+  let plus : (v, v) -> v
+} in
+module Table(
+  K : Key(k),
+  V : Sum(v)
+) : {
+  type T;
+  let empty : T;
+  let add : (T, k, v) -> T;
+  let total : (T, k) -> v
+} = {
+  type T = [(k, v)];
+  let empty = [];
+  let add(t, key, value) = (key, value) :: t;
+  let total(t, key) =
+    case t
+    | [] => V.zero
+    | (k1, v1) :: rest =>
+      if K.same(k1, key) then V.plus(v1, total(rest, key)) else total(rest, key)
+    end
+} in
+module Name = {let same(a : String, b : String) = a == b} in
+module Price = {
+  let zero = 0;
+  let plus(a : Int, b : Int) = a + b
+} in
+module Bill = Table@<String, Int>(Name, Price) in
+let bill = Bill.add(Bill.add(Bill.empty, "tea", 3), "tea", 4) in
+test Bill.total(bill, "tea") == 7 end;
+
+# 10. THE TYPES OF AN APPLICATION #
+
+# The result of Sorted@<Int>(Up) is a module. Its type member T is #
+# written Sorted@<Int>(Up).T. Applying a module function twice to the #
+# same arguments gives the same types. #
+let again : Sorted@<Int>(Up).T = sorted in
+test Sorted@<Int>(Up).to_list(again) == [3, 4, 5] end;
+
+# Another argument gives another type. This is an error. #
+module Down : Order(Int) = {let less(x, y) = y < x} in
+let error5 = Sorted@<Int>(Down).to_list(sorted) in
+
+# 11. ONE DOT OR TWO #
+
+# In a type, one dot selects a type from a module. Two dots select a #
+# component from a type. #
+type Person = (name = String, age = Int) in
+let alice : Person = (name = "Alice", age = 41) in
+let next_year : Person..age = alice.age + 1 in
+test next_year == 42 end;
+
+# 12. SCOPE AND SHADOWING #
+
+# A type stays the same when its name goes out of scope or is shadowed. #
+# Hazel finds another name for it. Put the cursor on a variable and look #
+# at the cursor inspector to see its type. #
+
+# Alias exists only inside this definition. two has type A.T. #
+let two =
+  module Alias = A in
+  Alias.next(one) in
+test A.read(two) == 2 end;
+
+# The module and the value leave its scope together. The module is now #
+# called m, so three has type m.T. #
+let (m, three) =
+  module Local : Counter = A in
+  (Local, Local.next(Local.next(Local.next(Local.start)))) in
+test m.read(three) == 3 end;
+
+# This A shadows the first one. The type of one is now shown as B.T. #
+module A : Counter = Tens in
+test B.read(one) == 1 end;
+test A.read(A.next(A.start)) == 10 end
 === polymorphism.hz
 # POLYMORPHISM #
 
@@ -5188,8 +5500,9 @@ test id@<String>("hi") == "hi" end;
 # 3. Instantiation gives an ordinary value; id(1) without it is an error #
 let id_int : Int -> Int = id@<Int> in
 
-# 4. Without a poly annotation, annotate parameters with the type variable #
-let id2 = typfun a -> fun x : a -> x in # id2 : poly a -> a -> a #
+# 4. Write the type parameter where the call supplies its type. #
+# This means let id2 = typfun a -> fun x : a -> x #
+let id2@<a>(x : a) = x in # id2 : poly a -> a -> a #
 test id2@<Bool>(true) end;
 
 # 5. Inside typfun a, a is abstract: x : a supports no Int or String #
@@ -5865,7 +6178,7 @@ let counts : [String] -> [(String, Int)] = ^^fold(fun elems -> case elems
 end) in
 # Show counts for each species#
 let sighting_counts =
-  filter(lvs, fun (label=_l, value=v) -> v).label
+  filter(lvs, fun (label = _l, value = v) -> v).label
   |> sort(fun (a, b) -> string_compare(a, b), _)
   |> counts in
 sighting_counts;
@@ -5974,9 +6287,9 @@ people.age;
 people.name;
 # --- Type-level operators for projection and extension --- #
 
-# Type-level projection mirrors expression-level projection #
-let name_only : Person.favorite_color = "Red" in
-let age_only : Person.age = 30 in
+# Use two dots to select a type from Person, and one to select a value from alice #
+let name_only : Person..favorite_color = "Red" in
+let age_only : Person..age = 30 in
 
 # Type-level extension mirrors expression-level extension #
 type Base = (a = Int, b = Int, Int) in
@@ -6002,7 +6315,7 @@ let entries
   ] = [("strength", 10), ("agility", 8), ("intelligence", 7)] in
 let reconstructed = from_lvs(entries) in
 reconstructed;
-# Edge case: duplicate labels in from_lvs (projection is stuck) #
+# Edge case: no tuple has a label twice, so this from_lvs is stuck #
 ^^fold((
   let entries_with_dupes : [(label=String, value=Int)] = [("x", 1), ("x", 2)] in
   let duplicate_entries = from_lvs(entries_with_dupes) in

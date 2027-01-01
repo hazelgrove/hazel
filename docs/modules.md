@@ -1,444 +1,459 @@
 # Hazel Module System
 
-## Overview
-
-Hazel's module system provides ML-style module syntax as a **syntactic gloss over labeled tuples**. Modules use curly-brace syntax with `let`, `type` and `module` definitions, but are semantically equivalent to nested definitions producing a labeled tuple value. Module type annotations use **signature syntax** (`Sig` sort) in type position.
-
-## Syntax
-
-### Module Expressions
+A module is a value, written as items in curly braces. Its type is a
+**signature**, written the same way in type position:
 
 ```
-{ let x = 1; let y = true }           -- basic module
-{ type T = Int; let x : T = 5 }       -- with type alias
-{ let a = 1; test a == 1 end }        -- with bare expression (side effect)
-{ let m = { let x = 1 }; let y = m.x } -- nested modules
-{}                                      -- empty module
+let m : { type T = Int; let x : T } = { type T = Int; let x = 1 } in m.x
 ```
 
-Modules are introduced with curly braces `{ }` containing semicolon-separated items. Each item is one of:
+A module supplies a definition for each of its types. A signature can
+publish the definition with `type T = Int` or keep it private with `type T`.
+Writing `type T = ?` leaves the definition unknown.
 
-- **`let` binding**: `let pat = exp` — binds a value
-- **`type` alias**: `type T = typ` — introduces a type alias
-- **Bare expression**: Any expression, useful for `test` assertions and side effects
+Signatures and labeled tuple types are distinct. For example, `{ let x : Int }`
+and `(x=Int)` are inconsistent. The slides `modules.hz` and `module-signatures.hz`
+in `hazel-programs/docs/reference/` give examples.
 
-### Module Type Annotations (Signatures)
-
-Signatures use the same curly-brace syntax in type position:
-
-```
-let m : { let x : Int; let y : Bool } = { let x = 1; let y = true }
-let m : { type T = Int; let x : T }   = { type T = Int; let x = 1 }
-type MSig = { let x : Int }
-let m : MSig = { let x = 1 }
-module Outer : { module Inner : { let x : Int } } = { module Inner = { let x = 1 } }
-```
-
-Signature items use `let name : Type` (note: colon, not equals) for value declarations, `type T = Type` for type aliases, and `module Name : Signature` for modules. A `module` item is read as a `let` of the same type, but its name may be capitalized. Without `: Signature`, the module may be any.
-
-### Field Access
+## Modules
 
 ```
-let m = { let x = 1; let y = 2 } in m.x   -- evaluates to 1
-let outer = { let inner = { let a = 42 } }
-in outer.inner.a                             -- evaluates to 42
+{ let x = 1; let y = true }            -- two members
+{ type T = Int; let x : T = 5 }        -- a type member
+{ let m = { let x = 1 }; let y = m.x } -- a module inside a module
+{ let a = 1; test a == 1 end }         -- an expression, for its effect
+{}                                     -- the empty module
 ```
 
-Field access uses dot notation, the same as labeled tuple access. TyDi (type-directed completion) provides autocomplete suggestions for available member names when typing after a dot, based on the inferred type of the left-hand expression. This also works for labeled tuple field access and list dot projection. Jump-to-definition (Ctrl/Cmd+click) works for module names, navigating to the module's definition site.
+Put `;` between items. A trailing `;` leaves a hole for one more item.
+In `{ let x = 1; }`, the hole can supply a missing member. A cast through
+`?` may have to wait for that item. In the signature `{ let x : Int; }`,
+the hole can declare more members, so the signature keeps them. Write
+`{ let x : Int }` to keep only `x`.
 
-### Qualified Type Access (`M.T`)
+An item can have any of these forms.
 
-Type aliases defined inside modules can be accessed in type annotations using dot notation:
+- `let pat = exp`. Each variable of the pattern is a member.
+- `type T = typ`. A type member may have parameters: `type Box(a) = (a, a)` is
+  used as `M.Box(Int)` (`docs/parameterized-types.md`).
+- `module M = exp` binds a value whose name may be capitalized. For instance,
+  `module N : Int = 1 in N` gives `1`. Ordinary patterns in `let`, `fun`, `case`
+  and `fix` read a capitalized name as a constructor. Use a lowercase name
+  to bind a module in a pattern.
+- An expression, which is run and is no member.
 
-```
-module M = { type T = Int } in
-let x : M.T = 6 in x                        -- M.T resolves to Int
+An item sees the items before it. Where several bind one name the last is the
+member, and the items between them see the earlier one.
 
-module M = { type A = Int -> Bool; type B = A } in
-let f : M.B = fun x -> x > 0 in f           -- M.B resolves to Int -> Bool
+In `{ let y = theorem t = true in 1 }`, the module exports `y` and the fact `t` stays local to the theorem’s body.
 
-module M = { module P = { type S = Int } } in
-let x : M.P.S = 5 in x                      -- nested module access
-```
+### Using constructors outside a module
 
-This works for both `module` keyword and lowercase `let` bindings:
-
-```
-let m = { type T = Int } in let y : m.T = 6 in y   -- lowercase works too
-```
-
-Module aliasing propagates type exports:
-
-```
-module Geometry = { type Point = (Int, Int) } in
-module Shapes = { module Geo = Geometry } in
-let p : Shapes.Geo.Point = (0, 1) in p      -- aliasing preserves type exports
-
-module M = { type T = Int } in
-let n = M in let x : n.T = 5 in x           -- variable aliasing works too
-```
-
-TyDi provides type-aware completions after the dot in type position — typing `Mod.` will suggest available type members like `MyType`.
-
-### Shadowing
-
-When multiple bindings use the same name, the last one wins:
-
-```
-let m = { let x = 1; let x = 2 } in m.x   -- evaluates to 2
+```hazel
+module Shape = { type T = + Circle(Int) + Dot } in
+let s = Shape.Circle(1) in
+let point : Shape.T = Dot in
+case s
+| Shape.Circle(n) => n
+| Shape.Dot => 0
+end
 ```
 
-Only the final binding for each name is exported in the module's type.
+A module exports the constructors of each sum in its signature.
+`Shape.Circle` constructs a value and also matches one in a pattern.
+The expected type `Shape.T` tells Hazel where to find a bare `Dot`.
+A local name for the sum, `type Figure = Shape.T`, also brings
+both constructors into scope. A signature that hides `T` hides
+its constructors too.
 
-### Sequential References
+A second name for `Shape` has the same constructors, as does
+a path to a result such as `make(A).Circle`. If two sums in the
+signature declare `Circle`, the later declaration supplies it.
+If a submodule also has that name, `Shape.Circle.code` follows
+the submodule. On its own `Shape.Circle` is the constructor.
 
-Later bindings can reference earlier ones in the same module:
+For a parameterized sum, the expected type can also supply the family
+for an explicit type application when no polymorphic constructor of that
+name is in scope. Both forms below give `Box(5)`.
 
-```
-let m = { let x = 1; let y = x + 1 } in m.y   -- evaluates to 2
-```
-
-### Module Keyword
-
-The `module` keyword provides a binding form that supports capitalized names:
-
-```
-module M = { let x = 1; let y = 2 } in M.x + M.y   -- evaluates to 3
-```
-
-With type annotations:
-
-```
-module M : { let x : Int } = { let x = 42 } in M.x
-module M : (x=Int) = { let x = 1 } in M.x
-```
-
-Inside module bodies:
-
-```
-{
-  module Inner = { let z = 42 };
-  let result = Inner.z
-}
+```hazel
+module M = { type Box(a) = + Box(a) } in
+let x : M.Box(Int) = Box(5) in
+let y : M.Box(Int) = Box@<Int>(5) in
+(x, y)
 ```
 
-The `module` keyword introduces a new **MPat** sort for module name patterns, which treats both lowercase and capitalized identifiers as variable bindings (not constructors). MPat supports optional type annotation with `:`.
+## Signatures
 
-`ModuleExp(mpat, def, body)` expands to `Let(pat, def, body)` during statics (same expansion model as `Module(items)`). `ModuleMod(mpat, def)` expands to `ModLet(pat, def)` inside module bodies.
+The items of a signature are `let x : typ`, `type T`, `type T = typ` and
+`module M : typ`. The latter accepts any type, including a signature.
+An item may mention the types and modules before it. A value member without
+an annotation has type `?`. A signature declares a name once. Values and modules
+share their names, and types have names of their own.
 
-## What Works
+A module that is checked against a signature has the members that the signature
+declares:
 
-| Feature                              | Status |
-| ------------------------------------ | ------ |
-| Module syntax (`{ let ... }`)        | Works  |
-| Type inference (labeled tuple types) | Works  |
-| Field access via `.`                 | Works  |
-| Type aliases inside modules          | Works  |
-| Bare expressions (side effects)      | Works  |
-| Shadowing (last binding wins)        | Works  |
-| Nested modules                       | Works  |
-| Sequential references between items  | Works  |
-| Signature syntax in type annotations | Works  |
-| Type-directed error attribution      | Works  |
-| Cursor inspector for Mod/Sig sorts   | Works  |
-| Empty module `{}`                    | Works  |
-| `module` keyword (`module M = ...`)  | Works  |
-| Capitalized module names (`M`, `Io`) | Works  |
-| MPat type annotations (`M : Sig`)    | Works  |
-| Menhir parser (all module forms)     | Works  |
-| Dot-label TyDi completion            | Works  |
-| Qualified type access (`M.T`)        | Works  |
-| Nested qualified types (`M.P.T`)     | Works  |
-| Module aliasing (`module N = M`)     | Works  |
-| Type-level dot TyDi completion       | Works  |
-| Jump-to-definition for modules       | Works  |
-| Explain-this for type projection     | Works  |
+- Each value has the declared type. A type member takes the declared number
+  of parameters and agrees with its definition if the signature gives one.
+  An error in a member is shown at its definition. Later members see the part
+  that disagrees as unknown. If two definitions take different numbers of
+  type arguments, Hazel still checks applications inside the module against
+  the number of arguments in the local definition.
+- A missing member is an error at the module.
+- A hole that could still be a member, `?` or `let ? = 1`, stands in for the
+  missing ones, so they are not reported.
 
-## Known Limitations
+### Hidden types
 
-### Modules infer Prod types, not Sig types
-
-Modules currently infer labeled tuple types, not signature types:
+A declaration `type T` tells clients that the type exists. It gives the
+module implementing the signature the choice of definition.
+A computed signature hides the same types as the signature written out.
+For example, if `type Box(s) = { type P = (a = s); module I : P..a }`,
+then `Box({ type T })` hides `I.T` just as `{ type P = (a = { type T }); module I : { type T } }` does.
 
 ```
-{ let x = 1 }   -- infers (x=Int), NOT { let x : Int }
+type Id = { type T; let make : Int -> T; let read : T -> Int } in
+module A : Id = {
+  type T = Int;
+  let make(n) = n;
+  let read(x) = x
+} in
+module B = A in
+let key : B.T = A.make(7) in B.read(key)
 ```
 
-Sig annotations in type position are desugared to labeled tuples before type checking. This means the cursor inspector shows `(x=Int, y=Bool)` rather than `{ let x : Int; let y : Bool }` for module types.
+This gives `7`. Inside `A` the checker knows the definition of `T` and
+checks `make` and `read` with it. A client can pass `key` to `A.read` or
+`B.read`. Writing `key + 1` is an error. The only name a client needs for
+the type is the path `A.T` or its equivalent `B.T`. Writing `module B : Id = A`
+in place of `module B = A` gives `B` its own hidden type. Then `A.make(7)`
+cannot serve as a `B.T`, even if both implementations chose `Int`.
 
-### No width subtyping
+A signature may declare `type T(a)` and use it as `T(Int)`. Its module must
+define a type taking one argument. If the signature also gives an equation
+such as `type V = [T(Int)]`, clients can use `A.V` as `[A.T(Int)]`.
+The signature alone cannot supply `T`, or any definition that depends on it.
+Use `A.T` through a module instead of `Id..T` through a signature.
 
-A module must have the members of its signature and no others, in any order. Each member has its own error: one that is too many, or of another type, at its name or its definition, and one that is missing at the module:
+The owner must still be available when a client uses its type. If a local
+module and one of its values leave a scope together, the value can use the
+exported name, in either order. If only the value leaves, Hazel can show it
+as the program result, but a later client needs the module too. Name a
+computed module before selecting a member whose type depends on it.
 
-```
--- This ERRORS, at y:
-let m : { let x : Int } = { let x = 1; let y = 2 }
+If two implementations agree on the public operations and translate
+hidden values consistently, a checked client gets the same public result
+from either one **without unknown types or comparison through type
+variables**. This excludes inferred unknowns as well as written `?`.
+A cast through `?` can reveal or forge a representation. For example,
+`((key : ?) : Int)` can give `7` in this implementation.
 
--- Unlike real ML modules, the signature must be precise.
--- In the full implementation, the above should pass.
-```
+Hazel marks `key == A.make(7)` because the module hides the type of
+`key`. The same rule applies to `!=` and to hidden types inside lists,
+tuples, sums and modules. To compare keys, use an operation that the
+module provides. Comparing through a type variable or `?`, including
+with `mem` or `unique`, can still tell two hidden representations apart
+([#3785](https://github.com/hazelgrove/hazel/issues/3785)).
+Results and probes show the ordinary value of a hidden type.
 
-Similarly, a singleton module doesn't match an empty signature, and a singleton signature doesn't match a multi-member module, even though width subtyping would allow this in a full module system.
+### Type variables that a signature's line leaves free
 
-A signature names each `let` or `module` once: if two have the same name, each is an error there, and the module has neither by that name.
-
-### Capitalized names require `module` keyword
-
-Capitalized identifiers are parsed as constructors in normal `let` bindings. Use the `module` keyword for capitalized module names:
-
-```
-module M = { let x = 1 } in M.x   -- OK: module keyword treats M as binding
-let m = { let x = 1 } in m.x      -- OK: lowercase works with let
-let M = { let x = 1 } in M.x      -- WRONG: M parsed as Constructor pattern
-```
-
-The statics has a fallback: if a capitalized name isn't a known constructor, it checks variable bindings. So `M.x` works in the body.
-
-### Type declarations in signatures are not checked against the module
-
-A signature's `type T = Int` is in scope in the items after it, which are checked at its definition (see Sig Desugaring). It is not a part of the labeled tuple that the signature stands for, so the module itself is not checked to define `T`, or to define it as `Int`, and `m.T` is the module's own:
-
-```
--- No error, though the module defines no T:
-let m : { type T = Int; let x : T } = { let x = 1 }
-```
-
-A type member is always written with a definition: `type T` alone is not a form, and in `type T = ?` the member is the unknown type.
-
-### Labeled tuple edge cases
-
-Because modules are syntactic sugar for labeled tuples, some edge cases from the labeled tuple system leak through:
+A written type is quantified where its names are resolved, line by line, and
+closed only after that (`ImplicitQuantification.resolve_written`, then
+`TypeDecl.close`). So a name that a line of a signature quantifies is that
+line's own binder, and closing never sees it as a free name:
 
 ```
--- No error below, even though it arguably should error:
-let m : { let x : Int } = { let x = 1 }
--- m.x works, but m also has type (x=Int) which is a labeled tuple
+module M : { let id : a -> a } = { let id = fun x -> x } in M.id@<Int>(1)
 ```
 
-## Architecture
+`M.id` has the type `poly a -> a -> a`. In a declaration or definition
+`module N : S(a)`, an unbound `a` is an error. Write
+`module N : poly a -> S(a)` to give `N` a type parameter.
+A free name in a `type` line is
+unbound too, and an item cannot name the type variables of its line (see *Implicit
+quantification* in `parameterized-types.md`).
 
-### Sorts
+### Members a signature does not list
 
-Three sorts were added for the module system:
+A module may have more members than the signature in two cases. The others are then
+left out, values and types alike:
 
-- **Mod** (`Sort.Mod`): Module items — `let x = 1`, `type T = Int`, bare expressions
-- **Sig** (`Sort.Sig`): Signature items — `let x : Int`, `type T = Int`, `module M : S`
-- **MPat** (`Sort.MPat`): Module name patterns — `M`, `M : { let x : Int }`
-
-All follow the established sort patterns with forms, remolding, and MakeTerm parsing.
-
-### Term Structure
-
-**Module items** (`mod_term` in `Grammar.re`):
-
-- `ModLet(pat, exp)` — let binding
-- `ModType(tpat, typ)` — type alias
-- `ModuleMod(mpat, exp)` — module keyword binding (`module M = ...`)
-- `ModExp(exp)` — bare expression (side effects)
-- `Invalid`, `EmptyHole`, `MultiHole` — error cases
-
-**Signature items** (`sig_term` in `Grammar.re`):
-
-- `SigLet(pat)` — value declaration (pattern includes optional `: Type`)
-- `SigType(tpat, typ)` — type alias declaration
-- `SigModule(mpat)` — module declaration (the module name pattern includes the optional `: Signature`)
-- `Invalid`, `EmptyHole`, `MultiHole` — error cases
-
-**Module name patterns** (`mpat_term` in `Grammar.re`):
-
-- `Var(string)` — name (lowercase or capitalized)
-- `Asc(mpat, typ)` — annotated name (`M : { let x : Int }`)
-- `Invalid`, `EmptyHole`, `MultiHole` — error cases
-
-**Expression level**: `Module(list(mod_t))` and `ModuleExp(mpat, exp, exp)` in `exp_term`
-**Type level**: `Sig(list(sig_t))` in `typ_term`
-
-### Expansion Model
-
-Modules are **syntactic sugar**. They expand to standard Hazel expressions:
+1. **A module that is written out**, wherever it is checked: nothing else can use
+   them.
+2. **Any module at which the signature is written**: `(m : S)`, `let a : S = m`,
+   `module M : S = m`, the last two also as items.
 
 ```
-{ let a = 1; let b = 2 }
-  -->  let a = 1 in let b = 2 in (a=a, b=b)
+let a : { let x : Int } = { let h = 1; let x = h } in a.x                 -- 1
+let a : { let x : Int } = { let h = 1; let x = h } in a.h                 -- error: no member h
+let f = fun (m : { let x : Int }) -> m.x in f({ let h = 1; let x = h })   -- 1
+let m = { let h = 1; let x = 2 } in (m : { let x : Int }).x               -- 2
+let m = { let h = 1; let x = 2 } in
+let f = fun (m : { let x : Int }) -> m.x in f(m)                          -- error at m
 ```
 
-Expansion happens in two places:
+Everywhere else the members are exactly the signature's. There is no subtyping, so
+no member is dropped unseen: the error says to write the signature at the module.
 
-1. **Statics** (`Statics.re`): On-demand expansion for type checking
-2. **Elaborator** (`Elaborator.re`): Permanent expansion for evaluation
+- The module's own body can use a member that is left out, and errors in it still
+  show. The type of a member that is kept may mention a type that is left out.
+- Signatures inside `S` do the same for the modules inside `m`, but not through a
+  tuple, a list or a recursive type.
+- A module inside one that is written out may have a wider signature of its own, as
+  `I` in `f({ module I : { let h : Int; let x : Int } = m; let y = I.h })`. The items
+  after it can use all its members, and the signature that is expected of the module
+  around it leaves out the others. It does not matter where that signature is written.
+- Nothing is said of the members that are kept: a hole in a module that is one of
+  them may still become any member of it, as before.
+- The signature is written at the expression itself, through parentheses only. In
+  `let a : S = if c then m else n`, `let a : S = (let k = 1 in m)` and
+  `let (a : S, b) = (m, 1)` it is not written at `m`: write `(m : S)` there.
+- A hole item in the signature could declare any member, so with one all are kept.
 
-The expanded form uses nested `let`/`type` bindings with a final labeled tuple containing non-shadowed bindings. The statics lowering is implemented in `ModuleHelpers.re`.
+## Paths
 
-### Type-Directed Expansion
-
-When a module has a type annotation (ana type is a labeled tuple), the expansion adds type annotations to the names that `let` and `module` items bind, for proper error attribution:
-
-```
-let m : { let x : Int } = { let x = true }
-  -- Expansion with ana=(x=Int):
-  -- let (x : Int) = true in (x=x)
-  -- Error appears on `true` (type mismatch: Bool vs Int)
-```
-
-Without this, type errors would appear on the synthetic tuple node which has no surface representation, making them invisible to the user. The `extract_ana_labels` function in `ModuleHelpers.re` extracts the label-to-type mapping, also of a signature given by an alias. The added annotation has an implicit id, so that it does not count as one of the item: the item cannot name the type variables of its line (see *Implicit quantification* in `parameterized-types.md`).
-
-### Sig Desugaring
-
-Sig types in annotations are desugared to labeled tuples via `Typ.desugar_sig`:
-
-```
-{ let x : Int; module M : { let y : Bool } }  -->  (x=Int, M=(y=Bool))
-```
-
-A type member is in scope in its own definition and in the items after it, nested signatures included. The labeled tuple has no place for it, so each use is replaced by the type it stands for: its definition, recursive if it mentions itself, or a type function if it has parameters. The substitution avoids capture, and a later member of the same name shadows an earlier one:
+`m.x` is a value member. `m.T` is a type member of the module that `m` holds.
+The variable can be a function parameter, as in the second example.
 
 ```
-{ type T = Int; let x : T; let f : T -> T }  -->  (x=Int, f=Int -> Int)
+module M = { module P = { type S = Int } } in let x : M.P.S = 5 in x
+fun (c : { type T = Int; let start : T }) -> (c.start : c.T)
+type S = { type T = Int } in let x : S..T = 1 in x
 ```
 
-`Typ.normalize`, statics and the type printer all go through `desugar_sig`. Before that, when statics reads a written signature (`ImplicitQuantification.resolve_written`), each `let` line quantifies the type variables that nothing binds there, so `{ let id : a -> a }` desugars to `(id=poly a -> a -> a)`. The module itself is not quantified. A free name in a `type` line is unbound.
+In a type, `.` takes a member of a module. `..` takes an entry of a type.
+For example, `alice.age` is a value and `Person..age` is its type.
+Use `m.T` for the type member of a module `m` with signature `S`. If `S` gives
+a concrete definition for `T`, `S..T` also gives that definition. A module
+member in a signature has its signature as its type, so `S..P..T` reads the
+definition in the signature of `P`.
 
-This is a targeted transformation that only converts Sig nodes to Prod, preserving Parens and other type structure. It replaces `Typ.normalize` in the Asc cases to avoid stripping Parens wrappers from non-Sig type annotations.
-
-### ID Preservation
-
-Module expansion carefully preserves tile IDs for cursor inspector integration:
-
-- **Curly brace + semicolon IDs** → Module expression annotation (absorbed via `adopted_ids` in MakeTerm)
-- **ModLet/ModType tile IDs** → Expanded `Let`/`TyAlias` expressions (via `IdTagged.fast_copy`)
-- **ModExp (bare expression)** → Fresh IDs (synthetic wrapper, no surface counterpart)
-- **Synthetic tuple** → Fresh IDs (no surface counterpart)
-
-This ensures clicking on any part of a module shows correct type information in the cursor inspector. The Elaborator keeps inline expansion (rather than calling `ModuleHelpers.lower` and then `elaborate`) to avoid ID lookup issues — it constructs wrapper expressions directly with preserved IDs.
-
-### Qualified Type Access (M.T)
-
-Type aliases inside modules are exposed via **TVarEntry injection**. When statics processes `let M = Module(items)`, `ModuleHelpers.collect_type_exports(ctx, items)` walks the items collecting type aliases resolved against a running context (handling internal references and recursive types). The result is injected as a `TVarEntry(Singleton(exports_ty))` into the body's context.
-
-Resolution uses the existing `ProdProjection` normalization: `M.T` parses as `ProdProjection(Var("M"), Label("T"))`, and `weak_head_normalize` resolves `Var("M")` through `lookup_alias` → gets the exports Prod → `project_type` extracts the labeled field. Nested modules (`M.P.S`) work via chained ProdProjection.
-
-**TVarEntry propagation** handles aliasing: when `def.term` is `Var(v)` or `Constructor(v, _)`, `Ctx.lookup_tvar(ctx, v)` finds the original TVarEntry, which is then injected for the new binding name. This covers `let n = M`, `module N = M`, and chained aliasing.
-
-**Module aliasing in `collect_type_exports`**: `ModuleMod(Geo, Geometry)` where the RHS is a variable reference (not a literal module body) resolves the RHS variable's TVarEntry to propagate its type exports into the parent module's exports.
-
-**Parameterized type aliases inside modules**: `module M = { type T(a) = +A(a) +B }` exports `T` with kind `(Type) -> Type`. `collect_type_exports` mirrors the parameterized-`TyAlias` statics: it builds a `TypAbs`-chain (the type-level type function) over the params (wrapped in `Rec` if self-referential) and stores it in the exports tuple. `M.T(Int)` then normalizes through the existing `TypParamAp` higher-kinded reduction — `weak_head_normalize` resolves the projection to the `TypAbs`/`Rec` form and β-reduces with the supplied argument.
-
-For this resolution to work, `dot` precedence (10) must be tighter than `type_sum_ap` (11), so `M.T(Int)` parses as `(M.T)(Int)` rather than `M.(T(Int))`. `Kinding.judge` for `ProdProjection(_)` resolves the projection through `weak_head_normalize` before reading the kind, so a parameterized export reports `(Type, …) -> Type` instead of an unconditional `Type`.
-
-**Constructors declared inside modules** are not added to the outer ctx as `ConstructorEntry` records — modules export only type aliases. So when `Cons(0) : M.List` is used outside the module, `Ctx.lookup_ctr` returns nothing. The type-checker handles this via `ctr_ana_typ` (which walks the analysis target's `get_sum_constructors`), and `Info.get_binding_site` mirrors the same path for var-highlight: peel `Arrow` layers from the constructor's analysis target (constructor-as-function position), call `Typ.get_sum_constructors`, find the variant by name, and use the variant's `ann.ids[0]` (the original declaration's tile id) as the binding-site id.
-
-**Known limitations** (require TypeMember enrichment — see `plans/module-future-work.md`):
-- Module-typed function parameters: `fun (m : { type T; let x : T }) -> m.T`
-- Function return values: `let m = some_fn() in m.T`
-- Signature type preservation: `desugar_sig` replaces a `SigType` entry's uses by its definition and keeps no member
-
-### Sort Fallback Patterns
-
-When a token has no matching item form, `Form.Expansion.effective_sort`
-falls back from Mod or Sig to Exp. This lets modules contain expressions
-and gives unfinished signature items the same reading as `remold_sig`.
-
-**Semicolon special case**: When `;` is typed in Mod/Sig context, prefer ModSeq/SigSeq over CellJoin (Exp-sort `;`). This ensures semicolons act as item separators inside modules.
-
-### Heterogeneous Prefix Forms
-
-ModLet, ModType, SigLet, and SigType need different out vs body sorts. For example, ModLet's out sort is Mod (the form is a module item) but its body sort is Exp (what comes after `=`). `mk_pre'` in `Mold.re` and `mk_pre_c'` in `Form.re` support this:
+A module and a type can have the same name. Each dot decides which to take,
+even if their order changes. Here `M.T` is the tuple type and `M.T.a` is `Bool`.
 
 ```
-ModLet  => mk_pre_c'(L, ["let", "="], P.let_, Mod, [Pat], Exp)   -- out=Mod, body=Exp
-ModType => mk_pre_c'(L, ["type", "="], P.let_, Mod, [TPat], Typ) -- out=Mod, body=Typ
-SigLet  => mk_pre_c'(L, ["let"], P.let_, Sig, [], Pat)           -- out=Sig, body=Pat
-SigType => mk_pre_c'(L, ["type", "="], P.let_, Sig, [TPat], Typ) -- out=Sig, body=Typ
+module M = { type T = (a = Int); module T = { type a = Bool } } in
+let x : M.T..a = 1 in let y : M.T.a = true in (x, y)
 ```
 
-### Sort-Specific Grout Precedence
+For `module M = { type T = Bool; let x : T = true }`, Hazel shows `M.x`
+with type `M.T`. When a name goes out of scope, Hazel uses a surviving name
+or expands a visible definition. For example, in a context containing
+`type T = Bool`, Hazel shows `{ let x : T; type T = Int }` as
+`{ let x : Bool; type T = Int }`. Hidden definitions are never expanded
+for a client.
 
-When a semicolon is deleted between module items, the resulting grout placeholder needs to separate items the same way semicolons do. In expression context, concave grout has tight precedence (34) so it gets absorbed into let/fun bodies. In Mod/Sig context, `Skel.mk` accepts an optional `~sort` parameter — signatures use `mod_seq` (47), and modules use `mod_gap` (46) so a real semicolon ends even a broken item. In a module, MakeTerm groups adjacent operands of the definition’s sort back into its body. For example, `{let x=1 2}` has a missing operator inside the definition of `x`.
+### Second names
 
-When pasted text lacks a semicolon, the editor can open the next definition as an expression awaiting `in`. At a gap, `CanonicalCompletion` looks up the opener in the module forms before filling in delimiters. This keeps both definitions in `{let x=10 let y=3}` and leaves the gap marked.
+`module N = M` and `let n = M` make no new module but a second name for `M`:
+`N.T` and `M.T` are one type. So do a path (`module N = M.P`), parentheses, the end
+of a block, the parts of a tuple, and the pattern of a `case`. A type that leaves the
+scope of `N` is shown by a name of the module that is still there, `M.T`.
 
-The sort is threaded from `MakeTerm.re` where tile children are processed — the child sort is known from the tile's mold, so module body segments (`{...}`) get `sort=Mod` while expression bodies inside modules still get `sort=Exp`.
+A signature that hides a type gives its module a fresh identity. A view that
+keeps every type it declares visible can preserve an existing identity.
+Binding the result of a choice such as an `if`, a `case` or a list lookup
+gives that result a name.
 
-### Cursor Inspector and Statics Info
+### Parameters on a definition
 
-- **Mod items inside Module expressions**: Stored as `InfoExp` with `Cls.Mod(...)` (not `InfoMod`). This is because the `Module(items)` case in `uexp_to_info_map` expands items into nested Let/TyAlias expressions that share IDs with the Mod items. The elaborator looks up these IDs expecting `InfoExp` data (`self`, `ty`, etc.), so we cannot replace `InfoExp` with `InfoMod` without breaking elaboration. Instead, after expansion, we overwrite the cls field to `Cls.Mod(...)` so the cursor inspector displays the correct Mod sort and cls.
-- **Sig items**: Stored as `InfoSig` (dedicated variant in `Info.t`). Sig items don't go through expression expansion, so there's no elaborator conflict.
-- **InfoMod variant**: Exists in `Info.t` but is only used for edge cases (e.g., Mod items in MultiHole from parse errors). Not used for Mod items inside Module expressions.
-- **Mod item cls names**: "Let definition", "Type definition", "Module definition", "Module expression"
-- **Sig item cls names**: "Let declaration", "Type declaration", "Module declaration"
-- **Sort colors**: Both Mod and Sig have dedicated colors in the cursor inspector header, gamma icon, toggle switch, and dividers
-- **Cursor inspector type display**: Mod and Sig items show only the cls name, not a type. The binding type is not directly available from `InfoExp` fields (it lives in the Pat's `InfoPat.ty` in the statics map, which the cursor inspector doesn't receive). Showing the module tuple type would be misleading.
+Write the arguments on the name, in the order a caller supplies them.
+Both `let` and `module` take type parameters in `@<…>` and value
+parameters in parentheses, including on items of another module.
 
-### Menhir Parser
+```hazel
+type Source(a) = { let value : a } in
+module Twice(X : Source(a)) = { let pair = (X.value, X.value) } in
+module One = { let value = 1 } in
+Twice@<Int>(One).pair
+```
 
-The Menhir parser preserves `ModuleExp`/`ModuleMod` structure (matching MakeTerm) rather than desugaring to `Let`/`ModItemLet`. A module's name has a sort of its own there too, `mpat`, which `ModuleExp`, `ModItemModule` and `SigItemModule` hold and `Conversion.MPat` maps to Hazel's MPat terms.
+The result is `(1, 1)`. A module function quantifies the same names as a
+`let`, including when it is a member. Here `Source(a)` supplies the first use
+of `a`, so the definition means `module Twice@<a>(X : Source(a)) = …`.
+Each group supplies one `typfun` or `fun`.
+A capitalized name such as `X` binds a parameter on a `module` header.
+In an ordinary `fun` pattern a capitalized name means a constructor,
+so use a lowercase name for the same binding when expanding the definition.
 
-Notable resolved issues: singleton labeled tuple types `(x=Int)` required a dedicated grammar rule; capitalized names after dot are handled via Constructor-to-Label conversion in `Conversion.re`; `QUOTED_LABEL` was added as an expression production for backtick-quoted labels.
+```hazel
+type Source(a) = { let value : a } in
+module Twice = typfun a -> fun (x : Source(a)) -> { let pair = (x.value, x.value) } in
+module One = { let value = 1 } in
+Twice@<Int>(One).pair
+```
 
-### Module Semicolon Decoration
+A type after the last parameter describes the result. For example,
+`module Copy(X : S) : S = X` means
+`module Copy = fun (x : S) -> (x : S)`. In a signature, declare
+the whole type of the member, as in `{ module Copy : S -> S }`.
 
-In `Arms.re`, module/sig semicolons render as lone shard hexagons (no arms to other pieces). Module/sig curly braces render as a pair with arm between them, filtering out semicolons.
+### Calls in paths
 
----
+A function can return a module. When the function and argument both have
+stable names, a call such as `tickets(Red)` is itself a path. You can use
+`tickets(Red).T` in a type without running the function.
 
-## Key Files
+```
+type Desk = { let start : Int } in
+module Red = { let start = 1 } in
+module Blue = { let start = 1 } in
+let tickets : Desk -> { type T; let issue : T; let number : T -> Int } =
+  fun d -> { type T = Int; let issue = d.start; let number = fun n -> n } in
+module Alias = Red in
+let r = tickets(Alias) in
+let t : tickets(Red).T = r.issue in
+tickets(Red).number(t)
+```
 
-### Core Implementation
+This gives `1`. Change the last line to `tickets(Blue).number(t)` and the
+checker marks `t`. A ticket from Red belongs to Red even though the desks
+start at the same number. A second name for `tickets` works too. If the
+function has type parameters, the type arguments also count. For instance,
+when `type N = Int`, `make@<N>(Red).T` and `make@<Int>(Alias).T` agree.
 
-| File                                    | Purpose                                                            |
-| --------------------------------------- | ------------------------------------------------------------------ |
-| `src/language/term/Sort.re`             | Sort enum with `Mod`, `Sig`, and `MPat`                            |
-| `src/language/term/Grammar.re`          | `mod_term`, `sig_term`, `mpat_term`, `Module`/`ModuleExp` in exp   |
-| `src/language/term/Mod.re`              | Mod term utilities and cls type                                    |
-| `src/language/term/Sig.re`              | Sig term utilities and cls type                                    |
-| `src/language/term/MPat.re`             | MPat term utilities and cls type                                   |
-| `src/language/term/Cls.re`              | `Mod(Mod.cls)`, `Sig(Sig.cls)`, `MPat(MPat.cls)` variants         |
-| `src/language/grammar/FormId.re`         | Module/Sig families + labels                                       |
-| `src/haz3lcore/lang/Form.re`            | Module/Sig mold rows, `mk_pre_c'` helper                           |
-| `src/haz3lcore/tiles/Mold.re`           | `mk_pre'` for heterogeneous prefix forms                           |
-| `src/haz3lcore/tiles/Segment.re`        | `remold_mod`/`remold_sig`/`remold_mpat` with fallback patterns     |
-| `src/haz3lcore/tiles/Skel.re`           | ModSeq/SigSeq semicolons chainable, sort-specific grout precedence |
-| `src/haz3lcore/lang/Form.re`            | `Expansion.effective_sort` with Mod or Sig fallback to Exp         |
-| `src/haz3lcore/lang/MakeTerm.re`        | Module/Sig parsing with flattening                                 |
-| `src/language/statics/ModuleHelpers.re` | Module lowering to nested let/type + labeled tuple                 |
-| `src/language/statics/Statics.re`       | Module type checking, `desugar_sig` in Asc, Mod/Sig item info, module elaboration for dynamics |
-| `src/language/statics/Info.re`          | `sort_of` returns Mod for InfoExp with Mod cls                     |
-| `src/language/term/Typ.re`              | `desugar_sig` function                                             |
-| `src/haz3lcore/pretty/ExpToSegment.re`  | Module and Sig pretty-printing to segments                         |
-| `src/haz3lcore/pretty/Abbreviate.re`    | Probe display of modules and signatures                            |
-| `src/web/app/editors/decoration/Arms.re` | Module semicolon decoration                                       |
+Hazel compares the arguments of a module function **after label inference**.
+It compares the labels and paths in order, whether the tuple is written in
+the call or named first. For example, suppose `f` returns a module with
+signature `{ type T; let x : T }`.
 
-### CSS
+- With parameter type `(a=Int, b=Int)`, both `f(a=1, 2)` and `f(b=2, 1)`
+  pass `(a=1, b=2)`. So `f(b=2, 1).x` has type `f(a=1, 2).T`.
+- With parameter type `?`, Hazel infers no labels. The two tuples differ
+  and that use of `x` is an error. An unlabeled entry stays positional.
+  A hole in a label, as in `?=1`, can still stand for any label.
 
-| File                                     | What                                                                       |
-| ---------------------------------------- | -------------------------------------------------------------------------- |
-| `src/web/www/style/variables.css`        | `--token-mod`, `--token-sig`, `--shard-mod`, `--shard-sig` color variables |
-| `src/web/www/style/editor.css`           | `.child-line.Mod`, `.child-line.Sig`, keyword bolding                      |
-| `src/web/www/style/cursor-inspector.css` | Mod/Sig gamma, toggle-switch, header, divider colors                       |
+To tell which module an expression stands for, Hazel follows names through
+`let`, looks inside known tuples and modules, and uses what all branches
+agree on. It never runs a function or chooses a branch of an `if` to decide.
 
-### Tests
+A path may contain further calls, selections from modules and constants.
+A signature view such as `(Big : Desk)` can explicitly drop extra members.
+A computed argument, including a choice between desks, needs a name first.
+For example, use `let desk = if b then Red else Blue in` and then
+`tickets(desk).T`. You can also name the whole result once and use its
+members through that name.
 
-| File                                       | What                                                                      |
-| ------------------------------------------ | ------------------------------------------------------------------------- |
-| `test/statics/Test_Statics_Modules.re`     | 58 statics tests + 10 module keyword + 13 qualified type access tests     |
-| `test/evaluator/Test_Evaluator_Modules.re` | 17 evaluator tests (module exprs, keyword, nested, probes)                |
-| `test/evaluator/Test_Evaluator_Probes.re`  | Module probe tests (probes inside module bodies)                          |
-| `test/evaluator/Test_Evaluator_ProbeCallStack.re` | Module functions in probe call stacks                               |
-| `test/Test_MakeTerm.re`                    | Module/keyword parsing tests including nested modules                     |
-| `test/Test_Elaboration.re`                 | 4 module elaboration tests (module → labeled tuple)                       |
-| `test/Test_ExpToSegment.re`                | 6 module/sig roundtrip tests + 1 skipped (empty module structural diff)   |
-| `test/Test_Editing.re`                     | 4 module editing tests (brace insertion, let inside module)               |
-| `test/Test_Abbreviate.re`                  | Field names in abbreviated module values                                  |
-| `test/Test_TyDi.re`                        | Dot-label, qualified, type-level dot completion and suppression tests     |
-| `test/Test_Menhir.re`                      | 73 tests including module keyword, sig annotations, QCheck round-trips    |
-| `test/Test_Equality.re`                    | Module alpha-equivalence tests (ModLet, MPat, ModuleMod)                  |
-| `test/Test_Indentation.re`                 | Module body indentation and nesting tests                                 |
-| `test/Test_RefractorSerialization.re`      | Module syntax round-trip through parse/print                              |
-| `test/Test_MultiProbe.re`                  | Multi-probe in modules: probes definition exprs, not whole items          |
+## Running
 
-### In-Editor Documentation
+A module runs item by item and stays a module: `{ let x = 1 + 1 }` becomes
+`{ let x = 2 }`. Its type items stay with it. A cast to a signature keeps the
+members the signature declares, each cast to its declared type. A cast to an unknown definition preserves information. For example,
+`type T = Int` at `type T = ?` stays `Int`, and a later cast to `type T = Bool`
+is stuck. At `type T` the module instead publishes `type T = ?` on the page.
+Its values keep their ordinary representations.
 
-| File                           | What                                                                                    |
-| ------------------------------ | --------------------------------------------------------------------------------------- |
-| `src/web/app/explainthis/data/DotTyp.re` | Explain-this content for type-level dot projection (`M.T`) |
-| `src/web/init/docs/Modules.ml` | In-editor doc slide with 26 examples covering construction, signatures, and limitations |
+`==` and `!=` compare the values of members by name. The modules must have the
+same type members with consistent definitions. If `?` hid a missing member or
+a conflicting definition, the comparison waits. A hidden type or a function
+in a value member makes comparison an error. A manifest type declaration
+alone can mention a function, but it cannot expose a hidden representation
+to comparison.
+
+### Modules with holes
+
+The hole law applies **after label inference**. Filling a hole cannot
+remove an error. Making a hole in a correct program adds no error. Filling the parameter type in the example above makes
+Hazel infer labels, so it gives a different program. To see the rule at
+work, write `f(a=1, b=2)` in both calls before replacing the type by `?`.
+
+A hole item may still become an item of any name and type, and so may a hole that
+an item binds, as in `let ? = 1`. So where a module goes through `?`, a cast or a
+selection **waits as long as an item in the hole's place would give another
+result**:
+
+```
+(({ let x = 1; ? } : ?) : { let x : Int }).x   -- waits: a later x would win
+(({ ?; let x = 1 } : ?) : { let x : Int }).x   -- 1
+let m : { let x : Int } = { let x = 1; ? } in m.x   -- 1: nothing goes through ?
+```
+
+A `let` or `module` item that binds a hole evaluates its definition, then
+waits because the pattern might fail to match. The items after it wait too.
+Earlier values are still available unless a later item binds the same name.
+A selection checks the signature and casts the selected value as usual.
+
+```
+let m : { let x : Int } = { let x = 1; let ? = 0 } in m.x   -- 1
+let m : { let x : Int } = { let ? = 0; let x = 1 } in m.x   -- waits
+({ let x = 1; let ? = 0 } : ?).x                           -- waits
+```
+
+In the last program the module goes through `?`, so the unfinished pattern
+might itself bind `x`. A type declaration such as `type ? = Int` can never
+bind a value.
+
+A hole can supply a missing type member. If the signature gives only part of
+its definition, a cast that asks for more has to wait. For example, in
+`let m : { type T = ?; let x : Int } = { ?; let x = 1 } in m.x` the answer
+is 1. Replacing `m.x` with `((m : ?) : { type T = Int; let x : Int }).x` waits
+because the missing definition could be `type T = Bool`.
+
+With no hole in the module, these checks never make it wait. At a concrete
+signature, checking the members never has to wait for a whole item hole.
+A pattern still has to match before its bindings become available.
+
+The types show which modules go through `?`, and nothing is recorded at run time.
+So there are limits: these go through and do not wait, and filling the hole can
+change the result.
+
+- A module that a type variable stands for:
+  `(typfun a -> fun (x : a) -> (x : ?))@<M>(m)`.
+- A module deeper in a recursive type than its definition shows.
+- A module in a type whose entries are not lined up yet, as a label is a hole.
+- A hole in a signature that a sum type names, for a value that does not use it:
+  with `type S = + A({ let x : Int; ? }) + B`, `B` goes through at any sum that has
+  a `B` and an `A` of a module with an `x`.
+
+## Not yet supported
+
+- **Implicit recursion for modules.** Only functions recur automatically, so
+  use an explicit `fix (m : S) -> ...` for a recursive module or
+  `fix (a : A, b : B) -> (..., ...)` for a pair that call each other.
+- `open` and `include` (issues #2260, #2261).
+
+## For developers
+
+Two rules hold across the code:
+
+- **In a signature that has been read, an item names an earlier member by where it
+  is**, not by its name (`Grammar.member_ref`). So a signature can be copied, compared
+  and substituted into, and no name is captured. `Sig.t` is `Open` as written and
+  `Closed` once read; `ClosedSig.t` is abstract, and everything that needs a member's
+  type goes through `Typ.sig_members` or `Typ.resolved_items`. An open signature there
+  raises `Sig.OpenSignature`: it is a bug where the type was read, not a user's error.
+- **A label is not a binder.** Substitution may rename what an item binds, and the
+  member keeps its label (`ModRenamed` in `Grammar.re`).
+
+In both modules and signatures, a missing operator (`mod_gap` in
+`Skel`) binds more tightly than a semicolon (`mod_seq`).
+`MakeTerm.item_body` groups operands of the definition's sort on the
+same line. In `{ let x = 1 2; let y = 3 }` the gap belongs to the
+definition of `x`. In `{ let x = 10 let y = 3 }`, completion recognizes
+both definitions and keeps the missing separator visible as a gap.
+`CanonicalCompletion.module_items` recognizes the openers and
+`CompositionGo.normalize_runs` handles whitespace between items.
+
+Start with `Sig.re` for the members of a signature. `TypeDecl.close` reads a written
+one, and `Typ.path_sig` follows a path. The checker's cases are `Module`, `ModuleExp`
+and `Dot` in `Statics.re`, with `ModuleHelpers.re` for a module against a signature. A
+module runs in the `Module` case of `Transition.re`, and is cast by `seal` in
+`Ascriptions.re`; which modules go through `?` is decided in `StaticsBase.at_unknown`.
+What a type is called where it is shown is `Naming.called_here`. Which module a
+variable is a second name for is noted by `ModuleNames.note` (`Ctx.var_entry`'s
+`stands_for`), and `Typ.canonical_path` reads a path through it.
+`Typ.resolve_vars` records a value application in a module path as
+`Path(Call(...))`. Type functions still use `TypParamAp`.
+`ModuleHelpers.as_expression` passes the call to ordinary expression
+checking with its original occurrence IDs. Reduction follows the declared
+arrow and any explicit type arguments. `Typ.same_path` compares the binding
+sites of the values and checks type arguments for equality.
+
+`Sig.TypeAbstract` records a label and its parameters. `Typ.read_items`
+keeps references to hidden members relative until it can open them at a
+module path. `ModuleHelpers.realized` checks equations at the implementation's
+definitions. `Typ.erase_hidden` removes selections from executable types.
+`Ascriptions.seal` checks private definitions and publishes the visible
+equations. `Test_ModuleNameLaws.Abstract` exercises all four stages.

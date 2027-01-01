@@ -15,7 +15,10 @@ type t = {
 let free_name = (t: t, base: Var.t): Var.t =>
   Var.free_name(
     base,
-    List.map(~f=(e: Ctx.var_entry) => e.name, Ctx.get_var_entries(t.ctx))
+    List.map(
+      ~f=(e: Ctx.var_entry) => TyVar.written(e.name),
+      Ctx.get_var_entries(t.ctx),
+    )
     @ List.map(
         ~f=(e: Ctx.theorem_entry) => e.name,
         Ctx.get_theorem_entries(t.ctx),

@@ -94,6 +94,18 @@ in
 id@<Int>(3)
 ```
 
+You can put the same parameter groups on the name of a definition.
+
+```hazel
+let id@<a>(x : a) = x in id@<Int>(3)
+```
+
+The group `@<a>` binds `a` in every later parameter, the result
+annotation and the body. Groups can alternate. For example,
+`let first(x : Int)@<a>(y : a) : Int = x in first(3)@<Bool>(true)`
+gives `3`. Each group stands for one `fun` or `typfun`.
+The same shorthand works on [module definitions](modules.md#parameters-on-a-definition).
+
 The type of a `typfun` is a `poly` type, with the same binders. Several
 type variables can be bound at once, and one type application then
 supplies all of them:
@@ -277,11 +289,15 @@ What meets in several files:
 - **Which binding quantifies.** A `let` does, and so does each `let` line of a
   signature, for itself: after
   `module M : { let id : a -> a } = { let id = fun x -> x }`, write
-  `M.id@<Int>(1)`. A `module` does not, nor does a
-  signature's `module` line, and neither does a `type`. So with
-  `type Stack(a) = { let empty : [a] }`, `module M : Stack(a) = …` has the error
-  that `a` is not found. A polymorphic module is written out:
-  `module M : poly a -> Stack(a) = …`.
+  `M.id@<Int>(1)`. A module function quantifies like a `let`, in order of
+  first use in its parameters and result. For example,
+  `module Table(K : Key(k), V : Sum(v)) = …` takes
+  `Table@<String, Int>(Name, Price)` when neither name is already bound.
+  A `module` annotation on the name itself, a signature's `module` line and
+  a `type` do not quantify. With `type Stack(a) = { let empty : [a] }`,
+  `module M : Stack(a) = …` reports that `a` is not found. Inserting a type
+  parameter here would turn `M` into a function and make `M.empty` invalid.
+  Write `module M : poly a -> Stack(a) = …` to do that explicitly.
 - **Tests in a definition.** A `typfun` that goes around a whole definition goes
   around its tests, too, and they run only where it is given a type: in
   `let f : a -> Int = (test (let _ : Option(a) = None in false) end; fun x -> 1)
@@ -420,7 +436,7 @@ recorded (`~known`, by `StaticsBase.Map.kind_of`), and is stored on
 `Message.TypeFunction`), and `ExplainThis` read `typ_kind` there, and
 `Kinding.erase_kind_errors` is given the recorded kinds of a type that has been
 traversed. What has no info yet is judged with none given: a declaration
-(`TypeDecl.resolve`, for `TyAlias` and `ModuleHelpers.collect_type_exports`),
+(`TypeDecl.resolve`, for `TyAlias` and a module's `type` items),
 the body of a `rec`, whose kind its variable needs before the body is visited
 (below), and types that are not written, such as the entries of a module's type.
 `test/statics/Test_Statics_Kinds.re` checks the recorded kinds against those that
@@ -438,7 +454,8 @@ unknown kind, which is enough as every parameter has kind `Type`. The body is
 then checked with `R` at the kind found, so `R(a)` and a bare `R` in one body
 are not both well kinded. Where the body's kind is that of `R` itself (`rec R
 -> R`), or is not finite (`rec R -> abs a -> R`), what stays unknown is
-consistent with any kind, and the type is a loop (see *Loops*).
+consistent with any kind, and the type is an error (see *Contractive
+definitions*).
 
 `Kinding.erase_kind_errors` replaces the ill-kinded parts of a type with
 `?`: an unapplied type function, or an application with the wrong number
@@ -474,23 +491,21 @@ through names, projections, parentheses and `rec` only
 `type L = M.List` the polymorphic ones of the family. A type application on
 the way stops it, wherever it is met, so that neither
 `type IntOption = Option(Int)` nor an alias of `M.IntOption` hides the
-polymorphic `Some`. For that, a module's exports keep their applications
-unreduced (`Typ.normalize(~apply=false)`).
+polymorphic `Some`. For that, a module's type members keep their
+applications unreduced.
 
-Such an export, `(abs a -> + N + C(a))(Int)`, is shown to the user applied, as
-`+ N + C(Int)`: every type that is displayed first goes through
-`Typ.as_displayed`, which reduces the applications of a written `abs`. A
-signature is desugared before that, as desugaring puts a member with
-parameters, applied, at each of its uses. Only then is an outermost implicit
-`poly` hidden or dimmed, and each node given ids of its own. Applying needs no
-context and expands no name, so `M.T` stays `M.T`, and a recursive family's
-application stays as it is.
+Such a member, `(abs a -> + N + C(a))(Int)` once its family is spelled out, is
+shown to the user applied, as `+ N + C(Int)`: every type that is displayed
+first goes through `Typ.as_displayed`, which reduces the applications of a
+written `abs`. Only then is an outermost implicit `poly` hidden or dimmed, and
+each node given ids of its own. Applying needs no context and expands no name,
+so `M.T` stays `M.T`, and a recursive family's application stays as it is.
 
 When several sum types in scope declare a constructor of the same name,
-`ConstructorStaticsHelpers.lookup_ctr_for_ana` picks the entry declared in
-the sum that the expected type denotes (by declaration id), as for
-non-parameterized types. Without an expected sum, the innermost
-declaration shadows the others.
+`ConstructorStaticsHelpers.resolve` asks `MatchedTyp.constructor` for the
+declaration in the expected sum. It uses the declaration id to choose the
+entry, including for parameterized types. An anonymous sum can supply the
+type directly. Without an expected sum, the innermost declaration wins.
 
 ## Elaboration of polymorphic constructors
 
@@ -602,12 +617,31 @@ type reaches its family by an alias, `Typ.unfold_once` puts the alias there:
 types, messages and the cursor inspector show a payload as the user would
 write it, and not as `(rec Tree -> (abs a -> …))(Int)`.
 
-This is as sound as an alias in any written type. Statics names each type
-variable by the place that binds it (`TyVar.at`), so its name has one meaning
-wherever it is in scope (a shadowed one is displayed with a tag, `Tree~077`),
-and substitutes its definition in a type that leaves its scope. A module's
-name has no such guarantee: a later module may take it, and an expected type
-that mentions it is then misread. So `M.Tree(Int)` unfolds to the `rec` form.
+This is as sound as an alias in any written type. Statics names each binding
+by the place that makes it (`TyVar.at`), so its name has one meaning wherever
+it is in scope, and substitutes its definition in a type that leaves its
+scope. A path unfolds to the `rec` form, which carries the path as its name:
+`M.Tree(Int)` to `+ Leaf + Node((rec Tree -> …)(Int), …)`, shown as
+`+ Leaf + Node(M.Tree(Int), …)`.
+
+### How a type is shown
+
+A type that statics writes out carries in its annotation the names it was
+written by, with their arguments (`IdTagged.called`): normalizing `Tag(Int)`
+gives its definition with that name on it. Substitution goes into the
+arguments. Comparison and hashing do not see the names, so what is remembered
+by hash gives back no names (`Typ.nameless`). What decides whether a result is
+still fresh compares them too (`Equality.with_annotations`), as results show
+them.
+
+`Naming.called_here` answers what a type is called where a context is in scope,
+and every place that shows a type goes through it. It shows, of these, the
+first that can be read there and means the type: a name the type was written by,
+its own name, another name of that name (`U` for `type U = T`, a module's
+`M.T`). Else it writes the type out. So `Age` is not shown for `Size` where both
+are `Int`, and a shadowed `T` is shown as what it stands for. Only a variable
+that stands for no type, as `a` in `typfun a -> …`, is shown with a tag where
+it is shadowed (`a~077`).
 
 ### Where this matters
 
@@ -637,18 +671,18 @@ results, and two casts can be one to the meet of their types. Nothing is lifted
 into a type that is nothing but labels, such as `type R = (x = R)`: that would
 have no end, and the type has no values.
 
-Taking an entry commutes with unrolling once. For
-`type A(t) = (a=A(t).b, b=t)`, the entry `A(Int).a` is `A(Int).b`, hence
+Taking an entry of a tuple type with `..` commutes with unrolling once. For
+`type A(t) = (a=A(t)..b, b=t)`, the entry `A(Int)..a` is `A(Int)..b`, hence
 `Int`. Finding the head of an alias or an entry must succeed without first
-knowing that same head. So `type A = A.b` fails at the definition and
-`type A = (a=A.a)` fails at the projection. In `type A = (a=[A.a])`, the
+knowing that same head. So `type A = A..b` fails at the definition and
+`type A = (a=A..a)` fails at the projection. In `type A = (a=[A..a])`, the
 list already gives the entry a head.
 
 `Typ.resolve_entry` finds the head of each entry, or the circle of
 projections that needs that head, which gets one error.
 
 A field that refers back to itself below a constructor stays a projection.
-For `type T = (a=(T.a,T.a))`, the normal form of the entry is still `T.a`
+For `type T = (a=(T..a,T..a))`, the normal form of the entry is still `T..a`
 with the name expanded. Unrolling it once gives the pair. Other projections
 reduce to their definitions, even when the definition selects a field of
 another recursive type.
@@ -659,23 +693,27 @@ that takes no label takes none for any argument: in `F(?)` with
 `type F(a) = (a, Int)` the first entry is `(?)`, and not a `?` that could still
 be labeled (`TupleEntry.map_types`).
 
-### Loops
+### Contractive definitions
 
-A recursive type stands for a type only when it is *contractive*: the head of
-its definition, with its own binder abstract, reduces to a type former or to
-another variable. The reductions are the ones types are compared by: alias
-expansion, projection, β, and the unfolding of recursive families. So
-`type F(a) = F(a)` is a loop, and so is `type F(a) = Id(F(a))` where
-`type Id(t) = t`; `type F(a) = Id([F(a)])` is not. `Typ.non_contractive`
-decides this. A loop gets a warning where it is defined, does not unroll or
-unfold, and so has no constructors and no values.
+A definition is *contractive* (Amadio and Cardelli) if looking for its head does
+not lead back to it: the head is a type former or another variable. The
+reductions on the way are the ones types are compared by: alias expansion,
+projection, β, and the unfolding of recursive families. So `type F(a) = F([a])`
+is not contractive, nor is `type F(a) = Id(F(a))` where `type Id(t) = t`;
+`type F(a) = Id([F(a)])` is. This looks through type functions and projections,
+so it says more than a condition on what is written.
+
+`Definition.is_contractive` decides it. A definition that is not contractive is
+an error at its name, and reads `?`: "The type T is only defined as itself. For
+a type without values, write Void". So every type that has been read has a head,
+and nothing after that has a case for one without.
 
 ### Comparing recursive types
 
 `Typ.meet` never needs to unroll two uses of *one* family. A parameter
 *matters* if the definition uses it outside the family's own recursive calls,
 or passes it to a parameter of one that matters: the least such set
-(`Typ.usage`). Two uses are the same type exactly when their arguments agree
+(`Definition.uses_of_parameters`). Two uses are the same type exactly when their arguments agree
 on the parameters that matter. A difference in one that matters shows at a
 finite depth: follow the calls that pass it on to the place that uses it. A
 difference in another never shows. So `Ph(Int)` and `Ph(Bool)` are one type
@@ -685,10 +723,10 @@ arguments that do not matter, the meet keeps one if they are the same or
 the other is `?`, and has `?` otherwise.
 
 The same rule applies to each entry separately. For
-`type R(a) = (x=[R([a]).x], y=a)`, the argument matters to `R(a)` and
-`R(a).y`. It never appears in the unrolling of `R(a).x`. So `R(Int).x`
-and `R(Bool).x` are the same type. A projection from a parameter itself,
-such as `a.x`, gets an error from `Kinding` because the type of the
+`type R(a) = (x=[R([a])..x], y=a)`, the argument matters to `R(a)` and
+`R(a)..y`. It never appears in the unrolling of `R(a)..x`. So `R(Int)..x`
+and `R(Bool)..x` are the same type. A projection from a parameter itself,
+such as `a..x`, gets an error from `Kinding` because the type of the
 entry cannot be known there.
 
 Any other pair with a recursive type in it is unrolled on both sides, with or
@@ -700,40 +738,38 @@ bound on the way differ: for `type F(b) = [poly p -> (b, F(p))]` each step
 brings a new `p`. And a function hands on `?` to itself for an argument that
 does not matter, so no such argument is in either side of a pair.
 
-Before it unrolls two recursive functions, the meet compares their
-definitions, with one name for both. That decides functions whose arguments
-grow alike. The meet of the definitions is that of the types if neither has a
-`?` where the other has a parameter or a call of itself, or if it is one of the
-two, and the meet of the arguments is those of the same one. Any other meet of
-definitions can say more than the two types do: that of `F(a) = + N + C(a)` and
-`G(a) = + N + C(?)` has `a`, but `F(?)` and `G(Int)` both have `?` there.
-Where the definitions say that one type is less precise, the unrollings are
-asked too, as it may not be at the arguments it has.
-
-One definition can also spell out a step of the other. For example,
-`F(a) = (a, F([a]))` and `G(a) = (a, ([a], G([[a]])))` agree at every
-argument. To see this, compare the two bodies at an arbitrary `a`. After
-two pairs with the same first component the question comes back at
-`[[a]]`. Since the argument was arbitrary and a constructor was matched,
-the comparison can stop there. The same reasoning applies to two
-recursive entries.
+Two definitions that are written alike, up to the names in them, count as one,
+so their uses are compared by the arguments that matter too. Any other two are
+unrolled, also if one only has a `?` where the other has `Bool`, or writes out a
+step of its recursion.
 
 How a type is written says nothing: a type is what it reduces to. So where the
 meet asks whether a type is `?`, or whether a call has come up before, it asks
 that of the reduced type. `Const(?, Int)` is a `?`, and `T(Id(a))` hands on `a`.
-One is not seen: `(rec R -> ?)(_)`, a recursion that is a hole with an argument
-deferred, which no program has a reason to write.
+When checking a deferred application, `Kinding.judge` exposes a hole under
+a recursive binder so that `(rec R -> ?)(_)` stays a hole like `?(_)`.
 
-If no recursive call changes an argument that matters, there are finitely many
-pairs, and this ends. Otherwise it may not. So what is below a function that is
-called again in another pair is limited, by all the work it takes: pairs,
-reductions and unrollings (`TypWalk.work`). Past the limit two
-types count as different, though they may be the same. Issue #3384 says why
-there is no simple way to decide this. An argument that does not matter counts
-as one that does where it is inside another argument, as `Ph([b])` in
-`type G(b) = [(b, G(Ph([b])))]`, or where the call of the function itself is in
-parentheses or has a deferred slot, `(F)([a], Int)` or `F([a], _)(Int)`. If it
-grows there, the limit is reached.
+A definition *grows* if an argument that matters comes back to itself with
+something around it, as `F(a)` calls `F([a])`. If none does that a comparison
+leads to, there are finitely many pairs, and it ends. Otherwise it may not: it
+stops after 1,000 heads of growing definitions (`Compare.max_heads`). Then it has
+found neither that the two are the same nor that they differ, and the error says
+so. Issue #3384 says why there is no simple way to decide this.
+
+Finitely many pairs can still be too many. Two definitions of seven parameters that
+call themselves with these in other orders can come up in millions of pairs. So a
+comparison also stops after 40,000 uses of definitions that it has met before
+(`Compare.max_uses_again`), which takes about a second.
+
+Two consistent types can also be too much to write down together. If
+`F(a, b, c, d, e)` calls itself with its parameters in two other orders, and a
+second definition does so in others, with a `?` where the first has a type, their
+meet is a third definition, and it has to be made for each order again beside
+every other. So the meet stops too, after 50 uses of two definitions inside a use
+of the same two at other arguments (`Typ.max_orders`). Two orders of three
+parameters are decided, of four it depends on the orders, and those of five are not. The types are then not
+taken as consistent, with the same error. What is neither a comparison nor a meet
+has no limit: it goes into each definition that grows once.
 
 Each pair is settled once in a comparison, so the work is in proportion to
 what is written. Records whose fields name other records are written small and
@@ -760,25 +796,23 @@ evaluated result produces no marks.
 
 ## Modules
 
-Parameterized type aliases inside modules export their full representation
-through the module's labeled-tuple type. See `docs/modules.md` for the full
-mechanics; the parameterized-types specifics:
+A parameterized `type` item of a module is a type member of the module's
+signature, whose definition is the type function. See `docs/modules.md` for
+signatures; the parameterized-types specifics:
 
 - A type definition means the same inside a module as in an expression:
-  `TypeDecl.resolve` gives both `TyAlias` and
-  `ModuleHelpers.collect_type_exports` the alias's type function (a
+  `TypeDecl.resolve` gives a `TyAlias`, a module's `type` item and a
+  signature's the alias's type function (a
   `TypAbs`-chain over the parameters of a `Param(head, params)` tpat, wrapped
   in `Rec` for self-referential definitions) and its `(Type, …) -> Type`
   kind.
 - `M.T(Int)` requires `dot` to bind tighter than the type-level postfix
   `T(args)` (`type_sum_ap`). `Precedence.dot` is set to a smaller (=
   tighter) value than `type_sum_ap` so qualified type access binds first.
-- `Kinding.judge` for `ProdProjection(_)` resolves the projection
-  through `weak_head_normalize` and recurses on the projected field's
-  actual representation, so a parameterized export reports its full
-  `(Type, …) -> Type` kind.
-- Constructors declared inside a module are *not* added to the outer ctx —
-  only type aliases are exported. `ctr_ana_typ` already routes constructor
+- `Kinding.judge` for `Path(Select(_))` and `ProdProjection(_)` resolves the projection
+  through `weak_head_normalize` and recurses on the member's definition, so a
+  parameterized member has its full `(Type, …) -> Type` kind.
+- Constructors declared inside a module are *not* added to the outer ctx. `ctr_ana_typ` already routes constructor
   type-checking through the analysis target's `get_sum_constructors`;
   `Info.get_binding_site` mirrors that path for var-highlight, peeling
   `Arrow` layers (constructor-as-function position) and reading the

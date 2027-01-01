@@ -6,6 +6,7 @@ open Poly;
 
 let print = (e: Exp.t): Segment.t =>
   ExpToSegment.exp_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
     ~settings=ExpToSegment.Settings.editable(~inline=true),
     e,
   );
@@ -223,14 +224,14 @@ module Exceptions = {
    gives up. */
 let reads_back = (program: Exp.t): bool => {
   let printed = text(print(program));
-  same(program, AtOnce.exp(printed))
+  same(program, Test_Printed.read(printed))
   && Option.for_all(menhir(printed), ~f=same(program));
 };
 
 /* The print, read and printed again, is the same text. */
 let second_print_is_the_same = (program: Exp.t): bool => {
   let printed = text(print(program));
-  String.equal(printed, text(print(AtOnce.exp(printed))));
+  String.equal(printed, text(print(Test_Printed.read(printed))));
 };
 
 /* The pairs of parentheses that a print can do without: without that one pair,
@@ -241,7 +242,7 @@ let needless = (program: Exp.t): list(pair) =>
     ~f=((pair, without)) => {
       let printed = text(without);
       Option.exists(menhir(printed), ~f=same(program))
-      && same(program, AtOnce.exp(printed))
+      && same(program, Test_Printed.read(printed))
         ? Some(pair) : None;
     },
   );
@@ -282,6 +283,7 @@ module Programs = {
     Pat,
     Typ,
     MPat,
+    Hyp,
     TPat,
     Mod,
     Sig,
@@ -339,6 +341,10 @@ module Programs = {
     switch (sort) {
     /* A pattern is applied only if it is a constructor. */
     | Pat when (family == Ap || family == ApEmpty) && i == 0 => []
+    /* Only an unapplied or already parameterized module name takes a
+       parameter. In M:A(x) it is A that takes x, as in appliedMPat. */
+    | MPat when family == Ap || family == ApEmpty || family == ApExpTyp =>
+      of_sort(MPat) |> List.filter(~f=((g, _): form) => g != TypeAsc)
     /* As an entry of a sum, an application is a constructor with its
        argument, which has no parentheses around it. */
     | Typ when family == Plus || family == SumSingle =>
@@ -491,6 +497,11 @@ let prints_as = ((source, printed)) =>
 /* Prints that were wrong, and one for each way of grouping: by precedence, to
    the left, to the right. */
 let examples = [
+  ("type t = ((A .. x) . x) in x", "type t = A..x.x in x"),
+  ("type t = ((rec a -> A) . x) in x", "type t = (rec a -> A).x in x"),
+  ("type t = ((+ A) @< (A, A) >) in x", "type t = (+ A)@<(A, A)> in x"),
+  ("type t = ((A -> B)@<T>) in x", "type t = (A -> B)@<T> in x"),
+  ("type t = (F@<A>)@<B> in x", "type t = F@<A>@<B> in x"),
   ("(x * y) + z", "x * y + z"),
   ("x * (y + z)", "x * (y + z)"),
   ("(x - y) - z", "x - y - z"),
@@ -517,6 +528,27 @@ let examples = [
     "module M:(rec a -> a):B = N in M",
   ),
   ("{ module M : T(Int) = N }", "{ module M:T(Int) = N }"),
+  (
+    "type t = { let (x :: (xs : (A -> B))) } in x",
+    "type t = { let x:: xs:A -> B } in x",
+  ),
+  (
+    "type t = { let (x :: (y :: (xs : (rec a -> A)))); let z } in x",
+    "type t = { let x:: y:: (xs:rec a -> A); let z } in x",
+  ),
+  (
+    "type t = { let (x :: (xs : (poly u -> A))) } in x",
+    "type t = { let x:: (xs:poly u -> A) } in x",
+  ),
+  /* A further ascription ends the preceding one, also in a signature. */
+  (
+    "type t = { module M : A : (abs a -> A) : A } in x",
+    "type t = { module M:A:(abs a -> A):A } in x",
+  ),
+  (
+    "type t = { module M : A : (A + A) : (rec a -> (+ A)) } in x",
+    "type t = { module M:A:(A + A):rec a -> (+ A) } in x",
+  ),
   (
     "type t = { let f : (A -> B); module M : N.T } in 1",
     "type t = { let f:A -> B; module M:N.T } in 1",
@@ -601,6 +633,17 @@ let read_by_menhir =
 let tests = (
   "ExpToSegment: Parentheses",
   [
+    Alcotest.test_case("a unit after a module annotation", `Quick, () =>
+      List.iter(
+        [
+          "module M:A () = x in x",
+          "{ module M:(A -> A) () = x }",
+          "type t = { module M:A ()(x) } in x",
+        ],
+        ~f=src =>
+        ignore(holds(src, Programs.read(src)))
+      )
+    ),
     Alcotest.test_case("examples", `Quick, () =>
       List.iter(examples, ~f=prints_as)
     ),
@@ -611,7 +654,11 @@ let tests = (
         let program = Programs.read("{ let y = (case x | x => x; y end) }");
         let settings = ExpToSegment.Settings.editable(~inline=true);
         let render = settings =>
-          ExpToSegment.exp_to_segment(~settings, program);
+          ExpToSegment.exp_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings,
+            program,
+          );
         let folded =
           render({
             ...settings,
@@ -676,11 +723,11 @@ let tests = (
             list(pair(string, int)),
             "counts",
             [
-              ("prints compared", 6366),
-              ("prints that Menhir gives up on", 273),
-              ("pairs needed", 2189),
-              ("a tuple or a labeled entry", 50),
-              ("a looser form in a tighter one", 518),
+              ("prints compared", 6775),
+              ("prints that Menhir gives up on", 449),
+              ("pairs needed", 2234),
+              ("a tuple or a labeled entry", 95),
+              ("a looser form in a tighter one", 558),
               ("the type of a pattern", 3),
               ("a sum type in another type", 18),
               ("an operand of `...`", 29),

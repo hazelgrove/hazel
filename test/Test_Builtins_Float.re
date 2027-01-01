@@ -464,6 +464,7 @@ let converted = (type a, c: Atom.conversion, to_: Atom.kind(a), x: Atom.t): a =>
 let result_text = (f: float): string =>
   Exp.float(f)
   |> Haz3lcore.ExpToSegment.exp_to_segment(
+       ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
        ~settings=
          Haz3lcore.ExpToSegment.Settings.of_core(
            ~inline=false,

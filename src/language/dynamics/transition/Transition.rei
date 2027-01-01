@@ -1,4 +1,4 @@
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type step_kind =
   | InvalidStep
   | VarLookup
@@ -31,7 +31,9 @@ type step_kind =
   | RemoveTypeAlias
   | RemoveUse
   | RemoveParens
-  | RemoveExplicitNonlabel;
+  | RemoveExplicitNonlabel
+  | ModuleBind(list(string))
+  | ModuleDiscardExp;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type provenance =
   | Proper
@@ -45,6 +47,19 @@ type rule =
       side_effects: list(EvaluatorState.effect),
       kind: step_kind,
       is_value: bool,
+      /* The id the stepper anchors this step on, when it isn't the redex's:
+         a module item's binding rewrites the whole module. */
+      at: option(Id.t),
+    })
+  /* A module's item is done, in `Environment mode: [rest] is the module of the
+     items after it, still to be evaluated, and [items] go in front of what that
+     becomes (Substitution.with_items_in_front). No later step goes through them again,
+     so a module runs in time linear in its members. */
+  | ModuleStep({
+      items: list(Mod.t),
+      rest: DHExp.t,
+      side_effects: list(EvaluatorState.effect),
+      kind: step_kind,
     })
   | Constructor
   | Indet
@@ -75,14 +90,6 @@ module type EV_MODE = {
 module Transition:
   (EV: EV_MODE) =>
    {
-    let wrap_closure_when_done:
-      (
-        ~in_closure: option(unit => unit),
-        Grammar.exp_t(IdTagged.IdTag.t),
-        Environment.t(Grammar.exp_t(IdTagged.IdTag.t)),
-        rule
-      ) =>
-      rule;
     let get_fn_name_from_expr: DHExp.t => option(string);
     let get_fn_def_id_from_expr: DHExp.t => option(Util.Id.t);
     let drv_transition:
@@ -90,14 +97,12 @@ module Transition:
       IdTagged.FreshGrammar.Exp.t;
     let transition:
       (
-        (~in_closure: unit => unit=?, Environment.t(Exp.t), DHExp.t) =>
-        EV.inner_result,
+        (Environment.t(Exp.t), DHExp.t) => EV.inner_result,
         ~mode: [
           | `Environment
           | `Substitution
         ],
         ~targets: Sample.targets=?,
-        ~in_closure: unit => unit=?,
         Environment.t(Exp.t),
         DHExp.t
       ) =>

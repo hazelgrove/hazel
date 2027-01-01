@@ -145,7 +145,8 @@ let cold_test = () => {
      already done no longer bounces through the trampoline and a bind
      that only passes a value through is skipped; 96,444 on 2026-12-12,
      after merging dev */
-  within_budget("cold run", ~budget=106_000, steps);
+  /* 96,444 on 2026-12-12; 64,122 with SetEnv (no Closure step per body). */
+  within_budget("cold run", ~budget=70_600, steps);
 };
 
 /* An edit after all the work, to a literal nothing else reads: the
@@ -161,7 +162,8 @@ let edit_test = () => {
   check(dhexp_typ, "the edited program's value", parse_exp("7085"), result);
   /* 378 steps on 2026-10-12: `total` reused; 270 on 2026-11-03, with
      fewer trampoline bounces */
-  within_budget("re-run after an edit", ~budget=300, steps);
+  /* 132 with SetEnv (no Closure step per body). */
+  within_budget("re-run after an edit", ~budget=150, steps);
   /* whatever the budgets, an edit like this costs a small part of a run */
   check(
     bool,
@@ -195,7 +197,7 @@ let livelit_edit_test = () => {
     let edited = replace_int_lit(~from=777, ~to_=778, exp);
     let (result, _, steps) = work(~prev, edited);
     check(dhexp_typ, name, parse_exp("(2584, 778)"), result);
-    within_budget(name, ~budget=168, steps);
+    within_budget(name, ~budget=91, steps);
   };
   rerun(
     "edit after a slider",
@@ -320,7 +322,8 @@ let typed_test = () => {
      should still fail. 92,469 on 2026-12-18, after merging dev: a value
      already done no longer bounces through the trampoline (#2793), as
      in the cold run */
-  within_budget("typed rows", ~budget=102_000, steps);
+  /* 49,589 with SetEnv (no Closure step per body). */
+  within_budget("typed rows", ~budget=54_600, steps);
   /* 13,424 nodes on 2026-12-25 (as in the cold run). 14,436 on 2026-12-24: a list that carries the type it is cast to
      is not gone through. 21,164 on 2026-12-20, after merging dev (#3011, as in the
      cold run). 21,163 on 2026-12-18, with the nodes built through
@@ -352,7 +355,8 @@ let mutual_test = () => {
   let (steps, nodes) = work();
   /* 27,349 steps and 4,225 nodes on 2026-12-25 (as in the cold run); with the
      binder's type on the projecting pattern too, twice the nodes */
-  within_budget("mutual recursion", ~budget=29_000, steps);
+  /* 18,298 steps with SetEnv (no Closure step per body). */
+  within_budget("mutual recursion", ~budget=20_200, steps);
   within_budget("nodes: mutual recursion", ~what=Nodes, ~budget=4_650, nodes);
   /* 2892/F17: with the types at one depth, the projecting pattern need
      not cast the functions again. With that cast it was 9,043 nodes. */
@@ -427,7 +431,8 @@ let single_recursion_test = () => {
     ~budget=3_950,
     nested - flat,
   );
-  within_budget("single recursion, inside ?", ~budget=27_000, steps);
+  /* 16,678 steps with SetEnv (no Closure step per body). */
+  within_budget("single recursion, inside ?", ~budget=18_400, steps);
 };
 
 /* A list of a sum type that grows by a constructor at each call, through a typed
@@ -449,8 +454,8 @@ len(mk(800, Nil), 0)|},
       ),
     );
   check(dhexp_typ, "the program's value", parse_exp("800"), result);
-  /* 203,505 steps and 32,868 nodes on 2026-12-25 */
-  within_budget("a growing argument", ~budget=224_000, steps);
+  /* 203,505 steps and 32,868 nodes on 2026-12-25; 141,790 steps with SetEnv. */
+  within_budget("a growing argument", ~budget=156_000, steps);
   within_budget(
     "nodes: a growing argument",
     ~what=Nodes,
@@ -611,8 +616,8 @@ let needless_casts_test = () => {
    tables, which call builtins on small lists. */
 let builtin_casts_test = () => {
   let (_, _, steps) = work(parse_exp("length([])"));
-  /* 87 on 2026-12-24 */
-  within_budget("steps: a call of a builtin", ~budget=95, steps);
+  /* 87 on 2026-12-24, 64 without a trampoline bind, 37 with SetEnv. */
+  within_budget("steps: a call of a builtin", ~budget=41, steps);
 };
 
 /* A tuple in a list is cast only where an entry has another type than the list
@@ -1049,7 +1054,10 @@ let middle_key_test = () => {
       ("a digit beside a comma", 23800, Right, "6", [], typed("5")),
       ("a space", 23800, Right, "6", [], typed(" ")),
       ("an operator", 23800, Right, "6", [], typed("+")),
-      ("a delimiter deleted", 11900, Right, "8", [], [delete]),
+      /* The `in` that loses its opener looks back once: 13 steps, and one
+         pass over the items for the closers that have an opener. That pass
+         keeps many such searches from crossing the program each. */
+      ("a delimiter deleted", 12920, Right, "8", [], [delete]),
       (
         "a delimiter typed, that finishes the item",
         23800,
@@ -1058,7 +1066,7 @@ let middle_key_test = () => {
         [delete],
         typed(")"),
       ),
-      ("a delimiter typed, that does not", 11900, Left, "6", [], typed("(")),
+      ("a delimiter typed, that does not", 12920, Left, "6", [], typed("(")),
     ],
     ~f=((name, budget, d, word, before, keys)) => {
       let count = z =>
@@ -1140,7 +1148,8 @@ let pasted_tests = {
     ),
     pasted(
       "an abstract type in a signature",
-      ~budget=n => 47 * n,
+      /* 146 tiles for 20 lines and 566 for 80, plus 2% rounded up. */
+      ~budget=n => (102 * (7 * n + 6) + 99) / 100,
       n =>
         "type S = { type t; "
         ++ parts(~sep="; ", n, i => "let x" ++ i ++ " : Int")
@@ -1518,11 +1527,11 @@ let shadowed_member_test = () => {
   check(bool, "changed the first a", false, Exp.fast_equal(exp, edited));
   let (result, _, steps) = work(~prev, edited);
   check(dhexp_typ, "unchanged b0", parse_exp("100"), result);
-  within_budget("edit before a shadowing binding", ~budget=120, steps);
+  within_budget("edit before a shadowing binding", ~budget=62, steps);
 };
 
-/* Each successive member depends on the earlier exports. Marshal
-   counts the shared parts of their projected maps only once. */
+/* Each entry shares its remaining items with the enclosing module.
+   Marshal counts the shared parts of the program and values once. */
 let module_cache_test = () => {
   let members =
     List.init(64, ~f=i => Printf.sprintf("let x%d = %d", i, i))
@@ -1533,7 +1542,7 @@ let module_cache_test = () => {
   within_budget(
     "Cache for 64 module members",
     ~what=Bytes,
-    ~budget=33500,
+    ~budget=25400,
     String.length(Stdlib.Marshal.to_string(cache, [])),
   );
 };
