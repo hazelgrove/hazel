@@ -51,11 +51,17 @@ Each printed line is the indicated file line and the carets pick out
 the unbound variable named in the diagnostic.
 
   $ node -e '
-  > const forms = ["^^fold(1)", "^^probe(1)", "^^table([(a=1)])", "^^fold(1 +\n2)"];
+  > const forms = [
+  >   "^^fold(1)", "^^probe(1)", "^^table([(a=1)])", "^^fold(1 +\n2)",
+  >   "^^statics(^^probe(X+2))*3", "^^probe(^^probe(X+2)*3)",
+  >   "^^probe(^^statics(^^probe_unused(X+2)))*3"
+  > ];
   > let n = 0;
   > for (const form of forms)
-  >   for (const gap of [" ", "\n  ", "\n\n"])
-  >     console.log("let a = " + form + " in" + gap + "missing" + n++ + ";");
+  >   for (const gap of [" ", "\n  ", "\n\n"]) {
+  >     const expr = form.replace("X", () => "missing" + n++);
+  >     console.log("let a = " + expr + " in" + gap + "missing" + n++ + ";");
+  >   }
   > console.log("0");' >program
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - <program 2>errors
   [124]
@@ -64,8 +70,9 @@ the unbound variable named in the diagnostic.
   > const lines = read("program").split("\n");
   > const errors = read("errors");
   > for (const name of read("program").match(/missing\d+/g)) {
-  >   const line = lines.findIndex(s => s.includes(name + ";"));
-  >   const col = lines[line].indexOf(name);
+  >   const word = new RegExp("\\b" + name + "\\b");
+  >   const line = lines.findIndex(s => word.test(s));
+  >   const col = lines[line].search(word);
   >   const n = line + 1;
   >   const pad = " ".repeat(String(n).length);
   >   const expected = ["error: Variable " + name + " is not bound",
