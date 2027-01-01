@@ -574,6 +574,42 @@ let window_blur_releases_cmd = () => {
   check(bool, "Cmd is held after the window's blur", false, held());
 };
 
+/* A click may move focus into the editor before the next jump. Only a
+   departure from the page can hide the subsequent key release. */
+let definition_focus = () => {
+  module Js = Js_of_ocaml.Js;
+  module Node = Virtual_dom.Vdom.Node;
+  let initial =
+    wrap(OneLessonPage.first()) |> update(Globals(SetMetaDown(true)));
+  Test_HazelDOM.with_page(() => {
+    let model = ref(initial);
+    let inject = action =>
+      Ui_effect.of_sync_fun(() => model := update(action, model^), ());
+    let page =
+      Node.div(
+        ~attrs=Page.View.handlers(~inject, page_of(initial)),
+        [Node.div([])],
+      )
+      |> Node.to_dom_js_of_ocaml;
+    let editor = Js.Unsafe.get(Js.Unsafe.get(page, "childNodes"), 0);
+    let outside = Node.to_dom_js_of_ocaml(Node.div([]));
+    let leave = (from, next) => {
+      model := initial;
+      let event =
+        Js.Unsafe.obj([|
+          ("type", Js.Unsafe.inject(Js.string("focusout"))),
+          ("bubbles", Js.Unsafe.inject(Js._true)),
+          ("relatedTarget", Js.Unsafe.inject(next)),
+        |]);
+      let () = Js.Unsafe.meth_call(from, "dispatchEvent", [|event|]);
+      live_of(model^).meta_down;
+    };
+    check(bool, "into the editor", true, leave(page, editor));
+    check(bool, "out of the page", false, leave(editor, outside));
+    check(bool, "focus lost", false, leave(editor, Js.null));
+  });
+};
+
 let definition_modifier = () => {
   module Js = Js_of_ocaml.Js;
   module H = Virtual_dom_test_helpers.Node_helpers;
@@ -638,6 +674,11 @@ let tests = (
       "Go to definition uses Command on Mac and Ctrl on PC",
       `Quick,
       definition_modifier,
+    ),
+    test_case(
+      "Go to definition stays active while focus moves within the page",
+      `Quick,
+      definition_focus,
     ),
     test_case(
       "the window losing focus releases Cmd",
