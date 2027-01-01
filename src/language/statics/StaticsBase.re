@@ -89,8 +89,8 @@ module Map = {
 
   /* Builtins can synthesize labels with fresh ids. Only a field in the
      source map gives a projection somewhere to jump. */
-  let tuple_field_site = (m, head, name) =>
-    switch (Typ.tuple_type(head)) {
+  let tuple_field_site = (m, product: Typ.tuple_type, name) =>
+    switch (product) {
     | Entries(ts) =>
       switch (Typ.project_entry(ts, name)) {
       | Some(Labeled(_, label, _)) =>
@@ -155,15 +155,10 @@ module Map = {
         ),
       ) =>
       let* receiver = lookup_exp(Exp.rep_id(e), m);
-      let head = MatchedTyp.head(ctx, receiver.elab_syn_ty);
-      /* A column projection selects from the list's element type. */
-      let row =
-        Option.value_map(
-          MatchedTyp.list_strict(ctx, head),
-          ~default=head,
-          ~f=MatchedTyp.head(ctx),
-        );
-      tuple_field_site(m, row, name);
+      switch (MatchedTyp.projection(ctx, receiver.elab_syn_ty)) {
+      | Field(product)
+      | Column(product) => tuple_field_site(m, product, name)
+      };
     /* Only checked projections and qualified constructors select members. */
     | _ => None
     };
@@ -227,7 +222,7 @@ module Map = {
       | None =>
         let head =
           MatchedTyp.head(ctx, Kinding.erase_kind_errors(ctx, carrier));
-        tuple_field_site(m, head, name);
+        tuple_field_site(m, Typ.tuple_type(head), name);
       };
     Id.equal(id, Id.invalid) ? None : Some(id);
   };
