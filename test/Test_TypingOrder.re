@@ -284,7 +284,7 @@ let gen_tree = (~forms=forms, kind: kind, size: int): QCheck.Gen.t(tree) => {
 let settings = CoreSettings.on;
 let syntax = lazy(CachedSyntax.init(Zipper.init()));
 
-let perform_at = (~root, ~syntax, z: Zipper.t, a: Action.t): Zipper.t =>
+let try_at = (~root, ~syntax, z: Zipper.t, a: Action.t) =>
   Test_Editing.perform_one(
     ~settings,
     ~statics=CachedStatics.empty,
@@ -292,9 +292,10 @@ let perform_at = (~root, ~syntax, z: Zipper.t, a: Action.t): Zipper.t =>
     ~root,
     a,
     z,
-  )
-  |> Result.ok
-  |> Option.value(~default=z);
+  );
+
+let perform_at = (~root, ~syntax, z: Zipper.t, a: Action.t): Zipper.t =>
+  try_at(~root, ~syntax, z, a) |> Result.ok |> Option.value(~default=z);
 
 let perform = (z, a) =>
   perform_at(~root=Exp, ~syntax=Lazy.force(syntax), z, a);
@@ -1209,34 +1210,35 @@ let mark_probed_holes = z => {
 /* A second pass on the same pieces must preserve even the sorts, the
    placement of holes among spaces and the spaces owed. Only the IDs of
    newly made holes can differ. */
-let unsettled = (~root, ~z: Zipper.t, seg) => {
-  let without_grout_ids =
-    Zipper.MapPiece.of_segment(
-      fun
-      | Grout(g) => [
-          Grout({
-            ...g,
-            id: Id.invalid,
-          }),
-        ]
-      | p => [p],
-    );
-  let operands = Zipper.MapPiece.of_segment(mark_probed_holes(z), seg);
-  let outside = Nib.Shape.concave();
-  if (!Poly.equal(seg, Segment.remold_deep(seg, root))) {
-    Some(Stale_molds);
-  } else if (!
-               Poly.equal(
-                 without_grout_ids(operands),
-                 without_grout_ids(
-                   Segment.regrout((outside, outside), operands),
-                 ),
-               )) {
-    Some(Stale_holes);
-  } else {
-    None;
-  };
-};
+let unsettled = (~root, ~z: Zipper.t, seg) =>
+  TypingWork.from_scratch(() => {
+    let without_grout_ids =
+      Zipper.MapPiece.of_segment(
+        fun
+        | Grout(g) => [
+            Grout({
+              ...g,
+              id: Id.invalid,
+            }),
+          ]
+        | p => [p],
+      );
+    let operands = Zipper.MapPiece.of_segment(mark_probed_holes(z), seg);
+    let outside = Nib.Shape.concave();
+    if (!Poly.equal(seg, Segment.remold_deep(seg, root))) {
+      Some(Stale_molds);
+    } else if (!
+                 Poly.equal(
+                   without_grout_ids(operands),
+                   without_grout_ids(
+                     Segment.regrout((outside, outside), operands),
+                   ),
+                 )) {
+      Some(Stale_holes);
+    } else {
+      None;
+    };
+  });
 
 /* The text includes any spaces owed by holes. */
 let text_is_expected = (text, seg) => String.equal(print(seg), text);
@@ -1973,13 +1975,18 @@ let before_caret: list((Sort.t, string, list(Action.t))) = {
   ];
 };
 
+/* The same sorts of document for typing into an empty editor
+   and for continuing to edit at an arbitrary caret. */
+let editor_roots =
+  QCheck.Gen.oneof_list([(E, Sort.Exp), (M, Mod), (S, Sig)]);
+
 let gen_actions = (~size) => {
   open QCheck.Gen;
   let* (root, text, first) =
     oneof([
       oneof_list(before_caret),
       {
-        let* (kind, root) = oneof_list([(M, Sort.Mod), (E, Exp)]);
+        let* (kind, root) = editor_roots;
         let* tree = gen_tree(kind, size);
         let+ left = int_bound(12);
         (

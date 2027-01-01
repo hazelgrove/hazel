@@ -301,22 +301,11 @@ let reopen_pair = (z: t): Relatives.t => {
  * that form (the `->` that a `fun` lacks), and put together what belongs
  * together. Only after an edit, not as the caret moves. */
 let rescan = (z: t): t => {
-  let z = {
-    ...z,
-    relatives: reopen_pair(z),
-  };
-  let siblings =
-    Siblings.rescan(z.relatives.siblings)
-    |> Option.value(~default=z.relatives.siblings);
-  {
-    ...z,
-    relatives:
-      Relatives.reassemble({
-        ...z.relatives,
-        siblings,
-      })
-      |> rescan_parent_shards,
-  };
+  ...z,
+  relatives:
+    reopen_pair(z)
+    |> Relatives.reassemble(~rescan=true)
+    |> rescan_parent_shards,
 };
 
 /* What it shows is not in the code. */

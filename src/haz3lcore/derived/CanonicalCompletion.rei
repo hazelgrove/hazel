@@ -33,6 +33,9 @@ type opener_action =
   | Splice
   | ReplaceJunction
   | ReplaceWitness(Language.IdTagged.IdTag.shard_prefix);
+/* Keep open forms for indentation, split at the same declarations
+   as the completion pass. */
+let member_lines: (~sort: Sort.t, Segment.t) => list(Segment.t);
 let partition_segment:
   (~use_indent_heuristic: bool=?, ~absorb_empty_lines: bool=?, Segment.t) =>
   list((Segment.t, list(Tile.t)));
@@ -56,5 +59,16 @@ let materialize_one:
 type leaf =
   | LShard(Tile.t, int)
   | LPiece(Piece.t);
+/* The virtual reading. Only committing a completion redeems owed spaces.
+   Each reader starts empty. [on_read] counts item cache misses in tests. */
+let make_completer:
+  (~on_read: unit => unit=?, unit, ~sort: Sort.t, Segment.t) =>
+  completion_result;
+let complete_items: (~sort: Sort.t, Segment.t) => completion_result;
+let derive_insertions:
+  (~original: Segment.t, ~records: list(shard_record), Segment.t) =>
+  list(insertion);
 let for_make_term: Segment.t => completion_result;
 let for_editor: Core.Memo.fn(Segment.t, completion_result);
+/* Read-only. Equal pieces here need not be the current objects. */
+let for_query: Segment.t => completion_result;

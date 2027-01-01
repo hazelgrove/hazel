@@ -307,7 +307,10 @@ let tests = (
         check_misses("of_segment", (s, shapes, rows) =>
           Measured.of_segment(s, shapes, rows)
         );
-        check_misses("of_program_segment", Measured.of_program_segment);
+        check_misses(
+          "of_program_segment",
+          Measured.of_program_segment(~previous=Measured.empty),
+        );
       },
     ),
     test_case(

@@ -32,14 +32,15 @@ let default_settings = {
   statics: true,
 };
 
-/* An action reads its pre-state's statics. They are built anew each time:
- * their ids are the state's own, and two parses of one text differ in ids. */
+/* Read the action's own pre-state as source, as in CellEditor. A result
+   has already been elaborated, but source can have open signatures.
+   Build anew because two parses of one text differ in ids. */
 let statics_of =
     (~settings: Language.CoreSettings.t, ~root=Sort.Exp, z: Zipper.t)
     : CachedStatics.t =>
   CachedStatics.init_from_term(
     ~settings,
-    ~is_dynamic_term=true,
+    ~is_dynamic_term=false,
     MakeTerm.from_zip_for_sem(z, ~root).term,
   );
 

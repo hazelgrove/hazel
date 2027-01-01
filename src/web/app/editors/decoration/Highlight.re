@@ -547,11 +547,13 @@ let bbox_of = (rows: list(row_data)): option(bbox) =>
   | [] => None
   | [first, ...rest] =>
     let row_bounds = (row: row_data) => {
-      let l_tip_x =
-        left_x(row) -. Float.abs(ShardDec.caret_run(row.left_tip));
-      let r_tip_x =
-        right_x(row) +. Float.abs(ShardDec.caret_run(row.right_tip));
-      (Float.min(left_x(row), l_tip_x), Float.max(right_x(row), r_tip_x));
+      /* The ends can arrive in reverse column order. Include the
+         extent of each tip whichever end is further left. */
+      let l = left_x(row);
+      let r = right_x(row);
+      let dl = Float.abs(ShardDec.caret_run(row.left_tip));
+      let dr = Float.abs(ShardDec.caret_run(row.right_tip));
+      (Float.min(l -. dl, r -. dr), Float.max(l +. dl, r +. dr));
     };
     let (l0, r0) = row_bounds(first);
     Some(

@@ -68,20 +68,30 @@ let highlight_law =
 
 /* The third piece in both fixtures contains the newline. */
 let without_middle = seg => {
-  let measured = Measured.of_segment(seg, Id.Map.empty, Id.Map.empty);
-  let hidden = List.nth_exn(seg, 2);
-  switch (hidden) {
-  | Secondary(w) => {
-      ...measured,
-      secondary: Id.Map.remove(measured.secondary, w.id),
-    }
-  | Tile(t) => {
-      ...measured,
-      tiles: Id.Map.remove(measured.tiles, t.id),
-    }
-  | Grout(_)
-  | Projector(_) => fail("expected comment or parentheses")
-  };
+  /* Lay out the same text under a different id, so that its rows
+     still count but the original piece has no measurement. */
+  let measured =
+    List.mapi(seg, ~f=(i, p) =>
+      if (i != 2) {
+        p;
+      } else {
+        switch (p) {
+        | Piece.Secondary(w) =>
+          Piece.Secondary({
+            ...w,
+            id: Id.mk(),
+          })
+        | Tile(t) =>
+          Tile({
+            ...t,
+            id: Id.mk(),
+          })
+        | Grout(_)
+        | Projector(_) => fail("expected comment or parentheses")
+        };
+      }
+    );
+  Measured.of_segment(measured, Id.Map.empty, Id.Map.empty);
 };
 
 /* Losing a multiline piece leaves each surviving span on its physical row. */

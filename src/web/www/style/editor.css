@@ -32,6 +32,13 @@
   white-space: pre;
 }
 
+/* A changed token otherwise makes the browser lay out the entire
+   preformatted paragraph. Code leaves the real newline after the box. */
+.code-container > .code > .code-text > .code-row {
+  display: inline-block;
+  vertical-align: top;
+}
+
 .line-numbers {
   background-color: var(--cell-bkg);
   left: 0;

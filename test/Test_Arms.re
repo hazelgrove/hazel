@@ -198,7 +198,7 @@ let measured_projections = (editor: Editor.Model.t): list(projection) => {
        | Some((is_typ, label)) when Id.equal(id, Language.Any.rep_id(any)) =>
          switch (
            TermData.root_tile(id, term_data),
-           Id.Map.find(measured.tiles, id),
+           Measured.shards(id, measured),
            TermData.extreme_measures(id, term_data, measured),
          ) {
          | (Some(dot_tile), Some([(0, dot_m)]), Some((term_l, term_r))) =>

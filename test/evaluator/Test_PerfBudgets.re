@@ -1017,9 +1017,9 @@ let beside = (d, word: string, z: Haz3lcore.Zipper.t): Haz3lcore.Zipper.t => {
   Option.value_exn(Move.jump_to_side_of_id(d, z, id));
 };
 
-/* A letter or digit in an isolated word of the same kind can skip the
-   reading. Even a space, or a digit touching another token, can change
-   what comes next. Read every token once and check the settled sorts
+/* A letter or digit in a word of the same kind between whitespace,
+   separators or enclosing brackets can skip the reading.
+   For other keys read every token once and check the settled sorts
    when the reading succeeds. If it fails, the editor can still check
    whether the original was a program. */
 let middle_key_test = () => {
@@ -1035,6 +1035,60 @@ let middle_key_test = () => {
   let unfinished =
     List.fold(typed("("), ~init=beside(Left, "zz", finished), ~f=perform);
   let delete: Haz3lcore.Action.t = Destruct(Local(Right, ByChar));
+  /* Without parentheses, every other member is a sibling of the
+     number. A digit must not take those siblings apart. */
+  let at_number = brackets => {
+    let (number, code) =
+      EditorWork.drawing_program(~brackets, "module", 100);
+    beside(Right, number, perform(Haz3lcore.Zipper.init(), Paste(code)));
+  };
+  let bare = at_number(false);
+  within_budget(
+    "a digit beside a semicolon in 100 module lines",
+    ~what=Calls,
+    ~budget=73000,
+    EditorWork.function_calls(() => ignore(perform(bare, Insert("1")))),
+  );
+  /* Opening the rest of the module may touch every following let.
+     Count the prefix up to the first change and look for later shards
+     once, however many of those members need a new opener. */
+  let before = at_number(true);
+  let after = perform(before, Move(Local(Right, ByChar)));
+  let remove = (key, z, action) =>
+    within_budget(
+      key ++ " over a closing bracket before 47 more members",
+      ~what=Searched,
+      ~budget=2200,
+      counted_in(Haz3lcore.Segment.pieces_searched, z, [action]),
+    );
+  remove("Delete", before, delete);
+  remove("Backspace", after, Destruct(Local(Left, ByChar)));
+  within_budget(
+    "Enter between a number and its closing bracket",
+    ~what=Searched,
+    ~budget=0,
+    counted_in(Haz3lcore.Segment.pieces_searched, before, typed("\n")),
+  );
+  /* The new brackets temporarily change every later member.
+     Closing them must not rescan the program for each recovered '='. */
+  within_budget(
+    "pasting inside a bracket before 47 more members",
+    ~what=Searched,
+    ~budget=4500,
+    counted_in(
+      Haz3lcore.Segment.pieces_searched,
+      before,
+      [Paste(" + (2 * 3)")],
+    ),
+  );
+  /* The new opener can take the old closer. Count the repair too,
+     including its checks for crossing forms and preserved ids. */
+  within_budget(
+    "opening a bracket before the old closer in 100 module lines",
+    ~what=Calls,
+    ~budget=780000,
+    EditorWork.function_calls(() => ignore(perform(before, Insert("(")))),
+  );
   /* Three runs per line: f(1, and (2 and 3)). An edit that completes
      a form visits each of them once, including unchanged ones. */
   within_budget(
@@ -1051,8 +1105,9 @@ let middle_key_test = () => {
     [
       ("a letter", 0, Util.Direction.Right, "abc", [], typed("d")),
       ("a digit", 0, Right, "7", [], typed("5")),
-      ("a digit beside a comma", 23800, Right, "6", [], typed("5")),
-      ("a space", 23800, Right, "6", [], typed(" ")),
+      ("a digit beside a comma", 0, Right, "6", [], typed("5")),
+      ("pasting digits beside a comma", 0, Right, "6", [], [Paste("123")]),
+      ("a space", 0, Right, "6", [], typed(" ")),
       ("an operator", 23800, Right, "6", [], typed("+")),
       /* The `in` that loses its opener looks back once: 13 steps, and one
          pass over the items for the closers that have an opener. That pass
@@ -1243,7 +1298,7 @@ let cold_editor_tests = {
   [
     budget(
       "Cold MakeTerm",
-      ~budget=800000,
+      ~budget=658000,
       () => {
         let z = program();
         () => ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp));
@@ -1251,7 +1306,7 @@ let cold_editor_tests = {
     ),
     budget(
       "Cold syntax after statics",
-      ~budget=350000,
+      ~budget=251500,
       () => {
         let z = program();
         let st = statics(z);

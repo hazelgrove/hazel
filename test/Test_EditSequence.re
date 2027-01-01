@@ -1614,8 +1614,8 @@ let shows_ended_constructors =
 
 /* The distinct shards of a partly assembled let share one tile id. */
 let shared_shards = () => {
-  switch (Test_CanonicalCompletion.must_parse("let x = 1 in 0")) {
-  | [Tile(t), ..._] =>
+  switch (Haz3lcore.Parser.to_segment(~root=Exp, "let x = 1 in 0")) {
+  | Some([Tile(t), ..._]) =>
     let seen = check_segment_ids(Tile.disassemble(t));
     Alcotest.(check(int))(
       "three shards",

@@ -1312,7 +1312,7 @@ let ci_sort_tests = (
 /* TyDi.suggest(~prefix) skips names that cannot start with the typed token.
    It must not change what set_buffer keeps: the suggestions that start with
    the token, in order. The caret is at the `¦`. */
-let prefix_pruning_is_exact = code => {
+let completion_point = code => {
   /* Read at once, with the caret put at the end: typing it takes longer than
      the suggestions. */
   let caret = String.substr_index_exn(code, ~pattern="¦");
@@ -1333,21 +1333,74 @@ let prefix_pruning_is_exact = code => {
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   switch (Indicated.ci_for_completion(z, info_map), TyDi.token_to_left(z)) {
-  | (Some(ci), Some(tok)) =>
-    let kept = l =>
-      l
-      |> List.filter(~f=({ content, _ }: TyDiSuggestion.t) =>
-           String.is_prefix(content, ~prefix=tok)
-         )
-      |> List.map(~f=({ content, _ }: TyDiSuggestion.t) => content);
-    let all = kept(TyDi.suggest(ci, z));
-    check(list(string), code, all, kept(TyDi.suggest(~prefix=tok, ci, z)));
-    all;
+  | (Some(ci), Some(tok)) => (ci, z, tok)
   | _ => fail("no completion point in " ++ code)
   };
 };
 
+/* Matching before type checking gives the same suggestions, in order,
+   including which can be offered after a single character. */
+let same_suggestions = (ci, z, prefix, full) => {
+  let kept = candidates =>
+    List.filter_map(candidates, ~f=({ content, strategy }: TyDiSuggestion.t) =>
+      String.is_prefix(content, ~prefix)
+        ? Some((
+            content,
+            Poly.equal(strategy, TyDiSuggestion.Any(FromMissingShards)),
+          ))
+        : None
+    );
+  let early = TyDi.suggest(~prefix, ci, z);
+  let expected = kept(full);
+  check(
+    list(pair(string, bool)),
+    "suggestions for " ++ prefix,
+    expected,
+    kept(early),
+  );
+  (List.map(expected, ~f=fst), early);
+};
+
+let prefix_pruning_is_exact = code => {
+  let (ci, z, prefix) = completion_point(code);
+  let full = TyDi.suggest(ci, z);
+  check(bool, "can draw a prefix", true, !List.is_empty(full));
+  fst(same_suggestions(ci, z, prefix, full));
+};
+
 let math = "let math : (square=Int -> Int) = (square=fun n -> n * n) in let x : Int = ma¦";
+
+let prefix_cases = [
+  "let mm : (empty=String) = (empty=\"\") in let x : String = mm¦",
+  "let mm : (double=Int -> Int) = (double=fun n -> n * 2) in let x : Int = mm¦",
+  math,
+  "let mm : (count=Int) = (count=0) in let b : Bool = mm¦",
+  "let m = { type T = Int; let value = 1 } in m.va¦",
+  "let x : String = St¦",
+  "let x : Int = Str¦",
+  "let x : Bool = Li¦",
+  "let x : [Int] = Li¦",
+  "let x : Int = 12¦",
+  "let foo = 1 in let foo = false in let x : Int = fo¦",
+  "let f : Int -> Int = fu¦",
+  "let xs : [Int] = len¦",
+  "let x : Bool = tr¦",
+  "let x : +None +Some(Int) = So¦",
+  "fun x : +None +Some(Int) -> case x | No¦",
+  "let myfun = fun x -> x + 1 in let x : Int = my¦",
+];
+
+/* Draw a prefix from an actual suggestion, including its suffix if it
+   has one. This tests the filter even where the typed token matches none. */
+let from_suggestion = ((code, i, n)) => {
+  let (ci, z, _) = completion_point(code);
+  let full = TyDi.suggest(ci, z);
+  let suggestion = List.nth_exn(full, i mod List.length(full)).content;
+  let len = Util.Unicode.length(suggestion);
+  let prefix = fst(Util.Unicode.split_nth(suggestion, 1 + n mod len));
+  let (kept, _) = same_suggestions(ci, z, prefix, full);
+  List.mem(kept, suggestion, ~equal=String.equal);
+};
 
 module ConstructorPruning = {
   open Test_TypForms;
@@ -1544,6 +1597,21 @@ let prefix_pruning_tests = (
     );
   }
   @ [
+    test_case(
+      "no unrelated names or forms for a number",
+      `Quick,
+      () => {
+        let (ci, z, tok) = completion_point("12¦");
+        let (kept, early) =
+          same_suggestions(ci, z, tok, TyDi.suggest(ci, z));
+        check(
+          int,
+          "no unrelated candidates",
+          List.length(kept),
+          List.length(early),
+        );
+      },
+    ),
     /* The control: a qualified suggestion is still offered, so the
        comparison above covers entries the pruning keeps. */
     test_case("a module-typed variable still completes", `Quick, () =>
@@ -1557,7 +1625,16 @@ let prefix_pruning_tests = (
         ),
       )
     ),
-  ],
+  ]
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=20,
+      "a prefix of an offered suggestion keeps every matching suggestion",
+      QCheck.(
+        triple(oneof_list(prefix_cases), int_bound(100000), nat_small)
+      ),
+      from_suggestion,
+    ),
 );
 
 /* Typing a recursive call: inside its own definition, a let-bound

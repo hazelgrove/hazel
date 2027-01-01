@@ -52,6 +52,8 @@ let go_impl:
   ) =>
   t;
 let go: Core.Memo.fn(Segment.t, t);
+/* The previous display supplies candidates. Only the segment determines the answer. */
+let after: (TermData.t, Segment.t) => t;
 let for_projection:
   Core.Memo.fn(
     Segment.t,

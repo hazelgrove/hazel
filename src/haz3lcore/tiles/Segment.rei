@@ -9,7 +9,7 @@ let concat: list(list('a)) => list('a);
 let fold_right: (('a, 'b) => 'b, list('a), 'b) => 'b;
 let rev: list('a) => list('a);
 let incomplete_tiles: list(Piece.piece) => list(Piece.tile);
-let incomplete_tiles_deep: t => list(Piece.tile);
+let incomplete_tiles_deep: (~side: Util.Direction.t=?, t) => list(Piece.tile);
 let global_missing_shards: t => list(Tile.t);
 let convex_grout: list(Piece.piece) => list(Grout.t);
 let snoc: (list('a), 'a) => list('a);
@@ -42,11 +42,16 @@ let after_item_gap: (Form.Expansion.place, t) => bool;
 let skel: (~sort: Sort.t=?, list(Piece.t)) => Skel.t;
 module Trim: {
   type seg = t;
-  type t = Util.Aba.t(list(Secondary.t), Grout.t);
+  type t;
+  let grouts: t => list(Grout.t);
   let ws: t => seg;
+  let strip_grout: t => t;
+  let add_grout: (~id: Util.Id.t=?, Nib.Shape.t, t) => t;
   let regrout: (Nibs.shapes, t) => t;
   let to_seg: t => list(Piece.piece);
 };
+/* Includes a new wrapper of the very same whitespace or grout. */
+let shared_piece: (Piece.t, Piece.t) => bool;
 /* The first segment if the second has the same pieces, in memory. */
 let shared: (t, t) => t;
 /* ~deep=false when each child has already been regrouted.
@@ -133,12 +138,15 @@ let sort_of: (Skel.t, t) => Sort.t;
 let root_id: (Skel.t, t) => Util.Id.t;
 let tiles: t => list(Tile.t);
 let deep_tile_complete: Piece.segment => bool;
+let complete_through_children: Tile.t => bool;
 let parenthesize: (~sort: Sort.t=?, t) => Piece.t;
 let unparenthesize: t => t;
+let ends_item: Piece.t => bool;
 let split_space_run: t => (list(Piece.t), t);
 let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));
 let map_deep: (t => t, Piece.segment) => t;
 let exists_deep: (~f: Piece.t => bool, t) => bool;
+let without_owed_spaces_here: t => t;
 let without_owed_spaces: t => t;
 let map_indents: (~f: (Secondary.t, t) => t, t) => t;
 let skip_space: Piece.t => bool;
@@ -182,7 +190,7 @@ let to_string:
 let has_more_pieces: (~than: int, t) => bool;
 module SecondaryCollection: {
   type secondary_runs = Language.IdTagged.IdTag.secondary_runs;
-  type secondary_map = Util.Id.Map.t(secondary_runs);
+  type secondary_map = Stdlib.Hashtbl.t(Util.Id.t, secondary_runs);
   /* A segment as collection read it: its pieces as an array, and its
      skeleton at sort Exp unless it is nonconvex. */
   type level = {
@@ -192,6 +200,9 @@ module SecondaryCollection: {
   };
   /* By the id of a segment's first piece. */
   type levels = Stdlib.Hashtbl.t(Util.Id.t, level);
+  /* Collect just this level, leaving the children to their reader. */
+  let one_level:
+    (~previous: levels, ~levels: levels, t, secondary_map) => level;
   /* Adds every segment it reads to [levels]. */
   let collect: (~levels: levels, t) => secondary_map;
 };

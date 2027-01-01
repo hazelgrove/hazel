@@ -10,7 +10,12 @@ open Language;
    A mark is drawn on more, or on another term, in two cases: the parentheses
    around a tuple are drawn as part of it, and a projection's label is drawn by
    its projection (`.b` as one postfix operator). */
-let located_by = (~info_map: Statics.Map.t, ~is_measured, id: Id.t) => {
+let visible = (measured, id) =>
+  TypingWork.incremental()
+    ? Measured.has_id(id, measured)
+    : Option.is_some(Measured.find_opt_by_id(id, measured));
+
+let located_by = (~info_map, ~is_measured, id) => {
   let rec on_body = e => {
     open Util.OptUtil.Syntax;
     let* body = ImplicitQuantification.split_implicit_typfun(e);
@@ -28,23 +33,23 @@ let located_by = (~info_map: Statics.Map.t, ~is_measured, id: Id.t) => {
     switch (body) {
     | Some(_) as site => site
     | None =>
-      List.find(Statics.Map.ancestors_of(id, info_map), ~f=is_measured)
+      Option.bind(Statics.Map.lookup(id, info_map), ~f=info =>
+        Info.find_ancestor(~f=is_measured, info)
+      )
     };
   };
 };
 
 let located = (~info_map, ~measured, id) =>
-  located_by(
-    ~info_map,
-    ~is_measured=id => Option.is_some(Measured.find_opt_by_id(id, measured)),
-    id,
-  );
+  located_by(~info_map, ~is_measured=visible(measured), id);
 
 /* The parentheses directly around the tuple or tuple type `id`, which are
    part of its syntax as the user sees it, so are drawn as part of its mark. */
 let enclosing_parens = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
-  switch (Statics.Map.ancestors_of(id, info_map)) {
-  | [parent, ..._] =>
+  switch (
+    Option.bind(Statics.Map.lookup(id, info_map), ~f=Info.parent_id_of)
+  ) {
+  | Some(parent) =>
     switch (Statics.Map.lookup(parent, info_map)) {
     | Some(
         InfoExp({
@@ -83,7 +88,7 @@ let enclosing_parens = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
       )
     | None => None
     }
-  | [] => None
+  | None => None
   };
 
 let is_projection_label = (id: Id.t, label: Label.t): bool =>
@@ -107,36 +112,22 @@ let enclosing_projection = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
   let projection_at = parent =>
     Statics.Map.lookup(parent, info_map)
     |> Option.bind(~f=Info.projection_label)
-    |> Option.filter(~f=is_projection_label(id))
-    |> Option.map(~f=_ => parent);
-  switch (Statics.Map.ancestors_of(id, info_map)) {
-  | [parent, ...rest] =>
-    switch (projection_at(parent)) {
-    | Some(_) as found => found
-    | None =>
-      /* A MultiHole label shares its ids with its child terms, so their
-         ancestors begin with the MultiHole id before the enclosing Dot. */
-      switch (rest) {
-      | [grandparent, ..._] => projection_at(grandparent)
-      | [] => None
-      }
-    }
-  | [] => None
-  };
+    |> Option.exists(~f=is_projection_label(id));
+  /* A MultiHole label can put its id before the enclosing dot.
+     Neither case needs the rest of the path to the root. */
+  Option.bind(
+    Statics.Map.lookup(id, info_map),
+    ~f=Info.find_ancestor(~within=2, ~f=projection_at),
+  );
 };
 
 /* The terms whose syntax draws the marks on `ids`, each once. */
-let drawn =
-    (~info_map: Statics.Map.t, ~measured: Measured.t, ids: list(Id.t))
-    : list(Id.t) =>
+let sites = (~info_map, ~is_measured, ids) =>
   List.concat_map(ids, ~f=id =>
-    switch (located(~info_map, ~measured, id)) {
+    switch (located_by(~info_map, ~is_measured, id)) {
     | Some(shown) when Id.equal(shown, id) =>
       switch (enclosing_projection(~info_map, id)) {
-      | Some(proj)
-          when Option.is_some(Measured.find_opt_by_id(proj, measured)) => [
-          proj,
-        ]
+      | Some(proj) when is_measured(proj) => [proj]
       | Some(_)
       | None => [shown] @ Option.to_list(enclosing_parens(~info_map, id))
       }
@@ -145,6 +136,41 @@ let drawn =
     }
   )
   |> List.dedup_and_sort(~compare=Id.compare);
+
+/* A key can leave the previous warnings on screen. Keep the sites,
+   never their coordinates. A fold or deletion can hide any id that
+   was consulted, even the projection around a still visible label.
+   Recheck both visible and hidden ids on the next frame. */
+let drawn = {
+  let cache = Util.PhysMemo.create();
+  (~info_map, ~measured, ids) => {
+    let shown = visible(measured);
+    if (List.is_empty(ids) || !TypingWork.incremental()) {
+      sites(~info_map, ~is_measured=shown, ids);
+    } else {
+      let slot =
+        Util.PhysMemo.find_or_add(cache, ids, ~compute=() => ref(None));
+      switch (slot^) {
+      | Some((map, needed, result))
+          when
+            phys_equal(map, info_map)
+            && List.for_all(needed, ~f=((id, was)) =>
+                 Bool.equal(shown(id), was)
+               ) => result
+      | _ =>
+        let needed = ref([]);
+        let is_measured = id => {
+          let found = shown(id);
+          needed := [(id, found), ...needed^];
+          found;
+        };
+        let result = sites(~info_map, ~is_measured, ids);
+        slot := Some((info_map, needed^, result));
+        result;
+      };
+    };
+  };
+};
 
 /* The marks on `ids` that the projector `id` folds away: shown at it, but
    on syntax it hides. */

@@ -22,6 +22,6 @@ let regrout:
 let settle: (~was: Segment.t, ~settled: Segment.t=?, ~root: Sort.t, t) => t;
 let set_free: (~root: Sort.t, t) => option(t);
 let absorb: (Ancestor.t, Siblings.t) => option((Ancestor.t, Siblings.t));
-let reassemble: t => t;
+let reassemble: (~rescan: bool=?, t) => t;
 /* How many tokens and gaps come before the caret, for Segment.split_tokens. */
 let tokens_before: t => int;

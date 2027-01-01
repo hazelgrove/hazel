@@ -115,11 +115,24 @@ let mk_refractor_rows =
   );
 };
 
-let mk =
-    (~show_implicit_quantifiers, ~info_map, ~dyn_map, ~elaborated=None, z): t => {
+let build =
+    (
+      ~previous,
+      ~show_implicit_quantifiers,
+      ~info_map,
+      ~dyn_map,
+      ~elaborated=None,
+      z,
+    )
+    : t => {
+  let (measured_before, index_before) =
+    switch (previous) {
+    | Some(s) => (s.measured, s.term_data)
+    | None => (Measured.empty, TermData.empty)
+    };
   let segment = Zipper.unselect_and_zip(z);
   let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } =
-    MakeTerm.go(segment);
+    MakeTerm.after(index_before, segment);
   let missing_shards = Segment.global_missing_shards(segment);
   /* A sample can come from a call whose closing parenthesis is implied.
      Share the evaluator's parse in that case, without running completion
@@ -147,7 +160,12 @@ let mk =
       ~elaborated,
     );
   let measured =
-    Measured.of_program_segment(segment, projector_shapes, refractor_rows);
+    Measured.of_program_segment(
+      ~previous=measured_before,
+      segment,
+      projector_shapes,
+      refractor_rows,
+    );
   {
     old: false,
     segment,
@@ -170,6 +188,8 @@ let mk =
     shape_show_implicit_quantifiers: show_implicit_quantifiers,
   };
 };
+
+let mk = build(~previous=None);
 
 /* (no dynamics, so no probe values to show) */
 let init = (z: Zipper.t) =>
@@ -218,7 +238,12 @@ let refresh_shapes =
     Id.Map.equal((==), refractor_rows, old.refractor_rows)
       ? old.refractor_rows : refractor_rows;
   let measured =
-    Measured.of_program_segment(old.segment, shape_map, refractor_rows);
+    Measured.of_program_segment(
+      ~previous=old.measured,
+      old.segment,
+      shape_map,
+      refractor_rows,
+    );
   {
     ...old,
     shape_map,
@@ -257,7 +282,14 @@ let calculate =
     !phys_equal(z.refractors.manuals, old.cached_manuals)
     || !phys_equal(z.refractors.multis.ephemerals, old.cached_ephemerals);
   if (old.old) {
-    mk(z, ~show_implicit_quantifiers, ~info_map, ~dyn_map, ~elaborated);
+    build(
+      ~previous=Some(old),
+      z,
+      ~show_implicit_quantifiers,
+      ~info_map,
+      ~dyn_map,
+      ~elaborated,
+    );
   } else if (!phys_equal(info_map, old.shape_info_map)
              || !
                   Bool.equal(

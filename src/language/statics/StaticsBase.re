@@ -1433,18 +1433,21 @@ let embedded_typ = (ctx, ty) =>
 /* Whether [holds] is true of [ty], or of what a name in it stands for. */
 let holds_of_definitions =
     (ctx: Ctx.t, ~holds: Typ.t => bool, ty: Typ.t): bool => {
-  let seen = ref([]);
+  /* Most types have no names to follow. For a chain of definitions,
+     visit each name once without scanning the path to it again. */
+  let seen = lazy(Hash_set.create((module TyVar)));
   let rec go = ty =>
     holds(ty)
     || List.exists(Typ.free_vars(ty), ~f=x =>
-         !List.mem(seen^, x, ~equal=TyVar.equal)
-         && {
-           seen := [x, ...seen^];
-           switch (Ctx.lookup_tvar(ctx, x), Ctx.lookup_var_named(ctx, x)) {
-           | (Some(Singleton(def)), _) => go(def)
-           | (_, Some({ typ, _ })) => go(typ)
-           | (Some(Abstract | Called(_)) | None, None) => false
-           };
+         switch (Hash_set.strict_add(Lazy.force(seen), x)) {
+         | Duplicate => false
+         | Ok =>
+           switch (Ctx.lookup_tvar(ctx, x)) {
+           | Some(Singleton(def)) => go(def)
+           | Some(Abstract | Called(_))
+           | None =>
+             Option.exists(Ctx.lookup_var_named(ctx, x), ~f=v => go(v.typ))
+           }
          }
        );
   go(ty);

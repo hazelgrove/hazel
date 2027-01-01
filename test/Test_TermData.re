@@ -173,10 +173,7 @@ let extreme_measures_one_missing = () => {
   List.iter(
     [left, right],
     ~f=missing => {
-      let partial = {
-        ...measured,
-        tiles: Id.Map.remove(measured.tiles, missing),
-      };
+      let partial = Measured.with_test_shards(measured, missing, None);
       check(
         bool,
         "either missing endpoint gives None",
@@ -193,12 +190,12 @@ let extreme_measures_missing_and_inconsistent = () => {
   List.iter(
     [(left, right), (right, left)],
     ~f=((missing, broken)) => {
-      let partial = {
-        ...measured,
-        tiles:
-          Id.Map.remove(measured.tiles, missing)
-          |> Id.Map.set(~key=broken, ~data=[]),
-      };
+      let partial =
+        Measured.with_test_shards(
+          Measured.with_test_shards(measured, missing, None),
+          broken,
+          Some([]),
+        );
       check(
         bool,
         "no partial span",
@@ -289,10 +286,7 @@ let whole_span =
 let missing_shard =
     (measured: Measured.t, tile: Haz3lcore.Tile.t, shards, lost) => {
   let kept = List.filter(shards, ~f=((i, _)) => i != lost);
-  let partial = {
-    ...measured,
-    tiles: Id.Map.set(measured.tiles, ~key=tile.id, ~data=kept),
-  };
+  let partial = Measured.with_test_shards(measured, tile.id, Some(kept));
   let piece = Haz3lcore.Piece.Tile(tile);
   check_raises(
     "missing_shard: required lookup",
@@ -338,7 +332,8 @@ let shard_law =
       && List.for_all(
            tiles,
            ~f=tile => {
-             let shards = Id.Map.find_exn(measured.tiles, tile.id);
+             let shards =
+               Option.value_exn(Measured.shards(tile.id, measured));
              whole_span(measured, tile, shards)
              && List.for_all(
                   tile.shards,
@@ -355,15 +350,12 @@ let incomplete_span = () => {
   let id = term_id_of_label(["let", "=", "in"], syntax);
   let tile = TermData.root_tile(id, syntax.term_data) |> Option.value_exn;
   let shards = Measured.find_shards(tile, syntax.measured);
-  let measured = {
-    ...syntax.measured,
-    tiles:
-      Id.Map.set(
-        syntax.measured.tiles,
-        ~key=id,
-        ~data=[List.hd_exn(shards)],
-      ),
-  };
+  let measured =
+    Measured.with_test_shards(
+      syntax.measured,
+      id,
+      Some([List.hd_exn(shards)]),
+    );
   check(
     bool,
     "complete tile draws",
@@ -395,18 +387,11 @@ let damaged_let = (~middle=false, ()) => {
   let z = Test_Editing.perform(editor.state.zipper, [Select(All)]);
   let id = term_id_of_label(["let", "=", "in"], editor.syntax);
   let measured = editor.syntax.measured;
-  let shards = Id.Map.find_exn(measured.tiles, id);
+  let shards = Option.value_exn(Measured.shards(id, measured));
   let kept =
     middle
       ? List.filter(shards, ~f=((i, _)) => i != 1) : [List.hd_exn(shards)];
-  (
-    z,
-    measured,
-    {
-      ...measured,
-      tiles: Id.Map.set(measured.tiles, ~key=id, ~data=kept),
-    },
-  );
+  (z, measured, Measured.with_test_shards(measured, id, Some(kept)));
 };
 
 let missing_middle = () => {
@@ -515,34 +500,15 @@ let click_in_selection_measurements = () => {
   List.iter(
     [[first], [last], [first, last]],
     ~f=missing => {
-      let tiles = List.fold(missing, ~init=measured.tiles, ~f=Id.Map.remove);
-      check(
-        bool,
-        "unmeasured selection",
-        false,
-        hit(
-          {
-            ...measured,
-            tiles,
-          },
-          2,
-        ),
-      );
+      let partial =
+        List.fold(missing, ~init=measured, ~f=(m, id) =>
+          Measured.with_test_shards(m, id, None)
+        );
+      check(bool, "unmeasured selection", false, hit(partial, 2));
     },
   );
-  let tiles = Id.Map.set(measured.tiles, ~key=first, ~data=[]);
-  check(
-    bool,
-    "inconsistent selection",
-    false,
-    hit(
-      {
-        ...measured,
-        tiles,
-      },
-      2,
-    ),
-  );
+  let partial = Measured.with_test_shards(measured, first, Some([]));
+  check(bool, "inconsistent selection", false, hit(partial, 2));
 };
 
 let missing_lookup_error_messages = () => {
