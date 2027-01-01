@@ -440,7 +440,12 @@ let batch_tests = {
     case("hide, undo, hide again or exceed quota", () => {
       kv_journal(() => save("two", "one"));
       kv_journal(() => save("one", "two"));
-      check(int, "undo", 0, DB.entries());
+      DB.reset_count();
+      DB.crash();
+      DB.drain();
+      expect("one", ["two"]);
+      check(int, "consumed", 0, DB.entries());
+      check(int, "no write when unchanged", 0, DB.count("writes.length"));
       kv_journal(() => save("two", "one"));
       set_fail(true);
       kv_journal(() => save("three", "one"));
@@ -472,6 +477,72 @@ let batch_tests = {
       case(~between=() => save("other", "two"), () => save("three", "one"));
       expect("other", ["one", "two", "three"]);
     }),
+    case("in-flight replay, guarded commit, and multiple hides", () => {
+      /* Variant 1: reader reads the entry, writer edits and closes before
+         the reader's transaction commits. */
+      kv_journal(() => save("two", "one"));
+      let page = tab^;
+      tab := new_tab();
+      DB.load();
+      /* Entry is still in localStorage while the replay tx is pending. */
+      tab := page;
+      kv_journal(() => save("three", "one"));
+      DB.commit(); /* reader commits "two" */
+      DB.crash();
+      DB.drain();
+      expect("three", ["one", "two"]);
+      /* Variant 1b: same in-flight replay, but the writer undoes back to
+         the committed state and closes. */
+      kv_batch(() => save("one", "three"));
+      DB.drain();
+      kv_journal(() => save("two", "one"));
+      let page = tab^;
+      tab := new_tab();
+      DB.load();
+      tab := page;
+      kv_journal(() => ());
+      DB.commit(); /* reader commits "two" */
+      DB.crash();
+      DB.drain();
+      expect("one", ["two"]);
+      /* Variant 2: a commit that only guards a recovered key must not
+         retire that recovered key. */
+      kv_save("chat", "c0");
+      DB.drain();
+      kv_journal(() =>
+        kv_batch(() => {
+          kv_save("two", "body two");
+          kv_save(~guard="chat", "head", "two");
+          kv_remove("one");
+        })
+      );
+      let page = tab^;
+      DB.crash();
+      DB.drain();
+      expect("two", ["one"]);
+      tab := page;
+      kv_save(~guard="head", "chat", "c1");
+      DB.drain();
+      kv_journal(() => save("three", "one"));
+      DB.crash();
+      DB.drain();
+      expect("three", ["one", "two"]);
+      check(option(string), "chat kept", Some("c1"), kv_get("chat"));
+      /* Multiple hides: hide 1 replays, hide 2 does not, hide 3 closes. */
+      kv_batch(() => save("one", "three"));
+      DB.drain();
+      kv_journal(() => save("two", "one"));
+      let page = tab^;
+      DB.crash();
+      DB.drain();
+      expect("two", ["one"]);
+      tab := page;
+      kv_journal(() => save("three", "one"));
+      kv_journal(() => save("four", "one"));
+      DB.crash();
+      DB.drain();
+      expect("four", ["one", "two", "three"]);
+    }),
     case("single writes follow the same journal rules", () => {
       DB.js("localStorage.setItem('hazel-unsaved:other user','unrelated')");
       kv_save("setting", "pending");
@@ -489,7 +560,10 @@ let batch_tests = {
       check(int, "just the other build", 1, DB.entries());
       kv_journal(() => kv_save("setting", "undo"));
       kv_journal(() => kv_save("setting", "new"));
-      check(int, "reverted", 1, DB.entries());
+      DB.crash();
+      DB.drain();
+      check(option(string), "reverted", Some("new"), kv_get("setting"));
+      check(int, "just the other build after load", 1, DB.entries());
       blocked_storage();
       kv_journal(() => kv_save("setting", "blocked"));
       DB.crash();

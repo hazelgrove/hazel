@@ -86,7 +86,7 @@ type tab = {
   mutable writing: batch,
   mutable queue: list(batch),
   journaling: bool,
-  mutable entries: list((string, batch)),
+  mutable entries: list(string),
   mutable recovered: list(batch),
   mutable suspended: bool,
   mutable warned: bool,
@@ -259,6 +259,64 @@ let queue_requests = (t, st: IDBStore.store, view, changes, written) => {
   );
 };
 
+/* A journal entry written to localStorage may be read by another tab
+   at any time before it is removed, and that replay transaction may
+   commit even after removal. Remember its concrete writes until this
+   tab commits superseding writes for them. */
+let concrete = batch =>
+  KV.filter(batch, ~f=data => Option.is_none(data.reconcile));
+let same_values = (a, b) =>
+  KV.equal((x, y) => same(x.value, y.value), a, b);
+let matches_view = (batch, view) =>
+  KV.for_alli(batch, ~f=(~key, ~data) =>
+    same(data.value, KV.find(view, key))
+  );
+let record_recovered = (t, changes) => {
+  let batch = concrete(changes);
+  if (!KV.is_empty(batch)
+      && !matches_view(batch, t.committed)
+      && !List.exists(t.recovered, ~f=same_values(batch))) {
+    t.recovered = t.recovered @ [batch];
+  };
+};
+/* Retire recovered entries whose live keys have been superseded by this
+   commit. A guarded companion (such as a conversation guarding a program)
+   does not supersede keys the transaction did not write. */
+let retire = (committed, cache, written, recovered) =>
+  List.filter_map(
+    recovered,
+    ~f=c => {
+      let superseded =
+        KV.fold(written, ~init=String.Set.empty, ~f=(~key, ~data, acc) =>
+          if (Option.is_some(data.reconcile)) {
+            acc;
+          } else {
+            let acc = Set.add(acc, key);
+            if (KV.mem(c, key)) {
+              Option.fold(data.dependencies, ~init=acc, ~f=(acc, deps) =>
+                List.fold(deps(), ~init=acc, ~f=Set.add)
+              );
+            } else {
+              acc;
+            };
+          }
+        );
+      let left =
+        KV.filteri(c, ~f=(~key, ~data) =>
+          Option.is_none(data.reconcile) && !Set.mem(superseded, key)
+        );
+      /* Drop keys created only by this entry once every key it shared with
+         committed or cached state has been superseded. */
+      let live =
+        KV.existsi(left, ~f=(~key, ~data) =>
+          Option.is_none(data.value)
+          || KV.mem(committed, key)
+          || KV.mem(cache, key)
+        );
+      live ? Some(left) : None;
+    },
+  );
+
 /* One ordered queue. Try each batch once per pass, leaving refused
    batches in place for the next save. A subsequent save can replace
    a waiting batch but never the one already in flight. */
@@ -285,8 +343,7 @@ let rec flush = (t, pending) =>
         t.queue = earlier @ (ok || retry ? ready : [changes, ...ready]);
         if (ok) {
           t.committed = apply(t.committed, written^);
-          t.recovered =
-            List.filter(t.recovered, ~f=c => !related(c, changes));
+          t.recovered = retire(t.committed, t.cache, written^, t.recovered);
         };
         flush(t, ready);
       };
@@ -314,32 +371,13 @@ let local_storage = () =>
   | _ => None
   };
 
-/* Another tab that opens takes the entries of this page. It may have
-   replayed them, so the store can hold this page's own unsaved edit. */
-let note_recovered = t =>
-  if (!List.is_empty(t.entries)) {
-    Option.iter(
-      local_storage(),
-      ~f=ls => {
-        let (kept, taken) =
-          List.partition_tf(t.entries, ~f=((k, _)) =>
-            Js.Opt.test(ls##getItem(Js.string(k)))
-          );
-        t.entries = kept;
-        t.recovered = t.recovered @ List.map(taken, ~f=snd);
-      },
-    );
-  };
-
-let drop_entries = t => {
-  note_recovered(t);
+let drop_entries = t =>
   if (!List.is_empty(t.entries)) {
     Option.iter(local_storage(), ~f=ls =>
-      List.iter(t.entries, ~f=((k, _)) => ls##removeItem(Js.string(k)))
+      List.iter(t.entries, ~f=k => ls##removeItem(Js.string(k)))
     );
     t.entries = [];
   };
-};
 
 let kv_batch = (f: unit => unit) => {
   let t = tab^;
@@ -448,7 +486,9 @@ let encode_patch = (views, changes) => {
          | (None, None | Some(_)) => First((key, data.value))
          }
        );
-  let bases = List.map(views, ~f=fingerprint(entries));
+  let bases =
+    List.map(views, ~f=fingerprint(entries))
+    |> List.dedup_and_sort(~compare=String.compare);
   Sexplib.Sexp.to_string(
     sexp_of_patch({
       bases,
@@ -461,7 +501,6 @@ let encode_patch = (views, changes) => {
 
 let kv_journal = save => {
   let t = tab^;
-  note_recovered(t);
   /* The final save sees the page's cache, but its changes and the
      editor's gates must not advance if the tab becomes visible again. */
   let queue = List.fold(t.queue, ~init=[], ~f=(q, b) => enqueue(q, b));
@@ -472,8 +511,8 @@ let kv_journal = save => {
     journaling: true,
   };
   Ref.set_temporarily(tab, snapshot, ~f=save);
-  /* Write every key of a recovered entry again, so that the patch gives
-     this page's state whether or not the entry was replayed. */
+  /* Write every key of a previously journaled entry again, so that the
+     patch gives this page's state whether or not that entry replayed. */
   List.iter(
     snapshot.recovered,
     ~f=recovered => {
@@ -496,19 +535,32 @@ let kv_journal = save => {
     local_storage(),
     ~f=ls => {
       /* The open transaction and its successors can still commit. */
-      let views = [t.committed, apply(t.committed, t.writing), t.cache];
-      /* An entry may have been replayed before or after them. */
-      let recover = view => List.fold(t.recovered, ~init=view, ~f=apply);
-      let first = recover(t.committed);
+      let base_views = [t.committed, apply(t.committed, t.writing), t.cache];
+      /* Any earlier journal entry (or sequence of them) may have been
+         replayed before or after the open transactions. */
+      let after = view => {
+        let (_, prefixes) =
+          List.fold(
+            t.recovered,
+            ~init=(view, []),
+            ~f=((acc, out), r) => {
+              let next = apply(acc, r);
+              (next, [next, ...out]);
+            },
+          );
+        prefixes @ List.map(t.recovered, ~f=apply(view));
+      };
       let views =
         List.is_empty(t.recovered)
-          ? views
-          : views
-            @ List.map(views, ~f=recover)
-            @ [
-              apply(first, t.writing),
-              List.fold(t.queue, ~init=first, ~f=apply),
-            ];
+          ? base_views
+          : base_views
+            @ List.concat_map(base_views, ~f=after)
+            @ List.concat_map(after(t.committed), ~f=first =>
+                [
+                  apply(first, t.writing),
+                  List.fold(t.queue, ~init=first, ~f=apply),
+                ]
+              );
       /* localStorage does not guarantee enumeration order. */
       let group = journal_prefix ++ Util.Id.to_string(Util.Id.mk());
       List.iteri(
@@ -517,18 +569,32 @@ let kv_journal = save => {
           let key = group ++ Printf.sprintf(" %08d", i);
           let put = s => ls##setItem(Js.string(key), s);
           let s = encode_patch(views, changes);
-          try(
-            {
-              try(put(s)) {
+          try({
+            let stored =
+              try(
+                {
+                  put(s);
+                  true;
+                }
+              ) {
               | _ =>
-                try(put(journal_string(~pack=true, s))) {
+                try(
+                  {
+                    put(journal_string(~pack=true, s));
+                    true;
+                  }
+                ) {
                 /* A marker survives even if the browser suppresses alerts. */
-                | _ => put(Js.string(""))
+                | _ =>
+                  put(Js.string(""));
+                  false;
                 }
               };
-              t.entries = [(key, changes), ...t.entries];
-            }
-          ) {
+            t.entries = [key, ...t.entries];
+            if (stored) {
+              record_recovered(t, changes);
+            };
+          }) {
           | _ => warn(t)
           };
         },
@@ -590,17 +656,21 @@ let restore_patch = (replay_list, view, text) => {
       same(get(key), Some(merged))
         ? out : KV.set(out, ~key, ~data=Some(merged));
     };
-    let changes = List.fold(lists, ~init=writes, ~f=merge);
-    Some(
-      KV.map(changes, ~f=value =>
-        {
-          value,
-          dependencies: None,
-          guard: None,
-          reconcile: None,
-        }
-      ),
-    );
+    let changes =
+      List.fold(lists, ~init=writes, ~f=merge)
+      |> KV.filteri(~f=(~key, ~data) => !same(get(key), data));
+    KV.is_empty(changes)
+      ? None
+      : Some(
+          KV.map(changes, ~f=value =>
+            {
+              value,
+              dependencies: None,
+              guard: None,
+              reconcile: None,
+            }
+          ),
+        );
   };
 };
 
@@ -708,7 +778,12 @@ let clear_all = (~callback, ()): unit => {
   let t = tab^;
   /* If the KV clear aborts, dormant editors still need their old keys.
      The queue already includes the batch that was in progress. */
-  let (cache, committed, queue) = (t.cache, t.committed, t.queue);
+  let (cache, committed, queue, recovered) = (
+    t.cache,
+    t.committed,
+    t.queue,
+    t.recovered,
+  );
   t.suspended = true;
   let remaining = ref(2);
   let ok = ref(true);
@@ -728,6 +803,7 @@ let clear_all = (~callback, ()): unit => {
     t.cache = cache;
     t.committed = committed;
     t.queue = queue;
+    t.recovered = recovered;
     finish(false);
   };
   clear_kv(~failed, () => finish(true));

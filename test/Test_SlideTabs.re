@@ -1417,6 +1417,61 @@ let sync_names_key_collision = () =>
     );
   });
 
+/* A page hidden with an edit can have its journal read (not yet committed)
+   by another tab, or replayed before a guarded chat save commits. Both
+   must still let a subsequent program edit on close land. */
+let hidden_replay_variants = () => {
+  /* Variant 1: reader starts replay, writer edits and closes before commit. */
+  DB.run(() => {
+    let first = Work.make(3, 2);
+    Work.save(first);
+    DB.drain();
+    let e1 = Work.type_key(Work.act(Move(End), first));
+    HazelDB.kv_journal(() => Work.save(e1));
+    let page = HazelDB.tab^;
+    HazelDB.tab := HazelDB.new_tab();
+    DB.load();
+    HazelDB.tab := page;
+    let e2 = Work.type_key(e1);
+    HazelDB.kv_journal(() => Work.save(e2));
+    DB.commit();
+    DB.crash();
+    DB.drain();
+    same_slide("second edit after in-flight replay", e2, Work.load());
+  });
+  /* Variant 2: replay finishes, writer undoes, commits a chat message,
+     then edits the program and closes before autosave. */
+  DB.run(() => {
+    let first = Work.make(3, 2);
+    Work.save(first);
+    DB.drain();
+    let e1 = Work.type_key(Work.act(Move(End), first));
+    HazelDB.kv_journal(() => Work.save(e1));
+    let page = HazelDB.tab^;
+    another_tab(() => same_slide("replayed first edit", e1, Work.load()));
+    HazelDB.tab := page;
+    let with_chat =
+      switch (first.kind) {
+      | Code({ editor, agent }) =>
+        let agent =
+          Agent.Utils.append_message(
+            ~chat_id=agent.chat_system.current,
+            Message.Utils.mk_agent_message("saved reply", None),
+            agent,
+          );
+        Slide.mk_code(~name=first.name, ~editor, ~agent, ());
+      | Drv(_) => assert(false)
+      };
+    Work.save(with_chat);
+    DB.drain();
+    let e2 = Work.type_key(Work.type_key(Work.act(Move(End), with_chat)));
+    HazelDB.kv_journal(() => Work.save(e2));
+    DB.crash();
+    DB.drain();
+    same_slide("edit after guarded chat commit", e2, Work.load());
+  });
+};
+
 let tests = (
   "SlideTabs",
   [
@@ -1518,6 +1573,11 @@ let tests = (
       "syncing committed names skips key collisions",
       `Quick,
       sync_names_key_collision,
+    ),
+    Alcotest.test_case(
+      "hidden edits survive in-flight replay and guarded chat commits",
+      `Quick,
+      hidden_replay_variants,
     ),
   ]
   @ history
