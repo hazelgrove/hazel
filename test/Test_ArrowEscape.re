@@ -101,7 +101,7 @@ let chord_runs_command = () => {
   List.iter(
     [
       (ShortcutAction.ExtendSelectionLeftByToken, "left", "ArrowLeft", "hel"),
-      (ExtendSelectionRightByToken, "right", "ArrowRight", "lo"),
+      (ExtendSelectionRightByToken, "right", "ArrowRight", "ium"),
     ],
     ~f=((id, name, arrow, selected)) => {
       check(
@@ -114,7 +114,7 @@ let chord_runs_command = () => {
         ...plain_key(arrow),
         shift: Down,
       };
-      let model = press(model_of(zipper("foo + hel¦lo")), shift);
+      let model = press(model_of(zipper("foo + hel¦ium")), shift);
       let copied = (model: CodeEditable.Model.t) =>
         Test_Editing.copied_text(model.editor.state.zipper);
       check(string, "palette", selected, copied(choose(model, id)));
