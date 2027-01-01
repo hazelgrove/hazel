@@ -656,6 +656,11 @@ module Local = {
        eval cannot turn it into a reserved name. */
     let note_bytes = 1024;
 
+    /* QuotedText.split keeps a final unfinished literal together too.
+       A separator or a keyword inside it is still literal text. */
+    let opaque_part = part =>
+      Token.is_string_or_comment_delim(String.prefix(part, 1));
+
     /* Split [code] into Hazel tokens for diagnostics without requiring Menhir
        to accept every token (so an unrelated unknown operator like `===` never
        hides a reserved-binder note). QuotedText already recognizes literals and gaps. */
@@ -666,11 +671,8 @@ module Local = {
           oversized ? String.prefix(code, note_bytes) : code,
         );
       let parts = oversized ? List.drop_last_exn(parts) : parts;
-      /* The last part can be an unfinished literal containing spaces
-         and keywords. Only runs of code can introduce binders. */
       List.concat_map(parts, ~f=part =>
-        Token.is_quote_delim(String.prefix(part, 1))
-          ? [part] : Form.exposed_tokens([part])
+        opaque_part(part) ? [part] : Form.exposed_tokens([part])
       )
       |> List.filter(~f=part => !Token.is_secondary(part) && part != "\r");
     };
@@ -800,7 +802,7 @@ module Local = {
             && !
                  Option.exists(
                    List.last(Language.QuotedText.split(t)),
-                   ~f=Token.is_string_or_comment,
+                   ~f=opaque_part,
                  )) {
           let rest = String.sub(t, ~pos=0, ~len=n - 1);
           let k = ref(String.length(rest));
@@ -1102,7 +1104,7 @@ module Local = {
       List.iter(
         Language.QuotedText.split(code),
         ~f=part => {
-          if (!Token.is_string_or_comment(part)) {
+          if (!opaque_part(part)) {
             String.iteri(part, ~f=(index, c) =>
               switch (c) {
               | '('

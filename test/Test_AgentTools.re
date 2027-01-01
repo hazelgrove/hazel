@@ -5436,6 +5436,19 @@ let module_member_tests = (
   "AgentTools.ModuleMembers",
   [
     test_case(
+      "an unfinished string stays in one member",
+      `Quick,
+      () => {
+        let code = "let msg = \"a; let z = 2";
+        let result =
+          apply_and_render(
+            "module M = { let x = 1 } in M.x",
+            Insert(After, "M/x", code),
+          );
+        check(bool, result, true, contains_sub(result, code ++ "\""));
+      },
+    ),
+    test_case(
       "semicolons and keywords in notes stay inert",
       `Quick,
       () => {
