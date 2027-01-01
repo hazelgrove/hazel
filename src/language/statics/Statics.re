@@ -559,12 +559,13 @@ let outside_part = (~ctx, ~only_type, ~inner, ty) =>
 
 /* On the spine of a cons chain, the preview needs only the synthesized
    type. The binding pass then knows it for every tail. Coverage needs the
-   whole elaborated pattern but no further refinement. */
+   whole elaborated pattern but no further refinement. It has the map of
+   the pass that made the elaboration, if there was one. */
 type list_pass =
   | Refine
   | PreviewTail
   | RefinedTail
-  | Unrefined;
+  | Unrefined(Map.t);
 
 /* only_type is set when the caller reads nothing but the type of the
    expression it is working out. An expression inside a type, or inside a hole
@@ -6458,12 +6459,12 @@ and upat_to_info_map =
   let _ = ancestors;
   /* A nested pattern starts its own chain. Only transparent wrappers
      and the tail of a cons stay on the same spine. */
-  let (refine_lists, tail_pass) =
+  let (refine_lists, tail_pass, nested_pass) =
     switch (list_pass) {
     | Refine
-    | RefinedTail => (true, RefinedTail)
-    | PreviewTail => (false, PreviewTail)
-    | Unrefined => (false, Unrefined)
+    | RefinedTail => (true, RefinedTail, Refine)
+    | PreviewTail => (false, PreviewTail, Unrefined(Map.empty))
+    | Unrefined(_) => (false, list_pass, list_pass)
     };
   let go =
       (
@@ -6479,7 +6480,7 @@ and upat_to_info_map =
         ~ap_head=Unapplied,
         ~cast_variables=cast_variables,
         ~not_a_name=false,
-        ~list_pass=refine_lists ? Refine : Unrefined,
+        ~list_pass=nested_pass,
         upat: Pat.t,
         m: Map.t,
       ) => {
@@ -6550,7 +6551,7 @@ and upat_to_info_map =
      labels of that type, but coverage is about the type that is `known`: a label
      that only a sibling says need not be the value's. */
   let constraint_of_elab =
-      (~refined, ~known, ~ctx, info: Info.pat, elab): Coverage.Constraint.t =>
+      (~refined, ~known, ~ctx, info: Info.pat, elab, m): Coverage.Constraint.t =>
     switch (info.constraint_) {
     | Hole(_) => info.constraint_
     | _ when Typ.fast_equal(refined, known) => info.constraint_
@@ -6561,7 +6562,7 @@ and upat_to_info_map =
           ~only_type=true,
           ~ctx,
           ~ana=known,
-          ~list_pass=Unrefined,
+          ~list_pass=Unrefined(m),
           elab,
           Map.empty,
         );
@@ -6886,6 +6887,7 @@ and upat_to_info_map =
                 ~ctx,
                 info,
                 elab,
+                m,
               )
             );
       let (_, used, m) =
@@ -7026,7 +7028,7 @@ and upat_to_info_map =
       let constraint_of =
           (~refines, ~ctx, info: Info.pat, elab, ~refined, ~known) =>
         refines
-          ? constraint_of_elab(~refined, ~known, ~ctx, info, elab)
+          ? constraint_of_elab(~refined, ~known, ~ctx, info, elab, m)
           : info.constraint_;
       let (free, m) = in_pattern(ctx, hd.ctx, tl.typ_co_ctx, m);
       let tl_syn =
@@ -7549,19 +7551,38 @@ and upat_to_info_map =
           m,
         );
       } else {
+        /* What is below an ascription is checked at the type written there,
+           whatever the siblings say. So the pass that made this elaboration
+           has found what it covers. */
+        let checked =
+          switch (list_pass) {
+          | Unrefined(made_by) =>
+            switch (Map.lookup_pat(Pat.rep_id(p), made_by)) {
+            | Some(info) when phys_equal(info.elab_term, p) => Some(info)
+            | Some(_)
+            | None => None
+            }
+          | Refine
+          | PreviewTail
+          | RefinedTail => None
+          };
         let (p, p_elab, m) =
-          go(
-            ~ctx,
-            ~under_ascription=true,
-            ~is_of_value=false,
-            ~from_call=false,
-            /* The value is cast here. */
-            ~cast_variables=false,
-            ~not_a_name,
-            ~ana=not_a_name ? ana : ann_ty,
-            p,
-            m,
-          );
+          switch (checked) {
+          | Some(info) => (info, p, m)
+          | None =>
+            go(
+              ~ctx,
+              ~under_ascription=true,
+              ~is_of_value=false,
+              ~from_call=false,
+              /* The value is cast here. */
+              ~cast_variables=false,
+              ~not_a_name,
+              ~ana=not_a_name ? ana : ann_ty,
+              p,
+              m,
+            )
+          };
         /* As for an ascribed expression: the mark goes on the part of the
            written type that does not fit what is expected. */
         let misfit = !Typ.is_consistent(ctx, ana, ann_ty);

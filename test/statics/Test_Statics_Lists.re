@@ -152,10 +152,10 @@ let chain_work = (~wrap, n) => {
   open Language.IdTagged.FreshGrammar;
   let pat =
     List.fold(
-      List.init(n, ~f=_ => ()),
+      List.init(n, ~f=i => i + 1),
       ~init=Pat.list_lit([Pat.int(1)]),
-      ~f=(rest, ()) =>
-      Pat.cons(Pat.wild(), wrap(rest))
+      ~f=(rest, step) =>
+      Pat.cons(Pat.wild(), wrap(step, rest))
     );
   let e =
     Exp.match(
@@ -248,11 +248,17 @@ let tests = (
             short > 0 && 2 * long < 5 * short,
           );
         };
-        check_growth(rest => Pat.parens(rest));
-        check_growth(rest =>
-          Pat.parens(
-            Pat.asc(rest, Typ.list(Typ.unknown(Hole(EmptyHole)))),
-          )
+        let unknown = () => Typ.unknown(Hole(EmptyHole));
+        let annotated = (ty, rest) =>
+          Pat.parens(Pat.asc(Pat.parens(rest), Typ.list(ty)));
+        /* Int refines the ? around it at every other step. */
+        let alternating = step =>
+          annotated(step mod 2 == 1 ? Typ.int() : unknown());
+        check_growth((_, rest) => Pat.parens(rest));
+        check_growth((_, rest) => annotated(unknown(), rest));
+        check_growth(alternating);
+        check_growth((step, rest) =>
+          Pat.cons(Pat.wild(), alternating(step, rest))
         );
       },
     ),
