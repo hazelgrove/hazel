@@ -171,6 +171,30 @@ async function clickDuringComposition(page, selected) {
   assert.equal(await code(page), selected ? "q" : "xq");
 }
 
+// The Problems arrows move the code caret without moving DOM focus.
+async function problemDuringComposition(page) {
+  const cdp = await page.createCDPSession();
+  await key(page, "a", true);
+  await cdp.send("Input.insertText", {text: "abc + xyz"});
+  await frames(page);
+  if (!await page.$(".problem-nav-btn")) await page.click(".problems-button");
+  await page.waitForSelector(".problem-nav-btn");
+  await page.focus(".code-editor.selected");
+  await key(page, "Home");
+  await page.keyboard.down("Shift");
+  await key(page, "ArrowRight");
+  await page.keyboard.up("Shift");
+  await setCandidate(cdp, "に");
+  await frames(page);
+  await page.click('.problem-nav-btn[title^="Next"]');
+  await frames(page);
+  assert.equal(await code(page), "にbc + xyz");
+  assert.ok(await page.$(".code-editor-input:focus"));
+  await key(page, "z", true);
+  await key(page, "q");
+  assert.equal(await code(page), "qbc + xyz");
+}
+
 // An empty end or a blur with composition still pending creates no edit.
 async function cancellation(page) {
   await key(page, "a", true);
@@ -293,6 +317,7 @@ async function run(browser, executablePath, offset) {
     await cancellation(page);
     if (browser === "chrome") {
       await clickDuringComposition(page, true);
+      await problemDuringComposition(page);
       await cancelReplacement(page, true);
     }
     await cancelReplacement(page, false);

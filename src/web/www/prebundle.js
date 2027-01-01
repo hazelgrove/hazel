@@ -48,8 +48,12 @@ document.addEventListener("compositionstart", event => {
 // Let the browser finish the code candidate at the old selection first.
 document.addEventListener("pointerdown", event => {
   const input = document.activeElement;
-  if (composing.has(input) && codeInput(input) && event.target.closest(".code-editor"))
-    input.blur();
+  if (!composing.has(input) || !codeInput(input)) return;
+  const problemJump = event.target.closest(".problem-nav-btn");
+  if (!problemJump && !event.target.closest(".code-editor")) return;
+  input.blur();
+  // The Problems arrows cancel pointerdown to keep keyboard focus in code.
+  if (problemJump) input.focus({preventScroll: true});
 }, true);
 
 // Only the first beforeinput records the selection for Undo. Revisions
