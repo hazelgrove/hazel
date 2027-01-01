@@ -364,6 +364,8 @@ module rec Exp: {
         | TupleExp([]) => many([])
         | ParenExp(TupleExp([_, ..._] as ls)) => many(ls)
         | ParenExp(l) => many([l])
+        /* Only parentheses introduce a selection. Everything else occupies
+           one label position, even if malformed. */
         | _ => label_of_menhir_ast(e2)
         };
       dot(of_menhir_ast(e1), label);
