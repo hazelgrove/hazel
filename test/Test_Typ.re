@@ -4091,6 +4091,51 @@ let meet_out_of_phase_tests = {
   );
 };
 
+/* PROPERTY. A scope keeps no normal form for good of a type that only came by. The
+   scope without names and that of the builtins last as long as the page. */
+let keeps_none_of = (types: list(Typ.t), ctx: Ctx.t): bool => {
+  let before = Typ.forms_held(ctx);
+  List.iter(types, ~f=ty => ignore(Typ.normalize(ctx, ty): Typ.t));
+  Typ.forms_held(ctx) == before;
+};
+let forgotten_tests = {
+  open IdTagged.FreshGrammar.Typ;
+  /* No two are alike, as what is written alike is found again: each reading of a
+     program has other variables. */
+  let many = make => List.init(30, ~f=i => make(Int.to_string(i)));
+  let bound = i => {
+    let a = TyVar.of_written("a" ++ i);
+    poly(TPat.temp(Var(a)), Typ.temp(Var(a)));
+  };
+  let entry = i =>
+    prod_projection(
+      prod_entries([labeled("l" ++ i, int()), labeled("m", bool())]),
+      IdTagged.FreshGrammar.Label.label("l" ++ i),
+    );
+  (
+    "Typ.normalize forgets",
+    List.concat_map(
+      [
+        ("without names", Ctx.empty),
+        ("of the builtins", Builtins.ctx_init(None)),
+      ],
+      ~f=((scope, ctx)) =>
+      List.map(
+        [("names that the type binds", bound), ("entries", entry)],
+        ~f=((what, make)) =>
+        test_case(what ++ ", in the scope " ++ scope, `Quick, () =>
+          check(
+            Alcotest.bool,
+            "keeps none",
+            true,
+            keeps_none_of(many(make), ctx),
+          )
+        )
+      )
+    ),
+  );
+};
+
 let normalize_tests = (
   "Typ.normalize",
   IdTagged.FreshGrammar.Typ.[
@@ -6380,6 +6425,7 @@ let tests = [
   meet_tests,
   type_function_tests,
   normalize_tests,
+  forgotten_tests,
   fun_in_tests,
   normalize_binder_tests,
   closed_entry_tests,

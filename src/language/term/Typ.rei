@@ -767,8 +767,9 @@ let member_definition: (Ctx.t, t) => option(t);
    written out should take each object once (TypWalk), or look no further than it
    has to. */
 let normalize: (Ctx.t, t) => t;
-/* For tests of cache lifetime. */
-let cached_applications: Ctx.t => int;
+/* How many normal forms this scope keeps by name or by hash, in tables that let go
+   of nothing. For the test that they do not grow with each type that comes by. */
+let forms_held: Ctx.t => int;
 /* The head of the left operand of a projection. A value can stand for
    its signature here, including a submodule within a longer path. */
 let projection_head: (Ctx.t, t) => t;
