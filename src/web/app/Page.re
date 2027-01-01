@@ -380,21 +380,28 @@ module Update = {
     | FinishImportAll(Some(data)) =>
       /* A file need not replace everything that is open. */
       Store.save(model);
-      Export.import_all(
-        ~import_log,
-        data,
-        ~exercise_specs=ExerciseSettings.exercises,
-        ~tutorial_lessons=TutorialSettings.lessons,
-      );
-      /* the imported color scheme: the theme is applied at startup, not
-         by whichever mode is open */
-      ConfigurationMode.apply_theme_at_startup();
-      /* Not the live culling range: the imported program may be shorter,
-         and the range would hide its probes until the scroll position
-         caught up. */
-      Store.load()
-      |> Model.keep_environment(~live_rows=false, ~from=model)
-      |> return;
+      switch (
+        Export.import_all(
+          ~import_log,
+          data,
+          ~exercise_specs=ExerciseSettings.exercises,
+          ~tutorial_lessons=TutorialSettings.lessons,
+        )
+      ) {
+      | exception (Settings.Store.Unsupported_format(message)) =>
+        Dom_html.window##alert(Js.string(message));
+        return_quiet(model);
+      | () =>
+        /* the imported color scheme: the theme is applied at startup, not
+           by whichever mode is open */
+        ConfigurationMode.apply_theme_at_startup();
+        /* Not the live culling range: the imported program may be shorter,
+           and the range would hide its probes until the scroll position
+           caught up. */
+        Store.load()
+        |> Model.keep_environment(~live_rows=false, ~from=model)
+        |> return;
+      };
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {
