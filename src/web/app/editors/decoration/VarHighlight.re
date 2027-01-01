@@ -22,6 +22,7 @@ let ids_from_info =
     | InfoDrv(_)
     | InfoMod(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoLabel(_)
     | Secondary(_) => Language.Info.id_of(ci)

@@ -178,7 +178,6 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
   | TypTuple(ts) => all(20, ts)
   | Deferral => Some(tag(30))
   | Projector(_)
-  | ProofOf(_)
   | Sig(_) => None
   };
 }

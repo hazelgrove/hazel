@@ -353,7 +353,9 @@ SigType => mk_pre_c'(L, ["type", "="], P.let_, Sig, [TPat], Typ) -- out=Sig, bod
 
 ### Sort-Specific Grout Precedence
 
-When a semicolon is deleted between module items, the resulting grout placeholder needs to separate items the same way semicolons do. In expression context, concave grout has tight precedence (34) so it gets absorbed into let/fun bodies. In Mod/Sig context, `Skel.mk` accepts an optional `~sort` parameter — when `Mod` or `Sig`, grout uses the looser `mod_seq` precedence (47) instead.
+When a semicolon is deleted between module items, the resulting grout placeholder needs to separate items the same way semicolons do. In expression context, concave grout has tight precedence (34) so it gets absorbed into let/fun bodies. In Mod/Sig context, `Skel.mk` accepts an optional `~sort` parameter — signatures use `mod_seq` (47), and modules use `mod_gap` (46) so a real semicolon ends even a broken item. In a module, MakeTerm groups adjacent operands of the definition’s sort back into its body. For example, `{let x=1 2}` has a missing operator inside the definition of `x`.
+
+When pasted text lacks a semicolon, the editor can open the next definition as an expression awaiting `in`. At a gap, `CanonicalCompletion` looks up the opener in the module forms before filling in delimiters. This keeps both definitions in `{let x=10 let y=3}` and leaves the gap marked.
 
 The sort is threaded from `MakeTerm.re` where tile children are processed — the child sort is known from the tile's mold, so module body segments (`{...}`) get `sort=Mod` while expression bodies inside modules still get `sort=Exp`.
 
@@ -369,7 +371,7 @@ The sort is threaded from `MakeTerm.re` where tile children are processed — th
 
 ### Menhir Parser
 
-The Menhir parser preserves `ModuleExp`/`ModuleMod` structure (matching MakeTerm) rather than desugaring to `Let`/`ModItemLet`. The AST has `ModuleExp(pat, exp, exp)` and `ModItemModule(pat, exp)` nodes. `Conversion.re` provides `mpat_of_pat`/`pat_of_mpat` helpers for bidirectional mapping between Menhir AST patterns and Hazel MPat terms. Both `IDENT` and `CONSTRUCTOR_IDENT` produce `VarPat` after the `MODULE` token.
+The Menhir parser preserves `ModuleExp`/`ModuleMod` structure (matching MakeTerm) rather than desugaring to `Let`/`ModItemLet`. A module's name has a sort of its own there too, `mpat`, which `ModuleExp`, `ModItemModule` and `SigItemModule` hold and `Conversion.MPat` maps to Hazel's MPat terms.
 
 Notable resolved issues: singleton labeled tuple types `(x=Int)` required a dedicated grammar rule; capitalized names after dot are handled via Constructor-to-Label conversion in `Conversion.re`; `QUOTED_LABEL` was added as an expression production for backtick-quoted labels.
 
@@ -403,7 +405,7 @@ In `Arms.re`, module/sig semicolons render as lone shard hexagons (no arms to ot
 | `src/language/statics/Info.re`          | `sort_of` returns Mod for InfoExp with Mod cls                     |
 | `src/language/term/Typ.re`              | `desugar_sig` function                                             |
 | `src/haz3lcore/pretty/ExpToSegment.re`  | Module and Sig pretty-printing to segments                         |
-| `src/language/term/Abbreviate.re`       | Module abbreviation for probe display                              |
+| `src/haz3lcore/pretty/Abbreviate.re`    | Probe display of modules and signatures                            |
 | `src/web/app/editors/decoration/Arms.re` | Module semicolon decoration                                       |
 
 ### CSS
@@ -426,7 +428,7 @@ In `Arms.re`, module/sig semicolons render as lone shard hexagons (no arms to ot
 | `test/Test_Elaboration.re`                 | 4 module elaboration tests (module → labeled tuple)                       |
 | `test/Test_ExpToSegment.re`                | 6 module/sig roundtrip tests + 1 skipped (empty module structural diff)   |
 | `test/Test_Editing.re`                     | 4 module editing tests (brace insertion, let inside module)               |
-| `test/Test_Abbreviate.re`                  | 2 module abbreviation tests                                               |
+| `test/Test_Abbreviate.re`                  | Field names in abbreviated module values                                  |
 | `test/Test_TyDi.re`                        | Dot-label, qualified, type-level dot completion and suppression tests     |
 | `test/Test_Menhir.re`                      | 73 tests including module keyword, sig annotations, QCheck round-trips    |
 | `test/Test_Equality.re`                    | Module alpha-equivalence tests (ModLet, MPat, ModuleMod)                  |

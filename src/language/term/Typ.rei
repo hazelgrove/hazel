@@ -28,7 +28,6 @@ type cls =
   | TypAbs
   | TypParamAp
   | TypTuple
-  | ProofOf
   | ProdProjection
   | ProdExtension
   | Sig;
@@ -100,9 +99,10 @@ let strip_wrappers: t => t;
 /* What a product entry says about its label (TupleEntry.claim) */
 let label_claim: TupleEntry.t(t) => TupleEntry.claim;
 
-/* TupleEntry.close_type_if and type_is_closed: an entry that takes no label
-   still takes none, whatever its type becomes. */
+/* TupleEntry.close_type_if and map_types: an entry that takes no label still
+   takes none, whatever its type becomes. */
 let closed_if: (bool, TupleEntry.t(t)) => TupleEntry.t(t);
+let map_entries: (t => t, list(TupleEntry.t(t))) => list(TupleEntry.t(t));
 let is_closed: TupleEntry.t(t) => bool;
 
 /* Whether two product entries' labels agree, or may once their label holes
@@ -212,8 +212,8 @@ let unbound_to_unknown: (Ctx.t, t) => t;
    as (an unbound type name, or an invalid one) made an unknown that keeps
    none. Displayed, the token would read as a type of that name, which a
    bound type shown beside it may be. One that stands for an ill-kinded
-   type (ill_kinded) no longer says for which. Terms held as the user wrote
-   them (a multihole's, a proof type's) keep theirs. */
+   type (ill_kinded) no longer says for which. Terms held in a multi-hole as the user
+   wrote them keep theirs. */
 let forget_tokens: t => t;
 
 /* Bind the type variable [tp], a pattern naming [name], over a scope, as
@@ -264,8 +264,8 @@ let shared_binders: (Ctx.t, TPat.t, t, TPat.t, t) => option((TPat.t, t, t));
    the binding it refers to: the innermost whose binder the term calls by that
    name (Ctx.lookup_in_term). A binder inside ty whose name is bound is renamed
    ([bind_tpat_abstract]); a signature's type members keep their names, which
-   are its labels. A name ctx does not bind is left as written, as is one that
-   the expression of a ProofOf type binds itself. [on_line] is first given each
+   are its labels. A name ctx does not bind is left as written.
+   [on_line] is first given each
    `let` line of a signature, where the ctx is in scope that it is read in: a type
    that the user wrote is resolved by ImplicitQuantification.resolve_written. [quantify], [on_line] if it is not
    given, does the same for the annotated definitions in an expression, only to
@@ -692,14 +692,6 @@ let tuple_elements: t => option(list(TupleEntry.t(t)));
    which is the tuple of one entry that `(_=Int)` is. */
 let arg_of_entry: TupleEntry.t(t) => t;
 let entry_of_arg: t => TupleEntry.t(t);
-
-/**
- * Converts a list of types (`tys`) into a product type.
- *
- * @param tys - A list of types to be combined into a product type.
- * @return A product type representing the combination of the input types
- */
-let to_product: list(t) => t;
 
 /* The ids of the nodes of [ty'] that [ty] does not account for -- what has
    to be marked to show how [ty'] differs. Ids in either type must be

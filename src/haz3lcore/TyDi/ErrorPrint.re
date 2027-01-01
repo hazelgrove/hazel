@@ -22,22 +22,27 @@ module Print = {
     ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
 
   /* An outermost implicit `poly` is left out before a type is printed
-     (typ_among). Those of the types in a proposition show, as they can be all
-     that two `proof_of` types differ in. */
+     (typ_among). */
   let typ_settings = {
     ...settings,
     show_ascriptions: true,
     show_implicit_quantifiers: true,
   };
 
-  /* User-written terms: an empty hole is shown as nothing. */
-  let term = (term: Any.t): string =>
-    term
-    |> ImplicitQuantification.strip_any
-    |> Any.with_types_cut
-    |> Any.written_apart
-    |> ExpToSegment.any_to_pretty(~settings)
-    |> seg(~holes="");
+  /* A diagnostic quotes the user's term: with its annotations, even when
+     evaluation hides them, and with no parentheses but the user's. Empty
+     holes are shown as nothing. */
+  let term = (term: Any.t): string => {
+    let settings = {
+      ...settings,
+      show_ascriptions: true,
+      show_filters: true,
+      hide_fixpoints: false,
+      fold_fn_bodies: `NoFold,
+      parenthesization: Structural,
+    };
+    term |> ExpToSegment.any_to_segment(~settings) |> seg(~holes="");
+  };
 
   /* [ty], shown in [ctx] among other types, [together] (see Typ.show_vars_in):
      a type variable's tag follows its name, as `T~3f2` or `T'`. Types in
@@ -193,6 +198,7 @@ let core_mark_string =
   | DuplicateLabel(_, _) => "Duplicate label"
   | DuplicateVar(_, _) => "Duplicate variable"
   | ExpectedSignatureName => "Expected a variable name in a signature"
+  | ExpectedTheoremName => "Not a valid theorem name"
   | UnexpectedLabelSort(_) => "Unexpected label sort"
   | BadToken(token) => prn("\"%s\" isn't a valid token", token)
   | IsMulti => "Broken expression"
@@ -237,7 +243,6 @@ let core_mark_string =
   | LabelNotFound(_)
   | BadOperator(_)
   | BadLivelitModel(_)
-  | BadTheorem(_)
   | IsLivelitName(_)
   | TPatShadowsType(_)
   | TPatNotAVar(_)
@@ -328,11 +333,6 @@ let exp_mark_to_string =
   | TupleExtensionRequiresTuples => "Expected tuples for both arguments"
   | BadOperator(_) => "Invalid operator"
   | BadLivelitModel(_) => "Bad internal livelit model"
-  | BadTheorem(typ) =>
-    prn(
-      "Theorem pattern is not of the form p : t, got %s",
-      Print.typ_in(ctx, typ),
-    )
   | LabelNotFound(_) => "Label not found"
   | IsLivelitName({ name, _ }) =>
     switch (Ctx.lookup_livelit(ctx, name)) {
@@ -365,6 +365,7 @@ let exp_mark_to_string =
   | ExpectedConstructor
   | ExpectedSignatureName
   | CtrPatMissingArg(_) => "(internal)"
+  | ExpectedTheoremName
   | FreeConstructor(_)
   | BadToken(_)
   | BadLabel(_)
@@ -472,7 +473,6 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | LabelNotFound(_)
   | BadOperator(_)
   | BadLivelitModel(_)
-  | BadTheorem(_)
   | IsLivelitName(_)
   | UnexpectedLabelSort(_)
   | TPatShadowsType(_)
@@ -487,6 +487,7 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | Redundant
   | ExpectedConstructor
   | ExpectedSignatureName
+  | ExpectedTheoremName
   | ExpectedStringLiteral
   | IsMulti
   | DuplicateVar(_) => "(static error)"
@@ -514,7 +515,6 @@ let tpat_mark_string: Mark.t => string =
   | LabelNotFound(_)
   | BadOperator(_)
   | BadLivelitModel(_)
-  | BadTheorem(_)
   | IsLivelitName(_)
   | ExpectationMismatch(_)
   | BadToken(_)
@@ -542,6 +542,7 @@ let tpat_mark_string: Mark.t => string =
   | Redundant
   | ExpectedConstructor
   | ExpectedSignatureName
+  | ExpectedTheoremName
   | ExpectedStringLiteral
   | IsMulti
   | DuplicateLabel(_) => "(static error)";
@@ -589,8 +590,9 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
       exp_mark_to_string(~cls, ctx, Unknown(Internal) |> Typ.temp, m)
     | None => "(static error)"
     }
-  /* Likewise a module name or signature item. */
+  /* Likewise a module name, a fact's name or signature item. */
   | InfoSig({ ctx, cls, _ })
+  | InfoHyp({ ctx, cls, _ })
   | InfoMPat({ ctx, cls, _ }) =>
     switch (Mark.highest(marks)) {
     | Some(m) =>
@@ -622,6 +624,7 @@ let term_string_of: Info.t => string =
   | InfoSig({ user_term, _ }) => Print.term(Sig(user_term))
   | InfoMPat({ user_term, _ }) => Print.term(MPat(user_term))
   | InfoLabel({ user_term, _ }) => Print.term(Label(user_term))
+  | InfoHyp({ user_term, _ }) => Print.term(Hyp(user_term))
   | Secondary(_) => failwith("ChatLSP: term_string_of: Secondary");
 
 let all = (info_map: Statics.Map.t): list(string) => {

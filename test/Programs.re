@@ -5,7 +5,6 @@ type options = {
   shadows: bool,
   stuck: bool,
   quotations: bool,
-  own_label: bool,
   module_types: bool,
   quantifiers: bool,
   unknowns: bool,
@@ -15,7 +14,6 @@ let running = {
   shadows: false,
   stuck: false,
   quotations: true,
-  own_label: true,
   module_types: true,
   quantifiers: true,
   unknowns: true,
@@ -310,12 +308,9 @@ let new_name = (scope: scope, prefix, few, st): string =>
   scope.options.shadows && !List.is_empty(few) && percent(50, st)
     ? pick(few, st) : prefix ++ Int.to_string(scope.count);
 let module_name = scope => {
-  let is_kept = m =>
-    scope.options.own_label
-    || !Option.equal(String.equal, scope.within, Some(m));
   /* A module that hides a constructor leaves some types without a value. */
   let few = scope.options.unknowns ? ["M", "N"] : ["O", "W"];
-  new_name(scope, "M", List.filter(few, ~f=is_kept));
+  new_name(scope, "M", few);
 };
 let alias_name = scope => new_name(scope, "T", ["T", "U"]);
 
@@ -332,7 +327,8 @@ let labeled_members = (scope: scope) =>
    times one that is in scope, and often one of a few */
 let name = (~avoid="", scope: scope, t: ty, st): string => {
   let quotable = Poly.equal(t, Quoted);
-  let few = quotable ? ["$x", "$y"] : ["x", "y", "f"];
+  let few =
+    quotable ? ["$x", "$y"] : ["x", "y", "f", "slider", "emotion", "js"];
   let few = List.filter(few, ~f=x => String.(x != avoid));
   /* Of a parameter's type there is no value but in variables. */
   let is_free = x =>
@@ -583,8 +579,23 @@ let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
       | `Projector => Printf.sprintf("^^fold(%s)", exp(t))
       | `Use => Printf.sprintf("(use Int in\n%s)", exp(t))
       | `Test =>
-        let test = gen_test(exp(Bool), st);
-        Printf.sprintf("(%s;\n%s)", test, exp(t));
+        /* State and test the same proposition. The theorem does not
+           displace a test, and a variable in the proposition must mean
+           the same thing on both sides of the fact binding. */
+        let fact =
+          switch (variables(scope, ~quotable=false)) {
+          | [(x, _), ..._] when scope.options.shadows => x
+          | _ => "t" ++ Int.to_string(scope.count)
+          };
+        let statement = exp(Bool);
+        let test = gen_test(statement, st);
+        Printf.sprintf(
+          "(theorem %s = %s in %s;\n%s)",
+          fact,
+          statement,
+          test,
+          exp(t),
+        );
       }
     | `Field =>
       let other = exp(gen_ty(scope, 0, st));
@@ -625,8 +636,21 @@ let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
 /* What a value of type `t` is written as */
 and gen_intro = (scope, t, fuel, st): string => {
   let exp = (~scope=scope, t) => gen_exp(scope, t, fuel - 1, st);
+  /* A model of the right type need not expand unless it is literal. */
+  let model = (t, literal) =>
+    scope.options.stuck && fuel > 0 && percent(50, st) ? exp(t) : literal;
   switch (t) {
+  | Int when percent(25, st) =>
+    Printf.sprintf("^slider(%s)", model(Int, digit(st)))
   | Int => digit(st)
+  | String when percent(25, st) =>
+    percent(50, st)
+      ? Printf.sprintf(
+          "^js(%s, %s)",
+          model(String, {|"1"|}),
+          model(String, {|"1"|}),
+        )
+      : Printf.sprintf("^emotion(%s)", model(Int, "50"))
   | String => pick(["\"s\"", "\"t\""], st)
   | Bool => pick(["true", "false"], st)
   | Float => float(st)
@@ -709,14 +733,8 @@ and gen_intro = (scope, t, fuel, st): string => {
   | Labeled(fields)
       when
         percent(25, st)
-        && List.for_all(fields, ~f=((label, t)) =>
-             switch (label, t) {
-             | ("_" | "?", _) => false
-             | (_, Labeled([(own, _)])) =>
-               scope.options.own_label || String.(own != label)
-             /* Only a value with a single field can be taken for the field. */
-             | _ => true
-             }
+        && List.for_all(fields, ~f=((label, _)) =>
+             !String.equal(label, "_") && !String.equal(label, "?")
            ) =>
     let member = ((label, t)) => "let " ++ label ++ " = " ++ exp(t);
     "{ " ++ String.concat(~sep="; ", List.map(fields, ~f=member)) ++ " }";
@@ -794,8 +812,27 @@ and gen_stuck = (t: ty, st): string => {
       let value = Poly.equal(target, Int) ? "true" : "1";
       Printf.sprintf("((%s : ?) : %s)", value, show(t));
     };
+  let partial =
+    switch (t) {
+    | Int => pick(["(1 / 0)", "(2 ** (-1))", {|int_of_string("a")|}], st)
+    | Bool => "(forall x -> true)"
+    /* For other types use the failing cast or the parameter hole above. */
+    | _ => miscast
+    };
   pick(
-    ["?", "nope", Poly.equal(t, Int) ? "(1 / 0)" : miscast, miscast],
+    [
+      "?",
+      "nope",
+      partial,
+      miscast,
+      "(let t = (a=1, b=2) in t.c)",
+      "(module M = { let x = 1 } in M.y)",
+      "(let t = (a=(b=1)) in t.a.c)",
+      "(let n = 1 in n.b)",
+      "(type A = (a=Int, b=Int) in (? : A.c))",
+      "(type A = (a=A.b, b=A.a) in 0)",
+      "(a=1, a=2)",
+    ],
     st,
   );
 }
@@ -1425,7 +1462,18 @@ and gen_thrown_away = (scope, st): string => {
 }
 /* A test that runs once, or once for each of two numbers */
 and gen_tested = (scope, st): string =>
-  if (percent(50, st)) {
+  if (scope.options.stuck && percent(25, st)) {
+    /* A blocked guard leaves the branches closed over the argument. */
+    let x = name(scope, Int, st);
+    let condition =
+      Printf.sprintf("if %s / 0 == 0 then %s == 0 else %s == 1", x, x, x);
+    Printf.sprintf(
+      "let _ = (fun (%s : Int) -> %s)(%s)",
+      x,
+      gen_test(condition, st),
+      digit(st),
+    );
+  } else if (percent(50, st)) {
     "let _ = " ++ gen_test(gen_exp(scope, Bool, 1, st), st);
   } else {
     let x = name(scope, Int, st);
@@ -1460,12 +1508,7 @@ and gen_module_definition = (scope, fuel, st) => {
     };
   };
   let t = gen_ty(scope, 1, st);
-  let member =
-    switch (t) {
-    | Labeled([("a", _)]) when !scope.options.own_label => "m"
-    /* Only the single field of a value can have the member's name. */
-    | _ => "a"
-    };
+  let member = "a";
   switch (pick([`Type, `Thrown_away, `Definitions], st)) {
   | `Type =>
     let value = gen_exp(scope, t, 1, st);
@@ -1511,17 +1554,41 @@ and gen_module_definition = (scope, fuel, st) => {
       ],
     );
   | `Thrown_away =>
-    let value = gen_exp(scope, t, 1, st);
-    let thrown_away = gen_thrown_away(scope, st);
+    /* With shadowing, a member can go out of use before being bound again,
+       and a name can be bound from itself (possibly unbound when stuck). */
+    let has_prefix = scope.options.shadows && percent(50, st);
+    let inner = has_prefix ? hide([member, "b"], scope) : scope;
+    let prefix =
+      has_prefix
+        ? Printf.sprintf(
+            "let (%s, b) = (1, 2); let _ = %s; ",
+            member,
+            member,
+          )
+        : "";
+    let value = gen_exp(inner, t, 1, st);
+    let thrown_away = gen_thrown_away(inner, st);
+    let rebind = "let r = r + 5; let c = r";
+    let (extra_vars, suffix) =
+      if (scope.options.shadows) {
+        let choices =
+          ["let c = 0", "let r = 1; " ++ rebind]
+          @ (scope.options.stuck ? [rebind] : []);
+        ([(m ++ ".c", Int)], "; " ++ pick(choices, st));
+      } else {
+        ([], "");
+      };
     (
-      add_vars(after(scope, []), [(m ++ "." ++ member, t)]),
+      add_vars(after(scope, []), [(m ++ "." ++ member, t), ...extra_vars]),
       [
         Printf.sprintf(
-          "module %s = { %s; let %s = %s }",
+          "module %s = { %s%s; let %s = %s%s }",
           m,
+          prefix,
           thrown_away,
           member,
           value,
+          suffix,
         ),
       ],
     );
@@ -1710,7 +1777,7 @@ let gen_types = (options: options, st): (scope, list(string)) => {
 let written_out = definitions =>
   String.concat(List.map(definitions, ~f=d => d ++ " in\n"));
 
-let gen = (options: options, st): string => {
+let gen = (~one_result=false, options: options, st): string => {
   let (scope, types) = gen_types(options, st);
   let fuel = min(options.size, 3);
   let (scope, definitions) = gen_definitions(scope, options.size, fuel, st);
@@ -1735,12 +1802,10 @@ let gen = (options: options, st): string => {
       | _ => []
       }
     );
-  /* The result shows an expression, and all that was defined. */
-  let program =
-    written_out(types @ definitions)
-    ++ "("
-    ++ String.concat(~sep=", ", shown)
-    ++ ")";
+  /* Showing one result avoids unrolling every recursive call at once. */
+  let result =
+    one_result ? pick(shown, st) : String.concat(~sep=", ", shown);
+  let program = written_out(types @ definitions) ++ "(" ++ result ++ ")";
   let (prefix, aliases) = quantified_aliases(options);
   String.is_substring(program, ~substring=prefix)
     ? written_out(aliases) ++ program : program;
@@ -1820,117 +1885,12 @@ and gen_two = (scope, part, types, st) => {
   };
 };
 
-/* The fast parser has no derivation terms and no names with $, and the other
-   parser is slow. So for the fast one a quotation is written as a call, which
-   here becomes the quotation, and $ is written d, which starts no other name. */
-let without_quotations = (src: string): string => {
-  /* Only encode operands understood by quoted_typ. Leave other
-     derivation types to the full parser. */
-  let atom = {|\(Num\|\$[a-zA-Z][a-zA-Z0-9_']*\)|};
-  src
-  |> Str.global_replace(
-       Str.regexp("of_alfa_typ " ++ atom ++ " -> " ++ atom ++ " end"),
-       {|of_alfa_typ(\1, \2)|},
-     )
-  |> Str.global_replace(
-       Str.regexp("of_alfa_typ " ++ atom ++ " end"),
-       {|of_alfa_typ(\1)|},
-     )
-  |> Str.global_replace(
-       Str.regexp({|of_alfa_exp \([^ ]+\) \+ \([^ ]+\) end|}),
-       {|of_alfa_exp(\1, \2)|},
-     )
-  |> String.tr(~target='$', ~replacement='d');
-};
-let with_quotations = (exp: Exp.t): Exp.t => {
-  let named = (x: Var.t): Var.t =>
-    switch (String.chop_prefix(x, ~prefix="d")) {
-    | Some(rest) => "$" ++ rest
-    | None => x
-    };
-  let operand = (e: Exp.t): Drv.Exp.t =>
-    switch (e.term) {
-    | Var(x) => IdTagged.fresh(Quote(named(x)): Drv.Exp.term)
-    | Atom(Int(n)) => IdTagged.fresh(NumLit(n): Drv.Exp.term)
-    /* gen_exp writes only these two, so any other form means that a
-       quotation was not read as meant. */
-    | _ => failwith("not an operand of a quotation: " ++ Exp.show(e))
-    };
-  let rec quoted_typ = (e: Exp.t): Drv.Typ.t => {
-    let term: Drv.Typ.term =
-      switch (e.term) {
-      | Constructor("Num", _) => Num
-      | Var(x) => Quote(named(x))
-      | Tuple([Unlabeled(a), Unlabeled(b)]) =>
-        Arrow(quoted_typ(a), quoted_typ(b))
-      /* These are all the type forms gen_thrown_away quotes. */
-      | _ => failwith("not a quoted type: " ++ Exp.show(e))
-      };
-    IdTagged.fresh(term);
-  };
-  Exp.map_term(
-    ~f_pat=
-      (continue, p) =>
-        switch (p.term) {
-        | Var(x) => {
-            ...p,
-            term: Var(named(x)),
-          }
-        /* No other form of a pattern is a name. */
-        | _ => continue(p)
-        },
-    ~f_typ=
-      (continue, t) =>
-        switch (t.term) {
-        | Var(x) when TyVar.equal(x, TyVar.of_written("ALFAExp")) => {
-            ...t,
-            term: DrvQuoteTy(Exp),
-          }
-        /* Only this name stands for something else, whatever forms there
-           are. */
-        | _ => continue(t)
-        },
-    ~f_exp=
-      (continue, e) =>
-        switch (e.term) {
-        | Ap(
-            _,
-            { term: Var("of_alfa_exp"), _ },
-            { term: Tuple([Unlabeled(a), Unlabeled(b)]), _ },
-          ) =>
-          let sum: Drv.Exp.term = BinOp(Plus, operand(a), operand(b));
-          {
-            ...e,
-            term: DrvQuote(Exp(IdTagged.fresh(sum)), Exp),
-          };
-        | Ap(_, { term: Var("of_alfa_typ"), _ }, arg) => {
-            ...e,
-            term: DrvQuote(Typ(quoted_typ(arg)), Typ),
-          }
-        | Var("of_alfa_typ")
-        | Var("of_alfa_exp") => failwith("a quotation not read as a call")
-        | Var(x) => {
-            ...e,
-            term: Var(named(x)),
-          }
-        /* Only these calls stand for something else, whatever forms there
-           are. */
-        | _ => continue(e)
-        },
-    exp,
-  );
-};
-
 let parse = (src: string): Exp.t =>
   switch (
-    FastParse.of_text(
-      ~materialize=Triggers.invoked_projector,
-      ~root=Exp,
-      without_quotations(src),
-    )
+    FastParse.of_text(~materialize=Triggers.invoked_projector, ~root=Exp, src)
   ) {
-  | Some(segment) => with_quotations(MakeTerm.go(segment).term)
-  /* It does not know every form, such as `fun x : (a=Int) -> x`. */
+  | Some(segment) => MakeTerm.go(segment).term
+  /* Derivation quotations still require the editor. */
   | None => Test_Evaluator_Prelude.parse_exp(src)
   };
 
@@ -1945,11 +1905,25 @@ let has = (is_one: Exp.term => bool, exp: Exp.t): bool => {
   ignore(Exp.map_term(~f_exp, exp));
   found^;
 };
+let has_quotation =
+  has(
+    fun
+    | DrvQuote(_) => true
+    /* Derivation types alone do not require quotation syntax. */
+    | _ => false,
+  );
 let has_empty_case =
   has(
     fun
     | Match(_, []) => true
     /* No other form is a `case`. */
+    | _ => false,
+  );
+let has_theorem =
+  has(
+    fun
+    | Theorem(_) => true
+    /* Only a theorem names a fact. */
     | _ => false,
   );
 let has_test =
@@ -1958,6 +1932,15 @@ let has_test =
     | Test(_)
     | HintedTest(_) => true
     /* No other form is a test. */
+    | _ => false,
+  );
+
+let has_module =
+  has(
+    fun
+    | Module(_)
+    | ModuleExp(_) => true
+    /* A module comes from no other form. */
     | _ => false,
   );
 

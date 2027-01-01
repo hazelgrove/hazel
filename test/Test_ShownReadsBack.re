@@ -1,0 +1,541 @@
+/* What the stepper and the results show of a program is the program.
+
+   THE PROPERTIES
+
+   reads_back: what a display shows of a program is read, by every reader, as
+   the program without what the display hides, and that prints the same again.
+
+   hides_only_what_is_switched_off: a display hides of a program only what its
+   switches say.
+
+   Both hold for the program after elaboration, after any number of steps, and
+   for its result; for programs with type errors too.
+
+   What no reader can know from a text, and so is not compared, stands at
+   ReadBack.reads_back and what it calls. What is left out: programs over 1,500
+   nodes or 20,000 steps of evaluation, types that are cut with `…`, which
+   hides_only_what_is_switched_off does not cut, and, in reads_back after some
+   steps, programs with a module (see [laws]). */
+
+open Alcotest;
+open Haz3lcore;
+open Language;
+open ReadBack;
+
+type display = ExpToSegment.Settings.t;
+
+/* PROGRAMS */
+
+/* The grammar gives breadth and most of the type errors, the stepper recursive
+   type functions and constructors, the evaluator casts and quotations. Labels
+   are from programs where the type supplies them and from partial calls. */
+let source = (~quick) => {
+  open QCheck.Gen;
+  let grammar =
+    map(
+      QCheck_Util.show_core_exp,
+      QCheck_Util.arb_exp_full(~fuel=quick ? 1 : 3, ~size=6, ()).gen,
+    );
+  /* A type argument survives even when casts are hidden. Programs
+     normally pairs these types with editor-only quotation syntax. */
+  let derivation =
+    map(
+      sort =>
+        "(typfun t -> fun $x : t -> $x)@<" ++ DrvSort.to_string(sort) ++ ">",
+      oneof_list(DrvSort.all),
+    );
+  /* Typing the printed program dominates the cost. Even a single
+     recursive definition can expand to a page with casts. */
+  let small = [
+    (1, derivation),
+    (3, Test_Stepper_TypeNames.program(~compact=quick, ~fuel=quick ? 0 : 2)),
+    (1, Test_LabelSoundness.builtin_partial_application),
+    (4, grammar),
+  ];
+  let named =
+    map(
+      ((raw, _)) => Test_LabelSoundness.without_unknowns(raw),
+      Test_LabelSoundness.raw_named_by_type,
+    );
+  let partial =
+    map(
+      Test_LabelSoundness.without_unknowns,
+      Test_LabelSoundness.raw_partial_application,
+    );
+  /* Programs draws quotation values throughout a program, including
+     inside modules. Most draws are in the language that all readers share. */
+  let evaluator = st =>
+    Programs.gen(
+      {
+        ...Programs.running,
+        quotations: Programs.percent(20, st),
+      },
+      st,
+    );
+  oneof_weighted(
+    quick
+      ? small
+      : small
+        @ [
+          (2, named),
+          (3, evaluator),
+          (2, Test_LabelSoundness.program),
+          (1, partial),
+          (1, map(snd, Test_LabelSoundness.sums_with_hole)),
+        ],
+  );
+};
+
+/* What a program may begin with and none of these draws: the stepper's
+   filters, proofs, a table, a fixpoint that the program writes itself, a minus
+   before a cast (elaboration puts one there for `-true`), and a definition of
+   two functions. */
+let beginning =
+  QCheck.Gen.(
+    oneof_weighted([
+      (4, return("")),
+      (
+        6,
+        oneof_list([
+          "pause $e in ",
+          "hide $v + $v in ",
+          "debug $e in ",
+          "eval $v in ",
+          "pause (fun x -> $e) in ",
+          "theorem thm = 1 == 1 in ",
+          "theorem thm = forall n -> n == n in ",
+          "let deferred = undefined in ",
+          "let table = [(a=1, b=\"s\"), (a=2, b=\"t\")] in ",
+          "let own = fix self -> fun n -> if n < 1 then 0 else self(n - 1) in ",
+          "let below = -true in ",
+          "let below = fun n -> -(n +. 1.5) in ",
+          "let (f, g) = (fun n -> if n < 1 then 0 else g(n - 1), fun n -> f(n)) in let _ = f(1) in ",
+        ]),
+      ),
+    ])
+  );
+
+/* When a running program is shown */
+type moment =
+  | Elaborated
+  | Stepped(int)
+  | Finished;
+
+/* The program after [n] steps, the first one offered each time, or
+   fewer if there are none left. */
+let rec after_steps = (n, exp) =>
+  n == 0
+    ? exp
+    : (
+      switch (
+        EvaluatorStep.get_status(
+          ~settings=CoreSettings.on,
+          exp,
+          Builtins.env_init,
+        )
+      ) {
+      | AvailableSteps([]) => exp
+      | AutoStep(step)
+      | AvailableSteps([step, ..._]) =>
+        switch (EvaluatorStep.take_step(step)) {
+        | Some(exp) => after_steps(n - 1, exp)
+        | None => exp
+        }
+      }
+    );
+
+/* What is there to show at a moment, if evaluation comes to an end */
+let at = (moment, (info, elab)): option(Exp.t) =>
+  switch (moment) {
+  | Elaborated => Some(elab)
+  | Stepped(n) => Some(after_steps(n, elab))
+  | Finished =>
+    switch (
+      Evaluator.evaluate_and_limit(
+        ~step_limit=20_000,
+        ~env=Builtins.env_init,
+        ~eval_info=StandaloneProgram.eval_info(info),
+        elab,
+      )
+    ) {
+    | LimitedCompleted((result, _)) => Some(result)
+    | StepLimitExceeded => None
+    }
+  };
+
+/* Bodies grow with each copy that evaluation makes, and the editor reads in
+   the square of the length. */
+let is_large = (e: Exp.t): bool => {
+  let n = ref(0);
+  let _ =
+    Grammar.map_exp_annotation(
+      ann => {
+        incr(n);
+        ann;
+      },
+      e,
+    );
+  n^ > 1500;
+};
+
+/* DISPLAYS: every switch of the settings, on and off */
+let display = {
+  open QCheck.Gen;
+  let+ show_ascriptions = bool
+  and+ show_fixpoints = bool
+  and+ show_implicit_quantifiers = bool
+  and+ show_fn_bodies = bool
+  and+ show_case_clauses = bool
+  and+ show_stepper_filters = bool
+  and+ project_tables = bool
+  and+ inline = bool;
+  ExpToSegment.Settings.of_core(
+    ~inline,
+    {
+      ...CoreSettings.on,
+      show_implicit_quantifiers,
+      evaluation: {
+        ...CoreSettings.Evaluation.init,
+        show_ascriptions,
+        show_fixpoints,
+        show_fn_bodies,
+        show_case_clauses,
+        show_stepper_filters,
+        project_tables,
+      },
+    },
+  );
+};
+
+let show_display = (d: display) =>
+  String.concat(
+    ~sep=", ",
+    List.filter_map(
+      [
+        ("casts", d.show_ascriptions),
+        ("fixpoints", !d.hide_fixpoints),
+        ("quantifiers", d.show_implicit_quantifiers),
+        ("bodies", Poly.equal(d.fold_fn_bodies, `NoFold)),
+        ("clauses", !d.fold_case_clauses),
+        ("filters", d.show_filters),
+        ("tables", d.project_tables),
+        ("one line", d.inline),
+      ],
+      ~f=((name, on)) =>
+      on ? Some(name) : None
+    ),
+  );
+
+/* THE LAWS */
+
+/* Without [modules], programs that have one are left out, and counted. */
+let shown_law = (~quick, ~count, ~modules=true, name, moment, ~aims, holds) => {
+  let with_error = QuickAndSlow.aim("with a type error");
+  let compared =
+    QuickAndSlow.aim(
+      ~minimum=modules ? count * 9 / 10 : count * 6 / 10,
+      "compared",
+    );
+  let left_out = QuickAndSlow.aim("left out: a module in the program");
+  let cases = (~quick) =>
+    QCheck.make(
+      ~print=
+        ((src, display, moment)) =>
+          Printf.sprintf(
+            "%s\nshown %s, with: %s",
+            src,
+            switch (moment) {
+            | Elaborated => "after elaboration"
+            | Stepped(n) => "after " ++ Int.to_string(n) ++ " steps"
+            | Finished => "as its result"
+            },
+            show_display(display),
+          ),
+      QCheck.Gen.(
+        triple(map2((++), beginning, source(~quick)), display, moment)
+      ),
+    );
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    ~slow_cases=cases(~quick=false),
+    ~aims=
+      modules
+        ? [compared, with_error, ...aims]
+        : [compared, left_out, with_error, ...aims],
+    name,
+    cases(~quick=true),
+    ((src, display, moment)) => {
+      let written = AtOnce.exp(src);
+      if (!modules && Programs.has_module(written)) {
+        QuickAndSlow.reach(left_out);
+        QCheck.assume_fail();
+      };
+      let (info, elab) = StandaloneProgram.statics_and_elab(written);
+      switch (at(moment, (info, elab))) {
+      | Some(program) when !is_large(program) =>
+        let well_typed = List.is_empty(Test_Statics_Prelude.errors(info));
+        QuickAndSlow.reach(compared);
+        if (!well_typed) {
+          QuickAndSlow.reach(with_error);
+        };
+        holds(~well_typed, display, program);
+      | Some(_)
+      | None => QCheck.assume_fail()
+      };
+    },
+  );
+};
+
+let reads_back_law = (~quick, ~count, ~modules=true, name, moment) => {
+  let by_all =
+    QuickAndSlow.aim(
+      ~minimum=modules ? count * 3 / 4 : count / 2,
+      "read by all three",
+    );
+  let regrouped =
+    QuickAndSlow.aim(
+      ~maximum=count / 20,
+      "readings excused for a quotation's grouping",
+    );
+  let types =
+    QuickAndSlow.aim(
+      ~maximum=count * 3 / 20,
+      "readings excused for an ill-typed type",
+    );
+  let units =
+    QuickAndSlow.aim(~maximum=count / 20, "not typed for a folded ()");
+  shown_law(
+    ~quick,
+    ~count,
+    ~modules,
+    name,
+    moment,
+    ~aims=[by_all, regrouped, types, units],
+    (~well_typed, display, program) =>
+    reads_back(
+      ~on_read_by_all=() => QuickAndSlow.reach(by_all),
+      ~on_regrouped_quotation=() => QuickAndSlow.reach(regrouped),
+      ~on_type_as_text=() => QuickAndSlow.reach(types),
+      ~on_folded_unit=() => QuickAndSlow.reach(units),
+      ~well_typed,
+      display,
+      program,
+    )
+  );
+};
+
+let any_moment =
+  QCheck.Gen.(
+    oneof([
+      return(Elaborated),
+      map(n => Stepped(n), int_range(1, 30)),
+      return(Finished),
+    ])
+  );
+
+let laws =
+  reads_back_law(
+    ~quick=8,
+    ~count=200,
+    "a displayed elaboration reads back",
+    QCheck.Gen.return(Elaborated),
+  )
+  /* Evaluation can rename a module, which then prints as a `let`. #3705
+     replaces the present modules, and there synthesized modules print with
+     their keyword. Until then this law leaves out programs with a module. */
+  @ reads_back_law(
+      ~quick=4,
+      ~count=100,
+      ~modules=false,
+      "a displayed step reads back",
+      QCheck.Gen.(map(n => Stepped(n), int_range(1, 30))),
+    )
+  @ reads_back_law(
+      ~quick=4,
+      ~count=100,
+      "a displayed result reads back",
+      QCheck.Gen.return(Finished),
+    )
+  @ shown_law(
+      ~quick=16,
+      ~count=400,
+      "a display hides only what is switched off",
+      any_moment,
+      ~aims=[],
+      (~well_typed as _, display, program) =>
+      hides_only_what_is_switched_off(display, program)
+    );
+
+/* EXAMPLES */
+
+let shown_with =
+    (~casts=false, ~fixpoints=false, ~quantifiers=false, ()): display =>
+  ExpToSegment.Settings.of_core(
+    ~inline=false,
+    {
+      ...CoreSettings.on,
+      show_implicit_quantifiers: quantifiers,
+      evaluation: {
+        ...CoreSettings.Evaluation.init,
+        show_fn_bodies: true,
+        show_ascriptions: casts,
+        show_fixpoints: fixpoints,
+      },
+    },
+  );
+
+let elaborated = text =>
+  snd(StandaloneProgram.statics_and_elab(AtOnce.exp(text)));
+
+let result_of = text =>
+  Option.value_exn(
+    at(Finished, StandaloneProgram.statics_and_elab(AtOnce.exp(text))),
+  );
+
+let examples = [
+  test_case("A hidden cast also reserves its type names", `Quick, () =>
+    ignore(
+      reads_back(
+        shown_with(),
+        elaborated(
+          "let f : poly t0 -> poly t1 -> t0 -> t1 -> t1 = typfun t1 -> fun x -> fun y -> y in f",
+        ),
+      ),
+    )
+  ),
+  /* `x` is a variable in the definition and a type that nothing declares in the
+     body. */
+  test_case("A function's unknown argument type is shown", `Quick, () =>
+    ignore(
+      reads_back(
+        ~well_typed=false,
+        shown_with(~casts=true, ()),
+        elaborated("let f = fun x -> x in 1:x"),
+      ),
+    )
+  ),
+  test_case("A type's hole is shown with no space after it", `Quick, () =>
+    ignore(
+      reads_back(
+        shown_with(~casts=true, ()),
+        elaborated(
+          "fun x -> if x then (if false then Some(true) else None) else x",
+        ),
+      ),
+    )
+  ),
+  test_case(
+    "Hiding consecutive casts keeps the written pattern",
+    `Quick,
+    () => {
+      let ty = Typ.fresh(Atom(Int));
+      let cast = p => StaticsBase.ascribe_pat(Ctx.empty, p, ty);
+      let written = Pat.fresh(Asc(Pat.fresh(Var("x")), ty));
+      let stripped =
+        StaticsBase.without_inserted_casts(cast(cast(written)));
+      check(
+        bool,
+        "only the written ascription remains",
+        true,
+        Pat.equal(written, stripped),
+      );
+    },
+  ),
+  /* Elaboration flattens signatures to products. Exercise the display
+     before that happens, while the signature still has a pattern. */
+  test_case(
+    "A signature keeps its field type when casts are hidden", `Quick, () =>
+    ignore(
+      reads_back(
+        shown_with(),
+        AtOnce.exp("(typfun t -> 1)@<{ let a : Int }>"),
+      ),
+    )
+  ),
+  /* A step puts the definition into the body, and its binder there differs
+     from the fixpoint's in what no print shows. */
+  test_case(
+    "A definition of two functions hides its fixpoint in a result", `Quick, () =>
+    check(
+      string,
+      "without `fix`",
+      "fun n ->\n  if n < 1\n  then 0\n  else (\n    let (f, g) = (fun n -> if n < 1 then 0 else g(n - 1), fun n -> f(n)) in\n    g\n  )(n - 1)",
+      shown_text(
+        shown_with(),
+        result_of(
+          "let (f, g) = (fun n -> if n < 1 then 0 else g(n - 1), fun n -> f(n)) in f",
+        ),
+      ),
+    )
+  ),
+  test_case("A projection from a number keeps its dot apart", `Quick, () =>
+    ignore(reads_back(~well_typed=false, shown_with(), AtOnce.exp("(1).b")))
+  ),
+  /* TODO: ExpToSegment.parenthesize does not go into derivation terms. It
+     needs a case for each of their forms, with the precedences of Form.re. */
+  test_case(
+    "Known to fail: a quotation put in another loses its grouping", `Quick, () =>
+    check(
+      string,
+      "shown without the parentheses of (6 + 4) * 2",
+      "of_alfa_exp 6 + 4 * 2 end",
+      shown_text(
+        shown_with(),
+        result_of("let $a = of_alfa_exp 6 + 4 end in of_alfa_exp $a * 2 end"),
+      ),
+    )
+  ),
+  test_case(
+    "Only its grouping is excused in a quotation, not what a `!` takes",
+    `Quick,
+    () => {
+      let is_excused = (shown, read) =>
+        Printed.equal.exp(
+          ReadBack.quotations_as_text(shown),
+          ReadBack.quotations_as_text(AtOnce.exp(read)),
+        );
+      check(
+        bool,
+        "another grouping",
+        true,
+        is_excused(
+          result_of(
+            "let $a = of_alfa_exp 6 + 4 end in of_alfa_exp $a * 2 end",
+          ),
+          "of_alfa_exp 6 + 4 * 2 end",
+        ),
+      );
+      check(
+        bool,
+        "a `!` that takes less",
+        false,
+        is_excused(
+          AtOnce.exp("of_prop A /\\ B ==> Falsity end"),
+          "of_prop !A /\\ B end",
+        ),
+      );
+    },
+  ),
+  /* TODO: after `^^fold(` the `()` is taken for an empty argument list, and is
+     no term when the last `)` comes (Triggers.expand_projector). A text that
+     is read at once, as a file or a paste, is read right. */
+  test_case(
+    "Known to fail: a folded () is no fold when it is typed", `Quick, () =>
+    check(
+      option(bool),
+      "read as a fold",
+      Some(false),
+      Test_MenhirFuzz.make_term_parse(folded_unit)
+      |> Option.map(~f=(e: Exp.t) =>
+           switch (e.term) {
+           | Projector(_) => true
+           /* Whatever else is read is no fold. */
+           | _ => false
+           }
+         ),
+    )
+  ),
+];
+
+let tests = [("Shown programs read back", examples @ laws)];

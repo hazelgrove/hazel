@@ -13,10 +13,11 @@
    ppx_sexp_conv
    ppx_deriving.show
    ppx_deriving.eq
-   ppx_memo_qcheck)))
+   ppx_deriving_qcheck)))
 
 (ocamllex Lexer)
 
 (menhir
  (modules Parser)
- (flags --explain --dump))
+ ; A conflict in the grammar fails the build.
+ (flags --strict --explain --dump))

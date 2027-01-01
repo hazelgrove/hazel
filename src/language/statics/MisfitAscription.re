@@ -26,7 +26,7 @@ type misfits = {
    variables to ann's and binding them abstractly), while ann and ana agree in
    form and at most one of the parts within has more wrong with it than
    labels. Written-side type variables and aliases, projections, signatures,
-   proof types, and forms that differ are taken whole, and so is a projector,
+   and forms that differ are taken whole, and so is a projector,
    but for the labels in it. ann is read as the type it stands for in statics,
    where a signature is a tuple type and an ill-kinded or unbound part, which
    has a mark of its own, is unknown. With `any_kind`, ann may be a type
@@ -276,7 +276,7 @@ let rec misfits =
       | (TypAbs(ann_tp, ann_body), TypAbs(ana_tp, ana_body)) =>
         under_binders((ann_tp, ann_body), (ana_tp, ana_body))
       /* Forms that differ, and written-side type variables/aliases,
-         projections/extensions, signatures, and proof types, are marked
+         projections/extensions, and signatures are marked
          whole. A TypTuple is only ever the arguments of an application, and
          a Deferral one of them. */
       | (
@@ -287,7 +287,6 @@ let rec misfits =
           TypTuple(_) |
           Deferral |
           Label(_) |
-          ProofOf(_) |
           ProdProjection(_) |
           ProdExtension(_) |
           Sig(_),

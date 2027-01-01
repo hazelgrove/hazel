@@ -5,7 +5,6 @@ open Web;
    Documentation-mode slide names and Tutorial-mode lesson titles. */
 
 let path = testable(Fmt.of_to_string(SlidePath.show), SlidePath.equal);
-let ints = list(int);
 let strings = list(string);
 let folder_position =
   testable(

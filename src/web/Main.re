@@ -10,7 +10,7 @@ let scroll_to_caret = ref(true);
    user last left it; revisiting a slide restores that scroll position, while
    a slide that's never been scrolled opens at the top. */
 let slide_scrolls: ref(list((int, float))) = ref([]);
-let pending_scroll_restore: ref(option(float)) = ref(None);
+let pending_scroll_restore: ref(option(unit => unit)) = ref(None);
 
 /* The page as of the last update, saved when the page is hidden or
    unloaded: autosave waits for a second of quiet, so a quick reload or
@@ -24,17 +24,24 @@ let tutorial_slide = (m: CrashHandling.Model.t): option(int) =>
   | _ => None
   };
 
-let restart_caret_animation = () =>
-  // necessary to trigger reflow
-  // <https://css-tricks.com/restart-css-animation/>
-  try({
-    let caret_elem = JsUtil.get_elem_by_id("caret");
-    caret_elem##.classList##remove(Js.string("blink"));
-    let _ = caret_elem##getBoundingClientRect;
-    caret_elem##.classList##add(Js.string("blink"));
-  }) {
-  | _ => ()
-  };
+/* Give the browser a layout with the blink class removed. Adding
+   it back before paint restarts the animation without a forced reflow. */
+let restart_caret_animation = {
+  let blink = Js.string("blink");
+  let restart =
+    AfterLayout.once(() => {
+      let caret = JsUtil.get_elem_by_id_opt("caret");
+      () => Option.iter(caret, ~f=el => el##.classList##add(blink));
+    });
+  () =>
+    Option.iter(
+      JsUtil.get_elem_by_id_opt("caret"),
+      ~f=el => {
+        el##.classList##remove(blink);
+        restart();
+      },
+    );
+};
 
 /* The editor that RefractorShift keeps in place, a key for it, and the drawer
    rows of every cell on the page, as a drawer in one moves those below it.
@@ -96,6 +103,12 @@ let apply =
       updated.model,
     );
 
+  /* The initial render runs without evaluation. Wait for Start to finish
+     calculating before saving what the link opened. */
+  if (Poly.equal(action, Page.Update.Start)
+      && Option.is_none(CrashHandling.current_exception^)) {
+    Editors.Store.link_followed(model'.model.current.current.editors);
+  };
   latest_page := Some(model'.model.current.current);
   if (updated.is_edit) {
     schedule_autosave(
@@ -124,18 +137,30 @@ let apply =
      precedence over scroll-to-caret so a fresh slide opens at its prompt. */
   switch (tutorial_slide(model), tutorial_slide(updated.model)) {
   | (Some(prev), Some(next)) when prev != next =>
-    slide_scrolls :=
-      [
-        (prev, JsUtil.main_scroll_top()),
-        ...List.Assoc.remove(slide_scrolls^, ~equal=Int.equal, prev),
-      ];
+    /* Until a restore lands the pane belongs to the first slide we
+       left. An intermediate slide never owned that scroll position. */
+    if (Option.is_none(pending_scroll_restore^)) {
+      slide_scrolls :=
+        [
+          (prev, JsUtil.main_scroll_top()),
+          ...List.Assoc.remove(slide_scrolls^, ~equal=Int.equal, prev),
+        ];
+    };
+    let top =
+      List.Assoc.find(slide_scrolls^, ~equal=Int.equal, next)
+      |> Option.value(~default=0.);
     pending_scroll_restore :=
       Some(
-        List.Assoc.find(slide_scrolls^, ~equal=Int.equal, next)
-        |> Option.value(~default=0.),
+        () => {
+          pending_scroll_restore := None;
+          JsUtil.set_main_scroll_top(top);
+        },
       );
     scroll_to_caret := false;
-  | _ => ()
+  | (Some(_), None) => pending_scroll_restore := None
+  | (Some(_), Some(_))
+  | (None, Some(_))
+  | (None, None) => ()
   };
   model';
 };
@@ -186,42 +211,6 @@ let start = default_model => {
       replay_effect,
     );
 
-  // Update font metrics on resize
-  let%sub size =
-    BonsaiUtil.SizeObserver.observer(
-      () => JsUtil.get_elem_by_id("font-specimen"),
-      ~default=
-        BonsaiUtil.SizeObserver.Size.{
-          width: 10.,
-          height: 10.,
-        },
-    );
-  let%sub () =
-    /* Note: once Bonsai is threaded through the system, we won't need
-       on_change here */
-    Bonsai.Edge.on_change(
-      ~sexp_of_model=BonsaiUtil.SizeObserver.Size.sexp_of_t,
-      ~equal=BonsaiUtil.SizeObserver.Size.equal,
-      size,
-      ~callback=
-        app_inject
-        |> Bonsai.Value.map(~f=(i, rect: BonsaiUtil.SizeObserver.Size.t) => {
-             JsUtil.set_css_custom_property(
-               "--row-height-px",
-               sprintf("%fpx", rect.height),
-             );
-             i(
-               Page.Update.Globals(
-                 SetFontMetrics({
-                   row_height: rect.height,
-                   col_width: rect.width,
-                 }),
-               ),
-             );
-           }),
-    );
-
-  // Other Initialization
   let on_startup = (schedule_action, ()): unit => {
     /* Identify non-dev builds in the page title */
     if (!BuildMeta.is_clean_dev) {
@@ -250,21 +239,26 @@ let start = default_model => {
     JsUtil.on_window_blur(() =>
       schedule_action(Page.Update.Globals(SetMetaDown(false)))
     );
-    /* Re-measure font metrics on zoom (DPR change). ResizeObserver
-     * doesn't fire on zoom because CSS-level dimensions don't change,
-     * but getBoundingClientRect returns different values due to
-     * device-pixel rounding at different zoom levels. */
-    JsUtil.on_dpr_change(() => {
+    /* A new font changes the specimen's size. Zoom can also change
+       pixel rounding without a size report. Measure both the same way. */
+    let font_metrics = () => {
       let (col_width, row_height) = JsUtil.font_metrics_from_specimen();
-      schedule_action(
-        Page.Update.Globals(
-          SetFontMetrics({
-            row_height,
-            col_width,
-          }),
-        ),
-      );
-    });
+      () => {
+        JsUtil.set_css_custom_property(
+          "--row-height-px",
+          sprintf("%fpx", row_height),
+        );
+        schedule_action(
+          Page.Update.Globals(
+            SetFontMetrics({
+              row_height,
+              col_width,
+            }),
+          ),
+        );
+      };
+    };
+    JsUtil.watch_font(JsUtil.get_elem_by_id("font-specimen"), font_metrics);
     // Sync log count from database
     Log.sync_count();
   };
@@ -313,55 +307,24 @@ let start = default_model => {
     and app_inject = app_inject;
     Bonsai.Effect.of_sync_fun(
       () => {
-        let font_metrics =
-          model.model.current.current.globals.live.font_metrics;
-        /* First what completes the layout, as all else measures it.
-           Stagger multi-row offside displays clear of code and of each
-           other (top-down priority, first-fit), per code container; then
-           size the cells to their displays. */
-        ProbeStagger.update(~font_metrics);
-        ScrollWidth.fit_code_boxes();
-        /* Before anything scrolls: it undoes any scrolling since the render */
-        RefractorShift.update(
+        let globals = model.model.current.current.globals;
+        EditorLayout.after_display(
+          ~font_metrics=globals.live.font_metrics,
           ~editor_key=shift_key,
-          ~font_metrics,
-          ~syntax=shift_editor.syntax,
           ~cells,
-          shift_editor.state.zipper,
+          ~editor=shift_editor,
+          ~reveal=scroll_to_caret^,
+          ~restore=pending_scroll_restore^,
+          ~animate=globals.settings.core.statics,
+          ~follow_rows=() => {
+            let action = CrashHandling.View.follow_rows(model);
+            () =>
+              Option.iter(action, ~f=a =>
+                app_inject(a) |> Bonsai.Effect.Expert.handle(~on_exn=raise)
+              );
+          },
         );
-        if (scroll_to_caret.contents) {
-          scroll_to_caret := false;
-          JsUtil.scroll_cursor_into_view_if_needed();
-        } else {
-          ();
-        };
-        /* restore the incoming tutorial slide's remembered scroll position */
-        switch (pending_scroll_restore^) {
-        | Some(target) =>
-          pending_scroll_restore := None;
-          JsUtil.set_main_scroll_top(target);
-        | None => ()
-        };
-        /* Handle scheduled probe focus from step-into (see FocusEffect) */
-        let _ = Haz3lcore.FocusEffect.execute();
-        /* restore probe focus dropped by vdom reorder moves */
-        Haz3lcore.FocusEffect.keep_focus();
-        /* Scroll-compensate when focus bar appears/disappears */
-        JsUtil.setup_focus_bar_scroll_compensation();
-        SampleAnchor.consume();
-        OpenMenu.close_undrawn();
-        /* Update floating elements (probe menus) to viewport coordinates,
-           once what they hang from has its place */
-        FloatingElement.setup_scroll_listener();
-        FloatingElement.update_all();
-        /* Once all is in its place. Not only on a scroll: also when an editor
-           is first shown, and when the window has another size. */
-        CrashHandling.View.follow_rows(model)
-        |> Option.iter(~f=a =>
-             app_inject(a) |> Bonsai.Effect.Expert.handle(~on_exn=raise)
-           );
-        model.model.current.current.globals.settings.core.statics
-          ? Animation.go() : ();
+        scroll_to_caret := false;
       },
       (),
     );

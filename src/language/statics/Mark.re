@@ -71,7 +71,6 @@ type t =
   | LabelNotFound(label_holder, LabeledTuple.label, list(LabeledTuple.label))
   | BadOperator(string)
   | BadLivelitModel(Typ.t)
-  | BadTheorem(Typ.t)
   | IsLivelitName({
       name: string,
       exp_t: Typ.t,
@@ -143,6 +142,7 @@ type t =
   | Redundant
   | ExpectedConstructor
   | ExpectedSignatureName
+  | ExpectedTheoremName
   | ExpectedStringLiteral
   | IsMulti
   | DuplicateLabel(LabeledTuple.label, Typ.t)
@@ -189,7 +189,6 @@ let syntax_mark: t => option(syntax_mark) =
   | LabelNotFound(_)
   | BadOperator(_)
   | BadLivelitModel(_)
-  | BadTheorem(_)
   | IsLivelitName(_)
   | ExpectationMismatch(_)
   | BadLabel(_)
@@ -218,6 +217,7 @@ let syntax_mark: t => option(syntax_mark) =
   | Redundant
   | ExpectedConstructor
   | ExpectedSignatureName
+  | ExpectedTheoremName
   | ExpectedStringLiteral
   | DuplicateLabel(_)
   | DuplicateVar(_) => None;
@@ -231,6 +231,7 @@ let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
   | Exp
   | Pat
   | Sig
+  | Hyp
   | MPat
   | Label =>
     switch (Option.bind(highest(marks), ~f=syntax_mark)) {

@@ -348,7 +348,7 @@ module LetPatternLabels = {
     marks(
       "A rule after one that ascribes a label is still marked, as on dev",
       "let v : ? = (b=1) in case v | ((a=x) : (a=Int)) => x | (b=y) => y end",
-      ["Redundant"],
+      ["Match is not exhaustive", "Redundant"],
     ),
     /* 2782/F127: true was put at a, and 1 at the Bool */
     marks(
@@ -649,6 +649,7 @@ module ProbesInLabels = {
             | InfoTPat(_)
             | InfoMod(_)
             | InfoSig(_)
+            | InfoHyp(_)
             | InfoMPat(_)
             | InfoLabel(_)
             | Secondary(_) => acc
@@ -906,6 +907,7 @@ module InferredLabels = {
           | InfoTPat(_)
           | InfoMod(_)
           | InfoSig(_)
+          | InfoHyp(_)
           | InfoMPat(_)
           | Secondary(_) => found
           }
@@ -1943,7 +1945,7 @@ let tests = (
     reports_errors(
       0,
       "A labeled pattern against a tuple whose label is a hole has no invalid label",
-      "case (?=?) | (a=1) => ? end",
+      "case (?=?) | (a=1) => ? | _ => ? end",
     ),
     reports_errors(
       0,

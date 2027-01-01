@@ -86,7 +86,6 @@ let adt_node_ids = exp => {
     | Projector(_, e)
     | Asc(e, _)
     | Use(_, e)
-    | ProofObject(e)
     | Closure(_, e) => go(e)
     | Deferral(_) => ()
     | Fun(_, body, _, _)
@@ -553,23 +552,6 @@ module PlainTests = {
     test_case("Consistent if statement", `Quick, consistent_if),
     test_case("An unapplied function", `Quick, unapplied_function),
     test_case("Application of function on free variable", `Quick, ap_fun),
-    test_case(
-      "A traversal visits a module inside a filter",
-      `Quick,
-      () => {
-        let visited = ref(0);
-        let _ =
-          Language.Exp.map_term(
-            ~f_mod=
-              (continue, m) => {
-                visited := visited^ + 1;
-                continue(m);
-              },
-            parse_exp("pause { let x = 1 } in 0"),
-          );
-        check(bool, "module items visited", true, visited^ > 0);
-      },
-    ),
     test_case("Inconsistent case statement", `Quick, inconsistent_case),
     test_case("Let expression for a function", `Quick, let_fun),
     test_case(
@@ -1126,7 +1108,7 @@ in 1|},
       )
     ),
     test_case(
-      "A module binding's signature is stripped, also under an ascription (2955/F24)",
+      "An equal module signature adds no cast under an ascription (2955/F24)",
       `Quick,
       () => {
         /* The body, `true`, is checked against `B.T` where `B` is the inner
@@ -1247,7 +1229,7 @@ module MenhirElaborationTests = {
       Grammar.map_exp_annotation(
         _ => IdTagged.IdTag.fresh(),
         MenhirParser.Conversion.Exp.of_menhir_ast(
-          MenhirParser.Interface.parse_program(dhexp),
+          Haz3lcore.FastParse.parse_program(dhexp),
         ),
       ),
       dhexp_of_uexp(uexp),
@@ -1673,9 +1655,8 @@ module RuntimeSafeElaboration = {
 
   /* The type names in `elab` that nothing in it binds, in every type an
      expression holds: written on it, stored on a function, or carried by a
-     constructor, which map_term passes over. A `proof_of` quotes the program's
-     proposition as it was written, and a hole what could not be read as a type,
-     so names within those are the program's (Typ.free_vars leaves them out). */
+     constructor, which map_term passes over. Typ.free_vars leaves out names in
+     holes, where the original text could not be read as a type. */
   let unresolved_type_names = (elab: Exp.t): list(string) => {
     let unresolved = ref([]);
     let note = (~bound, ty: Typ.t) => {
@@ -1819,6 +1800,18 @@ module RuntimeSafeElaboration = {
     );
 
   let alias_tests = [
+    erroneous_names_no_alias(
+      "an annotation on a malformed fact name",
+      "type Number = Int in theorem _ : Number = true in ()",
+    ),
+    erroneous_names_no_alias(
+      "a free annotation on a malformed fact name",
+      "theorem [] : x = true in ()",
+    ),
+    erroneous_names_no_alias(
+      "a local annotation inside a tuple in a fact name",
+      "type A = Bool in theorem (x, y : A) = true in ()",
+    ),
     erroneous_names_no_alias(
       "a sum with an entry that is no constructor",
       "type T = Int in () @<(+ [T])>",

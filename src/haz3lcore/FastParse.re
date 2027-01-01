@@ -3,9 +3,10 @@ open Poly;
 
 /* Linear-time text→segment for agent chunk inserts.
 
-   The simulated-typing parser (Parser.to_segment) is quadratic in chunk
-   size — each char pays a remold/regrout over the chunk-so-far — which
-   reads as a hung editor on multi-KB chunks. This fast path:
+   The simulated-typing parser (Parser.to_segment) settles the code after
+   each char. It sets finished pieces aside, but is still far slower, and
+   quadratic where there is no place to cut, as in one long expression
+   without blanks. This fast path:
 
      1. lexes the source once, keeping every token's text and the gap
         (whitespace/comments) before it;
@@ -36,20 +37,45 @@ type tok = {
   text: string,
 };
 
-/* Tokenize with the SAME lexer the Menhir parse uses, so tokenization
-   can not disagree with the parse. */
-let lex_with_gaps = (src: string): option((list(tok), string)) => {
-  MenhirParser.Lexer.reset_delims();
+let is_potential_token = Form.is_potential_token;
+let token = MenhirParser.Lexer.token(~is_potential_token);
+let parse_program = MenhirParser.Interface.parse_program(~is_potential_token);
+
+type lexed = {
+  toks: list(tok),
+  trailing_gap: string,
+  /* the same tokens as Menhir reads them */
+  for_menhir: list(MenhirParser.Interface.located_token),
+};
+
+/* Tokenize once, with Menhir's lexer, for the weave and the Menhir parse, so
+   tokenization can not disagree with the parse. */
+let lex_with_gaps = (src: string): option(lexed) => {
+  MenhirParser.Lexer.reset();
   let lexbuf = Lexing.from_string(src);
   let toks = ref([]);
+  let for_menhir = ref([]);
   let prev_end = ref(0);
+  let next = () => {
+    let token = token(lexbuf);
+    for_menhir :=
+      [(token, lexbuf.lex_start_p, lexbuf.lex_curr_p), ...for_menhir^];
+    token;
+  };
   let rec go = () => {
-    switch (MenhirParser.Lexer.token(lexbuf)) {
+    switch (next()) {
     | MenhirParser.Parser.EOF =>
-      Some((
-        List.rev(toks^),
-        String.sub(src, ~pos=prev_end^, ~len=String.length(src) - prev_end^),
-      ))
+      Some({
+        toks: List.rev(toks^),
+        trailing_gap:
+          String.sub(
+            src,
+            ~pos=prev_end^,
+            ~len=String.length(src) - prev_end^,
+          ),
+        for_menhir: List.rev(for_menhir^),
+      })
+    /* Keep the original spelling of every non-EOF token for the weave. */
     | _ =>
       let start = Lexing.lexeme_start(lexbuf);
       let stop = Lexing.lexeme_end(lexbuf);
@@ -148,6 +174,7 @@ type materialize = (string, Segment.t) => option(Piece.t);
    in agreement with it forever. (Not the zipper's zip/unzip.) */
 let weave =
     (
+      ~literal_triggers=false,
       ~materialize: materialize,
       ~loading,
       ~collect_refractors: bool,
@@ -190,19 +217,6 @@ let weave =
     | (None, None)
     | (Some(_), Some(_)) => String.equal(src, printed)
     };
-  /* Check the source boundary before the weave
-     removes a probe. A trigger itself separates its argument from its
-     neighbours, even in `in^^probe(x)`. A fused spelling like [] goes through
-     expect just once, so there is no boundary inside it. */
-  let check_boundary = (t: tok) =>
-    if (loading
-        && idx^ > 0
-        && String.is_empty(t.gap)
-        && SpaceNormalize.joins(toks[idx^ - 1].text, t.text)
-        && Option.is_none(Token.of_projector_invoke(t.text))) {
-      note("typed, it has other tokens");
-      raise(Mismatch);
-    };
   /* Returns (gap before the token, the SOURCE spelling that matched).
      The source spelling is what must land in the zipped piece: it equals
      the segment's token except through the float-equivalence accept. */
@@ -214,7 +228,6 @@ let weave =
       raise(Mismatch);
     };
     let t = toks[idx^];
-    check_boundary(t);
     if (String.equal(t.text, text)
         || float_equal_toks(t.text, text)
         || label_equal_toks(t.text, text)) {
@@ -251,7 +264,6 @@ let weave =
       raise(Mismatch);
     };
     let t = toks[idx^];
-    check_boundary(t);
     if (String.equal(t.text, "?")
         || String.equal(t.text, implicit_hole)
         || String.equal(t.text, concave_hole)) {
@@ -376,7 +388,7 @@ let weave =
   and weave_trigger = (seg: Segment.t): option((list(Piece.t), Segment.t)) =>
     switch (seg) {
     | [] => None
-    | [_, ..._] when !is_trigger_next() => None
+    | [_, ..._] when literal_triggers || !is_trigger_next() => None
     | [_, ..._]
         when collect_refractors && trigger_is_refractor(toks[idx^].text) =>
       /* refractor decoration: consume the trigger, splice the wrapped
@@ -527,6 +539,30 @@ let weave =
   (woven, refractors^);
 };
 
+/* After expanding pins, the tokens have their original IDs but a gap
+   inside a trigger may have moved outside it. Match the expanded tokens
+   literally and take the gaps from the file. Recovering parses need not
+   match the lexer, in which case keep their best available positions. */
+let with_source_gaps = (text, segment) =>
+  switch (lex_with_gaps(StringUtil.unix_linebreaks(text))) {
+  | None => segment
+  | Some({ toks, trailing_gap, _ }) =>
+    try({
+      let (woven, _) =
+        weave(
+          ~literal_triggers=true,
+          ~materialize=(_, _) => None,
+          ~loading=false,
+          ~collect_refractors=false,
+          toks,
+          segment,
+        );
+      woven @ gap_pieces(trailing_gap);
+    }) {
+    | Mismatch => segment
+    }
+  };
+
 /* A successful fast parse: the woven segment plus the refractor triggers
    the weave consumed from the source. Each attempt builds its own, so a
    bailed attempt leaves nothing behind for the next one to inherit. */
@@ -545,8 +581,8 @@ let attempt =
     : option(parsed) =>
   switch (lex_with_gaps(text)) {
   | None => None
-  | Some((tokens, trailing_gap)) =>
-    switch (MenhirParser.Interface.parse_program(text)) {
+  | Some({ toks, trailing_gap, for_menhir }) =>
+    switch (MenhirParser.Interface.parse_lexed_program(for_menhir)) {
     | exception e =>
       note("menhir: " ++ Exn.to_string(e));
       None;
@@ -569,9 +605,7 @@ let attempt =
       switch (ExpToSegment.exp_to_segment(~settings, term)) {
       | exception _ => None
       | seg =>
-        switch (
-          weave(~materialize, ~loading, ~collect_refractors, tokens, seg)
-        ) {
+        switch (weave(~materialize, ~loading, ~collect_refractors, toks, seg)) {
         | exception _ => None
         | (woven, refractors) =>
           Some({

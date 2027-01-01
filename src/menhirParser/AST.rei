@@ -121,7 +121,6 @@ type typ =
   | PolyType(tpat, typ)
   | TypAbsType(tpat, typ)
   | RecType(tpat, typ)
-  | ProofOfType(exp)
   | LabelType(string)
   | ExplicitNonlabelType
   | TupLabelType(typ, typ)
@@ -163,7 +162,6 @@ and exp =
   | UnOp(op_un, exp)
   | Let(pat, exp, exp)
   | Theorem(pat, exp, exp)
-  | ProofObject(exp)
   | Fun(pat, exp, option(string))
   | ForallExp(pat, exp)
   | CaseExp(exp, list((pat, exp)))
@@ -214,6 +212,8 @@ and sig_item =
   | SigItemModule(mpat);
 let nonascii_name_chars: list(string);
 let nonascii_name_suffix: QCheck.Gen.t(string);
+/* Tokens that read as one invalid token in every sort */
+let invalid_token_examples: list(string);
 let gen_constructor_ident: (~minimal_idents: bool) => QCheck.Gen.t(string);
 let gen_ident: (~minimal_idents: bool) => QCheck.Gen.t(string);
 let gen_sized_array: int => QCheck.Gen.t(array(int));
@@ -244,10 +244,20 @@ let ppx_size_budget: ref(int);
 /* Generators over every constructor, to a fixed depth. `size` is how many
    list-like elements the term may have. Once they are used up, a form that
    needs an element, such as a sum type or a `case`, still gets it. `fuel`
-   halves at each level, with one generator built per sort and level. */
+   halves at each level: with 2 there are two, and the first draw does not take
+   a second. */
+let gen_pat_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(pat);
 let gen_typ_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(typ);
 let gen_exp_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(exp);
 let gen_item_exp_full:
   (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(exp);
+/* A module and a signature with one member each. */
+let gen_module_member:
+  (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(exp);
+let gen_signature_member:
+  (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(typ);
 let arb_typ_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.arbitrary(typ);
 let arb_exp_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.arbitrary(exp);
+/* Small programs of forms that arb_exp_full has too rarely for a law to meet
+   them */
+let arb_exp_rare_forms: QCheck.arbitrary(exp);

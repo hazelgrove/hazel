@@ -64,3 +64,6 @@ let ternary:
 let float_op:
   (float => float, DHExp.t) => option(Grammar.exp_t(IdTagged.IdTag.t));
 let of_atom_builtin: ((string, Atom.builtin)) => builtin;
+
+/* A constructor's type at this instance of its sum, if declared. */
+let constructor_type: (Typ.t, string) => option(Typ.t);

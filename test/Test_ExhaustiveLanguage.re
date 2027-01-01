@@ -16,6 +16,7 @@ let non_drv_sorts: list(Sort.t) = [
   Mod,
   Sig,
   MPat,
+  Hyp,
 ];
 
 let sort_strings = () =>
@@ -252,6 +253,7 @@ let info_kind: Info.t => string =
   | InfoTPat(_) => "tpat"
   | InfoMod(_) => "mod"
   | InfoSig(_) => "sig"
+  | InfoHyp(_) => "hyp"
   | InfoMPat(_) => "mpat"
   | InfoLabel(_) => "label"
   | Secondary(_) => "secondary"
@@ -376,6 +378,7 @@ let info_classes_modules = () => {
         | InfoMod(_)
         | InfoSig(_)
         | InfoMPat(_) => true
+        | InfoHyp(_)
         | InfoExp(_)
         | InfoPat(_)
         | InfoTyp(_)

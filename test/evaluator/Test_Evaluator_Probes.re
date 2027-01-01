@@ -737,18 +737,20 @@ f(5)|},
 ];
 
 let ascription_tests = [
-  /* Basic ascriptions with unknown type (?) */
-  /* The tuple a value is lifted into has the value's id: there is one sample,
-     also when the value does not have the entry's type. */
+  /* A probe on the written expression sees its value once, before
+     the inferred label is added. A probe on the binding, its use or
+     the whole ascription sees the tuple. */
   probe_line_test(
     "Probe on a value lifted into a labeled tuple",
-    "let y = 1 in let r : (a=Int) = ^^probe(y + 1) in r",
-    [(0, ["(a=2)"])],
+    {|let y = 1 in let r : (a=Int) = ^^probe(y + 1)
+in ^^probe(r)|},
+    [(0, ["2"]), (1, ["(a=2)"])],
   ),
   probe_line_test(
     "Probe on a value of the wrong type lifted into a labeled tuple",
-    "let y = 1 in let r : (a=String) = ^^probe(y + 1) in r",
-    [(0, ["(a=2)"])],
+    {|let y = 1 in let r : (a=String) = ^^probe(y + 1)
+in ^^probe(r)|},
+    [(0, ["2"]), (1, ["(a=2)"])],
   ),
   probe_line_test(
     "Probe with unknown type ascription",
@@ -818,13 +820,32 @@ in f(1)|},
   /* Value coercions via ascription */
   probe_line_test(
     "Probe in let with labeled tuple type (value coercion)",
-    {|let x : (l=String) = ^^probe("a") in x|},
-    [(0, ["(l=\"a\")"])],
+    {|let ^^probe(x) : (l=String) =
+  ^^probe("a") in x|},
+    [(0, [{|(l="a")|}]), (1, [{|"a"|}])],
   ),
   probe_line_test(
     "Probe with outer ascription (singleton tuple coercion)",
     {|^^probe("a") : (l=String)|},
-    [(0, ["(l=\"a\")"])],
+    [(0, [{|"a"|}])],
+  ),
+  probe_line_test(
+    "Probe on the whole ascription sees the added label",
+    {|^^probe("a" : (l=String))|},
+    [(0, [{|(l="a")|}])],
+  ),
+  probe_line_test(
+    "Probe on a test under two inferred labels",
+    {|let t : (a=(b=())) = ^^probe(test true end)
+in ^^probe(t)|},
+    [(0, ["()"]), (1, ["(a=(b=()))"])],
+  ),
+  probe_line_test(
+    "Probe on a constructor argument before its field is cast",
+    {|type T = + C((a=?)) in
+let t = C(^^probe(1))
+in ^^probe(t)|},
+    [(1, ["1"]), (2, ["C(a=1)"])],
   ),
   /* Compound expressions with ascriptions */
   probe_line_test(

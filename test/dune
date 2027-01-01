@@ -53,6 +53,7 @@
  (name files-tests-read)
  (deps
   goldens/colors.tsv
+  goldens/corpus-layout.txt
   ../src/web/www/index.html
   ../src/web/www/prebundle.js
   ../src/web/www/style/theme-generated.css
@@ -86,6 +87,7 @@
   (env_var QCHECK_COUNT)
   (env_var QCHECK_LONG)
   (env_var QCHECK_LONG_FACTOR)
+  (env_var HAZEL_FRESH)
   (env_var UPDATE_COLOR_GOLDEN)
   (env_var UPDATE_CSS_DEFAULTS)
   ; Decides nothing in the tests: a value not used before makes them run. Dune's
@@ -123,6 +125,7 @@
   (env_var QCHECK_COUNT)
   (env_var QCHECK_LONG)
   (env_var QCHECK_LONG_FACTOR)
+  (env_var HAZEL_FRESH)
   (env_var UPDATE_COLOR_GOLDEN)
   (env_var UPDATE_CSS_DEFAULTS)
   ; Decides nothing in the tests: a value not used before makes them run. Dune's
@@ -185,7 +188,7 @@
   (alias ../scripts/test_check_test_linkage)))
 
 (cram
- (applies_to test_slow_parse)
+ (applies_to test_slow_parse test_cli_lines)
  (deps
   ../src/CLI/cli.bc.js
   ../src/CLI/polyfill.js
@@ -196,16 +199,22 @@
 ; machine. The script tests under scripts/ also run with @scripts/runtest.
 
 (alias
- (name test-support)
+ (name test-support-quick)
  (deps
   (alias test-linkage)
   (alias test-run-node)
   (alias test_slow_parse)))
 
 (alias
+ (name test-support)
+ (deps
+  (alias test-support-quick)
+  (alias test_cli_lines)))
+
+(alias
  (name test-quick)
  (deps
-  (alias test-support)
+  (alias test-support-quick)
   (alias ../scripts/test_gen_bisect_exclude)))
 
 ; run_node.sh and merge_junit.js, on a stand-in for haz3ltest.bc.js.

@@ -35,9 +35,6 @@ let head_name_of: t => option(TyVar.t);
    it, and the head's parameters. None when it names no alias. */
 let head_of: t => option((TyVar.t, t, list(t)));
 
-/* The head of a type declaration with its name and parameters replaced. */
-let rename_head: (TyVar.t, list(t), t) => t;
-
 /* Whether a binder list does not say how many it binds. A hole alone, as in
    `poly ? -> …`, is a list not yet written: it stands for any binders, one or
    more, and names none. In `poly ?, ? -> …` each stands for one. Whatever

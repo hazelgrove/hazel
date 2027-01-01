@@ -3,7 +3,7 @@ open Alcotest;
 open Language;
 
 let parse_menhir_exp = (src: string): TermBase.Exp.t =>
-  MenhirParser.Interface.parse_program(src)
+  Haz3lcore.FastParse.parse_program(src)
   |> MenhirParser.Conversion.Exp.of_menhir_ast
   |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.mk_internal([Id.mk()]));
 
