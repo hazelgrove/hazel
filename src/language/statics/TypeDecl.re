@@ -426,10 +426,8 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
             switch (Typ.strip_wrappers(p).term) {
             | Prod(es) =>
               let es = TupleEntry.without_repeated_labels(es);
-              switch (Typ.project_type_at(es, name)) {
-              | Some((Some(_), path)) => path
-              | _ => keep()
-              };
+              Typ.project_entry(es, name)
+              |> Option.value_map(~default=keep(), ~f=TupleEntry.value);
             | _ => keep()
             };
           /* A literal tuple takes its labels from its own ascription.
