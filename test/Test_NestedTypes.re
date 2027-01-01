@@ -1306,6 +1306,7 @@ let messages =
           Encoding.encode_response(
             Result({
               value_answer: None,
+              reuse: WorkerProgram.no_reuse,
               request_id: 1,
               response: [("cell", value)],
               eval_time: Time_ns.Span.zero,

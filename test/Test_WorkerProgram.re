@@ -428,10 +428,56 @@ let checking = () => {
   });
 };
 
+/* Mixing changed, unchanged and opaque slots must preserve every sample field. */
+let captures_round_trip = (value, probes: Sample.Map.t) => {
+  let row = List.hd_exn(List.concat(Id.Map.data(probes)));
+  let entry = List.hd_exn(Sample.Env.remove_opaques(row.env));
+  let sample = (binding, argument) => {
+    ...row,
+    env: [
+      {
+        ...entry,
+        value: binding,
+      },
+    ],
+    args: Some(argument),
+  };
+  let response = rows => {
+    let state = {
+      ...EvaluatorState.empty,
+      probes: Id.Map.singleton(row.syntax_id, rows),
+    };
+    [("x", Ok((value, state)))];
+  };
+  let first = sample(entry.value, entry.value);
+  let xs = items =>
+    CallStack.Val(Exp.fresh(ListLit((items, Typ.unsettled))));
+  let one = xs([value]);
+  let two = xs([value, value]);
+  let base =
+    finished(empty, 1, response([first, first, first, sample(one, two)]));
+  let expected =
+    response([
+      sample(entry.value, Val(value)),
+      sample(Val(value), entry.value),
+      sample(Opaque, Opaque),
+      sample(two, one),
+    ]);
+  let (short, refs) = difference(base, expected);
+  check(bool, "some slots reused", false, Poly.equal(refs, no_reuse));
+  check(
+    bool,
+    "all captured fields",
+    true,
+    Poly.equal(expected, expand(base, refs, short)),
+  );
+};
+
 let same_evaluation = () => {
   let z =
     CorpusUtil.typed_zipper(
-      Test_WorkerServer.fib ++ "test 1 == 1 end; fib(^^probe(19)) + 1",
+      Test_WorkerServer.fib
+      ++ "test 1 == 1 end; let x = 19 in fib(^^probe(x)) + 1",
     );
   let z2 = Test_RoundtripFuzz.apply(z, Insert("2"));
   let sent = ref(empty);
@@ -460,7 +506,8 @@ let same_evaluation = () => {
           take_posted(),
           ~f=
             fun
-            | WorkerServer.ServerMessage.Result(r) => Some(r.response)
+            | WorkerServer.ServerMessage.Result(r) =>
+              Some(expand(copies, r.reuse, r.response))
             | Ack(_)
             | Stream(_)
             | Coverage(_)
@@ -490,6 +537,7 @@ let same_evaluation = () => {
           ),
         );
         check(bool, "probe sampled", false, Id.Map.is_empty(state.probes));
+        captures_round_trip(actual, state.probes);
         check(
           bool,
           "test ran",

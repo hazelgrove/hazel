@@ -153,6 +153,13 @@ let worker_ref:
   ref(None);
 
 let copies = ref(Request.empty);
+/* A retry after Checked repeats the check under the same number. The page
+   already has its answer, so only the original worker could patch it. */
+let shared_check = ref(None);
+let forget_copies = () => {
+  shared_check := None;
+  copies := Request.empty;
+};
 
 /* Both directions cross postMessage in the Active encoding, not as live
  * values, to dodge the structured-clone overflow on deep results (#2368;
@@ -161,7 +168,12 @@ let copies = ref(Request.empty);
  * Encodes once: the Evaluation panel needs the posted byte length, and records
  * the send here so its latency clock starts as close to the post as it can. */
 let post_evaluate = (worker, request: Request.t) => {
-  let (next, posted) = Request.post(copies^, request);
+  let (next, posted) =
+    Request.post(
+      ~has_answer=id => Option.exists(shared_check^, ~f=Int.equal(id)),
+      copies^,
+      request,
+    );
   let message = ClientMessage.Evaluate(posted);
   WorkerMetrics.record_request(request.request_id, message);
   let encoded = Active.encode_request(message);
@@ -191,7 +203,7 @@ let cancel = (~keep=false, ()): unit => {
      run now. Release both copies only when we leave the cells. */
   if (running || !keep && !phys_equal(copies^, Request.empty)) {
     if (!keep) {
-      copies := Request.empty;
+      forget_copies();
     };
     Option.iter(worker_ref^, ~f=worker =>
       worker##postMessage(
@@ -220,7 +232,7 @@ let rec setup_worker_message_handler = worker => {
                 ...latest,
                 repaired: true,
               });
-            copies := Request.empty;
+            forget_copies();
             post_evaluate(worker, latest.request);
           }
         )
@@ -261,6 +273,7 @@ let rec setup_worker_message_handler = worker => {
         switch (pending_check^) {
         | Some((id, receive)) when id == request_id =>
           pending_check := None;
+          shared_check := Option.map(reply, ~f=_ => request_id);
           Option.iter(reply, ~f=Haz3lcore.PageReply.install_forms);
           receive(key, reply);
         | _ => ()
@@ -289,11 +302,12 @@ let rec setup_worker_message_handler = worker => {
             latest_request := None;
             /* Hand the result off first; benchmarking the other encodings
              * can take tens of ms and must not delay evaluation latency. */
-            copies :=
-              Request.finished(copies^, result.request_id, result.response);
+            let response =
+              Request.expand(copies^, result.reuse, result.response);
+            copies := Request.finished(copies^, result.request_id, response);
             latest.callbacks.on_result(
               ~value_answer=result.value_answer,
-              result.response,
+              response,
             );
             WorkerMetrics.record_response(result.request_id, msg);
             EvalMetrics.record_done(~now, ~encoded=evt##.data, result);
@@ -338,7 +352,7 @@ and get_worker = () =>
 
 and retire_worker = (): unit => {
   clear_timer(check_timeout_id);
-  copies := Request.empty;
+  forget_copies();
   EvalMetrics.incr_restarts();
   switch (worker_ref.contents) {
   | Some(w) =>

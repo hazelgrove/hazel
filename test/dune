@@ -1,6 +1,6 @@
 (include_subdirs unqualified)
 
-; perf_budgets runs only Test_PerfBudgets, which haz3ltest does not
+; perf_budgets runs Test_PerfBudgets and Test_WorkerAnswers separately
 ; (docs/performance.md). runner_standin is for test_run_node.js. small_stack is
 ; for a node with less stack. One stanza, as they share modules.
 

@@ -1,3 +1,4 @@
+open Util;
 open Language;
 open Haz3lcore;
 
@@ -133,9 +134,13 @@ let prepare = (value: value) =>
 /* A posted edit and a finished evaluation advance independently. Identify
    the latter by its Result number on both sides. A cancelled evaluation
    may have finished in the worker without the page ever hearing of it. */
+type saved = {
+  incr: EvaluatorState.incr_eval,
+  captures: Id.Map.t(list((Sample.Env.t, option(CallStack.elided_value)))),
+};
 type copies = {
   sources: String.Map.t((int, Segment.t)),
-  caches: String.Map.t(list((int, EvaluatorState.incr_eval))),
+  caches: String.Map.t(list((int, saved))),
 };
 let empty = {
   sources: String.Map.empty,
@@ -156,7 +161,20 @@ let finished = (copies, revision, response) => {
     List.fold(response, ~init=copies.caches, ~f=(map, (key, result)) =>
       switch (result) {
       | Ok((_, state: EvaluatorState.t)) =>
-        Map.add_multi(map, ~key, ~data=(revision, state.incr_eval))
+        Map.add_multi(
+          map,
+          ~key,
+          ~data=(
+            revision,
+            {
+              incr: state.incr_eval,
+              captures:
+                Id.Map.map(state.probes, ~f=rows =>
+                  List.map(rows, ~f=(row: Sample.t) => (row.env, row.args))
+                ),
+            },
+          ),
+        )
       | Error(_) => map
       }
     );
@@ -166,7 +184,212 @@ let finished = (copies, revision, response) => {
   };
 };
 
-let post = (copies, { request_id, batch }: t) => {
+/* Only the captured values can be omitted. Bindings and sample boundaries
+   always travel. Within each sample visit the environment, then the
+   argument of the call, which can itself be a large captured value. */
+[@deriving (show, sexp, yojson)]
+type splice('a) = (int, int, list('a));
+[@deriving (show, sexp, yojson)]
+type header = (splice(Id.t), option((IdTagged.IdTag.t, Typ.t)));
+[@deriving (show, sexp, yojson)]
+type capture =
+  | Sent
+  | Entire
+  | Elements(splice(Exp.t), option(header));
+[@deriving (show, sexp, yojson)]
+type reuse = list((string, int, Id.Map.t(list(capture))));
+
+/* The separators of a list and its elements change independently. */
+let splice = (~equal, before, after) => {
+  let (left, old, fresh, _) =
+    EditIdentity.split_change(~equal, before, after);
+  (List.length(left), List.length(old), fresh);
+};
+let apply_splice = (before, (skip, count, items)) => {
+  let (left, rest) = ListUtil.split_n(skip, before);
+  let (_, right) = ListUtil.split_n(count, rest);
+  left @ items @ right;
+};
+
+let list_header = ((a: IdTagged.IdTag.t, t), (b: IdTagged.IdTag.t, u)) =>
+  if (Poly.equal((a, t), (b, u))) {
+    None;
+  } else {
+    let ids = splice(~equal=Id.equal, a.ids, b.ids);
+    let metadata = (tag: IdTagged.IdTag.t, typ) => (
+      {
+        ...tag,
+        ids: [],
+      },
+      typ,
+    );
+    let meta = metadata(b, u);
+    Some((ids, Poly.equal(metadata(a, t), meta) ? None : Some(meta)));
+  };
+
+/* Preserve exact list elements. A list at a use can have different
+   notation from the same list at its binding. */
+let capture_change =
+    (was: CallStack.elided_value, value: CallStack.elided_value) =>
+  switch (was, value) {
+  | (_, Opaque)
+  | (Opaque, Val(_)) => Sent
+  | (Val(x), Val(y)) when phys_equal(x, y) || Poly.equal(x, y) => Entire
+  | (
+      Val({ term: ListLit((before, t)), annotation: a }),
+      Val({ term: ListLit((after, u)), annotation: b }),
+    ) =>
+    let (skip, count, _) as elements =
+      splice(~equal=Poly.equal, before, after);
+    if (skip == 0 && count == List.length(before)) {
+      Sent;
+    } else {
+      Elements(elements, list_header((a, t), (b, u)));
+    };
+  | (Val(_), Val(_)) => Sent
+  };
+
+let restore_capture = (was: CallStack.elided_value, value, change) =>
+  switch (change, was) {
+  | (Sent, _) => value
+  | (Entire, _) => was
+  | (
+      Elements(elements, header),
+      Val({ term: ListLit((before, t)), annotation }),
+    ) =>
+    let (annotation, t) =
+      switch (header) {
+      | None => (annotation, t)
+      | Some((ids, meta)) =>
+        let ids = apply_splice(annotation.ids, ids);
+        let (tag, u) = Option.value(meta, ~default=(annotation, t));
+        (
+          {
+            ...tag,
+            ids,
+          },
+          u,
+        );
+      };
+    CallStack.Val({
+      annotation,
+      term: ListLit((apply_splice(before, elements), t)),
+    });
+  | (Elements(_), Val(_) | Opaque) =>
+    invalid_arg("capture base is not a list")
+  };
+
+/* Only compare like slots in the same sample. One traversal pairs
+   values for both encoding and decoding, including the argument. */
+let with_previous = (prior, rows, f) => {
+  let previous = ref(prior);
+  List.map(rows, ~f=(row: Sample.t) =>
+    switch (previous^) {
+    | [] => row
+    | [(before, arg), ...rest] =>
+      previous := rest;
+      let bindings = ref(before: Sample.Env.t);
+      let env =
+        List.map(row.env, ~f=entry =>
+          switch (bindings^) {
+          | [] => entry
+          | [was, ...more] =>
+            bindings := more;
+            Binding.equal(was.binding, entry.binding)
+              ? {
+                ...entry,
+                value: f(was.value, entry.value),
+              }
+              : entry;
+          }
+        );
+      let args =
+        switch (arg, row.args) {
+        | (Some(was), Some(value)) => Some(f(was, value))
+        | (None, _)
+        | (Some(_), None) => row.args
+        };
+      {
+        ...row,
+        env,
+        args,
+      };
+    }
+  );
+};
+
+let shorten = (copies, key, probes) =>
+  switch (Map.find(copies.caches, key)) {
+  | Some([(revision, old)]) =>
+    let reused = ref(Id.Map.empty);
+    let short =
+      Id.Map.mapi(probes, ~f=(~key as id, ~data as rows) =>
+        switch (Id.Map.find(old.captures, id)) {
+        | None
+        | Some([]) => rows
+        | Some(prior) =>
+          let changes = ref([]);
+          let rows =
+            with_previous(
+              prior,
+              rows,
+              (was, value) => {
+                let change = capture_change(was, value);
+                changes := [change, ...changes^];
+                switch (change) {
+                | Sent => value
+                | Entire
+                | Elements(_) => CallStack.Opaque
+                };
+              },
+            );
+          if (List.exists(changes^, ~f=c => !Poly.equal(c, Sent))) {
+            reused := Id.Map.set(reused^, ~key=id, ~data=List.rev(changes^));
+          };
+          rows;
+        }
+      );
+    (
+      short,
+      Id.Map.is_empty(reused^) ? None : Some((key, revision, reused^)),
+    );
+  | None
+  | Some([])
+  | Some([_, _, ..._]) => (probes, None)
+  };
+
+let restore = (copies, reuse: reuse, key, probes) =>
+  switch (List.find(reuse, ~f=((k, _, _)) => String.equal(k, key))) {
+  | None => probes
+  | Some((_, revision, refs)) =>
+    let old =
+      List.Assoc.find_exn(
+        Map.find_exn(copies.caches, key),
+        revision,
+        ~equal=Int.equal,
+      );
+    Id.Map.fold(
+      refs,
+      ~init=probes,
+      ~f=(~key as id, ~data as edits, acc) => {
+        let prior = Id.Map.find_exn(old.captures, id);
+        let pending = ref(edits);
+        let rows =
+          with_previous(
+            prior,
+            Id.Map.find_exn(acc, id),
+            (was, value) => {
+              let change = List.hd_exn(pending^);
+              pending := List.tl_exn(pending^);
+              restore_capture(was, value, change);
+            },
+          );
+        Id.Map.set(acc, ~key=id, ~data=rows);
+      },
+    );
+  };
+
+let post = (~has_answer=_ => true, copies, { request_id, batch }: t) => {
   if (List.length(batch) > 1
       && List.exists(batch, ~f=((_, v: value)) =>
            Option.is_some(v.input.question)
@@ -179,8 +402,15 @@ let post = (copies, { request_id, batch }: t) => {
     List.map(
       batch,
       ~f=((key, { input, prev, _ }: value)) => {
+        let question =
+          Option.map(input.question, ~f=(q: PageReply.question) =>
+            {
+              ...q,
+              previous: Option.filter(q.previous, ~f=has_answer),
+            }
+          );
         let cache =
-          select(caches, key, ((_, old)) => phys_equal(old, prev))
+          select(caches, key, ((_, old)) => phys_equal(old.incr, prev))
           |> Option.map(~f=fst);
         let program =
           switch (input.program) {
@@ -202,6 +432,7 @@ let post = (copies, { request_id, batch }: t) => {
           (
             {
               ...input,
+              question,
               program,
             },
             cache,
@@ -235,7 +466,9 @@ let receive = (copies, { request_id, batch }: posted) => {
           select(caches, key, ((revision, _)) =>
             Option.equal(Int.equal, Some(revision), cache)
           )
-          |> Option.value_map(~default=IncrEval.empty, ~f=snd);
+          |> Option.value_map(~default=IncrEval.empty, ~f=((_, old)) =>
+               old.incr
+             );
         let%map program =
           switch (input.program) {
           | Stitched(term) =>
@@ -278,3 +511,40 @@ let receive = (copies, { request_id, batch }: posted) => {
     }: t,
   );
 };
+
+type response =
+  list(
+    (string, Util.Result.t((Exp.t, EvaluatorState.t), ProgramResult.error)),
+  );
+let no_reuse = [];
+let map_probes = (response: response, f) =>
+  List.map(response, ~f=((key, r)) =>
+    (
+      key,
+      Result.map(r, ~f=((exp, state)) =>
+        (
+          exp,
+          {
+            ...state,
+            probes: f(key, state.probes),
+          },
+        )
+      ),
+    )
+  );
+let difference = (copies, response) => {
+  let reuse = ref([]);
+  let short =
+    map_probes(
+      response,
+      (key, probes) => {
+        let (short, refs) = shorten(copies, key, probes);
+        Option.iter(refs, ~f=data => reuse := [data, ...reuse^]);
+        short;
+      },
+    );
+  (short, reuse^);
+};
+let expand = (copies, reuse, response) =>
+  List.is_empty(reuse)
+    ? response : map_probes(response, restore(copies, reuse));

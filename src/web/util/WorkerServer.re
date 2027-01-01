@@ -50,6 +50,7 @@ module ServerMessage = {
     value_answer: option(Haz3lcore.PageReply.t),
     request_id: int,
     response: Response.t,
+    reuse: Request.reuse,
     /* Time the worker spent inside the evaluator for this batch, so the
      * Evaluation panel can separate evaluation from the queue + parsing and
      * type checking + result serialization + transfer that the client's round
@@ -358,12 +359,14 @@ let start_evaluation = value => start_prepared(Request.prepare(value));
 let post_message = (msg: ServerMessage.t): unit =>
   Js_of_ocaml.Worker.post_message(Active.encode_response(msg));
 
-let post_batch_result = (~value_answer, request_id, completed) => {
+let post_batch_result = (~value_answer, copies, request_id, completed) => {
+  let (response, reuse) = Request.difference(copies, List.rev(completed));
   post_message(
     ServerMessage.Result({
       value_answer,
       request_id,
-      response: List.rev(completed),
+      response,
+      reuse,
       eval_time: eval_total^,
     }),
   );
@@ -517,7 +520,7 @@ let rec evaluate_next_batch_item =
         );
       | _ => None
       };
-    post_batch_result(~value_answer, request_id, visible);
+    post_batch_result(~value_answer, model.copies, request_id, visible);
     {
       ...model,
       copies: Request.finished(model.copies, request_id, completed),
@@ -857,6 +860,7 @@ let install_message_handler = (~step_limit=total_step_limit, ~on_walk=?, ()) => 
               );
               post_batch_result(
                 ~value_answer=None,
+                current.copies,
                 request_id,
                 [(key, error_response(exn))],
               );

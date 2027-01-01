@@ -834,6 +834,20 @@ let delivered =
     require("worker display", Poly.equal(shown(now), shown(arrived)));
     let local = Q.of_cache(now.statics);
     let remote = Q.of_cache(arrived.statics);
+    /* A changed leaf can have an unchanged path. Check the whole path
+       after both the initial answer and each expanded difference. */
+    Id.Map.iteri(statics.info_map, ~f=(~key, ~data) =>
+      require(
+        "ancestors of a selected detail",
+        Option.exists(Statics.Map.lookup(key, now.statics.info_map), ~f=info =>
+          List.equal(
+            Id.equal,
+            Info.all_ancestors_of(info),
+            Info.all_ancestors_of(data),
+          )
+        ),
+      )
+    );
     let refined = info_map =>
       List.map(Segment.IDs.all(source), ~f=id =>
         Q.refine_sort(~info_map, ~id, Drv(Exp))

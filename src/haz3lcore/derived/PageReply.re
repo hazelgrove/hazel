@@ -86,12 +86,16 @@ let question = (editor: Editor.t) => {
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type link =
+  | Binding(Ctx.t)
+  | Parent(Id.t);
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type patch = {
   previous: int,
   removed: list(Id.t),
   reuse_marks: bool,
   reuse_pending: bool,
-  removed_scopes: list(int),
+  removed_links: list(int),
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -101,91 +105,130 @@ type t = {
   waiting_for_value: bool,
   errors: list(Id.t),
   warnings: list(Id.t),
-  /* A lexical scope extends one earlier scope by one binding. The use
+  /* A scope or ancestor path extends an earlier one by one link. The use
      mode stays in the detail. Zero names empty and -1 names builtins. */
-  scopes: IntMap.t((int, Ctx.t)),
+  links: IntMap.t((int, link)),
   details: list((Id.t, list(int), Info.t)),
   relations: CachedStatics.relations,
 };
 
 let builtins = Builtins.ctx_init(Some(Int));
+/* Derivations carry opaque ancestry, so neither direction visits them. */
+let map_detail = (~parents, f, info) =>
+  switch (info) {
+  | Info.InfoDrv(_) => info
+  | InfoExp(_)
+  | InfoPat(_)
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => Option.value_exn(Info.map_ctx(~parents, f, info))
+  };
+
 /* Share physical tails before interning equal extensions. A rename in
    the outermost scope changes one entry, even for thousands of errors.
    Info.map_ctx visits nested label inferences in the same order both ways. */
 let pack = infos => {
-  let tails = PhysMemo.create();
+  let contexts = PhysMemo.create();
+  let paths = PhysMemo.create();
   let numbers = Hashtbl.Poly.create();
-  let scopes = ref(IntMap.empty);
-  let rec index = entries =>
-    if (phys_equal(entries, builtins.entries)) {
-      (-1);
-    } else {
-      switch (entries) {
-      | [] => 0
-      | [binding, ...rest] =>
-        PhysMemo.find_or_add(
-          tails,
-          entries,
-          ~compute=() => {
-            let parent = index(rest);
-            Hashtbl.find_or_add(
-              numbers,
-              (parent, binding),
-              ~default=() => {
-                let n = Hashtbl.length(numbers) + 1;
-                scopes :=
-                  IntMap.add(
-                    n,
-                    (parent, Ctx.extend(Ctx.empty, binding)),
-                    scopes^,
-                  );
-                n;
-              },
-            );
-          },
-        )
+  let links = ref(IntMap.empty);
+  /* A single question at the end of a long program can be the first
+     to name any of its links. Walk to the shared tail without using
+     a stack frame per binding, then number the parents first. */
+  let index = (tails, base, wrap, entries) => {
+    let rec collect = (entries, acc) =>
+      if (base(entries)) {
+        ((-1), acc);
+      } else {
+        switch (entries) {
+        | [] => (0, acc)
+        | [_, ...rest] =>
+          switch (PhysMemo.find(tails, entries)) {
+          | Some(parent) => (parent, acc)
+          | None => collect(rest, [entries, ...acc])
+          }
+        };
       };
-    };
+    let (parent, missing) = collect(entries, []);
+    List.fold(
+      missing,
+      ~init=parent,
+      ~f=(parent, entries) => {
+        let binding = wrap(List.hd_exn(entries));
+        let index =
+          Hashtbl.find_or_add(
+            numbers,
+            (parent, binding),
+            ~default=() => {
+              let n = Hashtbl.length(numbers) + 1;
+              links := IntMap.add(n, (parent, binding), links^);
+              n;
+            },
+          );
+        PhysMemo.set(tails, entries, index);
+        index;
+      },
+    );
+  };
+  let scope =
+    index(
+      contexts,
+      entries => phys_equal(entries, builtins.entries),
+      b => Binding(Ctx.extend(Ctx.empty, b)),
+    );
+  let path = index(paths, _ => false, id => Parent(id));
   let details =
     List.map(
       Id.Map.to_alist(infos),
       ~f=((id, info)) => {
         let refs = ref([]);
         let save = (c: Ctx.t) => {
-          refs := [index(c.entries), ...refs^];
+          refs := [scope(c.entries), ...refs^];
           Some(Ctx.set_use_mode(Ctx.empty, c.use_mode));
         };
-        let short = Option.value_exn(Info.map_ctx(save, info));
+        let parents = ids => {
+          refs := [path(ids), ...refs^];
+          Some([]);
+        };
+        let short = map_detail(~parents, save, info);
         (id, List.rev(refs^), short);
       },
     );
-  (scopes^, details);
+  (links^, details);
 };
 let unpack = reply => {
-  let scopes =
-    Array.create(~len=IntMap.cardinal(reply.scopes) + 1, Ctx.empty);
-  let get = n => n == (-1) ? builtins : scopes[n];
+  let len = IntMap.cardinal(reply.links) + 1;
+  let links = Array.create(~len, Ctx.empty);
+  let paths = Array.create(~len, []);
+  let get = n => n == (-1) ? builtins : links[n];
   /* Patricia-tree iteration is not lexical order. Numbers are assigned
      parent first, so restore them in number order. */
-  for (n in 1 to Array.length(scopes) - 1) {
-    let (parent, one) = IntMap.find(n, reply.scopes);
-    scopes[n] = Ctx.extend(get(parent), List.hd_exn(one.Ctx.entries));
+  for (n in 1 to Array.length(links) - 1) {
+    let (parent, one) = IntMap.find(n, reply.links);
+    switch (one) {
+    | Binding(c) =>
+      links[n] = Ctx.extend(get(parent), List.hd_exn(c.Ctx.entries))
+    | Parent(id) => paths[n] = [id, ...paths[parent]]
+    };
   };
   List.fold(
     reply.details,
     ~init=Id.Map.empty,
     ~f=(map, (id, refs, short)) => {
       let remaining = ref(refs);
-      let load = (c: Ctx.t) => {
-        let ctx = get(List.hd_exn(remaining^));
+      let next = () => {
+        let n = List.hd_exn(remaining^);
         remaining := List.tl_exn(remaining^);
-        Some(Ctx.set_use_mode(ctx, c.use_mode));
+        n;
       };
-      Id.Map.set(
-        map,
-        ~key=id,
-        ~data=Option.value_exn(Info.map_ctx(load, short)),
-      );
+      let load = (c: Ctx.t) =>
+        Some(Ctx.set_use_mode(get(next()), c.use_mode));
+      let info = map_detail(~parents=_ => Some(paths[next()]), load, short);
+      Id.Map.set(map, ~key=id, ~data=info);
     },
   );
 };
@@ -411,7 +454,7 @@ let answer =
     @ List.filter_map(problems, ~f=id =>
         ErrorSites.enclosing_parens(~info_map=source, id)
       );
-  let (scopes, details) =
+  let (links, details) =
     pack(
       select(CachedStatics.Detail, ids, id =>
         Q.optional(Q.lookup(id, source))
@@ -423,7 +466,7 @@ let answer =
     patch: None,
     errors,
     warnings,
-    scopes,
+    links,
     details,
     relations: {
       absent: List.dedup_and_sort(absent^, ~compare=Poly.compare),
@@ -471,18 +514,18 @@ let difference = ((previous, before), after) => {
           Poly.compare(prev, (refs, info)) == 0
         )
     );
-  let removed_scopes =
-    List.filter_map(IntMap.bindings(before.scopes), ~f=((n, _)) =>
-      IntMap.mem(n, after.scopes) ? None : Some(n)
+  let removed_links =
+    List.filter_map(IntMap.bindings(before.links), ~f=((n, _)) =>
+      IntMap.mem(n, after.links) ? None : Some(n)
     );
-  let scopes =
+  let links =
     IntMap.fold(
       (n, v, acc) =>
-        Option.exists(IntMap.find_opt(n, before.scopes), ~f=prev =>
+        Option.exists(IntMap.find_opt(n, before.links), ~f=prev =>
           Poly.compare(prev, v) == 0
         )
           ? acc : IntMap.add(n, v, acc),
-      after.scopes,
+      after.links,
       IntMap.empty,
     );
   let reuse_pending =
@@ -502,9 +545,9 @@ let difference = ((previous, before), after) => {
         removed,
         reuse_marks,
         reuse_pending,
-        removed_scopes,
+        removed_links,
       }),
-    scopes,
+    links,
     relations:
       reuse_pending
         ? {
@@ -523,18 +566,18 @@ let expand = (base, reply) =>
   | (Some(p), Some((revision, before))) when p.previous == revision =>
     let old = index(before.details);
     let kept = List.fold(p.removed, ~init=old, ~f=Id.Map.remove);
-    let scopes =
-      List.fold(p.removed_scopes, ~init=before.scopes, ~f=(m, n) =>
+    let links =
+      List.fold(p.removed_links, ~init=before.links, ~f=(m, n) =>
         IntMap.remove(n, m)
       );
-    let scopes = IntMap.fold(IntMap.add, reply.scopes, scopes);
+    let links = IntMap.fold(IntMap.add, reply.links, links);
     let all =
       List.fold(reply.details, ~init=kept, ~f=(map, (id, refs, info)) =>
         Id.Map.set(map, ~key=id, ~data=(refs, info))
       );
     Some({
       ...reply,
-      scopes,
+      links,
       patch: None,
       relations:
         p.reuse_pending

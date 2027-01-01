@@ -67,6 +67,27 @@ let refresh_statics = (page): Page.Update.t =>
   };
 let refresh = page => act(page, refresh_statics(page));
 
+let with_slide_worker = f => {
+  let saved = WorkerClient.slide_mode^;
+  WorkerClient.slide_mode := Slides;
+  Exn.protect(
+    ~finally=
+      () => {
+        SlideCheck.reset();
+        WorkerClient.slide_mode := saved;
+      },
+    ~f,
+  );
+};
+
+/* An answer can have a cell ask again: see that all is said. */
+let rec finish_all = finish => {
+  finish();
+  if (Test_WorkerServer.Loop.queued^ > 0) {
+    finish_all(finish);
+  };
+};
+
 /* f gets the page, a way to run some slices and hand the page what they post,
  * and one to run all that are left. */
 let with_page = (~transmit=?, ~order=?, f) =>
@@ -394,16 +415,9 @@ let ends_with_its_own_result = ((program, steps)) => {
     let seen = ref([]);
     let apply_next = () =>
       Option.iter(Queue.dequeue(page.scheduled), ~f=apply_one(page));
-    /* An answer can have a cell ask again: see that all is said. */
-    let rec finish_all = () => {
-      finish();
-      if (Test_WorkerServer.Loop.queued^ > 0) {
-        finish_all();
-      };
-    };
     let settle_all = () => {
       refresh(page);
-      finish_all();
+      finish_all(finish);
       check_cells(page, ~seen, ~settled=true);
     };
     let take =
@@ -1595,9 +1609,67 @@ let without_worker = () => {
         ),
   );
 };
+/* A replacement worker may patch only checks the page got from it.
+   A retry for a missing value rechecks under an already answered id. */
+let restart_after_check = () => {
+  let full = ref([]);
+  let order = messages => {
+    List.iter(messages, ~f=(m: WorkerServer.ServerMessage.t) =>
+      switch (m) {
+      | Checked({ reply: Some(r), _ }) =>
+        full :=
+          [Option.is_some(Haz3lcore.PageReply.expand(None, r)), ...full^]
+      | Checked({ reply: None, _ }) => fail("missing check")
+      | Ack(_)
+      | Checking(_)
+      | Result(_)
+      | Coverage(_)
+      | Stream(_)
+      | NeedFull(_) => ()
+      }
+    );
+    messages;
+  };
+  with_slide_worker(() =>
+    with_page(
+      ~order,
+      (page, ~run, ~finish) => {
+        act(page, Globals(ActiveEditor(Paste("length(range(1, 100))"))));
+        run(1);
+        check(
+          bool,
+          "value still running",
+          true,
+          EvalResult.Model.eval_is_pending(cell(page).result),
+        );
+        check(list(bool), "first check", [true], full^);
+        Test_WorkerServer.Loop.restart();
+        finish_all(finish);
+        check(list(bool), "value retry", [true, true], full^);
+        full := [];
+        act(page, Globals(ActiveEditor(Move(Local(Left, ByChar)))));
+        finish_all(finish);
+        act(page, move_right);
+        finish_all(finish);
+        check(
+          list(bool),
+          "first shared answer then a patch",
+          [true, false],
+          List.rev(full^),
+        );
+      },
+    )
+  );
+};
+
 let tests = (
   "Undo during a run",
   [
+    test_case(
+      "patches after restarting between check and value",
+      `Slow,
+      restart_after_check,
+    ),
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Slow,
       QCheck.Test.make(

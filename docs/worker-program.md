@@ -46,3 +46,11 @@ A pending cell asks again. Each cell keeps the cache selected by the last
 request and up to one newer result in transit. A request names its cache
 by revision. Older history can miss this cache and run cold. Leaving the
 slide or changing the set of cells releases the copies.
+
+The same revision identifies captured bindings and call arguments. For
+each matching slot in a sample, the worker can flag an unchanged value
+for reuse. For lists, unchanged elements and separator ids can be reused
+even when the list itself has a fresh id. The page expands the result before
+showing it or saving it as a base. A missing cache simply means sending
+full entries.
+In the type answer, ancestor lists share numbered tails like scopes.

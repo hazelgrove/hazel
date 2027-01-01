@@ -72,21 +72,22 @@ let of_statics:
 type copies;
 let empty: copies;
 /* The page's step: each source as an edit of the last one posted, or whole if
-   there is none. */
-let post: (copies, t) => (copies, posted);
+   there is none. A patch also needs a check shared with this worker. */
+let post: (~has_answer: int => bool=?, copies, t) => (copies, posted);
 /* The worker's step. None if an edit was made against a source that this side
    does not have: nothing is taken then, and the page is to post in full. */
 let receive: (copies, posted) => option((copies, t));
 /* The step of both sides when the request with this number has its results. */
-let finished:
-  (
-    copies,
-    int,
-    list(
-      (
-        string,
-        Util.Result.t((Exp.t, EvaluatorState.t), ProgramResult.error),
-      ),
-    )
-  ) =>
-  copies;
+type response =
+  list(
+    (string, Util.Result.t((Exp.t, EvaluatorState.t), ProgramResult.error)),
+  );
+let finished: (copies, int, response) => copies;
+
+/* Reuse equal captures against the same finished run as the evaluator.
+   Expand before recording the new result or showing it to any reader. */
+[@deriving (show, sexp, yojson)]
+type reuse;
+let no_reuse: reuse;
+let difference: (copies, response) => (response, reuse);
+let expand: (copies, reuse, response) => response;
