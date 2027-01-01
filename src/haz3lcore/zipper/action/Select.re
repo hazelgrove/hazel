@@ -1023,15 +1023,16 @@ let to_end: t => t = to_extreme(Right);
    once. Growing the selection a token at a time reassembles every prefix.
    Unselect first to join any shards split by a selection. That leaves apart
    those of unfinished forms outside of the one the caret is in. */
-let all = (z: t): t => {
-  ...Zipper.unzip([]),
-  selection:
-    Selection.mk(
-      ~focus=Right,
-      Segment.reassemble(Zipper.unselect_and_zip(z)),
-    ),
-  refractors: z.refractors,
-};
+let all = (z: t): t =>
+  switch (Zipper.unselect_and_zip(z)) {
+  /* Without a first step the walk leaves the focus where it was. */
+  | [] => z
+  | [_, ..._] as content => {
+      ...Zipper.unzip([]),
+      selection: Selection.mk(~focus=Right, Segment.reassemble(content)),
+      refractors: z.refractors,
+    }
+  };
 
 let to_linebreak = (d: Direction.t, z: t): option(t) =>
   Zipper.do_until_text_linebreak(

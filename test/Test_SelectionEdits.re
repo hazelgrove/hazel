@@ -351,6 +351,14 @@ let tests = (
   @ select_all_law
   @ [
     Alcotest.test_case(
+      "Select All preserves focus when there are no pieces", `Quick, () =>
+      Alcotest.(check(bool))(
+        "as walked",
+        true,
+        select_all_matches_walked_and_covers_source(Zipper.unzip([])),
+      )
+    ),
+    Alcotest.test_case(
       "Select All from a selection that reaches the start",
       `Quick,
       select_all_from_start,
