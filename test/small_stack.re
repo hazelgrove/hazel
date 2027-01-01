@@ -100,7 +100,7 @@ let context = () => {
       ),
     );
   shadows(extended);
-  let rebased = Ctx.retail(~from, ~onto, extended) |> Option.value_exn;
+  let rebased = Ctx.retail(~from, ~onto, (), extended) |> Option.value_exn;
   shadows(rebased);
   check(
     bool,

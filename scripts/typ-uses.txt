@@ -53,7 +53,8 @@ src/language/statics/TypeDecl.re build,match,read Close type declarations
 src/language/term/Any.re match,read Traverse heterogeneous syntax
 src/language/term/Compare.re match,read Compare unreduced type syntax
 src/language/term/Equality.re build,match,read Compare syntax for equality
-src/language/term/Exp.re read Replace and collect annotation ids in embedded types
+src/language/term/Exp.re match,read Collect embedded annotation ids and recognize value paths in definitions
+src/language/term/RecursiveBinding.re match,read Recover source product labels before elaboration
 src/language/term/Grammar.re build,match Define the recursive grammar
 src/language/term/IdTagged.re read Read node annotations
 src/language/term/Known.re match,read Inspect known syntax

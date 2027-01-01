@@ -13,6 +13,7 @@ type let_binding = {
   /* Names needed to bind the pattern at another type during a dispute. */
   declared: list(string),
   is_rec: bool,
+  group: option(RecursiveBinding.group),
   /* What the enclosing signature checked on this binding. */
   checked_at: option(Typ.t),
   /* The signature's expectations that apply only at the binders. */

@@ -20,7 +20,8 @@ type binding = {
   site: option(TyVar.t),
   sibling: option(int),
   member: option(saved),
-  sum: option(T.t),
+  /* A type alias body or the sum which declared a constructor. */
+  definition: option(T.t),
   change: ref(bool),
   mutable mentioned: bool,
   label: string,
@@ -189,7 +190,6 @@ let apart =
     (
       ~ctx=?,
       ~same_type=Equality.semantic.typ,
-      ~functions,
       ~keep=(~exposed as _, _) => (),
       any: TermBase.Any.t,
     ) => {
@@ -221,7 +221,7 @@ let apart =
       if (!write) {
         variables := [x, ...variables^];
       };
-    let bind = (~member=?, ~sibling=?, ~site=?, ~label=?, ~sum=?, name) => {
+    let bind = (~member=?, ~sibling=?, ~site=?, ~label=?, ~definition=?, name) => {
       /* A pending binder's private name is never a name in the
          print. Do not let it displace an alias between two steps. */
       if (Option.for_all(label, ~f=String.equal(TyVar.written(name)))) {
@@ -258,7 +258,7 @@ let apart =
         member,
         site,
         sibling,
-        sum,
+        definition,
         change,
         mentioned: false,
         text,
@@ -379,7 +379,7 @@ let apart =
           | Variant(x, _, _) =>
             add_value(
               scope,
-              bind(~member, ~label=x, ~sum, TyVar.at(x, Builtin)),
+              bind(~member, ~label=x, ~definition=sum, TyVar.at(x, Builtin)),
             )
           | BadEntry(_) => scope
           }
@@ -410,13 +410,6 @@ let apart =
         |> List.take_while(~f=b => !Option.exists(target, ~f=phys_equal(b)));
       resolve(above, target, label, save);
     };
-    /* A tuple, even a single labeled entry, can be the function
-       definition that makes a member recursive when read again. */
-    let recursive = (vars, def) =>
-      switch (vars, functions(def)) {
-      | (Some(n), Some(m)) => n != 0 && n == m
-      | _ => false
-      };
     let parameters = (scope, p: TPat.t) => {
       let bs = List.map(TPat.tyvars_of(p), ~f=x => bind(x));
       /* A list of parameters must itself read as distinct names. */
@@ -471,12 +464,20 @@ let apart =
         types
       |> ref;
     let declaration =
-        (~member=?, ~sibling=?, ~future=?, ~previous=false, scope, tp: TPat.t) => {
+        (
+          ~member=?,
+          ~sibling=?,
+          ~definition=?,
+          ~future=?,
+          ~previous=false,
+          scope,
+          tp: TPat.t,
+        ) => {
       let rec head = (tp: TPat.t) =>
         switch (tp.term) {
         | Var(x) =>
           let site = TPat.declared_name(tp, x);
-          let b = bind(~member?, ~sibling?, ~site, x);
+          let b = bind(~member?, ~sibling?, ~definition?, ~site, x);
           let below = add(scope, b);
           let group =
             switch (future) {
@@ -755,7 +756,8 @@ let apart =
           Sig.map_term(~f_exp=exp(scope), ~f_typ=in_type(scope), item),
         );
       }
-    and pattern = (~ordinary=false, ~item=?, ~member=?, scope, p: Pat.t) => {
+    and pattern =
+        (~bound=ignore, ~ordinary=false, ~item=?, ~member=?, scope, p: Pat.t) => {
       let bs =
         Pat.map_bindings(
           p,
@@ -785,6 +787,7 @@ let apart =
             b;
           },
         );
+      bound(bs);
       let below = List.fold(bs, ~init=scope, ~f=add_value);
       let p =
         Pat.map_term(
@@ -804,19 +807,44 @@ let apart =
       (below, p);
     }
     and definition = (~item=?, ~member=?, scope, p, d) => {
-      let (below, p) = pattern(~item?, ~member?, scope, p);
-      (
-        below,
-        p,
-        expr(
-          ~at_let=true,
-          {
-            ...recursive(Pat.get_num_of_vars(p), d) ? below : scope,
-            in_definition: true,
-          },
+      let alias = x =>
+        switch (
+          lookup(None, x, Map.find_multi(scope.types, TyVar.written(x)))
+        ) {
+        | Some(b) => b.definition
+        | None => Option.bind(ctx, ~f=ctx => Ctx.lookup_alias(ctx, x))
+        };
+      let group =
+        RecursiveBinding.possible(Pat.get_num_of_vars(p), d)
+          ? Some(RecursiveBinding.group(~lookup=alias, p, d)) : None;
+      let inside = ref(scope);
+      let bound = bs =>
+        Option.iter(group, ~f=g =>
+          inside :=
+            List.fold(bs, ~init=scope, ~f=(s, b) =>
+              RecursiveBinding.binds(g, TyVar.written(b.name))
+                ? add_value(s, b) : s
+            )
+        );
+      let (below, p) = pattern(~bound, ~item?, ~member?, scope, p);
+      let outer = {
+        ...scope,
+        in_definition: true,
+      };
+      let inner = {
+        ...inside^,
+        in_definition: true,
+      };
+      let d =
+        E.map_term(
+          ~f_typ=in_type(inner),
+          ~f_exp=
+            (go, e) =>
+              Option.exists(group, ~f=g => RecursiveBinding.outside(g, e))
+                ? expr(outer, e) : exp(~let_rhs=d, inner, go, e),
           d,
-        ),
-      );
+        );
+      (below, p, d);
     }
     /* An elaborated constructor means its sum, even under a variable
        of that name. Reintroduce the sum just around that use. The
@@ -957,7 +985,8 @@ let apart =
       | Some(e) => e
       | None =>
         switch (visible(scope, x), ctx) {
-        | ([b, ..._], _) => Option.exists(b.sum, ~f=same) ? body : restore()
+        | ([b, ..._], _) =>
+          Option.exists(b.definition, ~f=same) ? body : restore()
         | ([], None) => body
         | ([], Some(ctx)) =>
           /* Compare the family while it is still polymorphic. Two
@@ -1036,7 +1065,12 @@ let apart =
         ));
       | TyAlias(tp, def, _) =>
         let (below, inside, tp) =
-          declaration(~previous=TPat.in_previous_scope(tp, def), scope, tp);
+          declaration(
+            ~definition=def,
+            ~previous=TPat.in_previous_scope(tp, def),
+            scope,
+            tp,
+          );
         let member = empty();
         let below = constructors(below, member, def);
         Some((
@@ -1150,7 +1184,7 @@ let apart =
             TyVar.at(x, Binder(id))
           );
         let below = add_value(scope, bind(~member, ~site?, ~label=x, name));
-        let inside = recursive(Some(1), d) ? below : scope;
+        let inside = RecursiveBinding.possible(Some(1), d) ? below : scope;
         (below, Mod.with_def(item, expr(~at_let=true, inside, d)));
       | ModLet(p, d)
       | ModRenamed(_, p, d) when Option.is_none(SugaredLet.detect(p)) =>
@@ -1177,6 +1211,7 @@ let apart =
           declaration(
             ~member,
             ~future,
+            ~definition=def,
             ~previous=TPat.in_previous_scope(tp, def),
             scope,
             tp,
@@ -1208,7 +1243,7 @@ let apart =
 };
 
 let typ = t =>
-  switch (apart(~functions=_ => None, Typ(t))) {
+  switch (apart(Typ(t))) {
   | Typ(t) => t
   | _ => assert(false)
   };

@@ -121,13 +121,13 @@ let unsealed = (scope, names) =>
 let entering = (~memo, ~scope, ~skip=[], env, names: FreeVars.t) =>
   brought_in(~memo, ~skip, env, names, unsealed(scope, names.sealed));
 
-/* A definition before and after substitution, where it reads back as
-   recursive, so that its binder scopes over it too. A module definition
-   does as a `let` does (Statics). Printing can hide casts around the
-   functions. */
-let recursive_def = (p: Pat.t, def: Exp.t, def': Exp.t) =>
-  Option.is_some(Exp.functions_bound(p, Exp.strip_value_wrappers(def')))
-    ? Some((def, def')) : None;
+/* Printing hides casts. Only function binders scope over delayed bodies
+   when a mixed definition is read back. */
+let recursive_def = (p: Pat.t, def: Exp.t, def': Exp.t) => {
+  let written = Exp.strip_value_wrappers(def');
+  RecursiveBinding.possible(Pat.get_num_of_vars(p), written)
+    ? Some((def, RecursiveBinding.group(p, written))) : None;
+};
 
 /* Choose fresh names for the binders in `bound` that would capture a name
    entering `beneath`, or entering a definition that they scope over once it
@@ -137,7 +137,7 @@ let with_renamer =
     (
       memo: FreeVars.Memo.t(FreeVars.t),
       ~scope: scope,
-      ~recursive: option((Exp.t, Exp.t))=?,
+      ~recursive: option((Exp.t, RecursiveBinding.group))=?,
       env: Environment.t(Exp.t),
       bound: list(Var.t),
       beneath: FreeVars.t,
@@ -152,13 +152,24 @@ let with_renamer =
     let (captured, others) =
       switch (recursive) {
       | None => (in_scope, FreeVars.Names.empty)
-      | Some((def, def')) => (
-          FreeVars.Names.union(
-            in_scope,
-            entering(~memo, ~scope, env, FreeVars.exp(~memo, def)),
-          ),
-          FreeVars.all(FreeVars.exp(~memo, def')),
-        )
+      | Some((def, group)) =>
+        let others =
+          List.fold(group.delayed, ~init=FreeVars.Names.empty, ~f=(names, fn) =>
+            FreeVars.Names.union(
+              names,
+              FreeVars.all(FreeVars.exp(~memo, fn)),
+            )
+          );
+        let introduced =
+          entering(~memo, ~scope, env, FreeVars.exp(~memo, def));
+        let at_risk =
+          FreeVars.Names.filter(
+            x =>
+              RecursiveBinding.binds(group, x)
+              && FreeVars.Names.mem(x, others),
+            introduced,
+          );
+        (FreeVars.Names.union(in_scope, at_risk), others);
       };
     let taken =
       ref(
@@ -534,7 +545,7 @@ and bind_pat =
       memo: FreeVars.Memo.t(FreeVars.t),
       normalized: FreeVars.Memo.t(Exp.t),
       ~scope: scope,
-      ~recursive: option((Exp.t, Exp.t))=?,
+      ~recursive: option((Exp.t, RecursiveBinding.group))=?,
       env: Environment.t(Exp.t),
       p: Pat.t,
       beneath: FreeVars.t,

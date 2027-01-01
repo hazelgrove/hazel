@@ -21,11 +21,12 @@ open IdTagged.FreshGrammar;
 
 let type_hole = x => Typ.unknown(Hole(MultiHole([Exp(x)])));
 
-/* Whether `p = def`, as printed, binds `p` in `def` too. */
-let reads_as_recursive = (p, def): bool =>
-  Option.is_some(
-    Language.Exp.functions_bound(p, Language.Exp.strip_value_wrappers(def)),
-  );
+/* The functions that see the recursive binders once printed. */
+let recursive_group = (p, def) => {
+  let written = Language.Exp.strip_value_wrappers(def);
+  RecursiveBinding.possible(Language.Pat.get_num_of_vars(p), written)
+    ? Some(RecursiveBinding.group(p, written)) : None;
+};
 
 /* The rules at the top of FreeVars.re, checked on generated environments and
    terms over a few names (so binders often shadow), and over full Hazel
@@ -110,9 +111,13 @@ module Rules = {
         lazy({
           let in_body = free_names(body);
           switch (def) {
-          | Some(d) when reads_as_recursive(q, d) =>
-            Names.union(in_body, free_names(d))
-          | Some(_)
+          | Some(d) =>
+            Option.value_map(
+              recursive_group(q, d), ~default=in_body, ~f=group =>
+              List.fold(group.delayed, ~init=in_body, ~f=(names, fn) =>
+                Names.union(names, free_names(fn))
+              )
+            )
           | None => in_body
           };
         }),
@@ -953,7 +958,14 @@ module Scoping = {
      is read back, with the definition. */
   let recursive_definitions = nodes => {
     let of_binding = (p, def) =>
-      reads_as_recursive(p, def) ? [(binders(p), def)] : [];
+      Option.value_map(
+        recursive_group(p, def),
+        ~default=[],
+        ~f=group => {
+          let names = List.map(group.functions, ~f=fst);
+          List.map(group.delayed, ~f=fn => (names, fn));
+        },
+      );
     List.concat_map(nodes, ~f=((_, e: Language.Exp.t)) =>
       switch (e.term) {
       | Let(p, def, _) =>
@@ -1076,6 +1088,24 @@ module Scoping = {
           QCheck.Gen.map2((p, body) => Exp.fix_f(p, body, None), pat, sub),
         ),
         (2, QCheck.Gen.map3(Exp.let_, pat, sub, sub)),
+        /* A plain sibling does not end the function's recursive scope. */
+        (
+          1,
+          QCheck.Gen.map3(
+            (name, fn_body, body) =>
+              Exp.let_(
+                Pat.tuple([Pat.var(name), Pat.var("sibling")]),
+                Exp.tuple([
+                  Exp.fn(Pat.var("arg"), fn_body, None, None),
+                  Exp.int(1),
+                ]),
+                body,
+              ),
+            gen_name,
+            sub,
+            sub,
+          ),
+        ),
         (
           1,
           QCheck.Gen.map3(
