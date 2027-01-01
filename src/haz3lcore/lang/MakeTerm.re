@@ -2792,11 +2792,13 @@ and unsorted =
     | Grout(_) => []
     | Projector({ id, kind, model, syntax, _ } as pr) =>
       let _ = log_projector(pr);
-      let sort = Piece.sort(syntax) |> fst;
+      /* A literal has expression sort on its own, even in a type path. */
+      let sort = inside == `Argument ? sort : Piece.sort(syntax) |> fst;
       let seg = Piece.unparenthesize(syntax);
       let level = level_of(seg);
       let holes = lazy(sorts_of_holes(sort, seg));
-      let inner = go_s(~holes, sort, skel_of(~sort=Exp, level), level);
+      let inner =
+        go_s(~holes, ~inside, sort, skel_of(~sort=Exp, level), level);
       /* Construct Projector term with proper annotation, preserving
        * projector metadata (kind, model) in the term for round-tripping */
       let projector_data: Grammar.projector_data = {
