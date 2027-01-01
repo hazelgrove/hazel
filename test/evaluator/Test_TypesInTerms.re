@@ -31,11 +31,7 @@ let parse = (ctrs): Exp.t => {
 let small = lazy(parse(5));
 let large = lazy(parse(60));
 
-let nodes_built = (walk: unit => unit): int => {
-  let before = IdTagged.built^;
-  walk();
-  IdTagged.built^ - before;
-};
+let nodes_built = walk => snd(WorkCount.nodes_built(walk));
 
 let elab = exp => snd(StandaloneProgram.statics_and_elab(exp));
 
