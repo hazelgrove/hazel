@@ -117,8 +117,10 @@ NinjaKeys.prototype.update = function (changedProperties) {
             if (option) handledShortcuts.add(event);
           }
           for (const action of this._flatData) {
+            // Match the recorder's String.lowercase and the resolver's
+            // String.Caseless: only ASCII folds. В and в are distinct keys.
             const matches = action.hotkey === chord || (hotkey === '*'
-              ? action.hotkey?.toLowerCase() === chord
+              ? action.hotkey?.replace(/[A-Z]/g, c => c.toLowerCase()) === chord
               : action.alias === chord);
             if (!matches || !action.accepts(event)) continue;
             handledShortcuts.add(event);

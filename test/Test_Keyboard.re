@@ -943,7 +943,7 @@ let browser = () => {
       palette.data = data;
       palette.update(new Map([["data", null]]));
       const special = {
-        "Ω":90, "ƒ":70, "±":226, "Л":75, "л":75,
+        "Ω":90, "ƒ":70, "±":226, "Л":75, "л":75, "В":68, "в":68,
         "*":56, "+":187, ",":188, "!":49, "?":191,
         PageUp:33, Shift:16, Enter:13, ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123
       };
@@ -1074,6 +1074,36 @@ let recorded_literal_runs = (code, key) =>
         (actions, ran),
         Fold,
         Option.value_exn(binding),
+      );
+    },
+  );
+
+/* Caps Lock can change a literal letter without adding a Shift modifier.
+   Both bindings must reach the command that owns their recorded character. */
+let literal_case = () =>
+  on(
+    PC,
+    () => {
+      let code = "KeyD";
+      let upper = {js|В|js};
+      let lower = {js|в|js};
+      let record = key => record_binding(~ctrl=true, ~alt=false, ~code, key);
+      let overrides = [
+        (A.label(Fold), record(upper)),
+        (A.label(Statics), record(lower)),
+      ];
+      let send = browser();
+      let page = page_actions();
+      List.iter([(A.Fold, upper), (Statics, lower)], ~f=((action, key)) =>
+        reaches_action(
+          ~overrides,
+          ~event=press(~ctrl=true, ~code, key),
+          send,
+          PC,
+          page,
+          action,
+          "ctrl+" ++ key,
+        )
       );
     },
   );
@@ -1335,6 +1365,7 @@ let tests = [
           recorded_literal_runs("KeyK", {js|Л|js});
         },
       ),
+      test_case("literal letters with Caps Lock", `Quick, literal_case),
       test_case("palette key across layouts", `Quick, palette_key),
       test_case("Ctrl+Y redoes unless assigned", `Quick, redo_alias),
       test_case("fields keep their letter shortcuts", `Quick, field_keys),
