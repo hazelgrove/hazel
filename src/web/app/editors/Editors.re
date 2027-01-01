@@ -352,7 +352,25 @@ module Update = {
           m,
         );
       Model.Exercises(m');
-    | (Scratch(CellAction(ResultAction(Answer(_, _)))), _) =>
+    /* A queued worker answer or layout measurement from another mode can
+       arrive right after switching modes; ignore it instead of crashing. */
+    | (
+        Scratch(
+          CellAction(ResultAction(Answer(_, _)) | DrawerRows(_)) |
+          DrvAction(Editor(_, DrawerRows(_))),
+        ) |
+        Tutorial(Tutorial(Editor(_, DrawerRows(_)))) |
+        Exercises(
+          Exercise(Editor(_, DrawerRows(_))) |
+          Derivation(Editor(_, DrawerRows(_))) |
+          TheoremExercise(
+            Prelude(DrawerRows(_)) | Lemmas(DrawerRows(_)) |
+            Theorem(DrawerRows(_)),
+          ),
+        ) |
+        Configuration(CellAction(DrawerRows(_))),
+        Scratch(_) | Documentation(_) | Config(_) | Tutorial(_) | Exercises(_),
+      ) =>
       model |> return_quiet
     | (Tutorial(_), Exercises(_))
     | (Tutorial(_), Scratch(_))
