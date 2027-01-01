@@ -598,7 +598,7 @@ let check_command_result =
   check(option(string), name ++ " menu", menu(expected), menu(actual));
 };
 
-let compare_actions = (cell: Web.CellEditor.Model.t, commands) => {
+let pause = (cell: Web.CellEditor.Model.t) => {
   let paused =
     calculate_cell(
       ~probe_all=false,
@@ -608,6 +608,11 @@ let compare_actions = (cell: Web.CellEditor.Model.t, commands) => {
     );
   check(bool, "still waiting", true, cell.editor.statics.outdated);
   check(bool, "pause caught up", false, paused.editor.statics.outdated);
+  paused;
+};
+
+let compare_actions = (cell, commands) => {
+  let paused = pause(cell);
   List.iter(
     commands,
     ~f=(command: Web.CodeEditable.Update.t) => {
@@ -693,35 +698,48 @@ let table_before_pause = () => {
 /* Unlike the per-term ToggleAuto, the global switch acts at calculate. */
 let auto_before_pause = () => {
   open Web;
-  let (_, cell) = typed_and_waiting(~probe_all=false, "1¦", ["+", "2"]);
   let page = OneLessonPage.first();
-  check(bool, "pending edit", true, cell.editor.statics.outdated);
-  let updated =
-    Page.Update.update(
-      ~import_log=_ => (),
-      ~get_log_and=_ => (),
-      ~schedule_action=_ => (),
-      Globals(Set(SetAutoprobe(Caret))),
-      page,
+  let check_change = (action, keys, lines) => {
+    let (_, cell) = typed_and_waiting(~probe_all=false, "1¦", keys);
+    let paused = pause(cell);
+    let updated =
+      Page.Update.update(
+        ~import_log=_ => (),
+        ~get_log_and=_ => (),
+        ~schedule_action=_ => (),
+        Globals(Set(action)),
+        page,
+      );
+    let calculate = (statics_mode, cell) =>
+      calculate_cell(
+        ~probe_all=false,
+        ~autoprobe_mode=updated.model.globals.settings.autoprobe_mode,
+        ~is_edited=updated.is_edit,
+        ~statics_mode,
+        cell,
+      )
+      |> targets_of;
+    let mode =
+      CodeWithStatics.StaticsDebounce.consume(
+        ~is_edited=updated.is_edit, ~schedule_refresh=() =>
+        ()
+      );
+    check(
+      bool,
+      "refresh on this calculation",
+      true,
+      mode == StaticsMode.Force,
     );
-  let calculate = statics_mode =>
-    calculate_cell(
-      ~probe_all=false,
-      ~autoprobe_mode=updated.model.globals.settings.autoprobe_mode,
-      ~is_edited=updated.is_edit,
-      ~statics_mode,
-      cell,
-    )
-    |> targets_of;
-  let mode =
-    CodeWithStatics.StaticsDebounce.consume(
-      ~is_edited=updated.is_edit, ~schedule_refresh=() =>
-      ()
+    let expected = calculate(Force, paused);
+    check(int, "probed lines", lines, Id.Map.length(expected));
+    check_targets(
+      "Auto Probe sees the new lines",
+      expected,
+      calculate(mode, cell),
     );
-  check(bool, "refresh on this calculation", true, mode == StaticsMode.Force);
-  let expected = calculate(Force);
-  check(bool, "the line has a probe", false, Id.Map.is_empty(expected));
-  check_targets("Auto Probe sees the new lines", expected, calculate(mode));
+  };
+  check_change(SetAutoprobe(Caret), ["+", "2"], 1);
+  check_change(AutoprobeMode, [";", "\n", "2"], 2);
 };
 
 let pause_tests = [
