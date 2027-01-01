@@ -231,7 +231,7 @@ let reads_what_is_written = {
 /* A probe can have another probe on the same term. Vary the gaps inside
    each pair of parentheses and leave the following expression unfinished
    in some programs. */
-let probed_tests = {
+let probed_tests = gap => {
   open QCheck.Gen;
   let gen = {
     let* depth = int_range(1, 3);
@@ -239,9 +239,9 @@ let probed_tests = {
     let* choices = array_size(pure(2 * depth + 2), int_bound(5));
     let+ suffix = oneof_list(["", ";", ";0"]);
     let text =
-      String.concat(List.init(depth, ~f=_ => "^^probe( "))
+      String.concat(List.init(depth, ~f=_ => "^^probe(" ++ gap))
       ++ "test false end"
-      ++ String.concat(List.init(depth, ~f=_ => " )"));
+      ++ String.concat(List.init(depth, ~f=_ => gap ++ ")"));
     prefix ++ QCheck_Util.fuzz_whitespace(choices, text) ++ suffix;
   };
   QCheck.make(~print=Fn.id, gen);
@@ -281,12 +281,18 @@ let test_span_is_written = (text, spans, z) => {
   };
 };
 
-let both_readers = (property, text) => {
+/* The editor reads every probe. Menhir may decline a padded argument,
+   but must read the same nesting with no padding. */
+let check_readers = (~padded=false, property, text) => {
   let spans = ref(SourceSpans.empty);
-  let (_, fast) =
-    PersistentZipper.fast_load(~spans, ~root=Exp, text)
-    |> Result.ok_or_failwith;
-  let first = property(text, spans^, fast);
+  let first =
+    switch (PersistentZipper.fast_load(~spans, ~root=Exp, text)) {
+    | Ok((_, fast)) => property(text, spans^, fast)
+    | Error(why) when padded && String.is_prefix(why, ~prefix="menhir:") =>
+      true
+    | Error(why) =>
+      QCheck.Test.fail_reportf("fast parse of %S: %s", text, why)
+    };
   let slow = MarkerParse.of_text(~spans, ~root=Exp, text) |> Option.value_exn;
   first && property(text, spans^, slow);
 };
@@ -349,15 +355,22 @@ let written_spans =
     ~quick=8,
     ~count=100,
     "a test spans exactly its written text through nested probes",
-    probed_tests,
-    both_readers(test_span_is_written),
+    probed_tests(" "),
+    check_readers(~padded=true, test_span_is_written),
   )
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=100,
+      "both readers preserve a test span through unpadded nested probes",
+      probed_tests(""),
+      check_readers(test_span_is_written),
+    )
   @ QuickAndSlow.law(
       ~quick=4,
       ~count=50,
       "each fold and its operand span their own written text",
       QCheck.make(~print=Fn.id, folded_values),
-      both_readers(fold_spans_are_written),
+      check_readers(fold_spans_are_written),
     );
 
 let tests = (
