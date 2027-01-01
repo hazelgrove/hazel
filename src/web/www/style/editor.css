@@ -155,11 +155,17 @@
   font-weight: bold;
 }
 
-/* The SVG takes its width from the grid and its height from the type. */
-.code svg.grapheme-cell {
-  height: 1em;
-  vertical-align: middle;
-  fill: currentColor;
+/* Reserve the measured advance. Keep tall glyphs in the line box. */
+.code .grapheme-cell:not(.invisible-cell) {
+  display: inline-block;
+  width: var(--grapheme-width);
+  overflow-x: clip;
+}
+
+.code .grapheme-cell > span {
+  display: inline-block;
+  width: max-content;
+  transform-origin: left;
 }
 
 /* Invisible characters render as a codepoint-labeled box */

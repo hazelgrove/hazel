@@ -64,6 +64,48 @@ let to_class = (width: Unicode.Width.t): string =>
   | Two => "grapheme-2col"
   };
 
+/* Chromium inserts line breaks around selected SVG text. Keep ordinary
+   inline text and fit its advance after shaping, including font changes.
+   The computed width excludes the transform, so scaling cannot feed back
+   into the measurement. */
+let fit = (run: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)) => {
+  open Js_of_ocaml;
+  let style = Dom_html.window##getComputedStyle(run);
+  let natural = Js.to_float(Js.parseFloat(style##.width));
+  let target =
+    Js.to_float(
+      Js.parseFloat(style##getPropertyValue(Js.string("--grapheme-width"))),
+    );
+  () =>
+    if (Float.(natural > 0. && target > 0.)) {
+      run##.style##.transform :=
+        Js.string(sprintf("scaleX(%g)", target /. natural));
+    };
+};
+
+let watcher =
+  AfterLayout.watcher(
+    Place,
+    runs => {
+      let writes = List.map(runs, ~f=fit);
+      () => List.iter(writes, ~f=apply => apply());
+    },
+  );
+
+module Fit =
+  Attr.Hooks.Make_js_of_ocaml({
+    module State = Unit;
+    module Input = {
+      type t = unit;
+      let sexp_of_t = Sexplib0.Sexp_conv.sexp_of_unit;
+      let combine = ((), ()) => ();
+    };
+    let init = ((), el) => AfterLayout.watch(watcher, el);
+    let on_mount = `Do_nothing;
+    let update = (~old_input as (), ~new_input as (), (), _el) => ();
+    let destroy = ((), (), el) => AfterLayout.unwatch(watcher, el);
+  });
+
 let render = (~font_metrics: FontMetrics.t, token: string): list(Node.t) =>
   segments_for_token(token)
   |> List.map(~f=segment =>
@@ -72,23 +114,16 @@ let render = (~font_metrics: FontMetrics.t, token: string): list(Node.t) =>
        | Grapheme(grapheme, width) =>
          let cols = Unicode.Width.columns_of_width(width);
          let width_px = font_metrics.col_width *. float_of_int(cols);
-         /* The font may draw several glyphs for one cluster. Fit the
-            shaped run as a whole, including when a fallback font is used. */
-         Node.create_svg(
-           "svg",
+         span(
            ~attrs=[
              Attr.classes(["grapheme-cell", to_class(width)]),
-             Attr.create("width", px(width_px)),
+             Attr.create("style", "--grapheme-width: " ++ px(width_px)),
            ],
            [
-             Node.create_svg(
-               "text",
-               ~attrs=[
-                 Attr.create("textLength", "100%"),
-                 Attr.create("lengthAdjust", "spacingAndGlyphs"),
-                 Attr.create("y", "50%"),
-                 Attr.create("dominant-baseline", "central"),
-               ],
+             /* A new grid width needs a fit even if the font is unchanged. */
+             span(
+               ~key=px(width_px),
+               ~attrs=[Attr.create_hook("fit-grapheme", Fit.create())],
                [Node.text(grapheme)],
              ),
            ],
