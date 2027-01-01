@@ -1758,33 +1758,42 @@ let under = (s, ~at, body: Part.t, env) => {
    module in it that is a hole. An argument can be one object in many places, and is
    gone into once. */
 let types_in_path = (p: path): list(value) => {
+  /* Even flat bindings can nest a call in the next call's argument.
+     Visit each shared path once, root before steps, without a frame per call. */
   let seen = ObjectTable.create();
-  let rec go = p =>
-    switch (ObjectTable.find(seen, p)) {
-    | Some () => []
-    | None =>
-      ObjectTable.set(seen, p, ());
-      let root =
-        switch (p.root) {
-        | Unfinished(provenance) => [Made(Unknown(provenance))]
-        | Tuple(es) => List.concat_map(es, ~f=e => go(TupleEntry.value(e)))
-        | Module(_)
-        | Ended(_)
-        | The(_)
-        | Literal(_)
-        | Nobody => []
-        };
-      root
-      @ List.concat_map(
-          p.steps,
-          ~f=
-            fun
-            | Field(_) => []
-            | Argument(p, _) => go(p)
-            | Types(args) => args,
-        );
+  let push_step = (step, rest) =>
+    switch (step) {
+    | Field(_) => rest
+    | Argument(p, _) => [`Path(p), ...rest]
+    | Types(args) => [`Types(args), ...rest]
     };
-  go(p);
+  let rec go = (pending, rev) =>
+    switch (pending) {
+    | [] => List.rev(rev)
+    | [`Types(args), ...rest] => go(rest, List.rev_append(args, rev))
+    | [`Path(p), ...rest] when Option.is_some(ObjectTable.find(seen, p)) =>
+      go(rest, rev)
+    | [`Path(p), ...rest] =>
+      ObjectTable.set(seen, p, ());
+      let rest = List.fold_right(p.steps, ~init=rest, ~f=push_step);
+      switch (p.root) {
+      | Unfinished(provenance) =>
+        go(rest, [Made(Unknown(provenance)), ...rev])
+      | Tuple(es) =>
+        go(
+          List.fold_right(es, ~init=rest, ~f=(e, tail) =>
+            [`Path(TupleEntry.value(e)), ...tail]
+          ),
+          rev,
+        )
+      | Module(_)
+      | Ended(_)
+      | The(_)
+      | Literal(_)
+      | Nobody => go(rest, rev)
+      };
+    };
+  go([`Path(p)], []);
 };
 
 /* Whether a type with this head has a part that [is_here] holds of, in the tree

@@ -148,151 +148,204 @@ and prepare = (env: Environment.t(Exp.t), free: list(Var.t)) => {
   (env, put_in);
 }
 
-and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
-  Exp.map_term(
-    ~f_typ=_ => in_typ(avoid, env),
-    ~f_exp=
-      (cont, e) => {
-        let (term, rewrap) = Exp.unwrap(e);
-        switch (term) {
-        // Variables: lookup if bound. `prepare` (or `in_pat`, for a
-        // binder) has already normalised the value.
+and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) => {
+  let enter = (env, e: Exp.t) => {
+    let (term, rewrap) = Exp.unwrap(e);
+    switch (term) {
+    // Cases with binders: remove binder from env
+    /* The binder scopes over the body only, so the definition is
+       substituted in the OUTER env. In env', a binder that in_pat
+       renamed away from capture (x to x') maps x to x' there too, so
+       `let x = f(x) in ...` became `let x' = f(x') in ...`: the
+       definition's x, which means the outer one, went unbound. A
+       recursive let is no exception: its definition is elaborated to a
+       FixF, which binds the name itself. */
+    | Let(p, e1, _) =>
+      let (p, e1) = SugaredLet.desugar(p, e1);
+      let (env', p') = in_pat(avoid, env, env, p);
+      Some((env', (body => Let(p', go(avoid, env, e1), body) |> rewrap)));
+    /* In a written module binding the pattern and definition are
+       outside the name's scope. */
+    | ModuleExp(mp, def, body) =>
+      let (mp, def) = SugaredLet.desugar_module(mp, def);
+      let rec bind = (mp: MPat.t): (Environment.t(Exp.t), MPat.t) =>
+        switch (mp.term) {
         | Var(x) =>
-          switch (Environment.lookup(env, x)) {
-          | Some({ term: Var(y), _ }) when String.equal(y, x) => e
-          | Some(value) => Exp.replace_all_ids(value)
-          | None => e
-          }
-
-        | DrvQuote(drv, sort) => DrvQuote(in_drv(env, drv), sort) |> rewrap
-
-        // Forms with environments: look up in new environment
-        /* A closure can be expanded at several places, as a value used twice
-           is; each expansion gets its own ids, as a substituted variable's
-           copy does, so binders stay distinct (#2493/F32) */
-        | Closure(env, e) => in_exp(env, e) |> Exp.replace_all_ids
-        | FixF(p, e, Some(env)) => in_exp(env, FixF(p, e, None) |> rewrap)
-        | Fun(p, e, t, n) =>
-          let t' = Option.map(~f=in_typ(avoid, env), t);
-          let (env', p') = in_pat(avoid, env, env, p);
-          Fun(p', go(avoid, env', e), t', n) |> rewrap;
-
-        // Cases with binders: remove binder from env
-        /* The binder scopes over the body only, so the definition is
-           substituted in the OUTER env. In env', a binder that in_pat
-           renamed away from capture (x to x') maps x to x' there too, so
-           `let x = f(x) in ...` became `let x' = f(x') in ...`: the
-           definition's x, which means the outer one, went unbound. A
-           recursive let is no exception: its definition is elaborated to a
-           FixF, which binds the name itself. */
-        | Let(p, e1, e2) =>
-          let (p, e1) = SugaredLet.desugar(p, e1);
-          let (env', p') = in_pat(avoid, env, env, p);
-          Let(p', go(avoid, env, e1), go(avoid, env', e2)) |> rewrap;
-        /* In a written module binding the pattern and definition are
-           outside the name's scope. */
-        | ModuleExp(mp, def, body) =>
-          let (mp, def) = SugaredLet.desugar_module(mp, def);
-          let rec bind = (mp: MPat.t): (Environment.t(Exp.t), MPat.t) =>
-            switch (mp.term) {
-            | Var(x) =>
-              let (inner, name) =
-                bind_name(
-                  ~renames=captured_by(avoid, env, lazy(body)),
-                  avoid,
-                  env,
-                  x,
-                );
-              (
-                inner,
-                {
-                  ...mp,
-                  term: Var(name),
-                },
-              );
-            | Asc(p, t) =>
-              let (inner, p) = bind(p);
-              (
-                inner,
-                {
-                  ...mp,
-                  term: Asc(p, in_typ(avoid, env, t)),
-                },
-              );
-            | Arguments(_)
-            | TypeParams(_)
-            | Invalid(_)
-            | EmptyHole
-            | MultiHole(_) => (
-                env,
-                TermBase.MPat.map_term(
-                  ~f_exp=_ => go(avoid, env),
-                  ~f_typ=_ => in_typ(avoid, env),
-                  mp,
-                ),
-              )
-            };
-          let (inner, mp) = bind(mp);
-          ModuleExp(mp, go(avoid, env, def), go(avoid, inner, body))
-          |> rewrap;
-        | Match(e, cases) =>
-          Match(
-            go(avoid, env, e),
-            cases
-            |> List.map(~f=((p, e)) => {
-                 let (env', p') = in_pat(avoid, env, env, p);
-                 (p', go(avoid, env', e));
-               }),
-          )
-          |> rewrap
-        | FixF(p, e, None) =>
-          let (env', p') = in_pat(avoid, env, env, p);
-          FixF(p', go(avoid, env', e), None) |> rewrap;
-        // A theorem's name is in the theorem namespace and binds no variable
-        | Theorem(p, e1, e2) =>
-          Theorem(p, go(avoid, env, e1), go(avoid, env, e2)) |> rewrap
-        | Forall(pat, e) =>
-          let (env', pat') = in_pat(avoid, env, env, pat);
-          Forall(pat', go(avoid, env', e)) |> rewrap;
-        | Module(items) => Module(go_mod_items(avoid, env, items)) |> rewrap
-        // Other cases: recurse
-        | Constructor(_)
+          let (inner, name) =
+            bind_name(
+              ~renames=captured_by(avoid, env, lazy(body)),
+              avoid,
+              env,
+              x,
+            );
+          (
+            inner,
+            {
+              ...mp,
+              term: Var(name),
+            },
+          );
+        | Asc(p, t) =>
+          let (inner, p) = bind(p);
+          (
+            inner,
+            {
+              ...mp,
+              term: Asc(p, in_typ(avoid, env, t)),
+            },
+          );
+        | Arguments(_)
+        | TypeParams(_)
         | Invalid(_)
         | EmptyHole
-        | MultiHole(_)
-        | DynamicErrorHole(_)
-        | Deferral(_)
-        | Atom(_)
-        | ListLit(_)
-        | TypFun(_)
-        | Tuple(_)
-        | TupleExtension(_)
-        | LabelLit(_)
-        | Dot(_)
-        | TyAlias(_)
-        | Use(_)
-        | Ap(_)
-        | TypAp(_)
-        | DeferredAp(_)
-        | If(_)
-        | Seq(_)
-        | Test(_)
-        | HintedTest(_)
-        | Filter(_)
-        | Parens(_)
-        | Projector(_)
-        | Cons(_)
-        | ListConcat(_)
-        | UnOp(_)
-        | BinOp(_)
-        | BuiltinFun(_)
-        | Asc(_)
-        | LivelitName(_)
-        | Undefined => cont(e)
+        | MultiHole(_) => (
+            env,
+            TermBase.MPat.map_term(
+              ~f_exp=_ => go(avoid, env),
+              ~f_typ=_ => in_typ(avoid, env),
+              mp,
+            ),
+          )
         };
-      },
+      let (inner, mp) = bind(mp);
+      Some((
+        inner,
+        (body => ModuleExp(mp, go(avoid, env, def), body) |> rewrap),
+      ));
+    // A theorem's name is in the theorem namespace and binds no variable
+    | Theorem(p, e1, _) =>
+      Some((env, (body => Theorem(p, go(avoid, env, e1), body) |> rewrap)))
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_) => None
+    };
+  };
+  let ordinary = (env: Environment.t(Exp.t), cont, e: Exp.t) => {
+    let (term, rewrap) = Exp.unwrap(e);
+    switch (term) {
+    | Let(_)
+    | ModuleExp(_)
+    | Theorem(_) => assert(false)
+    // Variables: lookup if bound. `prepare` (or `in_pat`, for a
+    // binder) has already normalised the value.
+    | Var(x) =>
+      switch (Environment.lookup(env, x)) {
+      | Some({ term: Var(y), _ }) when String.equal(y, x) => e
+      | Some(value) => Exp.replace_all_ids(value)
+      | None => e
+      }
+
+    | DrvQuote(drv, sort) => DrvQuote(in_drv(env, drv), sort) |> rewrap
+
+    // Forms with environments: look up in new environment
+    /* A closure can be expanded at several places, as a value used twice
+       is; each expansion gets its own ids, as a substituted variable's
+       copy does, so binders stay distinct (#2493/F32) */
+    | Closure(env, e) => in_exp(env, e) |> Exp.replace_all_ids
+    | FixF(p, e, Some(env)) => in_exp(env, FixF(p, e, None) |> rewrap)
+    | Fun(p, e, t, n) =>
+      let t' = Option.map(~f=in_typ(avoid, env), t);
+      let (env', p') = in_pat(avoid, env, env, p);
+      Fun(p', go(avoid, env', e), t', n) |> rewrap;
+
+    | Match(e, cases) =>
+      Match(
+        go(avoid, env, e),
+        cases
+        |> List.map(~f=((p, e)) => {
+             let (env', p') = in_pat(avoid, env, env, p);
+             (p', go(avoid, env', e));
+           }),
+      )
+      |> rewrap
+    | FixF(p, e, None) =>
+      let (env', p') = in_pat(avoid, env, env, p);
+      FixF(p', go(avoid, env', e), None) |> rewrap;
+    | Forall(pat, e) =>
+      let (env', pat') = in_pat(avoid, env, env, pat);
+      Forall(pat', go(avoid, env', e)) |> rewrap;
+    | Module(items) => Module(go_mod_items(avoid, env, items)) |> rewrap
+    // Other cases: recurse
+    | Constructor(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Atom(_)
+    | ListLit(_)
+    | TypFun(_)
+    | Tuple(_)
+    | TupleExtension(_)
+    | LabelLit(_)
+    | Dot(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Asc(_)
+    | LivelitName(_)
+    | Undefined => cont(e)
+    };
+  };
+  let f_typ = (env, _) => in_typ(avoid, env);
+  Exp.map_term(
+    ~f_exp=Exp.program(~enter, ~f_exp=ordinary, ~f_typ, env),
+    ~f_typ=f_typ(env),
     exp,
-  )
+  );
+}
 
 /* A pending item binds over the items after it, so it is renamed as any other
    binder is, but only if it would capture, as it is a name the module shows;

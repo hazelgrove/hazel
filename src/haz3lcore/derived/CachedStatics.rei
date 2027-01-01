@@ -12,6 +12,10 @@ type t = {
   catch_up: option(Zipper.t => t),
 };
 let empty: t;
+/* In place of the statics of a program that is nested too deeply for the
+   stack: it knows no types and no errors, and is told by is_too_deep. */
+let too_deep: t;
+let is_too_deep: t => bool;
 let up_to_date: (Zipper.t, t) => t;
 let compute_targets:
   (

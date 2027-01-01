@@ -178,15 +178,13 @@ let custom_statics_of_head =
 
 /* Whether a branch of the ifs and cases that give `e`'s value is of unknown
    type, given the infos `e` was synthesized with. */
-let rec has_branch_of_unknown_type = (ctx: Ctx.t, m: Map.t, e: Exp.t): bool => {
+let has_branch_of_unknown_type = (m: Map.t, e: Exp.t): bool => {
   let is_unknown = (branch: Exp.t) =>
     switch (Map.lookup_exp(Exp.rep_id(branch), m)) {
     | Some({ elab_syn_ty, ctx, _ }) => Typ.is_unknown(ctx, elab_syn_ty)
     | None => false
     };
-  List.exists(LabeledTupleStaticsHelpers.value_positions(e), ~f=branch =>
-    is_unknown(branch) || has_branch_of_unknown_type(ctx, m, branch)
-  );
+  LabeledTupleStaticsHelpers.exists_in_value_positions(~f=is_unknown, e);
 };
 
 /* The first pass finds each checked member's own type, including those
@@ -1829,6 +1827,7 @@ and uexp_to_info_map_core =
            settles. It also finds the uses free_vars does not count: a
            module's name is written as a constructor, and a derivation quotes
            names (any derivation counts, whatever it quotes). */
+        let (visit, finish) = Exp.pending_lines();
         let has_name = ref(false);
         let has_other_use = ref(false);
         let f_exp = (continue, e: Exp.t) => {
@@ -1840,7 +1839,7 @@ and uexp_to_info_map_core =
              forms there are. */
           | _ => ()
           };
-          has_other_use^ ? e : continue(e);
+          has_other_use^ ? e : visit(continue, e);
         };
         /* A path of types in the definition may start at a binder. */
         let f_typ = (continue, ty: Typ.t) => {
@@ -1870,6 +1869,7 @@ and uexp_to_info_map_core =
           continue(any);
         };
         ignore(Exp.map_term(~f_exp, ~f_typ, ~f_any, def));
+        finish();
         has_other_use^
         || has_name^
         && List.exists(Exp.free_vars(def), ~f=is_bound);
@@ -6153,7 +6153,9 @@ and uexp_to_info_map_core =
         ~elab_syn_ty=leave.typ(body.elab_syn_ty),
         ~syn_ty=leave.typ(body.syn_ty),
         ~disputed=_ => ModuleHelpers.map_dispute(body.disputed, ~f=leave.typ),
-        ~known=leave.known(body.known),
+        /* No enclosing rule applies or selects a synthesized result.
+           Expanding its identity could build f3(f2(f1(...))) from flat lets. */
+        ~known=result ? Known.nothing : leave.known(body.known),
         ~marks=f.marks,
         ~co_ctx=f.co_ctx,
         ~probe_targets=
@@ -6223,7 +6225,7 @@ and uexp_to_info_map_core =
         ~elab_syn_ty=leave.typ(ty_body),
         ~syn_ty=leave.typ(syn_ty_body),
         ~disputed=_ => ModuleHelpers.map_dispute(disputed, ~f=leave.typ),
-        ~known=leave.known(known),
+        ~known=result ? Known.nothing : leave.known(known),
         ~marks=[],
         ~co_ctx=CoCtx.union([d.co_ctx, co_ctx]),
         ~probe_targets,
@@ -6419,8 +6421,7 @@ and uexp_to_info_map_core =
     /* A branch whose type is not known may be the tuple, though another is
        known to be the entry's value: each is lifted by itself. */
     | Entries(_)
-    | NoTuple when has_branch_of_unknown_type(ctx, m_types, uexp) =>
-      default_case()
+    | NoTuple when has_branch_of_unknown_type(m_types, uexp) => default_case()
     | Entries(_)
     | NoTuple => Done(lift_into_singleton(l1, ana_ty, m))
     };
@@ -10254,14 +10255,13 @@ and hyp_to_info_map =
 /* Only a rule knows that what it goes to is applied, or written at a type. */
 let root =
   uexp_to_info_map(
-    ~result=true,
     ~ap_head=Unapplied,
     ~guide=None,
     ~ana_written=false,
     ~settling=Unsettled,
   );
 
-let uexp_to_info_map = root(~pass=None);
+let uexp_to_info_map = root(~pass=None, ~result=false);
 
 /* Outside of a let's passes, every info is wanted. The other arguments say
    where in a rule a pattern stands: outside, it stands on its own. */
@@ -10288,7 +10288,16 @@ let check_program = (~pass, (ana, ctx, e, probe_ids)) => {
   /* A type from outside names bindings as a program would. */
   let ana = Typ.resolve_vars(ctx, ana);
   let (_, elab, m) =
-    root(~pass, ~ana, ~ctx, ~ancestors=[], ~probe_ids, e, Id.Map.empty);
+    root(
+      ~pass,
+      ~result=Typ.is_syn(ana),
+      ~ana,
+      ~ctx,
+      ~ancestors=[],
+      ~probe_ids,
+      e,
+      Id.Map.empty,
+    );
   let (m, cache) =
     switch (pass) {
     | None => (m, None)
