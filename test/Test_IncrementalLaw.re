@@ -290,6 +290,18 @@ let tests = (
         ignore(inside(("z:{type T = + A + B}", "z", "x")));
       },
     ),
+    /* A constructor with a base type's name can own a tuple payload.
+       Reusing the sum must restore the final terms of all its slots. */
+    Alcotest.test_case(
+      "a saved constructor keeps its payload and folded slot",
+      `Quick,
+      () => {
+        ignore(inside(("z:{type T = + Bool(Int,Int)}", "z", "x")));
+        ignore(
+          inside(("module M={type T = + Int(_, ^^fold(_))} in z", "z", "x")),
+        );
+      },
+    ),
   ]
   @ QuickAndSlow.law(
       ~quick=1,
