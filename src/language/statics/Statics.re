@@ -5350,6 +5350,9 @@ and uexp_to_info_map_core =
               ty_p: ty,
               own_ty: ty,
             }
+          /* Only a bare variable identifies one export with no
+             annotation of its own. All other patterns must retain the
+             binding pass's result. */
           | _ => b
           };
         let (f, m) =
