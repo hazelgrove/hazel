@@ -14,15 +14,25 @@ type said = {
   value: string,
 };
 
-/* A program, with each use of a type that a module brings along written short (`X`, and
-   `G.X` from outside of a module G) or as the path that it is short for (`X.X` and
-   `G.X.X`). */
-type program = (~short: bool) => string;
+/* A program in which modules bring types along, in the ways to write it. */
+type spelling =
+  /* Each use of such a type by its short name: `X`, and `G.X` from outside of a module G. */
+  | Short
+  /* Each as the path that it is short for: `X.X` and `G.X.X`. */
+  | Path_written_out
+  /* Short, with the alias `type X = X.X` after each definition that brings a type. */
+  | Alias_written;
+type program = spelling => string;
 
 /* THE LAW. A short name means the path: writing each use out changes neither the errors
    of a program nor its type nor its value. */
 let short_names_mean_their_paths = (~said: string => said, p: program) =>
-  Poly.(said(p(~short=true)) == said(p(~short=false)));
+  Poly.(said(p(Short)) == said(p(Path_written_out)));
+
+/* THE LAW OF THE ALIAS. A module's definition in a program says as much as with the
+   alias written after it. */
+let a_module_writes_its_alias = (~said: string => said, p: program) =>
+  Poly.(said(p(Short)) == said(p(Alias_written)));
 
 /* THE LAW OF HOLES. Nothing is wrong with a correct program that uses short names after
    a part of it has become a hole. */
@@ -74,7 +84,7 @@ let said = (program): said => {
 /* How a program is printed: with short names or not, and with the part that has the
    number [hole] as one. */
 type printer = {
-  short: bool,
+  spelling,
   hole: int,
   mutable parts: int,
 };
@@ -101,15 +111,15 @@ let whole = (text: text): text =>
       hole: (-1),
       parts: 0,
     });
-let print = (~short, ~hole=(-1), text: text) =>
+let print = (~spelling, ~hole=(-1), text: text) =>
   text({
-    short,
+    spelling,
     hole,
     parts: 0,
   });
 let count_parts = (text: text) => {
   let p = {
-    short: true,
+    spelling: Short,
     hole: (-1),
     parts: 0,
   };
@@ -190,7 +200,15 @@ let use_of = (~head, ~short, ~long, t: option(type_)) => {
     | Some({ is, hidden, _ }) => ("", is, hidden)
     };
   {
-    text: p => (p.short ? short : long) ++ argument,
+    text: p =>
+      (
+        switch (p.spelling) {
+        | Short
+        | Alias_written => short
+        | Path_written_out => long
+        }
+      )
+      ++ argument,
     head,
     short_name: !String.equal(short, long),
     is,
@@ -505,9 +523,23 @@ and gen_module = (~in_sealed=false, ~twice, ~depth, scope): Gen.t(item) => {
     if (is_sealed) {
       let+ (text, members) = signature(scope);
       module_item(
-        ~annotation=fixed(" : ") ++++ part(text), definition, members, _ =>
-        return((text, members))
-      );
+        ~annotation=fixed(" : ") ++++ part(text), definition, members, scope
+        /* The same text, unless a name can mean something else in the signature around
+           it: a type of the signature comes before one that a module brings. */
+        =>
+          return((
+            List.exists(
+              scope,
+              ~f=
+                fun
+                | Module(_, _, brings) => !brings
+                | Type(_)
+                | Value(_) => false,
+            )
+              ? fixed(unknown) : text,
+            members,
+          ))
+        );
     } else {
       let members = {
         entries: List.rev_map(items, ~f=item => item.entry),
@@ -560,6 +592,27 @@ and gen_module = (~in_sealed=false, ~twice, ~depth, scope): Gen.t(item) => {
   );
 };
 
+/* A definition in a program, and the alias of the type that it brings along. */
+let with_alias = ({ text, entry, _ }: item): text => {
+  let alias =
+    switch (entry) {
+    | Module(x, members, true) =>
+      Option.is_some(brought(~head=x, ~short=x, x, members))
+        ? Printf.sprintf(" in type %s = %s.%s", x, x, x) : ""
+    | Module(_)
+    | Type(_)
+    | Value(_) => ""
+    };
+  text
+  ++++ (
+    p =>
+      switch (p.spelling) {
+      | Alias_written => alias
+      | Short
+      | Path_written_out => ""
+      }
+  );
+};
 type drawn = {
   text,
   /* Which part becomes a hole. */
@@ -597,59 +650,68 @@ let gen_program = (~ill): Gen.t(drawn) => {
   let+ place = int_bound(1000);
   {
     text:
-      space(" in ", List.map(items, ~f=(i: item) => i.text))
+      space(" in ", List.map(items, ~f=with_alias))
       ++++ fixed(" in (")
       ++++ space(", ", results @ [fixed("0")])
       ++++ fixed(")"),
     place,
   };
 };
-let short = ({ text, _ }) => print(~short=true, text);
-let long = ({ text, _ }) => print(~short=false, text);
+let short = ({ text, _ }) => print(~spelling=Short, text);
+let long = ({ text, _ }) => print(~spelling=Path_written_out, text);
 let holed = ({ text, place }) =>
-  print(~short=true, ~hole=place % max(1, count_parts(text)), text);
+  print(~spelling=Short, ~hole=place % max(1, count_parts(text)), text);
 let has_short_name = drawn => !String.equal(short(drawn), long(drawn));
 
 let show_said = ({ errors, typ, value }) =>
   String.concat(~sep="\n", [typ, value, ...errors]);
-let holds_of = (drawn: drawn) => {
-  let p = (~short, ()) => print(~short, drawn.text);
-  let p: program = (~short) => p(~short, ());
-  short_names_mean_their_paths(~said, p)
-  || {
-    let (a, b) = (p(~short=true), p(~short=false));
-    fail(
-      String.concat(
-        ~sep="\n",
-        [a, show_said(said(a)), "but", b, show_said(said(b))],
-      ),
-    );
-  };
-};
-let law = {
-  let used = QuickAndSlow.aim(~minimum=350, "with a short name");
+/* That [holds], for programs of which most are told apart by [other]. */
+let law_of_spellings = (~quick, ~other, name, holds) => {
+  let differs = QuickAndSlow.aim(~minimum=350, "written in two ways");
   let correct = QuickAndSlow.aim(~minimum=200, "of them without an error");
   QuickAndSlow.law(
-    ~quick=10,
+    ~quick,
     ~count=500,
     ~parts=5,
-    ~aims=[used, correct],
-    "a short name means the path that it is short for",
+    ~aims=[differs, correct],
+    name,
     QCheck.make(
-      ~print=drawn => short(drawn) ++ "\n" ++ long(drawn),
+      ~print=({ text, _ }) => print(~spelling=Short, text),
       gen_program(~ill=true),
     ),
-    drawn => {
-      if (has_short_name(drawn)) {
-        QuickAndSlow.reach(used);
-        if (List.is_empty(errors(short(drawn)))) {
+    ({ text, _ }) => {
+      let p: program = spelling => print(~spelling, text);
+      let (a, b) = (p(Short), p(other));
+      if (!String.equal(a, b)) {
+        QuickAndSlow.reach(differs);
+        if (List.is_empty(errors(a))) {
           QuickAndSlow.reach(correct);
         };
       };
-      holds_of(drawn);
+      holds(~said, p)
+      || fail(
+           String.concat(
+             ~sep="\n",
+             [a, show_said(said(a)), "but", b, show_said(said(b))],
+           ),
+         );
     },
   );
 };
+let law =
+  law_of_spellings(
+    ~quick=8,
+    ~other=Path_written_out,
+    "a short name means the path that it is short for",
+    short_names_mean_their_paths,
+  );
+let law_of_the_alias =
+  law_of_spellings(
+    ~quick=5,
+    ~other=Alias_written,
+    "a module's definition writes the alias of its type",
+    a_module_writes_its_alias,
+  );
 let law_of_holes = {
   let used = QuickAndSlow.aim(~minimum=300, "correct, with a short name");
   QuickAndSlow.law(
@@ -786,6 +848,11 @@ let examples = [
     Error("inconsistent type Bool"),
   ),
   (
+    "the same beside a hole in the signature",
+    "module G : { module P : { type P = Int }; module Q : ? } = { module P = { type P = Int }; module Q = {}; ? } in (true : G.P)",
+    Error("inconsistent type Bool"),
+  ),
+  (
     "an unfinished item that can be no type",
     "type P = Bool in module P = { let ? = 1 } in let x : P = true in x",
     Gives("true"),
@@ -841,5 +908,5 @@ let test_example = ((name, program, gives)) =>
 
 let tests = (
   "Statics.ModuleTypeNames",
-  List.map(examples, ~f=test_example) @ law @ law_of_holes,
+  List.map(examples, ~f=test_example) @ law @ law_of_the_alias @ law_of_holes,
 );

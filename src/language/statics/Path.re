@@ -159,6 +159,7 @@ let own_parts =
 };
 
 let rec ascribed = (ctx, ty, k: Known.t): Known.t => {
+  let k = Known.as_written(k);
   let hides = Typ.hides_members(ctx, ty);
   /* Once its holes are filled it can hide the thing, or not. */
   let is_open = lazy(!hides && Typ.hides_members(~by_a_hole=true, ctx, ty));
@@ -178,7 +179,7 @@ let rec ascribed = (ctx, ty, k: Known.t): Known.t => {
       Lazy.force(is_open)
         ? Known.members(List.map(ks, ~f=((name, _)) => (name, Known.hole))).
             parts
-        : Known.as_written(k).parts
+        : k.parts
     /* A written type says nothing of what a function gives (§5). */
     | Result(_)
     | Elements(_)
