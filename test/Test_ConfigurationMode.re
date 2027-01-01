@@ -630,6 +630,96 @@ let derivation_pad_selects_editor = () => {
   );
 };
 
+/* An update within the mode must not take focus from a text box or the assistant. */
+let sidebar_focus = (mode, box, action, ()) =>
+  with_page(() => {
+    Test_SidebarDefaults.small_config();
+    let page = apply(SwitchMode(mode), scratch_page());
+    List.iter(
+      [box, Web.Editors.Selection.Assistant],
+      ~f=selection => {
+        let active = D.page_update(MakeActive(selection), page);
+        Focus.scheduled := None;
+        let updated = apply(action, active);
+        check(
+          string,
+          "same selection",
+          Web.Editors.Selection.show(selection),
+          Web.Editors.Selection.show(updated.selection),
+        );
+        check(
+          bool,
+          "no editor focus requested",
+          true,
+          Option.is_none(Focus.scheduled^),
+        );
+        check(
+          bool,
+          "no cell cursor",
+          false,
+          selects_an_editor(updated.selection, updated.editors),
+        );
+        check(
+          bool,
+          "no derivation",
+          true,
+          Option.is_none(
+            Web.Editors.Selection.get_derivation_info(
+              ~selection=updated.selection,
+              updated.editors,
+            ),
+          ),
+        );
+      },
+    );
+  });
+
+/* Each exercise kind must accept its own cell and reject the other two. */
+let exercise_cells = () => {
+  let page = apply(SwitchMode(Exercises), scratch_page());
+  let visits =
+    List.map([`Code, `Derivation, `Theorem], ~f=kind =>
+      apply(
+        Exercises(SwitchExercise(Test_SaveLeft.index_of_kind(kind))),
+        page,
+      )
+    );
+  List.iteri(visits, ~f=(i, active) =>
+    List.iteri(
+      visits,
+      ~f=(j, source) => {
+        let selection = source.selection;
+        let name = Web.Editors.Selection.show(selection);
+        check(
+          bool,
+          "fits " ++ name,
+          Int.equal(i, j),
+          Web.Editors.Selection.fits(selection, active.editors),
+        );
+        check(
+          bool,
+          "cursor " ++ name,
+          Int.equal(i, j),
+          selects_an_editor(selection, active.editors),
+        );
+        if (!Int.equal(i, j)) {
+          check(
+            bool,
+            "no stale derivation " ++ name,
+            true,
+            Option.is_none(
+              Web.Editors.Selection.get_derivation_info(
+                ~selection,
+                active.editors,
+              ),
+            ),
+          );
+        };
+      },
+    )
+  );
+};
+
 /* After any sequence of mode switches the selected editor is reachable. */
 let switches_reach_editor = modes =>
   with_page(() => {
@@ -664,6 +754,27 @@ let tests = [
   (
     "Editors.selection",
     [
+      test_case(
+        "tutorial update leaves sidebar focus alone",
+        `Quick,
+        sidebar_focus(
+          Tutorial,
+          Tutorial(TextBox),
+          Tutorial(SwitchExercise(0)),
+        ),
+      ),
+      test_case(
+        "configuration update leaves sidebar focus alone",
+        `Quick,
+        sidebar_focus(
+          Config,
+          Configuration(TextBox),
+          Configuration(SwitchConfig(0)),
+        ),
+      ),
+      test_case("exercise cells belong to one kind", `Quick, () =>
+        with_page(exercise_cells)
+      ),
       test_case("Exercises code to derivation", `Quick, () =>
         with_page(exercise_kind_switch)
       ),
