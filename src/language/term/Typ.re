@@ -69,18 +69,26 @@ let with_ids = (ids: list(Id.t), ty: t): t => {
 };
 
 let with_sources_of = (other: t, ty: t): t => {
-  let is_valid = id => !Id.equal(id, Id.invalid);
-  let own = List.filter(IdTagged.ids(ty), ~f=is_valid);
+  let known = (ty: t) =>
+    switch (IdTagged.ids(ty)) {
+    | [id] when Id.equal(id, Id.invalid) => []
+    | ids => ids
+    };
+  let own = known(ty);
+  let others = known(other);
   let is_own =
-    switch (own) {
-    | [_, _, _, _, _, ..._] => Id.Set.mem(Id.Set.of_list(own))
+    switch (own, others) {
+    | ([_, _, _, _, _, ..._], [_, _, _, _, _, ..._]) =>
+      Id.Set.mem(Id.Set.of_list(own))
     | _ => (id => List.mem(own, id, ~equal=Id.equal))
     };
-  switch (
-    List.filter(IdTagged.ids(other), ~f=id => is_valid(id) && !is_own(id))
-  ) {
-  | [] => ty
-  | more => with_ids(own @ more, ty)
+  if (phys_equal(own, others)) {
+    ty;
+  } else {
+    switch (List.filter(others, ~f=id => !is_own(id))) {
+    | [] => ty
+    | more => with_ids(own @ more, ty)
+    };
   };
 };
 
@@ -7341,7 +7349,8 @@ let same_but_object = (a: t, b: t): bool => {
       )
     | _ => []
     };
-  same_ids(a, b)
+  phys_equal(a, b)
+  || same_ids(a, b)
   && List.equal(phys_equal, TypWalk.parts(a), TypWalk.parts(b))
   && List.equal(List.equal(Id.equal), label_ids(a), label_ids(b));
 };

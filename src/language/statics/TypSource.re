@@ -95,16 +95,19 @@ let stamp_labels = (ids: list(Id.t), ty: Typ.t): Typ.t =>
 
 let fully_stamped: Typ.t => bool = {
   let known = ObjectTable.create();
-  let rec go = ty =>
-    !unstamped(ty)
-    && !has_unstamped_label(ty)
-    && (
-      switch (parts(ty)) {
-      | [] => true
-      | parts =>
-        ObjectTable.find_or_add(known, ty, () => List.for_all(parts, ~f=go))
-      }
-    );
+  let rec go = (ty: Typ.t) =>
+    switch (ty.term) {
+    | Atom(_)
+    | Var(_)
+    | Unknown(_)
+    | Label(_) => !unstamped(ty)
+    | _ =>
+      ObjectTable.find_or_add(known, ty, () =>
+        !unstamped(ty)
+        && !has_unstamped_label(ty)
+        && List.for_all(parts(ty), ~f=go)
+      )
+    };
   go;
 };
 
