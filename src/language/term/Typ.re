@@ -5207,7 +5207,22 @@ let rec resolve_vars =
         | Path(_)
         | Parens(_)
         | Projector(_) => go(p)
-        | _ =>
+        | Unknown(_)
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | TypeMember(_)
+        | List(_)
+        | Arrow(_)
+        | Sum(_)
+        | Deferral
+        | Label(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | Rec(_)
+        | Poly(_)
+        | TypAbs(_)
+        | Sig(_) =>
           switch (module_root_name(term)) {
           | None => resolve_vars(~in_hole, ~on_line, ctx, p)
           | Some(x) =>
