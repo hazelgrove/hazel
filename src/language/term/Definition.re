@@ -1259,6 +1259,7 @@ let argument = (ctx, ty, k: Known.t) =>
         entries,
         k,
       )
+    /* Only a product head gives the labels for the known entries. */
     | _ => None
     };
   | _ => k.at
