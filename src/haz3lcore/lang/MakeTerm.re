@@ -669,99 +669,129 @@ let closed_later =
   },
 };
 
-/* Collapsing a constructor application leaves no separate term for the
-   name. Its trailing spaces and comments belong just before the argument. */
-let applied_variant =
-    (ctr, name: IdTagged.IdTag.t, app: IdTagged.IdTag.t, payload) =>
-  ConstructorMap.Variant(
-    TyVar.written(ctr),
-    {
-      ids: name.ids @ app.ids,
-      secondary: (fst(name.secondary), snd(app.secondary)),
-      before_argument: snd(name.secondary),
-    },
-    Some(payload),
-  );
-
-let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
-  fun
-  | { term: Var(ctr), annotation: { ids, secondary, _ } } =>
-    Variant(
-      TyVar.written(ctr),
-      ConstructorMap.mk_variant_ann(~ids, ~secondary, ()),
-      None,
+let parse_sum_term = (t: Typ.t): ConstructorMap.variant(Typ.t) => {
+  /* Check the head before changing any payload tiles in the term map.
+     Collapsing a constructor application leaves no separate term for the
+     name; its trailing spaces and comments belong just before the argument. */
+  let applied = (head: Typ.t, incomplete, payload) =>
+    switch (Typ.name_token(head.term)) {
+    | None => ConstructorMap.BadEntry(t)
+    | Some(ctr) =>
+      ConstructorMap.Variant(
+        TyVar.written(ctr),
+        {
+          ids: head.annotation.ids @ t.annotation.ids,
+          secondary: (
+            fst(head.annotation.secondary),
+            snd(t.annotation.secondary),
+          ),
+          before_argument: snd(head.annotation.secondary),
+        },
+        Some(closed_later(payload(), incomplete)),
+      )
+    };
+  switch (t) {
+  | { term: TypParamAp(head, u), _ } =>
+    applied(
+      head,
+      t.annotation.incomplete,
+      () => {
+        /* `Cons(a, b)` in a sum-type position is a *constructor variant* with
+           a tuple payload, not a type-level multi-argument application. The
+           outer parser produces `TypParamAp(Cons, TypTuple([a, b]))` because the
+           comma-list looked like a multi-arg apply syntactically; here we
+           unwrap the TypTuple back to a `Prod` so the payload is a regular
+           tuple type, with its labeled entries. A payload defers nothing, so
+           a `_` in it is an invalid type again. */
+        let rec undefer_slot = (slot: Typ.t): Typ.t =>
+          switch (slot.term) {
+          | Deferral =>
+            let slot: Typ.t = {
+              ...slot,
+              term: Unknown(Hole(Invalid(Token.wild))),
+            };
+            map := TermMap.set_all(IdTagged.ids(slot), Typ(slot), map^);
+            slot;
+          | Projector(pr, inner) =>
+            let inner = undefer_slot(inner);
+            let slot: Typ.t = {
+              ...slot,
+              term: Projector(pr, inner),
+            };
+            map := TermMap.set_all(IdTagged.ids(slot), Typ(slot), map^);
+            slot;
+          /* Only a deferral (possibly folded) is reverted in a constructor payload. */
+          | _ => slot
+          };
+        let u = TypDeferral.map_slots(u, ~f=undefer_slot);
+        let payload: Typ.t =
+          switch (TypDeferral.group(u)) {
+          | Some(ts) =>
+            let entries = List.map(~f=Typ.entry_of_arg, ts);
+            let payload: Typ.t = {
+              term: Prod(entries),
+              annotation: u.annotation,
+            };
+            map :=
+              TermMap.set_all(IdTagged.ids(payload), Typ(payload), map^);
+            own_eq_tiles(entries, Typ(payload));
+            payload;
+          | None => u
+          };
+        payload;
+      },
     )
-  | {
-      term: TypParamAp({ term: Var(ctr), annotation: name }, u),
-      annotation: app,
-    } => {
-      /* `Cons(a, b)` in a sum-type position is a *constructor variant* with
-         a tuple payload, not a type-level multi-argument application. The
-         outer parser produces `TypParamAp(Cons, TypTuple([a, b]))` because the
-         comma-list looked like a multi-arg apply syntactically; here we
-         unwrap the TypTuple back to a `Prod` so the payload is a regular
-         tuple type, with its labeled entries. A payload defers nothing, so
-         a `_` in it is an invalid type again. */
-      let rec undefer_slot = (slot: Typ.t): Typ.t =>
-        switch (slot.term) {
-        | Deferral =>
-          let slot: Typ.t = {
-            ...slot,
-            term: Unknown(Hole(Invalid(Token.wild))),
-          };
-          map := TermMap.set_all(IdTagged.ids(slot), Typ(slot), map^);
-          slot;
-        | Projector(pr, inner) =>
-          let inner = undefer_slot(inner);
-          let slot: Typ.t = {
-            ...slot,
-            term: Projector(pr, inner),
-          };
-          map := TermMap.set_all(IdTagged.ids(slot), Typ(slot), map^);
-          slot;
-        /* Only a deferral (possibly folded) is reverted in a constructor payload. */
-        | _ => slot
-        };
-      let u = TypDeferral.map_slots(u, ~f=undefer_slot);
-      let payload: Typ.t =
-        switch (TypDeferral.group(u)) {
-        | Some(ts) =>
-          let entries = List.map(~f=Typ.entry_of_arg, ts);
-          let payload: Typ.t = {
-            term: Prod(entries),
-            annotation: u.annotation,
-          };
-          map := TermMap.set_all(IdTagged.ids(payload), Typ(payload), map^);
-          own_eq_tiles(entries, Typ(payload));
-          payload;
-        | None => u
-        };
-      applied_variant(ctr, name, app, closed_later(payload, app.incomplete));
-    }
-  /* A stranded argument leaves a hole with the name and the
-     parenthesized argument as its two pieces (typ_term, Post). */
+  /* A stranded argument is a hole with its opening token. In
+     `A === (Int)` the parens belong to the right operand instead. */
   | {
       term:
         Unknown(
           Hole(
             MultiHole([
-              Typ({ term: Var(ctr), annotation: name }),
-              Typ({
-                term: Parens(u),
-                annotation: { incomplete, _ } as parens,
-              }),
+              Typ(head),
+              Typ({ term: Parens(u), annotation: parens }),
             ]),
           ),
         ),
-      annotation: { ids: [_], _ } as app,
+      annotation: { ids: [_], _ },
     }
-      /* Only a postfix keeps the opening token. In `A === (Int)` the parens
-         belong to the right operand and the operator must survive. */
       when IdTagged.IdTag.is_hole_parens(parens) =>
-    applied_variant(ctr, name, app, closed_later(u, incomplete))
-  /* Only a name or its application declares a constructor. Keep any
-     other entry intact for the diagnostic and for printing. */
-  | t => BadEntry(t);
+    applied(head, parens.incomplete, () => u)
+  | {
+      term:
+        Var(_) | Atom(_) | DrvQuoteTy(_) | Sum(_) | TypeMember(_) | Unknown(_) |
+        Deferral |
+        Label(_) |
+        Rec(_) |
+        Poly(_) |
+        TypAbs(_) |
+        TypTuple(_) |
+        Parens(_) |
+        Projector(_) |
+        List(_) |
+        Path(_) |
+        ProdProjection(_) |
+        ProdExtension(_) |
+        Arrow(_) |
+        Prod(_) |
+        Sig(_),
+      _,
+    } =>
+    switch (Typ.name_token(t.term)) {
+    | Some(ctr) =>
+      Variant(
+        TyVar.written(ctr),
+        ConstructorMap.mk_variant_ann(
+          ~ids=t.annotation.ids,
+          ~secondary=t.annotation.secondary,
+          (),
+        ),
+        None,
+      )
+    | None => BadEntry(t)
+    }
+  };
+};
 
 /* Normalize the tpat kid of a `poly` / `abs` / `typfun` binder: a
    comma-separated binder list `a, b, …` arrives as a
@@ -2330,8 +2360,9 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
   | Pre(([(_id, (F(Compound(Rec)), [TPat(tpat)]))], []), Typ(t)) =>
     ret(Rec(tpat, t))
   | Pre(([(_, (F(Compound(SumSingle)), []))], []), Typ(t)) =>
-    /* Only a bare sum can absorb the prefix. In `+ + A` the inner sum
-       already has its plus, so it is a bad entry, as is `Void`. */
+    /* Only a bare non-empty sum can absorb the prefix. `Void` (`Sum([])`)
+       names a single constructor, and a sum that already has its leading
+       plus is a bad entry. */
     switch (t.term) {
     | Sum([_, ..._] as entries) when !Equality.has_leading_plus(t) =>
       let ids = IdTagged.ids(t);

@@ -725,13 +725,11 @@ let tests = (
             [
               ("prints compared", 6775),
               ("prints that Menhir gives up on", 449),
-              /* Both readers now keep the inner sum in + + A, so the pair
-                 in + (+ A) counts under the sum exception. */
-              ("pairs needed", 2267),
-              ("a tuple or a labeled entry", 61),
+              ("pairs needed", 2234),
+              ("a tuple or a labeled entry", 95),
               ("a looser form in a tighter one", 558),
               ("the type of a pattern", 3),
-              ("a sum type in another type", 19),
+              ("a sum type in another type", 18),
               ("an operand of `...`", 29),
             ],
             counts(List.map(programs, ~f=snd)),

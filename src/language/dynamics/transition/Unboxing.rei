@@ -1,10 +1,9 @@
 type unboxed_tfun =
-  | TypFun(TPat.t, Exp.t, option(string));
+  | TypFun(TPat.t, Exp.t, option(string), option(Environment.t(Exp.t)));
 [@deriving show({ with_path: false })]
 type unboxed_fun =
   | Constructor(string)
-  | FunEnv(Pat.t, Exp.t, Environment.t(Exp.t))
-  | FunNoEnv(Pat.t, Exp.t)
+  | Fun(Pat.t, Exp.t, option(Environment.t(Exp.t)))
   | BuiltinFun(string)
   | DeferredAp(DHExp.t, list(TupleEntry.t(DHExp.t)));
 /* What a labeled projection reaches into: a tuple's entries, or the
