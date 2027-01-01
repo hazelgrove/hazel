@@ -1013,7 +1013,20 @@ and gen_field = (scope, t, fuel, st) =>
   switch (t) {
   | Int => digit(st)
   | String => pick(["\"s\"", "\"t\""], st)
-  | _ => gen_intro(scope, t, fuel, st)
+  /* These introductions always write a literal. Int and String
+     above need to exclude the livelit alternatives in gen_intro. */
+  | Bool
+  | Float
+  | Pair(_) => gen_intro(scope, t, fuel, st)
+  | Param
+  | List(_)
+  | Arrow(_)
+  | Labeled(_)
+  | Sum(_)
+  | Numeral
+  | Family(_)
+  | Quoted
+  | Void => invalid_arg("gen_field")
   }
 
 /* Definitions, without the `in` or `;` after each, and the scope after them.
