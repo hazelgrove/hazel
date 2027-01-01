@@ -378,7 +378,8 @@ let exercise : Exercise.t =
                       1f47b6a1-b371-4100-a00d-b34da2f1e3ab)(content(Whitespace\" \
                       \")))))((Grout((id \
                       1c84de0f-5625-4704-9b2f-d0b97e6a9bd3)(shape \
-                      Convex)(spaces 0)(written false))))))(ancestors())))(caret \
+                      Convex)(spaces 0)(written \
+                      false))))))(ancestors())))(caret \
                       Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
                       -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
                    backup_text =
@@ -437,7 +438,8 @@ let exercise : Exercise.t =
                       66394188-7d90-4927-b2aa-fbc9637ebd90)(content(Whitespace\" \
                       \")))))((Grout((id \
                       0b3175f5-9638-44ba-9d58-1b311dfa7264)(shape \
-                      Convex)(spaces 0)(written false))))))(ancestors())))(caret \
+                      Convex)(spaces 0)(written \
+                      false))))))(ancestors())))(caret \
                       Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
                       -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
                    backup_text =
@@ -595,7 +597,8 @@ let exercise : Exercise.t =
                       \")))))))))(Secondary((id \
                       68fc234f-0497-4d94-9d78-be550e4c7490)(content(Whitespace\"\\n\")))))((Grout((id \
                       561709df-4ca9-4cd7-b7cd-915dab6bd3ec)(shape \
-                      Convex)(spaces 0)(written false))))))(ancestors())))(caret \
+                      Convex)(spaces 0)(written \
+                      false))))))(ancestors())))(caret \
                       Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
                       -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
                    backup_text =
