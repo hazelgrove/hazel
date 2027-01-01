@@ -186,20 +186,21 @@ let bound_aps =
   List.filter_map(
     ~f=
       fun
-      | Ctx.VarEntry({
-          typ: { term: Arrow(_, ty_out), _ } as ty_arr,
-          name,
-          _,
-        })
-          when
-            Typ.is_consistent(scope, ty_expect, ty_out)
-            && !Typ.is_consistent(scope, ty_expect, ty_arr) => {
+      | Ctx.VarEntry({ typ, name, _ }) =>
+        switch (MatchedTyp.head(scope, typ).term) {
+        | Arrow(_, ty_out)
+            when
+              Typ.is_consistent(scope, ty_expect, ty_out)
+              && !Typ.is_consistent(scope, ty_expect, typ) =>
           Some({
             content: TyVar.written(name) ++ "(",
             strategy: Exp(Common(FromCtxAp(ty_out))),
-          });
+          })
+        /* Only an arrow head supplies a result type for application,
+           and applying it helps only when the result fits but the name alone
+           does not. */
+        | _ => None
         }
-      | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
       | TheoremEntry(_)
@@ -491,8 +492,8 @@ let look_ahead = (~prefix, ~scope, ctx, ci: Info.t): list(TyDiSuggestion.t) => {
       bound_aps(~scope, ty, ctx)
       @ bound_qualified_aps(~scope, ty, ctx)
       @ bound_constructor_aps(exp_position(scope), ty, ctx);
-    /* Under a `poly`, a tuple type keeps its written parentheses. */
-    switch (Typ.strip_wrappers(ana_intro) |> Typ.term_of) {
+    /* Resolve aliases in the scope of the implicit type binders. */
+    switch (MatchedTyp.head(scope_intro, ana_intro).term) {
     | List(ty) =>
       List.map(~f=restrategize(" )::"), exp_aps(~within=intro, ty))
       @ List.map(~f=restrategize("::"), exp_refs(~within=intro, ty))
@@ -540,7 +541,7 @@ let look_ahead = (~prefix, ~scope, ctx, ci: Info.t): list(TyDiSuggestion.t) => {
       free_variables(~scope, ~prefix?, ty, co_ctx)
       @ bound_constructors(pat_position(scope), ty, ctx);
     let pat_aps = ty => bound_constructor_aps(pat_position(scope), ty, ctx);
-    switch (ana |> Typ.term_of) {
+    switch (MatchedTyp.head(scope, ana).term) {
     | List(ty) =>
       List.map(~f=restrategize(" )::"), pat_aps(ty))
       @ List.map(~f=restrategize("::"), pat_refs(ty))

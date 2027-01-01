@@ -531,26 +531,34 @@ module Selection = {
     | Derivation(DerivationExerciseMode.Selection.t)
     | TheoremExercise(TheoremExerciseMode.Selection.t);
 
+  /* Pair a selection with the exercise it can address. */
+  let resolve = (selection: t, model: Model.t) =>
+    switch (Model.get_current(model), selection) {
+    | (Code(e), Code(s)) => Some(`Code((e, s)))
+    | (Derivation(e), Derivation(s)) => Some(`Derivation((e, s)))
+    | (Theorem(e), TheoremExercise(s)) => Some(`Theorem((e, s)))
+    | (Code(_), Derivation(_) | TheoremExercise(_))
+    | (Derivation(_), Code(_) | TheoremExercise(_))
+    | (Theorem(_), Code(_) | Derivation(_)) => None
+    };
+
+  let fits = (selection, model) =>
+    Option.is_some(resolve(selection, model));
+
   let clamp = (~selection: t, model: Model.t): t =>
-    switch (selection) {
-    | Derivation(s) =>
-      switch (List.nth_exn(model.exercises, model.current)) {
-      | Derivation(e) =>
-        Derivation(DerivationExerciseMode.Selection.clamp(~selection=s, e))
-      | Code(_)
-      | Theorem(_) => selection
-      }
-    | Code(_)
-    | TheoremExercise(_) => selection
+    switch (resolve(selection, model)) {
+    | Some(`Derivation(e, s)) =>
+      Derivation(DerivationExerciseMode.Selection.clamp(~selection=s, e))
+    | Some(`Code(_) | `Theorem(_))
+    | None => selection
     };
 
   let get_cursor_info =
       (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
       : cursor(Update.t) => {
-    let current = List.nth_exn(model.exercises, model.current);
     let cursor =
-      switch (current, selection) {
-      | (Code(e), Code(selection)) =>
+      switch (resolve(selection, model)) {
+      | Some(`Code(e, selection)) =>
         let+ ci =
           CodeExerciseMode.Selection.get_cursor_info(
             ~inject=a => inject(Exercise(a)),
@@ -558,8 +566,7 @@ module Selection = {
             e,
           );
         Update.Exercise(ci);
-      | (Code(_), _) => Cursor.empty
-      | (Derivation(e), Derivation(selection)) =>
+      | Some(`Derivation(e, selection)) =>
         let+ ci =
           DerivationExerciseMode.Selection.get_cursor_info(
             ~inject=a => inject(Derivation(a)),
@@ -567,8 +574,7 @@ module Selection = {
             e,
           );
         Update.Derivation(ci);
-      | (Derivation(_), _) => Cursor.empty
-      | (Theorem(e), TheoremExercise(selection)) =>
+      | Some(`Theorem(e, selection)) =>
         let+ ci =
           TheoremExerciseMode.Selection.get_cursor_info(
             ~inject=a => inject(TheoremExercise(a)),
@@ -576,7 +582,7 @@ module Selection = {
             e,
           );
         Update.TheoremExercise(ci);
-      | (Theorem(_), _) => Cursor.empty
+      | None => Cursor.empty
       };
     cursor
     |> Cursor.with_actions(
@@ -624,11 +630,31 @@ module Selection = {
   };
 
   let get_derivation_info = (~selection: t, model: Model.t) => {
-    let current = List.nth_exn(model.exercises, model.current);
-    switch (selection, current) {
-    | (Derivation(sel), Derivation(e)) =>
+    switch (resolve(selection, model)) {
+    | Some(`Derivation(e, sel)) =>
       DerivationExerciseMode.Selection.get_derivation_info(~selection=sel, e)
-    | _ => None
+    | Some(`Code(_) | `Theorem(_))
+    | None => None
+    };
+  };
+
+  /* The cell a fresh visit to the current exercise selects: the first one
+     a student can edit (the read-only Prelude comes before it). */
+  let default_selection = (model: Model.t): t => {
+    let current = Model.get_current(model);
+    switch (current) {
+    | Code(_) =>
+      Code(
+        Cell(
+          CodeExercise.YourTestsValidation,
+          CellEditor.Selection.MainEditor,
+        ),
+      )
+    | Derivation(_) =>
+      Derivation(
+        InCell(DerivationExercise.Setup, CellEditor.Selection.MainEditor),
+      )
+    | Theorem(_) => TheoremExercise(Lemmas(CellEditor.Selection.MainEditor))
     };
   };
 };

@@ -125,6 +125,8 @@ module Selection: {
     | Code(CodeExerciseMode.Selection.t)
     | Derivation(DerivationExerciseMode.Selection.t)
     | TheoremExercise(TheoremExerciseMode.Selection.t);
+  let default_selection: Model.t => t;
+  let fits: (t, Model.t) => bool;
   let clamp: (~selection: t, Model.t) => t;
   let get_cursor_info:
     (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>

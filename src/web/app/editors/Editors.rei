@@ -77,6 +77,7 @@ module Selection: {
     | Tutorial(TutorialMode.Selection.t)
     | Configuration(ConfigurationMode.Selection.t)
     | Assistant;
+  let fits: (~switched: bool=?, t, Model.t) => bool;
   /** `selection`, moved to an existing cell if an edit removed its own. */
   let clamp: (~selection: t, Model.t) => t;
   let get_cursor_info:
