@@ -581,9 +581,59 @@ let find_p_opt_all_piece_kinds = () => {
   );
 };
 
+/* A derivation display must give every printed occurrence a span. */
+let measurable_display = (name, segment) => {
+  let measured = Measured.of_segment(segment, Id.Map.empty, Id.Map.empty);
+  check(
+    bool,
+    name,
+    true,
+    !List.is_empty(segment)
+    && Test_AbbreviateCuts.distinct_ids(segment)
+    && List.for_all(segment, ~f=p =>
+         Option.is_some(Measured.find_p_opt(p, measured))
+       ),
+  );
+};
+
+/* Check the side conditions the deduction view actually displays. */
+let rule_displays = () => {
+  Language.(
+    List.iter(Rule.all, ~f=rule =>
+      List.iter(RuleSpec.of_spec(rule).tests, ~f=(test: RuleSpec.test) =>
+        switch (test.term) {
+        | Ignore(_) => ()
+        /* Every non-Ignore formula is printed by DrvExplainThis. */
+        | _ =>
+          measurable_display(
+            Rule.show(rule),
+            Haz3lcore.ExpToSegment.drv_formula_to_segment(test, Jdmt),
+          )
+        }
+      )
+    )
+  );
+};
+
+let context_display = () => {
+  open Web.DrvDoc;
+  let ctx = Language.Drv.Exp.fresh(Cons(SymbolMap.a, SymbolMap.gamma));
+  measurable_display("context cons", fst(exp_form(ctx)));
+};
+
 let tests = (
   "TermData",
   [
+    test_case(
+      "rule side conditions have measurable spans",
+      `Quick,
+      rule_displays,
+    ),
+    test_case(
+      "context documentation has measurable spans",
+      `Quick,
+      context_display,
+    ),
     test_case("missing middle shard", `Quick, missing_middle),
     test_case("selection needs whole endpoints", `Quick, selection_bounds),
     test_case("overlay needs whole endpoints", `Quick, overlay_bounds),
