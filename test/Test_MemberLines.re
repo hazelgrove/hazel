@@ -562,11 +562,12 @@ let after_operator_hole = (remove: Action.t) => {
   );
   let completed = CanonicalCompletion.complete_items(~sort=root, source);
   switch (completed.completed_seg) {
-  | [Tile(body)] when Tile.has_label(body, ["{", "}"]) =>
-    let ones =
-      Test_Editing.find_tiles_by_label(["1"], List.concat(body.children));
+  | [Tile({ form: Compound(ModBody), children: [inside], _ })] =>
+    let ones = Test_Editing.find_tiles_by_label(["1"], inside);
     check(int, "one number inside the module", 1, List.length(ones));
-  | _ => fail("the number escaped the module")
+  /* The only opening brace precedes both lines. The indented 1
+     must stay inside it when completion supplies the closing brace. */
+  | _ => fail("expected a single braced module containing both lines")
   };
 };
 
