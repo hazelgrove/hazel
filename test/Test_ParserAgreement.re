@@ -460,7 +460,10 @@ let same_with_bare_tokens = (editor, ~agrees) => {
   let unfold_token = (p: Base.projector) => {
     let body = Piece.unparenthesize(p.syntax);
     switch (List.filter(body, ~f=p => !Piece.is_secondary(p))) {
-    | [Tile({ form: Tok(_), _ })] => body
+    | [Tile({ form: Tok(_), _ })] =>
+      /* Removing the wrapper must not join the token to a neighbour,
+         as in y.^^fold(a)in or in^^fold(y). */
+      [SpaceNormalize.space(), ...body] @ [SpaceNormalize.space()]
     /* Dropping a compound operand's wrapper could change its grouping. */
     | _ => Triggers.projector_to_invoke(p)
     };
@@ -1542,6 +1545,19 @@ let tests = (
         check_disagreement(~allowed=true, label, label);
         check_disagreement(~allowed=true, "x.^^fold(1)", "x.^^fold(1)");
         check_disagreement(~allowed=true, entry, entry);
+        List.iter(
+          [
+            "let x = y.^^fold(a)in x",
+            "let x = y.^^fold(a) in x",
+            "type t = A + ^^fold(B)in 1",
+            "let x = 1 in^^fold(y) + z.^^fold(a)",
+            "let x = y.^^fold(a)in^^probe(x + 1) * 2",
+          ],
+          ~f=text => {
+            check_disagreement(~allowed=true, text, text);
+            Alcotest.(check(list(string)))(text, [], outcome(text).broken);
+          },
+        );
         check_disagreement(label, "(x.^^fold(a), (1 + 2) * 3)");
         check_disagreement(entry, "type t = A + ^^fold(B) in (1 + 2) * 3");
         check_disagreement("(x.^^fold(a), ^^fold(1 + 2) * 3)", label);
