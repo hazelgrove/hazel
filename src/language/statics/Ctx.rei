@@ -59,6 +59,9 @@ type tvar_entry = {
   written_at: option(Util.Id.t),
   kind,
   typ_kind: TypKind.t,
+  /* The module that brings this type along, a type of its own name
+     (TypeDecl.bring_along). None for a type that is declared. */
+  along: option(TyVar.t),
 };
 
 [@deriving (sexp, yojson)]
@@ -139,7 +142,9 @@ let retail: (~from: t, ~onto: t, t) => option(t);
 
 let lookup_tvar_entry: (t, TyVar.t) => option(tvar_entry);
 let lookup_tvar: (t, TyVar.t) => option(kind);
-let lookup_tvar_as_written: (t, string) => option(TyVar.t);
+/* [declared_only]: not one that a module brings along. */
+let lookup_tvar_as_written:
+  (~declared_only: bool=?, t, string) => option(TyVar.t);
 let lookup_tvar_id: (t, TyVar.t) => option(Id.t);
 /* The kind of the type variable or alias NAME (`Type`, or an arrow kind
    for a type function). */

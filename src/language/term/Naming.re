@@ -614,6 +614,7 @@ and closed_items =
         written_at: IdTagged.place_of_id(id),
         kind,
         typ_kind: Type,
+        along: None,
       },
     );
   let bind = (ctx, { root, name, id } as declared, typ) =>

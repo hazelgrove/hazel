@@ -8,7 +8,7 @@ let redefined = (~given: Ctx.t, after: Ctx.t): list(string) =>
     ~f=entry => {
       let (name, is_other) =
         switch (entry) {
-        /* A later alias can restore the prelude's constructor. A module
+        /* A later sum can redeclare the same constructor. A module
            of that name remains visible in paths even behind a constructor. */
         | VarEntry({ name, _ })
         | ConstructorEntry({ name, _ }) =>

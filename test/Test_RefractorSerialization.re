@@ -130,6 +130,15 @@ let module_tests = [
     ~code="module m = { let x = 1 } in m.x",
   ),
   test_round_trip(
+    ~name="Type by its module's name",
+    ~code="module P = { type P = Int } in let x : P = 1 in x",
+  ),
+  test_round_trip(
+    ~name="Type by its module's name, from outside",
+    ~code=
+      "module G = { module P = { type P = Int }; let x : P = 1 } in (G.x : G.P)",
+  ),
+  test_round_trip(
     ~name="Module in let binding",
     ~code="let m = { let x = 1 } in m.x",
   ),

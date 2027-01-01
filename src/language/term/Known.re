@@ -53,6 +53,18 @@ let part_of = (k, part) =>
     }
     : part;
 let any_name = "";
+/* No member has this name. What is known there has no path, so it is not among the
+   modules in this one. */
+let any_type = " type";
+let some_type = of_parts(Result(hole));
+let may_declare_type = ({ parts, _ }: t) =>
+  switch (parts) {
+  | Members(ks) => List.Assoc.mem(ks, any_type, ~equal=String.equal)
+  | Nothing
+  | Entries(_)
+  | Result(_)
+  | Elements(_) => false
+  };
 let entry = (k: t, i) =>
   part_of(
     k,
@@ -110,9 +122,16 @@ let element_of = (k: t) =>
 type made = Lazy.t(ObjectTable.t(parts, parts));
 let made = (): made => lazy(ObjectTable.create());
 
-/* [f] of the parts that [through] goes into. */
+/* [f] of the parts that [through] goes into. [keeps]: whether a member of this name
+   stays. */
 let map_through =
-    (~through: parts => bool, ~made: made, ~f: typ => option(typ)): (t => t) => {
+    (
+      ~through: parts => bool,
+      ~keeps: string => bool=_ => true,
+      ~made: made,
+      ~f: typ => option(typ),
+    )
+    : (t => t) => {
   let rec go = ({ at, parts } as k: t): t => {
     let at' = Option.bind(at, ~f);
     let parts' = go_parts(parts);
@@ -133,16 +152,19 @@ let map_through =
     | Entries(ks) => once(parts, ks, x => entries(x))
     | Members(named) =>
       let (names, ks) = List.unzip(named);
-      once(parts, ks, ks => members(List.zip_exn(names, ks)));
+      let part = (name, k) => keeps(name) ? k : nothing;
+      once(~of_=List.map2_exn(names, ~f=part), parts, ks, ks =>
+        members(List.zip_exn(names, ks))
+      );
     | Result(k) => once(parts, [k], ks => result(List.hd_exn(ks)))
     | Elements(k) => once(parts, [k], ks => elements(List.hd_exn(ks)))
     }
-  and once = (parts, ks, make) =>
+  and once = (~of_=Fn.id, parts, ks, make) =>
     ObjectTable.find_or_add(
       Lazy.force(made),
       parts,
       () => {
-        let ks' = List.map(ks, ~f=go);
+        let ks' = List.map(of_(ks), ~f=go);
         List.for_all2_exn(ks, ks', ~f=phys_equal) ? parts : make(ks').parts;
       },
     );
@@ -150,6 +172,16 @@ let map_through =
 };
 let map = (~through=_ => true, ~made=made(), ~f, k) =>
   map_through(~through, ~made, ~f, k);
+let as_written = {
+  /* VALID for good: what becomes of parts depends on nothing else. */
+  let made = made();
+  map_through(
+    ~through=_ => true,
+    ~keeps=name => !String.equal(name, any_type),
+    ~made,
+    ~f=Option.some,
+  );
+};
 let map_members = (~through=_ => true, ~f, k) =>
   map_through(
     ~through=

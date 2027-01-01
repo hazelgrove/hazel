@@ -361,9 +361,33 @@ let constructor_tests = (
       ~expect=Some("ne"),
     ),
     tydi_test(
-      ~name="Constructor of a module's sum given a local name",
+      ~name="An expected alias supplies a bare constructor",
       ~code=
         "module M = { type T = +Apple +Pear(Int) } in type T = M.T in let x : T = App¦",
+      ~expect=Some("le"),
+    ),
+    tydi_test(
+      ~name="An expected alias supplies a constructor with an argument",
+      ~code=
+        "module M = { type T = +Apple +Pear(Int) } in type T = M.T in let x : T = Pea¦",
+      ~expect=Some("r("),
+    ),
+    tydi_test(
+      ~name="A scrutinee supplies a bare constructor in a pattern",
+      ~code=
+        "module M = { type T = +Apple +Pear(Int) } in type T = M.T in case (M.Apple : T) | App¦",
+      ~expect=Some("le"),
+    ),
+    tydi_test(
+      ~name="An alias alone supplies no bare completion",
+      ~code=
+        "module M = { type T = +Apple +Pear(Int) } in type T = M.T in App¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="Qualified constructor at a local name for the sum",
+      ~code=
+        "module M = { type T = +Apple +Pear(Int) } in type T = M.T in let x : T = M.App¦",
       ~expect=Some("le"),
     ),
   ],
@@ -1492,6 +1516,8 @@ let prefix_pruning_tests = (
         (box ++ "let b : [Box] = Bo¦", "Boxed( )::"),
         (box ++ "let b : (Box, Int) = Bo¦", "Boxed( ),"),
         (color ++ "let c : Col¦", "Color"),
+        ("module Stack = { type Stack = [Int] } in let s : St¦", "Stack"),
+        ("module Stack = { type Stack = [Int] } in let s : [St¦", "Stack"),
         /* Filtering suggestions by My must leave S available for
            checking the module, even after its name is shadowed. */
         (

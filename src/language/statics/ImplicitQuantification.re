@@ -407,12 +407,19 @@ let quantify_pat = (~ctx: Ctx.t, ~def=?, p: Pat.t): (Pat.t, list(variable)) =>
   | Definition(variables) => (p, variables)
   };
 
-let resolve_written = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
+let resolve_written = (~close=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
   Typ.resolve_vars(
+    ~close?,
     ~on_line=(ctx, p) => fst(quantify_pat(~ctx, p)),
     ctx,
     ty,
   );
+
+let resolve_item = (~close, ctx: Ctx.t, item: Sig.t): Sig.t =>
+  switch (resolve_written(~close, ctx, Typ.temp(Sig(Open([item]))))) {
+  | { term: Sig(Open([item])), _ } => item
+  | _ => item
+  };
 
 /* A capitalized name is parsed as a constructor, but may refer to a
    bound variable (e.g. a module `module M = ...`). Only treat it as a
@@ -1117,6 +1124,7 @@ let call_otherwise =
               | None => Singleton(Unknown(Internal) |> Typ.temp)
               },
             typ_kind: Unknown,
+            along: None,
           },
         );
       | Some(_)

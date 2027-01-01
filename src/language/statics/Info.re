@@ -727,6 +727,33 @@ let typ_is_constructor_expected = t =>
     false
   };
 
+/* The binding of the module that brings the type along that this names. */
+let brought_by = (info: t): option(Id.t) =>
+  switch (info) {
+  | InfoTyp({
+      user_term: { term: Var(name), _ },
+      expects:
+        TypeExpected | AnyKindExpected | ProductExpected | EntryExpected,
+      ctx,
+      _,
+    }) =>
+    let* { along, _ } = Ctx.lookup_tvar_entry(ctx, name);
+    let* m = along;
+    let+ { id, _ } = Ctx.lookup_var_named(ctx, m);
+    id;
+  | InfoTyp(_)
+  | InfoExp(_)
+  | InfoPat(_)
+  | InfoTPat(_)
+  | InfoDrv(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoHyp(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => None
+  };
+
 /* If the info represents some kind of name binding which
    exists in the context, return the id where the binding occurs.
 

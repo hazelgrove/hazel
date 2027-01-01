@@ -63,6 +63,9 @@ type tvar_entry = {
   written_at: option(Id.t),
   kind,
   typ_kind: TypKind.t,
+  /* The module that brings this type along, a type of its own name
+     (TypeDecl.bring_along). None for a type that is declared. */
+  along: option(TyVar.t),
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -372,6 +375,7 @@ let extend_alias =
       written_at: IdTagged.place_of_id(id),
       kind: Singleton(ty),
       typ_kind,
+      along: None,
     },
   );
 
@@ -414,12 +418,15 @@ let newest_root =
 
 /* The type that would be read if [written] were displayed as a type
    name by itself, even if a value of that name is newer. */
-let lookup_tvar_as_written = (ctx: t, written: string): option(TyVar.t) =>
+let lookup_tvar_as_written =
+    (~declared_only=false, ctx: t, written: string): option(TyVar.t) =>
   newest_root(
     ~entry=
       fun
-      | TVarEntry({ name, _ })
-          when String.equal(TyVar.written(name), written) =>
+      | TVarEntry({ name, along, _ })
+          when
+            String.equal(TyVar.written(name), written)
+            && !(declared_only && Option.is_some(along)) =>
         Some(name)
       | TVarEntry(_)
       | VarEntry(_)

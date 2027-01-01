@@ -1180,6 +1180,7 @@ let shown_together = {
           written_at: None,
           kind: Abstract,
           typ_kind: TypKind.Type,
+          along: None,
         },
       )
     );

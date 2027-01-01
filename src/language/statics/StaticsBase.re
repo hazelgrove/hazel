@@ -244,16 +244,18 @@ module Map = {
 
   /* Collect all infos whose binding site is `binding_id`, plus `binding_id`
      itself. Of a projected type only the label is one, not the projection.
+     A type that a module brings along is a use of both.
      Deduplication is handled by accumulating into an `Id.Set`. */
   let ids_referencing_binding = (m: t, binding_id: Id.t): Id.Set.t =>
     Id.Map.fold(
       m,
       ~init=Id.Set.singleton(binding_id),
       ~f=(~key as id, ~data as info, acc) =>
-      switch (own_binding_site_of(m, info)) {
-      | Some(id') when Id.equal(id', binding_id) => Id.Set.add(acc, id)
-      | _ => acc
-      }
+      List.exists(
+        [own_binding_site_of(m, info), Info.brought_by(info)],
+        ~f=Option.exists(~f=Id.equal(binding_id)),
+      )
+        ? Id.Set.add(acc, id) : acc
     );
 
   /* IDs to highlight for a variable/type/constructor reference:

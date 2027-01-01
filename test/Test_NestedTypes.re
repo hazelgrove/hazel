@@ -684,6 +684,7 @@ let cuts = [
             written_at: None,
             kind: Abstract,
             typ_kind: TypKind.Type,
+            along: None,
           },
         );
       check(
@@ -731,6 +732,7 @@ let cuts = [
             written_at: None,
             kind: Abstract,
             typ_kind: TypKind.Type,
+            along: None,
           },
         );
       let abs_named = beside_deep(t(Var(TyVar.of_written("A"))));

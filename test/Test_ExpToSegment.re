@@ -5027,6 +5027,7 @@ let renamed_binder_tests = (
                           written_at: IdTagged.place_of_id(TPat.rep_id(tp)),
                           kind: Abstract,
                           typ_kind: TypKind.Type,
+                          along: None,
                         },
                       ),
                       ty,

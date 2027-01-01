@@ -1333,6 +1333,42 @@ let pat_marks_err_view =
   };
 };
 
+/* At a module's name: the type that it brings along (Typ.type_along). */
+let along_view = ({ user_term, ctx, _ }: Info.pat): list(Node.t) => {
+  open Util.OptUtil.Syntax;
+  let of_name = x => {
+    let* { name, _ } = Ctx.lookup_var(ctx, x);
+    let+ { path, declared_at } =
+      Typ.type_along(ctx, Typ.temp(Var(name)), x);
+    let shadows =
+      Option.is_some(Ctx.lookup_tvar_as_written(ctx, x))
+        ? [text(", shadowing the earlier type "), code(x)] : [];
+    switch (declared_at) {
+    | None => [
+        text("; may bring a type "),
+        code(x),
+        text(" along"),
+        ...shadows,
+      ]
+    | Some(_) =>
+      let has_constructors =
+        Option.is_some(Typ.get_sum_constructors(ctx, path));
+      [
+        text("; brings its type "),
+        code(x),
+        text(" along" ++ (has_constructors ? ", no constructors" : "")),
+        ...shadows,
+      ];
+    };
+  };
+  switch (user_term.term) {
+  | Var(_) =>
+    Option.bind(MPat.module_name(user_term), ~f=of_name)
+    |> Option.value(~default=[])
+  | _ => []
+  };
+};
+
 let pat_view = (~globals, ~show_type_colon=true, info: Info.pat) => {
   let cls = info.cls;
   let readings = Readings.pat(info);
@@ -1345,7 +1381,8 @@ let pat_view = (~globals, ~show_type_colon=true, info: Info.pat) => {
           ~inferred_label=info.inferred_label,
           cls,
           readings,
-        ),
+        )
+        @ along_view(info),
       )
     : pat_marks_err_view(~globals, ~show_type_colon, cls, info, readings);
 };

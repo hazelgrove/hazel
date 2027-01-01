@@ -340,6 +340,7 @@ let derive_typ_tests = [
             written_at: None,
             kind: Abstract,
             typ_kind: TypKind.Type,
+            along: None,
           },
         );
       let ty = Var(TyVar.of_written("T")) |> Typ.temp;

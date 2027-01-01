@@ -27,6 +27,7 @@ let tests =
     Test_ModuleQuestions.tests,
     Test_ModuleScopes.tests,
     Test_ModuleHoles.tests,
+    Test_ModuleTypeNames.tests,
     Test_ModuleBranches.tests,
     Test_Statics_TypeBinders.tests,
     Test_Ctx.tests,

@@ -704,6 +704,62 @@ let path_signature_spellings =
     )
   );
 
+let brought_types =
+  test_case(
+    "a module's name says which type it brings along",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          (
+            "module P¦P = { type PP = [Int] } in 1",
+            "; brings its type PP along",
+          ),
+          ("module P¦P : { type PP } = { type PP = Int } in 1", "along"),
+          (
+            "type PP = Bool in module P¦P = { type PP = Int } in 1",
+            "; brings its type PP along , shadowing the earlier type PP",
+          ),
+          (
+            "module P¦P = { type PP = Non + Som(Int) } in 1",
+            "; brings its type PP along, no constructors",
+          ),
+          ("module Q = { module P¦P = { type PP = Int } } in 1", "along"),
+          ("module P¦P = ? in 1", "; may bring a type PP along"),
+          (
+            "module P¦P = { let x = 1; ? } in 1",
+            "; may bring a type PP along",
+          ),
+        ],
+        ~f=((code, expected)) => {
+          let shown = at_caret(code);
+          check(
+            bool,
+            code ++ "\n" ++ shown,
+            true,
+            String.is_substring(shown, ~substring=expected),
+          );
+        },
+      );
+      List.iter(
+        [
+          "module P¦P = { let x = 1 } in 1",
+          "module P¦P(X : {}) = { type PP = Int } in 1",
+          "let p¦p = { type PP = Int } in 1",
+        ],
+        ~f=code => {
+          let shown = at_caret(code);
+          check(
+            bool,
+            code ++ "\n" ++ shown,
+            false,
+            String.is_substring(shown, ~substring="along"),
+          );
+        },
+      );
+    },
+  );
+
 let expected_member_labels =
   test_case(
     "a tuple pattern leaves its unwritten labels to the definition", `Quick, () =>
@@ -1296,6 +1352,7 @@ let tests = (
     module_path_links,
     module_member_views,
     binding_spellings,
+    brought_types,
     expected_member_labels,
     path_signature_spellings,
     left_out_names,

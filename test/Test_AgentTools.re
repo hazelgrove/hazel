@@ -4453,6 +4453,33 @@ let rename_and_path_safety_tests = (
       },
     ),
     test_case(
+      "a renamed module keeps the uses of the type that it brought along",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "module P = { type P = Int; let x = 1 } in let y : [P] = [P.x] in y",
+            Update(Pattern, "P", "Q"),
+          );
+        check_rendered(
+          "rename_type_along",
+          "module Q = { type P = Int; let x = 1 } in let y : [Q.P] = [Q.x] in y",
+          result,
+        );
+      },
+    ),
+    test_case(
+      "rename of a module to a type that is used in scope is rejected",
+      `Quick,
+      () =>
+      expect_failure_mentioning(
+        "type Q = Bool in module P = { type Q = Int } in let y : Q = true in y",
+        Update(Pattern, "P", "Q"),
+        ["already occurs", "\"Q\""],
+        "rename_captures_type",
+      )
+    ),
+    test_case(
       "rename to a name shadowed later in scope is rejected", `Quick, ()
       /* Renaming x -> y would make the rewritten use of x in [x + y] be
          captured by the inner [let y = 2]; statics would not flag this. */

@@ -57,15 +57,34 @@ let value_named = (scope, name) =>
       | Value(_)
       | Type(_) => None,
   );
-let type_named = (scope, name) =>
+let type_written = (entries, name) =>
   List.find_map(
-    scope,
+    entries,
     ~f=
       fun
       | Type(t, def) when String.equal(t, name) => Some(def)
       | Value(_)
       | Type(_) => None,
   );
+/* A module brings its type of the same name along. */
+let type_named = (scope, name) =>
+  List.find_map(
+    scope,
+    ~f=
+      fun
+      | Type(t, def) when String.equal(t, name) => Some(def)
+      | Value(m, Module(entries)) when String.equal(m, name) =>
+        type_written(entries, name)
+      | Value(_)
+      | Type(_) => None,
+  );
+/* By a path, a module's own type is meant before that of a module in it. */
+let type_member = (entries, name) =>
+  switch (type_written(entries, name), value_named(entries, name)) {
+  | (Some(_) as def, _) => def
+  | (None, Some(Module(entries))) => type_written(entries, name)
+  | (None, Some(Leaf(_)) | None) => None
+  };
 
 /* Each expression in scope that is a leaf, as written, with what it is. */
 let leaves_in = (scope): list((string, leaf)) => {
@@ -106,15 +125,15 @@ let type_names = ["T", "M", "U"];
 /* Either namespace can supply a path. Generate both spellings when
    a module and a signature share a name. */
 let types_in = (scope): list((string, ty)) => {
-  let named = (~prefix, entries) =>
+  let named = (~prefix, ~find, entries) =>
     List.filter_map(type_names, ~f=t =>
-      switch (type_named(entries, t)) {
+      switch (find(entries, t)) {
       | Some(Is(ty)) => Some((prefix ++ t, ty))
       | Some(Has_T(_))
       | None => None
       }
     );
-  named(~prefix="", scope)
+  named(~prefix="", ~find=type_named, scope)
   @ List.concat_map(
       type_names,
       ~f=name => {
@@ -126,7 +145,7 @@ let types_in = (scope): list((string, ty)) => {
           };
         switch (value_named(scope, name)) {
         | Some(Module(entries)) =>
-          named(~prefix=name ++ ".", entries) @ projected
+          named(~prefix=name ++ ".", ~find=type_member, entries) @ projected
         | Some(Leaf(_))
         | None => projected
         };

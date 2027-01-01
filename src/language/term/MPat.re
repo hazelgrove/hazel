@@ -116,6 +116,16 @@ let rec parameter = (~written=false, p: TermBase.Pat.t): TermBase.Pat.t =>
    where the name was written. Only the occurrence owns a tile. */
 let is_marked = ids => List.mem(ids, module_name_id, ~equal=Id.equal);
 let names_module = (p: TermBase.Pat.t): bool => is_marked(IdTagged.ids(p));
+let rec module_name = (p: TermBase.Pat.t): option(Var.t) =>
+  switch (p.term) {
+  | Var(x) when names_module(p) => Some(x)
+  | Asc(p, _)
+  | Parens(p)
+  | Projector(_, p) => module_name(p)
+  /* A name with parameters is a module function's, which brings no type along. A
+     `let` can bind several names, and none of them is a module's. */
+  | _ => None
+  };
 let renamed_ids = (ids: list(Id.t), copy: list(Id.t)): list(Id.t) =>
   is_marked(ids) ? copy @ [module_name_id] : copy;
 

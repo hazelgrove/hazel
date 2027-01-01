@@ -23,6 +23,8 @@ let temp: term => t;
    carries an extra id, nowhere in the program: [names_module]. */
 let to_pat: t => TermBase.Pat.t;
 let names_module: TermBase.Pat.t => bool;
+/* The name that such a pattern binds, with a type on it or without. */
+let module_name: TermBase.Pat.t => option(Var.t);
 /* Undo to_pat, recognizing also a capitalized name without a marker. */
 let of_pat: TermBase.Pat.t => option(t);
 /* Add the old name's marker, if any, to the ids of a copy. */

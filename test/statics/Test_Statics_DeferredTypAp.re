@@ -732,6 +732,7 @@ let tests = (
               written_at: None,
               kind: Ctx.Abstract,
               typ_kind: pair_to_type,
+              along: None,
             },
           );
         let whnf = Typ.head(ctx);

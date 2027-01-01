@@ -21,6 +21,79 @@ let bind = (~kind as binding=?, ctx: Ctx.t, decl: t): Ctx.t =>
     Option.value(binding, ~default=Ctx.Singleton(decl.typ)),
   );
 
+let bring_along = (ctx: Ctx.t, x: Var.t): Ctx.t =>
+  switch (Ctx.lookup_var(ctx, x)) {
+  | Some({ name, id, _ }) when !Ctx.is_base_typ(TyVar.of_written(x)) =>
+    switch (Typ.type_along(ctx, Typ.temp(Var(name)), x)) {
+    | None => ctx
+    | Some({ path, declared_at }) =>
+      let site =
+        switch (TyVar.site(name)) {
+        | Some(Binder(id) | PathRoot(id)) => id
+        | Some(Builtin)
+        | None => id
+        };
+      Ctx.extend_tvar(
+        ctx,
+        {
+          /* Apart from the module's own name, which the path starts at. */
+          name: TyVar.at(x, Binder(Id.derive(~salt="type-along", site))),
+          in_term: TyVar.of_written(x),
+          id: Option.value(declared_at, ~default=id),
+          written_at: None,
+          kind: Singleton(path),
+          typ_kind: Kinding.kind_of_typ(ctx, path),
+          along: Some(name),
+        },
+      );
+    }
+  | Some(_)
+  | None => ctx
+  };
+
+/* The binders in decl.typ are already resolved apart. Close recursive
+   payloads only after finding a written sum. */
+let bind_constructors = (ctx, decl: t) => {
+  let rec declared_sum = ty => {
+    let ty = Typ.strip_wrappers(ty);
+    switch (Typ.term_of(ty)) {
+    | Sum(ctrs) => Some(([], ctrs))
+    | TypAbs(tp, body) =>
+      Option.map(declared_sum(body), ~f=((groups, ctrs)) =>
+        ([TPat.binders_of(tp), ...groups], ctrs)
+      )
+    | Rec(tp, body) =>
+      Option.map(declared_sum(body), ~f=((groups, ctrs)) =>
+        (groups, ConstructorMap.map_preserving(Typ.subst(ty, tp), ctrs))
+      )
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Prod(_)
+    | Deferral
+    | Label(_)
+    | Parens(_)
+    | Projector(_)
+    | Poly(_)
+    | Path(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Sig(_)
+    | TypeMember(_) => None
+    };
+  };
+  switch (declared_sum(decl.typ)) {
+  | Some((groups, ctrs)) =>
+    Ctx.add_ctrs_with_params(ctx, decl.name, groups, ctrs)
+  | None => ctx
+  };
+};
+
 let bind_params = (ctx, params) =>
   Typ.bind_binders(~skip_base=true, ctx, params);
 
@@ -324,7 +397,8 @@ let rec resolve_in =
            },
          );
        let params = List.rev(rev_params);
-       let def = ImplicitQuantification.resolve_written(ctx_def, def);
+       let close = close_in(~scope, ~own, ~known=?None);
+       let def = ImplicitQuantification.resolve_written(~close, ctx_def, def);
        /* What a line of a signature quantifies is that line's own binder by now,
           and no name that closing could mean by another. */
        let kind_of = ty => {
@@ -389,9 +463,12 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
   } else {
     let under = (tp, body) =>
       close_in(~scope, ~own, ~known?, Typ.bind_apart(ctx, tp), body);
-    Typ.map_term(
-      ~f_typ=
-        TypWalk.once((continue, ty) => {
+    let visits = TypWalk.visits();
+    let rec walk = (continue, ty) =>
+      TypWalk.visit(
+        visits,
+        ty,
+        () => {
           let (term, rewrap) = Typ.unwrap(ty);
           switch (term) {
           | Sig(Open(items)) =>
@@ -403,19 +480,66 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
               ),
             )
             |> rewrap
-          | Path(Call(_)) =>
-            let call = continue(ty);
-            switch (Typ.term_of(call)) {
-            | Path(Call(f, x)) =>
-              let input =
-                Typ.path_value_type(ctx, f)
-                |> Option.bind(~f=MatchedTyp.arrow(ctx))
-                |> Option.value_map(
-                     ~default=Typ.temp(Unknown(Internal)),
-                     ~f=fst,
-                   );
-              rewrap(Path(Call(f, argument(ctx, input, x))));
-            | _ => call
+          /* Infer labels where the tuple is written. A selection can
+             itself yield a tuple, which already has its own labels. */
+          | Path(Call(f, x)) =>
+            let f = walk(continue, f);
+            let input =
+              Typ.path_value_type(ctx, f)
+              |> Option.bind(~f=MatchedTyp.arrow(ctx))
+              |> Option.value_map(
+                   ~default=Typ.temp(Unknown(Internal)),
+                   ~f=fst,
+                 );
+            rewrap(
+              Path(Call(f, walk(continue, argument(ctx, input, x)))),
+            );
+          | Path(Select(p, ModuleStep, { term: Label(name), _ } as label)) =>
+            let p = walk(continue, p);
+            let keep = () => rewrap(Path(Select(p, ModuleStep, label)));
+            let receiver = Typ.strip_wrappers(p);
+            switch (Typ.tuple_type(receiver)) {
+            | Entries(es) =>
+              let es = TupleEntry.without_repeated_labels(es);
+              Typ.project_entry(es, name)
+              |> Option.value_map(~default=keep(), ~f=TupleEntry.value);
+            | MayBeTuple => keep()
+            | NoTuple =>
+              /* A later view can restore the tuple type, but cannot
+                 recover the field identity erased by an earlier ?. */
+              let rec erased = p =>
+                switch (Typ.strip_wrappers(p).term) {
+                | Path(Narrow(inner, t)) =>
+                  Typ.is_unknown(Typ.head(ctx, t)) || erased(inner)
+                /* Only consecutive views describe this receiver. */
+                | _ => false
+                };
+              erased(receiver) ? Typ.temp(Unknown(Internal)) : keep();
+            };
+          /* Infer labels only on a written tuple. Closing the receiver
+             can also expose a tuple that already has its own labels. */
+          | Path(Narrow(p, t)) =>
+            let t = walk(continue, t);
+            let p =
+              (
+                switch (Typ.tuple_type(Typ.strip_wrappers(p))) {
+                | Entries(_) => argument(ctx, t, p)
+                | MayBeTuple
+                | NoTuple => p
+                }
+              )
+              |> walk(continue);
+            let keep = () => rewrap(Path(Narrow(p, t)));
+            switch (Typ.tuple_type(Typ.strip_wrappers(p))) {
+            | Entries(es) =>
+              let parts =
+                Known.entries(
+                  List.map(es, ~f=e => Known.at(TupleEntry.value(e))),
+                );
+              Definition.argument(ctx, t, Path.ascribed(ctx, t, parts))
+              |> Option.value_or_thunk(~default=keep);
+            | MayBeTuple
+            | NoTuple => keep()
             };
           | Rec(tp, body) =>
             let names = TPat.tyvars_of(tp);
@@ -452,13 +576,13 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
           | Projector(_)
           | TypParamAp(_)
           | TypTuple(_)
-          | Path(_)
+          | Path(Select(_) | Literal(_) | Instantiate(_) | Hidden(_) | This)
           | ProdProjection(_)
           | ProdExtension(_) => continue(ty)
           };
-        }),
-      ty,
-    );
+        },
+      );
+    Typ.map_term(~f_typ=walk, ty);
   }
 /* Each item is read where the members before it are bound, as the program's
    declarations are, and what it makes of their names is then made references to
@@ -470,13 +594,54 @@ and sig_item_scopes_in =
     Sig.declarations(items),
     ~init=(ctx, Ctx.TyVarMap.empty),
     ~f=((ctx, siblings), (written, declares)) => {
-      let refer = Typ.to_member_refs(~siblings);
+      /* What the modules before it bring along is known only now that they are read:
+         its names that were left as written, and its paths through them. */
+      let written = {
+        let is_left = x =>
+          Option.is_none(TyVar.site(x))
+          || Option.exists(
+               Ctx.TyVarMap.find(siblings, x),
+               ~f=
+                 fun
+                 | Grammar.ValueRoot(_) => true
+                 | TypeRoot(_) => false,
+             );
+        !Ctx.TyVarMap.is_empty(siblings)
+        && Option.exists(Sig.typ_of_item(written), ~f=ty =>
+             List.exists(Typ.mentioned_vars(ty), ~f=is_left)
+           )
+          ? ImplicitQuantification.resolve_item(
+              ~close=close_in(~scope, ~own, ~known?),
+              ctx,
+              written,
+            )
+          : written;
+      };
+      let refer = ty =>
+        Typ.write_out_along(~siblings, ctx, ty)
+        |> Typ.to_member_refs(~siblings);
       /* The bindings for the items after this one. */
       let after = ctx =>
         switch (declares) {
         | Some((label, name)) =>
           let root: Grammar.member_root =
             Sig.declares_type(written) ? TypeRoot(label) : ValueRoot(label);
+          /* A type that the signature has already goes on being meant. */
+          let ctx =
+            switch (written.term) {
+            | SigModule(_)
+                when
+                  !
+                    Option.exists(Ctx.lookup_tvar_as_written(ctx, label), ~f=t =>
+                      Option.equal(
+                        Grammar.equal_member_root,
+                        Ctx.TyVarMap.find(siblings, t),
+                        Some(TypeRoot(label)),
+                      )
+                    ) =>
+              bring_along(ctx, label)
+            | _ => ctx
+            };
           (ctx, Ctx.TyVarMap.set(siblings, ~key=name, ~data=root));
         | None => (ctx, siblings)
         };
@@ -557,13 +722,11 @@ and sig_item_scopes_in =
           let ctx_after =
             switch (declares) {
             | Some((_, name)) =>
-              bind(
-                ctx,
-                {
-                  ...decl,
-                  name,
-                },
-              )
+              let decl = {
+                ...decl,
+                name,
+              };
+              bind_constructors(bind(ctx, decl), decl);
             | None => ctx
             };
           (
@@ -602,6 +765,7 @@ let resolve = (ctx, tp, def) =>
   resolve_in(~scope=closing(), ~own=[], ctx, tp, def);
 let close = (~known=?, ctx, ty) =>
   close_in(~scope=closing(), ~own=[], ~known?, ctx, ty);
+let resolve_written = ImplicitQuantification.resolve_written(~close);
 let sig_item_scopes = (~known=?, ctx, items) =>
   sig_item_scopes_in(~scope=closing(), ~own=[], ~known?, ctx, items);
 
@@ -615,12 +779,3 @@ let read = (~any_kind=?, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
 
 let part = (~any_kind=?, ~known=?, ctx: Ctx.t, ty: Typ.t): Part.t =>
   Part.of_typ(read(~any_kind?, ~known?, ctx, ty));
-
-let bind_constructors = (ctx: Ctx.t, decl: t): Ctx.t =>
-  switch (
-    ConstructorStaticsHelpers.constructors(~disputed=false, ctx, decl.typ)
-  ) {
-  | Some((param_groups, ctrs)) =>
-    Ctx.add_ctrs_with_params(ctx, decl.name, param_groups, ctrs)
-  | None => ctx
-  };

@@ -387,7 +387,9 @@ let shared_binders: (Ctx.t, TPat.t, t, TPat.t, t) => option((TPat.t, t, t));
    where the ctx is in scope that it is read in: a type that the user wrote is
    resolved by ImplicitQuantification.resolve_written. Resolving a resolved
    type changes nothing. */
-let resolve_vars: (~on_line: (Ctx.t, Pat.t) => Pat.t=?, Ctx.t, t) => t;
+let resolve_vars:
+  (~on_line: (Ctx.t, Pat.t) => Pat.t=?, ~close: (Ctx.t, t) => t=?, Ctx.t, t) =>
+  t;
 
 /* Whether a value checked at `poly tp -> body` is put under a `typfun` for it:
    each binder can be named, and the body says something. */
@@ -722,6 +724,25 @@ let map_names:
 
 /* The signature of a module path, its items read on their own. */
 let path_sig: (Ctx.t, t) => option(ClosedSig.t(Sig.t));
+
+/* A type of a signature's item, read in ctx, with each type that a module of the
+   signature brings along as the path that it is short for. */
+let write_out_along:
+  (~siblings: Ctx.TyVarMap.t(Grammar.member_root), Ctx.t, t) => t;
+
+/* Whether the module at a path, of this signature, may still have types that the
+   signature does not show, as an item of one of the two is a hole. */
+let may_declare_type: (Ctx.t, t, Grammar.signature(IdTagged.IdTag.t)) => bool;
+
+/* RULE (#4106). Which type the module at a path brings along as the name that it is
+   bound by, `M.M` for a module M. None if it has no such type. For an unknown module,
+   or one with an unfinished item, it is the same path, which is `?`. */
+type along = {
+  path: t,
+  /* The binder of the type member, if there is one. */
+  declared_at: option(Id.t),
+};
+let type_along: (Ctx.t, t, Var.t) => option(along);
 
 /* Whether a value of type [ty] is a module: whether its type is a signature. */
 let is_module: (Ctx.t, t) => bool;

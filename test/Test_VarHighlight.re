@@ -1138,6 +1138,80 @@ let test_sig_module_binder_highlights_projection_label =
     },
   );
 
+/* Go to definition of a type that a module brings along leads to the type in the module,
+   or in the signature that it was given. A use by the
+   short name alone is one of the module, too: a longer path `G.P` leads to the type only. */
+let test_type_along =
+  test_case("a type that a module brings along", `Quick, () =>
+    List.iter(
+      [
+        /* The caret at the use; the text up to where that leads. */
+        (
+          "module P = { type P = Int } in let x : P¦ = 1 in x",
+          "module P = { type ",
+        ),
+        (
+          "module P : { type P = Int } = { type P = Int } in let x : P¦ = 1 in x",
+          "module P : { type ",
+        ),
+        (
+          "type P = Bool in module P = { type P(a) = a } in let x : P¦(Int) = 1 in x",
+          "type P = Bool in module P = { type ",
+        ),
+        (
+          "{ module P = { type P = Int }; let x : P¦ = 1 }",
+          "{ module P = { type ",
+        ),
+        (
+          "module G = { module P = { type P = Int } } in let x : G.P¦ = 1 in x",
+          "module G = { module P = { type ",
+        ),
+      ],
+      ~f=((code, expected)) => {
+        open Haz3lcore;
+        let z = Test_Editing.parse_zipper(code);
+        let info_map = statics(MakeTerm.from_zip_for_sem(z, ~root=Exp).term);
+        let use = Indicated.ci_of(z, info_map) |> Option.value_exn;
+        let led_to =
+          Statics.Map.binding_site_of(info_map, use)
+          |> Option.bind(~f=Move.jump_to_tile(z))
+          |> Option.value_map(~default="nowhere", ~f=z =>
+               Printer.of_zipper(~caret="¦", z)
+             );
+        check(
+          string,
+          code,
+          expected ++ "¦",
+          String.prefix(led_to, String.length(expected ++ "¦")),
+        );
+        let (module_, _) =
+          Id.Map.to_alist(nodes(info_map))
+          |> List.find_exn(~f=((_, info: Info.t)) =>
+               switch (info) {
+               | InfoPat({ user_term, _ }) =>
+                 Option.equal(
+                   String.equal,
+                   MPat.module_name(user_term),
+                   Some("P"),
+                 )
+               | _ => false
+               }
+             );
+        check(
+          bool,
+          "among the uses of the module: " ++ code,
+          !String.is_substring(code, ~substring="G.P"),
+          has_id(
+            Id.Set.to_list(
+              Statics.Map.ids_referencing_binding(info_map, module_),
+            ),
+            Info.id_of(use),
+          ),
+        );
+      },
+    )
+  );
+
 /* A value member goes with its name in the module, or in the signature the
    module was given: from the use, and from the name. */
 let test_value_member_highlight = {
@@ -1392,7 +1466,7 @@ let tests = (
     test_ctr_use_from_outside_module,
     test_ctr_at_result_type(
       "Constructor: a sum given a local name keeps its constructors' definitions",
-      "module M = { type T = + A + Other(Int) } in type T = M.T in case Other(0) | Other(_) => 1 | A => 2 end",
+      "module M = { type T = + A + Other(Int) } in type T = M.T in case (Other(0) : T) | Other(_) => 1 | A => 2 end",
     ),
     test_ctr_at_result_type(
       "Constructor: explicit and implicit uses select the same module declaration",
@@ -1467,6 +1541,7 @@ let tests = (
     ),
     test_sig_literal_projection_label_highlight,
     test_projection_label_disambiguates_module_and_type,
+    test_type_along,
     test_sig_module_binder_highlights_projection_label,
   ],
 );

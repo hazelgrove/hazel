@@ -52,7 +52,8 @@ In `{ let y = theorem t = true in 1 }`, the module exports `y` and the fact `t` 
 ```hazel
 module Shape = { type T = + Circle(Int) + Dot } in
 let s = Shape.Circle(1) in
-let point : Shape.T = Dot in
+type Figure = Shape.T in
+let point : Figure = Dot in
 case s
 | Shape.Circle(n) => n
 | Shape.Dot => 0
@@ -61,10 +62,14 @@ end
 
 A module exports the constructors of each sum in its signature.
 `Shape.Circle` constructs a value and also matches one in a pattern.
-The expected type `Shape.T` tells Hazel where to find a bare `Dot`.
-A local name for the sum, `type Figure = Shape.T`, also brings
-both constructors into scope. A signature that hides `T` hides
-its constructors too.
+The alias `Figure` introduces only the type name. The annotation on
+`point` tells Hazel where to find a bare `Dot`. With no expected type,
+write `Shape.Dot`. A signature that hides `T` hides its constructors too.
+
+Inside a module or signature, a written sum introduces its constructors
+for the items that follow. Outside, the module’s type determines what
+can be selected. For example, `module M = { type T = Shape.T }` offers
+`M.Circle` and `M.Dot` even though its type member is an alias.
 
 A second name for `Shape` has the same constructors, as does
 a path to a result such as `make(A).Circle`. If two sums in the
@@ -245,6 +250,23 @@ or expands a visible definition. For example, in a context containing
 `{ let x : Bool; type T = Int }`. Hidden definitions are never expanded
 for a client.
 
+### A type with the name of its module
+
+```hazel
+module Stack : { type Stack; let empty : Stack; let push : (Int, Stack) -> Stack }
+  = { type Stack = [Int]; let empty = []; let push(x, s) = x :: s } in
+let s : Stack = Stack.push(1, Stack.empty) in s
+```
+
+A module brings the type of its name along, no constructors. After `module Stack`
+the type `Stack` is short for the path `Stack.Stack`, as if `type Stack = Stack.Stack`
+were written there. An abstract type stays abstract. The module's own signature and
+definition are read before that, with what `Stack` means outside. From outside of a
+module `G`, the type `G.Stack` is short for `G.Stack.Stack`. A type that `G` or a
+signature declares under that name itself comes first. Module functions and module
+parameters bring no type along. A module that is a hole, or has an unfinished item, may
+still have the type: then the name is `?`.
+
 ### Second names
 
 `module N = M` and `let n = M` make no new module but a second name for `M`:
@@ -314,8 +336,20 @@ start at the same number. A second name for `tickets` works too. If the
 function has type parameters, the type arguments also count. For instance,
 when `type N = Int`, `make@<N>(Red).T` and `make@<Int>(Alias).T` agree.
 
-For several arguments, `F(One, Two).T` is the same type whenever each argument
-has the same path in parameter order, including through labels or a name for the tuple.
+Hazel compares the arguments of a module function **after label inference**.
+It compares the labels and paths in order, whether the tuple is written in
+the call or named first. For example, suppose `f` returns a module with
+signature `{ type T; let x : T }`.
+
+- With parameter type `(a=Int, b=Int)`, both `f(a=1, 2)` and `f(b=2, 1)`
+  pass `(a=1, b=2)`. So `f(b=2, 1).x` has type `f(a=1, 2).T`.
+- With parameter type `?`, Hazel infers no labels. The two tuples differ
+  and that use of `x` is an error. An unlabeled entry stays positional.
+  A hole in a label, as in `?=1`, can still stand for any label.
+
+To tell which module an expression stands for, Hazel follows names through
+`let`, looks inside known tuples and modules, and uses what all branches
+agree on. It never runs a function or chooses a branch of an `if` to decide.
 
 A path may contain further calls, selections from modules and constants.
 A signature view such as `(Big : Desk)` can explicitly drop extra members.
@@ -341,6 +375,11 @@ alone can mention a function, but it cannot expose a hidden representation
 to comparison.
 
 ### Modules with holes
+
+The hole law applies **after label inference**. Filling a hole cannot
+remove an error. Making a hole in a correct program adds no error. Filling the parameter type in the example above makes
+Hazel infer labels, so it gives a different program. To see the rule at
+work, write `f(a=1, b=2)` in both calls before replacing the type by `?`.
 
 A hole item may still become an item of any name and type, and so may a hole that
 an item binds, as in `let ? = 1`. So where a module goes through `?`, a cast or a
@@ -418,6 +457,10 @@ definition of `x`. In `{ let x = 10 let y = 3 }`, completion recognizes
 both definitions and keeps the missing separator visible as a gap.
 `CanonicalCompletion.module_items` recognizes the openers and
 `CompositionGo.normalize_runs` handles whitespace between items.
+
+`Typ.type_along` is the one answer to which type a module brings along by its name.
+`TypeDecl.bring_along` binds it after a definition or an item (`Ctx.tvar_entry`'s
+`along`), and `Typ.at_member` reads `G.X` with it.
 
 Start with `Sig.re` for the members of a signature. `TypeDecl.close` reads a written
 one, and `Typ.path_sig` follows a path. The checker's cases are `Module`, `ModuleExp`

@@ -43,15 +43,14 @@ let bind: (~kind: Ctx.kind=?, Ctx.t, t) => Ctx.t;
    the parameters. */
 let bind_in_def: (Ctx.t, t) => Ctx.t;
 
-/* [ctx], where the alias is bound, extended with the constructors the
-   declaration brings into scope: those of the sum its definition leads to
-   through names, projections, parentheses and `rec` only. A type application
-   on the way stops it, wherever it is met: `type IntOption = Option(Int)`
-   must not hide the polymorphic `Some` behind a monomorphic one, and neither
-   must an alias of `M.IntOption`. An alias of a parameterized family,
-   `type L = M.List`, gets the constructors the family's own definition would
-   give it. */
+/* Extend the alias's scope with the constructors of its own written sum. */
 let bind_constructors: (Ctx.t, t) => Ctx.t;
+
+/* RULE (#4106). [ctx], where the module [x] was bound last, extended with the type of
+   the module's name that it brings along, if it has one (Typ.type_along): `X` is short
+   for the path `X.X`. Its constructors do not come along. The entry is one that a
+   written `type X = X.X` would make, and says which module it is from. */
+let bring_along: (Ctx.t, Var.t) => Ctx.t;
 
 /* [ctx] extended with the parameters of a declaration, each abstract. */
 let bind_params: (Ctx.t, list(TPat.t)) => Ctx.t;
@@ -100,6 +99,10 @@ let closed_of_scopes: list(sig_item_scope) => ClosedSig.t(Sig.t);
    written like a type member is spelled out, as it would read as the member.
    Ill-kinded parts of the items are unknown, as in any type statics holds. */
 let close: (~known: Typ.t => option(TypKind.t)=?, Ctx.t, Typ.t) => Typ.t;
+
+/* ImplicitQuantification.resolve_written for a type that is in the program: a path in
+   it is read through the signatures written in it, too. */
+let resolve_written: (Ctx.t, Typ.t) => Typ.t;
 
 /* At the annotation itself a diagnostic can still say which names
    were written free. Before taking the type elsewhere use [read], so

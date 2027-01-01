@@ -249,6 +249,7 @@ let tests = (
             written_at: IdTagged.place_of_id(Util.Id.mk()),
             kind: Called("b"),
             typ_kind: Unknown,
+            along: None,
           }),
         ),
       )

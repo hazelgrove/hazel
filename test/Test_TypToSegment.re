@@ -342,6 +342,7 @@ let alias_exact_match_test =
             written_at: None,
             kind: Singleton(typ("[Int]")),
             typ_kind: TypKind.Type,
+            along: None,
           },
         );
       let result = classify_regions(~ctx, typ("MyList"), typ("[Int]"));
@@ -364,6 +365,7 @@ let alias_partial_diff_test =
             written_at: None,
             typ_kind: TypKind.Type,
             kind: Singleton(typ("(Int, ?)")),
+            along: None,
           },
         );
       let result =
@@ -415,6 +417,7 @@ let alias_on_dynamic_side_test =
             written_at: None,
             kind: Singleton(typ("[Int]")),
             typ_kind: TypKind.Type,
+            along: None,
           },
         );
       let result = classify_regions(~ctx, typ("[Int]"), typ("MyList"));
@@ -960,6 +963,7 @@ let shown_var_tests = [
               written_at: IdTagged.place_of_id(Id.v(id)),
               kind: Abstract,
               typ_kind: TypKind.Type,
+              along: None,
             },
           )
         );
@@ -1010,6 +1014,7 @@ let shown_var_tests = [
               written_at: IdTagged.place_of_id(Id.v(id)),
               kind: Abstract,
               typ_kind: TypKind.Type,
+              along: None,
             },
           )
         );
@@ -1094,6 +1099,7 @@ let shown_var_tests = [
                 written_at: IdTagged.place_of_id(outer),
                 kind: Abstract,
                 typ_kind: TypKind.Type,
+                along: None,
               },
             ),
           Prod([
@@ -1155,6 +1161,7 @@ let shown_var_tests = [
               written_at: IdTagged.place_of_id(Id.v(id)),
               kind: Abstract,
               typ_kind: TypKind.Type,
+              along: None,
             },
           )
         );

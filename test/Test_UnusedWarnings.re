@@ -71,7 +71,9 @@ module Mentions = {
   type scope = list((string, int));
   type piece = (string, list(int));
 
-  /* Only `m` can also be bound by a `let`. */
+  /* Only `m` can also be bound by a `let`. The others bring a type of their name
+     along, as what `type B = Int` in the module defines. It comes last there: what is
+     before it means the type outside. */
   let names = ["A", "B", "m"];
   let declared = (-1);
 
@@ -87,13 +89,14 @@ module Mentions = {
     switch (bound) {
     | [] => return((String.equal(member, "T") ? "Int" : "1", []))
     | [_, ..._] =>
-      oneof_list(bound)
-      >|= (
-        name => (
-          name ++ "." ++ member,
-          [List.Assoc.find_exn(scope, name, ~equal=String.equal)],
-        )
-      )
+      let* name = oneof_list(bound);
+      let+ by_type_along =
+        String.equal(member, "T") && !String.equal(name, "m")
+          ? bool : return(false);
+      (
+        by_type_along ? name : name ++ "." ++ member,
+        [List.Assoc.find_exn(scope, name, ~equal=String.equal)],
+      );
     };
   };
 
@@ -132,18 +135,20 @@ module Mentions = {
         two(Printf.sprintf("Result(%s, %s)")),
         /* two types where one is wanted: a hole that holds both */
         two(Printf.sprintf("(%s %s)")),
-        map2(
-          ((a, used_a), (b, used_b)) =>
+        map3(
+          ((a, used_a), (b, used_b), use) =>
             (
               Printf.sprintf(
-                "{ let z : %s; module B : { type T = %s }; let y : B.T }",
+                "{ let z : %s; module B : { type T = %s; type B = Int }; let y : %s }",
                 a,
                 b,
+                use,
               ),
               [declared, ...used_a @ used_b],
             ),
           part,
           part,
+          oneof_list(["B.T", "B"]),
         ),
       ]);
     }
@@ -202,14 +207,17 @@ module Mentions = {
     let* keyword =
       String.equal(name, "m")
         ? oneof_list(["let", "module"]) : return("module");
+    let brought =
+      String.equal(name, "m") ? "" : "; type " ++ name ++ " = Int";
     let bind = (~at="", ty, x) =>
       Printf.sprintf(
-        "%s %s%s = { type T = %s; let x = %s } in ",
+        "%s %s%s = { type T = %s; let x = %s%s } in ",
         keyword,
         name,
         at,
         ty,
         x,
+        brought,
       );
     oneof([
       typ(1, scope) >|= (((ty, used)) => (bind(ty, "1"), used)),
@@ -218,7 +226,12 @@ module Mentions = {
       >|= (
         ((ty, used)) => (
           bind(
-            ~at=Printf.sprintf(" : { type T = Int; let x : %s }", ty),
+            ~at=
+              Printf.sprintf(
+                " : { type T = Int; let x : %s%s }",
+                ty,
+                brought,
+              ),
             "Int",
             "undefined",
           ),
@@ -826,6 +839,23 @@ let tests = (
       [],
     ),
   ]
-  @ [Mentions.shadowed]
+  @ [
+    check_unused(
+      "a module is used by the type that it brings along",
+      "module P = { type P = Int } in let x : P = 1 in x",
+      [],
+    ),
+    check_unused(
+      "a type of its name from elsewhere is no use of a module",
+      "type P = Bool in module P = { let x = 1 } in let x : P = true in x",
+      ["P"],
+    ),
+    check_unused(
+      "nor is one in its own definition",
+      "type P = Bool in module P = { let x : P = true; type P = Int } in 1",
+      ["P"],
+    ),
+    Mentions.shadowed,
+  ]
   @ Mentions.law,
 );

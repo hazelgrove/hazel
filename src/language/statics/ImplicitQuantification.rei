@@ -77,7 +77,12 @@ let quantify_pat:
 
 /* Typ.resolve_vars for a type that the user wrote, in which each `let` line of
    a signature quantifies its own names. */
-let resolve_written: (Ctx.t, Typ.t) => Typ.t;
+let resolve_written:
+  (~close: (Ctx.t, Typ.t) => Typ.t=?, Ctx.t, Typ.t) => Typ.t;
+
+/* The same for an item of a signature, where the items before it are in scope. What
+   is resolved already stays as it is. */
+let resolve_item: (~close: (Ctx.t, Typ.t) => Typ.t, Ctx.t, Sig.t) => Sig.t;
 
 /* What rule 3 lets a place name: the variables of the annotation of the
    innermost definition around it, up to where something written binds the name

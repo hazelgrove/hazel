@@ -1345,13 +1345,14 @@ and uexp_to_info_map_core =
     };
     (ended, m);
   };
-  /* The type of a pattern outside of it. What it asks of its own names nothing
-     there can say. */
+  /* Only the pattern's own names end here. Hidden names already present
+     in its type or context still distinguish earlier modules. */
   let outside_pattern = (~ctx=ctx, ~inner, ty) =>
     Path.result(
       ~ctx,
+      ~inner,
       ~only_type,
-      ~ana=syn,
+      ~ana=ty,
       ~expected=syn,
       ~typ=ty,
       Known.nothing,
@@ -2035,6 +2036,12 @@ and uexp_to_info_map_core =
       m,
     );
   };
+  /* The scope of a binding, with the type that it brings along if it is a module's. */
+  let with_type_along = (p: Pat.t, scope) =>
+    switch (MPat.module_name(p)) {
+    | Some(x) => TypeDecl.bring_along(scope, x)
+    | None => scope
+    };
   /* The binding completed once its scope, of co-context [scope_co_ctx], is
      analyzed: the pattern as bound over it, and the definition as a fixpoint
      where it is recursive. */
@@ -3630,6 +3637,15 @@ and uexp_to_info_map_core =
           elab_syn_ty,
         );
       | None =>
+        /* A hole in the receiver type or in a label can leave the
+           position open. An anonymous tuple has no path to use instead. */
+        let unplaced = name =>
+          switch (info_e1.known.at, info_e1.known.parts) {
+          | (None, Entries(_)) => Known.hole
+          | (None, Members(_) | Elements(_) | Result(_) | Nothing)
+          /* Selection by name is available on every path. */
+          | (Some(_), _) => Path.member(info_e1.known, name)
+          };
         /* `t.x`: the entry x of a tuple, or the column x of a list of
            tuples, at the type [projected] from the entry's. */
         let project = (~unplaced=_ => Known.nothing, ts, ~projected, ~known) => {
@@ -3680,8 +3696,7 @@ and uexp_to_info_map_core =
             ts,
             ~projected=Fun.id,
             ~known=Path.entry(ctx, info_e1.elab_syn_ty, info_e1.known),
-            /* An open entry can supply the field even before its position is known. */
-            ~unplaced=Path.member(info_e1.known),
+            ~unplaced,
           )
         | List(elem) =>
           switch (MatchedTyp.head(ctx, elem).term) {
@@ -3727,7 +3742,7 @@ and uexp_to_info_map_core =
         | Unknown(_) =>
           let known =
             switch (l.term) {
-            | Label(name) => Path.member(info_e1.known, name)
+            | Label(name) => unplaced(name)
             | ExplicitNonlabel
             | Invalid(_)
             | EmptyHole
@@ -4499,11 +4514,13 @@ and uexp_to_info_map_core =
     | Let(p, def, body) =>
       let (binder, def) = SugaredLet.desugar(p, def);
       let (b, m) = let_binding(~ctx, binder, def, m);
+      /* `module X = …` is this let too (ModuleExp). */
+      let ctx_scope = with_type_along(binder, b.ctx_scope);
       let (body, body_elab, m) =
-        go(~result, ~guide, ~ctx=b.ctx_scope, ~ana, body, m);
+        go(~result, ~guide, ~ctx=ctx_scope, ~ana, body, m);
       let (f, m) =
         let_finish(~ctx, ~user_pat=p, b, ~scope_co_ctx=body.co_ctx, m);
-      let leave = leaving(~inner=b.ctx_scope);
+      let leave = leaving(~inner=ctx_scope);
       add(
         ~elab_term=Let(f.p_elab, f.def_elab, body_elab) |> rewrap,
         ~elab_syn_ty=leave.typ(body.elab_syn_ty),
@@ -4942,7 +4959,9 @@ and uexp_to_info_map_core =
                 v.name
               )
             | ValueRoot(_) => None
-            | TypeRoot(x) => Ctx.lookup_tvar_as_written(ctx, x)
+            /* A module after the type can bring another of its name along. */
+            | TypeRoot(x) =>
+              Ctx.lookup_tvar_as_written(~declared_only=true, ctx, x)
             };
           switch (name) {
           | Some(x)
@@ -5422,7 +5441,7 @@ and uexp_to_info_map_core =
         let (c, m) =
           go_rest(
             ~changes=?Some((b.ctx_scope, changes)),
-            ~ctx=ctx_rest,
+            ~ctx=with_type_along(p, ctx_rest),
             ~siblings=with_these,
             m,
           );
@@ -6033,7 +6052,9 @@ and uexp_to_info_map_core =
       let holes = Mod.holes(items);
       let known =
         Known.members(
-          (holes.values ? [(Known.any_name, Known.hole)] : []) @ c.known,
+          (holes.values ? [(Known.any_name, Known.hole)] : [])
+          @ (holes.types ? [(Known.any_type, Known.some_type)] : [])
+          @ c.known,
         )
         |> leave.known;
       let closed =
@@ -7677,7 +7698,7 @@ and utyp_to_info_map =
     ~ctx,
     ~expects,
     ~ancestors,
-    ImplicitQuantification.resolve_written(ctx, utyp),
+    TypeDecl.resolve_written(ctx, utyp),
     m,
   )
 /* utyp_to_info_map, and the type the written type stands for, as a type
@@ -8600,7 +8621,7 @@ and resolved_utyp_to_info_map_once =
           let may_name = () => {
             let holes = Sig.holes(Sig.items(s));
             switch (step) {
-            | Some(TypeStep) => holes.types
+            | Some(TypeStep) => Typ.may_declare_type(ctx, t.ty, s)
             | Some(ModuleStep) => holes.values
             | None => holes.types || holes.values
             };
@@ -8922,10 +8943,18 @@ and resolved_utyp_to_info_map_once =
       switch (expects) {
       | ProjectionExpected =>
         ModuleHelpers.root_co_ctx(ctx, ~id=Typ.rep_id(utyp), name)
+      /* A type that a module brings along is a use of the module. */
       | TypeExpected
       | AnyKindExpected
       | ProductExpected
-      | EntryExpected
+      | EntryExpected =>
+        Option.bind(Ctx.lookup_tvar_entry(ctx, name), ~f=({ along, _ }) =>
+          along
+        )
+        |> Option.value_map(
+             ~default=CoCtx.empty,
+             ~f=ModuleHelpers.root_co_ctx(ctx, ~id=Typ.rep_id(utyp)),
+           )
       | ConstructorExpected(_)
       | VariantExpected(_) => CoCtx.empty
       };
@@ -9298,6 +9327,7 @@ and utpat_to_info_map =
                   written_at: TPat.place_of_name(param),
                   kind: Abstract,
                   typ_kind: TypKind.Type,
+                  along: None,
                 },
               )
             | None => ctx
@@ -9345,6 +9375,7 @@ and utpat_to_info_map =
                   written_at: TPat.place_of_name(tp),
                   kind: Abstract,
                   typ_kind: TypKind.Type,
+                  along: None,
                 },
               )
             | None => ctx
