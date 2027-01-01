@@ -1611,7 +1611,31 @@ and uexp_to_info_map_core =
         let ty = fst(outside_pattern(~ctx, ~inner=pattern.ctx, pattern.ty));
         let group =
           if (fn_shaped) {
-            let g = RecursiveBinding.group(pattern.elab_term, def);
+            let product_of = ty => {
+              let head =
+                switch (Typ.head(ctx, ty).term) {
+                | Prod(_) as head => head
+                /* Surface aliases, parameterized types and module type paths
+                   need type elaboration before unfolding to a product. */
+                | _ =>
+                  let (_, ty, _) =
+                    utyp_to_ty_and_info_map(
+                      ~only_type=true,
+                      ~ctx,
+                      ~ancestors,
+                      ty,
+                      Map.empty,
+                    );
+                  Typ.head(ctx, ty).term;
+                };
+              switch (head) {
+              | Prod(ts) => Some(ts)
+              /* Any other type head supplies no tuple fields. */
+              | _ => None
+              };
+            };
+            let g =
+              RecursiveBinding.group(~product_of, pattern.elab_term, def);
             Option.some_if(
               !List.is_empty(g.plain)
               || List.length(g.delayed) > 1

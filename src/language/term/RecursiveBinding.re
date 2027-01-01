@@ -174,8 +174,8 @@ let product = (~lookup, ty) => {
   go([], ty);
 };
 
-let labels = (~lookup, expected, ps) =>
-  switch (Option.bind(expected, ~f=product(~lookup))) {
+let labels = (~product_of, expected, ps) =>
+  switch (Option.bind(expected, ~f=product_of)) {
   | Some(ts) when List.length(ts) == List.length(ps) =>
     let ts =
       TupleEntry.arrange(
@@ -200,33 +200,146 @@ let labels = (~lookup, expected, ps) =>
   | None => List.map(ps, ~f=p => (p, None))
   };
 
-/* Pair fields in the inferred order and carry each field's expected
-   type down to the next pattern, where a local annotation takes over. */
-let rec functions = (~lookup, ~expected=None, p, def) => {
-  let recur = functions(~lookup);
-  switch (Pat.strip_wrappers(p).term, definition_head(def).term) {
-  | (Asc(p, ty), _) => recur(~expected=Some(ty), p, def)
-  | (Tuple(ps), Tuple(es)) when List.length(ps) == List.length(es) =>
-    let ps = labels(~lookup, expected, ps);
+/* Apply a product ascription's label inference and reordering to tuple
+   entries, preserving each field's ascribed type for nested tuples. */
+let apply_product = (~product_of, ty, es) =>
+  switch (product_of(ty)) {
+  | Some(ts) when List.length(ts) == List.length(es) =>
     let es =
       TupleEntry.arrange(
-        ~place=TupleEntry.term_claim,
+        ~place=TupleEntry.type_claim,
         ~entry=TupleEntry.term_claim,
-        List.map(ps, ~f=fst),
+        ts,
         es,
       );
-    List.concat(
-      List.map2_exn(ps, es, ~f=((p, expected), e) =>
-        recur(~expected, TupleEntry.value(p), TupleEntry.value(e))
-      ),
+    List.map2_exn(
+      ts,
+      es,
+      ~f=(t, e) => {
+        let e =
+          Option.value_map(TupleEntry.known_label_name(t), ~default=e, ~f=l =>
+            TupleEntry.with_inferred_label(l, e)
+          );
+        TupleEntry.map(
+          ((exp, _)) => (exp, Some(TupleEntry.value(t))),
+          e,
+        );
+      },
     );
-  | (Tuple([p]), _) =>
-    let (_, expected) = List.hd_exn(labels(~lookup, expected, [p]));
-    recur(~expected, TupleEntry.value(p), def);
-  | (_, Tuple([e])) => recur(~expected, p, TupleEntry.value(e))
-  | (Var(x), _) when is_fun(def) => [(x, definition_head(def))]
-  /* Wildcards and unmatched or non-function entries bind no recursive name. */
-  | _ => []
+  /* Non-product or mismatched-arity ascriptions leave entries in place. */
+  | Some(_)
+  | None => es
+  };
+
+/* Follow wrappers, ascriptions and tuple projections to the definition's
+   tuple entries, applying each definition-side product ascription from
+   inside out to match elaboration order. */
+let rec definition_entries =
+        (~product_of, ~ascribed=None, e: TermBase.Exp.t)
+        : option(
+            list(TupleEntry.t((TermBase.Exp.t, option(TermBase.Typ.t)))),
+          ) => {
+  let entries =
+    switch (e.term) {
+    | Parens(inner)
+    | Projector(_, inner) => definition_entries(~product_of, inner)
+    | Tuple(es) => Some(List.map(es, ~f=TupleEntry.map(exp => (exp, None))))
+    | Asc(inner, ty) =>
+      Option.map(
+        definition_entries(~product_of, inner),
+        ~f=apply_product(~product_of, ty),
+      )
+    | Dot(tuple, l) =>
+      Option.bind(definition_entries(~product_of, tuple), ~f=es =>
+        Option.bind(Label.name(l), ~f=name =>
+          Option.bind(TupleEntry.find(name, es), ~f=((field, field_ty)) =>
+            definition_entries(~product_of, ~ascribed=field_ty, field)
+          )
+        )
+      )
+    | TypFun(_)
+    | Fun(_)
+    | BuiltinFun(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | LabelLit(_)
+    | ListLit(_)
+    | TupleExtension(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Cons(_)
+    | ListConcat(_)
+    | Closure(_)
+    | UnOp(_)
+    | BinOp(_)
+    | Match(_)
+    | LivelitName(_)
+    | Constructor(_)
+    | Module(_)
+    | ModuleExp(_) => None
+    };
+  switch (ascribed) {
+  | Some(ty) => Option.map(entries, ~f=apply_product(~product_of, ty))
+  | None => entries
+  };
+};
+
+/* Pair fields in the inferred order and carry each field's expected
+   type down to the next pattern, where a local annotation takes over. */
+let rec functions = (~product_of, ~expected=None, ~ascribed=None, p, def) => {
+  let recur = functions(~product_of);
+  switch (Pat.strip_wrappers(p).term) {
+  | Asc(p, ty) => recur(~expected=Some(ty), ~ascribed, p, def)
+  | p_term =>
+    switch (p_term, definition_entries(~product_of, ~ascribed, def)) {
+    | (Tuple(ps), Some(es)) when List.length(ps) == List.length(es) =>
+      let ps = labels(~product_of, expected, ps);
+      let es =
+        TupleEntry.arrange(
+          ~place=TupleEntry.term_claim,
+          ~entry=TupleEntry.term_claim,
+          List.map(ps, ~f=fst),
+          es,
+        );
+      List.concat(
+        List.map2_exn(
+          ps,
+          es,
+          ~f=((p, expected), e) => {
+            let (e, ascribed) = TupleEntry.value(e);
+            recur(~expected, ~ascribed, TupleEntry.value(p), e);
+          },
+        ),
+      );
+    | (Tuple([p]), _) =>
+      let (_, expected) = List.hd_exn(labels(~product_of, expected, [p]));
+      recur(~expected, ~ascribed, TupleEntry.value(p), def);
+    | (_, Some([e])) =>
+      let (e, ascribed) = TupleEntry.value(e);
+      recur(~expected, ~ascribed, p, e);
+    | (Var(x), _) when is_fun(def) => [(x, definition_head(def))]
+    /* Wildcards and unmatched or non-function entries bind no recursive name. */
+    | _ => []
+    }
   };
 };
 
@@ -236,7 +349,8 @@ type group = {
   delayed: list(TermBase.Exp.t),
 };
 
-let group = (~lookup=_ => None, p, def) => {
+let group = (~lookup=_ => None, ~product_of=?, p, def) => {
+  let product_of = Option.value(product_of, ~default=product(~lookup));
   let plain = ref([]);
   let delayed = ref([]);
   ignore(
@@ -252,7 +366,7 @@ let group = (~lookup=_ => None, p, def) => {
     ),
   );
   {
-    functions: functions(~lookup, p, def),
+    functions: functions(~product_of, p, def),
     plain: plain^,
     delayed: delayed^,
   };

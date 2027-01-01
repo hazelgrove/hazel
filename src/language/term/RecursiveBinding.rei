@@ -12,7 +12,13 @@ type group = {
 };
 
 let group:
-  (~lookup: TyVar.t => option(TermBase.Typ.t)=?, Pat.t, TermBase.Exp.t) =>
+  (
+    ~lookup: TyVar.t => option(TermBase.Typ.t)=?,
+    ~product_of:
+      TermBase.Typ.t => option(list(TupleEntry.t(TermBase.Typ.t)))=?,
+    Pat.t,
+    TermBase.Exp.t
+  ) =>
   group;
 let outside: (group, TermBase.Exp.t) => bool;
 let binds: (~except: TermBase.Exp.t=?, group, string) => bool;
