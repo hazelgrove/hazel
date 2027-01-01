@@ -986,7 +986,17 @@ and as_argument = (s, p: path) =>
       }
     | None => p
     };
-  | _ => p
+  | None
+  | Some(
+      Unknown(_) | Atom(_) | DrvQuoteTy(_) | Label(_) | Variable(_) | List(_) |
+      Arrow(_) |
+      Sum(_) |
+      Abs(_) |
+      Poly(_) |
+      Sig(_) |
+      Hidden(_) |
+      Applied(_),
+    ) => p
   }
 and arguments
     :
