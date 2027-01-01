@@ -175,7 +175,7 @@ let to_string:
 let has_more_pieces: (~than: int, t) => bool;
 module SecondaryCollection: {
   type secondary_runs = Language.IdTagged.IdTag.secondary_runs;
-  type secondary_map = Util.Id.Map.t(secondary_runs);
+  type secondary_map = Stdlib.Hashtbl.t(Util.Id.t, secondary_runs);
   /* A segment as collection read it: its pieces as an array, and its
      skeleton at sort Exp unless it is nonconvex. */
   type level = {
@@ -187,9 +187,8 @@ module SecondaryCollection: {
   type levels = Stdlib.Hashtbl.t(Util.Id.t, level);
   /* Collect just this level, leaving the children to their reader. */
   let one_level:
-    (~previous: levels, ~levels: levels, t, secondary_map) =>
-    (level, secondary_map);
+    (~previous: levels, ~levels: levels, t, secondary_map) => level;
   /* Adds every segment it reads to [levels]. */
-  let collect: (~levels: levels, t) => secondary_map;
+  let collect: (~levels: levels, t, secondary_map) => unit;
 };
 let ptr_eq: (t, t) => bool;

@@ -538,15 +538,16 @@ let record_term_data = (sort: Sort.t, level: level, skel: Skel.t): unit =>
 let projectors: ref(Id.Map.t(Piece.projector)) = ref(Id.Map.empty);
 let projector_list: ref(list(Id.t)) = ref([]);
 
-/* Map from tile IDs to their outer secondary (before, after) */
-let secondary_map: ref(Segment.SecondaryCollection.secondary_map) =
-  ref(Id.Map.empty);
+/* The operand key and the annotation consult the same outer whitespace.
+   It lives for just this parse. As for levels, keep one entry per id. */
+let secondary_map: Segment.SecondaryCollection.secondary_map =
+  Stdlib.Hashtbl.create(16);
 
 /* Look up outer secondary for a term by its representative ID */
 let get_secondary = (ids: list(Id.t)): IdTagged.IdTag.secondary_runs =>
   switch (ids) {
   | [id, ..._] =>
-    Id.Map.find(secondary_map^, id)
+    Stdlib.Hashtbl.find_opt(secondary_map, id)
     |> Option.value(~default=IdTagged.IdTag.empty_secondary)
   | [] => IdTagged.IdTag.empty_secondary
   };
@@ -897,9 +898,7 @@ let adopt_literal = (~minus_id: Id.t, literal: Pat.t): list(Id.t) => {
     literal.annotation;
   let (before, _) = get_secondary([minus_id]);
   let data = (before, inside @ after);
-  Writes.put(() =>
-    secondary_map := Id.Map.set(secondary_map^, ~key=minus_id, ~data)
-  );
+  Writes.put(() => Stdlib.Hashtbl.replace(secondary_map, minus_id, data));
   Option.iter(lexeme, ~f=digits =>
     set_lexeme(
       String.concat(
@@ -1426,15 +1425,12 @@ let operand = (~inside, sort, t: Tile.t, read) => {
    a level only on entering it, once per segment, even on a cold read. */
 let enter = seg =>
   if (reusing^) {
-    let (level, map) =
-      Segment.SecondaryCollection.one_level(
-        ~previous=snd(previous^),
-        ~levels=levels^,
-        seg,
-        secondary_map^,
-      );
-    secondary_map := map;
-    level;
+    Segment.SecondaryCollection.one_level(
+      ~previous=snd(previous^),
+      ~levels=levels^,
+      seg,
+      secondary_map,
+    );
   } else {
     level_of(seg);
   };
@@ -3208,7 +3204,7 @@ let reset = (~masks=Id.Map.empty, ()) => {
   projector_list := [];
   adopted_ids := [];
   levels := Stdlib.Hashtbl.create(1);
-  secondary_map := Id.Map.empty;
+  Stdlib.Hashtbl.reset(secondary_map);
   shard_masks := masks;
   masks_below := no_masks;
   gaps := Id.Set.empty;
@@ -3232,8 +3228,11 @@ let parse = (~reuse, ~masks: masks=Id.Map.empty, seg) => {
         masks_below := index_masks(masks);
       };
       if (!reuse) {
-        secondary_map :=
-          Segment.SecondaryCollection.collect(~levels=levels^, seg);
+        Segment.SecondaryCollection.collect(
+          ~levels=levels^,
+          seg,
+          secondary_map,
+        );
       };
       let level = enter(seg);
       let term = exp(unsorted_at(Exp, skel_of(~sort=Exp, level), level));

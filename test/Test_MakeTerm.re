@@ -99,7 +99,7 @@ let parse_faults = (~masks=?, seg: Haz3lcore.Segment.t): list(string) => {
   let a = Haz3lcore.MakeTerm.go_impl(~masks?, seg);
   let b = Haz3lcore.MakeTerm.go_impl(~masks?, seg);
   let levels: Levels.levels = Stdlib.Hashtbl.create(16);
-  let _: Levels.secondary_map = Levels.collect(~levels, seg);
+  Levels.collect(~levels, seg, Stdlib.Hashtbl.create(16));
   let reuse_is_right = sort =>
     Stdlib.Hashtbl.fold(
       (_, l: Levels.level, right) =>
