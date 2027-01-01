@@ -197,9 +197,28 @@ module Local = {
               ~orig_info_map=initial_info_map,
               ~of_pat,
               ~of_def,
+              ~other_defs=[],
               ~of_body,
             );
           ErrorPrint.all(initial_subtree);
+        };
+      /* Replacing one header can insert a chain of clauses. Each earlier
+         clause encloses the last, up to the original surrounding scope.
+         Check their definitions without checking the untouched continuation. */
+      let other_defs =
+        switch (edit_action, initial_node) {
+        | (Update(BindingClause, _, _), Some(before)) =>
+          let outside = Id.Set.of_list(Info.ancestors_of(before.info));
+          Info.ancestors_of(new_node.info)
+          |> List.take_while(~f=id => !Id.Set.mem(outside, id))
+          |> List.filter_map(~f=id => {
+               let* exp = Statics.Map.lookup_exp(id, new_info_map);
+               let+ b = DefForm.binding(exp.user_term);
+               Any.rep_id(b.def);
+             });
+        /* Only a clause replacement can replace the binding itself
+           with several headers sharing the old continuation. */
+        | _ => []
         };
       let new_subtree =
         GeneralTreeUtils.subtree_of(
@@ -207,6 +226,7 @@ module Local = {
           ~orig_info_map=new_info_map,
           ~of_pat,
           ~of_def,
+          ~other_defs,
           ~of_body,
         );
       let new_errors = ErrorPrint.all(new_subtree);

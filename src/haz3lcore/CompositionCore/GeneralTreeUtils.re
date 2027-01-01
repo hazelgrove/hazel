@@ -12,6 +12,7 @@ let subtree_of =
       ~orig_info_map: Id.Map.t(Info.t),
       ~of_pat: bool,
       ~of_def: bool,
+      ~other_defs: list(Id.t),
       ~of_body: bool,
     )
     : Statics.Map.t => {
@@ -44,8 +45,10 @@ let subtree_of =
     | Secondary(_) => raise(Failure("Current node is not an expression"))
     };
   let roots =
-    (of_pat ? [pat] : []) @ (of_def ? [def] : []) @ (of_body ? [body] : []);
-  let is_root = List.mem(roots, ~equal=Id.equal);
+    (of_pat ? [pat] : [])
+    @ (of_def ? [def, ...other_defs] : [])
+    @ (of_body ? [body] : []);
+  let is_root = Id.Set.mem(Id.Set.of_list(roots));
   Id.Map.filteri(orig_info_map, ~f=(~key as id, ~data as part) =>
     is_root(id) || List.exists(Info.ancestors_of(part), ~f=is_root)
   );

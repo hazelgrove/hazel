@@ -1313,6 +1313,37 @@ let static_error_tests = (
         );
       },
     ),
+    test_case(
+      "a final theorem cannot hide an earlier clause's type error",
+      `Quick,
+      () => {
+        let code = "let a = 1 in a";
+        let replace = (rhs): Action.Structural.t =>
+          Update(
+            BindingClause,
+            "a",
+            "let a = " ++ rhs ++ " in theorem t = true in",
+          );
+        check_rendered(
+          "valid clauses",
+          "let a = 1 + 1 in theorem t = true in a",
+          apply_and_render(code, replace("1 + 1")),
+        );
+        check_rendered(
+          "untouched definitions and continuation stay outside the check",
+          "let b = true + 2 in let a = 1 + 1 in theorem t = true in true + 3",
+          apply_and_render(
+            "let b = true + 2 in let a = 1 in true + 3",
+            replace("1 + 1"),
+          ),
+        );
+        expect_composition_failure(
+          code,
+          replace("true + 1"),
+          "ill-typed definition before theorem",
+        );
+      },
+    ),
     test_case("update_definition rejects type mismatch", `Quick, () => {
       expect_composition_failure(
         "let a : Int = 1 in a + 1",

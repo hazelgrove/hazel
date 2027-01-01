@@ -4,6 +4,7 @@ let subtree_of:
     ~orig_info_map: Language.Id.Map.t(Language.Statics.Info.t),
     ~of_pat: bool,
     ~of_def: bool,
+    ~other_defs: list(Language.Id.t),
     ~of_body: bool
   ) =>
   Language.Statics.Map.t;
