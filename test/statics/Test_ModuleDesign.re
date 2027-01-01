@@ -4116,6 +4116,7 @@ and reading_at = (scope, path) =>
    for U. That is an error too where the signature says something else of U. */
 let rec takes_another = (scope: list(member), ty: ty): bool =>
   switch (ty) {
+  | Unit
   | Int
   | Bool
   | Implicit => false
