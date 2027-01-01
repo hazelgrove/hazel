@@ -15,9 +15,10 @@ besides, and smaller ones when it fails. `ProgramEdits.re` edits any program as
 a person does, ids kept, and puts probes on it. If a law misses a fault as no
 program or edit has the shape, add the shape there: every law gains it.
 `QCheck_Util.arb_exp_full` draws from the whole expression grammar and `arb_exp`
-larger expressions, most of them ill typed. On both `Test_Statics_Properties`
-checks that statics finishes, that an elaboration has its program's type and
-that each part alone has the type recorded for it.
+can restrict names to make binders and uses meet. `Test_Statics_Properties`
+mixes both with calls to label builtins. It checks that statics covers the
+root, that an elaboration has its program's type and that each part alone has
+the type recorded for it.
 
 The specialized generators keep inputs or relationships that these laws need.
 

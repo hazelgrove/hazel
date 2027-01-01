@@ -77,12 +77,13 @@ let check_probes = (checked, closures, limited, exp) =>
     );
   };
 
-let sample_law = (~quick, ~count, ~closures, name, programs) => {
+let sample_law = (~parts=?, ~quick, ~count, ~closures, name, programs) => {
   open QuickAndSlow;
   let checked = aim(~minimum=count * 9 / 10, "programs with samples");
   let closures = aim(~minimum=closures, "samples with closures");
   let limited = aim(~maximum=count / 10, "step limits");
   law(
+    ~parts?,
     ~quick,
     ~count,
     ~aims=[checked, closures, limited],
@@ -103,7 +104,8 @@ let sample_laws =
   )
   /* Any expressions seldom choose a branch or finish a call. */
   @ sample_law(
-      ~quick=2,
+      ~quick=1,
+      ~parts=30,
       ~count=300,
       ~closures=300,
       "programs that run",
@@ -111,7 +113,7 @@ let sample_laws =
         ...Programs.running,
         shadows: true,
         stuck: true,
-        size: 2,
+        size: QuickAndSlow.is_quick_run ? 1 : 2,
       }),
     );
 

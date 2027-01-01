@@ -2389,18 +2389,20 @@ let show_vars_in_tests = {
   );
 };
 
+/* A type compared to itself has no differences. */
+let diff_identity = typ => List.is_empty(Typ.diff(typ, typ));
+
 let diff_tests = (
   "Typ.diff",
-  [
-    QCheck_alcotest.to_alcotest(
-      QCheck.Test.make(
-        ~name="diff identity",
-        ~count=1000,
-        QCheck_Util.arb_typ(~minimal_idents=true, 7),
-        typ =>
-        List.is_empty(Typ.diff(typ, typ))
-      ),
-    ),
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=1000,
+    ~slow_cases=QCheck_Util.arb_typ_full(),
+    "diff identity",
+    QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
+    diff_identity,
+  )
+  @ [
     test_case(
       "diff pairs repeated signature names in order within each namespace",
       `Quick,
@@ -6239,7 +6241,8 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
     QuickAndSlow.aim(~maximum=60, "not asked for a meet: a label twice");
   let order_law =
     QuickAndSlow.law(
-      ~quick=20,
+      ~quick=10,
+      ~parts=5,
       ~count=500,
       ~aims=[strict, unordered, repeated],
       "precision is an order, a name in any form has the place of its definition",

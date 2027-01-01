@@ -1601,7 +1601,7 @@ let pattern_scopes = {
     oneof([
       pure("$hole"),
       pure("foo"),
-      map(x => "$h" ++ x, MenhirParser.AST.gen_ident(~minimal_idents=false)),
+      map(x => "$h" ++ x, MenhirParser.AST.gen_ident),
     ]);
   let* (before, after, suffix) =
     oneof_list([("let ", " = 1 in ", ""), ("case 1 | ", " => ", " end")]);

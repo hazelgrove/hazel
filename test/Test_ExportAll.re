@@ -437,10 +437,14 @@ let pad_text = (pad: ScratchMode.Scratchpad.t) =>
   | Drv(_) => fail("expected code")
   };
 
-let share_roundtrip =
+let share_roundtrip = {
+  let skipped = QuickAndSlow.aim("texts with no fast parse to share");
   QuickAndSlow.law(
-    ~quick=10,
+    ~aims=[skipped],
+    ~quick=5,
     ~count=200,
+    ~slow_cases=
+      QCheck.pair(Test_MenhirFuzz.arb_fuzzed_full(), QCheck.int_bound(3)),
     "a share link keeps all the text and reopens its scratchpad",
     QCheck.pair(Test_MenhirFuzz.arb_fuzzed, QCheck.int_bound(3)),
     (((text, choices), lines)) => {
@@ -450,7 +454,7 @@ let share_roundtrip =
         ++ String.make(lines, '\n');
       let seg =
         FastParse.of_text(~root=Exp, text)
-        |> Option.value_or_thunk(~default=() => QCheck.assume_fail());
+        |> Option.value_or_thunk(~default=() => QuickAndSlow.discard(skipped));
       let pad = code_pad("Mine", seg);
       let empty: ScratchMode.Model.t = {
         current: 0,
@@ -480,6 +484,7 @@ let share_roundtrip =
       true;
     },
   );
+};
 
 let truncated_share = () =>
   with_query("name=Bad&share=100%25", () =>

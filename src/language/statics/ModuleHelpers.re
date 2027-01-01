@@ -22,6 +22,13 @@ let is_module_dot = (m, id) =>
   | _ => false
   };
 
+type path_expression = {
+  ctx: Ctx.t,
+  exp: Exp.t,
+  no_paths: list(Typ.t),
+  unstable: StaticsBase.Map.t => list(Typ.t),
+};
+
 /* Check calls with the expression rule. Keep every occurrence id, so
    a mismatch belongs to the argument, including inside a nested call.
    A seal creates a new owner, even if the sealed module has a name. */
@@ -35,7 +42,33 @@ let as_expression = (ctx, path: Typ.t) => {
     dots := [p, ...dots^];
     p;
   };
-  let view = t => !Typ.hides_members(ctx, TypeDecl.close(ctx, t));
+  /* Neither may be in a stable path, and the rest is still checked: a view that
+     hides members, which is checked in its place, and what is no path, for which
+     a hole stands. */
+  let hiding = ref([]);
+  let view = (p: Typ.t) => {
+    switch (p.term) {
+    | Path(Narrow(_, t))
+        when Typ.hides_members(ctx, TypeDecl.close(ctx, t)) =>
+      hiding := [p, ...hiding^]
+    /* The view hides nothing, or [p] is no view. */
+    | _ => ()
+    };
+    p;
+  };
+  let no_paths = ref([]);
+  let other = (p: Typ.t) =>
+    if (phys_equal(p, path)) {
+      Error(p);
+    } else {
+      no_paths := [p, ...no_paths^];
+      Ok(
+        {
+          annotation: p.annotation,
+          term: EmptyHole,
+        }: Exp.t,
+      );
+    };
   /* After a module has stepped, an earlier item binds a path root
      only. Make it available to the expression checker just for this
      path, including a call's argument as well as its function. */
@@ -59,13 +92,19 @@ let as_expression = (ctx, path: Typ.t) => {
     };
     written;
   };
-  Result.map(TypWalk.as_expression(~root, ~dot, ~view, path), ~f=e =>
-    (
-      in_path^,
-      e,
-      m => List.find(dots^, ~f=t => !is_module_dot(m, Typ.rep_id(t))),
-    )
-  );
+  TypWalk.as_expression(~root, ~dot, ~view, ~other, path)
+  |> Result.map(~f=exp =>
+       {
+         ctx: in_path^,
+         exp,
+         no_paths: no_paths^,
+         unstable: m =>
+           hiding^
+           @ Option.to_list(
+               List.find(dots^, ~f=t => !is_module_dot(m, Typ.rep_id(t))),
+             ),
+       }
+     );
 };
 
 let root_co_ctx = (ctx: Ctx.t, ~id: Id.t, x: TyVar.t): CoCtx.t =>

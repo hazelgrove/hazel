@@ -542,7 +542,12 @@ module Rules = {
     | [_, ..._] =>
       QCheck.Gen.(
         list_size(
-          int_bound(min(4, List.length(targets))),
+          /* Full-syntax draws often have just one free name. Give it a
+             binding even then. Closed terms still draw empty environments. */
+          int_range(
+            List.is_empty(free) ? 0 : 1,
+            min(4, List.length(targets)),
+          ),
           oneof_list(targets) >>= (x => map(v => (x, v), value_for(x))),
         )
         |> map(entries =>
@@ -1237,7 +1242,8 @@ module Scoping = {
         "put a name into the function that it names",
       );
     QuickAndSlow.law(
-      ~quick=200,
+      ~quick=120,
+      ~parts=2,
       ~count=2000,
       ~aims=[needed_rename, recursive],
       "Substitution captures no name it inserts and leaves none behind",

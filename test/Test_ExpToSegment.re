@@ -4482,7 +4482,39 @@ module AfterAngle = {
 
 let property_tests = (
   "Round-Trip: Property",
-  arb_segment_fixpoint @ arb_perturbed_fixpoint @ AfterAngle.tests,
+  arb_segment_fixpoint
+  @ arb_perturbed_fixpoint
+  @ AfterAngle.tests
+  @ [
+    test_case("Literal arguments keep their molds when printed", `Quick, () =>
+      List.iter(
+        [
+          "x:x(0)",
+          {|():x("abc")|},
+          "fun x:T(true) -> x",
+          "let x:T(1e3) = y in x",
+          "x : T -> U( 007 )",
+          "x:T(f(0))",
+          "type t = F(0).t in x",
+          "(x:T)(0)",
+          "x:T(a)",
+        ],
+        ~f=text => {
+          let seg =
+            Settle.type_text(
+              ~auto_indent=false,
+              Token.to_list(text),
+              Zipper.init(),
+              ~root=Exp,
+            )
+            |> Option.value_exn
+            |> Zipper.unselect_and_zip(~erase_buffer=true);
+          check(string, "as typed", text, print_seg(seg));
+          check(bool, text, true, exact_print_is_identity(seg));
+        },
+      )
+    ),
+  ],
 );
 
 /* pad_ids: padding/replacement ids must be derived, not minted —
@@ -7004,25 +7036,32 @@ let negative_numbers = {
         return(ZeroSpelledMinus),
       ])
     );
-  let cases = size =>
+  let cases = (~fuel, ~size) =>
     QCheck.triple(
       QCheck.make(gen_number),
       QCheck.pair(
         QCheck.int_bound(999),
         QCheck.oneof_list([Alone, Called, Negated]),
       ),
-      QCheck_Util.arb_exp(~minimal_idents=true, size),
+      QCheck_Util.arb_exp_full(~fuel, ~size, ()),
     );
+  let no_place = QuickAndSlow.aim("programs without a position for a number");
   QuickAndSlow.law(
+    ~aims=[no_place],
     ~quick=12,
     ~count=600,
-    ~slow_cases=cases(5),
+    ~slow_cases=cases(~fuel=5, ~size=10),
     "a negative number keeps its minus wherever it stands",
-    cases(3),
+    cases(~fuel=2, ~size=5),
     ((n, (place, use), program)) => {
+      let program = QCheck_Util.for_printing(program);
       open IdTagged.FreshGrammar;
       let (_, places) =
         replace_at(-1, ~exp=Exp.var("w"), ~pat=Pat.var("w"), program);
+      /* The root alone may be a deferral. It must keep its argument slot. */
+      if (places == 0) {
+        QuickAndSlow.discard(no_place);
+      };
       let at = place mod places;
       List.for_all(written, ~f=((name, print)) =>
         negative_number_keeps_its_minus(print, program, ~at, ~use, n)
@@ -7070,12 +7109,13 @@ let arb_module_program: QCheck.arbitrary(string) =
   );
 
 /* What stands after the dot: half the time a leaf, as a name is where the
-   parentheses matter most and a term of size 3 is seldom one. */
+   parentheses matter most and a compound term is seldom one. */
 let arb_projected: QCheck.arbitrary(Exp.t) =
   QCheck.oneof([
-    QCheck_Util.arb_exp(~minimal_idents=true, 0),
-    QCheck_Util.arb_exp(~minimal_idents=true, 3),
-  ]);
+    QCheck_Util.arb_exp_full(~fuel=0, ~size=0, ()),
+    QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
+  ])
+  |> QCheck.map(QCheck_Util.for_printing);
 
 /* The names that the text binds with `module`. */
 let module_names = (text: string): list(string) =>

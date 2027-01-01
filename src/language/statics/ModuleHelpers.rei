@@ -1,8 +1,17 @@
 /* Module exports and the expectations supplied by a closed signature. */
 
-let as_expression:
-  (Ctx.t, Typ.t) =>
-  result((Ctx.t, Exp.t, StaticsBase.Map.t => option(Typ.t)), Typ.t);
+type path_expression = {
+  ctx: Ctx.t,
+  exp: Exp.t,
+  /* The parts that are no path. In [exp] a hole stands for each, so they are
+     still to be checked. */
+  no_paths: list(Typ.t),
+  /* The parts that no stable path has, once [exp] is checked: a dot that takes no
+     member of a module, and a view that hides members. */
+  unstable: StaticsBase.Map.t => list(Typ.t),
+};
+/* An error if the whole of it is no path. */
+let as_expression: (Ctx.t, Typ.t) => result(path_expression, Typ.t);
 
 /* What the root of a type path, [x] in `x.T`, uses: the module it names, if it
    names one and not a type. */

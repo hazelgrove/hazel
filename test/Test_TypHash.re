@@ -383,6 +383,10 @@ let consistency_law = {
     ~quick=30,
     ~count=1500,
     ~aims=[direct, deferred, compared, near],
+    ~slow_cases={
+      let types = QCheck.oneof([arb, QCheck_Util.arb_typ_full()]);
+      QCheck.triple(types, types, QCheck.nat_small);
+    },
     "the remembered consistency answer is the direct one, both ways",
     QCheck.triple(arb, arb, QCheck.nat_small),
     ((x, y, n)) => {
