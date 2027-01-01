@@ -548,6 +548,199 @@ let hidden_text_only_lesson_cursor =
     remaining_cursor(run(after_paste, lesson(with_editor)));
   });
 
+let impl_grading_jump =
+  TestStore.with_clean_store(() => {
+    open Test_SaveLeft;
+    module H = Virtual_dom_test_helpers.Node_helpers;
+    let fib =
+      List.findi_exn(ExerciseSettings.exercises, ~f=(_, spec) =>
+        switch (spec) {
+        | Code(s) => String.equal(s.title, "Recursive Fibonacci")
+        | Derivation(_)
+        | Theorem(_) => false
+        }
+      )
+      |> fst;
+    let code_model = (h: History.Model.t) =>
+      switch (h.current.editors) {
+      | Exercises(m) =>
+        switch (ExercisesMode.Model.get_current(m)) {
+        | Code(e) => e
+        | Derivation(_)
+        | Theorem(_) => fail("expected code")
+        }
+      | Scratch(_)
+      | Documentation(_)
+      | Config(_)
+      | Tutorial(_) => fail("expected exercises")
+      };
+    let page =
+      run_all(
+        open_in(Exercises) |> instructor_mode(true),
+        [exercise(fib), answer(`Code)],
+      )
+      |> History.Update.calculate(
+           ~schedule_action=_ => (),
+           ~is_edited=false,
+           ~dynamics=true,
+         );
+    let e = code_model(page);
+    let term = CodeExercise.stitch_term(e.editors).hidden_tests.term;
+    let statics =
+      Haz3lcore.CachedStatics.init_from_term(
+        ~settings,
+        ~is_dynamic_term=false,
+        term,
+      );
+    let inner =
+      switch (
+        Evaluator.evaluate_and_limit(
+          ~step_limit=1000000,
+          ~env=Builtins.env_init,
+          statics.elaborated,
+        )
+      ) {
+      | StepLimitExceeded => fail("fibonacci hidden tests ran out of steps")
+      | LimitedCompleted((result, state)) =>
+        ProgramResult.{
+          result,
+          state,
+        }
+      };
+    let graded =
+      run(
+        page,
+        Editors(
+          Exercises(
+            Exercise(
+              Editor(
+                HiddenTests,
+                ResultAction(UpdateResult(ResultOk(inner))),
+              ),
+            ),
+          ),
+        ),
+      )
+      |> History.Update.calculate(
+           ~schedule_action=_ => (),
+           ~is_edited=false,
+           ~dynamics=true,
+         );
+    let render_and_click = (h: History.Model.t, ~selector, ~index) => {
+      let actions = ref([]);
+      let push = a =>
+        Ui_effect.of_sync_fun(() => actions := actions^ @ [a], ());
+      let globals = {
+        ...h.current.globals,
+        inject_global: a => push(Page.Update.Globals(a)),
+      };
+      let selection =
+        switch (h.current.selection) {
+        | Exercises(Code(s)) => Some(s)
+        | Exercises(Derivation(_) | TheoremExercise(_))
+        | Scratch(_)
+        | Tutorial(_)
+        | Configuration(_)
+        | Assistant => None
+        };
+      let view =
+        Virtual_dom.Vdom.Node.div(
+          CodeExerciseMode.View.view(
+            ~globals,
+            ~signal=
+              fun
+              | MakeActive(s) =>
+                push(Page.Update.MakeActive(Exercises(Code(s)))),
+            ~inject=a => push(Page.Update.Editors(Exercises(Exercise(a)))),
+            ~inject_explainthis=a => push(Page.Update.ExplainThis(a)),
+            ~selection,
+            code_model(h),
+          ),
+        )
+        |> H.unsafe_convert_exn;
+      let panel =
+        H.select(view, ~selector=".cell")
+        |> List.find_exn(~f=node =>
+             String.is_substring(
+               H.to_string_html(node),
+               ~substring="Implementation Grading",
+             )
+           );
+      let targets = H.select(panel, ~selector);
+      H.User_actions.click_on(List.nth_exn(targets, index));
+      actions^;
+    };
+    let hidden_zipper = h =>
+      code_model(h).editors.hidden_tests.tests.state.zipper;
+    let initial_zipper = hidden_zipper(graded);
+    /* Clicking a row selects Hidden Tests and moves its caret to that test. */
+    let row_actions =
+      render_and_click(graded, ~selector=".test-report", ~index=1);
+    check(
+      bool,
+      "row click emits an action",
+      true,
+      !List.is_empty(row_actions),
+    );
+    let after_row = run_all(graded, row_actions);
+    check(
+      bool,
+      "row click selects HiddenTests",
+      true,
+      Poly.equal(
+        after_row.current.selection,
+        Editors.Selection.Exercises(Code(Cell(HiddenTests, MainEditor))),
+      ),
+    );
+    check(
+      bool,
+      "row click moves HiddenTests caret",
+      false,
+      Haz3lcore.Zipper.equal(initial_zipper, hidden_zipper(after_row)),
+    );
+    /* Clicking a test bar segment also selects Hidden Tests and moves its caret. */
+    let bar_actions =
+      render_and_click(after_row, ~selector=".test-bar .segment", ~index=2);
+    let after_bar = run_all(after_row, bar_actions);
+    check(
+      bool,
+      "test bar click moves HiddenTests caret",
+      false,
+      Haz3lcore.Zipper.equal(
+        hidden_zipper(after_row),
+        hidden_zipper(after_bar),
+      ),
+    );
+    /* Turning instructor mode off moves selection back to YourImpl. */
+    let student = instructor_mode(false, after_bar);
+    check(
+      bool,
+      "hiding HiddenTests returns selection to YourImpl",
+      true,
+      Poly.equal(
+        student.current.selection,
+        Editors.Selection.Exercises(Code(Cell(YourImpl, MainEditor))),
+      ),
+    );
+    /* In student mode, clicking hidden test rows or bar segments does nothing. */
+    check(
+      int,
+      "student row click is ignored",
+      0,
+      List.length(
+        render_and_click(student, ~selector=".test-report", ~index=0),
+      ),
+    );
+    check(
+      int,
+      "student test bar click is ignored",
+      0,
+      List.length(
+        render_and_click(student, ~selector=".test-bar .segment", ~index=0),
+      ),
+    );
+  });
+
 let removed_cursor =
   TestStore.with_clean_store(() => {
     open Test_SaveLeft;
@@ -589,6 +782,11 @@ let tests = (
   "ExerciseGrades",
   [
     test_case("delete selected mutant", `Quick, removed_cursor),
+    test_case(
+      "click implementation grading row and bar",
+      `Quick,
+      impl_grading_jump,
+    ),
     test_case(
       "hide selected tests",
       `Quick,
