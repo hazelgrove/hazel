@@ -17,6 +17,16 @@ let mk_explanation:
     ExplainThisModel.t
   ) =>
   (Util.WebUtil.Node.t, ColorSteps.t);
+let example_view:
+  (
+    ~globals: Globals.t,
+    ~inject: ExplainThisUpdate.update => Ui_effect.t(unit),
+    ~group_id: ExplainThisForm.group_id,
+    ~form_id: ExplainThisForm.form_id,
+    ~examples: list(ExplainThisForm.example),
+    ~model: ExplainThisModel.t
+  ) =>
+  list(Util.WebUtil.Node.t);
 type doc = {
   group: ExplainThisForm.group,
   form: ExplainThisForm.form,

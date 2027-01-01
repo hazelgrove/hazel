@@ -7,6 +7,7 @@ let edited = (m: History.Model.t) =>
 
 let steps = QuickAndSlow.aim(~minimum=100, "edited segments");
 let aim = QuickAndSlow.aim(~minimum=1);
+let opened = aim("printed invocations");
 let copied = aim("copy");
 let cut = aim("cut");
 let pasted = aim("text pastes");
@@ -29,15 +30,22 @@ let count_action =
   | Edit(_)
   | Tab => ();
 
+let check_edit = after => {
+  let syntax = edited(after);
+  MeasuredOnce.check(~measured=syntax.measured, syntax.segment);
+  QuickAndSlow.reach(steps);
+  /* Printer.of_zipper measures another segment with the projectors open. */
+  if (!Id.Map.is_empty(syntax.projectors)) {
+    let source = Zipper.unselect_and_zip(~erase_buffer=true, zipper(after));
+    MeasuredOnce.check(Printer.invocations(source));
+    QuickAndSlow.reach(opened);
+  };
+};
+
 let after_every_key = keys => {
   run(
     ~attempt=count_action,
-    ~observe=
-      (_, _, _, after) => {
-        let syntax = edited(after);
-        MeasuredOnce.check(~measured=syntax.measured, syntax.segment);
-        QuickAndSlow.reach(steps);
-      },
+    ~observe=(_, _, _, after) => check_edit(after),
     keys,
   );
   true;
@@ -97,6 +105,7 @@ let edits =
     ~count=100,
     ~aims=[
       steps,
+      opened,
       copied,
       cut,
       pasted,
@@ -109,10 +118,11 @@ let edits =
     ~slow_cases=
       QCheck.make(
         ~print=show,
+        ~shrink,
         histories_of(~slide=slide_slice(~max_lines=25), ()),
       ),
     "measured_once after every key",
-    QCheck.make(~print=show, short_histories),
+    QCheck.make(~print=show, ~shrink, short_histories),
     after_every_key,
   );
 
@@ -445,10 +455,14 @@ let examples = (~speed=`Slow, name, visit) =>
     () => {
       let count = ref(0);
 
-      visit(seg => {
-        MeasuredOnce.check(seg);
+      let check = (~measured=?, seg) => {
+        MeasuredOnce.check(~measured?, seg);
         incr(count);
-      });
+      };
+      Code.observing(
+        (seg, measured) => check(~measured, seg),
+        ~f=() => visit(seg => check(seg)),
+      );
       Printf.printf("%d segments\n", count^);
 
       Alcotest.(check(bool))("drew examples", true, count^ > 0);
@@ -540,30 +554,91 @@ let derivations = {
   );
 };
 
-let builtins =
+let lesson = (spec: Tutorial.spec) => {
+  let model =
+    TutorialMode.Model.of_spec(
+      ~settings=globals.settings.core,
+      ~instructor_mode=false,
+      spec,
+    )
+    |> TutorialMode.Update.calculate(
+         ~settings=globals.settings.core,
+         ~autoprobe_mode=Off,
+         ~is_edited=true,
+         ~schedule_action=_ =>
+         ()
+       );
+  ignore(
+    TutorialMode.View.view(
+      ~globals,
+      ~signal=_ => Ui_effect.Ignore,
+      ~inject=_ => Ui_effect.Ignore,
+      ~inject_explainthis=_ => Ui_effect.Ignore,
+      ~selection=None,
+      ~is_first=false,
+      ~is_last=false,
+      model,
+    ),
+  );
+  TutorialReferencePanel.of_lesson(spec)
+  |> Option.iter(~f=context =>
+       ignore(
+         TutorialReferencePanel.view(
+           ~globals,
+           ~explain_this_inject=_ => Ui_effect.Ignore,
+           ~editor=model.cells.user_impl.editor,
+           context,
+         ),
+       )
+     );
+};
+
+let static_probes = () => {
+  let (one, _) = Test_TypeProjToggle.probe_on_one("let x : Bool = 1 in x");
+  List.iter(["Expected", "Self", "Dynamic"], ~f=model =>
+    ignore(Test_TypeProj.reading(InfoExp(one), model))
+  );
+};
+
+let repeated_livelit = trigger =>
   Alcotest.test_case(
-    "built-in context",
-    `Slow,
+    "expand twice " ++ trigger,
+    `Quick,
     () => {
-      let count = ref(0);
-      Code.observing(
-        (seg, measured) => {
-          MeasuredOnce.check(~measured, seg);
-          incr(count);
-        },
-        ~f=
-          () =>
-            ignore(
-              ContextInspector.ctx_view(
-                ~globals,
-                Language.Builtins.ctx_init(Some(Int)),
-              ),
-            ),
+      let expansions = ref(0);
+      run(
+        ~attempt=_ => (),
+        ~observe=
+          (_, _, _, after) => {
+            check_edit(after);
+            expansions := Id.Map.length(edited(after).projectors);
+          },
+        [Edit(Paste("=")), Edit(Paste(trigger)), Edit(Paste(trigger))],
       );
-      Printf.printf("%d segments\n", count^);
-      Alcotest.(check(bool))("drew built-in types", true, count^ > 0);
+      Alcotest.(check(int))("both livelits expanded", 2, expansions^);
     },
   );
+
+/* Load every source editor, including the judgments of saved derivations. */
+let bundled = () => {
+  let count = ref(0);
+  let visit = z => {
+    let syntax = CachedSyntax.init(z);
+    MeasuredOnce.check(~measured=syntax.measured, syntax.segment);
+    incr(count);
+  };
+  List.iter(Init.documentation_slides, ~f=((_, p)) =>
+    visit(PersistentZipper.unpersist(p, ~root=Exp))
+  );
+  List.iter(Test_FastParseCorpus.bundled_exercise_editors(), ~f=((_, z)) =>
+    visit(z)
+  );
+  List.iter(TutorialText.all(), ~f=spec =>
+    ignore(Tutorial.map(spec, visit, visit))
+  );
+  Printf.printf("%d source editors\n", count^);
+  Alcotest.(check(bool))("loaded editors", true, count^ > 0);
+};
 
 let tests = (
   "MeasuredOnce",
@@ -571,7 +646,10 @@ let tests = (
   @ edits
   @ programs
   @ [
-    examples("Explain This forms and examples", ExplainExamples.visit),
+    examples(
+      "Explain This forms and examples",
+      ExplainExamples.visit(~globals),
+    ),
     examples(
       ~speed=`Quick,
       "derivation documentation",
@@ -599,5 +677,20 @@ let tests = (
     ),
   ]
   @ derivations
-  @ [builtins],
+  @ [
+    examples("built-in context", _ =>
+      ignore(
+        ContextInspector.ctx_view(
+          ~globals,
+          Language.Builtins.ctx_init(Some(Int)),
+        ),
+      )
+    ),
+    examples("tutorial cells and embedded examples", _ =>
+      with_fake_dom(() => List.iter(TutorialText.all(), ~f=lesson))
+    ),
+    examples("type projector readings", _ => static_probes()),
+  ]
+  @ List.map(livelit_triggers, ~f=repeated_livelit)
+  @ [Alcotest.test_case("bundled source editors", `Slow, bundled)],
 );

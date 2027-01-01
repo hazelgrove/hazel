@@ -137,9 +137,9 @@ let other_groups = () => {
   ];
 };
 
-let visit = check => {
+let visit = (~globals, check) => {
   let examples = Hash_set.Poly.create();
-  let form = (form: form) => {
+  let form = (group_id, form: form) => {
     check(form.syntactic_form);
     List.iter(
       form.examples,
@@ -152,12 +152,23 @@ let visit = check => {
         check(seg);
       },
     );
+    /* Draw the embedded cells too, including their evaluated results. */
+    ignore(
+      ExplainThis.example_view(
+        ~globals,
+        ~inject=_ => Ui_effect.Ignore,
+        ~group_id,
+        ~form_id=form.id,
+        ~examples=form.examples,
+        ~model=ExplainThisModel.init,
+      ),
+    );
   };
   let menu = List.iter(~f=((_, seg)) => check(seg));
   Test_ExplainThis.over_corpus_docs((_, d) => [d])
   |> List.iter(~f=(d: ExplainThis.doc) => {
        menu(d.options);
-       form(d.form);
+       form(d.group.id, d.form);
      });
   List.iter(
     other_groups(),
@@ -165,7 +176,7 @@ let visit = check => {
       let (_, options) =
         ExplainThisModel.get_form_and_options(group, ExplainThisModel.init);
       menu(options);
-      List.iter(group.forms, ~f=form);
+      List.iter(group.forms, ~f=form(group.id));
     },
   );
   /* Two integer let examples even share their id and message. This
