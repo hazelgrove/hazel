@@ -1122,10 +1122,20 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
       |> Option.bind(~f=MatchedTyp.arrow(part.scope))
       |> Option.map(~f=((input, _)) => (part, input))
     );
-  let at_entry = (inputs, i) =>
-    List.filter_map(inputs, ~f=((part, ty)) =>
-      entry_in(i, part.scope, ty) |> Option.map(~f=((_, ty)) => (part, ty))
-    );
+  /* Index each candidate once, even for a wide tuple. A shorter
+     candidate stops constraining the remaining entries. */
+  let inputs_by_entry = inputs => {
+    let products =
+      List.filter_map(inputs, ~f=((part, ty)) =>
+        Option.map(entries_of(part.scope, ty), ~f=ts =>
+          (part, Array.of_list(ts))
+        )
+      );
+    i =>
+      List.filter_map(products, ~f=((part, ts)) =>
+        i < Array.length(ts) ? Some((part, ts[i])) : None
+      );
+  };
   let takes_argument = (inputs, { scope, _ } as part, place) => {
     let expected = List.Assoc.find(inputs, part, ~equal=phys_equal);
     switch (expected, typ_in(part, place)) {
@@ -1376,9 +1386,10 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
               switch (List.Assoc.find(names^, inputs, ~equal)) {
               | Some(result) => result
               | None =>
+                let at_entry = inputs_by_entry(inputs);
                 let (near, xs) =
                   List.mapi(es, ~f=(i, e) =>
-                    argument(at_entry(inputs, i), TupleEntry.value(e))
+                    argument(at_entry(i), TupleEntry.value(e))
                   )
                   |> List.unzip;
                 let result = (
