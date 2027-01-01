@@ -1026,6 +1026,10 @@ let decide =
       | TyAlias(ty_pat, ty_def, _body) =>
         let def_id = IdTagged.rep_id(Grammar.written(ty_def));
         switch (TPat.unwrap_parens(ty_pat).term) {
+        | Nonrec(_) =>
+          Prose(
+            "This type definition sees only the names in scope before it.",
+          )
         | Param(head, params) =>
           get_message(
             TyAliasExp.param_tyalias_exps(
@@ -2008,6 +2012,8 @@ let decide =
           ~param_ids=List.map(~f=IdTagged.rep_id, params),
         ),
       )
+    | Nonrec(_) =>
+      Prose("This type definition sees only the names in scope before it.")
     | Tuple(tps) =>
       get_message(
         TupleTPat.tuple_tpats(~binder_ids=List.map(~f=IdTagged.rep_id, tps)),

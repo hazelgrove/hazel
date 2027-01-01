@@ -200,7 +200,7 @@ let is_some_hidden = path =>
    what is left. */
 let some_hidden = (~ended=Fn.id, ctx, path): t => {
   let typ =
-    path_value_type(ctx, path)
+    TypNormal.path_value_type(ctx, path)
     |> Option.value_map(~default=temp(Unknown(Internal)), ~f=ended);
   temp(
     Path(

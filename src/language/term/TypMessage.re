@@ -42,6 +42,7 @@ let rec needs_parens = (ty: t): bool =>
 let rec pretty_print_tvar = (tv: TPat.t): string =>
   switch (IdTagged.term_of(tv)) {
   | Var(x) => TyVar.written(x)
+  | Nonrec(inner) => "nonrec " ++ pretty_print_tvar(inner)
   | Param(head, params) =>
     pretty_print_tvar(head)
     ++ "("

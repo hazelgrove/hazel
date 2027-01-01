@@ -1227,11 +1227,21 @@ in 1|},
     ),
     /* Normalization stops at its cap without raising, so a loop between
        aliases shows only in the type it leaves. */
-    test_case("A type that is only an alias of itself is unknown", `Quick, () =>
+    test_case("A re-export without an outer definition is unknown", `Quick, () =>
       alco_check(
         "(()) @< ? >",
         Exp.(typ_ap(parens(tuple([])), Typ.unknown(Internal))),
         dhexp_of_uexp(parse_exp("type x = x in (()) @< x >")),
+      )
+    ),
+    test_case(
+      "A literal re-export elaborates to the previous type", `Quick, () =>
+      alco_check(
+        "(()) @< Int >",
+        parse_exp("(()) @< Int >"),
+        dhexp_of_uexp(
+          parse_exp("type x = Int in type x = x in (()) @< x >"),
+        ),
       )
     ),
     test_case("An alias of an alias of an unbound name", `Quick, () =>

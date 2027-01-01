@@ -172,6 +172,7 @@ let rec bind_tpat_abstract =
         ~f=bind_tpat_abstract(~site, ~skip_base),
       );
     (ctx, (Tuple(tps): TPat.term) |> rewrap);
+  | Nonrec(_)
   | Param(_, _)
   | Invalid(_)
   | EmptyHole
@@ -333,6 +334,7 @@ let under_binder = (ctx: Ctx.t, tp: TPat.t, body: t): (Ctx.t, TPat.t, t) => {
         );
       (ctx, (Tuple(List.rev(rev_tps)): TPat.term) |> rewrap, body);
     | Var(_)
+    | Nonrec(_)
     | Param(_, _)
     | Invalid(_)
     | EmptyHole
@@ -519,6 +521,9 @@ let bind_member_params = (ctx: Ctx.t, tp: TPat.t): (Ctx.t, TPat.t) => {
   let rec go = (tp: TPat.t): (Ctx.t, TPat.t) => {
     let (term, rewrap) = IdTagged.unwrap(tp);
     switch (term) {
+    | Nonrec(inner) =>
+      let (ctx, inner) = go(inner);
+      (ctx, (Nonrec(inner): TPat.term) |> rewrap);
     | Parens(inner) =>
       let (ctx, inner) = go(inner);
       (ctx, (Parens(inner): TPat.term) |> rewrap);
@@ -615,8 +620,9 @@ let keep_written =
   );
 
 /* The parameters of the declaration that [tp] is the head of, and its name. */
-let head_and_params = (tp: TPat.t): (TPat.t, list(TPat.t)) =>
+let rec head_and_params = (tp: TPat.t): (TPat.t, list(TPat.t)) =>
   switch (TPat.unwrap_parens(tp).term) {
+  | Nonrec(inner) => head_and_params(inner)
   | Param(head, params) => (head, params)
   | Var(_)
   | Tuple(_)
@@ -679,6 +685,33 @@ let keep_values_written = (ctx: Ctx.t, names: list(Var.t)): Ctx.t =>
     )
   );
 
+/* Each written equation can use the first local declaration further
+   down. In a hole those names stay written until statics reaches it.
+   Add just the missing bindings, preserving preceding paths. */
+let forward_scope = (~by_site=false, heads) => {
+  let types =
+    List.fold_right(heads, ~init=Ctx.TyVarMap.empty, ~f=(tp, types) =>
+      switch (TPat.alias_head(tp)) {
+      | Some((x, head, _)) when !Ctx.is_base_typ(x) =>
+        let key = TyVar.of_written(TyVar.written(x));
+        let name = by_site ? TPat.declared_name(head, x) : x;
+        Ctx.TyVarMap.set(types, ~key, ~data=(name, head));
+      | Some(_)
+      | None => types
+      }
+    );
+  (ctx, def) =>
+    List.fold(TypWalk.type_dependencies(def), ~init=ctx, ~f=(ctx, x) =>
+      switch (Ctx.TyVarMap.find(types, x)) {
+      | Some((name, head))
+          when !by_site || Option.is_none(Ctx.lookup_tvar(ctx, name)) =>
+        bind_named(ctx, ~name, head, Abstract)
+      | Some(_)
+      | None => ctx
+      }
+    );
+};
+
 /* What is done with the types in an expression, each where ctx has the names
    that the expression itself binds above it. */
 type in_exp = {
@@ -686,7 +719,7 @@ type in_exp = {
   /* The name of a `typfun`. */
   f_binder: (Ctx.t, TPat.t) => Ctx.t,
   /* The declaration `type tp = def`, and ctx below it. */
-  f_decl: (Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t),
+  f_decl: (~forward: Ctx.t => Ctx.t, Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t),
 };
 /* The names are in scope where statics has them: a variable of a pattern in
    the parts of the pattern after it too, and a function's in the function. */
@@ -706,7 +739,7 @@ let map_types_in_exp =
       let ctx = f_binder(ctx, tp);
       (TypFun(tp, go(ctx, body), name): TermBase.Exp.term) |> rewrap;
     | TyAlias(tp, def, body) =>
-      let (ctx, tp, def) = f_decl(ctx, tp, def);
+      let (ctx, tp, def) = f_decl(~forward=Fn.id, ctx, tp, def);
       (TyAlias(tp, def, go(ctx, body)): TermBase.Exp.term) |> rewrap;
     | Fun(p, body, typ, name) =>
       let (below, p) = pat(ctx, p);
@@ -732,13 +765,15 @@ let map_types_in_exp =
       let scrut = go(ctx, scrut);
       (Match(scrut, List.map(rules, ~f=rule)): TermBase.Exp.term) |> rewrap;
     | Module(items) =>
-      let (_, items) = List.fold_map(items, ~init=ctx, ~f=item);
+      let heads = List.map(TermBase.module_equations(items), ~f=fst);
+      let ahead = forward_scope(heads);
+      let (_, items) = List.fold_map(items, ~init=ctx, ~f=item(~ahead));
       (Module(items): TermBase.Exp.term) |> rewrap;
     /* The forms above are the ones that bind type variables or values. */
     | _ => continue(exp)
     };
   }
-  and item = (ctx, item: TermBase.Mod.t): (Ctx.t, TermBase.Mod.t) => {
+  and item = (~ahead, ctx, item: TermBase.Mod.t): (Ctx.t, TermBase.Mod.t) => {
     let (term, rewrap) = IdTagged.unwrap(item);
     let map = () =>
       TermBase.Mod.map_term(
@@ -748,7 +783,8 @@ let map_types_in_exp =
       );
     switch (term) {
     | ModType(tp, def) =>
-      let (ctx, tp, def) = f_decl(ctx, tp, def);
+      let (ctx, tp, def) =
+        f_decl(~forward=c => ahead(c, def), ctx, tp, def);
       (ctx, (ModType(tp, def): TermBase.Mod.term) |> rewrap);
     | ModLet(p, def) =>
       let (below, p, def) = binding(ctx, p, def);

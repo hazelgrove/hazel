@@ -415,32 +415,6 @@ let meet_type_provenance =
   | (SynSwitch, SynSwitch) => SynSwitch
   };
 
-let rec strip_wrappers = (ty: t): t =>
-  switch (written_term(ty)) {
-  | Parens(ty)
-  | Projector(_, ty) => strip_wrappers(ty)
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | List(_)
-  | Arrow(_)
-  | Sum(_)
-  | Prod(_)
-  | Deferral
-  | Label(_)
-  | Rec(_)
-  | Poly(_)
-  | Path(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | TypAbs(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | Sig(_)
-  | TypeMember(_) => ty
-  };
-
 /* A module root or a sum constructor can be spelled with a token
    that the type parser already read as a built-in type. */
 let name_token = (term: term) =>

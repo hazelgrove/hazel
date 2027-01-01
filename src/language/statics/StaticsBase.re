@@ -1450,6 +1450,42 @@ let holds_of_definitions =
   go(ty);
 };
 
+/* A recursive group stays folded after normalization. Give all three
+   guard walks the selected body, leaving recursive occurrences folded
+   as we leave a Rec binder's variable. The site is stable even when
+   a family changes its arguments on the way back. */
+let for_guards = (ctx, ty) => {
+  let rec inside = (sites, ty) => {
+    let visits = TypWalk.visits_keeping(~after=0);
+    let rec go = ty =>
+      TypWalk.visit(visits, ty, () =>
+        if (!Typ.has_projection(ty)) {
+          ty;
+        } else {
+          switch (Typ.written_term(Typ.callee(ty))) {
+          | ProdProjection(receiver, _)
+              when
+                switch (Typ.written_term(receiver)) {
+                | Sig(Closed(_)) => true
+                | _ => false
+                } =>
+            switch (Typ.recursive_site(ctx, ty)) {
+            | Some(site) when !List.mem(sites, site, ~equal=Id.equal) =>
+              inside([site, ...sites], Typ.head(ctx, ty))
+            | Some(_)
+            | None => ty
+            }
+          /* Only a selection from a closed group can stand for a
+             folded member. Traverse the other forms as written. */
+          | _ => TypWalk.map_parts(go, ty)
+          };
+        }
+      );
+    go(ty);
+  };
+  inside([], Typ.normalize(ctx, ty));
+};
+
 /* A cast acts on results in order and on arguments in reverse.
    Count nested modules separately for each direction of travel, so
    an argument inside an argument counts as a result again. */
@@ -1465,6 +1501,15 @@ let module_depth = {
         let deepest = tys =>
           List.fold(tys, ~init=0, ~f=(n, t) => max(n, go(~argument, t)));
         switch (Typ.written_term(ty)) {
+        /* A type projected from a signature is a folded name. Its
+           receiver's values never cross this boundary and can name
+           the same type again through a recursive declaration. */
+        | ProdProjection(receiver, _)
+            when
+              switch (Typ.written_term(receiver)) {
+              | Sig(Closed(_)) => true
+              | _ => false
+              } => 0
         | Sig(s) =>
           (argument || Typ.written_any_module(ty) ? 0 : 1)
           + deepest(
@@ -1478,7 +1523,26 @@ let module_depth = {
             )
         | Arrow(param, body) =>
           max(go(~argument=!argument, param), go(~argument, body))
-        | _ => deepest(TypWalk.parts(ty))
+        | Unknown(_)
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | List(_)
+        | Sum(_)
+        | Prod(_)
+        | Deferral
+        | Label(_)
+        | Parens(_)
+        | Projector(_)
+        | Rec(_)
+        | Poly(_)
+        | Path(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | TypAbs(_)
+        | TypParamAp(_)
+        | TypTuple(_)
+        | TypeMember(_) => deepest(TypWalk.parts(ty))
         };
       },
     );
@@ -1570,8 +1634,8 @@ let guards_at_unknown = (ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t): list(Typ.t) => {
            ) =>
     []
   | _ =>
-    let ana = Typ.normalize(ctx, ana);
-    let ty = Typ.normalize(ctx, ty);
+    let ana = for_guards(ctx, ana);
+    let ty = for_guards(ctx, ty);
     let depth = max(module_depth(ty), module_depth(~argument=true, ana));
     let reverse = level => depth - level - 1;
     let under = (names, (outward, inward)) => (

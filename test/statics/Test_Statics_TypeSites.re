@@ -647,9 +647,9 @@ let rec write = (~names, ~family, m: meaning, rs): string => {
   };
 };
 
-/* A signature that means [s], its items in any order, each written by the names
-   that are in scope there: the outer ones, two written like members, until the
-   member is declared. */
+/* Values see the preceding lines. Write a type by earlier names in
+   the model's dependency order, even if they come later in the text.
+   This keeps the meaning chosen for each member independently. */
 let write_signature = (~outer, s: signature_meaning, rs): string => {
   let items =
     List.map(s.types, ~f=((x, m)) => `Type((x, m)))
@@ -659,24 +659,39 @@ let write_signature = (~outer, s: signature_meaning, rs): string => {
     (x, m),
     ...List.filter(names, ~f=((y, _)) => !String.equal(x, y)),
   ];
+  /* I.T can also name an earlier type. Include it in the dependency
+     order so a forward reference cannot introduce a cycle through I. */
+  let order =
+    QCheck.Gen.shuffle_list([("I.T", fst(s.inner)), ...s.types], rs);
+  let earlier = x =>
+    List.take_while(order, ~f=((y, _)) => !String.equal(x, y));
+  let dependencies = (x, names) =>
+    List.filter(earlier(x), ~f=((y, _)) =>
+      !String.equal(y, "I.T")
+      || List.Assoc.mem(names, y, ~equal=String.equal)
+    )
+    @ List.filter(names, ~f=((y, _)) =>
+        !List.Assoc.mem(order, y, ~equal=String.equal)
+      );
   let (_, written) =
     List.fold_map(
       QCheck.Gen.shuffle_list(items, rs),
       ~init=(outer, None),
       ~f=((names, family), item) => {
         let say = m => write(~names, ~family, m, rs);
-        /* In its own definition a type's name is the type itself. */
-        let define = (x, m) =>
-          write(
-            ~names=List.Assoc.remove(names, x, ~equal=String.equal),
-            ~family,
-            m,
-            rs,
-          );
         switch (item) {
         | `Type(x, m) => (
             (shadow(x, m, names), family),
-            Printf.sprintf("type %s = %s", x, define(x, m)),
+            Printf.sprintf(
+              "type %s = %s",
+              x,
+              write(
+                ~names=dependencies(x, names),
+                ~family=Some(("F", s.family)),
+                m,
+                rs,
+              ),
+            ),
           )
         | `Value(x, m) => (
             (names, family),
@@ -691,7 +706,15 @@ let write_signature = (~outer, s: signature_meaning, rs): string => {
           )
         | `Inner =>
           let (t, v) = s.inner;
-          let def = define("T", t);
+          let usable =
+            List.filter(names, ~f=((x, _)) =>
+              !String.equal(x, "T")
+              && (
+                !List.Assoc.mem(s.types, x, ~equal=String.equal)
+                || List.Assoc.mem(earlier("I.T"), x, ~equal=String.equal)
+              )
+            );
+          let def = write(~names=usable, ~family, t, rs);
           let inner_names = shadow("T", t, names);
           (
             (shadow("I.T", t, names), family),
@@ -704,7 +727,9 @@ let write_signature = (~outer, s: signature_meaning, rs): string => {
         };
       },
     );
-  "{ " ++ String.concat(~sep="; ", written) ++ " }";
+  let pair = ["type Even = (T, [Odd])", "type Odd = (U, [Even])"];
+  let pair = coin(rs) ? pair : List.rev(pair);
+  "{ " ++ String.concat(~sep="; ", pair @ written) ++ " }";
 };
 
 type triple = {

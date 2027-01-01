@@ -765,6 +765,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
         {
           term:
             Invalid(_) | EmptyHole | MultiHole(_) | Param(_) | Tuple(_) |
+            Nonrec(_) |
             Parens(_),
           _,
         },
