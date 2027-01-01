@@ -1282,11 +1282,10 @@ let inert_context =
     () => {
       let ctx = Ctx.extend_alias(Ctx.empty, x, Id.mk(), int_ty());
       let e = Exp.fresh(EmptyHole);
-      let reads = ana => {
-        let before = looks^;
-        ignore(FloatLitBits.of_key(~ana, ~ctx, e));
-        looks^ - before;
-      };
+      let reads = ana =>
+        snd(
+          WorkCount.counted(looks, () => FloatLitBits.of_key(~ana, ~ctx, e)),
+        );
       check(
         bool,
         "first walk reads the alias",
