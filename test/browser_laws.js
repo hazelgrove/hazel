@@ -1,4 +1,5 @@
 "use strict";
+const known = !process.env.BROWSER_KNOWN;
 const {isDeepStrictEqual} = require("node:util");
 
 function requireThat(property, actual, expected) {
@@ -59,7 +60,7 @@ function caret() {
 // #4182 moves a visible row just inside a ten-percent vertical margin.
 // Keep checking visibility, and catch movement anywhere else.
 function margin4182(before, after) {
-  if (!before || process.env.BROWSER_KNOWN || process.env.BROWSER_REPLAY) return false;
+  if (!before || !known) return false;
   const margin = before.pane / 10;
   return before.y < margin && after.scroll < before.scroll &&
       (after.scroll === 0 || Math.abs(after.y - margin) <= 1) ||
@@ -114,4 +115,35 @@ async function laws(page, probe, reload) {
   freshLoad(edited, await page.evaluate(shown));
 }
 
-module.exports = {laws, noError, caret, afterKey};
+
+// A click selects the closest character boundary on the pointed row.
+function nearestClick(point, caret) {
+  const same = caret && Math.abs(caret.x - point.x) <= 1 && Math.abs(caret.y - point.y) <= 1;
+  if (!same) requireThat("nearestClick", caret, point);
+}
+
+// With the shortcut modifier down, only the pointed reference is underlined.
+function oneUnderline(actual, expected) {
+  requireThat("oneUnderline", actual, expected);
+}
+
+// Clicking a reference puts the caret at the declaration on the same page.
+function definition(actual, target) {
+  if (!actual || actual.x < target.x - 1 || actual.x > target.right + 1 ||
+      Math.abs(actual.y - target.y) > 1)
+    requireThat("definition", actual, target);
+}
+
+// #3184 on dev tracks Meta alone for hover and omits module members.
+function missingUnderline3184({underlined, expected, modifier, metaDown, kind}) {
+  return known && !underlined.length && expected.length === 1 &&
+    ((modifier === "Control" && !metaDown) || kind === "member");
+}
+
+function pointerLaws(observation) {
+  const {underlined, expected, target, jumped} = observation;
+  if (!missingUnderline3184(observation)) oneUnderline(underlined, expected);
+  if (target) definition(jumped, target);
+}
+
+module.exports = {laws, noError, caret, afterKey, nearestClick, pointerLaws};

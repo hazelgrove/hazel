@@ -1,13 +1,13 @@
 "use strict";
 const {execFileSync} = require("node:child_process");
 const {launchBrowser, shortcut} = require("./run_browser");
-const {laws, noError, caret, afterKey} = require("./browser_laws");
+const {laws, noError, caret, afterKey, nearestClick, pointerLaws} = require("./browser_laws");
 const shrink = require("./browser_shrink");
 const url = process.argv[2];
 const seed = Number(process.env.BROWSER_SEED ?? 4197);
 const count = Number(process.env.BROWSER_COUNT ?? 48);
 
-function sequence(source, index) {
+function sequence([source, name, item], index) {
   let state = (seed + Math.imul(index, 2654435769)) >>> 0;
   const below = n => {
     state = (Math.imul(1664525, state) + 1013904223) >>> 0;
@@ -19,6 +19,15 @@ function sequence(source, index) {
   const view = () => pick([{wheel: below(600) - 250}, {resize: size()}, {click: below(50)}]);
   const times = f => Array.from({length: 2 + below(5)}, f);
   switch (below(8)) {
+    case 3: {
+      const kind = pick(["local", "member", "unbound"]);
+      const ref = kind === "member" ? "Q." + name : name;
+      const body = name === "T" ? "(1 : " + ref + ")" : ref;
+      const binding = kind === "member" ? "module Q = { " + item + " }" : item;
+      return {viewport, source: kind === "unbound" ? name.toLowerCase() : binding + " in " + body,
+        steps: [{place: below(12)}, {hover: kind, name: kind === "unbound" ? name.toLowerCase() : name,
+          side: pick([0.25, 0.75])}]};
+    }
     case 0: return {viewport, exercise: 1 + below(4), steps: times(view)};
     case 2: return {viewport, source: "\n".repeat(1 + below(3)) + below(10) + "\n".repeat(32),
       steps: [{click: 0, pause: true}, {fromTop: below(6)}, {key: String(below(10))}]};
@@ -113,7 +122,62 @@ async function point(page, index) {
   return [r.x + r.width / 2, r.y + r.height / 2];
 }
 
+const tokensOf = page => page.locator("#main .code-editor").first().locator(".code-text .token");
+
+// Positions relative to the code survive scroll and a change in gutter width.
+function position(el) {
+  const origin = el.closest(".code-container").querySelector(".code").getBoundingClientRect();
+  const r = el.getBoundingClientRect();
+  return {x: r.left - origin.left, right: r.right - origin.left, y: r.top - origin.top};
+}
+
+const insertion = page => page.locator("#main #caret").evaluate(position);
+
+async function place(page, index) {
+  const tokens = tokensOf(page);
+  const token = tokens.nth(index % await tokens.count());
+  await token.scrollIntoViewIfNeeded();
+  const r = await token.boundingBox();
+  const text = await token.innerText();
+  const width = r.width / text.length;
+  const at = index % 2 ? text.length - 0.25 : 0.25;
+  const {x, y} = await token.evaluate(position);
+  await page.mouse.click(r.x + width * at, r.y + r.height / 2);
+  await settle(page);
+  nearestClick({x: x + width * Math.round(at), y}, await insertion(page));
+}
+
+async function hover(page, {hover, name, side}) {
+  const tokens = tokensOf(page);
+  const names = tokens.filter({hasText: new RegExp("^" + name + "$")});
+  const ref = names.last();
+  const bound = hover !== "unbound";
+  if (await names.count() !== (bound ? 2 : 1)) throw Error("Missing reference");
+  const target = bound && await names.first().evaluate(position);
+  const r = await ref.boundingBox();
+  const x = r.x + r.width * side, y = r.y + r.height / 2;
+  await page.mouse.move(0, 0);
+  const modifier = shortcut("").slice(0, -1);
+  await page.keyboard.down(modifier);
+  try {
+    await page.mouse.move(x, y);
+    await settle(page);
+    const metaDown = await page.locator("#main .code-container.meta-down").count() > 0;
+    const underlined = await tokens.evaluateAll(ts => ts.flatMap((e,i) =>
+      getComputedStyle(e).textDecorationLine.includes("underline") ? [i] : []));
+    const expected = bound ? [await ref.evaluate(e =>
+      Array.from(e.closest(".code-editor").querySelectorAll(".code-text .token")).indexOf(e))] : [];
+    await page.mouse.click(x, y);
+    await settle(page);
+    const jumped = await insertion(page);
+    if (process.env.BROWSER_TRACE) console.log({underlined, expected, jumped, target});
+    pointerLaws({underlined, expected, target, jumped, metaDown, modifier, kind: hover});
+  } finally { await page.keyboard.up(modifier); }
+}
+
 async function perform(page, step) {
+  if (step.place !== undefined) await place(page, step.place);
+  if (step.hover) await hover(page, step);
   if (step.key) await page.keyboard.press(step.key);
   if (step.click !== undefined) await page.mouse.click(...await point(page, step.click));
   if (step.drag) {
@@ -215,7 +279,7 @@ function examples() {
       "_build/default/test/browser_programs.bc.js", seed, count], {
         encoding: "utf8", env: {...process.env, QCHECK_SEED: String(seed)}, maxBuffer: 64e6,
       })
-    .trim().split("\n").filter(s => s.startsWith('"'));
+    .trim().split("\n").filter(s => s.startsWith('['));
   if (sources.length !== count) throw Error("Missing generated programs");
   return sources.map((s,i) => sequence(JSON.parse(s), i + 1));
 }
@@ -240,7 +304,7 @@ async function main() {
       const {example:small, failure, unstable} = process.env.BROWSER_REPLAY || error.property === "driver"
         ? {example, failure:error} : await shrink(example, error, replay);
       if (unstable) console.error("Did not reproduce in a new page");
-      console.error("BROWSER_REPLAY='" + JSON.stringify(small).replaceAll("'", "'\\''") +
+      console.error((process.env.BROWSER_KNOWN ? "BROWSER_KNOWN=1 " : "") + "BROWSER_REPLAY='" + JSON.stringify(small).replaceAll("'", "'\\''") +
         "' node test/run_browser.js random");
       console.error(failure.property, JSON.stringify({actual:failure.actual, expected:failure.expected}));
       process.exitCode = 1;

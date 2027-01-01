@@ -13,7 +13,14 @@ let draw = (seed, index) => {
       QCheck_Util.arb_exp(~minimal_idents=false, size).gen(state)
       |> QCheck_Util.show_core_exp
     };
-  print_endline(Yojson.Safe.to_string(`String(source)));
+  /* One definition and one use. Their positions are unambiguous even when
+     no hover decoration or jump is drawn. */
+  let (name, item) = Test_Evaluator_ModuleLaws.gen_literal_item(state);
+  print_endline(
+    Yojson.Safe.to_string(
+      `List([`String(source), `String(name), `String(item)]),
+    ),
+  );
 };
 
 let () = {
