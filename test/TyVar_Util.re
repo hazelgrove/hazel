@@ -12,23 +12,52 @@ let renamed = (x: string, n: int): TyVar.t => {
   go([], 1);
 };
 
-/* [ty] with each free type variable named as it is written, for comparing with
-   a type written in plain names. A name that two of them are written as stays
-   apart: the plain name would not say which of the two is meant. */
-let free_as_written = (ty: Typ.t): Typ.t => {
-  let free = Typ.free_vars(ty);
-  List.fold(
-    free,
-    ~init=ty,
-    ~f=(ty, x) => {
+/* Expectations use plain names. Only forget sites when one spelling
+   denotes a single variable. Otherwise keep both binders and uses intact
+   and let Equality compare them under its scoped alpha renaming. */
+let as_written = (term: Any.t): Any.t => {
+  let map = f =>
+    Any.map_term(
+      ~f_typ=
+        TypWalk.once((go, ty) =>
+          switch (ty.term) {
+          | Var(x) => {
+              ...ty,
+              term: Var(f(x)),
+            }
+          | _ => go(ty)
+          }
+        ),
+      ~f_tpat=
+        (go, tp) =>
+          switch (tp.term) {
+          | Var(x) => {
+              ...tp,
+              term: Var(f(x)),
+            }
+          | _ => go(tp)
+          },
+      term,
+    );
+  let names = Hashtbl.create((module String));
+  let shared = Hash_set.create((module String));
+  ignore(
+    map(x => {
       let name = TyVar.written(x);
-      List.count(free, ~f=y => String.equal(TyVar.written(y), name)) == 1
-        ? Typ.subst(
-            Var(TyVar.of_written(name)) |> Typ.temp,
-            Var(x) |> TPat.temp,
-            ty,
-          )
-        : ty;
-    },
+      let first = Hashtbl.find_or_add(names, name, ~default=() => x);
+      if (!TyVar.equal(first, x)) {
+        Hash_set.add(shared, name);
+      };
+      x;
+    }),
   );
+  map(x => {
+    let name = TyVar.written(x);
+    Hash_set.mem(shared, name) ? x : TyVar.of_written(name);
+  });
 };
+
+let typ_as_written = ty =>
+  as_written(Typ(ty)) |> Any.is_typ |> Option.value_exn;
+let exp_as_written = e =>
+  as_written(Exp(e)) |> Any.is_exp |> Option.value_exn;
