@@ -270,6 +270,14 @@ let eval_result_of_scratch =
     },
   );
 
+let calculate = (~is_edited, m) =>
+  History.Update.calculate(
+    ~schedule_action=_ => (),
+    ~is_edited,
+    ~dynamics=false,
+    m,
+  );
+
 let evaluate_scratch = (m: History.Model.t): History.Model.t =>
   switch (eval_result_of_scratch(m)) {
   | Some(res) =>
@@ -285,12 +293,7 @@ let evaluate_scratch = (m: History.Model.t): History.Model.t =>
         action,
         m,
       );
-    History.Update.calculate(
-      ~schedule_action=_ => (),
-      ~is_edited=false,
-      ~dynamics=false,
-      u.model,
-    );
+    calculate(~is_edited=false, u.model);
   | None => m
   };
 
@@ -347,12 +350,7 @@ let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
     | exception (Action.Failure.Exception(_) | Updated.InvalidAction) => m
     | u when u.recalculate =>
       CodeWithStatics.StaticsDebounce.force_on_next := true;
-      History.Update.calculate(
-        ~schedule_action=_ => (),
-        ~is_edited=u.is_edit,
-        ~dynamics=false,
-        u.model,
-      )
+      calculate(~is_edited=u.is_edit, u.model)
       |> Option.value(evaluate, ~default=Fn.id);
     | u => u.model
     };
@@ -383,7 +381,13 @@ let run = (~evaluate=?, ~observe, ~attempt, keys) => {
           after;
         };
         let start = Test_Undo.mk_model();
-        let init = Option.is_some(evaluate) ? elaborating(start) : start;
+        /* As at startup in Main, prepare the page for its first view.
+           A refused first key (such as an empty paste) leaves it as is. */
+        let init =
+          calculate(
+            ~is_edited=false,
+            Option.is_some(evaluate) ? elaborating(start) : start,
+          );
         ignore(List.fold(keys, ~init, ~f=edit));
       },
   );

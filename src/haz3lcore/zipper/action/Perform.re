@@ -1007,22 +1007,27 @@ let settle =
 
 let go =
     (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
-    : Action.Result.t(Zipper.t) => {
-  let (a, z) = resolve(~settings, ~root, a, state.zipper);
-  let reformat = reformat(~settings, a, z);
-  act(
-    ~settings,
-    ~statics,
-    ~syntax,
-    ~root,
-    a,
-    {
-      ...state,
-      zipper: z,
-    },
-  )
-  |> Result.map(~f=((z', grout_id)) =>
-       settle(~grout_id, ~statics, ~was=state.zipper, ~root, a, z')
-       |> reformat
-     );
-};
+    : Action.Result.t(Zipper.t) =>
+  switch (a) {
+  /* An image can give us no text. Refuse it before resolve removes
+     a selection that starts or ends inside a token. */
+  | Paste("") => Error(CantPaste)
+  | _ =>
+    let (a, z) = resolve(~settings, ~root, a, state.zipper);
+    let reformat = reformat(~settings, a, z);
+    act(
+      ~settings,
+      ~statics,
+      ~syntax,
+      ~root,
+      a,
+      {
+        ...state,
+        zipper: z,
+      },
+    )
+    |> Result.map(~f=((z', grout_id)) =>
+         settle(~grout_id, ~statics, ~was=state.zipper, ~root, a, z')
+         |> reformat
+       );
+  };

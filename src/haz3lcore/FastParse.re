@@ -399,6 +399,12 @@ let weave =
       | None =>
         switch (seg) {
         | [] => List.rev(acc)
+        /* A second prefix denotes a bad entry in the term. Only the
+           editor builds the editable grout between the two pluses. */
+        | [Tile({ form: Compound(SumSingle), sort: Typ, _ }), ..._]
+            when peek(0) == Some("+") && peek(1) == Some("+") =>
+          note("missing sum variant");
+          raise(Mismatch);
         | [Tile(pt), ...rest]
             when
               Tile.has_label(pt, ["+"])

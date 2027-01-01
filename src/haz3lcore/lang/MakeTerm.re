@@ -657,11 +657,6 @@ let log_projector = (pr: Base.projector): unit => {
   projector_list := [pr.id, ...projector_list^];
 };
 
-/* Convert IdTagged secondary to ConstructorMap secondary.
-   Both use the same Secondary.t type, so this is just a type cast. */
-let to_variant_secondary =
-    (sec: IdTagged.IdTag.secondary_runs): ConstructorMap.secondary_runs => sec;
-
 /* A constructor's payload whose `)` is still to be typed carries the parens'
    mask, so that the application prints without one: a variant has no place for
    it. */
@@ -684,6 +679,7 @@ let parse_sum_term = (t: Typ.t): ConstructorMap.variant(Typ.t) => {
         TyVar.written(ctr),
         {
           ids: head.annotation.ids @ t.annotation.ids,
+          before_argument: snd(head.annotation.secondary),
           secondary: (
             fst(head.annotation.secondary),
             snd(t.annotation.secondary),
@@ -783,10 +779,11 @@ let parse_sum_term = (t: Typ.t): ConstructorMap.variant(Typ.t) => {
     | Some(ctr) =>
       Variant(
         TyVar.written(ctr),
-        {
-          ids: t.annotation.ids,
-          secondary: to_variant_secondary(t.annotation.secondary),
-        },
+        ConstructorMap.mk_variant_ann(
+          ~ids=t.annotation.ids,
+          ~secondary=t.annotation.secondary,
+          (),
+        ),
         None,
       )
     | None => BadEntry(t)
@@ -2403,24 +2400,35 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     ret(Poly(binder_of_tpat(tpat), t))
   | Pre(([(_id, (F(Compound(Rec)), [TPat(tpat)]))], []), Typ(t)) =>
     ret(Rec(tpat, t))
-  /* `Void` is the empty sum as an atom, not a `+ A + B` tail to splice:
-     `+ Void` names a single constructor. */
-  | Pre(
-      tiles,
-      Typ({ term: Sum([_, ..._] as t0), annotation: { ids, _ } }),
-    ) as tm =>
-    /* Case for leading prefix + preceeding a sum */
-    switch (tiles) {
-    | ([(_, (F(Compound(SumSingle)), []))], []) =>
+  | Pre(([(_, (F(Compound(SumSingle)), []))], []), Typ(t)) =>
+    /* Only a bare sum can absorb the prefix. In `+ + A` the inner sum
+       already has its plus, so it is a bad entry. `+ Void` names a constructor. */
+    switch (t.term) {
+    /* Regrouting leaves an editable gap between adjacent pluses. Read
+       its infix plus as the inner prefix so the bad entry is marked on
+       that tile. A written hole is a real entry. */
+    | Sum([
+        BadEntry({
+          term: Unknown(Hole(EmptyHole)),
+          annotation: { lexeme: Some(" "), secondary: (before, after), _ },
+        }),
+        ...entries,
+      ])
+        when !Equality.has_leading_plus(t) =>
+      let inner: Typ.t = {
+        annotation: {
+          ...t.annotation,
+          secondary: (before @ after, []),
+        },
+        term: Sum(entries),
+      };
+      map := TermMap.set_all(IdTagged.ids(inner), Typ(inner), map^);
+      ret(Sum([BadEntry(inner)]));
+    | Sum([_, ..._] as entries) when !Equality.has_leading_plus(t) =>
+      let ids = IdTagged.ids(t);
       adopted_ids := ids @ adopted_ids^;
-      (Sum(t0), ids);
-    | _ => ret(hole(tm))
-    }
-  | Pre(tiles, Typ(t)) as tm =>
-    switch (tiles) {
-    | ([(_, (F(Compound(SumSingle)), []))], []) =>
-      ret(Sum([parse_sum_term(t)]))
-    | _ => ret(hole(tm))
+      (Sum(entries), ids);
+    | _ => ret(Sum([parse_sum_term(t)]))
     }
   | Bin(Label(l), ([(id, (F(Compound(TupleLabeled)), []))], []), Typ(r)) =>
     /* as in exp_term */
