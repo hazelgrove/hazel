@@ -21,15 +21,17 @@ on:
   merge_group:
 
 concurrency:
-  # A newer push cancels the branch's older run. Queue and dev runs each get
-  # their own group, so they are never cancelled or evicted from a pending slot.
+  # A newer push cancels the branch's older run. On dev, several landings in a
+  # row share the full tests of the last one. If those fail, run the workflow
+  # again (or pre-land-full-tests.yml) on the landings since the last green one.
+  # Queue runs each get their own group, so they are never cancelled.
   group: >-
     ${{
-    (github.event_name == 'merge_group' || github.ref == 'refs/heads/dev')
+    github.event_name == 'merge_group'
     && format('ci-{0}', github.run_id)
     || format('ci-{0}', github.ref)
     }}
-  cancel-in-progress: ${{ github.event_name != 'merge_group' && github.ref != 'refs/heads/dev' }}
+  cancel-in-progress: ${{ github.event_name != 'merge_group' }}
 
 jobs:
   # Each check runs once per commit: check runs belong to the commit, so one
@@ -41,9 +43,12 @@ jobs:
   # .github/scripts/plan-checks.js, tested by Static checks.
   #
   # One job for all that comes before the checks: with every machine busy, each
-  # job waits in line for one of its own, and the checks wait for it.
+  # job waits in line for one of its own, and the checks wait for it. The trial
+  # merges of Mergemageddon's landing queue (mm/queue/) go without it: such a
+  # commit is new, so no check has passed on it, and both checks start at once.
   plan:
     name: Plan checks
+    if: ${{ !startsWith(github.ref, 'refs/heads/mm/queue/') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -194,9 +199,9 @@ jobs:
   # Reports "checks / Static checks", "checks / Fast checks", "checks / Full
   # tests". Always called, even when the plan reuses every check, so every run's
   # check suite carries all three names; reused checks show as skipped. If `plan`
-  # fails, every wanted check runs; if no runner was chosen, Static and Fast run
-  # on `ubuntu-24.04-arm`. pre-land-full-tests.yml runs `Full tests` on demand
-  # under the same name.
+  # fails or is left out, every wanted check runs; if no runner was chosen,
+  # Static and Fast run on `ubuntu-24.04-arm`. pre-land-full-tests.yml runs
+  # `Full tests` on demand under the same name.
   checks:
     needs: plan
     if: ${{ always() && !cancelled() }}
