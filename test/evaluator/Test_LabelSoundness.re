@@ -3245,6 +3245,8 @@ let casts_after_recursive_type = (name, speed, ~values, ~types) =>
               /* Once a new tuple is ruled out, a visible failure
                  suffices for every operand shape. */
               | _ when shows_why(d) => ()
+              /* Each source lacks the required field, so no other
+                 result can discharge the cast. */
               | _ => failf("`%s` lost its cast: %s", src, show(d))
               }
             };
