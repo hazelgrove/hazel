@@ -161,35 +161,33 @@ let zipper_of = (text: string): Zipper.t =>
 let fresh_copy =
     (~make=Util.Id.mk, ~renaming=ref(Util.Id.Map.empty), z: Zipper.t)
     : Zipper.t => {
-  /* Visit owners before their released delimiters, as Zipper.refresh_ids
-     does. Then replay the renaming in place to keep the caret and selection.
-     A program already in one segment needs only the replay pass. */
-  let replace = seg => fst(Segment.IDs.replace(~make, ~renaming, seg));
-  switch (z.relatives.ancestors, z.selection.content, z.relatives.siblings) {
-  | ([], [], ([], _) | (_, [])) => ()
-  | _ => ignore(replace(Zipper.zip(z)))
-  };
-  let visited = ref(Util.Id.Map.empty);
-  let record = (id, new_id) =>
-    visited := Util.Id.Map.set(visited^, ~key=id, ~data=new_id);
-  let copy =
-    ZipperBase.map_segments(
-      ~ancestor_id=
-        id => {
-          let new_id = Segment.IDs.fresh(~make, ~renaming, id);
-          record(id, new_id);
-          new_id;
-        },
-      seg => {
-        let (seg, map) = Segment.IDs.replace(~make, ~renaming, seg);
-        Util.Id.Map.iteri(map, ~f=(~key, ~data) => record(key, data));
-        seg;
-      },
-      z,
-    );
+  /* The whole program includes open ancestors and visits owners before
+     their released delimiters. Only its visited ids carry probes across
+     versions that share the renaming. */
+  let replace = seg => Segment.IDs.replace(~make, ~renaming, seg);
+  let (copy, visited) =
+    switch (z.relatives.ancestors, z.selection.content, z.relatives.siblings) {
+    | ([], [], ([], right)) =>
+      let (right, visited) = replace(right);
+      (Zipper.update_siblings(_ => ([], right), z), visited);
+    | ([], [], (left, [])) =>
+      let (left, visited) = replace(left);
+      (Zipper.update_siblings(_ => (left, []), z), visited);
+    /* Every other zipper has an ancestor, a selection or a split between
+       siblings. Replay in place to preserve the caret and selection. */
+    | _ =>
+      let (_, visited) = replace(Zipper.zip(z));
+      let copy =
+        ZipperBase.map_segments(
+          ~ancestor_id=Segment.IDs.fresh(~make, ~renaming),
+          seg => fst(replace(seg)),
+          z,
+        );
+      (copy, visited);
+    };
   {
     ...copy,
-    refractors: Refractors.for_copy(visited^, z.refractors),
+    refractors: Refractors.for_copy(visited, z.refractors),
   };
 };
 
