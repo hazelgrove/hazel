@@ -6119,7 +6119,7 @@ and uexp_to_info_map_core =
   | Some((_, label, ty)) when Option.is_some(ctx.use_mode) =>
     let source = LabeledTupleStaticsHelpers.label_source(ctx, uexp);
     switch (source) {
-    | _ when TupleEntry.may_add_labels(source) =>
+    | Literal(_) when TupleEntry.may_add_labels(source) =>
       lift_into_singleton(label, ty, m)
     | Literal(entries) =>
       switch (
