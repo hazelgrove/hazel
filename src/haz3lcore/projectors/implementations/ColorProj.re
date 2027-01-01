@@ -109,48 +109,19 @@ module Literal = {
     };
   };
 
-  let of_any = (any: Language.Any.t): option(literal) =>
-    switch (any) {
-    | Exp(e) => decompose(e) |> Option.map(~f=fst)
-    | Pat(_)
-    | Typ(_)
-    | TPat(_)
-    | Rul(_)
-    | Drv(_)
-    | Mod(_)
-    | Sig(_)
-    | MPat(_)
-    | Label(_)
-    | Hyp(_)
-    | Any(_) => None
-    };
+  let decompose_any = any =>
+    Language.Any.is_exp(any) |> Option.bind(~f=decompose);
 
-  /* The projector's syntax with `l` written in place of its literal. */
-  let put = (info: ProjectorBase.info, l: literal): Base.segment => {
-    let rewrite = (e: Language.Exp.t): Language.Exp.t =>
-      switch (decompose(e)) {
-      | Some((_, write)) => write(l)
-      | None => e
-      };
+  let of_any = any => decompose_any(any) |> Option.map(~f=fst);
+
+  /* Printing a rejected term would discard its comments and spacing. */
+  let put = (info: ProjectorBase.info, l: literal): Base.segment =>
     switch (
-      info.utility.lift_syntax(
-        ~inline=true,
-        fun
-        | Exp(e) => Exp(rewrite(e))
-        | (
-            Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) |
-            MPat(_) |
-            Label(_) |
-            Hyp(_) |
-            Any(_)
-          ) as other => other,
-        info.syntax,
-      )
+      info.utility.seg_to_term(info.syntax) |> Option.bind(~f=decompose_any)
     ) {
-    | Some(s) => s
-    | None => failwith("Color: Put: lift failed")
+    | None => info.syntax
+    | Some((_, write)) => info.utility.exp_to_seg(~inline=true, write(l))
     };
-  };
 };
 
 /* A picker over the two color literals, `Oklch(l, c, h)` and `Rgb(r, g, b)`.
