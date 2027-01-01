@@ -96,15 +96,9 @@ let changed_below = (name: string, exp: Exp.t): list(string) => {
   let mk = Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)));
   let (before, elab) = mk(exp);
   let (after, elab') = mk(below_alias(name, exp));
-  let body =
-    switch (elab'.term) {
-    | TyAlias(_, _, body) => body
-    /* Elaboration drops an alias. */
-    | _ => elab'
-    };
   changed_types(name, before, after)
   @ (
-    Equality.syntactic.exp(elab, body)
+    Equality.syntactic.exp(elab, elab')
       ? [] : ["below type " ++ name ++ ": the elaborated term"]
   );
 };
