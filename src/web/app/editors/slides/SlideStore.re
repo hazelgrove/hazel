@@ -525,7 +525,8 @@ let sync_names = (mode, deck: SlideDeck.t) =>
           ),
       };
     };
-  | _ => deck
+  | (None, None | Some(_))
+  | (Some(_), None | Some(_)) => deck
   };
 
 let save_slide = (~autosave: bool, mode: mode, sp: Slide.t): unit =>
