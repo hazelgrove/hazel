@@ -63,6 +63,7 @@ src/language/term/Printed.re build,match,read Preserve printed syntax
 src/language/term/Sig.re match,read Walk signature declarations
 src/language/term/SugaredLet.re read Read annotations on sugared bindings
 src/language/term/TermBase.re build,match,read Implement annotated terms
+src/language/term/TermTags.re match Rename incomplete masks on written sum constructors when copying annotations
 src/language/term/TupleEntry.re build,match,read Pack tuple entries
 src/language/term/Typ.re match,private,read Expose the public view
 src/language/term/TypBinding.re build,match,private,read Resolve bindings

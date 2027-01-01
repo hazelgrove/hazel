@@ -23,6 +23,19 @@ module Model: {
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = entries(persistent_exercise);
+  /* Once paired, every consumer sees the assignment and answer of the same kind. */
+  type matched_answer =
+    | CodeAnswer(CodeExercise.spec, CodeExerciseMode.Model.persistent)
+    | DerivationAnswer(
+        DerivationExercise.spec,
+        DerivationExerciseMode.Model.persistent_exercise,
+      )
+    | TheoremAnswer(
+        TheoremExercise.spec,
+        TheoremExerciseMode.Model.persistent,
+      );
+  let match_answer:
+    (exercise_spec, persistent_exercise) => option(matched_answer);
   let persist_exercise: exercise => persistent_exercise;
   let get_exercise_id: exercise => Haz3lcore.Id.t;
   let id_of_spec: exercise_spec => Haz3lcore.Id.t;

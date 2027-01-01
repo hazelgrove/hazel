@@ -2071,7 +2071,7 @@ let old_theorem =
     );
   });
 
-let import_independent_exercises =
+let import_independent_exercises = bad_derivation =>
   with_clean_store(() => {
     let settings = Language.CoreSettings.on;
     let spec = spec_of(`Code);
@@ -2086,10 +2086,11 @@ let import_independent_exercises =
     let result = "((stepper ())(theorems ((thm_map ((bad ((stepper_view ((root ((step_kind (MissingStep ())) (next_step ()))))))))))))";
     let data =
       Printf.sprintf(
-        "((cur_exercise %s)(exercise_data ((%s (PCode ((editors ())))) (%s (PDerivation ())) (%s (PTheorem ((lemmas_result %s)(theorem %s)))) (%s (PCode ((editors ())(prompt %s)))))))",
+        "((cur_exercise %s)(exercise_data ((%s (PCode ((editors ())))) (%s %s) (%s (PTheorem ((lemmas_result %s)(theorem %s)))) (%s (PCode ((editors ())(prompt %s)))))))",
         code,
         missing,
         proof,
+        bad_derivation,
         theorem,
         result,
         result,
@@ -2196,7 +2197,16 @@ let quick = (name, f) => test_case(name, `Quick, f);
 let tests = (
   "SaveLeft",
   [
-    quick("import exercises independently", import_independent_exercises),
+    quick(
+      "import exercises independently",
+      import_independent_exercises("(PDerivation ())"),
+    ),
+    quick(
+      "a premise referring to its own tree does not interrupt import",
+      import_independent_exercises(
+        "(PDerivation ((trees ((Node (Just ((rule ()))) ((Node (Abbr (0)) ())))))))",
+      ),
+    ),
     quick("import wrong kind keeps work", import_wrong_kind_keeps_work),
     quick("corrections reach existing answers", corrections_are_seen),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
