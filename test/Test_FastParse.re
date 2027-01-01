@@ -271,12 +271,10 @@ let tests = (
       "a saved hole requires its origin in JSON",
       `Quick,
       () => {
+        let fields =
+          Grout.mk(Convex) |> Grout.yojson_of_t |> Yojson.Safe.Util.to_assoc;
         let json =
-          switch (Grout.yojson_of_t(Grout.mk(Convex))) {
-          | `Assoc(fields) =>
-            `Assoc(List.Assoc.remove(fields, "written", ~equal=String.equal))
-          | _ => fail("expected a grout record")
-          };
+          `Assoc(List.Assoc.remove(fields, "written", ~equal=String.equal));
         switch (Grout.t_of_yojson(json)) {
         | exception (Ppx_yojson_conv_lib.Yojson_conv.Of_yojson_error(_)) => ()
         | _ => fail("accepted a hole without written")
