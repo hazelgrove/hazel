@@ -90,6 +90,51 @@ let check_parity = (label: string, code: string) => {
 let parity = (label, code) =>
   test_case(label, `Quick, () => check_parity(label, code));
 
+/* While a span is open, no span with its syntax id and call path can open. */
+let unique_open_spans = events => {
+  let step = (acc: ObsTrace.fold, event: ObsTrace.event) => {
+    switch (event) {
+    | SpanOpen({syntax_id, stack, _}) =>
+      if (List.exists(acc.opens, ~f=(o: ObsTrace.open_span) =>
+        Id.equal(syntax_id, o.syntax_id) && CallStack.equal(stack, o.stack)
+      )) {
+        failf("Two spans open for %s on the same call path", Id.to_string(syntax_id));
+      }
+    | SpanClose(_) | Minted(_) | CallEnter(_) => ()
+    };
+    ObsTrace.fold_step(acc, event);
+  };
+  let final = List.fold(events, ~init=ObsTrace.init, ~f=step);
+  List.is_empty(final.opens);
+};
+
+let trace = term => {
+  let probes = {...no_probes, all: true};
+  let (info, elab) = statics_with_probes(~check_entries=false, probes, term);
+  let eval_info = eval_info_with_probes(probes, term, info);
+  let (_, state) = Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
+  List.rev(state.obs_trace);
+};
+
+let span_law = {
+  let observed = QuickAndSlow.aim(~minimum=150, "programs with spans");
+  let observed_trace = term => {
+    let events = trace(term);
+    if (List.exists(events, ~f=fun | ObsTrace.SpanOpen(_) => true | _ => false)) {
+      QuickAndSlow.reach(observed);
+    };
+    events;
+  };
+  QuickAndSlow.law(
+    ~aims=[observed],
+    ~quick=5,
+    ~count=250,
+    "A probe has at most one open span per call path",
+    Programs.arb({...Programs.running, stuck: true, shadows: true}),
+    term => unique_open_spans(observed_trace(term)),
+  );
+};
+
 let tests = (
   "ObsTraceShadow",
   [
@@ -123,5 +168,5 @@ in [apply(fun a -> a + 1, 1), apply(fun a -> a * 2, 2)]|},
       {|let f = fun x -> ^^probe(x + 1)
 in ^^probe(f(^^probe(f(1))))|},
     ),
-  ],
+  ] @ span_law,
 );
