@@ -1104,12 +1104,13 @@ let prefix_witness_tests = [
    from text-parse: an unclosed paren ABSORBS following rules at parse
    time, while editor deletion leaves them as siblings). */
 let destruct_l = Action.Destruct(Local(Left, ByChar));
-let edit_complete = (acts: list(Action.t)): string => {
-  let z = Test_Editing.perform(Zipper.init(), acts);
+let complete_zipper = z => {
   let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
   let result = CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
   print_seg(result.completed_seg);
 };
+let edit_complete = acts =>
+  complete_zipper(Test_Editing.perform(Zipper.init(), acts));
 let edit_case = (~name, ~acts, ~expected) =>
   test_case(name, `Quick, () =>
     check(string_testable, name, expected, edit_complete(acts))
@@ -2193,27 +2194,56 @@ let placement_guard_tests = [
   ),
 ];
 
-/* Inline deleted form heads: the sort clamp lands a restored head
-   at the nearest span fitting its interior slot (clippable sorts),
-   while Exp-slot wrappers keep their maximal span. */
-/* Deleting the opening bracket of an arrow domain preserves both
-   parts of a tuple pattern when the editor completes it. */
-let restores_domain = ((((left, right), (before, tail)), a, b)) => {
-  let after = a ++ "," ++ b ++ right ++ "->Int" ++ tail;
-  let actual =
-    edit_complete(
-      Test_Editing.mk(before ++ left ++ "¦" ++ after) @ [destruct_l],
+let delete_opener = (z, before, left) => {
+  let col = String.length(before) + 1;
+  let deleted =
+    Test_Editing.perform(
+      z,
+      [Test_Editing.move_point(~col, ()), destruct_l],
     );
-  String.equal(actual, before ++ left ++ after)
-  || QCheck.Test.fail_reportf("restores_domain: got %s", actual);
+  /* The damaged pattern can have temporary holes, e.g. before a type sum. */
+  let source = z => Printer.of_zipper(~holes="", ~concave_holes="", z);
+  let original = source(z);
+  let damaged = source(deleted);
+  if (!String.is_prefix(original, ~prefix=before ++ left)
+      || !String.equal(damaged, before ++ String.drop_prefix(original, col))) {
+    QCheck.Test.fail_reportf(
+      "deleting opener in %S gave %S",
+      original,
+      damaged,
+    );
+  };
+  deleted;
+};
+
+/* Completing an arrow domain after deleting its opener restores the
+   annotation without moving the binder or adjacent patterns into it. */
+let restores_domain = ((((left, right), (before, tail)), a, b)) => {
+  let after =
+    QCheck_Util.show_core_typ(a)
+    ++ ","
+    ++ QCheck_Util.show_core_typ(b)
+    ++ right
+    ++ "->Int"
+    ++ tail;
+  let z = Test_Editing.parse_text(before ++ left ++ after);
+  let expected = Printer.of_zipper(~holes="?", ~concave_holes="~", z);
+  let deleted = delete_opener(z, before, left);
+  let actual = complete_zipper(deleted);
+  String.equal(actual, expected)
+  || QCheck.Test.fail_reportf(
+       "restores_domain: expected %S, got %S",
+       expected,
+       actual,
+     );
 };
 
 let domain_law = {
-  let atom = QCheck.oneof_list(["Int", "Bool", "?"]);
+  let typ = QCheck_Util.arb_typ(~minimal_idents=true, 3);
   QuickAndSlow.law(
-    ~quick=1,
-    ~count=20,
-    "restores_domain",
+    ~quick=2,
+    ~count=100,
+    "Restoring an arrow domain leaves its pattern outside the annotation",
     QCheck.triple(
       QCheck.pair(
         QCheck.oneof_list([("(", ")"), ("[", "]")]),
@@ -2221,10 +2251,13 @@ let domain_law = {
           ("let x:", ",y:Int=? in x"),
           ("let x:Int,y:", "=? in x"),
           ("case ? | x:", ",0 => 1 | _ => 0 end"),
+          ("case ? | (M.C,x:", ") => 1 | _ => 0 end"),
+          ("case ? | (a=M.C,b=x:", ") => 1 | _ => 0 end"),
+          ("case ? | (a=x:", ",b=y) => 1 | _ => 0 end"),
         ]),
       ),
-      atom,
-      atom,
+      typ,
+      typ,
     ),
     restores_domain,
   );
@@ -2259,29 +2292,6 @@ let placement_after_edit = (name, change, expected) =>
   );
 
 let continuation_guards = [
-  edit_case(
-    ~name="qualified constructor before an annotated binder",
-    ~acts=
-      Test_Editing.mk("case ? | (M.C,x:(¦Int,Int)->Int) => 1 | _ => 0 end")
-      @ [destruct_l],
-    ~expected="case ? | (M.C,x:(Int,Int)->Int) => 1 | _ => 0 end",
-  ),
-  edit_case(
-    ~name="qualified constructor inside a labeled field",
-    ~acts=
-      Test_Editing.mk(
-        "case ? | (a=M.C,b=x:(¦Int,Int)->Int) => 1 | _ => 0 end",
-      )
-      @ [destruct_l],
-    ~expected="case ? | (a=M.C,b=x:(Int,Int)->Int) => 1 | _ => 0 end",
-  ),
-  edit_case(
-    ~name="labeled pattern keeps the arrow inside its annotation",
-    ~acts=
-      Test_Editing.mk("case ? | (a=x:(¦Int,Int)->Int,b=y) => 1 | _ => 0 end")
-      @ [destruct_l],
-    ~expected="case ? | (a=x:(Int,Int)->Int,b=y) => 1 | _ => 0 end",
-  ),
   placement_after_edit(
     "a type comma cannot start the wrapped operand",
     t =>
@@ -2308,6 +2318,9 @@ let continuation_guards = [
   ),
 ];
 
+/* Inline deleted form heads: the sort clamp lands a restored head
+   at the nearest span fitting its interior slot (clippable sorts),
+   while Exp-slot wrappers keep their maximal span. */
 let head_restoration_tests = [
   edit_case(
     ~name="inline second let head restores at its pattern",
