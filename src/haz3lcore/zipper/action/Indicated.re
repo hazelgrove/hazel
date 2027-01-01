@@ -510,6 +510,9 @@ let ci_for_completion =
       );
     | Some(InfoPat({ user_term: { term: Var(_), _ }, _ } as pat)) =>
       Some(complete_binder(info_map, Piece.id(p), pat))
+    /* Completion borrows statics verbatim unless it has positive
+       evidence from surrounding syntax to refine the token's candidates.
+       An unfamiliar term alone cannot justify discarding any of them. */
     | Some(_) as ci => ci
     /* completion may have consumed the neighbor token (witness
        prefix), leaving no info at its id — fall back to indication */
