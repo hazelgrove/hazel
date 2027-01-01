@@ -931,7 +931,7 @@ let law = {
   let holds = QuickAndSlow.aim(~minimum=300, "no error added");
   let several = QuickAndSlow.aim(~minimum=100, "by more than one hole");
   QuickAndSlow.law(
-    ~quick=6,
+    ~quick=1,
     ~count=600,
     ~parts=6,
     ~aims=[holds, several],

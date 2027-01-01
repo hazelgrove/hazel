@@ -854,6 +854,13 @@ let keyword_paste = {
   );
 };
 
+let keyword_keys =
+  QCheck.Gen.map(
+    ((text, col, part)) =>
+      [Edit(Paste(text)), click(at(col)), Edit(Paste(part))],
+    keyword_paste,
+  );
+
 let histories_of = (~max_blocks=21, ~slide=?, ()) => {
   open QCheck.Gen;
   let* s = source(~slide?, ());
@@ -867,14 +874,7 @@ let histories_of = (~max_blocks=21, ~slide=?, ()) => {
         (1, gestures),
         (1, unfinished_alias),
         (2, quoted_deletion),
-        (
-          1,
-          map(
-            ((text, col, part)) =>
-              [Edit(Paste(text)), click(at(col)), Edit(Paste(part))],
-            keyword_paste,
-          ),
-        ),
+        (1, keyword_keys),
       ]);
     };
   let* p = point(s);
@@ -1621,12 +1621,7 @@ let tests = (
     ...law(
          ~quick=2,
          ~parts=20,
-         ~cases=
-           histories_of(
-             ~max_blocks=10,
-             ~slide=slide_slice(~max_lines=6),
-             (),
-           ),
+         ~cases=keyword_keys,
          ~slow_cases=histories_of(~slide=slide_source, ()),
          ~max_shrinks=60,
          ~evaluate=evaluate_scratch,

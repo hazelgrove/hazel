@@ -1,18 +1,43 @@
 # Findings from widening the inputs
 
+All 22 affected laws ran at seeds 1, 42 and 338 on the merged modules revision. The two red laws below are unchanged. Their full runs still draw the counterexamples. Seed 42 passed all 22.
+
 ## Naming a function changes whether a call type checks
 
-With seed 338 the naming law fails in cases 57 and 58. In the generated program, A and the result of F have the abstract signature S below. F returns a freshly sealed module.
+The naming law requires the function and the same function bound to a name to give the same verdict. These are the shortest two forms I found that give different verdicts. Try each line separately.
 
 ```hazel
-type S = {type T; let x : T; let read : T -> Int} in
+(fun a:{type T;let x:T}->a)(?).x+1
+let f=fun a:{type T;let x:T}->a in f(?).x+1
 ```
 
-The expression `F(A).read((fun (p : S) -> p)((A : ?)).x)` is refused. The call needs `F(A).T` and the projection has a distinct hidden type. Replacing the function with `(let y = (fun (p : S) -> p) in y)` is accepted.
+The merged branch rejects the first addition. It expects Int and gets a hidden T. It accepts the second. With the original parameter annotation and a concrete argument whose type is a hole the same difference remains.
+
+```hazel
+(fun(a:{type T;let x:T})->a)((1:?)).x+1
+let f=fun(a:{type T;let x:T})->a in f((1:?)).x+1
+```
+
+With `{type T=Int;let x=1}` as the argument, both additions were rejected, including when the literal was ascribed to `?`. This comparison concerns static acceptance. I did not test execution of the accepted expression.
+
+`origin/dev` at `e6e514c219` rejected both reduced forms while parsing the abstract type declaration. It never reached the type comparison. The same happened with the original generated clients.
+
+In the generated example, write S for `{type T; let x:T; let read:T -> Int}`. A and F(A) have that abstract signature. Hazel refused `F(A).read((fun (p : S) -> p)((A : ?)).x)` and accepted the version with `(let y = (fun (p : S) -> p) in y)`. The first needed `F(A).T` and got a distinct hidden type. Seed 1 also found the version returning `(p : S)`.
+
+* `QCHECK_SEED=338 bash test/run_node.sh test '^Module equality laws$' 57-58`
+* `QCHECK_SEED=1 bash test/run_node.sh test '^Module equality laws$' 59-60`
+
+## Deleting one equals sign leaves stale molds
+
+The one-edit law requires the editor's stored molds to agree with a fresh remolding of the segment. Type `@<{type=` one character at a time and delete the selection [7, 8), the final equals sign. The merged branch reports `Stale_molds`. The same `fault_after` check on dev reports no fault. Deleting the last character of `@<{typex` or `@<{type?` passed here too.
+
+Seed 338, part 46 of 48, originally typed `undefined + {} @< {type ?=??} >` and deleted the suffix `=??} >` at offset 25. That larger input also passed on dev. The paste addition changed the random sequence. The failing action came from the existing deletion generator.
+
+`QCHECK_SEED=338 bash test/run_node.sh test '^Typing Order: Edits$' 327`
 
 ## Additional findings in the tests
 
-The two failures below are in the tests. Both reproduce on `origin/dev` at `e6e514c219`. The development branch renders modules differently. I replayed the reduced inputs directly there and on the merged branch.
+Both failures below reproduce on `origin/dev` at `e6e514c219`. The development branch renders modules differently. I replayed the reduced inputs directly there and on the merged branch.
 
 ### A capital letter outside the test's name pool
 
