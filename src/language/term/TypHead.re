@@ -223,6 +223,14 @@ and prefix_name = (ty: t): option(t) =>
   | Path(Hidden(_)) => Some(ty)
   | TypParamAp(f, arg) =>
     let+ f = prefix_name(f);
+    /* The H of R(H)..slot names a binding just as R does. A normal form
+       shared by two uses must not remember which occurrence named it
+       first. Keep the binding, even when H was an abstract type. */
+    let arg =
+      switch (written_term(arg)) {
+      | Var(x) => temp(Var(x))
+      | _ => arg
+      };
     TypParamAp(f, arg) |> temp;
   | Parens(t)
   | Projector(_, t) => prefix_name(t)
