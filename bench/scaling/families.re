@@ -1057,6 +1057,18 @@ let editor_families: list(t) = [
     probed: false,
   },
   {
+    /* The m at the end is not the changed one. */
+    name: "unchanged reads before a shadowed name",
+    text: n =>
+      "let m = { let x = 2; let y = 3 } in\n"
+      ++ repeat(n, i => Printf.sprintf("let a%d = m.x in\n", i))
+      ++ "let m = 9 in m",
+    edit_after: _ => "let y = 3",
+    largest: 128,
+    by_typing: false,
+    probed: false,
+  },
+  {
     name: "users of a module",
     text: users_of_a_module,
     edit_after: middle_lit,

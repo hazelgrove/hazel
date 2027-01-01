@@ -624,26 +624,33 @@ let observes = (dirty, probes: EvalInfo.probe_targets) =>
   };
 
 /* Equal programs can have different ids. Require the checked dots to
-   belong to this previous term, and stop copying at their receivers. */
+   belong to this previous term and to be all it reads of the dirty
+   bindings. Stop copying at their receivers. */
 let checked_descendants = (~dirty, ~dots, ~prev, ~root_id, ~root, cache) =>
   switch (dirty) {
   | [] => Some(copy_descendant_entries(~root_id, ~root, ~prev, cache))
   | [_, ..._] =>
     let waiting = ref(dots);
-    let whole = ref(false);
-    let selected = (e: Exp.t) =>
+    let without_dots = (continue, e: Exp.t): Exp.t =>
       switch (e.term) {
       | Dot(_) when Id.Map.mem(waiting^, Exp.rep_id(e)) =>
         waiting := Id.Map.remove(waiting^, Exp.rep_id(e));
-        true;
-      | Var(name) when VarMap.contains(dirty, name) =>
-        whole := true;
-        false;
-      | _ => false // Other nodes must still visit children for reads.
+        {
+          ...e,
+          term: EmptyHole,
+        };
+      | _ => continue(e) // Any other node can have a dot inside.
       };
-    let cache =
-      copy_descendant_entries(~selected, ~root_id, ~root, ~prev, cache);
-    Option.some_if(! whole^ && Id.Map.is_empty(waiting^), cache);
+    let rest = Exp.map_term(~f_exp=without_dots, root);
+    if (Id.Map.is_empty(waiting^)
+        && !CoCtx.has_any(dirty, Exp.free_vars(rest))) {
+      let selected = e => Id.Map.mem(dots, Exp.rep_id(e));
+      Some(
+        copy_descendant_entries(~selected, ~root_id, ~root, ~prev, cache),
+      );
+    } else {
+      None;
+    };
   };
 
 /* A dirty binding may be read only through selections. Each must have

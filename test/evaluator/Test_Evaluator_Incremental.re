@@ -4635,6 +4635,33 @@ module Waiting = {
   };
 };
 
+/* Another m bound below the unchanged reads is no read of the edited one. */
+let test_shadowed_name_reuse = () =>
+  List.iter(
+    [
+      "let m = 9 in m",
+      "(fun m -> m)(9)",
+      "case 9 | m => m end",
+      "{ let m = 9; let z = m }.z",
+    ],
+    ~f=tail => {
+      let exp =
+        parse_exp(
+          "let m = { let x = 2; let y = 3 } in let a = m.x in " ++ tail,
+        );
+      let edited = replace_int_lit(~from=3, ~to_=7, exp);
+      let (_, _, prev) = eval_incr(exp);
+      let (value, _, incr) = eval_incr(~prev, edited);
+      check(dhexp_typ, tail, parse_exp("9"), value);
+      let body =
+        switch (edited.term) {
+        | Let(_, _, body) => Exp.rep_id(body)
+        | _ => fail("expected a let") // The source begins with one.
+        };
+      check(bool, "reused: " ++ tail, true, directly_reused(body, incr));
+    },
+  );
+
 /* After reusing a selection across a sibling edit, dropping the last
    projection reveals the current receiver, as in a fresh run. */
 let expose_receiver = (((members, first), depth, parens)) => {
@@ -4695,7 +4722,14 @@ let receiver_law =
 
 let tests = (
   "Evaluator.Incremental",
-  [test_case("call on one member", `Quick, test_member_call)]
+  [
+    test_case("call on one member", `Quick, test_member_call),
+    test_case(
+      "a shadowed name does not read the edited binding",
+      `Quick,
+      test_shadowed_name_reuse,
+    ),
+  ]
   @ module_annotation_edits
   @ [
     test_case(
