@@ -1545,7 +1545,7 @@ module Definition = {
      object lets the code node and event share the very same container. */
   let make_box =
     Js.Unsafe.eval_string(
-      {|(mark => {
+      {|((mark, width, height) => {
     const box = Object.assign(() => {}, {
       classList: {contains: c => c === "code-container"},
       getBoundingClientRect: () => ({top:0, left:0})
@@ -1553,7 +1553,12 @@ module Definition = {
     const code = {parentElement:box};
     const token = {closest: () => code,
       classList: {add:c => mark(c === "ref"), remove:() => mark(false)}};
-    return {firstChild:box, hit:() => ({closest:() => token})};
+    return {firstChild:box, hit:(x,y) => {
+      const top = Math.floor(y / height) * height;
+      const left = Math.floor(x / width) * width;
+      token.getClientRects = () => ({item:() => ({left, top, bottom:top+height})});
+      return {closest:() => token};
+    }};
   })|},
     );
 
@@ -1569,7 +1574,16 @@ module Definition = {
     let node = view(~inject, model);
     let marked = ref(false);
     let mark = Js.wrap_callback(b => marked := Js.to_bool(b));
-    let target = Js.Unsafe.fun_call(make_box, [|Js.Unsafe.inject(mark)|]);
+    let FontMetrics.{ col_width, row_height } = globals.live.font_metrics;
+    let target =
+      Js.Unsafe.fun_call(
+        make_box,
+        [|
+          Js.Unsafe.inject(mark),
+          Js.Unsafe.inject(col_width),
+          Js.Unsafe.inject(row_height),
+        |],
+      );
     let hit = Js.Unsafe.get(target, "hit");
     let primary_fields = (~buttons, pixel: pixel) => [
       ("currentTarget", target),

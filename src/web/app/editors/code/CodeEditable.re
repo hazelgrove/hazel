@@ -113,7 +113,7 @@ module Update = {
       CachedStatics.up_to_date(model.editor.state.zipper, model.statics),
   };
 
-  /* The jump for a name token under the mouse cell, if its definition can
+  /* The jump for a name token hit by the browser, if its definition can
      be reached in this editor. Shared by hover and modifier-click so they
      cannot disagree. */
   let definition_target = (model: Model.t, cell: Point.t): option(Action.t) => {
@@ -519,14 +519,14 @@ module View = {
     type element = Js.t(Dom_html.element);
     let mouse = ref(Point.zero);
 
-    let hovered_token = (editor: element) => {
+    let token_at = (~font_metrics, editor: element, loc: Point.t) => {
       open OptUtil.Syntax;
       let pixel = n => Js.float(float_of_int(n));
       let* hit =
         Js.Opt.to_option(
           Dom_html.document##elementFromPoint(
-            pixel(mouse^.col),
-            pixel(mouse^.row),
+            pixel(loc.col),
+            pixel(loc.row),
           ),
         );
       /* The container already has :hover on keydown. A result token
@@ -540,10 +540,28 @@ module View = {
       let* code = Js.Opt.to_option(token##closest(Js.string(".code")));
       let container = container_target(Js.some(editor));
       let* parent = Js.Opt.to_option(code##.parentElement);
-      Option.some_if(
-        phys_equal(parent, (container :> Js.t(Dom.element))),
-        (container, token),
-      );
+      let* () =
+        Option.some_if(
+          phys_equal(parent, (container :> Js.t(Dom.element))),
+          (),
+        );
+      /* At fractional column widths a pixel on the edge can round into
+         the adjacent cell. Use the start of the actual hit token. Its
+         first fragment also gives the start of a multiline label. */
+      let* rect = Js.Opt.to_option(token##getClientRects##item(0));
+      let start =
+        FontMetrics.get_goal(
+          ~font_metrics,
+          container,
+          {
+            col: Float.to_int(Float.round(Js.to_float(rect##.left))),
+            row:
+              Float.to_int(
+                (Js.to_float(rect##.top) +. Js.to_float(rect##.bottom)) /. 2.,
+              ),
+          },
+        );
+      Some((token, start));
     };
 
     type preview = {
@@ -564,7 +582,7 @@ module View = {
           );
           marked := next;
         };
-      /* Many mousemoves land in the same character cell. This answer lives
+      /* Many mousemoves land in the same token. This answer lives
          only for this rendering of this editor. */
       let resolves =
         Memo.general(
@@ -575,12 +593,8 @@ module View = {
       let refresh = editor =>
         mark(
           Option.bind(
-            hovered_token(editor),
-            ~f=((container, token)) => {
-              let cell =
-                FontMetrics.get_cell(~font_metrics, container, mouse^);
-              Option.some_if(resolves(cell), token);
-            },
+            token_at(~font_metrics, editor, mouse^), ~f=((token, start)) =>
+            Option.some_if(resolves(start), token)
           ),
         );
       {
@@ -1179,12 +1193,17 @@ module View = {
         e.loc,
       );
     let loc = e => fst(loc_and_side(e));
-    let cell = (e: Pointer.Event.t) =>
-      FontMetrics.get_cell(
-        ~font_metrics=globals.live.font_metrics,
-        container_target(e.current_target),
-        e.loc,
-      );
+    let definition_at = (e: Pointer.Event.t) => {
+      open OptUtil.Syntax;
+      let* editor = Js.Opt.to_option(e.current_target);
+      let* (_, start) =
+        DefinitionHover.token_at(
+          ~font_metrics=globals.live.font_metrics,
+          editor,
+          e.loc,
+        );
+      Update.definition_target(model, start);
+    };
 
     /* Pointer modifier → optional chunkiness override for
      * Select(Resize(Point(...))). Alt on Mac / Ctrl on PC swaps to the
@@ -1252,7 +1271,7 @@ module View = {
           when
             Keyboard.primary_modifier(sys, ~meta, ~ctrl) == Pointer.Event.Down =>
         let action =
-          switch (Update.definition_target(model, cell(mouse))) {
+          switch (definition_at(mouse)) {
           | Some(jump) => jump
           | None => Move(Point(loc(mouse), None))
           };
