@@ -2353,6 +2353,7 @@ let member_type = c =>
             what else is in the map. */
          | _ => None
          };
+       /* Only a module let can introduce the body binder under test. */
        | _ => None
        }
      )
