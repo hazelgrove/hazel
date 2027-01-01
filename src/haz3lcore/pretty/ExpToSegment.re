@@ -4100,6 +4100,11 @@ let item_name =
     : seg;
 };
 
+/* Text must depend on a term's form and on what its nodes'
+   IdTagged.annotation_entry hold, as caches compare no more than those. So a
+   flag read from an annotation here belongs there too. (Secondary, which only
+   PreserveExact prints, is left out: it is spaces and comments, and no cache
+   keeps such text.) */
 /* Precedence parentheses are in place. Grouping that depends on the
    printed tiles is decided here, for hints and module items. */
 let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
@@ -4479,6 +4484,10 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let+ e = go(e)
     and+ tp = typ_to_pretty(~settings: Settings.t, t);
     wrap(exp, e @ [mk_form(ApExpTyp, id, [tp])]);
+  | DeferredAp(e, []) =>
+    let id = exp |> Exp.rep_id;
+    let+ e = go(e);
+    wrap(exp, e @ [mk_form(ApEmpty, id, [])]);
   | DeferredAp(e, es) =>
     // TODO: Add optional newlines
     let+ e = go(e)
@@ -7286,8 +7295,16 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
 };
 let displayed = (~ctx=in_scope_everywhere, ~settings, any) =>
   displayed_by(~ctx, ~settings, any);
-let segment_of_any =
-    (~ctx, ~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
+/* A term made ready to print: its forms print one for one. `written` is the
+   same before parentheses were added, and `ready` whether it needed nothing
+   else. */
+type prepared = {
+  ready: bool,
+  written: Any.t,
+  printed: Any.t,
+};
+let prepared =
+    (~ctx, ~already_paren, ~settings: Settings.t, any: Any.t): prepared => {
   let ready =
     switch (any) {
     | Exp(x)
@@ -7304,19 +7321,35 @@ let segment_of_any =
     | None => any
     | Some(ctx) => ready ? any : displayed_by(~ctx, ~settings, any)
     };
-  let any =
-    parenthesize_any(
-      ~parenthesization=settings.parenthesization,
-      ~already_paren,
-      ~show_filters=settings.show_filters,
-      ~show_ascriptions=settings.show_ascriptions,
-      written,
-    );
-  let seg = any_to_pretty(~settings, any) |> PrettySegment.select;
+  {
+    ready,
+    written,
+    printed:
+      parenthesize_any(
+        ~parenthesization=settings.parenthesization,
+        ~already_paren,
+        ~show_filters=settings.show_filters,
+        ~show_ascriptions=settings.show_ascriptions,
+        written,
+      ),
+  };
+};
+let segment_of_any =
+    (~ctx, ~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
+  let { ready, written, printed } =
+    prepared(~ctx, ~already_paren, ~settings, any);
+  let seg = any_to_pretty(~settings, printed) |> PrettySegment.select;
   uniquify_repeated_pieces(
-    ready ? seg : finish(~settings, ~written, any, seg),
+    ready ? seg : finish(~settings, ~written, printed, seg),
   );
 };
+let printed_term =
+    (~already_paren=false, ~settings: Settings.t, ~ctx: Ctx.t, exp: Exp.t)
+    : Exp.t =>
+  prepared(~already_paren, ~settings, ~ctx=Some(ctx), Exp(exp)).printed
+  |> Any.is_exp
+  /* preparing keeps the sort */
+  |> Option.value(~default=exp);
 
 let any_to_segment =
     (~already_paren=false, ~settings: Settings.t, ~ctx: Ctx.t, any: Any.t)

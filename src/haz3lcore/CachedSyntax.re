@@ -21,6 +21,34 @@ type drawers = {
   steps: option(drawer(Language.Sample.span_ref)),
   proofs: Id.Map.t(drawer(list(Id.t))),
 };
+
+/* The probes placed, and those of auto-probe, each entry with its model. */
+type models = (Refractors.RefractorList.t, Refractors.Map.t);
+type sources = ProbeProj.sources(models);
+
+let sources_of =
+    (~show_implicit_quantifiers, z: Zipper.t, info_map, dyn_map, ~elaborated)
+    : sources =>
+  ProbeProj.sources(
+    ~models=(z.refractors.manuals, z.refractors.multis.ephemerals),
+    ~tail=z.refractors.tail_target,
+    ~statics=info_map,
+    ~dynamics=dyn_map,
+    ~elaborated,
+    ~show_implicit_quantifiers,
+    ~focus=z.refractors.sample_focus,
+  );
+
+/* The list and the map are made anew at each action (ProbeFocus.editor_effects
+ * filters them), but not an entry that stays as it is. */
+let same_models = ((manuals, ephemerals): models, (manuals', ephemerals')) =>
+  List.equal(
+    ((id, entry), (id', entry')) =>
+      Id.equal(id, id') && phys_equal(entry, entry'),
+    manuals,
+    manuals',
+  )
+  && Id.Map.equal(phys_equal, ephemerals, ephemerals');
 type t = {
   drawers,
   old: bool,
@@ -54,24 +82,16 @@ type t = {
    * Rebuilds with unchanged contents reuse the old map, so physical
    * identity doubles as a did-anything-change signal downstream. */
   refractor_rows: Id.Map.t(int),
-  /* Refractor inputs last used to compute refractor_rows/shape_map;
-   * compared by physical eq in `calculate` to skip the rebuild. */
-  cached_manuals: Refractors.RefractorList.t,
-  cached_tail: option(Id.t),
-  cached_ephemerals: Refractors.Map.t,
+  /* By probe, the rows of its own drawer, 0 if it has none. The program value's
+   * is not among them, as it has no rows in the code. */
+  probe_rows: Id.Map.t(int),
+  /* What probe_rows, shape_map, projector_errors and measured were last
+   * found from. `calculate` finds them anew when it differs, so callers don't
+   * need to say what changed. */
+  sources,
   /* Errors reported by projectors (e.g. "can't render as table") */
   projector_errors: Id.Map.t(ProjectorBase.error),
   missing_shards: list(Tile.t),
-  /* Inputs last used to compute shape_map/projector_errors/measured.
-   * Kept so `calculate` can detect when statics changed and refresh
-   * shapes automatically — callers don't need to plumb that signal. */
-  shape_info_map: Language.Statics.Map.t,
-  shape_dyn_map: Language.Dynamics.Map.t,
-  shape_elaborated: option(Language.Exp.t),
-  /* the "Implicit quantifiers" setting the shapes were computed with:
-   * probe values are elaborated terms, shown with or without the
-   * quantifiers implicit quantification inserts */
-  shape_show_implicit_quantifiers: bool,
 };
 
 // should not be serializing
@@ -115,9 +135,8 @@ let reserve = (key, n, rows) =>
     Option.value_map(reserved, ~default=n, ~f=max(n))
   );
 
-let mk_refractor_rows =
+let mk_probe_rows =
     (
-      ~drawers,
       ~show_implicit_quantifiers: bool,
       z: Zipper.t,
       term_data: TermData.t,
@@ -125,17 +144,10 @@ let mk_refractor_rows =
       dyn_map,
       ~elaborated: option(Language.Exp.t),
     )
-    : Id.Map.t(int) => {
-  let entries = refractor_entries(z.refractors);
-  let height = d => max(d.minimum, d.measured_rows);
-  let proofs =
-    Id.Map.filter_mapi(drawers.proofs, ~f=(~key, ~data) =>
-      Id.Map.mem(term_data, key) ? Some(height(data)) : None
-    );
-  Id.Map.fold(
-    entries,
-    ~init=proofs,
-    ~f=(~key as id, ~data as entry: Refractors.entry, rows) => {
+    : Id.Map.t(int) =>
+  Id.Map.filter_mapi(
+    refractor_entries(z.refractors),
+    ~f=(~key as id, ~data as entry: Refractors.entry) => {
       let syntax_piece = refractor_syntax_piece(id, term_data);
       let p = Refractors.to_projector(syntax_piece, id, entry);
       let info =
@@ -149,25 +161,36 @@ let mk_refractor_rows =
           ~elaborated,
         );
       if (info.program_value) {
-        rows;
+        None;
       } else {
-        let reserve = n => reserve(rows_key(id, term_data), n, rows);
-        switch (drawers.steps) {
-        | Some(d) when Id.equal(d.content.probe_id, id) =>
-          reserve(height(d))
-        | Some(_)
-        | None =>
-          let (module P) = ProjectorInit.to_module(entry.kind);
-          let shape = P.placeholder(entry.model, info);
-          switch (shape.vertical) {
-          | Inline
-          | Block(0)
-          | Tab(0) => rows
-          | Tab(n)
-          | Block(n) => reserve(n)
-          };
+        let (module P) = ProjectorInit.to_module(entry.kind);
+        switch (P.placeholder(entry.model, info).vertical) {
+        | Inline => Some(0)
+        | Tab(n)
+        | Block(n) => Some(n)
         };
       };
+    },
+  );
+
+let mk_refractor_rows =
+    (~drawers, ~probe_rows, term_data: TermData.t): Id.Map.t(int) => {
+  let height = d => max(d.minimum, d.measured_rows);
+  let proofs =
+    Id.Map.filter_mapi(drawers.proofs, ~f=(~key, ~data) =>
+      Id.Map.mem(term_data, key) ? Some(height(data)) : None
+    );
+  Id.Map.fold(
+    probe_rows,
+    ~init=proofs,
+    ~f=(~key as id, ~data as n, rows) => {
+      let n =
+        switch (drawers.steps) {
+        | Some(d) when Id.equal(d.content.probe_id, id) => height(d)
+        | Some(_)
+        | None => n
+        };
+      n == 0 ? rows : reserve(rows_key(id, term_data), n, rows);
     },
   );
 };
@@ -176,9 +199,10 @@ let empty_drawers = {
   steps: None,
   proofs: Id.Map.empty,
 };
-let mk =
+let mk_with =
     (
       ~drawers=empty_drawers,
+      ~probe_rows=?,
       ~show_implicit_quantifiers,
       ~info_map,
       ~dyn_map,
@@ -205,16 +229,20 @@ let mk =
       dyn_map,
       ~elaborated,
     );
-  let refractor_rows =
-    mk_refractor_rows(
-      ~drawers,
-      ~show_implicit_quantifiers,
-      z,
-      term_data,
-      info_map,
-      dyn_map,
-      ~elaborated,
-    );
+  let probe_rows =
+    switch (probe_rows) {
+    | Some(rows) => rows
+    | None =>
+      mk_probe_rows(
+        ~show_implicit_quantifiers,
+        z,
+        term_data,
+        info_map,
+        dyn_map,
+        ~elaborated,
+      )
+    };
+  let refractor_rows = mk_refractor_rows(~drawers, ~probe_rows, term_data);
   let measured =
     Measured.of_program_segment(segment, projector_shapes, refractor_rows);
   {
@@ -230,17 +258,21 @@ let mk =
     projector_list,
     shape_map: projector_shapes,
     refractor_rows,
-    cached_manuals: z.refractors.manuals,
-    cached_tail: z.refractors.tail_target,
-    cached_ephemerals: z.refractors.multis.ephemerals,
+    probe_rows,
+    sources:
+      sources_of(
+        ~show_implicit_quantifiers,
+        z,
+        info_map,
+        dyn_map,
+        ~elaborated,
+      ),
     projector_errors,
     missing_shards: Segment.global_missing_shards(segment),
-    shape_info_map: info_map,
-    shape_dyn_map: dyn_map,
-    shape_elaborated: elaborated,
-    shape_show_implicit_quantifiers: show_implicit_quantifiers,
   };
 };
+
+let mk = mk_with(~probe_rows=?None);
 
 /* (no dynamics, so no probe values to show) */
 let init = (z: Zipper.t) =>
@@ -256,7 +288,13 @@ let mark_old: t => t = old => {
   old: true,
 };
 
-/* statics or refractor model changed but the segment didn't: reuse
+/* The old list if it is equal, as for refractor_rows. */
+let selection_ids = (z: Zipper.t, old: t): list(Id.t) => {
+  let ids = Selection.selection_ids(z.selection);
+  List.equal(Id.equal, ids, old.selection_ids) ? old.selection_ids : ids;
+};
+
+/* The sources changed but the segment didn't: reuse
  * segment/term_data, recompute only the shape-derived fields. */
 let refresh_shapes =
     (
@@ -279,9 +317,8 @@ let refresh_shapes =
           dyn_map,
           ~elaborated,
         );
-  let refractor_rows =
-    mk_refractor_rows(
-      ~drawers=old.drawers,
+  let probe_rows =
+    mk_probe_rows(
       ~show_implicit_quantifiers,
       z,
       old.term_data,
@@ -290,35 +327,34 @@ let refresh_shapes =
       ~elaborated,
     );
   let refractor_rows =
+    mk_refractor_rows(~drawers=old.drawers, ~probe_rows, old.term_data);
+  let refractor_rows =
     Id.Map.equal((==), refractor_rows, old.refractor_rows)
       ? old.refractor_rows : refractor_rows;
+  /* the focus moves often, and seldom changes a shape */
   let measured =
-    Measured.of_program_segment(old.segment, shape_map, refractor_rows);
+    phys_equal(refractor_rows, old.refractor_rows)
+    && Id.Map.equal(Poly.equal, shape_map, old.shape_map)
+      ? old.measured
+      : Measured.of_program_segment(old.segment, shape_map, refractor_rows);
   {
     ...old,
+    selection_ids: selection_ids(z, old),
     shape_map,
     refractor_rows,
     projector_errors,
     measured,
-    cached_manuals: z.refractors.manuals,
-    cached_tail: z.refractors.tail_target,
-    cached_ephemerals: z.refractors.multis.ephemerals,
-    shape_info_map: info_map,
-    shape_dyn_map: dyn_map,
-    shape_elaborated: elaborated,
-    shape_show_implicit_quantifiers: show_implicit_quantifiers,
+    probe_rows,
+    sources:
+      sources_of(
+        ~show_implicit_quantifiers,
+        z,
+        info_map,
+        dyn_map,
+        ~elaborated,
+      ),
   };
 };
-
-/* phys-eq on option(Exp.t): phys_equal(None, None) holds but Some(x) and
- * Some(y) never match (new box), so compare the inner Exp ref. */
-let elaborated_phys_eq =
-    (a: option(Language.Exp.t), b: option(Language.Exp.t)): bool =>
-  switch (a, b) {
-  | (None, None) => true
-  | (Some(x), Some(y)) => phys_equal(x, y)
-  | _ => false
-  };
 
 let calculate =
     (
@@ -329,28 +365,33 @@ let calculate =
       ~elaborated=None,
       old: t,
     ) => {
-  let refractor_inputs_changed =
-    !phys_equal(z.refractors.manuals, old.cached_manuals)
-    || !Option.equal(Id.equal, z.refractors.tail_target, old.cached_tail)
-    || !phys_equal(z.refractors.multis.ephemerals, old.cached_ephemerals);
+  let same =
+    ProbeProj.same_sources(
+      ~same_models,
+      ~any_open=Id.Map.exists(old.probe_rows, ~f=n => n > 0),
+      sources_of(
+        ~show_implicit_quantifiers,
+        z,
+        info_map,
+        dyn_map,
+        ~elaborated,
+      ),
+      old.sources,
+    );
   if (old.old) {
-    mk(
+    /* No placeholder of a refractor reads its syntax, so the rows of probes
+     * stay when the sources do (e.g. during debounced typing), though not
+     * where they are. */
+    mk_with(
       ~drawers=old.drawers,
+      ~probe_rows=?same ? Some(old.probe_rows) : None,
       z,
       ~show_implicit_quantifiers,
       ~info_map,
       ~dyn_map,
       ~elaborated,
     );
-  } else if (!phys_equal(info_map, old.shape_info_map)
-             || !
-                  Bool.equal(
-                    show_implicit_quantifiers,
-                    old.shape_show_implicit_quantifiers,
-                  )
-             || !phys_equal(dyn_map, old.shape_dyn_map)
-             || !elaborated_phys_eq(elaborated, old.shape_elaborated)
-             || refractor_inputs_changed) {
+  } else if (!same) {
     refresh_shapes(
       ~show_implicit_quantifiers,
       z,
@@ -360,8 +401,8 @@ let calculate =
       old,
     );
   } else {
-    let selection_ids = Selection.selection_ids(z.selection);
-    List.equal(Id.equal, selection_ids, old.selection_ids)
+    let selection_ids = selection_ids(z, old);
+    phys_equal(selection_ids, old.selection_ids)
       ? old
       : {
         ...old,
@@ -438,19 +479,22 @@ let resize = (owner, n, ds) => {
 };
 
 /* A drawer resize changes neither the syntax nor any projector shape. */
-let with_drawers = (z, drawers, s: t) =>
+let with_drawers = (z, drawers, s: t) => {
+  let { statics, dynamics, elaborated, show_implicit_quantifiers, _ }: sources =
+    s.sources;
   Poly.equal(drawers.steps, s.drawers.steps)
   && Id.Map.equal(Poly.equal, drawers.proofs, s.drawers.proofs)
     ? s
     : refresh_shapes(
         ~drawers_only=true,
-        ~show_implicit_quantifiers=s.shape_show_implicit_quantifiers,
+        ~show_implicit_quantifiers,
         z,
-        s.shape_info_map,
-        s.shape_dyn_map,
-        ~elaborated=s.shape_elaborated,
+        statics,
+        dynamics,
+        ~elaborated,
         {
           ...s,
           drawers,
         },
       );
+};

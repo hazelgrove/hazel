@@ -963,7 +963,7 @@ let only_value_probes_select = (ed: editor, { kinds, auto, steps, _ }) => {
     let m = act(m, Project(Focus(idx, kind, None)));
     switch (kind, offered) {
     | (Statics, _) =>
-      let m = act(m, Project(SetModel(idx, kind, "Dynamic")));
+      let m = act(m, Project(SetModel(idx, kind, "Dynamic", None)));
       if (!Sample.Focus.equal(before, focus_of(m))) {
         fail("a click on a type probe changed the sample focus");
       };

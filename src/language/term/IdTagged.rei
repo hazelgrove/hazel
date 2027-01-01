@@ -72,9 +72,16 @@ module IdTag: {
   let hole_parens: Util.Id.t => t;
   let is_hole_parens: t => bool;
   [@deriving eq]
+  type mask_entry = {
+    tile: option(int),
+    present: list(int),
+    prefixes: list((int, int, bool)),
+  };
+  [@deriving eq]
   type annotation_entry = {
     lexeme: option(string),
-    masks: list((list(int), list((int, int)))),
+    masks: list(mask_entry),
+    nullary_ap: bool,
     leading_plus: bool,
     evidence: checked,
   };

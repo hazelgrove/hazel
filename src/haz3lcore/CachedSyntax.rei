@@ -20,6 +20,9 @@ type drawers = {
   steps: option(drawer(Language.Sample.span_ref)),
   proofs: Id.Map.t(drawer(list(Id.t))),
 };
+/* What the shapes and rows were found from. */
+type sources =
+  ProbeProj.sources((Refractors.RefractorList.t, Refractors.Map.t));
 type t = {
   drawers,
   old: bool,
@@ -33,15 +36,10 @@ type t = {
   projectors: Id.Map.t(Base.projector),
   shape_map: ProjectorCore.Shape.Map.t,
   refractor_rows: Id.Map.t(int),
-  cached_manuals: Refractors.RefractorList.t,
-  cached_tail: option(Id.t),
-  cached_ephemerals: Refractors.Map.t,
+  probe_rows: Id.Map.t(int),
+  sources,
   projector_errors: Id.Map.t(ProjectorBase.error),
   missing_shards: list(Tile.t),
-  shape_info_map: Language.Statics.Map.t,
-  shape_dyn_map: Language.Dynamics.Map.t,
-  shape_elaborated: option(Language.Exp.t),
-  shape_show_implicit_quantifiers: bool,
 };
 let sexp_of_t: t => Sexplib.Sexp.t;
 let t_of_sexp: Sexplib.Sexp.t => t;
@@ -62,8 +60,6 @@ let mk:
   t;
 let init: Zipper.t => t;
 let mark_old: t => t;
-let elaborated_phys_eq:
-  (option(Language.Exp.t), option(Language.Exp.t)) => bool;
 let calculate:
   (
     ~show_implicit_quantifiers: bool,

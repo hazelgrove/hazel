@@ -107,7 +107,7 @@ let mk_data =
          /* as the shapes were computed */
          ProjectorInfo.mk_info(
            ~tail,
-           ~show_implicit_quantifiers=syntax.shape_show_implicit_quantifiers,
+           ~show_implicit_quantifiers=syntax.sources.show_implicit_quantifiers,
            p,
            ~sample_focus,
            ~statics,
@@ -219,6 +219,7 @@ let all =
             ProjectorView.below_wrapper(
               font_metrics,
               last.col,
+              ~rows=None,
               ~program_value=false,
               ~shift=shift(last.row),
               ~shared=shared^,

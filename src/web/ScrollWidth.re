@@ -111,12 +111,12 @@ let displays_size = (~shift, box: Js.t(Dom_html.element)) =>
         );
       let (stripe_width, _) =
         width_and_height(
-          ".below-wrapper > .rich-drawer, .below-wrapper:not(.program-value) > .live-offside > *",
+          ".below-wrapper > .rich-drawer, .below-wrapper:not(.program-value) > .drawer-body > .live-offside > *",
         );
       /* Measure a sticky value at its original position. Its moving
          right edge would change the reserved width on every scroll. */
       let value_width =
-        bounds(".below-wrapper.program-value > .live-offside")
+        bounds(".below-wrapper.program-value > .drawer-body > .live-offside")
         |> Option.value_map(~default=0., ~f=v =>
              origin +. Js.to_float(v##.width)
            );

@@ -52,6 +52,9 @@ module Model: {
     ) =>
     list(projector_data);
 };
+let local_action:
+  (int, Haz3lcore.Piece.projector, Haz3lcore.ProjectorBase.info, string) =>
+  Haz3lcore.Action.t;
 /* A segment as plain code, with no projectors or probes. */
 let simple_code:
   (
@@ -106,6 +109,7 @@ let below_wrapper:
   (
     FontMetrics.t,
     int,
+    ~rows: option(int),
     ~program_value: bool,
     ~shift: int,
     ~shared: bool,

@@ -1313,11 +1313,8 @@ let g : b -> a -> ? = f in g|},
           };
         let drawer_model =
           ProbeProj.sexp_of_probe_model({
-            active_renderer: None,
+            ...ProbeProj.init_probe_model,
             drawer_mode: true,
-            bare: false,
-            auto_rich: false,
-            rich_off: false,
           })
           |> Sexplib.Sexp.to_string;
         let entry = Refractors.mk_entry(~model=drawer_model, Probe);
@@ -1355,7 +1352,7 @@ let g : b -> a -> ? = f in g|},
           bool,
           "initial flag is false",
           false,
-          s_off.shape_show_implicit_quantifiers,
+          s_off.sources.show_implicit_quantifiers,
         );
         let rows_off =
           Option.value_exn(
@@ -1398,7 +1395,7 @@ let g : b -> a -> ? = f in g|},
           bool,
           "toggled flag is true",
           true,
-          s_on.shape_show_implicit_quantifiers,
+          s_on.sources.show_implicit_quantifiers,
         );
         let rows_on =
           Option.value_exn(
@@ -1432,7 +1429,7 @@ let g : b -> a -> ? = f in g|},
           bool,
           "toggled back flag is false",
           false,
-          s_back.shape_show_implicit_quantifiers,
+          s_back.sources.show_implicit_quantifiers,
         );
         check(
           option(int),

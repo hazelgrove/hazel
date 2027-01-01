@@ -114,6 +114,7 @@ module Update = {
       };
     settings.assist
     && settings.statics
+    && Selection.is_buffer(state.zipper.selection)
     && a != Buffer(Accept)
     && !(
          Selection.non_empty_parsed_buffer(state.zipper.selection)
@@ -191,6 +192,17 @@ module Update = {
     let+ zipper =
       Perform.go(~settings, ~statics=old_statics, ~syntax, a, state, ~root);
 
+    /* No edit, but the model of a projector in the code is part of it. Those of
+     * probes are among the cache's `sources`. */
+    let syntax =
+      switch (a) {
+      | Project(SetModel(_, kind, _, _) | ResetModel(_, kind, _))
+          when !ProjectorCore.Kind.is_refractor(kind) =>
+        CachedSyntax.mark_old(syntax)
+      /* others that change the code are edits, for which `calculate` does it */
+      | _ => syntax
+      };
+
     let zipper =
       switch (a) {
       | Probe(_) => zipper
@@ -247,7 +259,6 @@ module Update = {
       && settings.statics
       && (edited_here || pending_edit == `Awaiting_statics);
     let deferred = Option.is_some(statics.catch_up);
-    let pending_edit = due && deferred ? `Awaiting_statics : `Idle;
     let zipper =
       if (due && (edited_here || !deferred)) {
         /* A stale offer can disappear. Keep its piece and cached measurements
@@ -269,11 +280,13 @@ module Update = {
       };
 
     /* 2. Recalculate syntax cache. `CachedSyntax.calculate` detects
-     * input changes (info_map/dyn_map/elaborated refs) and chooses
+     * input changes (its `sources`) and chooses
      * between full `mk`, shape-only refresh, or cheap selection-only
      * update — so callers don't need to plumb "statics changed" signals. */
     let syntax =
-      is_edited || !phys_equal(zipper, state.zipper)
+      is_edited
+      || pending_edit == `Edited
+      || !phys_equal(zipper, state.zipper)
         ? CachedSyntax.mark_old(syntax) : syntax;
     let syntax =
       CachedSyntax.calculate(
@@ -302,7 +315,6 @@ module Update = {
        probe to an unchecked id would force a check and a worker request
        on each key. Turning the drawer off still removes it at once. */
     let on = tail_probe && settings.dynamics;
-    let deferred = Option.is_some(statics.catch_up);
     let zipper =
       /* A deleted target cannot keep a probe. Only place its replacement
          once the new expression has been checked. */
@@ -353,7 +365,7 @@ module Update = {
         zipper,
       },
       syntax,
-      pending_edit,
+      pending_edit: due && deferred ? `Awaiting_statics : `Idle,
     };
   };
 };

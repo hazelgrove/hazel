@@ -208,7 +208,7 @@ let set_model = (parsed: MakeTerm.t, kind, idx, z, model) => {
   | None =>
     ProjectorPerform.go(
       parsed.term_data,
-      SetModel(idx, kind, model),
+      SetModel(idx, kind, model, None),
       z,
       parsed.projector_list,
       ProjectorPerform.refractor_list(z),

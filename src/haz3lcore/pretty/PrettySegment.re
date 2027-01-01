@@ -1886,6 +1886,98 @@ let try_prettify =
 let prettify = (~width=?, ~settings=?, seg) =>
   try_prettify(~width?, ~settings?, seg) |> Option.value(~default=seg);
 
+/* === One line === */
+
+/* Whether prettify, where nothing has to break, puts a space between two
+   neighbors in a segment. */
+let spaced = (prev: Piece.t, next: Piece.t): bool =>
+  !(
+    Piece.is_comma(next)
+    || Piece.is_semi(next)
+    || Piece.is_dot(next)
+    || Piece.is_dot(prev)
+    /* applied to what is in the brackets */
+    || is_right_convex(prev)
+    && is_paren_or_bracket(next)
+  );
+
+/* The segment as prettify gives it where nothing has to break, and with a
+   space for each break it always makes. One walk, as nothing has to be fitted:
+   a doc would look through the rest of a segment at each `let`, which is
+   quadratic for a chain of them. A token's own line breaks, a string's, are
+   all that remain. */
+let rec on_one_line = (seg: Segment.t): Segment.t => one_line_in(seg)
+/* [before] and [after]: the delimiters that touch the line. */
+and one_line_in = (~before=?, ~after=?, seg: Segment.t): Segment.t => {
+  let joins = (last, first) =>
+    Option.map2(last, first, ~f=SpaceNormalize.joins)
+    |> Option.value(~default=false);
+  /* [last]: the token before, if no space is after it, and [apart]: whether
+     there was whitespace since. As in output_to_segment, that stays a space
+     where the two tokens would be read as one. */
+  let rec go = (acc, ~prev, ~last, ~apart, pieces: list(Piece.t)) =>
+    switch (pieces) {
+    | [] =>
+      List.rev(
+        apart && joins(last, after) ? [SpaceNormalize.space(), ...acc] : acc,
+      )
+    | [p, ...rest] when Piece.is_whitespace(p) =>
+      go(acc, ~prev, ~last, ~apart=true, rest)
+    | [p, ...rest] =>
+      let space =
+        apart
+        && joins(last, SpaceNormalize.first_token(p))
+        || Option.exists(prev, ~f=spaced(_, p));
+      let acc = space ? [SpaceNormalize.space(), ...acc] : acc;
+      /* a hole without text leaves the token before it next to what follows */
+      let (last, apart) =
+        Piece.is_gap(p)
+          ? (space ? None : last, apart)
+          : (SpaceNormalize.last_token(p), false);
+      go(
+        [tile_on_one_line(p), ...acc],
+        ~prev=Some(p),
+        ~last,
+        ~apart,
+        rest,
+      );
+    };
+  go([], ~prev=None, ~last=before, ~apart=false, seg);
+}
+and tile_on_one_line = (p: Piece.t): Piece.t =>
+  switch (p) {
+  | Tile({ children: [_, ..._], _ } as t) =>
+    let padded = (child: Segment.t): Segment.t =>
+      [SpaceNormalize.space(), ...child] @ [SpaceNormalize.space()];
+    let delims = Tile.effective_label(t);
+    let child = (i, seg: Segment.t): Segment.t => {
+      let inside = () =>
+        one_line_in(
+          ~before=?List.nth(delims, i),
+          ~after=?List.nth(delims, i + 1),
+          seg,
+        );
+      switch (t.form) {
+      | Compound(Parens | Ap | ListLit | ApExpTyp) => inside()
+      | Compound(ModBody) =>
+        switch (delimited_breaks(t, seg).edge) {
+        | HardBreak => padded(on_one_line(seg))
+        | _ => inside()
+        }
+      /* airtight: any other form has words around its children */
+      | _ => padded(on_one_line(seg))
+      };
+    };
+    Tile({
+      ...t,
+      children: List.mapi(t.children, ~f=child),
+    });
+  | Tile({ children: [], _ })
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => p
+  };
+
 /* === Legacy API (used by ExpToSegment.re) === */
 
 type pretty = Segment.t;

@@ -65,6 +65,8 @@ let make_utility =
   {
     show_implicit_quantifiers,
     exp_to_seg: (~inline, exp) => term_to_seg(inline, Exp(exp)),
+    printed_term:
+      ExpToSegment.printed_term(~settings=seg_settings(~inline=true), ~ctx),
     label_to_seg: (~inline, label) => term_to_seg(inline, Label(label)),
     seg_to_term,
     lift_syntax: (~inline) => lift_syntax(inline),

@@ -17,7 +17,7 @@ type result =
     simply decline to attach. */
 let elaborated_of_syntax = (syntax: CachedSyntax.t): Language.Exp.t =>
   Option.value(
-    syntax.shape_elaborated,
+    syntax.sources.elaborated,
     ~default=CachedStatics.empty.elaborated,
   );
 

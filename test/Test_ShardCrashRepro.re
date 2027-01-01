@@ -385,7 +385,7 @@ let tests = {
  * keystrokes did not crash (Patrick, 01:53), but calculate reassembles
  * the SOURCE regardless of probes — so the corrupt segment cannot be the
  * source; it must be a probe-sample VALUE (rendered via
- * ProjectorInfo.utility.exp_to_seg -> PrettySegment.prettify, which
+ * ProjectorInfo.utility_hidden.exp_to_seg -> PrettySegment.prettify, which
  * ends in Segment.reassemble — the "Exception during Calculate").
  * Samples are captured mid-eval (values NOT freshened) and incremental
  * adoption can replay prev-run fragments; an id-preserving edit that

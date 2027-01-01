@@ -36,6 +36,8 @@ let try_prettify:
   (~width: int=?, ~settings: settings=?, Segment.t) => option(Segment.t);
 let is_compound_prefix: Piece.t => bool;
 let prettify: (~width: int=?, ~settings: settings=?, Segment.t) => Segment.t;
+/* The segment on one line, but for line breaks inside its tokens. */
+let on_one_line: Segment.t => Segment.t;
 type pretty = Segment.t;
 let p_just: Segment.t => pretty;
 let (let+): ('a, 'a => 'b) => 'b;

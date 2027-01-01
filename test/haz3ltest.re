@@ -54,6 +54,7 @@ let suites =
       Test_Form.tests,
       Test_MakeTerm.invalid_text_tests,
       Test_Abbreviate.tests,
+      Test_ValueOutline.tests,
       Test_AbbreviateCuts.tests,
       Test_LabeledTuple.tests,
       Test_MakeTerm.tests,

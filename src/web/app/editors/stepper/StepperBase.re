@@ -1136,8 +1136,9 @@ and Stepper: {
                       Attr.class_("step-output"),
                       Attr.on_pointerdown_js_of_ocaml(e => {
                         Haz3lcore.ProbeProj.ResizeCursor.start(
-                          ~drawer=true, e, w =>
-                          inject(Resize(w))
+                          ~drawer=true,
+                          e,
+                          Set(w => inject(Resize(w))),
                         );
                         Ui_effect.Ignore;
                       }),
@@ -1145,7 +1146,7 @@ and Stepper: {
                         Haz3lcore.ProbeProj.ResizeCursor.release,
                       ),
                       Attr.on_mousemove_js_of_ocaml(
-                        Haz3lcore.ProbeProj.ResizeCursor.move,
+                        Haz3lcore.ProbeProj.ResizeCursor.move(_),
                       ),
                     ],
                     [editor],

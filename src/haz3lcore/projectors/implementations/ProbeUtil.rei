@@ -13,6 +13,11 @@ let abbreviate:
 let abbreviated_seg_of:
   (ProjectorBase.utility, int, Language.Exp.t) => (Segment.t, int);
 
+/** Given a passing `lo`, a number up to `hi` that passes, followed by one that
+    fails or by the end. It is the last that passes if `pass` fails at every
+    number above one where it fails; else there may be later ones. */
+let passing_boundary: (int => bool, int, int) => int;
+
 /** A budget at which the value takes at most `~width`
     columns. */
 let budget_for_width:

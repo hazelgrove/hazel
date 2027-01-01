@@ -860,7 +860,17 @@ async function resizeDrawers({page, scrolls}) {
   const sample = await programSample(page, list);
   const value = sample.locator(".value").first();
   scrolls.valueHeight = await withWidths(page, value, "value");
-  // A tall value has a scrollport of its own. It must also stay in view.
+  // A value taller than its drawer has a scrollport of its own. It must also
+  // stay in view.
+  const edge = await page.locator(".program-value .drawer-edge").first().boundingBox();
+  await page.mouse.move(edge.x + 5, edge.y + 3);
+  await page.mouse.down();
+  await page.mouse.move(edge.x + 5, edge.y - 60);
+  await page.mouse.up();
+  await settle(page);
+  // The shorter drawer folds the list to fit, until the rest is opened.
+  await sample.locator(".fold-head.more, .fold-head.summary").first().click();
+  await settle(page);
   await page.setViewportSize({width: 420, height: 640});
   await value.evaluate(v => { v.closest(".code-scroll").scrollLeft = 10000; });
   await settle(page);

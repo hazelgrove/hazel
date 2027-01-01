@@ -231,6 +231,51 @@ let with_loose_rules = (exp: Exp.t): Exp.t => {
   );
 };
 
+/* [e] with multiholes in it, most of them in parentheses, around some of its
+   expressions, patterns and types: the Menhir generators draw neither. */
+let with_multiholes = (e: Exp.t, seed: int): Exp.t => {
+  module F = IdTagged.FreshGrammar;
+  let rand = Stdlib.Random.State.make([|seed|]);
+  let around = (~hole, ~parens, continue, x) => {
+    let x = continue(x);
+    switch (Stdlib.Random.State.int(rand, 12)) {
+    | 0
+    | 1 => parens(hole(x))
+    | 2 => hole(x)
+    | _ => x
+    };
+  };
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) =>
+        around(
+          ~hole=e => F.Exp.multi_hole([Exp(e), Exp(F.Exp.int(1))]),
+          ~parens=F.Exp.parens(_),
+          continue,
+          e,
+        ),
+    ~f_pat=
+      (continue, p) =>
+        around(
+          ~hole=p => F.Pat.multi_hole([Pat(p), Pat(F.Pat.var("x"))]),
+          ~parens=F.Pat.parens(_),
+          continue,
+          p,
+        ),
+    ~f_typ=
+      (continue, t) =>
+        around(
+          ~hole=
+            t =>
+              F.Typ.unknown(Hole(MultiHole([Typ(t), Typ(F.Typ.int())]))),
+          ~parens=F.Typ.parens(_),
+          continue,
+          t,
+        ),
+    e,
+  );
+};
+
 /* Generators over every Menhir AST constructor; see AST.arb_exp_full for
  * size and fuel. With `loose_rules`, over every sort of term: for properties
  * that neither print nor parse. With `items`, start at a module or signature

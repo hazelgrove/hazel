@@ -139,6 +139,17 @@ let exp_to_segment:
     Language.Exp.t
   ) =>
   Segment.t;
+/* The term whose forms exp_to_segment prints one for one: with the
+   parentheses it adds, and without what it leaves out. Printing it again, or
+   a part of it, gives the same text. */
+let printed_term:
+  (
+    ~already_paren: bool=?,
+    ~settings: Settings.t,
+    ~ctx: Language.Ctx.t,
+    Language.Exp.t
+  ) =>
+  Language.Exp.t;
 /* The segment of a term as it was read from text: its types are written as they
    are, and there are no others to find names for. */
 let read_exp_to_segment: Language.Exp.t => Segment.t;

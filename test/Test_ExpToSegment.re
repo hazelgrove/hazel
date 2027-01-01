@@ -3948,6 +3948,39 @@ let roundtrip_projector_tests = (
   ],
 );
 
+/* printed_term has every parenthesis that its text has, so that it, or a part
+   of it, can be printed in turn. */
+let printed_term_prints_alike = {
+  let settings = ExpToSegment.Settings.editable(~inline=true);
+  let text = exp =>
+    ExpToSegment.exp_to_segment(
+      ~settings,
+      ~ctx=Language.Builtins.ctx_init(Some(Int)),
+      exp,
+    )
+    |> Printer.of_segment(~holes="?");
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=500,
+    "printing printed_term gives the same text",
+    QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.int),
+    ((exp, seed)) => {
+      let exp = QCheck_Util.with_multiholes(exp, seed);
+      let once = text(exp);
+      let again =
+        text(
+          ExpToSegment.printed_term(
+            ~settings,
+            ~ctx=Language.Builtins.ctx_init(Some(Int)),
+            exp,
+          ),
+        );
+      String.equal(once, again)
+      || QCheck.Test.fail_reportf("once: %s\nagain: %s", once, again);
+    },
+  );
+};
+
 /* Reading a segment and printing the term exactly gives the segment again. */
 let exact_print_is_identity = (seg: Segment.t): bool => {
   let term = MakeTerm.go(seg).term;
@@ -4502,7 +4535,8 @@ module AfterAngle = {
 
 let property_tests = (
   "Round-Trip: Property",
-  arb_segment_fixpoint
+  printed_term_prints_alike
+  @ arb_segment_fixpoint
   @ arb_perturbed_fixpoint
   @ AfterAngle.tests
   @ [

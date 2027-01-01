@@ -94,7 +94,7 @@ module ViewCache = {
       && Poly.equal(e.syntax, syntax)
       && phys_equal(e.dynamics_map, dynamics_map)
       && Language.Sample.Focus.equal(e.sample_focus, sample_focus)
-      && CachedSyntax.elaborated_phys_eq(e.elaborated, elaborated)
+      && Option.equal(phys_equal, e.elaborated, elaborated)
       && Poly.equal(e.core_settings, settings.core)
       && e.secondary_icons == settings.secondary_icons
       && e.settings_version == ProbeProj.Settings.version^
@@ -207,7 +207,7 @@ module Model = {
             /* as the shapes were computed */
             ProjectorInfo.mk_info(
               ~show_implicit_quantifiers=
-                syntax.shape_show_implicit_quantifiers,
+                syntax.sources.show_implicit_quantifiers,
               p,
               ~sample_focus,
               ~statics,
@@ -329,6 +329,7 @@ let handle = (idx, kind, action: external_action): Action.t =>
   | JoinTextLines(start, finish, d) =>
     Project(JoinTextLines(idx, start, finish, d))
   | SampleFocus(sc) => Project(SampleFocus(sc))
+  | ResetModel(model) => Project(ResetModel(idx, kind, model))
   | Probe(p) => Probe(p)
   | FocusById(_) => failwith("FocusById: intercepted in parent closure")
   };
@@ -360,11 +361,21 @@ let offside_wrapper =
     [v],
   );
 
+/* In code-line units, as the content is (font_metrics.row_height can differ in
+ * the last decimal and show a needless scrollbar), plus the 2px top border
+ * (border-box; proj-probe.css) and 1px more that a card takes. */
+let max_height = (rows: int): string =>
+  sprintf(
+    "max-height: calc(%d * var(--line-height) * var(--base-font-size) + 3px);",
+    rows,
+  );
+
 /* below view at pane col 0: shift back by origin.col (wrapper sits at the projector's col) */
 let below_wrapper =
     (
       font_metrics: FontMetrics.t,
       origin_col: int,
+      ~rows: option(int),
       ~program_value,
       ~shift,
       ~shared,
@@ -382,16 +393,19 @@ let below_wrapper =
         JsUtil.sync_at_bottom_class(evt);
         Effect.Ignore;
       }),
-      program_value
-        ? Attr.empty
-        : Attr.create(
-            "style",
-            Printf.sprintf(
-              "position: absolute; top: %fpx; left: %fpx;",
-              font_metrics.row_height *. float_of_int(1 + shift),
-              -. (font_metrics.col_width *. float_of_int(origin_col)),
-            ),
-          ),
+      Attr.create(
+        "style",
+        (
+          program_value
+            ? ""
+            : sprintf(
+                "position: absolute; top: %fpx; left: %fpx;",
+                font_metrics.row_height *. float_of_int(1 + shift),
+                -. (font_metrics.col_width *. float_of_int(origin_col)),
+              )
+        )
+        ++ Option.value_map(rows, ~default="", ~f=max_height),
+      ),
     ],
     [v],
   );
@@ -492,6 +506,14 @@ let flex_code =
       );
 };
 
+/* What an action that is a projector's own does to it, as part of the drag that
+ * is going on, if one is. */
+let local_action = (idx: int, p: Piece.projector, info: info, a): Action.t => {
+  let (module P) = ProjectorInit.to_module(p.kind);
+  let new_model = P.update(p.model, info, a);
+  Project(SetModel(idx, p.kind, new_model, DragStep.current^));
+};
+
 /* Route top-level metadata to the projector view function. The view is cached,
  * so nothing here may hold the page's callbacks: it gets `actions` instead. */
 let draw =
@@ -523,10 +545,7 @@ let draw =
   P.view({
     model: p.model,
     info,
-    local: a => {
-      let new_model = P.update(p.model, info, a);
-      inject(Project(SetModel(idx, p.kind, new_model)));
-    },
+    local: a => inject(local_action(idx, p, info, a)),
     parent: a =>
       switch (a) {
       | FocusById(id) =>
@@ -677,6 +696,7 @@ let split_views =
     | Some(node) => {
         ...views,
         below: Some(node),
+        below_rows: None,
       }
     | None => views
     };
@@ -709,6 +729,7 @@ let split_views =
            below_wrapper(
              font_metrics,
              measurement.origin.col,
+             ~rows=views.below_rows,
              ~program_value,
              ~shift,
              ~shared,
