@@ -94,6 +94,8 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
           }
         )
       )
+    /* Only Let uses definition_is_dirty. Every other form needs just
+       the general checks in check_entry below. */
     | _ => ()
     };
   let check_entry = (e, probes, reads) => {
