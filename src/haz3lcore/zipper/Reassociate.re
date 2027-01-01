@@ -1782,9 +1782,9 @@ let comment_work = (~writes_hash, (before, (old, now), after)) => {
   /* A released quote can reach past the end of its old comment. */
   | _
       when
-        List.exists(old, ~f=closed)
+        List.exists(old, ~f=comment)
         && List.exists(now, ~f=quote)
-        && cut_comment(closed, old, now) =>
+        && cut_comment(comment, old, now) =>
     Some(`Quotes)
   /* Closing a known unfinished end exposes its tail as code.
      No later delimiter existed, so the tail cannot contain another. */

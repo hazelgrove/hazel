@@ -95,6 +95,21 @@ let toggles = ((text, start, stop, expected)) => {
 };
 
 let cases = [
+  example("closing a recovered block releases a multiline literal", () =>
+    List.iter(
+      ["\"", "`"],
+      ~f=q => {
+        let z =
+          perform(at("#( " ++ q ++ "\n# " ++ q, 0, 2), [Paste(")#")]);
+        check(
+          list(string),
+          "one literal",
+          ["#()#", " ", q ++ "\n# " ++ q],
+          Test_CommentAgreement.pieces(reading(z)),
+        );
+      },
+    )
+  ),
   example("delete to the first column inside a multiline literal", () =>
     List.iter(
       ["\"", "`"],
