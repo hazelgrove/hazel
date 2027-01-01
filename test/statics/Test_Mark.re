@@ -40,6 +40,7 @@ let ordered = (): list(Mark.t) => [
   TypParseFailure,
   IsDeferral(InAp),
   FreeConstructor("C"),
+  CtrExtraArg("B"),
   NoMeet(
     Id,
     [

@@ -19,7 +19,13 @@
      where the checker says that a variable of the value's own type does.
    - Plainness: a program without labels shows none, nor a `_` for one.
    - Families: a program gives the same, or is stuck or marked as well, with
-     its tuple types written as uses of parameterized types.
+     its tuple types written as uses of parameterized types, some of them
+     members of a module.
+   - Names: a value gets every label of the type expected of it, whatever names
+     the type goes by, or no value is given if they do not end.
+   - Lists: a label projected from a list is projected from each of its tuples.
+   - Pairs: from_lvs and to_lvs undo each other, and from_lvs makes no tuple with
+     a label twice.
    - In part: a partial application applied to the rest, written in the order of
      the `_`s, by position or with their labels, is what its function is with the
      `_`s filled in. It is the same applied where it is written and by a name, and
@@ -53,6 +59,9 @@
    - Precision: `let x : (b=Int, a=Int) = (a=1, b=2) in fst(x)` gives 2, and 1 with
      x : ?. Nor does an unknown type give it another order. With the tuple
      written as the type has it, precision holds in both.
+   - Precision: `let x : (a=Int, b=Int) = fix (p, a=q) -> (a=1, b=2) in x` is
+     (a=1, b=2), and (b=2, a=1) with x : ?, a known fault below. There the
+     pattern alone gives the body an order.
    - Precision: `let v = (b=1) in let t : (a=(b=Int)) = v in
      case t | (a=x) => 0 | (b=y) => y end` gives 0, and 1 with t : ?. Only a type
      that is known says that v is not the tuple, but the entry a of it.
@@ -228,6 +237,17 @@ let rec same_value = (~holes: bool, v: Exp.t, v': Exp.t): option(bool) =>
       |> Option.all
       |> Option.map(~f=_ => false)
     };
+  | ListLit((es, _)) =>
+    switch (Exp.strip_wrappers(v').term) {
+    | ListLit((es', _)) when List.length(es) == List.length(es') =>
+      List.map2_exn(es, es', ~f=same_value(~holes))
+      |> Option.all
+      |> Option.map(~f=List.for_all(~f=Fn.id))
+    | _ =>
+      List.map(es, ~f=e => same_value(~holes, e, e))
+      |> Option.all
+      |> Option.map(~f=_ => false)
+    }
   | Constructor(name, _) when Ascriptions.is_nullary(Exp.strip_wrappers(v)) =>
     switch (Exp.strip_wrappers(v').term) {
     | Constructor(name', _) => Some(String.equal(name, name'))
@@ -478,10 +498,12 @@ let taken_by_label = ({ arms, value, ty, taken }): verdict => {
 
 /* The value of a program without errors, whatever its form; None if it has
    some */
-let result = (src: string): option(Exp.t) => {
-  let (map, elab) = statics(parse_exp(src));
+let result_of_exp = exp => {
+  let (map, elab) = statics(exp);
   has_errors(map) ? None : Some(evaluate(elab));
 };
+
+let result = src => result_of_exp(parse_exp(src));
 
 /* Whether the second program gives the same value as the first gave, if it has
    no errors. */
@@ -540,7 +562,9 @@ let parse_failed = (map: Statics.Map.t): bool =>
 
 /* `as_typed` is the program with each tuple written as its unknown types have
    it, if they have it in another way (see Precision above). */
-let precision = (~as_typed=?, ~stops=false, raw: string): verdict => {
+let precision =
+    (~as_typed=?, ~stops=false, ~except=(_, _, _) => false, raw: string)
+    : verdict => {
   let more = without_unknowns(raw);
   let less = with_unknowns(Option.value(as_typed, ~default=raw));
   switch (finished_result(~holes=false, more)) {
@@ -557,12 +581,11 @@ let precision = (~as_typed=?, ~stops=false, raw: string): verdict => {
         ),
       );
     switch (result(less)) {
-    | None =>
-      parse_failed(fst(statics(parse_exp(less))))
-        ? SaysNothing : fails("has errors")
+    | None => fails("has errors")
     | Some(v') =>
       switch (same_value(~holes=false, v', v)) {
       | Some(true) => Holds
+      | Some(false) when except(less, v, v') => SaysNothing
       | Some(false) => fails("gives " ++ show(v'))
       | None =>
         shows_why(v') || stops && stops_at_a_pattern(v')
@@ -657,6 +680,47 @@ let known_filling_fault = (src, filled: Exp.t) =>
   /* Only the equality on constructor payloads can be excused here. */
   | _ => false
   };
+
+/* Generated fixpoints have closed tuple bodies. Excuse a different value
+   only if the fixpoint permutes whole entries and substituting the two
+   orders for the fixpoint reproduces both answers. */
+let fixpoint_reorders = (src, expected, actual) => {
+  let exp = parse_exp(src);
+  switch (exp.term) {
+  | Let(p, { term: FixF(_, body, _), _ } as fix, rest) =>
+    let gives = (value, answer) =>
+      Option.exists(
+        result_of_exp({
+          ...exp,
+          term: Let(p, value, rest),
+        }),
+        ~f=Exp.fast_equal(answer),
+      );
+    let sorted = entries =>
+      List.sort(entries, ~compare=(a, b) =>
+        Option.compare(
+          String.compare,
+          TupleEntry.known_label_name(a),
+          TupleEntry.known_label_name(b),
+        )
+      )
+      |> Exp.to_tuple;
+    switch (result_of_exp(body), result_of_exp(fix)) {
+    | (
+        Some({ term: Tuple(es), _ } as before),
+        Some({ term: Tuple(fs), _ } as after),
+      ) =>
+      !Exp.fast_equal(before, after)
+      && Exp.fast_equal(sorted(es), sorted(fs))
+      && gives(before, expected)
+      && gives(after, actual)
+    /* Only a permutation of two tuples can account for this failure. */
+    | _ => false
+    };
+  /* The generator binds every fixpoint directly in a let. */
+  | _ => false
+  };
+};
 
 let filling_fault = (name, src) =>
   Test_Evaluator_Prelude.known_fault(
@@ -1214,10 +1278,16 @@ let raw_function_lift: Gen.t(string) = {
 let raw_poly: Gen.t(string) = {
   let* es = entries;
   let* ty = type_near(~vars=["A"], es);
-  let* ty' = type_near(~vars=["A"], es);
+  let* compatible = Gen.bool;
+  let* ty' = compatible ? Gen.return(ty) : type_near(~vars=["A"], es);
   let* body = body(es);
+  let value_ty =
+    List.exists(es, ~f=((_, v)) => String.equal(v, "true"))
+      ? "Bool" : "Int";
   let* arg =
-    weighted([(1, "?"), (2, "Int"), (2, "Bool"), (2, "(a=Int)")]);
+    compatible
+      ? weighted([(3, value_ty), (2, "?")])
+      : weighted([(1, "?"), (2, "Int"), (2, "Bool"), (2, "(a=Int)")]);
   let f = Printf.sprintf("typfun A -> fun (x : %s) -> %s", ty, body);
   let to_poly = String.substr_replace_all(~pattern="A", ~with_="B");
   let* program =
@@ -1381,6 +1451,8 @@ let raw_binding: Gen.t(string) = {
   Gen.return(Printf.sprintf("let x : %s = %s in %s", ty, written(es), use));
 };
 
+let between = (src, i, j) => String.sub(src, ~pos=i, ~len=j - i);
+
 /* The place after the parenthesis that closes the one at [i] */
 let after_group = (src: string, i: int): int => {
   let rec go = (i, depth) =>
@@ -1391,11 +1463,28 @@ let after_group = (src: string, i: int): int => {
     };
   go(i, 0);
 };
-let between = (src, i, j) => String.sub(src, ~pos=i, ~len=j - i);
 
-/* The type of a tuple, as text, as the use of a parameterized type, and its
-   definition. What is `?` in it stays in the definition: as an argument it would
-   take no label. */
+/* The definition of a type and a use of it: in a module, without a signature and
+   with one. The braces are written `«` and `»`, as `{Int}` is a type that may be
+   unknown; [with_braces] is for the end. */
+let in_modules =
+    (name: string, ~params="", ~args="", ty: string): list((string, string)) => {
+  let def = Printf.sprintf("type %s%s = %s", name, params, ty);
+  let use = Printf.sprintf("M%s.%s%s", name, name, args);
+  [
+    (Printf.sprintf("module M%s = «%s» in ", name, def), use),
+    (Printf.sprintf("module M%s : «%s» = «%s» in ", name, def, def), use),
+  ];
+};
+let with_braces = (src: string): string =>
+  src
+  |> String.substr_replace_all(~pattern="«", ~with_="{ ")
+  |> String.substr_replace_all(~pattern="»", ~with_=" }");
+let alias = Printf.sprintf("type %s = %s in ");
+
+/* The type of a tuple, as text, as the use of a parameterized type, which may be
+   a member of a module, and its definition. What is `?` in it stays in the
+   definition: as an argument it would take no label. */
 let family_of = (name: string, ty: string): Gen.t((string, string)) => {
   let word = w => Str.regexp("\\b" ++ w ++ "\\b");
   /* A labeled tuple in it is an argument as well. */
@@ -1424,16 +1513,22 @@ let family_of = (name: string, ty: string): Gen.t((string, string)) => {
     );
   let args = args @ inner;
   let listed = f => String.concat(~sep=", ", List.map(args, ~f));
-  let def = Printf.sprintf("type %s(%s) = %s in ", name, listed(fst), body);
-  let use = Printf.sprintf("%s(%s)", name, listed(snd));
-  List.is_empty(args)
-    ? Gen.return(("", "Id(" ++ ty ++ ")"))
-    : pick([(def, use), (def, "Id(" ++ use ++ ")")]);
+  if (List.is_empty(args)) {
+    pick([("", "Id(" ++ ty ++ ")"), ...in_modules(name, body)]);
+  } else {
+    let params = "(" ++ listed(fst) ++ ")";
+    let args = "(" ++ listed(snd) ++ ")";
+    pick([
+      (alias(name ++ params, body), name ++ args),
+      (alias(name ++ params, body), "Id(" ++ name ++ args ++ ")"),
+      ...in_modules(name, ~params, ~args, body),
+    ]);
+  };
 };
 
 /* A program, with some of its tuple types written so: those right after a `:`,
    or after the variable of a poly. */
-let in_families = (raw: string): Gen.t(string) => {
+let in_families = (raw: string): Gen.t(option(string)) => {
   let rec go = (raw, start, i) =>
     switch (Str.search_forward(Str.regexp(": (\\|poly B -> ("), raw, start)) {
     | exception Stdlib.Not_found => Gen.return(("", raw))
@@ -1447,8 +1542,11 @@ let in_families = (raw: string): Gen.t(string) => {
       let* (defs, raw) = go(raw, from + String.length(use), i + 1);
       Gen.return((def ++ defs, raw));
     };
-  let* (defs, raw) = go(raw, 0, 0);
-  Gen.return("type Id(a) = a in " ++ defs ++ raw);
+  let* (defs, changed) = go(raw, 0, 0);
+  Gen.return(
+    String.equal(raw, changed)
+      ? None : Some("type Id(a) = a in " ++ defs ++ changed),
+  );
 };
 
 /* A program and the same one with types written so */
@@ -1462,9 +1560,19 @@ let with_families: Gen.t((string, string)) = {
       raw_branches,
       raw_binding,
     ]);
-  let* raw' = in_families(raw);
   let* unknowns = pick([with_unknowns, without_unknowns]);
-  Gen.return((unknowns(raw), unknowns(raw')));
+  let raw = unknowns(raw);
+  let* changed = in_families(raw);
+  switch (changed) {
+  | Some(src) => Gen.return((raw, with_braces(src)))
+  | None =>
+    /* No tuple to name. A known annotation from raw_named_by_type
+       always contains one. */
+    let* (typed, _) = raw_named_by_type;
+    let typed = without_unknowns(typed);
+    let* changed = in_families(typed);
+    Gen.return((typed, with_braces(Option.value_exn(changed))));
+  };
 };
 
 /* Both have marks or neither, and they give the same value, or both none. */
@@ -1824,6 +1932,7 @@ let two_ways: Gen.t(two_ways) = {
         String.concat(~sep=", ", names),
       ),
       Printf.sprintf("fun (t : %s) -> t", ty),
+      Printf.sprintf("(type S = + C%s in C)", ty),
     ]);
   /* The arguments: mostly those of the parameters, in some order */
   let* order =
@@ -2348,10 +2457,10 @@ let repeated_say_nothing = (marked: string): verdict => {
 };
 
 /* The labels of a tuple of n entries, none of them twice */
-let labels_once = (n: int): Gen.t(list(string)) =>
+let labels_once = (~plain=true, n: int): Gen.t(list(string)) =>
   Gen.map(
     List.take(_, n),
-    Gen.shuffle_list(["", "", "", "", "x=", "y=", "z="]),
+    Gen.shuffle_list((plain ? ["", "", "", ""] : []) @ ["x=", "y=", "z="]),
   );
 
 /* A let asks for a label left open by the type of its value, either
@@ -2633,7 +2742,7 @@ let program_with_repeated: Gen.t(string) = {
     Printf.sprintf("let f = fun %s -> %s in f%s", matching, results, args),
     Printf.sprintf("%s in v", by_name),
     Printf.sprintf("%s in v.y", by_name),
-    Printf.sprintf("type T = %s in (? : T.y)", ty),
+    Printf.sprintf("type T = %s in (? : T..y)", ty),
     Printf.sprintf(
       "type T = + C%s in case C%s | C%s => %s end",
       ty,
@@ -3123,12 +3232,12 @@ let list_arms: Gen.t((list(string), string, string)) = {
   ));
 };
 
-let law = (~tries=?, name, ~count, ~enough, ~print, gen, verdict) => {
+let law = (~tries=?, ~excused=?, name, ~count, ~enough, ~print, gen, verdict) => {
   let checked = QuickAndSlow.aim(~minimum=enough, "said something");
   QuickAndSlow.law(
     ~quick=Option.value(tries, ~default=max(4, count / 40)),
     ~count,
-    ~aims=[checked],
+    ~aims=[checked, ...Option.to_list(excused)],
     name,
     QCheck.make(~print, gen),
     input =>
@@ -3141,6 +3250,11 @@ let law = (~tries=?, name, ~count, ~enough, ~print, gen, verdict) => {
     }
   );
 };
+
+/* The programs excused by the known fault of a fixpoint's pattern. Of 4,800 there
+   was one. */
+let reordered_by_fixpoint =
+  QuickAndSlow.aim(~maximum=3, "excused, as a fixpoint reorders its body");
 
 /* The programs that showed the laws to be broken; each has to say something */
 let holds = (name, verdict) =>
@@ -3234,6 +3348,315 @@ let casts_after_recursive_type = (name, speed, ~values, ~types) =>
     )
   );
 
+/* 2782/F146. An extra pass over each unchanged child doubles the
+   work at each level. Nested patterns also build types as deep as the
+   pattern, whereas a longer right spine keeps the element type fixed. */
+module PatternWork = {
+  open IdTagged.FreshGrammar;
+
+  let check_pattern = (~n, ~growth, what, make) =>
+    test_case(
+      "nodes built checking " ++ what ++ " at ?",
+      `Quick,
+      () => {
+        ignore(Lazy.force(ctx));
+        WorkCount.check_growth(
+          ~n,
+          ~growth,
+          ~what,
+          size => {
+            let pat = make(size);
+            let exp =
+              Exp.(
+                fn(
+                  Pat.asc(Pat.var("x"), Typ.unknown(Internal)),
+                  match(
+                    var("x"),
+                    [(pat, int(0)), (Pat.wild(), int(1))],
+                  ),
+                  None,
+                  None,
+                )
+              );
+            let ((map, _), nodes) =
+              WorkCount.nodes_built(() => statics(exp));
+            check(bool, "no errors", false, has_errors(map));
+            nodes;
+          },
+        );
+      },
+    );
+
+  let nested = (what, wrap) =>
+    check_pattern(~n=QuickAndSlow.is_quick_run ? 7 : 11, ~growth=8, what, n =>
+      List.fold(List.range(0, n), ~init=Pat.int(1), ~f=(acc, _) =>
+        wrap(acc)
+      )
+    );
+
+  let lists = nested("nested lists", p => Pat.list_lit([p]));
+  let cons = nested("nested cons", p => Pat.cons(p, Pat.list_lit([])));
+  let chain =
+    check_pattern(
+      ~n=QuickAndSlow.is_quick_run ? 32 : 150, ~growth=3, "long cons", n =>
+      List.fold(List.range(1, n + 1), ~init=Pat.list_lit([]), ~f=(acc, i) =>
+        Pat.cons(Pat.int(i), acc)
+      )
+    );
+};
+
+type projection = {
+  whole: string,
+  each: string,
+};
+type label_value_pairs = {
+  labels: list(string),
+  pairs: string,
+};
+type under_names = {
+  program: string,
+  expected: option(string),
+};
+/* The program has errors, or stops before it has a value. */
+let has_no_value = (src: string): verdict =>
+  switch (finished_result(~holes=false, src)) {
+  | None => Holds
+  | Some(v) => Fails(Printf.sprintf("`%s` gives %s", src, show(v)))
+  };
+let and_also = (next: unit => verdict, verdict): verdict =>
+  switch (verdict) {
+  | Holds => next()
+  | SaysNothing
+  | Fails(_) => verdict
+  };
+
+/* The program gives this value, and has no errors. */
+let gives_value = (expected: string, src: string): verdict =>
+  switch (gives_the_same(expected, src)) {
+  | SaysNothing => Fails(Printf.sprintf("`%s` has errors", src))
+  | (Holds | Fails(_)) as verdict => verdict
+  };
+
+/* PROPERTY. A label projected from a list is projected from each of its tuples. */
+let projects_each = ({ whole, each }: projection): verdict =>
+  gives_value(each, whole);
+
+/* PROPERTY. from_lvs gives back the tuple that to_lvs took apart. */
+let from_lvs_undoes_to_lvs = (tuple: string): verdict =>
+  gives_value(
+    tuple,
+    Printf.sprintf("let t : ? = %s in from_lvs(to_lvs(t))", tuple),
+  )
+  |> and_also(() =>
+       gives_value(tuple, Printf.sprintf("from_lvs(to_lvs(%s))", tuple))
+     );
+
+/* PROPERTY. to_lvs gives back the pairs that from_lvs made a tuple of. If a label
+   is in two of them, from_lvs stays unapplied to the original pairs. */
+let to_lvs_undoes_from_lvs = ({ labels, pairs }: label_value_pairs): verdict =>
+  if (List.contains_dup(labels, ~compare=String.compare)) {
+    switch (result("from_lvs(" ++ pairs ++ ")"), result(pairs)) {
+    | (
+        Some({ term: Ap(_, { term: BuiltinFun("from_lvs"), _ }, arg), _ }),
+        Some(input),
+      )
+        when
+          Option.value(same_value(~holes=false, input, arg), ~default=false) =>
+      Holds
+    | (Some(v), _) =>
+      Fails("expected from_lvs on the original pairs, got " ++ show(v))
+    | (None, _) => Fails("from_lvs has static errors")
+    };
+  } else {
+    gives_value(pairs, Printf.sprintf("to_lvs(from_lvs(%s))", pairs));
+  };
+
+/* PROPERTY. A value where a type is expected gets every label that the type has
+   around it, whatever names the type goes by. If they do not end, as those of
+   `type R = (a=R)`, no value is given. */
+let gets_every_label = ({ program, expected }: under_names): verdict =>
+  switch (expected) {
+  | Some(expected) => gives_value(expected, program)
+  | None => has_no_value(program)
+  };
+
+/* In a list the cast that fails is the whole list's: the tuple which lacks
+   the labels can lie inside its type. */
+let rec asks_for = (labels, ty: Typ.t) =>
+  switch (ty.term) {
+  | Prod(fields) =>
+    Poly.equal(List.map(fields, ~f=TupleEntry.label_status), labels)
+    || List.exists(fields, ~f=field =>
+         asks_for(labels, TupleEntry.value(field))
+       )
+  | List(element) => asks_for(labels, element)
+  /* The programs ask for tuples and lists alone. */
+  | _ => false
+  };
+
+/* PROPERTY. Where a pattern asks a value for labels that it does not have, a cast
+   that failed shows them. The only error is that a case may be missing. */
+let shows_labels_asked_for = ((src, expected)): verdict => {
+  let (map, elab) = statics(parse_exp(src));
+  if (has_errors(~missing=true, map)) {
+    Fails(Printf.sprintf("`%s` has errors", src));
+  } else {
+    let v = evaluate(elab);
+    switch (Final.observe(map, v)) {
+    | {
+        status: Indeterminate(Failed_cast),
+        required: [(_, Failed_ascription(ty))],
+      }
+        when asks_for(expected, ty) =>
+      Holds
+    /* A waiting match or an unrelated cast does not explain these programs. */
+    | _ => Fails(Printf.sprintf("`%s` gives %s", src, show(v)))
+    };
+  };
+};
+
+/* A type by an alias or by a member of a module: its definition, and the name */
+let names_for = (name, ty) => [
+  (alias(name, ty), name),
+  ...in_modules(name, ty),
+];
+/* A value where a type is expected of it, as a variable or a member of a module */
+let bound_at = (ty: string, value: string): Gen.t((string, string)) =>
+  pick([
+    (Printf.sprintf("let x : %s = %s in ", ty, value), "x"),
+    (Printf.sprintf("module V = «let x : %s = %s» in ", ty, value), "V.x"),
+    (
+      Printf.sprintf("module V : «let x : %s» = «let x = %s» in ", ty, value),
+      "V.x",
+    ),
+  ]);
+
+let projection: Gen.t(projection) = {
+  let* label = pick(["a", "b"]);
+  let* n = Gen.int_range(0, 2);
+  let* (row_ty, b) =
+    pick([
+      ("(a=Int, b=Bool)", "true"),
+      /* recursive where it has the name Row */
+      ("(a=Int, b=[Row])", "[]"),
+    ]);
+  let* (def, row) =
+    String.is_substring(row_ty, ~substring="Row")
+      ? pick(names_for("Row", row_ty))
+      : pick([("", row_ty), ...names_for("Row", row_ty)]);
+  let* ty = weighted([(4, "[" ++ row ++ "]"), (1, "?")]);
+  let rows = List.init(n, ~f=i => Printf.sprintf("(a=%d, b=%s)", i, b));
+  let listed = es => "[" ++ String.concat(~sep=", ", es) ++ "]";
+  let* (bind, xs) = bound_at(ty, listed(rows));
+  Gen.return({
+    whole: with_braces(def ++ bind ++ xs ++ "." ++ label),
+    each: listed(List.map(rows, ~f=row => row ++ "." ++ label)),
+  });
+};
+
+let labeled_tuple: Gen.t(string) = {
+  let* n = Gen.int_range(0, 3);
+  let* names = labels_once(~plain=false, n);
+  let* values =
+    Gen.list_size(Gen.return(n), pick(["1", "2", "true", "false"]));
+  Gen.return(written(List.zip_exn(names, values)));
+};
+
+let label_value_pairs: Gen.t(label_value_pairs) = {
+  let* n = Gen.int_range(0, 4);
+  let* labels = Gen.list_size(Gen.return(n), pick(["a", "b", "c", "d"]));
+  /* Labels and values repeat independently, even within identical pairs. */
+  let* values = Gen.list_size(Gen.return(n), Gen.int_range(0, 2));
+  let pairs =
+    List.map2_exn(labels, values, ~f=(l, v) =>
+      Printf.sprintf("(label=\"%s\", value=%d)", l, v)
+    );
+  Gen.return({
+    labels,
+    pairs: "[" ++ String.concat(~sep=", ", pairs) ++ "]",
+  });
+};
+
+/* One to four types, each a label around the one before, another name for it, or,
+   seldom, a label around itself */
+let under_names: Gen.t(under_names) = {
+  let* (ty, value, labeled) =
+    pick([
+      ("Int", "1", "1"),
+      ("(Int, Int)", "(1, 2)", "(1, 2)"),
+      ("(a=Int, b=Int)", "(1, 2)", "(a=1, b=2)"),
+    ]);
+  let* depth = Gen.int_range(1, 4);
+  let rec go = (i, defs, ty, expected) =>
+    if (i == depth) {
+      Gen.return((defs, ty, expected));
+    } else {
+      let name = "T" ++ Int.to_string(i);
+      let* label = pick(["a", "b"]);
+      let around = Printf.sprintf("(%s=%s)", label);
+      let* (ty, expected) =
+        weighted([
+          (6, (around(ty), Option.map(expected, ~f=around))),
+          (2, (ty, expected)),
+          (2, (around(name), None)),
+        ]);
+      let* (def, ty) = pick(names_for(name, ty));
+      go(i + 1, defs ++ def, ty, expected);
+    };
+  let* (defs, ty, expected) = go(0, "", ty, Some(labeled));
+  /* In a list or a tuple the name itself is what is expected of the part. */
+  let* within =
+    pick([
+      Fn.id,
+      part => "[" ++ part ++ "]",
+      part => "(" ++ part ++ ", " ++ part ++ ")",
+    ]);
+  let (ty, value) = (within(ty), within(value));
+  let* (bind, x) =
+    Gen.oneof([
+      bound_at(ty, value),
+      pick([
+        ("", Printf.sprintf("(fun (x : %s) -> x)(%s)", ty, value)),
+        /* The entries of a value of unknown type get no labels. */
+        ("", Printf.sprintf("((%s : ?) : %s)", within(labeled), ty)),
+      ]),
+    ]);
+  Gen.return({
+    program: with_braces(defs ++ bind ++ x),
+    expected: Option.map(expected, ~f=within),
+  });
+};
+
+/* Labels asked of a value alone, in a list, in a tuple, and in both. `(a=_)` is
+   left out: `(b=1)` is the entry a of it. */
+let asking_for_labels = {
+  let programs = (pat, value, labels) => [
+    (
+      Printf.sprintf("let f = fun %s -> 1 in (f : ?)(%s)", pat, value),
+      labels,
+    ),
+    (
+      Printf.sprintf("let v : ? = %s in let %s = v in 1", value, pat),
+      labels,
+    ),
+  ];
+  let listed = x => "[" ++ x ++ "]";
+  let cases = ((pat, value, second)) => {
+    let labels = [TupleEntry.Named("a"), second];
+    let both = (pat, value) =>
+      programs(pat, value, labels)
+      @ programs(listed(pat), listed(value), labels);
+    both(pat, value) @ both("(" ++ pat ++ ", _)", "(" ++ value ++ ", 3)");
+  };
+  List.concat_map(
+    [
+      ("(a=_, b=_)", "(1, 2)", TupleEntry.Named("b")),
+      ("(a=_, _=_)", "(b=1, 2)", TupleEntry.NoLabel),
+    ],
+    ~f=cases,
+  );
+};
+
 let tests = (
   "LabelSoundness",
   List.concat([
@@ -3325,13 +3748,26 @@ let tests = (
       soundness,
     ),
     law(
+      ~excused=reordered_by_fixpoint,
       "A program gives the same with some of its types unknown",
       ~count=320,
       ~enough=20,
       ~print=
         ((raw, as_typed)) => raw ++ " with types known, and " ++ as_typed,
       raw_program,
-      ((raw, as_typed)) => precision(~as_typed, raw),
+      ((raw, as_typed)) =>
+        precision(
+          ~as_typed,
+          ~except=
+            (src, expected, actual) => {
+              let known = fixpoint_reorders(src, expected, actual);
+              if (known) {
+                QuickAndSlow.reach(reordered_by_fixpoint);
+              };
+              known;
+            },
+          raw,
+        ),
     ),
     law(
       "And where such a type gave a tuple its labels, with these written",
@@ -3455,6 +3891,7 @@ let tests = (
       cast_keeps_type,
     ),
     law(
+      ~tries=6,
       "A program gives the same with its types parameterized",
       ~count=320,
       ~enough=50,
@@ -3465,7 +3902,7 @@ let tests = (
     law(
       "A polymorphic function on tuples gives a value of its type, or a reason",
       ~count=160,
-      ~enough=15,
+      ~enough=40,
       ~print=Fn.id,
       Gen.map(with_unknowns, raw_poly),
       soundness(~stops=true),
@@ -3473,7 +3910,7 @@ let tests = (
     law(
       "And gives the same with types unknown",
       ~count=160,
-      ~enough=3,
+      ~enough=12,
       ~print=Fn.id,
       raw_poly,
       raw =>
@@ -3608,6 +4045,7 @@ let tests = (
       soundness,
     ),
     law(
+      ~tries=24,
       "A cast of a value of unknown type fails where a variable of its type has errors",
       ~count=600,
       ~enough=400,
@@ -3647,6 +4085,48 @@ let tests = (
       || String.exists(src, ~f=c => Char.equal(c, '`') || Char.equal(c, '{'))
         ? SaysNothing : plainness(src)
     ),
+    law(
+      ~tries=12,
+      "A label projected from a list is projected from each of its tuples",
+      ~count=160,
+      ~enough=160,
+      ~print=({ whole, each }) => whole ++ " and " ++ each,
+      projection,
+      projects_each,
+    ),
+    law(
+      "from_lvs gives back what to_lvs took apart",
+      ~count=80,
+      ~enough=80,
+      ~print=Fn.id,
+      labeled_tuple,
+      from_lvs_undoes_to_lvs,
+    ),
+    law(
+      ~tries=8,
+      "to_lvs gives back the pairs, or a label is in two of them",
+      ~count=160,
+      ~enough=160,
+      ~print=({ pairs, _ }) => pairs,
+      label_value_pairs,
+      to_lvs_undoes_from_lvs,
+    ),
+    law(
+      ~tries=12,
+      "A value gets every label of its type, whatever names the type has",
+      ~count=400,
+      ~enough=400,
+      ~print=({ program, _ }) => program,
+      under_names,
+      gets_every_label,
+    ),
+    [
+      holds("Labels asked for in a list or a tuple are shown", () =>
+        List.fold(asking_for_labels, ~init=Holds, ~f=(verdict, src) =>
+          and_also(() => shows_labels_asked_for(src), verdict)
+        )
+      ),
+    ],
   ])
   @ [
     /* 2782/F130: the second arm was marked, and ran */
@@ -4374,6 +4854,34 @@ let tests = (
       sums
       ++ "let x : O((?=Int, ?)) = N in let y : O((?, a=Int)) = (x : ?) in y",
     ),
+    /* It gives (b=2, a=1), and (a=1, b=2) with the type known. */
+    Test_Evaluator_Prelude.known_fault(
+      "a fixpoint's pattern puts the entries of its body in its own order",
+      () => {
+        let raw = "let x : {(a=Int, b=Int)} = fix (p, a=q) -> (a=1, b=2) in x";
+        let less = with_unknowns(raw);
+        switch (result(without_unknowns(raw)), result(less)) {
+        | (Some(expected), Some(actual))
+            when String.equal(show(expected), "(a=1, b=2)") =>
+          if (Exp.fast_equal(expected, actual)) {
+            true;
+          } else {
+            check(
+              bool,
+              show(actual),
+              true,
+              fixpoint_reorders(less, expected, actual),
+            );
+            false;
+          }
+        /* A missing value or a wrong baseline would hide a regression. */
+        | _ =>
+          fail(
+            "expected the original tuple with the type known and a value without it",
+          )
+        };
+      },
+    ),
     filling_fault(
       "a label filled in a fixpoint pattern can stop a cast",
       "let x : (b=?, ?) = fix (p0, ?=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b",
@@ -4465,58 +4973,9 @@ let tests = (
         }
       )
     ),
-    /* 2782/F146: 16 lists in each other took ten seconds */
-    test_case(
-      "Nested list patterns and long cons chains at ? check quickly",
-      `Quick,
-      () => {
-        open IdTagged.FreshGrammar;
-        let nested_list =
-          List.fold(
-            List.init(22, ~f=_ => ()), ~init=Pat.int(1), ~f=(acc, ()) =>
-            Pat.list_lit([acc])
-          );
-        let nested_cons =
-          List.fold(
-            List.init(22, ~f=_ => ()), ~init=Pat.int(1), ~f=(acc, ()) =>
-            Pat.cons(acc, Pat.list_lit([]))
-          );
-        let long_cons =
-          List.fold(
-            List.init(300, ~f=i => i + 1),
-            ~init=Pat.list_lit([]),
-            ~f=(acc, i) =>
-            Pat.cons(Pat.int(i), acc)
-          );
-        List.iter(
-          [nested_list, nested_cons, long_cons],
-          ~f=pat => {
-            let exp =
-              Exp.(
-                fn(
-                  Pat.asc(Pat.var("x"), Typ.unknown(Internal)),
-                  match(
-                    var("x"),
-                    [(pat, int(0)), (Pat.wild(), int(1))],
-                  ),
-                  None,
-                  None,
-                )
-              );
-            let t0 = Stdlib.Sys.time();
-            let (map, _) = statics(exp);
-            let elapsed = (Stdlib.Sys.time() -. t0) *. 1000.;
-            check(bool, "no errors", false, has_errors(map));
-            check(
-              bool,
-              Printf.sprintf("checked in %.0f ms (< 5000 ms)", elapsed),
-              true,
-              Float.(elapsed < 5000.),
-            );
-          },
-        );
-      },
-    ),
+    PatternWork.lists,
+    PatternWork.cons,
+    PatternWork.chain,
     /* 2782/F143: these did not end */
     test_case(
       "A stuck if or case as argument is not cast without end", `Quick, () =>
