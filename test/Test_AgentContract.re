@@ -543,6 +543,8 @@ let by_hand = (initial, text) => {
   let id =
     switch (Language.Exp.term_of(term(initial))) {
     | Let(_, rhs, _) => Language.Exp.rep_id(rhs)
+    /* Both generators wrap their program in let patch = 0 in ... .
+       No other outer form has the paste target under test. */
     | _ => fail("missing patch definition")
     };
   let selected = Select.tile(id, initial) |> Option.value_exn;
