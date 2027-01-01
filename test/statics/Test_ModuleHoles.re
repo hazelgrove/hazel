@@ -762,13 +762,57 @@ let edits = (e: Exp.t) => {
       /* A deferral leaves the argument open. */
       | EmptyHole
       | Deferral(_) => e
-      | _ when is_next() =>
-        gone := [(Exp(e): Any.t), ...gone^];
-        {
-          ...e,
-          term: EmptyHole,
-        };
-      | _ => continue(e)
+      | Invalid(_)
+      | MultiHole(_)
+      | DynamicErrorHole(_, _)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_, _)
+      | ListLit(_)
+      | Constructor(_, _)
+      | Fun(_, _, _, _)
+      | TypFun(_, _, _)
+      | Tuple(_)
+      | LabelLit(_)
+      | Dot(_, _)
+      | LivelitName(_)
+      | Var(_)
+      | Let(_, _, _)
+      | Theorem(_, _, _)
+      | Forall(_, _)
+      | FixF(_, _, _)
+      | TyAlias(_, _, _)
+      | Use(_, _)
+      | Ap(_, _, _)
+      | TypAp(_, _)
+      | DeferredAp(_, _)
+      | If(_, _, _)
+      | Seq(_, _)
+      | Test(_)
+      | HintedTest(_, _)
+      | Filter(_, _)
+      | Closure(_, _)
+      | Parens(_)
+      | Projector(_, _)
+      | Cons(_, _, _)
+      | ListConcat(_, _, _)
+      | UnOp(_, _)
+      | BinOp(_, _, _)
+      | BuiltinFun(_)
+      | Match(_, _)
+      | TupleExtension(_, _)
+      | Asc(_, _)
+      | Module(_)
+      | ModuleExp(_, _, _) =>
+        if (is_next()) {
+          gone := [(Exp(e): Any.t), ...gone^];
+          {
+            ...e,
+            term: EmptyHole,
+          };
+        } else {
+          continue(e);
+        }
       }
     and f_typ = (continue, ty: Typ.t) =>
       switch (ty.term) {
@@ -826,13 +870,33 @@ let edits = (e: Exp.t) => {
             term: Sum(variants),
           };
         }
-      | _ when is_next() =>
-        gone := [(Typ(ty): Any.t), ...gone^];
-        {
-          ...ty,
-          term: Unknown(Hole(EmptyHole)),
-        };
-      | _ => continue(ty)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | List(_)
+      | Arrow(_, _)
+      | TypAbs(_, _)
+      | TypParamAp(_, _)
+      | Prod(_)
+      | Label(_)
+      | Parens(_)
+      | Projector(_, _)
+      | Rec(_, _)
+      | Poly(_, _)
+      | ProdProjection(_, _)
+      | ProdExtension(_, _)
+      | Sig(_)
+      | TypeMember(_)
+      | Path(_) =>
+        if (is_next()) {
+          gone := [(Typ(ty): Any.t), ...gone^];
+          {
+            ...ty,
+            term: Unknown(Hole(EmptyHole)),
+          };
+        } else {
+          continue(ty);
+        }
       }
     and map_typ = ty => Typ.map_term(~f_exp, ~f_typ, ty);
     let result = Exp.map_term(~f_exp, ~f_typ, e);
@@ -865,11 +929,40 @@ let removed_names = (before, gone: list(Any.t)) => {
                 switch (Id.Map.find(before, Typ.rep_id(ty))) {
                 | Some(Info.InfoTyp(t))
                     when Info.typ_is_constructor_expected(t) => constructors
-                | _ => variables
+                | Some(
+                    Info.InfoTyp(_) | InfoDrv(_) | InfoExp(_) | InfoPat(_) |
+                    InfoTPat(_) |
+                    InfoMod(_) |
+                    InfoSig(_) |
+                    InfoHyp(_) |
+                    InfoMPat(_) |
+                    InfoLabel(_) |
+                    Secondary(_),
+                  )
+                | None => variables
                 };
               names := [TyVar.written(x), ...names^];
-            /* No other type has a name that it could bind. */
-            | _ => ()
+            | Unknown(_)
+            | Atom(_)
+            | DrvQuoteTy(_)
+            | List(_)
+            | Arrow(_, _)
+            | TypAbs(_, _)
+            | TypParamAp(_, _)
+            | TypTuple(_)
+            | Deferral
+            | Sum(_)
+            | Prod(_)
+            | Label(_)
+            | Parens(_)
+            | Projector(_, _)
+            | Rec(_, _)
+            | Poly(_, _)
+            | ProdProjection(_, _)
+            | ProdExtension(_, _)
+            | Sig(_)
+            | TypeMember(_)
+            | Path(_) => ()
             };
             continue(ty);
           },
@@ -909,7 +1002,15 @@ let changed_quantifier = (before, variables, exp: Info.exp, mark, ana, syn) => {
            ~syn,
          ),
        );
-  | _ => false
+  | Some(
+      Info.InfoDrv(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
+      InfoSig(_) |
+      InfoHyp(_) |
+      InfoMPat(_) |
+      InfoLabel(_) |
+      Secondary(_),
+    )
+  | None => false
   };
 };
 
@@ -942,6 +1043,7 @@ let is_of_what_went = (before, gone) => {
         )
           when !List.is_empty(variables) =>
         changed_quantifier(before, variables, exp, mark, ana, syn)
+      /* Any other mark (including future ones) is an unexpected error and must fail the law. */
       | _ => false
       };
     let marks = Info.marks_of(info);
@@ -1153,22 +1255,22 @@ let evaluation_ends = (e, elab) => {
 let base_verdict = (program, e, verdict: ModulePrograms.verdict) => {
   let (infos, elab) = StandaloneProgram.statics_and_elab(e);
   let found = Haz3lcore.ErrorPrint.all(infos);
-  switch (verdict) {
-  | Right
-  | Gives(_) =>
+  let check_accepted = expected => {
     Alcotest.(check(list(string)))(program, [], found);
     let value = evaluation_ends(e, elab);
-    switch (verdict) {
-    | Gives(expected) =>
+    Option.iter(expected, ~f=expected =>
       Alcotest.(check(string))(
         program,
         expected,
         Test_Evaluator_Prelude.printed_with_ascriptions(value)
         |> Test_ModuleDesign.on_one_line,
       )
-    | _ => ()
-    };
+    );
     Some(infos);
+  };
+  switch (verdict) {
+  | Right => check_accepted(None)
+  | Gives(expected) => check_accepted(Some(expected))
   | Refused =>
     Alcotest.(check(bool))(
       "refused: " ++ program,
@@ -1229,7 +1331,9 @@ let program_case = ((speed, name, verdict, program)) =>
       let e =
         switch ((verdict: ModulePrograms.verdict)) {
         | Says(_) => AtOnce.exp(program)
-        | _ => read(program)
+        | Right
+        | Gives(_)
+        | Refused => read(program)
         };
       switch (base_verdict(program, e, verdict)) {
       | Some(before) => check_edits(name, e, before)
@@ -1348,6 +1452,7 @@ let check_quantifier = () => {
       switch (gone) {
       | [Typ({ term: Var(x), _ })] =>
         Some((TyVar.written(x), (holed, gone)))
+      /* Filter to single type-variable erasures; any other erased form is ignored. */
       | _ => None
       }
     );
