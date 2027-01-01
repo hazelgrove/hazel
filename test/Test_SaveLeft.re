@@ -1489,33 +1489,38 @@ let undo_pending_dispatch = (~queued) =>
     check(bool, "dispatch retired", false, AgentFlight.live(seq));
   });
 
+let backoff = (~schedule_action, start) => {
+  let agent = conversation(start);
+  let id = agent.chat_system.current;
+  let seq = agent.main_llm_seq;
+  module J = Js_of_ocaml.Js;
+  let callback = ref(() => ());
+  let timer =
+    J.Unsafe.inject(
+      J.wrap_callback((f, _) => {
+        callback := (() => J.Unsafe.fun_call(f, [||]));
+        0;
+      }),
+    );
+  let waiting =
+    FakePage.with_props(FakePage.window, [("setTimeout", timer)], () =>
+      run(~schedule_action, start, agent_action(RetryApiError(id, 0, seq)))
+    );
+  (waiting, callback^);
+};
+
 /* A server backoff has no open stream, but its timer still owns the send. */
 let undo_retry = (~queued) =>
   with_clean_store(() => {
-    module J = Js_of_ocaml.Js;
     let seq = AgentFlight.fresh();
     let start = open_in(Scratch) |> busy(~seq);
     let id = conversation(start).chat_system.current;
-    let callback = ref(() => ());
-    let timer =
-      J.Unsafe.inject(
-        J.wrap_callback((f, _) => {
-          callback := (() => J.Unsafe.fun_call(f, [||]));
-          0;
-        }),
-      );
     let queue = Queue.create();
-    let waiting =
-      FakePage.with_props(FakePage.window, [("setTimeout", timer)], () =>
-        run(
-          ~schedule_action=Queue.enqueue(queue),
-          start,
-          agent_action(RetryApiError(id, 0, seq)),
-        )
-      );
+    let (waiting, fire) =
+      backoff(~schedule_action=Queue.enqueue(queue), start);
     let away = run(waiting, switch_mode(Documentation));
     if (queued) {
-      callback^();
+      fire();
     };
     let restored = run(away, undo);
     let stopped = run(restored, agent_action(StopAgenticLoop));
@@ -1536,7 +1541,7 @@ let undo_retry = (~queued) =>
       ),
     );
     if (!queued) {
-      callback^();
+      fire();
     };
     check(
       bool,
@@ -1555,6 +1560,68 @@ let undo_retry = (~queued) =>
       Option.is_none(conversation(again).awaiting_response),
     );
   });
+
+/* Undo can return to the same snapshot several times. Only taking the
+   retry out of the queue should end its wait, even on another slide. */
+let retry_law = {
+  let cases = QCheck.(pair(list_size(Gen.int_bound(3), bool), bool));
+  let exercise = (~empty, (visits, discard)) =>
+    with_clean_store(
+      () => {
+        let seq = AgentFlight.fresh();
+        let start = open_in(Scratch) |> busy(~seq);
+        let id = conversation(start).chat_system.current;
+        let queue = Queue.create();
+        let schedule_action = Queue.enqueue(queue);
+        let waiting =
+          if (empty) {
+            let reply = Test_AgentControlFlow.mk_reply([]);
+            run(
+              ~schedule_action,
+              start,
+              agent_action(HandleLLMResponse(reply, id, seq, 0)),
+            );
+          } else {
+            let (waiting, fire) = backoff(~schedule_action, start);
+            fire();
+            waiting;
+          };
+        let add: Page.Update.t = Editors(Scratch(AddSlide));
+        let away = run(waiting, add);
+        let restored =
+          List.fold(visits, ~init=run(away, undo), ~f=(m, revisit) =>
+            run_all(m, [revisit ? redo : switch_mode(Documentation), undo])
+          );
+        let retry = Queue.dequeue_exn(queue);
+        let expected: Agent.Update.Action.t =
+          empty
+            ? RetryEmptyResponse(id, 0, seq) : DoRetryApiSend(id, 0, seq);
+        let settled =
+          discard
+            ? run_all(restored, [add, retry, undo]) : run(restored, retry);
+        Poly.equal(retry, agent_action(expected))
+        && Queue.is_empty(queue)
+        && Option.equal(
+             Util.Id.equal,
+             Some(id),
+             conversation(restored).awaiting_response,
+           )
+        && Int.equal(seq, conversation(restored).main_llm_seq)
+        && !AgentSend.busy_for_send(conversation(settled))
+        && !AgentFlight.live(seq);
+      },
+      (),
+    );
+  let holds = order =>
+    exercise(~empty=true, order) && exercise(~empty=false, order);
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=20,
+    "Undo preserves a retry exactly until delivery",
+    cases,
+    holds,
+  );
+};
 
 let undo_delete =
   with_clean_store(() => {
@@ -1745,5 +1812,6 @@ let tests = (
     quick("the mode menu shows the mode after undo", mode_menu_follows_undo),
   ]
   @ Law.tests
-  @ ConversationLaw.tests,
+  @ ConversationLaw.tests
+  @ retry_law,
 );
