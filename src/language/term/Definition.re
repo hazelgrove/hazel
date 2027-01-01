@@ -62,10 +62,12 @@ and path = {
   about: Known.t,
   base: option(path),
   in_scope: bool,
+  has_vectors: bool,
   called,
   known_as: option(Typ.t),
   mutable needed_by: option((int, list(need))),
   mutable open_: option(bool),
+  mutable speaks_of_vectors: option(bool),
   mutable path_key: option((int, key)),
 }
 and called =
@@ -344,10 +346,21 @@ let at_root = (~in_scope=true, root, typ) => {
   about: Known.nothing,
   base: None,
   in_scope,
+  has_vectors:
+    switch (root) {
+    | Ended({ thing, _ }) => Thing.is_vector(thing)
+    | Tuple(es) => List.exists(es, ~f=e => TupleEntry.value(e).has_vectors)
+    | Module(_)
+    | The(_)
+    | Literal(_)
+    | Unfinished(_)
+    | Nobody => false
+    },
   called: Itself(root),
   known_as: None,
   needed_by: None,
   open_: None,
+  speaks_of_vectors: None,
   path_key: None,
 };
 /* Number parameters from this part, including those its siblings refer to. */
@@ -409,9 +422,19 @@ let step_into = (p: path, step, ~about, typ) => {
       | Types(_) => true
       }
     ),
+  has_vectors:
+    p.has_vectors
+    || (
+      switch (step) {
+      | Argument(q, _) => q.has_vectors
+      | Field(_)
+      | Types(_) => false
+      }
+    ),
   known_as: None,
   needed_by: None,
   open_: None,
+  speaks_of_vectors: None,
   path_key: None,
 };
 
@@ -1836,51 +1859,68 @@ let has_a_hole =
 let path_has_a_hole = (s, p) =>
   List.exists(types_in_path(p), ~f=has_a_hole(s));
 
-/* Whether [f] holds of a hidden thing in a path, or in its arguments, but for those
-   that the types in it speak of. */
-let rec is_made_of = (~f, p: path) =>
-  (
-    switch (p.root) {
-    | Ended({ thing, _ }) => f(thing)
-    | Tuple(es) =>
-      List.exists(es, ~f=e => is_made_of(~f, TupleEntry.value(e)))
-    | Unfinished(_)
-    | Module(_)
-    | The(_)
-    | Literal(_)
-    | Nobody => false
-    }
-  )
-  || List.exists(
-       p.steps,
-       ~f=
-         fun
-         | Argument(p, _) => is_made_of(~f, p)
-         | Field(_)
-         | Types(_) => false,
-     );
+/* Whether [f], which holds of vectors only, holds of one that a path is made of, or its
+   arguments, but for those that the types in it speak of. */
+let is_made_of = (~f, p: path) => {
+  let seen = ObjectTable.create();
+  let rec go = p =>
+    p.has_vectors
+    && Option.is_none(ObjectTable.find(seen, p))
+    && {
+      ObjectTable.set(seen, p, ());
+      (
+        switch (p.root) {
+        | Ended({ thing, _ }) => f(thing)
+        | Tuple(es) => List.exists(es, ~f=e => go(TupleEntry.value(e)))
+        | Unfinished(_)
+        | Module(_)
+        | The(_)
+        | Literal(_)
+        | Nobody => false
+        }
+      )
+      || List.exists(
+           p.steps,
+           ~f=
+             fun
+             | Argument(p, _) => go(p)
+             | Field(_)
+             | Types(_) => false,
+         );
+    };
+  go(p);
+};
 let is_of_a_gap =
   fun
   | Hidden(p, _) => is_made_of(~f=Thing.has_a_gap(~of_other=?None), p)
   | _ => false;
 let path_speaks_of = (s, ~f, p) => {
-  let is_here =
-    fun
-    | Hidden(p, _) => is_made_of(~f, p)
-    /* What is below another head is gone into. */
-    | _ => false;
-  is_made_of(~f, p)
-  || List.exists(
-       types_in_path(p),
-       ~f=
-         is_in_tree(
-           ~look,
-           ~is_open=(_, _) => false,
-           ~in_paths=true,
-           ~is_here,
-           s,
-         ),
-     );
+  let speaks_of = f =>
+    is_made_of(~f, p)
+    || List.exists(
+         types_in_path(p),
+         ~f=
+           is_in_tree(
+             ~look,
+             ~is_open=(_, _) => false,
+             ~in_paths=true,
+             ~is_here=
+               fun
+               | Hidden(p, _) => is_made_of(~f, p)
+               /* What is below another head is gone into. */
+               | _ => false,
+             s,
+           ),
+       );
+  let speaks_of_vectors =
+    switch (p.speaks_of_vectors) {
+    | Some(it) => it
+    | None =>
+      let it = speaks_of(Thing.is_vector);
+      p.speaks_of_vectors = Some(it);
+      it;
+    };
+  speaks_of_vectors && speaks_of(f);
 };
 let has_a_hole_or_gap =
   is_in_tree(

@@ -5,10 +5,13 @@ open Language;
 module Gen = QCheck.Gen;
 let fmt = Printf.sprintf;
 
-/* Modules of one signature. [Inside] a branch are X and Y, a new one in each. */
+/* Modules of one signature. [Inside] a branch are X, Y and W, a new one in each: X and Y
+   themselves, the submodule W.P, and what the function G from outside makes of X or Y. */
 type thing =
   | Outside(string)
-  | Inside(string);
+  | Inside(string)
+  | Submodule(string)
+  | Made_from(string);
 /* What an entry of all branches is of the thing that it is of. */
 type kind =
   | Module
@@ -41,20 +44,25 @@ type grouping =
   | Branch(int);
 
 let signature = "type S = { type T; let x : T; let read : T -> Int } in ";
-let definition = name =>
-  fmt(
-    "module %s : S = %s in ",
-    name,
+let definition = name => {
+  let of_numbers = "{ type T = Int; let x = 1; let read(n) = n + 1 }";
+  let of_booleans = "{ type T = Bool; let x = true; let read(b) = if b then 1 else 2 }";
+  let (signature, body) =
     switch (name) {
     | "A"
-    | "X" => "{ type T = Int; let x = 1; let read(n) = n + 1 }"
-    | _ => "{ type T = Bool; let x = true; let read(b) = if b then 1 else 2 }"
-    },
-  );
+    | "X" => ("S", of_numbers)
+    | "W" => ("{ module P : S }", "{ module P = " ++ of_booleans ++ " }")
+    | "G" => ("S -> S", "fun m -> " ++ of_booleans)
+    | _ => ("S", of_booleans)
+    };
+  fmt("module %s : %s = %s in ", name, signature, body);
+};
 let name =
   fun
   | Outside(x)
-  | Inside(x) => x;
+  | Inside(x) => x
+  | Submodule(x) => x ++ ".P"
+  | Made_from(x) => "G(" ++ x ++ ")";
 let entry = i => fmt("e%d", i);
 let module_entry = i => fmt("M%d", i);
 
@@ -75,7 +83,7 @@ let hidden_in = branch =>
       parts,
       ~f=
         fun
-        | Of(Inside(x)) => Some(x)
+        | Of(Inside(x) | Submodule(x) | Made_from(x)) => Some(x)
         | Of(Outside(_))
         | Hole
         | Empty => None,
@@ -161,7 +169,8 @@ let outside_of = ({ branches, _ }) =>
           ~f=
             fun
             | Of(Outside(x)) => Some(x)
-            | Of(Inside(_))
+            | Of(Made_from(_)) => Some("G")
+            | Of(Inside(_) | Submodule(_))
             | Hole
             | Empty => None,
         ),
@@ -370,7 +379,9 @@ let abstraction = program => {
 };
 
 /* What is accepted runs to a number, whichever branch runs, if nothing is open. A call
-   of the function that is being defined is: it is not known which module it has. */
+   of the function that is being defined is: it is not known which module it has. What it
+   should be is an open question for the inference of type holes (#3804), so no program of
+   here has one. */
 let runs = program => {
   let grouping = all_in_a_case(program);
   let is_a_number = value => Option.is_some(Stdlib.int_of_string_opt(value));
@@ -399,6 +410,9 @@ let gen_thing =
     (2, Gen.return(Inside("Y"))),
     (2, Gen.return(Outside("A"))),
     (1, Gen.return(Outside("B"))),
+    (2, Gen.return(Submodule("W"))),
+    (1, Gen.return(Made_from("X"))),
+    (1, Gen.return(Made_from("Y"))),
   ]);
 let gen_kinds =
   Gen.oneof_list([
@@ -475,38 +489,61 @@ let gen_grouping =
     )
   );
 /* A hole beside a thing that no branch hides is that one or another, in the group that
-   has both: so the groups matter. What a call of the function gives is such a thing. */
-let has_an_outside_beside_a_hole = program => {
-  let exists_at = (i, ~again, ~f) =>
-    List.exists(
-      program.branches,
-      ~f=
-        fun
-        | Again => again
-        | Parts(parts) => f(List.nth_exn(parts, i)),
-    );
-  List.existsi(program.kinds, ~f=(i, _) =>
-    exists_at(
-      i,
-      ~again=false,
-      ~f=
-        fun
-        | Hole => true
-        | Of(_)
-        | Empty => false,
-    )
-    && exists_at(
-         i,
-         ~again=true,
-         ~f=
-           fun
-           | Of(Outside(_)) => true
-           | Of(Inside(_))
-           | Hole
-           | Empty => false,
-       )
+   has both: so the groups matter. What a call of the function gives is such a thing. And
+   beside a hole a hidden module can be one with a submodule of another, or with what is
+   made of one, which it is not in a group without the hole. An empty list is such a hole
+   in the type of its elements. That is a fault: no value of it says which module it is of,
+   and a program with one can be accepted that gets stuck. */
+let depends_on_groups = program =>
+  List.existsi(
+    program.kinds,
+    ~f=(i, _) => {
+      let parts =
+        List.filter_map(
+          program.branches,
+          ~f=
+            fun
+            | Again => None
+            | Parts(parts) => List.nth(parts, i),
+        );
+      let has_a_call = List.length(parts) < List.length(program.branches);
+      let has_a_hole =
+        List.exists(
+          parts,
+          ~f=
+            fun
+            | Hole => true
+            | Of(_)
+            | Empty => false,
+        );
+      let forms =
+        List.filter_map(
+          parts,
+          ~f=
+            fun
+            | Of(Outside(_)) => Some(0)
+            | Of(Inside(_)) => Some(1)
+            | Of(Submodule(_)) => Some(2)
+            | Of(Made_from(_)) => Some(3)
+            | Hole
+            | Empty => None,
+        )
+        |> List.dedup_and_sort(~compare=Int.compare);
+      let has_an_empty_one =
+        List.exists(
+          parts,
+          ~f=
+            fun
+            | Empty => true
+            | Of(_)
+            | Hole => false,
+        );
+      has_a_hole
+      && (has_a_call || List.mem(forms, 0, ~equal=Int.equal))
+      || (has_a_hole || has_a_call || has_an_empty_one)
+      && List.length(forms) > 1;
+    },
   );
-};
 let gen_with_holes = program => {
   open Gen;
   let part = part =>
@@ -595,8 +632,7 @@ let tests = (
       ~count=400,
       "neither the order nor the nesting of branches says anything",
       ((program, grouping)) =>
-        has_an_outside_beside_a_hole(program)
-        || order_and_nesting(program, grouping),
+        depends_on_groups(program) || order_and_nesting(program, grouping),
       ~print=((program, grouping)) => print(~grouping, program),
       Gen.map2(
         (program, grouping) => (program, (program, grouping)),

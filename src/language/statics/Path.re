@@ -619,7 +619,7 @@ let rec join =
       )
     | Some(Members(_)) =>
       let join = join(~joining, ~branching?);
-      join_members(~join, ~joined, ctx, typ, ks);
+      join_members(~join, ~joined, ~branching, ctx, typ, ks);
     | Some(Nothing)
     | None => Known.nothing
     };
@@ -628,7 +628,7 @@ let rec join =
     parts: made.parts,
   };
 }
-and join_members = (~join, ~joined, ctx, typ, ks): Known.t => {
+and join_members = (~join, ~joined, ~branching, ctx, typ, ks): Known.t => {
   let self = TyVar.at("", PathRoot(Id.invalid));
   let ctx =
     Ctx.extend(
@@ -705,7 +705,8 @@ and join_members = (~join, ~joined, ctx, typ, ks): Known.t => {
       and_(is, () =>
         Known.is_a_hole(p) || Known.is_a_hole(q)
           ? Open
-          : Typ.fast_equal(p, q) ? Is : choice_of(Compare.paths(ctx, p, q))
+          : Typ.fast_equal(p, q)
+              ? Is : choice_of(Compare.paths(~branching?, ctx, p, q))
       )
     );
   let is_of_self = path =>
