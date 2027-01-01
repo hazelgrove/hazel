@@ -723,6 +723,58 @@ let tests = (
       Some(int()),
     ),
   ]
+  @ QuickAndSlow.law(
+      ~quick=6,
+      ~count=50,
+      "All header prefixes capture the name even alongside ambient probes",
+      QCheck.make(
+        ~print=fst,
+        QCheck.Gen.(
+          let* n = int_range(1, 4);
+          let+ annotate = bool;
+          let args =
+            List.init(n, ~f=i => Printf.sprintf("(x%d : a)", i))
+            |> String.concat(~sep="");
+          let src =
+            "let f@<a>" ++ args ++ (annotate ? " : a" : "") ++ " = x0 in f";
+          (src, n + 1 + (annotate ? 1 : 0))
+        ),
+      ),
+      ((src, count)) => {
+        open Language;
+        let term = AtOnce.exp(src);
+        let info_map = statics(term);
+        let targets = (id, probe_all) =>
+          Haz3lcore.CachedStatics.compute_targets(
+            ~settings={
+              ...CoreSettings.on,
+              probe_all,
+            },
+            ~term,
+            ~info_map,
+            ~probe_ids=Id.Map.singleton(id, ()),
+          );
+        let prefixes =
+          collect_ids(term)
+          |> List.filter_map(~f=id =>
+               Statics.Map.lookup_pat(id, info_map)
+               |> Option.bind(~f=(info: Language.Info.pat) =>
+                    Id.equal(id, Pat.rep_id(info.user_term))
+                      ? SugaredLet.detect(info.user_term) : None
+                  )
+               |> Option.map(~f=((name, _, _)) =>
+                    (id, Language.Pat.rep_id(name))
+                  )
+             );
+        List.length(prefixes) == count
+        && List.for_all(prefixes, ~f=((id, name)) =>
+             Id.equal(FunctionSugar.sample_id(id, info_map), name)
+             && List.for_all([false, true], ~f=all =>
+                  Sample.equal_targets(targets(id, all), targets(name, all))
+                )
+           );
+      },
+    )
   @ binding_tests
   @ roundtrip
   @ parity,
