@@ -2542,6 +2542,7 @@ let check_binder = (group: Web.ExplainThisForm.group) => {
       [Sort.show(expected)],
       actual,
     );
+  /* Only a leading tile can supply the binder's child sort. */
   | _ => Alcotest.fail("expected a binder tile")
   };
 };
