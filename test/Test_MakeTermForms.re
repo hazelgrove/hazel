@@ -660,7 +660,12 @@ let drv_ap_empty_tests = [
       ~f=name => {
         let call = head => "of_jdmt " ++ head ++ " #note# () #after# end";
         check(string, name, call(name), reprint(call(name)));
-        check(string, name, call(name), reprint(call("^^fold(" ++ name ++ ")")));
+        check(
+          string,
+          name,
+          call(name),
+          reprint(call("^^fold(" ++ name ++ ")")),
+        );
       },
     )
   ),
@@ -685,15 +690,19 @@ let error_sites = (e: Language.Exp.t) =>
 
 /* A parameter after a folded ascription must stay outside its type. */
 let ascribed_parameters =
-  List.map(["()", "(x)", "@<a>", "(x)@<a>"], ~f=suffix => {
-    let source = "module ^^fold(M : Int)" ++ suffix ++ " = 1 in M";
-    reprint_test("ascribed module head before " ++ suffix, source);
-  });
+  List.map(
+    ["()", "(x)", "@<a>", "(x)@<a>"],
+    ~f=suffix => {
+      let source = "module ^^fold(M : Int)" ++ suffix ++ " = 1 in M";
+      reprint_test("ascribed module head before " ++ suffix, source);
+    },
+  );
 
 let projected_syntax = [
-  preserves_grouping("module ^^fold(M : Int)(x) = 1 in M", (e: Language.Exp.t) =>
+  preserves_grouping(
+    "module ^^fold(M : Int)(x) = 1 in M", (e: Language.Exp.t) =>
     switch (e.term) {
-    | ModuleExp({term: Arguments({term: Asc(_), _}, _), _}, _, _) =>
+    | ModuleExp({ term: Arguments({ term: Asc(_), _ }, _), _ }, _, _) =>
       check(int, "ascribed binder diagnostics", 1, error_sites(e))
     | _ => fail("a module parameter became part of the type")
     }
@@ -783,13 +792,16 @@ let projected_syntax = [
   ),
   no_static_errors("folded hypothesis", "theorem ^^fold(t) = true in 1"),
   test_case("folded theorem holes keep their spelling", `Quick, () =>
-    List.iter(["??", "?a"], ~f=hole => {
-      let theorem = name => "theorem " ++ name ++ " = true in 1";
-      let fold = name => "^^fold(" ++ name ++ ")";
-      List.iter([fold(hole), fold(fold(hole))], ~f=name =>
-        check(string, name, theorem(hole), reprint(theorem(name)))
-      );
-    })
+    List.iter(
+      ["??", "?a"],
+      ~f=hole => {
+        let theorem = name => "theorem " ++ name ++ " = true in 1";
+        let fold = name => "^^fold(" ++ name ++ ")";
+        List.iter([fold(hole), fold(fold(hole))], ~f=name =>
+          check(string, name, theorem(hole), reprint(theorem(name)))
+        );
+      },
+    )
   ),
   no_static_errors("folded module name", "module ^^fold(M) = {} in M"),
   no_static_errors(
