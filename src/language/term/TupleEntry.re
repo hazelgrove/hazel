@@ -622,6 +622,23 @@ let labeled = (name: LabeledTuple.label, v: 'e): t('e) =>
 let find = (name: LabeledTuple.label, entries: list(t('e))): option('e) =>
   LabeledTuple.find_label(get_label, entries, name) |> Option.map(~f=value);
 
+let index_unique = entries => {
+  let by_name = Hashtbl.create((module String));
+  List.iter(entries, ~f=entry =>
+    Option.iter(known_label_name(entry), ~f=name =>
+      Hashtbl.update(
+        by_name,
+        name,
+        ~f=
+          fun
+          | None => Some(value(entry))
+          | Some(_) => None,
+      )
+    )
+  );
+  name => Option.join(Hashtbl.find(by_name, name));
+};
+
 /* The ids of the entries' `=` tiles */
 let eq_ids = (entries: list(t('e))): list(Id.t) =>
   List.concat_map(

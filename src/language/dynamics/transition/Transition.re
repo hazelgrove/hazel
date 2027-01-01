@@ -1385,6 +1385,12 @@ module Transition = (EV: EV_MODE) => {
             switch (l.term) {
             | Label(name) => field(name)
             | Many(ls) =>
+              let field =
+                switch (ls) {
+                | []
+                | [_] => field
+                | [_, _, ..._] => TupleEntry.index_unique(ds)
+                };
               let get = (label: Label.t) =>
                 switch (Label.name(label)) {
                 | Some(name) =>
