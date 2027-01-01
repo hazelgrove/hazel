@@ -1014,29 +1014,32 @@ let type_arguments_message =
 type scope = {
   outside: Ctx.t,
   here: list((TyVar.t, Id.t)),
-  parts: list((Id.t, list((TyVar.t, Id.t)))),
+  parts: Id.Map.t(list((TyVar.t, Id.t))),
 };
 let empty_scope: scope = {
   outside: Ctx.empty,
   here: [],
-  parts: [],
+  parts: Id.Map.empty,
 };
 
 let annotate = (outside: Ctx.t, ty: Typ.t, def: Exp.t): scope => {
   outside,
   here: [],
+  /* Every filter around a tuple is visited before any entry is reached.
+     Index the parts once so each wrapper need not scan every condition. */
   parts:
     List.map(annotated_parts(ty, def), ~f=((part, variables)) =>
       (Exp.rep_id(part), variables)
-    ),
+    )
+    |> Id.Map.of_alist_reduce(~f=(first, _) => first),
 };
 
 let enter = (scope: scope, e: Exp.t): scope =>
-  switch (List.Assoc.find(scope.parts, Exp.rep_id(e), ~equal=Id.equal)) {
+  switch (Id.Map.find(scope.parts, Exp.rep_id(e))) {
   | Some(here) => {
       ...scope,
       here,
-      parts: [],
+      parts: Id.Map.empty,
     }
   | None => scope
   };
