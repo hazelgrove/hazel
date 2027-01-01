@@ -85,12 +85,22 @@ let completed_text = (z: Zipper.t): string => {
      );
 };
 
-let missing_shards = (z: Zipper.t): int =>
-  Zipper.unselect_and_zip(~erase_buffer=true, z)
-  |> Segment.incomplete_tiles_deep
-  |> List.sum((module Int), ~f=t =>
-       List.length(Tile.missing_shard_indices(t))
-     );
+let missing_shards = (z: Zipper.t): int => {
+  let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+  let incomplete =
+    Segment.incomplete_tiles_deep(seg)
+    |> List.sum((module Int), ~f=t =>
+         List.length(Tile.missing_shard_indices(t))
+       );
+  /* A wholly synthesized wrapper (e.g. case ... end around an orphaned rule)
+     has no original tile in seg, so include its two planned shards. */
+  let wrappers =
+    CanonicalCompletion.for_editor(seg).shard_records
+    |> List.count(~f=(r: CanonicalCompletion.shard_record) =>
+         List.is_empty(r.original_shards)
+       );
+  incomplete + 2 * wrappers;
+};
 
 let show_action = (a: Action.t) =>
   switch (a) {
@@ -422,7 +432,7 @@ let curated = [
     typed("if ((true)th"),
   ),
   test_case(
-    "Tab on orphaned-rule case chip wraps the rule chain",
+    "Tab on orphaned-rule chips wraps the rule chain from either end",
     `Quick,
     () => {
       let z =
@@ -439,21 +449,55 @@ let curated = [
         "¦ x | 1 => 2 ",
         Test_Editing.printer(z),
       );
-      let action =
-        switch (CompletionQuery.tab_action(z)) {
-        | Some(a) => a
-        | None => fail("Expected case chip action at start of orphaned rule")
+      let check_wrap = (label, z) => {
+        let action =
+          switch (CompletionQuery.tab_action(z)) {
+          | Some(a) => a
+          | None => fail("Expected wrapper chip action at " ++ label)
+          };
+        switch (go(z, action)) {
+        | Error(e) =>
+          fail("Tab failed at " ++ label ++ ": " ++ Action.Failure.show(e))
+        | Ok(z') =>
+          check(
+            string,
+            "wrapped in case ... end (" ++ label ++ ")",
+            " case x | 1 => 2 end ",
+            Printer.of_zipper(~holes="?", ~caret="", z'),
+          );
+          check(
+            option(string),
+            "no pending chip after wrap (" ++ label ++ ")",
+            None,
+            tab_head(z'),
+          );
         };
-      switch (go(z, action)) {
-      | Error(e) => fail("Tab failed: " ++ Action.Failure.show(e))
-      | Ok(z') =>
-        check(
-          string,
-          "wrapped in case ... end",
-          " case x | 1 => 2 end ",
-          Printer.of_zipper(~holes="?", ~caret="", z'),
-        )
       };
+      /* Opener (case) chip at start */
+      check_wrap("case chip", z);
+      /* Closer (end) chip on either side of the trailing space */
+      let z_end = Test_Editing.perform(~settings, z, [Action.Move(End)]);
+      check_wrap("end chip after space", z_end);
+      let z_before_space =
+        Test_Editing.perform(
+          ~settings,
+          z_end,
+          [Action.Move(Local(Left, ByChar))],
+        );
+      check_wrap("end chip before space", z_before_space);
+      /* Full caret sweep covers every position, including both wrapper ends. */
+      check(list(string), "orphaned rule sweep", [], sweep(z));
+      /* Ordinary closing chips stay local (Next, not One). */
+      let ordinary_end = type_string(Zipper.init(), "case x | 1 => 2");
+      check(
+        bool,
+        "ordinary end chip dispatches Next",
+        true,
+        switch (CompletionQuery.tab_action(ordinary_end)) {
+        | Some(ApplyCompletion(Next)) => true
+        | _ => false
+        },
+      );
     },
   ),
   test_case(

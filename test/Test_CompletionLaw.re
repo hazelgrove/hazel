@@ -217,21 +217,20 @@ let check_accept = (model, key, after) => {
       Option.iter(TyDi.get_unparsed_buffer(z), ~f=insert("suggestion"))
     | Buffer(Parsed) => insert("suggestion", code(z.selection.content))
     | Normal =>
-      switch (CompletionQuery.chip_at_caret(z)) {
-      | Some({
-          delimiters:
-            [{ of_shard: Some((id, 0)), typed_len: None, _ }, ..._],
-          _,
-        }) =>
+      switch (
+        CompletionQuery.tab_action(~seg, z),
+        CompletionQuery.chip_at_caret(~seg, z),
+      ) {
+      | (Some(ApplyCompletion(One(id))), _) =>
         preserve();
-        /* This form's other missing shards can arrive with its opener. */
+        /* This form's other missing shards can arrive with its opener or wrapper. */
         Option.iter(
           CanonicalCompletion.materialize_one(~sort=Exp, seg, id), ~f=one =>
           if (words(one) != observed) {
             fail("opener plan", words(one));
           }
         );
-      | Some({ delimiters: [d, ..._], _ }) =>
+      | (Some(_), Some({ delimiters: [d, ..._], _ })) =>
         /* Type the preview's trailing space too. A leading hole is a
            placeholder, never a character to type into the call. */
         let offered =
@@ -240,8 +239,8 @@ let check_accept = (model, key, after) => {
           | None => d.text ++ snd(CompletionQuery.padding(z, d))
           };
         insert("chip", offered);
-      | None
-      | Some({ delimiters: [], _ }) =>
+      | (Some(_), None | Some({ delimiters: [], _ })) => ()
+      | (None, _) =>
         if (Zipper.can_put_down(z)) {
           let t = Option.value_exn(Zipper.missing_shards_hd(z));
           insert(
@@ -372,6 +371,47 @@ let projector =
         ~folded=false,
         call_before(~paste=true, "if ", "^^fold(1 ", "then 2 else 3"),
       );
+    },
+  );
+
+let witness_after_closer =
+  Alcotest.test_case(
+    "A witness flush against a closer leads its own token's offer",
+    `Quick,
+    () => {
+      let check_witness = (~code, ~prefix, ~delimiter) => {
+        let seg = segment(Test_CompletionScoreboard.build(code));
+        let plan = CanonicalCompletion.for_editor(seg);
+        let src = source_words(seg);
+        let (wid, _) =
+          List.find_exn(src, ~f=((_, tok)) => String.equal(tok, prefix));
+        let offer =
+          List.find(plan.insertions, ~f=(ins: CanonicalCompletion.insertion) =>
+            Util.Id.equal(ins.adjacent_id, wid)
+          );
+        switch (offer) {
+        | None => Alcotest.fail("no offer anchored at witness " ++ prefix)
+        | Some(ins) =>
+          Alcotest.(check(bool))("side is Right", true, ins.side == Right);
+          switch (ins.delimiters) {
+          | [d, ..._] =>
+            Alcotest.(check(string))("leading delimiter", delimiter, d.text);
+            Alcotest.(check(option(int)))(
+              "typed prefix length",
+              Some(String.length(prefix)),
+              d.typed_len,
+            );
+          | [] => Alcotest.fail("empty delimiters for witness " ++ prefix)
+          };
+        };
+        Alcotest.(check(bool))(
+          "keeps completed words for " ++ code,
+          true,
+          keeps(plan, src, words(plan.completed_seg)),
+        );
+      };
+      check_witness(~code="let x = ((1)i", ~prefix="i", ~delimiter="in");
+      check_witness(~code="if ((true)th", ~prefix="th", ~delimiter="then");
     },
   );
 
@@ -569,6 +609,7 @@ let tests = (
   "Completion Law",
   [
     projector,
+    witness_after_closer,
     repeated_prefix,
     probe,
     comment_indent,

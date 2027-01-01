@@ -334,12 +334,27 @@ let next_input = z => {
   (z, input);
 };
 
-let tab_action = (~seg: option(Segment.t)=?, z: Zipper.t): option(Action.t) =>
-  switch (next_delimiter(~seg?, z)) {
+let tab_action = (~seg: option(Segment.t)=?, z: Zipper.t): option(Action.t) => {
+  let seg =
+    Option.value_or_thunk(seg, ~default=() =>
+      Zipper.unselect_and_zip(~erase_buffer=true, z)
+    );
+  switch (next_delimiter(~seg, z)) {
   | None => None
   /* A missing opener follows the plan for the whole form. Typing it
-     could pair it with a different closer from the one shown. */
+     could pair it with a different closer from the one shown. A wholly
+     synthesized wrapper has no existing tile in the buffer, so either
+     end must materialize it as a unit. */
   | Some({ of_shard: Some((tid, 0)), typed_len: None, _ }) =>
+    Some(Action.ApplyCompletion(One(tid)))
+  | Some({ of_shard: Some((tid, _)), typed_len: None, _ })
+      when
+        List.exists(
+          CanonicalCompletion.for_editor(seg).shard_records,
+          ~f=(r: CanonicalCompletion.shard_record) =>
+          Id.equal(r.tile_id, tid) && List.is_empty(r.original_shards)
+        ) =>
     Some(Action.ApplyCompletion(One(tid)))
   | Some(_) => Some(Action.ApplyCompletion(Next))
   };
+};
