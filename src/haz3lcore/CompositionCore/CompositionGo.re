@@ -1376,46 +1376,18 @@ module Local = {
               |> OptUtil.get_or_fail(
                    "Failed trying to rename all occurences of the pattern. Could not find the new pattern in the statics map.",
                  );
-            let old_bindings = BindingRename.bindings(old_pat);
-            let new_bindings = BindingRename.bindings(new_pat);
-            let old_names = Binding.variable_names(old_bindings);
-            let new_names = Binding.variable_names(new_bindings);
-            /* Old pattern binding no names (hole/wild) has no use sites to
-               rewrite; any other bound-name count change makes old→new use
-               site mapping ambiguous, so reject rather than silently leaving
-               stale references. */
-            if (!List.is_empty(old_names)
-                && List.length(old_names) != List.length(new_names)) {
-              Error(
-                Action.Failure.Composition_action_failure(
-                  "Cannot rewrite use sites: the old pattern binds "
-                  ++ string_of_int(List.length(old_names))
-                  ++ " name(s) ("
-                  ++ String.concat(~sep=", ", old_names)
-                  ++ ") but the new pattern binds "
-                  ++ string_of_int(List.length(new_names))
-                  ++ " ("
-                  ++ String.concat(~sep=", ", new_names)
-                  ++ "). Keep the same number of bound names, or update the definition and body references explicitly.",
-                ),
-              );
-            } else {
-              let changes =
-                List.is_empty(old_bindings)
-                  ? List.map(new_bindings, ~f=b => (None, b))
-                  : List.map2_exn(old_bindings, new_bindings, ~f=(a, b) =>
-                      (Some(a), b)
-                    );
-              BindingRename.apply(
-                ~before=initial_info_map,
-                ~recheck=mk_statics,
-                changes,
-                new_z,
-              )
-              |> Result.map_error(~f=reason =>
-                   Action.Failure.Composition_action_failure(reason)
-                 );
-            };
+            BindingRename.changes(old_pat, new_pat)
+            |> Result.bind(~f=changes =>
+                 BindingRename.apply(
+                   ~before=initial_info_map,
+                   ~recheck=mk_statics,
+                   changes,
+                   new_z,
+                 )
+               )
+            |> Result.map_error(~f=reason =>
+                 Action.Failure.Composition_action_failure(reason)
+               );
           };
         };
       };

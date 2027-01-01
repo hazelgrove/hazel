@@ -2,7 +2,9 @@ open Language;
 
 /* The old binder, if any, and its replacement. */
 type change = (option(Binding.t), Binding.t);
-let bindings: Info.t => Binding.s;
+/* Pair names by position, refusing edits that would shift uses across
+   a hole in a type parameter list. */
+let changes: (Info.t, Info.t) => result(list(change), string);
 
 /* Supply a zipper with the replacement pattern, or use the same binder
    id on both sides to rename in place. Names must already be valid.

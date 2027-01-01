@@ -4526,6 +4526,24 @@ let rename_and_path_safety_tests = (
         "captured alias",
       )
     ),
+    test_case(
+      "a type parameter hole keeps its argument position",
+      `Quick,
+      () => {
+        let code = "let f@<a, b, ?>(n) = fun (x : b) -> x in f@<String, Bool, Int>(0)";
+        expect_failure_mentioning(
+          code,
+          Update(Pattern, "f", "f@<?, c, d>(n)"),
+          ["type parameter holes"],
+          "moving the hole",
+        );
+        check_rendered(
+          "keeping the hole",
+          "let f@<c, d, ?>(n) = fun (x : d) -> x in f@<String, Bool, Int>(0)",
+          apply_and_render(code, Update(Pattern, "f", "f@<c, d, ?>(n)")),
+        );
+      },
+    ),
     test_case("a function type parameter shadows an alias", `Quick, () =>
       check_rendered(
         "type parameter in the body",

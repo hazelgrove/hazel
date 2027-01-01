@@ -2,8 +2,10 @@ open Language;
 
 type change = (option(Binding.t), Binding.t);
 
+/* An unnamed parameter still takes a type argument. Keep its position
+   until the old and new binders have been matched. */
 let type_bindings = patterns =>
-  List.filter_map(patterns, ~f=p =>
+  List.map(patterns, ~f=p =>
     TPat.tyvar_of_utpat(p)
     |> Option.map(~f=n =>
          Binding.{
@@ -25,7 +27,7 @@ let type_names = (~params, tp) =>
    different ids. Pair them by where the parameter was written, including
    the first use of a parameter quantified implicitly. */
 let variable_bindings = variables =>
-  List.filter_map(variables, ~f=((x, place)) =>
+  List.map(variables, ~f=((x, place)) =>
     Option.map(place, ~f=id =>
       Binding.{
         name: TyVar.written(x),
@@ -34,7 +36,8 @@ let variable_bindings = variables =>
     )
   );
 
-let bindings = (info: Info.t) => {
+let binding_slots = (info: Info.t) => {
+  let named = p => List.map(Pat.bindings(p), ~f=Option.some);
   let annotation = t =>
     variable_bindings(ImplicitQuantification.annotation_variables(t));
   let annotations = p => annotation(ImplicitQuantification.written_type(p));
@@ -46,17 +49,17 @@ let bindings = (info: Info.t) => {
       let (_, def) = SugaredLet.desugar(p, Exp.temp(EmptyHole));
       let (head, own) =
         ImplicitQuantification.quantify_pat(~ctx=Info.ctx_of(info), ~def, f);
-      Pat.bindings(f)
+      named(f)
       @ List.concat_map(args, ~f=param =>
           switch (param) {
-          | SugaredLet.Values(p) => Pat.bindings(p)
+          | SugaredLet.Values(p) => named(p)
           | Types(tp) => type_bindings(TPat.binders_of(tp))
           }
         )
       @ variable_bindings(own)
       @ annotations(head)
       @ Option.value_map(ret, ~default=[], ~f=annotation);
-    | None => Pat.bindings(p) @ annotations(p)
+    | None => named(p) @ annotations(p)
     };
   switch (info) {
   | InfoPat({ user_term, _ }) => values(user_term)
@@ -70,6 +73,44 @@ let bindings = (info: Info.t) => {
   | InfoHyp(_)
   | InfoDrv(_)
   | Secondary(_) => raise(Failure("Expected a pattern"))
+  };
+};
+
+let changes = (before, after): result(list(change), string) => {
+  let old_slots = binding_slots(before);
+  let new_slots = binding_slots(after);
+  let old_bindings = List.filter_opt(old_slots);
+  let new_bindings = List.filter_opt(new_slots);
+  let same_slot = (a, b) =>
+    Bool.equal(Option.is_some(a), Option.is_some(b));
+  if (List.is_empty(old_bindings)) {
+    /* Naming a hole or wildcard has no existing uses to rewrite. */
+    Ok(
+      List.map(new_bindings, ~f=b => (None, b)),
+    );
+  } else if (List.equal(same_slot, old_slots, new_slots)) {
+    Ok(
+      List.map2_exn(old_bindings, new_bindings, ~f=(a, b) => (Some(a), b)),
+    );
+  } else if (List.length(old_bindings) == List.length(new_bindings)) {
+    Error(
+      "Cannot rewrite use sites: keep type parameter holes in the same positions.",
+    );
+  } else {
+    let describe = bindings => {
+      let names = Binding.variable_names(bindings);
+      string_of_int(List.length(names))
+      ++ " name(s) ("
+      ++ String.concat(~sep=", ", names)
+      ++ ")";
+    };
+    Error(
+      "Cannot rewrite use sites: the old pattern binds "
+      ++ describe(old_bindings)
+      ++ " but the new pattern binds "
+      ++ describe(new_bindings)
+      ++ ". Keep the same number of bound names, or update the definition and body references explicitly.",
+    );
   };
 };
 
@@ -190,7 +231,7 @@ let uses_equality = (info: Info.t) =>
    still have parameters and parentheses. */
 let exported = item =>
   switch (Mod.pat(item)) {
-  | Some(TPat(tp)) => type_names(~params=false, tp)
+  | Some(TPat(tp)) => List.filter_opt(type_names(~params=false, tp))
   | _ => Option.value_map(Mod.binder(item), ~default=[], ~f=Pat.bindings)
   };
 
