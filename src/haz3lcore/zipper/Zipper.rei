@@ -66,7 +66,7 @@ let linebreak_on: (Util.Direction.t, neighbors) => bool;
 let local_missing_shards: t => list(Tile.t);
 let missing_shards_hd: t => option(Tile.t);
 let next_delimiter: t => option(Token.t);
-let find_missing_shard: (Token.t, t) => option(Tile.t);
+let find_missing_shard: (~partner: Util.Id.t=?, Token.t, t) => option(Tile.t);
 /* These put a segment where the caret is, in place of what is selected. What is
  * around it is as it was until it is settled (Settle). */
 let insert_segment: (t, Segment.t) => t;
@@ -77,7 +77,6 @@ let replace_and_select: (Util.Direction.t, Segment.t, t) => t;
 let adj_pos: (Util.Direction.t, t) => t;
 let put_down_no_reassemble: (Segment.t, t) => t;
 let put_down_seg: (Util.Direction.t, Segment.t, t) => t;
-let can_put_down: t => bool;
 let delete: (Util.Direction.t, t) => option(t);
 let adjacent_monotile: (Util.Direction.t, t) => option(Tile.t);
 let adjacent_monotile_id: (Util.Direction.t, t) => option(Util.Id.t);

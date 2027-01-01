@@ -305,34 +305,6 @@ let around_selection =
   };
 };
 
-/* A bracket and a hole can stand between two others that now belong together
-   (the `(` typed into `f(g)`, until its `)` comes). Two with nothing else
-   between are an empty pair, which is one token however it was typed. */
-let close_empty_pairs = (z: Zipper.t): Zipper.t =>
-  Zipper.MapPiece.go(
-    fun
-    | Tile({ children: [[Grout(hole) as p]], sort, _ } as t)
-        when
-          Tile.is_complete(t)
-          && Piece.is_gap(p)
-          && Token.is_opening_bracket(Tile.token(t, 0))
-          && !Zipper.has_manual(z, hole.id) => {
-        let (form, sort) =
-          Form.classify_label(sort, [String.concat(Tile.label(t))]);
-        let token: Piece.t =
-          Tile({
-            ...t,
-            form,
-            sort,
-            shards: [0],
-            children: [],
-          });
-        [token];
-      }
-    | (Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p => [p],
-    z,
-  );
-
 let settle =
     (
       ~is_step: bool,
@@ -430,6 +402,7 @@ let type_text =
       ~auto_indent=true,
       ~apart=false,
       ~defer_triggers=false,
+      ~partner: option(Id.t)=?,
       ~on_projector=?,
       cs,
       z: Zipper.t,
@@ -441,7 +414,7 @@ let type_text =
     | [] => Some(z)
     | [c, ...rest] =>
       /* A direct tail call keeps long restores off the JS stack. */
-      switch (Insert.go(~auto_indent, ~apart, c, z, ~root)) {
+      switch (Insert.go(~auto_indent, ~apart, ~partner?, c, z, ~root)) {
       | None => None
       | Some(next) =>
         let next = step(~was=z, next, ~root);

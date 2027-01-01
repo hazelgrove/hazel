@@ -47,6 +47,14 @@ let pop = (d: Direction.t, rs: t): option((Piece.t, t)) =>
     }
   };
 
+let rec neighbor = (~skip_gaps, d, rs) =>
+  switch (pop(d, rs)) {
+  | Some((p, rest)) when skip_gaps && Piece.is_gap(p) =>
+    neighbor(~skip_gaps, d, rest)
+  | Some((p, _)) => Some(p)
+  | None => None
+  };
+
 let zip = (~sel=Segment.empty, { siblings, ancestors }: t) =>
   Ancestors.zip(Siblings.zip(~sel, siblings), ancestors);
 

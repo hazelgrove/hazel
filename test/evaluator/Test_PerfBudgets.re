@@ -1145,6 +1145,36 @@ let loading_test = () => {
   within_budget("loading 500 definitions", ~what=Tiles, ~budget=550, count);
 };
 
+/* Moving one bracket can open a whole module of definitions. They
+   must not each cost another pass over the module. */
+let moved_signature = () => {
+  open Haz3lcore;
+  let n = 80;
+  let members = parts(~sep="; ", n, i => "let x" ++ i ++ " : Int");
+  let z = perform(Zipper.init(), Paste("module:a{" ++ members ++ "}in"));
+  let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+  let before = Segment.tiles_remolded^;
+  ignore(CanonicalCompletion.for_make_term(seg));
+  let after = Segment.tiles_remolded^;
+  let offer = CanonicalCompletion.for_editor(seg);
+  ignore(CanonicalCompletion.materialize_all(~sort=Exp, seg));
+  let equals =
+    List.sum(
+      (module Int), offer.insertions, ~f=(i: CanonicalCompletion.insertion) =>
+      List.count(i.delimiters, ~f=(d: CanonicalCompletion.delimiter_info) =>
+        String.equal(d.text, "=")
+      )
+    );
+  check(int, "the module and each member need an equals sign", n + 1, equals);
+  check(
+    int,
+    "view and All reuse the plan",
+    0,
+    Segment.tiles_remolded^ - after,
+  );
+  within_budget("the members", ~what=Tiles, ~budget=100 * n, after - before);
+};
+
 /* What a paste remolds is linear in its size, also where it is typed key by key
    (2888/F57). `budget` is the tiles for so many lines; 320 lines only where Menhir
    reads them, as typing takes seconds. */
@@ -2045,5 +2075,6 @@ let tests = (
   ]
   @ [test_case("Load a file once", `Quick, loading_test)]
   @ pasted_tests
-  @ definition_tests,
+  @ definition_tests
+  @ [test_case("Complete a moved signature", `Quick, moved_signature)],
 );

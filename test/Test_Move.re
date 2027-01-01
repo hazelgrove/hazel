@@ -255,7 +255,8 @@ let check_closing_shard = (name, actions) => {
         bool,
         name ++ " no missing shard",
         false,
-        Zipper.can_put_down(direct),
+        Zipper.equal_caret(direct.caret, Outer)
+        && Option.is_some(Zipper.missing_shards_hd(direct)),
       );
       check(
         bool,

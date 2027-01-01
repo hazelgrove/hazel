@@ -737,6 +737,7 @@ let run =
   (Trampoline.run(result), final_state);
 };
 
+[@for_tests]
 let value_with_closures = (~env, d) => fst(run(~env, d));
 
 let evaluate = (~prev=?, ~eval_info=?, ~env, d) => {

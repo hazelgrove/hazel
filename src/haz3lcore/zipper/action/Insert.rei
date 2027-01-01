@@ -3,6 +3,7 @@
 let replace_shard:
   (
     ~auto_indent: bool=?,
+    ~partner: Util.Id.t=?,
     ~id: Util.Id.t=?,
     Util.Direction.t,
     Token.t,
@@ -43,6 +44,7 @@ let go:
   (
     ~auto_indent: bool=?,
     ~auto_reindent: bool=?,
+    ~partner: Util.Id.t=?,
     ~apart: bool=?,
     string,
     Zipper.t,

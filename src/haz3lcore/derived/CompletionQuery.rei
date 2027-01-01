@@ -1,7 +1,12 @@
+/* The caret's chips and the missing shard Tab can drop when no offer owns the caret. */
+let at_caret:
+  (~seg: Segment.t=?, Zipper.t) =>
+  (list(CanonicalCompletion.insertion), option(Tile.t));
 let chips_at_caret:
   (~seg: Segment.t=?, Zipper.t) => list(CanonicalCompletion.insertion);
 let chip_at_caret:
   (~seg: Segment.t=?, Zipper.t) => option(CanonicalCompletion.insertion);
+let spaced_delimiter: string => bool;
 let padding:
   (Zipper.t, CanonicalCompletion.delimiter_info) => (string, string);
 let next_input:
@@ -9,6 +14,7 @@ let next_input:
   option(
     (
       Zipper.t,
+      option(Util.Id.t),
       [
         | `Plain(string)
         /* Text through the delimiter, then its trailing space and
@@ -20,3 +26,5 @@ let next_input:
     ),
   );
 let tab_action: (~seg: Segment.t=?, Zipper.t) => option(Action.t);
+/* Includes inline suggestions and Put_down. None means navigation. */
+let tab_edit: Zipper.t => option(Action.t);

@@ -16,6 +16,37 @@ let return = (error: Action.Failure.t, z: option(Zipper.t)) =>
   | None => Error(error)
   };
 
+let adjacent_tile = (d, rs) =>
+  Option.bind(Relatives.neighbor(~skip_gaps=true, d, rs), ~f=Piece.is_tile);
+
+let shard_token = t => Tile.token(t, Tile.l_shard(t));
+
+/* When trailing padding separates an inserted delimiter from a
+   word, operator or closing bracket on the right (including across gaps,
+   which Settle.recut joins symbols across), place that space ahead of
+   typing so letters or symbols never merge into the neighbor. */
+let has_merging_right_token = (z: Zipper.t): bool =>
+  Option.exists(
+    adjacent_tile(Right, z.relatives),
+    ~f=t => {
+      let tok = shard_token(t);
+      Token.is_wordish(tok)
+      || Token.is_potential_operator(tok)
+      || Token.is_closing_bracket(tok);
+    },
+  );
+
+let prepend_right_space = (z: Zipper.t): (Id.t, Zipper.t) => {
+  let id = Id.mk();
+  (
+    id,
+    Zipper.update_siblings(
+      ((l, r)) => (l, [Piece.secondary(Secondary.mk_space(id)), ...r]),
+      z,
+    ),
+  );
+};
+
 /* Put down the missing delimiter as text. Find what touches it before
    typing can make a neighbor part of the same word or form. */
 let put_down = (z: Zipper.t, ~root) => {
@@ -24,30 +55,32 @@ let put_down = (z: Zipper.t, ~root) => {
   /* Keep the target chosen by Tab, and put back the selected text
      before looking at either side of the insertion. */
   let z = Move.unselect_at_focus(z);
-  let token = t => Tile.token(t, Tile.l_shard(t));
-  /* A gap has no text. Relatives.pop also sees a surrounding delimiter. */
-  let rec pad = (d, rs) =>
-    switch (Relatives.pop(d, rs)) {
-    | Some((p, rest)) when Piece.is_gap(p) => pad(d, rest)
-    | Some((Tile(t), _)) =>
-      let (l, r) = d == Left ? (t, target) : (target, t);
-      /* Empty brackets are meant to join, including braces. */
-      !Token.is_opening_bracket(token(l))
-      && SpaceNormalize.needs_space(
-           ~sort_prev=l.sort,
-           ~sort_next=r.sort,
-           token(l),
-           token(r),
-         );
-    | Some((Grout(_) | Secondary(_) | Projector(_), _))
-    | None => false
-    };
-  let space = d => pad(d, z.relatives) ? " " : "";
+  let pad = d =>
+    Option.exists(
+      adjacent_tile(d, z.relatives),
+      ~f=t => {
+        let (l, r) = d == Left ? (t, target) : (target, t);
+        /* Empty brackets are meant to join, including braces. */
+        !Token.is_opening_bracket(shard_token(l))
+        && SpaceNormalize.needs_space(
+             ~sort_prev=l.sort,
+             ~sort_next=r.sort,
+             shard_token(l),
+             shard_token(r),
+           );
+      },
+    );
+  let space = d => pad(d) ? " " : "";
   let after = space(Right);
-  let keys = Token.to_list(space(Left) ++ token(target) ++ after);
+  let pre_space = after == " " && has_merging_right_token(z);
+  let z = pre_space ? snd(prepend_right_space(z)) : z;
+  let keys =
+    Token.to_list(
+      space(Left) ++ shard_token(target) ++ (pre_space ? "" : after),
+    );
   let* z = Settle.type_text(keys, z, ~root);
   /* A blank inserted before the next word goes after the caret. */
-  after == "" ? Some(z) : Zipper.move(Left, z);
+  after == "" || pre_space ? Some(z) : Zipper.move(Left, z);
 };
 
 let text_in_string = (~elaborated, z: Zipper.t, text: string) =>
@@ -74,7 +107,6 @@ let comment_indent_prefix = (z: Zipper.t) =>
 /* Caret sits at its line's leading-whitespace boundary: everything
    left of it at its level, up to a linebreak (or buffer start), is
    spaces. True at first-content and inside the indentation run. */
-[@for_tests]
 let at_line_leading_whitespace = (z: Zipper.t): bool =>
   Option.is_some(comment_indent_prefix(z))
   || z.caret == Outer
@@ -447,6 +479,7 @@ let keep_crossed = (terms, d: Action.move, z) =>
 /* What `a` does to the code. An edit is not settled yet (Settle). */
 let act =
     (
+      ~completion,
       ~program,
       ~settings: Language.CoreSettings.t,
       ~statics: CachedStatics.t,
@@ -788,11 +821,17 @@ let act =
         }
       )
       |> return(Cant_put_down);
-    switch (CompletionQuery.next_input(z)) {
+    switch (completion) {
     | None => Error(Cant_put_down)
-    | Some((z, `Plain(text), separator)) =>
-      Settle.type_text(Token.to_list(text), z, ~root) |> finish(separator)
-    | Some((z, `ProtectHoles(text, after, protect_right), separator)) =>
+    | Some((z, partner, `Plain(text), separator)) =>
+      Settle.type_text(~partner?, Token.to_list(text), z, ~root)
+      |> finish(separator)
+    | Some((
+        z,
+        partner,
+        `ProtectHoles(text, after, protect_right),
+        separator,
+      )) =>
       /* Parse the short completion with its leading hole as a marker TILE:
          ordinary regrouting would move an implicit hole ahead of the user's
          spaces. Restore protected holes and the new marker after all shards
@@ -821,15 +860,43 @@ let act =
         );
       let protect = List.map(~f=mark);
       let (l, r) = z.relatives.siblings;
+      let pre_space = after == " " && has_merging_right_token(z);
+      /* When a leading hole is being supplied at the caret, an immediate
+         grout on the right is that left-side operand hole (not a trailing
+         hole after the delimiter): leave it unprotected so its probe
+         stays on the left side of the delimiter. */
+      let has_leading_hole =
+        String.is_substring(text, ~substring=Token.implicit_hole_marker);
+      let r_protected =
+        if (!protect_right) {
+          r;
+        } else {
+          switch (r) {
+          | [Piece.Grout(_) as g, ...rest] when has_leading_hole => [
+              g,
+              ...protect(rest),
+            ]
+          | [Piece.Grout(_) | Tile(_) | Secondary(_) | Projector(_), ..._]
+          | [] => protect(r)
+          };
+        };
       let protected_z = {
         ...z,
         relatives: {
           ...z.relatives,
-          siblings: (protect(l), protect_right ? protect(r) : r),
+          siblings: (protect(l), r_protected),
         },
       };
-      let type_part = (text, z) =>
+      let (space_id, protected_z) =
+        if (pre_space) {
+          let (id, z) = prepend_right_space(protected_z);
+          (Some(id), z);
+        } else {
+          (None, protected_z);
+        };
+      let type_part = (~partner=?, text, z) =>
         Settle.type_text(
+          ~partner?,
           ~auto_indent=false,
           ~defer_triggers=true,
           Token.to_list(text),
@@ -838,13 +905,19 @@ let act =
         );
       /* A trigger reads the syntax immediately left of the caret.
          Restore the holes before it runs, and let it see the delimiter
-         before typing any padding that would hide it. Without padding
-         Perform.settle already runs the trigger at the delimiter. */
-      type_part(text, Settle.step(~was=z, protected_z, ~root))
+         before stepping past or typing any padding that would hide it.
+         Without padding Perform.settle already runs the trigger at the
+         delimiter. */
+      type_part(~partner?, text, Settle.step(~was=z, protected_z, ~root))
       |> Option.bind(~f=z => {
            let z = restore(z);
-           after == ""
-             ? Some(z) : type_part(after, Settle.trigger(z, ~root));
+           switch (space_id) {
+           | Some(id) =>
+             Move.jump_to_side_of_id(Right, Settle.trigger(z, ~root), id)
+           | None =>
+             after == ""
+               ? Some(z) : type_part(after, Settle.trigger(z, ~root))
+           };
          })
       |> finish(separator);
     };
@@ -1004,6 +1077,31 @@ let settle =
         Left
       | _ => Right
       };
+    let was =
+      switch (a) {
+      /* Tab preserves the selection by unselecting at its focus; Settle
+         must not treat the kept selection as deleted. */
+      | Put_down
+      | ApplyCompletion(Next) => Move.unselect_at_focus(was)
+      | Reparse
+      | Buffer(_)
+      | Paste(_)
+      | Copy
+      | Cut
+      | Project(_)
+      | Move(_)
+      | Select(_)
+      | Unselect
+      | Destruct(_)
+      | Insert(_)
+      | ApplyCompletion(All | One(_))
+      | Introduce
+      | Probe(_)
+      | Format(_)
+      | AdjustIndent(_)
+      | ToggleLineComment
+      | Structural(_) => was
+      };
     let z =
       Settle.go(
         ~was,
@@ -1060,6 +1158,55 @@ let settle =
     | ToggleLineComment
     | Structural(_) => z
     };
+  };
+};
+
+/* A missing operand can precede all of its whitespace, as in
+   'if?  then'. Keep the gap's id and the user's spaces, and put the
+   caret between them. Relatives.pop sees the enclosing delimiters. */
+let room_for_operand = (z: Zipper.t) => {
+  let (l, r) = z.relatives.siblings;
+  let (gap, rest) =
+    switch (r) {
+    | [Grout({ shape: Convex, _ }) as g, ...rest] => ([g], rest)
+    | [
+        Grout({ shape: Concave, _ }) | Secondary(_) | Projector(_) | Tile(_),
+        ..._,
+      ]
+    | [] => ([], r)
+    };
+  /* Even without an operand hole, a letter at the landing site must
+     start a new token instead of joining a neighboring word or '?'.
+     Look across empty gaps, which have zero width in source text. */
+  let needs_blank = (d, rs) =>
+    Option.exists(
+      adjacent_tile(d, rs),
+      ~f=t => {
+        let text = shard_token(t);
+        Token.is_potential_operand(text)
+        || !List.is_empty(gap)
+        && CompletionQuery.spaced_delimiter(text);
+      },
+    );
+  let space = () => Piece.secondary(Secondary.mk_space(Id.mk()));
+  if (z.caret != Outer) {
+    z;
+  } else {
+    let (l, rest) =
+      if (needs_blank(Left, z.relatives)) {
+        switch (rest) {
+        | [s, ...r] when Piece.is_space(s) => (l @ [s], r)
+        | _ => (l @ [space()], rest)
+        };
+      } else {
+        (l, rest);
+      };
+    let right = {
+      ...z.relatives,
+      siblings: (l, rest),
+    };
+    let rest = needs_blank(Right, right) ? [space(), ...rest] : rest;
+    Zipper.update_siblings(_ => (l, gap @ rest), z);
   };
 };
 
@@ -1203,7 +1350,16 @@ let go =
         ? (None, root, syntax, state.zipper) : (scope, sort, layout, z);
     let program = Option.is_some(scope) ? state.zipper : z;
     let reformat = reformat(~root, ~settings, a, program);
+    /* The offered separator leaves the caret immediately before it,
+       ready for the body. Only a single delimiter needs a target search. */
+    let completion =
+      switch (a) {
+      | ApplyCompletion(Next) => CompletionQuery.next_input(z)
+      /* All other commands work without a caret offer. */
+      | _ => None
+      };
     act(
+      ~completion,
       ~program=(root, program),
       ~settings,
       ~statics,
@@ -1226,6 +1382,20 @@ let go =
               a,
             )
          |> reformat
+         |> (
+           switch (completion) {
+           | Some((_, _, _, None)) => (
+               after =>
+                 Option.value_map(
+                   Move.after_completion(~was=program, after),
+                   ~default=after,
+                   ~f=room_for_operand,
+                 )
+             )
+           | Some((_, _, _, Some(_)))
+           | None => Fn.id
+           }
+         )
        );
   };
 };
