@@ -16,6 +16,7 @@ let is_read_only: (~takes: command => bool) => bool;
 let get_all_items:
   (
     ~takes: command => bool,
+    ~syntax: Haz3lcore.CachedSyntax.t,
     ~info_map: Language.Statics.Map.t,
     ~elaborated: Language.TermBase.exp_t,
     Haz3lcore.ZipperBase.t
@@ -36,6 +37,7 @@ module WithContext: {
   let handle_listener_key:
     (
       ~takes: command => bool,
+      ~syntax: Haz3lcore.CachedSyntax.t,
       ~info_map: Language.Statics.Map.t,
       ~elaborated: Language.TermBase.exp_t,
       ~zipper: Haz3lcore.ZipperBase.t,

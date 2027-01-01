@@ -238,9 +238,21 @@ let clipboard_data = (z: Zipper.t): list(Menu.item(command)) => {
   ];
 };
 
-let select_current_term_data = (): list(Menu.item(command)) => [
+/* Nothing is left to select once the selection is the whole program. */
+let select_current_term_data =
+    (~syntax: CachedSyntax.t, info_map: Language.Statics.Map.t, z: Zipper.t)
+    : list(Menu.item(command)) => [
   action_item(
     ~shortcut=Shortcuts.select_current_term(),
+    ~enabled=
+      Option.is_some(
+        Select.select_enclosing_term(
+          syntax.term_data,
+          syntax.measured,
+          info_map,
+          z,
+        ),
+      ),
     "Select term",
     Action.Select(Term(Current)),
   ),
@@ -423,6 +435,7 @@ let refractor_actions_data =
 let get_sections =
     (
       ~takes: command => bool,
+      ~syntax: CachedSyntax.t,
       ~info_map: Language.Statics.Map.t,
       ~elaborated: Language.Exp.t,
       z: Zipper.t,
@@ -431,7 +444,8 @@ let get_sections =
   let ci = Indicated.ci_of(z, info_map);
   [
     /* Section 1: Navigation & Selection */
-    jump_to_binding_data(info_map, ci) @ select_current_term_data(),
+    jump_to_binding_data(info_map, ci)
+    @ select_current_term_data(~syntax, info_map, z),
     /* Section 2: Clipboard */
     clipboard_data(z),
     /* Section 3: Refactoring */
@@ -465,12 +479,13 @@ let flatten_sections =
 let get_all_items =
     (
       ~takes: command => bool,
+      ~syntax: CachedSyntax.t,
       ~info_map: Language.Statics.Map.t,
       ~elaborated: Language.Exp.t,
       z: Zipper.t,
     )
     : list(Menu.item(command)) =>
-  flatten_sections(get_sections(~takes, ~info_map, ~elaborated, z));
+  flatten_sections(get_sections(~takes, ~syntax, ~info_map, ~elaborated, z));
 
 /* ============================================================
  * Update + keyboard
@@ -495,6 +510,7 @@ module WithContext = {
   let handle_listener_key =
       (
         ~takes: command => bool,
+        ~syntax: CachedSyntax.t,
         ~info_map: Language.Statics.Map.t,
         ~elaborated: Language.Exp.t,
         ~zipper: Zipper.t,
@@ -504,7 +520,8 @@ module WithContext = {
         key_str: string,
       )
       : option(Ui_effect.t(unit)) => {
-    let items = get_all_items(~takes, ~info_map, ~elaborated, zipper);
+    let items =
+      get_all_items(~takes, ~syntax, ~info_map, ~elaborated, zipper);
     Menu.key_dispatcher(
       ~items,
       ~dispatch_menu,
@@ -536,7 +553,7 @@ let view =
     )
     : Node.t => {
   let caret_point = Zipper.Caret.point(syntax.measured, z);
-  let items = get_all_items(~takes, ~info_map, ~elaborated, z);
+  let items = get_all_items(~takes, ~syntax, ~info_map, ~elaborated, z);
   let menu_items =
     Menu.render(
       ~inject_action=inject,

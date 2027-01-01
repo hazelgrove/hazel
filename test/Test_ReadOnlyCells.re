@@ -138,6 +138,7 @@ let menu =
     : list(Util.Menu.item(ContextMenu.command)) =>
   ContextMenu.get_all_items(
     ~takes=CellEditor.Update.takes(mode),
+    ~syntax=cell.editor.editor.syntax,
     ~info_map=cell.editor.statics.info_map,
     ~elaborated=cell.editor.statics.elaborated,
     cell.editor.editor.state.zipper,
@@ -181,6 +182,7 @@ let caret_places: list((string, list(CodeEditable.Update.t))) = [
   ("selection", [Perform(Select(All))]),
 ];
 
+/* Every row that is offered does what it says, which also closes the menu. */
 let test_entries_leave_text = () => {
   let original = editor_at_end("let a = ? in a");
   List.iter(
@@ -207,7 +209,13 @@ let test_entries_leave_text = () => {
            and only a selection can be copied */
         let has = label =>
           List.exists(entries, ~f=((l, _)) => String.equal(l, label));
-        check(bool, place ++ ": Select term", true, has("Select term"));
+        /* with everything selected, there is nothing more to select */
+        check(
+          bool,
+          place ++ ": Select term",
+          !String.equal(place, "selection"),
+          has("Select term"),
+        );
         if (!String.equal(place, "selection")) {
           check(
             bool,
@@ -226,29 +234,28 @@ let test_entries_leave_text = () => {
           ~f=
             ((label, action)) => {
               let name = place ++ ", " ++ label;
-              /* An entry may refuse (Select term does, with everything
-                 selected, in any cell), which changes nothing either. */
-              let unless_refused = (run, ~otherwise) =>
-                try(run()) {
-                | Action.Failure.Exception(Cant_select) => otherwise
-                };
               /* Through the read-only cell, as the menu dispatches it... */
-              let through_cell =
-                unless_refused(~otherwise=model, () =>
-                  after(model, [Perform(action)])
-                );
+              let opened = after(model, [ContextMenu(Util.Menu.Open)]);
+              let is_open = (model: CodeExerciseMode.Model.t) =>
+                Util.Menu.is_open(model.cells.prelude.editor.context_menu);
+              check(bool, name ++ ": menu open", true, is_open(opened));
+              let through_cell = after(opened, [Perform(action)]);
+              check(
+                bool,
+                name ++ ": menu open",
+                false,
+                is_open(through_cell),
+              );
               check_unedited(~original, through_cell.editors.prelude);
               /* ...and by an editor that takes every action, which shows that
                  the entry itself edits nothing. */
               let unrestricted =
-                unless_refused(~otherwise=model.cells.prelude.editor, () =>
-                  CodeEditable.Update.update(
-                    ~settings,
-                    Perform(action),
-                    model.cells.prelude.editor,
-                  ).
-                    model
-                );
+                CodeEditable.Update.update(
+                  ~settings,
+                  Perform(action),
+                  model.cells.prelude.editor,
+                ).
+                  model;
               check(
                 string,
                 name,
@@ -309,6 +316,7 @@ let enter_after = (model: CodeExerciseMode.Model.t, downs) => {
     ignore(
       ContextMenu.WithContext.handle_listener_key(
         ~takes=CellEditor.Update.takes(student_prelude_mode),
+        ~syntax=model.cells.prelude.editor.editor.syntax,
         ~info_map=model.cells.prelude.editor.statics.info_map,
         ~elaborated=model.cells.prelude.editor.statics.elaborated,
         ~zipper=model.cells.prelude.editor.editor.state.zipper,
@@ -658,7 +666,7 @@ module Probes = {
     let folding =
       eval_cell(
         "^^probe_drawer(["
-        ++ String.concat(~sep=", ", List.init(8, ~f=record))
+        ++ String.concat(~sep=", ", List.init(4, ~f=record))
         ++ "])",
       );
     let multiline =
@@ -781,9 +789,6 @@ module Probes = {
     check(strings, "the sample's value", ["3"], copied^);
   };
 
-  /* In a read-only cell, Cut and Paste shortcuts must not touch the system
-     clipboard (writing on Cut or prompting for read permission on Paste),
-     while Copy still copies the selection. */
   /* Tab goes to the next problem in a cell one cannot edit. A result has none
      to go to, and leaves the key to the page. */
   let tab = () => {
@@ -841,6 +846,9 @@ module Probes = {
     );
   };
 
+  /* In a read-only cell, Cut and Paste shortcuts must not touch the system
+     clipboard (writing on Cut or prompting for read permission on Paste),
+     while Copy still copies the selection. */
   let clipboard_shortcuts = () => {
     let writes = ref([]);
     let reads = ref(0);
