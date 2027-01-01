@@ -475,7 +475,7 @@ module Session = {
 
   /* A proof of a step of evaluation and one that cites a lemma. The caret is
      in the lemmas, after the name of a finished definition. */
-  let proof = (~exercise=spec, ~statement=spec.theorem, name) => {
+  let proof = (~exercise=spec, ~statement=spec.theorem, ~target=?, name) => {
     let last = " = 1 in ?";
     let lemmas =
       "theorem assumed = forall x : Int -> forall y : Int -> (x == y) == true in let "
@@ -502,7 +502,7 @@ module Session = {
         edit(_, Move(Local(Left, ByChar))),
         model,
       );
-    let id = Exp.rep_id(term(statement));
+    let id = Option.value(target, ~default=Exp.rep_id(term(statement)));
     let step = (model: Mode.Model.t, action) => {
       let theorems = model.cells.theorem.result.theorems;
       let (n, _) =
@@ -541,6 +541,39 @@ module Session = {
     Mode.Model.unpersist(exercise, saved)
     |> calculate(~is_edited=true)
     |> answered;
+
+  /* Keep the proved tile intact when the assignment drops a different theorem. */
+  let shifted_goal = () => {
+    let pieces = Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true);
+    let prefix =
+      zipper("theorem earlier = true in ?") |> pieces |> List.drop_last_exn;
+    let statement = Haz3lcore.Zipper.unzip(prefix @ pieces(spec.theorem));
+    let exercise = {
+      ...spec,
+      theorem: statement,
+    };
+    let model =
+      proof(
+        ~exercise,
+        ~statement,
+        ~target=Exp.rep_id(term(spec.theorem)),
+        "sam",
+      );
+    check(
+      option(pair(float(0.), float(0.))),
+      "both declarations present",
+      Some((2., 3.)),
+      score(model),
+    );
+    let saved = Mode.Model.persist(model);
+    check(
+      bool,
+      "untouched assignment",
+      true,
+      Option.is_none(saved.statement),
+    );
+    proved("after removing the earlier theorem", reopen(spec, saved));
+  };
 
   /* A pasted copy and a correction matching a local statement both get new tile IDs. */
   let same_goal = corrected => {
@@ -1054,6 +1087,11 @@ k(false); h(true)|},
           |> List.sort(~compare=String.compare),
         );
       },
+    ),
+    test_case(
+      "a proof survives removal of an earlier theorem",
+      `Quick,
+      Session.shifted_goal,
     ),
     test_case("proof after pasting the same goal", `Slow, () =>
       Session.same_goal(false)

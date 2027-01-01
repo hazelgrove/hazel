@@ -68,7 +68,8 @@ module Model = {
 
   /* A theorem tile contains the name and goal, but not its continuation.
      A paste or a fresh parse can change its ID without changing either.
-     Count declarations in source order to distinguish repeated goals. */
+     Count only identical declarations so a correction to an earlier,
+     unrelated theorem cannot displace this proof. */
   let proof_keys = (cell, zipper) => {
     let { term_data, _ }: MakeTerm.t =
       MakeTerm.from_zip_for_sem(zipper, ~root=Exp);
@@ -78,19 +79,25 @@ module Model = {
          TermData.root_tile(id, term_data)
          |> Option.filter(~f=tile => Tile.has_label_of(tile, Theorem))
        )
-    |> List.mapi(~f=(index, tile: Tile.t) => {
-         /* Display projectors such as Fold do not change the goal. */
-         let key =
-           cell
-           ++ Int.to_string(index)
-           ++ ":"
-           ++ MarkerParse.seg_to_text(
-                ~projector_to_segment=
-                  (p: Base.projector) => Piece.unparenthesize(p.syntax),
-                [Tile(tile)],
-              );
-         (tile.id, Id.mk_str(key));
-       });
+    |> List.fold_map(
+         ~init=String.Map.empty,
+         ~f=(counts, tile: Tile.t) => {
+           /* Display projectors such as Fold do not change the goal. */
+           let text =
+             MarkerParse.seg_to_text(
+               ~projector_to_segment=
+                 (p: Base.projector) => Piece.unparenthesize(p.syntax),
+               [Tile(tile)],
+             );
+           let index = Option.value(Map.find(counts, text), ~default=0);
+           let key = cell ++ Int.to_string(index) ++ ":" ++ text;
+           (
+             Map.set(counts, ~key=text, ~data=index + 1),
+             (tile.id, Id.mk_str(key)),
+           );
+         },
+       )
+    |> snd;
   };
 
   /* Theorems looks up steps by live ID. Only the saved map uses stable keys. */
