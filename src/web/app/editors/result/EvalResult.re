@@ -601,7 +601,12 @@ module Selection = {
      that editor with a message, and disabling evaluation hides all results. */
   let is_valid = (~selection: t, mr: Model.t) =>
     switch (Model.current(mr), selection, mr.display) {
-    | (Nothing, Evaluation(_) | Stepper(_) | Theorems(_), _) => false
+    | (
+        Nothing,
+        Evaluation(_) | Stepper(_) | Theorems(_),
+        Evaluation(_) | Stepper(_),
+      ) =>
+      false
     | (Editor(_), Evaluation(_), Evaluation(Calculated(Some(_)))) => true
     | (
         Editor(_),
