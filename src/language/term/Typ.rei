@@ -879,9 +879,9 @@ let hash_for_cast: t => option(TypHash.t);
 let has_synswitch: t => bool;
 let synswitch_to_internal: t => t;
 
-/* REQUIRES NORMALIZED TYPES
-   Remove synswitches from t1 by matching against t2 */
-let match_synswitch: (t, t) => t;
+/* Fill synthesis requests from corresponding parts of the second type.
+   Supply ctx when its structure can be hidden by a name. */
+let match_synswitch: (~ctx: Ctx.t=?, t, t) => t;
 
 /* [met], the meet of the two, by the names that both were written by, or by those
    of the one that has any, at each place; the order of the two does not matter. */
