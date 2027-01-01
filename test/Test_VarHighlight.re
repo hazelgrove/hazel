@@ -1518,9 +1518,8 @@ module Definition = {
     CodeWithStatics.Model.mk(~statics, Editor.Model.mk(z, ~root=Exp));
   };
 
-  /* Only the browser's hit test and geometry are fake. Observe the class
-     on the token through the editor's actual mousemove handler, and the
-     dispatched actions through its actual pointerdown handler. */
+  /* Observe the mark and the dispatched actions through the editor's
+     mousemove and pointerdown handlers. */
   let view = (~inject=_ => Ui_effect.Ignore, model) => {
     let ignore = _ => Ui_effect.Ignore;
     CodeEditable.View.view(
@@ -1545,15 +1544,28 @@ module Definition = {
      object lets the code node and event share the very same container. */
   let make_box =
     Js.Unsafe.eval_string(
-      {|(mark => {
+      {|(inset => {
     const box = Object.assign(() => {}, {
       classList: {contains: c => c === "code-container"},
-      getBoundingClientRect: () => ({top:0, left:0})
+      getBoundingClientRect: () => ({top:0, left:inset})
     });
     const code = {parentElement:box};
-    const token = {closest: () => code,
-      classList: {add:c => mark(c === "ref"), remove:() => mark(false)}};
-    return {firstChild:box, hit:() => ({closest:() => token})};
+    let token = null;
+    const marks = new Set();
+    return {firstChild:box, hit:() => ({closest:() => token}),
+      marked() {
+        if (marks.size > 1 || (marks.size && !marks.has(token)))
+          throw Error("mark on a different token");
+        return marks.has(token);
+      },
+      setToken(left, top, bottom) {
+        const rect = {left:left + inset, top, bottom};
+        const el = {closest: () => code,
+          getClientRects: () => ({item:i => i === 0 ? rect : null}),
+          classList: {add:c => c === "ref" && marks.add(el),
+                      remove:c => c === "ref" && marks.delete(el)}};
+        token = el;
+      }};
   })|},
     );
 
@@ -1562,15 +1574,29 @@ module Definition = {
     y: float,
   };
 
+  let inset = 0.25;
+
   let with_editor = (model, f) => {
     let dispatched = ref([]);
     let inject = action =>
       Ui_effect.of_sync_fun(() => dispatched := dispatched^ @ [action], ());
     let node = view(~inject, model);
-    let marked = ref(false);
-    let mark = Js.wrap_callback(b => marked := Js.to_bool(b));
-    let target = Js.Unsafe.fun_call(make_box, [|Js.Unsafe.inject(mark)|]);
+    let target = Js.Unsafe.fun_call(make_box, [|Js.Unsafe.inject(inset)|]);
     let hit = Js.Unsafe.get(target, "hit");
+    /* Choose the browser hit independently of the event coordinates. */
+    let set_token = (origin: Util.Point.t): unit => {
+      let FontMetrics.{ col_width, row_height } = globals.live.font_metrics;
+      let top = Float.of_int(origin.row) *. row_height;
+      Js.Unsafe.meth_call(
+        target,
+        "setToken",
+        [|
+          Js.Unsafe.inject(Float.of_int(origin.col) *. col_width),
+          Js.Unsafe.inject(top),
+          Js.Unsafe.inject(top +. row_height),
+        |],
+      );
+    };
     let primary_fields = (~buttons, pixel: pixel) => [
       ("currentTarget", target),
       ("clientX", Js.Unsafe.inject(pixel.x)),
@@ -1589,7 +1615,7 @@ module Definition = {
         ~event_name="onmousemove",
         ~extra_fields=primary_fields(~buttons=0, pixel),
       );
-      marked^;
+      Js.to_bool(Js.Unsafe.meth_call(target, "marked", [||]));
     };
     let command_click = (pixel: pixel) => {
       dispatched := [];
@@ -1601,7 +1627,7 @@ module Definition = {
       dispatched^;
     };
     FakePage.with_props(FakePage.document(), [("elementFromPoint", hit)], () =>
-      f(~hover, ~command_click)
+      f(~set_token, ~hover, ~command_click)
     );
   };
 
@@ -1623,7 +1649,7 @@ module Definition = {
     let FontMetrics.{ col_width, row_height } = globals.live.font_metrics;
     {
       row: Float.to_int(pixel.y /. row_height),
-      col: Float.to_int(Float.round(pixel.x /. col_width)),
+      col: Float.to_int(Float.round((pixel.x -. inset) /. col_width)),
     };
   };
 
@@ -1642,20 +1668,28 @@ module Definition = {
     ];
   };
 
-  /* Left and right half of every column inside the token, including the
-     first and last character. */
-  let positions_in = (m: Measured.measurement): list(pixel) =>
-    if (m.origin.row == m.last.row) {
-      List.concat_map(
-        List.init(max(0, m.last.col - m.origin.col), ~f=i =>
-          m.origin.col + i
-        ),
-        ~f=cell_halves(m.origin.row),
-      );
-    } else {
-      cell_halves(m.origin.row, m.origin.col)
-      @ (m.last.col > 0 ? cell_halves(m.last.row, m.last.col - 1) : []);
+  /* At either edge the browser can hit this token while the pixel
+     falls in the neighbouring cell. */
+  let positions_in = (m: Measured.measurement): list(pixel) => {
+    let FontMetrics.{ col_width, row_height } = globals.live.font_metrics;
+    let edge = (p: Util.Point.t, offset) => {
+      x: Float.of_int(p.col) *. col_width +. offset,
+      y: (Float.of_int(p.row) +. 0.5) *. row_height,
     };
+    let halves =
+      if (m.origin.row == m.last.row) {
+        List.concat_map(
+          List.init(max(0, m.last.col - m.origin.col), ~f=i =>
+            m.origin.col + i
+          ),
+          ~f=cell_halves(m.origin.row),
+        );
+      } else {
+        cell_halves(m.origin.row, m.origin.col)
+        @ (m.last.col > 0 ? cell_halves(m.last.row, m.last.col - 1) : []);
+      };
+    [edge(m.origin, 0.), edge(m.last, 1.), ...halves];
+  };
 
   /* Every laid-out single-shard token with its tile, text and span. */
   let measured_tokens =
@@ -1717,49 +1751,11 @@ module Definition = {
     };
   };
 
-  let run_click = (model, actions) => {
-    let jumped = ref(false);
-    let final =
-      List.fold(actions, ~init=model, ~f=(m, action) =>
-        switch (
-          CodeEditable.Update.update(~settings=globals.settings, action, m)
-        ) {
-        | updated =>
-          switch (action) {
-          | Perform(Move(Goal(_))) => jumped := true
-          | Perform(
-              Move(
-                Start | End | Line(_) | Local(_) | Vertical(_) | Point(_),
-              ) |
-              Reparse |
-              Buffer(_) |
-              Paste(_) |
-              Copy |
-              Cut |
-              Project(_) |
-              Select(_) |
-              Unselect |
-              Destruct(_) |
-              Insert(_) |
-              Put_down |
-              ApplyCompletion(_) |
-              Introduce |
-              Probe(_) |
-              Format(_) |
-              AdjustIndent(_, _) |
-              ToggleLineComment |
-              Structural(_),
-            )
-          | TAB
-          | ContextMenu(_)
-          | DebugConsole(_) => ()
-          };
-          updated.model;
-        | exception (Action.Failure.Exception(Cant_move)) => m
-        }
-      );
-    (jumped^, caret_of(final));
-  };
+  /* Checking only the final caret would miss a dropped move when the
+     caret was already there. */
+  let only_places_caret = (pos, actions) =>
+    actions
+    == [CodeEditable.Update.Perform(Move(Point(goal_of(pos), None)))];
 
   /* A name token is marked at every position in it iff Go to definition
      from inside it succeeds. */
@@ -1796,67 +1792,41 @@ module Definition = {
       );
     };
 
-  /* Command-click on an unmarked token never jumps and places the caret
-     like an ordinary click; on a marked token it jumps to the same
-     destination from every position in it. */
+  /* Every marked position jumps to the definition reached from inside
+     the name. Every other position just places the caret. */
   let command_click_matches_mark =
-      (~hover, ~command_click, ~ordinary_at, model, tile, tok, m) => {
-    let dest = ref(None);
+      (~hover, ~command_click, model, tile, tok, m) => {
     let inside_dest =
       is_name(tile, tok) ? jump_from_inside(model, tok, m) : None;
     List.iter(
       positions_in(m),
       ~f=pos => {
         let marked = hover(pos);
-        let (jumped, landed) = run_click(model, command_click(pos));
-        if (!marked) {
-          let ordinary = ordinary_at(goal_of(pos));
-          if (jumped || !Util.Point.equals(landed, ordinary)) {
-            QCheck.Test.fail_reportf(
-              "command_click_matches_mark: unmarked token %S at %s (x=%.1f) jumped=%b landed=%s ordinary=%s",
-              tok,
-              Util.Point.show(m.origin),
-              pos.x,
-              jumped,
-              Util.Point.show(landed),
-              Util.Point.show(ordinary),
-            );
+        let actions = command_click(pos);
+        let matches =
+          switch (marked, actions, inside_dest) {
+          | (
+              true,
+              [CodeEditable.Update.Perform(Move(Goal(TileId(_)) as jump))],
+              Some(dest),
+            ) =>
+            Util.Point.equals(caret_of(move(model, jump)), dest)
+          /* Extra moves could scroll through an intermediate position. */
+          | (true, _, _) => false
+          | (false, _, _) => only_places_caret(pos, actions)
           };
-        } else {
-          if (!jumped) {
-            QCheck.Test.fail_reportf(
-              "command_click_matches_mark: marked token %S at %s (x=%.1f) did not jump",
-              tok,
-              Util.Point.show(m.origin),
-              pos.x,
-            );
-          };
-          switch (inside_dest) {
-          | Some(expected) when !Util.Point.equals(landed, expected) =>
-            QCheck.Test.fail_reportf(
-              "command_click_matches_mark: marked token %S at %s (x=%.1f) jumped to %s, expected %s",
-              tok,
-              Util.Point.show(m.origin),
-              pos.x,
-              Util.Point.show(landed),
-              Util.Point.show(expected),
-            )
-          | Some(_)
-          | None => ()
-          };
-          switch (dest^) {
-          | None => dest := Some(landed)
-          | Some(first) when !Util.Point.equals(first, landed) =>
-            QCheck.Test.fail_reportf(
-              "command_click_matches_mark: marked token %S at %s (x=%.1f) jumped to %s, earlier position jumped to %s",
-              tok,
-              Util.Point.show(m.origin),
-              pos.x,
-              Util.Point.show(landed),
-              Util.Point.show(first),
-            )
-          | Some(_) => ()
-          };
+        if (!matches) {
+          QCheck.Test.fail_reportf(
+            "command_click_matches_mark: token %S at %s (x=%.1f) marked=%b actions=[%s]",
+            tok,
+            Util.Point.show(m.origin),
+            pos.x,
+            marked,
+            String.concat(
+              ~sep=", ",
+              List.map(actions, ~f=CodeEditable.Update.show),
+            ),
+          );
         };
       },
     );
@@ -1864,20 +1834,16 @@ module Definition = {
 
   let definition_hover_and_click = source => {
     let model = editor(source);
-    let ordinary_at =
-      Memo.general(~hashable=Hashtbl.Hashable.poly, goal =>
-        caret_of(move(model, Point(goal, None)))
-      );
-    with_editor(model, (~hover, ~command_click) =>
+    with_editor(model, (~set_token, ~hover, ~command_click) =>
       List.iter(
         measured_tokens(model),
         ~f=((tile, tok, m)) => {
+          set_token(m.origin);
           name_marked_iff_jump_succeeds(~hover, model, tile, tok, m);
           non_name_never_marked(~hover, tile, tok, m);
           command_click_matches_mark(
             ~hover,
             ~command_click,
-            ~ordinary_at,
             model,
             tile,
             tok,
@@ -1923,10 +1889,18 @@ module Definition = {
             + String.length(word)
             - 1;
           let model = editor(source);
-          with_editor(model, (~hover, ~command_click as _) =>
-            List.iter(cell_halves(0, col), ~f=pos =>
-              check(bool, source, expected, hover(pos))
-            )
+          with_editor(
+            model,
+            (~set_token, ~hover, ~command_click as _) => {
+              let (_, _, m) =
+                List.find_exn(measured_tokens(model), ~f=((_, _, m)) =>
+                  m.origin.col <= col && col < m.last.col
+                );
+              set_token(m.origin);
+              List.iter(cell_halves(0, col), ~f=pos =>
+                check(bool, source, expected, hover(pos))
+              );
+            },
           );
         };
         example("module M = { let x = 1 } in M.x", "M.x", true);
@@ -1940,17 +1914,33 @@ module Definition = {
         example("module M = { let x = 1 } in M.x", "in M", true);
         example("int_mod(5,2)", "int_mod", false);
         example("let int_mod = 1 in int_mod", "in int_mod", true);
-        /* A space beside a name never jumps on Command-click. */
-        let model = editor("let x = 1 in x");
-        let space_col =
-          String.substr_index_exn("let x = 1 in x", ~pattern="in x") + 2;
-        with_editor(model, (~hover, ~command_click) =>
+      },
+    );
+
+  let no_token =
+    test_case(
+      "A Command-click that misses the text only places the caret",
+      `Quick,
+      () => {
+        let source = "let x = 1 in x";
+        let model = editor(source);
+        let col = String.length(source) - 1;
+        let gap = {
+          x:
+            (Float.of_int(col) +. 0.25) *. globals.live.font_metrics.col_width,
+          y: globals.live.font_metrics.row_height -. 1.,
+        };
+        with_editor(model, (~set_token as _, ~hover, ~command_click) =>
           List.iter(
-            cell_halves(0, space_col),
+            [gap, ...cell_halves(0, col - 1)],
             ~f=pos => {
-              check(bool, "space before x is not marked", false, hover(pos));
-              let (jumped, _) = run_click(model, command_click(pos));
-              check(bool, "space before x does not jump", false, jumped);
+              check(bool, "no mark", false, hover(pos));
+              check(
+                bool,
+                "only a point move",
+                true,
+                only_places_caret(pos, command_click(pos)),
+              );
             },
           )
         );
@@ -2079,6 +2069,7 @@ let tests = (
     test_projection_label_disambiguates_module_and_type,
     test_sig_module_binder_highlights_projection_label,
     Definition.examples,
+    Definition.no_token,
   ]
   @ Definition.law,
 );
