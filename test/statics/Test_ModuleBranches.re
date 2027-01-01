@@ -335,7 +335,7 @@ let is_of_two_forms = parts =>
   |> List.dedup_and_sort(~compare=Int.compare)
   |> List.length > 1;
 
-/* KNOWN FAULT, left out of the properties below. A hole at one entry decides whether
+/* KNOWN FAULT #4082, left out of the properties below. A hole at one entry decides whether
    modules of two forms at another are one. With B and G outside, and the branches
    { M0 = G(X), e1 = G(X).read } and { M0 = B, e1 = ? }, e1(M0.x) is accepted with X in the
    first branch and refused with X outside. */
@@ -801,7 +801,7 @@ let beside_an_empty_list = {
       ++ "let l = if false then [] else [X.x] in case l | [v] => X.read(v) | _ => 0 end",
     ),
     (
-      "as an argument of a functor",
+      "as an argument of a module function",
       Gives("1"),
       "type E = { type T; let l : T } in module F(l : [Int]) : E = { type T = [Int]; let l = l } in let e = [] in let t : F(e).T = F(e).l in 1",
     ),
