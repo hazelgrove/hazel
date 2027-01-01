@@ -45,18 +45,14 @@ let same_head_type = ((whole, split, must_refine)) => {
 /* m is a module X beside a list of this element. The element can speak of X or
    of Y, and neither has a name where the pattern is. */
 let beside_a_module = (~element, pat) => {
-  let hides = name =>
-    "module "
-    ++ name
-    ++ " : S = { type T = Int; let x = 1; let read(n) = n } in ";
-  "type S = { type T; let x : T; let read : T -> Int } in case ("
-  ++ hides("X")
-  ++ hides("Y")
-  ++ "(X, ["
-  ++ element
-  ++ "])) | (m, "
-  ++ pat
-  ++ ") => m.read(x) | _ => 0 end";
+  Test_ModuleHoles.(
+    s0
+    ++ "case "
+    ++ hides("X", hides("Y", "(X, [" ++ element ++ "])"))
+    ++ " | (m, "
+    ++ pat
+    ++ ") => m.read(x) | _ => 0 end"
+  );
 };
 
 /* An x of a list pattern can be read by the module beside the list exactly if it
