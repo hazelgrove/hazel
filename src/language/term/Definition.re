@@ -1014,7 +1014,19 @@ and arguments
       | (None, Entries(_)) =>
         switch (head_of(s, TupleEntry.value(e))) {
         | Prod({ entries, _ }) => arguments(s, ~leaf, ~tuple, entries, part)
-        | _ => None
+        | Unknown(_)
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | Label(_)
+        | Variable(_)
+        | List(_)
+        | Arrow(_)
+        | Sum(_)
+        | Abs(_)
+        | Poly(_)
+        | Sig(_)
+        | Hidden(_)
+        | Applied(_) => None
         }
       | (None, Nothing | Members(_) | Result(_) | Elements(_)) => None
       };
