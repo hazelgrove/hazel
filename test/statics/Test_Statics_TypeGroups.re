@@ -417,9 +417,10 @@ let same_chain_errors = ((chain, sealed)) =>
 let chains = (~most, use) => {
   QCheck.Gen.(
     QCheck.make(
-      pair(
-        map(path_clients, triple(int_bound(most), bool, use)),
-        map(sealed_clients, bool),
+      map(
+        ((_, field, _) as sample) =>
+          (path_clients(sample), sealed_clients(field)),
+        triple(int_bound(most), bool, use),
       ),
       ~print=((chain, sealed)) =>
       print_variants(chain) ++ "\n" ++ String.concat(~sep="\n", sealed)
