@@ -694,7 +694,13 @@ let tests = (
         let calculate = (statics, model) =>
           Web.EvalResult.Update.calculate(
             ~settings=CoreSettings.on,
-            ~queue_worker=Some(_ => incr(asked)),
+            ~queue_worker=
+              Some(
+                _ => {
+                  incr(asked);
+                  Web.WorkerClient.new_request_id();
+                },
+              ),
             ~is_edited=true,
             statics,
             model,
