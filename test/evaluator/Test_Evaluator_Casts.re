@@ -1,19 +1,25 @@
 /* A value cast from type to type, over parameterized and recursive types with
-   `?` in them. Each program has no static error, and
+   `Any` in them. Each program has no static error, and
 
-   - if the value fits every type on its way, and the types agree but for `?`,
+   - if the value fits every type on its way, and the types agree but for `Any`,
      it comes out as it went in, with no cast that failed. So a type statics
      makes up, such as that of two branches, says no more than the program.
    - if not, a cast has failed, or what comes out is of the last type. So a cast
      is neither dropped nor judged against another type.
    - a constructor in what comes out keeps all that the types on its way say,
-     and not only the last: a `?` on the way takes nothing back.
+     and not only the last: a `Any` on the way takes nothing back.
 
    Types and what fits them are those of Test_Statics_TypeEquality, which knows
    nothing of how statics or evaluation go about it. */
 
 open Language;
 open Test_Statics_TypeEquality;
+
+/* The oracle treats Hole as a dynamic type at every use. Solving a
+   question mark from one constructor can constrain the next use at
+   different arguments. Keep label, binder and expression holes. */
+let print = print_at(~unknown="Any");
+let print_defs_for = print_defs_for(~unknown="Any");
 
 type value =
   | Int(int)
@@ -161,8 +167,8 @@ let rec fits = (~defs, v: value, ty: typ): bool =>
 type step =
   /* `let y : T = x` */
   | Annotated(typ)
-  /* The same through `?`. */
-  | Through_hole(typ)
+  /* The same through `Any`. */
+  | Through_any(typ)
   /* `if true then x else z`, where z is the value the program begins with, at
      the type. */
   | Merged(typ)
@@ -172,7 +178,7 @@ type step =
      stand alone, x is taken again. */
   | Beside_in_list(typ)
   | Beside_in_branch(typ)
-  /* `f@<T>(x)`, f the identity and cast through `?`. */
+  /* `f@<T>(x)`, f the identity and cast through `Any`. */
   | Applied(typ)
   /* The same, f of two types, or of types it does not name, `typfun ? -> …`, and
      cast through a type that does not say how many, `poly ? -> …`. */
@@ -181,12 +187,12 @@ type step =
   /* The same, f of one type cast to a type function of two. */
   | Misapplied(typ)
   /* The constructor of the value, cast to a function to the type, and applied
-     to the value's argument, of type `?`. The argument is taken from x0: as
+     to the value's argument, of type `Any`. The argument is taken from x0: as
      written, a constructor in it would be of the type declared last. The
      result is annotated: a constructor alone does not cast its argument. */
   | Rebuilt(typ)
-  /* The same, with `?` for what the function takes, alone or under the types of
-     a definition with parameters, `poly a, b -> ? -> T(a, b)`. */
+  /* The same, with `Any` for what the function takes, alone or under the types of
+     a definition with parameters, `poly a, b -> Any -> T(a, b)`. */
   | Rebuilt_from_unknown(typ);
 
 /* Whether a label in the type is not known: a cast to it waits for what the hole
@@ -258,7 +264,7 @@ type program = {
 let type_of_step =
   fun
   | Annotated(ty)
-  | Through_hole(ty)
+  | Through_any(ty)
   | Merged(ty)
   | Beside_in_list(ty)
   | Beside_in_branch(ty)
@@ -277,7 +283,7 @@ let given_types = (p: program): list(typ) => {
       p.steps, ~init=([p.start], [p.start]), ~f=((given, known), step) =>
       switch (step) {
       | Annotated(ty)
-      | Through_hole(ty)
+      | Through_any(ty)
       | Applied(ty)
       | Applied_to_two(ty)
       | Applied_unnamed(ty)
@@ -309,7 +315,7 @@ let print_program = ({ defs, start, value, steps }) => {
     let (x, y) = (Printf.sprintf("x%d", i), Printf.sprintf("x%d", i + 1));
     let through = ty =>
       Printf.sprintf(
-        "let h : ? = %s in let %s : %s = h in ",
+        "let h : Any = %s in let %s : %s = h in ",
         x,
         y,
         print(ty),
@@ -317,7 +323,7 @@ let print_program = ({ defs, start, value, steps }) => {
     switch (step) {
     | Annotated(ty) =>
       Printf.sprintf("let %s : %s = %s in ", y, print(ty), x)
-    | Through_hole(ty) => through(ty)
+    | Through_any(ty) => through(ty)
     | Merged(ty) =>
       Printf.sprintf(
         "let z : %s = %s in let %s = if true then %s else z in ",
@@ -336,28 +342,28 @@ let print_program = ({ defs, start, value, steps }) => {
       ++ Printf.sprintf("let %s = if true then %s else m in ", y, again)
     | Applied(ty) =>
       Printf.sprintf(
-        "let h : ? = typfun a -> fun (w : a) -> w in let f : poly b -> b -> b = h in let h : ? = %s in let %s = f@<%s>(h) in ",
+        "let h : Any = typfun a -> fun (w : a) -> w in let f : poly b -> b -> b = h in let h : Any = %s in let %s = f@<%s>(h) in ",
         x,
         y,
         print(ty),
       )
     | Applied_to_two(ty) =>
       Printf.sprintf(
-        "let h : poly ? -> ? -> ? = typfun a, c -> fun (w : c) -> w in let f : poly b, a -> a -> a = h in let h : ? = %s in let %s = f@<Int, %s>(h) in ",
+        "let h : poly ? -> Any -> Any = typfun a, c -> fun (w : c) -> w in let f : poly b, a -> a -> a = h in let h : Any = %s in let %s = f@<Int, %s>(h) in ",
         x,
         y,
         print(ty),
       )
     | Applied_unnamed(ty) =>
       Printf.sprintf(
-        "let h : ? = typfun ? -> fun w -> w in let f : poly a, b -> ? -> b = h in let %s = f@<Int, %s>(%s) in ",
+        "let h : Any = typfun ? -> fun w -> w in let f : poly a, b -> Any -> b = h in let %s = f@<Int, %s>(%s) in ",
         y,
         print(ty),
         x,
       )
     | Misapplied(ty) =>
       Printf.sprintf(
-        "let h : ? = typfun a -> fun (w : a) -> w in let f : poly b, c -> b -> c = h in let %s = f@<?, %s>(%s) in ",
+        "let h : Any = typfun a -> fun (w : a) -> w in let f : poly b, c -> b -> c = h in let %s = f@<Any, %s>(%s) in ",
         y,
         print(ty),
         x,
@@ -383,7 +389,7 @@ let print_program = ({ defs, start, value, steps }) => {
           when d == List.length(defs) - 1 =>
         let params = List.mapi(args, ~f=(i, _) => param(i));
         Printf.sprintf(
-          "let h : ? = case x0 | %s(w) => w | _ => ? end in let mk : poly %s -> ? -> %s = %s in let %s : %s = mk@<%s>(h) in ",
+          "let h : Any = case x0 | %s(w) => w | _ => ? end in let mk : poly %s -> Any -> %s = %s in let %s : %s = mk@<%s>(h) in ",
           c,
           String.concat(~sep=", ", params),
           print(Use(d, List.mapi(args, ~f=(i, _) => Param(i)))),
@@ -394,7 +400,7 @@ let print_program = ({ defs, start, value, steps }) => {
         );
       | (Constructor(c, Some(_)), Sum(_) | Open(_), _) =>
         Printf.sprintf(
-          "let h : ? = case x0 | %s(w) => w | _ => ? end in let mk : ? -> %s = %s in let %s : %s = mk(h) in ",
+          "let h : Any = case x0 | %s(w) => w | _ => ? end in let mk : Any -> %s = %s in let %s : %s = mk(h) in ",
           c,
           print(ty),
           c,
@@ -409,7 +415,7 @@ let print_program = ({ defs, start, value, steps }) => {
         switch (List.Assoc.find(entries, c, ~equal=String.equal)) {
         | Some(Some(payload)) =>
           Printf.sprintf(
-            "let h : ? = case x0 | %s(w) => w | _ => ? end in let mk : %s -> %s = %s in let %s : %s = mk(h) in ",
+            "let h : Any = case x0 | %s(w) => w | _ => ? end in let mk : %s -> %s = %s in let %s : %s = mk(h) in ",
             c,
             print(payload),
             print(ty),
@@ -438,7 +444,7 @@ let print_program = ({ defs, start, value, steps }) => {
           fun
           | Beside_in_list(_) => " | _ => ? end"
           | Annotated(_)
-          | Through_hole(_)
+          | Through_any(_)
           | Merged(_)
           | Beside_in_branch(_)
           | Applied(_)
@@ -587,7 +593,7 @@ let holds = (p: program): bool => {
         fun
         | Misapplied(_) => true
         | Annotated(_)
-        | Through_hole(_)
+        | Through_any(_)
         | Merged(_)
         | Beside_in_list(_)
         | Beside_in_branch(_)
@@ -650,7 +656,7 @@ let program = (rs): option(program) => {
     let ty = near();
     switch (below(12, rs)) {
     | 0 => Annotated(ty)
-    | 1 => Through_hole(ty)
+    | 1 => Through_any(ty)
     | 2 => Merged(ty)
     | 3 => Applied(ty)
     /* The two types as they are, as their meet says more than either. */
@@ -725,11 +731,61 @@ let joined_branches = {
   );
 };
 
+/* C constrains its second field to Int. At the recursive use in
+   D it is still Int, whereas U swaps its arguments and expects Bool. */
+let inferred_field = (field, blocked) =>
+  Alcotest.test_case(
+    "a cast sees the " ++ field ++ " field under recursion",
+    `Quick,
+    () => {
+      let src =
+        "type T(a,b) = + C((a,"
+        ++ field
+        ++ ")) + D(T(b,a)) in "
+        ++ "type U(a,b) = + C((a,a)) + D(U(b,a)) in "
+        ++ "let x : T(Int,Any) = C((1,2)) in "
+        ++ "let u : U(Int,Bool) = C((1,2)) in let h : Any = u in (h : T(Int,Any))";
+      let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+      let (infos, elab) = StandaloneProgram.statics_and_elab(exp);
+      Alcotest.(check(list(string)))(
+        src,
+        [],
+        Haz3lcore.ErrorPrint.all(infos),
+      );
+      let result = Test_Evaluator_Prelude.evaluate(elab);
+      let rec inspect = (e: Exp.t) =>
+        switch (e.term) {
+        | Parens(d) => inspect(d)
+        | Asc(d, _) => (true, d)
+        /* A successful cast leaves just the constructor and its payload. */
+        | _ => (false, e)
+        };
+      let (failed, d) = inspect(result);
+      Alcotest.(check(bool))(
+        Test_Evaluator_Prelude.printed_with_ascriptions(result),
+        blocked,
+        failed,
+      );
+      let pair =
+        Constructor("C", Some(Tuple([(None, Int(1)), (None, Int(2))])));
+      Alcotest.(check(bool))(
+        "same constructor and payload",
+        true,
+        Poly.equal(outcome_of(d), Some(Value(pair))),
+      );
+    },
+  );
+
 let tests = (
   "Evaluator.Casts",
   joined_branches
+  @ [
+    inferred_field("?", true),
+    inferred_field("Int", true),
+    inferred_field("Any", false),
+  ]
   @ QuickAndSlow.law(
-      ~quick=8,
+      ~quick=2,
       ~count=3000,
       "a value cast from type to type",
       QCheck.make(

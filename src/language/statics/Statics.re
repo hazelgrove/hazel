@@ -3524,7 +3524,7 @@ and uexp_to_info_map_core =
                 | Some(label) => (
                     with_label(inferred),
                     labels_known
-                      ? TupleEntry.labeled_with(label.term, value_elab)
+                      ? TupleEntry.copy_label(label, value_elab)
                       : Unlabeled(value_elab),
                     taken_co_ctx,
                     m,

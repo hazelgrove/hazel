@@ -2129,6 +2129,8 @@ let marked_field_in_fix =
     test_case("a marked field keeps its own type inside a fix", `Quick, () =>
       List.iter(
         [
+          "fix (?=a,b) -> (1,2)",
+          "fix ((f : (?=Int,Int) -> Int),x=b) -> (fun n -> 1,x=0)",
           "fix (f : Int -> (?=Int,_=Any)) -> fun (n:Int) -> (1,true)",
           "fix (a=(x:Int),_) : (b=Int,Bool) -> (if true then 1 else x,true)",
           "let (y=f,z=(g:Int -> Int)) : (x=Int -> Bool,Int -> Int) = (y=fun n -> true,z=fun n -> g(n)) in g",

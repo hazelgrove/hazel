@@ -649,6 +649,20 @@ let get_label = (entry: t('e)): option((LabeledTuple.label, t('e))) =>
 let labeled_with = (label: Label.term, v: 'e): t('e) =>
   Labeled(IdTagged.IdTag.fresh(), IdTagged.fresh(label), v);
 
+/* As for Label.for_type, the filling belongs to the original site.
+   The expression's label still has its own id. */
+let copy_label = (label: Label.t, v: 'e): t('e) =>
+  switch (label.term, IdTagged.place(label)) {
+  | (EmptyHole, Some(site)) =>
+    Labeled(
+      IdTagged.IdTag.fresh(),
+      IdTagged.mk_internal([Id.mk_implicit(), site], label.term),
+      v,
+    )
+  /* Named labels and placeholders without a site have no filling to share. */
+  | _ => labeled_with(label.term, v)
+  };
+
 let labeled = (name: LabeledTuple.label, v: 'e): t('e) =>
   labeled_with(Label(name), v);
 
@@ -703,7 +717,7 @@ let unlabeled_value = (entry: t('e)): option('e) =>
    including a hole or an explicit non-label. */
 let with_inferred_label = (field, entry) =>
   switch (inferred_label(field, entry)) {
-  | Some(l) => labeled_with(l.term, value(entry))
+  | Some(l) => copy_label(l, value(entry))
   | None => entry
   };
 

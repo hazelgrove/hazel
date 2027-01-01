@@ -175,6 +175,7 @@ let inferred_label: (t('ty), t('e)) => option(Label.t);
 let value: t('e) => 'e;
 let unlabeled_value: t('e) => option('e);
 let map: ('e1 => 'e2, t('e1)) => t('e2);
+let copy_label: (Label.t, 'e) => t('e);
 let labeled_with: (Label.term, 'e) => t('e);
 let labeled: (LabeledTuple.label, 'e) => t('e);
 let with_inferred_label: (t('ty), t('e)) => t('e);

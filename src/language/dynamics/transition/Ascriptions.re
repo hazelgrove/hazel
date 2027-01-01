@@ -1364,7 +1364,10 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
          in its order. */
       let* arranged =
         switch (
+          /* A literal may carry a copy of the binder's label
+             hole. The common source fixes both together. */
           TupleEntry.line_up_all(
+            ~shared_holes=true,
             List.map(es, ~f=TupleEntry.value_claim),
             List.map(tys, ~f=Typ.label_claim),
           )

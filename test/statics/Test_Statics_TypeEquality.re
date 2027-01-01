@@ -138,13 +138,15 @@ let print_label =
   | Explicit_none => "_="
   | Label_hole => "?="
   | Name(name) => name ++ "=";
-let rec print = (ty: typ): string => {
+/* Use Any for an unknown that must remain dynamic through inference. */
+let rec print_at = (~unknown, ty: typ): string => {
+  let print = print_at(~unknown);
   let commas = tys => String.concat(~sep=", ", List.map(tys, ~f=print));
   switch (ty) {
   | Int => "Int"
   | Bool => "Bool"
-  | Hole => "?"
-  | Held => "(?)"
+  | Hole => unknown
+  | Held => "(" ++ unknown ++ ")"
   | Param(i) => param(i)
   | List(ty) => "[" ++ print(ty) ++ "]"
   | Arrow(t1, t2) => "(" ++ print(t1) ++ " -> " ++ print(t2) ++ ")"
@@ -157,8 +159,8 @@ let rec print = (ty: typ): string => {
       |> String.concat(~sep=", ")
     )
     ++ ")"
-  | Sum(entries) => "(" ++ print_sum(entries) ++ ")"
-  | Open(entries) => "(" ++ print_sum(entries) ++ " + ?)"
+  | Sum(entries) => "(" ++ print_sum(~unknown, entries) ++ ")"
+  | Open(entries) => "(" ++ print_sum(~unknown, entries) ++ " + ?)"
   | Poly(binders, ty) =>
     let binders =
       switch (binders) {
@@ -177,15 +179,17 @@ let rec print = (ty: typ): string => {
   | Dropped(ty) => "Box(" ++ print(ty) ++ ")..x"
   };
 }
-and print_sum = entries =>
+and print_sum = (~unknown, entries) =>
   List.map(entries, ~f=((name, payload)) =>
     "+ "
     ++ name
     ++ Option.value_map(payload, ~default="", ~f=ty =>
-         "(" ++ print(ty) ++ ")"
+         "(" ++ print_at(~unknown, ty) ++ ")"
        )
   )
   |> String.concat(~sep=" ");
+
+let print = print_at(~unknown="?");
 
 let rec is_written = ty =>
   switch (ty) {
@@ -196,7 +200,7 @@ let rec is_written = ty =>
   };
 
 /* The definitions in front of a program with these types in it. */
-let print_defs_for = (defs, tys: list(typ)): string => {
+let print_defs_for = (~unknown="?", defs, tys: list(typ)): string => {
   let written =
     List.exists(defs, ~f=d => is_written(d.body))
     || List.exists(tys, ~f=is_written);
@@ -208,14 +212,16 @@ let print_defs_for = (defs, tys: list(typ)): string => {
         ? ""
         : "(" ++ String.concat(~sep=", ", List.init(arity, ~f=param)) ++ ")",
       switch (body) {
-      | Sum(entries) => print_sum(entries)
-      | Open(entries) => print_sum(entries) ++ " + ?"
-      | _ => print(body)
+      | Sum(entries) => print_sum(~unknown, entries)
+      | Open(entries) => print_sum(~unknown, entries) ++ " + ?"
+      | _ => print_at(~unknown, body)
       },
     );
   (
     written
-      ? "type Id(x) = x in type Const(x, y) = x in type Drop(u, v) = ? in type Box(t) = (x=Drop(t, Box(t))) in "
+      ? "type Id(x) = x in type Const(x, y) = x in type Drop(u, v) = "
+        ++ unknown
+        ++ " in type Box(t) = (x=Drop(t, Box(t))) in "
       : ""
   )
   ++ String.concat(List.mapi(defs, ~f=def));

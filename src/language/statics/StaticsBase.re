@@ -1869,8 +1869,9 @@ let rec ascribe_parts =
   cast;
 };
 
-let ascribe_input = (~fits, ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
-  let cast = ascribe_parts(~fits, ctx, ty);
+let ascribe_argument = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
+  let cast = ascribe_parts(~fits=Typ.is_more_precise(ctx), ctx, ty);
+  /* A parameter without a type is `?` to the callee. */
   let ana = Typ.synswitch_to_internal(ty);
   (d, t) => {
     let (t, d) =
@@ -1878,11 +1879,6 @@ let ascribe_input = (~fits, ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) =>
     cast(d, t);
   };
 };
-
-/* The callee casts to its parameter type and can receive a more
-   precise argument. A parameter without a type is `?` to the callee. */
-let ascribe_argument = ctx =>
-  ascribe_input(~fits=Typ.is_more_precise(ctx), ctx);
 
 /* `cast` applied to `d`, of type `t`: the argument of a function, or an element
    of a list. `cast` can put its casts inside a tuple or parentheses, so in
@@ -2101,22 +2097,17 @@ let fixpoint =
       Typ.is_syn_switch(whole) && !has_written_type(p)
         ? p : ascribe_pat(ctx, without_idle_types(ctx, whole, p), whole)
     };
-  /* An open label copied from the binder into a literal is the same
-     hole. A whole-value cast would wait for the two holes to agree.
-     As for an argument, check the parts that still need a cast.
-     A more precise label (including an explicit nonlabel) may be
-     different once the binder's hole is filled, so needs its cast. */
+  /* Recursive occurrences and the body have the binder's exact
+     type. A label hole is equal only to copies of itself. Cast the
+     whole body so that the expressions inside keep their program ids
+     and their types, including under a list. */
   let body =
     if (Typ.has_label_hole(whole)) {
-      /* The body of a fixpoint has its declared type exactly. Use
-         the cast comparison so a shared label hole matches only itself. */
-      let fits = (a, b) =>
-        switch (Compare.types(~casts=true, Equal, ctx, a, b)) {
-        | Yes(_) => true
-        | No
-        | Stopped => false
-        };
-      ascribe_input(~fits, ctx, whole, def, def_ty);
+      switch (Compare.types(~casts=true, Equal, ctx, def_ty, whole)) {
+      | Yes(_) => def
+      | No
+      | Stopped => cast_to(ctx, whole, def, def_ty)
+      };
     } else {
       ascribe(ctx, Some(whole), def, def_ty);
     };
