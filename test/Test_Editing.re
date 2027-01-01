@@ -9372,20 +9372,8 @@ module Selecting = {
 /* Law: extending a selection moves only its focus, so any run of extending
  * steps leaves the starting point where it was. */
 let extending_keeps_start = {
-  let start = (z: Zipper.t): Point.t => {
-    /* Smart rounding draws the start at its token's edge but keeps the
-     * point itself, which is what must not move. */
-    let z = {
-      ...z,
-      selection: {
-        ...z.selection,
-        smart_rounded: false,
-      },
-    };
-    let measured = CachedSyntax.init(z).measured;
-    Zipper.selection_anchor_point(measured, z)
-    |> Option.value(~default=Zipper.Caret.point(measured, z));
-  };
+  let start = (z: Zipper.t): Point.t =>
+    Zipper.drag_anchor_point(CachedSyntax.init(z).measured, z);
   let rec holds = (z, steps) =>
     switch (steps) {
     | [] => true
