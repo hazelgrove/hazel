@@ -38,7 +38,8 @@ let expr self e =
       match Path.last path with
       | "written_term" | "unwrap_written" -> report "read" e.exp_loc
       | "written_arrow" | "written_sig" | "written_void" | "written_tuple"
-      | "written_any_module" | "written_unknown"
+      | "written_any_module" | "written_unknown" | "var_of" | "is_syn_switch"
+      | "tuple_elements"
         when Filename.basename desc.val_loc.loc_start.pos_fname = "Typ.rei" ->
           report "read" e.exp_loc
       | ("written" | "map_written")
