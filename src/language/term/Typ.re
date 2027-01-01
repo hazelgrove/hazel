@@ -824,12 +824,10 @@ let hole_site = item =>
   Option.value(IdTagged.place(item), ~default=Sig.rep_id(item));
 
 let hash_for_cast = {
-  let table = ObjectTable.create();
   let rec go = (ty: t) =>
     !has_hole_item(ty)
       ? TypHash.hash(ty)
-      : ObjectTable.find_or_add(
-          table,
+      : TypHash.remember_cast(
           ty,
           () => {
             let* h = TypHash.hash(ty);
@@ -4358,14 +4356,16 @@ let new_normal_forms = (~is_held=false, own) => {
   };
   tables(Some(lazy(tables(None))));
 };
-let of_empty_scope = new_normal_forms([]);
+/* Applications are local to one call. Replace both roots together
+   so live objects and fresh copies still share a normal form after a reset. */
+let of_empty_scope = TypHash.global_cache(() => new_normal_forms([]));
 let normal_forms_in: Ctx.t => normal_forms = {
-  let of_scope = ObjectTable.create();
+  let of_scope = TypHash.global_cache(ObjectTable.create);
   ctx =>
     switch (Ctx.normal_scope(ctx)) {
-    | [] => of_empty_scope
+    | [] => of_empty_scope^
     | [_, ..._] as scope =>
-      ObjectTable.find_or_add(of_scope, scope, () => new_normal_forms([]))
+      ObjectTable.find_or_add(of_scope^, scope, () => new_normal_forms([]))
     };
 };
 let forms_held = (ctx: Ctx.t): int => {
@@ -4403,10 +4403,10 @@ let forms_for = (forms: normal_forms, ty: t): normal_forms =>
   && List.is_empty(mentioned_vars(ty))
   && List.is_empty(TypWalk.hidden_in(ty))
   && !needs_owner(ty)
-    ? switch (forms.in_names, of_empty_scope.in_names) {
+    ? switch (forms.in_names, of_empty_scope^.in_names) {
       | (None, Some(in_names)) => for_one_call(Lazy.force(in_names))
       | (None, None)
-      | (Some(_), None | Some(_)) => for_one_call(of_empty_scope)
+      | (Some(_), None | Some(_)) => for_one_call(of_empty_scope^)
       }
     : forms;
 

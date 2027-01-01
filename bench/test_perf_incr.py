@@ -241,10 +241,12 @@ class PerfWork(unittest.TestCase):
             self.assertIsNone(error)
             self.assertFalse(data["skipped"])
             self.assertCountEqual(names, data["blocks"])
-            # Without warm-up, unrelated programs paid for 39% of rich statics.
-            n = first["rich/cold/statics"]
-            self.assertAlmostEqual(n, data["blocks"]["rich/cold/statics"], delta=n * 0.1)
-            # A filtered-out eval-bench must not consume ids or prime statics.
+            # Each benchmark pays for its own work, whatever ran before it. Only
+            # the ids differ, which moves the small counts by up to 3.5%.
+            for name, n in first.items():
+                with self.subTest(name=name):
+                    self.assertAlmostEqual(n, data["blocks"][name], delta=n * 0.05)
+            # A filtered-out eval-bench must not consume ids.
             rich, error = perf_report.run_json(cmd + ["--filter", "rich"], out, timeout)
             self.assertIsNone(error)
             self.assertEqual(rich["blocks"], {k: v for k, v in first.items() if k.startswith("rich/")})
