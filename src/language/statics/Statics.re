@@ -1345,13 +1345,14 @@ and uexp_to_info_map_core =
     };
     (ended, m);
   };
-  /* The type of a pattern outside of it. What it asks of its own names nothing
-     there can say. */
+  /* Only the pattern's own names end here. Hidden names already present
+     in its type or context still distinguish earlier modules. */
   let outside_pattern = (~ctx=ctx, ~inner, ty) =>
     Path.result(
       ~ctx,
+      ~inner,
       ~only_type,
-      ~ana=syn,
+      ~ana=ty,
       ~expected=syn,
       ~typ=ty,
       Known.nothing,
@@ -2566,9 +2567,10 @@ and uexp_to_info_map_core =
       /* As for Cons and ListConcat, keep the element type already on
          an evaluated list. Dropping one element's cast to ? must not let
          it decide the type of all the others, as in [(), []].x. */
+      let recorded = carried_elem_typ(ctx, elem_ty, syn_tys);
       let meet_ty =
-        switch (carried_elem_typ(ctx, elem_ty, syn_tys)) {
-        | Some(_) as carried => carried
+        switch (recorded) {
+        | Some(_) => recorded
         | None =>
           Typ.meet_all(~empty=Unknown(Internal) |> Typ.temp, ctx, syn_tys)
         };
@@ -2611,13 +2613,20 @@ and uexp_to_info_map_core =
         } else {
           None;
         };
+      /* A result displays the type it carries, even when there are
+         no elements from which to infer it again. */
       let list_syn_ty =
         List(
-          meet_syn_types(
-            ctx,
-            ~settled=
-              Option.value(meet_ty, ~default=Unknown(Internal) |> Typ.temp),
-            List.map(~f=(e: Info.exp) => e.syn_ty, es),
+          Option.value_or_thunk(recorded, ~default=() =>
+            meet_syn_types(
+              ctx,
+              ~settled=
+                Option.value(
+                  meet_ty,
+                  ~default=Unknown(Internal) |> Typ.temp,
+                ),
+              List.map(~f=(e: Info.exp) => e.syn_ty, es),
+            )
           ),
         )
         |> Typ.temp;
@@ -3630,6 +3639,15 @@ and uexp_to_info_map_core =
           elab_syn_ty,
         );
       | None =>
+        /* A hole in the receiver type or in a label can leave the
+           position open. An anonymous tuple has no path to use instead. */
+        let unplaced = name =>
+          switch (info_e1.known.at, info_e1.known.parts) {
+          | (None, Entries(_)) => Known.hole
+          | (None, Members(_) | Elements(_) | Result(_) | Nothing)
+          /* Selection by name is available on every path. */
+          | (Some(_), _) => Path.member(info_e1.known, name)
+          };
         /* `t.x`: the entry x of a tuple, or the column x of a list of
            tuples, at the type [projected] from the entry's. */
         let project = (~unplaced=_ => Known.nothing, ts, ~projected, ~known) => {
@@ -3680,8 +3698,7 @@ and uexp_to_info_map_core =
             ts,
             ~projected=Fun.id,
             ~known=Path.entry(ctx, info_e1.elab_syn_ty, info_e1.known),
-            /* An open entry can supply the field even before its position is known. */
-            ~unplaced=Path.member(info_e1.known),
+            ~unplaced,
           )
         | List(elem) =>
           switch (MatchedTyp.head(ctx, elem).term) {
@@ -3727,7 +3744,7 @@ and uexp_to_info_map_core =
         | Unknown(_) =>
           let known =
             switch (l.term) {
-            | Label(name) => Path.member(info_e1.known, name)
+            | Label(name) => unplaced(name)
             | ExplicitNonlabel
             | Invalid(_)
             | EmptyHole
@@ -10089,6 +10106,7 @@ let upat_to_info_map =
 let utyp_to_info_map = utyp_to_info_map(~seen=?None, ~only_type=false);
 
 let mk_uncached = ((ana, ctx, e, probe_ids)) => {
+  TypHash.start_over();
   /* A type from outside names bindings as a program would. */
   let ana = Typ.resolve_vars(ctx, ana);
   let (_, elab, m) =

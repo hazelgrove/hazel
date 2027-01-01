@@ -6051,7 +6051,13 @@ module PrecisionLaw = {
           (5, map(prepare, QCheck_Util.arb_typ_full().gen)),
           (
             3,
-            map(prepare, QCheck_Util.arb_typ(~minimal_idents=true, 8).gen),
+            map(
+              prepare,
+              QCheck_Util.with_minimal_names(
+                QCheck_Util.arb_typ_full(~fuel=2, ~size=8, ()),
+              ).
+                gen,
+            ),
           ),
           (
             1,

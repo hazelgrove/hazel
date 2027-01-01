@@ -286,13 +286,9 @@ let core_typs = (menhir_arb: arbitrary(AST.typ)): arbitrary(Typ.t) =>
 let arb_typ_full = (~size=?, ~fuel=?, ()) =>
   core_typs(AST.arb_typ_full(~size?, ~fuel?, ()));
 
-/* The sized draws for binding laws can force repeated identifiers. */
-let sized = (~minimal_idents, arb: arbitrary('a)) =>
-  minimal_idents ? set_gen(AST.with_minimal_names(arb.gen), arb) : arb;
-let arb_exp = (~minimal_idents, size) =>
-  sized(~minimal_idents, arb_exp_full(~size, ~fuel=2, ()));
-let arb_typ = (~minimal_idents, size) =>
-  sized(~minimal_idents, arb_typ_full(~size, ~fuel=2, ()));
+/* Draw from the same grammar with repeated names for binding laws. */
+let with_minimal_names = (arb: arbitrary('a)) =>
+  set_gen(AST.with_minimal_names(arb.gen), arb);
 
 /* The core grammar also has terms that cannot be printed or parsed. For
    structural laws, extend the full generators with these and with roots of

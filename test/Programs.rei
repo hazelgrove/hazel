@@ -114,8 +114,11 @@ type box = {
 };
 
 let gen_route: QCheck.Gen.t(route);
+/* For evaluation, only families with a finite implementation. */
+let gen_finite_route: QCheck.Gen.t(route);
 let shrink_route: (route, route => unit) => unit;
-let route_aims: (~minimum: int) => list((string, QuickAndSlow.aim));
+let route_aims:
+  (~finite: bool, ~minimum: int) => list((string, QuickAndSlow.aim));
 let drawn:
   (list((string, QuickAndSlow.aim)), route) => list(QuickAndSlow.aim);
 let computed_box:
@@ -149,6 +152,9 @@ let hidden_law:
 
 /* Read, printed over several lines, and shrunk */
 let arb: options => QCheck.arbitrary(Exp.t);
+
+/* Also draw arbitrary syntax, including ill-typed expressions and loose rules. */
+let arb_for_elaboration: (~quick: bool) => QCheck.arbitrary(Exp.t);
 
 /* A type and two expressions of it, after `types`, which declares sums and
    aliases, some of them in a module: mostly the type, or a part of it, is named

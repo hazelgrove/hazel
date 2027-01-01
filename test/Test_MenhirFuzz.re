@@ -22,7 +22,7 @@ let bare_tuple = {
   open Gen;
   /* Printing a generated term puts parentheses back around tuples.
      Also draw the bare commas that the editor saves. */
-  let field = QCheck_Util.arb_typ(~minimal_idents=false, 2).gen;
+  let field = QCheck_Util.arb_typ_full(~fuel=2, ~size=2, ()).gen;
   let* (prefix, suffix) =
     oneof_list([
       ("type T = ", " in 1"),

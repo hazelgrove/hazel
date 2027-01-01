@@ -2450,25 +2450,6 @@ module ModuleBindingWrittenTypes = {
     program;
   };
 
-  let slow_exp_arb = () => {
-    let full = QCheck_Util.arb_exp_full(~loose_rules=true, ());
-    let sized = QCheck_Util.arb_exp(~minimal_idents=true, 30);
-    let progs =
-      Programs.arb({
-        ...Programs.running,
-        shadows: true,
-        size: 2,
-      });
-    QCheck.make(
-      ~print=QCheck_Util.show_core_exp,
-      QCheck.Gen.oneof_weighted([
-        (2, full.gen),
-        (2, sized.gen),
-        (1, progs.gen),
-      ]),
-    );
-  };
-
   let case_arb = (exp_arb: QCheck.arbitrary(Exp.t)) =>
     QCheck.make(
       ~print=((_, e, _)) => QCheck_Util.show_core_exp(e),
@@ -2593,10 +2574,10 @@ module ModuleBindingWrittenTypes = {
       | `Member => ()
       };
     };
-    let quick_cases =
-      case_arb(QCheck_Util.arb_exp(~minimal_idents=true, 20));
+    let quick_cases = case_arb(Programs.arb_for_elaboration(~quick=true));
     let slow_cases =
-      QuickAndSlow.is_quick_run ? quick_cases : case_arb(slow_exp_arb());
+      QuickAndSlow.is_quick_run
+        ? quick_cases : case_arb(Programs.arb_for_elaboration(~quick=false));
     QuickAndSlow.law(
       ~quick=20,
       ~count=500,

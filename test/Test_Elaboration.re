@@ -1897,18 +1897,28 @@ module RuntimeSafeElaboration = {
       )
     };
 
-  /* A functor cast can have a guard between it and its source operand.
-     Look for the cast of that operand, wherever it occurs in the result. */
-  let has_branch_cast = (operand, elab) =>
-    Option.is_some(
-      Exp.find_subterm(elab, ~f=e =>
-        switch (e.term) {
-        | Asc(_) => IdTagged.is_elab_ascription(e, operand)
-        /* Only expression ascriptions are casts. */
-        | _ => false
-        }
-      ),
-    );
+  let statics_of = (e: Exp.t) =>
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e);
+
+  /* In the empty runtime context the unknown branch's cast must mean the
+     type of the conditional, even when a functor guard surrounds its operand. */
+  let branch_cast_has_result_type = (info, branch, operand, elab) => {
+    let cast =
+      Exp.find_subterm(elab, ~f=e => IdTagged.is_elab_ascription(e, operand));
+    switch (cast) {
+    | Some({ term: Asc(_, ty), _ }) =>
+      let expected = elaborated_type(info, branch);
+      if (!Typ.equal_up_to_aliases(Ctx.empty, expected, ty)) {
+        QCheck.Test.fail_reportf(
+          "[branch_cast_has_result_type] expected %s, got %s",
+          QCheck_Util.show_core_typ(expected),
+          QCheck_Util.show_core_typ(ty),
+        );
+      };
+    | _ =>
+      QCheck.Test.fail_report("[branch_cast_has_result_type] missing cast")
+    };
+  };
 
   /* Replace names throughout the drawn term and also use one in a branch
      opposite an unknown value. Even a draw with no type in it needs a cast. */
@@ -2015,24 +2025,6 @@ module RuntimeSafeElaboration = {
           ),
         ),
       );
-    let slow_exp_arb = () => {
-      let full = QCheck_Util.arb_exp_full(~loose_rules=true, ());
-      let sized = QCheck_Util.arb_exp(~minimal_idents=true, 30);
-      let progs =
-        Programs.arb({
-          ...Programs.running,
-          shadows: true,
-          size: 2,
-        });
-      QCheck.make(
-        ~print=QCheck_Util.show_core_exp,
-        QCheck.Gen.oneof_weighted([
-          (2, full.gen),
-          (2, sized.gen),
-          (1, progs.gen),
-        ]),
-      );
-    };
     let aim = name => QuickAndSlow.aim(~minimum=40, "branches with " ++ name);
     let inserted =
       QuickAndSlow.aim(~minimum=500, "branches with an inserted cast");
@@ -2046,32 +2038,34 @@ module RuntimeSafeElaboration = {
     ];
     let case_arb = (exp_arb: QCheck.arbitrary(Exp.t)) =>
       QCheck.make(
-        ~print=((_, _, e)) => QCheck_Util.show_core_exp(e),
+        ~print=((_, _, _, e)) => QCheck_Util.show_core_exp(e),
         QCheck.Gen.(
           pair(oneof_list(variants), exp_arb.gen)
           |> map((((variant, aim), e)) => {
                let operand = E.asc(with_aliases(variant, e), T.empty_hole());
-               (aim, operand, wrap_program(branch(variant, operand)));
+               let body = branch(variant, operand);
+               (aim, operand, body, wrap_program(body));
              })
         ),
       );
-    let quick_cases =
-      case_arb(QCheck_Util.arb_exp(~minimal_idents=true, 20));
+    let quick_cases = case_arb(Programs.arb_for_elaboration(~quick=true));
     let slow_cases =
-      QuickAndSlow.is_quick_run ? quick_cases : case_arb(slow_exp_arb());
+      QuickAndSlow.is_quick_run
+        ? quick_cases : case_arb(Programs.arb_for_elaboration(~quick=false));
     QuickAndSlow.law(
-      ~quick=25,
+      ~quick=6,
+      /* Keep the same slow draws when tuning the quick budget. */
+      ~parts=9,
       ~count=500,
       ~slow_cases,
       ~aims=[inserted, ...List.map(variants, ~f=snd)],
-      "Types in elaborated terms have no free alias names",
+      "Elaborated types are closed and branch casts have the result type",
       quick_cases,
-      ((aim, operand, program)) => {
-        let elab = dhexp_of_uexp(program);
+      ((aim, operand, body, program)) => {
+        let (info, elab) = statics_of(program);
         elaboration_has_no_unresolved_type_names(elab);
-        if (has_branch_cast(operand, elab)) {
-          QuickAndSlow.reach(inserted);
-        };
+        branch_cast_has_result_type(info, body, operand, elab);
+        QuickAndSlow.reach(inserted);
         QuickAndSlow.reach(aim);
         true;
       },
@@ -2165,16 +2159,53 @@ module RuntimeSafeElaboration = {
       "a case with a branch of unknown type",
       "type T = Int in let v : ? = 1 in case 0 | 1 => (2 : T) | _ => v end",
     ),
-    /* A fixpoint's body is cast each time it is checked. */
+    names_no_alias("a fixpoint", "type T = Int in fix x : T -> (1 : ?)"),
+    /* The type in a branch, a list or a type application reaches runtime. */
     names_no_alias(
-      ~elaborates_to_itself=false,
-      "a fixpoint",
-      "type T = Int in fix x : T -> (1 : ?)",
+      "a list with builtin Option alias",
+      "let v : ? = Some(3) in [v, None]",
+    ),
+    names_no_alias(
+      "an if branch with builtin Option alias",
+      "let v : ? = Some(3) in if true then v else None",
+    ),
+    names_no_alias(
+      "a case branch with builtin Option alias",
+      "let v : ? = Some(3) in case 1 | 1 => v | _ => None end",
+    ),
+    names_no_alias(
+      "a cons onto a tail with builtin Option alias",
+      "let v : ? = Some(3) in None :: [v]",
+    ),
+    names_no_alias(
+      "a parameter and type application with builtin Option alias",
+      "let v : ? = Some(3) in ((fun (o : Option(Int)) -> o)(v), (typfun X -> fun (x : X) -> x)@<Option(Int)>(v))",
+    ),
+    names_no_alias(
+      "written ascriptions with builtin Ord and JSON aliases",
+      "let v : ? = Lt in (v : (Option(Int), [Ord], JSON))",
+    ),
+    names_no_alias(
+      "a recursive alias in list, pattern ascription, and constructor",
+      "type R = + N + C(Int, R) in let v : ? = N in let (r : R) = v in ([v, C(1, N)], case r | C(_, N) => 1 | _ => 2 end)",
+    ),
+    names_no_alias(
+      "a module type alias wrapping builtin Option and JSON",
+      "module M = { type T = Option(Int); type J = JSON; let x : T = (Some(1) : ?) } in let y : ? = Null in (M.x, (y : M.J))",
+    ),
+    names_no_alias(
+      "a module with builtin aliases cast through ?",
+      "let m : { let o : Option(Int); let j : JSON; let r : Ord } = ({ let o = Some(1); let j = Null; let r = Lt } : ?) in (m.o, m.j, m.r)",
+    ),
+    names_no_alias(
+      "a signature with a hidden type inside Option",
+      "type S = { type U; let opt : Option(U) } in fun (m : S) -> m",
+    ),
+    names_no_alias(
+      "a functor over a signature with a hidden type",
+      "type S = { type U; let opt : Option(U) } in module F(X : S) : S = X in (F : S -> S)",
     ),
   ];
-
-  let statics_of = (e: Exp.t) =>
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e);
 
   let check_marks = (expected: list(Mark.t), e: Exp.t, info_map) =>
     switch (Statics.Map.lookup_exp(Exp.rep_id(e), info_map)) {
@@ -2367,11 +2398,7 @@ module RuntimeSafeElaboration = {
         None,
       ),
     ]
-    /* The concrete alias examples run in the quick suite. Even shallow
-       random operands here require a whole program of aliases and casts. */
-    @ List.map(no_alias_in_any_elaboration, ~f=((name, _, run)) =>
-        (name, `Slow, run)
-      )
+    @ no_alias_in_any_elaboration
     @ alias_tests;
 };
 
