@@ -123,7 +123,36 @@ let rename_then_delete = (name, steps) => {
   let state = apply(start("1"), "create_new_task", create(name, steps));
   let state = apply(state, "unset_active_task", []);
   let state = apply(state, "set_active_task", title(name));
-  let state = apply(state, "set_active_subtask", title(List.hd_exn(steps)));
+  let active = state =>
+    AgentWorkbench.Utils.MainUtils.active_task(board(state))
+    |> Option.value_exn;
+  let cleared = apply(state, "unset_active_subtask", []);
+  check(
+    option(string),
+    "cleared selection",
+    None,
+    active(cleared).active_subtask,
+  );
+  check(
+    bool,
+    "only the selection changed",
+    true,
+    Poly.equal(
+      {
+        ...active(state),
+        active_subtask: None,
+      },
+      active(cleared),
+    ),
+  );
+  let state =
+    apply(cleared, "set_active_subtask", title(List.hd_exn(steps)));
+  check(
+    option(string),
+    "reselected first step",
+    List.hd(steps),
+    active(state).active_subtask,
+  );
   let state =
     apply(state, "update_active_subtask", [("new_title", `String(name))]);
   let task =
