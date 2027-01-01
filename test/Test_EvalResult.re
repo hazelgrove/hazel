@@ -178,13 +178,15 @@ let check_result_hidden_by_settings = () => {
   );
 };
 
-let calculate = (~queue_worker=None, model, term) => {
+let calculate =
+    (~queue_worker=None, ~incremental_eval=true, ~dynamics=true, model, term) => {
   open Language;
   let settings = {
     ...CoreSettings.off,
     statics: true,
     elaborate: true,
-    dynamics: true,
+    dynamics,
+    incremental_eval,
   };
   Web.EvalResult.Update.calculate(
     ~settings,
@@ -314,6 +316,50 @@ let test_unmatched_literal = () => {
   );
 };
 
+/* The errors kept from before evaluation was switched off can be of a program
+   that has changed since. */
+let test_errors_without_evaluation = () => {
+  let count = model =>
+    Language.Id.Map.length(Web.EvalResult.Model.runtime_errors(model));
+  let program = Test_Evaluator_Prelude.parse_exp("1 / 0");
+  let on = calculate(Web.EvalResult.Model.init, program);
+  check(int, "with evaluation", 1, count(on));
+  let edited =
+    Test_Evaluator_Incremental.replace_int_lit(~from=0, ~to_=1, program);
+  let pending =
+    calculate(
+      ~queue_worker=Some(_ => Web.WorkerClient.new_request_id()),
+      on,
+      edited,
+    );
+  let timed_out =
+    Web.EvalResult.Update.update(
+      ~settings=Web.Settings.Model.init,
+      UpdateResult(ResultFail(Timeout)),
+      pending,
+    ).
+      model;
+  let failed =
+    calculate(
+      ~queue_worker=Some(_ => Web.WorkerClient.new_request_id()),
+      timed_out,
+      edited,
+    );
+  let successful = calculate(on, edited);
+  check(
+    list(int),
+    "edit, timeout, successful edit and undo",
+    [0, 0, 0, 1],
+    List.map(
+      [pending, failed, successful, calculate(successful, program)],
+      ~f=count,
+    ),
+  );
+  let off = calculate(~dynamics=false, on, program);
+  check(int, "without", 0, count(off));
+  check(int, "and with it again", 1, count(calculate(off, program)));
+};
+
 /* A result still knows which value was missed when the coverage
    check on types alone could not give an example. */
 let test_unmatched = () => {
@@ -406,7 +452,13 @@ let test_superseded_evaluation = () => {
   let requests = ref([]);
   let calculate =
     calculate(
-      ~queue_worker=Some(request => requests := [request, ...requests^]),
+      ~queue_worker=
+        Some(
+          request => {
+            requests := [request, ...requests^];
+            Web.WorkerClient.new_request_id();
+          },
+        ),
     );
   let update = (model, term, action) =>
     calculate(
@@ -489,9 +541,188 @@ let test_superseded_evaluation = () => {
   check(bool, "all marks at the end", true, reused(model) >= 2);
 };
 
+module IncrementalSetting = {
+  open Language;
+  module Model = Web.EvalResult.Model;
+  module Programs = Test_Evaluator_Incremental.Waiting;
+
+  /* Give the worker the cost of an expensive run, as in the cost gate test. */
+  let worker = (~incremental_eval, model: Model.t, term) => {
+    let prev = Model.latest_incr_eval(model);
+    let model = {
+      ...model,
+      incr_eval:
+        Calculated({
+          ...prev,
+          steps: WorkerServer.incremental_min_prev_steps,
+        }),
+    };
+    let request = ref(None);
+    ignore(
+      calculate(
+        ~queue_worker=
+          Some(
+            r => {
+              request := Some(r);
+              Web.WorkerClient.new_request_id();
+            },
+          ),
+        ~incremental_eval,
+        model,
+        term,
+      ),
+    );
+    Test_WorkerServer.run_request(Option.value_exn(request^));
+  };
+
+  let sync = (~incremental_eval, model, term) =>
+    Model.latest_incr_eval(calculate(~incremental_eval, model, term));
+
+  /* With reuse off the cache records the edited literal and no reuse marks. */
+  let from_scratch = (term, cache: EvaluatorState.incr_eval) => {
+    let edited = Test_Evaluator_Incremental.nth_top_level_rhs(1, term);
+    Id.Map.is_empty(cache.reused)
+    && Option.exists(
+         Id.Map.find(cache.entries, Exp.rep_id(edited)), ~f=entry =>
+         Exp.fast_equal(entry.value, edited)
+       );
+  };
+
+  /* The unchanged first binding makes this edit reusable on both paths. */
+  let respects_setting = (run, model, term) => {
+    let on: EvaluatorState.incr_eval =
+      run(~incremental_eval=true, model, term);
+    !Id.Map.is_empty(on.reused)
+    && from_scratch(term, run(~incremental_eval=false, model, term));
+  };
+
+  let program = defs => "let keep = 10 + 1 in " ++ Programs.source_of(defs);
+  let law =
+    QuickAndSlow.law(
+      ~quick=2,
+      ~count=40,
+      "Turning off incremental evaluation prevents reuse in the worker and on the main thread",
+      QCheck.make(~print=program, Programs.program),
+      defs => {
+        let before = Test_Evaluator_Prelude.parse_exp(program(defs));
+        let model = calculate(Model.init, before);
+        let after =
+          Test_Evaluator_Incremental.replace_int_lit(~from=2, ~to_=7, before);
+        respects_setting(worker, model, after)
+        && respects_setting(sync, model, after);
+      },
+    );
+};
+
+/* Validation runs against the correct implementation. Once it finishes,
+   changing the learner's implementation cannot invalidate that result. */
+let exercise_timeout = () => {
+  open Web;
+  module Mode = CodeExerciseMode;
+  let settings = Settings.Model.init;
+  let base =
+    CodeExercise.blank_spec(
+      ~title="Timeout",
+      ~module_name="M",
+      ~point_distribution={
+        test_validation: 10,
+        mutation_testing: 40,
+        impl_grading: 50,
+      },
+      ~required_tests=1,
+      ~provided_tests=0,
+      ~num_wrong_impls=0,
+    );
+  let spec = {
+    ...base,
+    your_tests: {
+      ...base.your_tests,
+      tests: AtOnce.zipper("test true end"),
+    },
+  };
+  let actions = ref([]);
+  let schedule_action = a => actions := [a, ...actions^];
+  let calculate = (~is_edited, m) => {
+    CodeWithStatics.StaticsDebounce.force_on_next := true;
+    Mode.Update.calculate(
+      ~settings=Language.CoreSettings.on,
+      ~autoprobe_mode=Off,
+      ~is_edited,
+      ~schedule_action,
+      m,
+    );
+  };
+  let apply = (m, action) =>
+    Mode.Update.update(~settings, ~schedule_action, action, m).model;
+  let answer = (m, send) => {
+    let latest = Option.value_exn(WorkerClient.latest_request^);
+    WorkerClient.latest_request := None;
+    actions := [];
+    send(latest.callbacks, latest.request.batch);
+    List.fold(List.rev(actions^), ~init=m, ~f=apply)
+    |> calculate(~is_edited=false);
+  };
+  WorkerClient.cancel();
+  let m =
+    Mode.Model.of_spec(~settings, ~instructor_mode=false, spec)
+    |> calculate(~is_edited=true);
+  let m =
+    answer(m, (callbacks, batch) =>
+      callbacks.on_result(
+        List.map(batch, ~f=((key, value)) =>
+          (key, WorkerServer.evaluate_sync(value))
+        ),
+      )
+    );
+  let passing = (m: Mode.Model.t) =>
+    Option.map(
+      EvalResult.Model.test_results(m.cells.test_validation.result), ~f=r =>
+      r.passing
+    );
+  check(option(int), "finished validation", Some(1), passing(m));
+  let edited =
+    apply(m, Editor(YourImpl, MainEditor(Perform(Insert("1")))))
+    |> calculate(~is_edited=true);
+  let after =
+    answer(
+      edited,
+      (callbacks, batch) => {
+        let queued = pos =>
+          List.Assoc.mem(
+            batch,
+            CodeExercise.key_for_statics(pos),
+            ~equal=String.equal,
+          );
+        check(bool, "implementation queued", true, queued(YourImpl));
+        check(
+          bool,
+          "validation unchanged",
+          false,
+          queued(YourTestsValidation),
+        );
+        callbacks.on_timeout(batch);
+      },
+    );
+  check(option(int), "kept validation", Some(1), passing(after));
+  check(
+    bool,
+    "implementation timed out",
+    true,
+    Poly.equal(
+      Util.Calc.get_value(after.cells.user_impl.result.result),
+      Language.ProgramResult.ResultFail(Timeout),
+    ),
+  );
+};
+
 let tests = (
   "EvalResult",
   [
+    test_case(
+      "timeouts only affect the requested exercise cells",
+      `Quick,
+      exercise_timeout,
+    ),
     test_case(
       "a timeout shows only its message, with the time limit", `Quick, () =>
       check_message_alone(
@@ -504,6 +735,22 @@ let tests = (
     ),
     test_case("an unknown exception shows only its message", `Quick, () =>
       check_message_alone(UnknownException("boom"), "boom")
+    ),
+    test_case(
+      "a program nested too deeply to check shows only a message", `Quick, () =>
+      check_message_alone(
+        NestedTooDeeply(Checking),
+        "This program is nested too deeply to be checked",
+      )
+    ),
+    test_case(
+      "a program nested too deeply to evaluate shows only a message",
+      `Quick,
+      () =>
+      check_message_alone(
+        NestedTooDeeply(Evaluation),
+        "This program is nested too deeply to be evaluated",
+      )
     ),
     test_case(
       "an evaluator error shows only its message",
@@ -570,6 +817,11 @@ let tests = (
       constructor_collisions,
     ),
     test_case(
+      "no runtime errors while evaluation is off",
+      `Quick,
+      test_errors_without_evaluation,
+    ),
+    test_case(
       "unmatched values are identified at the result, including inside a tuple",
       `Quick,
       test_unmatched,
@@ -589,5 +841,98 @@ let tests = (
       `Quick,
       test_superseded_evaluation,
     ),
-  ],
+    test_case(
+      "a program too deep to check says so until another one can be",
+      `Quick,
+      () => {
+        open Language;
+        let asked = ref(0);
+        let calculate = (statics, model) =>
+          Web.EvalResult.Update.calculate(
+            ~settings=CoreSettings.on,
+            ~queue_worker=
+              Some(
+                _ => {
+                  incr(asked);
+                  Web.WorkerClient.new_request_id();
+                },
+              ),
+            ~is_edited=true,
+            statics,
+            model,
+          );
+        let update = (action, model) =>
+          Web.EvalResult.Update.update(
+            ~settings=Web.Settings.Model.init,
+            action,
+            model,
+          ).
+            model;
+        let checked = text =>
+          Haz3lcore.CachedStatics.init_from_term(
+            ~settings=CoreSettings.on,
+            ~is_dynamic_term=false,
+            Exp.fresh(Atom(String(text))),
+          );
+        let shows = (what, expected, model: Web.EvalResult.Model.t) =>
+          check(
+            string,
+            what,
+            expected,
+            switch (Util.Calc.get_value(model.result)) {
+            | ResultFail(error) => Web.EvalResult.View.error_msg(error)
+            | ResultPending(_) => "pending"
+            | ResultOk(_) => "a result"
+            },
+          );
+        let too_deep = "This program is nested too deeply to be checked";
+        let first = checked("one");
+        let model = calculate(first, Web.EvalResult.Model.init);
+        shows("a program that can be checked", "pending", model);
+        check(int, "asked for its result", 1, asked^);
+        let model = calculate(Haz3lcore.CachedStatics.too_deep, model);
+        shows("one that is too deep", too_deep, model);
+        /* Late messages for the first program must not overwrite the message. */
+        let answer =
+          ProgramResult.ResultOk(
+            ProgramResult.{
+              result: Exp.fresh(EmptyHole),
+              state: EvaluatorState.empty,
+            },
+          );
+        let batch: IncrEval.outbox(EvaluatorState.t) = {
+          ...IncrEval.empty_outbox,
+          current:
+            Some({
+              id: Exp.rep_id(first.term),
+              state: EvaluatorState.empty,
+            }),
+        };
+        let model = update(StartStreamingEval, model);
+        shows("after a late start", too_deep, model);
+        let model = update(MergeStreamingEval(batch), model);
+        check(
+          bool,
+          "no late batch",
+          true,
+          Option.is_none(Util.Calc.get_saved(None, model.streaming_outbox)),
+        );
+        let model =
+          model
+          |> update(UpdateResult(answer))
+          |> calculate(Haz3lcore.CachedStatics.too_deep);
+        shows("after late messages for another program", too_deep, model);
+        check(int, "nothing more was asked", 1, asked^);
+        let model = calculate(checked("two"), model);
+        shows("the next program", "pending", model);
+        check(int, "asked for that one's result", 2, asked^);
+        shows(
+          "its result",
+          "a result",
+          update(UpdateResult(answer), model),
+        );
+      },
+    ),
+  ]
+  @ IncrementalSetting.law,
 );

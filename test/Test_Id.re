@@ -105,13 +105,18 @@ let tests = (
           Hashtbl.set(table, ~key, ~data);
           Id.Map.set(map, ~key, ~data);
         };
-        let same = map =>
+        let same = map => {
+          let equal = Id.Map.equal(Int.equal, map);
+          check(bool, "same bindings", true, equal(Id.Map.of_table(table)));
           check(
             bool,
-            "same bindings",
+            "same line owners",
             true,
-            Id.Map.equal(Int.equal, map, Id.Map.of_table(table)),
+            Hashtbl.to_alist(table)
+            |> Id.Map.of_unique_keys
+            |> Option.exists(~f=equal),
           );
+        };
         same(Id.Map.empty);
         let map = insert(Id.Map.empty, Id.invalid, 0);
         same(map);
@@ -121,6 +126,17 @@ let tests = (
         let map =
           List.foldi(ids, ~init=map, ~f=(i, map, id) => insert(map, id, i));
         same(insert(map, Id.invalid, -1));
+        check(
+          bool,
+          "two owners of one id",
+          true,
+          Option.is_none(
+            Id.Map.of_unique_keys([
+              (Id.invalid, 0),
+              ...Hashtbl.to_alist(table),
+            ]),
+          ),
+        );
       },
     ),
     test_case(

@@ -68,8 +68,13 @@ let show_delims = (ds: list(CanonicalCompletion.delimiter_info)) =>
 let tab_head = (z: Zipper.t): option(string) =>
   switch (CompletionQuery.next_input(z)) {
   | None => None
-  | Some((_, `Plain(text))) => Some(text)
-  | Some((_, `ProtectHoles(text, after))) => Some(text ++ after)
+  | Some((_, input, sep)) =>
+    let text =
+      switch (input) {
+      | `Plain(text) => text
+      | `ProtectHoles(text, after, _) => text ++ after
+      };
+    Some(text ++ Option.value(sep, ~default=""));
   };
 
 /* the completed program, whitespace and holes erased */
@@ -430,21 +435,28 @@ let fuzz_tab =
 
 /* Concrete text, chip payload, and result. Point placement avoids counting
    parser-created grout as a character when locating a multiline caret. */
-let padding_zipper = input => {
+let point_after = before => {
+  let lines = String.split(before, ~on='\n');
+  Util.Point.{
+    row: List.length(lines) - 1,
+    col: List.length(Token.to_list(List.last_exn(lines))),
+  };
+};
+
+let marked_point = (~root, input) => {
   switch (Util.StringUtil.plain_split(input, "¦")) {
   | [before, after] =>
-    let lines = String.split(before, ~on='\n');
-    let point =
-      Util.Point.{
-        row: List.length(lines) - 1,
-        col: List.length(Token.to_list(List.last_exn(lines))),
-      };
-    switch (MarkerParse.of_text(~root=Exp, before ++ after)) {
+    switch (MarkerParse.of_text(~root, before ++ after)) {
     | None => fail("Cannot parse " ++ input)
-    | Some(z) => Test_Editing.perform(z, [Move(Point(point, None))])
-    };
+    | Some(z) => (z, point_after(before))
+    }
   | _ => fail("Expected a caret in " ++ input)
   };
+};
+
+let padding_zipper = input => {
+  let (z, point) = marked_point(~root=Exp, input);
+  Test_Editing.perform(z, [Move(Point(point, None))]);
 };
 
 let padding_case = (input, preview, expected) =>

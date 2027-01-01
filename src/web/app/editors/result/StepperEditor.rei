@@ -27,16 +27,6 @@ module View: {
     | MakeActive
     | TakeStep(int)
     | Refl(int);
-  let deco:
-    (
-      ~syntax: Haz3lcore.CachedSyntax.t,
-      ~font_metrics: FontMetrics.t,
-      ~inject: Update.t => Ui_effect.t(unit),
-      ~selected_id: option(Haz3lcore.Id.t),
-      event => Ui_effect.t(unit),
-      Model.t
-    ) =>
-    list(Util.WebUtil.Node.t);
   let view:
     (
       ~globals: Globals.t,

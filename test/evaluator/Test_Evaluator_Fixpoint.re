@@ -141,11 +141,11 @@ let stops_at_the_cast = {
             ~f_exp=
               (continue, e: Language.Exp.t) => {
                 switch (e.term) {
-                | Asc(
-                    { term: Atom(String("bad")), _ },
-                    { term: Atom(Int), _ },
-                  ) =>
-                  failed := true
+                | Asc({ term: Atom(String("bad")), _ }, ty) =>
+                  switch (Language.Typ.written_term(ty)) {
+                  | Atom(Int) => failed := true
+                  | _ => ()
+                  }
                 /* Intentionally a wildcard: only that cast is looked for. */
                 | _ => ()
                 };
@@ -354,6 +354,103 @@ let tests = (
   "Evaluator.Fixpoints",
   runs_where_open
   @ [
+    test_case(
+      "A call still reaches the function shadowed by a plain sibling",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "8",
+        "let fg = fun _ -> 8 in let (f,fg) = (fun _ -> fg(1),2) in f(0)",
+      )
+    ),
+    test_case("A label around a pair preserves recursion", `Quick, () =>
+      parse_and_evaluate_test(
+        "1",
+        "let f = fun _ -> 8 in let (a=(f,x)) = (fun n -> if n < 1 then 1 else f(n - 1),2) in f(1)",
+      )
+    ),
+    test_case("Nested labels preserve recursion", `Quick, () =>
+      parse_and_evaluate_test(
+        "1",
+        "let f = fun _ -> 8 in let (a=(b=f)) = fun n -> if n < 1 then 1 else f(n - 1) in f(1)",
+      )
+    ),
+    test_case(
+      "A projected function recurses beside a discarded list", `Quick, () =>
+      parse_and_evaluate_test(
+        "2",
+        "let f = (a=(fun n -> if n == 0 then 0 else 1 + f(n - 1)), b=[fun x -> f(x)]).a in f(2)",
+      )
+    ),
+    test_case("A singleton label keeps the recursive call local", `Quick, () =>
+      parse_and_evaluate_test(
+        "0",
+        "let f = fun _ -> 9 in let (a=f) = fun n -> if n < 1 then 0 else f(n - 1) in f(1)",
+      )
+    ),
+    test_case("A lifted plain entry avoids outer sibling", `Quick, () =>
+      parse_and_evaluate_test(
+        "7",
+        "let sibling = 7 in let (f,x) = (fun n -> if n < 1 then sibling else f(n - 1),1) in f(1)",
+      )
+    ),
+    Test_Stepper.steps_to_value(
+      "The stepper keeps the outer f for a plain entry",
+      "let f = fun _ -> 8 in let (f, x) = (fun n -> if n < 1 then 3 else f(n - 1), f(1)) in (f(2), x)",
+    ),
+    test_case("The pattern type supplies the labels for recursion", `Quick, () =>
+      parse_and_evaluate_test(
+        "2",
+        "let (f,x) : (a=Int -> Int,b=Int) = (b=9,a=fun n -> if n < 1 then 0 else 1 + f(n - 1)) in f(2)",
+      )
+    ),
+    test_case("Module members still see preceding definitions", `Quick, () =>
+      parse_and_evaluate_test(
+        "2",
+        "let x = 1 in module M = {let x = 2; let f = fun n -> x} in M.f(0)",
+      )
+    ),
+    test_case("A function sees the outer x", `Quick, () =>
+      parse_and_evaluate_test(
+        "1",
+        "let x = 1 in let (f, x) = (fun y -> x, 2) in f(0)",
+      )
+    ),
+    test_case("Both entries read the outer x", `Quick, () =>
+      parse_and_evaluate_test(
+        "(1, 2)",
+        "let x = 1 in let (f, x) = (fun y -> x, x + 1) in (f(0), x)",
+      )
+    ),
+    test_case(
+      "Recursion across a nested tuple uses the outer value", `Quick, () =>
+      parse_and_evaluate_test(
+        "5",
+        {|let x = 3 in let ((f, x), g) =
+            ((fun n -> if n < 1 then x else 1 + g(n - 1), 9),
+             fun n -> f(n))
+          in g(2)|},
+      )
+    ),
+    test_case("A function beside a `_` is recursive", `Quick, () =>
+      List.iter(["2", "fun m -> m"], ~f=ignored =>
+        parse_and_evaluate_test(
+          "2",
+          Printf.sprintf(
+            "let (f, _) = (fun n -> if n < 1 then 0 else 1 + f(n - 1), %s) in f(2)",
+            ignored,
+          ),
+        )
+      )
+    ),
+    test_case("The arrow follows its label past a plain value", `Quick, () =>
+      parse_and_evaluate_test(
+        "2",
+        {|let x = 1 in let (a=f, b=x) : (a=Int -> Int, b=Int) =
+            (b=8, a=fun n -> if n < 1 then 0 else x + f(n - 1))
+          in f(2)|},
+      )
+    ),
     test_case(
       "A recursive let gives each label its own type behind a ?", `Quick, () =>
       parse_and_evaluate_test(
@@ -598,11 +695,21 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
         );
       },
     ),
-    test_case("Recursive call sees definition-site bindings", `Quick, () =>
-      parse_and_evaluate_test(
-        {|1|},
-        {|let z = 1 in let f = fun n -> if n == 0 then z else (let z = 100 in f(n - 1)) in f(1)|},
-      )
+    /* A recursive call runs under the function's own environment, not the
+       caller's: the inner `z = 100` must not reach the body's `z`. */
+    test_case(
+      "Recursive call sees definition-site bindings",
+      `Quick,
+      () => {
+        let program = {|let z = 1 in let f = fun n -> if n == 0 then z else (let z = 100 in f(n - 1)) in f(1)|};
+        parse_and_evaluate_test(~msg="evaluator", "1", program);
+        check(
+          step_limited,
+          "stepper",
+          LimitedCompleted((parse_exp("1"), Language.EvaluatorState.empty)),
+          full_small_step_reduction(elaborate(parse_exp(program))),
+        );
+      },
     ),
     ...stops_at_the_cast
        @ whole_has_the_outer_type

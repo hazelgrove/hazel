@@ -145,6 +145,14 @@ let rec one_more_part = (shown: Exp.t, whole: Exp.t): list(Exp.t) => {
    number is written (`1.2…e19`), which the number tests of Test_Abbreviate
    have. The number's digits do count. */
 let comparable = (text: string): string => {
+  /* `1.2…e19` is two tokens and `4e-20` four: `…e19` and `e` are no names
+     there. */
+  let is_exponent = token =>
+    Str.string_match(Str.regexp({|^\(…\)?e[0-9]*$|}), token, 0);
+  let is_spelled_out = token =>
+    String.is_prefix(token, ~prefix="\"")
+    || Token.is_var(token)
+    && !is_exponent(token);
   let replace = (pattern, by) =>
     Str.global_replace(Str.regexp(pattern), by);
   /* Before removing spaces, so the dot in `1 .x` cannot become a
@@ -154,11 +162,21 @@ let comparable = (text: string): string => {
        Token.is_float(token)
          ? String.filter(token, ~f=c => !Char.equal(c, '.')) : token
      )
+  /* A string or a name can have the text of a size in it: `"1e3"`. */
+  |> List.group(~break=(a, b) => is_spelled_out(a) || is_spelled_out(b))
+  |> List.map(~f=tokens => {
+       let text = String.concat(tokens);
+       switch (tokens) {
+       | [token] when is_spelled_out(token) => text
+       | _ =>
+         text
+         |> replace({|\([0-9]+\)\(…\)?e-[0-9]+|}, "…\\1…")
+         |> replace({|\([0-9]\)\(…\)?e[0-9]+|}, "\\1…")
+       };
+     })
   |> String.concat
   |> String.filter(~f=c => !String.mem(" `", c))
-  |> replace({|\(^\|[(,=>:;{[]\)\+…|}, "\\1…")
-  |> replace({|\([0-9]+\)\(…\)?e-[0-9]+|}, "…\\1…")
-  |> replace({|\([0-9]\)\(…\)?e[0-9]+|}, "\\1…");
+  |> replace({|\(^\|[(,=>:;{[]\)\+…|}, "\\1…");
 };
 
 /* The first [n] characters, and the mark. Whole if they are all of them. */
@@ -409,7 +427,7 @@ let drops_the_type_of_items = (value: Exp.t): bool =>
   switch (value.term, cut(12, value).shown.term) {
   | (ListLit(_), ListLit((_, t)))
   | (Cons(_), Cons(_, _, t))
-  | (ListConcat(_), ListConcat(_, _, t)) => Typ.is_unknown(t)
+  | (ListConcat(_), ListConcat(_, _, t)) => Typ.written_unknown(t)
   | _ => false
   };
 
@@ -425,13 +443,16 @@ let prints_inline_as_in_full = (value: Exp.t): bool => {
 /* Use the editor's rule for split tiles and folds, including hidden pieces. */
 let distinct_ids = seg => {
   let distinct = ref(true);
-  Test_EditSequence.iter_duplicate_ids(seg, ~f=(_, _) => distinct := false);
+  EditSequence.iter_duplicate_ids(~result=true, seg, ~f=(_, _) =>
+    distinct := false
+  );
   distinct^;
 };
 
-/* Printing leaves distinct pieces alone and separates repeated ones. */
+/* Printed pieces can be reassembled, and valid IDs survive unchanged. */
 let separates_repeated_pieces = (seg: Segment.t): bool => {
   let printed = ExpToSegment.uniquify_repeated_pieces(seg);
+  ignore(Segment.reassemble(printed));
   distinct_ids(printed)
   && List.length(printed) == List.length(seg)
   && (!distinct_ids(seg) || Poly.equal(printed, seg));
@@ -545,12 +566,12 @@ let gen_text =
     )
   );
 
-/* Mix split cases with repeated copies of a hole and a folded function. */
+/* Give shards of cases and lists the same pool of IDs, alongside repeated holes and folds. */
 let gen_pieces = {
   let ids = List.init(3, ~f=_ => Util.Id.mk());
-  let whole =
+  let whole = text =>
     lazy(
-      exp_to_seg(parse("case 1 end"))
+      exp_to_seg(parse(text))
       |> List.find_map_exn(
            ~f=
              fun
@@ -560,7 +581,8 @@ let gen_pieces = {
              | Projector(_) => None,
          )
     );
-  let tile = (id, shards): Piece.t => {
+  let forms = [whole("case 1 end"), whole("[1]")];
+  let tile = (whole, id, shards): Piece.t => {
     let whole = Lazy.force(whole);
     Tile({
       ...whole,
@@ -576,7 +598,12 @@ let gen_pieces = {
       oneof_weighted([
         (
           6,
-          map2(tile, int_range(0, 2), oneof_list([[0], [1], [0, 1]])),
+          map3(
+            tile,
+            oneof_list(forms),
+            int_range(0, 2),
+            oneof_list([[0], [1], [0, 1]]),
+          ),
         ),
         (2, map(_ => Lazy.force(fold), return())),
         (1, return(hole)),
@@ -877,7 +904,7 @@ let laws =
   @ QuickAndSlow.law(
       ~quick=100,
       ~count=1000,
-      "printed pieces have distinct ids, including inside folds",
+      "printed pieces reassemble and have distinct ids, including inside folds",
       QCheck.make(~print=Segment.show, gen_pieces),
       separates_repeated_pieces,
     );
@@ -886,13 +913,20 @@ let laws =
 
 /* The laws take the text of these from Abbreviate itself. */
 let names_test =
-  Alcotest.test_case("a function and an error show their names", `Quick, () =>
+  Alcotest.test_case(
+    "a function shows its name, an error its operation", `Quick, () =>
     List.iter(
       [
         (identity(Some("f")), "<f>"),
         (identity(None), "<function>"),
         (E.builtin_fun("string_of_int"), "<string_of_int>"),
-        (E.dynamic_error_hole(E.int(1), DivideByZero), "<DivideByZero>"),
+        (
+          E.dynamic_error_hole(
+            E.bin_op(Int(Divide), E.int(1), E.int(0)),
+            DivideByZero,
+          ),
+          "1 / 0",
+        ),
       ],
       ~f=((value, text)) =>
       Alcotest.check(Alcotest.string, text, text, displayed(40, value))
@@ -938,7 +972,8 @@ let room_test =
   );
 
 let projection_test =
-  Alcotest.test_case("a cut needs a mark to lose a projection dot", `Quick, () =>
+  Alcotest.test_case(
+    "a cut needs a mark to lose a dot, or another character", `Quick, () =>
     List.iter(
       [
         ("tabc", "t.abc"),
@@ -948,6 +983,8 @@ let projection_test =
         ("1.23abc", "1.23.abc"),
         ("a + b", "a +. b"),
         ({|"123"|}, {|"1.23"|}),
+        ({|"1e4"|}, {|"1e3"|}),
+        ("x1e4", "x1e3"),
       ],
       ~f=((shown, whole)) =>
       Alcotest.check(Alcotest.bool, whole, false, is_a_cut_of(~shown, whole))

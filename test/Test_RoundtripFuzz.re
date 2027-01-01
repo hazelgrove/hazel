@@ -115,6 +115,95 @@ let roundtrips = (seg: Segment.t): bool => {
   ok;
 };
 
+/* Each extra prefix plus, and no infix plus, must be marked as a bad variant. */
+let plus_is_checked = (~extra, editor) => {
+  let seg = Test_ParserAgreement.segment(editor);
+  let term = Test_ParserAgreement.read(seg);
+  let info = Test_Statics_Prelude.statics(term);
+  let wrong_variant = id => {
+    let marks =
+      Info.marks_of(Option.value_exn(Statics.Map.lookup(id, info)));
+    List.exists(
+      marks,
+      ~f=
+        fun
+        | Mark.TypWantConstructorFoundType(_) => true
+        /* Other errors alone cannot tell us whether the parser kept each extra plus. */
+        | _ => false,
+    );
+  };
+  let pluses =
+    EditingPrelude.find_tiles(t => Tile.has_label(t, ["+"]), seg);
+  /* Sum entries can share info with an infix plus. Only the
+     representative ID carries the diagnostic in the editor. */
+  let expected =
+    List.take(List.drop(pluses, 1), extra)
+    |> List.map(~f=(tile: Tile.t) => tile.id);
+  let sites = Statics.Map.error_ids(info);
+  (extra != 0 || List.is_empty(Test_Statics_Prelude.errors(info)))
+  && List.length(pluses) > extra
+  && List.length(expected) == extra
+  && List.length(sites) == extra
+  && List.for_all(expected, ~f=id =>
+       List.mem(sites, id, ~equal=Id.equal) && wrong_variant(id)
+     )
+  || QCheck.Test.fail_reportf(
+       "plus_is_checked: expected %d extra pluses, got %d marks",
+       extra,
+       List.length(sites),
+     );
+};
+
+/* Check the diagnostic, both readings and both prints of the same definition. */
+let sum_reads_back = (~extra, text) => {
+  open Test_ParserAgreement;
+  let editor = Option.value_exn(editor_zipper(text));
+  let term = Option.value_exn(menhir_term(text));
+  plus_is_checked(~extra, editor)
+  && (
+    editor_keeps_the_text(~text, ~editor)
+    || QCheck.Test.fail_report("editor_keeps_the_text")
+  )
+  && (
+    parses_the_program(~term, ~editor)
+    || QCheck.Test.fail_report("parses_the_program")
+  )
+  && (
+    roundtrips(segment(editor))
+    || QCheck.Test.fail_report("exact print changed the sum")
+  )
+  && ReadBack.print_reads_back(term);
+};
+
+let leading_plus = {
+  let entries = {
+    open QCheck.Gen;
+    let* name = MenhirParser.AST.gen_constructor_ident;
+    let* gap =
+      oneof([return(" "), return(""), Test_ParserAgreement.secondary]);
+    let* payload =
+      option(list_size(int_range(1, 3), oneof_list(Token.base_typs)));
+    let+ more = bool;
+    name
+    ++ Option.value_map(payload, ~default="", ~f=ts =>
+         gap ++ "(" ++ String.concat(~sep=", ", ts) ++ ")"
+       )
+    ++ (more ? " + B" : "");
+  };
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=40,
+    "a sum preserves argument spacing and reports each extra leading plus",
+    QCheck.make(~print=Fn.id, entries),
+    entries => {
+      let source = prefix => "type t = " ++ prefix ++ entries ++ " in 1";
+      sum_reads_back(~extra=0, source("+ "))
+      && sum_reads_back(~extra=1, source("+ + "))
+      && sum_reads_back(~extra=2, source("+ #c# + + "));
+    },
+  );
+};
+
 /* Programs with labels */
 let label_programs = [|
   "(a=1, b=2)",
@@ -255,25 +344,22 @@ let changed_delimiter = (before, after) => {
    of a module on lines of their own come back with the `;` that they lacked, and
    without it an item can stand there as another form's delimiters: the `let` of
    an expression. */
-let lost_in_walk = (seg: Segment.t): option(string) => {
+let lost_in_walk =
+    (
+      ~print=term => Test_ExpToSegment.exp_to_segment_roundtrip(term),
+      seg: Segment.t,
+    )
+    : option(string) => {
   let (masks, completed) = complete(seg);
-  let back =
-    MakeTerm.go_impl(~masks, completed).term
-    |> Test_ExpToSegment.exp_to_segment_roundtrip;
+  let { term, terms, _ }: MakeTerm.t = MakeTerm.go_impl(~masks, completed);
+  let back = print(term);
+  /* An exact print leaves same-line splits as gaps. */
+  let seg =
+    ReadBack.recovered_items(~include_splits=false, terms, completed, seg);
   let (there, came) = (print_g(seg), print_g(back));
-  let count_semis = String.count(~f=Char.equal(';'));
-  let gained_semis =
-    String.exists(there, ~f=c => Char.equal(c, '{') || Char.equal(c, '}'))
-    && String.contains(there, '\n')
-    && count_semis(came) > count_semis(there);
-  let without_semis =
-    gained_semis ? String.filter(~f=c => !Char.equal(c, ';')) : Fn.id;
   let reading = seg =>
     Reading.of_segment(~print=print_g, Segment.without_owed_spaces(seg)).
-      tokens
-    |> List.filter(~f=(t: Reading.token) =>
-         !(gained_semis && String.equal(t.word, ";"))
-       );
+      tokens;
   let same_token = (t: Reading.token, t': Reading.token) =>
     String.equal(t.word, t'.word);
   let what = Printf.sprintf("%s: %S came back as %S", _, there, came);
@@ -281,10 +367,8 @@ let lost_in_walk = (seg: Segment.t): option(string) => {
     Some(what("not completed"));
   } else if (!List.equal(same_token, reading(seg), reading(back))) {
     Some(what("other tokens"));
-  } else if (!String.equal(without_semis(there), without_semis(came))) {
+  } else if (!String.equal(there, came)) {
     Some(what("other blanks"));
-  } else if (gained_semis) {
-    None;
   } else {
     let (before, after) = (as_items(seg), as_items(back));
     switch (changed_delimiter(reading(before), reading(after))) {
@@ -368,6 +452,9 @@ let typed_regressions = (
     typed_case("An item inside an implied opener", "{let=1)"),
     typed_case("adjacent op run infix", "1 +=>+ 2"),
     typed_case("adjacent op run stars", "1 ***** 2"),
+    typed_case("two leading pluses in an unfinished sum", ":(+ +"),
+    typed_case("a sum with a leading plus as a bad entry", ":(+ +A+B)"),
+    typed_case("comments between leading pluses", ":(+ #c# + +A)"),
     typed_case("stranded prefix minus on typ side", ": -"),
     typed_case("keyword prefix in op position", "?]l"),
     typed_case("singleton labeled list element", "=]"),
@@ -807,6 +894,7 @@ module Written = {
         (["[", "]"], [Typ]),
         (["A(", ")"], [Typ]),
         (["( + A(", ") + a )"], [Typ]),
+        (["( + A (", ") + a )"], [Typ]),
         /* Two terms side by side are two items here, too. */
         (["{ let x : (", ") ; type t = (", ") ; x }"], [Typ, Typ]),
         (["{ x , (", ") , y ; let y }"], [Typ]),
@@ -1059,6 +1147,7 @@ module Written = {
    those that are open or that end something unfinished, nor those that apply a
    hole (IdTag.hole_parens), nor those of a label, which is a name without them,
    nor those around code of another sort, which are what is read at that sort,
+   nor those that keep a sum entry from declaring a constructor,
    nor those around a tuple with a `_`, which without them makes a call a partial
    one (`f((_, 1))`), nor those around nothing, `(  )`, whose text without them
    is a space. Patterns keep theirs: without them some have no spelling
@@ -1079,6 +1168,23 @@ let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
   let kept = ref(Id.Set.empty);
   let keep = id => kept := Id.Set.add(kept^, id);
   let groups = id => Id.Set.mem(grouping^, id) && !Id.Set.mem(kept^, id);
+  /* In + (A), + (A(t)) and + (A)(t), parentheses on the entry
+     or its head keep it from declaring a constructor. Only the
+     remaining parentheses group the types inside that entry. */
+  let keep_entry = (v: ConstructorMap.variant(Typ.t)) =>
+    switch (v) {
+    | Variant(_) => ()
+    | BadEntry(t) =>
+      let head =
+        switch (Typ.written_term(Typ.strip_wrappers(t))) {
+        | TypParamAp(head, _) => head
+        | _ => t
+        };
+      if (Option.is_some(Typ.var_of(Typ.strip_wrappers(head)))) {
+        keep(Typ.rep_id(t));
+        keep(Typ.rep_id(head));
+      };
+    };
   Exp.map_term(
     /* what stands where a label should be shares its ids */
     ~f_label=
@@ -1099,69 +1205,25 @@ let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
         | e => e
         },
     ~f_typ=
-      (continue, t) =>
-        switch (continue(t)) {
-        /* In `typfun : (A) -> 1`, the parentheses make A a type
-           pattern inside the type's hole. Bare, it would be a type. */
-        | {
-            term:
-              Parens({
-                term: Unknown(Hole(EmptyHole | MultiHole([_]))),
-                _,
-              }),
-            _,
-          } as t => t
-        | { term: Parens(inner), _ } as t when groups(Typ.rep_id(t)) => inner
-        | t => t
-        },
+      (continue, t) => {
+        switch (Typ.written_term(t)) {
+        | Sum(entries) => List.iter(entries, ~f=keep_entry)
+        | _ => ()
+        };
+        let t = continue(t);
+        switch (Typ.written_term(t)) {
+        | Parens(inner) =>
+          switch (Typ.written_term(inner)) {
+          /* In `typfun : (A) -> 1`, the parentheses make A a type
+             pattern inside the type's hole. Bare, it would be a type. */
+          | Unknown(Hole(EmptyHole | MultiHole([_]))) => t
+          | _ => groups(Typ.rep_id(t)) ? inner : t
+          }
+        | _ => t
+        };
+      },
     e,
   );
-};
-
-/* An entry of a sum with a space before its argument, `A (Int)`.
-   MakeTerm.parse_sum_term collapses `TypParamAp(Var(A), Int)` into
-   `Variant(A, ann, Some(Int))`, which has no slot for secondary between the
-   constructor name and its `(`. Outside a sum (`F (Int)`), `TypParamAp` keeps
-   that secondary and must still round-trip exactly. */
-let rec has_spaced_entry = (seg: Segment.t): bool => {
-  let is_sum_plus = (p: Piece.t) =>
-    switch (p) {
-    | Tile({ form: Compound(Plus | SumSingle), sort: Typ, _ }) => true
-    | Tile(_)
-    | Grout(_)
-    | Secondary(_)
-    | Projector(_) => false
-    };
-  let is_name_tile = (p: Piece.t) =>
-    switch (p) {
-    | Tile({ children: [], shards: [0], _ } as t) =>
-      let tok = Tile.token(t, 0);
-      Token.is_ctr(tok) || Token.is_var(tok);
-    | Tile(_)
-    | Grout(_)
-    | Secondary(_)
-    | Projector(_) => false
-    };
-  let rec has_spaced_argument = (seg: Segment.t) =>
-    switch (seg) {
-    | [name, Secondary(_), ...rest] when is_name_tile(name) =>
-      switch (List.drop_while(rest, ~f=Piece.is_secondary)) {
-      | [Tile({ form: Compound(Ap), sort: Typ, _ }), ..._] => true
-      | _ => has_spaced_argument(rest)
-      }
-    | [_, ...rest] => has_spaced_argument(rest)
-    | [] => false
-    };
-  List.exists(seg, ~f=is_sum_plus)
-  && has_spaced_argument(seg)
-  || List.exists(seg, ~f=(p: Piece.t) =>
-       switch (p) {
-       | Tile(t) => List.exists(t.children, ~f=has_spaced_entry)
-       | Grout(_)
-       | Secondary(_)
-       | Projector(_) => false
-       }
-     );
 };
 
 /* An `=` after an ascription that is not in parentheses takes all before it for
@@ -1286,17 +1348,12 @@ module Excused = {
       ~maximum=15,
       "prints excused for added parentheses before a label's =",
     );
-  let spaced =
-    QuickAndSlow.aim(
-      ~maximum=15,
-      "exact prints excused for lacking a sum entry's space",
-    );
   let ungrouped =
     QuickAndSlow.aim(
       ~maximum=60,
       "printed only with their own parentheses, for what is no type in a type",
     );
-  let aims = [called, labeled, spaced, ungrouped];
+  let aims = [called, labeled, ungrouped];
   let two_lacking = two_forms_lacking();
 };
 /* Counts a case that is one, and says so. */
@@ -1320,7 +1377,7 @@ let has_no_type_in_type = (e: Language.Exp.t): bool => {
     Exp.map_term(
       ~f_typ=
         (continue, t) => {
-          switch (t.term) {
+          switch (Typ.written_term(t)) {
           | Unknown(Hole(MultiHole(pieces)))
               when List.exists(pieces, ~f=p => Option.is_none(Any.is_typ(p))) =>
             found := true
@@ -1406,17 +1463,15 @@ let broken_promise =
   };
   let exactly = () => {
     let exact = Test_ExpToSegment.exp_to_segment_roundtrip(e);
-    excused(Excused.spaced, has_spaced_entry(seg))
-      ? None
-      : first_broken(
-          exact,
-          [
-            (
-              "an exact print is the text",
-              () => Promise.exact_print_is_the_text(seg, exact),
-            ),
-          ],
-        );
+    first_broken(
+      exact,
+      [
+        (
+          "an exact print is the text",
+          () => Promise.exact_print_is_the_text(seg, exact),
+        ),
+      ],
+    );
   };
   let programs =
     if (!regrouped || excused(Excused.ungrouped, has_no_type_in_type(e))) {
@@ -1473,25 +1528,6 @@ let nested_signs =
       None,
       broken_piece_promise("1 : (f !!! 1) -> Bool"),
     )
-  );
-
-let spaced_type_ap_not_excused =
-  Alcotest.test_case(
-    "spaced type application outside a sum is not excused and keeps its space",
-    `Quick,
-    () => {
-      let seg = typed("1 : F (Int)");
-      Alcotest.(check(bool))(
-        "not excused as spaced sum entry",
-        false,
-        has_spaced_entry(seg),
-      );
-      Alcotest.(check(option(string)))(
-        "passes all promises without excuses",
-        None,
-        broken_promise(~excusing=false, seg),
-      );
-    },
   );
 
 let printed_programs =
@@ -1628,13 +1664,55 @@ let items_on_lines =
     "items on lines of their own come back with a `;` and nothing else",
     `Quick,
     () =>
-    List.iter(["a\ny}", "{ a\ny }", "{ let a = 1\nlet b = 2 }"], ~f=text =>
+    List.iter(
+      [
+        "a\ny}",
+        "{ a\ny }",
+        "{ let a = 1\nlet b = 2 }",
+        "{a;{b\nc}}",
+        "{[c\na}",
+        "{[c\na: ,:}",
+        "1 : {let a : Int\nlet b : Int}",
+      ],
+      ~f=text =>
       Alcotest.(check(pair(option(string), option(pair(string, string)))))(
         text,
         (None, None),
         (lost_in_walk(typed(text)), UnfinishedPrints.broken(text)),
       )
     )
+  );
+
+let misplaced_separator =
+  Alcotest.test_case(
+    "A newline after an operator does not end an item",
+    `Quick,
+    () => {
+      let semi =
+        List.hd_exn(EditingPrelude.find_tiles(Tile.is_semi, typed(";")));
+      let add_semi = term =>
+        Test_ExpToSegment.exp_to_segment_roundtrip(term)
+        |> Segment.map_deep(
+             List.concat_map(~f=p =>
+               switch (Piece.token_of(p)) {
+               | Some("1") => [p, Piece.Tile(semi)]
+               | Some(_)
+               | None => [p]
+               }
+             ),
+           );
+      let seg = typed("{let x=1+\n2}");
+      Alcotest.(check(option(string)))(
+        "unchanged",
+        None,
+        lost_in_walk(seg),
+      );
+      Alcotest.(check(bool))(
+        "reject the extra semicolon",
+        true,
+        Option.is_some(lost_in_walk(~print=add_semi, seg)),
+      );
+    },
   );
 
 let labels_in_a_signature =
@@ -1662,6 +1740,9 @@ let kept_promises =
           )
         ),
     [
+      "1 : F (Int)",
+      "1 : (+ A (Int))",
+      "1 : [+A\n\n(Int)]",
       "x x.a -> x.a",
       "let ( x = ( x.a , b",
       "let x = 1 x , 2",
@@ -1736,6 +1817,18 @@ let kept_promises =
       "{ module M = (a => ?) }",
       "1 : { let x; -> ? }",
       "{ ?; ? }",
+      /* A parenthesized name is a bad sum entry. */
+      ":(+(a))",
+      "type t = (A(Int)) + B in 1",
+      "{ type t = + (A)(Int) }",
+      /* The last = belongs to a piece read outside the type. */
+      "{ type == && = () }",
+      "{ type t = a = && = () }",
+      "x:{ type t = = :: = () }",
+      "{ type == = && = () }",
+      /* The field now has parentheses of its own on the first print. */
+      ":[a=debug in]",
+      ":[a=,b=theorem = in]",
       /* The pieces of an item's hole group as those of any other. */
       "{ type t = 1 = ( Int a.b ) ; x }",
       "{ type u = a |> rec u -> a; let x = 1 }",
@@ -1809,8 +1902,7 @@ let kept_promises =
     ],
   );
 
-/* Faults that are left, each with its text. Dev has them too, but for the space
-   in a sum's entry, which only an exact print is asked for. Such a test passes while a print
+/* Faults that are left, each with its text. Such a test passes while a print
    of the program breaks a promise: once none does, take it out, and with it what
    the laws excuse or leave out for it. */
 let known_to_fail =
@@ -1831,7 +1923,6 @@ let known_to_fail =
         "added parentheses before a label's =",
         "x == y !: fun z -> z : A = 1",
       ),
-      ("a space in a sum's entry", "1 : (+ A (Int))"),
       /* What has_no_type_in_type leaves out */
       ("no type in a type, a sign", "{ type t = (a && - b) ; x }"),
       ("no type in a type, items", "{ type t = a == b = (c ; d) ; x }"),
@@ -2147,9 +2238,15 @@ let tests = [
   (
     "Round-Trip: Printed Programs",
     [stray_operators, ...needed_parentheses @ kept_promises]
-    @ [items_on_lines, labels_in_a_signature, ...known_to_fail]
+    @ [
+      items_on_lines,
+      misplaced_separator,
+      labels_in_a_signature,
+      ...known_to_fail,
+    ]
     @ Unfinished.tests
-    @ [nested_signs, spaced_type_ap_not_excused, ...sign_runs]
+    @ [nested_signs, ...sign_runs]
+    @ leading_plus
     @ printed_programs
     @ finished_beginnings
     @ unfinished_programs,
@@ -2162,3 +2259,143 @@ let tests = [
     ],
   ),
 ];
+
+/* Closed, terminating programs. Compose the body of a function called
+   with different arguments, then vary its surroundings independently.
+   Several subterms end at one token (the rightmost operand). */
+let drawer_call_inputs =
+  QCheck.Gen.(
+    triple(int_bound(10), list_size(int_bound(2), int_bound(17)), bool)
+  );
+
+let call_twice = (~goal=?, n, ops) => {
+  let body =
+    List.fold(ops, ~init="x", ~f=(e, k) =>
+      switch (k mod 6) {
+      | 0 => "(" ++ e ++ ") * 2"
+      | 1 => "let x = x + 1 in " ++ e
+      | 2 => "if x == 0 then 3 else " ++ e
+      | 3 => "(" ++ e ++ " : Int)"
+      | 4 => "let h = fun y -> y + x in h(" ++ e ++ ")"
+      | _ => e ++ " - " ++ Int.to_string(k)
+      }
+    );
+  let inside =
+    Option.value_map(goal, ~default="", ~f=g =>
+      "theorem local = " ++ g ++ " in\n"
+    );
+  "let f = fun x -> "
+  ++ inside
+  ++ body
+  ++ " + 1 in\n"
+  ++ "f("
+  ++ Int.to_string(n)
+  ++ ") + f("
+  ++ Int.to_string(n + 1)
+  ++ ")";
+};
+
+let drawer_calls =
+  QCheck.Gen.map(
+    ((n, ops, proof)) => {
+      let goal = proof ? Some(n mod 2 == 0 ? "1 == 1" : "x == x") : None;
+      call_twice(~goal?, n, ops);
+    },
+    drawer_call_inputs,
+  );
+
+let drawer_programs =
+  QCheck.make(
+    ~print=Fn.id,
+    QCheck.Gen.(
+      map(
+        ((calls, prefix, tail)) => {
+          let body =
+            switch (tail) {
+            | 0 => "{ " ++ calls ++ "; let x = 2 }"
+            | 1 => "module M = { let n = " ++ calls ++ " } in M.n"
+            | 2 => "let n = " ++ calls ++ " in test n == n end; (n, n + 1)"
+            | 3 => "let n = " ++ calls ++ " in\n[n, n + 1]"
+            | 4 => "let n = " ++ calls ++ " in\nn < 2"
+            | 5 => "let n = " ++ calls ++ " in\nif n < 2 then \"a\" else \"b\""
+            | 6 => "let n = " ++ calls ++ " in\ntheorem a =\n n == n in n"
+            | _ => calls
+            };
+          switch (prefix) {
+          | 0 => "theorem one = 1 == 1 in\n" ++ body
+          | 1 => "hide $e in\n" ++ body
+          | 2 => "theorem a = true in theorem b = true in\n" ++ body
+          | _ => body
+          };
+        },
+        triple(drawer_calls, int_bound(5), int_bound(7)),
+      )
+    ),
+  );
+
+/* A proof before complete and unfinished items. Keep the blank lines, open
+   delimiters and literal projectors when moving the caret into the proof. */
+let proof_programs = {
+  let outer = (items, tail) =>
+    "module M = {\n" ++ items ++ "\n} in\n" ++ tail;
+  let bodies = [|
+    "let a = 1 in\nlet b = 2 in\na + b",
+    "let a = (1,2) in\n#hello#\n\nlet b = ",
+    "let a = ^^slider(42) in\n\nlet b = ^^fold(a) in\nb",
+    "let x = [1, 2] in\nlet y = (x",
+    "let f = fun x -> x in\nf(2) + 3 * 4",
+    "let a = 1 in\n#hi#\n\nlet b = (a + 1) in\n",
+    outer("  theorem one = 1 == 1 in 1;\n  let x = 2", "M.x"),
+    "theorem ok = 1 == 1 in\nlet n = 1 in\nn",
+    outer("  let a = 1;\n  #hi#\n\n  let b = 2 in b", "M.a"),
+    outer("  let a = 1;\n  let b = ", "M.a"),
+    outer("  let x = ^^slider(42);\n  let y = 2", "M.x"),
+    outer("  let a = 1\n  let b = 2", "M.b"),
+    outer(
+      "  module N = {\n    let x = 1;\n    let y = 2\n  };\n  3",
+      "M.N.x",
+    ),
+    outer("  let a = 1;\n\n  #a\nb#\n  let b = 2;", "M.a"),
+    "case x\n| 1 => 2\n| y => ",
+    "module M = {\n  let x = 1;\n  let y = (2",
+  |];
+  Array.map(bodies, ~f=body => "theorem two = 2 == 2 in\n" ++ body ++ "\n");
+};
+
+let proof_edits =
+  edits_of(proof_programs)
+  |> QCheck.set_print(((i, left, edits)) =>
+       Printf.sprintf(
+         "%s\n%d left, %s",
+         proof_programs[i],
+         left,
+         show_actions(edits),
+       )
+     );
+
+/* Choose no probes explicitly. A uniform 30-bit mask almost never
+   leaves a whole program empty. The other masks still cover every subset
+   of the first 30 sites in source order, independent of UUIDs. */
+let drawer_cases =
+  QCheck.(
+    triple(
+      drawer_programs,
+      oneof_weighted(
+        ~print=Print.int,
+        [(1, always(0)), (4, int_bound(0x3fffffff))],
+      ),
+      int_bound(255),
+    )
+  );
+let drawer_sites = (z: Zipper.t) => {
+  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let (info, _) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  Segment.ids(Zipper.zip(z))
+  |> List.stable_dedup(~compare=Id.compare)
+  |> List.filter(~f=id => Option.is_some(Statics.Map.lookup_exp(id, info)));
+};
+let probes = (z, ids) => {
+  let entry = Refractors.mk_entry(~model=ProbeProj.tail_model, Probe);
+  Zipper.update_manuals(_ => List.map(ids, ~f=id => (id, entry)), z);
+};
