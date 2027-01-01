@@ -986,6 +986,8 @@ and as_argument = (s, p: path) =>
       }
     | None => p
     };
+  /* Without a product type there are no fields to expand. Keep the path as a
+     whole. */
   | _ => p
   }
 and arguments
