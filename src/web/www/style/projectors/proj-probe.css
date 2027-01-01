@@ -559,6 +559,8 @@ body.sample-resizing * {
   outline: 1.5px solid var(--border-error);
 }
 
+/* Drawer tokens use --text-strong, which falls below 4.5:1 on
+ * --sample-focus-keyboard-bg in light (4.12:1) and dark (2.93:1). */
 .projector.probe.indicated
   .live-offside:not(.drawer-mode):focus
   .sample
