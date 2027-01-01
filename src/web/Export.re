@@ -51,7 +51,6 @@ let mk_all = (~core_settings, ~instructor_mode, ~log) => {
 let to_json = all => ExportFormat.write(yojson_of_all(all));
 let read = (file, decode) =>
   ExportFormat.read(json => decode(all_of_yojson(json)), file);
-let parse_all = file => read(file, Fn.id);
 
 let export_all = (~settings, ~instructor_mode, ~log) =>
   mk_all(~core_settings=settings, ~instructor_mode, ~log) |> to_json;
@@ -100,4 +99,4 @@ let import_all =
   import_log(all.log);
 };
 
-let import_just_log = file => parse_all(file).log;
+let import_just_log = file => read(file, all => all.log);
