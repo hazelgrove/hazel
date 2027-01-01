@@ -986,30 +986,39 @@ module Update = {
         let scratchpad = List.nth_exn(model.scratchpads, model.current);
         switch (scratchpad.kind) {
         | Code({ agent, _ }) =>
-          let new_data =
+          switch (
             data
             |> Sexplib.Sexp.of_string
             |> CellEditor.Model.persistent_of_sexp
-            |> CellEditor.Model.unpersist(~settings=settings.core);
-
-          let scratchpads =
-            ListUtil.put_nth(
-              model.current,
-              {
-                ...scratchpad,
-                kind:
-                  Code({
-                    editor: new_data,
-                    agent,
-                  }),
-              },
-              model.scratchpads,
+            |> CellEditor.Model.unpersist(~settings=settings.core)
+          ) {
+          | new_data =>
+            let scratchpads =
+              ListUtil.put_nth(
+                model.current,
+                {
+                  ...scratchpad,
+                  kind:
+                    Code({
+                      editor: new_data,
+                      agent,
+                    }),
+                },
+                model.scratchpads,
+              );
+            {
+              ...model,
+              scratchpads,
+            }
+            |> Updated.return;
+          /* Exceptions are an open type: any parse or format failure leaves
+             the current scratchpad intact. */
+          | exception _ =>
+            prerr_endline(
+              "Cannot import Hazel scratchpad. Expected current editor format.",
             );
-          {
-            ...model,
-            scratchpads,
+            model |> return_quiet;
           }
-          |> Updated.return;
         | Drv(_) => model |> return_quiet
         };
       };

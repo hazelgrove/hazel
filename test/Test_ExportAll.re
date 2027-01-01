@@ -664,6 +664,40 @@ let tests = (
       reject_old_editors,
     ),
     test_case(
+      "importing an incompatible scratchpad keeps the current one",
+      `Quick,
+      () => {
+        let orig =
+          ScratchMode.Model.{
+            current: 0,
+            scratchpads: [
+              ScratchMode.Scratchpad.mk_code(
+                ~name="Scratchpad 1",
+                ~editor=
+                  CellEditor.Model.mk(
+                    Haz3lcore.Editor.Model.mk(
+                      ~root=Exp,
+                      Test_TailProbe.zipper("1 + 2"),
+                    ),
+                  ),
+                (),
+              ),
+            ],
+          };
+        let res =
+          ScratchMode.Update.update(
+            ~settings=Settings.Model.init,
+            ~schedule_action=_ => (),
+            ~is_documentation=false,
+            FinishImportScratchpad(
+              Some("((editor (zipper ())) (result ()))"),
+            ),
+            orig,
+          );
+        check_current("Scratchpad 1", "1 + 2", res.model);
+      },
+    ),
+    test_case(
       "Share on a derivation slide removes the share params",
       `Quick,
       share_params_need_text,
