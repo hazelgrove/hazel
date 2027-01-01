@@ -6628,7 +6628,22 @@ and upat_to_info_map =
             upat,
           );
         IdTagged.mk_internal(ids, term);
-      | _ => IdTagged.derived(~salt, id, term)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Wild
+      | Atom(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Qualified(_)
+      | Cons(_)
+      | Tuple(_)
+      | LabelLit(_)
+      | Parens(_)
+      | Projector(_)
+      | Ap(_)
+      | TypeParams(_)
+      | Asc(_) => IdTagged.derived(~salt, id, term)
       };
     };
     /* In a tuple of each inner label */
