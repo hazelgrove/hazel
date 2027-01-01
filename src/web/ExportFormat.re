@@ -34,6 +34,8 @@ let read = (decode, file) =>
     |> unwrap
     |> decode
   ) {
+  /* Exceptions are open. Any decoder failure here leaves the file unreadable,
+     so refuse it before the caller starts applying changes. */
   | _ => raise(Refused)
   };
 
