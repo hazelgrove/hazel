@@ -321,11 +321,29 @@ let replay_timeline = () => {
         Editors(target.action(LoadTimelineSegment(segment, 2))),
       ),
       (time +. 2., Editors(target.action(RestoreOriginal))),
+      (
+        time +. 3.,
+        Editors(target.action(SetToolEnabled("expand", false))),
+      ),
+      (
+        time +. 4.,
+        Editors(target.action(SetToolsInCategoryEnabled("View", true))),
+      ),
+      (
+        time +. 5.,
+        Editors(target.action(ToggleToolsViewExpanded("View"))),
+      ),
+      (
+        time +. 6.,
+        Editors(
+          target.action(ChatSystemAction(SaveTextBoxContent("draft"))),
+        ),
+      ),
     ];
   };
   let actions =
     entries(1., Scratch, Scratch(scratch_model()))
-    @ entries(4., Documentation, Documentation(scratch_model()));
+    @ entries(8., Documentation, Documentation(scratch_model()));
   let log = Log.Entry.sexp_of_s(actions) |> Sexplib.Sexp.to_string;
   let data =
     Export.export_all(
@@ -371,7 +389,33 @@ let replay_timeline = () => {
     let text = (m: Logged.Model.t) =>
       CellEditor.Model.to_string(panel(m.current.current.editors).editor);
     check(string, "restore original", text(before), text(restored));
-    restored;
+    let tools = (m: Logged.Model.t) =>
+      panel(m.current.current.editors).agent;
+    let disabled = step(NextLog, restored);
+    let enabled = step(NextLog, disabled);
+    let expanded = step(NextLog, enabled);
+    let off = m =>
+      List.mem(
+        tools(m).prompting.disabled_tool_names,
+        "expand",
+        ~equal=String.equal,
+      );
+    check(bool, "disable one tool", true, off(disabled));
+    check(bool, "enable category", false, off(enabled));
+    check(
+      list(string),
+      "expand category",
+      ["View"],
+      tools(expanded).tools_view_expanded,
+    );
+    let draft = step(NextLog, expanded);
+    check(
+      string,
+      "restore draft",
+      "draft",
+      tools(draft).chat_system.ui.current_text_box_content,
+    );
+    draft;
   };
   let done_ = replay |> check_edit(Scratch) |> check_edit(Documentation);
   check(int, "all entries replayed", 0, List.length(done_.future_log));

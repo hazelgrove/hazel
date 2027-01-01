@@ -31,7 +31,7 @@ module Update = {
   type t = History.Update.t;
 
   /* Import recreates Scratch and Documentation slides with fresh IDs.
-     Direct editor commands came from the panel visible at this step.
+     Direct commands with no chat ID came from the panel visible at this step.
      Replies and worker callbacks must keep their original ownership. */
   let replay_action = (editors: Editors.Model.t, action: t): t =>
     switch (editors, action) {
@@ -44,7 +44,15 @@ module Update = {
               (
                 LoadTimelineSegment(_) | RestoreOriginal |
                 LoadSegmentIntoEditor(_) |
-                SetActiveTimelineNode(_)
+                SetActiveTimelineNode(_) |
+                SetToolEnabled(_) |
+                SetToolsInCategoryEnabled(_) |
+                ToggleToolsViewExpanded(_) |
+                StopAgenticLoop |
+                ChatSystemAction(
+                  NewChat(_) | SwitchScreen(_) | SaveTextBoxContent(_) |
+                  SlashMenuAdjustSelection(_),
+                )
               ) as command,
             ),
           ),
@@ -54,12 +62,12 @@ module Update = {
       | Available(target) => Editors(target.action(command))
       | Excluded(_) => action
       }
-    /* Only direct editor commands need a fresh panel address. */
+    /* Chat and request IDs belong to the original session. */
     | _ => action
     };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  let update =
+  let apply =
       (
         ~import_log,
         ~get_log_and,
@@ -241,6 +249,15 @@ module Update = {
           replay_messages: model.replay_messages,
         },
       };
+    };
+
+  /* Both log replay and Import All enter here. On an unsupported format
+     the current page, its history and the replay cursor stay intact. */
+  let update = (~import_log, ~get_log_and, ~schedule_action, action, model) =>
+    try(apply(~import_log, ~get_log_and, ~schedule_action, action, model)) {
+    | Export.Unsupported_format(message) =>
+      Js_of_ocaml.Dom_html.window##alert(Js_of_ocaml.Js.string(message));
+      return_quiet(model);
     };
 
   let calculate =
