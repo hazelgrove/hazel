@@ -183,7 +183,9 @@ module Update = {
         }
         |> return_quiet
       | ClearLog =>
-        Log.DB.clear_and(() => ());
+        Log.DB.clear_and(() => schedule_action(Globals(Log(LogCleared))));
+        model |> return_quiet;
+      | LogCleared =>
         {
           ...model,
           future_log: [],
@@ -193,7 +195,7 @@ module Update = {
             ...model.replay_messages,
           ],
         }
-        |> return_quiet;
+        |> return_quiet
       }
     | action =>
       let current =

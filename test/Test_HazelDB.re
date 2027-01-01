@@ -704,17 +704,50 @@ let rejected_put = (hidden, ()) =>
     );
   });
 
-let aborted_log_clear = () =>
+let panel_clear = (abort, ()) =>
   with_transaction((opened, request, settle) => {
-    let imported = ref(false);
+    let actions = ref([]);
+    let update =
+      Logged.Update.update(
+        ~import_log=ignore, ~get_log_and=ignore, ~schedule_action=action =>
+        actions := [action, ...actions^]
+      );
+    let initial = Test_LivePage.wrap(OneLessonPage.first()).model;
+    let entries: Log.Entry.s = [(4., Globals(Undo)), (4., Globals(Redo))];
+    let model = {
+      ...initial,
+      future_log: entries,
+    };
     LogCount.set(2);
-    Log.DB.clear_and(() => imported := true);
+    let pending = update(Globals(Log(ClearLog)), model).model;
     opened();
     request("onsuccess");
-    settle("onabort");
-    check(bool, "no import", false, imported^);
-    check(int, "old log count", 2, LogCount.get());
-    check(bool, "warning", true, Poly.equal(HazelDB.status(), WriteFailed));
+    check(list(string), "no premature message", [], pending.replay_messages);
+    check(int, "still replayable", 2, List.length(pending.future_log));
+    check(int, "still pending", 0, List.length(actions^));
+    if (abort) {
+      settle("onabort");
+      check(int, "no success", 0, List.length(actions^));
+      check(int, "old log count", 2, LogCount.get());
+      check(
+        bool,
+        "warning",
+        true,
+        Poly.equal(HazelDB.status(), WriteFailed),
+      );
+    } else {
+      settle("oncomplete");
+      check(int, "one confirmation", 1, List.length(actions^));
+      let cleared = update(List.hd_exn(actions^), pending).model;
+      check(
+        list(string),
+        "confirmed",
+        ["Cleared all log entries"],
+        cleared.replay_messages,
+      );
+      check(int, "replay cleared", 0, List.length(cleared.future_log));
+      check(int, "count cleared", 0, LogCount.get());
+    };
   });
 
 let rejected_clear = () =>
@@ -863,7 +896,8 @@ let tests = [
   (
     "HazelDB.open",
     [
-      test_case("aborted log clear", `Quick, aborted_log_clear),
+      test_case("aborted log clear", `Quick, panel_clear(true)),
+      test_case("committed log clear", `Quick, panel_clear(false)),
       test_case("rejected clear", `Quick, rejected_clear),
       test_case("rejected put", `Quick, rejected_put(false)),
       test_case("rejected after hiding", `Quick, rejected_put(true)),
