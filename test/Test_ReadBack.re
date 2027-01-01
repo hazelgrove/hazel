@@ -1765,6 +1765,27 @@ let tests = [
             false,
             same_outside_argument_holes(with_hole, bad_b),
           );
+          let nullary_a =
+            Option.value_exn(Typed.read("(w (1, 2), f())"));
+          let unit_b =
+            Option.value_exn(Typed.read("(w(1, 2), f(()))"));
+          let nullary_with_hole =
+            Exp.map_term(
+              ~f_exp=
+                (continue, e) =>
+                  switch (e.term) {
+                  | Ap(Forward, { term: Var("w"), _ } as f, arg) =>
+                    Exp.fresh(MultiHole([Exp(f), Exp(arg)]))
+                  | _ => continue(e)
+                  },
+              nullary_a,
+            );
+          check(
+            bool,
+            "nullary application vs explicit unit argument is caught",
+            false,
+            same_outside_argument_holes(nullary_with_hole, unit_b),
+          );
         },
       ),
       test_case(
