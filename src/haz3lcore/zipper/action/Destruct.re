@@ -325,11 +325,21 @@ let char_on = (d: Direction.t, z: t): option(string) => {
 let transpose_across = (z, ~root) => {
   let* left_c = char_on(Left, z);
   let* right_c = char_on(Right, z);
-  let* (z1, _) = destruct(Left, z, ~root);
-  let* (z2, _) = destruct(Right, z1, ~root);
-  /* Settling the temporary gap would merge the neighbors and discard
-     their IDs before the swapped characters separate them again. */
-  Settle.type_text(~auto_indent=false, [right_c, left_c], z2, ~root);
+  switch (z.caret, Zipper.neighbor_token(Right, z)) {
+  | (Outer, Some(t)) when Token.length(t) > 1 =>
+    /* Move the first character around its left neighbor. Putting it
+       back beside its suffix before the swap would take the suffix's ID. */
+    let* (z, _) = destruct(Right, z, ~root);
+    let* z = Move.by_char(Left, z);
+    let* z = Settle.type_text(~auto_indent=false, [right_c], z, ~root);
+    Move.by_char(Right, z);
+  | (Outer | Inner(_), None | Some(_)) =>
+    let* (z1, _) = destruct(Left, z, ~root);
+    let* (z2, _) = destruct(Right, z1, ~root);
+    /* Settling the temporary gap would merge the neighbors and discard
+       their IDs before the swapped characters separate them again. */
+    Settle.type_text(~auto_indent=false, [right_c, left_c], z2, ~root);
+  };
 };
 
 let transpose = (z: t, ~root): option(t) =>

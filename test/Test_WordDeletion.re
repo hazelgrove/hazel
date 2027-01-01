@@ -711,31 +711,28 @@ let follow_law = {
   );
 };
 
-/* Transposition keeps the probe on the surviving token at the start. */
+/* Transposition keeps the probe on the surviving token. */
 let transpose_probe = (text, left, expected, kept) => {
   let z =
     Test_Editing.perform(
       Zipper.init(),
       [Paste(text), ...Test_Editing.mv_l(left)],
     );
-  let first_id = z => {
-    let (at, id, token, _) = List.hd_exn(pieces(z));
-    Alcotest.(check(int))("initial offset", 0, at);
-    Alcotest.(check(bool))(
-      "manual probe on " ++ token,
-      true,
-      Zipper.has_manual(z, id),
-    );
+  let probed_id = z => {
+    let (_, id, token, _) =
+      List.find_exn(pieces(z), ~f=((_, id, _, _)) =>
+        Zipper.has_manual(z, id)
+      );
     (id, token);
   };
-  let (id, _) = first_id(z);
+  let (id, _) = probed_id(z);
   let after = Test_Editing.perform(z, [Transpose]);
   Alcotest.(check(string))(
     "caret",
     expected,
     Test_Editing.text_at_caret(after),
   );
-  let (now, token) = first_id(after);
+  let (now, token) = probed_id(after);
   Alcotest.(check(string))("probed text", kept, token);
   Alcotest.(check(bool))("original ID", true, id == now);
 };
@@ -750,7 +747,7 @@ let transpose_numbers = {
   QuickAndSlow.law(
     ~quick=4,
     ~count=60,
-    "Transposing the last digit past an operator preserves the probed prefix",
+    "Transposing a digit past an operator preserves the probed remainder",
     QCheck.make(~print=((n, op)) => n ++ "¦" ++ op ++ "4", cases),
     ((n, op)) => {
       let prefix = String.drop_suffix(n, 1);
@@ -759,6 +756,13 @@ let transpose_numbers = {
         2,
         prefix ++ op ++ String.suffix(n, 1) ++ "¦4",
         prefix,
+      );
+      let suffix = String.drop_prefix(n, 1);
+      transpose_probe(
+        "4" ++ op ++ "^^probe(" ++ n ++ ")",
+        String.length(n),
+        "4" ++ String.prefix(n, 1) ++ op ++ "¦" ++ suffix,
+        suffix,
       );
       true;
     },
@@ -795,6 +799,10 @@ let tests = (
       List.iter(["==", "++", "&&", "||"], ~f=op =>
         transpose_probe("^^probe(" ++ op ++ ")", 1, op ++ "¦", op)
       )
+    ),
+    Alcotest.test_case(
+      "transposing past a leading operator keeps the suffix probe", `Quick, () =>
+      transpose_probe("+^^probe(123)", 3, "1+¦23", "23")
     ),
     split_float,
     Alcotest.test_case("loaded quotes and joined graphemes", `Quick, () =>
