@@ -3638,7 +3638,32 @@ let same_path = (~same_type, a, b) => {
         )
       | (Path(Instantiate(f, x)), Path(Instantiate(g, y))) =>
         same(f, g) && same_type(x, y)
-      | _ => fast_equal(a, b)
+      | (
+          Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | TypeMember(_) |
+          List(_) |
+          Arrow(_) |
+          Sum(_) |
+          Prod(_) |
+          Deferral |
+          Label(_) |
+          Parens(_) |
+          Projector(_) |
+          TypParamAp(_) |
+          TypTuple(_) |
+          ProdProjection(_) |
+          ProdExtension(_) |
+          Rec(_) |
+          Poly(_) |
+          TypAbs(_) |
+          Sig(_) |
+          Path(
+            Select(_) | Call(_) | Instantiate(_) | Narrow(_) | Hidden(_) |
+            Literal(_) |
+            This,
+          ),
+          _,
+        ) =>
+        fast_equal(a, b)
       }
     );
   same(a, b);
