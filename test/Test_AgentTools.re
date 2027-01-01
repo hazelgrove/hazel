@@ -4697,6 +4697,40 @@ let rename_and_path_safety_tests = (
             Update(Pattern, "f", "f : poly p -> poly q -> ?"),
           ),
         );
+        expect_failure_mentioning(
+          "let f : (poly a -> ?, poly b -> ?) = (fun (x : a) -> x, fun (y : b) -> y) in f",
+          Update(Pattern, "f", "f : poly p -> poly q -> ?"),
+          ["same positions"],
+          "turning a tuple of polys into a curried poly",
+        );
+        expect_failure_mentioning(
+          "let (f : poly a -> ?, g : poly b -> ?) = (typfun t -> fun (x : t) -> x, typfun u -> fun (y : u) -> y) in (f, g)",
+          Update(Pattern, "(f, g)", "(f : poly p -> poly q -> ?, g : ?)"),
+          ["same positions"],
+          "moving a poly group across tuple entries",
+        );
+        expect_failure_mentioning(
+          "let f : (x=poly a -> a -> a, y=poly b -> b -> b) = (x=typfun t -> fun v -> v, y=typfun u -> fun w -> w) in f.x@<Int>(1)",
+          Update(
+            Pattern,
+            "f",
+            "f : (y=poly p -> p -> p, x=poly q -> q -> q)",
+          ),
+          ["same positions"],
+          "swapping tuple labels in an annotation",
+        );
+        check_rendered(
+          "renaming within tuple annotation entries",
+          "let f : (x= poly p -> p -> p, y= poly q -> q -> q) = (x= typfun t -> fun v -> v, y= typfun u -> fun w -> w) in f.x@<Int>(1)",
+          apply_and_render(
+            "let f : (x=poly a -> a -> a, y=poly b -> b -> b) = (x=typfun t -> fun v -> v, y=typfun u -> fun w -> w) in f.x@<Int>(1)",
+            Update(
+              Pattern,
+              "f",
+              "f : (x=poly p -> p -> p, y=poly q -> q -> q)",
+            ),
+          ),
+        );
       },
     ),
     test_case(

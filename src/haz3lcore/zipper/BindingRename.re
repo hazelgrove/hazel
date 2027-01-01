@@ -40,8 +40,8 @@ let variable_binding = ((x, place)) =>
 type slot_kind =
   | Value(int, Pat.position)
   | TypeArgument(int)
-  | Annotation(int)
-  | ReturnAnnotation(int)
+  | Annotation(list((int, option(Label.status))), int)
+  | ReturnAnnotation(list((int, option(Label.status))), int)
   | Type;
 
 let binding_slots = (info: Info.t) => {
@@ -52,15 +52,15 @@ let binding_slots = (info: Info.t) => {
   let types = (~kind=Type, bindings) =>
     List.map(bindings, ~f=b => (kind, b));
   let annotation = (~kind, t) =>
-    List.concat_mapi(
-      ImplicitQuantification.annotation_groups(t), ~f=(i, group) =>
+    List.concat_map(
+      ImplicitQuantification.annotation_groups(t), ~f=((path, i, group)) =>
       List.map(group, ~f=v =>
-        (kind(i), Option.bind(v, ~f=variable_binding))
+        (kind(path, i), Option.bind(v, ~f=variable_binding))
       )
     );
   let annotations = p =>
     annotation(
-      ~kind=i => Annotation(i),
+      ~kind=(path, i) => Annotation(path, i),
       ImplicitQuantification.written_type(p),
     );
   let values = p =>
@@ -87,7 +87,7 @@ let binding_slots = (info: Info.t) => {
       @ Option.value_map(
           ret,
           ~default=[],
-          ~f=annotation(~kind=i => ReturnAnnotation(i)),
+          ~f=annotation(~kind=(path, i) => ReturnAnnotation(path, i)),
         );
     | None => values_of(p) @ annotations(p)
     };

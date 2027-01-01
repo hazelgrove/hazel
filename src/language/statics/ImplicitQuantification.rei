@@ -94,8 +94,11 @@ let enter: (scope, Exp.t) => scope;
 let written_type: Pat.t => Typ.t;
 
 /* One group per outermost poly of an annotation or its tuple entries, in
-   source order. An unnamed parameter still takes a type argument. */
-let annotation_groups: Typ.t => list(list(option(variable)));
+   source order, with the entry index/label path and group index within that
+   entry. An unnamed parameter still takes a type argument. */
+let annotation_groups:
+  Typ.t =>
+  list((list((int, option(Label.status))), int, list(option(variable))));
 
 /* The ctx for the body of a written `typfun` that is checked against a `poly`
    with the binders [expected]: a variable of the annotation that the `typfun`

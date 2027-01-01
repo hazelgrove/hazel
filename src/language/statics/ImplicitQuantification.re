@@ -453,16 +453,32 @@ let rec outermost = (~site, ty: Typ.t) =>
   };
 
 /* A pattern edit pairs the written parameters before seeing which
-   parts of the definition need an implicit type function. */
-let rec annotation_groups = (ty: Typ.t): list(list(option(variable))) =>
-  switch (Typ.strip_wrappers(ty).term) {
-  | Prod(entries) =>
-    List.concat_map(entries, ~f=entry =>
-      annotation_groups(TupleEntry.value(entry))
-    )
-  /* Each entry has its own outermost quantifiers. */
-  | _ => outermost(~site=TPat.place_of_name, ty)
-  };
+   parts of the definition need an implicit type function. Keep each tuple
+   entry's position and label claim so parameters cannot move across entries
+   or between a tuple annotation and a curried poly. */
+let annotation_groups =
+    (ty: Typ.t)
+    : list(
+        (list((int, option(Label.status))), int, list(option(variable))),
+      ) => {
+  let rec go = (path, ty: Typ.t) =>
+    switch (Typ.strip_wrappers(ty).term) {
+    | Prod(entries) =>
+      List.concat_mapi(
+        entries,
+        ~f=(i, entry) => {
+          let label = TupleEntry.claim_status(Typ.label_claim(entry));
+          go([(i, label), ...path], TupleEntry.value(entry));
+        },
+      )
+    /* Each entry has its own outermost quantifiers. */
+    | _ =>
+      List.mapi(outermost(~site=TPat.place_of_name, ty), ~f=(i, group) =>
+        (path, i, group)
+      )
+    };
+  go([], ty);
+};
 
 /* What a pattern annotates its definition with. */
 let rec written_type = (p: Pat.t): Typ.t =>
