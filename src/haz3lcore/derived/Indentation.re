@@ -85,10 +85,7 @@ let split_at_rule = (rest: Segment.t): (Segment.t, Segment.t) => {
   let rec scan = (acc: Segment.t, xs: Segment.t) =>
     switch (xs) {
     | [] => (rest, [])
-    | [Piece.Tile(t), ..._] when Tile.is_case(t) && !Tile.has_end(Right, t) => (
-        rest,
-        [],
-      )
+    | [p, ..._] when Segment.is_open_case(p) => (rest, [])
     | [Tile(t), ..._] when is_rule_delimiter(t) => back_off(acc, xs)
     | [(Tile(_) | Secondary(_) | Grout(_) | Projector(_)) as p, ...xs] =>
       scan([p, ...acc], xs)
