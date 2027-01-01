@@ -643,6 +643,7 @@ class ManualTiming(unittest.TestCase):
     def test_waits_for_the_load_of_the_builds(self):
         for loads, waits in (([9, 5, 1, 1], 2), ([1, 1], 0)):
             with self.subTest(loads=loads), mock.patch.object(pr.time, "sleep") as sleep, \
+                    mock.patch.object(pr.time, "monotonic", return_value=0), \
                     mock.patch.object(os, "getloadavg",
                                       side_effect=[(load, 0, 0) for load in loads]):
                 pr.settle()
