@@ -1205,6 +1205,12 @@ let type_tests = (
       ~expect=None,
     ),
     tydi_loaded_test(
+      ~name=
+        "A parenthesized binder cannot introduce a type function in a value annotation",
+      ~code="let x : ab¦(a) -> a = ? in x",
+      ~expect=None,
+    ),
+    tydi_loaded_test(
       ~name="A type abstraction can have a parenthesized binder",
       ~code="type F = ab¦(a, b) -> (a -> b) in 0",
       ~expect=Some("s "),

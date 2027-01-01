@@ -160,7 +160,7 @@ let suggest_entry_labels =
 
 /* Before an arrow the apparent argument can be the binder of a type
    form. The parentheses must be immediately after the keyword. */
-let before_type_binder = (z: Zipper.t) => {
+let type_binder_arrow = (z: Zipper.t) => {
   let right = snd(z.relatives.siblings);
   let arrow = {
     let next = Segment.next_content(~skip=Segment.skip_secondary, right);
@@ -172,7 +172,7 @@ let before_type_binder = (z: Zipper.t) => {
     let* (_, p) = next(i + 1);
     Piece.is_tile(p);
   };
-  Option.exists(arrow, ~f=t => Tile.has_label_of(t, TypeArrow));
+  Option.filter(arrow, ~f=t => Tile.has_label_of(t, TypeArrow));
 };
 
 /* A label as it is completed. A type function or a constructor with a payload
@@ -246,15 +246,23 @@ let suggest = (~info_map, ~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
     | InfoTyp(_) when is_ap_head =>
       /* Prefer a callee that fits the written arguments. */
       let binders =
-        before_type_binder(z)
-          ? List.filter(
-              forms,
-              ~f=(s: TyDiSuggestion.t) => {
-                let keyword = String.rstrip(s.content);
-                fst(Form.Expansion.get(Typ, keyword)) == [keyword, "->"];
-              },
-            )
-          : [];
+        switch (type_binder_arrow(z)) {
+        | None => []
+        | Some(arrow) =>
+          /* The binder would replace the entire arrow. Its left operand
+             always expects a type, even in a higher-kinded alias body. */
+          let site =
+            Statics.Map.lookup_typ(arrow.id, info_map)
+            |> Option.value_map(~default=ci, ~f=info => Info.InfoTyp(info));
+          List.filter(
+            TyDiForms.suggest_leading(site),
+            ~f=(s: TyDiSuggestion.t) => {
+              let keyword = String.rstrip(s.content);
+              fst(Form.Expansion.get(Typ, keyword)) == [keyword, "->"];
+            },
+          )
+          |> List.sort(~compare=TyDiSuggestion.compare);
+        };
       suggest_witnesses(z) @ ctx_suggestions @ binders;
     | InfoExp(_)
     | InfoPat(_) =>
