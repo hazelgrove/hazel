@@ -1,7 +1,7 @@
 "use strict";
 const {execFileSync} = require("node:child_process");
 const {launchBrowser, shortcut} = require("./run_browser");
-const {laws} = require("./browser_laws");
+const {laws, noError} = require("./browser_laws");
 const shrink = require("./browser_shrink");
 const url = process.argv[2];
 const seed = Number(process.env.BROWSER_SEED ?? 4197);
@@ -53,7 +53,10 @@ async function settle(page) {
     }
     channel.port1.close();
     channel.port2.close();
-  });
+    return document.querySelector(".hsod,.error-msg")?.innerText ??
+      (document.querySelector("#main") ? null : document.querySelector("#page")?.innerText);
+  }).then(message => { if (message != null) page.errors.push(message); });
+  noError(page.errors);
 }
 
 async function mode(page, value) {
@@ -126,12 +129,35 @@ async function perform(page, step) {
   if (step.pause) await settle(page);
 }
 
+// Choose an editable student cell even if the preceding click was in a result
+// or the read-only prelude. Undo the probe before loading the saved program.
+async function probe(page, example) {
+  const cell = example.exercise
+    ? page.locator("#main .cell").filter({has: page.locator(".cell-caption strong",
+        {hasText: /^(Your Implementation|Lemmas \/ Scratch Space|Setup)$/i})})
+    : page.locator("#main");
+  const editor = cell.locator(".code-editor:not(.drops-edits)").first();
+  await editor.click({position: {x: 42, y: 10}});
+  await frames(page);
+  const read = () => editor.locator(":scope > .code-container > .code").evaluate(
+    e => e.textContent.replaceAll("\u200b", ""));
+  const digit = await read() === "7" ? "8" : "7";
+  await page.keyboard.press(shortcut("a"));
+  await frames(page);
+  await page.keyboard.press(digit);
+  await settle(page);
+  const actual = await read();
+  await page.keyboard.press(shortcut("z"));
+  await settle(page);
+  return [actual, digit];
+}
+
 async function run(page, example) {
   try {
     await start(page, example);
     for (const step of example.steps) await perform(page, step);
     await settle(page);
-    await laws(page, async () => {
+    await laws(page, () => probe(page, example), async () => {
       // Editors.SwitchMode loads the saved program through Store.load just
       // as boot does, with new statics and a new worker request.
       const current = await page.inputValue(".mode-name select");
@@ -141,12 +167,20 @@ async function run(page, example) {
       await settle(page);
     });
   } catch (e) {
+    if (page.errors.length) return {property: "noError", actual: page.errors, expected: []};
     return e.property ? e : {property: "driver", actual: e.stack};
   }
 }
 
 async function open(browser) {
   const page = await browser.newPage({permissions: ["clipboard-read", "clipboard-write"]});
+  page.errors = [];
+  page.on("pageerror", e => page.errors.push(e.message));
+  page.on("crash", () => page.errors.push("Page crashed"));
+  page.on("console", msg => {
+    if (msg.type() === "error" || /CrashHandling: Caught exception|ERROR: Exception/.test(msg.text()))
+      page.errors.push(msg.text());
+  });
   page.setDefaultTimeout(30000);
   await page.addInitScript(() => {window.__hazelBrowserTest = true});
   await page.goto(url);

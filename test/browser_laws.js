@@ -16,6 +16,16 @@ function freshLoad(edited, loaded) {
   requireThat("freshLoad", edited, loaded);
 }
 
+// The browser and Hazel report no crashes, including errors caught during rendering.
+function noError(errors) {
+  requireThat("noError", errors, []);
+}
+
+// Replacing the editor contents by typing one digit displays that digit.
+function takesInput(text, digit) {
+  requireThat("takesInput", text, digit);
+}
+
 // Read every editor separately, including repeated and empty results. Shards
 // use coordinates relative to the code, independent of the viewport scroll.
 function shown() {
@@ -46,12 +56,15 @@ function pending() {
     e => [title, e.closest(".cell")?.querySelector("strong")?.innerText, e.getAttribute("class")]);
 }
 
-async function laws(page, reload) {
+async function laws(page, probe, reload) {
+  noError(page.errors);
   finished(await page.evaluate(pending));
   const edited = await page.evaluate(shown);
+  takesInput(...await probe());
   await reload();
+  noError(page.errors);
   finished(await page.evaluate(pending));
   freshLoad(edited, await page.evaluate(shown));
 }
 
-module.exports = {laws};
+module.exports = {laws, noError};
