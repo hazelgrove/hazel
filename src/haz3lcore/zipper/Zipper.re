@@ -43,10 +43,10 @@ let hole_markers = (~protect, ~added=?, ()) => {
   let holes = ref(Id.Map.empty);
   let mark = (p: Piece.t) =>
     switch (p) {
-    | Grout({ shape: Convex, id, _ }) when protect(id) =>
-      holes := Id.Map.set(holes^, ~key=id, ~data=p);
+    | Grout(g) when Grout.is_protected_operand(~protect, g) =>
+      holes := Id.Map.set(holes^, ~key=g.id, ~data=p);
       Piece.Tile({
-        id,
+        id: g.id,
         form: Tok(Token.implicit_hole_marker),
         sort: Exp,
         shards: [0],

@@ -1621,7 +1621,7 @@ and regrout_affix =
       (p: Piece.t, (trim, r, tl)) => {
         switch (p) {
         | Secondary(w) => (Trim.cons_w(w, trim), r, tl)
-        | Grout({ shape: Convex, id, _ } as g) when protect(id) =>
+        | Grout(g) when Grout.is_protected_operand(~protect, g) =>
           place(p, Grout.shapes(g), trim, r, tl)
         | Grout(g) => (Trim.(merge(cons_g(g, trim))), r, tl)
         | Projector(pr) => place(p, ProjectorCore.shapes(pr), trim, r, tl)
