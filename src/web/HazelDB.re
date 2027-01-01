@@ -421,7 +421,8 @@ let encode_patch = (views, changes) => {
     |> List.partition_map(~f=((key, data)) =>
          switch (data.value, data.reconcile) {
          | (Some(v), Some((before, _))) => Second((key, before, v))
-         | _ => First((key, data.value))
+         | (Some(_), None)
+         | (None, None | Some(_)) => First((key, data.value))
          }
        );
   let bases = List.map(views, ~f=fingerprint(entries));
