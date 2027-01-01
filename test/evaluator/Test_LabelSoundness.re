@@ -2633,7 +2633,7 @@ let program_with_repeated: Gen.t(string) = {
     Printf.sprintf("let f = fun %s -> %s in f%s", matching, results, args),
     Printf.sprintf("%s in v", by_name),
     Printf.sprintf("%s in v.y", by_name),
-    Printf.sprintf("type T = %s in (? : T.y)", ty),
+    Printf.sprintf("type T = %s in (? : T..y)", ty),
     Printf.sprintf(
       "type T = + C%s in case C%s | C%s => %s end",
       ty,
