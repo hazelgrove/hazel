@@ -3135,14 +3135,17 @@ let derive_insertions =
   let ls = leaves(completed);
   /* a leaf that can carry an anchor from the given side */
   let anchor_of = (~right: bool, (l, orig): (leaf, bool)): option(Id.t) =>
-    if (!orig) {
-      None;
-    } else {
-      switch (l) {
-      | LPiece(Secondary(_))
-      | LPiece(Grout(_)) => None
-      | LPiece((Tile(_) | Projector(_)) as p) => Some(Piece.id(p))
-      | LShard(t, i) =>
+    switch (l) {
+    | LPiece(Secondary(_))
+    | LPiece(Grout(_)) => None
+    | LPiece((Tile(_) | Projector(_)) as p) =>
+      orig ? Some(Piece.id(p)) : None
+    | LShard(t, i) =>
+      switch (prefix_of(t, i)) {
+      /* A typed prefix is visible, also while the rest is an offer. */
+      | Some(sp) => Some(sp.token_id)
+      | None when !orig => None
+      | None =>
         /* A declaration can have given back its last delimiter. Its
            visible right edge is still the one in the original. */
         let os = Hashtbl.find(orig_ids, t.id) |> Option.value(~default=[]);
@@ -3150,11 +3153,8 @@ let derive_insertions =
           right
             ? !List.is_empty(os) && i == List.last_exn(os)
             : !List.is_empty(os) && i == List.hd_exn(os);
-        switch (prefix_of(t, i)) {
-        | Some(sp) => Some(sp.token_id)
-        | None => qualifies ? Some(t.id) : None
-        };
-      };
+        qualifies ? Some(t.id) : None;
+      }
     };
   let arr = Array.of_list(ls);
   let n = Array.length(arr);
@@ -3205,6 +3205,13 @@ let derive_insertions =
         | None => walkable(arr[j]) ? anchor_right(j + 1) : None
         }
       );
+  /* A delimiter before a typed prefix lands before that token, so the
+     prefix starts an offer of its own. */
+  let is_prefix = ((l, _): (leaf, bool)) =>
+    switch (l) {
+    | LShard(t, i) => Option.is_some(prefix_of(t, i))
+    | LPiece(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) => false
+    };
   /* runs: [start, stop) of consecutive synthesized leaves */
   let rec runs = (j: int, acc) =>
     if (j >= n) {
@@ -3212,8 +3219,9 @@ let derive_insertions =
     } else if (snd(arr[j])) {
       runs(j + 1, acc);
     } else {
-      let rec stop = k => k < n && !snd(arr[k]) ? stop(k + 1) : k;
-      let k = stop(j);
+      let rec stop = k =>
+        k < n && !snd(arr[k]) && !is_prefix(arr[k]) ? stop(k + 1) : k;
+      let k = stop(j + 1);
       runs(k, [(j, k), ...acc]);
     };
   runs(0, [])
@@ -3266,18 +3274,7 @@ let derive_insertions =
        } else {
          /* witness runs anchor at the absorbed, still-visible token */
          let witness_anchor =
-           List.init(b - a, ~f=k => a + k)
-           |> List.find_map(~f=j =>
-                switch (fst(arr[j])) {
-                | LShard(t, i) =>
-                  prefix_of(t, i)
-                  |> Option.map(~f=(sp: Language.IdTagged.IdTag.shard_prefix) =>
-                       sp.token_id
-                     )
-                | LPiece(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) =>
-                  None
-                }
-              );
+           is_prefix(arr[a]) ? anchor_of(~right=true, arr[a]) : None;
          switch (witness_anchor, anchor_left(a), anchor_right(b)) {
          | (Some(tok), _, _) =>
            Some({

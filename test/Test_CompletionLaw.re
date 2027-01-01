@@ -1267,6 +1267,8 @@ let unfinished = {
       ("", "?) x\na) ?", None),
       ("let x = (", "", Some(4)),
       ("type", "{let", None),
+      ("let x = 1 ", name ++ "}", None),
+      ("type t = ", "Int type t = Int " ++ name ++ "}", None),
     ]);
   let+ letter = oneof_list(["q", "z"]);
   (left, right, expected, letter);
@@ -1282,6 +1284,85 @@ let sequence_law =
     ),
     all_offers,
   );
+
+/* In whatever order the offers are accepted, each Tab preserves the preview. */
+let rec any_order = z =>
+  List.iter(Test_TabDispatch.positions(z), ~f=before =>
+    if (Option.is_some(CompletionQuery.tab_action(before))) {
+      let after = Order.perform(before, ApplyCompletion(Next));
+      same_preview(before, after);
+      any_order(after);
+    }
+  );
+
+/* A missing opener whose place depends on another offer, or an offer
+   beside a typed prefix. */
+let dependent_offers = {
+  open QCheck.Gen;
+  let* name = oneof_list(["x", "y", "a"]);
+  /* An alias gets only a body that can be a type. In
+     {if a then type t = Int 1} accepting the `in` moves the `else`,
+     with no opener missing. */
+  let* (definition, body) =
+    oneof([
+      pair(
+        oneof_list(["let x = 1", "module M = 1", "let f(a) = a"]),
+        oneof_list(["x", "1", "f(x)", "x + 1"]),
+      ),
+      return(("type t = Int", "x")),
+    ]);
+  let* around = oneof_list(["", "(", "if a then ", "(let y = 2 in ", "[1, "]);
+  oneof_list([
+    "fun " ++ name ++ "}",
+    "fun (" ++ name ++ "}",
+    "fun " ++ name ++ "\n" ++ definition ++ " in " ++ body ++ "}",
+    "fix " ++ name ++ "}",
+    "typfun " ++ name ++ "]",
+    "let f = fun " ++ name ++ "}",
+    around ++ definition ++ " " ++ body ++ "}",
+    definition ++ " " ++ definition ++ " " ++ body ++ "}",
+    "case|(=",
+    "case " ++ name ++ "|(=",
+  ]);
+};
+
+let order_law =
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=80,
+    "Tab preserves the preview in every order of the offers",
+    QCheck.make(~print=Fn.id, dependent_offers),
+    text => {
+      any_order(Order.enter(Typed, Zipper.init(), text));
+      true;
+    },
+  );
+
+/* Waiting hides no offer for good: some caret has one until none is left. */
+let rec all_reachable = z =>
+  if (offer_count(z) > 0) {
+    all_reachable(Order.perform(first_offer(z), ApplyCompletion(Next)));
+  };
+
+let dependent_order =
+  Alcotest.test_case(
+    "a Tab that would move another offer waits for it",
+    `Quick,
+    () => {
+      let typed = Order.enter(Typed, Zipper.init());
+      List.iter(["fun x}", "typfun x]", "fun (x}"], ~f=text =>
+        any_order(typed(text))
+      );
+      List.iter(
+        ["let x = 1 x}", "fun x\nlet a = 1 in a}", "case|(="],
+        ~f=text => {
+          any_order(typed(text));
+          all_reachable(typed(text));
+        },
+      );
+    },
+  );
+
 let tests = (
   "Completion Law",
   [
@@ -1293,8 +1374,10 @@ let tests = (
     materialized_calls,
     opener_at_caret,
     opener_with_holes,
+    dependent_order,
     ...branch_law
        @ sequence_law
+       @ order_law
        @ letter_law
        @ caret_law
        @ law(

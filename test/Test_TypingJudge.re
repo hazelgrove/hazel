@@ -1308,32 +1308,6 @@ let is_offered = (words, before, after) => offered(words, before, after) > 0;
 
 let wrong_offers = [
   {
-    /* The guess uses a prefix that is already there. An earlier Tab
-       can put a closing bracket after it, leaving it as a token of
-       its own when the rest of the offer is accepted. */
-    name: "a delimiter prefix separated from its completion",
-    covers: (before, after) => {
-      let guess =
-        CanonicalCompletion.for_editor(
-          Zipper.unselect_and_zip(~erase_buffer=true, before),
-        );
-      List.exists(guess.insertions, ~f=(ins: CanonicalCompletion.insertion) =>
-        List.exists(
-          List.drop(ins.delimiters, 1),
-          ~f=(d: CanonicalCompletion.delimiter_info) =>
-          Option.exists(d.typed_len, ~f=n =>
-            is_offered(
-              [fst(Token.split_nth(d.text, n))],
-              Zipper.unzip(guess.completed_seg),
-              after,
-            )
-          )
-        )
-      );
-    },
-    example: (Tab, typed_in_order(["case|(="])),
-  },
-  {
     name: "a definition whose first word is gone",
     covers: is_offered(["let", "module", "theorem", "type", "use"]),
     example: {

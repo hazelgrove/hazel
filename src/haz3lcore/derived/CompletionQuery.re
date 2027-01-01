@@ -68,12 +68,17 @@ let at_caret =
       | [{ typed_len: Some(n), text, _ }, ..._] => n < String.length(text)
       | _ => false
       };
+    /* What follows the remainder waits for it at the same token. */
+    let has_witness = id =>
+      List.exists(result.insertions, ~f=ins =>
+        Id.equal(ins.adjacent_id, id) && is_witness(ins)
+      );
     let matching = (~adjacent: bool, id: Id.t, sides: list(Direction.t)) =>
       indexed
       |> List.filter(~f=((_, ins: CanonicalCompletion.insertion)) =>
            Id.equal(ins.adjacent_id, id)
            && List.mem(sides, ins.side, ~equal=Direction.equal)
-           && (adjacent || !is_witness(ins))
+           && (adjacent || !has_witness(id))
          );
     let is_content = p => !Segment.skip_secondary_and_grout(p);
     /* adjacent = this piece touches the caret (first step of the left
@@ -175,6 +180,31 @@ let at_caret =
       )
       && !moves_closer();
     };
+    /* Where a missing opener goes depends on the forms before its closer:
+       `fun -> {x}`, but `{fun -> x}` once the arrow is there. And in a
+       module brace `let x = 1` needs no `in`. So with a stranded closer
+       ahead, offer only a delimiter that leaves the plan as it is. */
+    let keeps_plan = (id, i) =>
+      switch (List.find(l @ r, ~f=p => Id.equal(Piece.id(p), id))) {
+      | Some(Tile(t)) when List.exists(r, ~f=loose) =>
+        let sort = Ancestors.sort(Exp, caret.relatives.ancestors);
+        let plan = seg =>
+          CanonicalCompletion.complete_segment_deep(~sort, seg).completed_seg
+          |> Reassociate.tokens_of_segment;
+        let shard =
+          Piece.Tile({
+            ...t,
+            shards: [i],
+            children: [],
+          });
+        let accepted =
+          Segment.reassemble(l @ [shard, ...r])
+          |> Segment.settle(~was=[], _, sort)
+          |> Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave()));
+        List.equal(String.equal, plan(l @ r), plan(accepted));
+      | Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_))
+      | None => true
+      };
     /* Typing the first chip must fill that shard of that form.
        In `test a test b en c`, the inner test would take an outer end. */
     let ready = (owned: list(CanonicalCompletion.insertion)) =>
@@ -206,7 +236,7 @@ let at_caret =
                 );
           next ? owned : [];
         }
-      /* Readiness restricts only non-initial shards of an existing form; other offers have no preceding shard. */
+      /* An opener has no earlier delimiter to wait for, and other offers belong to no form. */
       | _ => owned
       };
     let owned =
@@ -216,10 +246,27 @@ let at_caret =
       |> List.sort(~compare=((i, _), (j, _)) => Int.compare(i, j))
       |> List.map(~f=snd);
 
+    let keeps = (owned: list(CanonicalCompletion.insertion)) =>
+      switch (owned) {
+      | [
+          {
+            delimiters:
+              [{ of_shard: Some((id, i)), typed_len: None, _ }, ..._],
+            _,
+          },
+          ..._,
+        ] =>
+        keeps_plan(id, i) ? owned : []
+      /* A typed prefix already holds its place in the plan. Without an offer or its form there is nothing to compare. */
+      | _ => owned
+      };
+
     /* Put_down is available away from an offer. When the first offer
        must wait, the missing shard would bypass that same check. */
     let fallback = List.is_empty(owned) ? Zipper.missing_shards_hd(z) : None;
-    ready(owned)
+    owned
+    |> ready
+    |> keeps
     |> List.mapi(~f=(k, ins: CanonicalCompletion.insertion) =>
          k != 0
            ? ins
