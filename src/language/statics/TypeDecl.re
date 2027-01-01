@@ -431,28 +431,31 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
             | MayBeTuple
             | NoTuple => keep()
             };
-          /* A literal tuple takes its labels from its own ascription.
-             Give its paths the same views as an ascribed expression. */
+          /* Infer labels only on a written tuple. Closing the receiver
+             can also expose a tuple that already has its own labels. */
           | Path(Narrow(p, t)) =>
-            switch (Typ.strip_wrappers(p).term) {
-            | Prod(_) =>
-              let t = walk(continue, t);
-              let p = walk(continue, argument(ctx, t, p));
-              let parts =
+            let t = walk(continue, t);
+            let p =
+              (
                 switch (Typ.tuple_type(Typ.strip_wrappers(p))) {
-                | Entries(es) =>
-                  Known.entries(
-                    List.map(es, ~f=e => Known.at(TupleEntry.value(e))),
-                  )
+                | Entries(_) => argument(ctx, t, p)
                 | MayBeTuple
-                | NoTuple => Known.nothing
-                };
+                | NoTuple => p
+                }
+              )
+              |> walk(continue);
+            let keep = () => rewrap(Path(Narrow(p, t)));
+            switch (Typ.tuple_type(Typ.strip_wrappers(p))) {
+            | Entries(es) =>
+              let parts =
+                Known.entries(
+                  List.map(es, ~f=e => Known.at(TupleEntry.value(e))),
+                );
               Definition.argument(ctx, t, Path.ascribed(ctx, t, parts))
-              |> Option.value_or_thunk(~default=() =>
-                   rewrap(Path(Narrow(p, t)))
-                 );
-            | _ => continue(ty)
-            }
+              |> Option.value_or_thunk(~default=keep);
+            | MayBeTuple
+            | NoTuple => keep()
+            };
           | Rec(tp, body) =>
             let names = TPat.tyvars_of(tp);
             let (_, _, closed) =

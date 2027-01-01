@@ -1380,6 +1380,7 @@ let projected_arguments = {
       (pair, "x=p,y=q", "(a=(x=p,y=q),b=p).a", []),
       (modules, "A", "((a=A,b=B2):(a=Arg,b=Arg)).a", []),
       (modules, "A", "((b=B2,A):(a=Arg,b=Arg)).a", []),
+      (modules, "A", "(((a=A,b=B2):(a=Arg,b=Arg)):(a=Arg,b=Arg)).a", []),
     ],
     ~f=((setup, x, e, errors)) =>
     Alcotest.test_case(
