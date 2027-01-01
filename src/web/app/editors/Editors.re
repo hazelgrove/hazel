@@ -364,7 +364,9 @@ module Update = {
         AddSlide |
         AddDrvSlide |
         RenameSlide |
-        DeleteSlide,
+        DeleteSlide |
+        Stack(_) |
+        FoldOutline(_),
       )
     | Configuration(SwitchConfig(_) | ResetCurrent | RefreshStatics)
     | Tutorial(
