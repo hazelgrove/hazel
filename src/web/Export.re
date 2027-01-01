@@ -60,6 +60,8 @@ let export_all = (~settings, ~instructor_mode, ~log) => {
 let all_of_yojson = json =>
   switch (Yojson.Safe.Util.member("version", json)) {
   | `Int(v) when Int.equal(v, version) => all_of_yojson(json)
+  /* JSON is external. Only this integer identifies a supported archive.
+     A missing field yields null and must be rejected too. */
   | _ =>
     raise(
       Unsupported_format(
