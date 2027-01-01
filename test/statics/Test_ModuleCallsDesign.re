@@ -1317,31 +1317,87 @@ let call_paths = {
   ];
 };
 
-/* The only possible error in these programs is the mismatch at the selected result. */
-let call_mismatch = source => {
+/* A bad projection can have errors of its own and a separate mismatch
+   on the result. Check both, including the label of each marked dot. */
+let call_errors = source => {
   open Language;
   let infos = Test_Statics_Prelude.statics(read(source));
-  switch (
-    Id.Map.data(infos)
-    |> List.filter(~f=i => !List.is_empty(Info.marks_of(i)))
-  ) {
+  Id.Map.data(infos)
+  |> List.concat_map(~f=info =>
+       List.map(Info.marks_of(info), ~f=mark =>
+         switch (info, mark) {
+         | (_, Mark.DuplicateLabel(l, _)) => "duplicate " ++ l
+         | (_, LabelNotFound(l, _)) => "missing " ++ l
+         | (
+             InfoExp({
+               user_term: { term: Dot(_, { term: Label(l), _ }), _ },
+               _,
+             }),
+             ExpectationMismatch(_),
+           ) =>
+           "mismatch at " ++ l
+         | _ =>
+           Alcotest.fail(
+             String.concat(
+               ~sep="\n",
+               [source, ...Haz3lcore.ErrorPrint.all(infos)],
+             ),
+           )
+         }
+       )
+     )
+  |> List.sort(~compare=String.compare);
+};
+
+let call_mismatch = source =>
+  switch (call_errors(source)) {
   | [] => false
-  | [
-      InfoExp({
-        user_term: { term: Dot(_), _ },
-        marks: [ExpectationMismatch(_)],
-        _,
-      }),
-    ] =>
-    true
-  | _ =>
-    Alcotest.fail(
-      String.concat(
-        ~sep="\n",
-        [source, ...Haz3lcore.ErrorPrint.all(infos)],
-      ),
-    )
+  | ["mismatch at x" | "mismatch at v"] => true
+  | errors =>
+    Alcotest.fail(source ++ "\n" ++ String.concat(~sep="\n", errors))
   };
+
+let use_arguments = (x, y) =>
+  Printf.sprintf("let _:f(%s).T=f(%s).v in 0", x, y);
+let repeated = ["duplicate a", "duplicate a", "missing a"];
+let wrong_pair = ["mismatch at a"];
+
+let projected_arguments = {
+  let pre = "type S={type T; let v:T} in ";
+  let modules =
+    pre
+    ++ "type Arg={let n:Int} in module A={let n=1} in module B2={let n=1} in fun (f:Arg -> S) -> ";
+  let pair = pre ++ "fun (f:(x=Int,y=Int) -> S,p:Int,q:Int) -> ";
+  List.map(
+    [
+      (modules, "A", "(a=A,a=B2).a", repeated),
+      (pair, "x=p,y=q", "(a=(p,q),b=p).a", wrong_pair),
+      (pair, "x=p,y=q", "(a=(y=q,x=p),b=p).a", wrong_pair),
+      (pair, "x=p,y=q", "(a=(x=p,y=q),b=p).a", []),
+      (modules, "A", "((a=A,b=B2):(a=Arg,b=Arg)).a", []),
+      (modules, "A", "((b=B2,A):(a=Arg,b=Arg)).a", []),
+    ],
+    ~f=((setup, x, e, errors)) =>
+    Alcotest.test_case(
+      "selected argument " ++ e,
+      `Quick,
+      () => {
+        let check = (a, b, errors) => {
+          let source = setup ++ use_arguments(a, b);
+          let expected =
+            List.is_empty(errors) ? [] : errors @ ["mismatch at v"];
+          Alcotest.(check(list(string)))(
+            source,
+            List.sort(expected, ~compare=String.compare),
+            call_errors(source),
+          );
+        };
+        check(x, e, errors);
+        check(e, x, errors);
+        check(e, e, errors @ errors);
+      },
+    )
+  );
 };
 
 /* The argument can always be an expression. Only paths can occur in a type. */
@@ -1372,7 +1428,7 @@ let argument_identities = {
       `Quick,
       () => {
         let check = (x, y) => {
-          let body = Printf.sprintf("let _:f(%s).T=f(%s).v in 0", x, y);
+          let body = use_arguments(x, y);
           Alcotest.(check(bool))(body, !same, call_mismatch(setup ++ body));
         };
         check("A", e);
@@ -1394,17 +1450,17 @@ let gen_call = {
   let* fn = oneof_list(["f", "g"]);
   let* local = bool;
   let* project = bool;
+  let* selected =
+    oneof_list([`Repeated, `Positional, `Swapped, `Labeled, `Ascribed]);
   let arg = "{ let n = " ++ Int.to_string(n) ++ " }";
   let signature = "{ let n : Int }";
   let ty = boxed ? "[Int]" : "Int";
   let v = boxed ? "[m.n]" : "m.n";
   let read = boxed ? "case x | [] => 0 | k :: _ => k end" : "x";
+  let pre = "type Arg = " ++ signature ++ " in module D = " ++ arg ++ " in ";
   let program = (~shown, which) =>
-    "type Arg = "
-    ++ signature
-    ++ " in module D = "
-    ++ arg
-    ++ " in type N = Int in "
+    pre
+    ++ "type N = Int in "
     ++ Test_ModuleDesign.with_names(
          names,
          "Arg",
@@ -1463,12 +1519,49 @@ let gen_call = {
            ++ ")";
          },
        );
-  return((program, Int.to_string(n)));
+  let projection = use =>
+    pre
+    ++ "type S={type T;let v:T} in "
+    ++ Test_ModuleDesign.with_names(
+         names,
+         "Arg",
+         arg,
+         (a, b) => {
+           let field = e => "fun (f:Arg -> S) -> " ++ use(a, e);
+           let pair = e =>
+             "fun (f:(x=Arg,y=Arg) -> S) -> "
+             ++ use("x=" ++ a ++ ",y=D", "(a=(" ++ e ++ "),b=D).a");
+           switch (selected) {
+           | `Repeated => field("(a=" ++ b ++ ",a=D).a")
+           | `Ascribed => field("((a=" ++ b ++ ",b=D):(a=Arg,b=Arg)).a")
+           | `Positional => pair(b ++ ",D")
+           | `Swapped => pair("y=D,x=" ++ b)
+           | `Labeled => pair("x=" ++ b ++ ",y=D")
+           };
+         },
+       );
+  return((program, Int.to_string(n), projection));
+};
+
+/* Selecting a second name in a type or in a call gives the same errors. */
+let selection_preserves_errors = projection => {
+  let left = projection(use_arguments);
+  let right = projection((a, b) => use_arguments(b, a));
+  Alcotest.(check(list(string)))(
+    right,
+    call_errors(left),
+    call_errors(right),
+  );
 };
 
 let call_laws = {
   let cases =
-    QCheck.make(~print=((p, _)) => p(~shown=false, `Alias), gen_call);
+    QCheck.make(
+      ~print=
+        ((p, _, projection)) =>
+          p(~shown=false, `Alias) ++ "\n" ++ projection(use_arguments),
+      gen_call,
+    );
   let law = (name, holds) =>
     QuickAndSlow.law(~quick=1, ~count=40, name, cases, holds);
   let run = program => show(given(program));
@@ -1478,12 +1571,15 @@ let call_laws = {
       ["Int", expected],
       run(program),
     );
-  law("A second name inside a call preserves the type and result", ((p, n)) => {
+  law(
+    "A second name inside a call preserves the type, result and projection errors",
+    ((p, n, projection)) => {
+    selection_preserves_errors(projection);
     gives(p(~shown=false, `Self), n);
     gives(p(~shown=false, `Alias), n);
     true;
   })
-  @ law("Different argument modules give distinct hidden types", ((p, n)) => {
+  @ law("Different argument modules give distinct hidden types", ((p, n, _)) => {
       gives(p(~shown=false, `Self), n);
       let program = p(~shown=false, `Other);
       Alcotest.(check(list(string)))(
@@ -1493,7 +1589,8 @@ let call_laws = {
       );
       true;
     })
-  @ law("Exposing the representation preserves an accepted call", ((p, n)) => {
+  @ law(
+      "Exposing the representation preserves an accepted call", ((p, n, _)) => {
       gives(p(~shown=false, `Alias), n);
       gives(p(~shown=true, `Alias), n);
       true;
@@ -1565,6 +1662,7 @@ let tests = (
   @ printed_paths
   @ cases
   @ call_paths
+  @ projected_arguments
   @ argument_identities
   @ call_laws,
 );

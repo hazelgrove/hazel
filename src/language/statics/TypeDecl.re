@@ -389,9 +389,12 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
   } else {
     let under = (tp, body) =>
       close_in(~scope, ~own, ~known?, Typ.bind_apart(ctx, tp), body);
-    Typ.map_term(
-      ~f_typ=
-        TypWalk.once((continue, ty) => {
+    let visits = TypWalk.visits();
+    let rec walk = (continue, ty) =>
+      TypWalk.visit(
+        visits,
+        ty,
+        () => {
           let (term, rewrap) = Typ.unwrap(ty);
           switch (term) {
           | Sig(Open(items)) =>
@@ -403,36 +406,53 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
               ),
             )
             |> rewrap
-          /* As in the expression rule for a dot, ask which entry the
-             label selects. Here the entries are already paths. */
-          | Path(Select(_, ModuleStep, { term: Label(name), _ })) =>
-            let selection = continue(ty);
-            switch (selection.term) {
-            | Path(Select(receiver, _, _)) =>
-              switch (Typ.strip_wrappers(receiver).term) {
-              | Prod(es) =>
-                switch (Typ.project_type_at(es, name)) {
-                | Some((Some(_), path)) => path
-                | _ => selection
-                }
-              | _ => selection
-              }
-            | _ => selection
+          /* Infer labels where the tuple is written. A selection can
+             itself yield a tuple, which already has its own labels. */
+          | Path(Call(f, x)) =>
+            let f = walk(continue, f);
+            let input =
+              Typ.path_value_type(ctx, f)
+              |> Option.bind(~f=MatchedTyp.arrow(ctx))
+              |> Option.value_map(
+                   ~default=Typ.temp(Unknown(Internal)),
+                   ~f=fst,
+                 );
+            rewrap(
+              Path(Call(f, walk(continue, argument(ctx, input, x)))),
+            );
+          | Path(Select(p, ModuleStep, { term: Label(name), _ } as label)) =>
+            let p = walk(continue, p);
+            let keep = () => rewrap(Path(Select(p, ModuleStep, label)));
+            switch (Typ.strip_wrappers(p).term) {
+            | Prod(es) =>
+              let es = TupleEntry.without_repeated_labels(es);
+              switch (Typ.project_type_at(es, name)) {
+              | Some((Some(_), path)) => path
+              | _ => keep()
+              };
+            | _ => keep()
             };
-          | Path(Call(_)) =>
-            let call = continue(ty);
-            switch (Typ.term_of(call)) {
-            | Path(Call(f, x)) =>
-              let input =
-                Typ.path_value_type(ctx, f)
-                |> Option.bind(~f=MatchedTyp.arrow(ctx))
-                |> Option.value_map(
-                     ~default=Typ.temp(Unknown(Internal)),
-                     ~f=fst,
-                   );
-              rewrap(Path(Call(f, argument(ctx, input, x))));
-            | _ => call
-            };
+          /* A literal tuple takes its labels from its own ascription.
+             Give its paths the same views as an ascribed expression. */
+          | Path(Narrow(p, t)) =>
+            switch (Typ.strip_wrappers(p).term) {
+            | Prod(_) =>
+              let t = walk(continue, t);
+              let p = walk(continue, argument(ctx, t, p));
+              let parts =
+                switch (Typ.strip_wrappers(p).term) {
+                | Prod(es) =>
+                  Known.entries(
+                    List.map(es, ~f=e => Known.at(TupleEntry.value(e))),
+                  )
+                | _ => Known.nothing
+                };
+              Definition.argument(ctx, t, Path.ascribed(ctx, t, parts))
+              |> Option.value_or_thunk(~default=() =>
+                   rewrap(Path(Narrow(p, t)))
+                 );
+            | _ => continue(ty)
+            }
           | Rec(tp, body) =>
             let names = TPat.tyvars_of(tp);
             let (_, _, closed) =
@@ -472,9 +492,9 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
           | ProdProjection(_)
           | ProdExtension(_) => continue(ty)
           };
-        }),
-      ty,
-    );
+        },
+      );
+    Typ.map_term(~f_typ=walk, ty);
   }
 /* Each item is read where the members before it are bound, as the program's
    declarations are, and what it makes of their names is then made references to
