@@ -208,12 +208,52 @@ let undo_space =
     },
   );
 
+/* The page has one short-lived notice, including on repeated Undo. */
+let with_notice = f => {
+  module Js = Js_of_ocaml.Js;
+  let el = Js.Unsafe.eval_string(
+    {|({textContent: "", classList: {add(){}, remove(){}}})|},
+  );
+  let get = id => String.equal(Js.to_string(id), "history-toast")
+    ? Js.some(el) : Js.null;
+  FakePage.with_props(
+    FakePage.document(),
+    [("getElementById", Js.Unsafe.inject(Js.wrap_callback(get)))],
+    () => f(() => Js.to_string(Js.Unsafe.get(el, "textContent"))),
+  );
+};
+
+let history_notice = test_case(
+  "Undo and redo distinguish an empty stack from another lesson",
+  `Quick,
+  TestStore.with_clean_store(() => {
+    Editors.StoreMode.save(Tutorial);
+    let empty = History.Model.load();
+    let edited = apply(empty, insert("2"));
+    let next = m => apply(m, Editors(Tutorial(SwitchExercise(1))));
+    let blocked = next(edited);
+    let redo_elsewhere = next(apply(edited, undo));
+    with_notice(message => {
+      let refused = (m, action, expected) => {
+        let after = apply(m, action);
+        check(bool, "unchanged history", true, phys_equal(m, after));
+        check(string, "notice", expected, message());
+      };
+      refused(empty, undo, "Nothing to undo");
+      refused(blocked, undo, "The next undo is on another slide");
+      refused(redo_elsewhere, redo, "The next redo is on another slide");
+      refused(empty, redo, "Nothing to redo");
+    });
+  }),
+);
+
 let tests = (
   "Undo",
   [
     hole_identity,
     undone_deletion,
     undo_space,
+    history_notice,
     test_case(
       "edit then undo restores the original state",
       `Quick,

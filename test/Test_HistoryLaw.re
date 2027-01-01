@@ -62,13 +62,15 @@ let historic = (before, key) =>
   | PasteClipboard => true
   };
 
-let start = (~can_restore=(_, _) => true, ()) => {
+let start = () => {
   let past = ref([]);
   let future = ref([]);
+  /* These histories visit one scratchpad or several tutorial lessons. */
+  let editor = (m: History.Model.t) => Editors.Model.editor_key(m.current.editors);
   let restore = (which, from, dest, before, after) =>
     switch (from^) {
     | [] => expect(which ++ " at the end", before, after)
-    | [saved, ..._] when !can_restore(before, saved) =>
+    | [saved, ..._] when !String.equal(editor(before), editor(saved)) =>
       if (!phys_equal(before, after)) {
         wrong("history", which, "blocked action changed history");
       }
@@ -333,8 +335,8 @@ module TutorialHistory = {
     if (a.current != b.current) {
       QCheck.Test.fail_report("undo or redo switched lessons");
     };
-    List.iteri(a.exercises, ~f=(i, e) =>
-      if (i != a.current && !phys_equal(e, List.nth_exn(b.exercises, i))) {
+    List.iteri(List.zip_exn(a.exercises, b.exercises), ~f=(i, (e, other)) =>
+      if (i != a.current && !phys_equal(e, other)) {
         QCheck.Test.fail_reportf("undo or redo changed hidden lesson %d", i);
       }
     );
@@ -350,10 +352,8 @@ module TutorialHistory = {
     };
   };
 
-  let holds = steps => TestStore.with_clean_store(() => {
-    let observe = start(~can_restore=(a,b) => slides(a).current == slides(b).current, ());
-    let take = (m, step: Law.step) => {
-      let play = (key, action) => {
+  let take = (observe, m, step: Law.step) => {
+      let play = (key: Test_EditSequence.key, action) => {
         let after = run(m, action);
         observe(m, key, "", after);
         after;
@@ -378,7 +378,9 @@ module TutorialHistory = {
       | Save | Add(_) | GoToMode(_) => assert(false)
       };
     };
-    ignore(List.fold(steps, ~init=run(open_in(Tutorial), lesson_cell), ~f=take));
+  let holds = steps => TestStore.with_clean_store(() => {
+    ignore(List.fold(steps, ~init=open_in(Tutorial), ~f=take(start())));
+
     true;
   }, ());
 
@@ -394,7 +396,7 @@ let tests = (
     restored_offer,
     probe_cursor,
     ...law(
-         ~start=() => start(),
+         ~start,
          ~kinds=["history"],
          "Undo and redo restore every editor state",
        ),

@@ -101,6 +101,26 @@ select {
   color: var(--text-default);
 }
 
+#history-toast {
+  position: fixed;
+  bottom: 3em;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0.4em 0.8em;
+  border-radius: 0.4em;
+  background-color: var(--surface-sunken);
+  color: var(--text-strong);
+  border: 1px solid var(--border-stronger);
+  pointer-events: none;
+  z-index: 10000;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+#history-toast.show {
+  opacity: 1;
+}
+
 /* TEXT SELECTION
  * Text is selectable unless it belongs to a control (a selection there is
  * only ever accidental) or to code, where Hazel draws its own selection.

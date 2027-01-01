@@ -1204,7 +1204,7 @@ module View = {
     );
     div(
       ~attrs=[Attr.id("page"), ...handlers(~inject, model)],
-      [FontSpecimen.view]
+      [FontSpecimen.view, div(~attrs=[Attr.id("history-toast"), Attr.create("role", "status")], [])]
       @ main_view(~log_model, ~get_log_and, ~cursor, ~inject, model),
     );
   };
