@@ -1484,9 +1484,12 @@ let for_guards = (ctx, ty) => {
           };
         }
       );
-    go(ty);
+    /* Opening the head introduces fresh sibling projections. Normalize
+       them too, so ordinary aliases expose their modules and repeated
+       projections share the same object for this walk. */
+    go(Typ.normalize(ctx, ty));
   };
-  inside([], Typ.normalize(ctx, ty));
+  inside([], ty);
 };
 
 /* A cast acts on results in order and on arguments in reverse.
