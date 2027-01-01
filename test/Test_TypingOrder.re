@@ -2211,6 +2211,9 @@ let action_sequence = ((root, text, actions)) => {
                   None;
                 }
               );
+            /* Only an explicit character edit proves which digit may
+               change. Every other action, including a new one, must
+               satisfy the ordinary comparison until it has such a proof. */
             | _ => false
             };
           if (!preserved) {
