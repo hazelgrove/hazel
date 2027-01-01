@@ -416,6 +416,122 @@ let tests = (
         check(bool, fst(pair), true, tuple_probe_keeps_its_slot(pair))
       )
     ),
+    test_case(
+      "with_source_gaps keeps written columns for probed tuples", `Quick, () =>
+      List.iter(
+        [
+          "(^^probe(1, x), y)",
+          "(^^probe((1), x), y)",
+          "(^^probe(((1), x)), y)",
+          "(^^probe(1, (x)), y)",
+          "(^^probe((1, x)), y)",
+          "^^probe(1, x)",
+        ],
+        ~f=source => {
+          let z =
+            switch (PersistentZipper.fast_load(~root=Exp, source)) {
+            | Ok((_, z)) => z
+            | Error(why) => fail(source ++ ": " ++ why)
+            };
+          let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+          let expanded =
+            Printer.invocations(~refractors=z.refractors.manuals, seg);
+          let woven = FastParse.with_source_gaps(source, expanded);
+          let measured =
+            Measured.of_segment(
+              woven,
+              ProjectorCore.Shape.Map.empty,
+              Util.Id.Map.empty,
+            );
+          let check_col = name =>
+            switch (String.index(source, name.[0])) {
+            | None => ()
+            | Some(expected_col) =>
+              let tile =
+                EditingPrelude.find_tiles(
+                  t => List.equal(String.equal, Tile.label(t), [name]),
+                  woven,
+                )
+                |> List.hd_exn;
+              let { origin, _ }: Measured.measurement =
+                Measured.find_by_id(tile.id, measured) |> Option.value_exn;
+              check(
+                int,
+                source ++ " col of " ++ name,
+                expected_col,
+                origin.col,
+              );
+            };
+          check_col("x");
+          check_col("y");
+        },
+      )
+    ),
+    test_case(
+      "typing a bare tuple probe interactively groups it, and unclosed trailing comment is not trivia",
+      `Quick,
+      () => {
+        let typed =
+          Test_Editing.perform(
+            Zipper.init(),
+            Test_Editing.string_to_ltr_actions("^^probe(1, 2)"),
+          );
+        check(
+          string,
+          "interactive typing",
+          "^^probe((1, 2))",
+          Printer.of_zipper(typed),
+        );
+        let text_typed =
+          Settle.type_text(
+            ~root=Exp,
+            Token.to_list("^^probe(1, 2)"),
+            Zipper.init(),
+          )
+          |> Option.value_exn;
+        check(
+          string,
+          "Settle.type_text default file_end",
+          "^^probe((1, 2))",
+          Printer.of_zipper(text_typed),
+        );
+        let unclosed =
+          Parser.to_zipper(~root=Exp, ~loading=true, "^^probe(1,2)#unclosed")
+          |> Option.value_exn;
+        check(
+          string,
+          "unclosed comment after bare tuple probe",
+          "^^probe((1,2))#unclosed#",
+          Printer.of_zipper(unclosed),
+        );
+      },
+    ),
+    test_case(
+      "Printer.of_zipper handles empty and non-tile projector renderings",
+      `Quick,
+      () => {
+        let z =
+          switch (PersistentZipper.fast_load(~root=Exp, "^^fold(1)")) {
+          | Ok((_, z)) => z
+          | Error(why) => fail(why)
+          };
+        check(
+          string,
+          "empty projector rendering",
+          "",
+          Printer.of_zipper(~projector_to_segment=_ => [], z),
+        );
+        check(
+          string,
+          "secondary projector rendering",
+          " ",
+          Printer.of_zipper(
+            ~projector_to_segment=_ => [Piece.mk_secondary(Id.mk(), " ")],
+            z,
+          ),
+        );
+      },
+    ),
     semantic("nullary module parameter", "module M () = x in x"),
     semantic("last module parameter is empty", "module M(X)() = x in x"),
     semantic("nullary module item", "{ module M() = x }"),

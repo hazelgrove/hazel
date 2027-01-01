@@ -721,18 +721,24 @@ let linear_work = run => {
 };
 
 let sharing =
-  List.map(
-    [
-      ("plain", false, false, false),
-      ("labeled", true, false, false),
-      ("in a module", false, true, false),
-      ("comparing and showing", true, true, true),
-    ],
-    ~f=((name, labels, member, show)) =>
-    Alcotest.test_case("shared tuple argument, " ++ name, `Slow, () =>
-      linear_work(shared_calls(~labels, ~member, ~show))
-    )
-  );
+  [
+    Alcotest.test_case(
+      "shared tuple argument, small comparing and showing", `Quick, () =>
+      ignore(shared_calls(~labels=true, ~member=true, ~show=true, 3))
+    ),
+  ]
+  @ List.map(
+      [
+        ("plain", false, false, false),
+        ("labeled", true, false, false),
+        ("in a module", false, true, false),
+        ("comparing and showing", true, true, true),
+      ],
+      ~f=((name, labels, member, show)) =>
+      Alcotest.test_case("shared tuple argument, " ++ name, `Slow, () =>
+        linear_work(shared_calls(~labels, ~member, ~show))
+      )
+    );
 
 let tests = (
   "Statics: remembered questions",
