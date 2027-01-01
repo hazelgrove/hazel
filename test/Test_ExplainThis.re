@@ -2470,57 +2470,28 @@ let function_labeled_markdown = () => {
    constructed with Sort.Label before editor remolding. */
 let label_placeholder_sorts = () => {
   let rec check_seg = (seg: Segment.t): list(string) => {
-    let pieces =
-      List.filter(
-        seg,
-        ~f=
-          fun
-          | Piece.Secondary(_) => false
-          | Piece.Tile(_)
-          | Piece.Grout(_)
-          | Piece.Projector(_) => true,
-      );
-    let sort_of =
-      fun
-      | Piece.Tile(t) => Sort.show(Tile.mold(t).out)
-      | Piece.Grout(_) => "Grout"
-      | Piece.Projector(_) => "Projector"
-      | Piece.Secondary(_) => "Secondary";
+    let pieces = List.filter(seg, ~f=p => !Piece.is_secondary(p));
+    let check_neighbor = (t, side, nib: Nib.t, neighbor) =>
+      switch (nib) {
+      | { shape: Concave(_), sort: Label } =>
+        let position = side ++ " of " ++ String.concat(Tile.label(t));
+        switch (neighbor) {
+        | None => ["missing piece " ++ position]
+        | Some(p) =>
+          let (actual, _) = Piece.sort(p);
+          Sort.equal(actual, Label)
+            ? [] : [position ++ " has sort " ++ Sort.show(actual)];
+        };
+      /* Only a concave Label nib requires a neighboring label. */
+      | _ => []
+      };
     let rec walk = (prev, rest) =>
       switch (rest) {
       | [] => []
       | [Piece.Tile(t) as cur, ...next] =>
         let (l, r) = Tile.nibs(t);
-        let left_err =
-          switch (l, prev) {
-          | ({ shape: Concave(_), sort: Label }, Some(p))
-              when !String.equal(sort_of(p), "Label") => [
-              "left of "
-              ++ String.concat(Tile.label(t))
-              ++ " has sort "
-              ++ sort_of(p),
-            ]
-          | ({ shape: Concave(_), sort: Label }, None) => [
-              "missing piece left of " ++ String.concat(Tile.label(t)),
-            ]
-          /* Only a concave Label nib constrains the preceding piece's sort. */
-          | _ => []
-          };
-        let right_err =
-          switch (r, next) {
-          | ({ shape: Concave(_), sort: Label }, [p, ..._])
-              when !String.equal(sort_of(p), "Label") => [
-              "right of "
-              ++ String.concat(Tile.label(t))
-              ++ " has sort "
-              ++ sort_of(p),
-            ]
-          | ({ shape: Concave(_), sort: Label }, []) => [
-              "missing piece right of " ++ String.concat(Tile.label(t)),
-            ]
-          /* Only a concave Label nib constrains the following piece's sort. */
-          | _ => []
-          };
+        let left_err = check_neighbor(t, "left", l, prev);
+        let right_err = check_neighbor(t, "right", r, List.hd(next));
         let child_errs =
           Tile.sorted_children(t)
           |> List.concat_map(~f=((_, child)) => check_seg(child));
