@@ -2,6 +2,14 @@
    Calling the primitive again would make a broken primitive its own excuse. */
 open Language;
 
+/* On Node, enough bits even in the lower bound |base| >= 2^(bits-1)
+   witness that the result cannot fit. Zero and units never overflow. */
+let oversized_power = (base, exponent) => {
+  let bits = Z.numbits(Bigint.to_zarith_bigint(base));
+  let lower = Bigint.of_int(bits - 1);
+  Bigint.(lower * exponent >= of_int(1073741824));
+};
+
 /* Division and power have two spellings. With an operator there must be an
    error hole. With a named function the call itself is indeterminate. */
 let arithmetic =
@@ -16,6 +24,9 @@ let arithmetic =
     Some(NegativeExponent)
   | (Int(Power), Int(_), Int(n))
   | (Nat(Power), Nat(_), Nat(n)) when Bigint.(n > of_int(Int.max_value)) =>
+    Some(IntegerTooBig)
+  | (Int(Power), Int(x), Int(n))
+  | (Nat(Power), Nat(x), Nat(n)) when oversized_power(x, n) =>
     Some(IntegerTooBig)
   | (SInt(Power), SInt(_), SInt(n)) when n < 0 => Some(NegativeExponent)
   /* No other arithmetic operation on these literals produces an error. */
@@ -84,7 +95,15 @@ let outside_domain = (name, arg: Exp.t) =>
   | ("int_of_string" | "nat_of_string", Atom(String(s))) =>
     switch (Bigint.of_string_opt(s)) {
     | None => true
-    | Some(n) => String.equal(name, "nat_of_string") && Bigint.(n < zero)
+    | Some(n) =>
+      /* Zarith accepts bare signs and prefixes as zero. The machine
+         parser can check these short spellings without overflow. */
+      let sign = c => Char.equal(c, '+') || Char.equal(c, '-');
+      String.exists(String.drop_prefix(s, 1), ~f=sign)
+      || String.length(s) <= 3
+      && Option.is_none(int_of_string_opt(s))
+      || String.equal(name, "nat_of_string")
+      && Bigint.(n < zero);
     }
   | ("sint_of_string", Atom(String(s))) =>
     Option.is_none(int_of_string_opt(s))
@@ -94,6 +113,10 @@ let outside_domain = (name, arg: Exp.t) =>
     Option.is_none(float_of_string_opt(s))
   | ("nat_of_int", Atom(Int(n))) => Bigint.(n < zero)
   | ("nat_of_sint", Atom(SInt(n))) => n < 0
+  | ("sint_of_float", Atom(Float(n))) =>
+    let z = Stdlib.Float.trunc(n);
+    !Float.is_finite(z)
+    || Float.(z < of_int(Int.min_value) || z > of_int(Int.max_value));
   | ("int_of_float", Atom(Float(n))) => !Float.is_finite(n)
   | ("nat_of_float", Atom(Float(n))) =>
     !Float.is_finite(n) || Float.(n < 0.)
