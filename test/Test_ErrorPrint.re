@@ -191,6 +191,7 @@ let conflicting_labels = columns => {
 let read_tuple = src =>
   switch (AtOnce.exp("? : " ++ src).term) {
   | Asc(_, ty) => ty
+  /* The input is written as an ascription, so any other form is a parse failure. */
   | _ => failf("Not an ascription: %s", src)
   };
 
