@@ -196,13 +196,13 @@ let rec is_written = ty =>
   };
 
 /* The definitions in front of a program with these types in it. */
-let print_defs_for = (defs, tys: list(typ)): string => {
+let print_defs_for = (~group=false, defs, tys: list(typ)): string => {
   let written =
     List.exists(defs, ~f=d => is_written(d.body))
     || List.exists(tys, ~f=is_written);
   let def = (i, { arity, body }) =>
     Printf.sprintf(
-      "type T%d%s = %s in ",
+      "type T%d%s = %s%s",
       i,
       arity == 0
         ? ""
@@ -212,21 +212,24 @@ let print_defs_for = (defs, tys: list(typ)): string => {
       | Open(entries) => print_sum(entries) ++ " + ?"
       | _ => print(body)
       },
+      group ? "; " : " in ",
     );
   (
     written
       ? "type Id(x) = x in type Const(x, y) = x in type Drop(u, v) = ? in type Box(t) = (x=Drop(t, Box(t))) in "
       : ""
   )
+  ++ (group ? "{ " : "")
   ++ String.concat(List.mapi(defs, ~f=def));
 };
 
-let source = ({ defs, left, right }) =>
+let source = (~group=false, { defs, left, right }) =>
   Printf.sprintf(
-    "%slet x : (%s, %s) = ? in 0",
-    print_defs_for(defs, [left, right]),
+    "%slet x : (%s, %s) = ?%s",
+    print_defs_for(~group, defs, [left, right]),
     print(left),
     print(right),
+    group ? " }" : " in 0",
   );
 
 /* The reference. */
@@ -390,7 +393,7 @@ let placeholder = i => TyVar.of_written("bound" ++ Int.to_string(i));
 let is_meet =
     (~limit=300, ~held=true, ctx: Ctx.t, l: Typ.t, r: Typ.t, m: Typ.t): bool => {
   let ctx = ref(ctx);
-  let expose = ty => Typ.term_of(Typ.head(ctx^, ty));
+  let expose = ty => Typ.written_term(Typ.head(ctx^, ty));
   let small = (ty: Typ.t) => {
     let count = ref(0);
     let f_typ = (continue, ty) => {
@@ -691,6 +694,24 @@ let one_family = (rs): case => {
     defs,
     left: use(defs, i, rs),
     right: use(defs, i, rs),
+  };
+};
+
+/* The same parameter travels through both families. Their other entries
+   are drawn by the usual type generator. */
+let mutually_recursive = rs => {
+  let side = j => {
+    let entry = typ(~params=1, ~arities=[], 1, rs);
+    {
+      arity: 1,
+      body: record(entry, Use(j, [Param(0)])),
+    };
+  };
+  let defs = [side(1), side(0)];
+  {
+    defs,
+    left: use(defs, 0, rs),
+    right: use(defs, below(2, rs), rs),
   };
 };
 
@@ -1070,10 +1091,10 @@ let two_with_entries = (rs): case => {
   below(2, rs) == 0 ? case : case_written_through(case, rs);
 };
 
-let show_case = c =>
+let show_case = (~group=false, c) =>
   Printf.sprintf(
     "%s\nreference: %s",
-    source(c),
+    source(~group, c),
     switch (reference(c)) {
     | Differ => "differ"
     | Same => "same"
@@ -1083,7 +1104,7 @@ let show_case = c =>
 
 let pair_of = (src: string): (Ctx.t, Typ.t, Typ.t) => {
   let (ctx, ty) = Test_Statics_TypeLoops.annotation(src);
-  switch (Typ.head(ctx, ty).term) {
+  switch (Typ.written_term(Typ.head(ctx, ty))) {
   | Prod([Unlabeled(left), Unlabeled(right)]) => (ctx, left, right)
   /* The program annotates a pair. */
   | _ => QCheck.Test.fail_report("the annotation is a pair")
@@ -1141,18 +1162,26 @@ type made =
    [always]: they are of one definition, or of two that are written alike, so statics
    needs no limit, and finds what the reference does even where that gave up. */
 let agrees =
-    (~speed_level=`Quick, ~count=8, ~made=Any_two, ~always=false, name, gen) => {
+    (
+      ~group=false,
+      ~speed_level=`Quick,
+      ~count=8,
+      ~made=Any_two,
+      ~always=false,
+      name,
+      gen,
+    ) => {
   /* A wrong meet mostly shows near its top. The slow run looks further. */
   let limit = Poly.equal(speed_level, `Slow) ? 300 : 60;
   comparison(
     ~speed_level,
     ~count,
     name,
-    QCheck.make(gen, ~print=show_case),
+    QCheck.make(gen, ~print=c => show_case(~group, c)),
     {
       let is_meet = is_meet(~limit);
       case => {
-        let (ctx, left, right) = pair_of(source(case));
+        let (ctx, left, right) = pair_of(source(~group, case));
         let there = Typ.meet(ctx, left, right);
         let back = Typ.meet(ctx, right, left);
         if (!Bool.equal(Option.is_some(there), Option.is_some(back))) {
@@ -2447,6 +2476,19 @@ let tests = {
     compared(name, defs, left, right, expected),
   ];
   let comparisons = [
+    agrees(
+      ~group=true,
+      ~count=6,
+      "mutual type members agree with unrolling",
+      mutually_recursive,
+    ),
+    agrees(
+      ~group=true,
+      ~speed_level=`Slow,
+      ~count=200,
+      "mutual type members agree with unrolling, more",
+      mutually_recursive,
+    ),
     agrees(
       ~always=true,
       ~count=15,

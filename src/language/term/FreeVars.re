@@ -151,11 +151,29 @@ let remove_vars = (bound: list(Var.t), names: t): t => {
 };
 
 let rec exp = (~memo: option(Memo.t(t))=?, e: Exp.t): t =>
+  switch (Grammar.program_body(e)) {
+  | None => direct(~memo?, e)
+  | Some(_) =>
+    /* Compute suffixes from the end. The usual binder rules in direct
+       then find each body already in the substitution's memo. */
+    let memo = Option.value_or_thunk(memo, ~default=() => Memo.create(16));
+    Grammar.fold_program(
+      ~body_of=Grammar.program_body,
+      ~find=Memo.find_opt(memo),
+      ~enter=Fn.id,
+      ~leaf=direct(~memo),
+      ~finish=(line, _) => direct(~memo, line),
+      e,
+    );
+  }
+
+and direct = (~memo: option(Memo.t(t))=?, e: Exp.t): t =>
   switch (Option.bind(memo, ~f=memo => Memo.find_opt(memo, e))) {
   | Some(names) => names
   | None =>
     /* Names met directly, and the names of the parts below a binder or in
        a closure, combined once at the end. */
+    let root = e;
     let vars = ref([]);
     let fixed = ref([]);
     let parts = ref([]);
@@ -174,95 +192,101 @@ let rec exp = (~memo: option(Memo.t(t))=?, e: Exp.t): t =>
           },
         ~f_exp=
           (cont, e) =>
-            switch (Exp.term_of(e)) {
-            | Var(x) =>
-              vars := [x, ...vars^];
+            if (!phys_equal(root, e)
+                && Option.is_some(Grammar.program_body(e))) {
+              add(exp(~memo?, e));
               e;
-            | DrvQuote(drv, _) =>
-              List.iter(DrvTermBase.Any.quoted_names(drv), ~f=x =>
-                vars := [x, ...vars^]
-              );
-              e;
-            | Constructor(name, _)
-            | BuiltinFun(name) =>
-              fixed := [name, ...fixed^];
-              e;
-            | Fun(p, body, t, _) =>
-              Option.iter(~f=t => add(in_typ(~memo?, t)), t);
-              add(under(~memo?, p, body));
-              e;
-            | Forall(p, body)
-            | FixF(p, body, None) =>
-              add(under(~memo?, p, body));
-              e;
-            | Let(p, def, body) =>
-              let (p, def) = SugaredLet.desugar(p, def);
-              add(exp(~memo?, def));
-              add(under(~memo?, p, body));
-              e;
-            | ModuleExp(mp, def, body) =>
-              let (mp, def) = SugaredLet.desugar_module(mp, def);
-              add(inside(~memo?, MPat(mp)));
-              add(exp(~memo?, def));
-              add(
-                remove_vars(
-                  Pat.bound_vars(MPat.to_pat(mp)),
-                  exp(~memo?, body),
-                ),
-              );
-              e;
-            | Match(scrut, rules) =>
-              add(exp(~memo?, scrut));
-              List.iter(
-                ~f=((p, body)) => add(under(~memo?, p, body)),
-                rules,
-              );
-              e;
-            | Module(items) =>
-              let (names, _) = mod_items_suffixes(~memo?, items);
-              add(names);
-              e;
-            | Closure(env, body) =>
-              add(seal(~memo?, env, exp(~memo?, body)));
-              e;
-            | FixF(p, body, Some(env)) =>
-              add(seal(~memo?, env, under(~memo?, p, body)));
-              e;
-            | Invalid(_)
-            | EmptyHole
-            | Deferral(_)
-            | Undefined
-            | Atom(_)
-            | LabelLit(_)
-            | LivelitName(_) => e
-            /* a hole's pieces are substituted into, as any operands are
-               (`x !!! 1`); types with no expressions or module paths are
-               skipped by Typ.map_values without walking them. */
-            | MultiHole(_)
-            | DynamicErrorHole(_)
-            | ListLit(_)
-            | TypFun(_)
-            | Tuple(_)
-            | Dot(_)
-            | Theorem(_)
-            | TyAlias(_)
-            | Use(_)
-            | Ap(_)
-            | TypAp(_)
-            | DeferredAp(_)
-            | If(_)
-            | Seq(_)
-            | Test(_)
-            | HintedTest(_)
-            | Filter(_)
-            | Parens(_)
-            | Projector(_)
-            | Cons(_)
-            | ListConcat(_)
-            | UnOp(_)
-            | BinOp(_)
-            | TupleExtension(_)
-            | Asc(_) => cont(e)
+            } else {
+              switch (Exp.term_of(e)) {
+              | Var(x) =>
+                vars := [x, ...vars^];
+                e;
+              | DrvQuote(drv, _) =>
+                List.iter(DrvTermBase.Any.quoted_names(drv), ~f=x =>
+                  vars := [x, ...vars^]
+                );
+                e;
+              | Constructor(name, _)
+              | BuiltinFun(name) =>
+                fixed := [name, ...fixed^];
+                e;
+              | Fun(p, body, t, _) =>
+                Option.iter(~f=t => add(in_typ(~memo?, t)), t);
+                add(under(~memo?, p, body));
+                e;
+              | Forall(p, body)
+              | FixF(p, body, None) =>
+                add(under(~memo?, p, body));
+                e;
+              | Let(p, def, body) =>
+                let (p, def) = SugaredLet.desugar(p, def);
+                add(exp(~memo?, def));
+                add(under(~memo?, p, body));
+                e;
+              | ModuleExp(mp, def, body) =>
+                let (mp, def) = SugaredLet.desugar_module(mp, def);
+                add(inside(~memo?, MPat(mp)));
+                add(exp(~memo?, def));
+                add(
+                  remove_vars(
+                    Pat.bound_vars(MPat.to_pat(mp)),
+                    exp(~memo?, body),
+                  ),
+                );
+                e;
+              | Match(scrut, rules) =>
+                add(exp(~memo?, scrut));
+                List.iter(
+                  ~f=((p, body)) => add(under(~memo?, p, body)),
+                  rules,
+                );
+                e;
+              | Module(items) =>
+                let (names, _) = mod_items_suffixes(~memo?, items);
+                add(names);
+                e;
+              | Closure(env, body) =>
+                add(seal(~memo?, env, exp(~memo?, body)));
+                e;
+              | FixF(p, body, Some(env)) =>
+                add(seal(~memo?, env, under(~memo?, p, body)));
+                e;
+              | Invalid(_)
+              | EmptyHole
+              | Deferral(_)
+              | Undefined
+              | Atom(_)
+              | LabelLit(_)
+              | LivelitName(_) => e
+              /* a hole's pieces are substituted into, as any operands are
+                 (`x !!! 1`); types with no expressions or module paths are
+                 skipped by Typ.map_values without walking them. */
+              | MultiHole(_)
+              | DynamicErrorHole(_)
+              | ListLit(_)
+              | TypFun(_)
+              | Tuple(_)
+              | Dot(_)
+              | Theorem(_)
+              | TyAlias(_)
+              | Use(_)
+              | Ap(_)
+              | TypAp(_)
+              | DeferredAp(_)
+              | If(_)
+              | Seq(_)
+              | Test(_)
+              | HintedTest(_)
+              | Filter(_)
+              | Parens(_)
+              | Projector(_)
+              | Cons(_)
+              | ListConcat(_)
+              | UnOp(_)
+              | BinOp(_)
+              | TupleExtension(_)
+              | Asc(_) => cont(e)
+              };
             },
         e,
       );

@@ -206,181 +206,163 @@ let rec go =
           ~scope: scope,
           env: Environment.t(Exp.t),
           exp: Exp.t,
-        ) =>
+        ) => {
+  let enter = ((scope, env), e: Exp.t) => {
+    let (term, rewrap) = Exp.unwrap(e);
+    switch (term) {
+    /* The binder scopes over the body only, so the definition is
+       substituted in the outer environment. A recursive let is no
+       exception: its definition is elaborated to a FixF, which binds the
+       name itself. */
+    | Let(p, e1, e2) =>
+      let (p, e1) = SugaredLet.desugar(p, e1);
+      let e1' = go(memo, normalized, ~scope, env, e1);
+      let (env', p', scope') =
+        bind_pat(
+          memo,
+          normalized,
+          ~scope,
+          ~recursive=?recursive_def(p, e1, e1'),
+          env,
+          p,
+          FreeVars.exp(~memo, e2),
+        );
+      Some(((scope', env'), (body => rewrap(Let(p', e1', body)))));
+    /* A module's name scopes as a `let`'s does. */
+    | ModuleExp(mp, def, body) =>
+      let (mp, def) = SugaredLet.desugar_module(mp, def);
+      let def' = go(memo, normalized, ~scope, env, def);
+      let ((env', mp'), scope') =
+        with_renamer(
+          memo,
+          ~scope,
+          ~recursive=?recursive_def(MPat.to_pat(mp), def, def'),
+          env,
+          Pat.bound_vars(MPat.to_pat(mp)),
+          FreeVars.exp(~memo, body),
+          rename =>
+          in_mpat(memo, normalized, ~scope, ~rename, env, mp)
+        );
+      Some(((scope', env'), (body => rewrap(ModuleExp(mp', def', body)))));
+
+    /* Only these two program lines bind variables over their body. */
+    | _ => None
+    };
+  };
+  let ordinary = ((scope, env), cont, e) => {
+    let (term, rewrap) = Exp.unwrap(e);
+    switch (term) {
+    | Let(_)
+    | ModuleExp(_) => assert(false)
+    | Var(x) =>
+      switch (FreeVars.replacement(env, x)) {
+      | Some(value) =>
+        /* Normalising each value once and caching it avoids exponential
+           blowup on chains of closures. */
+        let ready = normalize_value(memo, normalized, value);
+        Exp.replace_all_ids(ready);
+      | None => e
+      }
+
+    | DrvQuote(drv, sort) =>
+      DrvQuote(
+        in_drv_with(~normalize=normalize_value(memo, normalized), env, drv),
+        sort,
+      )
+      |> rewrap
+
+    /* A closure is a scope barrier: only its own environment applies.
+       Each expansion gets its own ids so binders stay distinct
+       (#2493/F32). */
+    | Closure(env, e) =>
+      expand(memo, normalized, scope, env, e) |> Exp.replace_all_ids
+    | FixF(p, e, Some(env)) =>
+      expand(memo, normalized, scope, env, FixF(p, e, None) |> rewrap)
+    | FixF(p, e, None) =>
+      let (env', p', scope') =
+        bind_pat(memo, normalized, ~scope, env, p, FreeVars.exp(~memo, e));
+      FixF(p', go(memo, normalized, ~scope=scope', env', e), None) |> rewrap;
+
+    | Fun(p, e, t, n) =>
+      let t' = Option.map(~f=in_typ(memo, normalized, ~scope, env), t);
+      let (env', p', scope') =
+        bind_pat(memo, normalized, ~scope, env, p, FreeVars.exp(~memo, e));
+      Fun(p', go(memo, normalized, ~scope=scope', env', e), t', n) |> rewrap;
+    | Match(e, cases) =>
+      Match(
+        go(memo, normalized, ~scope, env, e),
+        cases
+        |> List.map(~f=((p, e)) => {
+             let (env', p', scope') =
+               bind_pat(
+                 memo,
+                 normalized,
+                 ~scope,
+                 env,
+                 p,
+                 FreeVars.exp(~memo, e),
+               );
+             (p', go(memo, normalized, ~scope=scope', env', e));
+           }),
+      )
+      |> rewrap
+    | Forall(p, e) =>
+      let (env', p', scope') =
+        bind_pat(memo, normalized, ~scope, env, p, FreeVars.exp(~memo, e));
+      Forall(p', go(memo, normalized, ~scope=scope', env', e)) |> rewrap;
+    | Module(items) =>
+      Module(go_mod_items(memo, normalized, ~scope, env, items)) |> rewrap
+
+    // Other cases: recurse
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Atom(_)
+    | ListLit(_)
+    | Constructor(_)
+    | TypFun(_)
+    | Tuple(_)
+    | TupleExtension(_)
+    | LabelLit(_)
+    | Dot(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Asc(_)
+    | LivelitName(_)
+    /* The theorem name belongs to the fact namespace. */
+    | Theorem(_)
+    | Undefined => cont(e)
+    };
+  };
+  let f_typ = ((scope, env), _, t) =>
+    in_typ(memo, normalized, ~scope, env, t);
+  let f_rul = ((scope, env), _, r) =>
+    in_rul(memo, normalized, ~scope, env, r);
+  let state = (scope, env);
   Exp.map_term(
-    ~f_typ=(_cont, t) => in_typ(memo, normalized, ~scope, env, t),
-    ~f_rul=(_cont, r) => in_rul(memo, normalized, ~scope, env, r),
-    ~f_exp=
-      (cont, e) => {
-        let (term, rewrap) = Exp.unwrap(e);
-        switch (term) {
-        | Var(x) =>
-          switch (FreeVars.replacement(env, x)) {
-          | Some(value) =>
-            /* Normalising each value once and caching it avoids exponential
-               blowup on chains of closures. */
-            let ready = normalize_value(memo, normalized, value);
-            Exp.replace_all_ids(ready);
-          | None => e
-          }
-
-        | DrvQuote(drv, sort) =>
-          DrvQuote(
-            in_drv_with(
-              ~normalize=normalize_value(memo, normalized),
-              env,
-              drv,
-            ),
-            sort,
-          )
-          |> rewrap
-
-        /* A closure is a scope barrier: only its own environment applies.
-           Each expansion gets its own ids so binders stay distinct
-           (#2493/F32). */
-        | Closure(env, e) =>
-          expand(memo, normalized, scope, env, e) |> Exp.replace_all_ids
-        | FixF(p, e, Some(env)) =>
-          expand(memo, normalized, scope, env, FixF(p, e, None) |> rewrap)
-        | FixF(p, e, None) =>
-          let (env', p', scope') =
-            bind_pat(
-              memo,
-              normalized,
-              ~scope,
-              env,
-              p,
-              FreeVars.exp(~memo, e),
-            );
-          FixF(p', go(memo, normalized, ~scope=scope', env', e), None)
-          |> rewrap;
-
-        | Fun(p, e, t, n) =>
-          let t' = Option.map(~f=in_typ(memo, normalized, ~scope, env), t);
-          let (env', p', scope') =
-            bind_pat(
-              memo,
-              normalized,
-              ~scope,
-              env,
-              p,
-              FreeVars.exp(~memo, e),
-            );
-          Fun(p', go(memo, normalized, ~scope=scope', env', e), t', n)
-          |> rewrap;
-        /* The binder scopes over the body only, so the definition is
-           substituted in the outer environment. A recursive let is no
-           exception: its definition is elaborated to a FixF, which binds the
-           name itself. */
-        | Let(p, e1, e2) =>
-          let (p, e1) = SugaredLet.desugar(p, e1);
-          let e1' = go(memo, normalized, ~scope, env, e1);
-          let (env', p', scope') =
-            bind_pat(
-              memo,
-              normalized,
-              ~scope,
-              ~recursive=?recursive_def(p, e1, e1'),
-              env,
-              p,
-              FreeVars.exp(~memo, e2),
-            );
-          Let(p', e1', go(memo, normalized, ~scope=scope', env', e2))
-          |> rewrap;
-        /* A module's name scopes as a `let`'s does. */
-        | ModuleExp(mp, def, body) =>
-          let (mp, def) = SugaredLet.desugar_module(mp, def);
-          let def' = go(memo, normalized, ~scope, env, def);
-          let ((env', mp'), scope') =
-            with_renamer(
-              memo,
-              ~scope,
-              ~recursive=?recursive_def(MPat.to_pat(mp), def, def'),
-              env,
-              Pat.bound_vars(MPat.to_pat(mp)),
-              FreeVars.exp(~memo, body),
-              rename =>
-              in_mpat(memo, normalized, ~scope, ~rename, env, mp)
-            );
-          ModuleExp(
-            mp',
-            def',
-            go(memo, normalized, ~scope=scope', env', body),
-          )
-          |> rewrap;
-        | Match(e, cases) =>
-          Match(
-            go(memo, normalized, ~scope, env, e),
-            cases
-            |> List.map(~f=((p, e)) => {
-                 let (env', p', scope') =
-                   bind_pat(
-                     memo,
-                     normalized,
-                     ~scope,
-                     env,
-                     p,
-                     FreeVars.exp(~memo, e),
-                   );
-                 (p', go(memo, normalized, ~scope=scope', env', e));
-               }),
-          )
-          |> rewrap
-        | Forall(p, e) =>
-          let (env', p', scope') =
-            bind_pat(
-              memo,
-              normalized,
-              ~scope,
-              env,
-              p,
-              FreeVars.exp(~memo, e),
-            );
-          Forall(p', go(memo, normalized, ~scope=scope', env', e)) |> rewrap;
-        | Module(items) =>
-          Module(go_mod_items(memo, normalized, ~scope, env, items))
-          |> rewrap
-
-        // Other cases: recurse
-        | Invalid(_)
-        | EmptyHole
-        | MultiHole(_)
-        | DynamicErrorHole(_)
-        | Deferral(_)
-        | Atom(_)
-        | ListLit(_)
-        | Constructor(_)
-        | TypFun(_)
-        | Tuple(_)
-        | TupleExtension(_)
-        | LabelLit(_)
-        | Dot(_)
-        | TyAlias(_)
-        | Use(_)
-        | Ap(_)
-        | TypAp(_)
-        | DeferredAp(_)
-        | If(_)
-        | Seq(_)
-        | Test(_)
-        | HintedTest(_)
-        | Filter(_)
-        | Parens(_)
-        | Projector(_)
-        | Cons(_)
-        | ListConcat(_)
-        | UnOp(_)
-        | BinOp(_)
-        | BuiltinFun(_)
-        | Asc(_)
-        | LivelitName(_)
-        /* The theorem name belongs to the fact namespace. */
-        | Theorem(_)
-        | Undefined => cont(e)
-        };
-      },
+    ~f_exp=Exp.program(~enter, ~f_exp=ordinary, ~f_typ, ~f_rul, state),
+    ~f_typ=f_typ(state),
+    ~f_rul=f_rul(state),
     exp,
-  )
+  );
+}
 
 and in_rul =
     (

@@ -195,6 +195,8 @@ module Field = {
       | Edit(Select(PointToPoint((p, q)))) =>
         current := range(f.text, point(f.text, p), point(f.text, q))
       | Edit(Select(Smart(2, side))) => current := clicked_word(f, side)
+      /* Shrinking can remove the double-click that chose the token. */
+      | Edit(Select(Smart(3, _))) when f.anchor == f.focus => ()
       | Edit(Select(Smart(3, _))) =>
         current :=
           range(
@@ -224,6 +226,9 @@ module Field = {
       /* The code clipboard removes leading indentation on each line.
          Our copied selections are single lines without strings. */
       | PasteClipboard => edit(replace(f, String.lstrip(clipboard^)))
+      /* The generator defines the subset this model supports. Any key
+         without a field rule must fail here, since ignoring it would
+         compare the editor and the field after different inputs. */
       | _ => invalid_arg("no text-field rule for " ++ show_key(key))
       };
       current^;
@@ -465,18 +470,23 @@ let gestures = {
   [Edit(Paste(s)), ...edits] @ [Undo, Redo];
 };
 
-/* Triple-click selects the enclosing term. On these lines a single
-   binary expression fills the row, so the field can find it by scanning
+let word = QCheck.Gen.oneof_list(["abc", "numbers", "xy", "x", "42", "123"]);
+
+/* Each clicked row holds one expression, or one statement ending
+   in the clicked semicolon. The field can find either by scanning
    to the line breaks, without asking the editor for a term. */
 let clicks = {
   open QCheck.Gen;
-  let word = oneof_list(["abc", "numbers", "xy", "x", "42", "123"]);
   let* l = word;
   let* op = oneof_list(["+", "*"]);
   let* r = word;
   let line = l ++ op ++ r;
   let* row = int_bound(1);
-  let* i = int_bound(String.length(line) - 1);
+  let* separator = bool;
+  let* i =
+    separator
+      ? return(String.length(line)) : int_bound(String.length(line) - 1);
+  let line = separator ? line ++ ";\ny" : line;
   let* side = oneof_list(Direction.[Left, Right]);
   let+ triple = bool;
   let col = side == Left ? i + 1 : i;
@@ -504,6 +514,40 @@ let lines = {
     backspace,
     Undo,
     Redo,
+  ];
+};
+
+/* An empty row forces a vertical move to remember the column. Trailing
+   spaces distinguish End from Shift+End and a row from the document. */
+let through_blank = {
+  open QCheck.Gen;
+  let* a = word
+  and* b = word
+  and* spaces = int_range(1, 4)
+  and* down = bool;
+  let pad = String.make(spaces, ' ');
+  let s = a ++ ";" ++ pad ++ "\n\n" ++ b ++ pad;
+  let+ col = int_range(1, min(String.length(a), String.length(b)));
+  let here = click(Point.mk(~row=down ? 0 : 2, ~col));
+  let by_line = Action.Vertical(down ? Down : Up, ByChar);
+  [
+    Edit(Paste(s)),
+    here,
+    Edit(Move(Line(Left))),
+    Edit(Move(Line(Right))),
+    shift(Line(Right)),
+    shift(Line(Left)),
+    here,
+    Edit(Move(by_line)),
+    Edit(Move(by_line)),
+    here,
+    shift(by_line),
+    shift(by_line),
+    here,
+    shift(Start),
+    shift(End),
+    Edit(Move(Start)),
+    Edit(Move(End)),
   ];
 };
 
@@ -559,5 +603,13 @@ let tests = (
          ~kinds=["text", "selection"],
          "Edits, selections and history agree with a text field",
        ),
-  ],
+  ]
+  @ law(
+      ~cases=through_blank,
+      ~quick=6,
+      ~count=100,
+      ~start,
+      ~kinds=["text", "selection"],
+      "Line and document jumps and vertical moves across a blank row agree with a text field",
+    ),
 );
