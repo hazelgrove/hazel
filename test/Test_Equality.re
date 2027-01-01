@@ -1822,11 +1822,7 @@ let tests = (
       "Abstract type parameters in signatures are bound locally and alpha-equivalent",
       `Quick,
       () => {
-        let parse_typ = text =>
-          switch (parse("? : " ++ text).term) {
-          | Asc(_, ty) => ty
-          | _ => fail("expected type: " ++ text)
-          };
+        let parse_typ = Test_Statics_Prelude.parse_typ;
         let close = ty => TypeDecl.close(Ctx.empty, ty);
         let check_both = (label, expected, a, b) => {
           check(
