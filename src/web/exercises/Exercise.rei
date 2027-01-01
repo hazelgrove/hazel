@@ -4,4 +4,3 @@ type t =
   | Derivation(DerivationExercise.spec)
   | Theorem(TheoremExercise.spec);
 let id_of: t => Haz3lcore.Id.t;
-let title_of: t => string;

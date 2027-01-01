@@ -53,8 +53,6 @@ type pos =
   | HiddenTests;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type spec = p(Haz3lcore.Zipper.t);
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type transitionary_spec = p(string);
 let map: (p('a), 'a => 'b, 'a => 'b) => p('b);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type eds = p(Haz3lcore.Editor.t);
@@ -76,9 +74,6 @@ let main_editor_of_state: (~selection: pos, p('a)) => 'a;
 let put_main_editor: (~selection: pos, p('a), 'a) => p('a);
 let editors: p('a) => list('a);
 let positioned_editors: p('a) => list((pos, 'a));
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type persistent_spec = p(Haz3lcore.PersistentZipper.t);
-let of_persistent: persistent_spec => spec;
 let eds_of_spec:
   (p(Haz3lcore.Zipper.t), ~settings: Language.CoreSettings.t) =>
   p(Haz3lcore.Editor.Model.t);
@@ -120,9 +115,6 @@ let put_stitched: (pos, stitched('a), 'a) => stitched('a);
 let stitch_term: p(Haz3lcore.Editor.t) => stitched(TermItem.t);
 let key_for_statics: pos => string;
 let pos_of_key: string => pos;
-let editor_pp: (Format.formatter, Haz3lcore.Editor.t) => unit;
-let export_module: state => string;
-let export_transitionary_module: ('a, state) => string;
 let blank_spec:
   (
     ~title: string,

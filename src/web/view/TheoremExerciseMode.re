@@ -102,12 +102,6 @@ module Model = {
     };
   };
 
-  let export_module = (model: t): string => {
-    let prefix = "let exercise : Exercise.t = Theorem\n";
-    let spec = spec_of_t(model);
-    prefix ++ TheoremExercise.show_spec(spec) ++ "\n";
-  };
-
   /* That the lemmas change what the goal means */
   let redefinitions = (model: t): option(list(Redefinitions.part)) => {
     let { term: scratch, info_map, _ }: CachedStatics.t =

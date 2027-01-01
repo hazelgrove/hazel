@@ -836,7 +836,7 @@ let tests = (
                 [`Code, `Derivation, `Theorem],
                 ~f=Test_SaveLeft.first_spec,
               )
-            : ExerciseSettings.exercises;
+            : ExerciseSettings.exercises();
         let exercises =
           List.map(specs, ~f=spec =>
             switch (
@@ -1516,7 +1516,7 @@ let tests = (
         let globals = Globals.Model.init();
         let spec =
           List.find_exn(
-            ExerciseSettings.exercises,
+            ExerciseSettings.exercises(),
             ~f=
               fun
               | Exercise.Derivation(_) => true

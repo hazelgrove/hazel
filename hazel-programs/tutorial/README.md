@@ -35,18 +35,23 @@ The `.hzt` extension marks this format: prose plus marker sections, NOT a
 Hazel program (a `.hz` file anywhere in the repo must parse, and these do
 not).
 
-Marker lines are *exactly*:
+Start each marker at column zero and use it only once. Older lessons
+may indent a marker on its own line. It still starts a section. Write a literal
+`@` at the start of a body line as `@@`, including in Hazel code.
+For example, `@@test` in a prompt displays as `@test`. One blank line
+before the next marker separates sections. Additional blank lines are
+content. Each flag can appear once and versions are nonnegative integers.
 
 | marker | maps to | notes |
 |---|---|---|
 | `@title` | `title` | the lesson name; defaults to one derived from the filename |
 | `@prompt` | `prompt` | markdown for the instructions panel |
 | `@code` | `your_impl` | editor contents (parsed with `MarkerParse.of_text`) |
-| `@test` | `hidden_tests.tests` | defaults to `test true end` |
+| `@test` | `hidden_tests.tests` | defaults to `test true end` when absent or blank |
 | `@solution` | `solution` | optional; a `@code` replacement that must pass every `@test` (checked by `Test_Tutorial`), never shown to the student |
 | `@hint` | `display_hint` | short one-liner |
 | `@reference` | `task_reference` | markdown for the Task Reference sidebar |
-| `@hints` | `hidden_tests.hints` | one hint per non-empty line |
+| `@hints` | `hidden_tests.hints` | one hint per line |
 | `@flags` | misc | space-separated: `wrapper`, `show_report`, `version=N`, `id=<uuid>` |
 
 - **No markers** → the whole file is `@code`.
@@ -102,3 +107,14 @@ over every shipped lesson, so the CLI is for *diagnosing* a mismatch
 `src/CLI/TutorialDecode.re` (spec→text + verify). The text round-trip
 engine is `src/haz3lcore/zipper/MarkerParse.re` (`to_text` / `of_text`, and
 the `¿`/`⧖` convention) over `src/haz3lcore/zipper/PersistentZipper.re`.
+
+### Upgrading existing lessons
+
+Earlier readers accepted an unescaped `@` at the start of a Hazel line.
+For example, if a lesson continues `[1]` on the next line with `@ [2]`,
+write the two lines as follows. The editor still shows a single `@`.
+
+```
+[1]
+@@ [2]
+```

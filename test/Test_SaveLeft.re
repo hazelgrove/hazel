@@ -61,7 +61,7 @@ let in_store = (part): bool => {
       | Lessons =>
         List.map(TutorialSettings.lessons, ~f=l => Store.Tutorial(l.id)) |> at
       | Exercises =>
-        List.map(ExerciseSettings.exercises, ~f=spec =>
+        List.map(ExerciseSettings.exercises(), ~f=spec =>
           Store.Exercise(ExercisesMode.Model.id_of_spec(spec))
         )
         |> at
@@ -102,7 +102,7 @@ let kind_of = (e: ExercisesMode.Model.exercise) =>
   };
 
 let index_of_kind = kind =>
-  List.findi_exn(ExerciseSettings.exercises, ~f=(_, spec) =>
+  List.findi_exn(ExerciseSettings.exercises(), ~f=(_, spec) =>
     switch (spec, kind) {
     | (Exercise.Code(_), `Code)
     | (Derivation(_), `Derivation)
@@ -113,7 +113,7 @@ let index_of_kind = kind =>
   |> fst;
 
 let first_spec = kind =>
-  List.nth_exn(ExerciseSettings.exercises, index_of_kind(kind));
+  List.nth_exn(ExerciseSettings.exercises(), index_of_kind(kind));
 
 /* The editor of the answer to an exercise. */
 let answer_editor = (kind): Editors.Selection.t =>
@@ -142,7 +142,7 @@ let leaving_saves =
   });
 
 let exercise_after = i =>
-  exercise((i + 1) % List.length(ExerciseSettings.exercises));
+  exercise((i + 1) % List.length(ExerciseSettings.exercises()));
 
 let leaving_an_exercise = kind => {
   let i = index_of_kind(kind);
@@ -1057,7 +1057,7 @@ module Law = {
       Store.key_to_string(
         Exercise(
           ExercisesMode.Model.id_of_spec(
-            List.nth_exn(ExerciseSettings.exercises, i),
+            List.nth_exn(ExerciseSettings.exercises(), i),
           ),
         ),
       )
@@ -1095,7 +1095,7 @@ module Law = {
          )
       |> lesson_text;
     | Exercise(i) =>
-      let spec = List.nth_exn(ExerciseSettings.exercises, i);
+      let spec = List.nth_exn(ExerciseSettings.exercises(), i);
       ExercisesMode.Store.load_exercise(
         ~settings,
         ExercisesMode.Model.id_of_spec(spec),
