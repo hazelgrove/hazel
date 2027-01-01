@@ -373,7 +373,13 @@ let place_tests = {
                 "misplaced parameter",
                 false,
                 ReadBack.is_in_place(e),
-              )
+              );
+              check(
+                bool,
+                "the grouping fold opens in an editor",
+                true,
+                becomes_an_editor(e),
+              );
             );
           },
         );

@@ -22,18 +22,19 @@ let to_module = (kind: ProjectorCore.Kind.t): (module Cooked) =>
   };
 
 let init =
-    (kind: ProjectorCore.Kind.t, syntax: syntax, any: Language.Any.t)
+    (~id=?, kind: ProjectorCore.Kind.t, syntax: syntax, any: Language.Any.t)
     : option(syntax) => {
   let (module P) = to_module(kind);
   P.init(any)
   |> Option.map(~f=(model): syntax =>
-       Projector(ProjectorCore.mk(kind, syntax, model))
+       Projector(ProjectorCore.mk(~id?, kind, syntax, model))
      );
 };
 
 let init_or_noop =
-    (kind: ProjectorCore.Kind.t, syntax: syntax, any: Language.Any.t): syntax =>
-  switch (init(kind, syntax, any)) {
+    (~id=?, kind: ProjectorCore.Kind.t, syntax: syntax, any: Language.Any.t)
+    : syntax =>
+  switch (init(~id?, kind, syntax, any)) {
   | Some(pr) => pr
   | None => syntax
   };
