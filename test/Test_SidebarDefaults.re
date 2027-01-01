@@ -1200,7 +1200,11 @@ let whitespace_at_caret = () => {
         ~cursor,
         page,
       )
-      |> List.map(~f=node => H.inner_text(H.unsafe_convert_exn(node)));
+      /* Count the two panels independently inside the fixed layout. */
+      |> List.concat_map(~f=node =>
+           H.select(H.unsafe_convert_exn(node), ~selector="#page-layout > *")
+         )
+      |> List.map(~f=H.inner_text);
     let count = substring =>
       List.count(texts, ~f=String.is_substring(~substring));
     check(int, "highlighting control", 1, count("🔆"));
