@@ -1220,21 +1220,22 @@ let equality_with =
       /* Part.read discards repeated labels before asking whether an entry
          is open. A name that passes tuple_entry occurs at the same places
          on both sides. Look for repeats only if discarding it matters. */
-      let repeated = TupleEntry.has_repeated_label(tys1);
-      let same_openness = (x, y) =>
-        switch (x, y) {
-        | (Grammar.Labeled(_, _, a), Grammar.Labeled(_, _, b)) =>
-          TupleEntry.both_or_neither_open(Unlabeled(a), Unlabeled(b))
-          || !repeated(x)
-        | _ => TupleEntry.both_or_neither_open(x, y)
-        };
-      List.equal(
-        (ty1, ty2) =>
-          same_openness(ty1, ty2)
-          && tuple_entry(alphas_exp, alphas_typ, typ', ty1, ty2),
-        tys1,
-        tys2,
-      );
+      let repeated = lazy(TupleEntry.has_repeated_label(tys1));
+      let same_entry = (x, y) => {
+        let same_openness =
+          switch (x, y) {
+          | (Grammar.Labeled(_, _, a), Grammar.Labeled(_, _, b)) =>
+            switch (TupleEntry.type_unknown(a), TupleEntry.type_unknown(b)) {
+            | (None, None)
+            | (Some(_), Some(_)) => true
+            | (Some(_), None)
+            | (None, Some(_)) => !Lazy.force(repeated, x)
+            }
+          | _ => TupleEntry.both_or_neither_open(x, y)
+          };
+        same_openness && tuple_entry(alphas_exp, alphas_typ, typ', x, y);
+      };
+      List.equal(same_entry, tys1, tys2);
     | (Prod(_), _) => false
     | (Arrow(t11, t12), Arrow(t21, t22)) =>
       typ'(t11, t21) && typ'(t12, t22)
