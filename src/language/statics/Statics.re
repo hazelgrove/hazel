@@ -3703,7 +3703,16 @@ and uexp_to_info_map_core =
         | Unknown(_) =>
           let known =
             switch (l.term) {
-            | Label(name) => Path.member(info_e1.known, name)
+            | Label(name) =>
+              switch (info_e1.known.at, info_e1.known.parts) {
+              /* An anonymous tuple viewed through ? has entries but no
+                 field positions. Which one the dot selects is open. */
+              | (None, Entries(_)) => Known.hole
+              | (None, Members(_) | Elements(_) | Result(_) | Nothing)
+              /* A path supports selection by name regardless of what
+                 else is known about the receiver's parts. */
+              | (Some(_), _) => Path.member(info_e1.known, name)
+              }
             | ExplicitNonlabel
             | Invalid(_)
             | EmptyHole

@@ -423,13 +423,23 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
           | Path(Select(p, ModuleStep, { term: Label(name), _ } as label)) =>
             let p = walk(continue, p);
             let keep = () => rewrap(Path(Select(p, ModuleStep, label)));
-            switch (Typ.tuple_type(Typ.strip_wrappers(p))) {
+            let receiver = Typ.strip_wrappers(p);
+            switch (Typ.tuple_type(receiver)) {
             | Entries(es) =>
               let es = TupleEntry.without_repeated_labels(es);
               Typ.project_entry(es, name)
               |> Option.value_map(~default=keep(), ~f=TupleEntry.value);
-            | MayBeTuple
-            | NoTuple => keep()
+            | MayBeTuple => keep()
+            | NoTuple =>
+              switch (receiver.term) {
+              /* A view through ? can hide the selected field. Only the
+                 selection depends on which field that view reveals. */
+              | Path(Narrow(_, t)) when Typ.is_unknown(Typ.head(ctx, t)) =>
+                Typ.temp(Unknown(Internal))
+              /* Only an explicit view can erase the receiver's type here.
+                 Every other unresolved step keeps its original path. */
+              | _ => keep()
+              }
             };
           /* Infer labels only on a written tuple. Closing the receiver
              can also expose a tuple that already has its own labels. */
