@@ -11,17 +11,20 @@ let program = () => {
   "[" ++ String.concat(~sep=", ", List.map(terms, ~f=marked)) ++ "]";
 };
 
-/* Type the source and invoke the editor's Format command. A refusal
-   on this finished program is itself a failure. */
+/* Type the source, invoke the editor's Format command, and save it as the
+   page does. A refusal on this finished program is itself a failure. */
 let page_format = text => {
   let typed = Option.value_exn(MarkerParse.of_text(~root=Exp, text));
-  Test_FormatReading.command(Pretty, typed)
-  |> Option.value_exn
-  |> MarkerParse.to_text;
+  (
+    Test_FormatReading.command(Pretty, typed)
+    |> Option.value_exn
+    |> PersistentZipper.persist
+  ).
+    backup_text;
 };
 
 let () = {
   let text = program();
   Out_channel.write_all("program", ~data=text);
-  Out_channel.write_all("page", ~data=page_format(text) ++ "\n");
+  Out_channel.write_all("page", ~data=page_format(text));
 };
