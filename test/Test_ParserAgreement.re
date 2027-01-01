@@ -360,7 +360,9 @@ let words = e =>
     (a: IdTagged.IdTag.t) =>
       {
         ...IdTagged.IdTag.fresh(),
-        lexeme: a.lexeme,
+        /* Let the printer choose whether a label needs quotes in its
+           position. A label literal such as `()` must keep them. */
+        lexeme: Option.filter(a.lexeme, ~f=t => !Token.is_quoted_label(t)),
       },
     e,
   )
@@ -377,8 +379,7 @@ let words = e =>
   |> List.map(~f=t =>
        Token.is_int(t)
          ? Util.Bigint.(to_string(of_string(t)))
-         : Token.is_float(t)
-             ? Float.(to_string(of_string(t))) : ReadBack.unquote_label(t)
+         : Token.is_float(t) ? Float.(to_string(of_string(t))) : t
      );
 
 /* At the hole alone, the editor can start a new item or keep a sum's
@@ -1371,6 +1372,8 @@ let beside_hole =
       List.iter(
         [
           ("fun () : A ⧖ B -> 1", "fun ? : A ⧖ B -> 1"),
+          ("fun () : A ⧖ B -> 1", "fun `()` : A ⧖ B -> 1"),
+          ("fun 1 : A ⧖ B -> 1", "fun `1` : A ⧖ B -> 1"),
           ("fun x : A ⧖ () -> 1", "fun x : A ⧖ ? -> 1"),
           ("x : {let x : A ⧖ ()}", "x : {let x : A ⧖ ?}"),
         ],
@@ -1390,6 +1393,7 @@ let beside_hole =
       List.iter(
         [
           "fun x : A ⧖ B -> (1)",
+          "fun `()` : A ⧖ B -> x.`a`",
           "fun x : A ⧖ B -> ^^fold(1)",
           "fun x : A ⧖ B -> fun ^^fold(y) -> y",
           "fun x : A ⧖ B -> 1 : ^^fold(A)",
