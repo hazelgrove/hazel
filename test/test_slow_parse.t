@@ -20,7 +20,7 @@ id is that of the Recursive Fibonacci exercise.
   >   ((12f5e34d-d211-4332-91e2-815e9e183885
   >     (PCode
   >      ((editors
-  >        ((YourImpl ((format 6) (zipper damaged) (backup_text "let x = 1 in x")))))
+  >        ((YourImpl ((format 7) (zipper damaged) (backup_text "let x = 1 in x")))))
   >       (title t) (hidden_bugs ()) (prompt p)
   >       (point_distribution
   >        ((test_validation 1) (mutation_testing 1) (impl_grading 1)))
@@ -33,15 +33,18 @@ id is that of the Recursive Fibonacci exercise.
   >   documentation: "", configuration: "", log: "", exercise};
   > const write = (name, value) => fs.writeFileSync(name, JSON.stringify(value));
   > write("old.json", data);
-  > write("wrong.json", {...data, format: 5});
-  > write("old-exercise.json", {...data, format: 6});
-  > const submission = answers => ({format: 6, ...data,
-  >   exercise: "((format 6)(data " + answers + "))"});
+  > write("wrong.json", {...data, format: 6});
+  > write("old-exercise.json", {...data, format: 7});
+  > const submission = answers => ({format: 7, ...data,
+  >   exercise: "((format 7)(data " + answers + "))"});
   > write("submission.json", submission(exercise));
   > const bad = "(2f0137e3-672e-47f8-8493-5a593e1959c3 (PDerivation ()))";
-  > write("mixed.json", submission(exercise.trimEnd().slice(0, -3) + bad + ")))"));
+  > const append = entry => submission(exercise.trimEnd().slice(0, -3) + entry + ")))");
+  > write("mixed.json", append(bad));
+  > const self = "(Node (Just ((starter ()) (rule ()))) ((Node (Abbr (0)) ())))";
+  > write("self.json", append("(2f0137e3-672e-47f8-8493-5a593e1959c3 (PDerivation ((trees (" + self + ")))))"));
   > const dup = "(12f5e34d-d211-4332-91e2-815e9e183885 (PCode ((editors ()))))";
-  > write("dup.json", submission(exercise.trimEnd().slice(0, -3) + dup + ")))"))'
+  > write("dup.json", append(dup))'
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json submission.json >grades.json 2>notes
   $ node -p 'require("./grades.json")[0].report.overall.join("/")'
   0/4
@@ -62,6 +65,14 @@ The first answer would warn on evaluation, so only the refusal should appear.
   $ cat result
   unchanged
 
+The first tree has no earlier deduction to refer to. Reject the reference
+before the first answer runs, even though the derivation record parses.
+
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json self.json >partial
+  Could not read exercise Evaluation Derivation.
+  [1]
+  $ test ! -s partial
+
 Both grading commands must refuse old formats before opening the output.
 
   $ echo untouched > report
@@ -79,9 +90,9 @@ Both grading commands must refuse old formats before opening the output.
 
 A readable backup cannot substitute for an editor saved in a different format.
 
-  $ sed 's/YourImpl ((format 6)/YourImpl ((format 5)/' submission.json > other.json
+  $ sed 's/YourImpl ((format 7)/YourImpl ((format 6)/' submission.json > other.json
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-report other.json --output report
-  Unsupported Hazel editor format 5 (expected 6)
+  Unsupported Hazel editor format 6 (expected 7)
   [1]
   $ cat report
   untouched

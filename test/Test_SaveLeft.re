@@ -594,6 +594,7 @@ let corrections_are_seen =
         Node(
           Just({
             jdmt: "9",
+            starter: None,
             rule: None,
           }),
           [],
@@ -1701,44 +1702,153 @@ module ConversationLaw = {
     );
 };
 
-/* A new tree before the goal must not displace the starter's premises. */
-let corrected_premise = () => {
+module ProofCorrections = {
   open DerivationExercise;
+  module M = DerivationExerciseMode.Model;
+
+  let cases = {
+    open QCheck;
+    let few = cell => list_size(Gen.int_bound(4), cell);
+    pair(few(int_bound(9)), few(option(int_bound(9))));
+  };
+
   let goal: pos = Trees(0, Value);
-  let premise = (i): pos => Trees(i, Children(0, Value));
-  let spec =
-    blank_spec(~title="D", ~module_name="D")
-    |> mapi(_, pos => Haz3lcore.Editor.Model.mk(~root=root_of_pos(pos)))
-    |> add_premise(~pos=goal, ~index=0)
-    |> map(_, e => e.state.zipper);
+  let premise = (i): pos => Trees(0, Children(i, Value));
   let cell = text => zipper_of_code(text, ~root=Drv(Exp));
-  let added = Trees(0, Value);
-  let work =
-    mapi(spec, pos => Haz3lcore.Editor.Model.mk(~root=root_of_pos(pos)))
-    |> add_abbr(~index=0)
-    |> put_main_editor(
-         ~selection=added,
-         _,
-         Haz3lcore.Editor.Model.mk(~root=Drv(Exp), cell("7")),
-       )
-    |> persist(~spec)
-    |> students_part;
-  let corrected =
-    spec
-    |> put_main_editor(~selection=goal, _, cell("8"))
-    |> put_main_editor(~selection=premise(0), _, cell("9"));
-  let loaded = unpersist(work, ~spec=corrected);
-  let expect = (pos, expected) =>
-    check(
-      string,
-      show_pos(pos),
-      expected,
-      main_editor_of_state(~selection=pos, loaded)
-      |> Haz3lcore.PersistentZipper.to_string,
+  let editor = text =>
+    Haz3lcore.Editor.Model.mk(~root=Drv(Exp), cell(text));
+  let put = (pos, text, eds) =>
+    put_main_editor(~selection=pos, eds, editor(text));
+
+  let proof = (blank: transitionary_spec, extra, goal, premises) => {
+    let tree = (jdmt, children): tree(abbr(deduction(string))) =>
+      Node(
+        Just({
+          jdmt,
+          starter: None,
+          rule: None,
+        }),
+        children,
+      );
+    let leaves = List.map(~f=s => tree(s, []));
+    {
+      ...blank,
+      trees: leaves(extra) @ [tree(goal, leaves(premises))],
+    };
+  };
+
+  let write = (eds, edits, added) => {
+    let eds =
+      List.foldi(edits, ~init=eds, ~f=(i, eds, edit) =>
+        switch (edit) {
+        | None => eds
+        | Some(n) => put(premise(i), n == 0 ? "" : Int.to_string(n), eds)
+        }
+      );
+    /* Match the displaced starter exactly whenever there is one. */
+    let eds =
+      add_premise(eds, ~pos=goal, ~index=0) |> put(premise(0), "10");
+    List.foldi(added, ~init=eds, ~f=(i, eds, n) =>
+      add_abbr(eds, ~index=i) |> put(Trees(i, Value), Int.to_string(n))
     );
-  expect(added, "7");
-  expect(Trees(1, Value), "8");
-  expect(premise(1), "9");
+  };
+
+  let reload = (spec, model) => {
+    let work =
+      model
+      |> M.persist_exercise
+      |> students_part
+      |> Saved.sexp_of_t
+      |> Saved.t_of_sexp;
+    M.unpersist_exercise(
+      ~settings=Language.CoreSettings.on,
+      ~instructor_mode=false,
+      work,
+      spec,
+    );
+  };
+
+  let open_proof = spec =>
+    M.of_spec(
+      ~settings=Language.CoreSettings.on,
+      ~instructor_mode=false,
+      spec,
+    );
+
+  let contents = spec =>
+    positioned_editors(spec)
+    |> List.map(~f=((pos, z)) =>
+         (show_pos(pos), Haz3lcore.PersistentZipper.to_string(z))
+       );
+
+  /* A correction follows each untouched premise through insertions and
+     a second save, while new cells and edits keep their written text. */
+  let corrected_proof = ((added, edits)) => {
+    let blank = blank_spec(~title="D", ~module_name="D") |> map(_, _ => "");
+    let premises = base =>
+      List.mapi(edits, ~f=(i, _) => Int.to_string(i + base));
+    let spec = transition(proof(blank, [], "1", premises(10)));
+    let start = open_proof(spec);
+    let work = {
+      ...start,
+      editors: write(start.editors, edits, added),
+    };
+    let current = transition(proof(blank, [], "8", premises(20)));
+    let after = reload(spec, work) |> reload(current);
+    let answers =
+      List.mapi(edits, ~f=(i, edit) =>
+        switch (edit) {
+        | None => Int.to_string(i + 20)
+        | Some(0) => ""
+        | Some(n) => Int.to_string(n)
+        }
+      );
+    let extra = List.map(added, ~f=Int.to_string);
+    let expected = transition(proof(blank, extra, "8", ["10", ...answers]));
+    check(
+      list(pair(string, string)),
+      "corrected_proof",
+      contents(expected),
+      contents(map(after.editors, e => e.state.zipper)),
+    );
+    true;
+  };
+
+  /* Lifting a starter into an abbreviation moves it. Inlining the
+     abbreviation makes a separate copy with the student's current text. */
+  let copied_premise = () => {
+    let blank = blank_spec(~title="D", ~module_name="D") |> map(_, _ => "");
+    let spec = transition(proof(blank, [], "1", ["2"]));
+    let start = open_proof(spec);
+    let editors =
+      start.editors
+      |> pop_premise(~pos=premise(0))
+      |> push_premise(~pos=Trees(1, Children(0, Value)));
+    let after =
+      reload(
+        transition(proof(blank, [], "3", ["4"])),
+        {
+          ...start,
+          editors,
+        },
+      );
+    let expected = transition(proof(blank, ["4"], "3", ["2"]));
+    check(
+      list(pair(string, string)),
+      "copied_premise",
+      contents(expected),
+      contents(map(after.editors, e => e.state.zipper)),
+    );
+  };
+
+  let tests =
+    QuickAndSlow.law(
+      ~quick=4,
+      ~count=200,
+      "corrected_proof",
+      cases,
+      corrected_proof,
+    );
 };
 
 module Corrections = {
@@ -1985,6 +2095,84 @@ module Corrections = {
     );
 };
 
+/* A readable code prompt from another format must not become an override. */
+let incompatible_entry =
+  with_clean_store(() => {
+    let spec = spec_of(`Code);
+    let id = Exercise.id_of(spec);
+    let key = Store.key_to_string(Exercise(id));
+    let answer = "(PCode ((editors ())(prompt " ++ mark ++ ")))";
+    let load = () =>
+      ExercisesMode.Store.load_exercise(
+        ~settings=Language.CoreSettings.on,
+        id,
+        spec,
+        ~instructor_mode=true,
+      );
+    let original = load();
+    List.iter(
+      [answer, "((format 0)(data " ++ answer ++ "))"],
+      ~f=data => {
+        HazelDB.kv_save(key, data);
+        check(entry, "use the assignment", original, load());
+        check(
+          option(string),
+          "no migration on load",
+          Some(data),
+          HazelDB.kv_get(key),
+        );
+      },
+    );
+  });
+
+let import_unmatched_exercises =
+  with_clean_store(() => {
+    let settings = Language.CoreSettings.on;
+    let proof = Exercise.id_of(spec_of(`Derivation));
+    let code = Exercise.id_of(spec_of(`Code));
+    let unknown = Haz3lcore.Id.mk();
+    let answer =
+      ExercisesMode.Store.load_exercise(
+        ~settings,
+        code,
+        spec_of(`Code),
+        ~instructor_mode=false,
+      );
+    let stored = id => HazelDB.kv_get(Store.key_to_string(Exercise(id)));
+    let warnings = ref([]);
+    let data =
+      ExercisesMode.Store.write_export({
+        cur_exercise: code,
+        exercise_data: [
+          (proof, answer),
+          (unknown, answer),
+          (code, answer),
+        ],
+      });
+    ExercisesMode.Store.import(
+      ~report=message => warnings := [message, ...warnings^],
+      data,
+      ~exercise_specs=ExerciseSettings.exercises,
+      ~settings,
+      ~instructor_mode=false,
+    );
+    let warning = id =>
+      "Could not import exercise " ++ Haz3lcore.Id.to_string(id) ++ ".";
+    check(
+      list(string),
+      "unmatched answers",
+      [warning(proof), warning(unknown)],
+      List.rev(warnings^),
+    );
+    check(option(string), "no replacement proof", None, stored(proof));
+    check(
+      bool,
+      "later answer restored",
+      true,
+      Option.is_some(stored(code)),
+    );
+  });
+
 /* The unversioned parent encoded an untouched theorem exactly like this. */
 let old_theorem =
   with_clean_store(() => {
@@ -2197,6 +2385,7 @@ let quick = (name, f) => test_case(name, `Quick, f);
 let tests = (
   "SaveLeft",
   [
+    quick("skip unknown and mismatched answers", import_unmatched_exercises),
     quick(
       "import exercises independently",
       import_independent_exercises("(PDerivation ())"),
@@ -2208,6 +2397,7 @@ let tests = (
       ),
     ),
     quick("import wrong kind keeps work", import_wrong_kind_keeps_work),
+    quick("reject incompatible local answers", incompatible_entry),
     quick("corrections reach existing answers", corrections_are_seen),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
     quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),
@@ -2328,9 +2518,10 @@ let tests = (
     ),
     quick("leaving a busy conversation", leaving_a_busy_conversation),
     quick("the mode menu shows the mode after undo", mode_menu_follows_undo),
-    quick("corrected premise after adding a tree", corrected_premise),
     quick("old theorem import leaves edits intact", old_theorem),
   ]
+  @ [quick("copied premise", ProofCorrections.copied_premise)]
+  @ ProofCorrections.tests
   @ Corrections.tests
   @ Law.tests
   @ ConversationLaw.tests,

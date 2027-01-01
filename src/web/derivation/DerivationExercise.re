@@ -44,6 +44,13 @@ type abbr('a) = Abbr.p('a);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type abbr_trees('a) = list(tree(abbr('a)));
 
+/* The goal tree follows the last tree of the assignment even if staff
+   add abbreviations. All other starter trees are numbered from the front. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type starter =
+  | GoalTree(Tree.pos)
+  | EarlierTree(int, Tree.pos);
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type p('code) = {
   id: Id.t,
@@ -58,6 +65,8 @@ type p('code) = {
 }
 and deduction('code) = {
   jdmt: 'code,
+  [@sexp.option]
+  starter: option(starter),
   rule: option(Language.RuleImage.t),
 };
 
@@ -97,11 +106,12 @@ let get_trees_pos =
   | _ as pos =>
     failwith("DerivationExercise.get_trees_pos: " ++ show_pos(pos));
 
-/* A fresh empty deduction node (blank conclusion, no selected rule). */
-let blank_deduction = (~pos: pos): abbr(deduction('a)) =>
+/* A fresh deduction has no starter, including when replacing a reference. */
+let blank_deduction = (~rule=None, pos: pos): abbr(deduction('a)) =>
   Abbr.Just({
     jdmt: init(~root=root_of_pos(pos)),
-    rule: None,
+    starter: None,
+    rule,
   });
 
 let add_premise = (m: p('a), ~pos, ~index): p('a) => {
@@ -109,7 +119,7 @@ let add_premise = (m: p('a), ~pos, ~index): p('a) => {
   let trees =
     m.trees
     |> List.nth_exn(_, i)
-    |> Tree.insert(blank_deduction(~pos), index, _, tree_pos)
+    |> Tree.insert(blank_deduction(pos), index, _, tree_pos)
     |> ListUtil.put_nth(i, _, m.trees);
   {
     ...m,
@@ -135,7 +145,7 @@ let del_premise_internal = (m: p('a), ~pos): p('a) => {
 };
 
 let add_abbr = (m: p('a), ~index): p('a) => {
-  let abbr = Tree.empty(blank_deduction(~pos=Trees(0, Value)));
+  let abbr = Tree.empty(blank_deduction(Trees(0, Value)));
   let trees =
     m.trees
     |> List.mapi(~f=i =>
@@ -199,7 +209,15 @@ let push_premise = (m: p('a), ~pos): p('a) => {
   let abbr =
     m.trees
     |> List.nth_exn(_, addr_index)
-    |> Tree.map(Abbr.map_just(map_jdmt(Editor.Model.refresh_ids)));
+    |> Tree.map(
+         Abbr.map_just(d =>
+           {
+             ...d,
+             starter: None,
+             jdmt: Editor.Model.refresh_ids(d.jdmt),
+           }
+         ),
+       );
   let trees =
     m.trees |> ListUtil.map_nth(index, Tree.put_nth_node(abbr, _, pos));
   {
@@ -209,22 +227,21 @@ let push_premise = (m: p('a), ~pos): p('a) => {
 };
 
 let switch_rule = (m: p('a), ~pos: pos, ~rule): p('a) => {
-  let root = root_of_pos(pos);
-  let (i, pos) = get_trees_pos(pos);
+  let (i, path) = get_trees_pos(pos);
   let tree = List.nth_exn(m.trees, i);
   let trees =
     tree
-    |> Tree.nth(_, pos)
-    |> Abbr.get_just_opt
-    |> Option.value_map(~default=init(~root), ~f=d => d.jdmt)
+    |> Tree.nth(_, path)
     |> (
-      jdmt =>
+      fun
+      | Abbr.Just(d) =>
         Abbr.Just({
-          jdmt,
+          ...d,
           rule,
         })
+      | Abbr(_) => blank_deduction(~rule, pos)
     )
-    |> Tree.put_nth(_, tree, pos)
+    |> Tree.put_nth(_, tree, path)
     |> ListUtil.put_nth(i, _, m.trees);
   {
     ...m,
@@ -298,7 +315,31 @@ let map_deductions = (trees: abbr_trees('a), f: (pos, 'a) => 'b) =>
     Tree.mapi(pos => Abbr.map_just(f(Trees(i, pos))))
   );
 
-let mapi = (p: p('a), f: (pos, 'a) => 'b): p('b) => {
+let is_goal = (~last, i, path: Tree.pos) =>
+  switch (path) {
+  | Value => i == last
+  | Children(_) => false
+  };
+
+/* Assign starter positions only when opening a fresh exercise. Insertions
+   and copies have no starter. Moves and reloads keep the original one. */
+let mapi = (~assign_starters=false, p: p('a), f: (pos, 'a) => 'b): p('b) => {
+  let last = List.length(p.trees) - 1;
+  let deduction = (pos, d) => {
+    let d = map_jdmt(f(pos), d);
+    if (assign_starters) {
+      let (i, path) = get_trees_pos(pos);
+      let starter =
+        is_goal(~last, i, path)
+          ? None : Some(i == last ? GoalTree(path) : EarlierTree(i, path));
+      {
+        ...d,
+        starter,
+      };
+    } else {
+      d;
+    };
+  };
   {
     id: p.id,
     title: p.title,
@@ -308,7 +349,7 @@ let mapi = (p: p('a), f: (pos, 'a) => 'b): p('b) => {
     prelude: p.prelude |> f(Prelude),
     setup: p.setup |> f(Setup),
     rule_set: p.rule_set,
-    trees: map_deductions(p.trees, pos => map_jdmt(f(pos))),
+    trees: map_deductions(p.trees, deduction),
   };
 };
 
@@ -583,6 +624,7 @@ let blank_spec = (~title, ~module_name): spec => {
       Tree.empty(
         Abbr.Just({
           jdmt: "",
+          starter: None,
           rule: None,
         }),
       ),
@@ -611,8 +653,8 @@ let is_editable =
     switch (pos) {
     | Prelude => instructor_mode
     | Setup => true
-    | Trees(i, Value) when i + 1 == List.length(trees) => instructor_mode
-    | Trees(_) => true
+    | Trees(i, path) =>
+      instructor_mode || !is_goal(~last=List.length(trees) - 1, i, path)
     };
   };
 
@@ -623,6 +665,7 @@ let is_editable =
 module Saved = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type deduction = {
+    starter: option(starter),
     [@sexp.option]
     jdmt: option(PersistentZipper.t),
     rule: option(Language.RuleImage.t),
@@ -669,34 +712,35 @@ module Saved = {
   };
 };
 
-/* The goal is always last. Added trees and premises have no starter.
-   Keep the student's proof structure and match its cells by position. */
-let own_cell = (spec: spec, ~trees, pos: pos) =>
+let own_cell = (spec: spec, ~trees, pos: pos, starter) =>
   switch (pos) {
   | Prelude => Some(spec.prelude)
   | Setup => Some(spec.setup)
-  | Trees(i, path) =>
-    let last = List.length(spec.trees) - 1;
-    let tree =
-      if (i == List.length(trees) - 1) {
-        List.last(spec.trees);
-      } else if (i < last) {
-        List.nth(spec.trees, i);
-      } else {
-        None;
-      };
-    tree
-    |> Option.bind(~f=tree => Tree.nth_opt(tree, path))
-    |> Option.bind(~f=Abbr.get_just_opt)
-    |> Option.map(~f=d => d.jdmt);
+  | Trees(_) =>
+    /* A submission cannot choose the source of the locked goal. */
+    let starter =
+      is_editable(~instructor_mode=false, ~trees, pos)
+        ? starter : Some(GoalTree(Value));
+    let cell = (tree, path) =>
+      tree
+      |> Option.bind(~f=tree => Tree.nth_opt(tree, path))
+      |> Option.bind(~f=Abbr.get_just_opt)
+      |> Option.map(~f=d => d.jdmt);
+    switch (starter) {
+    | None => None
+    | Some(GoalTree(path)) => cell(List.last(spec.trees), path)
+    | Some(EarlierTree(i, path)) =>
+      i >= 0 && i < List.length(spec.trees) - 1
+        ? cell(List.nth(spec.trees, i), path) : None
+    };
   };
 
 let persist = (eds: eds, ~spec: spec): Saved.t => {
   let changed = (part: p('a) => string, original) =>
     PersistentZipper.if_changed(~equal=String.equal, ~original, part(eds));
-  let cell = (pos, editor: Editor.t) => {
+  let cell = (~starter=None, pos, editor: Editor.t) => {
     let zipper = editor.state.zipper;
-    switch (own_cell(spec, ~trees=eds.trees, pos)) {
+    switch (own_cell(spec, ~trees=eds.trees, pos, starter)) {
     | None => Some(PersistentZipper.persist(zipper))
     | Some(original) =>
       PersistentZipper.persist_changed(
@@ -719,9 +763,11 @@ let persist = (eds: eds, ~spec: spec): Saved.t => {
         eds.rule_set,
       ),
     trees:
-      map_deductions(eds.trees, (pos, { jdmt, rule }: deduction(Editor.t)) =>
+      map_deductions(
+        eds.trees, (pos, { jdmt, rule, starter }: deduction(Editor.t)) =>
         Saved.{
-          jdmt: cell(pos, jdmt),
+          starter,
+          jdmt: cell(~starter, pos, jdmt),
           rule,
         }
       ),
@@ -750,12 +796,12 @@ let students_part = (saved: Saved.t): Saved.t => {
 
 let unpersist = (saved: Saved.t, ~spec: spec): spec => {
   let or_own = (saved, own) => Option.value(saved, ~default=own);
-  let cell = (pos, override) =>
+  let cell = (~starter=None, pos, override) =>
     switch (override) {
     | Some(saved) =>
       PersistentZipper.unpersist(saved, ~root=root_of_pos(pos))
     | None =>
-      switch (own_cell(spec, ~trees=saved.trees, pos)) {
+      switch (own_cell(spec, ~trees=saved.trees, pos, starter)) {
       | Some(original) => original
       | None => zipper_of_code("", ~root=root_of_pos(pos))
       }
@@ -769,9 +815,11 @@ let unpersist = (saved: Saved.t, ~spec: spec): spec => {
     setup: cell(Setup, saved.setup),
     rule_set: or_own(saved.rule_set, spec.rule_set),
     trees:
-      map_deductions(saved.trees, (pos, { jdmt, rule }: Saved.deduction) =>
+      map_deductions(
+        saved.trees, (pos, { jdmt, rule, starter }: Saved.deduction) =>
         {
-          jdmt: cell(pos, jdmt),
+          starter,
+          jdmt: cell(~starter, pos, jdmt),
           rule,
         }
       ),

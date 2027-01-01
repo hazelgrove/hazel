@@ -53,9 +53,9 @@ module Model = {
     editing_flags,
   };
 
-  let of_spec = (~settings as _, ~instructor_mode as _: bool, spec) => {
+  let of_editors = (~assign_starters=false, ~spec, source) => {
     let editors =
-      DerivationExercise.mapi(spec, pos =>
+      DerivationExercise.mapi(~assign_starters, source, pos =>
         Editor.Model.mk(~root=DerivationExercise.root_of_pos(pos))
       );
     let term_item_to_cell =
@@ -77,6 +77,10 @@ module Model = {
     };
   };
 
+  let of_spec =
+      (~settings as _, ~instructor_mode as _: bool, ~scratch_mode=false, spec) =>
+    of_editors(~assign_starters=!scratch_mode, ~spec, spec);
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = DerivationExercise.persistent_state;
 
@@ -90,13 +94,8 @@ module Model = {
   /* Saved state only restores the editors. `spec` stays the registered one,
      which scoring reads. */
   let unpersist =
-      (~settings, ~instructor_mode, persistent: persistent, spec): t => {
-    let saved = DerivationExercise.of_persistent(persistent);
-    {
-      ...of_spec(~settings, ~instructor_mode, saved),
-      spec,
-    };
-  };
+      (~settings as _, ~instructor_mode as _, persistent: persistent, spec): t =>
+    of_editors(~spec, DerivationExercise.of_persistent(persistent));
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent_exercise = DerivationExercise.Saved.t;
@@ -105,15 +104,14 @@ module Model = {
     DerivationExercise.persist(exercise.editors, ~spec=exercise.spec);
 
   let unpersist_exercise =
-      (~settings, ~instructor_mode, saved: persistent_exercise, spec): t => {
-    ...
-      of_spec(
-        ~settings,
-        ~instructor_mode,
-        DerivationExercise.unpersist(saved, ~spec),
-      ),
-    spec,
-  };
+      (
+        ~settings as _,
+        ~instructor_mode as _,
+        saved: persistent_exercise,
+        spec,
+      )
+      : t =>
+    of_editors(~spec, DerivationExercise.unpersist(saved, ~spec));
 
   let get_derivation_info_at = (pos: DerivationExercise.pos, model: t) => {
     let trees = model.verified_tree;

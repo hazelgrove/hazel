@@ -72,6 +72,7 @@ module Scratchpad = {
     kind:
       Drv(
         DerivationExerciseMode.Model.of_spec(
+          ~scratch_mode=true,
           ~settings,
           ~instructor_mode=false,
           spec,

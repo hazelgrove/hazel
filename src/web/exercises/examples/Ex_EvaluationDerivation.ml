@@ -11,7 +11,7 @@ let exercise : Exercise.t =
          max_points = 10;
          prelude =
            {
-             format = 6;
+             format = 7;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded \
@@ -24,7 +24,7 @@ let exercise : Exercise.t =
            };
          setup =
            {
-             format = 6;
+             format = 7;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded \
@@ -41,9 +41,10 @@ let exercise : Exercise.t =
              Node
                ( Just
                    {
+                     starter = None;
                      jdmt =
                        {
-                         format = 6;
+                         format = 7;
                          zipper =
                            "((selection((focus Left)(content())(mode \
                             Normal)(anchor_caret Outer)(smart_rounded \
