@@ -1178,6 +1178,10 @@ module View = {
       ),
       sidebar,
       bottom_bar,
+      div(
+        ~attrs=[Attr.id("copy-toast"), Attr.create("role", "status")],
+        [],
+      ),
       ContextInspector.view(~globals, cursor.info),
     ];
     /* The fixed page is its own stacking context. A preview inside it

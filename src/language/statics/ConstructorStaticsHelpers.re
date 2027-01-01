@@ -170,8 +170,8 @@ let constructors =
     (~disputed=true, ctx: Ctx.t, typ: Typ.t)
     : option((list(list(TPat.t)), Typ.sum_map)) => {
   open Util.OptUtil.Syntax;
-  let rec go = (ctx: Ctx.t, ty: Typ.t) => {
-    let* ty = Typ.written_head(ctx, ty);
+  let rec go = (opened, ctx: Ctx.t, source: Typ.t) => {
+    let* ty = Typ.written_head(ctx, source);
     switch (Typ.term_of(ty)) {
     | Sum(ctrs) => Some(([], ctrs))
     /* A disputed member keeps its variants under its parameters. */
@@ -179,11 +179,15 @@ let constructors =
         when disputed =>
       Some(([], ctrs))
     | TypAbs(params, body) =>
-      let (ctx, params, body) = Typ.under_binder(ctx, params, body);
-      go(ctx, body)
-      |> Option.map(~f=((groups, ctrs)) =>
-           ([TPat.binders_of(params), ...groups], ctrs)
-         );
+      /* Returning to an abstraction without applying it can never lead to a sum. */
+      let site = Typ.recursive_site(ctx, source);
+      if (Option.exists(site, ~f=List.mem(opened, ~equal=Id.equal))) {
+        None;
+      } else {
+        let (ctx, params, body) = Typ.under_binder(ctx, params, body);
+        let+ (groups, ctrs) = go(Option.to_list(site) @ opened, ctx, body);
+        ([TPat.binders_of(params), ...groups], ctrs);
+      };
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -207,7 +211,7 @@ let constructors =
     | TypParamAp(_) => None
     };
   };
-  go(ctx, typ);
+  go([], ctx, typ);
 };
 
 let qualified = (ctx, ~self, label, def, name) => {
@@ -500,6 +504,13 @@ let typ_if_unsaid = (info: Info.t) =>
   | _ => None
   };
 
+let takes_no_argument = ty =>
+  !Typ.is_unknown(ty) && !Typ.is_arrow(~under_polys=true, ty);
+
+let applied_marks = (~applied, name, typ, marks) =>
+  applied && List.is_empty(marks) && takes_no_argument(typ)
+    ? [Mark.CtrExtraArg(name)] : marks;
+
 let exp_typ = (ctx, name, ana, ty) => {
   let { typ, marks, _ } = resolve(ctx, name, ana, ty);
   (typ, marks);
@@ -514,5 +525,10 @@ let pat_typ = (~is_ap_head, ~qualified=?, ctx, name, ana, ty) => {
      scrutinee is itself a function (issue 1547). */
   let missing_arg =
     !is_ap_head && List.is_empty(marks) && Typ.is_arrow(Typ.head(ctx, syn));
-  (syn, missing_arg ? [Mark.CtrPatMissingArg(name)] : marks);
+  (
+    syn,
+    missing_arg
+      ? [Mark.CtrPatMissingArg(name)]
+      : applied_marks(~applied=is_ap_head, name, syn, marks),
+  );
 };
