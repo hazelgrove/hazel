@@ -75,7 +75,8 @@ test('a landing uses our runners only when it is marked as ours and they are fre
   const choice = workflowJob('ci.yml', 'checks').match(/^      runs-on: >-\s+\$\{\{([^}]+)\}\}/m);
   assert.ok(condition);
   assert.ok(choice);
-  const startsWith = (text, start) => text.startsWith(start);
+  // GitHub Actions ignores case in startsWith.
+  const startsWith = (text, start) => text.toLowerCase().startsWith(start.toLowerCase());
   const shouldPlan = new Function('github', 'startsWith', `return (${condition[1]})`);
   const expression = choice[1].replace('needs.plan.outputs.runs-on', 'planned').trim().replace(/\s+/g, ' ');
   const select = new Function('github', 'vars', 'planned', 'startsWith', `return (${expression})`);
@@ -87,6 +88,7 @@ test('a landing uses our runners only when it is marked as ours and they are fre
     return JSON.parse(select(github, vars, output, startsWith));
   };
   assert.deepEqual(runsOn('mm/queue/own-4120-ff18b28b'), FPLAB);
+  assert.deepEqual(runsOn('mm/queue/OWN-4120-ff18b28b'), FPLAB);
   assert.deepEqual(runsOn('mm/queue/own-4120-ff18b28b', { free: false }), HOSTED);
   // Code of a fork may be in it, or nobody has said that there is none.
   assert.deepEqual(runsOn('mm/queue/4120-ff18b28b'), HOSTED);
