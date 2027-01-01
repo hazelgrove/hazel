@@ -76,7 +76,8 @@ let delete: (Util.Direction.t, t) => option(t);
 let adjacent_monotile_id: (Util.Direction.t, t) => option(Util.Id.t);
 let adjacent_monotile_or_new_id: (Util.Direction.t, t) => Util.Id.t;
 let representative_piece: t => option((Piece.t, Util.Direction.t));
-let word_target: (Util.Direction.t, t) => option((int, int));
+/* Inner caret index, or None for a structural step. */
+let word_target: (Util.Direction.t, t) => option(int);
 /* The token containing an Inner caret, including a partial selection. */
 let caret_token: t => option(string);
 /* Caret (and any selection) within one string or quoted label, where an

@@ -93,8 +93,7 @@ let outer = (d: Direction.t, z: t, ~root) =>
    only positions before the rebuilt token's closing cluster. Return
    None when nothing was removed so Redo history stays intact. */
 let cut_quoted = (d: Direction.t, token, pos, z, ~root) => {
-  let (_, before, after) =
-    Token.quoted_word(~for_delete=true, d, token, pos);
+  let (before, after) = Token.cut_quoted_word(d, token, pos);
   let next = before ++ after;
   if (String.equal(next, token)) {
     None;
@@ -227,15 +226,11 @@ let delete_to_line_start = (z: t, ~root) => {
     };
   let row_start = ((left, _) as neighbors) =>
     Zipper.linebreak_on(Left, neighbors) || is_multiline_comment(left);
-  let rec select_chars = (n, z) =>
-    n <= 0
-      ? Some(z)
-      : Option.bind(Select.local_by_char(Left, z), ~f=select_chars(n - 1));
   let* z =
     switch (in_multiline_comment) {
     | Some((_, before)) when String.contains(before, '\n') =>
       Select.to_linebreak(Left, z)
-    | Some((idx, _)) when idx > 0 => select_chars(idx, z)
+    | Some((idx, _)) when idx > 0 => Select.to_inner(Left, 0, z)
     | Some(_)
     | None =>
       let z =
@@ -360,7 +355,10 @@ let transpose = (z: t, ~root): option(t) =>
           None;
         } else if (next == t) {
           /* Retyping an unchanged operator would retire its probe. */
-          Move.by_char(Right, z);
+          Move.by_char(
+            Right,
+            z,
+          );
         } else if (!quoted
                    && (
                      !Form.is_potential_token(next)

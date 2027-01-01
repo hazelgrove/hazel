@@ -1185,10 +1185,8 @@ let caret_token = (z: t): option(Token.t) =>
 let word_target = (d, z: t) =>
   switch (z.caret, caret_token(z)) {
   | (Inner(i), Some(t)) when Token.is_string_or_comment(t) =>
-    let pos = i + 1;
-    let (next, _, _) = Token.quoted_word(~for_delete=false, d, t, pos);
-    next != pos && next >= 1 && next < Token.length(t)
-      ? Some((next, abs(next - pos))) : None;
+    let target = Token.quoted_word_target(d, t, i + 1) - 1;
+    target == i ? None : Some(target);
   | (Inner(_) | Outer, _) => None
   };
 

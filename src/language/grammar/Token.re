@@ -170,9 +170,22 @@ let word_rest = (~for_delete, d: Direction.t, ahead) => {
   };
 };
 
-/* Delimiters are bytes even when joined to their contents. Split them
-   off before counting the graphemes on the side of the key. */
-let quoted_word = (~for_delete, d: Direction.t, token, pos) => {
+/* Motion cannot split the first or last grapheme. A combining mark
+   after the opener or a prepend character before the close belongs
+   to that same grapheme in the original token. */
+let quoted_word_target = (d: Direction.t, token, pos) => {
+  let (before, after) = List.split_n(to_list(token), pos);
+  let left = Direction.equal(d, Left);
+  let from_edge = left ? before : List.rev(after);
+  let ahead = List.rev(List.drop(from_edge, 1));
+  let rest = word_rest(~for_delete=false, d, ahead);
+  let steps = List.length(ahead) - List.length(rest);
+  left ? pos - steps : pos + steps;
+};
+
+/* Deletion can remove content that shares a delimiter's grapheme.
+   Keep just the delimiter byte and rescan the content on that side. */
+let cut_quoted_word = (d: Direction.t, token, pos) => {
   let (before, after) = split_nth(token, pos);
   let (l, r) = delims(token);
   let left = Direction.equal(d, Left);
@@ -180,10 +193,9 @@ let quoted_word = (~for_delete, d: Direction.t, token, pos) => {
   let body =
     left ? String.drop_prefix(before, 1) : String.drop_suffix(after, 1);
   let ahead = orient(to_list(body));
-  let rest = word_rest(~for_delete, d, ahead);
-  let steps = List.length(ahead) - List.length(rest);
+  let rest = word_rest(~for_delete=true, d, ahead);
   let kept = of_list(orient(rest));
-  left ? (pos - steps, l ++ kept, after) : (pos + steps, before, kept ++ r);
+  left ? (l ++ kept, after) : (before, kept ++ r);
 };
 
 /* Number of leading ASCII spaces in one line of a token's text. */

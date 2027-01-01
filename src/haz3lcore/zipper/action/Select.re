@@ -907,14 +907,26 @@ let to_point =
   );
 };
 
-/* Step by word inside a quoted token (string, comment, quoted label),
-   using char steps so anchor tracking and crossover work unchanged. */
+/* Both positions lie in the same token. Only the first step can
+   bring a piece into the range. Only a single-piece range can cross
+   its anchor here. */
+let to_inner = (d: Direction.t, target, z: t) => {
+  let+ z = Selection.is_empty(z.selection) ? start_inside(d, z) : Some(z);
+  switch (z.selection.content, z.selection.anchor_caret) {
+  | ([_], Inner(anchor)) when target == anchor =>
+    Zipper.directional_unselect(d, z)
+  | ([_], Inner(anchor)) =>
+    Zipper.set_focus(z, target < anchor ? Left : Right)
+    |> Zipper.Caret.set(Inner(target))
+  | ([], _)
+  | ([_], Outer)
+  | ([_, _, ..._], _) => Zipper.Caret.set(Inner(target), z)
+  };
+};
+
 let by_word = (d: Direction.t, z: Zipper.t): option(Zipper.t) =>
   switch (Zipper.word_target(d, z)) {
-  | Some((_, distance)) =>
-    let rec step = (n, z) =>
-      n <= 0 ? Some(z) : Option.bind(local_by_char(d, z), ~f=step(n - 1));
-    step(distance, z);
+  | Some(target) => to_inner(d, target, z)
   | None => local(d, z)
   };
 

@@ -67,7 +67,8 @@ module Field = {
   let string_word = (~for_delete, s, d, i) => {
     let lo = 1;
     let hi = String.length(s) - 1;
-    let cls = c => c == ' ' ? `Space : Char.is_alphanum(c) ? `Word : `Sep;
+    let cls = c =>
+      c == ' ' ? `Space : Char.is_alphanum(c) || c == '_' ? `Word : `Sep;
     let scan_in = (pos, pred) => {
       let rec go = k => {
         let j = d == Direction.Left ? k - 1 : k;
@@ -693,18 +694,85 @@ let gestures = {
   [Edit(Paste(s)), ...edits] @ [Undo, Redo];
 };
 
-/* Moving, selecting, transposing and deleting by word inside a string
-   literal obeys VS Code word boundaries and leaves the quotes intact. */
+let quoted_words = delimiter => {
+  open QCheck.Gen;
+  let+ parts =
+    list_size(
+      int_range(1, 6),
+      oneof_list(["one", "two", "_", "42", " ", "  ", ".", "?!"]),
+    );
+  delimiter ++ String.concat(parts) ++ delimiter;
+};
+
+/* Word movement and selection reach the field's boundary even when
+   the focus crosses the original anchor or lands exactly on it. */
+let word_boundary = ((text, anchor, pos)) => {
+  let (l, r) = Token.split_nth(text, anchor);
+  let z = Test_Editing.parse_with_caret(l ++ "¦" ++ r);
+  let dir = pos > anchor ? Direction.Right : Left;
+  let range =
+    Test_Editing.perform(
+      z,
+      List.init(abs(pos - anchor), ~f=_ =>
+        Action.Select(Resize(Local(dir, ByChar)))
+      ),
+    );
+  let check_range = (label, expected, actual) =>
+    Alcotest.(
+      check(string, label, display(expected), display(read(actual)))
+    );
+  check_range("starting range", Field.range(text, anchor, pos), range);
+  let expect = (z, action, expected) =>
+    check_range(
+      Action.show(action),
+      expected,
+      Test_Editing.perform(z, [action]),
+    );
+  List.iter(
+    [Direction.Left, Right],
+    ~f=d => {
+      let stop = Field.string_word(~for_delete=false, text, d, pos);
+      expect(
+        Zipper.unselect(range),
+        Move(Local(d, ByToken)),
+        Field.at(text, stop),
+      );
+      expect(
+        range,
+        Select(Resize(Local(d, ByToken))),
+        Field.range(text, anchor, stop),
+      );
+    },
+  );
+  true;
+};
+
+let word_law = {
+  open QCheck.Gen;
+  let cases = {
+    let* d = oneof_list(["\"", "#", "`"]);
+    let* text = quoted_words(d);
+    let offset = int_range(1, String.length(text) - 1);
+    let* pos = offset;
+    let+ anchor = oneof([return(pos), offset]);
+    (text, anchor, pos);
+  };
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=200,
+    "Word movement and selection reach the same boundary in quoted text",
+    QCheck.make(
+      ~print=((s, a, i)) => Printf.sprintf("%S from %d to %d", s, a, i),
+      cases,
+    ),
+    word_boundary,
+  );
+};
+
+/* Word gestures in a string and the history they leave. */
 let string_words = {
   open QCheck.Gen;
-  let* s =
-    oneof_list([
-      "\"one two\"",
-      "\"one  two\"",
-      "\"foo.bar baz\"",
-      "\"ab   cd\"",
-      "\"a\"",
-    ]);
+  let* s = quoted_words("\"");
   let len = String.length(s);
   let* pos = int_range(1, len - 1);
   let* inner_pos = len > 3 ? int_range(2, len - 2) : return(1);
@@ -849,5 +917,6 @@ let tests = (
          ~kinds=["text", "selection"],
          "Edits, selections and history agree with a text field",
        ),
-  ],
+  ]
+  @ word_law,
 );

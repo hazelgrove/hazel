@@ -468,6 +468,27 @@ let attached = (delim, body) =>
     perform(Zipper.init(), [Insert(delim), ...string_to_ltr_actions(body)])
   );
 
+/* A word reaching a delimiter stops on its inner side, even when
+   that delimiter shares its grapheme with part of the content. */
+let word_at_quote = (d, z, goal) => {
+  let start = Test_Editing.text_at_caret(z);
+  let move = Test_Editing.perform(z, [Move(Local(d, ByToken))]);
+  let range =
+    Test_Editing.perform(z, [Select(Resize(Local(d, ByToken)))]);
+  let caret = z => Test_Editing.text_at_caret(Zipper.unselect(z));
+  Alcotest.(check(string))(
+    "word movement from " ++ start,
+    goal,
+    caret(move),
+  );
+  Alcotest.(check(string))("word focus", goal, caret(range));
+  Alcotest.(check(string))(
+    "word anchor",
+    start,
+    caret(Zipper.toggle_focus(range)),
+  );
+};
+
 let unicode_cases = {
   open Action;
   open Test_Editing;
@@ -510,11 +531,19 @@ let unicode_cases = {
       )
     );
   let leading = delim =>
-    example(delim ++ "\xcc\x81abc¦" ++ delim, Left, delim ++ "¦" ++ delim, () =>
-      perform(
-        attached(delim, "abc"),
-        mv_l(3) @ [Insert("\xcc\x81"), ...mv_r(3)],
-      )
+    example(
+      delim ++ "\xcc\x81abc¦" ++ delim,
+      Left,
+      delim ++ "¦" ++ delim,
+      () => {
+        let z =
+          perform(
+            attached(delim, "abc"),
+            mv_l(3) @ [Insert("\xcc\x81"), ...mv_r(3)],
+          );
+        word_at_quote(Left, z, delim ++ "\xcc\x81¦abc" ++ delim);
+        z;
+      },
     );
   [
     prepend("a"),
@@ -522,8 +551,19 @@ let unicode_cases = {
     leading("\""),
     leading("#"),
     leading("`"),
-    example("\"a¦bc\xd8\x80\"", Right, "\"a¦\"", () =>
-      perform(attached("\"", "abc"), [Insert("\xd8\x80"), ...mv_l(3)])
+    example(
+      "\"a¦bc\xd8\x80\"",
+      Right,
+      "\"a¦\"",
+      () => {
+        let z =
+          perform(
+            attached("\"", "abc"),
+            [Insert("\xd8\x80"), ...mv_l(3)],
+          );
+        word_at_quote(Right, z, "\"abc¦\xd8\x80\"");
+        z;
+      },
     ),
   ];
 };
@@ -677,16 +717,27 @@ let follow_law = {
 /* Transposition keeps the probe on the surviving token at the start. */
 let transpose_probe = (text, left, expected, kept) => {
   let z =
-    Test_Editing.perform(Zipper.init(), [Paste(text), ...Test_Editing.mv_l(left)]);
+    Test_Editing.perform(
+      Zipper.init(),
+      [Paste(text), ...Test_Editing.mv_l(left)],
+    );
   let first_id = z => {
     let (at, id, token, _) = List.hd_exn(pieces(z));
     Alcotest.(check(int))("initial offset", 0, at);
-    Alcotest.(check(bool))("manual probe on " ++ token, true, Zipper.has_manual(z, id));
+    Alcotest.(check(bool))(
+      "manual probe on " ++ token,
+      true,
+      Zipper.has_manual(z, id),
+    );
     (id, token);
   };
   let (id, _) = first_id(z);
   let after = Test_Editing.perform(z, [Transpose]);
-  Alcotest.(check(string))("caret", expected, Test_Editing.text_at_caret(after));
+  Alcotest.(check(string))(
+    "caret",
+    expected,
+    Test_Editing.text_at_caret(after),
+  );
   let (now, token) = first_id(after);
   Alcotest.(check(string))("probed text", kept, token);
   Alcotest.(check(bool))("original ID", true, id == now);
@@ -706,8 +757,12 @@ let transpose_numbers = {
     QCheck.make(~print=((n, op)) => n ++ "¦" ++ op ++ "4", cases),
     ((n, op)) => {
       let prefix = String.drop_suffix(n, 1);
-      transpose_probe("^^probe(" ++ n ++ ")" ++ op ++ "4", 2,
-        prefix ++ op ++ String.suffix(n, 1) ++ "¦4", prefix);
+      transpose_probe(
+        "^^probe(" ++ n ++ ")" ++ op ++ "4",
+        2,
+        prefix ++ op ++ String.suffix(n, 1) ++ "¦4",
+        prefix,
+      );
       true;
     },
   );
@@ -738,7 +793,8 @@ let tests = (
         )
       )
     ),
-    Alcotest.test_case("transposing equal characters preserves the operator probe", `Quick, () =>
+    Alcotest.test_case(
+      "transposing equal characters preserves the operator probe", `Quick, () =>
       List.iter(["==", "++", "&&", "||"], ~f=op =>
         transpose_probe("^^probe(" ++ op ++ ")", 1, op ++ "¦", op)
       )

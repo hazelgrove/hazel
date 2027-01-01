@@ -350,7 +350,7 @@ let to_linebreak_raw = (d: Direction.t, z: t): option(t) =>
 let by_word = (d: Direction.t, z: t): option(t) => {
   let z = unselect(z);
   switch (Zipper.word_target(d, z)) {
-  | Some((next, _)) => Some(Caret.set(Inner(next - 1), z))
+  | Some(target) => Some(Caret.set(Inner(target), z))
   | None => by_token(d, z)
   };
 };

@@ -1,4 +1,6 @@
 let local: (Util.Direction.t, Zipper.t) => option(Zipper.t);
+/* From an Inner caret to another Inner index in the same token. */
+let to_inner: (Util.Direction.t, int, Zipper.t) => option(Zipper.t);
 let by_word: (Util.Direction.t, Zipper.t) => option(Zipper.t);
 let local_by_char: (Util.Direction.t, Zipper.t) => option(Zipper.t);
 let local_smart: (Util.Direction.t, Zipper.t) => option(Zipper.t);
