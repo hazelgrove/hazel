@@ -119,6 +119,8 @@ module Debug: {
   let stack: Language.CallStack.t => string;
   let str: (~ap_id: option(Language.Id.t), Language.Sample.t) => string;
 };
+/* The sample menu and focus bar use the same label for an unwrapped callee. */
+let callee_name: Language.Exp.t => string;
 /* The variable each argument of the indicated call is, if it is one */
 let get_arg_var_info: Language.Statics.Info.t => list(option(string));
 /* The name beside a call argument's row, and the value in it. A labeled

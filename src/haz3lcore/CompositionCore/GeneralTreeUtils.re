@@ -1,6 +1,11 @@
 open Language;
 open Language.Statics;
 
+/* Module members end at their separator. Both selection and validation
+   need to distinguish them from bindings with a continuation. */
+let is_module_member = info =>
+  Option.is_some(Option.bind(Info.any_of(info), ~f=Any.is_mod));
+
 /* The infos of the wanted parts of a binding, out of those of the program. A
    part is not checked again by itself: what it means can depend on where it
    stands. A function's name in `let f(x) = …` is no constructor pattern, and
@@ -10,77 +15,23 @@ let subtree_of =
     (
       ~info: Info.t,
       ~orig_info_map: Id.Map.t(Info.t),
-      ~of_pat: bool,
-      ~of_def: bool,
-      ~of_body: bool,
+      ~target: Action.Structural.target,
+      ~initial_info_map: Statics.Map.t,
+      ~before: Info.t,
     )
     : Statics.Map.t => {
   let no_binding = () =>
     raise(
       Failure(
-        "UNIMPLEMENTED_NODE_TYPE: Only let, type alias, and module expressions are currently supported as nodes",
+        "UNIMPLEMENTED_NODE_TYPE: Only let, theorem, type alias, and module expressions are currently supported as nodes",
       ),
     );
-  let (pat, def, body) =
+  let binding_ids = () =>
     switch (info) {
     | InfoExp({ user_term, _ }) =>
-      switch (Exp.term_of(user_term)) {
-      | Let(pat, def, body) => (
-          Pat.rep_id(pat),
-          Exp.rep_id(def),
-          Exp.rep_id(body),
-        )
-      | TyAlias(tpat, def, body) => (
-          TPat.rep_id(tpat),
-          Typ.rep_id(def),
-          Exp.rep_id(body),
-        )
-      | ModuleExp(mpat, def, body) => (
-          MPat.rep_id(mpat),
-          Exp.rep_id(def),
-          Exp.rep_id(body),
-        )
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_)
-      | DynamicErrorHole(_)
-      | Deferral(_)
-      | Undefined
-      | Atom(_)
-      | DrvQuote(_)
-      | ListLit(_)
-      | Constructor(_)
-      | Fun(_)
-      | TypFun(_)
-      | Tuple(_)
-      | LabelLit(_)
-      | Dot(_)
-      | LivelitName(_)
-      | Var(_)
-      | Theorem(_)
-      | Forall(_)
-      | FixF(_)
-      | Use(_)
-      | Ap(_)
-      | TypAp(_)
-      | DeferredAp(_)
-      | If(_)
-      | Seq(_)
-      | Test(_)
-      | HintedTest(_)
-      | Filter(_)
-      | Closure(_)
-      | Cons(_)
-      | ListConcat(_)
-      | UnOp(_)
-      | BinOp(_)
-      | BuiltinFun(_)
-      | Match(_)
-      | TupleExtension(_)
-      | Asc(_)
-      | Parens(_)
-      | Projector(_)
-      | Module(_) => no_binding()
+      switch (DefForm.binding_ids(user_term)) {
+      | Some(ids) => ids
+      | None => no_binding()
       }
     | InfoMod({ user_term: item, _ }) =>
       /* A module item has no body. An item is checked as part of its module. */
@@ -97,27 +48,94 @@ let subtree_of =
     | InfoDrv(_)
     | Secondary(_) => raise(Failure("Current node is not an expression"))
     };
-  let roots =
-    (of_pat ? [pat] : []) @ (of_def ? [def] : []) @ (of_body ? [body] : []);
-  let is_root = List.mem(roots, ~equal=Id.equal);
-  Id.Map.filteri(orig_info_map, ~f=(~key as id, ~data as part) =>
-    is_root(id) || List.exists(Info.ancestors_of(part), ~f=is_root)
+  let (roots, stop) =
+    switch (target) {
+    | Pattern =>
+      let (pat, _, _) = binding_ids();
+      ([pat], None);
+    | Definition =>
+      let (pat, def, _) = binding_ids();
+      ([pat, def], None);
+    | Body =>
+      let (pat, def, body) = binding_ids();
+      ([pat, def, body], None);
+    | BindingClause when is_module_member(before) =>
+      /* Replacement members are siblings. The unchanged members keep their
+         ids, and EditIdentity can also reuse the selected member itself. */
+      let items =
+        Info.parent_id_of(before)
+        |> Option.bind(~f=id => Statics.Map.lookup_exp(id, orig_info_map))
+        |> Option.bind(~f=(parent: Info.exp) =>
+             Exp.module_items(parent.user_term)
+           )
+        |> Util.OptUtil.get_or_fail("Expected an enclosing module");
+      let roots =
+        List.map(items, ~f=Mod.rep_id)
+        |> List.filter(~f=id =>
+             Id.equal(id, Info.id_of(before))
+             || !Id.Map.mem(initial_info_map, id)
+           );
+      (roots, None);
+    | BindingClause =>
+      /* The original continuation and surrounding scope bound the entire
+         replacement, even when the first or last header has no name.
+         Include marks on the headers themselves (e.g. an invalid use). */
+      let continuation =
+        Info.any_of(before)
+        |> Option.bind(~f=Any.is_exp)
+        |> Option.bind(~f=DefForm.body)
+        |> Option.map(~f=Exp.rep_id);
+      let outside = Id.Set.of_list(Info.ancestors_of(before));
+      let ancestors =
+        switch (
+          Option.bind(continuation, ~f=id =>
+            Statics.Map.lookup(id, orig_info_map)
+          )
+        ) {
+        | Some(ci) => Info.ancestors_of(ci)
+        /* A hole can acquire a fresh id. */
+        | None => Info.ancestors_of(info)
+        };
+      let root =
+        List.take_while(ancestors, ~f=id => !Id.Set.mem(outside, id))
+        |> List.last
+        |> Option.value(~default=Info.id_of(info));
+      ([root], continuation);
+    };
+  let is_root = Id.Set.mem(Id.Set.of_list(roots));
+  let rec inside = ids =>
+    switch (ids) {
+    | [] => false
+    | [id, ...rest] =>
+      !Option.exists(stop, ~f=Id.equal(id))
+      && (is_root(id) || inside(rest))
+    };
+  Id.Map.filter(orig_info_map, ~f=part =>
+    inside([Info.id_of(part), ...Info.ancestors_of(part)])
   );
 };
 
 /* Match names in the order they occur on the two sides of a pattern
    edit. A function definition also binds its arguments in the definition. */
 let pattern_bindings = (curr: Info.t): Binding.s => {
-  let p =
-    switch (curr) {
-    | InfoPat({ user_term: p, _ }) => p
-    | InfoMPat({ user_term: mp, _ }) => MPat.to_pat(mp)
-    | _ => raise(Failure("Expected a value or module pattern"))
+  switch (curr) {
+  /* A theorem names a fact. It binds no value references to rewrite. */
+  | InfoHyp(_) => []
+  | _ =>
+    let p =
+      switch (curr) {
+      | InfoPat({ user_term: p, _ }) => p
+      | InfoMPat({ user_term: mp, _ }) => MPat.to_pat(mp)
+      | _ => raise(Failure("Expected a value or module pattern"))
+      };
+    switch (SugaredLet.detect(p)) {
+    | Some((f, args, _)) =>
+      List.concat_map(
+        [f, ...SugaredLet.value_params(args)],
+        ~f=Pat.bindings,
+      )
+    | None => Pat.bindings(p)
     };
-  switch (SugaredLet.detect(p)) {
-  | Some((f, args, _)) =>
-    List.concat_map([f, ...SugaredLet.value_params(args)], ~f=Pat.bindings)
-  | None => Pat.bindings(p)
   };
 };
 

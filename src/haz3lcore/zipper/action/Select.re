@@ -539,8 +539,7 @@ let term_of_piece =
     )
     : option(t) =>
   switch (p) {
-  | Tile({ form: Form.Compound(Let | TypeAlias | ModuleExp), _ })
-      when defs_exclude_bodies =>
+  | Tile(t) when defs_exclude_bodies && Tile.ends_with_in(t) =>
     tile(Piece.id(p), z)
   | Tile({ form: Form.Compound(Rule), _ }) when case_rules =>
     containing_rule(z)
@@ -664,16 +663,10 @@ let clicked_token = (~side: Direction.t, z: t): option(t) => {
    selection and a click on a one-token body ask the same question. */
 let is_def_body = (id, parent_id, info_map) =>
   switch (Language.Statics.Map.lookup_exp(parent_id, info_map)) {
-  | Some({
-      user_term:
-        {
-          term:
-            Let(_, _, body) | TyAlias(_, _, body) | ModuleExp(_, _, body),
-          _,
-        },
-      _,
-    }) =>
-    Id.equal(Language.IdTagged.rep_id(body), id)
+  | Some({ user_term, _ }) =>
+    Option.exists(Language.DefForm.body(user_term), ~f=body =>
+      Id.equal(Language.Exp.rep_id(body), id)
+    )
   | _ => false
   };
 

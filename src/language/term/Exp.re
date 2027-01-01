@@ -113,17 +113,8 @@ let strip_projectors =
    that inspects the head or shape of an expression must look through them.
    The caller chooses whether to look through closures and filters
    (~value) and through ascriptions (~casts). */
-let rec split_layers = (~value, ~casts, e: t): (t, t => t) => {
-  let under = (inner: t, layer: t => term) => {
-    let (core, rewrap) = split_layers(~value, ~casts, inner);
-    (
-      core,
-      replacement => {
-        ...e,
-        term: layer(rewrap(replacement)),
-      },
-    );
-  };
+let outer_layer = (~value, ~casts, e: t): option((t, t => term)) => {
+  let under = (inner: t, layer: t => term) => Some((inner, layer));
   switch (e.term) {
   | Parens(inner) => under(inner, x => Parens(x))
   | Projector(data, inner) => under(inner, x => Projector(data, x))
@@ -171,9 +162,28 @@ let rec split_layers = (~value, ~casts, e: t): (t, t => t) => {
   | TupleExtension(_)
   | Asc(_)
   | Module(_)
-  | ModuleExp(_) => (e, (replacement => replacement))
+  | ModuleExp(_) => None
   };
 };
+
+let unwrap_once = e =>
+  Option.map(outer_layer(~value=false, ~casts=false, e), ~f=fst);
+
+let rec split_layers = (~value, ~casts, e: t): (t, t => t) =>
+  switch (outer_layer(~value, ~casts, e)) {
+  | None => (e, (replacement => replacement))
+  | Some((inner, layer)) =>
+    let (core, rewrap) = split_layers(~value, ~casts, inner);
+    (
+      core,
+      (
+        replacement => {
+          ...e,
+          term: layer(rewrap(replacement)),
+        }
+      ),
+    );
+  };
 
 let split_wrappers = e => split_layers(~value=false, ~casts=false, e);
 let strip_value_layers = (~casts, e) =>

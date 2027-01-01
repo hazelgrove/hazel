@@ -62,6 +62,8 @@ let rep_id: t => Id.t;
 let term_of: t => term;
 let unwrap: t => (term, term => t);
 let strip_projectors: t => t;
+/* One transparent layer, for walks from a child to its parent. */
+let unwrap_once: t => option(t);
 /* What is under any Parens and Projector layers, and a function that puts
    those layers back around a replacement. */
 let split_wrappers: t => (t, t => t);
@@ -78,6 +80,7 @@ let info_ids: t => list(Id.t);
 let is_fun: t => bool;
 /* Whether the term is itself a module (not looking through parens). */
 let is_module: t => bool;
+let module_items: t => option(list(TermBase.Mod.t));
 let ctr_name: t => option(Constructor.t);
 let is_deferral: t => bool;
 /* Which of the arguments left it takes; None if it is no deferral or is not
