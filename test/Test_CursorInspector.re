@@ -343,6 +343,78 @@ let editor_statics =
     z,
   );
 
+/* The inspector's bar with the caret at the ¦ in [code]. */
+let bar_at =
+    (
+      ~projector_error: option(string)=?,
+      ~zipper=Test_TabDispatch.padding_zipper,
+      code,
+    )
+    : H.t => {
+  let z = zipper(code);
+  let statics = editor_statics(z);
+  let model =
+    Web.CodeWithStatics.Model.mk(
+      ~statics,
+      Haz3lcore.Editor.Model.mk(~root=Exp, z),
+    );
+  let cursor =
+    Web.Cursor.map_opt(
+      _ => None,
+      Web.CodeWithStatics.Model.get_cursor_info(model),
+    );
+  /* Pretend the indicated projector reports [projector_error]. */
+  let cursor =
+    switch (projector_error, cursor.indicated_piece, cursor.editor) {
+    | (Some(message), Some(Projector({ id, _ })), Some(editor)) =>
+      let projector_errors =
+        Id.Map.of_list([
+          (id, { Haz3lcore.ProjectorBase.message: message }),
+        ]);
+      {
+        ...cursor,
+        editor:
+          Some({
+            ...editor,
+            syntax: {
+              ...editor.syntax,
+              projector_errors,
+            },
+          }),
+      };
+    | (None, _, _) => cursor
+    | (Some(_), _, _) => fail("expected a projector at the caret")
+    };
+  cursor
+  |> Web.CursorInspector.view(
+       ~globals=Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+     )
+  |> H.unsafe_convert_exn;
+};
+
+/* Whether the inspector in [bar] shows an error. */
+let is_error = (bar: H.t): bool =>
+  H.has_class(
+    H.select_first_exn(bar, ~selector="#cursor-inspector"),
+    ~cls="error",
+  );
+
+let check_fold = (~projector_error=?, ~zipper=?, code, expected) => {
+  let bar = bar_at(~projector_error?, ~zipper?, code);
+  check(bool, "marked as an error", true, is_error(bar));
+  check(
+    list(string),
+    code,
+    expected,
+    H.select(bar, ~selector="#cursor-inspector > .status")
+    |> List.map(~f=node =>
+         H.inner_text(node)
+         |> String.substr_replace_all(~pattern=" \u{200B}", ~with_="")
+         |> String.strip
+       ),
+  );
+};
+
 /* The inspector's text with the caret at ¦ in [code] */
 let at_caret = (code: string): string => {
   let z = Test_Editing.parse_zipper(code);
@@ -1206,6 +1278,8 @@ let selection_law =
     selection_inspects_the_root,
   );
 
+let called_int = ": Int inconsistent with expected type ->";
+
 let tests = (
   "CursorInspector",
   warning_law
@@ -2011,6 +2085,123 @@ let tests = (
           }
         )
         |> Haz3lcore.ErrorPrint.term_string_of,
+      )
+    ),
+    test_case(
+      "a selected fold counts its errors through surrounding comments",
+      `Quick,
+      () =>
+      check_fold(
+        ~zipper=
+          code =>
+            Test_Editing.perform(
+              Test_TabDispatch.padding_zipper(code),
+              [Select(All)],
+            ),
+        {|¦#first# ^^fold((1 + "s", 2 + "t")) #last#|},
+        ["2 hidden errors"],
+      )
+    ),
+    test_case("a fold that hides errors says how many", `Quick, () =>
+      check_fold(
+        {|let a = ¦^^fold((1 + "s", 2 + "t")) in a|},
+        ["2 hidden errors"],
+      )
+    ),
+    test_case(
+      "a fold that hides one error says so in the singular", `Quick, () =>
+      check_fold({|let a = ¦^^fold((1 + "s", 2)) in a|}, ["1 hidden error"])
+    ),
+    test_case(
+      "a fold over a pattern says how many errors it hides", `Quick, () =>
+      check_fold(
+        {|let ¦^^fold((a, "s")) : (Int, Int) = (1, 2) in a|},
+        ["1 hidden error"],
+      )
+    ),
+    test_case("a fold over a type says how many errors it hides", `Quick, () =>
+      check_fold(
+        {|let a : ¦^^fold((Int, Nope)) = ? in a|},
+        ["1 hidden error"],
+      )
+    ),
+    test_case("a folded type shows its copied error only once", `Quick, () =>
+      check_fold({|let a : ¦^^fold(Nope) = ? in a|}, ["Nope not found"])
+    ),
+    test_case(
+      "parentheses do not add copies of a folded type error", `Quick, () =>
+      check_fold({|let a : ¦^^fold((Nope)) = ? in a|}, ["Nope not found"])
+    ),
+    test_case(
+      "the signature name error shown after a fold is not hidden", `Quick, () =>
+      check_fold(
+        ~zipper=code => Test_Editing.parse_zipper(code),
+        {|type S = { let start : Int; let ^^fold(3)¦ : Int } in 1|},
+        ["Expected a variable name in a signature"],
+      )
+    ),
+    test_case("a hidden error and its copy are one", `Quick, () =>
+      check_fold(
+        {|let a : ¦^^fold(((Nope), Int)) = ? in a|},
+        ["1 hidden error"],
+      )
+    ),
+    test_case("two uses of the same unknown type are two errors", `Quick, () =>
+      check_fold(
+        {|let a : ¦^^fold((Nope, Nope)) = ? in a|},
+        ["2 hidden errors"],
+      )
+    ),
+    test_case(
+      "a constructor error differs from the unknown type inside", `Quick, () =>
+      check_fold(
+        {|type T = A + ¦^^fold(Nope) in 1|},
+        ["Expected a constructor", "(+1 hidden error)"],
+      )
+    ),
+    test_case("a fold's type error precedes one hidden error", `Quick, () =>
+      check_fold(
+        {|let a = (¦^^fold(1 + "s"))(3) in a|},
+        [called_int, "(+1 hidden error)"],
+      )
+    ),
+    test_case("a fold's type error precedes two hidden errors", `Quick, () =>
+      check_fold(
+        {|let a = (¦^^fold(1 + "s" + "t"))(3) in a|},
+        [called_int, "(+2 hidden errors)"],
+      )
+    ),
+    test_case(
+      "a type error still takes priority over a projector error", `Quick, () =>
+      check_fold(
+        ~projector_error="boom",
+        {|let a = (¦^^fold((1 + "s")))(3) in a|},
+        [called_int, "(+1 hidden error)"],
+      )
+    ),
+    test_case("a projector error precedes the hidden count", `Quick, () =>
+      check_fold(
+        ~projector_error="boom",
+        {|let a = ¦^^fold((1 + "s", 2 + "t")) in a|},
+        ["boom", "(+2 hidden errors)"],
+      )
+    ),
+    test_case("a fold's type error stands alone with none hidden", `Quick, () =>
+      check_fold({|let a = (¦^^fold(1 + 2))(3) in a|}, [called_int])
+    ),
+    test_case(
+      "the outer fold counts an error inside another fold once", `Quick, () =>
+      check_fold(
+        {|let a = ¦^^fold((^^fold(1 + "s"), 2)) in a|},
+        ["1 hidden error"],
+      )
+    ),
+    test_case("a fold that hides no errors is ok", `Quick, () =>
+      check(
+        bool,
+        "not marked as an error",
+        false,
+        is_error(bar_at({|let a = ¦^^fold((1 + 1, 2 + 2)) in a|})),
       )
     ),
     test_case(
