@@ -246,6 +246,8 @@ let rec argument = (ctx: Ctx.t, input, x) => {
   switch (term) {
   | Parens(a) => wrap(Parens(argument(ctx, input, a)))
   | Projector(d, a) => wrap(Projector(d, argument(ctx, input, a)))
+  /* After stripping transparent wrappers the whole argument must be checked for
+     an omitted label. */
   | _ =>
     let lift =
       switch (
