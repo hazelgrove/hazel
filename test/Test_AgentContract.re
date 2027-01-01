@@ -842,6 +842,35 @@ let tests = (
         same_pins(zipper(state), next);
       },
     ),
+    test_case(
+      "export keeps the deleted clause",
+      `Quick,
+      () => {
+        let (_, result) =
+          call(
+            start("let x = 1 in x"),
+            "delete_binding_clause",
+            [("path", `String("x"))],
+          );
+        let json =
+          Message.Utils.mk_tool_result_message(result)
+          |> Message.Utils.json_of_message;
+        let details = Util.API.Json.Parsers.get_json(json, "details");
+        let diff = Util.API.Json.Parsers.get_json(details, "diff");
+        check(
+          string,
+          "deleted clause",
+          "let x = 1 in",
+          Util.API.Json.Parsers.get_string(diff, "old"),
+        );
+        check(
+          bool,
+          "no replacement",
+          true,
+          Poly.equal(`Null, Util.API.Json.Parsers.get_json(diff, "new")),
+        );
+      },
+    ),
     test_case("refusal names the requested action", `Quick, reopen_absent),
     test_case("null path prepends", `Quick, () =>
       optional_path("insert_before", "1", "let a = 2 in\n1")
