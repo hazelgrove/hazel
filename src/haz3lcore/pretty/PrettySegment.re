@@ -1433,7 +1433,7 @@ and seg_loop =
     let rule_doc = Group(cats([piece_doc(p), body_doc]));
     switch (remaining) {
     | [] => seg_finish(acc_rev, rule_doc)
-    | _ =>
+    | [_, ..._] =>
       let gap =
         List.fold(comments, ~init=HardBreak, ~f=(gap, c) =>
           cats([gap, piece_doc(c), HardBreak])
