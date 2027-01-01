@@ -623,6 +623,7 @@ let reference = (m, a: Action.t) =>
         + 2 == span.last.col
         && Option.exists(Zipper.caret_token(z), ~f=Token.is_empty_module)
       };
+    let bare = Selection.is_empty(z.selection);
     switch (a) {
     | ToggleLineComment
         when
@@ -632,9 +633,8 @@ let reference = (m, a: Action.t) =>
             || max(here.row, from.row) == span.last.row
           ) =>
       `Members(body)
-    | _ when !Selection.is_empty(z.selection) => `Program
-    | Destruct(Local(d, _)) when edge(d) => `Stop
-    | Cut when edge(Left) => `Stop
+    | Destruct(Local(d, _)) when bare && edge(d) => `Stop
+    | Cut when bare && edge(Left) => `Stop
     | Reparse
     | Buffer(_)
     | Paste(_)
