@@ -177,7 +177,10 @@ flowchart TD
    `Keyboard.handle_key_event`.
 2. **Edit.** `Editor.Update.update` calls `Perform.go`, which applies the
    action to the zipper (inserting or deleting tokens, remolding, regrouting)
-   and returns the new zipper. Nothing semantic is recomputed yet.
+   and returns the new zipper. Plain edits leave semantic recomputation to
+   calculate; commands that rely on current types (`Action.needs_statics`),
+   opening the context menu, and the debug console first catch up any deferred
+   check in `CodeEditable.Update.update`.
 3. **Calculate.** After `update`, the app runs `calculate` down the component
    tree. In `CodeWithStatics`, `CachedStatics.init` rebuilds the term from the
    zipper's segment with `MakeTerm` and runs `Statics.mk` on it, giving the
@@ -185,7 +188,9 @@ flowchart TD
    while typing (`CodeWithStatics.StaticsDebounce`): an edit returns
    `StaticsMode.Defer` and keeps the previous statics (minus completion) until
    a 225 ms timer forces a refresh, so types can lag the text briefly.
-   Projector commits and changes to the set of probed ids refresh at once.
+   Projector commits, changes to the set of probed ids, and global Auto Probe
+   mode changes (`Page.Update.update` setting `StaticsDebounce.force_on_next`)
+   refresh at once during calculate.
    When the AI assistant's tool path has already computed statics for the
    same program, they are reused (`CachedStatics.offered_for`). Then
    `Editor.Update.calculate` refreshes the cached syntax (`CachedSyntax`,
