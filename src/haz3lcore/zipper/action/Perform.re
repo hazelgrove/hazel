@@ -823,10 +823,8 @@ let reformat =
     LocalReformat.snapshot_pieces(~enabled=settings.auto_reindent, z);
   /* Any edit can complete a form, a deletion too: removing junk between split
      shards lets them come together. */
-  let completed = () =>
-    LocalReformat.go(
-      ~before=LocalReformat.snapshot(~enabled=settings.auto_reindent, z),
-    );
+  let incomplete_before = () =>
+    LocalReformat.snapshot(~enabled=settings.auto_reindent, z);
   switch (a) {
   | Insert(_)
   | Cut
@@ -834,27 +832,26 @@ let reformat =
   | Buffer(_)
   | ApplyCompletion(Next)
   | Put_down
-  | ToggleLineComment => completed()
+  | ToggleLineComment =>
+    let before = incomplete_before();
+    (z => LocalReformat.go(~before, z));
   /* pasted material carries its source indentation (the region trigger
      re-indents the pasted lines themselves) */
   | Paste(clipboard) =>
-    let completed = completed();
+    let before = incomplete_before();
     let before_pieces = pieces_before();
     let comments =
       String.contains(clipboard, '#')
       && String.contains(clipboard, '\n')
       && Zipper.equal_caret(z.caret, Outer)
         ? LocalReformat.follow_pasted_comments(~before=z) : Fn.id;
-    (
-      z =>
-        z |> comments |> completed |> LocalReformat.go_region(~before_pieces)
-    );
+    (z => z |> comments |> LocalReformat.go(~before, ~before_pieces));
   /* agent edits funnel pasted code through introduce with indentation
      stripped; re-indent new lines like user Paste */
   | Structural(_) =>
-    let completed = completed();
+    let before = incomplete_before();
     let before_pieces = pieces_before();
-    (z => z |> completed |> LocalReformat.go_region(~before_pieces));
+    LocalReformat.go(~before, ~before_pieces);
   | Introduce
   | Reparse
   | Copy

@@ -21,7 +21,8 @@ type row = {
   closing: bool,
 };
 
-let collect_lb_indents = (~child, seg: Segment.t): list(row) => {
+let collect_lb_indents =
+    (~skip=Id.Map.empty, ~child, seg: Segment.t): list(row) => {
   let rec go = (~child, acc, seg: Segment.t) =>
     switch (seg) {
     | [] => acc
@@ -34,15 +35,31 @@ let collect_lb_indents = (~child, seg: Segment.t): list(row) => {
       };
       go(~child, [row, ...acc], rest);
     | [Tile(t), ...rest] =>
-      go(
-        ~child,
-        List.fold_left(~f=go(~child=true), ~init=acc, t.children),
-        rest,
-      )
-    | [_, ...rest] => go(~child, acc, rest)
+      let acc =
+        Id.Map.mem(skip, t.id)
+          ? acc : List.fold_left(~f=go(~child=true), ~init=acc, t.children);
+      go(~child, acc, rest);
+    | [Secondary(_) | Grout(_) | Projector(_), ...rest] =>
+      go(~child, acc, rest)
     };
   List.rev(go(~child, [], seg));
 };
+
+/* Settled outside tiles that own their own indentation targets. */
+let rec own_complete = (~skip: Id.Map.t(unit), seg: Segment.t): bool =>
+  List.for_all(seg, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Tile(t) =>
+      Tile.is_complete(t)
+      && (
+        Id.Map.mem(skip, t.id)
+        || List.for_all(t.children, ~f=own_complete(~skip))
+      )
+    | Secondary(_)
+    | Grout(_)
+    | Projector(_) => true
+    }
+  );
 
 /* The run of [spaces] cut or extended to [n], reusing its pieces */
 let resize_run = (n: int, spaces: Segment.t): Segment.t => {
@@ -175,7 +192,7 @@ let follow_pasted_comments = (~before: Zipper.t, z: Zipper.t): Zipper.t => {
    shift the content rows equally, anchored at the first, unless a row would
    have to clamp to zero. Record absolute columns against the original
    text so overlapping regions cannot add their shifts together. */
-let target_columns = (~levels, ~region, targets, rows) =>
+let target_columns = (~levels, ~settled, targets, rows) =>
   switch (rows) {
   | [] => targets
   | [_, ..._] =>
@@ -184,7 +201,7 @@ let target_columns = (~levels, ~region, targets, rows) =>
       |> Option.value(~default=row.col);
     let content = row => !row.closing;
     let shift =
-      Segment.deep_tile_complete(region)
+      settled
         ? None
         : (
           switch (List.find(rows, ~f=content)) {
@@ -218,49 +235,70 @@ let apply_targets = (z, targets) =>
     : ZipperBase.map_segments(set_lb_indents(targets), z)
       |> follow_comments(~before=z);
 
+let region_targets =
+    (~skip=Id.Map.empty, ~levels, ~before_pieces, full, targets) =>
+  switch (before_pieces) {
+  | None => targets
+  | Some(before) =>
+    collect_lb_indents(~skip, ~child=false, full)
+    |> List.filter(~f=row => !Id.Map.mem(before, row.id))
+    |> target_columns(~levels, ~settled=own_complete(~skip, full), targets)
+  };
+
 let go_region =
     (~before_pieces: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
   switch (before_pieces) {
   | None => z
-  | Some(before) =>
+  | Some(_) =>
     let full = Zipper.unselect_and_zip(z);
-    collect_lb_indents(~child=false, full)
-    |> List.filter(~f=row => !Id.Map.mem(before, row.id))
-    |> target_columns(
-         ~levels=lazy(Indentation.level_map(full)),
-         ~region=full,
-         Id.Map.empty,
-       )
+    region_targets(
+      ~levels=lazy(Indentation.level_map(full)),
+      ~before_pieces,
+      full,
+      Id.Map.empty,
+    )
     |> apply_targets(z);
   };
 
-let go = (~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
-  switch (before) {
-  | None => z
-  | Some(before) =>
+let go =
+    (
+      ~before: option(Id.Map.t(unit)),
+      ~before_pieces: option(Id.Map.t(unit))=None,
+      z: Zipper.t,
+    )
+    : Zipper.t =>
+  switch (before, before_pieces) {
+  | (None, None) => z
+  | (Some(_), _)
+  | (None, Some(_)) =>
     let full = Zipper.unselect_and_zip(z);
-    let after = incomplete_ids(full);
     let completed =
-      Id.Map.filteri(before, ~f=(~key as id, ~data as _) =>
-        !Id.Map.mem(after, id)
-      );
-    if (Id.Map.is_empty(completed)) {
-      z;
-    } else {
-      let levels = lazy(Indentation.level_map(full));
-      /* find_tiles visits parents first. A newly completed inner
-         child owns its rows, even when its required shift is zero. */
-      find_tiles(completed, full)
-      |> List.fold_left(~init=Id.Map.empty, ~f=(acc, t: Tile.t) =>
-           List.fold_left(t.children, ~init=acc, ~f=(acc, child) =>
-             target_columns(
-               ~levels,
-               ~region=child,
-               acc,
-               collect_lb_indents(~child=true, child),
-             )
-           )
-         )
-      |> apply_targets(z);
-    };
+      switch (before) {
+      | None => Id.Map.empty
+      | Some(before) =>
+        let after = incomplete_ids(full);
+        Id.Map.filteri(before, ~f=(~key as id, ~data as _) =>
+          !Id.Map.mem(after, id)
+        );
+      };
+    let levels = lazy(Indentation.level_map(full));
+    /* Each newly completed tile owns its own rows outside any nested
+       newly completed tile; pasted rows outside all of them take their
+       own target in the same pass. */
+    let targets =
+      Id.Map.is_empty(completed)
+        ? Id.Map.empty
+        : find_tiles(completed, full)
+          |> List.fold_left(~init=Id.Map.empty, ~f=(acc, t: Tile.t) =>
+               List.fold_left(t.children, ~init=acc, ~f=(acc, child) =>
+                 target_columns(
+                   ~levels,
+                   ~settled=own_complete(~skip=completed, child),
+                   acc,
+                   collect_lb_indents(~skip=completed, ~child=true, child),
+                 )
+               )
+             );
+    region_targets(~skip=completed, ~levels, ~before_pieces, full, targets)
+    |> apply_targets(z);
   };
