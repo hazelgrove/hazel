@@ -111,6 +111,13 @@ let around = (~hidden=false, (prefix, use, target)) => {
   prefix ++ "(0, " ++ part ++ ") : (kept=Int, " ++ target ++ ")";
 };
 
+let check_binding = example => {
+  let known = observe(around(example));
+  let hidden = observe(around(~hidden=true, example));
+  same_labels(known, hidden);
+  no_new_labels(known, hidden);
+};
+
 let labels_of_bindings =
   QuickAndSlow.law(
     ~quick=1,
@@ -118,10 +125,7 @@ let labels_of_bindings =
     "A typed expression gains no labels, with its type known or hidden",
     QCheck.make(~print=example => around(example), examples),
     example => {
-      let known = observe(around(example));
-      let hidden = observe(around(~hidden=true, example));
-      same_labels(known, hidden);
-      no_new_labels(known, hidden);
+      check_binding(example);
       true;
     },
   );
@@ -146,6 +150,10 @@ let example = (src, expected) =>
 let tests = (
   "LabelsWhereWritten",
   [
+    Alcotest.test_case(
+      "A bare binding cannot supply a field even through ?", `Quick, () =>
+      check_binding(("let subject = 1 in ", "subject", "(added=Int)"))
+    ),
     example("(1, 2) : ((added=Int), Int)", (true, true, true)),
     example("((1, 2) : ?) : ((added=Int), Int)", (true, false, false)),
     example("([1] : ?) : [(added=Int)]", (true, false, false)),
