@@ -95,33 +95,43 @@ let to_held: bool => held = b => b ? Down : Up;
 let get_code = evt =>
   Js.to_string(Js.Optdef.get(evt##.code, () => Js.string("")));
 
-/* Physical key name from KeyboardEvent.code when Option on macOS transforms
- * KeyboardEvent.key into a composed character or "Dead" (e.g. Option+F reports
- * key="ƒ" and code="KeyF"). Shared by KeybindingProj (recording) and
- * Keyboard (matching configured Option shortcuts) so they agree. */
-let name_of_code = (code: string): option(string) =>
-  if (String.length(code) == 4 && String.is_prefix(code, ~prefix="Key")) {
+/* hotkeys-js matches keyCode. A physical position (code) can have a
+   different name on another layout, e.g. Comma sends 190 on French
+   Windows. Firefox has its own numbers for minus, equal and semicolon. */
+let symbols = [
+  ("Minus", [189, 173], "-"),
+  ("Equal", [187, 61], "="),
+  ("BracketLeft", [219], "["),
+  ("BracketRight", [221], "]"),
+  ("Backslash", [220], "\\"),
+  ("Semicolon", [186, 59], ";"),
+  ("Quote", [222], "'"),
+  ("Backquote", [192], "`"),
+  ("Comma", [188], ","),
+  ("Period", [190], "."),
+  ("Slash", [191], "/"),
+  ("Space", [32], "space"),
+];
+
+let name_of_code = (~key_code=0, code: string): option(string) => {
+  let symbol = matches =>
+    List.find_map(symbols, ~f=((position, numbers, name)) =>
+      matches(position, numbers) ? Some(name) : None
+    );
+  if (key_code >= 48 && key_code <= 57 || key_code >= 65 && key_code <= 90) {
+    Some(String.of_char(Char.lowercase(Char.of_int_exn(key_code))));
+  } else if (key_code != 0) {
+    symbol((_, numbers) => List.mem(numbers, key_code, ~equal=Int.equal));
+  } else if (String.length(code) == 4
+             && String.is_prefix(code, ~prefix="Key")) {
     Some(String.lowercase(String.suffix(code, 1)));
   } else if (String.length(code) == 6
              && String.is_prefix(code, ~prefix="Digit")) {
     Some(String.suffix(code, 1));
   } else {
-    switch (code) {
-    | "Minus" => Some("-")
-    | "Equal" => Some("=")
-    | "BracketLeft" => Some("[")
-    | "BracketRight" => Some("]")
-    | "Backslash" => Some("\\")
-    | "Semicolon" => Some(";")
-    | "Quote" => Some("'")
-    | "Backquote" => Some("`")
-    | "Comma" => Some(",")
-    | "Period" => Some(".")
-    | "Slash" => Some("/")
-    | "Space" => Some("space")
-    | _ => None
-    };
+    symbol((position, _) => String.equal(code, position));
   };
+};
 
 /* Whether Ctrl and Alt are only how Windows reports AltGr. Like Shift, AltGr
  * chooses which character a key gives, and that is already in `key`. */

@@ -336,6 +336,7 @@ let option_shortcuts_beat_typing = () => {
 let record_key =
     (
       ~decode=A.S.string_of_binding,
+      ~key_code=0,
       ~alt,
       ~shift=false,
       ~cmd=false,
@@ -435,6 +436,7 @@ let record_key =
     ~extra_fields=[
       ("key", string(key)),
       ("code", string(code)),
+      ("keyCode", Js.Unsafe.inject(key_code)),
       ("ctrlKey", bool(ctrl)),
       ("shiftKey", bool(shift)),
       ("altKey", bool(alt)),
@@ -969,11 +971,11 @@ let browser = () => {
       ++ marker
       ++ {|
     const palette = new NinjaKeys();
-    return function(data, key, ctrlKey, metaKey, altKey, shiftKey, field) {
+    return function(data, key, ctrlKey, metaKey, altKey, shiftKey, field, keyCode) {
       palette.data = data;
       palette.update(new Map([["data", null]]));
-      const special = {".":190, "/":191, "[":219, "]":221, "{":219, "}":221, "?":191, ">":190, "ƒ":70, Enter:13, ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123};
-      const keyCode = special[key] || key.toUpperCase().charCodeAt(0);
+      const special = {".":190, "/":191, "[":219, "]":221, "ƒ":70, Enter:13, ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123};
+      keyCode = keyCode || special[key] || key.toUpperCase().charCodeAt(0);
       const area = field === "chat-message-input" || field === "text-projector-input";
       const target = {tagName:field ? (area ? "TEXTAREA" : "INPUT") : "DIV",
         type:"text", id:field, closest(selector) {
@@ -992,7 +994,16 @@ let browser = () => {
 };
 
 /* An editor or page action consumes the key before the document sees it. */
-let dispatch = (~prevented=true, ~overrides=[], ~event=?, send, data, hotkey) => {
+let dispatch =
+    (
+      ~prevented=true,
+      ~overrides=[],
+      ~event=?,
+      ~key_code=0,
+      send,
+      data,
+      hotkey,
+    ) => {
   module C = Web.CodeEditable;
   module J = Js_of_ocaml.Js;
   let model =
@@ -1017,6 +1028,8 @@ let dispatch = (~prevented=true, ~overrides=[], ~event=?, send, data, hotkey) =>
           held(key.meta),
           held(key.alt),
           held(key.shift),
+          J.Unsafe.inject(J.undefined),
+          J.Unsafe.inject(key_code),
         |],
       );
     check(
@@ -1032,7 +1045,16 @@ let dispatch = (~prevented=true, ~overrides=[], ~event=?, send, data, hotkey) =>
 
 /* Every default chord must produce exactly its command's page update. */
 let reaches_action =
-    (~overrides=[], ~event=?, send, sys, (actions, ran), action, hotkey) => {
+    (
+      ~overrides=[],
+      ~event=?,
+      ~key_code=0,
+      send,
+      sys,
+      (actions, ran),
+      action,
+      hotkey,
+    ) => {
   let data = Web.NinjaKeys.data(~overrides, actions);
   let name = sys_name(sys) ++ " " ++ hotkey ++ " runs " ++ A.label(action);
   let updates = () => List.map(ran^, ~f=Web.Page.Update.show);
@@ -1048,7 +1070,7 @@ let reaches_action =
   let expected = updates();
   check(int, name, 1, List.length(expected));
   ran := [];
-  dispatch(~overrides, ~event?, send, data, hotkey);
+  dispatch(~overrides, ~event?, ~key_code, send, data, hotkey);
   check(list(string), name, expected, updates());
 };
 
@@ -1077,16 +1099,27 @@ let recorded_punctuation = () =>
     let cmd = Poly.equal(sys, Key.Mac);
     List.iter(
       [
-        ("BracketLeft", "{"),
-        ("BracketRight", "}"),
-        ("Slash", "?"),
-        ("Period", ">"),
+        ("BracketLeft", "{", 219),
+        ("BracketRight", "}", 221),
+        ("Slash", "?", 191),
+        ("Period", ">", 190),
+        /* On French Windows AZERTY the physical Comma key sends a period. */
+        ("Comma", ".", 190),
       ],
-      ~f=((code, key)) => {
+      ~f=((code, key, key_code)) => {
         let binding =
-          record_key(~shift=true, ~cmd, ~ctrl=!cmd, ~alt=false, ~code, key);
+          record_key(
+            ~key_code,
+            ~shift=true,
+            ~cmd,
+            ~ctrl=!cmd,
+            ~alt=false,
+            ~code,
+            key,
+          );
         reaches_action(
           ~overrides=[(A.label(Probe), binding)],
+          ~key_code,
           ~event=press(~shift=true, ~cmd, ~ctrl=!cmd, ~code, key),
           browser(),
           sys,

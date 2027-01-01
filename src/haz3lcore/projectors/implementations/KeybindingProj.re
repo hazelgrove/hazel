@@ -206,7 +206,7 @@ module M: Projector = {
      Option replaces KeyboardEvent.key with a composed character (or "Dead" for
      accent keys). Shift can likewise change punctuation, e.g. [ becomes {
      on a US keyboard. hotkeys-js matches the base key's keyCode. */
-  let key_name_of = (key: Key.t): option(string) => {
+  let key_name_of = (~key_code, key: Key.t): option(string) => {
     let raw =
       switch (key.key) {
       | D(k) => k
@@ -228,10 +228,14 @@ module M: Projector = {
         && String.length(k) == 1
         && !Char.is_alphanum(k.[0]);
       let base =
-        shifted_symbol
-        || Poly.equal(key.sys, Key.Mac)
-        && Poly.equal(key.alt, Key.Down)
-          ? Key.name_of_code(key.code) : None;
+        if (shifted_symbol) {
+          Key.name_of_code(~key_code, key.code);
+        } else if (Poly.equal(key.sys, Key.Mac)
+                   && Poly.equal(key.alt, Key.Down)) {
+          Key.name_of_code(key.code);
+        } else {
+          None;
+        };
       switch (base) {
       | Some(_) => base
       | None => String.equal(k, "Dead") ? None : Some(String.lowercase(k))
@@ -267,7 +271,7 @@ module M: Projector = {
         Prevent_default,
       ])
     | _ =>
-      switch (key_name_of(key)) {
+      switch (key_name_of(~key_code=evt##.keyCode, key)) {
       | Some(name) =>
         Many([
           local(Captured(S.Bound(Key.mods(key), name))),
