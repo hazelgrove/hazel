@@ -229,7 +229,19 @@ module Field = {
       /* The code clipboard removes leading indentation on each line.
          Our copied selections are single lines without strings. */
       | PasteClipboard => edit(replace(f, String.lstrip(clipboard^)))
-      | _ => invalid_arg("no text-field rule for " ++ show_key(key))
+      | Edit(
+          Select(Smart(_) | Tile(_) | Term(_)) | Reparse | Buffer(_) |
+          Project(_) |
+          Put_down |
+          ApplyCompletion(_) |
+          Introduce |
+          Probe(_) |
+          Format(_) |
+          AdjustIndent(_) |
+          ToggleLineComment |
+          Structural(_),
+        ) =>
+        invalid_arg("no text-field rule for " ++ show_key(key))
       };
       current^;
     };
