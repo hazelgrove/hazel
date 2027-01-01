@@ -746,9 +746,14 @@ and Stepper: {
       |> {
         let.calc settings = settings
         and.calc expr = expr
-        and.calc _ctx = ctx
+        and.calc scope = ctx
         and.calc _ana = ana;
-        expr |> CodeWithStatics.Model.mk_from_exp(~settings, ~root=Exp);
+        expr
+        |> CodeWithStatics.Model.mk_from_exp(
+             ~ctx=SemanticCtx.get_ctx(scope),
+             ~settings,
+             ~root=Exp,
+           );
       };
     let info_map =
       info_map
@@ -925,10 +930,10 @@ and Stepper: {
             |> List.map(~f=step => step |> EvaluatorStep.get_step_id)
           | _ => []
           };
-        let selected_exp =
+        let selected_id =
           switch (model.step_kind) {
           | MissingStep(m) =>
-            m.selected_exp |> Calc.get_saved_opt |> Option.join
+            m.selected_id |> Calc.get_saved_opt |> Option.join
           | _ => None
           };
         let refls =
@@ -973,7 +978,7 @@ and Stepper: {
               | Some(Here(_)) => true
               | _ => false
               },
-            ~selected_id=selected_exp |> Option.map(~f=Exp.rep_id),
+            ~selected_id,
             ~overlays=
               switch (model.step_kind) {
               | MissingStep(m)

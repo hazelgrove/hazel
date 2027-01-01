@@ -16,11 +16,7 @@ open Js_of_ocaml;
    then all writes. Only a change in Place can force a second layout
    before the final reads. Scrolling changes coordinates without
    invalidating layout. Register dependent reads before the pass,
-   never from a write, which would leave them a frame behind.
-
-   One exception to waiting for layout is the breadcrumb width.
-   SampleFocusBar.view reads clientWidth during render to choose
-   which calls to include. Its height still belongs in Compensate. */
+   never from a write, which would leave them a frame behind. */
 
 /* One rectangle per element within a read batch. Writes and scrolls
    can move it, so later batches and callers outside a batch read afresh. */
