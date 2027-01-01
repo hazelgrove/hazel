@@ -1529,15 +1529,6 @@ let high_level_node_map_tests = (
       () => {
         let z = Test_Editing.parse_zipper("{ let x = 1; let y = x ¦+ 1 }");
         let info_map = mk_statics(z);
-        let start_point = Indicated.ci_of(z, info_map) |> Option.value_exn;
-        check(
-          bool,
-          "the sum has a top-level term",
-          true,
-          Option.is_some(
-            HighLevelNodeMap.Utils.top_level_term_of(~start_point, ~info_map),
-          ),
-        );
         List.iter(
           [Move.to_start(z), z, Move.to_end(z)],
           ~f=z => {

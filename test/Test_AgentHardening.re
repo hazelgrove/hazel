@@ -4,8 +4,7 @@ open Language;
 open Web;
 open Test_AgentTools;
 
-let agent_editor = code => {
-  let z = mk_zipper(code);
+let agent_editor_at = z => {
   let statics =
     CachedStatics.init(
       ~settings=Settings.Model.init.core,
@@ -16,6 +15,8 @@ let agent_editor = code => {
     );
   CodeWithStatics.Model.mk(~statics, Editor.Model.mk(~root=Exp, z));
 };
+
+let agent_editor = code => agent_editor_at(mk_zipper(code));
 
 let chat_view = (agent: AgentModel.Model.t, id) =>
   ChatSystem.Utils.find_chat(id, agent.chat_system).agent_view;
@@ -91,23 +92,25 @@ let replace_expanded_binding = () => {
   );
 };
 
+let refresh = (id, editor, agent) =>
+  AgentUtils.update_context(
+    ~session_mode=Settings.Model.init.agent_globals.session_mode,
+    agent,
+    editor,
+    id,
+  );
+
 /* Context refresh drops a missing path but retains a name with new syntax ids. */
 let refresh_expanded_bindings = () => {
   let agent = Agent.Utils.init();
   let id = agent.chat_system.current;
+  let refresh = refresh(id);
   let editor = agent_editor("let a = 1 in let b = 2 in b");
   let (agent, _) =
     apply_tool(
       id,
       AgentContextAction(Expand(["a", "b"])),
       (agent, editor),
-    );
-  let refresh = (editor, agent) =>
-    AgentUtils.update_context(
-      ~session_mode=Settings.Model.init.agent_globals.session_mode,
-      agent,
-      editor,
-      id,
     );
   let renamed = agent_editor("let c = 1 in let b = 2 in b");
   let waiting = CodeWithStatics.Model.mk(renamed.editor);
@@ -254,9 +257,38 @@ let failed_diff = () => {
   );
 };
 
+let refresh_outside_binding = () => {
+  let z = Test_Editing.parse_zipper("(let a = ¦1 in a) + 2");
+  let editor = agent_editor_at(z);
+  let agent = Agent.Utils.init();
+  let id = agent.chat_system.current;
+  let (agent, _) =
+    apply_tool(id, AgentContextAction(Expand(["a"])), (agent, editor));
+  let agent = refresh(id, editor, agent);
+  check(
+    list(string),
+    "expanded inside binding",
+    ["a"],
+    chat_view(agent, id).expanded_paths,
+  );
+  let outside =
+    CodeWithStatics.Model.mk(
+      ~statics=editor.statics,
+      Editor.Model.mk(~root=Exp, Move.to_end(z)),
+    );
+  let agent = refresh(id, outside, agent);
+  check(
+    list(string),
+    "still expanded outside binding",
+    ["a"],
+    chat_view(agent, id).expanded_paths,
+  );
+};
+
 let tests = (
   "AgentHardening",
   [
+    test_case("refresh outside binding", `Quick, refresh_outside_binding),
     test_case("a failed diff restores the expansion", `Quick, failed_diff),
     test_case(
       "replace an expanded binding",
