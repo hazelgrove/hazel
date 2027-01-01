@@ -668,6 +668,38 @@ let tests =
     "MakeTerm",
     Exp.[
       test_case(
+        "A copy of a program that lost its `let` is read as the original",
+        `Quick,
+        () => {
+          open Haz3lcore;
+          let step = (action, z) => Test_RoundtripFuzz.apply(z, action);
+          let read = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+          let z =
+            EditorWork.zipper_of("let x = 1 in x")
+            |> step(Move(Start))
+            |> Fn.apply_n_times(~n=4, step(Destruct(Local(Right, ByChar))));
+          /* The caret in turn before, between and after the `=` and `in`. */
+          ignore(
+            List.fold(
+              List.range(0, 10),
+              ~init=z,
+              ~f=(z, i) => {
+                check(
+                  Alcotest.bool,
+                  Printf.sprintf("%d steps from the start", i),
+                  true,
+                  Language.Exp.fast_equal(
+                    read(z),
+                    read(EditorWork.fresh_copy(z)),
+                  ),
+                );
+                step(Move(Local(Right, ByChar)), z);
+              },
+            ),
+          );
+        },
+      ),
+      test_case(
         "Two inner offsets in 123 hash differently",
         `Quick,
         () => {

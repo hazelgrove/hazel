@@ -4703,6 +4703,30 @@ let pad_ids_tests = (
         );
       },
     ),
+    /* Reading gives the term the ids of its commas. A new one at each print
+       would make each reading another term. */
+    Alcotest.test_case(
+      "commas in a derivation without parentheses keep their ids",
+      `Quick,
+      () => {
+        let ids = [Id.mk(), Id.mk()];
+        let var = name => Drv.Exp.fresh(Var(name));
+        let commas: Drv.Exp.t = {
+          term: Tuple([var("x"), var("y"), var("z")]),
+          annotation: {
+            ...IdTagged.IdTag.fresh(),
+            ids,
+          },
+        };
+        let printed =
+          tile_ids(exp_to_segment(Exp.fresh(DrvQuote(Exp(commas), Exp))));
+        Alcotest.(check(list(string)))(
+          "each comma's own id",
+          List.map(ids, ~f=id => ",:" ++ Id.to_string(id)),
+          List.filter(printed, ~f=String.is_prefix(~prefix=",:")),
+        );
+      },
+    ),
   ],
 );
 

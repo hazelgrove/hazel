@@ -194,7 +194,7 @@ let quote_left_open = (text: string): bool =>
   |> Option.is_some;
 
 /* `parses_the_program` and `editor_keeps_the_text`, at a `^^probe(...)` around
-   an infix operator that no parentheses hold together. KNOWN FAILURE, on dev too:
+   an infix operator that no parentheses hold together. KNOWN FAILURE (#3831):
    `^^probe(x + 1) * 2` loads as `x + 1 * 2`, with the probe on all of it, as
    both readers take a saved probe for a mark on what is written, and not for
    parentheses. The editor writes
@@ -223,7 +223,7 @@ let probe_around_an_operator = (text: string): bool => {
 };
 
 /* `editor_keeps_the_text`, at a `^^probe(...)` between a `poly`, `rec` or `abs`
-   and its `->`. KNOWN FAILURE, on dev too: in `poly ^^probe(t) -> t`, where an
+   and its `->`. KNOWN FAILURE (#3831): in `poly ^^probe(t) -> t`, where an
    expression has to stand, the probe comes back around all of it. In a type it
    stays. To repair it, the editor would have to mold a type's binder before its
    `->` is there. */

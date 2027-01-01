@@ -749,9 +749,14 @@ let rec type_of =
             );
           let left =
             List.zip_exn(args, tys)
-            |> List.filter_map(~f=((arg, ty)) =>
-                 is_left(arg) ? Some(ty) : None
-               );
+            |> List.filter(~f=((arg, _)) => is_left(arg))
+            /* As they were written, not as the fields stand. */
+            |> List.stable_sort(~compare=((a, _), (b, _)) => {
+                 let number = arg =>
+                   Exp.deferral_number(TupleEntry.value(arg));
+                 Option.compare(Int.compare, number(a), number(b));
+               })
+            |> List.map(~f=snd);
           /* Nor is it known what one takes that has a hole for a label. */
           let waits = List.exists(args, ~f=TupleEntry.label_unknown);
           let ty_in =

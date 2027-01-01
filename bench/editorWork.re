@@ -246,12 +246,16 @@ let zipper_of = (text: string): Zipper.t =>
    none of them has seen, without clearing anything. */
 let fresh_copy =
     (~make=Util.Id.mk, ~renaming=ref(Util.Id.Map.empty), z: Zipper.t)
-    : Zipper.t =>
+    : Zipper.t => {
+  /* Name the pieces of the whole program first, whatever the caret splits:
+     the id of a delimiter that a form can take back comes from the form's. */
+  ignore(Segment.IDs.replace(~make, ~renaming, Zipper.zip(z)));
   ZipperBase.map_segments(
     ~ancestor_id=Segment.IDs.fresh(~make, ~renaming),
     seg => fst(Segment.IDs.replace(~make, ~renaming, seg)),
     z,
   );
+};
 
 /* --- The pipeline --- */
 

@@ -97,6 +97,43 @@ let tests = (
       [(IsRecursive("f"), false)],
     ),
     test_predicates(
+      "A function defined after a theorem is found",
+      "theorem t = true in let f = fun x -> f(x) in f",
+      [(IsRecursive("f"), true)],
+    ),
+    test_predicates(
+      "The theorem name alone is no use of the function",
+      "let f = fun x -> theorem f = true in x in f",
+      [(IsRecursive("f"), false), (VarApplied("f"), false)],
+    ),
+    test_predicates(
+      "A theorem does not shadow a tail call in its body",
+      "let f = fun x -> theorem f = true in f(x) in f",
+      [
+        (IsRecursive("f"), true),
+        (IsTailRecursive("f"), true),
+        (VarApplied("f"), true),
+      ],
+    ),
+    test_predicates(
+      "A call in the statement counts but is not a tail call",
+      "let f = fun x -> theorem t = f(x) in x in f",
+      [
+        (IsRecursive("f"), true),
+        (VarApplied("f"), true),
+        (IsTailRecursive("f"), false),
+      ],
+    ),
+    test_predicates(
+      "A bare mention in the statement is neither an application nor in tail position",
+      "let f = fun x -> theorem t = f in x in f",
+      [
+        (IsRecursive("f"), true),
+        (VarApplied("f"), false),
+        (IsTailRecursive("f"), false),
+      ],
+    ),
+    test_predicates(
       "A let's functions are found by label when the labels are reordered",
       "let (b=f, a=g) = (a=fun x -> x, b=fun x -> f(x)) in f",
       [
