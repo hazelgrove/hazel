@@ -42,7 +42,8 @@ let typ_where = (infos, f) =>
     infos,
     ~f=
       fun
-      | InfoTyp({ user_term, _ }) => f(IdTagged.term_of(user_term))
+      | InfoTyp({ user_term, _ }) =>
+        f(IdTagged.term_of(Grammar.written(user_term)))
       | _ => false,
   );
 let tpat_where = (infos, f) =>
@@ -990,7 +991,8 @@ let name_of = (info: Info.t): option(string) =>
   | InfoExp({ user_term: { term: Var(x) | Constructor(x, _), _ }, _ })
   | InfoPat({ user_term: { term: Var(x) | Constructor(x, _), _ }, _ }) =>
     Some(x)
-  | InfoTyp({ user_term: { term: Var(x), _ }, _ })
+  | InfoTyp({ user_term, _ }) =>
+    Option.map(Typ.var_of(user_term), ~f=TyVar.written)
   | InfoTPat({ user_term: { term: Var(x), _ }, _ }) =>
     Some(TyVar.written(x))
   /* Any other term has no name of its own. */
@@ -1035,8 +1037,9 @@ let needs_link = (info: Info.t) =>
   switch (info) {
   | InfoExp({ user_term: { term: Var(_) | Constructor(_), _ }, _ })
   | InfoPat({ user_term: { term: Constructor(_), _ }, _ }) => true
-  | InfoTyp({ user_term: { term: Var(x), _ }, _ }) =>
-    !is_declared_here(info) && !String.equal(TyVar.written(x), "Int")
+  | InfoTyp(_) =>
+    !is_declared_here(info)
+    && Option.exists(name_of(info), ~f=x => !String.equal(x, "Int"))
   /* Other terms are binders or have no name. */
   | _ => false
   };

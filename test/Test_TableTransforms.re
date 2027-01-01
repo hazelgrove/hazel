@@ -349,7 +349,7 @@ let type_utility_tests = {
             bool,
             "is Float",
             true,
-            switch (col_ty.term) {
+            switch (Typ.written_term(col_ty)) {
             | Atom(Float) => true
             | _ => false
             },

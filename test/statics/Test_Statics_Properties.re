@@ -132,13 +132,14 @@ let close_open_entries = t =>
   Typ.map_term(
     ~f_typ=
       TypWalk.once((cont, ty) =>
-        switch (ty.term) {
+        switch (Typ.written_term(ty)) {
         | Prod(entries) =>
-          cont({
-            ...ty,
-            term:
+          cont(
+            Typ.with_term(
+              ty,
               Prod(List.map(entries, ~f=TupleEntry.close_type_if(true))),
-          })
+            ),
+          )
         /* Only product entries can be open; every other type form is unchanged. */
         | _ => cont(ty)
         }
@@ -281,7 +282,7 @@ let without_implicit_polys = (ctx: Ctx.t, typ_ctx: Ctx.t, ty: Typ.t): Typ.t =>
   } else {
     let added = Ctx.added_bindings(ctx, typ_ctx);
     let rec strip = (ty: Typ.t) =>
-      switch (ty.term) {
+      switch (Typ.written_term(ty)) {
       | Poly(tp, body)
           when
             !List.is_empty(TPat.tyvars_of(tp))
@@ -351,7 +352,7 @@ let fresh_type = (ctx, elab_term) => {
 /* A label has a type, its own name, only as the argument of a builtin that reads
    it. Alone it is an error, and `?`. */
 let is_label_argument = (sub: Exp.t, recorded: Typ.t) =>
-  switch (sub.term, recorded.term) {
+  switch (sub.term, Typ.written_term(recorded)) {
   | (LabelLit(name), Label(label)) => String.equal(name, label)
   /* Only these two are a label and its type. */
   | _ => false
@@ -446,7 +447,7 @@ let has_module = (exp: Language.Exp.t): bool => {
     found^ ? e : continue(e);
   };
   let f_typ = (continue, t: Typ.t) => {
-    switch (t.term) {
+    switch (Typ.written_term(t)) {
     | Sig(_) => found := true
     /* Only signatures are looked for. */
     | _ => ()
@@ -823,7 +824,7 @@ let unmarked_undeclared =
     : list(string) => {
   let declared = ref(String.Set.empty);
   let f_typ = (continue, t: Typ.t) => {
-    switch (t.term) {
+    switch (Typ.written_term(t)) {
     | Sum(variants) =>
       List.iter(
         variants,

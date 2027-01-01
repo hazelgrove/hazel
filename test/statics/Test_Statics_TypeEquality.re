@@ -399,7 +399,7 @@ let is_meet =
     )
     : bool => {
   let ctx = ref(ctx);
-  let expose = ty => Typ.term_of(Typ.head(ctx^, ty));
+  let expose = ty => Typ.written_term(Typ.head(ctx^, ty));
   let small = (ty: Typ.t) => {
     let count = ref(0);
     let f_typ = (continue, ty) => {
@@ -1107,7 +1107,7 @@ let show_case = c =>
 
 let pair_of = (src: string): (Ctx.t, Typ.t, Typ.t) => {
   let (ctx, ty) = Test_Statics_TypeLoops.annotation(src);
-  switch (Typ.head(ctx, ty).term) {
+  switch (Typ.written_term(Typ.head(ctx, ty))) {
   | Prod([Unlabeled(left), Unlabeled(right)]) => (ctx, left, right)
   /* The program annotates a pair. */
   | _ => QCheck.Test.fail_report("the annotation is a pair")

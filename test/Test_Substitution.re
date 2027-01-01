@@ -841,7 +841,7 @@ module Scoping = {
               },
           ~f_typ=
             (cont, t) =>
-              switch (t.term) {
+              switch (Language.Typ.written_term(t)) {
               | Sig(Open(items)) =>
                 List.fold(
                   items,

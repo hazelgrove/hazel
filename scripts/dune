@@ -49,3 +49,8 @@
 (cram
  (applies_to test_check_test_linkage test_gen_bisect_exclude)
  (deps check_test_linkage.exe gen_bisect_exclude.exe show_ppx.exe))
+
+(executable
+ (name check_typ)
+ (modules check_typ)
+ (libraries sexplib compiler-libs.common))

@@ -959,8 +959,10 @@ let many_members =
         };
       let at_type = (info: Info.t) =>
         switch (info) {
-        | InfoTyp({ user_term: { term: Var(x), _ }, _ }) =>
-          String.equal(TyVar.written(x), "M")
+        | InfoTyp({ user_term, _ }) =>
+          Option.exists(Typ.var_of(user_term), ~f=x =>
+            String.equal(TyVar.written(x), "M")
+          )
         | _ => false
         };
       let values = "module M = { " ++ items("let v# = 1") ++ " } in ";
@@ -999,12 +1001,11 @@ let module_path_links =
       let roots =
         List.filter_map(all, ~f=info =>
           switch (info) {
-          | InfoTyp({
-              user_term: { term: Var(v), _ },
-              expects: ProjectionExpected,
-              _,
-            })
-              when String.equal(TyVar.written(v), "M") =>
+          | InfoTyp({ user_term, expects: ProjectionExpected, _ })
+              when
+                Option.exists(Typ.var_of(user_term), ~f=v =>
+                  String.equal(TyVar.written(v), "M")
+                ) =>
             Info.get_binding_site(info)
           | _ => None
           }
@@ -1290,8 +1291,11 @@ let tests = (
             infos(program),
             ~f=
               fun
-              | InfoTyp({ user_term: { term: Path(Call(_)), _ }, _ }) =>
-                true
+              | InfoTyp({ user_term, _ }) =>
+                switch (Typ.written_term(user_term)) {
+                | Path(Call(_)) => true
+                | _ => false
+                }
               | _ => false,
           );
         let shown = ref("");
@@ -1658,8 +1662,10 @@ let tests = (
         );
         let at_type = (name, info: Info.t) =>
           switch (info) {
-          | InfoTyp({ user_term: { term: Var(x), _ }, _ }) =>
-            String.equal(TyVar.written(x), name)
+          | InfoTyp({ user_term, _ }) =>
+            Option.exists(Typ.var_of(user_term), ~f=x =>
+              String.equal(TyVar.written(x), name)
+            )
           | _ => false
           };
         shows(
@@ -1704,12 +1710,11 @@ let tests = (
             infos(code),
             ~f=
               fun
-              | InfoExp({
-                  user_term: { term: EmptyHole, _ },
-                  ana: { term: Atom(String), _ },
-                  _,
-                }) =>
-                true
+              | InfoExp({ user_term: { term: EmptyHole, _ }, ana, _ }) =>
+                switch (Typ.written_term(ana)) {
+                | Atom(String) => true
+                | _ => false
+                }
               | _ => false,
           ),
         )
@@ -2170,7 +2175,11 @@ let tests = (
         let abs_typ =
           find(abs_infos, ~f=info =>
             switch (info) {
-            | InfoTyp({ user_term: { term: TypAbs(_), _ }, _ }) => true
+            | InfoTyp({ user_term, _ }) =>
+              switch (Typ.written_term(user_term)) {
+              | TypAbs(_) => true
+              | _ => false
+              }
             /* Only the info of the type function itself is sought. */
             | _ => false
             }
@@ -2188,8 +2197,10 @@ let tests = (
         let unapplied_opt =
           find(unapplied_infos, ~f=info =>
             switch (info) {
-            | InfoTyp({ user_term: { term: Var(v), _ }, _ }) =>
-              String.equal(TyVar.written(v), "Option")
+            | InfoTyp({ user_term, _ }) =>
+              Option.exists(Typ.var_of(user_term), ~f=v =>
+                String.equal(TyVar.written(v), "Option")
+              )
             /* Only the info of the `Option` reference is sought. */
             | _ => false
             }
@@ -2210,7 +2221,11 @@ let tests = (
         let arity_ap =
           find(arity_infos, ~f=info =>
             switch (info) {
-            | InfoTyp({ user_term: { term: TypParamAp(_), _ }, _ }) => true
+            | InfoTyp({ user_term, _ }) =>
+              switch (Typ.written_term(user_term)) {
+              | TypParamAp(_) => true
+              | _ => false
+              }
             /* Only the info of the type application is sought. */
             | _ => false
             }
@@ -2279,7 +2294,11 @@ let tests = (
         let non_arrow_ap =
           find(non_arrow_infos, ~f=info =>
             switch (info) {
-            | InfoTyp({ user_term: { term: TypParamAp(_), _ }, _ }) => true
+            | InfoTyp({ user_term, _ }) =>
+              switch (Typ.written_term(user_term)) {
+              | TypParamAp(_) => true
+              | _ => false
+              }
             /* Only the info of the type application is sought. */
             | _ => false
             }
@@ -2344,8 +2363,10 @@ let tests = (
         let m_typ_use =
           find(mod_infos, ~f=info =>
             switch (info) {
-            | InfoTyp({ user_term: { term: Var(v), _ }, _ }) =>
-              String.equal(TyVar.written(v), "M")
+            | InfoTyp({ user_term, _ }) =>
+              Option.exists(Typ.var_of(user_term), ~f=v =>
+                String.equal(TyVar.written(v), "M")
+              )
             /* Only the info of the type reference `M` is sought. */
             | _ => false
             }
@@ -2359,11 +2380,11 @@ let tests = (
         let ml_proj =
           find(mod_infos, ~f=info =>
             switch (info) {
-            | InfoTyp({
-                user_term: { term: Path(Select(_, TypeStep, _)), _ },
-                _,
-              }) =>
-              true
+            | InfoTyp({ user_term, _ }) =>
+              switch (Typ.written_term(user_term)) {
+              | Path(Select(_, TypeStep, _)) => true
+              | _ => false
+              }
             /* Only the info of the projection `M.L` is sought. */
             | _ => false
             }
@@ -2416,11 +2437,11 @@ let tests = (
         let projection_id =
           find(all_infos, ~f=info =>
             switch (info) {
-            | InfoTyp({
-                user_term: { term: Path(Select(_, TypeStep, _)), _ },
-                _,
-              }) =>
-              true
+            | InfoTyp({ user_term, _ }) =>
+              switch (Typ.written_term(user_term)) {
+              | Path(Select(_, TypeStep, _)) => true
+              | _ => false
+              }
             /* Only the info of the projection M.L is sought. */
             | _ => false
             }
@@ -2438,8 +2459,10 @@ let tests = (
         let m_use_id =
           find(all_infos, ~f=info =>
             switch (info) {
-            | InfoTyp({ user_term: { term: Var(v), _ }, _ }) =>
-              String.equal(TyVar.written(v), "M")
+            | InfoTyp({ user_term, _ }) =>
+              Option.exists(Typ.var_of(user_term), ~f=v =>
+                String.equal(TyVar.written(v), "M")
+              )
             /* Only the info of the type reference `M` is sought. */
             | _ => false
             }
@@ -2964,7 +2987,7 @@ let tests = (
             Exp.map_term(
               ~f_typ=
                 (continue, t) => {
-                  switch (t.term) {
+                  switch (Typ.written_term(t)) {
                   | Var(x) => note(Typ.rep_id(t), x)
                   /* No other form is a name. */
                   | _ => ()
@@ -3194,8 +3217,11 @@ let tests = (
                   _,
                 }) =>
                 Some(kind)
-              | InfoTyp({ user_term: { term: Var(x), _ }, typ_kind, _ })
-                  when String.equal(TyVar.written(x), "R") =>
+              | InfoTyp({ user_term, typ_kind, _ })
+                  when
+                    Option.exists(Typ.var_of(user_term), ~f=x =>
+                      String.equal(TyVar.written(x), "R")
+                    ) =>
                 Some(typ_kind)
               /* Only the binder `R` and its use are sought. */
               | _ => None

@@ -87,12 +87,30 @@ let form = (any: Any.t): Any.t => {
           term: Parens(p),
           annotation,
         })
-      | (Typ({ term: Parens(_), annotation }), Typ(t))
-          when is_postfix(annotation) =>
-        Typ({
-          term: Parens(t),
-          annotation,
-        })
+      | (Typ(ty), Typ(t)) =>
+        let node = Grammar.written(ty);
+        if (is_postfix(node.annotation)) {
+          switch (node.term) {
+          | Parens(_) =>
+            Typ(
+              Grammar.typ({
+                ...node,
+                term: Parens(t),
+              }),
+            )
+          | Prod([]) =>
+            Typ(
+              Grammar.typ({
+                ...Grammar.written(t),
+                annotation: node.annotation,
+              }),
+            )
+          /* Only the two postfix encodings need their annotation restored. */
+          | _ => formed
+          };
+        } else {
+          formed;
+        };
       | (TPat({ term: Parens(_), annotation }), TPat(tp))
           when is_postfix(annotation) =>
         TPat({
@@ -111,12 +129,6 @@ let form = (any: Any.t): Any.t => {
           when is_postfix(annotation) =>
         Pat({
           ...p,
-          annotation,
-        })
-      | (Typ({ term: Prod([]), annotation }), Typ(t))
-          when is_postfix(annotation) =>
-        Typ({
-          ...t,
           annotation,
         })
       /* Whatever else a piece is, it is no pair of postfix parentheses. */
@@ -276,59 +288,64 @@ let form = (any: Any.t): Any.t => {
     let arg =
       TypDeferral.map_slots(arg, ~f=slot =>
         TypDeferral.is_deferral(slot)
-          ? {
-            ...slot,
-            term: Unknown(Hole(Invalid(Token.wild))),
-          }
-          : slot
+          ? Typ.with_term(slot, Unknown(Hole(Invalid(Token.wild)))) : slot
       );
-    switch (arg.term) {
-    | TypTuple(args) => {
-        ...arg,
-        term: Prod(List.map(~f=Typ.entry_of_arg, args)),
-      }
+    switch (Typ.written_term(arg)) {
+    | TypTuple(args) =>
+      Typ.with_term(arg, Prod(List.map(~f=Typ.entry_of_arg, args)))
     /* Any other is one argument. */
     | _ => arg
     };
   };
 
   let rec typ = (continue, t: Typ.t): Typ.t => {
-    let rewrap = (term: Typ.term): Typ.t => {
-      term,
-      annotation: without_token(t.annotation),
-    };
+    let rewrap = (term: Typ.term): Typ.t =>
+      Grammar.typ({
+        term,
+        annotation: without_token(Grammar.written(t).annotation),
+      });
     let variant = (v: ConstructorMap.variant(Typ.t)) =>
       switch (v) {
       | Variant(c, ann, t) =>
         ConstructorMap.Variant(c, ann, Option.map(~f=typ(continue), t))
       /* A sum's entry reads as a constructor if it is a name, alone or
          applied, and as a bad entry whatever else it is. */
-      | BadEntry({ term: Var(name), _ }) =>
-        Variant(TyVar.written(name), ConstructorMap.empty_variant_ann, None)
-      | BadEntry({ term: TypParamAp({ term: Var(name), _ }, arg), _ }) =>
-        Variant(
-          TyVar.written(name),
-          ConstructorMap.empty_variant_ann,
-          Some(typ(continue, payload(arg))),
-        )
       | BadEntry(t) =>
-        switch (typ(continue, t)) {
-        /* A name in parentheses, alone or applied, is something else, so these
-           stay. */
-        | { term: Var(_) | TypParamAp({ term: Var(_), _ }, _), _ } as name =>
-          BadEntry(rewrap(Parens(name)))
-        /* Whatever else it is, its parentheses tell nothing. */
-        | t => BadEntry(t)
-        }
+        let constructor = ty =>
+          switch (Typ.written_term(ty)) {
+          | Var(name) => Some((name, None))
+          | TypParamAp(fn, arg) =>
+            switch (Typ.written_term(fn)) {
+            | Var(name) => Some((name, Some(arg)))
+            /* The callee itself must name the constructor. */
+            | _ => None
+            }
+          /* Recognize only a name or its direct application. */
+          | _ => None
+          };
+        switch (constructor(t)) {
+        | Some((name, arg)) =>
+          Variant(
+            TyVar.written(name),
+            ConstructorMap.empty_variant_ann,
+            Option.map(arg, ~f=arg => typ(continue, payload(arg))),
+          )
+        | None =>
+          /* A name in parentheses is not a constructor, so the parens stay. */
+          let t = typ(continue, t);
+          BadEntry(
+            Option.is_some(constructor(t)) ? rewrap(Parens(t)) : t,
+          );
+        };
       };
-    switch (t.term) {
+    switch (Typ.written_term(t)) {
     | Parens(x)
     | Projector(_, x) => typ(continue, x)
     | Prod([Unlabeled(x)]) =>
-      continue(rewrap(Prod([marked(t.annotation, x)])))
+      continue(rewrap(Prod([marked(Grammar.written(t).annotation, x)])))
     | Prod(entries) =>
-      let formed = continue(rewrap(t.term));
-      switch (formed.term) {
+      let formed = continue(rewrap(Typ.written_term(t)));
+      switch (Typ.written_term(formed)) {
       | Prod(formed_entries) =>
         /* `((?), Int)` is not `(?, Int)`: only a bare `?` leaves its label
            open (TupleEntry.type_claim), so there the parentheses stay. */
@@ -340,17 +357,16 @@ let form = (any: Any.t): Any.t => {
       | _ => formed
       };
     | Sum(variants) => rewrap(Sum(List.map(~f=variant, variants)))
-    | Unknown(Internal | Erased(_) | SynSwitch | Hole(EmptyHole)) => {
-        ...t,
-        term: Unknown(Hole(EmptyHole)),
-      }
+    | Unknown(Internal | Erased(_) | SynSwitch | Hole(EmptyHole)) =>
+      Typ.with_term(t, Unknown(Hole(EmptyHole)))
     | Unknown(Hole(MultiHole(written))) =>
       let formed = continue(t);
-      switch (formed.term) {
-      | Unknown(Hole(MultiHole(pieces))) => {
-          ...formed,
-          term: Unknown(Hole(MultiHole(with_postfixes(written, pieces)))),
-        }
+      switch (Typ.written_term(formed)) {
+      | Unknown(Hole(MultiHole(pieces))) =>
+        Typ.with_term(
+          formed,
+          Unknown(Hole(MultiHole(with_postfixes(written, pieces)))),
+        )
       /* as in an expression */
       | _ => formed
       };
@@ -371,7 +387,7 @@ let form = (any: Any.t): Any.t => {
     | ProdProjection(_)
     | ProdExtension(_)
     | TypeMember(_)
-    | Sig(_) => continue(rewrap(t.term))
+    | Sig(_) => continue(rewrap(Typ.written_term(t)))
     };
   };
 

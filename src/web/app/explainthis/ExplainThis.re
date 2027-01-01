@@ -977,7 +977,7 @@ let decide_code =
       | Closure(_) => Prose("Internal expression")
       | Asc(e, t) =>
         let exp_id = IdTagged.rep_id(e);
-        let typ_id = IdTagged.rep_id(t);
+        let typ_id = IdTagged.rep_id(Grammar.written(t));
         get_message(AscExp.ascriptions(~exp_id, ~typ_id));
       | Use(t, e) =>
         message_single(
@@ -988,7 +988,7 @@ let decide_code =
       | EmptyHole => get_message(HoleExp.empty_hole_exps)
       | MultiHole(_children) => get_message(HoleExp.multi_hole_exps)
       | TyAlias(ty_pat, ty_def, _body) =>
-        let def_id = IdTagged.rep_id(ty_def);
+        let def_id = IdTagged.rep_id(Grammar.written(ty_def));
         switch (TPat.unwrap_parens(ty_pat).term) {
         | Param(head, params) =>
           get_message(
@@ -1421,7 +1421,7 @@ let decide_code =
         get_message(
           TypAppExp.typfunaps(
             ~f_id=IdTagged.rep_id(f),
-            ~typ_ids=List.map(~f=IdTagged.rep_id, TypDeferral.slots(typ)),
+            ~typ_ids=List.map(~f=Typ.rep_id, TypDeferral.slots(typ)),
           ),
         )
 
@@ -1692,7 +1692,10 @@ let decide_code =
     | Asc(pat, typ) =>
       let pat_id = IdTagged.rep_id(pat);
       /* the annotation as written: an implicit `poly` is not on screen */
-      let typ_id = IdTagged.rep_id(ImplicitQuantification.strip_typ(typ));
+      let typ_id =
+        IdTagged.rep_id(
+          Grammar.written(ImplicitQuantification.strip_typ(typ)),
+        );
       get_message(TypAnnPat.typann(~pat_id, ~typ_id));
     | Invalid(_) => Prose("Not a valid pattern")
     | Projector({ kind, _ }, p) => projected(kind, Some(Pat(p)))
@@ -1702,16 +1705,16 @@ let decide_code =
     };
   | Some(InfoTyp({ user_term: term, cls, _ } as typ_info)) =>
     let rec visible_type = (t: Typ.t) =>
-      switch (t.term) {
+      switch (Typ.written_term(t)) {
       | Parens(inner) => visible_type(inner)
       | Projector({ kind, _ }, inner) when ProjectorKind.is_refractor(kind) =>
         visible_type(inner)
       | _ => t
       };
     let typ = visible_type(term);
-    switch (typ.term) {
+    switch (Typ.written_term(typ)) {
     | Projector({ kind, _ }, t) => projected(kind, Some(Typ(t)))
-    | _ when Typ.is_void(typ) => get_message(TerminalTyp.void)
+    | _ when Typ.written_void(typ) => get_message(TerminalTyp.void)
     | Unknown(SynSwitch)
     | Unknown(Erased(_) | Internal)
     | Unknown(Hole(EmptyHole)) => get_message(HoleTyp.empty_hole)
@@ -1723,30 +1726,33 @@ let decide_code =
     | Atom(String) => get_message(TerminalTyp.str)
     | Atom(Nat) => get_message(TerminalTyp.nat)
     | List(elem) =>
-      let elem_id = IdTagged.rep_id(elem);
+      let elem_id = IdTagged.rep_id(Grammar.written(elem));
       get_message(ListTyp.list(~elem_id));
     | Poly(tpat, body) =>
       get_message(
         PolyTyp.poly(
           ~binders=binder_names(tpat),
-          ~tbody_id=IdTagged.rep_id(body),
+          ~tbody_id=IdTagged.rep_id(Grammar.written(body)),
         ),
       )
     | TypAbs(tpat, body) =>
       get_message(
         TypAbsTyp.typabs(
           ~binders=binder_names(tpat),
-          ~tbody_id=IdTagged.rep_id(body),
+          ~tbody_id=IdTagged.rep_id(Grammar.written(body)),
           ~kind=TypKind.to_string(typ_info.typ_kind),
         ),
       )
     | TypParamAp(callee, arg) when TypDeferral.has_deferral(arg) =>
       get_message(
         TypParamApTyp.deferred_typ_param_aps(
-          ~callee_id=IdTagged.rep_id(callee),
+          ~callee_id=IdTagged.rep_id(Grammar.written(callee)),
           ~slots=
             List.map(TypDeferral.slots(arg), ~f=slot =>
-              (IdTagged.rep_id(slot), TypDeferral.is_deferral(slot))
+              (
+                IdTagged.rep_id(Grammar.written(slot)),
+                TypDeferral.is_deferral(slot),
+              )
             ),
           ~kind=TypKind.to_string(typ_info.typ_kind),
         ),
@@ -1754,30 +1760,30 @@ let decide_code =
     | TypParamAp(callee, arg) =>
       get_message(
         TypParamApTyp.typ_param_aps(
-          ~callee_id=IdTagged.rep_id(callee),
-          ~arg_ids=List.map(~f=IdTagged.rep_id, TypDeferral.slots(arg)),
+          ~callee_id=IdTagged.rep_id(Grammar.written(callee)),
+          ~arg_ids=List.map(~f=Typ.rep_id, TypDeferral.slots(arg)),
         ),
       )
     | TypTuple(args) =>
       get_message(
-        TypParamApTyp.typ_argss(~arg_ids=List.map(~f=IdTagged.rep_id, args)),
+        TypParamApTyp.typ_argss(~arg_ids=List.map(~f=Typ.rep_id, args)),
       )
     | Rec(tpat, typ) =>
       let tpat_id = IdTagged.rep_id(tpat);
-      let tbody_id = IdTagged.rep_id(typ);
+      let tbody_id = IdTagged.rep_id(Grammar.written(typ));
       get_message(RecTyp.rec_(~tpat_id, ~tbody_id, ~kind=typ_info.typ_kind));
     | Arrow(arg, result) =>
-      let arg_id = IdTagged.rep_id(arg);
-      let result_id = IdTagged.rep_id(result);
+      let arg_id = IdTagged.rep_id(Grammar.written(arg));
+      let result_id = IdTagged.rep_id(Grammar.written(result));
       let basic = doc =>
         get_message(
           ~explanation=ArrowTyp.arrow_typ_explanation(~arg_id, ~result_id),
           doc,
         );
-      switch (result.term) {
+      switch (Typ.written_term(result)) {
       | Arrow(arg2, result2) =>
-        let arg2_id = IdTagged.rep_id(arg2);
-        let result2_id = IdTagged.rep_id(result2);
+        let arg2_id = IdTagged.rep_id(Grammar.written(arg2));
+        let result2_id = IdTagged.rep_id(Grammar.written(result2));
         leveled(
           ~fallback=basic,
           ArrowTyp.arrow3(

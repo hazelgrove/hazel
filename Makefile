@@ -180,8 +180,9 @@ ci-coverage:
 # developer docs links and docs/overview.md against src/.
 ci-check:
 	scripts/check_ppx_fuse_fun.sh
-	dune build @check @scripts/test_check_docs scripts/check_docs.exe --profile release
+	dune build @check @scripts/test_check_docs scripts/check_docs.exe scripts/check_typ.exe --profile release
 	_build/default/scripts/check_docs.exe
+	bash scripts/check-typ.sh
 
 # The nightly extended run (.github/workflows/extended-tests.yml). QCHECK_LONG
 # puts qcheck-core in long mode, where it multiplies every ~count, max_gen and

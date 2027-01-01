@@ -137,7 +137,7 @@ module Ctr = {
   /* A missing variant is no witness of a missing case, but it can
      reach a later arm. A sum without one is closed, even when empty. */
   let open_sum = (ty: Typ.t) =>
-    switch (ty.term) {
+    switch (Typ.written_term(ty)) {
     | Sum(entries) => ConstructorMap.has_bad_entry(entries)
     /* Only a sum can have an unwritten variant. */
     | _ => false
@@ -150,7 +150,7 @@ module Ctr = {
     })
   and all_ctrs_of_typ = (ctx, ty: Typ.t): all_ctrs => {
     let col_ty = col_ty(ctx);
-    switch (ty.term) {
+    switch (Typ.written_term(ty)) {
     | Sum(map) =>
       Finite(
         map
@@ -407,7 +407,7 @@ module UnseenPatternList: UnseenPatternList = {
     } else if (lacks_ctr) {
       None;
     } else {
-      switch (col_type.term) {
+      switch (Typ.written_term(col_type)) {
       | Sum(_) =>
         let pat_ctr = constructor(ctr.ctr, None);
         Some(
@@ -540,7 +540,7 @@ module UnseenPatternList: UnseenPatternList = {
       : t => {
     let rest = drop_args(col_ctr, unseen_pattern);
 
-    switch (col_type.term) {
+    switch (Typ.written_term(col_type)) {
     | Sum(_)
     | Atom(Bool)
     | List(_) =>
@@ -612,7 +612,7 @@ module UnseenPatternList: UnseenPatternList = {
       ) => {
     let rest = drop_args(col_ctr, unseen_pattern);
 
-    switch (col_type.term) {
+    switch (Typ.written_term(col_type)) {
     | Sum(_) =>
       switch (all_ctrs) {
       | Infinite => cons_wild(rest)

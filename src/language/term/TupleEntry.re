@@ -88,7 +88,7 @@ let value_claim = (entry: t('e)): claim =>
    parenthesized unknown is the type of an unlabeled entry, and takes no
    label. */
 let rec type_unknown = (ty: TermBase.Typ.t): option(TermBase.type_provenance) =>
-  switch (ty.term) {
+  switch (Grammar.written(ty).term) {
   | Unknown(p) => Some(p)
   | Projector(_, ty) => type_unknown(ty)
   | Parens(_)
@@ -138,10 +138,10 @@ let close_type_if =
   | Open when closed =>
     map(
       (ty): TermBase.Typ.t =>
-        {
+        Grammar.typ({
           term: Parens(ty),
           annotation: IdTagged.IdTag.temp(),
-        },
+        }),
       entry,
     )
   | Open

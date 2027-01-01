@@ -283,32 +283,20 @@ let presented_here =
       }),
     ) =>
     Id.Map.find(info_map, Language.Exp.rep_id(tuple))
-  | Some(
-      InfoExp({ user_term: { term: Dot(_, label), _ }, _ }) |
-      InfoTyp({
-        user_term:
-          {
-            term: ProdProjection(_, label) | Path(Select(_, _, label)),
-            _,
-          },
-        _,
-      }),
-    ) as ci =>
-    switch (Id.Map.find(info_map, Language.Label.rep_id(label))) {
-    | Some(InfoLabel({ marks, _ })) as label_ci
+  | Some((InfoExp(_) | InfoTyp(_)) as info) =>
+    switch (
+      Option.bind(Language.Info.projection_label(info), ~f=label =>
+        Id.Map.find(info_map, Language.Label.rep_id(label))
+        |> Option.map(~f=ci => (label, ci))
+      )
+    ) {
+    | Some((label, InfoLabel({ marks, _ }) as label_ci))
         when
           !List.is_empty(marks)
-          || Option.is_none(Language.Label.name(label)) => label_ci
-    | Some(
-        InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) |
-        InfoMod(_) |
-        InfoSig(_) |
-        InfoHyp(_) |
-        InfoMPat(_) |
-        InfoLabel(_) |
-        Secondary(_),
-      )
-    | None => ci
+          || Option.is_none(Language.Label.name(label)) =>
+      Some(label_ci)
+    /* Keep the original indication unless the label needs attention. */
+    | _ => ci
     }
   | Some(InfoPat({ user_term, _ })) =>
     let inner = Language.Pat.(rep_id(unannotated(user_term)));
@@ -319,9 +307,7 @@ let presented_here =
     | None => ci
     };
   | Some(
-      InfoExp(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) | InfoMod(_) |
-      InfoSig(_) |
-      InfoHyp(_) |
+      InfoTPat(_) | InfoDrv(_) | InfoMod(_) | InfoSig(_) | InfoHyp(_) |
       InfoMPat(_) |
       InfoLabel(_) |
       Secondary(_),
@@ -369,14 +355,19 @@ let complete_type_path = (info_map, id, label: Language.Info.label) => {
   open Language;
   let paths =
     switch (Statics.Map.parent_ci_of(info_map, id)) {
-    | Some(InfoTyp({ ty: { term: Path(Select(carrier, _, _)), _ }, _ })) =>
-      Option.value_map(
-        Typ.path_sig(label.ctx, carrier), ~default=[], ~f=items =>
-        Typ.sig_module_member_names(
-          label.ctx,
-          Typ.resolved_items(~ctx=label.ctx, ~self=carrier, Closed(items)),
+    | Some(InfoTyp({ ty, _ })) =>
+      switch (Typ.written_term(ty)) {
+      | Path(Select(carrier, _, _)) =>
+        Option.value_map(
+          Typ.path_sig(label.ctx, carrier), ~default=[], ~f=items =>
+          Typ.sig_module_member_names(
+            label.ctx,
+            Typ.resolved_items(~ctx=label.ctx, ~self=carrier, Closed(items)),
+          )
         )
-      )
+      /* Only a selection has a carrier whose module names can extend the path. */
+      | _ => []
+      }
     | _ => []
     };
   let more = List.map(paths, ~f=name => name ++ ".");

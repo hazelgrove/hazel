@@ -75,7 +75,7 @@ let ctx_entries = {
         | TVarEntry({ kind: Singleton(ty), _ } as e) =>
           /* The declaration already binds its own recursive name in
              named. Resolving the rec as a second binder would shadow it. */
-          let (term, rewrap) = Typ.unwrap(ty);
+          let (term, rewrap) = Typ.unwrap_written(ty);
           let ty =
             switch (term) {
             | Rec(binder, body)

@@ -28,13 +28,16 @@ let wrapped = (info: Info.t): option(Id.t) =>
     Some(Exp.rep_id(e))
   | InfoPat({ user_term: { term: Parens(p) | Projector(_, p), _ }, _ }) =>
     Some(Pat.rep_id(p))
-  | InfoTyp({ user_term: { term: Parens(t) | Projector(_, t), _ }, _ }) =>
-    Some(Typ.rep_id(t))
+  | InfoTyp({ user_term, _ }) =>
+    switch (Typ.written_term(user_term)) {
+    | Parens(t)
+    | Projector(_, t) => Some(Typ.rep_id(t))
+    | _ => None
+    }
   | InfoTPat({ user_term: { term: Parens(tp), _ }, _ }) =>
     Some(TPat.rep_id(tp))
   | InfoExp(_)
   | InfoPat(_)
-  | InfoTyp(_)
   | InfoTPat(_)
   | InfoDrv(_)
   | InfoMod(_)
@@ -152,10 +155,8 @@ let wrapped_type = {
   program: "? : (T)",
   is_of: (_, info) =>
     switch (info) {
-    | InfoTyp({ user_term: { term: Parens(_) | Projector(_), _ }, _ })
-    | InfoTPat({ user_term: { term: Parens(_), _ }, _ }) => true
     | InfoTyp(_)
-    | InfoTPat(_)
+    | InfoTPat(_) => Option.is_some(wrapped(info))
     | InfoExp(_)
     | InfoPat(_)
     | InfoDrv(_)

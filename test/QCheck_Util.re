@@ -90,11 +90,9 @@ let without_reasons_to_give_up = (e: Exp.t): Exp.t => {
         },
     ~f_typ=
       (continue, t) =>
-        switch (t.term) {
-        | Unknown(Hole(Invalid(_))) => {
-            ...t,
-            term: Unknown(Hole(EmptyHole)),
-          }
+        switch (Typ.written_term(t)) {
+        | Unknown(Hole(Invalid(_))) =>
+          Typ.with_term(t, Unknown(Hole(EmptyHole)))
         | _ => continue(t)
         },
     ~f_hyp=
@@ -285,20 +283,16 @@ let with_folded_type = (~ratio, types, expressions) =>
     ~rev=
       (e: Exp.t) =>
         switch (e.term) {
-        | Asc(
-            body,
-            {
-              term: Parens({ term: Projector({ kind: Fold, _ }, ty), _ }),
-              _,
-            },
-          ) => (
-            body,
-            Some((true, ty)),
-          )
-        | Asc(body, { term: Projector({ kind: Fold, _ }, ty), _ }) => (
-            body,
-            Some((false, ty)),
-          )
+        | Asc(body, t) =>
+          let (wrapped, folded) =
+            switch (Typ.written_term(t)) {
+            | Parens(inner) => (true, inner)
+            | _ => (false, t)
+            };
+          switch (Typ.written_term(folded)) {
+          | Projector({ kind: Fold, _ }, ty) => (body, Some((wrapped, ty)))
+          | _ => (e, None)
+          };
         /* Any other expression carries no folded-type annotation added here. */
         | _ => (e, None)
         },
