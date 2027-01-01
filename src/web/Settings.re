@@ -48,6 +48,7 @@ module Model = {
       assist: true,
       dynamics: true,
       probe_all: false,
+      incremental_eval: true,
       auto_reindent: true,
       format_shortcut: Language.CoreSettings.FormatShortcut.Spaces,
       indentation_ux: true,
@@ -155,25 +156,44 @@ module Model = {
 };
 
 module Store = {
+  exception Unsupported_format(string);
+
+  /* The optional history cap was removed from the settings record. */
+  let version = "3";
+  let reject = () =>
+    raise(
+      Unsupported_format(
+        "Unsupported settings format. Expected format " ++ version ++ ".",
+      ),
+    );
+
   include Store.F({
     [@deriving (show({ with_path: false }), yojson)]
     type t = Model.persistent;
-    let key = Store.Settings;
-    let default = () => Model.init;
 
-    /* Removing the optional history cap changes both SETTINGS and Export All. */
-    let format = "2";
+    /* The settings record is also the settings section of Export All.
+       Check its format before decoding any preferences. */
+    let format = Sexplib.Sexp.List([Atom("format"), Atom(version)]);
     let sexp_of_t = settings =>
-      Sexplib.Sexp.List([Atom(format), Model.sexp_of_persistent(settings)]);
+      switch (Model.sexp_of_persistent(settings)) {
+      | List(fields) => Sexplib.Sexp.List([format, ...fields])
+      /* The derived serializer for the settings record emits a field list. */
+      | Atom(_) => assert(false)
+      };
     let t_of_sexp = (data: Sexplib.Sexp.t) =>
       switch (data) {
-      | List([Atom(v), settings]) when String.equal(v, format) =>
-        Model.persistent_of_sexp(settings)
-      | _ => failwith("Unsupported Hazel settings format")
+      | List([header, ...fields]) when Sexplib.Sexp.equal(header, format) =>
+        Model.persistent_of_sexp(List(fields))
+      | List(_)
+      | Atom(_) => reject()
       };
+
+    let key = Store.Settings;
+    let default = () => Model.init;
   });
 
-  /* A stale record must not be copied into a current export. */
+  /* An unreadable import must leave the user's current preferences intact. */
+  let import = data => save(deserialize(data, reject));
   let export = () => serialize(load());
 };
 
@@ -202,6 +222,7 @@ module Update = {
     | Statics
     | Dynamics
     | ProbeAll
+    | IncrementalEval
     | AutoReindent
     | FormatShortcut(Language.CoreSettings.FormatShortcut.t)
     | SelectionChunkiness
@@ -274,6 +295,13 @@ module Update = {
             dynamics: !settings.core.probe_all || settings.core.dynamics,
             statics: !settings.core.probe_all || settings.core.statics,
             probe_all: !settings.core.probe_all,
+          },
+        }
+      | IncrementalEval => {
+          ...settings,
+          core: {
+            ...settings.core,
+            incremental_eval: !settings.core.incremental_eval,
           },
         }
       | AutoReindent => {
@@ -640,6 +668,7 @@ module Update = {
          ~scroll=Never,
          ~historic=
            switch (action) {
+           /* Only opening or closing the stepper settings is outside history. */
            | Evaluation(ShowSettings) => false
            | _ => true
            },

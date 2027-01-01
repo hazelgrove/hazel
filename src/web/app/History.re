@@ -180,11 +180,10 @@ module Update = {
           },
         };
       }
-    /* An undo entry holds the page, not what the store has for the other
-       modes and the slides not opened, all of which an import replaces. So
-       what came before it cannot be brought back. */
-    | Globals(FinishImportAll(Some(_))) =>
-      let current =
+    /* Undo and redo restore snapshots. All other actions go through Page,
+       which tells us whether to record the previous state. */
+    | action =>
+      let updated =
         Page.Update.update(
           ~import_log,
           ~get_log_and,
@@ -192,54 +191,44 @@ module Update = {
           action,
           model.current,
         );
-      print_endline("Import All cannot be undone: undo history cleared");
-      {
-        ...current,
-        model: {
-          current: current.model,
+      let* current = updated;
+      switch (action) {
+      /* Only a successful import replaces stored pages outside the snapshot,
+         so the earlier history cannot be restored. */
+      | Globals(FinishImportAll(Some(_))) when updated.is_edit =>
+        print_endline("Import All cannot be undone: undo history cleared");
+        Model.{
+          current,
           undo_stack: [],
           redo_stack: [],
-        },
-      };
-    | action =>
-      let current =
-        Page.Update.update(
-          ~import_log,
-          ~get_log_and,
-          ~schedule_action,
-          action,
-          model.current,
-        );
-      if (current.historic) {
-        let undo_stack =
-          push_entry(
-            {
-              ...current,
-              model:
-                Model.{
-                  state: slim(model.current),
-                  focus,
-                },
-            },
-            model.undo_stack,
-          );
-        {
-          ...current,
-          model: {
-            current: current.model,
+        };
+      /* Page owns the history decision for every other update, including
+         a rejected import, which returns a quiet update. */
+      | _ =>
+        if (updated.historic) {
+          let undo_stack =
+            push_entry(
+              {
+                ...updated,
+                model:
+                  Model.{
+                    state: slim(model.current),
+                    focus,
+                  },
+              },
+              model.undo_stack,
+            );
+          Model.{
+            current,
             undo_stack,
             redo_stack: [],
-          },
-        };
-      } else {
-        {
-          ...current,
-          model: {
-            current: current.model,
-            undo_stack: model.undo_stack,
-            redo_stack: model.redo_stack,
-          },
-        };
+          };
+        } else {
+          {
+            ...model,
+            current,
+          };
+        }
       };
     };
   };

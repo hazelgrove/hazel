@@ -153,6 +153,7 @@ module IDs: {
       Util.Id.t
     ) =>
     Util.Id.t;
+  let map: (Util.Id.t => Util.Id.t, t) => t;
   let replace:
     (
       ~make: unit => Util.Id.t=?,

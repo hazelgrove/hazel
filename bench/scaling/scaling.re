@@ -135,6 +135,10 @@ let known: list(exception_) = {
     /* M_i.T is a path to M_{i-1}.T, and so on to the first: to compare it,
        all of them are gone through (Definition.look). */
     hold(2., Statics, ["module type chain"]),
+    /* M_i uses M_(i/2) for i > 0, so a changing range of modules is free
+       in each remaining body. IncrEval.project reads all those names at
+       each let to record exactly which bindings its cached result needs. */
+    hold(2., Eval, ["modules beside each other"]),
     hold(2., Edit, nested),
     /* n scopes end, one in the other, and what is known of each module in them is
        written anew where a name that it has ends. */
@@ -143,6 +147,9 @@ let known: list(exception_) = {
     /* What is known of a module is one object for each that is in it, and all of
        them are gone through where it gets a name (Path.bind). */
     hold(2., Statics, ["module held twice", "hidden module held twice"]),
+    /* Even before the call, each binding has the nested type of the
+       preceding pairs. The call must not visit both copies recursively. */
+    hold(2., Statics, ["shared tuple argument"]),
     /* The same where the function ends (Path.result), and an edit runs statics again. */
     hold(2., Statics, ["functor of two parameters holds twice"]),
     hold(2., Edit, ["functor of two parameters holds twice"]),
@@ -183,6 +190,7 @@ let known: list(exception_) = {
    goes into a type hole. And those that are one type, and a use of it. */
 let statics_only = [
   "nested type holes",
+  "shared tuple argument",
   "doubled entries",
   "doubled entries, of a hole",
   "doubled entries, of a variable",

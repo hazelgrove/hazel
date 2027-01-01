@@ -645,6 +645,35 @@ let equality_with =
      [T]. Gives what [T] is bound to when the two are equal.
      [type_alpha]: whether [T] may be renamed, as the parameters may whenever
      type variables may. */
+  /* The head of a type declaration: `T` or `T(a, b)`. [type_alpha] governs
+     whether `T` itself may be renamed; its parameters follow the enclosing
+     [type_alpha] setting and are returned separately from `T` so callers
+     can scope them to this declaration only. */
+  and type_head =
+      (~type_alpha as name_alpha: bool, tp1: TPat.t, tp2: TPat.t)
+      : option((Alphas.t(TyVar.t), Alphas.t(TyVar.t))) =>
+    switch (tp1 |> Annotated.term_of, tp2 |> Annotated.term_of) {
+    | _ when differs(tp1, tp2) => None
+    | (Parens(tp1), _) when ignore_parens =>
+      type_head(~type_alpha=name_alpha, tp1, tp2)
+    | (_, Parens(tp2)) when ignore_parens =>
+      type_head(~type_alpha=name_alpha, tp1, tp2)
+    | (Parens(tp1), Parens(tp2)) =>
+      type_head(~type_alpha=name_alpha, tp1, tp2)
+    | (Param(name1, ps1), Param(name2, ps2)) =>
+      open OptUtil.Syntax;
+      let* name = tpat(~type_alpha=name_alpha, name1, name2);
+      let+ params = tpats(~type_alpha, ps1, ps2);
+      (name, params);
+    /* Without a parameter list on both sides, the whole head is the name. */
+    | (
+        Parens(_) | Param(_) | Var(_) | Tuple(_) | Invalid(_) | EmptyHole |
+        MultiHole(_),
+        _,
+      ) =>
+      tpat(~type_alpha=name_alpha, tp1, tp2)
+      |> Option.map(~f=name => (name, Alphas.empty))
+    }
   and type_def =
       (
         ~type_alpha as name_alpha: bool,
@@ -655,27 +684,7 @@ let equality_with =
         (tp2: TPat.t, t2: Typ.t),
       )
       : option(Alphas.t(TyVar.t)) => {
-    let rec head = (tp1: TPat.t, tp2: TPat.t) =>
-      switch (tp1 |> Annotated.term_of, tp2 |> Annotated.term_of) {
-      | _ when differs(tp1, tp2) => None
-      | (Parens(tp1), _) when ignore_parens => head(tp1, tp2)
-      | (_, Parens(tp2)) when ignore_parens => head(tp1, tp2)
-      | (Parens(tp1), Parens(tp2)) => head(tp1, tp2)
-      | (Param(name1, ps1), Param(name2, ps2)) =>
-        open OptUtil.Syntax;
-        let* name = tpat(~type_alpha=name_alpha, name1, name2);
-        let+ params = tpats(~type_alpha, ps1, ps2);
-        (name, params);
-      /* Without a parameter list on both sides, the whole head is the name. */
-      | (
-          Parens(_) | Param(_) | Var(_) | Tuple(_) | Invalid(_) | EmptyHole |
-          MultiHole(_),
-          _,
-        ) =>
-        tpat(~type_alpha=name_alpha, tp1, tp2)
-        |> Option.map(~f=name => (name, Alphas.empty))
-      };
-    switch (head(tp1, tp2)) {
+    switch (type_head(~type_alpha=name_alpha, tp1, tp2)) {
     | Some((name, params)) =>
       typ_under(
         equal_to,
@@ -1078,21 +1087,38 @@ let equality_with =
         }
       | _ => p
       };
-    let receiver = (p, q) =>
-      /* In syntactic comparisons both correspondences are identities.
-         Do not rebuild the value correspondence for every path on
-         every name of a type when checking for evaluation reuse. */
-      if ((exp_alpha || type_alpha)
-          && TypWalk.is_name(p)
-          && TypWalk.is_name(q)) {
-        let names =
-          List.map(alphas_exp, ~f=((x, y)) =>
-            (TyVar.of_written(x), TyVar.of_written(y))
-          );
-        typ_among(TypWalk.visits(), alphas_exp, names, p, q);
-      } else {
-        exp_alpha || type_alpha
-          ? typ'(as_call(p), as_call(q)) : typ'(p, q);
+    let rec receiver = (p: Typ.t, q: Typ.t) =>
+      switch (p.term, q.term) {
+      | (Parens(p), _) when ignore_parens => receiver(p, q)
+      | (_, Parens(q)) when ignore_parens => receiver(p, q)
+      | (Projector(_, p), _) when ignore_projectors => receiver(p, q)
+      | (_, Projector(_, q)) when ignore_projectors => receiver(p, q)
+      /* A syntactic comparison goes through typ', which also compares what is noted
+         on the brackets themselves. */
+      | (Parens(p), Parens(q)) when exp_alpha || type_alpha => receiver(p, q)
+      | (Projector(d1, p), Projector(d2, q)) when exp_alpha || type_alpha =>
+        d1 == d2 && receiver(p, q)
+      | (Prod(xs), Prod(ys)) when exp_alpha || type_alpha =>
+        List.equal(tuple_entry(alphas_exp, alphas_typ, receiver), xs, ys)
+      | (TypTuple(xs), TypTuple(ys)) when exp_alpha || type_alpha =>
+        List.equal(receiver, xs, ys)
+      /* Any other receiver form is a name, nested call or non-tuple type. */
+      | _ =>
+        /* In syntactic comparisons both correspondences are identities.
+           Do not rebuild the value correspondence for every path on
+           every name of a type when checking for evaluation reuse. */
+        if ((exp_alpha || type_alpha)
+            && TypWalk.is_name(p)
+            && TypWalk.is_name(q)) {
+          let names =
+            List.map(alphas_exp, ~f=((x, y)) =>
+              (TyVar.of_written(x), TyVar.of_written(y))
+            );
+          typ_among(TypWalk.visits(), alphas_exp, names, p, q);
+        } else {
+          exp_alpha || type_alpha
+            ? typ'(as_call(p), as_call(q)) : typ'(p, q);
+        }
       };
     let under = (bound, t1, t2) =>
       typ_under(equal_to, bound, alphas_exp, alphas_typ, t1, t2);
@@ -1331,7 +1357,7 @@ let equality_with =
       |> binds_nothing
     | (SigLet(_), _) => None
     | (SigType(tp1, None), SigType(tp2, None)) =>
-      tpat(~type_alpha=false, tp1, tp2)
+      type_head(~type_alpha=false, tp1, tp2) |> Option.map(~f=fst)
     | (SigType(tp1, Some(t1)), SigType(tp2, Some(t2))) =>
       type_def(
         ~type_alpha=false,
