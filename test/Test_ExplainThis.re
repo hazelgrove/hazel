@@ -2238,6 +2238,7 @@ let folded_types = () =>
                  |> Option.map(~f=(d: ET.doc) =>
                       Web.ExplainThisForm.show_form_id(d.form.id)
                     )
+               /* Only the projector itself tests dispatch through a fold. */
                | _ => None,
            );
       Alcotest.(check(list(string)))(src, [expected], forms);
