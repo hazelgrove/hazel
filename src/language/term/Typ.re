@@ -1168,6 +1168,8 @@ let rec subst = (s: t, x: TPat.t): (t => t) => {
           switch (term_of(ty)) {
           | Var(y) when TyVar.equal(str, y) =>
             also_called(IdTagged.called(ty), replacement)
+          /* Only replacing the variable itself discards the node carrying
+             these names. Every other form keeps it in the ordinary walk. */
           | _ => within(scope, ty)
           };
         }
