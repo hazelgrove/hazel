@@ -262,9 +262,9 @@ let passes = (~inside, e: Exp.t, ty: Typ.t): bool => {
   && Option.exists(inside(), ~f=v => Exp.fast_equal(after, plain(v)));
 };
 
-/* `d` cast to `ty` with no shortcut: each element of a list in it is cast to what
-   `ty` says of it, and each argument of a constructor to what that and the
-   constructor's own type say together, though it may be of that type. */
+/* Cast each part without the shortcut for data already at the type.
+   A list or constructor asks its parts for what the two types say together.
+   The generated sums agree, but a list inside can have a conflicting type. */
 let rec cast_each_part = (d: Exp.t, ty: Typ.t): Exp.t => {
   let (term, rewrap) = Exp.unwrap(d);
   let of_entry = (entry, ty) =>
@@ -291,8 +291,12 @@ let rec cast_each_part = (d: Exp.t, ty: Typ.t): Exp.t => {
     }
   | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
     Tuple(List.map2_exn(es, tys, ~f=of_entry)) |> rewrap
-  | (ListLit((es, _)), List(ty)) =>
-    ListLit((List.map(es, ~f=cast_each_part(_, ty)), ty)) |> rewrap
+  | (ListLit((es, own)), List(written)) =>
+    switch (Typ.meet(Ctx.empty, own, written)) {
+    | None => Asc(d, ty) |> Exp.fresh
+    | Some(met) =>
+      ListLit((List.map(es, ~f=cast_each_part(_, met)), met)) |> rewrap
+    }
   /* It has no parts that are cast each by itself. */
   | _ => Ascriptions.cast(d, ty)
   };
@@ -866,8 +870,11 @@ let in_a_row = (rs): (string, string) => {
       List.nth_exn(turns, i % List.length(turns))
     );
   let casts = (~init) => List.fold(~init, ~f=f("((%s : ?) : %s)"));
+  /* Bind the input before either chain. A function parameter type can
+     otherwise turn [1] into [(a=1)] before the first cast. */
+  let start = value => f("let x : ? = %s in\n", value);
   let one_by_one = (value, row) =>
-    f("let x : ? = %s in\n", value)
+    start(value)
     ++ String.concat(List.map(row, ~f=f("let x : ? = (x : %s) in\n")))
     ++ "x";
   let concrete =
@@ -876,7 +883,7 @@ let in_a_row = (rs): (string, string) => {
     /* Keep the chosen outer shape whenever there is one. */
     | ty => ty;
   switch (below(5, rs)) {
-  | 0 => (casts(row, ~init=value), one_by_one(value, row))
+  | 0 => (start(value) ++ casts(row, ~init="x"), one_by_one(value, row))
   | 1 =>
     /* Asymmetric result-only casts on a function: body casts run directly on
        the uncast argument, without parameter casts masking middle drops. */
@@ -889,14 +896,14 @@ let in_a_row = (rs): (string, string) => {
       );
     let asym_value = at(value_tmpl, exp(~size=0, non_hole, rs));
     (
-      f(
-        "(%s)(%s)",
-        casts(
-          List.map(asym_row, ~f=ty => f("(? -> %s)", ty)),
-          ~init="(fun x -> x)",
-        ),
-        asym_value,
-      ),
+      start(asym_value)
+      ++ f(
+           "(%s)(x)",
+           casts(
+             List.map(asym_row, ~f=ty => f("(? -> %s)", ty)),
+             ~init="(fun x -> x)",
+           ),
+         ),
       one_by_one(asym_value, asym_row),
     );
   | 2 =>
@@ -929,22 +936,20 @@ let in_a_row = (rs): (string, string) => {
     );
   /* Cast both sides of the identity function. */
   | _ => (
-      f(
-        "(%s)(%s)",
-        casts(
-          List.map(row, ~f=ty => f("(%s -> %s)", ty, ty)),
-          ~init="(fun x -> x)",
-        ),
-        value,
-      ),
+      start(value)
+      ++ f(
+           "(%s)(x)",
+           casts(
+             List.map(row, ~f=ty => f("(%s -> %s)", ty, ty)),
+             ~init="(fun x -> x)",
+           ),
+         ),
       one_by_one(value, List.rev(row) @ row),
     )
   };
 };
 /* The same as shown, a recursive type and its unrolling counted as one, which
-   they are: a value keeps the first that it was cast to. A list in a constructor
-   has the type that the constructor has, which may say more than what a list by
-   itself was last cast to: that is not shown. */
+   they are. A value keeps the first that it was cast to. */
 let same_unrolled = (v, other) => {
   let show = v =>
     String.substr_replace_all(
@@ -958,8 +963,7 @@ let random_list = (rs): string =>
   exp(~size=1 + below(4, rs), List(random_ty(~depth=1, rs)), rs);
 
 /* A row on a value holds a type once and no two casts in a row that agree:
-   those are one. One on a hole holds a type at most twice, and two that agree
-   where the second gives a list less. */
+   those are one. One on a hole holds a type at most twice. */
 let short_rows = (src: string): bool => {
   let (_, elab) = StandaloneProgram.statics_and_elab(AtOnce.exp(src));
   let count = (row, ty) => List.count(row, ~f=Typ.fast_equal(ty));
@@ -976,7 +980,7 @@ let short_rows = (src: string): bool => {
   let rec apart = (~most, row: list(Typ.t)) =>
     switch (row) {
     | [a, ...[b, ..._] as rest] =>
-      (most > 1 || !Typ.is_consistent(Ctx.empty, a, b))
+      !Typ.is_consistent(Ctx.empty, a, b)
       && count(rest, a) < most
       && apart(~most, rest)
     | [_]
@@ -1005,18 +1009,181 @@ let lawful = src =>
     Alcotest.(check(bool, "keeps the law", true, keeps_law(src)))
   );
 
+/* An equality either stops or gives the answer dictated by the lengths. */
+let compares = (~equal=true, src) => {
+  let (map, elab) = StandaloneProgram.statics_and_elab(AtOnce.exp(src));
+  if (!List.is_empty(Haz3lcore.ErrorPrint.all(map))) {
+    QCheck.Test.fail_reportf("ill-typed: %s", src);
+  };
+  switch (Test_Evaluator_Prelude.evaluate(elab).term) {
+  | Atom(Bool(b)) when Bool.equal(b, equal) => true
+  | BinOp(Poly(Equals), _, _) => false
+  /* Any other result is neither a boolean answer nor a waiting equality. */
+  | _ => QCheck.Test.fail_reportf("unexpected comparison result: %s", src)
+  };
+};
+
+let empty = ty => "([] : [" ++ ty ++ "])";
+let compare_pair = (~prefix="", wrap, (left, right)) => {
+  let operand = ty => "(" ++ wrap(ty) ++ " : ?)";
+  compares(prefix ++ operand(left) ++ " == " ++ operand(right));
+};
+
+/* Distinct label holes can be filled differently, even on empty lists. */
+let independent_labels = ty => {
+  let operand = l => empty("(" ++ l ++ "=" ++ ty ++ ")");
+  let answer = (a, b) => compares(operand(a) ++ " == " ++ operand(b));
+  let applied = empty("T(?=" ++ ty ++ ")");
+  !answer("?", "?")
+  && !answer("a", "?")
+  && answer("a", "a")
+  && !compares("type T(a)=a in " ++ applied ++ " == " ++ applied);
+};
+
+/* Empty lists compare exactly when None at the same two types compares. */
+let empty_like_none = pair => {
+  let none = compare_pair(ty => "None@<" ++ ty ++ ">", pair);
+  let list = compare_pair(empty, pair);
+  let weakened = compare_pair(ty => "(" ++ empty(ty) ++ " : [?])", pair);
+  Bool.equal(list, none)
+  && Bool.equal(weakened, none)
+  || QCheck.Test.fail_reportf(
+       "None compares: %b, []: %b, [] through [?]: %b",
+       none,
+       list,
+       weakened,
+     );
+};
+
+/* An unknown payload and an earlier matching pair cannot hide a conflict. */
+let nested_comparison = ((left, right) as pair) => {
+  let direct = compare_pair(empty, pair);
+  let applied =
+    compare_pair(
+      ~prefix="type S = + A(?) in ",
+      ty => "A(Some(" ++ empty(ty) ++ "))",
+      pair,
+    );
+  let three =
+    compares(
+      ~equal=false,
+      Printf.sprintf(
+        "let a : ? = %s in let b : ? = %s in [a, a] == [b]",
+        empty(left),
+        empty(right),
+      ),
+    );
+  Bool.equal(direct, applied)
+  && Bool.equal(direct, three)
+  || QCheck.Test.fail_reportf(
+       "direct: %b, A(Some([])): %b, three inner lists: %b",
+       direct,
+       applied,
+       three,
+     );
+};
+
 /* What the laws are tried on */
 let source = QCheck.make(~print=Fn.id);
 let two_programs =
   QCheck.make(~print=((src, other)) => src ++ "\nand " ++ other);
+let element_type = source(rs => print_ty(random_ty(rs)));
 let types_and_value =
   QCheck.make(constructed, ~print=((types, src)) => types ++ src);
 
 let law = QuickAndSlow.law;
 
+let cast_result = ((expected, src)) =>
+  Alcotest.test_case(
+    src,
+    `Quick,
+    () => {
+      let (info, elab) =
+        StandaloneProgram.statics_and_elab(AtOnce.exp(src));
+      Alcotest.(
+        check(
+          int,
+          "static errors",
+          0,
+          List.length(Haz3lcore.ErrorPrint.all(info)),
+        )
+      );
+      Test_Evaluator_Prelude.stepper_agrees(src);
+      Test_Evaluator_Prelude.evaluation_test(
+        src,
+        AtOnce.exp(expected),
+        elab,
+      );
+    },
+  );
+
 let tests = (
   "Evaluator.List: random lists keep their types",
-  [
+  Test_Evaluator_Casts.mixed_cast_law(
+    ~in_list=true,
+    "A list of mixed tuples cast through ? agrees with its annotation and waits for a missing label",
+  )
+  @ List.map(
+      ~f=cast_result,
+      [
+        ("[[(a=1)]]", "([[1]]:?):[[(a=Int)]]"),
+        ("(b=2,a=[[(v=1)]])", "((a=[[1]],b=2):?):(b=Int,a=[[(v=Int)]])"),
+        ("[[(b=2,a=1)]]", "([[(a=1,b=2)]]:?):[[(b=Int,a=Int)]]"),
+        (
+          "[(b=true,a=1)]",
+          "let x : (a=Int, ?) = (a=1, b=true) in ([x] : ?) : [(b=Bool, a=Int)]",
+        ),
+        ("[[1], []] : [[(a=Int)]]", "([[1], []] : ?) : [[(a=Int)]]"),
+        (
+          "[[(a=1, b=2)], []] : [[(b=Int, a=Int)]]",
+          "([[(a=1, b=2)], []] : ?) : [[(b=Int, a=Int)]]",
+        ),
+        ("[] : [(Bool, ?)]", "(([]:[(Int,{})]):?):[(?,{?})]:[(Bool,?)]"),
+        ("[] == []", "let x:[(?,{?})]=[]:[(Int,?)] in x==([]:[(Bool,?)]:?)"),
+        ("[(b=2,a=1)]", "([(a=1,b=2)]:?):[(b=Int,a=Int)]"),
+        (
+          "[(b=true,a=1)] : [(b=Int,a=Int)]",
+          "let x : ? = [(a=1,b=true)] in let y : ? = x : [(b=?,a=Int)] in y : [(b=Int,a=Int)]",
+        ),
+      ],
+    )
+  @ [
+    Alcotest.test_case(
+      "List casts keep evidence through holes",
+      `Quick,
+      () => {
+        let check = Test_Evaluator_Prelude.parse_and_evaluate_test;
+        check("[] : [String]", "(([] : [Int]) : ?) : [String]");
+        check(
+          "[] : [String]",
+          "let xs : [?] = ([] : [Int]) in xs : [String]",
+        );
+        check("[] == []", "(([] : [Int -> Int]) : ?) == (([] : [?]) : ?)");
+        check("false", "let xs = [] in xs == [1]");
+        check("[] == []", "(([] : [(?=Int)]) : ?) == (([] : [(a=Int)]) : ?)");
+        check(
+          "[] : [(String, Bool)]",
+          "let xs : [(?, Bool)] = ([] : [(Int, ?)]) in (xs : ?) : [(String, Bool)]",
+        );
+        check("true", "(([] : [Int]) : ?) == (([] : [?]) : ?)");
+        check("[] == []", "(([] : [Int]) : ?) == (([] : [Bool]) : ?)");
+        check("[] == [1]", "(([] : [Bool]) : ?) == (([1] : [?]) : ?)");
+        check(
+          "([] : [Bool]) == []",
+          "(((([] : [Int]) : ?) : [Bool]) : ?) == (([] : [Int]) : ?)",
+        );
+        check(
+          ~ignore_constructor_types=true,
+          "A([]) == A([])",
+          "type S=+A(?) in A([] : [Int]) == A([] : [Bool])",
+        );
+        check(
+          ~ignore_constructor_types=true,
+          "A(None) == A(None)",
+          "type S=+A(?) in A(None@<Int>) == A(None@<Bool>)",
+        );
+      },
+    ),
     one({|let x : ? = "a" in x :: ([] : [Int])|}),
     one({|(["a"] : [?]) @ ([] : [Int])|}),
     one({|reverse(["a"]) @ ([] : [Int])|}),
@@ -1205,6 +1372,27 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
     one({|(([1] : [Int]) @ (["a"] : [String]) : ?)|}),
   ]
   @ List.concat([
+      law(
+        ~quick=2,
+        ~count=30,
+        "Empty lists wait for independently fillable labels",
+        element_type,
+        independent_labels,
+      ),
+      law(
+        ~quick=6,
+        ~count=300,
+        "empty lists and None agree on equality through holes",
+        QCheck.pair(element_type, element_type),
+        empty_like_none,
+      ),
+      law(
+        ~quick=4,
+        ~count=100,
+        "nested comparisons see the same list types",
+        QCheck.pair(element_type, element_type),
+        nested_comparison,
+      ),
       law(
         ~quick=10,
         ~count=2000,

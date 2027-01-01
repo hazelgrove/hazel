@@ -194,8 +194,8 @@ let domain_error = (op: Exp.t, err: InvalidOperationError.t) =>
   | _ => false
   };
 
-/* The type of the observable data used by equality. An empty list says
-   nothing about its elements. Collect the evidence across *both* lists,
+/* The type of the observable data used by equality. An empty list still
+   supplies its stored type. Collect the evidence across *both* lists,
    including lists inside a tuple. A function is never comparable. */
 module Types = Test_Statics_ElabTypes;
 
@@ -234,8 +234,10 @@ let rec data = (v: Exp.t): option(Typ.t) => {
            Sig.item_of_member(TypeManifest(name, ty))
          );
     Typ.temp(Sig(Closed(ClosedSig.of_items(types @ fields))));
-  | ListLit((vs, _)) =>
-    let+ t = common(vs);
+  | ListLit((vs, stored)) =>
+    let* _ = Option.some_if(!Typ.has_fun(stored), ());
+    let* elements = common(vs);
+    let+ t = merge(stored, elements);
     Typ.temp(List(t));
   | Constructor(_, Some(Some(t)))
   | Ap(
@@ -255,11 +257,11 @@ and common = values =>
     Types.unknown,
   );
 
-/* A signature inside a constructor is evidence even at ?. Check the
+/* A constructor argument can carry evidence even at ?. Check the
    arguments at the same position together. In a list the position is
    shared by every element, including occurrences of a tag at different
    indices. Only the data of that tag are compared here. */
-let signatures_agree = (a, b) => {
+let evidence_agrees = (a, b) => {
   let payloads = Hashtbl.Poly.create();
   let rec collect = (path, v: Exp.t) =>
     switch (v.term) {
@@ -278,12 +280,15 @@ let signatures_agree = (a, b) => {
       )
       |> List.exists(~f=Fn.id)
     | ListLit((xs, _)) =>
-      List.map(xs, ~f=collect([`Element, ...path])) |> List.exists(~f=Fn.id)
+      List.iter(xs, ~f=x => ignore(collect([`Element, ...path], x)));
+      true;
     | Ap(_, { term: Constructor(c, _), _ }, arg) =>
       let key = [`Tag(c), ...path];
-      let has_module = collect(key, arg);
-      Hashtbl.add_multi(payloads, ~key, ~data=(has_module, arg));
-      has_module;
+      let has_evidence = collect(key, arg);
+      Hashtbl.add_multi(payloads, ~key, ~data=(has_evidence, arg));
+      true;
+    | Asc(_)
+    | Constructor(_) => true
     | _ => false
     };
   ignore(collect([], a));
@@ -358,7 +363,7 @@ let rec observable = (a: Exp.t, b: Exp.t) => {
 
 let comparable = (a, b) =>
   Option.is_some(common([a, b]))
-  && signatures_agree(a, b)
+  && evidence_agrees(a, b)
   && observable(a, b);
 
 type demand =

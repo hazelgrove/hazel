@@ -170,13 +170,43 @@ let lifts = (v: Exp.t, ~singleton, inner) => {
   possible && finite([], inner);
 };
 
+/* A nonempty list can also step when its values supply the fields
+   by name or by lifting, even several levels down. */
+let rec supplies = (v: Exp.t, t) =>
+  switch (v.term, Types.head(t)) {
+  | (ListLit((vs, _)), List(inner)) =>
+    !List.is_empty(vs) && List.for_all(vs, ~f=x => supplies(x, inner))
+  | (_, Prod(fields)) =>
+    switch (
+      FinalPattern.product(
+        ~lifts=lifts(v),
+        fields,
+        FinalPattern.entries(v),
+        v,
+      )
+    ) {
+    | Ordered(es) =>
+      List.for_all2_exn(es, fields, ~f=(e, field) =>
+        supplies(TupleEntry.value(e), TupleEntry.value(field))
+      )
+    | Undecided
+    | Different => false
+    }
+  | (Atom(a), Atom(cls)) => Atom.equal_cls(cls, Atom.cls_of_t(a))
+  /* Other forms are not required to step under a conflicting stored list type. */
+  | _ => false
+  };
+
 /* A cast that reveals the same outer form. Its parts may still have
    casts of their own, even when the outer form is visible. */
 let reveals = (v: Exp.t, t: Typ.t, ty: Typ.term) =>
   switch (v.term, ty) {
   | (_, Unknown(_))
   | (Fun(_), Arrow(_))
-  | (ListLit(_) | Cons(_) | ListConcat(_), List(_)) => true
+  | (Cons(_) | ListConcat(_), List(_)) => true
+  | (ListLit((_, own)), List(written)) =>
+    Option.is_some(Typ.meet(~labels_known=true, Ctx.empty, own, written))
+    || supplies(v, t)
   | (BuiltinFun(_) | DeferredAp(_), Arrow(a, b)) =>
     Typ.is_unknown(a) && Typ.is_unknown(b)
   | (TypFun(p, _, _), Poly(q, _)) => accepts_binders(p, q)
@@ -192,7 +222,7 @@ let reveals = (v: Exp.t, t: Typ.t, ty: Typ.term) =>
       ),
       Sum(_),
     ) =>
-    Typ.is_consistent(Ctx.empty, s, t)
+    Option.is_some(Typ.meet(~labels_known=true, Ctx.empty, s, t))
   | _ => false
   };
 
@@ -220,66 +250,20 @@ let variables = (a, b) =>
     Typ.bind_apart(ctx, Var(x) |> TPat.temp)
   );
 
-/* A list remembers the last element type it was given. Combining casts
-   is sound only if that type still says all the first one did. Check
-   inputs in reverse order, since a function takes its argument through
-   the outer cast first. A sum retains its combined constructor type. */
-let keeps_lists = (ctx, first, last) => {
-  let lists =
-    Typ.somewhere(
-      fun
-      | { term: List(_), _ } => true
-      | _ => false,
-    );
-  let rec keeps = (a: Typ.t, b: Typ.t) =>
-    Typ.fast_equal(a, b)
-    || !(lists(a) || lists(b))
-    || (
-      switch (a.term, b.term) {
-      | (Unknown(_), _)
-      | (_, Unknown(_)) => true
-      | (List(x), List(y)) => Typ.is_more_precise(ctx, y, x) && keeps(x, y)
-      | (Arrow(x, u), Arrow(y, v)) => keeps(y, x) && keeps(u, v)
-      | (Prod(xs), Prod(ys)) =>
-        List.for_all2_exn(xs, ys, ~f=(x, y) =>
-          !TupleEntry.label_unknown(x)
-          && !TupleEntry.label_unknown(y)
-          && keeps(TupleEntry.value(x), TupleEntry.value(y))
-        )
-      | (Poly(_, x), Poly(_, y)) => keeps(x, y)
-      /* Do not chase two different recursive families through their lists. */
-      | _ =>
-        switch (Types.head(a), Types.head(b)) {
-        | (Sum(_), Sum(_)) => true
-        | _ => false
-        }
-      }
-    );
-  keeps(first, last);
-};
-
-/* Once a cast is known to have failed there will be no list to store
-   an element type. A hole or a suspended check can still receive one. */
+/* A return to a failed demand can drop the intervening casts.
+   A hole or a suspended label check may still receive a value. */
 let rec settled = (v: Exp.t) => {
-  let known = t =>
-    !
-      Typ.somewhere(
-        fun
-        | { term: Prod(es), _ } =>
-          List.exists(es, ~f=TupleEntry.label_unknown)
-        | _ => false,
-        t,
-      );
+  let known = t => !Typ.has_label_hole(t);
   switch (v.term) {
   | Asc(x, t) => known(t) && settled(x)
   | Tuple(es) => !List.exists(es, ~f=TupleEntry.label_unknown)
   | Atom(_)
   | LabelLit(_)
-  | ListLit(_)
   | Cons(_)
   | ListConcat(_)
   | Fun(_)
   | TypFun(_) => true
+  | ListLit((_, t)) => known(t)
   | Constructor(_, Some(Some(t))) =>
     known(t) && !arrow(t) && Option.is_none(parameters(v))
   | Ap(_, { term: Constructor(_, Some(Some(t))), _ }, _) => known(t)
@@ -295,7 +279,7 @@ let composes = (v, first, last) => {
     | _ => false
     };
   switch (Typ.meet(~labels_known=true, ctx, last, first)) {
-  | Some(_) => settled(v) || keeps_lists(ctx, first, last)
+  | Some(_) => true
   /* A return to an earlier failed demand drops the intervening casts. */
   | None => settled(v) && earlier(v)
   };

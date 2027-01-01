@@ -750,6 +750,12 @@ let (replace_all_ids, replace_all_ids_typ, freshen_pattern) = {
     | ModVal(_) => at_place(continue, item)
     | _ => f(continue, item)
     };
+  let fresh_label = (continue, label) =>
+    switch (Label.status(label)) {
+    | UnknownLabel => at_place(continue, label)
+    | Named(_)
+    | NoLabel => f(continue, label)
+    };
   let fresh_item = (continue, item: Sig.t) =>
     Sig.is_hole(item) ? at_place(continue, item) : f(continue, item);
   /* A misplaced pattern and its theorem name share the same tiles. Keep
@@ -780,7 +786,7 @@ let (replace_all_ids, replace_all_ids_typ, freshen_pattern) = {
         ~f_mod=fresh_mod,
         ~f_sig=fresh_item,
         ~f_mpat=fresh_mpat,
-        ~f_label=f,
+        ~f_label=fresh_label,
         ~f_hyp=fresh_hyp,
         ~f_eq=fresh,
         e,
@@ -795,7 +801,7 @@ let (replace_all_ids, replace_all_ids_typ, freshen_pattern) = {
         ~f_mod=f,
         ~f_sig=f,
         ~f_mpat=fresh_mpat,
-        ~f_label=f,
+        ~f_label=fresh_label,
         ~f_hyp=fresh_hyp,
         ~f_eq=fresh,
         ty,

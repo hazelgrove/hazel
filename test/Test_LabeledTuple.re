@@ -84,10 +84,8 @@ let each_pair =
 };
 let written = String.concat(~sep=", ");
 
-let line_up_all =
-    (~shared_holes=?, places: list(string), entries: list(string)) =>
+let line_up_all = (places: list(string), entries: list(string)) =>
   TupleEntry.line_up_all(
-    ~shared_holes?,
     List.map(places, ~f=place),
     List.map(entries, ~f=entry),
   );
@@ -377,7 +375,15 @@ let fills_keep_the_answer = (~shared_holes, every) => {
       | Misfit => false
       | MayFit(_) => failf("a hole is left")
       };
-    switch (line_up_all(~shared_holes, places, entries)) {
+    /* Only copies of one written hole have to take the same fill. */
+    let claims = List.map(places, ~f=place);
+    let actual =
+      List.map2_exn(
+        List.zip_exn(places, claims), entries, ~f=((label, claim), other) =>
+        shared_holes && String.equal(label, "?") && String.equal(other, "?")
+          ? claim : entry(other)
+      );
+    switch (TupleEntry.line_up_all(~shared_holes=true, claims, actual)) {
     | Fit(_) =>
       List.find(filled, ~f=fill => !all_known(fill))
       |> Option.iter(~f=((ps, es)) => fails(ps, es))
@@ -600,7 +606,7 @@ let laws_of_small_tuples =
           11,
         ),
         (
-          "Nor where two holes at one place are one hole",
+          "Nor where two entries use the same written hole",
           fills_keep_the_answer(~shared_holes=true),
           23,
         ),
