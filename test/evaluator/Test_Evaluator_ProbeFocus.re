@@ -586,7 +586,13 @@ module Live = {
     |> List.fold(~init=t, ~f=(t, c) => act(Insert(String.of_char(c)), t));
   };
 
-  let caret_to = (row, col) => act(Move(Point(point(row, col), None)));
+  let caret_to = (~autoprobe_mode=?, row, col) =>
+    act(~autoprobe_mode?, Move(Point(point(row, col), None)));
+
+  let toggle_manual = (~autoprobe_mode=?, row, col, t) =>
+    t
+    |> caret_to(~autoprobe_mode?, row, col)
+    |> act(~autoprobe_mode?, Probe(ToggleManual));
 
   let editor = ({ cell, _ }): editor => {
     z: cell_zipper(cell),
@@ -2206,10 +2212,7 @@ let tests = (
       () => {
         /* the user's probe on part of a line takes that line */
         let probe = (row, col, t) =>
-          t
-          |> Live.caret_to(row, col)
-          |> Live.act(Probe(ToggleManual))
-          |> Live.finish;
+          t |> Live.toggle_manual(row, col) |> Live.finish;
         let pinned_after_off = t => {
           let off = Live.calculate(~autoprobe_mode=Off, ~is_edited=false);
           Option.is_some(Live.focus(off(t)).pinned);
@@ -2232,17 +2235,12 @@ let tests = (
       `Quick,
       () => {
         let off = Live.calculate(~autoprobe_mode=Off, ~is_edited=false);
-        let act = Live.act(~autoprobe_mode=Off);
-        let toggle = (row, col, t) =>
-          t
-          |> act(Move(Point(Live.point(row, col), None)))
-          |> act(Probe(ToggleManual));
+        let toggle = Live.toggle_manual(~autoprobe_mode=Off);
         /* x on row 1, then 100 on the same row */
         let before =
           Live.load(clamp)
           |> Live.click(0, 0)
-          |> Live.act(Move(Point(Live.point(1, 5), None)))
-          |> Live.act(Probe(ToggleManual))
+          |> Live.toggle_manual(1, 5)
           |> Live.finish
           |> off;
         let t = toggle(1, 10, before);
@@ -4006,10 +4004,7 @@ classify(5)|},
       () => {
         let off = Haz3lcore.AutoProbe.Off;
         let act = Live.act(~autoprobe_mode=off);
-        let probe = (row, col, t) =>
-          t
-          |> act(Move(Point(Live.point(row, col), None)))
-          |> act(Probe(ToggleManual));
+        let probe = Live.toggle_manual(~autoprobe_mode=off);
         let t =
           Live.load(
             "let f(x) =\n  let _ = print(x) in\n  x + 1\nin\nlet a = f(1) in\nlet b = 2 + 2 in\na + b",
@@ -4453,10 +4448,7 @@ p(1)|},
       () => {
         let act = Live.act(~autoprobe_mode=Off);
         let finish = Live.finish(~autoprobe_mode=Off);
-        let probe = (row, col, t) =>
-          t
-          |> act(Move(Point(Live.point(row, col), None)))
-          |> act(Probe(ToggleManual));
+        let probe = Live.toggle_manual(~autoprobe_mode=Off);
         let t =
           Live.load(
             ~autoprobe_mode=Off,
@@ -4476,7 +4468,7 @@ let last = double(100) in
           |> act(Project(SampleFocus(TogglePin(call))))
           |> probe(3, 22)
           |> finish
-          |> act(Move(Point(Live.point(3, 17), None)))
+          |> Live.caret_to(~autoprobe_mode=Off, 3, 17)
           |> act(Destruct(Local(Left, ByChar)));
         check(
           bool,
