@@ -321,7 +321,13 @@ let int_power = (x, y) =>
       InvalidOperationError.IntegerTooBig,
     );
   } else {
-    Ok(Bigint.pow(x, y));
+    /* Even a machine exponent can give a result too large for JS BigInt.
+       Let the host decide the limit, including the small results for 0 and ±1. */
+    try(Ok(Bigint.pow(x, y))) {
+    | Js_of_ocaml.Js.Js_error.Exn(e)
+        when String.equal(Js_of_ocaml.Js.Js_error.name(e), "RangeError") =>
+      Error(InvalidOperationError.IntegerTooBig)
+    };
   };
 let sint_power = (x, y) =>
   if (y < 0) {

@@ -12,7 +12,7 @@ type model'('stepper) = {
   at_idx: int,
   at_exp: Exp.t,
   with_exp: Exp.t,
-  next_exp: Calc.saved(Exp.t),
+  next_exp: Calc.saved(option(Exp.t)),
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -71,6 +71,11 @@ module F =
     };
   };
 
+  let drop_caches = (model: model): model => {
+    ...model,
+    next_exp: Calc.Pending,
+  };
+
   let update = (~settings as _: Settings.t, action: action, _model: model) =>
     switch (action) {
     | _ => .
@@ -81,33 +86,48 @@ module F =
         ~settings as _: Calc.t(CoreSettings.t),
         ~hidden: Calc.saved(bool),
         ~exp: Calc.t(Exp.t),
-        ~ctx as _: Calc.t(SemanticCtx.t),
+        ~ctx: Calc.t(SemanticCtx.t),
         ~editor as _: Calc.t(CodeSelectable.Model.t),
         ~info_map as _,
         ~ana as _,
         model: model,
       ) => {
     let { at_idx, at_exp, with_exp, next_exp } = model;
-    let+ next_exp =
+    let next_exp =
       next_exp
-      |> Calc.map_saved(Option.some)
       |> {
-        let.calc exp = exp;
+        let.calc exp = exp
+        and.calc ctx = ctx;
         let* e = ProofHacks.nth_exp(at_exp, at_idx, exp);
-        Some(ProofHacks.replace_exp_id(e |> DHExp.rep_id, exp, with_exp));
-      }
-      |> Calc.to_option;
-    (
+        /* A saved step can predate this check or outlive its goal. */
+        switch (
+          RewriteChecker.check_rewrite(
+            ~ctx,
+            ~goal=exp,
+            ~from_=e,
+            ~to_=with_exp,
+          )
+        ) {
+        | Valid =>
+          Some(ProofHacks.replace_exp_id(e |> DHExp.rep_id, exp, with_exp))
+        | Refused(_) => None
+        };
+      };
+    /* None here is a checked refusal. Returning None from calculate
+       instead would discard this step and the rest of the proof. */
+    let next = Calc.to_option(next_exp);
+    let validity =
+      Option.is_some(next)
+        ? Calc.OldValue(Some(true)) : Calc.NewValue(None);
+    Some((
       {
-        at_idx,
-        at_exp,
-        with_exp,
-        next_exp: next_exp |> Calc.save,
+        ...model,
+        next_exp: Calc.save(next_exp),
       },
       hidden |> Calc.set(false),
-      Some(next_exp),
-      Calc.OldValue(Some(true)),
-    );
+      next,
+      validity,
+    ));
   };
 
   let get_cursor_info = (~inject as _, ~focus: focus, _model: model) =>

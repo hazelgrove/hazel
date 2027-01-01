@@ -2,6 +2,14 @@ open Alcotest;
 open Haz3lcore;
 
 let parse = Test_Editing.parse_with_caret;
+
+/* Undo entries are slimmed (syntax and statics dropped), so a restored page
+   is not physically the original; its editor state (zipper and caret) is. */
+let same_editor_state = (a: Web.History.Model.t, b: Web.History.Model.t) =>
+  phys_equal(
+    Web.Page.Update.get_editor(a.current).editor.state,
+    Web.Page.Update.get_editor(b.current).editor.state,
+  );
 let convert = z => {
   let elaborated = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   let (projected, id, offset) =
@@ -113,9 +121,59 @@ let paste_case = (name, source, text, expected) =>
     },
   );
 
+let check_hints = (selector, element) =>
+  List.iter(
+    [
+      "data-gramm",
+      "data-gramm_editor",
+      "data-enable-grammarly",
+      "data-lt-active",
+    ],
+    ~f=name =>
+    check(
+      option(string),
+      selector ++ " " ++ name,
+      Some("false"),
+      Test_ProbeDrawer.attribute(element, name),
+    )
+  );
+
+/* The editor, its text projector and the instructor prompt all opt out. */
+let writing_assistants = () => {
+  open Test_LineNumbers;
+  let model = cell({|^^text("abc")|});
+  let ignore_event = _ => Ui_effect.Ignore;
+  let prompt =
+    Web.InstructorEditViews.prompt_view(
+      ~globals=globals(~line_numbers=false),
+      ~inject_explainthis=ignore_event,
+      ~instructor_mode=true,
+      ~is_editing=true,
+      ~prompt="Write a function",
+      ~on_focus_textbox=ignore_event,
+      ~toggle_editing=ignore_event,
+      ~update_prompt=ignore_event,
+    );
+  let nodes =
+    html([cell_view(~line_numbers=false, ~lines=false, model), prompt]);
+  List.iter(
+    [".code-editor", "textarea.text-projector-input", "textarea.prompt-text"],
+    ~f=selector => {
+      let elements = select(selector, nodes);
+      check(bool, selector, true, !List.is_empty(elements));
+      List.iter(elements, ~f=check_hints(selector));
+    },
+  );
+};
+
 let tests = (
   "StringEnterProjector",
   [
+    test_case(
+      "writing assistant hints on the editor and textarea",
+      `Quick,
+      writing_assistants,
+    ),
     paste_case(
       "multiline paste preserves leading spaces",
       "\"left¦right\"",
@@ -400,7 +458,7 @@ let tests = (
           bool,
           "same program model",
           true,
-          phys_equal(undone.current, initial.current),
+          same_editor_state(undone, initial),
         );
         check(
           bool,
@@ -471,28 +529,28 @@ let tests = (
           bool,
           "undo restores the multiline projector",
           true,
-          phys_equal(undo_join.current, edited.current),
+          same_editor_state(undo_join, edited),
         );
         let redo_join = Test_Undo.apply(undo_join, Test_Undo.redo);
         check(
           bool,
           "redo restores the joined string",
           true,
-          phys_equal(redo_join.current, joined.current),
+          same_editor_state(redo_join, joined),
         );
         let undone = Test_Undo.apply(edited, Test_Undo.undo);
         check(
           bool,
           "original model and caret",
           true,
-          phys_equal(undone.current, m.current),
+          same_editor_state(undone, m),
         );
         let redone = Test_Undo.apply(undone, Test_Undo.redo);
         check(
           bool,
           "projector restored",
           true,
-          phys_equal(redone.current, edited.current),
+          same_editor_state(redone, edited),
         );
       },
     ),

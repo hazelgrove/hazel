@@ -1,26 +1,26 @@
 let get_value =
-  fun (r : ?, label : String) ->
+  fun (r : Any, label : String) ->
     find(to_lvs(r),fun e ->e.label ==label).value in
 let add_rows =
   typfun row -> fun (r : row, rs : [row]) -> rs @ [r] in
 let add_col =
-  fun (t : [?], c : String, vs : [?]) ->
+  fun (t : [Any], c : String, vs : [Any]) ->
     zip(t, vs)
     |> map(_, fun (r, v) -> from_lvs(to_lvs(r) @ [(c, v)])) in
 let remove_duplicates =
-  fun (xs : [?]) ->
+  fun (xs : [Any]) ->
     fold_left(
       xs,
       fun (seen, x) -> if mem(seen, x) then seen else seen @ [x],
       []
     ) in
 let build_col =
-  fun (t : [?], c : String, f : ? -> ?) ->
+  fun (t : [Any], c : String, f : Any -> Any) ->
     map(t, fun (r) -> from_lvs(to_lvs(r) @ [(c, f(r))])) in
 let empty_table : [()] = [] in
 let table_of_column =
   fun c, vs ->
-    let t1 = add_rows@<?>(empty_table, map(vs, fun _ -> ())) in
+    let t1 = add_rows@<Any>(empty_table, map(vs, fun _ -> ())) in
     add_col(t1, c, vs) in
 let get_col =
   fun (t, c : String) ->

@@ -264,7 +264,7 @@ let select_all_matches_walked_and_covers_source = (z: Zipper.t): bool => {
     z
     |> Zipper.unselect
     |> walk(Move.local(ByToken, Left))
-    |> walk(Select.local(Right));
+    |> walk(Select.local(ByToken, Right));
   Poly.equal(all, walked)
   && String.equal(print(all.selection.content), text(z));
 };

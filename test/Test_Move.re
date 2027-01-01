@@ -124,8 +124,8 @@ let walk = Test_SelectionEdits.walk;
 let by_walking: list((Action.t, Zipper.t => Zipper.t)) = [
   (Move(Start), z => walk(Move.local(ByToken, Left), Zipper.unselect(z))),
   (Move(End), z => walk(Move.local(ByToken, Right), Zipper.unselect(z))),
-  (Select(Resize(Start)), walk(Select.local(Left))),
-  (Select(Resize(End)), walk(Select.local(Right))),
+  (Select(Resize(Start)), walk(Select.local(ByToken, Left))),
+  (Select(Resize(End)), walk(Select.local(ByToken, Right))),
 ];
 
 let programs =
@@ -361,4 +361,58 @@ let tests = (
          ),
        ],
   ],
+);
+
+let clicks = {
+  open QCheck.Gen;
+  let lists = {
+    let* sep = oneof_list([", ", ",\n", ", , ", ", ?, "]);
+    let+ n = int_range(1, 16);
+    EditorWork.items(~sep, "let xs = [", "] in\nxs", n);
+  };
+  let* text = Test_EditSequence.source(~slide=lists, ());
+  let* select = bool;
+  let* first = Test_EditSequence.point(text);
+  let+ second = Test_EditSequence.point(text);
+  (text, select, first, second);
+};
+
+/* Each click leaves exactly the zipper reached by walking character by character. */
+let clicks_agree = ((text, select, first, second)) => {
+  let z = Parser.to_zipper(~root=Exp, text) |> Option.value_exn;
+  let measured = CachedSyntax.init(z).measured;
+  let z =
+    select ? Select.local(ByToken, Left, z) |> Option.value(~default=z) : z;
+  let agrees = (z, goal) => {
+    let walked =
+      Zipper.do_towards_point(~measured, Move.local(ByChar), goal, z)
+      |> Option.value(~default=z);
+    let clicked = Move.to_point(~measured, ~goal, z) |> Option.value_exn;
+    if (!Poly.equal(walked, clicked)) {
+      failf("click at %s differs from the walk", Util.Point.show(goal));
+    };
+    clicked;
+  };
+  ignore(agrees(agrees(z, first), second));
+  true;
+};
+
+let show_clicks = ((text, select, first, second)) =>
+  sprintf(
+    "%S%s at %s then %s",
+    text,
+    select ? " after selecting left" : "",
+    Util.Point.show(first),
+    Util.Point.show(second),
+  );
+
+let point_tests = (
+  "Move.ToPoint",
+  QuickAndSlow.law(
+    ~quick=12,
+    ~count=300,
+    "clicks agree with the character walk",
+    QCheck.make(~print=show_clicks, clicks),
+    clicks_agree,
+  ),
 );
