@@ -271,22 +271,42 @@ let paste_keeps_two_entries = ((place, source, grouped)) => {
 };
 
 /* Setting the first entry aside must not turn the probe into a whole file. */
-let cut_keeps_tuple = ((_, source, _)) =>
+let cut_keeps_tuple = ((_, _, _, source, _)) =>
   Test_ParserPieces.reads_as_typed(~root=Exp, ~loading=true, "1, " ++ source);
 
 /* Fast loading and typing agree on where a probe at the start of a file ends. */
-let tuple_probe_boundary = (source, grouped) =>
+let tuple_probe_boundary =
+    ((lead_src, lead_out), (trail_src, trail_out), source, grouped) =>
   List.for_all(
-    [(source, source), (source ++ "+3", grouped ++ "+3")],
+    [
+      (lead_src ++ source ++ trail_src, lead_out ++ source ++ trail_out),
+      (
+        lead_src ++ source ++ trail_src ++ "+3",
+        lead_out ++ grouped ++ trail_out ++ "+3",
+      ),
+    ],
     ~f=((text, _) as pair) =>
     tuple_probe_keeps_its_slot(pair)
     && Test_ParserPieces.recovers_as_a_file(text)
     || QCheck.Test.fail_reportf("tuple_probe_boundary: %s", text)
   );
 
+let trivia = {
+  open QCheck.Gen;
+  let atom =
+    oneof_list([(" ", " "), ("\t", " "), ("\n", "\n"), ("#c#", "#c#")]);
+  let+ parts = list_size(int_range(0, 3), atom);
+  (
+    String.concat(List.map(parts, ~f=fst)),
+    String.concat(List.map(parts, ~f=snd)),
+  );
+};
+
 let tuple_probes = {
   open QCheck.Gen;
   let gen = {
+    let* leading = trivia;
+    let* trailing = trivia;
     let* entries = list_size(int_range(2, 5), int_range(0, 100));
     let* left = bool;
     let* (before, after) =
@@ -296,9 +316,14 @@ let tuple_probes = {
       String.concat(~sep=", ", List.map(entries, ~f=Int.to_string));
     let place = x => before ++ (left ? x ++ ", 3" : "3, " ++ x) ++ after;
     let mark = x => kind ++ "(" ++ x ++ ")";
-    (place, mark(tuple), mark("(" ++ tuple ++ ")"));
+    (leading, trailing, place, mark(tuple), mark("(" ++ tuple ++ ")"));
   };
-  QCheck.make(~print=((place, source, _)) => place(source), gen);
+  QCheck.make(
+    ~print=
+      (((lead, _), (trail, _), place, source, _)) =>
+        Printf.sprintf("%S | %s", lead ++ source ++ trail, place(source)),
+    gen,
+  );
 };
 
 let tests = (
@@ -308,10 +333,10 @@ let tests = (
     ~count=60,
     "tuple_probe_boundary, tuple_probe_keeps_its_slot and paste_keeps_two_entries",
     tuple_probes,
-    ((place, source, grouped) as input) =>
-    tuple_probe_boundary(source, grouped)
+    ((leading, trailing, place, source, grouped)) =>
+    tuple_probe_boundary(leading, trailing, source, grouped)
     && tuple_probe_keeps_its_slot((place(source), place(grouped)))
-    && paste_keeps_two_entries(input)
+    && paste_keeps_two_entries((place, source, grouped))
   )
   @ QuickAndSlow.law(
       ~quick=2,
@@ -345,6 +370,8 @@ let tests = (
         [
           ("^^probe(1, 2)", "^^probe(1, 2)"),
           ("^^probe(1,2) ", "^^probe(1,2) "),
+          ("^^probe(1,2)\t", "^^probe(1,2) "),
+          ("^^probe(1,2)\t#c#", "^^probe(1,2) #c#"),
           (" #c# ^^probe(1,2)", " #c# ^^probe(1,2)"),
           ("^^probe(1,2)#c#", "^^probe(1,2)#c#"),
           ("^^probe(1,2)#c#+3", "^^probe((1,2))#c#+3"),
