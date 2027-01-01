@@ -191,12 +191,7 @@ let at_caret =
         let plan = seg =>
           CanonicalCompletion.complete_segment_deep(~sort, seg).completed_seg
           |> Reassociate.tokens_of_segment;
-        let shard =
-          Piece.Tile({
-            ...t,
-            shards: [i],
-            children: [],
-          });
+        let shard = Piece.Tile(Tile.shard_of(t, i));
         let accepted =
           Segment.reassemble(l @ [shard, ...r])
           |> Segment.settle(~was=[], _, sort)
