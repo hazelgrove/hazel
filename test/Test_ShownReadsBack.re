@@ -647,6 +647,50 @@ let examples = [
     },
   ),
   test_case(
+    "A quantifier that nobody wrote is left out of a module name's definition, as of a let's",
+    `Quick,
+    () => {
+      /* Without its parameter's type a function needs no quantifier. */
+      let display = shown_with(~casts=true, ());
+      let shown = source => {
+        let text = shown_text(display, result_of(source));
+        check(
+          bool,
+          "has no typfun: " ++ text,
+          false,
+          String.is_substring(text, ~substring="typfun"),
+        );
+        text;
+      };
+      List.iter(
+        [
+          "{ let id = fun (x : a) -> x }",
+          "{ let id = fun (x : a) -> x; let y = 1 }",
+          "fun (y : Int) -> (let id = fun (x : a) -> x in id)",
+        ],
+        ~f=source => {
+          let as_module = source =>
+            String.substr_replace_all(
+              source,
+              ~pattern="let id",
+              ~with_="module Id",
+            )
+            |> String.substr_replace_all(~pattern="id", ~with_="Id");
+          check(
+            string,
+            source,
+            as_module(shown(source)),
+            shown(as_module(source)),
+          );
+        },
+      );
+      check_result(
+        ~use=client("Q.M@<Int>(3)"),
+        "{ module M = fun (x : a) -> x }",
+      );
+    },
+  ),
+  test_case(
     "A pending item keeps its label, including a module name",
     `Quick,
     () => {

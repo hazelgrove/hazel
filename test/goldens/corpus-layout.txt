@@ -29,6 +29,8 @@ type ColorOverrides = ^^fold((
   `chrome-faint-text` = ColorValue,
   `chrome-toggle-track` = ColorValue,
   `editor-cell` = ColorValue,
+  # hue of surface-1, shared with the high-contrast scheme #
+  `surface-hue` = Float,
   # the sort plate's chroma factor, and the lightness it is pinned to #
   `cursor-tint` = Float, `cursor-level` = Float,
   # the lightness the stepper's next-step plate is pinned to #
@@ -80,12 +82,17 @@ let wash(c, t, sat) = at(color_saturate(c, sat), t) in
 let code_l = color_lightness(p.`code-background`) in
 let on_code(c, t, sat) =
   toward(code_l, color_saturate(c, sat), t) in
-# the plate behind an indicated tile: the sort's own hue, desaturated #
-# and pinned to one lightness. All three sorts share the pair. #
 # sample text: its shared place on the axis, moved on toward the ink by #
 # the scheme's own amount #
 let probe_text(c, t, sat) =
   wash(c, t +. (1. -. t) *. role.`probe-text-toward-ink`, sat) in
+# Add chroma even to a gray high-contrast surface. At the same hue and #
+# lightness, twice the chroma of a halfway mix is the sum. #
+let tint_surface(c, by) =
+  let tint = Oklch(color_lightness(c), by, role.`surface-hue`) in
+  color_saturate(color_mix(c, tint, 0.5), 2.) in
+# the plate behind an indicated tile: the sort's own hue, desaturated #
+# and pinned to one lightness. All three sorts share the pair. #
 let sort_plate(c) =
   color_with_lightness(
     color_saturate(c, role.`cursor-tint`), role.`cursor-level`) in
@@ -139,7 +146,7 @@ let sort_plate(c) =
       `type-pattern` = sort_plate(p.`type-pattern`),
       `label` = sort_plate(p.`label`),
       `derivation` = wash(p.`success`, 0.04, 0.25),
-      `module` = wash(p.`label`, 0.04, 0.25),
+      `module` = color_rotate(tint_surface(p.`surface-2`, 0.02), 25.),
       `signature` = wash(p.`type`, 0.04, 0.25),
       `module-pattern` = wash(p.`pattern`, 0.04, 0.25)
     ),
@@ -256,6 +263,7 @@ let light_roles(p : ColorPalette) : ColorOverrides = ^^fold((
   `chrome-faint-text` = p.`frame-1`,
   `chrome-toggle-track` = p.`frame-3`,
   `editor-cell` = p.`code-background`,
+  `surface-hue` = 90.,
   `cursor-tint` = 0.25,
   `cursor-level` = 95.,
   `step-next-level` = 85.,
@@ -338,6 +346,7 @@ let dark_roles(p : ColorPalette) : ColorOverrides = ^^fold((
   `chrome-toggle-track` = p.`frame-3`,
   `editor-cell` =
   color_with_lightness(color_saturate(p.`code-background`, 4. /. 3.), 30.),
+  `surface-hue` = 250.,
   `cursor-tint` = 0.3333,
   `cursor-level` = 40.,
   `step-next-level` = 31.,
@@ -5133,6 +5142,9 @@ let e = Bob.email in
 === modules.hz
 # MODULES #
 
+# Hazel also runs programs that have errors. Five lines on this page #
+# contain an error on purpose. #
+
 # 1. MODULES #
 
 # A module groups definitions. Write them in braces, separated by semicolons. #
@@ -5246,10 +5258,29 @@ module Tens
 let c = if true then Tens else A in
 test c.read(c.next(c.start)) == 10 end;
 
-# 6. MODULE FUNCTIONS #
+# 6. COERCION INSTEAD OF SUBTYPING #
 
-# A function can also return a module. Double takes any counter and #
-# returns one that counts in steps of two. #
+# Hazel has no subtyping on signatures. A function that expects a #
+# Counter needs a module with exactly this signature. #
+# N defines T in its signature, and Counter leaves it abstract. #
+module N = {
+  type T = Int;
+  let start = 5;
+  let next(n : Int) = n + 1;
+  let read(n : Int) = n
+} in
+
+# A type annotation coerces N to the signature Counter. #
+# A coercion can make types abstract and leave out members. #
+test count_to_two((N : Counter)) == 7 end;
+
+# Without it, the call is an error. #
+let error4 = count_to_two(N) in
+
+# 7. MODULE FUNCTIONS #
+
+# A function can also return a module. Double takes a counter and #
+# returns one whose next calls the next of the first one twice. #
 module Double(X : Counter)
   : Counter = {
   type T = X.T;
@@ -5260,7 +5291,7 @@ module Double(X : Counter)
 module D = Double(A) in
 test D.read(D.next(D.start)) == 2 end;
 
-# 7. SIGNATURES WITH PARAMETERS #
+# 8. SIGNATURES WITH PARAMETERS #
 
 # Order(a) is the signature of modules that can compare two values #
 # of type a. #
@@ -5277,12 +5308,12 @@ test max@<Int>(Up, 3, 5) == 5 end;
 let min@<a>(o : Order(a), x : a, y : a) = if o.less(x, y) then x else y in
 test min@<Int>(Up, 3, 5) == 3 end;
 
-# 8. MODULE FUNCTIONS WITH TYPE PARAMETERS #
+# 9. MODULE FUNCTIONS WITH TYPE PARAMETERS #
 
 # Sorted makes sorted lists of any element type, given an ordering. #
-# T is abstract, so every T is built with empty and insert. #
-# Every T is therefore sorted. #
-module Sorted@<a>(
+# T is abstract, so other code can build a T only with empty and insert. #
+# If less is an ordering, every T is sorted. #
+module Sorted(
   O
   : Order(a)
 ) : {
@@ -5313,8 +5344,7 @@ type Sum(
   let zero : v;
   let plus : (v, v) -> v
 } in
-module Table@<k,
-  v>(
+module Table(
   K : Key(k),
   V : Sum(v)
 ) : {
@@ -5342,7 +5372,7 @@ module Bill = Table@<String, Int>(Name, Price) in
 let bill = Bill.add(Bill.add(Bill.empty, "tea", 3), "tea", 4) in
 test Bill.total(bill, "tea") == 7 end;
 
-# 9. THE TYPES OF AN APPLICATION #
+# 10. THE TYPES OF AN APPLICATION #
 
 # The result of Sorted@<Int>(Up) is a module. Its type member T is #
 # written Sorted@<Int>(Up).T. Applying a module function twice to the #
@@ -5352,9 +5382,9 @@ test Sorted@<Int>(Up).to_list(again) == [3, 4, 5] end;
 
 # Another argument gives another type. This is an error. #
 module Down : Order(Int) = {let less(x, y) = y < x} in
-let error4 = Sorted@<Int>(Down).to_list(sorted) in
+let error5 = Sorted@<Int>(Down).to_list(sorted) in
 
-# 10. TYPES WITH PARAMETERS #
+# 11. TYPES WITH PARAMETERS #
 
 module Box = {
   type T(a) = + Empty + Full(a);
@@ -5366,21 +5396,6 @@ module Box = {
 } in
 let box : Box.T(Int) = Box.Full(5) in
 test Box.get@<Int>(box, 0) == 5 end;
-
-# 11. SIGNATURES MUST MATCH #
-
-# N does not hide its type T, and Counter does. These are different #
-# signatures. Write the signature at the argument to hide T. #
-module N = {
-  type T = Int;
-  let start = 5;
-  let next(n : Int) = n + 1;
-  let read(n : Int) = n
-} in
-test count_to_two((N : Counter)) == 7 end;
-
-# Without it, the call is an error. #
-let error5 = count_to_two(N) in
 
 # 12. ONE DOT OR TWO #
 
@@ -5402,7 +5417,31 @@ module Unfinished
   let next(n) = ?;
   let read(n) = n
 } in
-Unfinished.read(Unfinished.start)
+test Unfinished.read(Unfinished.start) == 0 end;
+
+# 14. SCOPE AND SHADOWING #
+
+# A type stays the same when its name goes out of scope or is shadowed. #
+# Hazel finds another name for it. Put the cursor on a variable and look #
+# at the cursor inspector to see its type. #
+
+# Alias exists only inside this definition. two has type A.T. #
+let two =
+  module Alias = A in
+  Alias.next(one) in
+test A.read(two) == 2 end;
+
+# The module and the value leave its scope together. The module is now #
+# called m, so three has type m.T. #
+let (m, three) =
+  module Local : Counter = A in
+  (Local, Local.next(Local.next(Local.next(Local.start)))) in
+test m.read(three) == 3 end;
+
+# This A shadows the first one. The type of one is now shown as B.T. #
+module A : Counter = Tens in
+test B.read(one) == 1 end;
+test A.read(A.next(A.start)) == 10 end
 === polymorphism.hz
 # POLYMORPHISM #
 
