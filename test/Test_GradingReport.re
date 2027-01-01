@@ -187,44 +187,84 @@ let instructor_globals = () =>
     (),
   );
 
-/* Moving focus to the next field redraws the report before Confirm reads it. */
-let draft_hint = () =>
+/* Confirm reads the draft after focus changes have redrawn the report. */
+let draft_fields = () =>
   Test_HazelDOM.with_page(() => {
     module Node = Virtual_dom.Vdom.Node;
     module Js = Js_of_ocaml.Js;
     let globals = instructor_globals();
+    let ignore = Virtual_dom.Vdom.Effect.Ignore;
+    let check_field = (name, render, field, saved, draft) => {
+      let value = el => Js.to_string(Js.Unsafe.get(field(el), "value"));
+      let previous = render();
+      let el = Node.to_dom_js_of_ocaml(previous);
+      check(string, name ++ " saved", saved, value(el));
+      Js.Unsafe.set(field(el), "value", Js.string(draft));
+      let current = render();
+      let next =
+        Node.Patch.apply_js_of_ocaml(
+          Node.Patch.create(~previous, ~current),
+          el,
+        );
+      check(string, name ++ " survives redraw", draft, value(next));
+      (current, next);
+    };
+    let child = (i, el) =>
+      Js.Unsafe.get(Js.Unsafe.get(el, "childNodes"), i);
+    let number = () =>
+      Web.CodeGrading.int_input(~id="points", ~value=2, ~on_focus=ignore);
+    Stdlib.ignore(check_field("points", number, Fn.id, "2", "7"));
+    let mutation = () =>
+      Web.CodeGrading.MutationTestingReport.individual_report(
+        ~i=0,
+        ~hint="mutant",
+        ~status=Fail,
+        ~editing_mut_test_rep=true,
+        ~globals,
+        ~select_textbox=ignore,
+      );
+    Stdlib.ignore(
+      check_field("mutation hint", mutation, child(2), "mutant", "edited"),
+    );
+    let syntax = () =>
+      Web.CodeGrading.SyntaxReport.individual_report(
+        0,
+        "rule",
+        true,
+        ~editing_syntax_rep=true,
+        ~globals,
+        ~select_textbox=ignore,
+      );
+    Stdlib.ignore(
+      check_field("syntax hint", syntax, child(1), "rule", "edited"),
+    );
     let row = id =>
       Web.CodeGrading.ImplGradingReport.individual_report(
         0,
-        ~signal_jump=_ => Virtual_dom.Vdom.Effect.Ignore,
+        ~signal_jump=_ => ignore,
         ~hint="zero",
         ~status=Pass,
         (id, []),
         ~editing_impl_grd_rep=true,
         ~globals,
-        ~select_textbox=Virtual_dom.Vdom.Effect.Ignore,
+        ~select_textbox=ignore,
       );
-    let field = el => Js.Unsafe.get(Js.Unsafe.get(el, "childNodes"), 2);
-    let value = el => Js.to_string(Js.Unsafe.get(field(el), "value"));
     let id = Id.mk();
-    let previous = row(id);
-    let el = Node.to_dom_js_of_ocaml(previous);
-    check(string, "saved hint", "zero", value(el));
-    Js.Unsafe.set(field(el), "value", Js.string("draft"));
-    let current = row(id);
-    let next =
-      Node.Patch.apply_js_of_ocaml(
-        Node.Patch.create(~previous, ~current),
-        el,
+    let (previous, el) =
+      check_field(
+        "implementation hint",
+        () => row(id),
+        child(2),
+        "zero",
+        "draft",
       );
-    check(string, "draft survives redraw", "draft", value(next));
-    let changed =
-      Node.Patch.create(~previous=current, ~current=row(Id.mk()));
+    let changed = Node.Patch.create(~previous, ~current=row(Id.mk()));
+    let next = Node.Patch.apply_js_of_ocaml(changed, el);
     check(
       string,
       "another test has its own hint",
       "zero",
-      value(Node.Patch.apply_js_of_ocaml(changed, next)),
+      Js.to_string(Js.Unsafe.get(child(2, next), "value")),
     );
   });
 
@@ -239,6 +279,7 @@ let grading_boxes_have_distinct_ids = () => {
   };
   let panels = [
     Web.CodeGrading.TestValidationReport.view(
+      ~exercise_id=Id.mk(),
       ~globals,
       ~signal_jump=_ => ignore,
       ~signal_editing_test_val_rep=ignore,
@@ -264,6 +305,7 @@ let grading_boxes_have_distinct_ids = () => {
       ~max_points=1,
     ),
     Web.CodeGrading.ImplGradingReport.view(
+      ~exercise_id=Id.mk(),
       ~globals,
       ~editing_impl_grd_rep=true,
       ~signal_jump=_ => ignore,
@@ -304,7 +346,7 @@ let grading_boxes_have_distinct_ids = () => {
 let tests = (
   "GradingReport",
   [
-    test_case("keep a draft hint with its test", `Quick, draft_hint),
+    test_case("keep grading drafts with their fields", `Quick, draft_fields),
     test_case(
       "a grading box reads the number as the browser does",
       `Quick,

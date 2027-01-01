@@ -11,13 +11,18 @@ open Poly;
 
 include Grading;
 
+/* Confirm reads drafts from the DOM. Set the initial value only, so a
+   focus change cannot restore the saved value before Confirm reads it.
+   Key each report by exercise to keep drafts local to its rubric. */
+let initial_value = value => Attr.create("value", value);
+
 let int_input = (~id, ~value, ~on_focus) =>
   input(
     ~attrs=[
       Attr.type_("number"),
       Attr.class_("point-num-input"),
       Attr.id(id),
-      Attr.value(string_of_int(value)),
+      initial_value(string_of_int(value)),
       Attr.create("min", "0"),
       /* Past this the number is not an [int] in the browser. */
       Attr.create("max", string_of_int(Int.max_value)),
@@ -136,6 +141,7 @@ module TestValidationReport = {
   // YourTestsValidation
   let view =
       (
+        ~exercise_id,
         ~globals: Globals.t,
         ~signal_jump,
         ~signal_editing_test_val_rep,
@@ -153,6 +159,7 @@ module TestValidationReport = {
         : score_view(score_of_percent(percentage(report), max_points));
     CellCommon.report_footer_view([
       div(
+        ~key=Id.to_string(exercise_id),
         ~attrs=[Attr.classes(["test-summary"])],
         [
           globals.settings.instructor_mode
@@ -520,7 +527,7 @@ module MutationTestingReport = {
             ~attrs=[
               Attr.classes(["test-hint", "test-instance"]),
               Attr.id("hint-input-" ++ string_of_int(i)),
-              Attr.value(hint),
+              initial_value(hint),
               Attr.create("min", "0"),
               Attr.on_focus_js_of_ocaml(_ => select_textbox),
             ],
@@ -569,6 +576,9 @@ module MutationTestingReport = {
         ~select_textbox,
       ) =>
     div(
+      /* Deleting a mutant shifts subsequent rows. Recreate the fields
+         when the list changes so a draft cannot move to another mutant. */
+      ~key=Int.to_string(List.length(coverage_results)),
       coverage_results
       |> List.mapi(~f=(i, (status, hint)) =>
            individual_report(
@@ -584,6 +594,7 @@ module MutationTestingReport = {
 
   let view =
       (
+        ~exercise_id,
         ~globals: Globals.t,
         ~editing_mut_test_rep,
         ~inject_editing_mut_test_rep,
@@ -601,6 +612,7 @@ module MutationTestingReport = {
       Node.div([]);
     } else {
       CellCommon.panel(
+        ~key="mutation-" ++ Id.to_string(exercise_id),
         ~classes=["test-panel"],
         [
           CellCommon.caption("Mutation Testing", ~rest=subcaption),
@@ -679,7 +691,7 @@ module SyntaxReport = {
             ~attrs=[
               Attr.classes(["test-hint", "test-instance"]),
               Attr.id("syntax-hint-input-" ++ string_of_int(i)),
-              Attr.value(hint),
+              initial_value(hint),
               Attr.create("min", "0"),
               Attr.on_focus_js_of_ocaml(_ => select_textbox),
             ],
@@ -732,6 +744,7 @@ module SyntaxReport = {
 
   let view =
       (
+        ~exercise_id,
         ~globals: Globals.t,
         ~editing_syntax_rep,
         ~inject_set_editing_syntax_rep,
@@ -744,6 +757,7 @@ module SyntaxReport = {
         ? ": Does student's implementation satisfy the syntactic requirements?"
         : ": Does your implementation satisfy the syntactic requirements?";
     CellCommon.panel(
+      ~key="syntax-" ++ Id.to_string(exercise_id),
       ~classes=["test-panel"],
       [
         CellCommon.caption("Syntax Validation", ~rest=subcaption),
@@ -943,13 +957,12 @@ module ImplGradingReport = {
         @ [
           label([text("Hint: ")]),
           input(
-            /* Confirm reads the draft from the DOM. Set only its initial
-               value, and start a fresh field if the test changes. */
+            /* A different test can occupy the same row. */
             ~key=Id.to_string(id),
             ~attrs=[
               Attr.classes(["test-hint", "test-instance"]),
               Attr.id("impl-hint-input-" ++ string_of_int(i)),
-              Attr.create("value", hint),
+              initial_value(hint),
               Attr.create("min", "0"),
               /* The row's jump would take focus back to Hidden Tests. */
               Attr.on_click_js_of_ocaml(_ => Effect.Stop_propagation),
@@ -1029,6 +1042,7 @@ module ImplGradingReport = {
   // HiddenTests
   let view =
       (
+        ~exercise_id,
         ~globals: Globals.t,
         ~editing_impl_grd_rep,
         ~signal_jump,
@@ -1051,6 +1065,7 @@ module ImplGradingReport = {
         ? ": Hidden Tests vs. Student's Implementation"
         : ": Hidden Tests vs. Your Implementation";
     CellCommon.panel(
+      ~key="implementation-" ++ Id.to_string(exercise_id),
       ~classes=["test-panel"],
       [
         CellCommon.caption("Implementation Grading", ~rest=subcaption),

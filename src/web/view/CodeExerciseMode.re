@@ -844,6 +844,7 @@ module View = {
         ~result_kind=() =>
         `Custom(
           CodeGrading.TestValidationReport.view(
+            ~exercise_id=eds.id,
             ~globals,
             ~signal_jump=
               id =>
@@ -871,6 +872,7 @@ module View = {
 
     let mutation_testing_view =
       CodeGrading.MutationTestingReport.view(
+        ~exercise_id=eds.id,
         ~globals,
         ~editing_mut_test_rep=editing_flags.editing_mut_test_rep,
         ~inject_editing_mut_test_rep=inject(Instructor(EditingMutTestRep)),
@@ -900,6 +902,7 @@ module View = {
 
     let syntax_grading_view =
       CodeGrading.SyntaxReport.view(
+        ~exercise_id=eds.id,
         ~globals,
         ~editing_syntax_rep=editing_flags.editing_syntax_rep,
         ~inject_set_editing_syntax_rep=inject(Instructor(EditingSyntaxRep)),
@@ -929,6 +932,7 @@ module View = {
 
     let impl_grading_view =
       CodeGrading.ImplGradingReport.view(
+        ~exercise_id=eds.id,
         ~globals,
         ~signal_jump=
           TestView.jump_to_visible_test(
