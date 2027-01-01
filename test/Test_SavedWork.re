@@ -458,7 +458,7 @@ let log_clear = () =>
     check(int, "action count after clear", 1, LogCount.get());
   });
 
-let clear_confirmation = () =>
+let log_feedback = () =>
   Test_HazelDB.with_transactions((~flush, ~get as _) => {
     let scheduled = ref([]);
     let send = (action, page) =>
@@ -470,8 +470,31 @@ let clear_confirmation = () =>
         page,
       ).
         model;
+    Settings.Store.save({
+      ...Settings.Model.init,
+      show_log_panel: true,
+    });
+    flush();
     let start = Logged.Model.load();
-    let pending = send(Globals(Log(ClearLog)), start);
+    let open_panel: Page.Update.t =
+      Globals(Set(Sidebar(SwitchPanel(LogControl))));
+    let opened = send(open_panel, start);
+    check(int, "no redraw before commit", 0, List.length(scheduled^));
+    flush();
+    check(
+      list(string),
+      "redraw the visible count after append",
+      [Page.Update.show(Globals(Redraw))],
+      List.map(scheduled^, ~f=Page.Update.show),
+    );
+    scheduled := [];
+    ignore(send(open_panel, start));
+    reported("latest action", () => flush(~fail_open=true, ()));
+    check(int, "no redraw on failure", 0, List.length(scheduled^));
+    ignore(send(Globals(Set(ShowLogPanel)), opened));
+    flush();
+    check(int, "no redraw for a hidden panel", 0, List.length(scheduled^));
+    let pending = send(Globals(Log(ClearLog)), opened);
     check(list(string), "no premature success", [], pending.replay_messages);
     reported("Could not clear", () => flush(~fail_open=true, ()));
     check(int, "no confirmation on failure", 0, List.length(scheduled^));
@@ -1729,7 +1752,7 @@ let tests = (
       "pre-section rows do not poison exported logs",
       log_ignores_legacy_rows,
     ),
-    row("clear is confirmed only on commit", clear_confirmation),
+    row("log feedback follows committed appends and clears", log_feedback),
     row("clearing starts a new run on the current exercise", log_clear),
     row(
       ~speed=`Slow,
