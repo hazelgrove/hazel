@@ -1394,6 +1394,25 @@ let value_projection = {
     );
     (map, List.dedup_and_sort(labels^, ~compare=Id.compare), projections^);
   };
+  let check_projection = (map, source, labels, site, (dot, label)) => {
+    let id = Label.rep_id(label);
+    List.iter([dot, Id.Map.find_exn(map, id)], ~f=info =>
+      check(
+        option(testable(Id.pp, Id.equal)),
+        source,
+        site,
+        Statics.Map.binding_site_of(map, info),
+      )
+    );
+    List.iter(labels, ~f=binding =>
+      check(
+        bool,
+        "highlight " ++ source,
+        Option.exists(site, ~f=Id.equal(binding)),
+        has_id(highlight_ids(map, Id.Map.find_exn(map, binding)), id),
+      )
+    );
+  };
   let check_site = (~count=1, expected, source) => {
     let (map, labels, projections) = collect(source);
     let site =
@@ -1405,29 +1424,7 @@ let value_projection = {
       | _ => fail("unexpected declarations in " ++ source)
       };
     check(int, "projections in " ++ source, count, List.length(projections));
-    List.iter(
-      projections,
-      ~f=((dot, label)) => {
-        let id = Label.rep_id(label);
-        List.iter(
-          [dot, Option.value_exn(Statics.Map.lookup(id, map))], ~f=info =>
-          check(
-            option(testable(Id.pp, Id.equal)),
-            source,
-            site,
-            Statics.Map.binding_site_of(map, info),
-          )
-        );
-        Option.iter(site, ~f=binding =>
-          check(
-            bool,
-            "highlight " ++ source,
-            true,
-            has_id(highlight_ids(map, Id.Map.find_exn(map, binding)), id),
-          )
-        );
-      },
-    );
+    List.iter(projections, ~f=check_projection(map, source, labels, site));
   };
   /* Two identical types written separately declare separate fields.
      Vary each receiver independently and reverse the declaration order. */
@@ -1445,28 +1442,25 @@ let value_projection = {
             let (map, labels, uses) = collect(source);
             check(int, source, 2, List.length(labels));
             check(int, source, 2, List.length(uses));
-            let targets =
-              List.filter_map(uses, ~f=((dot, _)) =>
-                Statics.Map.binding_site_of(map, dot)
-              );
-            check(
-              list(testable(Id.pp, Id.equal)),
-              source,
-              labels,
-              List.sort(targets, ~compare=Id.compare),
-            );
             List.iter(
-              labels,
-              ~f=id => {
-                let ids = highlight_ids(map, Id.Map.find_exn(map, id));
-                check(
-                  int,
-                  source,
-                  1,
-                  List.count(uses, ~f=((_, l)) =>
-                    has_id(ids, Label.rep_id(l))
-                  ),
-                );
+              ["p", "q"],
+              ~f=name => {
+                /* The binder and its field share the ascribed pattern as
+                   an ancestor, regardless of the order of the two lets. */
+                let (_, binder) =
+                  Option.value_exn(find_var_binding(map, name));
+                let asc = Option.value_exn(Info.parent_id_of(binder));
+                let field =
+                  List.find_exn(labels, ~f=id =>
+                    has_id(Statics.Map.ancestors_of(id, map), asc)
+                  );
+                let (_, receiver) = first(name, find_var_refs(map, name));
+                let dot = Option.value_exn(Info.parent_id_of(receiver));
+                let use =
+                  List.find_exn(uses, ~f=((info, _)) =>
+                    Id.equal(Info.id_of(info), dot)
+                  );
+                check_projection(map, source, labels, Some(field), use);
               },
             );
           },
