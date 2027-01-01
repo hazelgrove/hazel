@@ -2353,6 +2353,8 @@ let member_type = c =>
             law inspects. */
          | _ => None
          };
+       /* These programs define x with a module let. No other info entry
+          identifies that implementation binder. */
        | _ => None
        }
      )
