@@ -377,6 +377,21 @@ let tests = (
       "fix [(p, a=q)] -> [(a=1, b=2)]",
     ),
     runs(
+      "a single labeled entry lifting a value",
+      "(a=1)",
+      "fix (a=x) -> 1",
+    ),
+    runs(
+      "a single labeled entry lifting a value inside a tuple",
+      "((a=1), 2)",
+      "fix ((a=x), y) -> (1, 2)",
+    ),
+    runs(
+      "a single labeled entry lifting a value inside a list",
+      "[(a=1)]",
+      "fix [(a=x)] -> [1]",
+    ),
+    runs(
       "names in another order than the whole",
       "1",
       "case (fix ((y=f, x=g) : (x=?, y=?)) : ? -> (y=1, x=true)) | (p, q) => p end",
