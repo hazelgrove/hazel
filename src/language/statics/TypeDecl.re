@@ -543,7 +543,7 @@ let reader = (~read, ~prepare, lines, deps, ~paths, ~record): reader => {
       /* The value now has its site. A type with the same spelling
          must not add an edge through that value. */
       let resolved = Typ.resolve_vars(ctx, lines[i].body);
-      /* A manifest member of q can itself name p.T. Walk back from
+      /* A member of q can name p.T, or q can be another name for p. Walk back from
          this line so each required value brings its own roots into scope.
          Replaying the entries oldest first also preserves shadowing. */
       let need = (names, ty) =>
@@ -557,7 +557,11 @@ let reader = (~read, ~prepare, lines, deps, ~paths, ~record): reader => {
           ~f=((names, values) as acc, entry) =>
           switch ((entry: Ctx.entry)) {
           | VarEntry(v) when Ctx.TyVarMap.mem(names, v.name) => (
-              need(names, v.typ),
+              List.fold(
+                Known.paths(v.known),
+                ~init=need(names, v.typ),
+                ~f=need,
+              ),
               [v, ...values],
             )
           | VarEntry(_)

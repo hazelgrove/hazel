@@ -369,11 +369,60 @@ let same_path_errors = ((expected, programs)) => {
      );
 };
 
+/* A sealed member rejects the same literal through either name of its module. */
+let sealed_clients = read => {
+  let (signature, body, client) =
+    read
+      ? (
+        ";let read:T -> Bool",
+        "Bool;let read=fun b -> !b",
+        ";let result=p.read(x)",
+      )
+      : ("", "Int", "");
+  let program = root => {
+    let items =
+      Printf.sprintf(
+        "{type A=B;let x:A=1;module p:{type T%s}={type T=%s};let q=p;type B=%s.T%s}",
+        signature,
+        body,
+        root,
+        client,
+      );
+    read ? "module M = " ++ items ++ " in M.result" : items;
+  };
+  [program("p"), program("q")];
+};
+
+/* A literal cannot inhabit the abstract type, even under a second name. */
+let rejects_literal = programs =>
+  List.for_all(
+    programs,
+    ~f=source => {
+      let marks =
+        Test_Statics_Modules.marks_at(
+          source,
+          fun
+          | InfoExp({ user_term: { term: Atom(Int(_)), _ }, _ }) => true
+          /* Only the literal tests the abstract type. */
+          | _ => false,
+        );
+      List.exists(marks, ~f=Mark.is_expectationmismatch)
+      || QCheck.Test.fail_reportf("accepted literal in %s", source);
+    },
+  );
+
+let same_chain_errors = ((chain, sealed)) =>
+  same_path_errors(chain) && rejects_literal(sealed);
+
 let chains = (~most, use) => {
   QCheck.Gen.(
     QCheck.make(
-      map(path_clients, triple(int_bound(most), bool, use)),
-      ~print=print_variants,
+      pair(
+        map(path_clients, triple(int_bound(most), bool, use)),
+        map(sealed_clients, bool),
+      ),
+      ~print=((chain, sealed)) =>
+      print_variants(chain) ++ "\n" ++ String.concat(~sep="\n", sealed)
     )
   );
 };
@@ -1150,9 +1199,9 @@ let tests = (
   @ QuickAndSlow.law(
       ~quick=1,
       ~count=30,
-      "Adding an unused alias or reordering type equations preserves errors",
+      "Aliasing a module or reordering type equations preserves errors",
       chains(~most=1, _ => ("true", ["ExpectationMismatch"])),
       ~slow_cases=chains(~most=4, payload),
-      same_path_errors,
+      same_chain_errors,
     ),
 );
