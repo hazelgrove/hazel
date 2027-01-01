@@ -871,6 +871,43 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "assistant context reports step durations in seconds",
+      `Quick,
+      () => {
+        let step =
+          AgentWorkbench.Utils.SubtaskUtils.mk(
+            ~title="s",
+            ~description="one",
+          );
+        let task =
+          AgentWorkbench.Utils.TaskUtils.mk(
+            ~title="t",
+            ~description="plan",
+            ~subtasks=[step],
+          );
+        let step = {
+          ...step,
+          completion_info:
+            Some({
+              summary: "done",
+              elapsed_time: 1500.,
+              status: Completed,
+            }),
+        };
+        let text =
+          AgentWorkbench.Utils.SubtaskUtils.subtask_to_pretty_string(
+            task,
+            step,
+          );
+        check(
+          bool,
+          text,
+          true,
+          String.is_substring(text, ~substring="Elapsed Time (s): 1.5"),
+        );
+      },
+    ),
     test_case("refusal names the requested action", `Quick, reopen_absent),
     test_case("null path prepends", `Quick, () =>
       optional_path("insert_before", "1", "let a = 2 in\n1")

@@ -75,6 +75,20 @@ module Model = {
 };
 
 module Utils = {
+  let completion_text = (info: Model.completion_info) => {
+    let status =
+      switch (info.status) {
+      | Completed => "Completed"
+      | Failed => "Failed"
+      };
+    "Status: "
+    ++ status
+    ++ ", Summary: "
+    ++ info.summary
+    ++ ", Elapsed Time (s): "
+    ++ string_of_float(info.elapsed_time /. 1000.0);
+  };
+
   module SubtaskUtils = {
     // == IMPORTS ==
     open Model;
@@ -115,18 +129,7 @@ module Utils = {
       ++ "Completion Info: "
       ++ (
         switch (subtask.completion_info) {
-        | Some(info) =>
-          let status_str =
-            switch (info.status) {
-            | Completed => "Completed"
-            | Failed => "Failed"
-            };
-          "Status: "
-          ++ status_str
-          ++ ", Summary: "
-          ++ info.summary
-          ++ ", Elapsed Time (s): "
-          ++ string_of_float(info.elapsed_time);
+        | Some(info) => completion_text(info)
         | None =>
           is_active(task, subtask.title)
             ? "Not Completed but In Progress."
@@ -207,18 +210,7 @@ module Utils = {
       ++ "Completion Info: "
       ++ (
         switch (task.completion_info) {
-        | Some(info) =>
-          let status_str =
-            switch (info.status) {
-            | Completed => "Completed"
-            | Failed => "Failed"
-            };
-          "Status: "
-          ++ status_str
-          ++ ", Summary: "
-          ++ info.summary
-          ++ ", Elapsed Time (s): "
-          ++ string_of_float(info.elapsed_time);
+        | Some(info) => completion_text(info)
         | None =>
           is_active(model, task.title)
             ? "Not Completed but In Progress."
