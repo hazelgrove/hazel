@@ -2522,7 +2522,11 @@ let check_binder = (group: Web.ExplainThisForm.group) => {
            ~f=
              fun
              | Piece.Tile(child) => Some(Sort.show(Tile.mold(child).out))
-             | _ => None,
+             | Piece.Secondary(s) when Haz3lcore.Secondary.is_space(s) => None
+             | Secondary(_)
+             | Grout(_)
+             | Projector(_) =>
+               Alcotest.fail("unexpected piece in binder placeholder"),
          );
     Alcotest.(check(list(string)))(
       Web.ExplainThisForm.show_form_id(form.id),
