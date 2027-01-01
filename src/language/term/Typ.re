@@ -261,7 +261,7 @@ let cls_of_term: Grammar.typ_term('a) => cls =
   | Unknown(Hole(EmptyHole)) => EmptyHole
   | Unknown(Hole(MultiHole(_))) => MultiHole
   | Unknown(SynSwitch) => SynSwitch
-  | Unknown(Erased(_) | Internal) => Internal
+  | Unknown(Erased(_) | Internal | Of_no_value) => Internal
   | Atom(c) => Atom(c)
   | DrvQuoteTy(_) => DrvQuoteTy
   | List(_) => List
@@ -400,10 +400,13 @@ let of_source = List.map(~f=(source: source) => source.ty);
    meeting unknown types. This probably requires more thought,
    but right now TypeHole strictly predominates over Internal
    which strictly predominates over SynSwitch. */
-let meet_type_provenance =
-    (p1: TermBase.type_provenance, p2: TermBase.type_provenance)
-    : TermBase.type_provenance =>
+let rec meet_type_provenance =
+        (p1: TermBase.type_provenance, p2: TermBase.type_provenance)
+        : TermBase.type_provenance =>
   switch (p1, p2) {
+  | (Of_no_value, Of_no_value) => Of_no_value
+  | (Of_no_value, p)
+  | (p, Of_no_value) => meet_type_provenance(p, Internal)
   | (Hole(h1), Hole(h2)) when Poly.equal(h1, h2) => Hole(h1)
   | (Hole(EmptyHole), Hole(EmptyHole) | SynSwitch)
   | (SynSwitch, Hole(EmptyHole)) => Hole(EmptyHole)
@@ -801,6 +804,17 @@ let has_unknown =
         Sig.is_hole(item) || Sig.has_unknown_type(item)
       )
     /* No other form holds one but in its parts. */
+    | _ => false
+    }
+  );
+
+/* One that is not [Of_no_value]. */
+let has_unknown_of_a_value =
+  somewhere(ty =>
+    switch (term_of(ty)) {
+    | Unknown(Of_no_value) => false
+    | Unknown(_) => true
+    /* Any other form has one only in its parts. */
     | _ => false
     }
   );
@@ -1497,7 +1511,9 @@ let forget_tokens = (ty: t): t =>
           }
         /* Terms as the user wrote them, tokens included */
         | Unknown(Hole(MultiHole(_))) => ty
-        | Unknown(Hole(EmptyHole) | SynSwitch | Erased(_) | Internal)
+        | Unknown(
+            Hole(EmptyHole) | SynSwitch | Erased(_) | Internal | Of_no_value,
+          )
         | Atom(_)
         | DrvQuoteTy(_)
         | Var(_)
@@ -3366,7 +3382,8 @@ and apply_written_abs_in = (ty: t): t =>
         /* Terms as the user wrote them */
         | Unknown(Hole(MultiHole(_))) => ty
         | Unknown(
-            Hole(EmptyHole | Invalid(_)) | SynSwitch | Erased(_) | Internal,
+            Hole(EmptyHole | Invalid(_)) | SynSwitch | Erased(_) | Internal |
+            Of_no_value,
           )
         | Atom(_)
         | DrvQuoteTy(_)
@@ -4514,7 +4531,7 @@ let normalize = (scope: Ctx.t, ty: t): t => {
     | Label(_)
     | Deferral
     | TypeMember(_)
-    | Unknown(Internal | SynSwitch | Erased(_)) => return(ty)
+    | Unknown(Internal | SynSwitch | Erased(_) | Of_no_value) => return(ty)
     | _ =>
       visit_in_steps(
         forms.made,
@@ -5530,7 +5547,9 @@ let has_projection: t => bool = {
     switch (ty.term, ty.annotation.called) {
     /* These leaves have no parts or arguments. A hole can hold a type. */
     | (
-        Atom(_) | Unknown(Internal | SynSwitch | Erased(_)) | Var(_) | Deferral |
+        Atom(_) | Unknown(Internal | SynSwitch | Erased(_) | Of_no_value) |
+        Var(_) |
+        Deferral |
         Label(_),
         Names([]),
       ) =>
@@ -6163,6 +6182,10 @@ let has_a_gap = (~of_other=?, path) =>
   List.exists(TypWalk.hidden_in(path), ~f=(it: hidden) =>
     Thing.has_a_gap(~of_other?, it.thing)
   );
+let has_an_empty_place = path =>
+  List.exists(TypWalk.hidden_in(path), ~f=(it: hidden) =>
+    Thing.has_an_empty_place(it.thing)
+  );
 let is_some_hidden = path =>
   switch (term_of(path)) {
   | Path(Hidden({ thing, _ })) => Thing.equal(thing, Some_hidden)
@@ -6366,9 +6389,12 @@ let meet_of =
       };
     let (a, b) = (without_parens(a), without_parens(b));
     switch (purpose, term_of(a), term_of(b)) {
+    | (_, Unknown(Of_no_value), Unknown(Of_no_value | Internal)) => b
+    | (_, Unknown(Internal), Unknown(Of_no_value)) => a
     | (_, Unknown(p1), Unknown(p2)) =>
       let ty = Unknown(meet_type_provenance(p1, p2)) |> temp;
-      equal(ty, a) ? a : equal(ty, b) ? b : ty;
+      let is = x => equal(ty, x) && has_unknown_of_a_value(x);
+      is(a) ? a : is(b) ? b : ty;
     | (_, Unknown(_), _) => beside_a_hole(b)
     | (_, _, Unknown(_)) => beside_a_hole(a)
     /* The payload has already been checked. Keep that meet except
@@ -6379,8 +6405,12 @@ let meet_of =
       member_application(a) || !has_unknown(a)
         ? a : by_parts(~making, ~bound, ~depth, ctx, a, b)
     | (Common, _, _) when says_all(a, b) =>
-      /* What an expression still has to synthesize is not forgotten. */
-      has_synswitch(b) && !has_synswitch(a) && says_all(b, a) ? b : a
+      /* What an expression still has to synthesize is not forgotten, nor that there can
+         be a value. */
+      let is_forgotten = has => has(b) && !has(a);
+      (is_forgotten(has_synswitch) || is_forgotten(has_unknown_of_a_value))
+      && says_all(b, a)
+        ? b : a;
     | (Common, _, _) when says_all(b, a) => b
     | (Common, _, _) =>
       switch (by_arguments(~making, ~bound, ~depth, ctx, a, b)) {
@@ -7026,7 +7056,7 @@ and match_within = (~ctx, ~filled, t1, t2) => {
         ) =>
         switch (entry_unknown(ty1)) {
         | Some(SynSwitch) => Labeled(eq, l2, match_synswitch(ty1, ty2))
-        | Some(Internal | Erased(_) | Hole(_)) => e1
+        | Some(Internal | Of_no_value | Erased(_) | Hole(_)) => e1
         /* Only a label hole lines up with it, and stands for no label. */
         | None => Unlabeled(match_synswitch(ty1, ty2))
         }
@@ -7186,7 +7216,7 @@ let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) =>
 let is_syn_switch = (ty: t): bool =>
   switch (ty |> term_of) {
   | Unknown(SynSwitch) => true
-  | Unknown(Hole(_) | Internal | Erased(_))
+  | Unknown(Hole(_) | Internal | Of_no_value | Erased(_))
   | Parens(_)
   | Projector(_)
   | Atom(_)

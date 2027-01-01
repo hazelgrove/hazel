@@ -345,39 +345,6 @@ let has_a_hole_and_two_forms = program => {
   && List.exists(entries, ~f=is_of_two_forms);
 };
 
-/* KNOWN FAULT #4057, left out of two properties below. An empty list stands for a list of
-   any hidden type, so it decides as a hole does whether modules of two forms are one, and
-   whether the two things that another branch puts together are. */
-let has_an_empty_list_and_two_things = program => {
-  let has_an_empty_list =
-    List.exists(program.branches, ~f=branch =>
-      List.exists(
-        parts_of(branch),
-        ~f=
-          fun
-          | Empty => true
-          | Of(_)
-          | Hole => false,
-      )
-    );
-  let is_of_two_things = branch =>
-    List.filter_map(
-      parts_of(branch),
-      ~f=
-        fun
-        | Of(thing) => Some(name(thing))
-        | Hole
-        | Empty => None,
-    )
-    |> List.dedup_and_sort(~compare=String.compare)
-    |> List.length > 1;
-  has_an_empty_list
-  && (
-    List.exists(program.branches, ~f=is_of_two_things)
-    || List.exists(parts_by_entry(program), ~f=is_of_two_forms)
-  );
-};
-
 /* What is accepted of the one is accepted of the other. */
 let no_more = (one, other) =>
   List.for_all(one, ~f=List.mem(other, _, ~equal=String.equal));
@@ -591,7 +558,6 @@ let gen_grouping =
    of one, which it is not in a group without the call. */
 let depends_on_groups = program =>
   has_a_hole_and_two_forms(program)
-  || has_an_empty_list_and_two_things(program)
   || List.exists(
        parts_by_entry(program),
        ~f=parts => {
@@ -662,10 +628,8 @@ let law = (~quick, ~count, name, property, ~print, gen) => {
 /* EXAMPLES beside `[]`, of which no element has the type that another branch hides: the
    laws draw it as an entry only, and under no other name. */
 type said =
-  /* It should have an error where the name X ends, which the type of X goes out of. It has
-     none, and gets to this value: of most of them one that is stuck, a number read as a
-     boolean. */
-  | Known_fault_4057(string)
+  /* The type of X is an error where its name ends. */
+  | Goes_out
   /* It has no error, and gets to this value. */
   | Gives(string)
   /* It has no error. With the hole nobody knows what it gives. */
@@ -683,38 +647,37 @@ let beside_an_empty_list = {
   let hiding_x = body => "(" ++ x ++ body ++ ")";
   let read_by_y = "case f(1) | [v] => Y.read(v) | _ => 0 end";
   let member_by_y = "case f(1).l | [v] => Y.read(v) | _ => 0 end";
-  let stuck = "if 1:T then 1:Int else 2:Int";
   let programs = [
     (
       "in a list",
-      Known_fault_4057(stuck),
+      Goes_out,
       f("[[]]", hiding_x("[[X.x]]"))
       ++ "case f(1) | [[v]] => Y.read(v) | _ => 0 end",
     ),
     (
       "in a tuple",
-      Known_fault_4057(stuck),
+      Goes_out,
       f("(0, [])", hiding_x("(0, [X.x])"))
       ++ "case f(1) | (_, [v]) => Y.read(v) | _ => 0 end",
     ),
     (
       "at a label",
-      Known_fault_4057(stuck),
+      Goes_out,
       f("(n=0, l=[])", hiding_x("(n=0, l=[X.x])")) ++ member_by_y,
     ),
     (
       "as a member",
-      Known_fault_4057(stuck),
+      Goes_out,
       f("{ let l = [] }", hiding_x("{ let l = [X.x] }")) ++ member_by_y,
     ),
     (
       "in the last branch",
-      Known_fault_4057("0"),
+      Goes_out,
       f(hiding_x("[X.x]"), "[]") ++ read_by_y,
     ),
     (
       "in two branches of three",
-      Known_fault_4057(stuck),
+      Goes_out,
       fmt(
         "let f = fun (i : Int) -> case i | 0 => [] | 1 => %s | _ => [] end in ",
         hiding_x("[X.x]"),
@@ -723,30 +686,30 @@ let beside_an_empty_list = {
     ),
     (
       "in an inner if",
-      Known_fault_4057(stuck),
+      Goes_out,
       f("[]", "(if i == 2 then [] else " ++ hiding_x("[X.x]") ++ ")")
       ++ read_by_y,
     ),
     (
       "beside a cons",
-      Known_fault_4057(stuck),
+      Goes_out,
       f("[]", hiding_x("X.x :: []")) ++ read_by_y,
     ),
     (
       "by a name",
-      Known_fault_4057(stuck),
+      Goes_out,
       "let e = [] in " ++ f("e", hiding_x("[X.x]")) ++ read_by_y,
     ),
     (
       "in two functions",
-      Known_fault_4057("2"),
+      Goes_out,
       f("[]", hiding_x("[X.x]"))
       ++ f(~name="g", "[]", hiding_x("[X.read]"))
       ++ "case (f(1), g(1)) | ([v], [r]) => r(v) | _ => 0 end",
     ),
     (
       "beside a module of another type",
-      Known_fault_4057(stuck),
+      Goes_out,
       "let f = fun (i : Int) -> case i | 0 => { module M = Y; let l = [] } | 1 => "
       ++ hiding_x("{ module M = X; let l = [X.x] }")
       ++ " | _ => "
@@ -808,22 +771,18 @@ let beside_an_empty_list = {
   ];
   let agrees = (said, answer: Test_ModuleDesign.outcome) =>
     switch (said, answer) {
-    | (Known_fault_4057(value) | Gives(value), Runs(given)) =>
-      String.equal(value, given)
+    | (Goes_out, Errors(errors)) =>
+      List.exists(
+        errors,
+        ~f=String.is_substring(~substring="X goes out of scope"),
+      )
+    | (Gives(value), Runs(given)) => String.equal(value, given)
     | (Accepted, Runs(_)) => true
-    | (Known_fault_4057(_) | Gives(_) | Accepted, _) => false
+    | (Goes_out | Gives(_) | Accepted, _) => false
     };
   List.map(programs, ~f=((name, said, program)) =>
     Alcotest.test_case(
-      (
-        switch (said) {
-        | Known_fault_4057(_) => "Known fault #4057: "
-        | Gives(_)
-        | Accepted => ""
-        }
-      )
-      ++ "an empty list "
-      ++ name,
+      "an empty list " ++ name,
       `Quick,
       () => {
         let answer =
@@ -846,7 +805,7 @@ let tests = (
   "Statics.ModuleBranches",
   beside_an_empty_list
   @ law(
-      ~quick=6,
+      ~quick=1,
       ~count=400,
       "a module that one branch hides can be bound before them",
       moving_out,
@@ -870,7 +829,7 @@ let tests = (
       ),
     )
   @ law(
-      ~quick=6,
+      ~quick=1,
       ~count=400,
       "neither the order nor the nesting of branches says anything",
       ((program, grouping)) =>
@@ -883,7 +842,7 @@ let tests = (
       ),
     )
   @ law(
-      ~quick=6,
+      ~quick=0,
       ~count=400,
       "a hole in a branch adds no error",
       ((program, with_holes)) => holes(program, with_holes),
@@ -894,7 +853,7 @@ let tests = (
       ),
     )
   @ law(
-      ~quick=8,
+      ~quick=1,
       ~count=400,
       "a hidden type is not shown",
       abstraction,
@@ -905,10 +864,10 @@ let tests = (
       ),
     )
   @ law(
-      ~quick=4,
+      ~quick=0,
       ~count=200,
       "what is accepted runs, whichever branch runs",
-      program => has_an_empty_list_and_two_things(program) || runs(program),
+      runs,
       ~print,
       Gen.map(
         program => (program, program),

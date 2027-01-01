@@ -846,7 +846,8 @@ let joining:
     Ctx.t
   ) =>
   joining;
-/* Whether a path is made of a thing with a gap ([Thing]). */
+/* Whether a path is made of a thing with a gap ([Thing]), or with an empty place. */
+let has_an_empty_place: t => bool;
 let has_a_gap: (~of_other: Id.t=?, t) => bool;
 let is_some_hidden: t => bool;
 /* `[·]` for the thing at a path: a hidden thing, not known which, with the type that
