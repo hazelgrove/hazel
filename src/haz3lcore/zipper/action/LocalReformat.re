@@ -225,8 +225,7 @@ let apply_targets = (z, targets) =>
     : ZipperBase.map_segments(set_lb_indents(targets), z)
       |> follow_comments(~before=z);
 
-let region_targets =
-    (~skip=Id.Map.empty, ~levels, ~before_pieces, full, targets) =>
+let region_targets = (~skip, ~levels, ~before_pieces, full, targets) =>
   switch (before_pieces) {
   | None => targets
   | Some(before) =>
@@ -234,21 +233,6 @@ let region_targets =
     rows
     |> List.filter(~f=row => !Id.Map.mem(before, row.id))
     |> target_columns(~levels, ~settled, targets);
-  };
-
-let go_region =
-    (~before_pieces: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
-  switch (before_pieces) {
-  | None => z
-  | Some(_) =>
-    let full = Zipper.unselect_and_zip(z);
-    region_targets(
-      ~levels=lazy(Indentation.level_map(full)),
-      ~before_pieces,
-      full,
-      Id.Map.empty,
-    )
-    |> apply_targets(z);
   };
 
 let go =
