@@ -519,15 +519,16 @@ let module_call = () => {
 };
 
 /* Reusing a result across edits cannot bring back a deleted call. */
-let pending_edits = () => {
+let pending_edits = (~call, ()) => {
   open Haz3lcore;
-  let ed = load("let f =\nfun n ->\nn\nin\n0\n+ f(2)");
+  let line = "+ " ++ call;
+  let ed = load("let f =\nfun n ->\nn\nin\n0\n" ++ line);
   let z = click(ed, ed.z, 2, 0);
   let stack = z.refractors.sample_focus.call_stack;
   check(int, "one selected call", 1, List.length(stack));
   let edit = edit_model(~dynamics=ed.dynamics, ~autoprobe_mode=All);
   let original = Editor.Model.mk(~root=Exp, z);
-  let deleted = edit(original, cut_second(0, 6));
+  let deleted = edit(original, cut_second(0, String.length(line)));
   let focus = (m: Editor.Model.t) =>
     m.state.zipper.refractors.sample_focus.call_stack;
   check(bool, "deletion clears focus", true, List.is_empty(focus(deleted)));
@@ -721,7 +722,16 @@ let tests = (
   "Evaluator.ProbeFocus",
   [
     test_case("deleting a bare module call", `Quick, module_call),
-    test_case("editing again before evaluation", `Quick, pending_edits),
+    test_case(
+      "editing again before evaluation",
+      `Quick,
+      pending_edits(~call="f(2)"),
+    ),
+    test_case(
+      "deleting a call with an implied closing parenthesis",
+      `Quick,
+      pending_edits(~call="f(2"),
+    ),
     test_case(
       "a call becomes parentheses",
       `Quick,

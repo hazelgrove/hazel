@@ -230,7 +230,7 @@ module Update = {
      * input changes (info_map/dyn_map/elaborated refs) and chooses
      * between full `mk`, shape-only refresh, or cheap selection-only
      * update — so callers don't need to plumb "statics changed" signals. */
-    let before = syntax.terms;
+    let before = syntax.semantic_terms;
     let syntax = is_edited ? CachedSyntax.mark_old(syntax) : syntax;
     let syntax =
       CachedSyntax.calculate(
@@ -289,17 +289,20 @@ module Update = {
       | Some((samples, _)) when phys_equal(samples, new_dynamics) => sample_source
       | None
       | Some(_) =>
-        Option.some_if(
-          edited_here && !Id.Map.is_empty(new_dynamics),
-          (new_dynamics, before),
-        )
+        edited_here && !Id.Map.is_empty(new_dynamics)
+          ? Some((new_dynamics, Lazy.force(before))) : None
       };
+    let focus = zipper.refractors.sample_focus;
     let zipper =
-      edited_here || Option.is_some(sample_source)
+      (edited_here || Option.is_some(sample_source))
+      && (
+        !List.is_empty(focus.call_stack)
+        || Option.is_some(focus.pinned_stack)
+      )
         ? ProbeFocus.after_edit(
             ~sample_terms=?Option.map(sample_source, ~f=snd),
-            ~before,
-            ~after=syntax.terms,
+            ~before=Lazy.force(before),
+            ~after=Lazy.force(syntax.semantic_terms),
             zipper,
           )
         : zipper;
