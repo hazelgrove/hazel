@@ -168,6 +168,7 @@ module Local = {
         GeneralTreeUtils.subtree_of(
           ~target,
           ~before=initial_node.info,
+          ~initial_info_map,
           ~info=node.info,
           ~orig_info_map,
         )

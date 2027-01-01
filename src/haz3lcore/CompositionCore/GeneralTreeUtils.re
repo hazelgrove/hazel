@@ -11,6 +11,7 @@ let subtree_of =
       ~info: Info.t,
       ~orig_info_map: Id.Map.t(Info.t),
       ~target: Action.Structural.target,
+      ~initial_info_map: Statics.Map.t,
       ~before: Info.t,
     )
     : Statics.Map.t => {
@@ -47,6 +48,24 @@ let subtree_of =
     | Pattern => ([pat], None)
     | Definition => ([pat, def], None)
     | Body => ([pat, def, body], None)
+    | BindingClause
+        when Option.is_some(Option.bind(Info.any_of(before), ~f=Any.is_mod)) =>
+      /* Replacement members are siblings. The unchanged members keep their
+         ids, and EditIdentity can also reuse the selected member itself. */
+      let items =
+        Info.parent_id_of(before)
+        |> Option.bind(~f=id => Statics.Map.lookup_exp(id, orig_info_map))
+        |> Option.bind(~f=(parent: Info.exp) =>
+             Exp.module_items(parent.user_term)
+           )
+        |> Util.OptUtil.get_or_fail("Expected an enclosing module");
+      let roots =
+        List.map(items, ~f=Mod.rep_id)
+        |> List.filter(~f=id =>
+             Id.equal(id, Info.id_of(before))
+             || !Id.Map.mem(initial_info_map, id)
+           );
+      (roots, None);
     | BindingClause =>
       /* The original continuation and surrounding scope bound the entire
          replacement, even when the first or last header has no name.
@@ -64,7 +83,7 @@ let subtree_of =
           )
         ) {
         | Some(ci) => Info.ancestors_of(ci)
-        /* A member has no continuation, and a hole can acquire a fresh id. */
+        /* A hole can acquire a fresh id. */
         | None => Info.ancestors_of(info)
         };
       let root =

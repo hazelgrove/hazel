@@ -1317,6 +1317,28 @@ let static_error_tests = (
       },
     ),
     test_case(
+      "a member replacement checks every inserted sibling",
+      `Quick,
+      () => {
+        let replace = (members): Action.Structural.t =>
+          Update(BindingClause, "m/x", members);
+        let code = "let m = {let x = 1; let y = 2} in m";
+        List.iter(
+          ["let x = true + 1; let z = 2", "let z = 2; let x = true + 1"],
+          ~f=members =>
+          expect_static_error(code, replace(members))
+        );
+        check_rendered(
+          "the following member can still need repair",
+          "let m = { let x = true; let z = 2; let y = x + 1} in m",
+          apply_and_render(
+            "let m = {let x = 1; let y = x + 1} in m",
+            replace("let x = true; let z = 2"),
+          ),
+        );
+      },
+    ),
+    test_case(
       "a clause checks every header up to the preserved continuation",
       `Quick,
       () => {
