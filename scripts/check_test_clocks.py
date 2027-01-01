@@ -37,6 +37,8 @@ ALLOWED = {
     # The page's timers are played back by the test.
     ("test/Test_LoadTimeline.re", "var setInterval = function (f) { ticks.push(f); return f; };"),
     ("test/Test_LoadTimeline.re", "var setTimeout = function (f) { timeouts.push(f); };"),
+    # The worker slices are delivered synchronously by the test.
+    ("test/Test_LiveDrawers.re", '("setTimeout", Js.Unsafe.eval_string("(f => f())")),'),
 }
 
 

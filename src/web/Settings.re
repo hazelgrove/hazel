@@ -164,7 +164,7 @@ module Model = {
 module Store = {
   exception Unsupported_format(string);
 
-  let version = "2";
+  let version = "3";
   let reject = () =>
     raise(
       Unsupported_format(
