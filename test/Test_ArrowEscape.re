@@ -220,17 +220,15 @@ let tests = (
               ctrl: Down,
             }
           };
-        let same = (a: CodeEditable.View.key_dispatch, b) =>
-          switch (a, b) {
-          | (Copy, `Copy)
-          | (Cut, `Cut)
-          | (NothingSelected, `NothingSelected) => true
-          | (
-              Copy | Cut | NothingSelected | Escape(_) | Paste | Action(_) |
-              Ignore,
-              _,
-            ) =>
-            false
+        let dispatch_name = (d: CodeEditable.View.key_dispatch) =>
+          switch (d) {
+          | Copy => "Copy"
+          | Cut => "Cut"
+          | NothingSelected => "NothingSelected"
+          | Escape(_) => "Escape"
+          | Paste => "Paste"
+          | Action(_) => "Action"
+          | Ignore => "Ignore"
           };
         let expect = (label, z, copy, cut) =>
           List.iter(
@@ -240,15 +238,14 @@ let tests = (
                   ~f=
                     ((name, expected)) =>
                       check(
-                        bool,
+                        string,
                         label ++ ": " ++ name,
-                        true,
-                        same(
+                        dispatch_name(expected),
+                        dispatch_name(
                           CodeEditable.View.dispatch_key(
                             model_of(z),
                             clipboard_key(name, sys),
                           ),
-                          expected,
                         ),
                       ),
                   [("c", copy), ("x", cut)],
@@ -259,12 +256,12 @@ let tests = (
           ~f=
             program => {
               let z = zipper(program);
-              expect(program, z, `NothingSelected, `NothingSelected);
+              expect(program, z, NothingSelected, NothingSelected);
               expect(
                 program ++ ", all selected",
                 Test_Editing.perform(z, [Select(All)]),
-                `Copy,
-                `Cut,
+                Copy,
+                Cut,
               );
             },
           ["¦678", "6¦78", "678¦", "(1, ¦2)", "1 +¦ 2"],
@@ -282,8 +279,8 @@ let tests = (
         expect(
           "TyDi completion buffer",
           tydi_z,
-          `NothingSelected,
-          `NothingSelected,
+          NothingSelected,
+          NothingSelected,
         );
         let llm_z =
           Test_Editing.perform(zipper("¦ + 2"), [Buffer(Set(LLM("1")))]);
@@ -297,8 +294,8 @@ let tests = (
         expect(
           "LLM completion buffer",
           llm_z,
-          `NothingSelected,
-          `NothingSelected,
+          NothingSelected,
+          NothingSelected,
         );
       },
     ),
