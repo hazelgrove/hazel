@@ -137,32 +137,16 @@ let needs_space =
 let space = () => Piece.secondary(Secondary.mk_space(Id.mk()));
 
 /* Last/first token and shard index of a piece, textually */
-let last_shard = (p: Piece.t): option((Id.t, int, Token.t)) =>
+let edge_shard = (edge, p: Piece.t): option((Id.t, int, Token.t)) =>
   switch (p) {
   | Tile(t) =>
-    switch (List.last(t.shards), List.last(Tile.effective_label(t))) {
-    | (Some(shard), Some(tok)) => Some((t.id, shard, tok))
-    | (None, None)
-    | (None, Some(_))
-    | (Some(_), None) => None
-    }
+    Option.map(edge(t.shards), ~f=i => (t.id, i, Tile.token(t, i)))
   | Grout(_)
   | Secondary(_)
   | Projector(_) => None
   };
-let first_shard = (p: Piece.t): option((Id.t, int, Token.t)) =>
-  switch (p) {
-  | Tile(t) =>
-    switch (List.hd(t.shards), List.hd(Tile.effective_label(t))) {
-    | (Some(shard), Some(tok)) => Some((t.id, shard, tok))
-    | (None, None)
-    | (None, Some(_))
-    | (Some(_), None) => None
-    }
-  | Grout(_)
-  | Secondary(_)
-  | Projector(_) => None
-  };
+let last_shard = edge_shard(List.last);
+let first_shard = edge_shard(List.hd);
 let last_token = (p: Piece.t): option(Token.t) =>
   Option.map(last_shard(p), ~f=((_, _, tok)) => tok);
 let first_token = (p: Piece.t): option(Token.t) =>
