@@ -226,6 +226,8 @@ and path_step('a) =
    entry is what is known of it. */
 and hidden('a) = {
   name: TyVar.t,
+  /* [name] is [Thing.name] of it. */
+  thing: Thing.t,
   typ: typ_t('a),
   known: known('a),
 }
@@ -605,10 +607,11 @@ and map_typ_annotation: 'a 'b. ('a => 'b, typ_t('a)) => typ_t('b) = (f, e) => {
       | Path(Narrow(p, t)) =>
         Path(Narrow(map_typ_annotation(f, p), map_typ_annotation(f, t)))
       | Path(This) => Path(This)
-      | Path(Hidden({ name, typ, known })) =>
+      | Path(Hidden({ name, thing, typ, known })) =>
         Path(
           Hidden({
             name,
+            thing,
             typ: map_typ_annotation(f, typ),
             known: map_known(map_typ_annotation(f), known),
           }),
