@@ -177,6 +177,7 @@ let parse_table_tests = {
                 false,
                 has_invalid_typ(cell_a),
               );
+            /* Only a single pair of cells matches the written row. */
             | _ => fail("expected 1x2 table for: " ++ program)
             };
           },
