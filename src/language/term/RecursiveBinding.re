@@ -107,7 +107,7 @@ let is_fun = (e: TermBase.Exp.t) => {
 let rec has_function = e =>
   switch (definition_head(e).term) {
   | Tuple(es) => List.exists(es, ~f=e => has_function(TupleEntry.value(e)))
-  /* A single definition. */
+  /* Only tuples collect definitions. is_fun classifies every other head. */
   | _ => is_fun(e)
   };
 
@@ -130,6 +130,9 @@ let map_eager = (~delayed=ignore, ~leaf, ~changed, def) => {
     | Asc(inner, ty) => wrap(Asc(go(inner), ty))
     | Dot(inner, label) => wrap(Dot(go(inner), label))
     | Tuple(es) => wrap(Tuple(List.map(es, ~f=TupleEntry.map(go))))
+    /* A list evaluates each entry but leaves function bodies delayed,
+       just like a tuple. Keep the same boundary when sharing leaves. */
+    | ListLit((xs,ty)) => wrap(ListLit((List.map(xs, ~f=go),ty)))
     /* Only functions delay their bodies. */
     | _ when is_fun(e) =>
       delayed(e);
@@ -145,71 +148,66 @@ let map_eager = (~delayed=ignore, ~leaf, ~changed, def) => {
   go(def);
 };
 
-let possible = (arity, def) =>
+let rec possible = (arity, def) =>
   switch (arity, definition_head(def).term) {
+  /* A singleton label may be supplied by either side. The exact
+     correspondence of the binders is checked by functions below. */
+  | (Some(1), Tuple(_)) => has_function(def)
+  | (Some(_), Tuple([e])) => possible(arity,TupleEntry.value(e))
   | (Some(n), Tuple(es)) => n == List.length(es) && has_function(def)
   | (Some(1), _) => is_fun(def)
-  /* Other patterns cannot unpack this group. */
+  /* Only a literal tuple shows which of several names is a function.
+     A pattern with no candidate arity cannot bind a recursive group. */
   | _ => false
   };
 
 /* Before elaboration a written product can supply missing pattern labels.
    Reuse tuple matching and never replace a written label. */
-let rec product = (ty: TermBase.Typ.t) =>
-  switch (ty.term) {
-  | Prod(ts) => Some(ts)
-  | Parens(t)
-  | Projector(_, t) => product(t)
-  /* Other written types give no visible entries. */
-  | _ => None
+let product = (~lookup, ty) => {
+  let rec go = (seen, ty: TermBase.Typ.t) =>
+    switch (ty.term) {
+    | Prod(ts) => Some(ts)
+    | Parens(t) | Projector(_,t) => go(seen,t)
+    | Var(x) when !List.mem(seen,x,~equal=TyVar.equal) =>
+      Option.bind(lookup(x), ~f=go([x,...seen]))
+    /* Unresolved names, alias cycles and other heads provide no fields. */
+    | _ => None
+    };
+  go([],ty);
+};
+
+let labels = (~lookup, expected, ps) =>
+  switch (Option.bind(expected,~f=product(~lookup))) {
+  | Some(ts) when List.length(ts) == List.length(ps) =>
+    let ts = TupleEntry.arrange(~place=TupleEntry.term_claim,~entry=TupleEntry.type_claim,ps,ts);
+    List.map2_exn(ps,ts,~f=(p,t) => {
+      let p = Option.value_map(TupleEntry.known_label_name(t),~default=p,~f=l => TupleEntry.with_inferred_label(l,p));
+      (p,Some(TupleEntry.value(t)));
+    });
+  /* Without a matching product the pattern has only its written labels. */
+  | Some(_) | None => List.map(ps,~f=p => (p,None))
   };
 
-let labels = (p, ps) =>
-  switch (Pat.strip_wrappers(p).term) {
-  | Asc(_, ty) =>
-    switch (product(ty)) {
-    | Some(ts) when List.length(ts) == List.length(ps) =>
-      let ts =
-        TupleEntry.arrange(
-          ~place=TupleEntry.term_claim,
-          ~entry=TupleEntry.type_claim,
-          ps,
-          ts,
-        );
-      List.map2_exn(ps, ts, ~f=(p, t) =>
-        Option.value_map(TupleEntry.known_label_name(t), ~default=p, ~f=l =>
-          TupleEntry.with_inferred_label(l, p)
-        )
-      );
-    | _ => ps
-    }
-  | _ => ps
-  };
-
-/* Match by the same label claims as tuple checking, at every depth. */
-let rec functions = (p, def) =>
-  switch (Pat.unannotated(p).term, definition_head(def).term) {
-  | (Tuple(ps), Tuple(es)) when List.length(ps) == List.length(es) =>
-    let ps = labels(p, ps);
-    let es =
-      TupleEntry.arrange(
-        ~place=TupleEntry.term_claim,
-        ~entry=TupleEntry.term_claim,
-        ps,
-        es,
-      );
-    List.concat(
-      List.map2_exn(ps, es, ~f=(p, e) =>
-        functions(TupleEntry.value(p), TupleEntry.value(e))
-      ),
-    );
-  /* Either side may be lifted into the other's singleton. */
-  | (Tuple([p]), _) => functions(TupleEntry.value(p), def)
-  | (_, Tuple([e])) => functions(p, TupleEntry.value(e))
-  | (Var(x), _) when is_fun(def) => [(x, definition_head(def))]
+/* Pair fields in the inferred order and carry each field's expected
+   type down to the next pattern, where a local annotation takes over. */
+let rec functions = (~lookup, ~expected=None, p, def) => {
+  let recur = functions(~lookup);
+  switch (Pat.strip_wrappers(p).term, definition_head(def).term) {
+  | (Asc(p,ty),_) => recur(~expected=Some(ty),p,def)
+  | (Tuple(ps),Tuple(es)) when List.length(ps)==List.length(es) =>
+    let ps = labels(~lookup,expected,ps);
+    let es = TupleEntry.arrange(~place=TupleEntry.term_claim,~entry=TupleEntry.term_claim,List.map(ps,~f=fst),es);
+    List.concat(List.map2_exn(ps,es,~f=((p,expected),e) =>
+      recur(~expected,TupleEntry.value(p),TupleEntry.value(e))));
+  | (Tuple([p]),_) =>
+    let (_,expected) = List.hd_exn(labels(~lookup,expected,[p]));
+    recur(~expected,TupleEntry.value(p),def);
+  | (_,Tuple([e])) => recur(~expected,p,TupleEntry.value(e))
+  | (Var(x),_) when is_fun(def) => [(x,definition_head(def))]
   /* Wildcards and unmatched or non-function entries bind no recursive name. */
   | _ => []
   };
+};
 
 type group = {
   functions: list((string, TermBase.Exp.t)),
@@ -217,7 +215,7 @@ type group = {
   delayed: list(TermBase.Exp.t),
 };
 
-let group = (p, def) => {
+let group = (~lookup=_ => None, p, def) => {
   let plain = ref([]);
   let delayed = ref([]);
   ignore(
@@ -233,7 +231,7 @@ let group = (p, def) => {
     ),
   );
   {
-    functions: functions(p, def),
+    functions: functions(~lookup,p, def),
     plain: plain^,
     delayed: delayed^,
   };

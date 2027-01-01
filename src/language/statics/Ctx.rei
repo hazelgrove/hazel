@@ -132,10 +132,10 @@ let normal_scope: t => list(entry);
 let scope_of: (t, list(TyVar.t)) => list(entry);
 /* [retail(~from, ~onto)] maps a ctx that extends [from] (physically: a ctx some
    analysis consed onto its entries) to [onto] extended by the same entries, and
-   anything else to None. It is for repairing every ctx of an analyzed subtree
+   contexts extending [preserve] to themselves. Anything else gives None. It is for repairing every ctx of an analyzed subtree
    at once, so the rebuilt ctxs are memoized and shared: mapping them all
    costs the number of distinct prefix cells, not the sum of their lengths. */
-let retail: (~from: t, ~onto: t, t) => option(t);
+let retail: (~from: t, ~onto: t, ~preserve: t=?, unit, t) => option(t);
 
 let lookup_tvar_entry: (t, TyVar.t) => option(tvar_entry);
 let lookup_tvar: (t, TyVar.t) => option(kind);

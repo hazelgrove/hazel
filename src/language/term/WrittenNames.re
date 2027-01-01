@@ -20,7 +20,8 @@ type binding = {
   site: option(TyVar.t),
   sibling: option(int),
   member: option(saved),
-  sum: option(T.t),
+  /* A type alias body or the sum which declared a constructor. */
+  definition: option(T.t),
   change: ref(bool),
   mutable mentioned: bool,
   label: string,
@@ -180,7 +181,7 @@ let apart =
       if (!write) {
         variables := [x, ...variables^];
       };
-    let bind = (~member=?, ~sibling=?, ~site=?, ~label=?, ~sum=?, name) => {
+    let bind = (~member=?, ~sibling=?, ~site=?, ~label=?, ~definition=?, name) => {
       /* A pending binder's private name is never a name in the
          print. Do not let it displace an alias between two steps. */
       if (Option.for_all(label, ~f=String.equal(TyVar.written(name)))) {
@@ -217,7 +218,7 @@ let apart =
         member,
         site,
         sibling,
-        sum,
+        definition,
         change,
         mentioned: false,
         text,
@@ -338,7 +339,7 @@ let apart =
           | Variant(x, _, _) =>
             add_value(
               scope,
-              bind(~member, ~label=x, ~sum, TyVar.at(x, Builtin)),
+              bind(~member, ~label=x, ~definition=sum, TyVar.at(x, Builtin)),
             )
           | BadEntry(_) => scope
           }
@@ -407,12 +408,12 @@ let apart =
     };
     /* The head is in scope in the definition and below the item. The
        parameters belong to the definition alone. */
-    let declaration = (~member=?, ~sibling=?, scope, tp: TPat.t) => {
+    let declaration = (~member=?, ~sibling=?, ~definition=?, scope, tp: TPat.t) => {
       let rec head = (tp: TPat.t) =>
         switch (tp.term) {
         | Var(x) =>
           let site = TyVar.named_at(x, TPat.rep_id(tp));
-          let b = bind(~member?, ~sibling?, ~site, x);
+          let b = bind(~member?, ~sibling?, ~definition?, ~site, x);
           let below = add(scope, b);
           (below, below, TPat.rename(TyVar.of_written(b.text), tp));
         | Param(p, ps) =>
@@ -699,9 +700,14 @@ let apart =
       (below, p);
     }
     and definition = (~item=?, ~member=?, scope, p, d) => {
+      let alias = x =>
+        switch (lookup(None,x,Map.find_multi(scope.types,TyVar.written(x)))) {
+        | Some(b) => b.definition
+        | None => Option.bind(ctx,~f=ctx => Ctx.lookup_alias(ctx,x))
+        };
       let group =
         RecursiveBinding.possible(Pat.get_num_of_vars(p), d)
-          ? Some(RecursiveBinding.group(p, d)) : None;
+          ? Some(RecursiveBinding.group(~lookup=alias,p, d)) : None;
       let inside = ref(scope);
       let bound = bs =>
         Option.iter(group, ~f=g =>
@@ -867,7 +873,7 @@ let apart =
       | Some(e) => e
       | None =>
         switch (visible(scope, x), ctx) {
-        | ([b, ..._], _) => Option.exists(b.sum, ~f=same) ? body : restore()
+        | ([b, ..._], _) => Option.exists(b.definition, ~f=same) ? body : restore()
         | ([], None) => body
         | ([], Some(ctx)) =>
           /* Compare the family while it is still polymorphic. Two
@@ -989,7 +995,7 @@ let apart =
         );
         wrap(TypFun(tp, body, n));
       | TyAlias(tp, def, body) =>
-        let (below, inside, tp) = declaration(scope, tp);
+        let (below, inside, tp) = declaration(~definition=def,scope, tp);
         let member = empty();
         let below = constructors(below, member, def);
         outside(
@@ -1051,7 +1057,7 @@ let apart =
           }: Mod.t,
         );
       | ModType(tp, def) =>
-        let (below, inside, tp) = declaration(~member, scope, tp);
+        let (below, inside, tp) = declaration(~definition=def,~member, scope, tp);
         let below = constructors(below, member, def);
         (
           below,

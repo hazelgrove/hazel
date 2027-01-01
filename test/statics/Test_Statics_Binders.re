@@ -492,6 +492,7 @@ let groups = rs => {
     | 1 => ("((x, f), g)", (v => pair(pair(v, f), g)))
     | _ => ("(f, x, g)", (v => "( " ++ f ++ ", " ++ v ++ ", " ++ g ++ ")"))
     };
+  let pattern = pick([pattern, "(outer=" ++ pattern ++ ")", "(outer=(inner=" ++ pattern ++ "))"],rs);
   let calls = pair("f(2)", "g(1)");
   let all = pair(calls, "x");
   let mixed = (v, body) => outer ++ let_(pattern, rhs(v), body);
@@ -524,6 +525,32 @@ let group_law = (name, holds) =>
 let tests = (
   "Statics.Binders",
   List.concat([
+    [Alcotest.test_case("An alias supplies the recursive name in a source type", `Quick, () => {
+      let seen = ref([]);
+      let f_typ = (ctx, ty: Typ.t) => {
+        switch (ty.term) {
+        | Atom(Bool) =>
+          seen := [List.filter(["f","x"],~f=name => Option.is_some(Ctx.lookup_var(ctx,name))), ...seen^]
+        /* Only the annotation in the function is Bool. */
+        | _ => ()
+        };
+        ty;
+      };
+      let f_decl = (ctx,tp,def) => {
+        let (head,params) = Typ.head_and_params(tp);
+        let (_,below) = Typ.bind_alias(ctx,head,~params);
+        (below,tp,def);
+      };
+      let program = AtOnce.exp("type T = (a=Int -> Int,b=Int) in let (f,x) : T = (b=9,a=fun n -> if (true : Bool) then 1 else f(n)) in f");
+      ignore(Typ.map_types_in_exp({f_typ,f_decl,f_binder:(ctx,_) => ctx},Ctx.empty,program));
+      Alcotest.(check(list(list(string)), "only the function enters scope",[["f"]],seen^));
+    })],
+    [Alcotest.test_case("Source grouping follows nested type labels", `Quick, () =>
+       switch (AtOnce.exp("let ((f,x),y) : ((a=Int -> Int,b=Int),Int) = ((b=9,a=fun n -> f(n)),0) in f").term) {
+       | Let(p,d,_) => Alcotest.(check(list(string), "recursive names",["f"], List.map(RecursiveBinding.group(p,d).functions, ~f=fst)))
+       /* Only the source let exposes both inputs to grouping. */
+       | _ => Alcotest.fail("expected let")
+       })],
     group_law(
       "A plain edit preserves the functions and their marks",
       plain_edit,

@@ -354,6 +354,14 @@ let tests = (
   "Evaluator.Fixpoints",
   runs_where_open
   @ [
+    test_case("A call still reaches the function shadowed by a plain sibling", `Quick, () =>
+      parse_and_evaluate_test("8","let fg = fun _ -> 8 in let (f,fg) = (fun _ -> fg(1),2) in f(0)")),
+    test_case("A label around a pair preserves recursion", `Quick, () =>
+      parse_and_evaluate_test("1","let f = fun _ -> 8 in let (a=(f,x)) = (fun n -> if n < 1 then 1 else f(n - 1),2) in f(1)")),
+    test_case("Nested labels preserve recursion", `Quick, () =>
+      parse_and_evaluate_test("1","let f = fun _ -> 8 in let (a=(b=f)) = fun n -> if n < 1 then 1 else f(n - 1) in f(1)")),
+    test_case("A projected function and delayed list item see the recursive name", `Quick, () =>
+      parse_and_evaluate_test("2","let f = (a=(fun n -> if n == 0 then 0 else 1 + f(n - 1)), b=[fun x -> f(x)]).a in f(2)")),
     test_case("A singleton label keeps the recursive call local", `Quick, () =>
       parse_and_evaluate_test(
         "0",

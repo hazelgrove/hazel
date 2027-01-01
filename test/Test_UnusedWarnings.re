@@ -372,6 +372,8 @@ module Mentions = {
 let tests = (
   "Unused Variable Warnings",
   [
+    check_unused("An unnamed function can use a sibling","let (f, _) = (fun _ -> 2, fun _ -> f(0)) in 1", []),
+    check_unused("A function in a list can use a sibling","let (f, _) = (fun _ -> 2, [fun _ -> f(0)]) in 1", []),
     check_unused(
       "A function in a larger tuple uses the recursive name",
       "let (f,x) = (fun _ -> 2,(a=fun _ -> f(0), b=1)) in x.a(0)",

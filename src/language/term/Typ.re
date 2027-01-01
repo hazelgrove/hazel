@@ -2080,6 +2080,21 @@ type in_exp = {
 let map_types_in_exp =
     ({ f_typ, f_binder, f_decl }: in_exp, ctx: Ctx.t, exp: TermBase.Exp.t)
     : TermBase.Exp.t => {
+  /* These name-only contexts keep local declarations abstract. Remember
+     their written bodies by binding site for source tuple labels. */
+  let aliases = ref(Id.Map.empty);
+  let f_decl = (ctx,tp,def) => {
+    let (below,tp,def) = f_decl(ctx,tp,def);
+    Option.iter(TPat.tyvar_of_utpat(tp),~f=x =>
+      Option.iter(Ctx.lookup_tvar_id(below,x),~f=id =>
+        aliases := Id.Map.set(aliases^,~key=id,~data=def)));
+    (below,tp,def);
+  };
+  let lookup = (ctx,x) =>
+    switch (Option.bind(Ctx.lookup_tvar_id(ctx,x),~f=Id.Map.find(aliases^))) {
+    | Some(_) as ty => ty
+    | None => Ctx.lookup_alias(ctx,x)
+    };
   let rec go = (ctx, exp) =>
     TermBase.Exp.map_term(
       ~f_exp=node(ctx),
@@ -2262,7 +2277,7 @@ let map_types_in_exp =
       let (below, p) = pat(ctx, p);
       let def =
         if (RecursiveBinding.possible(Pat.get_num_of_vars(p), def)) {
-          let group = RecursiveBinding.group(p, def);
+          let group = RecursiveBinding.group(~lookup=lookup(ctx),p, def);
           let inside =
             keep_values_written(ctx, List.map(group.functions, ~f=fst));
           TermBase.Exp.map_term(

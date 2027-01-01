@@ -1586,6 +1586,7 @@ and uexp_to_info_map_core =
             let g = RecursiveBinding.group(pattern.elab_term, def);
             Option.some_if(
               !List.is_empty(g.plain)
+              || List.length(g.delayed) > 1
               || List.length(Lazy.force(bound)) != 1
               || List.is_empty(g.functions),
               g,
@@ -1792,7 +1793,9 @@ and uexp_to_info_map_core =
         CoCtx.has_any(def_info.co_ctx, Pat.bound_vars(p))
         || Lazy.force(names_binders);
       let* () = !mentions_binders || Lazy.force(same_binders) ? Some() : None;
-      let retail = Ctx.retail(~from=probe_ctx, ~onto);
+      /* Eager leaves were analyzed in ctx. Their contexts already
+         have the right tail, even underneath nested binders. */
+      let retail = Ctx.retail(~from=probe_ctx, ~onto, ~preserve=ctx, ());
       let* m =
         Id.Map.fold(
           m_def,
