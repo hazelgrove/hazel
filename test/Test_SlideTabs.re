@@ -959,7 +959,7 @@ let collect = () =>
 
 /* Both saves touch the list, but only one touches the slide that
    another tab then edits. The other addition must still replay. */
-let independent_lists = () =>
+let independent_lists = edit_before_add =>
   DB.run(() => {
     let first = Work.make(3, 2);
     Work.save(first);
@@ -975,14 +975,24 @@ let independent_lists = () =>
     };
     DB.hold(0);
     let save = SlideStore.save_current(~autosave=true, Scratch);
-    save(both);
     let mine = Work.type_key(first);
     let here: SlideDeck.t = {
       current: 0,
       slides: [mine, second],
     };
-    save(here);
-    HazelDB.kv_journal(() => save(here));
+    if (edit_before_add) {
+      let from: SlideDeck.t = {
+        current: 0,
+        slides: [mine],
+      };
+      let added = SlideDeck.append(from, second);
+      SlideStore.save_left(Scratch, ~from, added);
+      HazelDB.kv_journal(() => save(added));
+    } else {
+      save(both);
+      save(here);
+      HazelDB.kv_journal(() => save(here));
+    };
     DB.hold(-1);
     let winner =
       Ref.set_temporarily(
@@ -1347,9 +1357,14 @@ let tests = (
       roster_case(~chat=true, true)
     ),
     Alcotest.test_case(
-      "a stale slide leaves an unrelated addition recoverable",
+      "a stale slide leaves an unrelated addition recoverable", `Quick, () =>
+      independent_lists(false)
+    ),
+    Alcotest.test_case(
+      "a pending edit on the slide being left cannot veto an addition",
       `Quick,
-      independent_lists,
+      () =>
+      independent_lists(true)
     ),
     Alcotest.test_case(
       "a bad stepper result leaves the program intact",

@@ -603,21 +603,32 @@ let save_selected =
 let save_current = (~autosave, mode, model) =>
   save_selected(~autosave, mode, model);
 
-let save_left = (mode: mode, ~from: SlideDeck.t, to_: SlideDeck.t): unit =>
-  HazelDB.kv_batch(() => {
-    let left_unsaved =
-      Store.off_screen_unsaved(
-        ~from=(from.current, from.slides),
-        (to_.current, to_.slides),
+let save_left = (mode: mode, ~from: SlideDeck.t, to_: SlideDeck.t): unit => {
+  let left = SlideDeck.current(from);
+  let left_unsaved =
+    Store.off_screen_unsaved(
+      ~from=(from.current, from.slides),
+      (to_.current, to_.slides),
+    );
+  let changed =
+    !
+      List.equal(
+        (a: Slide.t, b: Slide.t) => String.equal(a.name, b.name),
+        from.slides,
+        to_.slides,
       );
-    /* Renames, additions and deletions (including undo) change what
-       the roster points to. Save both sides of that change together. */
-    if (!
-          List.equal(
-            (a: Slide.t, b: Slide.t) => String.equal(a.name, b.name),
-            from.slides,
-            to_.slides,
-          )) {
+  /* A slide carried unchanged into the new deck can have an edit
+     awaiting autosave. A conflict on that edit must not veto an
+     independent addition when the journal is replayed. */
+  let left_unsaved =
+    if (changed && List.mem(left_unsaved, left, ~equal=phys_equal)) {
+      save_current(~autosave=false, mode, from);
+      List.filter(left_unsaved, ~f=s => !phys_equal(s, left));
+    } else {
+      left_unsaved;
+    };
+  HazelDB.kv_batch(() => {
+    if (changed) {
       save_selected(
         ~initial=SlideDeck.names(from),
         ~autosave=false,
@@ -636,13 +647,13 @@ let save_left = (mode: mode, ~from: SlideDeck.t, to_: SlideDeck.t): unit =>
     List.iter(left_unsaved, ~f=save_slide(~autosave=false, mode));
     /* Undo can go back to before the slide was first opened: its placeholder
        will be hydrated from the store. */
-    let left = SlideDeck.current(from);
     if (List.exists(to_.slides, ~f=sp =>
           sp.dormant && String.equal(sp.name, left.name)
         )) {
       save_slide(~autosave=false, mode, left);
     };
   });
+};
 
 let load_slide = (~settings, mode: mode, name: string): Slide.t => {
   let code = editor => {
