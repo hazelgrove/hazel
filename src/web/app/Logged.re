@@ -30,39 +30,57 @@ module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = History.Update.t;
 
-  /* Import recreates Scratch and Documentation slides with fresh IDs.
-     Direct commands with no chat ID came from the panel visible at this step.
-     Replies and worker callbacks must keep their original ownership. */
+  /* Only direct commands without a session-specific target can be replayed
+     on a recreated slide. Decide this for each new panel action. */
+  let replay_on_panel = (command: Agent.Update.Action.t) =>
+    switch (command) {
+    | LoadTimelineSegment(_)
+    | RestoreOriginal
+    | LoadSegmentIntoEditor(_)
+    | SetActiveTimelineNode(_)
+    | SetToolEnabled(_)
+    | SetToolsInCategoryEnabled(_)
+    | ToggleToolsViewExpanded(_)
+    | StopAgenticLoop
+    | ChatSystemAction(
+        NewChat(_) | SwitchScreen(_) | SaveTextBoxContent(_) |
+        SlashMenuAdjustSelection(_),
+      ) =>
+      true
+    | ChatSystemAction(SwitchChat(_) | DeleteChat(_) | ChatAction(_))
+    | SendMessage(_)
+    | DispatchSend(_)
+    | HandleLLMResponse(_)
+    | HandleCompactionLLMReply(_)
+    | HandleChatNamingResponse(_)
+    | ApiErrorResponse(_)
+    | RetryApiError(_)
+    | DoRetryApiSend(_)
+    | RetryEmptyResponse(_)
+    | RequestForcedCompaction(_)
+    | FlushPendingSend(_)
+    | RunSlashCommandCost(_)
+    | RunSlashCommandHelp(_)
+    | RunSlashCommandShowKey(_)
+    | RunSlashCommandFetchCredits(_)
+    | RunSlashCommandFetchUsage(_)
+    | AppendSlashCommandOutput(_)
+    | StreamDelta(_) => false
+    };
+
   let replay_action = (editors: Editors.Model.t, action: t): t =>
     switch (editors, action) {
     | (
         Scratch(_) | Documentation(_),
-        Editors(
-          Scratch(
-            AgentAction(
-              _,
-              (
-                LoadTimelineSegment(_) | RestoreOriginal |
-                LoadSegmentIntoEditor(_) |
-                SetActiveTimelineNode(_) |
-                SetToolEnabled(_) |
-                SetToolsInCategoryEnabled(_) |
-                ToggleToolsViewExpanded(_) |
-                StopAgenticLoop |
-                ChatSystemAction(
-                  NewChat(_) | SwitchScreen(_) | SaveTextBoxContent(_) |
-                  SlashMenuAdjustSelection(_),
-                )
-              ) as command,
-            ),
-          ),
-        ),
-      ) =>
+        Editors(Scratch(AgentAction(_, command))),
+      )
+        when replay_on_panel(command) =>
       switch (AgentView.availability(editors)) {
       | Available(target) => Editors(target.action(command))
       | Excluded(_) => action
       }
-    /* Chat and request IDs belong to the original session. */
+    /* Only Scratch agent commands on Scratch or Documentation slides can
+       use the visible panel to replace a session-local slide ID. */
     | _ => action
     };
 
