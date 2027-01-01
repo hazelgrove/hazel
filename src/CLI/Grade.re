@@ -178,29 +178,15 @@ let prepare_grade = (seen, (id, raw)) => {
     exit(1);
   };
   let grade =
-    switch (spec, Store.decode_exercise(raw)) {
-    | (Web.Exercise.Code(s), Some(Model.PCode(p))) => (
-        () => grade_code_exercise(s, p)
-      )
-    | (Web.Exercise.Derivation(s), Some(Model.PDerivation(p))) => (
+    switch (
+      Store.decode_exercise(raw) |> Option.bind(~f=Model.match_answer(spec))
+    ) {
+    | Some(CodeAnswer(s, p)) => (() => grade_code_exercise(s, p))
+    | Some(DerivationAnswer(s, p)) => (
         () => grade_derivation_exercise(s, p)
       )
-    | (Web.Exercise.Theorem(s), Some(Model.PTheorem(p))) => (
-        () => grade_theorem_exercise(s, p)
-      )
-    | (
-        Web.Exercise.Code(_),
-        None | Some(Model.PDerivation(_) | Model.PTheorem(_)),
-      )
-    | (
-        Web.Exercise.Derivation(_),
-        None | Some(Model.PCode(_) | Model.PTheorem(_)),
-      )
-    | (
-        Web.Exercise.Theorem(_),
-        None | Some(Model.PCode(_) | Model.PDerivation(_)),
-      ) =>
-      refuse("exercise " ++ name)
+    | Some(TheoremAnswer(s, p)) => (() => grade_theorem_exercise(s, p))
+    | None => refuse("exercise " ++ name)
     };
   (
     Id.Set.add(seen, id),
