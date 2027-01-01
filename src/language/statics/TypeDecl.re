@@ -315,6 +315,8 @@ let rec argument = (ctx: Ctx.t, input, x) => {
         /* The expression judgement reports an unrepresentable integer. */
         | Error(_) => x
         };
+      /* No label or integer conversion applies outside product and integer
+         arguments. */
       | _ => x
       }
     };
