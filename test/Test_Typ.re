@@ -4193,6 +4193,8 @@ let normalize_tests = (
           check(typ, "Y refers to X", x, via_y);
           switch (Typ.names_of(via_y)) {
           | [{ name, args: [] }] => check(typ, "the alias", y, name)
+          /* Exactly one unapplied name must survive. Any other result
+             violates the scope rule. */
           | _ => fail("only Y should name this occurrence")
           };
         | _ => fail("expected a recursive pair")
