@@ -77,7 +77,7 @@ module Persist: {
   let hydrate_current: (~settings: 'a, string, Model.t) => Model.t;
   let export_all:
     (string, ~default_names: list(string), ~default_current: int) => string;
-  let import_all: (string, string) => unit;
+  let import_all: (string, Model.persistent) => unit;
 };
 /* Opens the text of a share link, without writing over any scratchpad. */
 let add_shared:

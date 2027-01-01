@@ -32,7 +32,11 @@ let mk_all = (~core_settings, ~instructor_mode, ~log) => {
       ~default_names=doc_names,
       ~default_current=doc_current,
     );
-  let configuration = ConfigurationMode.StoreConfig.export();
+  /* A stored configuration may contain an unreadable editor. Export the
+     configuration Hazel loads so this submission can be opened again. */
+  let configuration =
+    ConfigurationMode.StoreConfig.load()
+    |> ConfigurationMode.StoreConfig.serialize;
   let tutorial =
     TutorialsMode.Store.export(~settings=core_settings, ~instructor_mode);
   let exercise =
@@ -65,6 +69,14 @@ let import_all =
   let all = parse_all(data);
   /* The JSON holds these sections as strings. Check the embedded editor
      formats before any part of the submission replaces saved work. */
+  let optional = (decode, data) =>
+    String.is_empty(data)
+      ? None : Some(Updated.decode_sexp_import(decode, data));
+  let slides = ScratchMode.Model.persistent_of_sexp;
+  let scratch = Updated.decode_sexp_import(slides, all.scratch);
+  let documentation = optional(slides, all.documentation);
+  let configuration =
+    optional(ConfigurationMode.StoreConfig.t_of_sexp, all.configuration);
   let exercise =
     Updated.decode_sexp_import(
       ExercisesMode.Store.exercise_export_of_sexp,
@@ -79,13 +91,9 @@ let import_all =
   let settings = Settings.Store.load();
   ExplainThisModel.Store.import(all.explainThisModel);
   let instructor_mode = settings.instructor_mode;
-  ScratchMode.Persist.import_all("scratch", all.scratch);
-  if (!String.equal(all.documentation, "")) {
-    ScratchMode.Persist.import_all("doc", all.documentation);
-  };
-  if (!String.equal(all.configuration, "")) {
-    ConfigurationMode.StoreConfig.import(all.configuration);
-  };
+  ScratchMode.Persist.import_all("scratch", scratch);
+  Option.iter(documentation, ~f=ScratchMode.Persist.import_all("doc"));
+  Option.iter(configuration, ~f=ConfigurationMode.StoreConfig.save);
   ExercisesMode.Store.import(
     ~settings,
     exercise,

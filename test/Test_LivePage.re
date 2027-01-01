@@ -387,7 +387,9 @@ let live_state_outlives_the_page = {
       let tutorial = Lazy.force(start);
       let start = waiting ? Lazy.force(waiting_start) : tutorial;
       HazelDB.kv_clear();
-      ScratchMode.Persist.import_all("doc", Lazy.force(empty_slide));
+      Lazy.force(empty_slide)
+      |> Updated.decode_sexp_import(ScratchMode.Model.persistent_of_sexp)
+      |> ScratchMode.Persist.import_all("doc");
       CrashHandling.last_known_good := Some(start.model);
       let check_step = ((before, drawn), step) => {
         let after = run(step, before);
@@ -602,10 +604,10 @@ let rejected_imports = () => {
     ...Haz3lcore.PersistentZipper.of_text("1"),
     format: 1,
   };
+  let editor =
+    CellEditor.Model.from_persistent_zipper(~root=Exp, unsupported);
   let scratch =
-    CellEditor.Model.from_persistent_zipper(~root=Exp, unsupported)
-    |> CellEditor.Model.sexp_of_persistent
-    |> Sexplib.Sexp.to_string;
+    editor |> CellEditor.Model.sexp_of_persistent |> Sexplib.Sexp.to_string;
   rejected("submission", Globals(FinishImportAll(Some(file))));
   rejected("log", Globals(Log(FinishImport(Some(file)))));
   rejected(
@@ -627,12 +629,14 @@ let rejected_imports = () => {
       slides(),
     );
   };
+  let unsupported_format =
+    String.substr_replace_first(~pattern="(format 2)", ~with_="(format 1)");
   let exercise =
     ExercisesMode.Store.export(
       ~settings=Language.CoreSettings.on,
       ~instructor_mode=false,
     )
-    |> String.substr_replace_first(~pattern="(format 2)", ~with_="(format 1)");
+    |> unsupported_format;
   nested(
     "exercise editor",
     {
@@ -653,6 +657,39 @@ let rejected_imports = () => {
     {
       ...current,
       tutorial,
+    },
+  );
+  let collection =
+    ScratchMode.Persist.export_all(
+      "scratch",
+      ~default_names=[],
+      ~default_current=0,
+    )
+    |> unsupported_format;
+  nested(
+    "scratch editor",
+    {
+      ...current,
+      scratch: collection,
+    },
+  );
+  nested(
+    "documentation editor",
+    {
+      ...current,
+      documentation: collection,
+    },
+  );
+  let configuration =
+    ConfigurationMode.StoreConfig.serialize((
+      0,
+      [(ConfigurationMode.Model.persistence_key(Shortcuts), Some(editor))],
+    ));
+  nested(
+    "configuration editor",
+    {
+      ...current,
+      configuration,
     },
   );
 };
