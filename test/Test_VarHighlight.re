@@ -1369,7 +1369,7 @@ let recursive_label =
 
 /* Type, tuple and column projections name the same written field. */
 let value_projection = {
-  let check_site = (~count=1, expected, source) => {
+  let collect = source => {
     let map = statics(parse_exp(source));
     let labels = ref([]);
     let projections = ref([]);
@@ -1392,22 +1392,21 @@ let value_projection = {
       | _ => ()
       }
     );
+    (map, List.dedup_and_sort(labels^, ~compare=Id.compare), projections^);
+  };
+  let check_site = (~count=1, expected, source) => {
+    let (map, labels, projections) = collect(source);
     let site =
-      switch (List.dedup_and_sort(labels^, ~compare=Id.compare), expected) {
+      switch (labels, expected) {
       | ([id], true) => Some(id)
       | ([], false) => None
       /* More than one declaration would make the expected target
          ambiguous. Any other count contradicts the example. */
       | _ => fail("unexpected declarations in " ++ source)
       };
-    check(
-      int,
-      "projections in " ++ source,
-      count,
-      List.length(projections^),
-    );
+    check(int, "projections in " ++ source, count, List.length(projections));
     List.iter(
-      projections^,
+      projections,
       ~f=((dot, label)) => {
         let id = Label.rep_id(label);
         List.iter(
@@ -1430,10 +1429,56 @@ let value_projection = {
       },
     );
   };
+  /* Two identical types written separately declare separate fields.
+     Vary each receiver independently and reverse the declaration order. */
+  let distinct_fields = () => {
+    let receivers = name => [
+      "let " ++ name ++ " : (a=Int) = (a=1) in ",
+      "let " ++ name ++ " : [(a=Int)] = [(a=1)] in ",
+    ];
+    List.iter(receivers("p"), ~f=p =>
+      List.iter(receivers("q"), ~f=q =>
+        List.iter(
+          [p ++ q, q ++ p],
+          ~f=prefix => {
+            let source = prefix ++ "(p.a, q.a)";
+            let (map, labels, uses) = collect(source);
+            check(int, source, 2, List.length(labels));
+            check(int, source, 2, List.length(uses));
+            let targets =
+              List.filter_map(uses, ~f=((dot, _)) =>
+                Statics.Map.binding_site_of(map, dot)
+              );
+            check(
+              list(testable(Id.pp, Id.equal)),
+              source,
+              labels,
+              List.sort(targets, ~compare=Id.compare),
+            );
+            List.iter(
+              labels,
+              ~f=id => {
+                let ids = highlight_ids(map, Id.Map.find_exn(map, id));
+                check(
+                  int,
+                  source,
+                  1,
+                  List.count(uses, ~f=((_, l)) =>
+                    has_id(ids, Label.rep_id(l))
+                  ),
+                );
+              },
+            );
+          },
+        )
+      )
+    );
+  };
   test_case(
     "Tuple and column projections go to the written field",
     `Quick,
     () => {
+      distinct_fields();
       check_site(~count=2, true, "let p : (a=Int) = (a=1) in p.a + p.a");
       check_site(true, "type P = (a=Int) in let p : P = (a=1) in p.a");
       check_site(true, "let xs : [(a=Int)] = [(a=1)] in xs.a");
