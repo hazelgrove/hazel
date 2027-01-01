@@ -123,49 +123,11 @@ let abbreviate = Token.abbreviate(20);
    backslashes were escaped so Omd does not fold line breaks to spaces. */
 let escaped_code_attr = ("class", "hazel-escaped");
 
-let escape_code_span = (s: string): string => {
-  let buf = Stdlib.Buffer.create(String.length(s));
-  String.iter(
-    s,
-    ~f=
-      fun
-      | '\\' => Stdlib.Buffer.add_string(buf, "\\\\")
-      | '\n' => Stdlib.Buffer.add_string(buf, "\\n")
-      | '\r' => Stdlib.Buffer.add_string(buf, "\\r")
-      | c => Stdlib.Buffer.add_char(buf, c),
-  );
-  Stdlib.Buffer.contents(buf);
-};
-
-let unescape_code_span = (s: string): string => {
-  let len = String.length(s);
-  let buf = Stdlib.Buffer.create(len);
-  let rec loop = i =>
-    if (i < len) {
-      if (Char.equal(s.[i], '\\') && i + 1 < len) {
-        let next =
-          switch (s.[i + 1]) {
-          | 'n' => '\n'
-          | 'r' => '\r'
-          | '\\' => '\\'
-          | c => c
-          };
-        Stdlib.Buffer.add_char(buf, next);
-        loop(i + 2);
-      } else {
-        Stdlib.Buffer.add_char(buf, s.[i]);
-        loop(i + 1);
-      };
-    };
-  loop(0);
-  Stdlib.Buffer.contents(buf);
-};
-
 /* Formats a string literal as an inline Markdown code span, picking a
    backtick fence longer than any run of backticks inside [s] and escaping
    line endings so Omd preserves pasted multi-line strings verbatim. */
 let code_string_lit = (s: string): string => {
-  let quoted = escape_code_span(Token.string_quote(s));
+  let quoted = Util.HazelString.escaped(Token.string_quote(s));
   let ticks = String.count(quoted, ~f=Char.equal('`'));
   let fence = String.make(ticks + 1, '`');
   fence ++ quoted ++ fence ++ "{.hazel-escaped}";
@@ -174,10 +136,17 @@ let code_string_lit = (s: string): string => {
 /* Decodes a Markdown inline code span produced by [code_string_lit], leaving
    ordinary Markdown code spans untouched. */
 let decode_code_span = (attrs: list((string, string)), text: string): string =>
-  List.mem(attrs, escaped_code_attr, ~equal=((k1, v1), (k2, v2)) =>
-    String.equal(k1, k2) && String.equal(v1, v2)
-  )
-    ? unescape_code_span(text) : text;
+  if (List.mem(attrs, escaped_code_attr, ~equal=((k1, v1), (k2, v2)) =>
+        String.equal(k1, k2) && String.equal(v1, v2)
+      )) {
+    /* The same renderer reads hand-written tutorial Markdown. */
+    try(Scanf.unescaped(text)) {
+    | Scanf.Scan_failure(_)
+    | End_of_file => text
+    };
+  } else {
+    text;
+  };
 
 /* [n] placeholder pieces named after [name] (`a`, or `a1`, `a2`, … for
    more than one) separated by commas, as in a binder list `a1, a2` or an

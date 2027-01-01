@@ -2742,7 +2742,11 @@ let string_pattern_markdown = () => {
     )
   );
   List.iter(
-    [("`a\\nb`", "a\\nb"), ("`a\\\\b`", "a\\\\b")],
+    [
+      ("`a\\nb`", "a\\nb"),
+      ("`a\\\\b`", "a\\\\b"),
+      ("`a\\q`{.hazel-escaped}", "a\\q"),
+    ],
     ~f=((md, expected)) => {
       let (nodes, _) = ET.mk_translation(~globals, ~inject=_ => (), md);
       let text =
