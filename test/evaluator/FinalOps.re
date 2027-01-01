@@ -120,29 +120,41 @@ let exhausted = (name, arg: Exp.t): option(InvalidOperationError.t) =>
   | _ => None
   };
 
+let color_builtin = name =>
+  List.exists(BuiltinsColor.builtins, ~f=(fn: BuiltinsUtil.fn) =>
+    String.equal(name, fn.name)
+  );
+
+/* An RGB channel must fit a machine integer, also under a fade. */
+let rec wide_rgb = color =>
+  switch (DHExp.strip_ascriptions(color).term) {
+  | Tuple(args) => List.exists(args, ~f=e => wide_rgb(TupleEntry.value(e)))
+  | Ap(
+      _,
+      { term: Constructor("Rgb", _), _ },
+      { term: Tuple(channels), _ },
+    ) =>
+    List.exists(channels, ~f=channel =>
+      switch (TupleEntry.value(channel).term) {
+      | Atom(Int(n)) => Option.is_none(Bigint.to_int(n))
+      | _ => false
+      }
+    )
+  | Ap(
+      _,
+      { term: Constructor("Fade", _), _ },
+      { term: Tuple([Unlabeled(inner), _]), _ },
+    ) =>
+    wide_rgb(inner)
+  | _ => false
+  };
+
 /* Why a primitive has no result on data it can unbox. */
 let outside_domain = (name, arg: Exp.t): option(InvalidOperationError.t) => {
   let error = (undefined, err) =>
     Option.some_if(undefined, err: InvalidOperationError.t);
   switch (name, arg.term) {
-  | ("from_lvs", ListLit((pairs, _))) =>
-    /* The declared input type checks each pair. It cannot say that the
-       strings in different pairs must be distinct. */
-    let field = (pair: Exp.t) =>
-      switch (pair.term) {
-      | Tuple(fields) => TupleEntry.find("label", fields)
-      /* A non-pair fails the input type check. */
-      | _ => None
-      };
-    let labels =
-      List.filter_map(pairs, ~f=pair =>
-        switch (field(pair)) {
-        | Some({ term: Atom(String(s)), _ }) => Some(s)
-        /* Only a known string witnesses a repeated name. */
-        | _ => None
-        }
-      );
-    List.contains_dup(labels, ~compare=String.compare);
+  | _ when color_builtin(name) => error(wide_rgb(arg), IntegerTooBig)
   | ("string_unescaped", Atom(String(s))) =>
     /* The whole input must be readable as the contents of a string. */
     error(
@@ -599,8 +611,28 @@ let accepts_input = (name, arg) =>
   | None => true
   };
 
-let builtin = (name, arg) =>
-  Option.is_some(exhausted(name, arg)) || accepts_input(name, arg);
+/* Color operations inspect every channel, even under Fade. The
+   constructor alone cannot supply a color with a hole in it. */
+let builtin = (~complete, name, arg) =>
+  Option.is_some(exhausted(name, arg))
+  || (complete || !color_builtin(name))
+  && accepts_input(name, arg);
+
+/* A reported name must occur in at least two different pairs. */
+let repeated = (name, pairs) =>
+  List.count(pairs, ~f=(pair: Exp.t) =>
+    switch (pair.term) {
+    | Tuple(fields) =>
+      Option.exists(TupleEntry.find("label", fields), ~f=label =>
+        switch (DHExp.strip_ascriptions(label).term) {
+        | Atom(String(s)) => String.equal(name, s)
+        | _ => false
+        }
+      )
+    | _ => false
+    }
+  )
+  >= 2;
 
 /* The operation and its operands must explain this particular error. */
 let domain_error = (op: Exp.t, err: InvalidOperationError.t) => {
@@ -609,9 +641,14 @@ let domain_error = (op: Exp.t, err: InvalidOperationError.t) => {
     | BinOp(op, { term: Atom(x), _ }, { term: Atom(y), _ }) =>
       arithmetic(op, x, y)
     | Ap(_, { term: BuiltinFun(name), _ }, arg) =>
-      switch (exhausted(name, arg)) {
-      | Some(_) as reason => reason
-      | None => accepts_input(name, arg) ? outside_domain(name, arg) : None
+      switch (name, arg.term, err) {
+      | ("from_lvs", ListLit((pairs, _)), RepeatedLabel(label)) =>
+        Option.some_if(repeated(label, pairs), err)
+      | _ =>
+        switch (exhausted(name, arg)) {
+        | Some(_) as reason => reason
+        | None => accepts_input(name, arg) ? outside_domain(name, arg) : None
+        }
       }
     /* Nothing else is an operation on data. */
     | _ => None

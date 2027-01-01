@@ -1,3 +1,5 @@
+open Ppx_yojson_conv_lib.Yojson_conv.Primitives;
+
 [@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type t =
   | InvalidOfString
@@ -14,6 +16,7 @@ type t =
   | ListIndexOutOfBounds
   | NoMatchingElement
   | MissingKey
+  | RepeatedLabel([@enumerate.custom ["a"]] string)
   | Incomparable;
 
 /* What the inspector says at the operation that is marked. */
@@ -33,6 +36,8 @@ let err_msg = (err: t): string =>
   | ListIndexOutOfBounds => "This index is outside the list"
   | NoMatchingElement => "No list element satisfies the predicate"
   | MissingKey => "This key is absent from the list"
+  | RepeatedLabel(name) =>
+    Printf.sprintf("The label %S occurs more than once", name)
   | Incomparable => "These values cannot be compared with each other"
   };
 
@@ -53,5 +58,6 @@ let short_msg = (err: t): string =>
   | ListIndexOutOfBounds => "index out of range"
   | NoMatchingElement => "no match"
   | MissingKey => "missing key"
+  | RepeatedLabel(name) => Printf.sprintf("repeated label %S", name)
   | Incomparable => "not comparable"
   };

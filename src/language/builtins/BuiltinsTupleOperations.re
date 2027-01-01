@@ -192,13 +192,13 @@ let builtins: list(BuiltinsUtil.fn) = [
           elems,
         );
 
-      /* No tuple has a label twice. The call stays as it is, as for a label
-         that is no string: neither value is to be lost. */
-      List.exists(
-        tuple_entries,
-        ~f=TupleEntry.has_repeated_label(tuple_entries),
-      )
-        ? None : Some(Exp.to_tuple(tuple_entries));
+      /* Retain both values at the call that could not form a tuple. */
+      let names =
+        List.filter_map(tuple_entries, ~f=TupleEntry.known_label_name);
+      switch (LabeledTuple.get_duplicate_labels_base(names)) {
+      | [name, ..._] => undefined_call("from_lvs", e, RepeatedLabel(name))
+      | [] => Some(Exp.to_tuple(tuple_entries))
+      };
     },
     custom_statics: None,
   },
