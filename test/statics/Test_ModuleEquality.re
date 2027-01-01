@@ -774,6 +774,9 @@ let decl_fdeep =
     sig0,
   );
 
+let decl_pair =
+  fmt("module Pair(x:%s,y:%s):%s=%s in ", sig0, sig0, sig0, mod0);
+
 /* A minimal argument: the declarations it needs plus its type spelling. */
 type arg = {
   pre: string,
@@ -783,6 +786,10 @@ type arg = {
 let merge_pre = (p1, p2) => String.equal(p1, p2) ? p1 : p1 ++ p2;
 
 let abstract_atoms: list(arg) = [
+  {
+    pre: decl_a0 ++ decl_pair,
+    ty: "Pair(A, A).T",
+  },
   {
     pre: decl_a0,
     ty: "A.T",
@@ -2882,6 +2889,7 @@ let gen_scoped_pair: Gen.t(scoped_pair) = rs => {
       ),
       ("module M = A in", "M"),
       ("module M = F(A) in", "M"),
+      (decl_pair ++ "module M = Pair(A, A) in", "M"),
       (fmt("module L : %s = %s in module M = F(L) in", sig0, mod0), "M"),
     ]);
   /* What the scope gives, and programs around it: those that use it well, and
@@ -3028,6 +3036,7 @@ let gen_call = rs => {
     decl_a0
     ++ decl_a1
     ++ decl_f
+    ++ decl_pair
     ++ fmt("module G : %s -> %s = fun m -> (m : %s) in ", at_a, sig0, sig0)
     ++ fmt("let make = fun (n : Int) -> (%s : %s) in ", mod0, sig0)
     ++ "let which = fun (n : Int) -> F in "
@@ -3052,6 +3061,7 @@ let gen_call = rs => {
         "A1.N",
         "F(A)",
         "F(F(KA))",
+        "Pair(A, KA)",
         "(if true then A else KA)",
         fmt("(A : %s)", sig0),
         "make(1 + 1)",
