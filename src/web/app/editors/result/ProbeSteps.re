@@ -61,13 +61,13 @@ let targets = (stepping: option(Sample.span_ref), targets: Sample.targets) =>
 let source =
     (
       ~info_map: Statics.Map.t,
-      ~dynamics: Dynamics.Map.t,
+      ~samples: Id.t => option(list(Sample.t)),
       span: Sample.span_ref,
     )
     : option((Exp.t, Sample.Env.t)) => {
   open OptUtil.Syntax;
   let* info = Statics.Map.lookup_exp(span.probe_id, info_map);
-  let* samples = Dynamics.Map.lookup(span.probe_id, dynamics);
+  let* samples = samples(span.probe_id);
   let+ sample = List.find(samples, ~f=Sample.ref_matches(span));
   (info.elab_term, sample.env);
 };
@@ -84,8 +84,8 @@ let close = ((e, env)) => {
     |> Option.all;
   e |> Substitution.in_exp(Environment.of_list(bindings));
 };
-let closed_exp = (~info_map, ~dynamics, span) =>
-  Option.bind(source(~info_map, ~dynamics, span), ~f=close);
+let closed_exp = (~info_map, ~samples, span) =>
+  Option.bind(source(~info_map, ~samples, span), ~f=close);
 
 let ctx =
   SemanticCtx.of_ctx_and_env(Builtins.ctx_init(None), Builtins.env_init);
@@ -96,7 +96,7 @@ let calculate =
     (
       ~settings: Calc.t(CoreSettings.t),
       ~info_map: Statics.Map.t,
-      ~dynamics: Dynamics.Map.t,
+      ~samples: Id.t => option(list(Sample.t)),
       ~stepping: option(Sample.span_ref),
       prev: option(t),
     )
@@ -112,7 +112,7 @@ let calculate =
       | _ => init(span)
       };
     /* Keep the previous expression through gaps in a streaming run. */
-    let source = source(~info_map, ~dynamics, span);
+    let source = source(~info_map, ~samples, span);
     let same_source =
       Option.equal(
         ((e, env), (old, values)) =>

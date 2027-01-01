@@ -221,7 +221,7 @@ let retakes = z => {
     let exp =
       Web.ProbeSteps.closed_exp(
         ~info_map,
-        ~dynamics=EvaluatorState.get_probes(state),
+        ~samples=Id.Map.find(EvaluatorState.get_probes(state), _),
         span(z),
       );
     (state, exp);
@@ -252,7 +252,7 @@ let stepper = (~settings=Util.Calc.NewValue(CoreSettings.on), z: Zipper.t) => {
       Web.ProbeSteps.calculate(
         ~settings,
         ~info_map,
-        ~dynamics,
+        ~samples=Id.Map.find(dynamics, _),
         ~stepping=Some(span(z)),
         prev,
       )
@@ -287,7 +287,7 @@ let starts = () => {
   switch (
     Web.ProbeSteps.closed_exp(
       ~info_map,
-      ~dynamics=EvaluatorState.get_probes(s),
+      ~samples=Id.Map.find(EvaluatorState.get_probes(s), _),
       span(z),
     ),
     samples(s),
@@ -311,7 +311,7 @@ let starts = () => {
     true,
     Web.ProbeSteps.closed_exp(
       ~info_map,
-      ~dynamics=EvaluatorState.get_probes(s),
+      ~samples=Id.Map.find(EvaluatorState.get_probes(s), _),
       span(z),
     )
     == None,
@@ -553,7 +553,7 @@ let reaches = (statics: CachedStatics.t, original: EvaluatorState.t, id) => {
            Web.ProbeSteps.calculate(
              ~settings=Util.Calc.OldValue(CoreSettings.on),
              ~info_map=statics.info_map,
-             ~dynamics,
+             ~samples=Id.Map.find(dynamics, _),
              ~stepping=Some(Sample.ref_of_sample(sample)),
              prev,
            )

@@ -1449,6 +1449,54 @@ module Replay = {
       );
     });
 
+  let drawn = (m, selector) =>
+    List.length(Drawn.H.select(Drawn.view(cell(m)), ~selector));
+
+  /* After an edit the drawer still shows the last run's value. Its
+     expression is gone, so the steps wait for the new run. */
+  let steps_after_edit = () =>
+    with_worker((calc, complete, _) => {
+      let next = (m, a) => calc(~edited=false, Test_Undo.apply(m, a));
+      let start =
+        calc(~edited=false, two(bare("let x = 2 in\nx + 1"), bare("2")));
+      let at = next(next(start, complete()), Test_Undo.edit(Move(End)));
+      let sent =
+        calc(~edited=true, Test_Undo.apply(at, Test_Undo.insert("0")));
+      require(
+        "the value of 2 + 1 is still there",
+        drawn(sent, ".program-value .sample") == 1,
+      );
+      let tail =
+        Option.value_exn(
+          cell(sent).editor.editor.state.zipper.refractors.tail_target,
+        );
+      let span = Option.value_exn(Drawn.sample(cell(sent), tail));
+      let opened = next(sent, Test_Undo.edit(Probe(ShowSteps(span))));
+      Alcotest.(
+        check(int, "no steps yet", 0, drawn(opened, ".steps-drawer"))
+      );
+      let answered = next(opened, complete());
+      let ps = Option.value_exn(cell(answered).result.probe_steps);
+      let (v, _) =
+        Language.Evaluator.evaluate(
+          ~env=Language.Builtins.env_init,
+          Option.value_exn(ps.exp),
+        );
+      require(
+        "then the steps of x + 10",
+        Language.Exp.fast_equal(
+          v,
+          List.hd_exn(
+            Id.Map.find_exn(
+              EvalResult.Model.dynamics(cell(answered).result),
+              tail,
+            ),
+          ).
+            value,
+        ),
+      );
+    });
+
   let proof_count = (label, expected, m) => {
     let html =
       CellEditor.View.dynamics(~tail=true, cell(m))
@@ -2338,6 +2386,11 @@ let tests = (
       "1 after switching away and back gets a new request",
       `Quick,
       Replay.cancelled,
+    ),
+    Alcotest.test_case(
+      "steps opened on the value of 2 + 1 wait for the run of 2 + 10",
+      `Quick,
+      Replay.steps_after_edit,
     ),
     Alcotest.test_case(
       "turning evaluation off hides steps and keeps them",
