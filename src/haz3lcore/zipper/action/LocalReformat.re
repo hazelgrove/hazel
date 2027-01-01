@@ -244,7 +244,8 @@ let go =
     : Zipper.t =>
   switch (before, before_pieces) {
   | (None, None) => z
-  | (Some(_), _)
+  | (Some(_), None)
+  | (Some(_), Some(_))
   | (None, Some(_)) =>
     let full = Zipper.unselect_and_zip(z);
     let completed =
