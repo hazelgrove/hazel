@@ -848,6 +848,7 @@ let reformat =
      re-indents the pasted lines themselves) */
   | Paste(clipboard) =>
     let completed = completed();
+    let before_pieces = pieces_before();
     let follows_comments =
       String.contains(clipboard, '\n')
       && has_hash
@@ -855,21 +856,12 @@ let reformat =
       /* A pasted continuation belongs to an existing comment,
          even at its unfinished Outer edge. */
       && Option.is_none(Zipper.in_comment(z));
-    let snapshot =
-      LocalReformat.snapshot_pieces(
-        ~enabled=settings.auto_reindent || follows_comments,
-        z,
-      );
-    let before_pieces = settings.auto_reindent ? snapshot : None;
-    let comment_pieces = follows_comments ? snapshot : None;
+    let comments =
+      follows_comments
+        ? LocalReformat.follow_pasted_comments(~before=z) : Fn.id;
     (
       z =>
-        z
-        |> LocalReformat.follow_pasted_comments(
-             ~before_pieces=comment_pieces,
-           )
-        |> completed
-        |> LocalReformat.go_region(~before_pieces)
+        z |> comments |> completed |> LocalReformat.go_region(~before_pieces)
     );
   /* agent edits funnel pasted code through introduce with indentation
      stripped; re-indent new lines like user Paste */
