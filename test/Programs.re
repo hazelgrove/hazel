@@ -2874,7 +2874,7 @@ module SignaturePrograms = {
 /* A complete client of a module with one hidden type. The selection
    and the annotation may take different paths to the same owner. The
    generator needs no casts through unknown to inhabit the type. */
-let hidden_law = (~quick, ~count, name, holds) => {
+let hidden_law = (~quick, ~count, ~parts=?, name, holds) => {
   let plain = QuickAndSlow.aim(~minimum=1, "recursive S..T");
   let inner = QuickAndSlow.aim(~minimum=1, "recursive S..P..T");
   let applied = QuickAndSlow.aim(~minimum=1, "recursive S..T(Int)");
@@ -3025,6 +3025,7 @@ let hidden_law = (~quick, ~count, name, holds) => {
   QuickAndSlow.law(
     ~quick,
     ~count,
+    ~parts?,
     ~aims=[
       plain,
       inner,
