@@ -2906,10 +2906,109 @@ and unsorted =
 
   /* Commas and labels keep the enclosing call's argument position. */
   let operand =
-    switch (Aba.first_a(root)) {
-    | Tile({ form: Compound(Comma | TupleLabeled), _ })
-        when inside == `Argument => `Argument
-    | _ => `Other
+    switch (inside) {
+    | `Other
+    | `Parens => `Other
+    | `Argument =>
+      switch (Aba.first_a(root)) {
+      | Tile({ form: Compound(Comma | TupleLabeled), _ }) => `Argument
+      | Tile({
+          form:
+            Tok(_) | TokInfix(_) |
+            Compound(
+              TypeArrow | CellJoin | Plus | Minus | Times | Power | FPower |
+              Divide |
+              Equals |
+              StringConcat |
+              Lt |
+              Gt |
+              NotEquals |
+              Gte |
+              Lte |
+              FPlus |
+              FMinus |
+              FTimes |
+              FDivide |
+              FEquals |
+              FLt |
+              FGt |
+              FNotEquals |
+              FGte |
+              FLte |
+              LogicalAnd |
+              LogicalOrLegacy |
+              LogicalOr |
+              ListConcat |
+              Cons |
+              TypeAsc |
+              Dot |
+              DoubleDot |
+              TupleExtension |
+              Not |
+              SumSingle |
+              UnaryMinus |
+              ListLit |
+              Parens |
+              ApEmpty |
+              Ap |
+              ApExpTyp |
+              Case |
+              Test |
+              HintedTest |
+              Fun |
+              Fix |
+              TypFun |
+              TypAbs |
+              Poly |
+              Forall |
+              Rec |
+              Rule |
+              Pipeline |
+              FilterHide |
+              FilterEval |
+              FilterPause |
+              FilterDebug |
+              Use |
+              OfProp |
+              OfCtx |
+              OfJdmt |
+              OfAlfaExp |
+              OfAlfaTyp |
+              OfAlfaPat |
+              OfAlfaTPat |
+              Subst |
+              Glb |
+              Val |
+              Eval |
+              Entail |
+              UnaryEntail |
+              Consistent |
+              MatchedArrow |
+              MatchedProd |
+              MatchedSum |
+              Valid |
+              Syn |
+              And |
+              Impl |
+              If |
+              Let |
+              Theorem |
+              TypeAlias |
+              ModBody |
+              ModLet |
+              SigTypeAbstract |
+              ModType |
+              ModuleExp |
+              ModuleMod |
+              SigLet |
+              SigModule,
+            ),
+          _,
+        })
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => `Other
+      }
     };
   // maintaining this alternating ordered structure
   // for handling incomplete forms later
