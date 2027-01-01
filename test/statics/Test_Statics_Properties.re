@@ -135,14 +135,16 @@ let calls_a_label_builtin = exp => {
   found^;
 };
 
-/* A disagreement about such a program's own type is excused, and counted. */
-let for_a_label_builtin = (aim, exp) => {
-  let excused = calls_a_label_builtin(exp);
-  if (excused) {
-    QuickAndSlow.reach(aim);
-  };
-  excused;
-};
+/* What the known fault excuses: the type [before] of a program or a part that
+   calls a label builtin says all that [after] says, which has `?` for some of it.
+   Two types that differ in any other way are reported. */
+let lost_by_a_label_builtin = (ctx, exp, ~before, ~after) =>
+  calls_a_label_builtin(exp)
+  && Typ.is_more_precise(
+       ctx,
+       close_open_entries(before),
+       close_open_entries(after),
+     );
 
 /* Rechecking the elaboration, with its numeric kinds already chosen,
    must give the original type. Fixed examples can forbid even slot closure. */
@@ -151,7 +153,7 @@ let check_elaboration_preserves_type =
       ~exactly=false,
       ~on_closed_hole=() => (),
       ~on_elab=_ => (),
-      ~excused=_ => false,
+      ~on_label_builtin=?,
       exp,
     )
     : bool => {
@@ -166,7 +168,16 @@ let check_elaboration_preserves_type =
       ? Typ.equal_up_to_aliases(Ctx.empty, before, after)
       : same_type(~on_closed_hole, Ctx.empty, before, after);
   holds
-  || excused(exp)
+  || (
+    switch (on_label_builtin) {
+    | Some(excused)
+        when lost_by_a_label_builtin(Ctx.empty, exp, ~before, ~after) =>
+      excused();
+      true;
+    | Some(_)
+    | None => false
+    }
+  )
   || Alcotest.failf(
        "Elaboration preserves type: the program has type %s, its elaboration %s",
        QCheck_Util.show_core_typ(before),
@@ -193,9 +204,8 @@ let elaboration_law = (~quick, ~count, ~slow_cases=?, name, programs) => {
     programs,
     check_elaboration_preserves_type(
       ~on_elab,
-      ~excused=for_a_label_builtin(label_builtin),
-      ~on_closed_hole=() =>
-      QuickAndSlow.reach(closed)
+      ~on_label_builtin=() => QuickAndSlow.reach(label_builtin),
+      ~on_closed_hole=() => QuickAndSlow.reach(closed),
     ),
   );
 };
@@ -247,11 +257,13 @@ let without_implicit_polys = (ctx: Ctx.t, typ_ctx: Ctx.t, ty: Typ.t): Typ.t =>
 
 type syn_disagreement = {
   sub: Language.Exp.t,
+  ctx: Ctx.t,
   parent_ty: Typ.t,
   fresh_ty: Typ.t,
 };
 
-let show_syn_disagreement = ({ sub, parent_ty, fresh_ty }: syn_disagreement) =>
+let show_syn_disagreement =
+    ({ sub, parent_ty, fresh_ty, _ }: syn_disagreement) =>
   Printf.sprintf(
     "%s: parent %s, fresh %s",
     QCheck_Util.show_core_exp(sub),
@@ -265,7 +277,9 @@ let beside_label_builtins =
     (~on_excused=() => (), found: list(syn_disagreement))
     : list(syn_disagreement) => {
   let (excused, reported) =
-    List.partition_tf(found, ~f=({ sub, _ }) => calls_a_label_builtin(sub));
+    List.partition_tf(found, ~f=({ sub, ctx, parent_ty, fresh_ty }) =>
+      lost_by_a_label_builtin(ctx, sub, ~before=parent_ty, ~after=fresh_ty)
+    );
   if (!List.is_empty(excused)) {
     on_excused();
   };
@@ -329,6 +343,7 @@ let differing_subs =
           [
             {
               sub,
+              ctx,
               parent_ty,
               fresh_ty,
             },
@@ -1009,48 +1024,67 @@ f|},
       "A wrong type beside a label builtin's call is reported",
       `Quick,
       () => {
+        open IdTagged.FreshGrammar;
         let exp = parse_exp("(select_labels((x=1), `x`), 2)");
-        let second = ref(None);
-        ignore(
-          Exp.map_term(
-            ~f_exp=
-              (continue, e: Exp.t) => {
-                switch (e.term) {
-                | Tuple([Unlabeled({ term: Ap(_), _ }), Unlabeled(entry)]) =>
-                  second := Some(entry)
-                /* Only the program's own pair is looked for. */
-                | _ => ()
-                };
-                continue(e);
-              },
-            exp,
-          ),
-        );
-        let id = Exp.rep_id(Option.value_exn(second^));
         let info_map = statics_unchecked(exp);
-        let planted =
-          switch (Statics.Map.lookup_exp(id, info_map)) {
+        let plant = (e, change) =>
+          switch (Statics.Map.lookup_exp(Language.Exp.rep_id(e), info_map)) {
           | Some(info) =>
             Id.Map.set(
               info_map,
-              ~key=id,
+              ~key=Language.Exp.rep_id(e),
               ~data=
                 Info.InfoExp({
                   ...info,
-                  elab_syn_ty: IdTagged.FreshGrammar.Typ.string(),
+                  elab_syn_ty: change(info.elab_syn_ty),
                 }),
             )
-          | None => Alcotest.fail("missing info for the second entry")
+          | None => Alcotest.fail("missing info for a planted type")
           };
-        Alcotest.(
-          check(
-            list(string),
-            "reported",
-            ["2: parent String, fresh Int"],
-            differing_subs(planted, exp)
-            |> beside_label_builtins
-            |> List.map(~f=show_syn_disagreement),
-          )
+        let second_is_bool = (ty: Language.Typ.t) =>
+          switch (ty.term) {
+          | Prod([first, _]) => {
+              ...ty,
+              term: Grammar.Prod([first, Unlabeled(Typ.bool())]),
+            }
+          /* Both have the type of the pair. */
+          | _ => Alcotest.fail("expected the type of a pair")
+          };
+        let (pair, second) =
+          switch (exp.term) {
+          | Parens({ term: Tuple([_, Unlabeled(second)]), _ } as pair) => (
+              pair,
+              second,
+            )
+          /* The program is this pair, in its parentheses. */
+          | _ => Alcotest.fail("expected a pair")
+          };
+        let reported = planted =>
+          differing_subs(planted, exp)
+          |> beside_label_builtins
+          |> List.map(~f=show_syn_disagreement);
+        Alcotest.(check(list(string)))(
+          "the second entry",
+          ["2: parent String, fresh Int"],
+          reported(plant(second, _ => Typ.string())),
+        );
+        Alcotest.(check(list(string)))(
+          "the pair",
+          [
+            "(select_labels((x=1), `x`), 2): parent ((x=Int), Bool), fresh ((x=Int), Int)",
+          ],
+          reported(plant(pair, second_is_bool)),
+        );
+        let (_, elab) = StandaloneProgram.statics_and_elab(exp);
+        Alcotest.(check(bool))(
+          "the whole program",
+          false,
+          lost_by_a_label_builtin(
+            Ctx.empty,
+            exp,
+            ~before=elab_type_of(plant(exp, second_is_bool), exp),
+            ~after=elab_type_of(statics_unchecked(elab), elab),
+          ),
         );
       },
     ),
