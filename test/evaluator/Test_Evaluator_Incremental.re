@@ -4564,6 +4564,14 @@ module Waiting = {
     ];
   };
 
+  let numbers =
+    QCheck.Gen.return([
+      {
+        source: "2",
+        changes: Number(true),
+      },
+    ]);
+
   let program = initial => {
     open QCheck.Gen;
     let* n = int_range(1, 6);
@@ -4608,14 +4616,7 @@ module Waiting = {
     true;
   };
 
-  let law = {
-    let numbers =
-      QCheck.Gen.return([
-        {
-          source: "2",
-          changes: Number(true),
-        },
-      ]);
+  let law =
     QuickAndSlow.law(
       ~quick=3,
       ~count=500,
@@ -4632,7 +4633,6 @@ module Waiting = {
         only_readers_run(defs, after, rerun(~prev, after));
       },
     );
-  };
 };
 
 /* Another m bound below the unchanged reads is no read of the edited one. */
