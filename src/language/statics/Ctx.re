@@ -780,6 +780,11 @@ let note_known = (notes, ctx: t): t => {
   };
 };
 
+let shared = (a: t, b: t) =>
+  phys_equal(a.entries, b.entries)
+  && Poly.equal(a.use_mode, b.use_mode)
+  && List.equal(String.equal, a.type_items, b.type_items);
+
 /* What ctx_after has in front of ctx_before. Only the sizes are looked at: that it
    extends ctx_before is for the caller to know. */
 let added_bindings = (ctx_after: t, ctx_before: t): t =>

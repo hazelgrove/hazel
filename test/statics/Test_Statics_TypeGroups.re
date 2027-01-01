@@ -673,7 +673,7 @@ let examples = {
         TypeDecl.with_module(
           Ctx.empty,
           items,
-          (ctx, resolve) => {
+          (~forward as _, ctx, resolve) => {
             let decl = Option.value_exn(resolve(ctx, tp, body));
             check("checking", decl.peers);
           },

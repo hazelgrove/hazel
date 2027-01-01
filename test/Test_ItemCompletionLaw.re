@@ -98,6 +98,27 @@ let at_sort = (~sort, source) => {
   };
 };
 
+/* MakeTerm takes an expression. A module root gets just the braces
+   around its completed pieces, with the same masks as the whole pass. */
+let completed_read = (~braces=Id.mk(), ~root, z) => {
+  let r = complete_items(~sort=root, MakeTerm.semantic_source(z));
+  let masks = masks_of_records(r.shard_records);
+  let seg =
+    Sort.equal(root, Mod)
+      ? [
+        Piece.Tile({
+          id: braces,
+          form: Compound(ModBody),
+          sort: Exp,
+          shards: [0, 1],
+          children: [r.completed_seg],
+        }),
+      ]
+      : r.completed_seg;
+  MakeTerm.go_impl(~masks, seg);
+};
+let completed_term = (~root, z) => completed_read(~root, z).term;
+
 /* Every term, position and projector is indexed exactly as in a
    fresh read, including ids that no visible decoration uses. */
 let check_indexes =
@@ -128,6 +149,17 @@ let display_result = () => {
 };
 
 /* The displayed source is read from the zipper, without completion. */
+let check_records = (check, kept: MakeTerm.t, fresh: MakeTerm.t) => {
+  check("term", Poly.equal(kept.term, fresh.term));
+  check_indexes(
+    ~check,
+    ~terms=kept.terms,
+    ~term_data=kept.term_data,
+    ~projectors=kept.projectors,
+    ~projector_list=kept.projector_list,
+    fresh,
+  );
+};
 let check_display = (~check, s: CachedSyntax.t, segment) => {
   let fresh = TypingWork.from_scratch(() => MakeTerm.go_impl(segment));
   check_indexes(
@@ -165,19 +197,10 @@ let same_parse = (~root, z) => {
     "completed pieces",
     same_pieces(snapshot.source, result.completed_seg, snapshot.completed),
   );
-  check("term", Poly.equal(kept.term, fresh.term));
-  check_indexes(
-    ~check,
-    ~terms=kept.terms,
-    ~term_data=kept.term_data,
-    ~projectors=kept.projectors,
-    ~projector_list=kept.projector_list,
-    fresh,
-  );
+  check_records(check, kept, fresh);
 };
 
-let after_key = (~root, z) => {
-  same_parse(~root, z);
+let completion_after_key = (~root, z) => {
   let source = MakeTerm.semantic_source(z);
   at_sort(~sort=root, source);
   /* Both callers ask for an expression preview even at other roots
@@ -190,6 +213,11 @@ let after_key = (~root, z) => {
   if (!Poly.equal(shown, source)) {
     at_sort(~sort=Exp, shown);
   };
+};
+
+let after_key = (~root, z) => {
+  same_parse(~root, z);
+  completion_after_key(~root, z);
 };
 
 let loaded = (~root, text) =>
@@ -267,7 +295,9 @@ let edit_law = {
   let cases = size =>
     QCheck.make(Order.gen_actions(~size), ~print=show_edit);
   QuickAndSlow.law(
-    ~quick=3,
+    /* A sequence can include twelve moves before its edits. Compare
+       every state in two quick sequences and all 1,000 in full. */
+    ~quick=2,
     ~count=1000,
     ~slow_cases=cases(6),
     ~aims=[keys, changes, repairs],
@@ -284,9 +314,11 @@ let entered = size => {
   open QCheck.Gen;
   let* (kind, root) = roots;
   let+ tree = Order.gen_tree(kind, size);
-  let actions =
-    Language.Token.to_list(Order.text_of(tree))
-    |> List.map(~f=key => Action.Insert(key));
+  /* Even a size-one module can take 32 keys. Check every prefix of
+     the first 20 keys in quick, and the entire text in full. */
+  let keys = Language.Token.to_list(Order.text_of(tree));
+  let keys = QuickAndSlow.is_quick_run ? List.take(keys, 20) : keys;
+  let actions = List.map(keys, ~f=key => Action.Insert(key));
   (root, "", actions);
 };
 
@@ -458,7 +490,9 @@ let backward = QuickAndSlow.aim(~minimum=175, "Backspaces that changed text");
 let forward = QuickAndSlow.aim(~minimum=175, "Deletes that changed text");
 
 let delete_delimiter = ((root, text, index, side)) => {
-  let z = loaded(~root, text);
+  /* Load the program at once. Here the edit starts with the move to
+     a delimiter. [entry_law] checks typing from the empty editor. */
+  let z = AtOnce.zipper_at(~root, text);
   after_key(~root, z);
   let measured = CachedSyntax.init(z).measured;
   let targets =
@@ -503,8 +537,11 @@ let deletion_law = {
       )
     );
   QuickAndSlow.law(
-    ~quick=6,
+    /* Six deletions exceeded half a processor second even with a bulk
+       load. Keep the full run's 34 batches and their draws. */
+    ~quick=3,
     ~count=1000,
+    ~parts=34,
     ~slow_cases=cases(6),
     ~aims=[backward, forward],
     "deleting into a delimiter from either side agrees with a full read",

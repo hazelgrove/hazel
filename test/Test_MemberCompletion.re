@@ -2,29 +2,34 @@ open Haz3lcore;
 open Language;
 module Order = Test_TypingOrder;
 
-/* The value of a later member is unchanged even if the one above it
-   needs an operand, a delimiter, or both. */
-let value = (source, expected) =>
+/* All five ways of entering an unfinished module yield the expected
+   member value. Quick examples take turns trying two ways each. */
+let value = (~speed=`Quick, source, expected) =>
   Alcotest.test_case(
     String.escaped(source),
-    `Quick,
+    speed,
     () => {
       let check = (how, z) => {
         Test_ItemCompletionLaw.after_key(~root=Exp, z);
         Alcotest.(check(string))(how, expected, Order.value_of(z));
       };
-      check("keys", Order.enter(Typed, Zipper.init(), source));
-      check("paste", Order.enter(Pasted, Zipper.init(), source));
-      check(
-        "whole",
-        Order.typed_zipper(source, ~root=Exp) |> Option.value_exn,
-      );
-      check("read", Test_ItemCompletionLaw.loaded(~root=Exp, source));
-      check(
-        "load",
-        PersistentZipper.parse_text(~source="members", ~root=Exp, source)
-        |> Option.value_exn,
-      );
+      let ways = [
+        ("keys", () => Order.enter(Typed, Zipper.init(), source)),
+        ("paste", () => Order.enter(Pasted, Zipper.init(), source)),
+        (
+          "whole",
+          () => Order.typed_zipper(source, ~root=Exp) |> Option.value_exn,
+        ),
+        ("read", () => Test_ItemCompletionLaw.loaded(~root=Exp, source)),
+        (
+          "load",
+          () =>
+            PersistentZipper.parse_text(~source="members", ~root=Exp, source)
+            |> Option.value_exn,
+        ),
+      ];
+      QuickAndSlow.share(~quick=2, ~key=source, ways)
+      |> List.iter(~f=((how, read)) => check(how, read()));
     },
   );
 
@@ -43,6 +48,7 @@ let unfinished = [
   ("let a=(", "let a=(?)"),
   ("let a=[1,2", "let a=[1,2]"),
   ("let a=case 1 | _=>2", "let a=case 1 | _=>2 end"),
+  ("test 1 == 1", "test 1 == 1 end"),
   ("type T", "type T=?"),
   ("module N", "module N=?"),
 ];
@@ -64,7 +70,7 @@ let definition =
 let specification =
   QCheck.Gen.oneof_list(["let b:Int", "type B=Int", "module B:{}"]);
 
-let member_cases = {
+let member_cases = (~deleting) => {
   open QCheck.Gen;
   let* (prefix, first, next) =
     oneof([
@@ -81,12 +87,23 @@ let member_cases = {
   let last =
     !trail ? "" : String.is_empty(prefix) ? ";\nlet z=3" : ";\nlet z:Int";
   let wrap = left => prefix ++ "{" ++ left ++ white ++ next ++ last ++ "}";
-  (wrap(fst(first) ++ (semi ? ";" : "")), wrap(snd(first) ++ ";"));
+  let (start, full) = first;
+  let ending = semi ? ";" : "";
+  let cut =
+    if (deleting) {
+      let suffix =
+        String.chop_prefix_exn(full, ~prefix=start)
+        |> String.substr_replace_all(~pattern="?", ~with_="x");
+      "§" ++ suffix ++ (semi ? "" : ";") ++ "§";
+    } else {
+      "";
+    };
+  (wrap(start ++ cut ++ ending), wrap(full ++ ";"));
 };
 
 /* Completing a member on the line above a declaration reads both as
    if the missing pieces of the first and the semicolon were written. */
-let separate_members = ((source, written)) => {
+let separate_members = (~deleting=false, (source, written)) => {
   let expect = AtOnce.exp(written);
   let check = (how, z) => {
     Test_ItemCompletionLaw.after_key(~root=Exp, z);
@@ -100,14 +117,138 @@ let separate_members = ((source, written)) => {
          written,
        );
   };
-  check("typed", Order.typed_zipper(source, ~root=Exp) |> Option.value_exn)
-  && check("pasted", Order.enter(Pasted, Zipper.init(), source))
-  && check(
-       "loaded",
-       PersistentZipper.parse_text(~source="members", ~root=Exp, source)
-       |> Option.value_exn,
-     );
+  if (deleting) {
+    let (_, z, _) = Test_CompletionBoundaries.erase(~root=Exp, source);
+    check("deleted", z);
+  } else {
+    check("typed", Order.typed_zipper(source, ~root=Exp) |> Option.value_exn)
+    && check("pasted", Order.enter(Pasted, Zipper.init(), source))
+    && check(
+         "loaded",
+         PersistentZipper.parse_text(~source="members", ~root=Exp, source)
+         |> Option.value_exn,
+       );
+  };
 };
+
+/* Backspacing a separator and its left operand must not leave an
+   already complete member in the operand's place. */
+let deleted = (source, written) =>
+  Alcotest.test_case(
+    Test_CompletionBoundaries.name(source),
+    `Quick,
+    () => {
+      let _ = separate_members(~deleting=true, (source, written));
+      ();
+    },
+  );
+
+let erased_members = [
+  deleted("1:{let a:§x;§\nlet b:B}", "1:{let a:?;\nlet b:B}"),
+  deleted("{let a=§x;§\nlet b=2}", "{let a=?;\nlet b=2}"),
+  deleted("{let a=1+§x;§ #c#\nmodule N={}}", "{let a=1+?;\nmodule N={}}"),
+  deleted("1:{type T=§A;§\ntype B=B}", "1:{type T=?;\ntype B=B}"),
+];
+
+/* Break several definitions at once, including a missing word inside
+   a definition and a missing delimiter just before a separator. */
+let damaged = size => {
+  open QCheck.Gen;
+  let line = {
+    let* rhs =
+      oneof_list([
+        "(1§)§",
+        "[1§]§",
+        "[1,(2§)]§",
+        "(1;2§)§",
+        "if true then 1 §else§ 2",
+        "case 1 | 1 => 2 §end§",
+      ]);
+    let* keep = int_bound(2);
+    let* semicolon = oneof_list([";", ";", "§;§"]);
+    let+ gap = oneof_list(["", "", "\n", " #c#"]);
+    (rhs, keep, semicolon, gap);
+  };
+  let* rows = list_size(int_range(2, size), line);
+  let+ (root, nested) =
+    size == 2
+      ? return((Sort.Mod, false))
+      : oneof_list([(Sort.Exp, true), (Mod, true), (Mod, false)]);
+  let names = List.init(List.length(rows), ~f=i => "a" ++ Int.to_string(i));
+  let line = nested ? "\n  " : "\n";
+  let block =
+    List.mapi(
+      rows,
+      ~f=(i, (rhs, keep, sep, gap)) => {
+        let intact = i > 0 && keep == 0;
+        let rhs =
+          intact
+            ? String.substr_replace_all(rhs, ~pattern="§", ~with_="") : rhs;
+        let ending =
+          i == List.length(rows) - 1 ? "" : (intact ? ";" : sep) ++ gap;
+        "let " ++ List.nth_exn(names, i) ++ "=" ++ rhs ++ ending;
+      },
+    )
+    |> String.concat(~sep=line);
+  let text =
+    !nested
+      ? block
+      : "module M={"
+        ++ line
+        ++ block
+        ++ "\n}"
+        ++ (Sort.equal(root, Mod) ? ";\nlet z=M.a0" : " in M.a0");
+  (root, text, names);
+};
+
+let member_body = (~root, z) => {
+  let term = Test_ItemCompletionLaw.completed_term(~root, z);
+  switch (term.term) {
+  | ModuleExp(_, body, _)
+  | Module([{ term: ModuleMod(_, body), _ }, { term: ModLet(_), _ }]) => body
+  | _ => term
+  };
+};
+
+/* Even with several missing delimiters, each written binder is a
+   separate member, in order, by deletion and by typing the surviving text. */
+let every_member = ((root, text, names)) => {
+  let check = (how, z) => {
+    let body = member_body(~root, z);
+    let actual =
+      switch (body.term) {
+      | Module(items) =>
+        List.map(items, ~f=(item: Mod.t) =>
+          switch (item.term) {
+          | ModLet(_) => Mod.bound_names(item)
+          | _ => []
+          }
+        )
+      | _ => []
+      };
+    List.equal(
+      List.equal(String.equal),
+      List.map(names, ~f=n => [n]),
+      actual,
+    )
+    || QCheck.Test.fail_reportf(
+         "%s every_member in %S gave %S",
+         how,
+         text,
+         Test_ModulePrinting.printed(body),
+       );
+  };
+  let (_, erased, _) = Test_CompletionBoundaries.erase(~root, text);
+  let rest = Order.print(MakeTerm.semantic_source(erased));
+  let typed = Order.typed_zipper(~root, rest) |> Option.value_exn;
+  Test_ItemCompletionLaw.after_key(~root, typed);
+  check("backspaced", erased) && check("typed", typed);
+};
+
+let damaged_cases = size =>
+  QCheck.make(damaged(size), ~print=((root, text, _)) =>
+    Sort.show(root) ++ " " ++ text
+  );
 
 let key = (z, action) => {
   open Test_ItemCompletionLaw;
@@ -308,7 +449,9 @@ let newline = (root, text, expected) =>
 let editor_text = z => Order.print(MakeTerm.semantic_source(z));
 
 /* Enter stays inside an open delimiter even when the module is closed. */
-let enter_inside = (~width=4, left) =>
+/* The first member owns the same column on the brace line and on
+   a line of its own. Enter in its child goes one step deeper. */
+let enter_inside = left =>
   Alcotest.test_case(
     "Enter in " ++ String.escaped(left),
     `Quick,
@@ -317,7 +460,7 @@ let enter_inside = (~width=4, left) =>
       let result = key(z, Insert("\n"));
       Alcotest.(check(string))(
         "indent",
-        left ++ "\n" ++ String.make(width, ' ') ++ "\n}",
+        left ++ "\n    \n}",
         editor_text(result),
       );
     },
@@ -400,10 +543,108 @@ let inner_definitions = [
      ),
 ];
 
+/* With the editor's statics Cmd+D grows through a member to the
+   enclosing module. The term of a separator is its member list. */
+let cmd_d = (~root, ~name, ~n, ~init, ~goal) =>
+  Alcotest.test_case(
+    name,
+    `Quick,
+    () => {
+      let (z, point) = Test_TabDispatch.marked_point(~root, init);
+      let settings = Test_Editing.default_settings;
+      let statics =
+        CachedStatics.init(
+          ~settings,
+          ~stitch=Fun.id,
+          ~is_dynamic_term=false,
+          ~root,
+          z,
+        );
+      let step = (z, action) =>
+        Test_Editing.perform_one(~settings, ~root, ~statics, action, z);
+      let must = (z, action) =>
+        switch (step(z, action)) {
+        | Ok(z) => z
+        | Error(e) => Alcotest.fail(Action.Failure.show(e))
+        };
+      let start = must(z, Move(Point(point, None)));
+      let press = Action.Select(Term(Current));
+      let before = Fn.apply_n_times(~n=n - 1, must(_, press), start);
+      let result =
+        switch (step(before, press)) {
+        | Error(e) => Action.Failure.show(e)
+        | Ok(z) => Test_Editing.printer(z)
+        };
+      Alcotest.(check(string))(name, goal, result);
+    },
+  );
+
+let counter = (~root) =>
+  "module Counter = {\n  let start = 0;\n  let next = ¦start + 1;\n  let after = next + 1\n}"
+  ++ (Sort.equal(root, Sort.Mod) ? ";\n" : " in\n")
+  ++ "Counter.after";
+
+/* a member grows to its module, as a definition grows to its body */
+let module_select_tests = [
+  cmd_d(
+    ~root=Exp,
+    ~name="Select term at a module member separator",
+    ~n=1,
+    ~init="module M = { let a = 1;¦ let b = 2 } in M.a",
+    ~goal="module M = §{ let a = 1; let b = 2 }¦ in M.a",
+  ),
+  cmd_d(
+    ~root=Mod,
+    ~name="Select term at a separator in a file of members",
+    ~n=1,
+    ~init="let a = 1;¦ let b = 2",
+    ~goal="§let a = 1; let b = 2¦",
+  ),
+  cmd_d(
+    ~root=Exp,
+    ~name="Module Cmd+D (editor statics): member to its module",
+    ~n=4,
+    ~init=counter(~root=Exp),
+    ~goal=
+      "module Counter = §{\n  let start = 0;\n  let next = start + 1;\n  let after = next + 1\n}¦ in\nCounter.after",
+  ),
+  cmd_d(
+    ~root=Exp,
+    ~name="Module Cmd+D (editor statics): module to its definition",
+    ~n=5,
+    ~init=counter(~root=Exp),
+    ~goal=
+      "§module Counter = {\n  let start = 0;\n  let next = start + 1;\n  let after = next + 1\n} in¦\nCounter.after",
+  ),
+  cmd_d(
+    ~root=Mod,
+    ~name="Module Cmd+D at a Mod root: member to its module",
+    ~n=4,
+    ~init=counter(~root=Mod),
+    ~goal=
+      "module Counter = §{\n  let start = 0;\n  let next = start + 1;\n  let after = next + 1\n}¦;\nCounter.after",
+  ),
+  cmd_d(
+    ~root=Mod,
+    ~name="Module Cmd+D at a Mod root: braces to file",
+    ~n=5,
+    ~init=counter(~root=Mod),
+    ~goal=
+      "§module Counter = {\n  let start = 0;\n  let next = start + 1;\n  let after = next + 1\n};\nCounter.after¦",
+  ),
+  cmd_d(
+    ~root=Mod,
+    ~name="Module Cmd+D at a Mod root: nothing encloses the program",
+    ~n=6,
+    ~init=counter(~root=Mod),
+    ~goal="Cant_select",
+  ),
+];
+
 let tests = (
   "MemberCompletion",
   [
-    enter_inside(~width=2, "{let a=("),
+    enter_inside("{let a=("),
     enter_inside("{\n  let a = ("),
     enter_inside("1:{\n  let a : ("),
     enter_inside("{\n  let a = ["),
@@ -412,10 +653,12 @@ let tests = (
       `Quick,
       () => {
         let source = "{let a=if true then\n1}";
-        Alcotest.(check(string))(
-          "indent",
-          source,
-          indented(~root=Exp, source),
+        let actual = indented(~root=Exp, source);
+        Alcotest.(check(string))("indent", source, actual);
+        Test_CompletionBoundaries.placement(
+          ~root=Exp,
+          Test_ItemCompletionLaw.loaded(~root=Exp, actual),
+          "{let a=if true then ? else 1}",
         );
       },
     ),
@@ -491,6 +734,14 @@ let tests = (
       },
     ),
     value("module M={let a=\nlet b=1} in M.b", "1"),
+    value("module M={let a=if true then\n  1} in M.a", "1"),
+    value("module M={let a=(\n  1} in M.a", "1"),
+    value("module M={let a=[\n  1} in M.a", "[1]"),
+    value(
+      ~speed=`Slow,
+      "module Counter = {\n  let start = 0;\n  let q = 1 +\n  let next = start + 1;\n  let after = next + 1\n} in\nCounter.after",
+      "2",
+    ),
     value("module M={let a=\nlet b=1 in b} in M.a", "1"),
     value("module M={let a=let x=1 in\nlet y=2\nlet b=3} in M.b", "3"),
     value("module M={let a=let x=1\nlet b=3} in M.b", "3"),
@@ -546,13 +797,34 @@ let tests = (
       tab_before_member,
     )
   @ QuickAndSlow.law(
-      ~quick=3,
+      /* Each draw is typed, pasted and loaded. Keep all three routes
+         together, with two draws in quick and the same 14 batches in full. */
+      ~quick=2,
       ~count=200,
+      ~parts=14,
       "an unfinished member leaves the next declaration alone",
-      QCheck.make(member_cases, ~print=((s, w)) =>
+      QCheck.make(member_cases(~deleting=false), ~print=((s, w)) =>
         Printf.sprintf("%S as %S", s, w)
       ),
-      separate_members,
+      separate_members(~deleting=false),
+    )
+  @ erased_members
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=1500,
+      ~slow_cases=damaged_cases(5),
+      "a module has every member written, unfinished or not",
+      damaged_cases(2),
+      every_member,
+    )
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=100,
+      "deleting the end of a member leaves the next declaration alone",
+      QCheck.make(member_cases(~deleting=true), ~print=((s, w)) =>
+        Printf.sprintf("erase %S as %S", s, w)
+      ),
+      separate_members(~deleting=true),
     )
   @ QuickAndSlow.law(
       ~quick=1,
@@ -575,5 +847,6 @@ let tests = (
       "line-end separators leave member indentation unchanged",
       QCheck.make(layouts),
       same_indentation,
-    ),
+    )
+  @ module_select_tests,
 );

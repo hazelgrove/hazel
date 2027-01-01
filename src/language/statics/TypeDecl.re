@@ -613,7 +613,7 @@ let with_lines = (~read, ~prepare=(ctx, _, _) => ctx, ctx, defs, f) => {
     );
   let deps = dependencies(lines);
   if (!Array.existsi(deps, ~f=(i, js) => List.exists(js, ~f=j => j > i))) {
-    f(ctx, read(~pending=[]));
+    f(~forward=false, ctx, read(~pending=[]));
   } else {
     let paths = Array.create(~len=Array.length(lines), []);
     let rec pass = retries => {
@@ -627,7 +627,11 @@ let with_lines = (~read, ~prepare=(ctx, _, _) => ctx, ctx, defs, f) => {
         };
       };
       let result =
-        f(ctx, reader(~read, ~prepare, lines, deps, ~paths, ~record));
+        f(
+          ~forward=true,
+          ctx,
+          reader(~read, ~prepare, lines, deps, ~paths, ~record),
+        );
       let edges =
         Array.fold(paths, ~init=0, ~f=(n, vs) => n + List.length(vs));
       changed^ && retries < edges ? pass(retries + 1) : result;
@@ -878,7 +882,16 @@ and sig_item_scopes_in =
   );
 }
 and read_signature =
-    (~scope, ~own, ~known=?, ~types, ~declarations, ctx, resolve: reader) =>
+    (
+      ~forward as _,
+      ~scope,
+      ~own,
+      ~known=?,
+      ~types,
+      ~declarations,
+      ctx,
+      resolve: reader,
+    ) =>
   List.folding_map(
     declarations,
     ~init=(ctx, types),

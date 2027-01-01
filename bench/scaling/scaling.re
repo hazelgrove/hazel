@@ -1114,11 +1114,127 @@ let export_work = (~signed, n) => {
   work;
 };
 
+/* Switching Auto Probe from Off to All changes a probe on each line.
+   Count only the second check, including the cost of indexing the change. */
+let probe_refresh_work = n => {
+  let line = i => Printf.sprintf("let x%d = 1 in\n", i);
+  let z =
+    EditorWork.zipper_of(String.concat("", List.init(n, line)) ++ "0");
+  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let ctx = Builtins.ctx_init(Some(Int));
+  let (info_map, _, previous) =
+    Statics.incremental(~previous=None, ctx, term);
+  let z =
+    AutoProbePerform.update_autoprobe(
+      ~mode=All,
+      ~syntax=CachedSyntax.init(z),
+      ~info_map,
+      z,
+    );
+  let probe_ids = CachedStatics.probe_ids_of_zipper(z);
+  if (Id.Map.length(probe_ids) < n) {
+    failwith("expected a probe on each definition");
+  };
+  skip_uncounted();
+  snd(
+    count(() =>
+      Statics.incremental(~previous=Some(previous), ~probe_ids, ctx, term)
+    ),
+  );
+};
+
+/* Check after a real key. Each engine gets the same starting process,
+   same zipper and edits, and its own type memos. Parsing, movement and
+   assertions are outside the counters. */
+let check_text = (shape, n, i) => {
+  let name = Printf.sprintf("x%d", i);
+  switch (shape) {
+  | "let" => (
+      EditorWork.let_chain(n),
+      i == 0 ? "x0 = 0" : Printf.sprintf("%s = x%d + 1", name, i - 1),
+    )
+  | "module" =>
+    let members =
+      List.init(n, k => Printf.sprintf("let x%d = 1", k))
+      |> String.concat(";\n");
+    (
+      Printf.sprintf("module M = {\n%s\n} in M.x%d", members, n - 1),
+      name ++ " = 1",
+    );
+  | "function" => (Families.function_chain(n), Families.lit(i))
+  | _ => invalid_arg(shape)
+  };
+};
+
+let check_key = (engine, shape, n, side) => {
+  let (text, sub) = check_text(shape, n, side == "first" ? 0 : n - 1);
+  let z = EditorWork.zipper_of(text);
+  let z =
+    with_caret_at(
+      point_after(~sub, text),
+      CachedSyntax.init(z).measured,
+      z,
+    );
+  let ctx = Builtins.ctx_init(Some(Int));
+  let check = (previous, z) => {
+    let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+    skip_uncounted();
+    let ((m, _, cache), work) =
+      count(() =>
+        switch (engine) {
+        | "reuse" =>
+          let (m, elab, cache) = Statics.incremental(~previous, ctx, term);
+          (m, elab, Some(cache));
+        | "whole" =>
+          let (m, elab) = Statics.whole(ctx, term);
+          (m, elab, None);
+        | _ => invalid_arg(engine)
+        }
+      );
+    if (!Id.Map.is_empty(m) && Statics.Map.error_ids(m) == []) {
+      Printf.printf("%.0f\n%!", work);
+    } else {
+      failwith("expected a well typed program");
+    };
+    cache;
+  };
+  let source = z =>
+    Printer.of_segment(
+      ~holes="?",
+      ~refractors=[],
+      MakeTerm.semantic_source(z),
+    );
+  let start_length = String.length(source(z));
+  let next = ((z, previous), (key, digits)) => {
+    let after = EditorWork.perform(z, [key]);
+    let edited = source(after);
+    if (String.length(edited) != start_length + String.length(digits)) {
+      failwith("unexpected edit length");
+    };
+    ignore(point_after(~sub=sub ++ digits, edited));
+    (after, check(previous, after));
+  };
+  /* A cut on one key must not charge the next key for rebuilding the
+     discarded suffix. Measure each successor against its own whole check. */
+  let keys: list((Action.t, string)) = [
+    (Insert("2"), "2"),
+    (Insert("3"), "23"),
+    (Destruct(Local(Left, ByChar)), "2"),
+  ];
+  ignore(List.fold_left(next, (z, check(None, z)), keys));
+};
+
 let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
-  | ["--typing", shape, n] =>
+  | ["--key", engine, shape, n, side] =>
+    check_key(engine, shape, int_of_string(n), side)
+  | [("--typing" | "--actions") as mode, shape, n] =>
     let (target, program) =
-      EditorWork.drawing_program(~brackets=false, shape, int_of_string(n));
+      EditorWork.drawing_program(
+        ~brackets=String.equal(mode, "--actions"),
+        shape,
+        int_of_string(n),
+      );
     print_endline(target);
     print_string(program);
   | ["--completion", shape, n] => completion_counts(shape, int_of_string(n))
@@ -1154,6 +1270,16 @@ let () =
       },
       [("exported_names", false, 8.), ("pattern expectations", true, 5.)],
     );
+    let small = probe_refresh_work(128);
+    let large = probe_refresh_work(512);
+    if (large > 6. *. small) {
+      Printf.eprintf(
+        "Auto Probe grew from %.0f blocks (128 bindings) to %.0f (512)\n",
+        small,
+        large,
+      );
+      exit(1);
+    };
     check_constant("Finding the first occurrence in a proof", proof_work);
     check_linear(
       "Checking pairs of constructors",
@@ -1173,7 +1299,7 @@ let () =
   | []
   | [_, _, ..._] =>
     prerr_endline(
-      "usage: scaling.bc.js --list | --completion SHAPE LINES | --typing SHAPE LINES | --coverage N | [--verbose] FAMILY",
+      "usage: scaling.bc.js --list | --completion SHAPE LINES | (--typing | --actions) SHAPE LINES | --coverage N | [--verbose] FAMILY",
     );
     exit(2);
   };

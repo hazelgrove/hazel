@@ -95,6 +95,8 @@ type t =
     type_items: list(string),
   };
 
+/* The very same scope, including the numeric mode. */
+let shared: (t, t) => bool;
 /* Entries are newest first. The use mode is absent after elaboration. */
 let of_entries: (~use_mode: option(Operators.mode)=?, list(entry)) => t;
 let with_type_items: (t, list(string)) => t;

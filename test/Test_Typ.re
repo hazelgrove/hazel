@@ -455,18 +455,20 @@ let alias_cycle_tests = {
   );
 };
 
+/* As statics binds an alias: named by its site, its definition read
+   where the earlier aliases are in scope. */
+let bind_alias = (ctx, name, id, ty) =>
+  Typ.bind_named(
+    ctx,
+    ~name=TyVar.at(name, Binder(id)),
+    IdTagged.fast_copy(id, IdTagged.FreshGrammar.TPat.var(name)),
+    Singleton(Typ.resolve_vars(ctx, ty)),
+  );
+
 /* Typ.normalize of a type whose binder is named as something in ctx. */
 let normalize_binder_tests = {
   module F = IdTagged.FreshGrammar;
-  /* As statics binds an alias: named by its site, its definition read
-     where the earlier aliases are in scope. */
-  let alias = (ctx, name, id, ty) =>
-    Typ.bind_named(
-      ctx,
-      ~name=TyVar.at(name, Binder(id)),
-      IdTagged.fast_copy(id, F.TPat.var(name)),
-      Singleton(Typ.resolve_vars(ctx, ty)),
-    );
+  let alias = bind_alias;
   let read = Typ.resolve_vars;
   (
     "Typ.normalize under binders",
@@ -706,11 +708,10 @@ let closed_entry_tests = {
   );
 };
 
-let alias = (ctx, name, ty) =>
-  Ctx.extend_alias(ctx, TyVar.of_written(name), Id.mk(), ty);
-
 let up_to_aliases_tests = {
   module F = IdTagged.FreshGrammar;
+  let alias = (ctx, name, ty) =>
+    Ctx.extend_alias(ctx, TyVar.of_written(name), Id.mk(), ty);
   let int_to_int = F.Typ.arrow(F.Typ.int(), F.Typ.int());
   /* A product of one entry, labeled l */
   let entry = (l, ty) => F.Typ.prod_entries([F.Typ.labeled'(l, ty)]);
@@ -4300,7 +4301,7 @@ let normalize_tests = (
           Alcotest.bool,
           "missing B",
           true,
-          Typ.written_unknown(read(Ctx.empty)),
+          Typ.is_unknown(Ctx.empty, read(Ctx.empty)),
         );
         let before = bind_alias(Ctx.empty, "B", Id.mk(), int());
         check(typ, "insert B before A", int(), read(before));
@@ -4308,7 +4309,7 @@ let normalize_tests = (
           Alcotest.bool,
           "removed B",
           true,
-          Typ.written_unknown(read(Ctx.empty)),
+          Typ.is_unknown(Ctx.empty, read(Ctx.empty)),
         );
       },
     ),

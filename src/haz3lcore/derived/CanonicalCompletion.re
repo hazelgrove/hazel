@@ -578,6 +578,33 @@ let rec opener_insertion_index = (sk: Skel.t, idx: int): option(int) => {
   };
 };
 
+let has_members = sort => Sort.equal(sort, Mod) || Sort.equal(sort, Sig);
+
+/* After erasing the operand and separator before a member its header
+   can already have its final form. It cannot be the missing operand. */
+let written_member = (sort, p: Piece.t) =>
+  switch (sort, p) {
+  | (Sort.Sig, _) => Segment.starts_declaration(p)
+  | (
+      Mod,
+      Tile(
+        { sort: Mod, form: Compound(ModLet | ModType | ModuleMod), _ } as t,
+      ),
+    ) =>
+    Tile.is_complete(t)
+  | _ => false
+  };
+
+/* A member's definition sits beside its header in the same segment.
+   Neither the header nor a member separator can become part of the
+   expression or type an inserted opener would enclose. */
+let member_boundary = (p: Piece.t) =>
+  switch (p) {
+  | Tile(t) when has_members(t.sort) =>
+    Tile.is_semi(t) || written_member(t.sort, p)
+  | _ => false
+  };
+
 /* How a scheduled opener lands at its position */
 type opener_action =
   | Splice /* insert before the piece at the position (default) */
@@ -663,7 +690,9 @@ let opener_schedule =
     /* Line walls: an opener must not hoist above a line starting
        with a complete prefix-form tile (statement-shaped: convex-
        left, concave-right, multi-shard). Applies only across a
-       linebreak, so inline wrapping keeps its maximal reading. */
+       linebreak, so inline wrapping keeps its maximal reading. The
+       right side of a member starts as a fresh line, just as the
+       definition in a let-in starts its own child segment. */
     let line_walls: list(int) = {
       let rec go = (i, ps, after_lb, acc) =>
         switch (ps) {
@@ -686,7 +715,7 @@ let opener_schedule =
                 | _ => false
                 }
               );
-            go(i + 1, rest, false, wall ? [i, ...acc] : acc);
+            go(i + 1, rest, member_boundary(p), wall ? [i, ...acc] : acc);
           }
         };
       go(0, subseg, true, []);
@@ -737,14 +766,18 @@ let opener_schedule =
           at;
         } else {
           switch (pieces[j]) {
-          | Tile(t) when Segment.is_cut_at(place, t) =>
+          | Tile(t)
+              when
+                Segment.is_cut_at(place, t)
+                || !has_members(inside.parent)
+                && member_boundary(pieces[j]) =>
             let next = skip_space(idx, j + 1);
             /* Around nothing, the two braces stay as far apart as the
                `in` is from the closing one. */
             let at =
               next < idx && Piece.is_grout(pieces[next]) ? j + 1 : next;
             go(at, inside, at);
-          | Tile(t) when Tile.has_label(t, [";"]) => go(at, inside, j + 1)
+          | Tile(t) when Tile.is_semi(t) => go(at, inside, j + 1)
           | Tile(t) =>
             let local = Segment.next_sort(place.local, t);
             go(
@@ -1334,11 +1367,22 @@ let across_blank = (~indent, incomplete, rest) => {
     ? Some((whitespace, level, next)) : None;
 };
 
+/* A nested body starting beside its parent's brace inherits the
+   member column. An ordinary unfinished operand takes its continuation
+   from the spaces actually written on the first line. */
+let opening_indent = (member, spaces, tile) =>
+  open_body(tile) ? Option.value(member, ~default=spaces) : spaces;
+
 /* Partition each segment before removing its original spaces.
    After the first incomplete tile, a blank line or a line no deeper
    than that tile can start a new partition. */
 let partition_segment =
-    (~use_indent_heuristic=true, ~absorb_empty_lines=false, seg: Segment.t)
+    (
+      ~use_indent_heuristic=true,
+      ~absorb_empty_lines=false,
+      ~first=?,
+      seg: Segment.t,
+    )
     : list((Segment.t, list(Tile.t))) => {
   /* [parts], the partitions before, last one first, keeps the recursion a tail
      call: each line of a paste can be a partition. */
@@ -1348,6 +1392,7 @@ let partition_segment =
             seg: Segment.t,
             acc: Segment.t,
             incomplete_acc: list(Tile.t),
+            member: option(int), /* beside a member body's opening brace */
             line_indent: int, /* spaces since last linebreak */
             past_indent: bool, /* have we seen non-space on this line? */
             incomplete_indent: option(int),
@@ -1359,9 +1404,15 @@ let partition_segment =
     | [Secondary(w) as p, ...rest] when Secondary.is_linebreak(w) =>
       let (spaces, after_spaces) = Segment.split_space_run(rest);
       switch (incomplete_indent) {
-      /* Enter can leave suggested indentation between breaks. */
+      /* A blank line can end a partition. While indenting an open body,
+         let the next line with content decide where the body ends. */
       | Some(indent)
-          when Option.exists(List.hd(after_spaces), ~f=Piece.is_linebreak) =>
+          when
+            Option.exists(List.hd(after_spaces), ~f=Piece.is_linebreak)
+            && !(
+                 absorb_empty_lines
+                 && List.exists(incomplete_acc, ~f=open_body)
+               ) =>
         switch (across_blank(~indent, incomplete_acc, rest)) {
         | Some((whitespace, level, next)) =>
           go(
@@ -1369,6 +1420,7 @@ let partition_segment =
             next,
             List.rev_append(whitespace, [p, ...acc]),
             incomplete_acc,
+            None,
             level,
             false,
             incomplete_indent,
@@ -1382,6 +1434,7 @@ let partition_segment =
             after_spaces,
             [],
             [],
+            None,
             0,
             false,
             None,
@@ -1399,6 +1452,7 @@ let partition_segment =
           rest,
           [p],
           [],
+          None,
           0,
           false,
           None,
@@ -1410,6 +1464,7 @@ let partition_segment =
           rest,
           [p, ...acc],
           incomplete_acc,
+          None,
           0,
           false,
           incomplete_indent,
@@ -1422,6 +1477,7 @@ let partition_segment =
         rest,
         [p, ...acc],
         incomplete_acc,
+        member,
         line_indent + 1,
         false,
         incomplete_indent,
@@ -1433,6 +1489,7 @@ let partition_segment =
         rest,
         [p, ...acc],
         incomplete_acc,
+        member,
         line_indent,
         past_indent,
         incomplete_indent,
@@ -1441,7 +1498,7 @@ let partition_segment =
     | [Piece.Tile(t) as p, ...rest] when !Tile.is_complete(t) =>
       let new_incomplete_indent =
         switch (incomplete_indent) {
-        | None => Some(line_indent)
+        | None => Some(opening_indent(member, line_indent, t))
         | some => some
         };
       go(
@@ -1449,6 +1506,7 @@ let partition_segment =
         rest,
         [p, ...acc],
         [t, ...incomplete_acc],
+        member,
         line_indent,
         true,
         new_incomplete_indent,
@@ -1460,6 +1518,7 @@ let partition_segment =
         rest,
         [p, ...acc],
         incomplete_acc,
+        member,
         line_indent,
         true,
         incomplete_indent,
@@ -1467,7 +1526,7 @@ let partition_segment =
     };
   };
   List.for_all(seg, ~f=Piece.is_complete)
-    ? [(seg, [])] : go([], seg, [], [], 0, false, None);
+    ? [(seg, [])] : go([], seg, [], [], first, 0, false, None);
 };
 
 /* === Orphaned rule chains ===
@@ -2226,10 +2285,35 @@ let end_member = (~reserve_id, ~sort, ~next, result, written) => {
   };
 };
 
+/* A missing delimiter can reach across a separator. So can a declaration
+   away from the start of its item, or a gap read at the preceding sort.
+   Let the whole level decide. Damage inside a child stays in the child. */
+let needs_level = (~sort, seg) =>
+  switch (sort) {
+  | Sort.Mod
+  | Sig =>
+    let rec go = (start, ps) =>
+      switch (ps) {
+      | [] => false
+      | [p, ...rest] =>
+        !Piece.is_complete(p)
+        || Segment.item_hole(p)
+        || !start
+        && written_member(sort, p)
+        || go(Piece.is_semi(p) || start && Piece.is_secondary(p), rest)
+      };
+    go(true, seg);
+  | Exp
+  | Any =>
+    List.exists(seg, ~f=p => !Piece.is_complete(p) || Piece.is_case_rule(p))
+  | _ => List.exists(seg, ~f=p => !Piece.is_complete(p))
+  };
+
 /* Complete an unfinished member before the next line's declaration.
    An operator hole or written semicolon already separates finished
    members. After a written in, the next line is still its body. */
-let before_declarations = (~end_member, ~sort, ~read, seg: Segment.t) => {
+let before_declarations =
+    (~for_indent=false, ~end_member, ~sort, ~read, seg: Segment.t) => {
   let finish = (parts, left, tail) =>
     read(~after_gap=!List.is_empty(parts), List.rev_append(left, tail));
   let rec go = (parts, before: Segment.t, unfinished, rest) =>
@@ -2239,12 +2323,15 @@ let before_declarations = (~end_member, ~sort, ~read, seg: Segment.t) => {
        which of its declarations belong together. */
     | [Piece.Tile(t), ..._] when open_body(t) =>
       List.rev([finish(parts, before, rest), ...parts])
-    | [Piece.Tile(t) as p, ...rest] when Tile.is_definition_form(t) =>
+    | [Piece.Tile(t) as p, ...rest]
+        when Tile.is_definition_form(t) || written_member(sort, p) =>
       let (trim, left) =
         List.split_while(before, ~f=Segment.skip_secondary_and_grout);
       let again = open_ =>
         go(parts, [p, ...before], unfinished || open_, rest);
-      switch (declaration(sort, t), left) {
+      let header =
+        Tile.is_definition_form(t) ? declaration(sort, t) : Some(t);
+      switch (header, left) {
       | (None, _)
       | (_, []) => again(!Tile.is_complete(t))
       | (Some(h), [last, ...earlier]) =>
@@ -2266,8 +2353,22 @@ let before_declarations = (~end_member, ~sort, ~read, seg: Segment.t) => {
           let expression = body || !separated;
           again(expression || !Tile.is_complete(h));
         } else {
+          /* Only the break immediately before the declaration starts
+             its line. Enter after e.g. fun x -> still wants the indentation
+             of the body, until a written semicolon ends it. */
+          let (trim, tail) =
+            if (for_indent && Option.is_none(written)) {
+              let (head, breaks) =
+                List.split_while(trim, ~f=p => !Piece.is_linebreak(p));
+              switch (breaks) {
+              | [lb, ...rest] => (head @ [lb], List.rev(rest))
+              | [] => (trim, [])
+              };
+            } else {
+              (trim, []);
+            };
           let part =
-            finish(parts, Option.is_some(written) ? earlier : left, []);
+            finish(parts, Option.is_some(written) ? earlier : left, tail);
           let part = end_member(t.id, part, written);
           go(
             [part, ...parts],
@@ -2287,6 +2388,7 @@ let before_declarations = (~end_member, ~sort, ~read, seg: Segment.t) => {
    member, so the separator itself needs no indentation. */
 let member_lines = (~sort, seg) =>
   before_declarations(
+    ~for_indent=true,
     ~sort,
     ~read=
       (~after_gap, line) =>
@@ -2295,15 +2397,43 @@ let member_lines = (~sort, seg) =>
     seg,
   );
 
+/* A module starting on its parent's brace line has the same level as
+   one on the next line. Carry the line across items while visiting
+   their pieces. Only breaks at this level end the line. */
+let member_level = base => base + 2;
+type line =
+  | Spaces(int)
+  | Content(int);
+let level =
+  fun
+  | Spaces(n)
+  | Content(n) => n;
+let next_line = (line, p) =>
+  Piece.is_linebreak(p)
+    ? Spaces(0)
+    : (
+      switch (line) {
+      | Spaces(n) => Piece.is_space(p) ? Spaces(n + 1) : Content(n)
+      | Content(_) => line
+      }
+    );
+
 /* At either scale, finish the children at the sorts of their slots, in
    order. A parent with the same children is still the input piece. */
-let complete_children = (~complete, seg: Segment.t) => {
-  let inside = (p: Piece.t) =>
+let complete_children = (~line, ~complete, seg: Segment.t) => {
+  let current = ref(line);
+  let inside = (p: Piece.t) => {
+    current := next_line(current^, p);
     switch (p) {
     | Tile({ children: [_, ..._], _ } as t) =>
       let results =
         Tile.sorted_children(t)
-        |> List.map(~f=((sort, child)) => complete(~sort, child));
+        |> List.map(~f=((sort, child)) => {
+             let line =
+               has_members(sort)
+                 ? Content(member_level(level(current^))) : current^;
+             complete(~line, ~sort, child);
+           });
       let children = List.map(~f=r => r.completed_seg, results);
       let same = List.equal(phys_equal, children, t.children);
       (
@@ -2320,16 +2450,30 @@ let complete_children = (~complete, seg: Segment.t) => {
     | Secondary(_)
     | Projector(_) => (p, [])
     };
+  };
   let (pieces, results) = List.unzip(List.map(seg, ~f=inside));
-  (Segment.ptr_eq(seg, pieces) ? seg : pieces, List.concat(results));
+  (
+    Segment.ptr_eq(seg, pieces) ? seg : pieces,
+    List.concat(results),
+    current^,
+  );
 };
 
 /* The whole pass always descends from scratch. An open level of the
    preview makes the same decisions, but may reuse its children's work. */
 let complete_level =
-    (~reserve_id, ~only_tile, ~completed, ~complete, ~finish, sort, seg) => {
+    (
+      ~line,
+      ~reserve_id,
+      ~only_tile,
+      ~completed,
+      ~complete,
+      ~finish,
+      sort,
+      seg,
+    ) => {
   let seg = Segment.take_back(seg);
-  let members = Sort.equal(sort, Mod) || Sort.equal(sort, Sig);
+  let members = has_members(sort);
   let read = (~after_gap, seg) => {
     let seg = members ? item_lines(~only_tile, ~after_gap, sort, seg) : seg;
     /* A missing delimiter beside a brace may decide whether the
@@ -2348,7 +2492,7 @@ let complete_level =
             && !Tile.is_complete(t)
           | _ => false,
       );
-    let child = (~sort, seg) =>
+    let child = (~line, ~sort, seg) =>
       if (outer_first && has_unfinished_item(seg)) {
         {
           completed_seg: seg,
@@ -2356,15 +2500,16 @@ let complete_level =
           shard_records: [],
         };
       } else {
-        complete(~sort, seg);
+        complete(~line, ~sort, seg);
       };
-    let (pieces, results) = complete_children(~complete=child, seg);
+    let (pieces, results, _) =
+      complete_children(~line, ~complete=child, seg);
     let records = List.concat_map(results, ~f=r => r.shard_records);
     let completed =
       List.fold(records, ~init=completed, ~f=(ids, r: shard_record) =>
         Id.Set.add(ids, r.tile_id)
       );
-    let top = finish(~completed, sort, pieces);
+    let top = finish(~line, ~completed, sort, pieces);
     {
       ...top,
       insertions:
@@ -2372,9 +2517,7 @@ let complete_level =
       shard_records: records @ top.shard_records,
     };
   };
-  if (members
-      && Option.is_none(only_tile)
-      && List.exists(seg, ~f=p => !Piece.is_complete(p))) {
+  if (members && Option.is_none(only_tile) && needs_level(~sort, seg)) {
     let finish = (next, result, written) =>
       end_member(~reserve_id, ~sort, ~next, result, written);
     switch (before_declarations(~end_member=finish, ~sort, ~read, seg)) {
@@ -2397,6 +2540,7 @@ let complete_level =
    `completed` are the tiles in `seg` that have added delimiters already. */
 let rec complete_segment =
         (
+          ~line,
           ~reserve_id,
           ~use_indent_heuristic,
           ~only_tile,
@@ -2405,7 +2549,12 @@ let rec complete_segment =
           seg: Segment.t,
         )
         : completion_result => {
-  let partitioned = partition_segment(~use_indent_heuristic, seg);
+  let first =
+    switch (line) {
+    | Content(n) when has_members(sort) => Some(n)
+    | _ => None
+    };
+  let partitioned = partition_segment(~use_indent_heuristic, ~first?, seg);
   /* boundary sanitation only matters once a split actually happened */
   let partitioned =
     List.length(partitioned) <= 1
@@ -2873,6 +3022,7 @@ let rec complete_segment =
     | Some((was_incomplete, completed)) =>
       let rest =
         complete_deep(
+          ~line,
           ~reserve_id,
           ~use_indent_heuristic,
           ~only_tile,
@@ -3007,6 +3157,7 @@ let rec complete_segment =
  * Collects insertions from all levels for visualization. */
 and complete_deep =
     (
+      ~line,
       ~reserve_id,
       ~use_indent_heuristic,
       ~only_tile,
@@ -3016,6 +3167,7 @@ and complete_deep =
     )
     : completion_result => {
   complete_level(
+    ~line,
     ~reserve_id,
     ~only_tile,
     ~completed,
@@ -3052,6 +3204,7 @@ let reserve_ids = seg => {
 let complete_segment_deep =
     (~use_indent_heuristic=true, ~only_tile=None, ~sort, seg) => {
   complete_deep(
+    ~line=Spaces(0),
     ~reserve_id=reserve_ids(seg),
     ~use_indent_heuristic,
     ~only_tile,
@@ -3364,52 +3517,42 @@ let rec project = (~original, ~records, completed) => {
 
 /* === Integration Points === */
 
-/* A missing shard can reach across a written separator. So can an
-   orphan rule looking for its case, or a member read at the sort of its
-   neighbour across an operator hole (item_lines). In these cases let the
-   whole level decide. Damage inside a child stays inside that child. */
-let needs_level = (~sort, p: Piece.t) =>
-  !Piece.is_complete(p)
-  || (Sort.equal(sort, Exp) || Sort.equal(sort, Any))
-  && Piece.is_case_rule(p)
-  || (
-    switch (sort, p) {
-    | (Mod | Sig, _) => Segment.item_hole(p)
-    | _ => false
-    }
-  );
-
 /* With no repairs at this level, complete_segment only regrouts. A written
    ; or the in of a definition ends in a concave nib, just like the left
    boundary of a segment. The next item owns all trim after it, including
    any missing operand. Only the last item needs a right boundary hole. */
-let closed_item = (~complete, ~last, item) => {
-  let (pieces, children) = complete_children(~complete, item);
+let closed_item = (~line, ~complete, ~last, item) => {
+  let (pieces, children, next) = complete_children(~line, ~complete, item);
   let right = last ? Nib.Shape.concave() : Nib.Shape.Convex;
   let pieces = Segment.without_owed_spaces_here(pieces);
   let made =
     Segment.regrout(~deep=false, (Nib.Shape.concave(), right), pieces);
-  {
-    completed_seg:
-      phys_equal(pieces, made) ? pieces : EditIdentity.restore(pieces, made),
-    shard_records: List.concat_map(children, ~f=r => r.shard_records),
-    insertions: List.concat_map(children, ~f=r => r.insertions),
-  };
+  (
+    next,
+    {
+      completed_seg:
+        phys_equal(pieces, made)
+          ? pieces : EditIdentity.restore(pieces, made),
+      shard_records: List.concat_map(children, ~f=r => r.shard_records),
+      insertions: List.concat_map(children, ~f=r => r.insertions),
+    },
+  );
 };
 
 /* A weak key finds a candidate. Only the very same input objects in the
    same context permit reuse. Reloading the same ids gives new objects. */
 let memoize = () => {
   let memo = PhysMemo.create();
-  (~sort, ~last, ~requests, pieces, ~read) =>
+  (~line, ~sort, ~last, ~requests, pieces, ~read) =>
     switch (pieces) {
     | [] => read()
     | [first, ..._] =>
       let slot = PhysMemo.find_or_add(memo, first, ~compute=() => ref(None));
       switch (slot^) {
-      | Some((root, was_last, old, result))
+      | Some((start, root, was_last, old, result))
           when
-            Sort.equal(root, sort)
+            Poly.equal(line, start)
+            && Sort.equal(root, sort)
             && Bool.equal(was_last, last)
             && Segment.ptr_eq(old, pieces) => result
       | _ =>
@@ -3418,29 +3561,32 @@ let memoize = () => {
         let before = requests^;
         let result = read();
         if (requests^ == before) {
-          slot := Some((sort, last, pieces, result));
+          slot := Some((line, sort, last, pieces, result));
         };
         result;
       };
     };
 };
 
-let by_item = (~read, seg) => {
+let by_item = (~line, ~read, seg) => {
   let items = List.group(seg, ~break=(p, _) => Segment.ends_item(p));
   switch (items) {
   | []
-  | [_] => read(~last=true, seg)
+  | [_] => snd(read(~line, ~last=true, seg))
   | [_, _, ..._] =>
     let last = List.length(items) - 1;
-    let results =
-      List.mapi(items, ~f=(i, item) => read(~last=i == last, item));
+    let (_, results) =
+      List.fold_mapi(items, ~init=line, ~f=(i, line, item) =>
+        read(~line, ~last=i == last, item)
+      );
     join_items(seg, results);
   };
 };
 
-let open_level = (~reserve_id, ~complete, ~sort, seg) => {
+let open_level = (~line, ~reserve_id, ~complete, ~sort, seg) => {
   let result =
     complete_level(
+      ~line,
       ~reserve_id,
       ~only_tile=None,
       ~completed=Id.Set.empty,
@@ -3460,7 +3606,7 @@ let open_level = (~reserve_id, ~complete, ~sort, seg) => {
   };
 };
 
-let make_completer = (~on_read=() => (), ()) => {
+let make_completer = (~on_read=_ => (), ()) => {
   let cached = memoize();
   (~sort, seg) => {
     let reserve = reserve_ids(seg);
@@ -3469,30 +3615,37 @@ let make_completer = (~on_read=() => (), ()) => {
       incr(requests);
       reserve(base);
     };
-    let rec complete = (~sort, seg: Segment.t) => {
-      let read = (~last, item, f) =>
+    let rec complete = (~line, ~sort, seg: Segment.t) => {
+      let read = (~line, ~last, item, f) =>
         cached(
+          ~line,
           ~requests,
           ~sort,
           ~last,
           item,
           ~read=() => {
-            on_read();
+            on_read(item);
             f(item);
           },
         );
-      if (List.exists(seg, ~f=needs_level(~sort))) {
-        read(~last=true, seg, open_level(~reserve_id, ~complete, ~sort));
+      if (needs_level(~sort, seg)) {
+        /* No later item follows a whole-level read. */
+        snd(
+          read(~line, ~last=true, seg, item =>
+            (line, open_level(~line, ~reserve_id, ~complete, ~sort, item))
+          ),
+        );
       } else {
         by_item(
+          ~line,
           ~read=
-            (~last, item) =>
-              read(~last, item, closed_item(~complete, ~last)),
+            (~line, ~last, item) =>
+              read(~line, ~last, item, closed_item(~line, ~complete, ~last)),
           seg,
         );
       };
     };
-    complete(~sort, seg);
+    complete(~line=Spaces(0), ~sort, seg);
   };
 };
 

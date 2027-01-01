@@ -21,7 +21,15 @@ let program = (~brackets=true, shape, lines) => {
     "let f = fun z -> let table = [\n"
     ++ rows(",\n", (i, v) => "  (" ++ i ++ ", " ++ v ++ ")")
     ++ "\n] in table in f(1)"
-  | _ => failwith("expected members or table")
+  | "case" =>
+    "case x\n"
+    ++ rows("\n", (n, v) => "| " ++ n ++ " => (" ++ v ++ ", x)")
+    ++ "\nend"
+  | "local" =>
+    "let f=fun x ->\n"
+    ++ rows("\n", (n, v) => "let y" ++ n ++ "=(" ++ v ++ ",x) in")
+    ++ "\ny0 in f(2)"
+  | _ => failwith("expected members, table, case or local")
   };
 };
 
@@ -33,6 +41,11 @@ let warm = m => {
   ignore(CanonicalCompletion.for_editor(MakeTerm.semantic_source(z)));
   MakeTerm.from_zip_for_sem(z, ~root=Exp);
 };
+
+let retained = (before: MakeTerm.t, after: MakeTerm.t) =>
+  Id.Map.counti(before.terms, ~f=(~key, ~data) =>
+    Option.exists(Id.Map.find(after.terms, key), ~f=phys_equal(data))
+  );
 
 let count = (label, m, action) => {
   let original = warm(m);
@@ -58,10 +71,7 @@ let count = (label, m, action) => {
   let refresh = EditorWork.take_work();
   /* Count this outside the measured stages. Equal ids alone cannot show
      whether a row was read again. */
-  let kept =
-    Id.Map.counti(original.terms, ~f=(~key, ~data) =>
-      Option.exists(Id.Map.find(parsed.terms, key), ~f=phys_equal(data))
-    );
+  let kept = retained(original, parsed);
   Stdlib.Printf.printf(
     "%s %.0f %.0f %.0f %.0f %d %d %d\n%!",
     label,

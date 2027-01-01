@@ -15,6 +15,17 @@ module Map = {
        );
   };
 
+  let map_ctx = (~parents=?, retail, m, infos) =>
+    Id.Map.fold(
+      infos,
+      ~init=Some(m),
+      ~f=(~key, ~data, m) => {
+        let* m = m;
+        let+ data = Info.map_ctx(~parents?, retail, data);
+        Id.Map.set(m, ~key, ~data);
+      },
+    );
+
   let add_missing_info = (ids: list(Id.t), info: Info.t, m: t): t =>
     ids
     |> List.fold_left(

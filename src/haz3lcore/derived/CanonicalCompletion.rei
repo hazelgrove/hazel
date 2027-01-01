@@ -36,8 +36,17 @@ type opener_action =
 /* Keep open forms for indentation, split at the same declarations
    as the completion pass. */
 let member_lines: (~sort: Sort.t, Segment.t) => list(Segment.t);
+/* The level beside a body's opening brace, shared with indentation. */
+let member_level: int => int;
+/* The continuation boundary of the first unfinished form on a line. */
+let opening_indent: (option(int), int, Tile.t) => int;
 let partition_segment:
-  (~use_indent_heuristic: bool=?, ~absorb_empty_lines: bool=?, Segment.t) =>
+  (
+    ~use_indent_heuristic: bool=?,
+    ~absorb_empty_lines: bool=?,
+    ~first: int=?,
+    Segment.t
+  ) =>
   list((Segment.t, list(Tile.t)));
 /* Whether a line that starts with the segment goes on with the partition before
    it, whose unfinished tiles these are, whatever its indentation. */
@@ -60,9 +69,9 @@ type leaf =
   | LShard(Tile.t, int)
   | LPiece(Piece.t);
 /* The virtual reading. Only committing a completion redeems owed spaces.
-   Each reader starts empty. [on_read] counts item cache misses in tests. */
+   Each reader starts empty. [on_read] sees each item read on a cache miss. */
 let make_completer:
-  (~on_read: unit => unit=?, unit, ~sort: Sort.t, Segment.t) =>
+  (~on_read: Segment.t => unit=?, unit, ~sort: Sort.t, Segment.t) =>
   completion_result;
 let complete_items: (~sort: Sort.t, Segment.t) => completion_result;
 let derive_insertions:

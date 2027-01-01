@@ -165,14 +165,19 @@ let is_incrementor = (p: Piece.t): bool =>
 /* Exception for short-circuit lookup of single linebreak's indentation */
 exception Found_indent(int);
 
-/* On the first row of a child the partitioner counts from the child's
-   start, not from the column on the screen: a line after `( ` stays out of
-   the unfinished part only if it is no deeper than that. */
-let first_row_limit = (part: Segment.t): int => {
+/* Use the partitioner's starting level. Only a member body inherits
+   the indentation of its opening line. Elsewhere the child starts at
+   the spaces on its own first row. */
+let first_row_limit = (start, part: Segment.t): int => {
   let (spaces, rest) = Segment.split_space_run(part);
-  let (row, _) = List.split_while(rest, ~f=p => !Piece.is_linebreak(p));
-  List.for_all(row, ~f=Piece.is_complete)
-    ? Int.max_value : List.length(spaces);
+  let rec first =
+    fun
+    | [] => Int.max_value
+    | [p, ..._] when Piece.is_linebreak(p) => Int.max_value
+    | [Piece.Tile(t), ..._] when !Tile.is_complete(t) =>
+      CanonicalCompletion.opening_indent(start, List.length(spaces), t)
+    | [_, ...rest] => first(rest);
+  first(rest);
 };
 
 /* The walk consumes the canonical completion's partitioner — the same
@@ -203,12 +208,18 @@ let rec go =
   let members = root == Mod || root == Sig;
   /* Keep open forms for the partition. Shallow completion will indent
      a new line inside one, but leave a flush sibling out. */
+  let first =
+    members && not_top ? Some(CanonicalCompletion.member_level(base)) : None;
   let indent = (into, line) =>
-    CanonicalCompletion.partition_segment(~absorb_empty_lines=true, line)
+    CanonicalCompletion.partition_segment(
+      ~first?,
+      ~absorb_empty_lines=true,
+      line,
+    )
     |> List.fold_left(
          ~init=(into, None),
          ~f=((into, boundary), (part, incomplete)) => {
-           let first = List.hd(incomplete);
+           let opening = List.hd(incomplete);
            let (into, next) =
              go_part(
                ~not_top,
@@ -217,11 +228,11 @@ let rec go =
                ~target_id?,
                ~into,
                ~boundary,
-               ~first,
+               ~first=opening,
                base,
                part,
              );
-           (into, Option.map(next, ~f=min(first_row_limit(part))));
+           (into, Option.map(next, ~f=min(first_row_limit(first, part))));
          },
        )
     |> fst;
@@ -305,7 +316,13 @@ and go_part =
               | (_, Some(next)) when Piece.is_case_rule(next) => base
               /* Enter makes room for another member. Formatting a
                  closing brace itself still brings it back to base. */
-              | (_, None) when members && not_top && new_member => base + 2
+              | _
+                  when
+                    members
+                    && not_top
+                    && (new_member || Option.is_some(next))
+                    && Option.is_none(effective_next) =>
+                base + 2
               | (_, None) => base
               /* If next is linebreak but eff_next is None, effectively at end */
               | _ when Option.is_none(effective_next) => base
@@ -371,7 +388,12 @@ and go_part =
             (level, map);
           };
         },
-      ~init=(base, into),
+      /* Even when written beside the opening brace, the first member
+         has the same level as a member starting on the next line. */
+      ~init=(
+        members && not_top ? CanonicalCompletion.member_level(base) : base,
+        into,
+      ),
       complete_trimmed_seg,
       context,
     );
@@ -553,7 +575,7 @@ let follow_comments = (~before: Id.Map.t(int), seg: Segment.t): Segment.t =>
    Also strips trailing spaces before linebreaks. */
 let fix_indentation_in_segment =
     (indent_map: Id.Map.t(int), seg: Segment.t): Segment.t =>
-  seg |> strip_trailing_whitespace |> fix_leading_indentation(indent_map);
+  seg |> fix_leading_indentation(indent_map) |> strip_trailing_whitespace;
 
 /* Whole-buffer re-indentation (the Format(Indent) action; also runs
  * before spacing normalization in Format(Spacing)). Rewrites only the

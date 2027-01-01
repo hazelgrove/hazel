@@ -34,14 +34,20 @@ let same_places = (ids, m, whole) =>
     && Poly.equal(Measured.projector(id, m), Measured.projector(id, whole))
   );
 
-let check = (prior, seg, shapes, drawers, m) => {
+/* Draw with the very same whole measurement that supplied the positions. */
+let checked_whole = (prior, seg, shapes, drawers, m) => {
   let whole = Measured.of_segment(seg, shapes, drawers);
   require("row contents and line numbers", same_rows(m, whole));
   require(
     "positions and shards",
     same_places(Segment.ids(seg) @ prior, m, whole),
   );
+  whole;
 };
+let whole_for = (prior, s: CachedSyntax.t) =>
+  checked_whole(prior, s.segment, s.shape_map, s.refractor_rows, s.measured);
+let check = (prior, seg, shapes, drawers, m) =>
+  ignore(checked_whole(prior, seg, shapes, drawers, m));
 
 module H = Virtual_dom_test_helpers.Node_helpers;
 
@@ -149,9 +155,8 @@ let same_picture =
 
 let observations = QuickAndSlow.aim(~minimum=200, "states compared");
 let observe = (~root, z, prior, s: CachedSyntax.t) => {
-  check(prior, s.segment, s.shape_map, s.refractor_rows, s.measured);
+  let whole = whole_for(prior, s);
   let editor = Editor.Model.mk(~root, z);
-  let whole = Measured.of_segment(s.segment, s.shape_map, s.refractor_rows);
   require(
     "whole drawing after key",
     same_picture(
@@ -166,27 +171,39 @@ let observe = (~root, z, prior, s: CachedSyntax.t) => {
   s;
 };
 
+/* Read the displayed pieces and the semantic source independently.
+   An unparsed buffer can occur in just the former. */
+let refresh = (~root, previous, z) => {
+  Edit.after_key(~root, z);
+  let (prior, fresh) =
+    switch (previous) {
+    | None => ([], CachedSyntax.init(z))
+    | Some(s: CachedSyntax.t) => (
+        Segment.ids(s.segment),
+        CachedSyntax.calculate(
+          ~show_implicit_quantifiers=false,
+          z,
+          Id.Map.empty,
+          Id.Map.empty,
+          CachedSyntax.mark_old(s),
+        ),
+      )
+    };
+  observe(~root, z, prior, fresh);
+};
+
+let step = (~root, (z, syntax), a) => {
+  let next = Order.perform_at(~root, ~syntax, z, a);
+  (next, refresh(~root, Some(syntax), next));
+};
+
+let follow = (~root, z, actions) =>
+  List.fold(actions, ~init=(z, refresh(~root, None, z)), ~f=step(~root));
+
 /* A key can leave an unfinished or unchanged program. Compare every prefix. */
 let sequence = ((root, text, actions)) => {
   let z = String.is_empty(text) ? Zipper.init() : Edit.loaded(~root, text);
-  ignore(
-    List.fold(
-      actions,
-      ~init=(z, observe(~root, z, [], CachedSyntax.init(z))),
-      ~f=((z, syntax), a) => {
-        let next = Edit.perform(~root, ~syntax, z, a);
-        let fresh =
-          CachedSyntax.calculate(
-            ~show_implicit_quantifiers=false,
-            next,
-            Id.Map.empty,
-            Id.Map.empty,
-            CachedSyntax.mark_old(syntax),
-          );
-        (next, observe(~root, next, Segment.ids(syntax.segment), fresh));
-      },
-    ),
-  );
+  ignore(follow(~root, z, actions));
   true;
 };
 
@@ -194,8 +211,11 @@ let edits = size =>
   QCheck.make(Order.gen_actions(~size), ~print=Edit.show_edit);
 let law =
   QuickAndSlow.law(
-    ~quick=3,
+    /* Each move and edit draws a reference frame. Try two sequences
+       in quick and keep all ten batches of longer sequences in full. */
+    ~quick=2,
     ~count=150,
+    ~parts=10,
     ~slow_cases=edits(5),
     ~aims=[observations],
     "each edited layout and picture agree with drawing the whole program",
@@ -331,14 +351,7 @@ let picture = (~globals, ~statics: CachedStatics.t, editor: Editor.t) => {
       ~elaborated=Some(statics.elaborated),
       CachedSyntax.mark_old(editor.syntax),
     );
-  let whole = Measured.of_segment(s.segment, s.shape_map, s.refractor_rows);
-  check(
-    Segment.ids(editor.syntax.segment),
-    s.segment,
-    s.shape_map,
-    s.refractor_rows,
-    s.measured,
-  );
+  let whole = whole_for(Segment.ids(editor.syntax.segment), s);
   require(
     "immediate and nearest visible parents",
     same_ancestors(~info_map=statics.info_map, s.measured, whole),
@@ -447,67 +460,74 @@ let pages =
 
 /* A new type check or a change of display settings can recolour the
    same syntax. Only a drawing with the same answers may be reused. */
-let recolour = () => {
-  let z = Test_Memo.parse_zipper("let x = 0 in\n1 +\n# a\n b #\n\"c\nd\"\nx");
-  let s = CachedSyntax.init(z);
-  let id = Test_HighlightProjector.tile("1", s.segment) |> Option.value_exn;
-  let draw =
-      (
-        ~term_data=s.term_data,
-        ~refine_sort=(_, x) => x,
-        ~buffer_ids=[],
-        ~settings=Web.Settings.Model.init,
-        measured,
-      ) =>
-    Web.Code.view(
-      ~refine_sort,
-      ~settings,
-      ~measured,
-      ~buffer_ids,
-      ~term_data,
+let draw_code =
+    (
+      ~refine_sort=(_, x) => x,
+      ~buffer_ids=[],
       ~font_metrics=Web.FontMetrics.init,
-      ~shape_map=s.shape_map,
-      ~refractor_rows=s.refractor_rows,
-      s.segment,
-    );
-  let find =
-    List.find_exn(~f=n =>
-      H.has_class(~cls="code-chunk", H.unsafe_convert_exn(n))
-    );
-  let old = find(draw(s.measured));
-  let first = H.unsafe_convert_exn(old);
-  require("line break outside the single row", one_row(first));
-  require(
-    "browser may lay out this row alone",
-    H.has_class(~cls="code-row", first),
+      ~settings=Web.Settings.Model.init,
+      s: CachedSyntax.t,
+      measured,
+    ) =>
+  Web.Code.view(
+    ~refine_sort,
+    ~settings,
+    ~measured,
+    ~buffer_ids,
+    ~term_data=s.term_data,
+    ~font_metrics,
+    ~shape_map=s.shape_map,
+    ~refractor_rows=s.refractor_rows,
+    s.segment,
   );
-  Alcotest.(
-    check(
-      bool,
-      "one cached span",
-      true,
-      phys_equal(old, find(draw(s.measured))),
+
+let span = n => H.has_class(~cls="code-chunk", H.unsafe_convert_exn(n));
+let flatten = List.concat_map(~f=n => visible(H.unsafe_convert_exn(n)));
+
+/* Every transition changes the displayed text or its classes. The
+   cached lines agree with drawing the same request without any lines. */
+let pictures = (what, s: CachedSyntax.t, states, draw) => {
+  let whole = Measured.of_segment(s.segment, s.shape_map, s.refractor_rows);
+  let step = (prior, state) => {
+    let now = draw(state, s.measured);
+    require(what ++ " exercises a reusable line", List.exists(now, ~f=span));
+    let actual = flatten(now);
+    require(
+      what ++ " matches a whole drawing",
+      Poly.equal(actual, flatten(draw(state, whole))),
+    );
+    require(
+      what ++ " visibly changed the line",
+      Option.for_all(prior, ~f=before => !Poly.equal(before, actual)),
+    );
+    Some(actual);
+  };
+  ignore(List.fold(states, ~init=None, ~f=step));
+};
+
+let recolour = () => {
+  let s = CachedSyntax.init(AtOnce.zipper("let x = 0 in\n1 +\nx"));
+  let id = Test_HighlightProjector.tile("1", s.segment) |> Option.value_exn;
+  let node = () => List.find_exn(draw_code(s, s.measured), ~f=span);
+  let saved = node();
+  require("one cached span", phys_equal(saved, node()));
+  pictures("sort from the caller", s, [false, true, false], (use, m) =>
+    draw_code(
+      ~refine_sort=(k, sort) => use && Id.equal(k, id) ? Sort.Pat : sort,
+      s,
+      m,
     )
   );
-  let whole = Measured.of_segment(s.segment, s.shape_map, s.refractor_rows);
-  let compare = (claim, render) => {
-    let original = draw(s.measured);
-    let now = render(s.measured);
-    let flatten = List.concat_map(~f=n => visible(H.unsafe_convert_exn(n)));
-    require(
-      claim ++ " visibly changed the line",
-      !Poly.equal(flatten(original), flatten(now)),
-    );
-    require(claim, Poly.equal(flatten(now), flatten(render(whole))));
-  };
-  compare("sort from the caller", m =>
-    draw(~refine_sort=(k, sort) => Id.equal(k, id) ? Sort.Pat : sort, m)
+  pictures("unparsed buffer", s, [[], [id], []], (buffer_ids, m) =>
+    draw_code(~buffer_ids, s, m)
   );
   /* Each answer can change without the other. A derivation sort
      stays consistent with the original expression. */
-  compare("sort alone", m =>
-    draw(
-      ~refine_sort=(k, sort) => Id.equal(k, id) ? Sort.Drv(Pat) : sort,
+  pictures("sort alone", s, [false, true, false], (use, m) =>
+    draw_code(
+      ~refine_sort=
+        (k, sort) => use && Id.equal(k, id) ? Sort.Drv(Pat) : sort,
+      s,
       m,
     )
   );
@@ -521,15 +541,138 @@ let recolour = () => {
         sort: Pat,
       },
     );
-  compare("consistency alone", m => draw(~term_data, m));
-  compare("unparsed buffer", m => draw(~buffer_ids=[id], m));
+  pictures(
+    "consistency alone",
+    s,
+    [s.term_data, term_data, s.term_data],
+    (term_data, m) =>
+    draw_code(
+      {
+        ...s,
+        term_data,
+      },
+      m,
+    )
+  );
   let settings = Web.Settings.Model.init;
-  compare("whitespace", m =>
-    draw(
+  pictures("whitespace", s, [true, false, true], (secondary_icons, m) =>
+    draw_code(
       ~settings={
         ...settings,
-        secondary_icons: !settings.secondary_icons,
+        secondary_icons,
       },
+      s,
+      m,
+    )
+  );
+};
+
+let separator = () => {
+  let s =
+    CachedSyntax.init(
+      AtOnce.zipper("module A = {\n  let a = 1;\n  let b = 2\n} in\nA.b"),
+    );
+  let id = Test_HighlightProjector.tile(";", s.segment) |> Option.value_exn;
+  let old = Id.Map.find_exn(s.term_data, id);
+  let changed =
+    Id.Map.set(
+      s.term_data,
+      ~key=id,
+      ~data={
+        ...old,
+        sort: Pat,
+      },
+    );
+  pictures(
+    "separator sort", s, [s.term_data, changed, s.term_data], (term_data, m) =>
+    draw_code(
+      {
+        ...s,
+        term_data,
+      },
+      m,
+    )
+  );
+};
+
+let suggestion = () => {
+  let s =
+    CachedSyntax.init(AtOnce.zipper("let a = 1 in\nlet b = 2 in\na + b"));
+  let items = List.group(s.segment, ~break=(p, _) => Segment.ends_item(p));
+  Alcotest.(check(int, "three items", 3, List.length(items)));
+  pictures(
+    "suggestion range",
+    s,
+    [3, 2, 1, 2, 3, 0, 3],
+    (n, m) => {
+      let buffer_ids = Segment.ids(List.concat(List.take(items, n)));
+      draw_code(~buffer_ids, s, m);
+    },
+  );
+};
+
+/* Force a complete line between two real breaks so these settings
+   reach the cache even for a one-line term. */
+let on_line = seg =>
+  CachedSyntax.init(
+    Zipper.unzip(
+      [Piece.mk_secondary(Id.mk(), "\n"), ...seg]
+      @ [Piece.mk_secondary(Id.mk(), "\n")],
+    ),
+  );
+
+let refinement = () => {
+  let root = Sort.Drv(Exp);
+  let z = Order.typed_zipper(~root, "[] |- A /\\ B") |> Option.value_exn;
+  let s = on_line(MakeTerm.semantic_source(z));
+  let info =
+    Test_Statics_Prelude.statics(MakeTerm.from_zip_for_sem(z, ~root).term);
+  pictures(
+    "refined judgement", s, [Id.Map.empty, info, Id.Map.empty], (info_map, m) =>
+    draw_code(
+      ~refine_sort=
+        (id, out) =>
+          Language.Info.refine_sort_from_mold(~info_map, ~id, out),
+      s,
+      m,
+    )
+  );
+};
+
+let quantifiers = () => {
+  let s =
+    AtOnce.zipper("let id : poly a -> a -> a = fun x -> x in id")
+    |> MakeTerm.semantic_source
+    |> Zipper.MapPiece.of_segment(
+         fun
+         | Tile({ form: Compound(Poly), _ } as t) => [
+             Tile({
+               ...t,
+               id: Id.mk_implicit(),
+             }),
+           ]
+         | p => [p],
+       )
+    |> on_line;
+  require(
+    "implicit tile",
+    List.exists(Segment.ids(s.segment), ~f=Id.is_implicit),
+  );
+  let settings = Web.Settings.Model.init;
+  pictures(
+    "implicit quantifier",
+    s,
+    [true, false, true],
+    (show_implicit_quantifiers, m) =>
+    draw_code(
+      ~settings={
+        ...settings,
+        core: {
+          ...settings.core,
+          show_implicit_quantifiers,
+        },
+      },
+      s,
       m,
     )
   );
@@ -782,6 +925,383 @@ let wrapped_delimiters =
     wrap,
   );
 
+/* Reuse the actual pieces on either side of a change of context,
+   including when that earlier context comes back. */
+let back_and_forth = (~root, first, next) => {
+  let read = (old, z) => Some(refresh(~root, old, z));
+  ignore(List.fold([first, next, first], ~init=None, ~f=read));
+};
+
+let pieces = (root, text) =>
+  Order.typed_zipper(~root, text)
+  |> Option.value_exn
+  |> MakeTerm.semantic_source;
+
+let first_member = () => {
+  let both = pieces(Mod, "let a = 1; let b = 2)");
+  let (_, tail) = List.split_while(both, ~f=p => !Piece.is_semi(p));
+  let last = List.tl_exn(tail);
+  require(
+    "one member left",
+    String.equal(String.strip(Order.print(last)), "let b = 2)"),
+  );
+  back_and_forth(~root=Mod, Zipper.unzip(both), Zipper.unzip(last));
+};
+
+let broken_body = () => {
+  let seg = pieces(Mod, "module M = { : }");
+  let prefix =
+    pieces(Mod, "let x = 1; 2")
+    |> List.group(~break=(p, _) => Segment.ends_item(p))
+    |> List.hd_exn;
+  let more =
+    Zipper.MapPiece.of_segment(
+      fun
+      | Tile({ form: Compound(ModBody), children: [body], _ } as t) => [
+          Tile({
+            ...t,
+            children: [prefix @ body],
+          }),
+        ]
+      | p => [p],
+      seg,
+    );
+  require(
+    "new sibling in the body",
+    String.is_substring(Order.print(more), ~substring="let x = 1;"),
+  );
+  back_and_forth(~root=Mod, Zipper.unzip(seg), Zipper.unzip(more));
+};
+
+/* An unchanged last line becomes an internal line. Check the
+   trailing empty row and the text node that keeps it visible. */
+let last_row = () => {
+  let z = AtOnce.zipper_at(~root=Mod, "let a = 1;\nlet b = 2");
+  let s = CachedSyntax.init(z);
+  let (prefix, rest) =
+    List.split_while(s.segment, ~f=p => !Piece.is_linebreak(p));
+  let first = prefix @ [List.hd_exn(rest)];
+  /* A displayed fragment ending in a semicolon has no operand hole.
+     Only the editor loader would add it. Keep the fragment as is. */
+  let show = (previous, segment) => {
+    let draw =
+      draw_code({
+        ...s,
+        segment,
+      });
+    let m =
+      Measured.of_program_segment(
+        ~previous,
+        segment,
+        s.shape_map,
+        s.refractor_rows,
+      );
+    let cold = Measured.of_segment(segment, s.shape_map, s.refractor_rows);
+    check(Segment.ids(s.segment), segment, s.shape_map, s.refractor_rows, m);
+    let actual = flatten(draw(m));
+    require("last row", Poly.equal(actual, flatten(draw(cold))));
+    require(
+      "terminal line box",
+      Poly.equal(List.last(actual), Some(H.Text("\xe2\x80\x8b"))),
+    );
+    m;
+  };
+  ignore(List.fold([first, s.segment, first], ~init=s.measured, ~f=show));
+  back_and_forth(~root=Mod, Edit.loaded(~root=Mod, "let a = 1;\n"), z);
+};
+
+let source = () => {
+  let z = AtOnce.zipper("1");
+  let hint = [Piece.mk_secondary(Id.mk(), "#x#")];
+  let unparsed = {
+    ...z,
+    selection: Selection.mk_buffer(Unparsed, hint),
+  };
+  let selected = {
+    ...z,
+    selection: Selection.mk(hint),
+  };
+  require(
+    "the unparsed suggestion stays out of the reading",
+    Poly.equal(
+      MakeTerm.semantic_source(unparsed),
+      MakeTerm.semantic_source(z),
+    ),
+  );
+  require(
+    "the selection belongs to the reading",
+    !
+      Poly.equal(
+        MakeTerm.semantic_source(selected),
+        MakeTerm.semantic_source(z),
+      ),
+  );
+  back_and_forth(~root=Exp, unparsed, selected);
+  back_and_forth(~root=Exp, z, AtOnce.zipper("2"));
+};
+
+let member_projectors = () => {
+  let pair = "^^slider(1); ^^fold(2)";
+  List.iter(
+    [
+      (Sort.Mod, pair, 2),
+      (Exp, "module M = { " ++ pair ++ " } in M", 2),
+      (Mod, pair ++ "; ^^slider(3); ^^slider(4)", 4),
+    ],
+    ~f=((root, text, n)) => {
+      let s = refresh(~root, None, AtOnce.zipper_at(~root, text));
+      Alcotest.(
+        check(int, "several projectors", n, List.length(s.projector_list))
+      );
+    },
+  );
+};
+
+let member_lines = () =>
+  List.iter(
+    [Sort.Exp, Mod],
+    ~f=root => {
+      let close = Sort.equal(root, Mod) ? "};\nM.a" : "} in\nM.a";
+      let text =
+        "module M = {\n  let a = 1;\n  #note#\n\n  let d = 4 in\n  a + d\n"
+        ++ close;
+      ignore(refresh(~root, None, AtOnce.zipper_at(~root, text)));
+    },
+  );
+
+let different_root = () => {
+  List.iter(
+    ["1; 2", "x", "f(1\nlet y=2"],
+    ~f=text => {
+      let z = AtOnce.zipper(text);
+      let read = (old, root) => Some(refresh(~root, old, z));
+      ignore(List.fold([Sort.Exp, Mod, Exp], ~init=None, ~f=read));
+    },
+  );
+};
+
+/* Wrapping just the equals puts the shards of one let on different
+   levels. Check both readings and the drawing at every selection. */
+let wrapped_middle = () => {
+  let z = AtOnce.zipper("let x = 1 in 2");
+  let (after, _) =
+    follow(
+      ~root=Exp,
+      z,
+      [
+        Move(Point(Util.Point.mk(~row=0, ~col=9), None)),
+        Select(Resize(Line(Left))),
+        Select(Resize(Local(Right, ByToken))),
+        Insert("["),
+      ],
+    );
+  Alcotest.(
+    check(
+      string,
+      "wrapped equals",
+      "let[ x = 1] in 2",
+      Order.print(MakeTerm.semantic_source(after)),
+    )
+  );
+};
+
+/* A line is a sequence of whole pieces. The same id cannot stand
+   for another form, sort, set of shards, shard position or child. */
+let changed_shards = () => {
+  let t =
+    Test_Editing.find_tiles_by_label(
+      ["(", ")"],
+      Zipper.zip(AtOnce.zipper("(1)")),
+    )
+    |> List.hd_exn;
+  let newline = () => Piece.mk_secondary(Id.mk(), "\n");
+  let end_ = newline();
+  let row = x => [Piece.Tile(x), end_];
+  let old =
+    Measured.of_program_segment(
+      [newline(), ...row(t)],
+      Id.Map.empty,
+      Id.Map.empty,
+    );
+  let matches = x => Option.is_some(Measured.line_at(row(x), old));
+  require(
+    "an equal copy",
+    matches({
+      ...t,
+      shards: [0, 1],
+    }),
+  );
+  List.iter(
+    [
+      (
+        "form",
+        {
+          ...t,
+          form: Compound(ModBody),
+        },
+      ),
+      (
+        "sort",
+        {
+          ...t,
+          sort: Typ,
+        },
+      ),
+      (
+        "opener",
+        {
+          ...t,
+          shards: [0],
+          children: [],
+        },
+      ),
+      (
+        "closer",
+        {
+          ...t,
+          shards: [1],
+          children: [],
+        },
+      ),
+      (
+        "id",
+        {
+          ...t,
+          id: Id.mk(),
+        },
+      ),
+      ("children", Tile.map_children(s => fst(Segment.IDs.replace(s)), t)),
+    ],
+    ~f=((why, changed)) =>
+    require("miss on changed " ++ why, !matches(changed))
+  );
+};
+
+let chunks = (s: CachedSyntax.t) =>
+  List.filter(draw_code(s, s.measured), ~f=span);
+
+let redraw = (before, after) => {
+  let redraws =
+    List.fold2_exn(before, after, ~init=0, ~f=(n, a, b) =>
+      phys_equal(a, b) ? n : n + 1
+    );
+  Alcotest.(check(int, "one chunk redrawn", 1, redraws));
+};
+
+/* Change a member without changing its id. Check the results against
+   the whole pass before counting the items read and lines redrawn. */
+let change_member = (~root, source, ~lines, ()) => {
+  let read = Test_CompletionItems.observed(~sort=root);
+  let initial = refresh(~root, None, AtOnce.zipper_at(~root, source));
+  ignore(read(initial.segment));
+  let nodes = chunks(initial);
+  Alcotest.(
+    check(int, "lines between real breaks", lines, List.length(nodes))
+  );
+  let step = ((needle, old: CachedSyntax.t, nodes), value) => {
+    let seg = DefinitionExamples.replace(old.segment, needle, value);
+    let next = refresh(~root, Some(old), Zipper.unzip(seg));
+    let changed = chunks(next);
+    let items = read(seg);
+    /* A nested member belongs to both a brace body and a module binding. */
+    Alcotest.(
+      check(
+        int,
+        "member and its enclosing levels",
+        Sort.equal(root, Exp) ? 3 : 1,
+        List.length(items),
+      )
+    );
+    List.iter(items, ~f=item =>
+      require(
+        "only read the changed member or one of its ancestors",
+        List.length(Test_Editing.find_tiles_by_label([value], item)) == 1,
+      )
+    );
+    if (lines > 0) {
+      redraw(nodes, changed);
+    };
+    require(
+      "the displayed parse is shared",
+      phys_equal(next.terms, MakeTerm.go(seg).terms),
+    );
+    (value, next, changed);
+  };
+  ignore(
+    List.fold(
+      ["220", "221", "222", "223"],
+      ~init=("22", initial, nodes),
+      ~f=step,
+    ),
+  );
+};
+
+let member_changes = {
+  open Alcotest;
+  let file = "let a = 11;\nlet b = 22;\nlet c = 33";
+  let inline = "let a = 11; let b = 22; let c = 33";
+  [
+    test_case("a changed shard under the same id", `Quick, changed_shards),
+    test_case(
+      "edit a definition in a module",
+      `Quick,
+      change_member(
+        ~root=Exp,
+        "module A = {\n  let a = 11;\n  let b = 22;\n  let c = 33\n} in\nmodule B = {\n  let d = 44;\n  let e = 55\n} in\nA.b",
+        ~lines=5,
+      ),
+    ),
+    test_case(
+      "edit the middle member of a file",
+      `Quick,
+      change_member(~root=Mod, file, ~lines=1),
+    ),
+    test_case(
+      "keep both neighbouring lines",
+      `Quick,
+      change_member(
+        ~root=Mod,
+        "let first = 0;\n" ++ file ++ ";\nlet last = 4",
+        ~lines=3,
+      ),
+    ),
+    test_case(
+      "keep both neighbours in one line",
+      `Quick,
+      change_member(~root=Mod, inline, ~lines=0),
+    ),
+    test_case(
+      "keep both neighbours in one module",
+      `Quick,
+      change_member(
+        ~root=Exp,
+        "module M = { " ++ inline ++ " } in M.b",
+        ~lines=0,
+      ),
+    ),
+  ];
+};
+
+let changes_of_context = {
+  open Alcotest;
+  let broken = (root, text) =>
+    test_case("a broken item in " ++ text, `Quick, () =>
+      ignore(refresh(~root, None, Zipper.unzip(pieces(root, text))))
+    );
+  [
+    test_case("a member becomes first", `Quick, first_member),
+    test_case("a module body absorbs a lone colon", `Quick, broken_body),
+    test_case("an unchanged last line", `Quick, last_row),
+    test_case("the zipper for the semantic source", `Quick, source),
+    test_case("projectors in different members", `Quick, member_projectors),
+    test_case("a comment above a member's let chain", `Quick, member_lines),
+    test_case("new root, same pieces", `Quick, different_root),
+    test_case("a wrapped equals inside a let", `Quick, wrapped_middle),
+    broken(Exp, "1; x = 2"),
+    broken(Mod, "let a 1"),
+  ];
+};
+
 let tests = (
   "DrawingLaw",
   [
@@ -797,6 +1317,22 @@ let tests = (
     Alcotest.test_case("two ids exchange lines", `Quick, exchange),
     Alcotest.test_case("a mark belongs to this frame", `Quick, marks),
     Alcotest.test_case("the same line can change colour", `Quick, recolour),
+    Alcotest.test_case("a nested separator changes sort", `Quick, separator),
+    Alcotest.test_case(
+      "a suggestion shrinks and grows back",
+      `Quick,
+      suggestion,
+    ),
+    Alcotest.test_case(
+      "statics refines the colour of a judgement",
+      `Quick,
+      refinement,
+    ),
+    Alcotest.test_case(
+      "the implicit poly setting changes",
+      `Quick,
+      quantifiers,
+    ),
     Alcotest.test_case("a shifted line is measured once", `Quick, shifted),
     Alcotest.test_case(
       "folds and probe rows invalidate their own lines",
@@ -804,6 +1340,8 @@ let tests = (
       reshaped,
     ),
   ]
+  @ changes_of_context
+  @ member_changes
   @ law
   @ pages
   @ wrapped_delimiters,

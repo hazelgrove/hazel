@@ -5258,7 +5258,43 @@ module Computed = {
   };
 };
 
+let spell_box =
+    (~direct, ~with_function, (route, hide, int_, named)): Computed.spelled => {
+  let (rep, x, read) =
+    int_ ? ("Int", "3", "t") : ("Bool", "true", "if t then 3 else 0");
+  let types = "type F(a)=[a]; type V=F(T); type U=+Nil+Cons(T,U)";
+  let read_item = item => with_function ? "; " ++ item : "";
+  let signature = head =>
+    fmt(
+      "{type %s; %s; let x:T; let u:U%s}",
+      head,
+      types,
+      read_item("let read:T -> Int"),
+    );
+  let s = signature(hide ? "T" : "T=" ++ rep);
+  let body =
+    fmt(
+      "{type T=%s; %s; let x=%s; let u=Cons(%s,Nil)%s}",
+      rep,
+      types,
+      x,
+      x,
+      read_item(fmt("let read(t:T)=%s", read)),
+    );
+  let (pre, argument) = named ? ("type H=" ++ s ++ " in ", "H") : ("", s);
+  let box = Programs.computed_box(~direct, ~argument, ~body, route);
+  {
+    hides: hide,
+    x,
+    types: pre ++ box.intro,
+    box,
+    leaf: t => signature("T=" ++ t),
+  };
+};
+
 let computed_signatures = {
+  let spelled = (~direct, ((_, with_function, _), route, hide, int_, named)) =>
+    spell_box(~direct, ~with_function, (route, hide, int_, named));
   /* Each property, and whether S has a member that is a function */
   let properties =
     Computed.[
@@ -5290,40 +5326,6 @@ let computed_signatures = {
     and+ int_ = bool
     and+ named = bool;
     (property, route, hide, int_, named);
-  };
-  let spelled =
-      (~direct, ((_, with_function, _), route, hide, int_, named))
-      : Computed.spelled => {
-    let (rep, x, read) =
-      int_ ? ("Int", "3", "t") : ("Bool", "true", "if t then 3 else 0");
-    let types = "type F(a)=[a]; type V=F(T); type U=+Nil+Cons(T,U)";
-    let read_item = item => with_function ? "; " ++ item : "";
-    let signature = head =>
-      fmt(
-        "{type %s; %s; let x:T; let u:U%s}",
-        head,
-        types,
-        read_item("let read:T -> Int"),
-      );
-    let s = signature(hide ? "T" : "T=" ++ rep);
-    let body =
-      fmt(
-        "{type T=%s; %s; let x=%s; let u=Cons(%s,Nil)%s}",
-        rep,
-        types,
-        x,
-        x,
-        read_item(fmt("let read(t:T)=%s", read)),
-      );
-    let (pre, argument) = named ? ("type H=" ++ s ++ " in ", "H") : ("", s);
-    let box = Programs.computed_box(~direct, ~argument, ~body, route);
-    {
-      hides: hide,
-      x,
-      types: pre ++ box.intro,
-      box,
-      leaf: t => signature("T=" ++ t),
-    };
   };
   QuickAndSlow.law(
     ~quick=2,
@@ -5491,6 +5493,56 @@ let members_of_a_name =
     },
   );
 
+/* Changing A from P to Q and undoing it changes the first name of
+   R.N.B, even when the binders and the whole of R are reused. */
+let first_name_after_edit =
+  Alcotest.test_case(
+    "A shared submodule follows the current definition of its alias",
+    `Quick,
+    () => {
+      let bind = (ctx, name) =>
+        Typ.bind_var(
+          ctx,
+          ~name,
+          ~id=Id.mk(),
+          ~typ=Typ.temp(Unknown(Internal)),
+          (),
+        );
+      let (ctx, p) = bind(Ctx.empty, "P");
+      let (ctx, q) = bind(ctx, "Q");
+      let (ctx, a) = bind(ctx, "A");
+      let (ctx, r) = bind(ctx, "R");
+      let path = x => Typ.temp(Var(x));
+      let alias = x =>
+        Ctx.note_known(
+          Ctx.TyVarMap.set(
+            Ctx.TyVarMap.empty,
+            ~key=a,
+            ~data=Known.at(path(x)),
+          ),
+          ctx,
+        );
+      let before = alias(p);
+      let after = alias(q);
+      let n = Known.members([("B", Known.at(path(a)))]);
+      let k = Known.members([("N", n)]);
+      let check = (ctx, x) => {
+        let names = Path.bind(~ctx, ~scope=ctx, [(r, k)]);
+        let found =
+          Ctx.TyVarMap.find(names, r)
+          |> Option.value_map(~default=[], ~f=Known.paths);
+        let typ =
+          Alcotest.testable(Fmt.of_to_string(Typ.show), Typ.fast_equal);
+        Alcotest.(
+          check(list(typ), "first name of R.N.B", [path(x)], found)
+        );
+      };
+      check(before, p);
+      check(after, q);
+      check(before, p);
+    },
+  );
+
 let tests = {
   Abstract.(
     "Module name laws",
@@ -5516,6 +5568,7 @@ let tests = {
           projected_sibling,
           siblings_in_two_modules,
           members_of_a_name,
+          first_name_after_edit,
           entry_of_a_parameter,
         ],
       ],

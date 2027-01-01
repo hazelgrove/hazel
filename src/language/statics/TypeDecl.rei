@@ -133,4 +133,5 @@ let part:
   Part.t;
 
 type reader = (Ctx.t, TPat.t, Typ.t) => option(t);
-let with_module: (Ctx.t, list(Mod.t), (Ctx.t, reader) => 'a) => 'a;
+let with_module:
+  (Ctx.t, list(Mod.t), (~forward: bool, Ctx.t, reader) => 'a) => 'a;

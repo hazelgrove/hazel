@@ -1015,6 +1015,12 @@ let empty_scope: scope = {
   parts: [],
 };
 
+let same_scope = (a: scope, b: scope) =>
+  phys_equal(a, b)
+  || Ctx.shared(a.outside, b.outside)
+  && Poly.equal(a.here, b.here)
+  && Poly.equal(a.parts, b.parts);
+
 let annotate = (outside: Ctx.t, ty: Typ.t, def: Exp.t): scope => {
   outside,
   here: [],

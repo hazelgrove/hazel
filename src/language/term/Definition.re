@@ -191,6 +191,7 @@ let scope: (~casts: bool=?, Ctx.t) => scope = {
 type found = {
   of_part: ObjectTable.t(Part.t, facts),
   first_names: ObjectTable.t(Typ.t, unit),
+  first_in_parts: Known.made,
   of_ended: ObjectTable.t(Grammar.hidden(IdTagged.IdTag.t), path),
   mutable module_: option(path),
 };
@@ -198,6 +199,7 @@ let found_in: (scope, list(TyVar.t)) => found = {
   let make = () => {
     of_part: ObjectTable.create(),
     first_names: ObjectTable.create(),
+    first_in_parts: Known.made(),
     of_ended: ObjectTable.create(),
     module_: None,
   };
@@ -215,6 +217,9 @@ let found_in: (scope, list(TyVar.t)) => found = {
 
 let first_names = (s, path) =>
   found_in(s, TypWalk.free_vars(path)).first_names;
+
+let first_in_parts = (s, parts) =>
+  found_in(s, TypWalk.mentioned_vars_in_parts(parts)).first_in_parts;
 
 let no_args = (): at_args => {
   closures: ObjectTable.create(),

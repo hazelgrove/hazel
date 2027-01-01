@@ -85,14 +85,24 @@ let deferred = text => {
 /* The very same completed parentheses may next be written.
    The child must then lose the annotation for its missing closer. */
 let written = () => {
-  let z = loaded(~root=Exp, "1+(2");
-  let (implied, snapshot) =
-    MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp);
-  let explicit = checked(Zipper.unzip(snapshot.completed));
-  require(
-    "the written closer changed a shard mask",
-    !Poly.equal(implied.term, explicit.term),
-  );
+  let masks = (root, text) => {
+    let z = loaded(~root, text);
+    let read = z => {
+      after_key(~root, z);
+      MakeTerm.from_zip_for_sem_with_completion(z, ~root);
+    };
+    let (implied, snapshot) = read(z);
+    let (explicit, _) = read(Zipper.unzip(snapshot.completed));
+    require(
+      "the written closer changed a shard mask",
+      !Poly.equal(implied.term, explicit.term),
+    );
+    let (again, _) = read(z);
+    check_records(require, again, implied);
+  };
+  masks(Exp, "1+(2");
+  masks(Exp, "(1");
+  masks(Mod, "(1");
 };
 
 /* A label's children can have new ids without its printed text changing. */
@@ -432,6 +442,29 @@ let cases = draw =>
     )
   );
 
+/* In a type, a literal can name a path only as an argument. */
+let argument = () => {
+  let before = loaded(~root=Exp, "type T=(1) in 0");
+  let at =
+    perform(
+      ~root=Exp,
+      before,
+      Move(Point(Util.Point.mk(~row=0, ~col=7), None)),
+    );
+  after_key(~root=Exp, at);
+  let apply = perform(~root=Exp, at, Insert("F"));
+  require(
+    "inserted the type function",
+    String.equal(
+      Order.print(MakeTerm.semantic_source(apply)),
+      "type T=F(1) in 0",
+    ),
+  );
+  after_key(~root=Exp, apply);
+  let back = perform(~root=Exp, apply, Destruct(Local(Left, ByChar)));
+  after_key(~root=Exp, back);
+};
+
 /* An editable annotation may still contain an open signature. The next
    key sees the source program, even when the value looks like a result. */
 let edit_ascription = text => {
@@ -535,6 +568,11 @@ let tests = (
         regroup("2+3+4", "+", "2*3+4", "10");
         regroup("2+3-4", "-", "2+3*4", "14");
       },
+    ),
+    Alcotest.test_case(
+      "making a literal a type argument changes its reading",
+      `Quick,
+      argument,
     ),
     Alcotest.test_case(
       "editing source after a signature or a projection from one", `Quick, () =>
