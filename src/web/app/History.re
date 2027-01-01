@@ -60,10 +60,7 @@ module Update = {
     let outstanding =
       Option.is_some(agent.compaction_in_progress)
       && AgentFlight.live(agent.compaction_llm_seq)
-      || (
-        Option.is_some(agent.awaiting_response)
-        || Option.is_some(agent.pending_dispatch_send)
-      )
+      || Agent.Model.main_request_pending(agent)
       && AgentFlight.live(agent.main_llm_seq);
     if (AgentSend.busy_for_send(agent) && !outstanding && !live(matches)) {
       {

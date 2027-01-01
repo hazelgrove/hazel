@@ -200,8 +200,7 @@ let send_llm_request =
     phase-1 → phase-2 dispatch gap. New user sends queue instead of firing. */
 let busy_for_send = (model: Model.t): bool =>
   Option.is_some(model.compaction_in_progress)
-  || Option.is_some(model.awaiting_response)
-  || Option.is_some(model.pending_dispatch_send);
+  || Model.main_request_pending(model);
 
 let enqueue_while_busy =
     (model: Model.t, chat_id: Id.t, text: string): Model.t => {

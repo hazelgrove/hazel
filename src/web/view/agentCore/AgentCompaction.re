@@ -120,8 +120,7 @@ let maybe_start_compaction =
       "Compaction is already in progress.",
       model,
     );
-  } else if (Option.is_some(model.awaiting_response)
-             || Option.is_some(model.pending_dispatch_send)) {
+  } else if (Model.main_request_pending(model)) {
     compaction_unavailable(
       ~manual,
       ~chat_id,

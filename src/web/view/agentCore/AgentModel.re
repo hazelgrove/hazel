@@ -53,6 +53,10 @@ module Model = {
     pending_assistant_reasoning: string,
   };
 
+  let main_request_pending = (m: t) =>
+    Option.is_some(m.awaiting_response)
+    || Option.is_some(m.pending_dispatch_send);
+
   /* Single source of truth for transient (per-session) field defaults; used
      by [Persistent.persist]/[unpersist] and [Utils.init]. */
   let reset_transients = (m: t): t => {
