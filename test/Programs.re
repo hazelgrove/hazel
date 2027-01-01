@@ -2884,6 +2884,8 @@ let hidden_law = (~quick, ~count, ~parts=?, name, holds) => {
   let named =
     QuickAndSlow.aim(~minimum=1, "Box of a hidden signature by name");
   let siblings = QuickAndSlow.aim(~minimum=1, "signature through a sibling");
+  let dependent =
+    QuickAndSlow.aim(~minimum=1, "result type referring to its argument");
   let routes = route_aims(~minimum=0);
   let gen = st => {
     let fmt = Printf.sprintf;
@@ -3007,29 +3009,42 @@ let hidden_law = (~quick, ~count, ~parts=?, name, holds) => {
         [x, at(x, ty), fmt("(if true then %s else %s.x)", x, which())],
         st,
       );
-    let client =
+    let other = text => (text, features);
+    let result = text => (text, [dependent, ...features]);
+    let (client, features) =
       pick(
         [
-          which(),
-          v,
-          "[" ++ v ++ "]",
-          at("[" ++ v ++ "]", which() ++ ".V"),
-          fmt("%s.read(%s)", which(), v),
-          fmt("let y : %s = %s in %s.read(y)", ty, v, which()),
-          fmt("(fun (p : %s) -> p.read(p.x))(N)", view),
-          fmt(
-            "let get_member : (p:%s) -> p.%s = fun q -> q.x in N.read(get_member(%s))",
-            view,
-            use,
-            which(),
+          other(which()),
+          other(v),
+          other("[" ++ v ++ "]"),
+          other(at("[" ++ v ++ "]", which() ++ ".V")),
+          other(fmt("%s.read(%s)", which(), v)),
+          other(fmt("let y : %s = %s in %s.read(y)", ty, v, which())),
+          other(fmt("(fun (p : %s) -> p.read(p.x))(N)", view)),
+          result(
+            fmt(
+              "let get_member : (p:%s) -> p.%s = fun q -> q.x in N.read(get_member(%s))",
+              view,
+              use,
+              which(),
+            ),
           ),
-          fmt(
-            "let get_member = fun (p:%s) -> { type U=p.%s;let y:U=p.x } in N.read(get_member(%s).y)",
-            view,
-            use,
-            which(),
+          result(
+            fmt(
+              "let get_member = fun (p:%s) -> { type U=p.%s;let y:U=p.x } in N.read(get_member(%s).y)",
+              view,
+              use,
+              which(),
+            ),
           ),
-          fmt("module C : %s = N in C.read(C.x)", view),
+          other(fmt("module C : %s = N in C.read(C.x)", view)),
+          other(
+            fmt(
+              "let get_member = fun (p:%s) -> {module M=p} in N.read(get_member(%s).M.x)",
+              view,
+              which(),
+            ),
+          ),
         ],
         st,
       );
@@ -3047,6 +3062,7 @@ let hidden_law = (~quick, ~count, ~parts=?, name, holds) => {
       wrapped,
       named,
       siblings,
+      dependent,
       ...List.map(routes, ~f=snd),
     ],
     name,
