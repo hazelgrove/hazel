@@ -91,32 +91,15 @@ let rec matches =
       | Seq1(ctx, d2) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         Seq1(ctx, d2) |> rewrap;
-      | Seq2(d1, ctx) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Seq2(d1, ctx) |> rewrap;
       | Let1(d1, ctx, d3) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         Let1(d1, ctx, d3) |> rewrap;
-      | Let2(d1, d2, ctx) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Let2(d1, d2, ctx) |> rewrap;
-      | Theorem(dp, d1, ctx) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Theorem(dp, d1, ctx) |> rewrap;
       | ModuleItem(prefix, item, ctx, suffix) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         ModuleItem(prefix, item, ctx, suffix) |> rewrap;
       | ModuleVal(items, ctx, ds) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         ModuleVal(items, ctx, ds) |> rewrap;
-      | Fun(dp, ctx, ty, name) =>
-        // TODO: Should this env include the bound variables?
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Fun(dp, ctx, ty, name) |> rewrap;
-      | FixF(name, ctx, env') =>
-        let+ ctx =
-          matches(Option.value(~default=env, env'), flt, ctx, exp, act, idx);
-        FixF(name, ctx, env') |> rewrap;
       | Ap1(dir, ctx, d2) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         Ap1(dir, ctx, d2) |> rewrap;
@@ -135,12 +118,6 @@ let rec matches =
       | If1(ctx, d2, d3) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         If1(ctx, d2, d3) |> rewrap;
-      | If2(d1, ctx, d3) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        If2(d1, ctx, d3) |> rewrap;
-      | If3(d1, d2, ctx) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        If3(d1, d2, ctx) |> rewrap;
       | UnOp(op, ctx) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         UnOp(op, ctx) |> rewrap;
@@ -168,9 +145,6 @@ let rec matches =
       | HintedTest(ctx, hint) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         HintedTest(ctx, hint) |> rewrap;
-      | Parens(ctx) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Parens(ctx) |> rewrap;
       | ListLit(ctx, ds, ty) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         ListLit(ctx, ds, ty) |> rewrap;
@@ -186,18 +160,12 @@ let rec matches =
       | ListConcat2(d1, ctx, ty) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         ListConcat2(d1, ctx, ty) |> rewrap;
-      | MultiHole(ctx, (dl, dr)) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        MultiHole(ctx, (dl, dr)) |> rewrap;
       | Asc(ctx, ty) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         Asc(ctx, ty) |> rewrap;
       | MatchScrut(ctx, rs) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         MatchScrut(ctx, rs) |> rewrap;
-      | MatchRule(scr, p, ctx, rs) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        MatchRule(scr, p, ctx, rs) |> rewrap;
       };
     };
   switch (ctx) {
