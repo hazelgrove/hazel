@@ -124,7 +124,7 @@ let custom_statics_of_head =
   switch (Exp.strip_wrappers(fn).term) {
   | Var(v) =>
     switch (Ctx.lookup_value(ctx, v)) {
-    | Some(Variable({custom_statics, _})) => custom_statics
+    | Some(Variable({ custom_statics, _ })) => custom_statics
     | Some(Constructor(_))
     | None => None
     }
@@ -180,7 +180,7 @@ let custom_statics_of_head =
 let rec has_branch_of_unknown_type = (ctx: Ctx.t, m: Map.t, e: Exp.t): bool => {
   let is_unknown = (branch: Exp.t) =>
     switch (Map.lookup_exp(Exp.rep_id(branch), m)) {
-    | Some({elab_syn_ty, ctx, _}) =>
+    | Some({ elab_syn_ty, ctx, _ }) =>
       Typ.is_unknown(MatchedTyp.head(ctx, elab_syn_ty))
     | None => false
     };
@@ -574,7 +574,7 @@ let rec any_to_info_map =
   /* Whatever the sort: a type does not depend on it (see above). */
   | _ when only_type => (CoCtx.empty, any, m)
   | Exp(e) =>
-    let ({co_ctx, _}: Info.exp, elab, m) =
+    let ({ co_ctx, _ }: Info.exp, elab, m) =
       uexp_to_info_map(~ctx, ~ancestors, ~probe_ids, e, m);
     (co_ctx, Exp(elab), m);
   | Pat(p) =>
@@ -662,11 +662,11 @@ and drv_to_info_map =
       /* Its type can be named by an alias. */
       let typ =
         Ctx.lookup_var(ctx, x)
-        |> Option.map(~f=({typ, _}: Ctx.var_entry) => Typ.head(ctx, typ));
+        |> Option.map(~f=({ typ, _ }: Ctx.var_entry) => Typ.head(ctx, typ));
       switch (typ) {
-      | Some({term: DrvQuoteTy(s), _}) when DrvSort.equal(sort, s) =>
+      | Some({ term: DrvQuoteTy(s), _ }) when DrvSort.equal(sort, s) =>
         m |> add(info)
-      | Some({term: Unknown(_), _}) => m |> add(info)
+      | Some({ term: Unknown(_), _ }) => m |> add(info)
       | Some(typ) =>
         m
         |> add({
@@ -1181,7 +1181,7 @@ and uexp_to_info_map_core =
     switch (stands_for) {
     /* A capitalized variable, in particular a module name, has
        no constructor schema to resolve. */
-    | Some(Variable({typ, _} as v)) =>
+    | Some(Variable({ typ, _ } as v)) =>
       add(
         ~cls=Exp(Var),
         ~elab_term=Var(ctr) |> rewrap,
@@ -1192,7 +1192,7 @@ and uexp_to_info_map_core =
       )
     | Some(Constructor(_))
     | None =>
-      let {annotation, type_args, typ: syn_ty, marks}: ConstructorStaticsHelpers.resolved =
+      let { annotation, type_args, typ: syn_ty, marks }: ConstructorStaticsHelpers.resolved =
         ConstructorStaticsHelpers.resolve(
           ~qualified?,
           ~explicit=
@@ -1312,7 +1312,7 @@ and uexp_to_info_map_core =
     let m =
       switch (lost) {
       | None => m
-      | Some({path, owner}) =>
+      | Some({ path, owner }) =>
         let (name, by) = (Typ.pretty_print(path), TyVar.written(owner));
         /* A parameter's own member can be shared by quantifying its type. What a
            call gives needs a module of its own. */
@@ -1352,7 +1352,7 @@ and uexp_to_info_map_core =
     let m =
       switch (lost) {
       | None => marked
-      | Some({path, owner}) =>
+      | Some({ path, owner }) =>
         let mark = [
           Mark.HiddenType(
             Dependent(Typ.pretty_print(path), TyVar.written(owner)),
@@ -1509,7 +1509,7 @@ and uexp_to_info_map_core =
                 m_p,
                 ~f=
                   fun
-                  | InfoPat({user_term: {term: Asc(_), _}, _}) => true
+                  | InfoPat({ user_term: { term: Asc(_), _ }, _ }) => true
                   | _ => false,
               ) =>
           let check = ty => fst(check(~ana=ty, ~modules, p));
@@ -1553,7 +1553,7 @@ and uexp_to_info_map_core =
       : (let_binding, Map.t) => {
     let (ana_pat, declared) =
       switch (expectation) {
-      | Some({ty, names}) => (Some(ty), names)
+      | Some({ ty, names }) => (Some(ty), names)
       | None => (None, [])
       };
     let is_ascribed =
@@ -1658,7 +1658,7 @@ and uexp_to_info_map_core =
             && List.length(ps) == List.length(es) =>
         let defs =
           switch (Option.map(def, ~f=Exp.strip_wrappers)) {
-          | Some({term: Tuple(ds), _})
+          | Some({ term: Tuple(ds), _ })
               when List.length(ds) == List.length(ps) =>
             TupleEntry.arrange(
               ~place=Typ.label_claim,
@@ -2055,7 +2055,7 @@ and uexp_to_info_map_core =
       if (Coverage.Constraint.is_irrefutable(p_constraint)) {
         [];
       } else {
-        let Coverage.CheckMatrix.{exhaustiveness, _} =
+        let Coverage.CheckMatrix.{ exhaustiveness, _ } =
           check_coverage(~ctx, Typ.normalize(p_ana.ctx, p_ana.ty), [p_ana]);
         switch (exhaustiveness) {
         | Exhaustive => []
@@ -2111,7 +2111,7 @@ and uexp_to_info_map_core =
         let fun_id = Exp.rep_id(b.def_elab);
         let m =
           switch (Map.lookup_exp(fun_id, m)) {
-          | Some({program, _} as info) =>
+          | Some({ program, _ } as info) =>
             let program = {
               ...program,
               co_ctx: without_bound(program.co_ctx),
@@ -2241,7 +2241,7 @@ and uexp_to_info_map_core =
     let unexpected =
       List.filter_map(entries, ~f=entry =>
         switch (entry) {
-        | Grammar.Labeled(_, {term: Label(name), _} as label, _)
+        | Grammar.Labeled(_, { term: Label(name), _ } as label, _)
             when !LabeledTuple.equal_label(name, l) =>
           Some((name, label))
         | Labeled(
@@ -2263,7 +2263,7 @@ and uexp_to_info_map_core =
         let tuple = Exp.strip_wrappers(uexp);
         let syn =
           switch (Map.lookup_exp(Exp.rep_id(tuple), m)) {
-          | Some({syn_ty, _}) => syn_ty
+          | Some({ syn_ty, _ }) => syn_ty
           | None => Unknown(Internal) |> Typ.temp
           };
         append_mark_exp(
@@ -2848,7 +2848,7 @@ and uexp_to_info_map_core =
            reads its members by such names, also a module M beside
            type T = + M + B. */
         switch (Ctx.lookup_var(ctx, name)) {
-        | Some({typ, _} as v) => (typ, Path.of_var(v), [])
+        | Some({ typ, _ } as v) => (typ, Path.of_var(v), [])
         | None => (
             SynTy.unknown_internal(),
             Known.nothing,
@@ -3159,7 +3159,7 @@ and uexp_to_info_map_core =
          the same label on its value's elab syn type and syn type. */
       let guides =
         switch (guide) {
-        | Some({term: Prod(ts), _})
+        | Some({ term: Prod(ts), _ })
             when List.length(ts) == List.length(ana_tys) =>
           TupleEntry.arrange(
             ~place=TupleEntry.term_claim,
@@ -3802,7 +3802,7 @@ and uexp_to_info_map_core =
           SubexpProbeTargets.union_all([e.probe_targets, hint.probe_targets]),
         m,
       );
-    | Filter(Filter({pat: cond, act}), body) =>
+    | Filter(Filter({ pat: cond, act }), body) =>
       let (cond, cond_elab, m) = go(~ana=syn, cond, m, ~is_in_filter=true);
       let (body, body_elab, m) = go(~result, ~guide, ~ana, body, m);
       add(
@@ -3863,7 +3863,7 @@ and uexp_to_info_map_core =
         let livelit = Ctx.lookup_livelit(ctx, s);
         let (expansion_t, model_t) =
           switch (livelit) {
-          | Some({expansion_t, model_t, _}) => (expansion_t, model_t)
+          | Some({ expansion_t, model_t, _ }) => (expansion_t, model_t)
           | None => (SynTy.unknown_internal(), SynTy.unknown_internal())
           };
         let (fn, fn_elab, m) = go(~ana=expansion_t, fn, m);
@@ -3872,7 +3872,7 @@ and uexp_to_info_map_core =
         let (term, marks, m) =
           switch (livelit) {
           | None => (application(arg_elab), [], m)
-          | Some({expand, _}) =>
+          | Some({ expand, _ }) =>
             switch (expand(arg.user_term)) {
             | Some(expanded) => (expanded.term, [], m)
             | None =>
@@ -4321,7 +4321,7 @@ and uexp_to_info_map_core =
         if (Coverage.Constraint.is_irrefutable(p_constraint)) {
           [];
         } else {
-          let Coverage.CheckMatrix.{exhaustiveness, _} =
+          let Coverage.CheckMatrix.{ exhaustiveness, _ } =
             check_coverage(~ctx, param_ty, [p]);
           switch (exhaustiveness) {
           | Exhaustive => []
@@ -4648,7 +4648,7 @@ and uexp_to_info_map_core =
       let (p_infos, ps_elabs) = List.unzip(infos_and_elabs);
 
       let normalized_scrut_ty = Typ.normalize(ctx, scrut.elab_syn_ty);
-      let Coverage.CheckMatrix.{exhaustiveness, redundant_rows} =
+      let Coverage.CheckMatrix.{ exhaustiveness, redundant_rows } =
         check_coverage(~ctx, normalized_scrut_ty, p_infos);
 
       let marks_match' =
@@ -5202,7 +5202,7 @@ and uexp_to_info_map_core =
                   b.ctx_scope;
                 } else {
                   switch (expectation_of(selected)) {
-                  | Some({ty, _}) =>
+                  | Some({ ty, _ }) =>
                     b.ctx_scope_at(refined_where_consistent(ctx, b.ty_p, ty))
                   | None => b.ctx_scope
                   };
@@ -5961,9 +5961,9 @@ and uexp_to_info_map_core =
          definition of ?. Read the public view left by the seal. */
       let rec sealed = (items: list(Mod.t)) =>
         switch (items) {
-        | [{term: ModType(_, def), _}, ...rest] =>
+        | [{ term: ModType(_, def), _ }, ...rest] =>
           switch (def.term) {
-          | Unknown(Erased({term: Sig(Closed(s)), _})) => Some(s)
+          | Unknown(Erased({ term: Sig(Closed(s)), _ })) => Some(s)
           | _ => sealed(rest)
           }
         | _ => None
@@ -6502,7 +6502,7 @@ and upat_to_info_map =
         uses, ~init=([], m), ~f=((name, _) as use, (free, m)) =>
         switch (Ctx.lookup_var(bound, name)) {
         | None => ([use, ...free], m)
-        | Some({id, _}) =>
+        | Some({ id, _ }) =>
           let m =
             switch (Id.Map.find(m, id)) {
             | Some(Info.InfoPat(info)) =>
@@ -7731,7 +7731,7 @@ and mark_own_entries = (m, def, operands) =>
           Map.lookup_typ(Typ.rep_id(t), m)
         );
       switch (site) {
-      | Some({marks: [], user_term, _}) =>
+      | Some({ marks: [], user_term, _ }) =>
         append_mark_typ(m, user_term, [TypWantProduct(user_term)])
         |> Option.value(~default=m)
       | Some(_)
@@ -7970,7 +7970,7 @@ and resolved_utyp_to_info_map_once =
     | (ProjectionExpected, Var(name)) =>
       switch (Ctx.lookup_var_named(ctx, name)) {
       | None => err(TypFreeTypeVariable(TyVar.written(name)))
-      | Some({typ, _}) =>
+      | Some({ typ, _ }) =>
         switch (path_sig(m, ty)) {
         | Some(s) =>
           ok(
@@ -10109,7 +10109,7 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
      Ensure they all resolve to the same info entry for cursor features. */
   let m_ref = ref(m);
   Exp.each_tag(
-    ({ids, _}) =>
+    ({ ids, _ }) =>
       switch (ids) {
       | []
       | [_] => ()
