@@ -520,6 +520,9 @@ let draw =
           ])
         | None => Effect.Ignore
         }
+      /* Only FocusById addresses another projector. The exhaustive
+         handler above takes this projector's current index for every
+         action sent to it. */
       | a => inject(handle(idx(), p.kind, a))
       },
     view_typ:
