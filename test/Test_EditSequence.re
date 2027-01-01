@@ -1465,14 +1465,22 @@ let same_statics = (cached: CachedStatics.t, fresh: CachedStatics.t) => {
   };
 };
 
+/* Stuck values must retain their operands as well as any captured environment. */
+let same_value = (a, b) =>
+  Test_Evaluator_Prelude.value_comparison(
+    ~ignore_unknown_provenance=false,
+    (),
+  ).
+    equal(
+    a,
+    b,
+  );
+
 /* A result delivered to the cell must agree with evaluation without reuse. */
 let same_result = (cached, fresh) => {
   Language.ProgramResult.(
     switch (cached, fresh) {
-    | (ResultOk(a), ResultOk(b))
-        when
-          Test_Evaluator_Prelude.value_comparison().equal(a.result, b.result) =>
-      ()
+    | (ResultOk(a), ResultOk(b)) when same_value(a.result, b.result) => ()
     | (ResultFail(Timeout), ResultFail(Timeout)) => ()
     /* Only equal values or exhaustion of both step budgets establish
        agreement. Any other outcome, even a shared evaluator error, must
@@ -1511,9 +1519,24 @@ let agrees_after_key = (m: History.Model.t) => {
    alone must also be observable. */
 let different_observations =
   Alcotest.test_case(
-    "fresh checks distinguish visible sites and marks",
+    "fresh checks distinguish hole operands, visible sites and marks",
     `Quick,
     () => {
+      let hole = n => {
+        open Language;
+        let int = IdTagged.FreshGrammar.Exp.int;
+        Exp.fresh(MultiHole([Exp(int(1)), Exp(int(n))]));
+      };
+      Alcotest.(check(bool))(
+        "same operands",
+        true,
+        same_value(hole(2), hole(2)),
+      );
+      Alcotest.(check(bool))(
+        "stale operand",
+        false,
+        same_value(hole(2), hole(3)),
+      );
       let parse = () =>
         Option.value_exn(Parser.to_zipper(~root=Exp, "1 + true"));
       let z = parse();
