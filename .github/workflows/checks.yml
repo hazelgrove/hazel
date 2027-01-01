@@ -51,7 +51,9 @@ jobs:
     if: ${{ inputs.run-static }}
     # Check again here: a single-job re-run can reuse the original choice.
     # Never accept self-hosted labels for a PR or a merge group.
-    runs-on: &check-runner iphito-trial
+    runs-on: &check-runner >-
+      ${{ github.event_name == 'push' && github.run_attempt == 1
+          && fromJSON(inputs.runs-on) || 'ubuntu-24.04-arm' }}
     # Without this, GitHub's 360-min default applies.
     timeout-minutes: 45
     permissions:
