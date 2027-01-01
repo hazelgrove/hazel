@@ -410,14 +410,23 @@ let complete_member = (~is_ap_head, info_map, id, label: Language.Info.label) =>
       | Some(s) =>
         let exported = ConstructorStaticsHelpers.exports(ctx, s);
         let with_payload = String.Set.of_list(exported.with_payload);
-        let nullary =
-          List.fold(
-            exported.constructors, ~init=String.Set.empty, ~f=(acc, name) =>
-            Set.mem(with_payload, name) ? acc : Set.add(acc, name)
-          );
-        List.filter(Lazy.force(label.dot_labels), ~f=name =>
-          !Set.mem(nullary, name)
-        );
+        /* A declared constructor wins over a value of the same name.
+           Typ.is_function keeps unknown and polymorphic callees. */
+        let constructors = String.Set.of_list(exported.constructors);
+        let callable =
+          Typ.sig_members(~ctx, s)
+          |> List.fold(~init=with_payload, ~f=(acc, member: Sig.member) =>
+               switch (member) {
+               | Val(name, ty)
+                   when
+                     !Set.mem(constructors, name) && Typ.is_function(ctx, ty) =>
+                 Set.add(acc, name)
+               | Val(_)
+               | TypeManifest(_)
+               | TypeAbstract(_) => acc
+               }
+             );
+        List.filter(Lazy.force(label.dot_labels), ~f=Set.mem(callable));
       | None => Lazy.force(label.dot_labels)
       }
     | Some(

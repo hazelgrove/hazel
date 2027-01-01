@@ -1955,6 +1955,23 @@ let applied_member_tests = (
       ~expect=Some("ld"),
     ),
     tydi_loaded_test(
+      ~name="An applied member skips an integer before a function",
+      ~code=
+        "module M = { let bold = 42; let bolt = fun n -> n } in let x : Int = M.bo¦(1) in x",
+      ~expect=Some("lt"),
+    ),
+    tydi_loaded_test(
+      ~name="An applied member can have an unknown type",
+      ~code="module M = { let bold = ? } in M.bo¦(1)",
+      ~expect=Some("ld"),
+    ),
+    tydi_loaded_test(
+      ~name="An applied member can be polymorphic",
+      ~code=
+        "module M = { let bold : poly a -> a -> a = fun x -> x } in M.bo¦(1)",
+      ~expect=Some("ld"),
+    ),
+    tydi_loaded_test(
       ~name="A sum type function with arguments cannot splice into a tuple",
       ~code="type T = (a=Int, ...Op¦(Int)) in 1",
       ~expect=None,
