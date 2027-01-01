@@ -611,10 +611,11 @@ let follows_row = (main, caret, (row, h, quarters, (again, jump))) => {
          after,
        );
   let landed = Float.(abs(after - scroll.after) < 0.001);
-  let edge =
-    !jump
-    && Float.(height <= pane && abs(delta) <= 1. && equal(before, after));
-  require("frame follows request within one pixel", landed || edge)
+  let edge = !jump && Float.(height <= pane && abs(delta) <= 1.);
+  require(
+    "frame follows request",
+    edge ? Float.equal(before, after) : landed,
+  )
   && (
     if (Float.(height > pane)) {
       require("tall row starts at the top", Float.equal(scroll.after, top));
@@ -627,6 +628,22 @@ let follows_row = (main, caret, (row, h, quarters, (again, jump))) => {
     }
   );
 };
+
+let one_pixel = () =>
+  on_page((main, _, caret) => {
+    Js.Unsafe.set(main, "scrollTop", 101.);
+    let scroll = (~top, ~jump) =>
+      draw(main, caret, ~pane=100., ~top, ~height=20., ~again=false, ~jump)
+      |> snd;
+    close("one pixel above", 101., scroll(~top=100., ~jump=false));
+    close("one pixel below", 101., scroll(~top=182., ~jump=false));
+    close(
+      "full correction beyond tolerance",
+      103.,
+      scroll(~top=183., ~jump=false),
+    );
+    close("one pixel of jump margin", 102., scroll(~top=112., ~jump=true));
+  });
 
 let law =
   QuickAndSlow.law(
@@ -791,6 +808,7 @@ let tests = (
       `Quick,
       visible_above_shadow,
     ),
+    test_case("one pixel at either edge", `Quick, one_pixel),
     test_case("the jump margin", `Quick, band),
     test_case("a burst of new lines", `Quick, burst),
     test_case("one reading of the visible pane", `Quick, viewport),
