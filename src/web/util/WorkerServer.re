@@ -290,7 +290,8 @@ let initial_model = {
 
    Reuse saves steps, at most those of the last evaluation. What it costs
    grows with the program instead: the cache crosses to the worker, the evaluator
-   checks each candidate as it runs. Before the separate reuse pass was removed, the two crossed near 20
+   checks each candidate as it runs. Before the separate reuse pass was
+   removed, the two crossed near 20
    steps an expression, for programs of 100 to 1,000 lines. The 10,000 are for
    short programs: a cache with a function in it also holds the environment of
    the builtins, which costs as much as some thousands of steps.
@@ -372,14 +373,13 @@ let post_batch_result = (~post=post_message, model, request_id, completed) =>
 let post_stream_update =
     (
       ~post=post_message,
-      ~allow_empty=false,
       model,
       request_id,
       key,
       update: Language.IncrEval.outbox(Language.EvaluatorState.t),
     ) =>
   if (is_latest(model, request_id)
-      && (allow_empty || !Language.IncrEval.outbox_is_empty(update))) {
+      && !Language.IncrEval.outbox_is_empty(update)) {
     post(
       ServerMessage.Stream({
         request_id,

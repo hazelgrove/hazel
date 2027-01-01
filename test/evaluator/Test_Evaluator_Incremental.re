@@ -406,6 +406,14 @@ let test_streams_what_is_reused = () => {
         streamed,
       );
     let mid_run = !Id.Map.is_empty(streamed.completed.reused);
+    if (mid_run) {
+      check(
+        bool,
+        "replayed additions count before the edit",
+        true,
+        streamed.completed.steps > 0,
+      );
+    };
     switch (result) {
     | EvaluationYielded(evaluation) =>
       let (mid_run_later, streamed, incr) = run(streamed, evaluation);
@@ -427,6 +435,12 @@ let test_streams_what_is_reused = () => {
     Id.Map.keys(entries.reused);
   check(bool, "something is reused", true, has_reuse(incr));
   check(bool, "and streamed before the end", true, mid_run);
+  check(
+    int,
+    "the stream accounts for every step",
+    incr.steps,
+    streamed.completed.steps,
+  );
   check(
     list(testable(Id.pp, Id.equal)),
     "all that was reused is streamed",

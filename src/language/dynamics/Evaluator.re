@@ -490,7 +490,12 @@ let rec evaluate =
         state := EvaluatorState.append(state^, entry.state);
         switch (outbox) {
         | Some(outbox) =>
-          outbox := IncrEval.add_outbox_entry(~reused=true, ~steps=state^.step_count, expr_id, entry, outbox^)
+          outbox :=
+            IncrEval.set_outbox_completed(
+              ~steps=state^.step_count,
+              IncrEval.add_reused(expr_id, entry, outbox^.completed),
+              outbox^,
+            )
         | None => ()
         };
         update_outbox_current(state^);
@@ -539,10 +544,9 @@ let rec evaluate =
           switch (outbox) {
           | Some(outbox) =>
             outbox :=
-              IncrEval.add_outbox_entry(
-                ~reused=false, ~steps=state^.step_count,
-                expr_id,
-                entry,
+              IncrEval.set_outbox_completed(
+                ~steps=state^.step_count,
+                IncrEval.add_entry(expr_id, entry, outbox^.completed),
                 outbox^,
               )
           | None => ()

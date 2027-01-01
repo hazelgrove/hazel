@@ -676,57 +676,63 @@ let collect_streamed_tests =
       | Coverage(_) => acc
       }
     );
-  StreamCollector.collect_stream_state(outbox, expr).tests |> TestMap.count;
+  StreamCollector.collect_stream_state(outbox, expr).tests
+  |> TestMap.to_list
+  |> List.length;
 };
 
-let drive_throttled_slices =
-    (
-      ~step_budget: int,
-      ~step_limit: int,
-      req_value: WorkerServer.Request.value,
-    )
-    : list(WorkerServer.ServerMessage.t) => {
-  let req: WorkerServer.Request.t = {
-    request_id: 1,
-    batch: [("cell", req_value)],
+/* Whether stream updates are due is set by hand below, not left to the clock:
+ * after a send that took a minute none is, after one that took no time the
+ * next is. */
+let with_last_send = (last_send, model: WorkerServer.model) =>
+  switch (model.runtime) {
+  | Running(running) => {
+      ...model,
+      runtime:
+        Running({
+          ...running,
+          last_send,
+        }),
+    }
+  | Idle
+  | Starting => model
   };
-  let messages = ref([]);
-  let post = msg => messages := messages^ @ [msg];
-  let model =
-    WorkerServer.run_scheduled_slice(
-      ~post,
-      {
-        latest_request: Some(req),
-        runtime: Starting,
-        slice_already_scheduled: false,
-      },
-    );
-  /* Pretend a prior stream update took long enough that stream_is_due stays
-   * false for the rest of the run. */
-  let model =
+let nothing_due = with_last_send(Time_ns.Span.of_sec(60.));
+let all_due = with_last_send(Time_ns.Span.zero);
+
+let start_batch = (batch: WorkerServer.Request.batch): WorkerServer.model => {
+  latest_request:
+    Some({
+      request_id: 1,
+      batch,
+    }),
+  runtime: Starting,
+  slice_already_scheduled: false,
+};
+
+let recording_post = () => {
+  let messages: ref(list(WorkerServer.ServerMessage.t)) = ref([]);
+  (msg => messages := messages^ @ [msg], messages);
+};
+
+/* Force all slices to wait so that only a final flush can send an update. */
+let drive_throttled_slices = (~step_budget=?, ~step_limit=?, batch) => {
+  let (post, messages) = recording_post();
+  let rec drive = (model: WorkerServer.model) =>
     switch (model.runtime) {
-    | Running(r) => {
-        ...model,
-        runtime:
-          Running({
-            ...r,
-            last_send: Time_ns.Span.of_sec(60.),
-          }),
-      }
-    | Idle
-    | Starting => fail("expected Running")
-    };
-  let rec drive = m =>
-    switch (m.WorkerServer.runtime) {
-    | Idle => ()
+    | Idle => messages^
     | Starting
     | Running(_) =>
       drive(
-        WorkerServer.run_scheduled_slice(~post, ~step_budget, ~step_limit, m),
+        WorkerServer.run_scheduled_slice(
+          ~post,
+          ~step_budget?,
+          ~step_limit?,
+          nothing_due(model),
+        ),
       )
     };
-  drive(model);
-  messages^;
+  drive(start_batch(batch));
 };
 
 let result_error =
@@ -754,7 +760,11 @@ let test_timeout_flushes_held_back_stream = (): test_case(_) =>
         );
       let (_, req_value) = request(exp);
       let messages =
-        drive_throttled_slices(~step_budget=25, ~step_limit=200, req_value);
+        drive_throttled_slices(
+          ~step_budget=25,
+          ~step_limit=200,
+          [("cell", req_value)],
+        );
       check(
         bool,
         "hit worker timeout",
@@ -806,7 +816,11 @@ let test_exception_flushes_held_back_stream = (): test_case(_) =>
         expr: replace_body(orig_req.expr),
       };
       let messages =
-        drive_throttled_slices(~step_budget=25, ~step_limit=10000, req_value);
+        drive_throttled_slices(
+          ~step_budget=25,
+          ~step_limit=10000,
+          [("cell", req_value)],
+        );
       check(
         bool,
         "hit evaluator error",
@@ -825,40 +839,6 @@ let test_exception_flushes_held_back_stream = (): test_case(_) =>
       );
     },
   );
-
-/* Whether stream updates are due is set by hand below, not left to the clock:
- * after a send that took a minute none is, after one that took no time the
- * next is. */
-let with_last_send = (last_send, model: WorkerServer.model) =>
-  switch (model.runtime) {
-  | Running(running) => {
-      ...model,
-      runtime:
-        Running({
-          ...running,
-          last_send,
-        }),
-    }
-  | Idle
-  | Starting => model
-  };
-let nothing_due = with_last_send(Time_ns.Span.of_sec(60.));
-let all_due = with_last_send(Time_ns.Span.zero);
-
-let start_batch = (batch: WorkerServer.Request.batch): WorkerServer.model => {
-  latest_request:
-    Some({
-      request_id: 1,
-      batch,
-    }),
-  runtime: Starting,
-  slice_already_scheduled: false,
-};
-
-let recording_post = () => {
-  let messages: ref(list(WorkerServer.ServerMessage.t)) = ref([]);
-  (msg => messages := messages^ @ [msg], messages);
-};
 
 let streams = (messages: list(WorkerServer.ServerMessage.t)) =>
   List.filter_map(messages, ~f=msg =>
@@ -920,23 +900,14 @@ let test_last_item_sends_no_update = (): test_case(_) =>
       let (_, value) =
         request(Test_Evaluator_Prelude.parse_exp("let x = 1 + 2 in x + 3"));
       let sent = keys => {
-        let (post, messages) = recording_post();
-        let rec drive = (model: WorkerServer.model) =>
-          switch (model.runtime) {
-          | Idle => ()
-          | Starting
-          | Running(_) =>
-            drive(
-              WorkerServer.run_scheduled_slice(~post, nothing_due(model)),
-            )
-          };
-        drive(start_batch(List.map(keys, ~f=key => (key, value))));
+        let messages =
+          drive_throttled_slices(List.map(keys, ~f=key => (key, value)));
         check(
           bool,
           "the result comes last",
           true,
           switch (
-            List.filter(messages^, ~f=msg =>
+            List.filter(messages, ~f=msg =>
               switch (msg) {
               | Coverage(_) => false
               | Ack(_)
@@ -952,7 +923,7 @@ let test_last_item_sends_no_update = (): test_case(_) =>
           | None => false
           },
         );
-        List.map(streams(messages^), ~f=fst);
+        List.map(streams(messages), ~f=fst);
       };
       check(list(string), "alone", [], sent(["a"]));
       check(
@@ -1044,35 +1015,16 @@ let test_edit_while_running_keeps_what_finished = (): test_case(_) =>
           model,
         ).
           model;
-      let rec set_18 = (e: Exp.t): Exp.t =>
-        switch (e.term) {
-        | Let(p, def, body) => {
-            ...e,
-            term: Let(p, set_18(def), set_18(body)),
-          }
-        | Ap(dir, f, arg) => {
-            ...e,
-            term: Ap(dir, f, set_18(arg)),
-          }
-        | Atom(Int(n)) when String.equal(Bigint.to_string(n), "18") => {
-            ...e,
-            term: Atom(Int(Bigint.of_int(1))),
-          }
-        /* No other form holds the 18. */
-        | _ => e
-        };
+      let edited =
+        Test_Evaluator_Incremental.replace_int_lit(~from=18, ~to_=1, exp);
       let (page, first) = calculate(exp, Web.EvalResult.Model.init);
       let first = Option.value_exn(first);
       check(bool, "nothing to reuse", true, IncrEval.is_empty(first.prev));
-      let page =
-        page
-        |> update(StartStreamingEval)
-        |> calculate(exp)
-        |> fst;
+      let page = page |> update(StartStreamingEval) |> calculate(exp) |> fst;
       let (post, messages) = recording_post();
       let slice = WorkerServer.run_scheduled_slice(~post);
       let has_a = page => {
-        let (_, next) = calculate(set_18(exp), page);
+        let (_, next) = calculate(edited, page);
         WorkerServer.wants_incremental(Option.value_exn(next));
       };
       /* until fib(17), over 100,000 steps, has reached the page */
@@ -1099,12 +1051,16 @@ let test_edit_while_running_keeps_what_finished = (): test_case(_) =>
         has_a(page) ? page : drive(page, model);
       };
       let page = drive(page, slice(start_batch([("cell", first)])));
-      let edited = set_18(exp);
       let (page, next) = calculate(edited, page);
       let next = Option.value_exn(next);
       let rerun = run_request(WorkerServer.without_unused_cache(next));
       check(bool, "steps are counted", true, next.prev.steps > 100_000);
-      check(bool, "fib(17) is reused", true, Id.Map.mem(rerun.reused, fib_17_id(next.expr)));
+      check(
+        bool,
+        "fib(17) is reused",
+        true,
+        Id.Map.mem(rerun.reused, fib_17_id(next.expr)),
+      );
       let fresh = {
         ...next,
         prev: IncrEval.empty,

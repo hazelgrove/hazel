@@ -42,13 +42,21 @@ let testable_as_shown =
   );
 
 /* As the laws compare */
-let check_runs = (~on_compared=?, ~require_comparison, ~may_diverge, runs) =>
+let check_runs =
+    (
+      ~interrupt_after=?,
+      ~on_compared=?,
+      ~require_comparison,
+      ~may_diverge,
+      runs,
+    ) =>
   Test_Evaluator_Properties.check_incremental_runs(
     ~step_limit=100_000,
     ~same=Alcotest.equal(testable_as_shown),
     ~msg="Incremental eval and fresh eval agree",
     ~require_comparison,
     ~may_diverge,
+    ~interrupt_after?,
     ~on_compared?,
     runs,
   );
@@ -498,22 +506,69 @@ let test_labeled_test = () => {
   );
 };
 
+let interrupted =
+  QuickAndSlow.aim(~minimum=1, "interrupted after completing entries");
+
+/* Editing again with only the first slice of an edited run gives the same
+   result, tests and samples as evaluating the new program from scratch. */
+let interrupted_edit_agrees = ((exp, (first, second), (steps, probing))) => {
+  let edited = ProgramEdits.apply(first, exp);
+  let run = exp => (ProgramEdits.probes_of(exp, probing), exp);
+  check_runs(
+    ~interrupt_after=(steps, () => QuickAndSlow.reach(interrupted)),
+    ~require_comparison=true,
+    ~may_diverge=true,
+    [run(exp), run(edited), run(ProgramEdits.apply(second, edited))],
+  );
+  true;
+};
+
+let interrupted_edits =
+  QCheck.(
+    triple(
+      Programs.arb({
+        ...programs,
+        size: QuickAndSlow.is_quick_run ? 2 : programs.size,
+      }),
+      make(Gen.pair(ProgramEdits.gen, ProgramEdits.gen)),
+      pair(int_range(1, 300), make(ProgramEdits.gen_probing)),
+    )
+  )
+  |> QCheck.set_print(((exp, (first, second), (steps, probing))) =>
+       Printf.sprintf(
+         "%s\n%s, then after %d transitions %s, %s",
+         Programs.show(exp),
+         ProgramEdits.show(first),
+         steps,
+         ProgramEdits.show(second),
+         ProgramEdits.show_probing(probing),
+       )
+     );
+
 let tests = (
   "Evaluator.IncrTypes",
-  edit_law(
+  QuickAndSlow.law(
     ~quick=1,
-    ~count=400,
-    ~require_comparison=true,
-    Programs.arb(
-      QuickAndSlow.is_quick_run
-        ? {
-          ...programs,
-          size: 2,
-        }
-        : programs,
-    ),
-    "programs that run",
+    ~count=150,
+    ~aims=[interrupted],
+    "An edit during evaluation agrees with a fresh run",
+    interrupted_edits,
+    interrupted_edit_agrees,
   )
+  @ edit_law(
+      ~quick=1,
+      ~count=400,
+      ~require_comparison=true,
+      Programs.arb(
+        QuickAndSlow.is_quick_run
+          ? {
+            ...programs,
+            size: 2,
+          }
+          : programs,
+      ),
+      "programs that run",
+    )
   @ edit_law(
       ~quick=1,
       ~count=400,

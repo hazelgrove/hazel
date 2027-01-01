@@ -241,27 +241,36 @@ module Update = {
       }
       |> Updated.return_quiet
     | (MergeStreamingEval(stream), _) =>
-      switch (Calc.get_value(model.result)) {
-      | ProgramResult.ResultPending(Evaluating) =>
-        let current =
-          model.streaming_outbox
-          |> Calc.get_saved(None)
-          |> Option.value(~default=IncrEval.empty_outbox);
-        let merged = IncrEval.merge_outbox(stream, current);
-        {
-          ...model,
-          streaming_outbox: Calc.Calculated(Some(merged)),
-          /* Replace the previous cache as soon as this run completes work.
-             Entries from different evaluations cannot be combined. */
-          incr_eval: IncrEval.is_empty(merged.completed) ? model.incr_eval : Calc.Calculated(merged.completed),
-          streaming_state: Calc.Pending,
-          pending_eval_ids: EvalWorklist.remove_streamed_ids(~finished=current, stream, model.pending_eval_ids),
+      (
+        switch (Calc.get_value(model.result)) {
+        | ProgramResult.ResultPending(Evaluating) =>
+          let current =
+            model.streaming_outbox
+            |> Calc.get_saved(None)
+            |> Option.value(~default=IncrEval.empty_outbox);
+          let merged = IncrEval.merge_outbox(stream, current);
+          {
+            ...model,
+            streaming_outbox: Calc.Calculated(Some(merged)),
+            /* Replace the previous cache as soon as this run completes work.
+               Entries from different evaluations cannot be combined. */
+            incr_eval:
+              IncrEval.is_empty(merged.completed)
+                ? model.incr_eval : Calc.Calculated(merged.completed),
+            streaming_state: Calc.Pending,
+            pending_eval_ids:
+              EvalWorklist.remove_streamed_ids(
+                ~finished=current,
+                stream,
+                model.pending_eval_ids,
+              ),
+          };
+        | ProgramResult.ResultPending(AwaitingWorkerAck)
+        | ProgramResult.ResultOk(_)
+        | ProgramResult.ResultFail(_) => model
         }
-      | ProgramResult.ResultPending(AwaitingWorkerAck)
-      | ProgramResult.ResultOk(_)
-      | ProgramResult.ResultFail(_) => model
-      }
-      |> Updated.return_quiet;
+      )
+      |> Updated.return_quiet
     };
   };
 

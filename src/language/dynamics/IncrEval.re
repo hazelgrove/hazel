@@ -102,12 +102,12 @@ let add_reused =
   reused: Id.Map.set(incr.reused, ~key=id, ~data=()),
 };
 
-let add_outbox_entry =
-    (~reused, ~steps: int, id: Id.t, entry: entry('state), outbox: outbox('state))
+let set_outbox_completed =
+    (~steps: int, completed: t('state), outbox: outbox('state))
     : outbox('state) => {
   ...outbox,
   completed: {
-    ...(reused ? add_reused : add_entry)(id, entry, outbox.completed),
+    ...completed,
     steps,
   },
 };

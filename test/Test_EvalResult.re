@@ -311,9 +311,8 @@ let test_after_empty_case = () => {
 
 /* An edit is evaluated in the worker, and before that has finished another
    comes. Meanwhile the marks of what was reused are of the evaluation that runs.
-   The next one gets the cache of the last that finished: entries hold for each
-   other only if one evaluation made or reused them all, and the unfinished one
-   has made only a part. */
+   The next run gets exactly what this evaluation has completed. Combining
+   that with entries from an earlier evaluation could mix dependencies. */
 let test_superseded_evaluation = () => {
   open Language;
   let requests = ref([]);
@@ -390,12 +389,14 @@ let test_superseded_evaluation = () => {
   check(int, "a mark once the first part is reused", 1, reused(model));
 
   let superseding = calculate(model, edited(102));
+  let sent = last_request().prev;
   check(
     bool,
-    "a third has the cache that the second had",
+    "the third gets just the entries completed by the second",
     true,
-    phys_equal(last_request().prev, cache),
+    Id.Map.equal(phys_equal, stream.completed.entries, sent.entries),
   );
+  check(int, "their cost", stream.completed.steps, sent.steps);
   check(int, "and no marks yet", 0, reused(superseding));
 
   let model = update(model, edited(101), finish(evaluation));
