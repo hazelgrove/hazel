@@ -4104,25 +4104,41 @@ let forgotten_tests = {
     );
   (
     "Typ.normalize forgets",
-    List.concat_map(
-      [
-        ("without names", Ctx.empty),
-        ("of the builtins", Builtins.ctx_init(None)),
-      ],
-      ~f=((scope, ctx)) =>
-      List.map(
-        [("names that the type binds", bound), ("entries", entry)],
-        ~f=((what, make)) =>
-        test_case(what ++ ", in the scope " ++ scope, `Quick, () =>
+    [
+      test_case(
+        "a value outside the normal scope",
+        `Quick,
+        () => {
+          let (ctx, x) =
+            Typ.bind_var(Ctx.empty, ~name="x", ~id=Id.mk(), ~typ=int(), ());
           check(
             Alcotest.bool,
             "keeps none",
             true,
-            keeps_none_of(many(make), ctx),
+            keeps_none_of([Typ.temp(Var(x))], ctx),
+          );
+        },
+      ),
+    ]
+    @ List.concat_map(
+        [
+          ("without names", Ctx.empty),
+          ("of the builtins", Builtins.ctx_init(None)),
+        ],
+        ~f=((scope, ctx)) =>
+        List.map(
+          [("names that the type binds", bound), ("entries", entry)],
+          ~f=((what, make)) =>
+          test_case(what ++ ", in the scope " ++ scope, `Quick, () =>
+            check(
+              Alcotest.bool,
+              "keeps none",
+              true,
+              keeps_none_of(many(make), ctx),
+            )
           )
         )
-      )
-    ),
+      ),
   );
 };
 

@@ -4518,10 +4518,11 @@ let normalize = (scope: Ctx.t, ty: t): t => {
     | Var(x)
         when List.mem(forms.own, x, ~equal=TyVar.equal) || !is_bound(ctx, x) =>
       return(ty)
-    | Var(x) when is_bound(scope, x) =>
+    /* Only type bindings belong here. A value can root a path, but a
+       non-module value need not even be in Ctx.normal_scope. */
+    | Var(x) when Option.is_some(Ctx.lookup_tvar(scope, x)) =>
       find_or_add_in_steps(forms.named, x, () => by_head(forms, ctx, ty))
-    /* Bound in the type itself: no name of the scope, and another one each time
-       that the program is read. */
+    /* A binder inside the type has a fresh name on each reading. */
     | Var(_) => by_head(forms, ctx, ty)
     /* Held (ill_kinded), so its names leave their scope as others do. Once: in
        `type F(a) = {let x : F}` the F that has no argument holds itself. */
