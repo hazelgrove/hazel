@@ -110,14 +110,28 @@ let same_type = (~on_closed_hole, ctx, before, after) =>
     false;
   };
 
+/* Synthesize the elaborated part alone, in its lexical context with
+   no expected type or numeric mode to decide its operators again. */
+let fresh_type = (ctx, elab_term) => {
+  let (m, _) =
+    Statics.mk(CoreSettings.on, Ctx.set_use_mode(ctx, None), elab_term);
+  switch (Statics.Map.lookup_exp(Exp.rep_id(elab_term), m)) {
+  | None =>
+    Alcotest.fail("missing root info for a sub-expression's elaboration")
+  | Some({ elab_syn_ty, ctx, _ }) =>
+    Typ.normalize(ctx, elab_syn_ty) |> Typ.all_ids_temp
+  };
+};
+
 /* Only a loss of precision at or around an actual label builtin call
    can be the known fault. Naming the function alone is insufficient. */
-let has_label_call = (info_map, exp) => {
+let has_label_call = (~satisfying=_ => true, info_map, exp) => {
   let found = ref(false);
   let reads_labels = (call, fn) =>
     Option.exists(
       Statics.Map.lookup_exp(Exp.rep_id(call), info_map), ~f=info =>
       Option.is_some(Statics.custom_statics_of_head(info.ctx, fn))
+      && satisfying(info)
     );
   let f_exp = (continue, e: Exp.t) => {
     switch (e.term) {
@@ -135,7 +149,16 @@ let has_label_call = (info_map, exp) => {
 
 let loses_label_information = (info_map, exp, before, after) =>
   Typ.is_more_precise(Ctx.empty, before, after)
-  && has_label_call(info_map, exp);
+  /* A containing expression may lose information elsewhere. Check the
+     call in its own scope before attributing the loss to it. */
+  && has_label_call(
+       ~satisfying=
+         info =>
+           !Typ.is_unknown(Typ.normalize(info.ctx, info.elab_syn_ty))
+           && Typ.is_unknown(fresh_type(info.ctx, info.elab_term)),
+       info_map,
+       exp,
+     );
 
 /* A disagreement about such a program's own type is excused, and counted. */
 let for_a_label_builtin = (aim, info_map, exp, before, after) => {
@@ -257,19 +280,6 @@ let beside_label_builtins =
     on_excused();
   };
   reported;
-};
-
-/* Synthesize the elaborated part alone, in its lexical context with
-   no expected type or numeric mode to decide its operators again. */
-let fresh_type = (ctx, elab_term) => {
-  let (m, _) =
-    Statics.mk(CoreSettings.on, Ctx.set_use_mode(ctx, None), elab_term);
-  switch (Statics.Map.lookup_exp(Exp.rep_id(elab_term), m)) {
-  | None =>
-    Alcotest.fail("missing root info for a sub-expression's elaboration")
-  | Some({ elab_syn_ty, ctx, _ }) =>
-    Typ.normalize(ctx, elab_syn_ty) |> Typ.all_ids_temp
-  };
 };
 
 /* A label has a type, its own name, only as the argument of a builtin that reads
@@ -837,13 +847,20 @@ let label_builtins_lose_their_type =
         let (m, elab) = StandaloneProgram.statics_and_elab(exp);
         let (again, _) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(None), elab);
+        let before = elab_type_of(m, exp);
+        let after = elab_type_of(again, elab);
         Alcotest.(check(pair(string, string)))(
           src,
           (ty, "?"),
           (
-            QCheck_Util.show_core_typ(elab_type_of(m, exp)),
-            QCheck_Util.show_core_typ(elab_type_of(again, elab)),
+            QCheck_Util.show_core_typ(before),
+            QCheck_Util.show_core_typ(after),
           ),
+        );
+        Alcotest.(check(bool))(
+          "known loss at the call",
+          true,
+          loses_label_information(m, exp, before, after),
         );
       },
     )
@@ -1009,6 +1026,26 @@ f|},
           "shadowed name",
           false,
           has_label_call(statics_unchecked(exp), exp),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "A correct label call cannot excuse a loss in another slot",
+      `Quick,
+      () => {
+        let exp = parse_exp("(select_labels((x=1), `x`), ?)");
+        let (m, elab) = StandaloneProgram.statics_and_elab(exp);
+        let wrong = parse_typ("((x=Int), String)");
+        let after = fresh_type(Builtins.ctx_init(None), elab);
+        Alcotest.(check(bool))(
+          "the planted type is more precise",
+          true,
+          Typ.is_more_precise(Ctx.empty, wrong, after),
+        );
+        Alcotest.(check(bool))(
+          "the second slot alone lost precision",
+          false,
+          loses_label_information(m, exp, wrong, after),
         );
       },
     ),
