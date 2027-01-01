@@ -4,35 +4,36 @@
 let lines_of_string: string => array(string);
 let slice_columns: (string, int, int) => string;
 let suffix_from_column: (string, int) => string;
-/* The general form, headed `severity: message`. When the term has no
-   measured location, `fallback` is printed below the header instead of the
-   source excerpt. */
-let format_diagnostic_with_location:
+/* `path:line:column`, counting from one. */
+let location: (~path: string, Util.Point.t) => string;
+let span:
+  (~info_map: Language.Statics.Map.t, Haz3lcore.SourceSpans.t, Util.Id.t) =>
+  option(Haz3lcore.Measured.measurement);
+type error = {
+  message: string,
+  /* None if the term has no position in the source. */
+  origin: option(Util.Point.t),
+  /* The message with its source excerpt. */
+  report: string,
+};
+/* The program's syntax and static errors, in order of their position.
+   `segment` is the program as parsed, `info_map` the statics of the program
+   as completed. */
+let errors:
   (
-    ~severity: string,
-    ~message: string,
-    ~fallback: string=?,
-    ~source: string,
+    ~lines: array(string),
     ~path: string,
-    Haz3lcore.Measured.t,
-    Util.Id.t
+    ~unclosed: option((string, char)),
+    ~info_map: Language.Statics.Map.t,
+    Haz3lcore.SourceSpans.t,
+    Haz3lcore.Segment.t
   ) =>
-  string;
-let format_error_with_location:
+  list(error);
+let warnings:
   (
-    ~source: string,
+    ~lines: array(string),
     ~path: string,
     ~info_map: Language.Statics.Map.t,
-    Haz3lcore.Measured.t,
-    Language.Info.t
+    Haz3lcore.SourceSpans.t
   ) =>
-  option(string);
-let format_warning_with_location:
-  (
-    ~source: string,
-    ~path: string,
-    ~info_map: Language.Statics.Map.t,
-    Haz3lcore.Measured.t,
-    Language.Info.t
-  ) =>
-  option(string);
+  list(string);

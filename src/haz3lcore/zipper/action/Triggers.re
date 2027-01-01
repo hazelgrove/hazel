@@ -26,12 +26,6 @@ let refractor_kind_of_token = (s: string): option(ProjectorCore.Kind.t) =>
 let is_refractor_trigger = (s: string): bool =>
   Option.is_some(refractor_kind_of_token(s));
 
-/* Parse a refractor trigger name to get the kind. Partial: only valid on
-   strings is_refractor_trigger accepts.
-     "^^probe" / "^^probe_table" ==> Probe */
-let of_refractor_trigger = (s: string): ProjectorCore.Kind.t =>
-  Option.value_exn(refractor_kind_of_token(s));
-
 let refractor_model_of_opt =
     (kind: ProjectorCore.Kind.t, opt: string): option(string) =>
   switch (kind) {
@@ -141,48 +135,48 @@ let replace_left = (~l: Segment.t, seg: Segment.t, z: t): t =>
     seg,
   );
 
-let expand_projector = (z: t): option(t) => {
+let expand_projector = (~on_projector=?, z: t): option(t) => {
   switch (z.relatives.siblings |> fst |> List.rev) {
-  | [Tile({ children: [syntax], _ } as parens), Tile(nt), ...rest]
+  | [Tile(arg), Tile(nt), ...rest]
       when
-        Tile.is_paren_shaped(parens)
-        && is_invoke_tile(is_refractor_trigger, nt) =>
-    /* Left siblings are stored as [oldest, ..., newest]. After List.rev we have
-     * [newest(parens), ^^refractor, ...rest] where rest is [third_newest, ..., oldest].
-     * We want syntax in the newest position: [oldest, ..., third_newest, syntax...] */
-    let (kind, model) =
-      Option.value_or_thunk(
-        refractor_of_invoke_token(Tile.token(nt, 0)), ~default=() =>
-        (of_refractor_trigger(Tile.token(nt, 0)), None)
+        is_refractor_invoke(nt)
+        || is_invoke_tile(Token.is_projector_invoke, nt) =>
+    /* Empty parentheses stand for a hole, whether the trigger pins
+       a refractor to the argument or replaces it with a projector. */
+    let* syntax =
+      switch (arg.children) {
+      | [syntax] when Tile.is_paren_shaped(arg) => Some(syntax)
+      | [] when Tile.is_empty_tuple_shaped(arg) =>
+        Some([Piece.mk_grout(Convex)])
+      /* Only parentheses supply a single argument or an empty slot.
+         Any other child layout must leave the invocation intact. */
+      | _ => None
+      };
+    let trigger = Tile.token(nt, 0);
+    let replace = pieces => {
+      let pieces = Zipper.restore_pinned_hole(z, nt.id, pieces);
+      Zipper.update_siblings(
+        ((_, r)) => (List.rev_append(rest, pieces), r),
+        z,
       );
-    Zipper.update_siblings(((_, r)) => (List.rev(rest) @ syntax, r), z)
-    |> Zipper.add_manual(
-         ~model?,
-         Segment.root_id(Segment.skel(syntax), syntax),
-         kind,
-       )
-    |> Option.some;
-
-  | [Tile({ children: [syntax], _ } as parens), Tile(nt), ...rest]
-      when
-        Tile.is_paren_shaped(parens)
-        && is_invoke_tile(Token.is_projector_invoke, nt) =>
-    let+ piece = invoked_projector(Tile.token(nt, 0), syntax);
-    Zipper.update_siblings(
-      ((_, r)) => ([piece, ...rest] |> List.rev, r),
-      z,
-    );
-  /* Special case for reparsing of projectors placed on holes */
-  | [Tile(ht), Tile(nt), ...rest]
-      when
-        Tile.is_empty_tuple_shaped(ht)
-        && is_invoke_tile(Token.is_projector_invoke, nt) =>
-    let+ piece =
-      invoked_projector(Tile.token(nt, 0), [Piece.mk_grout(Convex)]);
-    Zipper.update_siblings(
-      ((_, r)) => ([piece, ...rest] |> List.rev, r),
-      z,
-    );
+    };
+    switch (refractor_of_invoke_token(trigger)) {
+    | Some((kind, model)) =>
+      Some(
+        Zipper.add_manual(
+          ~model?,
+          Segment.root_id(Segment.skel(syntax), syntax),
+          kind,
+          replace(syntax),
+        ),
+      )
+    | None =>
+      let+ piece = invoked_projector(trigger, syntax);
+      Option.iter(on_projector, ~f=f => f(nt.id, Piece.id(piece)));
+      replace([piece]);
+    };
+  /* Invocation requires adjacent tiles for the name and argument.
+     No other pair of pieces can supply those two tiles. */
   | _ => None
   };
 };
@@ -251,7 +245,8 @@ let expand_livelit = (~ctx, z: t): option(t) =>
         ) =>
     let t = Tile.token(lt, 0);
     let* ll = Language.Ctx.lookup_livelit(ctx, Token.parse_livelit(t));
-    let seg = exp_to_seg(ll.model_default);
+    /* The default is one term, which every use of the livelit gets anew. */
+    let (seg, _) = Segment.IDs.replace(exp_to_seg(ll.model_default));
     let seg =
       switch (ll.model_default) {
       | { term: Tuple(_), _ } => Segment.unparenthesize(seg)
@@ -277,14 +272,14 @@ let expand_livelit = (~ctx, z: t): option(t) =>
  * conditionally perform a syntax operation which may (or may not) take caret
  * position into account. Morally these should be mutually exclusive;
  * otherwise the order below is load-bearing. */
-let insert = (~ci: option(Language.Info.t), z: t): t => {
+let insert = (~on_projector=?, ~ci: option(Language.Info.t), z: t): t => {
   let ctx =
     Option.value_map(
       ci,
       ~default=Language.Ctx.empty,
       ~f=Language.Info.ctx_of,
     );
-  let triggers = [expand_projector, expand_livelit(~ctx)];
+  let triggers = [expand_projector(~on_projector?), expand_livelit(~ctx)];
   List.fold_left(
     ~f=(z, f) => Option.value(f(z), ~default=z),
     ~init=z,

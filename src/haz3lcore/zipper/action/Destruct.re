@@ -41,24 +41,22 @@ let delete_selection = (z: t, ~root) =>
     Some(remove_selection(z));
   };
 
-/* Caret sits in a line's leading whitespace: only spaces between it
-   and an actual linebreak (segment start doesn't count). Returns the
-   space count and the linebreak's id. */
-let leading_whitespace_context = (z: t): option((int, Id.t)) =>
-  if (!List.is_empty(z.selection.content) || z.caret != Outer) {
-    None;
-  } else {
-    let (left_sibs, _) = z.relatives.siblings;
-    let rec count_spaces = (sibs, n) =>
-      switch (sibs) {
-      | [] => None /* Start of segment is not a line start */
-      | [p, ...rest] when Piece.is_space(p) => count_spaces(rest, n + 1)
-      | [Piece.Secondary(w), ..._] when Piece.is_linebreak(Secondary(w)) =>
-        Some((n, w.id))
-      | _ => None
-      };
-    count_spaces(List.rev(left_sibs), 0);
-  };
+/* Count only the visible run. Its automatic width comes from the
+   program, including braces outside the editor. */
+let indentation = (~new_member, ~program as (root, program), z) => {
+  let* (n, lb_id) = Zipper.leading_whitespace_context(z);
+  let automatic =
+    n == 0
+    || n
+    <= Indentation.level_of(
+         ~local=true,
+         ~root,
+         ~new_member,
+         ~target_id=lb_id,
+         Zipper.unselect_and_zip(program),
+       );
+  Some((n, automatic));
+};
 
 let left_neighbor_is_whitespace = (z: t): bool =>
   Zipper.generalized_neighbor(Left, z)
@@ -179,7 +177,7 @@ let delete_to_line_start = (z: t, ~root) => {
   let rec select_chars = (n, z) =>
     n <= 0
       ? Some(z)
-      : Option.bind(Select.local_by_char(Left, z), ~f=select_chars(n - 1));
+      : Option.bind(Select.local(ByChar, Left, z), ~f=select_chars(n - 1));
   let* z =
     switch (in_multiline_comment) {
     | Some((_, before)) when String.contains(before, '\n') =>
@@ -191,7 +189,8 @@ let delete_to_line_start = (z: t, ~root) => {
         Option.is_some(in_multiline_comment)
           ? Zipper.Caret.set(Outer, z) : z;
       z.caret == Outer && row_start(Zipper.generalized_neighbors(z))
-        ? Some(z) : Zipper.do_until(Select.local(Left), row_start, z);
+        ? Some(z)
+        : Zipper.do_until(Select.local(ByToken, Left), row_start, z);
     };
   let removed = delete_selection(z, ~root);
   let z = Option.value_map(removed, ~default=z, ~f=fst);
@@ -207,7 +206,15 @@ let delete_to_line_start = (z: t, ~root) => {
   Option.first_some(removed_in_comment, removed);
 };
 
-let go_local = (d: Direction.t, chunk: Action.chunkiness, z: t, ~root) => {
+let go_local =
+    (
+      ~program,
+      ~new_member,
+      d: Direction.t,
+      chunk: Action.chunkiness,
+      z: t,
+      ~root,
+    ) => {
   /* a projector is taken away by backspace right after it, not by deleting
      what comes next */
   let stripped = d == Left && z.caret == Outer ? Triggers.destruct(z) : None;
@@ -221,13 +228,12 @@ let go_local = (d: Direction.t, chunk: Action.chunkiness, z: t, ~root) => {
       /* Indent-level backspace: within the line's AUTO-INDENT width,
          delete an indent unit (2 spaces) per press; spaces the user
          typed beyond the indent are real material, one per press */
-      switch (d, leading_whitespace_context(z)) {
-      | (Left, Some((n, lb_id))) when n > 0 =>
-        let level =
-          Indentation.level_of(~target_id=lb_id, Zipper.unselect_and_zip(z));
-        delete_spaces(n > level ? 1 : min(2, n), z)
-        |> Option.map(~f=without_id);
-      | (Left | Right, None | Some(_)) => destruct(d, z, ~root)
+      switch (d == Left ? indentation(~new_member, ~program, z) : None) {
+      | Some((n, automatic)) when n > 0 =>
+        delete_spaces(automatic ? min(2, n) : 1, z)
+        |> Option.map(~f=without_id)
+      | None
+      | Some(_) => destruct(d, z, ~root)
       }
     | Action.ByToken =>
       switch (z.caret) {
@@ -242,12 +248,20 @@ let go_local = (d: Direction.t, chunk: Action.chunkiness, z: t, ~root) => {
   };
 };
 /* What it leaves is not settled: see Settle. */
-let go = (action: Action.destruct, z: t, ~root) =>
+let go = (~program=?, ~new_member=false, action: Action.destruct, z: t, ~root) =>
   switch (action) {
   /* a selection is what gets deleted, by every key */
   | Local(d, _)
   | Line(d) when !Selection.is_empty(z.selection) => destruct(d, z, ~root)
-  | Local(d, chunk) => go_local(d, chunk, z, ~root)
+  | Local(d, chunk) =>
+    go_local(
+      ~new_member,
+      ~program=Option.value(program, ~default=(root, z)),
+      d,
+      chunk,
+      z,
+      ~root,
+    )
   | Line(Left) => delete_to_line_start(z, ~root)
   | Line(Right) => None /* Not yet implemented */
   };

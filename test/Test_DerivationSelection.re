@@ -423,9 +423,41 @@ let adding_a_second_premise = () =>
     ~expected=first_premise,
   );
 
+/* Deletion clamps the old selection before the button can select Setup. */
+let deleting_only_tree = () =>
+  with_clean_store(() => {
+    let page =
+      OneLessonPage.first()
+      |> scratch.enter
+      |> page_update(
+           scratch.edit(DerivationExercise.add_premise(~pos=goal, ~index=0)),
+         )
+      |> page_update(MakeActive(scratch.select(first_premise)));
+    let history: History.Model.t = {
+      current: page,
+      undo_stack: [],
+      redo_stack: [],
+    };
+    let deleted =
+      Test_Undo.apply(
+        history,
+        scratch.edit(DerivationExercise.del_premise(~pos=goal)),
+      );
+    let selected = (m: History.Model.t, pos) =>
+      check(
+        string,
+        "active editor",
+        Editors.Selection.show(scratch.select(pos)),
+        Editors.Selection.show(m.current.selection),
+      );
+    selected(deleted, Setup);
+    selected(Test_Undo.apply(deleted, Globals(Undo)), first_premise);
+  });
+
 let tests = (
   "DerivationSelection",
   [
+    test_case("delete the only tree and undo", `Quick, deleting_only_tree),
     test_case(
       "a deep selection reaches its cell",
       `Quick,

@@ -39,7 +39,7 @@ let option_ex = {
     mk_example(
       "type Opt(a) =\n + Nothing + Just(a) in \n let x : Opt(Int) = Just(1) in x",
     ),
-  message: "Opt is a type function; its constructors are polymorphic, so Just(1) has type Opt(Int) here.",
+  message: "`Opt` is a type function; its constructors are polymorphic, so `Just(1)` has type `Opt(Int)` here.",
 };
 
 let list_ex = {
@@ -48,7 +48,7 @@ let list_ex = {
     mk_example(
       "type L(a) =\n + Nil + Cons(a, L(a)) in \n let xs : L(Bool) =\n Cons(true, Nil) in xs",
     ),
-  message: "A recursive parameterized type: the list of a's refers to itself in its definition.",
+  message: "A recursive parameterized type: the list of `a`'s refers to itself in its definition.",
 };
 
 /* `type T(a, b) = ty in e` */
