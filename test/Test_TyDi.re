@@ -1177,6 +1177,21 @@ let type_tests = (
       ~expect=None,
     ),
     tydi_loaded_test(
+      ~name="A type abstraction can have a parenthesized binder",
+      ~code="type F = ab¦(a, b) -> (a -> b) in 0",
+      ~expect=Some("s "),
+    ),
+    tydi_loaded_test(
+      ~name="A polymorphic type can have a parenthesized binder",
+      ~code="let x : po¦(a) -> a -> a = ? in x",
+      ~expect=Some("ly "),
+    ),
+    tydi_loaded_test(
+      ~name="A recursive type can have a parenthesized binder",
+      ~code="type F = re¦(a) -> [a] in 0",
+      ~expect=Some("c "),
+    ),
+    tydi_loaded_test(
       ~name="type keyword is not offered as callee of a type application",
       ~code="let x : re¦(Int)",
       ~expect=None,

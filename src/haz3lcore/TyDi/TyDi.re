@@ -158,6 +158,23 @@ let suggest_entry_labels =
   };
 };
 
+/* Before an arrow the apparent argument can be the binder of a type
+   form. The parentheses must be immediately after the keyword. */
+let before_type_binder = (z: Zipper.t) => {
+  let right = snd(z.relatives.siblings);
+  let arrow = {
+    let next = Segment.next_content(~skip=Segment.skip_secondary, right);
+    let* (i, p) = next(0);
+    let* parens = Piece.is_tile(p);
+    let* () =
+      Tile.is_paren_shaped(parens) && Tile.is_complete(parens)
+        ? Some() : None;
+    let* (_, p) = next(i + 1);
+    Piece.is_tile(p);
+  };
+  Option.exists(arrow, ~f=t => Tile.has_label_of(t, TypeArrow));
+};
+
 /* A label as it is completed. A type function or a constructor with a payload
  * comes with the parenthesis of its arguments, as in TyDiCtx.bound_types. */
 let label_completion =
@@ -226,8 +243,19 @@ let suggest = (~info_map, ~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
       suggest_entry_labels(~typed=token_to_left(z), ~position, ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     switch (ci) {
-    /* The arguments are already written. No keyword or base type takes them. */
-    | InfoTyp(_) when is_ap_head => suggest_witnesses(z) @ ctx_suggestions
+    | InfoTyp(_) when is_ap_head =>
+      /* Prefer a callee that fits the written arguments. */
+      let binders =
+        before_type_binder(z)
+          ? List.filter(
+              forms,
+              ~f=(s: TyDiSuggestion.t) => {
+                let keyword = String.rstrip(s.content);
+                fst(Form.Expansion.get(Typ, keyword)) == [keyword, "->"];
+              },
+            )
+          : [];
+      suggest_witnesses(z) @ ctx_suggestions @ binders;
     | InfoExp(_)
     | InfoPat(_) =>
       if (has_unknown_expectation(ci)) {
