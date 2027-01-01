@@ -231,11 +231,7 @@ module M: Projector = {
     | _ =>
       switch (S.binding_of_key(key)) {
       | Some(binding) =>
-        Many([
-          local(Captured(binding)),
-          Stop_propagation,
-          Prevent_default,
-        ])
+        Many([local(Captured(binding)), Stop_propagation, Prevent_default])
       /* A bare modifier: swallow it so it neither escapes to the editor nor
          clears what is already shown. */
       | None => Many([Stop_propagation, Prevent_default])

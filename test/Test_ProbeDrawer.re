@@ -112,7 +112,13 @@ let in_window = (window: Sample.Window.mode, f: unit => 'a): 'a => {
 
 /* What the probe draws, inline and in its drawer. Embedded code is its text. */
 let view =
-    (~parent=_ => Ui_effect.Ignore, ~indication=None, info, model)
+    (
+      ~parent=_ => Ui_effect.Ignore,
+      ~editor_active=true,
+      ~indication=None,
+      info,
+      model,
+    )
     : ProjectorBase.View.t =>
   ProbeProj.M.view({
     model,
@@ -133,7 +139,7 @@ let view =
     status: {
       kind: Probe,
       sort: Exp,
-      editor_active: true,
+      editor_active,
       indication,
       selected: false,
       error: false,

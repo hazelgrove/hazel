@@ -252,6 +252,41 @@ let actions_in_probe = () => {
   is("rebound", nothing, press(~in_probe=true, "ctrl+s"));
 };
 
+/* Install the editor's real actions once, then move focus between presses. */
+let probe_shortcut = z => {
+  module C = Web.CodeEditable;
+  let issued = ref([]);
+  let inject = update =>
+    Ui_effect.of_sync_fun(() => issued := [update, ...issued^], ());
+  let cursor =
+    C.Selection.get_cursor_info(
+      ~inject,
+      ~selection=(),
+      C.Model.mk(Editor.Model.mk(z, ~root=Exp)),
+    );
+  module P = Test_PaletteHotkeys;
+  let palette = P.load();
+  P.set_data(palette, Web.NinjaKeys.data(cursor.contextual_actions));
+  id => {
+    issued := [];
+    let target = P.target_with_id(~in_probe=Option.is_some(id), id);
+    FakePage.with_props(FakePage.document(), [("activeElement", target)], () => {
+      check(
+        bool,
+        "Probe took Ctrl+P",
+        true,
+        P.send(palette, "ctrl+p", target),
+      )
+    });
+    switch (issued^) {
+    | [C.Update.Perform(action)] => action
+    | updates =>
+      failf("expected one editor action, got %d", List.length(updates))
+    };
+  };
+};
+
+/* The same shortcut follows sample focus even when the caret indicates 2. */
 let toggle_focused_sum = () => {
   let z =
     Test_Editing.perform(
@@ -260,7 +295,27 @@ let toggle_focused_sum = () => {
     );
   let (id, _) = List.hd_exn(z.refractors.manuals);
   let z = Option.value_exn(Move.jump_to_tile(z, id));
-  let z = Test_Editing.perform(z, [Probe(ToggleFocused(id))]);
+  let press = probe_shortcut(z);
+  check(
+    bool,
+    "caret indicates a different term",
+    true,
+    Option.exists(Indicated.index(z), ~f=other => !Id.equal(other, id)),
+  );
+  check(
+    string,
+    "editor uses the caret",
+    Action.show(Probe(ToggleManual)),
+    Action.show(press(None)),
+  );
+  let action = press(Some(id));
+  check(
+    bool,
+    "sample uses the focused probe",
+    true,
+    Action.equal(Probe(ToggleFocused(id)), action),
+  );
+  let z = Test_Editing.perform(z, [action]);
   check(
     int,
     "no probe left on either term",
@@ -270,10 +325,45 @@ let toggle_focused_sum = () => {
   FocusEffect.scheduled := None;
 };
 
+/* A stale focused ID must not take focus away from another cell. */
+let foreign_probe = () => {
+  let z = Test_Editing.parse_zipper("2¦");
+  FocusEffect.scheduled := None;
+  let result = Test_Editing.perform(z, [Probe(ToggleFocused(Id.mk()))]);
+  check(int, "no new probe", 0, List.length(result.refractors.manuals));
+  check(
+    bool,
+    "no focus request",
+    true,
+    Option.is_none(FocusEffect.scheduled^),
+  );
+};
+
+/* Tabbing to a sample activates its cell just as arrow navigation does. */
+let tab_to_probe = () => {
+  module D = Test_ProbeDrawer;
+  let info = D.probe([D.G.int(1)]);
+  let sent = ref([]);
+  let parent = a => Ui_effect.of_sync_fun(() => sent := [a, ...sent^], ());
+  let sample =
+    D.view(~editor_active=false, ~parent, info, D.plain).offside
+    |> Option.value_exn
+    |> H.unsafe_convert_exn;
+  H.trigger(sample, ~event_name="onfocus");
+  check(
+    bool,
+    "focus by ID in the owning cell",
+    true,
+    Poly.equal(sent^, [ProjectorBase.FocusById(info.id)]),
+  );
+};
+
 let tests = [
   (
     "ProbeKeys",
     [
+      test_case("Tab to a probe in another cell", `Quick, tab_to_probe),
+      test_case("ignore a foreign probe", `Quick, foreign_probe),
       test_case("remove the focused sum", `Quick, toggle_focused_sum),
       test_case(
         "a probe leaves the keys it has no use for",

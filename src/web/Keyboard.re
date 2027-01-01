@@ -91,9 +91,7 @@ let handle_key_event =
     | "ArrowRight" => now(Select(Resize(Local(Right, modif))))
     | "ArrowUp" => now(Select(Resize(Vertical(Up, modif))))
     | "ArrowDown" => now(Select(Resize(Vertical(Down, modif))))
-    | _ =>
-      is_configured_option_shortcut(~overrides, k)
-        ? None : typed(key)
+    | _ => is_configured_option_shortcut(~overrides, k) ? None : typed(key)
     }
   | { key: D(key), sys: Mac, shift: Down, meta: Down, ctrl: Up, alt: Up, _ } =>
     switch (key) {
@@ -157,8 +155,7 @@ let handle_key_event =
          chord to a shortcut; Alt elsewhere is not */
       switch (sys) {
       | Mac =>
-        is_configured_option_shortcut(~overrides, k)
-          ? None : typed(key)
+        is_configured_option_shortcut(~overrides, k) ? None : typed(key)
       | PC => None
       }
     }

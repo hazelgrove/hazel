@@ -771,8 +771,18 @@ let go =
     : Zipper.t =>
   switch (a) {
   | ToggleFocused(id) =>
-    FocusEffect.schedule_editor();
-    toggle_probe(~syntax, id, ~info_map, z);
+    /* A stale palette action must neither create a probe nor take focus
+       from another cell. Check both manual and ephemeral probes. */
+    if (Option.equal(
+          ProjectorCore.Kind.equal,
+          Refractors.kind_at(id, z.refractors),
+          Some(Probe),
+        )) {
+      FocusEffect.schedule_editor();
+      toggle_probe(~syntax, id, ~info_map, z);
+    } else {
+      z;
+    }
   | ToggleManual =>
     FocusEffect.schedule_editor();
     switch (toggle_target(~syntax, z)) {
