@@ -635,7 +635,7 @@ let decide_deduction =
           Printf.sprintf(
             "Matched terms failed the test (hidden premise): %s",
             test
-            |> ExpToSegment.drv_formula_to_pretty(_, DrvSort.Jdmt)
+            |> ExpToSegment.drv_formula_to_segment(_, DrvSort.Jdmt)
             |> List.map(
                  ~f=
                    Base.map_piece(~f_piece=(cont, piece) => {
