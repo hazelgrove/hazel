@@ -2452,9 +2452,34 @@ let local_types =
     },
   );
 
+let cast_at_hidden_type =
+  Alcotest.test_case(
+    "a sealed argument shows the cast at its hidden type's definition",
+    `Quick,
+    () =>
+    List.iter(
+      ["T", "U"],
+      ~f=name => {
+        let source =
+          fmt(
+            {|let f(m : { module %s : {}; let x : ? }) = m.x("hello") in
+          f({ type T = Int; module %s = {}; let x : T -> Int = fun y -> y + 1 })|},
+            name,
+            name,
+          );
+        expect(
+          source,
+          "cast at the hidden type",
+          {|"hello":Int + 1|},
+          value(clean(source)),
+        );
+      },
+    )
+  );
+
 let visible =
   [
-    [member_annotations, local_types],
+    [member_annotations, local_types, cast_at_hidden_type],
     law(
       ~paths=false,
       "a visible module namesake does not change the cast for a hidden type",
@@ -2472,14 +2497,27 @@ let visible =
              checked against the view would pass that view down to M. */
           let source =
             fmt(
-              {|module A0 = { module M = %s; let x : %s.T -> Int = fun y -> %s } in
-                (A0 : { module M : %s; let x : ? }).x("hello")|},
+              {|let it = { module M = %s; let x : %s.T -> Int = fun y -> %s } in
+                (it : { module M : %s; let x : ? }).x("hello")|},
               body,
               path(d, "M"),
               d.int_ ? "y + 1" : "if y then 0 else 1",
               member,
             );
-          value(clean(source));
+          /* A named receiver can supply the missing type again at run time.
+             Check the sealed member before evaluating the selection. */
+          let c = clean(source);
+          let (ctx, ty) = at_it(c);
+          let x =
+            Typ.head_sig(ctx, ty)
+            |> Option.bind(~f=s =>
+                 Sig.find_value(Sig.members(Sig.items(s)), "x")
+               )
+            |> Option.value_exn(~message=source);
+          if (Typ.needs_owner(x)) {
+            fail(source, "the hidden type still needs its owner");
+          };
+          value(c);
         };
         expect(print(d), "same cast after renaming", run("U"), run("T"));
       },
