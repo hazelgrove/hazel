@@ -2400,6 +2400,15 @@ let projected_content_tests =
       ~acts=Test_Editing.mk("case ^^slider(1) |¦ 2 => 3 end") @ [destruct_l],
       ~expected="case ^^slider(1) | 2 => 3 end",
     ),
+    test_case(
+      "a projected next line keeps the semicolon outside the test", `Quick, () =>
+      check(
+        bool,
+        "the slider follows the semicolon",
+        true,
+        projection_commutes_with_completion(("2", "test 1 == 1 ;\n2")),
+      )
+    ),
   ]
   @ QuickAndSlow.law(
       ~quick=20,
