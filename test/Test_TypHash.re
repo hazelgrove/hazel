@@ -53,12 +53,12 @@ let variable = name => t(Var(TyVar.of_written(name)));
 
 let applied = arg => t(TypParamAp(variable("R"), arg));
 
-/* Repeating an application across a release should leave only one key
+/* Repeating an application across a release should leave no keys
    for it in each scope. */
 let application_counts = named => {
   let count = ctx => {
     ignore(Typ.normalize(ctx, applied(ty_int())));
-    Typ.cached_applications(ctx);
+    Typ.forms_held(ctx);
   };
   (count(Ctx.empty), count(named));
 };
@@ -79,7 +79,7 @@ let start_over = (what, run: unit => unit) =>
           ty_int(),
         );
       let counts = application_counts(named);
-      check(int, "applications in new scope", 1, snd(counts));
+      check(int, "applications in new scope", 0, snd(counts));
       check(pair(int, int), "same run", counts, application_counts(named));
       let site = Sig.fresh(EmptyHole);
       let signature = () => t(Sig(Closed(ClosedSig.of_items([site]))));
@@ -110,7 +110,7 @@ let start_over = (what, run: unit => unit) =>
       check(
         pair(int, int),
         "after release",
-        (1, 1),
+        (0, 0),
         application_counts(named),
       );
       let after = hash(before);
