@@ -1043,6 +1043,8 @@ let map_dependencies_at = (~f) => {
     | Parens(p)
     | Projector(_, p)
     | Path(Narrow(p, _)) => owner(~call, up, p, labels)
+    /* Only a path to a sibling value can own this selection. Other types
+       are visited separately by the reference traversal. */
     | _ => None
     };
   map_refs_out(
