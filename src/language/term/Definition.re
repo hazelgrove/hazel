@@ -1001,6 +1001,7 @@ and as_argument = (s, p: path) =>
       }
     | None => p
     };
+  /* Only a product head provides the field order needed to expand a path. */
   | _ => p
   }
 and arguments
