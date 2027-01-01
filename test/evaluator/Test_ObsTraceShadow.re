@@ -140,7 +140,9 @@ let span_law = {
           ~f=
             fun
             | ObsTrace.SpanOpen(_) => true
-            | _ => false,
+            | SpanClose(_)
+            | Minted(_)
+            | CallEnter(_) => false,
         )) {
       QuickAndSlow.reach(observed);
     };
