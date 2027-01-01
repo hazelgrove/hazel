@@ -3590,14 +3590,9 @@ and drv_exp_operand =
   | Tuple(es) =>
     let+ es = es |> List.map(~f=e => go(~sort, e)) |> all;
     wrap_outer(with_commas(IdTagged.ids(syntax), es));
-  | Cons(e1, e2) =>
-    let+ e1 = go(e1, ~sort=Prop)
-    and+ e2 = go(e2, ~sort=Ctx);
-    wrap_outer(e1 @ [mk_form(Cons, id, [])] @ e2);
-  | Concat(e1, e2) =>
-    let+ e1 = go(e1, ~sort=Ctx)
-    and+ e2 = go(e2, ~sort=Ctx);
-    wrap_outer(e1 @ [mk_form(ListConcat, id, [])] @ e2);
+  | Cons(p, ctx) =>
+    infix_form(operand(~sort=Prop), operand(~sort=Ctx), Cons, p, ctx)
+  | Concat(l, r) => binary(Ctx, ListConcat, l, r)
   | And(l, r) => binary(Prop, And, l, r)
   | Or(l, r) => binary(Prop, LogicalOrLegacy, l, r)
   | Impl(l, { term: Falsity, _ } as falsity) =>
