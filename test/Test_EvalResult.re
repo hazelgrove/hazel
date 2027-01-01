@@ -407,7 +407,13 @@ let test_superseded_evaluation = () => {
   let requests = ref([]);
   let calculate =
     calculate(
-      ~queue_worker=Some(request => requests := [request, ...requests^]),
+      ~queue_worker=
+        Some(
+          request => {
+            requests := [request, ...requests^];
+            Web.WorkerClient.new_request_id();
+          },
+        ),
     );
   let update = (model, term, action) =>
     calculate(
@@ -509,7 +515,13 @@ module IncrementalSetting = {
     let request = ref(None);
     ignore(
       calculate(
-        ~queue_worker=Some(r => request := Some(r)),
+        ~queue_worker=
+          Some(
+            r => {
+              request := Some(r);
+              Web.WorkerClient.new_request_id();
+            },
+          ),
         ~incremental_eval,
         model,
         term,

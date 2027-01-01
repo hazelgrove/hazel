@@ -17,4 +17,5 @@ let select: (~receiver: Exp.t, ~dot: Util.Id.t, t) => t;
 let meet: (Ctx.t, list(entry)) => Typ.t;
 let contains_hole: t => bool;
 let has_any: (t, list(Var.t)) => bool;
+let bindings: (Ctx.t, t) => Binding.s;
 let of_bindings: Binding.s => t;

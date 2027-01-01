@@ -535,7 +535,12 @@ let prepare_evaluation =
   let cache = ref(IncrEval.empty);
   let result =
     evaluate(
-      ~same=Equality.syntactic_with_annotations_remembering(),
+      ~same=
+        Equality.for_evaluation(
+          ~remember=true,
+          ~targets=eval_info.targets,
+          (),
+        ),
       ~select=IncrEval.selections(),
       ~prev,
       ~track_reuse,
