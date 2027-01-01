@@ -1,3 +1,5 @@
+let let_base_exp:
+  (~def_id: Haz3lcore.Id.t, ~pat_id: Haz3lcore.Id.t) => ExplainThisForm.form;
 let let_base_exp_coloring_ids:
   (~pat_id: Haz3lcore.Id.t, ~def_id: Haz3lcore.Id.t) =>
   list((Haz3lcore.Id.t, Haz3lcore.Id.t));
