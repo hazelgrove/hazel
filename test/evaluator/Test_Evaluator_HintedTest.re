@@ -111,6 +111,12 @@ let isolated_timeout = (((at, skipped), series)) => {
       (TestStatus.to_string(s), h)
     ),
   );
+  check(
+    int,
+    "omitting hints preserves the denominator",
+    before.total,
+    List.length(grade(before, after, []).hinted_results),
+  );
   let executed = xs => List.filteri(xs, ~f=(i, _) => !skipped || i != at - 1);
   check(
     list(string),
@@ -123,6 +129,42 @@ let isolated_timeout = (((at, skipped), series)) => {
     "literal hints of executed tests",
     executed(before.hints),
     after.hints,
+  );
+  true;
+};
+
+/* Skipping the last call to g must not move its hint past other tests. */
+let reordered_calls = n => {
+  let between = List.init(n, ~f=_ => "test true end; ") |> String.concat;
+  let tests =
+    parse_exp(
+      "let g = fun b -> test b end in let _ = g(false) in "
+      ++ between
+      ++ "test let _ = f(1) in let _ = g(true) in true end",
+    );
+  let before = reports("x", tests);
+  let after = reports("f(x)", tests);
+  let hints = List.init(n, ~f=Int.to_string);
+  let report = grade(before, after, hints @ ["g", "outer"]);
+  check(
+    list(pair(string, string)),
+    "reference order after a skipped call",
+    List.map(hints, ~f=h => ("Pass", h))
+    @ [("Fail", "g"), ("Timeout", "outer")],
+    List.map(report.hinted_results, ~f=((s, h)) =>
+      (TestStatus.to_string(s), h)
+    ),
+  );
+  let aligned = Option.value_exn(report.test_results);
+  check(
+    bool,
+    "each hint still links to the reference site",
+    true,
+    List.equal(
+      Id.equal,
+      List.map(before.test_map, ~f=fst),
+      List.map(aligned.test_map, ~f=fst),
+    ),
   );
   true;
 };
@@ -283,6 +325,13 @@ let tests = (
       )
     ),
   ]
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=8,
+      "a timeout preserves hint order at a repeated site",
+      QCheck.int_range(1, 6),
+      reordered_calls,
+    )
   @ QuickAndSlow.law(
       ~quick=8,
       ~count=64,

@@ -100,7 +100,7 @@ let check_hint_rows = (report, ids) => {
 };
 
 /* A timeout can happen before or after a nested test. */
-let partial_credit = (~early, ()) => {
+let partial_exercise = (~early, ~hints) => {
   let body =
     early
       ? "let _ = f(1) in let _ = test false end in true"
@@ -127,19 +127,31 @@ let f = fun x -> 1 in ¿
 @test
 test |}
     ++ body
-    ++ {| end; test true end
-@hints
-inner
-outer
-later
-|};
+    ++ " end; test true end\n"
+    ++ (hints ? "@hints\ninner\nouter\nlater\n" : "");
   let spec =
     switch (ExerciseText.of_text(~rel="partial.hzt", source)) {
     | Code(s) => s
     | Theorem(_)
     | Derivation(_) => fail("expected a code exercise")
     };
-  let eds = CodeExercise.eds_of_spec(~settings=CoreSettings.on, spec);
+  CodeExercise.eds_of_spec(~settings=CoreSettings.on, spec);
+};
+
+/* The three hidden sites are worth one point each, even without hints. */
+let unhinted_credit = () => {
+  let report =
+    partial_exercise(~early=true, ~hints=false) |> GradeExercise.grade_code;
+  check(
+    pair(float(0.), float(0.)),
+    "only the later test passed",
+    (1., 3.),
+    CodeGrading.GradingReport.overall_score(report),
+  );
+};
+
+let partial_credit = (~early, ()) => {
+  let eds = partial_exercise(~early, ~hints=true);
   let report = GradeExercise.grade_code(eds);
   let (points, max) = CodeGrading.GradingReport.overall_score(report);
   check(float(0.), "available points", 3., max);
@@ -1292,6 +1304,7 @@ let tests = [
         `Slow,
         partial_credit(~early=true),
       ),
+      test_case("timeout without exercise hints", `Slow, unhinted_credit),
       ...grading_tests,
     ],
   ),
