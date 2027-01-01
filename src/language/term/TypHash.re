@@ -63,32 +63,29 @@ let of_int = (n: int): t => (
    Murmur3's differentials hold for every seed; a pair of constructor names
    found in a minute made a failing cast pass) each name is interned: the
    first time it is seen, a number of its own, from 2^20 up so no tag
-   (n * 1009 + 17, n small) meets one; and the number hashed as an int. Two
-   names hash alike only if they are the same name. */
-let interned: Hashtbl.t(string, int) =
-  Hashtbl.create(~size=256, (module String));
-let of_string = (s: string): t =>
+   (n * 1009 + 17, n small) meets one; and the number hashed as an int. */
+let new_strings = () => Hashtbl.create(~size=256, (module String));
+let new_tyvars = () => Hashtbl.create(~size=256, (module TyVar));
+let interned: ref(Hashtbl.t(string, int)) = ref(new_strings());
+let interned_tyvars: ref(Hashtbl.t(TyVar.t, int)) = ref(new_tyvars());
+/* Keep counting across resets so old cache keys miss. This does not
+   cover sessions spanning 2^30 allocations: of_int masks off the high
+   bits, and answers from before rollover could still be cached. */
+let next_number = ref(0x100000);
+let number = (table: ref(Hashtbl.t('name, int)), name: 'name): t =>
   of_int(
-    switch (Hashtbl.find(interned, s)) {
-    | Some(n) => n
-    | None =>
-      let n = 0x100000 + Hashtbl.length(interned);
-      Hashtbl.set(interned, ~key=s, ~data=n);
-      n;
-    },
+    Hashtbl.find_or_add(
+      table^,
+      name,
+      ~default=() => {
+        let n = next_number^;
+        next_number := n + 1;
+        n;
+      },
+    ),
   );
-let interned_tyvars: Hashtbl.t(TyVar.t, int) =
-  Hashtbl.create(~size=256, (module TyVar));
-let of_tyvar = (x: TyVar.t): t =>
-  of_int(
-    switch (Hashtbl.find(interned_tyvars, x)) {
-    | Some(n) => n
-    | None =>
-      let n = 0x100000 + Hashtbl.length(interned_tyvars);
-      Hashtbl.set(interned_tyvars, ~key=x, ~data=n);
-      n;
-    },
-  );
+let of_string: string => t = number(interned);
+let of_tyvar: TyVar.t => t = number(interned_tyvars);
 let tag = (n: int): t => of_int(n * 1009 + 17);
 /* The fold starts from the tag and the number of parts, so two arities are
    apart before the first part. Otherwise a parent's running hash can equal
@@ -103,13 +100,24 @@ let combine = (n: int, parts: list(t)): t =>
     ~f=mix,
   );
 
-/* Each object's hash. VALID for good: names are hashed as they are, by numbers
-   that are never given again ([interned]), and ids are left out. So who keeps an
+let resets = ref([]);
+let global_cache = make => {
+  let cache = ref(make());
+  resets := [() => cache := make(), ...resets^];
+  cache;
+};
+
+/* Each object's hash. VALID until start_over: names use the current
+   numbering and ids are left out. So who keeps an
    answer by hash has to see to two things: that the names in the types mean the
    same wherever it is asked, and that the answer is right for types with other
    ids and another provenance of `?`. Only under js_of_ocaml: elsewhere nothing is remembered,
    and [hash] gives None, so that callers compute as if there were no cache. */
-let hashes: ObjectTable.t(TermBase.Typ.t, option(t)) = ObjectTable.create();
+type cache = ObjectTable.t(TermBase.Typ.t, option(t));
+let hashes: ref(cache) = global_cache(ObjectTable.create);
+let casts: ref(cache) = global_cache(ObjectTable.create);
+let remember_cast = (ty, compute) =>
+  ObjectTable.find_or_add(casts^, ty, compute);
 let on_js =
   switch (Stdlib.Sys.backend_type) {
   | Other("js_of_ocaml") => true
@@ -119,7 +127,7 @@ let on_js =
   };
 
 let rec hash = (ty: TermBase.Typ.t): option(t) =>
-  on_js ? ObjectTable.find_or_add(hashes, ty, () => compute(ty)) : None
+  on_js ? ObjectTable.find_or_add(hashes^, ty, () => compute(ty)) : None
 and compute = (ty: TermBase.Typ.t): option(t) => {
   open Util.OptUtil.Syntax;
   let all = (n, tys) => {
@@ -291,3 +299,19 @@ and tpat = (p: TermBase.TPat.t): option(t) => {
     }
   );
 };
+
+/* How many names are numbered before the tables start over. A program has some
+   thousands; every name typed on the way to it, and every binder that was ever
+   in it, is one more. */
+let names_kept = 50_000;
+let names_known = (): int =>
+  Hashtbl.length(interned^) + Hashtbl.length(interned_tyvars^);
+
+let start_over = (): unit =>
+  if (names_known() > names_kept) {
+    /* Replace rather than clear so a large spike's backing array is freed too. */
+    interned := new_strings();
+    interned_tyvars := new_tyvars();
+    /* Cached hashes and the tables indexed by them share one lifetime. */
+    List.iter(resets^, ~f=reset => reset());
+  };

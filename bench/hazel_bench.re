@@ -268,19 +268,19 @@ let read_file = (path: string): string => {
   s;
 };
 
-/* What `hazel bench-eval` does (src/CLI/Cli.re): parse and statics once,
-   then time evaluation alone. */
+/* What `hazel bench-eval` does (src/CLI/Cli.re), but parsed and checked for
+   each run, outside the count. */
 let eval_benchmark = (path: string): bench => {
   let text = read_file(path) |> Util.StringUtil.strip_final_newline;
-  let exp =
-    switch (FastParse.of_text(~root=Exp, text)) {
-    | Some(seg) => MakeTerm.go(seg).term
-    | None => failwith("hazel_bench: cannot parse " ++ path)
-    };
-  let (elab, eval_info) = StandaloneProgram.prepare(exp);
   {
     name: "eval-bench",
     run: samples => {
+      let exp =
+        switch (FastParse.of_text(~root=Exp, text)) {
+        | Some(seg) => MakeTerm.go(seg).term
+        | None => failwith("hazel_bench: cannot parse " ++ path)
+        };
+      let (elab, eval_info) = StandaloneProgram.prepare(exp);
       ignore(
         stage(samples, "plain", () =>
           Evaluator.evaluate(~env=Builtins.env_init, elab)
@@ -295,7 +295,12 @@ let eval_benchmark = (path: string): bench => {
   };
 };
 
+/* Some work is done once for all programs: what is found of the builtins'
+   types, say, when a program first needs it. The run before the measured one
+   does it, whichever benchmarks ran before this one. The measured run has its
+   program anew, with fresh ids, so its own work is not done yet. */
 let run_bench = (~reps, b: bench) => {
+  b.run(None);
   let once = () => {
     let samples = ref([]);
     b.run(Some(samples));
@@ -304,7 +309,6 @@ let run_bench = (~reps, b: bench) => {
   if (counting) {
     once();
   } else {
-    b.run(None);
     let runs = List.init(reps, _ => once());
     List.map(
       ((name, s)) => {
@@ -354,14 +358,12 @@ let () = {
      exception). Recorded and left out, so one bad benchmark does not cost
      the round the others. */
   let skipped = ref([]);
-  let guard = (~record=true, name, f, ~default) =>
+  let guard = (name, f, ~default) =>
     try(f()) {
     | e =>
       let msg = Printexc.to_string(e);
       Printf.eprintf("%s: skipped: %s\n%!", name, msg);
-      if (record) {
-        skipped := [(name, msg), ...skipped^];
-      };
+      skipped := [(name, msg), ...skipped^];
       default;
     };
   let selected = name =>
@@ -376,7 +378,6 @@ let () = {
       ("sum-type", () => sum_type(25) ++ " + 0"),
       ("nested-functions", () => annotated_nest(~functions=7, ~depth=6)),
     ];
-  /* Preparing eval-bench allocates ids, so only do it if selected. */
   let benches =
     List.concat_map(
       ((label, text)) =>
@@ -404,17 +405,6 @@ let () = {
       }
     );
   let benches = List.filter(b => selected(b.name), benches);
-  /* As in scaling.check, let a tiny program pay for process-wide setup.
-     The measured programs still have fresh ids and cold memo tables. */
-  if (counting) {
-    /* Only real benchmarks belong in skipped, even if setup fails. */
-    guard(
-      ~record=false,
-      "warmup",
-      () => cold("warmup", let_chain(2)).run(None),
-      ~default=(),
-    );
-  };
   let results =
     List.concat_map(
       b => {
