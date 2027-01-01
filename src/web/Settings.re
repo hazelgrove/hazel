@@ -159,13 +159,22 @@ module Model = {
 
 module Store = {
   exception Unsupported_format(string);
+
+  let version = "2";
+  let reject = () =>
+    raise(
+      Unsupported_format(
+        "Unsupported settings format. Expected format " ++ version ++ ".",
+      ),
+    );
+
   include Store.F({
     [@deriving (show({ with_path: false }), yojson)]
     type t = Model.persistent;
 
     /* The settings record is also the settings section of Export All.
        Check its format before decoding any preferences. */
-    let format = Sexplib.Sexp.List([Atom("format"), Atom("2")]);
+    let format = Sexplib.Sexp.List([Atom("format"), Atom(version)]);
     let sexp_of_t = settings =>
       switch (Model.sexp_of_persistent(settings)) {
       | List(fields) => Sexplib.Sexp.List([format, ...fields])
@@ -177,34 +186,15 @@ module Store = {
       | List([header, ...fields]) when Sexplib.Sexp.equal(header, format) =>
         Model.persistent_of_sexp(List(fields))
       | List(_)
-      | Atom(_) =>
-        raise(
-          Unsupported_format(
-            "Unsupported settings format. Expected format 2.",
-          ),
-        )
+      | Atom(_) => reject()
       };
 
     let key = Store.Settings;
     let default = () => Model.init;
   });
 
-  /* The generic import saves defaults on decode failure. Reject malformed
-     or incompatible imports before they can replace the user's settings. */
-  let import = data => {
-    let settings =
-      try(data |> Sexplib.Sexp.of_string |> t_of_sexp) {
-      | Unsupported_format(_) as exn => raise(exn)
-      /* Sexp parse and record decode errors are open exception types. */
-      | _ =>
-        raise(
-          Unsupported_format(
-            "Unsupported settings format. Expected format 2.",
-          ),
-        )
-      };
-    save(settings);
-  };
+  /* An unreadable import must leave the user's current preferences intact. */
+  let import = data => save(deserialize(data, reject));
   let export = () => serialize(load());
 };
 
