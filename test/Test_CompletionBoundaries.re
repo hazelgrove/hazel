@@ -69,7 +69,7 @@ let marked_edits = marked => {
   (targets(List.hd_exn(parts), List.tl_exn(parts), []), rest);
 };
 
-let erase = (~end_at=(_, _, point) => point, ~root, marked) => {
+let erase = (~remaining=Fn.id, ~end_at=(_, _, point) => point, ~root, marked) => {
   let ((source, edits), rest) = marked_edits(marked);
   let z = AtOnce.zipper_at(~root, source);
   after_key(~root, z);
@@ -83,8 +83,8 @@ let erase = (~end_at=(_, _, point) => point, ~root, marked) => {
     );
   check(
     string,
-    "only the marked text was erased",
-    rest,
+    "text after deletion and indentation",
+    remaining(rest),
     Order.print(MakeTerm.semantic_source(erased)),
   );
   (z, erased, edits);
@@ -233,8 +233,15 @@ let space = () => {
 
 /* Deleting } in leaves the test between the same two declarations. */
 let close = () => {
+  /* Losing the leading brace puts the empty caret row back inside Shop. */
+  let remaining =
+    String.substr_replace_first(
+      ~pattern="\n\nShop.count",
+      ~with_="\n  \nShop.count",
+    );
   let (_, z, _) =
     erase(
+      ~remaining,
       ~root=Exp,
       "module Shop = {\n  let price = 3\n  test price == 3 end;\n  let count = price\n§} in§\nShop.count",
     );
