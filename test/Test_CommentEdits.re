@@ -95,6 +95,15 @@ let toggles = ((text, start, stop, expected)) => {
 };
 
 let cases = [
+  example("a keycap is not a block opener", () => {
+    let right = Move(Local(Right, ByChar));
+    let z =
+      perform(
+        parse("1 #️⃣abc"),
+        [Move(Start), right, right, right, Insert("(")],
+      );
+    check(string, "literal parenthesis", "1 #️⃣(abc", source(z));
+  }),
   example("stepping over # cannot undo the deletion of a list hole", () => {
     let text = "[¿] #()#";
     let z =
