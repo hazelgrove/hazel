@@ -269,6 +269,37 @@ let tests = (
             },
           ["¦678", "6¦78", "678¦", "(1, ¦2)", "1 +¦ 2"],
         );
+        let (z_tydi_base, ci) =
+          Test_TyDi.loaded_with_ci("let foo = 1 in (fo¦, 2)");
+        let tydi_z = TyDi.set_buffer(~ci, z_tydi_base) |> Option.value_exn;
+        check(
+          bool,
+          "TyDi suggestion occupies selection buffer",
+          true,
+          !Selection.is_empty(tydi_z.selection)
+          && Selection.is_buffer(tydi_z.selection),
+        );
+        expect(
+          "TyDi completion buffer",
+          tydi_z,
+          `NothingSelected,
+          `NothingSelected,
+        );
+        let llm_z =
+          Test_Editing.perform(zipper("¦ + 2"), [Buffer(Set(LLM("1")))]);
+        check(
+          bool,
+          "LLM suggestion occupies selection buffer",
+          true,
+          !Selection.is_empty(llm_z.selection)
+          && Selection.is_buffer(llm_z.selection),
+        );
+        expect(
+          "LLM completion buffer",
+          llm_z,
+          `NothingSelected,
+          `NothingSelected,
+        );
       },
     ),
     test_case(
