@@ -106,6 +106,23 @@ let tests = (
   "Undo during a run",
   [
     test_case(
+      "Rejecting unsupported settings keeps the original evaluation running",
+      `Quick,
+      Test_SaveLeft.with_rejected_import(action =>
+        with_page((page, ~run as _, ~finish) => {
+          type_(page, "1 + 1");
+          refresh(page);
+          let in_flight = () =>
+            Option.value_exn(WorkerClient.latest_request^).request.request_id;
+          let original = in_flight();
+          act(page, action);
+          check(int, "same request", original, in_flight());
+          finish();
+          check_shown("after rejection", ("1 + 1", "2"), page);
+        })
+      ),
+    ),
+    test_case(
       "Revert after an unreadable import can finish the run", `Quick, () =>
       with_page((page, ~run as _, ~finish) => {
         type_(page, "1 + 1");

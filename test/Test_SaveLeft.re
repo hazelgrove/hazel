@@ -512,7 +512,7 @@ let import_all_ends_the_undo_history =
     check(int, "redo", 0, List.length(m.redo_stack));
   });
 
-let rejected_import_keeps_history =
+let with_rejected_import = f =>
   with_clean_store(() => {
     module Js = Js_of_ocaml.Js;
     let file =
@@ -522,15 +522,19 @@ let rejected_import_keeps_history =
       }
       |> Export.yojson_of_all
       |> Yojson.Safe.to_string;
-    let before = with_undo_and_redo();
     let alerted = ref(false);
     let alert = Js.wrap_callback(_ => alerted := true);
-    let after =
-      FakePage.with_props(
-        FakePage.window, [("alert", Js.Unsafe.inject(alert))], () =>
-        run(before, Globals(FinishImportAll(Some(file))))
-      );
+    FakePage.with_props(
+      FakePage.window, [("alert", Js.Unsafe.inject(alert))], () =>
+      f(Page.Update.Globals(FinishImportAll(Some(file))))
+    );
     check(bool, "rejection alert", true, alerted^);
+  });
+
+let rejected_import_keeps_history =
+  with_rejected_import(action => {
+    let before = with_undo_and_redo();
+    let after = run(before, action);
     check(
       bool,
       "undo preserved",
