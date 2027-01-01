@@ -567,6 +567,8 @@ let as_displayed: t => t;
    whole. A type that is no application is its own head. Parentheses and folds
    around a callee are looked through. */
 let head_and_args: t => (t, list(t));
+/* Bundle the slots of one application, leaving a lone argument unwrapped. */
+let argument_group: list(t) => t;
 /* The head alone. */
 let callee: t => t;
 
