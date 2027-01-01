@@ -905,13 +905,34 @@ let same_live_probes = (z, copy: Zipper.t) => {
 };
 
 /* Both copies keep the edited program and live probes. The editor also
-   discards unaccepted suggestions. */
+   discards unaccepted suggestions. A second version sharing the benchmark
+   renaming still drops probes whose pieces are gone and keeps stable ids
+   for pieces it shares. */
 let refresh_ids = ((root, text, probes, source)) => {
   let z = program_with(edited_source(~root, text), probes, source);
-  let benchmark = EditorWork.fresh_copy(z);
+  let renaming = ref(Id.Map.empty);
+  let benchmark = EditorWork.fresh_copy(~renaming, z);
   let copy = copy_with_suggestion(~root, z, source);
+  let later_base = {
+    ...edited_source(~root, text),
+    refractors: z.refractors,
+  };
+  let later =
+    switch (pieces(later_base)) {
+    | [id, ..._] => Zipper.add_manual(id, Probe, later_base)
+    | [] => later_base
+    };
+  let benchmark_later = EditorWork.fresh_copy(~renaming, later);
+  let replay = EditorWork.fresh_copy(~renaming, z);
   List.for_all([benchmark, copy], ~f=copy =>
     same_program(z, copy) && fresh_ids(z, copy) && same_live_probes(z, copy)
+  )
+  && same_program(later, benchmark_later)
+  && fresh_ids(later, benchmark_later)
+  && same_live_probes(later, benchmark_later)
+  && (
+    List.equal(Id.equal, pieces(replay), pieces(benchmark))
+    || QCheck.Test.fail_report("shared renaming changed ids")
   );
 };
 

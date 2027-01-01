@@ -169,15 +169,27 @@ let fresh_copy =
   | ([], [], ([], _) | (_, [])) => ()
   | _ => ignore(replace(Zipper.zip(z)))
   };
+  let visited = ref(Util.Id.Map.empty);
+  let record = (id, new_id) =>
+    visited := Util.Id.Map.set(visited^, ~key=id, ~data=new_id);
   let copy =
     ZipperBase.map_segments(
-      ~ancestor_id=Segment.IDs.fresh(~make, ~renaming),
-      replace,
+      ~ancestor_id=
+        id => {
+          let new_id = Segment.IDs.fresh(~make, ~renaming, id);
+          record(id, new_id);
+          new_id;
+        },
+      seg => {
+        let (seg, map) = Segment.IDs.replace(~make, ~renaming, seg);
+        Util.Id.Map.iteri(map, ~f=(~key, ~data) => record(key, data));
+        seg;
+      },
       z,
     );
   {
     ...copy,
-    refractors: Refractors.for_copy(renaming^, z.refractors),
+    refractors: Refractors.for_copy(visited^, z.refractors),
   };
 };
 

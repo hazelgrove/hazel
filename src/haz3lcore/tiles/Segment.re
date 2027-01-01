@@ -3148,22 +3148,32 @@ module IDs = {
 
   /* Assign new ids for every piece in segment, one new id for each old one:
      pieces that shared an id (the shards of an unfinished form, a projector
-     and its syntax) still do. Also returns the renaming. */
-  let replace =
-      (~make=Id.mk, ~renaming=ref(Id.Map.empty), seg: t)
-      : (t, Id.Map.t(Id.t)) => {
+     and its syntax) still do. Also returns the mappings visited in seg. */
+  let replace = (~make=Id.mk, ~renaming=?, seg: t): (t, Id.Map.t(Id.t)) => {
     /* Visit the owner before the delimiters it can take back. Only
        enter a derived id in renaming if that delimiter really exists. */
     let released = ref(Id.Map.empty);
-    let fresh = id =>
-      fresh(
-        ~make=
-          () =>
-            Id.Map.find(released^, id)
-            |> Option.value_or_thunk(~default=make),
-        ~renaming,
-        id,
-      );
+    let shared =
+      switch (renaming) {
+      | Some(r) => r
+      | None => ref(Id.Map.empty)
+      };
+    let visited = ref(Id.Map.empty);
+    let fresh = id => {
+      let new_id =
+        fresh(
+          ~make=
+            () =>
+              Id.Map.find(released^, id)
+              |> Option.value_or_thunk(~default=make),
+          ~renaming=shared,
+          id,
+        );
+      if (Option.is_some(renaming)) {
+        visited := Id.Map.set(visited^, ~key=id, ~data=new_id);
+      };
+      new_id;
+    };
     let rec segment = (seg: t): t =>
       fold_right((p, rest) => [piece(p), ...rest], seg, [])
     and piece = (p: Piece.t): Piece.t =>
@@ -3207,7 +3217,7 @@ module IDs = {
         })
       };
     let seg = segment(seg);
-    (seg, renaming^);
+    (seg, Option.is_some(renaming) ? visited^ : shared^);
   };
 
   /* Get all piece ids in the segment */
