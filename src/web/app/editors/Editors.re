@@ -25,12 +25,18 @@ module Model = {
      selection and any newly opened editors, but don't let placeholders
      erase work that a later Undo or Redo must put back in the store.
      Both models are at the same point in history: adding, removing or
-     renaming a slide would itself have been an edit. */
+     renaming a slide would itself have been an edit. Only another tab can
+     have changed the list in the store meanwhile. Then the live one stays. */
   let resume = (~saved: t, live: t): option(t) => {
+    let fill = (before, now, ~f) =>
+      switch (List.map2(before, now, ~f)) {
+      | Ok(filled) => filled
+      | Unequal_lengths => now
+      };
     let slides = (before: ScratchMode.Model.t, now: ScratchMode.Model.t) => {
       ...now,
       scratchpads:
-        List.map2_exn(before.scratchpads, now.scratchpads, ~f=(old, slide) =>
+        fill(before.scratchpads, now.scratchpads, ~f=(old, slide) =>
           slide.dormant ? old : slide
         ),
     };
@@ -40,7 +46,7 @@ module Model = {
       Some(Documentation(slides(old, now)))
     | (Tutorial(old), Tutorial(now)) =>
       let exercises =
-        List.map2_exn(old.exercises, now.exercises, ~f=(before, lesson) =>
+        fill(old.exercises, now.exercises, ~f=(before, lesson) =>
           Lazy.is_val(lesson.model) ? lesson : before
         );
       Some(
