@@ -69,7 +69,6 @@ module Map: {
   let fold: ((Util.Id.Key.t, list(sample), 'a) => 'a, t, 'a) => 'a;
   let extend: (Util.Id.Key.t, sample, t) => Util.Id.Map.t(list(sample));
   let finalize: t => t;
-  let dominated: (sample, t) => bool;
 };
 module Window: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
