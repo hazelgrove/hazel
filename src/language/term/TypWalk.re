@@ -235,7 +235,22 @@ let walk_value_path = (~other, ~written=false, ~in_type=Fn.id, f, path) => {
     | TypTuple(_)
     | TypParamAp(_) => map_parts(go, p)
     /* No path children. The caller decides how to read a leaf. */
-    | _ => other(p)
+    | Path(Literal(_) | Hidden(_) | This)
+    | Var(_)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_)
+    | TypAbs(_)
+    | Deferral
+    | Sum(_)
+    | Label(_)
+    | Rec(_)
+    | Poly(_)
+    | ProdExtension(_)
+    | Sig(_)
+    | TypeMember(_) => other(p)
     };
   };
   go(path);
