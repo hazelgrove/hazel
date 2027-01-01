@@ -1017,6 +1017,36 @@ module GroupByLabel = {
             marks(f, {|(k="x", n=1)|}, []);
           },
         );
+        let label_marks = (text, idx, expected) => {
+          let call = parse_exp(text);
+          switch (call.term) {
+          | DeferredAp(_, entries) =>
+            let arg = List.nth_exn(entries, idx) |> TupleEntry.value;
+            let info =
+              Option.value_exn(
+                Statics.Map.lookup_exp(Exp.rep_id(arg), statics(call)),
+              );
+            check(Alcotest.list(mark), text, expected, info.marks);
+          /* Every test case below parses as a deferred application. */
+          | _ => fail("expected a deferred call")
+          };
+        };
+        List.iter(
+          ["project_labels", "select_labels", "omit_labels"],
+          ~f=f => {
+            label_marks(
+              f ++ {|((k="x", n=1), `z`, _)|},
+              1,
+              [Mark.InvalidLabel("z", ["k", "n"])],
+            );
+            label_marks(f ++ {|(_, `z`)|}, 1, []);
+          },
+        );
+        let dup_k = [Mark.DuplicateLabel("k", Typ.temp(Label("k")))];
+        label_marks({|select_labels(_, `k`, `k`)|}, 1, dup_k);
+        label_marks({|select_labels(_, `k`, `k`)|}, 2, dup_k);
+        label_marks({|select_labels((k="x", n=1), `k`, `k`, _)|}, 1, dup_k);
+        label_marks({|select_labels((k="x", n=1), `k`, `k`, _)|}, 2, dup_k);
       },
     ),
     test_case("group_by_label with single deferral - arity error", `Quick, () => {

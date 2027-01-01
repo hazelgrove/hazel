@@ -840,9 +840,21 @@ let custom_statics_deferred_ap =
   let (elab_syn_ty, marks, m) =
     switch (kind, args) {
     | (ProjectLabels | SelectLabels | OmitLabels, [tuple, label, ...labels]) =>
-      let (_, _, m) = analyze_tuple_argument((module S), ~ctx, m, tuple);
-      let (_, m) =
-        labels_to_info_map((module S), ~ctx, [label, ...labels], m);
+      let labs = [label, ...labels];
+      let (labeled_tup_info, _, m) =
+        analyze_tuple_argument((module S), ~ctx, m, tuple);
+      let expected_labels = Option.bind(labeled_tup_info, ~f=extract_labels);
+      let (labels, m) =
+        labels_to_info_map((module S), ~ctx, ~expected_labels?, labs, m);
+      let m =
+        switch (kind) {
+        | SelectLabels => mark_duplicate_labels(labs, labels, m)
+        | ProjectLabels
+        | OmitLabels
+        | GroupByLabel
+        | ToLvs
+        | OmitAllLabels => m
+        };
       (Arrow(partial.left, unknown) |> Typ.temp, [], m);
 
     | (GroupByLabel, [table, pivot_label]) =>
