@@ -780,6 +780,51 @@ module Breadcrumbs = {
     );
 };
 
+let action_scroll = () => {
+  open Web;
+  open Haz3lcore;
+  let request = (input, action) => {
+    let z = Test_TabDispatch.padding_zipper(input);
+    let settings = Settings.Model.init;
+    let statics = Test_Editing.statics_of(~settings=settings.core, z);
+    let model =
+      CodeWithStatics.Model.mk(~statics, Editor.Model.mk(~root=Exp, z));
+    CodeEditable.Update.update(~settings, action, model).scroll;
+  };
+  let expect = (label, want, got) =>
+    check(
+      string,
+      label,
+      Updated.show_scroll(want),
+      Updated.show_scroll(got),
+    );
+  expect("Tab to a problem", Jump, request("¦1 + missing", TAB));
+  expect("Tab to complete", Always, request("(¦", TAB));
+  expect(
+    "extend to the end",
+    Jump,
+    request("¦12", Perform(Select(Resize(End)))),
+  );
+  expect(
+    "extend locally",
+    Always,
+    request("¦12", Perform(Select(Resize(Local(Right, ByChar))))),
+  );
+  let frame = List.hd_exn(Test_Undo.call_stack);
+  expect(
+    "step into a probe",
+    Jump,
+    request("¦1", Perform(Probe(StepInto(Test_Undo.call_stack, frame)))),
+  );
+  List.iter(
+    [Updated.Never, IfCaretVisible, Always, Jump],
+    ~f=r => {
+      expect("first jump", Jump, Updated.merge_scroll(Jump, r));
+      expect("second jump", Jump, Updated.merge_scroll(r, Jump));
+    },
+  );
+};
+
 let tests = (
   "CaretReveal",
   [
@@ -809,6 +854,7 @@ let tests = (
       visible_above_shadow,
     ),
     test_case("one pixel at either edge", `Quick, one_pixel),
+    test_case("scroll requests from editor commands", `Quick, action_scroll),
     test_case("the jump margin", `Quick, band),
     test_case("a burst of new lines", `Quick, burst),
     test_case("one reading of the visible pane", `Quick, viewport),
