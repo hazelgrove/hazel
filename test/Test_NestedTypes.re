@@ -928,6 +928,8 @@ let walks = [
         true,
         compare_tags("[] |- A /\\ B", derivation) > 3,
       );
+      let (_, module_binding) = statics("module M = {} in M");
+      ignore(compare_tags("a module binding", module_binding): int);
       let of_source = src =>
         compare_tags(
           src,
