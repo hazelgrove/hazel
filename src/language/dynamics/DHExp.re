@@ -403,21 +403,17 @@ let ty_comparable = (~on_group=() => (), d1: t, d2: t): bool => {
     on_group();
     switch (values) {
     | [] => Some(Typ.temp(Unknown(Internal)))
+    /* A lone hole needs only its type. Read a direct annotation before
+       comparison_term preserves a possible failed list or module cast.
+       An intervening cast can still contradict the annotation. */
+    | [{ term: Asc({ term: EmptyHole, _ }, ty), _ }] =>
+      comparable_type([ty])
     | [value, ...rest] =>
       let first = comparison_term(value);
       let others = List.map(rest, ~f=comparison_term);
       let all = (ty, f) =>
         Option.some_if(List.for_all(others, ~f), Typ.temp(ty));
       switch (first) {
-      /* With no peer, the hole's type is enough to check the enclosing
-         list. A comparison that needs the value must still wait. */
-      | EmptyHole when List.is_empty(rest) =>
-        switch (term_of(value)) {
-        | Asc({ term: EmptyHole, _ }, ty) => comparable_type([ty])
-        /* Only a direct ascription supplies a type without another
-           pending cast that could contradict it. */
-        | _ => None
-        }
       | Atom(a) =>
         all(
           Atom(Atom.cls_of_t(a)),
