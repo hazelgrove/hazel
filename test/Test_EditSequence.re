@@ -466,7 +466,7 @@ let point = s => {
   open QCheck.Gen;
   let rows = String.split(s, ~on='\n');
   let* row = int_bound(List.length(rows) - 1);
-  let+ col = int_bound(Token.length(List.nth_exn(rows, row)));
+  let+ col = int_bound(Token.columns(List.nth_exn(rows, row)));
   Util.Point.mk(~row, ~col);
 };
 
@@ -1271,6 +1271,21 @@ let evaluates =
     )
   );
 
+let wide_line_end =
+  Alcotest.test_case(
+    "A click can land after a wide character and the text following it",
+    `Quick,
+    () => {
+      let rand = Stdlib.Random.State.make([|42|]);
+      let points = QCheck.Gen.generate(~rand, ~n=64, point("😀x"));
+      Alcotest.(check(bool))(
+        "end of line",
+        true,
+        List.exists(points, ~f=(p: Util.Point.t) => p.col == 3),
+      );
+    },
+  );
+
 /* The function stands where the point's label should be, so the point's error
    mark is drawn at both. The result shows the function as a fold, which has
    the same id as the hidden `fun`: the mark must not look for the latter.
@@ -1472,6 +1487,7 @@ let tests = (
     put_down_over_partial_string,
     select_across_pastes,
     evaluates,
+    wide_line_end,
     point_before_function,
     shown_twice,
     recut_caret,
