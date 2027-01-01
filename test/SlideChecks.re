@@ -2,22 +2,8 @@ open Language;
 open Alcotest;
 
 /* Each written test in a worked example must actually run. */
-let sites = term => {
-  let tests = ref([]);
-  let visit = (cont, e: Exp.t) => {
-    switch (e.term) {
-    | Test(_)
-    | HintedTest(_) => tests := [e, ...tests^]
-    | _ => ()
-    };
-    cont(e);
-  };
-  ignore(Exp.map_term(~f_exp=visit, term));
-  tests^;
-};
-
 let run = (~name, term, elaborated) => {
-  let tests = sites(term);
+  let tests = Programs.test_sites(term);
   let results =
     switch (
       Evaluator.evaluate_and_limit(

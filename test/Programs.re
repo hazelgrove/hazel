@@ -3082,14 +3082,23 @@ let has_theorem =
     /* Only a theorem names a fact. */
     | _ => false,
   );
-let has_test =
-  has(
-    fun
+let test_sites = (exp: Exp.t): list(Exp.t) => {
+  let tests = ref([]);
+  let f_exp = (continue, e: Exp.t) => {
+    switch (e.term) {
     | Test(_)
-    | HintedTest(_) => true
-    /* No other form is a test. */
-    | _ => false,
-  );
+    | HintedTest(_) => tests := [e, ...tests^]
+    /* Only Test and HintedTest are written assertions; continue still walks
+       every other expression form to collect nested assertions. */
+    | _ => ()
+    };
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, exp));
+  tests^;
+};
+
+let has_test = (exp: Exp.t): bool => !List.is_empty(test_sites(exp));
 
 let has_module =
   has(
