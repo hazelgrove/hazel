@@ -1,7 +1,7 @@
 "use strict";
 const {execFileSync} = require("node:child_process");
 const {launchBrowser, shortcut} = require("./run_browser");
-const {laws, noError} = require("./browser_laws");
+const {laws, noError, caret, afterKey} = require("./browser_laws");
 const shrink = require("./browser_shrink");
 const url = process.argv[2];
 const seed = Number(process.env.BROWSER_SEED ?? 4197);
@@ -20,6 +20,8 @@ function sequence(source, index) {
   const times = f => Array.from({length: 2 + below(5)}, f);
   switch (below(8)) {
     case 0: return {viewport, exercise: 1 + below(4), steps: times(view)};
+    case 2: return {viewport, source: "\n".repeat(1 + below(3)) + below(10) + "\n".repeat(32),
+      steps: [{click: 0, pause: true}, {fromTop: below(6)}, {key: String(below(10))}]};
     case 1: return {viewport, documentation: below(12),
       steps: times(() => below(3) ? view() : {slide: below(12)})};
   }
@@ -122,6 +124,12 @@ async function perform(page, step) {
   }
   if (step.slide !== undefined) await slide(page, step.slide);
   if (step.resize) await page.setViewportSize({width: step.resize[0], height: step.resize[1]});
+  if (step.fromTop !== undefined) {
+    const {y} = await page.evaluate(caret);
+    await page.mouse.move(120, 180);
+    await page.mouse.wheel(0, Math.round(y - step.fromTop));
+    await settle(page);
+  }
   if (step.wheel !== undefined) {
     await page.mouse.move(120, 180);
     await page.mouse.wheel(0, step.wheel);
@@ -155,7 +163,17 @@ async function probe(page, example) {
 async function run(page, example) {
   try {
     await start(page, example);
-    for (const step of example.steps) await perform(page, step);
+    for (const [i, step] of example.steps.entries()) {
+      const check = step.key && !step.key.includes("+") && (step.pause || !example.steps[i+1]?.key);
+      const before = check && await page.evaluate(caret);
+      await perform(page, step);
+      if (check) {
+        await settle(page);
+        const after = await page.evaluate(caret);
+        if (process.env.BROWSER_TRACE) console.log("key", step.key, before, after);
+        afterKey(step.key, before, after);
+      }
+    }
     await settle(page);
     await laws(page, () => probe(page, example), async () => {
       // Editors.SwitchMode loads the saved program through Store.load just

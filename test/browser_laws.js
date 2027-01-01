@@ -26,6 +26,53 @@ function takesInput(text, digit) {
   requireThat("takesInput", text, digit);
 }
 
+// The caret's insertion point and its whole text row fit in the pane after a key.
+function caretVisible(after) {
+  if (!after?.visible) requireThat("caretVisible", after, "visible caret");
+}
+
+// Inserting a character on a fully visible row leaves that row in place.
+function typingStays(before, after) {
+  if (before?.visible && !before.selection && before.row === after.row)
+    requireThat("typingStays", after.scroll, before.scroll);
+}
+
+function caret() {
+  const main = document.querySelector("#main");
+  const el = main.querySelector(".code-editor.selected #caret");
+  if (!el) return null;
+  const box = el.closest(".code-scroll");
+  const gutter = box?.querySelector(".line-numbers")?.getBoundingClientRect();
+  const pane = main.getBoundingClientRect();
+  const bounds = box?.getBoundingClientRect() ?? pane;
+  const r = el.getBoundingClientRect();
+  // The caret SVG extends below the text by its shadow.
+  const height = parseFloat(getComputedStyle(el.closest(".code-editor").querySelector(".code")).lineHeight);
+  const y = r.top - pane.top, x = r.left - (gutter?.right ?? bounds.left);
+  return {
+    visible: y >= -1 && y + height <= pane.height + 1 && x >= -1 && r.left <= bounds.right + 1,
+    scroll: main.scrollTop, row: el.style.top, x, y, height, pane: pane.height,
+    selection: !!el.closest(".code-editor").querySelector(".shard.selected"),
+  };
+}
+
+// #4182 moves a visible row just inside a ten-percent vertical margin.
+// Keep checking visibility, and catch movement anywhere else.
+function margin4182(before, after) {
+  if (!before || process.env.BROWSER_KNOWN || process.env.BROWSER_REPLAY) return false;
+  const margin = before.pane / 10;
+  return before.y < margin && after.scroll < before.scroll &&
+      (after.scroll === 0 || Math.abs(after.y - margin) <= 1) ||
+    before.y + before.height > before.pane - margin - 1 && after.scroll > before.scroll &&
+      Math.abs(after.pane - after.y - after.height - margin) <= 2;
+}
+
+function afterKey(key, before, after) {
+  caretVisible(after);
+  if ((key.length === 1 || key === "Space") && !margin4182(before, after))
+    typingStays(before, after);
+}
+
 // Read every editor separately, including repeated and empty results. Shards
 // use coordinates relative to the code, independent of the viewport scroll.
 function shown() {
@@ -67,4 +114,4 @@ async function laws(page, probe, reload) {
   freshLoad(edited, await page.evaluate(shown));
 }
 
-module.exports = {laws, noError};
+module.exports = {laws, noError, caret, afterKey};

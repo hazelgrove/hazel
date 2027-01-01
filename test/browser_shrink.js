@@ -19,7 +19,7 @@ module.exports = async function shrink(original, failure, replay) {
   const steps = await shorten(original.steps, steps => repeats({...original, steps}));
   const example = {...original, steps};
   if (example.source) {
-    const tokens = example.source.match(/\s+|\w+|./gu);
+    const tokens = example.source.match(/[^\S\n]+|\w+|./gu);
     const smaller = await shorten(tokens, parts =>
       parts.length && repeats({...example, source: parts.join("")}));
     example.source = smaller.join("");
