@@ -187,6 +187,15 @@ let transform_tests = [
       {|table |> map(_, omit_labels(_, col))|},
     )
   ),
+  test_case("drop_column with capitalized and quoted names", `Quick, () =>
+    assert_transforms(
+      [
+        TableTransforms.drop_column("Grade"),
+        TableTransforms.drop_column("two words"),
+      ],
+      {|table |> map(_, omit_labels(_, Grade)) |> map(_, omit_labels(_, `two words`))|},
+    )
+  ),
   test_case("rename_column", `Quick, () =>
     assert_transforms(
       [TableTransforms.rename_column("old_col", "new_col")],

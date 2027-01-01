@@ -77,7 +77,7 @@ type exp =
   | Path(names, list(string))
   | Asc(exp, typ)
   | If(exp, exp, exp)
-  | Ap(exp, exp)
+  | Ap(exp, list(exp))
   | TypAp(exp, list(typ))
   | TypFun(list(names), exp)
   | Fun(names, typ, exp)
@@ -214,7 +214,13 @@ module Print = {
       )
     | Asc(e, t) => ParenExp(Asc(exp(e), typ(t)))
     | If(c, e1, e2) => ParenExp(If(exp(c), exp(e1), exp(e2)))
-    | Ap(e1, e2) => ParenExp(ApExp(exp(e1), exp(e2)))
+    | Ap(fn, args) =>
+      let arg =
+        switch (args) {
+        | [e] => exp(e)
+        | _ => AST.TupleExp(List.map(args, ~f=exp))
+        };
+      ParenExp(ApExp(exp(fn), arg));
     | TypAp(e, args) => ParenExp(TypAp(exp(e), typ_arg(side, args)))
     | TypFun(bs, e) => ParenExp(TypFun(tpat_of(side, bs), exp(e)))
     | Fun(x, t, e) => ParenExp(fun_(x, t, exp(e)))
@@ -297,7 +303,8 @@ let same_sort = (a: sort, b: sort): bool =>
 /* The names binders of a sort are picked from. A module bound by `module`
    may be capitalized, as a type may. */
 let types = ["x", "y", "T"];
-let values = ["x", "y"];
+let label_builtins = ["omit_labels", "project_labels", "group_by_label"];
+let values = ["x", "y", ...label_builtins];
 let ctrs = ["A", "B", "T"];
 let pool =
   fun
@@ -714,7 +721,10 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, rs): exp => {
   let vars = [reference, reference, path, ctr, ...closed ? [] : [free]];
   let ascribe = some(rs => Asc(sub(~fn, rs), typ(rs)));
   let if_ = some(rs => If(sub(rs), sub(rs), sub(rs)));
-  let ap = some(rs => Ap(sub(rs), sub(rs)));
+  let ap =
+    some(rs =>
+      Ap(sub(rs), List.init(1 + Gen.int_bound(1, rs), ~f=_ => sub(rs)))
+    );
   let typ_ap =
     some(rs => {
       let e = sub(rs);
@@ -1003,10 +1013,10 @@ module Shrink = {
       <+> (exp(c) >|= (c => If(c, e1, e2)))
       <+> (exp(e1) >|= (e1 => If(c, e1, e2)))
       <+> (exp(e2) >|= (e2 => If(c, e1, e2)))
-    | Ap(e1, e2) =>
-      of_list([One, e1, e2])
-      <+> (exp(e1) >|= (e1 => Ap(e1, e2)))
-      <+> (exp(e2) >|= (e2 => Ap(e1, e2)))
+    | Ap(fn, args) =>
+      of_list([One, fn, ...args])
+      <+> (exp(fn) >|= (fn => Ap(fn, args)))
+      <+> (shrink_nonempty(exp, args) >|= (args => Ap(fn, args)))
     | TypAp(e, args) =>
       of_list([One, e])
       <+> (exp(e) >|= (e => TypAp(e, args)))

@@ -160,6 +160,8 @@ let view =
       switch (sort, data.sort) {
       | (Any, _)
       | (_, Any) => true
+      /* A builtin label argument has an expression slot in the syntax. */
+      | (Label, Exp) => true
       | (Rul, Exp) => true
       | (Exp, Rul) => true
       /* An expression is an item of a module. */

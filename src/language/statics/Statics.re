@@ -427,14 +427,14 @@ let rec ascribes_all_variables = (p: Pat.t): bool =>
    parts of its own, the passes would double at each level of nesting.
 
    Nothing may read what comes of such a part, be it by way of the info map. */
-let parts_type_ignores = (ctx: Ctx.t, e: Exp.t): list(Exp.t) => {
+let parts_type_ignores = (~custom_statics, term: Exp.term): list(Exp.t) => {
   /* The binders have their types in the scope from the definition, unless
      each is ascribed one. Function sugar is checked as the binding it stands
      for, whose function has the ascription in it. */
   let of_binding = (p: Pat.t, def: Exp.t) =>
     Option.is_none(SugaredLet.detect(p)) && ascribes_all_variables(p)
       ? [def] : [];
-  switch (e.term) {
+  switch (term) {
   | Asc(e, _) => [e]
   /* A fact binds no value whose type the body could need. Only the
      full pass needs the statement, to check it and record the rule. */
@@ -456,8 +456,7 @@ let parts_type_ignores = (ctx: Ctx.t, e: Exp.t): list(Exp.t) => {
     )
   /* A call has the type the function returns, whatever it is given. But a
      builtin with statics of its own reads the type of its argument. */
-  | Ap(_, fn, arg) =>
-    Option.is_none(custom_statics_of_head(ctx, fn)) ? [arg] : []
+  | Ap(_, _, arg) => Option.is_none(custom_statics) ? [arg] : []
   /* What is left to give depends on which arguments are a `_`, and on their
      labels, which are not among these, but not on what the others are. Nor
      does it for those builtins, which read a type only once they have all. */
@@ -1348,7 +1347,20 @@ and uexp_to_info_map_core =
   // reads it, which is the point, so it is exempt from the unused warning.
   [@warning "-26"]
   let ancestors = ();
-  let ignored = only_type ? parts_type_ignores(ctx, uexp) : [];
+  /* Resolve once, before deciding which arguments the type depends on.
+     A deferred call can become a full call when a label is an underscore. */
+  let custom_statics =
+    switch (term) {
+    | Ap(_, fn, _)
+    | DeferredAp(fn, _) => custom_statics_of_head(ctx, fn)
+    | _ => None
+    };
+  let term =
+    switch (custom_statics) {
+    | Some(kind) => CustomStatics.read_call(kind, uexp)
+    | None => term
+    };
+  let ignored = only_type ? parts_type_ignores(~custom_statics, term) : [];
   let go =
       (
         ~result=false,
@@ -3896,9 +3908,6 @@ and uexp_to_info_map_core =
           m,
         );
       | _ =>
-        /* If this is a builtin with custom statics */
-        let custom_statics = custom_statics_of_head(ctx, fn);
-
         let (fn_ana, lookup) = fn_ana(ctx, ana, fn);
         let (fn, fn_elab, m) =
           go(~ana=fn_ana, ~ap_head=Direct(lookup), fn, m);
@@ -4036,9 +4045,6 @@ and uexp_to_info_map_core =
         m,
       );
     | DeferredAp(fn, args) =>
-      /* If this is a builtin with custom statics */
-      let custom_statics = custom_statics_of_head(ctx, fn);
-
       let (fn_ana, lookup) = fn_ana(ctx, ana, fn);
       let (fn, fn_elab, m) =
         go(~ana=fn_ana, ~ap_head=Deferred(lookup), fn, m);

@@ -3402,6 +3402,33 @@ module Projection = {
        );
   };
 
+  /* Only terminating, closed calls here. The general renaming laws also
+     draw ill-typed terms and recursive functions. */
+  let calls = {
+    let* name = Gen.oneof_list(Test_Statics_AlphaRenaming.label_builtins);
+    let* binder =
+      Gen.oneof_list([
+        Printf.sprintf("let %s = fun (x,y) -> x+y in %s"),
+        Printf.sprintf(
+          "(fun (%s : (Int, Int) -> Int) -> %s)(fun (x,y) -> x+y)",
+        ),
+        Printf.sprintf("case (fun (x,y) -> x+y) | %s => %s end"),
+      ]);
+    let* call =
+      Gen.oneof_list([
+        Printf.sprintf("%s(2,a)"),
+        Printf.sprintf("(%s)(2,a)"),
+        Printf.sprintf("%s(2,_)(a)"),
+        Printf.sprintf("%s(_,a)(2)"),
+      ]);
+    let program = f => "let a=1 in " ++ binder(f, call(f));
+    Gen.return((program("f"), program(name)));
+  };
+
+  /* Renaming a bound function to a builtin preserves type, errors and value. */
+  let renaming = ((original, renamed)) =>
+    agree(original, renamed) && agree(original, "3");
+
   let sources = ((_, names)) => [
     select("t", names),
     "omit_labels(_," ++ String.concat(~sep=",", names) ++ ")",
@@ -3409,27 +3436,21 @@ module Projection = {
     "group_by_label(t," ++ List.hd_exn(names) ++ ")",
   ];
 
-  /* Each parser reads the printer's output as the original program. */
-  let round_trip = draw =>
-    List.for_all(
-      sources(draw),
-      ~f=text => {
-        let original = parse_exp(text);
-        let printed = QCheck_Util.show_core_exp(original);
-        let reads = parse =>
-          Option.exists(
-            parse(printed),
-            ~f=Test_MenhirFuzz.equal_terms(original),
-          );
-        reads(Test_MenhirFuzz.make_term_parse)
-        && reads(Test_MenhirFuzz.menhir_parse)
-        || QCheck.Test.fail_reportf(
-             "round trip of %s through %s",
-             text,
-             printed,
-           );
-      },
-    );
+  /* Both readers agree before and after printing. */
+  let reads_back = text => {
+    let original = parse_exp(text);
+    let printed = QCheck_Util.show_core_exp(original);
+    let reads = (parse, src) =>
+      Option.exists(parse(src), ~f=Test_MenhirFuzz.equal_terms(original));
+    Test_MenhirFuzz.(
+      reads(menhir_parse, text)
+      && reads(make_term_parse, printed)
+      && reads(menhir_parse, printed)
+    )
+    || QCheck.Test.fail_reportf("round trip of %s through %s", text, printed);
+  };
+
+  let round_trip = draw => List.for_all(sources(draw), ~f=reads_back);
 
   /* Inserting each character gives the term read from the whole file. */
   let typing = draw =>
@@ -3452,7 +3473,15 @@ module Projection = {
     );
 
   let tests =
-    law("A projection agrees with its individual fields", tuple)
+    QuickAndSlow.law(
+      ~quick=8,
+      ~count=100,
+      "Renaming a bound function to a label builtin preserves its type and value",
+      QCheck.make(~print=snd, calls),
+      pair =>
+      renaming(pair) && reads_back(snd(pair))
+    )
+    @ law("A projection agrees with its individual fields", tuple)
     @ law("Column selection agrees with selecting fields in each row", table)
     @ law("Omission selects the remaining fields in order", omit)
     @ law(

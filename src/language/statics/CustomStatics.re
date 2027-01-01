@@ -110,6 +110,22 @@ let analyze_table_argument = (module S: ExpressionStatics, ~ctx, m, table) => {
   );
 };
 
+/* A label argument has an expression slot in the tuple, but the editor
+   sees the same label as it would after a dot, at the original id. */
+let argument_label = (arg: Exp.t): option(Label.t) => {
+  let label = (term: Label.term): option(Label.t) =>
+    Some({
+      term,
+      annotation: arg.annotation,
+    });
+  switch (arg.term) {
+  | LabelLit(name) => label(Label(name))
+  | EmptyHole => label(EmptyHole)
+  | Invalid("_") => label(ExplicitNonlabel)
+  | _ => None
+  };
+};
+
 /* Preserve the argument's context while giving the name the same sort,
    completion and marks as after a dot. */
 let analyze_label_to_info_map =
@@ -121,7 +137,7 @@ let analyze_label_to_info_map =
       m: Map.t,
     ) => {
   let (info, m) = argument_info((module S), ~ctx, m, arg);
-  switch (LabelArguments.argument_label(arg)) {
+  switch (argument_label(arg)) {
   | Some(label) =>
     let labels = Option.value(expected_labels, ~default=[]);
     let m = S.argument_label(~ancestors=info.ancestors, ~labels, label, m);
@@ -131,7 +147,7 @@ let analyze_label_to_info_map =
 };
 
 let mark_label = (m, arg, marks) =>
-  switch (LabelArguments.argument_label(arg)) {
+  switch (argument_label(arg)) {
   | Some(label) => append_mark_any(m, Label(label), marks)
   | None => append_mark_exp(m, arg, marks)
   };
@@ -239,7 +255,7 @@ let add_builtin_ap =
 let keep_malformed_labels =
     (args: list(Exp.t), elabs: list(Exp.t)): list(Exp.t) =>
   List.mapi(List.zip_exn(args, elabs), ~f=(i, (arg, elab)) =>
-    i > 0 && Option.is_none(LabelArguments.argument_label(arg))
+    i > 0 && Option.is_none(argument_label(arg))
       ? IdTagged.fresh_deterministic(
           Exp.rep_id(elab),
           MultiHole([Exp(elab)]): Exp.term,
@@ -355,6 +371,61 @@ let takes_positional_arguments: Ctx.custom_statics => bool =
   | GroupByLabel => true
   | ToLvs
   | OmitAllLabels => false;
+
+/* Read the names before the ordinary tuple pass so they never contribute
+   variable references, even when the context binds the same names. */
+let read_label_argument = (e: Exp.t): Exp.t =>
+  switch (e.term) {
+  | Var(name)
+  | Constructor(name, None) when Token.is_label_name(name) => {
+      ...e,
+      term: LabelLit(name),
+    }
+  | Deferral(_) => {
+      ...e,
+      term: Invalid("_"),
+    }
+  | _ => e
+  };
+
+let read_call = (kind, call: Exp.t): Exp.term => {
+  let read = (first, rest) => [
+    first,
+    ...List.map(rest, ~f=TupleEntry.map(read_label_argument)),
+  ];
+  if (!takes_positional_arguments(kind)) {
+    call.term;
+  } else {
+    switch (call.term) {
+    | Ap(dir, fn, { term: Tuple([first, ...rest]), _ } as arg) =>
+      Ap(
+        dir,
+        fn,
+        {
+          ...arg,
+          term: Tuple(read(first, rest)),
+        },
+      )
+    | DeferredAp(fn, [first, ...rest]) =>
+      let args = read(first, rest);
+      /* The parser defers any call containing a bare underscore. Only
+         the receiver can defer this builtin. With just a bad label,
+         check a full call, including the receiver and remaining names. */
+      Exp.is_deferral(TupleEntry.value(first))
+        ? DeferredAp(fn, args)
+        : Ap(
+            Forward,
+            fn,
+            IdTagged.derived(
+              ~salt="label-arguments",
+              Exp.rep_id(call),
+              Tuple(args): Exp.term,
+            ),
+          );
+    | _ => call.term
+    };
+  };
+};
 
 let mark_argument_labels_of =
     (kind: Ctx.custom_statics, entries: list(TupleEntry.t(Exp.t)), m: Map.t)

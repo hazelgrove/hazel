@@ -8,6 +8,9 @@
    Both functions take the enclosing statics as a module rather than calling
    Statics directly, because Statics is what calls them. */
 
+/* Once the head is resolved, read label positions in full and partial calls. */
+let read_call: (Ctx.custom_statics, Exp.t) => Exp.term;
+
 /* Both report a written label on an argument of a builtin that reads its
    arguments by position. A partial application takes repeated labels away, so it
    is also given its arguments `as_written`, with all the labels to mark. */

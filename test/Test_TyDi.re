@@ -176,6 +176,39 @@ let dot_label_tests = (
       ~code="[(x=1, length=5)].(x,le¦)",
       ~expect=Some("ngth"),
     ),
+    test_case(
+      "A call argument gets its editor sort from the binding",
+      `Quick,
+      () => {
+        let check_sort = (text, expected) => {
+          let ci = Option.value_exn(snd(loaded_with_ci(text)));
+          let id = Info.id_of(ci);
+          let info_map = Id.Map.singleton(id, ci);
+          check(
+            bool,
+            "inspector",
+            true,
+            Sort.equal(expected, Info.sort_of(ci)),
+          );
+          check(
+            bool,
+            "color",
+            true,
+            Sort.equal(
+              expected,
+              Info.refine_sort_from_mold(~id, ~info_map, Exp),
+            ),
+          );
+          check(bool, "no errors", false, Info.is_error(ci));
+        };
+        check_sort("let a=1 in (omit_labels)((a=1,b=2), a¦)", Label);
+        check_sort(
+          "let omit_labels=fun (x,y) -> x+y in let a=1 in omit_labels(2,a¦)",
+          Exp,
+        );
+        check_sort("omit_labels((a=1,b=2), ?¦)", Label);
+      },
+    ),
     tydi_test(
       ~name="A label argument",
       ~code="omit_labels((x=1, length=5), le¦)",

@@ -240,8 +240,8 @@ let is_label_list_syntax = (t: Tile.t) =>
   || Tile.is_empty_tuple_shaped(t)
   || Tile.is_comma(t);
 let can_be_label = (t: Tile.t): bool =>
-  /* Only an atomic label can precede an equals sign or stand as an
-     argument. Test for its mold without building the remolded tiles. */
+  /* Only an atomic label can precede an equals sign. Test for its mold
+     without building the remolded tiles. */
   List.exists(
     Form.base_candidates(Tile.label(t)), ~f=((form, m): (Form.t, Mold.t)) =>
     switch (form) {
@@ -1447,114 +1447,26 @@ and remold_mpat = (acc: t, shape, seg: t): t =>
     }
   };
 
-/* What has no part in the molding of others */
-let is_gap = (p: Piece.t) =>
-  switch (p) {
-  | Grout(_)
-  | Secondary(_) => true
-  | Tile(_)
-  | Projector(_) => false
-  };
-/* Inside a call, only a single token after a comma can be a label.
-   Keep compound expressions intact for their error. Run after settling
-   the arguments so an edit to a name cannot reset its sort. */
-let rec label_head = (p: Piece.t) =>
-  switch (p) {
-  | Tile({ form: Tok(name), sort: Exp, _ }) =>
-    Language.LabelArguments.is_head(name)
-  | Tile({ form: Compound(Parens), children: [inside], _ }) =>
-    switch (List.drop_while(inside, ~f=is_gap)) {
-    | [head, ...tl] when List.for_all(tl, ~f=is_gap) => label_head(head)
-    | _ => false
-    }
-  | Projector(p) => label_head(p.syntax)
-  | _ => false
-  };
-let mold_label_arguments = (~head, ~reset, p: Piece.t) => {
-  switch (p) {
-  | Tile({ form: Compound(Ap), sort: Exp, children: [args], _ } as t) =>
-    let labels = Option.exists(head, ~f=label_head);
-    if (!labels && !Lazy.force(reset)) {
-      p;
-    } else {
-      let rec at_end = (ps: t) =>
-        switch (ps) {
-        | [p, ...tl] when is_gap(p) => at_end(tl)
-        | []
-        | [Tile({ form: Compound(Comma), _ }), ..._] => true
-        | _ => false
-        };
-      let rec mark = (acc, after_comma, ps: t) =>
-        switch (ps) {
-        | [] => List.rev(acc)
-        | [p, ...tl] when is_gap(p) => mark([p, ...acc], after_comma, tl)
-        | [Tile({ form: Tok(_), _ } as name), ...tl]
-            when
-              after_comma
-              && labels != Sort.equal(name.sort, Label)
-              && at_end(tl)
-              && can_be_label(name) =>
-          let name =
-            Option.value(
-              remold_tile(labels ? Label : Exp, Nib.Shape.concave(), name),
-              ~default=name,
-            );
-          mark([Piece.Tile(name), ...acc], false, tl);
-        | [Tile(next) as p, ...tl] =>
-          mark([p, ...acc], Tile.is_comma(next), tl)
-        | [p, ...tl] => mark([p, ...acc], false, tl)
-        };
-      Piece.Tile({
-        ...t,
-        children: [mark([], false, args)],
-      });
-    };
-  | _ => p
-  };
-};
-/* A mapper for a single run. An edit can leave a call's arguments
-   intact but replace the name that gave them their sort. */
-let after_call_head = (~reset, head) => {
-  let previous = ref(head);
-  (p: Piece.t) => {
-    switch (p) {
-    | Grout(_)
-    | Secondary(_) => p
-    | Tile({ form: Compound(Ap), _ }) =>
-      let mapped = mold_label_arguments(~head=previous^, ~reset, p);
-      previous := None;
-      mapped;
-    | Tile(_)
-    | Projector(_) =>
-      previous := Some(p);
-      p;
-    };
-  };
-};
-
 /* The segment with every tile molded again for its place, whether its sort
    changed or not. */
-let rec remold_deep = (seg: t, sort: Sort.t): t => {
-  let after = after_call_head(~reset=lazy(false), None);
+let rec remold_deep = (seg: t, sort: Sort.t): t =>
   remold(seg, sort)
   |> List.map(~f=(p: Piece.t) =>
-       after(
-         switch (p) {
-         | Tile(t) when !List.is_empty(t.children) =>
-           Piece.Tile({
-             ...t,
-             children:
-               Tile.sorted_children(t)
-               |> List.map(~f=((sort, child)) => remold_deep(child, sort)),
-           })
-         | Tile(_)
-         | Grout(_)
-         | Secondary(_)
-         | Projector(_) => p
-         },
-       )
+       switch (p) {
+       | Tile(t) when !List.is_empty(t.children) =>
+         Piece.Tile({
+           ...t,
+           children:
+             Tile.sorted_children(t)
+             |> List.map(~f=((sort, child)) => remold_deep(child, sort)),
+         })
+       | Tile(_)
+       | Grout(_)
+       | Secondary(_)
+       | Projector(_) => p
+       }
      );
-};
+
 /* The prefix before the opener is in reverse order. */
 let last_unclosed = (pre: t) => {
   let closed = (p: Piece.t) =>
@@ -2499,6 +2411,14 @@ let settle_reading =
       add(was);
       table;
     });
+  /* What has no part in the molding of others */
+  let is_gap = (p: Piece.t) =>
+    switch (p) {
+    | Grout(_)
+    | Secondary(_) => true
+    | Tile(_)
+    | Projector(_) => false
+    };
   let molds_alike = (p: Piece.t, q: Piece.t) =>
     switch (p, q) {
     | (Tile(t), Tile(u)) =>
@@ -2507,16 +2427,7 @@ let settle_reading =
       && List.equal(Int.equal, t.shards, u.shards)
       && (phys_equal(t.form, u.form) || Poly.equal(t.form, u.form))
       && Sort.equal(t.sort, u.sort)
-      /* Editing the name inside parentheses can change the sort of
-         the arguments outside even if the enclosing tile is unchanged. */
-      && (
-        switch (t.form) {
-        | Compound(Parens) => label_head(p) == label_head(q)
-        | _ => true
-        }
-      )
-    | (Projector(_), Projector(_)) =>
-      phys_equal(p, q) || label_head(p) == label_head(q)
+    | (Projector(_), Projector(_)) => true
     | (Tile(_) | Projector(_) | Grout(_) | Secondary(_), _) => false
     };
   /* Whether all that was put in, taken out or changed at the start of `seg` is
@@ -2690,23 +2601,19 @@ let settle_reading =
         | (Tile(t), Tile(u)) when !phys_equal(t, u) =>
           let was = List.map(children(u), ~f=snd);
           let level = lazy(List.rev(pre));
-          mold_label_arguments(
-            ~head=List.hd(List.drop_while(pre, ~f=is_gap)),
-            ~reset=lazy(false),
-            Piece.Tile({
-              ...t,
-              children:
-                List.map2_exn(children(t), was, ~f=((_, (child, s)), was) =>
-                  go(
-                    ~was=Some(was),
-                    ~keep,
-                    ~in_case=in_case_inside(~level, t),
-                    child,
-                    s,
-                  )
-                ),
-            }),
-          );
+          Piece.Tile({
+            ...t,
+            children:
+              List.map2_exn(children(t), was, ~f=((_, (child, s)), was) =>
+                go(
+                  ~was=Some(was),
+                  ~keep,
+                  ~in_case=in_case_inside(~level, t),
+                  child,
+                  s,
+                )
+              ),
+          });
         | (Tile(_) | Projector(_) | Grout(_) | Secondary(_), _) => p
         };
       settle_from(~keep, ~keep_forms, ~in_case, [p, ...pre], before, tl, s);
@@ -2765,25 +2672,14 @@ let settle_reading =
           remold_after(pre, prefix @ same, s),
           List.length(prefix),
         );
-      /* Revisit an unchanged argument list if its head changed. */
-      let reset = lazy(List.exists(before, ~f=label_head));
-      let after =
-        after_call_head(
-          ~reset,
-          List.hd(List.drop_while(pre_rev, ~f=is_gap)),
-        );
-      let changed = List.map(prefix, ~f=p => after(inside(p)));
       let seg =
-        changed
+        List.map(prefix, ~f=inside)
         @ List.map2_exn(same, tail, ~f=(p, q) =>
-            after(
-              switch (p, q) {
-              | (Tile(t), Tile(u))
-                  when
-                    Poly.equal(t.form, u.form) && Sort.equal(t.sort, u.sort) => q
-              | _ => inside(q)
-              },
-            )
+            switch (p, q) {
+            | (Tile(t), Tile(u))
+                when Poly.equal(t.form, u.form) && Sort.equal(t.sort, u.sort) => q
+            | _ => inside(q)
+            }
           );
       /* Completion can move signature items into a module body. A
          single-token `let` or `module` then opens a definition, even

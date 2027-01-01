@@ -4414,33 +4414,9 @@ let label_sort_tests = {
     typed(~token="a", ~expected=[Label, Label], "(a=1, a=2)"),
     typed(~token="a", ~expected=[Label], "e.a"),
     typed(~token="a", ~expected=[Label], "e.(b,a)"),
-    typed(~token="a", ~expected=[Label], "omit_labels(t,a,b)"),
-    typed(~token="a", ~expected=[Label], "project_labels(t,b,a)"),
-    typed(~token="a", ~expected=[Label], "group_by_label(t,a)"),
-    typed(~token="_", ~expected=[Exp, Label], "omit_labels(_,_)"),
-    test_case("Changing a call head releases its label positions", `Quick, () =>
-      check_sorts(
-        ~token="a",
-        ~expected=[Exp],
-        mk("omit_labels¦(t,a)") @ [Destruct(Local(Left, ByChar))],
-      )
-    ),
-    test_case(
-      "A label call can change inside parentheses",
-      `Quick,
-      () => {
-        check_sorts(
-          ~token="a",
-          ~expected=[Exp],
-          mk("(omit_labels¦)(t,a)") @ [Destruct(Local(Left, ByChar))],
-        );
-        check_sorts(
-          ~token="a",
-          ~expected=[Label],
-          mk("(omit_label¦)(t,a)") @ string_to_ltr_actions("s"),
-        );
-      },
-    ),
+    /* A call has expression syntax even when statics expects labels. */
+    typed(~token="a", ~expected=[Exp], "omit_labels(t,a,b)"),
+    typed(~token="_", ~expected=[Exp, Exp], "omit_labels(_,_)"),
     typed(~token="`a b`", ~expected=[Label], "(`a b`=1)"),
     typed(~token="_", ~expected=[Label], "(_=1)"),
     /* a type's `_` is Wild's type mold */

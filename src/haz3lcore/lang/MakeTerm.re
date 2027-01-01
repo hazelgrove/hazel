@@ -1901,26 +1901,6 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
           ),
         )
       | (F(Compound(Ap)), [Exp(arg)]) =>
-        let record = (label: Label.t) => {
-          map := TermMap.set_all(Label.ids(label), Label(label), map^);
-          term_data :=
-            Id.Map.change(
-              term_data^,
-              Label.rep_id(label),
-              ~f=
-                Option.map(~f=(data: TermData.data) =>
-                  {
-                    ...data,
-                    sort: Label,
-                  }
-                ),
-            );
-        };
-        let parsed = LabelArguments.label_arguments(~record, l, arg);
-        if (!phys_equal(parsed, arg)) {
-          map := TermMap.set_all(IdTagged.ids(parsed), Exp(parsed), map^);
-        };
-        let arg = parsed;
         let use_deferral = (arg: Exp.t): Exp.t => {
           let deferral_ids = IdTagged.ids(arg);
           {

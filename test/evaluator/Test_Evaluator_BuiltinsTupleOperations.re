@@ -72,6 +72,34 @@ module DeclaredTypes = {
 let tests = (
   "Evaluator.BuiltinsTupleOperations",
   [
+    test_case("A local function can shadow a label builtin", `Quick, () =>
+      List.iter(Test_Statics_AlphaRenaming.label_builtins, ~f=name =>
+        parse_and_evaluate_test(
+          "3",
+          Printf.sprintf(
+            "let %s = fun (x, y) -> x + y in let a = 1 in %s(2, a)",
+            name,
+            name,
+          ),
+        )
+      )
+    ),
+    test_case(
+      "A label takes precedence over a variable at a builtin", `Quick, () =>
+      List.iter(
+        ["omit_labels", "(omit_labels)", "^^fold(omit_labels)"], ~f=head =>
+        parse_and_evaluate_test(
+          "(b=2)",
+          "let a = 1 in " ++ head ++ "((a=1, b=2), a)",
+        )
+      )
+    ),
+    test_case("A module member shadows the builtin in later items", `Quick, () =>
+      parse_and_evaluate_test(
+        "3",
+        "{let omit_labels = fun (x,y) -> x+y; let a=1; let result=omit_labels(2,a)}.result",
+      )
+    ),
     stays_unapplied("project_labels", "project_labels((a=1), _)"),
     stays_unapplied("omit_labels", "omit_labels((a=1), _)"),
     stays_unapplied("group_by_label", {|group_by_label([(a="x")], _)|}),

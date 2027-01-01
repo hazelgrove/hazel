@@ -370,25 +370,30 @@ module ProjectLabels = {
     }),
     test_case("project_labels with deferral in subsequent args", `Quick, () => {
       annotated_tree_test(
-        {|project_labels((a=1, b=true, c=3), a, _, c)|},
+        ~source={|project_labels((a=1, b=true, c=3), a, _, c)|},
+        "only the underscore has an error",
         prod([int(), no_label(unknown(Internal)), int()]),
         FIError.Exp.(
-          ap(
-            Forward,
+          deferred_ap(
             var("project_labels"),
-            tuple([
-              tuple_entries([
-                labeled("a", int(1)),
-                labeled("b", bool(true)),
-                labeled("c", int(3)),
-              ]),
-              label_lit("a"),
+            [
+              parens(
+                tuple_entries([
+                  labeled("a", int(1)),
+                  labeled("b", bool(true)),
+                  labeled("c", int(3)),
+                ]),
+              ),
+              var("a"),
               deferral(
-                ~ann=Some(Marks([BadLabel(Exp(Exp.deferral(InAp)))])),
+                ~ann=
+                  Some(
+                    Marks([BadLabel(Label(Label.explicit_non_label()))]),
+                  ),
                 InAp,
               ),
-              label_lit("c"),
-            ]),
+              var("c"),
+            ],
           )
         ),
       )
@@ -937,25 +942,30 @@ module OmitLabels = {
     }),
     test_case("omit_labels with deferral in subsequent args", `Quick, () => {
       annotated_tree_test(
-        {|omit_labels((a=1, b=true, c=3), a, _, c)|},
+        ~source={|omit_labels((a=1, b=true, c=3), a, _, c)|},
+        "only the underscore has an error",
         prod_entries([labeled("b", bool())]),
         FIError.Exp.(
-          ap(
-            Forward,
+          deferred_ap(
             var("omit_labels"),
-            tuple([
-              tuple_entries([
-                labeled("a", int(1)),
-                labeled("b", bool(true)),
-                labeled("c", int(3)),
-              ]),
-              label_lit("a"),
+            [
+              parens(
+                tuple_entries([
+                  labeled("a", int(1)),
+                  labeled("b", bool(true)),
+                  labeled("c", int(3)),
+                ]),
+              ),
+              var("a"),
               deferral(
-                ~ann=Some(Marks([BadLabel(Exp(Exp.deferral(InAp)))])),
+                ~ann=
+                  Some(
+                    Marks([BadLabel(Label(Label.explicit_non_label()))]),
+                  ),
                 InAp,
               ),
-              label_lit("c"),
-            ]),
+              var("c"),
+            ],
           )
         ),
       )

@@ -398,8 +398,7 @@ module rec Exp: {
          application partial, and each such `_` is an InAp deferral. An error
          mark around it doesn't print. */
       let f = of_menhir_ast(e1);
-      let arg =
-        Language.LabelArguments.label_arguments(f, of_menhir_ast(args));
+      let arg = of_menhir_ast(args);
       let deferral_annotation = (e: IndicatedG.exp) => {
         let bare = unmarked(e);
         switch (bare.term) {
