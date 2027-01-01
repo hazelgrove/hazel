@@ -317,10 +317,29 @@ let cast_waits_for_guard = ((plain, filtered)) => {
   );
   true;
 };
+/* Whether the filter in `src` takes the first step by itself. */
+let is_hidden = src =>
+  switch (
+    EvaluatorStep.get_status(
+      ~settings=CoreSettings.on,
+      elaborate(parse_exp(src)),
+      Environment.empty,
+    )
+  ) {
+  | AutoStep(_) => true
+  | AvailableSteps(_) => false
+  };
 
 let tests = (
   "Evaluator.Stepper",
   [
+    regression("a filter hides the step it spells out", () =>
+      is_hidden("hide 1 + 2 in 1 + 2")
+    ),
+    /* Statics leaves $e and $v variables. Equality looks for constructors. */
+    known_fault("$e and $v in a filter match nothing", () =>
+      is_hidden("hide $e in 1 + 2") || is_hidden("hide $v + $v in 1 + 2")
+    ),
     test_case(
       "Simple arithmetic",
       `Quick,
@@ -1513,6 +1532,19 @@ m.two@<Int>(4)|},
             step_through(~on_state=(_, _) => (), elaborated),
           );
         },
+      )
+    ),
+    test_case("Two casts pushed into a stuck case", `Quick, () =>
+      stepper_agrees("(fix _ -> case () | `a` => _ end):`a`")
+    ),
+    /* The stepper has the module in the branch, the evaluator its name. */
+    test_case("A cast pushed onto a guarded module in a branch", `Quick, () =>
+      List.iter(
+        ~f=stepper_agrees(~testable=testable_core_exp),
+        [
+          "let m : { let x : Int; ? } = { let x = 1; ? } in (if ? then m else m) : { ? }",
+          "let m : { let x : Int; ? } = { let x = 1; ? } in (case ? | 1 => m | _ => m end) : { ? }",
+        ],
       )
     ),
     test_case(

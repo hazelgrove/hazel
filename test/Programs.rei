@@ -114,8 +114,11 @@ type box = {
 };
 
 let gen_route: QCheck.Gen.t(route);
+/* For evaluation, only families with a finite implementation. */
+let gen_finite_route: QCheck.Gen.t(route);
 let shrink_route: (route, route => unit) => unit;
-let route_aims: (~minimum: int) => list((string, QuickAndSlow.aim));
+let route_aims:
+  (~finite: bool, ~minimum: int) => list((string, QuickAndSlow.aim));
 let drawn:
   (list((string, QuickAndSlow.aim)), route) => list(QuickAndSlow.aim);
 let computed_box:
@@ -189,3 +192,4 @@ let has_module: Exp.t => bool;
 /* For other generators */
 let pick: list('a) => QCheck.Gen.t('a);
 let percent: int => QCheck.Gen.t(bool);
+let grouped_sum: QCheck.Gen.t(string);
