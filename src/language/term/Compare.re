@@ -144,11 +144,16 @@ let tuple_argument = (s, ~used, types, xs, q: path) => {
       switch (q.root) {
       | Tuple(ys) => List.length(ys) == n ? compare(ys) : None
       | _ =>
+        let by_fields = () =>
+          compare(List.map2_exn(slots, xs, ~f=projection(s, q)));
         switch (Option.map(Lazy.force(q.typ), ~f=head_of(s))) {
-        | Some(Prod(_) | Unknown(_)) =>
-          compare(List.map2_exn(slots, xs, ~f=projection(s, q)))
+        | Some(Prod(_)) => by_fields()
+        /* Even for (), only a filling can say that q has this shape. */
+        | Some(Unknown(_)) when !s.casts =>
+          used := true;
+          by_fields();
         | _ => None
-        }
+        };
       };
     },
   );

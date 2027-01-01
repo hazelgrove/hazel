@@ -1098,6 +1098,37 @@ let naming_law =
     },
   );
 
+/* A join must not choose a path whose agreement depends on p being a tuple. */
+let unknown_tuples = ["a=p.a,b=p.b", "()"];
+
+let tuple_joins =
+  List.map(unknown_tuples, ~f=x =>
+    Alcotest.test_case(
+      "joining f(p) with f(" ++ x ++ ")",
+      `Quick,
+      () => {
+        let check = (a, b) => {
+          let source =
+            s0
+            ++ fmt(
+                 "fun (f:? -> S,p:?) -> let _:f(%s).T=f(%s).x in let r=if true then f(%s) else f(%s) in let _:r.T=f(1).x in 0",
+                 a,
+                 b,
+                 a,
+                 b,
+               );
+          Alcotest.(check(list(string)))(
+            source,
+            [],
+            errors(read(source)),
+          );
+        };
+        check("p", x);
+        check(x, "p");
+      },
+    )
+  );
+
 /* An agreement by a hole cannot settle the same question at a known input. */
 let known_inputs =
   Alcotest.test_case(
@@ -1113,9 +1144,11 @@ let known_inputs =
           )
         );
       let at = Test_Statics_Naming.read(ctx);
-      let check = (left, right, expected) => {
+      let check = (~casts=false, left, right, expected) => {
         let actual =
-          switch (Compare.types(Consistent, ctx, at(left), at(right))) {
+          switch (
+            Compare.types(~casts, Consistent, ctx, at(left), at(right))
+          ) {
           | Yes(used) => Some(Lazy.force(used))
           | No => None
           | Stopped => Alcotest.fail("comparison stopped")
@@ -1126,6 +1159,19 @@ let known_inputs =
           actual,
         );
       };
+      List.iter(
+        unknown_tuples,
+        ~f=x => {
+          let tuple = fmt("f(%s).T", x);
+          List.iter(
+            [("f(p).T", tuple), (tuple, "f(p).T")],
+            ~f=((a, b)) => {
+              check(a, b, Some(true));
+              check(~casts=true, a, b, None);
+            },
+          );
+        },
+      );
       check("f(p).T", "f(q).T", Some(true));
       check("f(a=1,b=2).T", "f(1,2).T", None);
       check("f(a=1,1,2).T", "f(1,2,1).T", None);
@@ -1166,5 +1212,6 @@ let tests = (
   @ law
   @ call_rows
   @ naming_law
+  @ tuple_joins
   @ [known_inputs, several_counts_replaced_holes],
 );
