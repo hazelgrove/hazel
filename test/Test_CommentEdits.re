@@ -400,7 +400,8 @@ let trigger_caret = () =>
   List.iter(["^^probe", "^^fold", "^^statics"], ~f=name =>
     List.iter(["(1)", "(12345)"], ~f=arg =>
       List.iter(
-        [1, 2, 4, Token.length(name)],
+        QuickAndSlow.is_quick_run
+          ? [2, Token.length(name)] : [1, 2, 4, Token.length(name)],
         ~f=i => {
           let (first, rest) = Token.split_nth(name, i);
           let z = at("#" ++ rest ++ arg ++ "#", 0, 1);
