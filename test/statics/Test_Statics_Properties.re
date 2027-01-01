@@ -978,13 +978,7 @@ let exactly_the_extra_argument = (extra_arg, marks, map) =>
       | _ => false
       }
     )
-  | None =>
-    let extra = (
-      fun
-      | Mark.CtrExtraArg(_) => true
-      | _ => false
-    );
-    !List.exists(marks, ~f=extra);
+  | None => !List.exists(marks, ~f=Mark.is_ctrextraarg)
   };
 
 let extra_arguments_are_marked =
