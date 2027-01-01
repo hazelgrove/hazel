@@ -2790,11 +2790,15 @@ let annotate = (~notes: int => int, e: Language.Exp.t): Language.Exp.t => {
 let printed = (e): string =>
   u.exp_to_seg(~inline=true, drawn(e)) |> u.seg_to_string;
 
-/* [e] as another run could make it: with other environments, which do not
-   print, nor does the name of a type function. */
-let from_another_run = (e: Language.Exp.t): Language.Exp.t => {
+/* [e] as another run could make it: with an environment of its own, whose
+   other names do not print, nor does the name of a type function. What `k` is
+   does print, and [same_k] says whether it is as before. */
+let from_another_run = (~same_k, e: Language.Exp.t): Language.Exp.t => {
   let env =
-    Language.Environment.of_list([("k", E.int(1)), ("other", E.int(2))]);
+    Language.Environment.of_list([
+      ("k", E.int(same_k ? 0 : 1)),
+      ("other", E.int(2)),
+    ]);
   Language.Exp.map_term(
     ~f_exp=
       (continue, e) => {
@@ -2831,8 +2835,8 @@ let same_in_print = (name, holds) =>
       let a = annotate(~notes, e);
       let b =
         annotate(~notes=n => n == at ? other : notes(n), e)
-        |> from_another_run;
-      !prints_same(a, b) || holds(a, b);
+        |> from_another_run(~same_k=other mod 4 > 0);
+      !prints_same(closed(a), closed(b)) || holds(a, b);
     },
   );
 
@@ -2846,8 +2850,28 @@ let same_is_printed_alike =
 
 let same_has_one_fingerprint =
   same_in_print("values that print the same have one fingerprint", (a, b) =>
-    fingerprint(a) == fingerprint(b)
+    fingerprint(closed(a)) == fingerprint(closed(b))
   );
+
+/* Two calls make the same function, but for what it holds of its call. */
+let test_closures_apart = () => {
+  let (samples, _) =
+    Test_DynamicTypInfer.first_probe_samples_and_ctx(
+      "let f = fun k -> ^^probe((1, fun x -> x + k)) in (f(1), f(2))",
+    );
+  let texts =
+    List.map(samples, ~f=({ value, _ }: Language.Sample.t) =>
+      layout(u, value, ~width=80, ~rows=15, ~folds=no_folds)
+      |> lines
+      |> String.concat(~sep="\n")
+    );
+  check(
+    slist(string, String.compare),
+    "each shows its own",
+    ["(1, fun x -> x + 1)", "(1, fun x -> x + 2)"],
+    texts,
+  );
+};
 
 /* Opens every part there is, and those that this shows. */
 let rec open_all = (at: folds => out, folds: folds): out => {
@@ -3031,6 +3055,7 @@ let tests = (
     test_case("type arguments", `Quick, test_type_arguments),
     test_case("memo", `Slow, test_memo),
     test_case("fingerprints", `Slow, test_fingerprints),
+    test_case("closures of two calls", `Quick, test_closures_apart),
     test_case(
       "samples of other shapes",
       `Quick,
