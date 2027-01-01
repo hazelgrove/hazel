@@ -370,7 +370,10 @@ let is_ap_head = (z: ZipperBase.t) => {
             Piece.is_term(p) || Piece.is_dot(p) || Piece.is_secondary(p)
           ) =>
       applied(outer, rest)
-    | _ => false
+    /* Only grouping leaves the enclosed name itself in callee position.
+       Every other parent applies the outer argument to a different term. */
+    | (None, _)
+    | (Some(Grout(_) | Secondary(_) | Projector(_)), _) => false
     };
   applied(z.relatives.siblings, z.relatives.ancestors);
 };
