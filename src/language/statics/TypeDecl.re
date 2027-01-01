@@ -290,6 +290,8 @@ let rec argument = (ctx: Ctx.t, input, x) => {
         /* The expression judgement reports an unrepresentable integer. */
         | Error(_) => x
         };
+      /* Only tuple syntax and integer literals take information from the
+         parameter here. Other paths retain their own types. */
       | _ => x
       }
     };
