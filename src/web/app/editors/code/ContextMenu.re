@@ -52,7 +52,6 @@ let pos_attrs = (point: Point.t, font_metrics: FontMetrics.t): list(Attr.t) => {
 module Shortcuts = {
   let manual_probe = () => Os.is_mac^ ? "⌘E" : "Ctrl+E";
   let goto_definition = "F12";
-  let rename_symbol = "F2";
   let fold = () => Os.is_mac^ ? "⌥F" : "Alt+F";
   let type_annotation = () => Os.is_mac^ ? "⌥T" : "Alt+T";
   let livelit = () => Os.is_mac^ ? "⌥L" : "Alt+L";
@@ -170,13 +169,17 @@ let jump_to_binding_data =
 /* Offered wherever Rename has occurrences to rename: a binder, or a
    reference to one, all of whose occurrences are visible. */
 let rename_data =
-    (info_map: Language.Statics.Map.t, z: Zipper.t)
+    (~overrides, info_map: Language.Statics.Map.t, z: Zipper.t)
     : list(Menu.item(command)) =>
   switch (Rename.occurrences(info_map, z)) {
   | Ok(_) => [
       command_item(
-        ~shortcut=Shortcuts.rename_symbol,
-        "Rename Symbol",
+        ~shortcut=?
+          Option.map(
+            ShortcutAction.hotkey(~overrides, RenameSymbol),
+            ~f=String.uppercase,
+          ),
+        ShortcutAction.label(RenameSymbol),
         RenameSymbol,
       ),
     ]
@@ -435,6 +438,7 @@ let refractor_actions_data =
 
 let get_sections =
     (
+      ~overrides,
       ~info_map: Language.Statics.Map.t,
       ~elaborated: Language.Exp.t,
       z: Zipper.t,
@@ -447,7 +451,7 @@ let get_sections =
     /* Section 2: Clipboard */
     clipboard_data(z),
     /* Section 3: Refactoring */
-    rename_data(info_map, z) @ introduce_data(ci),
+    rename_data(~overrides, info_map, z) @ introduce_data(ci),
     /* Section 4: Probes/Statics (refractors) */
     refractor_actions_data(~ci, info_map, z),
     /* Section 5: Projectors (fold, livelits) */
@@ -466,12 +470,13 @@ let flatten_sections =
 
 let get_all_items =
     (
+      ~overrides=[],
       ~info_map: Language.Statics.Map.t,
       ~elaborated: Language.Exp.t,
       z: Zipper.t,
     )
     : list(Menu.item(command)) =>
-  flatten_sections(get_sections(~info_map, ~elaborated, z));
+  flatten_sections(get_sections(~overrides, ~info_map, ~elaborated, z));
 
 /* ============================================================
  * Update + keyboard
@@ -524,6 +529,7 @@ let element_id = "editor-context-menu";
 
 let view =
     (
+      ~overrides=[],
       ~inject: command => Ui_effect.t(unit),
       ~inject_menu: Menu.action => Ui_effect.t(unit),
       ~syntax: Haz3lcore.CachedSyntax.t,
@@ -535,7 +541,7 @@ let view =
     )
     : Node.t => {
   let caret_point = Zipper.Caret.point(syntax.measured, z);
-  let items = get_all_items(~info_map, ~elaborated, z);
+  let items = get_all_items(~overrides, ~info_map, ~elaborated, z);
   let menu_items =
     Menu.render(
       ~inject_action=inject,

@@ -39,6 +39,7 @@ module WithContext: {
 let element_id: string;
 let view:
   (
+    ~overrides: list((string, option(string)))=?,
     ~inject: command => Ui_effect.t(unit),
     ~inject_menu: Model.action => Ui_effect.t(unit),
     ~syntax: Haz3lcore.CachedSyntax.t,

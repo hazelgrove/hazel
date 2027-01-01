@@ -465,9 +465,6 @@ module Selection = {
     | { key: D("."), sys: Mac, shift: Up, meta: Down, ctrl: Up, alt: Up, _ }
     | { key: D("."), sys: PC, shift: Up, meta: Up, ctrl: Down, alt: Up, _ } =>
       Some(Update.ContextMenu(ContextMenu.Model.Open))
-    /* F2 renames the symbol at the caret (VS Code convention) */
-    | {key: D("F2"), sys: _, shift: Up, meta: Up, ctrl: Up, alt: Up, _} =>
-      Some(Update.PromptRename)
     /* Shift+F10 opens context menu (VS Code convention) */
     | { key: D("F10"), sys: _, shift: Down, meta: Up, ctrl: Up, alt: Up, _ } =>
       Some(Update.ContextMenu(ContextMenu.Model.Open))
@@ -983,6 +980,7 @@ module View = {
                   [],
                 ),
                 ContextMenu.view(
+                  ~overrides=globals.settings.shortcut_overrides,
                   ~inject=perform_from_menu,
                   ~inject_menu=a => inject(ContextMenu(a)),
                   ~syntax=model.editor.syntax,

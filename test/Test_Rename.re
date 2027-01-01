@@ -43,9 +43,43 @@ let invalid_name = (~name, init, new_name) =>
     )
   );
 
+/* The shortcut registry must be able to unbind F2. */
+let registry_owns_f2 = () => {
+  let binding = overrides =>
+    Web.ShortcutAction.hotkey(~overrides, RenameSymbol);
+  check(option(string), "default", Some("F2"), binding([]));
+  check(
+    option(string),
+    "rebound",
+    Some("ctrl+r"),
+    binding([("Rename Symbol", Some("ctrl+r"))]),
+  );
+  check(
+    option(string),
+    "unbound",
+    None,
+    binding([("Rename Symbol", None)]),
+  );
+  let open_ =
+    Web.CodeEditable.Selection.handle_key_event(
+      ~selection=(),
+      Test_ArrowEscape.model_of(
+        Test_Editing.parse_with_caret("let ¦x = 1 in x"),
+      ),
+      Test_ArrowEscape.plain_key("F2"),
+    );
+  check(
+    bool,
+    "editor leaves F2 to the registry",
+    true,
+    Option.is_none(open_),
+  );
+};
+
 let tests = (
   "Rename",
   [
+    test_case("F2 respects shortcut overrides", `Quick, registry_owns_f2),
     renames(
       ~name="from a reference",
       "let x = 1 in x + ¦x",
