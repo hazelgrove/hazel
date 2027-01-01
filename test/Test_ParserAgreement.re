@@ -557,6 +557,10 @@ let random_texts = {
    Lexer.mll. Giving up is as good as agreeing, so either passes. */
 let found = [
   (
+    "a suffix or a gap can rule out a negative exponent",
+    ["1e-5a", "1e-5.0", "1e-x", "1e- 5", "x.1e-5"],
+  ),
+  (
     "literals outside a call cannot form a tuple type",
     ["x:(1,2)", "x:(a=1,B)", "x:[Int,2]", "x@<A,2>"],
   ),
@@ -852,6 +856,7 @@ let found = [
 
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
+  ("scientific notation", ["1e-5 + 2", "2.5E-10", "1.e-5", "1e5 + 2"]),
   (
     "a call in a type path can take a nested tuple of literals",
     ["x:F((1,2),3).T", "x:F(A,(a=1,b=B.x)).T"],
