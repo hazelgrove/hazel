@@ -111,6 +111,19 @@ A valid repository passes silently.
 
   $ ./check_docs.exe .
 
+Code spans can wrap. Unmatched delimiters leave links in prose.
+
+  $ cp README.md README.bak
+  $ printf '%s\n' '`a' '[b](m)`' '``one `' '[x](hidden)' \
+  >   '[ref]: hidden' 'two`` [y](visible)' '' '`open' \
+  >   '' '[z](also-visible)`' > README.md
+  $ ./check_docs.exe .
+  README.md:6: broken link `visible` (`visible` does not exist)
+  README.md:10: broken link `also-visible` (`also-visible` does not exist)
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
+  [1]
+  $ mv README.bak README.md
+
 A query is not part of a filename. A network-path reference is external.
 
   $ cp README.md README.bak
@@ -127,6 +140,14 @@ A query is not part of a filename. A network-path reference is external.
   [1]
   $ mv README.bak README.md
 
+Escaped punctuation is literal, including an unmatched closing parenthesis.
+
+  $ cp README.md README.bak
+  $ touch 'x(1).md' 'x).md' 'x>.md'
+  $ printf '%s\n' '[inline](x\(1\).md) [close](x\).md) [angle](<x\).md>)' '' '[ref]: x\(1\).md' '[angle]: <x\>.md>' > README.md
+  $ ./check_docs.exe .
+  $ mv README.bak README.md
+
 Explicit links can enter directories skipped by discovery, with exact case.
 
   $ cp README.md README.bak
@@ -137,6 +158,18 @@ Explicit links can enter directories skipped by discovery, with exact case.
   $ echo '[wrong case](.github/workflows/CI.yml)' >> README.md
   $ ./check_docs.exe .
   README.md:4: broken link `.github/workflows/CI.yml` (`.github/workflows/CI.yml` does not exist)
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
+  [1]
+  $ mv README.bak README.md
+
+A footnote contains prose and may itself have links.
+
+  $ cp README.md README.bak
+  $ printf '%s\n' 'See note[^1].' '' '[^1]: Note [gone](missing.md).' '' \
+  >   '[ref]: absent.md' > README.md
+  $ ./check_docs.exe .
+  README.md:3: broken link `missing.md` (`missing.md` does not exist)
+  README.md:5: broken link `absent.md` (`absent.md` does not exist)
   Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
   [1]
   $ mv README.bak README.md
@@ -164,6 +197,19 @@ Libraries without internal dependencies or users can stand alone.
   $ unlink src/solo/dune
   $ rmdir src/solo
 
+A destination can start on the next line. Report the line that introduced it.
+
+  $ cp README.md README.bak
+  $ printf '%s\n' '[x](' 'a' ') [real](c)' '' '[y][z]' '' '[z]:' 'b' '' '[last](d' ')' > README.md
+  $ ./check_docs.exe .
+  README.md:1: broken link `a` (`a` does not exist)
+  README.md:3: broken link `c` (`c` does not exist)
+  README.md:7: broken link `b` (`b` does not exist)
+  README.md:10: broken link `d` (`d` does not exist)
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
+  [1]
+  $ mv README.bak README.md
+
 An apparent binding in a quoted Reason string is not a declaration.
 
   $ cp docs/overview.md overview.md.bak
@@ -174,6 +220,23 @@ An apparent binding in a quoted Reason string is not a declaration.
   Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
   [1]
   $ mv overview.md.bak docs/overview.md
+
+Code and comments can contain examples. Quoted prose and list text still count.
+
+  $ cp README.md README.bak
+  $ printf '%s\n' '> ```md' '> [x](a)' '> ```' '' \
+  >   '    [x](b)' '' '<!-- [x](c) -->' '' \
+  >   '> [x](d)' '' '- list' '' \
+  >   '    [x](e)' '' '<!--' '[x](f)' \
+  >   '-->' '' '```' '> [x](g)' \
+  >   '```' '[after](h)' > README.md
+  $ ./check_docs.exe .
+  README.md:9: broken link `d` (`d` does not exist)
+  README.md:13: broken link `e` (`e` does not exist)
+  README.md:22: broken link `h` (`h` does not exist)
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
+  [1]
+  $ mv README.bak README.md
 
 The first Mermaid block is the library diagram. Longer fences can
 contain shorter ones, including Markdown examples and backticked names.

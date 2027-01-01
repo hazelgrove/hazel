@@ -256,26 +256,6 @@ let is_closing_fence fence line =
     j - i >= fence.len && String.trim (String.sub line j (n - j)) = ""
   else false
 
-(* Omd gives us heading text but does not expose source positions. Keep
-   a single view of fenced blocks for checks that need original line numbers. *)
-let iter_markdown ?(prose = fun _ _ -> ()) ?(opening = fun _ _ -> ())
-    ?(code = fun _ _ _ -> ()) lines =
-  let fence = ref None in
-  List.iteri
-    (fun idx line ->
-      let lineno = idx + 1 in
-      match !fence with
-      | Some (f, start) ->
-          if is_closing_fence f line then fence := None
-          else code start lineno line
-      | None -> (
-          match detect_fence line with
-          | Some (f, info) ->
-              fence := Some (f, lineno);
-              opening lineno info
-          | None -> prose lineno line))
-    lines
-
 (* Blank inline code spans (`...`) with spaces so links inside code examples are
    ignored while link syntax around backticked text, e.g. [`foo`](bar), stays
    intact. Also returns the extracted single-backtick spans. *)
@@ -303,7 +283,7 @@ let scan_inline_code line =
             let content = String.sub line j (close_start - j) in
             spans := content :: !spans;
             for p = i to close_end - 1 do
-              Bytes.set out p ' '
+              if line.[p] <> '\n' then Bytes.set out p ' '
             done;
             loop close_end
         | None -> loop j
@@ -311,6 +291,96 @@ let scan_inline_code line =
   in
   loop 0;
   (Bytes.to_string out, List.rev !spans)
+
+(* Remove only comments, preserving prose on either side. A comment may
+   span lines. Delimiters in inline examples are literal. *)
+let open_comment = Str.regexp_string "<!--"
+let close_comment = Str.regexp_string "-->"
+
+let without_comments in_comment line =
+  if (not !in_comment) && not (String.contains line '<') then line
+  else
+    let prose, _ = scan_inline_code line in
+    let out = Bytes.of_string line in
+    let rec loop i =
+      let start =
+        if !in_comment then i else Str.search_forward open_comment prose i
+      in
+      match
+        Str.search_forward close_comment line
+          (if !in_comment then start else start + 4)
+      with
+      | stop ->
+          in_comment := false;
+          Bytes.fill out start (stop + 3 - start) ' ';
+          loop (stop + 3)
+      | exception Not_found ->
+          in_comment := true;
+          Bytes.fill out start (String.length line - start) ' '
+    in
+    (try loop 0 with Not_found -> ());
+    Bytes.to_string out
+
+(* Quoted fences end when their enclosing quote ends. An indented code
+   block needs four columns beyond any list marker and cannot interrupt
+   a paragraph. *)
+let iter_markdown ?(prose = fun _ _ -> ()) ?(opening = fun _ _ -> ())
+    ?(code = fun _ _ _ -> ()) lines =
+  let quote = Str.regexp " ? ? ?>[ \t]?" in
+  let marker = Str.regexp " *\\([-*+]\\|[0-9]+[.)]\\)[ \t]+" in
+  let rec unquote limit depth line =
+    if depth < limit && Str.string_match quote line 0 then
+      unquote limit (depth + 1) (Str.string_after line (Str.match_end ()))
+    else (depth, line)
+  in
+  let fence = ref None and depth = ref 0 and in_comment = ref false in
+  let list_indent = ref 0 and paragraph = ref false in
+  let block lineno line =
+    let blank = String.trim line = "" in
+    let rec indent i col =
+      if i = String.length line then col
+      else
+        match line.[i] with
+        | ' ' -> indent (i + 1) (col + 1)
+        | '\t' -> indent (i + 1) (((col / 4) + 1) * 4)
+        | _ -> col
+    in
+    let spaces = indent 0 0 in
+    if (not blank) && spaces < !list_indent then list_indent := 0;
+    if !in_comment then prose lineno (without_comments in_comment line)
+    else if (not !paragraph) && spaces >= !list_indent + 4 then ()
+    else (
+      if Str.string_match marker line 0 then list_indent := Str.match_end ();
+      match detect_fence line with
+      | Some (f, info) ->
+          paragraph := false;
+          fence := Some (f, lineno);
+          opening lineno info
+      | None ->
+          let text = without_comments in_comment line in
+          paragraph := String.trim text <> "";
+          prose lineno text)
+  in
+  List.iteri
+    (fun idx line ->
+      let lineno = idx + 1 in
+      (* Extra quote markers inside an example belong to its content. *)
+      let limit =
+        if Option.is_some !fence || !in_comment then !depth else max_int
+      in
+      let level, text = unquote limit 0 line in
+      if level <> !depth then (
+        depth := level;
+        fence := None;
+        in_comment := false;
+        paragraph := false;
+        list_indent := 0);
+      match !fence with
+      | Some (f, start) ->
+          if is_closing_fence f text then fence := None
+          else code start lineno text
+      | None -> block lineno text)
+    lines
 
 let normalize_path base_dir rel =
   let raw_parts =
@@ -416,16 +486,64 @@ let extract_anchors root rel =
           (extract_html_ids (fst (scan_inline_code line))));
   StringSet.union !headings !anchors
 
+(* A Markdown escape quotes one ASCII punctuation character. Find
+   delimiters before removing the escapes, so e.g. \) stays in the path. *)
+let escaped s i =
+  s.[i] = '\\'
+  && i + 1 < String.length s
+  &&
+  match s.[i + 1] with
+  | '!' .. '/' | ':' .. '@' | '[' .. '`' | '{' .. '~' -> true
+  | _ -> false
+
+let rec angle_end s i =
+  if i >= String.length s then None
+  else if escaped s i then angle_end s (i + 2)
+  else if s.[i] = '>' then Some i
+  else angle_end s (i + 1)
+
+let unescape s =
+  let buf = Buffer.create (String.length s) in
+  let rec loop i =
+    if i < String.length s then (
+      let i = if escaped s i then i + 1 else i in
+      Buffer.add_char buf s.[i];
+      loop (i + 1))
+  in
+  loop 0;
+  Buffer.contents buf
+
 (* Extract all markdown link targets from a file, returning (lineno, raw_target)
    in document order. Handles multi-line [text\nmore](url), balanced parentheses
    in destinations, and reference-style definitions [ref]: url. *)
 let extract_links lines =
+  let source = Array.of_list lines in
+  let following lineno =
+    if lineno < Array.length source then String.trim source.(lineno) else ""
+  in
   let links = ref [] in
+  (* After a line break, let Omd read just the pending destination and
+     its closing delimiter. Later links keep their own line numbers. *)
+  let continuation lineno suffix =
+    let next = following lineno in
+    if next <> "" then
+      let text =
+        "[x](" ^ suffix ^ "\n" ^ next ^ "\n" ^ following (lineno + 1)
+      in
+      match Omd.of_string text with
+      | Omd.Paragraph
+          (_, (Omd.Link (_, link) | Omd.Concat (_, Omd.Link (_, link) :: _)))
+        :: _
+        when link.destination <> "" ->
+          links := (lineno, link.destination) :: !links
+      | _ -> ()
+  in
   let open_brackets = ref 0 in
   let extract_inline lineno line =
     let n = String.length line in
     let rec read_dest i depth =
       if i >= n then None
+      else if escaped line i then read_dest (i + 2) depth
       else
         match line.[i] with
         | ' ' | '\t' -> Some i
@@ -449,19 +567,23 @@ let extract_links lines =
             in
             let start = skip_sp (i + 2) in
             if start < n && line.[start] = '<' then
-              match String.index_from_opt line (start + 1) '>' with
+              match angle_end line (start + 1) with
               | Some stop ->
-                  let dest = String.sub line (start + 1) (stop - start - 1) in
+                  let dest =
+                    unescape (String.sub line (start + 1) (stop - start - 1))
+                  in
                   links := (lineno, dest) :: !links;
                   loop (stop + 1)
               | None -> loop (i + 2)
             else
               match read_dest start 1 with
               | Some stop ->
-                  let dest = String.sub line start (stop - start) in
+                  let dest = unescape (String.sub line start (stop - start)) in
                   if dest <> "" then links := (lineno, dest) :: !links;
                   loop (stop + 1)
-              | None -> loop (i + 2))
+              | None ->
+                  continuation lineno (String.sub line start (n - start));
+                  loop (i + 2))
         | ']' ->
             if !open_brackets > 0 then decr open_brackets;
             loop (i + 1)
@@ -472,16 +594,20 @@ let extract_links lines =
   let extract_ref_def lineno line =
     let trimmed = String.trim line in
     let n = String.length trimmed in
-    if n > 3 && trimmed.[0] = '[' then
+    (* GitHub footnotes contain prose, which extract_inline still scans. *)
+    if n > 3 && trimmed.[0] = '[' && trimmed.[1] <> '^' then
       match String.index_from_opt trimmed 1 ']' with
       | Some close when close + 1 < n && trimmed.[close + 1] = ':' ->
           let rest =
-            String.trim (String.sub trimmed (close + 2) (n - close - 2))
+            let rest =
+              String.trim (String.sub trimmed (close + 2) (n - close - 2))
+            in
+            if rest = "" then following lineno else rest
           in
           if rest <> "" then
             let dest =
               if rest.[0] = '<' then
-                match String.index_from_opt rest 1 '>' with
+                match angle_end rest 1 with
                 | Some stop -> String.sub rest 1 (stop - 1)
                 | None -> ""
               else
@@ -492,17 +618,33 @@ let extract_links lines =
                 in
                 String.sub rest 0 stop
             in
-            if dest <> "" then links := (lineno, dest) :: !links
+            if dest <> "" then links := (lineno, unescape dest) :: !links
       | Some _ | None -> ()
   in
+  (* Look for matching runs across soft line breaks, never across a
+     blank line or a fence. Keep newlines so diagnostics stay on source lines. *)
+  let pending = ref [] in
+  let flush () =
+    let block = List.rev !pending in
+    pending := [];
+    let cleaned, _ =
+      scan_inline_code (String.concat "\n" (List.map snd block))
+    in
+    if block <> [] then
+      List.iter2
+        (fun (lineno, _) line ->
+          extract_ref_def lineno line;
+          extract_inline lineno line)
+        block
+        (String.split_on_char '\n' cleaned);
+    open_brackets := 0
+  in
   iter_markdown lines
-    ~opening:(fun _ _ -> open_brackets := 0)
+    ~opening:(fun _ _ -> flush ())
     ~prose:(fun lineno line ->
-      if String.trim line = "" then open_brackets := 0
-      else (
-        extract_ref_def lineno line;
-        let cleaned, _ = scan_inline_code line in
-        extract_inline lineno cleaned));
+      if String.trim line = "" then flush ()
+      else pending := (lineno, line) :: !pending);
+  flush ();
   List.rev !links
 
 (* ---------- OCaml / Reason declaration scanner ---------- *)

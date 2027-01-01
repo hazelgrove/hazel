@@ -27,7 +27,7 @@
 (executable
  (name check_docs)
  (modules check_docs)
- (libraries source_text sexplib uri omd uucp))
+ (libraries source_text sexplib uri omd uucp str))
 
 (executable
  (name check_test_linkage)
