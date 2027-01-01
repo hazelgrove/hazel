@@ -50,6 +50,8 @@ if (typeof document === "undefined") {
 // js_of_ocaml captures this one too. It never answers: a test reads what was
 // asked from WorkerClient.latest_request.
 globalThis.Worker ??= class Worker { postMessage() {} terminate() {} };
+// Captured at bundle load. The import test delivers the read result itself.
+globalThis.FileReader ??= class FileReader { readAsText() {} };
 if (typeof IDBKeyRange === "undefined") {
   globalThis.IDBKeyRange = {
     only: v => ({lower: v, upper: v}),

@@ -1411,13 +1411,22 @@ let pending_reply = () =>
       );
       scheduled := [];
     };
-    Page.Store.phase := Reading;
+    send(Globals(SetMetaDown(true)));
+    send(Globals(InitImportAll(Js_of_ocaml.Js.Unsafe.obj([||]))));
+    let held = page^.current.current.globals.live.meta_down;
     fire^();
     check_queue([]);
     reported("export file", () =>
       send(Globals(FinishImportAll(Some("{"))))
     );
     check_queue([dispatch]);
+    check(bool, "released Meta on entering the inert page", false, held);
+    check(
+      bool,
+      "still released after rejection without a keyup",
+      false,
+      page^.current.current.globals.live.meta_down,
+    );
     let start = Globals.Update.FinishImportAll(Some(file));
     let finish = ok => {
       check_queue([ImportFinished(ok)]);
