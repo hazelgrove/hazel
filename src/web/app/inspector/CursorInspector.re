@@ -1340,15 +1340,15 @@ let along_view = ({ user_term, ctx, _ }: Info.pat): list(Node.t) => {
     let* { name, _ } = Ctx.lookup_var(ctx, x);
     let+ { path, declared_at } =
       Typ.type_along(ctx, Typ.temp(Var(name)), x);
-    let hides =
+    let shadows =
       Option.is_some(Ctx.lookup_tvar_as_written(ctx, x))
-        ? [text(", hiding the earlier type "), code(x)] : [];
+        ? [text(", shadowing the earlier type "), code(x)] : [];
     switch (declared_at) {
     | None => [
         text("; may bring a type "),
         code(x),
         text(" along"),
-        ...hides,
+        ...shadows,
       ]
     | Some(_) =>
       let has_constructors =
@@ -1357,7 +1357,7 @@ let along_view = ({ user_term, ctx, _ }: Info.pat): list(Node.t) => {
         text("; brings its type "),
         code(x),
         text(" along" ++ (has_constructors ? ", no constructors" : "")),
-        ...hides,
+        ...shadows,
       ];
     };
   };

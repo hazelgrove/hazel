@@ -718,7 +718,7 @@ let brought_types =
           ("module P¦P : { type PP } = { type PP = Int } in 1", "along"),
           (
             "type PP = Bool in module P¦P = { type PP = Int } in 1",
-            "; brings its type PP along , hiding the earlier type PP",
+            "; brings its type PP along , shadowing the earlier type PP",
           ),
           (
             "module P¦P = { type PP = Non + Som(Int) } in 1",

@@ -5003,12 +5003,14 @@ module M : {} = {} in
 
 # Type members in a signature are checked #
 module M : {
-  type T = Int;
-  let x : T
+  type M = Int;
+  let x : M
 } = {
-  type T = Int;
+  type M = Int;
   let x = 4
 } in
+# A module brings the type of its own name along: M is short for M.M #
+let four : M = M.x in
 
 # Nested module declared in a signature #
 module Outer : {
@@ -5229,14 +5231,16 @@ test Geometry.add(p, Geometry.add(p, Geometry.origin)) == (6, 8) end;
 
 # A module can define a sum type. Its constructors are members too. #
 module Shape = {
-  type T = + Circle(Int) + Rect(Int, Int);
-  let area(s : T) =
+  type Shape = + Circle(Int) + Rect(Int, Int);
+  let area(s : Shape) =
     case s
     | Circle(r) => 3 * r * r
     | Rect(w, h) => w * h
     end
 } in
-let s : Shape.T = Shape.Rect(2, 5) in
+# A module brings the type of its own name along, so Shape is short for #
+# Shape.Shape. #
+let s : Shape = Shape.Rect(2, 5) in
 test Shape.area(s) == 10 end;
 
 # Modules can be nested. #

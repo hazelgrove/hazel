@@ -248,19 +248,19 @@ let uses = (scope): list(use) => {
         @ Option.value_map(inside, ~default=[], ~f=through(~head, at));
       },
     );
-  /* [hides]: whether a newer module of the name is in the way of the path, though not
+  /* [shadowed]: whether a newer module of the name is in the way of the path, though not
      of the short name. Then there is no path to compare that with. */
-  let rec here = (~hides=false, x, entries) =>
+  let rec here = (~shadowed=false, x, entries) =>
     switch (entries) {
     | [] => None
     | [Type(t), ..._] when String.equal(t.name, x) =>
       Some(use_of(~head=x, ~short=x, ~long=x, Some(t)))
     | [Module(m, members, brings), ...rest] when String.equal(m, x) =>
       switch (brings ? brought(~head=x, ~short=x, x, members) : None) {
-      | Some(use) => hides ? None : Some(use)
-      | None => here(~hides=true, x, rest)
+      | Some(use) => shadowed ? None : Some(use)
+      | None => here(~shadowed=true, x, rest)
       }
-    | [Type(_) | Value(_) | Module(_), ...rest] => here(~hides, x, rest)
+    | [Type(_) | Value(_) | Module(_), ...rest] => here(~shadowed, x, rest)
     };
   List.filter_map(names @ ["T"], ~f=x => here(x, scope))
   @ List.concat_map(names, ~f=x =>
