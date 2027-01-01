@@ -4032,6 +4032,8 @@ let canonical_path = {
             switch (root) {
             | Tuple(es) =>
               temp(Prod(List.map(es, ~f=TupleEntry.map(written))))
+            /* Only tuple roots contain child paths that need canonical
+               names. Other roots can use their own spelling. */
             | _ => typ_of_path(s, Itself(root))
             };
           List.fold_right(steps, ~init=start, ~f=(step, p) =>
