@@ -834,6 +834,7 @@ let tests = (
       "A mixed tuple cast through ? agrees with its annotation and waits for a missing label",
     )
   @ QuickAndSlow.law(
+      ~quick=8,
       ~parts=48,
       ~count=3000,
       "a value cast from type to type",
