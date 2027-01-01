@@ -44,6 +44,78 @@ let same_head_type = ((whole, split, must_refine)) => {
   true;
 };
 
+/* m is a module X beside a list of this element. The element can speak of X or
+   of Y, and neither has a name where the pattern is. */
+let beside_a_module = (~element, pat) => {
+  let hides = name =>
+    "module "
+    ++ name
+    ++ " : S = { type T = Int; let x = 1; let read(n) = n } in ";
+  "type S = { type T; let x : T; let read : T -> Int } in case ("
+  ++ hides("X")
+  ++ hides("Y")
+  ++ "(X, ["
+  ++ element
+  ++ "])) | (m, "
+  ++ pat
+  ++ ") => m.read(x) | _ => 0 end";
+};
+
+/* An x of a list pattern can be read by the module beside the list exactly if it
+   is of that module's hidden type, whether the list is in brackets or split. */
+let hidden_type_is_kept = ((whole, split, element, is_of_m)) => {
+  let refused = pat => {
+    let map = statics(parse_exp(beside_a_module(~element, pat)));
+    List.map(errors(map), ~f=((id, _)) =>
+      switch (Language.Statics.Map.lookup_exp(id, map)) {
+      | Some({ user_term: { term: Var(name), _ }, _ }) => name
+      | Some(_)
+      | None => "not a variable"
+      }
+    );
+  };
+  let expected = is_of_m ? [] : ["x"];
+  List.iter([whole, split], ~f=pat =>
+    check(Alcotest.list(Alcotest.string), pat, expected, refused(pat))
+  );
+  true;
+};
+
+/* A list of these patterns in brackets, and split by :: at random. */
+let in_brackets_and_split = (rs, elems) => {
+  open Test_Evaluator_ListTypes;
+  let split =
+    List.fold_right(elems, ~init="[]", ~f=(p, tail) =>
+      String.equal(tail, "[]") && below(2, rs) == 0
+        ? "[" ++ p ++ "]"
+        : p ++ " :: " ++ (below(2, rs) == 0 ? "(" ++ tail ++ ")" : tail)
+    );
+  ("[" ++ String.concat(~sep=", ", elems) ++ "]", split);
+};
+
+let hidden_list_patterns = rs => {
+  open Test_Evaluator_ListTypes;
+  let is_of_m = below(3, rs) == 0;
+  let hidden = is_of_m ? "X.x" : "Y.x";
+  /* The last one also binds a name that the rest speaks of. */
+  let (head, rest, element) =
+    switch (below(4, rs)) {
+    | 0 => ("x", "_", hidden)
+    | 1 => ("(_, x)", "(1, _)", "(1, " ++ hidden ++ ")")
+    | 2 => ("[x]", "_", "[" ++ hidden ++ "]")
+    | _ => (
+        "((k : { type U = Int }), _, x)",
+        "(_, (_ : k.U), _)",
+        "({ type U = Int }, 1, " ++ hidden ++ ")",
+      )
+    };
+  let wilds = () => List.init(below(3, rs), ~f=_ => "_");
+  let elems =
+    wilds() @ [head] @ wilds() @ (below(2, rs) == 0 ? [rest] : []);
+  let (whole, split) = in_brackets_and_split(rs, elems);
+  (whole, split, element, is_of_m);
+};
+
 let list_patterns = rs => {
   open Test_Evaluator_ListTypes;
   let part = () => fst(literal(random_ty(rs)));
@@ -76,13 +148,8 @@ let list_patterns = rs => {
   let leading = below(2, rs) == 0 ? ["_"] : [];
   let middle = List.init(below(4, rs), ~f=_ => "_");
   let elems = leading @ [head, ...middle @ rest];
-  let split =
-    List.fold_right(elems, ~init="[]", ~f=(p, tail) =>
-      String.equal(tail, "[]") && below(2, rs) == 0
-        ? "[" ++ p ++ "]"
-        : p ++ " :: " ++ (below(2, rs) == 0 ? "(" ++ tail ++ ")" : tail)
-    );
-  ("[" ++ String.concat(~sep=", ", elems) ++ "]", split, must_refine);
+  let (whole, split) = in_brackets_and_split(rs, elems);
+  (whole, split, must_refine);
 };
 
 /* Doubling a chain should not recheck every suffix. Count constructed
@@ -459,6 +526,22 @@ let tests = (
            list_patterns,
          ),
          same_head_type,
-       ),
+       )
+       @ QuickAndSlow.law(
+           ~quick=6,
+           ~count=100,
+           "A list pattern keeps apart the types that two modules hide",
+           QCheck.make(
+             ~print=
+               QCheck.Print.quad(
+                 QCheck.Print.string,
+                 QCheck.Print.string,
+                 QCheck.Print.string,
+                 QCheck.Print.bool,
+               ),
+             hidden_list_patterns,
+           ),
+           hidden_type_is_kept,
+         ),
   ],
 );
