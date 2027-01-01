@@ -95,6 +95,18 @@ let toggles = ((text, start, stop, expected)) => {
 };
 
 let cases = [
+  example("a new hash scans earlier unfinished blocks once", () => {
+    let text = String.concat(List.init(100, ~f=_ => "#(\n")) ++ "1";
+    let z = perform(load(text), [Move(End)]);
+    let copied = Reassociate.comment_bytes^;
+    let scanned = Language.QuotedText.block_bytes^;
+    let after = perform(z, [Insert("#")]);
+    let bytes = Reassociate.comment_bytes^ - copied;
+    let lookahead = Language.QuotedText.block_bytes^ - scanned;
+    check(string, "typed", text ++ "#", source(after));
+    check(bool, "one input", true, bytes <= String.length(text) + 1);
+    check(bool, "linear scan", true, lookahead <= 3 * String.length(text));
+  }),
   example("closing a recovered block releases a multiline literal", () =>
     List.iter(
       ["\"", "`"],

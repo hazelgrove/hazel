@@ -1474,6 +1474,20 @@ let recut_comments = (~root, ~d, work, code, z: t) => {
     ancestors: [],
   };
   let rec search = (~skip=0, z: t, apart, caret, frame) => {
+    /* Until a cut moves, every candidate is a suffix of the same input.
+       Start copying at the first candidate. Keep its pair table and skip
+       intact pieces by the byte lengths that comment_input wrote. */
+    let cursor = ref(None);
+    let input_at = rest =>
+      switch (cursor^) {
+      | Some(input) => input
+      | None =>
+        let input = comment_input(work, rest);
+        if (work != `Row) {
+          cursor := Some(input);
+        };
+        input;
+      };
     let rec find = (start, rest: Segment.t) =>
       switch (rest) {
       | [] => z
@@ -1490,13 +1504,17 @@ let recut_comments = (~root, ~d, work, code, z: t) => {
             && more(tail)
             || work == `Quotes
             && Option.exists(Piece.token_of(p), ~f=Token.is_quote_delim)) {
-          let (input, pairs) = comment_input(work, rest);
+          let (input, pairs) = input_at(rest);
           let first = Language.QuotedText.next(~pairs, input);
           /* An exposed quote without a partner remains a bare tile. */
           Token.is_string_or_comment(first)
             ? replace(start, rest, common_cut((input, pairs), first, rest))
             : find(start + 1, tail);
         } else {
+          Option.iter(cursor^, ~f=((input, _)) =>
+            input.Lexing.lex_curr_pos =
+              input.Lexing.lex_curr_pos + String.length(comment_text(p))
+          );
           find(start + 1, tail);
         };
       }
