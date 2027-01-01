@@ -4383,6 +4383,26 @@ let found_agreement = [
 ];
 
 let found_read_back = [
+  test_case("Both parsers read the printed recursive JSON type", `Quick, () =>
+    check_printed_term(Fresh.Exp.asc(Fresh.Exp.int(1), BuiltinsADT.JSON.t))
+  ),
+  test_case(
+    "Every base name survives as a sum constructor",
+    `Quick,
+    () => {
+      let variants =
+        List.map(BaseAtom.base_typs, ~f=name =>
+          ConstructorMap.Variant(
+            name,
+            ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ()),
+            None,
+          )
+        );
+      check_printed_term(
+        Fresh.Exp.asc(Fresh.Exp.int(1), Fresh.Typ.sum(variants)),
+      );
+    },
+  ),
   /* Singleton TuplePat([p]) prints as `_=p`. */
   menhir_ast_roundtrip_test(
     "TuplePat([EmptyHole]) theorem round-trip",
