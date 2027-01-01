@@ -3235,7 +3235,7 @@ let map_examples = {
               option(string),
               src,
               Some(draw(wrapped)),
-              Option.map(result, ~f=draw),
+              Option.bind(result, ~f=Result.ok) |> Option.map(~f=draw),
             );
           },
         );

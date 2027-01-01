@@ -1052,7 +1052,7 @@ module Transition = (EV: EV_MODE) => {
             expr:
               wrap_expr(
                 ap(
-                  Forward,
+                  dir,
                   d3,
                   /* A single argument is a tuple only if something is written
                      for its label, as in f(_=1). */
@@ -1087,7 +1087,7 @@ module Transition = (EV: EV_MODE) => {
             generated(
               Asc(
                 Ap(
-                  Forward,
+                  dir,
                   d1'' |> fast_copy(Id.mk()),
                   generated(Asc(d2', t1)),
                 )
@@ -1205,31 +1205,28 @@ module Transition = (EV: EV_MODE) => {
                    )
                  });
             switch (builtin(d2')) {
-            | Some(expr) =>
+            | Some(result) =>
+              /* Only a new error belongs to this call. A successful
+                 projection can return a hole from an earlier operation. */
+              let (expr, effects, is_value) =
+                switch (result) {
+                | Ok(expr) => (expr, [], false)
+                | Error(error) => (
+                    dynamic_error_hole(Ap(dir, d1', d2') |> rewrap, error),
+                    [EvaluatorState.RecordError(error)],
+                    true,
+                  )
+                };
               Step({
                 expr,
                 side_effects: [
                   RecordStackFrame(Some(ident), Some(d2'), None),
-                  ...switch (expr.term) {
-                     /* Another builtin, as fst, can pass on an older error. */
-                     | DynamicErrorHole(
-                         {
-                           term: Ap(_, { term: BuiltinFun(name), _ }, _),
-                           _,
-                         },
-                         err,
-                       )
-                         when String.equal(name, ident) => [
-                         RecordError(err),
-                       ]
-                     /* Any other result is none of its errors. */
-                     | _ => []
-                     },
+                  ...effects,
                 ],
                 kind: BuiltinAp(ident),
-                is_value: false,
+                is_value,
                 at: None,
-              })
+              });
             | None => Indet
             };
           }
