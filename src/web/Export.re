@@ -32,7 +32,11 @@ let mk_all = (~core_settings, ~instructor_mode, ~log) => {
       ~default_names=doc_names,
       ~default_current=doc_current,
     );
-  let configuration = ConfigurationMode.StoreConfig.export();
+  /* A stored configuration may contain an unreadable editor. Export the
+     configuration Hazel loads so this submission can be opened again. */
+  let configuration =
+    ConfigurationMode.StoreConfig.load()
+    |> ConfigurationMode.StoreConfig.serialize;
   let tutorial =
     TutorialsMode.Store.export(~settings=core_settings, ~instructor_mode);
   let exercise =
@@ -66,28 +70,45 @@ let import_all =
       ~exercise_specs,
       ~tutorial_lessons,
     ) => {
-  let (all, settings, exercises, tutorial) =
-    read(file, all =>
-      (
-        all,
-        all.settings |> Sexplib.Sexp.of_string |> Settings.Store.t_of_sexp,
-        ExercisesMode.Store.import(all.exercise, ~exercise_specs),
-        all.tutorial
-        |> Sexplib.Sexp.of_string
-        |> TutorialsMode.Store.exercise_export_of_sexp,
-      )
+  let (
+    all,
+    settings,
+    exercises,
+    tutorial,
+    scratch,
+    documentation,
+    configuration,
+  ) =
+    read(
+      file,
+      all => {
+        /* Decode every embedded editor before saving the current page. */
+        let decode = (of_sexp, data) =>
+          data |> Sexplib.Sexp.of_string |> of_sexp;
+        let optional = (of_sexp, data) =>
+          String.is_empty(data) ? None : Some(decode(of_sexp, data));
+        let slides = ScratchMode.Model.persistent_of_sexp;
+        (
+          all,
+          decode(Settings.Store.t_of_sexp, all.settings),
+          ExercisesMode.Store.import(all.exercise, ~exercise_specs),
+          decode(TutorialsMode.Store.exercise_export_of_sexp, all.tutorial),
+          decode(slides, all.scratch),
+          optional(slides, all.documentation),
+          optional(
+            ConfigurationMode.StoreConfig.t_of_sexp,
+            all.configuration,
+          ),
+        );
+      },
     );
   before();
   Settings.Store.save(settings);
   ExplainThisModel.Store.import(all.explainThisModel);
   let instructor_mode = settings.instructor_mode;
-  ScratchMode.Persist.import_all("scratch", all.scratch);
-  if (!String.equal(all.documentation, "")) {
-    ScratchMode.Persist.import_all("doc", all.documentation);
-  };
-  if (!String.equal(all.configuration, "")) {
-    ConfigurationMode.StoreConfig.import(all.configuration);
-  };
+  ScratchMode.Persist.import_all("scratch", scratch);
+  Option.iter(documentation, ~f=ScratchMode.Persist.import_all("doc"));
+  Option.iter(configuration, ~f=ConfigurationMode.StoreConfig.save);
   exercises(~settings, ~instructor_mode);
   TutorialsMode.Store.import(
     ~settings=settings.core,

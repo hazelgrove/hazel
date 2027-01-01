@@ -311,6 +311,19 @@ let untouched_configuration_stays_untouched = () => {
   );
 };
 
+/* The store can still hold unreadable data after the page has loaded defaults. */
+let export_uses_loaded_configuration = () => {
+  HazelDB.kv_clear();
+  leave_out_lessons();
+  HazelDB.kv_save(CM.StoreConfig.key_string, "damaged");
+  check(
+    string,
+    "the new submission contains the configuration in use",
+    CM.StoreConfig.serialize(CM.StoreConfig.default()),
+    export().configuration,
+  );
+};
+
 /* The page save, all store writes and log import must wait for both versions. */
 let incompatible_import =
   TestStore.with_clean_store(() => {
@@ -746,6 +759,11 @@ let tests = (
       "an untouched configuration stays untouched after export + import",
       `Quick,
       untouched_configuration_stays_untouched,
+    ),
+    test_case(
+      "unreadable stored configuration stays out of submissions",
+      `Quick,
+      export_uses_loaded_configuration,
     ),
     test_case(
       "exports require the current version and all fields",
