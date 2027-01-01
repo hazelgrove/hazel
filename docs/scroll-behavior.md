@@ -81,21 +81,20 @@ from mouse position — do not scroll.** Everything else does:
   each action produces smooth line-at-a-time following.
 
 - **Jump commands:** These can move the caret arbitrarily far:
-  - Go-to-definition (`Move(Goal(BindingSiteOfIndicatedVar))`) — F12,
-    Cmd+click, or context menu. Jumps to wherever the indicated variable
+  - Go-to-definition (`Move(Goal(BindingSiteOfIndicatedVar))`) — F12
+    or the context menu. Jumps to wherever the indicated variable
     is bound, which may be hundreds of lines away.
   - Jump to tile (`Move(Goal(TileId(id)))`) — clicking an error in the
-    sidebar, a probe link, or an exercise test result. Jumps to a specific
+    sidebar, a probe link, an exercise test result, or a name with
+    Cmd (Ctrl on PC) held. Jumps to a specific
     syntax node by ID.
   - Next/previous problem (`Move(Goal(NextProblem(Right/Left)))`) — Tab key
     or keyboard shortcuts. Jumps to the nearest problem in the given direction.
 
   Jump commands are the most important case for scroll-to-caret because
-  the destination is often completely off-screen. (Note: Cmd+click first
-  dispatches `Move(Point(_))` to place the caret at the click site, then
-  `Move(Goal(BindingSiteOfIndicatedVar))` to jump. The first action
-  doesn't scroll; the second does — so the viewport follows the jump,
-  not the click.)
+  the destination is often completely off-screen. A modifier-click on a name
+  with a reachable definition jumps straight there. Elsewhere it only
+  places the caret with `Move(Point(_))`, which does not scroll.
 
 - **Editing actions:** Insert, delete, paste, etc. These move the caret
   as a side effect of editing.
