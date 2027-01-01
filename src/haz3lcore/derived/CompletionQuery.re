@@ -362,14 +362,9 @@ let padding =
   /* At the edge of a child the next token is an enclosing delimiter,
      as in `case(0)¦in`. Look through empty holes unless the delimiter
      needs a space even beside a hole. */
-  let rec beside = (dir, rs) =>
-    switch (Relatives.pop(dir, rs)) {
-    | Some((p, rest)) when !word && Piece.is_gap(p) => beside(dir, rest)
-    | Some((p, _)) => Some(p)
-    | None => None
-    };
+  let beside = dir => Relatives.neighbor(~skip_gaps=!word, dir, relatives);
   let before =
-    switch (beside(Left, relatives)) {
+    switch (beside(Left)) {
     | Some(Piece.Secondary(_))
     | None => ""
     | Some(p) =>
@@ -384,7 +379,7 @@ let padding =
       }
     };
   let after =
-    switch (beside(Right, relatives)) {
+    switch (beside(Right)) {
     | Some(Piece.Secondary(_)) =>
       Option.is_some(d.trailing_hole) && word ? " " : ""
     | Some(p) =>

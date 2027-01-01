@@ -16,24 +16,25 @@ let return = (error: Action.Failure.t, z: option(Zipper.t)) =>
   | None => Error(error)
   };
 
+let adjacent_tile = (d, rs) =>
+  Option.bind(Relatives.neighbor(~skip_gaps=true, d, rs), ~f=Piece.is_tile);
+
+let shard_token = t => Tile.token(t, Tile.l_shard(t));
+
 /* When trailing padding separates an inserted delimiter from a
    word, operator or closing bracket on the right (including across gaps,
    which Settle.recut joins symbols across), place that space ahead of
    typing so letters or symbols never merge into the neighbor. */
-let has_merging_right_token = (z: Zipper.t): bool => {
-  let rec go = rs =>
-    switch (Relatives.pop(Right, rs)) {
-    | Some((p, rest)) when Piece.is_gap(p) => go(rest)
-    | Some((Piece.Tile(t), _)) =>
-      let tok = Tile.token(t, Tile.l_shard(t));
+let has_merging_right_token = (z: Zipper.t): bool =>
+  Option.exists(
+    adjacent_tile(Right, z.relatives),
+    ~f=t => {
+      let tok = shard_token(t);
       Token.is_wordish(tok)
       || Token.is_potential_operator(tok)
       || Token.is_closing_bracket(tok);
-    | Some((Piece.Secondary(_) | Piece.Grout(_) | Piece.Projector(_), _))
-    | None => false
-    };
-  go(z.relatives);
-};
+    },
+  );
 
 let prepend_right_space = (z: Zipper.t): (Id.t, Zipper.t) => {
   let id = Id.mk();
@@ -54,30 +55,29 @@ let put_down = (z: Zipper.t, ~root) => {
   /* Keep the target chosen by Tab, and put back the selected text
      before looking at either side of the insertion. */
   let z = Move.unselect_at_focus(z);
-  let token = t => Tile.token(t, Tile.l_shard(t));
-  /* A gap has no text. Relatives.pop also sees a surrounding delimiter. */
-  let rec pad = (d, rs) =>
-    switch (Relatives.pop(d, rs)) {
-    | Some((p, rest)) when Piece.is_gap(p) => pad(d, rest)
-    | Some((Tile(t), _)) =>
-      let (l, r) = d == Left ? (t, target) : (target, t);
-      /* Empty brackets are meant to join, including braces. */
-      !Token.is_opening_bracket(token(l))
-      && SpaceNormalize.needs_space(
-           ~sort_prev=l.sort,
-           ~sort_next=r.sort,
-           token(l),
-           token(r),
-         );
-    | Some((Grout(_) | Secondary(_) | Projector(_), _))
-    | None => false
-    };
-  let space = d => pad(d, z.relatives) ? " " : "";
+  let pad = d =>
+    Option.exists(
+      adjacent_tile(d, z.relatives),
+      ~f=t => {
+        let (l, r) = d == Left ? (t, target) : (target, t);
+        /* Empty brackets are meant to join, including braces. */
+        !Token.is_opening_bracket(shard_token(l))
+        && SpaceNormalize.needs_space(
+             ~sort_prev=l.sort,
+             ~sort_next=r.sort,
+             shard_token(l),
+             shard_token(r),
+           );
+      },
+    );
+  let space = d => pad(d) ? " " : "";
   let after = space(Right);
   let pre_space = after == " " && has_merging_right_token(z);
   let z = pre_space ? snd(prepend_right_space(z)) : z;
   let keys =
-    Token.to_list(space(Left) ++ token(target) ++ (pre_space ? "" : after));
+    Token.to_list(
+      space(Left) ++ shard_token(target) ++ (pre_space ? "" : after),
+    );
   let* z = Settle.type_text(keys, z, ~root);
   /* A blank inserted before the next word goes after the caret. */
   after == "" || pre_space ? Some(z) : Zipper.move(Left, z);
@@ -1106,21 +1106,16 @@ let room_for_operand = (z: Zipper.t) => {
   /* Even without an operand hole, a letter at the landing site must
      start a new token instead of joining a neighboring word or '?'.
      Look across empty gaps, which have zero width in source text. */
-  let rec first_token = (d, rs) =>
-    switch (Relatives.pop(d, rs)) {
-    | Some((p, rest)) when Piece.is_gap(p) => first_token(d, rest)
-    | Some((Tile(t), _)) => Some(Tile.token(t, Tile.l_shard(t)))
-    | Some((Grout(_) | Secondary(_) | Projector(_), _))
-    | None => None
-    };
   let needs_blank = (d, rs) =>
-    switch (first_token(d, rs)) {
-    | Some(text) =>
-      Token.is_potential_operand(text)
-      || !List.is_empty(gap)
-      && CompletionQuery.spaced_delimiter(text)
-    | None => false
-    };
+    Option.exists(
+      adjacent_tile(d, rs),
+      ~f=t => {
+        let text = shard_token(t);
+        Token.is_potential_operand(text)
+        || !List.is_empty(gap)
+        && CompletionQuery.spaced_delimiter(text);
+      },
+    );
   let space = () => Piece.secondary(Secondary.mk_space(Id.mk()));
   if (z.caret != Outer) {
     z;
