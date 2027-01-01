@@ -41,7 +41,8 @@ let info_ids: t => list(Util.Id.t);
 let map_bindings: (t, ~f: (Var.t, t) => 'a) => list('a);
 let bindings: Grammar.pat_t(IdTagged.IdTag.t) => Binding.s;
 /* A position identifies the part matched, including tuple labels.
-   A wildcard or hole occupies a position without binding a name. */
+   A wildcard, hole or constant pattern occupies a position without
+   binding a name. */
 [@deriving eq]
 type position;
 let binding_slots: t => list((position, option(Binding.t)));

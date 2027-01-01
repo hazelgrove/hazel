@@ -4626,6 +4626,24 @@ let rename_and_path_safety_tests = (
         );
       },
     ),
+    test_case(
+      "an empty tuple still claims its label",
+      `Quick,
+      () => {
+        let code = "let f(a=(), x, y) = x in f(a=(), c=1, b=())";
+        expect_failure_mentioning(
+          code,
+          Update(Pattern, "f", "f(b=(), p, q)"),
+          ["tuple labels"],
+          "changing a sibling's label",
+        );
+        check_rendered(
+          "keeping the sibling's label",
+          "let f(a= (), p, q) = p in f(a= (), c=1, b= ())",
+          apply_and_render(code, Update(Pattern, "f", "f(a=(), p, q)")),
+        );
+      },
+    ),
     test_case("a wildcard or hole keeps its argument position", `Quick, () =>
       List.iter(
         ["_", "?"],

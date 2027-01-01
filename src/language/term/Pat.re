@@ -301,6 +301,7 @@ type step =
   | Element(int)
   | Head
   | Tail
+  | Nonbinding
   | Payload;
 
 [@deriving eq]
@@ -312,12 +313,16 @@ let map_slots = (~root, ~descend, ~unnamed, ~f, dp) => {
     | EmptyHole
     | MultiHole(_)
     | Wild => unnamed(at)
+    /* Even an entry that binds nothing can claim a label that would
+       otherwise go to a sibling. Keep it distinct from a wildcard. */
+    | Tuple([])
+    | ListLit([])
     | Invalid(_)
     | Atom(_)
     | LabelLit(_)
     | Qualified(_)
     | Constructor(_)
-    | TypeParams(_) => []
+    | TypeParams(_) => unnamed(descend(at, Nonbinding))
     | Asc(y, _)
     | Parens(y)
     | Projector(_, y) => walk(at, y)
