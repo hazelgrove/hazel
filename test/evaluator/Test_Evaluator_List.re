@@ -102,35 +102,6 @@ module ElementTypes = {
           List(Atom(Int) |> Typ.fresh),
         )
       ),
-      /* A proof of `[1] == [1]` meets a `proof_of` quoting the user's `[1] == [1]`:
-         the proof's lists carry types the quoted ones don't. */
-      test_case("A proof matches its proposition up to list types", `Quick, () =>
-        parse_and_evaluate_test(
-          "true",
-          "theorem t = [1] == [1] in (fun (h : proof_of [1] == [1] end) -> true)(t)",
-        )
-      ),
-      /* Through `?`, the proof meets the `proof_of` cast at runtime: its
-         proposition's lists carry types the quoted ones don't. */
-      test_case(
-        "A proof meets its proposition's cast up to list types", `Quick, () =>
-        check(
-          bool,
-          "the cast is gone",
-          true,
-          switch (
-            parse_and_evaluate(
-              "theorem t = [1] == [1] in let u : ? = t in (fun (p : proof_of [1] == [1] end) -> p)(u)",
-            ).
-              term
-          ) {
-          | ProofObject(_) => true
-          /* Intentionally a wildcard: only a bare proof will do, so any
-             other form fails, a cast around the proof first of all. */
-          | _ => false
-          },
-        )
-      ),
       /* The tail of `[1]` carries `Int`; a `[]` checked against `[?]` does not.
          They are the same term, as induction joining the cases' results needs. */
       test_case(

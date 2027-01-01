@@ -115,6 +115,7 @@ let hole = (x: Any.t): Any.t =>
   /* As the item that stands for the rest of them: see [sequence]. */
   | Mod(_) => Mod(IdTagged.fresh(Invalid(flat_ellipses): Mod.term))
   | Sig(_) => Sig(IdTagged.fresh(Invalid(flat_ellipses): Sig.term))
+  | Hyp(_) => Hyp(IdTagged.fresh(Var(flat_ellipses): Hyp.term))
   | MPat(_) => MPat(IdTagged.fresh(Var(flat_ellipses): MPat.term))
   | Rul(_) => Rul(IdTagged.fresh(Invalid(flat_ellipses): Rul.term))
   | Drv(_)
@@ -151,6 +152,7 @@ let layer = (root, f: Any.t => Any.t) => {
     ~f_tpat=visit(x => TPat(x), x => Option.value_exn(Any.is_tpat(x))),
     ~f_mod=visit(x => Mod(x), x => Option.value_exn(Any.is_mod(x))),
     ~f_sig=visit(x => Sig(x), x => Option.value_exn(Any.is_sig(x))),
+    ~f_hyp=visit(x => Hyp(x), x => Option.value_exn(Any.is_hyp(x))),
     ~f_mpat=visit(x => MPat(x), x => Option.value_exn(Any.is_mpat(x))),
     ~f_rul=visit(x => Rul(x), x => Option.value_exn(Any.is_rul(x))),
     ~f_label=visit(x => Label(x), x => Option.value_exn(Any.is_label(x))),
@@ -166,8 +168,44 @@ type cleanup =
   | HideImplicit;
 let cleanup_for = show => show ? ShowImplicit : HideImplicit;
 
-/* Values have no source syntax for closures and errors. Keep their usual
-   probe names. Projectors and casts don't appear in samples. */
+/* The value in a failed operation can be elsewhere in the sample too, where
+   nothing is wrong with it: in the operation it gets ids of its own. */
+let own_error_ids = (e: Exp.t): Exp.t => {
+  let f_exp = (continue, e: Exp.t) =>
+    switch (e.term) {
+    | DynamicErrorHole(operation, error) =>
+      let operation = Exp.replace_all_ids(operation);
+      let operation =
+        switch (operation.term) {
+        /* A call is written with the builtin's name, not as a function value. */
+        | Ap(way, { term: BuiltinFun(name), _ } as fn, arg) => {
+            ...operation,
+            term: (
+              Ap(
+                way,
+                {
+                  ...fn,
+                  term: Var(name),
+                },
+                arg,
+              ): Exp.term
+            ),
+          }
+        /* An operator has no name to print. */
+        | _ => operation
+        };
+      {
+        ...e,
+        term: DynamicErrorHole(operation, error),
+      };
+    /* Nothing else is such an operation. */
+    | _ => continue(e)
+    };
+  Exp.map_term(~f_exp, e);
+};
+
+/* Values have no source syntax for closures. Keep their usual probe names. An
+   error stays around its operation, so that a view can mark that. Projectors and casts don't appear in samples. */
 let rec value = (cleanup, e: Exp.t): Exp.t =>
   switch (cleanup) {
   | Syntax => e
@@ -184,8 +222,7 @@ and visible = (cleanup, e: Exp.t): Exp.t =>
   | Fun(_, _, _, name) =>
     Exp.fresh(Var("<" ++ Option.value(name, ~default="function") ++ ">"))
   | BuiltinFun(name) => Exp.fresh(Var("<" ++ name ++ ">"))
-  | DynamicErrorHole(_, error) =>
-    Exp.fresh(Invalid("<" ++ InvalidOperationError.show(error) ++ ">"))
+  | DynamicErrorHole(_) => own_error_ids(e)
   | DrvQuote(_) => Exp.fresh(Var("<drv term>"))
   /* These types are evaluation metadata. They can be much larger than the
      value, and are never printed. */
@@ -220,7 +257,6 @@ and visible = (cleanup, e: Exp.t): Exp.t =>
   | TypFun(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -267,21 +303,25 @@ let guard = limit => {
    the regular walk so binders, variant names and pieces count too. */
 let rec check_syntax = (check, node: Any.t) => {
   check();
+  let simple = ty =>
+    switch (Typ.written_term(ty)) {
+    | List(_)
+    | Arrow(_)
+    | TypTuple(_)
+    | TypParamAp(_)
+    | ProdExtension(_)
+    | Parens(_)
+    | Projector(_)
+    | Atom(_)
+    | Label(_)
+    | Deferral
+    | DrvQuoteTy(_)
+    | Var(_) => true
+    /* Other forms need the full syntax walk to count binders, labels and pieces. */
+    | _ => false
+    };
   switch (node) {
-  | Typ(
-      {
-        term:
-          List(_) | Arrow(_) | TypTuple(_) | TypParamAp(_) | ProdExtension(_) |
-          Parens(_) |
-          Projector(_) |
-          Atom(_) |
-          Label(_) |
-          Deferral |
-          DrvQuoteTy(_) |
-          Var(_),
-        _,
-      } as t,
-    ) =>
+  | Typ(t) when simple(t) =>
     List.iter(TypWalk.parts(t), ~f=t => check_syntax(check, Typ(t)))
   | _ =>
     ignore(
@@ -312,6 +352,7 @@ let prepare = (~cleanup, ~check, ~syntax, node) => {
     ~f_tpat=step,
     ~f_mod=step,
     ~f_mpat=step,
+    ~f_hyp=step,
     ~f_sig=step,
     ~f_rul=step,
     ~f_label=
@@ -465,48 +506,63 @@ let sequence = (limit, node: Any.t): option(sequence) => {
         }),
       s => Unlabeled(p(s)),
     )
-  | Typ({ term: Prod(xs), annotation }) =>
-    make(
-      ~least=1,
-      xs,
-      ys =>
-        Typ({
-          term: Prod(ys),
-          annotation: ann(annotation),
-        }),
-      s => Unlabeled(t(s)),
-    )
-  | Typ({ term: TypTuple(xs), annotation }) =>
-    make(
-      ~least=1,
-      xs,
-      ys =>
-        Typ({
-          term: TypTuple(ys),
-          annotation: ann(annotation),
-        }),
-      t,
-    )
-  | Typ({ term: Sum(xs), annotation }) =>
-    make(
-      xs,
-      ys =>
-        Typ({
-          term: Sum(ys),
-          annotation: ann(annotation),
-        }),
-      s => ConstructorMap.Variant(s, ConstructorMap.empty_variant_ann, None),
-    )
-  | Typ({ term: Sig(xs), annotation }) =>
-    make(
-      xs,
-      ys =>
-        Typ({
-          term: Sig(ys),
-          annotation: ann(annotation),
-        }),
-      s => IdTagged.fresh(Invalid(s): Sig.term),
-    )
+  | Typ(ty) =>
+    let annotation = Grammar.written(ty).annotation;
+    switch (Typ.written_term(ty)) {
+    | Prod(xs) =>
+      make(
+        ~least=1,
+        xs,
+        ys =>
+          Typ(
+            Grammar.typ({
+              term: Prod(ys),
+              annotation: ann(annotation),
+            }),
+          ),
+        s => Unlabeled(t(s)),
+      )
+    | TypTuple(xs) =>
+      make(
+        ~least=1,
+        xs,
+        ys =>
+          Typ(
+            Grammar.typ({
+              term: TypTuple(ys),
+              annotation: ann(annotation),
+            }),
+          ),
+        t,
+      )
+    | Sum(xs) =>
+      make(
+        xs,
+        ys =>
+          Typ(
+            Grammar.typ({
+              term: Sum(ys),
+              annotation: ann(annotation),
+            }),
+          ),
+        s =>
+          ConstructorMap.Variant(s, ConstructorMap.empty_variant_ann, None),
+      )
+    | Sig(sig_) =>
+      make(
+        Sig.items(sig_),
+        ys =>
+          Typ(
+            Grammar.typ({
+              term: Sig(Open(ys)),
+              annotation: ann(annotation),
+            }),
+          ),
+        s => IdTagged.fresh(Invalid(s): Sig.term),
+      )
+    /* Only the collections above can be shortened by omitting entries. */
+    | _ => None
+    };
   | Exp({ term: Module(xs), annotation }) =>
     make(
       xs,
@@ -643,6 +699,19 @@ let token = (node: Any.t): option((string, int => Any.t)) => {
       Some((text, (width => var(shorten_number(~width, text)))));
     };
   switch (node) {
+  /* An operation without a result shows whole, or else what went wrong. */
+  | Exp({ term: DynamicErrorHole(operation, error), _ }) =>
+    let words =
+      switch (operation.term) {
+      | Invalid(cut) => cut
+      /* What fails is an operation, no such token of ours. */
+      | _ => InvalidOperationError.short_msg(error)
+      };
+    let cut = (w): Any.t => {
+      let words = columns(words) <= w ? words : prefix(w, words);
+      Exp(Exp.fresh(DynamicErrorHole(Exp.fresh(Invalid(words)), error)));
+    };
+    Some((words, cut));
   | Exp({ term: Atom(a), _ }) =>
     atom(exp, a => Exp(Exp.fresh(Atom(a))), a)
   | Pat({ term: Atom(a), _ }) =>
@@ -659,8 +728,13 @@ let token = (node: Any.t): option((string, int => Any.t)) => {
   | Exp({ term: Undefined, _ }) => cut(exp, Token.undefined)
   | Pat({ term: Var(s) | Constructor(s, _) | LabelLit(s), _ }) =>
     cut(pat, s)
-  | Typ({ term: Var(x), _ }) => cut(typ, TyVar.written(x))
-  | Typ({ term: Label(s), _ }) => cut(typ, s)
+  | Typ(ty) =>
+    switch (Typ.written_term(ty)) {
+    | Var(x) => cut(typ, TyVar.written(x))
+    | Label(s) => cut(typ, s)
+    /* Only names and labels supply a single string to truncate. */
+    | _ => None
+    }
   | TPat({ term: Var(x), _ }) =>
     cut(
       s => TPat(TPat.fresh(Var(TyVar.of_written(s)))),
@@ -689,7 +763,7 @@ let batch_first = (~cleanup, node: Any.t) =>
    overestimate at a larger budget must not discard a fitting prefix. */
 let batch = (~cleanup, room, budget, width, offer, count, build) => {
   let trial = n =>
-    switch (whole(~cleanup, room, build(n, true))) {
+    switch (whole(~cleanup, room, build(n))) {
     | None => None
     | Some(x) =>
       let fits = Option.is_some(offer(x));
@@ -724,7 +798,7 @@ let batch = (~cleanup, room, budget, width, offer, count, build) => {
       /* A quoted prefix can say more than the final count. Give its token
          the same credit as any other slot, then print it in context. */
       if (n == count - 1 && w < budget) {
-        switch (whole(~cleanup, room, build(count, true))) {
+        switch (whole(~cleanup, room, build(count))) {
         | Some(Exp({ term: ListLit((xs, ty)), _ } as list)) =>
           switch (List.rev(xs)) {
           | [{ term: Atom(String(_)), _ } as last, ...rest] =>
@@ -827,9 +901,27 @@ let group = (~cleanup, ~first, ~enclosed, room, budget, width, node, offer) => {
     };
   };
 
-  switch (sequence(room, node), first) {
-  | (None, _) => (false, trial(~complete=true, node))
-  | (Some({ count, even, numbered, _ } as seq), None) =>
+  switch (sequence(room, node), first, Any.is_module_or_sig(node)) {
+  | (None, _, _)
+  /* A single declaration has no following items to elide. Its name
+     and body can take the remaining space like any other slots. */
+  | (Some({ count: 1, _ }), _, true) => (
+      false,
+      trial(~complete=true, node),
+    )
+  /* A run of declarations keeps a prefix of whole items. Opening
+     individual slots would produce a row of identical ellipses, or a
+     declaration with just its type missing. */
+  | (Some({ count, build, _ }), _, true) =>
+    if (count == 0
+        || !
+             batch(~cleanup, room, budget, width, offer, count, n =>
+               build(n, false)
+             )) {
+      ignore(offer(build(0, false)));
+    };
+    (false, None);
+  | (Some({ count, even, numbered, _ } as seq), None, _) =>
     let cap = min(count, room);
     /* Like the list fallback, try bare marks if the reservations
        themselves would displace the first item. */
@@ -848,13 +940,15 @@ let group = (~cleanup, ~first, ~enclosed, room, budget, width, node, offer) => {
       )
     | _ => (even, found)
     };
-  | (Some({ count, build, _ }), Some(first)) =>
+  | (Some({ count, build, _ }), Some(first), _) =>
     let count_only = () =>
       switch (trial(build(0, true))) {
       | Some(_) as yes => yes
       | None => trial(build(0, false))
       };
-    if (batch(~cleanup, room, budget, width, offer, count, build)) {
+    if (batch(~cleanup, room, budget, width, offer, count, n =>
+          build(n, true)
+        )) {
       (false, None);
     } else {
       /* The first item failed whole. For a record try the smallest field
@@ -951,12 +1045,24 @@ let shorten = (~show_implicit_quantifiers=true, ~render, available, root) => {
           cleanup,
           Poly.(cleanup != Syntax) ? Pat(pattern(p)) : original,
         )
+      | Mod(item) => (cleanup, Mod(Mod.module_item_as_written(item)))
+      /* The last member can force a binder around the whole signature
+         to name an outer T apart from its own T. Guard the scope before
+         choosing names. If it is too large even for this trial, mark
+         the scope as a whole instead of guessing the spelling of a prefix. */
+      | Typ(t) when Poly.(cleanup != Syntax) && TermBase.holds_other_terms(t) => (
+          Syntax,
+          switch (whole(~cleanup=Syntax, limit, original)) {
+          | None => hole(original)
+          | Some(_) => Typ(Typ.written_apart(Typ.cut_to_show(t)))
+          },
+        )
       | Typ(_) => (Syntax, original)
       | TPat(_)
       | Rul(_)
       | Drv(_)
-      | Mod(_)
       | Sig(_)
+      | Hyp(_)
       | MPat(_)
       | Label(_)
       | Any(_) => (cleanup, original)
@@ -1057,13 +1163,23 @@ let shorten = (~show_implicit_quantifiers=true, ~render, available, root) => {
                       credit,
                     )) {
                 remaining := 0;
-                /* A list prefix, like a cut token, can spend unused room.
+                /* A sequence prefix, like a cut token, can spend unused room.
                    Credit the columns it took in this very context. */
                 let retry =
                   switch (slot.shown) {
                   /* Leave an opened field to its own pending retries. */
-                  | Exp({ term: ListLit(_), _ }) =>
+                  | Exp({ term: ListLit(_) | Tuple(_) | Module(_), _ })
+                  | Pat({ term: ListLit(_) | Tuple(_), _ }) =>
                     phys_equal(pending, cut_short^)
+                  | Typ(ty) =>
+                    switch (Typ.written_term(ty)) {
+                    | Prod(_)
+                    | TypTuple(_)
+                    | Sum(_)
+                    | Sig(_) => phys_equal(pending, cut_short^)
+                    /* Without a collection to reopen, retry only a token. */
+                    | _ => Option.is_some(token(slot.shown))
+                    }
                   | x => Option.is_some(token(x))
                   };
                 if (budget < limit && retry) {
@@ -1134,11 +1250,13 @@ let abbreviate_exp = (~show_implicit_quantifiers=?, ~render, ~available=12, e) =
     );
   (as_exp(x), seg, w);
 };
+[@for_tests]
 let abbreviate_pat = (~render, ~available=12, p) => {
   let (x, _, w) =
     shorten(~render=x => render(as_pat(x)), available, Pat(p));
   (as_pat(x), w);
 };
+[@for_tests]
 let abbreviate_typ = (~render, ~available=12, t) => {
   let (x, _, w) =
     shorten(~render=x => render(as_typ(x)), available, Typ(t));

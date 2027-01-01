@@ -42,21 +42,29 @@ let testable_as_shown =
   );
 
 /* As the laws compare */
-let check_runs = (~on_compared=?, ~require_comparison, ~may_diverge, runs) =>
+let check_runs =
+    (~on_limit=?, ~on_compared=?, ~require_comparison, ~may_diverge, runs) =>
   Test_Evaluator_Properties.check_incremental_runs(
     ~step_limit=100_000,
     ~same=Alcotest.equal(testable_as_shown),
     ~msg="Incremental eval and fresh eval agree",
     ~require_comparison,
     ~may_diverge,
+    ~on_limit?,
     ~on_compared?,
     runs,
   );
 
-let edit_law = (~quick, ~count, ~require_comparison, programs, name) => {
-  let compared = QuickAndSlow.aim("compared at least one edit or replay");
+let edit_law =
+    (~quick, ~count, ~slow_programs=?, ~require_comparison, programs, name) => {
+  let limited = QuickAndSlow.aim("runs stopped at the step limit");
+  let compared =
+    QuickAndSlow.aim(
+      ~minimum=count * 9 / 10,
+      "compared at least one edit or replay",
+    );
   let changed = QuickAndSlow.aim(~minimum=10, "edited");
-  let reused = QuickAndSlow.aim(~minimum=1, "reused a result");
+  let reused = QuickAndSlow.aim(~minimum=count / 10, "reused a result");
   /* Arbitrary expressions need not elaborate, let alone exercise these. */
   let aim = QuickAndSlow.aim(~minimum=require_comparison ? 1 : 0);
   let left_out = aim("with a quantifier left out");
@@ -64,21 +72,7 @@ let edit_law = (~quick, ~count, ~require_comparison, programs, name) => {
   let tested = aim("compared a test");
   let hinted = aim("compared one with a hint");
   let repeated = aim("compared one that ran more than once");
-  QuickAndSlow.law(
-    ~quick,
-    ~count,
-    ~aims=[
-      compared,
-      changed,
-      reused,
-      left_out,
-      no_rules,
-      tested,
-      hinted,
-      repeated,
-    ],
-    "Incremental eval agrees with fresh eval after each of a few edits: "
-    ++ name,
+  let cases = programs =>
     QCheck.(
       triple(
         programs,
@@ -106,7 +100,25 @@ let edit_law = (~quick, ~count, ~require_comparison, programs, name) => {
            ProgramEdits.show_probing(before),
            ProgramEdits.show_probing(after),
          )
-       ),
+       );
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    ~slow_cases=?Option.map(slow_programs, ~f=cases),
+    ~aims=[
+      limited,
+      compared,
+      changed,
+      reused,
+      left_out,
+      no_rules,
+      tested,
+      hinted,
+      repeated,
+    ],
+    "Incremental eval agrees with fresh eval after each of a few edits: "
+    ++ name,
+    cases(programs),
     ((exp, edits, (before, after))) => {
       let edited =
         List.folding_map(
@@ -127,6 +139,7 @@ let edit_law = (~quick, ~count, ~require_comparison, programs, name) => {
         states := [(edited, exp, elab, state), ...states^];
       };
       check_runs(
+        ~on_limit=() => QuickAndSlow.reach(limited),
         ~on_compared,
         ~require_comparison,
         ~may_diverge=true,
@@ -167,8 +180,31 @@ let edit_law = (~quick, ~count, ~require_comparison, programs, name) => {
   );
 };
 
-/* Where the program has another term at an id than what the user wrote there:
-   the tuple that closes a module, and a fixpoint. */
+let test_edits_around_signatures = () =>
+  List.iter(
+    [
+      "let x = 1 in type T = { ? } in fun (a:T) -> a",
+      "{ let x = 1; let f = fun (a:{ 0 @@ 2 }) -> a }",
+      "{ let x = 1; type T = { ? }; let x = 5; let f = fun (a:T) -> a }",
+      "module A = { let v = 1 } in module B = A in { let y = 0; type T = { ? } }",
+    ],
+    ~f=src => {
+      let exp = Test_Evaluator_Prelude.parse_exp(src);
+      let edited =
+        Test_Evaluator_Incremental.replace_int_lit(~from=1, ~to_=7, exp);
+      let probes: Test_Evaluator_Prelude.probes = {
+        all: true,
+        own: [],
+      };
+      check_runs(
+        ~require_comparison=true,
+        ~may_diverge=false,
+        [(probes, exp), (probes, edited)],
+      );
+    },
+  );
+
+/* An edit under a module and a fixpoint, with and without probes. */
 let test_other_term_at_id = () =>
   List.iter(
     [
@@ -284,11 +320,23 @@ let test_module_probe_captures = () => {
   );
 };
 
-/* The third law adds module types to these programs. */
-let programs: Programs.options = {
-  ...Programs.running,
-  module_types: false,
-};
+/* Exercise each edit both with aliases declared here (`Qa`) and with
+   paths to type members (`lib.a`). An edit that writes out the type can
+   change which modules the program depends on. */
+let edit_programs = (~module_types, ~shadows, name) =>
+  edit_law(
+    ~quick=1,
+    ~count=400,
+    ~require_comparison=true,
+    Programs.arb({
+      ...Programs.running,
+      size: QuickAndSlow.is_quick_run ? 2 : Programs.running.size,
+      module_types,
+      shadows,
+      stuck: shadows,
+    }),
+    name,
+  );
 
 /* `exp` with the types that `other` has, a program that is the same otherwise */
 let with_types_of = (other: Exp.t, exp: Exp.t): Exp.t => {
@@ -308,8 +356,10 @@ let test_probed_module_is_labeled = () => {
     all: true,
     own: [],
   };
-  let exp = Test_Evaluator_Prelude.parse_exp("{ let a = 7 } : (a=Int)");
-  let other = Test_Evaluator_Prelude.parse_exp("{ let a = 7 } : (b=(a=Int))");
+  let exp =
+    Test_Evaluator_Prelude.parse_exp("{ let a = 7 } : { let a : Int }");
+  let other =
+    Test_Evaluator_Prelude.parse_exp("{ let a = 7 } : (b={ let a : Int })");
   check_runs(
     ~require_comparison=true,
     ~may_diverge=false,
@@ -317,10 +367,9 @@ let test_probed_module_is_labeled = () => {
   );
 };
 
-/* The body of a `let` is evaluated directly under a closure, which gives a
-   function there its values, so it gets none of its own. The sample at the
-   function has the closure all the same (`omitted_closure` in the evaluator), or
-   it would not say what `x` is. The edit puts the function there. */
+/* The body of a `let` evaluates under its environment (`SetEnv`), and a
+   function there gets its own closure so its sample knows what `x` is. The edit
+   puts the function under a second `let`. */
 let test_sampled_function_has_closure = () => {
   let probes: Test_Evaluator_Prelude.probes = {
     all: true,
@@ -420,10 +469,9 @@ let test_ascribed_fixpoint = () => {
   );
 };
 
-/* The written value stays put. Its type changes the cast inside the
-   inserted tuple or the fixpoint around it. Check results and samples
-   after the edit and again after undoing it. */
-let test_edit_lift = () => {
+/* The written value stays put. Check results and samples after editing
+   the type around it and again after undoing the edit. */
+let test_edit_cast = () => {
   let probes: Test_Evaluator_Prelude.probes = {
     all: true,
     own: [],
@@ -439,6 +487,10 @@ let test_edit_lift = () => {
       [(probes, exp), (probes, edited), (probes, exp)],
     );
   };
+  /* The outer cast replaces the type at the inner cast's id without
+     an ascription step there. */
+  edit("(1 : ?) : (%s)", "Float -> Int", "Float -> ?");
+  /* A lift changes the cast inside the tuple or the enclosing fixpoint. */
   edit("type T = + C((a=%s)) in C(fun n -> n)", "?", "? -> Int");
   edit("let f : (a=%s) -> Int = ? in f(fun n -> n)", "? -> ?", "? -> Int");
   edit("let f : %s = fun n -> f in f", "(b=?)", "(a=(b=?))");
@@ -498,54 +550,93 @@ let test_labeled_test = () => {
   );
 };
 
+/* Reuse the same ids and probes when a binder disappears and comes back. */
+let replay_edit = (exp, edits) => {
+  let probes: Test_Evaluator_Prelude.probes = {
+    all: true,
+    own: [],
+  };
+  check_runs(
+    ~require_comparison=true,
+    ~may_diverge=false,
+    List.map([exp, ...edits], ~f=e => (probes, e)),
+  );
+};
+
+let erase_and_fill = () =>
+  List.iter(
+    [
+      "let x = 1 in let y = 2 * 3 in x + 10",
+      "let x = 2 * 3 in x + 1",
+      "(fun x -> x + 1)(2 * 3)",
+      "case [1, 2] | x::rest => rest | [] => [] end",
+      "case 5 | x => x + 1 | _ => 8 end",
+    ],
+    ~f=src => {
+      let exp = Test_Evaluator_Prelude.parse_exp(src);
+      let erased = ProgramEdits.apply(Binder(0, None), exp);
+      let filled = ProgramEdits.apply(Binder(0, Some("edited")), erased);
+      replay_edit(exp, [erased, filled, erased]);
+    },
+  );
+
 let tests = (
   "Evaluator.IncrTypes",
-  edit_law(
-    ~quick=1,
-    ~count=400,
-    ~require_comparison=true,
-    Programs.arb(
-      QuickAndSlow.is_quick_run
-        ? {
-          ...programs,
-          size: 2,
-        }
-        : programs,
-    ),
-    "programs that run",
-  )
-  @ edit_law(
-      ~quick=1,
-      ~count=400,
-      ~require_comparison=true,
-      Programs.arb({
-        ...programs,
-        shadows: true,
-        stuck: true,
-      }),
+  edit_programs(~module_types=false, ~shadows=false, "programs that run")
+  @ edit_programs(
+      ~module_types=false,
+      ~shadows=true,
       "with shadowing and stuck parts",
     )
-  /* An ascription of a module's type reads the module, and one that is written
-     out no longer does. */
-  @ edit_law(
-      ~quick=1,
-      ~count=400,
-      ~require_comparison=true,
-      Programs.arb({
-        ...programs,
-        module_types: true,
-      }),
+  @ edit_programs(
+      ~module_types=true,
+      ~shadows=false,
       "with types of modules",
+    )
+  @ edit_programs(
+      ~module_types=true,
+      ~shadows=true,
+      "with types of modules, shadowing and stuck parts",
     )
   /* Mostly ill typed, with all forms */
   @ edit_law(
       ~quick=10,
       ~count=2000,
+      ~slow_programs=QCheck_Util.arb_exp_full(),
       ~require_comparison=false,
-      QCheck_Util.arb_exp(~minimal_idents=true, 30),
+      QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
       "any expressions",
     )
   @ [
+    Alcotest.test_case(
+      "An edit to a value beside a signature hole",
+      `Quick,
+      test_edits_around_signatures,
+    ),
+    Alcotest.test_case("Erase and fill a binder", `Quick, erase_and_fill),
+    Alcotest.test_case(
+      "A later branch starts matching and the earlier one must wait",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "case 5 + 5 | ? => 1 + 1 | 6 => 2 end",
+          "let f = fun x -> case x | ? => 1 + 1 | 6 => 2 end in f(10) + f(4)",
+          "case (10, 2 * 3) | (?, y) => y + 1 | (6, _) => 2 end",
+        ],
+        ~f=src => {
+          let exp = AtOnce.exp(src);
+          let want =
+            AtOnce.exp(
+              String.substr_replace_first(src, ~pattern="6", ~with_="10"),
+            );
+          let edited =
+            List.init(8, ~f=i => ProgramEdits.apply(Number(i, false), exp))
+            |> List.find_exn(~f=Alcotest.equal(testable_as_shown, want));
+          replay_edit(exp, [edited, exp]);
+        },
+      )
+    ),
     Alcotest.test_case(
       "Editing the pattern can change which arm matches",
       `Quick,
@@ -589,9 +680,9 @@ let tests = (
       test_ascribed_fixpoint,
     ),
     Alcotest.test_case(
-      "Editing the type that gives a value a label",
+      "Editing a cast pushed through parentheses or a lift",
       `Quick,
-      test_edit_lift,
+      test_edit_cast,
     ),
     Alcotest.test_case(
       "The reports of a test that a type gives a label",

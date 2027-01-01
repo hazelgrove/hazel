@@ -3,19 +3,19 @@ open Haz3lcore;
 // TODO Make unified way of using consistent metavariables for syntactic forms
 // TODO Use /tau instead of ty when can do that and still have highlighting work
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type list_examples =
   | Int
   | Tuple
   | Cons1
   | Cons2;
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type typfun_examples =
   | Basic
   | Multi;
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type fun_examples =
   | Basic
   | Wild
@@ -37,7 +37,7 @@ type fun_examples =
   | Ctr
   | Ap;
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type let_examples =
   | Basic
   | Wild
@@ -57,7 +57,7 @@ type let_examples =
   | Ctr
   | Ap;
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type numeric_bin_op_examples =
   | Plus
   | Minus
@@ -75,7 +75,7 @@ type numeric_bin_op_examples =
   | GreaterThanEqualEqual
   | GreaterThanEqualFalse;
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type example_id =
   | RecTyp
   | RecTypFunction
@@ -100,7 +100,6 @@ type example_id =
   | TupleExtension3
   | Let(let_examples)
   | Theorem
-  | ProofOf
   | Forall
   | Yes
   | UseExp1
@@ -159,10 +158,13 @@ type example_id =
   | ModType1
   | Sig1
   | SigLet1
+  | SigTypeAbstract1
   | SigType1
   | SigModule1
   | ModuleKeyword1
-  | ModuleKeywordDecl1;
+  | ModuleKeywordDecl1
+  | ModuleDotTyp1
+  | ModuleDotExp1;
 
 /* No deriving: nothing serializes an `example`, `form` or `group`. Only the id
    enums need serializers, because `ExplainThisModel.t` is what `Store`
@@ -171,6 +173,13 @@ type example_id =
 type example = {
   sub_id: example_id,
   term: [@sexp.opaque] [@yojson.opaque] [@opaque] Lazy.t(Segment.t),
+  /* Markdown. All Hazel code in it (values, expressions, variables, labels,
+     types, constructors, operators, keywords named as such) is in backticks,
+     so a reader can tell it from the English around it. This holds for a
+     form's `explanation` too.
+
+     Test_ExplainThis holds the program to what the caption says, by the words
+     it says it in (see `program_faults` there). */
   message: string,
 };
 
@@ -230,7 +239,6 @@ type form_id =
   | LetExp(pat_sub_form_id)
   | FixExp(pat_sub_form_id)
   | TheoremExp
-  | ProofObjectExp
   | TypFunApExp
   | FunApExp
   | ConApExp
@@ -297,7 +305,6 @@ type form_id =
   | DotTyp
   | Label
   | ForallExp
-  | ProofOfTyp
   | LabelledSumTyp
   | SumTypUnaryConstructorDef
   | SumTypNullaryConstructorDef
@@ -319,10 +326,15 @@ type form_id =
   | ModTypeDecl
   | SigTyp
   | SigLetDecl
+  | SigTypeAbstractDecl
   | SigTypeDecl
   | SigModuleDecl
   | ModuleKeywordExp
-  | ModuleKeywordDecl;
+  | ModuleKeywordDecl
+  | ModuleRefTyp
+  | ModuleDotTyp
+  | ModuleMember
+  | ModuleDotExp;
 
 type form = {
   id: form_id,
@@ -391,12 +403,13 @@ module Simple = {
 
   let mk_2 =
       (
+        ~first=Example.exp,
         (n1: string, id_1: Id.t),
         (n2: string, id_2: Id.t),
         mk_form: (Piece.t, Piece.t) => Segment.t,
       )
       : (Segment.t, list((Id.t, Id.t))) => {
-    let (p1, p2) = (Example.exp(n1), Example.exp(n2));
+    let (p1, p2) = (first(n1), Example.exp(n2));
     (mk_form(p1, p2), [(Piece.id(p1), id_1), (Piece.id(p2), id_2)]);
   };
 };

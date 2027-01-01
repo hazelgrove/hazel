@@ -32,6 +32,9 @@ let upat_to_info_map:
     Map.t
   ) =>
   (Info.pat, Pat.t, Map.t);
+/* Coverage of the values of a type, normalized, by patterns analyzed at it. */
+let check_coverage:
+  (~ctx: Ctx.t, Typ.t, list(Info.pat)) => Coverage.CheckMatrix.t;
 let utyp_to_info_map:
   (
     ~ctx: Ctx.t,
@@ -50,3 +53,20 @@ let mk:
     Exp.t
   ) =>
   (Map.t, Exp.t);
+
+/* One full analysis without consulting or populating the program memo. */
+let whole:
+  (~ana: Typ.t=?, ~probe_ids: Util.Id.Map.t(unit)=?, Ctx.t, Exp.t) =>
+  (Map.t, Exp.t);
+
+/* The immediately preceding completed walk is the sole candidate for reuse. */
+type cache;
+let incremental:
+  (
+    ~ana: Typ.t=?,
+    ~probe_ids: Util.Id.Map.t(unit)=?,
+    ~previous: option(cache),
+    Ctx.t,
+    Exp.t
+  ) =>
+  (Map.t, Exp.t, cache);

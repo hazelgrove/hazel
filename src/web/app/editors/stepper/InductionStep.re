@@ -49,6 +49,7 @@ let init = (~exp: option(Exp.t)=?, ()) => {
         Editor.Model.mk(
           Zipper.unzip(
             ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
               ~settings=ExpToSegment.Settings.editable(~inline=true),
               e,
             )
@@ -122,6 +123,19 @@ module F =
     };
   };
 
+  let drop_caches = (model: model): model => {
+    scrut: CodeEditable.Model.drop_caches(model.scrut),
+    cases: List.map(~f=InductionCase.drop_caches, model.cases),
+    elab_scrut_raw: Calc.Pending,
+    elab_scrut_sub: Calc.Pending,
+    scrut_ty: Calc.Pending,
+    scrut_co_ctx: Calc.Pending,
+    result: Calc.Pending,
+    join_exp: Calc.Pending,
+    is_exhaustive: Calc.Pending,
+    validity: Calc.Pending,
+  };
+
   let update = (~settings: Settings.t, action: action, model: model) => {
     Updated.(
       switch (action) {
@@ -155,6 +169,10 @@ module F =
           {
             ...model,
             cases: new_cases,
+            /* The cases that are left have not changed, so nothing else would
+               ask for these again. */
+            is_exhaustive: Calc.Pending,
+            validity: Calc.Pending,
           }
           |> return
         | None => model |> raise_invalid_action
@@ -229,7 +247,7 @@ module F =
         };
       Calc.set(self_co_ctx, scrut_co_ctx);
     };
-    let (cases, constraints, validities) =
+    let (cases, pattern_infos, validities) =
       List.map(
         ~f=
           InductionCase.calculate(
@@ -272,14 +290,16 @@ module F =
     let is_exhaustive =
       is_exhaustive
       |> {
-        let.calc constraints = Calc.combine_list(constraints)
+        let.calc pattern_infos = Calc.combine_list(pattern_infos)
         and.calc ctx = ctx
         and.calc scrut_ty = scrut_ty;
-        let constraints = List.filter_opt(constraints);
+        /* as the patterns were read (InductionCase), a `3` as a Float too */
+        let ctx = SemanticCtx.ctx_for_new_term(ctx);
         Poly.equal(
-          Coverage.check(
-            constraints,
-            Typ.normalize(SemanticCtx.get_ctx(ctx), scrut_ty),
+          Statics.check_coverage(
+            ~ctx,
+            Typ.normalize(ctx, scrut_ty),
+            List.filter_opt(pattern_infos),
           ).
             exhaustiveness,
           Exhaustive,

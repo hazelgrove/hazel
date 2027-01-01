@@ -64,6 +64,11 @@ let page: Js.Unsafe.any =
       sample.getBoundingClientRect = () => ({left:box.sampleX-left,right:box.sampleX-left+30});
       box.focused=false;
       const probe = {focus(){box.focused = true}};
+      const step = {scrollIntoView(){++box.shown}};
+      box.shown=0;
+      const drawer = {querySelectorAll:s => s === ".step-display"
+        ? {length:2, item:i => i === 1 ? step : null} : {length:0}};
+      box.ruler = {isConnected:true, closest:s => s === ".steps-drawer" ? drawer : null};
       const query = s => {
         if (s.includes("indicated-sample"))
           return !s.includes(":focus") || box.focused ? sample : null;
@@ -94,7 +99,8 @@ let page: Js.Unsafe.any =
           ++caret.plays;
         };
       }
-      return {main, box, caret, query};
+      const all = s => s === ".steps-drawer > .drawer-height" ? {length:1, item:()=>box.ruler} : {length:0};
+      return {main, box, caret, query, all};
     })|},
   );
 
@@ -117,6 +123,7 @@ let with_elements = (~glide, f) => {
         ),
       ),
       ("querySelector", Js.Unsafe.get(p, "query")),
+      ("querySelectorAll", Js.Unsafe.get(p, "all")),
     ],
     () =>
     FakePage.with_props(
@@ -152,6 +159,7 @@ let editor =
 let render =
     (
       ~reveal=false,
+      ~step=?,
       ~restore=?,
       ~animate=false,
       ~follow_rows=((), ()) => (),
@@ -166,7 +174,10 @@ let render =
       },
     ~cells=[],
     ~editor=Lazy.force(editor),
-    ~reveal,
+    ~reveal=
+      reveal
+        ? Some(JsUtil.scroll_cursor_into_view_if_needed)
+        : Option.map(step, ~f=Web.Drawer.follow_last_step),
     ~restore=
       Option.map(restore, ~f=(top, ()) => JsUtil.set_main_scroll_top(top)),
     ~animate,
@@ -556,10 +567,300 @@ let law =
     )
   );
 
+/* Take the same first step as the drawer. Its own cell supplies the
+   scroll destination, even when several editors are visible. */
+let step_request = () => {
+  let z = Test_ProbeSteps.parsed();
+  module D = Test_LiveDrawers.Drawn;
+  let ce = D.show(Test_ProbeSteps.span(z), D.start(z));
+  let step =
+    Web.CellEditor.Update.update(
+      ~settings=D.settings,
+      ResultAction(ProbeStepperAction(StepForward(0))),
+      ce,
+    );
+  switch (step.scroll, ce.editor.editor.syntax.drawers.steps) {
+  | (NewStep(owner), Some(d)) =>
+    check(
+      bool,
+      "the opening that took the step",
+      true,
+      Haz3lcore.CachedSyntax.equal_owner(owner, d.owner),
+    );
+    owner;
+  | _ => fail("no scroll request for an open stepper")
+  };
+};
+
+/* The same box can switch calls while a step is waiting for layout.
+   The old step must never scroll the new call into view. */
+let step_scroll = () => {
+  let first = step_request();
+  let second = step_request();
+  on_page((_, box, _) => {
+    let el = Js.Unsafe.get(box, "ruler");
+    let show = owner =>
+      Web.Drawer.watch(
+        ~owner,
+        ~height=rh,
+        ~report=(_, _) => Ui_effect.Ignore,
+        el,
+      );
+    let count = () => Js.Unsafe.get(box, "shown");
+    Exn.protect(
+      ~finally=() => Web.Drawer.unwatch(el),
+      ~f=
+        () => {
+          show(first);
+          render(~step=first, "first");
+          check(int, "wait for layout", 0, count());
+          show(second);
+          FakePage.layout();
+          check(int, "a different call in the same box", 0, count());
+          render(~step=second, "first");
+          render("other");
+          FakePage.layout();
+          check(int, "a different cell", 0, count());
+          render(~step=second, "other");
+          render(~step=second, "other");
+          FakePage.layout();
+          check(int, "only the current step, once", 1, count());
+        },
+    );
+  });
+};
+
+module Breadcrumbs = {
+  let show =
+      (
+        page: Web.Page.Model.t,
+        ~index=(-1),
+        ~info_map=Haz3lcore.Id.Map.empty,
+        call_stack,
+      ) => {
+    let r = Haz3lcore.Refractors.init;
+    Web.SampleFocusBar.view(
+      ~globals={
+        ...page.globals,
+        inject_global: _ => Ui_effect.Ignore,
+      },
+      ~refractors={
+        ...r,
+        sample_focus: {
+          ...r.sample_focus,
+          call_stack,
+          index,
+        },
+      },
+      ~info_map,
+      ~indicated_id=None,
+      ~scoped=false,
+    );
+  };
+
+  let with_bar = (test, ()) => {
+    let page = Test_Undo.mk_model().current;
+    let bar =
+      Js.Unsafe.eval_string(
+        {|({getBoundingClientRect(){return {width:this.width,height:32}}})|},
+      );
+    let resize = width => {
+      Js.Unsafe.set(bar, "width", width);
+      FakePage.layout(~resized=[bar], ());
+    };
+    Exn.protect(
+      ~f=
+        () =>
+          FakePage.with_props(
+            FakePage.document(),
+            [
+              (
+                "getElementById",
+                Js.Unsafe.inject(Js.wrap_callback(_ => bar)),
+              ),
+            ],
+            () => {
+              JsUtil.setup_focus_bar_scroll_compensation();
+              test(page, resize);
+            },
+          ),
+      ~finally=
+        () => {
+          show(page, []) |> ignore;
+          JsUtil.setup_focus_bar_scroll_compensation();
+        },
+    );
+  };
+
+  /* A changed width alone requests one redraw, even with unchanged rows. */
+  let resize_once =
+    with_bar((page, resize) => {
+      resize(900);
+      show(page, Test_Undo.call_stack) |> ignore;
+      resize(540);
+      switch (Web.Page.View.follow_rows(page)) {
+      | Some(Globals(Redraw)) => ()
+      | _ => fail("a changed width must redraw the call path")
+      };
+      show(page, Test_Undo.call_stack) |> ignore;
+      resize(540);
+      check(
+        bool,
+        "no further action",
+        true,
+        Option.is_none(Web.Page.View.follow_rows(page)),
+      );
+    });
+
+  let pinned_call =
+    with_bar((page, resize) => {
+      open Language;
+      open Virtual_dom_test_helpers.Node_helpers;
+      resize(900);
+      List.iter(
+        ["f", "(f)", "^^fold(f)"],
+        ~f=head => {
+          let info_map =
+            Test_Statics_Prelude.(
+              statics(parse_exp("let f(x) = x in " ++ head ++ "(1)"))
+            );
+          let call =
+            Test_Statics_Prelude.info_where(
+              info_map,
+              fun
+              | Ap(_) => true
+              /* Pinning uses the application id, regardless of its callee. */
+              | _ => false,
+            );
+          let stack = CallStack.extend(Exp.rep_id(call.user_term), []);
+          let bar =
+            unsafe_convert_exn(show(page, ~index=0, ~info_map, stack));
+          check(
+            list(string),
+            head,
+            ["f"],
+            select(bar, ~selector=".breadcrumb-entry")
+            |> List.map(~f=inner_text),
+          );
+          check(
+            int,
+            "jump to function",
+            1,
+            List.length(select(bar, ~selector=".breadcrumb-body")),
+          );
+        },
+      );
+    });
+
+  let shadowed_builtin =
+    with_bar((page, resize) => {
+      open Virtual_dom_test_helpers.Node_helpers;
+      resize(900);
+      List.iter(
+        ["f", "drop"],
+        ~f=name => {
+          let (_, _, info_map, stacks) =
+            Test_Autoprobe.evaluated_calls(
+              "let " ++ name ++ "(x) = x in (" ++ name ++ ")(1)",
+            );
+          let stack =
+            List.find_exn(stacks, ~f=stack => !List.is_empty(stack));
+          let bar =
+            unsafe_convert_exn(show(page, ~index=0, ~info_map, stack));
+          check(
+            list(string),
+            "recorded name",
+            [name],
+            select(bar, ~selector=".breadcrumb-entry")
+            |> List.map(~f=inner_text),
+          );
+          check(
+            int,
+            "jump after entering " ++ name,
+            1,
+            List.length(select(bar, ~selector=".breadcrumb-body")),
+          );
+        },
+      );
+    });
+
+  /* Narrowing a stack preserves exactly the selected call. */
+  let keeps_focus = (page, width, n, index) => {
+    let frame = List.hd_exn(Test_Undo.call_stack);
+    let name = i => "function" ++ Int.to_string(i);
+    let stack =
+      List.init(n, ~f=i =>
+        {
+          ...frame,
+          name: Some(name(n - i - 1)),
+        }
+      );
+    open Virtual_dom_test_helpers.Node_helpers;
+    let node = unsafe_convert_exn(show(page, ~index, stack));
+    let entries = selector =>
+      node |> select(~selector) |> List.map(~f=inner_text);
+    check(
+      list(string),
+      "focused call at " ++ Int.to_string(width),
+      [name(index)],
+      entries(".breadcrumb-entry.focused"),
+    );
+    if (width <= 200) {
+      check(
+        list(string),
+        "sole call in a narrow bar",
+        [name(index)],
+        entries(".breadcrumb-entry"),
+      );
+    };
+  };
+
+  let windows =
+    with_bar((page, resize) =>
+      List.iter(
+        [85, 200, 400, 540, 900],
+        ~f=width => {
+          resize(width);
+          for (n in 1 to 5) {
+            for (index in 0 to n - 1) {
+              keeps_focus(page, width, n, index);
+            };
+          };
+          keeps_focus(page, width, 1000, 501);
+        },
+      )
+    );
+};
+
 let tests = (
   "CaretReveal",
   [
+    test_case(
+      "stepping into a local function keeps the jump even when it shadows a builtin",
+      `Quick,
+      Breadcrumbs.shadowed_builtin,
+    ),
+    test_case(
+      "pinning a wrapped call retains the name and jump target",
+      `Quick,
+      Breadcrumbs.pinned_call,
+    ),
+    test_case(
+      "refit the call path when the bar narrows",
+      `Quick,
+      Breadcrumbs.resize_once,
+    ),
+    test_case(
+      "keep the chosen call in each window",
+      `Quick,
+      Breadcrumbs.windows,
+    ),
     test_case("the margin band", `Quick, band),
+    test_case(
+      "switch calls or cells before revealing the latest step",
+      `Quick,
+      step_scroll,
+    ),
     test_case("a burst of new lines", `Quick, burst),
     test_case("one reading of the visible pane", `Quick, viewport),
     test_case("a reveal before paint, after layout", `Quick, frame),

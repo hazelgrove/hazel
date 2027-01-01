@@ -2,6 +2,7 @@ include TermBase.Any;
 
 let fast_equal = Equality.syntactic.any;
 let equal = fast_equal;
+[@for_tests]
 let fast_equal_with_annotations = Equality.syntactic_with_annotations.any;
 
 let is_exp: t => option(TermBase.Exp.t) =
@@ -50,6 +51,11 @@ let is_sig: t => option(TermBase.Sig.t) =
   | Sig(s) => Some(s)
   | _ => None;
 
+let is_hyp: t => option(TermBase.Hyp.t) =
+  fun
+  | Hyp(h) => Some(h)
+  | _ => None;
+
 let is_mpat: t => option(TermBase.MPat.t) =
   fun
   | MPat(x) => Some(x)
@@ -70,7 +76,7 @@ let is_label: t => option(TermBase.Label.t) =
 let is_module_or_sig: t => bool =
   fun
   | Exp(e) => Exp.is_module(e)
-  | Typ(t) => Typ.is_sig(t)
+  | Typ(t) => Typ.written_sig(t)
   | Pat(_)
   | TPat(_)
   | Rul(_)
@@ -79,13 +85,14 @@ let is_module_or_sig: t => bool =
   | Sig(_)
   | MPat(_)
   | Label(_)
+  | Hyp(_)
   | Any () => false;
 
 let rec ids: TermBase.any_t => list(Id.t) =
   fun
   | Exp(tm) => IdTagged.ids(tm)
   | Pat(tm) => IdTagged.ids(tm)
-  | Typ(tm) => IdTagged.ids(tm)
+  | Typ(tm) => Typ.ids(tm)
   | TPat(tm) => IdTagged.ids(tm)
   | Rul(tm) => Rul.ids(~any_ids=ids, tm)
   | Drv(tm) => Drv.Any.ids(tm)
@@ -93,6 +100,7 @@ let rec ids: TermBase.any_t => list(Id.t) =
   | Sig(tm) => IdTagged.ids(tm)
   | MPat(tm) => IdTagged.ids(tm)
   | Label(tm) => IdTagged.ids(tm)
+  | Hyp(tm) => IdTagged.ids(tm)
   | Any () => [];
 
 /* The ids of the tiles of any's form, which are drawn together when the caret
@@ -102,17 +110,22 @@ let rec ids: TermBase.any_t => list(Id.t) =
 let form_ids = (any: t): list(Id.t) =>
   (
     switch (any) {
-    | Exp({ term: Dot(_, label), _ })
-    | Typ({ term: ProdProjection(_, label), _ }) =>
-      ids(any) @ Label.ids(label)
+    | Exp({ term: Dot(_, label), _ }) => ids(any) @ Label.ids(label)
     | Exp(tm) => Exp.info_ids(tm)
     | Pat(tm) => Pat.info_ids(tm)
-    | Typ(tm) => Typ.info_ids(tm)
+    | Typ(tm) =>
+      switch (Typ.written_term(tm)) {
+      | ProdProjection(_, label)
+      | Path(Select(_, _, label)) => ids(any) @ Label.ids(label)
+      /* Only projection labels contribute additional ids here. */
+      | _ => Typ.info_ids(tm)
+      }
     | TPat(_)
     | Rul(_)
     | Drv(_)
     | Mod(_)
     | Sig(_)
+    | Hyp(_)
     | MPat(_)
     | Label(_)
     | Any () => ids(any)
@@ -143,6 +156,7 @@ let rep_id =
   | Sig(tm) => IdTagged.rep_id(tm)
   | MPat(tm) => IdTagged.rep_id(tm)
   | Label(tm) => IdTagged.rep_id(tm)
+  | Hyp(tm) => IdTagged.rep_id(tm)
   | Any () => raise(Invalid_argument("Term.rep_id"));
 
 let value_at_label = (id: Id.t, any: t): option(t) =>
@@ -153,9 +167,14 @@ let value_at_label = (id: Id.t, any: t): option(t) =>
   | Pat({ term: Tuple(entries), _ }) =>
     TupleEntry.value_at_label(id, entries)
     |> Option.map(~f=(v): t => Pat(v))
-  | Typ({ term: Prod(entries), _ }) =>
-    TupleEntry.value_at_label(id, entries)
-    |> Option.map(~f=(v): t => Typ(v))
+  | Typ(ty) =>
+    switch (Typ.written_term(ty)) {
+    | Prod(entries) =>
+      TupleEntry.value_at_label(id, entries)
+      |> Option.map(~f=(v): t => Typ(v))
+    /* Only a product owns labeled tuple entries. */
+    | _ => None
+    }
   /* No other term has entries */
   | _ => None
   };
@@ -166,19 +185,18 @@ let value_at_eq = (id: Id.t, any: t): option(t) =>
     TupleEntry.value_at_eq(id, entries) |> Option.map(~f=(v): t => Exp(v))
   | Pat({ term: Tuple(entries), _ }) =>
     TupleEntry.value_at_eq(id, entries) |> Option.map(~f=(v): t => Pat(v))
-  | Typ({ term: Prod(entries), _ }) =>
-    TupleEntry.value_at_eq(id, entries) |> Option.map(~f=(v): t => Typ(v))
+  | Typ(ty) =>
+    switch (Typ.written_term(ty)) {
+    | Prod(entries) =>
+      TupleEntry.value_at_eq(id, entries) |> Option.map(~f=(v): t => Typ(v))
+    /* Only a product owns tuple entry equals signs. */
+    | _ => None
+    }
   /* No other term has entries */
   | _ => None
   };
 
 let with_types_cut = (any: t): t =>
-  map_term(~f_typ=(_, ty) => Typ.cut_to_show(ty), any);
+  TermBase.map_program(~f_typ=(_, ty) => Typ.cut_to_show(ty), any);
 
-/* The term with the type variables in its types printed apart (see
-   Typ.written_apart_by). */
-let written_apart =
-  Typ.written_apart_by(
-    ~exp_binder=Exp.tpat_binder, (~f_exp, ~f_typ, ~f_tpat, any) =>
-    map_term(~f_exp, ~f_typ, ~f_tpat, any)
-  );
+let written_apart = any => WrittenNames.apart(any);

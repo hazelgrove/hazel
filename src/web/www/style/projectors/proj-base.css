@@ -31,9 +31,13 @@
 }
 
 /* What a menu hangs from: above the line numbers, which it may open over. In
- * sticky mode the focus alone shows a menu (proj-probe.css). */
+ * sticky mode the focus alone shows a menu (proj-probe.css). Lift the
+ * offside wrapper too, above the same probe's open stepper. Each child
+ * of the projector makes a stacking context of its own. */
 .refractors .projector.probe.has-open-menu,
-.refractors .projector.probe:focus-within:has(.live-offside.sticky:focus) {
+.refractors .projector.probe.has-open-menu > .offside-wrapper,
+.refractors .projector.probe:focus-within:has(.live-offside.sticky:focus),
+.refractors .projector.probe > .offside-wrapper:has(.live-offside.sticky:focus) {
   z-index: var(--context-menu-z);
 }
 
@@ -60,7 +64,8 @@
   z-index: var(--projector-z);
 }
 
-.code-editor:not(.selected) .refractors .overlays {
+/* The step editor inside a drawer has overlays of its own. */
+.code-editor:not(.selected) .refractors > .overlays {
   display: none;
 }
 

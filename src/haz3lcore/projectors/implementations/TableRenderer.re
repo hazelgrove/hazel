@@ -26,18 +26,20 @@ type menu_data = list(Menu.item(unit => Ui_effect.t(unit)));
 /* A drawer is drawn again for each letter typed, and in Many mode with up to
  * 30 tables. What depends only on a table's value is done once for it. */
 let parsed: PhysMemo.t(Exp.t, option(v)) = PhysMemo.create();
-type columns = {
+/* The same value can be shown under a different type name after a
+   scope edit. Both the cell text and the preview widths depend on it. */
+type table = {
   numeric: list(bool),
   widths: Lazy.t(list(int)),
+  cells: PhysMemo.t(list(Exp.t), list(Node.t)),
 };
-let columns: PhysMemo.t(list(list(Exp.t)), columns) = PhysMemo.create();
-/* By row: `parse` makes a list for each, so none is in two tables. */
-let cells: PhysMemo.t(list(Exp.t), list(Node.t)) = PhysMemo.create();
+let tables: PhysMemo.t(utility, PhysMemo.t(list(list(Exp.t)), table)) =
+  PhysMemo.create();
 /* By header list, which `parse` makes once for a table */
 let headings: PhysMemo.t(list(option(string)), list(option(Node.t))) =
   PhysMemo.create();
 let forget_cells = () => {
-  PhysMemo.clear(cells);
+  PhysMemo.clear(tables);
   PhysMemo.clear(headings);
 };
 
@@ -351,7 +353,8 @@ let render =
       ~info: info,
       ~exp: Exp.t,
       ~value: value,
-      ~view_seg: (Sort.t, Segment.t) => Node.t,
+      ~view_seg:
+         (~classes: Id.t => list(string), Sort.t, Segment.t) => Node.t,
       ~model as (): model,
       ~local as _: action => Ui_effect.t(unit),
       ~parent: external_action => Ui_effect.t(unit),
@@ -361,14 +364,27 @@ let render =
     : Node.t => {
   let is_readonly = sort != Sort.Exp;
   let (headers, rows) = value;
-  let { numeric, widths } =
-    PhysMemo.find_or_add(columns, rows, ~compute=() =>
+  let in_scope =
+    PhysMemo.find_or_add(tables, info.utility, ~compute=PhysMemo.create);
+  let { numeric, widths, cells } =
+    PhysMemo.find_or_add(in_scope, rows, ~compute=() =>
       {
+        cells: PhysMemo.create(),
         numeric: numeric_columns(rows),
         widths: lazy(column_widths(info.utility, rows)),
       }
     );
   let menu_of = column_menu(info.id, ~scope);
+  /* These controls act on click. Opening the sample menu on Alt-press
+     would put it under the pointer before the control gets the release. */
+  let keep_alt_click =
+    Attr.on_pointerdown_js_of_ocaml(evt =>
+      if (evt##.button == 0 && Js_of_ocaml.Js.to_bool(evt##.altKey)) {
+        Effect.Stop_propagation;
+      } else {
+        Effect.Ignore;
+      }
+    );
   let make_menu_button = i =>
     Node.div(
       ~attrs=[
@@ -377,6 +393,7 @@ let render =
          * through the toggle. */
         Attr.classes(["icon", "closure-nav-button", "menu-trigger"]),
         Attr.on_click_js_of_ocaml(_ => OpenMenu.toggle(menu_of(i))),
+        keep_alt_click,
         Attr.title("Column options"),
       ],
       [Node.text("⋮")],
@@ -493,6 +510,7 @@ let render =
         Node.th(
           ~attrs=[
             Attr.classes(["add-column-header"]),
+            keep_alt_click,
             Attr.on_click_js_of_ocaml(_ =>
               switch (to_segment(info, [add_column()])) {
               | Some(seg) => parent(SetSyntax(seg))

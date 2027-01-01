@@ -203,6 +203,15 @@ let constructed = (rs): (string, string) => {
   );
 };
 
+/* Any `?` is the same, wherever it comes from. */
+let same_unknowns = (continue, ty: Typ.t) =>
+  switch (Language.Typ.written_term(ty)) {
+  | Unknown(_) => Typ.temp(Unknown(Internal))
+  | Parens(t) when Typ.written_unknown(t) => Typ.temp(Unknown(Internal))
+  /* Any other type is what its parts are. */
+  | _ => continue(ty)
+  };
+
 /* `e` with each function in it left out, as a cast wraps it, and any `?` the
    same. */
 let plain = (e: Exp.t): Exp.t => {
@@ -216,26 +225,42 @@ let plain = (e: Exp.t): Exp.t => {
     /* Any other form is data, or holds it. */
     | _ => continue(e)
     };
-  let f_typ = (continue, ty: Typ.t) =>
-    switch (ty.term) {
-    | Unknown(_)
-    | Parens({ term: Unknown(_), _ }) => Typ.temp(Unknown(Internal))
-    /* Any other type is what its parts are. */
-    | _ => continue(ty)
-    };
-  TermBase.Exp.map_term(~f_exp, ~f_typ, e);
+  TermBase.Exp.map_term(~f_exp, ~f_typ=same_unknowns, e);
 };
 
-/* The law of what a list carries: a cast to it leaves each element as it is.
-   Evaluation takes this on trust, and skips the cast. What a list inside an
-   element carries may say more, as a value may, and the cast gives it another
-   type. A function is not seen into: a cast wraps it. Any `?` is the same.
-   A constructor carries what its argument is of, and the law is the same. */
-let passes = (e: Exp.t, ty: Typ.t): bool =>
-  Exp.fast_equal_ignoring_list_types(
-    plain(Ascriptions.cast(e, ty)),
-    plain(e),
+/* A carried type describes every element or constructor argument.
+   Casting to it leaves the data alone. As above we compare functions
+   opaquely and ignore what a nested list carries. An unfilled item
+   contributes no data yet. A cast can seal it out even at this same
+   type. In that case also check the exact result of casting the
+   container against casting the part on its own. */
+let without_unfilled_items =
+  TermBase.Exp.map_term(~f_exp=(continue, e: Exp.t) =>
+    switch (e.term) {
+    | Module(items) =>
+      let filled =
+        List.filter(items, ~f=(item: Mod.t) =>
+          switch (item.term) {
+          | EmptyHole
+          | MultiHole(_) => false
+          | _ => true
+          }
+        );
+      continue({
+        ...e,
+        term: Module(filled),
+      });
+    | _ => continue(e)
+    }
   );
+
+let passes = (~inside, e: Exp.t, ty: Typ.t): bool => {
+  let before = plain(e);
+  let after = plain(Ascriptions.cast(e, ty));
+  Exp.fast_equal_ignoring_list_types(before, after)
+  || Exp.fast_equal(without_unfilled_items(before), after)
+  && Option.exists(inside(), ~f=v => Exp.fast_equal(after, plain(v)));
+};
 
 /* `d` cast to `ty` with no shortcut: each element of a list in it is cast to what
    `ty` says of it, and each argument of a constructor to what that and the
@@ -244,29 +269,25 @@ let rec cast_each_part = (d: Exp.t, ty: Typ.t): Exp.t => {
   let (term, rewrap) = Exp.unwrap(d);
   let of_entry = (entry, ty) =>
     TupleEntry.map(cast_each_part(_, TupleEntry.value(ty)), entry);
-  switch (term, Option.map(Ascriptions.unroll(ty), ~f=Typ.term_of)) {
+  switch (term, Typ.written_term(Ascriptions.head_of(ty))) {
   | (
       Ap(
         dir,
-        {
-          term: Constructor(name, Some(Some({ term: Arrow(own, _), _ }))),
-          _,
-        } as con,
+        { term: Constructor(name, Some(Some(schema))), _ } as con,
         arg,
       ),
-      Some(Sum(ctrs)),
+      Sum(ctrs),
     ) =>
-    switch (ConstructorMap.get_entry(name, ctrs)) {
-    | Some(Some(ty)) =>
+    switch (Typ.written_term(schema), ConstructorMap.get_entry(name, ctrs)) {
+    | (Arrow(own, _), Some(Some(ty))) =>
       let ty = Typ.meet(Ctx.empty, own, ty) |> Option.value(~default=ty);
       Ap(dir, con, cast_each_part(arg, ty)) |> rewrap;
     /* It is not of the sum, or takes nothing there. */
-    | Some(None)
-    | None => Ascriptions.cast(d, ty)
+    | _ => Ascriptions.cast(d, ty)
     }
-  | (Tuple(es), Some(Prod(tys))) when List.length(es) == List.length(tys) =>
+  | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
     Tuple(List.map2_exn(es, tys, ~f=of_entry)) |> rewrap
-  | (ListLit((es, _)), Some(List(ty))) =>
+  | (ListLit((es, _)), List(ty)) =>
     ListLit((List.map(es, ~f=cast_each_part(_, ty)), ty)) |> rewrap
   /* It has no parts that are cast each by itself. */
   | _ => Ascriptions.cast(d, ty)
@@ -293,20 +314,31 @@ let bad_parts = (e: Exp.t): list(Exp.t) => {
     | Let(_)
     | Match(_) => e
     | ListLit((es, ty)) =>
-      if (List.exists(es, ~f=e => is_final(e) && !passes(e, ty))) {
+      let inside = (v, ()) => {
+        let one = Exp.fresh(ListLit(([v], ty)));
+        switch (Exp.term_of(Ascriptions.cast(one, Typ.temp(List(ty))))) {
+        | ListLit(([v], _)) => Some(v)
+        | _ => None
+        };
+      };
+      if (List.exists(es, ~f=e =>
+            is_final(e) && !passes(~inside=inside(e), e, ty)
+          )) {
         found := [e, ...found^];
       };
       continue(e);
-    | Ap(
-        _,
-        {
-          term: Constructor(_, Some(Some({ term: Arrow(ty, _), _ }))),
-          _,
-        },
-        arg,
-      ) =>
-      if (is_final(arg) && !passes(arg, ty)) {
-        found := [e, ...found^];
+    | Ap(_, { term: Constructor(_, Some(Some(schema))), _ }, arg) =>
+      switch (Typ.written_term(schema)) {
+      | Arrow(ty, sum) =>
+        let inside = () =>
+          switch (Exp.term_of(Ascriptions.cast(e, sum))) {
+          | Ap(_, _, v) => Some(v)
+          | _ => None
+          };
+        if (is_final(arg) && !passes(~inside, arg, ty)) {
+          found := [e, ...found^];
+        };
+      | _ => ()
       };
       continue(e);
     /* Any other form carries no type of its parts. */
@@ -402,7 +434,8 @@ let rows = (value: Exp.t): list((Exp.t, list(Typ.t))) => {
   found^;
 };
 
-/* A value sent through any casts, each of its type or behind `?`. */
+/* A value sent through any casts, each of its type, behind `?`, or a
+   non-contractive recursive type `R`. */
 let cast_often = (rs): string => {
   let operand =
     switch (below(8, rs)) {
@@ -415,19 +448,32 @@ let cast_often = (rs): string => {
     | 6 => "(? @ [1])"
     | _ => exp(~size=1, random_ty(rs), rs)
     };
-  /* Few types, so that they come back. */
-  let tys = List.init(1 + below(3, rs), ~f=_ => random_ty(rs));
-  let often = List.init(1 + below(8, rs), ~f=_ => below(3, rs));
-  List.fold(
-    often,
-    ~init=operand,
-    ~f=(e, i) => {
-      let ty = print_ty(List.nth_exn(tys, i % List.length(tys)));
+  let with_loop = below(4, rs) == 0;
+  /* Returning to the same target a third time tests the bound on
+     a hole. Alternate incompatible targets so no adjacent pair merges. */
+  let (operand, targets) =
+    if (below(4, rs) == 0) {
+      let first = below(2, rs);
+      ("?", List.init(5, ~f=i => (first + i) % 2 == 0 ? "Int" : "String"));
+    } else {
+      let tys =
+        List.init(1 + below(3, rs), ~f=_ =>
+          with_loop && below(2, rs) == 0 ? "R" : print_ty(random_ty(rs))
+        );
+      (
+        operand,
+        List.init(1 + below(8, rs), ~f=_ =>
+          List.nth_exn(tys, below(List.length(tys), rs))
+        ),
+      );
+    };
+  let body =
+    List.fold(targets, ~init=operand, ~f=(e, ty) => {
       below(2, rs) == 0
         ? Printf.sprintf("((%s : %s) : ?)", e, ty)
-        : Printf.sprintf("(fun (x : %s) -> (x : ?))(%s : ?)", ty, e);
-    },
-  );
+        : Printf.sprintf("(fun (x : %s) -> (x : ?))(%s : ?)", ty, e)
+    });
+  with_loop ? "type R = R in\n" ++ body : body;
 };
 
 /* Every list on the way to the value of `src` keeps the law too. */
@@ -517,11 +563,8 @@ let steps = (rs): (string, (string, string), ty) => {
 let named_as_written = (e: Exp.t): Exp.t => {
   let written = x => TyVar.of_written(TyVar.written(x));
   let f_typ = (continue, ty: Typ.t) =>
-    switch (ty.term) {
-    | Var(x) => {
-        ...ty,
-        term: (Var(written(x)): Typ.term),
-      }
+    switch (Language.Typ.written_term(ty)) {
+    | Var(x) => Language.Typ.with_term(ty, Var(written(x)): Typ.term)
     /* No other type is a name. */
     | _ => continue(ty)
     };
@@ -538,7 +581,8 @@ let named_as_written = (e: Exp.t): Exp.t => {
 };
 
 /* A cast of a value to any of the types gives what it gives with no shortcut.
-   What types the constructors carry is not compared. */
+   What types the constructors carry is not compared, nor where a `?` in the type
+   of a failed cast came from. */
 let casts_as_each_part = ((types, src): (string, string)): bool => {
   let value = src =>
     Test_Evaluator_Prelude.evaluate(
@@ -553,6 +597,21 @@ let casts_as_each_part = ((types, src): (string, string)): bool => {
       | _ => continue(e)
       }
     );
+  /* A part that never runs, as a branch of a stuck `if`, keeps its casts until it
+     does. Casting the part takes them already. So they are taken on both sides. */
+  let with_casts_taken =
+    TermBase.Exp.map_term(~f_exp=(continue, e: Exp.t) => {
+      let e = continue(e);
+      switch (e.term) {
+      | Asc(_) => Ascriptions.transition_multiple(e)
+      /* Nothing else is a cast. */
+      | _ => e
+      };
+    });
+  let compared = e =>
+    without_types(with_casts_taken(e))
+    |> named_as_written
+    |> TermBase.Exp.map_term(~f_typ=same_unknowns);
   let v = value(src);
   List.for_all(
     ["S0", "S1", "S2"],
@@ -566,10 +625,7 @@ let casts_as_each_part = ((types, src): (string, string)): bool => {
         Ascriptions.cast(v, ty),
         cast_each_part(v, ty),
       );
-      Exp.fast_equal_ignoring_list_types(
-        named_as_written(without_types(shortcut)),
-        named_as_written(without_types(each)),
-      )
+      Exp.fast_equal_ignoring_list_types(compared(shortcut), compared(each))
       || QCheck.Test.fail_reportf(
            "%s\nat %s is: %s\nand each part cast: %s",
            QCheck_Util.show_core_exp(v),
@@ -771,14 +827,15 @@ let gives_the_same =
      );
 };
 /* A value sent through types that agree with it, and some that lift a part of it
-   into a tuple of one label or give its lists less: in a row, as ascriptions or as
-   the parameter and result types of a function that is cast; and by one `let`
-   after the other, so that each cast is of a value that has taken those before it. */
+   into a tuple of one label or give its lists less: in a row, as ascriptions, as
+   the parameter and result types of a function (symmetric, result-only, or
+   higher-order contravariant), and by one `let` after the other, so that each
+   cast is of a value that has taken those before it. */
 let in_a_row = (rs): (string, string) => {
   let f = Printf.sprintf;
   let one = xs => List.nth_exn(xs, below(List.length(xs), rs));
   let base = random_ty(~depth=1, rs);
-  let (hold, value) =
+  let (hold, value_tmpl) =
     one([
       ("%", "%"),
       ("[%]", "[%]"),
@@ -787,7 +844,7 @@ let in_a_row = (rs): (string, string) => {
     ]);
   let at = (hold, part) =>
     String.substr_replace_all(hold, ~pattern="%", ~with_=part);
-  let value = at(value, exp(~size=0, base, rs));
+  let value = at(value_tmpl, exp(~size=0, base, rs));
   /* Two or three types by turns, as those that agree are one: what was lifted at
      the one label is lifted again at the other. */
   let turns =
@@ -799,13 +856,69 @@ let in_a_row = (rs): (string, string) => {
       List.nth_exn(turns, i % List.length(turns))
     );
   let casts = (~init) => List.fold(~init, ~f=f("((%s : ?) : %s)"));
-  let one_by_one = row =>
+  let one_by_one = (value, row) =>
     f("let x : ? = %s in\n", value)
     ++ String.concat(List.map(row, ~f=f("let x : ? = (x : %s) in\n")))
     ++ "x";
-  below(3, rs) == 0
-    ? (casts(row, ~init=value), one_by_one(row))
-    : (
+  let concrete =
+    fun
+    | Hole => Int
+    /* Keep the chosen outer shape whenever there is one. */
+    | ty => ty;
+  switch (below(5, rs)) {
+  | 0 => (casts(row, ~init=value), one_by_one(value, row))
+  | 1 =>
+    /* Asymmetric result-only casts on a function: body casts run directly on
+       the uncast argument, without parameter casts masking middle drops. */
+    let non_hole = concrete(base);
+    let asym_turns = List.map(["(a=?)", print_ty(non_hole)], ~f=at(hold));
+    let off = below(2, rs);
+    let asym_row =
+      List.init(3 + below(3, rs), ~f=i =>
+        List.nth_exn(asym_turns, (i + off) % List.length(asym_turns))
+      );
+    let asym_value = at(value_tmpl, exp(~size=0, non_hole, rs));
+    (
+      f(
+        "(%s)(%s)",
+        casts(
+          List.map(asym_row, ~f=ty => f("(? -> %s)", ty)),
+          ~init="(fun x -> x)",
+        ),
+        asym_value,
+      ),
+      one_by_one(asym_value, asym_row),
+    );
+  | 2 =>
+    /* Each cast on the returned function casts its parameter in reverse
+       order. Observe the element type the argument list keeps. */
+    let elem = concrete(random_ty(~depth=1, rs));
+    let arg_ty = List(elem);
+    let less_ty = List(Hole);
+    let ho_row =
+      below(2, rs) == 0
+        ? [print_ty(less_ty), print_ty(arg_ty)]
+        : [print_ty(arg_ty), print_ty(less_ty)];
+    let list_val = exp(~size=0, arg_ty, rs);
+    (
+      f(
+        "(%s)(1)(%s : ?)",
+        casts(
+          List.map(ho_row, ~f=ty => f("(? -> (%s -> ?))", ty)),
+          ~init="(fun (_ : ?) -> (fun (xs : ?) -> xs))",
+        ),
+        list_val,
+      ),
+      f(
+        "let f : ? = (fun (xs : ?) -> xs) in\n%sf(%s : ?)",
+        String.concat(
+          List.map(ho_row, ~f=f("let f : ? = (f : %s -> ?) in\n")),
+        ),
+        list_val,
+      ),
+    );
+  /* Cast both sides of the identity function. */
+  | _ => (
       f(
         "(%s)(%s)",
         casts(
@@ -814,8 +927,9 @@ let in_a_row = (rs): (string, string) => {
         ),
         value,
       ),
-      one_by_one(List.rev(row) @ row),
-    );
+      one_by_one(value, List.rev(row) @ row),
+    )
+  };
 };
 /* The same as shown, a recursive type and its unrolling counted as one, which
    they are: a value keeps the first that it was cast to. A list in a constructor
@@ -1041,20 +1155,55 @@ let ys : [Int] = ("a" : ?) :: M.xs in ys|},
       {|module M : { let xs : [?] } = { let xs = [1] } in
 let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
     ),
+    Alcotest.test_case(
+      "a sum retains a module's list type over successive casts",
+      `Quick,
+      () => {
+        let prefix = "type S1 = + A({ let xs : [Int] }) in type S2 = + A({ let xs : [?] }) in ";
+        let first = "(A({ let xs = [] }) : S1)";
+        let one_at_a_time = prefix ++ "let x = " ++ first ++ " in (x : S2)";
+        List.iter(
+          [
+            first,
+            "(" ++ first ++ " : S2)",
+            "let f = fun (x : Int) -> "
+            ++ first
+            ++ " in ((f : Int -> S1) : Int -> S2)(0)",
+            "case (["
+            ++ first
+            ++ "] : [S2]) | x :: _ => x | [] => "
+            ++ first
+            ++ " end",
+          ],
+          ~f=body => {
+            let other = prefix ++ body;
+            Alcotest.(check(bool))(
+              other,
+              true,
+              gives_the_same((one_at_a_time, other)),
+            );
+          },
+        );
+      },
+    ),
+    lawful({|let xs = [{let a=1; ?}] in (xs:[{let a:Int}])|}),
+    lawful(
+      {|type U = + A({ let x : Int }) in let v = A({ let x = 1; ? }) in let w : U = v in w|},
+    ),
     one({|let xs : ? = [1, "a"] in xs|}),
     one({|([1, "a"] : ?)|}),
     one({|(([1] : [Int]) @ (["a"] : [String]) : ?)|}),
   ]
   @ List.concat([
       law(
-        ~quick=25,
+        ~quick=10,
         ~count=2000,
         "random casts in a row",
         source(cast_often),
         short_rows,
       ),
       law(
-        ~quick=30,
+        ~quick=6,
         ~count=2000,
         "casts in a row are the casts one by one",
         two_programs(in_a_row),

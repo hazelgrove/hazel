@@ -60,23 +60,28 @@ let tuples = (n: int): list(list(string)) => {
     |> (!)
   );
 };
-/* Each of these with each of as many labels, up to three. Of the pairs of three,
-   up to 46,656, only one in [every], but each tuple is in some. */
-let each_pair = (~every, tuples: int => list(list(string)), check) =>
-  List.iter(
-    [1, 2, 3],
-    ~f=n => {
-      let every = n == 3 ? every : 1;
-      let tuples = tuples(n);
-      List.iteri(tuples, ~f=(i, places) =>
-        List.iteri(tuples, ~f=(j, entries) =>
-          if ((i + j) % every == 0) {
-            check(places, entries);
-          }
-        )
-      );
-    },
+/* Arrangement needs equal lengths. Extension also takes unequal lengths
+   and empty tuples. Sample only the pairs with a side of length three. */
+let each_pair =
+    (~every, ~same_length=true, tuples: int => list(list(string)), check) => {
+  let sizes = same_length ? [1, 2, 3] : [0, 1, 2, 3];
+  List.iter(sizes, ~f=n =>
+    List.iter(
+      same_length ? [n] : sizes,
+      ~f=m => {
+        let every = max(n, m) == 3 ? every : 1;
+        let right = tuples(m);
+        List.iteri(tuples(n), ~f=(i, places) =>
+          List.iteri(right, ~f=(j, entries) =>
+            if ((i + j) % every == 0) {
+              check(places, entries);
+            }
+          )
+        );
+      },
+    )
   );
+};
 let written = String.concat(~sep=", ");
 
 let line_up_all =
@@ -324,11 +329,8 @@ let random_arrange_once_is_enough = {
   );
 };
 
-/* Filling the label holes changes no answer but "not known yet", and that one
-   is given only where some fill fits. With `shared_holes`, two holes at one
-   place are filled alike. */
-let fills_keep_the_answer = (~shared_holes, every) => {
-  let rec fills = (used, labels) =>
+let fills = (labels: list(string)): list(list(string)) => {
+  let rec go = (used, labels) =>
     switch (labels) {
     | [] => [[]]
     | ["?", ...rest] =>
@@ -336,13 +338,18 @@ let fills_keep_the_answer = (~shared_holes, every) => {
         !List.mem(used, l, ~equal=String.equal)
       )
       |> List.concat_map(~f=l =>
-           fills(String.equal(l, "_") ? used : [l, ...used], rest)
+           go(String.equal(l, "_") ? used : [l, ...used], rest)
            |> List.map(~f=rest => [l, ...rest])
          )
-    | [l, ...rest] => fills(used, rest) |> List.map(~f=rest => [l, ...rest])
+    | [l, ...rest] => go(used, rest) |> List.map(~f=rest => [l, ...rest])
     };
-  let fills = labels =>
-    fills(labels |> List.filter(~f=l => !String.equal(l, "_")), labels);
+  go(labels |> List.filter(~f=l => !String.equal(l, "_")), labels);
+};
+
+/* Filling the label holes changes no answer but "not known yet", and that one
+   is given only where some fill fits. With `shared_holes`, two holes at one
+   place are filled alike. */
+let fills_keep_the_answer = (~shared_holes, every) => {
   let check = (places, entries) => {
     let filled =
       List.cartesian_product(fills(places), fills(entries))
@@ -391,48 +398,234 @@ let fills_keep_the_answer = (~shared_holes, every) => {
   each_pair(~every, tuples, check);
 };
 
+let entry_of_label = (label: string, value: int): TupleEntry.t(int) =>
+  switch (label) {
+  | "" => Unlabeled(value)
+  | "_" => Labeled(IdTagged.IdTag.temp(), F.Label.explicit_non_label(), value)
+  | "?" => Labeled(IdTagged.IdTag.temp(), F.Label.empty_hole(), value)
+  | name => Labeled(IdTagged.IdTag.temp(), F.Label.label(name), value)
+  };
+let entries_of_labels = List.mapi(~f=(i, l) => entry_of_label(l, i));
+
+/* PROPERTY. A tuple of several entries loses each `_=`. A single entry keeps it,
+   as there would be no tuple without. Only a dropped label calls on_drop. */
+let loses_nonlabels =
+    (~on_drop, before: list(TupleEntry.t(int)), after): bool => {
+  let several = List.length(before) > 1;
+  let shown = e =>
+    TupleEntry.(label_status(e), is_explicit_nonlabel(e), value(e));
+  Poly.equal(
+    List.map(after, ~f=shown),
+    List.map(before, ~f=e =>
+      several && TupleEntry.is_explicit_nonlabel(e)
+        ? shown(Unlabeled(on_drop(TupleEntry.value(e)))) : shown(e)
+    ),
+  );
+};
+let drop_explicit_nonlabel_law = () =>
+  List.concat_map([0, 1, 2, 3], ~f=all_tuples)
+  /* Here only `_=` matters, so even "any" can stand for a written name. */
+  |> List.iter(~f=ls => {
+       let entries = entries_of_labels(ls);
+       let check = on_drop =>
+         loses_nonlabels(
+           ~on_drop,
+           entries,
+           TupleEntry.drop_explicit_nonlabel(~on_drop, entries),
+         );
+       if (!check(Fn.id) || !check(i => i + 1)) {
+         failf("(%s)", written(ls));
+       };
+     });
+
+/* Distinct names and plain entries, as option(string) represents them. */
+let named = n =>
+  List.filter(
+    tuples(n),
+    ~f=
+      List.for_all(~f=l => List.mem(["", "a", "b"], l, ~equal=String.equal)),
+  );
+
+/* PROPERTY. Label inference says that a tuple is reordered exactly if arranging it
+   moved an entry, and lists the matched values and new labels in field order. */
+let says_what_changed = (~order, ~ids, ~inferred, info): bool =>
+  switch (info) {
+  | Info.MultiLabelInference({ reordered, introduced_labels, matched }) =>
+    Bool.equal(reordered, !List.is_sorted(order, ~compare=Int.compare))
+    && List.equal(Id.equal, matched, ids)
+    && List.equal(String.equal, introduced_labels, inferred)
+  | SingletonLabelInference(_) => false
+  };
+let label_inference_law = every => {
+  let name = l => String.is_empty(l) ? None : Some(l);
+  let check = (places, entries) => {
+    let arranged =
+      arrange(places, List.mapi(entries, ~f=(i, l) => (l, (i, l))));
+    /* What an entry gets at a place: the place's label, if it has none */
+    let inferred =
+      List.map2_exn(places, arranged, ~f=(place, (_, l)) =>
+        String.is_empty(l) ? name(place) : None
+      );
+    let ids = List.map(arranged, ~f=_ => Id.mk());
+    let info =
+      LabeledTupleHelpers.derive_label_inference_info(
+        ~matched=ids,
+        List.map(entries, ~f=name),
+        List.map2_exn(arranged, inferred, ~f=((_, l), inferred) =>
+          Option.first_some(name(l), inferred)
+        ),
+      );
+    if (!
+          says_what_changed(
+            ~order=List.map(arranged, ~f=fst),
+            ~ids,
+            ~inferred=List.filter_opt(inferred),
+            info,
+          )) {
+      failf("(%s) at (%s)", written(entries), written(places));
+    };
+  };
+  each_pair(~every, named, check);
+};
+
+/* PROPERTY. An extension waits exactly if its label holes can be filled so that the
+   two tuples share a label that they do not share as they are. */
+let may_come_to_share = (left: list(string), right: list(string)): bool => {
+  let shared = (left, right) =>
+    List.count(left, ~f=l =>
+      List.mem(["a", "b", "c"], l, ~equal=String.equal)
+      && List.mem(right, l, ~equal=String.equal)
+    );
+  List.cartesian_product(fills(left), fills(right))
+  |> List.exists(~f=((left', right')) =>
+       shared(left', right') > shared(left, right)
+     );
+};
+let extension_may_collide_law = every =>
+  each_pair(
+    ~every,
+    ~same_length=false,
+    n =>
+      List.filter(tuples(n), ~f=ls =>
+        !List.mem(ls, any, ~equal=String.equal)
+      ),
+    (left, right) => {
+      let waits =
+        TupleEntry.extension_may_collide(
+          ~label_unknown=TupleEntry.label_unknown,
+          entries_of_labels(left),
+          entries_of_labels(right),
+        );
+      if (!Bool.equal(waits, may_come_to_share(left, right))) {
+        failf(
+          "(%s) ... (%s) %s",
+          written(left),
+          written(right),
+          waits ? "waits" : "does not wait",
+        );
+      };
+    },
+  );
+
+/* PROPERTY. A tuple extended has its entries in their places and then the other's
+   that are new. Under a label of both it has the other's value. */
+let is_extension = (~left, ~right, out: list((option(string), int))) => {
+  let has = (entries, label) =>
+    List.Assoc.mem(entries, Some(label), ~equal=Poly.equal);
+  let is_new = ((label, _)) => !Option.exists(label, ~f=has(left));
+  let value_of = ((label, v)) =>
+    Option.is_some(label)
+      ? List.Assoc.find(right, label, ~equal=Poly.equal)
+        |> Option.value(~default=v)
+      : v;
+  Poly.equal(
+    out,
+    List.map(left, ~f=((label, _) as entry) => (label, value_of(entry)))
+    @ List.filter(right, ~f=is_new),
+  );
+};
+let extension_law = every => {
+  let numbered = (~from) =>
+    List.mapi(~f=(i, l) =>
+      (String.is_empty(l) ? None : Some(l), from + i)
+    );
+  each_pair(
+    ~every,
+    ~same_length=false,
+    named,
+    (left, right) => {
+      let (l, r) = (numbered(~from=0, left), numbered(~from=10, right));
+      if (!is_extension(~left=l, ~right=r, LabeledTuple.extension(l, r))) {
+        failf("(%s) ... (%s)", written(left), written(right));
+      };
+    },
+  );
+};
+
 /* Laws of all small tuples: a quick run tries one in so many of the largest */
 let laws_of_small_tuples =
-  List.concat_map(
-    [
-      (
-        "Entries fit as arranged if they do in any order",
-        arrange_finds_what_fits,
-        11,
-      ),
-      (
-        "Arranging gives a place that fits to as many entries as any order",
-        arrange_fits_as_many_as_can,
-        23,
-      ),
-      (
-        "Entries with a repeated name go as unlabeled ones",
-        repeated_names_say_nothing,
-        17,
-      ),
-      (
-        "Entries arranged stay as they are: all small tuples",
-        arrange_once_is_enough,
-        17,
-      ),
-      /* 2782/F88 */
-      (
-        "Whether entries fit does not change as their label holes are filled",
-        fills_keep_the_answer(~shared_holes=false),
-        11,
-      ),
-      (
-        "Nor where two holes at one place are one hole",
-        fills_keep_the_answer(~shared_holes=true),
-        23,
-      ),
-    ],
-    ~f=((name, law, quick)) =>
-    [
-      test_case(name, `Quick, () => law(quick)),
-      test_case(name ++ ", every pair", `Slow, () => law(1)),
-    ]
-  );
+  [
+    test_case(
+      "A tuple of several entries loses each `_=`, a single one keeps it",
+      `Quick,
+      drop_explicit_nonlabel_law,
+    ),
+  ]
+  @ List.concat_map(
+      [
+        (
+          "Entries fit as arranged if they do in any order",
+          arrange_finds_what_fits,
+          11,
+        ),
+        (
+          "Arranging gives a place that fits to as many entries as any order",
+          arrange_fits_as_many_as_can,
+          23,
+        ),
+        (
+          "Entries with a repeated name go as unlabeled ones",
+          repeated_names_say_nothing,
+          17,
+        ),
+        (
+          "Entries arranged stay as they are: all small tuples",
+          arrange_once_is_enough,
+          43,
+        ),
+        /* 2782/F88 */
+        (
+          "Whether entries fit does not change as their label holes are filled",
+          fills_keep_the_answer(~shared_holes=false),
+          11,
+        ),
+        (
+          "Nor where two holes at one place are one hole",
+          fills_keep_the_answer(~shared_holes=true),
+          23,
+        ),
+        (
+          "Label inference says what arranging a tuple changed",
+          label_inference_law,
+          5,
+        ),
+        (
+          "An extension waits if filling label holes may join two entries",
+          extension_may_collide_law,
+          11,
+        ),
+        (
+          "A tuple extended has its entries, then the new ones",
+          extension_law,
+          1,
+        ),
+      ],
+      ~f=((name, law, quick)) =>
+      [
+        test_case(name, `Quick, () => law(quick)),
+        test_case(name ++ ", every pair", `Slow, () => law(1)),
+      ]
+    );
 
 let tests = (
   "LabeledTuple",

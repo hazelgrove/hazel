@@ -25,6 +25,7 @@ let simple:
   (
     shard_dims,
     ~absolute: bool=?,
+    ~path_attrs: list(Virtual_dom.Vdom.Attr.t)=?,
     ~attr: list(Virtual_dom.Vdom.Attr.t)=?,
     list(string)
   ) =>

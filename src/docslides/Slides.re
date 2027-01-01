@@ -7,10 +7,12 @@
 let all_slides: list((string, Haz3lcore.PersistentZipper.t)) =
   [
     ("Basic Reference", [%blob "basic-reference.hz"]),
+    ("Floats", [%blob "floats.hz"]),
     ("Projectors", [%blob "projectors.hz"]),
     ("ADTs", [%blob "adts.hz"]),
     ("Tuples", [%blob "tuples.hz"]),
     ("Modules", [%blob "modules.hz"]),
+    ("Module Signatures", [%blob "module-signatures.hz"]),
     ("Tables", [%blob "tables.hz"]),
     ("Polymorphism", [%blob "polymorphism.hz"]),
     ("Cards", [%blob "cards.hz"]),

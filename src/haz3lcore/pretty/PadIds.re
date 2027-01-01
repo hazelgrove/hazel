@@ -66,18 +66,17 @@ let pad_ids =
 };
 
 let necessary_ids: Typ.t => int = ty =>
-  switch (ty.term) {
+  switch (Typ.written_term(ty)) {
   /* "()", "Void" and "{}" print from rep_id */
   | Prod([]) => 1
   | Sum([]) => 1
-  | Sig([]) => 1
   /* one id per separator */
   | Prod(entries) => List.length(entries) - 1
   | TypTuple(tys) => List.length(tys) - 1
   /* one id per variant; the single-variant form prints from rep_id */
   | Sum(tys) => max(1, List.length(tys))
   /* rep_id for the braces, then one id per `;` between items */
-  | Sig(items) => max(1, List.length(items))
+  | Sig(s) => max(1, List.length(Sig.items(s)))
   /* one grout id between entries */
   | Unknown(Hole(MultiHole(es))) => max(0, List.length(es) - 1)
   /* every other form prints from rep_id alone */
@@ -89,6 +88,7 @@ let necessary_ids: Typ.t => int = ty =>
 let necessary_tpat_ids: TPat.t => int = tp =>
   switch (tp.term) {
   | Tuple(tps) => List.length(tps) - 1
+  | Nonrec(_) => 1
   | Param(_, params) => 1 + max(0, List.length(params) - 1)
   | Var(_)
   | Parens(_)
@@ -126,7 +126,7 @@ let pad_typ_ids: Typ.t => Typ.t =
   Typ.map_term(
     ~f_typ=
       (cont, ty) => {
-        let current_ids = ty.annotation.ids;
+        let current_ids = Typ.ids(ty);
         let needed_ids = necessary_ids(ty);
         let ids =
           current_ids
@@ -134,18 +134,20 @@ let pad_typ_ids: Typ.t => Typ.t =
               Id.mk()
             );
         let term: Typ.term =
-          switch (ty.term) {
+          switch (Typ.written_term(ty)) {
           | Sum(variants) => Sum(List.map(~f=pad_variant_ann, variants))
           /* Only a sum has variants. */
           | term => term
           };
-        cont({
-          term,
-          annotation: {
-            ...ty.annotation,
-            ids,
-          },
-        });
+        cont(
+          Grammar.typ({
+            term,
+            annotation: {
+              ...Grammar.written(ty).annotation,
+              ids,
+            },
+          }),
+        );
       },
     ~f_tpat=
       (cont, tp) => {

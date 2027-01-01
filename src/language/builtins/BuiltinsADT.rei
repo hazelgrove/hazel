@@ -13,7 +13,7 @@ module Ord: {
 module Either: {
   /* `abs a, b -> …`, the type function itself */
   let t: Typ.t;
-  /* `Either(?, ?)`, the type at unknown arguments */
+  /* The type at dynamic arguments */
   let applied: Typ.t;
   let pat_left: Grammar.pat_t(IdTagged.IdTag.t);
   let pat_right: Grammar.pat_t(IdTagged.IdTag.t);
@@ -21,7 +21,7 @@ module Either: {
 module Option: {
   /* `abs a -> …`, the type function itself */
   let t: Typ.t;
-  /* `Option(?)`, the type at an unknown argument */
+  /* The type at a dynamic argument */
   let applied: Typ.t;
   let none: Grammar.exp_t(IdTagged.IdTag.t);
   let some: Grammar.exp_t(IdTagged.IdTag.t);
@@ -32,6 +32,45 @@ module Option: {
 module JSON: {
   let self: Typ.t;
   let t: Typ.t;
+};
+module Event: {
+  type source =
+    | Float
+    | Int
+    | Bool
+    | String
+    | Points
+    | Transfer
+    | OfTarget;
+  type field = (string, source, string);
+  type payload =
+    | Position
+    | Value
+    | Check
+    | Paste
+    | Record(string, list(field));
+
+  let touch_point: list(field);
+  /* The parts of the general event, by their labels. */
+  let parts: list((string, payload));
+  /* The constructor, the browser's event, and what its handler takes. */
+  let named: list((string, string, option(payload)));
+};
+/* The allowed elements and attributes of what a livelit draws. */
+module HTML: {
+  type element =
+    | Parent(string)
+    | Leaf(string)
+    | Text
+    | Break
+    | TextArea
+    | Select
+    | Option
+    | Custom
+    | Keyed;
+  let elements: list((string, element));
+  let t: Typ.t;
+  let attr: Typ.t;
 };
 module Shortcut: {
   let key_mod_typ: Typ.t;

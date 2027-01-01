@@ -181,28 +181,24 @@ let label_error_ids = (label: Language.Label.t): list(Id.t) =>
 let measured_projections = (editor: Editor.Model.t): list(projection) => {
   let { term_data, terms, measured, _ }: CachedSyntax.t = editor.syntax;
   Id.Map.to_alist(terms)
-  |> List.filter_map(~f=((id, any: Language.Any.t)) =>
-       switch (any) {
-       | Language.Grammar.Exp({ term: Dot(_, label), _ })
-       | Typ({ term: ProdProjection(_, label), _ })
-           when Id.equal(id, Language.Any.rep_id(any)) =>
-         let is_typ =
-           switch (any) {
-           | Typ(_) => true
-           | Exp(_)
-           | Pat(_)
-           | TPat(_)
-           | Rul(_)
-           | Drv(_)
-           | Mod(_)
-           | Sig(_)
-           | MPat(_)
-           | Label(_)
-           | Any () => false
-           };
+  |> List.filter_map(~f=((id, any: Language.Any.t)) => {
+       let projection =
+         switch (any) {
+         | Language.Grammar.Exp({ term: Dot(_, label), _ }) =>
+           Some((false, label))
+         | Typ(ty) =>
+           switch (Language.Typ.written_term(ty)) {
+           | ProdProjection(_, label)
+           | Path(Select(_, _, label)) => Some((true, label))
+           | _ => None
+           }
+         | _ => None
+         };
+       switch (projection) {
+       | Some((is_typ, label)) when Id.equal(id, Language.Any.rep_id(any)) =>
          switch (
            TermData.root_tile(id, term_data),
-           Id.Map.find(measured.tiles, id),
+           Measured.shards(id, measured),
            TermData.extreme_measures(id, term_data, measured),
          ) {
          | (Some(dot_tile), Some([(0, dot_m)]), Some((term_l, term_r))) =>
@@ -216,20 +212,10 @@ let measured_projections = (editor: Editor.Model.t): list(projection) => {
              is_typ,
            })
          | _ => None
-         };
-       | Exp(_)
-       | Pat(_)
-       | Typ(_)
-       | TPat(_)
-       | Rul(_)
-       | Drv(_)
-       | Mod(_)
-       | Sig(_)
-       | MPat(_)
-       | Label(_)
-       | Any () => None
-       }
-     );
+         }
+       | _ => None
+       };
+     });
 };
 
 let editor_of_src = (src: string): Editor.Model.t =>
@@ -470,6 +456,7 @@ let entry_label_error_stays_on_label =
         InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoDrv(_) | InfoTPat(_) |
         InfoMod(_) |
         InfoSig(_) |
+        InfoHyp(_) |
         InfoMPat(_) |
         InfoLabel(_) |
         Secondary(_),
@@ -503,7 +490,7 @@ let gen_projection_edge: QCheck.Gen.t(string) = {
     map2(
       (s, l) =>
         Printf.sprintf(
-          "type A = (a=Int, b=Int) in let x : A.%s%s = ? in x",
+          "type A = (a=Int, b=Int) in let x : A..%s%s = ? in x",
           s,
           l,
         ),
@@ -512,7 +499,7 @@ let gen_projection_edge: QCheck.Gen.t(string) = {
     );
   let extra =
     oneof_list([
-      "type A = (a=A.b, b=A.a) in 0",
+      "type A = (a=A..b, b=A..a) in 0",
       "module M = { let x = 1 } in M.y",
       "let t = (a=1) in ^^fold(t.c)",
       "let p : (Int, Int) = (a=1, 2) in p",
@@ -575,6 +562,7 @@ let projection_drawing_law = {
               InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoDrv(_) | InfoTPat(_) |
               InfoMod(_) |
               InfoSig(_) |
+              InfoHyp(_) |
               InfoMPat(_) |
               Secondary(_),
             )
@@ -660,8 +648,10 @@ let test_issue_3709_examples = () =>
     [
       "let t = (a=1, b=2) in t.c",
       "module M = { let x = 1 } in M.y",
-      "type A = (a=Int, b=Int) in let x : A.c = ? in x",
-      "type A = (a=A.b, b=A.a) in 0",
+      "type A = (a=Int, b=Int) in let x : A..c = ? in x",
+      "module M = { type T = (a=Int) } in let x : M.T..z = ? in x",
+      "module M = { type T = Int } in let x : M.U = ? in x",
+      "type A = (a=A..b, b=A..a) in 0",
       "let t = (a=(b=1)) in t.a.c",
       "let n = 1 in n.b",
       "let n = 1 in n.1",

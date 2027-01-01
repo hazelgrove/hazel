@@ -80,7 +80,11 @@ let what_shows =
       typ: Language.Typ.t,
     )
     : what_shows => {
-  let typ = Language.Typ.as_displayed(typ);
+  let typ =
+    switch (ctx) {
+    | Some(ctx) => Language.Naming.called_applied(ctx, typ)
+    | None => Language.Typ.as_displayed(typ)
+    };
   if (polys) {
     switch (Language.ImplicitQuantification.split_implicit_poly(typ)) {
     | Some((tp, _)) => Poly_dimmed(Language.TPat.tyvars_of(tp), typ)
@@ -148,8 +152,16 @@ let view_typ_shown =
     )
     : Node.t => {
   let show = Language.Typ.show_vars_in(~ctx, ~beside?, together);
+  /* The broken type has no tile of its own. Mark its printed pieces.
+     The tagged display already has distinct ids for each occurrence. */
+  let broken = ref(Id.Set.empty);
+  let on_multi = ty =>
+    List.iter(Language.Typ.all_ids(ty), ~f=id =>
+      broken := Id.Set.add(broken^, id)
+    );
   let (segment, vars, dynamic_ids) =
     TypToSegment.shown_with_diff_ids(
+      ~on_multi,
       ~against,
       ~settings,
       ~show=
@@ -182,7 +194,9 @@ let view_typ_shown =
         after: Option.value_map(tag, ~default=[], ~f=after_tag),
       });
     };
-  let classes = id => Id.Set.mem(dynamic_ids, id) ? ["dynamic"] : [];
+  let classes = id =>
+    (Id.Set.mem(dynamic_ids, id) ? ["dynamic"] : [])
+    @ (Id.Set.mem(broken^, id) ? ["type-syntax-error"] : []);
   view_segment(~classes, ~extras, ~globals, segment);
 };
 
@@ -245,7 +259,10 @@ let view_typ =
       );
     | None =>
       part(plain_typ)
-      |> TypToSegment.typ_to_segment_for_view(~settings)
+      |> TypToSegment.typ_to_segment_for_view(
+           ~ctx=ExpToSegment.in_scope_everywhere,
+           ~settings,
+         )
       |> view_segment(~globals)
     };
   switch (shown) {
@@ -279,7 +296,12 @@ let view_typ =
 };
 
 let view_any = (~globals: Globals.t, ~settings, any: Language.Any.t) =>
-  any |> ExpToSegment.any_to_segment(~settings) |> view_segment(~globals);
+  any
+  |> ExpToSegment.any_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
+       ~settings,
+     )
+  |> view_segment(~globals);
 
 let code_view_settings: Haz3lcore.ExpToSegment.Settings.t = {
   secondary: AutoFormat,

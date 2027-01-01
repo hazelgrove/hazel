@@ -25,8 +25,7 @@ let mk_statics = (z: Zipper.t): StaticsBase.Map.t =>
 let render_zipper = (z: Zipper.t): string =>
   Printer.of_zipper(~holes="?", z);
 
-let run_agent_action = (code: string, a: Action.Structural.t) => {
-  let z = mk_zipper(code);
+let run_agent_action_on = (z: Zipper.t, a: Action.Structural.t) => {
   Perform.go(
     ~settings=CoreSettings.on,
     ~statics=CachedStatics.empty,
@@ -39,6 +38,8 @@ let run_agent_action = (code: string, a: Action.Structural.t) => {
     },
   );
 };
+
+let run_agent_action = code => run_agent_action_on(mk_zipper(code));
 
 /** Runs a no-path insert_before / insert_after (the InsertAtProgramBoundary
     action). Before → prepend at program start; After → append at program end. */
@@ -712,6 +713,18 @@ let update_pattern_tests = (
   "AgentTools.UpdatePattern",
   [
     test_case(
+      "update_pattern on a folded binder renames its use sites",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let ^^fold(a) = 1 in a + 1",
+            Update(Pattern, "a", "x"),
+          );
+        check_rendered("update_pat_folded", "let x = 1 in x + 1", result);
+      },
+    ),
+    test_case(
       "update_pattern with type annotation",
       `Quick,
       () => {
@@ -757,6 +770,38 @@ let update_pattern_tests = (
         check_rendered(
           "update_pat_funlet_member_rename",
           "let m = {\n  let aux(x) = x + 1;\n  let g(y) = aux(y)\n} in m.g(2)",
+          result,
+        );
+      },
+    ),
+    test_case(
+      "update_pattern renames a member (internal uses follow)",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let m = {\n  let x = 1;\n  let y = x\n} in m.y",
+            Update(Pattern, "m/x", "z"),
+          );
+        check_rendered(
+          "update_pat_member_rename",
+          "let m = {\n  let z = 1;\n  let y = z\n} in m.y",
+          result,
+        );
+      },
+    ),
+    test_case(
+      "update_pattern renames a member with no use sites",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let m = {\n  let x = 1\n} in 42",
+            Update(Pattern, "m/x", "z"),
+          );
+        check_rendered(
+          "update_pat_unused_member_rename",
+          "let m = {\n  let z = 1\n} in 42",
           result,
         );
       },
@@ -1216,9 +1261,162 @@ let delete_tests = (
    9. STATIC ERROR REJECTION — edits that introduce type errors
    ============================================================ */
 
+let expect_static_error = (code, action) =>
+  switch (run_agent_action(code, action)) {
+  | Error(Action.Failure.Composition_action_failure(message)) =>
+    check(
+      bool,
+      "static error",
+      true,
+      String.is_substring(message, ~substring="static error"),
+    )
+  | Error(e) => fail(Action.Failure.show(e))
+  | Ok(z) => fail("accepted " ++ render_zipper(z))
+  };
+
+/* Inserting a definition checks its continuation even when the caret
+   lands inside a nested binding. */
+let checks_continuation = ((family, header)) =>
+  test_case(
+    "update_definition checks the continuation of "
+    ++ Form.show_family(family),
+    `Quick,
+    () => {
+      let code = "let a = 1 in a";
+      let replace = (body): Action.Structural.t =>
+        Update(Definition, "a", header ++ body);
+      let tokens = text => List.map(EditingPrelude.tokens_at(text), ~f=snd);
+      check(
+        list(string),
+        "valid continuation",
+        tokens("let a = " ++ header ++ "1 + 1 in a"),
+        tokens(apply_and_render(code, replace("1 + 1"))),
+      );
+      expect_static_error(code, replace("true + 1"));
+    },
+  );
+
 let static_error_tests = (
   "AgentTools.StaticErrorRejection",
-  [
+  List.map(Test_DefForm.def_families, ~f=checks_continuation)
+  @ [
+    test_case(
+      "body replacement checks the code before a trailing theorem",
+      `Quick,
+      () => {
+        let code = "let a = 1 in a";
+        check_rendered(
+          "a new binding can shadow the original",
+          "let a = 1 in let a = 2 in a",
+          apply_and_render(code, Update(Body, "a", "let a = 2 in a")),
+        );
+        expect_composition_failure(
+          code,
+          Update(Body, "a", "true + 1; theorem t = true in a"),
+          "ill-typed first expression",
+        );
+      },
+    ),
+    test_case(
+      "a member replacement checks every inserted sibling",
+      `Quick,
+      () => {
+        let replace = (members): Action.Structural.t =>
+          Update(BindingClause, "m/x", members);
+        let code = "let m = {let x = 1; let y = 2} in m";
+        List.iter(
+          ["let x = true + 1; let z = 2", "let z = 2; let x = true + 1"],
+          ~f=members =>
+          expect_static_error(code, replace(members))
+        );
+        check_rendered(
+          "the following member can still need repair",
+          "let m = { let x = true; let z = 2; let y = x + 1} in m",
+          apply_and_render(
+            "let m = {let x = 1; let y = x + 1} in m",
+            replace("let x = true; let z = 2"),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a replacement needs no named header in the new outline",
+      `Quick,
+      () => {
+        let replace = (header): Action.Structural.t =>
+          Update(BindingClause, "a", header);
+        List.iter(
+          ["1", "let b = 2 in b", "?"],
+          ~f=body => {
+            let code = "let a = 1 in " ++ body;
+            check_rendered(
+              "retains " ++ body,
+              "use Float in " ++ body,
+              apply_and_render(code, replace("use Float in")),
+            );
+            expect_static_error(code, replace("use Bool in"));
+          },
+        );
+      },
+    ),
+    test_case(
+      "a clause checks every header up to the preserved continuation",
+      `Quick,
+      () => {
+        let replace = (header): Action.Structural.t =>
+          Update(BindingClause, "a", header);
+        check_rendered(
+          "keep errors in the continuation out of the check",
+          "use Float in theorem t = true in use Bool in 1",
+          apply_and_render(
+            "let a = 1 in use Bool in 1",
+            replace("use Float in theorem t = true in"),
+          ),
+        );
+        List.iter(
+          [
+            "use Bool in theorem t = true in",
+            "theorem t = true in use Bool in",
+            "hide true + 1 in theorem t = true in",
+            "theorem t = true in hide true + 1 in",
+            "let a : Missing = 1 in theorem t = true in",
+          ],
+          ~f=header =>
+          expect_static_error("let a = 1 in 1", replace(header))
+        );
+      },
+    ),
+    test_case(
+      "a final theorem cannot hide an earlier clause's type error",
+      `Quick,
+      () => {
+        let code = "let a = 1 in a";
+        let replace = (rhs): Action.Structural.t =>
+          Update(
+            BindingClause,
+            "a",
+            "let a = " ++ rhs ++ " in theorem t = true in",
+          );
+        check_rendered(
+          "valid clauses",
+          "let a = 1 + 1 in theorem t = true in a",
+          apply_and_render(code, replace("1 + 1")),
+        );
+        check_rendered(
+          "untouched definitions and continuation stay outside the check",
+          "let b = true + 2 in let a = 1 + 1 in theorem t = true in true + 3",
+          apply_and_render(
+            "let b = true + 2 in let a = 1 in true + 3",
+            replace("1 + 1"),
+          ),
+        );
+        expect_composition_failure(
+          code,
+          replace("true + 1"),
+          "ill-typed definition before theorem",
+        );
+      },
+    ),
     test_case("update_definition rejects type mismatch", `Quick, () => {
       expect_composition_failure(
         "let a : Int = 1 in a + 1",
@@ -1491,6 +1689,356 @@ let name_list = (nodes: list(HighLevelNodeMap.node)) =>
 let high_level_node_map_tests = (
   "HighLevelNodeMap",
   [
+    /* Bindings after (or inside) non-node forms must stay in the map: the
+       walk used to stop at theorem (and in DeferredAp args / projectors). */
+    test_case(
+      "bindings after a theorem are top-level nodes",
+      `Quick,
+      () => {
+        let node_map =
+          build_node_map(
+            "theorem t = true in let a = 1 in let b = 2 in a + b",
+          );
+        let top_level_names =
+          HighLevelNodeMap.gather_top_level(node_map)
+          |> List.map(~f=HighLevelNodeMap.id_to_name(node_map))
+          |> List.sort(~compare=String.compare);
+        check(
+          list(string),
+          "top-level names",
+          ["a", "b", "t"],
+          top_level_names,
+        );
+        check(
+          bool,
+          "b resolves",
+          true,
+          HighLevelNodeMap.path_to_id_opt(node_map, "b") != None,
+        );
+      },
+    ),
+    test_case(
+      "a leading header keeps the continuation in the outline", `Quick, () =>
+      List.iter(
+        Test_DefForm.def_families,
+        ~f=((family, header)) => {
+          let z = Move.to_start(mk_zipper(header ++ "let a = 1 in a"));
+          let nodes = HighLevelNodeMap.build(z, mk_statics(z));
+          check(
+            bool,
+            Form.show_family(family),
+            true,
+            Option.exists(nodes, ~f=m =>
+              Option.is_some(HighLevelNodeMap.path_to_id_opt(m, "a"))
+            ),
+          );
+        },
+      )
+    ),
+    test_case(
+      "bindings after use and hide are top-level nodes",
+      `Quick,
+      () => {
+        let node_map =
+          build_node_map("use Float in hide 1 in let a = 1 in a");
+        check(
+          bool,
+          "a resolves",
+          true,
+          HighLevelNodeMap.path_to_id_opt(node_map, "a") != None,
+        );
+      },
+    ),
+    test_case(
+      "bindings in deferred-application args are nested nodes",
+      `Quick,
+      () => {
+        let node_map =
+          build_node_map(
+            "let f = fun (x, y) -> x in let g = f(_, let a = 1 in a) in g",
+          );
+        check(
+          bool,
+          "g/a resolves",
+          true,
+          HighLevelNodeMap.path_to_id_opt(node_map, "g/a") != None,
+        );
+      },
+    ),
+    /* A fold hides its syntax, so bindings inside can't be selected for
+       editing: they stay out of the map rather than resolve and then fail. */
+    test_case(
+      "bindings inside a folded projector are not nodes",
+      `Quick,
+      () => {
+        let node_map = build_node_map("let g = ^^fold(let a = 1 in a) in g");
+        check(
+          bool,
+          "g/a does not resolve",
+          true,
+          HighLevelNodeMap.path_to_id_opt(node_map, "g/a") == None,
+        );
+      },
+    ),
+    /* Refractors (probe, statics) only decorate their syntax, so bindings
+       under them stay addressable and editable. */
+    test_case(
+      "bindings inside a probe refractor are nested nodes",
+      `Quick,
+      () => {
+        let node_map = build_node_map("let g = ^^probe(let a = 1 in a) in g");
+        check(
+          bool,
+          "g/a resolves",
+          true,
+          HighLevelNodeMap.path_to_id_opt(node_map, "g/a") != None,
+        );
+      },
+    ),
+    test_case(
+      "update_definition inside a probe refractor",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let g = ^^probe(let a = 1 in a) in g",
+            Update(Definition, "g/a", "2"),
+          );
+        check(
+          bool,
+          "a's definition is now 2: " ++ result,
+          true,
+          String.is_substring(result, ~substring="let a = 2 in"),
+        );
+      },
+    ),
+    test_case(
+      "a theorem is a node addressed by its name",
+      `Quick,
+      () => {
+        let node_map = build_node_map("theorem t = true in let a = 1 in a");
+        let id_t = HighLevelNodeMap.path_to_id(node_map, "t");
+        check(
+          string,
+          "name",
+          "t",
+          HighLevelNodeMap.id_to_name(node_map, id_t),
+        );
+      },
+    ),
+    test_case(
+      "update_definition replaces a theorem's proposition",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "theorem t = true in let a = 1 in a",
+            Update(Definition, "t", "1 == 1"),
+          );
+        check_rendered(
+          "update_theorem_def",
+          "theorem t = 1 == 1 in let a = 1 in a",
+          result,
+        );
+      },
+    ),
+    test_case(
+      "update_pattern renames a theorem without changing a value",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let x = 5 in theorem t = true in x",
+            Update(Pattern, "t", "x"),
+          );
+        check_rendered(
+          "update_theorem_pat",
+          "let x = 5 in theorem x = true in x",
+          result,
+        );
+      },
+    ),
+    test_case(
+      "delete_binding_clause removes a theorem",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "theorem t = true in let a = 1 in a",
+            Delete(BindingClause, "t"),
+          );
+        check_rendered("delete_theorem", "let a = 1 in a", result);
+      },
+    ),
+    test_case(
+      "lets inside a theorem's proposition are not nodes",
+      `Quick,
+      () => {
+        let node_map =
+          build_node_map("theorem t = (let a = true in a) in let a = 1 in a");
+        check(
+          bool,
+          "theorem t is a node",
+          true,
+          HighLevelNodeMap.path_to_id_opt(node_map, "t") != None,
+        );
+        check(
+          bool,
+          "outer a is a node",
+          true,
+          HighLevelNodeMap.path_to_id_opt(node_map, "a") != None,
+        );
+        check(
+          bool,
+          "inner let inside theorem proposition is not registered at t/a",
+          true,
+          HighLevelNodeMap.path_to_id_opt(node_map, "t/a") == None,
+        );
+      },
+    ),
+    test_case(
+      "the outline names bindings by their paths",
+      `Quick,
+      () => {
+        let z =
+          AtOnce.zipper(
+            "let (a, b) = (1, 2) in module M = { type T = Int; let f(x : T) = x; let (label = u, v) = (label = 1, 2) } in M.f(a)",
+          );
+        let nodes =
+          HighLevelNodeMap.build(z, mk_statics(z)) |> Option.value_exn;
+        let rows =
+          Outline.build(Outline.create(), MakeTerm.semantic_source(z));
+        let rec paths = (parent, rows) =>
+          List.concat_map(rows, ~f=(row: Outline.entry) =>
+            switch (row.kind) {
+            | Value
+            | Function
+            | Module
+            | Type =>
+              let path = parent ++ row.label;
+              check(
+                bool,
+                path,
+                true,
+                Option.exists(
+                  HighLevelNodeMap.path_to_id_opt(nodes, path),
+                  ~f=Id.equal(row.id),
+                ),
+              );
+              [path, ...paths(path ++ "/", row.children)];
+            | Theorem
+            | Test
+            | Use
+            | Statement
+            | Result => []
+            }
+          );
+        check(
+          list(string),
+          "the names bound, without parameters or labels",
+          ["(a, b)", "M", "M/T", "M/f", "M/(u, v)"],
+          paths("", rows),
+        );
+        let id = HighLevelNodeMap.path_to_id(nodes);
+        check(
+          bool,
+          "written label",
+          true,
+          Id.equal(id("M/((label : u), v)"), id("M/(u, v)")),
+        );
+        check(
+          bool,
+          "the parameter is not a member",
+          true,
+          Option.is_none(HighLevelNodeMap.path_to_id_opt(nodes, "M/x")),
+        );
+      },
+    ),
+    test_case(
+      "paths shared by two bound names still need an occurrence",
+      `Quick,
+      () => {
+        let nodes =
+          build_node_map(
+            "let Some(a) = Some(1) in let Some(a) = Some(2) in a",
+          );
+        let id = HighLevelNodeMap.path_to_id(nodes);
+        check(
+          bool,
+          "ambiguous",
+          true,
+          Option.is_none(HighLevelNodeMap.path_to_id_opt(nodes, "a")),
+        );
+        check(bool, "first", true, Id.equal(id("a#1"), id("Some#1")));
+        check(bool, "second", true, Id.equal(id("a#2"), id("Some#2")));
+        check(bool, "different", false, Id.equal(id("a#1"), id("a#2")));
+      },
+    ),
+    test_case(
+      "broken type and module patterns keep their edit addresses",
+      `Quick,
+      () => {
+        open HighLevelNodeMap.Namer;
+        check(
+          list(string),
+          "type patterns",
+          ["x", "{empty type pattern hole}", "{multi type pattern hole}"],
+          List.map(
+            [
+              TPat.fresh(Invalid("x")),
+              TPat.fresh(EmptyHole),
+              TPat.fresh(MultiHole([])),
+            ],
+            ~f=mk_name_from_tpat,
+          ),
+        );
+        check(
+          list(string),
+          "module patterns",
+          ["m", "{empty module pattern hole}", "{multi module pattern hole}"],
+          List.map(
+            [
+              MPat.fresh(Invalid("m")),
+              MPat.fresh(EmptyHole),
+              MPat.fresh(MultiHole([])),
+            ],
+            ~f=mk_name_from_mpat,
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a module literal has an outline at its braces and in its items",
+      `Quick,
+      () => {
+        let z = Test_Editing.parse_zipper("{ let x = 1; let y = x ¦+ 1 }");
+        let info_map = mk_statics(z);
+        List.iter(
+          [Move.to_start(z), z, Move.to_end(z)],
+          ~f=z => {
+            let nodes =
+              HighLevelNodeMap.build(z, info_map) |> Option.value_exn;
+            let x = HighLevelNodeMap.path_to_node(nodes, "x");
+            check(
+              list(string),
+              "sibling bindings",
+              ["x", "y"],
+              name_list(HighLevelNodeMap.siblings_of(nodes, x)),
+            );
+          },
+        );
+        let nodes =
+          build_node_map("{ type T = Int; module M = { let f(x) = x } }");
+        List.iter(["T", "M", "M.f"], ~f=path =>
+          check(
+            bool,
+            path,
+            true,
+            Option.is_some(HighLevelNodeMap.path_to_id_opt(nodes, path)),
+          )
+        );
+      },
+    ),
     test_case(
       "top-level nodes from let chain",
       `Quick,
@@ -1786,20 +2334,20 @@ let high_level_node_map_tests = (
         );
       },
     ),
-    test_case(
-      "build returns None for non-binding program",
-      `Quick,
-      () => {
-        let z = mk_zipper("1 + 2");
-        let info_map = mk_statics(z);
-        check(
-          bool,
-          "no bindings => None",
-          true,
-          HighLevelNodeMap.build(z, info_map) == None,
-        );
-      },
-    ),
+    test_case("build returns None for non-binding program", `Quick, () => {
+      List.iter(
+        ["1 + 2", "{}", "{ 1 + 2 }"],
+        ~f=code => {
+          let z = mk_zipper(code);
+          check(
+            bool,
+            code,
+            true,
+            Option.is_none(HighLevelNodeMap.build(z, mk_statics(z))),
+          );
+        },
+      )
+    }),
     test_case(
       "deeply nested path resolution (3 levels)",
       `Quick,
@@ -3126,7 +3674,7 @@ let agent_context_tests = (
         let ctx = AgentContext.Utils.init();
         let ctx = AgentContext.Utils.add_paths(["a", "nonexistent"], ctx);
         let node_map = build_node_map("let a = 1 in a");
-        let ctx = AgentContext.Utils.freshen_paths(ctx, node_map);
+        let (ctx, _) = AgentContext.Utils.freshen_paths(ctx, node_map);
         check(
           int,
           "freshen removes stale",
@@ -3148,7 +3696,7 @@ let agent_context_tests = (
         let ctx = AgentContext.Utils.init();
         let ctx = AgentContext.Utils.add_paths(["M", "nonexistent"], ctx);
         let node_map = build_node_map("module M = { let x = 1 } in M.x");
-        let ctx = AgentContext.Utils.freshen_paths(ctx, node_map);
+        let (ctx, _) = AgentContext.Utils.freshen_paths(ctx, node_map);
         check(int, "freshen keeps M", 1, List.length(ctx.expanded_paths));
         check(
           bool,
@@ -3773,39 +4321,78 @@ let agent_tools_with_projectors_tests = (
 );
 
 /* ============================================================
-   GENERAL TREE — get_refs_to_after_pattern_edit vs get_refs_to
+   GENERAL TREE — use the binding sites from before the edit
    ============================================================ */
-
 let general_tree_refs_tests = (
   "AgentTools.GeneralTreeRefs",
   [
     test_case(
-      "get_refs_to_after_pattern_edit matches get_refs_to when pre/post let info agree",
+      "a reference in the definition can have another binding",
       `Quick,
       () => {
-        let code = "let k = 1 in k + k";
-        let z = mk_zipper(code);
-        let info_map = mk_statics(z);
-        switch (HighLevelNodeMap.build(z, info_map)) {
-        | None => Alcotest.fail("expected node map")
-        | Some(nm) =>
-          let node = HighLevelNodeMap.path_to_node(nm, "k");
-          let co_plain = GeneralTreeUtils.get_refs_to(node.info, info_map);
-          let co_hybrid =
-            GeneralTreeUtils.get_refs_to_after_pattern_edit(
-              ~pre_edit_let_info=node.info,
-              ~post_edit_let_info=node.info,
-              info_map,
-            );
-          check(
-            string,
-            "co_ctx same as plain get_refs_to",
-            CoCtx.show(co_plain),
-            CoCtx.show(co_hybrid),
-          );
-        };
+        let code = "let a = 1 in module M : { let b : Int } = { let a = a + 1; let b = a * 2 } in M.b + a";
+        check_rendered(
+          "only the inner a",
+          "let a = 1 in module M : { let b : Int } = { let y = a + 1; let b = y * 2 } in M.b + a",
+          apply_and_render(code, Update(Pattern, "M/a", "y")),
+        );
       },
     ),
+    test_case("rewrite the module's value uses and its path roots", `Quick, () => {
+      List.iter(
+        [
+          (
+            "module M = { let x = 1 } in M.x",
+            "M",
+            "Q",
+            "module Q = { let x = 1 } in Q.x",
+          ),
+          (
+            "module M = { module P = { let x = 1 }; let y = P.x } in M.y",
+            "M/P",
+            "Q",
+            "module M = { module Q = { let x = 1 }; let y = Q.x } in M.y",
+          ),
+          (
+            "let m = { type T = Int; let x : T = 1 } in let y : m.T = m.x in y",
+            "m",
+            "q",
+            "let q = { type T = Int; let x : T = 1 } in let y : q.T = q.x in y",
+          ),
+          (
+            "module M = { type T = Int; let x : T = 1 } in let y : M.T = M.x in y",
+            "M",
+            "Q",
+            "module Q = { type T = Int; let x : T = 1 } in let y : Q.T = Q.x in y",
+          ),
+          (
+            "module M = { let p = { type T = Int }; let v : p.T = 1 } in M.v",
+            "M/p",
+            "q",
+            "module M = { let q = { type T = Int }; let v : q.T = 1 } in M.v",
+          ),
+          (
+            "module M = { let x = true } in theorem t = M.x in M.x",
+            "M",
+            "Q",
+            "module Q = { let x = true } in theorem t = Q.x in Q.x",
+          ),
+        ],
+        ~f=((code, path, name, expected)) =>
+        check_rendered(
+          code,
+          expected,
+          apply_and_render(code, Update(Pattern, path, name)),
+        )
+      )
+    }),
+    test_case("two uses of one binding", `Quick, () => {
+      check_rendered(
+        "both uses",
+        "let x = 1 in x + x",
+        apply_and_render("let k = 1 in k + k", Update(Pattern, "k", "x")),
+      )
+    }),
   ],
 );
 
@@ -4341,29 +4928,390 @@ let rename_and_path_safety_tests = (
       },
     ),
     test_case(
-      "rename to a name shadowed later in scope is rejected", `Quick, ()
-      /* Renaming x -> y would make the rewritten use of x in [x + y] be
-         captured by the inner [let y = 2]; statics would not flag this. */
-      =>
-        expect_failure_mentioning(
-          "let x = 1 in let y = 2 in x + y",
-          Update(Pattern, "x", "y"),
-          ["already occurs", "\"y\""],
-          "rename_to_shadowing_name",
-        )
-      ),
+      "renaming the second x keeps the first x in its definition", `Quick, () =>
+      check_rendered(
+        "shadowed x",
+        "let x = 1 in let y = x + 1 in y * 2",
+        apply_and_render(
+          "let x = 1 in let x = x + 1 in x * 2",
+          Update(Pattern, "x#2", "y"),
+        ),
+      )
+    ),
     test_case(
-      "rename to an outer name referenced in scope is rejected", `Quick, ()
-      /* Renaming b -> a would make the existing reference to outer [a] in
-         [a + b] resolve to the renamed binding instead (capture). */
-      =>
+      "renaming an annotated recursive function updates both calls", `Quick, () =>
+      check_rendered(
+        "recursive calls",
+        "let g : Int -> Int = fun x -> if x < 1 then 0 else g(x - 1) in g(3)",
+        apply_and_render(
+          "let f : Int -> Int = fun x -> if x < 1 then 0 else f(x - 1) in f(3)",
+          Update(Pattern, "f", "g : Int -> Int"),
+        ),
+      )
+    ),
+    test_case(
+      "a recursive type alias is renamed in its definition too", `Quick, () =>
+      check_rendered(
+        "rename_recursive_type_alias",
+        "type U = +A +B(U) in let a : U = B(A) in a",
+        apply_and_render(
+          "type T = +A +B(T) in let a : T = B(A) in a",
+          Update(Pattern, "T", "U"),
+        ),
+      )
+    ),
+    test_case(
+      "a name that is bound inside but hides no use is allowed", `Quick, () =>
+      check_rendered(
+        "rename_to_harmless_name",
+        "let y = 1 in y + (let y = 2 in y)",
+        apply_and_render(
+          "let x = 1 in x + (let y = 2 in y)",
+          Update(Pattern, "x", "y"),
+        ),
+      )
+    ),
+    test_case("a type alias and its parameter", `Quick, () =>
+      check_rendered(
+        "parameterized",
+        "type U(b) = +A(b) in let x : U(Int) = A(1) in x",
+        apply_and_render(
+          "type T(a) = +A(a) in let x : T(Int) = A(1) in x",
+          Update(Pattern, "T", "U(b)"),
+        ),
+      )
+    ),
+    test_case("a parenthesized alias parameter shadows an alias", `Quick, () =>
+      check_rendered(
+        "alias parameter",
+        "type a = Int in type T((b)) = b in fun (x : T(String)) -> x",
+        apply_and_render(
+          "type a = Int in type T((a)) = a in fun (x : T(String)) -> x",
+          Update(Pattern, "T", "T((b))"),
+        ),
+      )
+    ),
+    test_case(
+      "a parenthesized alias parameter cannot capture an alias", `Quick, () =>
+      expect_failure_mentioning(
+        "type b = Int in type T((a)) = b in fun (x : T(String)) -> x",
+        Update(Pattern, "T", "T((b))"),
+        ["use"],
+        "captured alias",
+      )
+    ),
+    test_case(
+      "a type parameter hole keeps its argument position",
+      `Quick,
+      () => {
+        let code = "let f@<a, b, ?>(n) = fun (x : b) -> x in f@<String, Bool, Int>(0)";
         expect_failure_mentioning(
-          "let a = 1 in let b = 2 in a + b",
-          Update(Pattern, "b", "a"),
-          ["already occurs", "\"a\""],
-          "rename_captures_outer_reference",
-        )
-      ),
+          code,
+          Update(Pattern, "f", "f@<?, c, d>(n)"),
+          ["type parameter holes"],
+          "moving the hole",
+        );
+        check_rendered(
+          "keeping the hole",
+          "let f@<c, d, ?>(n) = fun (x : d) -> x in f@<String, Bool, Int>(0)",
+          apply_and_render(code, Update(Pattern, "f", "f@<c, d, ?>(n)")),
+        );
+      },
+    ),
+    test_case("a value parameter cannot replace a type parameter", `Quick, () =>
+      expect_failure_mentioning(
+        "let f@<a>(x) = x in f",
+        Update(Pattern, "f", "f(y, z)"),
+        ["value and type parameters"],
+        "different parameter kinds",
+      )
+    ),
+    test_case(
+      "type parameters stay in their argument group",
+      `Quick,
+      () => {
+        let code = "let f@<a>() = fun (x : a) -> x in f";
+        expect_failure_mentioning(
+          code,
+          Update(Pattern, "f", "f()@<b>"),
+          ["same positions"],
+          "moving past an empty argument",
+        );
+        expect_failure_mentioning(
+          "let f@<a, b>@<c> = fun (x : b) -> x in f",
+          Update(Pattern, "f", "f@<p>@<q, r>"),
+          ["same positions"],
+          "moving between type groups",
+        );
+        check_rendered(
+          "keeping the type group",
+          "let f@<b> () = fun (x : b) -> x in f",
+          apply_and_render(code, Update(Pattern, "f", "f@<b>()")),
+        );
+      },
+    ),
+    test_case(
+      "tuple positions include empty entries and labels",
+      `Quick,
+      () => {
+        let code = "let f(x, _, ()) = x in f((), 2, ())";
+        expect_failure_mentioning(
+          code,
+          Update(Pattern, "f", "f((), y, _)"),
+          ["same positions"],
+          "moving an empty tuple",
+        );
+        check_rendered(
+          "keeping the empty tuple",
+          "let f(y, _, ()) = y in f((), 2, ())",
+          apply_and_render(code, Update(Pattern, "f", "f(y, _, ())")),
+        );
+        let labeled = "let f(a=x, b=y) = x in f(a=1, b=2)";
+        expect_failure_mentioning(
+          labeled,
+          Update(Pattern, "f", "f(b=p, a=q)"),
+          ["tuple labels"],
+          "swapping labels",
+        );
+        check_rendered(
+          "keeping labels",
+          "let f(a=p, b=q) = p in f(a=1, b=2)",
+          apply_and_render(labeled, Update(Pattern, "f", "f(a=p, b=q)")),
+        );
+      },
+    ),
+    test_case(
+      "an omitted label can take the caller's label",
+      `Quick,
+      () => {
+        expect_failure_mentioning(
+          "let f(x, y) = x in f(a=1, 2)",
+          Update(Pattern, "f", "f(_=p, q)"),
+          ["tuple labels"],
+          "closing a label",
+        );
+        check_rendered(
+          "keeping an explicit nonlabel",
+          "let f(_=p, q) = p in f(a=1, 2)",
+          apply_and_render(
+            "let f(_=x, y) = x in f(a=1, 2)",
+            Update(Pattern, "f", "f(_=p, q)"),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "an empty tuple still claims its label",
+      `Quick,
+      () => {
+        let code = "let f(a=(), x, y) = x in f(a=(), c=1, b=())";
+        expect_failure_mentioning(
+          code,
+          Update(Pattern, "f", "f(b=(), p, q)"),
+          ["tuple labels"],
+          "changing a sibling's label",
+        );
+        check_rendered(
+          "keeping the sibling's label",
+          "let f(a= (), p, q) = p in f(a= (), c=1, b= ())",
+          apply_and_render(code, Update(Pattern, "f", "f(a=(), p, q)")),
+        );
+      },
+    ),
+    test_case("a wildcard or hole keeps its argument position", `Quick, () =>
+      List.iter(
+        ["_", "?"],
+        ~f=slot => {
+          let code = "let f(x, y, " ++ slot ++ ") = y in f(1, 2, 3)";
+          expect_failure_mentioning(
+            code,
+            Update(Pattern, "f", "f(" ++ slot ++ ", a, b)"),
+            ["same positions"],
+            "moving " ++ slot,
+          );
+          check_rendered(
+            "keeping " ++ slot,
+            "let f(a, b, " ++ slot ++ ") = b in f(1, 2, 3)",
+            apply_and_render(
+              code,
+              Update(Pattern, "f", "f(a, b, " ++ slot ++ ")"),
+            ),
+          );
+        },
+      )
+    ),
+    test_case(
+      "each poly in an annotation takes its own type arguments",
+      `Quick,
+      () => {
+        let code = "let f : poly a -> poly b -> ? = fun (x : b) -> x in f";
+        expect_failure_mentioning(
+          code,
+          Update(Pattern, "f", "f : poly p, q -> ?"),
+          ["same positions"],
+          "combining two type argument groups",
+        );
+        expect_failure_mentioning(
+          "let f : poly a, b -> ? = fun (x : b) -> x in f",
+          Update(Pattern, "f", "f : poly p -> poly q -> ?"),
+          ["same positions"],
+          "splitting a type argument group",
+        );
+        expect_failure_mentioning(
+          "let f(x : a) : ? = fun (y : a) -> y in f",
+          Update(Pattern, "f", "f(x : Int) : poly b -> ?"),
+          ["same positions"],
+          "moving a type argument into the return annotation",
+        );
+        check_rendered(
+          "renaming within each group",
+          "let f : poly p -> poly q -> ? = fun (x : q) -> x in f",
+          apply_and_render(
+            code,
+            Update(Pattern, "f", "f : poly p -> poly q -> ?"),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "an annotation hole keeps its type argument position",
+      `Quick,
+      () => {
+        let code = "let f : poly a, b, ? -> b -> b = typfun s, t, u -> fun x -> x in f@<String, Bool, Int>";
+        expect_failure_mentioning(
+          code,
+          Update(Pattern, "f", "f : poly ?, a, b -> b -> b"),
+          ["type parameter holes"],
+          "moving the annotation hole",
+        );
+        check_rendered(
+          "keeping the annotation hole",
+          "let f : poly c, d, ? -> d -> d = typfun s, t, u -> fun x -> x in f@<String, Bool, Int>",
+          apply_and_render(
+            code,
+            Update(Pattern, "f", "f : poly c, d, ? -> d -> d"),
+          ),
+        );
+      },
+    ),
+    test_case("a function type parameter shadows an alias", `Quick, () =>
+      check_rendered(
+        "type parameter in the body",
+        {|type a = Int in let f@<b>(x : b) = fun (y : b) -> y in f@<String>("s")|},
+        apply_and_render(
+          {|type a = Int in let f@<a>(x : a) = fun (y : a) -> y in f@<String>("s")|},
+          Update(Pattern, "f", "f@<b>(x : b)"),
+        ),
+      )
+    ),
+    test_case("a function type parameter cannot capture an alias", `Quick, () =>
+      expect_failure_mentioning(
+        {|type b = Int in let f@<a>(x : a) = fun (y : b) -> y in f@<String>("s")|},
+        Update(Pattern, "f", "f@<b>(x : b)"),
+        ["use"],
+        "captured type alias",
+      )
+    ),
+    test_case(
+      "annotation parameters follow their argument positions", `Quick, () =>
+      check_rendered(
+        "swapped quantifiers",
+        "let f : poly b, a -> Int -> ? = fun n -> fun (x : b) -> x in f@<String, Bool>(0)",
+        apply_and_render(
+          "let f : poly a, b -> Int -> ? = fun n -> fun (x : a) -> x in f@<String, Bool>(0)",
+          Update(Pattern, "f", "f : poly b, a -> Int -> ?"),
+        ),
+      )
+    ),
+    test_case(
+      "an implicit annotation parameter binds in the definition", `Quick, () =>
+      check_rendered(
+        "implicit parameter",
+        {|let f : b -> ? = fun n -> fun (x : b) -> x in f@<String>("s")|},
+        apply_and_render(
+          {|let f : a -> ? = fun n -> fun (x : a) -> x in f@<String>("s")|},
+          Update(Pattern, "f", "f : b -> ?"),
+        ),
+      )
+    ),
+    test_case("a written typfun has its own parameter", `Quick, () =>
+      check_rendered(
+        "explicit shadow",
+        "let f : poly b -> Int -> ? = typfun a -> fun n -> fun (x : a) -> x in f@<String>(0)",
+        apply_and_render(
+          "let f : poly a -> Int -> ? = typfun a -> fun n -> fun (x : a) -> x in f@<String>(0)",
+          Update(Pattern, "f", "f : poly b -> Int -> ?"),
+        ),
+      )
+    ),
+    test_case(
+      "a function header quantifies its argument annotation", `Quick, () =>
+      check_rendered(
+        "implicit header",
+        {|let f(x : b) = fun (y : b) -> y in f@<String>("s")|},
+        apply_and_render(
+          {|let f(x : a) = fun (y : a) -> y in f@<String>("s")|},
+          Update(Pattern, "f", "f(x : b)"),
+        ),
+      )
+    ),
+    test_case(
+      "a function's return annotation scopes over its body", `Quick, () =>
+      check_rendered(
+        "return annotation",
+        "let f(n) : poly b -> ? = fun (x : b) -> x in f(0)@<String>",
+        apply_and_render(
+          "let f(n) : poly a -> ? = fun (x : a) -> x in f(0)@<String>",
+          Update(Pattern, "f", "f(n) : poly b -> ?"),
+        ),
+      )
+    ),
+    test_case("naming a type hole", `Quick, () =>
+      check_rendered(
+        "type hole",
+        "type T = Int in 1",
+        apply_and_render(
+          "type ? = Int in 1",
+          Update(Pattern, "{empty type pattern hole}", "T"),
+        ),
+      )
+    ),
+    test_case("a use inside a projector", `Quick, () =>
+      check_rendered(
+        "fold",
+        "let y = 1 in ^^fold(y + 1) + ?",
+        apply_and_render(
+          "let x = 1 in ^^fold(x + 1) + ?",
+          Update(Pattern, "x", "y"),
+        ),
+      )
+    ),
+    test_case("a quote is a use and a filter metavariable is not", `Quick, () =>
+      check_rendered(
+        "quote",
+        "let $w = 0 in pause $v in of_alfa_exp $w end + $w",
+        apply_and_render(
+          "let $v = 0 in pause $v in of_alfa_exp $v end + $v",
+          Update(Pattern, "$v", "$w"),
+        ),
+      )
+    ),
+    test_case("a filter use cannot become a metavariable", `Quick, () =>
+      expect_failure_mentioning(
+        "let $x = 0 in pause $x in 1",
+        Update(Pattern, "$x", "$v"),
+        ["use"],
+        "filter",
+      )
+    ),
+    test_case("swapping two names would capture the second", `Quick, () =>
+      expect_failure_mentioning(
+        "let (x,y) = (1,2) in let x = 5 in x + y",
+        Update(Pattern, "(x, y)", "(y,x)"),
+        ["use"],
+        "swap",
+      )
+    ),
     test_case("tuple-pattern arity change is rejected", `Quick, ()
       /* Old binds 2 names, new binds 3: old->new use-site mapping is
          ambiguous, so this must hard-error instead of silently leaving
@@ -4567,6 +5515,14 @@ let paste_funnel_tests = (
         "insert_let_eval",
       )
     }),
+    test_case("module also needs a binder", `Quick, () =>
+      expect_failure_mentioning(
+        "let x = 1 in x",
+        Insert(Before, "x", "module eval = { let a = 1 }"),
+        ["Note: `eval` is a reserved keyword"],
+        "insert_module_eval",
+      )
+    ),
     /* A reserved word where a binder is due is refused by name, whatever
        brackets, punctuation or comments come before it. */
     test_case("keyword where a binder is due is named", `Quick, () =>
@@ -4576,7 +5532,7 @@ let paste_funnel_tests = (
           ("let [[test]] = 1 in", "test"),
           ("let f = fun (eval, y) -> y in", "eval"),
           ("let {eval = 1 in", "eval"),
-          ("let =debug = 1 in", "debug"),
+          ("module # c # test = {} in", "test"),
           ("let # c # eval = 1 in", "eval"),
         ],
         ~f=((code, word)) =>
@@ -4596,6 +5552,7 @@ let paste_funnel_tests = (
         let same = code => (code, code);
         List.iter(
           [
+            same("module M = test true end in"),
             same("let () = test true end in"),
             same("let (_) = test true end in"),
             same("let ? = test true end in"),
@@ -4611,6 +5568,122 @@ let paste_funnel_tests = (
             apply_and_render("let a = 1 in a", Insert(After, "a", code)),
           )
         );
+      },
+    ),
+    test_case(
+      "missing binder before = or -> does not flag body keywords as reserved binders",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "let = if true then 1 else 2 in 3",
+          "fun -> if true then 1 else 2",
+          "type = rec a -> a in 1",
+        ],
+        ~f=code => {
+          check(
+            option(string),
+            "find_reserved_binder: " ++ code,
+            None,
+            CompositionGo.Local.PerformUtils.find_reserved_binder(code),
+          );
+          switch (
+            CompositionGo.Local.PerformUtils.introduce(Zipper.init(), code)
+          ) {
+          | Ok(_) => ()
+          | Error(err) =>
+            Alcotest.failf(
+              "introduce rejected `%s`: %s",
+              code,
+              Action.Failure.show(err),
+            )
+          };
+        },
+      )
+    ),
+    test_case(
+      "oversized diagnostics use only complete runs at the start",
+      `Quick,
+      () => {
+        module U = CompositionGo.Local.PerformUtils;
+        let long = String.make(120000, 'a');
+        let code = "let x = " ++ long ++ " ===";
+        switch (U.introduce_slow(~root=Exp, Zipper.init(), code)) {
+        | Error(Action.Failure.Composition_action_failure(msg)) =>
+          check(
+            bool,
+            "the rejection explains the limit",
+            true,
+            contains_str(~needle="too large", msg),
+          )
+        | _ => fail("expected oversized edit to fail")
+        };
+        let pad = String.make(1024 - String.length("let eval"), ' ');
+        check(
+          option(string),
+          "an unbounded suffix is skipped",
+          None,
+          U.find_reserved_binder(long ++ " let eval = "),
+        );
+        check(
+          option(string),
+          "partial name",
+          None,
+          U.find_reserved_binder(pad ++ "let evalStep = " ++ long),
+        );
+        check(
+          option(string),
+          "first word is not a binder",
+          None,
+          U.find_reserved_binder("eval " ++ long),
+        );
+        check(
+          option(string),
+          "complete name",
+          Some("eval"),
+          U.find_reserved_binder("let eval = " ++ long),
+        );
+      },
+    ),
+    test_case(
+      "reserved binder note survives unrecognized tokens in oversized edits",
+      `Quick,
+      () => {
+        List.iter(
+          [
+            ("let eval = 1 === 2", Some("eval")),
+            ("let x = 1 === 2 in let eval = 3 in x", Some("eval")),
+            ("let x = 1 === 2 in x", None),
+          ],
+          ~f=((code, expected)) =>
+          check(
+            option(string),
+            code,
+            expected,
+            CompositionGo.Local.PerformUtils.find_reserved_binder(code),
+          )
+        );
+        let pad =
+          String.make(CompositionGo.Local.PerformUtils.max_chunk_chars, ' ');
+        let oversized = "let eval = 1 === 2 in " ++ pad ++ "1";
+        switch (
+          CompositionGo.Local.PerformUtils.introduce(
+            ~fast=true,
+            Zipper.init(),
+            oversized,
+          )
+        ) {
+        | Error(Action.Failure.Composition_action_failure(msg)) =>
+          check(
+            bool,
+            "oversized edit names reserved keyword: " ++ msg,
+            true,
+            contains_str(~needle="`eval` is a reserved keyword", msg),
+          )
+        | Ok(_) => Alcotest.fail("expected oversized edit to fail")
+        | Error(err) =>
+          Alcotest.fail("unexpected error: " ++ Action.Failure.show(err))
+        };
       },
     ),
     test_case("insert of `let evalStep = ...` succeeds", `Quick, () => {
@@ -5158,6 +6231,135 @@ let module_member_tests = (
   "AgentTools.ModuleMembers",
   [
     test_case(
+      "expanding a member keeps the route to it open",
+      `Quick,
+      () => {
+        let z =
+          mk_zipper(
+            "module M = { let x = 111; module N = { let y = 222; let z = 333 } } in M.x",
+          );
+        let editor = Editor.Model.mk(z, ~root=Exp);
+        let shown = path => {
+          let ctx =
+            AgentContext.Utils.add_paths([path], AgentContext.Utils.init());
+          let text = CompositionView.Public.print(editor, ctx);
+          let has = substring => String.is_substring(text, ~substring);
+          check(
+            list(bool),
+            text,
+            path == "M/x" ? [true, false, false] : [false, true, false],
+            List.map(["111", "222", "333"], ~f=has),
+          );
+        };
+        List.iter(["M/x", "M/N/y"], ~f=shown);
+      },
+    ),
+    test_case(
+      "a module's definition is folded, a member or not",
+      `Quick,
+      () => {
+        let z = mk_zipper("module M = { module N = { let y = 2 } } in M");
+        let info_map = mk_statics(z);
+        let node_map =
+          HighLevelNodeMap.build(z, info_map) |> Option.value_exn;
+        List.iter(
+          ~f=
+            path =>
+              check(
+                option(string),
+                path,
+                Some("Module expression"),
+                HighLevelNodeMap.path_to_id_opt(node_map, path)
+                |> Option.bind(~f=Id.Map.find(info_map))
+                |> Option.bind(
+                     ~f=CompositionView.Local.Utils.def_id_of_binding,
+                   )
+                |> Option.bind(~f=Id.Map.find(info_map))
+                |> Option.map(~f=info =>
+                     Language.Cls.show(Language.Info.cls_of(info))
+                   ),
+              ),
+          ["M", "M/N"],
+        );
+      },
+    ),
+    test_case(
+      "syntax projector target of a member is its definition",
+      `Quick,
+      () => {
+        let code = "let m = { let x = 1; type T = Int; module N = { let y = 2 } } in m";
+        let z = mk_zipper(code);
+        let info_map = mk_statics(z);
+        let node_map =
+          HighLevelNodeMap.build(z, info_map) |> Option.value_exn;
+        let target = path =>
+          HighLevelNodeMap.path_to_syntax_projector_target_id_opt(
+            node_map,
+            path,
+          )
+          |> Option.bind(~f=Id.Map.find(info_map))
+          |> Option.map(~f=info =>
+               Language.Cls.show(Language.Info.cls_of(info))
+             );
+        List.iter(
+          ~f=
+            ((path, expected)) =>
+              check(option(string), path, Some(expected), target(path)),
+          [
+            ("m/x", "Number literal"),
+            ("m/T", "Base type"),
+            ("m/N", "Module expression"),
+            ("m/N/y", "Number literal"),
+          ],
+        );
+      },
+    ),
+    test_case(
+      "editing a member just before a semicolon",
+      `Quick,
+      () => {
+        let code = "{ let x = 1; let y = x + 1 }";
+        List.iter(
+          [
+            Action.Structural.Update(Definition, "x", "5"),
+            Update(BindingClause, "x", "let x = 5"),
+          ],
+          ~f=action =>
+          check_rendered(
+            "first member",
+            "{ let x = 5; let y = x + 1 }",
+            apply_and_render(code, action),
+          )
+        );
+        check_rendered(
+          "type member",
+          "{ type T = Bool; let y = 1 }",
+          apply_and_render(
+            "{ type T = Int; let y = 1 }",
+            Update(Definition, "T", "Bool"),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "the edit checks its own member for errors",
+      `Quick,
+      () => {
+        let code = "module M = { let x = 1; let bad = true + 1 } in M.x";
+        check_rendered(
+          "unrelated error",
+          "module M = { let x = 2 + 2; let bad = true + 1 } in M.x",
+          apply_and_render(code, Update(Definition, "M/x", "2 + 2")),
+        );
+        expect_failure_mentioning(
+          "{ let x = 1; let y = x }",
+          Update(Definition, "x", "true + 2"),
+          ["static error"],
+          "edited member",
+        );
+      },
+    ),
+    test_case(
       "update_definition on a member",
       `Quick,
       () => {
@@ -5323,13 +6525,78 @@ let module_member_tests = (
       () => {
         let result =
           apply_and_render(
-            "let m = { let x = 1; let y = x + 2 } in m",
+            "let m = { let x = 1; let y = x == 2 } in m",
             Update(Pattern, "m/x", "base"),
           );
         check_rendered(
           "member_rename",
-          "let m = { let base = 1; let y = base + 2 } in m",
+          "let m = { let base = 1; let y = base == 2 } in m",
           result,
+        );
+      },
+    ),
+    test_case(
+      "member rename checks the rest of the module for capture",
+      `Quick,
+      () => {
+        let code = "module M = { let x = 1; let y = 2; let z = x + y } in M.z";
+        List.iter(
+          [
+            (
+              "let m = { type T = Int } in let k = { type T = Bool } in let f = fun (x : m.T) -> x in (f : ?)(1)",
+              "k",
+              "m",
+            ),
+            (code, "M/x", "y"),
+            (code, "M/y", "x"),
+            ("let x = 100 in { let y = 2; let z = x + y }", "y", "x"),
+            ("let x = 100 in { let y = 2; x }", "y", "x"),
+            (
+              "let x = { type T = Int } in { let y = { type T = Int }; let z : x.T = 1 }",
+              "y",
+              "x",
+            ),
+            (
+              "module A = { let x = 1 } in { module B = { let x = 2 }; let z = A.x }",
+              "B",
+              "A",
+            ),
+            ("module M = { let x = 1; let y = 2 } in M.x", "M/y", "x"),
+            (
+              "{ let f(a) = a; module N = { let g = 2; let y = f(g) } }",
+              "f",
+              "g(a)",
+            ),
+          ],
+          ~f=((code, path, pattern)) =>
+          expect_failure_mentioning(
+            code,
+            Update(Pattern, path, pattern),
+            ["Not renaming"],
+            code,
+          )
+        );
+      },
+    ),
+    test_case("a type cannot capture a value at a single dot", `Quick, () =>
+      check_rendered(
+        "path root",
+        "let m = { type T = Int } in type m = { type T = Bool } in let x : m.T = 1 in x",
+        apply_and_render(
+          "let k = { type T = Int } in type m = { type T = Bool } in let x : k.T = 1 in x",
+          Update(Pattern, "k", "m"),
+        ),
+      )
+    ),
+    test_case(
+      "locals in earlier member definitions cannot capture a rename",
+      `Quick,
+      () => {
+        let code = "{ let f(a) = a; let x = 1; let z = f(x) }";
+        check_rendered(
+          "earlier parameter",
+          "{ let f(a) = a; let a = 1; let z = f(a) }",
+          apply_and_render(code, Update(Pattern, "x", "a")),
         );
       },
     ),
@@ -5371,26 +6638,62 @@ let module_member_tests = (
       },
     ),
     test_case(
-      "renaming an exported member used outside is rejected", `Quick, () => {
-      switch (
-        run_agent_action(
-          "module M = { let x = 1; let y = 2 } in M.x",
+      "a member selected directly or through an unknown type", `Quick, () =>
+      List.iter(
+        [
+          "M.x",
+          "let m : ? = M in m.x",
+          "let m : ? = M in m.z",
+          "let m : ? = M in (m : { let x : Int })",
+        ],
+        ~f=read =>
+        expect_failure_mentioning(
+          "module M = { let x = 1; let y = 2 } in " ++ read,
           Update(Pattern, "M/x", "z"),
+          ["member"],
+          read,
         )
-      ) {
-      | Ok(_) =>
-        Alcotest.fail("expected rename breaking external M.x to be rejected")
-      | Error(Action.Failure.Composition_action_failure(msg)) =>
-        check(
-          bool,
-          "member_rename_external_rejected",
-          true,
-          StringUtil.match(StringUtil.regexp("static error"), msg),
+      )
+    ),
+    test_case(
+      "equality observes either member name through an unknown type",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "(m:?) == {let x=1}",
+          "(m:?) == {let y=1}",
+          "(m:?) == ({let x=1}:?)",
+          "m != {let x=1}",
+        ],
+        ~f=comparison =>
+        expect_failure_mentioning(
+          "let m={let x=1} in " ++ comparison,
+          Update(Pattern, "m/x", "y"),
+          ["equality"],
+          comparison,
         )
-      | Error(e) =>
-        Alcotest.fail("unexpected failure kind: " ++ Action.Failure.show(e))
-      }
-    }),
+      )
+    ),
+    test_case("a type member in a projection or signature", `Quick, () =>
+      List.iter(
+        ["let a : M.T = 1 in a", "fun (m : { type T = Int }) -> 1"], ~f=read =>
+        expect_failure_mentioning(
+          "module M = { type T = Int } in " ++ read,
+          Update(Pattern, "M/T", "U"),
+          ["member"],
+          read,
+        )
+      )
+    ),
+    test_case("renaming a repeated member would expose the first", `Quick, () =>
+      expect_failure_mentioning(
+        "module M = { let x = 1; let x = 2 } in M.x",
+        Update(Pattern, "M/x#2", "y"),
+        ["another member"],
+        "repeated",
+      )
+    ),
     test_case(
       "oversized chunk on the fast path succeeds",
       `Slow,
@@ -5579,10 +6882,546 @@ let module_member_tests = (
         );
       },
     ),
+    test_case("a local mem does not use library equality", `Quick, () =>
+      check_rendered(
+        "local mem",
+        "let mem = fun a -> a in let m = { let y = 1 } in mem(m)",
+        apply_and_render(
+          "let mem = fun a -> a in let m = { let x = 1 } in mem(m)",
+          Update(Pattern, "m/x", "y"),
+        ),
+      )
+    ),
+    ...List.map(
+         [
+           "((m:?):Int) == (({let x=1}:?):Int)",
+           "let eq(a : Int, b : Int) = a == b in eq((m:?), ({let x=1}:?))",
+           "mem([m], {let x=1})",
+           "let contains=mem in contains([m], {let x=1})",
+           "assoc([(m,7)], {let x=1})",
+           "unique([m, {let x=1}])",
+         ],
+         ~f=comparison =>
+         test_case("equality through " ++ comparison, `Quick, () =>
+           expect_failure_mentioning(
+             "let m={let x=1} in " ++ comparison,
+             Update(Pattern, "m/x", "y"),
+             ["equality"],
+             comparison,
+           )
+         )
+       ),
   ],
 );
 
+module RenameLaw = {
+  type edit = {
+    id: Id.t,
+    path: string,
+    name: string,
+    pattern: string,
+    by: string,
+    replacement: string,
+    fresh: bool,
+    member: bool,
+  };
+
+  let nodes = z =>
+    HighLevelNodeMap.build(z, mk_statics(z))
+    |> Option.value(~default=Id.Map.empty);
+
+  /* Number repeated paths using the order seen by the tool. */
+  let path_to = (nodes, id) => {
+    let node = HighLevelNodeMap.find(nodes, id);
+    let base =
+      List.map(node.path, ~f=HighLevelNodeMap.id_to_name(nodes))
+      |> String.concat(~sep="/");
+    let rec numbered = n => {
+      let path = base ++ "#" ++ Int.to_string(n);
+      switch (HighLevelNodeMap.path_to_id_opt(nodes, path)) {
+      | Some(other) when !Id.equal(other, id) => numbered(n + 1)
+      | Some(_) => path
+      | None => QCheck.Test.fail_report("no path to " ++ path)
+      };
+    };
+    numbered(1);
+  };
+
+  /* Programs.gen_tuple_pattern can put the annotation after both
+     names. Swap the names when they are written together. */
+  let swap = name =>
+    switch (
+      String.split_on_chars(name, ~on=['(', ')', ',', ' '])
+      |> List.filter(~f=s => !String.is_empty(s))
+    ) {
+    | [x, y]
+        when
+          Token.is_var(x)
+          && Token.is_var(y)
+          && String.equal(name, "(" ++ x ++ ", " ++ y ++ ")") =>
+      Some("(" ++ y ++ ", " ++ x ++ ")")
+    | _ => None
+    };
+
+  /* Use fresh names for exports so the inverse is unambiguous, except
+     when deliberately making compared members agree or disagree. */
+  let proposal = (~comparison, ~member, collide, name) =>
+    if (comparison && !member) {
+      None;
+    } else if (comparison && collide) {
+      Some((name, String.equal(name, "x") ? "y" : "x", false));
+    } else if (Token.is_var(name) || Token.is_ctr(name)) {
+      let upper = Char.is_uppercase(name.[0]);
+      let quoted = String.is_prefix(name, ~prefix="$");
+      let fresh = !collide || member || quoted;
+      let by =
+        if (quoted) {
+          "$renamed";
+        } else if (upper) {
+          fresh ? "Renamed" : "M";
+        } else {
+          fresh ? "renamed" : "x";
+        };
+      Some((name, by, fresh));
+    } else if (collide && !member) {
+      Option.map(swap(name), ~f=by => (name, by, false));
+    } else {
+      None;
+    };
+
+  let pattern_of = (z, node) => {
+    let pat = CompositionGo.Local.Utils.get_inner_term_id(Pat, node);
+    let seg =
+      CompositionGo.Local.segment_of_term(
+        z,
+        Some(pat),
+        CachedSyntax.init(z),
+      )
+      |> Option.value_exn;
+    Printer.of_segment(~holes="?", seg);
+  };
+
+  let choose = (~comparison, z, index, collide) => {
+    let ns = nodes(z);
+    let available =
+      Id.Map.to_alist(ns)
+      |> List.filter_map(~f=((id, node)) => {
+           let member =
+             GeneralTreeUtils.is_module_member(
+               node.HighLevelNodeMapModel.info,
+             );
+           let name = HighLevelNodeMap.id_to_name(ns, id);
+           Option.map(proposal(~comparison, ~member, collide, name), ~f=names =>
+             (id, node, member, names)
+           );
+         });
+    if (List.is_empty(available)) {
+      QCheck.assume_fail();
+    };
+    let (id, node, member, (name, by, fresh)) =
+      List.nth_exn(available, index mod List.length(available));
+    let pattern = pattern_of(z, node);
+    let rest =
+      String.chop_prefix(pattern, ~prefix=name)
+      |> Option.value_or_thunk(~default=QCheck.assume_fail);
+    {
+      id,
+      path: path_to(ns, id),
+      name,
+      pattern,
+      by,
+      replacement: by ++ rest,
+      fresh,
+      member,
+    };
+  };
+
+  let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+
+  let observe = z => {
+    let exp = term(z);
+    let (map, elab) =
+      Statics.mk(
+        CoreSettings.on,
+        Builtins.ctx_init(Some(Operators.default_mode)),
+        exp,
+      );
+    let ty =
+      (Statics.Map.lookup_exp(Exp.rep_id(exp), map) |> Option.value_exn).
+        syn_ty;
+    let result =
+      switch (
+        Evaluator.evaluate_and_limit(
+          ~step_limit=20000,
+          ~env=Builtins.env_init,
+          elab,
+        )
+      ) {
+      | StepLimitExceeded =>
+        QCheck.Test.fail_report("evaluation exceeded the step limit")
+      | LimitedCompleted((value, _)) => value
+      };
+    (result, ty, ErrorPrint.all(map));
+  };
+
+  let same = (property, a, b) =>
+    String.equal(a, b)
+    || QCheck.Test.fail_reportf("%s\nbefore: %s\nafter: %s", property, a, b);
+
+  /* The evaluator returns the same value, up to a renamed export. */
+  let value_preserved = (undo, a, b) =>
+    Equality.semantic.exp(a, b)
+    || same(
+         "value",
+         QCheck_Util.show_core_exp(a),
+         undo(QCheck_Util.show_core_exp(b)),
+       );
+
+  /* The result type keeps its structure and names other than this one. */
+  let type_preserved = (undo, a, b) =>
+    Equality.semantic.typ(a, b)
+    || same(
+         "type",
+         QCheck_Util.show_core_typ(a),
+         undo(QCheck_Util.show_core_typ(b)),
+       );
+
+  /* Errors stay the same after restoring the fresh spelling. */
+  let errors_preserved = (undo, a, b) => {
+    let sorted = xs =>
+      List.sort(xs, ~compare=String.compare) |> String.concat(~sep="\n");
+    same("errors", sorted(a), sorted(List.map(b, ~f=undo)));
+  };
+
+  /* Renaming back restores the syntax even when the new name was in use. */
+  let renamed = (edit, z, after, undo) => {
+    let ns = nodes(after);
+    let name = HighLevelNodeMap.id_to_name(ns, edit.id);
+    same("name", edit.by, name)
+    && (
+      !edit.fresh
+      || same(
+           "text",
+           QCheck_Util.show_core_exp(term(z)),
+           undo(QCheck_Util.show_core_exp(term(after))),
+         )
+    )
+    && (
+      switch (
+        run_agent_action_on(
+          after,
+          Update(Pattern, path_to(ns, edit.id), edit.pattern),
+        )
+      ) {
+      | Ok(back) =>
+        Equality.syntactic.exp(term(z), term(back))
+        || QCheck.Test.fail_report("rename back: " ++ render_zipper(back))
+      | Error(e) =>
+        QCheck.Test.fail_report("rename back: " ++ Action.Failure.show(e))
+      }
+    );
+  };
+
+  /* A fresh name can only be refused for a member of a module. */
+  let refused = (edit, e) =>
+    switch (e) {
+    | Action.Failure.Composition_action_failure(why)
+        when
+          !String.equal(edit.name, edit.by)
+          && String.is_prefix(why, ~prefix="Not ")
+          && (
+            !edit.fresh
+            || edit.member
+            && String.is_substring(why, ~substring="member")
+          ) =>
+      true
+    | _ =>
+      QCheck.Test.fail_report(
+        edit.path ++ " refused: " ++ Action.Failure.show(e),
+      )
+    };
+
+  let cases = (~comparisons=false, options) => {
+    let ordinary =
+      QCheck.Gen.map(
+        code => (code, false),
+        Programs.gen(~one_result=true, options),
+      );
+    let compared =
+      QCheck.Gen.map(code => (code, true), Programs.gen_member_comparison);
+    QCheck.make(
+      ~print=
+        (((code, _), i, c)) =>
+          Printf.sprintf("%s\nchoice %d, try collision %b", code, i, c),
+      QCheck.Gen.triple(
+        comparisons
+          ? QCheck.Gen.oneof_weighted([(9, ordinary), (1, compared)])
+          : ordinary,
+        QCheck.Gen.int_range(0, 999),
+        QCheck.Gen.bool,
+      ),
+    );
+  };
+
+  let preserved = (undo, z, after) => {
+    let (v, t, errors) = observe(z);
+    let (v2, t2, errors2) = observe(after);
+    value_preserved(undo, v, v2)
+    && type_preserved(undo, t, t2)
+    && errors_preserved(undo, errors, errors2);
+  };
+
+  /* Renaming a declaration preserves the program or explains the refusal. */
+  let keeps_meaning = (((code, comparison), index, collide)) => {
+    let z =
+      switch (
+        FastParse.of_text(
+          ~materialize=Triggers.invoked_projector,
+          ~root=Exp,
+          code,
+        )
+      ) {
+      | Some(seg) => Zipper.unzip(seg)
+      | None => mk_zipper(code)
+      };
+    let edit = choose(~comparison, z, index, collide);
+    let undo =
+      edit.fresh
+        ? String.substr_replace_all(~pattern=edit.by, ~with_=edit.name)
+        : Fn.id;
+    switch (
+      run_agent_action_on(z, Update(Pattern, edit.path, edit.replacement))
+    ) {
+    | Error(e) => refused(edit, e)
+    | Ok(after) =>
+      renamed(edit, z, after, undo) && preserved(undo, z, after)
+    };
+  };
+
+  let parameter_list = (size, f) =>
+    List.init(size, ~f) |> String.concat(~sep=", ");
+
+  /* A parameter at any position gets String. Following a neighbour or
+     the outer alias instead gives Bool or Int. */
+  let parameter_case = (~annotation, (left, right)) => {
+    let arguments = (here, other) =>
+      parameter_list(left + 1 + right, i => i == left ? here : other(i));
+    let pattern = name => {
+      let names = arguments(name, i => "t" ++ Int.to_string(i));
+      annotation
+        ? Printf.sprintf("f : poly %s -> Int -> ?", names)
+        : Printf.sprintf("f@<%s>(x : %s)", names, name);
+    };
+    let program = alias =>
+      Printf.sprintf(
+        "type %s = Int in let %s = %sfun (y : %s) -> y in f@<%s>(%s)",
+        alias,
+        pattern("a"),
+        annotation ? "fun n -> " : "",
+        alias,
+        arguments("String", _ => "Bool"),
+        annotation ? "0" : {|"s"|},
+      );
+    (program("a"), program("b"), pattern("b"));
+  };
+
+  /* Renaming a parameter preserves the definition's uses and its result. */
+  let parameter_preserved = (code, path, pattern) => {
+    let z = mk_zipper(code);
+    switch (run_agent_action_on(z, Update(Pattern, path, pattern))) {
+    | Error(e) => QCheck.Test.fail_report(Action.Failure.show(e))
+    | Ok(after) =>
+      let node = HighLevelNodeMap.path_to_node(nodes(after), path);
+      same("pattern", pattern, pattern_of(after, node))
+      && preserved(Fn.id, z, after);
+    };
+  };
+
+  /* A reference to the outer alias must prevent capture. */
+  let alias_protected = (code, action) => {
+    expect_failure_mentioning(code, action, ["use"], "alias capture");
+    true;
+  };
+
+  let type_parameter = (~annotation, positions) => {
+    let (code, capture, pattern) = parameter_case(~annotation, positions);
+    parameter_preserved(code, "f", pattern)
+    && alias_protected(capture, Update(Pattern, "f", pattern));
+  };
+
+  /* Give one parameter String and every other argument Bool. The outer
+     alias is Int, so losing a use or moving it can both be observed. */
+  let parameter_slots = ((left, right, hole_first)) => {
+    let index = left + (hole_first ? 1 : 0);
+    let hole = left + (hole_first ? 0 : 1);
+    let arguments = parameter_list(left + right + 2);
+    let types = arguments(i => i == index ? "String" : "Bool");
+    let params = (at, name) =>
+      arguments(i =>
+        i == at
+          ? name : i == index || i == hole ? "?" : "t" ++ Int.to_string(i)
+      );
+    let alias = name => "T(" ++ params(index, "(" ++ name ++ ")") ++ ")";
+    let header = (at, name) => "f@<" ++ params(at, name) ++ ">(n)";
+    let code =
+      "let "
+      ++ header(index, "a")
+      ++ " = fun (x : a) -> x in f@<"
+      ++ types
+      ++ ">(0)";
+    expect_failure_mentioning(
+      code,
+      Update(Pattern, "f", header(hole, "b")),
+      ["type parameter holes"],
+      "a hole changed places with a parameter",
+    );
+    parameter_preserved(code, "f", header(index, "b"))
+    && parameter_preserved(
+         "type a = Int in type "
+         ++ alias("a")
+         ++ " = a in fun (x : T("
+         ++ types
+         ++ ")) -> x",
+         "T",
+         alias("b"),
+       );
+  };
+
+  /* The caller supplies the selected entry first. Its label must keep
+     finding it wherever the parameter occurs in the tuple. */
+  let mixed_header = ((left, right)) => {
+    let args = parameter_list(left + right + 2);
+    let header = (group, label, name) =>
+      "f"
+      ++ group
+      ++ "("
+      ++ args(i => i == left ? label ++ "=" ++ name : "_")
+      ++ ")";
+    let definition = "let " ++ header("@<a>", "selected", "x") ++ " = x in f";
+    let code =
+      definition ++ "@<Int>(" ++ args(i => i == 0 ? "selected=1" : "0") ++ ")";
+    /* Return f itself so a bad call cannot mask an unsafe edit. */
+    let refuses = (group, label) =>
+      expect_failure_mentioning(
+        definition,
+        Update(Pattern, "f", header(group, label, "p")),
+        ["same positions"],
+        "changing a parameter's kind or label",
+      );
+    refuses("(z)", "selected");
+    refuses("@<b>", "other");
+    parameter_preserved(code, "f", header("@<b>", "selected", "p"));
+  };
+
+  /* Either rename merges the two spellings. Only a use of the outer x
+     under the inner y would change its binding. */
+  let capture_iff_outer_used = ((uses, outer, read)) => {
+    let program = (first, second, body) =>
+      Printf.sprintf(
+        "let %s = 1 in let %s = %s in %s",
+        first,
+        second,
+        read ? first ++ " + 1" : "2",
+        String.concat(~sep=" + ", body),
+      );
+    let code = program("x", "y", uses);
+    let (from, by) = outer ? ("x", "y") : ("y", "x");
+    let edit: Action.Structural.t = Update(Pattern, from, by);
+    if (List.mem(uses, "x", ~equal=String.equal)) {
+      expect_failure_mentioning(
+        code,
+        edit,
+        ["use", "\"" ++ by ++ "\""],
+        "capture_iff_outer_used",
+      );
+    } else {
+      check_rendered(
+        "capture_iff_outer_used",
+        program(by, by, List.map(uses, ~f=_ => by)),
+        apply_and_render(code, edit),
+      );
+    };
+    true;
+  };
+
+  let scopes = {
+    open QCheck.Gen;
+    let name = MenhirParser.AST.(with_minimal_names(Var.gen));
+    QCheck.make(
+      ~print=QCheck.Print.(triple(list(string), bool, bool)),
+      triple(list_size(int_range(1, 5), name), bool, bool),
+    );
+  };
+
+  let tests = (
+    "AgentTools.RenameLaw",
+    QuickAndSlow.law(
+      ~quick=1,
+      ~count=100,
+      ~parts=10,
+      ~slow_cases=
+        cases(
+          ~comparisons=true,
+          {
+            ...Programs.running,
+            shadows: true,
+            size: 2,
+          },
+        ),
+      "a rename keeps the value, type and errors or explains its refusal",
+      cases({
+        ...Programs.running,
+        shadows: true,
+        size: 1,
+        quantifiers: false,
+        quotations: false,
+      }),
+      keeps_meaning,
+    )
+    @ QuickAndSlow.law(
+        ~quick=1,
+        ~count=16,
+        "renaming any type parameter preserves meaning or refuses capture",
+        QCheck.pair(QCheck.int_range(0, 3), QCheck.int_range(0, 3)),
+        type_parameter(~annotation=false),
+      )
+    @ QuickAndSlow.law(
+        ~quick=1,
+        ~count=16,
+        "renaming an annotation parameter preserves meaning or refuses capture",
+        QCheck.pair(QCheck.int_range(0, 3), QCheck.int_range(0, 3)),
+        type_parameter(~annotation=true),
+      )
+    @ QuickAndSlow.law(
+        ~quick=1,
+        ~count=16,
+        "renaming next to a hole keeps the same type argument",
+        QCheck.triple(
+          QCheck.int_range(0, 2),
+          QCheck.int_range(0, 2),
+          QCheck.bool,
+        ),
+        parameter_slots,
+      )
+    @ QuickAndSlow.law(
+        ~quick=1,
+        ~count=16,
+        "a mixed header keeps argument kinds and tuple labels",
+        QCheck.pair(QCheck.int_range(0, 3), QCheck.int_range(0, 3)),
+        mixed_header,
+      )
+    @ QuickAndSlow.law(
+        ~quick=8,
+        ~count=100,
+        "capture_iff_outer_used",
+        scopes,
+        capture_iff_outer_used,
+      ),
+  );
+};
+
 let tests = [
+  RenameLaw.tests,
   whitespace_normalization_tests,
   paste_funnel_tests,
   edit_action_tests,

@@ -427,7 +427,7 @@ let drops_the_type_of_items = (value: Exp.t): bool =>
   switch (value.term, cut(12, value).shown.term) {
   | (ListLit(_), ListLit((_, t)))
   | (Cons(_), Cons(_, _, t))
-  | (ListConcat(_), ListConcat(_, _, t)) => Typ.is_unknown(t)
+  | (ListConcat(_), ListConcat(_, _, t)) => Typ.written_unknown(t)
   | _ => false
   };
 
@@ -440,28 +440,22 @@ let prints_inline_as_in_full = (value: Exp.t): bool => {
   && Poly.equal(token_sorts(inline), token_sorts(block));
 };
 
-/* No two pieces are the same shard of one tile. (The editor crashes on them, in
-   Segment.reassemble.) */
-let no_shard_twice = (seg: Segment.t): bool =>
-  !
-    List.contains_dup(
-      ~compare=Poly.compare,
-      List.concat_map(
-        seg,
-        ~f=
-          fun
-          | Tile(t) => List.map(t.shards, ~f=shard => (t.id, shard))
-          | Grout(_)
-          | Secondary(_)
-          | Projector(_) => [],
-      ),
-    );
+/* Use the editor's rule for split tiles and folds, including hidden pieces. */
+let distinct_ids = seg => {
+  let distinct = ref(true);
+  EditSequence.iter_duplicate_ids(~result=true, seg, ~f=(_, _) =>
+    distinct := false
+  );
+  distinct^;
+};
 
-/* Only a repeated piece gets a new id. */
-let repeats_no_shard = (seg: Segment.t): bool => {
-  let printed = ExpToSegment.uniquify_repeated_tiles(seg);
-  no_shard_twice(printed)
-  && (!no_shard_twice(seg) || Poly.equal(printed, seg));
+/* Printed pieces can be reassembled, and valid IDs survive unchanged. */
+let separates_repeated_pieces = (seg: Segment.t): bool => {
+  let printed = ExpToSegment.uniquify_repeated_pieces(seg);
+  ignore(Segment.reassemble(printed));
+  distinct_ids(printed)
+  && List.length(printed) == List.length(seg)
+  && (!distinct_ids(seg) || Poly.equal(printed, seg));
 };
 
 /* ===== The values ===== */
@@ -572,12 +566,12 @@ let gen_text =
     )
   );
 
-/* Pieces of three case expressions, some split, some there twice. */
+/* Give shards of cases and lists the same pool of IDs, alongside repeated holes and folds. */
 let gen_pieces = {
   let ids = List.init(3, ~f=_ => Util.Id.mk());
-  let whole =
+  let whole = text =>
     lazy(
-      exp_to_seg(parse("case 1 end"))
+      exp_to_seg(parse(text))
       |> List.find_map_exn(
            ~f=
              fun
@@ -587,7 +581,8 @@ let gen_pieces = {
              | Projector(_) => None,
          )
     );
-  let tile = (id, shards): Piece.t => {
+  let forms = [whole("case 1 end"), whole("[1]")];
+  let tile = (whole, id, shards): Piece.t => {
     let whole = Lazy.force(whole);
     Tile({
       ...whole,
@@ -596,9 +591,23 @@ let gen_pieces = {
       children: List.length(shards) == 2 ? [[]] : [],
     });
   };
+  let fold = lazy(List.hd_exn(exp_to_seg(parse("fun x -> ?"))));
+  let hole = Piece.Grout(Grout.mk(Convex));
   let piece =
     QCheck.Gen.(
-      map2(tile, int_range(0, 2), oneof_list([[0], [1], [0, 1]]))
+      oneof_weighted([
+        (
+          6,
+          map3(
+            tile,
+            oneof_list(forms),
+            int_range(0, 2),
+            oneof_list([[0], [1], [0, 1]]),
+          ),
+        ),
+        (2, map(_ => Lazy.force(fold), return())),
+        (1, return(hole)),
+      ])
     );
   QCheck.Gen.(list_size(int_range(0, 8), piece));
 };
@@ -895,22 +904,29 @@ let laws =
   @ QuickAndSlow.law(
       ~quick=100,
       ~count=1000,
-      "no shard of a tile is printed twice",
+      "printed pieces reassemble and have distinct ids, including inside folds",
       QCheck.make(~print=Segment.show, gen_pieces),
-      repeats_no_shard,
+      separates_repeated_pieces,
     );
 
 /* ===== Examples ===== */
 
 /* The laws take the text of these from Abbreviate itself. */
 let names_test =
-  Alcotest.test_case("a function and an error show their names", `Quick, () =>
+  Alcotest.test_case(
+    "a function shows its name, an error its operation", `Quick, () =>
     List.iter(
       [
         (identity(Some("f")), "<f>"),
         (identity(None), "<function>"),
         (E.builtin_fun("string_of_int"), "<string_of_int>"),
-        (E.dynamic_error_hole(E.int(1), DivideByZero), "<DivideByZero>"),
+        (
+          E.dynamic_error_hole(
+            E.bin_op(Int(Divide), E.int(1), E.int(0)),
+            DivideByZero,
+          ),
+          "1 / 0",
+        ),
       ],
       ~f=((value, text)) =>
       Alcotest.check(Alcotest.string, text, text, displayed(40, value))

@@ -1,8 +1,8 @@
 module Local: {
   module Utils: {
-    let get_individual_ids_of_let:
-      Language.Statics.Info.t => (Language.Id.t, Language.Id.t, Language.Id.t);
-    let get_def_id_of_let: Language.Statics.Info.t => Language.Id.t;
+    /* The definition a `let` or a binding item folds to; type definitions
+       are not folded. */
+    let def_id_of_binding: Language.Statics.Info.t => option(Language.Id.t);
   };
   module ViewUtils: {
     let fold_terms:
@@ -24,9 +24,6 @@ module Local: {
   module Printer: {
     let print_segment: Segment.t => string;
     let print_zipper: Zipper.t => string;
-    let zipper_for_agent_context:
-      (~info_map: Language.Statics.Map.t=?, Editor.t, AgentContext.Model.t) =>
-      Zipper.t;
     let print:
       (
         ~probe_map: Language.Sample.Map.t=?,
@@ -49,6 +46,14 @@ module Public: {
       AgentContext.Model.t
     ) =>
     string;
+  let print_with_view:
+    (
+      ~probe_map: Language.Sample.Map.t=?,
+      ~info_map: Language.Statics.Map.t=?,
+      Editor.t,
+      AgentContext.Model.t
+    ) =>
+    (string, AgentContext.Model.t);
   let print_zipper: Zipper.t => string;
   let segment_for_agent_context: (Editor.t, AgentContext.Model.t) => Segment.t;
 };

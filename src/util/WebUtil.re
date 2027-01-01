@@ -6,6 +6,34 @@ open Node;
 open JsUtil;
 open Js_of_ocaml;
 
+/* A bool property, set again on every draw, as virtual_dom sets value: it
+   sets any other property only when the drawing changes, so a click that the
+   model turns down would stay on the page. */
+let bool_property = (name: string, b: bool): Attr.t =>
+  Attr.property(
+    name,
+    Js_of_ocaml.Js.Unsafe.(
+      meth_call(global, "SoftSetHook", [|inject(Js_of_ocaml.Js.bool(b))|])
+    ),
+  );
+
+/* Cancel the browser's focus transfer but leave the click to the control. */
+let keep_focus =
+  Attr.on_mousedown_js_of_ocaml(evt => {
+    Dom.preventDefault(evt);
+    Effect.Ignore;
+  });
+
+/* Best-effort opt-outs for writing assistants that can modify the DOM
+   behind the editor or a controlled field. */
+let writing_assistant_opt_out =
+  Attr.many([
+    Attr.create("data-gramm", "false"),
+    Attr.create("data-gramm_editor", "false"),
+    Attr.create("data-enable-grammarly", "false"),
+    Attr.create("data-lt-active", "false"),
+  ]);
+
 let clss = Attr.classes;
 
 let div_c = cls => div(~attrs=[Attr.class_(cls)]);

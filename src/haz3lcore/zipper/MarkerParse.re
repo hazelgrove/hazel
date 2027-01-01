@@ -29,21 +29,6 @@ open Base;
 
 let default_implicit_hole = Token.implicit_hole_marker;
 
-/* A hole anywhere in the same gap between code tokens has the same
-   meaning. Its marker must precede an unfinished comment in the gap,
-   or it would become part of the comment on each read. */
-let markers_outside_comments = seg => {
-  let rec move = (acc, ps: Segment.t) =>
-    switch (ps) {
-    | [] => List.rev(acc)
-    | [comment, Grout(_) as hole, ...rest]
-        when Piece.is_unclosed_comment(comment) =>
-      move([comment, hole, ...acc], rest)
-    | [p, ...rest] => move([p, ...acc], rest)
-    };
-  Segment.map_deep(move([]), seg);
-};
-
 /* The PRINT half: parseable Hazel source with Grout rendered as the
    markers. Projectors are unfolded to trigger syntax (`^^fold(body)`)
    by `Triggers.projector_to_invoke`, which `Printer.of_segment` uses
@@ -63,9 +48,10 @@ let print =
     ~refractors,
     ~projector_to_segment?,
     ~refractor_seg_to_seg?,
-    markers_outside_comments(segment),
+    segment,
   );
 
+[@for_tests]
 let seg_to_text = (~implicit_hole=?, ~refractors=?, segment) =>
   print(~implicit_hole?, ~refractors?, segment);
 
@@ -115,7 +101,7 @@ let strip_implicit_holes = (~implicit_hole: string, z: Zipper.t): Zipper.t =>
   |> ZipperBase.update_refractors(_, _ => z.refractors);
 
 let of_text =
-    (~implicit_hole=default_implicit_hole, ~root, text: string)
+    (~spans=?, ~implicit_hole=default_implicit_hole, ~root, text: string)
     : option(Zipper.t) =>
-  Parser.to_zipper(~loading=true, ~root, text)
+  Parser.to_zipper(~spans?, ~recover_quotes=true, ~loading=true, ~root, text)
   |> Option.map(~f=strip_implicit_holes(~implicit_hole));

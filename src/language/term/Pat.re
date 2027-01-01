@@ -65,18 +65,22 @@ let rec strip_wrappers = (p: t): t =>
   | Wild
   | Atom(_)
   | ListLit(_)
+  | Qualified(_)
   | Constructor(_)
   | Cons(_)
   | Var(_)
   | Tuple(_)
   | LabelLit(_)
+  | TypeParams(_)
   | Ap(_)
   | Asc(_) => p
   };
 
 let rec ctr_name = (p: Grammar.pat_t('a)): option(Constructor.t) =>
   switch (p.term) {
+  | Qualified(_, { term: Label(name), _ })
   | Constructor(name, _) => Some(name)
+  | Qualified(_) => None
   | Parens(p)
   | Projector(_, p) => ctr_name(p)
   | Asc(_)
@@ -90,6 +94,7 @@ let rec ctr_name = (p: Grammar.pat_t('a)): option(Constructor.t) =>
   | Var(_)
   | Tuple(_)
   | LabelLit(_)
+  | TypeParams(_)
   | Ap(_) => None
   };
 
@@ -101,6 +106,7 @@ let cls_of_term: Grammar.pat_term('a) => cls =
   | Wild => Wild
   | Atom(c) => Atom(Atom.cls_of_t(c))
   | ListLit(_) => ListLit
+  | Qualified(_)
   | Constructor(_) => Constructor
   | Cons(_) => Cons
   | Var(_) => Var
@@ -108,6 +114,7 @@ let cls_of_term: Grammar.pat_term('a) => cls =
   | Tuple(_) => Tuple
   | Parens(_) => Parens
   | Projector(_) => Projector
+  | TypeParams(_) => ApFunc
   | Ap(f, _) => Option.is_some(ctr_name(f)) ? ApCons : ApFunc
   | Asc(_) => Asc;
 
@@ -135,6 +142,32 @@ let show_cls: cls => string =
   | ApFunc => "Function definition"
   | Asc => "Annotation";
 
+/* Whether a hole occurs in a binding position of the pattern: one a
+   variable could fill. Labels, constructors and annotations are not. */
+let rec has_hole_binder = (pat: t): bool =>
+  switch (pat.term) {
+  | EmptyHole
+  | MultiHole(_) => true
+  | Parens(pat)
+  | Projector(_, pat)
+  | Asc(pat, _) => has_hole_binder(pat)
+  | TypeParams(p, _) => has_hole_binder(p)
+  | Ap(p1, p2) => has_hole_binder(p1) || has_hole_binder(p2)
+  | Tuple(entries) =>
+    List.exists(entries, ~f=entry =>
+      has_hole_binder(TupleEntry.value(entry))
+    )
+  | ListLit(pats) => List.exists(~f=has_hole_binder, pats)
+  | Cons(p1, p2) => has_hole_binder(p1) || has_hole_binder(p2)
+  | Invalid(_)
+  | Wild
+  | Var(_)
+  | Atom(_)
+  | LabelLit(_)
+  | Qualified(_)
+  | Constructor(_) => false
+  };
+
 /* The pattern itself, including a hole or a non-name where a name
    was required. Keep its id so statics can mark that site. */
 let rec unannotated = (pat: t): t => {
@@ -151,7 +184,9 @@ let rec unannotated = (pat: t): t => {
   | Cons(_)
   | Tuple(_)
   | LabelLit(_)
+  | Qualified(_)
   | Constructor(_)
+  | TypeParams(_)
   | Ap(_)
   | Parens(_)
   | Projector(_) => p
@@ -170,7 +205,9 @@ let is_var = pat =>
   | Cons(_)
   | Tuple(_)
   | LabelLit(_)
+  | Qualified(_)
   | Constructor(_)
+  | TypeParams(_)
   | Ap(_)
   | Parens(_)
   | Projector(_)
@@ -185,20 +222,22 @@ let rec is_tuple_of_vars = (pat: t) =>
     | Projector(_, pat)
     | Asc(pat, _) => is_tuple_of_vars(pat)
     | Tuple(pats) =>
-      pats
-      |> List.for_all(~f=entry =>
-           entry |> TupleEntry.value |> is_var |> Option.is_some
-         )
+      List.for_all(pats, ~f=entry =>
+        is_tuple_of_vars(TupleEntry.value(entry))
+      )
+    /* It stands for an entry as a name does, and binds nothing. */
+    | Wild
+    | EmptyHole
+    | MultiHole(_) => true
     | LabelLit(_)
     | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | Wild
     | Atom(_)
     | ListLit(_)
     | Cons(_, _)
     | Var(_)
+    | Qualified(_)
     | Constructor(_)
+    | TypeParams(_)
     | Ap(_) => false
     }
   );
@@ -221,15 +260,17 @@ let rec get_num_of_vars = (pat: t) =>
     | ListLit(_)
     | Cons(_, _)
     | Var(_)
+    | Qualified(_)
     | Constructor(_)
+    | TypeParams(_)
     | Ap(_) => None
     }
   };
 
 /* The ids p's statics info is stored under: a tuple also owns its
    entries' `=` tiles, as it owns its commas. A name or `_` is one token; that
-   a `module` binds it is told by a second id, which owns nothing
-   (MPat.to_pat). */
+   a `module` binds it is told by a marker, which owns nothing
+   (MPat.to_pat). A copy also remembers the original binding site. */
 let info_ids = (p: t): list(Id.t) =>
   switch (p.term) {
   | Tuple(entries) => IdTagged.ids(p) @ TupleEntry.eq_ids(entries)
@@ -240,56 +281,97 @@ let info_ids = (p: t): list(Id.t) =>
   | MultiHole(_)
   | Atom(_)
   | ListLit(_)
+  | Qualified(_)
   | Constructor(_)
   | Cons(_)
   | LabelLit(_)
   | Parens(_)
   | Projector(_)
+  | TypeParams(_)
   | Ap(_)
   | Asc(_) => IdTagged.ids(p)
   };
 
-let rec map_bindings = (dp: t, ~f: (Var.t, t) => 'a): list('a) =>
-  switch (dp |> term_of) {
-  | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | Invalid(_)
-  | Atom(_)
-  | LabelLit(_)
-  | Constructor(_) => []
-  | Asc(y, _)
-  | Parens(y)
-  | Projector(_, y)
-  | Ap(_, y) => map_bindings(y, ~f)
-  | Var(name) => [f(name, dp)]
-  | Tuple(dps) =>
-    List.concat_map(
-      ~f=entry => map_bindings(TupleEntry.value(entry), ~f),
-      dps,
-    )
-  | Cons(dp1, dp2) => map_bindings(dp1, ~f) @ map_bindings(dp2, ~f)
-  | ListLit(dps) => List.concat_map(~f=map_bindings(~f), dps)
+/* A slot is reached by its path, even if earlier entries have no names
+   (for example an empty tuple). Annotations and parentheses do not select
+   a different part of the value. */
+[@deriving eq]
+type step =
+  | Entry(int, option(Label.status))
+  | Element(int)
+  | Head
+  | Tail
+  | Nonbinding
+  | Payload;
+
+[@deriving eq]
+type position = list(step);
+
+let map_slots = (~root, ~descend, ~unnamed, ~f, dp) => {
+  let rec walk = (at, dp: t) =>
+    switch (dp |> term_of) {
+    | EmptyHole
+    | MultiHole(_)
+    | Wild => unnamed(at)
+    /* Even an entry that binds nothing can claim a label that would
+       otherwise go to a sibling. Keep it distinct from a wildcard. */
+    | Tuple([])
+    | ListLit([])
+    | Invalid(_)
+    | Atom(_)
+    | LabelLit(_)
+    | Qualified(_)
+    | Constructor(_)
+    | TypeParams(_) => unnamed(descend(at, Nonbinding))
+    | Asc(y, _)
+    | Parens(y)
+    | Projector(_, y) => walk(at, y)
+    | Ap(_, y) => walk(descend(at, Payload), y)
+    | Var(name) => [f(at, name, dp)]
+    | Tuple(dps) =>
+      List.concat_mapi(
+        dps,
+        ~f=(i, entry) => {
+          let label = TupleEntry.claim_status(TupleEntry.term_claim(entry));
+          walk(descend(at, Entry(i, label)), TupleEntry.value(entry));
+        },
+      )
+    | Cons(dp1, dp2) =>
+      walk(descend(at, Head), dp1) @ walk(descend(at, Tail), dp2)
+    | ListLit(dps) =>
+      List.concat_mapi(dps, ~f=(i, p) => walk(descend(at, Element(i)), p))
+    };
+  walk(root, dp);
+};
+
+let map_bindings = (dp, ~f) =>
+  map_slots(
+    ~root=(),
+    ~descend=(_, _) => (),
+    ~unnamed=_ => [],
+    ~f=(_, name, p) => f(name, p),
+    dp,
+  );
+
+let binding = (name, pat) =>
+  Binding.{
+    name,
+    id: rep_id(pat),
   };
 
-let bindings = (dp: t): Binding.s =>
-  map_bindings(dp, ~f=(name, pat) =>
-    Binding.{
-      name,
-      id: rep_id(pat),
-    }
+let bindings = dp => map_bindings(dp, ~f=binding);
+
+let binding_slots = dp =>
+  map_slots(
+    ~root=[],
+    ~descend=(at, step) => [step, ...at],
+    ~unnamed=at => [(at, None)],
+    ~f=(at, name, pat) => (at, Some(binding(name, pat))),
+    dp,
   );
 
 let bound_vars = (dp: t): list(Var.t) =>
   map_bindings(dp, ~f=(name, _) => name);
-
-/* What a pattern binds, if it is one thing. */
-let only_binding = (dp: t): option(Binding.t) =>
-  switch (bindings(dp)) {
-  | [binding] => Some(binding)
-  | []
-  | [_, _, ..._] => None
-  };
 
 let get_duplicate_bindings = (pat: t) => {
   let bindings = bound_vars(pat);
