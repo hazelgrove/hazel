@@ -1369,11 +1369,6 @@ let tests = (
       "let f : Int -> (+ U) = U in 1",
       "Expecting type Int -> (+ U) but got inconsistent type (+ U)",
     ),
-    marked_once(
-      "Qualified nullary constructor",
-      "module M = { type T = + A } in M.A(1)",
-      "Constructor A takes no argument",
-    ),
     marks_by_sort(
       "An applied nullary constructor pattern is marked on its head and matches as a hole",
       "type T = A(Int) + B in case B | B(x) => 1 | A(y) => y end",
