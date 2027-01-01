@@ -77,6 +77,8 @@ let rec equal = (l1: t, l2: t): bool =>
   | (Label(s1), Label(s2))
   | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
   | (Many(xs), Many(ys)) => List.equal(equal, xs, ys)
+  /* Only another list can name the same selection. A single name projects the
+     value instead. */
   | (Many(_), _) => false
   | (EmptyHole, EmptyHole)
   | (MultiHole(_), MultiHole(_))
