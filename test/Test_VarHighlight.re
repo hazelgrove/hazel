@@ -1546,17 +1546,23 @@ module Definition = {
   let make_box =
     Js.Unsafe.eval_string(
       {|((mark, width, height) => {
+    // The browser rounds hit boundaries to a device pixel even when
+    // the editor's left edge is fractional. The line box also extends
+    // below the text, where there is no token to hit.
+    const inset = 0.25;
     const box = Object.assign(() => {}, {
       classList: {contains: c => c === "code-container"},
-      getBoundingClientRect: () => ({top:0, left:0})
+      getBoundingClientRect: () => ({top:0, left:inset})
     });
     const code = {parentElement:box};
     const token = {closest: () => code,
       classList: {add:c => mark(c === "ref"), remove:() => mark(false)}};
     return {firstChild:box, hit:(x,y) => {
       const top = Math.floor(y / height) * height;
-      const left = Math.floor(x / width) * width;
-      token.getClientRects = () => ({item:() => ({left, top, bottom:top+height})});
+      const left = Math.floor(x / width) * width + inset;
+      const bottom = top + height - 1;
+      if (y >= bottom) return {closest:() => null};
+      token.getClientRects = () => ({item:() => ({left, top, bottom})});
       return {closest:() => token};
     }};
   })|},
@@ -1641,10 +1647,14 @@ module Definition = {
     };
   };
 
-  let cell_halves = (row: int, col: int): list(pixel) => {
+  let cell_positions = (row: int, col: int): list(pixel) => {
     let FontMetrics.{ col_width, row_height } = globals.live.font_metrics;
     let y = (Float.of_int(row) +. 0.5) *. row_height;
     [
+      {
+        x: Float.of_int(col) *. col_width,
+        y,
+      },
       {
         x: (Float.of_int(col) +. 0.25) *. col_width,
         y,
@@ -1656,19 +1666,18 @@ module Definition = {
     ];
   };
 
-  /* Left and right half of every column inside the token, including the
-     first and last character. */
+  /* The first device pixel and both halves of every character cell. */
   let positions_in = (m: Measured.measurement): list(pixel) =>
     if (m.origin.row == m.last.row) {
       List.concat_map(
         List.init(max(0, m.last.col - m.origin.col), ~f=i =>
           m.origin.col + i
         ),
-        ~f=cell_halves(m.origin.row),
+        ~f=cell_positions(m.origin.row),
       );
     } else {
-      cell_halves(m.origin.row, m.origin.col)
-      @ (m.last.col > 0 ? cell_halves(m.last.row, m.last.col - 1) : []);
+      cell_positions(m.origin.row, m.origin.col)
+      @ (m.last.col > 0 ? cell_positions(m.last.row, m.last.col - 1) : []);
     };
 
   /* Every laid-out single-shard token with its tile, text and span. */
@@ -1938,7 +1947,7 @@ module Definition = {
             - 1;
           let model = editor(source);
           with_editor(model, (~hover, ~command_click as _) =>
-            List.iter(cell_halves(0, col), ~f=pos =>
+            List.iter(cell_positions(0, col), ~f=pos =>
               check(bool, source, expected, hover(pos))
             )
           );
@@ -1954,13 +1963,37 @@ module Definition = {
         example("module M = { let x = 1 } in M.x", "in M", true);
         example("int_mod(5,2)", "int_mod", false);
         example("let int_mod = 1 in int_mod", "in int_mod", true);
+        /* At the bottom of the line box the pointer is over the name's
+           column, but the browser hit the editor between lines. */
+        let source = "let x = 1 in x";
+        let FontMetrics.{ col_width, row_height } = globals.live.font_metrics;
+        let gap = {
+          x: (Float.of_int(String.length(source)) -. 0.25) *. col_width,
+          y: row_height -. 1.,
+        };
+        let model = editor(source);
+        with_editor(
+          model,
+          (~hover, ~command_click) => {
+            check(bool, "no token under the mouse", false, hover(gap));
+            let (jumped, landed) = run_click(model, command_click(gap));
+            check(bool, "no jump between lines", false, jumped);
+            check(
+              bool,
+              "caret follows the click",
+              true,
+              Util.Point.equals(
+                landed,
+                caret_of(move(model, Point(goal_of(gap), None))),
+              ),
+            );
+          },
+        );
         /* A space beside a name never jumps on Command-click. */
-        let model = editor("let x = 1 in x");
-        let space_col =
-          String.substr_index_exn("let x = 1 in x", ~pattern="in x") + 2;
+        let space_col = String.substr_index_exn(source, ~pattern="in x") + 2;
         with_editor(model, (~hover, ~command_click) =>
           List.iter(
-            cell_halves(0, space_col),
+            cell_positions(0, space_col),
             ~f=pos => {
               check(bool, "space before x is not marked", false, hover(pos));
               let (jumped, _) = run_click(model, command_click(pos));
