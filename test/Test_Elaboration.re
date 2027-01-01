@@ -1871,18 +1871,28 @@ module RuntimeSafeElaboration = {
       )
     };
 
-  /* A functor cast can have a guard between it and its source operand.
-     Look for the cast of that operand, wherever it occurs in the result. */
-  let has_branch_cast = (operand, elab) =>
-    Option.is_some(
-      Exp.find_subterm(elab, ~f=e =>
-        switch (e.term) {
-        | Asc(_) => IdTagged.is_elab_ascription(e, operand)
-        /* Only expression ascriptions are casts. */
-        | _ => false
-        }
-      ),
-    );
+  let statics_of = (e: Exp.t) =>
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e);
+
+  /* In the empty runtime context the unknown branch's cast must mean the
+     type of the conditional, even when a functor guard surrounds its operand. */
+  let branch_cast_has_result_type = (info, branch, operand, elab) => {
+    let cast =
+      Exp.find_subterm(elab, ~f=e => IdTagged.is_elab_ascription(e, operand));
+    switch (cast) {
+    | Some({ term: Asc(_, ty), _ }) =>
+      let expected = elaborated_type(info, branch);
+      if (!Typ.equal_up_to_aliases(Ctx.empty, expected, ty)) {
+        QCheck.Test.fail_reportf(
+          "[branch_cast_has_result_type] expected %s, got %s",
+          QCheck_Util.show_core_typ(expected),
+          QCheck_Util.show_core_typ(ty),
+        );
+      };
+    | _ =>
+      QCheck.Test.fail_report("[branch_cast_has_result_type] missing cast")
+    };
+  };
 
   /* Replace names throughout the drawn term and also use one in a branch
      opposite an unknown value. Even a draw with no type in it needs a cast. */
@@ -2020,12 +2030,13 @@ module RuntimeSafeElaboration = {
     ];
     let case_arb = (exp_arb: QCheck.arbitrary(Exp.t)) =>
       QCheck.make(
-        ~print=((_, _, e)) => QCheck_Util.show_core_exp(e),
+        ~print=((_, _, _, e)) => QCheck_Util.show_core_exp(e),
         QCheck.Gen.(
           pair(oneof_list(variants), exp_arb.gen)
           |> map((((variant, aim), e)) => {
                let operand = E.asc(with_aliases(variant, e), T.empty_hole());
-               (aim, operand, wrap_program(branch(variant, operand)));
+               let body = branch(variant, operand);
+               (aim, operand, body, wrap_program(body));
              })
         ),
       );
@@ -2061,26 +2072,23 @@ module RuntimeSafeElaboration = {
            names_none,
          ),
     ]
-    @ List.map(
-        QuickAndSlow.law(
-          ~quick=25,
-          ~count=500,
-          ~slow_cases,
-          ~aims=[inserted, ...List.map(variants, ~f=snd)],
-          "Types in elaborated terms have no free alias names",
-          quick_cases,
-          ((aim, operand, program)) => {
-            let elab = dhexp_of_uexp(program);
-            elaboration_has_no_unresolved_type_names(elab);
-            if (has_branch_cast(operand, elab)) {
-              QuickAndSlow.reach(inserted);
-            };
-            QuickAndSlow.reach(aim);
-            true;
-          },
-        ),
-        ~f=((name, _, run)) =>
-        (name, `Slow, run)
+    @ QuickAndSlow.law(
+        ~quick=6,
+        /* Keep the same slow draws when tuning the quick budget. */
+        ~parts=9,
+        ~count=500,
+        ~slow_cases,
+        ~aims=[inserted, ...List.map(variants, ~f=snd)],
+        "Elaborated types are closed and branch casts have the result type",
+        quick_cases,
+        ((aim, operand, body, program)) => {
+          let (info, elab) = statics_of(program);
+          elaboration_has_no_unresolved_type_names(elab);
+          branch_cast_has_result_type(info, body, operand, elab);
+          QuickAndSlow.reach(inserted);
+          QuickAndSlow.reach(aim);
+          true;
+        },
       );
   };
 
@@ -2171,12 +2179,7 @@ module RuntimeSafeElaboration = {
       "a case with a branch of unknown type",
       "type T = Int in let v : ? = 1 in case 0 | 1 => (2 : T) | _ => v end",
     ),
-    /* A fixpoint's body is cast each time it is checked. */
-    names_no_alias(
-      ~elaborates_to_itself=false,
-      "a fixpoint",
-      "type T = Int in fix x : T -> (1 : ?)",
-    ),
+    names_no_alias("a fixpoint", "type T = Int in fix x : T -> (1 : ?)"),
     /* The type in a branch, a list or a type application reaches runtime. */
     names_no_alias(
       "a list with builtin Option alias",
@@ -2228,9 +2231,6 @@ module RuntimeSafeElaboration = {
       "type T = Int -> Int in (fix (f : T) -> fun x -> x)(1)",
     ),
   ];
-
-  let statics_of = (e: Exp.t) =>
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e);
 
   let check_marks = (expected: list(Mark.t), e: Exp.t, info_map) =>
     switch (Statics.Map.lookup_exp(Exp.rep_id(e), info_map)) {
