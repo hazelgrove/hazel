@@ -2310,11 +2310,11 @@ and uexp_to_info_map_core =
   };
 
   /* The list belongs to a dot, but is neither a tuple projection nor
-     a value expression. Check its receiver once for the written infos.
-     Generated definitions use the same binder pass as let. Their infos
-     are private: each written name has just one Label info, even if it
-     introduces bindings in both namespaces. */
-  let import_names = (~ctx, ~ancestors, source: Exp.t, m) => {
+     a value expression. Check and evaluate its receiver once in the
+     original scope (preserving its IDs for probes) and select every
+     member from that fresh binding so earlier imports cannot shadow
+     later selections. Each written name gets just one Label info. */
+  let import_names = (~ctx, ~ancestors, ~avoid, source: Exp.t, m) => {
     let (receiver, list) =
       switch (source.term) {
       | Dot(receiver, { term: Many(labels), _ } as l) => (
@@ -2328,7 +2328,7 @@ and uexp_to_info_map_core =
       | _ => (source, None)
       };
     let under_dot = [Exp.rep_id(source), ...ancestors];
-    let (info, _, m) =
+    let (info, receiver_elab, m) =
       go(
         ~ctx,
         ~ancestors=Option.is_some(list) ? under_dot : ancestors,
@@ -2375,30 +2375,68 @@ and uexp_to_info_map_core =
           add_info(Exp.info_ids(source), InfoExp(dot), m),
         );
       };
+    let avoid_names = Lazy.force(avoid);
+    let rec fresh_receiver = (name: Var.t): Var.t =>
+      if (Option.is_some(Ctx.lookup_var(ctx, name))
+          || List.exists(members, ~f=(m: ImportNames.member) =>
+               String.equal(m.name, name)
+             )
+          || List.mem(avoid_names, name, ~equal=String.equal)) {
+        fresh_receiver(Var.next_name(name));
+      } else {
+        name;
+      };
+    let recv_name = fresh_receiver("import_receiver");
+    let recv_id = Id.derive(~salt="import-receiver", Exp.rep_id(receiver));
+    let p_recv: Pat.t =
+      IdTagged.mk_internal([recv_id], Var(recv_name): Pat.term);
+    let recv_exp: Exp.t =
+      IdTagged.mk_internal([recv_id], Var(recv_name): Exp.term);
+    let (recv_ctx, recv_var) =
+      Typ.bind_var(
+        ctx,
+        ~name=recv_name,
+        ~id=recv_id,
+        ~typ=info.elab_syn_ty,
+        (),
+      );
+    let recv_ctx =
+      Ctx.note_known(
+        Ctx.TyVarMap.set(
+          Ctx.TyVarMap.empty,
+          ~key=recv_var,
+          ~data=info.known,
+        ),
+        recv_ctx,
+      );
+    let leave_recv = leaving(~inner=recv_ctx);
     let (inner, bindings) =
       List.fold_map(
         members, ~init=ctx, ~f=(inner, member: ImportNames.member) =>
         if (!member.value) {
-          (ImportNames.aliases(inner, member), None);
+          (ImportNames.aliases(~source_ctx=ctx, inner, member), None);
         } else {
           let id = Label.rep_id(member.label);
           let p: Pat.t =
             IdTagged.mk_internal([id], Var(member.name): Pat.term);
-          let def = ImportNames.definition(receiver, member);
-          let (b, generated) =
-            let_binding(~ctx=inner, ~ancestors, p, def, Map.empty);
-          let (f, _) =
-            let_finish(
+          let def = ImportNames.definition(recv_exp, member);
+          let (def_info, def_elab, _) =
+            go(~ctx=recv_ctx, ~ancestors, ~ana=syn, def, Map.empty);
+          let def_ty = leave_recv.typ(def_info.elab_syn_ty);
+          let def_syn = leave_recv.typ(def_info.syn_ty);
+          let def_known = leave_recv.known(def_info.known);
+          let (ctx_scope, _, _) =
+            bound_scope(
               ~ctx=inner,
               ~ancestors,
-              ~user_pat=p,
-              b,
-              ~scope_co_ctx=CoCtx.empty,
-              generated,
+              ~synthesized=def_syn,
+              ~ana=def_ty,
+              p,
+              def_known,
             );
           (
-            ImportNames.aliases(b.ctx_scope, member),
-            Some((f.p_elab, f.def_elab)),
+            ImportNames.aliases(~source_ctx=ctx, ctx_scope, member),
+            Some((p, def_elab)),
           );
         }
       );
@@ -2406,7 +2444,14 @@ and uexp_to_info_map_core =
       CoCtx.union([info.co_ctx, CoCtx.mk(ctx, inner, scope_co_ctx)]),
       ImportNames.warnings(members, scope_co_ctx, m),
     );
-    (inner, List.filter_opt(bindings), marks, info.probe_targets, finish, m);
+    (
+      inner,
+      [(p_recv, receiver_elab), ...List.filter_opt(bindings)],
+      marks,
+      info.probe_targets,
+      finish,
+      m,
+    );
   };
 
   // This is the case where we aren't a singleton labeled tuple
@@ -4531,7 +4576,13 @@ and uexp_to_info_map_core =
 
     | Import(source, body) =>
       let (inner, bindings, marks, targets, finish, m) =
-        import_names(~ctx, ~ancestors=ancestors_inclusive, source, m);
+        import_names(
+          ~ctx,
+          ~ancestors=ancestors_inclusive,
+          ~avoid=lazy(Exp.free_vars(body)),
+          source,
+          m,
+        );
       let (body, body_elab, m) =
         go(~result, ~guide, ~ctx=inner, ~ana, body, m);
       let (co_ctx, m) = finish(body.co_ctx, m);
@@ -5910,7 +5961,16 @@ and uexp_to_info_map_core =
             };
           | ModImport(source) =>
             let (inner, bindings, marks, targets, finish, m) =
-              import_names(~ctx, ~ancestors, source, m);
+              import_names(
+                ~ctx,
+                ~ancestors,
+                ~avoid=
+                  lazy(
+                    Exp.free_vars(Exp.fresh(Module(List.map(rest, ~f=fst))))
+                  ),
+                source,
+                m,
+              );
             let (c, m) = go_rest(~ctx=inner, ~siblings, m);
             let (co_ctx, m) = finish(c.co_ctx, m);
             let m =

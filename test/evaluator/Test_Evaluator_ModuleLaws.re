@@ -2105,6 +2105,18 @@ module Imports = {
         "module M = {module A = {let n = 2}; type T = + A(Int)} in import M.(A) in case A(7) | A(x) => x + A.n end",
         "9",
       ),
+      example(
+        "let make = fun (n, k) -> {let n = n + 1; let k = k + n} in let n = 1 in let k = 10 in import make(n, k).(n, k) in k",
+        "12",
+      ),
+      example(
+        "let make = fun (n, k) -> {let n = n + 1; let k = k + n} in let n = 1 in let k = 10 in module N = { import make(n, k).(n, k); let out = k } in N.out",
+        "12",
+      ),
+      example(
+        "module M = { module M = { type T = Bool }; type T = Int; let x : T = 1 } in import M.(M, T, x) in (x : T)",
+        "1",
+      ),
     ]
     @ QuickAndSlow.law(
         ~quick=1,

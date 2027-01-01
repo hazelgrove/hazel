@@ -101,15 +101,9 @@ let read = (~ctx, receiver: Info.exp, labels) => {
       );
     };
   let (requested, errors) = List.unzip(List.map(labels, ~f=read_one));
-  /* In M.(M,x) the x still comes from the outer M. Bind a name
-     that shadows the root of the path after its other selections. */
-  let (root, others) =
-    List.partition_tf(List.filter_opt(requested), ~f=m =>
-      Option.is_some(Util.VarMap.lookup(receiver.co_ctx, m.name))
-    );
   {
     names,
-    members: others @ root,
+    members: List.filter_opt(requested),
     errors,
     receiver_error,
   };
@@ -141,7 +135,7 @@ let definition = (receiver, member: member) => {
   IdTagged.derived(~salt="import-dot", id, term);
 };
 
-let aliases = (ctx, member: member) => {
+let aliases = (~source_ctx, ctx, member: member) => {
   let id = Label.rep_id(member.label);
   let name = TyVar.of_written(member.name);
   let ctx =
@@ -149,7 +143,7 @@ let aliases = (ctx, member: member) => {
     | None => ctx
     | Some(ty) =>
       let tp: TPat.t = IdTagged.mk_internal([id], Var(name): TPat.term);
-      switch (TypeDecl.resolve(ctx, tp, ty)) {
+      switch (TypeDecl.resolve(source_ctx, tp, ty)) {
       | None => ctx
       /* Bind the alias itself. Only a listed constructor is imported,
          even when the type on the right is a sum. */
