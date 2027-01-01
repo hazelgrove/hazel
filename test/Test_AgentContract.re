@@ -107,6 +107,13 @@ let missing_names = (name, steps) => {
 let distinct_plans = (name, steps) => {
   let state = apply(start("1"), "create_new_task", create(name, steps));
   refusal(state, "create_new_task", create(name, []), name);
+  let second = apply(state, "create_new_task", create("other", []));
+  refusal(
+    second,
+    "update_active_task",
+    [("new_title", `String(name))],
+    name,
+  );
 };
 
 /* A rename preserves step order and deletion clears both task pointers. */

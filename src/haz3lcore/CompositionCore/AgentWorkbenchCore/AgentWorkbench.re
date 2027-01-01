@@ -603,6 +603,14 @@ module Update = {
       }
     };
 
+  /* Both creation and rename claim a new dictionary key. */
+  let with_free_title = (model: Model.t, title, write): Action.result =>
+    if (Maps.StringMap.mem(model.task_dict, title)) {
+      Failure("A task with the title \"" ++ title ++ "\" already exists");
+    } else {
+      write();
+    };
+
   let update = (~model: Model.t, ~action: Action.action): Action.result => {
     switch (action) {
     | UIAction(a) =>
@@ -708,26 +716,23 @@ module Update = {
       }
     | BackendAction(a) =>
       switch (a) {
-      | CreateNewTask(new_task)
-          when Maps.StringMap.mem(model.task_dict, new_task.title) =>
-        Failure(
-          "A task with the title \"" ++ new_task.title ++ "\" already exists",
-        )
       | CreateNewTask(new_task) =>
-        /*
-           - Writes the new task to the model's task dictionary
-           - Sets it as the active task
-         */
-        let new_task = TaskUtils.set_first_subtask_as_active(new_task);
-        let model = {
-          ...model,
-          active_task: Some(new_task.title),
-          t_ui: {
-            ...model.t_ui,
-            display_task: Some(new_task.title),
-          } // todo: retain or override curr display task?
-        };
-        UpdateUtils.write_task(~model, ~task=new_task);
+        with_free_title(
+          model,
+          new_task.title,
+          () => {
+            let new_task = TaskUtils.set_first_subtask_as_active(new_task);
+            let model = {
+              ...model,
+              active_task: Some(new_task.title),
+              t_ui: {
+                ...model.t_ui,
+                display_task: Some(new_task.title),
+              } // todo: retain or override curr display task?
+            };
+            UpdateUtils.write_task(~model, ~task=new_task);
+          },
+        )
       | UnsetActiveTask =>
         /*
            - Unsets the active task in the model
@@ -944,27 +949,27 @@ module Update = {
             },
           };
           if (title_changed) {
-            if (Maps.StringMap.mem(model.task_dict, new_title)) {
-              Failure(
-                "A task with the title \"" ++ new_title ++ "\" already exists",
-              );
-            } else {
-              let model = {
-                task_dict:
-                  Maps.StringMap.remove(model.task_dict, active_task.title),
-                active_task: Some(new_title),
-                t_ui: {
-                  ...model.t_ui,
-                  display_task:
-                    switch (model.t_ui.display_task) {
-                    | Some(t) when String.equal(t, active_task.title) =>
-                      Some(new_title)
-                    | other => other
-                    },
-                },
-              };
-              UpdateUtils.write_task(~model, ~task=updated_task);
-            };
+            with_free_title(
+              model,
+              new_title,
+              () => {
+                let model = {
+                  task_dict:
+                    Maps.StringMap.remove(model.task_dict, active_task.title),
+                  active_task: Some(new_title),
+                  t_ui: {
+                    ...model.t_ui,
+                    display_task:
+                      switch (model.t_ui.display_task) {
+                      | Some(t) when String.equal(t, active_task.title) =>
+                        Some(new_title)
+                      | other => other
+                      },
+                  },
+                };
+                UpdateUtils.write_task(~model, ~task=updated_task);
+              },
+            );
           } else {
             UpdateUtils.write_task(~model, ~task=updated_task);
           };
