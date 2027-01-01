@@ -6,10 +6,12 @@ let act = (sys, k) => {
   let held = s => List.mem(parts, s, ~equal=String.equal) ? Key.Down : Key.Up;
   let name = List.last_exn(parts);
   let key = Poly.equal(held("Shift"), Key.Down) && String.length(name)==1 ? String.uppercase(name) : name;
-  switch (String.split(k, ~on=':')) {
-  | ["Paste", v] => Some(Action.Paste(v))
-  | ["Type", v] => Some(Action.Insert(v))
-  | _ => Web.Keyboard.handle_key_event({
+  switch (String.lsplit2(k, ~on=':')) {
+  | Some(("Paste", v)) => Some(Action.Paste(v))
+  | Some(("Type", v)) => Some(Action.Insert(v))
+  /* Other command names are DOM chords, including a literal colon. */
+  | None
+  | Some(_) => Web.Keyboard.handle_key_event({
      key: Key.D(key), code: String.length(key)==1?"Key" ++ String.uppercase(key):key,
      sys, ctrl: held("Ctrl"), meta: held("Meta"), alt: held("Alt"), shift: held("Shift"),
     })
