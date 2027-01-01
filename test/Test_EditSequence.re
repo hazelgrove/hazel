@@ -78,7 +78,7 @@ let check_caret = (z: Zipper.t) => {
    `let x = 1` and an `in` further on are two pieces of the one form that
    they will be. In a result, the fold of a function has the function's id, so
    that a mark on the function is drawn on the fold. */
-let check_ids = (z: Zipper.t) => {
+let iter_duplicate_ids = (seg, ~f) => {
   let seen: Hashtbl.t(Util.Id.t, list(Piece.t)) =
     Hashtbl.create((module Util.Id.Key));
   let are_apart = (p: Piece.t, q: Piece.t) =>
@@ -97,18 +97,7 @@ let check_ids = (z: Zipper.t) => {
       Hashtbl.find_multi(seen, id)
       |> List.filter(~f=q => !List.mem(folds, q, ~equal=phys_equal));
     if (!List.for_all(others, ~f=are_apart(p))) {
-      let show = p =>
-        Printf.sprintf("%S", Printer.of_segment(~holes="?", [p]));
-      wrong(
-        "ids",
-        "one id twice",
-        Printf.sprintf(
-          "%s on %s in %s",
-          Util.Id.to_string(id),
-          String.concat(~sep=" and ", List.map([p, ...others], ~f=show)),
-          Printer.of_zipper(~holes="?", z),
-        ),
-      );
+      f(id, [p, ...others]);
     };
     Hashtbl.add_multi(seen, ~key=id, ~data=p);
     switch (p) {
@@ -120,8 +109,27 @@ let check_ids = (z: Zipper.t) => {
     | Secondary(_) => ()
     };
   };
-  List.iter(Zipper.unselect_and_zip(z), ~f=visit(~folds=[]));
+  List.iter(seg, ~f=visit(~folds=[]));
 };
+
+let check_ids = (z: Zipper.t) =>
+  iter_duplicate_ids(
+    Zipper.unselect_and_zip(z),
+    ~f=(id, pieces) => {
+      let show = p =>
+        Printf.sprintf("%S", Printer.of_segment(~holes="?", [p]));
+      wrong(
+        "ids",
+        "one id twice",
+        Printf.sprintf(
+          "%s on %s in %s",
+          Util.Id.to_string(id),
+          String.concat(~sep=" and ", List.map(pieces, ~f=show)),
+          Printer.of_zipper(~holes="?", z),
+        ),
+      );
+    },
+  );
 
 let empty_log_model: LogSidebar.Model.t = {
   messages: [],
@@ -619,6 +627,30 @@ let block = (~slides, s) => {
   ]);
 };
 
+/* A probe survives as the surrounding program changes sort and its
+   binder becomes incomplete. Check every prefix while the alias has
+   no name, including the click after the list is closed. */
+let unfinished_alias = {
+  open QCheck.Gen;
+  let+ head = oneof_list(["type else", "type in", "type else type in"]);
+  [
+    Edit(Paste({|let rows = [(a=1, b="x"), (a=2, b="y")] in
+^^probe(rows)|})),
+    Edit(Move(Start)),
+  ]
+  @ type_keys(head ++ " [)=>")
+  @ [
+    Edit(Move(Local(Right, ByToken))),
+    Edit(Insert("]")),
+    Edit(Move(Local(Right, ByChar))),
+    Edit(Unselect),
+    Edit(Move(Vertical(Down, ByChar))),
+    Edit(Move(Local(Left, ByToken))),
+    click(Util.Point.mk(~row=1, ~col=4)),
+    Edit(Select(Smart(3, Right))),
+  ];
+};
+
 /* Include structured gestures as well as the keys independently. Follow
    them with further edits, so the next key can expose a latent error. */
 let gestures = {
@@ -696,6 +728,7 @@ let histories_of = (~max_blocks=21, ~slide=?, ()) => {
         (9, return(type_keys(s))),
         (9, return([Edit(Paste(s))])),
         (1, gestures),
+        (1, unfinished_alias),
         (2, quoted_deletion),
       ]);
     };
@@ -1396,6 +1429,37 @@ let select_across_pastes =
     )
   );
 
+/* A result writes the declaration of a constructor around it where that has
+   ended. A card reads its constructors as text, and the declaration is new
+   syntax, which has ids of its own. */
+let shows_ended_constructors =
+  Alcotest.test_case(
+    "a result with constructors whose declarations have ended", `Quick, () =>
+    List.iter(
+      [
+        /* Both the fold and B are printed from the ended declaration. */
+        "(type T=B+^^fold(1) in B)",
+        ")) in\nlet card: (+Spades, +Jack) = ^^card((Spades, Jack)) in",
+        "let (bad, Result) = (type t = Error(?) + Ok(?) in Ok)(1) in ?",
+      ],
+      ~f=text =>
+      run(
+        ~evaluate=evaluate_scratch,
+        ~attempt=_ => (),
+        ~observe=
+          (_, _, _, m) => {
+            Alcotest.(check(bool))(
+              "shows a result",
+              true,
+              Option.is_some(shown_result(m)),
+            );
+            view_page(m);
+          },
+        [Edit(Paste(text))],
+      )
+    )
+  );
+
 let tests = (
   "Edit Sequence",
   [
@@ -1413,6 +1477,7 @@ let tests = (
     recut_caret,
     livelit_comment,
     promoted_slider,
+    shows_ended_constructors,
     ...law(
          ~quick=2,
          ~parts=20,

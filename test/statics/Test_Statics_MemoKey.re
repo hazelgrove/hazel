@@ -86,10 +86,11 @@ let ctx_signed_zero = (~from, ~to_) =>
         Ctx.extend(
           ctx_init(),
           VarEntry({
-            name: "y",
+            name: TyVar.of_written("y"),
             id,
             typ: type_hole(x),
             custom_statics: None,
+            known: Known.nothing,
           }),
         );
       let run = x => {
@@ -258,20 +259,22 @@ let closure_chain_signed_zero =
     },
   );
 
-/* Sharing is by physical identity, not by env id: `Environment.map` keeps
-   ids, so a mapped copy with a different float is still walked. */
+/* FloatLitBits uses physical sharing. Give the copies the same
+   id deliberately, as in the reuse-index test below. */
 let same_id_copy_walked =
   test_case(
     "an env copy reusing ids is still walked",
     `Quick,
     () => {
-      let env =
+      let id = Id.mk();
+      let node = x =>
         Environment.extend(
+          ~id,
           Environment.empty,
-          ("x", IdTagged.FreshGrammar.Exp.float(0.0)),
+          ("x", IdTagged.FreshGrammar.Exp.float(x)),
         );
-      let copy =
-        Environment.map(_ => IdTagged.FreshGrammar.Exp.float(-0.0), env);
+      let env = node(0.0);
+      let copy = node(-0.0);
       let { FloatLitBits.bits, envs: _ } =
         key_bits(
           IdTagged.FreshGrammar.Exp.(
@@ -400,6 +403,28 @@ let reuse_index_through_mk =
     },
   );
 
+let path_argument =
+  test_case(
+    "the key keeps a signed zero inside a value path",
+    `Quick,
+    () => {
+      let bits = x => {
+        let fn = Typ.temp(Var(TyVar.of_written("f")));
+        let arg = Typ.temp(Path(Literal(Float(x))));
+        let ana = Typ.project(Typ.temp(Path(Call(fn, arg))), ["T"]);
+        FloatLitBits.of_key(~ana, ~ctx=Ctx.empty, Exp.fresh(EmptyHole)).bits;
+      };
+      List.iter([0.0, (-0.0)], ~f=x =>
+        check(
+          list(bits_testable),
+          "argument bits",
+          [float_bits(x)],
+          bits(x),
+        )
+      );
+    },
+  );
+
 /* Every edit of a large program makes a new one, and what is kept of each is
    large, so those of long ago are let go. Asked by whether the result is the
    very same object. */
@@ -408,34 +433,37 @@ let few_large_ones_kept =
     "A few large programs are remembered, beside many small ones",
     `Quick,
     () => {
+      /* Just over the 500 that Statics.by_key takes for large. */
+      let large = 510;
       let program = size =>
         IdTagged.FreshGrammar.Exp.(tuple(List.init(size, ~f=n => int(n))));
       let run = e => fst(Statics.mk(CoreSettings.on, ctx_init(), e));
-      let is_kept = (e, before) => phys_equal(run(e), before);
-      let large = program(600);
-      let of_large = run(large);
-      for (_ in 1 to 15) {
-        ignore(run(program(600)));
+      let kept = e => {
+        let result = run(e);
+        () => phys_equal(run(e), result);
       };
+      let first = kept(program(large));
       for (_ in 1 to 100) {
         ignore(run(program(2)));
       };
-      check(bool, "after 15 others", true, is_kept(large, of_large));
-      let small = program(2);
-      let of_small = run(small);
-      for (_ in 1 to 16) {
-        ignore(run(program(600)));
+      let small = kept(program(2));
+      let second = kept(program(large));
+      for (_ in 1 to 14) {
+        ignore(run(program(large)));
       };
-      check(bool, "after 16 others", false, is_kept(large, of_large));
-      check(bool, "a small one, after them", true, is_kept(small, of_small));
+      check(bool, "after 15 others", true, first());
+      /* After the second came these 14, the first again, and now one more. */
+      ignore(run(program(large)));
+      check(bool, "after 16 others", false, second());
+      check(bool, "a small one, after them", true, small());
       for (_ in 1 to 63) {
         ignore(run(program(2)));
       };
-      check(bool, "after 63 small ones", true, is_kept(small, of_small));
+      check(bool, "after 63 small ones", true, small());
       for (_ in 1 to 64) {
         ignore(run(program(2)));
       };
-      check(bool, "after 64 small ones", false, is_kept(small, of_small));
+      check(bool, "after 64 small ones", false, small());
     },
   );
 
@@ -443,6 +471,7 @@ let tests = (
   "Statics.MemoKey",
   [
     few_large_ones_kept,
+    path_argument,
     closure_chain_linear(20),
     closure_chain_linear(2000),
     closure_chain_signed_zero,
