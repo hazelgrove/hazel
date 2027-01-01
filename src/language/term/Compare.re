@@ -734,12 +734,15 @@ let run = (~on_hole=?, ~branching=?, s, question): answer => {
      a manifest and an abstract type give different meanings to every
      sibling that depends on them. The module rule checks the seal. */
   let partial = Option.is_some(on_hole);
-  let queue = Queue.singleton(question);
-  let asked = Hash_set.Poly.create();
+  /* Most comparisons end with this first question. Keep the same FIFO
+     order without allocating an array or sizing it for each comparison. */
+  let queue = Stdlib.Queue.create();
+  Stdlib.Queue.add(question, queue);
+  let asked = lazy(Hash_set.Poly.create());
   /* The new variables are from 0 up. One below was in the question from the start. */
   let next = ref(0);
   /* Of those that are the self of two signatures, these. */
-  let selves = Hashtbl.create((module Int));
+  let selves = lazy(Hashtbl.create((module Int)));
   let used = ref(false);
   let same_path = {
     /* Only where the whole question is whether two can be one. */
@@ -792,7 +795,7 @@ let run = (~on_hole=?, ~branching=?, s, question): answer => {
     of_growing^ >= max_heads || again^ >= max_uses_again;
   };
   let rec go = () =>
-    switch (Queue.dequeue(queue)) {
+    switch (Stdlib.Queue.take_opt(queue)) {
     | None => Yes(lazy(used^ || List.exists(not_gone_into^, ~f=Lazy.force)))
     | Some(Types(_, a, b))
         when phys_equal(a, b) || same_before_heads(s, a, b) =>
@@ -886,7 +889,7 @@ let run = (~on_hole=?, ~branching=?, s, question): answer => {
       );
     fun
     | An_unknown(New(i)) as x when i >= 0 =>
-      switch (Hashtbl.find(selves, i)) {
+      switch (Hashtbl.find(Lazy.force(selves), i)) {
       | Some((one, two)) =>
         Its_place(read(given1, x, one), read(given2, x, two))
       | None => Its_place(None, None)
@@ -901,12 +904,13 @@ let run = (~on_hole=?, ~branching=?, s, question): answer => {
       shape,
       List.map(vars, ~f=told_by),
     );
+    let asked = Lazy.force(asked);
     let is_new = !Hash_set.mem(asked, form);
     Hash_set.add(asked, form);
     is_new;
   }
   and ask = questions => {
-    Queue.enqueue_all(queue, questions);
+    List.iter(questions, ~f=q => Stdlib.Queue.add(q, queue));
     go();
   }
   /* Two labels that nobody knows are one only where they are written at one
@@ -948,7 +952,8 @@ let run = (~on_hole=?, ~branching=?, s, question): answer => {
         };
       };
       switch (head1, head2) {
-      | (Sig(_), Sig(_)) => Hashtbl.set(selves, ~key=next^, ~data=(a, b))
+      | (Sig(_), Sig(_)) =>
+        Hashtbl.set(Lazy.force(selves), ~key=next^, ~data=(a, b))
       /* No other head has a self. */
       | _ => ()
       };

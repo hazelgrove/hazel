@@ -334,7 +334,7 @@ let meet_of =
   /* The meets that speak of none that was being made around them, by their questions,
      each with the two types. Two that are written alike, by the same names, have the
      same one wherever they are. */
-  let made_before = Hashtbl.create((module String));
+  let made_before = lazy(Hashtbl.create((module String)));
   let is = (judgment, ctx, a, b) =>
     switch (
       Compare.types(
@@ -527,7 +527,7 @@ let meet_of =
              ? Option.is_some(name(y)) : Definition.equal_needed(x, y)
          );
     let before =
-      Hashtbl.find_multi(made_before, question)
+      Hashtbl.find_multi(Lazy.force(made_before), question)
       |> List.find_map(~f=((others, x, y, ty)) =>
            List.equal(Definition.equal_needed, others, names)
            && fast_equal_with_annotations(a, x)
@@ -539,7 +539,7 @@ let meet_of =
         List.mem(free_vars(ty), name, ~equal=TyVar.equal);
       if (!List.exists(making, ~f=is_free)) {
         Hashtbl.add_multi(
-          made_before,
+          Lazy.force(made_before),
           ~key=question,
           ~data=(names, a, b, ty),
         );
@@ -841,21 +841,22 @@ let rec compare_and_meet =
    The same two give one object. */
 and joining_of =
     (~branching=?, ~known=(~joining as _, _, _, _, _) => Known.nothing, ctx) => {
-  let made = Hashtbl.Poly.create();
-  let rec joining = {
-    branching,
-    union: (h, k) => union(h, k),
-  }
-  and union = (h: hidden, k: hidden) =>
+  /* A comparison that sees no fresh vector has nothing to remember. */
+  let made = lazy(Hashtbl.Poly.create());
+  let rec union = (h: hidden, k: hidden) =>
     switch (Thing.union(h.thing, k.thing)) {
     | None => None
     | Some(z) when Thing.equal(z, h.thing) => Some(h)
     | Some(z) when Thing.equal(z, k.thing) => Some(k)
     | Some(thing) =>
       Hashtbl.find_or_add(
-        made,
+        Lazy.force(made),
         (h.name, k.name),
         ~default=() => {
+          let joining = {
+            branching,
+            union,
+          };
           let typ =
             snd(compare_and_meet(~joining, ctx, h.typ, k.typ))
             |> Option.value(~default=h.typ);
@@ -871,7 +872,10 @@ and joining_of =
       )
       |> Option.some
     };
-  joining;
+  {
+    branching,
+    union,
+  };
 };
 let joining = joining_of;
 let compare = (~labels_known=?, ctx, a, b) =>
