@@ -698,11 +698,13 @@ let share_utf8 = () => {
 };
 
 let truncated_name = () =>
-  Test_HazelDB.with_database(_ =>
-    with_link("share=1:8&name=%E4", _ => {
+  Test_HazelDB.with_database(settle =>
+    with_link("share=1:8&name=%E4", address => {
       let opened = load_pad();
       check_current("Unknown Share", "8", opened);
       Editors.Store.link_followed(Scratch(opened));
+      settle(~failing=[]);
+      check(string, "link consumed", "https://hazel.org/", address());
       check_current("Unknown Share", "8", load_pad());
     })
   );
