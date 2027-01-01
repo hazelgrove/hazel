@@ -559,6 +559,45 @@ let edited = source => {
   |> perform_cell(~probe_all=false, Test_Editing.move_point(~col, ()));
 };
 
+/* Before the next calculate, the command must have caught up and have
+   the same observable result as after a pause. */
+let check_command_result =
+    (name, expected: Web.CellEditor.Model.t, actual: Web.CellEditor.Model.t) => {
+  let a = expected.editor.editor.state.zipper;
+  let b = actual.editor.editor.state.zipper;
+  let point = z => Zipper.Caret.point(CachedSyntax.init(z).measured, z);
+  let menu = (cell: Web.CellEditor.Model.t) =>
+    Web.CodeEditable.Model.context_menu_is_open(cell.editor)
+      ? Some(menu_text(cell)) : None;
+  check(bool, name ++ " refreshed", false, actual.editor.statics.outdated);
+  check(
+    string,
+    name ++ " text",
+    Printer.of_zipper(a),
+    Printer.of_zipper(b),
+  );
+  check(bool, name ++ " caret", true, point(a) == point(b));
+  check(
+    bool,
+    name ++ " selection",
+    true,
+    Printer.selected_text(a) == Printer.selected_text(b),
+  );
+  check(
+    bool,
+    name ++ " probes",
+    true,
+    Refractors.equal(a.refractors, b.refractors),
+  );
+  check(
+    option(string),
+    name ++ " buffer",
+    TyDi.get_unparsed_buffer(a),
+    TyDi.get_unparsed_buffer(b),
+  );
+  check(option(string), name ++ " menu", menu(expected), menu(actual));
+};
+
 let compare_actions = (cell: Web.CellEditor.Model.t, commands) => {
   let paused =
     calculate_cell(
@@ -568,26 +607,12 @@ let compare_actions = (cell: Web.CellEditor.Model.t, commands) => {
       cell,
     );
   check(bool, "still waiting", true, cell.editor.statics.outdated);
+  check(bool, "pause caught up", false, paused.editor.statics.outdated);
   List.iter(
     commands,
     ~f=(command: Web.CodeEditable.Update.t) => {
       let name = Web.CodeEditable.Update.show(command);
-      let run = (cell: Web.CellEditor.Model.t) => {
-        let result = update_cell(~probe_all=false, command, cell);
-        let z = result.editor.editor.state.zipper;
-        let menu =
-          Web.CodeEditable.Model.context_menu_is_open(result.editor)
-            ? menu_text(result) : "";
-        (
-          Printer.of_zipper(z),
-          Zipper.Caret.point(CachedSyntax.init(z).measured, z),
-          Printer.selected_text(z),
-          z.refractors,
-          TyDi.get_unparsed_buffer(z),
-          menu,
-          result.editor.statics.outdated,
-        );
-      };
+      let run = update_cell(~probe_all=false, command);
       let expected = run(paused);
       let actual =
         switch (run(cell)) {
@@ -597,7 +622,7 @@ let compare_actions = (cell: Web.CellEditor.Model.t, commands) => {
             name ++ " failed before the pause: " ++ Action.Failure.show(err),
           )
         };
-      check(bool, name, true, actual == expected);
+      check_command_result(name, expected, actual);
     },
   );
 };
@@ -653,11 +678,15 @@ let commands_before_pause = () => {
   compare_actions(
     edited("1 + 2¦")
     |> perform_cell(~probe_all=false, Buffer(Set(LLM("3")))),
-    [Perform(Buffer(Accept))],
+    [Perform(Buffer(Accept)), TAB],
   );
+};
+
+/* Only elaboration supplies the labels required by Table. */
+let table_before_pause = () => {
   compare_actions(
-    edited("1 ¦+ 2"),
-    [Perform(Project(SetIndicated(Specific(Fold))))],
+    edited("let t : [(a=Int, b=Int)] = [(1, 2)]¦ in t"),
+    [Perform(Project(SetIndicated(Specific(Table))))],
   );
 };
 
@@ -666,6 +695,7 @@ let auto_before_pause = () => {
   open Web;
   let (_, cell) = typed_and_waiting(~probe_all=false, "1¦", ["+", "2"]);
   let page = OneLessonPage.first();
+  check(bool, "pending edit", true, cell.editor.statics.outdated);
   let updated =
     Page.Update.update(
       ~import_log=_ => (),
@@ -688,13 +718,28 @@ let auto_before_pause = () => {
       ~is_edited=updated.is_edit, ~schedule_refresh=() =>
       ()
     );
+  check(bool, "refresh on this calculation", true, mode == StaticsMode.Force);
   let expected = calculate(Force);
   check(bool, "the line has a probe", false, Id.Map.is_empty(expected));
   check_targets("Auto Probe sees the new lines", expected, calculate(mode));
 };
 
 let pause_tests = [
-  test_case("global Auto Probe before the pause", `Quick, auto_before_pause),
+  test_case(
+    "project an implicitly labeled table before the pause",
+    `Quick,
+    table_before_pause,
+  ),
+  test_case(
+    "global Auto Probe before the pause",
+    `Quick,
+    () => {
+      let force = Web.CodeWithStatics.StaticsDebounce.force_on_next;
+      let previous = force^;
+      force := false;
+      Exn.protect(~f=auto_before_pause, ~finally=() => force := previous);
+    },
+  ),
   test_case(
     "probes before and after the pause agree",
     `Quick,
