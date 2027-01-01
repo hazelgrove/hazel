@@ -70,6 +70,28 @@ test('only a first push can query or use a self-hosted pool', () => {
   }
 });
 
+test('a landing uses our runners only when it is marked as ours and they are free', () => {
+  const choice = workflowJob('ci.yml', 'checks').match(/^      runs-on: >-\s+\$\{\{([^}]+)\}\}/m);
+  assert.ok(choice);
+  const expression = choice[1].replace('needs.plan.outputs.runs-on', 'planned').trim().replace(/\s+/g, ' ');
+  const select = new Function('github', 'vars', 'planned', 'startsWith', `return (${expression})`);
+  const runsOn = (branch, { free = true, planned = '' } = {}) =>
+    JSON.parse(select(
+      { ref: `refs/heads/${branch}` },
+      { LANDING_RUNNER: free ? JSON.stringify(FPLAB) : '' },
+      planned,
+      (text, start) => text.startsWith(start)
+    ));
+  assert.deepEqual(runsOn('mm/queue/own-4120-ff18b28b'), FPLAB);
+  assert.deepEqual(runsOn('mm/queue/own-4120-ff18b28b', { free: false }), HOSTED);
+  // Code of a fork may be in it, or nobody has said that there is none.
+  assert.deepEqual(runsOn('mm/queue/4120-ff18b28b'), HOSTED);
+  for (const branch of ['dev', 'feature', 'try/mm/queue/own-1-a']) {
+    assert.deepEqual(runsOn(branch), HOSTED);
+    assert.deepEqual(runsOn(branch, { planned: JSON.stringify(BATCAT) }), BATCAT);
+  }
+});
+
 // Runners as the REST API lists them.
 const runners = (count, labels, extra = {}) =>
   Array.from({ length: count }, (_, i) => ({

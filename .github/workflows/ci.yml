@@ -48,9 +48,12 @@ jobs:
   # job waits in line for one of its own, and the checks wait for it. The trial
   # merges of Mergemageddon's landing queue (mm/queue/) go without it: such a
   # commit is new, so no check has passed on it, and both checks start at once.
-  # Without it they run on GitHub's machines. To give them runners of our own,
-  # pass those as `runs-on` to checks.yml in the job `checks`, not from a job
-  # before it.
+  # They run on the machines that the repository variable LANDING_RUNNER names,
+  # a JSON array of labels. It is set only while enough of our runners are idle;
+  # without it they run on GitHub's. Mergemageddon names a trial merge
+  # mm/queue/own-* only if none of the pull requests in it comes from a fork: our
+  # runners never take code from forks. All others, and every re-run, stay on
+  # GitHub's machines.
   plan:
     name: Plan checks
     if: ${{ !startsWith(github.ref, 'refs/heads/mm/queue/') }}
@@ -232,7 +235,12 @@ jobs:
         needs.plan.result == 'success' && needs.plan.outputs.run-full == 'true' ||
         needs.plan.result != 'success' && (github.event_name == 'merge_group' || github.ref == 'refs/heads/dev')
         }}
-      runs-on: ${{ needs.plan.outputs.runs-on || '["ubuntu-24.04-arm"]' }}
+      runs-on: >-
+        ${{
+        needs.plan.outputs.runs-on ||
+        startsWith(github.ref, 'refs/heads/mm/queue/own-') && vars.LANDING_RUNNER ||
+        '["ubuntu-24.04-arm"]'
+        }}
     secrets: inherit
 
   # Reports "checks / Coverage", or `checks` alone when skipped. If `plan` fails
