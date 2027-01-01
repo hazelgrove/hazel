@@ -3367,7 +3367,9 @@ module Projection = {
   /* Draw different fields with equal types as well as different types. */
   let inputs = {
     let* n = Gen.int_range(2, 3);
-    let* order = Gen.shuffle_list(List.take(named_fields, n));
+    let* fields =
+      Gen.oneof_list([named_fields, ["Grade=", "`two words`=", "c="]]);
+    let* order = Gen.shuffle_list(List.take(fields, n));
     let* values = entries_of(Gen.return(n));
     let row =
       List.mapi(values, ~f=(i, (_, v)) =>
