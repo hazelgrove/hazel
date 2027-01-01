@@ -342,49 +342,53 @@ let prop_transitive = (~limit=?, { pre, s, t, u, _ }: typ_pair) => {
    let, module, ascription, parenthesized, list and submodule positions. */
 let prop_module_strengthening =
     (~limit=?, { pre, m, m2, view, view2, _ }: mod_pair) => {
-  let check_at = (label, body) =>
-    ignore(accept(~property=label, ~limit?, pre ++ body));
-  check_at(
-    "module strengthening argument",
-    fmt("(fun (p : %s) -> 0)(%s)", view, m),
-  );
-  check_at(
-    "module strengthening parenthesized argument",
-    fmt("(fun (p : %s) -> 0)((%s))", view, m),
-  );
-  check_at(
-    "module strengthening argument via alias view",
-    fmt("(fun (p : %s) -> 0)(%s)", view2, m),
-  );
-  check_at(
-    "module strengthening alias at original view",
-    fmt("(fun (p : %s) -> 0)(%s)", view, m2),
-  );
-  check_at("module strengthening let", fmt("let p : %s = %s in 0", view, m));
-  check_at(
-    "module strengthening ascription",
-    fmt("let _ = (%s : %s) in 0", m2, view),
-  );
-  check_at(
-    "module strengthening module item",
-    fmt("module P : %s = %s in 0", view2, m),
-  );
-  check_at(
-    "module strengthening in list",
-    fmt("(fun (ps : [%s]) -> 0)([%s, %s])", view, m, m2),
-  );
-  check_at(
-    "module strengthening in submodule",
-    fmt(
-      "(fun (w : { module Sub : %s }) -> 0)({ module Sub = %s })",
-      view,
-      m2,
+  let places = [
+    (
+      "module strengthening argument",
+      fmt("(fun (p : %s) -> 0)(%s)", view, m),
     ),
-  );
-  check_at(
-    "module strengthening in case pattern",
-    fmt("case %s | cp => (fun (p : %s) -> 0)(cp) end", m, view2),
-  );
+    (
+      "module strengthening parenthesized argument",
+      fmt("(fun (p : %s) -> 0)((%s))", view, m),
+    ),
+    (
+      "module strengthening argument via alias view",
+      fmt("(fun (p : %s) -> 0)(%s)", view2, m),
+    ),
+    (
+      "module strengthening alias at original view",
+      fmt("(fun (p : %s) -> 0)(%s)", view, m2),
+    ),
+    ("module strengthening let", fmt("let p : %s = %s in 0", view, m)),
+    (
+      "module strengthening ascription",
+      fmt("let _ = (%s : %s) in 0", m2, view),
+    ),
+    (
+      "module strengthening module item",
+      fmt("module P : %s = %s in 0", view2, m),
+    ),
+    (
+      "module strengthening in list",
+      fmt("(fun (ps : [%s]) -> 0)([%s, %s])", view, m, m2),
+    ),
+    (
+      "module strengthening in submodule",
+      fmt(
+        "(fun (w : { module Sub : %s }) -> 0)({ module Sub = %s })",
+        view,
+        m2,
+      ),
+    ),
+    (
+      "module strengthening in case pattern",
+      fmt("case %s | cp => (fun (p : %s) -> 0)(cp) end", m, view2),
+    ),
+  ];
+  QuickAndSlow.share(~quick=3, ~key=m ++ view, places)
+  |> List.iter(~f=((label, body)) =>
+       ignore(accept(~property=label, ~limit?, pre ++ body))
+     );
 };
 
 /* Law 2a: Equal types remain equal inside any type former or signature item. */
@@ -532,22 +536,31 @@ let prop_interchangeable_escape =
       ty,
     );
   let via_block = ty => fmt("%slet res = (%s) in res", pre, block(ty));
-  ignore(accept(~property="escape block s", ~limit?, via_block(s)));
-  ignore(accept(~property="escape block t", ~limit?, via_block(t)));
-  same_client(
-    ~property="escape block same type",
-    ~limit?,
-    pre,
-    block(s),
-    block(t),
-  );
-  if (may_escape) {
-    ignore(accept(~property="escape fun s", ~limit?, via_fun(s)));
-    ignore(accept(~property="escape fun t", ~limit?, via_fun(t)));
-  } else {
-    refuse(~property="escape fun s refused", via_fun(s));
-    refuse(~property="escape fun t refused", via_fun(t));
+  let through_block = () => {
+    ignore(accept(~property="escape block s", ~limit?, via_block(s)));
+    ignore(accept(~property="escape block t", ~limit?, via_block(t)));
+    same_client(
+      ~property="escape block same type",
+      ~limit?,
+      pre,
+      block(s),
+      block(t),
+    );
   };
+  let through_function = () =>
+    if (may_escape) {
+      ignore(accept(~property="escape fun s", ~limit?, via_fun(s)));
+      ignore(accept(~property="escape fun t", ~limit?, via_fun(t)));
+    } else {
+      refuse(~property="escape fun s refused", via_fun(s));
+      refuse(~property="escape fun t refused", via_fun(t));
+    };
+  QuickAndSlow.share(
+    ~quick=1,
+    ~key=s ++ t,
+    [through_block, through_function],
+  )
+  |> List.iter(~f=check => check());
 };
 
 /* Law 4: The verdict on an expression does not depend on what was checked
@@ -575,7 +588,7 @@ let prop_order_independent =
         fmt("verdicts differ: %s vs %s", ok_label(va), ok_label(vb)),
       )
     };
-  if (first_valid) {
+  let in_one_program = () => {
     let alone = pre ++ second;
     let first_then_second = pre ++ "let _ = (" ++ first ++ ") in " ++ second;
     let second_then_first =
@@ -600,23 +613,31 @@ let prop_order_independent =
   };
   /* Also test sharing the preamble's Ctx.t (including any mutable caches on
      its type definitions) across two separate checks in both orders. */
-  let ctx_of_pre = () => {
-    let c = Laws.check(pre ++ "let it = 0 in it");
-    let (ctx, _, _) = var_type(c, "it");
-    ctx;
+  let in_one_ctx = () => {
+    let ctx_of_pre = () => {
+      let c = Laws.check(pre ++ "let it = 0 in it");
+      let (ctx, _, _) = var_type(c, "it");
+      ctx;
+    };
+    let ctx1 = ctx_of_pre();
+    let v_fresh = verdict_of(~ctx=ctx1, second);
+    let ctx2 = ctx_of_pre();
+    ignore(verdict_of(~ctx=ctx2, first));
+    let v_after = verdict_of(~ctx=ctx2, second);
+    agree(
+      "order independence (shared ctx: fresh vs after earlier)",
+      pre ++ second,
+      v_fresh,
+      pre ++ "/* after: " ++ first ++ " */ " ++ second,
+      v_after,
+    );
   };
-  let ctx1 = ctx_of_pre();
-  let v_fresh = verdict_of(~ctx=ctx1, second);
-  let ctx2 = ctx_of_pre();
-  ignore(verdict_of(~ctx=ctx2, first));
-  let v_after = verdict_of(~ctx=ctx2, second);
-  agree(
-    "order independence (shared ctx: fresh vs after earlier)",
-    pre ++ second,
-    v_fresh,
-    pre ++ "/* after: " ++ first ++ " */ " ++ second,
-    v_after,
-  );
+  QuickAndSlow.share(
+    ~quick=1,
+    ~key=first ++ second,
+    first_valid ? [in_one_program, in_one_ctx] : [in_one_ctx],
+  )
+  |> List.iter(~f=check => check());
 };
 
 /* Law 5: Distinct types stay different in both directions (assignment,
@@ -630,12 +651,19 @@ let prop_distinct = (~limit=?, { pre, s, t, _ }: distinct_pair) => {
   | (None, _)
   | (_, None) => ()
   | (Some(_), Some(_)) =>
-    refuse(~property="distinct s != t", assign(pre, s, t));
-    refuse(~property="distinct t != s", assign(pre, t, s));
-    refuse(~property="distinct arg s != t", as_arg(pre, s, t));
-    refuse(~property="distinct arg t != s", as_arg(pre, t, s));
-    refuse(~property="distinct result s != t", as_result(pre, s, t));
-    refuse(~property="distinct result t != s", as_result(pre, t, s));
+    QuickAndSlow.share(
+      ~quick=2,
+      ~key=s ++ t,
+      [
+        ("distinct s != t", assign(pre, s, t)),
+        ("distinct t != s", assign(pre, t, s)),
+        ("distinct arg s != t", as_arg(pre, s, t)),
+        ("distinct arg t != s", as_arg(pre, t, s)),
+        ("distinct result s != t", as_result(pre, s, t)),
+        ("distinct result t != s", as_result(pre, t, s)),
+      ],
+    )
+    |> List.iter(~f=((property, source)) => refuse(~property, source))
   };
 };
 
@@ -647,21 +675,28 @@ let prop_no_subtyping = (~limit=?, ~equal, pre, s, t) => {
     equal
       ? ignore(accept(~property=label, ~limit?, source))
       : refuse(~property=label, source);
-  taken(
-    "the result of a call as an argument",
-    fmt(
-      "%sfun (gives : Int -> (%s)) -> fun (takes : (%s) -> Int) -> takes(gives(1 + 1))",
-      pre,
-      s,
-      t,
-    ),
-  );
-  taken("a function's argument", as_arg(pre, s, t));
-  taken("a function's result", as_result(pre, s, t));
-  taken(
-    "a list's element",
-    fmt("%sfun (x : [%s]) -> (let y : [%s] = x in y)", pre, s, t),
-  );
+  QuickAndSlow.share(
+    ~quick=1,
+    ~key=s ++ t,
+    [
+      (
+        "the result of a call as an argument",
+        fmt(
+          "%sfun (gives : Int -> (%s)) -> fun (takes : (%s) -> Int) -> takes(gives(1 + 1))",
+          pre,
+          s,
+          t,
+        ),
+      ),
+      ("a function's argument", as_arg(pre, s, t)),
+      ("a function's result", as_result(pre, s, t)),
+      (
+        "a list's element",
+        fmt("%sfun (x : [%s]) -> (let y : [%s] = x in y)", pre, s, t),
+      ),
+    ],
+  )
+  |> List.iter(~f=((label, source)) => taken(label, source));
 };
 
 /* Law 6b: Nor is there subtyping where the module has a name: it shows a type that
@@ -686,9 +721,12 @@ let prop_named_module = (~limit=?, pre, client, f, arg) => {
       client(f, arg),
       client(f2, arg2),
     );
-  same(named(f), arg);
-  same(f, named(arg));
-  same(named(f), named(arg));
+  QuickAndSlow.share(
+    ~quick=1,
+    ~key=client(f, arg),
+    [(named(f), arg), (f, named(arg)), (named(f), named(arg))],
+  )
+  |> List.iter(~f=((f2, arg2)) => same(f2, arg2));
 };
 
 /* -------------------------------------------------------------------------
@@ -736,6 +774,9 @@ let decl_fdeep =
     sig0,
   );
 
+let decl_pair =
+  fmt("module Pair(x:%s,y:%s):%s=%s in ", sig0, sig0, sig0, mod0);
+
 /* A minimal argument: the declarations it needs plus its type spelling. */
 type arg = {
   pre: string,
@@ -745,6 +786,10 @@ type arg = {
 let merge_pre = (p1, p2) => String.equal(p1, p2) ? p1 : p1 ++ p2;
 
 let abstract_atoms: list(arg) = [
+  {
+    pre: decl_a0 ++ decl_pair,
+    ty: "Pair(A, A).T",
+  },
   {
     pre: decl_a0,
     ty: "A.T",
@@ -2844,6 +2889,7 @@ let gen_scoped_pair: Gen.t(scoped_pair) = rs => {
       ),
       ("module M = A in", "M"),
       ("module M = F(A) in", "M"),
+      (decl_pair ++ "module M = Pair(A, A) in", "M"),
       (fmt("module L : %s = %s in module M = F(L) in", sig0, mod0), "M"),
     ]);
   /* What the scope gives, and programs around it: those that use it well, and
@@ -2990,6 +3036,7 @@ let gen_call = rs => {
     decl_a0
     ++ decl_a1
     ++ decl_f
+    ++ decl_pair
     ++ fmt("module G : %s -> %s = fun m -> (m : %s) in ", at_a, sig0, sig0)
     ++ fmt("let make = fun (n : Int) -> (%s : %s) in ", mod0, sig0)
     ++ "let which = fun (n : Int) -> F in "
@@ -3014,6 +3061,7 @@ let gen_call = rs => {
         "A1.N",
         "F(A)",
         "F(F(KA))",
+        "Pair(A, KA)",
         "(if true then A else KA)",
         fmt("(A : %s)", sig0),
         "make(1 + 1)",
@@ -3084,7 +3132,7 @@ let law_equivalence = {
   let count = 400;
   let (limit, aims, reach_pair) = typ_pair_aims(count);
   QuickAndSlow.law(
-    ~quick=4,
+    ~quick=3,
     ~count,
     ~parts=8,
     ~aims,
@@ -3094,11 +3142,18 @@ let law_equivalence = {
       gen_typ_pair,
     ),
     p => {
-      prop_reflexive(~limit, p);
-      prop_symmetric_assignment(~limit, p);
-      prop_contravariant_argument(~limit, p);
-      prop_covariant_result(~limit, p);
-      prop_transitive(~limit, p);
+      QuickAndSlow.share(
+        ~quick=2,
+        ~key=p.s ++ p.t,
+        [
+          prop_reflexive(~limit),
+          prop_symmetric_assignment(~limit),
+          prop_contravariant_argument(~limit),
+          prop_covariant_result(~limit),
+          prop_transitive(~limit),
+        ],
+      )
+      |> List.iter(~f=prop => prop(p));
       reach_pair(p);
       true;
     },
@@ -3191,12 +3246,19 @@ let law_interchangeable = {
       gen_typ_pair,
     ),
     p => {
-      prop_interchangeable_annotation(~limit, p);
-      prop_interchangeable_argument(~limit, p);
-      prop_interchangeable_definition(~limit, p);
-      prop_interchangeable_list(~limit, p);
-      prop_interchangeable_case(~limit, p);
-      prop_interchangeable_equality(~limit, p);
+      QuickAndSlow.share(
+        ~quick=1,
+        ~key=p.s ++ p.t,
+        [
+          prop_interchangeable_annotation(~limit),
+          prop_interchangeable_argument(~limit),
+          prop_interchangeable_definition(~limit),
+          prop_interchangeable_list(~limit),
+          prop_interchangeable_case(~limit),
+          prop_interchangeable_equality(~limit),
+        ],
+      )
+      |> List.iter(~f=prop => prop(p));
       reach_pair(p);
       true;
     },
@@ -3255,7 +3317,7 @@ let law_distinct = {
   let manifest = QuickAndSlow.aim(~minimum=20, "manifest vs abstract");
   let limit = QuickAndSlow.aim(~maximum=10, "the comparison stopped");
   QuickAndSlow.law(
-    ~quick=4,
+    ~quick=2,
     ~count=400,
     ~parts=8,
     ~aims=[sites, functors, manifest, limit],
@@ -3316,7 +3378,7 @@ let law_named_module = {
   let accepted = QuickAndSlow.aim(~minimum=20, "accepted");
   let refused = QuickAndSlow.aim(~minimum=20, "refused");
   QuickAndSlow.law(
-    ~quick=4,
+    ~quick=2,
     ~count=150,
     ~parts=3,
     ~aims=[accepted, refused],
@@ -3342,7 +3404,7 @@ let law_scopes = {
   let accepted = QuickAndSlow.aim(~minimum=100, "accepted");
   let refused = QuickAndSlow.aim(~minimum=20, "refused");
   QuickAndSlow.law(
-    ~quick=4,
+    ~quick=2,
     ~count=300,
     ~parts=6,
     ~aims=[accepted, refused],

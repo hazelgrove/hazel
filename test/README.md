@@ -315,6 +315,9 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
 - A check that a shared helper makes on the programs of many tests adds up over
   the whole suite. `QuickAndSlow.is_quick_run` lets it wait for the full run, as
   `ProgramEntries.check_in_full_run` does.
+- `QuickAndSlow.share` looks at one case in a few of its ways in the quick run and in
+  all in the full one, and `QuickAndSlow.in_full_run` adds examples there. Use them
+  where one case is a whole matrix.
 - Utility functions for property-based testing are in `QCheck_Util.re`.
 - `Test_TypingOrder.re` compares edits, changed words and out-of-order entry with
   reading the same text whole, from left to right. There are two laws:
