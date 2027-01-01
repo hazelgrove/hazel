@@ -6617,6 +6617,7 @@ let tests = (
               _,
             }) =>
             true
+          /* The only ascribed receiver in this fixture is the use of A0. */
           | _ => false;
         let int_arrow_int = arrow(int(), int());
         let check_resolved = (label, ~pred, src) => {
