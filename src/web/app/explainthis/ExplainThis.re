@@ -1454,31 +1454,32 @@ let decide =
         | None =>
           let args = List.map(~f=TupleEntry.value, args);
           let x_id = IdTagged.rep_id(x);
-          let supplied_id = Id.mk();
-          let deferred_id = {
-            let deferral = List.find_exn(args, ~f=Exp.is_deferral);
-            IdTagged.rep_id(deferral);
-          };
-          /* Unlike every other branch, this one hand-builds its color map rather
-             than deriving it from the explanation's links, so it rides along on
-             the decision. Only the code highlighter reads it; the sidebar renders
-             this doc exactly like any other. */
-          let color_map = {
-            let color_fn = List.nth_exn(ColorSteps.child_colors, 0);
-            let color_supplied = List.nth_exn(ColorSteps.child_colors, 1);
-            let color_deferred = List.nth_exn(ColorSteps.child_colors, 2);
-            let add = (mapping, arg: Exp.t) => {
-              let arg_id = IdTagged.rep_id(arg);
-              Haz3lcore.Id.Map.set(
-                mapping,
-                ~key=arg_id,
-                ~data=Exp.is_deferral(arg) ? color_deferred : color_supplied,
-              );
-            };
-            let mapping = Haz3lcore.Id.Map.singleton(x_id, color_fn);
-            let mapping = List.fold_left(~f=add, ~init=mapping, args);
-            (mapping, List.length(args) + 1);
-          };
+          /* Each link jumps to the first argument of its kind. Only
+             deferrals are guaranteed to be present. */
+          let (deferred, supplied) =
+            List.partition_tf(args, ~f=Exp.is_deferral);
+          let supplied_id =
+            List.hd(supplied) |> Option.map(~f=IdTagged.rep_id);
+          let deferred_id = IdTagged.rep_id(List.hd_exn(deferred));
+          /* Each nonempty group contributes one link, in prose order.
+             Show all also colors the other arguments in the group. */
+          let color_map =
+            List.fold(
+              [[x], supplied, deferred],
+              ~init=ColorSteps.empty,
+              ~f=(colors, group) =>
+              switch (group) {
+              | [] => colors
+              | [first, ...rest] =>
+                let (color, (mapping, next)) =
+                  ColorSteps.get_color(IdTagged.rep_id(first), colors);
+                let mapping =
+                  List.fold(rest, ~init=mapping, ~f=(map, arg) =>
+                    Id.Map.set(map, ~key=IdTagged.rep_id(arg), ~data=color)
+                  );
+                (mapping, next);
+              }
+            );
           switch (
             get_message(
               AppExp.deferredaps(~x_id, ~supplied_id, ~deferred_id),

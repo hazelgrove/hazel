@@ -87,18 +87,27 @@ let deferred_funapp_exp_form = [
   ]),
 ];
 let deferred_funapp_exp =
-    (~x_id: Id.t, ~supplied_id: Id.t, ~deferred_id: Id.t): form => {
+    (~x_id: Id.t, ~supplied_id: option(Id.t), ~deferred_id: Id.t): form => {
   id: DeferredApExp,
   syntactic_form: deferred_funapp_exp_form,
   colorings: deferred_funapp_exp_coloring_ids(~x_id, ~deferred_id),
   expandable_id: None,
   explanation:
-    sprintf(
-      "Applies the [*function*](%s) to the [*supplied arguments*](%s). The [*deferred arguments*](%s) can be applied in future applications.",
-      Id.to_string(x_id),
-      Id.to_string(supplied_id),
-      Id.to_string(deferred_id),
-    ),
+    switch (supplied_id) {
+    | Some(id) =>
+      sprintf(
+        "Applies the [*function*](%s) to the [*supplied arguments*](%s). The [*deferred arguments*](%s) can be applied in future applications.",
+        Id.to_string(x_id),
+        Id.to_string(id),
+        Id.to_string(deferred_id),
+      )
+    | None =>
+      sprintf(
+        "All arguments to the [*function*](%s) are [*deferred*](%s) until a future application.",
+        Id.to_string(x_id),
+        Id.to_string(deferred_id),
+      )
+    },
   examples: [deferred_funapp_exp_ex],
 };
 
@@ -108,7 +117,8 @@ let funaps = (~x_id: Id.t, ~arg_id: Id.t): group =>
 let conaps = (~name: string, ~x_id: Id.t, ~arg_id: Id.t): group =>
   singleton(conapp_exp(~name, ~x_id, ~arg_id));
 
-let deferredaps = (~x_id: Id.t, ~supplied_id: Id.t, ~deferred_id: Id.t): group =>
+let deferredaps =
+    (~x_id: Id.t, ~supplied_id: option(Id.t), ~deferred_id: Id.t): group =>
   singleton(deferred_funapp_exp(~x_id, ~supplied_id, ~deferred_id));
 
 let livelitapp_exp_ex = {

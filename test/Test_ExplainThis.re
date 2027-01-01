@@ -251,8 +251,6 @@ let corpus = [
   ("tuple3", "(1, 2, 3)"),
   ("unop-not", "!true"),
   ("power", "2 ** 4"),
-  /* Partial application — its doc links a synthesized id that is not a real
-     term, which shows up as <unmapped>. */
   ("deferred-ap", "let plus = fun (x, y) -> x + y in plus(1, _)"),
   /* Module paths and member access, in types and terms, and a tuple type
      projection for contrast. */
@@ -1983,6 +1981,38 @@ let float_spelling = () =>
 
 module HoverNode = Virtual_dom_test_helpers.Node_helpers;
 
+/* Each prose link must point to a term the editor can highlight in that
+   color, even when several arguments share the color. */
+let partial_application_links = () => {
+  let check = (source, expected) => {
+    let info_map = info_map_of(source);
+    let doc =
+      Id.Map.data(info_map)
+      |> List.filter_map(~f=doc_of(~docs))
+      |> List.find_exn(~f=(d: ET.doc) =>
+           Poly.equal(d.form.id, Web.ExplainThisForm.DeferredApExp)
+         );
+    let (colors, _) = ET.color_map_of(~globals, Doc(doc));
+    let (_, (links, _)) =
+      ET.mk_translation(~globals, ~inject=_ => (), doc.explanation);
+    let targets =
+      Id.Map.to_alist(links)
+      |> List.map(~f=((id, color)) => {
+           Alcotest.(check(option(string)))(
+             "editor color",
+             Some(color),
+             Id.Map.find(colors, id),
+           );
+           canonical_id(info_map, id);
+         })
+      |> List.sort(~compare=String.compare);
+    Alcotest.(check(list(string)))(source, expected, targets);
+  };
+  check("let plus = fun (x, y) -> x + y in plus(1, _)", ["1", "_", "plus"]);
+  check("let f = fun (a, b, c) -> a in f(_, 2, 3)", ["2", "_", "f"]);
+  check("let f = fun (a, b) -> a in f(_, _)", ["_", "f"]);
+};
+
 /* Check what the editor will show by applying the real settings update. */
 let watch_highlight = (injected: ref(list(Web.Globals.Action.t))) => {
   let settings = ref(Web.Settings.Model.init);
@@ -2143,6 +2173,11 @@ let tests = (
   @ link_highlight_law
   @ [
     Alcotest.test_case("syntax form hover", `Quick, syntax_form_hover),
+    Alcotest.test_case(
+      "partial application links",
+      `Quick,
+      partial_application_links,
+    ),
     Alcotest.test_case(
       "member explanations cover a projection from a signature",
       `Quick,
