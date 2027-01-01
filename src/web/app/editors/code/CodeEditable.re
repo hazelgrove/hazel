@@ -113,15 +113,6 @@ module Update = {
       CachedStatics.up_to_date(model.editor.state.zipper, model.statics),
   };
 
-  let try_action = (~settings, action, model: Model.t) =>
-    Editor.Update.update(
-      ~settings,
-      action,
-      model.statics,
-      model.dynamics,
-      model.editor,
-    );
-
   /* The jump for a name token under the mouse cell, if its definition can
      be reached in this editor. Shared by hover and modifier-click so they
      cannot disagree. */
@@ -151,7 +142,13 @@ module Update = {
       let model =
         reads_term_info(action) ? with_current_statics(model) : model;
       PerfMetrics.time_perform(~action, () =>
-        try_action(~settings=settings.core, action, model)
+        Editor.Update.update(
+          ~settings=settings.core,
+          action,
+          model.statics,
+          model.dynamics,
+          model.editor,
+        )
       )
       |> (
         fun
