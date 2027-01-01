@@ -157,8 +157,8 @@ let hole_after_a_type_or_in_braces = (text: string): bool => {
 };
 
 /* `parses_the_program`, at a `^^fold(...)` that is an entry of a sum, a label
-   after a `.` or beside a `⧖`: the projector makes another term of a bare name
-   there, and the grammar drops the trigger. FastParse puts it back. */
+   after `.` or `..`, or beside a `⧖`: the projector makes another term of a
+   bare name there, and the grammar drops the trigger. FastParse puts it back. */
 let folded_entry_or_label = (text: string): bool => {
   /* What follows the trigger's parentheses, and those of its arguments */
   let rec after = (depth, tokens) =>
@@ -183,7 +183,7 @@ let folded_entry_or_label = (text: string): bool => {
         when
           Token.is_projector_invoke(token)
           && !Triggers.is_refractor_trigger(token) =>
-      List.mem([".", "+", "⧖"], before, ~equal=String.equal)
+      List.mem([".", "..", "+", "⧖"], before, ~equal=String.equal)
       || (
         switch (after(0, rest)) {
         | ["+" | "⧖", ..._] => true
@@ -1572,12 +1572,15 @@ let tests = (
         check_disagreement(~allowed=true, label, label);
         check_disagreement(~allowed=true, "x.^^fold(1)", "x.^^fold(1)");
         check_disagreement("x.^^fold(`a`)", "x.^^fold(`b`)");
+        check_disagreement("x : A..^^fold(a)", "x : A..^^fold(b)");
         check_disagreement(~allowed=true, entry, entry);
         List.iter(
           [
             "let x = y.^^fold(a)in x",
             "x.^^fold(`a`)",
             "x : A.^^fold(`a`)",
+            "x : A..^^fold(a)",
+            "x : A..^^fold(`a`)",
             "^^probe(x + 1) * x.^^fold(`a`)",
             "let x = y.^^fold(a) in x",
             "type t = A + ^^fold(B)in 1",
