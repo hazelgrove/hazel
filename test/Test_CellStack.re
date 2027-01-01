@@ -2619,6 +2619,51 @@ let probe_overlays = () =>
     );
   });
 
+let evaluate_slide = (~result=EvalResult.Model.init, m) =>
+  CellEditor.Update.calculate(
+    ~settings=Language.CoreSettings.on,
+    ~is_edited=true,
+    ~queue_worker=None,
+    ~stitch=Fn.id,
+    {
+      ...CellEditor.Model.mk(editor(m).editor),
+      result,
+    },
+  );
+
+/* Reuse is computed for the whole slide. Toggling its tint after an edit
+   must paint only definitions whose results were reused. */
+let reuse_overlays = () =>
+  with_slide("let x = 1 in\nlet y = 2 in\nx + y", (m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let y = List.nth_exn(rows, 1).id;
+    let opened = show(show(m, x), y);
+    let edited = key(click(opened, y, 0, 9), Insert("3"));
+    let before = evaluate_slide(opened);
+    let whole = evaluate_slide(~result=before.result, edited);
+    let panes = CellStack.refresh(stack(edited), whole);
+    let globals = edited.current.globals;
+    let painted = show_incremental_deco => {
+      let page =
+        draw_stack(
+          ~globals={
+            ...globals,
+            settings: {
+              ...globals.settings,
+              show_incremental_deco,
+            },
+          },
+          panes,
+          whole,
+        );
+      List.map(H.select(page, ~selector=".program-cell"), ~f=node =>
+        !List.is_empty(H.select(node, ~selector=".incremental-frozen"))
+      );
+    };
+    check(list(bool), "only x reused", [true, false], painted(true));
+    check(list(bool), "tint disabled", [false, false], painted(false));
+  });
+
 /* Draw two tests, leaving another closed. Count lookups in the overlay
    itself so a scan of the whole result in each pane fails this check. */
 let test_overlays = () =>
@@ -2627,14 +2672,7 @@ let test_overlays = () =>
     let second = List.nth_exn(rows, 1).id;
     let opened = show(show(m, first), second);
     let globals = opened.current.globals;
-    let whole =
-      CellEditor.Update.calculate(
-        ~settings=Language.CoreSettings.on,
-        ~is_edited=true,
-        ~queue_worker=None,
-        ~stitch=Fn.id,
-        CellEditor.Model.mk(editor(opened).editor),
-      );
+    let whole = evaluate_slide(opened);
     let results =
       Option.value_exn(EvalResult.Model.test_results(whole.result));
     check(int, "all tests ran", 3, results.total);
@@ -2870,6 +2908,11 @@ let tests = (
       "draw only local probes and projectors",
       `Quick,
       probe_overlays,
+    ),
+    test_case(
+      "show reuse only in the unchanged pane",
+      `Quick,
+      reuse_overlays,
     ),
     test_case("pane buttons from the evaluation", `Quick, from_evaluation),
     test_case("zoom then jump between members", `Quick, jump_member),
