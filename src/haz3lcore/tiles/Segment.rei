@@ -43,20 +43,7 @@ let skel: (~sort: Sort.t=?, list(Piece.t)) => Skel.t;
 module Trim: {
   type seg = t;
   type t = Util.Aba.t(list(Secondary.t), Grout.t);
-  let empty: Util.Aba.t(list('a), 'b);
-  let rev:
-    Util.Aba.t(list(Secondary.t), Grout.t) =>
-    Util.Aba.t(list(Secondary.t), Grout.t);
-  let cons_w:
-    (Secondary.t, (list(list(Secondary.t)), list('a))) =>
-    Util.Aba.t(list(Secondary.t), 'a);
-  let cons_g:
-    (Grout.t, (list(list('a)), list(Grout.t))) =>
-    Util.Aba.t(list('a), Grout.t);
   let ws: t => seg;
-  let strip_grout: t => t;
-  let merge: t => t;
-  let add_grout: (~id: Util.Id.t=?, Nib.Shape.t, t) => t;
   let regrout: (Nibs.shapes, t) => t;
   let to_seg: t => list(Piece.piece);
 };
@@ -81,6 +68,9 @@ let member_in: Tile.t => Tile.t;
 let take_in: t => option((Tile.t, t));
 let count_tokens: t => int;
 let split_tokens: (int, t) => (t, t);
+/* Split off the suffix of shared tiles and intervening gaps.
+   [before] has already had secondary pieces and grout removed. */
+let split_unchanged_suffix: (~before: t, t) => (t, t);
 /* [joined] sees each token that becomes a shard of a different tile
    when a change of sort makes the enclosing forms read differently. */
 let settle:
@@ -154,6 +144,7 @@ module IDs: {
       Util.Id.t
     ) =>
     Util.Id.t;
+  let map: (Util.Id.t => Util.Id.t, t) => t;
   let replace:
     (
       ~make: unit => Util.Id.t=?,
