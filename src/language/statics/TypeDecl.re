@@ -423,12 +423,13 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
           | Path(Select(p, ModuleStep, { term: Label(name), _ } as label)) =>
             let p = walk(continue, p);
             let keep = () => rewrap(Path(Select(p, ModuleStep, label)));
-            switch (Typ.strip_wrappers(p).term) {
-            | Prod(es) =>
+            switch (Typ.tuple_type(Typ.strip_wrappers(p))) {
+            | Entries(es) =>
               let es = TupleEntry.without_repeated_labels(es);
               Typ.project_entry(es, name)
               |> Option.value_map(~default=keep(), ~f=TupleEntry.value);
-            | _ => keep()
+            | MayBeTuple
+            | NoTuple => keep()
             };
           /* A literal tuple takes its labels from its own ascription.
              Give its paths the same views as an ascribed expression. */
