@@ -242,18 +242,41 @@ let can_be_label = (t: Tile.t): bool =>
 let tiles_remolded = ref(0);
 let pieces_searched = ref(0);
 
-/* A declaration recovered after a missing separator also starts
-   a new item on the same line. It cannot continue a type. */
-let starts_declaration = (p: Piece.t) =>
-  switch (p) {
-  | Tile({
-      form: Compound(SigLet | SigModule | SigTypeAbstract | ModType),
-      sort: Sig,
-      _,
-    }) =>
+/* A header written in the enclosing sort starts its own item even
+   when erasing an operand and a separator put it beside an operator.
+   A module needs both delimiters. In a signature the declaration is
+   already identifiable at its keyword. */
+let written_member = (sort, p: Piece.t) =>
+  switch (sort, p) {
+  | (
+      Sort.Sig,
+      Tile({
+        form: Compound(SigLet | SigModule | SigTypeAbstract | ModType),
+        sort: Sig,
+        _,
+      }),
+    ) =>
     true
-  | _ => false
+  | (
+      Mod,
+      Tile(
+        { sort: Mod, form: Compound(ModLet | ModType | ModuleMod), _ } as t,
+      ),
+    ) =>
+    Tile.is_complete(t)
+  /* Only the prefix bindings of Mod and Sig in Form.rows_of are
+     headers. Separators and expressions can also stand in a body.
+     A header temporarily at a different sort needs remolding first. */
+  | (Mod | Sig, Tile(_)) => false
+  | (
+      Exp | Any | Drv(_) | Pat | Typ | TPat | Rul | Hyp | MPat | Label,
+      Tile(_),
+    )
+  | (_, Grout(_) | Secondary(_) | Projector(_)) => false
   };
+
+/* A recovered declaration cannot continue a type on the same line. */
+let starts_declaration = written_member(Sig);
 
 /* During a recovering parse a printed gap is still a marker tile.
    Both spellings start the next item at the same sort. */

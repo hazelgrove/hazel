@@ -29,6 +29,8 @@ let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
 let label_fits_after: Nib.Shape.t => bool;
 /* A complete definition ending in in, or a written semicolon. */
 let ends_item: Piece.t => bool;
+/* A declaration or a complete definition header at its own sort. */
+let written_member: (Sort.t, Piece.t) => bool;
 /* A declaration already at signature sort starts an item, even after
    a missing separator on the same line. */
 let starts_declaration: Piece.t => bool;

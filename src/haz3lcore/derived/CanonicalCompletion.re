@@ -575,29 +575,17 @@ let rec opener_insertion_index = (sk: Skel.t, idx: int): option(int) => {
   };
 };
 
-/* After erasing the operand and separator before a member its header
-   can already have its final form. It cannot be the missing operand. */
-let written_member = (sort, p: Piece.t) =>
-  switch (sort, p) {
-  | (Sort.Sig, _) => Segment.starts_declaration(p)
-  | (
-      Mod,
-      Tile(
-        { sort: Mod, form: Compound(ModLet | ModType | ModuleMod), _ } as t,
-      ),
-    ) =>
-    Tile.is_complete(t)
-  | _ => false
-  };
-
 /* A member's definition sits beside its header in the same segment.
    Neither the header nor a member separator can become part of the
    expression or type an inserted opener would enclose. */
 let member_boundary = (p: Piece.t) =>
   switch (p) {
-  | Tile(t) when Sort.has_members(t.sort) =>
-    Tile.is_semi(t) || written_member(t.sort, p)
-  | _ => false
+  | Tile(t) =>
+    Sort.has_members(t.sort)
+    && (Tile.is_semi(t) || Segment.written_member(t.sort, p))
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
   };
 
 /* How a scheduled opener lands at its position */
@@ -2182,6 +2170,10 @@ let declaration = (sort, t: Tile.t) =>
       switch (sort, t.form, Tile.r_shard(t)) {
       /* "type" alone would choose the abstract form. */
       | (Sort.Sig, Compound(TypeAlias), 1) => Some(["type", "="])
+      /* A definition has the shape keyword, =, in. With no written
+         in, the initial keyword at this sort selects the item, if any.
+         Only signature type has two choices distinguished by the =.
+         Below we check that all written shards fit that choice. */
       | _ =>
         Option.map(Form.Expansion.try_get(sort, Tile.token(t, 0)), ~f=fst)
       };
@@ -2322,7 +2314,7 @@ let needs_level = (~sort, seg) =>
         !Piece.is_complete(p)
         || Segment.item_hole(p)
         || !start
-        && written_member(sort, p)
+        && Segment.written_member(sort, p)
         || go(Piece.is_semi(p) || start && Piece.is_secondary(p), rest)
       };
     go(true, seg);
@@ -2348,7 +2340,7 @@ let before_declarations =
     | [Piece.Tile(t), ..._] when open_body(t) =>
       List.rev([finish(parts, before, rest), ...parts])
     | [Piece.Tile(t) as p, ...rest]
-        when Tile.is_definition_form(t) || written_member(sort, p) =>
+        when Tile.is_definition_form(t) || Segment.written_member(sort, p) =>
       let (trim, left) =
         List.split_while(before, ~f=Segment.skip_secondary_and_grout);
       let again = open_ =>
@@ -2359,14 +2351,14 @@ let before_declarations =
       | (None, _)
       | (_, []) => again(!Tile.is_complete(t))
       | (Some(h), [last, ...earlier]) =>
-        let written = Option.filter(Piece.is_tile(last), ~f=Tile.is_semi);
+        let previous = Piece.is_tile(last);
+        let written = Option.filter(previous, ~f=Tile.is_semi);
         let separated =
           Option.is_some(written) || List.exists(trim, ~f=Piece.is_grout);
         let body =
-          switch (last) {
-          | Tile(b) => Tile.is_definition_form(b) && Tile.has_end(Right, b)
-          | _ => false
-          };
+          Option.exists(previous, ~f=b =>
+            Tile.is_definition_form(b) && Tile.has_end(Right, b)
+          );
         if (body
             || !List.exists(trim, ~f=Piece.is_linebreak)
             || separated
@@ -2559,8 +2551,8 @@ let rec complete_segment =
         : completion_result => {
   let first =
     switch (line) {
-    | Content(n) when Sort.has_members(sort) => Some(n)
-    | _ => None
+    | Content(n) => Sort.has_members(sort) ? Some(n) : None
+    | Spaces(_) => None
     };
   let partitioned = partition_segment(~use_indent_heuristic, ~first?, seg);
   /* boundary sanitation only matters once a split actually happened */
