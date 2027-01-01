@@ -1518,10 +1518,7 @@ let tests = (
         },
       )
     ),
-    test_case(
-      "a hole in a type says whether a constructor or any type goes there",
-      `Quick,
-      () => {
+    test_case("a hole in a type says what goes there", `Quick, () => {
       List.iter(
         [
           ("type A = + B +  in 1", "Fillable by a constructor"),
@@ -1536,6 +1533,12 @@ let tests = (
           ("type A = ", "Fillable by any type"),
           ("type A = + B( ) in 1", "Fillable by any type"),
           ("let x :  = 1 in x", "Fillable by any type"),
+          ("let x : ?.T = 1 in x", "Fillable by a module"),
+          ("type A = ? ... (a=Int) in 1", "Fillable by a tuple type"),
+          (
+            "let x : ?..a = 1 in x",
+            "Fillable by a tuple type or a signature",
+          ),
         ],
         ~f=((code, expected)) => {
           let z = Test_Editing.parse_text(code);
