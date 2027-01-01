@@ -56,7 +56,7 @@ module Update = {
       && Int.equal(agent.compaction_llm_seq, other.compaction_llm_seq);
     let chat_system = ChatSystem.Utils.dismiss(agent.chat_system);
     /* On a mode switch the source page can no longer vouch for the
-       request. The stream or timer can, until it fires or is stopped. */
+       request. Queued work stays live until consumed or stopped. */
     let outstanding =
       Option.is_some(agent.compaction_in_progress)
       && AgentFlight.live(agent.compaction_llm_seq)
@@ -159,12 +159,12 @@ module Update = {
       )
       : Updated.t(Model.t) => {
     let focus = Haz3lcore.FocusEffect.capture();
-    /* A stream is live until its last action leaves the queue, whether or
-       not the page on screen takes it. */
+    /* Retire work when its action leaves the queue, even if the active
+       page refuses it. Handling it may register a new wait for the same id. */
     switch (action) {
     | Editors(Scratch(AgentAction(a))) =>
-      Option.iter(AgentAction.ends_stream(a), ~f=AgentFlight.finish)
-    /* Only agent actions come from streams. */
+      Option.iter(AgentAction.completed_flight(a), ~f=AgentFlight.finish)
+    /* Only agent actions can complete work registered with AgentFlight. */
     | _ => ()
     };
     switch (action) {

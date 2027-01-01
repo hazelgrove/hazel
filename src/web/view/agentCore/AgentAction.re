@@ -16,6 +16,7 @@ type t =
         the browser paints between the phases. */
     DispatchSend(
       Id.t,
+      int,
     )
   | /** Last [int] is elapsed wall-time (ms) from send to reply,
         used to render "Thought for Ns" on reasoning-bearing turns. */
@@ -57,18 +58,18 @@ type t =
       string,
     );
 
-let ends_stream =
+let completed_flight =
   fun
   | HandleLLMResponse(_, _, seq, _)
   | HandleCompactionLLMReply(_, _, seq)
   | ApiErrorResponse(_, _, MainRequest(seq) | CompactionRequest(seq))
-  | RetryApiError(_, _, seq) => Some(seq)
+  | RetryApiError(_, _, seq)
+  | DispatchSend(_, seq)
+  | DoRetryApiSend(_, _, seq)
+  | RetryEmptyResponse(_, _, seq) => Some(seq)
   | ChatSystemAction(_)
   | SendMessage(_)
-  | DispatchSend(_)
   | HandleChatNamingResponse(_)
-  | DoRetryApiSend(_)
-  | RetryEmptyResponse(_)
   | LoadTimelineSegment(_)
   | RestoreOriginal
   | LoadSegmentIntoEditor(_)

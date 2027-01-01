@@ -301,7 +301,7 @@ let defer_send = (model: Model.t, chat_id, schedule_action) => {
   eval_wait_attempts := 0;
   defer_dispatch_send^(
     AgentFlight.deferred(seq, () =>
-      schedule_action(Action.DispatchSend(chat_id))
+      schedule_action(Action.DispatchSend(chat_id, seq))
     ),
   );
   {
@@ -398,7 +398,7 @@ let handle_dispatch_send =
     defer_eval_wait^(
       eval_wait_interval_ms,
       AgentFlight.deferred(model.main_llm_seq, () =>
-        schedule_action(Action.DispatchSend(chat_id))
+        schedule_action(Action.DispatchSend(chat_id, model.main_llm_seq))
       ),
     );
     (model, editor |> Updated.return_quiet);

@@ -1396,33 +1396,42 @@ let undo_reply = (~before, ~ahead, ~accepted) =>
     check(bool, "request stays settled", false, waiting(run(m, undo)));
   });
 
-let undo_pending_dispatch =
+let undo_pending_dispatch = (~queued) =>
   with_clean_store(() => {
     let start = open_in(Scratch);
     let id = conversation(start).chat_system.current;
     let defer = Agent.Update.defer_dispatch_send;
     let saved = defer^;
     let callback = ref(() => ());
-    let scheduled = ref([]);
+    let scheduled = Queue.create();
+    let schedule_action = Queue.enqueue(scheduled);
     defer := (f => callback := f);
-    let restored =
+    let sent =
       Exn.protect(
         ~finally=() => defer := saved,
         ~f=
           () =>
             run_all(
-              ~schedule_action=action => scheduled := [action, ...scheduled^],
+              ~schedule_action,
               start,
               [
                 agent_action(
                   SendMessage(Message.Utils.mk_user_message("hi"), id),
                 ),
                 switch_mode(Tutorial),
-                undo,
               ],
             ),
       );
 
+    let fire = () => {
+      check(bool, "no early dispatch", true, Queue.is_empty(scheduled));
+      callback^();
+    };
+    if (queued) {
+      fire();
+    };
+    let restored = run(~schedule_action, sent, undo);
+    let seq = conversation(restored).main_llm_seq;
     check(
       bool,
       "dispatch still pending",
@@ -1433,29 +1442,57 @@ let undo_pending_dispatch =
         conversation(restored).pending_dispatch_send,
       ),
     );
-    check(bool, "no early dispatch", true, List.is_empty(scheduled^));
-    callback^();
+    if (!queued) {
+      fire();
+    };
     check(
       bool,
       "callback schedules one dispatch for the restored chat",
       true,
-      Poly.equal(scheduled^, [agent_action(DispatchSend(id))]),
+      Poly.equal(
+        Queue.to_list(scheduled),
+        [agent_action(DispatchSend(id, seq))],
+      ),
     );
+    let delivered = run(restored, Queue.dequeue_exn(scheduled));
+    check(
+      bool,
+      "dispatch consumed",
+      true,
+      Option.is_none(conversation(delivered).pending_dispatch_send),
+    );
+    check(bool, "dispatch retired", false, AgentFlight.live(seq));
   });
 
 /* A server backoff has no open stream, but its timer still owns the send. */
-let undo_retry =
+let undo_retry = (~queued) =>
   with_clean_store(() => {
     module J = Js_of_ocaml.Js;
     let seq = AgentFlight.fresh();
     let start = open_in(Scratch) |> busy(~seq);
     let id = conversation(start).chat_system.current;
-    let timer = J.Unsafe.inject(J.wrap_callback((_, _) => 0));
+    let callback = ref(() => ());
+    let timer =
+      J.Unsafe.inject(
+        J.wrap_callback((f, _) => {
+          callback := (() => J.Unsafe.fun_call(f, [||]));
+          0;
+        }),
+      );
+    let queue = Queue.create();
     let waiting =
       FakePage.with_props(FakePage.window, [("setTimeout", timer)], () =>
-        run(start, agent_action(RetryApiError(id, 0, seq)))
+        run(
+          ~schedule_action=Queue.enqueue(queue),
+          start,
+          agent_action(RetryApiError(id, 0, seq)),
+        )
       );
-    let restored = run_all(waiting, [switch_mode(Documentation), undo]);
+    let away = run(waiting, switch_mode(Documentation));
+    if (queued) {
+      callback^();
+    };
+    let restored = run(away, undo);
     let stopped = run(restored, agent_action(StopAgenticLoop));
     check(
       int,
@@ -1473,6 +1510,18 @@ let undo_retry =
         conversation(restored).awaiting_response,
       ),
     );
+    if (!queued) {
+      callback^();
+    };
+    check(
+      bool,
+      "only a fired retry was queued",
+      true,
+      Poly.equal(
+        Queue.to_list(queue),
+        queued ? [agent_action(DoRetryApiSend(id, 0, seq))] : [],
+      ),
+    );
     let again = run(stopped, undo);
     check(
       bool,
@@ -1486,15 +1535,19 @@ let undo_delete =
   with_clean_store(() => {
     let start = open_in(Scratch);
     let id = conversation(start).chat_system.current;
+    let sent =
+      run(
+        start,
+        agent_action(
+          SendMessage(Message.Utils.mk_user_message("before_delete"), id),
+        ),
+      );
     let m =
       run_all(
-        start,
+        sent,
         [
-          agent_action(
-            SendMessage(Message.Utils.mk_user_message("before_delete"), id),
-          ),
           agent_action(ChatSystemAction(DeleteChat(id))),
-          agent_action(DispatchSend(id)),
+          agent_action(DispatchSend(id, conversation(sent).main_llm_seq)),
           undo,
         ],
       );
@@ -1537,8 +1590,16 @@ let tests = (
         ~accepted=false,
       ),
     ),
-    quick("undo mode switch before dispatch", undo_pending_dispatch),
-    quick("undo mode switch during retry", undo_retry),
+    quick(
+      "undo mode switch before dispatch",
+      undo_pending_dispatch(~queued=false),
+    ),
+    quick(
+      "undo queued ahead of dispatch",
+      undo_pending_dispatch(~queued=true),
+    ),
+    quick("undo mode switch during retry", undo_retry(~queued=false)),
+    quick("undo queued ahead of retry", undo_retry(~queued=true)),
     quick("undo chat deletion", undo_delete),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
     quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),

@@ -17,13 +17,14 @@ let register = (seq, handle) =>
 let live = seq => Hashtbl.mem(flights, seq);
 let finish = seq => Hashtbl.remove(flights, seq);
 
-/* A timer owns the request during dispatch and retry gaps. Stop can
-   invalidate the callback before the browser runs it. */
+let mark_deferred = seq => Hashtbl.set(flights, ~key=seq, ~data=Deferred);
+
+/* Stop can invalidate a timer before it fires. Otherwise the queued
+   action still owns the request until History takes it. */
 let deferred = (seq, callback) => {
-  Hashtbl.set(flights, ~key=seq, ~data=Deferred);
+  mark_deferred(seq);
   () =>
     if (live(seq)) {
-      finish(seq);
       callback();
     };
 };

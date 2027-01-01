@@ -375,7 +375,7 @@ let test_send_appends_user_message_before_dispatch = () => {
     true,
     List.mem(
       scheduled^,
-      Agent.Update.Action.DispatchSend(chat_id),
+      Agent.Update.Action.DispatchSend(chat_id, after_phase1.main_llm_seq),
       ~equal=Poly.equal,
     ),
   );
@@ -721,7 +721,11 @@ let test_eval_gate_waits_while_pending = () => {
   let scheduled = ref([]);
   /* init editor's result is ResultPending(AwaitingWorkerAck) */
   let agent' =
-    run_update(Agent.Update.Action.DispatchSend(chat_id), agent, scheduled);
+    run_update(
+      Agent.Update.Action.DispatchSend(chat_id, agent.main_llm_seq),
+      agent,
+      scheduled,
+    );
   Agent.Update.max_eval_wait_attempts := 0;
   check(
     bool,
@@ -733,12 +737,10 @@ let test_eval_gate_waits_while_pending = () => {
     bool,
     "a retry DispatchSend was scheduled",
     true,
-    List.exists(
-      ~f=
-        fun
-        | Agent.Update.Action.DispatchSend(id) => Id.equal(id, chat_id)
-        | _ => false,
+    List.mem(
       scheduled^,
+      Agent.Update.Action.DispatchSend(chat_id, agent.main_llm_seq),
+      ~equal=Poly.equal,
     ),
   );
 };
@@ -750,7 +752,11 @@ let test_eval_gate_gives_up_after_budget = () => {
   let chat_id = agent.chat_system.current;
   let scheduled = ref([]);
   let agent' =
-    run_update(Agent.Update.Action.DispatchSend(chat_id), agent, scheduled);
+    run_update(
+      Agent.Update.Action.DispatchSend(chat_id, agent.main_llm_seq),
+      agent,
+      scheduled,
+    );
   check(
     bool,
     "pending flag consumed",
@@ -779,7 +785,7 @@ let test_eval_gate_settled_dispatches = () => {
   let scheduled = ref([]);
   let agent' =
     run_update_with_editor(
-      Agent.Update.Action.DispatchSend(chat_id),
+      Agent.Update.Action.DispatchSend(chat_id, agent.main_llm_seq),
       agent,
       ce,
       scheduled,
@@ -1050,7 +1056,7 @@ let test_delete_chat_in_dispatch_gap = () => {
     delete_first_chat(after_phase1, scheduled, ~busy_chat_id=deleted);
   let after =
     run_update(
-      Agent.Update.Action.DispatchSend(deleted),
+      Agent.Update.Action.DispatchSend(deleted, after_phase1.main_llm_seq),
       after_delete,
       scheduled,
     );

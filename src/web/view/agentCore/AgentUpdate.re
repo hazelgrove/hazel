@@ -135,7 +135,11 @@ let update =
     };
   | SendMessage(message, chat_id) =>
     AgentSend.send_message(message, chat_id, model, editor, schedule_action)
-  | DispatchSend(chat_id) =>
+  | DispatchSend(_, seq) when !Int.equal(seq, model.main_llm_seq) => (
+      model,
+      editor |> Updated.return_quiet,
+    )
+  | DispatchSend(chat_id, _) =>
     AgentSend.handle_dispatch_send(
       chat_id,
       model,
