@@ -134,7 +134,7 @@ let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
    their hashes (TypHash). Past 4096 pairs all of a question's answers are
    dropped.
 
-   VALID for good. Only the ids of signature holes matter to a cast,
+   VALID for good. Only the ids of label and signature holes matter to a cast,
    and the hash includes them. An embedded type has no aliases in it
    (StaticsBase.embedded_typ). */
 let by_hashes = (answer: (Typ.t, Typ.t) => 'a): ((Typ.t, Typ.t) => 'a) => {
@@ -451,37 +451,6 @@ let guarded = (d: DHExp.t) =>
     | _ => None
     }
   | _ => None
-  };
-
-/* Whether a value cast to a tuple type of one labeled entry, `field`, is that
-   entry's value: 1 at (a=Int) is (a=1). Statics lifts a value by its type; one
-   whose type it did not know is lifted here, by the same rule
-   (Statics.uexp_to_info_map): any value but a tuple of one entry that is, or
-   may yet be, the field itself, or that only has the wrong label for it. A
-   term that is no value yet may still turn out to be the tuple, so it waits. A
-   function goes into the tuple with its closure and its type. */
-let is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
-  switch (DHExp.term_of(d)) {
-  | Tuple([entry]) =>
-    !
-      TupleEntry.may_line_up(
-        Typ.label_claim(field),
-        TupleEntry.value_claim(entry),
-      )
-    && !
-         LabeledTupleStaticsHelpers.is_no_tuple(
-           Ctx.empty,
-           TupleEntry.value(field),
-         )
-  /* A hole can change a module's members, never its outer shape.
-     Lift the whole value with its guard, so the field cast still
-     waits on any member the hole could replace. */
-  | Module(items)
-  | Closure(_, { term: Module(items), _ }) =>
-    Option.is_some(Mod.value_bindings(items))
-  | Asc(_) when Option.is_some(guarded(d)) => true
-  /* any other form */
-  | _ => Option.is_some(parts_of_value(d))
   };
 
 /* A seal erases a definition, but its public signature still says
@@ -927,26 +896,6 @@ let seal =
   | (None, _) => Option.map(picked, ~f=wrap)
   };
 };
-/* Whether a value cast to [ty] would be lifted into a tuple of one label. */
-let is_lifted_at = (ty: Typ.t): bool =>
-  Option.is_some(
-    LabeledTupleStaticsHelpers.sole_labeled_field(Ctx.empty, ty),
-  );
-
-/* Whether a cast to [ty] may lift a value, or a part of one, into a tuple of
-   one label. Unlike a check, lifting allocates a new wrapper, so dropping a
-   middle cast to or across such a type changes the result. */
-let may_lift: Typ.t => bool = Typ.somewhere(is_lifted_at);
-
-let has_label_hole: Typ.t => bool =
-  Typ.somewhere(ty =>
-    switch (Typ.written_term(ty)) {
-    | Prod(entries) => List.exists(entries, ~f=TupleEntry.label_unknown)
-    /* No other form has labels of its own. */
-    | _ => false
-    }
-  );
-
 let holds_list: Typ.t => bool =
   Typ.somewhere(ty =>
     switch (Typ.written_term(ty)) {
@@ -1041,7 +990,7 @@ type remembered =
    each time; the copies are fresh objects, and [by_hashes] recognizes them.
    Whether types meet, and the meet but for how a `?` in it came about, ignore an
    Unknown's provenance, as the hash does. The type of a refinement has the ids of
-   the first pair, which are temporary ones. */
+   the first pair, including the hole sites in the key. */
 let refinement = {
   let remembered =
     by_hashes((ty_con, ty) => {
@@ -1073,13 +1022,13 @@ let as_one_cast = (~first: Typ.t, ~last: Typ.t): option(Typ.t) => {
   overrides(~first, ~last) ? None : Some(met);
 };
 
-/* Two equal-looking signatures can contain independently fillable
+/* Two equal-looking types can contain independently fillable
    holes. Omit a cast only when they also agree at the hole sites and
    the arguments visible there, as for an explicit sequence of casts. */
 let same_cast = (a, b) =>
   phys_equal(a, b)
   || Typ.fast_equal(a, b)
-  && (!Typ.has_hole_item(a) || Option.is_some(meet_for_good(a, b)));
+  && (!Typ.has_cast_hole(a) || Option.is_some(meet_for_good(a, b)));
 
 /* Whether a cast to `ty` leaves every value as it is that a cast to `from` has
    left as it is: the elements of a list that carries `from`, for which nobody
@@ -1096,7 +1045,7 @@ let leaves_as_is = {
       && !overrides(~first=from, ~last=ty)
     );
   (~joining=false, ~from: Typ.t, ty: Typ.t) =>
-    if (has_label_hole(ty)) {
+    if (Typ.has_label_hole(ty)) {
       false;
     } else if (same_cast(from, ty)) {
       /* Cons and append can keep a list's own elements. A cast
@@ -1131,27 +1080,22 @@ let add_cast =
     : 'd => {
   let rec has = (t, d) =>
     switch (split(d)) {
-    | Some((d, t')) => same_cast(t', t) || !may_lift(t') && has(t, d)
+    | Some((d, t')) => same_cast(t', t) || has(t, d)
     | None => false
     };
   let rec without_middle = (t, d) =>
-    if (may_lift(t)) {
-      d;
-    } else {
-      switch (split(d)) {
-      | Some((_, t')) when may_lift(t') => d
-      | Some((d', t')) when has(t, d') =>
-        let rest = without_middle(t, d');
-        if (same_cast(t', t)) {
-          rest;
-        } else if (phys_equal(rest, d')) {
-          d;
-        } else {
-          recast(d, rest, t');
-        };
-      | Some(_)
-      | None => d
+    switch (split(d)) {
+    | Some((d', t')) when has(t, d') =>
+      let rest = without_middle(t, d');
+      if (same_cast(t', t)) {
+        rest;
+      } else if (phys_equal(rest, d')) {
+        d;
+      } else {
+        recast(d, rest, t');
       };
+    | Some(_)
+    | None => d
     };
   let apart = () => cast(without_middle(t, d), t);
   switch (split(d)) {
@@ -1229,7 +1173,7 @@ let add_cast_pat: (DHPat.t, Typ.t) => DHPat.t =
    has to stay. So it has where a cast only waits for a label. */
 let rec has_failed = (d: DHExp.t): bool =>
   switch (DHExp.term_of(d)) {
-  | Asc(d, ty) => !has_label_hole(ty) && has_failed(d)
+  | Asc(d, ty) => !Typ.has_label_hole(ty) && has_failed(d)
   | Atom(_)
   | LabelLit(_)
   | ListLit(_)
@@ -1240,9 +1184,10 @@ let rec has_failed = (d: DHExp.t): bool =>
   | Closure(_, { term: Fun(_) | TypFun(_), _ }) => true
   | Tuple(entries) => !List.exists(entries, ~f=TupleEntry.label_unknown)
   /* One that takes an argument is a function, on which casts stay. */
-  | Constructor(_, Some(Some(ty))) => is_nullary(d) && !has_label_hole(ty)
+  | Constructor(_, Some(Some(ty))) =>
+    is_nullary(d) && !Typ.has_label_hole(ty)
   | Ap(_, { term: Constructor(_, Some(Some(ty))), _ }, _) =>
-    !has_label_hole(ty)
+    !Typ.has_label_hole(ty)
   /* Not surely one. */
   | _ => false
   };
@@ -1276,7 +1221,7 @@ let has_type = (d: DHExp.t, t: Typ.t): bool =>
   switch (DHExp.term_of(d), Typ.written_term(t)) {
   | (Atom(value), Atom(cls)) => Atom.equal_cls(Atom.cls_of_t(value), cls)
   | (ListLit((_, ty0)), List(ty)) =>
-    same_cast(ty0, ty) && !has_label_hole(ty) && !Typ.knows_a_module(ty)
+    same_cast(ty0, ty) && !Typ.has_label_hole(ty) && !Typ.knows_a_module(ty)
   | (Ap(_, { term: Constructor(_, Some(Some(schema))), _ }, _), _) =>
     switch (Typ.written_term(schema)) {
     | Arrow(_, sumt) => same_cast(sumt, t) && !Typ.knows_a_module(sumt)
@@ -1305,13 +1250,6 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   | Asc(e, t) =>
     let t_head = head_of(t);
     switch (DHExp.term_of(e), Typ.written_term(t_head)) {
-    /* The tuple is new, and the value keeps its id as the entry's. */
-    | (_, Prod([Labeled(_, { term: Label(name), _ }, ty) as field]))
-        when is_lifted_at(t) && is_value_of_field(field, e) =>
-      Some(
-        Tuple([TupleEntry.labeled(name, recur(Asc(e, ty) |> DHExp.fresh))])
-        |> DHExp.fresh,
-      )
     | (Asc(_), _) when Option.is_some(guarded(e)) =>
       let* (raw, items, known, assumed) = guarded(e);
       let forget = () => {
@@ -1840,11 +1778,11 @@ let rec input_type = (fn: DHExp.t): option(Typ.t) =>
   };
 
 /* The argument `d` of a call that is stuck, cast to the type that `fn` takes, if
-   that asks for labels: the cast puts values into tuples of one label, or it
-   fails and shows the labels asked for. d has to be finished: a cast goes into
-   the branches of an `if`, which would be cast again, and the call waits for a
-   label that is a hole. The call may also be stuck for another reason, and is
-   then left as it is, or its argument would be cast without end. */
+   that asks for labels. A failed cast shows the labels asked for. The argument
+   has to be finished because a cast goes into the branches of an `if`, which
+   would be cast again. The call waits for a label that is a hole. A call
+   stuck for another reason is left as it is, or its argument would be
+   cast without end. */
 let cast_to_labels = (~fn: DHExp.t, d: DHExp.t): option(DHExp.t) => {
   let* ty = input_type(fn);
   if (LabeledTupleStaticsHelpers.asks_for_labels(Ctx.empty, ty)

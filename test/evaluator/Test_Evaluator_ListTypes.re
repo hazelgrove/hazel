@@ -674,8 +674,8 @@ let comes_to_an_end = (src: string): bool => {
 /* A value sent through types that are a recursive tuple of one label, or its
    unrolling, or hold one: by itself, and in a constructor of sums that hold those
    types. What it is in the end is looked at, or called if it is a function. A
-   value is lifted into such a tuple at both. */
-let lifted_in_constructor = (rs): (string, string) => {
+   missing field must leave the same failed cast in both. */
+let field_in_constructor = (rs): (string, string) => {
   let f = Printf.sprintf;
   let one = xs => List.nth_exn(xs, below(List.length(xs), rs));
   let field = () =>
@@ -722,7 +722,7 @@ let lifted_in_constructor = (rs): (string, string) => {
 /* A value of a sum type sent through others, which hold, in a variant that the
    value is not of, a recursive tuple of one label or its unrolling; and the same
    where that variant holds an `Int`, which changes nothing. */
-let beside_lifted = (rs): (string, string) => {
+let beside_field = (rs): (string, string) => {
   let f = Printf.sprintf;
   let one = xs => List.nth_exn(xs, below(List.length(xs), rs));
   let value = one(["N", "D(1)", "D(?)"]);
@@ -812,8 +812,8 @@ let gives_the_same =
        QCheck_Util.show_core_exp(other),
      );
 };
-/* A value sent through types that agree with it, and some that lift a part of it
-   into a tuple of one label or give its lists less: in a row, as ascriptions or as
+/* A value sent through types that agree with it, and some that ask for
+   a missing field or give its lists less: in a row, as ascriptions or as
    the parameter and result types of a function that is cast; and by one `let`
    after the other, so that each cast is of a value that has taken those before it. */
 let in_a_row = (rs): (string, string) => {
@@ -830,8 +830,8 @@ let in_a_row = (rs): (string, string) => {
   let at = (hold, part) =>
     String.substr_replace_all(hold, ~pattern="%", ~with_=part);
   let value = at(value, exp(~size=0, base, rs));
-  /* Two or three types by turns, as those that agree are one: what was lifted at
-     the one label is lifted again at the other. */
+  /* The argument passes through ? on both sides so the last arrow cannot
+     give a label to the written literal before the first cast. */
   let turns =
     List.map(
       [print_ty(less(base, rs)), "(a=Any)", "(b=Any)"],
@@ -857,7 +857,7 @@ let in_a_row = (rs): (string, string) => {
           List.map(row, ~f=ty => f("(%s -> %s)", ty, ty)),
           ~init="(fun x -> x)",
         ),
-        value,
+        f("(%s : ?)", value),
       ),
       one_by_one(List.rev(row) @ row),
     );
@@ -1152,15 +1152,15 @@ let ys : [Int] = M.xs @ [("a" : Any)] in ys|},
       law(
         ~quick=25,
         ~count=1000,
-        "a value that may be lifted, in a constructor",
-        two_programs(lifted_in_constructor),
+        "a singleton cast in a constructor",
+        two_programs(field_in_constructor),
         gives_the_same(~same=same_unrolled),
       ),
       law(
         ~quick=25,
         ~count=1000,
-        "a value beside one that may be lifted",
-        two_programs(beside_lifted),
+        "a value beside a singleton field",
+        two_programs(beside_field),
         gives_the_same(~same=same_within),
       ),
       law(

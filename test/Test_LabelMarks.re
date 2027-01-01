@@ -286,7 +286,7 @@ let tests = [
       ),
       marked(
         "a label in the rest of a partial application's arguments",
-        "let f = fun (a=x : Int, b=y : Int, z : Int) -> x in f(_, 2, _)(1, ⟦b⟧=3)",
+        "let f = fun (a=x : Int, b=y : Int, z : Int) -> x in f(_, 2, _)(a=1, ⟦b⟧=3)",
         "Unexpected label b; expecting label a",
       ),
       marked(
@@ -599,9 +599,10 @@ let tests = [
         "a label left out beside a written one of the same name as its variable",
         "let (x, x=y) : (x=Int, y=Int) = (x=1, y=2) in x + y",
       ),
-      unmarked(
+      marked(
         "a single label left out around a variable's tuple",
-        "let t = (a=1) in let p : (b=(a=Int)) = t in p",
+        "let t = (a=1) in let p : (b=(a=Int)) = ⟦t⟧ in p",
+        "Missing label b; expecting label b",
       ),
       unmarked(
         "a label where an unknown entry may take it",

@@ -114,6 +114,16 @@ y|},
    gets none from the type (2782/F108). */
 let label_tests = [
   cast_case(
+    "a mismatched label stops the cast at the argument tuple",
+    ~expect="(x=1, 2):(y=Int, Int)",
+    "let v : Any = (x=1, 2) in let h = fun (p : (y=Int, Int)) -> p in h(v)",
+  ),
+  cast_case(
+    "a mismatched label stops the cast at the tuple inside the list",
+    ~expect="[(a=1, b=2):(a=Int, c=Int)]",
+    "let v : Any = [(a=1, b=2)] in let h = fun (xs : [(a=Int, c=Int)]) -> xs in h(v)",
+  ),
+  cast_case(
     "a cast to a tuple type with a different label fails",
     ~expect="(a=2):(b=Int)",
     "let f = fun (x : (b=Int)) -> x in f((a=2) : ?)",
@@ -144,7 +154,7 @@ let label_tests = [
   cast_case(
     "an unknown label against an unknown label stays stuck",
     ~expect="(?=1):(?=Int)",
-    "let x : (?=Int) = ((?=1) : ?) in x",
+    "let x : (?=Int) = ((?=1) : Any) in x",
   ),
   cast_case(
     "an unknown label against a typed position without one stays stuck",
@@ -329,8 +339,8 @@ let g : (+ C(A)) -> Int = f in g(? : A)|},
 let g : (Int, A) -> Int = f in g(? : A)|},
   ),
   cast_case(
-    "alternating singleton-lifting casts on a function are not dropped",
-    ~expect="(a=(b=(a=(b=(a=1)))))",
+    "alternating singleton casts fail at the first absent label",
+    ~expect="1:(a=?)",
     {|let c0 : ? -> ? = fun x -> x in
 let c1 : ? = c0 : (? -> (a=?)) in
 let c2 : ? = c1 : (? -> (b=?)) in
@@ -340,8 +350,8 @@ let c5 : ? = c4 : (? -> (a=?)) in
 c5(1)|},
   ),
   cast_case(
-    "a non-lifting cast across lifting casts on a function is not dropped",
-    ~expect="(a=1):Int",
+    "a final Int cast across failed singleton casts",
+    ~expect="1:(a=?):(b=?):Int",
     {|let f0 : ? -> ? = fun x -> x in
 let f1 : ? = f0 : (? -> Int) in
 let f2 : ? = f1 : (? -> (a=?)) in
@@ -410,17 +420,17 @@ let ys : [((a = R -> Int), Int)] = xs in
 ys|},
   ),
   cast_case(
-    "nested recursive one-field tuple casts on a function lift once",
+    "nested recursive one-field tuple casts on a function check an existing label",
     ~expect=
       "((a=^^fold(fun (r:(rec R -> (a=R -> Int))):(rec R -> (a=R -> Int)):(rec R -> (a=R -> Int)) -> 1:Int)), 1)",
     {|type R = (a = R -> Int) in
 let f0 : ? -> ? = fun x -> x in
 let f1 : ? -> (R, Int) = f0 in
 let f2 : ? -> ((a = R -> Int), Int) = f1 in
-f2((fun (r : R) -> 1, 1))|},
+f2(((a=fun (r : R) -> 1), 1))|},
   ),
   cast_case(
-    "contravariant recursive one-field tuple casts on a higher-order function lift once",
+    "contravariant recursive one-field tuple casts on a higher-order function check an existing label",
     ~expect=
       "(a=^^fold(fun (r:(rec R -> (a=R -> Int))):(rec R -> (a=R -> Int)):(rec R -> (a=R -> Int)) -> 1:Int))",
     {|type R = (a = R -> Int) in
@@ -429,7 +439,7 @@ let h0 : Any -> Any = fun _ -> (fun (x : Any) -> x) in
 let h1 : Any -> ((a = R -> Int) -> Any) = h0 in
 let h2 : Any -> (S -> Any) = h1 in
 let f : Any = h2(0) in
-f(fun (r : R) -> 1)|},
+f((a=fun (r : R) -> 1))|},
   ),
   /* The let casts the hole to R. The constructor takes its unrolling,
      which is the same type, so it adds no second cast. */
@@ -445,7 +455,7 @@ let r : R = ? in C(r)|},
     {|type R = (a = R -> Int) in type S = + C(R) in
 let c1 : R -> S = C in
 let c2 : (a = R -> Int) -> S = (c1 : ?) in
-let v : S = (c2 : ?)(fun (r : R) -> 42) in
+let v : S = (c2 : ?)((a=fun (r : R) -> 42)) in
 case v | C(x) => x.a(x) end|},
   ),
   cast_case(
@@ -463,7 +473,7 @@ type S1 = + C(R -> Int) in
 type S2 = + C((a = R -> Int) -> Int) in
 let c : S1 = C(fun (r : R) -> r.a(r)) in
 let y : S2 = (c : ?) in
-case y | C(f) => (f : ?)(fun (r : R) -> 42) end|},
+case y | C(f) => (f : ?)((a=fun (r : R) -> 42)) end|},
   ),
   cast_case(
     "a constructor cast from a recursive type to an unrolling that says less",
@@ -473,7 +483,7 @@ type S1 = + C(R -> Int) in
 type S2 = + C((a = ? -> Int) -> Int) in
 let c : S1 = C(fun (r : R) -> r.a(r)) in
 let y : S2 = (c : ?) in
-case y | C(f) => (f : ?)(fun (r : R) -> 42) end|},
+case y | C(f) => (f : ?)((a=fun (r : R) -> 42)) end|},
   ),
   cast_case(
     "a constructor cast from an unrolling to the recursive type",
@@ -483,7 +493,7 @@ type S1 = + C((a = R -> Int) -> Int) in
 type S2 = + C(R -> Int) in
 let c : S1 = C(fun (x : (a = R -> Int)) -> x.a(x)) in
 let y : S2 = (c : ?) in
-case y | C(f) => (f : ?)(fun (r : R) -> 42) end|},
+case y | C(f) => (f : ?)((a=fun (r : R) -> 42)) end|},
   ),
   cast_case(
     "a constructor cast whose argument is then in another",
@@ -524,7 +534,7 @@ let z : S3 = (y : ?) in
 z|},
   ),
   cast_case(
-    "a cast that lifts does not pile up on a function",
+    "a cast checking a singleton does not pile up on a function",
     ~expect="^^fold(fun x:[(a=Int)]:[(a=Int)] -> x:[(a=Int)])",
     {|let f : ([(a = Int)] -> [(a = Int)]) -> ([?] -> [?]) = fun x -> x in
 let g : ([?] -> [?]) -> ([(a = Int)] -> [(a = Int)]) = fun x -> x in
@@ -776,7 +786,7 @@ let tests = (
       },
     ),
     test_case(
-      "what is stuck is not put into a tuple of one label",
+      "neither a value nor a stuck call acquires a label",
       `Quick,
       () => {
         let lifted = ctr =>
@@ -793,7 +803,7 @@ let tests = (
           /* A tuple of one entry is what is asked for. */
           | _ => false
           };
-        check(bool, "a value", true, lifted("One"));
+        check(bool, "a value", false, lifted("One"));
         check(bool, "None_ takes no argument", false, lifted("None_"));
       },
     ),

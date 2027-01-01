@@ -1397,9 +1397,9 @@ let list_label_hole_cast_test =
           "let f1 : (a -> (a -> a)) = fun js -> fun x3 : (a) -> x3 in f1@<[(a=ALFAExp, ?=String)]>([])([(a=of_alfa_exp 2 + 1 end, ?=\"s\")])",
           "[(a=of_alfa_exp 2 + 1 end, ?=\"s\"):(a=ALFAExp, ?=String)]",
         ),
-        ("let x : [(?=Int)] = ([(?=1)] : ?) in x", "[(?=1):(?=Int)]"),
+        ("let x : [(?=Int)] = ([(?=1)] : Any) in x", "[(?=1):(?=Int)]"),
         (
-          "let x : [(a=?, ?=Int)] = ([(a=1, ?=2)] : ?) in x",
+          "let x : [(a=Int, ?=Int)] = ([(a=1, ?=2)] : Any) in x",
           "[(a=1, ?=2):(a=Int, ?=Int)]",
         ),
       ],

@@ -1038,7 +1038,7 @@ let exp_mark_err_view =
         ...inexhaustive_view(~globals, cls_str, example),
       ])
     };
-  | IsDeferral(InAp | InApNth(_)) =>
+  | IsDeferral(InAp | InApBare | InApNth(_)) =>
     div_err([
       text("(internal) deferral in application is not an error mark"),
     ])

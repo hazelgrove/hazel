@@ -51,7 +51,7 @@ let tests = (
     evaluates_to(
       "a value and a pattern are lifted into a family of one label",
       "3",
-      "type F(t) = (x=t) in let f : F(Int) -> Int = fun n -> n.x in let g : F(Int) -> Int = fun (x=n) -> f(n) in g(3)",
+      "type F(t) = (x=t) in let f : F(Int) -> Int = fun n -> n.x in let g : F(Int) -> Int = fun (x=n) -> f(x=n) in g(3)",
     ),
     evaluates_to(
       "a recursive family of one label, from argument to argument through ?",
@@ -68,9 +68,8 @@ let tests = (
       "a tuple with another label is not lifted into a family of one label",
       "type F(t) = (x=t) in let v : F((y=Int)) = (y=1) in 0",
     ),
-    evaluates_to(
-      "but a variable is",
-      "(x=(y=1))",
+    one_error(
+      "nor is a variable",
       "type F(t) = (x=t) in let u = (y=1) in let v : F((y=Int)) = u in v",
     ),
     evaluates_to(
@@ -90,15 +89,15 @@ let tests = (
       "let f = typfun t -> fun (a=x : t, b=y : Int) -> x in f@<(x=Int)>(_, 2)(a=(x=1))",
     ),
     evaluates_to(
-      "a constructor is lifted into a tuple of one label, through ?",
+      "a labeled constructor through ?",
       "1",
       opt
-      ++ "let v : ? = S in let w : (a=(x=Int) -> O((x=Int))) = v in case w.a(1) | S(r) => r.x | N => 0 end",
+      ++ "let v : ? = (a=S) in let w : (a=(x=Int) -> O((x=Int))) = v in case w.a(1) | S(r) => r.x | N => 0 end",
     ),
     evaluates_to(
       "and a builtin",
       "1",
-      "let v : ? = abs_int in let w : (a=Int -> Int) = v in w.a(-1)",
+      "let v : ? = (a=abs_int) in let w : (a=Int -> Int) = v in w.a(-1)",
     ),
   ],
 );

@@ -353,7 +353,9 @@ let line_up_all =
     shared_holes
     && (
       switch (c1, c2) {
-      | (Written(_, l1), Written(_, l2)) => Label.equal(l1, l2)
+      | (Written(_, l1), Written(_, l2)) =>
+        Label.equal(l1, l2)
+        && Id.equal(IdTagged.hole_site(l1), IdTagged.hole_site(l2))
       | (Open | Closed | Written(_), _) => false
       }
     );
@@ -621,10 +623,21 @@ let with_slot = (slot: slot, v: 'e): t('e) =>
   | None => Unlabeled(v)
   };
 
-let inferred_label = (name, entry: t('e)): option(LabeledTuple.label) =>
+/* A signature can leave the label of a pattern variable open
+   (ModuleHelpers). No hole was written for that slot. */
+let implicit_label = (entry: t('e)) =>
   switch (entry) {
-  | Unlabeled(_) => Some(name)
-  | Labeled(_) => None
+  | Labeled(_, { term: EmptyHole, _ } as l, _) =>
+    Id.is_implicit(IdTagged.hole_site(l))
+  | _ => false
+  };
+
+let inferred_label = (field: t('ty), entry: t('e)): option(Label.t) =>
+  switch (field, entry) {
+  | (Labeled(_, { term: Label(_) | EmptyHole, _ } as l, _), Unlabeled(_))
+      when !implicit_label(field) =>
+    Some(Label.for_type(l))
+  | _ => None
   };
 
 /* known_label_name in the shape LabeledTuple's helpers take */
@@ -633,12 +646,11 @@ let get_label = (entry: t('e)): option((LabeledTuple.label, t('e))) =>
 
 /* An entry labeled by statics or the evaluator rather than written by
    the user: its ids are fresh, so nothing in the syntax points at them. */
+let labeled_with = (label: Label.term, v: 'e): t('e) =>
+  Labeled(IdTagged.IdTag.fresh(), IdTagged.fresh(label), v);
+
 let labeled = (name: LabeledTuple.label, v: 'e): t('e) =>
-  Labeled(
-    IdTagged.IdTag.fresh(),
-    IdTagged.fresh(Grammar.Label(name): TermBase.label_term),
-    v,
-  );
+  labeled_with(Label(name), v);
 
 let find = (name: LabeledTuple.label, entries: list(t('e))): option('e) =>
   LabeledTuple.find_label(get_label, entries, name) |> Option.map(~f=value);
@@ -689,10 +701,10 @@ let unlabeled_value = (entry: t('e)): option('e) =>
 
 /* Inference may label a plain entry, but never overwrites a written label,
    including a hole or an explicit non-label. */
-let with_inferred_label = (name, entry: t('e)): t('e) =>
-  switch (entry) {
-  | Unlabeled(v) => labeled(name, v)
-  | Labeled(_) => entry
+let with_inferred_label = (field, entry) =>
+  switch (inferred_label(field, entry)) {
+  | Some(l) => labeled_with(l.term, value(entry))
+  | None => entry
   };
 
 /* Keep whole entries: an unknown label is not an absent label. */

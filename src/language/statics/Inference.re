@@ -5,7 +5,6 @@ open Util;
    nest. Nothing is shared between calls to statics. */
 type unit_ = {
   mutable roots: Id.Map.t(Solver.root),
-  mutable lifts: Id.Map.t((Typ.t, Typ.t)),
   mutable literals: Id.Set.t,
   mutable facts: list(Solver.comparison),
 };
@@ -37,7 +36,6 @@ type t = {
 
 let empty = () => {
   roots: Id.Map.empty,
-  lifts: Id.Map.empty,
   literals: Id.Set.empty,
   facts: [],
 };
@@ -77,7 +75,7 @@ let detached = () => {
 let replaying = t => t.book.replay;
 
 let checkpoint = t => {
-  let { roots, facts, literals, lifts } = t.unit_;
+  let { roots, facts, literals } = t.unit_;
   let answers = t.book.answers;
   let active = t.book.active;
   let named_holes = t.book.named_holes;
@@ -90,7 +88,6 @@ let checkpoint = t => {
     t.unit_.roots = roots;
     t.unit_.facts = facts;
     t.unit_.literals = literals;
-    t.unit_.lifts = lifts;
     t.book.answers = answers;
     t.book.active = active;
     t.book.named_holes = named_holes;
@@ -121,11 +118,6 @@ let definition = (t, ~named, p, def) => {
     instances,
   };
 };
-let may_lift = (t, site, outer, inner) =>
-  if (t.book.active) {
-    t.unit_.lifts =
-      Id.Map.set(t.unit_.lifts, ~key=site, ~data=(outer, inner));
-  };
 let body = t =>
   t.inside
     ? t
@@ -192,9 +184,8 @@ let parameter = (t, ctx, site, ana) =>
 /* An unlabeled ? in a tuple is also open at its label. Keep the
    label which the ordinary meet found, so a solution for the payload
    does not make the entry reject the label it already had. */
-let remember_labels = (t, ctx, met, ty) =>
-  switch (Typ.view(ctx, ty), Typ.view(ctx, met)) {
-  | (Prod(es), Prod(fields)) when List.length(es) == List.length(fields) =>
+let remember_entries = (t, ctx, es, fields) =>
+  if (t.book.active) {
     List.iter2_exn(es, fields, ~f=(e, field) =>
       switch (e, field) {
       | (Grammar.Unlabeled(u), Grammar.Labeled(eq, label, _)) =>
@@ -220,7 +211,13 @@ let remember_labels = (t, ctx, met, ty) =>
       /* A written label stays where it is. */
       | _ => ()
       }
-    )
+    );
+  };
+
+let remember_labels = (t, ctx, met, ty) =>
+  switch (Typ.view(ctx, ty), Typ.view(ctx, met)) {
+  | (Prod(es), Prod(fields)) when List.length(es) == List.length(fields) =>
+    remember_entries(t, ctx, es, fields)
   /* Only a product has entry labels. */
   | _ => ()
   };
@@ -521,7 +518,6 @@ let solve = (book, lexical, u) => {
   let roots = with_instances(book.uses, u.roots);
   Solver.solve(
     ~at_binder=at_binder(book.binders),
-    ~lifts=u.lifts,
     ~literals=u.literals,
     roots,
     lexical_facts(lexical, roots, u.facts),

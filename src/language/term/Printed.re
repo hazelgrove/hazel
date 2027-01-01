@@ -206,7 +206,7 @@ let form = (any: Any.t): Any.t => {
       )
     | BuiltinFun(f) => rewrap(Var(f))
     /* Statics numbers the slots. A `_` in parentheses is no slot. */
-    | Deferral(InAp | InApNth(_)) => rewrap(Deferral(InAp))
+    | Deferral(InAp | InApBare | InApNth(_)) => rewrap(Deferral(InAp))
     | Deferral(OutsideAp) => rewrap(Deferral(OutsideAp))
     | Atom(a) => rewrap(Atom(atom(a)))
     | UnOp(op, x) => continue(rewrap(UnOp(un_op(op), x)))

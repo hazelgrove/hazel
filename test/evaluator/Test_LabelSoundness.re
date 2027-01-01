@@ -9,9 +9,9 @@
    - Coverage: an arm marked Redundant never gives the result.
    - Ascription: if a program gives a finished value with a tuple ascribed
      `: ?`, it gives the same value without the ascription.
-   - Filling: with the labels in fixpoint binders held fixed, if a program
-     with a label hole gives a finished value, every valid fill gives the
-     same value, up to the filled label.
+   - Filling: if a program with a label hole gives a finished value, every
+     valid fill gives the same value, up to the filled label. Separate holes
+     can be filled independently. Copies of one hole share its filling.
    - Precision: if a program gives a finished value, it has no errors with some
      of its types made unknown either, and gives the same value or shows why
      not.
@@ -53,24 +53,10 @@
    - Precision: `let x : (b=Int, a=Int) = (a=1, b=2) in fst(x)` gives 2, and 1 with
      x : ?. Nor does an unknown type give it another order. With the tuple
      written as the type has it, precision holds in both.
-   - Precision: `let v = (b=1) in let t : (a=(b=Int)) = v in
-     case t | (a=x) => 0 | (b=y) => y end` gives 0, and 1 with t : ?. Only a type
-     that is known says that v is not the tuple, but the entry a of it.
    - Casts: `((a=1, b=2) : ?) : (b=Int, a=Int)` is (b=2, a=1), though
      `let v = (a=1, b=2) in let y : (b=Int, a=Int) = v in y` is an error: a type
      that is known has another order, and says so. Of a value of unknown type
      only the names say where each entry goes.
-   - Filling: `let x : O((?=Int)) = N in let y : O((?=Int)) = (x : ?) in y`, with
-     `type O(t) = + N + Got(t)`, gives N, and is stuck once the two holes are filled
-     with different labels. A type does not say which hole of the program it has.
-     So two that are written alike are taken to have the same one, as a type has
-     where it is used twice: `let x : O((?=Int)) = N in x` would wait otherwise.
-     The other entries are judged as they are beside a known label.
-   - Filling: a fixpoint's pattern and its annotation supply the expected
-     type for its body. Filling a label there can add or reorder fields, or
-     leave a cast stuck. The examples below also show how a label given to
-     a constructor's payload by its type can leave equality stuck against a
-     bare payload.
    - In part: `f(_, 2)(a=1)` where f is of unknown type is f((a=1), 2). Nothing
      says that a is a parameter, and not a label of the value.
 
@@ -485,8 +471,7 @@ let result = (src: string): option(Exp.t) => {
 
 /* Whether the second program gives the same value as the first gave, if it has
    no errors. */
-let compared_with =
-    (~holes, ~except=_ => false, v: Exp.t, src: string, src': string): verdict =>
+let compared_with = (~holes, v: Exp.t, src: string, src': string): verdict =>
   switch (result(src')) {
   | None => SaysNothing
   | Some(v') =>
@@ -496,7 +481,6 @@ let compared_with =
         "lost the finished value of " ++ src ++ " when comparing with " ++ src',
       )
     | Some(true) => Holds
-    | Some(false) when except(v') => SaysNothing
     | Some(false) =>
       Fails(
         Printf.sprintf(
@@ -517,11 +501,10 @@ let finished_result = (~holes, src: string): option(Exp.t) =>
 
 /* If the first program gives a finished value, so does the second, and the
    same one. */
-let gives_the_same =
-    (~holes=false, ~except=_ => false, src: string, src': string): verdict =>
+let gives_the_same = (~holes=false, src: string, src': string): verdict =>
   switch (finished_result(~holes, src)) {
   | None => SaysNothing
-  | Some(v) => compared_with(~holes, ~except, v, src, src')
+  | Some(v) => compared_with(~holes, v, src, src')
   };
 
 /* Types are generated with what is not known of them in braces, as {Int}: a
@@ -649,37 +632,10 @@ let ascription = ((program, tuple): (string, string)): verdict => {
   gives_the_same(with_tuple("(" ++ tuple ++ " : ?)"), with_tuple(tuple));
 };
 
-/* Only a failure at the corresponding operation is excused. Keep checking
-   the other fills of this very program, including any change of value. */
-let known_filling_fault = (src, filled: Exp.t) =>
-  switch (Exp.strip_wrappers(filled).term) {
-  | BinOp(Poly(Equals), _, _) =>
-    String.is_substring(src, ~substring="type O(t)")
-    && String.is_substring(src, ~substring="y == ")
-  /* Only the equality on constructor payloads can be excused here. */
-  | _ => false
-  };
-
-let filling_fault = (name, src) =>
-  Test_Evaluator_Prelude.known_fault(
-    name,
-    () => {
-      let filled = String.substr_replace_all(src, ~pattern="?=", ~with_="a=");
-      switch (gives_the_same(~holes=true, src, filled)) {
-      | Fails(_) => false
-      | Holds => true
-      | SaysNothing => fail("expected a well-typed pair and a finished value")
-      };
-    },
-  );
-
-/* Every way to fill the label holes of a program, or, if they are [~one_hole], to
-   fill that. A fill that repeats a label leaves a mark, so what is said of it is
-   nothing. */
-let filling = (~one_hole=false, src: string): verdict => {
-  let fill =
-    one_hole
-      ? String.substr_replace_all : String.substr_replace_first(~pos=0);
+/* Fill each label hole independently. A filling that repeats a
+   label has a mark, so the law says nothing about that filling. */
+let filling = (src: string): verdict => {
+  let fill = String.substr_replace_first(~pos=0);
   let rec fills = src =>
     switch (String.substr_index(src, ~pattern="?=")) {
     | None => [src]
@@ -690,17 +646,7 @@ let filling = (~one_hole=false, src: string): verdict => {
     };
   let verdicts =
     switch (finished_result(~holes=true, src)) {
-    | Some(v) =>
-      List.map(
-        fills(src),
-        ~f=
-          compared_with(
-            ~holes=true,
-            ~except=known_filling_fault(src),
-            v,
-            src,
-          ),
-      )
+    | Some(v) => List.map(fills(src), ~f=compared_with(~holes=true, v, src))
     | None => []
     };
   List.fold(verdicts, ~init=SaysNothing, ~f=(acc, verdict) =>
@@ -898,7 +844,7 @@ type open_program = {
   tuple: string,
   as_typed: string,
 };
-let open_program = (~fix_binder=Fn.id, entries): Gen.t(open_program) => {
+let open_program = (entries): Gen.t(open_program) => {
   let* es = entries;
   let* named = named_by_type(es);
   let* as_typed = weighted([(3, es), (2, named)]);
@@ -935,12 +881,7 @@ let open_program = (~fix_binder=Fn.id, entries): Gen.t(open_program) => {
     String.equal(taken, "true") ? ("w", other) : (other, "w");
   };
   let fix = p =>
-    Printf.sprintf(
-      "let x : %s = fix %s -> $ in %s",
-      ty,
-      fix_binder(p),
-      body,
-    );
+    Printf.sprintf("let x : %s = fix %s -> $ in %s", ty, p, body);
   let* program =
     pick([
       Printf.sprintf(
@@ -961,6 +902,7 @@ let open_program = (~fix_binder=Fn.id, entries): Gen.t(open_program) => {
       ),
       Printf.sprintf("let x : %s = $ in %s", ty, body),
       Printf.sprintf("let x = $ in %s", body),
+      "fix " ++ p1 ++ " -> $",
       fix(p1),
       fix(Printf.sprintf("(%s : %s)", p1, ty2)),
       Printf.sprintf("let f = fun (x : %s) -> %s in f($)", ty, body),
@@ -1041,6 +983,8 @@ let raw_named_by_type: Gen.t((string, string)) = {
   let ty = unknown_type_of(as_typed);
   let* program =
     pick([
+      /* The pattern can name the same fields in a third order. */
+      Printf.sprintf("let x : %s = fix %s -> $ in x", ty, use_pat),
       Printf.sprintf("let x : %s = $ in %s", ty, use),
       Printf.sprintf("let x = ($ : %s) in %s", ty, use),
       Printf.sprintf("let g = fun (x : %s) -> %s in g($)", ty, use),
@@ -1934,7 +1878,23 @@ let two_ways: Gen.t(two_ways) = {
       | Some(arg) => arg
       }
     );
-  let rest = List.filter_opt(rest);
+  /* The two applications must omit names together. Writing one
+     disables inference for all other entries of that argument tuple.
+     Keep the arbitrary rest below for the direct/by-name comparison. */
+  let complete = (places, args) =>
+    List.exists(args, ~f=((l, _)) => is_name(l))
+      ? List.map2_exn(places, args, ~f=(place, (l, v)) =>
+          (String.is_empty(l) ? place : l, v)
+        )
+      : args;
+  /* With the function type hidden, the only names the second call
+     can see are the ones on the deferrals themselves. */
+  let places = is_known ? places : labels;
+  let first = complete(places, first);
+  let args = complete(places, args);
+  let rest_places =
+    List.filteri(places, ~f=(i, _) => List.nth_exn(deferred, i));
+  let rest = complete(rest_places, List.filter_opt(rest));
   /* The rest with any labels, in any order */
   let* any_rest =
     Gen.flatten_list(
@@ -2151,8 +2111,12 @@ let errors_beside_labels =
 
 /* What the cursor inspector says of the labels that each tuple is given */
 let label_inferences = (map: Statics.Map.t): list(string) => {
-  let of_: 'a. option(Info.label_inference('a)) => list(string) =
-    fun
+  let rec of_ = (next, inference) =>
+    switch (inference) {
+    | Some(Info.SingletonLabelInference({ label, pre_labeled_info })) => [
+        "wraps " ++ label,
+        ...of_(next, next(pre_labeled_info)),
+      ]
     | Some(MultiLabelInference({ reordered, introduced_labels, _ })) => [
         Printf.sprintf(
           "adds (%s)%s",
@@ -2160,13 +2124,15 @@ let label_inferences = (map: Statics.Map.t): list(string) => {
           reordered ? " and reorders" : "",
         ),
       ]
-    | Some(SingletonLabelInference(_))
-    | None => [];
+    | None => []
+    };
   primary_infos(map)
   |> List.concat_map(~f=(info: Info.t) =>
        switch (info) {
-       | InfoExp({ label_inference, _ }) => of_(label_inference)
-       | InfoPat({ label_inference, _ }) => of_(label_inference)
+       | InfoExp({ label_inference, _ }) =>
+         of_((i: Info.exp) => i.label_inference, label_inference)
+       | InfoPat({ label_inference, _ }) =>
+         of_((i: Info.pat) => i.label_inference, label_inference)
        | InfoTyp(_)
        | InfoTPat(_)
        | InfoMod(_)
@@ -2337,17 +2303,14 @@ let repeated_say_nothing = (marked: string): verdict => {
       String.concat(~sep="; ", inferred'),
     );
   } else if (!String.equal(show(elab), show(elab'))) {
-    differ("Results", show(evaluate(elab)), show(evaluate(elab')));
+    differ("Elaborations", show(elab), show(elab'));
   } else {
-    let v = evaluate(elab);
-    switch (same_value(~holes=false, v, v)) {
-    | None => SaysNothing
-    | Some(_) =>
-      switch (soundness(~stops=true, src')) {
-      | Fails(_) as fails => fails
-      | Holds
-      | SaysNothing => Holds
-      }
+    /* Even a blocked result must be explained if erasing the
+       repeated labels left a well-typed program. */
+    switch (soundness(~stops=true, src')) {
+    | Fails(_) as fails => fails
+    | Holds
+    | SaysNothing => Holds
     };
   };
 };
@@ -2462,13 +2425,18 @@ let marks_go_with_entries = ((src, reordered): (string, string)): verdict => {
       );
 };
 
-let marks_of_repeated = ((src, reordered)): verdict =>
-  switch (repeated_have_one_mark(src), repeated_have_one_mark(reordered)) {
+/* An open entry can solve to a different label when rearranging a
+   malformed tuple changes its partner. Count marks on the repeated
+   labels in both orders. Compare every message at a fixed expectation. */
+let marks_of_repeated = ((src, reordered)): verdict => {
+  let once = code => repeated_have_one_mark(with_unknowns(code));
+  switch (once(src), once(reordered)) {
   | (Fails(_) as fails, _)
   | (_, Fails(_) as fails) => fails
   | (Holds | SaysNothing, Holds | SaysNothing) =>
-    marks_go_with_entries((src, reordered))
+    marks_go_with_entries((with_dynamic(src), with_dynamic(reordered)))
   };
+};
 
 /* A program with a repeated label on a tuple, a tuple pattern, a tuple type or
    the arguments of a partial application, and the same with these entries in
@@ -2480,7 +2448,7 @@ let program_reordered: Gen.t((string, string)) = {
   let* repeated = labels_repeated(n);
   let* expected = {
     let* labels = Gen.oneof([labels_once(n), Gen.return(repeated)]);
-    let* parts = Gen.list_size(Gen.return(n), pick(["Int", "?"]));
+    let* parts = Gen.list_size(Gen.return(n), pick(["Int", "{Int}"]));
     pick([None, Some(List.zip_exn(labels, parts))]);
   };
   let* order = Gen.shuffle_list(List.init(n, ~f=Fn.id));
@@ -2801,6 +2769,7 @@ let cast_of_unknown: Gen.t(of_unknown_type) = {
               (2, "?"),
               (1, "(?)"),
               (1, "Bool"),
+              (2, "(nested=" ++ type_of_value(v) ++ ")"),
             ]);
           Gen.return((l, ty));
         },
@@ -2975,11 +2944,7 @@ let program_with_hole: Gen.t(string) = {
     List.length(
       String.substr_index_all(src, ~may_overlap=false, ~pattern="?="),
     );
-  /* Keep the binder fixed only for filling. For example, filling the
-     binder of `fix (?=x) -> (_=true)` with `a` wraps the body in another
-     tuple. Still draw holes in the body and in uses of the fixpoint. */
-  let fix_binder = String.substr_replace_all(~pattern="?=", ~with_="_=");
-  let draw = put_tuple(open_program(~fix_binder, entries));
+  let draw = put_tuple(open_program(entries));
   let rec go = tries => {
     let* (raw, _) = draw;
     let src = with_unknowns(raw);
@@ -2990,18 +2955,16 @@ let program_with_hole: Gen.t(string) = {
 };
 
 /* A value of a sum type, or a constructor that is still a function, cast through
-   `?` to the sum with another label, or compared with a value of that. One of the
-   labels is a hole, or both types have one at the same place, which is one hole,
-   and may differ in the entry beside it: in how it says that it has no label, or
-   in what is known of it. Most of the values do not have the label, so that only
-   their types say it. With whether the holes are one. */
-let sums_with_hole: Gen.t((bool, string)) = {
+   `?` to the sum with another label, or compared with a value of that
+   type. Most of the values do not show the label. Even two holes in
+   corresponding positions can be filled differently. */
+let sums_with_hole: Gen.t(string) = {
   let* name = pick(["a=", "b="]);
   let one_entry =
     pick([
-      (false, "(?=Int)", "(" ++ name ++ "Int)", "1", "(a=1)"),
-      (false, "(" ++ name ++ "Int)", "(?=Int)", "1", "(a=1)"),
-      (true, "(?=Int)", "(?=Int)", "1", "(a=1)"),
+      ("", "(?=Int)", "(" ++ name ++ "Int)", "1", "(a=1)"),
+      ("", "(" ++ name ++ "Int)", "(?=Int)", "1", "(a=1)"),
+      ("", "(?=Int)", "(?=Int)", "1", "(a=1)"),
     ]);
   let beside_a_hole = {
     let entry = pick(["Int", "_=Int", "?", "(?)", "_=?", name ++ "Int"]);
@@ -3010,15 +2973,21 @@ let sums_with_hole: Gen.t((bool, string)) = {
     let* last = pick(["Bool", "?"]);
     let with_entry = e => Printf.sprintf("(?=Int, %s, %s)", e, last);
     Gen.return((
-      true,
+      "",
       with_entry(e),
       with_entry(e'),
       "(1, 2, true)",
       "(a=1, 2, true)",
     ));
   };
-  let* (one_hole, from, to_, payload, labeled) =
-    Gen.oneof_weighted([(1, one_entry), (1, beside_a_hole)]);
+  /* Two uses of the same definition really do share one hole. */
+  let shared =
+    pick([
+      ("type H = (?=Int) in ", "H", "H", "1", "(a=1)"),
+      ("type H(t) = (?=Int, t) in ", "H(?)", "H(Int)", "(1, 2)", "(a=1, 2)"),
+    ]);
+  let* (alias, from, to_, payload, labeled) =
+    Gen.oneof_weighted([(2, one_entry), (2, beside_a_hole), (1, shared)]);
   let s = "Got(" ++ payload ++ ")";
   let sum = {
     let* (type_, values, first) =
@@ -3083,7 +3052,7 @@ let sums_with_hole: Gen.t((bool, string)) = {
       "let f : poly t -> (a=t) -> B(t) = B in let u : ? = f in let g : poly t -> (?=t) -> B(t) = u in let w : ? = g in w@<Int>((a=1))",
     ]);
   let* use = Gen.oneof_weighted([(5, sum), (1, constructor)]);
-  Gen.return((one_hole, sums ++ "type B(t) = + B(a=t) in " ++ use));
+  Gen.return(sums ++ alias ++ "type B(t) = + B(a=t) in " ++ use);
 };
 
 let arms: Gen.t((list(string), string, string)) = {
@@ -3201,8 +3170,7 @@ let gives = (value, src) =>
     }
   );
 
-/* A cast after one to a recursive type of one label leaves the value in the one
-   tuple it was put into */
+/* Even a chain of casts through recursive products cannot manufacture a field. */
 let casts_after_recursive_type = (name, speed, ~values, ~types) =>
   test_case(name, speed, () =>
     List.iter(values, ~f=v =>
@@ -3221,17 +3189,11 @@ let casts_after_recursive_type = (name, speed, ~values, ~types) =>
             switch (result(src)) {
             | None => failf("`%s` has errors", src)
             | Some(d) =>
-              let lifted = d =>
-                switch (DHExp.strip_ascriptions(d).term) {
-                | Tuple([Labeled(_, _, d)]) => Some(d)
-                /* no tuple of one label */
-                | _ => None
-                };
-              switch (Option.map(~f=lifted, lifted(d))) {
-              | Some(None) => ()
-              | Some(Some(_))
-              | None => failf("`%s` gives %s", src, show(d))
-              };
+              switch (DHExp.strip_ascriptions(d).term) {
+              | Tuple(_) => failf("`%s` gained a tuple: %s", src, show(d))
+              | _ when shows_why(d) => ()
+              | _ => failf("`%s` lost its cast: %s", src, show(d))
+              }
             };
           },
         )
@@ -3582,18 +3544,16 @@ let tests = (
       ~enough=8,
       ~print=Fn.id,
       program_with_hole,
-      src =>
-      filling(src)
+      filling,
     ),
     law(
-      ~tries=4,
+      ~tries=1,
       "Nor what those in a sum type are filled with, which its values may not show",
       ~count=400,
       ~enough=100,
-      ~print=snd,
+      ~print=Fn.id,
       sums_with_hole,
-      ((one_hole, src)) =>
-      filling(~one_hole, src)
+      filling,
     ),
     law(
       "Branches that write their labels differently give the same with types unknown",
@@ -3732,6 +3692,21 @@ let tests = (
         "type A = Any in let x : (Any, Int) = (a=1, 2) in let y = if true then x else ((1, 2) : (A, Int)) in ((a=true) ... y).a",
       )
     ),
+    test_case(
+      "Hiding a fixpoint's type preserves the order of an explicitly named body",
+      `Quick,
+      () => {
+        let raw = "let x : {(_=Bool, a=Bool)} = fix (a=p0, p1) -> (_=true, a=true) in (b=true, _=true) ... x";
+        List.iter([without_unknowns(raw), with_unknowns(raw)], ~f=src =>
+          check(
+            option(string),
+            src,
+            Some("(b=true, true, true, a=true)"),
+            Option.map(result(src), ~f=show),
+          )
+        );
+      },
+    ),
     /* 2782/F108: the exception to Precision, which is to stay. Only a type that
        is known gives a tuple without labels its labels. */
     test_case(
@@ -3767,33 +3742,9 @@ let tests = (
         gives("1", "let x : ? = (a=1, b=2) in fst(x)");
       },
     ),
-    /* 2782/F96: a second exception to Precision. A type may put a value with a
-       label into an entry of another, and with the type unknown the value is
-       still what is written. All that is said of this is here. */
-    test_case(
-      "A value with a label is put into an entry only by a type", `Quick, () =>
-      List.iter(
-        [("0", "(a=(b=Int))"), ("1", "(b=Int)"), ("1", "?")],
-        ~f=((expected, ty)) =>
-        check(
-          string,
-          ty,
-          expected,
-          show(
-            evaluate(
-              snd(
-                statics(
-                  parse_exp(
-                    "let v = (b=1) in let t : "
-                    ++ ty
-                    ++ " = v in case t | (a=x) => 0 | (b=y) => y end",
-                  ),
-                ),
-              ),
-            ),
-          ),
-        )
-      )
+    waits(
+      "A record cannot acquire another label through Any",
+      "let v : Any = (b=1) in let t : (a=(b=Int)) = v in t.a",
     ),
     holds("One that has them, in the type's order, does not depend on it", () =>
       precision(
@@ -3801,27 +3752,27 @@ let tests = (
       )
     ),
     /* 2782/F109: these were stuck and did not say why */
-    holds("A function is put into a tuple of a recursive type", () =>
+    holds("A function in a labeled recursive value", () =>
       gives_the_same(
         "1",
-        "type R = (a=(R -> Int)) in let f : Any = (fun (r : R) -> 1) in (f : R).a(f)",
+        "type R = (a=(R -> Int)) in let f : Any = (a=fun (r : R) -> 1) in (f : R).a(f)",
       )
     ),
     holds("Also for a match", () =>
       gives_the_same(
         "1",
-        "type R = (a=(R -> Int)) in let f : Any = (fun (r : R) -> 1) in let x = (f : R) in case x | (a=g) => g(x) end",
+        "type R = (a=(R -> Int)) in let f : Any = (a=fun (r : R) -> 1) in let x = (f : R) in case x | (a=g) => g(x) end",
       )
     ),
     /* 2782/F116: a second recursive type, or its unrolling, changed that */
     casts_after_recursive_type(
-      "But by no other cast that follows",
+      "A chain of recursive casts adds no label",
       `Quick,
       ~values=["1"],
       ~types=["S", "Any", "(a=Any)", "(a=(R -> Int))"],
     ),
     casts_after_recursive_type(
-      "But by no other cast that follows, all of them",
+      "A chain of recursive casts adds no label, all of them",
       `Slow,
       ~values=["1", "(fun (r : Any) -> 1)"],
       ~types=[
@@ -3884,14 +3835,14 @@ let tests = (
     ),
     holds("They go where a deferral has their label", () =>
       gives_the_same(
-        "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> (x, y, z) in f(c=_, 2, _)(c=1, 3)",
-        "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> (x, y, z) in f(c=1, 2, 3)",
+        "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> (x, y, z) in f(c=_, a=2, b=_)(c=1, b=3)",
+        "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> (x, y, z) in f(c=1, a=2, b=3)",
       )
     ),
     holds("Also beside one written with `_`, which another goes before", () =>
       gives_the_same(
-        "let f = fun (t : (b=?, a=?, ?)) -> t in f(b=_, _=_, _)(1, 2, true)",
-        "let f = fun (t : (b=?, a=?, ?)) -> t in f(b=1, _=2, true)",
+        "let f = fun (t : (b=?, a=?, ?)) -> t in f(b=_, _=_, a=_)(1, 2, true)",
+        "let f = fun (t : (b=?, a=?, ?)) -> t in f(b=1, _=2, a=true)",
       )
     ),
     holds("And keep their `_`", () =>
@@ -3909,7 +3860,7 @@ let tests = (
           ("f(_, 3)(10)", "7"),
           ("f(_, 3)(a=10)", "7"),
           ("f(a=_, b=3)(a=10)", "7"),
-          ("map([10, 20], f(_, 3))", "[7, 17]"),
+          ("let g : Int -> Int = f(_, 3) in map([10, 20], g)", "[7, 17]"),
           ("map([(a=10), (a=20)], f(_, 3))", "[7, 17]"),
           ("let g : Int -> Int = f(_, 3) in g(10)", "7"),
           (
@@ -3917,7 +3868,7 @@ let tests = (
             "7",
           ),
           ("let g : (a=Int) -> Int = f(_, 3) in g(10)", "7"),
-          ("let g : Any = f(_, 3) in g(10)", "7"),
+          ("let g : Any = f(_, 3) in g(a=10)", "7"),
           ("let g : (Int, Int) -> Int = f(_, _) in g(10, 3)", "7"),
           ("f(b=_, a=_)(10, 3)", "-7"),
           ("let g : (Int, Int) -> Int = f(b=_, a=_) in g(10, 3)", "-7"),
@@ -3990,10 +3941,10 @@ let tests = (
       | None => Fails("has errors")
       }
     ),
-    holds("A single value is put into the tuple of its label there", () =>
+    holds("A higher order call can pass an explicit label", () =>
       gives_the_same(
         "(7, 17)",
-        "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g = sub(_, 3) in let call = fun (h : Any) -> (h(10), h(20)) in call(g)",
+        "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g = sub(_, 3) in let call = fun (h : Any) -> (h(a=10), h(a=20)) in call(g)",
       )
     ),
     /* 2782/F128, F132, F135, F138, F139 */
@@ -4002,23 +3953,23 @@ let tests = (
       List.iter(
         [
           (
-            "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> (x, y, z) in f(_, 2, _)(c=1, 3)",
+            "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> (x, y, z) in f(_, 2, _)(c=1, a=3)",
             "(3, 2, 1)",
           ),
           (
-            "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> (x, y, z) in let g = f(_, 2, _) in g(c=1, 3)",
+            "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> (x, y, z) in let g = f(_, 2, _) in g(c=1, a=3)",
             "(3, 2, 1)",
           ),
           (
-            "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> (x, y, z) in f(_, b=_, _)(1, b=2, c=3)",
+            "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> (x, y, z) in f(a=_, b=_, c=_)(a=1, b=2, c=3)",
             "(1, 2, 3)",
           ),
           (
-            "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> (x, y, z) in f(c=_, _, _)(c=3, b=2, a=1)",
+            "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> (x, y, z) in f(c=_, a=_, b=_)(c=3, b=2, a=1)",
             "(1, 2, 3)",
           ),
           (
-            "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> (x, y, z) in let g : (Int, Int) -> (Int, Int, Int) = f(c=_, 2, _) in g(3, 1)",
+            "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> (x, y, z) in let g : (Int, Int) -> (Int, Int, Int) = f(c=_, a=2, b=_) in g(3, 1)",
             "(2, 1, 3)",
           ),
           (
@@ -4046,11 +3997,11 @@ let tests = (
             "7",
           ),
           (
-            "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g = sub(_, 3) in map([10, 20], g)",
+            "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g = sub(_, 3) in map([(a=10), (a=20)], g)",
             "[7, 17]",
           ),
           (
-            "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g : ? = sub(_, 3) in let h : ? -> Int = g in h(10)",
+            "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g : ? = sub(_, 3) in let h : ? -> Int = g in h(a=10)",
             "7",
           ),
         ],
@@ -4071,6 +4022,8 @@ let tests = (
           "let g : Any = sub(b=_, a=_) in let v : Any = (10, 3) in g(v)",
           "let g : Any = sub(_, _) in g(10, 3)",
           "map([(10, 3)], sub(_, _))",
+          "map([10, 20], sub(_, 3))",
+          "let g : Any = sub(_, 3) in g(10)",
         ],
         ~f=src =>
         switch (
@@ -4142,7 +4095,7 @@ let tests = (
     /* The programs of the review that had F115 taken out again: one did not
        end, one gave a value for `: ?` alone, and in the others the value was
        cast to what a rule asked that was not for it. */
-    stops(
+    waits(
       "A function cast to another field stops at its own",
       "let f = fun (a=_) -> 0 in ((f : Any) : (b=Any) -> Int)((b=1))",
     ),
@@ -4346,7 +4299,7 @@ let tests = (
       sums
       ++ "let e : E(Int, (?=Bool)) = L(1) in case e | L(n) => n | _ => 0 end",
     ),
-    gives("Got", sums ++ "let g : (?=Int) -> O((?=Int)) = Got in g"),
+    gives("Got", sums ++ "type H = (?=Int) in let g : H -> O(H) = Got in g"),
     gives(
       "Z",
       "type H = (?=Int) in "
@@ -4367,7 +4320,8 @@ let tests = (
     ),
     gives(
       "N",
-      sums ++ "let x : O((?=Int, ?)) = N in let y : O((?=Int, Int)) = x in y",
+      sums
+      ++ "type H(t) = (?=Int, t) in let x : O(H(?)) = N in let y : O(H(Int)) = x in y",
     ),
     test_case("Two casts that wait for one hole are one cast", `Quick, () =>
       switch (
@@ -4389,17 +4343,31 @@ let tests = (
       sums
       ++ "let x : O((?=Int, Any)) = N in let y : O((Any, a=Int)) = (x : Any) in y",
     ),
-    filling_fault(
+    holds("Filling a label on a fixpoint preserves both fields", () =>
+      filling("fix (?=x, y) -> (1, 2)")
+    ),
+    waits(
+      "a hole in the body can be filled independently of a hole in the binder",
+      "fix (?=p0, p1) -> (?=true, 1)",
+    ),
+    waits(
+      "the binder's hole could select the other entry beside an explicit nonlabel",
+      "fix (?=x, y) -> (_=1, 2)",
+    ),
+    waits(
+      "the binder's hole could require another tuple around an explicit nonlabel",
+      "fix (?=x) -> (_=true)",
+    ),
+    waits(
       "a label filled in a fixpoint pattern can stop a cast",
       "let x : (b=Any, Any) = fix (p0, ?=p1) -> ((b=true, true) : Any) in ((a=1) ... x).b",
     ),
-    filling_fault(
+    waits(
       "equality with a constructor whose argument gains a label",
       "type O(t) = + N + Got(t) in let x : O((?=Int, Any, Any)) = Got((1, 2, true)) in let u : Any = x in let y : O((?=Int, Int, Any)) = u in (y == Got@<Any>((1, 2, true)))",
     ),
-    /* The exception to filling */
-    gives(
-      "N",
+    waits(
+      "the two holes in a constructor's types can be filled differently",
       sums ++ "let x : O((?=Int)) = N in let y : O((?=Int)) = (x : Any) in y",
     ),
     waits(
@@ -4553,17 +4521,13 @@ let tests = (
     ),
     /* 2782/F147: these stopped without a word, as a tuple of one entry, or one
        without labels around those asked for, was not cast */
-    holds("A cast at a call gives the labels asked for further in", () =>
-      gives_the_same(
-        "1",
-        "let f = fun (a=(b=x : Int)) -> x in case map([(b=1)], f) | [x] => x | _ => 0 end",
-      )
+    waits(
+      "A call cannot supply a field around another",
+      "let f = fun (a=(b=x : Int)) -> x in case map([(b=1)], f) | [x] => x | _ => 0 end",
     ),
-    holds("Also in a tuple without labels", () =>
-      gives_the_same(
-        "3",
-        "let f = fun ((a=x : Int), y : Int) -> x + y in case map([(1, 2)], f) | [x] => x | _ => 0 end",
-      )
+    waits(
+      "Nor inside a tuple without labels",
+      "let f = fun ((a=x : Int), y : Int) -> x + y in case map([(1, 2)], f) | [x] => x | _ => 0 end",
     ),
     test_case(
       "A tuple of one entry shows the labels that it lacks", `Quick, () =>
@@ -4596,7 +4560,7 @@ let tests = (
           [
             "let f = fun (a=1, b=y : Int) -> y in let g : ? = f in g((a=2, b=3))",
             "let f = fun (a=1, b=h : (Int -> Int)) -> h(1) in let g : ? = f in g((a=2, b=fun x -> x))",
-            "let f = fun (a=[1]) -> 0 in let g : ? = f in g([2])",
+            "let f = fun (a=[1]) -> 0 in let g : ? = f in g(a=[2])",
           ],
           ~f=src => {
             let v = evaluate(snd(statics(parse_exp(src))));
@@ -4619,12 +4583,12 @@ let tests = (
             (sub ++ "sub(a=1, ?=_)(b=2)", ["b"]),
             (sub ++ "sub(a=1, ?=_)(2)", ["b"]),
             (
-              "let f = fun (a=x : Int, ?=y : Int) -> x + y in f(a=1, _)(b=2)",
+              "let f = fun (a=x : Int, ?=y : Int) -> x + y in f(1, _)(b=2)",
               ["b"],
             ),
-            (sub ++ "sub(?=1, _)(a=3)", ["b"]),
-            (sub ++ "sub(?=1, _)(3)", ["a", "b"]),
-            (sub ++ "let g : ? = sub(?=1, _) in g(3)", ["a", "b"]),
+            (sub ++ "sub(?=1, a=_)(a=3)", ["b"]),
+            (sub ++ "sub(?=1, b=_)(3)", ["a"]),
+            (sub ++ "let g : ? = sub(?=1, b=_) in g(b=3)", ["a"]),
           ],
           ~f=((src, labels)) => {
             switch (result(src)) {

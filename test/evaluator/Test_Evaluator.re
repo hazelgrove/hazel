@@ -1,6 +1,7 @@
 let tests =
   [
     Test_Evaluator_Labeled_Tuple.tests,
+    Test_LabelsWhereWritten.tests,
     Test_Evaluator_HintedTest.tests,
     Test_Evaluator_ProbeSteps.tests,
     Test_Evaluator_ProbeCallStack.tests,

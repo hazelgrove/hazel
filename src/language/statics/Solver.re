@@ -714,28 +714,6 @@ let at_head = (ctx, ds: list(demand)) => {
       );
 };
 
-/* Where ordinary checking can lift a value into a singleton, a known
-   field value is evidence for the field. Replay performs the lift. */
-let lifted = (ctx, lifts, ds: list(demand)) =>
-  Id.Map.is_empty(lifts)
-    ? ds
-    : List.map(ds, ~f=d =>
-        switch (Id.Map.find(lifts, d.at)) {
-        | Some((outer, inner))
-            when
-              Typ.fast_equal(d.ty, outer)
-              && List.exists(ds, ~f=other =>
-                   !Typ.is_consistent(ctx, outer, other.ty)
-                   && Typ.is_consistent(ctx, inner, other.ty)
-                 ) => {
-            ...d,
-            ty: inner,
-          }
-        | Some(_)
-        | None => d
-        }
-      );
-
 /* Give the same reason whatever order the comparisons arrived in. */
 let reason = (a, b) =>
   switch (a, b) {
@@ -849,14 +827,7 @@ let expand = (export, get, resolve, ctx, d: demand) => {
   };
 };
 
-let solve =
-    (
-      ~at_binder=(_, ty) => ty,
-      ~lifts=Id.Map.empty,
-      ~literals=Id.Set.empty,
-      roots,
-      facts,
-    ) => {
+let solve = (~at_binder=(_, ty) => ty, ~literals=Id.Set.empty, roots, facts) => {
   let get = collect(literals, roots, facts);
   let rec resolve = (ctx, c) =>
     switch (c.state) {
@@ -873,10 +844,7 @@ let solve =
             from_neighbors(
               ctx,
               literals,
-              at_head(
-                ctx,
-                lifted(ctx, lifts, List.map(ds, ~f=in_context(ctx))),
-              ),
+              at_head(ctx, List.map(ds, ~f=in_context(ctx))),
             );
           settle(
             ctx,

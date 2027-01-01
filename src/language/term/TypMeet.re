@@ -796,8 +796,8 @@ let is_consistent = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
   | Stopped => false
   };
 
-let is_more_precise = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
-  switch (Compare.types(More_precise, ctx, ty1, ty2)) {
+let is_more_precise = (~labels_known=false, ctx: Ctx.t, ty1: t, ty2: t): bool =>
+  switch (Compare.types(~casts=labels_known, More_precise, ctx, ty1, ty2)) {
   | Yes(_) => true
   | No
   | Stopped => false

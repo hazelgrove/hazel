@@ -981,7 +981,7 @@ let g : b -> a -> ? = f in g|},
             (id ++ "id(1)", ": Int -> Int"),
             (
               id ++ "let t : (f=Int -> Int) = id in t",
-              ": Int -> Int equals expected type lifted to ( f = Int -> Int ) by automatically adding label f",
+              ": -> inconsistent with expected type ( f = Int -> Int )",
             ),
             (id ++ "type a = Int in id(1)", ": Int -> Int"),
             (
@@ -991,11 +991,11 @@ let g : b -> a -> ? = f in g|},
             (
               id
               ++ "let g : a -> Int = fun x -> let t : (f=a -> a) = id in 1 in g",
-              ": a -> a equals expected type lifted to ( f = a -> a ) by automatically adding label f",
+              ": -> inconsistent with expected type ( f = a -> a )",
             ),
             (
               "let id : a -> ? = ? in type a = Int in let t : (f=Int -> (poly a' -> a')) = id in t",
-              ": Int -> ? consistent with expected type Int -> ( poly a' -> a' ) lifted to ( f = Int -> ( poly a' -> a' ) ) by automatically adding label f",
+              ": -> ? inconsistent with expected type ( f = Int -> ( poly a' -> a' ) )",
             ),
           ],
           ~f=((src, expected)) =>
@@ -1020,9 +1020,9 @@ let g : b -> a -> ? = f in g|},
               ": ( Int , Bool ) inconsistent with expected type ( Int , Int ) lifted to ( f = ( Int , Int ) )",
             ),
             (
-              "let p : (Int, Int, Int) = ? in let y : (f=(Int, Int)) = p in y",
+              "let y : (f=(Int, Int)) = (1, 2, 3) in y",
               is_lifted,
-              "Expecting a tuple of 2 elements but got 3 elements lifted to ( f = ( Int , Int ) )",
+              ": ( Int , Int , Int ) inconsistent with expected type ( Int , Int ) lifted to ( f = ( Int , Int ) )",
             ),
           ],
           ~f=((src, f, expected)) =>

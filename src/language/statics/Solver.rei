@@ -58,7 +58,6 @@ let align_literals:
 let solve:
   (
     ~at_binder: (Ctx.t, Typ.t) => Typ.t=?,
-    ~lifts: Id.Map.t((Typ.t, Typ.t))=?,
     ~literals: Id.Set.t=?,
     Id.Map.t(root),
     list(comparison)

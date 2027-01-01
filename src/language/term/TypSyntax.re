@@ -84,7 +84,14 @@ let all_ids_temp = {
       ~f_tpat=f,
       ~f_rul=f,
       ~f_hyp=f,
-      ~f_label=f,
+      /* A label hole's site, like that of a signature hole, is part
+         of the type that a cast compares. */
+      ~f_label=
+        (continue, l) =>
+          switch (Label.status(l)) {
+          | UnknownLabel => continue(l)
+          | _ => f(continue, l)
+          },
       ~f_eq=_ => IdTagged.IdTag.temp(),
       ty,
     );
@@ -599,30 +606,33 @@ let match_tup_label =
    go. A marked label is set aside, so its entry fits where no label is
    expected. */
 let entry_may_fit =
-    (~label_is_marked: bool, ty: TupleEntry.t(t), entry: TupleEntry.t('e))
+    (
+      ~claim=TupleEntry.term_claim,
+      ~label_is_marked: bool,
+      ty: TupleEntry.t(t),
+      entry: TupleEntry.t('e),
+    )
     : bool =>
   label_is_marked
     ? Option.is_none(match_tup_label(ty))
-    : TupleEntry.may_line_up(label_claim(ty), TupleEntry.term_claim(entry));
+    : TupleEntry.may_line_up(label_claim(ty), claim(entry));
 
 let align_entries =
     (tys: list(TupleEntry.t(t)), entries: list(TupleEntry.t('e)))
     : list(TupleEntry.t('e)) => {
-  let labels_known = !List.exists(entries, ~f=TupleEntry.label_unknown);
+  let source = TupleEntry.Literal(entries);
+  let infer =
+    TupleEntry.may_add_labels(source)
+    && !List.exists(entries, ~f=TupleEntry.label_unknown);
   switch (
     TupleEntry.arrange(
       ~place=label_claim,
-      ~entry=TupleEntry.term_claim,
+      ~entry=TupleEntry.claim_at(source),
       tys,
       entries,
     )
     |> List.map2(tys, ~f=(ty, entry) =>
-         switch (match_tup_label(ty)) {
-         | Some((name, _)) when labels_known =>
-           TupleEntry.with_inferred_label(name, entry)
-         | Some(_)
-         | None => entry
-         }
+         infer ? TupleEntry.with_inferred_label(ty, entry) : entry
        )
   ) {
   | Ok(entries) => entries
@@ -741,6 +751,15 @@ let is_nameless = (ty: t): bool =>
   | Disagree(_) => false
   };
 
+let has_label_hole: t => bool =
+  somewhere(ty =>
+    switch (written_term(ty)) {
+    | Prod(entries) => List.exists(entries, ~f=TupleEntry.label_unknown)
+    /* No other form has labels of its own. */
+    | _ => false
+    }
+  );
+
 /* Whether [ty] or a part of it was written by a name. */
 let has_names: t => bool = somewhere(ty => !is_nameless(ty));
 
@@ -828,19 +847,18 @@ let has_hole_item =
     }
   );
 
-/* Two occurrences of one signature hole have the same possible
+let has_cast_hole = ty => has_hole_item(ty) || has_label_hole(ty);
+
+/* Two occurrences of one label or signature hole have the same possible
    fillings. Two separately written holes can be filled independently.
    Only casts need to distinguish the sites. Their memoized comparisons
    must make the same distinction, even inside another type. */
 let item_holes = items => List.filter(items, ~f=Sig.is_hole);
 
-let hole_site = item =>
-  Option.value(IdTagged.place(item), ~default=Sig.rep_id(item));
-
 let hash_for_cast = {
   let table = ObjectTable.create();
   let rec go = (ty: t) =>
-    !has_hole_item(ty)
+    !has_cast_hole(ty)
       ? TypHash.hash(ty)
       : ObjectTable.find_or_add(
           table,
@@ -849,9 +867,21 @@ let hash_for_cast = {
             let* h = TypHash.hash(ty);
             let sites =
               switch (written_term(ty)) {
+              | Prod(es) =>
+                List.filter_map(es, ~f=e =>
+                  switch (e) {
+                  | Labeled(_, l, _) when TupleEntry.label_unknown(e) =>
+                    Some(
+                      TypHash.of_string(
+                        Id.to_string(IdTagged.hole_site(l)),
+                      ),
+                    )
+                  | _ => None
+                  }
+                )
               | Sig(s) =>
                 List.map(item_holes(Sig.items(s)), ~f=item =>
-                  TypHash.of_string(Id.to_string(hole_site(item)))
+                  TypHash.of_string(Id.to_string(IdTagged.hole_site(item)))
                 )
               | _ => []
               };

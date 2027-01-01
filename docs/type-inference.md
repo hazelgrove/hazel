@@ -81,8 +81,7 @@ argument. The special case of an expression hole as the entire definition
 of an unannotated variable gives each use an instance. This includes
 the name in `n@<Bool>` and `n.a`, where implicit type application is
 suppressed. The hole gets the common shape of its uses, sharing
-repeated differences. For the two uses
-above that shape is `Option(a)`. If the uses demand `Int` and `String`
+repeated differences. For the two uses above that shape is `Option(a)`. If the uses demand `Int` and `String`
 the common shape would be a bare variable. Report the conflict there.
 
 ## Tuple labels at a join
@@ -92,7 +91,10 @@ the list or another branch of an `if` or `case`. For example, after
 `let p = (a=1,b=2)`, both `[p,(10,3)]` and `[(10,3),p]` give the
 written tuple the labels `a` and `b`. With `let q = (10,3)`, the list
 `[p,q]` still has an error. A tuple with some labels of its own also
-keeps the labels it has.
+keeps the labels it has. A cast checks an existing value and never
+adds labels. In `((1,2) : ?) : ((a=Int),Int)` even evaluating past
+the error cannot produce `a=1`. A written label hole stays open.
+For example, `fix (?=x,y) -> (1,2)` gives `(?=1,2)`.
 
 The checker first tries the ordinary join. If it fails, the other
 elements must agree and the proposed labels must make the whole join

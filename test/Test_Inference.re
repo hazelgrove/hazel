@@ -1177,8 +1177,8 @@ let extra = [
     "field beside conditional",
     "let id : a -> a = fun x -> x in let p=(a=1,b=2) in let w=(a=p) in id@<[(a=(a=Int,b=Int))]>([(if true then p else p),w])",
     "-",
-    "",
-    "[(a=(a=1,b=2)),(a=(a=1,b=2))]",
+    "p p",
+    "[(a=1,b=2),(a=(a=1,b=2))]",
   ),
   (
     "scope through a module",
@@ -1404,9 +1404,9 @@ let examples = [
   ),
   ("let fst : (a, b) -> a = fun (x, y) -> x in fst(_, 2)(true)", "true"),
   ("module M = { let id : a -> a = fun x -> x } in M.id(1)", "1"),
-  /* A value that is lifted into a tuple of one label. */
-  (id ++ "let (l=x) : (l=Int) = id(1) in x", "1"),
-  (id ++ "let (l=f) : (l=(Int -> Int)) = id in f(1)", "1"),
+  /* Only the literal tuple can supply the label for a computed field. */
+  (id ++ "let (l=x) : (l=Int) = (l=id(1)) in x", "1"),
+  (id ++ "let (l=f) : (l=(Int -> Int)) = (l=id) in f(1)", "1"),
   /* What a function takes says what its parameter is, */
   (ap ++ "ap(fun x -> x + 1, 3)", "4"),
   (ap ++ "ap(fun r -> r.l, (l=1, m=true))", "1"),
@@ -1771,6 +1771,33 @@ let tests = (
       replace_definition,
     )
   @ List.map(examples @ through_unknown, ~f=example)
+  @ List.map(
+      [
+        "let (l=x) : (l=Int) = id(1) in x",
+        "let (l=f) : (l=(Int -> Int)) = id in f(1)",
+      ],
+      ~f=body =>
+      test_case(
+        body,
+        `Quick,
+        () => {
+          let (m, e, _) = observe(id ++ body);
+          check_origins(m, e);
+          check(
+            bool,
+            "the computed value lacks the field",
+            false,
+            List.is_empty(messages(m)),
+          );
+          check(
+            bool,
+            "no field in the elaboration",
+            false,
+            Test_LabelsWhereWritten.contains("l", e),
+          );
+        },
+      )
+    )
   @ List.map(
       [
         ("let p = (a=1,b=2) in [p,(10,3)]", "[(a=1,b=2),(a=10,b=3)]"),

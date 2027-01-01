@@ -147,23 +147,9 @@ let may_reorder = (~open_slot, ps, es) => {
   possible(remaining(left, right), remaining(right, left));
 };
 
-/* The same product demand can occur in a cast or in a pattern. A
-   possible match of the existing label always precludes a lift. */
-let product = (~lifts, ts, fields, whole) => {
-  let order =
-    Option.value_map(fields, ~default=Different, ~f=type_order(ts));
-  let singleton =
-    switch (fields) {
-    | Some([_]) => true
-    | _ => false
-    };
-  switch (order, ts) {
-  | (Different, [Labeled(_, { term: Label(name), _ }, inner)])
-      when lifts(~singleton, inner) =>
-    Ordered([TupleEntry.labeled(name, whole)])
-  | _ => order
-  };
-};
+/* Product casts require existing fields, possibly in a different order. */
+let product = (ts, fields) =>
+  Option.value_map(fields, ~default=Different, ~f=type_order(ts));
 
 let entries = (v: Exp.t) =>
   switch (v.term) {
@@ -172,16 +158,15 @@ let entries = (v: Exp.t) =>
   };
 
 /* A name can take even a failed cast. A tuple pattern needs the fields
-   that the annotations expose, from inside to out. When a cast lifts
-   the whole value, its earlier demands follow it into the new field. */
-let tuple_fields = (~lifts, ~passes, v, annotations) => {
-  let rec fields = (es, prior, remaining) =>
+   that the annotations expose, from inside to out. */
+let tuple_fields = (~passes, v, annotations) => {
+  let rec fields = (es, remaining) =>
     switch (remaining) {
     | [] => es
     | [t, ...rest] =>
       switch (Types.head(t)) {
       | Prod(ts) =>
-        switch (product(~lifts=lifts(v), ts, es, (v, prior))) {
+        switch (product(ts, es)) {
         | Ordered(es) =>
           let es =
             List.map2_exn(es, ts, ~f=(e, t) =>
@@ -190,19 +175,18 @@ let tuple_fields = (~lifts, ~passes, v, annotations) => {
                 e,
               )
             );
-          fields(Some(es), [t, ...prior], rest);
+          fields(Some(es), rest);
         | Undecided
         | Different => None
         }
-      | ty when Option.is_none(es) && passes(v, t, ty) =>
-        fields(None, [t, ...prior], rest)
+      | ty when Option.is_none(es) && passes(v, t, ty) => fields(None, rest)
       /* A failed cast cannot reveal fields under another annotation. */
       | _ => None
       }
     };
   let start =
     Option.map(entries(v), ~f=List.map(~f=TupleEntry.map(v => (v, []))));
-  fields(start, [], List.rev(annotations));
+  fields(start, List.rev(annotations));
 };
 
 let rec observe =
