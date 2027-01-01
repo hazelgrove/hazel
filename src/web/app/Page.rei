@@ -51,6 +51,7 @@ module Update: {
     | Save;
   let equal: (t, t) => bool;
   let schedule_reply: (t => unit, t) => unit;
+  let retire_replies: unit => unit;
   let update_global:
     (
       ~import_log: string => unit,

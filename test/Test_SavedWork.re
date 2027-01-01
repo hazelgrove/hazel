@@ -670,7 +670,11 @@ let replay_mixed_log = () => {
     past_log: [(0., Globals(Undo))],
     replay_toggle: true,
   };
+  let delivered = ref(false);
+  let reply = Page.Update.schedule_reply(_ => delivered := true);
   let (page, said) = with_alerts(() => replay(file, log, playing));
+  reply(Globals(SetAgentGlobals(SetAvailableLLMs([]))));
+  check(bool, "retired the previous page's replies", false, delivered^);
   check_actions([], page.past_log);
   check(bool, "new replay starts paused", false, page.replay_toggle);
   check(

@@ -243,6 +243,7 @@ module Update = {
      replies from the worker and assistant. Keep them for the page that
      requested them. Replacing its queue also retires its late callbacks. */
   let replies: ref(Queue.t(t)) = ref(Queue.create());
+  let retire_replies = () => replies := Queue.create();
   let schedule_reply = (schedule: t => unit) => {
     let page = replies^;
     action =>
@@ -601,7 +602,7 @@ module Update = {
       let waiting = Store.phase^ == Saving;
       Store.phase := Idle;
       if (waiting && ok && ! HazelDB.saves_suspended^) {
-        replies := Queue.create();
+        retire_replies();
         ConfigurationMode.apply_theme_at_startup();
         /* The new program may be shorter. Measure its visible rows anew.
            The file already supplied the log. */
