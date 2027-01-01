@@ -5671,15 +5671,8 @@ and uexp_to_info_map_core =
                       || Option.is_some(
                            differs_from(expected_with(fst, redefined)),
                          ) =>
-                  add_info(
-                    IdTagged.ids(def),
-                    Info.InfoTyp({
-                      ...d.def_info,
-                      marks: [mark, ...d.def_info.marks],
-                      message: None,
-                    }),
-                    m,
-                  )
+                  append_mark_typ(m, def, [mark])
+                  |> Option.value(~default=m)
                 | None
                 | Some(_) => m
                 };

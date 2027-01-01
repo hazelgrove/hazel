@@ -633,6 +633,16 @@ let examples = {
         "entry B depends on itself",
       )
     ),
+    test("A member kind mismatch preserves the cycle diagnostic", () => {
+      let source = "module M : {type B} = {type A(a)=B(a); type B(b)=A(b)} in ()";
+      Alcotest.(check(list(string)))(
+        source,
+        ["HiddenType", "TypEntryDependsOnItself"],
+        marks_of(source)
+        |> List.map(~f=Mark.Variants.to_name)
+        |> List.sort(~compare=String.compare),
+      );
+    }),
     test("Two independent circles each get a mark", () => {
       let source = "{ type A = B; type C = D; type B = A; type D = C }";
       let errors = Haz3lcore.ErrorPrint.all(statics(parse_exp(source)));
