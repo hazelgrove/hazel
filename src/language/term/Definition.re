@@ -1016,7 +1016,7 @@ and arguments
         | Prod({ entries, _ }) => arguments(s, ~leaf, ~tuple, entries, part)
         | _ => None
         }
-      | _ => None
+      | (None, Nothing | Members(_) | Result(_) | Elements(_)) => None
       };
     switch (found, project) {
     | (None, Some(f)) => Option.map(TupleEntry.known_label_name(e), ~f)
