@@ -102,5 +102,5 @@ let strip_implicit_holes = (~implicit_hole: string, z: Zipper.t): Zipper.t =>
 let of_text =
     (~implicit_hole=default_implicit_hole, ~root, text: string)
     : option(Zipper.t) =>
-  Parser.to_zipper(~loading=true, ~root, text)
+  Parser.to_zipper(~recover_quotes=true, ~loading=true, ~root, text)
   |> Option.map(~f=strip_implicit_holes(~implicit_hole));

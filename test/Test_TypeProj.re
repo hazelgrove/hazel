@@ -831,7 +831,11 @@ let copied_text = field => {
       const old = Object.getOwnPropertyDescriptor(navigator, "clipboard");
       let text;
       Object.defineProperty(navigator, "clipboard", {
-        configurable: true, value: {writeText(s) { text = s; }}
+        configurable: true, value: {writeText(s) {
+          text = s;
+          // Observe the request before a completed write would show a toast.
+          return new Promise(() => {});
+        }}
       });
       try { click(); } finally {
         if (old) Object.defineProperty(navigator, "clipboard", old);
