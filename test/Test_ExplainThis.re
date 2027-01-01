@@ -1179,9 +1179,12 @@ let syntactic_form_ids_are_distinct = (_info_map, d: ET.doc): list(string) => {
 /* Every user-term ID in a form's colorings is linked in its explanation so the
    syntactic form and explanation highlight the same subterms. */
 let every_colored_term_is_linked = (info_map, d: ET.doc): list(string) => {
-  let (color_map, _) = ET.color_map_of(~globals, Doc(d));
+  /* The links of the text alone: the editor's colors can have terms that the
+     explanation does not link. */
+  let (_, (linked, _)) =
+    ET.mk_translation(~globals, ~inject=_ => Ui_effect.Ignore, d.explanation);
   d.colorings
-  |> List.filter(~f=((_sf_id, code_id)) => !Id.Map.mem(color_map, code_id))
+  |> List.filter(~f=((_sf_id, code_id)) => !Id.Map.mem(linked, code_id))
   |> List.map(~f=((_sf_id, code_id)) =>
        Web.ExplainThisForm.show_form_id(d.form.id)
        ++ " colors "
