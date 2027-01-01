@@ -1461,6 +1461,19 @@ m.two@<Int>(4)|},
         },
       )
     ),
+    test_case("Two casts pushed into a stuck case", `Quick, () =>
+      stepper_agrees("(fix _ -> case () | `a` => _ end):`a`")
+    ),
+    /* The stepper has the module in the branch, the evaluator its name. */
+    test_case("A cast pushed onto a guarded module in a branch", `Quick, () =>
+      List.iter(
+        ~f=stepper_agrees(~testable=testable_core_exp),
+        [
+          "let m : { let x : Int; ? } = { let x = 1; ? } in (if ? then m else m) : { ? }",
+          "let m : { let x : Int; ? } = { let x = 1; ? } in (case ? | 1 => m | _ => m end) : { ? }",
+        ],
+      )
+    ),
     test_case(
       "a theorem doesn't hide a variable of its name",
       `Quick,
