@@ -329,6 +329,38 @@ let stack_witness = lazy(type_string(Lazy.force(stack_enter), "e"));
 /* A state typed into an empty editor, when first asked for */
 let typed = (s: string) => lazy(type_string(Zipper.init(), s));
 
+/* The program after deleting, in the editor, the delimiters at these places
+   in the list of Test_CompletionScoreboard.targets */
+let without_targets = (program: string, places: list(int)): Zipper.t => {
+  let z = Test_CompletionScoreboard.build(program);
+  Test_CompletionScoreboard.targets(z)
+  |> List.filteri(~f=(i, _) => List.mem(places, i, ~equal=Int.equal))
+  |> List.sort(~compare=((_, p), (_, q)) => Util.Point.compare(q, p))
+  |> List.fold(~init=z, ~f=(z, (token, point)) =>
+       List.fold(
+         [
+           Action.Move(Point(point, None)),
+           ...List.init(String.length(token), ~f=_ =>
+                Action.Destruct(Local(Left, ByChar))
+              ),
+         ],
+         ~init=z,
+         ~f=apply,
+       )
+     );
+};
+
+/* Without the first delimiter that reads as each of these words */
+let without = (program: string, words: list(string)): Zipper.t => {
+  let targets = Test_CompletionScoreboard.(targets(build(program)));
+  words
+  |> List.filter_map(~f=word =>
+       List.findi(targets, ~f=(_, (token, _)) => String.equal(token, word))
+       |> Option.map(~f=fst)
+     )
+  |> without_targets(program);
+};
+
 let curated = [
   check_tab("stack after 4", ~expected=" else ", stack),
   /* the reported case: engine splits [else] | [end in] across the
@@ -498,6 +530,50 @@ let curated = [
     },
   ),
   test_case(
+    "Tab on a missing case also completes what it encloses", `Quick, () =>
+    List.iter(
+      [
+        (
+          "case x | 1 => 2 end",
+          ["case", "=>", "end"],
+          " case x | 1 => 2 end ",
+        ),
+        (
+          "case x | 1 => 2 | 3 => 4 end",
+          ["case", "=>", "end"],
+          " case x | 1 => 2 | 3 => 4 end ",
+        ),
+        /* Before the `=>` is back, the case would start at the 1. */
+        (
+          "test case x | 1 => true end end",
+          ["case", "=>"],
+          "test  case x | 1 => true end end",
+        ),
+      ],
+      ~f=((program, words, expected)) => {
+        let z = without(program, words);
+        check(list(string), program, [], sweep(z));
+        let at_case = z =>
+          switch (CompletionQuery.chip_at_caret(z)) {
+          | Some({ delimiters: [{ text: "case", _ }, ..._], _ }) => true
+          | Some(_)
+          | None => false
+          };
+        let z = List.find_exn(positions(z), ~f=at_case);
+        let z' =
+          go(z, Option.value_exn(CompletionQuery.tab_action(z)))
+          |> Result.ok
+          |> Option.value_exn;
+        check(
+          string,
+          program,
+          expected,
+          Printer.of_zipper(~holes="?", ~caret="", z'),
+        );
+      },
+    )
+  ),
+  test_case(
     "ApplyCompletion(All) on a witness keeps the caret at the completion site",
     `Quick,
     () => {
@@ -538,6 +614,64 @@ let fuzz_tab =
         false;
       };
     },
+  );
+
+let case_programs = [
+  "case x | 1 => 2 | 3 => 4 end",
+  "(case x | 1 => 2 end) + 1",
+  "let y = case x | 1 => 2 end in y",
+  "let f = fun x -> case x | (1, 2) => (3) | [a] => 4 end in f",
+  "test case x | 1 => true end end",
+  "case x | 1 => case y | 2 => 3 end end",
+  "let y =\ncase x\n| 1 => 2\n| 3 => 4\nend in\ny",
+];
+
+/* Where Tab is to add a missing opener, such as a `case`, it can. */
+let tab_adds_each_missing_opener = (z: Zipper.t): bool =>
+  List.for_all(positions(z), ~f=z =>
+    switch (CompletionQuery.tab_action(z)) {
+    | Some(ApplyCompletion(One(_)) as tab) => Result.is_ok(go(z, tab))
+    | Some(_)
+    | None => true
+    }
+  );
+
+/* Each program is without a `case`, an `end` and up to two more delimiters. */
+let missing_case_law =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=150,
+    "Tab adds each missing opener that is offered",
+    QCheck.make(
+      ~print=
+        ((program, places)) =>
+          state_string(without_targets(program, places)),
+      QCheck.Gen.(
+        oneof_list(case_programs)
+        >>= (
+          program => {
+            let targets =
+              Test_CompletionScoreboard.(targets(build(program)));
+            let places = word =>
+              List.filter_mapi(targets, ~f=(i, (token, _)) =>
+                String.equal(token, word) ? Some(i) : None
+              );
+            let any = int_bound(List.length(targets) - 1);
+            map(
+              places => (program, places),
+              flatten_list([
+                oneof_list(places("case")),
+                oneof_list(places("end")),
+                any,
+                any,
+              ]),
+            );
+          }
+        )
+      ),
+    ),
+    ((program, places)) =>
+    tab_adds_each_missing_opener(without_targets(program, places))
   );
 
 /* Concrete text, chip payload, and result. Point placement avoids counting
@@ -750,6 +884,7 @@ let tests = [
   ("TabDispatch: selection", put_down_tests),
   ("TabDispatch: padding", padding_tests),
   ("TabDispatch: curated", curated),
+  ("TabDispatch: missing case", missing_case_law),
   (
     "TabDispatch: fuzz",
     [QCheck_alcotest.to_alcotest(~speed_level=`Slow, fuzz_tab)],

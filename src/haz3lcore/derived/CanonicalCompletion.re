@@ -1929,7 +1929,7 @@ let verify_holes =
    semicolons. Give the opener the same form it would have at the start
    of an item, before completing any missing delimiters. Keep the grout
    marking the gap, and leave complete expressions and operands alone. */
-let module_items = (~only_tile, ~sort, seg: Segment.t) => {
+let module_items = (~only_tiles, ~sort, seg: Segment.t) => {
   let ((_, changed), items) =
     List.fold_map(
       seg, ~init=(`Operand, false), ~f=((place, changed), p: Piece.t) =>
@@ -1943,7 +1943,7 @@ let module_items = (~only_tile, ~sort, seg: Segment.t) => {
       | (_, Tile(t)) when Tile.is_semi(t) => ((`Item, changed), p)
       | (`Item, Tile(t))
           when
-            Option.for_all(only_tile, ~f=Id.equal(t.id))
+            Option.for_all(only_tiles, ~f=ids => Id.Set.mem(ids, t.id))
             && Tile.is_definition_form(t)
             && Tile.has_end(Left, t)
             && !Tile.has_end(Right, t) =>
@@ -1985,8 +1985,8 @@ let module_items = (~only_tile, ~sort, seg: Segment.t) => {
 /* Recognize declarations before splitting at the gaps. An opening
    `let` that belongs to a signature has no `in` to wait for. Another
    declaration may follow it on the same line. */
-let item_lines = (~only_tile, sort, seg: Segment.t) => {
-  let (changed, items) = module_items(~only_tile, ~sort, seg);
+let item_lines = (~only_tiles, sort, seg: Segment.t) => {
+  let (changed, items) = module_items(~only_tiles, ~sort, seg);
   Segment.map_item_lines(items, ~f=(after_gap, line) =>
     if (after_gap) {
       /* Start as after a semicolon. A line such as `rec x -> a` may
@@ -2008,17 +2008,20 @@ let item_lines = (~only_tile, sort, seg: Segment.t) => {
    count, wraps a stray rule, or finds a form that opens only at the new sort of
    its place, as the `let` of `type t = ? { let x : a }`, and that once for
    each: recursion continues exactly while it does.
-   `completed` are the tiles in `seg` that have added delimiters already. */
+   `completed` are the tiles in `seg` that have added delimiters already.
+   With `only_tiles`, the passes complete these tiles and no others. */
 let rec complete_segment =
         (
           ~case_id,
           ~use_indent_heuristic,
-          ~only_tile,
+          ~only_tiles,
           ~completed: Id.Set.t,
           sort: Sort.t,
           seg: Segment.t,
         )
         : completion_result => {
+  let asked_for = (t: Tile.t) =>
+    Option.for_all(only_tiles, ~f=ids => Id.Set.mem(ids, t.id));
   let partitioned = partition_segment(~use_indent_heuristic, seg);
   /* boundary sanitation only matters once a split actually happened */
   let partitioned =
@@ -2071,7 +2074,7 @@ let rec complete_segment =
              ? []
              : wraps_of(subseg)
                |> List.filter(~f=((_, _, wid)) =>
-                    Option.for_all(only_tile, ~f=Id.equal(wid))
+                    Option.for_all(only_tiles, ~f=ids => Id.Set.mem(ids, wid))
                   );
          (subseg, incomplete, wraps);
        });
@@ -2174,14 +2177,12 @@ let rec complete_segment =
              List.filteri(~f=(qi, _) => qi > pi, partitioned)
              |> List.exists(~f=((sg, _, _)) => has_content(sg));
            let chosen =
-             switch (only_tile) {
-             | Some(id) =>
-               incomplete
-               |> List.filter(~f=(t: Tile.t) => Id.equal(t.id, id))
-             | None =>
-               !List.is_empty(wraps)
-                 ? [] : choose(subseg, incomplete) |> Option.to_list
-             };
+             !List.is_empty(wraps)
+               ? []
+               : incomplete
+                 |> List.filter(~f=asked_for)
+                 |> choose(subseg)
+                 |> Option.to_list;
            let chosen_id =
              switch (chosen) {
              | [t] => Some(t.id)
@@ -2393,16 +2394,20 @@ let rec complete_segment =
       verify_holes(~input=seg, ~completed=completed_seg, insertions);
     /* materialization can capture still-broken remnants into the new
        tile's children; recurse until nothing incomplete remains */
+    let satisfied =
+      Option.exists(only_tiles, ~f=Id.Set.is_subset(~of_=completed));
     let remaining =
-      Option.is_some(only_tile)
-        ? [] : Segment.incomplete_tiles_deep(completed_seg);
+      satisfied
+        ? []
+        : Segment.incomplete_tiles_deep(completed_seg)
+          |> List.filter(~f=asked_for);
     /* Finishing a rule (or enclosing its former case in another
        form) can leave it at the top level. Give it the same case
        wrapper as a rule that was already complete. Making that
        wrapper also counts as progress: there can still be a `test`
        around it waiting for its end. */
     let has_rules =
-      Option.is_none(only_tile)
+      !satisfied
       && (Sort.equal(sort, Exp) || Sort.equal(sort, Any))
       && List.exists(completed_seg, ~f=Piece.is_case_rule);
     let retry =
@@ -2417,7 +2422,7 @@ let rec complete_segment =
             || List.exists(before, ~f=(b: Tile.t) => Id.equal(b.id, t.id))
               ? None : Some(t.id)
           );
-        List.length(remaining) < List.length(before)
+        List.length(remaining) < List.count(before, ~f=asked_for)
         || !List.is_empty(reopened)
         || !List.is_empty(wrap_records)
         && List.count(completed_seg, ~f=Piece.is_case_rule)
@@ -2434,7 +2439,7 @@ let rec complete_segment =
         complete_deep(
           ~case_id,
           ~use_indent_heuristic,
-          ~only_tile,
+          ~only_tiles,
           ~completed,
           ~sort,
           completed_seg,
@@ -2568,7 +2573,7 @@ and complete_deep =
     (
       ~case_id,
       ~use_indent_heuristic,
-      ~only_tile,
+      ~only_tiles,
       ~completed,
       ~sort,
       seg: Segment.t,
@@ -2577,13 +2582,13 @@ and complete_deep =
   let seg = Segment.take_back(seg);
   let seg =
     Sort.equal(sort, Mod) || Sort.equal(sort, Sig)
-      ? item_lines(~only_tile, sort, seg) : seg;
+      ? item_lines(~only_tiles, sort, seg) : seg;
   /* A missing delimiter beside a brace may decide whether the
      brace encloses definitions or declarations. Do not add delimiters
      inside it until the enclosing form has taken its place. A child
      left unfinished here is completed by the next pass. */
   let outer_first =
-    Option.is_none(only_tile)
+    Option.is_none(only_tiles)
     && List.exists(seg, ~f=p => !Piece.is_complete(p));
   let has_unfinished_item =
     Segment.exists_deep(
@@ -2607,7 +2612,7 @@ and complete_deep =
            complete_deep(
              ~case_id,
              ~use_indent_heuristic,
-             ~only_tile,
+             ~only_tiles,
              ~completed,
              ~sort,
              child,
@@ -2646,7 +2651,7 @@ and complete_deep =
     complete_segment(
       ~case_id,
       ~use_indent_heuristic,
-      ~only_tile,
+      ~only_tiles,
       ~completed,
       sort,
       seg_with_completed_children,
@@ -2664,7 +2669,7 @@ and complete_deep =
 };
 
 let complete_segment_deep =
-    (~use_indent_heuristic=true, ~only_tile=None, ~sort, seg) => {
+    (~use_indent_heuristic=true, ~only_tiles=None, ~sort, seg) => {
   /* Accept-all can make a synthesized case or a middle hole permanent.
      A later edit can leave the old piece in another partition or child.
      Reserve IDs across the whole input and all passes, but only scan it
@@ -2683,7 +2688,7 @@ let complete_segment_deep =
   complete_deep(
     ~case_id,
     ~use_indent_heuristic,
-    ~only_tile,
+    ~only_tiles,
     /* In code as it was written, no delimiter has been added yet. */
     ~completed=Id.Set.empty,
     ~sort,
@@ -2692,14 +2697,42 @@ let complete_segment_deep =
 };
 
 /* Materialization: the virtual reading, committed. ALL = the joint
-   result verbatim; ONE = a single pass pinned to the given tile.
+   result verbatim; ONE = the passes for the given tile alone.
    None when the obligation could not be discharged. */
 let materialize_all = (~sort: Sort.t, seg: Segment.t): Segment.t =>
   complete_segment_deep(~sort, seg).completed_seg;
 
+/* The tiles to complete for `id`. What a missing `case` encloses is known
+   only once that is complete: an unfinished rule is not wrapped. So with it,
+   also all that the joint result completes inside. */
+let needed_for = (~sort: Sort.t, seg: Segment.t, id: Id.t): Id.Set.t => {
+  let joint = complete_segment_deep(~sort, seg);
+  let lacks_opener =
+    List.exists(joint.shard_records, ~f=(r: shard_record) =>
+      Id.equal(r.tile_id, id)
+      && !List.mem(r.original_shards, 0, ~equal=Int.equal)
+    );
+  let inside =
+    switch (Segment.find_ctx(joint.completed_seg, id)) {
+    | Some((_, _, Tile(t))) when lacks_opener && Tile.is_case(t) =>
+      t.children
+    | Some((_, _, Tile(_) | Grout(_) | Secondary(_) | Projector(_)))
+    | None => []
+    };
+  joint.shard_records
+  |> List.map(~f=(r: shard_record) => r.tile_id)
+  |> List.filter(~f=id =>
+       List.exists(inside, ~f=child =>
+         Option.is_some(Segment.find_ctx(child, id))
+       )
+     )
+  |> List.fold(~init=Id.Set.singleton(id), ~f=Id.Set.add);
+};
+
 let materialize_one =
     (~sort: Sort.t, seg: Segment.t, id: Id.t): option(Segment.t) => {
-  let result = complete_segment_deep(~sort, ~only_tile=Some(id), seg);
+  let only_tiles = Some(needed_for(~sort, seg, id));
+  let result = complete_segment_deep(~sort, ~only_tiles, seg);
   let discharged =
     List.exists(result.shard_records, ~f=(r: shard_record) =>
       Id.equal(r.tile_id, id)
