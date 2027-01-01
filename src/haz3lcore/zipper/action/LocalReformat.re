@@ -15,7 +15,11 @@ let snapshot = (~enabled: bool, z: Zipper.t): option(Id.Map.t(unit)) =>
 
 /* In a child, a final linebreak followed only by spaces puts the
    enclosing delimiter on its own row. It belongs to the enclosing form. */
-type row = {id: Id.t, col: int, closing: bool};
+type row = {
+  id: Id.t,
+  col: int,
+  closing: bool,
+};
 
 let collect_lb_indents = (~child, seg: Segment.t): list(row) => {
   let rec go = (~child, acc, seg: Segment.t) =>
@@ -23,10 +27,18 @@ let collect_lb_indents = (~child, seg: Segment.t): list(row) => {
     | [] => acc
     | [Piece.Secondary(w), ...rest] when Secondary.is_linebreak(w) =>
       let (spaces, rest) = Segment.split_space_run(rest);
-      let row = {id: w.id, col: List.length(spaces), closing: child && List.is_empty(rest)};
+      let row = {
+        id: w.id,
+        col: List.length(spaces),
+        closing: child && List.is_empty(rest),
+      };
       go(~child, [row, ...acc], rest);
     | [Tile(t), ...rest] =>
-      go(~child, List.fold_left(~f=go(~child=true), ~init=acc, t.children), rest)
+      go(
+        ~child,
+        List.fold_left(~f=go(~child=true), ~init=acc, t.children),
+        rest,
+      )
     | [_, ...rest] => go(~child, acc, rest)
     };
   List.rev(go(~child, [], seg));
@@ -136,26 +148,28 @@ let set_lb_indents = (targets: Id.Map.t(int), seg: Segment.t): Segment.t =>
 /* Pasted text holds its comments' continuation rows in the clipboard's
    frame, where the first pasted row starts at column 0: a new comment
    landing on that row moves by the column the paste started at */
-let follow_pasted_comments =
-    (~before: Zipper.t, z: Zipper.t): Zipper.t => {
-    let original = Zipper.unselect_and_zip(before);
-    let (prefix, _) =
-      Segment.split_tokens(Relatives.tokens_before(before.relatives), original);
-    let column = Indentation.end_column(prefix);
-    let existing = all_piece_ids(original);
-    let seg = Zipper.unselect_and_zip(z);
-    let cols =
-      Indentation.comment_columns(
-        ~paste=(column, p => !Id.Map.mem(existing, Piece.id(p))),
-        seg,
-      )
-      |> Id.Map.filter_keys(~f=id => !Id.Map.mem(existing, id));
-    let texts = Indentation.realigned_comments(~before=cols, seg);
-    Id.Map.is_empty(texts)
-      ? z
-      : ZipperBase.MapSegment.go(Indentation.set_comment_texts(texts), z)
-        |> keep_inner_caret(~before=z);
-  };
+let follow_pasted_comments = (~before: Zipper.t, z: Zipper.t): Zipper.t => {
+  let original = Zipper.unselect_and_zip(before);
+  let (prefix, _) =
+    Segment.split_tokens(
+      Relatives.tokens_before(before.relatives),
+      original,
+    );
+  let column = Indentation.end_column(prefix);
+  let existing = all_piece_ids(original);
+  let seg = Zipper.unselect_and_zip(z);
+  let cols =
+    Indentation.comment_columns(
+      ~paste=(column, p => !Id.Map.mem(existing, Piece.id(p))),
+      seg,
+    )
+    |> Id.Map.filter_keys(~f=id => !Id.Map.mem(existing, id));
+  let texts = Indentation.realigned_comments(~before=cols, seg);
+  Id.Map.is_empty(texts)
+    ? z
+    : ZipperBase.MapSegment.go(Indentation.set_comment_texts(texts), z)
+      |> keep_inner_caret(~before=z);
+};
 
 /* Settled lines take their canonical indentation. For incomplete syntax
    shift the content rows equally, anchored at the first, unless a row would
@@ -166,27 +180,36 @@ let target_columns = (~levels, ~region, targets, rows) =>
   | [] => targets
   | [_, ..._] =>
     let canonical = row =>
-      Id.Map.find(Lazy.force(levels), row.id) |> Option.value(~default=row.col);
+      Id.Map.find(Lazy.force(levels), row.id)
+      |> Option.value(~default=row.col);
     let content = row => !row.closing;
     let shift =
-      Segment.deep_tile_complete(region) ? None :
-      switch (List.find(rows, ~f=content)) {
-      | None => None
-      | Some(first) =>
-        let delta = canonical(first) - first.col;
-        let clamps = row => content(row) && row.col + delta < 0;
-        Some(List.exists(rows, ~f=clamps) ? 0 : delta);
-      };
-    List.fold_left(rows, ~init=targets, ~f=(acc, row) => {
-      let target =
-        switch (shift) {
-        | Some(delta) when content(row) => row.col + delta
-        | Some(_) | None => canonical(row)
-        };
-      target == row.col
-        ? Id.Map.remove(acc, row.id)
-        : Id.Map.set(acc, ~key=row.id, ~data=target);
-    });
+      Segment.deep_tile_complete(region)
+        ? None
+        : (
+          switch (List.find(rows, ~f=content)) {
+          | None => None
+          | Some(first) =>
+            let delta = canonical(first) - first.col;
+            let clamps = row => content(row) && row.col + delta < 0;
+            Some(List.exists(rows, ~f=clamps) ? 0 : delta);
+          }
+        );
+    List.fold_left(
+      rows,
+      ~init=targets,
+      ~f=(acc, row) => {
+        let target =
+          switch (shift) {
+          | Some(delta) when content(row) => row.col + delta
+          | Some(_)
+          | None => canonical(row)
+          };
+        target == row.col
+          ? Id.Map.remove(acc, row.id)
+          : Id.Map.set(acc, ~key=row.id, ~data=target);
+      },
+    );
   };
 
 let apply_targets = (z, targets) =>

@@ -122,12 +122,20 @@ let nested_paste = {
 let paste_matches_typing = ((start, finish)) => {
   let pasted = run([Paste(start), Paste(finish)]);
   let typed =
-    Settle.type_text(Token.to_list(start ++ finish), Zipper.init(), ~root=Exp)
+    Settle.type_text(
+      Token.to_list(start ++ finish),
+      Zipper.init(),
+      ~root=Exp,
+    )
     |> Option.value_exn
     |> Test_Editing.perform(~settings, _, [Format(Indent)])
     |> text_of;
   String.equal(pasted, typed)
-  || QCheck.Test.fail_reportf("paste %S differs from typing and indenting %S", pasted, typed);
+  || QCheck.Test.fail_reportf(
+       "paste %S differs from typing and indenting %S",
+       pasted,
+       typed,
+     );
 };
 
 let paste_law =
@@ -135,38 +143,75 @@ let paste_law =
     ~quick=2,
     ~count=40,
     "nested paste agrees with typing and indenting",
-    QCheck.make(~print=QCheck.Print.pair(QCheck.Print.string, QCheck.Print.string), nested_paste),
+    QCheck.make(
+      ~print=QCheck.Print.pair(QCheck.Print.string, QCheck.Print.string),
+      nested_paste,
+    ),
     paste_matches_typing,
   );
 
 let paste_tests = [
   test_case("a pasted closing row belongs to the outer delimiter", `Quick, () =>
-    check(string, "outer closer", "(\n  (\n    let y =\n    1)\n)",
-      run([Paste("(\n("), Paste("\nlet y =\n1)\n)")]))
+    check(
+      string,
+      "outer closer",
+      "(\n  (\n    let y =\n    1)\n)",
+      run([Paste("(\n("), Paste("\nlet y =\n1)\n)")]),
+    )
   ),
-  test_case("a closing line aligns in a whole or split paste", `Quick, () => {
-    let start = "(";
-    let finish = "\nlet y = 1\n)";
-    let expected = "(\n  let y = 1\n)";
-    check(string, "one paste", expected, run([Paste(start ++ finish)]));
-    check(string, "two pastes", expected, run([Paste(start), Paste(finish)]));
-  }),
+  test_case(
+    "a closing line aligns in a whole or split paste",
+    `Quick,
+    () => {
+      let start = "(";
+      let finish = "\nlet y = 1\n)";
+      let expected = "(\n  let y = 1\n)";
+      check(string, "one paste", expected, run([Paste(start ++ finish)]));
+      check(
+        string,
+        "two pastes",
+        expected,
+        run([Paste(start), Paste(finish)]),
+      );
+    },
+  ),
   test_case("an inner zero shift cancels the outer shift", `Quick, () =>
-    check(string, "already aligned", "(\n  (\n    let y =\n    1))",
-      run([Paste("(\n(\n    let y =\n    1"), Paste("))")]))
+    check(
+      string,
+      "already aligned",
+      "(\n  (\n    let y =\n    1))",
+      run([Paste("(\n(\n    let y =\n    1"), Paste("))")]),
+    )
   ),
   test_case("comment offsets include pasted closing shards", `Quick, () =>
-    check(string, "both rows at column twelve", "let x = (1) # foo\n            bar # in x",
-      run([Paste("let x = (1"), Paste(") # foo\n  bar # in x")]))
+    check(
+      string,
+      "both rows at column twelve",
+      "let x = (1) # foo\n            bar # in x",
+      run([Paste("let x = (1"), Paste(") # foo\n  bar # in x")]),
+    )
   ),
-  test_case("the first pasted comment row starts at the insertion column", `Quick, () => {
-    let start = "let x = ((\"界\"";
-    let finish = ")) # foo\n   bar # in x";
-    let prefix = start ++ ")) ";
-    let expected = prefix ++ "# foo\n" ++ String.make(Token.columns(prefix), ' ') ++ "bar # in x";
-    check(string, "two shards after wide text, reindent off", expected,
-      Test_Editing.perform(Zipper.init(), [Paste(start), Paste(finish)]) |> text_of);
-  }),
+  test_case(
+    "the first pasted comment row starts at the insertion column",
+    `Quick,
+    () => {
+      let start = "let x = ((\"界\"";
+      let finish = ")) # foo\n   bar # in x";
+      let prefix = start ++ ")) ";
+      let expected =
+        prefix
+        ++ "# foo\n"
+        ++ String.make(Token.columns(prefix), ' ')
+        ++ "bar # in x";
+      check(
+        string,
+        "two shards after wide text, reindent off",
+        expected,
+        Test_Editing.perform(Zipper.init(), [Paste(start), Paste(finish)])
+        |> text_of,
+      );
+    },
+  ),
   test_case(
     "pasted flat lines re-indent to target depth (settled)",
     `Quick,

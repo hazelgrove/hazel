@@ -943,13 +943,28 @@ let selective_reindent_tests = [
   //   1 + 1
   // in¦ y|},
   //   ),
-  test_case("completing a function indents its parameter only", `Quick, () => {
-    let settings = {...default_settings, auto_reindent: true};
-    let z = perform(parse_text("fun\nx \nif true then 1"), [move_point(~row=1, ~col=2, ())]);
-    let result = perform(~settings, z, string_to_ltr_actions("->"));
-    check(string, "the unfinished sibling stays flush",
-      "fun\n  x ->¦\nif true then 1", printer(result));
-  }),
+  test_case(
+    "completing a function indents its parameter only",
+    `Quick,
+    () => {
+      let settings = {
+        ...default_settings,
+        auto_reindent: true,
+      };
+      let z =
+        perform(
+          parse_text("fun\nx \nif true then 1"),
+          [move_point(~row=1, ~col=2, ())],
+        );
+      let result = perform(~settings, z, string_to_ltr_actions("->"));
+      check(
+        string,
+        "the unfinished sibling stays flush",
+        "fun\n  x ->¦\nif true then 1",
+        printer(result),
+      );
+    },
+  ),
   /* ================================================================
      NESTED STRUCTURE TESTS
      ================================================================ */

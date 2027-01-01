@@ -413,7 +413,8 @@ let walk_columns =
     | Some((column, fresh)) when fresh(p) =>
       paste := None;
       col := col^ - column;
-    | Some(_) | None => ()
+    | Some(_)
+    | None => ()
     };
     switch (p) {
     | Secondary(w) when Secondary.is_linebreak(w) => col := 0
@@ -440,11 +441,13 @@ let walk_columns =
   col^;
 };
 
-let end_column = seg => walk_columns(~on_comment=(w, _) => Secondary.get_string(w.content), seg);
+let end_column = seg =>
+  walk_columns(~on_comment=(w, _) => Secondary.get_string(w.content), seg);
 
 /* Column of each multiline comment's opening `#` */
 let comment_columns =
-    (~paste: option((int, Piece.t => bool))=?, seg: Segment.t): Id.Map.t(int) => {
+    (~paste: option((int, Piece.t => bool))=?, seg: Segment.t)
+    : Id.Map.t(int) => {
   let cols = ref(Id.Map.empty);
   walk_columns(
     ~paste?,
@@ -453,7 +456,8 @@ let comment_columns =
       cols := Id.Map.set(cols^, ~key=w.id, ~data=col);
       Secondary.get_string(w.content);
     },
-  ) |> ignore;
+  )
+  |> ignore;
   cols^;
 };
 
@@ -475,7 +479,8 @@ let realigned_comments =
       | _ => text
       };
     },
-  ) |> ignore;
+  )
+  |> ignore;
   texts^;
 };
 

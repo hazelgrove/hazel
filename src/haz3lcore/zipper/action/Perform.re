@@ -847,10 +847,7 @@ let reformat =
         ? LocalReformat.follow_pasted_comments(~before=z) : Fn.id;
     (
       z =>
-        z
-        |> comments
-        |> completed
-        |> LocalReformat.go_region(~before_pieces)
+        z |> comments |> completed |> LocalReformat.go_region(~before_pieces)
     );
   /* agent edits funnel pasted code through introduce with indentation
      stripped; re-indent new lines like user Paste */
