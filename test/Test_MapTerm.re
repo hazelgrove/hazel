@@ -932,8 +932,7 @@ let nullary_ap_copy = () => {
     ~f=pattern => {
       let src =
         "type T = + C(()) in let f = fun " ++ pattern ++ " -> 1 in (f, f)";
-      let result =
-        Test_Evaluator_Prelude.(evaluate(elaborate(parse_exp(src))));
+      let result = Test_Evaluator_Prelude.parse_and_evaluate(src);
       let fn = "fun " ++ pattern ++ ":(+ C(())) -> 1";
       Alcotest.check(
         Alcotest.string,
@@ -944,10 +943,8 @@ let nullary_ap_copy = () => {
     },
   );
   let evaluated =
-    Test_Evaluator_Prelude.(
-      evaluate(
-        elaborate(parse_exp("let f = fun x -> (x(), x(())) in (f, f)")),
-      )
+    Test_Evaluator_Prelude.parse_and_evaluate(
+      "let f = fun x -> (x(), x(())) in (f, f)",
     );
   Alcotest.check(
     Alcotest.string,
@@ -958,8 +955,7 @@ let nullary_ap_copy = () => {
 };
 
 let bound_unit = () => {
-  let run = src =>
-    Test_Evaluator_Prelude.(evaluate(elaborate(parse_exp(src))));
+  let run = Test_Evaluator_Prelude.parse_and_evaluate;
   let result = run("let id = fun x -> x in id()");
   Alcotest.check(
     Alcotest.bool,
