@@ -1549,6 +1549,28 @@ let module_casts = () => {
     false,
     Exp.fresh(Module([pending])),
   );
+  /* A module containing a hole or guarded by a signature can still lift
+     into a labeled singleton tuple (a=?). */
+  let prod_a_hole =
+    Typ.temp(
+      Prod([
+        Labeled(
+          IdTagged.IdTag.temp(),
+          Label.temp(Label("a")),
+          Typ.temp(Unknown(Hole(EmptyHole))),
+        ),
+      ]),
+    );
+  let mod_with_hole = Exp.fresh(Module([Mod.fresh(EmptyHole)]));
+  check_cast(~steps=true, Exp.fresh(Asc(mod_with_hole, prod_a_hole)));
+  let guarded_mod =
+    Exp.fresh(
+      Asc(
+        Exp.fresh(Module([member, Mod.fresh(EmptyHole)])),
+        Typ.any_module,
+      ),
+    );
+  check_cast(~steps=true, Exp.fresh(Asc(guarded_mod, prod_a_hole)));
 };
 
 /* Hiding T forgets its definition, but a client still knows how many
@@ -1621,10 +1643,10 @@ let nested_casts = () => {
   check_cast(~steps=false, twice(one, "Bool", "Int"));
   check_cast(~steps=true, twice(one, "(Int, ?)", "(?, Bool)"));
   check_cast(~steps=true, twice(one, "[Int]", "[?]"));
-  check_cast(~steps=false, twice(hole, "[Int]", "[?]"));
+  check_cast(~steps=true, twice(hole, "[Int]", "[?]"));
   check_cast(~steps=true, twice(hole, "[?]", "[Int]"));
   check_cast(~steps=true, twice(hole, "[Int] -> Int", "[?] -> Int"));
-  check_cast(~steps=false, twice(hole, "[?] -> Int", "[Int] -> Int"));
+  check_cast(~steps=true, twice(hole, "[?] -> Int", "[Int] -> Int"));
   check_cast(~steps=false, twice(hole, "(a=Int)", "(?=Int)"));
   check_cast(~steps=true, cast(twice(one, "Bool", "Int"), "Bool"));
   check_cast(~steps=false, cast(twice(hole, "Bool", "Int"), "Bool"));
@@ -1900,6 +1922,14 @@ let tests = (
       ~speed=`Quick,
       ~require_complete=true,
       "let f : Int -> () = fun n -> test if n / 0 == 0 then n == 0 else n == 1 end in f(1)",
+    ),
+    Alcotest.test_case(
+      "a failed cast marks the empty list with its stored type", `Quick, () =>
+      cast_mark(
+        ~expected="[Bool]",
+        ~actual="[Int]",
+        "let xs : [?] = ([] : [Int]) in xs : [Bool]",
+      )
     ),
     Alcotest.test_case(
       "a failed label cast marks the displayed tuple",
