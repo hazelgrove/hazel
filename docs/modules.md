@@ -12,8 +12,8 @@ publish the definition with `type T = Int` or keep it private with `type T`.
 Writing `type T = ?` leaves the definition unknown.
 
 Signatures and labeled tuple types are distinct. For example, `{ let x : Int }`
-and `(x=Int)` are inconsistent. The slides `modules.hz`, `module-signatures.hz`
-and `hidden-types.hz` in `hazel-programs/docs/reference/` give examples.
+and `(x=Int)` are inconsistent. The slides `modules.hz` and `module-signatures.hz`
+in `hazel-programs/docs/reference/` give examples.
 
 ## Modules
 
@@ -168,9 +168,10 @@ line's own binder, and closing never sees it as a free name:
 module M : { let id : a -> a } = { let id = fun x -> x } in M.id@<Int>(1)
 ```
 
-`M.id` has the type `poly a -> a -> a`. A `module` quantifies nothing, neither
-an item nor a line `module N : S(a)`: there `a` is not found, and a polymorphic
-module is written `module N : poly a -> S(a)`. A free name in a `type` line is
+`M.id` has the type `poly a -> a -> a`. In a declaration or definition
+`module N : S(a)`, an unbound `a` is an error. Write
+`module N : poly a -> S(a)` to give `N` a type parameter.
+A free name in a `type` line is
 unbound too, and an item cannot name the type variables of its line (see *Implicit
 quantification* in `parameterized-types.md`).
 
@@ -264,12 +265,15 @@ parameters in parentheses, including on items of another module.
 
 ```hazel
 type Source(a) = { let value : a } in
-module Twice@<a>(X : Source(a)) = { let pair = (X.value, X.value) } in
+module Twice(X : Source(a)) = { let pair = (X.value, X.value) } in
 module One = { let value = 1 } in
 Twice@<Int>(One).pair
 ```
 
-The result is `(1, 1)`. Each group supplies one `typfun` or `fun`.
+The result is `(1, 1)`. A module function quantifies the same names as a
+`let`, including when it is a member. Here `Source(a)` supplies the first use
+of `a`, so the definition means `module Twice@<a>(X : Source(a)) = …`.
+Each group supplies one `typfun` or `fun`.
 A capitalized name such as `X` binds a parameter on a `module` header.
 In an ordinary `fun` pattern a capitalized name means a constructor,
 so use a lowercase name for the same binding when expanding the definition.
@@ -309,6 +313,9 @@ checker marks `t`. A ticket from Red belongs to Red even though the desks
 start at the same number. A second name for `tickets` works too. If the
 function has type parameters, the type arguments also count. For instance,
 when `type N = Int`, `make@<N>(Red).T` and `make@<Int>(Alias).T` agree.
+
+For several arguments, `F(One, Two).T` is the same type whenever each argument
+has the same path in parameter order, including through labels or a name for the tuple.
 
 A path may contain further calls, selections from modules and constants.
 A signature view such as `(Big : Desk)` can explicitly drop extra members.
