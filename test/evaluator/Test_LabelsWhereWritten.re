@@ -80,12 +80,18 @@ let examples = {
       unknowns: false,
       quotations: false,
     });
-  let* (body, target) =
+  let* (body, use, target) =
     oneof_list([
-      ("(1, payload)", "((added=Int), ?)"),
-      ("[payload]", "[(added=?)]"),
-      ("(other=payload)", "(added=?)"),
-      ("(payload, 1)", "(added=?, Int)"),
+      ("1", "subject", "(added=Int)"),
+      (
+        "1",
+        "{ let member : Int = subject; let data = payload }",
+        "{ let member : (added=Int); let data : ? }",
+      ),
+      ("(1, payload)", "subject", "((added=Int), ?)"),
+      ("[payload]", "subject", "[(added=?)]"),
+      ("(other=payload)", "subject", "(added=?)"),
+      ("(payload, 1)", "subject", "(added=?, Int)"),
     ]);
   return((
     Printf.sprintf(
@@ -95,22 +101,25 @@ let examples = {
       value,
       body,
     ),
+    use,
     target,
   ));
 };
 
-let around = ((prefix, target), subject) =>
-  prefix ++ "(0, " ++ subject ++ ") : (kept=Int, " ++ target ++ ")";
+let around = (~hidden=false, (prefix, use, target)) => {
+  let part = hidden ? "(" ++ use ++ " : ?)" : use;
+  prefix ++ "(0, " ++ part ++ ") : (kept=Int, " ++ target ++ ")";
+};
 
 let labels_of_bindings =
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=1,
     ~count=100,
     "A binding gains no labels, with its type known or hidden",
-    QCheck.make(~print=example => around(example, "subject"), examples),
+    QCheck.make(~print=example => around(example), examples),
     example => {
-      let known = observe(around(example, "subject"));
-      let hidden = observe(around(example, "(subject : ?)"));
+      let known = observe(around(example));
+      let hidden = observe(around(~hidden=true, example));
       same_labels(known, hidden);
       no_new_labels(known, hidden);
       true;
