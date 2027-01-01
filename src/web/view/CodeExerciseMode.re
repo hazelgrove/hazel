@@ -246,6 +246,9 @@ module Update = {
         },
       })
     | DeleteBuggyImplementation(i) =>
+      /* Cancel any in-flight batch so replies keyed by the old mutant
+         indices cannot overwrite shifted cells or ride along via supersede. */
+      WorkerClient.cancel();
       let editors =
         CodeExercise.delete_buggy_impl({ eds: model.editors }, i).eds;
       Updated.return({
