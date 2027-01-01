@@ -2554,10 +2554,23 @@ let fun_and_let_invalid_pat = () =>
     )
   );
 
-let string_pattern_markdown = () =>
-  List.iter(["", "a`b", "a``b"], ~f=s =>
-    Alcotest.(check(bool))(s, true, string_pattern(s))
+let string_pattern_markdown = () => {
+  List.iter(
+    ["", "a`b", "a``b", "a\nb", "a\r\nb", "a\\nb", "a\\b"],
+    ~f=s => Alcotest.(check(bool))(Printf.sprintf("%S", s), true, string_pattern(s)),
   );
+  List.iter(
+    [("`a\\nb`", "a\\nb"), ("`a\\\\b`", "a\\\\b")],
+    ~f=((md, expected)) => {
+      let (nodes, _) = ET.mk_translation(~globals, ~inject=_ => (), md);
+      let text =
+        Virtual_dom.Vdom.Node.div(nodes)
+        |> H.unsafe_convert_exn
+        |> H.inner_text;
+      Alcotest.(check(string))(md, expected, text);
+    },
+  );
+};
 
 let op_comparison_example_messages = () => {
   let id = Id.mk_str("c");

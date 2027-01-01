@@ -176,7 +176,7 @@ let gen_string_literal: QCheck.Gen.t(string) =
       string_small_of(
         oneof_weighted([
           (9, char_range('a', 'z')),
-          (1, oneof_list(['`', '*', '_'])),
+          (1, oneof_list(['`', '*', '_', '\n', '\\'])),
         ]),
       );
     let+ extra = nonascii_name_suffix;
