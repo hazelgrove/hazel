@@ -59,15 +59,7 @@ let init =
 
 /* Migrate a refractor from one ID to another (if present) */
 let migrate_refractor = (from_id: Id.t, to_id: Id.t, z: Zipper.t): Zipper.t =>
-  switch (List.Assoc.find(z.refractors.manuals, from_id, ~equal=Id.equal)) {
-  | None => z
-  | Some(entry) =>
-    z
-    |> ZipperBase.update_manuals(
-         List.Assoc.remove(_, from_id, ~equal=Id.equal),
-       )
-    |> ZipperBase.add_manual(~model=entry.model, to_id, entry.kind)
-  };
+  ZipperBase.move_manual(~keep_existing=false, ~from_id, ~to_id, z);
 
 /* A projector stands for the same code, but it is an operand, whatever it
  * shows: what follows the `x : Int` of `x : Int -> Bool` is no type's any

@@ -15,6 +15,8 @@ let update_refractors: (t, Refractor.t => Refractor.t) => t;
 let update_manuals:
   (Refractor.RefractorList.t => Refractor.RefractorList.t, t) => t;
 let add_manual: (~model: string=?, Util.Id.t, ProjectorCore.Kind.t, t) => t;
+let move_manual:
+  (~keep_existing: bool, ~from_id: Util.Id.t, ~to_id: Util.Id.t, t) => t;
 let update_ephemerals: (Refractor.Map.t => Refractor.Map.t, t) => t;
 let update_suppressed: (Util.Id.Map.t(unit) => Util.Id.Map.t(unit), t) => t;
 let update_refractor:

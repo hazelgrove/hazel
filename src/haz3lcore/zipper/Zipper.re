@@ -187,14 +187,9 @@ let joining_probes = (z: t) => {
     } else {
       let live = Id.Set.of_list(Segment.ids(zip(z)));
       List.fold(moves^, ~init=z, ~f=(z, (id, target)) =>
-        switch (List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal)) {
-        | Some(entry) when !Id.Set.mem(live, id) && Id.Set.mem(live, target) =>
-          let z =
-            update_manuals(List.Assoc.remove(_, id, ~equal=Id.equal), z);
-          has_manual(z, target)
-            ? z : add_manual(~model=entry.model, target, entry.kind, z);
-        | _ => z
-        }
+        !Id.Set.mem(live, id) && Id.Set.mem(live, target)
+          ? move_manual(~keep_existing=true, ~from_id=id, ~to_id=target, z)
+          : z
       );
     };
   (joined, restore);
