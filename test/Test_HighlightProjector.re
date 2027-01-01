@@ -71,16 +71,31 @@ let decide = (e: editor, z: Zipper.t): Web.ExplainThis.decision => {
 let asked = (decision): list(Id.t) =>
   Id.Map.keys(fst(Web.ExplainThis.color_map_of(~globals, decision)));
 
-let is_colored = ({ syntax, _ }: editor, id: Id.t): bool =>
-  !
-    List.is_empty(
-      Web.Highlight.color(
-        ~syntax,
-        ~font_metrics=Web.FontMetrics.init,
-        ["highlight"],
-        id,
-      ),
+let is_colored =
+    (~term="", ~projector_rows=?, { syntax, _ }: editor, id: Id.t): bool => {
+  let nodes =
+    Web.Highlight.color(
+      ~syntax,
+      ~font_metrics=Web.FontMetrics.init,
+      ["highlight"],
+      id,
     );
+  if (String.is_prefix(term, ~prefix="^^")) {
+    module H = Virtual_dom_test_helpers.Node_helpers;
+    let view = H.unsafe_convert_exn(Virtual_dom.Vdom.Node.span(nodes));
+    let selector =
+      ".projector-highlight.highlight"
+      ++ (
+        switch (projector_rows) {
+        | None => ""
+        | Some(n) => sprintf("[viewBox$=' %d']", n)
+        }
+      );
+    !List.is_empty(H.select(view, ~selector));
+  } else {
+    !List.is_empty(nodes);
+  };
+};
 
 /* The pieces of terms that are on screen, and the projectors among them */
 let rec shown = (segment: Segment.t): list(Piece.t) =>
@@ -120,24 +135,25 @@ let tile = (token: string, segment: Segment.t): option(Piece.t) =>
     }
   );
 
-let explain = (~caret_on=shown_projector, source: string) => {
+let explain = (~caret_on=shown_projector, ~projector_rows=?, source: string) => {
   let e = editor_of(parse(source));
   let p = Option.value_exn(caret_on(e.syntax.segment));
   decide(e, caret_at(Left, e.z, p))
   |> asked
-  |> List.map(~f=id =>
-       (Test_ExplainThis.canonical_id(e.info_map, id), is_colored(e, id))
-     )
+  |> List.map(~f=id => {
+       let term = Test_ExplainThis.canonical_id(e.info_map, id);
+       (term, is_colored(~term, ~projector_rows?, e, id));
+     })
   |> List.sort(~compare=Poly.compare);
 };
 
-let case = (name, ~caret_on=?, source, expected) =>
+let case = (name, ~caret_on=?, ~projector_rows=?, source, expected) =>
   test_case(name, `Quick, () =>
     check(
       list(pair(string, bool)),
       source,
       expected,
-      explain(~caret_on?, source),
+      explain(~caret_on?, ~projector_rows?, source),
     )
   );
 
@@ -758,6 +774,19 @@ let tests = (
   @ [every_kind, everywhere, inspector_label]
   @ List.map(places, ~f=sidebar_text)
   @ [
+    case(
+      "a card's tint includes its deferred row",
+      ~caret_on=tile("let"),
+      ~projector_rows=2,
+      "let c = ^^card((Spades, Jack)) in c",
+      colored(["^^card((Spades, Jack))", "c", "c"]),
+    ),
+    case(
+      "table seen from outside",
+      ~caret_on=tile("let"),
+      "let t = ^^table([(a=1, b=2), (a=3, b=4)]) in t",
+      colored(["^^table([(a=1, b=2), (a=3, b=4)])", "t", "t"]),
+    ),
     sidebar_at(
       "^^fold(1 + 2)",
       shown_projector,

@@ -462,15 +462,38 @@ let term =
       ~syntax: CachedSyntax.t,
       ~font_metrics: FontMetrics.t,
       ~clip_right: option(Point.t)=None,
+      ~attr=?,
+      tile: Tile.t,
     ) =>
-  term(
-    ~refine_sort,
-    ~term_data=syntax.term_data,
-    ~terms=syntax.terms,
-    ~measured=syntax.measured,
-    ~font_metrics,
-    ~clip_right,
-  );
+  /* A literal's endpoints on separate rows cannot describe a single
+     rectangular shard. Use the outline that follows its text. */
+  if (Option.exists(Tile.single_token(tile), ~f=String.contains(_, '\n'))) {
+    if (Measured.is_laid_out(Tile(tile), syntax.measured)) {
+      let sort = refine_sort(tile.id, Tile.mold(tile).out);
+      Highlight.of_segment(
+        ~attr?,
+        ~measured=syntax.measured,
+        ~shape_map=syntax.shape_map,
+        ~font_metrics,
+        ~shape_init=Some(Convex),
+        ~clss=["indicated", Sort.class_of(sort)],
+        [Tile(tile)],
+      );
+    } else {
+      [];
+    };
+  } else {
+    term(
+      ~refine_sort,
+      ~term_data=syntax.term_data,
+      ~terms=syntax.terms,
+      ~measured=syntax.measured,
+      ~font_metrics,
+      ~clip_right,
+      ~attr?,
+      tile,
+    );
+  };
 
 /* Completion-curtailed extent: an incomplete tile's raw term runs to
    wherever the parse absorbed material, but the semantic reading

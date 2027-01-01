@@ -77,7 +77,14 @@ module MkState:
     let reset_gesture_locals: unit => unit;
     let reset: unit => unit;
     let count_reset_timer: int => unit;
-    let pointerdown: Util.Point.t => unit;
+    let pointerdown:
+      (
+        ~cell:
+          Js_of_ocaml.Js.opt(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)),
+        ~active: bool,
+        Util.Point.t
+      ) =>
+      unit;
     let pointerdown_no_count: Util.Point.t => unit;
     let pointerup: Util.Point.t => unit;
   };
