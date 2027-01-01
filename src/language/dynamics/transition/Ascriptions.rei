@@ -15,9 +15,9 @@ let cast_to_labels: (~fn: DHExp.t, DHExp.t) => option(DHExp.t);
 let view_of: Typ.t => Typ.View.t;
 let head_of: Typ.t => Typ.t;
 
-/* Constructor compatibility, directly after unrolling the first
-   type or remembered by hash. A payload checks its own signature. */
-let unrolled_consistent: (Typ.t, Typ.t) => bool;
+/* Constructor compatibility on the same inputs, directly or remembered
+   by hash. Taking heads first would lose a pending extension. */
+let consistent_directly: (Typ.t, Typ.t) => bool;
 let consistent_by_hash: (Typ.t, Typ.t) => bool;
 
 /* A function under a cast that stays on it, with the argument and result type it

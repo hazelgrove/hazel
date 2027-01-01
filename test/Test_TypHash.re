@@ -297,9 +297,7 @@ let near_miss = (n: int, ty: Typ.t): option(Typ.t) => {
   places == 0 ? None : Some(fst(change(1 + n % places)));
 };
 
-/* consistent_by_hash's question, asked with no memo */
-let consistent_directly = (x, y) =>
-  Ascriptions.unrolled_consistent(x, Ascriptions.head_of(y));
+let consistent_directly = Ascriptions.consistent_directly;
 
 /* An open signature, a projector, an expression literal or unparsed
    binder or label anywhere in the type rules out a structural key.
@@ -592,8 +590,18 @@ let tests = (
               ty_int(),
             ),
           ]);
+        /* Even if a pending extension has an unknown head, filling its
+           label hole can still change the fields. */
+        let pending = t(ProdExtension(named, hole));
         List.iter(
-          [(named, hole), (hole, named), (hole, hole)], ~f=((a, b)) =>
+          [
+            (named, hole),
+            (hole, named),
+            (hole, hole),
+            (pending, named),
+            (named, pending),
+          ],
+          ~f=((a, b)) =>
           check(
             bool,
             Typ.pretty_print(a) ++ " and " ++ Typ.pretty_print(b),
