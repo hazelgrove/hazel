@@ -253,11 +253,7 @@ let define = (name: string, names: names): names => {
   defined: [name, ...names.defined],
 };
 let add_alias = (scope: scope, name: string, t: ty): scope => {
-  /* An alias of the recursive type gives its constructors again, which then
-     hide a module of the name. One in a module, `M1.T`, does not. */
-  let constructors =
-    Poly.equal(t, Numeral) && !String.mem(name, '.') ? ["M", "N"] : [];
-  let scope = hide([name, ...constructors], scope);
+  let scope = hide([name], scope);
   {
     ...scope,
     count: scope.count + 1,

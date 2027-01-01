@@ -51,6 +51,9 @@ let bring_along = (ctx: Ctx.t, x: Var.t): Ctx.t =>
   | None => ctx
   };
 
+let bind_constructors = (ctx, decl: t) =>
+  Typ.bind_constructors(ctx, decl.name, decl.typ);
+
 let bind_params = (ctx, params) =>
   Typ.bind_binders(~skip_base=true, ctx, params);
 
@@ -679,13 +682,11 @@ and sig_item_scopes_in =
           let ctx_after =
             switch (declares) {
             | Some((_, name)) =>
-              bind(
-                ctx,
-                {
-                  ...decl,
-                  name,
-                },
-              )
+              let decl = {
+                ...decl,
+                name,
+              };
+              bind_constructors(bind(ctx, decl), decl);
             | None => ctx
             };
           (
@@ -738,12 +739,3 @@ let read = (~any_kind=?, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
 
 let part = (~any_kind=?, ~known=?, ctx: Ctx.t, ty: Typ.t): Part.t =>
   Part.of_typ(read(~any_kind?, ~known?, ctx, ty));
-
-let bind_constructors = (ctx: Ctx.t, decl: t): Ctx.t =>
-  switch (
-    ConstructorStaticsHelpers.constructors(~disputed=false, ctx, decl.typ)
-  ) {
-  | Some((param_groups, ctrs)) =>
-    Ctx.add_ctrs_with_params(ctx, decl.name, param_groups, ctrs)
-  | None => ctx
-  };

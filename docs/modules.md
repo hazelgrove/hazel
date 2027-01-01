@@ -52,7 +52,8 @@ In `{ let y = theorem t = true in 1 }`, the module exports `y` and the fact `t` 
 ```hazel
 module Shape = { type T = + Circle(Int) + Dot } in
 let s = Shape.Circle(1) in
-let point : Shape.T = Dot in
+type Figure = Shape.T in
+let point : Figure = Dot in
 case s
 | Shape.Circle(n) => n
 | Shape.Dot => 0
@@ -61,10 +62,14 @@ end
 
 A module exports the constructors of each sum in its signature.
 `Shape.Circle` constructs a value and also matches one in a pattern.
-The expected type `Shape.T` tells Hazel where to find a bare `Dot`.
-A local name for the sum, `type Figure = Shape.T`, also brings
-both constructors into scope. A signature that hides `T` hides
-its constructors too.
+The alias `Figure` introduces only the type name. The annotation on
+`point` tells Hazel where to find a bare `Dot`. With no expected type,
+write `Shape.Dot`. A signature that hides `T` hides its constructors too.
+
+Inside a module or signature, a written sum introduces its constructors
+for the items that follow. Outside, the module’s type determines what
+can be selected. For example, `module M = { type T = Shape.T }` offers
+`M.Circle` and `M.Dot` even though its type member is an alias.
 
 A second name for `Shape` has the same constructors, as does
 a path to a result such as `make(A).Circle`. If two sums in the

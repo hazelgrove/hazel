@@ -929,8 +929,8 @@ let tests = [
         `Quick,
         () =>
         check_has(
-          "module M = { type F(a) = + N + C(a); type G = K(F(Int)) + J } in type T = M.G in (K : Bool)",
-          "got inconsistent type M.F(Int) -> T",
+          "module M = { type F(a) = + N + C(a); type G = K(F(Int)) + J } in (M.K : Bool)",
+          "got inconsistent type M.F(Int) -> M.G",
         )
       ),
       /* Matches the cursor inspector's message, without the dropped

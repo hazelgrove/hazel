@@ -2045,8 +2045,8 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           ["L(Rose(Int))"],
           "type L(a) = + Nil + Cons(a, L(a)) in type Rose(a) = + Rose(a, L(Rose(a))) in let r : Rose(Int) = Rose(1, Cons(Rose(2, Nil), Nil)) in r",
         );
-        /* Naming the family again also reintroduces Wrap. Both names
-           and a field that selects it give Wrap the same argument. */
+        /* Both names and a field selecting the family give Wrap the
+           same argument. Its declaring type stays Box. */
         let box = "type Box(t) = + Wrap(t) in type B = Box in ";
         List.iter(
           [
@@ -2058,26 +2058,27 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           ~f=annotation =>
           gets(
             "Wrap",
-            ["Int -> B(Int)"],
+            ["Int -> Box(Int)"],
             box ++ "let x : " ++ annotation ++ " = Wrap(1) in x",
           )
         );
         gets(
           "Wrap",
-          ["Int -> B(Int)"],
+          ["Int -> Box(Int)"],
           box
           ++ "type T(a) = (x=Box(a), y=T(a)..x) in let v : T(Int)..y = Wrap(1) in v",
         );
         /* The type is named otherwise than by the constructors' owner. */
         gets(
           "Leaf",
-          ["T(Int)"],
-          tree
-          ++ "type T = Tree in let t : Tree(Int) = Node(Leaf, 1, Leaf) in t",
+          ["Tree(Int)"],
+          tree ++ "type T = Tree in let t : T(Int) = Node(Leaf, 1, Leaf) in t",
         );
         gets(
           "Leaf",
-          ["T(Int)"],
+          [
+            "(rec Tree -> abs a -> (+ Leaf + Node(Tree(a), a, Tree(a))))(Int)",
+          ],
           "module M = { type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) } in type T = M.Tree in let t : M.Tree(Int) = Node(Leaf, 1, Leaf) in t",
         );
       },
