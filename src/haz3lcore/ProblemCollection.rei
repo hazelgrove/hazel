@@ -39,6 +39,8 @@ let make_problem_context:
     ~syntax: CachedSyntax.t
   ) =>
   problem_context;
+/* What to say of a tile with delimiters missing. */
+let incomplete_description: Tile.t => string;
 let collect_all_problems: problem_context => list(problem);
 type editor_source = {
   statics: CachedStatics.t,
