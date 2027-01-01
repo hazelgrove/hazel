@@ -1,6 +1,57 @@
 open Language;
 open ValueOutline;
 
+/* Peel transparent wrappers without discarding a closure's environment:
+   ExpToSegment substitutes captured bindings from non-empty closures. */
+let rec unwrap = (e: Exp.t): Exp.t =>
+  switch (e.term) {
+  | Parens(inner)
+  | Projector(_, inner)
+  | Filter(_, inner)
+  | Asc(inner, _)
+  | Closure(Environment.Empty, inner) => unwrap(inner)
+  | Closure(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Module(_)
+  | ModuleExp(_) => e
+  };
+
 let rec make =
         (
           ~text,
@@ -8,7 +59,7 @@ let rec make =
           ~show_implicit_quantifiers,
           e,
         ) => {
-  let e = Exp.strip_value_wrappers(e);
+  let e = unwrap(e);
   let value = make(~text, ~print, ~show_implicit_quantifiers);
   let render = e => print(~inline=true, e) |> text;
   let inline = limit =>
@@ -74,17 +125,17 @@ let rec make =
     entries(~opener="[", ~closer="]", ~separator=",", ~child=one, xs)
   | Tuple([_, ..._] as xs) => args("", xs)
   | Ap(Forward, callee, arg) =>
-    switch (Exp.strip_value_wrappers(callee).term) {
+    switch (unwrap(callee).term) {
     | Constructor(name, _)
     | BuiltinFun(name) =>
-      switch (Exp.strip_value_wrappers(arg).term) {
+      switch (unwrap(arg).term) {
       | Tuple([_, ..._] as xs) => args(name, xs)
       | _ => args(name, [Unlabeled(arg)])
       }
     | _ => plain()
     }
   | DeferredAp(callee, xs) =>
-    switch (Exp.strip_value_wrappers(callee).term) {
+    switch (unwrap(callee).term) {
     | Constructor(name, _)
     | BuiltinFun(name) => args(name, xs)
     | _ => plain()

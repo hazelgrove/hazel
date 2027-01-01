@@ -69,9 +69,52 @@ let nested = () => {
   );
 };
 
+let closure_keeps_captured_bindings = () => {
+  module E = IdTagged.FreshGrammar.Exp;
+  let env = Environment.extend(Environment.empty, ("k", E.int(10)));
+  let body = E.bin_op(Int(Plus), E.var("x"), E.var("k"));
+  let fn =
+    E.closure(
+      env,
+      E.fn(IdTagged.FreshGrammar.Pat.var("x"), body, None, None),
+    );
+  let m = E.module_([Mod.fresh(ModVal("f", fn))]);
+  check(
+    list(string),
+    "root closure",
+    ["fun x -> x + 10"],
+    layout(~width=42, ~rows=8, ~folds=no_folds, value(fn)) |> lines,
+  );
+  check(
+    list(string),
+    "module inline",
+    ["{let f = fun x -> x + 10}"],
+    layout(~width=42, ~rows=8, ~folds=no_folds, value(m)) |> lines,
+  );
+  check(
+    list(string),
+    "module expanded",
+    ["{", "let f = fun x -> x + 10", "}"],
+    layout(
+      ~width=42,
+      ~rows=8,
+      ~folds=change(no_folds, "", Open(true)),
+      value(m),
+    )
+    |> lines,
+  );
+};
+
 let tests = (
   "ValueOutline",
-  [test_case("module members open in place", `Quick, nested)]
+  [
+    test_case("module members open in place", `Quick, nested),
+    test_case(
+      "closures keep captured bindings when expanded",
+      `Quick,
+      closure_keeps_captured_bindings,
+    ),
+  ]
   @ QuickAndSlow.law(
       ~quick=6,
       ~count=120,
