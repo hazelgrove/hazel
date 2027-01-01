@@ -2369,11 +2369,7 @@ let settle_reading =
   let molds_alike = (p: Piece.t, q: Piece.t) =>
     switch (p, q) {
     | (Tile(t), Tile(u)) =>
-      phys_equal(t, u)
-      || Id.equal(t.id, u.id)
-      && List.equal(Int.equal, t.shards, u.shards)
-      && (phys_equal(t.form, u.form) || Poly.equal(t.form, u.form))
-      && Sort.equal(t.sort, u.sort)
+      phys_equal(t, u) || Id.equal(t.id, u.id) && Tile.same_header(t, u)
     | (Projector(_), Projector(_)) => true
     | (Tile(_) | Projector(_) | Grout(_) | Secondary(_), _) => false
     };

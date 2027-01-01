@@ -6492,7 +6492,7 @@ let rec strip_synthesized_shards =
          Keep a written break, or the next declaration can fill the
          preceding operand instead of starting a new item. */
       | Some({ present: [], _ }) when Tile.is_semi(t) =>
-        let gap = Piece.Grout(Grout.mk(~id=t.id, Concave));
+        let gap = Piece.mk_grout(~id=t.id, Concave);
         let (acc, rest) =
           !is_exact && starts_line(rest)
             ? hole_ends_line(acc, gap, rest) : ([gap, ...acc], rest);

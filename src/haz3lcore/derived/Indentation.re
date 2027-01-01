@@ -128,14 +128,9 @@ let is_complete_case_rule_with_body = (p: Piece.t): bool =>
 
 /* After a member, return to its own level. The operator gap of
    a missing semicolon can be on either side of the line break. */
-let member_boundary = (prev, next) => {
-  let gap =
-    fun
-    | Piece.Grout({ shape: Concave, _ }) => true
-    | _ => false;
-  Option.exists(prev, ~f=p => Piece.is_semi(p) || gap(p))
-  || Option.exists(next, ~f=gap);
-};
+let member_boundary = (prev, next) =>
+  Option.exists(prev, ~f=p => Piece.is_semi(p) || Segment.item_hole(p))
+  || Option.exists(next, ~f=Segment.item_hole);
 
 /* Linebreaks following these tiles should increment the indent. Basically
  * any non-infix-operator tiles which are concave on the right, except
