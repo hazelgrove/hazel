@@ -944,6 +944,7 @@ let go = (~auto_indent, ~apart, ~keyboard, char, z: t, ~root) => {
         when
           keyboard
           && char == "("
+          && Token.is_comment_delim(fst(Token.split_nth(t, 1)))
           && Token.is_comment(t)
           && !Token.is_block(t) =>
       let* z = insert_inside(~auto_indent, z, "()#", 1, t, ~root);

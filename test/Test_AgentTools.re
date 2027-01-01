@@ -4753,6 +4753,17 @@ let paste_funnel_tests = (
       },
     ),
     test_case(
+      "keywords inside unfinished literals are not binders", `Quick, () =>
+      List.iter(["\"let eval", "`let eval"], ~f=code =>
+        check(
+          option(string),
+          code,
+          None,
+          CompositionGo.Local.PerformUtils.find_reserved_binder(code),
+        )
+      )
+    ),
+    test_case(
       "missing binder before = or -> does not flag body keywords as reserved binders",
       `Quick,
       () =>
@@ -5374,6 +5385,16 @@ let whitespace_normalization_tests = (
           ),
         );
       },
+    ),
+    test_case("a replacement note leaves the original body live", `Quick, () =>
+      check_rendered_exact(
+        "retained body",
+        "let x = 2 # note\nin x",
+        apply_and_render(
+          "let x = 1 in x",
+          Update(Definition, "x", "2 # note\n"),
+        ),
+      )
     ),
     test_case(
       "top-level comment secondaries are preserved",

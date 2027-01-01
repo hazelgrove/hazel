@@ -672,7 +672,12 @@ module Local = {
           oversized ? String.prefix(code, note_bytes) : code,
         );
       let parts = oversized ? List.drop_last_exn(parts) : parts;
-      Form.exposed_tokens(parts)
+      /* The last part can be an unfinished literal containing spaces
+         and keywords. Only runs of code can introduce binders. */
+      List.concat_map(parts, ~f=part =>
+        Token.is_quote_delim(String.prefix(part, 1))
+          ? [part] : Form.exposed_tokens([part])
+      )
       |> List.filter(~f=part => !Token.is_secondary(part) && part != "\r");
     };
 
@@ -859,6 +864,18 @@ module Local = {
           ),
         )
       | None =>
+        /* A trailing note must not absorb a retained token, including a
+           delimiter of the surrounding form. Reuse an existing break. */
+        let rec code_follows = rs =>
+          switch (Relatives.pop(Right, rs)) {
+          | None => false
+          | Some((p, rest)) =>
+            Piece.is_gap(p) || Piece.is_space(p)
+              ? code_follows(rest) : !Piece.is_linebreak(p)
+          };
+        let segment =
+          code_follows(z.relatives)
+            ? Segment.before_close(segment) : segment;
         let kept = EditIdentity.reuse(z.selection.content, segment);
         /* Reused code keeps its own probes. Don't attach submitted
            probes to discarded ids. Projector contents aren't indexed

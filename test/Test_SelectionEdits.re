@@ -79,15 +79,20 @@ let unselecting: list(Action.t) = [
    same operator can have a new extent when an operand changes. */
 let deletion_texts = (before: Zipper.t, remaining) => {
   let comment =
-    Segment.exists_deep(
-      before.selection.content,
-      ~f=
-        fun
-        | Secondary(s) => Secondary.is_comment(s)
-        | Tile(_)
-        | Grout(_)
-        | Projector(_) => false,
-    );
+    Option.exists(List.hd(before.selection.content), ~f=Piece.is_linebreak)
+    && Option.exists(
+         List.last(fst(before.relatives.siblings)),
+         ~f=Piece.ends_line,
+       )
+    || Segment.exists_deep(
+         before.selection.content,
+         ~f=
+           fun
+           | Secondary(s) => Secondary.is_comment(s)
+           | Tile(_)
+           | Grout(_)
+           | Projector(_) => false,
+       );
   let changed = (z: Zipper.t, other) =>
     comment
       ? List.filter(z.refractors.manuals, ~f=((id, _)) =>
@@ -319,6 +324,13 @@ let tests = (
           );
           Alcotest.(check(list(string)))("all deletions", [], faults(z));
         };
+        check(
+          "# c\n1",
+          [Move(End), probe, left, extend(Left, ByChar)],
+          "\n",
+          "# c^^probe(1)",
+          false,
+        );
         check(
           "#(a)#l",
           [

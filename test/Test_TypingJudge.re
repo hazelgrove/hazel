@@ -2169,7 +2169,7 @@ let tests = [
         `Slow,
         "retyping the opener also works after a comment or a line break",
         [
-          "{#c",
+          "{#(c)#",
           "{1;\n",
           "{let a=1\n  ",
           "{module N=1\n  ",

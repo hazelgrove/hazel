@@ -395,10 +395,6 @@ let fix_leading_indentation =
    so whatever moves the row its opening `#` sits on must move the rest
    of the comment by the same amount. Comments are matched by id. */
 
-let is_multiline_comment = (w: Secondary.t): bool =>
-  Secondary.is_comment(w)
-  && String.contains(Secondary.get_string(w.content), '\n');
-
 /* Walk pieces in textual order tracking the column; at each multiline
    comment, on_comment(w, col) gives the text to continue from. A pasted
    shard can have an old id. At the first new piece subtract the actual
@@ -429,7 +425,7 @@ let walk_columns =
     };
     switch (p) {
     | Secondary(w) when Secondary.is_linebreak(w) => col := 0
-    | Secondary(w) when is_multiline_comment(w) =>
+    | Secondary(w) when Piece.is_multiline_comment(p) =>
       advance(on_comment(w, col^))
     | Secondary(w) => col := col^ + Secondary.columns(w)
     | Grout(_)

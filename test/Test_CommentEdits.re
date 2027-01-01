@@ -95,6 +95,66 @@ let toggles = ((text, start, stop, expected)) => {
 };
 
 let cases = [
+  example("deleting another hash keeps the new caret", () => {
+    let z =
+      perform(
+        at("\"##\"", 0, 3),
+        [
+          Insert("#"),
+          Move(Start),
+          Move(Local(Right, ByChar)),
+          del,
+          Insert("x"),
+        ],
+      );
+    check(string, "next key at the deletion", "\"x##\"", source(z));
+  }),
+  example("a new hash scans earlier unfinished blocks once", () => {
+    let text = String.concat(List.init(100, ~f=_ => "#(\n")) ++ "1";
+    let z = perform(load(text), [Move(End)]);
+    let copied = Reassociate.comment_bytes^;
+    let scanned = Language.QuotedText.block_bytes^;
+    let after = perform(z, [Insert("#")]);
+    let bytes = Reassociate.comment_bytes^ - copied;
+    let lookahead = Language.QuotedText.block_bytes^ - scanned;
+    check(string, "typed", text ++ "#", source(after));
+    check(bool, "one input", true, bytes <= String.length(text) + 1);
+    check(bool, "linear scan", true, lookahead <= 3 * String.length(text));
+  }),
+  example("closing a recovered block releases a multiline literal", () =>
+    List.iter(
+      ["\"", "`"],
+      ~f=q => {
+        let z =
+          perform(at("#( " ++ q ++ "\n# " ++ q, 0, 2), [Paste(")#")]);
+        check(
+          list(string),
+          "one literal",
+          ["#()#", " ", q ++ "\n# " ++ q],
+          Test_CommentAgreement.pieces(reading(z)),
+        );
+      },
+    )
+  ),
+  example("delete to the first column inside a multiline literal", () =>
+    List.iter(
+      ["\"", "`"],
+      ~f=q => {
+        let z =
+          perform(at(q ++ "abc\ndef" ++ q, 0, 3), [Destruct(Line(Left))]);
+        check(string, "keep just the opener", q ++ "c\ndef" ++ q, source(z));
+      },
+    )
+  ),
+  example("a keycap is not a block opener", () => {
+    let right = Move(Local(Right, ByChar));
+    let z =
+      perform(
+        parse("1 #️⃣abc"),
+        [Move(Start), right, right, right, Insert("(")],
+      );
+    check(string, "literal parenthesis", "1 #️⃣(abc", source(z));
+  }),
   example("stepping over # cannot undo the deletion of a list hole", () => {
     let text = "[¿] #()#";
     let z =
