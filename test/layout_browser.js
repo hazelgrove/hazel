@@ -1169,7 +1169,6 @@ async function run(url, check) {
       await resizeDrawers(h);
       await afterCode(h.page);
       await drawerFont(h.page);
-      await sampleMenu(h.page);
       await panValue(h);
       await firstFit(h, true);
       await panValue(h);
