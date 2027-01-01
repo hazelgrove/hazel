@@ -165,6 +165,8 @@ let inserts =
     commands,
     ~f=
       fun
+      /* Insert is the literal key in a walk. Every other action goes
+         in the command pool even if it can also insert text. */
       | Insert(_) => true
       | _ => false,
   );
