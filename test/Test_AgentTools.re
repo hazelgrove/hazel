@@ -1260,9 +1260,42 @@ let delete_tests = (
    9. STATIC ERROR REJECTION — edits that introduce type errors
    ============================================================ */
 
+/* Inserting a definition checks its continuation even when the caret
+   lands inside a nested binding. */
+let checks_continuation = ((family, header)) =>
+  test_case(
+    "update_definition checks the continuation of "
+    ++ Form.show_family(family),
+    `Quick,
+    () => {
+      let code = "let a = 1 in a";
+      let replace = (body): Action.Structural.t =>
+        Update(Definition, "a", header ++ body);
+      let tokens = text => List.map(EditingPrelude.tokens_at(text), ~f=snd);
+      check(
+        list(string),
+        "valid continuation",
+        tokens("let a = " ++ header ++ "1 + 1 in a"),
+        tokens(apply_and_render(code, replace("1 + 1"))),
+      );
+      switch (run_agent_action(code, replace("true + 1"))) {
+      | Error(Action.Failure.Composition_action_failure(message)) =>
+        check(
+          bool,
+          "static error",
+          true,
+          String.is_substring(message, ~substring="static error"),
+        )
+      | Error(e) => fail(Action.Failure.show(e))
+      | Ok(z) => fail("accepted " ++ render_zipper(z))
+      };
+    },
+  );
+
 let static_error_tests = (
   "AgentTools.StaticErrorRejection",
-  [
+  List.map(Test_DefForm.def_families, ~f=checks_continuation)
+  @ [
     test_case("update_definition rejects type mismatch", `Quick, () => {
       expect_composition_failure(
         "let a : Int = 1 in a + 1",

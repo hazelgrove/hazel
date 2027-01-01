@@ -644,6 +644,19 @@ let call_positions =
 
 let wrapped_head_tests = [
   call_positions,
+  head_target(
+    ~name=
+      "probing a wrapped head through a deferred application reaches the call",
+    ~fn="f",
+    ~program="let f(x, y) = x + y in ((f)(_, 2))(1)",
+    ~probed=["((f)(_, 2))(1)"],
+  ),
+  head_target(
+    ~name="a deferred application alone has no completed call to probe",
+    ~fn="f",
+    ~program="let f(x, y) = x + y in (f)(_, 2)",
+    ~probed=["f"],
+  ),
   step_through_alias("let f(x) = x", "(g)"),
   step_through_alias("let f = fun x -> x", "^^fold(g)"),
   step_through_alias("let f(x) = x", "g"),

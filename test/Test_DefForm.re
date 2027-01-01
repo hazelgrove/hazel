@@ -60,7 +60,48 @@ let appends_next = ((family, header)) => {
   };
 };
 
+/* A named header can supply a value pattern exactly when its definition
+   is evaluated. Only evaluated headers get a definition probe. */
+let check_header = ((family, header)) => {
+  let e = term_of_string(header ++ "1");
+  let label = Form.show_family(family);
+  let named =
+    List.mem(
+      [Form.Let, Theorem, TypeAlias, ModuleExp],
+      family,
+      ~equal=Form.equal_family,
+    );
+  let evaluated =
+    List.mem([Form.Let, ModuleExp], family, ~equal=Form.equal_family);
+  check(
+    bool,
+    label ++ " binding",
+    named,
+    Option.is_some(DefForm.binding_ids(e)),
+  );
+  Option.iter(DefForm.binding(e), ~f=b =>
+    check(
+      bool,
+      label ++ " value pattern",
+      evaluated,
+      Option.is_some(DefForm.value_pattern(b.binder)),
+    )
+  );
+  let (info, _) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e);
+  check(
+    bool,
+    label ++ " multi-probe",
+    evaluated,
+    ProbePerform.is_definition_form(Exp.rep_id(e), info),
+  );
+};
+
 let cross_check_tests = [
+  test_case(
+    "only value bindings have value patterns and definition probes", `Quick, () =>
+    List.iter(def_families, ~f=check_header)
+  ),
   test_case("each definition retains the appended cell", `Quick, () =>
     List.iter(def_families, ~f=appends_next)
   ),
@@ -126,6 +167,20 @@ let append_exp_tests = {
       },
     );
   [
+    test_case(
+      "a module stays in the first cell when module scope is off",
+      `Quick,
+      () => {
+        let first = term_of_string("module M = {} in 1");
+        let next = term_of_string("42");
+        switch (Web.EditorUtil.append_exp(first, next).term) {
+        | Seq(left, right) =>
+          check(bool, "first module intact", true, Exp.equal(first, left));
+          check(bool, "next cell intact", true, Exp.equal(next, right));
+        | _ => fail("expected a sequence of the two cells")
+        };
+      },
+    ),
     appended_is_def(
       ~name="module prelude scopes over the next part",
       "module M = {let a = 1} in ?",
