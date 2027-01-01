@@ -1188,6 +1188,8 @@ module Law = {
               current := Some(next);
               had_action := false;
               None;
+            /* The wire format allows only headers and actions. Every
+               other S-expression must pass the action decoder. */
             | _ =>
               ignore(Log.Entry.t_of_sexp(item));
               had_action := true;
