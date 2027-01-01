@@ -1037,7 +1037,8 @@ and arguments
       };
     switch (found, project) {
     | (None, Some(f)) => Option.map(TupleEntry.known_label_name(e), ~f)
-    | _ => found
+    | (None, None)
+    | (Some(_), _) => found
     };
   };
   Option.all(Known.with_entries(k, entries, ~f=entry))
