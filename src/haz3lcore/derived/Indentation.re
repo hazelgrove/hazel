@@ -367,19 +367,11 @@ and go_part =
               /* module members: reset to member level, one step inside
                  the braces (their `;` has no `in` to exempt it) */
               | (Some(prev), _) when is_module_semi(prev) => base + 2
-              /* A line starting with a case rule is at the case's level,
-                 whatever precedes it (even a rule with no body yet or
-                 any future piece kind); this rule depends only on
-                 `effective_next`, not on the fixed `(option, option)`
-                 scrutinee `(prev, next)`. */
-              | (None | Some(_), None | Some(_))
-                  when
-                    Option.exists(effective_next, ~f=p =>
-                      Option.exists(
-                        Piece.is_tile(p),
-                        ~f=is_rule_delimiter(~pending),
-                      )
-                    ) => base
+              /* Only the linebreak directly before a rule sets its margin.
+                 Looking through blank lines here would take Enter out of
+                 the previous arm before the user types anything. */
+              | (None | Some(_), Some(Tile(t)))
+                  when is_rule_delimiter(~pending, t) => base
               /* Incomplete case rules (just `|`) shouldn't increment.
                * An incomplete `|` is Concave on right, so would match
                * is_incrementor without this check. */
@@ -389,8 +381,10 @@ and go_part =
               | (Some(prev), _) when is_incrementor(prev) =>
                 prev_is_lb ? level : level + 2
               | (None, _) when not_top => base + 2
-              /* A bar without an arrow keeps Enter's running level. */
-              | (_, Some(p)) when Piece.is_case_rule(p) => level
+              /* Blank lines before a rule and a bar without its arrow
+                 keep the running level, even for a one-line arm. */
+              | (None | Some(_), Some(_))
+                  when Option.exists(effective_next, ~f=Piece.is_case_rule) => level
               /* The last line of a child. With its closer typed, this
                  is the closer's line, at the tile's level (a typed
                  leading delimiter dedents its line). With the closer

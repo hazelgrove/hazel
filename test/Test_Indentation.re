@@ -1594,6 +1594,12 @@ let pending_delimiter_tests = [
     ~typed="\n",
     ~expected="case x\n| A =>\n  1\n  ¦\nend",
   ),
+  typed(
+    ~name="case: continuing an arm above the next rule keeps the body level",
+    ~init="case x\n| A =>\n  1¦\n| B => 2\nend",
+    ~typed="\n+ 2",
+    ~expected="case x\n| A =>\n  1\n  + 2¦\n| B => 2\nend",
+  ),
   /* Slow cases type an entire second rule, checking each incomplete arrow. */
   slow @@
   typed(
