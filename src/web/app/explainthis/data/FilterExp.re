@@ -74,34 +74,6 @@ let pat = exp("pat");
 
 let body = exp("e_body");
 
-let filter_hide_exp = (~act_id: Id.t, ~pat_id: Id.t, ~body_id: Id.t): form => {
-  let hide = exp("hide");
-  let explanation =
-    sprintf(
-      "The stepper will [*skip-over/hide*](%s) the first step of evaluation of any expression that matches the [*pattern*](%s) inside [*body*](%s).",
-      Id.to_string(act_id),
-      Id.to_string(pat_id),
-      Id.to_string(body_id),
-    );
-  let form = [
-    mk_filter([[space(), hide, mk_ap_exp([[pat]]), space()]]),
-    linebreak(),
-    body,
-  ];
-  {
-    id: FilterExp((Eval, One)),
-    syntactic_form: form,
-    colorings: [
-      (Piece.id(hide), act_id),
-      (Piece.id(pat), pat_id),
-      (Piece.id(body), body_id),
-    ],
-    expandable_id: Some((Piece.id(hide), [hide])),
-    explanation,
-    examples: [filter_hide_example],
-  };
-};
-
 let filter_action_exp = (act: Language.FilterAction.t): form => {
   id: FilterAction,
   syntactic_form: [Language.FilterAction.string_of_t(act) |> exp],
@@ -118,90 +90,6 @@ let filter_action_exps = (act: Language.FilterAction.t): group => {
   };
 };
 
-let filter_eval_exp = (~act_id: Id.t, ~pat_id: Id.t, ~body_id: Id.t): form => {
-  let eval = exp("eval");
-  let explanation =
-    sprintf(
-      "The stepper will [*skip-over/eval*](%s) the evaluation of any expression that matches the [*pattern*](%s) inside [*body*](%s).",
-      Id.to_string(act_id),
-      Id.to_string(pat_id),
-      Id.to_string(body_id),
-    );
-  let form = [
-    mk_filter([[space(), eval, mk_ap_exp([[pat]]), space()]]),
-    linebreak(),
-    body,
-  ];
-  {
-    id: FilterExp((Eval, All)),
-    syntactic_form: form,
-    colorings: [
-      (Piece.id(eval), act_id),
-      (Piece.id(pat), pat_id),
-      (Piece.id(body), body_id),
-    ],
-    expandable_id: Some((Piece.id(eval), [eval])),
-    explanation,
-    examples: [filter_eval_example],
-  };
-};
-
-let filter_stop_exp = (~act_id: Id.t, ~pat_id: Id.t, ~body_id: Id.t): form => {
-  let stop = exp("stop");
-  let explanation =
-    sprintf(
-      "The stepper will [*stop*](%s) at any expression that matches the [*pattern*](%s) inside [*body*](%s), and will resume immediately.",
-      Id.to_string(act_id),
-      Id.to_string(pat_id),
-      Id.to_string(body_id),
-    );
-  let form = [
-    mk_filter([[space(), stop, mk_ap_exp([[pat]]), space()]]),
-    linebreak(),
-    body,
-  ];
-  {
-    id: FilterExp((Step, One)),
-    syntactic_form: form,
-    colorings: [
-      (Piece.id(stop), act_id),
-      (Piece.id(pat), pat_id),
-      (Piece.id(body), body_id),
-    ],
-    expandable_id: Some((Piece.id(stop), [stop])),
-    explanation,
-    examples: [filter_stop_example],
-  };
-};
-
-let filter_step_exp = (~act_id: Id.t, ~pat_id: Id.t, ~body_id: Id.t): form => {
-  let step = exp("step");
-  let explanation =
-    sprintf(
-      "The stepper will [*step-through*](%s) at any expression that matches the [*pattern*](%s) inside [*body*](%s), and will resume stepping after evaluating that expression.",
-      Id.to_string(act_id),
-      Id.to_string(pat_id),
-      Id.to_string(body_id),
-    );
-  let form = [
-    mk_filter([[space(), step, mk_ap_exp([[pat]]), space()]]),
-    linebreak(),
-    body,
-  ];
-  {
-    id: FilterExp((Step, All)),
-    syntactic_form: form,
-    colorings: [
-      (Piece.id(step), act_id),
-      (Piece.id(pat), pat_id),
-      (Piece.id(body), body_id),
-    ],
-    expandable_id: Some((Piece.id(step), [step])),
-    explanation,
-    examples: [filter_step_example],
-  };
-};
-
 let filter_exp =
     (
       ~act: Language.FilterAction.t,
@@ -210,10 +98,63 @@ let filter_exp =
       ~body_id: Id.t,
     )
     : group => {
-  let eval_form = filter_eval_exp(~act_id, ~pat_id, ~body_id);
-  let hide_form = filter_hide_exp(~act_id, ~pat_id, ~body_id);
-  let step_form = filter_step_exp(~act_id, ~pat_id, ~body_id);
-  let stop_form = filter_stop_exp(~act_id, ~pat_id, ~body_id);
+  let form = (action: Language.FilterAction.t): form => {
+    let head = exp(Language.FilterAction.string_of_t(action));
+    let explain = message =>
+      sprintf(
+        message,
+        Id.to_string(act_id),
+        Id.to_string(pat_id),
+        Id.to_string(body_id),
+      );
+    let (explanation, example) =
+      switch (action) {
+      | (Eval, One) => (
+          explain(
+            "The stepper will [*skip-over/hide*](%s) the first step of evaluation of any expression that matches the [*pattern*](%s) inside [*body*](%s).",
+          ),
+          filter_hide_example,
+        )
+      | (Eval, All) => (
+          explain(
+            "The stepper will [*skip-over/eval*](%s) the evaluation of any expression that matches the [*pattern*](%s) inside [*body*](%s).",
+          ),
+          filter_eval_example,
+        )
+      | (Step, One) => (
+          explain(
+            "The stepper will [*stop*](%s) at any expression that matches the [*pattern*](%s) inside [*body*](%s), and will resume immediately.",
+          ),
+          filter_stop_example,
+        )
+      | (Step, All) => (
+          explain(
+            "The stepper will [*step-through*](%s) at any expression that matches the [*pattern*](%s) inside [*body*](%s), and will resume stepping after evaluating that expression.",
+          ),
+          filter_step_example,
+        )
+      };
+    {
+      id: FilterExp(action),
+      syntactic_form: [
+        mk_filter([[space(), head, mk_ap_exp([[pat]]), space()]]),
+        linebreak(),
+        body,
+      ],
+      colorings: [
+        (Piece.id(head), act_id),
+        (Piece.id(pat), pat_id),
+        (Piece.id(body), body_id),
+      ],
+      expandable_id: Some((Piece.id(head), [head])),
+      explanation,
+      examples: [example],
+    };
+  };
+  let hide_form = form((Eval, One));
+  let eval_form = form((Eval, All));
+  let stop_form = form((Step, One));
+  let step_form = form((Step, All));
   let forms =
     switch (act) {
     | (Eval, All) => [eval_form, hide_form, step_form, stop_form]
