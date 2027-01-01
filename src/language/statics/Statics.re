@@ -420,7 +420,9 @@ let rec ascribes_all_variables = (p: Pat.t): bool =>
    Leave the types of the entries to the context and the binder. */
 let rec tuple_order = (ctx, p: Pat.t, ty: Typ.t): Typ.t => {
   let unknown = Unknown(Internal) |> Typ.temp;
-  switch (Pat.strip_wrappers(p).term) {
+  switch (p.term) {
+  | Parens(p)
+  | Projector(_, p) => tuple_order(ctx, p, ty)
   | Tuple(ps) =>
     switch (MatchedTyp.prod_strict(ctx, ps, TupleEntry.term_claim, ty)) {
     | (ps, Some(fields)) =>
@@ -443,8 +445,20 @@ let rec tuple_order = (ctx, p: Pat.t, ty: Typ.t): Typ.t => {
   | Cons(hd, tl) =>
     let elem = tuple_order(ctx, hd, MatchedTyp.list_tolerant(ctx, ty));
     fixed_typ(ctx, List(elem) |> Typ.temp, tuple_order(ctx, tl, ty));
-  /* An ascription orders its own pattern. */
-  | _ => unknown
+  /* An ascription orders its own pattern; a constructor synthesizes its sum,
+     not its payload's fields; no other pattern holds a tuple. */
+  | Asc(_)
+  | Ap(_)
+  | Var(_)
+  | Wild
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Atom(_)
+  | LabelLit(_)
+  | Qualified(_)
+  | Constructor(_)
+  | TypeParams(_) => unknown
   };
 };
 
