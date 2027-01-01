@@ -106,6 +106,8 @@ let deletes =
     commands,
     ~f=
       fun
+      /* Only Destruct carries the deletion instruction used by the
+         field oracle, even when another command can also remove text. */
       | Destruct(_) => true
       | _ => false,
   );
