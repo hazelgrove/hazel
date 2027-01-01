@@ -930,6 +930,8 @@ let shows_ended_constructors =
     "a result with constructors whose declarations have ended", `Quick, () =>
     List.iter(
       [
+        /* Both the fold and B are printed from the ended declaration. */
+        "(type T=B+^^fold(1) in B)",
         ")) in\nlet card: (+Spades, +Jack) = ^^card((Spades, Jack)) in",
         "let (bad, Result) = (type t = Error(?) + Ok(?) in Ok)(1) in ?",
       ],
