@@ -33,13 +33,27 @@ let rec tile_ids = (seg: Haz3lcore.Segment.t): list(Util.Id.t) =>
     seg,
   );
 
+/* A type alias head and each parameter in the parse own disjoint ids. */
+let separate_parameter_ids = (tp: Language.TPat.t) =>
+  switch (tp.term) {
+  | Param(_, ps) =>
+    let ids = Language.IdTagged.ids(tp);
+    List.for_all(ps, ~f=p =>
+      !
+        List.exists(
+          Language.IdTagged.ids(p),
+          ~f=List.mem(ids, ~equal=Util.Id.equal),
+        )
+    );
+  | _ => true
+  };
+
 /* `terms` has, for each tile's id under which [term] has a term, a term of one
    of the sorts [term] has there: the parse can turn a piece it has registered
    into a term of another sort, as it does with a stray `?` between module
    items. Terms can share an id, as a module's item does that is an
    expression. */
-let terms_have_right_sorts =
-    (~tiles, terms: Haz3lcore.TermMap.t, term: Language.Exp.t): bool => {
+let term_checks = (~tiles, terms: Haz3lcore.TermMap.t, term: Language.Exp.t) => {
   open Language;
   let sort: Any.t => string =
     fun
@@ -55,6 +69,7 @@ let terms_have_right_sorts =
     | MPat(_) => "MPat"
     | Label(_) => "Label"
     | Any(_) => "Any";
+  let distinct = ref(true);
   let sorts = ref(Util.Id.Map.empty);
   let see = (wrap, continue, tm) => {
     List.iter(IdTagged.ids(tm), ~f=id =>
@@ -67,7 +82,11 @@ let terms_have_right_sorts =
       ~f_exp=see(e => Grammar.Exp(e)),
       ~f_pat=see(p => Grammar.Pat(p)),
       ~f_typ=see(t => Grammar.Typ(t)),
-      ~f_tpat=see(tp => Grammar.TPat(tp)),
+      ~f_tpat=
+        (continue, tp) => {
+          distinct := distinct^ && separate_parameter_ids(tp);
+          see(tp => Grammar.TPat(tp), continue, tp);
+        },
       ~f_mod=see(m => Grammar.Mod(m)),
       ~f_sig=see(s => Grammar.Sig(s)),
       ~f_hyp=see(h => Grammar.Hyp(h)),
@@ -75,18 +94,23 @@ let terms_have_right_sorts =
       ~f_label=see(l => Grammar.Label(l)),
       term,
     );
-  Util.Id.Map.for_alli(sorts^, ~f=(~key as id, ~data as sorts) =>
-    switch (Util.Id.Map.find(terms, id)) {
-    /* The walk does not enter judgments. An edit can leave one half of a tile
-       in a judgment and the other outside it, both with the tile's id. */
-    | Some(Drv(_)) =>
-      List.length(List.filter(tiles, ~f=Util.Id.equal(id))) > 1
-    | Some(registered) =>
-      List.mem(sorts, sort(registered), ~equal=String.equal)
-    /* a term the parse built itself, which has no tile */
-    | None => !List.mem(tiles, id, ~equal=Util.Id.equal)
-    }
-  );
+  let right_sorts =
+    Util.Id.Map.for_alli(sorts^, ~f=(~key as id, ~data as sorts) =>
+      switch (Util.Id.Map.find(terms, id)) {
+      /* The walk does not enter judgments. An edit can leave one half of a tile
+         in a judgment and the other outside it, both with the tile's id. */
+      | Some(Drv(_)) =>
+        List.length(List.filter(tiles, ~f=Util.Id.equal(id))) > 1
+      | Some(registered) =>
+        List.mem(sorts, sort(registered), ~equal=String.equal)
+      /* a term the parse built itself, which has no tile */
+      | None => !List.mem(tiles, id, ~equal=Util.Id.equal)
+      }
+    );
+  [
+    ("terms at their sorts", right_sorts),
+    ("separate type parameter ids", distinct^),
+  ];
 };
 
 /* What is wrong with the parse of [seg]: which outputs, ids included, a second
@@ -117,14 +141,11 @@ let parse_faults = (~masks=?, seg: Haz3lcore.Segment.t): list(string) => {
   [
     ("term", Poly.equal(a.term, b.term)),
     ("terms", Poly.equal(a.terms, b.terms)),
-    (
-      "terms at their sorts",
-      terms_have_right_sorts(~tiles=tile_ids(seg), a.terms, a.term),
-    ),
     ("term_data", Poly.equal(a.term_data, b.term_data)),
     ("projectors", Poly.equal(a.projectors, b.projectors)),
     ("projector_list", Poly.equal(a.projector_list, b.projector_list)),
   ]
+  @ term_checks(~tiles=tile_ids(seg), a.terms, a.term)
   @ List.map(Language.Sort.all, ~f=sort =>
       ("skel at " ++ Language.Sort.show(sort), reuse_is_right(sort))
     )
@@ -138,6 +159,7 @@ let programs =
   Array.append(
     Test_RoundtripFuzz.label_programs,
     [|
+      "{ type T(let x = 1) }",
       "{ let x = 1; type T = Int; module M = { let y = 2 }; ?; 1abc }",
       "{ let x = 1 let y = 2 }",
       "{ let x = 1 ? let y = 2 }",
