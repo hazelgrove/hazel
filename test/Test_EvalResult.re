@@ -324,7 +324,12 @@ let test_errors_without_evaluation = () => {
   check(int, "with evaluation", 1, count(on));
   let edited =
     Test_Evaluator_Incremental.replace_int_lit(~from=0, ~to_=1, program);
-  let pending = calculate(~queue_worker=Some(_ => ()), on, edited);
+  let pending =
+    calculate(
+      ~queue_worker=Some(_ => Web.WorkerClient.new_request_id()),
+      on,
+      edited,
+    );
   let timed_out =
     Web.EvalResult.Update.update(
       ~settings=Web.Settings.Model.init,
@@ -332,7 +337,12 @@ let test_errors_without_evaluation = () => {
       pending,
     ).
       model;
-  let failed = calculate(~queue_worker=Some(_ => ()), timed_out, edited);
+  let failed =
+    calculate(
+      ~queue_worker=Some(_ => Web.WorkerClient.new_request_id()),
+      timed_out,
+      edited,
+    );
   let successful = calculate(on, edited);
   check(
     list(int),
@@ -440,7 +450,13 @@ let test_superseded_evaluation = () => {
   let requests = ref([]);
   let calculate =
     calculate(
-      ~queue_worker=Some(request => requests := [request, ...requests^]),
+      ~queue_worker=
+        Some(
+          request => {
+            requests := [request, ...requests^];
+            Web.WorkerClient.new_request_id();
+          },
+        ),
     );
   let update = (model, term, action) =>
     calculate(
@@ -565,7 +581,7 @@ let exercise_timeout = () => {
     Mode.Update.update(~settings, ~schedule_action, action, m).model;
   let answer = (m, send) => {
     let latest = Option.value_exn(WorkerClient.latest_request^);
-    WorkerClient.cancel();
+    WorkerClient.latest_request := None;
     actions := [];
     send(latest.callbacks, latest.request.batch);
     List.fold(List.rev(actions^), ~init=m, ~f=apply)
@@ -759,7 +775,13 @@ let tests = (
         let calculate = (statics, model) =>
           Web.EvalResult.Update.calculate(
             ~settings=CoreSettings.on,
-            ~queue_worker=Some(_ => incr(asked)),
+            ~queue_worker=
+              Some(
+                _ => {
+                  incr(asked);
+                  Web.WorkerClient.new_request_id();
+                },
+              ),
             ~is_edited=true,
             statics,
             model,

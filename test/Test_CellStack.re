@@ -2571,7 +2571,7 @@ let pending_panes = () =>
         CellEditor.Update.calculate(
           ~settings=Language.CoreSettings.on,
           ~is_edited=true,
-          ~queue_worker=Some(_ => ()),
+          ~queue_worker=Some(_ => Web.WorkerClient.new_request_id()),
           ~stitch=Fn.id,
           CellEditor.Model.mk(editor(opened).editor),
         );

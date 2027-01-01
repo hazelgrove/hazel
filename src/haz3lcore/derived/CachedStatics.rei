@@ -26,6 +26,7 @@ let compute_targets:
     ~probe_ids: Language.Id.Map.t(unit)
   ) =>
   Language.Sample.targets;
+let probes_differ: (Zipper.t, t) => bool;
 let probe_ids_of_zipper: Zipper.t => Language.Id.Map.t(unit);
 /* Walks are transient. A frame can keep a walk only for an editor
    it calculated with the same identity, even across deferred edits. */

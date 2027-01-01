@@ -1037,6 +1037,7 @@ module Update = {
       };
 
     | ResetCurrent =>
+      WorkerClient.cancel();
       let scratchpad = List.nth_exn(model.scratchpads, model.current);
       switch (scratchpad.kind) {
       | Code(code) =>
@@ -1097,6 +1098,7 @@ module Update = {
             |> Sexplib.Sexp.of_string
             |> CellEditor.Model.persistent_of_sexp
             |> CellEditor.Model.unpersist(~settings=settings.core);
+          WorkerClient.cancel();
 
           let scratchpads =
             ListUtil.put_nth(
@@ -1146,13 +1148,7 @@ module Update = {
           ~is_edited, ~schedule_refresh=() =>
           schedule_action(RefreshStatics)
         );
-      let worker_request = ref([]);
-      let queue_worker =
-        Some(
-          (req_value: WorkerServer.Request.value) => {
-            worker_request := worker_request^ @ [("", req_value)]
-          },
-        );
+      let requests = EvalRequest.mk();
       let new_ed =
         CellEditor.Update.calculate(
           ~settings,
@@ -1161,33 +1157,18 @@ module Update = {
           ~drawers=true,
           ~is_edited,
           ~statics_mode,
-          ~queue_worker,
+          ~queue_worker=Some(EvalRequest.queue(requests, "")),
           ~stitch=Fn.id,
           editor,
         );
-      let sent = ref(None);
       let dispatch = (_key, action) =>
-        Option.iter(sent^, ~f=id =>
-          schedule_action(CellAction(ResultAction(Answer(id, action))))
-        );
-      EvalRequest.request(worker_request^, ~pos_of_key=Fn.id, ~dispatch);
-      /* A nonempty request installs its id before any callback can run. */
-      let new_ed =
-        if (List.is_empty(worker_request^)) {
-          new_ed;
-        } else {
-          sent :=
-            Option.map(WorkerClient.latest_request^, ~f=req =>
-              req.request.request_id
-            );
-          {
-            ...new_ed,
-            result: {
-              ...new_ed.result,
-              asked: sent^,
-            },
-          };
-        };
+        schedule_action(CellAction(ResultAction(action)));
+      EvalRequest.send(
+        requests,
+        ~pos_of_key=Fn.id,
+        ~asked=_ => new_ed.result.asked,
+        ~dispatch,
+      );
       let new_sp =
         ListUtil.put_nth(
           model.current,

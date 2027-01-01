@@ -109,7 +109,8 @@ let run = (~on=true, ~pending=false, ce) =>
     ~tail_probe=on,
     ~is_edited=true,
     ~statics_mode=Force,
-    ~queue_worker=pending ? Some(_ => ()) : None,
+    ~queue_worker=
+      pending ? Some(_ => Web.WorkerClient.new_request_id()) : None,
     ~stitch=Fn.id,
     ce,
   );

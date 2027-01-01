@@ -168,6 +168,9 @@ let probe_ids_of_zipper = (z: Zipper.t): Id.Map.t(unit) =>
     ()
   );
 
+let probes_differ = (z, statics: t) =>
+  !Id.Map.equal(Unit.equal, probe_ids_of_zipper(z), statics.probe_ids);
+
 /* Checking source against an expected type can supply labels, rearrange
    fields or insert a type abstraction. A value in the result has already
    been elaborated. If a cast failed but that inference hid the error,

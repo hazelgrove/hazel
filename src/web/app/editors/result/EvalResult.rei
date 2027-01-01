@@ -74,6 +74,7 @@ module Model: {
   let latest_incr_eval: t => Language.EvaluatorState.incr_eval;
   let eval_is_pending: t => bool;
   let pending_eval_ids: t => Language.EvalWorklist.t;
+  let takes_answer: (int, t) => bool;
   let get_elaboration: t => option(Language.Exp.t);
   let get_value: t => option(Language.Exp.t);
   let drop_results: t => t;
@@ -87,16 +88,17 @@ module Update: {
     | ProbeStepperAction(StepperView.Update.t)
     | EvalEditorAction(CodeSelectable.Update.t)
     | UpdateResult(Language.ProgramResult.t(Language.ProgramResult.inner))
-    | Answer(int, t)
     | StartStreamingEval
     | MergeStreamingEval(Language.IncrEval.outbox(Language.EvaluatorState.t))
+    /* Each worker action carries the number of the request it answers. */
+    | Answer(int, t)
     | TheoremsAction(Theorems.Update.t);
   let applies_to_read_only: t => bool;
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
   let calculate:
     (
       ~settings: Language.CoreSettings.t,
-      ~queue_worker: option(WorkerServer.Request.value => unit),
+      ~queue_worker: option(WorkerServer.Request.value => int),
       ~result_row: bool=?,
       ~last_expression: option(Language.Id.t)=?,
       ~tail: option(Language.Id.t)=?,

@@ -200,6 +200,13 @@ let has_any = (co_ctx: t, vs: list(Var.t)): bool => {
   List.exists(~f=contains(co_ctx), vs);
 };
 
+/* Sample environments and the incremental cache must agree on which
+   binding sites the free names of an expression refer to. */
+let bindings = (ctx: Ctx.t, co_ctx: t): Binding.s =>
+  List.map(VarMap.to_list(co_ctx.uses), ~f=((name, _)) =>
+    Ctx.binding_of(ctx, name)
+  );
+
 let of_bindings = (bindings: Binding.s): t => {
   uses:
     List.map(

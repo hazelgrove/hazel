@@ -119,10 +119,16 @@ let resolve_pending_probe_cursor =
     )
     : Zipper.t => {
   /* Only probes that still choose the focus can resolve this request.
+     The program drawer can outlive its piece during a deferred check.
      Drop departed ids even if another target is still waiting for samples. */
   let pending_probe_cursor =
     Option.bind(z.refractors.pending_probe_cursor, ~f=ids =>
-      switch (List.filter(ids, ~f=Refractors.chooses_focus(_, z.refractors))) {
+      switch (
+        List.filter(ids, ~f=id =>
+          Refractors.chooses_focus(id, z.refractors)
+          && ProbePerform.live_target(~syntax, id)
+        )
+      ) {
       | [] => None
       | ids => Some(ids)
       }

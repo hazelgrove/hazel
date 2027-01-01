@@ -453,7 +453,7 @@ let check_now =
     statics,
     model,
   );
-let delayed = Some(_ => ());
+let delayed = Some(_ => Web.WorkerClient.new_request_id());
 
 let test_results = (marks, rows) =>
   List.filter_map(flatten(rows), ~f=r =>
@@ -567,7 +567,16 @@ let late = () => {
 let stream = (checked, budget, observe) => {
   let job = ref(None);
   let calculate =
-    check_now(~queue_worker=Some(r => job := Some(r)), checked);
+    check_now(
+      ~queue_worker=
+        Some(
+          r => {
+            job := Some(r);
+            Web.WorkerClient.new_request_id();
+          },
+        ),
+      checked,
+    );
   let update = (m, a) =>
     Eval.Update.update(~settings=Web.Settings.Model.init, a, m).model
     |> calculate;

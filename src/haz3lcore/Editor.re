@@ -347,7 +347,11 @@ module Update = {
        on each key. Turning the drawer off still removes it at once. */
     let on = tail_probe && settings.dynamics;
     let zipper =
-      on && Option.is_some(statics.catch_up)
+      on
+      && Option.is_some(statics.catch_up)
+      /* Changing probes forces an immediate check in CodeWithStatics.
+         Move the tail with them before the check takes its targets. */
+      && !CachedStatics.probes_differ(zipper, statics)
         ? zipper
         : AutoProbePerform.update_tail(
             ~on,

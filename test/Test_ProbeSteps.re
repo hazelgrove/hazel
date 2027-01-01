@@ -486,7 +486,8 @@ let waits = () => {
       shown,
     ).
       model;
-  let waiting = calc(~queue_worker=Some(_ => ()), asked);
+  let waiting =
+    calc(~queue_worker=Some(_ => Web.WorkerClient.new_request_id()), asked);
   let has_steps = (ce: Cell.Model.t) =>
     switch (ce.result.probe_steps) {
     | Some({ exp, _ }) => exp != None

@@ -72,14 +72,25 @@ let check_caret = (z: Zipper.t) => {
 };
 
 /* Every stored probe target still occurs in the code, including under folds. */
-let check_probe_targets = (seen, r: Refractors.t) => {
+let check_probe_targets = (~deferred_probes=?, seen, r: Refractors.t) => {
   let live = (kind, id) =>
     if (!Hashtbl.mem(seen, id)) {
       wrong("ids", "deleted " ++ kind ++ " target", Util.Id.to_string(id));
     };
   List.iter(r.manuals, ~f=((id, _)) => live("manual", id));
   Util.Id.Map.iter_keys(r.multis.ids, ~f=id => live("multi", id));
-  Util.Id.Map.iter_keys(r.multis.ephemerals, ~f=id => live("ephemeral", id));
+  /* Until statics catches up, the program drawer still belongs to the
+     checked program. Only its checked tail may outlive the piece. */
+  Util.Id.Map.iter_keys(r.multis.ephemerals, ~f=id =>
+    if (!(
+          Option.equal(Util.Id.equal, r.tail_target, Some(id))
+          && Option.exists(deferred_probes, ~f=ids =>
+               Util.Id.Map.mem(ids, id)
+             )
+        )) {
+      live("ephemeral", id);
+    }
+  );
   Util.Id.Map.iter_keys(r.multis.suppressed, ~f=id => live("suppressed", id));
   List.iter(r.autoprobe_target, ~f=id => live("autoprobe", id));
   Option.iter(
@@ -111,8 +122,9 @@ let check_segment_ids = (~result=false, segment) =>
     },
   );
 
-let check_ids = (~result=false, z: Zipper.t) =>
+let check_ids = (~deferred_probes=?, ~result=false, z: Zipper.t) =>
   check_probe_targets(
+    ~deferred_probes?,
     check_segment_ids(~result, Zipper.unselect_and_zip(z)),
     z.refractors,
   );

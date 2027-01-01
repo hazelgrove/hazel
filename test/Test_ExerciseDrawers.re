@@ -12,7 +12,7 @@ let answer = () =>
   Option.iter(
     WorkerClient.latest_request^,
     ~f=job => {
-      WorkerClient.cancel();
+      WorkerClient.latest_request := None;
       job.callbacks.on_result(
         List.map(job.request.batch, ~f=((key, request)) =>
           (key, WorkerServer.evaluate_sync(request))

@@ -72,7 +72,7 @@ let answer = (m: History.Model.t): History.Model.t =>
   | Some({ request: { batch, _ }, callbacks, _ }) =>
     callbacks.on_ack(batch);
     let m = act_scheduled(m);
-    WorkerClient.cancel();
+    WorkerClient.latest_request := None;
     callbacks.on_result(
       List.map(batch, ~f=((key, value)) =>
         (key, WorkerServer.evaluate_sync(value))

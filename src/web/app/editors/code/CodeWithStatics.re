@@ -357,13 +357,6 @@ module Update = {
      * it too when there are no statics yet, as in a restored undo entry
      * (History.slim): there is nothing to show meanwhile, so types and errors
      * would blink off. */
-    let probes_differ = (z, statics: CachedStatics.t) =>
-      !
-        Language.Id.Map.equal(
-          (==),
-          CachedStatics.probe_ids_of_zipper(z),
-          statics.probe_ids,
-        );
     /* editor passed as a param so this reads the *new* (post-autoprobe) zipper,
      * not a stale captured one. A recompute first takes the statics the agent
      * tool path OFFERED for this very program (CachedStatics.offered_for),
@@ -405,8 +398,13 @@ module Update = {
       };
     let needs_refresh =
       statics_mode == StaticsMode.Force
+      /* Undoing a non-edit (e.g. a pin) can restore a deferred check
+         after its timer has fired. No further edit will be needed. */
+      || Option.is_some(statics.catch_up)
+      && statics_mode != StaticsMode.Defer
+      && !StaticsDebounce.pending()
       || phys_equal(statics, CachedStatics.empty)
-      || probes_differ(editor.state.zipper, statics)
+      || CachedStatics.probes_differ(editor.state.zipper, statics)
       || is_edited
       && statics_mode != StaticsMode.Defer;
     /* A deferred edit can change external typing context even when this
@@ -455,7 +453,7 @@ module Update = {
      * probe_targets match. Compared against the statics computed above, so
      * this fires only when calculate itself changed the probe set. */
     let statics =
-      probes_differ(editor.state.zipper, statics)
+      CachedStatics.probes_differ(editor.state.zipper, statics)
         ? do_init(~previous=statics, editor) : statics;
 
     /* refresh only statics.targets against the new refractors (cheap; rest of

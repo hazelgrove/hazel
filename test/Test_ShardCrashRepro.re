@@ -829,15 +829,38 @@ let drawer_case = (~passes: int, ~prog: string, msg: string) => {
   };
 };
 
-/* ── THE RED TEST: duplicate-id value through the display path ──────────
- * All synchronous producers tested above freshen correctly, but the field
- * crash proves SOME producer delivers values with repeated ids (stale
- * worker results / adoption / any future producer). The display layer
- * must not die on them: it is a pretty-printer, not an invariant checker.
- * This grafts the same subterm twice into one value (ids shared — exactly
- * what the crash dumps show: out-of-order shards [0,1,2,0,1,2,...]) and
- * requires the display path to survive. RED until ExpToSegment de-dupes
- * repeated tile ids at its public exits. */
+/* A captured value can share a subtree even in one synchronous run.
+   Exercise both the actual probes and the shared value directly. */
+let shared_sample = (source, expected) =>
+  test_case(
+    "shared value in " ++ source,
+    `Quick,
+    () => {
+      let (_, expr, info_map, targets) = parse_with_probes(source);
+      let eval_info =
+        Language.EvalInfo.of_info_map(~probe_all=false, ~targets, info_map);
+      let (_, state) =
+        Language.Evaluator.evaluate(
+          ~eval_info,
+          ~env=Language.Builtins.env_init,
+          expr,
+        );
+      let samples = Language.EvaluatorState.get_probes(state);
+      switch (List.concat(Id.Map.data(samples))) {
+      | [sample] =>
+        check(
+          string,
+          "both occurrences",
+          expected,
+          print_seg(sample_to_seg(sample.value)),
+        );
+        check_sample_values("probe", samples);
+        check_sample_values_drawer("probe", samples);
+      | []
+      | [_, _, ..._] => fail("expected one sample")
+      };
+    },
+  );
 
 let grafted_dup_value = (): Language.Exp.t => {
   /* An if/then/else = a 3-shard tile, matching the field dump's
@@ -886,6 +909,11 @@ let dup_display_case = (msg: string) => {
 };
 
 let drawer_tests = [
+  shared_sample("let x = [1] in ^^probe((x,x))", "([1], [1])"),
+  shared_sample(
+    "let x = if y then 1 else 2 in ^^probe((x,x))",
+    "(if y then 1 else 2, if y then 1 else 2)",
+  ),
   test_case("drawer: recursive walk stuck on free col", `Quick, () =>
     drawer_case(~passes=2, ~prog=rec_stuck_prog, "drawer rec-stuck")
   ),

@@ -375,7 +375,13 @@ module Drawn = {
           Test_Autoprobe.typed_and_waiting(
             ~probe_all,
             ~tail_probe=true,
-            ~queue_worker=Some(_ => incr(sent)),
+            ~queue_worker=
+              Some(
+                _ => {
+                  incr(sent);
+                  Web.WorkerClient.new_request_id();
+                },
+              ),
             "1¦",
             ["+", "2"],
           );
@@ -1331,7 +1337,19 @@ module Replay = {
         );
         /* Undo can restore the same pending page after that result
            has already been consumed. Now it needs another request. */
-        ignore(calc(start));
+        let entry: History.Model.entry = {
+          state: start.current,
+          focus: None,
+        };
+        let back =
+          Test_Undo.apply(
+            {
+              ...shown,
+              undo_stack: [Updated.return(entry)],
+            },
+            Test_Undo.undo,
+          );
+        ignore(calc(back));
         require(
           "a consumed result is no longer queued",
           Option.is_some(WorkerClient.latest_request^),
