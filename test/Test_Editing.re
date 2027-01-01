@@ -3707,7 +3707,7 @@ let edit_unfinished_form = {
         ((form, n, edits)) =>
           QCheck.Iter.map(
             edits => (form, n, edits),
-            QCheck.Shrink.list(edits),
+            EditorKeys.shrink_actions(edits),
           ),
       QCheck.Gen.(
         oneof_list(List.map(unfinished_forms, ~f=fst))

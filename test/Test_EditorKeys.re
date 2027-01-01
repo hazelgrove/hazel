@@ -172,7 +172,13 @@ let editable = ((name, text, edits)) => {
 
 let cases = gen =>
   QCheck.make(
-    ~shrink=QCheck.Shrink.list,
+    ~shrink=
+      QCheck.Shrink.list(~shrink=((name, s, edits)) =>
+        QCheck.Iter.map(
+          smaller => (name, s, smaller),
+          Test_EditSequence.shrink(edits),
+        )
+      ),
     ~print=
       QCheck.Print.list(((name, s, edits)) =>
         Printf.sprintf("%s %S then %s", name, s, show(edits))

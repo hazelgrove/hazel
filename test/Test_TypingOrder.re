@@ -2376,7 +2376,7 @@ let action_sequences = {
       gen_actions(~size), ~print=show, ~shrink=((root, text, actions)) =>
       QCheck.Iter.map(
         smaller => (root, text, smaller),
-        QCheck.Shrink.list(actions),
+        EditorKeys.shrink_actions(actions),
       )
     );
 

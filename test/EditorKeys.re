@@ -262,18 +262,20 @@ let shrink = (~paste, ~of_paste, keys, yield) => {
   QCheck.Shrink.list_elems(pasted, keys, yield);
 };
 
+let shrink_actions =
+  shrink(
+    ~paste=
+      fun
+      | Action.Paste(s) => Some(s)
+      | _ => None,
+    ~of_paste=s =>
+    Action.Paste(s)
+  );
+
 let walk = (~min, ~max, draw) =>
   QCheck.make(
     ~print=QCheck.Print.list(Action.show),
-    ~shrink=
-      shrink(
-        ~paste=
-          fun
-          | Action.Paste(s) => Some(s)
-          | _ => None,
-        ~of_paste=s =>
-        Action.Paste(s)
-      ),
+    ~shrink=shrink_actions,
     QCheck.Gen.(map(List.concat, list_size(int_range(min, max), draw))),
   );
 
