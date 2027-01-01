@@ -442,18 +442,8 @@ let tests = (
               Builtins.ctx_init(Some(Int)),
               e,
             );
-          switch (Id.Map.find_exn(m, Exp.rep_id(e))) {
-          | InfoExp(info) =>
-            Alcotest.(check(bool))(
-              src ++ ": probe_targets non-empty",
-              false,
-              SubexpProbeTargets.equal(
-                info.probe_targets,
-                SubexpProbeTargets.empty,
-              ),
-            )
-          | _ => Alcotest.fail(src)
-          };
+          let info =
+            Option.value_exn(Statics.Map.lookup_exp(Exp.rep_id(e), m));
           /* Targeting the header resolves to the function name. */
           Alcotest.(check(list(string)))(
             src ++ ": target_subterm_ids resolves header to name",
@@ -471,6 +461,20 @@ let tests = (
                 ~info_map=m,
                 ~probe_ids=Id.Map.singleton(probe_id, ()),
               );
+            let spec = Id.Map.find_exn(targets, name_id);
+            Alcotest.(check(bool))(
+              src ++ ": cache tracks the sampled name and its bindings",
+              true,
+              SubexpProbeTargets.equal(
+                info.program.probe_targets,
+                SubexpProbeTargets.add_self(
+                  ~is_probed=true,
+                  ~captures=() => spec.refs,
+                  name_id,
+                  SubexpProbeTargets.empty,
+                ),
+              ),
+            );
             let (_, state) =
               Evaluator.evaluate(
                 ~eval_info=EvalInfo.of_targets(targets),
