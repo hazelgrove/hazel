@@ -482,6 +482,15 @@ let an_application_finds_the_only_fit = ((stem, pos)) => {
     ),
   )
   && suggests_only(
+       fn,
+       Printf.sprintf(
+         "let %s(x : Int) = 1 in let %sQ(x : Int) = true in let y : Int -> Int = %s(_) in y",
+         fn,
+         call,
+         call,
+       ),
+     )
+  && suggests_only(
        name,
        Printf.sprintf(
          "type %s(a) = [a] in type %sQ(a) = abs b -> (a, b) in let y : %s(_)(Int) = ? in y",
@@ -657,6 +666,12 @@ let tests = [
           );
           check_has("type T = + Read(Int) in Reed(1)", "Did you mean Read?");
         },
+      ),
+      test_case("a partial call keeps the expected output", `Quick, () =>
+        says(
+          "let foo(x : Int) = true in let y : Int -> Int = fo(_) in y",
+          "Variable fo is not bound",
+        )
       ),
       test_case(
         "type names fit the written arguments",

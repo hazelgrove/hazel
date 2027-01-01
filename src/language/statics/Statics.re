@@ -267,7 +267,7 @@ type application =
   | Unapplied
   | TypeArgument(Typ.t)
   | Direct(Typ.t, Typ.t)
-  | Deferred(Typ.t);
+  | Deferred(Typ.t, Typ.t);
 
 let directly_applied =
   fun
@@ -283,7 +283,7 @@ let constructor_target = (head, ana) =>
   | Unapplied => ana
   | TypeArgument(target)
   | Direct(target, _)
-  | Deferred(target) => target
+  | Deferred(target, _) => target
   };
 
 /* Resolve the head of C(x) at the constructor declared by the result.
@@ -1137,11 +1137,11 @@ and uexp_to_info_map_core =
          still constrains which spelling could replace that head. */
       ap_result:
         switch (ap_head) {
-        | Direct(_, result) => Some(result)
+        | Direct(_, result)
+        | Deferred(_, result) => Some(result)
         | BeforeDot
         | Unapplied
-        | TypeArgument(_)
-        | Deferred(_) => None
+        | TypeArgument(_) => None
         },
       message,
       warnings,
@@ -4064,8 +4064,11 @@ and uexp_to_info_map_core =
       let custom_statics = custom_statics_of_head(ctx, fn);
 
       let (fn_ana, lookup) = fn_ana(ctx, ana, fn);
+      /* Deferring arguments changes the input of the resulting function
+         but leaves its output the same as the callee's. */
+      let (_, output) = MatchedTyp.arrow_tolerant(ctx, ana);
       let (fn, fn_elab, m) =
-        go(~ana=fn_ana, ~ap_head=Deferred(lookup), fn, m);
+        go(~ana=fn_ana, ~ap_head=Deferred(lookup, output), fn, m);
       let arg_values = List.map(~f=TupleEntry.value, args);
       let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
       /* As for a tuple */

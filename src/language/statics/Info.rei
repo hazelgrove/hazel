@@ -40,7 +40,7 @@ type exp = {
   ctx: Ctx.t,
   typ_ctx: Ctx.t,
   ana: Typ.t,
-  ap_result: option(Typ.t), /* Expected result at the head of a direct call. */
+  ap_result: option(Typ.t), /* Expected output at a direct or partial call. */
   /* For a containing module still being checked. Where this literal
      disagrees with its signature, its type as defined and with those
      members left unknown to the items that follow. */
