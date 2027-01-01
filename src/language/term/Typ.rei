@@ -506,6 +506,10 @@ type names;
    program. See ExpToSegment.Settings.cut_types. */
 let cut_to_show: (~among: list(t)=?, t) => t;
 
+/* A declaration supplied by the printer rather than the author. Bound
+   its written size even if it holds many distinct objects. */
+let cut_restored: t => t;
+
 /* The `…`. What is copied has `?` for it: see CutTypes. */
 let cut_mark: TyVar.t;
 

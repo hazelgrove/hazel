@@ -3461,11 +3461,12 @@ let is_written_within = (limit: int, ty: t): bool => {
 };
 
 /* How many levels of [ty] to show, if it is to be cut. */
-let shown_levels = (ty: t): option(int) => {
+let shown_levels = (~restored=false, ty: t): option(int) => {
   let ty = strip_wrappers(ty);
   let objects = () => size_up_to(~parts=shown_parts, Int.max_value, ty);
   if (is_written_within(max_shown, ty)
-      || is_written_within(max_unfolding * objects(), ty)) {
+      || !restored
+      && is_written_within(max_unfolding * objects(), ty)) {
     None;
   } else {
     /* Ends, as there are more than [max_shown] parts. */
@@ -3497,8 +3498,15 @@ let rec cut_below = (levels: int, ty: t): t => {
   };
 };
 
+let cut_restored = ty =>
+  switch (shown_levels(~restored=true, ty)) {
+  | None => ty
+  | Some(levels) => cut_below(levels, ty)
+  };
+
 let fewest_levels = (tys: list(t)): option(int) =>
-  List.filter_map(tys, ~f=shown_levels) |> List.min_elt(~compare=Int.compare);
+  List.filter_map(tys, ~f=ty => shown_levels(ty))
+  |> List.min_elt(~compare=Int.compare);
 
 /* Given [among], looks at those types once for all that it then cuts. */
 let cut_outer = (~among: list(t)): (t => t) => {
