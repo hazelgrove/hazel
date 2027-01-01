@@ -384,6 +384,27 @@ let complete_member = (~is_ap_head, info_map, id, label: Language.Info.label) =>
     switch (Statics.Map.parent_ci_of(info_map, id)) {
     /* In a pattern only a constructor with a payload can take the argument. */
     | Some(InfoPat(_)) when is_ap_head => Lazy.force(label.labels_to_apply)
+    | Some(InfoExp({ user_term: { term: Dot(owner, _), _ }, _ }))
+        when is_ap_head =>
+      /* A module may export ordinary functions too. Exclude only
+         constructors known to have no payload. */
+      let labels = Lazy.force(label.dot_labels);
+      switch (
+        Statics.Map.lookup_exp(Exp.rep_id(owner), info_map)
+        |> Option.bind(~f=(info: Info.exp) =>
+             Typ.head_sig(label.ctx, info.elab_syn_ty)
+           )
+      ) {
+      | None => labels
+      | Some(s) =>
+        let exported = ConstructorStaticsHelpers.exports(label.ctx, s);
+        let nullary =
+          Set.diff(
+            String.Set.of_list(exported.constructors),
+            String.Set.of_list(exported.with_payload),
+          );
+        List.filter(labels, ~f=name => !Set.mem(nullary, name));
+      };
     | Some(
         InfoTyp({
           ty: { term: Path(Select(carrier, _, _)), _ } as ty,

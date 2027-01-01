@@ -1846,6 +1846,17 @@ let applied_member_tests = (
       ~expect=Some("ram"),
     ),
     tydi_loaded_test(
+      ~name="A qualified constructor expression already has its payload",
+      ~code=
+        "module M = { type T = + Box + Boxed(Int) } in let x : M.T = M.Bo¦(1) in x",
+      ~expect=Some("xed"),
+    ),
+    tydi_loaded_test(
+      ~name="An ordinary module function can still take its argument",
+      ~code="module M = { let double = fun n -> n + n } in M.do¦(1)",
+      ~expect=Some("uble"),
+    ),
+    tydi_loaded_test(
       ~name="A qualified constructor pattern already has its payload",
       ~code=
         "module M = { type T = + Box + Boxed(Int) } in fun x : M.T -> case x | M.Bo¦(n) => n end",
