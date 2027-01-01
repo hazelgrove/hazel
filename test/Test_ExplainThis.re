@@ -2431,6 +2431,7 @@ let markdown_prose = () => {
     "let x : DrvJdmt = ? in x",
     fun
     | Info.InfoTyp({ user_term: { term: DrvQuoteTy(_), _ }, _ }) => true
+    /* Only the quotation type carries this derivation explanation. */
     | _ => false,
     "judgements",
   );
