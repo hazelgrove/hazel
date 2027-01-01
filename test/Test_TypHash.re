@@ -162,9 +162,7 @@ let twin = (ty: Typ.t): Typ.t =>
         },
     ty,
   );
-/* consistent_by_hash's question, asked with no memo */
-let consistent_directly = (x, y) =>
-  Ascriptions.unrolled_consistent(x, Ascriptions.head_of(y));
+let consistent_directly = Ascriptions.consistent_directly;
 
 let remembered_is_direct =
   QCheck_alcotest.to_alcotest(
@@ -340,8 +338,17 @@ let tests = (
               ty_int(),
             ),
           ]);
+        /* Even if a pending extension has an unknown head, filling its
+           label hole can still change the fields. */
+        let pending = t(ProdExtension(named, hole));
         List.iter(
-          [(named, hole), (hole, named), (hole, hole)], ~f=((a, b)) =>
+          [
+            (named, hole),
+            (hole, named),
+            (hole, hole),
+            (pending, named),
+            (named, pending),
+          ], ~f=((a, b)) =>
           check(
             bool,
             Typ.pretty_print(a) ++ " and " ++ Typ.pretty_print(b),
