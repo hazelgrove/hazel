@@ -72,8 +72,8 @@ let not_collapsing = (z: Zipper.t) => {
     };
 };
 
-/* A palette command and its advertised chord are one operation. */
-let chord_runs_command = () => {
+/* The editor must let the configurable shortcut reach the palette. */
+let token_chord_reaches_palette = () => {
   let settings = Settings.Model.init;
   let act = (model, action) =>
     CodeEditable.Update.update(~settings, action, model).model;
@@ -115,22 +115,21 @@ let chord_runs_command = () => {
         shift: Down,
       };
       let model = press(model_of(zipper("foo + hel¦ium")), shift);
-      let copied = (model: CodeEditable.Model.t) =>
-        Test_Editing.copied_text(model.editor.state.zipper);
-      check(string, "palette", selected, copied(choose(model, id)));
+      let chord = {
+        ...shift,
+        alt: Down,
+      };
+      check(
+        bool,
+        "the editor lets the shortcut bubble",
+        true,
+        Poly.equal(CodeEditable.View.dispatch_key(model, chord), Ignore),
+      );
       check(
         string,
-        "keyboard",
+        "palette",
         selected,
-        copied(
-          press(
-            model,
-            {
-              ...shift,
-              alt: Down,
-            },
-          ),
-        ),
+        Test_Editing.copied_text(choose(model, id).editor.state.zipper),
       );
     },
   );
@@ -266,9 +265,9 @@ let tests = (
       },
     ),
     test_case(
-      "the chord of a token selection runs the palette's command",
+      "PC token selection shortcuts reach the palette",
       `Quick,
-      chord_runs_command,
+      token_chord_reaches_palette,
     ),
     test_case(
       "dispatch_key collapses a selected whole buffer on any arrow", `Quick, () => {

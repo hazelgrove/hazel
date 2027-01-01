@@ -166,12 +166,8 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | "ArrowRight" => now(Move(Local(Right, ByToken)))
     | _ => None
     }
-  | { key: D(key), sys: PC, shift: Down, meta: Up, ctrl: Up, alt: Down, _ } =>
-    switch (key) {
-    | "ArrowLeft" => now(Select(Resize(Local(Left, ByToken))))
-    | "ArrowRight" => now(Select(Resize(Local(Right, ByToken))))
-    | _ => None
-    }
+  /* On PC, Alt+Shift+Left/Right must reach the palette so the Shortcuts
+     slide can rebind or clear the token selection commands. */
   | _ => None
   };
 };
