@@ -651,11 +651,12 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
     /* Only a singleton needs the explicit _ to remain a tuple. */
     stuck()
   | Tuple(es) => fields(~vacancies=probe, es)
-  /* Check the function and every supplied field. Only a callable
-     value can wait for the remaining arguments. */
+  /* All supplied fields must finish. Once the slots are known, a
+     callable with a hole in a captured argument is still a function. */
   | DeferredAp(f, es) =>
     let why = both(go(f), fields(~vacancies=true, es));
-    callable(f) ? why : Option.first_some(why, failed);
+    callable(f) && !List.exists(es, ~f=TupleEntry.label_unknown)
+      ? None : Option.first_some(why, failed);
   /* Check the operand first, then the cast rules above. */
   | Asc(v, t) => cast(~require_mark, e, v, t, go(v))
   /* A module runs in order. All the values already bound, and the

@@ -1182,7 +1182,7 @@ let operations_on_any_operands = {
         "(A, 1)",
         "(1, fun x -> x)",
         "fun x -> A",
-        "fun x -> A",
+        "int_plus(_, ?)",
         "fun x -> B(1)",
         "string_length",
         "B",
@@ -1559,6 +1559,20 @@ let operations = () => {
   let wrap = (c, v) => Exp.temp(Ap(Forward, tag(c), v));
   let eq = (x, y) =>
     error(Exp.temp(BinOp(Poly(Equals), x, y)), Incomparable);
+  let partial = arg =>
+    IdTagged.FreshGrammar.Exp.(
+      deferred_ap(builtin_fun("int_plus"), [deferral(InAp), arg])
+    );
+  expect_stop(
+    "unmarked comparison of partial applications",
+    false,
+    Exp.temp(BinOp(Poly(Equals), partial(open_), partial(n(1)))),
+  );
+  expect_stop(
+    "unfinished captured argument",
+    false,
+    eq(partial(div(2)), partial(n(1))),
+  );
   let values = (x, y) =>
     Exp.fresh(
       Module([Mod.fresh(ModVal(x, n(1))), Mod.fresh(ModVal(y, n(2)))]),
@@ -2831,6 +2845,11 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
     holds_of(~speed=`Quick, "(undefined, 1 / 0)"),
     holds_of(~speed=`Quick, "nth([], ?)"),
     holds_of(~speed=`Quick, "nth([], 1 / 0)"),
+    holds_of(~speed=`Quick, "(int_plus(_, ?) : ?) == (int_plus(_, 1) : ?)"),
+    holds_of(
+      ~speed=`Quick,
+      "(int_plus(_, 1 / 0) : ?) == (int_plus(_, 1) : ?)",
+    ),
     holds_of(~speed=`Quick, "let x = undefined in (x, x, 1 / 0)"),
     holds_of("[1 / 0, 2]"),
     holds_of("^^fold(1 / 0)"),
