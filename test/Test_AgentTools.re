@@ -1339,6 +1339,26 @@ let static_error_tests = (
       },
     ),
     test_case(
+      "a replacement needs no named header in the new outline",
+      `Quick,
+      () => {
+        let replace = (header): Action.Structural.t =>
+          Update(BindingClause, "a", header);
+        List.iter(
+          ["1", "let b = 2 in b", "?"],
+          ~f=body => {
+            let code = "let a = 1 in " ++ body;
+            check_rendered(
+              "retains " ++ body,
+              "use Float in " ++ body,
+              apply_and_render(code, replace("use Float in")),
+            );
+            expect_static_error(code, replace("use Bool in"));
+          },
+        );
+      },
+    ),
+    test_case(
       "a clause checks every header up to the preserved continuation",
       `Quick,
       () => {

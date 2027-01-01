@@ -21,7 +21,7 @@ let subtree_of =
         "UNIMPLEMENTED_NODE_TYPE: Only let, theorem, type alias, and module expressions are currently supported as nodes",
       ),
     );
-  let (pat, def, body) =
+  let binding_ids = () =>
     switch (info) {
     | InfoExp({ user_term, _ }) =>
       switch (DefForm.binding_ids(user_term)) {
@@ -45,9 +45,15 @@ let subtree_of =
     };
   let (roots, stop) =
     switch (target) {
-    | Pattern => ([pat], None)
-    | Definition => ([pat, def], None)
-    | Body => ([pat, def, body], None)
+    | Pattern =>
+      let (pat, _, _) = binding_ids();
+      ([pat], None);
+    | Definition =>
+      let (pat, def, _) = binding_ids();
+      ([pat, def], None);
+    | Body =>
+      let (pat, def, body) = binding_ids();
+      ([pat, def, body], None);
     | BindingClause
         when Option.is_some(Option.bind(Info.any_of(before), ~f=Any.is_mod)) =>
       /* Replacement members are siblings. The unchanged members keep their

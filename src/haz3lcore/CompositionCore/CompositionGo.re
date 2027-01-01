@@ -158,23 +158,23 @@ module Local = {
           ~target: Action.Structural.target,
           ~initial_node: node,
           ~initial_info_map: Id.Map.t(Info.t),
-          ~new_node: node,
+          ~new_info: Info.t,
           ~new_info_map: Id.Map.t(Info.t),
         )
         : option(string) => {
       /* Edits may leave obligations elsewhere in the program. Compare
          only the affected parts, in their respective typing contexts. */
-      let errors = (node: node, orig_info_map) =>
+      let errors = (info, orig_info_map) =>
         GeneralTreeUtils.subtree_of(
           ~target,
           ~before=initial_node.info,
           ~initial_info_map,
-          ~info=node.info,
+          ~info,
           ~orig_info_map,
         )
         |> ErrorPrint.all;
-      let initial_errors = errors(initial_node, initial_info_map);
-      let new_errors = errors(new_node, new_info_map);
+      let initial_errors = errors(initial_node.info, initial_info_map);
+      let new_errors = errors(new_info, new_info_map);
       if (List.length(new_errors) > List.length(initial_errors)) {
         Some(
           "Not applying the action you requested as it would have the following static error(s): "
@@ -1200,7 +1200,7 @@ module Local = {
               ~target=Definition,
               ~initial_node,
               ~initial_info_map,
-              ~new_node=binding_node,
+              ~new_info=binding_node.info,
               ~new_info_map,
             )
           ) {
@@ -1270,8 +1270,9 @@ module Local = {
               ~initial_info_map,
               /* Replacing the body preserves the binding tile. The new
                  body may shadow its name or end at a different binding. */
-              ~new_node=
-                HighLevelNodeMap.find(new_node_map, id_of(initial_node)),
+              ~new_info=
+                HighLevelNodeMap.find(new_node_map, id_of(initial_node)).
+                  info,
               ~new_info_map,
             )
           ) {
@@ -1311,7 +1312,7 @@ module Local = {
               ~initial_info_map,
               ~initial_node,
               ~new_info_map,
-              ~new_node,
+              ~new_info=new_node.info,
             )
           ) {
           | Some(e) =>
@@ -1428,16 +1429,28 @@ module Local = {
       | Error(e) => Error(e)
       | Ok(new_z) =>
         let new_info_map = mk_statics(new_z);
-        switch (build(new_z, new_info_map)) {
+        /* A replacement made entirely of unnamed headers can leave the
+           outline empty. Its syntax still bounds the clause check. */
+        let clause =
+          HighLevelNodeMap.nearest_form(new_z, new_info_map, Left)
+          |> Option.filter(~f=info =>
+               Utils.is_module_member(initial_node)
+               || Option.is_some(
+                    Info.any_of(info)
+                    |> Option.bind(~f=Any.is_exp)
+                    |> Option.bind(~f=DefForm.parts),
+                  )
+             );
+        switch (clause) {
         | None => Error(Action.Failure.Cant_derive_local_AST_information)
-        | Some(new_node_map) =>
+        | Some(new_info) =>
           switch (
             PerformUtils.static_error_check(
               ~target=BindingClause,
               ~initial_info_map,
               ~initial_node,
               ~new_info_map,
-              ~new_node=node_of_cursor(new_node_map, new_z, new_info_map),
+              ~new_info,
             )
           ) {
           | Some(e) =>
