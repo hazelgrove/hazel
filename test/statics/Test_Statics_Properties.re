@@ -45,9 +45,6 @@ let qcheck_statics_outputs_closed_signatures =
     }
   });
 
-let statics_of = (~ana=?, exp) =>
-  Statics.mk(~ana?, CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
-
 /* Assert that `violations` finds nothing in the info map `exp` produces. */
 let check_no_violations =
     (
@@ -446,8 +443,11 @@ let qcheck_types_resolved = (~name, ~count) =>
           "x",
           alias("A", Exp.fresh(Theorem(Hyp.fresh(Var("t")), prop, exp))),
         );
-      let (info_map, _) =
-        statics_of(~ana=Typ.fresh(Var(TyVar.of_written("JSON"))), program);
+      let info_map =
+        statics_unchecked(
+          ~ana=Typ.fresh(Var(TyVar.of_written("JSON"))),
+          program,
+        );
       switch (unresolved_types(info_map)) {
       | [] => true
       | unresolved =>
