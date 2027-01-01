@@ -215,7 +215,30 @@ let needs_closing =
     | Sig(Open(_))
     | Path(Call(_))
     | Path(Literal(Int(_))) => true
-    | _ => false
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | Deferral
+    | TypeMember(_)
+    | Var(_)
+    | Parens(_)
+    | Projector(_)
+    | List(_)
+    | ProdProjection(_)
+    | Rec(_)
+    | Poly(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | ProdExtension(_)
+    | Arrow(_)
+    | TypTuple(_)
+    | Prod(_)
+    | Sum(_)
+    | Path(
+        Literal(_) | This | Hidden(_) | Select(_) | Narrow(_) | Instantiate(_),
+      )
+    | Sig(Closed(_)) => false
     }
   );
 let rec argument = (ctx: Ctx.t, input, x) => {
