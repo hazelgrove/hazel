@@ -18,16 +18,48 @@ let coverage_site = info =>
   | _ => `Whole
   };
 
-/* The same relation in reverse for the inspector. */
-let binder_mark = (~info_map, id) =>
-  Option.bind(Statics.Map.parent_ci_of(info_map, id), ~f=owner =>
-    switch (coverage_site(owner)) {
-    | `Binder(binder, mark) when Id.equal(id, binder) => Some(mark)
-    | `Binder(_)
-    | `Header
-    | `Whole => None
-    }
-  );
+/* The same relation in reverse for the inspector, following transparent
+   pattern wrappers (parentheses, projectors and ascriptions) to the
+   binding form. */
+let binder_mark = (~info_map, id) => {
+  let rec go = (seen, current) =>
+    Option.bind(Statics.Map.parent_ci_of(info_map, current), ~f=owner =>
+      switch (coverage_site(owner)) {
+      | `Binder(binder, mark) when Id.equal(current, binder) => Some(mark)
+      | `Binder(_)
+      | `Header
+      | `Whole =>
+        switch (owner) {
+        | InfoPat({
+            user_term:
+              {
+                term: Parens(inner) | Projector(_, inner) | Asc(inner, _),
+                _,
+              },
+            _,
+          })
+            when Id.equal(current, Pat.rep_id(inner)) =>
+          let next = Info.id_of(owner);
+          List.mem(seen, next, ~equal=Id.equal)
+            ? None : go([next, ...seen], next);
+        /* Only transparent single-pattern wrappers share the binder's
+           coverage mark with their inner pattern. */
+        | InfoPat(_)
+        | InfoExp(_)
+        | InfoTyp(_)
+        | InfoDrv(_)
+        | InfoTPat(_)
+        | InfoMod(_)
+        | InfoSig(_)
+        | InfoHyp(_)
+        | InfoMPat(_)
+        | InfoLabel(_)
+        | Secondary(_) => None
+        }
+      }
+    );
+  go([id], id);
+};
 
 /* ERRORSITES.re — where the editor shows what statics marked.
 

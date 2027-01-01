@@ -3803,21 +3803,37 @@ let tests = (
     test_case(
       "the indicated binder keeps its type and explains the missing case",
       `Quick,
-      () =>
-      List.iter(
-        ["fun ¦true -> 1", "let ¦true = true in 1", "{let ¦true = true}"],
-        ~f=code => {
-          let shown = at_caret(code);
-          List.iter(["Bool", "missing pattern", "false"], ~f=substring =>
-            check(
-              bool,
-              code ++ " " ++ shown,
-              true,
-              String.is_substring(shown, ~substring),
-            )
-          );
-        },
-      )
+      () => {
+        List.iter(
+          [
+            "fun ¦true -> 1",
+            "fun (¦true) -> 1",
+            "fun ((¦true)) -> 1",
+            "fun (¦true : Bool) -> 1",
+            "let ¦true = true in 1",
+            "let (¦true) = true in 1",
+            "{let ¦true = true}",
+          ],
+          ~f=code => {
+            let shown = at_caret(code);
+            List.iter(["Bool", "missing pattern", "false"], ~f=substring =>
+              check(
+                bool,
+                code ++ " " ++ shown,
+                true,
+                String.is_substring(shown, ~substring),
+              )
+            );
+          },
+        );
+        let local_error = at_caret("fun (¦true : Int) -> 1");
+        check(
+          bool,
+          "local error preserved over coverage mark: " ++ local_error,
+          false,
+          String.is_substring(local_error, ~substring="missing pattern"),
+        );
+      },
     ),
     /* Closing the parameter before the label's "=" gives two wrappers of
        x one id. Looking for the declaration of x used to go round them. */
