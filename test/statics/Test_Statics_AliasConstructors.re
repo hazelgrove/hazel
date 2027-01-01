@@ -391,6 +391,8 @@ let examples = [
                fun
                | Info.InfoSig({ user_term: { term: SigLet(_), _ }, ctx, _ }) =>
                  Some(ctx)
+               /* Only the fixture's single signature let records the
+                  incoming scope we are sampling. */
                | _ => None,
            )
         |> Option.value_exn;
