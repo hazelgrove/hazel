@@ -411,3 +411,73 @@ let () = {
     - Base: `edit=32,039,098`, `reeval=2,773,927`, `total=34,813,025` (identical across both runs).
     - Head: `edit=32,034,369` (`-4,729`, `-0.015%`), `reeval=2,773,927`, `total=34,808,296` (`-4,729`, `-0.014%`, identical across both runs).
 - **Could not measure**: Nothing left unmeasured for #3744 (note `type-name` did not yet exist in `hazel_bench.re` on base `1914ec3d7c`).
+
+---
+
+## PR #3383 — Coverage checker: share constructor tables by column and collect useful rows once
+
+- **Claim**: Shares constructor tables by column within a pattern-match coverage check and collects useful rows once per submatrix in `Coverage.re`, turning quadratic coverage checking into linear work for `case` expressions over large sum types (`sum type`) and pairs of sum types (`coverage_work`, growing with constructor count `n`).
+- **Commits**:
+  - Merge base with `origin/dev`: `3f2e3abd536a9f3b49b07cca5365ecef1ccbcf82`
+  - PR head: `942eaeba7537343268eab043c3f386d57a303052`
+- **Scratch benchmark (`bench_3383/bench3383.re`, running PR #3383's `coverage_work` on both base and head)**:
+```reason
+open Language;
+
+let take_work = (): float =>
+  Js_of_ocaml.Js.Unsafe.(fun_call(js_expr("takeWork"), [||]));
+
+let coverage_work = n => {
+  let names = List.init(n, i => "C" ++ string_of_int(i));
+  let arg = Some(Typ.temp(Atom(Bool)));
+  let variant = c =>
+    ConstructorMap.Variant(c, ConstructorMap.empty_variant_ann, arg);
+  let sum = Typ.temp(Sum(List.map(variant, names)));
+  let pair = Typ.temp(Prod([Unlabeled(sum), Unlabeled(sum)]));
+  let arms =
+    List.concat_map(
+      c => {
+        open Coverage.Constraint;
+        let arm = b => Tuple([Ap(c, Some(b)), Ap(c, Some(Truth))]);
+        [arm(true_), arm(false_)];
+      },
+      names,
+    );
+  ignore(take_work());
+  ignore(Coverage.check(arms, pair));
+  take_work();
+};
+
+let () = {
+  ignore(coverage_work(2));
+  List.iter(
+    n => Printf.printf("COV N=%d blocks=%.0f\n", n, coverage_work(n)),
+    [4, 8, 16, 32, 64, 128, 256],
+  );
+};
+```
+- **Commands**:
+  - `opam exec --switch=hazel-js-upgrade -- dune build --profile release ./bench/scaling/scaling.bc.js ./bench_3383/bench3383.bc.js ./bench_ord/ord400.bc.js`
+  - `node --stack-size=8192 -r bench/scaling/count_work.js _build/default/bench/scaling/scaling.bc.js --verbose "sum type"` (twice on base, twice on head)
+  - `node --stack-size=8192 -r bench/scaling/count_work.js _build/default/bench_3383/bench3383.bc.js` (twice on base, twice on head)
+  - `node --stack-size=8192 -r bench/scaling/count_work.js _build/default/bench_ord/ord400.bc.js` (twice on base, twice on head)
+- **Results** (run 1 == run 2 on every measurement):
+  - `Coverage.check` on pairs of `n`-constructor sums (`bench3383`, V8 blocks):
+    - `n=4`: `19,104 -> 14,135` (`-26.0%`)
+    - `n=8`: `52,418 -> 31,505` (`-39.9%`)
+    - `n=16`: `151,978 -> 71,663` (`-52.8%`)
+    - `n=32`: `606,082 -> 162,947` (`-73.1%`)
+    - `n=64`: `2,620,056 -> 365,723` (`-86.0%`)
+    - `n=128`: `9,258,731 -> 815,196` (`-91.2%`)
+    - `n=256`: `45,840,001 -> 1,799,318` (`-96.1%`)
+  - `sum type` scaling family (`statics`, V8 blocks):
+    - `n=4`: `131,679 -> 130,466` (`-0.9%`)
+    - `n=8`: `228,986 -> 223,995` (`-2.2%`)
+    - `n=16`: `431,068 -> 420,131` (`-2.5%`)
+    - `n=32`: `902,060 -> 840,344` (`-6.8%`)
+    - `n=64`: `2,096,764 -> 1,768,551` (`-15.7%`, growth fit `n^1.34 -> n^1.14`)
+    - `edit` at `n=64`: `6,344,306 -> 6,015,559` (`-5.2%`)
+  - Ordinary 400-line key (`ord400`):
+    - Base (`3f2e3abd53`): `edit=21,146,445`, `reeval=2,306,601`, `total=23,453,046` (identical across both runs).
+    - Head (`942eaeba75`): `edit=21,146,176` (`-269`), `reeval=2,306,601`, `total=23,452,777` (`-0.001%`, identical across both runs).
+- **Could not measure**: Nothing left unmeasured for #3383.
