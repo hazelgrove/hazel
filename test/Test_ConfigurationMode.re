@@ -774,6 +774,7 @@ let reply_law = {
         && only_title(ct, id, before, after),
       );
       after;
+    /* A title update must leave Configuration active, whatever other modes exist. */
     | _ => fail("reply changed mode")
     };
   };
