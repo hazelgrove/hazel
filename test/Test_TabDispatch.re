@@ -490,13 +490,10 @@ let curated = [
       /* Ordinary closing chips stay local (Next, not One). */
       let ordinary_end = type_string(Zipper.init(), "case x | 1 => 2");
       check(
-        bool,
+        option(testable(Action.pp, Action.equal)),
         "ordinary end chip dispatches Next",
-        true,
-        switch (CompletionQuery.tab_action(ordinary_end)) {
-        | Some(ApplyCompletion(Next)) => true
-        | _ => false
-        },
+        Some(ApplyCompletion(Next)),
+        CompletionQuery.tab_action(ordinary_end),
       );
     },
   ),
