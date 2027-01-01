@@ -1470,6 +1470,14 @@ let operations = () => {
   expect_stop("large power that fits", false, overflow(3, 677455664));
   expect_stop("first power too large", true, overflow(3, 677455665));
   expect_stop("negative base", true, overflow(-3, 1000000000));
+  /* The base fits but its cube would need one more bit than Node
+     allows. Construct only the base, and test the size check directly. */
+  let wide = Bigint.of_zarith_bigint(Z.shift_left(Z.of_int(3), 357913940));
+  Alcotest.(check(bool))(
+    "a cube too large even as an intermediate",
+    true,
+    FinalOps.oversized_power(wide, Bigint.of_int(3)),
+  );
   /* The mark has to say what went wrong, at the operation itself. */
   let marked = (msg, expected, ~marks, e, op) => {
     let (info, _) = StandaloneProgram.statics_and_elab(e);
