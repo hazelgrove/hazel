@@ -82,6 +82,7 @@ let checks_arity = (info, cast: Exp.t) => {
     switch (Exp.strip_wrappers(arg)) {
     | { term: Tuple(entries), _ } =>
       List.exists(entries, ~f=entry => checks(TupleEntry.value(entry)))
+    /* Any non-tuple argument is compared directly with the cast. */
     | arg => phys_equal(arg, cast)
     };
   switch (cast.term) {
@@ -95,6 +96,7 @@ let checks_arity = (info, cast: Exp.t) => {
             fun
             | BadTrivAp(_)
             | BuiltinError(Exactly2Arguments | AtLeast2Arguments) => true
+            /* Only arity marks excuse casts on a call's arguments. */
             | _ => false,
         )
         && checks(arg)
@@ -103,6 +105,7 @@ let checks_arity = (info, cast: Exp.t) => {
       | None => false
       }
     )
+  /* Only an elaboration-inserted ascription is a recovery cast. */
   | _ => false
   };
 };
@@ -1245,6 +1248,7 @@ let free_names = () => {
   | Tuple([Unlabeled(free), Unlabeled({ term: Let(_, _, bound), _ })]) =>
     expect_stop(~info, "the free x", true, free);
     expect_stop(~info, "the bound x beside it", false, bound);
+  /* The parsed program is a 2-tuple; any other form is a test failure. */
   | _ => Alcotest.fail("expected a pair")
   };
 };
@@ -1991,6 +1995,7 @@ let recovery_casts = () => {
           ...pair,
           term: Tuple([left, TupleEntry.map(bad, right)]),
         }
+      /* Every checked program is a 2-tuple; any other form is a test failure. */
       | _ => Alcotest.fail("expected a pair")
       };
     let accepted = (e, ty) =>

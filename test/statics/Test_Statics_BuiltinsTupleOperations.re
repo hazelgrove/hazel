@@ -1001,6 +1001,7 @@ module GroupByLabel = {
             let info =
               Option.value_exn(Statics.Map.lookup_exp(id, statics(call)));
             check(Alcotest.list(mark), text, expected, info.marks);
+          /* Every program constructed above parses as a deferred application. */
           | _ => fail("expected a deferred call")
           };
         };

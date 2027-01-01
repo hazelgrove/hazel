@@ -130,6 +130,7 @@ let parts = (shown: Exp.t, whole: Exp.t): list(part) => {
         put: e => with_(ListConcat(xs, e, ty)),
       },
     ]
+  /* Other value forms have no compound expression parts to compare. */
   | _ => []
   };
 };

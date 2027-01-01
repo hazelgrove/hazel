@@ -58,6 +58,7 @@ let name_free_uses = (info, elab: Exp.t): Exp.t =>
               marked(
                 fun
                 | Free(y) => String.equal(x, y)
+                /* Only Free marks an unbound variable. */
                 | _ => false,
               ) => {
             ...e,
@@ -68,6 +69,7 @@ let name_free_uses = (info, elab: Exp.t): Exp.t =>
               marked(
                 fun
                 | FreeConstructor(d) => String.equal(c, d)
+                /* Only FreeConstructor marks an unbound constructor. */
                 | _ => false,
               ) => {
             ...e,
@@ -577,6 +579,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
       info,
       fun
       | Free(y) => String.equal(x, free_name(y))
+      /* Other marks cannot explain an unbound variable. */
       | _ => false,
     )
       ? Some(Unbound) : stuck()
@@ -585,6 +588,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
       info,
       fun
       | FreeConstructor(d) => String.equal(c, free_name(d))
+      /* Other marks cannot explain an unbound constructor. */
       | _ => false,
     )
       ? Some(Unbound) : stuck()
