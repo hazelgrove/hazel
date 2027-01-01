@@ -45,15 +45,27 @@ let test_results_with = (spec: Tutorial.spec, solution): TestResults.t => {
 };
 
 /* Named from the source text, so that listing the tests parses no lesson. */
+let authored = List.zip_exn(lessons, Tutorialslides.Slides.all);
+
+/* Checking a whole field or garden takes over half a second even when
+   the lesson is read in one pass. Run both versions in the full suite. */
+let lesson_speed =
+  fun
+  | "task-crop-plotter.hzt"
+  | "task-growth-plotter.hzt"
+  | "task-harvest-streak.hzt"
+  | "task-planting-bug.hzt" => `Slow
+  | _ => `Quick;
+
 let solution_cases =
-  List.zip_exn(lessons, Tutorialslides.Slides.all)
+  authored
   |> List.filter(~f=((_, (_, source))) =>
        TutorialText.has_solution(source)
      )
-  |> List.map(~f=((lesson: TutorialText.lesson, _)) =>
+  |> List.map(~f=((lesson: TutorialText.lesson, (file, _))) =>
        test_case(
          lesson.title ++ " @solution passes its tests",
-         `Quick,
+         lesson_speed(file),
          () => {
            let spec = Lazy.force(lesson.spec);
            let results =
@@ -83,14 +95,14 @@ let starter_lessons = [
 ];
 
 let starter_cases =
-  lessons
-  |> List.filter(~f=(lesson: TutorialText.lesson) =>
+  authored
+  |> List.filter(~f=((lesson: TutorialText.lesson, _)) =>
        List.mem(starter_lessons, lesson.title, ~equal=String.equal)
      )
-  |> List.map(~f=(lesson: TutorialText.lesson) =>
+  |> List.map(~f=((lesson: TutorialText.lesson, (file, _))) =>
        test_case(
          lesson.title ++ " starter fails a hidden test",
-         `Quick,
+         lesson_speed(file),
          () => {
            let spec = Lazy.force(lesson.spec);
            let results = test_results_with(spec, spec.your_impl);

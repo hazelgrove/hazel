@@ -51,6 +51,7 @@ let equal_constructor =
 type ordered('a) = t('a);
 
 let equal_ordered = eq => List.equal(equal_constructor(eq));
+
 /* Whether a sum type was written with a leading plus. Only the number of its
    ids says so: that parse has one for each variant, a bare `A + B` one for each
    separator, and an evaluated sum a single one. One variant alone always has
@@ -174,17 +175,8 @@ let meet =
     | _ when List.is_empty(left) && List.is_empty(right) => Some([])
     | _ => None
     };
-  /* Then the payloads, up to the first without a meet. */
-  let+ rev_entries =
-    OptUtil.fold_left_opt(
-      (entries, pair) => {
-        let+ entry = meet_entry(meet, pair);
-        [entry, ...entries];
-      },
-      inter,
-      [],
-    );
-  List.rev_append(rev_entries, unmatched);
+  let+ entries = OptUtil.traverse(meet_entry(meet), inter);
+  entries @ unmatched;
 };
 
 let match_synswitch =
@@ -213,24 +205,37 @@ let match_synswitch =
 };
 
 let equal = (eq: ('a, 'a) => bool, m1: t('a), m2: t('a)) => {
-  switch (venn_regions(same_constructor(eq), m1, m2)) {
-  | (inter, [], []) =>
-    List.for_all(
-      ~f=
-        ((x, y)) =>
-          switch (x, y) {
-          | (Variant(_, _, Some(value1)), Variant(_, _, Some(value2))) =>
-            eq(value1, value2)
-          | (Variant(_, _, None), Variant(_, _, None)) => true
-          | (BadEntry(x), BadEntry(y)) => eq(x, y)
-          | (Variant(_, _, Some(_)), Variant(_, _, None) | BadEntry(_))
-          | (Variant(_, _, None), Variant(_, _, Some(_)) | BadEntry(_))
-          | (BadEntry(_), Variant(_, _, Some(_)) | Variant(_, _, None)) =>
-            false
-          },
-      inter,
-    )
-  | _ => false
+  let equal_entry = (x, y) =>
+    switch (x, y) {
+    | (Variant(_, _, Some(value1)), Variant(_, _, Some(value2))) =>
+      eq(value1, value2)
+    | (Variant(_, _, None), Variant(_, _, None)) => true
+    | (BadEntry(x), BadEntry(y)) => eq(x, y)
+    | (Variant(_, _, Some(_)), Variant(_, _, None) | BadEntry(_))
+    | (Variant(_, _, None), Variant(_, _, Some(_)) | BadEntry(_))
+    | (BadEntry(_), Variant(_, _, Some(_)) | Variant(_, _, None)) => false
+    };
+  let same_name = (x, y) =>
+    switch (x, y) {
+    | (Variant(ctr1, _, _), Variant(ctr2, _, _)) =>
+      Constructor.equal(ctr1, ctr2)
+    | (BadEntry(_), BadEntry(_) | Variant(_))
+    | (Variant(_), BadEntry(_)) => false
+    };
+  /* Most sums compared have the same constructors in the same order, and
+     finding each one's partner is quadratic. The result is the same: only a
+     constructor's first entry counts. */
+  if (List.equal(same_name, m1, m2)) {
+    List.for_alli(List.zip_exn(m1, m2), ~f=(i, (x, y)) =>
+      equal_entry(x, y) || List.exists(List.take(m1, i), ~f=same_name(x))
+    );
+  } else {
+    switch (venn_regions(same_constructor(eq), m1, m2)) {
+    | (inter, [], []) =>
+      List.for_all(inter, ~f=((x, y)) => equal_entry(x, y))
+    | (_, [_, ..._], _)
+    | (_, _, [_, ..._]) => false
+    };
   };
 };
 

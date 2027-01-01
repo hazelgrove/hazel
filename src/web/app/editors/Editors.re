@@ -108,25 +108,36 @@ module Model = {
     | Tutorial(_) => "Tutorial"
     | Exercises(_) => "Exercises";
 
-  /* Viewport culling measures ONE code container (the first cell not opted
-     out via CellEditor ~cull=false) and keeps one row range, so it is only
-     supported when the mode renders a single probe-bearing editor: Code
-     scratchpads and Tutorial (whose instructor-only hidden-tests cell opts
-     out). Drv scratchpads and Exercises render several cells and stay
-     unculled. */
-  let supports_viewport_culling: t => bool =
-    fun
+  /* Whether the page keeps the range of visible rows (globals.live.visible_rows):
+     while automatic probes are on or code waits for evaluation, both of which
+     draw much for each row. The range is measured on ONE code container (the
+     first cell not opted out via CellEditor ~cull=false), so only modes that
+     render a single probe-bearing editor have it: Code scratchpads and
+     Tutorial (whose instructor-only hidden-tests cell opts out). Drv
+     scratchpads and Exercises render several cells and stay unculled. */
+  let tracks_visible_rows = (~settings: Settings.t, model: t): bool => {
+    let tracks = (cell: CellEditor.Model.t) =>
+      !
+        Haz3lcore.AutoProbe.equal(
+          settings.autoprobe_mode,
+          Haz3lcore.AutoProbe.Off,
+        )
+      || !Id.Map.is_empty(EvalResult.Model.pending_eval_ids(cell.result));
+    switch (model) {
     | Scratch(m)
     | Documentation(m) =>
       Option.exists(List.nth(m.scratchpads, m.current), ~f=sp =>
         switch (sp.kind) {
-        | Code(_) => true
+        | Code({ editor, _ }) => tracks(editor)
         | Drv(_) => false
         }
       )
-    | Tutorial(_) => true
+    | Tutorial(m) =>
+      tracks(TutorialsMode.Model.get_current(m).cells.user_impl)
     | Config(_)
-    | Exercises(_) => false;
+    | Exercises(_) => false
+    };
+  };
 
   /* Identity of the editor Page.Update.get_editor returns: stable across
      frames of the same editor, distinct across slides/exercises/modes. For
@@ -225,8 +236,7 @@ module Store = {
       ~settings,
       ~default_names,
       ~default_current,
-    )
-    |> ScratchMode.integrate_share(~settings);
+    );
   };
 
   let load_documentation = (~settings) => {
@@ -243,14 +253,23 @@ module Store = {
     ConfigurationMode.StoreConfig.load()
     |> ConfigurationMode.Model.unpersist(~settings);
 
-  let load = (~settings, ~instructor_mode) => {
-    let has_share_params =
-      Option.is_some(JsUtil.QueryParams.get_param("name"))
-      && Option.is_some(JsUtil.QueryParams.get_param("share"));
+  let has_share = () =>
+    Option.is_some(JsUtil.QueryParams.get_param("share"));
+  let clear_share = () => JsUtil.QueryParams.remove_params(["name", "share"]);
 
-    if (has_share_params) {
-      Model.Scratch(load_scratch(~settings));
-    } else {
+  let load = (~settings, ~instructor_mode) => {
+    /* A link that can be read stays in the address: Main takes it out once
+       the scratchpad it opened is saved. */
+    switch (ScratchMode.read_share()) {
+    | Some((name, text)) =>
+      Model.Scratch(
+        load_scratch(~settings)
+        |> ScratchMode.add_shared(~settings, ~name, ~text),
+      )
+    | None =>
+      if (has_share()) {
+        clear_share();
+      };
       let mode = StoreMode.load();
       switch (mode) {
       | Scratch => Model.Scratch(load_scratch(~settings))
@@ -289,6 +308,14 @@ module Store = {
       ConfigurationMode.StoreConfig.save(ConfigurationMode.Model.persist(m));
     };
   };
+
+  /* Save before removing the link, so even an immediate reload finds
+     the scratchpad it opened. */
+  let link_followed = model =>
+    if (has_share()) {
+      save(model);
+      clear_share();
+    };
 
   /* What leaves the screen is saved. Autosave covers only what is on screen,
      so this runs wherever `to_` replaces `from` there: after each update
@@ -397,6 +424,8 @@ module Update = {
           m,
         );
       Model.Exercises(m');
+    | (Scratch(CellAction(ResultAction(Answer(_, _)))), _) =>
+      model |> return_quiet
     | (Tutorial(_), Exercises(_))
     | (Tutorial(_), Scratch(_))
     | (Tutorial(_), Documentation(_))
@@ -479,7 +508,14 @@ module Update = {
   };
 
   let calculate =
-      (~settings, ~autoprobe_mode, ~is_edited, ~schedule_action, model) => {
+      (
+        ~settings,
+        ~autoprobe_mode,
+        ~tail_probe=false,
+        ~is_edited,
+        ~schedule_action,
+        model,
+      ) => {
     switch (model) {
     | Model.Scratch(m) =>
       Model.Scratch(
@@ -487,6 +523,7 @@ module Update = {
           ~schedule_action=a => schedule_action(Scratch(a)),
           ~settings,
           ~autoprobe_mode,
+          ~tail_probe,
           ~is_edited,
           m,
         ),
@@ -497,6 +534,7 @@ module Update = {
           ~schedule_action=a => schedule_action(Scratch(a)),
           ~settings,
           ~autoprobe_mode,
+          ~tail_probe,
           ~is_edited,
           m,
         ),
@@ -546,7 +584,7 @@ module Selection = {
     | Assistant;
   /* Assistant = user has focus in the sidebar (e.g. agent panel text box) */
 
-  /* Only derivations have cells that an edit can remove. */
+  /* A tree edit can remove a cell, and a new result can remove a drawer. */
   let clamp = (~selection: t, editors: Model.t): t =>
     switch (selection) {
     | Scratch(s) =>

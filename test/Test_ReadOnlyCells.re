@@ -479,6 +479,7 @@ module Probes = {
         },
       ~selected=selected ? Some(MainEditor) : None,
       ~mode,
+      ~lines=true,
       ~locked,
       cell,
     )
@@ -783,6 +784,63 @@ module Probes = {
   /* In a read-only cell, Cut and Paste shortcuts must not touch the system
      clipboard (writing on Cut or prompting for read permission on Paste),
      while Copy still copies the selection. */
+  /* Tab goes to the next problem in a cell one cannot edit. A result has none
+     to go to, and leaves the key to the page. */
+  let tab = () => {
+    let taken = (view: (string => unit) => H.t) => {
+      let done_ = ref([]);
+      let note = what => done_ := [what, ...done_^];
+      let (name, fields) = event(~key="Tab", "onkeydown");
+      let prevented =
+        js(Js_of_ocaml.Js.wrap_callback(() => note("prevented")));
+      view(note)
+      |> H.select_first_exn(~selector=".code-editor")
+      |> H.trigger(
+           ~event_name=name,
+           ~extra_fields=
+             List.Assoc.add(
+               fields,
+               ~equal=String.equal,
+               "preventDefault",
+               prevented,
+             ),
+         );
+      List.sort(done_^, ~compare=String.compare);
+    };
+    let cell = cell();
+    check(
+      strings,
+      "a cell",
+      [CellEditor.Update.show(MainEditor(TAB)), "prevented"],
+      taken(note => view(~mode=ReadOnly, ~did=List.iter(~f=note), cell)),
+    );
+    check(
+      strings,
+      "a result",
+      [],
+      taken(note =>
+        CodeSelectable.View.view(
+          ~globals=Globals.Model.init(~settings, ()),
+          ~signal=_ => Ui_effect.Ignore,
+          ~edit_mode=
+            Editable({
+              inject: a => {
+                note(CodeSelectable.Update.show(a));
+                Ui_effect.Ignore;
+              },
+              escape: _ => Ui_effect.Ignore,
+              take_focus: _ => Ui_effect.Ignore,
+              focus: Some(),
+            }),
+          ~lines=false,
+          ~dynamics=Language.Dynamics.Map.empty,
+          cell.editor,
+        )
+        |> H.unsafe_convert_exn
+      ),
+    );
+  };
+
   let clipboard_shortcuts = () => {
     let writes = ref([]);
     let reads = ref(0);
@@ -907,6 +965,7 @@ module Probes = {
       draws_no_table_controls,
     ),
     test_case("a read-only cell's sample can be copied", `Quick, copies),
+    test_case("Tab stays in a cell and leaves a result", `Quick, tab),
     test_case(
       "a read-only cell's Cut and Paste shortcuts do not touch the clipboard",
       `Quick,
@@ -1376,7 +1435,11 @@ module EveryCell = {
       "takes a proof step",
       proves,
       switch (
-        after(ResultAction(TheoremsAction(TheoremUpdate(0, RemoveStep))))
+        after(
+          ResultAction(
+            TheoremsAction(TheoremUpdate(Id.invalid, RemoveStep)),
+          ),
+        )
       ) {
       | exception Updated.InvalidAction => true
       | _ => false
@@ -1549,7 +1612,7 @@ module Projectors = {
         oneof_list([
           Action.Select(All),
           Select(Term(Current)),
-          Unselect(None),
+          Unselect,
           Copy,
         ]),
       ),

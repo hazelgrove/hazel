@@ -50,7 +50,7 @@ Each watering can gains 50: [300, 230, 100, 250]
 @code
 let garden: [Int] = ¿ in
 let topped = map(
-  garden, 
+  garden,
   ¿
 ) in
 topped
@@ -58,7 +58,7 @@ topped
 @solution
 let garden: [Int] = [250, 180, 50, 200] in
 let topped = map(
-  garden, 
+  garden,
   fun w -> w + 50
 ) in
 topped

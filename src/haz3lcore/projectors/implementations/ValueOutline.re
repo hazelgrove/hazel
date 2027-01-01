@@ -1,7 +1,7 @@
 /* Fold-aware layout of probe sample values in the drawer.
 
-   A value's lists, tuples (labeled or not) and constructor applications are
-   groups. An open group prints like the drawer's pretty-printer: opening
+   A value's lists, tuples (labeled or not), modules and constructor
+   applications are groups. An open group prints like the drawer's pretty-printer: opening
    delimiter on the label line, one item per line, closing delimiter on its
    own line. A folded group prints a summary on the rest of its line.
    Anything else is a leaf, printed flat by the Hazel printer, or
@@ -24,7 +24,8 @@ type kind =
   | List
   | Tuple
   /* the arguments of a constructor or a builtin function */
-  | Ctor(string);
+  | Ctor(string)
+  | Module;
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type step = {
@@ -76,10 +77,11 @@ type node = {
 }
 and shape =
   | Leaf
-  /* at least one item: made by `group` alone */
+  /* at least one item: made by `group_of` alone */
   | Group(kind, array(item))
 and item = {
-  /* as printed: a word that isn't a name is quoted */
+  /* as printed: a word that isn't a name is quoted, and the name of a
+     module's binding comes after its keyword */
   label: option(string),
   node,
 };
@@ -98,7 +100,16 @@ let delims =
   fun
   | List => ("[", "]")
   | Tuple => ("(", ")")
-  | Ctor(name) => (name ++ "(", ")");
+  | Ctor(name) => (name ++ "(", ")")
+  | Module => ("{", "}");
+
+/* What is printed after an item that isn't the last. */
+let separator =
+  fun
+  | List
+  | Tuple
+  | Ctor(_) => ","
+  | Module => ";";
 
 /* A callee that a group's opening delimiter can name. */
 let callee_name = (e: Exp.t): option(string) =>
@@ -109,6 +120,26 @@ let callee_name = (e: Exp.t): option(string) =>
      so its application is a leaf, which shortens as a whole. */
   | _ => None
   };
+
+/* The bindings of a module, each with what is printed before its `=`. */
+let bindings = (items: list(Mod.t)): option(list((string, Var.t, Exp.t))) =>
+  List.map(items, ~f=item =>
+    switch (item.term) {
+    | ModVal(x, e) =>
+      let keyword = Token.is_ctr(x) ? "module " : "let ";
+      Some((keyword ++ x, x, e));
+    /* evaluation stopped before these, so the module is code */
+    | ModLet(_)
+    | ModType(_)
+    | ModExp(_)
+    | ModuleMod(_)
+    | ModRenamed(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => None
+    }
+  )
+  |> Option.all;
 
 /* [e] is a part of the term that the printer prints (printed_term), so that the outline
    shows what the printer prints, by its rules for parentheses: a tuple
@@ -133,7 +164,22 @@ let rec build_printed =
     pretty: None,
   };
   /* `seen` counts the items so far by name. */
-  let item = (through, seen, entry: TupleEntry.t(Exp.t)) => {
+  let named = (through, seen, ~label, ~name, value) => {
+    let nth = Map.find(seen, name) |> Option.value(~default=0);
+    let step = {
+      through,
+      name,
+      nth,
+    };
+    (
+      Map.set(seen, ~key=name, ~data=nth + 1),
+      {
+        label,
+        node: build_printed(u, ~up=[step, ...up], value),
+      },
+    );
+  };
+  let entry = (through, seen, entry: TupleEntry.t(Exp.t)) => {
     let (label, name, value) =
       switch (entry) {
       | Unlabeled(v) => (None, None, v)
@@ -156,35 +202,26 @@ let rec build_printed =
           )
         }
       };
-    let nth = Map.find(seen, name) |> Option.value(~default=0);
-    let step = {
-      through,
-      name,
-      nth,
-    };
-    (
-      Map.set(seen, ~key=name, ~data=nth + 1),
-      {
-        label,
-        node: build_printed(u, ~up=[step, ...up], value),
-      },
-    );
+    named(through, seen, ~label, ~name, value);
   };
+  let binding = (seen, (label, name, value)) =>
+    named(Module, seen, ~label=Some(label), ~name=Some(name), value);
   let unlabeled = List.map(~f=(e): TupleEntry.t(Exp.t) => Unlabeled(e));
   /* Without items there is nothing to open or fold: a leaf. */
-  let group = (kind, es) =>
+  let group_of = (kind, item, items) =>
     mk(
-      List.is_empty(es)
+      List.is_empty(items)
         ? Leaf
         : Group(
             kind,
-            List.fold_map(es, ~init=Map.Poly.empty, ~f=item(kind))
+            List.fold_map(items, ~init=Map.Poly.empty, ~f=item)
             |> snd
             |> Array.of_list,
           ),
     );
+  let group = (kind, es) => group_of(kind, entry(kind), es);
   switch (Exp.term_of(e)) {
-  | ListLit(es) => group(List, unlabeled(es))
+  | ListLit((es, _)) => group(List, unlabeled(es))
   | Parens(inner) =>
     switch (Exp.term_of(inner)) {
     | Tuple([_, ..._] as es) => group(Tuple, es)
@@ -205,15 +242,18 @@ let rec build_printed =
     | Some(name) => group(Ctor(name), args)
     | None => mk(Leaf)
     }
+  | Module(items) =>
+    switch (bindings(items)) {
+    | Some(bindings) => group_of(Module, binding, bindings)
+    | None => mk(Leaf)
+    }
   /* Operands with an operator between them, not items between brackets: an
      indeterminate list or tuple extension prints flat. */
   | Cons(_)
   | ListConcat(_)
   | TupleExtension(_)
-  /* no value has these: a module is elaborated to a labeled tuple */
-  | Module(_)
-  | ModuleExp(_)
   /* the rest have no items; a tuple is handled with what is around it */
+  | ModuleExp(_)
   | Tuple(_)
   | Ap(Reverse, _, _)
   | Invalid(_)
@@ -233,7 +273,6 @@ let rec build_printed =
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -323,7 +362,7 @@ let rec flat_text = (u, n: node): string =>
     let (o, c) = delims(kind);
     o
     ++ String.concat(
-         ~sep=", ",
+         ~sep=separator(kind) ++ " ",
          Array.to_list(items)
          |> List.map(~f=it => prefix(it.label) ++ flat_text(u, it.node)),
        )
@@ -344,7 +383,7 @@ let min_said = 4;
 
 let is_scrap = (n: node, s: string): bool =>
   switch (n.shape) {
-  | Group(Tuple | Ctor(_), _) => false
+  | Group(Tuple | Ctor(_) | Module, _) => false
   | Group(List, _)
   | Leaf =>
     let drop_count = (after_ellipsis: string) =>
@@ -438,7 +477,6 @@ let rec summary = (u, n: node, b: int): string =>
       | Module(_)
       | ModuleExp(_)
       | Theorem(_)
-      | ProofObject(_)
       | Forall(_)
       | DrvQuote(_)
       | MultiHole(_)
@@ -464,6 +502,7 @@ let rec summary = (u, n: node, b: int): string =>
       }
     | Group(kind, items) =>
       let (o, c) = delims(kind);
+      let sep = separator(kind) ++ " ";
       let inner = b - cols(o) - cols(c);
       let all_labeled =
         Array.for_all(items, ~f=(it: item) => Option.is_some(it.label));
@@ -472,10 +511,11 @@ let rec summary = (u, n: node, b: int): string =>
         : o
           ++ (
             switch (kind) {
-            | List => prefix_body(u, items, inner)
-            | Tuple when all_labeled => prefix_body(u, items, inner)
+            | List
+            | Module => prefix_body(u, ~sep, items, inner)
+            | Tuple when all_labeled => prefix_body(u, ~sep, items, inner)
             | Tuple
-            | Ctor(_) => slot_body(u, items, inner)
+            | Ctor(_) => slot_body(u, ~sep, items, inner)
             }
           )
           ++ c;
@@ -483,13 +523,13 @@ let rec summary = (u, n: node, b: int): string =>
   }
 
 /* Whole items in order while they fit, one partial item, then …+N. */
-and prefix_body = (u, items: array(item), b: int): string => {
+and prefix_body = (u, ~sep, items: array(item), b: int): string => {
   let n = Array.length(items);
   let all_labeled =
     Array.for_all(items, ~f=(it: item) => Option.is_some(it.label));
   let rec go = (i: int, shown: list(string)): string =>
     if (i == n) {
-      String.concat(~sep=", ", shown);
+      String.concat(~sep, shown);
     } else {
       let rest = n - i - 1;
       let tail = rest > 0 ? [count_note(rest)] : [];
@@ -505,7 +545,7 @@ and prefix_body = (u, items: array(item), b: int): string => {
         | Some(s) when s != "" && (Option.is_some(it.label) || cols(s) >= 4) =>
           let s =
             Option.is_some(it.label) && is_scrap(it.node, s) ? ellipsis : s;
-          String.concat(~sep=", ", shown @ [pre ++ s] @ tail);
+          String.concat(~sep, shown @ [pre ++ s] @ tail);
         | _ =>
           let rec trim = (shown: list(string)) =>
             switch (shown) {
@@ -521,7 +561,7 @@ and prefix_body = (u, items: array(item), b: int): string => {
           shown == [] && all_labeled
             ? ellipsis
             : join_width(shown @ [note]) <= b
-                ? String.concat(~sep=", ", shown @ [note]) : ellipsis;
+                ? String.concat(~sep, shown @ [note]) : ellipsis;
         };
       };
     };
@@ -530,7 +570,7 @@ and prefix_body = (u, items: array(item), b: int): string => {
 
 /* Positional items (tuples, constructor arguments): every slot first,
    then whole values where they fit, then partial ones. */
-and slot_body = (u, items: array(item), b: int): string => {
+and slot_body = (u, ~sep, items: array(item), b: int): string => {
   let pres = Array.map(items, ~f=(it: item) => prefix(it.label));
   let vals = Array.map(items, ~f=_ => ellipsis);
   let whole = Array.map(items, ~f=_ => false);
@@ -562,7 +602,7 @@ and slot_body = (u, items: array(item), b: int): string => {
       }
     );
     String.concat(
-      ~sep=", ",
+      ~sep,
       Array.to_list(Array.mapi(pres, ~f=(i, p) => p ++ vals[i])),
     );
   };
@@ -764,19 +804,22 @@ let pack =
 };
 
 /* [seg] with the suffix, which is part of its last line, wherever that ends. */
-let with_suffix = (seg: Segment.t, suffix: string): Segment.t =>
-  String.is_empty(suffix)
-    ? seg
-    : seg
-      @ [
-        Tile({
-          id: Id.mk(),
-          form: Form.Compound(Comma),
-          sort: Exp,
-          shards: [0],
-          children: [],
-        }),
-      ];
+let with_suffix = (seg: Segment.t, after: option(kind)): Segment.t => {
+  let tile = (form, sort: Sort.t): Segment.t => [
+    Tile({
+      id: Id.mk(),
+      form: Form.Compound(form),
+      sort,
+      shards: [0],
+      children: [],
+    }),
+  ];
+  switch (after) {
+  | None => seg
+  | Some(List | Tuple | Ctor(_)) => seg @ tile(Comma, Exp)
+  | Some(Module) => seg @ tile(CellJoin, Mod)
+  };
+};
 
 let rec emit =
         (
@@ -785,11 +828,13 @@ let rec emit =
           n: node,
           ~indent: int,
           ~label: option(string),
-          ~suffix: string,
+          /* the group that this is in, unless it is the last there */
+          ~before_next: option(kind),
         )
         : out => {
   let key = n.key;
   let pre = prefix(label);
+  let suffix = Option.value_map(before_next, ~default="", ~f=separator);
   let avail = cfg.width - indent - cols(pre) - cols(suffix);
   if (fits(u, n, max(1, avail))) {
     Row(label, Text(lazy(flat_text(u, n))), suffix);
@@ -799,7 +844,7 @@ let rec emit =
       cfg.is_open(key, n)
         ? {
           let { seg, rows, _ } = pretty(u, n, max(min_width, avail));
-          Row(label, Pretty(key, with_suffix(seg, suffix), rows), "");
+          Row(label, Pretty(key, with_suffix(seg, before_next), rows), "");
         }
         : {
           if (opens_as_group(u, n, avail)) {
@@ -844,7 +889,7 @@ let rec emit =
                     items[i].node,
                     ~indent=indent + 2,
                     ~label=items[i].label,
-                    ~suffix=i == count - 1 ? "" : ",",
+                    ~before_next=i == count - 1 ? None : Some(kind),
                   ),
                   ...acc,
                 ]
@@ -881,7 +926,7 @@ let run = (u, root, ~width, ~is_open, ~limit, ~step) => {
     step,
     folded,
   };
-  let o = emit(u, cfg, root, ~indent=0, ~label=None, ~suffix="");
+  let o = emit(u, cfg, root, ~indent=0, ~label=None, ~before_next=None);
   (o, List.rev(folded^));
 };
 
@@ -931,7 +976,11 @@ let fit = (u, root: node, ~width: int, ~rows as h: int): base => {
       height() <= h;
     };
     let longest =
-      ProbeUtil.last_passing(fits_at, 1, min(most, Array.length(items)));
+      ProbeUtil.passing_boundary(
+        fits_at,
+        1,
+        min(most, Array.length(items)),
+      );
     if (fits_at(longest)) {
       folded := snd(go());
     } else {
@@ -961,7 +1010,7 @@ let fit = (u, root: node, ~width: int, ~rows as h: int): base => {
            /* its delimiters and two rows of items: with fewer, it shows
               little more than its summary */
            | Group(List, items) when h - height() >= 3 => open_cut(k, items)
-           | Group(List | Tuple | Ctor(_), _)
+           | Group(List | Tuple | Ctor(_) | Module, _)
            | Leaf => ()
            }
          );
@@ -1005,7 +1054,8 @@ let chunk = (u, n: node, ~line_w: int): int =>
       switch (kind) {
       | List => packed(0, ~row=1, ~col=0)
       | Tuple
-      | Ctor(_) => 10
+      | Ctor(_)
+      | Module => 10
       };
     };
   | Leaf => Int.max_value
@@ -1023,9 +1073,9 @@ let no_folds = {
   shown: [],
 };
 
-/* What is known about one value. The printer is no part of the key: it is
-   the one constant ProjectorInfo.utility, with fixed settings. */
+/* What is known about one value, as this utility prints it. */
 type seen = {
+  utility: ProjectorBase.utility,
   fingerprint: int,
   root: node,
   mutable fits: list(((int, int), base)),
@@ -1119,7 +1169,7 @@ let fingerprint = (exp: Exp.t): int => {
     | LivelitName(s)
     | Var(s)
     | Invalid(s) => name(s)
-    | ListLit(es) => sequence(3, es)
+    | ListLit((es, _)) => sequence(3, es)
     | Tuple(es) => entries(4, es)
     | DeferredAp(f, es) =>
       go(f);
@@ -1136,9 +1186,19 @@ let fingerprint = (exp: Exp.t): int => {
     | Deferral(_) => add(12)
     | MultiHole(_) => add(14)
     | DrvQuote(_) => add(15)
-    | Module(_) => add(16)
-    | Cons(a, b) => form(17, [a, b])
-    | ListConcat(a, b) => form(18, [a, b])
+    | Module(items) =>
+      add(List.length(items));
+      add(16);
+      Option.iter(
+        bindings(items),
+        ~f=
+          List.iter(~f=((_, x, value)) => {
+            name(x);
+            go(value);
+          }),
+      );
+    | Cons(a, b, _) => form(17, [a, b])
+    | ListConcat(a, b, _) => form(18, [a, b])
     | TupleExtension(a, b) => form(19, [a, b])
     | BinOp(op, a, b) =>
       add(Hashtbl.hash(op));
@@ -1162,7 +1222,6 @@ let fingerprint = (exp: Exp.t): int => {
     | TyAlias(_, _, a) => form(33, [a])
     | Use(_, a) => form(34, [a])
     | TypAp(a, _) => form(35, [a])
-    | ProofObject(a) => form(36, [a])
     | DynamicErrorHole(a, _) => form(37, [a])
     | Filter(_, a) => form(38, [a])
     | Closure(_, a) => form(39, [a])
@@ -1175,21 +1234,94 @@ let fingerprint = (exp: Exp.t): int => {
   acc^;
 };
 
+/* Whether a value has no part whose text can depend on the scope that it is
+   printed in, by which the printer names types and keeps the binders of types
+   apart. The forms that can have a type or a binder are all taken to. */
+let rec reads_no_scope = (e: Exp.t): bool =>
+  switch (Exp.term_of(e)) {
+  | Invalid(_)
+  | EmptyHole
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | LabelLit(_)
+  | LivelitName(_)
+  | Var(_)
+  | BuiltinFun(_) => true
+  | ListLit((es, _)) => List.for_all(es, ~f=reads_no_scope)
+  | Tuple(es) => List.for_all(es, ~f=entry_reads_no_scope)
+  | DeferredAp(f, es) =>
+    reads_no_scope(f) && List.for_all(es, ~f=entry_reads_no_scope)
+  | Parens(a)
+  /* `build` strips it */
+  | Asc(a, _)
+  | UnOp(_, a)
+  | Dot(a, _) => reads_no_scope(a)
+  | Ap(_, a, b)
+  | Cons(a, b, _)
+  | ListConcat(a, b, _)
+  | TupleExtension(a, b)
+  | BinOp(_, a, b) => reads_no_scope(a) && reads_no_scope(b)
+  | If(a, b, c) =>
+    reads_no_scope(a) && reads_no_scope(b) && reads_no_scope(c)
+  /* printed with its type where that isn't in scope */
+  | Constructor(_)
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | DrvQuote(_)
+  | Module(_)
+  | ModuleExp(_)
+  | Fun(_)
+  | TypFun(_)
+  | TypAp(_)
+  | Let(_)
+  | Theorem(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Projector(_)
+  | Match(_) => false
+  }
+and entry_reads_no_scope = (entry: TupleEntry.t(Exp.t)): bool =>
+  switch (entry) {
+  | Unlabeled(v)
+  | Labeled(_, _, v) => reads_no_scope(v)
+  };
+
 /* An edit re-runs the program and makes every value afresh, most of them
-   the same as before: those keep what is known about them. */
-let seen = (u, exp: Exp.t): seen =>
-  switch (List.find(values^, ~f=((e, _)) => phys_equal(e, exp))) {
+   the same as before: those keep what is known about them. Statics make the
+   scope afresh, too, and with it the utility, so what is known about a value
+   holds for another scope only if the value reads nothing there. */
+let seen = (u: ProjectorBase.utility, exp: Exp.t): seen =>
+  switch (
+    List.find(values^, ~f=((e, s)) =>
+      phys_equal(e, exp) && phys_equal(s.utility, u)
+    )
+  ) {
   | Some((_, s)) => s
   | None =>
     let fingerprint = fingerprint(exp);
     let s =
       switch (
         List.find(values^, ~f=((e, s)) =>
-          s.fingerprint == fingerprint && prints_same(e, exp)
+          s.fingerprint == fingerprint
+          && Bool.equal(
+               s.utility.show_implicit_quantifiers,
+               u.show_implicit_quantifiers,
+             )
+          && prints_same(e, exp)
+          && (phys_equal(s.utility, u) || reads_no_scope(exp))
         )
       ) {
       | Some((_, s)) => s
       | None => {
+          utility: u,
           fingerprint,
           root: build(u, exp),
           fits: [],

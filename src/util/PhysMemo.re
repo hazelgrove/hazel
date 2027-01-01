@@ -15,12 +15,12 @@ let clear = (memo: t(_, _)) => memo := weak_map();
 let is_object = (key: 'key): bool =>
   Js.equals(Js.typeof(Js.Unsafe.inject(key)), Js.string("object"));
 
+/* WeakMap.get returns undefined for a primitive key too. Only set
+   needs to guard against keys that cannot be stored. */
 let find = (memo: t('key, 'result), key: 'key): option('result) =>
-  is_object(key)
-    ? Js.Optdef.to_option(
-        Js.Unsafe.meth_call(memo^, "get", [|Js.Unsafe.inject(key)|]),
-      )
-    : None;
+  Js.Optdef.to_option(
+    Js.Unsafe.meth_call(memo^, "get", [|Js.Unsafe.inject(key)|]),
+  );
 
 let set = (memo: t('key, 'result), key: 'key, result: 'result): unit =>
   if (is_object(key)) {

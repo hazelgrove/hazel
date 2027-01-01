@@ -12,25 +12,38 @@ let alias_view = (s: string): Node.t =>
 
 let jump_to = entry => Globals.Update.JumpToTile(Language.Ctx.get_id(entry));
 
-let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
-  let view_type =
+/* The type that an entry's row shows, if it has one. */
+let typ_of = (entry: Language.Ctx.entry): option(CodeViewable.own_typ) =>
+  switch (entry) {
+  | VarEntry({ typ, _ })
+  | LivelitEntry({ expansion_t: typ, _ })
+  | TVarEntry({ kind: Singleton(typ), _ }) =>
+    Some({
+      typ,
+      of_constructor: false,
+    })
+  | ConstructorEntry({ typ, _ }) =>
+    Some({
+      typ,
+      of_constructor: true,
+    })
+  | TheoremEntry(_)
+  | TVarEntry({ kind: Abstract | Called(_), _ }) => None
+  };
+
+/* [ctx]: the context that the panel shows, which [entry] is in. [beside]: the
+   names in all its rows. */
+let context_entry_view =
+    (~globals, ~ctx: Language.Ctx.t, ~beside, entry: Language.Ctx.entry)
+    : Node.t => {
+  let view_type = (~ctx=ctx, ~of_constructor=false, ty) =>
     CodeViewable.view_typ(
       ~globals,
-      ~settings={
-        secondary: AutoFormat,
-        parenthesization: Defensive,
-        label_format: QuoteWhenNecessary,
-        inline: true,
-        fold_case_clauses: false,
-        fold_fn_bodies: `NoFold,
-        hide_fixpoints: false,
-        show_ascriptions: true,
-        show_filters: false,
-        show_unknown_as_hole: true,
-        use_literal_lexemes: false,
-        hole_tiles: false,
-        project_tables: false,
-      },
+      ~settings=CodeViewable.code_view_settings,
+      ~ctx,
+      ~beside,
+      ~of_constructor,
+      ty,
     );
   let div_name = div(~attrs=[clss(["name"])]);
   /* Render a type alias entry as a declaration:
@@ -51,11 +64,13 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
       ({ name: tvar, id, kind, typ_kind, _ }: Language.Ctx.tvar_entry)
       : list(Node.t) => {
     let name = Language.TyVar.written(tvar);
+    let ctx = Language.Naming.defining(ctx, tvar);
     switch (kind) {
-    | Abstract => [
+    | Abstract
+    | Called(_) => [
         div_name([alias_view(name)]),
         div_c("seperator", [text("::")]),
-        Kind.view(~globals, ~typ_kind, kind),
+        Kind.view(~globals, ~ctx, ~typ_kind, kind),
       ]
     | Singleton(ty) =>
       let unwrapped =
@@ -89,13 +104,21 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
             ),
           ]),
           div_c("seperator", [text("=")]),
-          view_type(body),
+          /* The parameters are shown beside the name, and not in the body. */
+          view_type(
+            ~ctx=
+              Language.Typ.bind_binders(
+                ctx,
+                Language.TPat.binders_of(binder),
+              ),
+            body,
+          ),
         ]
       /* Only a type function has parameters to show beside the name. */
       | _ => [
           div_name([typ_keyword, alias_view(name)]),
           div_c("seperator", [text("=")]),
-          view_type(unwrapped),
+          view_type(~ctx, unwrapped),
         ]
       };
     };
@@ -104,19 +127,25 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
     Attr.on_click_js_of_ocaml(_ => globals.inject_global(jump_to(entry))),
     clss(["context-entry", "code"]),
   ];
+  let own_type = () =>
+    typ_of(entry)
+    |> Option.map(~f=({ typ, of_constructor }: CodeViewable.own_typ) =>
+         view_type(~of_constructor, typ)
+       )
+    |> Option.to_list;
   switch (entry) {
-  | VarEntry({ name, typ, _ })
-  | ConstructorEntry({ name, typ, _ }) =>
+  | VarEntry({ name, _ })
+  | ConstructorEntry({ name, _ }) =>
     div(
       ~attrs,
       [
-        div_name([text(name)]),
+        div_name([text(Language.TyVar.written(name))]),
         div_c("seperator", [text(":")]),
-        view_type(typ),
+        ...own_type(),
       ],
     )
   | TVarEntry(tvar_entry) => div(~attrs, view_tvar_entry(tvar_entry))
-  | LivelitEntry({ name, expansion_t, _ }) =>
+  | LivelitEntry({ name, _ }) =>
     div(
       ~attrs=[
         Attr.on_click_js_of_ocaml(_ =>
@@ -127,32 +156,44 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
       [
         div_name([text("^" ++ name)]),
         div_c("seperator", [text(":")]),
-        view_type(expansion_t),
+        ...own_type(),
+      ],
+    )
+  | TheoremEntry({ name, _ }) =>
+    div(
+      ~attrs=[
+        Attr.on_click(_ => globals.inject_global(jump_to(entry))),
+        clss(["context-entry", "code"]),
+      ],
+      [
+        div_name([text(name)]),
+        div(~attrs=[clss(["seperator"])], [text(":")]),
+        text("theorem"),
       ],
     )
   };
 };
 
-let ctx_view = (~globals, ctx: Language.Ctx.t): Node.t =>
-  div_c(
-    "context-inspector",
-    List.map(
-      ~f=context_entry_view(~globals),
+let ctx_sorts_view = (~globals, ctx: Language.Ctx.t): list(Node.t) => {
+  let entries =
+    (
       ctx
       |> Language.Ctx.filter_shadowed
       |> Language.Ctx.filter_stepper_filter_variables
-      |> (x => x.entries)
-      |> List.rev,
-    ),
-  );
+    ).
+      entries
+    |> List.rev;
+  let beside =
+    CodeViewable.names_beside(
+      ~globals,
+      ctx,
+      List.filter_map(entries, ~f=typ_of),
+    );
+  List.map(entries, ~f=context_entry_view(~globals, ~ctx, ~beside));
+};
 
-let ctx_sorts_view = (~globals, ci: Language.Statics.Info.t) =>
-  Language.Info.ctx_of(ci)
-  |> Language.Ctx.filter_shadowed
-  |> Language.Ctx.filter_stepper_filter_variables
-  |> (x => x.entries)
-  |> List.rev
-  |> List.map(~f=context_entry_view(~globals));
+let ctx_view = (~globals, ctx: Language.Ctx.t): Node.t =>
+  div_c("context-inspector", ctx_sorts_view(~globals, ctx));
 
 let view = (~globals: Globals.t, ci: option(Language.Statics.Info.t)): Node.t => {
   let clss =
@@ -162,7 +203,7 @@ let view = (~globals: Globals.t, ci: option(Language.Statics.Info.t)): Node.t =>
     );
   switch (ci) {
   | Some(ci) when globals.settings.context_inspector =>
-    div(~attrs=[clss], ctx_sorts_view(~globals, ci))
+    div(~attrs=[clss], ctx_sorts_view(~globals, Language.Info.ctx_of(ci)))
   | _ => div([])
   };
 };

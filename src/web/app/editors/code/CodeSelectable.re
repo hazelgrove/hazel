@@ -1,5 +1,4 @@
 open Haz3lcore;
-open Util;
 
 /* A CodeEditor that's been restricted to only performing selection with
    mouse/keyboard, no edits to the actual code. */
@@ -12,7 +11,7 @@ module Update = {
   type t =
     | Move(Action.move)
     | Select(Action.select)
-    | Unselect(option(Util.Direction.t))
+    | Unselect
     | Copy
     | ContextMenu(ContextMenu.Model.action);
 
@@ -21,7 +20,7 @@ module Update = {
       switch (action) {
       | Move(move) => Perform(Move(move))
       | Select(select) => Perform(Select(select))
-      | Unselect(dir) => Perform(Unselect(dir))
+      | Unselect => Perform(Unselect)
       | Copy => Perform(Copy)
       | ContextMenu(action) => ContextMenu(action)
       };
@@ -33,7 +32,7 @@ module Update = {
     // These actions are allowed in a CodeSelectable
     | Perform(Move(move)) => Some(Move(move))
     | Perform(Select(select)) => Some(Select(select))
-    | Perform(Unselect(dir)) => Some(Unselect(dir))
+    | Perform(Unselect) => Some(Unselect)
     | Perform(Copy) => Some(Copy)
     | ContextMenu(action) => Some(ContextMenu(action))
 
@@ -105,7 +104,11 @@ module View = {
 
   let view = (~edit_mode) =>
     CodeEditable.View.view(
-      ~edit_mode=wrap_edit_mode(edit_mode),
       ~takes=Update.takes_command,
+      ~takes_tab=false,
+      /* results and stepper lines sit in a column with the cell's code */
+      ~gutter=true,
+      ~edit_mode=wrap_edit_mode(edit_mode),
+      ~shown=true,
     );
 };

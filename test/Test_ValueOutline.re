@@ -2,7 +2,7 @@ open Alcotest;
 open Haz3lcore;
 open ValueOutline;
 
-let u = ProjectorInfo.utility;
+let u = ProjectorInfo.utility_hidden;
 
 let matches = (re: string, s: string): bool =>
   Str.string_match(Str.regexp(re), s, 0);
@@ -12,12 +12,34 @@ let contains = (sub: string, s: string): bool =>
   | exception Stdlib.Not_found => false
   };
 
-/* The value the first probe in [code] saw first. */
-let value = (code: string): Language.Exp.t =>
-  switch (Test_DynamicTypInfer.first_probe_samples_and_ctx(code)) {
-  | ([s, ..._], _) => s.value
-  | ([], _) => failf("no samples in: %s", code)
+/* The value that the first probe in [code] saw first, and what its drawer
+   prints that with: the types and constructors of the program are in scope. */
+let sampled = (code: string): (Language.Exp.t, ProjectorBase.utility) => {
+  open Language;
+  let (probes, statics) = Test_DynamicTypInfer.evaluate_probes(code);
+  switch (Id.Map.to_alist(probes)) {
+  | [(id, [s, ..._]), ..._] =>
+    let info =
+      ProjectorInfo.mk_info(
+        {
+          id,
+          kind: Probe,
+          syntax: Piece.mk_grout(Convex),
+          model: "",
+        },
+        ~show_implicit_quantifiers=false,
+        ~sample_focus=Sample.Focus.init,
+        ~statics,
+        ~dynamics=Dynamics.Map.empty,
+        ~elaborated=None,
+      );
+    (s.value, info.utility);
+  | [(_, []), ..._]
+  | [] => failf("no samples in: %s", code)
   };
+};
+/* For a value that says nothing of the program's own types. */
+let value = code => fst(sampled(code));
 
 let body_text = (body: body): string =>
   switch (body) {
@@ -58,8 +80,14 @@ let rec lines = (~indent="", o: out): list(string) =>
     )
   };
 
-let show = (~width=80, ~rows=15, ~folds=no_folds, exp) =>
+let show = (~u=u, ~width=80, ~rows=15, ~folds=no_folds, exp) =>
   layout(u, exp, ~width, ~rows, ~folds) |> lines;
+
+/* The same for what [code]'s first probe saw first. */
+let show_sample = (~width=?, ~rows=?, code) => {
+  let (v, u) = sampled(code);
+  show(~u, ~width?, ~rows?, v);
+};
 
 /* The path of a leaf, or of a group, by its steps from the top. */
 let path = (~part=?, steps): path => {
@@ -271,7 +299,13 @@ let test_chunk_of_mixed_list = () => {
         shown: [],
       },
       G.tuple_entries([
-        G.labeled("xs", G.list_lit(items)),
+        G.labeled(
+          "xs",
+          G.list_lit(
+            ~ty=Language.IdTagged.FreshGrammar.Typ.unknown(Internal),
+            items,
+          ),
+        ),
         G.labeled("y", G.int(1)),
       ]),
     )
@@ -320,7 +354,7 @@ let test_long_list_stops_at_count = () => {
 };
 
 let test_constructor_slots = () => {
-  let ls = show(value(tree));
+  let ls = show_sample(tree);
   check(string, "root opens", "Node(", List.hd_exn(ls));
   /* the key between two folded subtrees still shows */
   check(
@@ -512,6 +546,7 @@ let test_drawer_width_floor = () => {
         statics: None,
         dynamics: None,
         elaborated: None,
+        program_value: false,
         utility: u,
       },
       str(ProbeProj.sexp_of_action(ProbeProj.DrawerWidth.resize(Probe, w))),
@@ -550,6 +585,7 @@ let test_drawer_widths = () =>
           statics: None,
           dynamics: None,
           elaborated: None,
+          program_value: false,
           utility: u,
         },
         Sexplib.Sexp.to_string(ProbeProj.sexp_of_action(action)),
@@ -842,7 +878,7 @@ let test_printed_parts = () => {
       ),
     ],
     ~f=((name, code, expected)) =>
-    check_lines(name, expected, show(~width=20, value(code)))
+    check_lines(name, expected, show_sample(~width=20, code))
   );
 };
 
@@ -921,27 +957,25 @@ let test_one_line_of_source = () =>
 /* A constructor at a type, or cast to one, folds and opens like any other. */
 let test_type_arguments = () => {
   let ten = "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]";
-  let t = "type T(a, b) = + C(a, [b]) in ";
+  let t = "type T(a) = + C(a) in ";
   let plain =
-    show(
+    show_sample(
       ~width=30,
-      value(
-        sprintf("type T = + C(Bool, [Int]) in ^^probe(C(true, %s))", ten),
-      ),
+      sprintf("type T = + C([Int]) in ^^probe(C(%s))", ten),
     );
   check(bool, "it opens", true, List.length(plain) > 1);
   List.iter(
     [
-      sprintf("^^probe(C@<Bool, Int>(true, %s))", ten),
-      sprintf("let x : T(Bool, Int) = ^^probe(C(true, %s)) in x", ten),
+      sprintf("^^probe(C@<[Int]>(%s))", ten),
+      sprintf("let x : T([Int]) = ^^probe(C(%s)) in x", ten),
       sprintf(
-        "let c : poly a -> (Bool, [a]) -> T(Bool, a) = typfun a -> C@<Bool, a> in ^^probe(c@<Int>(true, %s))",
+        "let c : poly a -> [a] -> T([a]) = typfun a -> C@<[a]> in ^^probe(c@<Int>(%s))",
         ten,
       ),
-      sprintf("let p = C@<Bool, Int>(_, %s) in ^^probe(p(true))", ten),
+      sprintf("let p = C@<[Int]>(_) in ^^probe(p(%s))", ten),
     ],
     ~f=code =>
-    check_lines(code, plain, show(~width=30, value(t ++ code)))
+    check_lines(code, plain, show_sample(~width=30, t ++ code))
   );
   check_lines(
     "a type function is a leaf",
@@ -972,10 +1006,20 @@ let test_memo = () => {
     ~f=((name, code)) =>
     check(bool, name, true, same_layout(value(code), value(code)))
   );
-  let plus = s =>
-    value(sprintf("let f = typfun X -> 0 in ^^probe(fun _ -> f@<(%s)>)", s));
-  check_lines("bare", ["fun _ -> f@<(A + B)>"], show(plus("A + B")));
-  check_lines("plus", ["fun _ -> f@<(+ A + B)>"], show(plus("+ A + B")));
+  /* they differ only in what the printer shows */
+  let shown = code =>
+    show(value(sprintf("type T = + Foo(()) in ^^probe(%s)", code)));
+  check_lines("no argument", ["Foo()"], shown("Foo()"));
+  check_lines("an empty one", ["Foo(())"], shown("Foo(())"));
+  /* or only where they are printed */
+  let (v, here) = sampled("type T = + L in ^^probe((1, L))");
+  let (_, elsewhere) = sampled("type T = + L + K in ^^probe(0)");
+  check_lines("its type in scope", ["(1, L)"], show(~u=here, v));
+  check_lines(
+    "another type in scope",
+    ["(1, (type t = + L in L))"],
+    show(~u=elsewhere, v),
+  );
   check(
     bool,
     "another value, another layout",
@@ -1012,15 +1056,30 @@ let test_fingerprints = () => {
   let families = () => [
     (
       "lists of units",
-      many(n => E.list_lit(List.init(n, ~f=_ => E.tuple([])))),
+      many(n =>
+        E.list_lit(
+          ~ty=Language.IdTagged.FreshGrammar.Typ.unknown(Internal),
+          List.init(n, ~f=_ => E.tuple([])),
+        )
+      ),
     ),
     (
       "lists of holes",
-      many(n => E.list_lit(List.init(n, ~f=_ => E.empty_hole()))),
+      many(n =>
+        E.list_lit(
+          ~ty=Language.IdTagged.FreshGrammar.Typ.unknown(Internal),
+          List.init(n, ~f=_ => E.empty_hole()),
+        )
+      ),
     ),
     (
       "lists of functions",
-      many(n => E.list_lit(List.init(9, ~f=i => fn(i == 8 ? n : i)))),
+      many(n =>
+        E.list_lit(
+          ~ty=Language.IdTagged.FreshGrammar.Typ.unknown(Internal),
+          List.init(9, ~f=i => fn(i == 8 ? n : i)),
+        )
+      ),
     ),
     (
       "records",
@@ -1034,10 +1093,19 @@ let test_fingerprints = () => {
     (
       "nested lists",
       many(n =>
-        E.list_lit([
-          E.list_lit(List.init(n, ~f=E.int)),
-          E.list_lit(List.init(300 - n, ~f=E.int)),
-        ])
+        E.list_lit(
+          ~ty=Language.IdTagged.FreshGrammar.Typ.unknown(Internal),
+          [
+            E.list_lit(
+              ~ty=Language.IdTagged.FreshGrammar.Typ.unknown(Internal),
+              List.init(n, ~f=E.int),
+            ),
+            E.list_lit(
+              ~ty=Language.IdTagged.FreshGrammar.Typ.unknown(Internal),
+              List.init(300 - n, ~f=E.int),
+            ),
+          ],
+        )
       ),
     ),
   ];
@@ -1074,9 +1142,9 @@ let test_rows_fit_width = () =>
       root_leaf,
     ],
     ~f=code => {
-      let v = value(code);
+      let (v, u) = sampled(code);
       List.iter([min_width, 24, 32, 40, 50, 64, 80, 110], ~f=width =>
-        List.iter(show(~width, v), ~f=l =>
+        List.iter(show(~u, ~width, v), ~f=l =>
           if (Util.Unicode.length(l) > width) {
             failf(
               "%d-column row is %d wide: %s",
@@ -1103,11 +1171,11 @@ let test_fit_within_cap = () =>
       root_leaf,
     ],
     ~f=code => {
-      let v = value(code);
+      let (v, u) = sampled(code);
       List.iter(
         [3, 5, 8, 12, 15, 20, 30],
         ~f=rows => {
-          let n = List.length(show(~rows, v));
+          let n = List.length(show(~u, ~rows, v));
           if (n > rows) {
             failf("cap %d, %d rows", rows, n);
           };
@@ -1118,13 +1186,13 @@ let test_fit_within_cap = () =>
 
 /* What a value's shape in the evaluator says about whether it folds. */
 let test_folding_forms = () => {
-  let opener = code => List.hd_exn(show(~width=30, value(code)));
+  let opener = code => List.hd_exn(show_sample(~width=30, code));
   let word = {|"the quick brown fox jumps"|};
   List.iter(
     [
       (
-        "a module is a labeled tuple",
-        "(",
+        "a module",
+        "{",
         {|module M = {let xs = [1, 2, 3, 4, 5, 6, 7, 8]; let y = 1} in ^^probe(M)|},
       ),
       (
@@ -1145,19 +1213,53 @@ let test_folding_forms = () => {
     ~f=((name, expected, code)) =>
     check(string, name, expected, opener(code))
   );
+  let bindings =
+    value(
+      {|module M = {let xs = [1, 2, 3]; let s = "the quick brown fox jumps"; module N = {let z = (1111111111, 2222222222)}} in ^^probe(M)|},
+    );
+  check_lines(
+    "the bindings of a module",
+    [
+      "{",
+      "  let xs = [1, 2, 3];",
+      "  let s = \"the quick bro…\";",
+      "  module N = {let z = (…)}",
+      "}",
+    ],
+    show(~width=27, ~rows=5, bindings),
+  );
+  check_lines(
+    "one of them opened",
+    [
+      "{",
+      "  let xs = [1, 2, 3];",
+      "  let s = \"the quick brown fox jumps\";",
+      "  module N = {let z = (…)}",
+      "}",
+    ],
+    show(
+      ~width=27,
+      ~rows=5,
+      ~folds=set(path([step(Module, ~name="s")]), true),
+      bindings,
+    ),
+  );
+  check_lines(
+    "the module folded",
+    ["{let xs = [1, 2, 3]; …+2}"],
+    show(~width=27, ~folds=set(path([], ~part=Module), false), bindings),
+  );
   check(
     string,
     "the missing argument keeps its place",
     "  _,",
     List.nth_exn(
-      show(
+      show_sample(
         ~width=30,
-        value(
-          sprintf(
-            {|type T = + Node(Int, String, String) in ^^probe(Node(_, %s, %s))|},
-            word,
-            word,
-          ),
+        sprintf(
+          {|type T = + Node(Int, String, String) in ^^probe(Node(_, %s, %s))|},
+          word,
+          word,
         ),
       ),
       1,
@@ -1186,6 +1288,7 @@ type value =
         | `List
         | `Tuple
         | `Ctor(string)
+        | `Module
       ],
       list((option(string), value)),
     );
@@ -1205,13 +1308,22 @@ let rec to_exp = (v: value): Language.Exp.t => {
   switch (v) {
   | Leaf(e) => e
   | Group(`List, items) =>
-    list_lit(List.map(items, ~f=((_, v)) => to_exp(v)))
+    list_lit(
+      ~ty=Language.IdTagged.FreshGrammar.Typ.unknown(Internal),
+      List.map(items, ~f=((_, v)) => to_exp(v)),
+    )
   | Group(`Tuple, items) => tuple_entries(List.map(items, ~f=item))
   | Group(`Ctor(name), items) =>
     ap(
       Forward,
       constructor(name, None),
       tuple_entries(List.map(items, ~f=item)),
+    )
+  | Group(`Module, items) =>
+    module_(
+      List.map(items, ~f=((name, v)) =>
+        Language.Mod.fresh(ModVal(Option.value_exn(name), to_exp(v)))
+      ),
     )
   };
 };
@@ -1221,7 +1333,8 @@ let part_of =
   | Leaf(_) => None
   | Group(`List, _) => Some(List)
   | Group(`Tuple, _) => Some(Tuple)
-  | Group(`Ctor(name), _) => Some(Ctor(name));
+  | Group(`Ctor(name), _) => Some(Ctor(name))
+  | Group(`Module, _) => Some(Module);
 
 let label_of = ((name, _)) =>
   Option.filter(name, ~f=name => !String.equal(name, "_"));
@@ -1299,6 +1412,13 @@ let gen_value: QCheck.Gen.t(value) = {
         (name, vs) => Group(`Ctor(name), vs),
         oneof_list(["Node", "Fork"]),
         list_size(2 -- 4, unnamed(part)),
+      ),
+      map(
+        vs => Group(`Module, vs),
+        list_size(
+          1 -- 4,
+          pair(map(Option.some, oneof_list(["f0", "f1", "M"])), part),
+        ),
       ),
     ]);
   };
@@ -1410,7 +1530,7 @@ let same_lines = (a, b) => List.equal(String.equal, lines(a), lines(b));
 /* Comparing two paths stops where they share steps, so a deep value costs
    little only if its parts share theirs, from one layout to the next. */
 let test_parts_share_steps = () => {
-  let v = value(tree);
+  let (v, u) = sampled(tree);
   let at = rows => blocks(layout(u, v, ~width=80, ~rows, ~folds=no_folds));
   let (low, tall) = (at(20), at(100));
   check(bool, "some blocks in both", true, List.length(low) > 2);
@@ -1491,9 +1611,9 @@ let fits_drawer =
 
 /* Found by the law above, when it had no exception. */
 let test_name_wider_than_drawer = () => {
-  let v =
-    value(
-      {|type T = + Node(Int, Int) in ^^probe((`two words` = Node(38654, 88110), `two words` = 79332, f1 = 76082))|},
+  let (v, u) =
+    sampled(
+      {|type T = + Node(Int, Int) in ^^probe((`two words` = Node(38654, 88110), `six words` = 79332, f1 = 76082))|},
     );
   let o = layout(u, v, ~width=20, ~rows=26, ~folds=no_folds);
   check_lines(
@@ -1504,7 +1624,7 @@ let test_name_wider_than_drawer = () => {
       "    38654,",
       "    88110",
       "  ),",
-      "  `two words` = …,",
+      "  `six words` = …,",
       "  f1 = 76082",
       ")",
     ],
@@ -1740,7 +1860,8 @@ let rec reshaped = (v: value): QCheck.Gen.t(value) => {
         );
       }
     )
-  | Group(`Ctor(_) as ctor, vs) => map(vs => Group(ctor, vs), items(vs))
+  | Group((`Ctor(_) | `Module) as kind, vs) =>
+    map(vs => Group(kind, vs), items(vs))
   };
 };
 
@@ -1775,7 +1896,8 @@ let rec altered = (v: value): QCheck.Gen.t(value) => {
         items(vs) >>= fewer(2),
         list_size(0 -- 2, pair(gen_name, gen_leaf)),
       )
-    | Group(`Ctor(_) as ctor, vs) => map(vs => Group(ctor, vs), items(vs))
+    | Group((`Ctor(_) | `Module) as kind, vs) =>
+      map(vs => Group(kind, vs), items(vs))
     };
   oneof_weighted([(8, same), (1, gen_leaf)]);
 };
@@ -2399,7 +2521,10 @@ let gen_any: QCheck.Gen.t(Language.Exp.t) = {
     let parts = (least, part) => list_size(least -- 5, part);
     let apply = (f, arg) => E.ap(Forward, f, arg);
     oneof([
-      map(E.list_lit, parts(0, part)),
+      map(
+        E.list_lit(~ty=Language.IdTagged.FreshGrammar.Typ.unknown(Internal)),
+        parts(0, part),
+      ),
       map(E.tuple_entries, parts(0, entry(part))),
       map2(apply, callee, part),
       map2(apply, callee, map(E.tuple_entries, parts(0, entry(part)))),
@@ -2583,7 +2708,13 @@ let gen_noted: QCheck.Gen.t(Language.Exp.t) = {
       map2(t => E.ty_alias(TP.var("T"), t), sum, part),
     ]);
   let one = oneof([part, no_argument, in_environment, multi, with_sum]);
-  oneof([one, map(E.list_lit, list_size(1 -- 3, one))]);
+  oneof([
+    one,
+    map(
+      E.list_lit(~ty=Language.IdTagged.FreshGrammar.Typ.unknown(Internal)),
+      list_size(1 -- 3, one),
+    ),
+  ]);
 };
 
 /* [e] afresh, with ids and notes on its n-th node that notes(n) picks. */

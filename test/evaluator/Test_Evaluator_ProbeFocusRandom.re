@@ -120,11 +120,24 @@ let has_sample = (dynamics: Dynamics.Map.t, call: list(Id.t)): bool =>
       }),
   );
 
+/* The samples that say whether the focus is on something: without a pin, not
+   those of a type in the margin, which chooses no call. */
+let evidence = ({ z, dynamics, _ }: editor): Dynamics.Map.t =>
+  Option.is_some(z.refractors.sample_focus.pinned)
+    ? dynamics
+    : List.fold(
+        z.refractors.manuals,
+        ~init=dynamics,
+        ~f=(samples, (id, entry: Haz3lcore.Refractors.entry)) =>
+        Haz3lcore.ProjectorCore.Kind.equal(entry.kind, Statics)
+          ? Id.Map.remove(samples, id) : samples
+      );
+
 /* The top level always did, also when a run stopped before its first sample.
    Of the pinned call, and those that lead to it, the run itself says so. */
 let ran = (ed: editor, call: list(Id.t)): bool =>
   List.is_empty(call)
-  || has_sample(ed.dynamics, call)
+  || has_sample(evidence(ed), call)
   || Option.exists(ed.z.refractors.sample_focus.pinned, ~f=pinned =>
        List.is_suffix(pinned, ~suffix=call, ~equal=Id.equal)
        && Id.Map.exists(
@@ -200,9 +213,11 @@ let is_on_something = (ed: editor, focus: Sample.Focus.t): bool =>
     !List.is_empty(focus.calls)
     && ran(ed, outer_part(1, focus.calls))
     || Option.exists(focus.probe, ~f=id =>
-         List.exists(samples_of(ed, id), ~f=(s: Sample.t) =>
-           List.is_empty(s.call_stack)
-         )
+         Id.Map.find(evidence(ed), id)
+         |> Option.exists(
+              ~f=
+                List.exists(~f=(s: Sample.t) => List.is_empty(s.call_stack)),
+            )
        )
   };
 
@@ -823,7 +838,7 @@ let check_step = (s: session, step: step, before: state) => {
 
   /* Statics: every edit's refresh comes, and nothing else defers them */
   let outdated = (cell: Web.CellEditor.Model.t) =>
-    cell.editor.statics.outdated;
+    Option.is_some(cell.editor.statics.catch_up);
   if (outdated(s.now.cell)) {
     promise("a refresh waits for statics left behind", Live.refresh_waits^);
     promise(
@@ -1901,10 +1916,14 @@ let pin_and_look_elsewhere = (s: session) => {
   Option.iter(
     pinned(),
     ~f=call => {
-      /* unless it is of what was there before the program was retyped */
+      /* unless it is of what was there before the program was retyped: then a
+         finished run has ended it, and it is gone also in the runs after */
+      let has_ended = ref(false);
       let stays = msg =>
         switch (run(s.now.cell)) {
-        | Finished(_) when !makes(program(s.now.cell), call) => ()
+        | _ when has_ended^ => ()
+        | Finished(_) when !makes(program(s.now.cell), call) =>
+          has_ended := true
         | Finished(_)
         | Stopped
         | Unsettled =>
@@ -2066,7 +2085,7 @@ let step = (s: session) => {
   };
 };
 
-let session = (~seed, ~steps, code) => {
+let session = (~seed, ~steps, ~extended=true, code) => {
   let { cell, _ }: Live.t = Live.load(~probe_all=seed mod 4 == 0, code);
   let s = {
     now: {
@@ -2112,7 +2131,7 @@ let session = (~seed, ~steps, code) => {
       refresh(s);
       answer(s, `Finish);
       /* after the steps, so that a seed's are the same as without */
-      for (_ in 1 to 3) {
+      for (_ in 1 to extended ? 3 : 0) {
         pin_and_look_elsewhere(s);
         for (_ in 1 to 4) {
           step(s);
@@ -2302,11 +2321,11 @@ let programs = [
   ("two callers", two_callers, [0, 24]),
   ("a function mapped twice", classify_twice, [10, 26, 2000006]),
   ("two callers in a map", two_callers_in_map, [21, 31]),
-  ("a partial application", partial, [13, 22]),
+  ("a partial application", partial, [13, 22, 9106000]),
   ("several tests", tests_of_sum, [1, 6]),
   ("a helper called in a recursion", helper_in_recursion, [4, 19]),
   ("a function that another calls", one_calls_another, [0, 28]),
-  ("printing", printing, [12, 21]),
+  ("printing", printing, [12, 21, 8109001]),
   ("a typed partial application", typed_partial, [12, 26]),
   ("a constructor for a call", constructor, [4, 13]),
   ("conditions", conditions, [19, 30]),
@@ -2315,7 +2334,7 @@ let programs = [
   ("calls in arguments", arguments, [4, 13, 31]),
   ("a call in one branch", one_branch, [3, 37]),
   ("applications that are no calls", no_calls, [12, 39]),
-  ("calls of a type function", type_function, [2, 12]),
+  ("calls of a type function", type_function, [2, 12, 8110002]),
 ];
 
 /* More such seeds, for the full suite; Test_Evaluator_ProbeFocus has a small test
@@ -2342,21 +2361,29 @@ let print_drawn = ((n, seed)) => {
 
 /* New sessions, by QCHECK_SEED; the nightly run has many more of them. */
 let drawn =
-  QCheck.Test.make(
-    ~name="sessions with new seeds",
+  QuickAndSlow.law(
+    ~quick=1,
     ~count=10,
+    "sessions with new seeds",
     QCheck.make(
       ~print=print_drawn,
       QCheck.Gen.(
         pair(
-          int_bound(List.length(programs) - 1),
+          int_bound(
+            QuickAndSlow.is_quick_run ? 3 : List.length(programs) - 1,
+          ),
           int_bound(1_000_000_000),
         )
       ),
     ),
     ((n, seed)) => {
       let (_, code, _) = List.nth_exn(programs, n);
-      session(~seed, ~steps=40, code);
+      session(
+        ~seed,
+        ~steps=QuickAndSlow.is_quick_run ? 3 : 40,
+        ~extended=!QuickAndSlow.is_quick_run,
+        code,
+      );
       true;
     },
   );
@@ -2367,7 +2394,7 @@ let tests = (
   List.map(programs, ~f=((name, code, seeds)) =>
     test_case(
       name,
-      `Quick,
+      `Slow,
       () => {
         let seeds =
           switch (env_int("HAZEL_FOCUS_SEED")) {
@@ -2382,7 +2409,7 @@ let tests = (
       },
     )
   )
-  @ [QCheck_alcotest.to_alcotest(drawn)]
+  @ drawn
   @ List.map(more_seeds, ~f=((name, code, seeds)) =>
       test_case(name, `Slow, () =>
         List.iter(seeds, ~f=seed => session(~seed, ~steps=40, code))

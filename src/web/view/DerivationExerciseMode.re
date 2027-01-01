@@ -371,7 +371,8 @@ module Update = {
             cells:
               DerivationExercise.put_stitched(pos, model.cells, new_cell),
           };
-        | ResultAction(_) =>
+        | ResultAction(_)
+        | DrawerRows(_) =>
           let* new_cell =
             CellEditor.Update.update(~settings, ~mode, cell_action, cell);
           {
@@ -993,6 +994,7 @@ module View = {
           ~caption: option(string)=?,
           ~subcaption: option(string)=?,
           ~result_kind=`NoResults,
+          ~lines,
           ~scroll_code=?,
           this_pos: DerivationExercise.pos,
           cell: CellEditor.Model.t,
@@ -1022,6 +1024,7 @@ module View = {
           | Some(c) => CellCommon.caption(c, ~rest=?subcaption)
           | None => None
           },
+        ~lines,
         cell,
       );
     };
@@ -1029,7 +1032,8 @@ module View = {
     let conclusion_view = (~pos, ~editor) =>
       div(
         ~attrs=[Attr.class_("deduction-concl")],
-        [editor_view(~scroll_code=false, pos, editor)],
+        /* a judgment in the tree, not a program: no line numbers */
+        [editor_view(~lines=false, ~scroll_code=false, pos, editor)],
       );
 
     let deduction_view = (~children_node, ~pos, ~res, ~rule, ~editor) =>
@@ -1260,13 +1264,15 @@ module View = {
 
     let prelude_view =
       editor_view(
+        ~lines=true,
         Prelude,
         model.cells.prelude,
         ~subcaption=globals.settings.instructor_mode ? "" : " (Read-Only)",
         ~caption="Prelude",
       );
 
-    let setup_view = editor_view(Setup, model.cells.setup, ~caption="Setup");
+    let setup_view =
+      editor_view(~lines=true, Setup, model.cells.setup, ~caption="Setup");
 
     if (scratch_mode) {
       [rule_set_view, setup_view, derivations_view];

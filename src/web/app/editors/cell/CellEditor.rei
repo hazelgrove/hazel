@@ -5,7 +5,6 @@ module Model: {
     result: EvalResult.Model.t,
   };
   let mk: Haz3lcore.Editor.t => t;
-  let with_editor: (Haz3lcore.Editor.t, t) => t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     editor: CodeEditable.Model.persistent,
@@ -15,13 +14,18 @@ module Model: {
   let unpersist: (~settings: 'a=?, persistent) => t;
   let from_persistent_zipper:
     (~root: Language.Sort.t, Haz3lcore.PersistentZipper.t) => persistent;
+  /* The cell with its editor as an exercise mode stores it. The open drawers
+     and their heights are the cell's, not the stored editor's. */
+  let with_editor: (Haz3lcore.Editor.t, t) => t;
+  let mounted_proofs: t => list(Util.Id.t);
   let to_string: t => string;
 };
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | MainEditor(CodeEditable.Update.t)
-    | ResultAction(EvalResult.Update.t);
+    | ResultAction(EvalResult.Update.t)
+    | DrawerRows(Haz3lcore.CachedSyntax.owner, int);
   type mode =
     | Editable
     | ReadOnly
@@ -36,6 +40,8 @@ module Update: {
     (
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t=?,
+      ~tail_probe: bool=?,
+      ~drawers: bool=?,
       ~is_edited: bool,
       ~statics_mode: StaticsMode.t=?,
       ~queue_worker: option(WorkerServer.Request.value => int),
@@ -63,6 +69,9 @@ module Selection: {
 module View: {
   type event =
     | MakeActive(Selection.t);
+  let dynamics:
+    (~tail: bool, ~toggle_tail: Ui_effect.t(unit)=?, Model.t) =>
+    Virtual_dom.Vdom.Node.t;
   let view:
     (
       ~globals: Globals.t,
@@ -75,6 +84,7 @@ module View: {
         [
           | `Custom(Virtual_dom.Vdom.Node.t)
           | `EvalResults
+          | `StatusLine
           | `JustTheorems
           | `NoResults
           | `NoTheorems
@@ -83,7 +93,7 @@ module View: {
         ]
           =?,
       ~locked: bool=?,
-      ~lines: bool=?,
+      ~lines: bool,
       ~cull: bool=?,
       ~scroll_code: bool=?,
       Model.t

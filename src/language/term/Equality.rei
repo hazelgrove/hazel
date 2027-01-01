@@ -35,6 +35,8 @@ type settings = {
   ignore_dynamic_errors: bool,
   ignore_function_types: bool,
   ignore_constructor_types: bool,
+  ignore_list_types: bool,
+  sums_as_maps: bool,
   ignore_function_names: bool,
   ignore_explicit_unlabelling: bool,
   /* Compare a type application with deferred slots (`T(String, _)`) as
@@ -57,8 +59,17 @@ let syntactic_settings: settings;
 let syntactic: equality;
 let semantic_settings: settings;
 let semantic: equality;
+let ignoring_ascriptions_settings: settings;
 let ignoring_ascriptions: equality;
-let annotation_trace: Any.t => list(IdTagged.annotation_entry);
+/* Whether two equal terms are also shown alike, by the same lexemes and the
+   same names of types. */
+let same_annotations: (Any.t, Any.t) => bool;
 let with_annotations: equality => equality;
 let syntactic_with_annotations: equality;
+/* The same, but each pair of expressions, types or module tails is compared
+   only once, also as parts of others. Make one for each batch of overlapping
+   comparisons, as it holds on to its answers. */
+let syntactic_with_annotations_remembering: unit => equality;
 let semantic_with_annotations: equality;
+/* Whether the type is a sum written with a plus before its first entry. */
+let has_leading_plus: Typ.t => bool;

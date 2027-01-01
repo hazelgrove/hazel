@@ -29,6 +29,7 @@ let venn_regions:
 /* Whether the sum has a hole in it, for entries not said. */
 let has_bad_entry: t('a) => bool;
 
+/* The entries in the first sum's order, then those that only the second has. */
 let meet:
   (('a, 'a) => bool, ('a, 'a) => option('a), t('a), t('a)) =>
   option(t('a));

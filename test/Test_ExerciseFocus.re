@@ -107,12 +107,15 @@ let open_page =
 
 /* Every cell of an exercise has this code: a call for each of two samples, and
    a value that the next cell's code can follow. */
-let code = (): Haz3lcore.Zipper.t =>
-  Haz3lcore.Parser.to_zipper(
-    ~root=Exp,
-    "let f = fun x -> ^^probe(x * 10) in f(1) + f(2)",
-  )
-  |> Option.value_exn;
+let code = (~name="f", ()): Haz3lcore.Zipper.t =>
+  AtOnce.zipper(
+    Printf.sprintf(
+      "let %s = fun x -> ^^probe(x) in %s(1) + %s(2)",
+      name,
+      name,
+      name,
+    ),
+  );
 
 let code_exercise = (~at_first=[], ~instructor_mode, pos): page => {
   let blank =
@@ -213,8 +216,9 @@ let theorem_exercise =
       TheoremExerciseMode.Model.of_spec({
         ...TheoremExercise.blank_spec(~title="", ~module_name=""),
         prelude: code(),
-        lemmas: code(),
-        theorem: code(),
+        /* Redefining the prelude in a lemma suspends the goal. */
+        lemmas: code(~name="lemma", ()),
+        theorem: code(~name="goal", ()),
       }),
     ~update=
       TheoremExerciseMode.Update.update(
@@ -296,7 +300,7 @@ let shows_and_takes_nothing = (page): unit => {
     row: 0,
     col,
   };
-  page.act(Move(Point(point(27), None)));
+  page.act(Move(Point(point(22), None)));
   page.act(Move(Goal(BindingSiteOfIndicatedVar)));
   let caret =
     Haz3lcore.Zipper.Caret.point(

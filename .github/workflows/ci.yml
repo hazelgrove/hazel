@@ -68,6 +68,31 @@ jobs:
           script: |
             await require('./.github/scripts/plan-checks.js').run({ github, context, core });
 
+  # A push to a PR branch stops the pre-land runs of its older commits. Not
+  # by a shared concurrency group: that also stopped the run which had been
+  # dispatched for the pushed commit itself. A re-run of an old CI workflow
+  # must stop nothing. No check waits for this job or needs it to pass. It
+  # waits for a machine itself, so with all of them busy an old run goes on
+  # for some minutes. That is better than ever stopping the wrong one.
+  cancel-superseded:
+    name: Cancel full tests of older commits
+    if: ${{ github.event_name == 'push' && github.ref != 'refs/heads/dev' && github.run_attempt == 1 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/github-script@v7
+        continue-on-error: true
+        with:
+          script: |
+            await require('./.github/scripts/cancel-superseded.js').run({ github, context, core });
+
   # Pick one self-hosted pool for both Static and Fast checks: `batcat` (Linux
   # ARM64) first, else `fplab` (Linux X64), where a pool qualifies only if it
   # has enough online, idle runners to run the planned checks in parallel. Fall
@@ -76,11 +101,12 @@ jobs:
   # check to run, no runner is queried. Full tests always stays on
   # `ubuntu-24.04-arm` (keeping the hosted fallback cache warm on `dev`), while
   # Static/Fast on `dev` keep the chosen pool's local switch caches warm.
-  # Fork PRs run via fork-ci.yml and never call this job.
+  # Fork PRs run via fork-ci.yml. Merge groups can include fork changes, so
+  # only query on pushes. Re-runs use GitHub even if a pool is free.
   choose-runner:
     name: Choose runner
     needs: plan
-    if: ${{ always() && !cancelled() }}
+    if: ${{ !cancelled() && github.event_name == 'push' && github.run_attempt == 1 }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -117,12 +143,15 @@ jobs:
             }
             const { owner, repo } = context.repo;
             try {
+              // One deadline for the entire listing, including response bodies.
+              const signal = AbortSignal.timeout(5000);
               const runners = [];
               let page = 1;
               while (true) {
                 const res = await fetch(
                   `https://api.github.com/repos/${owner}/${repo}/actions/runners?per_page=100&page=${page}`,
                   {
+                    signal,
                     headers: {
                       Authorization: `Bearer ${token}`,
                       Accept: 'application/vnd.github+json',
@@ -155,7 +184,7 @@ jobs:
                 const online = runners.filter(
                   (r) => r.status === 'online' && matchesLabels(r, pool.labels)
                 );
-                const idle = online.filter((r) => !r.busy);
+                const idle = online.filter((r) => r.busy === false);
                 if (idle.length >= needed) {
                   core.info(
                     `Found ${idle.length} online idle ${pool.name} runner(s) (need ${needed}): ${idle.map((r) => r.name).join(', ')}.`

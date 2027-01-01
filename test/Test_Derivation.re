@@ -263,6 +263,111 @@ let test_parse_dollar_in_conjunction = () => {
   };
 };
 
+/* Parse a derivation quotation expression (`of_alfa_exp ... end`,
+   `of_alfa_pat ... end`, `of_alfa_typ ... end`, `of_alfa_tpat ... end`,
+   `of_prop ... end`, etc.): the expression and the `Drv.Any.t` in it. */
+let parse_drv_quote = (code: string): (Exp.t, Drv.Any.t) =>
+  switch (Parser.to_zipper(~root=Exp, code)) {
+  | None => Alcotest.failf("Parser.to_zipper failed for %S", code)
+  | Some(z) =>
+    let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+    switch (IdTagged.term_of(term)) {
+    | DrvQuote(d, _) => (term, d)
+    | _ =>
+      Alcotest.failf(
+        "expected DrvQuote for %S, got %s",
+        code,
+        Exp.show(term),
+      )
+    };
+  };
+
+let test_printed_quote_sort = () => {
+  let settings = ExpToSegment.Settings.editable(~inline=true);
+  List.iter(
+    [
+      ("of_alfa_typ $t end", Sort.Drv(Typ)),
+      ("of_alfa_tpat $a end", Sort.Drv(TPat)),
+    ],
+    ~f=((code, expected)) => {
+      let (_, drv) = parse_drv_quote(code);
+      switch (
+        ExpToSegment.any_to_segment(
+          ~ctx=ExpToSegment.in_scope_everywhere,
+          ~settings,
+          Drv(drv),
+        )
+      ) {
+      | [Tile(tile)] =>
+        check(string, code, Sort.show(expected), Sort.show(tile.sort))
+      | _ => failf("expected one abbreviation tile for %s", code)
+      };
+    },
+  );
+};
+
+let test_quoted_vars = () => {
+  let cases = [
+    ("of_alfa_exp fun x -> (x, 1) end", []),
+    /* expression quotes */
+    ("of_alfa_exp fun x -> $e end", ["$e"]),
+    ("of_alfa_exp case x | L(a) => $e | R(b) => b end", ["$e"]),
+    ("of_alfa_exp ($e, 1) end", ["$e"]),
+    ("of_prop $e : Num end", ["$e"]),
+    /* pattern quotes */
+    ("of_alfa_exp fun $p -> 1 end", ["$p"]),
+    ("of_alfa_exp case x | L($p) => 1 | R(b) => b end", ["$p"]),
+    ("of_alfa_exp fun ($p, y) -> y end", ["$p"]),
+    ("of_alfa_pat $p : Num end", ["$p"]),
+    /* type quotes */
+    ("of_alfa_exp fun (x : $t) -> x end", ["$t"]),
+    ("of_alfa_exp case x | L(a : $t) => a | R(b) => b end", ["$t"]),
+    ("of_alfa_typ $t * Num end", ["$t"]),
+    ("of_prop 1 : $t end", ["$t"]),
+    /* type pattern quotes */
+    ("of_alfa_tpat $a end", ["$a"]),
+    ("of_alfa_exp fun (x : rec $a -> Num) -> x end", ["$a"]),
+    (
+      "of_alfa_exp case x | L(a : rec $a -> Num) => a | R(b) => b end",
+      ["$a"],
+    ),
+    ("of_alfa_typ (rec $a -> Num) * Bool end", ["$a"]),
+    ("of_prop 1 : rec $a -> Num end", ["$a"]),
+    /* multiple quotes */
+    ("of_alfa_exp ($a, $b) end", ["$a", "$b"]),
+    ("of_alfa_pat ($p, $q) end", ["$p", "$q"]),
+    ("of_alfa_typ $t1 -> $t2 end", ["$t1", "$t2"]),
+    ("of_alfa_exp fun ($p : $t) -> $e end", ["$e", "$p", "$t"]),
+  ];
+  List.iter(
+    cases,
+    ~f=((code, expected)) => {
+      let (quote, drv) = parse_drv_quote(code);
+      check(
+        bool,
+        code ++ " parses without holes",
+        false,
+        DrvTerm.Any.contains_hole(drv),
+      );
+      let (info, _, _) =
+        Statics.uexp_to_info_map(
+          ~only_type=false,
+          ~ctx=Builtins.ctx_init(Some(Int)),
+          ~ancestors=[],
+          quote,
+          Statics.Map.empty,
+        );
+      let sort = List.sort(~compare=String.compare);
+      check(
+        list(string),
+        code,
+        sort(expected),
+        sort(List.map(Util.VarMap.to_list(info.co_ctx), ~f=fst)),
+      );
+    },
+  );
+};
+
 /* ----------------------- rule verification helpers ----------------------- */
 
 let verify_rule =
@@ -575,6 +680,245 @@ let test_add_abbr_shifts_references = () => {
   };
 };
 
+/* Pushing an abbreviation back inline copies its tree into a second place
+   on the slide; the copy must get fresh piece ids, since ids are resolved
+   slide-wide (jump-to-tile, cursor inspector) and a shared id would always
+   resolve to the abbreviation's source (#2277). */
+let test_push_premise_fresh_ids = () => {
+  let ids = (ed: Editor.t) => Segment.IDs.all(Zipper.zip(ed.state.zipper));
+  /* Tree 0 is abbreviation d0; tree 1 has a premise referring to it. */
+  let eds = Web.DerivationExercise.add_abbr(eds_of_blank_spec(), ~index=0);
+  /* Give the abbreviation a premise too, so the copy is a tree, not a node. */
+  let eds =
+    Web.DerivationExercise.add_premise(eds, ~pos=Trees(0, Value), ~index=0);
+  let eds =
+    eds
+    |> Web.DerivationExercise.add_premise(_, ~pos=Trees(1, Value), ~index=0)
+    |> Web.DerivationExercise.switch_abbr(
+         _,
+         ~pos=Trees(1, Children(0, Value)),
+         ~index=Some(0),
+       );
+  let eds =
+    Web.DerivationExercise.push_premise(
+      eds,
+      ~pos=Trees(1, Children(0, Value)),
+    );
+  let tree_ids = tree =>
+    Tree.flatten(tree)
+    |> List.concat_map(~f=a =>
+         switch (a) {
+         | Web.DerivationExercise.Abbr.Just(d) =>
+           ids(d.Web.DerivationExercise.jdmt)
+         | Abbr(_) => []
+         }
+       );
+  let source_ids = tree_ids(List.nth_exn(eds.trees, 0));
+  let inlined_ids =
+    tree_ids(
+      Tree.nth_node(List.nth_exn(eds.trees, 1), Children(0, Value)),
+    );
+  check(
+    int,
+    "inlined tree has the abbreviation's premise too",
+    2,
+    List.length(
+      Tree.flatten(
+        Tree.nth_node(List.nth_exn(eds.trees, 1), Children(0, Value)),
+      ),
+    ),
+  );
+  check(
+    bool,
+    "no id in the inlined tree occurs in the abbreviation's tree",
+    true,
+    List.for_all(inlined_ids, ~f=id =>
+      !List.mem(source_ids, id, ~equal=Id.equal)
+    ),
+  );
+};
+
+/* Editor.Model.refresh_ids makes a copy to live beside the original: it has
+   the same text and no id in common, keeps the probes on their pieces (and
+   drops one whose piece is gone), and takes along no completion that was not
+   accepted. A deletion may have freed a delimiter that completion
+   needs to give back to its owner, even in the fresh copy. */
+type copy_source =
+  | Plain
+  | Selected
+  | Completing(Selection.buffer);
+
+let copy_cases =
+  QCheck.(
+    quad(
+      oneof_list(Sort.[Exp, Drv(Exp)]),
+      oneof([
+        map(
+          ts => (Test_ParserPieces.tokens_text(ts), None),
+          Test_ParserPieces.arb_tokens,
+        ),
+        map(
+          keyword =>
+            (keyword ++ " x = 1 in x", Some(String.length(keyword))),
+          oneof_list(["let", "type", "module"]),
+        ),
+      ]),
+      list_small(nat_small),
+      oneof_list([
+        Plain,
+        Selected,
+        Completing(Unparsed),
+        Completing(Parsed),
+      ]),
+    )
+    |> set_print(((root, (text, deletion), probes, source)) =>
+         Printf.sprintf(
+           "%S%s at %s, probes %s, %s",
+           text,
+           Option.value_map(
+             deletion,
+             ~default="",
+             ~f=Printf.sprintf(" backspace at %d"),
+           ),
+           Sort.show(root),
+           String.concat(~sep=" ", List.map(probes, ~f=Int.to_string)),
+           switch (source) {
+           | Plain => "plain"
+           | Selected => "selected"
+           | Completing(Unparsed) => "completing a word"
+           | Completing(Parsed) => "completing code"
+           },
+         )
+       )
+  );
+
+let pieces = (z: Zipper.t) => Segment.IDs.all(Zipper.zip(z));
+
+let edited_source = (~root, (text, deletion)) => {
+  let parse = text => Option.value_exn(Parser.to_zipper(~root, text));
+  switch (deletion) {
+  | None => parse(text)
+  | Some(at) =>
+    let (text, at) =
+      Sort.equal(root, Exp) ? (text, at) : ("{" ++ text ++ "}", at + 1);
+    let z = parse(text) |> Test_TypingOrder.move_to(at);
+    let after =
+      Test_TypingOrder.perform_at(
+        ~root,
+        ~syntax=CachedSyntax.init(z),
+        z,
+        Destruct(Local(Left, ByChar)),
+      );
+    if (String.equal(Printer.of_zipper(z), Printer.of_zipper(after))) {
+      QCheck.Test.fail_report("backspace did not edit the source");
+    };
+    after;
+  };
+};
+
+let program_with = (z, probes, source) => {
+  let ids = pieces(z);
+  let piece_at = n => List.nth(ids, Int.rem(n, max(1, List.length(ids))));
+  /* The first probe is on no piece */
+  let probed = [Id.mk(), ...List.filter_map(probes, ~f=piece_at)];
+  let z =
+    List.fold(probed, ~init=z, ~f=(z, id) =>
+      Zipper.add_manual(id, Probe, z)
+    );
+  switch (source) {
+  | Selected => Option.value(Zipper.select(Left, z), ~default=z)
+  | Plain
+  | Completing(_) => z
+  };
+};
+
+let copy_with_suggestion = (~root, z, source) => {
+  let parse = text => Option.value_exn(Parser.to_zipper(~root, text));
+  let buffered =
+    switch (source) {
+    | Plain
+    | Selected => z
+    | Completing(mode) =>
+      let content =
+        switch (mode) {
+        | Unparsed => [
+            Piece.Secondary({
+              id: Id.mk(),
+              content: Comment("b"),
+            }),
+          ]
+        | Parsed => Zipper.zip(parse("+ 2"))
+        };
+      Zipper.set_buffer(z, ~mode, ~content);
+    };
+  let model = Editor.Model.mk(z, ~root);
+
+  Editor.Model.refresh_ids({
+    ...model,
+    state: {
+      ...model.state,
+      zipper: buffered,
+    },
+  }).
+    state.
+    zipper;
+};
+
+/* A probe as the place of its piece in the program, not its id */
+let probes_at = (z: Zipper.t) =>
+  List.filter_map(z.refractors.manuals, ~f=((id, entry)) =>
+    List.findi(pieces(z), ~f=(_, id') => Id.equal(id, id'))
+    |> Option.map(~f=((i, _)) => (i, Refractors.show_entry(entry)))
+  )
+  |> List.sort(~compare=Poly.compare);
+
+let completion = z =>
+  CanonicalCompletion.for_make_term(MakeTerm.semantic_source(z)).
+    completed_seg;
+
+/* Fresh ids must leave the text and the completed program unchanged. */
+let same_program = (z, copy) => {
+  let text = Printer.of_zipper(~holes="?");
+  String.equal(text(z), text(copy))
+  && EditingPrelude.equal_segment(completion(z), completion(copy))
+  || QCheck.Test.fail_reportf(
+       "same_program: %S became %S (was an unaccepted suggestion copied?)",
+       text(z),
+       text(copy),
+     );
+};
+
+/* No piece id survives the copy. */
+let fresh_ids = (z, copy) => {
+  let ids = pieces(z);
+  List.for_all(pieces(copy), ~f=id => !List.mem(ids, id, ~equal=Id.equal))
+  || QCheck.Test.fail_report("fresh_ids");
+};
+
+/* Keep every live probe at its old position and drop every dead one. */
+let same_live_probes = (z, copy: Zipper.t) => {
+  let live = probes_at(z);
+  live == probes_at(copy)
+  && List.length(copy.refractors.manuals) == List.length(live)
+  || QCheck.Test.fail_report("same_live_probes");
+};
+
+/* Refreshing ids copies the edited program without an unaccepted suggestion. */
+let refresh_ids = ((root, text, probes, source)) => {
+  let z = program_with(edited_source(~root, text), probes, source);
+  let copy = copy_with_suggestion(~root, z, source);
+  same_program(z, copy) && fresh_ids(z, copy) && same_live_probes(z, copy);
+};
+
+let prop_refresh_ids =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=300,
+    "a copy: same accepted text and completion, fresh ids, same live probes",
+    copy_cases,
+    refresh_ids,
+  );
+
 /* A repeat call hits; 8 newer exercise states evict the entry. */
 let test_stitch_term_memo_bounded = () => {
   let eds = eds_of_blank_spec();
@@ -602,6 +946,7 @@ let print_drv = (d: Drv.Exp.t): string =>
   Grammar.DrvQuote(Exp(d), Jdmt)
   |> IdTagged.fresh
   |> ExpToSegment.exp_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings=ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on),
      )
   |> Printer.of_segment;
@@ -1004,9 +1349,9 @@ let test_scratch_drv_refresh_statics = () => {
             expr: elab,
             eval_info_map:
               EvalInfo.of_info_map(
-                ~probe_all=false,
                 ~targets=goal_cell.editor.statics.targets,
                 ~pinned=None,
+                ~probe_all=false,
                 goal_cell.editor.statics.info_map,
               ),
             prev: IncrEval.empty,
@@ -1117,8 +1462,21 @@ let tests = (
     test_case("parse |- as Entail", `Quick, test_parse_entail),
     test_case("parse [A, B] as Ctx", `Quick, test_parse_ctx_literal),
     test_case("parse [] as empty Ctx", `Quick, test_parse_empty_ctx),
+    test_case("a quotation keeps its single dollar", `Quick, () =>
+      check(
+        string,
+        "printed",
+        "of_jdmt $a end",
+        print_drv(parse_prop("$a")),
+      )
+    ),
     test_case("parse large numbers", `Quick, test_parse_large_numbers),
     /* abbreviations */
+    test_case(
+      "Printed abbreviations keep their sort",
+      `Quick,
+      test_printed_quote_sort,
+    ),
     test_case("parse $a as Quote", `Quick, test_parse_dollar_var_is_quote),
     test_case(
       "parse $foo (longer name) as Quote",
@@ -1134,6 +1492,11 @@ let tests = (
       "parse $a /\\ $b without spaces around $",
       `Quick,
       test_parse_dollar_in_conjunction,
+    ),
+    test_case(
+      "The co_ctx of a quotation has what it quotes, in all sorts",
+      `Quick,
+      test_quoted_vars,
     ),
     /* rule verification */
     test_case("Truth_I correct", `Quick, test_truth_i_correct),
@@ -1185,6 +1548,11 @@ let tests = (
       test_add_abbr_shifts_references,
     ),
     test_case(
+      "push_premise gives the inlined copy fresh ids",
+      `Quick,
+      test_push_premise_fresh_ids,
+    ),
+    test_case(
       "stitch_term memo is bounded",
       `Quick,
       test_stitch_term_memo_bounded,
@@ -1214,5 +1582,6 @@ let tests = (
       `Quick,
       test_scratch_drv_refresh_statics,
     ),
-  ],
+  ]
+  @ prop_refresh_ids,
 );

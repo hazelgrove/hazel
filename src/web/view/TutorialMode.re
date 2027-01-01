@@ -150,7 +150,7 @@ module Update = {
           ),
         cells: Tutorial.put_stitched(pos, model.cells, new_cell),
       };
-    | Editor(pos, ResultAction(_) as action) =>
+    | Editor(pos, (ResultAction(_) | DrawerRows(_)) as action) =>
       let cell = Tutorial.get_stitched(pos, model.cells);
       let* new_cell =
         CellEditor.Update.update(
@@ -221,15 +221,8 @@ module Update = {
           { term, editor }: Tutorial.TermItem.t,
           cell: CellEditor.Model.t,
         ) =>
-          {
-            editor: {
-              editor,
-              statics: cell.editor.statics,
-              dynamics: EvalResult.Model.dynamics(cell.result),
-              context_menu: cell.editor.context_menu,
-            },
-            result: cell.result,
-          }
+          cell
+          |> CellEditor.Model.with_editor(editor)
           |> CellEditor.Update.calculate(
                ~settings,
                ~autoprobe_mode,
@@ -496,9 +489,9 @@ module View = {
             ~f=c => CellCommon.caption(c, ~rest=?subcaption),
             caption,
           ),
-        ~lines=true,
         /* the culling range is measured on the user cell; the instructor
            hidden-tests cell must not be culled with it */
+        ~lines=true,
         ~cull=this_pos == Tutorial.YourImpl,
         cell,
       );

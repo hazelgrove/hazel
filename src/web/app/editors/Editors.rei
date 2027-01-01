@@ -23,7 +23,7 @@ module Model: {
   let gone_chats: (~from: t, t) => list((string, Agent.Persistent.t));
   let with_chats: (list((string, Agent.Persistent.t)), t) => t;
   let mode_string: t => string;
-  let supports_viewport_culling: t => bool;
+  let tracks_visible_rows: (~settings: Settings.t, t) => bool;
   let editor_key: t => string;
   let extra_main_classes: t => list(string);
 };
@@ -47,6 +47,7 @@ module Store: {
   let load:
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
   let save: (~autosave: bool=?, Model.t) => unit;
+  let link_followed: Model.t => unit;
   /* Saves what left the screen when `from` became the given model. */
   let save_left: (~from: Model.t, Model.t) => unit;
   let reset:
@@ -74,6 +75,7 @@ module Update: {
     (
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t,
+      ~tail_probe: bool=?,
       ~is_edited: bool,
       ~schedule_action: t => unit,
       Model.t

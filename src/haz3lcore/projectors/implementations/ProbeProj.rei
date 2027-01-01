@@ -2,6 +2,8 @@
 type probe_model = {
   active_renderer: option(RichProbe.packed_model),
   drawer_mode: bool,
+  [@default false]
+  bare: bool,
   auto_rich: bool,
   rich_off: bool,
   /* Drawer folds, by path into the value, shared by the probe's samples:
@@ -20,6 +22,8 @@ let init_probe_model: probe_model;
 /* What Shift+Esc leaves of a probe's model. Also resets the settings of all
    probes. */
 let reset: probe_model => probe_model;
+let tail_model: string;
+let is_bare: string => bool;
 let model_string_for_renderer: string => option(string);
 let renderer_of_model_string: string => option(string);
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -164,6 +168,8 @@ type sources('models) = {
   statics: Language.Statics.Map.t,
   dynamics: Language.Dynamics.Map.t,
   elaborated: option(Language.Exp.t),
+  show_implicit_quantifiers: bool,
+  tail: option(Language.Id.t),
   focus: Language.Sample.Focus.t,
   settings: Settings.settings,
   settings_version: int,
@@ -172,9 +178,11 @@ type sources('models) = {
 let sources:
   (
     ~models: 'models,
+    ~tail: option(Language.Id.t),
     ~statics: Language.Statics.Map.t,
     ~dynamics: Language.Dynamics.Map.t,
     ~elaborated: option(Language.Exp.t),
+    ~show_implicit_quantifiers: bool,
     ~focus: Language.Sample.Focus.t
   ) =>
   sources('models);
@@ -207,6 +215,21 @@ let call_arg_row:
 let pin: Language.Sample.t => option(ProjectorBase.external_action);
 /* The horizontal resize cursor over samples while Shift is held. */
 module ResizeCursor: {
+  open Js_of_ocaml;
+  /* What a drag sets, settled by its press. */
+  type gesture =
+    | Set(int => Ui_effect.t(unit))
+    /* a width in the drawer: the undo step of the drag, and whose it is */
+    | SetDrawer(Util.Id.t, DrawerWidth.owner);
+  let start: (~drawer: bool=?, Js.t(Dom_html.pointerEvent), gesture) => unit;
+  let release: Js.t(Dom_html.pointerEvent) => Ui_effect.t(unit);
+  /* `set_drawer` does what SetDrawer asks, to the probe as it is now. */
+  let move:
+    (
+      ~set_drawer: (Util.Id.t, DrawerWidth.owner, int) => Ui_effect.t(unit)=?,
+      Js.t(Dom_html.mouseEvent)
+    ) =>
+    Ui_effect.t(unit);
   /* Attaches the document listeners. Call once at startup; repeat calls are
      ignored. */
   let install: unit => unit;
