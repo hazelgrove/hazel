@@ -130,6 +130,60 @@ let singleton_unlabeled_tuple = () => {
   );
 };
 
+let non_val_module_items_bounded_and_stripped = () => {
+  module E = IdTagged.FreshGrammar.Exp;
+  module P = IdTagged.FreshGrammar.Pat;
+  module T = IdTagged.FreshGrammar.Typ;
+  let ascribed_let =
+    Mod.fresh(ModLet(P.var("x"), E.asc(E.int(1), T.int())));
+  let m = E.module_([ascribed_let]);
+  check(
+    list(string),
+    "expanded ModLet strips ascription",
+    ["{", "let x = 1", "}"],
+    layout(
+      ~width=42,
+      ~rows=8,
+      ~folds=change(no_folds, "", Open(true)),
+      value(m),
+    )
+    |> lines,
+  );
+  let huge_type =
+    Mod.fresh(
+      ModType(
+        IdTagged.FreshGrammar.TPat.var("Big"),
+        T.prod(List.init(200, ~f=_ => T.int())),
+      ),
+    );
+  let prints = ref(0);
+  let counting_value =
+    OutlineValue.make(
+      ~text=ProjectorInfo.utility_shown.seg_to_string,
+      ~print=
+        (~inline, any) => {
+          incr(prints);
+          ProjectorInfo.utility_shown.term_to_seg(~inline, any);
+        },
+      ~show_implicit_quantifiers=true,
+    );
+  let huge_m = E.module_([huge_type]);
+  let out =
+    layout(
+      ~width=20,
+      ~rows=8,
+      ~folds=change(no_folds, "", Open(true)),
+      counting_value(huge_m),
+    );
+  check(
+    list(string),
+    "huge ModType collapses to ellipsis",
+    ["{", "…", "}"],
+    lines(out),
+  );
+  check(int, "huge ModType declined before printing", 0, prints^);
+};
+
 let tests = (
   "ValueOutline",
   [
@@ -143,6 +197,11 @@ let tests = (
       "expanded one-element unlabeled tuples keep explicit non-label",
       `Quick,
       singleton_unlabeled_tuple,
+    ),
+    test_case(
+      "non-value module items are bounded and strip ascriptions",
+      `Quick,
+      non_val_module_items_bounded_and_stripped,
     ),
   ]
   @ QuickAndSlow.law(
