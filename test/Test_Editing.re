@@ -366,8 +366,8 @@ let basic_tests = [
   ),
   test(
     ~name="A comment between sum signs leaves the variant missing",
-    ~acts=mk({|type T = + #gap# +A in 0¦|}),
-    ~goal={|type T = + #gap# ?+A in 0¦|},
+    ~acts=mk({|type T = + #(gap)# +A in 0¦|}),
+    ~goal={|type T = + #(gap)# ?+A in 0¦|},
   ),
   test(
     ~name="Initialize caret position from string",
@@ -1258,7 +1258,7 @@ let replacement_law = {
           ("", ""),
           ("(", ")"),
           ("(1 +", ")"),
-          ("#comment#", "+ 2"),
+          ("#(comment)#", "+ 2"),
           ("let x = 5 in", "+ 2"),
           ("if true then", "else 3"),
           ("[1,", ", 3]"),

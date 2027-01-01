@@ -3939,7 +3939,7 @@ let reads_as_typed = text => {
 let one_hole_per_gap = ((expected, text)) => {
   /* Paste can indent a line, and grout can sit on either side of a comment. */
   let compact = s =>
-    String.substr_replace_all(s, ~pattern="#comment#", ~with_="")
+    String.substr_replace_all(s, ~pattern="#(comment)#", ~with_="")
     |> String.filter(~f=c => !Char.is_whitespace(c));
   let check = (via, seg) => {
     let got = EditingPrelude.print_seg(seg);
@@ -4824,9 +4824,9 @@ let typed_last = [
 let gen_paste = (~size) => {
   open QCheck.Gen;
   let anywhere = {
-    let* program = gen_case(~size);
+    let* program = gen_case(~size, gen_tree(E));
     let text = text_of(program.tree);
-    let* clipboard = gen_case(~size);
+    let* clipboard = gen_case(~size, gen_tree(E));
     let+ (_, s) = oneof_list(pieces(clipboard));
     let i = at(text, program.retyped);
     let j = at(text, List.hd_exn(program.cuts));
