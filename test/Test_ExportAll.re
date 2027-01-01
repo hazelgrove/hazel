@@ -453,11 +453,16 @@ let code_pad = (name, z) => {
   Pad.mk_code(~name, ~editor, ());
 };
 
-let pad_text = (pad: Pad.t) =>
+let code_editor = (pad: Pad.t) => {
+  check(bool, "slide open", false, pad.dormant);
   switch (pad.kind) {
-  | Code({ editor, _ }) => CellEditor.Model.to_string(editor)
+  | Code({ editor, _ }) => editor
   | Drv(_) => fail("expected code")
   };
+};
+
+let pad_text = pad => CellEditor.Model.to_string(code_editor(pad));
+let zipper = pad => code_editor(pad).editor.editor.state.zipper;
 
 let selected_pad = (~name="Mine + 50% & λ", text) => {
   open Haz3lcore;
@@ -471,14 +476,6 @@ let selected_pad = (~name="Mine + 50% & λ", text) => {
   let pad = code_pad(name, z);
   check(string, "generated program", text, pad_text(pad));
   pad;
-};
-
-let zipper = (pad: Pad.t) => {
-  check(bool, "slide open", false, pad.dormant);
-  switch (pad.kind) {
-  | Code({ editor, _ }) => editor.editor.editor.state.zipper
-  | Drv(_) => fail("expected code")
-  };
 };
 
 let same_zipper = (label, expected, actual) => {
