@@ -730,6 +730,8 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
             fun
             | ProjectionError(_)
             | DotOperatorRequiresTuple => true
+            /* Only errors on the selection itself or its receiver can explain
+               stopping here. A field error still permits projection. */
             | _ => false,
           ) =>
       Some(Marked)
