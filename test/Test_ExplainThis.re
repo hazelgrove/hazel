@@ -1243,6 +1243,7 @@ let label_tile = name => {
            Tile.label(t),
            [Token.quote_label_when_necessary(Web.Example.abbreviate(name))],
          )
+    /* Only one tile can represent the whole label. */
     | _ => false
     };
   displays(Web.LabelTerm.labels(name))
