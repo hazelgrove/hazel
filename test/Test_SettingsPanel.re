@@ -130,7 +130,7 @@ let settings_format = () => {
         Settings.Store.load().core.incremental_eval,
       );
       List.iter(
-        ["()", "((format 1))", "((format 3))"],
+        ["()", "((format 1))", "((format 3))", "(", "((format 2))"],
         ~f=data => {
           check_raises(
             "reject unsupported format",

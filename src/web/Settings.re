@@ -189,9 +189,22 @@ module Store = {
     let default = () => Model.init;
   });
 
-  /* The generic import saves defaults on decode failure. Reject the
-     import before it can replace the user's current settings. */
-  let import = data => data |> Sexplib.Sexp.of_string |> t_of_sexp |> save;
+  /* The generic import saves defaults on decode failure. Reject malformed
+     or incompatible imports before they can replace the user's settings. */
+  let import = data => {
+    let settings =
+      try(data |> Sexplib.Sexp.of_string |> t_of_sexp) {
+      | Unsupported_format(_) as exn => raise(exn)
+      /* Sexp parse and record decode errors are open exception types. */
+      | _ =>
+        raise(
+          Unsupported_format(
+            "Unsupported settings format. Expected format 2.",
+          ),
+        )
+      };
+    save(settings);
+  };
   let export = () => serialize(load());
 };
 
