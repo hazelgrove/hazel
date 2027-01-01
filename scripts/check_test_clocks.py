@@ -9,9 +9,9 @@ import sys
 from pathlib import Path
 
 CLOCK = re.compile(
-    r"\b(Sys\s*\.\s*time|gettimeofday|hrtime|cpuUsage|resourceUsage|date_now|new\s+Date|Date(?=\s*\(\s*\))"
+    r"\b(Sys\s*\.\s*time|gettimeofday|hrtime|cpuUsage|resourceUsage|date_now|new\s+Date|Date(?=\s*\()"
     r"|(performance|Date|Time_ns|Time_float|Time_unix|Time)\s*(\.|##)\s*now"
-    r"|time\s*\.\s*time(_ns)?|(time|monotonic|perf_counter|process_time|thread_time)(_ns)?(?=\()"
+    r"|time\s*\.\s*time(_ns)?|time(_ns)?(?=\()|(monotonic|perf_counter|process_time|thread_time)(_ns)?(?=\s*\()"
     r"|datetime\.(utcnow|now)|Unix\.(times?|sleepf?|nanosleep)|Core_unix\.(sleep|nanosleep)"
     r"|sleep|Thread\.delay|Time_ns\.pause|Atomics\.wait|set(Timeout|Interval)"
     r"|TimeUtil\.timed|JsUtil\.(precise_)?timestamp)\b"
@@ -43,13 +43,14 @@ ALLOWED = {
 def clocks(path, text):
     allowed = ALLOWED.copy()
     found = []
-    for n, line in enumerate(text.splitlines(), 1):
-        if CLOCK.search(line):
-            key = (path, line.strip())
-            if key in allowed:
-                allowed.remove(key)
-            else:
-                found.append((n, line.strip()))
+    lines = text.split("\n")
+    # Searched as a whole, as `Date` and `.now()` can stand on two lines.
+    for n in sorted({text.count("\n", 0, m.start()) + 1 for m in CLOCK.finditer(text)}):
+        key = (path, lines[n - 1].strip())
+        if key in allowed:
+            allowed.remove(key)
+        else:
+            found.append((n, lines[n - 1].strip()))
     return found
 
 
@@ -60,7 +61,8 @@ if __name__ == "__main__":
     assert clocks("test/merge_junit.js", 'require("node:assert")(Date.now() < 1000, new Date().toISOString());')
     assert clocks("bench/t.re", "let t = Js.Unsafe.global##.performance##now();")
     assert clocks("bench/t.py", "assert time.perf_counter() - start < 1")
-    assert clocks("test/t.js", "const t = Date();") and clocks("test/t.js", "new\n  Date()")
+    for text in ("const t = Date();", "new\n  Date()", "Date(0)", "Date\n  .now()", "time.monotonic ()"):
+        assert clocks("test/t.js", text), text
     for path, line in ALLOWED:
         assert CLOCK.search(line) and clocks(path, line + "\n" + line) == [(2, line)]
     assert not clocks("T.re", "let time = count(steps);")
@@ -69,7 +71,8 @@ if __name__ == "__main__":
         f"{path}:{n}: {line}"
         for root in ("test", "bench")
         for path in sorted(Path(root).rglob("*"))
-        if path.name == "dune" or path.suffix in suffixes
+        # A cram test can be a directory that ends in .t.
+        if path.is_file() and (path.name == "dune" or path.suffix in suffixes)
         for n, line in clocks(path.as_posix(), path.read_text(encoding="utf-8"))
     ]
     if found:

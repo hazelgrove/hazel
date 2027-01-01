@@ -2394,7 +2394,7 @@ let y : O.I.T = ? in y|},
       () => {
         let k = 40;
         let exp = AtOnce.exp(EditorWork.poly_placement(~leaves=1024, k));
-        EditorWork.check_poly_placement(k, exp);
+        EditorWork.check_poly_placement(~leaves=1024, k, exp);
         let s = statics_unchecked(exp);
         check(bool, "no static errors", true, List.is_empty(errors(s)));
       },

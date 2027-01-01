@@ -716,13 +716,14 @@ let shadowing = (shape, make) =>
         ~f=((_, leaf)) => {
           let ty = make(n, leaf());
           let y = TyVar.of_written("y");
+          let newest = t(Atom(Bool));
           let (extended, reads) =
             WorkCount.counted(
               looks,
               () => {
                 let ctx = Ctx.extend_alias(ctx, x, Id.invalid, int_ty());
                 let ctx = Ctx.extend_alias(ctx, y, Id.invalid, ty);
-                Ctx.extend_alias(ctx, x, Id.invalid, t(Atom(Bool)));
+                Ctx.extend_alias(ctx, x, Id.invalid, newest);
               },
             );
           check(int, "type reads while extending the context", 0, reads);
@@ -731,6 +732,15 @@ let shadowing = (shape, make) =>
             "the same type for y",
             true,
             Option.exists(Ctx.lookup_alias(extended, y), ~f=phys_equal(ty)),
+          );
+          check(
+            bool,
+            "the last type given to x",
+            true,
+            Option.exists(
+              Ctx.lookup_alias(extended, x),
+              ~f=phys_equal(newest),
+            ),
           );
         },
       )

@@ -370,7 +370,7 @@ let measure_editor = (family: Families.t, n: int): list((stage, float)) => {
     });
   if (List.mem(family.name, statics_only)) {
     if (family.name == "poly placement") {
-      EditorWork.check_poly_placement(n, parsed.term);
+      EditorWork.check_poly_placement(~leaves=32 * n, n, parsed.term);
     };
     [(Statics, statics)];
   } else {

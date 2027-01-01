@@ -6,7 +6,7 @@ let items: (string, string, int) => string;
 let nested_functions: (~name: int => string, int) => string;
 /* leaves is a power of two. */
 let poly_placement: (~leaves: int, int) => string;
-let check_poly_placement: (int, Language.Exp.t) => unit;
+let check_poly_placement: (~leaves: int, int, Language.Exp.t) => unit;
 let graph_module: string;
 
 let edit_literal: int => string;

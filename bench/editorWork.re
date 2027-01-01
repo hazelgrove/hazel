@@ -78,13 +78,24 @@ let poly_placement = (~leaves, k) => {
   );
 };
 
-/* Both callers measure a parsed program. Check the binders and the sole
-   type variable use there, before any implicit quantification. */
-let check_poly_placement = (k, exp) => {
+/* Both callers measure a parsed program. Check the binders, the sole type
+   variable use and the size of the expression before it there, before any
+   implicit quantification. */
+let check_poly_placement = (~leaves, k, exp) => {
   let binders = ref([]);
   let uses = ref([]);
+  let numbers = ref(0);
   let _ =
     Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          switch (e.term) {
+          | Atom(Int(_)) => incr(numbers)
+          /* Only the leaves are numbers. */
+          | _ => ()
+          };
+          continue(e);
+        },
       ~f_typ=
         (continue, ty) => {
           switch (ty.term) {
@@ -100,9 +111,17 @@ let check_poly_placement = (k, exp) => {
     );
   let name = i => "a" ++ string_of_int(i);
   if (List.rev(binders^) != List.init(k, i => name(i + 1))
-      || uses^ != [name(k)]) {
+      || uses^ != [name(k)]
+      /* One more stands below the use. */
+      || numbers^ != leaves
+      + 1) {
     failwith(
-      Printf.sprintf("expected %d poly binders and a use of a%d", k, k),
+      Printf.sprintf(
+        "expected %d poly binders, %d leaves and a use of a%d",
+        k,
+        leaves,
+        k,
+      ),
     );
   };
 };

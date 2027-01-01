@@ -11,7 +11,8 @@ let nodes_built = (f: unit => 'a): ('a, int) =>
   counted(Language.IdTagged.built, f);
 
 /* Runs [work] at [n] and [2 * n], checking that the work is live at both and
-   grows by at most [growth] (strictly less when [strict] is set). */
+   grows by at most [growth] (strictly less when [strict] is set). The larger
+   input must cost more, or [work] does not depend on its size. */
 let check_growth =
     (~n: int, ~growth: int=5, ~strict=false, ~what="work", work: int => int)
     : unit => {
@@ -22,6 +23,6 @@ let check_growth =
     Alcotest.bool,
     Printf.sprintf("%s at %d and %d: %d and %d", what, n, 2 * n, once, twice),
     true,
-    once > 0 && twice > 0 && within,
+    once > 0 && twice > once && within,
   );
 };
