@@ -673,14 +673,16 @@ let failed_save_keeps_link = () =>
 
 /* Share can put another link in the address before the save ends. */
 let new_link_is_kept = () =>
-  Test_HazelDB.with_database(settle =>
-    with_link("name=Example&share=3%3A999", address => {
-      Editors.Store.link_followed(Scratch(load_pad()));
-      Util.JsUtil.QueryParams.set_param("share", Some("1:8"));
-      let link = address();
-      settle(~failing=[]);
-      check(string, "the new link", link, address());
-    })
+  List.iter([("share", "1:8"), ("name", "New")], ~f=((key, value)) =>
+    Test_HazelDB.with_database(settle =>
+      with_link("name=Example&share=3%3A999", address => {
+        Editors.Store.link_followed(Scratch(load_pad()));
+        Util.JsUtil.QueryParams.set_param(key, Some(value));
+        let link = address();
+        settle(~failing=[]);
+        check(string, "the new link", link, address());
+      })
+    )
   );
 
 let share_utf8 = () => {

@@ -175,7 +175,8 @@ module Store = {
     |> ConfigurationMode.Model.unpersist(~settings);
 
   let has_share = () => JsUtil.QueryParams.has_param("share");
-  let clear_share = () => JsUtil.QueryParams.remove_params(["name", "share"]);
+  let share_fields = ["name", "share"];
+  let clear_share = () => JsUtil.QueryParams.remove_params(share_fields);
 
   let load = (~settings, ~instructor_mode) => {
     /* A link that can be read stays in the address: Main takes it out once
@@ -236,11 +237,12 @@ module Store = {
      link may be in the address by then, from Share: that one stays. */
   let link_followed = model =>
     if (has_share()) {
-      let share = () => JsUtil.QueryParams.get_param("share");
+      let share = () =>
+        List.map(share_fields, ~f=JsUtil.QueryParams.get_param);
       let followed = share();
       save(model);
       HazelDB.when_all_saved(() =>
-        if (Option.equal(String.equal, share(), followed)) {
+        if (List.equal(Option.equal(String.equal), share(), followed)) {
           clear_share();
         }
       );
