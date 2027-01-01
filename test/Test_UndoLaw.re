@@ -3,7 +3,7 @@ open Language;
 open Web;
 
 /* Undo and redo, on random programs, edits and rows of undos and redos: the
-   page restored is the page that was there, kept whole beside the history: the
+   slide restored is the slide that was there, kept whole beside the history: the
    slide, program, caret and selection, the types and errors, and the results once
    evaluation is done, including steps and proof verdicts. An undo entry drops much of its page (History.slim) and
    leaves it to be made again.
@@ -167,19 +167,14 @@ let editors = (page: Page.Model.t): list(Editor.t) => {
   ignore(Editors.Model.map_editors(~editor=note, page.editors));
   List.rev(found^);
 };
-let cells = (page: Page.Model.t): list(CellEditor.Model.t) => {
-  let found = ref([]);
-  let note = c => {
-    found := [c, ...found^];
-    c;
-  };
+let active = (page: Page.Model.t) => {
   /* Only the current slide is calculated. The others may still hold
      placeholders, including after undo. */
   let current = (m: ScratchMode.Model.t): ScratchMode.Model.t => {
     current: 0,
     scratchpads: [List.nth_exn(m.scratchpads, m.current)],
   };
-  let shown: Editors.Model.t =
+  let editors: Editors.Model.t =
     switch (page.editors) {
     | Scratch(m) => Scratch(current(m))
     | Documentation(m) => Documentation(current(m))
@@ -187,7 +182,18 @@ let cells = (page: Page.Model.t): list(CellEditor.Model.t) => {
     | Exercises(_)
     | Config(_) => page.editors
     };
-  ignore(Editors.Model.map_editors(~cell=note, shown));
+  {
+    ...page,
+    editors,
+  };
+};
+let cells = (page: Page.Model.t): list(CellEditor.Model.t) => {
+  let found = ref([]);
+  let note = c => {
+    found := [c, ...found^];
+    c;
+  };
+  ignore(Editors.Model.map_editors(~cell=note, active(page).editors));
   List.rev(found^);
 };
 let statics_of = (c: CodeEditable.Model.t): CachedStatics.t =>
@@ -419,8 +425,8 @@ let shown_faults = (~kept: Page.Model.t, now: Page.Model.t): list(string) =>
       "editors",
       (a: Editor.t, b: Editor.t) =>
         zipper_faults(a.state.zipper, b.state.zipper),
-      editors(kept),
-      editors(now),
+      editors(active(kept)),
+      editors(active(now)),
     )
   @ (
     Poly.equal(kept.selection, now.selection)
@@ -526,7 +532,7 @@ type step =
   | Load
   | Edit(Action.t)
   | Slide(int)
-  | ChangeMode
+  | ChangeMode(EditorMode.t)
   | OpenStepper
   | SelectStep
   | Forward
@@ -612,11 +618,11 @@ let cases = (~most_edits=40, ~most_rows=3, programs) =>
     )
   );
 
-/* The page and its history, and beside them the same history of whole pages. */
+/* Keep the original pages for comparison, separately for each slide. */
 type world = {
   model: History.Model.t,
-  undos: list(Page.Model.t),
-  redos: list(Page.Model.t),
+  undos: String.Map.t(list(Page.Model.t)),
+  redos: String.Map.t(list(Page.Model.t)),
 };
 
 let shares_id = (e: Editor.t): bool =>
@@ -624,6 +630,10 @@ let shares_id = (e: Editor.t): bool =>
 /* The page after a step, and the one kept of that time if the step went
    back or forth to it. */
 let step = (w: world, step: step): (world, option(Page.Model.t)) => {
+  let key = Editors.Model.editor_key(w.model.current.editors);
+  let stack = stacks => Map.find(stacks, key) |> Option.value(~default=[]);
+  let push = stacks =>
+    Map.set(stacks, ~key, ~data=[w.model.current, ...stack(stacks)]);
   let record = (~check_slide=false, model: History.Model.t) => {
     let next =
       phys_equal(model.undo_stack, w.model.undo_stack)
@@ -633,8 +643,8 @@ let step = (w: world, step: step): (world, option(Page.Model.t)) => {
         }
         : {
           model,
-          undos: [w.model.current, ...w.undos],
-          redos: [],
+          undos: push(w.undos),
+          redos: Map.remove(w.redos, key),
         };
     /* A slide brought back must finish just as it would from scratch,
        even when switching to it made no history entry. */
@@ -642,17 +652,14 @@ let step = (w: world, step: step): (world, option(Page.Model.t)) => {
   };
   let result = a =>
     record(act(w.model, Editors(Scratch(CellAction(ResultAction(a))))));
-  switch (step, w.undos, w.redos) {
+  switch (step, stack(w.undos), stack(w.redos)) {
   | (Load, _, _) => record(act(w.model, Refresh))
   | (Pause, _, _) => record(pause(w.model))
   | (Wait, _, _) => record(settle(w.model))
   | (Slide(i), _, _) =>
     record(~check_slide=true, act(w.model, Test_SaveLeft.slide(i)))
-  | (ChangeMode, _, _) =>
-    record(
-      ~check_slide=true,
-      act(w.model, Test_SaveLeft.switch_mode(Documentation)),
-    )
+  | (ChangeMode(mode), _, _) =>
+    record(~check_slide=true, act(w.model, Test_SaveLeft.switch_mode(mode)))
   | (OpenStepper, _, _) => result(ToggleStepper)
   | (SelectStep, _, _) =>
     let (w, _) as next = result(StepperAction(EditorAction(Select(All))));
@@ -677,16 +684,16 @@ let step = (w: world, step: step): (world, option(Page.Model.t)) => {
   | (Undo, [kept, ...undos], _) => (
       {
         model: act(w.model, Globals(Undo)),
-        undos,
-        redos: [w.model.current, ...w.redos],
+        undos: Map.set(w.undos, ~key, ~data=undos),
+        redos: push(w.redos),
       },
       Some(kept),
     )
   | (Redo, _, [kept, ...redos]) => (
       {
         model: act(w.model, Globals(Redo)),
-        redos,
-        undos: [w.model.current, ...w.undos],
+        redos: Map.set(w.redos, ~key, ~data=redos),
+        undos: push(w.undos),
       },
       Some(kept),
     )
@@ -731,8 +738,8 @@ let holds = (page: Page.Model.t, (program, steps)): bool => {
       undo_stack: [],
       redo_stack: [],
     },
-    undos: [],
-    redos: [],
+    undos: String.Map.empty,
+    redos: String.Map.empty,
   };
   let steps = [
     Load,
@@ -867,10 +874,15 @@ let across = {
     ]
     @ repeat(depth, Edit(Insert("4")))
     @ [Pause, Slide(1)]
-    @ (mode ? [ChangeMode] : [])
-    @ repeat(depth + 4, Undo)
+    @ (mode ? [ChangeMode(Documentation), ChangeMode(Scratch)] : [])
+    @ [Slide(0)]
+    @ repeat(6, Undo)
     @ [Slide(1)]
-    @ repeat(depth + 4, Redo),
+    @ repeat(depth, Undo)
+    @ [Slide(0)]
+    @ repeat(6, Redo)
+    @ [Slide(1)]
+    @ repeat(depth, Redo),
   );
 };
 

@@ -968,8 +968,7 @@ module Law = {
           ),
         ],
       );
-    /* What the law is most about, which few steps drawn one by one have: a redo
-       elsewhere than the undo, of an edit to a third place. */
+    /* Redo is available only on returning to the edited slide. */
     let redo_elsewhere = {
       let* i = int_bound(2);
       let* change = edit;
@@ -979,9 +978,12 @@ module Law = {
       @ [
         GoTo(i),
         change,
-        GoTo((i + 1) mod 3),
         Undo,
+        GoTo((i + 1) mod 3),
+        change,
         GoTo((i + 2) mod 3),
+        Redo,
+        GoTo(i),
         Redo,
       ]
       @ after;
@@ -995,6 +997,8 @@ module Law = {
         change,
         Reply,
         GoTo((i + 1) mod 3),
+        change,
+        GoTo(i),
         Undo,
         Panel(Sidebar(ToggleShow)),
         Redo,
@@ -1008,12 +1012,38 @@ module Law = {
       let+ change = edit;
       [GoToMode(Scratch), change, Reply, Delete, Reply, Undo, Redo, Undo];
     };
+    let layout = {
+      let+ change = edit;
+      [
+        GoTo(1),
+        change,
+        Reply,
+        GoTo(0),
+        Delete,
+        Undo,
+        GoTo(1),
+        Undo,
+        GoTo(0),
+        Redo,
+        Redo,
+        Add(NewDrv),
+        change,
+        GoTo(0),
+        Undo,
+        GoTo(2),
+        Undo,
+        Undo,
+        Redo,
+        Redo,
+      ];
+    };
     QCheck.make(
       ~print=QCheck.Print.list(show_step),
       ~shrink=QCheck.Shrink.list,
       quick
         ? oneof([across_reply, replace_only])
         : oneof_weighted([
+            (1, layout),
             (1, replace_only),
             (1, across_reply),
             (2, redo_elsewhere),
@@ -1147,13 +1177,24 @@ module Law = {
     seen: list(seen),
     here: place,
   };
+  /* The reference history uses the stable numbers from the reply check,
+     independent of names, shifting positions and the page's history. */
+  type subject =
+    | Program(int)
+    | Names(string);
+  type revision = {
+    subject,
+    destination: int,
+    previous: view,
+  };
+
   /* The page, with what was last seen: now, and at each entry of the page's undo
      and redo stacks. A reply, with the number of its slide, is in no history. */
   type t = {
     page: History.Model.t,
     now: view,
-    undo: list(view),
-    redo: list(view),
+    undo: list(revision),
+    redo: list(revision),
     replies: list((int, string)),
     next: int,
   };
@@ -1203,6 +1244,27 @@ module Law = {
     };
   };
 
+  let current = v => List.find_exn(v.seen, ~f=is_at(v.here));
+
+  let belongs = (prefix, s) =>
+    switch (s.place) {
+    | Slide(p, _) => String.equal(prefix, p)
+    | Lesson(_)
+    | Exercise(_) => false
+    };
+
+  let record = (t, subject, now) => {
+    let revision = {
+      subject,
+      destination: current(now).number,
+      previous: t.now,
+    };
+    (
+      [revision, ...t.undo],
+      List.filter(t.redo, ~f=r => !Poly.equal(r.subject, subject)),
+    );
+  };
+
   /* `known` tells what becomes of what was seen before by the action itself. */
   let act = (~known=Fn.id, ~step=?, t: t, action): t => {
     let page = run(t.page, action);
@@ -1233,34 +1295,129 @@ module Law = {
         Page.Update.show(action),
       );
     };
-    {
-      ...t,
-      page,
-      now: {
-        seen,
-        here,
-      },
-      undo: historic ? [t.now, ...t.undo] : t.undo,
-      redo: historic ? [] : t.redo,
-      next: t.next + 1,
+    let now = {
+      seen,
+      here,
     };
-  };
-
-  let settings_of = (m: History.Model.t) =>
-    Settings.Store.serialize(m.current.globals.settings);
-
-  /* To `now`, which was seen before */
-  let travel = (t: t, action, ~now, ~undo, ~redo): t => {
-    let page = run(t.page, action);
-    if (!String.equal(settings_of(page), settings_of(t.page))) {
-      QCheck.Test.fail_report("a panel changed");
-    };
+    let (undo, redo) =
+      if (historic) {
+        let subject =
+          switch (action, here) {
+          | (
+              Editors(
+                Scratch(AddSlide | AddDrvSlide | RenameSlide | DeleteSlide),
+              ),
+              Slide(prefix, _),
+            ) =>
+            Names(prefix)
+          | _ => Program(current(now).number)
+          };
+        record(t, subject, now);
+      } else {
+        (t.undo, t.redo);
+      };
     {
       ...t,
       page,
       now,
       undo,
       redo,
+      next: t.next + 1,
+    };
+  };
+
+  /* An edit restores text by number. A layout step restores names and
+     membership, with today's programs for every surviving slide. */
+  let restore = (now, { subject, previous, _ }) => {
+    let by_number = (v, s) => List.find(v.seen, ~f=x => x.number == s.number);
+    switch (subject) {
+    | Program(n) =>
+      let text = current(previous).text;
+      {
+        ...now,
+        seen:
+          List.map(now.seen, ~f=s =>
+            s.number == n
+              ? {
+                ...s,
+                text,
+              }
+              : s
+          ),
+      };
+    | Names(prefix) =>
+      let slides =
+        List.filter(previous.seen, ~f=belongs(prefix))
+        |> List.map(~f=s =>
+             switch (by_number(now, s)) {
+             | Some(live) => {
+                 ...s,
+                 text: live.text,
+               }
+             | None => s
+             }
+           );
+      {
+        here: previous.here,
+        seen: slides @ List.filter(now.seen, ~f=s => !belongs(prefix, s)),
+      };
+    };
+  };
+
+  /* A layout step wins only if it was last in the mode and landed here. */
+  let choice = (v, stack) => {
+    let here = current(v).number;
+    let program = () =>
+      List.find(stack, ~f=r => Poly.equal(r.subject, Program(here)));
+    switch (v.here) {
+    | Lesson(_)
+    | Exercise(_) => program()
+    | Slide(prefix, _) =>
+      let in_mode = r =>
+        switch (r.subject) {
+        | Names(p) => String.equal(p, prefix)
+        | Program(n) =>
+          List.exists(v.seen, ~f=s => s.number == n && belongs(prefix, s))
+        };
+      switch (List.find(stack, ~f=in_mode)) {
+      | Some({ subject: Names(_), destination, _ }) as r
+          when destination == here => r
+      | _ => program()
+      };
+    };
+  };
+
+  let travel = (t, ~back) => {
+    let page = run(t.page, back ? undo : redo);
+    let settings = (m: History.Model.t) =>
+      Settings.Store.serialize(m.current.globals.settings);
+    if (!String.equal(settings(page), settings(t.page))) {
+      QCheck.Test.fail_report("a panel changed");
+    };
+    let (source, target) = back ? (t.undo, t.redo) : (t.redo, t.undo);
+    switch (choice(t.now, source)) {
+    | None => {
+        ...t,
+        page,
+      }
+    | Some(r) =>
+      let now = restore(t.now, r);
+      let rest = List.filter(source, ~f=e => !phys_equal(e, r));
+      let moved = [
+        {
+          subject: r.subject,
+          previous: t.now,
+          destination: current(now).number,
+        },
+        ...target,
+      ];
+      {
+        ...t,
+        page,
+        now,
+        undo: back ? rest : moved,
+        redo: back ? moved : rest,
+      };
     };
   };
 
@@ -1293,18 +1450,8 @@ module Law = {
         act(t, cell(t.page)),
         Globals(ActiveEditor(Paste(Int.to_string(n)))),
       )
-    | Undo =>
-      switch (t.undo) {
-      | [] => t
-      | [now, ...rest] =>
-        travel(t, undo, ~now, ~undo=rest, ~redo=[t.now, ...t.redo])
-      }
-    | Redo =>
-      switch (t.redo) {
-      | [] => t
-      | [now, ...rest] =>
-        travel(t, redo, ~now, ~undo=[t.now, ...t.undo], ~redo=rest)
-      }
+    | Undo => travel(t, ~back=true)
+    | Redo => travel(t, ~back=false)
     | Save => act(t, Save)
     | Panel(action) => outside_history(t, Globals(Set(action)))
     | GoTo(i) => act(t, go_to(t.page, i))
@@ -1340,7 +1487,12 @@ module Law = {
               : s
           );
         answering([first, name], () =>
-          act(~known, ~step=true, t, Editors(Scratch(RenameSlide)))
+          act(
+            ~known,
+            ~step=!String.equal(name, current),
+            t,
+            Editors(Scratch(RenameSlide)),
+          )
         );
       | Lesson(_)
       | Exercise(_) => t
