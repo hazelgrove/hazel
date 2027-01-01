@@ -44,6 +44,14 @@ let check_settings = (label, autoprobe, expected_auto, window, colors) => {
   );
 };
 
+let start_at_arithmetic = () => {
+  let arithmetic =
+    List.find_exn(TutorialSettings.lessons, ~f=l =>
+      String.equal(l.title, "Probes / Arithmetic and Holes")
+    );
+  TutorialsMode.StoreTutorialKey.save(arithmetic.id);
+};
+
 let tests = (
   "TutorialProbeSettings",
   [
@@ -90,15 +98,41 @@ let tests = (
       })
     ),
     test_case(
+      "undo out of Probes keeps the restored Auto Probe choice",
+      `Quick,
+      TestStore.with_clean_store(() =>
+        with_settings((_autoprobe, _enter) => {
+          start_at_arithmetic();
+          let scratch = Test_Undo.mk_model();
+          let changed =
+            Test_Undo.apply(scratch, Globals(Set(SetAutoprobe(All))));
+          let lesson =
+            Test_Undo.apply(changed, Editors(SwitchMode(Tutorial)));
+          let undone = Test_Undo.apply(lesson, Test_Undo.undo);
+          check_settings(
+            "on return",
+            ref(undone.current.globals.settings.autoprobe_mode),
+            Off,
+            Many,
+            Calls,
+          );
+          let refreshed = Test_Undo.apply(undone, Refresh);
+          check_settings(
+            "after undo",
+            ref(refreshed.current.globals.settings.autoprobe_mode),
+            Off,
+            Many,
+            Calls,
+          );
+        })
+      ),
+    ),
+    test_case(
       "a Probes lesson preserves redo on entry and exit",
       `Quick,
       TestStore.with_clean_store(() =>
         with_settings((_autoprobe, _enter) => {
-          let arithmetic =
-            List.find_exn(TutorialSettings.lessons, ~f=l =>
-              String.equal(l.title, "Probes / Arithmetic and Holes")
-            );
-          TutorialsMode.StoreTutorialKey.save(arithmetic.id);
+          start_at_arithmetic();
           let visit = (page, mode) => {
             let updated =
               History.Update.update(

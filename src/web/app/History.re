@@ -93,6 +93,9 @@ module Update = {
     if (!phys_equal(here, target)) {
       Editors.Store.save_left(~from=target.state.editors, state.editors);
     };
+    /* Keep lesson bookkeeping and sample settings in sync. The snapshot
+       already has the Auto Probe choice, including any manual change. */
+    ignore(Page.Model.sync_lesson(~from=here.state, state.editors));
     let current = Page.Model.keep_environment(~from=here.state, state);
     let reverse = {
       ...x,

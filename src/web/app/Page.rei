@@ -12,6 +12,9 @@ module Model: {
   /* The current lesson's reference panel, if in Tutorial and it has one. */
   let tutorial_reference_of:
     Editors.Model.t => option(TutorialReferencePanel.context);
+  /* Track lesson entry and exit, returning the default for ordinary navigation. */
+  let sync_lesson:
+    (~from: t, Editors.Model.t) => option(Haz3lcore.AutoProbe.t);
   let with_live: (Globals.Live.t, t) => t;
   let keep_environment: (~live_rows: bool=?, ~from: t, t) => t;
   let reset: unit => t;
