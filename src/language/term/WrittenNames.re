@@ -419,7 +419,7 @@ let apart =
       let rec head = (tp: TPat.t) =>
         switch (tp.term) {
         | Var(x) =>
-          let site = TyVar.named_at(x, TPat.rep_id(tp));
+          let site = TPat.declared_name(tp, x);
           let b = bind(~member?, ~sibling?, ~site, x);
           let below = add(scope, b);
           (below, below, TPat.rename(TyVar.of_written(b.text), tp));
@@ -710,7 +710,7 @@ let apart =
         below,
         p,
         expr(
-          ~at_let=Option.is_none(MPat.of_pat(p)),
+          ~at_let=true,
           {
             ...recursive(Pat.get_num_of_vars(p), d) ? below : scope,
             in_definition: true,
@@ -1012,10 +1012,7 @@ let apart =
           );
         let below = add_value(scope, bind(~member, ~site?, ~label=x, name));
         let inside = recursive(Some(1), d) ? below : scope;
-        (
-          below,
-          Mod.with_def(item, expr(~at_let=!Token.is_ctr(x), inside, d)),
-        );
+        (below, Mod.with_def(item, expr(~at_let=true, inside, d)));
       | ModLet(p, d)
       | ModRenamed(_, p, d) when Option.is_none(SugaredLet.detect(p)) =>
         let (below, p, d) = definition(~item, ~member, scope, p, d);
