@@ -52,6 +52,54 @@ let rec unwrap = (e: Exp.t): Exp.t =>
   | ModuleExp(_) => e
   };
 
+let named_callee = (e: Exp.t): option(string) =>
+  switch (unwrap(e).term) {
+  | Constructor(name, _)
+  | BuiltinFun(name) => Some(name)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Parens(_)
+  | Projector(_)
+  | Module(_)
+  | ModuleExp(_) => None
+  };
+
 let rec make =
         (
           ~text,
@@ -114,10 +162,24 @@ let rec make =
       let keyword =
         switch (Mod.module_item_as_written(m).term) {
         | ModuleMod(_) => "module "
-        | _ => "let "
+        | ModVal(_)
+        | ModLet(_)
+        | ModRenamed(_)
+        | ModExp(_)
+        | ModType(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => "let "
         };
       (keyword ++ x ++ " = ", value(v));
-    | _ => (
+    | ModLet(_)
+    | ModRenamed(_)
+    | ModuleMod(_)
+    | ModExp(_)
+    | ModType(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => (
         "",
         leaf(
           ~inline=
@@ -149,21 +211,107 @@ let rec make =
     entries(~opener="[", ~closer="]", ~separator=",", ~child=one, xs)
   | Tuple([_, ..._] as xs) => tuple_args("", xs)
   | Ap(Forward, callee, arg) =>
-    switch (unwrap(callee).term) {
-    | Constructor(name, _)
-    | BuiltinFun(name) =>
+    switch (named_callee(callee)) {
+    | Some(name) =>
       switch (unwrap(arg).term) {
       | Tuple([_, ..._] as xs) => tuple_args(name, xs)
-      | _ => args(name, [Unlabeled(arg)])
+      /* Any non-tuple expression (including unit `Tuple([])`) is a single
+         positional argument to `name(...)`. */
+      | Tuple([])
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | Deferral(_)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Fun(_)
+      | TypFun(_)
+      | LabelLit(_)
+      | Dot(_)
+      | LivelitName(_)
+      | Var(_)
+      | Let(_)
+      | Theorem(_)
+      | Forall(_)
+      | FixF(_)
+      | TyAlias(_)
+      | Use(_)
+      | Ap(_)
+      | TypAp(_)
+      | DeferredAp(_)
+      | If(_)
+      | Seq(_)
+      | Test(_)
+      | HintedTest(_)
+      | Filter(_)
+      | Closure(_)
+      | Cons(_)
+      | ListConcat(_)
+      | UnOp(_)
+      | BinOp(_)
+      | BuiltinFun(_)
+      | Match(_)
+      | TupleExtension(_)
+      | Asc(_)
+      | Parens(_)
+      | Projector(_)
+      | Module(_)
+      | ModuleExp(_) => args(name, [Unlabeled(arg)])
       }
-    | _ => plain()
+    | None => plain()
     }
-  | DeferredAp(callee, xs) =>
-    switch (unwrap(callee).term) {
-    | Constructor(name, _)
-    | BuiltinFun(name) => args(name, xs)
-    | _ => plain()
+  | DeferredAp(callee, [_, ..._] as xs) =>
+    switch (named_callee(callee)) {
+    | Some(name) => args(name, xs)
+    | None => plain()
     }
-  | _ => plain()
+  | Module([])
+  | ListLit(([], _))
+  | Tuple([])
+  | Ap(Reverse, _, _)
+  | DeferredAp(_, [])
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | TypAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Parens(_)
+  | Projector(_)
+  | ModuleExp(_) => plain()
   };
 };
