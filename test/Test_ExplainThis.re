@@ -1232,8 +1232,10 @@ let form_integrity_cases = [
 /* A label in either role displays as one label tile spelled as in the
    inspector (after abbreviation), even for an operator. */
 let label_tile = name => {
+  let short = Web.Example.abbreviate(name);
   let expected = [
-    name |> Web.Example.abbreviate |> Token.quote_label_when_necessary,
+    String.equal(name, Token.quote_label_when_necessary(name))
+      ? short : Token.label_quote(short),
   ];
   let displays = (g: Web.ExplainThisForm.group) =>
     switch (List.hd_exn(g.forms).syntactic_form) {
@@ -2128,6 +2130,16 @@ let quoted_labels = () =>
       ("let (`->`=x) = ? in x", "->", "`->`"),
       ("let x : (`if`=Int) = ? in x", "if", "`if`"),
       ("x.`...`", "...", "`...`"),
+      (
+        "(customer_shipping_address=1)",
+        "customer_shipping_address",
+        "customer_shipping_ad...",
+      ),
+      (
+        "(`customer_shipping_ad +`=1)",
+        "customer_shipping_ad +",
+        "`customer_shipping_ad...`",
+      ),
     ],
     ~f=((src, raw, quoted)) => {
       Alcotest.(check(bool))(

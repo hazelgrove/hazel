@@ -1,11 +1,16 @@
 open ExplainThisForm;
 open Example;
 
-let label_piece = name =>
-  name
-  |> abbreviate
-  |> Haz3lcore.Token.quote_label_when_necessary
-  |> Example.label;
+let label_piece = name => {
+  open Haz3lcore;
+  let short = abbreviate(name);
+  /* The dots stand for omitted text and do not participate in the
+     original label's spelling or sort. */
+  let text =
+    Token.is_quoted_label(Token.quote_label_when_necessary(name))
+      ? Token.label_quote(short) : short;
+  Piece.mk_tile((Form.Tok(text), Sort.Label), []);
+};
 
 let label = (n: string): form => {
   id: Label,
