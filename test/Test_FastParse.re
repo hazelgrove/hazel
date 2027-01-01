@@ -363,6 +363,32 @@ let tests = (
       )
     ),
     test_case(
+      "a collapsed fold hides inner probes and keeps an outer probe",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("^^fold(^^probe(1,2))", {|⋱|}),
+          ("^^probe(^^fold(1))", {|⟦⋱⟧     ≡ 1|}),
+          ("^^probe(^^fold(^^probe(1,2)))", {|⟦⋱⟧     ≡ (1, 2)|}),
+        ],
+        ~f=((text, expected)) =>
+        switch (PersistentZipper.fast_load(~root=Exp, text)) {
+        | Error(why) => fail(why)
+        | Ok((_, z)) =>
+          check(
+            string,
+            text,
+            expected,
+            Test_Editing.shown_probes(
+              ~projector_to_segment=CompositionView.Local.projector_to_segment,
+              z,
+            ),
+          )
+        }
+      )
+    ),
+    test_case(
       "a bare tuple probe loads at the root and in patterns and types",
       `Quick,
       () =>
