@@ -5061,6 +5061,8 @@ let tests = (
                       ...l,
                       term: Many(List.rev(labels)),
                     }
+                  /* This edit reverses selection lists only. Traverse every
+                     other label without editing it. */
                   | _ => go(l)
                   },
               exp,
