@@ -193,7 +193,9 @@ let cells = (page: Page.Model.t): list(CellEditor.Model.t) => {
 let statics_of = (c: CodeEditable.Model.t): CachedStatics.t =>
   CachedStatics.up_to_date(c.editor.state.zipper, c.statics);
 let shown_editors = (page: Page.Model.t): list(CodeEditable.Model.t) =>
-  Page.Update.get_problem_editors(page) |> List.concat_map(~f=snd);
+  Page.Update.get_problem_editors(page)
+  |> List.concat_map(~f=snd)
+  |> List.map(~f=(c: CellEditor.Model.t) => c.editor);
 
 /* The statics of a page that was still waiting for them are those of its
    program. Types, errors and warnings are compared at the terms of the text. Others

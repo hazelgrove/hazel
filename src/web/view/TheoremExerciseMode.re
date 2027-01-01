@@ -108,15 +108,16 @@ module Model = {
     prefix ++ TheoremExercise.show_spec(spec) ++ "\n";
   };
 
-  /* Editors whose problems should appear in the Problems sidebar. All three
-     cells are always rendered (Prelude read-only, Theorem prove-only) and
-     all are jumpable, so all are listed. */
-  let get_problem_editors =
-      (model: t): list((option(string), list(CodeEditable.Model.t))) => [
-    (Some("Prelude"), [model.cells.prelude.editor]),
-    (Some("Lemmas"), [model.cells.lemmas.editor]),
-    (Some("Theorem"), [model.cells.theorem.editor]),
-  ];
+  /* That the lemmas change what the goal means */
+  let redefinitions = (model: t): option(list(Redefinitions.part)) => {
+    let { term: scratch, info_map, _ }: CachedStatics.t =
+      model.cells.lemmas.editor.statics;
+    Redefinitions.message(
+      ~prelude=model.cells.prelude.editor.statics.term,
+      ~scratch,
+      info_map,
+    );
+  };
 
   let map_editors =
       (~cell: CellEditor.Model.t => CellEditor.Model.t, model: t): t => {
@@ -132,15 +133,31 @@ module Model = {
     },
     editing_flags: model.editing_flags,
   };
-  /* That the lemmas change what the goal means */
-  let redefinitions = (model: t): option(list(Redefinitions.part)) => {
-    let { term: scratch, info_map, _ }: CachedStatics.t =
-      model.cells.lemmas.editor.statics;
-    Redefinitions.message(
-      ~prelude=model.cells.prelude.editor.statics.term,
-      ~scratch,
-      info_map,
-    );
+
+  /* Editors whose problems should appear in the Problems sidebar. All three
+     cells are always rendered (Prelude read-only, Theorem prove-only) and
+     all are jumpable, so all are listed. */
+  let get_problem_editors =
+      (model: t): list((option(string), list(CellEditor.Model.t))) => {
+    /* The worker sends the Lemmas result to Prelude too. Only Lemmas
+       tracks its freshness. A frozen proof likewise keeps an old result.
+       Problems already shares current reports across all three editors. */
+    let without_result = (cell: CellEditor.Model.t) => {
+      ...cell,
+      result: EvalResult.Model.init,
+    };
+    let theorem = model.cells.theorem;
+    [
+      (Some("Prelude"), [without_result(model.cells.prelude)]),
+      (Some("Lemmas"), [model.cells.lemmas]),
+      (
+        Some("Theorem"),
+        [
+          Option.is_some(redefinitions(model))
+            ? without_result(theorem) : theorem,
+        ],
+      ),
+    ];
   };
 };
 
@@ -245,6 +262,18 @@ module Update = {
           MainEditor(action),
           model.cells.prelude,
         );
+      {
+        ...model,
+        cells: {
+          ...model.cells,
+          prelude: new_cell,
+        },
+      };
+    /* Its result and samples come from the worker for a student too. */
+    | Prelude(ResultAction(result_action) as action)
+        when EvalResult.Update.applies_to_read_only(result_action) =>
+      let* new_cell =
+        CellEditor.Update.update(~settings, action, model.cells.prelude);
       {
         ...model,
         cells: {

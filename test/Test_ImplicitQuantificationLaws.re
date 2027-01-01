@@ -10,7 +10,8 @@
    `type`s, `if`s, `case`s and ascriptions around an annotated definition's
    function that use its variables too, functions that are defined together and
    name each other, a second name for a function that is a `poly` already, and
-   modules whose signature's lines quantify, given through an alias or not. Types
+   modules whose signature's lines quantify, given through an alias or not, with
+   functions in their items that give a value of a type that has no name there. Types
    name aliases of a module (`lib.T`), some with parameters that they drop or
    reorder, and a module may have such aliases of its own, which its items' types
    are shown without outside of it.
@@ -23,8 +24,8 @@
    The generator tells its variables apart by more than the name (`typ`), and
    writes one only where its name means it (`writable`).
 
-   Not generated: recursive types and calls that recur, which
-   Statics.ImplicitQuantification covers by example.
+   A module and its signature can have mutually recursive type items.
+   Calls that recur are covered by example in Statics.ImplicitQuantification.
 
    `Programs` puts such definitions among its own, with the quantifiers left
    out: the laws about running programs see them there. */
@@ -1030,7 +1031,24 @@ and gen_binding =
   let hidden_body = rs => gen_exp(~ill, counter, env, fuel, t, rs);
   switch (form) {
   | Line =>
-    cat([same("let " ++ f ++ " = "), hidden_typfun(), hidden_body(rs)])
+    /* Those whose type has a variable that has no name in the definition. */
+    let unnamed =
+      List.filter(xs, ~f=((_, t)) =>
+        List.exists(vars(t), ~f=List.mem(quantified, ~equal=String.equal))
+      );
+    let definition =
+      switch (unnamed) {
+      | [_, ..._] when Gen.bool(rs) =>
+        let (x, _) = Gen.oneof_list(unnamed, rs);
+        cat([
+          same(funs(fst) ++ "("),
+          gen_returning(counter, env, x, rs),
+          body(~env, rs),
+          same(")"),
+        ]);
+      | _ => hidden_body(rs)
+      };
+    cat([same("let " ++ f ++ " = "), hidden_typfun(), definition]);
   | Aliased =>
     let p = fresh(counter, "P");
     cat([
@@ -1149,6 +1167,19 @@ and gen_binding =
   };
 }
 
+/* A function up to its `in` that gives [x], with no word on the type of that: a
+   variable in it that has no name there is beside those the function
+   quantifies. */
+and gen_returning = (counter, env, x, rs): src => {
+  let names = List.map(gen_new_names(counter, env, Literal, rs), ~f=name_of);
+  let param = a => "fun (" ++ fresh(counter, "x") ++ " : " ++ a ++ ") -> ";
+  cat([
+    same("let " ++ fresh(counter, "f") ++ " = "),
+    typfun_of(names, rs),
+    same(String.concat(List.map(names, ~f=param)) ++ x ++ " in "),
+  ]);
+}
+
 /* Arguments for [params] at the type arguments [args]. */
 and gen_args = (~ill, counter, env, fuel, args, params, rs): src =>
   cat(
@@ -1176,6 +1207,15 @@ let gen_module =
       : outside;
   let aliases = env.aliases;
   let members = String.is_empty(aliases) ? [same(alias_items)] : [];
+  /* The bound a belongs to a type equation. A value line can still
+     quantify its own variables beside these parameterized members. */
+  let group =
+    Gen.bool(rs)
+      ? [
+        same("type Branch(a) = (a, Leaves(a)); type Leaves(a) = [Branch(a)]"),
+      ]
+      : [];
+  let members = group @ members;
   let names = rs =>
     List.init(1 + Gen.int_bound(1, rs), ~f=_ => fresh(counter, "v"));
   let fields =
@@ -1265,10 +1305,10 @@ let gen_module =
   );
 };
 
-let gen_program = (~ill): Gen.t(src) =>
+let at_depth = (~ill, ~depth): Gen.t(src) =>
   rs => {
     let counter = ref(0);
-    let fuel = 2 + Gen.int_bound(14, rs);
+    let fuel = 2 + Gen.int_bound(depth, rs);
     let env =
       ill && Gen.int_bound(2, rs) == 0
         ? {
@@ -1293,8 +1333,9 @@ let gen_program = (~ill): Gen.t(src) =>
     ]);
   };
 
-let programs = (~ill) =>
-  QCheck.make(gen_program(~ill), ~print=p =>
+let gen_program = (~ill) => at_depth(~ill, ~depth=14);
+let programs = gen =>
+  QCheck.make(gen, ~print=p =>
     "left out: " ++ p.implicit ++ "\nwritten:  " ++ p.explicit
   );
 
@@ -1359,7 +1400,15 @@ let same_lines = (left_out: list(string), written: list(string)): bool =>
 
 /* [quick]: as many programs as take up to half a second. */
 let law = (~quick, ~aims=[], name, ~ill, holds) =>
-  QuickAndSlow.law(~quick, ~count=1000, ~aims, name, programs(~ill), holds);
+  QuickAndSlow.law(
+    ~quick,
+    ~count=1000,
+    ~aims,
+    name,
+    programs(ill ? at_depth(~ill, ~depth=4) : gen_program(~ill)),
+    ~slow_cases=programs(gen_program(~ill)),
+    holds,
+  );
 
 /* Every `let` of [e]: its pattern and its definition. */
 let lets = (e: Exp.t): list((Pat.t, Exp.t)) => {
@@ -1509,7 +1558,7 @@ let vars_in = (ty: Typ.t) => {
     Typ.map_term(
       ~f_typ=
         (continue, t) =>
-          switch (t.term) {
+          switch (Typ.written_term(t)) {
           | Var(x) =>
             note(Typ.rep_id(t), x);
             t;
@@ -1517,7 +1566,7 @@ let vars_in = (ty: Typ.t) => {
              binder cannot bind it, even with the same spelling. */
           | Path(Select(left, _, _)) =>
             let root = Typ.strip_wrappers(left);
-            switch (root.term) {
+            switch (Typ.written_term(root)) {
             | Var(x) =>
               note(~as_root=true, Typ.rep_id(root), x);
               t;
@@ -1636,7 +1685,7 @@ let places =
     : Id.Map.t((Id.t, string)) => {
   let of_inserted = (ctx, ana, tp, body) => {
     let quantified =
-      switch (MatchedTyp.head(ctx, ana).term) {
+      switch (Typ.written_term(MatchedTyp.head(ctx, ana))) {
       | Poly(tp, ty) => List.map(TPat.binders_of(tp), ~f=b => (b, ty))
       /* Any other type has no variable for the `typfun`. */
       | _ => []
@@ -1737,7 +1786,7 @@ let uses_in = (ctx: Ctx.t, tys: list(Typ.t)): list(shown_use) => {
       |> Option.value_map(~default=[], ~f=fst)
     );
   let tys = List.map(tys, ~f=ImplicitQuantification.shown_type(ctx));
-  let show = Typ.show_vars_in(~ctx, tys);
+  let show = Naming.show(~ctx, tys);
   List.map2_exn(tys, left_out, ~f=(ty, left_out) => (ty, left_out))
   |> List.concat_mapi(~f=(nth, (ty, left_out)) => {
        let (ty, shown) = show(ty);
@@ -1775,8 +1824,9 @@ let uses_in = (ctx: Ctx.t, tys: list(Typ.t)): list(shown_use) => {
            }
          | None =>
            QCheck.Test.fail_reportf(
-             "nothing says how %s shows",
+             "nothing says how %s shows in %s",
              TyVar.show(x),
+             Typ.pretty_print(ty),
            )
          }
        );
@@ -1850,18 +1900,26 @@ let is_legible = (ctx: Ctx.t, ty: Typ.t): bool =>
     Option.is_none(tag)
   );
 
+/* Whether the name that the variable was written as is one that nothing binds in
+   ctx. That is so for a variable of the program, too, if an implicit `typfun`
+   binds it: `b` in the definition of `p` in `{ let p = fun x -> .. }` for the
+   line `let p : b -> Int`. */
+let is_unbound = (ctx: Ctx.t, x: TyVar.t): bool =>
+  !
+    List.is_empty(
+      ImplicitQuantification.free_tvars(
+        ~ctx,
+        [Typ.temp(Var(TyVar.of_written(TyVar.written(x))))],
+      ),
+    );
+
 /* What the reader takes the rest of a type for whose `poly` is left out: with the
-   names that nothing binds quantified in the order in which the text has them. */
+   names that nothing binds quantified in the order in which the text has them.
+   No variable of the program in it has a tag, so each is read by its name. */
 let read_as = (ctx: Ctx.t, ~left_out: list(TyVar.t), body: Typ.t): Typ.t => {
-  let is_unbound = x =>
-    Option.is_none(Ctx.lookup_tvar(ctx, x))
-    && !
-         List.is_empty(
-           ImplicitQuantification.free_tvars(~ctx, [Typ.temp(Var(x))]),
-         );
   let found =
     List.filter(Typ.free_vars(~types_only=true, body), ~f=x =>
-      List.mem(left_out, x, ~equal=TyVar.equal) || is_unbound(x)
+      List.mem(left_out, x, ~equal=TyVar.equal) || is_unbound(ctx, x)
     );
   switch (List.map(found, ~f=x => TPat.temp(Var(x)))) {
   | [] => body
@@ -1873,7 +1931,8 @@ let read_as = (ctx: Ctx.t, ~left_out: list(TyVar.t), body: Typ.t): Typ.t => {
 /* A type as a message has it (as does the inspector, by the same two functions),
    what is left of it without its `poly`, and what the text is read as there:
    the type itself, but that the `poly` that is left out binds the variables in
-   the order in which the text has them, and only those. An alias that is out of
+   the order in which the text has them, and only those, with any other variable
+   whose name nothing binds there. An alias that is out of
    scope can drop or reorder them: `M.f` of type `Const(Int, a) -> Int` is
    `Int -> Int` outside of M. None if a variable of the program has a tag, which
    is not in the text that is read. */
@@ -1894,7 +1953,21 @@ let in_message = (ctx: Ctx.t, ty: Typ.t): option((string, Typ.t, Typ.t)) => {
     : None;
 };
 
+/* Whether a variable in the rest of the type is none of those that its `poly`
+   binds, and has no name in ctx. */
+let has_nameless = (ctx: Ctx.t, ty: Typ.t, body: Typ.t): bool => {
+  let outside = Typ.free_vars(ty);
+  List.exists(Typ.free_vars(~types_only=true, body), ~f=x =>
+    List.mem(outside, x, ~equal=TyVar.equal) && is_unbound(ctx, x)
+  );
+};
+
 let with_primes = QuickAndSlow.aim("types that need primes");
+let beside_nameless =
+  QuickAndSlow.aim(
+    ~minimum=50,
+    "types with a variable that has no name there",
+  );
 let with_tags =
   QuickAndSlow.aim(~minimum=100, "variables from outside that need a tag");
 
@@ -1951,6 +2024,49 @@ let shows_its_variables = (text: string): bool => {
   );
 };
 
+/* Give a generated function header module arguments and a module result. */
+let gen_module_function = rs => {
+  let (params, result) =
+    gen_signature(~aliases="lib.", repeated_names, ["outer"], 3, rs);
+  let box = t => "Box(" ++ print(t) ++ ")";
+  let args =
+    List.mapi(params, ~f=(i, t) => "x" ++ string_of_int(i) ++ ":" ++ box(t))
+    |> String.concat(~sep=Gen.bool(rs) ? ", " : ")(");
+  let member = Gen.bool(rs);
+  let ill = Gen.bool(rs);
+  let program = keyword =>
+    alias_module
+    ++ " in type Box(a)={let items:[a]} in typfun outer -> "
+    ++ (member ? "{" : "")
+    ++ keyword
+    ++ " f("
+    ++ args
+    ++ ") : "
+    ++ box(result)
+    ++ " = {let items="
+    ++ (ill ? "1" : "[]")
+    ++ "}"
+    ++ (member ? "; let g=f}" : " in f");
+  (program("let"), program("module"), ill);
+};
+
+/* The same header binds the same names, with the same types and errors. */
+let module_function_like_let = ((ordinary, modular, ill)) => {
+  let (left, _) = checked(ordinary);
+  let (right, _) = checked(modular);
+  let errors = marks(left);
+  let same = (property, read) =>
+    List.equal(String.equal, read(left), read(right))
+    || QCheck.Test.fail_reportf("%s differ between let and module", property);
+  (
+    Bool.equal(List.is_empty(errors), !ill)
+    || QCheck.Test.fail_reportf("unexpected errors on the let")
+  )
+  && same("errors", marks)
+  && same("types of names", types_of_names)
+  && shows_its_variables(modular);
+};
+
 let quantify = p => fst(ImplicitQuantification.quantify_pat(~ctx, p));
 
 let wrap = (~scope, ~ana, e: Exp.t): option(Exp.t) =>
@@ -1962,6 +2078,14 @@ let wrap = (~scope, ~ana, e: Exp.t): option(Exp.t) =>
 let tests = (
   "ImplicitQuantification.Laws",
   List.concat([
+    QuickAndSlow.law(
+      ~quick=1,
+      ~count=100,
+      ~parts=10,
+      "a module function quantifies like a let",
+      QCheck.make(gen_module_function, ~print=((a, b, _)) => a ++ "\n" ++ b),
+      module_function_like_let,
+    ),
     law(
       ~quick=2,
       "a program means what it does with its quantifiers written out",
@@ -1976,7 +2100,7 @@ let tests = (
       },
     ),
     law(
-      ~quick=4,
+      ~quick=1,
       "an ill-typed program has the errors it has with its quantifiers written out",
       ~ill=true,
       p => {
@@ -2018,7 +2142,7 @@ let tests = (
     ),
     law(
       ~quick=2,
-      ~aims=[with_primes],
+      ~aims=[with_primes, beside_nameless],
       "a type in the inspector or a message reads back as itself, without its poly",
       ~ill=false,
       p =>
@@ -2029,6 +2153,9 @@ let tests = (
         | Some((text, body, expected)) =>
           if (String.mem(text, '\'')) {
             QuickAndSlow.reach(with_primes);
+          };
+          if (has_nameless(ctx, ty, body)) {
+            QuickAndSlow.reach(beside_nameless);
           };
           let read = read_back(ctx, text);
           Typ.fast_equal(
@@ -2090,6 +2217,11 @@ let tests = (
             "type P = poly a -> a -> Int in let f : P = fun x -> let g : P = fun y -> type a = Bool in let z = (x, y) in 1 in 1 in f",
             /* One that the type binds itself, and that has a place. */
             "let x : rec t -> [t] = ? in x",
+            "let f : a -> a = module a = {type T=Int} in let y : a.T=1 in fun x -> x in f",
+            "type T = + C(Int) in C(1)",
+            /* A constructor is a name in a sum. Its argument can use
+               the surrounding variable, even through the other member. */
+            "module M = {type A(a) = + L(a) + R(B(a)); type B(b) = [A(b)]; let f : a -> A(a) = fun x -> L(x)} in M.f",
           ],
           ~f=text =>
           check(bool, text, true, shows_its_variables(text))

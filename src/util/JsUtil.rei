@@ -35,7 +35,6 @@ let active_cell_id: string;
 let focus_active_cell: unit => bool;
 let focus_active_editor: unit => unit;
 let copy_text: string => unit;
-let show_copy_toast: unit => unit;
 let write_clipboard: string => Ui_effect.t(unit);
 let read_clipboard: unit => Ui_effect.t(string);
 let find_ancestor_with_class:
@@ -91,8 +90,10 @@ let sync_at_bottom_class:
   Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.event) => unit;
 /** `delay(ms, f)` runs `f` after `ms` milliseconds. */
 let delay: (float, unit => unit) => unit;
-/** Compensate for changes in the sample bar's height. */
+/** Watch the sample bar's size for scroll compensation and breadcrumbs. */
 let setup_focus_bar_scroll_compensation: unit => unit;
+/** Available width at the last layout, including when the bar has no height. */
+let focus_bar_width: unit => int;
 let set_local_storage: (string, string) => unit;
 let get_local_storage: string => option(string);
 let on_window_blur: (unit => unit) => unit;
@@ -109,6 +110,7 @@ let watch_font:
 let on_page_leave: (unit => unit) => unit;
 module QueryParams: {
   let get_param: string => option(string);
+  let remove_params: list(string) => unit;
   /* `None` removes the param */
   let set_param: (string, option(string)) => unit;
 };

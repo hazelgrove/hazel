@@ -32,6 +32,13 @@
   white-space: pre;
 }
 
+/* A changed token otherwise makes the browser lay out the entire
+   preformatted paragraph. Code leaves the real newline after the box. */
+.code-container > .code > .code-text > .code-row {
+  display: inline-block;
+  vertical-align: top;
+}
+
 .line-numbers {
   background-color: var(--cell-bkg);
   left: 0;
@@ -564,11 +571,16 @@ svg:has(.child-line) {
   stroke: var(--token-label);
 }
 
-/* Invisible backdrop to capture clicks outside context menu */
+/* Reset the browser popover box to a transparent viewport backdrop. */
 .context-menu-backdrop {
-  position: fixed;
   inset: 0;
-  z-index: calc(var(--context-menu-z) - 1);
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: none;
+  overflow: visible;
+  background: transparent;
 }
 
 .context-menu {
@@ -673,4 +685,9 @@ svg:has(.child-line) {
   font-style: italic;
   white-space: pre;
   opacity: 0.45;
+}
+
+.code .type-syntax-error > .token {
+  text-decoration: underline wavy var(--error-hole-stroke);
+  background-color: var(--error-hole-fill);
 }

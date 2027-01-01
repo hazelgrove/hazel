@@ -201,15 +201,21 @@ let check_capacity = (~bound, ~fresh, ~other=?, run) => {
   );
 };
 
-let large_entries = (name, ~cutoff, ~bound, run) =>
+let large_entries = (name, ~cutoff, ~bound, ~two_items=false, run) =>
   test_case(
     name ++ " keeps large entries separately",
     `Quick,
     () => {
       /* Each extra " + n" adds four pieces. One space separates the
          largest small input from the smallest large one. */
-      let prefix =
-        String.concat(~sep=" + ", List.init(cutoff / 4, ~f=string_of_int));
+      let prefix = {
+        /* The same live item can retain its own result even after the
+           editor entry is evicted. A second item makes the joined result
+           identify a hit on the whole editor. */
+        let sum = n =>
+          String.concat(~sep=" + ", List.init(n, ~f=string_of_int));
+        two_items ? "0 ; " ++ sum(cutoff / 4 - 1) : sum(cutoff / 4);
+      };
       let input = (suffix, pieces) => {
         let seg = AtOnce.zipper(prefix ++ suffix) |> Zipper.unselect_and_zip;
         check(int, "pieces in the flat sum", pieces, List.length(seg));
@@ -507,7 +513,10 @@ let tests = (
         check_misses("of_segment", (s, shapes, rows) =>
           Measured.of_segment(s, shapes, rows)
         );
-        check_misses("of_program_segment", Measured.of_program_segment);
+        check_misses(
+          "of_program_segment",
+          Measured.of_program_segment(~previous=Measured.empty),
+        );
       },
     ),
     test_case(
@@ -650,6 +659,7 @@ let tests = (
     large_entries(
       "CanonicalCompletion.for_editor",
       ~cutoff=1000,
+      ~two_items=true,
       ~bound=8,
       CanonicalCompletion.for_editor,
     ),

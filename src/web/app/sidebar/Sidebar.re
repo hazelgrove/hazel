@@ -66,8 +66,8 @@ let assistant_tab =
   tab_of(
     ~panel=HelpfulAssistant,
     ~cls=["assistant-button"],
-    ~icon=Icons.hazelnut_agent,
-    ~tooltip="Open Hazel Coding Agent",
+    ~icon=Icons.filbert,
+    ~tooltip="Open Filbert, Hazel’s coding agent",
     ~globals,
     ~state,
   );
@@ -388,6 +388,7 @@ let resolve_panel =
 /* The panel to render, or None when the sidebar is closed or the selected
    panel is unavailable (disabled, or a lesson without a reference panel).
    Never falls back to LanguageDocumentation. */
+[@for_tests]
 let active_panel =
     (
       ~mode: EditorMode.t,
@@ -425,34 +426,34 @@ let view =
       ~editors: Editors.Model.t,
       ~selection: Editors.Selection.t,
       ~editor: CodeWithStatics.Model.t,
-      ~problem_editors:
-         list((option(string), list(CodeWithStatics.Model.t))),
+      ~problem_editors: list((option(string), list(CellEditor.Model.t))),
       ~signal,
       ~tutorial_reference: option(TutorialReferencePanel.context),
     ) => {
-  let problem_collection =
-    Haz3lcore.ProblemCollection.make(
+  let (counts, problem_collection) =
+    Haz3lcore.ProblemCollection.prepare(
       ~display_warnings=globals.settings.core.display_warnings,
       List.map(
         ~f=
-          ((label, editors: list(CodeWithStatics.Model.t))) =>
+          ((label, cells: list(CellEditor.Model.t))) =>
             Haz3lcore.ProblemCollection.{
               label,
               sources:
                 List.map(
                   ~f=
-                    (e: CodeWithStatics.Model.t) =>
+                    (cell: CellEditor.Model.t) =>
                       Haz3lcore.ProblemCollection.{
-                        statics: e.statics,
-                        syntax: e.editor.syntax,
+                        statics: cell.editor.statics,
+                        runtime_errors:
+                          EvalResult.Model.runtime_errors(cell.result),
+                        syntax: cell.editor.editor.syntax,
                       },
-                  editors,
+                  cells,
                 ),
             },
         problem_editors,
       ),
     );
-  let counts = problem_collection.counts;
   /* See Page.calculate: use the live selection so Prelude/Setup focus
      doesn't show up as "in a derivation" via the stale model.pos. */
   let derivation_info =
@@ -472,6 +473,8 @@ let view =
         [
           resize_handle(),
           switch (panel) {
+          | LanguageDocumentation when !Cursor.has_caret(cursor) =>
+            ExplainThis.view_empty(~globals)
           | LanguageDocumentation =>
             ExplainThis.view(
               ~globals,
@@ -502,7 +505,7 @@ let view =
             ProblemSidebar.view(
               ~globals,
               ~cursor,
-              ~collection=problem_collection,
+              ~collection=Lazy.force(problem_collection),
             )
           | TaskReference(context) =>
             TutorialReferencePanel.view(

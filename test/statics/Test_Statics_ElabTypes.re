@@ -35,7 +35,8 @@ type said =
 let unknown: Typ.t = Unknown(Internal) |> Typ.temp;
 let temp = Typ.temp;
 
-let head = (ty: Typ.t): Typ.term => Typ.term_of(Typ.head(Ctx.empty, ty));
+let head = (ty: Typ.t): Typ.term =>
+  Typ.written_term(Typ.head(Ctx.empty, ty));
 
 /* A definition that depends on a hidden sibling can be checked
    against this module's choice of representation. References to an
@@ -53,7 +54,7 @@ let published = ty =>
   Typ.map_term(
     ~f_typ=
       TypWalk.once((continue, t) =>
-        switch (t.term) {
+        switch (Typ.written_term(t)) {
         | Sig(Closed(s)) =>
           let items =
             Sig.realize(ClosedSig.items(s), ~by=(_, _) => Some(unknown));
@@ -69,26 +70,67 @@ let published = ty =>
    its type. Use the closed unlabeled entry of an elaborated tuple.
    Opening it instead would disagree with a closed parameter field
    such as _=b when unfolding a recursive application at b = ?. */
-let as_written = t => {
+let as_written = (~of_type=Typ.written_unknown, t) => {
   let field = entry => {
     let ty = Typ.strip_wrappers(TupleEntry.value(entry));
-    Typ.is_unknown(ty) && Option.is_none(TupleEntry.known_label_name(entry))
+    of_type(ty) && Option.is_none(TupleEntry.known_label_name(entry))
       ? TupleEntry.close_type_if(true, Grammar.Unlabeled(ty)) : entry;
   };
   let f_typ = (continue, t: Typ.t) =>
-    switch (t.term) {
+    switch (Typ.written_term(t)) {
     | Prod(es) => continue(Typ.temp(Prod(List.map(es, ~f=field))))
     | _ => continue(t)
     };
   Typ.map_term(~f_typ, t);
 };
 
+/* Whether a definition has an entry `?=a` of its parameter `a`. At `?` that is an
+   entry of type `?`, which [as_written] closes in what the definition unfolds to,
+   but not in the definition. */
+let has_open_parameter: Typ.t => bool =
+  Typ.somewhere(t =>
+    switch (Typ.written_term(t)) {
+    | TypAbs(tp, body) =>
+      let is_open = entry =>
+        Option.is_none(TupleEntry.known_label_name(entry))
+        && (
+          switch (
+            Typ.written_term(Typ.strip_wrappers(TupleEntry.value(entry)))
+          ) {
+          | Var(x) => List.mem(TPat.tyvars_of(tp), x, ~equal=TyVar.equal)
+          /* Only at a parameter is another type put in its place. */
+          | _ => false
+          }
+        );
+      Typ.somewhere(
+        t =>
+          switch (Typ.written_term(t)) {
+          | Prod(es) => List.exists(es, ~f=is_open)
+          /* No other form has entries. */
+          | _ => false
+          },
+        body,
+      );
+    /* No other form has parameters. */
+    | _ => false
+    }
+  );
+
 /* Whether [a] says everything [b] says. Use the full precision test on
-   both attempts. A bounded sample of a type can miss a disagreement. */
-let at_least = (a: Typ.t, b: Typ.t): bool =>
-  Typ.is_more_precise(Ctx.empty, a, b)
+   each attempt. A bounded sample of a type can miss a disagreement. Entries
+   closed by their labels alone, whatever their types, are the same ones before
+   and after a definition is unfolded. */
+let at_least = (a: Typ.t, b: Typ.t): bool => {
+  let says_all = (a, b) => Typ.is_more_precise(Ctx.empty, a, b);
+  let closed = as_written(~of_type=_ => true);
+  says_all(a, b)
   || Typ.is_consistent(Ctx.empty, a, b)
-  && Typ.is_more_precise(Ctx.empty, as_written(a), as_written(b));
+  && (
+    says_all(as_written(a), as_written(b))
+    || (has_open_parameter(a) || has_open_parameter(b))
+    && says_all(closed(a), closed(b))
+  );
+};
 let agree = (a: Typ.t, b: Typ.t): bool => at_least(a, b) && at_least(b, a);
 
 /* A ? can leave the pattern in a different order from the value's type. */
@@ -418,6 +460,23 @@ let rec type_of =
       at(e, Types([actual, expected]));
     };
   };
+  /* An operator, a condition and a test look at what they are given themselves, so
+     there `?` needs no cast. A type that never fits is no operand, but as in
+     [check_arg] a step can reveal one in a program that is not complete. */
+  let takes = (operand: Exp.t, cls: Atom.cls) => {
+    let expected = Atom(cls) |> temp;
+    let must_fit =
+      switch (stage) {
+      | Residual(complete) => complete
+      | Exact
+      | Elaboration(_) => true
+      };
+    Option.iter(go(operand), ~f=actual =>
+      if (must_fit && !Typ.is_consistent(Ctx.empty, actual, expected)) {
+        at(e, Types([actual, expected]));
+      }
+    );
+  };
   let indet = gradual ? Some(unknown) : None;
   let custom = (fn: Exp.t) =>
     switch (fn.term) {
@@ -561,7 +620,7 @@ let rec type_of =
       let ty2 = go(e2);
       one([Some(List(ty) |> temp), ty1, ty2]);
     | If(e0, e1, e2) =>
-      ignore(go(e0));
+      takes(e0, Bool);
       let ty1 = go(e1);
       let ty2 = go(e2);
       one(~branches=true, [ty1, ty2]);
@@ -692,7 +751,7 @@ let rec type_of =
         | _ => None
         };
       switch (arrow) {
-      | None => Typ.is_unknown(fn_ty) ? Some(unknown) : None
+      | None => Typ.written_unknown(fn_ty) ? Some(unknown) : None
       | Some((ty_in, out)) =>
         switch (MatchedTyp.args(Ctx.empty, ty_in, List.length(args))) {
         | Error(_) => indet
@@ -847,14 +906,15 @@ let rec type_of =
       switch (
         List.find_map(last, ~f=(m: Sig.member) =>
           switch (m) {
-          | TypeManifest(
-              _,
-              {
-                term: Unknown(Erased({ term: Sig(Closed(_)), _ } as view)),
-                _,
-              },
-            ) =>
-            Some(view)
+          | TypeManifest(_, ty) =>
+            switch (Typ.written_term(ty)) {
+            | Unknown(Erased(view)) =>
+              switch (Typ.written_term(view)) {
+              | Sig(Closed(_)) => Some(view)
+              | _ => None
+              }
+            | _ => None
+            }
           | _ => None
           }
         )
@@ -866,22 +926,32 @@ let rec type_of =
       ignore(go(e1));
       go(e2);
     | BinOp(op, e1, e2) =>
-      ignore(go(e1));
-      ignore(go(e2));
       switch (Operators.semantics_of_bin_op(op)) {
-      | Defined(_, _, out, _) => Some(Atom(Atom.cls_of_kind(out)) |> temp)
-      | DefinedPoly(_) => Some(Atom(Bool) |> temp)
-      | Undefined(_) => indet
-      };
-    | UnOp(op, e) =>
-      ignore(go(e));
+      | Defined(in1, in2, out, _) =>
+        takes(e1, Atom.cls_of_kind(in1));
+        takes(e2, Atom.cls_of_kind(in2));
+        Some(Atom(Atom.cls_of_kind(out)) |> temp);
+      | DefinedPoly(_) =>
+        ignore(go(e1));
+        ignore(go(e2));
+        Some(Atom(Bool) |> temp);
+      | Undefined(_) =>
+        ignore(go(e1));
+        ignore(go(e2));
+        indet;
+      }
+    | UnOp(op, e') =>
       switch (Operators.semantics_of_un_op(op)) {
-      | Defined(_, out, _) => Some(Atom(Atom.cls_of_kind(out)) |> temp)
-      | Undefined(_) => indet
-      };
-    | Test(e)
-    | HintedTest(e, _) =>
-      ignore(go(e));
+      | Defined(operand, out, _) =>
+        takes(e', Atom.cls_of_kind(operand));
+        Some(Atom(Atom.cls_of_kind(out)) |> temp);
+      | Undefined(_) =>
+        ignore(go(e'));
+        indet;
+      }
+    | Test(e')
+    | HintedTest(e', _) =>
+      takes(e', Bool);
       Some(Prod([]) |> temp);
     | Closure(_, e)
     | Filter(_, e) => go(e)
@@ -927,7 +997,7 @@ let at_evaluation = (info, ctx, ty) => {
     : Typ.map_term(
         ~f_typ=
           TypWalk.once((go, t) =>
-            switch (t.term) {
+            switch (Typ.written_term(t)) {
             | Path(Select(_, TypeStep, _))
             | TypParamAp(_)
                 when
@@ -1043,19 +1113,13 @@ let rec ill_held = (v: Exp.t): option(string) => {
              && is_of(value(v), value(ty))
            )
          )
-    | (Constructor(_, Some(Some(own))), _)
-    | (
-        Ap(
-          _,
-          {
-            term: Constructor(_, Some(Some({ term: Arrow(_, own), _ }))),
-            _,
-          },
-          _,
-        ),
-        _,
-      ) =>
+    | (Constructor(_, Some(Some(own))), _) =>
       Typ.is_consistent(Ctx.empty, own, ty)
+    | (Ap(_, { term: Constructor(_, Some(Some(schema))), _ }, _), _) =>
+      switch (Typ.written_term(schema)) {
+      | Arrow(_, own) => Typ.is_consistent(Ctx.empty, own, ty)
+      | _ => true
+      }
     | (Atom(_) | ListLit(_) | Tuple(_), _) => false
     /* A function, which looks at its argument itself, or no value. */
     | _ => true
@@ -2187,6 +2251,44 @@ let labels_of_the_type_only =
     )
   );
 
+/* The type of the first branch has T(?) unfolded, and an entry that has no label
+   where the other has `?`. */
+let unfolded_beside_an_entry =
+  Alcotest.(
+    test_case(
+      "a definition with an entry `?=a`, and what it unfolds to",
+      `Quick,
+      () => {
+        let family = "type T(a) = ((Int, ?=a) -> Int, T(?)) in ";
+        let src =
+          family
+          ++ "let z : (T(?), (Int, ?)) = ? in let f : (T(?), (Int, ?)) = if true then ((?, ?), (1, ?)) else z in 0";
+        check(bool, src, true, holds(src));
+        let row = (expected, a, b) => {
+          let (ctx, a', b') =
+            pair_of(family ++ "let x : (" ++ a ++ ", " ++ b ++ ") = ? in 0");
+          let normal = Typ.normalize(ctx);
+          check(
+            bool,
+            a ++ " and " ++ b,
+            expected,
+            agree(normal(a'), normal(b')),
+          );
+        };
+        let unfolded = "((Int, ?=?) -> Int, T(?))";
+        row(true, "T(?)", unfolded);
+        row(true, "(T(?), (Int, ?))", "(" ++ unfolded ++ ", (Int, (?)))");
+        /* Another type, beside it or in it, is still another. */
+        row(false, "(T(?), (Int, ?))", "(" ++ unfolded ++ ", (Int, Int))");
+        row(false, "T(?)", "T(Int)");
+        row(false, "T(?)", "((Int, ?=Int) -> Int, T(?))");
+        row(false, "T(?)", "((Int, l=?) -> Int, T(?))");
+        /* So is an entry without such a definition. */
+        row(false, "((Int, ?), (?=Int, Int))", "((Int, (?)), (Int, Int))");
+      },
+    )
+  );
+
 /* A module is cast where members are left out. */
 let members_left_out =
   Alcotest.(
@@ -2388,6 +2490,7 @@ let tests = (
     label_from_the_type,
     partial_application_labels,
     labels_of_the_type_only,
+    unfolded_beside_an_entry,
     members_left_out,
     Alcotest.test_case(
       "a type argument binds its own sibling references", `Quick, () =>

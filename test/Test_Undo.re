@@ -62,15 +62,16 @@ let in_exercise =
   | Theorem(e) => theorem(e)
   };
 
-let apply = (model: History.Model.t, action: Page.Update.t): History.Model.t =>
+let update = (model: History.Model.t, action: Page.Update.t) =>
   History.Update.update(
     ~import_log=_ => (),
     ~get_log_and=_ => (),
     ~schedule_action=_ => (),
     action,
     model,
-  ).
-    model;
+  );
+
+let apply = (model, action) => update(model, action).model;
 
 let insert = (s: string): Page.Update.t =>
   Globals(ActiveEditor(Insert(s)));
@@ -139,7 +140,9 @@ let repeat = (m: History.Model.t, action: Page.Update.t, n: int) =>
    a cache that calculate doesn't know it must rebuild. */
 let check_rebuild = (page: Page.Model.t) => {
   let visible = p =>
-    Page.Update.get_problem_editors(p) |> List.concat_map(~f=snd);
+    Page.Update.get_problem_editors(p)
+    |> List.concat_map(~f=snd)
+    |> List.map(~f=(c: CellEditor.Model.t) => c.editor);
   let settings = page.globals.settings;
   let settings = {
     ...settings,
@@ -396,7 +399,7 @@ let caches_dropped = (m: StepperView.Model.t): bool => {
       && pending(s.selected_id)
       && pending(s.selected_exp)
       && pending(s.full_exp)
-      && pending(s.cached_env)
+      && pending(s.cached_ctx)
     | AxiomStep(s) => pending(s.next_exp)
     | AlgebriteStep(s) => pending(s.next_exp)
     };

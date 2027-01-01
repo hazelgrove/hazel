@@ -18,6 +18,9 @@ type cursor('update) = {
   redo_action: option('update),
   /* Global statics summary for status indicator */
   error_ids: list(Util.Id.t),
+  /* Errors in syntax the indicated projector folds away, which its own
+     info does not show. */
+  folded_error_ids: list(Util.Id.t),
   /* Context-sensitive actions for command palette and keyboard shortcuts */
   contextual_actions: list(ContextualAction.t),
 };
@@ -38,6 +41,8 @@ let map_opt = (f: 'a => option('b), cursor) => {
   contextual_actions: cursor.contextual_actions,
 };
 
+let has_caret = cursor => Option.is_some(cursor.editor);
+
 let empty = {
   info: None,
   inspected: None,
@@ -51,6 +56,7 @@ let empty = {
   undo_action: None,
   redo_action: None,
   error_ids: [],
+  folded_error_ids: [],
   contextual_actions: [],
 };
 

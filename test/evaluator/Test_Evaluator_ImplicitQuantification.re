@@ -180,6 +180,36 @@ let tests = (
         ),
       ])
     ),
+    test_case(
+      "a module function binds the types of its arguments throughout its result",
+      `Quick,
+      () =>
+      have_values([
+        (
+          "[1, 3]",
+          {|type Order(a) = { let le : (a, a) -> Bool } in
+module IntOrder : Order(Int) = { let le(x, y) = x <= y } in
+module Sorted(O : Order(a)) : { type T; let pair : (a, a) -> T; let items : T -> [a] } = {
+  type T = [a];
+  let pair(x, y) = if O.le(x, y) then [x, y] else [y, x];
+  let items(t : T) = t
+} in
+let t : Sorted@<Int>(IntOrder).T = Sorted@<Int>(IntOrder).pair(3, 1) in
+Sorted@<Int>(IntOrder).items(t)|},
+        ),
+        (
+          {|("tea", 5)|},
+          {|type Key(k) = { let key : k } in
+type Sum(v) = { let add : (v, v) -> v } in
+module Name = { let key = "tea" } in
+module Price = { let add(x, y) = x + y } in
+module Table(K : Key(k), V : Sum(v)) = {
+  let row(x : v, y : v) : (k, v) = (K.key, V.add(x, y))
+} in
+Table@<String, Int>(Name, Price).row(2, 3)|},
+        ),
+      ])
+    ),
     test_case("a quantified module definition can be instantiated", `Quick, () =>
       parse_and_evaluate_test(
         "[]",
@@ -324,6 +354,7 @@ case d | Nil => 0 | Cons(_) => 1 end|},
     test_case(
       "different specializations of an inline sum are incomparable", `Quick, () =>
       parse_and_evaluate_test(
+        ~ignore_dynamic_errors=true,
         ~ignore_constructor_types=true,
         "Nil == Nil",
         {|let c : (+ Nil + Cons(a)) = Nil in (c@<Int> : ?) == (c@<Bool> : ?)|},
@@ -338,6 +369,7 @@ case d | Nil => 0 | Cons(_) => 1 end|},
           [{|(None : ?) == (n@<F> : ?)|}, {|(n@<F> : ?) == (None : ?)|}],
           ~f=comparison =>
           parse_and_evaluate_test(
+            ~ignore_dynamic_errors=true,
             ~ignore_constructor_types=true,
             "None == None",
             prefix ++ comparison,

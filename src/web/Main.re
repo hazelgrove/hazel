@@ -65,8 +65,8 @@ let shift_editor = (page: Page.Model.t) => {
   let cells =
     Page.Update.get_problem_editors(page)
     |> List.concat_map(~f=snd)
-    |> List.map(~f=(cell: CodeEditable.Model.t) =>
-         cell.editor.syntax.refractor_rows
+    |> List.map(~f=(cell: CellEditor.Model.t) =>
+         cell.editor.editor.syntax.refractor_rows
        );
   (key, editor, cells);
 };
@@ -103,6 +103,12 @@ let apply =
       updated.model,
     );
 
+  /* The initial render runs without evaluation. Wait for Start to finish
+     calculating before saving what the link opened. */
+  if (Poly.equal(action, Page.Update.Start)
+      && Option.is_none(CrashHandling.current_exception^)) {
+    Editors.Store.link_followed(model'.model.current.current.editors);
+  };
   latest_page := Some(model'.model.current.current);
   if (updated.is_edit) {
     schedule_autosave(

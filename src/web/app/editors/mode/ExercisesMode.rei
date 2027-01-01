@@ -42,7 +42,7 @@ module Model: {
   let get_editor: t => CodeEditable.Model.t;
   let get_problem_editors:
     (~instructor_mode: bool, t) =>
-    list((option(string), list(CodeEditable.Model.t)));
+    list((option(string), list(CellEditor.Model.t)));
   let map_editors:
     (
       ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t,

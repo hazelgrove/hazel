@@ -186,8 +186,7 @@ module Store = {
       ~settings,
       ~default_names,
       ~default_current,
-    )
-    |> ScratchMode.integrate_share(~settings);
+    );
   };
 
   let load_documentation = (~settings) => {
@@ -204,14 +203,23 @@ module Store = {
     ConfigurationMode.StoreConfig.load()
     |> ConfigurationMode.Model.unpersist(~settings);
 
-  let load = (~settings, ~instructor_mode) => {
-    let has_share_params =
-      Option.is_some(JsUtil.QueryParams.get_param("name"))
-      && Option.is_some(JsUtil.QueryParams.get_param("share"));
+  let has_share = () =>
+    Option.is_some(JsUtil.QueryParams.get_param("share"));
+  let clear_share = () => JsUtil.QueryParams.remove_params(["name", "share"]);
 
-    if (has_share_params) {
-      Model.Scratch(load_scratch(~settings));
-    } else {
+  let load = (~settings, ~instructor_mode) => {
+    /* A link that can be read stays in the address: Main takes it out once
+       the scratchpad it opened is saved. */
+    switch (ScratchMode.read_share()) {
+    | Some((name, text)) =>
+      Model.Scratch(
+        load_scratch(~settings)
+        |> ScratchMode.add_shared(~settings, ~name, ~text),
+      )
+    | None =>
+      if (has_share()) {
+        clear_share();
+      };
       let mode = StoreMode.load();
       switch (mode) {
       | Scratch => Model.Scratch(load_scratch(~settings))
@@ -250,6 +258,14 @@ module Store = {
       ConfigurationMode.StoreConfig.save(ConfigurationMode.Model.persist(m));
     };
   };
+
+  /* Save before removing the link, so even an immediate reload finds
+     the scratchpad it opened. */
+  let link_followed = model =>
+    if (has_share()) {
+      save(model);
+      clear_share();
+    };
 
   /* What leaves the screen is saved. Autosave covers only what is on screen,
      so this runs wherever `to_` replaces `from` there: after each update
@@ -443,7 +459,11 @@ module Update = {
     if (evaluating && Option.is_none(WorkerClient.latest_request^)) {
       let retry = (cell: CellEditor.Model.t) => {
         ...cell,
-        result: EvalResult.Model.ask_again(cell.result),
+        result:
+          EvalResult.Model.ask_again(
+            ~statics=cell.editor.statics,
+            cell.result,
+          ),
       };
       {
         ...updated,

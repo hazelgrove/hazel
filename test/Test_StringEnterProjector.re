@@ -121,9 +121,59 @@ let paste_case = (name, source, text, expected) =>
     },
   );
 
+let check_hints = (selector, element) =>
+  List.iter(
+    [
+      "data-gramm",
+      "data-gramm_editor",
+      "data-enable-grammarly",
+      "data-lt-active",
+    ],
+    ~f=name =>
+    check(
+      option(string),
+      selector ++ " " ++ name,
+      Some("false"),
+      Test_ProbeDrawer.attribute(element, name),
+    )
+  );
+
+/* The editor, its text projector and the instructor prompt all opt out. */
+let writing_assistants = () => {
+  open Test_LineNumbers;
+  let model = cell({|^^text("abc")|});
+  let ignore_event = _ => Ui_effect.Ignore;
+  let prompt =
+    Web.InstructorEditViews.prompt_view(
+      ~globals=globals(~line_numbers=false),
+      ~inject_explainthis=ignore_event,
+      ~instructor_mode=true,
+      ~is_editing=true,
+      ~prompt="Write a function",
+      ~on_focus_textbox=ignore_event,
+      ~toggle_editing=ignore_event,
+      ~update_prompt=ignore_event,
+    );
+  let nodes =
+    html([cell_view(~line_numbers=false, ~lines=false, model), prompt]);
+  List.iter(
+    [".code-editor", "textarea.text-projector-input", "textarea.prompt-text"],
+    ~f=selector => {
+      let elements = select(selector, nodes);
+      check(bool, selector, true, !List.is_empty(elements));
+      List.iter(elements, ~f=check_hints(selector));
+    },
+  );
+};
+
 let tests = (
   "StringEnterProjector",
   [
+    test_case(
+      "writing assistant hints on the editor and textarea",
+      `Quick,
+      writing_assistants,
+    ),
     paste_case(
       "multiline paste preserves leading spaces",
       "\"left¦right\"",

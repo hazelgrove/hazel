@@ -2,13 +2,12 @@ open Alcotest;
 open Language;
 open Test_Statics_Prelude;
 
-/* Extract the set of variable names that have UnusedVar warnings */
+/* The names called unused, each by [key], as often as it is said. */
 let unused_by = (key, s: Statics.Map.t) =>
-  Id.Map.fold(s, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
-    switch (Info.warnings_of(info)) {
-    | [Pat(UnusedVar(name))] => [key(id, name), ...acc]
-    | _ => acc
-    }
+  List.concat_map(Test_Statics_Prelude.infos_in(s), ~f=info =>
+    List.map(Info.warnings_of(info), ~f=(Warning.Pat(UnusedVar(name))) =>
+      key(Info.id_of(info), name)
+    )
   );
 let unused_warnings = s =>
   unused_by((_, name) => name, s) |> List.sort(~compare=String.compare);
@@ -369,9 +368,220 @@ module Mentions = {
     );
 };
 
+/* A hole can still use x, but only the written, unbound name is free. */
+let check_hole_scope = (name, bind, hole) => {
+  let body = name ++ (hole ? " + ?" : "");
+  let inner = bind ? "let " ++ name ++ " = 2 in " ++ body : body;
+  let source = "let x = 1 in " ++ inner;
+  let exp = AtOnce.exp(source);
+  let m = statics(exp);
+  let refs = Statics.Map.refs_in(m, Exp.rep_id(exp));
+  check(
+    list(string),
+    source ++ " free names",
+    bind ? [] : [name],
+    List.map(refs, ~f=(b: Binding.t) => b.name),
+  );
+  check(
+    list(string),
+    source ++ " unused binders",
+    hole ? [] : ["x"],
+    unused_warnings(m),
+  );
+};
+
+let hole_scope_law =
+  test_case(
+    "Holes suppress unused warnings without adding free names", `Quick, () =>
+    List.iter(["$hole", "other"], ~f=name =>
+      List.iter([false, true], ~f=bind =>
+        List.iter([false, true], ~f=check_hole_scope(name, bind))
+      )
+    )
+  );
+
+/* A binding, and the names that are to be called unused in it */
+type binding_case = {
+  src: string,
+  expected_unused: list(string),
+};
+
+/* For each form vary the spelling, the use and the presence of a hole.
+   A theorem name never binds a variable. */
+let binding_cases: list(binding_case) = {
+  let ( let* ) = (options, f) => List.concat_map(options, ~f);
+  let* var = ["x", "_x"];
+  let* used = [true, false];
+  let* has_hole = [true, false];
+  let body_for = var =>
+    switch (used, has_hole) {
+    | (true, true) => Printf.sprintf("(%s, ?)", var)
+    | (true, false) => var
+    | (false, true) => "(1, ?)"
+    | (false, false) => "1"
+    };
+  let body = body_for(var);
+  let is_warned = !used && !has_hole;
+  let unused = is_warned && !String.is_prefix(var, ~prefix="_") ? [var] : [];
+  let binds = src => {
+    src,
+    expected_unused: unused,
+  };
+  [
+    binds(Printf.sprintf("let %s = 1 in %s", var, body)),
+    binds(Printf.sprintf("let %s : (a=Int) = (a=1) in %s", var, body)),
+    /* A parameter that is called as the label of its type is lifted into the
+       tuple. */
+    binds(
+      Printf.sprintf(
+        "let _ : (%s=Int) -> ? = fun %s -> %s in 0",
+        var,
+        var,
+        body,
+      ),
+    ),
+    /* Only the next parameter's type can use the lifted binding. */
+    binds(
+      Printf.sprintf(
+        "let _ : ((%s={type T=Int}), Int) -> ? = fun (%s, y : %s) -> %s in 0",
+        var,
+        var,
+        used ? var ++ ".T" : "Int",
+        has_hole ? "(y, ?)" : "y",
+      ),
+    ),
+    binds(Printf.sprintf("let %s(p)(q) : Int = p + q in %s", var, body)),
+    binds(Printf.sprintf("module N = { let n(%s) = %s } in N", var, body)),
+    binds(Printf.sprintf("case 1 | _ => 0 | %s => %s end", var, body)),
+    {
+      /* The head of an application is no variable, but it has one inside. */
+      src:
+        Printf.sprintf(
+          "case 1 | %s(p) => %s | _ => 0 end",
+          var,
+          body_for("p"),
+        ),
+      expected_unused: is_warned ? ["p"] : [],
+    },
+    {
+      /* The name of a theorem need not be used. */
+      src: Printf.sprintf("theorem %s = true in %s", var, body),
+      expected_unused: [],
+    },
+    {
+      src: Printf.sprintf("theorem %s(p) = true in %s", var, body_for("p")),
+      expected_unused: [],
+    },
+  ];
+};
+
+let bindings_are_warned_of =
+  List.chunks_of(binding_cases, ~length=24)
+  |> List.mapi(~f=(i, cases) =>
+       test_case(
+         Printf.sprintf(
+           "only unused bindings are warned about, once each (%d)",
+           i + 1,
+         ),
+         `Quick,
+         () =>
+         List.iter(cases, ~f=({ src, expected_unused }) =>
+           check(
+             list(string),
+             src,
+             expected_unused,
+             unused_warnings(statics(AtOnce.exp(src))),
+           )
+         )
+       )
+     );
+
+let lifted = {
+  open QCheck.Gen;
+  let* name = oneof_list(["x", "y"]);
+  let* depth = int_range(1, 6);
+  let+ used = bool;
+  let label = Printf.sprintf("(%s=%s)", name);
+  let ty = Fn.apply_n_times(~n=depth, label, "{type T=Int}");
+  let parameter = used ? name ++ ".T" : "Int";
+  let bind =
+    Printf.sprintf("let _ : (%s, Int) -> Int = fun (%s, z : %s) -> z in 0");
+  let source = bind(ty, name, parameter);
+  (source, used ? [] : [(true, name)]);
+};
+
+/* A sibling type uses the lifted parameter, otherwise its written binder gets one warning. */
+let lifted_warning = ((source, expected)) => {
+  let program = AtOnce.exp(source);
+  let written = Test_Statics_Messages.ids_of(program);
+  let map = statics(program);
+  let at_site = (id, name) => (Id.Set.mem(written, id), name);
+  List.is_empty(errors(map))
+  && Poly.equal(expected, unused_by(at_site, map));
+};
+
 let tests = (
   "Unused Variable Warnings",
   [
+    check_unused(
+      "An unnamed function can use a sibling",
+      "let (f, _) = (fun _ -> 2, fun _ -> f(0)) in 1",
+      [],
+    ),
+    check_unused(
+      "A function in a larger tuple uses the recursive name",
+      "let (f,x) = (fun _ -> 2,(a=fun _ -> f(0), b=1)) in x.a(0)",
+      [],
+    ),
+    check_unused(
+      "A nested function uses the recursive name",
+      "let (f,x) = (fun _ -> 2,(a=fun _ -> f(0))) in x.a(0)",
+      [],
+    ),
+    check_unused(
+      "A function used only by its sibling is used",
+      "let (f,g,x) = (fun n -> g(n),fun n -> n,3) in f(x)",
+      [],
+    ),
+    test_case(
+      "A recursive call and an eager call go to different binders",
+      `Quick,
+      () => {
+        let source = "let f = fun _ -> 8 in let x = 3 in let (f, x) = (fun n -> if n < 1 then x else f(n - 1), f(2)) in f(1)";
+        let program = AtOnce.exp(source);
+        let m = statics(program);
+        switch (program.term) {
+        | Let(
+            outer,
+            _,
+            { term: Let(x, _, { term: Let(pair, _, _), _ }), _ },
+          ) =>
+          let bindings = Pat.bindings(pair);
+          let inner = List.hd_exn(bindings).id;
+          let unused = List.last_exn(bindings).id;
+          let count = target =>
+            List.length(
+              Id.Set.to_list(Statics.Map.ids_referencing_binding(m, target)),
+            )
+            - 1;
+          check(
+            int,
+            "only the eager call uses outer f",
+            1,
+            count(Pat.rep_id(outer)),
+          );
+          check(int, "call and recursion use inner f", 2, count(inner));
+          check(int, "function reads outer x", 1, count(Pat.rep_id(x)));
+          check(
+            bool,
+            "only the plain x is unused",
+            true,
+            List.equal(Id.equal, [unused], unused_by((id, _) => id, m)),
+          );
+        | _ => fail("expected nested lets")
+        };
+      },
+    ),
     check_unused(
       "a tuple sibling names a module in a type",
       "let (m : { type T = Int }, x : m.T) = ({ type T = Int }, 1) in x",
@@ -551,6 +761,12 @@ let tests = (
     check_unused(
       "let: hole in body suppresses warning",
       "let x = 1 in 0 + ?",
+      [],
+    ),
+    hole_scope_law,
+    check_unused(
+      "let: a binder named $hole does not hide a hole",
+      "let x = 1 in let $hole = 2 in ?",
       [],
     ),
     /* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -825,7 +1041,15 @@ let tests = (
       {|let y = 1 in select_labels((x=2), ?)|},
       [],
     ),
+    ...bindings_are_warned_of,
   ]
   @ [Mentions.shadowed]
-  @ Mentions.law,
+  @ Mentions.law
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=200,
+      "lifted_warning",
+      QCheck.make(~print=fst, lifted),
+      lifted_warning,
+    ),
 );

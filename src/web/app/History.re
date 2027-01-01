@@ -27,7 +27,7 @@ let slim_cell =
   result:
     drop_results
       ? EvalResult.Model.drop_results(c.result)
-      : EvalResult.Model.ask_again(c.result),
+      : EvalResult.Model.ask_again(~statics=c.editor.statics, c.result),
 };
 
 /* Slim every editor and cell in the page through one mode-agnostic pass.
@@ -66,15 +66,21 @@ module Model = {
   let equal = phys_equal;
 
   let load = () => {
-    current: Page.Store.load(),
-    undo_stack: [],
-    redo_stack: [],
+    Haz3lcore.CachedStatics.Walks.reset();
+    {
+      current: Page.Store.load(),
+      undo_stack: [],
+      redo_stack: [],
+    };
   };
 
   let reset = () => {
-    current: Page.Model.reset(),
-    undo_stack: [],
-    redo_stack: [],
+    Haz3lcore.CachedStatics.Walks.reset();
+    {
+      current: Page.Model.reset(),
+      undo_stack: [],
+      redo_stack: [],
+    };
   };
 };
 
@@ -106,6 +112,7 @@ module Update = {
      one. */
   let restore = (~from: Model.state, state: Model.state): Model.state => {
     WorkerClient.cancel();
+    Haz3lcore.CachedStatics.Walks.reset();
     SampleAnchor.restore_focus();
     Editors.Store.save_left(~from=from.editors, state.editors);
     Page.Model.keep_environment(~from, state);
