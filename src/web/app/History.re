@@ -123,14 +123,25 @@ module Update = {
           action,
           model.current,
         );
-      print_endline("Import All cannot be undone: undo history cleared");
-      {
-        ...current,
-        model: {
-          current: current.model,
-          undo_stack: [],
-          redo_stack: [],
-        },
+      if (current.is_edit) {
+        print_endline("Import All cannot be undone: undo history cleared");
+        {
+          ...current,
+          model: {
+            current: current.model,
+            undo_stack: [],
+            redo_stack: [],
+          },
+        };
+      } else {
+        {
+          /* A rejected import leaves the stored pages intact. */
+          ...current,
+          model: {
+            ...model,
+            current: current.model,
+          },
+        };
       };
     | action =>
       let current =
