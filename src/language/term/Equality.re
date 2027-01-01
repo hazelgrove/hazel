@@ -1482,6 +1482,7 @@ let equality_with =
     | (Label(_), _) => false
     | (Many(xs), Many(ys)) =>
       List.equal(label(alphas_exp, alphas_typ), xs, ys)
+    /* Only another list can match a selection, even when it has one name. */
     | (Many(_), _) => false
     | (ExplicitNonlabel, ExplicitNonlabel) => true
     | (ExplicitNonlabel, _) => false
