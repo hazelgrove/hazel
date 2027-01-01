@@ -4559,7 +4559,22 @@ let normalize = (scope: Ctx.t, ty: t): t => {
         find_or_add_in_steps(table, hash, () => by_head(forms, ctx, ty));
       | None => by_head(forms, ctx, ty)
       }
-    | _ => by_head(forms, ctx, ty)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_)
+    | TypAbs(_)
+    | Deferral
+    | Sum(_)
+    | Prod(_)
+    | Label(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | ProdExtension(_)
+    | Sig(_)
+    | TypeMember(_) => by_head(forms, ctx, ty)
     }
   and out_parts = (forms, ctx, ty: t): Trampoline.t(t) =>
     map_in_steps(TypWalk.map_parts(_, ty), out(forms, ctx))
