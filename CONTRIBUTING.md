@@ -203,8 +203,9 @@ run in parallel:
   the coverage artifact (see the
   [test README](test/README.md#continuous-integration)). Not required. On pushes
   to `dev` and to branches with an open PR into `dev`, and when a PR into `dev`
-  is opened, reopened or retargeted to it (`coverage-pr.yml`), unless its head
-  commit has a Coverage run already; not for fork PRs.
+  is opened or reopened (`coverage-pr.yml`), unless its head commit has a
+  Coverage run already; a PR whose base changes to `dev` gets one at its next
+  push. Not for fork PRs.
 - **Full tests** — the [whole suite on four machines](test/README.md#3-running-in-parallel),
   with one report. It runs in the merge queue, on `dev` if the queue didn't
   already pass the commit, and on demand via `.github/workflows/pre-land-full-tests.yml`.
