@@ -354,6 +354,8 @@ let label_source = (ctx: Ctx.t, e: Exp.t): TupleEntry.source(Exp.t) => {
   | UnOp(Int(Minus) | Nat(Minus) | SInt(Minus) | Float(Minus), operand) =>
     switch (Exp.strip_wrappers(operand).term) {
     | Atom(Int(_) | Nat(_) | SInt(_) | Float(_)) => Literal([])
+    /* Only a numeric atom directly under minus spells a number.
+       Negating any other operand computes a new value. */
     | _ => Typed
     }
   | Atom(_)
