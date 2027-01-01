@@ -494,15 +494,14 @@ let same_zipper = (label, expected, actual) => {
 
 let current = (deck: Deck.t) => List.nth_exn(deck.scratchpads, deck.current);
 
-let save = (current, scratchpads) =>
-  Persist.save_current(
-    ~autosave=false,
-    "scratch",
-    {
-      current,
-      scratchpads,
-    },
-  );
+let save = (current, scratchpads) => {
+  let deck: Deck.t = {
+    current,
+    scratchpads,
+  };
+  Persist.save_current(~autosave=false, "scratch", deck);
+  deck;
+};
 
 let load = () =>
   Persist.load_all(
@@ -516,9 +515,8 @@ let save_pair = pad => {
   /* The neighbour must be distinguishable from a blank placeholder. */
   let other = selected_pad(~name="Other", "2");
   let slides = [pad, other];
-  save(0, slides);
+  ignore(save(0, slides));
   save(1, slides);
-  slides;
 };
 
 /* Reload while the other slide is current. */
@@ -630,16 +628,16 @@ let share_roundtrip =
   );
 
 /* Import restores the roster and the entire zipper of each slide, even unopened ones. */
-let same_deck = (expected: list(Pad.t), restored: Deck.t) => {
-  check(int, "current slide", 1, restored.current);
+let same_deck = (expected: Deck.t, restored: Deck.t) => {
+  check(int, "current slide", expected.current, restored.current);
   check(
     list(string),
     "slide names",
-    List.map(expected, ~f=p => p.name),
+    Deck.scratchpad_names(expected),
     Deck.scratchpad_names(restored),
   );
   List.iteri(
-    expected,
+    expected.scratchpads,
     ~f=(i, pad) => {
       let opened =
         Persist.hydrate_current(
@@ -694,23 +692,31 @@ let damage = name =>
 let recovered = (pad: Pad.t, text, neighbour) => {
   damage(pad.name);
   let deck = load();
-  check(int, "current after damage", 1, deck.current);
+  check(int, "current after damage", 0, deck.current);
   let opened =
     Persist.hydrate_current(
       ~settings,
       "scratch",
       {
         ...deck,
-        current: 0,
+        current: 1,
       },
     );
   check_text("recovered program", text, zipper(current(opened)));
   same_zipper(
     "neighbour in memory",
     neighbour,
-    List.nth_exn(opened.scratchpads, 1),
+    List.nth_exn(opened.scratchpads, 0),
   );
   same_zipper("saved neighbour", neighbour, current(load()));
+};
+
+let roundtrip = deck => {
+  let file =
+    Persist.export_all("scratch", ~default_names=[], ~default_current=0);
+  HazelDB.kv_clear();
+  Persist.import_all("scratch", file);
+  same_deck(deck, load());
 };
 
 let archive_roundtrip =
@@ -722,13 +728,12 @@ let archive_roundtrip =
     "export restores every slide and a damaged zipper still has its program",
     programs,
     with_pad((pad, text) => {
-      let slides = save_pair(pad);
-      let file =
-        Persist.export_all("scratch", ~default_names=[], ~default_current=0);
-      HazelDB.kv_clear();
-      Persist.import_all("scratch", file);
-      same_deck(slides, load());
-      recovered(pad, text, List.nth_exn(slides, 1));
+      let deck = save_pair(pad);
+      roundtrip(deck);
+      /* Sorting by name or always opening the last slide would pass the first check. */
+      let reversed = save(0, List.rev(deck.scratchpads));
+      roundtrip(reversed);
+      recovered(pad, text, current(reversed));
     }),
   );
 
