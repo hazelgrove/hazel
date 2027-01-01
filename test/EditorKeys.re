@@ -116,6 +116,8 @@ let local_deletes = d =>
     deletes,
     ~f=
       fun
+      /* Only Local specifies a chunk to remove on the requested side.
+         Line and any other targets are outside that comparison. */
       | Destruct(Local(side, _)) => Util.Direction.equal(side, d)
       | _ => false,
   );
