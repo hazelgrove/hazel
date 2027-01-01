@@ -126,14 +126,16 @@ type ana_ctr_decl =
 /* A constructor stands for a sum or takes one payload to a sum. Look
    through recursion for both shapes, and stop after that one arrow:
    the result of a recursive arrow can itself be an arrow forever. */
-let constructor = (ctx, name, ana) => {
+let constructor_sum = (ctx, ana) => {
   let exposed = head(ctx, ana);
-  let (result, sums) =
-    switch (exposed.term) {
-    | Arrow(_, out) => (out, get_sum_constructors(ctx, out))
-    /* Only an arrow can supply a separate result type. */
-    | _ => (ana, get_sum_constructors(ctx, ana))
-    };
+  switch (exposed.term) {
+  | Arrow(_, out) => (out, get_sum_constructors(ctx, out))
+  /* Only an arrow can supply a separate result type. */
+  | _ => (ana, get_sum_constructors(ctx, ana))
+  };
+};
+let constructor = (ctx, name, ana) => {
+  let (result, sums) = constructor_sum(ctx, ana);
   let variant = (v: ConstructorMap.variant(Typ.t)) =>
     switch (v) {
     | Variant(ctr, { ids, _ }, payload) when Constructor.equal(ctr, name) =>
