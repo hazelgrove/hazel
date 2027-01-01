@@ -38,6 +38,9 @@ module Model = {
        (NinjaKeys.initialize), so it survives palette rebuilds and reloads. */
     shortcut_overrides: list((string, option(string))),
     simple_indication: bool,
+    /* the ⇓ toggle: a Scratch or Documentation program's value in a
+       drawer after the program */
+    tail_probe: bool,
   };
 
   let init = {
@@ -112,6 +115,7 @@ module Model = {
     show_incremental_deco: false,
     shortcut_overrides: [],
     simple_indication: false,
+    tail_probe: true,
   };
 
   /* Keep the persisted fields compatible with existing preferences, while
@@ -215,7 +219,8 @@ module Update = {
     | ShowRowLines
     | ShowIncrementalDeco
     | SetShortcutOverrides(list((string, option(string))))
-    | SimpleIndication;
+    | SimpleIndication
+    | TailProbe;
 
   /* `mode` is the current editor mode, whose sidebar ToggleShow and
      SwitchPanel act on. */
@@ -626,12 +631,24 @@ module Update = {
           ...settings,
           simple_indication: !settings.simple_indication,
         }
+      | TailProbe => {
+          ...settings,
+          tail_probe: !settings.tail_probe,
+        }
       }
     )
     |> Updated.return(
          ~scroll=Never,
+         /* The sample menu lives entirely in the view. Opening it
+            changes neither the program nor the owner of a measurement. */
+         ~is_edit=
+           switch (action) {
+           | SampleStickyInPlace => false
+           | _ => true
+           },
          ~historic=
            switch (action) {
+           | SampleStickyInPlace
            | Evaluation(ShowSettings) => false
            | _ => true
            },

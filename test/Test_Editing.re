@@ -8470,7 +8470,8 @@ let shown_probes = (z: Zipper.t): string => {
     );
   let z =
     ProbeFocus.editor_effects(
-      ~is_edited=true,
+      ~autoprobe_mode=Off,
+      ~run=Unsettled,
       ~syntax,
       ~info_map,
       ~dynamics=Id.Map.empty,

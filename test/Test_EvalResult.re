@@ -187,6 +187,7 @@ let calculate = (~queue_worker=None, model, term) => {
     dynamics: true,
   };
   Web.EvalResult.Update.calculate(
+    ~pinned=None,
     ~settings,
     ~queue_worker,
     ~is_edited=true,

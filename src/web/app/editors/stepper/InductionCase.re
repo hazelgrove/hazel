@@ -108,6 +108,7 @@ module F = (Stepper: STEPPER) => {
         ~settings=Calc.get_value(settings),
         ~ctx=Calc.get_value(ctx) |> SemanticCtx.ctx_for_new_term,
         ~dynamics=Dynamics.Map.empty,
+        ~run=Unsettled,
         ~is_edited=true, // This editor technically edits Exps, but we want a Pat, so we put it in a function to emulate that.
         ~stitch=
           x =>

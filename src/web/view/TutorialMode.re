@@ -138,10 +138,7 @@ module Update = {
         };
       let* new_code_editor =
         // Hack[Matt]: put Editor.t into a CodeEditor.t to use its update function
-        {
-          ...cell.editor,
-          editor,
-        }
+        CellEditor.Model.with_editor(editor, cell).editor
         |> CodeEditable.Update.update(~settings, action);
       {
         ...model,
@@ -182,6 +179,13 @@ module Update = {
         };
       | None => Updated.return_quiet(model)
       }
+    | Editor(pos, DrawerRows(_) as action) =>
+      let cell = Tutorial.get_stitched(pos, model.cells);
+      let* new_cell = CellEditor.Update.update(~settings, action, cell);
+      {
+        ...model,
+        cells: Tutorial.put_stitched(pos, model.cells, new_cell),
+      };
     | Editor(pos, ResultAction(result_action) as action)
         when
           Tutorial.is_editable(pos, ~instructor_mode)
@@ -255,15 +259,8 @@ module Update = {
           { term, editor }: Tutorial.TermItem.t,
           cell: CellEditor.Model.t,
         ) =>
-          {
-            editor: {
-              editor,
-              statics: cell.editor.statics,
-              dynamics: EvalResult.Model.dynamics(cell.result),
-              context_menu: cell.editor.context_menu,
-            },
-            result: cell.result,
-          }
+          cell
+          |> CellEditor.Model.with_editor(editor)
           |> CellEditor.Update.calculate(
                ~settings,
                ~autoprobe_mode,
@@ -297,42 +294,15 @@ module Update = {
             ),
           ),
     );
-    /* The following section pulls statics back from cells into the editors
-       There are many ad-hoc things about this code, including the fact that
-       one of the editors is shown in two cells, so we arbitrarily choose which
-       statics to take */
-    let editors: Tutorial.p('a) = {
-      let calculate =
-        Editor.Update.calculate(~settings, ~autoprobe_mode, ~is_edited);
-      {
-        id: model.editors.id,
-        title: model.editors.title,
-        version: model.editors.version,
-        module_name: model.editors.module_name,
-        prompt: model.editors.prompt,
-        your_impl:
-          calculate(
-            cells.user_impl.editor.statics,
-            cells.user_impl.editor.dynamics,
-            model.editors.your_impl,
-          ),
-        display_hint: model.editors.display_hint,
-        task_reference: model.editors.task_reference,
-        hidden_tests: {
-          tests:
-            calculate(
-              cells.hidden_tests.editor.statics,
-              cells.hidden_tests.editor.dynamics,
-              model.editors.hidden_tests.tests,
-            ),
-          hints: model.editors.hidden_tests.hints,
-        },
-        solution: model.editors.solution,
-        wrapper: model.editors.wrapper,
-        show_report: model.editors.show_report,
-        // syntax_tests: model.editors.syntax_tests,
-      };
-    };
+    /* The cells have calculated the editors that they were given above. */
+    let editors =
+      Tutorial.unstitch(
+        model.editors,
+        Tutorial.map_stitched(
+          (_, cell: CellEditor.Model.t) => cell.editor.editor,
+          cells,
+        ),
+      );
     {
       spec: model.spec,
       editors,

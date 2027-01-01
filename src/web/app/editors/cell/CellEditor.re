@@ -45,19 +45,67 @@ module Model = {
     result: EvalResult.Model.init |> EvalResult.Model.persist,
   };
 
+  let place = (editor: CodeEditable.Model.t, drawers) => {
+    let ed = editor.editor;
+    let syntax =
+      CachedSyntax.with_drawers(ed.state.zipper, drawers, ed.syntax);
+    phys_equal(syntax, ed.syntax)
+      ? editor
+      : {
+        ...editor,
+        editor: {
+          ...ed,
+          syntax,
+        },
+      };
+  };
+
+  let with_editor = (editor: Editor.t, cell: t): t => {
+    ...cell,
+    editor:
+      place(
+        {
+          ...cell.editor,
+          editor,
+        },
+        cell.editor.editor.syntax.drawers,
+      ),
+  };
+
+  /* One drawer holds every proof on its line. A folded line has none,
+     even though its proof steps are kept for when it opens again. */
+  let mounted_proofs = (model: t) =>
+    Id.Map.data(model.editor.editor.syntax.drawers.proofs)
+    |> List.concat_map(~f=(d: CachedSyntax.drawer(_)) => d.content);
+
   let to_string = (model: t) => model.editor |> CodeEditable.Model.to_string;
 };
 
 module Update = {
+  open Util;
   open Updated;
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | MainEditor(CodeEditable.Update.t)
-    | ResultAction(EvalResult.Update.t);
+    | ResultAction(EvalResult.Update.t)
+    | DrawerRows(Haz3lcore.CachedSyntax.owner, int);
+
+  let has_pending_cursor = (editor: CodeEditable.Model.t): bool =>
+    Option.is_some(
+      editor.editor.state.zipper.refractors.pending_probe_cursor,
+    );
 
   let update = (~settings, action, model: Model.t) => {
     switch (action) {
+    | DrawerRows(key, n) =>
+      /* A queued resize can arrive after the drawer has gone. */
+      let drawers =
+        CachedSyntax.resize(key, n, model.editor.editor.syntax.drawers);
+      Updated.return_quiet({
+        ...model,
+        editor: Model.place(model.editor, drawers),
+      });
     | MainEditor(action) =>
       let* editor =
         CodeEditable.Update.update(~settings, action, model.editor);
@@ -65,6 +113,10 @@ module Update = {
         ...model,
         editor,
       };
+    | ResultAction(Answer(_, _))
+        when Option.is_some(model.editor.statics.catch_up) =>
+      /* During deferred checking the old request id still matches. */
+      Updated.return_quiet(model)
     | ResultAction(action) =>
       let updated =
         EvalResult.Update.update(
@@ -80,12 +132,17 @@ module Update = {
         );
       /* If the editor has pending_probe_cursor, force recalculation so
          resolve_pending_probe_cursor can run with the new dynamics */
-      let needs_recalc =
-        Option.is_some(
-          model.editor.editor.state.zipper.refractors.pending_probe_cursor,
-        );
+      let needs_recalc = has_pending_cursor(model.editor);
       {
         ...updated,
+        /* Only the cell that received the step knows which opening
+           should follow it when the page has its new rows. */
+        scroll:
+          switch (action, model.editor.editor.syntax.drawers.steps) {
+          | (ProbeStepperAction(a), Some(d)) when ProbeSteps.steps(a) =>
+            NewStep(d.owner)
+          | _ => updated.scroll
+          },
         recalculate: updated.recalculate || needs_recalc,
         model: {
           ...model,
@@ -95,10 +152,18 @@ module Update = {
     };
   };
 
+  /* The run that the result's dynamics come from, for the program as it now
+     is. While an edit's statics are deferred, so is the re-run with them. */
+  let run = ({ editor, result }: Model.t): Language.Dynamics.run =>
+    Option.is_some(editor.statics.catch_up)
+      ? Unsettled : EvalResult.Model.run(result);
+
   let calculate =
       (
         ~settings,
         ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
+        ~tail_probe=false,
+        ~drawers=false,
         ~is_edited,
         ~statics_mode=StaticsMode.Normal,
         ~queue_worker,
@@ -107,30 +172,42 @@ module Update = {
         { editor, result }: Model.t,
       )
       : Model.t => {
-    /* First pass: calculate editor with current dynamics (may be stale) */
+    /* First pass: calculate editor with current dynamics. These may be from
+       before an edit, or lack a probe that this very pass adds, and only the
+       result's calculation below can tell: this pass settles nothing. */
+    let was_outdated = Option.is_some(editor.statics.catch_up);
     let editor =
       CodeEditable.Update.calculate(
         ~settings,
         ~autoprobe_mode,
+        ~tail_probe,
         ~is_edited,
         ~statics_mode,
         ~stitch,
         ~ana?,
         ~dynamics=EvalResult.Model.dynamics(result),
+        ~run=Unsettled,
         ~is_dynamic_term=false,
         editor,
       );
     /* Save probe results reference before result calculation */
     let probes_before = EvalResult.Model.probe_results(result);
+    /* A failed result brings no new dynamics to ask for a second pass. */
+    let result_arrived = Util.Calc.is_new(result.result);
     /* Calculate result (may produce new dynamics from worker) */
     let result =
       EvalResult.Update.calculate(
+        ~result_row=!drawers,
+        ~last_expression=editor.editor.syntax.last_expression,
+        ~tail=editor.editor.state.zipper.refractors.tail_target,
+        ~stepping=editor.editor.state.zipper.refractors.stepping,
         ~settings={
           ...settings,
           assist: false,
         },
         ~queue_worker,
         ~is_edited,
+        ~pinned=editor.editor.state.zipper.refractors.sample_focus.pinned,
         editor |> CodeEditable.Model.get_statics,
         result,
       );
@@ -143,36 +220,79 @@ module Update = {
       | (Some(a), Some(b)) => !phys_equal(a, b)
       | _ => true
       };
-    /* Second pass: if there's a pending focus, pending_probe_cursor waiting
-       for dynamics, or dynamics changed since the first pass */
-    let has_pending_focus =
-      Option.is_some(
-        editor.editor.state.zipper.refractors.sample_focus.pending_focus,
-      );
-    let has_pending_cursor =
-      Option.is_some(
-        editor.editor.state.zipper.refractors.pending_probe_cursor,
-      );
+    let run =
+      run({
+        editor,
+        result,
+      });
+    /* While statics are left behind by an edit no run counts, and catching up
+       may start none: the last one is then of this program after all. */
+    let statics_caught_up =
+      was_outdated && !Option.is_some(editor.statics.catch_up);
+    /* Second pass: if there is something that this run settles, dynamics changed
+       since the first pass, a result has just arrived, or it counts only now */
     let needs_second_pass =
-      has_pending_focus || has_pending_cursor || dynamics_changed;
+      ProbeFocus.is_due(
+        ~run,
+        ~autoprobe_mode,
+        ~dynamics=EvalResult.Model.dynamics(result),
+        ~syntax=editor.editor.syntax,
+        ~info_map=editor.statics.info_map,
+        editor.editor.state.zipper,
+      )
+      || dynamics_changed
+      || result_arrived
+      || statics_caught_up;
     let editor =
       if (needs_second_pass) {
         /* Pass autoprobe_mode to second pass to avoid clear_autoprobe removing the probe */
         CodeEditable.Update.calculate(
           ~settings,
           ~autoprobe_mode,
-          ~is_edited=false, /* Not an edit, just resolving pending focus/cursor */
+          ~tail_probe,
+          /* A second pass for the same edit cannot consume the refresh. */
+          ~statics_mode=
+            Option.is_some(editor.statics.catch_up) ? Defer : Normal,
+          ~is_edited=false,
           ~stitch,
           ~ana?,
           ~dynamics=EvalResult.Model.dynamics(result),
+          ~run,
           ~is_dynamic_term=false,
           editor,
         );
       } else {
         editor;
       };
+    /* Only now are auto-probes and the run's samples known. Both the
+       layout and the view take this list. Keep a measurement precisely
+       while the drawer that produced it is present. */
+    let syntax = editor.editor.syntax;
+    let proofs =
+      drawers && settings.dynamics
+        ? Theorems.drawers(
+            ~measured=syntax.measured,
+            ~settings,
+            result.theorems,
+          )
+        : [];
+    let live =
+      switch (
+        editor.editor.state.zipper.refractors.stepping,
+        result.probe_steps,
+      ) {
+      | (Some(span), Some({ exp: Some(_), _ } as ps))
+          when
+            settings.dynamics && Language.Sample.equal_span_ref(span, ps.span) => [
+          (CachedSyntax.Steps(span), ProbeSteps.rows(~settings, ps)),
+          ...proofs,
+        ]
+      | _ => proofs
+      };
+    let drawers =
+      CachedSyntax.live_drawers(~edited=is_edited, live, syntax.drawers);
     {
-      editor,
+      editor: Model.place(editor, drawers),
       result,
     };
   };
@@ -217,6 +337,14 @@ module Selection = {
 module View = {
   type event =
     | MakeActive(Selection.t);
+
+  let dynamics = (~tail, ~toggle_tail=?, model: Model.t) =>
+    EvalResult.View.dynamics(
+      ~proofs=Model.mounted_proofs(model),
+      ~tail,
+      ~toggle_tail?,
+      model.result,
+    );
 
   let view =
       (
@@ -266,8 +394,92 @@ module View = {
         ~locked,
         model.result,
       );
+    let tail = model.editor.editor.state.zipper.refractors.tail_target;
+    let steps_inject = a => inject(ResultAction(a));
+    let syntax = model.editor.editor.syntax;
+    let drawer = ({ id, program_value, _ }: ProjectorBase.info) =>
+      switch (syntax.drawers.steps, model.result.probe_steps) {
+      | (Some({ content: span, owner, _ }), Some(ps))
+          when Id.equal(span.probe_id, id) =>
+        let node =
+          ProbeSteps.view(
+            ~globals,
+            ~inject=a => steps_inject(ProbeStepperAction(a)),
+            ~selected=
+              switch (selected) {
+              | Some(Result(ProbeSteps(span, f)))
+                  when Language.Sample.equal_span_ref(span, ps.span) =>
+                Some(f)
+              | _ => None
+              },
+            ~take_focus=
+              f => signal(MakeActive(Result(ProbeSteps(ps.span, f)))),
+            ~close=inject(MainEditor(Perform(Probe(HideSteps)))),
+            ~stepped=
+              switch (
+                Haz3lcore.TermData.segment(
+                  ps.span.probe_id,
+                  model.editor.editor.syntax.term_data,
+                )
+              ) {
+              | Some(seg) => ProbeSteps.title(seg)
+              | None => ""
+              },
+            ps,
+          );
+        Some(
+          Drawer.view(
+            ~globals,
+            ~owner,
+            ~report=(key, n) => inject(DrawerRows(key, n)),
+            ~cls="steps-drawer",
+            node,
+          ),
+        );
+      /* A regular probe at the last expression owns its own rows.
+         Only the program drawer can show a stop after the code. */
+      | _ when program_value =>
+        EvalResult.Model.stopped(~tail, model.result)
+        |> Option.map(~f=EvalResult.View.stopped_view(~globals))
+      | _ => None
+      };
+    let proofs =
+      Id.Map.to_alist(syntax.drawers.proofs)
+      |> List.filter_map(
+           ~f=((id, { content: group, owner, _ }: CachedSyntax.drawer(_))) => {
+           let views =
+             List.filter_map(
+               group,
+               ~f=
+                 Theorems.View.view_one(
+                   ~globals,
+                   ~inject=a => steps_inject(TheoremsAction(a)),
+                   ~take_focus=
+                     f => signal(MakeActive(Result(Theorems(f)))),
+                   ~selected=
+                     switch (selected) {
+                     | Some(Result(Theorems(f))) => Some(f)
+                     | _ => None
+                     },
+                   model.result.theorems,
+                 ),
+             );
+           List.is_empty(views)
+             ? None
+             : Some((
+                 id,
+                 Drawer.view(
+                   ~globals,
+                   ~owner,
+                   ~report=(key, n) => inject(DrawerRows(key, n)),
+                   ~cls="proof-drawer",
+                   Virtual_dom.Vdom.Node.div(views),
+                 ),
+               ));
+         });
     let editor =
       CodeEditable.View.view(
+        ~drawer,
         ~globals,
         ~shown=false,
         ~signal=
@@ -285,6 +497,7 @@ module View = {
                 focus: selected == Some(MainEditor) ? Some() : None,
               }),
         ~overlays=overlays(model.editor.editor),
+        ~proofs,
         ~lines,
         ~gutter=true,
         ~cull,
@@ -295,7 +508,14 @@ module View = {
         model.editor,
       );
     div(
-      ~attrs=[Attr.classes(["cell", locked ? "locked" : "unlocked"])],
+      ~attrs=[
+        Attr.classes(
+          ["cell", locked ? "locked" : "unlocked"]
+          @ (
+            EvalResult.Model.eval_is_pending(model.result) ? ["running"] : []
+          ),
+        ),
+      ],
       Option.to_list(caption)
       @ [
         /* The code scrolls sideways in this box (cell.css), so a long line

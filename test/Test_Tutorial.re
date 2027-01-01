@@ -45,15 +45,27 @@ let test_results_with = (spec: Tutorial.spec, solution): TestResults.t => {
 };
 
 /* Named from the source text, so that listing the tests parses no lesson. */
+let authored = List.zip_exn(lessons, Tutorialslides.Slides.all);
+
+/* Checking a whole field or garden takes over half a second even when
+   the lesson is read in one pass. Run both versions in the full suite. */
+let lesson_speed =
+  fun
+  | "task-crop-plotter.hzt"
+  | "task-growth-plotter.hzt"
+  | "task-harvest-streak.hzt"
+  | "task-planting-bug.hzt" => `Slow
+  | _ => `Quick;
+
 let solution_cases =
-  List.zip_exn(lessons, Tutorialslides.Slides.all)
+  authored
   |> List.filter(~f=((_, (_, source))) =>
        TutorialText.has_solution(source)
      )
-  |> List.map(~f=((lesson: TutorialText.lesson, _)) =>
+  |> List.map(~f=((lesson: TutorialText.lesson, (file, _))) =>
        test_case(
          lesson.title ++ " @solution passes its tests",
-         `Quick,
+         lesson_speed(file),
          () => {
            let spec = Lazy.force(lesson.spec);
            let results =
@@ -69,8 +81,46 @@ let solution_cases =
        )
      );
 
+/* The starter @code of a task must fail at least one hidden test, or the
+   lesson is already "solved" when it opens. Checked for the Probes lessons
+   whose tests were tightened by hand; other lessons (e.g. Basics / Probes)
+   legitimately open with passing code. */
+let starter_lessons = [
+  "Probes / Aligning Samples",
+  "Probes / Tuples and Records",
+  "Probes / Task - Growth Plotter",
+  "Probes / Task - Planting Bug",
+  "Probes / Task - Dew Ledger",
+  "Probes / Task - Crop Plotter",
+];
+
+let starter_cases =
+  authored
+  |> List.filter(~f=((lesson: TutorialText.lesson, _)) =>
+       List.mem(starter_lessons, lesson.title, ~equal=String.equal)
+     )
+  |> List.map(~f=((lesson: TutorialText.lesson, (file, _))) =>
+       test_case(
+         lesson.title ++ " starter fails a hidden test",
+         lesson_speed(file),
+         () => {
+           let spec = Lazy.force(lesson.spec);
+           let results = test_results_with(spec, spec.your_impl);
+           check(bool, "has tests", true, results.total > 0);
+           check(
+             bool,
+             "starter must not pass every test: "
+             ++ TestResults.test_summary_str(results),
+             true,
+             results.passing < results.total,
+           );
+         },
+       )
+     );
+
 let tests = [
   ("Tutorial lesson solutions", solution_cases),
+  ("Tutorial lesson starters", starter_cases),
   (
     "Tutorial lesson paths",
     [

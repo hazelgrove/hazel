@@ -836,6 +836,7 @@ let import_log_from =
   let data =
     Export.yojson_of_all({
       settings: "",
+      format: Haz3lcore.PersistentZipper.current_format,
       explainThisModel: "",
       scratch: "",
       tutorial: "",

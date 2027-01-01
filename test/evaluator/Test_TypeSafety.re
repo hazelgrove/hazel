@@ -416,6 +416,7 @@ let result_editor = e => {
       e,
     );
   Web.CodeSelectable.Update.calculate(
+    ~run=Unsettled,
     ~settings,
     ~is_dynamic_term=true,
     ~stitch=_ => e,

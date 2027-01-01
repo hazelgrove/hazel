@@ -1,5 +1,11 @@
+/* Saved editors and exports contain the probe focus in the zipper.
+   Check their format before any attempt at text recovery. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type format = int;
+let current_format: format;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
+  format,
   zipper: string,
   backup_text: string,
 };

@@ -499,16 +499,11 @@ module Session = {
         model,
       );
     let id = Exp.rep_id(term(spec.theorem));
-    let step = (model: Mode.Model.t, action) => {
-      let theorems = model.cells.theorem.result.theorems;
-      let (n, _) =
-        Calc.get_saved([], theorems.thms)
-        |> List.findi_exn(~f=(_, x) => Id.equal(x, id));
+    let step = (model, action) =>
       act(
         model,
-        Theorem(ResultAction(TheoremsAction(TheoremUpdate(n, action)))),
+        Theorem(ResultAction(TheoremsAction(TheoremUpdate(id, action)))),
       );
-    };
     let model = step(model, StepForward(0));
     let thm =
       Id.Map.find(model.cells.theorem.result.theorems.thm_map, id)

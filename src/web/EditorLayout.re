@@ -48,13 +48,7 @@ let after_display =
     ~cells,
     editor.state.zipper,
   );
-  scroll(
-    editor_key,
-    switch (restore) {
-    | Some(_) => restore
-    | None => reveal ? Some(JsUtil.scroll_cursor_into_view_if_needed) : None
-    },
-  );
+  scroll(editor_key, Option.first_some(restore, reveal));
   /* Step-into can request focus. Moving a focused node during a
      reorder can also drop focus, even when it is still selected. */
   let focused = Haz3lcore.FocusEffect.execute();

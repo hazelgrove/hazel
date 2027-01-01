@@ -27,15 +27,15 @@ module Update = {
    * says: this deliberately overrides it for SampleFocus. */
   let pin_step =
       (before: Model.t, u: Updated.t(Model.t)): Updated.t(Model.t) => {
-    let pin = (m: Model.t) => {
-      let f = m.editor.state.zipper.refractors.sample_focus;
-      (f.pinned_stack, f.pinned_span);
-    };
-    let (stack_b, span_b) = pin(before);
-    let (stack_a, span_a) = pin(u.model);
+    let pin = (m: Model.t) =>
+      m.editor.state.zipper.refractors.sample_focus.pinned;
     let changed =
-      !Option.equal(Language.CallStack.equal, stack_a, stack_b)
-      || !Option.equal(Language.Sample.equal_span_ref, span_a, span_b);
+      !
+        Option.equal(
+          List.equal(Language.Id.equal),
+          pin(u.model),
+          pin(before),
+        );
     {
       ...u,
       historic: u.historic || changed,
@@ -359,7 +359,7 @@ module Selection = {
     let z = model.editor.state.zipper;
     let refractors =
       z.refractors.manuals @ Id.Map.to_alist(z.refractors.multis.ephemerals);
-    Indicated.index(z)
+    ProbeTargets.indicated(~info_map=model.statics.info_map, z)
     |> Option.bind(~f=id =>
          List.findi(refractors, ~f=(_, (rid, _)) => rid == id)
        )
@@ -778,6 +778,14 @@ module View = {
         /* 3. Normal editor key handling:
          *    context menu (capture listener) → Selection → Keyboard */
         switch (Selection.handle_key_event(~selection=(), model, key)) {
+        /* Give the palette and an active selection first refusal. */
+        | Some(Perform(Unselect))
+            when
+              Haz3lcore.Selection.is_empty(
+                model.editor.state.zipper.selection,
+              )
+              && Option.is_some(model.editor.state.zipper.refractors.stepping) =>
+          Action(Perform(Probe(HideSteps)))
         | Some(action) => Action(action)
         | None => Ignore
         }
@@ -799,6 +807,8 @@ module View = {
            turns on the browser's text selection beside Hazel's own */
         ~read_only: bool=false,
         ~dynamics: Language.Dynamics.Map.t,
+        ~drawer: ProjectorBase.info => option(Node.t)=_ => None,
+        ~proofs=[],
         ~incr_eval: option(Language.EvaluatorState.incr_eval)=?,
         ~pending_eval_ids: Language.EvalWorklist.t=Id.Map.empty,
         ~show_active_eval: bool=false,
@@ -958,13 +968,8 @@ module View = {
     let visible = cull ? globals.live.visible_rows : None;
     let refractor_data =
       RefractorView.mk_data(
-        ~refractors=
-          Id.Map.merge_skewed(
-            zipper.refractors.manuals |> Id.Map.of_list,
-            zipper.refractors.multis.ephemerals,
-            ~combine=(~key as _, _, b) =>
-            b
-          ),
+        ~tail=zipper.refractors.tail_target,
+        ~refractors=CachedSyntax.refractor_entries(zipper.refractors),
         ~syntax=model.editor.syntax,
         ~indicated=Indicated.for_decoration(zipper),
         ~statics=model.statics.info_map,
@@ -977,11 +982,12 @@ module View = {
       );
     let refractors_model =
       RefractorView.all(
+        ~drawer,
+        ~proofs,
+        ~measured=model.editor.syntax.measured,
         x => inject(Perform(x)),
         signal(MakeActive),
         ~globals,
-        ~visible?,
-        ~refractor_rows=model.editor.syntax.refractor_rows,
         refractor_data,
         List.map(~f=fst, zipper.refractors.manuals)
         @ List.map(

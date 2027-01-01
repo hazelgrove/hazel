@@ -500,19 +500,15 @@ let go =
         | None => ()
         };
         let z = Option.value(~default=z, Move.jump_to_tile(z, id));
-        /* Sample focus follows the newly focused probe, if it is one that
-           chooses it (a click's later Capture overrides with the specific
-           sample) */
-        Ok(
-          Refractors.chooses_focus(id, z.refractors)
-            ? Zipper.update_refractors(z, r =>
-                {
-                  ...r,
-                  pending_probe_cursor: Some([id]),
-                }
-              )
-            : z,
-        );
+        /* The user's request that the sample focus follow. After a click on a
+           sample, which is a Capture as well as this, it has: the next pass,
+           which has the samples, then drops this. */
+        let z =
+          ProjectorCore.Kind.shows_samples_per_call(kind)
+          && Refractors.chooses_focus(id, z.refractors)
+            ? SampleFocusPerform.set_pending_probe(~kind=Explicit, [id], z)
+            : z;
+        Ok(z);
       | Some(Right) =>
         let (module P) = ProjectorInit.to_module(kind);
         switch (P.focusable.keyboard) {

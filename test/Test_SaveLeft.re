@@ -458,10 +458,7 @@ let file_without_documentation = () => {
         Some(
           CellEditor.Model.from_persistent_zipper(
             ~root=Exp,
-            {
-              zipper: "",
-              backup_text: "1",
-            },
+            Haz3lcore.PersistentZipper.of_text("1"),
           ),
         ),
       ),

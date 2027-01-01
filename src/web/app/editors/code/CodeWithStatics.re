@@ -44,6 +44,7 @@ module Model = {
         ~ctx,
         ~settings: Language.CoreSettings.t,
         ~inline=false,
+        ~width=?,
         ~root: Sort.t,
         term: Language.Exp.t,
       ) => {
@@ -54,7 +55,7 @@ module Model = {
         ~settings=ExpToSegment.Settings.of_core(~inline, settings),
       )
       |> ExpToSegment.with_operand_holes;
-    let seg = inline ? seg : PrettySegment.prettify(seg);
+    let seg = inline ? seg : PrettySegment.prettify(~width?, seg);
     seg |> Zipper.unzip |> Editor.Model.mk(~root) |> mk;
   };
 
@@ -241,11 +242,13 @@ module Update = {
       (
         ~settings,
         ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
+        ~tail_probe=false,
         ~is_edited,
         ~statics_mode: StaticsMode.t=Normal,
         ~ctx=?,
         ~stitch,
         ~dynamics: Language.Dynamics.Map.t,
+        ~run: Language.Dynamics.run,
         ~is_dynamic_term,
         ~ana=?,
         { editor, statics, context_menu, _ }: Model.t,
@@ -289,8 +292,15 @@ module Update = {
           )
         )
       };
+    /* An edit's refresh was deferred, and is not coming: undo restored this
+     * state after the refresh had run (a pin made while it was waiting). */
+    let refresh_missed =
+      Option.is_some(statics.catch_up)
+      && statics_mode == StaticsMode.Normal
+      && !StaticsDebounce.pending();
     let needs_refresh =
       statics_mode == StaticsMode.Force
+      || refresh_missed
       || probes_differ(editor.state.zipper, statics)
       || is_edited
       && statics_mode != StaticsMode.Defer;
@@ -322,25 +332,41 @@ module Update = {
       statics,
     );
 
-    let editor =
+    let calculate_editor = (statics, editor) =>
       PerfMetrics.time_syntax(() =>
         Editor.Update.calculate(
           ~settings,
           ~autoprobe_mode,
+          ~tail_probe,
           ~is_edited,
+          ~run,
           statics,
           dynamics,
           editor,
         )
       );
-    PerfMetrics.record_syntax_counts(editor.syntax);
+    let was_outdated = Option.is_some(statics.catch_up);
+    let uncalculated = editor;
+    let editor = calculate_editor(statics, uncalculated);
 
     /* Editor.calculate may add/remove probes (autoprobe); re-init statics so
      * probe_targets match. Compared against the statics computed above, so
      * this fires only when calculate itself changed the probe set. */
-    let statics =
+    let refresh_if_differ = (editor: Editor.t, statics) =>
       probes_differ(editor.state.zipper, statics)
         ? do_init(editor) : statics;
+    let statics = refresh_if_differ(editor, statics);
+    /* Auto Probe placed its lines by statics from before an edit, and now they
+     * have caught up: place them anew, or the run that starts now would lack
+     * the edit's lines and another would follow. */
+    let (editor, statics) =
+      if (was_outdated && !Option.is_some(statics.catch_up)) {
+        let editor = calculate_editor(statics, uncalculated);
+        (editor, refresh_if_differ(editor, statics));
+      } else {
+        (editor, statics);
+      };
+    PerfMetrics.record_syntax_counts(editor.syntax);
 
     /* refresh only statics.targets against the new refractors (cheap; rest of
      * statics stays valid) */

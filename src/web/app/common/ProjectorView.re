@@ -36,6 +36,9 @@ module ViewCache = {
     open_menu: option((string, Menu.state)),
     status: View.status,
     model: string,
+    /* A pin keeps its model when ⇓ changes where its sample goes and
+       what Escape does. Only reuse a view drawn for the same role. */
+    program_value: bool,
     actions: ref(Actions.t),
     view: View.t,
   };
@@ -78,6 +81,7 @@ module ViewCache = {
         ~settings: Settings.Model.t,
         ~status,
         ~model,
+        ~program_value,
         ~actions: Actions.t,
       )
       : option(View.t) => {
@@ -91,7 +95,8 @@ module ViewCache = {
       && e.settings_version == ProbeProj.Settings.version^
       && Poly.equal(e.open_menu, OpenMenu.of_probe(id))
       && Poly.equal(e.status, status)
-      && String.equal(e.model, model);
+      && String.equal(e.model, model)
+      && e.program_value == program_value;
     switch (
       List.split_while(Hashtbl.find_multi(last^, id), ~f=e => !same(e))
     ) {
@@ -280,6 +285,7 @@ let view_wrapper =
       ~idx: int,
       ~kind: ProjectorCore.Kind.t,
       ~id: Id.t,
+      ~after_code=false,
       views: list(Node.t),
     ) =>
   div(
@@ -301,7 +307,9 @@ let view_wrapper =
           ])
         }
       ),
-      DecUtil.abs_style(measurement, ~font_metrics),
+      after_code
+        ? Attr.class_("after-code")
+        : DecUtil.abs_style(measurement, ~font_metrics),
     ],
     views,
   );
@@ -348,23 +356,37 @@ let offside_wrapper =
   );
 
 /* below view at pane col 0: shift back by origin.col (wrapper sits at the projector's col) */
-let below_wrapper = (font_metrics: FontMetrics.t, origin_col: int, v: Node.t) =>
+let below_wrapper =
+    (
+      font_metrics: FontMetrics.t,
+      origin_col: int,
+      ~program_value,
+      ~shift,
+      ~shared,
+      v: Node.t,
+    ) =>
   div(
     ~attrs=[
-      Attr.classes(["below-wrapper"]),
+      Attr.classes(
+        ["below-wrapper"]
+        @ (program_value ? ["program-value"] : [])
+        @ (shared ? ["shared-line"] : []),
+      ),
       /* Gates the scroll-affordance fade (proj-probe.css .at-bottom). */
       Attr.on_scroll_js_of_ocaml(evt => {
         JsUtil.sync_at_bottom_class(evt);
         Effect.Ignore;
       }),
-      Attr.create(
-        "style",
-        Printf.sprintf(
-          "position: absolute; top: %fpx; left: %fpx;",
-          font_metrics.row_height,
-          -. (font_metrics.col_width *. float_of_int(origin_col)),
-        ),
-      ),
+      program_value
+        ? Attr.empty
+        : Attr.create(
+            "style",
+            Printf.sprintf(
+              "position: absolute; top: %fpx; left: %fpx;",
+              font_metrics.row_height *. float_of_int(1 + shift),
+              -. (font_metrics.col_width *. float_of_int(origin_col)),
+            ),
+          ),
     ],
     [v],
   );
@@ -552,6 +574,7 @@ let mk_view =
   };
   /* A cached view keeps the same properties, which the vdom differ skips,
    * hooks included. A checkbox needs its hook run at every patch. */
+  let program_value = data.info.program_value;
   let cached: option(View.t) =
     switch (p.kind) {
     | Checkbox => None
@@ -565,6 +588,7 @@ let mk_view =
         ~settings,
         ~status,
         ~model=p.model,
+        ~program_value,
         ~actions,
       )
     };
@@ -597,6 +621,7 @@ let mk_view =
         open_menu: OpenMenu.of_probe(p.id),
         status,
         model: p.model,
+        program_value,
         actions,
         view,
       },
@@ -612,6 +637,8 @@ let split_views =
       inject: Action.t => Ui_effect.t(unit),
       make_active,
       ~globals: Globals.t,
+      ~drawer: ProjectorBase.info => option(Node.t)=_ => None,
+      ~below_line=_ => (0, false),
       ~skip_inline: bool,
       { p, offside_base, measurement, status, _ } as projector_data: Model.projector_data,
       projector_list: list(Id.t),
@@ -636,6 +663,24 @@ let split_views =
       ~kind=p.kind,
       ~id=p.id,
     );
+  /* The web editor owns interactive drawer contents. Compose them after
+     the cached projector view so a new step needs no global invalidation. */
+  let views =
+    switch (drawer(projector_data.info)) {
+    | Some(node) => {
+        ...views,
+        below: Some(node),
+      }
+    | None => views
+    };
+  let program_value = projector_data.info.program_value;
+  let views =
+    program_value
+      ? {
+        ...views,
+        offside: None,
+      }
+      : views;
   let line_view = {
     let offside_view =
       views.offside
@@ -651,9 +696,21 @@ let split_views =
       |> Option.to_list;
     let below_view =
       views.below
-      |> Option.map(~f=below_wrapper(font_metrics, measurement.origin.col))
+      |> Option.map(~f=node => {
+           let (shift, shared) =
+             program_value ? (0, false) : below_line(measurement.origin.row);
+           below_wrapper(
+             font_metrics,
+             measurement.origin.col,
+             ~program_value,
+             ~shift,
+             ~shared,
+             node,
+           );
+         })
       |> Option.to_list;
     wrapper(
+      ~after_code=program_value,
       (skip_inline ? [] : [views.inline])
       @ [backing_deco(~font_metrics, ~measurement, p)]
       @ offside_view

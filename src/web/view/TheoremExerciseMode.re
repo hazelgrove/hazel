@@ -276,13 +276,9 @@ module Update = {
           theorem: new_cell,
         },
       };
-    | Theorem(ResultAction(action)) =>
+    | Theorem((ResultAction(_) | DrawerRows(_)) as action) =>
       let* new_cell =
-        CellEditor.Update.update(
-          ~settings,
-          ResultAction(action),
-          model.cells.theorem,
-        );
+        CellEditor.Update.update(~settings, action, model.cells.theorem);
       {
         ...model,
         cells: {
@@ -406,6 +402,7 @@ module Update = {
               ~statics_mode=Defer,
               ~stitch=_ => stitched_theorem,
               ~dynamics=EvalResult.Model.dynamics(result),
+              ~run=Unsettled,
               ~is_dynamic_term=false,
               editor,
             ),
@@ -417,11 +414,10 @@ module Update = {
 
     let dispatch = (key, action) =>
       switch (key) {
-      | "lemmas" =>
-        schedule_action(Prelude(ResultAction(action)));
-        schedule_action(Lemmas(ResultAction(action)));
+      | "prelude" => schedule_action(Prelude(ResultAction(action)))
+      | "lemmas" => schedule_action(Lemmas(ResultAction(action)))
       | "theorem" => schedule_action(Theorem(ResultAction(action)))
-      | _ => ()
+      | _ => failwith("invalid key")
       };
     EvalRequest.request(
       worker_request^,

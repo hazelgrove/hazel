@@ -690,6 +690,14 @@ module Errors = {
     );
 };
 
+let is_program_value = (z: Zipper.t, id: Id.t, entry: Refractors.entry): bool =>
+  ProjectorInfo.is_program_value(
+    ~tail=z.refractors.tail_target,
+    id,
+    entry.kind,
+    entry.model,
+  );
+
 module Indicated = {
   let of_piece =
       (
@@ -800,7 +808,12 @@ module Indicated = {
         z: Zipper.t,
       ) => {
     let id = Indicated.index(z) |> Option.value(~default=Id.invalid);
-    let refractor_kind = ProbePerform.refractor_kind(id, z);
+    /* The program's value has no arms of its own on the code
+       (Refractors.of_zipper), so its term is indicated as any other. */
+    let refractor_kind =
+      Refractors.entry_at(id, z.refractors)
+      |> Option.filter(~f=entry => !is_program_value(z, id, entry))
+      |> Option.map(~f=(entry: Refractors.entry) => entry.kind);
     let base_cls =
       Option.is_some(refractor_kind)
         ? "indication-refractored" : "indication";
@@ -871,9 +884,11 @@ module Refractors = {
         ~completion: Lazy.t(CanonicalCompletion.completion_result),
         z: Zipper.t,
       )
-      : list(Node.t) =>
+      : list(Node.t) => {
+    let armed = ((id, entry)) => !is_program_value(z, id, entry);
     (
       z.refractors.manuals
+      |> List.filter(~f=armed)
       |> List.concat_map(~f=((id, entry: Refractors.entry)) =>
            refractor_arms(
              ~id,
@@ -888,6 +903,7 @@ module Refractors = {
     @ (
       z.refractors.multis.ephemerals
       |> Id.Map.to_alist
+      |> List.filter(~f=armed)
       |> List.concat_map(~f=((id, entry: Refractors.entry)) =>
            refractor_arms(
              ~id,
@@ -915,6 +931,7 @@ module Refractors = {
            )
          )
     );
+  };
 
   let all =
       (

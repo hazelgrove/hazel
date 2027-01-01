@@ -13,7 +13,9 @@ type event =
       step: int,
     })
   | CallEnter({
-      frame: CallStack.frame,
+      syntax_id: Util.Id.t,
+      /* None is a partial application, which may come to no call */
+      frame: option(CallStack.frame),
       arg: CallStack.elided_value,
       stack: CallStack.t,
     })
@@ -23,7 +25,8 @@ type open_span = {
   syntax_id: Util.Id.t,
   stack: CallStack.t,
   step_open: int,
-  app: option((CallStack.elided_value, CallStack.frame)),
+  arg: option(CallStack.elided_value),
+  frame: option(CallStack.frame),
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type fold = {

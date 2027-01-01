@@ -118,3 +118,6 @@ let map_constructor_pat_typ: (Typ.t => Typ.t, Pat.t) => Pat.t;
    Grammar.map_exp_annotation goes through, but those of a type object once, in
    however many places it is. And of each constructor of a sum type. */
 let each_tag: (IdTagged.IdTag.t => unit, t) => unit;
+
+/* The rest of a binding, sequence or filter that gives the form its value. */
+let value_rest: t => option(t);

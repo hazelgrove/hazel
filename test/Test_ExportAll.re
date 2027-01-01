@@ -311,48 +311,62 @@ let untouched_configuration_stays_untouched = () => {
   );
 };
 
-let drop_configuration = (json: Yojson.Safe.t): Yojson.Safe.t =>
-  switch (json) {
-  | `Assoc(fields) =>
-    `Assoc(
-      List.filter(
-        ~f=((k, _)) => !String.equal(k, "configuration"),
-        fields,
-      ),
-    )
-  | _ => fail("export is not a JSON object")
+/* Both import buttons check the envelope before reading any mode. */
+let reject_old_exports = () => {
+  let all: Export.all = {
+    format: Haz3lcore.PersistentZipper.current_format,
+    settings: "",
+    explainThisModel: "",
+    scratch: "",
+    tutorial: "",
+    exercise: "",
+    documentation: "",
+    configuration: "",
+    log: "present",
   };
-
-/* exports made before the configuration field existed still import */
-let pre_configuration_export_imports = () => {
-  HazelDB.kv_clear();
-  leave_out_lessons();
-  let all =
-    export()
-    |> Export.yojson_of_all
-    |> drop_configuration
-    |> Export.all_of_yojson;
-  check(string, "configuration defaults to empty", "", all.configuration);
+  let read = json => Export.import_just_log(Yojson.Safe.to_string(json));
+  check(string, "current", "present", read(Export.yojson_of_all(all)));
+  let reject = json =>
+    switch (read(json)) {
+    | _ => fail("accepted incompatible export")
+    | exception (Export.Invalid_format(msg)) =>
+      check(bool, "diagnostic", true, String.length(msg) > 0)
+    };
+  reject(
+    Export.yojson_of_all({
+      ...all,
+      format: all.format - 1,
+    }),
+  );
+  switch (Export.yojson_of_all(all)) {
+  | `Assoc(fields) =>
+    List.iter(["format", "configuration"], ~f=key =>
+      reject(
+        `Assoc(List.filter(fields, ~f=((k, _)) => !String.equal(k, key))),
+      )
+    )
+  | _ => fail("expected an object")
+  };
 };
 
-/* ...and leave the Configuration already stored alone */
-let pre_configuration_import_keeps_configuration = () => {
-  HazelDB.kv_clear();
-  leave_out_lessons();
-  let old_export =
-    export()
-    |> Export.yojson_of_all
-    |> drop_configuration
-    |> Export.all_of_yojson;
-  let edited = edited_config();
-  CM.StoreConfig.save(edited);
-  import(old_export);
-  check(
-    string,
-    "stored configuration is unchanged",
-    CM.StoreConfig.serialize(edited),
-    CM.StoreConfig.export(),
-  );
+/* Usable backup text does not authorize recovery across a format change. */
+let reject_old_editors = () => {
+  module P = Haz3lcore.PersistentZipper;
+  let saved = P.of_text("1");
+  let roundtrip = editor => P.t_of_sexp(P.sexp_of_t(editor));
+  check(string, "current editor", "1", roundtrip(saved).backup_text);
+  let other = {
+    ...saved,
+    format: saved.format + 1,
+  };
+  let rejected = decode =>
+    switch (decode(other)) {
+    | _ => fail("accepted incompatible editor")
+    | exception (Failure(msg)) =>
+      check(bool, "diagnostic", true, String.length(msg) > 0)
+    };
+  rejected(roundtrip);
+  rejected(editor => P.t_of_yojson(P.yojson_of_t(editor)));
 };
 
 /* Share sets `name` only together with `share`. A derivation slide has no
@@ -640,14 +654,14 @@ let tests = (
       untouched_configuration_stays_untouched,
     ),
     test_case(
-      "exports without a configuration field still parse",
+      "exports require the current version and all fields",
       `Quick,
-      pre_configuration_export_imports,
+      reject_old_exports,
     ),
     test_case(
-      "importing an export without configuration keeps the stored one",
+      "saved editors require the current version",
       `Quick,
-      pre_configuration_import_keeps_configuration,
+      reject_old_editors,
     ),
     test_case(
       "Share on a derivation slide removes the share params",

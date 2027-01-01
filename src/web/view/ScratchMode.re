@@ -161,28 +161,24 @@ module Persist = {
     HazelDB.kv_save(key, serialized);
   };
 
-  /* Load a slide blob. Tries the new schema first; on parse failure,
-     falls back to legacy CellEditor-only blobs and wraps them as a Code kind. */
   let load_slide_kind =
       (prefix: string, name: string): option(Scratchpad.kind_persistent) =>
     switch (HazelDB.kv_get(slide_key(prefix, name))) {
     | None => None
     | Some(data) =>
-      let sexp = Sexplib.Sexp.of_string(data);
-      switch (Scratchpad.kind_persistent_of_sexp(sexp)) {
-      | k => Some(k)
-      | exception _ =>
-        switch (CellEditor.Model.persistent_of_sexp(sexp)) {
-        | e =>
-          Some(
-            Scratchpad.CodePersist({
-              editor: Some(e),
-              agent: Agent.Persistent.persist(Agent.Utils.init()),
-            }),
-          )
-        | exception _ => None
-        }
-      };
+      try(
+        Some(
+          data |> Sexplib.Sexp.of_string |> Scratchpad.kind_persistent_of_sexp,
+        )
+      ) {
+      | _ =>
+        prerr_endline(
+          "Cannot read saved Hazel slide "
+          ++ name
+          ++ ". Expected current editor format.",
+        );
+        None;
+      }
     };
 
   let save_agent =
@@ -1030,6 +1026,7 @@ module Update = {
       (
         ~settings,
         ~autoprobe_mode,
+        ~tail_probe=false,
         ~schedule_action,
         ~is_edited,
         model: Model.t,
@@ -1058,14 +1055,19 @@ module Update = {
         CellEditor.Update.calculate(
           ~settings,
           ~autoprobe_mode,
+          ~tail_probe,
+          ~drawers=true,
           ~is_edited,
           ~statics_mode,
           ~queue_worker,
           ~stitch=Fn.id,
           editor,
         );
+      let sent = ref(None);
       let dispatch = (_key, action) =>
-        schedule_action(CellAction(ResultAction(action)));
+        Option.iter(sent^, ~f=id =>
+          schedule_action(CellAction(ResultAction(Answer(id, action))))
+        );
       EvalRequest.request(
         worker_request^,
         ~pos_of_key=Fn.id,
@@ -1075,6 +1077,23 @@ module Update = {
             dispatch(key, UpdateResult(ResultFail(Timeout)))
           ),
       );
+      /* A nonempty request installs its id before any callback can run. */
+      let new_ed =
+        if (List.is_empty(worker_request^)) {
+          new_ed;
+        } else {
+          sent :=
+            Option.map(WorkerClient.latest_request^, ~f=req =>
+              req.request.request_id
+            );
+          {
+            ...new_ed,
+            result: {
+              ...new_ed.result,
+              asked: sent^,
+            },
+          };
+        };
       let new_sp =
         ListUtil.put_nth(
           model.current,
@@ -1134,6 +1153,27 @@ module Selection = {
       | Drv(m) =>
         Drv(DerivationExerciseMode.Selection.clamp(~selection=s, m))
       | Code(_) => selection
+      }
+    /* A switch or a run can remove the selected drawer. */
+    | Cell(Result(ProbeSteps(span, _))) =>
+      switch (List.nth_exn(model.scratchpads, model.current).kind) {
+      | Code({ editor, _ })
+          when
+            Option.exists(editor.editor.editor.syntax.drawers.steps, ~f=d =>
+              Language.Sample.equal_span_ref(d.content, span)
+            ) => selection
+      | _ => Cell(MainEditor)
+      }
+    | Cell(Result(Theorems((id, _)))) =>
+      switch (List.nth_exn(model.scratchpads, model.current).kind) {
+      | Code({ editor, _ })
+          when
+            List.mem(
+              CellEditor.Model.mounted_proofs(editor),
+              id,
+              ~equal=Util.Id.equal,
+            ) => selection
+      | _ => Cell(MainEditor)
       }
     | Cell(_)
     | TextBox => selection
@@ -1248,6 +1288,7 @@ module View = {
             },
           ~locked=false,
           ~lines=true,
+          ~result_kind=`StatusLine,
           editor,
         ),
       ]

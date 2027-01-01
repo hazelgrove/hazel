@@ -435,6 +435,14 @@ let get_stitched_opt = (pos, s: stitched('a)): option('a) =>
     )
   };
 
+let unstitch = (eds: p('a), cells: stitched('a)): p('a) =>
+  mapi(eds, (pos, _) =>
+    switch (get_stitched_opt(pos, cells)) {
+    | Some(x) => x
+    | None => failwith("DerivationExercise.unstitch: editor without a cell")
+    }
+  );
+
 let put_stitched = (pos, s: stitched('a), x: 'a): stitched('a) =>
   switch (pos) {
   | Prelude => {
