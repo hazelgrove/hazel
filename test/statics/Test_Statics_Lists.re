@@ -148,14 +148,14 @@ let list_patterns = rs => {
 
 /* Doubling a chain should not recheck every suffix. Count constructed
    terms, including temporary elaborations, instead of elapsed time. */
-let chain_work = n => {
+let chain_work = (~wrap, n) => {
   open Language.IdTagged.FreshGrammar;
   let pat =
     List.fold(
       List.init(n, ~f=_ => ()),
       ~init=Pat.list_lit([Pat.int(1)]),
       ~f=(rest, ()) =>
-      Pat.cons(Pat.wild(), Pat.parens(rest))
+      Pat.cons(Pat.wild(), wrap(rest))
     );
   let e =
     Exp.match(
@@ -228,17 +228,31 @@ let tests = (
           Haz3lcore.ErrorPrint.term_string_of(info) ++ ": " ++ message,
       ["x: Expecting type Bool but got inconsistent type m.T"],
     ),
+    fully_consistent_typecheck(
+      "A tail ascription starts a fresh chain for binding variables",
+      "case ? | _ :: ((x :: [1]) : [?]) => x | _ => ? end",
+      Some(int()),
+    ),
     test_case(
       "Wrapped cons chains check their tails once",
       `Quick,
       () => {
-        let short = chain_work(12);
-        let long = chain_work(24);
-        check(
-          Alcotest.bool,
-          Printf.sprintf("%d nodes then %d", short, long),
-          true,
-          short > 0 && 2 * long < 5 * short,
+        open Language.IdTagged.FreshGrammar;
+        let check_growth = wrap => {
+          let short = chain_work(~wrap, 12);
+          let long = chain_work(~wrap, 24);
+          check(
+            Alcotest.bool,
+            Printf.sprintf("%d nodes then %d", short, long),
+            true,
+            short > 0 && 2 * long < 5 * short,
+          );
+        };
+        check_growth(rest => Pat.parens(rest));
+        check_growth(rest =>
+          Pat.parens(
+            Pat.asc(rest, Typ.list(Typ.unknown(Hole(EmptyHole)))),
+          )
         );
       },
     ),
