@@ -21,32 +21,12 @@ let blank = () =>
     ~num_wrong_impls=1,
   );
 
-let evaluate = (~limit, _, { term, _ }: CodeExercise.TermItem.t) => {
-  let statics =
-    Haz3lcore.CachedStatics.init_from_term(
-      ~settings,
-      ~is_dynamic_term=false,
-      term,
-    );
-  switch (
-    Evaluator.evaluate_and_limit(
-      ~step_limit=limit,
-      ~env=Builtins.env_init,
-      statics.elaborated,
-    )
-  ) {
-  | StepLimitExceeded => fail("exercise ran out of steps")
-  | LimitedCompleted((_, state)) =>
-    Some(TestResults.mk_results(EvaluatorState.get_tests(state)))
-  };
-};
-
-let grade_editors = (~limit=1000, eds) => {
-  let stitched_tests =
-    CodeExercise.stitch_term(eds)
-    |> CodeExercise.map_stitched(evaluate(~limit));
-  GradingReport.mk(eds, ~stitched_tests);
-};
+let grade_editors = (~limit=1000, eds) =>
+  GradeExercise.grade_code(
+    ~step_limit=limit,
+    ~on_limit=() => fail("exercise ran out of steps"),
+    eds,
+  );
 
 let grade = spec => grade_editors(CodeExercise.eds_of_spec(spec, ~settings));
 

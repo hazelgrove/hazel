@@ -8,19 +8,30 @@ type report = {
   overall: Grading.score,
 };
 
-let evaluate_term = (term: Exp.t): option(Exp.t) => {
-  let evaluated =
-    term
-    |> CachedStatics.init_from_term(~settings, ~is_dynamic_term=false)
-    |> ((x: CachedStatics.t) => x.elaborated)
-    |> Evaluator.evaluate_and_limit(
-         ~step_limit=1000000,
-         ~env=Builtins.env_init,
-       );
-  switch (evaluated) {
+let evaluate = (~step_limit, term: Exp.t) =>
+  term
+  |> CachedStatics.init_from_term(~settings, ~is_dynamic_term=false)
+  |> ((x: CachedStatics.t) => x.elaborated)
+  |> Evaluator.evaluate_and_limit(~step_limit, ~env=Builtins.env_init);
+
+let evaluate_term = term =>
+  switch (evaluate(~step_limit=1000000, term)) {
   | StepLimitExceeded => None
   | LimitedCompleted((result, _)) => Some(result)
   };
+
+let grade_code = (~step_limit=1000000, ~on_limit=() => (), eds) => {
+  let tests = (_, item: CodeExercise.TermItem.t) =>
+    switch (evaluate(~step_limit, item.term)) {
+    | StepLimitExceeded =>
+      on_limit();
+      None;
+    | LimitedCompleted((_, state)) =>
+      Some(TestResults.mk_results(EvaluatorState.get_tests(state)))
+    };
+  let stitched_tests =
+    CodeExercise.stitch_term(eds) |> CodeExercise.map_stitched(tests);
+  CodeGrading.GradingReport.mk(eds, ~stitched_tests);
 };
 
 /* Count (correct, total) nodes across every tree in the verified proof.
