@@ -632,11 +632,27 @@ let get_label = (entry: t('e)): option((LabeledTuple.label, t('e))) =>
 
 /* An entry labeled by statics or the evaluator rather than written by
    the user: its ids are fresh, so nothing in the syntax points at them. */
-let labeled_with = (label: Label.term, v: 'e): t('e) =>
-  Labeled(IdTagged.IdTag.fresh(), IdTagged.fresh(label), v);
-
 let labeled = (name: LabeledTuple.label, v: 'e): t('e) =>
-  labeled_with(Label(name), v);
+  Labeled(
+    IdTagged.IdTag.fresh(),
+    IdTagged.fresh(Grammar.Label(name): Label.term),
+    v,
+  );
+
+/* A label inferred from a hole has a fresh occurrence, but is filled at
+   the written hole, just like a label copied by Exp.replace_all_ids. */
+let labeled_with = (label: Label.t, v: 'e): t('e) => {
+  let l =
+    switch (label.term) {
+    | EmptyHole =>
+      IdTagged.mk_internal(
+        [Id.mk_implicit(), IdTagged.hole_site(label)],
+        label.term,
+      )
+    | _ => IdTagged.fresh(label.term)
+    };
+  Labeled(IdTagged.IdTag.fresh(), l, v);
+};
 
 let find = (name: LabeledTuple.label, entries: list(t('e))): option('e) =>
   LabeledTuple.find_label(get_label, entries, name) |> Option.map(~f=value);
@@ -689,7 +705,7 @@ let unlabeled_value = (entry: t('e)): option('e) =>
    including a hole or an explicit non-label. */
 let with_inferred_label = (field, entry) =>
   switch (inferred_label(field, entry)) {
-  | Some(l) => labeled_with(l.term, value(entry))
+  | Some(l) => labeled_with(l, value(entry))
   | None => entry
   };
 

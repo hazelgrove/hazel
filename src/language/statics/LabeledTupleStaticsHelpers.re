@@ -355,6 +355,12 @@ let label_source = (ctx: Ctx.t, e: Exp.t): TupleEntry.source(Exp.t) => {
   | Ap(_, fn, _)
   | DeferredAp(fn, _) => constructed(Exp.ctr_name(fn))
   | Tuple(es) => Literal(TupleEntry.without_repeated_labels(es))
+  /* A negative number parses as unary minus on a numeric atom. */
+  | UnOp(Int(Minus) | Nat(Minus) | SInt(Minus) | Float(Minus), operand) =>
+    switch (Exp.strip_wrappers(operand).term) {
+    | Atom(Int(_) | Nat(_) | SInt(_) | Float(_)) => Literal([])
+    | _ => Typed
+    }
   | Atom(_)
   | DrvQuote(_)
   | ListLit(_)

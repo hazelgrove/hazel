@@ -43,10 +43,6 @@
    - Soundness, precision: `let t : (a=Int, ?) = (a=1, c=2) in
      case t | (a=_, b=x : Int) => x end` stops at the pattern with no cast.
      Where a value's type leaves a label or a size open, no cast asks for it.
-   - Soundness: `type T = + C(a=Int, b=Int) in map([(1, 2)], C)` gives
-     [C(1, 2)], without the labels, and does not say why. A function's argument is
-     cast when its call is stuck; a constructor's never is, and a cast of each one
-     would cost too much where nearly all have what they ask for.
    - Precision: `let x : (a=Int, b=Int) = (1, 2) in
      case (x : ?) | (a=p, b=q) => p | _ => 0 end` gives 1, and 0 with x : ?. As a
      program runs, no type gives a tuple labels.
@@ -182,7 +178,8 @@ let has_errors = (~missing=false, map: Statics.Map.t): bool =>
 
 /* Whether a finished value, without labels that are holes unless `holes`, is
    also what another program gave; `None` if the first is not finished. A
-   label hole of the first may be any label in the second. */
+   label hole only compares with a hole. The filling law substitutes
+   the chosen labels in the expected value before comparing it. */
 let rec same_value = (~holes: bool, v: Exp.t, v': Exp.t): option(bool) =>
   switch (Exp.strip_wrappers(v).term) {
   | Atom(_) => Some(Exp.fast_equal(v, v'))
@@ -199,7 +196,8 @@ let rec same_value = (~holes: bool, v: Exp.t, v': Exp.t): option(bool) =>
            && (
              switch (TupleEntry.labels_agree(e, e')) {
              | Some(agree) => agree
-             | None => TupleEntry.label_unknown(e)
+             | None =>
+               TupleEntry.label_unknown(e) && TupleEntry.label_unknown(e')
              }
            )
          );
@@ -468,31 +466,29 @@ let taken_by_label = ({ arms, value, ty, taken }): verdict => {
 
 /* The value of a program without errors, whatever its form; None if it has
    some */
-let result = (src: string): option(Exp.t) => {
-  let (map, elab) = statics(parse_exp(src));
+let result_of = exp => {
+  let (map, elab) = statics(exp);
   has_errors(map) ? None : Some(evaluate(elab));
 };
 
-/* Whether the second program gives the same value as the first gave, if it has
-   no errors. */
-let compared_with = (~holes, v: Exp.t, src: string, src': string): verdict =>
-  switch (result(src')) {
+let result = src => result_of(parse_exp(src));
+
+/* When the second program is well typed, its result must be the
+   expected finished value, including every label. */
+let compared_with = (expected, other, describe): verdict =>
+  switch (other) {
   | None => SaysNothing
-  | Some(v') =>
-    switch (same_value(~holes, v, v')) {
-    | None =>
-      Fails(
-        "lost the finished value of " ++ src ++ " when comparing with " ++ src',
-      )
+  | Some(actual) =>
+    switch (same_value(~holes=false, expected, actual)) {
     | Some(true) => Holds
+    | None
     | Some(false) =>
       Fails(
         Printf.sprintf(
-          "`%s` gives %s, but `%s` gives %s",
-          src,
-          show(v),
-          src',
-          show(v'),
+          "%s: expected %s, got %s",
+          describe(),
+          show(expected),
+          show(actual),
         ),
       )
     }
@@ -505,10 +501,11 @@ let finished_result = (~holes, src: string): option(Exp.t) =>
 
 /* If the first program gives a finished value, so does the second, and the
    same one. */
-let gives_the_same = (~holes=false, src: string, src': string): verdict =>
-  switch (finished_result(~holes, src)) {
+let gives_the_same = (src: string, src': string): verdict =>
+  switch (finished_result(~holes=false, src)) {
   | None => SaysNothing
-  | Some(v) => compared_with(~holes, v, src, src')
+  | Some(v) =>
+    compared_with(v, result(src'), () => src ++ " compared with " ++ src')
   };
 
 /* Types are generated with what is not known of them in braces, as {Int}: a
@@ -634,22 +631,72 @@ let ascription = ((program, tuple): (string, string)): verdict => {
   gives_the_same(with_tuple("(" ++ tuple ++ " : ?)"), with_tuple(tuple));
 };
 
-/* Fill each label hole independently. A filling that repeats a
-   label has a mark, so the law says nothing about that filling. */
+/* A written hole and all its copies share one choice of label. */
+let map_holes = (exp, f) =>
+  Exp.map_term(
+    ~f_label=
+      (continue, l: Label.t) =>
+        switch (l.term) {
+        | EmptyHole => {
+            ...l,
+            term: f(IdTagged.hole_site(l)),
+          }
+        | _ => continue(l)
+        },
+    exp,
+  );
+
+let substitute_labels = (choices, exp) =>
+  map_holes(exp, id =>
+    List.Assoc.find(choices, id, ~equal=Id.equal)
+    |> Option.value(~default=EmptyHole: Label.term)
+  );
+
+let fillings = exp => {
+  let sites = ref([]);
+  ignore(
+    map_holes(
+      exp,
+      id => {
+        if (!List.mem(sites^, id, ~equal=Id.equal)) {
+          sites := [id, ...sites^];
+        };
+        (EmptyHole: Label.term);
+      },
+    ),
+  );
+  let labels: list(Label.term) = [
+    Label("a"),
+    Label("b"),
+    Label("c"),
+    ExplicitNonlabel,
+  ];
+  List.is_empty(sites^)
+    ? []
+    : List.fold(sites^, ~init=[[]], ~f=(choices, site) =>
+        List.concat_map(choices, ~f=rest =>
+          List.map(labels, ~f=l => [(site, l), ...rest])
+        )
+      );
+};
+
+/* Evaluating a well-typed filling must give the same filling of a finished result. */
 let filling = (src: string): verdict => {
-  let fill = String.substr_replace_first(~pos=0);
-  let rec fills = src =>
-    switch (String.substr_index(src, ~pattern="?=")) {
-    | None => [src]
-    | Some(_) =>
-      List.concat_map(["a", "b", "c", "_"], ~f=label =>
-        fills(fill(src, ~pattern="?=", ~with_=label ++ "="))
-      )
-    };
+  let exp = parse_exp(src);
   let verdicts =
-    switch (finished_result(~holes=true, src)) {
-    | Some(v) => List.map(fills(src), ~f=compared_with(~holes=true, v, src))
-    | None => []
+    switch (result_of(exp)) {
+    | Some(v) when Option.is_some(same_value(~holes=true, v, v)) =>
+      List.map(
+        fillings(exp),
+        ~f=choices => {
+          let expected = substitute_labels(choices, v);
+          let filled = substitute_labels(choices, exp);
+          compared_with(expected, result_of(filled), () =>
+            "filling " ++ src ++ " as " ++ show(filled)
+          );
+        },
+      )
+    | _ => []
     };
   List.fold(verdicts, ~init=SaysNothing, ~f=(acc, verdict) =>
     switch (acc, verdict) {
@@ -1120,7 +1167,7 @@ let under_label: Gen.t((string, string)) = {
 
 /* A function that is the only entry of a labeled tuple, put where the tuple is
    expected. The tuple's type may be recursive. */
-let raw_function_lift: Gen.t(string) = {
+let raw_function_field: Gen.t(string) = {
   let* (alias, ty, fun_ty, arg) =
     pick([
       ("", "(a=(Int -> Int))", "Int -> Int", "2"),
@@ -1148,9 +1195,9 @@ let raw_function_lift: Gen.t(string) = {
     ]);
   let* program =
     pick([
-      Printf.sprintf("let x = (f : %s) in %s", ty, body),
-      Printf.sprintf("let x : %s = f in %s", ty, body),
-      Printf.sprintf("(fun (x : %s) -> %s)(f)", ty, body),
+      Printf.sprintf("let x = ((a=f) : %s) in %s", ty, body),
+      Printf.sprintf("let x : %s = (a=f) in %s", ty, body),
+      Printf.sprintf("(fun (x : %s) -> %s)(a=f)", ty, body),
     ]);
   Gen.return(
     Printf.sprintf("%slet f : {%s} = %s in %s", alias, fun_ty, f, program),
@@ -3329,11 +3376,11 @@ let tests = (
       ((plain, labeled)) => same_program(plain, labeled),
     ),
     law(
-      "A function put where a labeled tuple is expected gives the same with types unknown",
+      "A function in a named field gives the same with types unknown",
       ~count=200,
       ~enough=20,
       ~print=Fn.id,
-      raw_function_lift,
+      raw_function_field,
       raw =>
       precision(raw)
     ),
@@ -3342,7 +3389,7 @@ let tests = (
       ~count=120,
       ~enough=20,
       ~print=Fn.id,
-      Gen.map(with_unknowns, raw_function_lift),
+      Gen.map(with_unknowns, raw_function_field),
       soundness,
     ),
     law(
@@ -4333,6 +4380,16 @@ let tests = (
       "It waits where the hole could be the label of the entry beside it",
       sums
       ++ "let x : O((?=Int, ?)) = N in let y : O((?, a=Int)) = (x : ?) in y",
+    ),
+    gives("1", "fst(fix (a=x,y) -> (?=1,a=2))"),
+    gives("1", "fst((fix (a=x,y) -> (?=1,a=2)) : (?,?))"),
+    gives("1", "fst(fix (a=x,y) -> ^^probe((?=1,a=2)))"),
+    waits(
+      "An unresolved label can still choose the position of a",
+      "fst(fix (a=x,y) -> (?=1,2))",
+    ),
+    holds("Filling a hole beside a named field preserves the order", () =>
+      filling("fix (a=x,y) -> (?=1,a=2)")
     ),
     holds("Filling a label on a fixpoint preserves both fields", () =>
       filling("fix (?=x, y) -> (1, 2)")

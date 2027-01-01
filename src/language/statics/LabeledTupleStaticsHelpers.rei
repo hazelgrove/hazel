@@ -25,9 +25,6 @@ let asks_for_labels: (Ctx.t, Typ.t) => bool;
    not a product. A single entry may have none where no tuple is expected. */
 let expected_labels_of_ana:
   (Ctx.t, Typ.t, list(TupleEntry.t('e))) => option(expected_labels);
-/* Whether no tuple is of the type. A type not known yet may still turn out to
-   be a tuple type. */
-let is_no_tuple: (Ctx.t, Typ.t) => bool;
 
 /* The field of a tuple type with one labeled field, and its label and type:
    what a lone value is lifted into. A recursive type is what it unrolls to. None

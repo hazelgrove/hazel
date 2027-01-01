@@ -3229,7 +3229,7 @@ and uexp_to_info_map_core =
                 | Some(label) => (
                     with_label(inferred),
                     labels_known
-                      ? TupleEntry.labeled_with(label.term, value_elab)
+                      ? TupleEntry.labeled_with(label, value_elab)
                       : Unlabeled(value_elab),
                     taken_co_ctx,
                     m,
@@ -4508,13 +4508,16 @@ and uexp_to_info_map_core =
           | (Some(ps), Literal([_, _, ..._] as es) as source)
               when
                 List.length(ps) == List.length(es)
-                && !TupleEntry.may_add_labels(source)
-                && !List.exists(es, ~f=TupleEntry.label_unknown) =>
-            let open_entry =
-              Grammar.Unlabeled(Unknown(Internal) |> Typ.temp);
+                && !TupleEntry.may_add_labels(source) =>
+            /* Only names establish positions. Leave holes open for
+               matching, which can still require a cast that waits. */
+            let unknown = Unknown(Internal) |> Typ.temp;
             let fields =
               List.map(es, ~f=e =>
-                TupleEntry.with_inferred_label(e, open_entry)
+                switch (TupleEntry.known_label_name(e)) {
+                | Some(name) => TupleEntry.labeled(name, unknown)
+                | None => Grammar.Unlabeled(unknown)
+                }
               );
             let ty = fixed_typ(ctx, ana, Prod(fields) |> Typ.temp);
             (ty, !Typ.fast_equal(ty, ana));

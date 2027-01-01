@@ -144,7 +144,7 @@ let by = (d, original, body) =>
   | Parens => fmt("let b=((%s)) in %s", original, body("b"))
   | Block => fmt("module B=(let c=%s in c) in %s", original, body("B"))
   | Pair => fmt("let (b,_)=(%s,1) in %s", original, body("b"))
-  | Lift => fmt("let (k=b)=%s in %s", original, body("b"))
+  | Lift => fmt("let (k=b)=(k=%s) in %s", original, body("b"))
   | Match => fmt("case %s | b => %s end", original, body("b"))
   };
 
@@ -3440,12 +3440,12 @@ module Abstract = {
     ignore(reject(both ++ "A.read(B.x)"));
     /* Move the annotation from the field to the enclosing tuple.
        Each signature still seals its own component, including when
-       that field was lifted or reached by a label. */
+       the tuple has only one named field. */
     let (binding, other) =
       switch (e.d.alias) {
       | Direct => ("let (m:Id,_)= (A,1) in ", "A")
       | Parens => ("let (m,_) : (Id,Int) = (A,1) in ", "A")
-      | Lift => ("let (a=m) : (a=Id) = A in ", "A")
+      | Lift => ("let (a=m) : (a=Id) = (a=A) in ", "A")
       | Block => ("let (a=m,b=_) : (b=Int,a=Id) = (a=A,b=1) in ", "A")
       | Pair => ("let (m,n) : (Id,Id) = (A,A) in ", "n")
       | Match => ("case (A,1) | (m,_) : (Id,Int) => ", "A")

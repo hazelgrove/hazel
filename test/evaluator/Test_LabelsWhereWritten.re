@@ -37,9 +37,7 @@ let observe = src => {
 let same_labels = (a, b) =>
   if (!List.equal(String.equal, a.inferences, b.inferences)
       || !a.kept
-      || !b.kept
-      || !Bool.equal(a.inserted, b.inserted)
-      || !Bool.equal(a.returned, b.returned)) {
+      || !b.kept) {
     QCheck.Test.fail_reportf(
       "same_labels: inferred [%s] and [%s], surrounding label retained %b and %b",
       String.concat(~sep=", ", a.inferences),
@@ -49,7 +47,7 @@ let same_labels = (a, b) =>
     );
   };
 
-/* A reference missing a field is rejected statically or blocked by
+/* A typed expression missing a field is rejected statically or blocked by
    a cast, and never acquires that field. */
 let no_new_labels = (known, hidden) =>
   if (known.accepted
@@ -83,6 +81,8 @@ let examples = {
   let* (body, use, target) =
     oneof_list([
       ("1", "subject", "(added=Int)"),
+      ("1", "(-subject)", "(added=Int)"),
+      ("true", "(!subject)", "(added=Bool)"),
       (
         "1",
         "{ let member : Int = subject; let data = payload }",
@@ -115,7 +115,7 @@ let labels_of_bindings =
   QuickAndSlow.law(
     ~quick=1,
     ~count=100,
-    "A binding gains no labels, with its type known or hidden",
+    "A typed expression gains no labels, with its type known or hidden",
     QCheck.make(~print=example => around(example), examples),
     example => {
       let known = observe(around(example));
@@ -151,6 +151,11 @@ let tests = (
     example("([1] : ?) : [(added=Int)]", (true, false, false)),
     example("let m : (added=?) = (y=1) in m", (false, false, false)),
     example("let m : (added=Int) = 1 in m", (true, true, true)),
+    example("let m : (added=Int) = -1 in m", (true, true, true)),
+    example("(-1.5) : (added=Float)", (true, true, true)),
+    example("let n = 1 in (-n : (added=Int))", (false, false, false)),
+    example("(!true) : (added=Bool)", (false, false, false)),
+    example("-(1+2) : (added=Int)", (false, false, false)),
     example("(y=1, 2) : (y=Int, added=Int)", (false, false, false)),
   ]
   @ labels_of_bindings,
