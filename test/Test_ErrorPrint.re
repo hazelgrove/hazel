@@ -492,6 +492,23 @@ let tests = [
         "Boolean expressions under implicit type functions", `Quick, () =>
         check_has("let b : poly a -> Bool = tru in b", "Did you mean true?")
       ),
+      test_case(
+        "modules hide constructors only in expressions",
+        `Quick,
+        () => {
+          let scope = "type T = + Read(Int) in module Read = {} in ";
+          let pat = "let t : T = ? in case t | Reed(x) => x end";
+          check_has(scope ++ pat, "Did you mean Read?");
+          check_has(
+            "type U = + Read(Bool) in " ++ scope ++ pat,
+            "Did you mean Read?",
+          );
+          says(
+            scope ++ "let x : T = Reed(1) in x",
+            "Constructor is not defined",
+          );
+        },
+      ),
       test_case("parenthesized patterns pass on the application", `Quick, () =>
         check_has(
           "type T = + Read(Int) in case Read(1) | (Reed)(x) => x end",

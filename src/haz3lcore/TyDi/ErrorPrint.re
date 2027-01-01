@@ -302,8 +302,8 @@ let closest = (~accept, name, candidates) => {
 
 /* The spelling must be usable in the same sort. A pattern cannot
    refer to a variable, and a called type variable has another name. */
-let spellings = (cls: Cls.t, ctx) =>
-  List.filter_map(Ctx.filter_shadowed(ctx).entries, ~f=entry =>
+let spellings = (cls: Cls.t, entries) =>
+  List.filter_map(entries, ~f=entry =>
     switch (cls, entry) {
     | (Typ(_), Ctx.TVarEntry({ kind: Abstract | Singleton(_), name, _ })) =>
       let name = TyVar.written(name);
@@ -346,18 +346,25 @@ let correction =
     | Some(ty) =>
       TyDiCtx.accepts_name(~pattern, ~ap_result, ctx, candidate, ty)
     };
-  let offer = (literals, accept) =>
-    switch (closest(~accept, name, literals @ spellings(cls, ctx))) {
+  let visible = () => spellings(cls, Ctx.filter_shadowed(ctx).entries);
+  let offer = (candidates, accept) =>
+    switch (closest(~accept, name, candidates)) {
     | Some(found) => [Text(". Did you mean "), Code(found), Text("?")]
     | None => []
     };
   switch (cls) {
   /* An unknown ^name cannot be repaired by an ordinary binding. */
   | Exp(LivelitName) => []
-  | Exp(_) => offer(Token.bools, fits(~pattern=false))
-  | Pat(_) => offer(Token.bools, fits(~pattern=true))
+  | Exp(_) => offer(Token.bools @ visible(), fits(~pattern=false))
+  | Pat(_) =>
+    /* A module can hide a constructor in expressions only. Pattern
+       lookup chooses among all declarations of the same spelling. */
+    let names =
+      spellings(cls, ctx.entries)
+      |> List.dedup_and_sort(~compare=String.compare);
+    offer(Token.bools @ names, fits(~pattern=true));
   | Typ(_) =>
-    offer(Token.base_typs, candidate =>
+    offer(Token.base_typs @ visible(), candidate =>
       if (Token.is_base_typ(candidate)) {
         TypKind.fits(kind_use, Type);
       } else {
