@@ -2983,6 +2983,11 @@ let sums_with_hole: Gen.t(string) = {
     let* last = pick(["Bool", "?"]);
     /* Also share one written hole site while varying the neighbor entries. */
     let* shared = pick([true, true, false]);
+    /* In `H ... (e, last)` a named entry replaces one of its name. Were only one
+       side's entry named, filling H could shorten just that tuple, and values of
+       the two types would no longer fit. */
+    let is_named = String.is_prefix(~prefix=name);
+    let e' = shared && !Bool.equal(is_named(e), is_named(e')) ? e : e';
     let (alias, with_entry) =
       if (shared) {
         (
