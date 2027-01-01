@@ -1,6 +1,6 @@
 # Shared property generators
 
-A module should check the same way against a written and a named signature. Each faulty declaration should have its own diagnostic. Naming the argument of a call should preserve its verdict. Pasting part of a keyword should leave the text and reading obtained from the complete word.
+A module should check the same way against a written and a named signature. Each faulty declaration should have its own diagnostic. Naming a function or its argument should preserve the verdict. Pasting part of a keyword should leave the text and reading obtained from the complete word.
 
 The branch widens the inputs to existing properties. It does not change Hazel's type checker, evaluator, editor, stored data or full case counts. The quick suite samples fewer inputs. The transitive type-equivalence property still excludes holes. A history can exercise a paste without checking its immediate reading, so the one-edit law uses the very same input. The comparison of named calls can agree when both clients are refused.
 

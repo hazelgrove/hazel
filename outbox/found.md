@@ -1,6 +1,6 @@
 # Findings from widening the inputs
 
-All 22 affected laws ran at seeds 1, 42 and 338 on the merged modules revision. The two red laws below are unchanged. Their full runs still draw the counterexamples. Seed 42 passed all 22.
+All 22 affected laws ran at seeds 1, 42 and 338 on the merged modules revision. The comparisons in the two red laws are unchanged. Neither failure is filtered out. Seed 42 passed all 22.
 
 ## Naming a function changes whether a call type checks
 
