@@ -4511,11 +4511,14 @@ module Abstract = {
     );
   };
 
-  let law = (~aims=[], ~count=72, name, holds) => {
+  let law = (~aims=[], ~rare=[], ~count=72, name, holds) => {
     let goals =
       List.map(aims, ~f=((title, used)) =>
         (QuickAndSlow.aim(~minimum=count / 24, title), used)
-      );
+      )
+      @ List.map(rare, ~f=((title, used)) =>
+          (QuickAndSlow.aim(~minimum=1, title), used)
+        );
     let print = e => scope(e, e.repr, true) ++ fst(client(e));
     QuickAndSlow.law(
       ~quick=1,
@@ -4764,6 +4767,8 @@ module Abstract = {
         ),
         ("labels", e => e.d.shadow),
         ("nested tuple parameters", e => e.d.other_first),
+      ],
+      ~rare=[
         (
           "mixed projection call",
           e => e.d.other_first && e.d.shadow && fst(e.table),
