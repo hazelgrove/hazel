@@ -489,8 +489,22 @@ let stitch_term = (eds: p('a)): stitched(TermItem.t) => {
 /* Stitched items carry their editors. A reset can build distinct editors
    from the same zippers, so reuse only this exact set of editors. */
 let stitch_term = {
-  let cache = PhysMemo.create();
-  eds => PhysMemo.find_or_add(cache, eds, ~compute=() => stitch_term(eds));
+  /* Keep the eight most recently used states. Scan these few keys
+     by identity so we never hash the editors. */
+  let recent = ref([]);
+  editors => {
+    let result =
+      switch (List.Assoc.find(recent^, editors, ~equal=phys_equal)) {
+      | Some(hit) => hit
+      | None => stitch_term(editors)
+      };
+    recent :=
+      List.take(
+        List.Assoc.add(recent^, editors, result, ~equal=phys_equal),
+        8,
+      );
+    result;
+  };
 };
 
 let prelude_key = "prelude";

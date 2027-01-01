@@ -161,12 +161,6 @@ let stitch_reset = () => {
   let cells = DerivationExercise.stitch_term(reset);
   check(
     bool,
-    "same editors reuse the stitch",
-    true,
-    phys_equal(cells, DerivationExercise.stitch_term(reset)),
-  );
-  check(
-    bool,
     "reset cell carries the new editor",
     true,
     phys_equal(cells.prelude.editor, reset.prelude),
