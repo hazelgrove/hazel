@@ -45,35 +45,14 @@ let space_synthesized =
     );
   };
 
-let all = (z: Zipper.t, ~root: Sort.t): Zipper.t => {
-  let result =
-    CanonicalCompletion.complete_segment_deep(~sort=root, prepared(z));
-  rezip(z, space_synthesized(result.shard_records, result.completed_seg))
-  |> Settle.close_empty_pairs;
-};
+let commit = (z, result: CanonicalCompletion.completion_result) =>
+  rezip(z, space_synthesized(result.shard_records, result.completed_seg));
 
-let one = (z: Zipper.t, ~root: Sort.t, id: Id.t): option(Zipper.t) => {
-  let seg = prepared(z);
-  let is_obligation =
-    Segment.incomplete_tiles_deep(seg)
-    |> List.exists(~f=(t: Tile.t) => Id.equal(t.id, id));
-  if (!is_obligation) {
-    None;
-  } else {
-    let result =
-      CanonicalCompletion.complete_segment_deep(
-        ~sort=root,
-        ~only_tile=Some(id),
-        seg,
-      );
-    Segment.incomplete_tiles_deep(result.completed_seg)
-    |> List.exists(~f=(t: Tile.t) => Id.equal(t.id, id))
-      ? None
-      : Some(
-          rezip(
-            z,
-            space_synthesized(result.shard_records, result.completed_seg),
-          ),
-        );
-  };
-};
+let all = (z: Zipper.t, ~root: Sort.t): Zipper.t =>
+  CanonicalCompletion.complete_segment_deep(~sort=root, prepared(z))
+  |> commit(z)
+  |> Settle.close_empty_pairs;
+
+let one = (z: Zipper.t, ~root: Sort.t, id: Id.t): option(Zipper.t) =>
+  CanonicalCompletion.materialize_one(~sort=root, prepared(z), id)
+  |> Option.map(~f=commit(z));

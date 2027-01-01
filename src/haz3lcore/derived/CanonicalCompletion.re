@@ -2722,7 +2722,7 @@ let materialize_all = (~sort: Sort.t, seg: Segment.t): Segment.t =>
   complete_segment_deep(~sort, seg).completed_seg;
 
 let materialize_one =
-    (~sort: Sort.t, seg: Segment.t, id: Id.t): option(Segment.t) => {
+    (~sort: Sort.t, seg: Segment.t, id: Id.t): option(completion_result) => {
   let is_obligation =
     Segment.incomplete_tiles_deep(seg)
     |> List.exists(~f=(t: Tile.t) => Id.equal(t.id, id));
@@ -2732,7 +2732,7 @@ let materialize_one =
     let result = complete_segment_deep(~sort, ~only_tile=Some(id), seg);
     Segment.incomplete_tiles_deep(result.completed_seg)
     |> List.exists(~f=(t: Tile.t) => Id.equal(t.id, id))
-      ? None : Some(result.completed_seg);
+      ? None : Some(result);
   };
 };
 

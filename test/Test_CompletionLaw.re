@@ -222,8 +222,8 @@ let check_accept = (model, key, after) => {
         /* This form's other missing shards can arrive with its opener. */
         Option.iter(
           CanonicalCompletion.materialize_one(~sort=Exp, seg, id), ~f=one =>
-          if (words(one) != observed) {
-            fail("opener plan", words(one));
+          if (words(one.completed_seg) != observed) {
+            fail("opener plan", words(one.completed_seg));
           }
         );
       | Some({ delimiters: [d, ..._], _ }) =>
