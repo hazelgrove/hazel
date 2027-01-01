@@ -469,6 +469,15 @@ let weave =
         | None =>
           switch (seg) {
           | [] => (List.rev(acc), [])
+          | [
+              Tile({ form: Form.Compound(Parens), children: [child], _ }),
+              ...rest,
+            ]
+              when literal_triggers && is_trigger_next() =>
+            /* For file positions, the invocation starts here. Only the
+               editor added these grouping parens. Written ones still
+               have an opening token in the source. */
+            loop(acc, child @ rest)
           | [Tile(pt), ...rest]
               when
                 Tile.has_label(pt, ["+"])

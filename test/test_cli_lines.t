@@ -89,3 +89,23 @@ other. The caret belongs under x in both files.
     --> -:2:9
   2 | ^^probe(x)
     |         ^
+
+Grouping a probe for evaluation must leave file columns alone, both
+inside the probe and after it. Written parentheses still count.
+
+  $ printf '^^probe(x + 2) * y' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep -E ' --> |^1 \||\^$' errors
+    --> -:1:9
+  1 | ^^probe(x + 2) * y
+    |         ^
+    --> -:1:18
+  1 | ^^probe(x + 2) * y
+    |                  ^
+  $ printf '(^^probe(x + 2)) * 3' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep ' --> ' errors
+    --> -:1:10
+  $ printf '^^probe(1+2) * 3; test true end' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js test -v - >results
+  $ grep '^PASS' results
+  PASS [line 1]: test true end
