@@ -691,8 +691,7 @@ let exchange = () => {
   check(Segment.ids(before), after, Id.Map.empty, Id.Map.empty, m);
   /* The same id on different lines has no single owner. Test the
      initial index and an update with one surviving line. */
-  let shared = (~previous=?, piece) => {
-    let seg = lines(piece, piece);
+  let shared = (~previous=?, seg) => {
     let m =
       Measured.of_program_segment(
         ~previous?,
@@ -702,8 +701,12 @@ let exchange = () => {
       );
     check(Segment.ids(before), seg, Id.Map.empty, Id.Map.empty, m);
   };
-  shared(a);
-  shared(~previous, b);
+  shared(lines(a, a));
+  shared(~previous, lines(b, b));
+  /* The first and last rows have no saved line. An id there can
+     still belong to a line in the middle, even one we retained. */
+  shared([a, b, prefix, b, last]);
+  shared(~previous, before @ [a]);
 };
 
 /* A mark can reach its two ends in the opposite order to the
