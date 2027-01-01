@@ -206,7 +206,12 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
       | (Left | Right, Outer | Inner(_), _) => z
       };
     };
-    Option.value(recut, ~default=z);
+    /* With a number before a symbol (cut the space in `1 ./x`),
+       difference may have to retype even the unchanged final word. */
+    switch (recut) {
+    | None => z
+    | Some(typed) => Reassociate.preserve_ids(~was=z, `Recut, typed)
+    };
   };
 };
 
