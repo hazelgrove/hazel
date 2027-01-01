@@ -554,6 +554,31 @@ let delimiter_tests = [
 
 /* === Case expressions === */
 
+let standalone_case_comments =
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=100,
+    "a comment between case rules does not change either rule's layout",
+    QCheck.triple(
+      QCheck.int_range(8, 40),
+      QCheck.int_range(1, 80),
+      QCheck.bool,
+    ),
+    ((width, length, trailing)) => {
+      let comment = "#" ++ String.make(length, 'c') ++ "#";
+      let first = "case s | 0 => 0" ++ (trailing ? " # z #" : "") ++ "\n";
+      let last = "| _ => 1 end";
+      let lines = gap =>
+        format_seg(~width, first ++ gap ++ last) |> String.split_lines;
+      let (comments, rules) =
+        List.partition_tf(lines(comment ++ "\n"), ~f=line =>
+          String.equal(String.strip(line), comment)
+        );
+      List.length(comments) == 1
+      && List.equal(String.equal, rules, lines(""));
+    },
+  );
+
 let case_tests = [
   test_format_seg(
     ~name="A standalone comment between rules",
@@ -1843,7 +1868,7 @@ let tests = [
   ("PrettyPrint.Flat", flat_tests),
   ("PrettyPrint.Breaking", breaking_tests),
   ("PrettyPrint.Delimiters", delimiter_tests),
-  ("PrettyPrint.Case", case_tests),
+  ("PrettyPrint.Case", case_tests @ standalone_case_comments),
   ("PrettyPrint.Modules", module_tests),
   ("PrettyPrint.Complex", complex_tests),
   ("PrettyPrint.CommaCompound", comma_compound_tests),
