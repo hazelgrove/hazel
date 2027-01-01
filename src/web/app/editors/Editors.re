@@ -356,7 +356,10 @@ module Update = {
     | (Exercises(_), Config(_))
     | (Exercises(_), Tutorial(_))
     | (Exercises(_), Documentation(_))
-    | (Configuration(_), _) => model |> raise_invalid_action
+    | (Configuration(_), Scratch(_))
+    | (Configuration(_), Documentation(_))
+    | (Configuration(_), Tutorial(_))
+    | (Configuration(_), Exercises(_)) => model |> raise_invalid_action
     | (SwitchMode(Scratch), Scratch(_))
     | (SwitchMode(Documentation), Documentation(_))
     | (SwitchMode(Config), Config(_))
@@ -366,7 +369,11 @@ module Update = {
        so it is not undoable: recording it would make the first Cmd+Z after
        opening a slide restore the previous mode's editor instead of undoing
        an edit. The same goes for ShowConfig below. */
-    | (SwitchMode(mode), _) =>
+    | (SwitchMode(mode), Scratch(_))
+    | (SwitchMode(mode), Documentation(_))
+    | (SwitchMode(mode), Tutorial(_))
+    | (SwitchMode(mode), Exercises(_))
+    | (SwitchMode(mode), Config(_)) =>
       WorkerClient.cancel();
       (
         switch (mode) {
@@ -406,7 +413,10 @@ module Update = {
         WorkerClient.cancel();
       };
       Model.Config(next) |> return(~historic=false);
-    | (ShowConfig(config_type), _) =>
+    | (ShowConfig(config_type), Scratch(_))
+    | (ShowConfig(config_type), Documentation(_))
+    | (ShowConfig(config_type), Tutorial(_))
+    | (ShowConfig(config_type), Exercises(_)) =>
       WorkerClient.cancel();
       let config = Store.load_config(~settings=globals.settings.core);
       Model.Config(
