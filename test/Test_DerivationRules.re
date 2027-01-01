@@ -438,6 +438,31 @@ let test_blank_annotation = () => {
     );
   pair("[(x : Num), (y : Bool)]", `Partial);
   pair("[(z : Num), (y : Bool)]", `Wrong);
+  /* The blank can also be on the premise side. */
+  let component = (~holes=false, ann, prem, body, expected) => {
+    let conclusion =
+      parse_jdmt(~holes, "[] |- let (x : " ++ ann ++ ", y) = p in x => Num");
+    let definition =
+      parse_jdmt(~holes=true, "[] |- p => " ++ prem ++ " * Bool");
+    let body = jdmt("[(x : " ++ body ++ "), (y : Bool)] |- x => Num");
+    let result =
+      RuleVerify.verify(
+        RuleSpec.of_spec(S_LetPair),
+        (conclusion, [definition, body]),
+      );
+    check(bool, "pair component", true, grade(result) == expected);
+  };
+  component("Num", "", "Bool", `Wrong);
+  component("Num", "", "Num", `Partial);
+  component(
+    ~holes=true,
+    "(Num -> )",
+    "( -> Bool)",
+    "(Num -> Bool)",
+    `Partial,
+  );
+  component(~holes=true, "(Num -> )", "( -> Bool)", "(Bool -> Bool)", `Wrong);
+  component(~holes=true, "(Num -> )", "( -> Bool)", "(Num -> Num)", `Wrong);
   let single = step(S_Let, "(let (x : ) = 1 in x)", "1 => Num");
   single("[x : Num]", `Partial);
   single("[y : Num]", `Wrong);

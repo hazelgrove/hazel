@@ -434,22 +434,20 @@ let check_test = (~skip_hole, map: map, test: test): option(failure) => {
     | _ => raise(Unreachable);
   /* Evaluation erases annotations. Typing rules either match the
      annotation explicitly or check it against the type of the binding. */
-  let binder = (s, ~annotation) => {
+  let binder = (s, ~init, ~annotation) => {
     let (spec, _) as specced = lookup(s);
-    let rec name = p =>
+    let rec name = (p, acc) =>
       switch (Drv.Pat.term_of(p)) {
-      | Var(x) => x
-      | Parens(p) => name(p)
-      | Cast(p, t) =>
-        annotation(spec, t);
-        name(p);
+      | Var(x) => (x, acc)
+      | Parens(p) => name(p, acc)
+      | Cast(p, t) => name(p, annotation(acc, spec, t))
       | Hole(_)
       | Quote(_)
       | InjL(_)
       | InjR(_)
       | Pair(_) => raise(Failure(FailUnbox((spec, Pat(p)), Pat(Var))))
       };
-    name(pat_of_specced(specced));
+    name(pat_of_specced(specced), init);
   };
   let rec go: type a. RuleFormula.t(a) => a = formula =>
     switch (formula.term) {
@@ -524,7 +522,7 @@ let check_test = (~skip_hole, map: map, test: test): option(failure) => {
       f(exp_of_specced(specced));
     | UnboxExpVar(_) => raise(Unreachable)
     | UnboxPatVar({ term: LookUpPat(s), _ }) =>
-      binder(s, ~annotation=(_, _) => ())
+      fst(binder(s, ~init=(), ~annotation=(_, _, _) => ()))
     /* Listed because [Bigint.t] is abstract, so the compiler cannot tell
        that a number is never a pattern. */
     | UnboxPatVar({
@@ -555,15 +553,18 @@ let check_test = (~skip_hole, map: map, test: test): option(failure) => {
     | Binds(mode, { term: LookUpPat(x), _ }, { term: LookUpTyp(t), _ }) =>
       let expected = lookup(t);
       let typ = typ_of_specced(expected);
-      let annotation = (spec, ann) =>
+      let annotation = (typ, spec, ann) =>
         switch (mode) {
         | `Plain => raise(Failure(FailUnbox(lookup(x), Pat(Var))))
         | `Check =>
           if (!Drv.Typ.eq(ann, typ, ~skip_hole)) {
             raise(Failure(NotEqual((spec, Typ(ann)), expected)));
-          }
+          };
+          /* The annotation and the premise constrain the same binding.
+             The body must agree with what is known in either one. */
+          skip_hole ? Drv.Typ.fill(typ, ann) : typ;
         };
-      let x = binder(x, ~annotation);
+      let (x, typ) = binder(x, ~init=typ, ~annotation);
       HasType(Drv.Exp.fresh(Var(x)), typ) |> Drv.Exp.fresh;
     | Binds(_) => raise(Unreachable)
     | Type(t) => Type(go(t)) |> Drv.Exp.fresh

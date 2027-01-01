@@ -108,6 +108,9 @@ and Typ: {
     t;
   let subst: (t, string, t) => t;
   let glb: (t, t) => t;
+  /* Combine compatible observations of the same type, keeping the
+     information each supplies at the other's blanks. */
+  let fill: (t, t) => t;
   let eq: (t, t, ~skip_hole: bool) => bool;
 }
 

@@ -837,6 +837,9 @@ and Typ: {
   let subst: (t, string, t) => t;
 
   let glb: (t, t) => t;
+  /* Combine compatible observations of the same type, keeping the
+     information each supplies at the other's blanks. */
+  let fill: (t, t) => t;
 
   let eq: (t, t, ~skip_hole: bool) => bool;
 } = {
@@ -1001,28 +1004,34 @@ and Typ: {
     };
   };
 
-  let rec glb = (t1: t, t2: t): t => {
+  let rec combine = (~fill_blanks, t1: t, t2: t): t => {
+    let go = combine(~fill_blanks);
     switch (t1 |> IdTagged.term_of, t2 |> IdTagged.term_of) {
-    | (Parens(t1), _) => glb(t1, t2)
-    | (_, Parens(t2)) => glb(t1, t2)
+    /* In a partial match a blank accepts every type. In a gradual
+       bound only the written unknown type has that role. */
+    | (Hole(_), _) when fill_blanks => t2
+    | (_, Hole(_)) when fill_blanks => t1
+    | (Parens(a), Parens(b)) when fill_blanks => Parens(go(a, b)) |> fresh
+    | (Parens(t1), _) => go(t1, t2)
+    | (_, Parens(t2)) => go(t1, t2)
     /* [?] says nothing about a type, so the bound of [?] with any type, of
        whatever constructor, is that type: [?] is the identity of [glb]. */
     | (TypHole, _) => t2
     /* The same identity on the other side. */
     | (_, TypHole) => t1
     | (Arrow(t11, t12), Arrow(t21, t22)) =>
-      Arrow(glb(t11, t21), glb(t12, t22)) |> fresh
+      Arrow(go(t11, t21), go(t12, t22)) |> fresh
     | (Prod(t11, t12), Prod(t21, t22)) =>
-      Prod(glb(t11, t21), glb(t12, t22)) |> fresh
+      Prod(go(t11, t21), go(t12, t22)) |> fresh
     | (Sum(t11, t12), Sum(t21, t22)) =>
-      Sum(glb(t11, t21), glb(t12, t22)) |> fresh
+      Sum(go(t11, t21), go(t12, t22)) |> fresh
     /* Take the glb of the bodies under a common binder (see
        [align_rec_binders]). A [rec] whose binder is not a [Var] (a hole or a
        quote) falls through to failure below: student terms always have [Var]
        binders. */
     | (Rec({ term: Var(a1), _ }, a2), Rec({ term: Var(b1), _ }, b2)) =>
       let (x, a2, b2) = align_rec_binders(a1, a2, b1, b2);
-      Rec(IdTagged.fresh(Var(x): tpat_term), glb(a2, b2)) |> fresh;
+      Rec(IdTagged.fresh(Var(x): tpat_term), go(a2, b2)) |> fresh;
     | _ when eq(t1, t2, ~skip_hole=false) => t1
     | (
         Hole(_) | Quote(_) | Var(_) | Num | Bool | Arrow(_) | Prod(_) | Unit |
@@ -1033,6 +1042,9 @@ and Typ: {
       Hole(Invalid("Glb Failure")) |> fresh
     };
   };
+
+  let glb = combine(~fill_blanks=false);
+  let fill = combine(~fill_blanks=true);
 }
 and TPat: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
