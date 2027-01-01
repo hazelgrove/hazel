@@ -68,10 +68,12 @@ and path = {
   parameters: list((TyVar.t, path)),
   base: option(path),
   in_scope: bool,
+  has_vectors: bool,
   called,
   known_as: option(Typ.t),
   mutable needed_by: option((int, list(need))),
   mutable open_: option(bool),
+  mutable speaks_of_vectors: option(bool),
   mutable path_key: option((int, key)),
 }
 and called =
@@ -90,11 +92,12 @@ and root =
   | Nobody
 and step =
   | Field(string)
-  | Argument(path)
+  | Argument(path, Lazy.t(option(value)))
   | Types(list(value))
 and need = {
   what: needed,
   exact: bool,
+  given: bool,
   member: option(string),
 }
 and needed =
@@ -381,10 +384,21 @@ let at_root = (~in_scope=true, root, typ) => {
   parameters: [],
   base: None,
   in_scope,
+  has_vectors:
+    switch (root) {
+    | Ended({ thing, _ }) => Thing.is_vector(thing)
+    | Tuple(es) => List.exists(es, ~f=e => TupleEntry.value(e).has_vectors)
+    | Module(_)
+    | The(_)
+    | Literal(_)
+    | Unfinished(_)
+    | Nobody => false
+    },
   called: Itself(root),
   known_as: None,
   needed_by: None,
   open_: None,
+  speaks_of_vectors: None,
   path_key: None,
 };
 /* Number parameters from this part, including those its siblings refer to. */
@@ -427,7 +441,7 @@ let step_into = (p: path, step, ~about, typ) => {
   about,
   parameters:
     switch (step, Known.parameter(p.about)) {
-    | (Argument(q), Some(x)) => [(x, q), ...p.parameters]
+    | (Argument(q, _), Some(x)) => [(x, q), ...p.parameters]
     | _ => p.parameters
     },
   base:
@@ -439,21 +453,31 @@ let step_into = (p: path, step, ~about, typ) => {
   called:
     switch (step) {
     | Field(name) => Field_of(p.called, name)
-    | Argument(q) => Call_of(p.called, q.called)
+    | Argument(q, _) => Call_of(p.called, q.called)
     | Types(args) => Types_of(p.called, args)
     },
   in_scope:
     p.in_scope
     && (
       switch (step) {
-      | Argument(q) => q.in_scope
+      | Argument(q, _) => q.in_scope
       | Field(_)
       | Types(_) => true
+      }
+    ),
+  has_vectors:
+    p.has_vectors
+    || (
+      switch (step) {
+      | Argument(q, _) => q.has_vectors
+      | Field(_)
+      | Types(_) => false
       }
     ),
   known_as: None,
   needed_by: None,
   open_: None,
+  speaks_of_vectors: None,
   path_key: None,
 };
 
@@ -1029,6 +1053,8 @@ and as_argument = (s, ~expand, p: path, parts) =>
     ) {
     | Some(tuple) => {
         ...tuple,
+        /* A named tuple already has an order, even at an unknown input. */
+        typ: p.typ,
         called: p.called,
       }
     | None => p
@@ -1144,16 +1170,25 @@ and path = (~argument_position=false, s, p: Part.path, env: env): path => {
   argument_position ? argument(p) : read(p);
 }
 and apply_path = (s, f, arg) => {
+  let head = lazy(type_at(s, f));
+  /* A hole in an argument still leaves the function's input. */
+  let input =
+    lazy(
+      switch (Lazy.force(head)) {
+      | Some(Arrow(input, _)) => Some(input)
+      | _ => None
+      }
+    );
   let typ =
     lazy(
-      switch (type_at(s, f)) {
+      switch (Lazy.force(head)) {
       | Some(Arrow(_, result)) => Some(result_at(s, result, arg))
       | Some(Unknown(_) as head) => Some(Made(head))
       | Some(_)
       | None => None
       }
     );
-  step_into(f, Argument(arg), ~about=Known.result_of(f.about), typ)
+  step_into(f, Argument(arg, input), ~about=Known.result_of(f.about), typ)
   |> by_first_name(s, typ);
 }
 /* The module [x], or the one that it is a second name of. */
@@ -1349,8 +1384,14 @@ let add = (needs, need) =>
     List.find(needs, ~f=({ what, _ }) => equal_needed(what, need.what))
   ) {
   | None => [need, ...needs]
-  | Some({ exact, _ }) when exact || !need.exact => needs
-  | Some(old) => [need, ...List.filter(needs, ~f=n => !phys_equal(n, old))]
+  | Some(old) when (old.exact || !need.exact) && (old.given || !need.given) => needs
+  | Some(old) => [
+      {
+        ...old.exact || !need.exact ? old : need,
+        given: old.given || need.given,
+      },
+      ...List.filter(needs, ~f=n => !phys_equal(n, old)),
+    ]
   };
 /* The pass of an answer that no pass will change. */
 let for_good = 0;
@@ -1359,6 +1400,13 @@ let exactly =
     {
       ...need,
       exact: true,
+    }
+  );
+let given =
+  List.map(~f=need =>
+    {
+      ...need,
+      given: true,
     }
   );
 
@@ -1379,12 +1427,22 @@ let quoted = name => Int.to_string(String.length(name)) ++ ":" ++ name;
 
 /* What a path is but for what goes into it and its root, and these. */
 let parts_of_path = ({ root, steps, _ }: path): (string, list(child)) => {
+  let is_called =
+    List.exists(
+      steps,
+      ~f=
+        fun
+        | Argument(_) => true
+        | Field(_)
+        | Types(_) => false,
+    );
   let rooted = what => (
     "x",
     [
       Variable_of({
         what,
         exact: true,
+        given: is_called,
         member: None,
       }),
     ],
@@ -1394,7 +1452,7 @@ let parts_of_path = ({ root, steps, _ }: path): (string, list(child)) => {
     | Module(x)
     | Ended({ name: x, _ }) => rooted(A_name(x))
     | The(x) => rooted(An_unknown(x))
-    | Literal(a) => ("l" ++ quoted(Atom.show(a)), [])
+    | Literal(a) => ("l" ++ quoted(Atom.key(a)), [])
     | Tuple(es) =>
       let label = e =>
         Option.value_map(
@@ -1412,7 +1470,7 @@ let parts_of_path = ({ root, steps, _ }: path): (string, list(child)) => {
   let of_step = step =>
     switch (step) {
     | Field(name) => ("." ++ quoted(name), [])
-    | Argument(p) => ("()", [An_argument(p)])
+    | Argument(p, _) => ("()", [An_argument(p)])
     | Types(args) => (
         "@" ++ Int.to_string(List.length(args)),
         List.map(args, ~f=v => In_a_path(v)),
@@ -1457,6 +1515,7 @@ let rec parts_of = (~casts, head: head): (string, list(child)) =>
             | Unknown_var(x) => An_unknown(x)
             },
           exact: false,
+          given: false,
           member: None,
         }),
       ],
@@ -1800,7 +1859,7 @@ let types_in_path = (p: path): list(value) => {
           ~f=
             fun
             | Field(_) => []
-            | Argument(p) => go(p)
+            | Argument(p, _) => go(p)
             | Types(args) => args,
         );
     };
@@ -1872,6 +1931,77 @@ let has_a_hole =
   );
 let path_has_a_hole = (s, p) =>
   List.exists(types_in_path(p), ~f=has_a_hole(s));
+
+/* Whether [f], which holds of vectors only, holds of one that a path is made of, or its
+   arguments, but for those that the types in it speak of. */
+let is_made_of = (~f, p: path) => {
+  let seen = ObjectTable.create();
+  let rec go = p =>
+    p.has_vectors
+    && Option.is_none(ObjectTable.find(seen, p))
+    && {
+      ObjectTable.set(seen, p, ());
+      (
+        switch (p.root) {
+        | Ended({ thing, _ }) => f(thing)
+        | Tuple(es) => List.exists(es, ~f=e => go(TupleEntry.value(e)))
+        | Unfinished(_)
+        | Module(_)
+        | The(_)
+        | Literal(_)
+        | Nobody => false
+        }
+      )
+      || List.exists(
+           p.steps,
+           ~f=
+             fun
+             | Argument(p, _) => go(p)
+             | Field(_)
+             | Types(_) => false,
+         );
+    };
+  go(p);
+};
+let is_of_a_gap =
+  fun
+  | Hidden(p, _) => is_made_of(~f=Thing.has_a_gap(~of_other=?None), p)
+  | _ => false;
+let path_speaks_of = (s, ~f, p) => {
+  let speaks_of = f =>
+    is_made_of(~f, p)
+    || List.exists(
+         types_in_path(p),
+         ~f=
+           is_in_tree(
+             ~look,
+             ~is_open=(_, _) => false,
+             ~in_paths=true,
+             ~is_here=
+               fun
+               | Hidden(p, _) => is_made_of(~f, p)
+               /* What is below another head is gone into. */
+               | _ => false,
+             s,
+           ),
+       );
+  let speaks_of_vectors =
+    switch (p.speaks_of_vectors) {
+    | Some(it) => it
+    | None =>
+      let it = speaks_of(Thing.is_vector);
+      p.speaks_of_vectors = Some(it);
+      it;
+    };
+  speaks_of_vectors && speaks_of(f);
+};
+let has_a_hole_or_gap =
+  is_in_tree(
+    ~look,
+    ~is_open=(_, _) => false,
+    ~in_paths=true,
+    ~is_here=head => is_a_hole(head) || is_of_a_gap(head),
+  );
 
 /* RULE (the page on holes, §1). `σ@•`: which thing it is depends on a hole. A path is
    `•` if it starts at a hole, or a `?` is in the tree of a type that it is made with,
@@ -1949,6 +2079,7 @@ let needs = (s, v: value): list(need) => {
     {
       what,
       exact: false,
+      given: false,
       member: None,
     },
   ];
@@ -1972,13 +2103,16 @@ let needs = (s, v: value): list(need) => {
         switch (List.nth(env, up)) {
         | Some(Args(args)) =>
           let needs = of_value(args[i]);
-          need.exact ? exactly(needs) : needs;
+          let needs = need.exact ? exactly(needs) : needs;
+          need.given ? given(needs) : needs;
         | Some(Self(_))
         | None => [need]
         }
       | An_unknown(Self_around(up)) =>
         switch (List.nth(env, up)) {
-        | Some(Self(p)) => of_member(p, need.member)
+        | Some(Self(p)) =>
+          let needs = of_member(p, need.member);
+          need.given ? given(needs) : needs;
         | Some(Args(_))
         | None => [need]
         }
@@ -2016,7 +2150,7 @@ let needs = (s, v: value): list(need) => {
         fun
         | Value(v) => of_value(v)
         | In_a_path(v) => exactly(of_value(v))
-        | An_argument(p) => of_path(p)
+        | An_argument(p) => given(of_path(p))
         | Variable_of(need) => [need]
         | Under(part, env) => under(part, env)
         | In_a_hole(part, env) => exactly(under(part, env)),
@@ -2063,6 +2197,7 @@ let needs = (s, v: value): list(need) => {
             {
               what: Of_nobody,
               exact: true,
+              given: false,
               member: None,
             },
           ]

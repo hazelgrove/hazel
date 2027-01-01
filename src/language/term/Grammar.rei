@@ -178,6 +178,8 @@ and path_step('a) =
    entry is what is known of it. */
 and hidden('a) = {
   name: TyVar.t,
+  /* [name] is [Thing.name] of it. */
+  thing: Thing.t,
   typ: typ_t('a),
   known: known('a),
 }

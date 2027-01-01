@@ -531,6 +531,18 @@ f@<{ type T; ? }>(1).v + 1|},
         int("7"),
       ),
       row(
+        "a list column used in a type path",
+        "fun (q:[a=Int],f:[Int] -> {type T}) -> type X=f(q.a).T in 0",
+        Errors([
+          "q.a: A call in a type needs a stable path. Give this argument a name with let first",
+        ]),
+      ),
+      row(
+        "a named column and a tuple field containing a list",
+        "let f(xs:[Int]):{type T}={type T=Int} in let q=[(a=1)] in let r=q.a in type X=f(r).T in let p=(a=r) in type Y=f(p.a).T in 0",
+        int("0"),
+      ),
+      row(
         "an annotated name for the argument in a type path",
         make_ids
         ++ "type Key = { let n : Int } in module A = { let n = 1 } in module B : Key = A in "
