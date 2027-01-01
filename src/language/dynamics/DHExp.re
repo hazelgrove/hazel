@@ -286,10 +286,10 @@ let rec constructor_type = (d: t): option(Typ.t) =>
 let same_atom_class = (t1: Atom.t, t2: Atom.t): bool =>
   Atom.equal_cls(Atom.cls_of_t(t1), Atom.cls_of_t(t2));
 
-let have_common_type = types =>
+let have_common_type = (~labels_known, types) =>
   Option.is_some(
     OptUtil.fold_left_opt(
-      Typ.meet(~labels_known=true, Ctx.empty_post_elaboration),
+      Typ.meet(~labels_known, Ctx.empty_post_elaboration),
       List.tl_exn(types),
       List.hd_exn(types),
     ),
@@ -297,7 +297,7 @@ let have_common_type = types =>
 
 /* A module retains type evidence, which can be observed by a cast
    after going through ?. Check it here, before comparing values. */
-let common_types = (items, others) => {
+let common_types = (~labels_known, items, others) => {
   let first = Mod.type_bindings(items);
   let rest = List.map(others, ~f=Mod.type_bindings);
   List.for_all(rest, ~f=types => Map.length(first) == Map.length(types))
@@ -308,7 +308,7 @@ let common_types = (items, others) => {
          Option.exists(
            Option.all(List.map(rest, ~f=types => Map.find(types, key))),
            ~f=defs =>
-           have_common_type([ty, ...List.map(defs, ~f=snd)])
+           have_common_type(~labels_known, [ty, ...List.map(defs, ~f=snd)])
          );
        },
      );
@@ -350,7 +350,7 @@ let carries_signature = {
   has;
 };
 
-let rec comparable = (values: list(t)): bool =>
+let rec comparable = (~labels_known, values: list(t)): bool =>
   switch (values) {
   | []
   | [_] => true
@@ -387,7 +387,7 @@ let rec comparable = (values: list(t)): bool =>
           | _ => None
         ),
         ys =>
-        comparable(List.concat([xs, ...ys]))
+        comparable(~labels_known, List.concat([xs, ...ys]))
       )
     | Tuple(xs) =>
       together(
@@ -408,7 +408,10 @@ let rec comparable = (values: list(t)): bool =>
                   ~default=false,
                 )
               )
-              && comparable(List.map(entries, ~f=TupleEntry.value));
+              && comparable(
+                   ~labels_known,
+                   List.map(entries, ~f=TupleEntry.value),
+                 );
             }),
         )
       )
@@ -432,11 +435,12 @@ let rec comparable = (values: list(t)): bool =>
           /* Inspect each stored type, since consistency with an unknown
              on the other side can hide a function. */
           !List.exists(types, ~f=Typ.has_fun)
-          && have_common_type(types)
+          && have_common_type(~labels_known, types)
           && List.filter_map(args, ~f=Fn.id)
           |> String.Map.of_alist_multi
           |> Map.for_all(~f=ds =>
-               !List.exists(ds, ~f=carries_signature) || comparable(ds)
+               !List.exists(ds, ~f=carries_signature)
+               || comparable(~labels_known, ds)
              );
         },
       );
@@ -448,7 +452,7 @@ let rec comparable = (values: list(t)): bool =>
           | _ => None
         ),
         others =>
-        common_types(items, others)
+        common_types(~labels_known, items, others)
         && Option.exists(
              Option.all(List.map(others, ~f=Mod.paired_bindings(items))),
              ~f=rows =>
@@ -456,10 +460,10 @@ let rec comparable = (values: list(t)): bool =>
                List.transpose_exn(rows),
                ~f=pairs => {
                  let (_, (first, _)) = List.hd_exn(pairs);
-                 comparable([
-                   first,
-                   ...List.map(pairs, ~f=((_, (_, d))) => d),
-                 ]);
+                 comparable(
+                   ~labels_known,
+                   [first, ...List.map(pairs, ~f=((_, (_, d))) => d)],
+                 );
                },
              )
            )
@@ -469,7 +473,8 @@ let rec comparable = (values: list(t)): bool =>
     };
   };
 
-let ty_comparable = (d1: t, d2: t): bool => comparable([d1, d2]);
+let ty_comparable = (~labels_known=true, d1: t, d2: t): bool =>
+  comparable(~labels_known, [d1, d2]);
 
 /* Returns Some(true) if they are definitely equal, Some(false) if they are definitely not equal, and None if either d1 or d2 is indet or incomparable.*/
 let rec poly_equal = (d1, d2): option(bool) => {

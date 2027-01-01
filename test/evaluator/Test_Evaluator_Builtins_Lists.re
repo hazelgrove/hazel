@@ -146,6 +146,78 @@ let position_tests =
     },
   );
 
+/* A failed lookup identifies the library call that exhausted its list. */
+let reports_failure = (~index=`One, source, name, reason) => {
+  Language.(
+    switch (DHExp.strip_ascriptions(parse_and_evaluate(source)).term) {
+    | DynamicErrorHole(
+        { term: Ap(_, { term: BuiltinFun(actual), _ }, arg), _ },
+        err,
+      ) =>
+      String.equal(name, actual)
+      && InvalidOperationError.equal(reason, err)
+      && (
+        switch (name, arg.term) {
+        | (
+            "nth",
+            Tuple([Unlabeled({ term: ListLit(([], _)), _ }), Unlabeled(i)]),
+          ) =>
+          switch (index, i.term) {
+          | (`One, Atom(Int(n))) => Bigint.equal(n, Bigint.one)
+          | (`Hole, EmptyHole)
+          | (`Error, DynamicErrorHole(_, DivideByZero)) => true
+          /* The remaining index itself must survive the lookup. */
+          | _ => false
+          }
+        /* Only nth has a remaining index. No other argument shape can
+           witness its expected empty list and index. */
+        | ("nth", _) => false
+        | _ => true
+        }
+      )
+    /* Only an error around a builtin call identifies both name and reason. */
+    | _ => false
+    }
+  );
+};
+
+/* Every index past the end and every unsuccessful search have a reason. */
+let failed_lookups =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=40,
+    "Missing list elements leave a marked call with a reason",
+    QCheck.pair(lists, QCheck.bool),
+    ((xs, hole)) => {
+      let text = literal(xs);
+      let index = Int.to_string(List.length(xs) + 1);
+      let pairs =
+        "["
+        ++ String.concat(
+             ~sep=",",
+             List.map(xs, ~f=x => "(" ++ Int.to_string(x) ++ ",0)"),
+           )
+        ++ "]";
+      reports_failure(
+        "nth(" ++ text ++ "," ++ index ++ ")",
+        "nth",
+        ListIndexOutOfBounds,
+      )
+      && reports_failure(
+           ~index=hole ? `Hole : `Error,
+           hole ? "nth([], ?)" : "nth([], 1 / 0)",
+           "nth",
+           ListIndexOutOfBounds,
+         )
+      && reports_failure(
+           "find(" ++ text ++ ",fun x -> false)",
+           "find",
+           NoMatchingElement,
+         )
+      && reports_failure("assoc(" ++ pairs ++ ",9)", "assoc", MissingKey);
+    },
+  );
+
 let tests = (
   "Evaluator.ListBuiltins",
   [
@@ -632,5 +704,25 @@ let tests = (
   ]
   @ DeclaredTypes.tests
   @ position_tests
-  @ paired_tests,
+  @ paired_tests
+  @ failed_lookups
+  @ [
+    test_case("head and tail need an element", `Quick, () =>
+      List.iter(["head", "tail"], ~f=name =>
+        check(
+          bool,
+          name,
+          true,
+          reports_failure(name ++ "([])", name, EmptyList),
+        )
+      )
+    ),
+    test_case("a written undefined stays a hole", `Quick, () =>
+      evaluation_test(
+        "undefined",
+        E.undefined(),
+        elaborate(parse_exp("undefined")),
+      )
+    ),
+  ],
 );

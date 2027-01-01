@@ -16,6 +16,7 @@ let hole_any = (): Any.t => Exp(Language.Exp.fresh(EmptyHole));
 /* One mark per constructor family we rely on, listed in declaration
    order, i.e. from highest to lowest priority. */
 let ordered = (): list(Mark.t) => [
+  DynamicError(DivideByZero),
   BuiltinError(ArgumentMustBeTuple),
   Free("x"),
   IsBadPartialAp(NoDeferredArgs),
@@ -147,7 +148,7 @@ let highest_tests = [
       check(
         option(mark),
         "all",
-        Some(BuiltinError(ArgumentMustBeTuple)),
+        Some(DynamicError(DivideByZero)),
         Mark.highest(List.rev(ordered())),
       );
     },

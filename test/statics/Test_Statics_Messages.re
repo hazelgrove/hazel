@@ -421,6 +421,10 @@ let never_given = [
   "TypWantConstructorFoundAp",
 ];
 
+/* Test_Statics_DynamicError checks this mark on the result of evaluation.
+   A source program cannot contain a DynamicErrorHole. */
+let result_only = [Mark.Variants.dynamicerror.name];
+
 let kinds_are_complete =
   Alcotest.test_case(
     "each kind of error has a program here",
@@ -430,7 +434,7 @@ let kinds_are_complete =
       Alcotest.(check(list(string)))(
         "all kinds",
         sorted(List.map(Mark.Variants.descriptions, ~f=fst)),
-        sorted(List.map(kinds, ~f=fst) @ never_given),
+        sorted(List.map(kinds, ~f=fst) @ never_given @ result_only),
       );
     },
   );

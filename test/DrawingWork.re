@@ -82,6 +82,7 @@ let probes = (~globals: Globals.t, model: CodeEditable.Model.t, run) => {
       sources: [
         {
           statics: model.statics,
+          runtime_errors: Language.Id.Map.empty,
           syntax,
         },
       ],

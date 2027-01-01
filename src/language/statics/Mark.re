@@ -74,6 +74,10 @@ type member_not_found = {
    Do not reorder without understanding the impact on error selection. */
 [@deriving (show({ with_path: false }), sexp, yojson, variants)]
 type t =
+  /* Evaluation stopped at this operation, as it has no result. In a result
+     only: the mark is on what a DynamicErrorHole holds, as the hole itself is
+     not shown. First, since it says why there is no value. */
+  | DynamicError(InvalidOperationError.t)
   | BuiltinError(error_builtin)
   | Free(Var.t)
   | IsBadPartialAp(error_partial_ap)
@@ -234,6 +238,7 @@ let syntax_mark: t => option(syntax_mark) =
   | BadToken(_) => Some(Token)
   | IsMulti => Some(Multi)
   | TypParseFailure => Some(TypParse)
+  | DynamicError(_)
   | BuiltinError(_)
   | Free(_)
   | IsBadPartialAp(_)

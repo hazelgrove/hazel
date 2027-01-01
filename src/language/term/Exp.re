@@ -735,6 +735,14 @@ let (replace_all_ids, replace_all_ids_typ, freshen_pattern) = {
       annotation: copy(original.annotation, ids),
     });
   };
+  let fresh_exp = (continue, original: t) =>
+    switch (original.term) {
+    /* A written undefined remains a source hole through evaluation,
+       substitution and display copies. */
+    | Undefined => at_place(continue, original)
+    /* Other expressions need only their new occurrence ids. */
+    | _ => f(continue, original)
+    };
   let fresh_pat = (continue, original: Pat.t) =>
     switch (original.term) {
     | Var(_) => at_place(continue, original)
@@ -800,7 +808,7 @@ let (replace_all_ids, replace_all_ids_typ, freshen_pattern) = {
      copies of that binder have. */
   let freshen = (~f_typ, ~f_mod, ~f_sig, any) =>
     TermBase.map_program(
-      ~f_exp=f,
+      ~f_exp=fresh_exp,
       ~f_pat=fresh_pat,
       ~f_typ,
       ~f_tpat=f,

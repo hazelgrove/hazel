@@ -57,6 +57,7 @@ type member_not_found = {
 };
 [@deriving (show({ with_path: false }), sexp, yojson, variants)]
 type t =
+  | DynamicError(InvalidOperationError.t)
   | BuiltinError(error_builtin)
   | Free(Var.t)
   | IsBadPartialAp(error_partial_ap)

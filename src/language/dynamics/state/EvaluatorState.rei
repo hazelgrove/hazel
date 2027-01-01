@@ -2,6 +2,7 @@ type t = {
   initial_step_count: int,
   theorems: list((Util.Id.t, string, Environment.t(Exp.t), Exp.t)),
   tests: TestMap.t,
+  errors: Util.Id.Map.t(InvalidOperationError.t),
   probes: Sample.Map.t,
   obs_opens: list(ObsTrace.open_span),
   obs_trace: list(ObsTrace.event),
@@ -19,6 +20,7 @@ type effect =
       samples: PatternMatch.sample_closures,
     })
   | RecordTheorem(Util.Id.t, string, Environment.t(Exp.t), Exp.t)
+  | RecordError(InvalidOperationError.t)
   | RecordPrint(DHExp.t)
   | SetEnv(Environment.t(Exp.t));
 let empty: t;
@@ -30,6 +32,7 @@ let rebase: t => t;
 let clear_transient: t => t;
 let record_event: (t, ObsTrace.event) => t;
 let get_tests: t => TestMap.t;
+let get_errors: t => Util.Id.Map.t(InvalidOperationError.t);
 let get_probes: t => Sample.Map.t;
 let get_theorems:
   t => list((Util.Id.t, string, Environment.t(Exp.t), Exp.t));

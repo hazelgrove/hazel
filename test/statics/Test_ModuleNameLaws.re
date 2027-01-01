@@ -1842,7 +1842,13 @@ let instantiated_hole = d => {
     let waiting =
       switch (result.term) {
       | Dot(_) => !d.other_first
-      | BinOp(Poly(_), _, _) => d.other_first
+      /* The hole is in a type argument. Both module values are finished,
+         so an impossible comparison must keep its operation and reason. */
+      | DynamicErrorHole(
+          { term: BinOp(Poly(Equals), _, _), _ },
+          Incomparable,
+        ) =>
+        d.other_first
       | _ => false
       };
     (source, answer, waiting);

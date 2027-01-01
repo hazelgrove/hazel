@@ -194,4 +194,6 @@ let has_module: Exp.t => bool;
 /* For other generators */
 let pick: list('a) => QCheck.Gen.t('a);
 let percent: int => QCheck.Gen.t(bool);
+
+let failed_calls: list((string, InvalidOperationError.t));
 let grouped_sum: QCheck.Gen.t(string);
