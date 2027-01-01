@@ -211,6 +211,12 @@ module Laws = {
       st,
     );
 
+  let list_elements = sub => {
+    open QCheck.Gen;
+    let* n = int_range(0, 2);
+    flatten_list(List.init(n, ~f=sub));
+  };
+
   /* Its variables start with `name` and are distinct. */
   let rec gen_pat = (~holes: bool, ~name: string, ty: ty, st): pat => {
     open QCheck.Gen;
@@ -235,10 +241,7 @@ module Laws = {
         )
       | List(elt) =>
         oneof([
-          int_range(0, 2)
-          >>= (
-            n => node(ps => Pat.list_lit(ps), List.init(n, ~f=sub(_, elt)))
-          ),
+          map(ps => Node(Pat.list_lit, ps), list_elements(sub(_, elt))),
           node(
             ps => Pat.cons(List.nth_exn(ps, 0), List.nth_exn(ps, 1)),
             [sub(0, elt), sub(1, List(elt))],
@@ -300,7 +303,7 @@ module Laws = {
     );
   };
 
-  let small_types = [
+  let types = [
     Int,
     Sum,
     List(Int),
@@ -315,17 +318,11 @@ module Laws = {
     Labeled([("a", Int), ("b", Sum)]),
     Labeled([("a", Labeled([("a", Int), ("b", Int)])), ("b", Int)]),
     List(Labeled([("a", Int), ("b", Bool)])),
+    Labeled([("a", Int), ("b", Int), ("c", Int)]),
+    Labeled([("a", Int), ("", Int), ("b", Int)]),
   ];
-  let types =
-    small_types
-    @ [
-      Labeled([("a", Int), ("b", Int), ("c", Int)]),
-      Labeled([("a", Int), ("", Int), ("b", Int)]),
-    ];
 
-  let arb =
-      (~unfinished=false, types: list(ty))
-      : QCheck.arbitrary((pat, Language.Exp.t)) =>
+  let arb = (types: list(ty)): QCheck.arbitrary((pat, Language.Exp.t)) =>
     QCheck.make(
       ~print=
         ((p, v)) =>
@@ -334,13 +331,7 @@ module Laws = {
           ++ Language.Exp.show(v),
       QCheck.Gen.(
         oneof_list(types)
-        >>= (
-          ty =>
-            pair(
-              gen_pat(~holes=true, ~name="x", ty),
-              gen_value(~unfinished, ty),
-            )
-        )
+        >>= (ty => pair(gen_pat(~holes=true, ~name="x", ty), gen_value(ty)))
       ),
     );
 
@@ -357,7 +348,7 @@ module Laws = {
       outside_fillings(env2),
     );
 
-  let law = (~types=types, name, holds) =>
+  let law = (name, holds) =>
     QuickAndSlow.law(~quick=250, ~count=5000, name, arb(types), holds);
 
   let arb_branches: QCheck.arbitrary((list(pat), Language.Exp.t)) =
@@ -414,7 +405,7 @@ module Laws = {
     );
   };
 
-  /* Substitute wildcards and enumerate label fillings on tuples of at most two entries. */
+  /* Substitute wildcards and enumerate label fillings on tuples of all generated sizes. */
   let wildcards_predict_matches = ((p, v)) => {
     let results =
       List.map(label_fillings(p), ~f=p => matches(with_wilds(p), v));
@@ -464,32 +455,44 @@ module Laws = {
          );
     };
 
-  /* With labels decided, waiting requires another arm that can take the value. */
-  let waiting_requires_competition = ((ps, v)) => {
+  /* Replacing pattern holes by wildcards changes the choice precisely when
+     the winning arm uses a hole and another arm could take the same value. */
+  let wildcards_decide_uncontested_branches = ((ps, v)) => {
     let wilds = List.map(ps, ~f=with_wilds);
-    let undecided = p =>
-      equal_match_result(matches(with_holes(p), v), IndetMatch);
-    switch (take(v, List.map(ps, ~f=with_holes)), take(v, wilds)) {
-    | (Some(_), _)
-    | (None, None) => true
-    | (None, Some(_)) when List.exists(ps, ~f=undecided) => true
-    | (None, Some((i, _))) =>
-      has_hole(List.nth_exn(ps, i))
-      && Option.is_some(take(v, List.filteri(wilds, ~f=(j, _) => j != i)))
-    };
+    let choice = pats => Option.map(take(v, pats), ~f=fst);
+    let possible = p => !equal_match_result(matches(p, v), DoesNotMatch);
+    let expected =
+      Option.filter(choice(wilds), ~f=i =>
+        !has_hole(List.nth_exn(ps, i))
+        || List.for_alli(wilds, ~f=(j, p) => i == j || !possible(p))
+      );
+    Option.equal(Int.equal, expected, choice(List.map(ps, ~f=with_holes)));
   };
 
-  let unfinished_lists = arb(~unfinished=true, [List(Int)]);
+  let unfinished_lists = {
+    open QCheck.Gen;
+    let elements =
+      list_elements(i =>
+        gen_pat(~holes=true, ~name="x" ++ string_of_int(i), Int)
+      );
+    QCheck.make(
+      ~print=
+        ((ps, v)) =>
+          Language.Pat.show(Pat.list_lit(ps))
+          ++ "\nagainst\n"
+          ++ Language.Exp.show(v),
+      pair(
+        map(List.map(~f=with_holes), elements),
+        gen_value(~unfinished=true, List(Int)),
+      ),
+    );
+  };
 
   /* A list literal and its cons spelling rule out the same unfinished lists. */
-  let list_spellings_agree = ((p, v)) =>
-    switch (Language.Pat.term_of(with_holes(p))) {
-    | ListLit(ps) =>
-      let cons = List.fold_right(ps, ~init=Pat.list_lit([]), ~f=Pat.cons);
-      equal_match_result(matches(with_holes(p), v), matches(cons, v));
-    /* Only literal patterns have a second spelling here. */
-    | _ => QCheck.assume_fail()
-    };
+  let list_spellings_agree = ((ps, v)) => {
+    let cons = List.fold_right(ps, ~init=Pat.list_lit([]), ~f=Pat.cons);
+    equal_match_result(matches(Pat.list_lit(ps), v), matches(cons, v));
+  };
 
   let tests =
     List.concat([
@@ -504,15 +507,11 @@ module Laws = {
         "fillings_preserve_definite_matches",
         fillings_preserve_definite_matches,
       ),
-      law(
-        ~types=small_types,
-        "wildcards_predict_matches",
-        wildcards_predict_matches,
-      ),
+      law("wildcards_predict_matches", wildcards_predict_matches),
       branches_law("fillings_preserve_branch", fillings_preserve_branch),
       branches_law(
-        "waiting_requires_competition",
-        waiting_requires_competition,
+        "wildcards_decide_uncontested_branches",
+        wildcards_decide_uncontested_branches,
       ),
     ]);
 };
