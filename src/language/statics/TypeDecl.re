@@ -469,7 +469,10 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
           | Projector(_)
           | TypParamAp(_)
           | TypTuple(_)
-          | Path(_)
+          | Path(
+              Select(_) | Literal(_) | Instantiate(_) | Narrow(_) | Hidden(_) |
+              This,
+            )
           | ProdProjection(_)
           | ProdExtension(_) => continue(ty)
           };
