@@ -125,8 +125,12 @@ let programs = ({ graph, index, extra: (ds, extra), outer, bad } as sample) => {
       };
     "type Box(a) = + Put(a) in type B = Box in " ++ prefix ++ " " ++ test;
   };
+  let members = E.module_items(graph);
+  let member = E.at(graph, ModuleEntry("M", E.label(index)), Int);
   [
     use([def], "B", field(folded)),
+    use([Module("M", members)], "Box", member),
+    use([Module("M", List.rev(members))], "Box", member),
     use([def], "Box", field(unrolled)),
     use([], "B", field(renamed)),
     use([def, alias], "Box", field(Var("Alias"))),
@@ -253,7 +257,14 @@ let same_entry = ({ graph, index, bad, _ } as sample) => {
       if (!one_mark_per_circle(graph, m)) {
         fail("expected one error on each circle");
       };
-      (errors, []);
+      /* A circle in a module is marked on a type definition and the
+         same circle in a product at a projection. [one_mark_per_circle]
+         has checked every location, kind and count. */
+      let kinds =
+        Id.Map.data(m)
+        |> List.concat_map(~f=Info.marks_of)
+        |> List.map(~f=Mark.Variants.to_name);
+      (kinds, []);
     } else {
       let expected = bad ? ["Boolean literal: ExpectationMismatch"] : [];
       if (!List.equal(String.equal, expected, errors)) {
@@ -273,7 +284,16 @@ let same_entry = ({ graph, index, bad, _ } as sample) => {
       (errors, payloads);
     };
   };
-  let results = List.map(programs(sample), ~f=inspect);
+  /* Always compare the tuple and the module. Rotate the other spellings
+     in quick runs. */
+  let ways = programs(sample);
+  let more =
+    QuickAndSlow.share(
+      ~quick=1,
+      ~key=List.hd_exn(ways),
+      List.drop(ways, 2),
+    );
+  let results = List.map(List.take(ways, 2) @ more, ~f=inspect);
   let (errors, _) = List.hd_exn(results);
   List.for_all(results, ~f=((other, _)) =>
     List.equal(String.equal, errors, other)
@@ -348,7 +368,7 @@ let uses_argument = ((graph: E.t, index) as case) => {
   QuickAndSlow.reach(matters ? used : unused);
   let (ctx, ty) =
     Test_Statics_TypeLoops.annotation(arguments_program(case));
-  switch (Typ.head(ctx, ty).term) {
+  switch (Typ.written_term(Typ.head(ctx, ty))) {
   | Prod([Unlabeled(a), Unlabeled(b), Unlabeled(h), Unlabeled(other)]) =>
     Typ.equal_up_to_aliases(ctx, a, other)
     && Typ.equal_up_to_aliases(ctx, other, a)
@@ -483,7 +503,7 @@ let same_error = ((_, _, _, meet) as sample) => {
 let tests = (
   "Statics.EntrySpellings",
   QuickAndSlow.law(
-    ~quick=6,
+    ~quick=1,
     ~count=250,
     ~aims=[accepted, rejected, circular, growing, self, mutual],
     "spelling_an_entry_preserves_its_type_errors_and_result",
