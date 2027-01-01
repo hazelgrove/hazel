@@ -30,8 +30,7 @@ let unzip = (~direction: Direction.t=Right, seg: Segment.t): t => {
   refractors: Refractor.init,
 };
 
-/* caret-to-start via a single structural rebuild: preserves refractors and
-   avoids Move.to_start's slow per-token walk (too slow for many editors). */
+/* Put the caret before the zipped source, clearing the selection. */
 let caret_to_start = (z: t): t => {
   ...unzip(~direction=Left, zip(z)),
   refractors: z.refractors,

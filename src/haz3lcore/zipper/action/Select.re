@@ -803,19 +803,105 @@ let to_point =
   );
 };
 
-let to_extreme = (d: Direction.t, z: t): t =>
-  z
-  |> OptUtil.replace(
-       Zipper.extend((step, z) =>
-         Some(Zipper.do_to_extreme(by_token(step, d), z))
+/* The pieces before and after the caret, out of every tile around it: what
+   stepping out of each one a shard at a time leaves on the two sides. */
+let out_of_ancestors = ({ siblings, ancestors }: Relatives.t): Siblings.t =>
+  Siblings.concat([
+    siblings,
+    ...List.concat_map(ancestors, ~f=((ancestor, siblings)) =>
+         [Ancestor.disassemble(ancestor), siblings]
        ),
-     );
+  ]);
+
+/* Shrinking across an inner anchor keeps just its shard. Pop it
+   from the anchor side, returning the rest to the old focus side. */
+let release_to_anchor = (z: t) => {
+  let sel = z.selection;
+  let anchor =
+    sel.anchor_caret != Outer
+      ? Selection.pop(Selection.toggle_focus(sel)) : None;
+  let (selection, released) =
+    switch (anchor) {
+    | Some((p, rest)) when Option.is_some(Piece.token_of(p)) => (
+        {
+          ...Selection.toggle_focus(sel),
+          smart_rounded: Selection.is_one_token(sel) && sel.smart_rounded,
+          content: [p],
+        },
+        rest.content,
+      )
+    | None
+    | Some(_) => (
+        Selection.mk(~mode=sel.mode, ~focus=sel.focus, []),
+        sel.content,
+      )
+    };
+  let relatives =
+    List.is_empty(released)
+      ? z.relatives
+      : z.relatives
+        |> Relatives.prepend(sel.focus, released)
+        |> Relatives.reassemble;
+  {
+    ...z,
+    selection,
+    relatives,
+  };
+};
+
+/* Like Zipper.extend, rejoin once after taking the whole side. */
+let extend_side = (d: Direction.t, z: t) => {
+  let (l, r) = out_of_ancestors(z.relatives);
+  let (side, siblings) = d == Left ? (l, ([], r)) : (r, (l, []));
+  if (List.is_empty(side)) {
+    z;
+  } else {
+    let sel = z.selection;
+    let content = d == Left ? side @ sel.content : sel.content @ side;
+    {
+      ...z,
+      selection: {
+        ...sel,
+        focus: d,
+        content: Segment.reassemble(content),
+      },
+      relatives: {
+        siblings: Siblings.reassemble(siblings),
+        ancestors: [],
+      },
+    };
+  };
+};
+
+/* Let local handle an inner focus once, then extend from the anchor. */
+let to_extreme = (d: Direction.t, z: t) => {
+  let outer = z.caret == Outer ? Some(z) : local(ByToken, d, z);
+  switch (outer) {
+  | None => z
+  | Some(z) =>
+    let growing = Selection.is_empty(z.selection) || z.selection.focus == d;
+    extend_side(d, growing ? z : release_to_anchor(z));
+  };
+};
 
 let to_start: t => t = to_extreme(Left);
 
 let to_end: t => t = to_extreme(Right);
 
-let all = (z: t): t => z |> Move.unselect_at_focus |> Move.to_start |> to_end;
+/* As extending from the start to the end, but put the pieces back together
+   once. Growing the selection a token at a time reassembles every prefix.
+   Unselect first to join any shards split by a selection. That leaves apart
+   those of unfinished forms outside of the one the caret is in. */
+let all = (z: t): t =>
+  switch (Zipper.unselect_and_zip(z)) {
+  /* Without a first step the walk leaves the focus where it was. */
+  | [] => z
+  | [_, ..._] as content => {
+      ...Zipper.unzip([]),
+      selection: Selection.mk(~focus=Right, Segment.reassemble(content)),
+      refractors: z.refractors,
+    }
+  };
 
 let by_linebreak = (step: step, d: Direction.t, z: t): option(t) =>
   Zipper.do_until_text_linebreak(
