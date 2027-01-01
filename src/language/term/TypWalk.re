@@ -211,6 +211,8 @@ let map_value_path = (~written=false, ~in_type=Fn.id, f, path) => {
     | Prod(_)
     | Path(Call(_)) =>
       ObjectTable.find_or_add(Lazy.force(shared), p, () => f(below, p))
+    /* Memoization only shares work. Every other node gets the very same visit
+       directly. */
     | _ => f(below, p)
     }
   and below = (p: t) => {
