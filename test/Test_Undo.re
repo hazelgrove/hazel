@@ -637,7 +637,8 @@ let tests = (
         Exn.protect(
           ~finally=WorkerClient.cancel,
           ~f=() => {
-            let edited = calculate(apply(mk_model(), insert("7")));
+            let initial = mk_model();
+            let edited = calculate(apply(initial, insert("7")));
             let scratch = request_id();
             let docs =
               apply(
@@ -665,6 +666,26 @@ let tests = (
             check(string, "restored code", "7", text_of(restored));
             let _ = calculate(restored);
             check(int, "one request", resumed, request_id());
+
+            /* Reopening Scratch queues a request for the pre-redo text.
+               Its reply must not land on the redone program either. */
+            let reopened =
+              apply(docs, Editors(SwitchMode(Scratch))) |> calculate;
+            check(
+              string,
+              "before redo",
+              text_of(initial),
+              text_of(reopened),
+            );
+            let _ = request_id();
+            let redone = apply(reopened, redo);
+            check(
+              bool,
+              "drop the outgoing Scratch request too",
+              true,
+              Option.is_none(WorkerClient.latest_request^),
+            );
+            check(string, "redone code", "7", text_of(redone));
           },
         );
       }),

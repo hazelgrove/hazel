@@ -84,10 +84,9 @@ module Update = {
   let restore = (here: Model.snapshot, x: Updated.t(Model.entry), stack) => {
     let state = x.model.target.state;
     let target = other_end(here, x.model);
-    /* Scratch and Documentation deliver replies through the same action. */
-    if (!same_mode(here.state, state)) {
-      WorkerClient.cancel();
-    };
+    /* Even the same editor can have a request for different code, for
+       example after leaving its mode and returning before Redo. */
+    WorkerClient.cancel();
     Haz3lcore.FocusEffect.restore(x.model.target.focus);
     SampleAnchor.restore_focus();
     Editors.Store.save_left(~from=here.state.editors, state.editors);
