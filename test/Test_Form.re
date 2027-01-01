@@ -42,6 +42,7 @@ let tests = (
         testable(Fmt.(list(string)), List.equal(String.equal)),
         "form labels that are prefixes of another form's label",
         [
+          "import in -> import",
           "let = -> let",
           "let = in -> let",
           "let = in -> let =",

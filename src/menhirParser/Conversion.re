@@ -359,14 +359,17 @@ module rec Exp: {
     | Dot(e1, e2) =>
       let many = ls =>
         IndicatedG.Label.many(List.map(ls, ~f=label_of_menhir_ast));
-      let label =
-        switch (e2) {
+      /* A singleton tuple is transparent here too. Only parentheses
+         introduce a nonempty label list. */
+      let rec dot_label = (e: AST.exp) =>
+        switch (e) {
+        | TupleExp([entry]) => dot_label(entry)
         | TupleExp([]) => many([])
         | ParenExp(TupleExp([_, ..._] as ls)) => many(ls)
         | ParenExp(l) => many([l])
-        | _ => label_of_menhir_ast(e2)
+        | _ => label_of_menhir_ast(e)
         };
-      dot(of_menhir_ast(e1), label);
+      dot(of_menhir_ast(e1), dot_label(e2));
     | Let(p, e1, e2) =>
       let_(Pat.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
     | Theorem(p, e1, e2) =>
