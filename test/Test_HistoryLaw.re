@@ -318,7 +318,7 @@ module Fold = {
      its printed text and both history stacks. */
   let preview = (id, before) => {
     let was = FoldProj.Preview.is_open(id);
-    let focused = edit(before, Project(Focus(0, Fold, None)));
+    let focused = edit(before, CodeEditable.View.press_fold(id));
     let after = click(~double=false, id, focused);
 
     if (Bool.equal(was, FoldProj.Preview.is_open(id))
@@ -395,20 +395,75 @@ module Fold = {
       QCheck.Gen.(pair(programs, int_range(2, 6))),
     );
 
-  let tests =
-    QuickAndSlow.law(
-      ~quick=3,
-      ~count=60,
-      ~slow_cases=cases(QCheck_Util.gen_program(~stuck=true)),
-      "Fold previews preserve code and history, undo reverses removal",
-      cases(
-        QCheck_Util.gen_program_sized(
-          ~stuck=true,
-          QCheck.Gen.int_range(1, 3),
-        ),
-      ),
-      holds,
+  /* Pressing a fold in a read-only CodeSelectable editor must move the
+     caret onto the fold so a drag selects from the fold, not the old caret. */
+  let read_only_drag =
+    Alcotest.test_case(
+      "Pressing a fold in CodeSelectable anchors drag selection at the fold",
+      `Quick,
+      () => {
+        let settings = Globals.Model.init().settings;
+        let z =
+          PersistentZipper.parse_text(
+            ~source="read_only_drag",
+            ~root=Exp,
+            "(1, ^^fold(2 + 3))",
+          )
+          |> Option.value_exn;
+        let model = CodeSelectable.Model.mk(Editor.Model.mk(z, ~root=Exp));
+        let outer = List.hd_exn(model.editor.syntax.projector_list);
+        let action =
+          CodeSelectable.Update.convert_action(
+            Perform(CodeEditable.View.press_fold(outer)),
+          );
+        Alcotest.(check(bool))(
+          "CodeSelectable accepts fold press action",
+          true,
+          Option.is_some(action),
+        );
+        let after_press =
+          CodeSelectable.Update.update(
+            ~settings,
+            Option.value_exn(action),
+            model,
+          ).
+            model;
+        let after_drag =
+          CodeSelectable.Update.update(
+            ~settings,
+            Select(Resize(Local(Right, ByChar))),
+            after_press,
+          ).
+            model;
+        let selected =
+          Printer.of_segment(
+            ~holes="",
+            ~concave_holes="",
+            after_drag.editor.state.zipper.selection.content,
+          );
+        Alcotest.(check(string))(
+          "drag from fold selects the fold, not earlier tokens",
+          "^^fold(2 + 3)",
+          selected,
+        );
+      },
     );
+
+  let tests =
+    [read_only_drag]
+    @ QuickAndSlow.law(
+        ~quick=3,
+        ~count=60,
+        ~slow_cases=cases(QCheck_Util.gen_program(~stuck=true)),
+        "Fold previews preserve code and history, undo reverses removal",
+        cases(
+          QCheck_Util.gen_program_sized(
+            ~stuck=true,
+            QCheck.Gen.int_range(1, 3),
+          ),
+        ),
+        holds,
+      );
 };
 
 let tests = (

@@ -67,6 +67,7 @@ module View: {
       ) =>
       unit;
   };
+  let press_fold: Util.Id.t => Haz3lcore.Action.t;
   let release_fold:
     (~editable: bool, ~double: bool, list(Util.Id.t)) =>
     option(Haz3lcore.Action.t);

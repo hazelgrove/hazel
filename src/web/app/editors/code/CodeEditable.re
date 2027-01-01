@@ -536,6 +536,8 @@ module View = {
   let pressed_fold = ref([]);
   let last_fold = ref([]);
 
+  let press_fold = (outer: Id.t): Action.t => Move(Goal(TileId(outer)));
+
   let release_fold = (~editable, ~double, path) =>
     switch (List.last(path)) {
     | None => None
@@ -1191,17 +1193,9 @@ module View = {
         switch (path, click_count mod 3 + 1) {
         | ([outer, ..._], _) =>
           PointerCapture.set(mouse.current_target, pointer_id);
-          let index =
-            List.findi(model.editor.syntax.projector_list, ~f=(_, id) =>
-              Id.equal(id, outer)
-            );
           Effect.Many([
             signal(MakeActive),
-            switch (index) {
-            | Some((idx, _)) =>
-              inject(Perform(Project(Focus(idx, Fold, None))))
-            | None => Effect.Ignore
-            },
+            inject(Perform(press_fold(outer))),
           ]);
         | ([], 1) =>
           /* prepare to drag if the mouse moves */
