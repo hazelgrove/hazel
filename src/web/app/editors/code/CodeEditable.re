@@ -77,6 +77,7 @@ module Update = {
     | Reparse
     | Buffer(_)
     | Paste(_)
+    | ToggleExplicables
     | Copy
     | Cut
     | Move(_)
@@ -101,6 +102,7 @@ module Update = {
     switch (action) {
     | Probe(ToggleManual | ToggleAuto | ToggleStatics | StepInto(_) | Pin(_))
     | Introduce
+    | ToggleExplicables
     | Select(Term(Current) | Smart(_))
     | Move(Goal(BindingSiteOfIndicatedVar))
     | Buffer(Set(TyDi)) => true
@@ -158,6 +160,7 @@ module Update = {
              | Put_down
              | Buffer(Set(_) | Accept | Clear)
              | Paste(_)
+             | ToggleExplicables
              | Copy
              | Cut
              | Reparse
@@ -550,6 +553,19 @@ module View = {
         ~font_metrics=globals.live.font_metrics,
         z,
       ),
+      Explicables.hidden(z, info_map)
+        ? Node.span(
+            ~attrs=[
+              Attr.classes(["insertion-available"]),
+              Attr.create("title", "F8 shows what Hazel inserted"),
+              DecUtil.position(
+                ~font_metrics=globals.live.font_metrics,
+                Zipper.Caret.point(syntax.measured, z),
+              ),
+            ],
+            [Node.text("⋮")],
+          )
+        : Node.none,
       Arms.Indicated.term(
         ~refine_sort=
           (id, mold_out) =>

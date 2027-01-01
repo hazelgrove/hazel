@@ -614,6 +614,7 @@ module Local = {
         : {
           ...Zipper.unzip(next),
           refractors: z.refractors,
+          inserted: z.inserted,
         };
     };
 

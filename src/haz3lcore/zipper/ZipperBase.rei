@@ -10,6 +10,8 @@ type t = {
   relatives: Relatives.t,
   caret,
   refractors: Refractor.t,
+  [@sexp.default []] [@sexp_drop_default.sexp] [@yojson.default []]
+  inserted: list(Inserted.t),
 };
 let update_refractors: (t, Refractor.t => Refractor.t) => t;
 let update_manuals:

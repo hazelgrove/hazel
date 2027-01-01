@@ -154,25 +154,25 @@ let rec seek = (found: t => bool, z: t): option(t) =>
 /* Whether a caret stands where the one of [before] did: beside the same
    piece or, inside a closing word as in `th|en`, at the end of the same
    child. The word is then part of the tile around the caret. */
-let same_place = (~before: t, ~caret_init: Caret.t): (t => bool) => {
-  let beside = (d, p, z: t) =>
-    Option.exists(Siblings.neighbor(d, z.relatives.siblings), ~f=q =>
-      Id.equal(Piece.id(p), Piece.id(q))
-    );
+let same_place = (~before: t, ~caret_init: Caret.t): (t => option(t)) => {
+  /* The common case has a surviving neighbor. Use the same direct jump as
+     focus, without walking through every token before a gray group. */
+  let beside = (side, p, z) =>
+    Move.jump_to_side_of_id(side, z, Piece.id(p));
   switch (before.relatives.siblings, before.relatives.ancestors, caret_init) {
-  | ((_, [p, ..._]), _, _) => beside(Right, p)
-  | ((_, []), [(anc, _), ..._], Inner(_)) => (
-      z =>
-        switch (z.relatives) {
-        | { siblings: (_, []), ancestors: [(a, _), ..._] } =>
-          Id.equal(a.id, anc.id)
-          && List.equal(Int.equal, fst(a.shards), fst(anc.shards))
-        | { siblings: (_, [_, ..._]), _ }
-        | { ancestors: [], _ } => false
-        }
+  | ((_, [p, ..._]), _, _) => beside(Left, p)
+  | ((_, []), [(anc, _), ..._], Inner(_)) =>
+    seek(z =>
+      switch (z.relatives) {
+      | { siblings: (_, []), ancestors: [(a, _), ..._] } =>
+        Id.equal(a.id, anc.id)
+        && List.equal(Int.equal, fst(a.shards), fst(anc.shards))
+      | { siblings: (_, [_, ..._]), _ }
+      | { ancestors: [], _ } => false
+      }
     )
-  | (([_, ..._] as l, []), _, _) => beside(Left, List.last_exn(l))
-  | (([], []), _, _) => (_ => false)
+  | (([_, ..._] as l, []), _, _) => beside(Right, List.last_exn(l))
+  | (([], []), _, _) => (_ => None)
   };
 };
 
@@ -185,11 +185,11 @@ let reposition_cursor =
       z: t,
       ~predecessor_ids: Id.Map.t(unit),
       ~ancestor_ids: list((Id.t, option(int), int)),
-      ~found: t => bool,
+      ~found: t => option(t),
       ~caret_init: Caret.t,
     )
     : Zipper.t =>
-  switch (seek(found, z)) {
+  switch (found(z)) {
   | Some(z) => {
       ...z,
       caret: caret_init,
@@ -234,6 +234,7 @@ let try_transform =
   let z = {
     ...z,
     refractors,
+    inserted: before.inserted,
   };
 
   let reposition = () =>
@@ -255,3 +256,44 @@ let try_transform =
 
 let transform = (z, f) =>
   try_transform(z, seg => Some(f(seg))) |> Option.value_exn;
+
+/* A removed tile takes the whole level containing the caret with it.
+   Collapse that position to the outer edge before restoring by neighbors. */
+let leave_removed = (groups, z: Zipper.t) => {
+  let inside = (g: Inserted.t) => {
+    let ids = Inserted.ids([g]);
+    List.exists(z.relatives.ancestors, ~f=((a: Ancestor.t, _)) =>
+      Id.Set.mem(ids, a.id)
+    );
+  };
+  switch (
+    Selection.is_empty(z.selection) ? List.find(groups, ~f=inside) : None
+  ) {
+  | None => z
+  | Some(g) =>
+    Move.jump_to_side_of_id(Right, z, Piece.id(List.last_exn(g.text)))
+    |> Option.value(~default=z)
+  };
+};
+
+/* Project onto the source using the same caret and selection restoration as
+   layout changes. A suggestion in the selection is temporary too. */
+let without_insertions = (groups, z: Zipper.t) =>
+  switch (groups) {
+  | [] => z
+  | _ =>
+    let inserted =
+      List.filter(z.inserted, ~f=g =>
+        !List.mem(groups, g, ~equal=phys_equal)
+      );
+    {
+      ...
+        transform(
+          leave_removed(groups, Zipper.clear_buffer(z)),
+          Inserted.erase(groups),
+        ),
+      inserted,
+    };
+  };
+
+let source = (z: Zipper.t) => without_insertions(z.inserted, z);

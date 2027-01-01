@@ -38,7 +38,9 @@ module Model = {
      completion that was not accepted stays behind. */
   let refresh_ids = (model: t): t =>
     mk(
-      Zipper.refresh_ids(Buffer.buffer_clear(model.state.zipper)),
+      Zipper.refresh_ids(
+        CaretPreserving.source(Buffer.buffer_clear(model.state.zipper)),
+      ),
       ~root=model.root,
     );
 
@@ -191,7 +193,7 @@ module Update = {
         ...state,
         zipper,
       },
-      syntax,
+      syntax: a == ToggleExplicables ? CachedSyntax.mark_old(syntax) : syntax,
       pending_edit: Action.is_edit(a),
     };
   };
@@ -210,6 +212,26 @@ module Update = {
        Only a fresh edit in this editor should request a suggestion or
        move the probe cursor to the indicated term. */
     let edited_here = pending_edit && is_edited;
+    let (state, syntax) =
+      if (!List.is_empty(state.zipper.inserted)
+          && Option.is_none(statics.catch_up)
+          && (
+            is_edited || !phys_equal(syntax.shape_info_map, statics.info_map)
+          )) {
+        let zipper =
+          Explicables.refresh(state.zipper, statics.info_map, ~root);
+        phys_equal(zipper, state.zipper)
+          ? (state, syntax)
+          : (
+            {
+              ...state,
+              zipper,
+            },
+            CachedSyntax.mark_old(syntax),
+          );
+      } else {
+        (state, syntax);
+      };
     let zipper =
       if (edited_here && settings.assist && settings.statics) {
         Buffer.set_tydi_buffer(

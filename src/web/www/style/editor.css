@@ -669,3 +669,17 @@ svg:has(.child-line) {
   white-space: pre;
   opacity: 0.45;
 }
+
+/* The token has its usual size, including inside a selected range. */
+.code .inserted .token {
+  color: var(--text-muted);
+  filter: grayscale(1);
+}
+.code-deco .insertion-available {
+  position: absolute;
+  transform: translate(-50%, -45%);
+  text-align: center;
+  color: var(--text-muted);
+  font-weight: bold;
+  pointer-events: none;
+}

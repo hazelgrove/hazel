@@ -1975,6 +1975,7 @@ let gen_actions = (~size) => {
    matching closer and a key can replace the same selected text. */
 let must_preserve_probes = (before: Zipper.t, a: Action.t) =>
   switch (a) {
+  | ToggleExplicables
   | Copy
   | Move(_)
   | Format(_)

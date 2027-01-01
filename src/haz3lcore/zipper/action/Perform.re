@@ -310,6 +310,7 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
     let z = {
       ...Zipper.unzip(~direction=Left, segment),
       refractors: z.refractors,
+      inserted: z.inserted,
     };
     let z =
       Move.to_point(~measured, ~goal=shift(anchor), z)
@@ -376,6 +377,7 @@ let resolve =
     (Paste(clipboard), z);
   | Reparse
   | Buffer(_)
+  | ToggleExplicables
   | Copy
   | Cut
   | Project(_)
@@ -465,6 +467,8 @@ let act =
   | Cut =>
     /* System clipboard handling is done in Page.view handlers. */
     destruct(Local(Left, ByChar))
+  | ToggleExplicables =>
+    ok(Explicables.toggle(z, statics.info_map, syntax.term_data))
   | Copy =>
     /* System clipboard handling itself is done in Page.view handlers.
      * This doesn't change state but is included here for logging purposes */
@@ -865,6 +869,7 @@ let reformat =
     (z => z |> completed |> LocalReformat.go_region(~before_pieces));
   | Introduce
   | Reparse
+  | ToggleExplicables
   | Copy
   | Format(_)
   | AdjustIndent(_)
@@ -910,6 +915,7 @@ let settle =
     Settle.go(~was, ~settled=fst(z.relatives.siblings), z, ~root) |> trigger
   | Reparse
   | Buffer(_)
+  | ToggleExplicables
   | Copy
   | Cut
   | Project(_)
@@ -950,6 +956,7 @@ let settle =
           | Reparse
           | Buffer(_)
           | Paste(_)
+          | ToggleExplicables
           | Copy
           | Project(_)
           | Move(_)
@@ -982,6 +989,7 @@ let settle =
     | Reparse
     | Buffer(_)
     | Paste(_)
+    | ToggleExplicables
     | Copy
     | Project(_)
     | Move(_)
@@ -998,9 +1006,39 @@ let settle =
 };
 
 let go =
-    (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
+    (
+      ~settings: Language.CoreSettings.t,
+      ~statics: CachedStatics.t,
+      ~syntax: CachedSyntax.t,
+      ~root,
+      a: Action.t,
+      state,
+    )
     : Action.Result.t(Zipper.t) => {
   let (a, z) = resolve(~settings, ~root, a, state.zipper);
+  /* Operations that rewrite or wrap the source must never take the
+     temporary pieces into the rewritten text or a projector. */
+  let (z, syntax, was) =
+    switch (a, z.inserted) {
+    | (
+        Format(_) | Reparse | Structural(_) | ToggleLineComment |
+        Project(SetIndicated(_) | RemoveIndicated | SetSyntax(_)),
+        [_, ..._],
+      ) =>
+      let z = CaretPreserving.source(z);
+      (
+        z,
+        CachedSyntax.mk(
+          ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
+          ~info_map=statics.info_map,
+          ~dyn_map=syntax.shape_dyn_map,
+          ~elaborated=Some(statics.elaborated),
+          z,
+        ),
+        z,
+      );
+    | _ => (z, syntax, state.zipper)
+    };
   let reformat = reformat(~settings, a, z);
   act(
     ~settings,
@@ -1013,8 +1051,9 @@ let go =
       zipper: z,
     },
   )
-  |> Result.map(~f=((z', grout_id)) =>
-       settle(~grout_id, ~statics, ~was=state.zipper, ~root, a, z')
-       |> reformat
-     );
+  |> Result.map(~f=((z', grout_id)) => {
+       let settled =
+         settle(~grout_id, ~statics, ~was, ~root, a, z') |> reformat;
+       Action.is_edit(a) ? Explicables.after_edit(z, settled) : settled;
+     });
 };

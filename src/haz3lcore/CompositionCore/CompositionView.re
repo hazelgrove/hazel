@@ -168,7 +168,7 @@ module Local = {
           agent_context: AgentContext.Model.t,
         )
         : Zipper.t => {
-      let z = editor.state.zipper;
+      let z = CaretPreserving.source(editor.state.zipper);
       /* callers that already hold this program's statics pass them: a
          fresh run here was most of a tool call's cost */
       let info_map =

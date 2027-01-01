@@ -44,6 +44,7 @@ module Update = {
         AdjustIndent(_, _) |
         ApplyCompletion(_) |
         Introduce |
+        ToggleExplicables |
         ToggleLineComment,
       )
     | DebugConsole(_)

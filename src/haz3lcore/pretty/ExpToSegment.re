@@ -6872,3 +6872,35 @@ let exp_to_segment =
     (~already_paren=false, ~settings: Settings.t, ~ctx: Ctx.t, exp: Exp.t)
     : Segment.t =>
   any_to_segment(~already_paren, ~settings, ~ctx, Exp(exp));
+
+/* The left part of a labeled entry, without reprinting the user's value. */
+let label_prefix = (sort, name) => {
+  let settings = Settings.editable(~inline=true);
+  let label =
+    label_to_seg(~settings, IdTagged.fresh(Label(name): Label.term));
+  labeled_segment(~secondary=settings.secondary, sort, Id.mk(), label, []);
+};
+
+/* Print an application in its scope, keeping just the postfix on a fresh
+   variable. No ids from the type (possibly another term in scope) survive. */
+let type_arguments = (~ctx, args) => {
+  let settings = {
+    ...Settings.editable(~inline=true),
+    hole_tiles: true,
+  };
+  let application = Exp.fresh(TypAp(Exp.fresh(Var("f")), args));
+  switch (List.last(exp_to_segment(~ctx, ~settings, application))) {
+  | Some(Tile({ form: Compound(ApExpTyp), children: [ts], _ } as t)) =>
+    let ts =
+      ts |> Segment.trim_secondary(Left) |> Segment.trim_secondary(Right);
+    fst(
+      Segment.IDs.replace([
+        Piece.Tile({
+          ...t,
+          children: [ts],
+        }),
+      ]),
+    );
+  | _ => []
+  };
+};
