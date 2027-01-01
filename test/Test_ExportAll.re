@@ -324,6 +324,7 @@ let incompatible_import =
       switch (current) {
       | `Assoc(fields) =>
         List.Assoc.find_exn(fields, "data", ~equal=String.equal)
+      /* Only a JSON object can hold the named data field, regardless of future forms. */
       | _ => fail("expected an export envelope")
       };
     let files = [

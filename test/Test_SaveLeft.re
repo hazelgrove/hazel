@@ -1753,7 +1753,8 @@ let old_theorem =
     let exercise =
       switch (spec) {
       | Theorem(s) => TheoremExerciseMode.Model.of_spec(s)
-      | _ => fail("expected theorem")
+      | Code(_)
+      | Derivation(_) => fail("expected theorem")
       };
     let untouched = ExercisesMode.Model.persist_exercise(Theorem(exercise));
     let data =
@@ -1806,7 +1807,8 @@ let old_theorem =
         )
       ) {
       | PTheorem(t) => t.title
-      | _ => fail("expected theorem")
+      | PCode(_)
+      | PDerivation(_) => fail("expected theorem")
       };
     check(option(string), "versioned local entry", Some(mark), title());
     let raw =
