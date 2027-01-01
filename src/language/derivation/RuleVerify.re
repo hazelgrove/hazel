@@ -114,10 +114,36 @@ let fillable_ctx =
   && fits_in(required, ctx1);
 };
 
+/* What two matching hypotheses say together. */
+let fill_hypothesis = (p: Drv.Exp.t, q: Drv.Exp.t): Drv.Exp.t => {
+  let subject = (e, e') => is_complete(e) ? e : e';
+  if (is_complete(p)) {
+    p;
+  } else if (is_complete(q)) {
+    q;
+  } else {
+    switch (p.term, q.term) {
+    | (HasType(e, t), HasType(e', t')) =>
+      HasType(subject(e, e'), Drv.Typ.fill(t, t')) |> Drv.Exp.fresh
+    | (Syn(e, t), Syn(e', t')) =>
+      Syn(subject(e, e'), Drv.Typ.fill(t, t')) |> Drv.Exp.fresh
+    | (Ana(e, t), Ana(e', t')) =>
+      Ana(subject(e, e'), Drv.Typ.fill(t, t')) |> Drv.Exp.fresh
+    /* Only typing assumptions need filling: a binder replaces them by
+       their key. For any other form, one of the two is a sound choice, as
+       it only leaves more open. */
+    | _ => p
+    };
+  };
+};
+
 /* A slot represents one hypothesis of the common set. Record which
    contexts already supply it. A whole blank can supply any missing slot,
-   but a structured hypothesis must agree with every member of its slot. */
-let common_slots = (contexts, required) => {
+   but a structured hypothesis must agree with every member of its slot.
+   The result has each common set, and None for each dead end, so that a
+   caller can bound the search. */
+let common_fillings =
+    (contexts, required): Sequence.t(option(list(Drv.Exp.t))) => {
   let blank = p => DrvTerm.Any.is_hole(Exp(p));
   let blanks = List.map(contexts, ~f=List.count(~f=blank));
   let slots =
@@ -140,73 +166,94 @@ let common_slots = (contexts, required) => {
   /* Each remaining entry, including a whole blank, can supply at most
      one missing slot. Check the current context before trying another
      assignment, even if it still has structured entries left. */
-  let covered = (slots, remaining) =>
-    List.for_alli(blanks, ~f=(i, n) =>
-      List.count(slots, ~f=((_, seen)) =>
-        !List.mem(seen, i, ~equal=Int.equal)
-      )
-      <= n
+  let spare = (slots, remaining) =>
+    List.mapi(blanks, ~f=(i, n) =>
+      n
       + List.count(remaining, ~f=((j, _)) => Int.equal(i, j))
-    );
-  let rec place = (slots, remaining) =>
+      - List.count(slots, ~f=((_, seen)) =>
+          !List.mem(seen, i, ~equal=Int.equal)
+        )
+    )
+    |> List.min_elt(~compare=Int.compare)
+    |> Option.value(~default=0);
+  let rec place = (slots, remaining) => {
+    let spare = spare(slots, remaining);
     switch (remaining) {
-    | [] => covered(slots, [])
+    | _ when spare < 0 => Sequence.singleton(None)
+    | [] =>
+      /* Blanks left over everywhere can be more hypotheses, or repeat. */
+      let known =
+        List.map(slots, ~f=((members, _)) =>
+          List.reduce_exn(members, ~f=fill_hypothesis)
+        );
+      Sequence.range(0, spare, ~stop=`inclusive)
+      |> Sequence.map(~f=n =>
+           Some(
+             known @ List.init(n, ~f=_ => Drv.Exp.fresh(Hole(EmptyHole))),
+           )
+         );
     | [(i, p), ...rest] =>
-      let rec choose = (before, after) =>
-        switch (after) {
-        | [] =>
-          List.for_all(contexts, ~f=ctx =>
-            List.length(slots) < List.length(ctx)
-          )
-          && place([([p], [i]), ...slots], rest)
-        | [(members, seen) as slot, ...others] =>
-          List.for_all(members, ~f=Drv.Exp.eq(~skip_hole=true, p))
-          && place(
-               [
-                 ([p, ...members], [i, ...seen]),
-                 ...List.rev_append(before, others),
-               ],
-               rest,
-             )
-          || choose([slot, ...before], others)
-        };
-      covered(slots, remaining) && choose([], slots);
+      let join = (j, (members, seen)) =>
+        List.for_all(members, ~f=Drv.Exp.eq(~skip_hole=true, p))
+          ? Some(
+              List.mapi(slots, ~f=(k, slot) =>
+                Int.equal(j, k) ? ([p, ...members], [i, ...seen]) : slot
+              ),
+            )
+          : None;
+      let separate =
+        List.for_all(contexts, ~f=ctx =>
+          List.length(slots) < List.length(ctx)
+        )
+          ? [[([p], [i]), ...slots]] : [];
+      Sequence.of_list(List.filter_mapi(slots, ~f=join) @ separate)
+      |> Sequence.concat_map(~f=slots => place(slots, rest));
     };
-  /* The matching precheck already covers every required hypothesis.
-     If the remaining entries can all duplicate one of them, no new
-     slot is needed and there is no reason to enumerate assignments. */
-  List.for_all(partial, ~f=((_, p)) =>
-    List.exists(required, ~f=Drv.Exp.eq(~skip_hole=true, p))
-  )
-  || place(slots, partial);
+  };
+  place(slots, partial);
 };
+
+let concrete_contexts = (group: list(specced)) =>
+  List.filter_map(
+    group,
+    ~f=
+      fun
+      | (_, Exp({ term: Ctx(ctx), _ })) as matched => Some((matched, ctx))
+      /* Only concrete context lists constrain the available slots. */
+      | _ => None,
+  );
+let required_in = contexts =>
+  List.concat_map(contexts, ~f=List.filter(~f=is_complete)) |> distinct;
 
 /* With three or more incomplete occurrences, different pairs can use
    the same blank for different hypotheses. Check the whole group. */
-let conflicting_context = (group: list(specced)) => {
-  let contexts =
-    List.filter_map(
-      group,
-      ~f=
-        fun
-        | (_, Exp({ term: Ctx(ctx), _ })) as matched => Some((matched, ctx))
-        /* Only concrete context lists constrain the available slots. */
-        | _ => None,
-    );
-  switch (contexts) {
-  | [(matched, _), _, _, ..._] =>
+let conflicting_context = (group: list(specced)) =>
+  switch (concrete_contexts(group)) {
+  | [(matched, _), _, _, ..._] as contexts =>
     let contexts = List.map(contexts, ~f=snd);
-    let required =
-      List.concat_map(contexts, ~f=List.filter(~f=is_complete)) |> distinct;
+    let required = required_in(contexts);
     let fits = Drv.Exp.eq(~skip_hole=true);
+    /* If the other entries can all duplicate a required hypothesis, no
+       new slot is needed and there is no reason to try assignments. */
+    let duplicates =
+      List.for_all(contexts, ~f=ctx =>
+        List.for_all(ctx, ~f=p =>
+          DrvTerm.Any.is_hole(Exp(p)) || List.exists(required, ~f=fits(p))
+        )
+      );
     List.for_all(contexts, ~f=each_has_own(~fits, required))
-    && common_slots(contexts, required)
+    && (
+      duplicates
+      || Sequence.exists(
+           common_fillings(contexts, required),
+           ~f=Option.is_some,
+         )
+    )
       ? None : Some(FailMatch(matched));
   | []
   | [_]
   | [_, _] => None
   };
-};
 
 let agree_ctx = (~skip_hole, ~added, a, b) =>
   skip_hole ? fillable_ctx(~added, a, b) : Drv.Exp.eq_ctx(a, b);
@@ -662,24 +709,72 @@ let rec check_test =
   };
 };
 
-/* A blank binder or annotation can interrupt EqCtx before it reaches
-   the body. Retry these failures with blanks allowed, keeping the original
-   location for the editor when the body agrees. */
-let go_test = (map, test: test) =>
+/* What an extended context can read for an outer context that occurs
+   several times with blanks: each way to fill all occurrences alike. */
+let outer_fillings =
+    (matches: matches, map: map, test: test): Sequence.t(option(map)) =>
+  RuleFormula.get_symbols(test)
+  |> List.find_map(~f=s =>
+       switch (Map.find_multi(matches, s) |> concrete_contexts) {
+       | [((spec, Exp(syntax)), _), _, ..._] as contexts =>
+         let contexts = List.map(contexts, ~f=snd);
+         common_fillings(contexts, required_in(contexts))
+         |> Sequence.map(
+              ~f=
+                Option.map(~f=ctx =>
+                  Map.set(
+                    map,
+                    ~key=s,
+                    ~data=(
+                      spec,
+                      Exp({
+                        ...syntax,
+                        term: Ctx(ctx),
+                      }),
+                    ),
+                  )
+                ),
+            )
+         |> Option.some;
+       | []
+       | [_, ..._] => None
+       }
+     )
+  |> Option.value(~default=Sequence.empty);
+
+/* Finding a common filling can take exponential time. After this many
+   steps, the body need only agree with one occurrence. */
+let max_fillings = 10000;
+
+/* A blank can stop EqCtx before it reaches the body, or make the contexts
+   differ. Retry with blanks allowed, keeping the original location for the
+   editor when the body agrees with a filling of every outer occurrence. */
+let go_test = (~matches, map, test: test) => {
+  let fillable = check_test(~skip_hole=true, _, test);
+  let rec search = (steps, fillings, failure) =>
+    switch (Sequence.next(fillings)) {
+    | None => failure
+    | Some(_) when steps == 0 => None
+    | Some((None, rest)) => search(steps - 1, rest, failure)
+    | Some((Some(map), rest)) =>
+      switch (fillable(map)) {
+      | None => None
+      | Some(_) as failure => search(steps - 1, rest, failure)
+      }
+    };
   switch (check_test(~skip_hole=false, map, test), test.term) {
-  | (Some(NotEqual(_, _)) as mismatch, EqCtx(_))
-  | (
-      Some(FailUnbox((_, Pat({ term: Hole(_), _ })), Pat(Var))) as mismatch,
-      EqCtx(_),
-    ) =>
-    switch (check_test(~skip_hole=true, map, test)) {
-    | None => mismatch
-    | Some(_) as failure => failure
-    }
-  /* No other result interrupted a context extension at a blank binder
-     or annotation, so preserve the original outcome. */
+  | (Some(_) as original, EqCtx(_)) =>
+    let failure =
+      switch (fillable(map)) {
+      | None =>
+        search(max_fillings, outer_fillings(matches, map, test), None)
+      | Some(_) as failure => failure
+      };
+    Option.is_none(failure) ? original : failure;
+  /* Only EqCtx can compare incomplete inputs. */
   | (result, _) => result
   };
+};
 
 type res = list(failure);
 
@@ -757,7 +852,7 @@ let verify: (t, (Drv.Exp.t, list(Drv.Exp.t))) => res =
          );
     let failures =
       List.filter_map(tests, ~f=test =>
-        ready(test) ? go_test(map, test) : None
+        ready(test) ? go_test(~matches, map, test) : None
       );
     res @ List.rev(failures);
   };
