@@ -1015,6 +1015,8 @@ and arguments
       | (None, Entries(_)) =>
         switch (head_of(s, TupleEntry.value(e))) {
         | Prod({ entries, _ }) => arguments(s, ~leaf, ~tuple, entries, part)
+        /* Only a product supplies the field types needed to interpret the known
+           entries. */
         | _ => None
         }
       | _ => None
