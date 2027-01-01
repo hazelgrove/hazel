@@ -243,7 +243,8 @@ module Persist = {
         && String.equal(old.name, sp.name)
         && (
           switch (old.kind) {
-          | Code(code) => phys_equal(code.editor, editor)
+          | Code(code) =>
+            CellEditor.Model.same_persistence_inputs(code.editor, editor)
           | Drv(_) => false
           }
         );
