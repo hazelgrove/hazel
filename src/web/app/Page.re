@@ -564,19 +564,6 @@ module Update = {
     };
   };
 
-  /* A change of slide can remove the focused drawer during update,
-     a new result during calculate. In either case the browser loses
-     its focus when the drawer goes. Give it to the new editor. */
-  let clamp_selection = (selection, editors) => {
-    let active = Editors.Selection.clamp(~selection, editors);
-    switch (selection, active) {
-    | (Scratch(Cell(Result(_))), Scratch(Cell(MainEditor))) =>
-      Haz3lcore.FocusEffect.schedule_editor()
-    | _ => ()
-    };
-    active;
-  };
-
   let update = (~import_log, ~get_log_and, ~schedule_action, action, model) => {
     let* model =
       update_model(
@@ -590,7 +577,8 @@ module Update = {
        edit or slide switch may strand it. */
     let model = {
       ...model,
-      selection: clamp_selection(model.selection, model.editors),
+      selection:
+        Editors.Selection.clamp(~selection=model.selection, model.editors),
     };
     /* Synchronize after every update, including startup and mode changes.
        Only Probes lessons apply overrides; leaving restores user settings. */
@@ -644,13 +632,9 @@ module Update = {
           ~is_edited,
           model.editors,
         );
-      /* Only drawers can disappear during the calculation. */
+      /* A new result can remove the focused drawer. */
       let selection =
-        switch (model.selection) {
-        | Scratch(Cell(Result(_))) =>
-          clamp_selection(model.selection, editors)
-        | selection => selection
-        };
+        Editors.Selection.clamp(~selection=model.selection, editors);
       /* Compute cursor info against the POST-calculate editors: some modes
          (e.g. CodeExerciseMode, DerivationExerciseMode) only resync their
          stitched `cells` during calculate, not during update. Reading cursor

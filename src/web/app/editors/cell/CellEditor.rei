@@ -47,6 +47,8 @@ module Selection: {
   type t =
     | MainEditor
     | Result(EvalResult.Selection.t);
+  /** Return selection and keyboard focus to the source of a vanished drawer. */
+  let clamp: (~selection: t, ~proof_drawers: bool=?, option(Model.t)) => t;
   let get_cursor_info:
     (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
     Cursor.cursor(Update.t);

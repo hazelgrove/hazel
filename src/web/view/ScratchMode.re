@@ -1158,28 +1158,15 @@ module Selection = {
         Drv(DerivationExerciseMode.Selection.clamp(~selection=s, m))
       | Code(_) => selection
       }
-    /* A switch or a run can remove the selected drawer. */
-    | Cell(Result(ProbeSteps(span, _))) =>
-      switch (List.nth_exn(model.scratchpads, model.current).kind) {
-      | Code({ editor, _ })
-          when
-            Option.exists(editor.editor.editor.syntax.drawers.steps, ~f=d =>
-              Language.Sample.equal_span_ref(d.content, span)
-            ) => selection
-      | _ => Cell(MainEditor)
-      }
-    | Cell(Result(Theorems((id, _)))) =>
-      switch (List.nth_exn(model.scratchpads, model.current).kind) {
-      | Code({ editor, _ })
-          when
-            List.mem(
-              CellEditor.Model.mounted_proofs(editor),
-              id,
-              ~equal=Util.Id.equal,
-            ) => selection
-      | _ => Cell(MainEditor)
-      }
-    | Cell(_)
+    | Cell(s) =>
+      let cell =
+        switch (List.nth_exn(model.scratchpads, model.current).kind) {
+        | Code({ editor, _ }) => Some(editor)
+        | Drv(_) => None
+        };
+      Cell(
+        CellEditor.Selection.clamp(~selection=s, ~proof_drawers=true, cell),
+      );
     | TextBox => selection
     };
 

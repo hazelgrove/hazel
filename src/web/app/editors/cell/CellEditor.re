@@ -275,6 +275,36 @@ module Selection = {
     | MainEditor
     | Result(EvalResult.Selection.t);
 
+  /* A slide switch can remove a drawer during update, a new result
+     during calculate. Exercises can also show proofs outside drawers. */
+  let clamp = (~selection: t, ~proof_drawers=false, cell: option(Model.t)): t => {
+    let gone =
+      switch (selection) {
+      | Result(ProbeSteps(span, _)) =>
+        !
+          Option.exists(cell, ~f=m =>
+            Option.exists(m.editor.editor.syntax.drawers.steps, ~f=d =>
+              Language.Sample.equal_span_ref(d.content, span)
+            )
+          )
+      | Result(Theorems((id, _))) =>
+        proof_drawers
+        && !
+             Option.exists(cell, ~f=m =>
+               List.mem(Model.mounted_proofs(m), id, ~equal=Id.equal)
+             )
+      | MainEditor
+      | Result(Evaluation(_))
+      | Result(Stepper(_)) => false
+      };
+    if (gone) {
+      FocusEffect.schedule_editor();
+      MainEditor;
+    } else {
+      selection;
+    };
+  };
+
   let get_cursor_info =
       (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
       : cursor(Update.t) => {
