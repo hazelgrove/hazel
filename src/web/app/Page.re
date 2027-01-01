@@ -562,6 +562,19 @@ module Update = {
     };
   };
 
+  /* A change of slide can remove the focused drawer during update,
+     a new result during calculate. In either case the browser loses
+     its focus when the drawer goes. Give it to the new editor. */
+  let clamp_selection = (selection, editors) => {
+    let active = Editors.Selection.clamp(~selection, editors);
+    switch (selection, active) {
+    | (Scratch(Cell(Result(_))), Scratch(Cell(MainEditor))) =>
+      Haz3lcore.FocusEffect.schedule_editor()
+    | _ => ()
+    };
+    active;
+  };
+
   let update = (~import_log, ~get_log_and, ~schedule_action, action, model) => {
     let* model =
       update_model(
@@ -575,8 +588,7 @@ module Update = {
        edit or slide switch may strand it. */
     let model = {
       ...model,
-      selection:
-        Editors.Selection.clamp(~selection=model.selection, model.editors),
+      selection: clamp_selection(model.selection, model.editors),
     };
     /* Synchronize after every update, including startup and mode changes.
        Only Probes lessons apply overrides; leaving restores user settings. */
@@ -627,11 +639,19 @@ module Update = {
                   dynamics: false,
                 },
             ~autoprobe_mode=model.globals.settings.autoprobe_mode,
+            ~tail_probe=model.globals.settings.tail_probe,
             ~schedule_action=a => schedule_action(Editors(a)),
             ~is_edited,
             model.editors,
           )
         );
+      /* Only drawers can disappear during the calculation. */
+      let selection =
+        switch (model.selection) {
+        | Scratch(Cell(Result(_))) =>
+          clamp_selection(model.selection, editors)
+        | selection => selection
+        };
       /* Compute cursor info against the POST-calculate editors: some modes
          (e.g. CodeExerciseMode, DerivationExerciseMode) only resync their
          stitched `cells` during calculate, not during update. Reading cursor
@@ -642,7 +662,7 @@ module Update = {
         PerfMetrics.time_cursor(() =>
           Editors.Selection.get_cursor_info(
             ~inject=_ => Ui_effect.Ignore,
-            ~selection=model.selection,
+            ~selection,
             editors,
           )
         );
@@ -657,10 +677,7 @@ module Update = {
          ExplainThis.decide, so computing the generic one unconditionally and then
          discarding it cost a full pass on every frame with a derivation focused. */
       let derivation_info =
-        Editors.Selection.get_derivation_info(
-          ~selection=model.selection,
-          editors,
-        );
+        Editors.Selection.get_derivation_info(~selection, editors);
       let tutorial_reference_available =
         Option.is_some(Model.tutorial_reference_of(editors));
       let color_highlights =
@@ -708,6 +725,7 @@ module Update = {
         };
       {
         ...model,
+        selection,
         globals: {
           ...globals,
           live: {
@@ -1161,7 +1179,31 @@ module View = {
       get_log_count: _ =>
         failwith("get_log_count is deprecated, use Log.get_count_sync"),
     };
-    let bottom_bar = CursorInspector.view(~globals, cursor);
+    /* the slide program's dynamics, at the inspector's right end */
+    let dynamics =
+      switch (editors) {
+      | Scratch(m)
+      | Documentation(m) =>
+        switch (List.nth(m.scratchpads, m.current)) {
+        | Some({ kind: Code({ editor, _ }), dormant: false, _ })
+            when globals.settings.core.dynamics =>
+          let tail = globals.settings.tail_probe;
+          Some(
+            CellEditor.View.dynamics(
+              ~tail,
+              ~toggle_tail=inject(Globals(Set(TailProbe))),
+              editor,
+            ),
+          );
+        | Some({ kind: Code(_) | Drv(_), _ })
+        | None => None
+        }
+      | Config(_)
+      | Tutorial(_)
+      | Exercises(_) => None
+      };
+    let bottom_bar = CursorInspector.view(~globals, ~dynamics?, cursor);
+
     /* Both panels use the same collection for the current slide. */
     let problem_collection =
       Haz3lcore.ProblemCollection.make(

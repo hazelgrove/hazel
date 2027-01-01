@@ -46,6 +46,8 @@ let single_row: line => bool;
 let for_display:
   (t, Util.Id.Map.t(ProjectorCore.Shape.t), Util.Id.Map.t(int)) => bool;
 let empty: t;
+/* Extra rows between an anchor and its drawer, for tall projectors. */
+let drawer_shift: (int, t) => int;
 let with_test_shards: (t, Util.Id.t, option(Shards.t)) => t;
 let total_rows: t => int;
 /* Each row's line number, from the top. None for a row that a projector
@@ -71,12 +73,11 @@ let find_by_id: (Util.Id.t, t) => option(measurement);
 module MkDeferredLinebreaks:
   () =>
    {
-    let lbs: ref(int);
-    let consume: unit => int;
-    let update: int => unit;
+    let after_piece: (Util.Id.Map.t(int), Piece.t) => unit;
     let of_projector:
       (Base.projector, Util.Id.Map.t(Util.ProjectorShape.t)) => Point.t;
     let of_secondary: unit => int;
+    let consume: unit => int;
   };
 let small_cache_bound: int;
 let program_cache_bound: int;

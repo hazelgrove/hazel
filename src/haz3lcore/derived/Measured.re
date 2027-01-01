@@ -66,6 +66,7 @@ module Shards = {
 };
 
 type local = {
+  drawer_shifts: IntMap.t(int),
   tiles: Id.Map.t(Shards.t),
   grout: Id.Map.t(measurement),
   secondary: Id.Map.t(measurement),
@@ -75,6 +76,7 @@ type local = {
 };
 
 let empty_local = {
+  drawer_shifts: IntMap.empty,
   tiles: Id.Map.empty,
   grout: Id.Map.empty,
   secondary: Id.Map.empty,
@@ -185,6 +187,9 @@ let plain = (outside: local): t => {
 };
 
 let empty = plain(empty_local);
+let drawer_shift = (row, m) =>
+  IntMap.find_opt(row, m.index.outside.drawer_shifts)
+  |> Option.value(~default=0);
 
 /* Inject a missing or incomplete tile for tests of drawing during an edit.
    The supplied positions are absolute, as returned by shards. Keep the
@@ -442,19 +447,27 @@ let shape_of_row_content_ = (rc: row_content_, max_col: int): Rows.shape => {
 };
 
 module MkDeferredLinebreaks = () => {
-  /* Tab projectors add linebreaks after the end of the line
-     the begin on. This keeps track of these deffered linebreaks
-     until the next (real) linebreak is reached */
-
-  let lbs: ref(int) = ref(0);
+  /* A tall projector belongs to the source. A drawer goes below it.
+     Keep the tallest of each on a row. A block continues the text on
+     its last row, so earlier rows' drawers must wait for the newline. */
+  let tabs = ref(0);
+  let drawers = ref(0);
+  let before_blocks = ref(0);
 
   let consume = (): int => {
-    let ret = lbs^;
-    lbs := 0;
+    let ret = tabs^ + before_blocks^ + drawers^;
+    tabs := 0;
+    before_blocks := 0;
+    drawers := 0;
     ret;
   };
 
-  let update = (num_lb: int): unit => lbs := max(num_lb, lbs^);
+  /* Defer until after a whole piece, including its children. A probed
+     expression can end on a hole or a projector as well as a tile. */
+  let after_piece = (rows, piece) =>
+    Option.iter(Id.Map.find(rows, Piece.id(piece)), ~f=n =>
+      drawers := max(n, drawers^)
+    );
 
   let of_projector =
       (p: Base.projector, shape_map: Id.Map.t(ProjectorShape.t)): Point.t => {
@@ -464,9 +477,14 @@ module MkDeferredLinebreaks = () => {
       | Inline
       | Block(0) => 0
       | Tab(num_lb) =>
-        update(num_lb);
+        tabs := max(num_lb, tabs^);
         0;
-      | Block(num_lb) => max(num_lb, consume())
+      | Block(num_lb) =>
+        let span = max(num_lb, tabs^);
+        tabs := 0;
+        before_blocks := before_blocks^ + drawers^;
+        drawers := 0;
+        span;
       };
     {
       col: shape.horizontal,
@@ -487,6 +505,25 @@ let of_segment_inner =
     )
     : local => {
   module DeferredLinebreaks = MkDeferredLinebreaks();
+  let has_drawers = !Id.Map.is_empty(refractor_rows);
+
+  /* Only a projector can push a drawer away from the next row. Record
+     the displacement here, where we know the whole line's height. */
+  let shifts = ref(IntMap.empty);
+  let pending = ref([]);
+  let finish_line = row => {
+    open DeferredLinebreaks;
+    if (tabs^ > 0 || before_blocks^ > 0) {
+      let shift = (origin, earlier) =>
+        shifts := IntMap.add(origin, row - origin + tabs^ + earlier, shifts^);
+      if (drawers^ > 0) {
+        shift(row, before_blocks^);
+      };
+      List.iter(pending^, ~f=((origin, earlier)) => shift(origin, earlier));
+      pending := [];
+    };
+    of_secondary();
+  };
 
   let shardify = (t: Tile.t, idx: int): Tile.t => {
     {
@@ -530,7 +567,7 @@ let of_segment_inner =
             seg,
           }
         | _ =>
-          let num_rows = DeferredLinebreaks.of_secondary();
+          let num_rows = finish_line(pos.row);
           let shape = shape_of_row_content_(row_content, pos.col);
           let map =
             acc.map
@@ -585,7 +622,11 @@ let of_segment_inner =
   };
 
   let add_projector = (acc: measure_acc, pr: Base.projector): measure_acc => {
+    let earlier = DeferredLinebreaks.before_blocks^;
     let size = DeferredLinebreaks.of_projector(pr, shape_map);
+    if (earlier < DeferredLinebreaks.before_blocks^) {
+      pending := [(acc.pos.row, earlier), ...pending^];
+    };
     if (size.row == 0) {
       /* Inline projector - stays on current row */
       let (measure, map) = calc_inline(acc.pos, acc.map, size);
@@ -615,7 +656,7 @@ let of_segment_inner =
   let add_secondary = (acc: measure_acc, w: Secondary.t): measure_acc =>
     if (Secondary.is_linebreak(w)) {
       /* Linebreak: finish current row with its shape, start new row */
-      let num_rows = DeferredLinebreaks.of_secondary();
+      let num_rows = finish_line(acc.pos.row);
       let row_shape = shape_of_row_content_(acc.row_content, acc.pos.col);
       let size = Point.mk(~row=num_rows, ~col=0 - acc.pos.col);
       let (measure, map) =
@@ -657,7 +698,7 @@ let of_segment_inner =
     let map =
       top_level
         ? {
-          let g = DeferredLinebreaks.of_secondary();
+          let g = finish_line(acc.pos.row);
           let row_shape = shape_of_row_content_(acc.row_content, acc.pos.col);
           add_n_rows(acc.pos, row_shape, g, acc.map)
           |> add_piece_row(
@@ -680,6 +721,9 @@ let of_segment_inner =
     | [] => add_top_level(~top_level, acc)
     | [hd, ...tl] =>
       let acc = of_piece(acc, hd);
+      if (has_drawers) {
+        DeferredLinebreaks.after_piece(refractor_rows, hd);
+      };
       switch (take) {
       | Some(take) when Piece.is_linebreak(hd) =>
         after_break(~top_level, acc, tl, take)
@@ -691,6 +735,12 @@ let of_segment_inner =
     | None => go(~top_level, acc, seg)
     | Some((line, rest)) =>
       let start = acc.pos.row;
+      /* A reused line's drawer offsets are relative to the line, like
+         its row shapes. Only the row keys move when a prefix grows. */
+      IntMap.iter(
+        (r, n) => shifts := IntMap.add(start + r, n, shifts^),
+        line.local.drawer_shifts,
+      );
       let map = {
         ...acc.map,
         rows:
@@ -714,22 +764,11 @@ let of_segment_inner =
     | Grout(g) => add_grout(acc, g)
     | Projector(p) => add_projector(acc, p)
     | Tile(t) =>
-      /* Fold before updating the counter: a refractor's deferred rows
-       * belong at the linebreak after the tile's last shard, not at any
-       * linebreak inside the tile. */
-      let acc =
-        Aba.fold_left(
-          add_shard(acc, t),
-          (acc, seg) => add_shard(go(~top_level=false, acc, seg), t),
-          Aba.mk(t.shards, t.children),
-        );
-      switch (Id.Map.find(refractor_rows, t.id)) {
-      | Some(n) =>
-        DeferredLinebreaks.update(n) |> ignore;
-        ();
-      | None => ()
-      };
-      acc;
+      Aba.fold_left(
+        add_shard(acc, t),
+        (acc, seg) => add_shard(go(~top_level=false, acc, seg), t),
+        Aba.mk(t.shards, t.children),
+      )
     };
   let initial_acc = {
     seg: [],
@@ -737,7 +776,13 @@ let of_segment_inner =
     map: empty_local,
     row_content: empty_row_content_,
   };
-  go(~top_level, initial_acc, seg).map;
+  let map = go(~top_level, initial_acc, seg).map;
+  IntMap.is_empty(shifts^)
+    ? map
+    : {
+      ...map,
+      drawer_shifts: shifts^,
+    };
 };
 
 /* A real line break consumes the deferred rows and resets both the
@@ -885,7 +930,10 @@ let program = (~previous, seg, shapes, drawers) => {
     | Some((found, _)) as existing
         when
           unchanged(old.shapes, shapes, found.local.projectors)
-          && unchanged(old.drawers, drawers, found.local.tiles) =>
+          && unchanged(old.drawers, drawers, found.local.tiles)
+          && unchanged(old.drawers, drawers, found.local.projectors)
+          && unchanged(old.drawers, drawers, found.local.secondary)
+          && unchanged(old.drawers, drawers, found.local.grout) =>
       incr(retained);
       existing;
     | _ =>

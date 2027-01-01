@@ -44,6 +44,7 @@ module Model = {
         ~ctx,
         ~settings: Language.CoreSettings.t,
         ~inline=false,
+        ~width=?,
         ~preserve=?,
         ~root: Sort.t,
         term: Language.Exp.t,
@@ -55,7 +56,7 @@ module Model = {
         ~settings=ExpToSegment.Settings.of_core(~inline, settings),
       )
       |> ExpToSegment.with_operand_holes;
-    let seg = inline ? seg : PrettySegment.prettify(seg);
+    let seg = inline ? seg : PrettySegment.prettify(~width?, seg);
     let zipper =
       switch (preserve) {
       | None => Zipper.unzip(seg)
@@ -339,6 +340,7 @@ module Update = {
       (
         ~settings,
         ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
+        ~tail_probe=false,
         ~is_edited,
         ~statics_mode: StaticsMode.t=Normal,
         ~ctx=?,
@@ -440,6 +442,7 @@ module Update = {
         Editor.Update.calculate(
           ~settings,
           ~autoprobe_mode,
+          ~tail_probe,
           ~is_edited,
           statics,
           dynamics,

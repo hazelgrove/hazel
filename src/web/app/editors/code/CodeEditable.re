@@ -785,6 +785,14 @@ module View = {
         /* 3. Normal editor key handling:
          *    context menu (capture listener) → Selection → Keyboard */
         switch (Selection.handle_key_event(~selection=(), model, key)) {
+        /* Give the palette and an active selection first refusal. */
+        | Some(Perform(Unselect))
+            when
+              Haz3lcore.Selection.is_empty(
+                model.editor.state.zipper.selection,
+              )
+              && Option.is_some(model.editor.state.zipper.refractors.stepping) =>
+          Action(Perform(Probe(HideSteps)))
         | Some(action) => Action(action)
         | None => Ignore
         }
@@ -872,6 +880,8 @@ module View = {
            turns on the browser's text selection beside Hazel's own */
         ~read_only: bool=false,
         ~dynamics: Language.Dynamics.Map.t,
+        ~drawer: ProjectorBase.info => option(Node.t)=_ => None,
+        ~proofs=[],
         ~incr_eval: option(Language.EvaluatorState.incr_eval)=?,
         ~pending_eval_ids: Language.EvalWorklist.t=Id.Map.empty,
         ~show_active_eval: bool=false,
@@ -998,6 +1008,7 @@ module View = {
       };
     let refractor_data =
       RefractorView.mk_data(
+        ~tail=zipper.refractors.tail_target,
         ~refractors,
         ~syntax=model.editor.syntax,
         ~indicated=Indicated.for_decoration(zipper),
@@ -1011,11 +1022,12 @@ module View = {
       );
     let refractors_model =
       RefractorView.all(
+        ~drawer,
+        ~proofs,
+        ~measured=model.editor.syntax.measured,
         x => inject(Perform(x)),
         signal(MakeActive),
         ~globals,
-        ~visible?,
-        ~refractor_rows=model.editor.syntax.refractor_rows,
         refractor_data,
         probe_ids,
       );

@@ -1,5 +1,8 @@
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
-type capture_spec = {refs: Binding.s};
+type capture_spec = {
+  refs: Binding.s,
+  full: bool,
+};
 let empty_capture_spec: capture_spec;
 type targets = Util.Id.Map.t(capture_spec);
 let no_targets: targets;
@@ -21,9 +24,11 @@ module Env: {
   [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = list(entry);
   let empty: list('a);
-  let elide: (Environment.t(Exp.t), DHExp.t) => elided_value;
-  let mk_entry: (Environment.t(Exp.t), Binding.t) => option(entry);
-  let filter: (Environment.t(Exp.t), Binding.s) => list(entry);
+  let elide: (~full: bool=?, Environment.t(Exp.t), DHExp.t) => elided_value;
+  let mk_entry:
+    (~full: bool=?, Environment.t(Exp.t), Binding.t) => option(entry);
+  let filter:
+    (~full: bool=?, Environment.t(Exp.t), Binding.s) => list(entry);
   let remove_opaques: list(entry) => list(entry);
 };
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]

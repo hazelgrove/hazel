@@ -1048,7 +1048,9 @@ let restore = (~syntax, scope, a: Action.t, was: Zipper.t, changed: Zipper.t) =>
         ProbePerform.remove_in(~syntax, anchor, layout.segment, view).
           refractors
       | Probe(
-          ToggleManual | ToggleAuto | ToggleStatics | StepInto(_) | Pin(_),
+          ToggleManual | ToggleAuto | ToggleStatics | ShowSteps(_) | HideSteps |
+          StepInto(_) |
+          Pin(_),
         )
       | Buffer(_)
       | Paste(_)

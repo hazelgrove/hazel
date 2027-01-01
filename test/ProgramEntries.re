@@ -54,6 +54,7 @@ let differences =
     };
     switch (targets) {
     | ProbeAll({ probe_ids })
+    | Stepping(_, { probe_ids }, _)
     | ProbeTargets({ probe_ids }) =>
       ignore(MerkleSet.sexp_of_t(note, probe_ids))
     };

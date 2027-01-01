@@ -64,6 +64,11 @@ let page: Js.Unsafe.any =
       sample.getBoundingClientRect = () => ({left:box.sampleX-left,right:box.sampleX-left+30});
       box.focused=false;
       const probe = {focus(){box.focused = true}};
+      const step = {scrollIntoView(){++box.shown}};
+      box.shown=0;
+      const drawer = {querySelectorAll:s => s === ".step-display"
+        ? {length:2, item:i => i === 1 ? step : null} : {length:0}};
+      box.ruler = {isConnected:true, closest:s => s === ".steps-drawer" ? drawer : null};
       const query = s => {
         if (s.includes("indicated-sample"))
           return !s.includes(":focus") || box.focused ? sample : null;
@@ -94,7 +99,8 @@ let page: Js.Unsafe.any =
           ++caret.plays;
         };
       }
-      return {main, box, caret, query};
+      const all = s => s === ".steps-drawer > .drawer-height" ? {length:1, item:()=>box.ruler} : {length:0};
+      return {main, box, caret, query, all};
     })|},
   );
 
@@ -117,6 +123,7 @@ let with_elements = (~glide, f) => {
         ),
       ),
       ("querySelector", Js.Unsafe.get(p, "query")),
+      ("querySelectorAll", Js.Unsafe.get(p, "all")),
     ],
     () =>
     FakePage.with_props(
@@ -152,6 +159,7 @@ let editor =
 let render =
     (
       ~reveal=false,
+      ~step=?,
       ~restore=?,
       ~animate=false,
       ~follow_rows=((), ()) => (),
@@ -166,7 +174,10 @@ let render =
       },
     ~cells=[],
     ~editor=Lazy.force(editor),
-    ~reveal,
+    ~reveal=
+      reveal
+        ? Some(JsUtil.scroll_cursor_into_view_if_needed)
+        : Option.map(step, ~f=Web.Drawer.follow_last_step),
     ~restore=
       Option.map(restore, ~f=(top, ()) => JsUtil.set_main_scroll_top(top)),
     ~animate,
@@ -556,6 +567,69 @@ let law =
     )
   );
 
+/* Take the same first step as the drawer. Its own cell supplies the
+   scroll destination, even when several editors are visible. */
+let step_request = () => {
+  let z = Test_ProbeSteps.parsed();
+  module D = Test_LiveDrawers.Drawn;
+  let ce = D.show(Test_ProbeSteps.span(z), D.start(z));
+  let step =
+    Web.CellEditor.Update.update(
+      ~settings=D.settings,
+      ResultAction(ProbeStepperAction(StepForward(0))),
+      ce,
+    );
+  switch (step.scroll, ce.editor.editor.syntax.drawers.steps) {
+  | (NewStep(owner), Some(d)) =>
+    check(
+      bool,
+      "the opening that took the step",
+      true,
+      Haz3lcore.CachedSyntax.equal_owner(owner, d.owner),
+    );
+    owner;
+  | _ => fail("no scroll request for an open stepper")
+  };
+};
+
+/* The same box can switch calls while a step is waiting for layout.
+   The old step must never scroll the new call into view. */
+let step_scroll = () => {
+  let first = step_request();
+  let second = step_request();
+  on_page((_, box, _) => {
+    let el = Js.Unsafe.get(box, "ruler");
+    let show = owner =>
+      Web.Drawer.watch(
+        ~owner,
+        ~height=rh,
+        ~report=(_, _) => Ui_effect.Ignore,
+        el,
+      );
+    let count = () => Js.Unsafe.get(box, "shown");
+    Exn.protect(
+      ~finally=() => Web.Drawer.unwatch(el),
+      ~f=
+        () => {
+          show(first);
+          render(~step=first, "first");
+          check(int, "wait for layout", 0, count());
+          show(second);
+          FakePage.layout();
+          check(int, "a different call in the same box", 0, count());
+          render(~step=second, "first");
+          render("other");
+          FakePage.layout();
+          check(int, "a different cell", 0, count());
+          render(~step=second, "other");
+          render(~step=second, "other");
+          FakePage.layout();
+          check(int, "only the current step, once", 1, count());
+        },
+    );
+  });
+};
+
 module Breadcrumbs = {
   let show = (page: Web.Page.Model.t, ~index=(-1), call_stack) => {
     let r = Haz3lcore.Refractors.init;
@@ -694,6 +768,11 @@ let tests = (
       Breadcrumbs.windows,
     ),
     test_case("the margin band", `Quick, band),
+    test_case(
+      "switch calls or cells before revealing the latest step",
+      `Quick,
+      step_scroll,
+    ),
     test_case("a burst of new lines", `Quick, burst),
     test_case("one reading of the visible pane", `Quick, viewport),
     test_case("a reveal before paint, after layout", `Quick, frame),

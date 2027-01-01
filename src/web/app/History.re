@@ -11,7 +11,18 @@ let entries_with_results = 8;
 
 let slim_editor = (e: Haz3lcore.Editor.t): Haz3lcore.Editor.t => {
   ...e,
-  syntax: Lazy.force(CodeWithStatics.Model.stale_syntax),
+  /* Drawer heights and their owners belong to this history entry.
+     Rebuild the measurement index from them, not the other way around. */
+  syntax: {
+    let stale = Lazy.force(CodeWithStatics.Model.stale_syntax);
+    let drawers = e.syntax.drawers;
+    Option.is_none(drawers.steps) && Id.Map.is_empty(drawers.proofs)
+      ? stale
+      : {
+        ...stale,
+        drawers,
+      };
+  },
 };
 
 /* Dropping results keeps what is shown without being calculated again: test

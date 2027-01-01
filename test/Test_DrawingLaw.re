@@ -12,7 +12,10 @@ let same_piece = (a, b) =>
 let same_rows = (m: Measured.t, whole: Measured.t) =>
   Measured.Rows.equal(Poly.equal, m.rows, whole.rows)
   && List.equal(List.equal(same_piece), m.piece_rows, whole.piece_rows)
-  && Poly.equal(Measured.line_numbers(m), Measured.line_numbers(whole));
+  && Poly.equal(Measured.line_numbers(m), Measured.line_numbers(whole))
+  && List.for_all(List.range(0, Measured.total_rows(m)), ~f=row =>
+       Measured.drawer_shift(row, m) == Measured.drawer_shift(row, whole)
+     );
 
 /* Every source id, including the ones just deleted, gives the same
    span and the same individual shard positions. */
@@ -134,13 +137,21 @@ let same_picture =
     List.equal(Id.equal, selection_ids, s.selection_ids),
   );
   let fresh = Edit.check_display(~check=require, s, segment);
-  let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } = fresh;
+  let MakeTerm.{
+    term: _,
+    terms,
+    projectors,
+    projector_list,
+    term_data,
+    last_expression,
+  } = fresh;
   let draw = paint(~globals, ~statics, editor);
   Poly.equal(
     draw(s),
     TypingWork.from_scratch(() =>
       draw({
         ...s,
+        last_expression,
         segment,
         selection_ids,
         terms,

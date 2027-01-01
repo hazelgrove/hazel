@@ -68,6 +68,7 @@ type unsorted =
 
 type t = {
   term: Exp.t,
+  last_expression: option(Id.t),
   terms: TermMap.t,
   term_data: TermData.t,
   projectors: Id.Map.t(Piece.projector),
@@ -3342,7 +3343,16 @@ let reset = (~batch=false, ~masks=Id.Map.empty, ()) => {
   reusing := false;
 };
 
-/* Both readers use the same grammar. ~masks carries shard provenance from canonical
+/* A program's last expression is a property of its parse. The editor
+   can rebuild syntax for a move without following the bindings again.
+   A module is itself a value, so its last binding stays inside it. */
+let rec last_expression = e =>
+  switch (Exp.value_rest(e)) {
+  | Some(rest) => last_expression(rest)
+  | None => Exp.rep_id(e)
+  };
+
+/* Unmemoized parse. ~masks carries shard provenance from canonical
  * completion (tile id -> originally-present shard indices); it cannot be
  * folded into a segment-keyed memo because the same completed segment can
  * arise from different visible segments with different masks. */
@@ -3373,6 +3383,8 @@ let parse =
       };
       {
         term,
+        last_expression:
+          List.is_empty(seg) ? None : Some(last_expression(term)),
         term_data,
         terms,
         projectors: projectors^,

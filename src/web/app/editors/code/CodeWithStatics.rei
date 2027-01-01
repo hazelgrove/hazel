@@ -21,6 +21,7 @@ module Model: {
       ~ctx: Language.Ctx.t,
       ~settings: Language.CoreSettings.t,
       ~inline: bool=?,
+      ~width: int=?,
       ~preserve: Haz3lcore.Zipper.t=?,
       ~root: Haz3lcore.Sort.t,
       Language.Exp.t
@@ -52,6 +53,7 @@ module Update: {
     (
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t=?,
+      ~tail_probe: bool=?,
       ~is_edited: bool,
       ~statics_mode: StaticsMode.t=?,
       ~ctx: Language.Ctx.t=?,

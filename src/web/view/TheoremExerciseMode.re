@@ -319,13 +319,9 @@ module Update = {
           theorem: new_cell,
         },
       };
-    | Theorem(ResultAction(action)) =>
+    | Theorem((ResultAction(_) | DrawerRows(_)) as action) =>
       let* new_cell =
-        CellEditor.Update.update(
-          ~settings,
-          ResultAction(action),
-          model.cells.theorem,
-        );
+        CellEditor.Update.update(~settings, action, model.cells.theorem);
       {
         ...model,
         cells: {

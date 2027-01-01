@@ -131,6 +131,7 @@ let finished = (page: Page.Model.t): Page.Model.t => {
         result: {
           ...EvalResult.Model.init,
           display: c.result.display,
+          probe_steps: c.result.probe_steps,
           theorems: c.result.theorems,
         },
       };
@@ -469,11 +470,21 @@ let rec selections = (s: StepperBase.step_model) => {
   [selected, ...Option.value_map(s.next_step, ~default=[], ~f=selections)];
 };
 
-let selected_step = (m: History.Model.t) =>
-  switch (List.hd_exn(cells(m.current)).result.display) {
-  | Stepper(s) => List.hd_exn(selections(s.root))
-  | Evaluation(_) => failwith("expected the stepper")
-  };
+let scratch = (m: History.Model.t) =>
+  Option.value_exn(Test_EditSequence.scratch_cell(m));
+let open_steps = m => {
+  let ce = scratch(m);
+  let id =
+    Option.value_exn(ce.editor.editor.state.zipper.refractors.tail_target);
+  let span = Option.value_exn(Test_LiveDrawers.Drawn.sample(ce, id));
+  Test_Undo.edit(Probe(ShowSteps(span)));
+};
+let selected_step = m =>
+  List.hd_exn(
+    selections(
+      Option.value_exn(scratch(m).result.probe_steps).stepper.root,
+    ),
+  );
 
 /* Compare the steps the user took and the verdict calculated for them.
    The theorem map also remembers proofs no longer in the program. */
@@ -494,7 +505,9 @@ let proofs = (result: EvalResult.Model.t) => {
     |> List.map(~f=id =>
          (id, steps(Id.Map.find_exn(thms.thm_map, id).stepper_view))
        );
-  (display, visible);
+  let probe =
+    Option.map(result.probe_steps, ~f=ps => (ps.span, steps(ps.stepper)));
+  (display, probe, visible);
 };
 
 /* What it shows when all is done. */
@@ -655,16 +668,20 @@ let step = (w: world, step: step): (world, option(Page.Model.t)) => {
       ~check_slide=true,
       act(w.model, Test_SaveLeft.switch_mode(Documentation)),
     )
-  | (OpenStepper, _, _) => result(ToggleStepper)
+  | (OpenStepper, _, _) =>
+    record(settle(act(w.model, open_steps(w.model))))
   | (SelectStep, _, _) =>
-    let (w, _) as next = result(StepperAction(EditorAction(Select(All))));
+    let (w, _) as next =
+      result(ProbeStepperAction(EditorAction(Select(All))));
     if (String.is_empty(selected_step(w.model))) {
       failwith("expected a selected step");
     };
     next;
-  | (Forward, _, _) => result(StepperAction(StepForward(0)))
+  | (Forward, _, _) => result(ProbeStepperAction(StepForward(0)))
   | (Prove, _, _) =>
-    result(TheoremsAction(TheoremUpdate(0, StepForward(0))))
+    let cell = scratch(w.model);
+    let id = List.hd_exn(Util.Calc.get_saved([], cell.result.theorems.thms));
+    result(TheoremsAction(TheoremUpdate(id, StepForward(0))));
   | (Edit(a), _, _) =>
     switch (act(w.model, Globals(ActiveEditor(a)))) {
     | model =>
@@ -883,26 +900,28 @@ let tests = (
       "nine undos restore the selection without a proof box",
       `Quick,
       () => {
-        let initial =
-          Test_EditSequence.elaborating({
-            current: page_of(Scratch(slides())),
-            undo_stack: [],
-            redo_stack: [],
-          });
-        let result = a =>
-          Page.Update.Editors(Scratch(CellAction(ResultAction(a))));
-        let run = (m, actions) =>
-          List.fold(actions, ~init=m, ~f=(m, a) =>
-            Test_EditSequence.perform(m, a)
-          );
+        forget();
+        let initial = {
+          History.Model.current: page_of(Scratch(slides())),
+          undo_stack: [],
+          redo_stack: [],
+        };
+        let run = (m, actions) => List.fold(actions, ~init=m, ~f=act);
+        let ready =
+          settle(run(initial, [Refresh, Test_Undo.edit(Paste("1 + 2"))]));
+        let opened = settle(act(ready, open_steps(ready)));
         let before =
-          run(
-            initial,
-            [
-              Globals(ActiveEditor(Paste("1 + 2"))),
-              result(ToggleStepper),
-              result(StepperAction(EditorAction(Select(All)))),
-            ],
+          act(
+            opened,
+            Editors(
+              Scratch(
+                CellAction(
+                  ResultAction(
+                    ProbeStepperAction(EditorAction(Select(All))),
+                  ),
+                ),
+              ),
+            ),
           );
         Alcotest.check(
           Alcotest.string,
@@ -917,7 +936,9 @@ let tests = (
           "1 + 2333333333",
           Test_Undo.text_of(after),
         );
-        let restored = run(after, List.init(9, ~f=_ => Test_Undo.undo));
+        let restored =
+          settle(run(after, List.init(9, ~f=_ => Test_Undo.undo)));
+        forget();
         Alcotest.check(
           Alcotest.string,
           "undone",

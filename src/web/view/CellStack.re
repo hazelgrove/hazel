@@ -748,7 +748,10 @@ let in_cell =
                 Start | End | Local(_) | Vertical(_) | Point(_) | Line(_),
               ) |
               Probe(
-                ToggleManual | ToggleAuto | ToggleStatics | Pin(_) | RemoveAll,
+                ToggleManual | ToggleAuto | ToggleStatics | ShowSteps(_) |
+                HideSteps |
+                Pin(_) |
+                RemoveAll,
               ) |
               Reparse |
               Buffer(_) |
@@ -1029,7 +1032,7 @@ module View = {
         [Node.text(label)],
       );
     switch (s.panes) {
-    | [] => [draw(~inject, ~selected, whole)]
+    | [] => [draw(~inject, ~selected, ~result_kind=`StatusLine, whole)]
     | panes =>
       /* Actions index the slide's probes, including ones in closed panes. */
       let probe_ids =
@@ -1075,7 +1078,7 @@ module View = {
         let send = (
           fun
           | CellEditor.Update.MainEditor(a) => stack_action(In(id, a))
-          | ResultAction(_) as a => inject(a)
+          | (DrawerRows(_, _) | ResultAction(_)) as a => inject(a)
         );
         let selected =
           switch (selected) {
@@ -1117,7 +1120,7 @@ module View = {
                 Option.exists(s.running, ~f=Id.equal(id)),
               ),
               ~test_reports=Id.Map.find_multi(s.reports, id),
-              ~result_kind=last ? `EvalResults : `TestSigilsOnly,
+              ~result_kind=last ? `StatusLine : `TestSigilsOnly,
               {
                 ...whole,
                 editor: local,

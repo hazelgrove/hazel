@@ -2094,10 +2094,17 @@ let inspector_view =
   );
 };
 
-let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
-  let bar_view = div(~attrs=[Attr.id("bottom-bar")]);
+/* [dynamics]: the slide program's, at the bar's right end */
+let view =
+    (
+      ~globals: Globals.t,
+      ~dynamics: option(Node.t)=?,
+      cursor: Cursor.cursor(Editors.Update.t),
+    ) => {
+  let bar_view = kids =>
+    div(~attrs=[Attr.id("bottom-bar")], kids @ Option.to_list(dynamics));
   let no_info_bar = children =>
-    Cursor.has_caret(cursor) ? bar_view(children) : div_empty;
+    Cursor.has_caret(cursor) ? bar_view(children) : bar_view([]);
   let err_view = err =>
     no_info_bar([
       div(
@@ -2114,7 +2121,7 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
     | (Some(Tile(_) | Grout(_) | Secondary(_)) | None, _) => None
     };
   if (!globals.settings.core.statics) {
-    div_empty;
+    dynamics == None ? div_empty : bar_view([]);
   } else {
     let (info, syntax_err): (_, option(Node.t)) =
       switch (implied_hole(~quiver=globals.settings.quiver, cursor)) {

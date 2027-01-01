@@ -357,6 +357,13 @@ module Update = {
         action: t,
         model: Model.t,
       ) => {
+    /* A final message leaves the queue once, even if undo has replaced
+       the cell or mode. Redo cannot wait for that message again. */
+    switch (action) {
+    | Scratch(CellAction(ResultAction(Answer(id, UpdateResult(_))))) =>
+      WorkerClient.consumed(id)
+    | _ => ()
+    };
     switch (action, model) {
     | (Scratch(action), Scratch(m)) =>
       let* scratch =
@@ -406,6 +413,8 @@ module Update = {
           m,
         );
       Model.Exercises(m');
+    | (Scratch(CellAction(ResultAction(Answer(_, _)))), _) =>
+      model |> return_quiet
     | (Tutorial(_), Exercises(_))
     | (Tutorial(_), Scratch(_))
     | (Tutorial(_), Documentation(_))
@@ -507,7 +516,14 @@ module Update = {
   };
 
   let calculate =
-      (~settings, ~autoprobe_mode, ~is_edited, ~schedule_action, model) => {
+      (
+        ~settings,
+        ~autoprobe_mode,
+        ~tail_probe=false,
+        ~is_edited,
+        ~schedule_action,
+        model,
+      ) => {
     switch (model) {
     | Model.Scratch(m) =>
       Model.Scratch(
@@ -515,6 +531,7 @@ module Update = {
           ~schedule_action=a => schedule_action(Scratch(a)),
           ~settings,
           ~autoprobe_mode,
+          ~tail_probe,
           ~is_edited,
           m,
         ),
@@ -525,6 +542,7 @@ module Update = {
           ~schedule_action=a => schedule_action(Scratch(a)),
           ~settings,
           ~autoprobe_mode,
+          ~tail_probe,
           ~is_edited,
           m,
         ),
@@ -574,7 +592,7 @@ module Selection = {
     | Assistant;
   /* Assistant = user has focus in the sidebar (e.g. agent panel text box) */
 
-  /* Only derivations have cells that an edit can remove. */
+  /* A tree edit can remove a cell, and a new result can remove a drawer. */
   let clamp = (~selection: t, editors: Model.t): t =>
     switch (selection) {
     | Scratch(s) =>

@@ -880,11 +880,21 @@ module Update = {
         };
       })
     | CellAction(MainEditor(a)) => stack_action(Here(a))
-    | CellAction(ResultAction(_) as a) =>
+    | CellAction((DrawerRows(_, _) | ResultAction(_)) as a) =>
       on_code(code => {
         let* editor = CellEditor.Update.update(~settings, a, code.editor);
+        /* A resize is a quiet layout change. Refresh the panes here
+           because there will be no calculate pass to project the rows. */
+        let stack =
+          switch (a) {
+          | DrawerRows(_, _)
+              when !phys_equal(editor.editor, code.editor.editor) =>
+            CellStack.refresh(code.stack, editor)
+          | _ => code.stack
+          };
         {
           ...code,
+          stack,
           editor,
         };
       })
@@ -1118,6 +1128,7 @@ module Update = {
       (
         ~settings,
         ~autoprobe_mode,
+        ~tail_probe=false,
         ~schedule_action,
         ~is_edited,
         model: Model.t,
@@ -1146,15 +1157,37 @@ module Update = {
         CellEditor.Update.calculate(
           ~settings,
           ~autoprobe_mode,
+          ~tail_probe,
+          ~drawers=true,
           ~is_edited,
           ~statics_mode,
           ~queue_worker,
           ~stitch=Fn.id,
           editor,
         );
+      let sent = ref(None);
       let dispatch = (_key, action) =>
-        schedule_action(CellAction(ResultAction(action)));
+        Option.iter(sent^, ~f=id =>
+          schedule_action(CellAction(ResultAction(Answer(id, action))))
+        );
       EvalRequest.request(worker_request^, ~pos_of_key=Fn.id, ~dispatch);
+      /* A nonempty request installs its id before any callback can run. */
+      let new_ed =
+        if (List.is_empty(worker_request^)) {
+          new_ed;
+        } else {
+          sent :=
+            Option.map(WorkerClient.latest_request^, ~f=req =>
+              req.request.request_id
+            );
+          {
+            ...new_ed,
+            result: {
+              ...new_ed.result,
+              asked: sent^,
+            },
+          };
+        };
       let new_sp =
         ListUtil.put_nth(
           model.current,
@@ -1215,6 +1248,27 @@ module Selection = {
       | Drv(m) =>
         Drv(DerivationExerciseMode.Selection.clamp(~selection=s, m))
       | Code(_) => selection
+      }
+    /* A switch or a run can remove the selected drawer. */
+    | Cell(Result(ProbeSteps(span, _))) =>
+      switch (List.nth_exn(model.scratchpads, model.current).kind) {
+      | Code({ editor, _ })
+          when
+            Option.exists(editor.editor.editor.syntax.drawers.steps, ~f=d =>
+              Language.Sample.equal_span_ref(d.content, span)
+            ) => selection
+      | _ => Cell(MainEditor)
+      }
+    | Cell(Result(Theorems((id, _)))) =>
+      switch (List.nth_exn(model.scratchpads, model.current).kind) {
+      | Code({ editor, _ })
+          when
+            List.mem(
+              CellEditor.Model.mounted_proofs(editor),
+              id,
+              ~equal=Util.Id.equal,
+            ) => selection
+      | _ => Cell(MainEditor)
       }
     | Cell(_)
     | TextBox => selection

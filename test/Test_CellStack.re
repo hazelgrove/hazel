@@ -1372,7 +1372,10 @@ module Mixed = {
         Error(Action.Failure.show(Cant_project))
       | AdjustIndent(_, AtBoundary)
       | ApplyCompletion(Next)
-      | Probe(ToggleStatics | StepInto(_) | Pin(_) | RemoveAll)
+      | Probe(
+          ToggleStatics | ShowSteps(_) | HideSteps | StepInto(_) | Pin(_) |
+          RemoveAll,
+        )
       | Reparse
       | Buffer(_)
       | Paste(_)
@@ -2704,7 +2707,15 @@ let test_overlays = () =>
         (count(node, ".test-result.Pass"), count(node, ".test-result.Fail"))
       ),
     );
-    check(int, "one footer", 1, count(page, ".cell-result"));
+    check(
+      int,
+      "no result footer inside a pane",
+      0,
+      count(page, ".cell-result"),
+    );
+    let status =
+      CellEditor.View.dynamics(~tail=true, whole) |> H.unsafe_convert_exn;
+    check(int, "one status for the slide", 1, count(status, ".dyn-msg"));
     check(
       int,
       "one tile lookup per visible test",
