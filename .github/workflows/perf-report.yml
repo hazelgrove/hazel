@@ -17,10 +17,10 @@ name: Performance report
 
 on:
   pull_request:
-    # edited: only a change of base counts (a stacked PR retargeted to dev);
-    # other edits run nothing. converted_to_draft: the comment is marked out
-    # of date.
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, edited]
+    # converted_to_draft: the comment is marked out of date. Not when only the
+    # base changes: a landing moves everything that stood on it to dev at once,
+    # and the next push measures each.
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [dev]
   workflow_dispatch:
     inputs:
@@ -30,10 +30,8 @@ on:
         required: true
 
 concurrency:
-  # A newer push to the same PR supersedes the run in flight. An edit that
-  # does not change the base runs nothing, so it gets a group of its own
-  # rather than cancel a report in flight.
-  group: perf-report-${{ github.event.pull_request.number || inputs.pr }}${{ github.event.action == 'edited' && !github.event.changes.base && format('-edit-{0}', github.run_id) || '' }}
+  # A newer push to the same PR supersedes the run in flight.
+  group: perf-report-${{ github.event.pull_request.number || inputs.pr }}
   cancel-in-progress: true
 
 jobs:
@@ -42,8 +40,7 @@ jobs:
     # Drafts are skipped: the report runs again when one is marked ready.
     if: >-
       github.event_name == 'workflow_dispatch'
-      || (github.event.pull_request.draft == false
-          && (github.event.action != 'edited' || github.event.changes.base))
+      || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     # Each harness stops on failure. Block counts have a shorter timeout
     # per family (bench/perf_report.py).

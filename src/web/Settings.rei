@@ -54,6 +54,7 @@ module Model: {
   type persistent = t;
 };
 module Store: {
+  exception Unsupported_format(string);
   type t = Model.persistent;
   let pp: (Ppx_deriving_runtime.Format.formatter, t) => unit;
   let show: t => string;
@@ -95,6 +96,7 @@ module Update: {
     | Statics
     | Dynamics
     | ProbeAll
+    | IncrementalEval
     | AutoReindent
     | FormatShortcut(Language.CoreSettings.FormatShortcut.t)
     | SelectionChunkiness
