@@ -133,6 +133,11 @@ let mk =
       switch (layout) {
       | Row("", Text(_, Some(t)) | Reference(_, _, Some(t)), "") =>
         view_inline(t)
+      | Row(_, Summary(_, s), _) when Poly.(place == Bar) =>
+        Node.span(
+          ~attrs=[Attr.classes(["code", "compact-type"])],
+          [Node.text(s)],
+        )
       | _ => ValueOutlineView.mk(~change, ~view_inline, ~view_seg, layout)
       };
     switch (state.selected) {

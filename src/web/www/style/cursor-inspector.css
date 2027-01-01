@@ -525,6 +525,6 @@
 .context-inspector .fold-outline {
   color: var(--text-default);
 }
-#cursor-inspector .fold-outline .fold-head {
+#cursor-inspector .compact-type, #cursor-inspector .fold-outline .fold-head {
   color: var(--token-typ);
 }

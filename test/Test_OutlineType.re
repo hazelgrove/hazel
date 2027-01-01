@@ -330,21 +330,35 @@ let projector_page = () => {
       | Redraw => Ui_effect.Ignore
       | _ => fail("a fold only requests a redraw"),
   };
-  let draw = () =>
+  let at = outline =>
     Web.CodeViewable.view_typ(
       ~globals,
       ~ctx=Ctx.empty,
       ~settings,
-      ~outline=Probe(id),
+      ~outline,
       ty,
     )
     |> H.unsafe_convert_exn;
+  let draw = () => at(Probe(id));
   let read = () =>
     H.select(draw(), ~selector=".fold-row")
     |> List.map(~f=Test_ContextInspector.text);
   let click = () => Test_ProbeDrawer.click_fold(draw(), "");
   let first = read();
   check(list(string), "starts closed", ["{…}"], first);
+  let bar = at(Bar);
+  check(
+    list(string),
+    "same summary",
+    first,
+    [Test_ContextInspector.text(bar)],
+  );
+  check(
+    int,
+    "no fold inside the one-line bar",
+    0,
+    Test_ProbeDrawer.count(bar, ".disclosure"),
+  );
   click();
   let page = read();
   check(
