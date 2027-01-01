@@ -1298,6 +1298,7 @@ module View = {
         /* Tag the active cell so a sidebar jump can move DOM focus to it
            (see JsUtil.active_cell_id / FocusEffect). */
         selected ? Attr.id(JsUtil.active_cell_id) : Attr.empty,
+        WebUtil.writing_assistant_opt_out,
         key_handler_attr,
         Attr.on_contextmenu_js_of_ocaml(evt =>
           switch (Pointer.Event.mk(evt)) {
