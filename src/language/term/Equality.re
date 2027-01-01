@@ -1231,7 +1231,10 @@ let equality_with =
             | (Some(_), None)
             | (None, Some(_)) => !Lazy.force(repeated, x)
             }
-          | _ => TupleEntry.both_or_neither_open(x, y)
+          | (Grammar.Unlabeled(_), Grammar.Unlabeled(_))
+          | (Grammar.Labeled(_), Grammar.Unlabeled(_))
+          | (Grammar.Unlabeled(_), Grammar.Labeled(_)) =>
+            TupleEntry.both_or_neither_open(x, y)
           };
         same_openness && tuple_entry(alphas_exp, alphas_typ, typ', x, y);
       };
