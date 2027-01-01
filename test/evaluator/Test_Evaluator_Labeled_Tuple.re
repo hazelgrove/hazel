@@ -365,6 +365,13 @@ let tests = (
   "Evaluator.LabeledTuples",
   finality_tests
   @ [
+    evaluates(
+      "A custom built-in takes a bare value for the only named slot",
+      [
+        ("(_=1)", "let g : Int -> ? = omit_all_labels(a=_) in g(1)"),
+        ("(1, 2)", "let g : Int -> ? = omit_all_labels(a=_, b=2) in g(1)"),
+      ],
+    ),
     test_case(
       "Unknown label keeps a named let pattern indeterminate",
       `Quick,

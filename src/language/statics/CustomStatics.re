@@ -886,11 +886,17 @@ let custom_statics_deferred_ap =
       args_elabs,
       m,
     );
+  let args_elabs =
+    takes_positional_arguments(kind)
+      ? keep_malformed_labels(args, args_elabs) : args_elabs;
+  /* Placement numbers the slots and records whether a single one
+     takes a bare argument. Only supplied arguments need their casts. */
   let elab_entries =
-    TupleEntry.with_values(
-      List.map(partial.placed, ~f=snd),
-      takes_positional_arguments(kind)
-        ? keep_malformed_labels(args, args_elabs) : args_elabs,
+    List.map2_exn(partial.placed, args_elabs, ~f=((_, entry), elab) =>
+      TupleEntry.map(
+        arg => Option.is_some(Exp.deferral_number(arg)) ? arg : elab,
+        entry,
+      )
     );
 
   let (info, elab, m) =
