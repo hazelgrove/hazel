@@ -78,6 +78,35 @@ let poly_placement = (~leaves, k) => {
   );
 };
 
+/* Both callers measure a parsed program. Check the binders and the sole
+   type variable use there, before any implicit quantification. */
+let check_poly_placement = (k, exp) => {
+  let binders = ref([]);
+  let uses = ref([]);
+  let _ =
+    Exp.map_term(
+      ~f_typ=
+        (continue, ty) => {
+          switch (ty.term) {
+          | Poly(tp, _) =>
+            binders := [Typ.pretty_print_tvar(tp), ...binders^]
+          | Var(x) => uses := [TyVar.written(x), ...uses^]
+          /* Other types can contain binders or uses in their children. */
+          | _ => ()
+          };
+          continue(ty);
+        },
+      exp,
+    );
+  let name = i => "a" ++ string_of_int(i);
+  if (List.rev(binders^) != List.init(k, i => name(i + 1))
+      || uses^ != [name(k)]) {
+    failwith(
+      Printf.sprintf("expected %d poly binders and a use of a%d", k, k),
+    );
+  };
+};
+
 /* A module chunk, the realistic agent insert: type members, annotated values
    and functions with a multi-line case. */
 let graph_module = {|module Graph = {

@@ -322,7 +322,7 @@ let measure_editor = (family: Families.t, n: int): list((stage, float)) => {
         : PersistentZipper.parse_text(~source="scaling", ~root=Exp, text)
     );
   let zipper = Option.get(zipper);
-  let (_, make_term) =
+  let (parsed, make_term) =
     count(() => MakeTerm.from_zip_for_sem(zipper, ~root=Exp));
   /* EditorWork.statics makes the term again, which the memo table answers. */
   let ((cached, info), statics) =
@@ -331,6 +331,9 @@ let measure_editor = (family: Families.t, n: int): list((stage, float)) => {
       (cached, eval_info(cached));
     });
   if (List.mem(family.name, statics_only)) {
+    if (family.name == "poly placement") {
+      EditorWork.check_poly_placement(n, parsed.term);
+    };
     [(Statics, statics)];
   } else {
     let (state, eval) = count(() => evaluate(info, cached));
