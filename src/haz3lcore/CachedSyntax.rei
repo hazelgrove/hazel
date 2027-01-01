@@ -16,6 +16,7 @@ type t = {
   shape_info_map: Language.Statics.Map.t,
   shape_dyn_map: Language.Dynamics.Map.t,
   shape_elaborated: option(Language.Exp.t),
+  shape_show_implicit_quantifiers: bool,
   shape_sample_focus: Language.Sample.Focus.t,
   shape_settings_version: int,
 };
@@ -23,8 +24,12 @@ let sexp_of_t: t => Sexplib.Sexp.t;
 let t_of_sexp: Sexplib.Sexp.t => t;
 let yojson_of_t: t => Yojson.Safe.t;
 let t_of_yojson: Yojson.Safe.t => t;
+/* A refractor's syntax as its renderers see it, in the storage wrapper that
+   ProjectorInfo.mk_info removes. */
+let refractor_syntax_piece: (Id.t, TermData.t) => Base.piece;
 let mk:
   (
+    ~show_implicit_quantifiers: bool,
     ~info_map: Language.Statics.Map.t,
     ~dyn_map: Language.Dynamics.Map.t,
     ~elaborated: option(Language.Exp.t)=?,
@@ -37,6 +42,7 @@ let elaborated_phys_eq:
   (option(Language.Exp.t), option(Language.Exp.t)) => bool;
 let calculate:
   (
+    ~show_implicit_quantifiers: bool,
     Zipper.t,
     Language.Statics.Map.t,
     Language.Dynamics.Map.t,

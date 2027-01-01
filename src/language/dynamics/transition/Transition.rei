@@ -1,19 +1,17 @@
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type step_kind =
   | InvalidStep
   | VarLookup
   | Seq
-  | LetBind(string)
-  | TheoremBind
-  | RecordTheorem
+  | LetBind(list(string))
+  | TheoremBind(list(string))
   | WrapClosure
-  | FixUnwrap
+  | FixUnwrap(list(string))
   | FixClosure
   | UpdateTest
-  | TypFunAp
-  | FunAp
+  | TypFunAp(list(string))
+  | FunAp(list(string))
   | DeferredAp
-  | AscriptionTypAp
   | AscriptionAp
   | BuiltinWrap
   | BuiltinAp(string)
@@ -26,24 +24,42 @@ type step_kind =
   | TupleExtension
   | ListCons
   | ListConcat
-  | CaseApply
+  | CaseApply(list(string))
   | CompleteClosure
   | CompleteFilter
   | Ascription
   | RemoveTypeAlias
   | RemoveUse
-  | RemoveParens;
+  | RemoveParens
+  | RemoveExplicitNonlabel
+  | ModuleBind(list(string))
+  | ModuleDiscardExp;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type provenance =
   | Proper
   | Administrative({may_delegate: bool});
 let provenance_of_kind: step_kind => provenance;
+let stays_in_place: step_kind => bool;
+let pushed_ascription: (step_kind, DHExp.t) => option(Typ.t);
 type rule =
   | Step({
       expr: DHExp.t,
       side_effects: list(EvaluatorState.effect),
       kind: step_kind,
       is_value: bool,
+      /* The id the stepper anchors this step on, when it isn't the redex's:
+         a module item's binding rewrites the whole module. */
+      at: option(Id.t),
+    })
+  /* A module's item is done, in `Environment mode: [rest] is the module of the
+     items after it, still to be evaluated, and [items] go in front of what that
+     becomes (Substitution.with_items_in_front). No later step goes through them again,
+     so a module runs in time linear in its members. */
+  | ModuleStep({
+      items: list(Mod.t),
+      rest: DHExp.t,
+      side_effects: list(EvaluatorState.effect),
+      kind: step_kind,
     })
   | Constructor
   | Indet
@@ -74,14 +90,6 @@ module type EV_MODE = {
 module Transition:
   (EV: EV_MODE) =>
    {
-    let wrap_closure_when_done:
-      (
-        ~in_closure: option(unit => unit),
-        Grammar.exp_t(IdTagged.IdTag.t),
-        Environment.t(Grammar.exp_t(IdTagged.IdTag.t)),
-        rule
-      ) =>
-      rule;
     let get_fn_name_from_expr: DHExp.t => option(string);
     let get_fn_def_id_from_expr: DHExp.t => option(Util.Id.t);
     let drv_transition:
@@ -89,14 +97,12 @@ module Transition:
       IdTagged.FreshGrammar.Exp.t;
     let transition:
       (
-        (~in_closure: unit => unit=?, Environment.t(Exp.t), DHExp.t) =>
-        EV.inner_result,
+        (Environment.t(Exp.t), DHExp.t) => EV.inner_result,
         ~mode: [
           | `Environment
           | `Substitution
         ],
         ~targets: Sample.targets=?,
-        ~in_closure: unit => unit=?,
         Environment.t(Exp.t),
         DHExp.t
       ) =>
@@ -104,4 +110,12 @@ module Transition:
   };
 let should_hide_step_kind:
   (~settings: CoreSettings.Evaluation.t, step_kind) => bool;
-let stepper_justification: step_kind => string;
+/* A step's label, the names it binds, to be shown after it, whether they fit in
+   the line, and what stands above them if they do not. */
+type justification = {
+  label: string,
+  names: list(string),
+  names_fit: bool,
+  heading: string,
+};
+let stepper_justification: step_kind => justification;

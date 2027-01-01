@@ -43,7 +43,10 @@ let put = (info, s: string): Base.segment =>
 
 let focus_parent_editor = (id): unit => {
   FocusEffect.expect_blur();
-  let el = JsUtil.get_elem_by_id(Id.cls(id));
+  let el = (
+    WebUtil.TextArea.get(Id.cls(id)) :>
+      Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)
+  );
   el##blur;
   /* After blur, give DOM focus to the parent code-editor so it
    * receives subsequent key events. Without this, focus goes to
@@ -190,24 +193,10 @@ module M: Projector = {
 
   let init = (any: Language.Any.t) => Option.map(string_of(any), ~f=ignore);
 
-  let focus_keyboard = (id: Id.t, d: Direction.t) => {
-    JsUtil.get_elem_by_id(Id.cls(id))##focus;
-    switch (d) {
-    | Left =>
-      WebUtil.TextArea.set_caret_to_start(WebUtil.TextArea.get(Id.cls(id)))
-    | Right =>
-      WebUtil.TextArea.set_caret_to_end(WebUtil.TextArea.get(Id.cls(id)))
-    };
-  };
-
-  let focus_pointer = (id: Id.t) => {
-    JsUtil.get_elem_by_id(Id.cls(id))##focus;
-  };
-
   let focusable =
     Focusable.{
-      pointer: Some(focus_pointer),
-      keyboard: Some(focus_keyboard),
+      pointer: Some(FocusEffect.schedule),
+      keyboard: Some(FocusEffect.schedule_textarea_edge),
     };
   let elaborate_syntax = false;
   let placeholder = (_, info) => {

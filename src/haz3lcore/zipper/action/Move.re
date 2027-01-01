@@ -90,6 +90,56 @@ let local = (chunkiness: Action.chunkiness, d: Direction.t, z: t): option(t) => 
   };
 };
 
+/* A complete token cannot join a sibling. Cross it if its characters
+   advance on one row and its far edge reaches or falls short of the goal.
+   Grout and line breaks have no inner caret, even when a break spans
+   reserved rows. Leave any overshoot to ByChar. */
+let towards = (~measured, ~goal, d: Direction.t, z: t) => {
+  let before_goal = p =>
+    Piece.is_complete(p)
+    && (Option.is_some(Piece.token_of(p)) || Piece.is_grout(p))
+    && {
+      let Measured.{ origin, last } = Measured.find_p(p, measured);
+      (origin.row == last.row ? origin.col < last.col : Piece.is_linebreak(p))
+      && (
+        switch (d) {
+        | Left => Point.compare(goal, origin) <= 0
+        | Right => Point.compare(last, goal) <= 0
+        }
+      );
+    };
+  let (l, r) = z.relatives.siblings;
+  switch (z.caret, z.selection.content) {
+  | (Outer, []) =>
+    let (crossed, rest) =
+      List.split_while(d == Left ? List.rev(l) : r, ~f=before_goal);
+    switch (crossed) {
+    | [] => local(ByChar, d, z)
+    | [_, ..._] =>
+      let siblings =
+        d == Left
+          ? (List.rev(rest), List.rev_append(crossed, r))
+          : (l @ crossed, rest);
+      Some({
+        ...z,
+        relatives:
+          Relatives.reassemble({
+            ...z.relatives,
+            siblings,
+          }),
+      });
+    };
+  | (Inner(_), _)
+  | (Outer, [_, ..._]) => local(ByChar, d, z)
+  };
+};
+
+let to_point = (~measured: Measured.t, ~goal: Point.t, z: t): option(t) =>
+  Some(
+    do_towards_point(~measured, towards(~measured, ~goal), goal, z)
+    |> Option.value(~default=z),
+  );
+
 /* Do move_action until the indicated piece is such that piece_p is true,
    restarting from the beginning/end if not found in forward direction.
    If no such piece is found, don't move. */
@@ -229,83 +279,8 @@ let jump_to_side_of_id = (d: Direction.t, z, id): option(t) => {
   };
 };
 
-/* Caret-position invariant for the char-level selection model:
- *   `Inner(n)` is right-neighbor-relative — the right-generalized
- *   neighbor must be a Piece P with `piece_max_idx(P) >= n`.
- * `by_char` / `by_token` movements maintain this via `set + move`.
- * Selection operations that lift content + reassemble can break it
- * (reassemble may absorb the named piece into an ancestor or shuffle
- * adjacent Secondaries across the caret). Such transitions must
- * re-canonicalize the structural state before setting an Inner caret;
- * the helpers below do that via `jump_to_shard`. */
-
-/* (tile_id, shard_idx) precisely identifies a single shard of a tile.
- * Shards of a multi-shard tile share `tile_id` so id alone is
- * ambiguous; `shard_idx` is the shard's index within the tile's label. */
-type inner_locator =
-  | Shard(Id.t, int)
-  | SecondaryId(Id.t);
-
-let inner_locator_of_piece = (p: option(Piece.t)): option(inner_locator) =>
-  switch (p) {
-  | Some(Tile(t)) =>
-    switch (t.shards) {
-    | [idx] => Some(Shard(t.id, idx))
-    | _ => None
-    }
-  | Some(Secondary(s)) => Some(SecondaryId(s.id))
-  | Some(Grout(_) | Projector(_))
-  | None => None
-  };
-
-/* Navigate so the right-generalized neighbor is the shard identified
- * by (tile_id, shard_idx). by_token-based, so the resulting structural
- * state is canonical. */
-let jump_to_shard = (z: t, tile_id: Id.t, shard_idx: int): option(t) => {
-  let at_target = ((_, r): Zipper.neighbors) =>
-    switch (r) {
-    | Some(Piece.Tile(t)) =>
-      Id.equal(t.id, tile_id)
-      && (
-        switch (t.shards) {
-        | [idx] => idx == shard_idx
-        | _ => false
-        }
-      )
-    | _ => false
-    };
-  let z = do_to_extreme(local(ByToken, Left), z);
-  at_target(Zipper.generalized_neighbors(z))
-    ? Some(z) : do_until(local(ByToken, Right), at_target, z);
-};
-
-/* Post-unselect canonicalization for collapsing a char-level selection
- * to an Inner caret target. Pre-unselect, capture the boundary piece
- * via `inner_locator_of_piece`; pass `target_caret` and `locator` here after
- * `Zipper.directional_unselect`. No-op for Outer targets or when the
- * boundary piece isn't a token. Comments need the same restoration as
- * tiles: reassembly can leave them to the left of another token while
- * Inner still indexes the original comment. */
-let canonicalize_inner_unselect =
-    (~locator: option(inner_locator), ~target_caret: CaretBase.t, z: t): t =>
-  switch (locator, target_caret) {
-  | (Some(Shard(tile_id, shard_idx)), Inner(_)) =>
-    switch (jump_to_shard(z, tile_id, shard_idx)) {
-    | Some(z') => Zipper.Caret.set(target_caret, z')
-    | None => Zipper.Caret.set(target_caret, z)
-    }
-  | (Some(SecondaryId(id)), Inner(_)) =>
-    switch (jump_to_side_of_id(Left, z, id)) {
-    | Some(z') => Zipper.Caret.set(target_caret, z')
-    | None => z
-    }
-  | _ => z
-  };
-
-/* Moves to the left side of the token with the given id,
- * then checks if it's indicated. If not, move one token
- * to the right. I believe but have not proved this
- * always results in the token being indicated  */
+/* Moves to the side of the tile with the given id where it is indicated: the
+ * left, or else the right. None if it is indicated at neither. */
 let jump_to_id_indicated = (z: t, id: Id.t): option(t) => {
   let* z_l = jump_to_side_of_id(Left, z, id);
   let* indicated_id = Indicated.index(z_l);
@@ -317,6 +292,18 @@ let jump_to_id_indicated = (z: t, id: Id.t): option(t) => {
     id == indicated_id ? Some(z_r) : None;
   };
 };
+
+/* Moves to the tile with the given id: where it is indicated, which may be
+ * inside its token. No position indicates a token of one character with a term
+ * right beside it on both sides, like `+` in n+m, nor the label of a
+ * projection; then one character into it, or past it if it has only one. */
+let jump_to_tile = (z: t, id: Id.t): option(t) =>
+  switch (jump_to_id_indicated(z, id)) {
+  | Some(z) => Some(z)
+  | None =>
+    let* z_l = jump_to_side_of_id(Left, z, id);
+    by_char(Right, z_l);
+  };
 
 let to_next_grout: (Direction.t, t) => option(t) =
   move_until_wrap(neighbors =>
@@ -371,12 +358,6 @@ let vertical =
   do_towards_point(~force_progress=true, ~measured, local(ByChar), goal, z);
 };
 
-let to_point = (~measured: Measured.t, ~goal: Point.t, z: t): option(t) =>
-  Some(
-    do_towards_point(~measured, local(ByChar), goal, z)
-    |> Option.value(~default=z),
-  );
-
 let to_start: t => t = do_to_extreme(local(ByToken, Left));
 
 let to_end: t => t = do_to_extreme(local(ByToken, Right));
@@ -429,48 +410,59 @@ let to_next_problem =
     )
     : option(t) => {
   let cursor_pos = Zipper.Caret.point(measured, z);
-  /* Sort problem IDs by measured position */
-  let sorted =
-    problem_ids
-    |> Sequence.filter_map(~f=id =>
-         switch (Measured.find_by_id(id, measured)) {
-         | Some({ origin, _ }) => Some((id, origin))
-         | None => None
-         }
-       )
-    |> Sequence.to_list
-    |> List.sort(~compare=((_, p1), (_, p2)) => Point.compare(p1, p2));
-  switch (sorted) {
-  | [] => None
-  | _ =>
-    let target =
-      switch (d) {
-      | Right =>
-        switch (
-          List.find(
-            ~f=((_, pos)) => Point.compare(pos, cursor_pos) > 0,
-            sorted,
-          )
-        ) {
-        | Some((id, _)) => Some(id)
-        | None => Some(fst(List.hd_exn(sorted))) /* wrap to first */
-        }
-      | Left =>
-        let rev = List.rev(sorted);
-        switch (
-          List.find(
-            ~f=((_, pos)) => Point.compare(pos, cursor_pos) < 0,
-            rev,
-          )
-        ) {
-        | Some((id, _)) => Some(id)
-        | None => Some(fst(List.hd_exn(rev))) /* wrap to last */
-        };
-      };
-    switch (target) {
-    | Some(id) => jump_to_id_indicated(z, id)
-    | None => None
+  /* Orders points by how soon they come when going in direction d */
+  let compare = (p1: Point.t, p2: Point.t): int =>
+    switch (d) {
+    | Right => Point.compare(p1, p2)
+    | Left => Point.compare(p2, p1)
     };
+  /* Each problem's tile, from where it is met to where it is left */
+  let tiles =
+    problem_ids
+    |> Sequence.filter_map(~f=id => {
+         let+ { origin, last } = Measured.find_by_id(id, measured);
+         switch (d) {
+         | Right => (id, origin, last)
+         | Left => (id, last, origin)
+         };
+       })
+    |> Sequence.to_list
+    |> List.sort(~compare=((_, p1, _), (_, p2, _)) => compare(p1, p2));
+  /* The caret may land anywhere on a tile, so the next problem is the one with
+     the next landing, which is not always the next tile. Only the tiles met
+     before the landing found so far are tried. */
+  let next_after = (start: option(Point.t)): option(t) => {
+    let is_after = p => Option.for_all(start, ~f=s => compare(p, s) > 0);
+    List.fold_until(
+      tiles,
+      ~init=None,
+      ~f=
+        (best, (id, met, left)) =>
+          switch (best) {
+          | Some((p, _)) when compare(met, p) > 0 => Stop(best)
+          | Some(_)
+          | None when !is_after(left) => Continue(best)
+          | Some(_)
+          | None =>
+            let landing = {
+              let+ z = jump_to_tile(z, id);
+              (Zipper.Caret.point(measured, z), z);
+            };
+            switch (landing, best) {
+            | (Some((p, _)), None) when is_after(p) => Continue(landing)
+            | (Some((p, _)), Some((p_best, _)))
+                when is_after(p) && compare(p, p_best) < 0 =>
+              Continue(landing)
+            | (Some(_) | None, _) => Continue(best)
+            };
+          },
+      ~finish=Fun.id,
+    )
+    |> Option.map(~f=snd);
+  };
+  switch (next_after(Some(cursor_pos))) {
+  | Some(z) => Some(z)
+  | None => next_after(None) /* wrap around */
   };
 };
 
@@ -494,11 +486,11 @@ let move_dispatch =
   | Point(goal, _) => to_point(~measured, ~goal, z)
   | Goal(Hole(d)) => to_next_grout(d, z)
   | Goal(NextProblem(d)) => to_next_problem(~measured, ~problem_ids, d, z)
-  | Goal(TileId(id)) => jump_to_id_indicated(z, id)
+  | Goal(TileId(id)) => jump_to_tile(z, id)
   | Goal(BindingSiteOfIndicatedVar) =>
     let* ci = Indicated.ci_of(z, statics);
-    let* binding_id = Language.Info.get_binding_site(ci);
-    jump_to_id_indicated(z, binding_id);
+    let* binding_id = Language.Statics.Map.binding_site_of(statics, ci);
+    jump_to_tile(z, binding_id);
   };
 
 let pre_unselect = (a: Action.move, z: t): t => {
@@ -513,18 +505,11 @@ let pre_unselect = (a: Action.move, z: t): t => {
     | Point(_)
     | Goal(_) => z.selection.focus
     };
-  let landing_at_anchor = d != z.selection.focus;
-  let target_caret: CaretBase.t =
-    landing_at_anchor ? z.selection.anchor_caret : z.caret;
-  let locator =
-    inner_locator_of_piece(
-      landing_at_anchor
-        ? Selection.anchor_piece(z.selection)
-        : Selection.focus_piece(z.selection),
-    );
-  let z = Zipper.directional_unselect(d, z);
-  canonicalize_inner_unselect(~locator, ~target_caret, z);
+  Zipper.directional_unselect(d, z);
 };
+
+let unselect_at_focus = Zipper.unselect;
+
 let rec skip_indent = (~fuel=10000, d: Direction.t, z: t): t =>
   if (fuel <= 0 || !in_skippable_indent(z)) {
     z;

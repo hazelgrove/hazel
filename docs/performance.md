@@ -1,380 +1,339 @@
 # Performance
 
-Two kinds of test watch Hazel's performance in CI. The **performance tests**
-count work: the same build gives the same answer on every run, so they can block
-a merge without false alarms. Timings do not have that property, so they stay in
-the **performance report**, which only advises.
+**Only counts decide whether performance changed.** The required performance
+tests check fixed budgets and growth rates. The advisory report compares a
+pull request with its merge base. Times and live heap sizes in the job
+summary help explain the numbers. Neither can trigger a finding.
 
-| | Budgets | Scaling check | Performance report |
-|---|---|---|---|
-| Where | `test/evaluator/Test_PerfBudgets.re` | `bench/scaling/` | `bench/`, `.github/workflows/perf-report.yml` |
-| Catches | the evaluator doing more work on a small fixed program | a stage's work growing too fast with the size of the program | changes against the merge base in work and time, over more programs |
-| Measures | steps taken and term nodes built | how often each block of code ran | counts and wall time |
-| Blocks a merge | yes | yes | no |
-| Takes, once built | about 4 s | about 10 s | several minutes, mostly its two builds |
-| Run it | `make test-perf` | `make test-perf`, or alone with `dune build @scaling` | `bench/perf-compare.sh origin/dev` |
-| To accept a deliberate change | raise the budget | add the stage to `known` in `scaling.re`, or raise its exponent there | nothing to do; explain it in the pull request |
-| Details | [test README](../test/README.md#performance-budgets) | [Scaling benchmarks](#scaling-benchmarks) | [below](#the-performance-report) |
+| Check | What it catches | Where to look |
+|---|---|---|
+| [Budgets](../test/README.md#performance-budgets) | Extra evaluator steps, term nodes or statics runs on fixed inputs | `test/evaluator/Test_PerfBudgets.re` |
+| [Scaling](#scaling-benchmarks) | Work growing too quickly with program size | `bench/scaling/` |
+| [Stale results](#stale-results) | A cached evaluation that disagrees with a fresh one | `bench/perf_incr.re` |
+| [Performance report](#the-performance-report) | More or less work on individual programs and stages | `bench/perf_report.py` |
 
-`make test-perf` (`dune build @test-perf`) runs the performance tests and nothing
-else, and `make test-quick` and `make test` leave them out. In CI they are the
-step **Performance tests** of the required `Fast checks`, which runs even when
-the quick tests failed. `make ci-quick` runs all of `Fast checks`' tests, and
-`make ci` the full suite and the performance tests.
+`make test-perf` runs the first three checks. They run as a separate step of
+`Fast checks`, even when quick tests fail. Both `make ci-quick` and `make ci`
+include them. Neither `make test-quick` nor `make test` does.
 
-Both are ratchets, so they also fail when something improves by enough: lower
-the budget, or the entry in `known`, to record it. Give the reason for a raised
-budget or a new entry in the commit (and, in `known`, in a comment).
+Budgets and scaling limits also fail when an improvement makes a limit
+obsolete. Lower it to keep the gain. Explain any increase in the commit and,
+for scaling, in the entry in `known`.
 
-A new test belongs with them if it counts work and gives the same answer on
-every run: attach it to the `test-perf` alias. A timing never does.
+## Stale results
 
-This page is the one full description of the report. The files that make it
-up say what each is and point here; the thresholds are constants in the code,
-named below rather than quoted, so that this page cannot drift from them. Most
-live at the top of `bench/perf_report.py`, and the report itself prints the
-values it used.
+After an edit, evaluation with the previous cache must give the same final
+expression and the same result for every test as evaluation from scratch.
+`make test-perf` checks this on the head alone. To run just that check, use
+
+```sh
+dune build ./bench/perf_incr.bc.js
+node --stack-size=8192 _build/default/bench/perf_incr.bc.js --compare hazel-programs
+```
+
+The check shares its comparison with the report. It tries each program
+with an editable literal and two generated edits. A program can be unfinished
+or fail a test as written and still agree. A parse failure, crash or step
+limit prevents comparison and fails the check. If only the cached run
+crashes or fails to finish, that itself is a wrong result.
+
+A failure names the program, the edit and what differed. Check what
+`EvalInfo` recorded around the edit and which entries `IncrEval` replayed.
+`bench/sameResults.re` also serves the incremental laws in `test/evaluator/`.
+Those cover generated programs and, in the full suite, up to three other
+edits per corpus program.
+
+To check that the comparison catches a stale result, `make test-perf` also
+runs `--stale` on `bench/stale/`, replaying the original result after the
+edit. If you change a diagnostic, inspect the diff before running
+`dune promote bench/stale.expected`.
 
 ## The performance report
 
-`.github/workflows/perf-report.yml` runs on every ready-for-review pull request
-into `dev` (drafts are skipped until marked ready), and again when a stacked
-pull request is retargeted to `dev`. It compares the PR head against its merge
-base with `dev` and shows up as the **Performance report** check. It is not a
-required check and should not be made one: wall time on a shared runner is too
-noisy to gate on. It succeeds whatever it measures, and goes red only if the
-tooling itself breaks.
+Run the same comparison as CI with
 
-Click into the check (its job summary) for the tables. A **PR comment** appears
-only when something changed significantly. It is one comment, edited on later
-pushes: updated while the change persists, and marked resolved, with the old
-report collapsed, once a push that compared everything no longer shows it. If a
-later push makes a change significant again, the resolved comment is replaced
-by a new one, so that it notifies. Converting the PR back to a draft marks a
-comment that shows a change as out of date until the PR is ready again. A run
-for a commit that is no longer the PR's head (a re-run of an old run) leaves
-the comment alone.
+```sh
+bench/perf-compare.sh "$(git merge-base HEAD origin/dev)"
+```
 
-The report makes four comparisons: editor work, evaluator work, incremental
-re-evaluation and timings. One is not made when its harness fails on the base,
-cannot be built for one of the sides, or has nothing on the base to compare
-with. The report says so at the top, and why in that comparison's section. If
-nothing else is significant, the report is incomplete: a comment that shows a
-change keeps its earlier report and gets a note naming what was not compared,
-rather than being marked resolved. A head whose harness crashes or hangs where
-the base's ran counts as significant instead.
+The check runs on ready pull requests into `dev`. A branch whose base
+becomes `dev` is measured at its next push. To repeat it or to run it
+earlier for a same-repository pull request, use **Run workflow** or `gh workflow run perf-report.yml -f pr=NUMBER`. The job
+summary shows every stage. The PR comment leaves out unchanged stage
+counts. Both put regressions first and fold improvements under **Better**.
+For example, if only `sum-type/cold/read` does 10% more work, it leads
+both reports. A comparison of a build with itself should have no worse
+or better rows. A significant change is advisory. The required checks
+above still apply.
 
-An incomplete report posts no comment of its own. So once the check has
-finished green, no comment means nothing significant was found in what was
-compared; the job summary says whether that was everything. A red check means
-the tooling broke, and then nothing is commented. Forks get the check but not
-the comment.
+### What decides
 
-### What it measures
+The report checks each line separately. A change to `rich` alone can show
+up even if all other programs do the same work.
 
-**Editor work** (`bench/perf_work.re`). The four `editor_calls` entries
-measure the same primed `let100` and `let500` move and edit passes as the
-timing harness. Each starts after the action and counts calls through
-`CachedStatics` and `CachedSyntax`. The js_of_ocaml runtime stubs OCaml's GC
-counters, so the harness uses Node's local Inspector with V8 precise coverage
-and sums function entry counts in the bundle. Timing runs use a separate
-process without profiling, and so does the profiling itself, apart from the
-evaluator's counts (`perf_work.bc.js --editor-calls --out FILE`,
-stopped after `EDITOR_TIMEOUT_S`). Calls measure work such as recursive AST visits.
-They cannot detect every allocation or extra work inside a single call.
+* **Stage work** uses V8 block counts. A change of at least 1% in either
+  direction (`BLOCK_PCT`, before rounding) or a missing head count is a
+  finding. If a benchmark raises, its error gets one row and the other
+  benchmarks still count.
+* **Evaluator steps** supplement the stage measurements across the corpus.
+  For each cold run and each incremental run, the difference must reach both
+  1% and 20 trampoline steps (`WORK_PCT` and `WORK_MIN_STEPS`). Reuse counts
+  help explain a change.
+* **Failures** matter independently. A program that ran on the base and
+  fails on the head, including exceeding the step limit, is a finding.
+  So is a head counter that crashes or times out where the base finished.
+  A wrong result with the evaluator cache fails the job even if the base
+  has the same bug. See [Stale results](#stale-results).
 
-Changes of at least `EDITOR_CALL_PCT` percent (as shown, to one decimal) in
-either direction, or a missing head counter, trigger the advisory comment even if timing ranges
-overlap. Small variations in runtime bookkeeping are ignored. Compare
-like builds on the same Node version, since compiler inlining can change
-call counts. Editor work is not compared when the harness the base was measured
-with has no call counters, or when the evaluator's counts below did not finish
-on both sides. A profiling failure leaves the other measurements as they are.
+There is no timing fallback. A slow run, a change in the ratio of incremental
+to fresh evaluation times, or a missing timing sample cannot trigger an alert.
+Even identical builds have differed by 26% in time.
 
-**Evaluator work** (deterministic, `bench/perf_work.re`). The steps the
-evaluator's trampoline takes (`Evaluator.evaluate_counting_work_limited`, the
-count the budgets use) on a cold run of every program in `hazel-programs/` and
-of `bench/eval-bench.hz`, after statics and elaboration
-(`StandaloneProgram.prepare`, as the CLI and the budgets set programs up).
-Programs that do not finish within `default_step_limit` steps (in
-`perf_work.re`) are recorded as over the limit rather than counted. Since a
-count does not vary from run to run, any difference is a real one.
+### What each line measures
 
-*Significant:* a program's count moves by at least `WORK_PCT` percent and at
-least `WORK_MIN_STEPS` steps; or a program that finished on the base no longer
-does (over the limit, or an exception); or the head's work counter as a whole
-crashes or runs longer than `RUN_TIMEOUT_S` where the base's finished. Its last
-line of output, in the report, names the program it was on. If the base's work
-counter fails, the head's is not run, as there is nothing to compare it with.
+`bench/hazel_bench.re` runs the same stages for counting and timing.
+`bench/scaling/count_work.js` starts precise block coverage **before** Node
+loads the bundle. It counts function entries, loop iterations and branches
+inside the bundle. A recursive function compiled to a loop might have just
+one entry. Counting blocks also sees the work inside that loop.
 
-**Incremental re-evaluation** (`bench/perf_incr.re`). Whether evaluating
-with the incremental cache after an edit beats evaluating from scratch, on
-every program in `hazel-programs/` (tutorial lessons, `.hzt`, as their
-`@solution`, or their `@code` if they have none) and `bench/eval-bench.hz`.
-The harness edits the last numeric or string expression literal in source
-order (including the syntax inside projectors), keeping every id as a text
-edit would. It adds one to a number or appends `!` to a string; a float
-that adding one leaves unchanged (`nan`, an infinity, or one too large for
-one to register) is passed over for the literal before it. Programs without
-such a literal are skipped as `no-literal`, and programs that are already a
-value (no steps from scratch, such as a lesson that is a bare `0`) as
-`zero-steps`: there is nothing to re-evaluate, and the overheads of two
-empty runs would skew the ratios.
+As in the scaling check, the optimizing compilers and bytecode flushing are
+off and the random seed for syntax ids is fixed. Each editor program, `rich`,
+list pastes, tuple pastes, `type-name` and `eval-bench` get separate processes
+so their memo tables cannot affect one another. Up to three counters run at once.
+Each benchmark first runs once uncounted. That run does the work that is done
+once for all programs, such as what is found of the builtins' types when a
+program first needs it, so a count does not depend on which benchmarks ran
+before. Warm-up runs skip coverage snapshots and heap samples. The counted run
+reads its program anew, with fresh ids, so its own work is still cold. Use the
+same Node version and compiler flags on both sides.
 
-Two additional rows use a small program with two independent chains of
-24 additions. `generated/early-literal` changes the first seed from 2 to 3
-with its id intact. `generated/structural` wraps that seed in a fresh
-addition, `2 + 1`, retaining the original operand. Both edits should
-propagate through one chain while leaving the other reusable. They run
-once per suite of programs with the same repetition and validation rules.
+The editor programs include `let100` and `let500` plus four examples.
 
-Each repetition evaluates the original program to seed the cache. The two
-timed runs use independent parses of the edited program, so memoized
-statics and object comparisons cannot carry over between them. The
-incremental run shares ids with the original. Both runs finish parsing,
-statics and elaboration before timing starts. Both use
-`Evaluator.start_yielding_evaluation` and `Evaluator.run_yielding_slice`
-with the same streaming bookkeeping as the eval worker.
+* `labeled-records` maps a cost function over 25 records and calls it
+  with reordered arguments.
+* `module` defines 50 members and uses ten of them.
+* `sum-type` matches all 25 constructors, using the scaling check's generator.
+* `nested-functions` chains seven annotated functions, each six levels deep.
 
-- The from-scratch run starts with an empty cache and reuse plan.
-- The incremental run starts with the original program's cache. Its time
-  includes `ReusePass.reuse_pass`, which the harness also times separately.
-  The evaluator receives that plan through `~reuse_stream`, as in
-  `WorkerServer`. The benchmark exercises both paths regardless of the
-  worker's size threshold (`WorkerServer.wants_incremental`).
+The harness reports these names with the `rich` sample. The smoke test
+checks that every stage runs and compares the filters with an unfiltered
+run. A complete editor program with static errors is reported as skipped.
+The intermediate state between deletion and insertion can have holes.
 
-After both timers stop, the harness compares the final expressions with
-`Equality.semantic.exp` (counting a `nan` on both sides at the same place
-as equal) and checks the results of every test instance. A final result
-counts as finished when it is a value in substitution mode, the form the
-evaluator returns it in.
-Disagreement produces a `mismatch` status naming the differing result.
-Indeterminate results (including dynamic error holes) or unfinished tests
-produce `indet`. Matching failed assertions produce `failed-test`. These
-programs are excluded from the timing comparison. Separate untimed
-evaluations count trampoline steps on the prepared inputs.
+| Input | Stages |
+|---|---|
+| Editor programs and `rich` cold | Read text into a zipper, make the term, run statics, then build syntax from that statics result. The statics pass can reuse the term. Syntax includes measuring layout for display. Browser painting is outside the harness. |
+| Editor move and edit | Count move, delete 0 and insert 1 separately, with statics and syntax already prepared. Refresh both between keystrokes outside the count. After the move or replacement, measure statics and syntax on the changed zipper. |
+| Editor evaluation | Before the edit, evaluate and save the cache. After the edit, evaluate with that cache and the edited program's ids. Both use the worker's yielding evaluator. |
+| `rich` completion | Complete a partial module member after statics. The cold program also exercises polymorphism and exhaustive matching. |
+| `type-name` | Type the first two letters of a name, alone, after `1 + ` and after `true && `: the insertion, statics and the suggestions for each letter. |
+| Paste | Paste a list or tuple of 64 or 256 items into an empty editor, then make the term. |
+| `eval-bench` | Evaluate `bench/eval-bench.hz` normally and with incremental recording enabled. Parsing and statics are outside these two counts. |
 
-The report alternates `INCR_ROUNDS` rounds per side. Each round runs each
-program up to `INCR_REPS` times, stopping after at least one repetition
-once `INCR_BUDGET_MS` of wall time has elapsed, including setup and checks.
-The report keeps per-round statuses and pools only successful runs with
-the same edit and identical work and reuse counts on that side.
+`bench/perf_work.re` measures cold steps on each `.hz` in `hazel-programs/`
+and on `bench/eval-bench.hz`. `bench/perf_incr.re` also measures tutorials
+(the solution, otherwise the code) and two generated edits. It changes the
+last number or string literal, keeping ids. The generated examples change
+an early literal or wrap it in an addition, leaving a second chain reusable.
 
-The headline is the median of the per-round median ratios of incremental
-to from-scratch time, with the range across rounds. Every round on both
-sides uses the same programs, requiring a successful measurement and a
-positive median from-scratch time in every round. Over the programs
-measured on both sides the report also shows how often incremental
-evaluation is slower (by more than `TIME_PCT` percent), the median step
-ratio, the median share of time in the pre-pass and the ratio of summed
-times. It lists changes in counts. The job summary adds the full table
-and the programs that crossed into or out of being slower.
+For each edit the harness seeds the cache on the original, then compares
+independent parses of the edited program with and without the cache.
+The harness checks the final value and every test result before counting
+steps separately. It lists programs without a literal, with zero scratch
+steps, unfinished results or failing original tests separately. A base
+with more static errors than the head may have read a different program.
+Its counts are excluded, while crashes and wrong results on the head
+remain visible.
 
-*Significant:* a program's incremental step count moves by the work
-counts' rule; a program measured on the base is not on the head; the head's
-harness crashes or hangs where the base's ran; or, with at least
-`TIME_MIN_ROUNDS` rounds a side (not the default), the median time ratio
-moves by more than `TIME_PCT` percent with the two sides' ranges of round
-medians apart. A change in reused nodes is shown, not flagged: it shows up
-in the steps when it matters.
+### Why 1%
 
-**Timings** (noisy, `bench/hazel_bench.re`). Wall time of:
+We calibrated release build `0e607e9943` on Node 24.22.3. All 20 comparisons
+of the build with itself gave no flags.
+All 41 block counts matched exactly. Changing a diagnostic and passing
+the zipper through an opaque identity left the counts unchanged on
+`let100`, `let500` and `rich`. The 1% threshold allows for small changes to
+generated code. It applies before rounding, with no minimum block count.
 
-- the editor's derived-data pipeline, a whole `CachedStatics` pass followed by
-  a whole `CachedSyntax` pass, on generated chains of 100 and 500 `let`s, in
-  three scenarios: `cold` (a copy with fresh ids, which no memo table has seen,
-  as when a program is loaded), `move` (after one cursor move on a primed
-  program) and `edit` (after editing one literal of a primed program). In
-  `move` and `edit` most of the pass is memo hits, so they also show a
-  regression in the memo tables. (An earlier `warm` scenario, a pass over an
-  unchanged primed program, showed nothing `move` does not, and was dropped.)
-- `rich/cold` checks a module, a polymorphic identity and a sum type with
-  exhaustive case analysis, exercising pattern coverage. `rich/tydi` times
-  completion of a partial module member after statics.
-- `paste/list64`, `paste/list256` and their tuple counterparts measure the
-  editor paste action and subsequent MakeTerm pass separately. Compare
-  growth across the two sizes when investigating quadratic behavior.
-- evaluating `bench/eval-bench.hz` the way `hazel bench-eval` times it: plain
-  and incremental (seeding the incremental cache).
+Running statics twice added 3.09–4.47% to cold statics,
+4.18–4.67% after an edit and 51.21–51.36% after a move. Even the smallest
+increase was over three times the threshold.
 
-Each let-chain scenario is a whole pass, not what the editor does per action: the
-editor updates through `Editor.Update.calculate` with the previous state, and
-these do not go through it. So `move` and `edit` show what a whole pass costs
-after an action, not what the action costs. Timing the editor's real update
-path is part of the follow-up plan in
-[#2771](https://github.com/hazelgrove/hazel/issues/2771).
+We measured four changes separately by hand. The last two rows show the
+same change. CI checks smaller versions with `BlockCoverage` in
+`bench/test_perf_report.py`.
 
-The PR defaults retain five timing rounds per side with one measured run
-after warmup, and one incremental round with one repetition over the full
-corpus. The report lets V8 schedule collections during incremental runs
-to avoid hundreds of forced collections. Treat individual incremental
-times as diagnostic and use the step counts for regression detection.
-Standalone runs can still force collections with `--expose-gc`.
+| Change | Stage | Before | After |
+|---|---|---:|---:|
+| Run statics twice on the same zipper | `let100/cold/statics` | 343,907 | 359,294 |
+| Add 100,000 loop iterations inside one call | `let100/cold/statics` | 343,907 | 543,907 |
+| Compute the completion context twice, only on `rich` | `rich/tydi/completion` | 324 | 460 |
+| Copy eight list items per trampoline step instead of one | `let100/edit/eval` | 529,202 | 762,646 |
+| Same copy change during re-evaluation | `let100/edit/re-eval` | 533,926 | 671,538 |
 
-Each round runs every benchmark `--reps` times after an untimed run and keeps
-the median. The report runs `--rounds` rounds per side (both default to
-`perf_report.py`'s argument defaults), alternating base and head (base, head,
-head, base, ...) on the same runner, so drift lands on both. A benchmark that
-raises (say, `bench/eval-bench.hz` does not parse on one side) is left out of
-that side's round with the exception noted; the others still run.
+### What is only information
 
-*Significant:* the median of a benchmark's round medians changes by more than
-`TIME_PCT` percent and by at least `TIME_MIN_MS` milliseconds, **and** the
-base's and head's ranges of round medians (min to max) do not overlap. All
-three, because wall time on GitHub's shared runners varies by 10-40% between
-runs, the smallest benchmarks take only a few milliseconds, and an advisory
-report that cries wolf gets ignored. Min-max rather than the interquartile
-range on purpose: one stray round can widen a range and hide a change, but
-cannot invent one. With fewer than `TIME_MIN_ROUNDS` rounds a side, disjoint
-ranges happen too often by chance (with 2 rounds a side, a third of the time
-for two identical builds), so no timing is flagged. A scenario's `total` is
-shown but never flagged on its own, as it only sums its `statics` and
-`syntax`. Also significant: a benchmark the base ran in every round that the
-head had to leave out of any round (the report shows in how many), or the
-head's timing harness crashing or running longer than `RUN_TIMEOUT_S` where the
-base's finished.
+The summary shows Node's `heapUsed` after a full collection at every stage.
+It includes the bundle, caches and everything else still reachable. In the
+calibration above all 41 stages stayed below 0.1% spread. The widest was
+0.00925% for `eval-bench/plain` (28,377,584 to 28,380,208 bytes).
 
-The timings run as js_of_ocaml under node, release profile: what ships. A native
-build is not an option, as the core libraries call JavaScript (for instance
-`Util.StringUtil`'s regular expressions).
+To recalibrate, run `bench/perf_report.py` with the same release build for
+`--base-bundles` and `--head-bundles`. Use separate `--out` directories and
+compare the `heap` entries in `raw/blocks-*.json`. CI counts once per side.
+
+Timings use unprofiled processes, by default one warmed run per side.
+Rounds alternate the starting side and report median times. Incremental
+timings exclude parsing and statics. The median ratio uses the same programs
+on both sides. A ratio below one means the cached run took less time.
+
+### How to time by hand
+
+Use a quiet machine to investigate garbage collection, native string
+operations or hashing. These can cost more without executing more JavaScript
+blocks. Run
+
+```sh
+bench/perf-compare.sh --time "$(git merge-base HEAD origin/dev)"
+```
+
+The one-minute load limit is 2 before building, before each sample and
+after each experiment. After building, the command waits up to five minutes
+for load to settle.
+
+It compares the base with itself, then base with head, reversing the order
+each round. Each experiment defaults to five pairs. Each sample runs in a
+fresh Node process after warm-up. Use `--rounds 10 --reps 3` for ten pairs
+of three-run medians. A failed or incomplete experiment stops the comparison.
+
+Each line gives the base/base median difference and range, then the
+base/head medians. The answer is **no difference seen** unless the ranges
+of the two builds are disjoint and the absolute percentage change exceeds
+all three limits — 5%, twice the base/base percentage difference and twice
+the full base/base range as a percentage of its median. The raw samples are
+under `_perf/timing/raw`. This mode never writes a CI verdict.
 
 ### How the comparison is built
 
-The measurement code is the PR's whenever it can be. `bench/perf-compare.sh`
-copies the head's `bench/dune`, `bench/editorWork.re`, `bench/editorWork.rei`,
-`bench/perf_work.re`, `bench/perf_incr.re` and `bench/hazel_bench.re` into the base checkout and builds each executable there
-and in the head; both sides run on the head's programs.
+`bench/perf-compare.sh` checks out the base ref under `_perf/base` and removes
+that worktree on exit. You can also give it an existing checkout. It restores
+that checkout's harness files afterwards. It builds release JavaScript
+bundles using the head's harnesses, toolchain and lock file for both sides,
+and runs both on the head's inputs. A dependency bump therefore needs a
+separate comparison with each revision's own toolchain.
 
-If the head's harness does not compile against the base, typically because
-the PR changes an API the harness calls and updates the harness to match, the
-base is built with its own harness instead, and the report says so (the two
-harnesses may then differ in what they measure). If that does not build
-either, or the base has no harness (it predates this report, or `bench/`), that
-measurement is reported as not compared, and the rest of the report still runs.
-Not being able to measure the base never turns the check red.
+If a harness cannot build on the base, the script tries the base's own
+version and notes the substitution. A base without block coverage leaves
+that comparison incomplete. The job fails if the head cannot build a harness,
+the base cannot build either version of a harness it has, or the builds have
+harnesses but nothing could be compared. A base from before a harness
+existed is allowed.
 
-Both sides are built with the head's toolchain and lock file, so **a PR that
-bumps a dependency** (OCaml, js_of_ocaml, a library) measures the new version
-on both sides, and the report does not show what the bump itself changed.
-Compare such a PR by hand: build the bundles on `dev` and on the PR, each with
-its own switch, and run the harnesses (below) on each.
+The report goes to `_perf/report` or `--out DIR`. See `report.md`,
+`report.json`, `comment.md`, `significant` and the build logs. Use
+`--timeout SECONDS` to limit a harness run. The `--incr-rounds` and
+`--incr-reps` options control repetitions over the corpus.
 
-Because the harness is compiled by `make ci-check` (`dune build @check
---profile release` covers `bench/`), a change that breaks it fails `Static
-checks` and has to fix it in the same PR. The three bundles themselves are not
-part of `dune build`'s default target (nor of `make watch-test`), so nothing
-but the report, or asking for them by name, links them.
+On same-repository pull requests the workflow updates one comment when
+it finds a significant change or could not measure anything. Only a
+complete, successful comparison can resolve an earlier finding. A draft
+marks the comment out of date. Forks get the job summary only.
 
-The comparison and rendering (`bench/perf_report.py`) and the sticky comment
-(`bench/perf_comment.js`, run by the workflow's comment jobs) have tests,
-standard library only, which the workflow runs before measuring:
-
-```sh
-python3 -m unittest discover -s bench -p 'test_*.py'
-node --test bench/test_perf_comment.js
-```
-
-After building `bench/perf_incr.bc.js` and `bench/perf_work.bc.js`, the same
-Python command also runs the harness smoke tests in `bench/test_perf_incr.py`,
-including the editor counts (each skipped without its bundle). CI runs them after building the head's bundle, with
-`PERF_INCR_BUNDLE` pointing at it, which makes a missing bundle a failure
-rather than a skip. If the head's harness did not build at all, CI skips
-these tests with a warning instead of failing: the report already says the
-build failed. Likewise, an editor profiler that crashes or runs longer than
-`EDITOR_TIMEOUT_S` in these CI tests is a warning, not a failure, so that it
-cannot keep the report's comment from being posted.
-
-### Running it locally
-
-Compare your checkout against `dev` the way CI does (a few minutes, mostly the
-two builds):
-
-```sh
-bench/perf-compare.sh origin/dev
-```
-
-It checks the base out as a worktree under `_perf/base` (git-ignored, and
-removed again afterwards), prints the report and leaves it in `_perf/report/`.
-A checkout with uncommitted changes is labelled with its commit and `-dirty`.
-`--rounds` and `--reps` trade time for precision (below `TIME_MIN_ROUNDS`
-rounds, timings are shown but not flagged), and `--incr-rounds` and
-`--incr-reps` the same for the incremental measurements; `--out DIR` puts the report
-elsewhere; `--timeout SECONDS` is how long one harness run may take before it
-counts as hung. An existing checkout can stand in for the ref: its own `bench/`
-files are put back as they were afterwards, though its `_build` keeps the
-release bundles.
-
-Or run one harness on your checkout alone:
+To inspect a single family or run the tooling tests locally, use
 
 ```sh
 dune build --profile release ./bench/perf_work.bc.js ./bench/perf_incr.bc.js \
   ./bench/hazel_bench.bc.js
-node --stack-size=8192 _build/default/bench/perf_work.bc.js \
-  --out work.json hazel-programs bench/eval-bench.hz
-node --expose-gc --stack-size=8192 _build/default/bench/perf_incr.bc.js \
-  --reps 3 --out incr.json hazel-programs bench/eval-bench.hz
-node --expose-gc --stack-size=8192 _build/default/bench/hazel_bench.bc.js \
-  --reps 10 --eval-bench bench/eval-bench.hz --out times.json [--filter let500/edit]
+node --expose-gc --stack-size=8192 -r ./bench/scaling/count_work.js \
+  _build/default/bench/hazel_bench.bc.js --filter rich --out rich.json
+python3 -m unittest discover -s bench -p 'test_*.py'
+node --test bench/test_perf_comment.js
 ```
 
-`perf_work` logs each program's step count to stderr and writes them all as
-JSON to `--out FILE` (use it: without it the JSON goes to stdout, which the
-slow parser also logs to); `perf_incr` likewise, with each program's samples
-in milliseconds (`--budget-ms` caps a program's reps by wall time); `hazel_bench` writes median milliseconds per
-benchmark as JSON the same way.
+Python skips checks for unbuilt bundles. CI retests the report harnesses
+with `PERF_INCR_BUNDLE` pointing at the head's incremental bundle.
 
-### When the report flags something
+## Test times
 
-- **Editor work went up:** a primed editor pass makes more function calls,
-  e.g. a memo table hits less or does more work on each hit. Profile that
-  `move` or `edit` pass for the extra calls and allocations.
-- **Evaluator work counts went up:** the evaluator does more steps on those
-  programs. If it is intended (a semantics change, say), say so in the PR. If the budget
-  programs moved too, `Test_PerfBudgets` will already have asked you to raise
-  a budget with the reason in the commit.
-- **A timing went up:** check it locally with more rounds
-  (`bench/perf-compare.sh --rounds 10 origin/dev`) before chasing it, then
-  iterate on that one benchmark with `hazel_bench`'s `--filter`.
-- **Incremental steps went up:** the cache reuses less after an edit than
-  it did. The table shows the reused nodes next to the steps; compare the
-  program's reuse plan before and after (`ReusePass.reuse_pass`).
-- **Something got faster:** good. If it is a budget program, lower the budget
-  (`Test_PerfBudgets` will insist).
+The separate **Test times** check watches the cost of the quick suite itself.
+`bench/test_times.py` reads build CPU times from `_build/trace.csexp` and
+per-test times from `haz3ltest`. It saves the measurements with the run as
+`test-times-<machine>-<commit>`. When dune reuses a test result, there are
+no test times to compare, only the build.
+
+GitHub machines vary in speed. To estimate the run time on a common machine,
+the check uses the instructions counted by `perf`. For the build, modules
+with identical compiled output indicate relative speed. A cached module
+keeps its original compilation cost.
+
+**Test time limits** in `Fast checks` enforces `TEST_LIMIT_S` for one quick
+test and `MODULE_LIMIT_S` for compiling one module. Lower a test's case
+count or mark it `Slow`. Split a large list of tests across modules. Explain
+any exception in `KNOWN_TESTS` or `KNOWN_MODULES` and remove stale exceptions
+when the check warns.
+
+The total never blocks a merge. **Test times** compares with the merge base
+or the closest earlier `dev` commit with measurements for that machine type.
+The check goes grey when a total changes by more than `TOLD_PCT` percent
+and more than twice the spread. Its summary separates new tests from slower
+ones and names quick tests that exceed 1.5 times `SLOW_TEST_S`. Forks get the
+tables in the **Compare test times** job summary.
 
 ## Scaling benchmarks
 
-Part of the performance tests, and so a merge gate. A budget catches a slower
-constant on one program. The scaling check catches a wrong growth rate, such as
-nested `let`s taking 4^depth passes (#2603), which a small program can hide. It
-is the first slice of
-[#2771](https://github.com/hazelgrove/hazel/issues/2771).
+A small program can hide a change in growth rate. For example, nested
+`let`s once required 4^depth passes (#2603). The scaling check runs
+families of programs from `bench/scaling/families.re`, doubling the size
+`n` through each family's largest size.
 
-`bench/scaling/families.re` holds the program **families**, each a generator of
-programs of size `n`. For each, `bench/scaling/scaling.re` doubles `n` up to the
-family's largest size and counts the work of six stages: `parse` (text to
-zipper), `make term`, `statics` (with elaboration), `syntax` (`CachedSyntax`),
-`eval` (cold), and `edit`, a digit typed into the middle of a program that is
-already open, through `Editor.Update` with the previous state.
+For each program, `bench/scaling/scaling.re` counts parsing, making the term,
+statics with elaboration, syntax, cold evaluation, editing and re-evaluation.
+The edit types a digit in the middle of an open program through
+`Editor.Update` with the previous state. Re-evaluation uses the cache from
+the cold run. Families can measure just statics
+(`statics_only`). In `poly placement`, doubling both binders and leaves
+exposes a walk of the expression per binder as quadratic growth. Keeping
+either fixed would hide that product. Families that grow a value while
+keeping the text size fixed can measure just evaluation (`eval_only`).
 
-**Work** is a count, not a time: V8's block coverage of the bundle, which is how
-often each function, loop body and branch ran (`bench/scaling/count_work.js`).
-It sees what the evaluator's step count cannot, such as a step that merges a
-whole map. To make the counts exact, V8's optimizing compilers are off, the
-random seed is pinned, and `bench/scaling/run.js` gives each family a process of
-its own, so that memo tables do not carry over. The numbers can still differ a
-little between versions of Node and between builds with different flags; the
-growth rates hardly do.
+The `spaces before an operator` family measures formatting alone, with one
+piece per space between `1` and `+2`. The three hole chains (expression,
+pattern and binder) measure just the Menhir parse.
+
+The `probe display` family starts with values. It varies the number of
+samples at width 20 and the width of lists of numbers, strings and records.
+It also varies list length at width 20. That last check expects constant
+work on redraw, after the first display has counted the linked list for its
+exact omission marker.
+
+The runner uses the [same V8 counter](#what-each-line-measures) as the
+report. It runs each family in its own process after checking that the
+counter sees loops. The same startup check limits `FastParse.of_text` to
+380,000 V8 blocks on the graph module shared with Test_FastParse. Typing
+the text character by character can also reproduce it but exceeds the budget.
+It also guards a cache hit on a caret move. When the
+caret moves across `x` in `let x = […] in x`, making the term again must
+take at most twice as much work for a shared 500-item list as for 50 items.
+The same limit applies to saving and looking up the first occurrence of
+`x` in a proof of `(x, (x, …, x))` as the inner tuple grows.
+And reading `n` definitions that all lack their `in`, as after an edit, must
+grow like `n`: the families hold finished programs only.
 
 **The growth rate** is the `k` for which `a + b * n^k` passes through the last
 three sizes. Including the fixed cost `a` lets small programs show their growth.
-A stage fails when `k` is more than `tolerance` above what is expected of it: 1,
-linear, for every stage. (An edit should be near 0, but the editor still redoes
-statics and the syntax cache for the whole program, so it is held to 1 for now.)
-A stage that is far past its limit stops its family early, so that an
-exponential bug fails in seconds rather than hanging.
+The fit compares successive increases. A final increase of at most 1% counts
+as flat. If only the preceding increase is flat, dividing by it magnifies small
+changes in map lookup depth. With five sizes available, the check then fits
+every other size (two quadruplings), keeping the exponent of the last
+doubling alone as a lower bound. Where the counts also fall from one size to
+the next by as much as they rose before, only the last doubling counts.
+A stage fails when `k` exceeds its expected exponent by more than
+`tolerance`. The default exponent is 1 for linear growth. The fixed-width probe redraw expects constant work. Even edits still
+redo statics and the syntax cache for the whole program. A stage far past
+its limit stops the family early to catch exponential growth quickly.
 
-Run it with `dune build @scaling`. To see every count for some families, build
-the bundle and name them:
+Run `dune build @scaling` for all families. To see each count for particular
+families, name them on the command line.
 
 ```sh
 dune build ./bench/scaling/scaling.bc.js
@@ -384,30 +343,26 @@ node bench/scaling/run.js _build/default/bench/scaling/scaling.bc.js \
 
 ### When it fails
 
-The message gives the family, the stage, the work at each size and the factor
-for each doubling. Look for something done once per part of the program that
-itself walks the whole program: a list lookup by index, a map rebuilt at each
-level of nesting, a definition analyzed more than once.
+The diagnostic gives the family, stage, counts and factor for each doubling.
+Look for repeated work such as looking up each list element by index,
+rebuilding a map at every level or analyzing the same definition twice.
 
-If the growth cannot be avoided for now, add the stage to `known` in
-`scaling.re` with the exponent to hold it to and a comment saying why. That is
-the lowest whole power that passes, or, for exponential growth, about what it
-fits as: rounded up to a whole power, the limit could let a worse base through.
-`known` also lists what was already growing too fast when the check was added.
-When one of those improves by a whole power, the check fails until its entry is
-lowered, or deleted if the stage no longer needs one. That records the
-improvement and keeps it.
+If the growth is unavoidable, record the stage in `known` in `scaling.re`
+with a comment explaining why. Use the lowest whole exponent that passes.
+For exponential growth, stay close to the measured fit so a worse base
+cannot slip through. If a stage improves by a whole power, lower its entry
+or remove it when the default suffices.
 
 ### Adding a family
 
-1. Add an entry to `Families.all` in `bench/scaling/families.re`: a name; `text`,
-   the program of size `n`; `edit_after`, a piece of that text about halfway
-   through, after which the edit types a digit; and `largest`, a power of two.
-   If `bench/` or a test already has a generator for it, use that one.
-2. Vary one thing. A program that gets both longer and deeper does not say which
-   of the two costs too much.
-3. Run the family by name and read its counts. Each doubling should settle
-   towards x2. Choose `largest` (64 for most) so that the fit has settled but
-   the family takes no more than two or three seconds.
-4. If a stage already grows too fast, that is a finding: report it, and add it
-   to `known`.
+1. Add a name to `Families.all` in `bench/scaling/families.re`. Reuse an
+   existing generator for `text(n)` where possible. Set `edit_after(n)`
+   to text ending near the midpoint where the check can type a digit.
+   Set `probed` to choose whether to probe everything. Set `by_typing`
+   to use `Parser.to_zipper` directly instead of the slide loader.
+2. Vary one dimension at a time so you can tell, for example, whether
+   length or depth causes the extra work.
+3. Run the family by name. Each doubling should approach a factor of two.
+   Choose a power of two for `largest` (usually 64) that lets the fit settle
+   and keeps the run to a few seconds.
+4. Report excessive growth and record any needed exception in `known`.

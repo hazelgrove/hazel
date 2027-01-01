@@ -24,7 +24,7 @@ jobs:
       - name: Install node/npm
         uses: actions/setup-node@v4
         with:
-            node-version: "latest"
+            node-version: "24"
 
       - name: Install NPM dependencies
         run: npm install

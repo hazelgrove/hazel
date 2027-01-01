@@ -35,8 +35,12 @@ let calculate = (~is_edited, statics, ed: Editor.t): Editor.t =>
 let init = (~is_edited=false, code: string): state => {
   let z = Test_Editing.perform(Zipper.init(), Test_Editing.mk(code));
   let statics = statics_of(z);
+  let ed = {
+    ...Editor.Model.mk(z, ~root=Exp),
+    pending_edit: is_edited,
+  };
   {
-    ed: calculate(~is_edited, statics, Editor.Model.mk(z, ~root=Exp)),
+    ed: calculate(~is_edited, statics, ed),
     statics,
   };
 };
@@ -178,9 +182,29 @@ let projector_model = () => {
 let shape_inputs = () => {
   let z = Test_Editing.perform(Zipper.init(), Test_Editing.mk("1 + 2¦"));
   let dyn_map = Language.Dynamics.Map.empty;
-  let syntax = CachedSyntax.mk(~info_map=Id.Map.empty, ~dyn_map, z);
-  let calc = (~info_map=Id.Map.empty, ~dyn_map=dyn_map, ~elaborated=None, z) =>
-    CachedSyntax.calculate(z, info_map, dyn_map, ~elaborated, syntax);
+  let syntax =
+    CachedSyntax.mk(
+      ~show_implicit_quantifiers=false,
+      ~info_map=Id.Map.empty,
+      ~dyn_map,
+      z,
+    );
+  let calc =
+      (
+        ~show_implicit_quantifiers=false,
+        ~info_map=Id.Map.empty,
+        ~dyn_map=dyn_map,
+        ~elaborated=None,
+        z,
+      ) =>
+    CachedSyntax.calculate(
+      ~show_implicit_quantifiers,
+      z,
+      info_map,
+      dyn_map,
+      ~elaborated,
+      syntax,
+    );
   let kept = (name, s: CachedSyntax.t) =>
     check(bool, name, true, phys_equal(s, syntax));
   let refreshed = (name, s: CachedSyntax.t) =>
@@ -207,6 +231,10 @@ let shape_inputs = () => {
     ),
   );
   refreshed("statics", calc(~info_map=statics.info_map, z));
+  refreshed(
+    "implicit quantifiers",
+    calc(~show_implicit_quantifiers=true, z),
+  );
   refreshed("dynamics", calc(~dyn_map=Id.Map.singleton(Id.mk(), []), z));
   refreshed("elaboration", calc(~elaborated=Some(statics.elaborated), z));
   refreshed(
@@ -270,6 +298,12 @@ let parsed_buffer = () => {
     true,
     Selection.is_buffer(s1.ed.state.zipper.selection),
   );
+  check(
+    string,
+    "segment matches settled zipper after local resize",
+    print(Zipper.unselect_and_zip(s1.ed.state.zipper)),
+    print(s1.ed.syntax.segment),
+  );
   let s2 = act(Move(Local(Left, ByChar)), s0);
   check(
     bool,
@@ -322,6 +356,7 @@ let refractor_model = () => {
   /* the segment is kept, but the shapes follow the new model */
   let fresh =
     CachedSyntax.mk(
+      ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
       ~info_map=s2.statics.info_map,
       ~dyn_map=Language.Dynamics.Map.empty,
       ~elaborated=Some(s2.statics.elaborated),
@@ -390,6 +425,7 @@ let sample_focus = () => {
   );
   let s1 =
     CachedSyntax.calculate(
+      ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
       updated.state.zipper,
       s0.statics.info_map,
       Language.Dynamics.Map.empty,

@@ -40,6 +40,10 @@ type t = {
   shape_info_map: Language.Statics.Map.t,
   shape_dyn_map: Language.Dynamics.Map.t,
   shape_elaborated: option(Language.Exp.t),
+  /* the "Implicit quantifiers" setting the shapes were computed with:
+   * probe values are elaborated terms, shown with or without the
+   * quantifiers implicit quantification inserts */
+  shape_show_implicit_quantifiers: bool,
   /* Rebuilt on every Editor.calculate (ProbeFocus), so compared
    * structurally. Probe drawer rows follow the focused sample. */
   shape_sample_focus: Language.Sample.Focus.t,
@@ -53,12 +57,14 @@ let t_of_sexp = _ => failwith("Editor.Meta.t_of_sexp");
 let yojson_of_t = _ => failwith("Editor.Meta.yojson_of_t");
 let t_of_yojson = _ => failwith("Editor.Meta.t_of_yojson");
 
-/* fallback Secondary covers ids with no resolvable segment yet
- * (early frames before MakeTerm has populated term_data). */
+/* The refractor's syntax in the storage wrapper that ProjectorInfo.mk_info
+ * removes. The term keeps its own parens: unwrapping them as well would
+ * leave a tuple (e.g. a card) as a bare comma sequence, which no renderer
+ * can read back. The fallback Secondary covers ids with no resolvable
+ * segment yet (early frames before MakeTerm has populated term_data). */
 let refractor_syntax_piece = (id: Id.t, term_data: TermData.t): Base.piece =>
   Option.value(
     TermData.segment(id, term_data)
-    |> Option.map(~f=Segment.unparenthesize)
     |> Option.map(~f=Segment.trim_secondary(Left))
     |> Option.map(~f=Segment.trim_secondary(Right))
     |> Option.map(~f=Segment.parenthesize),
@@ -71,6 +77,7 @@ let refractor_syntax_piece = (id: Id.t, term_data: TermData.t): Base.piece =>
 
 let mk_refractor_rows =
     (
+      ~show_implicit_quantifiers: bool,
       z: Zipper.t,
       term_data: TermData.t,
       info_map,
@@ -92,6 +99,7 @@ let mk_refractor_rows =
       let p = Refractors.to_projector(syntax_piece, id, entry);
       let info =
         ProjectorInfo.mk_info(
+          ~show_implicit_quantifiers,
           p,
           ~sample_focus=z.refractors.sample_focus,
           ~statics=info_map,
@@ -111,12 +119,14 @@ let mk_refractor_rows =
   );
 };
 
-let mk = (~info_map, ~dyn_map, ~elaborated=None, z): t => {
+let mk =
+    (~show_implicit_quantifiers, ~info_map, ~dyn_map, ~elaborated=None, z): t => {
   let segment = Zipper.unselect_and_zip(z);
   let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } =
     MakeTerm.go(segment);
   let (projector_shapes, projector_errors) =
     ProjectorInfo.ShapeMapSemantics.mk(
+      ~show_implicit_quantifiers,
       projectors,
       z.refractors,
       info_map,
@@ -124,7 +134,14 @@ let mk = (~info_map, ~dyn_map, ~elaborated=None, z): t => {
       ~elaborated,
     );
   let refractor_rows =
-    mk_refractor_rows(z, term_data, info_map, dyn_map, ~elaborated);
+    mk_refractor_rows(
+      ~show_implicit_quantifiers,
+      z,
+      term_data,
+      info_map,
+      dyn_map,
+      ~elaborated,
+    );
   let measured =
     Measured.of_program_segment(segment, projector_shapes, refractor_rows);
   {
@@ -145,13 +162,20 @@ let mk = (~info_map, ~dyn_map, ~elaborated=None, z): t => {
     shape_info_map: info_map,
     shape_dyn_map: dyn_map,
     shape_elaborated: elaborated,
+    shape_show_implicit_quantifiers: show_implicit_quantifiers,
     shape_sample_focus: z.refractors.sample_focus,
     shape_settings_version: ProbeProj.Settings.version^,
   };
 };
 
+/* (no dynamics, so no probe values to show) */
 let init = (z: Zipper.t) =>
-  mk(z, ~info_map=Id.Map.empty, ~dyn_map=Id.Map.empty);
+  mk(
+    z,
+    ~show_implicit_quantifiers=false,
+    ~info_map=Id.Map.empty,
+    ~dyn_map=Id.Map.empty,
+  );
 
 let mark_old: t => t = old => {
   ...old,
@@ -161,9 +185,17 @@ let mark_old: t => t = old => {
 /* statics or refractor model changed but the segment didn't: reuse
  * segment/term_data, recompute only the shape-derived fields. */
 let refresh_shapes =
-    (z: Zipper.t, info_map, dyn_map, ~elaborated=None, old: t) => {
+    (
+      ~show_implicit_quantifiers,
+      z: Zipper.t,
+      info_map,
+      dyn_map,
+      ~elaborated=None,
+      old: t,
+    ) => {
   let (shape_map, projector_errors) =
     ProjectorInfo.ShapeMapSemantics.mk(
+      ~show_implicit_quantifiers,
       old.projectors,
       z.refractors,
       info_map,
@@ -171,7 +203,14 @@ let refresh_shapes =
       ~elaborated,
     );
   let refractor_rows =
-    mk_refractor_rows(z, old.term_data, info_map, dyn_map, ~elaborated);
+    mk_refractor_rows(
+      ~show_implicit_quantifiers,
+      z,
+      old.term_data,
+      info_map,
+      dyn_map,
+      ~elaborated,
+    );
   let refractor_rows =
     Id.Map.equal((==), refractor_rows, old.refractor_rows)
       ? old.refractor_rows : refractor_rows;
@@ -188,6 +227,7 @@ let refresh_shapes =
     shape_info_map: info_map,
     shape_dyn_map: dyn_map,
     shape_elaborated: elaborated,
+    shape_show_implicit_quantifiers: show_implicit_quantifiers,
     shape_sample_focus: z.refractors.sample_focus,
     shape_settings_version: ProbeProj.Settings.version^,
   };
@@ -206,12 +246,25 @@ let elaborated_phys_eq =
 /* `old` is set only when the segment may have changed (edits, buffer
  * clears, syntax projector models); everything else the cache reads is
  * compared here. */
-let calculate = (z: Zipper.t, info_map, dyn_map, ~elaborated=None, old: t) =>
+let calculate =
+    (
+      ~show_implicit_quantifiers,
+      z: Zipper.t,
+      info_map,
+      dyn_map,
+      ~elaborated=None,
+      old: t,
+    ) =>
   if (old.old) {
-    mk(z, ~info_map, ~dyn_map, ~elaborated);
+    mk(z, ~show_implicit_quantifiers, ~info_map, ~dyn_map, ~elaborated);
   } else {
     let shape_inputs_changed =
       !phys_equal(info_map, old.shape_info_map)
+      || !
+           Bool.equal(
+             show_implicit_quantifiers,
+             old.shape_show_implicit_quantifiers,
+           )
       || !phys_equal(dyn_map, old.shape_dyn_map)
       || !elaborated_phys_eq(elaborated, old.shape_elaborated)
       || !phys_equal(z.refractors.manuals, old.cached_manuals)
@@ -224,7 +277,15 @@ let calculate = (z: Zipper.t, info_map, dyn_map, ~elaborated=None, old: t) =>
       || ProbeProj.Settings.version^ != old.shape_settings_version;
     let syntax =
       shape_inputs_changed
-        ? refresh_shapes(z, info_map, dyn_map, ~elaborated, old) : old;
+        ? refresh_shapes(
+            ~show_implicit_quantifiers,
+            z,
+            info_map,
+            dyn_map,
+            ~elaborated,
+            old,
+          )
+        : old;
     let selection_ids = Selection.selection_ids(z.selection);
     List.equal(Id.equal, selection_ids, syntax.selection_ids)
       ? syntax

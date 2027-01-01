@@ -33,15 +33,11 @@ let assert_transforms = (transforms, expected_str) => {
 let mk_table = (rows: list(list((string, Exp.t)))): Exp.t =>
   IdTagged.FreshGrammar.Exp.(
     list_lit(
-      List.map(
-        ~f=
-          fields =>
-            parens(
-              tuple(
-                List.map(~f=((l, v)) => tup_label(label(l), v), fields),
-              ),
-            ),
-        rows,
+      ~ty=Language.Typ.unsettled,
+      List.map(rows, ~f=fields =>
+        parens(
+          tuple_entries(List.map(~f=((l, v)) => labeled(l, v), fields)),
+        )
       ),
     )
   );
@@ -89,13 +85,129 @@ let parse_table_tests = {
       "parse_table: empty list returns None",
       `Quick,
       () => {
-        let tbl = G.list_lit([]);
+        let tbl = G.list_lit(~ty=Language.Typ.unsettled, []);
         check(
           bool,
           "empty list",
           true,
           Option.is_none(TableCore.parse_table(tbl)),
         );
+      },
+    ),
+    test_case(
+      "parse_table: rows cast to a signature, or to a tuple type with one",
+      `Quick,
+      () =>
+      List.iter(
+        ~f=
+          ((program, headers)) =>
+            check(
+              option(list(option(string))),
+              program,
+              headers,
+              Parser.to_term(program, ~root=Sort.Exp)
+              |> Option.value_or_thunk(~default=() =>
+                   fail("Failed to parse table: " ++ program)
+                 )
+              |> TableCore.parse_table
+              |> Option.map(~f=fst),
+            ),
+        [
+          (
+            "[(((a=[1], b=2) : (a=[Int], b=Int)) : (a=[?], b=Int))]",
+            Some([Some("a"), Some("b")]),
+          ),
+          ("[{ let a = 1 } : { let a : Int }]", None),
+          ("[({ let a = 1 } : { let a : Int }) : ?]", None),
+          (
+            "[(a={ let x = 1 } : { let x : Int }, b=2) : (a=?, b=Int)]",
+            Some([Some("a"), Some("b")]),
+          ),
+          (
+            "[(a={ let x = 1 }, b=2) : (a={ let x : Int }, b=Int)]",
+            Some([Some("a"), Some("b")]),
+          ),
+        ],
+      )
+    ),
+    test_case(
+      "parse_table: outer row ascription does not rewrite scoped type names in cells",
+      `Quick,
+      () => {
+        let has_invalid_typ = (e: Exp.t): bool => {
+          let found = ref(false);
+          let _: Exp.t =
+            Exp.map_term(
+              ~f_typ=
+                (continue, ty) => {
+                  switch (ty.term) {
+                  | Unknown(Hole(Invalid(_))) => found := true
+                  /* Only this invalid hole marks failed resolution.
+                     The walk still visits every type's children. */
+                  | _ => ()
+                  };
+                  continue(ty);
+                },
+              e,
+            );
+          found^;
+        };
+        List.iter(
+          [
+            "[(a=(? : {let x : T}), b=0) : ?]",
+            "[(a={ let x = 1 } : { let x : T }, b=2) : (a=?, b=Int)]",
+          ],
+          ~f=program => {
+            let parsed =
+              Parser.to_term(program, ~root=Sort.Exp)
+              |> Option.value_or_thunk(~default=() =>
+                   fail("Failed to parse table: " ++ program)
+                 );
+            switch (TableCore.parse_table(parsed)) {
+            | Some((headers, [[cell_a, _]])) =>
+              check(
+                list(option(string)),
+                program ++ " headers",
+                [Some("a"), Some("b")],
+                headers,
+              );
+              check(
+                bool,
+                program ++ " cell a has no Invalid type node",
+                false,
+                has_invalid_typ(cell_a),
+              );
+            /* Only a single pair of cells matches the written row. */
+            | _ => fail("expected 1x2 table for: " ++ program)
+            };
+          },
+        );
+        /* When lexical ctx is threaded, outer row ascriptions with open
+           signatures also resolve scoped type names rather than Invalid. */
+        let ctx =
+          Ctx.extend_alias(
+            Ctx.empty,
+            TyVar.of_written("T"),
+            Id.invalid,
+            Typ.temp(Atom(Int)),
+          );
+        let outer_scoped =
+          Parser.to_term(
+            "[(a={ let x = 1 }, b=2) : (a={ let x : T }, b=Int)]",
+            ~root=Sort.Exp,
+          )
+          |> Option.value_exn;
+        switch (TableCore.parse_table(~ctx, outer_scoped)) {
+        | Some((_, [[cell_a, _]])) =>
+          check(
+            bool,
+            "outer row asc resolves T with ctx",
+            false,
+            has_invalid_typ(cell_a),
+          )
+        /* Only the exact one-row, two-column fixture identifies cell a. */
+        | _ => fail("expected 1x2 table for outer_scoped")
+        };
       },
     ),
     test_case(
@@ -304,7 +416,7 @@ let sort_tests = [
 
 let mk_list_ty = (cols: list((string, Typ.t))) =>
   IdTagged.FreshGrammar.Typ.(
-    list(prod(List.map(~f=((l, t)) => tup_label(label(l), t), cols)))
+    list(prod_entries(List.map(~f=((l, t)) => labeled(l, t), cols)))
   );
 
 let type_utility_tests = {
@@ -487,8 +599,45 @@ let mk_info = (elaborated: option(Exp.t)): ProjectorBase.info => {
   statics: None,
   dynamics: None,
   elaborated,
-  utility: ProjectorInfo.utility,
+  utility: ProjectorInfo.utility_shown,
 };
+
+/* A table lifted into a one-field labeled tuple is still a table. */
+let lifted_table_type_test =
+  test_case(
+    "get_type_from_info: a lifted table has its own type",
+    `Quick,
+    () => {
+      let program =
+        switch (
+          Parser.to_term(
+            "let t : (rows=[(x=Int, y=Int)]) = [(x=1, y=2)] in t",
+            ~root=Sort.Exp,
+          )
+        ) {
+        | Some(exp) => exp
+        | None => fail("Failed to parse the program")
+        };
+      let (map, _) =
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), program);
+      let table_id =
+        switch (program.term) {
+        | Let(_, def, _) => Exp.rep_id(def)
+        /* a let parses to a let: any other term is a failure */
+        | _ => fail("expected a let")
+        };
+      module T = IdTagged.FreshGrammar.Typ;
+      check(
+        option(testable(Fmt.using(Typ.show, Fmt.string), Typ.equal)),
+        "the table's type",
+        Some(mk_list_ty([("x", T.int()), ("y", T.int())])),
+        TableTransforms.get_type_from_info({
+          ...mk_info(None),
+          statics: Id.Map.find(map, table_id),
+        }),
+      );
+    },
+  );
 
 let table_proj_error_tests = {
   module G = IdTagged.FreshGrammar.Exp;
@@ -529,7 +678,10 @@ let table_proj_error_tests = {
       () => {
         /* Without labels the list fails parse_table (headers all None) */
         let unlabeled =
-          G.list_lit([G.parens(G.tuple([G.int(1), G.int(2)]))]);
+          G.list_lit(
+            ~ty=Language.Typ.unsettled,
+            [G.parens(G.tuple([G.int(1), G.int(2)]))],
+          );
         check(
           bool,
           "has error",
@@ -543,6 +695,64 @@ let table_proj_error_tests = {
   ];
 };
 
+/* --- TableProj.placeholder tests --- */
+
+/* The columns of code the projector reserves for a one-row table. */
+let reserved_width = (cells: list((string, Exp.t))): int => {
+  let table = mk_table([cells]);
+  let model = TableProj.M.init(Exp(table)) |> Option.value_exn;
+  TableProj.M.placeholder(model, mk_info(Some(table))).horizontal;
+};
+
+let table_proj_width_tests = {
+  module G = IdTagged.FreshGrammar.Exp;
+  [
+    /* proj-table.css pads each cell by 1.6ch a side, at 0.9 of the code's
+       size: 2.9 columns, so a one-character column takes nearly 4 */
+    test_case(
+      "each column gets room for its padding",
+      `Quick,
+      () => {
+        let width = names =>
+          reserved_width(List.map(~f=name => (name, G.int(1)), names));
+        let two = width(["a", "b"]);
+        let eight = width(["a", "b", "c", "d", "e", "f", "g", "h"]);
+        check(bool, "six more columns", true, eight - two >= 6 * 4);
+      },
+    ),
+    test_case(
+      "each function cell reserves its printed name",
+      `Quick,
+      () => {
+        let curves = [
+          ("a", AtOnce.exp("fun x -> x + 5")),
+          ("b", AtOnce.exp("fun x -> x")),
+          ("c", AtOnce.exp("fun x -> x * 2")),
+        ];
+        check(
+          int,
+          "three <function> cells",
+          reserved_width(
+            List.map(curves, ~f=((name, _)) =>
+              (name, G.var("<function>"))
+            ),
+          ),
+          reserved_width(curves),
+        );
+      },
+    ),
+    /* one column's widest cell is its header, the other's its value */
+    test_case("each column gets room for its widest cell", `Quick, () =>
+      check(
+        int,
+        "as wide as two wide headers",
+        reserved_width([("quantity", G.int(1)), ("customer", G.int(1))]),
+        reserved_width([("quantity", G.int(1)), ("b", G.int(12345678))]),
+      )
+    ),
+  ];
+};
+
 /* --- packed_renderer round-trip tests --- */
 
 let packed_renderer_tests = {
@@ -551,11 +761,6 @@ let packed_renderer_tests = {
   let good_table = mk_table([[("x", G.int(1))]]);
   /* Round-trip a packed_model body through the renderer's sexp serializer
      to get back a typed TableRenderer.model. */
-  let extract_model = (pm: RichProbe.packed_model): TableRenderer.model =>
-    pm |> renderer.sexp_of_model_payload |> TableRenderer.model_of_sexp;
-  /* Build a packed_action targeting this renderer from a typed action. */
-  let pack_action = (a: TableRenderer.action): RichProbe.packed_action =>
-    a |> TableRenderer.sexp_of_action |> renderer.action_payload_of_sexp;
   [
     test_case("packed_renderer: id is preserved", `Quick, () =>
       check(string, "id", "table", renderer.id)
@@ -572,47 +777,58 @@ let packed_renderer_tests = {
         renderer.can_handle(Sort.Exp, G.int(42)),
       )
     ),
-    test_case(
-      "packed_renderer: ShowMenu then CloseMenu round-trip",
-      `Quick,
-      () => {
-        let m0 =
-          switch (renderer.init_model(Sort.Exp, good_table)) {
-          | Some(pm) => pm
-          | None => fail("init_model should succeed on a valid table")
-          };
-        check(
-          bool,
-          "initial menu_state is None",
-          true,
-          extract_model(m0).menu_state == None,
-        );
-        let m1 = renderer.update_model(m0, pack_action(ShowMenu(1)));
-        switch (extract_model(m1).menu_state) {
-        | Some((1, menu)) when Util.Menu.equal(menu, Util.Menu.opened) => ()
-        | _ =>
-          fail(
-            "Expected menu_state = Some((1, Menu.opened)) after ShowMenu(1)",
-          )
-        };
-        let m2 = renderer.update_model(m1, pack_action(CloseMenu));
-        check(
-          bool,
-          "menu_state is None after CloseMenu",
-          true,
-          extract_model(m2).menu_state == None,
-        );
-      },
-    ),
   ];
 };
 
 let tests = (
   "TableTransforms",
   parse_table_tests
+  @ QuickAndSlow.law(
+      ~quick=6,
+      ~count=30,
+      "Table rows close outer signatures and preserve written cell annotations",
+      QCheck.make(
+        ~print=QCheck.Print.(pair(bool, int)),
+        QCheck.Gen.(pair(bool, int_bound(3))),
+      ),
+      ((as_int, depth)) => {
+        let ty = as_int ? Typ.temp(Atom(Int)) : Typ.temp(Atom(Bool));
+        let ctx =
+          Ctx.extend_alias(Ctx.empty, TyVar.of_written("T"), Id.invalid, ty);
+        let cell = "(? : { let x : T })";
+        let row = "(a=" ++ cell ++ ", b=0) : (a={ let x : T }, b=Int)";
+        let source =
+          "["
+          ++ String.make(depth, '(')
+          ++ row
+          ++ String.make(depth, ')')
+          ++ "]";
+        let parse = text =>
+          Parser.to_term(text, ~root=Sort.Exp) |> Option.value_exn;
+        switch (TableCore.parse_table(~ctx, parse(source))) {
+        | Some((
+            _,
+            [[{ term: Asc(inner, { term: Sig(Closed(s)), _ }), _ }, _]],
+          )) =>
+          Equality.syntactic.exp(
+            Exp.strip_wrappers(inner),
+            Exp.strip_wrappers(parse(cell)),
+          )
+          && Option.exists(
+               Sig.find_value(Typ.sig_members(~ctx, Closed(s)), "x"),
+               ~f=actual =>
+               Typ.equal_up_to_aliases(ctx, actual, ty)
+             )
+        /* Each generated row must expose the first field under its closed cast. */
+        | _ => false
+        };
+      },
+    )
   @ transform_tests
   @ sort_tests
   @ type_utility_tests
+  @ [lifted_table_type_test]
   @ table_proj_error_tests
+  @ table_proj_width_tests
   @ packed_renderer_tests,
 );

@@ -39,7 +39,7 @@ module ValueCheckerEVMode: {
     | (Expr, Indet) => Expr
     | (_, Indet) => Indet
     | (_, Value) => Value
-    | (_, Step(_)) => Expr
+    | (_, Step(_) | ModuleStep(_)) => Expr
     };
 
   let (and.) = ((v1, r1), (v2, r2)) => {
@@ -49,9 +49,13 @@ module ValueCheckerEVMode: {
 
 module CV = Transition(ValueCheckerEVMode);
 
-let rec check_value = (~in_closure=?, env, d) =>
-  CV.transition(check_value, ~mode=`Environment, ~in_closure?, env, d);
+let rec check = (~mode, env, d) =>
+  CV.transition(check(~mode), ~mode, env, d);
 
-/* Check if an expression is a fully-evaluated value */
-let is_value = (exp: Exp.t): bool =>
-  Poly.equal(check_value(Environment.empty, exp), Value);
+let check_value = (env, d) => check(~mode=`Environment, env, d);
+
+/* A displayed result can contain bare functions. Substitution mode
+   classifies them without taking a step to close them. */
+let classify = check(~mode=`Substitution, Environment.empty);
+
+let is_value = exp => Poly.equal(classify(exp), Value);
