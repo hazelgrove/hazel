@@ -429,9 +429,10 @@ let distinct_ids = seg => {
   distinct^;
 };
 
-/* Printing leaves distinct pieces alone and separates repeated ones. */
+/* Printed pieces can be reassembled, and valid IDs survive unchanged. */
 let separates_repeated_pieces = (seg: Segment.t): bool => {
   let printed = ExpToSegment.uniquify_repeated_pieces(seg);
+  ignore(Segment.reassemble(printed));
   distinct_ids(printed)
   && List.length(printed) == List.length(seg)
   && (!distinct_ids(seg) || Poly.equal(printed, seg));
@@ -883,7 +884,7 @@ let laws =
   @ QuickAndSlow.law(
       ~quick=100,
       ~count=1000,
-      "printed pieces have distinct ids, including inside folds",
+      "printed pieces reassemble and have distinct ids, including inside folds",
       QCheck.make(~print=Segment.show, gen_pieces),
       separates_repeated_pieces,
     );

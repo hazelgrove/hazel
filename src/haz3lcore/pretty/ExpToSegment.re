@@ -6909,13 +6909,14 @@ and piece_with_operand_holes = (p: Piece.t): Piece.t =>
    the FIRST occurrence's id so sample→source linking and marks still work.
 
    Two things may share an id. A logical tile can be split across pieces with
-   distinct shard indices, all of the same form. And a
-   function's fold has the id of the `fun` that it hides (fold_fun_if): the two
+   increasing shard indices, all of the same form. A function's fold has
+   the id of the `fun` that it hides (fold_fun_if): the two
    are renewed together, so that the one still leads to the other. */
 let uniquify_repeated_pieces = (seg: Segment.t): Segment.t => {
   /* Only tiles have shards.
      Most tiles are complete. Hash the id just once for all their shards. */
-  let seen = Hashtbl.create((module Id.Key));
+  let seen: Hashtbl.t(Id.t, option(Tile.t)) =
+    Hashtbl.create((module Id.Key));
   let renew = (~is_folded=false, ~tile=?, id) =>
     switch (Hashtbl.add(seen, ~key=id, ~data=tile)) {
     | `Ok => id
@@ -6924,15 +6925,13 @@ let uniquify_repeated_pieces = (seg: Segment.t): Segment.t => {
       | (None, _) when is_folded =>
         Hashtbl.set(seen, ~key=id, ~data=tile);
         id;
-      | (Some((form, previous)), Some((current, shards)))
+      /* Reassembly concatenates shards in display order. Even disjoint
+         pieces cannot share an id if the closer precedes the opener. */
+      | (Some(previous), Some(current))
           when
-            Form.equal(form, current)
-            && !List.exists(shards, ~f=List.mem(previous, ~equal=Int.equal)) =>
-        Hashtbl.set(
-          seen,
-          ~key=id,
-          ~data=Some((form, List.append(shards, previous))),
-        );
+            Form.equal(previous.form, current.form)
+            && Tile.r_shard(previous) < Tile.l_shard(current) =>
+        Hashtbl.set(seen, ~key=id, ~data=tile);
         id;
       | _ =>
         let id = Id.is_implicit(id) ? Id.mk_implicit() : Id.mk();
@@ -6954,7 +6953,7 @@ let uniquify_repeated_pieces = (seg: Segment.t): Segment.t => {
         };
       Tile({
         ...t,
-        id: renew(~is_folded, ~tile=(t.form, t.shards), id),
+        id: renew(~is_folded, ~tile=t, id),
         children: List.map(~f=go_seg(~fold), t.children),
       });
     | Projector(pr) =>
