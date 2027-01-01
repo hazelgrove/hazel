@@ -680,6 +680,57 @@ let commands_before_pause = () => {
     |> perform_cell(~probe_all=false, Buffer(Set(LLM("3")))),
     [Perform(Buffer(Accept)), TAB],
   );
+  /* Unparsed TyDi acceptance consults current label info to add backticks. */
+  let with_spaced_label = {
+    let cell = edited("let m : (`ab cd`=Int) = (`ab cd`=1) in m.ab¦");
+    let paused =
+      calculate_cell(
+        ~probe_all=false,
+        ~is_edited=false,
+        ~statics_mode=Force,
+        cell,
+      );
+    let z = cell.editor.editor.state.zipper;
+    let z =
+      Buffer.set_tydi_buffer(
+        Indicated.ci_for_completion(z, paused.editor.statics.info_map),
+        z,
+      );
+    {
+      ...cell,
+      editor: {
+        ...cell.editor,
+        editor: {
+          ...cell.editor.editor,
+          state: {
+            ...cell.editor.editor.state,
+            zipper: z,
+          },
+          syntax: CachedSyntax.init(z),
+        },
+      },
+    };
+  };
+  check(
+    option(string),
+    "TyDi suffix for spaced label",
+    Some(" cd"),
+    TyDi.get_unparsed_buffer(with_spaced_label.editor.editor.state.zipper),
+  );
+  compare_actions(with_spaced_label, [Perform(Buffer(Accept)), TAB]);
+  List.iter(
+    [Web.CodeEditable.Update.Perform(Buffer(Accept)), TAB],
+    ~f=command => {
+      let accepted =
+        update_cell(~probe_all=false, command, with_spaced_label);
+      check(
+        string,
+        Web.CodeEditable.Update.show(command) ++ " backticked label",
+        "let m : (`ab cd`=Int) = (`ab cd`=1) in m.`ab cd`",
+        Printer.of_zipper(accepted.editor.editor.state.zipper),
+      );
+    },
+  );
 };
 
 /* Only elaboration supplies the labels required by Table. */
@@ -693,35 +744,90 @@ let table_before_pause = () => {
 /* Unlike the per-term ToggleAuto, the global switch acts at calculate. */
 let auto_before_pause = () => {
   open Web;
-  let (_, cell) = typed_and_waiting(~probe_all=false, "1¦", ["+", "2"]);
+  let loaded =
+    cell_of("let x = 1 in\n¦x")
+    |> calculate_cell(~probe_all=false, ~autoprobe_mode=Off, ~is_edited=true);
+  let waiting =
+    loaded
+    |> perform_cell(~probe_all=false, Paste("let y = x + 2 in\n"))
+    |> calculate_cell(
+         ~probe_all=false,
+         ~autoprobe_mode=Off,
+         ~is_edited=true,
+         ~statics_mode=Defer,
+       );
   let page = OneLessonPage.first();
-  check(bool, "pending edit", true, cell.editor.statics.outdated);
-  let updated =
+  let toggle_autoprobe = () =>
     Page.Update.update(
       ~import_log=_ => (),
       ~get_log_and=_ => (),
       ~schedule_action=_ => (),
-      Globals(Set(SetAutoprobe(Caret))),
+      Globals(Set(AutoprobeMode)),
       page,
     );
-  let calculate = statics_mode =>
+  check(
+    bool,
+    "Auto Probe starts off",
+    true,
+    page.globals.settings.autoprobe_mode == AutoProbe.Off,
+  );
+  check(bool, "pending edit", true, waiting.editor.statics.outdated);
+  /* Expected: refresh the pending edit with Auto Probe off, then toggle on. */
+  let paused =
     calculate_cell(
       ~probe_all=false,
-      ~autoprobe_mode=updated.model.globals.settings.autoprobe_mode,
-      ~is_edited=updated.is_edit,
-      ~statics_mode,
-      cell,
+      ~autoprobe_mode=Off,
+      ~is_edited=false,
+      ~statics_mode=Force,
+      waiting,
+    );
+  check(bool, "pause caught up", false, paused.editor.statics.outdated);
+  let toggled_after_pause = toggle_autoprobe();
+  check(
+    bool,
+    "toggle turns Auto Probe to All",
+    true,
+    toggled_after_pause.model.globals.settings.autoprobe_mode == AutoProbe.All,
+  );
+  let expected =
+    calculate_cell(
+      ~probe_all=false,
+      ~autoprobe_mode=
+        toggled_after_pause.model.globals.settings.autoprobe_mode,
+      ~is_edited=toggled_after_pause.is_edit,
+      ~statics_mode=Normal,
+      paused,
     )
     |> targets_of;
+  check(
+    int,
+    "every line including the new one has a probe",
+    3,
+    Id.Map.length(expected),
+  );
+  /* Actual: toggle directly on the pending edit without pausing first. */
+  CodeWithStatics.StaticsDebounce.force_on_next := false;
+  let toggled = toggle_autoprobe();
   let mode =
     CodeWithStatics.StaticsDebounce.consume(
-      ~is_edited=updated.is_edit, ~schedule_refresh=() =>
+      ~is_edited=toggled.is_edit, ~schedule_refresh=() =>
       ()
     );
   check(bool, "refresh on this calculation", true, mode == StaticsMode.Force);
-  let expected = calculate(Force);
-  check(bool, "the line has a probe", false, Id.Map.is_empty(expected));
-  check_targets("Auto Probe sees the new lines", expected, calculate(mode));
+  let actual_cell =
+    calculate_cell(
+      ~probe_all=false,
+      ~autoprobe_mode=toggled.model.globals.settings.autoprobe_mode,
+      ~is_edited=toggled.is_edit,
+      ~statics_mode=mode,
+      waiting,
+    );
+  check(bool, "toggle caught up", false, actual_cell.editor.statics.outdated);
+  check_targets(
+    "Auto Probe sees the new line",
+    expected,
+    targets_of(actual_cell),
+  );
 };
 
 let pause_tests = [
