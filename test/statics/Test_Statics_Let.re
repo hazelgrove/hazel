@@ -533,17 +533,23 @@ let ascription_decides = (~write=Fn.id, ty, ~recursive) => {
    type and not an ALFA expression's: an error, and one the co_ctx knows
    nothing of. The early passes over an unannotated `$f` have it at `?`, where
    it is none. */
-let quote_is_checked = (what, code) =>
+let quote_is_checked = (~free_var=false, what, code) =>
   Alcotest.test_case(
     "a derivation's quote of the function around it is checked: " ++ what,
     `Quick,
-    () =>
-    Alcotest.check(
-      Alcotest.int,
-      "errors",
-      1,
-      List.length(Statics.Map.error_ids(statics(parse_exp(code)))),
-    )
+    () => {
+      let map = statics(parse_exp(code));
+      let error_ids = Statics.Map.error_ids(map);
+      Alcotest.check(Alcotest.int, "errors", 1, List.length(error_ids));
+      switch (Statics.Map.lookup(List.hd_exn(error_ids), map)) {
+      | Some(InfoDrv({ status: InHole(FreeVar), _ })) =>
+        Alcotest.check(Alcotest.bool, "expected FreeVar", true, free_var)
+      | Some(InfoDrv({ status: InHole(VarNoJoin(_)), _ })) =>
+        Alcotest.check(Alcotest.bool, "expected VarNoJoin", false, free_var)
+      | Some(_)
+      | None => Alcotest.fail("expected a derivation quote error")
+      };
+    },
   );
 
 /* A submodule can call itself too, by a name written as a constructor. */
@@ -1266,6 +1272,7 @@ let tests = (
       Some(int()),
     ),
     quote_is_checked(
+      ~free_var=true,
       "a quote in an eager sibling reads the outer scope",
       "let $f = (a=fun n -> if n < 1 then 0 else $f(n - 1), b=of_alfa_exp $f end).a in $f(1)",
     ),
