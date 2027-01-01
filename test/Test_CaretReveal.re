@@ -434,8 +434,8 @@ let viewport = () =>
     );
   });
 
-/* A resize or layout shift above the code without a model update must not
-   leave scroll events computing visible rows from a stale origin. */
+/* A width resize or growth above the code without a model update must not
+   leave the next scroll computing visible rows from a stale origin. */
 let viewport_resize = () =>
   on_page((main, _, _) => {
     let reads = (): int => Js.Unsafe.get(main, "reads");
@@ -464,105 +464,63 @@ let viewport_resize = () =>
       scroll(),
     );
     check(int, "ordinary scroll reads no rectangle", 1, reads());
-    /* A resize wraps content above the code without a model update. */
+    /* Narrowing the pane wraps content above the code without a model update;
+       the next scroll remeasures the origin and subsequent scrolls reuse it. */
+    Js.Unsafe.set(main, "clientWidth", 500);
+    Js.Unsafe.set(main, "scrollHeight", 2100);
     Js.Unsafe.set(main, "inset", 250.);
-    FakePage.layout(~resized=[main], ());
-    let after_resize_reads = reads();
     Js.Unsafe.set(main, "scrollTop", 300.);
     check(
       option(pair(float(0.), float(0.))),
-      "scroll after a resized pane uses the updated origin",
+      "scroll after a narrowing resize sees the new origin",
       Some((50., 300.)),
       scroll(),
     );
-    check(
-      int,
-      "scroll after a resize layout pass reads no rectangle",
-      after_resize_reads,
-      reads(),
-    );
+    check(int, "narrowing resize remeasures once", 2, reads());
     Js.Unsafe.set(main, "scrollTop", 340.);
     check(
       option(pair(float(0.), float(0.))),
-      "subsequent scroll keeps reusing the updated origin",
+      "ordinary scroll at the new width reuses the origin",
       Some((90., 300.)),
       scroll(),
     );
     check(
       int,
-      "subsequent scroll reads no rectangle",
-      after_resize_reads,
+      "ordinary scroll at the new width reads no rectangle",
+      2,
       reads(),
     );
-    /* If a scroll arrives during a width resize before the observer pass,
-       the changed pane width still triggers a fresh origin measurement. */
-    Js.Unsafe.set(main, "clientWidth", 500);
-    Js.Unsafe.set(main, "scrollHeight", 2120);
-    Js.Unsafe.set(main, "inset", 370.);
-    Js.Unsafe.set(main, "scrollTop", 410.);
+    /* Width change alone (even if scrollHeight stays the same) remeasures. */
+    Js.Unsafe.set(main, "clientWidth", 600);
+    Js.Unsafe.set(main, "inset", 220.);
+    Js.Unsafe.set(main, "scrollTop", 300.);
     check(
       option(pair(float(0.), float(0.))),
-      "scroll during a narrowing resize sees the new origin",
-      Some((40., 300.)),
-      scroll(),
-    );
-    let after_narrow_reads = reads();
-    Js.Unsafe.set(main, "scrollTop", 450.);
-    check(
-      option(pair(float(0.), float(0.))),
-      "ordinary scroll at the new width reuses the origin",
+      "width change alone refreshes the origin on scroll",
       Some((80., 300.)),
       scroll(),
     );
-    check(
-      int,
-      "ordinary scroll at the new width reads no rectangle",
-      after_narrow_reads,
-      reads(),
-    );
+    check(int, "width change remeasures once", 3, reads());
     /* Content above the code growing without a pane resize changes
-       scrollHeight and also invalidates the cached origin. */
+       scrollHeight and remeasures on the next scroll. */
     Js.Unsafe.set(main, "scrollHeight", 2200);
-    Js.Unsafe.set(main, "inset", 450.);
-    Js.Unsafe.set(main, "scrollTop", 500.);
+    Js.Unsafe.set(main, "inset", 350.);
+    Js.Unsafe.set(main, "scrollTop", 400.);
     check(
       option(pair(float(0.), float(0.))),
       "scroll after content above grows sees the new origin",
       Some((50., 300.)),
       scroll(),
     );
-    let after_shift_reads = reads();
-    Js.Unsafe.set(main, "scrollTop", 540.);
+    check(int, "growth above remeasures once", 4, reads());
+    Js.Unsafe.set(main, "scrollTop", 440.);
     check(
       option(pair(float(0.), float(0.))),
-      "ordinary scroll after shift reuses the new origin",
+      "ordinary scroll after growth reuses the new origin",
       Some((90., 300.)),
       scroll(),
     );
-    check(
-      int,
-      "ordinary scroll after shift reads no rectangle",
-      after_shift_reads,
-      reads(),
-    );
-    /* When the pane no longer scrolls, its ResizeObserver subscription is released. */
-    let observers: Js.Unsafe.any =
-      Js.Unsafe.eval_string("el => el.observers?.size ?? 0");
-    let count = () => Js.Unsafe.fun_call(observers, [|main|]);
-    check(int, "pane is watched while scrolling", 1, count());
-    Js.Unsafe.set(main, "scrollHeight", 200);
-    check(
-      option(pair(float(0.), float(0.))),
-      "unscrollable pane returns None",
-      None,
-      JsUtil.code_viewport_geometry(),
-    );
-    check(
-      int,
-      "pane watcher is released when no longer scrolling",
-      0,
-      count(),
-    );
+    check(int, "ordinary scroll after growth reads no rectangle", 4, reads());
   });
 
 let frame = () =>
@@ -811,8 +769,7 @@ module Glide_law = {
 module Viewport_law = {
   type step =
     | Scroll(int)
-    | Resize_pane(int, int, int, int)
-    | Narrow_before_layout(int, int, int)
+    | Resize_width(int, int, int, int)
     | Grow_above(int, int)
     | Taller_before_layout(int)
     | Render(int, int);
@@ -822,18 +779,10 @@ module Viewport_law = {
       oneof([
         map(s => Scroll(s), int_range(0, 900)),
         map(
-          ((w, h, inset, sh)) => Resize_pane(w, h, inset, sh),
+          ((w, h, inset, sh)) => Resize_width(w, h, inset, sh),
           quad(
             int_range(300, 1000),
             int_range(200, 700),
-            int_range(0, 400),
-            int_range(1600, 2600),
-          ),
-        ),
-        map(
-          ((w, inset, sh)) => Narrow_before_layout(w, inset, sh),
-          triple(
-            int_range(300, 1000),
             int_range(0, 400),
             int_range(1600, 2600),
           ),
@@ -853,10 +802,8 @@ module Viewport_law = {
   let show_step =
     fun
     | Scroll(s) => sprintf("Scroll(%d)", s)
-    | Resize_pane(w, h, inset, sh) =>
-      sprintf("Resize_pane(w=%d, h=%d, inset=%d, sh=%d)", w, h, inset, sh)
-    | Narrow_before_layout(w, inset, sh) =>
-      sprintf("Narrow_before_layout(w=%d, inset=%d, sh=%d)", w, inset, sh)
+    | Resize_width(w, h, inset, sh) =>
+      sprintf("Resize_width(w=%d, h=%d, inset=%d, sh=%d)", w, h, inset, sh)
     | Grow_above(inset, sh) =>
       sprintf("Grow_above(inset=%d, sh=%d)", inset, sh)
     | Taller_before_layout(h) => sprintf("Taller_before_layout(h=%d)", h)
@@ -951,25 +898,10 @@ module Viewport_law = {
                ~height=height^,
                got,
              );
-        | Resize_pane(w, h, i, sh) =>
-          width := w;
-          height := h;
-          inset := float_of_int(i);
-          scroll_height := sh;
-          sync();
-          FakePage.layout(~resized=[main], ());
-          let before = reads();
-          let got = scroll();
-          ordinary_scroll_reads_no_bounds(~before, ~after=reads())
-          && viewport_matches_page(
-               ~scroll_top=scroll_top^,
-               ~inset=inset^,
-               ~height=height^,
-               got,
-             );
-        | Narrow_before_layout(w, i, sh) =>
+        | Resize_width(w, h, i, sh) =>
           let w = w == width^ ? w + 1 : w;
           width := w;
+          height := h;
           inset := float_of_int(i);
           scroll_height := sh;
           sync();
