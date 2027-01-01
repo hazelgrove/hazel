@@ -490,8 +490,7 @@ let stitch_term = (eds: p('a)): stitched(TermItem.t) => {
    from the same zippers, so reuse only this exact set of editors. */
 let stitch_term = {
   let cache = PhysMemo.create();
-  eds =>
-    PhysMemo.find_or_add(cache, eds, ~compute=() => stitch_term(eds));
+  eds => PhysMemo.find_or_add(cache, eds, ~compute=() => stitch_term(eds));
 };
 
 let prelude_key = "prelude";
