@@ -32,8 +32,6 @@ module Model: {
     scope,
     state,
     focus: option(Haz3lcore.FocusEffect.snapshot),
-    /* Only a removed slide has no live conversation to come back to. */
-    removed: option((string, Agent.Persistent.t)),
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {

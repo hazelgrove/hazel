@@ -118,68 +118,31 @@ module Model = {
 
   let get_current = (m: t) => List.nth_exn(m.exercises, m.current);
 
-  /* `restored`, a state from the undo history, with the title, module name and
-     prompt editors open as they are now in `live`, and closed where `live` does
-     not have the exercise. */
-  let with_present_editing = (~live: option(t), restored: t): t => {
-    let exercise = (e: exercise, now): exercise => {
-      switch (e, now) {
-      | (Code(c), now) =>
-        let editing_flags =
-          switch (now) {
-          | Some(Code(l)) => l.editing_flags
-          | Some(Derivation(_) | Theorem(_))
-          | None => CodeExerciseMode.Model.editing_flags_false
-          };
-        c.editing_flags == editing_flags
-          ? e
-          : Code({
-              ...c,
-              editing_flags,
-            });
-      | (Derivation(d), now) =>
-        let editing_flags =
-          switch (now) {
-          | Some(Derivation(l)) => l.editing_flags
-          | Some(Code(_) | Theorem(_))
-          | None => DerivationExerciseMode.Model.editing_flags_false
-          };
-        d.editing_flags == editing_flags
-          ? e
-          : Derivation({
-              ...d,
-              editing_flags,
-            });
-      | (Theorem(t), now) =>
-        let editing_flags =
-          switch (now) {
-          | Some(Theorem(l)) => l.editing_flags
-          | Some(Code(_) | Derivation(_))
-          | None => TheoremExerciseMode.Model.editing_flags_false
-          };
-        t.editing_flags == editing_flags
-          ? e
-          : Theorem({
-              ...t,
-              editing_flags,
-            });
+  /* Undo edits the exercise, leaving its title and prompt panels as they are. */
+  let restore_current = (m: t, saved: exercise): t => {
+    let exercise: exercise =
+      switch (get_current(m), saved) {
+      | (Code(live), Code(c)) =>
+        Code({
+          ...c,
+          editing_flags: live.editing_flags,
+        })
+      | (Derivation(live), Derivation(d)) =>
+        Derivation({
+          ...d,
+          editing_flags: live.editing_flags,
+        })
+      | (Theorem(live), Theorem(t)) =>
+        Theorem({
+          ...t,
+          editing_flags: live.editing_flags,
+        })
+      | _ => assert(false)
       };
+    {
+      ...m,
+      exercises: ListUtil.put_nth(m.current, exercise, m.exercises),
     };
-    /* Exercise lists are in registered order, as in unpersist. */
-    let exercises =
-      switch (live) {
-      | Some(live) =>
-        List.map2_exn(restored.exercises, live.exercises, ~f=(e, l) =>
-          exercise(e, Some(l))
-        )
-      | None => List.map(restored.exercises, ~f=e => exercise(e, None))
-      };
-    List.for_all2_exn(exercises, restored.exercises, ~f=phys_equal)
-      ? restored
-      : {
-        ...restored,
-        exercises,
-      };
   };
 
   let get_exercise_module_name = (e: exercise): string =>

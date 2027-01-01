@@ -2017,16 +2017,30 @@ let tests = (
       },
     ),
     test_case(
-      "the undo stack is capped",
+      "the 250 steps are shared across slides and directions",
       `Quick,
-      () => {
-        let m0 = mk_model();
-        let m =
-          List.fold(List.init(255, ~f=Fn.id), ~init=m0, ~f=(m, _) =>
-            apply(m, insert("1"))
-          );
-        check(int, "stack stops at the cap", 250, undo_len(m));
-      },
+      TestStore.with_clean_store(() => {
+        let m = Test_SaveLeft.Law.start([]).page;
+        let full = edits(m, 255);
+        check(int, "stack stops at the cap", 250, undo_len(full));
+        let undone = repeat(full, undo, 160);
+        let other = apply(undone, Test_SaveLeft.slide(1));
+        let branched = edits(other, 2);
+        check(int, "new edits are both available", 92, undo_len(branched));
+        check(
+          int,
+          "only the farthest two redos fell off",
+          158,
+          redo_len(branched),
+        );
+        let back = apply(branched, Test_SaveLeft.slide(0));
+        check(
+          string,
+          "next redo still belongs to slide 0",
+          text_of(apply(undone, redo)),
+          text_of(apply(back, redo)),
+        );
+      }),
     ),
     test_case(
       "edit then undo restores the original state",
@@ -3227,6 +3241,8 @@ let tests = (
       "redo after returning to Scratch replaces only its own worker request",
       `Quick,
       TestStore.with_clean_store(() => {
+        let (i, names) = Editors.Store.doc_defaults();
+        TestStore.save_code_slide("doc", List.nth_exn(names, i), "1");
         let calculate =
           History.Update.calculate(
             ~schedule_action=_ => (),
@@ -3368,6 +3384,68 @@ let tests = (
           "empty undo leaves Documentation alone",
           true,
           phys_equal(m2, apply(m2, undo)),
+        );
+      }),
+    ),
+    test_case(
+      "importing one program clears both directions for just its slide",
+      `Quick,
+      TestStore.with_clean_store(() => {
+        let one = Test_SaveLeft.Law.start([]).page;
+        let two = apply(edits(one, 1), Test_SaveLeft.slide(1));
+        let before = apply(edits(two, 2), undo);
+        let data =
+          CellEditor.Model.from_persistent_zipper(
+            ~root=Exp,
+            Haz3lcore.PersistentZipper.of_slide_text("77"),
+          )
+          |> CellEditor.Model.sexp_of_persistent
+          |> Sexplib.Sexp.to_string;
+        let replace = data =>
+          Editors.Update.Scratch(FinishImportScratchpad(data));
+        let cancelled = apply(before, Editors(replace(None)));
+        check(int, "cancel keeps redo", 1, redo_len(cancelled));
+        let after = apply(cancelled, Editors(replace(Some(data))));
+        check(string, "replacement", "77", text_of(after));
+        check(bool, "no undo", true, phys_equal(after, apply(after, undo)));
+        check(bool, "no redo", true, phys_equal(after, apply(after, redo)));
+        let back = apply(after, Test_SaveLeft.slide(0));
+        check(
+          string,
+          "other slide still undoable",
+          text_of(one),
+          text_of(apply(back, undo)),
+        );
+      }),
+    ),
+    test_case(
+      "cancelled and unchanged slide names leave redo available",
+      `Quick,
+      TestStore.with_clean_store(() => {
+        let open_ = Test_SaveLeft.Law.start([]).page;
+        let edited = apply(open_, insert("7"));
+        let before = apply(edited, undo);
+        let unchanged = action => {
+          let after = apply(before, Editors(Scratch(action)));
+          check(int, "no new step", 0, undo_len(after));
+          check(
+            string,
+            "redo works",
+            text_of(edited),
+            text_of(apply(after, redo)),
+          );
+        };
+        Test_SaveLeft.answering(["One"], () => unchanged(RenameSlide));
+        let cancel =
+          Js_of_ocaml.Js.(Unsafe.inject(wrap_callback((_, _) => null)));
+        FakePage.with_props(
+          FakePage.window,
+          [("prompt", cancel)],
+          () => {
+            unchanged(AddSlide);
+            unchanged(AddDrvSlide);
+            unchanged(RenameSlide);
+          },
         );
       }),
     ),

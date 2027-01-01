@@ -30,12 +30,8 @@ let slim_cell =
       : EvalResult.Model.ask_again(c.result),
 };
 
-/* Slim every editor and cell in the page through one mode-agnostic pass.
-   Restoring an entry runs calculate on the active slide/exercise, which
-   rebuilds stale syntax and empty statics from the zippers; non-current
-   slides/exercises keep the placeholder until switched to, when their
-   switch action triggers calculate (and, for dormant scratchpads,
-   Persist.hydrate_current). */
+/* The snapshot holds just one slide. calculate rebuilds its missing
+   syntax and statics from the zippers when it comes back on screen. */
 let slim = (~drop_results=false, m: Page.Model.t): Page.Model.t => {
   ...m,
   editors:
@@ -75,8 +71,6 @@ module Model = {
     scope,
     state,
     focus: option(Haz3lcore.FocusEffect.snapshot),
-    /* Only a removed slide has no live conversation to come back to. */
-    removed: option((string, Agent.Persistent.t)),
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -103,23 +97,18 @@ module Model = {
 
 /* Push an entry onto an undo or redo stack. Pushing shifts every older entry
    down one place, so the one that lands at index entries_with_results drops
-   its results; entries further down already have. The stack is then capped. */
+   its results. Entries further down already have. */
 let push_entry =
-    (entry: Updated.t(Model.entry), stack: list(Updated.t(Model.entry)))
-    : list(Updated.t(Model.entry)) =>
-  [entry, ...stack]
-  |> List.filteri(~f=(i, _) => i < capped_undo_stack_size)
-  |> List.mapi(~f=(i, e: Updated.t(Model.entry)) =>
-       i == entries_with_results
-         ? {
-           ...e,
-           model: {
-             ...e.model,
-             state: slim(~drop_results=true, e.model.state),
-           },
-         }
-         : e
-     );
+    (entry: Updated.t(Model.entry), stack: list(Updated.t(Model.entry))) =>
+  ListUtil.update_nth(entries_with_results, [entry, ...stack], e =>
+    {
+      ...e,
+      model: {
+        ...e.model,
+        state: slim(~drop_results=true, e.model.state),
+      },
+    }
+  );
 
 module Update = {
   open Updated;
@@ -140,7 +129,16 @@ module Update = {
      find the latest edit of this slide, leaving the rest in order. */
   let take = (editors, stack) => {
     let here = index(editors);
-    let latest = List.find(stack, ~f=same_mode(editors));
+    let latest =
+      List.find(stack, ~f=e =>
+        same_mode(editors, e)
+        && (
+          switch (e.model.scope) {
+          | Hidden(_) => false
+          | _ => true
+          }
+        )
+      );
     ListUtil.find_with_rest(
       e =>
         if (!same_mode(editors, e)) {
@@ -230,6 +228,49 @@ module Update = {
       );
     };
 
+  /* Undo and redo share one budget. A new action can exceed it by
+     one. Drop the far end of the deeper stack, preferring recent steps
+     in either direction even if they belong to different slides. */
+  let cap = (undo, redo) => {
+    let past = List.length(undo);
+    let future = List.length(redo);
+    if (past + future <= capped_undo_stack_size) {
+      (undo, redo, []);
+    } else if (past >= future) {
+      let (kept, lost) = List.split_n(undo, past - 1);
+      (kept, redo, lost);
+    } else {
+      let (kept, lost) = List.split_n(redo, future - 1);
+      (undo, kept, lost);
+    };
+  };
+
+  /* If the step that could bring a slide back goes away, release the
+     edits to that slide, even those on the opposite stack. */
+  let forget = (lost, undo, redo) => {
+    let gone =
+      List.filter_map(lost, ~f=(e: Updated.t(entry)) =>
+        switch (e.model.scope) {
+        | Layout({ id, _ }) => Some(id)
+        | Slide(_)
+        | Hidden(_) => None
+        }
+      );
+    if (List.is_empty(gone)) {
+      (undo, redo);
+    } else {
+      let gone = Id.Set.of_list(gone);
+      let keep =
+        List.filter(~f=(e: Updated.t(entry)) =>
+          switch (e.model.scope) {
+          | Hidden(id) => !Id.Set.mem(gone, id)
+          | _ => true
+          }
+        );
+      (keep(undo), keep(redo));
+    };
+  };
+
   let restore_slide =
       (
         ~settings,
@@ -248,11 +289,7 @@ module Update = {
       scratchpads: ListUtil.put_nth(current, s, slides),
     };
     switch (scope) {
-    | Slide(_) =>
-      put({
-        ...slide,
-        name: here.name,
-      })
+    | Slide(_) => put(ScratchMode.Model.restore_edit(~live=here, slide))
     | Layout({ change: Renamed, _ }) =>
       put({
         ...here,
@@ -292,15 +329,12 @@ module Update = {
         ),
       )
     | (Exercises(m), Exercises(s)) =>
-      Exercises({
-        ...m,
-        exercises:
-          ListUtil.put_nth(
-            m.current,
-            ExercisesMode.Model.get_current(s),
-            m.exercises,
-          ),
-      })
+      Exercises(
+        ExercisesMode.Model.restore_current(
+          m,
+          ExercisesMode.Model.get_current(s),
+        ),
+      )
     | (Config(m), Config(s)) =>
       Config({
         ...m,
@@ -315,19 +349,23 @@ module Update = {
     };
   };
 
-  let snapshot =
-      (~scope, ~focus, ~next: Model.state, state: Model.state): Model.entry => {
-    let (editors, removed) =
-      Editors.Model.snapshot(~next=next.editors, state.editors);
+  let snapshot = (~scope, ~focus, state: Model.state): Model.entry => {
+    let removed =
+      switch (scope) {
+      | Layout({ change: Deleted | Replaced, _ }) => true
+      | Layout({ change: Added | Renamed, _ })
+      | Slide(_)
+      | Hidden(_) => false
+      };
+    let editors = Editors.Model.snapshot(~removed, state.editors);
     {
       scope,
+      focus,
       state:
         slim({
           ...state,
           editors,
         }),
-      focus,
-      removed,
     };
   };
 
@@ -350,14 +388,13 @@ module Update = {
         Page.Update.restore(
           ~schedule_action,
           ~from,
-          ~removed=entry.removed,
           {
             ...entry.state,
             editors,
           },
         );
       let scope = inverse(entry.scope);
-      let left = snapshot(~scope, ~focus, ~next=current, from);
+      let left = snapshot(~scope, ~focus, from);
       let rest = move(editors, scope, rest);
       let destination =
         push_entry(
@@ -435,21 +472,21 @@ module Update = {
             | _ => false
             }
           );
-        let redo =
-          List.filter(model.redo_stack, ~f=e => !branches(e))
-          |> List.take(_, capped_undo_stack_size - 1);
-        let left =
-          snapshot(~scope, ~focus, ~next=current.model, model.current);
+        let (branched, redo) =
+          List.partition_tf(model.redo_stack, ~f=branches);
+        let left = snapshot(~scope, ~focus, model.current);
         let undo =
           push_entry(
             {
               ...current,
               model: left,
             },
-            move(editors, scope, model.undo_stack),
-          )
-          |> List.take(_, capped_undo_stack_size - List.length(redo));
-        update(undo, move(editors, scope, redo));
+            model.undo_stack,
+          );
+        let (undo, redo, dropped) = cap(undo, redo);
+        let (undo, redo) = forget(dropped @ branched, undo, redo);
+        /* The new step is a layout marker or an edit at its own index. */
+        update(move(editors, scope, undo), move(editors, scope, redo));
       };
     };
   };

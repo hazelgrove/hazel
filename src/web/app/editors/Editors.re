@@ -21,16 +21,6 @@ module Model = {
     | Config(_) => Config
     | Tutorial(_) => Tutorial;
 
-  let slides_of = (~mode, model: t) =>
-    switch (model) {
-    | Scratch(m)
-    | Documentation(m) =>
-      Option.some_if(EditorMode.equal(mode_of(model), mode), m)
-    | Exercises(_)
-    | Tutorial(_)
-    | Config(_) => None
-    };
-
   let current_index: t => int =
     fun
     | Scratch(m)
@@ -41,74 +31,27 @@ module Model = {
 
   /* Even a layout step needs at most the slide being left. Its position
      belongs to history, so all saved editor lists are singletons. */
-  let snapshot = (~next, model: t): (t, _) => {
-    let slides = (wrap, m: ScratchMode.Model.t) => {
-      let removed =
-        Option.bind(slides_of(~mode=mode_of(model), next), ~f=next =>
-          ScratchMode.Model.removed_chat(~next, m)
-        );
-      let slide = List.nth_exn(m.scratchpads, m.current);
-      (
-        wrap(
-          ScratchMode.Model.without_chats({
-            current: 0,
-            scratchpads: [slide],
-          }),
-        ),
-        removed,
-      );
-    };
+  let snapshot = (~removed, model: t): t =>
     switch (model) {
-    | Scratch(m) => slides(s => Scratch(s), m)
-    | Documentation(m) => slides(s => Documentation(s), m)
-    | Exercises(m) => (
-        Exercises({
-          current: 0,
-          exercises: [ExercisesMode.Model.get_current(m)],
-        }),
-        None,
-      )
-    | Tutorial(m) => (
-        Tutorial({
-          current: 0,
-          exercises: [List.nth_exn(m.exercises, m.current)],
-        }),
-        None,
-      )
-    | Config(m) => (
-        Config({
-          current: 0,
-          configs: [ConfigurationMode.Model.get_current_config(m)],
-        }),
-        None,
-      )
-    };
-  };
-
-  let restore = (~from, ~removed, model: t): t => {
-    let slides =
-      ScratchMode.Persist.restore_chats(
-        ~live=slides_of(~mode=mode_of(model), from),
-        ~removed,
-      );
-    switch (model) {
-    | Scratch(m) => Scratch(slides("scratch", m))
-    | Documentation(m) => Documentation(slides("doc", m))
+    | Scratch(m) => Scratch(ScratchMode.Model.snapshot(~removed, m))
+    | Documentation(m) =>
+      Documentation(ScratchMode.Model.snapshot(~removed, m))
     | Exercises(m) =>
-      let live =
-        switch (from) {
-        | Exercises(live) => Some(live)
-        | Scratch(_)
-        | Documentation(_)
-        | Tutorial(_)
-        | Config(_) => None
-        };
-      let restored = ExercisesMode.Model.with_present_editing(~live, m);
-      phys_equal(restored, m) ? model : Exercises(restored);
-    | Tutorial(_)
-    | Config(_) => model
+      Exercises({
+        current: 0,
+        exercises: [ExercisesMode.Model.get_current(m)],
+      })
+    | Tutorial(m) =>
+      Tutorial({
+        current: 0,
+        exercises: [List.nth_exn(m.exercises, m.current)],
+      })
+    | Config(m) =>
+      Config({
+        current: 0,
+        configs: [ConfigurationMode.Model.get_current_config(m)],
+      })
     };
-  };
 
   let mode_string: t => string =
     fun

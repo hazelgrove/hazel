@@ -591,10 +591,8 @@ module Update = {
   /* Undo restores the program. Keep the current panels and assistant, even
      when an entry has been slimmed or recalculated. Imports and recovery
      replace preferences too, so only share Model.keep_environment with them. */
-  let restore = (~schedule_action, ~from: Model.t, ~removed, state: Model.t) => {
-    let editors =
-      Editors.Model.restore(~from=from.editors, ~removed, state.editors)
-      |> Editors.Store.leave(~from=from.editors);
+  let restore = (~schedule_action, ~from: Model.t, state: Model.t) => {
+    let editors = Editors.Store.leave(~from=from.editors, state.editors);
     let settings = Settings.Model.without_hover(from.globals.settings);
     /* Shortcuts bindings are the result of the program on this config
        slide. Restore them immediately, before its next evaluation. */

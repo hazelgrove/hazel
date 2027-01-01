@@ -49,8 +49,8 @@ module Model: {
       t
     ) =>
     t;
-  let without_chats: t => t;
-  let removed_chat: (~next: t, t) => option((string, Agent.Persistent.t));
+  let snapshot: (~removed: bool, t) => t;
+  let restore_edit: (~live: Scratchpad.t, Scratchpad.t) => Scratchpad.t;
 };
 module Persist: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -74,14 +74,6 @@ module Persist: {
   /* Saves what went off screen or changed there when `from` became the
      given model. */
   let save_left: (string, ~from: Model.t, Model.t) => unit;
-  let restore_chats:
-    (
-      string,
-      ~live: option(Model.t),
-      ~removed: option((string, Agent.Persistent.t)),
-      Model.t
-    ) =>
-    Model.t;
   let load_scratchpad: (~settings: 'a, string, string) => Scratchpad.t;
   let load_all:
     (
