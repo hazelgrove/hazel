@@ -6,7 +6,6 @@ type variant_ann = {
   secondary: secondary_runs,
   /* What stands between the constructor and the parentheses of its argument,
      as in `A (Int)`. No term has it: the parentheses are the variant's own. */
-  [@default []]
   before_argument: list(Secondary.t),
 };
 let empty_variant_ann: variant_ann;

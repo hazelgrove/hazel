@@ -239,7 +239,8 @@ let roundtrips = (seg: Segment.t): bool => {
 
 /* One leading plus is valid. A second must be marked as a bad variant. */
 let plus_is_checked = (~doubled, editor) => {
-  let term = Test_ParserAgreement.(read(segment(editor)));
+  let seg = Test_ParserAgreement.segment(editor);
+  let term = Test_ParserAgreement.read(seg);
   let marks = Test_Statics_Prelude.(errors(statics(term)));
   let wrong_variant = ((_, marks)) =>
     List.exists(
@@ -250,7 +251,18 @@ let plus_is_checked = (~doubled, editor) => {
         /* Other errors alone cannot tell us whether the parser kept the second plus. */
         | _ => false,
     );
-  (doubled ? List.exists(marks, ~f=wrong_variant) : List.is_empty(marks))
+  let pluses = EditingPrelude.find_tiles(t => Tile.has_label(t, ["+"]), seg);
+  let checked =
+    if (doubled) {
+      switch (pluses, List.filter(marks, ~f=wrong_variant)) {
+      | ([_, second, ..._], [(id, _)]) => Id.equal(id, second.id)
+      /* There must be two leading pluses and exactly one bad variant. */
+      | (_, _) => false
+      };
+    } else {
+      List.is_empty(marks);
+    };
+  checked
   || QCheck.Test.fail_reportf("plus_is_checked: doubled=%b", doubled);
 };
 
