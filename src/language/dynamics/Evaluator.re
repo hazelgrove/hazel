@@ -116,7 +116,6 @@ let rec evaluate =
           ~delegations: list(delegation),
           // Inputs
           ~reuse_map: IncrEval.reuse_map,
-          ~parent: option(IncrEval.projected),
           env,
           exp: DHExp.t,
           // Outputs
@@ -133,20 +132,8 @@ let rec evaluate =
     evaluate(~same, ~prev, ~track_reuse, ~cache, ~eval_info, ~outbox);
   let expr_id = DHExp.rep_id(exp);
   /* What the program has here, if this is one of its expressions, evaluated in
-   * its place (EvalInfo.find_opt). Keep the last projection through
-   * administrative steps; project checks the actual change of scope before
-   * extending it. */
-  let (program, parent) =
-    if (in_place) {
-      switch (EvalInfo.find_opt(expr_id, eval_info)) {
-      | Some(program) =>
-        let projected = IncrEval.project(~parent, reuse_map, program.co_ctx);
-        (Some((program, projected)), Some(projected));
-      | None => (None, parent)
-      };
-    } else {
-      (None, None);
-    };
+   * its place (EvalInfo.find_opt). */
+  let program = in_place ? EvalInfo.find_opt(expr_id, eval_info) : None;
   /* Outbox publication keys only on proper program nodes.
    * Administrative/stepped intermediates never publish: doing so either
    * collides with StreamCollector's own Exp.temp nodes (truncating the
@@ -177,7 +164,6 @@ let rec evaluate =
     Eval.transition(
       (env, child) =>
         evaluate(
-          ~parent,
           ~reuse_map,
           ~call_stack,
           ~in_place,
@@ -251,7 +237,6 @@ let rec evaluate =
         Trampoline.Next(
           () =>
             evaluate(
-              ~parent,
               ~reuse_map=body_reuse_map,
               ~call_stack,
               ~in_place,
@@ -376,11 +361,12 @@ let rec evaluate =
       );
     } else {
       switch (
-        Option.bind(program, ~f=((program, projected)) =>
+        Option.bind(program, ~f=program =>
           IncrEval.reuse_check(
             ~same,
             ~prev,
-            ~projected,
+            ~scope=reuse_map,
+            ~eval_info,
             ~program,
             ~ascribed,
             ~id=expr_id,
@@ -421,18 +407,19 @@ let rec evaluate =
         // Record incremental entry if required
         switch (program) {
         | None => Trampoline.return(final_value)
-        | Some((
-            {
-              program_term: prev_program_term,
-              probe_targets: prev_probe_targets,
-              _,
-            },
-            projected,
-          )) =>
+        | Some({
+            program_term: prev_program_term,
+            probe_targets: prev_probe_targets,
+            co_ctx,
+          }) =>
           let entry: IncrEval.entry(EvaluatorState.t) = {
             prev_program_term,
             prev_ascribed: ascribed,
-            prev_reuse_map: IncrEval.bindings(projected),
+            prev_dependencies:
+              IncrEval.remember_dependencies({
+                scope: reuse_map,
+                names: co_ctx,
+              }),
             prev_probe_targets,
             value: final_value,
             state: EvaluatorState.clear_transient(state^),
@@ -538,7 +525,6 @@ let prepare_evaluation =
       ~in_place=true,
       ~delegations=[],
       ~reuse_map,
-      ~parent=None,
       ~cache,
       ~parent_state=state,
       ~outbox,

@@ -80,8 +80,7 @@ let union = (co_ctxs: list(t)): t =>
   };
 
 /* For Info.program, collect just the names with empty use lists, sharing
-   the very same list tail across successive calls so IncrEval.project
-   can recognize it by physical equality. */
+   the list tail across successive calls while names are only added. */
 let program_names = (extra: t) => {
   module Index = Stdlib.Hashtbl;
   let seen = Index.create(16);

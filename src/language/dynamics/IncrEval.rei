@@ -22,13 +22,19 @@ type provenance = {
 type reuse_map = Util.Maps.StringMap.t(provenance);
 let empty_reuse_map: reuse_map;
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type dependencies = {
+  scope: reuse_map,
+  names: CoCtx.t,
+};
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type entry('state) = {
   prev_program_term: Exp.t,
   /* The type of the ascription that was pushed into the expression, if one
      was. That rebuilds it under its own id (Ascriptions), so the result
      depends on the type, which prev_program_term does not show. */
   prev_ascribed: option(Typ.t),
-  prev_reuse_map: reuse_map,
+  prev_dependencies: dependencies,
   prev_probe_targets: EvalInfo.probe_targets,
   value: DHExp.t,
   state: 'state,
@@ -79,12 +85,12 @@ let pat_provenance: (~source_id: Util.Id.t, ~flag: flag, Pat.t) => reuse_map;
 let update_maps_after_binding:
   (~rhs_reused: bool, ~source_id: Util.Id.t, Pat.t, ~reuse_map: reuse_map) =>
   reuse_map;
-/* A projection is local to evaluation. Only its clean bindings go into
-   the cache. A parent's projection may save work, never change the result. */
-type projected;
-let project: (~parent: option(projected), reuse_map, CoCtx.t) => projected;
-let bindings: projected => reuse_map;
-let is_dirty: projected => bool;
+/* Keep just what the next evaluation needs, without walking the names. */
+let remember_dependencies: dependencies => dependencies;
+/* Whether the same names are bound to the same sources and paths,
+   and all those bindings are clean in the current scope. */
+let dependencies_hold:
+  (~same_typ: (Typ.t, Typ.t) => bool, dependencies, dependencies) => bool;
 
 /* The previous run's entry for an expression, if it still holds. `program` is
    what the program has there now, and `ascribed` the type of the ascription
@@ -105,7 +111,8 @@ let reuse_check:
   (
     ~same: Equality.equality,
     ~prev: t('state),
-    ~projected: projected,
+    ~scope: reuse_map,
+    ~eval_info: EvalInfo.t,
     ~program: EvalInfo.entry,
     ~ascribed: option(Typ.t),
     ~id: Util.Id.t

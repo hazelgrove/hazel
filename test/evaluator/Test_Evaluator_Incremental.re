@@ -159,7 +159,10 @@ let test_add_stream_keeps_the_streams_entry = () => {
         IncrEval.{
           prev_program_term: parse_exp("1"),
           prev_ascribed: None,
-          prev_reuse_map: empty_reuse_map,
+          prev_dependencies: {
+            scope: empty_reuse_map,
+            names: [],
+          },
           prev_probe_targets: ProbeTargets(SubexpProbeTargets.empty),
           value: parse_exp("1"),
           state,
@@ -2550,32 +2553,39 @@ let test_malformed_type_pattern_edit = () => {
   check_shown_edit(exp, edited);
 };
 
-/* Filter the whole scope independently, so even a mistake shared by
-   fresh and extended projections has to agree with the definition. */
-let matches_scope = (names, scope, projected) => {
+/* Reuse depends exactly on the bindings read, with dirtiness checked
+   only in the new scope. Filter the whole scope as an independent oracle. */
+let agrees_with_filtered_scopes =
+    (before: IncrEval.dependencies, now: IncrEval.dependencies) => {
   open IncrEval;
   module M = Util.Maps.StringMap;
-  let used =
+  let used = ({ scope, names }: dependencies) =>
     M.filter_keys(scope, ~f=name =>
       List.Assoc.mem(names, name, ~equal=String.equal)
     );
-  let dirty =
-    M.exists(used, ~f=(p: provenance) => Poly.equal(p.flag, Dirty));
-  let expected =
-    M.map(used, ~f=(p: provenance) =>
+  let recorded =
+    M.map(used(before), ~f=(p: provenance) =>
       {
         ...p,
         flag: Clean,
       }
     );
-  Bool.equal(dirty, is_dirty(projected))
-  && M.equal(Poly.equal, expected, bindings(projected));
+  Bool.equal(
+    M.equal(Poly.equal, recorded, used(now)),
+    dependencies_hold(
+      ~same_typ=Equality.syntactic.typ,
+      remember_dependencies(before),
+      now,
+    ),
+  );
 };
 
 let qcheck_dependencies = {
   open IncrEval;
   let vars =
     QCheck.(list_size(Gen.int_bound(6), pair(int_bound(3), bool)));
+  let keys = QCheck.(list_size(Gen.int_bound(6), int_bound(3)));
+  let names = List.map(~f=n => (Int.to_string(n), []));
   let apply = (init, vars) =>
     List.fold(vars, ~init, ~f=(map, (n, dirty)) =>
       Util.Maps.StringMap.set(
@@ -2591,36 +2601,38 @@ let qcheck_dependencies = {
   QuickAndSlow.law(
     ~quick=50,
     ~count=1000,
-    "A parent projection does not change the dependencies",
-    QCheck.(triple(vars, vars, list_size(Gen.int_bound(6), int_bound(3)))),
-    ((a, b, keys)) => {
-      let before = apply(empty_reuse_map, a);
-      let next_scopes = [
-        apply(empty_reuse_map, b),
-        apply(before, b),
-        Util.Maps.StringMap.remove(before, "0"),
-      ];
-      let names = List.map(keys, ~f=n => (Int.to_string(n), []));
-      let check = matches_scope(names);
-      /* A name missing through one extension may be bound at the next. */
+    "Reuse agrees with filtering both scopes to the names read",
+    QCheck.(pair(pair(vars, vars), pair(keys, keys))),
+    (((a, b), (xs, ys))) => {
+      let scope = apply(empty_reuse_map, a);
+      let before = {
+        scope,
+        names: names(xs),
+      };
+      let clean =
+        Util.Maps.StringMap.map(scope, ~f=(p: provenance) =>
+          {
+            ...p,
+            flag: Clean,
+          }
+        );
       List.for_all(
-        [0, 1, 2],
-        ~f=n => {
-          let tail = project(~parent=None, before, List.drop(names, n));
-          let extended = project(~parent=Some(tail), before, names);
-          check(before, extended)
-          && List.for_all(
-               next_scopes,
-               ~f=now => {
-                 let fresh = project(~parent=None, now, names);
-                 let after = parent =>
-                   project(~parent=Some(parent), now, names);
-                 check(now, fresh)
-                 && check(now, after(tail))
-                 && check(now, after(extended));
-               },
-             );
-        },
+        [
+          scope,
+          clean,
+          apply(clean, b),
+          Util.Maps.StringMap.remove(clean, "0"),
+        ],
+        ~f=scope =>
+        List.for_all([xs, List.rev(xs), ys], ~f=keys =>
+          agrees_with_filtered_scopes(
+            before,
+            {
+              scope,
+              names: names(keys),
+            },
+          )
+        )
       );
     },
   );
