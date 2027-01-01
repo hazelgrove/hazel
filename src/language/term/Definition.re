@@ -1010,7 +1010,6 @@ and as_argument = (s, ~expand, p: path, parts) =>
       }
     | None => p
     };
-  /* Only product types give the entries labels and types. */
   | _ => p
   }
 and arguments
@@ -1033,7 +1032,6 @@ and arguments
     );
   let entry = (e, part: Known.t) => {
     let found =
-      /* A nested tuple needs a product type of its own. */
       switch (part.at, part.parts) {
       | (Some(x), _) => leaf(x)
       | (None, Entries(parts)) =>
@@ -1041,12 +1039,10 @@ and arguments
         | Prod({ entries, _ }) => arguments(s, ~leaf, ~tuple, entries, parts)
         | _ => None
         }
-      /* Neither a known path nor indexed entries are available. */
       | _ => None
       };
     switch (found, project) {
     | (None, Some(f)) => Option.map(TupleEntry.known_label_name(e), ~f)
-    /* Project only a missing entry from a named tuple. */
     | _ => found
     };
   };
@@ -1058,8 +1054,7 @@ and arguments
   | Unequal_lengths => None
   };
 }
-/* Read each path once by its first name. Names without indexed
-   entries stay intact for comparison. */
+/* A path by its first name. One object of it is read once. */
 and path = (s, p: Part.path, env: env): path => {
   let known = typ => lazy(Some(typ));
   let part = part => value(s, part, env);
@@ -1291,10 +1286,8 @@ let argument = (ctx, ty, k: Known.t) =>
         entries,
         parts,
       )
-    /* Only a product type supplies the missing labels. */
     | _ => None
     };
-  /* Only an anonymous tuple needs a path built from entries. */
   | _ => k.at
   };
 

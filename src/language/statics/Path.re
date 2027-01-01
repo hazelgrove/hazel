@@ -790,8 +790,6 @@ and join_members = (~join, ~joined, ~branching, ctx, typ, ks): Known.t => {
                     ys,
                   ) =>
               Some(List.map(ys, ~f=TupleEntry.value))
-            /* Transposing requires a product with exactly these labels in
-               order. */
             | _ => None
             };
           Option.all(List.map(xs, ~f=entries))
@@ -802,8 +800,6 @@ and join_members = (~join, ~joined, ~branching, ctx, typ, ks): Known.t => {
                List.exists(values, ~f=Known.is_a_hole)
                  ? hole : Typ.temp(Prod(TupleEntry.with_values(es, values)))
              );
-        /* Only products split into argument rows. Delegate all other shapes to
-           the general path join. */
         | _ => path(xs)
         };
       Option.map2(path(fs), argument(xs), ~f=(f, x) =>
@@ -1376,8 +1372,6 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
                 List.exists(xs, ~f=Known.is_a_hole)
                   ? hole : Typ.temp(Prod(TupleEntry.with_values(es, xs))),
               );
-            /* Only product entries add an index. The ordinary path rule handles
-               each leaf. */
             | _ => go(~takes=Some(takes_argument(f, indices)), x)
             };
           let (near_x, x) = argument([], x);

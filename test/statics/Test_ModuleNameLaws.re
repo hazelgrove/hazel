@@ -2349,10 +2349,8 @@ let member_type = c =>
          switch (p.term, Id.Map.find(c.infos, Pat.rep_id(p))) {
          | (Var("x"), Some(InfoPat({ ctx, ty, _ }))) =>
            Some(inspect(ctx, ty))
-         /* Only the inferred type of the variable x witnesses this property. */
          | _ => None
          };
-       /* Only a module let can supply the body binding under test. */
        | _ => None
        }
      )
@@ -2372,7 +2370,6 @@ let same_annotation = (~ty, ~good, ~bad, program) => {
   let error = source =>
     switch (check(source).errors) {
     | [one] => one
-    /* Any count other than one invalidates the diagnostic comparison. */
     | errors =>
       fail(
         source,
@@ -2393,8 +2390,6 @@ let annotation_program = (d: draw) => {
     switch (d.head) {
     | Simple when d.other_first => "type T"
     | Apply when d.other_first => "type T(b)"
-    /* Only the simple and unary aliases have abstract declarations in this
-       generator. */
     | _ => def
     };
   let sig_ = wrap(d, ~declared=true, fmt("{%s; let x:%s}", declaration, ty));

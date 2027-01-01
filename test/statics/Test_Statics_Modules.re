@@ -2852,7 +2852,6 @@ M.x|},
     | Language.Mark.ExpectationMismatch({ ana, syn, _ }) =>
       String.equal(Language.Typ.pretty_print(ana), "P.U")
       && String.equal(Language.Typ.pretty_print(syn), "Bool")
-    /* No other diagnostic witnesses a mismatch between these two types. */
     | _ => false,
   );
 

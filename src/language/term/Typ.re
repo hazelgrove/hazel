@@ -1042,8 +1042,6 @@ let map_dependencies_at = (~f) => {
     | Parens(p)
     | Projector(_, p)
     | Path(Narrow(p, _)) => owner(~call, up, p, labels)
-    /* Only references to a value member and paths leading to one can supply an
-       owner. */
     | _ => None
     };
   map_refs_out(
@@ -3631,8 +3629,6 @@ let same_path = (~same_type, a, b) => {
       | (Path(Instantiate(f, x)), Path(Instantiate(g, y))) =>
         same(f, g) && same_type(x, y)
       | (Path(Hidden(h)), Path(Hidden(k))) => Thing.equal(h.thing, k.thing)
-      /* Outside corresponding paths and tuple arguments there are no path steps
-         to compare specially. */
       | _ => fast_equal(a, b)
       }
     );
@@ -4047,8 +4043,6 @@ let canonical_path = {
             switch (root) {
             | Tuple(es) =>
               temp(Prod(List.map(es, ~f=TupleEntry.map(written))))
-            /* Only a tuple has component paths to respell. Rebuild other roots
-               with the general conversion. */
             | _ => typ_of_path(s, Itself(root))
             };
           List.fold_right(steps, ~init=start, ~f=(step, p) =>
@@ -5181,8 +5175,6 @@ let rec resolve_vars =
         | Path(_)
         | Parens(_)
         | Projector(_) => go(p)
-        /* All remaining forms need ordinary resolution unless they name a
-           module root. */
         | _ =>
           switch (module_root_name(term)) {
           | None => resolve_vars(~in_hole, ~on_line, ctx, p)

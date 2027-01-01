@@ -1093,8 +1093,7 @@ let equality_with =
         List.equal(tuple_entry(alphas_exp, alphas_typ, receiver), xs, ys)
       | (TypTuple(xs), TypTuple(ys)) when exp_alpha || type_alpha =>
         List.equal(receiver, xs, ys)
-      /* Only corresponding tuples need the binder mapping entry by entry.
-         Other receivers are names, nested calls or non-tuple types. */
+      /* Any other receiver form is a name, nested call or non-tuple type. */
       | _ =>
         /* In syntactic comparisons both correspondences are identities.
            Do not rebuild the value correspondence for every path on

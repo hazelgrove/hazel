@@ -212,8 +212,6 @@ let map_value_path = (~written=false, ~in_type=Fn.id, f, path) => {
     | Prod(_)
     | Path(Call(_)) =>
       ObjectTable.find_or_add(Lazy.force(shared), p, () => f(below, p))
-    /* Memoization only avoids repeated visits. Direct traversal gives the same
-       answer for every node. */
     | _ => f(below, p)
     }
   and below = (p: t) => {
@@ -236,8 +234,6 @@ let map_value_path = (~written=false, ~in_type=Fn.id, f, path) => {
     | Prod(_)
     | TypTuple(_)
     | TypParamAp(_) => map_parts(go, p)
-    /* Only the forms above contain value positions in the path grammar. Treat
-       all other types as opaque here. */
     | _ => p
     };
   };
@@ -283,8 +279,6 @@ let as_expression =
     | Path(Instantiate(f, t)) => map(f, f => TypAp(f, in_type(t)))
     /* `F(?).T`: a hole can be a thing, too. */
     | Unknown(Hole(EmptyHole)) => Ok(wrap(EmptyHole))
-    /* Reject anything without an explicit translation to a stable expression.
-     */
     | _ => Error(p)
     };
   };

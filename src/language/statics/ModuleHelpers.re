@@ -19,7 +19,6 @@ let is_module_dot = (m, id) =>
       }
     | None => true
     }
-  /* Without a projection judgment there is no evidence for a path. */
   | _ => false
   };
 
