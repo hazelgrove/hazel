@@ -1948,7 +1948,13 @@ let tests = (
             switch (item.term) {
             | SigType(tp, None) =>
               Language.Sig.fresh(SigType(go_tpat(tp), None))
-            | _ => continue(item)
+            | SigType(_, Some(_))
+            | SigLet(_)
+            | SigModule(_)
+            | SigHole(_)
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_) => continue(item)
             },
         ty,
       );
