@@ -1453,6 +1453,25 @@ let invalid_input_tests = (
         ~f=keeps_its_grouping,
       )
     ),
+    test_case(
+      "A projection closes type arguments, a comparison does not",
+      `Quick,
+      () => {
+        check(
+          bool,
+          "projection",
+          true,
+          check_words("x\n: w Make@<Bool> .T"),
+        );
+        check(
+          bool,
+          "nested",
+          true,
+          keeps_words("f@<M@<T> .X> .y", "f@<M@<T>.X>.y"),
+        );
+        check(bool, "comparison", false, keeps_words("x > . y", "x >. y"));
+      },
+    ),
     ...List.concat([cut_symbols, first_print, typed_invalid_forms]),
   ],
 );
