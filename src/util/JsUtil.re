@@ -1042,19 +1042,30 @@ let from_probe = evt => from(probe_selector, evt);
 let closest = (el: Js.t(Dom_html.element), selector: string) =>
   Js.Opt.to_option(el##closest(Js.string(selector)));
 
-let focused_probe = () => {
+let probe_at_focus = origin => {
   open OptUtil.Syntax;
   let* doc = Js.Optdef.to_option(Js.Unsafe.global##.document);
   let* active = Js.Opt.to_option(doc##.activeElement);
-  closest(active, probe_selector);
+  closest(origin(active), probe_selector);
 };
+
+let focused_probe = () => probe_at_focus(Fn.id);
 
 let probe_id = el =>
   el##getAttribute(Js.string("data-probe-id"))
   |> Js.Opt.to_option
   |> Option.bind(~f=s => Id.of_string(Js.to_string(s)));
 
-let focused_probe_id = () => Option.bind(focused_probe(), ~f=probe_id);
+let command_probe_id = () => {
+  /* The palette runs the command before closing its search field.
+     prebundle.js remembers which element opened it until then. */
+  let origin = active =>
+    Js.Optdef.to_option(Js.Unsafe.get(active, "_returnFocus"))
+    |> Option.bind(~f=Js.Opt.to_option)
+    |> Option.filter(~f=connected)
+    |> Option.value(~default=active);
+  Option.bind(probe_at_focus(origin), ~f=probe_id);
+};
 
 /* A color's text field: what is typed there is in the program only once it is
    entered. */

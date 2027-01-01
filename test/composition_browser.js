@@ -202,6 +202,25 @@ async function nextProblemDuringComposition(page) {
   await frames(page);
 }
 
+// The palette takes focus before running Probe. Its opener identifies
+// the sum in 1+2, where the caret alone would indicate a number.
+async function probeFromPalette(page) {
+  await key(page, "a", true);
+  await key(page, "Backspace");
+  for (const ch of "1+2") await key(page, ch);
+  await key(page, "a", true);
+  await key(page, "p", true);
+  await key(page, "Enter", true);
+  await page.waitForSelector(".live-offside:focus");
+  await key(page, "k", true);
+  await page.waitForSelector("#ninja-keys:focus-within");
+  for (const ch of "probe") await key(page, ch);
+  await key(page, "Enter");
+  await page.waitForSelector(".code-editor-input:focus");
+  assert.equal(await page.evaluate(() =>
+    document.querySelectorAll(".code-editor.selected [data-probe-id]").length), 0);
+}
+
 // An empty end or a blur with composition still pending creates no edit.
 async function cancellation(page) {
   await key(page, "a", true);
@@ -325,6 +344,7 @@ async function run(browser, executablePath, offset) {
     if (browser === "chrome") {
       await clickDuringComposition(page, true);
       await nextProblemDuringComposition(page);
+      await probeFromPalette(page);
       await cancelReplacement(page, true);
     }
     await cancelReplacement(page, false);

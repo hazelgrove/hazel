@@ -344,7 +344,7 @@ module Selection = {
          of_shortcut(
            ~action=
              Effect.bind(
-               Effect.of_sync_fun(JsUtil.focused_probe_id, ()),
+               Effect.of_sync_fun(JsUtil.command_probe_id, ()),
                ~f=
                  fun
                  | None => action(Probe(ToggleManual))
