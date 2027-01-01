@@ -185,6 +185,13 @@ let examples = [
   case("¦1e-5", "paste a", [Paste("a")], ["a1e", "-", "5"]),
 ];
 
+let single_tile = z =>
+  switch (Zipper.unselect_and_zip(z)) {
+  | [piece] => Piece.is_tile(piece)
+  | []
+  | [_, _, ..._] => None
+  };
+
 /* Splitting a number for an edit and joining it again must not show: it keeps
    its id, which projectors and probes are attached to, and the caret is where
    it would be in plain text */
@@ -192,9 +199,9 @@ let split_unseen = (at: int, name: string, acts, expected: string) => {
   let text = "1e-55";
   let start = String.prefix(text, at) ++ "¦" ++ String.drop_prefix(text, at);
   let id = (z: Zipper.t) =>
-    switch (Zipper.unselect_and_zip(z)) {
-    | [Tile(t)] => t.id
-    | _ => Alcotest.fail("not one number: " ++ text_of(z))
+    switch (single_tile(z)) {
+    | Some(t) => t.id
+    | None => Alcotest.fail("not one number: " ++ text_of(z))
     };
   Alcotest.test_case(
     start ++ " " ++ name,
@@ -378,10 +385,10 @@ let probe_recovers = ((number, before_minus)) => {
   let bare = Test_Editing.perform(fixed, [toggle]);
   List.equal(String.equal, tokens_of(fixed), [number])
   && (
-    switch (Zipper.unselect_and_zip(fixed)) {
-    | [Tile(t)] =>
+    switch (single_tile(fixed)) {
+    | Some(t) =>
       Zipper.has_manual(fixed, t.id) && Zipper.has_manual(start, t.id)
-    | _ => false
+    | None => false
     }
   )
   && List.is_empty(bare.refractors.manuals)

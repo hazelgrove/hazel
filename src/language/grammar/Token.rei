@@ -80,6 +80,7 @@ let is_potential_operand: string => bool;
 let is_potential_operator: string => bool;
 let operator_extends: (~delimiter: t, t) => bool;
 let begins_with_potential_operator: string => bool;
+let int_value: string => option(Util.Bigint.t);
 let is_int: string => bool;
 let is_float: string => bool;
 let has_negative_exponent: t => bool;

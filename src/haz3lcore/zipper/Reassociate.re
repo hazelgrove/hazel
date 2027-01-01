@@ -912,6 +912,8 @@ let cut_runs =
         && free(m)
         && free(d)
         && Token.has_negative_exponent(word(t) ++ "-" ++ word(digits))
+      /* Only adjacent tiles supply the two tokens. Skipping any other
+         piece would move the probe across a boundary in the source. */
       | _ => false
       }
     );
