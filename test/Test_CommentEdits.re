@@ -138,6 +138,58 @@ let cases = [
     let z = perform(hidden, [back]);
     check(bool, "same list and caret", true, Zipper.equal(before, z));
   }),
+  example("a pre-change four-field zipper falls back to backup_text", () => {
+    let z = load("#(a)#1");
+    let legacy_sexp =
+      switch (Zipper.sexp_of_t(z)) {
+      | Sexplib.Sexp.List(fields) =>
+        Sexplib.Sexp.List(
+          List.filter(fields, ~f=field =>
+            switch (field) {
+            | Sexplib.Sexp.List([Sexplib.Sexp.Atom("reversal"), _]) => false
+            | Sexplib.Sexp.List(_)
+            | Sexplib.Sexp.Atom(_) => true
+            }
+          ),
+        )
+        |> Sexplib.Sexp.to_string
+        |> String.substr_replace_all(~pattern="#(a)#", ~with_="#a#")
+      | Sexplib.Sexp.Atom(_) => fail("expected zipper record sexp")
+      };
+    let legacy: PersistentZipper.t = {
+      zipper: legacy_sexp,
+      backup_text: "#a#1\n",
+    };
+    let loaded = PersistentZipper.unpersist(~root=Exp, legacy);
+    check(
+      list(string),
+      "backup reads #a#1 as one line comment",
+      ["#a#1"],
+      Test_CommentAgreement.pieces(reading(loaded)),
+    );
+    /* A newly persisted zipper decodes via its sexp and stores no history. */
+    let edited = perform(load("1 + 2"), [ToggleLineComment]);
+    check(
+      bool,
+      "has reversal before save",
+      true,
+      Option.is_some(edited.reversal),
+    );
+    let saved = PersistentZipper.persist(edited);
+    let roundtrip = PersistentZipper.unpersist(~root=Exp, saved);
+    check(
+      bool,
+      "no history serialized",
+      true,
+      Option.is_none(roundtrip.reversal),
+    );
+    check(
+      bool,
+      "sexp decode preserves ids",
+      true,
+      Zipper.equal(edited, roundtrip),
+    );
+  }),
   example("a literal beside a block can still contain a hash", () =>
     List.iter(
       ["\"", "`"],
