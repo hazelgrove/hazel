@@ -942,6 +942,84 @@ let aliased_fields = d => {
   all(fields, 3) && all(List.rev(fields), 1);
 };
 
+let field_answers = types => {
+  let (exp, segment) =
+    AtOnce.exp_and_segment("fun (x: ?) -> " ++ uses("x", types));
+  let (m, _) = checked(exp);
+  let sites = in_source_order(segment, m);
+  switch (sites) {
+  | [(_, root), ...fields] when List.length(fields) == List.length(types) => (
+      root,
+      List.map(fields, ~f=snd),
+    )
+  /* Each use introduces one field, in addition to the parameter. */
+  | _ => QCheck.Test.fail_report(answers(m))
+  };
+};
+
+/* A type such as Option(Bool) needs its checked family application. */
+let expected_field = t => expected_typ(parse_typ(t));
+
+/* Opposite fields give two choices to each other, including when
+   they differ only outside the open part. */
+let opposite_fields = d => {
+  let t = "(" ++ List.hd_exn(d.types) ++ ",Int)";
+  let fields = [
+    "(?," ++ t ++ ")",
+    "(?,String)",
+    "(" ++ t ++ ",?)",
+    "(String,?)",
+  ];
+  let disagrees = (a: Solver.answer, n) =>
+    Poly.equal(a.conflict, Some(Disagreement))
+    && List.length(Lazy.force(a.choices)) == n;
+  let choices = List.map([t, "String"], ~f=expected_field);
+  let inspect = types => {
+    let (root, slots) = field_answers(types);
+    disagrees(root, 4)
+    && List.for_all(slots, ~f=a =>
+         disagrees(a, 2)
+         && both_sources(a)
+         && List.for_all(choices, ~f=ty =>
+              List.mem(
+                Lazy.force(a.choices),
+                ty,
+                ~equal=Typ.equal_up_to_aliases(Written.ctx),
+              )
+            )
+       );
+  };
+  inspect(fields) && inspect(List.rev(fields));
+};
+
+/* Distinct fixed labels separate evidence. Only the two matching
+   fields supply one another, also below a positional pair. */
+let named_fields = d => {
+  let t = "(" ++ List.hd_exn(d.types) ++ ",Int)";
+  let fields = [
+    "(f=?,Int)",
+    "(g=?,Int)",
+    "(f=" ++ t ++ ",?)",
+    "(g=String,?)",
+  ];
+  let expected = List.map([t, "String", "Int", "Int"], ~f=expected_field);
+  let filled = (types, expected) => {
+    let (root, slots) = field_answers(types);
+    Poly.equal(root.conflict, Some(Disagreement))
+    && List.length(Lazy.force(root.choices)) == 2
+    && List.for_all2_exn(slots, expected, ~f=(a: Solver.answer, wanted) =>
+         Typ.equal_up_to_aliases(Written.ctx, a.ty, wanted)
+         && Option.is_none(a.conflict)
+         && !List.is_empty(Lazy.force(a.sources))
+       );
+  };
+  filled(fields, expected)
+  && filled(
+       List.rev_map(fields, ~f=t => "(" ++ t ++ ",Int)"),
+       List.rev(expected),
+     );
+};
+
 /* The type, elaboration and marks of a function are independent of its clients. */
 let callers = d => {
   let source = "let f = fun (x : ?) -> " ++ uses("x", d.types) ++ " in ";
@@ -2063,6 +2141,8 @@ let tests = (
   @ law(~quick=1, "each aliased field", aliased_fields)
   @ law(~quick=1, "permutation with a growing cycle", growing_cycle)
   @ law(~quick=1, "both sides of a cycle", mutual_cycle)
+  @ law(~quick=1, "opposite fields", opposite_fields)
+  @ law(~quick=1, "fixed labels", named_fields)
   @ law("callers", callers)
   @ law("captured callers", captured_callers)
   @ law("captured argument", captured_argument)

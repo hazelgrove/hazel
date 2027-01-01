@@ -126,8 +126,16 @@ type state =
 /* A bucket contains representatives with the same comparison key.
    The final equality checks the positions of inference references.
    Ordinary consistency treats them just like other unknowns. */
+type group = {
+  mutable all: list(demand),
+  mutable representatives: list(demand),
+  forms: Hashtbl.Poly.t((bool, list(Definition.key)), list(list(Typ.t))),
+};
 type index =
-  Hashtbl.Poly.t((bool, list(Definition.key)), list(list(Typ.t)));
+  Hashtbl.Poly.t(
+    option(list(int)),
+    Hashtbl.Poly.t(list(option(LabeledTuple.label)), group),
+  );
 type cell = {
   key: (Id.t, list(Grammar.type_part)),
   mutable parent: option(cell),
@@ -135,7 +143,6 @@ type cell = {
   mutable size: int,
   mutable demands: list(demand),
   mutable index: option(index),
-  mutable open_demands: list(demand),
   mutable seen: Id.Map.t(list(demand)),
   mutable limits: Id.Map.t(Typ.t),
   mutable state,
@@ -242,6 +249,7 @@ let compare_demands = (literals, queue, a: demand, b: demand) => {
 };
 
 let slot = variable(Id.invalid);
+let closed_part = Typ.temp(Prod([]));
 
 /* A name like Ti = Int gives the shape of Int. Keep applied family
    heads as well. Their arguments can contribute evidence of their
@@ -251,26 +259,72 @@ let skeleton = (d: demand) => {
     List.filter(Typ.calls(d.ctx, d.ty), ~f=call =>
       !List.is_empty(snd(Typ.head_and_args(call)))
     );
-  List.map(
-    [Typ.normalize(d.ctx, d.ty), ...applied],
-    ~f=Typ.replace_open((_, _) => slot),
+  /* The two sides of an arrow and the fields of a product have
+     independent comparisons. A closed sibling supplies evidence but
+     does not change which open parts two demands link. Preserve the
+     labels and the shape of every open part. */
+  let normal = Typ.normalize(d.ctx, d.ty);
+  let form =
+    switch (Typ.view(d.ctx, normal)) {
+    | Prod(_)
+    | Arrow(_) =>
+      TypWalk.map_parts(
+        t => Typ.is_open(t) || Typ.has_unknown(t) ? t : closed_part,
+        normal,
+      )
+    /* Other heads can bind names or apply a family. */
+    | _ => normal
+    };
+  List.map([form, ...applied], ~f=Typ.replace_open((_, _) => slot));
+};
+
+/* Compare.entries rejects different fixed labels before looking at
+   any field. This also works below the same sequence of positions if
+   all other fields are closed on both sides. Stick to written products.
+   Literals can move and calls can still give family arguments. */
+let fixed_labels = (literals, d: demand) => {
+  let unrestricted = (None, []);
+  let rec at = (path, ty) =>
+    switch (Typ.written_tuple(Typ.strip_wrappers(ty)), Typ.view(d.ctx, ty)) {
+    | (Entries(_), Prod(es)) when List.is_empty(Typ.calls(d.ctx, ty)) =>
+      let labels = List.map(es, ~f=TupleEntry.known_label_name);
+      if (List.exists(labels, ~f=Option.is_some)
+          && !List.exists(es, ~f=Typ.is_open_entry)) {
+        (Some(path), labels);
+      } else {
+        switch (
+          List.filter_mapi(
+            es,
+            ~f=(i, e) => {
+              let field = TupleEntry.value(e);
+              Option.some_if(Typ.is_open(field), (i, field));
+            },
+          )
+        ) {
+        | [(i, field)] => at([i, ...path], field)
+        /* Other positions might also carry useful evidence. */
+        | _ => unrestricted
+        };
+      };
+    /* Use the ordinary comparison for any other shape or abbreviation. */
+    | _ => unrestricted
+    };
+  Id.Set.mem(literals, d.at) ? unrestricted : at([], d.ty);
+};
+
+let group = (index, (path, key)) => {
+  let labels =
+    Hashtbl.find_or_add(index, path, ~default=() => Hashtbl.Poly.create());
+  Hashtbl.find_or_add(labels, key, ~default=() =>
+    {
+      all: [],
+      representatives: [],
+      forms: Hashtbl.Poly.create(~size=1, ()),
+    }
   );
 };
 
-/* An incoming demand has to teach one representative of every
-   open shape. Its source matters even if an equal type was here
-   before. For a new shape, also learn from every earlier source.
-   Repeated shapes already receive that evidence through the link
-   to their representative. */
-let compare_open = (literals, compare, c, d: demand) => {
-  let index =
-    switch (c.index) {
-    | Some(h) => h
-    | None =>
-      let h = Hashtbl.Poly.create();
-      c.index = Some(h);
-      h;
-    };
+let first_shape = (literals, index, d: demand) => {
   let forms = skeleton(d);
   let scope = Definition.scope(d.ctx);
   let keys =
@@ -280,12 +334,48 @@ let compare_open = (literals, compare, c, d: demand) => {
   let key = (Id.Set.mem(literals, d.at), keys);
   let bucket = Hashtbl.find_multi(index, key);
   if (List.exists(bucket, ~f=List.equal(Typ.equal, forms))) {
-    List.iter(c.open_demands, ~f=compare(d));
+    false;
   } else {
     Hashtbl.add_multi(index, ~key, ~data=forms);
-    List.iter(c.demands, ~f=compare(d));
-    c.open_demands = [d, ...c.open_demands];
+    true;
   };
+};
+
+/* Teach one representative of every open shape. Even an equal
+   demand has a new source. A new shape in turn learns from every
+   earlier demand. Subsequent occurrences get that evidence through
+   the link to their representative. */
+let compare_open = (literals, compare, c, d: demand, ~is_open) => {
+  let index =
+    switch (c.index) {
+    | Some(h) => h
+    | None =>
+      let h = Hashtbl.Poly.create();
+      /* Before the first open demand all earlier ones were closed. */
+      List.iter(
+        c.demands,
+        ~f=prior => {
+          let g = group(h, fixed_labels(literals, prior));
+          g.all = [prior, ...g.all];
+        },
+      );
+      c.index = Some(h);
+      h;
+    };
+  let (path, _) as key = fixed_labels(literals, d);
+  let g = group(index, key);
+  let fresh = is_open && first_shape(literals, g.forms, d);
+  let offer = other => {
+    let partners = fresh ? other.all : other.representatives;
+    List.iter(partners, ~f=b => is_open ? compare(d, b) : compare(b, d));
+  };
+  Hashtbl.iteri(index, ~f=(~key as other, ~data as labels) =>
+    Poly.equal(path, other) ? offer(g) : Hashtbl.iter(labels, ~f=offer)
+  );
+  if (fresh) {
+    g.representatives = [d, ...g.representatives];
+  };
+  g.all = [d, ...g.all];
 };
 
 let give = ((literals, compare), c, d: demand) => {
@@ -298,13 +388,10 @@ let give = ((literals, compare), c, d: demand) => {
           Bool.equal(prior.for_call, d.for_call) && Typ.equal(d.ty, prior.ty)
         )) {
     c.seen = Id.Map.set(c.seen, ~key=d.at, ~data=[d, ...seen]);
-    if (Typ.is_open(d.ty)) {
-      compare_open(literals, compare, c, d);
-    } else {
-      /* Closed demands never teach each other anything. */
-      List.iter(c.open_demands, ~f=other =>
-        compare(other, d)
-      );
+    /* Closed demands never teach each other anything. */
+    let is_open = Typ.is_open(d.ty);
+    if (is_open || Option.is_some(c.index)) {
+      compare_open(literals, compare, c, d, ~is_open);
     };
     c.demands = [d, ...c.demands];
   };
@@ -352,7 +439,6 @@ let collect = (literals, selected, roots, facts) => {
         size: 1,
         demands: [],
         index: None,
-        open_demands: [],
         seen: Id.Map.empty,
         limits: Id.Map.empty,
         state: Pending,

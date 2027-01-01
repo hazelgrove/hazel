@@ -706,6 +706,25 @@ let typed_open = ((name, opening)): t => {
   probed: false,
 };
 
+/* Each use puts a different partial type on the same parameter. */
+let pair_demands = (~prefix="", name, field): t => {
+  name,
+  text: n =>
+    prefix
+    ++ "fun (x : ?) -> ("
+    ++ String.concat(
+         ", ",
+         List.init(n, i =>
+           Printf.sprintf("((x : %s), %s)", field(i), lit(i))
+         ),
+       )
+    ++ ")",
+  edit_after: middle_lit,
+  largest: 128,
+  by_typing: false,
+  probed: false,
+};
+
 let editor_families: list(t) = [
   {
     name: "typed let chain",
@@ -1137,25 +1156,19 @@ let editor_families: list(t) = [
     by_typing: false,
     probed: false,
   },
-  {
-    /* Two spellings of the same type alternate in the second field.
-       The first fields should take one comparison per occurrence. */
-    name: "aliased pair demands",
-    text: n =>
-      "type T0 = Int in type T1 = Int in "
-      ++ "fun (x : ?) -> ("
-      ++ String.concat(
-           ", ",
-           List.init(n, i =>
-             Printf.sprintf("((x : (?,T%d)), %s)", i mod 2, lit(i))
-           ),
-         )
-      ++ ")",
-    edit_after: middle_lit,
-    largest: 128,
-    by_typing: false,
-    probed: false,
-  },
+  /* Same type with two spellings, or genuinely different closed
+     siblings. The first fields share their evidence in either case. */
+  pair_demands(
+    ~prefix="type T0 = Int in type T1 = Int in ", "aliased pair demands", i =>
+    Printf.sprintf("(?,T%d)", i mod 2)
+  ),
+  pair_demands("different sibling demands", i =>
+    Printf.sprintf("(?,(l%d=Int,Int))", i)
+  ),
+  /* These fields can never match, even under a positional pair. */
+  pair_demands("different label demands", i =>
+    Printf.sprintf("((l%d=?),Int)", i)
+  ),
   {
     /* Each call gives the next call a polymorphic function. */
     name: "polymorphic call results",
