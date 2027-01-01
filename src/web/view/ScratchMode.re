@@ -988,26 +988,26 @@ module Update = {
           current,
         },
       );
-    | AddSlide =>
-      WorkerClient.cancel();
-      Updated.return(
-        add_new_slide(
-          ~kind=NewCode,
-          ~settings=settings.core,
-          model,
-          is_documentation,
-        ),
-      );
+    | AddSlide
     | AddDrvSlide =>
-      WorkerClient.cancel();
-      Updated.return(
+      let kind =
+        switch (action) {
+        | AddSlide => NewCode
+        | _ => NewDrv
+        };
+      let next =
         add_new_slide(
-          ~kind=NewDrv,
+          ~kind,
           ~settings=settings.core,
           model,
           is_documentation,
-        ),
-      );
+        );
+      if (phys_equal(model, next)) {
+        return_quiet(model);
+      } else {
+        WorkerClient.cancel();
+        Updated.return(next);
+      };
     | RenameSlide =>
       let current = List.nth_exn(model.scratchpads, model.current);
       let new_name =
@@ -1026,6 +1026,8 @@ module Update = {
 
       switch (new_name) {
       | None => model |> return_quiet
+      | Some(name) when String.equal(name, current.name) =>
+        return_quiet(model)
       | Some(new_name) =>
         let new_sp =
           ListUtil.put_nth(
@@ -1047,7 +1049,6 @@ module Update = {
           "Are you SURE you want to delete this slide? You will lose any existing code that you have written, and course staff have no way to restore it!",
         );
       if (confirmed) {
-        WorkerClient.cancel();
         let new_sp =
           ListUtil.remove_nth(model.current, model.scratchpads)
           |> Option.value(~default=model.scratchpads);
@@ -1071,7 +1072,15 @@ module Update = {
                   current: max(model.current - 1, 0),
                 },
               );
-        Updated.return(m);
+        if (List.is_empty(m.scratchpads)) {
+          /* The name prompt for the replacement was cancelled. */
+          return_quiet(
+            model,
+          );
+        } else {
+          WorkerClient.cancel();
+          Updated.return(m);
+        };
       } else {
         model |> return_quiet;
       };

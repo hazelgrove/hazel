@@ -425,10 +425,13 @@ module Update = {
           ),
       };
     | SwitchConfig(i) =>
-      Updated.return(~historic=false, {
-        ...model,
-        current: i,
-      })
+      Updated.return(
+        ~historic=false,
+        {
+          ...model,
+          current: i,
+        },
+      )
     | ResetCurrent =>
       let (config_type, _) = Model.get_current_config(model);
       let source = Model.default_source(config_type);

@@ -807,14 +807,14 @@ let with_notice = f => {
 
 let history_notice =
   test_case(
-    "Undo and redo distinguish an empty stack from another lesson",
+    "Undo and redo report empty history for the current slide",
     `Quick,
     TestStore.with_clean_store(() => {
       Editors.StoreMode.save(Tutorial);
       let empty = History.Model.load();
       let edited = apply(empty, insert("2"));
       let next = m => apply(m, Editors(Tutorial(SwitchExercise(1))));
-      let blocked = next(edited);
+      let other = next(edited);
       let redo_elsewhere = next(apply(edited, undo));
       with_notice(message => {
         let refused = (m, action, expected) => {
@@ -823,8 +823,8 @@ let history_notice =
           check(string, "notice", expected, message());
         };
         refused(empty, undo, "Nothing to undo");
-        refused(blocked, undo, "The next undo is on another slide");
-        refused(redo_elsewhere, redo, "The next redo is on another slide");
+        refused(other, undo, "Nothing to undo");
+        refused(redo_elsewhere, redo, "Nothing to redo");
         refused(empty, redo, "Nothing to redo");
       });
     }),
@@ -3244,8 +3244,14 @@ let tests = (
         let m2 = apply(m1, Editors(Scratch(SwitchSlide(1))));
         check(string, "second documentation slide", "1", text_of(m2));
         check(int, "opening it pushed no undo entry", 0, undo_len(m2));
-        check(bool, "empty undo leaves Documentation alone", true, phys_equal(m2, apply(m2, undo)));
+        check(
+          bool,
+          "empty undo leaves Documentation alone",
+          true,
+          phys_equal(m2, apply(m2, undo)),
+        );
       }),
     ),
-  ] @ preview_law,
+  ]
+  @ preview_law,
 );

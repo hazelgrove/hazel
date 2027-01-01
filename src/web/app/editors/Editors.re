@@ -31,20 +31,57 @@ module Model = {
     | Config(_) => None
     };
 
-  let snapshot = (~next, model: t) => {
-    let slides = (wrap, m) => {
+  let current_index: t => int =
+    fun
+    | Scratch(m)
+    | Documentation(m) => m.current
+    | Exercises(m) => m.current
+    | Config(m) => m.current
+    | Tutorial(m) => m.current;
+
+  /* Even a layout step needs at most the slide being left. Its position
+     belongs to history, so all saved editor lists are singletons. */
+  let snapshot = (~next, model: t): (t, _) => {
+    let slides = (wrap, m: ScratchMode.Model.t) => {
       let removed =
         Option.bind(slides_of(~mode=mode_of(model), next), ~f=next =>
           ScratchMode.Model.removed_chat(~next, m)
         );
-      (wrap(ScratchMode.Model.without_chats(m)), removed);
+      let slide = List.nth_exn(m.scratchpads, m.current);
+      (
+        wrap(
+          ScratchMode.Model.without_chats({
+            current: 0,
+            scratchpads: [slide],
+          }),
+        ),
+        removed,
+      );
     };
     switch (model) {
     | Scratch(m) => slides(s => Scratch(s), m)
     | Documentation(m) => slides(s => Documentation(s), m)
-    | Exercises(_)
-    | Tutorial(_)
-    | Config(_) => (model, None)
+    | Exercises(m) => (
+        Exercises({
+          current: 0,
+          exercises: [ExercisesMode.Model.get_current(m)],
+        }),
+        None,
+      )
+    | Tutorial(m) => (
+        Tutorial({
+          current: 0,
+          exercises: [List.nth_exn(m.exercises, m.current)],
+        }),
+        None,
+      )
+    | Config(m) => (
+        Config({
+          current: 0,
+          configs: [ConfigurationMode.Model.get_current_config(m)],
+        }),
+        None,
+      )
     };
   };
 
@@ -115,13 +152,10 @@ module Model = {
   /* Identity of the editor Page.Update.get_editor returns: stable across
      frames of the same editor, distinct across slides/exercises/modes. For
      after-display caches (RefractorShift) and culling-range resets. */
-  let editor_key: t => string =
-    fun
-    | Scratch(m) => "scratch:" ++ string_of_int(m.current)
-    | Documentation(m) => "documentation:" ++ string_of_int(m.current)
-    | Tutorial(m) => "tutorial:" ++ string_of_int(m.current)
-    | Config(m) => "config:" ++ string_of_int(m.current)
-    | Exercises(m) => "exercises:" ++ string_of_int(m.current);
+  let editor_key = model =>
+    String.lowercase(EditorMode.show(mode_of(model)))
+    ++ ":"
+    ++ string_of_int(current_index(model));
 
   /* Auxiliary classes on the main div, so CSS can target derivation-kind
      scratchpads inside the unified Scratch/Documentation modes. */
@@ -534,7 +568,10 @@ module Update = {
         action,
         model,
       );
-    let updated = {...updated, model: Store.leave(~from=model, updated.model)};
+    let updated = {
+      ...updated,
+      model: Store.leave(~from=model, updated.model),
+    };
     /* Slide switches cancel the worker during update, before calculate
        queues the next batch. Even choosing the same slide can cancel it.
        Any pending cells kept in this mode must ask again when shown. */

@@ -10,6 +10,7 @@ module Model: {
     | Config(ConfigurationMode.Model.t)
     | Tutorial(TutorialsMode.Model.t);
   let mode_of: t => mode;
+  let current_index: t => int;
   let snapshot: (~next: t, t) => (t, option((string, Agent.Persistent.t)));
   let restore:
     (~from: t, ~removed: option((string, Agent.Persistent.t)), t) => t;

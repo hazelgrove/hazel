@@ -293,7 +293,8 @@ module Update = {
   let return_for =
       (~before: Model.t, action: t, after: Model.t): Updated.t(Model.t) =>
     switch (action) {
-    | SetAutoprobeQuiet(_) => Updated.return(~scroll=Never, ~historic=false, ~logged=false, after)
+    | SetAutoprobeQuiet(_) =>
+      Updated.return(~scroll=Never, ~historic=false, ~logged=false, after)
     /* The mouse passes over an ExplainThis span: nothing to save or log. */
     | ExplainThis(SetHighlight(Hover(_) | UnsetHover)) =>
       Updated.return_quiet(after)

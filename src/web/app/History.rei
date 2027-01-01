@@ -8,7 +8,28 @@ module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type state = Page.Model.t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
+  type change =
+    | Added
+    | Deleted
+    | Replaced
+    | Renamed;
+
+  /* An edit follows its slide through position changes. While that slide
+     is absent only the inverse of the same layout step can bring it back. */
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type scope =
+    | Slide(int)
+    | Hidden(Haz3lcore.Id.t)
+    | Layout({
+        change,
+        before: int,
+        after: int,
+        id: Haz3lcore.Id.t,
+      });
+
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type entry = {
+    scope,
     state,
     focus: option(Haz3lcore.FocusEffect.snapshot),
     /* Only a removed slide has no live conversation to come back to. */

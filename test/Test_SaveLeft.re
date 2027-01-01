@@ -902,53 +902,63 @@ module Law = {
 
   /* The slides are few, so that steps often come back to one. */
   let editing = last => {
-    open QCheck.Gen;
-    [(6, map(n => Edit(n), int_bound(99))), (6, map(i => GoTo(i),int_bound(last))), (6,return(Undo)),(4,return(Redo))];
+    QCheck.Gen.[
+      (6, map(n => Edit(n), int_bound(99))),
+      (6, map(i => GoTo(i), int_bound(last))),
+      (6, return(Undo)),
+      (4, return(Redo)),
+    ];
   };
   let steps = (~quick) => {
     open QCheck.Gen;
     let edit = map(n => Edit(n), int_bound(99));
     let step =
-      oneof_weighted(editing(2) @ [
-        (1, return(Save)),
-        (3, return(Reply)),
-        (2, return(Delete)),
-        /* few names, so that one takes a name that another had */
-        (
-          2,
-          map(name => Rename(name), oneof_list(["A", "B", "Scratchpad 1"])),
-        ),
-        (
-          2,
-          map(
-            action => Panel(action),
-            oneof_list(
-              Settings.Update.[
-                Sidebar(ToggleShow),
-                ContextInspector,
-                ShowDebugPanel,
-                AutoprobeMode,
-              ],
+      oneof_weighted(
+        editing(2)
+        @ [
+          (1, return(Save)),
+          (3, return(Reply)),
+          (2, return(Delete)),
+          /* few names, so that one takes a name that another had */
+          (
+            2,
+            map(
+              name => Rename(name),
+              oneof_list(["A", "B", "Scratchpad 1"]),
             ),
           ),
-        ),
-        (
-          2,
-          map(
-            kind => Add(kind),
-            oneof_list(ScratchMode.Update.[NewCode, NewDrv]),
-          ),
-        ),
-        (
-          2,
-          map(
-            (mode: EditorMode.t) => GoToMode(mode),
-            oneof_list(
-              EditorMode.[Scratch, Documentation, Tutorial, Exercises],
+          (
+            2,
+            map(
+              action => Panel(action),
+              oneof_list(
+                Settings.Update.[
+                  Sidebar(ToggleShow),
+                  ContextInspector,
+                  ShowDebugPanel,
+                  AutoprobeMode,
+                ],
+              ),
             ),
           ),
-        ),
-      ]);
+          (
+            2,
+            map(
+              kind => Add(kind),
+              oneof_list(ScratchMode.Update.[NewCode, NewDrv]),
+            ),
+          ),
+          (
+            2,
+            map(
+              (mode: EditorMode.t) => GoToMode(mode),
+              oneof_list(
+                EditorMode.[Scratch, Documentation, Tutorial, Exercises],
+              ),
+            ),
+          ),
+        ],
+      );
     /* What the law is most about, which few steps drawn one by one have: a redo
        elsewhere than the undo, of an edit to a third place. */
     let redo_elsewhere = {
@@ -1257,6 +1267,16 @@ module Law = {
     after;
   };
 
+  let go_to = (page: History.Model.t, i) =>
+    switch (page.current.editors) {
+    | Scratch({ scratchpads, _ })
+    | Documentation({ scratchpads, _ }) =>
+      slide(i % List.length(scratchpads))
+    | Tutorial(_) => lesson(i)
+    | Exercises(_) => exercise(List.nth_exn(Lazy.force(exercises), i))
+    | Config(_) => assert(false)
+    };
+
   let take = (t: t, step): t =>
     switch (step) {
     | Edit(n) =>
@@ -1278,16 +1298,7 @@ module Law = {
       }
     | Save => act(t, Save)
     | Panel(action) => outside_history(t, Globals(Set(action)))
-    | GoTo(i) =>
-      switch (t.page.current.editors) {
-      | Scratch({ scratchpads, _ })
-      | Documentation({ scratchpads, _ }) =>
-        act(t, slide(i % List.length(scratchpads)))
-      | Tutorial(_) => act(t, lesson(i))
-      | Exercises(_) =>
-        act(t, exercise(List.nth_exn(Lazy.force(exercises), i)))
-      | Config(_) => t
-      }
+    | GoTo(i) => act(t, go_to(t.page, i))
     | Add(kind) =>
       switch (t.now.here) {
       | Slide(_) =>

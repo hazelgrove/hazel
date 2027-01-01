@@ -77,24 +77,27 @@ let move_dismisses = (key, after) =>
   };
 
 let start = () => {
-  let past = ref([]);
-  let future = ref([]);
-  /* These histories visit one scratchpad or several tutorial lessons. */
-  let editor = (m: History.Model.t) =>
-    Editors.Model.editor_key(m.current.editors);
+  let histories = Hashtbl.create((module String));
+  let depths = get =>
+    Hashtbl.fold(histories, ~init=0, ~f=(~key as _, ~data, n) =>
+      n + List.length((get(data))^)
+    );
   let restore = (which, from, dest, before, after) =>
     switch (from^) {
     | [] => expect(which ++ " at the end", before, after)
-    | [saved, ..._] when !String.equal(editor(before), editor(saved)) =>
-      if (!phys_equal(before, after)) {
-        wrong("history", which, "blocked action changed history");
-      }
     | [saved, ...rest] =>
       expect(which, saved, after);
       from := rest;
       dest := [before, ...dest^];
     };
-  (before, key, _clipboard, after) => {
+  (before: History.Model.t, key, _clipboard, after) => {
+    let (past, future) =
+      Hashtbl.find_or_add(
+        histories,
+        Editors.Model.editor_key(before.current.editors),
+        ~default=() =>
+        (ref([]), ref([]))
+      );
     move_dismisses(key, after);
     switch (key) {
     | Undo => restore("undo", past, future, before, after)
@@ -108,19 +111,19 @@ let start = () => {
       }
     };
     let length = (which, expected, actual) =>
-      if (List.length(expected) != List.length(actual)) {
+      if (expected != List.length(actual)) {
         wrong(
           "history",
           which ++ " depth",
           Printf.sprintf(
             "expected %d, got %d",
-            List.length(expected),
+            expected,
             List.length(actual),
           ),
         );
       };
-    length("undo", past^, after.undo_stack);
-    length("redo", future^, after.redo_stack);
+    length("undo", depths(fst), after.undo_stack);
+    length("redo", depths(snd), after.redo_stack);
   };
 };
 
@@ -325,42 +328,77 @@ let formatted_selection =
     },
   );
 
-module TutorialHistory = {
+module SlideHistory = {
   open Test_SaveLeft;
 
-  let histories = {
+  let histories =
     QCheck.Gen.(
       QCheck.make(
         ~print=QCheck.Print.list(Law.show_step),
         ~shrink=QCheck.Shrink.list,
         {
           let* last = int_range(1, 2);
-          list_size(int_range(4, 25), oneof_weighted(Law.editing(last)));
+          let mode =
+            oneof_list(
+              EditorMode.[Tutorial, Documentation, Exercises, Scratch],
+            );
+          let change = map(m => Law.GoToMode(m), mode);
+          let* suffix =
+            list_size(
+              int_range(4, 25),
+              oneof_weighted([(3, change), ...Law.editing(last)]),
+            );
+          let* first = oneof_list(EditorMode.[Tutorial, Documentation]);
+          let+ elsewhere = change;
+          /* Guarantee edits on both sides of a visit and a return with redo. */
+          Law.[
+            GoToMode(first),
+            GoTo(0),
+            Edit(1),
+            GoTo(1),
+            Edit(2),
+            GoTo(0),
+            Undo,
+            elsewhere,
+            GoToMode(first),
+            GoTo(0),
+            Redo,
+            ...suffix,
+          ];
         },
       )
     );
+
+  /* History stays on this slide and leaves every other editor untouched. */
+  let only_current = (before: History.Model.t, after: History.Model.t) => {
+    let unchanged = (current, xs, ys) =>
+      List.iteri(List.zip_exn(xs, ys), ~f=(i, (e, other)) =>
+        if (i != current && !phys_equal(e, other)) {
+          QCheck.Test.fail_reportf("undo or redo changed hidden slide %d", i);
+        }
+      );
+    let a = before.current.editors;
+    let b = after.current.editors;
+    if (!
+          String.equal(
+            Editors.Model.editor_key(a),
+            Editors.Model.editor_key(b),
+          )) {
+      QCheck.Test.fail_report("undo or redo switched slides");
+    };
+    switch (a, b) {
+    | (Tutorial(x), Tutorial(y)) =>
+      unchanged(x.current, x.exercises, y.exercises)
+    | (Exercises(x), Exercises(y)) =>
+      unchanged(x.current, x.exercises, y.exercises)
+    | (Scratch(x), Scratch(y))
+    | (Documentation(x), Documentation(y)) =>
+      unchanged(x.current, x.scratchpads, y.scratchpads)
+    | _ => assert(false)
+    };
   };
 
-  let slides = (m: History.Model.t) =>
-    switch (m.current.editors) {
-    | Tutorial(t) => t
-    | _ => QCheck.Test.fail_report("history left Tutorial")
-    };
-
-  /* Navigation may change only the lesson in view, including its caret. */
-  let only_current = (before, after) => {
-    let (a, b) = (slides(before), slides(after));
-    if (a.current != b.current) {
-      QCheck.Test.fail_report("undo or redo switched lessons");
-    };
-    List.iteri(List.zip_exn(a.exercises, b.exercises), ~f=(i, (e, other)) =>
-      if (i != a.current && !phys_equal(e, other)) {
-        QCheck.Test.fail_reportf("undo or redo changed hidden lesson %d", i);
-      }
-    );
-  };
-
-  /* A successful undo followed by redo gives back the same lesson. */
+  /* A successful undo followed by redo gives back the same slide. */
   let round_trip = (before, undone) => {
     let redone = run(undone, redo);
     only_current(undone, redone);
@@ -371,6 +409,7 @@ module TutorialHistory = {
   };
 
   let take = (observe, m, step: Law.step) => {
+    let m = run(m, Law.cell(m));
     let play = (key: Test_EditSequence.key, action) => {
       let after = run(m, action);
       observe(m, key, "", after);
@@ -379,17 +418,16 @@ module TutorialHistory = {
     switch (step) {
     | Edit(n) =>
       let text = Int.to_string(n);
-      let edited = play(Edit(Paste(text)), Globals(ActiveEditor(Paste(text))));
+      let edited =
+        play(Edit(Paste(text)), Globals(ActiveEditor(Paste(text))));
       if (String.equal(Test_Undo.text_of(m), Test_Undo.text_of(edited))) {
-        QCheck.Test.fail_report("paste did not change the lesson");
+        QCheck.Test.fail_report("paste did not change the slide");
       };
       edited;
-    | GoTo(i) =>
-      let next = run(m, lesson(i));
-      if (slides(next).current != i) {
-        QCheck.Test.fail_report("did not reach the requested lesson");
-      };
-      next;
+    | GoTo(i) => run(m, Law.go_to(m, i))
+    | GoToMode(mode) =>
+      EditorMode.equal(mode, Editors.Model.mode_of(m.current.editors))
+        ? m : run(m, switch_mode(mode))
     | Undo =>
       let after = play(Undo, undo);
       only_current(m, after);
@@ -403,14 +441,17 @@ module TutorialHistory = {
       after;
     | Save
     | Add(_)
-    | Reply | Rename(_) | Delete | Panel(_) | GoToMode(_) => assert(false)
+    | Reply
+    | Rename(_)
+    | Delete
+    | Panel(_) => assert(false)
     };
   };
   let holds = steps =>
     TestStore.with_clean_store(
       () => {
         ignore(
-          List.fold(steps, ~init=open_in(Tutorial), ~f=take(start())),
+          List.fold(steps, ~init=Law.start(steps).page, ~f=take(start())),
         );
         true;
       },
@@ -419,10 +460,10 @@ module TutorialHistory = {
 
   let tests =
     QuickAndSlow.law(
-      ~quick=8,
+      ~quick=2,
       ~count=200,
       ~parts=4,
-      "Undo and redo affect only the shown lesson and undo then redo restores it",
+      "Undo and redo affect only the shown slide and undo then redo restores it",
       histories,
       holds,
     );
@@ -441,5 +482,5 @@ let tests = (
        ),
   ]
   @ [formatted_selection]
-  @ TutorialHistory.tests,
+  @ SlideHistory.tests,
 );
