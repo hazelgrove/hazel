@@ -692,7 +692,7 @@ let map_roots = (f: t => t) => {
     );
   go;
 };
-let each = (f: t => unit, ty: t): unit => {
+let each = (~before_entry=?, f: t => unit, ty: t): unit => {
   let visits = visits();
   let rec go = ty =>
     visit(
@@ -700,7 +700,18 @@ let each = (f: t => unit, ty: t): unit => {
       ty,
       () => {
         f(ty);
-        List.iter(parts(ty), ~f=go);
+        switch (ty.term, before_entry) {
+        | (Prod(entries), Some(before)) =>
+          List.iter(
+            entries,
+            ~f=entry => {
+              before(entry);
+              go(TupleEntry.value(entry));
+            },
+          )
+        /* Only a product interleaves labels with its children. */
+        | _ => List.iter(parts(ty), ~f=go)
+        };
       },
     );
   go(ty);
