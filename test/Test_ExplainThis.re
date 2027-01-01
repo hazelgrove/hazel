@@ -2365,6 +2365,7 @@ let function_labeled_markdown = () => {
       "fun (a=b) -> b",
       fun
       | InfoExp({ user_term: { term: Fun(_), _ }, _ }) => true
+      /* Only the function expression explains the labeled argument. */
       | _ => false,
     )
     |> render_info;
