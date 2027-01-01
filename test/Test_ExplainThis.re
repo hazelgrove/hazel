@@ -1609,35 +1609,62 @@ let explanation_of = (~resolve=true, src: string, at: string): option(string) =>
      );
 };
 
+/* Read code and breaks in order. Node_helpers.inner_text trims spaces,
+   which would make a line with one space look like an empty line. */
+let rendered_literal = msg => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let (nodes, _) = ET.mk_translation(~globals, ~inject=_ => (), msg);
+  nodes
+  |> List.concat_map(~f=node =>
+       H.select(H.unsafe_convert_exn(node), ~selector="*")
+     )
+  |> List.map(~f=node =>
+       if (H.is_tag(node, ~tag="br")) {
+         "\n";
+       } else if (H.has_class(node, ~cls="code")) {
+         Test_CursorInspector.text_content(node);
+       } else {
+         "";
+       }
+     )
+  |> String.concat;
+};
+
 /* The literal must survive the Markdown parser in all three explanations. */
 let string_pattern_text = () => {
-  module H = Virtual_dom_test_helpers.Node_helpers;
   let literal = {|"more than twenty letters `a` and ``b``"|};
-  let check = (~breaks=0, src, at, expected) => {
+  let check = (src, at, expected) => {
     let msg = explanation_of(~resolve=false, src, at) |> Option.value_exn;
-    let (nodes, _) = ET.mk_translation(~globals, ~inject=_ => (), msg);
-    let rendered = List.map(nodes, ~f=H.unsafe_convert_exn);
-    let select = selector =>
-      List.concat_map(rendered, ~f=node => H.select(node, ~selector));
-    Alcotest.(check(list(string)))(
-      at,
-      expected,
-      List.map(select(".code"), ~f=H.inner_text),
-    );
-    Alcotest.(check(int))(
-      "line breaks",
-      breaks,
-      List.length(select("br")),
-    );
+    Alcotest.(check(string))(at, expected, rendered_literal(msg));
   };
   let fn = "fun " ++ literal ++ " -> 2";
   let binding = "let " ++ literal ++ " = " ++ literal ++ " in 2";
-  check(fn, literal, [literal, literal]);
-  check(fn, fn, [literal]);
-  check(binding, binding, [literal]);
-  let multiline = "fun \"first\nlast\" -> 2";
-  check(~breaks=1, multiline, multiline, ["\"first", "last\""]);
+  check(fn, literal, literal ++ literal);
+  check(fn, fn, literal);
+  check(binding, binding, literal);
+  let lines = "\"first\n\n \nlast\"";
+  let multiline = "fun " ++ lines ++ " -> 2";
+  check(multiline, multiline, lines);
 };
+
+let string_literal_round_trip =
+  QCheck.Test.make(
+    ~name="a string in the sidebar reads back exactly as quoted",
+    QCheck.make(
+      ~print=QCheck.Print.string,
+      QCheck.Gen.(
+        string_size(
+          ~gen=oneof_list(['x', ' ', '`', '\n']),
+          int_range(0, 24),
+        )
+      ),
+    ),
+    s =>
+    String.equal(
+      rendered_literal(Web.Example.string_literal(s)),
+      Token.string_quote(s),
+    )
+  );
 
 /* (name, program, sub-term, explanation) */
 let explanations = [
@@ -2195,6 +2222,10 @@ let tests = (
       "string patterns retain backticks and line breaks",
       `Quick,
       string_pattern_text,
+    ),
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Quick,
+      string_literal_round_trip,
     ),
     QCheck_alcotest.to_alcotest(qcheck_explainthis_does_not_crash),
     Alcotest.test_case(

@@ -174,8 +174,10 @@ let mk_translation_doc =
     | Omd.Strong(_, d) =>
       let (d, mapping) = translate_inline(d, [], mapping, ~inject);
       (List.append(msg, [Node.strong(d)]), mapping);
+    | Omd.Hard_break(_)
     | Omd.Soft_break(_) => (List.append(msg, [Node.br()]), mapping)
-    | _ => (msg, mapping)
+    | Omd.Image(_)
+    | Omd.Html(_) => (msg, mapping)
     };
   };
 

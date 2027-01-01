@@ -159,11 +159,9 @@ let string_literal = (s: string): string => {
     /* Spaces separate a leading or trailing backtick from its delimiter.
        Markdown strips one on either side unless the entire span is spaces. */
     let content =
-      if (String.is_empty(line)) {
-        " ";
-      } else if (String.for_all(line, ~f=Char.equal(' '))
-                 || String.is_prefix(line, ~prefix="\"")
-                 && String.is_suffix(line, ~suffix="\"")) {
+      if (String.for_all(line, ~f=Char.equal(' '))
+          || String.is_prefix(line, ~prefix="\"")
+          && String.is_suffix(line, ~suffix="\"")) {
         line;
       } else {
         " " ++ line ++ " ";
@@ -172,7 +170,9 @@ let string_literal = (s: string): string => {
   };
   Token.string_quote(s)
   |> String.split_lines
-  |> List.map(~f=span)
+  /* An empty line would end the paragraph. A Markdown hard break keeps
+     it empty without inserting a space into the string. */
+  |> List.map(~f=line => String.is_empty(line) ? "\\" : span(line))
   |> String.concat(~sep="\n");
 };
 
