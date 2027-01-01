@@ -123,6 +123,32 @@ let with_editors = (m: History.Model.t, editors): History.Model.t => {
   },
 };
 
+/* The model with these programs open as the configuration slides. The real
+   ones take seconds to check and evaluate. */
+let with_configs =
+    (~current=0, m: History.Model.t, programs: list(string)): History.Model.t => {
+  let configs =
+    List.map2_exn(
+      ConfigurationMode.Model.all_of_config_type,
+      programs,
+      ~f=(config_type, program) =>
+      (
+        config_type,
+        program
+        |> Haz3lcore.PersistentZipper.of_slide_text
+        |> CellEditor.Model.from_persistent_zipper(~root=Exp)
+        |> CellEditor.Model.unpersist(~settings=settings_of(m).core),
+      )
+    );
+  with_editors(
+    m,
+    Config({
+      current,
+      configs,
+    }),
+  );
+};
+
 let shortcuts_value = (binding: Language.BuiltinsADT.Shortcut.binding) =>
   Language.IdTagged.FreshGrammar.Exp.(
     tuple_entries([
@@ -314,13 +340,9 @@ let settings_law = {
     SampleStickyInPlace,
     Evaluation(ShowSettings),
   ];
-  /* These take no undo step either, but undo takes them back: the first with
-     the Shortcuts config slide it comes from, and the second with the proof
-     step it is sent along with. */
-  let taken_back: list(Settings.Update.t) = [
-    SetShortcutOverrides([("Undo", None)]),
-    Evaluation(ForceShowRecord),
-  ];
+  /* This takes no undo step either, but undo takes it back with the proof step
+     it is sent along with. */
+  let taken_back: list(Settings.Update.t) = [Evaluation(ForceShowRecord)];
   let undo_steps: list(Settings.Update.t) = [
     Captions,
     SecondaryIcons,
@@ -846,149 +868,134 @@ let sets_only = (size, m, m'): bool => {
 };
 
 let undo_is_a_list_of_states =
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(
-      ~name="undo and redo go through what each action left",
-      ~count=300,
-      QCheck.make(
-        ~print=
-          steps => String.concat(~sep="\n", List.map(steps, ~f=show_step)),
-        ~shrink=QCheck.Shrink.list,
-        QCheck.Gen.(list_size(1 -- 12, gen_step)),
-      ),
-      steps => {
-        let m0 = with_probe();
-        let base = undo_len(m0);
-        let agree = ((m, t)) => {
-          let ok =
-            Poly.equal(state(m), t.now)
-            && undo_len(m) == base
-            + List.length(t.past)
-            && redo_len(m) == List.length(t.future);
-          let seen =
-            switch (t.past) {
-            | [before, ..._] =>
-              !
-                Poly.equal(
-                  (before.seen, before.pin),
-                  (t.now.seen, t.now.pin),
-                )
-            | [] => true
-            };
-          !seen
-            ? QCheck.Test.fail_report("an undo step that shows nothing")
-            : ok
-                ? (m, t)
-                : QCheck.Test.fail_reportf(
-                    "%d undo steps for %d, %d redo steps for %d",
-                    undo_len(m) - base,
-                    List.length(t.past),
-                    redo_len(m),
-                    List.length(t.future),
-                  );
-        };
-        let resized = (size, n, m, m') =>
-          !sets_only(size, m, m')
-            ? QCheck.Test.fail_report("it set another size as well")
-            : size_of(m', size) == n
-                ? m' : QCheck.Test.fail_report("it is not the size asked for");
-        let change = ((m, t), c) => {
-          let m' =
-            switch (c) {
-            | Resize(size, n) =>
-              resized(
-                size,
-                n,
-                m,
-                apply(m, probe_local(m, resize(size, n))),
-              )
-            | Do(a) => apply(m, probe_local(m, a))
-            | Pin => apply(m, pin)
-            | ShiftEscape => shift_escape(m)
-            };
-          let t' = after(~move=false, t, state(m'));
-          agree((m', t'));
-        };
-        let rec take = ((m, t) as at, step) =>
-          switch (step, t) {
-          | (Undo, { past: [now, ...past], _ }) =>
-            agree((
-              apply(m, undo),
-              {
-                past,
-                now,
-                future: [t.now, ...t.future],
-                of_drag: false,
-              },
-            ))
-          | (Redo, { future: [now, ...future], _ }) =>
-            agree((
-              apply(m, redo),
-              {
-                past: [t.now, ...t.past],
-                now,
-                future,
-                of_drag: false,
-              },
-            ))
-          | (Undo | Redo, _) => at
-          | (Change(c), _) => change(at, c)
-          | (Drag(size, moves), _) =>
-            let drag = Haz3lcore.Id.mk();
-            let (at, _) =
-              List.fold(
-                moves, ~init=(at, m), ~f=(((m, t) as at, rendered), held) =>
-                switch (held) {
-                | Meanwhile(c) =>
-                  let (m, _) as at = change(at, c);
-                  (at, m);
-                | UndoMeanwhile =>
-                  let (m, _) as at = take(at, Undo);
-                  (at, m);
-                | RedoMeanwhile =>
-                  let (m, _) as at = take(at, Redo);
-                  (at, m);
-                | Move(early, n) =>
-                  let rendered = early ? rendered : m;
-                  let m' =
-                    apply(
-                      m,
-                      probe_local(
-                        ~drag,
-                        rendered,
-                        drag_to(rendered, size, n),
-                      ),
-                    );
-                  /* one from an older render has what that had */
-                  let m' = early ? m' : resized(size, n, m, m');
-                  (agree((m', after(~move=true, t, state(m')))), rendered);
-                }
-              );
-            let (m, t) = at;
-            (
-              m,
-              {
-                ...t,
-                of_drag: false,
-              },
-            );
-          };
-        let start = (
-          m0,
-          {
-            past: [],
-            now: state(m0),
-            future: [],
-            of_drag: false,
-          },
-        );
-        /* and all the way back */
-        let rec back = ((_, t) as at) =>
-          List.is_empty(t.past) || back(take(at, Undo));
-        back(List.fold(steps, ~init=start, ~f=take));
-      },
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=300,
+    "undo and redo go through what each action left",
+    QCheck.make(
+      ~print=
+        steps => String.concat(~sep="\n", List.map(steps, ~f=show_step)),
+      ~shrink=QCheck.Shrink.list,
+      QCheck.Gen.(list_size(1 -- 12, gen_step)),
     ),
+    steps => {
+      let m0 = with_probe();
+      let base = undo_len(m0);
+      let agree = ((m, t)) => {
+        let ok =
+          Poly.equal(state(m), t.now)
+          && undo_len(m) == base
+          + List.length(t.past)
+          && redo_len(m) == List.length(t.future);
+        let seen =
+          switch (t.past) {
+          | [before, ..._] =>
+            !Poly.equal((before.seen, before.pin), (t.now.seen, t.now.pin))
+          | [] => true
+          };
+        !seen
+          ? QCheck.Test.fail_report("an undo step that shows nothing")
+          : ok
+              ? (m, t)
+              : QCheck.Test.fail_reportf(
+                  "%d undo steps for %d, %d redo steps for %d",
+                  undo_len(m) - base,
+                  List.length(t.past),
+                  redo_len(m),
+                  List.length(t.future),
+                );
+      };
+      let resized = (size, n, m, m') =>
+        !sets_only(size, m, m')
+          ? QCheck.Test.fail_report("it set another size as well")
+          : size_of(m', size) == n
+              ? m' : QCheck.Test.fail_report("it is not the size asked for");
+      let change = ((m, t), c) => {
+        let m' =
+          switch (c) {
+          | Resize(size, n) =>
+            resized(size, n, m, apply(m, probe_local(m, resize(size, n))))
+          | Do(a) => apply(m, probe_local(m, a))
+          | Pin => apply(m, pin)
+          | ShiftEscape => shift_escape(m)
+          };
+        let t' = after(~move=false, t, state(m'));
+        agree((m', t'));
+      };
+      let rec take = ((m, t) as at, step) =>
+        switch (step, t) {
+        | (Undo, { past: [now, ...past], _ }) =>
+          agree((
+            apply(m, undo),
+            {
+              past,
+              now,
+              future: [t.now, ...t.future],
+              of_drag: false,
+            },
+          ))
+        | (Redo, { future: [now, ...future], _ }) =>
+          agree((
+            apply(m, redo),
+            {
+              past: [t.now, ...t.past],
+              now,
+              future,
+              of_drag: false,
+            },
+          ))
+        | (Undo | Redo, _) => at
+        | (Change(c), _) => change(at, c)
+        | (Drag(size, moves), _) =>
+          let drag = Haz3lcore.Id.mk();
+          let (at, _) =
+            List.fold(
+              moves, ~init=(at, m), ~f=(((m, t) as at, rendered), held) =>
+              switch (held) {
+              | Meanwhile(c) =>
+                let (m, _) as at = change(at, c);
+                (at, m);
+              | UndoMeanwhile =>
+                let (m, _) as at = take(at, Undo);
+                (at, m);
+              | RedoMeanwhile =>
+                let (m, _) as at = take(at, Redo);
+                (at, m);
+              | Move(early, n) =>
+                let rendered = early ? rendered : m;
+                let m' =
+                  apply(
+                    m,
+                    probe_local(~drag, rendered, drag_to(rendered, size, n)),
+                  );
+                /* one from an older render has what that had */
+                let m' = early ? m' : resized(size, n, m, m');
+                (agree((m', after(~move=true, t, state(m')))), rendered);
+              }
+            );
+          let (m, t) = at;
+          (
+            m,
+            {
+              ...t,
+              of_drag: false,
+            },
+          );
+        };
+      let start = (
+        m0,
+        {
+          past: [],
+          now: state(m0),
+          future: [],
+          of_drag: false,
+        },
+      );
+      /* and all the way back */
+      let rec back = ((_, t) as at) =>
+        List.is_empty(t.past) || back(take(at, Undo));
+      back(List.fold(steps, ~init=start, ~f=take));
+    },
   );
 
 let edit = (a: Haz3lcore.Action.t): Page.Update.t =>
@@ -1639,38 +1646,73 @@ let tests = (
         check(bool, "sticky not an edit", false, k.is_edit);
       },
     ),
+    test_case("only a new table of shortcuts is saved", `Quick, () =>
+      with_stub_worker((~step, ~reply) => {
+        let m = step(mk_model(), Editors(ShowConfig(Shortcuts)));
+        let id = in_flight().request_id;
+        let answer = (value): Page.Update.t =>
+          Editors(
+            Configuration(
+              CellAction(
+                ResultAction(
+                  Answer(
+                    id,
+                    UpdateResult(
+                      ResultOk({
+                        result: value,
+                        state: Language.EvaluatorState.empty,
+                      }),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        let is_saved = (m: History.Model.t, value) =>
+          History.Update.update(
+            ~import_log=_ => (),
+            ~get_log_and=_ => (),
+            ~schedule_action=_ => (),
+            answer(value),
+            m,
+          ).
+            is_edit;
+        let value = shortcuts_value(Unbound);
+        check(bool, "a new one", true, is_saved(m, value));
+        let m =
+          step(reply(m, id, value), Editors(ShowConfig(ColorScheme)));
+        let m = step(m, Editors(ShowConfig(Shortcuts)));
+        check(
+          list(pair(string, option(string))),
+          "it stays while another slide is open",
+          [("Undo", None)],
+          settings_of(m).shortcut_overrides,
+        );
+        check(bool, "the same again", false, is_saved(m, value));
+      })
+    ),
     test_case(
-      "re-sending the current shortcut overrides is quiet",
+      "opening the configuration that is open is no undo step",
       `Quick,
       () => {
-        let overrides = [("Undo", None), ("Redo", Some("meta+y"))];
-        let first =
-          settings_update(
-            ~action=SetShortcutOverrides(overrides),
-            ~settings=Settings.Model.init,
-          );
-        check(bool, "first send is an edit", true, first.is_edit);
-        check(bool, "first send is not historic", false, first.historic);
-        let again =
-          settings_update(
-            ~action=SetShortcutOverrides(overrides),
-            ~settings=first.model,
-          );
-        check(bool, "re-send is not an edit", false, again.is_edit);
-        check(bool, "re-send is not logged", false, again.logged);
-        check(bool, "re-send is not historic", false, again.historic);
-        check(
-          bool,
-          "re-send returns the same settings record",
-          true,
-          phys_equal(again.model, first.model),
-        );
-        let changed =
-          settings_update(
-            ~action=SetShortcutOverrides([("Undo", Some("meta+z"))]),
-            ~settings=first.model,
-          );
-        check(bool, "a change is an edit", true, changed.is_edit);
+        let show = (m, config): History.Model.t =>
+          apply(m, Editors(ShowConfig(config)));
+        let m = show(with_configs(mk_model(), ["1", "2"]), Shortcuts);
+        check(int, "opening it is one", 1, undo_len(m));
+        check(int, "again", 1, undo_len(show(m, Shortcuts)));
+        let undone = apply(show(m, ColorScheme), undo);
+        check(int, "redo stays", 1, redo_len(show(undone, Shortcuts)));
+        let current =
+          switch (undone.current.editors) {
+          | Config({ current, _ }) => current
+          | Scratch(_)
+          | Documentation(_)
+          | Tutorial(_)
+          | Exercises(_) => fail("expected configuration mode")
+          };
+        let m =
+          apply(undone, Editors(Configuration(SwitchConfig(current))));
+        check(int, "also from the slide's own selector", 1, redo_len(m));
       },
     ),
     test_case(
@@ -2616,7 +2658,6 @@ let tests = (
         check_sizes("undone", sizes(m3), sizes(apply(reset, undo)));
       },
     ),
-    undo_is_a_list_of_states,
     test_case(
       "from the pointer to undo: a drag of the drawer's edge is one step",
       `Quick,
@@ -2685,5 +2726,6 @@ let tests = (
         );
       },
     ),
-  ],
+  ]
+  @ undo_is_a_list_of_states,
 );

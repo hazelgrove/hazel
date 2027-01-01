@@ -6,11 +6,6 @@ let u = ProjectorInfo.utility_hidden;
 
 let matches = (re: string, s: string): bool =>
   Str.string_match(Str.regexp(re), s, 0);
-let contains = (sub: string, s: string): bool =>
-  switch (Str.search_forward(Str.regexp_string(sub), s, 0)) {
-  | _ => true
-  | exception Stdlib.Not_found => false
-  };
 
 /* The value that the first probe in [code] saw first, and what its drawer
    prints that with: the types and constructors of the program are in scope. */
@@ -210,13 +205,13 @@ let test_reopened_list_shows_whole = () => {
     bool,
     "no count when every item fits",
     false,
-    List.exists(ls, ~f=contains("…")),
+    List.exists(ls, ~f=String.is_substring(~substring="…")),
   );
   check(
     bool,
     "the last square shows",
     true,
-    List.exists(ls, ~f=contains("400")),
+    List.exists(ls, ~f=String.is_substring(~substring="400")),
   );
   let reopened =
     show(
@@ -230,7 +225,7 @@ let test_reopened_list_shows_whole = () => {
     bool,
     "a 60-item list reopened ends in its last item",
     true,
-    List.exists(reopened, ~f=contains("3600")),
+    List.exists(reopened, ~f=String.is_substring(~substring="3600")),
   );
 };
 
@@ -327,7 +322,7 @@ let test_fill_packs_short_items = () => {
     bool,
     "nothing is hidden",
     false,
-    List.exists(ls, ~f=contains("…")),
+    List.exists(ls, ~f=String.is_substring(~substring="…")),
   );
 };
 
@@ -367,7 +362,7 @@ let test_constructor_slots = () => {
     bool,
     "a constructor name is never cut",
     false,
-    List.exists(ls, ~f=contains("Le…")),
+    List.exists(ls, ~f=String.is_substring(~substring="Le…")),
   );
 };
 
@@ -927,7 +922,7 @@ let test_long_chain = () => {
     bool,
     "all of it",
     true,
-    contains("let x = 1599 in let x = 1598", text),
+    String.is_substring(text, ~substring="let x = 1599 in let x = 1598"),
   );
   check(bool, "in time", true, Float.(Stdlib.Sys.time() -. start < 2.));
 };
@@ -941,6 +936,7 @@ let test_one_line_of_source = () =>
         "let x = 1 in let y = 2 in x + y",
       ),
       ("[1,\n\n  # two #\n  2]", "[1, # two # 2]"),
+      ("if true then -4 else 1 - 4", "if true then -4 else 1 - 4"),
     ],
     ~f=((source, expected)) =>
     check(
@@ -1429,30 +1425,24 @@ let print_value = v =>
   u.exp_to_seg(~inline=true, to_exp(v)) |> u.seg_to_string;
 
 /* A value in a drawer of some width and height. */
-let property = (name, ~narrowest, holds) =>
-  QCheck_alcotest.to_alcotest(
-    QCheck.Test.make(
-      ~name,
-      ~count=300,
-      QCheck.make(
-        ~print=
-          ((v, width, rows)) =>
-            sprintf(
-              "%s\nin %d columns, %d rows",
-              print_value(v),
-              width,
-              rows,
-            ),
-        QCheck.Gen.(triple(gen_value, narrowest -- 100, 3 -- 30)),
-      ),
-      ((v, width, rows)) =>
-      holds(
-        v,
-        folds => layout(u, to_exp(v), ~width, ~rows, ~folds),
-        width,
-        rows,
-      )
+let property = (name, ~quick, ~narrowest, holds) =>
+  QuickAndSlow.law(
+    ~quick,
+    ~count=300,
+    name,
+    QCheck.make(
+      ~print=
+        ((v, width, rows)) =>
+          sprintf("%s\nin %d columns, %d rows", print_value(v), width, rows),
+      QCheck.Gen.(triple(gen_value, narrowest -- 100, 3 -- 30)),
     ),
+    ((v, width, rows)) =>
+    holds(
+      v,
+      folds => layout(u, to_exp(v), ~width, ~rows, ~folds),
+      width,
+      rows,
+    )
   );
 
 /* The groups and leaves that fold or open, with whether each is open, from
@@ -1600,6 +1590,7 @@ let within_width = (~width, o: out): bool =>
 let fits_drawer =
   property(
     "a layout stays within its rows, and its width but for names",
+    ~quick=10,
     ~narrowest=min_width,
     (_, at, width, cap) => {
       let o = at(no_folds);
@@ -1685,6 +1676,7 @@ let test_one_col_leaf_past_width_is_not_summary = () => {
 let unfolded_is_whole =
   property(
     "unfolding everything shows the whole value",
+    ~quick=10,
     ~narrowest=min_width,
     (v, at, _, _) => {
       let squash = String.filter(~f=c => !Char.is_whitespace(c));
@@ -1704,6 +1696,7 @@ let unfolded_is_whole =
 let fold_keeps_head =
   property(
     "folding a group changes its rows alone, to one with its label and head",
+    ~quick=10,
     ~narrowest=40,
     (_, at, width, _) => {
       let o = at(no_folds);
@@ -1732,6 +1725,7 @@ let fold_keeps_head =
 let fold_and_back =
   property(
     "a fold opened or folded and then put back leaves the layout as it was",
+    ~quick=10,
     ~narrowest=min_width,
     (_, at, _, _) => {
       let o = at(no_folds);
@@ -1902,18 +1896,17 @@ let rec altered = (v: value): QCheck.Gen.t(value) => {
   oneof_weighted([(8, same), (1, gen_leaf)]);
 };
 
-let two_samples = (name, gen, holds) =>
-  QCheck_alcotest.to_alcotest(
-    QCheck.Test.make(
-      ~name,
-      ~count=300,
-      QCheck.make(
-        ~print=
-          ((a, b)) => sprintf("%s\n%s", print_value(a), print_value(b)),
-        gen,
-      ),
-      holds,
+let two_samples = (name, ~quick, gen, holds) =>
+  QuickAndSlow.law(
+    ~quick,
+    ~count=300,
+    name,
+    QCheck.make(
+      ~print=
+        ((a, b)) => sprintf("%s\n%s", print_value(a), print_value(b)),
+      gen,
     ),
+    holds,
   );
 
 let gen_reshaped =
@@ -1932,6 +1925,7 @@ let gen_pair =
 let same_path_is_same_trail =
   two_samples(
     "two samples have a path in common just where they agree from the top",
+    ~quick=10,
     gen_pair,
     ((a, b)) => {
       let (in_a, in_b) = (trails(a), trails(b));
@@ -1946,6 +1940,7 @@ let same_path_is_same_trail =
 let same_shape_has_all_paths =
   two_samples(
     "a sample of the same shape has every path, in whatever order and length",
+    ~quick=10,
     gen_reshaped,
     ((a, b)) => {
       let in_b = trails(b);
@@ -2005,6 +2000,7 @@ let rec clicks = (o: out): list((path, folds)) => {
 let click_changes_its_place =
   two_samples(
     "a click in one sample changes another only at the same place",
+    ~quick=10,
     gen_pair,
     ((a, b)) => {
       let at = (v, folds) =>
@@ -2282,6 +2278,7 @@ let test_caret_names = () => {
 let tab_stops =
   property(
     "Tab stops once at each fold and count, from top to bottom",
+    ~quick=10,
     ~narrowest=min_width,
     (_, at, _, _) => {
       let o = at(no_folds);
@@ -2548,19 +2545,18 @@ let pretty_text = (~width, v): string =>
   |> PrettySegment.prettify(~width)
   |> u.seg_to_string;
 
-let any_value = (name, ~count, gen, print, holds) =>
-  QCheck_alcotest.to_alcotest(
-    QCheck.Test.make(
-      ~name,
-      ~count,
-      QCheck.make(
-        ~print=
-          ((v, rest)) =>
-            sprintf("%s\n%s", pretty_text(~width=100, v), print(rest)),
-        QCheck.Gen.pair(gen_any, gen),
-      ),
-      holds,
+let any_value = (name, ~quick, ~count, gen, print, holds) =>
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    name,
+    QCheck.make(
+      ~print=
+        ((v, rest)) =>
+          sprintf("%s\n%s", pretty_text(~width=100, v), print(rest)),
+      QCheck.Gen.pair(gen_any, gen),
     ),
+    holds,
   );
 
 let squash = String.filter(~f=c => !Char.is_whitespace(c));
@@ -2606,6 +2602,7 @@ let odd_spaces = (text): bool =>
 let whole_line_is_printed =
   any_value(
     "in a wide enough drawer, a value without line breaks is one line, the printer's",
+    ~quick=3,
     ~count=1000,
     QCheck.Gen.return(),
     () => "",
@@ -2622,6 +2619,11 @@ let whole_line_is_printed =
           ? !String.mem(actual, '\n')
             && has_strings(v, ~printed=expected, actual)
             && String.equal(squash(expected), squash(actual))
+            || QCheck.Test.fail_reportf(
+                 "printer: %s\noutline: %s",
+                 expected,
+                 actual,
+               )
           : String.equal(expected, actual)
             || QCheck.Test.fail_reportf(
                  "printer: %s\noutline: %s",
@@ -2635,6 +2637,7 @@ let whole_line_is_printed =
 let one_line_is_prettify =
   any_value(
     "on_one_line is prettify where nothing has to break",
+    ~quick=3,
     ~count=1000,
     QCheck.Gen.return(),
     () => "",
@@ -2790,11 +2793,15 @@ let annotate = (~notes: int => int, e: Language.Exp.t): Language.Exp.t => {
 let printed = (e): string =>
   u.exp_to_seg(~inline=true, drawn(e)) |> u.seg_to_string;
 
-/* [e] as another run could make it: with other environments, which do not
-   print, nor does the name of a type function. */
-let from_another_run = (e: Language.Exp.t): Language.Exp.t => {
+/* [e] as another run could make it: with an environment of its own, whose
+   other names do not print, nor does the name of a type function. What `k` is
+   does print, and [same_k] says whether it is as before. */
+let from_another_run = (~same_k, e: Language.Exp.t): Language.Exp.t => {
   let env =
-    Language.Environment.of_list([("k", E.int(1)), ("other", E.int(2))]);
+    Language.Environment.of_list([
+      ("k", E.int(same_k ? 0 : 1)),
+      ("other", E.int(2)),
+    ]);
   Language.Exp.map_term(
     ~f_exp=
       (continue, e) => {
@@ -2818,7 +2825,7 @@ let from_another_run = (e: Language.Exp.t): Language.Exp.t => {
 /* What holds of two values that print the same, though made by two runs. */
 let same_in_print = (name, holds) =>
   QuickAndSlow.law(
-    ~quick=300,
+    ~quick=20,
     ~count=3000,
     name,
     QCheck.make(
@@ -2831,8 +2838,8 @@ let same_in_print = (name, holds) =>
       let a = annotate(~notes, e);
       let b =
         annotate(~notes=n => n == at ? other : notes(n), e)
-        |> from_another_run;
-      !prints_same(a, b) || holds(a, b);
+        |> from_another_run(~same_k=other mod 4 > 0);
+      !prints_same(closed(a), closed(b)) || holds(a, b);
     },
   );
 
@@ -2846,8 +2853,28 @@ let same_is_printed_alike =
 
 let same_has_one_fingerprint =
   same_in_print("values that print the same have one fingerprint", (a, b) =>
-    fingerprint(a) == fingerprint(b)
+    fingerprint(closed(a)) == fingerprint(closed(b))
   );
+
+/* Two calls make the same function, but for what it holds of its call. */
+let test_closures_apart = () => {
+  let (samples, _) =
+    Test_DynamicTypInfer.first_probe_samples_and_ctx(
+      "let f = fun k -> ^^probe((1, fun x -> x + k)) in (f(1), f(2))",
+    );
+  let texts =
+    List.map(samples, ~f=({ value, _ }: Language.Sample.t) =>
+      layout(u, value, ~width=80, ~rows=15, ~folds=no_folds)
+      |> lines
+      |> String.concat(~sep="\n")
+    );
+  check(
+    slist(string, String.compare),
+    "each shows its own",
+    ["(1, fun x -> x + 1)", "(1, fun x -> x + 2)"],
+    texts,
+  );
+};
 
 /* Opens every part there is, and those that this shows. */
 let rec open_all = (at: folds => out, folds: folds): out => {
@@ -2868,6 +2895,7 @@ let rec open_all = (at: folds => out, folds: folds): out => {
 let opened_is_printed =
   any_value(
     "with everything open, a value's text is the printer's",
+    ~quick=3,
     ~count=500,
     QCheck.Gen.(min_width -- 100),
     sprintf("in %d columns"),
@@ -2921,6 +2949,7 @@ let folds_of = (v, (opened, shown)): folds => {
 let preview_is_first_rows =
   any_value(
     "a preview is the first rows of the outline",
+    ~quick=5,
     ~count=1000,
     QCheck.Gen.(triple(20 -- 60, 2 -- 20, gen_picks)),
     ((width, max_rows, _)) =>
@@ -2951,6 +2980,7 @@ let preview_is_first_rows =
 let layout_is_total =
   any_value(
     "any value has a layout, of as many rows as it says, at any width, rows and folds",
+    ~quick=10,
     ~count=1000,
     QCheck.Gen.(triple(0 -- 120, 0 -- 30, gen_picks)),
     ((width, rows, (opened, shown))) =>
@@ -3019,15 +3049,16 @@ let tests = (
     test_case("printed parts", `Quick, test_printed_parts),
     test_case("strings over several lines", `Quick, test_strings_over_lines),
     test_case("parts share steps", `Quick, test_parts_share_steps),
-    test_case("a long chain of lets", `Quick, test_long_chain),
+    test_case("a long chain of lets", `Slow, test_long_chain),
     test_case(
       "source with blank lines on one line",
       `Quick,
       test_one_line_of_source,
     ),
     test_case("type arguments", `Quick, test_type_arguments),
-    test_case("memo", `Quick, test_memo),
-    test_case("fingerprints", `Quick, test_fingerprints),
+    test_case("memo", `Slow, test_memo),
+    test_case("fingerprints", `Slow, test_fingerprints),
+    test_case("closures of two calls", `Quick, test_closures_apart),
     test_case(
       "samples of other shapes",
       `Quick,
@@ -3079,29 +3110,31 @@ let tests = (
       `Quick,
       test_one_col_leaf_past_width_is_not_summary,
     ),
-    test_case("rows fit the width", `Quick, test_rows_fit_width),
-    test_case("fit stays within the cap", `Quick, test_fit_within_cap),
+    test_case("rows fit the width", `Slow, test_rows_fit_width),
+    test_case("fit stays within the cap", `Slow, test_fit_within_cap),
     test_case("folding forms", `Quick, test_folding_forms),
     test_case(
       "keyboard focus indicates the probe",
       `Quick,
       test_focus_indicates_probe,
     ),
-    fits_drawer,
-    unfolded_is_whole,
-    fold_keeps_head,
-    fold_and_back,
-    same_path_is_same_trail,
-    same_shape_has_all_paths,
-    click_changes_its_place,
-    tab_stops,
-    whole_line_is_printed,
-    opened_is_printed,
-    layout_is_total,
-    preview_is_first_rows,
-    one_line_is_prettify,
   ]
-  @ same_is_printed_alike
-  @ same_has_one_fingerprint
-  @ opened_list_counts,
+  @ List.concat([
+      fits_drawer,
+      unfolded_is_whole,
+      fold_keeps_head,
+      fold_and_back,
+      same_path_is_same_trail,
+      same_shape_has_all_paths,
+      click_changes_its_place,
+      tab_stops,
+      whole_line_is_printed,
+      opened_is_printed,
+      layout_is_total,
+      preview_is_first_rows,
+      one_line_is_prettify,
+      same_is_printed_alike,
+      same_has_one_fingerprint,
+      opened_list_counts,
+    ]),
 );

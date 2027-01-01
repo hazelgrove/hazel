@@ -82,6 +82,14 @@ module Model = {
     Id.Map.data(model.editor.editor.syntax.drawers.proofs)
     |> List.concat_map(~f=(d: CachedSyntax.drawer(_)) => d.content);
 
+  /* Whether an answer of the worker is for the program as it now is: the cell
+     still waits for it, and no edit does for its check. All that follows from a
+     result (the theme, the table of shortcuts) reads the cell, so nothing of an
+     answer that is refused here is ever applied. */
+  let takes_answer = (request_id: int, model: t): bool =>
+    Option.is_none(model.editor.statics.catch_up)
+    && EvalResult.Model.takes_answer(request_id, model.result);
+
   let to_string = (model: t) => model.editor |> CodeEditable.Model.to_string;
 };
 
@@ -188,7 +196,7 @@ module Update = {
     | ResultAction(action) when !takes_result_action(mode, action) =>
       Updated.return_quiet(model)
     | ResultAction(Answer(request_id, answer))
-        when Option.is_some(model.editor.statics.catch_up) =>
+        when !Model.takes_answer(request_id, model) =>
       /* During deferred checking the old request id still matches. If the
          program turns out to be the same, it has to be asked for again. */
       Updated.return_quiet(

@@ -10,6 +10,9 @@ let build: (ProjectorBase.utility, Language.Exp.t) => node;
 /* The same, memoized. */
 let tree: (ProjectorBase.utility, Language.Exp.t) => node;
 
+/* A value with what its closures hold put in: what prints_same and fingerprint
+   are for. */
+let closed: Language.Exp.t => Language.Exp.t;
 /* Whether two values print the same, for the memo. */
 let prints_same: (Language.Exp.t, Language.Exp.t) => bool;
 /* Tells values apart for the memo: those that print the same share it, others

@@ -239,7 +239,7 @@ let the_table_is_only_for_the_committed_slide = () => {
 
 /* ── The theme follows the model, not the event ────────────────────────
 
-   `perform_side_effect` paints the theme when an evaluation ARRIVES. Undo
+   Painting the theme when an evaluation arrives would not be enough. Undo
    installs a whole `Page.Model.t` from the history stack and never replays the
    actions that produced it, so no `UpdateResult` is sent and nothing repaints
    -- the buffer and the printed result went back while the document kept the
@@ -286,23 +286,34 @@ let default_slides =
   );
 
 /* The page handles the answer to its request number `answers`, when the open
-   slide waits for number `asked`. What is sent to the rest of the page. */
+   slide waits for number `asked`, or for the check of an edit as well
+   (`edited`). What the slide says of the shortcuts then. */
 let handle_answer =
-    (~slide=CM.Model.ColorScheme, ~asked, ~answers, result: Language.Exp.t)
-    : list(Web.Globals.Update.t) => {
-  let sent = ref([]);
+    (
+      ~slide=CM.Model.ColorScheme,
+      ~edited=false,
+      ~asked,
+      ~answers,
+      result: Language.Exp.t,
+    )
+    : option(list((string, option(string)))) => {
   let model = CM.Model.switch_config(slide, Lazy.force(default_slides));
-  let waits = (cell: Web.CellEditor.Model.t) => {
-    ...cell,
+  let waits = (cell: Web.CellEditor.Model.t): Web.CellEditor.Model.t => {
+    editor: {
+      ...cell.editor,
+      statics: {
+        ...cell.editor.statics,
+        catch_up: edited ? Some(_ => cell.editor.statics) : None,
+      },
+    },
     result: {
       ...cell.result,
       asked: Some(asked),
     },
   };
-  let _ =
+  let { model, _ }: Web.Updated.t(CM.Model.t) =
     CM.Update.update(
       ~schedule_action=_ => (),
-      ~schedule_global=a => sent := [a, ...sent^],
       ~settings=Web.Settings.Model.init,
       CellAction(
         ResultAction(
@@ -323,7 +334,9 @@ let handle_answer =
           List.map(model.configs, ~f=((t, cell)) => (t, waits(cell))),
       },
     );
-  sent^;
+  let (config_type, cell) = CM.Model.get_current_config(model);
+  CM.Update.reconcile_colors(config_type, model, cell);
+  CM.Model.shortcut_overrides(model);
 };
 let cached_theme = () => Util.JsUtil.get_local_storage("HAZEL_THEME");
 
@@ -385,17 +398,23 @@ let an_old_answer_is_not_applied = () => {
   let _ = handle_answer(~asked=2, ~answers=2, theme_of(now));
   check(bool, "its own colors", true, shows(now));
   let _ = handle_answer(~asked=2, ~answers=1, theme_of(old));
+  let _ = handle_answer(~edited=true, ~asked=2, ~answers=2, theme_of(old));
   check(
     pair(bool, bool),
     "and not the old ones after",
     (true, false),
     (shows(now), shows(old)),
   );
-  let sent = answers =>
+  let table = (~edited=?, answers) =>
     Language.Exp.fresh(EmptyHole)
-    |> handle_answer(~slide=Shortcuts, ~asked=2, ~answers)
-    |> List.length;
-  check(pair(int, int), "nor old shortcuts", (1, 0), (sent(2), sent(1)));
+    |> handle_answer(~slide=Shortcuts, ~edited?, ~asked=2, ~answers)
+    |> Option.is_some;
+  check(
+    triple(bool, bool, bool),
+    "nor old shortcuts",
+    (true, false, false),
+    (table(2), table(1), table(~edited=true, 2)),
+  );
 };
 
 let slide_models = () => {

@@ -18,6 +18,9 @@ module Model: {
      and their heights are the cell's, not the stored editor's. */
   let with_editor: (Haz3lcore.Editor.t, t) => t;
   let mounted_proofs: t => list(Util.Id.t);
+  /* Whether an answer of the worker to this request is for the program as it
+     now is. Everything that follows from a result waits on this. */
+  let takes_answer: (int, t) => bool;
   let to_string: t => string;
 };
 module Update: {

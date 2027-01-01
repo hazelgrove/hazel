@@ -241,7 +241,6 @@ module Update = {
           Editors.Update.update(
             ~globals,
             ~schedule_action=a => schedule_action(Editors(a)),
-            ~schedule_global=a => schedule_action(Globals(a)),
             action,
             model.editors,
           );
@@ -347,7 +346,6 @@ module Update = {
           Editors.Update.update(
             ~globals,
             ~schedule_action=a => schedule_action(Editors(a)),
-            ~schedule_global=a => schedule_action(Globals(a)),
             action,
             model.editors,
           );
@@ -500,7 +498,6 @@ module Update = {
           Editors.Update.update(
             ~globals=model.globals,
             ~schedule_action=a => schedule_action(Editors(a)),
-            ~schedule_global=a => schedule_action(Globals(a)),
             action,
             model.editors,
           );
@@ -537,14 +534,14 @@ module Update = {
     | Globals(action) =>
       update_global(~globals, ~import_log, ~schedule_action, action, model)
     | Editors(action) =>
-      let* editors =
+      let updated =
         Editors.Update.update(
           ~globals,
           ~schedule_action=a => schedule_action(Editors(a)),
-          ~schedule_global=a => schedule_action(Globals(a)),
           action,
           model.editors,
         );
+      let editors = updated.model;
       /* A different editor (mode/slide/exercise switch) invalidates the
        * culling range: stale bounds would hide its projectors until the next
        * scroll. View.follow_rows measures anew where they are tracked. */
@@ -559,10 +556,26 @@ module Update = {
             },
           }
           : model.globals;
+      /* The Shortcuts slide's table goes with its value, in the same step:
+         undo, which brings back both, never comes in between. */
+      let settings =
+        switch (Editors.Model.shortcut_overrides(editors)) {
+        | Some(overrides) =>
+          Settings.Model.with_shortcut_overrides(overrides, globals.settings)
+        | None => globals.settings
+        };
       {
-        ...model,
-        editors,
-        globals,
+        ...updated,
+        /* a new table is saved */
+        is_edit: updated.is_edit || !phys_equal(settings, globals.settings),
+        model: {
+          ...model,
+          editors,
+          globals: {
+            ...globals,
+            settings,
+          },
+        },
       };
     | ExplainThis(action) =>
       let* explain_this =

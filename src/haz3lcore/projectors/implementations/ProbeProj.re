@@ -271,7 +271,6 @@ type probe_ctx = {
   /* auto-rich applies here: value dbl-click toggles rich <-> text
      (instead of ToggleWindowMode) */
   auto_rich_ready: bool,
-  /* the explicitly chosen renderer's model, for in-value rendering */
   /* the parent editor is the selected one (ProjectorBase.View.status) */
   editor_active: bool,
   /* the parent editor takes nothing from the probe, which then only shows

@@ -152,7 +152,8 @@ module Update = {
     | Globals(Redo) => navigate(~schedule_action, ~focus, ~undo=false, model)
     /* An undo entry holds the page, not what the store has for the other
        modes and the slides not opened, all of which an import replaces. So
-       what came before it cannot be brought back. */
+       what came before it cannot be brought back. A file that cannot be read
+       replaces nothing. */
     | Globals(FinishImportAll(Some(_))) =>
       let current =
         Page.Update.update(
@@ -162,14 +163,24 @@ module Update = {
           action,
           model.current,
         );
-      print_endline("Import All cannot be undone: undo history cleared");
-      {
-        ...current,
-        model: {
-          current: current.model,
-          undo_stack: [],
-          redo_stack: [],
-        },
+      if (current.historic) {
+        print_endline("Import All cannot be undone: undo history cleared");
+        {
+          ...current,
+          model: {
+            current: current.model,
+            undo_stack: [],
+            redo_stack: [],
+          },
+        };
+      } else {
+        {
+          ...current,
+          model: {
+            ...model,
+            current: current.model,
+          },
+        };
       };
     | action =>
       let current =

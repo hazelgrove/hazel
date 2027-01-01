@@ -1076,6 +1076,7 @@ let no_folds = {
 /* What is known about one value, as this utility prints it. */
 type seen = {
   utility: ProjectorBase.utility,
+  closed: Exp.t,
   fingerprint: int,
   root: node,
   mutable fits: list(((int, int), base)),
@@ -1091,29 +1092,46 @@ let max_layouts = 8;
 
 let values: ref(list((Exp.t, seen))) = ref([]);
 
-/* Whether two values print the same, so that what is known about one holds
-   for the other. All that the printer shows has to be equal, annotations too:
-   a hole's own text is one. What it never shows must not count if a new run
-   makes it afresh, or no value that has it would be known again: ids, which
-   equality leaves out, and the environments of closures. The rest that it
-   doesn't show, such as types, comes out the same in each run. */
+/* A value with what its closures hold put in, which is how it prints
+   (ExpToSegment). Another run makes the environments themselves afresh, with
+   names in them that do not print. */
+let closed = (exp: Exp.t): Exp.t => {
+  let has_environment = ref(false);
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (Exp.term_of(e)) {
+          | Closure(_)
+          | FixF(_, _, Some(_)) =>
+            has_environment := true;
+            e;
+          | _ => has_environment^ ? e : continue(e)
+          },
+      exp,
+    );
+  has_environment^ ? Substitution.in_exp(Environment.empty, exp) : exp;
+};
+
+/* Whether two closed values print the same, so that what is known about one
+   holds for the other. All that the printer shows has to be equal, annotations
+   too: a hole's own text is one. Ids, which a new run makes afresh, are left
+   out. The rest that the printer doesn't show, such as types, comes out the
+   same in each run. */
 let prints_same: (Exp.t, Exp.t) => bool =
   Equality.equality({
     ...Equality.syntactic_settings,
     compare_annotations: true,
-    ignore_environments: true,
   }).
     exp;
 
-/* A number that values which print the same (prints_same) share, and others
-   hardly ever: it depends on
-   every form, name, literal and length in the value. A probe's samples are
-   often alike for most of their length (a loop's state, step after step), so
-   comparing a new value in full with each one kept would cost more than laying
-   it out, and so would copying it, as map_term does.
+/* A number that closed values which print the same (prints_same) share, and
+   others hardly ever: it depends on every form, name, literal and length in
+   the value. A probe's samples are often alike for most of their length (a
+   loop's state, step after step), so comparing a new value in full with each
+   one kept would cost more than laying it out.
 
-   Environments must be left out, as there. Patterns, types and what
-   derivations quote are too, which is safe:
+   Patterns, types and what derivations quote are left out, which is safe:
    values that share a fingerprint are still compared in full. */
 let fingerprint = (exp: Exp.t): int => {
   let acc = ref(0);
@@ -1306,24 +1324,26 @@ let seen = (u: ProjectorBase.utility, exp: Exp.t): seen =>
   ) {
   | Some((_, s)) => s
   | None =>
-    let fingerprint = fingerprint(exp);
+    let closed = closed(exp);
+    let fingerprint = fingerprint(closed);
     let s =
       switch (
-        List.find(values^, ~f=((e, s)) =>
+        List.find(values^, ~f=((_, s)) =>
           s.fingerprint == fingerprint
           && Bool.equal(
                s.utility.show_implicit_quantifiers,
                u.show_implicit_quantifiers,
              )
-          && prints_same(e, exp)
-          && (phys_equal(s.utility, u) || reads_no_scope(exp))
+          && prints_same(s.closed, closed)
+          && (phys_equal(s.utility, u) || reads_no_scope(closed))
         )
       ) {
       | Some((_, s)) => s
       | None => {
           utility: u,
+          closed,
           fingerprint,
-          root: build(u, exp),
+          root: build(u, closed),
           fits: [],
           layouts: [],
         }
