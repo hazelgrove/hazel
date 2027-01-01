@@ -5058,6 +5058,31 @@ let tests = [
     probe_edits
     @ [
       Alcotest.test_case(
+        "regrouting a probed operand keeps its enclosing tiles",
+        `Quick,
+        () => {
+          /* A marked hole counts as an operand, including its owed spaces.
+             Rebuilding either parent would invalidate identity-based caches. */
+          let wrap = p => Piece.mk_tile(Form.parens_form(Exp), [[p]]);
+          let hole = Grout.mk(~spaces=2, Convex);
+          let outer = wrap(wrap(Piece.Grout(hole)));
+          List.iter(
+            [Util.Direction.Left, Right],
+            ~f=direction => {
+              let z =
+                Zipper.unzip(~direction, [outer])
+                |> Zipper.add_manual(hole.id, Probe);
+              let after = Zipper.regrout(direction, z);
+              Alcotest.(check(bool))(
+                "unchanged through both pairs of parentheses",
+                true,
+                phys_equal(outer, List.hd_exn(Zipper.zip(after))),
+              );
+            },
+          );
+        },
+      ),
+      Alcotest.test_case(
         "a symbol before a type application keeps its delimiters and probe",
         `Quick,
         () => {
