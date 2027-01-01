@@ -3271,6 +3271,7 @@ and line = {
   typed: bool,
 }
 and ty =
+  | Unit
   | Int
   | Bool
   | List(ty)
@@ -3289,6 +3290,7 @@ and fault =
 
 let rec ty_text =
   fun
+  | Unit => "()"
   | Int => "Int"
   | Bool => "Bool"
   | List(ty) => "[" ++ ty_text(ty) ++ "]"
@@ -3325,6 +3327,7 @@ let rec signature_text = (members: list(member)): string => {
 /* What a type of a signature is where [types] are those declared above it. */
 let rec meant = (types, ty) =>
   switch (ty) {
+  | Unit => Unit
   | Int => Int
   | Bool => Bool
   | List(ty) => List(meant(types, ty))
@@ -3378,6 +3381,7 @@ let reorder = (order: list(int), items: list((member, 'a))): list('a) => {
 let rec module_text = (~order=[], types, members: list(member)): string => {
   let rec value = (types, ty) =>
     switch (ty) {
+    | Unit => "()"
     | Int => "1"
     | Bool => "true"
     | List(ty) => "[" ++ value(types, ty) ++ "]"
@@ -3448,7 +3452,7 @@ let gen_members: QCheck.Gen.t(list(member)) = {
     ]);
   let ty = types =>
     oneof([
-      oneof_list([Int, Bool, List(Int)]),
+      oneof_list([Unit, Int, Bool, List(Int)]),
       List.is_empty(types)
         ? return(Int)
         : map2(
@@ -3521,7 +3525,28 @@ let gen_members: QCheck.Gen.t(list(member)) = {
         let+ rest = members(~depth, ~types, ~i=i + 1, n - 1);
         [member, ...rest];
       };
-  int_range(1, 4) >>= members(~depth=1, ~types=[], ~i=0);
+  /* Choose the type once, so a second member of that type is common
+     even for (). Either implementation can have a fault of its own. */
+  let siblings = {
+    let+ t = oneof([return(Unit), ty([])])
+    and+ first = fault
+    and+ second = fault;
+    let value = (name, fault) =>
+      Value(
+        {
+          keyword: "let",
+          name,
+          typed: true,
+        },
+        t,
+        fault,
+      );
+    [value("a", first), value("b", second)];
+  };
+  oneof_weighted([
+    (9, int_range(1, 4) >>= members(~depth=1, ~types=[], ~i=0)),
+    (1, siblings),
+  ]);
 };
 
 /* The value of a program, and its errors, each as its term and its kind: a
@@ -3657,6 +3682,7 @@ let rec names_no_type_in_itself = (members: list(member)): bool =>
     | Type(name, ty, _) =>
       let rec free = (
         fun
+        | Unit
         | Int
         | Bool
         | Implicit => true
@@ -3964,6 +3990,7 @@ let module_lines =
         switch (ty) {
         | List(ty) => List(let_ty(ty))
         | Named(path) => Named(in_lower_case(path))
+        | Unit
         | Int
         | Bool
         | Implicit => ty
@@ -4030,6 +4057,7 @@ type reading =
 
 let rec reading = (scope: list(member), ty: ty): reading =>
   switch (ty) {
+  | Unit
   | Int
   | Bool
   | Implicit
