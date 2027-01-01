@@ -510,6 +510,28 @@ let test_shadowing = () => {
 };
 
 let test_missing_binder = () => {
+  let binding = (ctx, expected) => {
+    let concl = parse_jdmt(~holes=true, "[] |- (let  = 1 in x) : Num");
+    let prems = [jdmt("[] |- 1 : Num"), jdmt(ctx ++ " |- x : Num")];
+    let result = RuleVerify.verify(RuleSpec.of_spec(T_Let), (concl, prems));
+    check(bool, ctx, true, grade(result) == expected);
+  };
+  binding("[]", `Wrong);
+  binding("[x : Bool]", `Wrong);
+  binding("[x : Num]", `Partial);
+  let pair = (ctx, expected) => {
+    let concl = parse_jdmt(~holes=true, "[] |- let (, ) = p in x => Num");
+    let prems = [
+      jdmt("[] |- p => Num * Bool"),
+      jdmt(ctx ++ " |- x => Num"),
+    ];
+    let result =
+      RuleVerify.verify(RuleSpec.of_spec(S_LetPair), (concl, prems));
+    check(bool, ctx, true, grade(result) == expected);
+  };
+  pair("[y : Bool]", `Partial);
+  pair("[y : Num]", `Wrong);
+  pair("[(x : Num), (y : Bool)]", `Partial);
   let argument = jdmt("|- 1 : Num");
   let step = (concl, prem) =>
     grade(

@@ -411,9 +411,37 @@ let rec go_spec
   };
 };
 
+/* When checking an extension, a missing binder can shadow an existing
+   key, coincide with a sibling binder or be fresh. Names outside those
+   in the step and those already chosen are interchangeable. */
+let binder_choices = (map: map, chosen) => {
+  let in_match: specced => list(string) =
+    fun
+    | (_, Pat(p)) => Set.to_list(Drv.Pat.bound_vars(p))
+    | (_, Exp({ term: Ctx(ctx), _ })) =>
+      List.filter_map(ctx, ~f=(p: Drv.Exp.t) =>
+        switch (p.term) {
+        | HasType({ term: Var(x), _ }, _) => Some(x)
+        /* A binder only adds a variable typing assumption, so no other
+           key can coincide with it. */
+        | _ => None
+        }
+      )
+    /* Only the patterns and contexts in the extension constrain its keys. */
+    | _ => [];
+  let names =
+    Map.data(chosen)
+    @ List.concat_map(Map.data(map), ~f=in_match)
+    |> List.dedup_and_sort(~compare=String.compare);
+  [Var.free_name("x", names), ...names];
+};
+
 /* Evaluate a side-condition [test] against a binding [map] produced by
    [go_spec]. Returns [None] if the test passes, [Some(failure)] otherwise. */
-let check_test = (~skip_hole, map: map, test: test): option(failure) => {
+let rec check_test =
+        (~chosen=String.Map.empty, ~skip_hole, map: map, test: test)
+        : option(failure) => {
+  exception MissingBinder(string);
   exception Failure(failure);
   let lookup = s => Map.find(map, s) |> OptUtil.get_or_raise(Unreachable);
   let exp_of_specced: specced => Drv.Exp.t =
@@ -441,6 +469,11 @@ let check_test = (~skip_hole, map: map, test: test): option(failure) => {
       | Var(x) => (x, acc)
       | Parens(p) => name(p, acc)
       | Cast(p, t) => name(p, annotation(acc, spec, t))
+      | Hole(_) when skip_hole =>
+        switch (Map.find(chosen, s)) {
+        | Some(x) => (x, acc)
+        | None => raise(MissingBinder(s))
+        }
       | Hole(_)
       | Quote(_)
       | InjL(_)
@@ -615,19 +648,36 @@ let check_test = (~skip_hole, map: map, test: test): option(failure) => {
     };
   try(go(test) ? None : Some(FailTest(map, test))) {
   | Failure(failure) => Some(failure)
+  | MissingBinder(s) =>
+    let possible = x =>
+      check_test(
+        ~chosen=Map.set(chosen, ~key=s, ~data=x),
+        ~skip_hole,
+        map,
+        test,
+      )
+      |> Option.is_none;
+    List.exists(binder_choices(map, chosen), ~f=possible)
+      ? None : Some(FailTest(map, test));
   };
 };
 
-/* An annotation mismatch can interrupt EqCtx before it reaches the body.
-   Retry with blanks allowed. Preserve the annotation failure for the editor
-   unless another failure prevents even partial credit. */
+/* A blank binder or annotation can interrupt EqCtx before it reaches
+   the body. Retry these failures with blanks allowed, keeping the original
+   location for the editor when the body agrees. */
 let go_test = (map, test: test) =>
   switch (check_test(~skip_hole=false, map, test), test.term) {
-  | (Some(NotEqual(_, _)) as mismatch, EqCtx(_)) =>
+  | (Some(NotEqual(_, _)) as mismatch, EqCtx(_))
+  | (
+      Some(FailUnbox((_, Pat({ term: Hole(_), _ })), Pat(Var))) as mismatch,
+      EqCtx(_),
+    ) =>
     switch (check_test(~skip_hole=true, map, test)) {
     | None => mismatch
     | Some(_) as failure => failure
     }
+  /* No other result interrupted a context extension at a blank binder
+     or annotation, so preserve the original outcome. */
   | (result, _) => result
   };
 

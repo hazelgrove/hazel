@@ -88,6 +88,7 @@ and Pat: {
       t
     ) =>
     t;
+  let bound_vars: t => String.Set.t;
   let eq: (t, t, ~skip_hole: bool) => bool;
 }
 
