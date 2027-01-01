@@ -12,71 +12,16 @@
  * the default (markerless) section is @code. The CLI uses to_text.
  */
 
+open TutorialSections;
+
 let default_prompt = "Work through the inline instructions in the editor below.";
 
 let default_test = "test true end";
 
-[@deriving (eq, enumerate)]
-type marker =
-  | Title
-  | Prompt
-  | Code
-  | Test
-  | Solution
-  | Hint
-  | Reference
-  | Hints
-  | Flags;
-
-let name_of =
-  fun
-  | Title => "title"
-  | Prompt => "prompt"
-  | Code => "code"
-  | Test => "test"
-  | Solution => "solution"
-  | Hint => "hint"
-  | Reference => "reference"
-  | Hints => "hints"
-  | Flags => "flags";
-
-let parse_sections = (~rel, content) =>
-  HztText.sections(
-    ~marker_of=
-      (name, arg) =>
-        List.find(all_of_marker, ~f=m =>
-          String.is_empty(arg) && String.equal(name, name_of(m))
-        ),
-    ~rel,
-    ~default=Code,
-    ~repeatable=_ => false,
-    ~equal=equal_marker,
-    content,
-  );
-
-let get = (sections, marker) =>
-  List.find(sections, ~f=(s: HztText.section(marker)) =>
-    equal_marker(marker, s.marker)
-  );
-
-let optional = (sections, marker) =>
-  Option.bind(
-    get(sections, marker),
-    ~f=s => {
-      let body = HztText.body(s.lines);
-      String.is_empty(String.strip(body)) ? None : Some(body);
-    },
-  );
-
-let program_lines = (~rel, raw) => {
-  let sections = parse_sections(~rel, raw);
-  let lines = marker =>
-    Option.value_map(get(sections, marker), ~default=[], ~f=s => s.lines);
-  (lines(Code), lines(Solution), lines(Test));
-};
-
 let has_solution = source =>
-  Option.is_some(optional(parse_sections(~rel="lesson", source), Solution));
+  Option.is_some(
+    optional(TutorialSections.parse(~rel="lesson", source), Solution),
+  );
 
 /* Filename -> module_name / title, matching the retired generator so the
    per-slide config table (TutorialProbeConfig) keeps its keys. */
@@ -152,11 +97,7 @@ type lesson = {
 };
 
 let lesson_of = (i, (rel, raw)): lesson => {
-  let sections = parse_sections(~rel, raw);
-  let body = (~default="", m) =>
-    Option.value_map(get(sections, m), ~default, ~f=s =>
-      HztText.body(s.lines)
-    );
+  let sections = TutorialSections.parse(~rel, raw);
   let flags =
     switch (get(sections, Flags)) {
     | None => []
@@ -200,11 +141,13 @@ let lesson_of = (i, (rel, raw)): lesson => {
           title,
           version,
           module_name: module_name_of(rel),
-          prompt: body(~default=default_prompt, Prompt),
-          display_hint: body(Hint),
+          prompt: body(~default=default_prompt, sections, Prompt),
+          display_hint: body(sections, Hint),
           task_reference: optional(sections, Reference),
           your_impl:
-            Haz3lcore.Zipper.caret_to_start(zipper(Code, body(Code))),
+            Haz3lcore.Zipper.caret_to_start(
+              zipper(Code, body(sections, Code)),
+            ),
           hidden_tests: {
             tests:
               zipper(

@@ -33,7 +33,7 @@
 (executable
  (name perf_incr)
  (modules perf_incr)
- (libraries sameResults haz3lcore yojson js_of_ocaml)
+ (libraries sameResults haz3lcore hzt yojson js_of_ocaml)
  (modes js)
  ; As in scaling/dune: the source map is half the bundle, which node reads.
  (js_of_ocaml

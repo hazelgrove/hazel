@@ -464,6 +464,35 @@ let export_tests =
         );
       },
     ),
+    test_case("the benchmark reads the program the editor loads", `Quick, () =>
+      List.iter(
+        [
+          ("@prompt\n  @solution\n12\n\n@code\n34\n", "34"),
+          ("@code\n[1]\n@@ [2]\n", "[1]\n@ [2]"),
+          ("@code\n1\n@solution\n2\n", "2"),
+          ("@code\n1\n@solution\n \n", "1"),
+        ],
+        ~f=((source, expected)) => {
+          let spec =
+            Lazy.force(
+              TutorialText.lesson_of(0, ("sample.hzt", source)).spec,
+            );
+          let loaded = Option.value(spec.solution, ~default=spec.your_impl);
+          check(
+            pair(string, string),
+            source,
+            (expected, expected),
+            (
+              Haz3lcore.MarkerParse.to_text(loaded),
+              TutorialSections.final_program(
+                ~rel="sample.hzt",
+                TutorialText.to_text(spec),
+              ),
+            ),
+          );
+        },
+      )
+    ),
     test_case("ambiguous lessons identify the file and line", `Quick, () =>
       List.iter(
         [

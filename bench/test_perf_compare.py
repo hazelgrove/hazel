@@ -47,11 +47,15 @@ class PerfCompare(unittest.TestCase):
         self.head, base = root / "head", root / "base"
         self.base = base
         (self.head / "bench").mkdir(parents=True)
+        (self.head / "src/hzt").mkdir(parents=True)
         base.mkdir()
         shutil.copy(SCRIPT, self.head / "bench")
         for name in ["dune", "editorWork.re", "editorWork.rei", "sameResults.re",
                      "sameResults.rei", "perf_work.re", "perf_incr.re", "hazel_bench.re"]:
             (self.head / "bench" / name).write_text("")
+        for name in ["dune", "HztText.re", "HztText.rei", "TutorialSections.re",
+                     "TutorialSections.rei"]:
+            (self.head / "src/hzt" / name).write_text("head")
         prefix, tools = root / "switch", root / "tools"
         (prefix / "bin").mkdir(parents=True)
         tools.mkdir()
@@ -82,6 +86,24 @@ class PerfCompare(unittest.TestCase):
     def test_runs_again_in_the_same_checkout(self):
         for _ in range(3):
             self.compare()
+
+    def test_lesson_reader_goes_into_the_base_and_out_again(self):
+        seen = self.base.parent / "seen"
+        dune = self.base.parent / "switch/bin/dune"
+        executable(dune, FAKE_DUNE + f'ls "$root/src/hzt" >>"{seen}"\n')
+        own = self.base / "src/hzt/HztText.re"
+        self.compare()
+        self.assertIn("TutorialSections.re\n", seen.read_text())
+        self.assertFalse(own.parent.exists())
+        own.parent.mkdir(parents=True)
+        own.write_text("base")
+        self.compare()
+        self.assertEqual([own], list(own.parent.iterdir()))
+        self.assertEqual("base", own.read_text())
+
+    def test_a_head_from_before_the_lesson_reader(self):
+        shutil.rmtree(self.head / "src/hzt")
+        self.compare()
 
     def test_reports_a_deleted_bundle(self):
         self.compare()

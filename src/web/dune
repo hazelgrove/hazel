@@ -63,6 +63,7 @@
   util
   ppx_yojson_conv.expander
   haz3lcore
+  hzt
   b2t2
   docslides
   tutorialslides

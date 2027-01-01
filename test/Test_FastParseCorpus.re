@@ -95,7 +95,7 @@ let exercises_keep_indentation = () => {
    of the lesson's implementation, solution and hidden tests is a line of
    its source, leading spaces included. */
 let lesson_keeps_indentation = ((lesson: Web.Tutorial.spec, (rel, raw))) => {
-  let (code, solution, tests) = Web.TutorialText.program_lines(~rel, raw);
+  let (code, solution, tests) = TutorialSections.program_lines(~rel, raw);
   let check_editor = (part, source_lines, z) =>
     MarkerParse.to_text(z)
     |> String.split(~on='\n')

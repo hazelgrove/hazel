@@ -114,6 +114,7 @@ over every shipped lesson, so the CLI is for *diagnosing* a mismatch
 ## Source pointers
 
 `src/tutorialslides/Slides.re` (the embedded file list),
+`src/hzt/TutorialSections.re` (the sections of a lesson's text),
 `src/web/exercises/TutorialText.re` (lesson reader and writer),
 `src/CLI/TutorialDecode.re` (CLI export and verification). The text round-trip
 engine is `src/haz3lcore/zipper/MarkerParse.re` (`to_text` / `of_text`, and
