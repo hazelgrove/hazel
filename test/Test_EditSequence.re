@@ -76,13 +76,14 @@ let check_caret = (z: Zipper.t) => {
    in projectors, blanks and comments. One id may stand on several pieces only
    if they are shards of one tile that is not whole, and each shard once:
    `let x = 1` and an `in` further on are two pieces of the one form that
-   they will be. In a result, the fold of a function has the function's id, so
-   that a mark on the function is drawn on the fold. */
+   they will be. In a ~result, a fold can have the id of what it hides, so that
+   a mark on a function is drawn on its fold. */
 let iter_duplicate_ids = (~result=false, seg, ~f) => {
   let seen: Hashtbl.t(Util.Id.t, list(Piece.t)) =
     Hashtbl.create((module Util.Id.Key));
   /* ExpToSegment.fold_fun_if can put parentheses around the function.
-     Only its head may carry the fold's marks, never a nested function. */
+     Only the head of what is hidden may have the fold's id, never a piece
+     nested in it. */
   let rec represents = (p, pieces: Segment.t) =>
     switch (List.filter(pieces, ~f=q => !Piece.is_secondary(q))) {
     | [Tile({ form: Form.Compound(Parens), children: [inside], _ })] =>
@@ -98,13 +99,9 @@ let iter_duplicate_ids = (~result=false, seg, ~f) => {
            List.exists(t.shards, ~f=i =>
              List.mem(u.shards, i, ~equal=Int.equal)
            )
-    | (
-        Tile({ form: Form.Compound(Fun | Fix | TypFun), _ }),
-        Projector({ kind: Fold, syntax, _ }),
-      )
-        when result =>
+    | (Tile(_), Projector({ kind: Fold, syntax, _ })) when result =>
       represents(p, [syntax])
-    | _ => false
+    | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => false
     };
   let rec visit = (p: Piece.t) => {
     let id = Piece.id(p);
