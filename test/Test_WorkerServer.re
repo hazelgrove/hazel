@@ -1076,8 +1076,9 @@ let test_edit_while_running_keeps_what_finished = (): test_case(_) =>
           true,
           Equality.semantic.exp(reused, scratch),
         )
-      | (Error(_), _)
-      | (_, Error(_)) => fail("evaluation failed")
+      | (Error(_), Ok(_))
+      | (Ok(_), Error(_))
+      | (Error(_), Error(_)) => fail("evaluation failed")
       };
     },
   );
