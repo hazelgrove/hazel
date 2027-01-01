@@ -296,6 +296,24 @@ let rejoin_members = (grout, typed) =>
     typed,
   );
 
+/* The grammar drops projectors but retains ordinary parentheses in all
+   three sorts that can have projectors. */
+let parser_form = {
+  let rec f_pat = (continue, p: Pat.t): Pat.t =>
+    switch (p.term) {
+    | Projector(_, x) => f_pat(continue, x)
+    /* Only projector wrappers disappear. */
+    | _ => continue(p)
+    };
+  let rec f_typ = (continue, t: Typ.t): Typ.t =>
+    switch (t.term) {
+    | Projector(_, x) => f_typ(continue, x)
+    /* Only projector wrappers disappear. */
+    | _ => continue(t)
+    };
+  Any.map_term(~f_exp=ReadBack.unfold_exp, ~f_pat, ~f_typ, _);
+};
+
 /* A hole can also move across an ascription in a pattern. Compare
    every other member and the rest of the program structurally. */
 let same_beside_hole = (seg, term, typed) => {
@@ -310,6 +328,7 @@ let same_beside_hole = (seg, term, typed) => {
     |> Id.Set.of_list;
   let same =
     ReadBack.same_outside_excused(
+      ~form=parser_form,
       ~excused_pat=
         p =>
           switch (p.term) {
@@ -1325,6 +1344,17 @@ let beside_hole =
           {|^^probe(x + 1 * "a")|},
         ),
       );
+      List.iter(
+        [
+          "fun x : A ⧖ B -> (1)",
+          "fun x : A ⧖ B -> ^^fold(1)",
+          "fun x : A ⧖ B -> fun ^^fold(y) -> y",
+          "fun x : A ⧖ B -> 1 : ^^fold(A)",
+        ],
+        ~f=text =>
+        check_disagreement(~allowed=true, text, text)
+      );
+      check_disagreement("fun x : A ⧖ B -> (1)", good);
       check_disagreement("fun x : A ⧖ B -> 1", "fun x : A ⧖ C -> 1");
       check_disagreement("(5, {let x = 1 ⧖ 2})", "(6, {let x = 1 ⧖ 2})");
       check_disagreement(
@@ -1438,6 +1468,14 @@ let tests = (
         check_disagreement(
           "{let x = 1 ⧖ 2; let y = 1 + 2 * 3}",
           "{let x = 1 ⧖ 2; let y = (1 + 2) * 3}",
+        );
+        check_disagreement(
+          "{let x = 1 ⧖ 2; let y = (3)}",
+          "{let x = 1 ⧖ 2; let y = 3}",
+        );
+        check_disagreement(
+          "x : {let x : A ⧖ B; let y : (Int)}",
+          "x : {let x : A ⧖ B; let y : Int}",
         );
         let split = "x : {let x : A ⧖ B; let y : ()}";
         check_disagreement(~allowed=true, split, split);
