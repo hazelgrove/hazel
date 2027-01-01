@@ -98,7 +98,9 @@ let checks_arity = (info, cast: Exp.t) => {
             | _ => false,
         )
         && checks(arg)
-      | _ => false
+      /* Only an application carries an arity-checked argument list. */
+      | Some(_)
+      | None => false
       }
     )
   | _ => false

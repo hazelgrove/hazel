@@ -671,7 +671,9 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
     /* It compares no further than two different tags, so a hole under
        them cannot keep it waiting. */
     | (Poly(_), Ready) => stuck()
-    | (_, demand) => operation(why, demand)
+    | (Poly(_), (Wrong_shape | Undefined) as demand)
+    | (Int(_) | SInt(_) | Float(_) | Bool(_) | String(_) | Nat(_), demand) =>
+      operation(why, demand)
     };
   /* Only the scrutinee is strict. A matching pattern steps.
      Otherwise [patterns] checks unboxing, coverage and marks. */
