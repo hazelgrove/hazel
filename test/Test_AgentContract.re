@@ -36,7 +36,9 @@ let call =
     );
   switch (message.role) {
   | ToolResult(result) => ((agent, updated.model), result)
-  | _ => fail("missing tool result for " ++ name)
+  | Agent(_)
+  | User
+  | System(_) => fail("missing tool result for " ++ name)
   };
 };
 
