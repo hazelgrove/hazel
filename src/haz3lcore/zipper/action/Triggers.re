@@ -135,7 +135,7 @@ let replace_left = (~l: Segment.t, seg: Segment.t, z: t): t =>
     seg,
   );
 
-let expand_projector = (z: t): option(t) => {
+let expand_projector = (~on_projector=?, z: t): option(t) => {
   switch (z.relatives.siblings |> fst |> List.rev) {
   | [Tile(arg), Tile(nt), ...rest]
       when
@@ -172,6 +172,7 @@ let expand_projector = (z: t): option(t) => {
       )
     | None =>
       let+ piece = invoked_projector(trigger, syntax);
+      Option.iter(on_projector, ~f=f => f(nt.id, Piece.id(piece)));
       replace([piece]);
     };
   /* Invocation requires adjacent tiles for the name and argument.
@@ -270,14 +271,14 @@ let expand_livelit = (~ctx, z: t): option(t) =>
  * conditionally perform a syntax operation which may (or may not) take caret
  * position into account. Morally these should be mutually exclusive;
  * otherwise the order below is load-bearing. */
-let insert = (~ci: option(Language.Info.t), z: t): t => {
+let insert = (~on_projector=?, ~ci: option(Language.Info.t), z: t): t => {
   let ctx =
     Option.value_map(
       ci,
       ~default=Language.Ctx.empty,
       ~f=Language.Info.ctx_of,
     );
-  let triggers = [expand_projector, expand_livelit(~ctx)];
+  let triggers = [expand_projector(~on_projector?), expand_livelit(~ctx)];
   List.fold_left(
     ~f=(z, f) => Option.value(f(z), ~default=z),
     ~init=z,

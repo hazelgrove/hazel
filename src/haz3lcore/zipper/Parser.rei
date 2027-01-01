@@ -20,6 +20,7 @@ let to_zipper:
   (
     ~recover_quotes: bool=?,
     ~root: Sort.t,
+    ~spans: ref(SourceSpans.t)=?,
     ~loading: bool=?,
     ~was: Zipper.t=?,
     ~zipper_init: Zipper.t=?,
