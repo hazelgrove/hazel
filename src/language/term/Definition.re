@@ -1019,7 +1019,7 @@ and arguments
            entries. */
         | _ => None
         }
-      | _ => None
+      | (None, Nothing | Members(_) | Result(_) | Elements(_)) => None
       };
     switch (found, project) {
     | (None, Some(f)) => Option.map(TupleEntry.known_label_name(e), ~f)
