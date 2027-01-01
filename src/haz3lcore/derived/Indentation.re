@@ -135,9 +135,9 @@ let split_trailing_linebreak = (seg: Segment.t): (Segment.t, Segment.t) =>
  * its `(` was deleted, or a leftover middle shard such as `then`, `else` or
  * `in` after its opener was deleted) is backwards-incomplete: it does not open
  * a block, so what follows it must not become its child. */
-let rec shallow_complete_segment' =
-        (~completed: ref(list(Id.t)), seg: Segment.t): Segment.t => {
-  let rec go = (acc, seg: Segment.t): Segment.t =>
+let shallow_complete_segment' =
+    (~completed: ref(list(Id.t)), seg: Segment.t): Segment.t => {
+  let rec go = (~seek_rule, acc, seg: Segment.t): Segment.t =>
     switch (seg) {
     | [] => List.rev(acc)
     /* Missing middle shards (e.g. `let x in`) don't open a new child,
@@ -150,15 +150,20 @@ let rec shallow_complete_segment' =
           && t.sort != Mod
           && t.sort != Sig =>
       completed := [t.id, ...completed^];
+      /* Once split_at_rule has found the boundary, no nested opener
+         can encounter a rule before it, unless it opens a new case.
+         Scanning each nested suffix again would be quadratic. */
+      let is_case = Tile.is_case(t);
       let (child, after) =
-        Tile.is_case(t) ? (rest, []) : split_at_rule(rest);
+        seek_rule && !is_case ? split_at_rule(rest) : (rest, []);
+      let child = go(~seek_rule=is_case, [], child);
       go(
+        ~seek_rule,
         [
           Piece.Tile({
             ...t,
             shards: List.range(0, Tile.arity(t)),
-            children:
-              t.children @ [shallow_complete_segment'(~completed, child)],
+            children: t.children @ [child],
             /* Note: Potentially wrong number of children */
           }),
           ...acc,
@@ -166,9 +171,9 @@ let rec shallow_complete_segment' =
         after,
       );
     | [(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p, ...rest] =>
-      go([p, ...acc], rest)
+      go(~seek_rule, [p, ...acc], rest)
     };
-  go([], seg);
+  go(~seek_rule=true, [], seg);
 };
 
 let shallow_complete_segment = (seg: Segment.t): Segment.t =>
