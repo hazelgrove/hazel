@@ -49,10 +49,29 @@ let extend = (origin, last, token, previous) =>
 let start = (spans: ref(t)) => {
   spans := empty;
   let point = ref(Point.zero);
-  (~gap="", ~id=?, token) => {
+  (~gap="", ~id=?, ~replaces=?, token) => {
     let origin = advance(point^, gap);
     let last = advance(origin, token);
     point := last;
+    let origin =
+      switch (replaces) {
+      | Some((old_id, prefix)) =>
+        let start: Point.t = {
+          row: origin.row,
+          col: origin.col - Token.columns(prefix),
+        };
+        /* Drop the replaced token's span when it belonged solely to this
+           prefix (e.g. an unclosed `let` becoming `lett`), not when an
+           earlier shard still carries that id (e.g. `let x = 1 input`). */
+        switch (find(old_id, spans^)) {
+        | Some(old) when Point.equal(old.origin, start) =>
+          spans := Id.Map.remove(spans^, old_id)
+        | Some(_)
+        | None => ()
+        };
+        start;
+      | None => origin
+      };
     Option.iter(id, ~f=id =>
       spans := Id.Map.change(spans^, id, ~f=extend(origin, last, token))
     );

@@ -162,3 +162,20 @@ A mark on a projector spans the invocation itself.
     --> -:1:28
   1 | type A = Int in type T = + ^^fold(A) + B in 1
     |                            ^^^^^^^^^
+
+A name typed through a keyword prefix during recovery starts at its first
+character, whether the prefix stood alone or closed an outer form.
+
+  $ printf 'letter;#' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep -E ' --> |^1 \||\^$' errors
+    --> -:1:1
+  1 | letter;#
+    | ^^^^^^
+
+  $ printf 'let x = 1 input;#' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep -E ' --> |^1 \||\^$' errors
+    --> -:1:11
+  1 | let x = 1 input;#
+    |           ^^^^^

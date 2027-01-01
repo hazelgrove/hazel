@@ -632,28 +632,50 @@ let read =
     );
   /* A refractor's ')' belongs to no adjacent piece. A hole inserted just
      before a token has a position but consumes no input. */
-  let record_keys = (~closes_trigger, keys, next: Zipper.t) =>
+  let record_keys = (~before: Zipper.t, ~closes_trigger, keys, next: Zipper.t) =>
     Option.iter(
       record,
       ~f=write => {
+        let written = String.concat(keys);
         let side: Util.Direction.t =
           switch (next.caret) {
           | Outer => Left
           | Inner(_) => Right
           };
-        let id =
+        let (id, replaces) =
           if (closes_trigger) {
-            Option.map(projector^, ~f=fst);
+            (Option.map(projector^, ~f=fst), None);
           } else {
-            let+ (piece, before) = Relatives.pop(side, next.relatives);
-            switch (Siblings.neighbor(Left, before.siblings)) {
-            | Some(Grout(g)) => write(~id=g.id, "")
-            | Some(Tile(_) | Secondary(_) | Projector(_))
-            | None => ()
+            switch (Relatives.pop(side, next.relatives)) {
+            | None => (None, None)
+            | Some((piece, left_of)) =>
+              switch (Siblings.neighbor(Left, left_of.siblings)) {
+              | Some(Grout(g)) => write(~id=g.id, "")
+              | Some(Tile(_) | Secondary(_) | Projector(_))
+              | None => ()
+              };
+              let new_id = Piece.id(piece);
+              let replaces =
+                switch (side, Zipper.generalized_neighbor(Left, before)) {
+                | (Left, Some(old)) =>
+                  if (Util.Id.equal(Piece.id(old), new_id)) {
+                    None;
+                  } else {
+                    switch (Piece.token_of(old), Piece.token_of(piece)) {
+                    | (Some(old_tok), Some(new_tok))
+                        when String.equal(new_tok, old_tok ++ written) =>
+                      Some((Piece.id(old), old_tok))
+                    | (Some(_), Some(_) | None)
+                    | (None, Some(_) | None) => None
+                    };
+                  }
+                | (Left, None)
+                | (Right, Some(_) | None) => None
+                };
+              (Some(new_id), replaces);
             };
-            Piece.id(piece);
           };
-        write(~id?, String.concat(keys));
+        write(~id?, ~replaces?, written);
         Option.iter(
           Option.both(spans, projector^), ~f=((spans, (trigger, wrapper))) =>
           SourceSpans.materialize(spans, trigger, wrapper)
@@ -697,7 +719,7 @@ let read =
         | ([_, ..._] as closed, cuts) =>
           go(~last, settled, cuts, chars, put_back(z, closed), cs)
         | ([], _) =>
-          record_keys(~closes_trigger, keys, next);
+          record_keys(~before=z, ~closes_trigger, keys, next);
           let chars = chars + List.length(keys);
           let last = last_key;
           let split =

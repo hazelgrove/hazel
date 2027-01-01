@@ -832,6 +832,40 @@ let tests = (
         };
       },
     ),
+    test_case(
+      "recovered keyword-prefix names span from their first character",
+      `Quick,
+      () => {
+        let check_span = (text, name, start, stop) => {
+          let spans = ref(SourceSpans.empty);
+          let z =
+            MarkerParse.of_text(~spans, ~root=Exp, text) |> Option.value_exn;
+          let expected =
+            Some(
+              Measured.{
+                origin: Util.Point.mk(~row=0, ~col=start),
+                last: Util.Point.mk(~row=0, ~col=stop),
+              },
+            );
+          let matches =
+            EditingPrelude.find_tiles(
+              t =>
+                Option.exists(Tile.single_token(t), ~f=String.equal(name)),
+              Zipper.zip(z),
+            )
+            |> List.map(~f=(t: Tile.t) => SourceSpans.find(t.id, spans^));
+          check(
+            bool,
+            text ++ ": span of " ++ name,
+            true,
+            matches == [expected],
+          );
+        };
+        check_span("letter;#", "letter", 0, 6);
+        check_span("typewriter;#", "typewriter", 0, 10);
+        check_span("let x = 1 input;#", "input", 10, 15);
+      },
+    ),
   ]
   @ reads_what_is_written
   @ written_spans,
