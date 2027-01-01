@@ -249,11 +249,8 @@ let rec argument = (ctx: Ctx.t, input, x) => {
      body. Every other argument must itself be checked for lifting. */
   | _ =>
     let lift =
-      switch (
-        LabeledTupleStaticsHelpers.sole_labeled_field(ctx, input),
-        term,
-      ) {
-      | (Some((field, name, ty)), _) =>
+      switch (LabeledTupleStaticsHelpers.sole_labeled_field(ctx, input)) {
+      | Some((field, name, ty)) =>
         let supplied =
           switch (term) {
           | Prod(es) => Some(es)
@@ -277,7 +274,7 @@ let rec argument = (ctx: Ctx.t, input, x) => {
         | Some(_) => Some((name, ty))
         | None => None
         };
-      | _ => None
+      | None => None
       };
     switch (lift) {
     | Some((name, ty)) =>
