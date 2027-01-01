@@ -187,6 +187,9 @@ let under_value = (scope: scope, x, domain) => {
   paths: ObjectTable.create(),
 };
 
+let bound_path = (scope: scope, depth): path =>
+  This(Some(scope.depth - depth - 1));
+
 let under_params = (scope, tp) => {
   let binders = TPat.binders_of(tp);
   {
@@ -242,13 +245,14 @@ and form = (scope, ty: Typ.t): form => {
   | Atom(c) => Atom(c)
   | DrvQuoteTy(s) => DrvQuoteTy(s)
   | Label(l) => Label(l)
+  | Var(x) when phys_equal(scope, nowhere) => Name(x)
   | Var(x) =>
     switch (Ctx.TyVarMap.find(scope.names, x)) {
     | Some((depth, A_param(i))) => Param(scope.depth - depth - 1, i)
     | Some((depth, A_definition(d))) => Again(scope.depth - depth, d)
     /* A returned member may be the entire argument. Read its root
        in the same scope as the root of a longer path. */
-    | Some((_, A_value)) => Type_of(Option.value_exn(path(scope, ty)))
+    | Some((depth, A_value)) => Type_of(bound_path(scope, depth))
     | None => Name(x)
     }
   | List(ty) => List(here(ty))
@@ -431,7 +435,7 @@ and path_form = (scope, ty: Typ.t): option(path) => {
   | Projector(_, ty) => here(ty)
   | Var(x) =>
     switch (Ctx.TyVarMap.find(scope.names, x)) {
-    | Some((depth, A_value)) => Some(This(Some(scope.depth - depth - 1)))
+    | Some((depth, A_value)) => Some(bound_path(scope, depth))
     | _ => Some(Root(x))
     }
   | TypeMember({ up, root: ValueRoot(name) }) =>

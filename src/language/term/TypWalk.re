@@ -412,6 +412,18 @@ let free_vars_by =
     List.filter(xs, ~f=x => !List.mem(names, var_of(x), ~equal=TyVar.equal));
   let union = (xs, ys) =>
     List.is_empty(ys) ? xs : xs @ without(List.map(xs, ~f=var_of), ys);
+  let distinct = several => {
+    let seen = Hash_set.create((module TyVar));
+    List.concat_map(
+      several,
+      ~f=
+        List.filter(~f=x => {
+          let is_new = !Hash_set.mem(seen, var_of(x));
+          Hash_set.add(seen, var_of(x));
+          is_new;
+        }),
+    );
+  };
   let rec of_parts = (ty: t): list('x) =>
     of_types(types_only ? types_in(ty) : parts(ty))
   and of_types = (tys: list(t)): list('x) =>
@@ -420,17 +432,7 @@ let free_vars_by =
     ) {
     | [] => []
     | [xs] => xs
-    | several =>
-      let seen = Hash_set.create((module TyVar));
-      List.concat_map(
-        several,
-        ~f=
-          List.filter(~f=x => {
-            let is_new = !Hash_set.mem(seen, var_of(x));
-            Hash_set.add(seen, var_of(x));
-            is_new;
-          }),
-      );
+    | several => distinct(several)
     }
   and free = (ty: t): list('x) =>
     switch (IdTagged.names(ty)) {
@@ -463,12 +465,24 @@ let free_vars_by =
         without(TPat.tyvars_of(tp), of_parts(ty))
       )
     | Arrow(domain, result) =>
-      ObjectTable.find_or_add(table, ty, () =>
-        switch (parameter(domain)) {
-        | None => of_parts(ty)
-        | Some((x, _, input)) =>
-          union(free(input), without([x], free(result)))
-        }
+      ObjectTable.find_or_add(
+        table,
+        ty,
+        () => {
+          let (xs, ys) =
+            switch (parameter(domain)) {
+            | None => (free(domain), free(result))
+            | Some((x, _, input)) => (
+                free(input),
+                without([x], free(result)),
+              )
+            };
+          switch (xs, ys) {
+          | ([], names)
+          | (names, []) => names
+          | _ => distinct([xs, ys])
+          };
+        },
       )
     | Prod(_)
     | Sum(_)

@@ -1759,9 +1759,9 @@ let inside_of = (at, env) => [
   Self(at_root(The(New(0)), lazy(Some(at)))),
   ...env,
 ];
-/* What the types are made of that the head of [at] has, under its binder, at new types
-   or in the signature that it is. */
-let under = (s, ~at as _, body: Part.t, env) => {
+/* Read a body at fresh types or at a fresh path with the type
+   recorded by the enclosing signature or arrow. */
+let under = (s, body: Part.t, env) => {
   let env =
     switch (body.around) {
     | [Params(xs), ..._] => [
@@ -1812,7 +1812,7 @@ let types_in_path = (p: path): list(value) => {
    that its paths are made with. */
 let is_in_tree =
     (~look, ~is_open, ~in_paths, ~is_here: head => bool, s, v): bool => {
-  let says = ((), { head, at, _ }: seen) =>
+  let says = ((), { head, _ }: seen) =>
     if (is_here(head)) {
       [Here()];
     } else {
@@ -1822,7 +1822,7 @@ let is_in_tree =
         ~f=
           fun
           | Value(v) => [part(v)]
-          | Under(body, env) => [part(under(s, ~at, body, env))]
+          | Under(body, env) => [part(under(s, body, env))]
           | In_a_path(v) => in_paths ? [part(v)] : []
           | An_argument(p) =>
             in_paths ? List.map(types_in_path(p), ~f=part) : []
@@ -2320,10 +2320,9 @@ let obstacle = s => {
     | Arrow(_)
     | Poly(_) when !Poly.equal(asked, `Equation) => [Here(A_function(at))]
     | Arrow(a, Independent(b)) => all([a, b])
-    | Arrow(a, At_argument(body, env)) =>
-      all([a, under(s, ~at, body, env)])
+    | Arrow(a, At_argument(body, env)) => all([a, under(s, body, env)])
     | Poly(_, body, env)
-    | Abs(_, body, env) => all([under(s, ~at, body, env)])
+    | Abs(_, body, env) => all([under(s, body, env)])
     | List(v) => all([v])
     | Prod(tuple) => all(entries(tuple))
     | Sum(ctrs) =>
@@ -2419,11 +2418,11 @@ let labels_end = (s, v): bool => {
    `poly` whose body is. The least set: `type F = poly a -> F` is none, and
    `type F(b) = poly a -> F([b])`, which grows, is none either. */
 let is_function = (s, v): bool => {
-  let says = ((), { head, at, _ }: seen) =>
+  let says = ((), { head, _ }: seen) =>
     switch (head) {
     | Unknown(_)
     | Arrow(_) => [Here()]
-    | Poly(_, body, env) => [In(None, (), under(s, ~at, body, env))]
+    | Poly(_, body, env) => [In(None, (), under(s, body, env))]
     /* No other type is applied to a value. */
     | _ => []
     };
