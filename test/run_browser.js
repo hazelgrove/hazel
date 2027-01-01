@@ -1,6 +1,6 @@
 // Shared browser-test helpers (Chromium launch, platform shortcut modifier)
 // and runner for `make test-browser`: serves the release build on a free
-// loopback port and runs test/layout_browser.js and test/fold_browser.js.
+// loopback port and runs the selected browser suites.
 "use strict";
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -96,7 +96,7 @@ function serveDir(dir) {
   });
   return new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
+    server.listen(Number(process.env.STEVEDORE_PORTS?.split("-")[0] || 0), "127.0.0.1", () => {
       const { port } = server.address();
       resolve({
         server,
@@ -130,20 +130,22 @@ function runScript(scriptPath, args) {
 function selectSuites(args, url) {
   const layoutParts = new Set(require("./layout_browser.js").PARTS.map(p => p.name));
   const foldParts = new Set(require("./fold_browser.js").PARTS.map(p => p.name));
+  const random = {name: "test/browser_steps.js", path: path.join(__dirname, "browser_steps.js"), args: [url]};
   if (args.includes("--list")) {
-    console.log([...layoutParts, ...foldParts].join("\n"));
+    console.log([...layoutParts, ...foldParts, "random"].join("\n"));
     return null;
   }
   if (!args.length) {
     return [
       {name: "test/layout_browser.js", path: path.join(__dirname, "layout_browser.js"), args: [url]},
       {name: "test/fold_browser.js", path: path.join(__dirname, "fold_browser.js"), args: []},
+      random,
     ];
   }
-  const unknown = args.filter(a => !layoutParts.has(a) && !foldParts.has(a));
+  const unknown = args.filter(a => a !== "random" && !layoutParts.has(a) && !foldParts.has(a));
   if (unknown.length) {
     throw new Error("Unknown part(s): " + unknown.join(", ") +
-      ". Available: " + [...layoutParts, ...foldParts].join(", "));
+      ". Available: " + [...layoutParts, ...foldParts, "random"].join(", "));
   }
   const suites = [];
   const chosenLayout = args.filter(a => layoutParts.has(a));
@@ -162,6 +164,7 @@ function selectSuites(args, url) {
       args: chosenFold,
     });
   }
+  if (args.includes("random")) suites.push(random);
   return suites;
 }
 

@@ -103,12 +103,12 @@ test-quick:
 test-perf:
 	dune build @test-perf --profile dev
 
-# Headless Chromium tests (test/layout_browser.js, test/fold_browser.js)
+# Headless Chromium tests, including the random browser laws,
 # against a release build served on a free loopback port. Uses $CHROMIUM if
 # set, otherwise the pinned browser installed by playwright-core.
 test-browser:
-	dune build src --profile release
-	node test/run_browser.js
+	dune build src test/browser_programs.bc.js --profile release
+	node test/run_browser.js $(BROWSER_PARTS)
 
 watch-test:
 	dune build @ocaml-index @fmt @runtest @default --profile dev --auto-promote --watch

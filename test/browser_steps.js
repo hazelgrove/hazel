@@ -1,0 +1,201 @@
+"use strict";
+const {execFileSync} = require("node:child_process");
+const {launchBrowser, shortcut} = require("./run_browser");
+const {laws} = require("./browser_laws");
+const shrink = require("./browser_shrink");
+const url = process.argv[2];
+const seed = Number(process.env.BROWSER_SEED ?? 4197);
+const count = Number(process.env.BROWSER_COUNT ?? 48);
+
+function sequence(source, index) {
+  let state = (seed + Math.imul(index, 2654435769)) >>> 0;
+  const below = n => {
+    state = (Math.imul(1664525, state) + 1013904223) >>> 0;
+    return Math.floor(state / 2 ** 32 * n);
+  };
+  const pick = xs => xs[below(xs.length)];
+  const size = () => [620 + below(600), 300 + below(460)];
+  const viewport = size();
+  const view = () => pick([{wheel: below(600) - 250}, {resize: size()}, {click: below(50)}]);
+  const times = f => Array.from({length: 2 + below(5)}, f);
+  switch (below(8)) {
+    case 0: return {viewport, exercise: 1 + below(4), steps: times(view)};
+    case 1: return {viewport, documentation: below(12),
+      steps: times(() => below(3) ? view() : {slide: below(12)})};
+  }
+  const keys = ["1", "x", "Space", "Enter", "Backspace", "Delete", "ArrowLeft", "ArrowDown",
+    "Shift+ArrowLeft", "Shift+ArrowRight", "Alt+f", ...["z","Shift+z","x","c","v"].map(shortcut)];
+  const step = () => ({...pick([view(), {drag: [below(30), below(30)]},
+    {key: pick(keys)}, {key: pick(keys)}, {key: pick(keys)}]), pause: below(4) === 0});
+  return {viewport, source, steps: times(step)};
+}
+
+const frames = page => page.evaluate(() => new Promise(done =>
+  requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+
+async function settle(page) {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    // Bonsai queues layout during rAF. Read after ResizeObserver has drained
+    // it, in the task immediately following each paint.
+    const channel = new MessageChannel();
+    const painted = () => new Promise(done => {
+      channel.port1.onmessage = done;
+      requestAnimationFrame(() => channel.port2.postMessage(null));
+    });
+    const deadline = performance.now() + 30000;
+    for (let quiet = 0; quiet < 2;) {
+      await painted();
+      if (performance.now() > deadline) throw Error("Page did not settle");
+      const moving = document.getAnimations().some(a =>
+        a.playState === "running" && Number.isFinite(a.effect.getComputedTiming().endTime));
+      quiet = window.hazelBusy() || moving ? 0 : quiet + 1;
+    }
+    channel.port1.close();
+    channel.port2.close();
+  });
+}
+
+async function mode(page, value) {
+  await page.selectOption(".mode-name select", value);
+  await page.focus("#page");
+  await frames(page);
+}
+
+async function slide(page, index) {
+  await page.selectOption("#slide-navigation select", {index});
+  await page.focus("#page");
+  await frames(page);
+}
+
+async function start(page, example) {
+  const [width, height] = example.viewport;
+  await page.setViewportSize({width, height});
+  if (example.exercise) {
+    await mode(page, "Exercises");
+    await settle(page);
+    const nav = page.locator("#slide-navigation");
+    let at = parseInt(await nav.innerText());
+    if (!Number.isInteger(at)) throw Error("Missing exercise number");
+    while (at !== example.exercise) {
+      const forward = at < example.exercise;
+      await nav.locator(".icon").nth(forward ? -1 : 0).click();
+      await settle(page);
+      at += forward ? 1 : -1;
+      if (parseInt(await nav.innerText()) !== at) throw Error("Exercise did not change");
+    }
+  } else if (example.documentation !== undefined) {
+    await mode(page, "Documentation");
+    await slide(page, example.documentation);
+  } else {
+    await mode(page, "Scratch");
+    await page.locator("#main .code-editor").first().click({position: {x: 50, y: 10}});
+    await frames(page);
+    await page.keyboard.press(shortcut("a"));
+    await frames(page);
+    await page.evaluate(s => navigator.clipboard.writeText(s), example.source);
+    await page.keyboard.press(shortcut("v"));
+  }
+  await settle(page);
+}
+
+async function point(page, index) {
+  const tokens = page.locator("#main .code-editor:not(.drops-edits) .code-text .token");
+  const n = await tokens.count();
+  const el = n ? tokens.nth(index % n) : page.locator("#main .code-editor").first();
+  await el.scrollIntoViewIfNeeded();
+  const r = await el.boundingBox();
+  return [r.x + r.width / 2, r.y + r.height / 2];
+}
+
+async function perform(page, step) {
+  if (step.key) await page.keyboard.press(step.key);
+  if (step.click !== undefined) await page.mouse.click(...await point(page, step.click));
+  if (step.drag) {
+    await page.mouse.move(...await point(page, step.drag[0]));
+    await page.mouse.down();
+    await page.mouse.move(...await point(page, step.drag[1]), {steps: 3});
+    await page.mouse.up();
+  }
+  if (step.slide !== undefined) await slide(page, step.slide);
+  if (step.resize) await page.setViewportSize({width: step.resize[0], height: step.resize[1]});
+  if (step.wheel !== undefined) {
+    await page.mouse.move(120, 180);
+    await page.mouse.wheel(0, step.wheel);
+  }
+  if (step.pause) await settle(page);
+}
+
+async function run(page, example) {
+  try {
+    await start(page, example);
+    for (const step of example.steps) await perform(page, step);
+    await settle(page);
+    await laws(page, async () => {
+      // Editors.SwitchMode loads the saved program through Store.load just
+      // as boot does, with new statics and a new worker request.
+      const current = await page.inputValue(".mode-name select");
+      await mode(page, "Tutorial");
+      await settle(page);
+      await mode(page, current);
+      await settle(page);
+    });
+  } catch (e) {
+    return e.property ? e : {property: "driver", actual: e.stack};
+  }
+}
+
+async function open(browser) {
+  const page = await browser.newPage({permissions: ["clipboard-read", "clipboard-write"]});
+  page.setDefaultTimeout(30000);
+  await page.addInitScript(() => {window.__hazelBrowserTest = true});
+  await page.goto(url);
+  await page.waitForSelector("#page");
+  await settle(page);
+  return page;
+}
+
+function examples() {
+  if (!Number.isSafeInteger(seed) || !Number.isSafeInteger(count) || count < 1)
+    throw Error("Expected integer BROWSER_SEED and positive BROWSER_COUNT");
+  if (process.env.BROWSER_REPLAY) return [JSON.parse(process.env.BROWSER_REPLAY)];
+  const sources = execFileSync(process.execPath, ["--require", "./test/idb_stub.js",
+      "_build/default/test/browser_programs.bc.js", seed, count], {
+        encoding: "utf8", env: {...process.env, QCHECK_SEED: String(seed)}, maxBuffer: 64e6,
+      })
+    .trim().split("\n").filter(s => s.startsWith('"'));
+  if (sources.length !== count) throw Error("Missing generated programs");
+  return sources.map((s,i) => sequence(JSON.parse(s), i + 1));
+}
+
+async function main() {
+  console.log("BROWSER_SEED=" + seed);
+  const cases = examples();
+  const browser = await launchBrowser();
+  try {
+    const replay = async example => {
+      const page = await open(browser);
+      try { return await run(page, example); }
+      finally { await page.context().close(); }
+    };
+    const page = await open(browser);
+    for (const [i, example] of cases.entries()) {
+      if (process.env.BROWSER_TRACE) console.log(i+1, JSON.stringify(example));
+      const error = await run(page, example);
+      if (!error) continue;
+      console.error("FAIL", error.property, "sequence", i+1, JSON.stringify(example));
+      await page.context().close();
+      const {example:small, failure, unstable} = process.env.BROWSER_REPLAY || error.property === "driver"
+        ? {example, failure:error} : await shrink(example, error, replay);
+      if (unstable) console.error("Did not reproduce in a new page");
+      console.error("BROWSER_REPLAY='" + JSON.stringify(small).replaceAll("'", "'\\''") +
+        "' node test/run_browser.js random");
+      console.error(failure.property, JSON.stringify({actual:failure.actual, expected:failure.expected}));
+      process.exitCode = 1;
+      return;
+    }
+    console.log("PASS", cases.length, "sequences");
+  } finally { await browser.close(); }
+}
+
+main().catch(e => { console.error(e); process.exitCode = 1; });

@@ -1,0 +1,30 @@
+"use strict";
+
+// Delete contiguous groups, finishing with single deletions. Each trial starts
+// in a new context and must fail the same property, including on the final replay.
+async function shorten(value, fails) {
+  for (let n = value.length; n; n = Math.floor(n / 2)) {
+    for (let i = 0; i + n <= value.length;) {
+      const smaller = value.slice(0, i).concat(value.slice(i + n));
+      if (await fails(smaller)) value = smaller;
+      else i += n;
+    }
+  }
+  return value;
+}
+
+module.exports = async function shrink(original, failure, replay) {
+  const repeats = async example => (await replay(example))?.property === failure.property;
+  if (!await repeats(original)) return {example: original, failure, unstable: true};
+  const steps = await shorten(original.steps, steps => repeats({...original, steps}));
+  const example = {...original, steps};
+  if (example.source) {
+    const tokens = example.source.match(/\s+|\w+|./gu);
+    const smaller = await shorten(tokens, parts =>
+      parts.length && repeats({...example, source: parts.join("")}));
+    example.source = smaller.join("");
+  }
+  const last = await replay(example);
+  return last?.property === failure.property
+    ? {example, failure: last} : {example: original, failure, unstable: true};
+};
