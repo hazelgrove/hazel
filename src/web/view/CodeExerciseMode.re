@@ -442,7 +442,8 @@ module Update = {
             ids,
           );
         | (Some(_), Some(_))
-        | (None, _)
+        | (None, Some(_))
+        | (None, None)
         | (Some(_), None) => (map, [id, ...ids])
         }
       );
