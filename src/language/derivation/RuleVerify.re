@@ -742,7 +742,33 @@ let verify: (t, (Drv.Exp.t, list(Drv.Exp.t))) => res =
              && Option.is_none(all_partial_correct(res))) {
     res;
   } else {
-    let map = Map.map(matches, ~f=List.hd_exn);
+    /* In an annotated rule the annotation and the premise can supply
+       different parts of the binding type. They have already agreed
+       modulo blanks. Keep the source id for the editor. */
+    let representative = (group: list(specced)): specced => {
+      let first = List.hd_exn(group);
+      switch (first, List.tl_exn(group)) {
+      | ((spec, Typ(t)), [_, ..._] as rest) =>
+        let combined =
+          List.fold(rest, ~init=t, ~f=(t, (_, syntax)) =>
+            switch (syntax) {
+            | Typ(other) => Drv.Typ.fill(t, other)
+            | Exp(_)
+            | Pat(_)
+            | TPat(_) => raise(Unreachable)
+            }
+          );
+        (
+          spec,
+          Typ({
+            ...t,
+            term: combined.term,
+          }),
+        );
+      | ((_, Typ(_) | Exp(_) | Pat(_) | TPat(_)), _) => first
+      };
+    };
+    let map = Map.map(matches, ~f=representative);
     /* A partial match need not block a side condition. Missing syntax can
        leave symbols unbound, and only EqCtx can compare incomplete inputs. */
     let ready = (test: test) =>

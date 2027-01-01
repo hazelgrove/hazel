@@ -463,6 +463,22 @@ let test_blank_annotation = () => {
   );
   component(~holes=true, "(Num -> )", "( -> Bool)", "(Bool -> Bool)", `Wrong);
   component(~holes=true, "(Num -> )", "( -> Bool)", "(Num -> Num)", `Wrong);
+  /* In an annotated rule the two types match the same rule variable. */
+  let binding = (body, expected) => {
+    let conclusion =
+      parse_jdmt(~holes=true, "|- (let (x : (Num -> )) = p in 1) : Num");
+    let definition = parse_jdmt(~holes=true, "|- p : ( -> Bool)");
+    let premise = jdmt("[x : (" ++ body ++ ")] |- 1 : Num");
+    let result =
+      RuleVerify.verify(
+        RuleSpec.of_spec(T_LetAnn),
+        (conclusion, [definition, premise]),
+      );
+    check(bool, body, true, grade(result) == expected);
+  };
+  binding("Num -> Bool", `Partial);
+  binding("Bool -> Bool", `Wrong);
+  binding("Num -> Num", `Wrong);
   let single = step(S_Let, "(let (x : ) = 1 in x)", "1 => Num");
   single("[x : Num]", `Partial);
   single("[y : Num]", `Wrong);
