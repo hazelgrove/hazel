@@ -232,8 +232,28 @@ let tests = (
               true,
               Language.Pat.fast_equal(converted, pat),
             );
+            let roundtripped =
+              pat
+              |> Language.ProofHacks.pat_to_exp
+              |> Language.ProofHacks.exp_to_pat;
+            if (!String.contains(src, '_')) {
+              check(
+                Alcotest.bool,
+                src ++ " round-trips through pat_to_exp |> exp_to_pat",
+                true,
+                Language.Pat.fast_equal(roundtripped, pat),
+              );
+            };
           },
-        ["_", "(a=x, _)", "^^fold(x)", "Some((x, _))"],
+        [
+          "_",
+          "(a=x, _)",
+          "^^fold(x)",
+          "Some((x, _))",
+          "Nat.Z",
+          "Nat.S(n)",
+          "A.B.S(n)",
+        ],
       )
     ),
     test_case(
