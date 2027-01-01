@@ -114,11 +114,18 @@ y|},
    gets none from the type (2782/F108). */
 let label_tests = [
   test_case(
-    "lifting each element keeps its type under the new labels", `Quick, () =>
+    "reordering each element keeps its type under the new field order",
+    `Quick,
+    () =>
     parse_and_evaluate_test(
-      "[(a=(b=1))]:[(a=(b=Bool))]",
-      "let xs : ? = [1] in let ys : ? = xs : [(a=(b=?))] in ys : [(a=(b=Bool))]",
+      "[(a=true, b=1)]:[(a=Bool, b=Bool)]",
+      "let xs : ? = [(b=1, a=true)] in let ys : ? = xs : [(a=?, b=?)] in ys : [(a=Bool, b=Bool)]",
     )
+  ),
+  cast_case(
+    "a cast does not lift list elements into nested singleton labels",
+    ~expect="[1]:[(a=(b=Bool))]",
+    "let xs : ? = [1] in let ys : ? = xs : [(a=(b=?))] in ys : [(a=(b=Bool))]",
   ),
   cast_case(
     "a field cannot be added by lifting an absent element",
@@ -131,9 +138,14 @@ let label_tests = [
     "let v : ? = (x=1, 2) in let h = fun (p : (y=Int, Int)) -> p in h(v)",
   ),
   cast_case(
-    "a mismatched label stops the cast at the tuple inside the list",
-    ~expect="[(a=1, b=2):(a=Int, c=Int)]",
+    "a mismatched label stops the cast at a typed list",
+    ~expect="^^table([(a=1, b=2)]):[(a=Int, c=Int)]",
     "let v : ? = [(a=1, b=2)] in let h = fun (xs : [(a=Int, c=Int)]) -> xs in h(v)",
+  ),
+  cast_case(
+    "a mismatched label stops the cast at the tuple inside an untyped list",
+    ~expect="[(a=1, b=2):(a=Int, c=Int)]",
+    "let v : ? = [((a=1, b=2) : ?)] in let h = fun (xs : [(a=Int, c=Int)]) -> xs in h(v)",
   ),
   cast_case(
     "a cast to a tuple type with a different label fails",

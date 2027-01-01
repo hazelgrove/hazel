@@ -3588,8 +3588,7 @@ let under_names: Gen.t(under_names) = {
       bound_at(ty, value),
       pick([
         ("", Printf.sprintf("(fun (x : %s) -> x)(%s)", ty, value)),
-        /* The entries of a value of unknown type get no labels. */
-        ("", Printf.sprintf("((%s : ?) : %s)", within(labeled), ty)),
+        ("", Printf.sprintf("(%s : %s)", value, ty)),
       ]),
     ]);
   Gen.return({

@@ -1549,7 +1549,7 @@ let module_casts = () => {
     false,
     Exp.fresh(Module([pending])),
   );
-  /* A module containing a hole or guarded by a signature can still lift
+  /* A module containing a hole or guarded by a signature does not lift
      into a labeled singleton tuple (a=?). */
   let prod_a_hole =
     Typ.temp(
@@ -1562,7 +1562,7 @@ let module_casts = () => {
       ]),
     );
   let mod_with_hole = Exp.fresh(Module([Mod.fresh(EmptyHole)]));
-  check_cast(~steps=true, Exp.fresh(Asc(mod_with_hole, prod_a_hole)));
+  check_cast(~steps=false, Exp.fresh(Asc(mod_with_hole, prod_a_hole)));
   let guarded_mod =
     Exp.fresh(
       Asc(
@@ -1570,7 +1570,7 @@ let module_casts = () => {
         Typ.any_module,
       ),
     );
-  check_cast(~steps=true, Exp.fresh(Asc(guarded_mod, prod_a_hole)));
+  check_cast(~steps=false, Exp.fresh(Asc(guarded_mod, prod_a_hole)));
 };
 
 /* Hiding T forgets its definition, but a client still knows how many

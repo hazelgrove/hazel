@@ -1000,7 +1000,7 @@ let nested_comparison = ((left, right) as pair) => {
      );
 };
 
-/* A cast that moves or adds a field inside nonempty data agrees
+/* A cast that moves fields inside nonempty data agrees
    with constructing that data in the target shape. */
 let nested_fields = rs => {
   let rec inside = (depth, (value, ty, expected)) =>
@@ -1026,9 +1026,7 @@ let nested_fields = rs => {
     };
   inside(
     1 + below(3, rs),
-    below(2, rs) == 0
-      ? ("(a=1,b=true)", "(b=Bool,a=Int)", "(b=true,a=1)")
-      : ("1", "(x=Int)", "(x=1)"),
+    ("(a=1,b=true)", "(b=Bool,a=Int)", "(b=true,a=1)"),
   );
 };
 
@@ -1114,7 +1112,11 @@ let tests = (
   List.map(
     ~f=cast_result,
     [
-      ("[(a=1,(b=2))]", "([(a=1,2)] : ?) : [(?,(b=Int))]"),
+      ("[(a=1,2)] : [(?,(b=Int))]", "([(a=1,2)] : ?) : [(?,(b=Int))]"),
+      (
+        "[(a=1,(b=2,c=3))]",
+        "([(a=1,(c=3,b=2))] : ?) : [(?,(b=Int,c=Int))]",
+      ),
       ("[true] == []", "let x : ? = true in ([x] : ?) == (([] : [Int]) : ?)"),
       ("false", "[? : Int] == ([] : [Int])"),
       ("false", "([] : [Int]) == [? : Int]"),
@@ -1128,8 +1130,8 @@ let tests = (
       ("[] == []", "let x:[(?,{?})]=[]:[(Int,?)] in x==([]:[(Bool,?)]:?)"),
       ("[((b=2,a=1),3)]", "([((a=1,b=2),3)]:?):[((b=Int,a=Int),Int)]"),
       ("[[(b=2,a=1)]]", "([[(a=1,b=2)]]:?):[[(b=Int,a=Int)]]"),
-      ("[((x=1),true)]", "([(1,true)]:?):[((x=Int),Bool)]"),
-      ("[(a=(b=1))]", "([(a=1)]:?):[(a=(b=Int))]"),
+      ("[(1,true)] : [((x=Int),Bool)]", "([(1,true)]:?):[((x=Int),Bool)]"),
+      ("[(a=1)] : [(a=(b=Int))]", "([(a=1)]:?):[(a=(b=Int))]"),
       ("[(b=2,a=1)]", "([(a=1,b=2)]:?):[(b=Int,a=Int)]"),
       (
         "[(b=true,a=1)] : [(b=Int,a=Int)]",
@@ -1486,7 +1488,7 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
       law(
         ~quick=4,
         ~count=30,
-        "casts move and add fields inside lists and pairs",
+        "casts move fields inside lists and pairs",
         two_programs(nested_fields),
         gives_the_same(~same=Exp.fast_equal),
       ),

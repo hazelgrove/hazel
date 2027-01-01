@@ -314,15 +314,19 @@ let family = arg => {
    name tables turn over, including at cast sites. */
 let same_after_release = steps => {
   let site = Sig.fresh(EmptyHole);
-  let copy = () =>
+  let live =
     arrow(
       QCheck_Util.shared_typ(steps),
       t(Sig(Closed(ClosedSig.of_items([site])))),
     );
-  let live = copy();
   let keys = ty => (hash(ty), Option.value_exn(Typ.hash_for_cast(ty)));
   ignore(keys(live));
-  () => Poly.equal(keys(live), keys(copy()));
+  /* Typ.all_ids_temp allocates fresh nodes while keeping label and signature
+     hole sites, matching how elaboration copies a type across casts. */
+  () => {
+    let fresh = Typ.all_ids_temp(live);
+    !phys_equal(live, fresh) && Poly.equal(keys(live), keys(fresh));
+  };
 };
 
 /* Share one release across a batch of types. */

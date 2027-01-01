@@ -311,13 +311,28 @@ let one_label_too_many: Gen.t(misfit) = {
     );
   let (before, after) = List.split_n(entries, at);
   let tuple = es => "(" ++ String.concat(~sep=", ", es) ++ ")";
+  let missing =
+    if (labeled) {
+      "";
+    } else {
+      let names =
+        List.filter(expected, ~f=l =>
+          !String.equal(l, List.nth_exn(order, wrong))
+        );
+      Printf.sprintf(
+        "; missing %s %s",
+        List.length(names) == 1 ? "label" : "labels",
+        String.concat(~sep=", ", names),
+      );
+    };
   Gen.return({
     label,
     others: [
       Printf.sprintf(
-        "Expecting a tuple of %d elements but got %d elements",
+        "Expecting a tuple of %d elements but got %d elements%s",
         n,
         n + 1,
+        missing,
       ),
       "Expecting type Int but got inconsistent type String",
     ],
