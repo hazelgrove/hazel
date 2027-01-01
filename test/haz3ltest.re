@@ -153,6 +153,7 @@ let suites =
     @ Test_TyDi.tests
     @ [Test_Move.tests]
     @ [Test_UnusedWarnings.tests]
+    @ [Test_TypedGen.tests]
     @ Test_Indication.tests
     @ [Test_Arms.tests]
     @ Test_Autoprobe.tests
