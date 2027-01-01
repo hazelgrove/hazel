@@ -159,6 +159,35 @@ let span_law = {
   );
 };
 
+/* The open-span law allows separate visits. Here the source contains one
+   visit, even when a consumer embeds its result in another expression. */
+let consume_once = {
+  let programs = {
+    open QCheck.Gen;
+    let+ call = oneof_list(["h(1)", "1 |> h", "h(?)", "h(1 + 2)"])
+    and+ callee =
+      oneof_list(["?", "if ? then (fun n -> n) else (fun n -> 0)"])
+    and+ depth = int_range(1, 4)
+    and+ fields = bool;
+    let rec pass = (n, arg) =>
+      n == 0 ? arg : pass(n - 1, "g(" ++ arg ++ ")");
+    let value = pass(depth, "^^probe(" ++ call ++ ")");
+    "let h : Int -> Int = "
+    ++ callee
+    ++ " in let take = fun (x : Int, y : Int) -> y in "
+    ++ "let g : Int -> Int = take(0, _) in "
+    ++ (fields ? "to_lvs((a = " ++ value ++ ", b = 2))" : value);
+  };
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=48,
+    "Passing a probed result through partial calls preserves its one sample",
+    QCheck.make(~print=Fn.id, programs),
+    code =>
+    List.length(get_all_samples(code)) == 1
+  );
+};
+
 let tests = (
   "ObsTraceShadow",
   [
@@ -193,5 +222,6 @@ in [apply(fun a -> a + 1, 1), apply(fun a -> a * 2, 2)]|},
 in ^^probe(f(^^probe(f(1))))|},
     ),
   ]
-  @ span_law,
+  @ span_law
+  @ consume_once,
 );
