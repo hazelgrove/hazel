@@ -4865,6 +4865,8 @@ and uexp_to_info_map_core =
               ...t,
               term: Var(x),
             }
+          /* A spelling without a matching export would capture an unrelated
+             binding. */
           | _ => t
           };
         };
