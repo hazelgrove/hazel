@@ -1950,19 +1950,21 @@ let fast_typing_tests = {
   /* Statics know geo; then the binding is renamed and "e" typed
      after the "g", all before statics catch up. */
   let rename_geo = suffix => {
-    let move = (dir, m) =>
+    /* The moves after the rename are deferred, too: with no timer pending, a
+       normal step would let statics catch up. */
+    let move = (~statics_mode, dir, m) =>
       Fn.apply_n_times(
         ~n=String.length(" = 1 in g"),
-        step(~statics_mode=Normal, Perform(Move(Local(dir, ByChar)))),
+        step(~statics_mode, Perform(Move(Local(dir, ByChar)))),
         m,
       );
     mk_cws()
     |> type_fast("let geo = 1 in g")
     |> refresh_statics
-    |> move(Left)
+    |> move(~statics_mode=Normal, Left)
     |> step(~statics_mode=Defer, Perform(Destruct(Local(Left, ByChar))))
     |> type_fast(suffix)
-    |> move(Right)
+    |> move(~statics_mode=Defer, Right)
     |> type_fast("e");
   };
 
