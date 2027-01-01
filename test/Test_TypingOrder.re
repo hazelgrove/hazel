@@ -3007,6 +3007,8 @@ let kept_partners: list((example, (string, int))) = [
   (Edited("fun 1.2->[]", Key(4, Left)), ("->", 6)),
   /* The `->` waits for the `n`. */
   (Edited("fun q -> q", Key(3, Left)), ("->", 5)),
+  /* The `let` keeps its `=` when `o` is typed before it in a module. */
+  (Edited("{let x = 1}", Type(1, "o")), ("=", 8)),
 ];
 
 let kept_partners_case = ((example, (word, at))) => {
@@ -3068,6 +3070,8 @@ let finished_by = [
   ("let c = 1 in 2 )", [Type(0, "(")]),
   ("let x = 1 in y in z", [Type(8, "let y = ")]),
   ("()", [Wrap(1, 2, "(")]),
+  ("(", [Complete_all(1)]),
+  ("f()", [Wrap(2, 3, "(")]),
   ("f(f())", [Wrap(5, 6, "(")]),
   ("let x = 1 i)n x", [Key(12, Left)]),
   ("use 1 in 2", [Type(0, "pa")]),
