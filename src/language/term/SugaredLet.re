@@ -49,9 +49,9 @@ let value_params =
 
    For the nullary form `f()`, the parser tags the empty tuple with
    `IdTagged.IdTag.nullary_ap` so it can be distinguished from a 0-tuple
-   literal. We replace that annotation with a plain deterministic id
-   so each argument pattern is well-formed once it becomes a `Fun`
-   parameter. */
+   literal. Clear that lexeme while keeping the argument's own derived id
+   so it becomes an ordinary unit `Fun` parameter whose surface id stays
+   in the info map. */
 let match_inner_binder =
     (pat: TermBase.Pat.t): option((TermBase.Pat.t, list(parameter))) => {
   let rec go = (pat, args) =>
@@ -59,8 +59,13 @@ let match_inner_binder =
     | Ap(fn, arg) =>
       let arg =
         IdTagged.IdTag.is_nullary_ap(arg.annotation)
-          ? (Tuple([]): TermBase.Pat.term)
-            |> IdTagged.fresh_deterministic(IdTagged.rep_id(fn))
+          ? {
+            ...arg,
+            annotation: {
+              ...arg.annotation,
+              lexeme: None,
+            },
+          }
           : arg;
       go(fn, [Values(arg), ...args]);
     | TypeParams(fn, tp) => go(fn, [Types(tp), ...args])
