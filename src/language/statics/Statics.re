@@ -4940,7 +4940,7 @@ and uexp_to_info_map_core =
       let add_item =
           (~ctx, ~marks=[], ~ty, ~co_ctx, ~scope_co_ctx, item: Mod.t, m) =>
         add_info(
-          IdTagged.ids(item),
+          IdTagged.(own_ids(ids(item))),
           InfoMod({
             id: Mod.rep_id(item),
             user_term: item,
@@ -9435,7 +9435,7 @@ and mod_to_info_map =
     : (CoCtx.t, Any.t, Map.t) => {
   /* NOTE: This function is only used for module parts that are not properly positioned in modules.
      Properly positioned module parts are handled in the module cases of exp_to_info_map. */
-  let ids = IdTagged.ids(m_term);
+  let ids = IdTagged.(own_ids(ids(m_term)));
   let cls = Cls.Mod(Mod.cls_of_term(m_term.term));
   let add_mod_info = m =>
     add_info(
@@ -9808,7 +9808,7 @@ and mpat_to_info_map =
       | Var(_) => m
       };
     add_info(
-      IdTagged.ids(mp),
+      IdTagged.(own_ids(ids(mp))),
       InfoMPat({
         in_signature,
         id: IdTagged.rep_id(mp),

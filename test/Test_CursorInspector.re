@@ -1313,6 +1313,141 @@ let tests = (
         local("x");
       },
     ),
+    test_case(
+      "Copied module items and module patterns do not register their source site",
+      `Quick,
+      () => {
+        let id_testable = testable(Id.pp, Id.equal);
+        let statics = e =>
+          fst(
+            Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e),
+          );
+        /* Two evaluated copies of one module: ModVal items in Module (add_item). */
+        let evaluated =
+          Test_Evaluator_Prelude.(
+            evaluate(elaborate(parse_exp("let m = {let a = 1} in (m, m)")))
+          );
+        let m_eval = statics(evaluated);
+        let mod_vals =
+          switch (evaluated.term) {
+          | Tuple([
+              Unlabeled({ term: Module([m1]), _ }),
+              Unlabeled({ term: Module([m2]), _ }),
+            ]) => (
+              m1,
+              m2,
+            )
+          /* Input evaluates to a pair of single-item modules. */
+          | _ => fail("expected a pair of modules")
+          };
+        let (m1, m2) = mod_vals;
+        let place1 = Option.value_exn(IdTagged.place(m1));
+        let place2 = Option.value_exn(IdTagged.place(m2));
+        check(id_testable, "shared ModVal source", place1, place2);
+        check(
+          option(id_testable),
+          "first ModVal resolves to itself",
+          Some(Mod.rep_id(m1)),
+          Statics.Map.lookup(Mod.rep_id(m1), m_eval)
+          |> Option.map(~f=Info.id_of),
+        );
+        check(
+          option(id_testable),
+          "second ModVal resolves to itself",
+          Some(Mod.rep_id(m2)),
+          Statics.Map.lookup(Mod.rep_id(m2), m_eval)
+          |> Option.map(~f=Info.id_of),
+        );
+        check(
+          bool,
+          "ModVal source site is absent",
+          false,
+          Option.is_some(Statics.Map.lookup(place1, m_eval)),
+        );
+        /* Misplaced ModVal copy (mod_to_info_map). */
+        let loose =
+          Exp.replace_all_ids(
+            Exp.fresh(
+              MultiHole([
+                Mod(
+                  Mod.fresh(
+                    ModVal("a", Exp.fresh(Atom(Int(Bigint.one)))),
+                  ),
+                ),
+              ]),
+            ),
+          );
+        let m_loose = statics(loose);
+        let loose_mod =
+          switch (loose.term) {
+          | MultiHole([Mod(item)]) => item
+          /* Constructed MultiHole has one ModVal item; copying preserves it. */
+          | _ => fail("expected copied loose ModVal")
+          };
+        let loose_place = Option.value_exn(IdTagged.place(loose_mod));
+        check(
+          option(id_testable),
+          "loose ModVal resolves to itself",
+          Some(Mod.rep_id(loose_mod)),
+          Statics.Map.lookup(Mod.rep_id(loose_mod), m_loose)
+          |> Option.map(~f=Info.id_of),
+        );
+        check(
+          bool,
+          "loose ModVal source site is absent",
+          false,
+          Option.is_some(Statics.Map.lookup(loose_place, m_loose)),
+        );
+        /* Copied signature module name (mpat_to_info_map). */
+        let asc = AtOnce.exp("? : { module M : { let a : Int } }");
+        let copy1 = Exp.replace_all_ids(asc);
+        let copy2 = Exp.replace_all_ids(asc);
+        let pair = IdTagged.FreshGrammar.Exp.tuple([copy1, copy2]);
+        let m_sig = statics(pair);
+        let mpat_var = (e: Exp.t) =>
+          switch (e.term) {
+          | Asc(
+              _,
+              {
+                term:
+                  Sig(
+                    Open([
+                      { term: SigModule({ term: Asc(mp, _), _ }), _ },
+                    ]),
+                  ),
+                _,
+              },
+            ) => mp
+          /* Input parses to an ascription whose signature has one annotated module item. */
+          | _ => fail("expected signature module pattern")
+          };
+        let mp1 = mpat_var(copy1);
+        let mp2 = mpat_var(copy2);
+        let mp_place1 = Option.value_exn(IdTagged.place(mp1));
+        let mp_place2 = Option.value_exn(IdTagged.place(mp2));
+        check(id_testable, "shared MPat source", mp_place1, mp_place2);
+        check(
+          option(id_testable),
+          "first MPat resolves to itself",
+          Some(MPat.rep_id(mp1)),
+          Statics.Map.lookup(MPat.rep_id(mp1), m_sig)
+          |> Option.map(~f=Info.id_of),
+        );
+        check(
+          option(id_testable),
+          "second MPat resolves to itself",
+          Some(MPat.rep_id(mp2)),
+          Statics.Map.lookup(MPat.rep_id(mp2), m_sig)
+          |> Option.map(~f=Info.id_of),
+        );
+        check(
+          bool,
+          "MPat source site is absent",
+          false,
+          Option.is_some(Statics.Map.lookup(mp_place1, m_sig)),
+        );
+      },
+    ),
     theorem_name(~wrong=true, "3", "Invalid theorem name", 1),
     theorem_name(~wrong=true, "(a, b)", "Invalid theorem name", 4),
     theorem_name(~wrong=true, "Foo", "Invalid theorem name", 1),
