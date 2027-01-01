@@ -817,7 +817,7 @@ let tests = [
               check(
                 string,
                 "normalized pattern",
-                "case let x = 1 in\n  f(x) | (1, 2) => 3",
+                "case let x = 1 in\n  f(x)\n| (1, 2) => 3",
                 text(out),
               );
             },

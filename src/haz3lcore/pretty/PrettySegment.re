@@ -60,6 +60,7 @@ type doc =
   | HardBreak /* always a newline */
   | Cat(doc, doc) /* concatenation */
   | Nest(int, doc) /* increase indent by N for nested breaks */
+  | Deferred(Lazy.t(doc))
   | Group(doc); /* try flat first; if doesn't fit, use breaks */
 
 /* Indent unit (chars per nest level). Matches canonical-completion's
@@ -136,6 +137,7 @@ let flat_width = (doc: doc): int => {
   let rec go = (width, docs) =>
     switch (docs) {
     | [] => width
+    | [Deferred(d), ...rest] => go(width, [Lazy.force(d), ...rest])
     | [Empty | SoftBreak, ...rest] => go(width, rest)
     | [Piece(_, w), ...rest] => go(width + w, rest)
     | [Space | Break | HardBreak, ...rest] => go(width + 1, rest)
@@ -160,6 +162,8 @@ let rec fits = (remaining: int, cmds: list((mode, doc))): bool =>
     switch (cmds) {
     | [] => true
     | [(_, Empty), ...rest] => fits(remaining, rest)
+    | [(m, Deferred(d)), ...rest] =>
+      fits(remaining, [(m, Lazy.force(d)), ...rest])
     | [(_, Piece(_, w)), ...rest] => fits(remaining - w, rest)
     | [(_, Space), ...rest] => fits(remaining - 1, rest)
     | [(m, Cat(x, y)), ...rest] =>
@@ -205,6 +209,8 @@ let layout =
     switch (cmds) {
     | [] => List.rev(acc)
     | [(_, _, Empty), ...rest] => go(acc, col, rest)
+    | [(i, m, Deferred(d)), ...rest] =>
+      go(acc, col, [(i, m, Lazy.force(d)), ...rest])
     | [(_, _, Piece(p, w)), ...rest] =>
       go([OPiece(p), ...acc], col + w, rest)
     | [(_, _, Space), ...rest] => go([OSpace, ...acc], col + 1, rest)
@@ -802,6 +808,35 @@ and partitions_doc = (s: doc_context, child: Segment.t): doc => {
   };
 }
 
+/* As in #3959, a rule starts a line regardless of how the scrutinee
+   ends. An unfinished case has a bare opener in an existing partition. */
+and case_body_doc = (render, s, pieces) =>
+  switch (split_at_next_rule(pieces)) {
+  | ([], _) => render(s, pieces)
+  | (before, []) => Group(render(s, before))
+  | (before, rules) =>
+    /* A comment on its own line before the rule need not fit beside
+       the scrutinee. Keep same-line comments with the preceding token. */
+    let (gap, body) =
+      List.split_while(List.rev(before), ~f=Piece.is_secondary);
+    let (beside, own) =
+      List.split_while(List.rev(gap), ~f=p =>
+        !is_comment(p) || Id.Map.mem(s.trailing, Piece.id(p))
+      );
+    let head =
+      switch (body, own) {
+      | ([], _)
+      | (_, []) => Group(render(s, before))
+      | _ =>
+        cats([
+          Group(render(s, List.rev_append(body, beside))),
+          HardBreak,
+          render(s, own),
+        ])
+      };
+    cats([head, HardBreak, render(s, rules)]);
+  }
+
 /* On-demand tile decomposition: when segment_to_doc encounters a tile
    with children, decompose it into shards + child segments and build
    a doc that interleaves keyword doc nodes with child docs. This lets
@@ -844,6 +879,21 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
     | _ => Group(cats([Break, Group(segment_to_doc(s, rest))]))
     };
 
+  /* Ordinary and hanging delimiters share the same interior. Multiple
+     module items always get separate lines. Keep comma sequences vertical
+     when the delimiters break, but let a single entry fit independently. */
+  let delimited_body = (tile: Tile.t, body) => {
+    let { edge, soft_semis } = delimited_breaks(tile, body);
+    let inner = child_doc(with_soft_semis(s, soft_semis), body);
+    let content =
+      switch (inner) {
+      | Empty => Empty
+      | _ when !soft_semis || List.exists(body, ~f=Piece.is_comma) => inner
+      | _ => Group(inner)
+      };
+    (edge, content);
+  };
+
   /* Try hanging delimiter: when content is a single paren/bracket,
      keep the opener on the current line with SoftBreaks for content.
      Returns None if hanging doesn't apply. */
@@ -860,9 +910,7 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
       let close_s = Tile.to_piece(Tile.shard_of(dt, Tile.arity(dt) - 1));
       switch (Tile.contained_children(dt)) {
       | [(_, inner_child, _)] =>
-        /* Group so the hanging content goes flat when it fits */
-        let { edge, soft_semis } = delimited_breaks(dt, inner_child);
-        let inner = child_doc(with_soft_semis(s, soft_semis), inner_child);
+        let (edge, inner) = delimited_body(dt, inner_child);
         Some(
           Group(
             cats([
@@ -896,7 +944,7 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
       List.map(triples, ~f=((_, child, right)) =>
         cats([
           before,
-          Nest(indent_unit, child_doc(s, child)),
+          Nest(indent_unit, Group(child_doc(s, child))),
           after,
           piece_doc(Tile.to_piece(right)),
         ])
@@ -1070,8 +1118,7 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
   | Form.Compound(Parens | Ap | ListLit | ModBody) =>
     switch (triples) {
     | [(_, content_child, _)] =>
-      let { edge, soft_semis } = delimited_breaks(t, content_child);
-      let inner = child_doc(with_soft_semis(s, soft_semis), content_child);
+      let (edge, inner) = delimited_body(t, content_child);
       let delim_doc =
         switch (inner) {
         | Empty => cats([shard(0), shard(last_shard_idx)])
@@ -1115,18 +1162,7 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
   | Form.Compound(Case) =>
     switch (triples) {
     | [(_, body_child, _)] =>
-      /* A rule starts a line regardless of how the scrutinee ends. */
-      let inner =
-        switch (split_at_next_rule(body_child)) {
-        | (_, [])
-        | ([], _) => child_doc(s, body_child)
-        | (scrutinee, rules) =>
-          cats([
-            Group(child_doc(s, scrutinee)),
-            HardBreak,
-            child_doc(s, rules),
-          ])
-        };
+      let inner = case_body_doc(child_doc, s, body_child);
       let tile_doc =
         Group(
           cats([shard(0), Space, inner, Break, shard(last_shard_idx)]),
@@ -1162,7 +1198,7 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
   | Form.Compound(HintedTest) =>
     switch (triples) {
     | [(_, msg_child, _), (_, body_child, _)] =>
-      let msg = child_doc(s, msg_child);
+      let msg = Group(child_doc(s, msg_child));
       let inner = child_doc(s, body_child);
       let tile_doc =
         cats([
@@ -1188,7 +1224,7 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
   | _ when Tile.ends_with_end(t) =>
     switch (triples) {
     | [(_, body_child, _)] =>
-      let inner = child_doc(s, body_child);
+      let inner = Group(child_doc(s, body_child));
       let tile_doc =
         Group(
           cats([shard(0), Space, inner, Break, shard(last_shard_idx)]),
@@ -1312,11 +1348,14 @@ and split_at_semi_multi =
    and tail-call, so segment length (e.g. the long comma chains of large
    list/tuple values) doesn't grow the call stack under js_of_ocaml.
    seg_finish folds the accumulator back into the right-nested Cat spine
-   the naive recursion would have built. Branches that wrap the remainder
-   in Group (waterfall layout) still recurse, but their depth is bounded
-   by term nesting rather than segment length. */
+   the naive recursion would have built. A binding wraps the whole rest
+   of the program in a Group. Let fits and layout request that doc from
+   their command loops, sharing the result between them. */
 and segment_to_doc = (s: doc_context, pieces: list(Piece.t)): doc =>
-  seg_loop(s, [], pieces)
+  switch (pieces) {
+  | [] => Empty
+  | _ => Deferred(lazy(seg_loop(s, [], pieces)))
+  }
 
 /* Wrap accumulated prefix docs (reversed) around the terminal doc */
 and seg_finish = (acc_rev: list(doc), last: doc): doc =>
@@ -1329,12 +1368,24 @@ and after_comma = (s, acc_rev, item, comma, rest) => {
   let left = Cat(item, piece_with_comments(comma, comments));
   switch (rest) {
   | [] => seg_finish(acc_rev, left)
-  | _ => seg_loop(s, [Cat(left, Break), ...acc_rev], rest)
+  | _ when List.exists(rest, ~f=Piece.is_comma) =>
+    seg_loop(s, [Cat(left, Break), ...acc_rev], rest)
+  | _ =>
+    seg_finish(
+      acc_rev,
+      cats([left, Break, Group(segment_to_doc(s, rest))]),
+    )
   };
 }
 
 and seg_loop =
-    (s: doc_context, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
+    (
+      ~check_semi=true,
+      s: doc_context,
+      acc_rev: list(doc),
+      pieces: list(Piece.t),
+    )
+    : doc =>
   switch (pieces) {
   | [] => seg_finish(acc_rev, Empty)
   | [p] =>
@@ -1349,7 +1400,7 @@ and seg_loop =
      independent layout group, so hard breaks after later semis can't
      force it to explode. (Without this, the first tile's body-doc
      swallows the whole remaining item list.) */
-  | _ when Option.is_some(split_at_semi_multi(pieces)) =>
+  | _ when check_semi && Option.is_some(split_at_semi_multi(pieces)) =>
     let (item, semi, after) = Option.value_exn(split_at_semi_multi(pieces));
     seg_finish(
       acc_rev,
@@ -1495,20 +1546,20 @@ and seg_loop =
     switch (rest_after) {
     | [] => seg_finish(acc_rev, p_doc)
     | _ when is_comment(p) =>
-      /* a standalone comment owns its line */
-      seg_finish(
-        acc_rev,
-        cats([p_doc, HardBreak, Group(segment_to_doc(s, rest_after))]),
-      )
+      /* A comment cannot be an unfinished opener. Removing it cannot
+         expose a semicolon that the split above did not already see. */
+      let tail = seg_loop(~check_semi=false, s, [], rest_after);
+      seg_finish(acc_rev, cats([p_doc, HardBreak, Group(tail)]));
     | [next, ..._] when Piece.is_case_rule(next) =>
       seg_loop(s, [Cat(p_doc, HardBreak), ...acc_rev], rest_after)
     | [next, ..._] when is_right_convex(p) && is_paren_or_bracket(next) =>
       seg_loop(s, [p_doc, ...acc_rev], rest_after)
     | _ =>
-      seg_finish(
-        acc_rev,
-        cats([p_doc, following(p, segment_to_doc(s, rest_after))]),
-      )
+      let tail =
+        Segment.is_open_case(p)
+          ? case_body_doc(segment_to_doc, s, rest_after)
+          : segment_to_doc(s, rest_after);
+      seg_finish(acc_rev, Cat(p_doc, following(p, tail)));
     };
   }
 
@@ -1530,8 +1581,8 @@ and build_infix_chain_doc =
     let first_doc = Group(segment_to_doc(s, first));
     /* Fill mode for long non-comma chains (e.g. wide sum types): the
        all-or-nothing layout below would put one operand per line, so
-       instead pack greedily, hard-breaking between packed lines. Width
-       budget leaves room for indentation (re-derived downstream). */
+       instead pack greedily. Leave room for indentation when packing,
+       but use Break so a chain that fits in full can still go flat. */
     /* Fill only operator chains where breaking mid-chain reads well
        (sums, arithmetic, arrows); never split label = value, x : T,
        or comma sequences */
@@ -1572,10 +1623,7 @@ and build_infix_chain_doc =
             ((acc, line_w), (_, op_doc, _, operand_doc) as step) => {
               let step_w = step_width(step);
               line_w + step_w > budget
-                ? (
-                  cats([acc, HardBreak, op_doc, Space, operand_doc]),
-                  step_w,
-                )
+                ? (cats([acc, Break, op_doc, Space, operand_doc]), step_w)
                 : (
                   cats([acc, Space, op_doc, Space, operand_doc]),
                   line_w + step_w,
@@ -1651,31 +1699,38 @@ let keep_items = (s: doc_context, outputs: list(output)): list(output) => {
     | ONewline => None
     };
   let is_space = out => out == OSpace;
+  let primary = out =>
+    switch (out) {
+    | OPiece(p) => !Piece.is_secondary(p)
+    | OSpace
+    | ONewline => false
+    };
   let beside_comments = outputs =>
-    List.find(outputs, ~f=out =>
-      switch (out) {
-      | OPiece(p) => !Piece.is_secondary(p)
-      | OSpace
-      | ONewline => false
-      }
-    )
-    |> Option.bind(~f=hole);
-  let rec go = (acc, outputs) =>
+    List.find(outputs, ~f=primary) |> Option.bind(~f=hole);
+  /* All breaks in a run of comments and whitespace have the same
+     primary neighbours. Look them up only at the first break. */
+  let rec go = (acc, blocked, outputs) =>
     switch (outputs) {
     | [ONewline, ...rest] =>
       let (indent, next) = List.split_while(rest, ~f=is_space);
-      let starts_no_item =
-        beside_comments(acc) == Some(false)
-        || beside_comments(next) == Some(false)
-        /* The hole for a `;` stays on the line of the item before it. */
-        || Option.is_some(Option.bind(List.hd(next), ~f=hole));
-      starts_no_item
-        ? go([OSpace, ...List.drop_while(acc, ~f=is_space)], next)
-        : go(List.rev_append(indent, [ONewline, ...acc]), next);
-    | [out, ...rest] => go([out, ...acc], rest)
+      let blocked =
+        switch (blocked) {
+        | Some(b) => b
+        | None =>
+          beside_comments(acc) == Some(false)
+          || beside_comments(next) == Some(false)
+        };
+      /* The hole for a `;` stays on the line of the item before it. */
+      let acc =
+        blocked || Option.is_some(Option.bind(List.hd(next), ~f=hole))
+          ? [OSpace, ...List.drop_while(acc, ~f=is_space)]
+          : List.rev_append(indent, [ONewline, ...acc]);
+      go(acc, Some(blocked), next);
+    | [out, ...rest] =>
+      go([out, ...acc], primary(out) ? None : blocked, rest)
     | [] => List.rev(acc)
     };
-  go([], outputs);
+  Id.Map.is_empty(s.starts_item) ? outputs : go([], None, outputs);
 };
 
 /* === Main formatting === */

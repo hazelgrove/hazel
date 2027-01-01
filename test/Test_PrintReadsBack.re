@@ -204,7 +204,94 @@ module OfForms = {
     and+ rest = list_size(int_range(1, 3), next);
     [Written.Form(["of_prop", "end"], [start @ List.concat(rest)])];
   };
+  /* Leave out abbreviations, whose expansion would change the result. */
+  let operand_word = sort => {
+    let words =
+      switch (sort) {
+      | Sort.Drv(Exp) =>
+        Array.concat([
+          atoms(sort),
+          Array.filter(Written.atoms(Exp), ~f=Token.is_float),
+          [|"01"|],
+        ])
+      | Drv(Typ) => Array.append(atoms(sort), [|"1"|])
+      /* The extra words exercise integer and unit spellings and a float
+         in expression position. Every sort starts from its own atoms. */
+      | _ => atoms(sort)
+      };
+    let word =
+      words
+      |> Array.filter(~f=s => !String.is_prefix(s, ~prefix="$"))
+      |> oneof_array;
+    /* Only group words at a sort that has a parentheses form. */
+    Sort.equal(snd(Form.parens_form(sort)), sort)
+      ? oneof_weighted([(3, word), (1, map(w => "(" ++ w ++ ")", word))])
+      : word;
+  };
+
+  /* A stray sign, including the notation used only in rule explanations. */
+  let misplaced = {
+    let* (sort, keyword, before, sign, after) =
+      oneof_list([
+        (Sort.Drv(Exp), "of_alfa_exp", "[", "/", "] x"),
+        (Drv(Exp), "of_alfa_exp", "(", "===", ")"),
+        (Drv(Exp), "of_alfa_exp", "(", "/", ")"),
+        (Drv(Typ), "of_alfa_typ", "glb(", ",", ")"),
+        (Drv(Typ), "of_alfa_typ", "(", ",", ")"),
+        (Drv(Typ), "of_alfa_typ", "((", "/", "))"),
+        (Drv(Pat), "of_alfa_pat", "(", "/", ")"),
+        (Drv(TPat), "of_alfa_tpat", "", "/", ""),
+      ]);
+    let* words = list_size(int_range(2, 3), operand_word(sort));
+    let* nested = bool;
+    let* addend = oneof_list(["2", "01", "(2)", "(01)"]);
+    let+ context =
+      oneof_list([
+        ("(", ")*3"),
+        ("((", "))*3"),
+        ("(", ")+3"),
+        ("-(", ")"),
+        ("(", ")(x)"),
+        ("(", ").fst"),
+      ]);
+    let body = String.concat(~sep=sign, words);
+    let body =
+      switch (sort) {
+      | Drv(Exp) when nested =>
+        fst(context) ++ body ++ "+" ++ addend ++ snd(context)
+      | Drv(Typ) when nested => before ++ "(" ++ body ++ "),a" ++ after
+      /* Every template supplies its own delimiters. Only the nested
+         arithmetic and comma examples above replace or extend them. */
+      | _ => before ++ body ++ after
+      };
+    keyword ++ " " ++ body ++ " end";
+  };
+  /* Valid groups which evaluation can erase, unlike groups around a hole. */
+  let grouped_quotation = {
+    let typ = oneof_list(["Num", "Bool", "Unit"]);
+    let types = {
+      let* a = typ;
+      let* b = typ;
+      let* c = typ;
+      let+ sum = bool;
+      sum
+        ? Printf.sprintf("of_alfa_typ %s + (%s + %s) end", a, b, c)
+        : Printf.sprintf("of_alfa_typ (%s + (rec a -> %s)) * %s end", a, b, c);
+    };
+    let props = {
+      let* sign = oneof_list([":", "=>", "<="]);
+      let* t = typ;
+      let* op = oneof_list(["/\\", "\\/", "==>"]);
+      let+ left = bool;
+      let p = Printf.sprintf("(x %s %s)", sign, t);
+      let (l, r) = left ? (p, "A") : ("A", p);
+      Printf.sprintf("of_prop %s %s %s end", l, op, r);
+    };
+    oneof([Programs.grouped_sum, types, props]);
+  };
   let gen = run(Exp, 0);
+  let including_misplaced =
+    oneof_weighted([(19, gen), (1, map(token, misplaced))]);
 };
 
 /* A program as it was drawn: a term, or the text that somebody writes. */
@@ -229,13 +316,13 @@ let program = (drawn: drawn): option(Exp.t) =>
 
 /* From the table of forms, from the grammar of terms, and, for what stands where
    it belongs by chance, with any token anywhere */
-let drawn = (~size=?, ~fuel=?, ()) => {
+let drawn = (~forms=OfForms.gen, ~size=?, ~fuel=?, ()) => {
   let terms = QCheck_Util.arb_exp_full(~size?, ~fuel?, ());
   let term = QCheck.gen(terms);
   let gen =
     QCheck.Gen.(
       oneof_weighted([
-        (4, map(nodes => Text(nodes), OfForms.gen)),
+        (4, map(nodes => Text(nodes), forms)),
         (2, map(nodes => Text(nodes), OfForms.ungrouped)),
         (2, map(e => Term(e), term)),
         (1, map(nodes => Text(nodes), Written.gen)),
@@ -288,6 +375,188 @@ let law = {
   );
 };
 
+/* The editor reports a derivation error at a representative tile. */
+let marked = infos =>
+  List.exists(Statics.Map.error_ids(infos), ~f=id =>
+    switch (Statics.Map.lookup(id, infos)) {
+    | Some(InfoDrv(_)) => true
+    /* Only a derivation entry at this error id witnesses the law.
+       An absent entry or an error in a surrounding sort cannot. */
+    | _ => false
+    }
+  );
+
+/* An exact print recovers the typed text and its pieces. */
+let editor_keeps_text = (seg, e) =>
+  Test_RoundtripFuzz.Promise.exact_print_is_the_text(
+    seg,
+    Test_ExpToSegment.exp_to_segment_roundtrip(e),
+  );
+
+/* The result of a closed quotation keeps its non-space characters. */
+let result_keeps_text = (src, elab) => {
+  let result = Test_Evaluator_Prelude.evaluate(elab);
+  let display = ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on);
+  let letters = String.filter(~f=c => !Char.is_whitespace(c));
+  String.equal(
+    letters(src),
+    letters(ReadBack.shown_text(display, result)),
+  );
+};
+
+let check_quotation = (~malformed=true, src) => {
+  let seg = Test_RoundtripFuzz.typed(src);
+  let e = Test_RoundtripFuzz.program_of(seg);
+  let (infos, elab) = StandaloneProgram.statics_and_elab(e);
+  if (!Bool.equal(marked(infos), malformed)) {
+    QCheck.Test.fail_reportf("marked: %s", src);
+  };
+  if (!editor_keeps_text(seg, e)) {
+    QCheck.Test.fail_reportf("editor_keeps_text: %s", src);
+  };
+  result_keeps_text(src, elab)
+  || QCheck.Test.fail_reportf("result_keeps_text: %s", src);
+};
+
+let misplaced_law =
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=120,
+    "a stray operator in a quotation keeps its operands, sign and grouping",
+    QCheck.make(~print=Fn.id, OfForms.misplaced),
+    src =>
+    check_quotation(src)
+  );
+
+/* Reading a displayed quotation again gives an unmarked term with the
+   same evaluated tree, even when redundant parentheses have gone. */
+let result_reads_as_quotation = src => {
+  let read = text => {
+    let seg = Test_RoundtripFuzz.typed(text);
+    let (infos, elab) =
+      StandaloneProgram.statics_and_elab(Test_RoundtripFuzz.program_of(seg));
+    if (marked(infos)) {
+      QCheck.Test.fail_reportf("marked quotation: %s (from %s)", text, src);
+    };
+    Test_Evaluator_Prelude.evaluate(elab);
+  };
+  let result = read(src);
+  let display = ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on);
+  let shown = ReadBack.shown_text(display, result);
+  Printed.equal.exp(result, read(shown))
+  || QCheck.Test.fail_reportf(
+       "result_reads_as_quotation: %s became %s",
+       src,
+       shown,
+     );
+};
+
+let grouped_law =
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=120,
+    "a displayed quotation reads back as the same unmarked tree",
+    QCheck.make(~print=Fn.id, OfForms.grouped_quotation),
+    result_reads_as_quotation,
+  );
+
+/* A reader can recover the same tree with fewer parentheses. */
+let read_again_examples =
+  List.map(
+    [
+      "of_alfa_exp (1+(fun x -> x))+2 end",
+      "of_alfa_exp (-(if a then b else c))+1 end",
+      "of_alfa_typ (Num + (rec a -> Num)) * Bool end",
+      "of_alfa_typ (Num + Bool) * Num end",
+      "of_alfa_exp (L)(x) end",
+      "of_alfa_exp (R)(x) end",
+      "of_alfa_exp (roll)(x) end",
+      "of_alfa_exp (unroll)(x) end",
+      "of_alfa_exp L(roll(x)) end",
+      "of_ctx (A :: G) @ H end",
+      "of_ctx G @ (A :: H) end",
+      "of_ctx G @ (H @ I) end",
+      "of_alfa_exp ((let x = 1 in x),2) end",
+      "of_alfa_exp (1+(let x = 1 in x),2) end",
+      "of_ctx [(x : Num),A] end",
+      "of_ctx [A,(x : Num)] end",
+      "of_ctx [(x : Num), (y : Bool)] end",
+      "of_jdmt [(x : Num), (y : Bool)] |- (x : Num) end",
+    ],
+    ~f=src =>
+    Alcotest.test_case(src, `Quick, () =>
+      ignore(result_reads_as_quotation(src))
+    )
+  );
+
+let quotation_examples =
+  List.map(
+    [
+      (true, "of_alfa_exp (01)+1/x end"),
+      (true, "of_alfa_typ (Num -> Bool) -> (1/a) end"),
+      (false, "of_alfa_exp (1+fun x -> x)+2 end"),
+      (false, "of_alfa_exp 1*(2+3)+4 end"),
+      (false, "of_alfa_typ Num + (Bool + Num) end"),
+      (false, "of_prop (x : Num) /\\ A end"),
+      (false, "of_prop A /\\ (x : Num) end"),
+      (false, "of_prop (x => Num) \\/ A end"),
+      (false, "of_prop A ==> (x <= Num) end"),
+      (true, "of_alfa_exp 1.0 end"),
+      (true, "of_alfa_typ (a),b end"),
+      (true, "of_alfa_typ ((a,b),c) end"),
+      (true, "of_alfa_typ (a,(b,c)) end"),
+      (true, "of_alfa_typ 1/a end"),
+      (true, "of_alfa_exp 01/x end"),
+      (true, "of_alfa_exp (1/x+2)*3 end"),
+      (true, "of_alfa_exp (1/x+01)*3 end"),
+      (true, "of_alfa_exp 1/x+(01) end"),
+      (true, "of_alfa_typ (Num,Bool) -> (1) end"),
+      (true, "of_alfa_exp (-(1/x))+2 end"),
+      (true, "of_alfa_exp ((1/x+2))*3 end"),
+      (true, "of_alfa_exp (1/x+2)+3 end"),
+      (true, "of_alfa_exp -(1/x+2) end"),
+      (true, "of_alfa_exp (1/x+2)(x) end"),
+      (true, "of_alfa_exp (1/x+2).fst end"),
+      (false, "of_alfa_exp (1+2)*3 end"),
+      (false, "of_alfa_exp -(1+2) end"),
+      (false, "of_alfa_exp (1+2)(x) end"),
+      (false, "of_alfa_exp (1+2).fst end"),
+      (false, "of_alfa_exp (fun x -> x)(1) end"),
+      (false, "of_alfa_exp (-x)(1) end"),
+      (false, "of_alfa_typ (Num -> Bool) -> Num end"),
+      (false, "of_alfa_typ (Num * Bool) + Num end"),
+      (false, "of_prop (A \\/ B) /\\ C end"),
+      (false, "of_alfa_exp (if a then b else c)+1 end"),
+      (false, "of_alfa_typ (rec a -> Num) * Bool end"),
+      (false, "of_alfa_typ Num + (Bool * Num) end"),
+      (false, "of_prop (A ==> B) ==> C end"),
+      (true, "of_alfa_exp 3*(2+1/x) end"),
+      (false, "of_alfa_exp 1-(2-3) end"),
+    ],
+    ~f=((malformed, src)) =>
+    Alcotest.test_case(src, `Quick, () =>
+      ignore(check_quotation(~malformed, src))
+    )
+  );
+
+/* Typing remolds ! as a derivation prefix. Supply the ordinary mold directly. */
+let borrowed_prefix =
+  Alcotest.test_case(
+    "a prefix with an ordinary expression mold keeps its operand",
+    `Quick,
+    () => {
+      let tile = Test_MakeTerm.tile_at;
+      let body = [tile(Exp, ["!"], []), tile(Drv(Typ), ["Num"], [])];
+      let e =
+        MakeTerm.go_impl([tile(Exp, ["of_alfa_typ", "end"], [body])]).term;
+      Alcotest.(check(string))(
+        "prefix print",
+        "of_alfa_typ !Num end",
+        ReadBack.defensive_print(e),
+      );
+    },
+  );
+
 let read_exn = text => Option.value_exn(ReadBack.Typed.read(text));
 
 /* A result or a step is printed, and then an editor reads the print again,
@@ -312,9 +581,9 @@ let shown_law =
   QuickAndSlow.law(
     ~quick=15,
     ~count=2500,
-    ~slow_cases=drawn(~size=20, ()),
+    ~slow_cases=drawn(~forms=OfForms.including_misplaced, ~size=20, ()),
     "the print of any program, finished or not, becomes an editor",
-    drawn(~size=5, ~fuel=2, ()),
+    drawn(~forms=OfForms.including_misplaced, ~size=5, ~fuel=2, ()),
     drawn =>
     switch (program(drawn)) {
     | None => QCheck.Test.fail_reportf("Cannot be read: %s", text(drawn))
@@ -582,6 +851,10 @@ let tests = (
         };
       },
     )
+  @ read_again_examples
+  @ grouped_law
+  @ misplaced_law
+  @ [borrowed_prefix, ...quotation_examples]
   @ place_tests
   @ [refuted_test, repaired, ...kept]
   @ [shown_unfinished, ...shown_law],

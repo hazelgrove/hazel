@@ -26,9 +26,9 @@ let ensures = [
 ] in
 let pivot_table =
   fun (
-    t1 : [?],
+    t1 : [Any],
     cs : [String],
-    aggs : [(String, String, ? -> ?)]
+    aggs : [(String, String, Any -> Any)]
   ) ->
     let groups =
       fold_left(

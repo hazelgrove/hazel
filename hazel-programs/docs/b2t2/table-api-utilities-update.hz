@@ -31,8 +31,8 @@ let ensures = [
 # It needs only tuple extension. #
 let update =
   typfun row ->
-    fun (t1 : [row], f : (row -> ?)) ->
-      map(t1, fun (r : row) -> (r : ?) ... f(r)) : [?] in
+    fun (t1 : [row], f : (row -> Any)) ->
+      map(t1, fun (r : row) -> (r : Any) ... f(r)) : [Any] in
 
 test
   update@<GradebookEntry>(
