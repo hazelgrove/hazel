@@ -923,7 +923,10 @@ let extract_first_mermaid_diagram lines =
                 arrows := { lineno; src_id; dst_id } :: !arrows
           | None ->
               let id, lbl = parse_node_token trimmed in
-              if is_ident id then (
+              if
+                id <> ""
+                && String.for_all (fun c -> is_ident_char c || c = '-') id
+              then (
                 standalone := (lineno, id) :: !standalone;
                 Option.iter
                   (fun ls -> labels := StringMap.add id ls !labels)

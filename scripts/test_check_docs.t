@@ -434,6 +434,13 @@ Only whole keywords introduce the graph. Nodes can share their prefixes.
   Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
   [1]
 
+Mermaid node IDs may contain hyphens even when library names do not.
+
+  $ mkdir -p labelled/src/libs labelled/docs
+  $ echo '(library (name base)) (library (name app) (libraries base))' > labelled/src/libs/dune
+  $ printf '%s\n' '`src/libs`' '```mermaid' 'flowchart LR' 'my-node["base"]' 'my-node --> app' '```' > labelled/docs/overview.md
+  $ ./check_docs.exe labelled
+
 A virtual library is a dependency of its implementation, even without a
 libraries field. Both ends of the arrow already occur in the diagram.
 
