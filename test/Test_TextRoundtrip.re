@@ -822,11 +822,22 @@ let roundtrips_comments = ((text, _)) => {
   let z = parse_or_fail(text);
   let loaded = PersistentZipper.from_backup_text(text ++ "\n", ~root=Exp);
   let saved = PersistentZipper.persist(loaded);
-  String.equal(text, MarkerParse.to_text(z))
+  /* Decode the stored pieces directly. Falling back to the backup
+     text would mask a broken zipper. */
+  let restored =
+    Zipper.t_of_sexp(Sexplib.Sexp.of_string(saved.zipper));
+  let open_comment = z =>
+    Segment.exists_deep(Zipper.zip(z), ~f=Piece.is_unclosed_comment);
+  String.equal(text, MarkerParse.to_text(restored))
+  && Bool.equal(open_comment(loaded), open_comment(restored))
+  && String.equal(text, MarkerParse.to_text(z))
   && String.equal(text, roundtripped_text(z))
   && String.equal(saved.backup_text, text ++ "\n")
   || QCheck.Test.fail_reportf(
-       "printed %S, then %S and saved %S",
+       "stored %S (open %b to %b), printed %S, then %S, saved %S",
+       MarkerParse.to_text(restored),
+       open_comment(loaded),
+       open_comment(restored),
        MarkerParse.to_text(z),
        roundtripped_text(z),
        saved.backup_text,
