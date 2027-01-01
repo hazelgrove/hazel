@@ -219,6 +219,7 @@ let settings_law = {
     ToggleRelativeLineNumbers,
     ShowRowLines,
     ShowIncrementalDeco,
+    IncrementalEval,
     SimpleIndication,
     Evaluation(ShowRecord),
     Evaluation(EnableProof),

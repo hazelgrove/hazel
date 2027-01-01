@@ -460,7 +460,8 @@ module Update = {
           },
       };
       switch (action) {
-      | Globals(FinishImportAll(Some(_))) => update([], [])
+      | Globals(FinishImportAll(Some(_))) when current.is_edit =>
+        update([], [])
       | _ when !current.historic => update(model.undo_stack, model.redo_stack)
       | Editors(Scratch(FinishImportScratchpad(Some(_)))) =>
         let keep =

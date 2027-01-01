@@ -597,8 +597,7 @@ let with_sidebar_fields =
     | List(_) => field
     };
   switch (Settings.Store.sexp_of_t(settings)) {
-  | List([version, List(fields)]) =>
-    List([version, List(List.map(fields, ~f=rewrite))]) |> to_string
+  | List(fields) => List(List.map(fields, ~f=rewrite)) |> to_string
   | _ => fail("expected versioned settings")
   };
 };
