@@ -2013,8 +2013,8 @@ let float_spelling = () =>
 
 module HoverNode = Virtual_dom_test_helpers.Node_helpers;
 
-/* Each prose link must point to a term the editor can highlight in that
-   color, even when several arguments share the color. */
+/* Each link highlights its target. Show All also colors the other
+   arguments in that group, which have no link of their own. */
 let partial_application_links = () => {
   let check = (source, expected) => {
     let info_map = info_map_of(source);
@@ -2035,14 +2035,31 @@ let partial_application_links = () => {
              Some(color),
              Id.Map.find(colors, id),
            );
-           canonical_id(info_map, id);
+           let others =
+             Id.Map.to_alist(colors)
+             |> List.filter_map(~f=((arg, c)) =>
+                  String.equal(c, color) && !Id.equal(arg, id)
+                    ? Some(canonical_id(info_map, arg)) : None
+                )
+             |> List.sort(~compare=String.compare);
+           (canonical_id(info_map, id), others);
          })
-      |> List.sort(~compare=String.compare);
-    Alcotest.(check(list(string)))(source, expected, targets);
+      |> List.sort(~compare=Poly.compare);
+    Alcotest.(check(list(pair(string, list(string)))))(
+      source,
+      expected,
+      targets,
+    );
   };
-  check("let plus = fun (x, y) -> x + y in plus(1, _)", ["1", "_", "plus"]);
-  check("let f = fun (a, b, c) -> a in f(_, 2, 3)", ["2", "_", "f"]);
-  check("let f = fun (a, b) -> a in f(_, _)", ["_", "f"]);
+  check(
+    "let plus = fun (x, y) -> x + y in plus(1, _)",
+    [("1", []), ("_", []), ("plus", [])],
+  );
+  check(
+    "let f = fun (a, b, c) -> a in f(_, 2, 3)",
+    [("2", ["3"]), ("_", []), ("f", [])],
+  );
+  check("let f = fun (a, b) -> a in f(_, _)", [("_", ["_"]), ("f", [])]);
 };
 
 /* Check what the editor will show by applying the real settings update. */
