@@ -3242,6 +3242,8 @@ let casts_after_recursive_type = (name, speed, ~values, ~types) =>
             | Some(d) =>
               switch (DHExp.strip_ascriptions(d).term) {
               | Tuple(_) => failf("`%s` gained a tuple: %s", src, show(d))
+              /* Once a new tuple is ruled out, a visible failure
+                 suffices for every operand shape. */
               | _ when shows_why(d) => ()
               | _ => failf("`%s` lost its cast: %s", src, show(d))
               }
