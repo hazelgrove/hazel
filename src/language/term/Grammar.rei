@@ -272,6 +272,7 @@ and type_hole('a) =
   | EmptyHole
   | MultiHole(list(any_t('a)))
 and type_provenance('a) =
+  | Dynamic
   | SynSwitch
   | Hole(type_hole('a))
   /* A hidden type makes no runtime demand. Retain its checked

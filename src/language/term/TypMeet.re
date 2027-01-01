@@ -56,7 +56,6 @@ let has_fun = has_fun_up_to_aliases(Ctx.empty_post_elaboration);
 let written_unknown = (ty: t): bool =>
   switch (written_term(ty)) {
   | Unknown(_) => true
-  /* Only a hole is unknown. */
   | _ => false
   };
 
@@ -216,17 +215,26 @@ let meet_of =
     };
   /* RULE (the page on holes, §2). `τ` joined with `?` is `?` where τ speaks of a thing
      that its branch hides, and else τ. */
-  let with_a_hole = ty =>
-    Option.value_map(joining, ~default=ty, ~f=({ with_a_hole, _ }) =>
-      with_a_hole(ty)
-    );
+  /* A name for a hole must not displace an explicit answer. */
+  let with_unknown = (ctx, p, answer, other) =>
+    switch (p) {
+    | Grammar.Dynamic
+        when !is_own_head(other) && written_unknown(head(ctx, other)) => answer
+    | _ =>
+      Option.value_map(joining, ~default=other, ~f=({ with_a_hole, _ }) =>
+        with_a_hole(other)
+      )
+    };
   let rec meet = (~making: list(making), ~bound, ctx, a, b): t => {
     /* What says all of the other is no join of the two. Where it says more by a hole of
        the other, it is their join if it speaks of nothing that its branch hides. */
     let says_all = (a, b) =>
-      switch (Compare.types(~casts=labels_known, More_precise, ctx, a, b)) {
+      switch (Compare.types(~casts=labels_known, Keeps_meet, ctx, a, b)) {
       | Yes(by_a_hole) =>
-        phys_equal(with_a_hole(a), a) || !Lazy.force(by_a_hole)
+        Option.for_all(joining, ~f=({ with_a_hole, _ }) =>
+          phys_equal(with_a_hole(a), a)
+        )
+        || !Lazy.force(by_a_hole)
       | No
       | Stopped => false
       };
@@ -235,8 +243,8 @@ let meet_of =
     | (Unknown(p1), Unknown(p2)) =>
       let ty = Unknown(meet_type_provenance(p1, p2)) |> temp;
       equal(ty, a) ? a : equal(ty, b) ? b : ty;
-    | (Unknown(_), _) => with_a_hole(b)
-    | (_, Unknown(_)) => with_a_hole(a)
+    | (Unknown(p), _) => with_unknown(ctx, p, a, b)
+    | (_, Unknown(p)) => with_unknown(ctx, p, b, a)
     | _ when keep_members =>
       member_application(a) || !has_unknown(a)
         ? a : by_parts(~making, ~bound, ctx, a, b)
@@ -443,8 +451,9 @@ let meet_of =
       meet(~making, ~bound=TPat.tyvars_of(tp) @ bound, bind_apart(ctx, tp));
     let made = (term: term) => temp(term);
     switch (written_term(a), written_term(b)) {
-    | (Unknown(_), _) => with_a_hole(b)
-    | (_, Unknown(_)) => with_a_hole(a)
+    | (Unknown(Dynamic), Unknown(_)) => a
+    | (Unknown(p), _) => with_unknown(ctx, p, a, b)
+    | (_, Unknown(p)) => with_unknown(ctx, p, b, a)
     | (List(x), List(y)) => made(List(part(x, y)))
     | (Arrow(x1, y1), Arrow(x2, y2)) =>
       made(Arrow(part(x1, x2), part(y1, y2)))
@@ -731,7 +740,7 @@ and match_within = (~filled, t1, t2) => {
         ) =>
         switch (entry_unknown(ty1)) {
         | Some(SynSwitch) => Labeled(eq, l2, match_synswitch(ty1, ty2))
-        | Some(Internal | Erased(_) | Hole(_))
+        | Some(Dynamic | Internal | Erased(_) | Hole(_))
         | None => e1
         }
       | (
@@ -872,7 +881,7 @@ let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) =>
 let is_syn_switch = (ty: t): bool =>
   switch (ty |> written_term) {
   | Unknown(SynSwitch) => true
-  | Unknown(Hole(_) | Internal | Erased(_))
+  | Unknown(Hole(_) | Dynamic | Internal | Erased(_))
   | Parens(_)
   | Projector(_)
   | Atom(_)

@@ -6,6 +6,7 @@
 [@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Atom(Atom.cls)
+  | DynamicType
   | DrvQuoteTy
   | Invalid
   | EmptyHole
@@ -177,7 +178,10 @@ let labeled_entry: (LabeledTuple.label, t) => TupleEntry.t(t);
 let free_vars:
   (~bound: list(TyVar.t)=?, ~types_only: bool=?, t) => list(TyVar.t);
 
-/* Whether a `?` is in the type. */
+/* Unknown(Dynamic) is an explicit answer, never a variable to solve. */
+let is_dynamic: TermBase.type_provenance => bool;
+let has_hole: t => bool;
+/* Includes dynamic types, for consistency and runtime checks. */
 let has_unknown: t => bool;
 
 /* As free_vars, with those in the arguments of names (TypWalk). */
@@ -577,6 +581,7 @@ let fast_equal: (t, t) => bool;
 
 let fast_equal_with_annotations: (t, t) => bool;
 
+/* Written equality retains provenance, including the explicit dynamic type. */
 let equal: (t, t) => bool;
 
 let equal_with_annotations: (t, t) => bool;
@@ -814,8 +819,8 @@ let has_fun_up_to_aliases: (Ctx.t, t) => bool;
 let fun_in: (Ctx.t, t) => option(fun_in);
 
 /* Type equality, including through aliases, projections, renamed binders
-   and recursive unfolding. A `?` equals only a `?`. False too where the
-   comparison was stopped (Compare). */
+   and recursive unfolding. All unknowns make the same demands,
+   including the explicit dynamic type. False where the comparison was stopped (Compare). */
 let equal_up_to_aliases: (Ctx.t, t, t) => bool;
 
 /* The type function `abs a, b -> body` that the head parameters of a type

@@ -1717,6 +1717,11 @@ let decide =
     let typ = bypass_parens_typ(term);
     switch (Typ.written_term(typ)) {
     | _ when Typ.written_void(typ) => get_message(TerminalTyp.void)
+    | Unknown(Dynamic) =>
+      Prose(
+        BaseAtom.dynamic_token
+        ++ " accepts any value and checks its uses at run time.",
+      )
     | Unknown(SynSwitch)
     | Unknown(Erased(_) | Internal)
     | Unknown(Hole(EmptyHole)) => get_message(HoleTyp.empty_hole)

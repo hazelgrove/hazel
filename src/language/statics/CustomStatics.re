@@ -4,6 +4,7 @@ type tuple_type = list(TupleEntry.t(Typ.t));
 
 // Constants and helper functions
 let unknown = Unknown(Internal) |> Typ.temp;
+let dynamic = Unknown(Dynamic) |> Typ.temp;
 let syn = Unknown(SynSwitch) |> Typ.temp;
 
 /* A tuple's labels, if they are all known: an open entry may have any */
@@ -658,7 +659,7 @@ let group_by_label_statics =
         ~annotation,
         ~fn_info,
         ~arg_info,
-        ~elab_syn_ty=unknown,
+        ~elab_syn_ty=dynamic,
         ~marks=[],
         m,
       );
@@ -703,9 +704,10 @@ let to_lvs_statics =
         Util.OptUtil.fold_left_opt(
           (acc, t) => Typ.meet(ctx, acc, t),
           val_typs,
-          unknown,
+          /* An empty tuple supplies no evidence to refine the declared payload. */
+          List.is_empty(val_typs) ? dynamic : unknown,
         )
-        |> Option.value(~default=unknown);
+        |> Option.value(~default=dynamic);
 
       let list_ty =
         IdTagged.FreshGrammar.Typ.(
@@ -808,25 +810,25 @@ let custom_statics_deferred_ap =
   let fields =
     switch (kind, written) {
     | (GroupByLabel, [_, _]) => [
-        Grammar.Unlabeled(List(unknown) |> Typ.temp),
-        Typ.closed_if(true, Unlabeled(unknown)),
+        Grammar.Unlabeled(List(dynamic) |> Typ.temp),
+        Typ.closed_if(true, Unlabeled(dynamic)),
       ]
     /* A single one with a label is the tuple */
     | (ToLvs | OmitAllLabels, [entry]) => [
-        TupleEntry.map(_ => unknown, entry),
+        TupleEntry.map(_ => dynamic, entry),
       ]
     | (ToLvs | OmitAllLabels, [] | [_, _, ..._])
     | (GroupByLabel, [] | [_] | [_, _, _, ..._])
     | (ProjectLabels | SelectLabels | OmitLabels, _) =>
-      List.map(written, ~f=_ => Grammar.Unlabeled(unknown))
+      List.map(written, ~f=_ => Grammar.Unlabeled(dynamic))
     };
   /* The types of the entries of the whole tuple */
   let entry_tys =
     List.map(entries, ~f=entry =>
       switch (entry) {
       | Unlabeled(e) =>
-        LabeledTupleStaticsHelpers.type_of_unlabeled(ctx, e, unknown)
-      | Labeled(_) => TupleEntry.map(_ => unknown, entry)
+        LabeledTupleStaticsHelpers.type_of_unlabeled(ctx, e, dynamic)
+      | Labeled(_) => TupleEntry.map(_ => dynamic, entry)
       }
     );
   let partial =
@@ -842,11 +844,11 @@ let custom_statics_deferred_ap =
     | (ProjectLabels | SelectLabels | OmitLabels, [_, label, ...labels]) =>
       let (_, m) =
         labels_to_info_map((module S), ~ctx, [label, ...labels], m);
-      (Arrow(partial.left, unknown) |> Typ.temp, [], m);
+      (Arrow(partial.left, dynamic) |> Typ.temp, [], m);
 
     | (GroupByLabel, [_, pivot_label]) =>
       let (_, m) = labels_to_info_map((module S), ~ctx, [pivot_label], m);
-      (Arrow(partial.left, unknown) |> Typ.temp, [], m);
+      (Arrow(partial.left, dynamic) |> Typ.temp, [], m);
 
     // Arity error cases
     | (ProjectLabels | SelectLabels | OmitLabels, [] | [_]) => (
@@ -861,7 +863,7 @@ let custom_statics_deferred_ap =
       )
 
     | (ToLvs | OmitAllLabels, _) => (
-        Arrow(partial.left, unknown) |> Typ.temp,
+        Arrow(partial.left, dynamic) |> Typ.temp,
         switch (kind, entries) {
         | (ToLvs, [Unlabeled(_)]) => []
         | (ToLvs, _) when Option.is_none(entries_with_labels(entry_tys)) => [
@@ -902,7 +904,7 @@ let custom_statics_deferred_ap =
       ~casts=
         LabeledTupleStaticsHelpers.ascribe_partial_application(
           ctx,
-          ~ty_out=unknown,
+          ~ty_out=dynamic,
           partial,
         ),
       ~elab_syn_ty,

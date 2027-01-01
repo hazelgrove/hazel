@@ -1397,6 +1397,7 @@ and gen_typ_sized
         return(FloatType),
         return(BoolType),
         return(VoidType),
+        return(TypVar(Language.BaseAtom.dynamic_token)),
         return(TupleType([])),
         return(UnknownType(EmptyHole)), // Only doing emptyhole because internal doesn't have a distinct representation in ExpToSegment
         map(x => TypVar(x), gen_constructor_ident),

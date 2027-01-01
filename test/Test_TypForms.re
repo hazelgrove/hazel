@@ -36,6 +36,7 @@ let variant = (c, arg) =>
    function, so each use has ids of its own. */
 let forms = (): list((string, Typ.t)) => [
   ("unknown", unknown()),
+  ("dynamic", t(Unknown(Dynamic))),
   ("synswitch", t(Unknown(SynSwitch))),
   ("hole", t(Unknown(Hole(EmptyHole)))),
   ("invalid", t(Unknown(Hole(Invalid("Nope"))))),
@@ -278,8 +279,13 @@ let classification_tests = [
         !List.is_empty(Typ.free_vars(ty))
       );
       check_holding(
-        "has an unknown",
+        "has a type hole",
         ["unknown", "synswitch", "hole", "invalid", "signature"],
+        Typ.has_hole,
+      );
+      check_holding(
+        "has an unknown",
+        ["unknown", "dynamic", "synswitch", "hole", "invalid", "signature"],
         Typ.has_unknown,
       );
     },

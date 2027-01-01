@@ -48,15 +48,13 @@ module Ord = {
    schemas (`Some : poly a -> a -> Option(a)`, etc.) via
    `Ctx.add_ctrs_with_params`.
 
-   The prelude functions (`option_map`, `option_bind`, etc.) stay
-   *gradually typed* rather than polymorphic — their signatures use
-   the applied form `Option(?)` / `Either(?, ?)` (which normalizes
-   to a `Sum` whose payloads are `?`), and the constructor
-   annotations baked into their `imp` Exps follow suit. */
+   The prelude functions are gradual. Share the same dynamic payloads
+   between their signatures (including assoc_opt and partition_map) and
+   the constructors and patterns in their implementations. */
 let var_typ = (name: string): Typ.t =>
   Var(TyVar.of_written(name)) |> Typ.fresh;
 let var_tpat = (name: string): TPat.t => builtin_binder(name);
-let unknown_internal = Unknown(Internal) |> Typ.fresh;
+let dynamic_argument = Unknown(Dynamic) |> Typ.fresh;
 
 module Option = {
   let params: list(TPat.t) = [var_tpat("a")];
@@ -68,23 +66,16 @@ module Option = {
   /* The full parameterized alias type stored in the ctx:
      `TypAbs(a, body)` (kind `(Type) -> Type`). */
   let t: Typ.t = TypAbs(List.hd_exn(params), body) |> Typ.fresh;
-  /* `Option(?)` — gradually-typed instance. Used in builtin
-     function signatures (so the cursor inspector displays
-     `(Option(?), ? -> ?) -> Option(?)` rather than the noisy
-     `(+ None + Some(?), ? -> ?) -> + None + Some(?)`). The
-     parameterized alias itself (`t` above) is what's registered in
-     the user's typing ctx; the runtime annotations on the BUILTIN
-     constructors are monomorphic-with-`?` because the BUILTIN
-     functions are gradually typed. */
+  /* Use the applied alias in signatures so the inspector displays its name. */
   let applied: Typ.t =
-    TypParamAp(var_typ("Option"), unknown_internal) |> Typ.fresh;
-  /* Normalized form `Sum[None, Some(?)]` used as constructor
+    TypParamAp(var_typ("Option"), dynamic_argument) |> Typ.fresh;
+  /* Normalized form used as constructor
      annotations baked into BUILTIN `imp` Exps. The runtime
      constructor-match and `DHExp.ty_comparable` traversals don't
      carry a ctx, so they can't resolve `Var("Option")` —
      pre-normalize here. */
   let applied_normalized: Typ.t =
-    sum_type([("None", None), ("Some", Some(unknown_internal))]);
+    sum_type([("None", None), ("Some", Some(dynamic_argument))]);
 
   open IdTagged.FreshGrammar;
 
@@ -93,7 +84,7 @@ module Option = {
   let some =
     Exp.constructor(
       "Some",
-      Some(Some(arrow(unknown_internal, applied_normalized))),
+      Some(Some(arrow(dynamic_argument, applied_normalized))),
     );
 
   let pat_none = Pat.constructor("None", Some(Some(applied_normalized)));
@@ -101,7 +92,7 @@ module Option = {
   let pat_some =
     Pat.constructor(
       "Some",
-      Some(Some(arrow(unknown_internal, applied_normalized))),
+      Some(Some(arrow(dynamic_argument, applied_normalized))),
     );
 
   let builtins: list(hazel_fn) = [
@@ -114,7 +105,7 @@ module Option = {
       arg:
         Prod([
           Unlabeled(applied),
-          Unlabeled(arrow(unknown_internal, unknown_internal)),
+          Unlabeled(arrow(dynamic_argument, dynamic_argument)),
         ]),
       ret: TermBase.Typ.written_term(applied),
       imp: {
@@ -151,7 +142,7 @@ module Option = {
       arg:
         Prod([
           Unlabeled(applied),
-          Unlabeled(arrow(unknown_internal, applied)),
+          Unlabeled(arrow(dynamic_argument, applied)),
         ]),
       ret: TermBase.Typ.written_term(applied),
       imp: {
@@ -182,7 +173,7 @@ module Option = {
     {
       name: "option_to_list",
       arg: TermBase.Typ.written_term(applied),
-      ret: List(unknown_internal),
+      ret: List(dynamic_argument),
       str: {|fix option_to_list -> fun opt -> case opt
                | None => []
                | Some x => [x]
@@ -197,10 +188,10 @@ module Option = {
                 match(
                   var("opt"),
                   [
-                    (pat_none, list_lit(~ty=unknown(Internal), [])),
+                    (pat_none, list_lit(~ty=unknown(Dynamic), [])),
                     (
                       Pat.ap(pat_some, Pat.var("x")),
-                      list_lit(~ty=unknown(Internal), [var("x")]),
+                      list_lit(~ty=unknown(Dynamic), [var("x")]),
                     ),
                   ],
                 ),
@@ -575,30 +566,30 @@ module Either = {
     let tuple_binder: TPat.t = Tuple(params) |> TPat.fresh;
     TypAbs(tuple_binder, body) |> Typ.fresh;
   };
-  /* `Either(?, ?)` — gradually-typed instance used in builtin
+  /* Gradually typed instance used in builtin
      function signatures. Surface form for nice display. */
   let applied: Typ.t = {
     let args: Typ.t =
-      TypTuple([unknown_internal, unknown_internal]) |> Typ.fresh;
+      TypTuple([dynamic_argument, dynamic_argument]) |> Typ.fresh;
     TypParamAp(var_typ("Either"), args) |> Typ.fresh;
   };
   /* Normalized form for runtime constructor annotations. */
   let applied_normalized: Typ.t =
     sum_type([
-      ("L", Some(unknown_internal)),
-      ("R", Some(unknown_internal)),
+      ("L", Some(dynamic_argument)),
+      ("R", Some(dynamic_argument)),
     ]);
 
   open IdTagged.FreshGrammar;
   let pat_left =
     Pat.constructor(
       "L",
-      Some(Some(arrow(unknown_internal, applied_normalized))),
+      Some(Some(arrow(dynamic_argument, applied_normalized))),
     );
   let pat_right =
     Pat.constructor(
       "R",
-      Some(Some(arrow(unknown_internal, applied_normalized))),
+      Some(Some(arrow(dynamic_argument, applied_normalized))),
     );
 };
 
