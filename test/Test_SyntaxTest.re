@@ -291,6 +291,16 @@ let tests = (
       [(IsRecursive("f"), false)],
     ),
     test_predicates(
+      "Passing the name in a type path is neither recursion nor a call",
+      "module G(y:Int -> Int) = {type T = Int} in let f(x:Int) : Int = (x : G(f).T) in f",
+      [(IsRecursive("f"), false), (VarApplied("f"), false)],
+    ),
+    test_predicates(
+      "A type path does not disqualify a tail call",
+      "module G(y:Int -> Int) = {type T = Int} in let f(x:Int) : Int = if x == 0 then (x : G(f).T) else f(x - 1) in f(2)",
+      [(IsTailRecursive("f"), true), (VarApplied("f"), true)],
+    ),
+    test_predicates(
       "A quoted reference does not apply the name",
       "of_alfa_exp $e end",
       [(VarApplied("$e"), false)],
