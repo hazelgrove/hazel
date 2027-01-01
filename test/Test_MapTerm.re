@@ -942,6 +942,46 @@ let nullary_ap_copy = () => {
   );
 };
 
+let rename_masks_semantics = () => {
+  let id_testable = Alcotest.testable(Id.pp, Id.equal);
+  let (a, a1, a2, b, b1, other) = (
+    Id.mk(),
+    Id.mk(),
+    Id.mk(),
+    Id.mk(),
+    Id.mk(),
+    Id.mk(),
+  );
+  let mask = p => {
+    IdTagged.IdTag.present: [p],
+    prefixes: [],
+  };
+  let renamed =
+    IdTagged.IdTag.rename_masks(
+      [a, a, b],
+      [a1, a2, b1],
+      [(a, mask(0)), (other, mask(1)), (b, mask(2))],
+    );
+  Alcotest.check(
+    Alcotest.list(id_testable),
+    "first mapping wins on repeated keys and unrelated masks stay unchanged",
+    [a1, other, b1],
+    List.map(renamed, ~f=fst),
+  );
+  /* Many missing semicolons on one signature tag: check all masks rekey cleanly. */
+  let n = 400;
+  let before = List.init(n, ~f=_ => Id.mk());
+  let after = List.init(n, ~f=_ => Id.mk());
+  let masks = List.mapi(before, ~f=(i, id) => (id, mask(i)));
+  let bulk = IdTagged.IdTag.rename_masks(before, after, masks);
+  Alcotest.check(
+    Alcotest.list(id_testable),
+    "bulk rename maps every mask",
+    after,
+    List.map(bulk, ~f=fst),
+  );
+};
+
 let tests = (
   "Map term",
   QuickAndSlow.law(
@@ -983,6 +1023,11 @@ let tests = (
       "Empty calls keep their spelling across value copies",
       `Quick,
       nullary_ap_copy,
+    ),
+    Alcotest.test_case(
+      "rename_masks retains first mappings and unrelated masks",
+      `Quick,
+      rename_masks_semantics,
     ),
     Alcotest.test_case(
       "Printing skips captured environments",

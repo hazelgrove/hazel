@@ -136,13 +136,13 @@ module IdTag = {
     switch (masks) {
     | [] => []
     | masks =>
-      let changes = List.zip_exn(before, after);
-      List.map(
-        masks,
-        ~f=((id, mask)) => {
-          let renamed = List.Assoc.find(changes, id, ~equal=Id.equal);
-          (Option.value(renamed, ~default=id), mask);
-        },
+      let changes =
+        List.fold2_exn(
+          before, after, ~init=Id.Map.empty, ~f=(changes, old_id, new_id) =>
+          Id.Map.update(changes, old_id, ~f=Option.value(_, ~default=new_id))
+        );
+      List.map(masks, ~f=((id, mask)) =>
+        (Option.value(Id.Map.find(changes, id), ~default=id), mask)
       );
     };
   let with_ids = (tag: t, ids): t => {
