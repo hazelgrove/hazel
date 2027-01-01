@@ -4667,6 +4667,39 @@ let rename_and_path_safety_tests = (
       )
     ),
     test_case(
+      "each poly in an annotation takes its own type arguments",
+      `Quick,
+      () => {
+        let code = "let f : poly a -> poly b -> ? = fun (x : b) -> x in f";
+        expect_failure_mentioning(
+          code,
+          Update(Pattern, "f", "f : poly p, q -> ?"),
+          ["same positions"],
+          "combining two type argument groups",
+        );
+        expect_failure_mentioning(
+          "let f : poly a, b -> ? = fun (x : b) -> x in f",
+          Update(Pattern, "f", "f : poly p -> poly q -> ?"),
+          ["same positions"],
+          "splitting a type argument group",
+        );
+        expect_failure_mentioning(
+          "let f(x : a) : ? = fun (y : a) -> y in f",
+          Update(Pattern, "f", "f(x : Int) : poly b -> ?"),
+          ["same positions"],
+          "moving a type argument into the return annotation",
+        );
+        check_rendered(
+          "renaming within each group",
+          "let f : poly p -> poly q -> ? = fun (x : q) -> x in f",
+          apply_and_render(
+            code,
+            Update(Pattern, "f", "f : poly p -> poly q -> ?"),
+          ),
+        );
+      },
+    ),
+    test_case(
       "an annotation hole keeps its type argument position",
       `Quick,
       () => {

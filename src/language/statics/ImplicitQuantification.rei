@@ -93,9 +93,9 @@ let enter: (scope, Exp.t) => scope;
 /* What a pattern annotates the definition with, `?` where it does not. */
 let written_type: Pat.t => Typ.t;
 
-/* The outermost quantifiers of an annotation or its tuple entries, in
+/* One group per outermost poly of an annotation or its tuple entries, in
    source order. An unnamed parameter still takes a type argument. */
-let annotation_slots: Typ.t => list(option(variable));
+let annotation_groups: Typ.t => list(list(option(variable)));
 
 /* The ctx for the body of a written `typfun` that is checked against a `poly`
    with the binders [expected]: a variable of the annotation that the `typfun`

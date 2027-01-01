@@ -40,6 +40,8 @@ let variable_binding = ((x, place)) =>
 type slot_kind =
   | Value(int, Pat.position)
   | TypeArgument(int)
+  | Annotation(int)
+  | ReturnAnnotation(int)
   | Type;
 
 let binding_slots = (info: Info.t) => {
@@ -49,11 +51,18 @@ let binding_slots = (info: Info.t) => {
     );
   let types = (~kind=Type, bindings) =>
     List.map(bindings, ~f=b => (kind, b));
-  let annotation = t =>
-    List.map(ImplicitQuantification.annotation_slots(t), ~f=v =>
-      (Type, Option.bind(v, ~f=variable_binding))
+  let annotation = (~kind, t) =>
+    List.concat_mapi(
+      ImplicitQuantification.annotation_groups(t), ~f=(i, group) =>
+      List.map(group, ~f=v =>
+        (kind(i), Option.bind(v, ~f=variable_binding))
+      )
     );
-  let annotations = p => annotation(ImplicitQuantification.written_type(p));
+  let annotations = p =>
+    annotation(
+      ~kind=i => Annotation(i),
+      ImplicitQuantification.written_type(p),
+    );
   let values = p =>
     switch (SugaredLet.detect(p)) {
     | Some((f, args, ret)) =>
@@ -75,7 +84,11 @@ let binding_slots = (info: Info.t) => {
         )
       @ List.map(own, ~f=v => (Type, variable_binding(v)))
       @ annotations(head)
-      @ Option.value_map(ret, ~default=[], ~f=annotation);
+      @ Option.value_map(
+          ret,
+          ~default=[],
+          ~f=annotation(~kind=i => ReturnAnnotation(i)),
+        );
     | None => values_of(p) @ annotations(p)
     };
   switch (info) {
