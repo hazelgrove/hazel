@@ -708,8 +708,9 @@ module View = {
    * Extracted from the Vdom listener so arrow-key behavior is directly
    * testable. */
   let dispatch_key = (model: Model.t, key: Key.t): key_dispatch => {
+    let sel = model.editor.state.zipper.selection;
     let nothing_selected =
-      Haz3lcore.Selection.is_empty(model.editor.state.zipper.selection);
+      Haz3lcore.Selection.is_empty(sel) || Haz3lcore.Selection.is_buffer(sel);
     /* 1. Check bare-caret navigation handoffs FIRST.
      *    Keyboard.handle_key_event always returns Some for arrows and End,
      *    so handoffs must be checked before delegation. */
