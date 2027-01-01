@@ -63,24 +63,18 @@ let clear_live = () =>
   );
 
 let preserve = (key, data, reason) => {
-  let rec keep = n => {
-    let backup = recovery_prefix ++ Int.to_string(n) ++ ":" ++ key;
-    switch (HazelDB.kv_get(backup)) {
-    | Some(previous) =>
-      if (!String.equal(previous, data)) {
-        keep(n + 1);
-      }
-    | None =>
-      HazelDB.kv_save(backup, data);
-      report(
-        reason
-        ++ " The original text is in this browser’s IndexedDB under "
-        ++ backup
-        ++ ".",
-      );
-    };
+  /* Another tab may have saved a different original since this one
+     loaded. A local count cannot reserve a key across tabs. */
+  let backup = recovery_prefix ++ HazelDB.digest(data) ++ ":" ++ key;
+  if (Option.is_none(HazelDB.kv_get(backup))) {
+    HazelDB.kv_save(backup, data);
+    report(
+      reason
+      ++ " The original text is in this browser’s IndexedDB under "
+      ++ backup
+      ++ ".",
+    );
   };
-  keep(1);
 };
 
 let read = (~contents, ~label=?, key, of_sexp) => {

@@ -1582,7 +1582,7 @@ let failed_file = () =>
 
 let replay_copies = () =>
   Test_HazelDB.with_transactions((~flush, ~get) => {
-    let key = "recovery:1:scratch:A";
+    let key = "recovery:" ++ HazelDB.digest("(") ++ ":scratch:A";
     let other = "recovery:2:scratch:A";
     let pending = "recovery:3:scratch:A";
     HazelDB.kv_save(other, "another tab");
@@ -1687,11 +1687,30 @@ let empty_chats = () => {
   );
 };
 
+let stale_tab = () =>
+  Test_HazelDB.with_transactions((~flush, ~get as _) => {
+    let recover = data => {
+      HazelDB.kv_save("scratch:A", data);
+      ignore(P.load_slide_kind("scratch", "A"));
+      flush();
+    };
+    recover("(");
+    Test_HazelDB.reset_memory();
+    recover("(cut");
+    HazelDB.kv_save("scratch:A", "replacement");
+    flush();
+    Test_HazelDB.reload(flush);
+    List.iter(["(", "(cut"], ~f=data =>
+      check(bool, "kept " ++ data, true, stored_value(String.equal(data)))
+    );
+  });
+
 let row = (~speed=`Quick, name, f) =>
   test_case(name, speed, TestStore.with_clean_store(f));
 let tests = (
   "Saved work",
   [
+    row("stale tabs preserve both damaged originals", stale_tab),
     row("tag each build and assignment run once", log_sections),
     row(
       "pre-section rows do not poison exported logs",
