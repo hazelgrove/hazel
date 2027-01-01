@@ -80,15 +80,22 @@ let derivation_doc_slides_round_trip = () => {
   );
 };
 
-let invalid_slide_selection = () => {
+let invalid_slide_roster = () => {
   HazelDB.kv_clear();
-  let invalid = current =>
+  let invalid = (current, names) =>
     SlideStore.export_all(
       Scratch,
-      ~default_names=["Other"],
+      ~default_names=names,
       ~default_current=current,
     );
-  let files = ["(0 ())", invalid(-1), invalid(1)];
+  let files = [
+    "(0 ())",
+    invalid(-1, ["Other"]),
+    invalid(1, ["Other"]),
+    invalid(1, ["Other", "_meta"]),
+    invalid(0, ["Other", "Other"]),
+    invalid(0, ["Other", "Other:agent"]),
+  ];
   SlideStore.save_meta(
     Scratch,
     {
@@ -103,22 +110,29 @@ let invalid_slide_selection = () => {
     ~f=data => {
       SlideStore.import_all(Scratch, data);
       check(string, "kept the stored deck", "Mine", selected());
+      check(
+        option(string),
+        "wrote no slide before rejecting the roster",
+        None,
+        HazelDB.kv_get(SlideStore.slide_key(Scratch, "Other")),
+      );
     },
   );
   /* A bad roster may already be in the store. */
-  SlideStore.save_meta(
-    Scratch,
-    {
-      current: 0,
-      names: [],
-    },
-  );
   let (current, names) = Editors.Store.scratch_defaults();
-  check(
-    string,
-    "opened the default slide",
-    List.nth_exn(names, current),
-    selected(),
+  let default_name = List.nth_exn(names, current);
+  List.iter(
+    [[], ["Other", "Other:agent"]],
+    ~f=names => {
+      SlideStore.save_meta(
+        Scratch,
+        {
+          current: 0,
+          names,
+        },
+      );
+      check(string, "opened the default slide", default_name, selected());
+    },
   );
   HazelDB.kv_clear();
 };
@@ -400,9 +414,9 @@ let tests = (
       derivation_doc_slides_round_trip,
     ),
     test_case(
-      "a deck must have a selected slide",
+      "a deck needs a selected slide and distinct storage keys",
       `Quick,
-      invalid_slide_selection,
+      invalid_slide_roster,
     ),
     test_case(
       "tutorial work survives export + import before Tutorial is opened",

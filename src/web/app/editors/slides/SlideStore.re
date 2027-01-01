@@ -90,12 +90,28 @@ let locate = (mode, name) =>
 let slide_key = (mode, name) => program_key(mode, locate(mode, name));
 let agent_key = (mode, name) => chat_key(mode, locate(mode, name));
 
-/* Keep the editor's naming rules for initial, exported and imported
-   decks, including names ending in ":agent". */
+/* The keys of a slide whose id is its name, as in initial, exported and
+   imported decks. The editor keeps to them for every name, including
+   those ending in ":agent". */
+let slide_keys = (mode, name) => [
+  program_key(mode, name),
+  chat_key(mode, name),
+];
+let roster_keys = (mode, names) => [
+  meta_key(mode),
+  ...List.concat_map(names, ~f=slide_keys(mode)),
+];
+
+/* Whether a slide newly called `name` would write over nothing of the slides
+   `names`. Distinct names are not enough: "_meta" is the roster's key, and
+   "A:agent" that of A's conversation. Every new name is to pass this. */
 let keys_are_free = (mode: mode, ~names: list(string), name: string): bool => {
-  let keys = name => [program_key(mode, name), chat_key(mode, name)];
-  let used = [meta_key(mode), ...List.concat_map(names, ~f=keys)];
-  !List.exists(keys(name), ~f=List.mem(used, ~equal=String.equal));
+  let used = roster_keys(mode, names);
+  !
+    List.exists(
+      slide_keys(mode, name),
+      ~f=List.mem(used, ~equal=String.equal),
+    );
 };
 
 let next_name = (~is_free, prefix) =>
@@ -112,20 +128,22 @@ let write = (~guard=?, ~dependencies=?, key, encode, value) =>
     value |> encode |> Sexplib.Sexp.to_string,
   );
 
-/* Every deck must open with a selected slide, even when the roster came
-   from a file or the browser's store. */
-let has_current = (current, slides) =>
-  current >= 0 && current < List.length(slides);
+/* A roster from a file or the browser's store must select a slide and
+   keep every slide, conversation and the roster itself under distinct keys. */
+let valid_roster = (mode, { current, names }) =>
+  current >= 0
+  && current < List.length(names)
+  && !List.contains_dup(roster_keys(mode, names), ~compare=String.compare);
 
 let load_meta = mode =>
   read_index(mode)
-  |> Option.filter(~f=m => has_current(m.selected, m.slots))
   |> Option.map(~f=m =>
        {
          current: m.selected,
          names: List.map(m.slots, ~f=snd),
        }
-     );
+     )
+  |> Option.filter(~f=valid_roster(mode));
 let load_agent = (mode, name) =>
   read(agent_key(mode, name), Agent.Persistent.t_of_sexp);
 
@@ -871,27 +889,17 @@ let import_all = (mode: mode, data: string): unit =>
   try({
     let (current, slides) = data |> Sexplib.Sexp.of_string |> export_of_sexp;
     let names = List.map(~f=(sp: exported_slide) => sp.name, slides);
+    let meta = {
+      current,
+      names,
+    };
     /* The same free-text names are allowed as in the editor. Reject a
        collision before making any changes. */
-    List.fold(names, ~init=[], ~f=(seen, name) =>
-      if (keys_are_free(mode, ~names=seen, name)) {
-        [name, ...seen];
-      } else {
-        failwith("overlapping slide keys");
-      }
-    )
-    |> ignore;
-    if (!has_current(current, names)) {
-      failwith("no selected slide");
+    if (!valid_roster(mode, meta)) {
+      failwith("no selected slide, or overlapping slide keys");
     };
     HazelDB.kv_batch(() => {
-      save_meta(
-        mode,
-        {
-          current,
-          names,
-        },
-      );
+      save_meta(mode, meta);
       /* Even a placeholder replaces everything at its name. */
       List.iter(names, ~f=forget_slide(mode));
       List.iter(slides, ~f=({ name, kind }) =>
