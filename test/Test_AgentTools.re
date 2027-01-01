@@ -4553,6 +4553,30 @@ let rename_and_path_safety_tests = (
       )
     ),
     test_case(
+      "type parameters stay in their argument group",
+      `Quick,
+      () => {
+        let code = "let f@<a>() = fun (x : a) -> x in f";
+        expect_failure_mentioning(
+          code,
+          Update(Pattern, "f", "f()@<b>"),
+          ["same positions"],
+          "moving past an empty argument",
+        );
+        expect_failure_mentioning(
+          "let f@<a, b>@<c> = fun (x : b) -> x in f",
+          Update(Pattern, "f", "f@<p>@<q, r>"),
+          ["same positions"],
+          "moving between type groups",
+        );
+        check_rendered(
+          "keeping the type group",
+          "let f@<b> () = fun (x : b) -> x in f",
+          apply_and_render(code, Update(Pattern, "f", "f@<b>()")),
+        );
+      },
+    ),
+    test_case(
       "tuple positions include empty entries and labels",
       `Quick,
       () => {

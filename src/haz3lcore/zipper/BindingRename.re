@@ -34,11 +34,12 @@ let variable_binding = ((x, place)) =>
     }
   );
 
-/* A type parameter cannot replace a value parameter, even when both
-   positions have names and only one is used. */
+/* Each written argument group is applied separately, even when two
+   consecutive groups both take types. */
 [@deriving eq]
 type slot_kind =
   | Value(int, Pat.position)
+  | TypeArgument(int)
   | Type;
 
 let binding_slots = (info: Info.t) => {
@@ -46,7 +47,8 @@ let binding_slots = (info: Info.t) => {
     List.map(Pat.binding_slots(p), ~f=((at, b)) =>
       (Value(argument, at), b)
     );
-  let types = List.map(~f=b => (Type, b));
+  let types = (~kind=Type, bindings) =>
+    List.map(bindings, ~f=b => (kind, b));
   let annotation = t =>
     List.map(ImplicitQuantification.annotation_slots(t), ~f=v =>
       (Type, Option.bind(v, ~f=variable_binding))
@@ -64,7 +66,11 @@ let binding_slots = (info: Info.t) => {
       @ List.concat_mapi(args, ~f=(i, param) =>
           switch (param) {
           | SugaredLet.Values(p) => values_of(~argument=i + 1, p)
-          | Types(tp) => types(type_bindings(TPat.binders_of(tp)))
+          | Types(tp) =>
+            types(
+              ~kind=TypeArgument(i + 1),
+              type_bindings(TPat.binders_of(tp)),
+            )
           }
         )
       @ List.map(own, ~f=v => (Type, variable_binding(v)))
