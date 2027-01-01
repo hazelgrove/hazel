@@ -3018,7 +3018,7 @@ let for_projection =
               | Mod => Some(Mod(mod_(unsorted)))
               | Sig => Some(Sig(sig_(unsorted)))
               | MPat => Some(MPat(mpat(unsorted)))
-               | Hyp => Some(Hyp(hyp(unsorted)))
+              | Hyp => Some(Hyp(hyp(unsorted)))
               | Label => Some(Label(label(sort, unsorted)))
               /* Default unresolved sort to Exp, matching go_s above.
                * Reject bare Tuple(_) for the same reason as the Exp

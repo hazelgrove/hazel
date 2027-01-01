@@ -40,6 +40,7 @@ module Model: {
     status;
   let mk:
     (
+      ~refractors: Haz3lcore.Refractors.Map.t,
       ~syntax: Haz3lcore.CachedSyntax.t,
       ~indicated: option(Haz3lcore.Indicated.piece),
       ~statics: Language.Statics.Map.t,

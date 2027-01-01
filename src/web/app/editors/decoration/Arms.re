@@ -825,6 +825,36 @@ module Indicated = {
 };
 
 module Refractors = {
+  let drawn_at =
+      (
+        ~syntax: CachedSyntax.t,
+        ~completion: Lazy.t(CanonicalCompletion.completion_result),
+        id: Id.t,
+      )
+      : option((Piece.t, (Point.t, Point.t))) => {
+    open OptUtil.Syntax;
+    let shown = {
+      let* t = Id.Map.find(syntax.term_data, id);
+      let+ (first, last) = term_range(~syntax, t.root_piece);
+      let last =
+        switch (t.root_piece) {
+        | Tile(rt) =>
+          apply_clip(completion_clip(~syntax, ~completion, rt), last)
+        | Grout(_)
+        | Projector(_)
+        | Secondary(_) => last
+        };
+      (t.root_piece, (first, last));
+    };
+    switch (shown) {
+    | Some(_) => shown
+    | None =>
+      let* pr = CachedSyntax.fold_of_term(id, syntax);
+      let+ m = Measured.find_pr_opt(pr, syntax.measured);
+      (Piece.Projector(pr), (m.origin, m.last));
+    };
+  };
+
   let refractor_arms =
       (
         ~id: Id.t,
@@ -834,33 +864,18 @@ module Refractors = {
         ~font_metrics: FontMetrics.t,
         ~cls: string,
       ) =>
-    switch (Id.Map.find(syntax.term_data, id)) {
-    | Some(t) =>
-      switch (term_range(~syntax, t.root_piece)) {
-      | Some((first, last)) =>
-        let last =
-          switch (t.root_piece) {
-          | Tile(rt) =>
-            apply_clip(completion_clip(~syntax, ~completion, rt), last)
-          | Grout(_)
-          | Projector(_)
-          | Secondary(_) => last
-          };
-        let range = (first, last);
-        let sort = Piece.sort(t.root_piece) |> fst;
-        let kind_cls = ProjectorCore.Kind.name(kind);
-        simple_arm(
-          ~font_metrics,
-          ~rows=syntax.measured.rows,
-          ~path_cls=[
-            "child-line",
-            cls ++ " " ++ kind_cls,
-            Sort.to_string(sort),
-          ],
-          range,
-        );
-      | None => []
-      }
+    switch (drawn_at(~syntax, ~completion, id)) {
+    | Some((piece, range)) =>
+      simple_arm(
+        ~font_metrics,
+        ~rows=syntax.measured.rows,
+        ~path_cls=[
+          "child-line",
+          cls ++ " " ++ ProjectorCore.Kind.name(kind),
+          Sort.to_string(fst(Piece.sort(piece))),
+        ],
+        range,
+      )
     | None => []
     };
 

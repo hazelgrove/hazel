@@ -15,6 +15,7 @@ let probe_info = (statics: Info.t): Haz3lcore.ProjectorBase.info => {
   statics: Some(statics),
   dynamics: None,
   elaborated: None,
+  hidden_probes: [],
   utility: Haz3lcore.ProjectorInfo.utility_shown,
 };
 

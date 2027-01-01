@@ -181,3 +181,19 @@
   fill: var(--fill);
   stroke: var(--fill);
 }
+
+.projector.fold .fold-probes {
+  position: absolute;
+  top: -0.3em;
+  right: -0.45em;
+  min-width: 0.9em;
+  padding: 0 0.1em;
+  border-radius: 0.9em;
+  background-color: var(--fold-accent);
+  color: var(--text-inverse);
+  font-family: var(--ui-font);
+  font-size: 0.55em;
+  line-height: 0.9em;
+  text-align: center;
+  z-index: 2;
+}

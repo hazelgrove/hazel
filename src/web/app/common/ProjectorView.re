@@ -35,6 +35,7 @@ module ViewCache = {
     settings_version: int,
     open_menu: option((string, Menu.state)),
     status: View.status,
+    hidden_probes: list(Id.t),
     model: string,
     actions: ref(Actions.t),
     view: View.t,
@@ -77,6 +78,7 @@ module ViewCache = {
         ~elaborated,
         ~settings: Settings.Model.t,
         ~status,
+        ~hidden_probes,
         ~model,
         ~actions: Actions.t,
       )
@@ -91,6 +93,7 @@ module ViewCache = {
       && e.settings_version == ProbeProj.Settings.version^
       && Poly.equal(e.open_menu, OpenMenu.of_probe(id))
       && Poly.equal(e.status, status)
+      && Poly.equal(e.hidden_probes, hidden_probes)
       && String.equal(e.model, model);
     switch (
       List.split_while(Hashtbl.find_multi(last^, id), ~f=e => !same(e))
@@ -167,6 +170,7 @@ module Model = {
 
   let mk =
       (
+        ~refractors: Refractors.Map.t,
         ~syntax: CachedSyntax.t,
         ~indicated: option(Indicated.piece),
         ~statics: Language.Statics.Map.t,
@@ -196,6 +200,7 @@ module Model = {
           let info =
             /* as the shapes were computed */
             ProjectorInfo.mk_info(
+              ~refractors,
               ~show_implicit_quantifiers=
                 syntax.shape_show_implicit_quantifiers,
               p,
@@ -541,7 +546,16 @@ let mk_view =
       make_active,
       ~globals as
         { settings, live, color_highlights, inject_global, _ }: Globals.t,
-      { p, status, statics_map, dynamics_map, sample_focus, elaborated, _ } as data: Model.projector_data,
+      {
+        p,
+        info,
+        status,
+        statics_map,
+        dynamics_map,
+        sample_focus,
+        elaborated,
+        _,
+      } as data: Model.projector_data,
       projector_list: list(Id.t),
     )
     : View.t => {
@@ -564,6 +578,7 @@ let mk_view =
         ~elaborated,
         ~settings,
         ~status,
+        ~hidden_probes=info.hidden_probes,
         ~model=p.model,
         ~actions,
       )
@@ -596,6 +611,7 @@ let mk_view =
         settings_version: ProbeProj.Settings.version^,
         open_menu: OpenMenu.of_probe(p.id),
         status,
+        hidden_probes: info.hidden_probes,
         model: p.model,
         actions,
         view,

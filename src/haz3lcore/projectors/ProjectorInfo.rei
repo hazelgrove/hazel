@@ -8,8 +8,11 @@ let utility_hidden: ProjectorBase.utility;
 let pinned_interval:
   (~sample_focus: Language.Sample.Focus.t, Language.Dynamics.Map.t) =>
   option((int, int));
+let hidden_probes:
+  (~refractors: Util.Id.Map.t('a), Piece.projector) => list(Util.Id.t);
 let mk_info:
   (
+    ~refractors: Util.Id.Map.t('a)=?,
     ~show_implicit_quantifiers: bool,
     Piece.projector,
     ~sample_focus: Language.Sample.Focus.t,

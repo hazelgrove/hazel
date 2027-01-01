@@ -2567,6 +2567,16 @@ and ids_of_piece = (p: Piece.t): list(Id.t) =>
   | Projector(_) => [Piece.id(p)]
   };
 
+let rec all_ids = (s: t): list(Id.t) =>
+  List.concat_map(s, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Tile(t) => [t.id, ...List.concat_map(t.children, ~f=all_ids)]
+    | Projector(pr) => [pr.id, ...all_ids(Piece.unparenthesize(pr.syntax))]
+    | Grout(g) => [g.id]
+    | Secondary(_) => []
+    }
+  );
+
 let first_string =
   fun
   | [] => "EMPTY"

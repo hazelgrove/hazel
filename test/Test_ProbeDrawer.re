@@ -64,6 +64,7 @@ let probe = (~focus=0, values: list(Exp.t)): ProjectorBase.info => {
         pinned_interval: None,
       }),
     elaborated: None,
+    hidden_probes: [],
     utility: ProjectorInfo.utility_shown,
   };
 };
