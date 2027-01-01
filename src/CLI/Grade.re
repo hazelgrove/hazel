@@ -166,13 +166,17 @@ let refuse = what => {
 
 /* Prepare every section before grading any of them. Browser import can
    skip an answer, but that would change the denominator of a grade. */
-let prepare_grade = ((id, raw)) => {
+let prepare_grade = (seen, (id, raw)) => {
   let spec =
     switch (List.find(specs, ~f=s => Id.equal(Web.Exercise.id_of(s), id))) {
     | None => refuse("exercise " ++ Id.to_string(id))
     | Some(spec) => spec
     };
   let name = Web.Exercise.title_of(spec);
+  if (Id.Set.mem(seen, id)) {
+    eprintf("Duplicate exercise %s.\n%!", name);
+    exit(1);
+  };
   let grade =
     switch (spec, Store.decode_exercise(raw)) {
     | (Web.Exercise.Code(s), Some(Model.PCode(p))) => (
@@ -198,10 +202,13 @@ let prepare_grade = ((id, raw)) => {
       ) =>
       refuse("exercise " ++ name)
     };
-  () => {
-    name,
-    report: grade(),
-  };
+  (
+    Id.Set.add(seen, id),
+    () => {
+      name,
+      report: grade(),
+    },
+  );
 };
 
 let grade_submission = (submission_path: string): chapter => {
@@ -210,7 +217,10 @@ let grade_submission = (submission_path: string): chapter => {
     | Ok(hw) => hw
     | Error(_) => refuse("the submission")
     };
-  hw.exercise_data |> List.map(~f=prepare_grade) |> List.map(~f=run => run());
+  hw.exercise_data
+  |> List.fold_map(~init=Id.Set.empty, ~f=prepare_grade)
+  |> snd
+  |> List.map(~f=run => run());
 };
 
 /* ---- Output: JSON ---- */

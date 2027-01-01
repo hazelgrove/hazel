@@ -39,7 +39,9 @@ of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
   >   exercise: "((format 1)(data " + answers + "))"}});
   > write("submission.json", submission(exercise));
   > const bad = "(2f0137e3-672e-47f8-8493-5a593e1959c3 (PDerivation ()))";
-  > write("mixed.json", submission(exercise.trimEnd().slice(0, -3) + bad + ")))"))'
+  > write("mixed.json", submission(exercise.trimEnd().slice(0, -3) + bad + ")))"));
+  > const dup = "(12f5e34d-d211-4332-91e2-815e9e183885 (PCode ((editors ()))))";
+  > write("dup.json", submission(exercise.trimEnd().slice(0, -3) + dup + ")))"))'
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json submission.json >grades.json 2>notes
   $ node -p 'require("./grades.json")[0].report.overall.join("/")'
   0/4
@@ -71,6 +73,18 @@ Both grading commands must refuse old formats before opening the output.
   [1]
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json old-exercise.json --output report
   This file was exported by a different version of Hazel and can't be imported.
+  [1]
+  $ cat report
+  untouched
+
+A repeated exercise must be refused before grading any section.
+
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json dup.json >partial
+  Duplicate exercise Recursive Fibonacci.
+  [1]
+  $ test ! -s partial
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-report dup.json --output report
+  Duplicate exercise Recursive Fibonacci.
   [1]
   $ cat report
   untouched
