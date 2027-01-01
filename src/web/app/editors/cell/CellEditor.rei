@@ -22,13 +22,22 @@ module Update: {
     | MainEditor(CodeEditable.Update.t)
     | ResultAction(EvalResult.Update.t);
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
+  /* Consume the shared debounce timer, forcing an immediate refresh when
+     any cell is resuming evaluation or elaboration. */
+  let consume_debounce:
+    (
+      ~settings: Language.CoreSettings.t,
+      ~is_edited: bool,
+      ~schedule_refresh: unit => unit,
+      list(Model.t)
+    ) =>
+    StaticsMode.t;
   let calculate:
     (
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t=?,
       ~is_edited: bool,
       ~statics_mode: StaticsMode.t=?,
-      ~schedule_refresh: unit => unit=?,
       ~queue_worker: option(WorkerServer.Request.value => unit),
       ~stitch: Language.Exp.t => Language.Exp.t,
       ~ana: Language.Typ.t=?,

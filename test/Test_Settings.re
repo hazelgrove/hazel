@@ -524,7 +524,7 @@ let resume_during_debounce = (~edit, on: Settings.Model.t, action) => {
   };
 };
 
-/* A forced refresh on a single scratch cell must leave no timer behind. */
+/* A forced refresh on resume must leave no timer behind, in single-cell or stitched modes. */
 let one_refresh = () => {
   module D = CodeWithStatics.StaticsDebounce;
   let off = update(Dynamics, Settings.Model.init);
@@ -538,6 +538,19 @@ let one_refresh = () => {
          ~stitch=Fn.id,
        );
   let pad = ScratchMode.Scratchpad.mk_code(~editor, ~name="test", ());
+  let theorem_model: TheoremExerciseMode.Model.t = {
+    id: Util.Id.invalid,
+    title: "test",
+    module_name: "Test",
+    prompt: "",
+    max_points: 0,
+    cells: {
+      prelude: editor,
+      lemmas: editor,
+      theorem: editor,
+    },
+    editing_flags: TheoremExerciseMode.Model.editing_flags_false,
+  };
   let saved = (
     D.timer_id^,
     D.force_on_next^,
@@ -559,9 +572,10 @@ let one_refresh = () => {
       },
     ~f=
       () => {
+        let on = update(Dynamics, off).core;
         let _ =
           ScratchMode.Update.calculate(
-            ~settings=update(Dynamics, off).core,
+            ~settings=on,
             ~is_edited=true,
             ~autoprobe_mode=Off,
             ~schedule_action=_ => (),
@@ -570,7 +584,26 @@ let one_refresh = () => {
               scratchpads: [pad],
             },
           );
-        check(bool, "no second refresh scheduled", false, D.pending());
+        check(
+          bool,
+          "scratch: no second refresh scheduled",
+          false,
+          D.pending(),
+        );
+        let _ =
+          TheoremExerciseMode.Update.calculate(
+            ~settings=on,
+            ~is_edited=true,
+            ~autoprobe_mode=Off,
+            ~schedule_action=_ => (),
+            theorem_model,
+          );
+        check(
+          bool,
+          "stitched: no second refresh scheduled",
+          false,
+          D.pending(),
+        );
       },
   );
 };

@@ -309,8 +309,11 @@ module Update = {
       )
       : Model.t => {
     let statics_mode =
-      CodeWithStatics.StaticsDebounce.consume(~is_edited, ~schedule_refresh=() =>
-        schedule_action(RefreshStatics)
+      CellEditor.Update.consume_debounce(
+        ~settings,
+        ~is_edited,
+        ~schedule_refresh=() => schedule_action(RefreshStatics),
+        [model.cells.prelude, model.cells.lemmas, model.cells.theorem],
       );
 
     // Work out the terms

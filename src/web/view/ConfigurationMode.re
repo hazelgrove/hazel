@@ -471,6 +471,13 @@ module Update = {
       )
       : Model.t => {
     let (config_type, ed) = List.nth_exn(model.configs, model.current);
+    let statics_mode =
+      CellEditor.Update.consume_debounce(
+        ~settings,
+        ~is_edited,
+        ~schedule_refresh=() => schedule_action(RefreshStatics),
+        [ed],
+      );
     let worker_request = ref([]);
     let queue_worker =
       Some(
@@ -483,7 +490,7 @@ module Update = {
         ~settings,
         ~autoprobe_mode,
         ~is_edited,
-        ~schedule_refresh=() => schedule_action(RefreshStatics),
+        ~statics_mode,
         /* the Shortcuts slide is checked against the known action set */
         ~ana=?Model.expected_type(config_type),
         ~queue_worker,

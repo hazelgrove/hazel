@@ -438,9 +438,19 @@ module Update = {
         model: Model.t,
       )
       : Model.t => {
+    let cells = ref([]);
+    ignore(
+      DerivationExercise.map_stitched(
+        (_, cell) => cells := [cell, ...cells^],
+        model.cells,
+      ),
+    );
     let statics_mode =
-      CodeWithStatics.StaticsDebounce.consume(~is_edited, ~schedule_refresh=() =>
-        schedule_action(RefreshStatics)
+      CellEditor.Update.consume_debounce(
+        ~settings,
+        ~is_edited,
+        ~schedule_refresh=() => schedule_action(RefreshStatics),
+        cells^,
       );
     let stitched_elabs = DerivationExercise.stitch_term(model.editors);
     let worker_request = ref([]);

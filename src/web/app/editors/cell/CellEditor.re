@@ -95,47 +95,55 @@ module Update = {
     };
   };
 
+  /* With no consumer the elaboration can be a placeholder. Even when
+     Elaboration stayed on, a deferred edit can leave the old program. */
+  let resuming = (~settings, ~is_edited, { editor, result }: Model.t): bool =>
+    switch (Util.Calc.get_saved_opt(result.cached_settings)) {
+    | None => false
+    | Some(previous) =>
+      Language.CoreSettings.(
+        needs_elaboration(settings)
+        && !needs_elaboration(previous)
+        || evaluating(settings)
+        && !evaluating(previous)
+        && (is_edited || Option.is_some(editor.statics.catch_up))
+      )
+    };
+
+  /* Consume the shared debounce timer before calculating cells, so an
+     immediate refresh on resume cancels any pending timer instead of
+     scheduling a second pass. */
+  let consume_debounce =
+      (~settings, ~is_edited, ~schedule_refresh, cells: list(Model.t))
+      : StaticsMode.t => {
+    if (List.exists(cells, ~f=resuming(~settings, ~is_edited))) {
+      CodeWithStatics.StaticsDebounce.force_on_next := true;
+    };
+    CodeWithStatics.StaticsDebounce.consume(~is_edited, ~schedule_refresh);
+  };
+
   let calculate =
       (
         ~settings,
         ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
         ~is_edited,
         ~statics_mode=StaticsMode.Normal,
-        ~schedule_refresh=?,
         ~queue_worker,
         ~stitch,
         ~ana=?,
         { editor, result }: Model.t,
       )
       : Model.t => {
-    /* With no consumer the elaboration can be a placeholder. Even when
-       Elaboration stayed on, a deferred edit can leave the old program. */
-    let resume =
-      switch (Util.Calc.get_saved_opt(result.cached_settings)) {
-      | None => false
-      | Some(previous) =>
-        Language.CoreSettings.(
-          needs_elaboration(settings)
-          && !needs_elaboration(previous)
-          || evaluating(settings)
-          && !evaluating(previous)
-          && (is_edited || Option.is_some(editor.statics.catch_up))
-        )
-      };
-    /* A single cell owns its timer. Decide before scheduling so an immediate
-       refresh cancels any pending one. Stitched cells share their mode's timer. */
     let statics_mode =
-      switch (schedule_refresh) {
-      | Some(schedule_refresh) =>
-        if (resume) {
-          CodeWithStatics.StaticsDebounce.force_on_next := true;
-        };
-        CodeWithStatics.StaticsDebounce.consume(
-          ~is_edited,
-          ~schedule_refresh,
-        );
-      | None => resume ? StaticsMode.Force : statics_mode
-      };
+      resuming(
+        ~settings,
+        ~is_edited,
+        {
+          editor,
+          result,
+        },
+      )
+        ? StaticsMode.Force : statics_mode;
     /* First pass: calculate editor with current dynamics (may be stale) */
     let editor =
       CodeEditable.Update.calculate(
