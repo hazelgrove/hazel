@@ -1265,9 +1265,22 @@ let tests = (
       "let $f = (a=fun n -> if n < 1 then 0 else $f(n - 1), b=of_alfa_exp 1 end).a in $f(1)",
       Some(int()),
     ),
-    quote_is_checked(
+    Alcotest.test_case(
       "a quote in an eager sibling reads the outer scope",
-      "let $f = (a=fun n -> if n < 1 then 0 else $f(n - 1), b=of_alfa_exp $f end).a in $f(1)",
+      `Quick,
+      () => {
+        let code = "let $f = (a=fun n -> if n < 1 then 0 else $f(n - 1), b=of_alfa_exp $f end).a in $f(1)";
+        let m = statics(parse_exp(code));
+        switch (
+          List.map(Statics.Map.error_ids(m), ~f=id =>
+            Statics.Map.lookup(id, m)
+          )
+        ) {
+        | [Some(Info.InfoDrv({ status: InHole(FreeVar), _ }))] => ()
+        /* Only an unbound quote proves the function was out of scope. */
+        | _ => Alcotest.fail("expected just the unbound quote of $f")
+        };
+      },
     ),
     quote_is_checked(
       "unannotated",
