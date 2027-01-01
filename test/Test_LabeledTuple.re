@@ -430,7 +430,7 @@ let loses_nonlabels =
 };
 let drop_explicit_nonlabel_law = () =>
   List.concat_map([0, 1, 2, 3], ~f=all_tuples)
-  |> List.filter(~f=ls => !List.mem(ls, any, ~equal=String.equal))
+  /* Here only `_=` matters, so even "any" can stand for a written name. */
   |> List.iter(~f=ls => {
        let entries = entries_of_labels(ls);
        let check = on_drop =>

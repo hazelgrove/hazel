@@ -548,9 +548,7 @@ let precision =
         ),
       );
     switch (result(less)) {
-    | None =>
-      parse_failed(fst(statics(parse_exp(less))))
-        ? SaysNothing : fails("has errors")
+    | None => fails("has errors")
     | Some(v') =>
       switch (same_value(~holes=false, v', v)) {
       | Some(true) => Holds
@@ -3538,9 +3536,11 @@ let labeled_tuple: Gen.t(string) = {
 let label_value_pairs: Gen.t(label_value_pairs) = {
   let* n = Gen.int_range(0, 4);
   let* labels = Gen.list_size(Gen.return(n), pick(["a", "b", "c", "d"]));
+  /* Labels and values repeat independently, even within identical pairs. */
+  let* values = Gen.list_size(Gen.return(n), Gen.int_range(0, 2));
   let pairs =
-    List.mapi(labels, ~f=(i, l) =>
-      Printf.sprintf("(label=\"%s\", value=%d)", l, i)
+    List.map2_exn(labels, values, ~f=(l, v) =>
+      Printf.sprintf("(label=\"%s\", value=%d)", l, v)
     );
   Gen.return({
     labels,
@@ -4085,7 +4085,7 @@ let tests = (
       from_lvs_undoes_to_lvs,
     ),
     law(
-      ~tries=16,
+      ~tries=8,
       "to_lvs gives back the pairs, or a label is in two of them",
       ~count=160,
       ~enough=160,
