@@ -6488,9 +6488,15 @@ let rec strip_synthesized_shards =
           x == y ? is_subsequence(xs', ys') : is_subsequence(xs, ys')
         };
       switch (Id.Map.find(masks, t.id)) {
-      /* No `;` between two items: there is a hole again. */
+      /* A missing separator can be an operator hole on the same line.
+         Keep a written break, or the next declaration can fill the
+         preceding operand instead of starting a new item. */
       | Some({ present: [], _ }) when Tile.is_semi(t) =>
-        go([Grout(Grout.mk(~id=t.id, Concave)), ...acc], rest)
+        let gap = Piece.Grout(Grout.mk(~id=t.id, Concave));
+        let (acc, rest) =
+          !is_exact && starts_line(rest)
+            ? hole_ends_line(acc, gap, rest) : ([gap, ...acc], rest);
+        go(acc, rest)
       | Some({ present: [], _ }) =>
         /* Fully synthetic tile (e.g. the case/end wrapped around an
            orphaned rule chain): drop it, splice out all children */
