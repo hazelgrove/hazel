@@ -229,6 +229,9 @@ let nonascii_name_suffix: QCheck.Gen.t(string);
 let invalid_token_examples: list(string);
 let gen_constructor_ident: QCheck.Gen.t(string);
 let gen_ident: QCheck.Gen.t(string);
+module Label: {
+  let gen: QCheck.Gen.t(string);
+};
 let gen_string_literal: QCheck.Gen.t(string);
 let gen_float_literal: QCheck.Gen.t(float);
 /* Use just the two common names per sort for this draw. */
