@@ -487,6 +487,14 @@ let info_where = (map: Statics.Map.t, matches: Exp.term => bool): Info.exp =>
 
 let parse_exp = AtOnce.exp;
 
+let written_parameter_id = (exp: Exp.t) =>
+  switch (exp.term) {
+  | Let(_, { term: Fun(p, _, _, _), _ }, _) => Pat.rep_id(p)
+  /* The test inputs start with a let binding a function literal. Any
+     other parse means the test would inspect the wrong binding site. */
+  | _ => fail("expected a function binding")
+  };
+
 let parse_typ = (s: string): Typ.t =>
   switch (
     Haz3lcore.Parser.to_segment(s, ~root=Typ)

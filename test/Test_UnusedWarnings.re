@@ -377,11 +377,7 @@ let tests = (
       `Quick,
       () => {
         let exp = parse_exp("let _ : (x=Int) -> Int = fun x -> 0 in 0");
-        let binder =
-          switch (exp.term) {
-          | Let(_, { term: Fun(p, _, _, _), _ }, _) => Pat.rep_id(p)
-          | _ => fail("expected a function binding")
-          };
+        let binder = written_parameter_id(exp);
         check(
           list(string),
           "unused sites",
