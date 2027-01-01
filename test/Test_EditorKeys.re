@@ -47,7 +47,28 @@ let atom = (a: Form.atomic_form) => {
     | InfixDelimiterPrefix => oneof_list(Form.infix_delimiter_ops_prefixes)
     | ProjectorInvoke =>
       map(Token.mk_projector_invoke, oneof_list(ProjectorCore.Kind.all))
-    | _ =>
+    | Var
+    | DrvVar
+    | ExplicitHole
+    | LLMHole
+    | Wild
+    | String
+    | QuotedLabel
+    | IntLit
+    | FloatLit
+    | BoolLit
+    | LivelitName
+    | UndefinedLit
+    | EmptyList
+    | EmptyTuple
+    | EmptyModule
+    | Deferral
+    | TyVar
+    | TyVarP
+    | Ctr
+    | MPatName
+    | LabelName
+    | Type =>
       let (accepts, molds) = Form.get_atomic_form(a);
       let sort = List.hd_exn(molds).out;
       let words =
