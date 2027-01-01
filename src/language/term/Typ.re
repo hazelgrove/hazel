@@ -6643,8 +6643,9 @@ let meet_of =
     | Fit(slots)
     | MayFit(slots) =>
       let entry = (slot, x, y) =>
-        TupleEntry.(with_slot(slot, part(value(x), value(y))))
-        |> closed_if(is_closed(x) || is_closed(y));
+        TupleEntry.(
+          combined_type_entry(slot, x, y, part(value(x), value(y)))
+        );
       Prod(List.map3_exn(slots, xs, ys, ~f=entry)) |> temp;
     };
   }

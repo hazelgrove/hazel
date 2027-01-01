@@ -141,6 +141,12 @@ let labels_agree: (t('e1), t('e2)) => option(bool);
 /* An entry with the label line_up gives */
 let with_slot: (slot, 'e) => t('e);
 
+/* A combined type takes the aligned label and stays closed to a new
+   label if either entry was closed, even if its type becomes a hole. */
+let combined_type_entry:
+  (slot, t(TermBase.Typ.t), t(TermBase.Typ.t), TermBase.Typ.t) =>
+  t(TermBase.Typ.t);
+
 /* For name lookup only: None does not imply that the entry is unlabeled. */
 let known_label_name: t('e) => option(LabeledTuple.label);
 let get_label: t('e) => option((LabeledTuple.label, t('e)));

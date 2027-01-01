@@ -1065,12 +1065,7 @@ let rec list_element_type = (ds, from, ty) => {
                     TupleEntry.value(old),
                     TupleEntry.value(field),
                   );
-                TupleEntry.(
-                  with_slot(slot, ty)
-                  |> close_type_if(
-                       type_is_closed(old) || type_is_closed(field),
-                     )
-                );
+                TupleEntry.combined_type_entry(slot, old, field, ty);
               },
             )
             |> Option.all;

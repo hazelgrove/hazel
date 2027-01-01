@@ -596,6 +596,10 @@ let with_slot = (slot: slot, v: 'e): t('e) =>
   | None => Unlabeled(v)
   };
 
+let combined_type_entry = (slot, left, right, ty) =>
+  with_slot(slot, ty)
+  |> close_type_if(type_is_closed(left) || type_is_closed(right));
+
 let inferred_label = (name, entry: t('e)): option(LabeledTuple.label) =>
   switch (entry) {
   | Unlabeled(_) => Some(name)
