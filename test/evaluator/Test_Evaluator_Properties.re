@@ -991,6 +991,12 @@ let check_incremental_runs =
                 let completed =
                   Evaluator.drain_streaming_outbox(evaluation).completed;
                 if (!IncrEval.is_empty(completed)) {
+                  check(
+                    bool,
+                    "completed work carries its cost",
+                    true,
+                    completed.steps > 0,
+                  );
                   note();
                 };
                 completed;

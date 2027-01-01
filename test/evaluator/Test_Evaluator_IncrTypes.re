@@ -565,15 +565,21 @@ let test_interrupted_fixpoint = () => {
 };
 
 let interrupted =
-  QuickAndSlow.aim(~minimum=1, "interrupted after completing entries");
+  QuickAndSlow.aim(~minimum=1, "replayed an entry from an interrupted run");
 
 /* Editing again with only the first slice of an edited run gives the same
    result, tests and samples as evaluating the new program from scratch. */
 let interrupted_edit_agrees = ((exp, (first, second), (steps, probing))) => {
   let edited = ProgramEdits.apply(first, exp);
   let run = exp => (ProgramEdits.probes_of(exp, probing), exp);
+  let yielded = ref(false);
+  let on_compared = (_, _, _, state: EvaluatorState.t) =>
+    if (yielded^ && !Id.Map.is_empty(state.incr_eval.reused)) {
+      QuickAndSlow.reach(interrupted);
+    };
   check_runs(
-    ~interrupt_after=(steps, () => QuickAndSlow.reach(interrupted)),
+    ~on_compared,
+    ~interrupt_after=(steps, () => yielded := true),
     ~require_comparison=true,
     ~may_diverge=true,
     [run(exp), run(edited), run(ProgramEdits.apply(second, edited))],
