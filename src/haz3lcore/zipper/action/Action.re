@@ -135,7 +135,9 @@ type probe =
   | ToggleStatics
   | StepInto(Language.CallStack.t, Language.CallStack.frame)
   | Pin(Language.CallStack.t, Id.t)
-  | RemoveAll;
+  | RemoveAll
+  | ShowSteps(Language.Sample.span_ref)
+  | HideSteps;
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type destruct =
@@ -256,6 +258,7 @@ let is_edit: t => bool =
     | Escape(_)
     | EscapeToLineEnd(_) => false
     }
+  | Probe(ShowSteps(_) | HideSteps) => false
   | Probe(_) => true;
 
 /* Determines whether undo/redo skips action. CodeEditable.Update refines
@@ -293,6 +296,7 @@ let is_historic: t => bool =
     | Escape(_)
     | EscapeToLineEnd(_) => false
     }
+  | Probe(ShowSteps(_) | HideSteps) => false
   | Probe(_) => true;
 
 let should_animate: t => bool =

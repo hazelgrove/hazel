@@ -7,6 +7,8 @@ type setting_item = {
   active: bool,
   setting: Settings.Update.t,
   tooltip: option(string),
+  /* settings this one is waiting for: on but not in effect until they are */
+  waiting_for: list(string),
 };
 
 // COMPONENTS
@@ -49,13 +51,27 @@ type section = {
   s_rows: list(row),
 };
 
-let toggle = (name, active, setting, tooltip) =>
+let toggle = (~needs=[], name, active, setting, tooltip) =>
   Toggle({
     name,
     active,
     setting,
     tooltip: Some(tooltip),
+    waiting_for:
+      active
+        ? List.filter_map(~f=((n, on)) => on ? None : Some(n), needs) : [],
   });
+
+let waiting_note = (waiting_for: list(string)): option(string) =>
+  switch (waiting_for) {
+  | [] => None
+  | ns =>
+    Some(
+      "Needs "
+      ++ String.concat(~sep=" and ", ns)
+      ++ ". Click to turn this setting off.",
+    )
+  };
 
 let semantics = (~globals: Globals.t): section => {
   s_name: "Semantics",
@@ -67,6 +83,7 @@ let semantics = (~globals: Globals.t): section => {
       "Enable type-directed feedback",
     ),
     toggle(
+      ~needs=[("Types", globals.settings.core.statics)],
       "Warnings",
       globals.settings.core.display_warnings,
       DisplayWarnings,
@@ -79,12 +96,14 @@ let semantics = (~globals: Globals.t): section => {
       "Show the poly, typfun, and @<...> type instantiations inserted by elaboration, dimmed. When off, types show without an inserted poly, in error messages too",
     ),
     toggle(
+      ~needs=[("Types", globals.settings.core.statics)],
       "Code completion",
       globals.settings.core.assist,
       Assist,
       "Enable type-directed code completion",
     ),
     toggle(
+      ~needs=[("Types", globals.settings.core.statics)],
       "Evaluation",
       globals.settings.core.dynamics,
       Dynamics,
@@ -293,7 +312,7 @@ let editing = (~globals: Globals.t): section => {
         "Auto re-indent",
         globals.settings.core.auto_reindent,
         AutoReindent,
-        "Re-indent a form's contents when its delimiters complete (experimental)",
+        "Re-indent completed forms and align delimiters on other lines. When off, only the current line adjusts.",
       ),
       toggle(
         "Character-level mouse",
@@ -316,22 +335,31 @@ let developer = (~globals: Globals.t): section => {
         "Display performance benchmarks",
       ),
       toggle(
+        ~needs=[("Types", globals.settings.core.statics)],
         "Elaboration",
         globals.settings.core.elaborate,
         Elaborate,
         "Show elaborated (internal) expressions",
       ),
       toggle(
+        ~needs=[
+          ("Types", globals.settings.core.statics),
+          ("Evaluation", globals.settings.core.dynamics),
+        ],
+        "Incremental evaluation",
+        globals.settings.core.incremental_eval,
+        IncrementalEval,
+        "Turn off to evaluate from scratch",
+      ),
+      toggle(
+        ~needs=[
+          ("Types", globals.settings.core.statics),
+          ("Evaluation", globals.settings.core.dynamics),
+        ],
         "Probe all",
         globals.settings.core.probe_all,
         ProbeAll,
         "Enable probes on all top-level definitions",
-      ),
-      toggle(
-        "Cap undo stack",
-        globals.settings.cap_undo_stack,
-        CapUndoStack,
-        "Cap the undo history stack size",
       ),
       toggle(
         "Ruled lines",

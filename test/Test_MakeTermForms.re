@@ -224,7 +224,7 @@ let rec is_hole = (any: Language.Any.t): bool =>
     | Asc(_) => false
     }
   | Typ(t) =>
-    switch (t.term) {
+    switch (Language.Typ.written_term(t)) {
     | Projector(_, inner) => is_hole(Typ(inner))
     | Unknown(Hole(_)) => true
     | Sum(entries) =>
@@ -235,7 +235,7 @@ let rec is_hole = (any: Language.Any.t): bool =>
           | Variant(_) => false,
         entries,
       )
-    | Unknown(SynSwitch | Erased(_) | Internal)
+    | Unknown(Dynamic | SynSwitch | Erased(_) | Internal)
     | Atom(_)
     | DrvQuoteTy(_)
     | Var(_)
@@ -258,6 +258,7 @@ let rec is_hole = (any: Language.Any.t): bool =>
     }
   | TPat(tp) =>
     switch (tp.term) {
+    | Nonrec(p) => is_hole(TPat(p))
     | EmptyHole
     | MultiHole(_)
     | Invalid(_) => true
@@ -347,9 +348,14 @@ let check_row = (~wrap: bool, fam: Form.family, mold: Mold.t): option(string) =>
       /* Sum entries are variants, not Typ terms: is_hole(root) already
          rejects a BadEntry. Check each
          variant's payload type directly instead of looking up kid_ids. */
-      let bad_kid =
+      let written =
         switch (root) {
-        | Typ({ term: Sum(entries), _ }) =>
+        | Typ(ty) => Some(Language.Typ.written_term(ty))
+        | _ => None
+        };
+      let bad_kid =
+        switch (written) {
+        | Some(Sum(entries)) =>
           List.exists(
             ~f=
               fun
@@ -487,9 +493,15 @@ let no_static_errors = (name, s) =>
     },
   );
 
-let sum_entries = (e: Language.Exp.t): list(string) =>
+let alias_body = (e: Language.Exp.t) =>
   switch (e.term) {
-  | TyAlias(_, { term: Sum(entries), _ }, _) =>
+  | TyAlias(_, body, _) => Language.Typ.written_term(body)
+  | _ => Alcotest.fail("expected a type alias")
+  };
+
+let sum_entries = e =>
+  switch (alias_body(e)) {
+  | Sum(entries) =>
     entries
     |> List.map(
          ~f=
@@ -820,8 +832,8 @@ let projected_syntax = [
           List.hd_exn(parsed.projector_list),
         );
       let inner = Piece.unparenthesize(pr.syntax);
-      switch (parsed.term.term) {
-      | TyAlias(_, { term: Sum([Variant(_, ann, Some(_)), ..._]), _ }, _) =>
+      switch (alias_body(parsed.term)) {
+      | Sum([Variant(_, ann, Some(_)), ..._]) =>
         check(
           list(string),
           "visible and inner ids",

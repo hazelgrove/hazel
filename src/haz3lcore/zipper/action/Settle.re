@@ -81,8 +81,10 @@ let is_symbol = (t: Token.t): bool =>
   Token.is_potential_operator(fst(Token.split_nth(t, 1)));
 
 /* The tokens that touch at the caret on its `d` side, the nearest first: the
- * symbols, and the word where they end, if any. A hole that only stands for a
- * missing operand or operator does not keep symbols apart. */
+ * symbols, and the word on their right, if any. Insert has already
+ * decided whether to extend a word on the left: in ^^probe(1).x it
+ * ended at the invocation's closing bracket. A hole that only stands
+ * for a missing operand or operator does not keep symbols apart. */
 let rec touching = (d: Direction.t, z: Zipper.t): list(Token.t) =>
   switch (Relatives.pop(d, z.relatives)) {
   | None => []
@@ -98,7 +100,9 @@ let rec touching = (d: Direction.t, z: Zipper.t): list(Token.t) =>
     switch (Piece.token_of(p)) {
     | Some(t) when is_symbol(t) =>
       Insert.symbolic_edge(d, t, z) ? [] : [t, ...rest()]
-    | Some(t) when Token.is_potential_operand(t) => [t]
+    | Some(t) when Direction.equal(d, Right) && Token.is_potential_operand(t) => [
+        t,
+      ]
     | None when Piece.is_gap(p) && !Zipper.has_manual(z, Piece.id(p)) =>
       rest()
     | Some(_)
@@ -157,7 +161,15 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
     | [_, _, ..._] => List.exists(tokens, ~f=is_symbol)
     };
   let wanted = is_run ? Form.tokens_of_run(String.concat(tokens)) : tokens;
-  if (List.equal(String.equal, tokens, wanted)) {
+  /* Reassociate joins the number with its first tile's id. Retyping
+     the minus here would only split the number again and lose that id. */
+  if (List.equal(String.equal, tokens, wanted)
+      || (
+        switch (wanted) {
+        | [word] => Token.has_negative_exponent(word)
+        | _ => false
+        }
+      )) {
     z;
   } else {
     let length = List.sum((module Int), ~f=Token.length);
@@ -206,7 +218,12 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
       | (Left | Right, Outer | Inner(_), _) => z
       };
     };
-    Option.value(recut, ~default=z);
+    /* With a number before a symbol (cut the space in `1 ./x`),
+       difference may have to retype even the unchanged final word. */
+    switch (recut) {
+    | None => z
+    | Some(typed) => Reassociate.preserve_ids(~was=z, `Recut, typed)
+    };
   };
 };
 
@@ -288,34 +305,6 @@ let around_selection =
   };
 };
 
-/* A bracket and a hole can stand between two others that now belong together
-   (the `(` typed into `f(g)`, until its `)` comes). Two with nothing else
-   between are an empty pair, which is one token however it was typed. */
-let close_empty_pairs = (z: Zipper.t): Zipper.t =>
-  Zipper.MapPiece.go(
-    fun
-    | Tile({ children: [[Grout(hole) as p]], sort, _ } as t)
-        when
-          Tile.is_complete(t)
-          && Piece.is_gap(p)
-          && Token.is_opening_bracket(Tile.token(t, 0))
-          && !Zipper.has_manual(z, hole.id) => {
-        let (form, sort) =
-          Form.classify_label(sort, [String.concat(Tile.label(t))]);
-        let token: Piece.t =
-          Tile({
-            ...t,
-            form,
-            sort,
-            shards: [0],
-            children: [],
-          });
-        [token];
-      }
-    | (Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p => [p],
-    z,
-  );
-
 let settle =
     (
       ~is_step: bool,
@@ -380,13 +369,31 @@ let settle =
 let go = settle(~is_step=false);
 let step = (~was, z, ~root) => settle(~is_step=true, ~was, z, ~root);
 
-let trigger = (~loading=false, ~ci=None, z: Zipper.t, ~root): Zipper.t =>
+let trigger =
+    (~on_projector=?, ~loading=false, ~ci=None, z: Zipper.t, ~root): Zipper.t =>
   if (!Selection.is_empty(z.selection)) {
     z;
   } else {
-    let expanded = Triggers.insert(~ci, z);
+    let expanded = Triggers.insert(~on_projector?, ~ci, z);
     loading ? step(~was=z, expanded, ~root) : go(~was=z, expanded, ~root);
   };
+
+/* Whether the key typed last ended an operand that the next one would go on
+   with, or be taken for the end of. A `)` did if it is gone from the left of the
+   caret, with the `^^probe` that it completed: the `in` of `^^probe(1)in` is no
+   part of the `1`. A quote did if the caret is not between quotes: another one
+   opens the `"b"` of `"a""b"`. */
+let ended_operand = (~last: string, z: Zipper.t): bool =>
+  Poly.(z.caret == Outer)
+  && (
+    Token.is_string_or_comment_delim(last)
+    || String.equal(last, ")")
+    && !
+         Option.exists(
+           Zipper.neighbor_token(Left, z),
+           ~f=String.is_suffix(~suffix=")"),
+         )
+  );
 
 let type_text =
     (
@@ -395,22 +402,34 @@ let type_text =
       ~auto_indent=true,
       ~apart=false,
       ~defer_triggers=false,
+      ~partner: option(Id.t)=?,
+      ~on_projector=?,
       cs,
       z: Zipper.t,
       ~root,
     )
     : option(Zipper.t) => {
-  let typed =
-    OptUtil.fold_left_opt(
-      (z, c) =>
-        Insert.go(~auto_indent, ~apart, c, z, ~root)
-        |> Option.map(~f=z' => {
-             let z' = step(~was=z, z', ~root);
-             defer_triggers ? z' : trigger(~loading, z', ~root);
-           }),
-      cs,
-      Option.value_map(was, ~default=z, ~f=was => step(~was, z, ~root)),
-    );
+  let rec type_keys = (~apart, z, cs) =>
+    switch (cs) {
+    | [] => Some(z)
+    | [c, ...rest] =>
+      /* A direct tail call keeps long restores off the JS stack. */
+      switch (Insert.go(~auto_indent, ~apart, ~partner?, c, z, ~root)) {
+      | None => None
+      | Some(next) =>
+        let next = step(~was=z, next, ~root);
+        let next =
+          defer_triggers
+            ? next : trigger(~on_projector?, ~loading, next, ~root);
+        /* Text restored from a comment or a quote has the same word
+           boundaries as text pasted key by key. */
+        let apart = !List.is_empty(rest) && ended_operand(~last=c, next);
+        type_keys(~apart, next, rest);
+      }
+    };
+  let start =
+    Option.value_map(was, ~default=z, ~f=was => step(~was, z, ~root));
+  let typed = type_keys(~apart, start, cs);
   switch (was) {
   | None => typed
   | Some(was) => Option.map(typed, ~f=z => go(~was, z, ~root))
