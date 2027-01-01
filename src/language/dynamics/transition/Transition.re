@@ -1064,23 +1064,28 @@ module Transition = (EV: EV_MODE) => {
           }
         | rule => (rule, arg, false)
         };
-      let cast_result = expr =>
-        List.fold(results, ~init=expr, ~f=(e, ty) => generated(Asc(e, ty)));
       switch (applied) {
       | Step(step) when !List.is_empty(results) =>
         /* Even a finished builtin result still has its casts to run. */
         Step({
           ...step,
-          expr: cast_result(step.expr),
+          expr:
+            List.fold(results, ~init=step.expr, ~f=(e, ty) =>
+              generated(Asc(e, ty))
+            ),
           is_value: false,
         })
       | Constructor
       | Indet
       | Value when labeled || !List.is_empty(results) =>
         Step({
+          /* Finish each cast before the next sees it. A signature with a
+             hole can guard a constructor payload at an intermediate type. */
           expr:
-            Ascriptions.transition_multiple(
-              cast_result(Ap(dir, fn, arg) |> rewrap),
+            List.fold(
+              results,
+              ~init=rewrap(Ap(dir, fn, arg)),
+              ~f=Ascriptions.cast,
             ),
           side_effects: [],
           kind: Ascription,
