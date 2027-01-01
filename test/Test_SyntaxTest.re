@@ -19,6 +19,34 @@ let test_predicates = (name, code, expected) =>
     },
   );
 
+let wrapped_callee = {
+  let draw = st =>
+    List.fold(
+      QCheck.Gen.list_size(
+        QCheck.Gen.int_range(2, 5),
+        Programs.pick([
+          x => "(" ++ x ++ ")",
+          x => "^^fold(" ++ x ++ ")",
+          x => "(" ++ x ++ " : Int -> Int)",
+        ]),
+        st,
+      ),
+      ~init="f",
+      ~f=(name, wrap) =>
+      wrap(name)
+    );
+  let applied = src =>
+    Web.SyntaxTest.predicate_fn(VarApplied("f"), parse_exp(src));
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=50,
+    "wrappers preserve the difference between callee and argument",
+    QCheck.make(~print=Fn.id, draw),
+    f =>
+    applied(f ++ "(0)") && !applied("g(" ++ f ++ ")")
+  );
+};
+
 let tests = (
   "SyntaxTest",
   [
@@ -181,5 +209,6 @@ let tests = (
       "let (a=f) = (b=fun x -> f(x)) in f",
       [(IsRecursive("f"), false)],
     ),
-  ],
+  ]
+  @ wrapped_callee,
 );
