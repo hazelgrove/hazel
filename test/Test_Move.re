@@ -304,6 +304,36 @@ let inner_end_reassembles = () => {
   );
 };
 
+/* Extending or reversing a range anchored inside a nested token must
+   reach the same zipper as walking, even across a complete tile. */
+let inner_anchor_matches_walk = () => {
+  let start = Test_Editing.parse_with_caret("(1, 2) + (a¦bc) + (3, 4)");
+  check(bool, "inside the name", true, !Poly.equal(start.caret, Outer));
+  List.iter(
+    [Util.Direction.Left, Right],
+    ~f=d => {
+      let resize = Action.Select(Resize(Local(d, ByToken)));
+      List.iter(
+        [[resize], [resize, resize]],
+        ~f=actions => {
+          let z = Test_Editing.perform(start, actions);
+          check(bool, "outer focus", true, Poly.equal(z.caret, Outer));
+          check(
+            bool,
+            "fixed anchor",
+            true,
+            Poly.equal(z.selection.anchor_caret, start.caret),
+          );
+          switch (extreme_matches_walk(z)) {
+          | None => ()
+          | Some(msg) => fail(msg)
+          };
+        },
+      );
+    },
+  );
+};
+
 let tests = (
   "Move.JumpToId",
   [
@@ -319,6 +349,11 @@ let tests = (
     ),
     ...ends_where_walking_does
        @ [
+         test_case(
+           "extend and reverse from an inner anchor across tiles",
+           `Quick,
+           inner_anchor_matches_walk,
+         ),
          test_case(
            "to_start/to_end reassemble closing shard after Inner selection",
            `Quick,
