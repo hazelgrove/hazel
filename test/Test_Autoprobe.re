@@ -764,6 +764,56 @@ let wrapped_calls =
     )
   );
 
+/* Qualifying the call and wrapping its head preserve the destination
+   of Step Into, even in the presence of another f. */
+let visible_definition = ((modules, folds, sugar, n)) => {
+  let rhs = "x + " ++ Int.to_string(n);
+  let body = sugar ? rhs : "fun x -> " ++ rhs;
+  let binding = (sugar ? "let f(x) = " : "let f = ") ++ body;
+  let definition =
+    List.fold_right(modules, ~init=binding, ~f=(name, inner) =>
+      "module " ++ name ++ " = { " ++ inner ++ " }"
+    );
+  let path = String.concat(~sep=".", modules @ ["f"]);
+  let head =
+    List.fold(folds, ~init=path, ~f=(head, fold) =>
+      (fold ? "^^fold(" : "(") ++ head ++ ")"
+    );
+  let program =
+    "let f = fun y -> 0 in " ++ definition ++ " in " ++ head ++ "(1)";
+  /* A parameter written after the name is listed. One under `fun` is
+     where the step lands. */
+  let (destination, written) =
+    sugar ? (None, ["x"]) : (Some("x"), []);
+  let target =
+    step_into_resolution(
+      ~destination,
+      ~written,
+      ~recorded=None,
+      ~reachable=true,
+      ~fn="f",
+      program,
+    );
+  check(pair(string, list(string)), program, (body, written), target);
+  true;
+};
+
+let visible_definitions = {
+  let name =
+    QCheck.make(
+      ~print=Fn.id,
+      MenhirParser.AST.gen_constructor_ident(~minimal_idents=true),
+    );
+  let chain = item => QCheck.list_size(QCheck.Gen.int_bound(3), item);
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=100,
+    "Step Into reaches the visible definition through paths and wrappers",
+    QCheck.(quad(chain(name), chain(bool), bool, int_bound(9))),
+    visible_definition,
+  );
+};
+
 /* The syntax that each call in [program] records as the definition of what it
    calls, for all expressions probed. */
 let called_definitions = (program: string): list(string) => {
@@ -1182,7 +1232,10 @@ let tests = [
   ("Autoprobe.ParamAnchor", param_anchor_tests),
   (
     "Autoprobe.StepInto",
-    step_into_tests @ wrapped_calls @ wrapped_definitions,
+    step_into_tests
+    @ wrapped_calls
+    @ wrapped_definitions
+    @ visible_definitions,
   ),
   ("Autoprobe.CalledDefinition", called_definition_tests),
   ("Autoprobe.NestedLet", nested_let_tests),
