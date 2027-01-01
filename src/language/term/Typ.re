@@ -1035,6 +1035,10 @@ let map_dependencies_at = (~f) => {
       | Some(_) as found => found
       | None => owner(~call=true, up, arg, labels)
       }
+    | Prod(entries) =>
+      List.find_map(entries, ~f=e =>
+        owner(~call, up, TupleEntry.value(e), labels)
+      )
     | Path(Instantiate(p, _)) => owner(~call=true, up, p, labels)
     | Parens(p)
     | Projector(_, p)
@@ -2525,6 +2529,7 @@ let spell_path = (~at: Ctx.t, ~resolve, ctx: Ctx.t, path: t): t => {
       /* A view is required at an argument. Adding it at the root
          of an ordinary selection changes the preferred spelling
          and can keep inserting another view under the last one. */
+      | Prod(_) => TypWalk.map_parts(written_spelling(at), p)
       | Path(Call(f, x)) =>
         let arg = written_spelling(at, x);
         phys_equal(x, arg)
@@ -2855,7 +2860,7 @@ let occurrences_among =
     | Sum(sm) => ConstructorMap.free_variables(occurrences(ctx), sm)
     | Prod(tys) =>
       List.concat_map(tys, ~f=entry =>
-        occurrences(ctx, TupleEntry.value(entry))
+        occurrences(~as_root, ctx, TupleEntry.value(entry))
       )
     | TypTuple(tys) => List.concat_map(tys, ~f=occurrences(ctx))
     | Sig(s) =>
@@ -3625,6 +3630,14 @@ let same_path = (~same_type, a, b) => {
       switch (term_of(a), term_of(b)) {
       | (Path(Select(p, k, l)), Path(Select(q, j, r))) =>
         Grammar.equal_selection(k, j) && Label.equal(l, r) && same(p, q)
+      | (Prod(xs), Prod(ys)) =>
+        List.equal(
+          (x, y) =>
+            Option.value(TupleEntry.labels_agree(x, y), ~default=false)
+            && same(TupleEntry.value(x), TupleEntry.value(y)),
+          xs,
+          ys,
+        )
       | (Path(Call(f, x)), Path(Call(g, y))) =>
         TypWalk.visit_pair(Lazy.force(comparisons), a, b, () =>
           same(f, g) && same(x, y)
@@ -3643,15 +3656,16 @@ let equal_with_annotations = Equality.syntactic_with_annotations.typ;
 /* Looking up all the labels of one product, even missing ones, should
    take one pass. VALID for the lifetime of the immutable list. */
 let lookup_entry:
-  (list(TupleEntry.t(t)), string) => (option(TupleEntry.t(t)), bool) = {
+  (list(TupleEntry.t(t)), string) =>
+  (option((int, TupleEntry.t(t))), bool) = {
   let products = ObjectTable.create();
   let index = entries => {
     let by_name = Hashtbl.create((module String));
     let opened =
-      List.fold(entries, ~init=false, ~f=(opened, entry) =>
+      List.foldi(entries, ~init=false, ~f=(i, opened, entry) =>
         switch (TupleEntry.known_label_name(entry)) {
         | Some(name) =>
-          ignore(Hashtbl.add(by_name, ~key=name, ~data=entry));
+          ignore(Hashtbl.add(by_name, ~key=name, ~data=(i, entry)));
           opened;
         | None => opened || is_open_entry(entry)
         }
@@ -3662,7 +3676,8 @@ let lookup_entry:
     switch (entries) {
     | [] => (None, false)
     | [entry] => (
-        LabeledTuple.find_label(TupleEntry.get_label, entries, label),
+        LabeledTuple.find_label(TupleEntry.get_label, entries, label)
+        |> Option.map(~f=e => (0, e)),
         is_open_entry(entry),
       )
     | [_, _, ..._] =>
@@ -3672,7 +3687,8 @@ let lookup_entry:
     };
 };
 
-let project_entry = (entries, label) => fst(lookup_entry(entries, label));
+let project_entry = (entries, label) =>
+  Option.map(fst(lookup_entry(entries, label)), ~f=snd);
 
 /* One product is the head of each type that names it. VALID as above. */
 let without_repeated_labels = {
@@ -3687,12 +3703,15 @@ let without_repeated_labels = {
     };
 };
 
-let project_type = (tys: list(TupleEntry.t(t)), label: string): option(t) =>
+let project_type_at = (tys, label) =>
   switch (lookup_entry(tys, label)) {
-  | (Some(entry), _) => Some(TupleEntry.value(entry))
-  | (None, true) => Some(Unknown(Internal) |> temp)
+  | (Some((i, entry)), _) => Some((Some(i), TupleEntry.value(entry)))
+  | (None, true) => Some((None, Unknown(Internal) |> temp))
   | (None, false) => None
   };
+
+let project_type = (tys, label) =>
+  Option.map(project_type_at(tys, label), ~f=snd);
 
 /* Drop `_=` on products of 2+ entries, keeping `?` closed as `(?)`. */
 let drop_explicit_nonlabel = (entries: list(TupleEntry.t(t))) =>
@@ -3917,6 +3936,16 @@ and typ_of_path = (s, called: Definition.called): t =>
   switch (called) {
   | Itself(Module(x)) => temp(Var(x))
   | Itself(Literal(a)) => temp(Path(Literal(a)))
+  | Itself(Tuple(es)) =>
+    temp(
+      Prod(
+        List.map(
+          es,
+          ~f=
+            TupleEntry.map((p: Definition.path) => typ_of_path(s, p.called)),
+        ),
+      ),
+    )
   | Itself(Ended(it)) => temp(Path(Hidden(it)))
   | Itself(Unfinished(p)) => temp(Unknown(p))
   | Field_of(Itself(The(Self_outside(up))), name) =>
@@ -4025,8 +4054,13 @@ let canonical_path = {
         switch (Option.filter(known_as, ~f=is_first(s))) {
         | Some(path) => path
         | None =>
-          List.fold_right(
-            steps, ~init=typ_of_path(s, Itself(root)), ~f=(step, p) =>
+          let start =
+            switch (root) {
+            | Tuple(es) =>
+              temp(Prod(List.map(es, ~f=TupleEntry.map(written))))
+            | _ => typ_of_path(s, Itself(root))
+            };
+          List.fold_right(steps, ~init=start, ~f=(step, p) =>
             switch (step) {
             | Field(name) => project(~last=ModuleStep, p, [name])
             | Argument(x) => temp(Path(Call(p, written(x))))
@@ -4035,7 +4069,7 @@ let canonical_path = {
               temp(Path(Instantiate(p, ty)));
             }
           )
-          |> first(s)
+          |> first(s);
         }
       );
     written;
@@ -5127,6 +5161,14 @@ let resolved_exps:
   ObjectTable.t(TermBase.Exp.t, (bool, list(Ctx.entry), TermBase.Exp.t)) =
   ObjectTable.create();
 
+let entry_of_arg = (ty: t): TupleEntry.t(t) =>
+  switch (ty) {
+  | { term: Prod([Labeled(_, l, value)]), annotation } =>
+    Labeled(annotation, l, value)
+  /* Only the shape above comes from a labeled entry (`arg_of_entry`). */
+  | _ => Unlabeled(ty)
+  };
+
 let rec resolve_vars =
         (~in_hole=false, ~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
   /* Only a value can root a module path. All selections in its
@@ -5141,6 +5183,9 @@ let rec resolve_vars =
         | Path(Select(q, _, l)) =>
           go(Path(Select(q, ModuleStep, l)) |> wrap)
         | TypParamAp(f, a) => go(Path(Call(f, a)) |> wrap)
+        /* In a value call a comma list is one tuple, with its labels. */
+        | TypTuple(ts) => go(Prod(List.map(ts, ~f=entry_of_arg)) |> wrap)
+        | Prod(_)
         | Path(_)
         | Parens(_)
         | Projector(_) => go(p)
@@ -6018,6 +6063,14 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
             ? p : made(Hidden(joining.of_two(h, k)))
         | (Path(Select(p, kind, name)), Path(Select(q, _, _))) =>
           made(Select(go(p, q), kind, name))
+        | (Prod(xs), Prod(ys)) =>
+          temp(
+            Prod(
+              List.map2_exn(xs, ys, ~f=(x, y) =>
+                TupleEntry.map(a => go(a, TupleEntry.value(y)), x)
+              ),
+            ),
+          )
         | (Path(Call(f, x)), Path(Call(g, y))) =>
           let f = go(f, g);
           made(Call(f, go(x, y)));
@@ -6831,14 +6884,6 @@ let arg_of_entry = (entry: TupleEntry.t(t)): t =>
   | Unlabeled(ty) => ty
   };
 
-let entry_of_arg = (ty: t): TupleEntry.t(t) =>
-  switch (ty) {
-  | { term: Prod([Labeled(_, l, value)]), annotation } =>
-    Labeled(annotation, l, value)
-  /* Only the shape above comes from a labeled entry (`arg_of_entry`). */
-  | _ => Unlabeled(ty)
-  };
-
 /* Does the type require parentheses when on the left of an arrow for printing? */
 let rec needs_parens = (ty: t): bool =>
   switch (term_of(ty)) {
@@ -6901,12 +6946,23 @@ let rec print_written = (ty: t): string =>
   | Var(tvar) => TyVar.written(tvar)
   | TypAbs(tv, t) =>
     "abs " ++ pretty_print_tvar(tv) ++ " -> " ++ print_written(t)
+  | Path(Call(t1, { term: Prod([_, ..._] as entries), _ })) =>
+    print_head(t1)
+    ++ "("
+    ++ String.concat(~sep=", ", List.map(entries, ~f=print_written_entry))
+    ++ ")"
   | Path(Call(t1, t2))
   | TypParamAp(t1, t2) =>
     /* A single tuple argument has its own parentheses, `T((a, b))`, and several
        arguments have none, `T(a, b)`. */
     print_head(t1) ++ "(" ++ print_written(t2) ++ ")"
-  | TypTuple(ts) => String.concat(~sep=", ", List.map(~f=print_written, ts))
+  | TypTuple(ts) =>
+    /* As in ExpToSegment, write a labeled argument bare, including
+       before a call in a path has been resolved. */
+    String.concat(
+      ~sep=", ",
+      List.map(ts, ~f=t => print_written_entry(entry_of_arg(t))),
+    )
   | TypeMember(member) => print_written(member_as_written(member))
   | List(t) => "[" ++ print_written(t) ++ "]"
   | Arrow(t1, t2) => paren_pretty_print(t1) ++ " -> " ++ print_written(t2)

@@ -1951,6 +1951,49 @@ let shows_its_variables = (text: string): bool => {
   );
 };
 
+/* Give a generated function header module arguments and a module result. */
+let gen_module_function = rs => {
+  let (params, result) =
+    gen_signature(~aliases="lib.", repeated_names, ["outer"], 3, rs);
+  let box = t => "Box(" ++ print(t) ++ ")";
+  let args =
+    List.mapi(params, ~f=(i, t) => "x" ++ string_of_int(i) ++ ":" ++ box(t))
+    |> String.concat(~sep=Gen.bool(rs) ? ", " : ")(");
+  let member = Gen.bool(rs);
+  let ill = Gen.bool(rs);
+  let program = keyword =>
+    alias_module
+    ++ " in type Box(a)={let items:[a]} in typfun outer -> "
+    ++ (member ? "{" : "")
+    ++ keyword
+    ++ " f("
+    ++ args
+    ++ ") : "
+    ++ box(result)
+    ++ " = {let items="
+    ++ (ill ? "1" : "[]")
+    ++ "}"
+    ++ (member ? "; let g=f}" : " in f");
+  (program("let"), program("module"), ill);
+};
+
+/* The same header binds the same names, with the same types and errors. */
+let module_function_like_let = ((ordinary, modular, ill)) => {
+  let (left, _) = checked(ordinary);
+  let (right, _) = checked(modular);
+  let errors = marks(left);
+  let same = (property, read) =>
+    List.equal(String.equal, read(left), read(right))
+    || QCheck.Test.fail_reportf("%s differ between let and module", property);
+  (
+    Bool.equal(List.is_empty(errors), !ill)
+    || QCheck.Test.fail_reportf("unexpected errors on the let")
+  )
+  && same("errors", marks)
+  && same("types of names", types_of_names)
+  && shows_its_variables(modular);
+};
+
 let quantify = p => fst(ImplicitQuantification.quantify_pat(~ctx, p));
 
 let wrap = (~scope, ~ana, e: Exp.t): option(Exp.t) =>
@@ -1962,6 +2005,14 @@ let wrap = (~scope, ~ana, e: Exp.t): option(Exp.t) =>
 let tests = (
   "ImplicitQuantification.Laws",
   List.concat([
+    QuickAndSlow.law(
+      ~quick=1,
+      ~count=100,
+      ~parts=10,
+      "a module function quantifies like a let",
+      QCheck.make(gen_module_function, ~print=((a, b, _)) => a ++ "\n" ++ b),
+      module_function_like_let,
+    ),
     law(
       ~quick=2,
       "a program means what it does with its quantifiers written out",
