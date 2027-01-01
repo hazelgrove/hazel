@@ -17,7 +17,7 @@ bins = {'js':web/'haz3ltest.bc.js', 'wasm':web/'haz3ltest.bc.wasm.js',
         'native':tmp/'native/_build/default/test/cut.exe'}
 args = argparse.ArgumentParser()
 args.add_argument('batch')
-args.add_argument('engines', nargs='+', choices=[*bins, 'mixed'])
+args.add_argument('engines', nargs='+', choices=[*bins, 'split', 'mixed'])
 args.add_argument('--match')
 args.add_argument('--families',nargs='+',choices=['statics','elaboration','evaluator'])
 args.add_argument('--cases')
@@ -27,8 +27,8 @@ args.add_argument('--rounds',type=int,default=1)
 args.add_argument('--shards',type=int,default=1)
 args.add_argument('--turns',action='store_true')
 a = args.parse_args()
-if 'mixed' in a.engines and (a.match or a.families or a.shards < 2):
-    args.error('mixed requires a whole quick run with two or more shards')
+if {'split','mixed'}.intersection(a.engines) and (a.match or a.families or a.shards < 2):
+    args.error('a partition requires a whole quick run with two or more shards')
 if a.families:
     if a.match:
         args.error("choose families or a regex")
@@ -76,12 +76,13 @@ def shard(engine,d,i):
     path = d/str(i)
     count = a.shards
     part = ''
-    if engine == 'mixed':
+    if engine in ('mixed', 'split'):
         # Reserve the last process for the cases that require JavaScript.
         if i == count-1:
             engine, part, i, count = 'js', 'js', 0, 1
         else:
-            engine, part, count = 'wasm', 'portable', count-1
+            engine = 'wasm' if engine == 'mixed' else 'js'
+            part, count = 'portable', count-1
     env = dict(os.environ, QCHECK_SEED=os.getenv('QCHECK_SEED','42'),
                HAZEL_STUDY_PART=part, HAZEL_TEST_SHARD=f'{i}/{count}', HAZEL_JUNIT_PATH=str(path)+'.xml',
                NODE_COMPILE_CACHE=str(web.parents[1]/'node-compile-cache'))
