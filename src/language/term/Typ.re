@@ -4364,19 +4364,21 @@ let forms_held = (ctx: Ctx.t): int => {
       held(Lazy.force(forms))
     );
 };
-/* The forms of a scope, for one call of [normalize]. */
-let for_one_call = (forms: normal_forms): normal_forms => {
-  let fresh = forms => {
-    ...forms,
-    applied: Hashtbl.Poly.create(),
-    applied_to_own: Hashtbl.Poly.create(),
-  };
-  {
-    ...fresh(forms),
-    in_names:
-      Option.map(forms.in_names, ~f=forms => lazy(fresh(Lazy.force(forms)))),
-  };
+/* The same change of scope or lifetime applies to arguments in display
+   names. Those arguments keep their own arguments as written. */
+let map_forms = (forms: normal_forms, ~f) => {
+  ...f(forms),
+  in_names:
+    Option.map(forms.in_names, ~f=inner => lazy(f(Lazy.force(inner)))),
 };
+let for_one_call = forms =>
+  map_forms(forms, ~f=forms =>
+    {
+      ...forms,
+      applied: Hashtbl.Poly.create(),
+      applied_to_own: Hashtbl.Poly.create(),
+    }
+  );
 /* A type that names nothing is the same in every scope, so it is made once for all
    (as Definition.facts). Not one that is held, or inside a recursive type, which it
    can have written out in it. */
@@ -4713,13 +4715,7 @@ let normalize = (scope: Ctx.t, ty: t): t => {
       applied_to_own: Hashtbl.Poly.create(),
       recursive: TypWalk.under(names, forms.recursive),
     };
-    let forms = {
-      ...inside(forms),
-      in_names:
-        Option.map(forms.in_names, ~f=forms =>
-          lazy(inside(Lazy.force(forms)))
-        ),
-    };
+    let forms = map_forms(forms, ~f=inside);
     let.trampoline body = Trampoline.Next(() => out(forms, ctx, body));
     let is_used =
       List.exists(names, ~f=x =>
@@ -4745,13 +4741,7 @@ let normalize = (scope: Ctx.t, ty: t): t => {
         made: TypWalk.under(names, forms.made),
         recursive: TypWalk.under(names, forms.recursive),
       };
-      let forms = {
-        ...under(forms),
-        in_names:
-          Option.map(forms.in_names, ~f=forms =>
-            lazy(under(Lazy.force(forms)))
-          ),
-      };
+      let forms = map_forms(forms, ~f=under);
       let.trampoline body = Trampoline.Next(() => out(forms, inner, body));
       return((tp, body));
     };
