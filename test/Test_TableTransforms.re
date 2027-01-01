@@ -64,18 +64,11 @@ let parse_table_tests = {
             [Some("x"), Some("y")],
             headers,
           );
-          check(int, "row count", 2, List.length(rows));
           check(
-            int,
-            "col count row 0",
-            2,
-            List.length(List.nth_exn(rows, 0)),
-          );
-          check(
-            int,
-            "col count row 1",
-            2,
-            List.length(List.nth_exn(rows, 1)),
+            list(list(testable_exp)),
+            "each cell stays in its row and column",
+            [[G.int(1), G.int(2)], [G.int(3), G.int(4)]],
+            rows,
           );
         | None => fail("Expected Some table data")
         };
@@ -113,6 +106,10 @@ let parse_table_tests = {
               |> Option.map(~f=fst),
             ),
         [
+          (
+            "[(((a=[1], b=2) : (a=[Int], b=Int)) : (a=[?], b=Int))]",
+            Some([Some("a"), Some("b")]),
+          ),
           ("[{ let a = 1 } : { let a : Int }]", None),
           ("[({ let a = 1 } : { let a : Int }) : ?]", None),
           (
@@ -125,6 +122,86 @@ let parse_table_tests = {
           ),
         ],
       )
+    ),
+    test_case(
+      "parse_table: outer row ascription does not rewrite scoped type names in cells",
+      `Quick,
+      () => {
+        let has_invalid_typ = (e: Exp.t): bool => {
+          let found = ref(false);
+          let _: Exp.t =
+            Exp.map_term(
+              ~f_typ=
+                (continue, ty) => {
+                  switch (Language.Typ.written_term(ty)) {
+                  | Unknown(Hole(Invalid(_))) => found := true
+                  /* Only this invalid hole marks failed resolution.
+                     The walk still visits every type's children. */
+                  | _ => ()
+                  };
+                  continue(ty);
+                },
+              e,
+            );
+          found^;
+        };
+        List.iter(
+          [
+            "[(a=(? : {let x : T}), b=0) : ?]",
+            "[(a={ let x = 1 } : { let x : T }, b=2) : (a=?, b=Int)]",
+          ],
+          ~f=program => {
+            let parsed =
+              Parser.to_term(program, ~root=Sort.Exp)
+              |> Option.value_or_thunk(~default=() =>
+                   fail("Failed to parse table: " ++ program)
+                 );
+            switch (TableCore.parse_table(parsed)) {
+            | Some((headers, [[cell_a, _]])) =>
+              check(
+                list(option(string)),
+                program ++ " headers",
+                [Some("a"), Some("b")],
+                headers,
+              );
+              check(
+                bool,
+                program ++ " cell a has no Invalid type node",
+                false,
+                has_invalid_typ(cell_a),
+              );
+            /* Only a single pair of cells matches the written row. */
+            | _ => fail("expected 1x2 table for: " ++ program)
+            };
+          },
+        );
+        /* When lexical ctx is threaded, outer row ascriptions with open
+           signatures also resolve scoped type names rather than Invalid. */
+        let ctx =
+          Ctx.extend_alias(
+            Ctx.empty,
+            TyVar.of_written("T"),
+            Id.invalid,
+            Typ.temp(Atom(Int)),
+          );
+        let outer_scoped =
+          Parser.to_term(
+            "[(a={ let x = 1 }, b=2) : (a={ let x : T }, b=Int)]",
+            ~root=Sort.Exp,
+          )
+          |> Option.value_exn;
+        switch (TableCore.parse_table(~ctx, outer_scoped)) {
+        | Some((_, [[cell_a, _]])) =>
+          check(
+            bool,
+            "outer row asc resolves T with ctx",
+            false,
+            has_invalid_typ(cell_a),
+          )
+        /* Only the exact one-row, two-column fixture identifies cell a. */
+        | _ => fail("expected 1x2 table for outer_scoped")
+        };
+      },
     ),
     test_case(
       "parse_table: non-list returns None",
@@ -349,7 +426,7 @@ let type_utility_tests = {
             bool,
             "is Float",
             true,
-            switch (col_ty.term) {
+            switch (Typ.written_term(col_ty)) {
             | Atom(Float) => true
             | _ => false
             },
@@ -515,6 +592,7 @@ let mk_info = (elaborated: option(Exp.t)): ProjectorBase.info => {
   statics: None,
   dynamics: None,
   elaborated,
+  program_value: false,
   utility: ProjectorInfo.utility_shown,
 };
 
@@ -699,6 +777,48 @@ let packed_renderer_tests = {
 let tests = (
   "TableTransforms",
   parse_table_tests
+  @ QuickAndSlow.law(
+      ~quick=6,
+      ~count=30,
+      "Table rows close outer signatures and preserve written cell annotations",
+      QCheck.make(
+        ~print=QCheck.Print.(pair(bool, int)),
+        QCheck.Gen.(pair(bool, int_bound(3))),
+      ),
+      ((as_int, depth)) => {
+        let ty = as_int ? Typ.temp(Atom(Int)) : Typ.temp(Atom(Bool));
+        let ctx =
+          Ctx.extend_alias(Ctx.empty, TyVar.of_written("T"), Id.invalid, ty);
+        let cell = "(? : { let x : T })";
+        let row = "(a=" ++ cell ++ ", b=0) : (a={ let x : T }, b=Int)";
+        let source =
+          "["
+          ++ String.make(depth, '(')
+          ++ row
+          ++ String.make(depth, ')')
+          ++ "]";
+        let parse = text =>
+          Parser.to_term(text, ~root=Sort.Exp) |> Option.value_exn;
+        switch (TableCore.parse_table(~ctx, parse(source))) {
+        | Some((_, [[{ term: Asc(inner, cast), _ }, _]])) =>
+          switch (Typ.written_term(cast)) {
+          | Sig(Closed(s)) =>
+            Equality.syntactic.exp(
+              Exp.strip_wrappers(inner),
+              Exp.strip_wrappers(parse(cell)),
+            )
+            && Option.exists(
+                 Sig.find_value(Typ.sig_members(~ctx, Closed(s)), "x"),
+                 ~f=actual =>
+                 Typ.equal_up_to_aliases(ctx, actual, ty)
+               )
+          | _ => false
+          }
+        /* Each generated row must expose the first field under its closed cast. */
+        | _ => false
+        };
+      },
+    )
   @ transform_tests
   @ sort_tests
   @ type_utility_tests

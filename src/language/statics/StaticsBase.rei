@@ -5,6 +5,16 @@ module Map: {
   let empty: Id.Map.t('c);
   let lookup: (Util.Id.Key.t, Id.Map.t('a)) => option('a);
   let add_info: (list(Id.t), Info.t, t) => t;
+  /* Move a fragment into the first map. Failure at any site discards
+     the move, so the caller can check the fragment in place. */
+  let map_ctx:
+    (
+      ~parents: Info.ancestors => option(Info.ancestors)=?,
+      Ctx.t => option(Ctx.t),
+      t,
+      t
+    ) =>
+    option(t);
   let add_missing_info: (list(Id.t), Info.t, t) => t;
   /* Changes what is recorded of the expression with this id, at all of its ids.
      What is recorded is of the expression as written, also where a rule has put
@@ -87,8 +97,7 @@ let expectation_mismatch_mark:
     Typ.t
   ) =>
   option(Mark.t);
-let prepend_pat_mark:
-  (Info.pat, Mark.t, ~warnings: list(Warning.list_item)=?, unit) => Info.pat;
+let prepend_pat_mark: (Info.pat, Mark.t) => Info.pat;
 let embedded_typ: (Ctx.t, Typ.t) => Typ.t;
 /* Whether [holds] is true of a type, or of what a name in it stands for. */
 let holds_of_definitions: (Ctx.t, ~holds: Typ.t => bool, Typ.t) => bool;
@@ -131,6 +140,8 @@ let cast_arguments:
   (list(Exp.t), Map.t);
 let ascribe_constructor: Exp.t => Exp.t;
 let ascribe_pat: (Ctx.t, Pat.t, Typ.t) => Pat.t;
+/* The cast for an element or constructor argument after type application. */
+let guarded_payload: (Ctx.t, Typ.t, Typ.t) => option(Typ.t);
 /* The guards of at_unknown, as applied by a pattern to the incoming value. */
 let guard_pattern: (Ctx.t, ~ana: Typ.t, Pat.t, Typ.t) => Pat.t;
 let cast_param: (Ctx.t, Pat.t, Typ.t) => Pat.t;

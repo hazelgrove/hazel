@@ -84,6 +84,7 @@ let resolve_written: (Ctx.t, Typ.t) => Typ.t;
    again, which ctx tells. */
 type scope;
 let empty_scope: scope;
+let same_scope: (scope, scope) => bool;
 
 /* The scope in a definition annotated with a type that stands in ctx, and that
    in a part of it: to be asked at every expression, on the way in. */
@@ -92,6 +93,10 @@ let enter: (scope, Exp.t) => scope;
 
 /* What a pattern annotates the definition with, `?` where it does not. */
 let written_type: Pat.t => Typ.t;
+
+/* One group per outermost poly of an annotation or its tuple entries, in
+   source order. An unnamed parameter still takes a type argument. */
+let annotation_groups: Typ.t => list(list(option(variable)));
 
 /* The ctx for the body of a written `typfun` that is checked against a `poly`
    with the binders [expected]: a variable of the annotation that the `typfun`
@@ -170,9 +175,8 @@ let to_read_back: (Ctx.t, Typ.t) => Typ.t;
 /* The body of an implicit `typfun`. */
 let split_implicit_typfun: Exp.t => option(Exp.t);
 
-/* What an expected type is under its outermost implicit `poly`s, reduced to
-   its head, and the ctx there. */
-let under_implicit_polys: (Ctx.t, Typ.t) => (Ctx.t, Typ.t);
+/* Introduce skips implicit type abstractions when choosing an expression. */
+let under_implicit_polys: (Ctx.t, Typ.t) => Typ.View.t;
 
 /* A type, term or piece of syntax as written, for the setting off: a type
    without its outermost implicit `poly`, a term without the `typfun`s and

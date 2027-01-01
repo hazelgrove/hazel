@@ -6,6 +6,7 @@ module Types = Test_Statics_ElabTypes;
 
 type decision =
   | Select
+  | ThroughHole
   | Next
   | Blocked;
 
@@ -17,6 +18,8 @@ let together = (a, b) =>
   | (_, Next) => Next
   | (Blocked, _)
   | (_, Blocked) => Blocked
+  | (ThroughHole, _)
+  | (_, ThroughHole) => ThroughHole
   | (Select, Select) => Select
   };
 
@@ -44,8 +47,38 @@ let fit = (~open_slot, ps, es, p, e) =>
     };
   };
 
-let order = (~open_slot, ps, es) => {
-  let name = TupleEntry.known_label_name;
+/* Each requested name picks out one field. Other fields must already
+   be in place, with a definite absence of a label on both sides. */
+let by_name = (~place, ~entry, ps, es) => {
+  let names =
+    List.filter_map(ps, ~f=p =>
+      switch ((place(p): Label.status)) {
+      | Named(n) => Some(n)
+      | NoLabel
+      | UnknownLabel => None
+      }
+    );
+  if (List.contains_dup(names, ~compare=String.compare)) {
+    Different;
+  } else {
+    let picked =
+      List.map2_exn(ps, es, ~f=(p, e) =>
+        switch (place(p), entry(e): Label.status) {
+        | (Named(n), Named(_)) =>
+          List.find(es, ~f=e => Poly.equal(entry(e), Label.Named(n)))
+        | (NoLabel, NoLabel) => Some(e)
+        | (Named(_), NoLabel | UnknownLabel)
+        | (NoLabel, Named(_) | UnknownLabel)
+        | (UnknownLabel, Named(_) | NoLabel | UnknownLabel) => None
+        }
+      );
+    Option.value_map(Option.all(picked), ~default=Different, ~f=es =>
+      Ordered(es)
+    );
+  };
+};
+
+let order = (~open_slot, ps, es) =>
   if (List.length(ps) != List.length(es)) {
     Different;
   } else {
@@ -54,30 +87,20 @@ let order = (~open_slot, ps, es) => {
         together(a, fit(~open_slot, ps, es, p, e))
       )
     ) {
-    | Select => Ordered(es)
+    | Select
+    | ThroughHole => Ordered(es)
     | Blocked => Undecided
     | Next =>
-      let names = List.filter_map(ps, ~f=name);
-      if (List.length(names) == List.length(ps)
-          && !List.contains_dup(names, ~compare=String.compare)) {
-        switch (
-          Util.OptUtil.traverse(
-            n =>
-              List.find(es, ~f=e =>
-                Option.exists(name(e), ~f=String.equal(n))
-              ),
-            names,
-          )
-        ) {
-        | Some(es) => Ordered(es)
-        | None => Different
-        };
-      } else {
-        Different;
-      };
+      by_name(
+        ~place=
+          p =>
+            open_slot(p) ? Label.UnknownLabel : TupleEntry.label_status(p),
+        ~entry=TupleEntry.label_status,
+        ps,
+        es,
+      )
     };
   };
-};
 
 let type_order = (ts, es) =>
   order(~open_slot=t => Poly.equal(Typ.label_claim(t), Open), ts, es);
@@ -210,7 +233,9 @@ let rec observe =
   let observe = observe(~tuple_fields);
   /* A cast to ? asks nothing, including inside an annotated field. */
   let annotations =
-    List.filter(annotations, ~f=t => !Typ.is_unknown(Typ.strip_wrappers(t)));
+    List.filter(annotations, ~f=t =>
+      !Typ.written_unknown(Typ.strip_wrappers(t))
+    );
   let accepts = f => List.for_all(annotations, ~f=t => f(Types.head(t)));
   let element = t =>
     switch (Types.head(t)) {
@@ -229,12 +254,12 @@ let rec observe =
     switch (v.term) {
     | Constructor(c, Some(Some(t))) when fits(t) =>
       decide(String.equal(c, name) && Option.is_none(payload))
-    | Ap(
-        _,
-        { term: Constructor(c, Some(Some({ term: Arrow(_, t), _ }))), _ },
-        arg,
-      )
-        when fits(t) =>
+    | Ap(_, { term: Constructor(c, Some(Some(schema))), _ }, arg)
+        when
+          switch (Typ.written_term(schema)) {
+          | Arrow(_, t) => fits(t)
+          | _ => false
+          } =>
       switch (payload) {
       | Some(p) when String.equal(c, name) =>
         let args =
@@ -255,7 +280,7 @@ let rec observe =
   | TypeParams(_) => Blocked
   | EmptyHole
   | MultiHole(_)
-  | Invalid(_)
+  | Invalid(_) => ThroughHole
   | Var(_)
   | Wild => Select
   | Parens(p)
@@ -292,30 +317,26 @@ let rec observe =
     }
   | ListLit(ps) =>
     on_list(check => {
-      let rec length = (n, v: Exp.t) =>
-        switch (v.term) {
-        | Cons(_, tail, _) => n == 0 ? Next : length(n - 1, tail)
-        | ListLit((vs, _)) => List.length(vs) == n ? Select : Next
-        /* An indeterminate tail need not have a known length. */
+      let rec compare_prefix = (ps, v: Exp.t) =>
+        switch (v.term, ps) {
+        | (Cons(_, _, _), []) => Next
+        | (Cons(x, tail, _), [p, ...rest]) =>
+          together(check(p, x), compare_prefix(rest, tail))
+        | (ListLit((vs, _)), _) =>
+          List.length(vs) != List.length(ps)
+            ? Next
+            : List.fold2_exn(ps, vs, ~init=Select, ~f=(a, p, v) =>
+                together(a, check(p, v))
+              )
+        /* The rest of the length and its elements are unknown. */
         | _ => Blocked
         };
-      switch (v.term) {
-      | ListLit((vs, _)) when List.length(vs) == List.length(ps) =>
-        List.fold2_exn(ps, vs, ~init=Select, ~f=(a, p, v) =>
-          together(a, check(p, v))
-        )
-      /* Even an indeterminate cons can rule out a shorter pattern. */
-      | _ => length(List.length(ps), v)
-      };
+      compare_prefix(ps, v);
     })
   | Cons(h, t) =>
     on_list(check => {
       let cons = (x, xs) =>
-        switch (check(h, x)) {
-        | Select => observe(~annotations, t, xs)
-        | Next => Next
-        | Blocked => Blocked
-        };
+        together(check(h, x), observe(~annotations, t, xs));
       switch (v.term) {
       | ListLit(([], _)) => Next
       | ListLit(([x, ...xs], ty)) => cons(x, Exp.temp(ListLit((xs, ty))))

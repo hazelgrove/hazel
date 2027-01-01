@@ -114,10 +114,74 @@ module Bob = {let name = "Bob"; let email = "bob@example.com"} in
 let g2 = greet(Bob) in
 
 # Writing the signature at the module leaves out the others #
-let g3 = greet((Bob : {let name : String})) in
+let g3 = greet(Bob : {let name : String}) in
 module Named : {let name : String} = Bob in
 let g4 = greet(Named) in
 
 # Bob keeps all of its own #
 let e = Bob.email in
+
+# 4. TYPES THAT LOSE THEIR NAME #
+
+# An abstract type is named after its module, as in A.T. A value can #
+# outlive that name. Hazel still knows its type, but there is no way left #
+# to write it. #
+type Key = {
+  type T;
+  let make : Int -> T;
+  let read : T -> Int
+} in
+module A : Key = {
+  type T = Int;
+  let make(n) = n;
+  let read(k) = k
+} in
+
+# Local exists only inside this definition. The cursor inspector shows #
+# the type of lost with a name like Local~1a2.T. #
+let lost =
+  module Local : Key = A in
+  Local.make(1) in
+
+# Error: no module in scope has this type, so nothing can read it #
+let k1 = A.read(lost) in
+
+# If the module has another name that is still in scope, nothing is lost #
+let kept =
+  module Local = A in
+  Local.make(1) in
+let k2 = A.read(kept) in
+
+# Return the module together with the value to keep the type usable #
+let (m, key) =
+  module Local : Key = A in
+  (Local, Local.make(1)) in
+let k3 = m.read(key) in
+
+# A shadowed module has lost its name too #
+module B : Key = A in
+let old = B.make(1) in
+module B : Key = A in
+
+# Error: B is the second module here, and old belongs to the first #
+let k4 = B.read(old) in
+
+# Error: each call of a function makes a new Local, so its types must not #
+# leave the function #
+let f1 = fun (n : Int) ->
+  module Local : Key = A in
+  Local.make(n) in
+
+# Error: the same holds for the types of a parameter #
+let f2 = fun (k : Key) -> k.make(1) in
+
+# The module can leave the function together with the value #
+let f3 = fun (n : Int) ->
+  module Local : Key = A in
+  {module M = Local; let key = Local.make(n)} in
+let p = f3(1) in
+let k5 = p.M.read(p.key) in
+
+# Error: another call gives another module #
+let k6 = p.M.read(f3(2).key) in
 ¿
