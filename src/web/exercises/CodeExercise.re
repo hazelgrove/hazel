@@ -522,14 +522,17 @@ let wrap_filter =
     Filter(
       Filter({
         act: Language.FilterAction.(act, One),
-        pat: {
-          term:
+        /* This generated reference participates in binding checks. Give
+           it the same id when we stitch the same cell after an edit. */
+        pat:
+          Language.IdTagged.derived(
+            ~salt="exercise-filter-pattern",
+            Language.Exp.rep_id(term),
             Constructor(
               "$e",
               Some(Some(Unknown(Internal) |> Language.Typ.fresh)),
-            ),
-          annotation: Language.IdTagged.IdTag.fresh(),
-        },
+            ): Language.Exp.term,
+          ),
       }),
       term,
     ),

@@ -96,11 +96,127 @@ let registry_owns_f2 = () => {
   );
 };
 
+let exercise = (~prelude, ~impl, ~student, ~hidden) => {
+  open Web;
+  let spec =
+    CodeExercise.blank_spec(
+      ~title="Rename",
+      ~module_name="Rename",
+      ~point_distribution={
+        test_validation: 10,
+        mutation_testing: 40,
+        impl_grading: 50,
+      },
+      ~required_tests=0,
+      ~provided_tests=0,
+      ~num_wrong_impls=0,
+    );
+  let parse = Test_Editing.parse_with_caret;
+  CodeExerciseMode.Model.of_spec(
+    ~settings=(),
+    ~instructor_mode=false,
+    {
+      ...spec,
+      prelude: parse(prelude),
+      correct_impl: parse("¦0"),
+      your_impl: parse(impl),
+      your_tests: {
+        ...spec.your_tests,
+        tests: parse(student),
+      },
+      hidden_tests: {
+        ...spec.hidden_tests,
+        tests: parse(hidden),
+      },
+    },
+  );
+};
+
+/* Whether the same edit is safe in all the programs using this source. */
+let rename_in_exercise =
+    (
+      ~allowed,
+      ~selection=Web.CodeExercise.YourImpl,
+      ~impl="let ¦a = 1 in a",
+      ~student="¦0",
+      ~hidden="¦0",
+      ~prelude="¦0",
+      (),
+    ) => {
+  open Web;
+  let model = exercise(~prelude, ~impl, ~student, ~hidden);
+  switch (
+    CodeExerciseMode.Update.update(
+      ~settings={
+        ...Settings.Model.init,
+        instructor_mode: Poly.equal(selection, CodeExercise.Prelude),
+      },
+      ~schedule_action=(),
+      Editor(selection, MainEditor(Perform(Rename("b")))),
+      model,
+    )
+  ) {
+  | updated =>
+    let edited =
+      CodeExercise.main_editor_of_state(~selection, updated.model.editors);
+    check(bool, "no edit across cells", true, allowed);
+    check(
+      string,
+      "renamed definition",
+      "let ¦b = 1 in b",
+      Test_Editing.printer(edited.state.zipper),
+    );
+  | exception (Action.Failure.Exception(CantRename(reason))) =>
+    check(bool, "local edits succeed", false, allowed);
+    check(
+      string,
+      "does not disclose test contents",
+      "This change would affect another cell.",
+      reason,
+    );
+  };
+};
+
 let tests = (
   "Rename",
   [
     test_case("both ends of a shortened selection", `Quick, selection_ends),
     test_case("F2 respects shortcut overrides", `Quick, registry_owns_f2),
+    test_case("student tests use implementation", `Quick, () =>
+      rename_in_exercise(~allowed=false, ~student="¦a", ())
+    ),
+    test_case("hidden tests use implementation", `Quick, () =>
+      rename_in_exercise(~allowed=false, ~hidden="¦a", ())
+    ),
+    test_case("capture in hidden tests", `Quick, () =>
+      rename_in_exercise(
+        ~allowed=false,
+        ~prelude="let b = 2 in ¦b",
+        ~hidden="¦b",
+        (),
+      )
+    ),
+    test_case("unrelated test binding", `Quick, () =>
+      rename_in_exercise(~allowed=true, ~student="let a = 0 in ¦a", ())
+    ),
+    test_case("instructor edits a private prelude name", `Quick, () =>
+      rename_in_exercise(
+        ~allowed=true,
+        ~selection=Prelude,
+        ~prelude="let ¦a = 1 in a",
+        ~impl="¦0",
+        (),
+      )
+    ),
+    test_case("a prelude definition used by the implementation", `Quick, () =>
+      rename_in_exercise(
+        ~allowed=false,
+        ~selection=Prelude,
+        ~prelude="let ¦a = 1 in a",
+        ~impl="¦a",
+        (),
+      )
+    ),
     renames(
       ~name="from a reference",
       "let x = 1 in x + ¦x",
@@ -264,11 +380,7 @@ let tests = (
       "let ¦x = 1 in 2",
       "X",
     ),
-    invalid_name(
-      ~name="unused binder to a wildcard",
-      "let ¦x = 1 in 2",
-      "_",
-    ),
+    invalid_name(~name="unused binder to a wildcard", "let ¦x = 1 in 2", "_"),
     invalid_name(
       ~name="unused parameter to an int literal",
       "fun ¦x -> 2",

@@ -21,18 +21,27 @@ open Util;
    - the rename must not make any term erroneous, e.g. a type alias named
      after a base type. */
 
-let statics = (~root: Sort.t, z: Zipper.t): Language.Statics.Map.t =>
+let check_term = term =>
   fst(
     Language.Statics.mk(
       Language.CoreSettings.on,
       Language.Builtins.ctx_init(Some(Language.Operators.default_mode)),
-      MakeTerm.from_zip_for_sem(z, ~root).term,
+      term,
     ),
   );
 
-/* The binding site each term resolves to */
+let statics = (~root: Sort.t, z: Zipper.t): Language.Statics.Map.t =>
+  check_term(MakeTerm.from_zip_for_sem(z, ~root).term);
+
+/* The binding site each term resolves to, including projection labels. */
 let binding_sites = (info_map: Language.Statics.Map.t): Id.Map.t(Id.t) =>
-  Id.Map.filter_map(info_map, ~f=Language.Info.get_binding_site);
+  Id.Map.filter_map(
+    info_map,
+    ~f=Language.Statics.Map.binding_site_of(info_map),
+  );
+
+let preserves_bindings = (~before, after) =>
+  Id.Map.equal(Id.equal, binding_sites(before), binding_sites(after));
 
 /* Whether some term is erroneous in after but not in before */
 let adds_errors =
@@ -157,8 +166,18 @@ let fix_caret = (ids: Id.Set.t, name, z: Zipper.t): Zipper.t => {
   };
 };
 
+/* A joined editor can verify the settled edit in every program that
+   contains one of the renamed tiles. */
+type check = (Id.Set.t, Zipper.t) => bool;
+
 let go =
-    (~root: Sort.t, name: Token.t, z: Zipper.t): Result.t(Zipper.t, string) => {
+    (
+      ~check_rename: check=(_, _) => true,
+      ~root: Sort.t,
+      name: Token.t,
+      z: Zipper.t,
+    )
+    : Result.t(Zipper.t, string) => {
   open Result.Let_syntax;
   let info_map = statics(~root, z);
   let%bind (ids, old_name) = occurrences(info_map, z);
@@ -189,14 +208,10 @@ let go =
       not_valid();
     } else {
       /* Verify exactly the settled source that the editor will install. */
-      let renamed = fix_caret(ids, name, renamed) |> Settle.go(~was=z, ~root);
+      let renamed =
+        fix_caret(ids, name, renamed) |> Settle.go(~was=z, ~root);
       let renamed_map = statics(~root, renamed);
-      if (!
-            Id.Map.equal(
-              Id.equal,
-              binding_sites(info_map),
-              binding_sites(renamed_map),
-            )) {
+      if (!preserves_bindings(~before=info_map, renamed_map)) {
         Error(
           "Renaming \""
           ++ old_name
@@ -206,6 +221,8 @@ let go =
         );
       } else if (adds_errors(~before=info_map, renamed_map)) {
         not_valid();
+      } else if (!check_rename(ids, renamed)) {
+        Error("This change would affect another cell.");
       } else {
         Ok(renamed);
       };

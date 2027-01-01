@@ -1089,7 +1089,10 @@ let check_selection = (before: Zipper.t, a: Action.t, after) => {
   | Format(_) => check(words, selected(before))
   | Rename(_) =>
     if (!rename_selection_fits(after)) {
-      QCheck.Test.fail_reportf("rename_selection_fits after %s", Action.show(a));
+      QCheck.Test.fail_reportf(
+        "rename_selection_fits after %s",
+        Action.show(a),
+      );
     }
   | _ => ()
   };
@@ -1902,11 +1905,7 @@ let before_caret: list((Sort.t, string, list(Action.t))) = {
     (
       Exp,
       "fun ab -> 0",
-      [
-        point(0, 5),
-        Select(Resize(Local(Right, ByChar))),
-        Rename("x"),
-      ],
+      [point(0, 5), Select(Resize(Local(Right, ByChar))), Rename("x")],
     ),
     /* Tab supplies the missing bracket, also over a selection. A wrap
        then depends on the empty pair already being a single token. */

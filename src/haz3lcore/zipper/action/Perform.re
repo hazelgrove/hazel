@@ -398,6 +398,7 @@ let resolve =
 /* What `a` does to the code. An edit is not settled yet (Settle). */
 let act =
     (
+      ~check_rename=?,
       ~settings: Language.CoreSettings.t,
       ~statics: CachedStatics.t,
       ~syntax: CachedSyntax.t,
@@ -422,7 +423,7 @@ let act =
        )
     |> return(CantIntroduce)
   | Rename(name) =>
-    Rename.go(~root, name, z)
+    Rename.go(~check_rename?, ~root, name, z)
     |> Result.map(~f=edited)
     |> Result.map_error(~f=msg => Action.Failure.CantRename(msg))
   /* A linebreak never splits a string or label: an expression string
@@ -1007,11 +1008,12 @@ let settle =
 };
 
 let go =
-    (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
+    (~check_rename=?, ~settings, ~statics, ~syntax, ~root, a: Action.t, state)
     : Action.Result.t(Zipper.t) => {
   let (a, z) = resolve(~settings, ~root, a, state.zipper);
   let reformat = reformat(~settings, a, z);
   act(
+    ~check_rename?,
     ~settings,
     ~statics,
     ~syntax,

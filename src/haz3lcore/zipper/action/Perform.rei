@@ -6,6 +6,7 @@ type state = {
 let reindent_zipper: Zipper.t => Zipper.t;
 let go:
   (
+    ~check_rename: Rename.check=?,
     ~settings: Language.CoreSettings.t,
     ~statics: CachedStatics.t,
     ~syntax: CachedSyntax.t,
