@@ -115,12 +115,7 @@ let unique_open_spans = events => {
 };
 
 let trace = term => {
-  let probes = {
-    ...no_probes,
-    all: true,
-  };
-  let (info, elab) = statics_with_probes(~check_entries=false, probes, term);
-  let eval_info = eval_info_with_probes(probes, term, info);
+  let (eval_info, elab) = prepare_with_all_probes(term);
   let (_, state) =
     Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
   List.rev(state.obs_trace);
