@@ -352,8 +352,9 @@ let ctx_entry = (acc, entry: Ctx.entry) =>
    that did nothing. Every float adds a bit pattern and every visit to a
    shared environment or tracked type adds an envs entry, even on a hit.
    So an unchanged accumulator means the walk does nothing for *any*
-   incoming sharing state. In particular the builtin list is reused across
-   statics misses. An empty list cannot be a WeakMap key. */
+   incoming sharing state. Only the identical list is found again: one
+   more entry makes a new list, and all of it is walked once. The builtin
+   list is reused across statics misses. An empty list cannot be a WeakMap key. */
 let inert_contexts: ObjectTable.t(list(Ctx.entry), unit) =
   ObjectTable.create();
 let ctx = (acc, ctx: Ctx.t) =>
