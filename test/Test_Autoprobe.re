@@ -836,8 +836,7 @@ let visible_definition = ((modules, folds, sugar, n)) => {
     "let f = fun y -> 0 in " ++ definition ++ " in " ++ head ++ "(1)";
   /* A parameter written after the name is listed. One under `fun` is
      where the step lands. */
-  let (destination, written) =
-    sugar ? (None, ["x"]) : (Some("x"), []);
+  let (destination, written) = sugar ? (None, ["x"]) : (Some("x"), []);
   let target =
     step_into_resolution(
       ~destination,
