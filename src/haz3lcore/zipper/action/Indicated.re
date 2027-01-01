@@ -393,7 +393,7 @@ let ci_for_completion =
     (z: ZipperBase.t, info_map: Language.Statics.Map.t)
     : option(Language.Statics.Info.t) =>
   switch (Siblings.neighbor(Left, z.relatives.siblings)) {
-  | Some(p) when !Piece.is_secondary(p) && !Piece.is_grout(p) =>
+  | Some(p) when Piece.is_content(p) =>
     switch (Id.Map.find(info_map, Piece.id(p))) {
     | Some(InfoLabel({ cls: Typ(ModuleMember), _ } as label)) =>
       Some(complete_type_path(info_map, Piece.id(p), label))

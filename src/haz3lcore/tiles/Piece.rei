@@ -19,6 +19,7 @@ let is_linebreak: t => bool;
 let is_whitespace: t => bool;
 let is_grout: t => bool;
 let is_secondary: t => bool;
+let is_content: t => bool;
 let is_tile: t => option(Tile.t);
 let is_complete: t => bool;
 let is_comma: t => bool;

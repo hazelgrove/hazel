@@ -619,6 +619,8 @@ let arb_shared_typ = (~steps: int): arbitrary(list(shared_step)) => {
   );
 };
 
+let gen_whitespace = Gen.(array_size(int_bound(24), int_bound(5)));
+
 /* Replace the i-th whitespace run according to choices[i mod len]:
    0 → single space, 1 → double space, 2 → newline, 3 → newline+indent,
    4 → space, newline, space, 5 → a comment. String literals and quoted labels are left

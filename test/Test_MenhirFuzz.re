@@ -29,7 +29,7 @@ let arb_fuzzed = {
   let gen = {
     open Gen;
     let* core_exp = QCheck_Util.arb_exp(~minimal_idents=false, 7).gen;
-    let+ choices = array_size(int_bound(24), int_bound(5));
+    let+ choices = QCheck_Util.gen_whitespace;
     (QCheck_Util.show_core_exp(core_exp), choices);
   };
   make(~print=((txt, _)) => txt, gen);

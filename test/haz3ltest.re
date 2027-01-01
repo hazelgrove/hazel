@@ -211,6 +211,7 @@ let suites =
     ]
     @ Test_ShortcutAction.tests
     @ Test_Color.tests
+    @ Test_ColorProj.tests
     @ [
       Test_CodeColors.tests,
       Test_ExplainThis.tests,

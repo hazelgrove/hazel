@@ -335,27 +335,24 @@ let map_item_lines = (seg: t, ~f) =>
     f(false, seg);
   };
 
+let skip_secondary_and_grout = (p: Piece.t): bool => !Piece.is_content(p);
+
 /* A dot in a pattern changes the preceding application into an
    expression. In make(A).N.C(x) this includes A and the earlier dot,
    but not (x). Stop at the preceding dot, whose receiver is already an
    expression. The same boundary applies when an edit takes a dot away. */
 let qualifier = (pre: t) => {
-  let gap = (p: Piece.t) =>
-    switch (p) {
-    | Secondary(_)
-    | Grout(_) => true
-    | _ => false
-    };
   let rec take = (pre: t, tail: t) =>
     switch (pre) {
-    | [(Secondary(_) | Grout(_)) as p, ...rest] => take(rest, [p, ...tail])
+    | [p, ...rest] when skip_secondary_and_grout(p) =>
+      take(rest, [p, ...tail])
     | [
         Tile({ form: Compound(Ap | ApEmpty | ApExpTyp), sort: Pat | Exp, _ }) as p,
         ...rest,
       ] =>
       take(rest, [p, ...tail])
     | [Tile({ sort: Label, _ }) as p, ...rest] =>
-      switch (List.split_while(rest, ~f=gap)) {
+      switch (List.split_while(rest, ~f=skip_secondary_and_grout)) {
       | (
           spaces,
           [
@@ -416,7 +413,7 @@ and remold_onto = (acc: t, shape, seg: t, s: Sort.t): t =>
        the name can be left over from the edit, as in typing `theorem` before
        a name; see remold_operand. */
     let (name, _, rest) = remold_one(Hyp, acc, shape, seg);
-    List.for_all(rest, ~f=p => Piece.is_secondary(p) || Piece.is_grout(p))
+    List.for_all(rest, ~f=skip_secondary_and_grout)
       ? List.rev_append(rest, name) : remold_pat(acc, shape, seg);
   | Label =>
     let (acc, _, rest) = remold_one(s, acc, shape, seg);
@@ -486,19 +483,12 @@ and remold_one = (sort: Sort.t, acc: t, shape, seg: t): (t, Nib.Shape.t, t) =>
 and remold_tighter =
     (~left: Precedence.t, sort: Sort.t, acc: t, shape, seg: t)
     : (t, Nib.Shape.t, t) => {
-  let is_between = (p: Piece.t) =>
-    switch (p) {
-    | Secondary(_)
-    | Grout(_) => true
-    | Tile(_)
-    | Projector(_) => false
-    };
   let takes_operand = (t: Tile.t) =>
     switch (fst(Tile.shapes(t))) {
     | Concave(right) => Precedence.right_takes_operand(~left, ~right)
     | Convex => false
     };
-  switch (List.split_while(seg, ~f=is_between)) {
+  switch (List.split_while(seg, ~f=skip_secondary_and_grout)) {
   | (between, [Tile(t), ...tl]) =>
     switch (remold_tile(sort, shape, t)) {
     | Some(t) when takes_operand(t) =>
@@ -2358,14 +2348,6 @@ let settle_reading =
       add(was);
       table;
     });
-  /* What has no part in the molding of others */
-  let is_gap = (p: Piece.t) =>
-    switch (p) {
-    | Grout(_)
-    | Secondary(_) => true
-    | Tile(_)
-    | Projector(_) => false
-    };
   let molds_alike = (p: Piece.t, q: Piece.t) =>
     switch (p, q) {
     | (Tile(t), Tile(u)) =>
@@ -2391,7 +2373,7 @@ let settle_reading =
       | Grout(_)
       | Secondary(_) => false
       };
-    let next = List.drop_while(~f=is_gap);
+    let next = List.drop_while(~f=skip_secondary_and_grout);
     let alike = (seg, was) =>
       switch (next(seg), next(was)) {
       | ([], []) => true
@@ -2410,7 +2392,7 @@ let settle_reading =
   /* `pre`, reversed, without the token at its end that can be a label, and
      that token with what follows it, if there is one. */
   let split_label = (pre: t): option((t, t)) =>
-    switch (List.split_while(pre, ~f=is_gap)) {
+    switch (List.split_while(pre, ~f=skip_secondary_and_grout)) {
     | (gaps, [Tile(t) as p, ...pre]) when can_be_label(t) =>
       Some((pre, [p, ...List.rev(gaps)]))
     | (_, [Tile(_) | Projector(_) | Grout(_) | Secondary(_), ..._] | []) =>
@@ -2435,7 +2417,7 @@ let settle_reading =
     | _ => false
     };
   let split_operand = (pre: t, before: t, seg: t) =>
-    switch (List.split_while(pre, ~f=is_gap)) {
+    switch (List.split_while(pre, ~f=skip_secondary_and_grout)) {
     /* The token at the edit may itself be the preceding dot's label.
        Splitting A into A.C changes which dot finishes M.A.C. */
     | (
@@ -2466,7 +2448,7 @@ let settle_reading =
         ~keep_forms=_ => true,
         ~in_case,
         [],
-        List.filter(before, ~f=p => !is_gap(p)),
+        List.filter(before, ~f=Piece.is_content),
         seg,
         s,
       )
@@ -2540,7 +2522,7 @@ let settle_reading =
         let pre = List.rev(pre);
         pre @ remold_after(pre, label, s);
       }
-    | ([p, ...tl], _) when is_gap(p) =>
+    | ([p, ...tl], _) when skip_secondary_and_grout(p) =>
       settle_from(~keep, ~keep_forms, ~in_case, [p, ...pre], before, tl, s)
     | ([p, ...tl], [q, ...before]) when molds_alike(p, q) =>
       let p =
@@ -2601,7 +2583,8 @@ let settle_reading =
       /* What the code ends with as it did has nothing new inside. */
       let rec same_end = (n, seg: t, was: t) =>
         switch (seg, was) {
-        | ([p, ...seg], _) when is_gap(p) => same_end(n + 1, seg, was)
+        | ([p, ...seg], _) when skip_secondary_and_grout(p) =>
+          same_end(n + 1, seg, was)
         | ([Tile(t), ...seg], [Tile(u), ...was]) when phys_equal(t, u) =>
           same_end(n + 1, seg, was)
         /* Stopping early for any other piece only sends more of the
@@ -2719,7 +2702,7 @@ let settle_reading =
       ~keep_forms,
       ~in_case=lazy(false),
       [],
-      List.filter(was, ~f=p => !is_gap(p)),
+      List.filter(was, ~f=Piece.is_content),
       seg,
       s,
     );
@@ -3089,12 +3072,6 @@ let skip_space = (p: Piece.t): bool => Piece.is_space(p);
 let skip_secondary = (p: Piece.t): bool =>
   switch (p) {
   | Secondary(_) => true
-  | _ => false
-  };
-let skip_secondary_and_grout = (p: Piece.t): bool =>
-  switch (p) {
-  | Secondary(_)
-  | Grout(_) => true
   | _ => false
   };
 
