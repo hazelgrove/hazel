@@ -54,6 +54,9 @@ let binder_mark = (~info_map: Statics.Map.t, id) => {
   go(id, Statics.Map.ancestors_of(id, info_map));
 };
 
+let is_measured = (measured, id) =>
+  Option.is_some(Measured.find_opt_by_id(id, measured));
+
 /* ERRORSITES.re — where the editor shows what statics marked.
 
    The mark belongs to the term at fault. An implicit type abstraction
@@ -65,16 +68,15 @@ let binder_mark = (~info_map: Statics.Map.t, id) => {
    label is drawn by its projection (`.b` as one postfix operator). */
 let located =
     (~info_map: Statics.Map.t, ~measured: Measured.t, id: Id.t): option(Id.t) => {
-  let is_measured = id =>
-    Option.is_some(Measured.find_opt_by_id(id, measured));
   let rec on_body = e => {
     open Util.OptUtil.Syntax;
     let* body = ImplicitQuantification.split_implicit_typfun(e);
     List.find_map(Exp.value_path(body), ~f=v =>
-      is_measured(Exp.rep_id(v)) ? Some(Exp.rep_id(v)) : on_body(v)
+      is_measured(measured, Exp.rep_id(v))
+        ? Some(Exp.rep_id(v)) : on_body(v)
     );
   };
-  if (is_measured(id)) {
+  if (is_measured(measured, id)) {
     Some(id);
   } else {
     let body =
@@ -84,7 +86,10 @@ let located =
     switch (body) {
     | Some(_) as site => site
     | None =>
-      List.find(Statics.Map.ancestors_of(id, info_map), ~f=is_measured)
+      List.find(
+        Statics.Map.ancestors_of(id, info_map),
+        ~f=is_measured(measured),
+      )
     };
   };
 };
@@ -198,13 +203,11 @@ let enclosing_projection = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
 type target = (Id.t, option(Measured.measurement));
 let target =
     (~coverage, ~info_map, ~measured: Measured.t, id): option(target) => {
-  let measured_at = id =>
-    Option.is_some(Measured.find_opt_by_id(id, measured));
   /* The editor measures the projector. In expanded source only the pattern
      inside its invocation retains its id. */
   let rec binder_id = (p: Pat.t) =>
     switch (p.term) {
-    | Projector(_, inner) when !measured_at(Pat.rep_id(p)) =>
+    | Projector(_, inner) when !is_measured(measured, Pat.rep_id(p)) =>
       binder_id(inner)
     /* Only a projector replaces its own syntax on expansion. */
     | _ => Pat.rep_id(p)
@@ -218,8 +221,8 @@ let target =
   /* A shorthand definition has a generated Fun but a visible parameter. */
   | Some(`Binder(p, _)) =>
     let binder = binder_id(p);
-    measured_at(binder) ? Some((binder, None)) : fallback();
-  | Some(`Header) when measured_at(id) =>
+    is_measured(measured, binder) ? Some((binder, None)) : fallback();
+  | Some(`Header) when is_measured(measured, id) =>
     let keyword =
       Id.Map.find(measured.tiles, id)
       |> Option.bind(~f=shards =>
@@ -237,10 +240,7 @@ let targets = (~coverage=true, ~info_map, ~measured, ids) =>
     switch (target(~coverage, ~info_map, ~measured, id)) {
     | Some((shown, None)) when Id.equal(shown, id) =>
       switch (enclosing_projection(~info_map, id)) {
-      | Some(proj)
-          when Option.is_some(Measured.find_opt_by_id(proj, measured)) => [
-          (proj, None),
-        ]
+      | Some(proj) when is_measured(measured, proj) => [(proj, None)]
       | Some(_)
       | None => [
           (shown, None),
