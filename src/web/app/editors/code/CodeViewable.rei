@@ -50,6 +50,10 @@ let view_typ:
     ~together: list(Language.Typ.t)=?,
     ~beside: Language.Typ.names=?,
     ~link: Util.Id.t => list(Virtual_dom.Vdom.Attr.t)=?,
+    ~decorate:
+      (Util.Id.t, option(Util.Id.t)) =>
+      option(list(Virtual_dom.Vdom.Attr.t))
+        =?,
     ~of_constructor: bool=?,
     Language.Typ.t
   ) =>
@@ -71,6 +75,11 @@ let view_linked_typ:
     ~against: Language.Typ.t=?,
     ~ctx: Language.Ctx.t,
     ~together: list(Language.Typ.t)=?,
+    ~beside: Language.Typ.names=?,
+    ~decorate:
+      (Util.Id.t, option(Util.Id.t)) =>
+      option(list(Virtual_dom.Vdom.Attr.t))
+        =?,
     ~of_constructor: bool=?,
     Language.Typ.t
   ) =>

@@ -462,6 +462,7 @@ let calculate_crash_keeps_live_state = () => {
         last: 50,
       }),
     settings_filter: "probe",
+    type_sources: Globals.TypeSources.init,
   };
   let page = page_of(previous) |> Page.Model.with_live(live);
   /* No tutorial has this index, so calculating it raises. */

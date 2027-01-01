@@ -34,7 +34,10 @@ let rec arrow = (ctx, ty) =>
 let arrow_tolerant = (ctx, ty) =>
   arrow(ctx, ty)
   |> Option.value(
-       ~default=(Unknown(Internal) |> temp, Unknown(Internal) |> temp),
+       ~default=(
+         Typ.descendant(ty, Unknown(Internal)),
+         Typ.descendant(ty, Unknown(Internal)),
+       ),
      );
 
 let rec poly_pair = (ctx, ty) =>
@@ -47,7 +50,7 @@ let rec poly_pair = (ctx, ty) =>
 
 let poly_pair_tolerant = (ctx, ty) =>
   poly_pair(ctx, ty)
-  |> Option.value(~default=(None, Unknown(Internal) |> temp));
+  |> Option.value(~default=(None, Typ.descendant(ty, Unknown(Internal))));
 
 /* The elements arranged as the product's fields are, by what each says about
    its label (TupleEntry.arrange), and the fields */
@@ -87,7 +90,7 @@ let prod = (ctx, es, claim, ty) => {
     |> Option.value(
          ~default=
            List.init(List.length(es), ~f=_ =>
-             Grammar.Unlabeled(Unknown(Internal) |> temp)
+             Grammar.Unlabeled(Typ.descendant(ty, Unknown(Internal)))
            ),
        ),
   );
@@ -102,7 +105,8 @@ let rec list_strict = (ctx, ty) =>
   };
 
 let list_tolerant = (ctx, ty) =>
-  list_strict(ctx, ty) |> Option.value(~default=Unknown(Internal) |> temp);
+  list_strict(ctx, ty)
+  |> Option.value(~default=Typ.descendant(ty, Unknown(Internal)));
 
 /* Ok: the component types at the requested arity. Error: the arity the type
    actually has, when it disagrees. */
@@ -114,7 +118,9 @@ let rec args = (ctx, ty, arity): result(list(TupleEntry.t(Typ.t)), int) => {
   | _ when arity == 1 => Ok([Grammar.Unlabeled(ty)])
   | Unknown(_) =>
     Ok(
-      List.init(arity, ~f=_ => Grammar.Unlabeled(Unknown(Internal) |> temp)),
+      List.init(arity, ~f=_ =>
+        Grammar.Unlabeled(Typ.descendant(ty, Unknown(Internal)))
+      ),
     )
   | _ => Error(1)
   };
@@ -146,7 +152,13 @@ let constructor = (ctx, name, ana) => {
         };
       let typ =
         switch (payload) {
-        | Some(ty) => Some(Arrow(ty, result) |> temp)
+        | Some(ty) =>
+          let arrow: Typ.term = Arrow(ty, result);
+          Some(
+            Option.value_map(id, ~default=temp(arrow), ~f=id =>
+              TypSourceId.sourced(id, arrow)
+            ),
+          );
         | None => takes_arg ? None : Some(result)
         };
       Some((DeclaredInAna(id), typ));

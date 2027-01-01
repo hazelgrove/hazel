@@ -105,6 +105,26 @@ let view_of = (~inject_global, info) =>
 
 /* A link in a type can also be inside a clickable projector or a
    Problems row. Follow it to its target and check that the click stops. */
+let menu_definition = (injected, source: H.t): option(Id.t) => {
+  injected := [];
+  let callback =
+    Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.wrap_callback(() => ()));
+  H.trigger(
+    source,
+    ~event_name="oncontextmenu",
+    ~extra_fields=[
+      ("clientX", Js_of_ocaml.Js.Unsafe.inject(0)),
+      ("clientY", Js_of_ocaml.Js.Unsafe.inject(0)),
+      ("stopPropagation", callback),
+      ("preventDefault", callback),
+    ],
+  );
+  switch (injected^) {
+  | [Web.Globals.Action.OpenTypeSourceMenu(_, _, _, site, _)] => site
+  | _ => fail("a type source opens its menu")
+  };
+};
+
 let binding_links = (~check_pointer=false, ()) => {
   let injected = ref([]);
   let inject_global = (action: Web.Globals.Action.t) => {
@@ -154,12 +174,13 @@ let binding_links = (~check_pointer=false, ()) => {
     | _ => fail("a binding link jumps to one binding")
     };
   };
-  (inject_global, jumps_to);
+  (inject_global, jumps_to, menu_definition(injected));
 };
 
 /* The tokens of the inspector's view of [info], in order. */
 let inspect = (~render=view_of, info: Info.t): list(token) => {
-  let (inject_global, jumps_to) = binding_links(~check_pointer=true, ());
+  let (inject_global, jumps_to, definition) =
+    binding_links(~check_pointer=true, ());
   let view = render(~inject_global, info);
   let text = node => String.strip(H.inner_text(node));
   let rec go = (~jumps_to as link: option(Id.t), node: H.t): list(token) =>
@@ -169,7 +190,9 @@ let inspect = (~render=view_of, info: Info.t): list(token) => {
     | Element({ children, _ }) =>
       let link =
         H.has_class(node, ~cls="binding-link")
-          ? Some(jumps_to(node)) : link;
+          ? Some(jumps_to(node))
+          : H.has_class(node, ~cls="type-source")
+              ? Option.first_some(definition(node), link) : link;
       /* A tag follows the token it tags, in the span around both. */
       let tag =
         List.find_map(children, ~f=child =>
@@ -504,6 +527,60 @@ let warnings_switched_off = () => {
     List.length(H.select(shown, ~selector=".warning")),
   );
 };
+
+let recording = (~inert=false, injected) =>
+  Web.Globals.Model.{
+    ...init(~settings=Web.Settings.Model.init, ()),
+    inert_type_sources: inert,
+    inject_global: action => {
+      injected := [action, ...injected^];
+      Ui_effect.Ignore;
+    },
+  };
+
+let rec with_class = (cls: string, node: H.t): list(H.t) =>
+  switch (node) {
+  | Text(_)
+  | Widget => []
+  | Element({ children, _ }) =>
+    (H.has_class(node, ~cls) ? [node] : [])
+    @ List.concat_map(children, ~f=with_class(cls))
+  };
+
+let sources_shown = (view: Virtual_dom.Vdom.Node.t): list(H.t) =>
+  with_class("type-source", H.unsafe_convert_exn(view));
+
+let right_click = (injected, node: H.t) => {
+  injected := [];
+  let callback =
+    Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.wrap_callback(() => ()));
+  H.trigger(
+    node,
+    ~event_name="oncontextmenu",
+    ~extra_fields=[
+      ("clientX", Js_of_ocaml.Js.Unsafe.inject(0)),
+      ("clientY", Js_of_ocaml.Js.Unsafe.inject(0)),
+      ("stopPropagation", callback),
+      ("preventDefault", callback),
+    ],
+  );
+  injected^;
+};
+
+let hole_ctx = (code: string): Ctx.t =>
+  find(infos(code), ~f=info =>
+    switch (info) {
+    | InfoExp({ user_term: { term: EmptyHole, _ }, _ }) => true
+    | _ => false
+    }
+  )
+  |> Info.ctx_of;
+
+let var_entry = (ctx: Ctx.t, name: string): Ctx.entry =>
+  switch (Ctx.lookup_var(ctx, name)) {
+  | Some(entry) => VarEntry(entry)
+  | None => failf("%s is in scope", name)
+  };
 
 let tests = (
   "CursorInspector",
@@ -1372,6 +1449,7 @@ let tests = (
         );
         let l_menu_text =
           Web.ContextMenu.view(
+            ~held_sources=[],
             ~inject=_ => Ui_effect.Ignore,
             ~inject_menu=_ => Ui_effect.Ignore,
             ~syntax,
@@ -2618,6 +2696,96 @@ let tests = (
             ~substring=
               ". Case expression is inexhaustive. An example of a missing pattern is",
           ),
+        );
+      },
+    ),
+    test_case(
+      "a context entry's type opens the menu from its own binder",
+      `Quick,
+      () => {
+        let injected = ref([]);
+        let ctx = hole_ctx("let x = 1 in ?");
+        let entry = var_entry(ctx, "x");
+        let view =
+          Web.ContextInspector.context_entry_view(
+            ~globals=recording(injected),
+            ~ctx,
+            ~beside=Typ.names_beside(ctx, []),
+            entry,
+          );
+        switch (sources_shown(view)) {
+        | [source, ..._] =>
+          switch (right_click(injected, source)) {
+          | [OpenTypeSourceMenu(_, _, _, _, Some(binder))] =>
+            check(bool, "binder", true, Id.equal(binder, Ctx.get_id(entry)))
+          | _ => fail("the menu opens from the entry's binder")
+          }
+        | [] => fail("the entry's type has a source")
+        };
+      },
+    ),
+    test_case(
+      "an alias in the context shows its definition's sources",
+      `Quick,
+      () => {
+        let ctx = hole_ctx("type T = Int in ?");
+        let entry =
+          List.find_exn(ctx.entries, ~f=entry =>
+            switch (entry) {
+            | TVarEntry(_) => true
+            | VarEntry(_)
+            | ConstructorEntry(_)
+            | LivelitEntry(_) => false
+            }
+          );
+        check(
+          bool,
+          "sourced",
+          false,
+          Web.ContextInspector.context_entry_view(
+            ~globals=recording(ref([])),
+            ~ctx,
+            ~beside=Typ.names_beside(ctx, []),
+            entry,
+          )
+          |> sources_shown
+          |> List.is_empty,
+        );
+      },
+    ),
+    test_case(
+      "inert views show no type sources",
+      `Quick,
+      () => {
+        let ctx = hole_ctx("let x = 1 in ?");
+        check(
+          int,
+          "context",
+          0,
+          Web.ContextInspector.ctx_view(
+            ~globals=recording(~inert=true, ref([])),
+            ctx,
+          )
+          |> sources_shown
+          |> List.length,
+        );
+        let problem =
+          find(infos("1 + true"), ~f=info =>
+            switch (info) {
+            | InfoExp({ user_term: { term: Atom(Bool(_)), _ }, _ }) => true
+            | _ => false
+            }
+          );
+        check(
+          int,
+          "problem",
+          0,
+          Web.ProblemSidebar.problem_status_view(
+            ~globals=recording(ref([])),
+            problem,
+          )
+          |> sources_shown
+          |> List.length,
         );
       },
     ),

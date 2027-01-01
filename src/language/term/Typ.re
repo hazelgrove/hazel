@@ -47,6 +47,53 @@ let temp: term => t = term => {
 /* The element type of a list as the user writes it, which statics settles. */
 let unsettled: t = temp(Unknown(SynSwitch));
 
+let valid_ids = (ids: list(Id.t)): list(Id.t) =>
+  switch (ids) {
+  | [] => []
+  | [id] => Id.equal(id, Id.invalid) ? [] : ids
+  | _ =>
+    List.fold(
+      ids, ~init=([], Id.Set.singleton(Id.invalid)), ~f=((acc, seen), id) =>
+      Id.Set.mem(seen, id)
+        ? (acc, seen) : ([id, ...acc], Id.Set.add(seen, id))
+    )
+    |> fst
+    |> List.rev
+  };
+
+let with_ids = (ids: list(Id.t), ty: t): t => {
+  ...ty,
+  annotation: {
+    ...ty.annotation,
+    ids,
+  },
+};
+
+let with_sources_of = (other: t, ty: t): t => {
+  let is_valid = id => !Id.equal(id, Id.invalid);
+  let own = List.filter(IdTagged.ids(ty), ~f=is_valid);
+  let is_own =
+    switch (own) {
+    | [_, _, _, _, _, ..._] => Id.Set.mem(Id.Set.of_list(own))
+    | _ => (id => List.mem(own, id, ~equal=Id.equal))
+    };
+  switch (
+    List.filter(IdTagged.ids(other), ~f=id => is_valid(id) && !is_own(id))
+  ) {
+  | [] => ty
+  | more => with_ids(own @ more, ty)
+  };
+};
+
+let descendant = (ancestor: t, term: term): t =>
+  temp(term) |> with_sources_of(ancestor);
+
+let in_place_of = (place: t, s: t): t =>
+  switch (valid_ids(IdTagged.ids(s))) {
+  | [] => with_sources_of(place, s)
+  | [_, ..._] => s
+  };
+
 let all_ids_temp = {
   let f
       :
@@ -515,6 +562,12 @@ let info_ids = (ty: t): list(Id.t) =>
   };
 
 /* A product entry labeled by statics rather than written by the user */
+let sourced_entry =
+    (source: Id.t, name: LabeledTuple.label, ty: t): TupleEntry.t(t) => {
+  let label: Label.t = TypSourceId.sourced(source, Label(name): Label.term);
+  Labeled(label.annotation, label, ty);
+};
+
 let labeled_entry = (name: LabeledTuple.label, ty: t): TupleEntry.t(t) =>
   Labeled(IdTagged.IdTag.temp(), Label.temp(Label(name)), ty);
 
@@ -652,7 +705,8 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
         let (tp2', ty') = avoid_capture(tp2, ty);
         Rec(tp2', go(ty')) |> rewrap;
       | List(ty) => List(go(ty)) |> rewrap
-      | Var(y) => TyVar.equal(str, y) ? s : Var(y) |> rewrap
+      | Var(y) =>
+        TyVar.equal(str, y) ? in_place_of(ty, s) : Var(y) |> rewrap
       | Parens(ty) => Parens(go(ty)) |> rewrap
       | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
       | ProdProjection(t, l) => ProdProjection(go(t), l) |> rewrap
@@ -3242,7 +3296,11 @@ let recurs = (tp, body) =>
     List.mem(free_vars(body), name, ~equal=TyVar.equal)
   );
 let recursive_def = (tpat: TPat.t, def: t): alias_def =>
-  recurs(tpat, def) ? Recursive(Rec(tpat, def) |> temp) : Plain;
+  recurs(tpat, def)
+    ? Recursive(
+        TypSourceId.sourced(IdTagged.rep_id(tpat), Rec(tpat, def): term),
+      )
+    : Plain;
 
 let type_function = (params: list(TPat.t), body: t): t =>
   switch (params) {
@@ -3344,24 +3402,26 @@ and sig_fields =
       let (binders, defs) = List.unzip(members);
       subst_many(defs, binders, ty);
     };
-    let field = declared =>
+    let field = (binder: Id.t, declared) =>
       declared
       |> Option.map(~f=((name, typ)) =>
-           labeled_entry(
+           sourced_entry(
+             binder,
              name,
              switch (typ) {
              | Some(typ) => expand(desugar_sig_in(visits, ctx, typ))
-             | None => Unknown(Internal) |> temp
+             | None => TypSourceId.sourced(binder, Unknown(Internal): term)
              },
            )
          )
       |> Option.to_list;
     switch (item.term) {
     | SigLet(pat) =>
-      field(sig_let_field(pat)) @ sig_fields(visits, ctx, members, items)
+      field(Pat.rep_id(Pat.unannotated(pat)), sig_let_field(pat))
+      @ sig_fields(visits, ctx, members, items)
     | SigModule(mp) =>
-      let { name, typ, _ }: MPat.parts = MPat.parts(mp);
-      field(Option.map(name, ~f=name => (name, typ)))
+      let { name, name_pat, typ }: MPat.parts = MPat.parts(mp);
+      field(MPat.rep_id(name_pat), Option.map(name, ~f=name => (name, typ)))
       @ sig_fields(visits, ctx, members, items);
     | SigType(tp, def) =>
       switch (TPat.head_of(tp)) {
@@ -7277,16 +7337,189 @@ let found_meet =
 let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool =>
   fast_equal(a, b) || Option.exists(found_meet(ctx, a, b), ~f=is_both);
 
+let entry_with_sources_of =
+    (other: TupleEntry.t(t), entry: TupleEntry.t(t), ty: t)
+    : TupleEntry.t(t) => {
+  let same = phys_equal(TupleEntry.value(entry), ty);
+  switch (other, entry) {
+  | (Labeled(_, other, _), Labeled(eq, label, _))
+      when Label.equal(other, label) =>
+    let ids = valid_ids(IdTagged.ids(label) @ IdTagged.ids(other));
+    let known =
+      List.is_empty(ids) || List.equal(Id.equal, ids, IdTagged.ids(label));
+    known && same
+      ? entry
+      : Labeled(
+          eq,
+          known
+            ? label
+            : {
+              ...label,
+              annotation: {
+                ...label.annotation,
+                ids,
+              },
+            },
+          ty,
+        );
+  | (_, Labeled(eq, label, _)) => same ? entry : Labeled(eq, label, ty)
+  | (_, Unlabeled(_)) => same ? entry : Unlabeled(ty)
+  };
+};
+
+let same_but_object = (a: t, b: t): bool => {
+  let same_ids = (a, b) =>
+    List.equal(Id.equal, IdTagged.ids(a), IdTagged.ids(b));
+  let label_ids = (ty: t): list(list(Id.t)) =>
+    switch (ty.term) {
+    | Prod(entries) =>
+      List.map(entries, ~f=entry =>
+        switch (entry) {
+        | (Labeled(_, label, _): TupleEntry.t(t)) => IdTagged.ids(label)
+        | Unlabeled(_) => []
+        }
+      )
+    | _ => []
+    };
+  same_ids(a, b)
+  && List.equal(phys_equal, TypWalk.parts(a), TypWalk.parts(b))
+  && List.equal(List.equal(Id.equal), label_ids(a), label_ids(b));
+};
+
+let with_sources_below = (other: t, ty: t): t => {
+  let found: ObjectTable.t(t, (ObjectTable.t(t, t), ref(list(t)))) =
+    ObjectTable.create();
+  let rec go = (other: t, ty: t): t =>
+    phys_equal(other, ty)
+      ? ty
+      : {
+        let (by_other, made) =
+          ObjectTable.find_or_add(found, ty, () =>
+            (ObjectTable.create(), ref([ty]))
+          );
+        ObjectTable.find_or_add(
+          by_other,
+          other,
+          () => {
+            let ty' = through(other, ty);
+            switch (List.find(made^, ~f=same_but_object(ty'))) {
+            | Some(earlier) => earlier
+            | None =>
+              made := [ty', ...made^];
+              ty';
+            };
+          },
+        );
+      }
+  and through = (other: t, ty: t): t => {
+    let keep = (~same, term) =>
+      same
+        ? ty
+        : {
+          ...ty,
+          term,
+        };
+    let one = (other, inner, make: t => term) => {
+      let inner' = go(other, inner);
+      keep(~same=phys_equal(inner, inner'), make(inner'));
+    };
+    let two = ((other1, ty1), (other2, ty2), make: (t, t) => term) => {
+      let ty1' = go(other1, ty1);
+      let ty2' = go(other2, ty2);
+      keep(
+        ~same=phys_equal(ty1, ty1') && phys_equal(ty2, ty2'),
+        make(ty1', ty2'),
+      );
+    };
+    let many = (others, items, ~f, make) => {
+      let items' = List.map2_exn(others, items, ~f);
+      keep(
+        ~same=List.for_all2_exn(items, items', ~f=phys_equal),
+        make(items'),
+      );
+    };
+    let below = with_sources_of(other);
+    switch (other.term, ty.term) {
+    | (Parens(other), _)
+    | (Projector(_, other), _) => go(other, ty)
+    | (_, Parens(inner)) => one(other, inner, inner => Parens(inner))
+    | (_, Projector(data, inner)) =>
+      one(other, inner, inner => Projector(data, inner))
+    | (Unknown(_), Unknown(_)) => below(ty)
+    | (Unknown(_), _) => ty
+    | (List(other), List(ty)) => below(one(other, ty, ty => List(ty)))
+    | (Arrow(in1, out1), Arrow(in2, out2)) =>
+      below(two((in1, in2), (out1, out2), (a, b) => Arrow(a, b)))
+    | (Rec(_, other), Rec(tp, ty)) =>
+      below(one(other, ty, ty => Rec(tp, ty)))
+    | (Poly(_, other), Poly(tp, ty)) =>
+      below(one(other, ty, ty => Poly(tp, ty)))
+    | (TypAbs(_, other), TypAbs(tp, ty)) =>
+      below(one(other, ty, ty => TypAbs(tp, ty)))
+    | (TypParamAp(f1, a1), TypParamAp(f2, a2)) =>
+      below(two((f1, f2), (a1, a2), (f, a) => TypParamAp(f, a)))
+    | (TypTuple(others), TypTuple(tys))
+        when List.length(others) == List.length(tys) =>
+      below(many(others, tys, ~f=go, tys => TypTuple(tys)))
+    | (Prod(others), Prod(entries))
+        when List.length(others) == List.length(entries) =>
+      below(
+        many(
+          others,
+          entries,
+          ~f=
+            (other, entry) =>
+              entry_with_sources_of(
+                other,
+                entry,
+                go(TupleEntry.value(other), TupleEntry.value(entry)),
+              ),
+          entries => Prod(entries),
+        ),
+      )
+    | (Sum(others), Sum(variants)) =>
+      let variant = (variant: ConstructorMap.variant(t)) =>
+        switch (variant) {
+        | Variant(c, ann, Some(payload)) =>
+          switch (ConstructorMap.get_entry(c, others)) {
+          | Some(Some(other)) =>
+            let payload' = go(other, payload);
+            phys_equal(payload, payload')
+              ? variant : ConstructorMap.Variant(c, ann, Some(payload'));
+          | Some(None)
+          | None => variant
+          }
+        | Variant(_, _, None)
+        | BadEntry(_) => variant
+        };
+      let variants' = List.map(variants, ~f=variant);
+      below(
+        keep(
+          ~same=List.for_all2_exn(variants, variants', ~f=phys_equal),
+          Sum(variants'),
+        ),
+      );
+    | (Var(x), Var(y)) => TyVar.equal(x, y) ? below(ty) : ty
+    | (Atom(_), Atom(_))
+    | (DrvQuoteTy(_), DrvQuoteTy(_))
+    | (Label(_), Label(_))
+    | (ProofOf(_), ProofOf(_)) => below(ty)
+    | _ => ty
+    };
+  };
+  go(other, ty);
+};
+
 let meet = (~labels_known=?, ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
   switch (found_meet(~labels_known?, ctx, ty1, ty2)) {
   | None => None
   | Some({ ty, _ }) =>
     /* Only a type built by the comparison can contain its private
        projections. A returned operand needs no traversal. */
-    Some(
+    let met =
       phys_equal(ty, ty1) || phys_equal(ty, ty2)
-        ? ty : without_positions(ctx, ty),
-    )
+        ? ty : without_positions(ctx, ty);
+    Some(met |> with_sources_below(ty1) |> with_sources_below(ty2));
   };
 
 let has_synswitch =

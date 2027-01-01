@@ -79,6 +79,10 @@ module Model = {
       {
         ...from.globals.live,
         visible_rows,
+        type_sources: {
+          ...from.globals.live.type_sources,
+          menu: None,
+        },
       },
       state,
     );
@@ -201,6 +205,13 @@ module Update = {
     };
   };
 
+  let active_cursor = (model: Model.t) =>
+    Editors.Selection.get_cursor_info(
+      ~inject=_ => Ui_effect.Ignore,
+      ~selection=model.selection,
+      model.editors,
+    );
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type benchmark_action =
     | Start
@@ -227,7 +238,15 @@ module Update = {
         action: Globals.Update.t,
         model: Model.t,
       ) => {
-    let jump_to_tile = id => {
+    let with_type_sources = (f, model: Model.t): Model.t =>
+      Model.with_live(
+        {
+          ...model.globals.live,
+          type_sources: f(model.globals.live.type_sources),
+        },
+        model,
+      );
+    let jump_to_tile = (id, model: Model.t) => {
       let jump =
         Editors.Selection.jump_to_tile(
           ~settings=model.globals.settings,
@@ -254,6 +273,37 @@ module Update = {
           ...model,
           editors,
           selection,
+        };
+      };
+    };
+    let jump_in_active_editor = (id, model: Model.t) => {
+      let cursor_info = active_cursor(model);
+      let move =
+        switch (cursor_info.editor) {
+        | Some(editor)
+            when
+              Option.is_some(
+                Haz3lcore.TermData.root_piece(id, editor.syntax.term_data),
+              ) =>
+          cursor_info.editor_action(Move(Goal(TileId(id))))
+        | _ => None
+        };
+      switch (move) {
+      | None => jump_to_tile(id, model)
+      | Some(action) =>
+        let* editors =
+          Editors.Update.update(
+            ~globals,
+            ~schedule_action=a => schedule_action(Editors(a)),
+            ~schedule_global=a => schedule_action(Globals(a)),
+            action,
+            model.editors,
+          );
+        /* DOM focus stays on the clicked link; return it to the editor */
+        Haz3lcore.FocusEffect.schedule_editor();
+        {
+          ...model,
+          editors,
         };
       };
     };
@@ -308,42 +358,8 @@ module Update = {
         },
       }
       |> Updated.return(~scroll=Never);
-    | JumpToTile(id) => jump_to_tile(id)
-    | JumpToTileInActiveEditor(id) =>
-      let cursor_info =
-        Editors.Selection.get_cursor_info(
-          ~inject=_ => Ui_effect.Ignore,
-          ~selection=model.selection,
-          model.editors,
-        );
-      let move =
-        switch (cursor_info.editor) {
-        | Some(editor)
-            when
-              Option.is_some(
-                Haz3lcore.TermData.root_piece(id, editor.syntax.term_data),
-              ) =>
-          cursor_info.editor_action(Move(Goal(TileId(id))))
-        | _ => None
-        };
-      switch (move) {
-      | None => jump_to_tile(id)
-      | Some(action) =>
-        let* editors =
-          Editors.Update.update(
-            ~globals,
-            ~schedule_action=a => schedule_action(Editors(a)),
-            ~schedule_global=a => schedule_action(Globals(a)),
-            action,
-            model.editors,
-          );
-        /* DOM focus stays on the clicked link; return it to the editor */
-        Haz3lcore.FocusEffect.schedule_editor();
-        {
-          ...model,
-          editors,
-        };
-      };
+    | JumpToTile(id) => jump_to_tile(id, model)
+    | JumpToTileInActiveEditor(id) => jump_in_active_editor(id, model)
     | InitImportAll(file) =>
       JsUtil.read_file(file, data =>
         schedule_action(Globals(FinishImportAll(data)))
@@ -479,6 +495,80 @@ module Update = {
           editors,
         };
       };
+    | ToggleTypeSource(ids) =>
+      let sources =
+        Language.TypSource.sources(active_cursor(model).info_map, ids);
+      model
+      |> with_type_sources(type_sources =>
+           {
+             held: Globals.TypeSources.toggle(sources, type_sources.held),
+             menu: None,
+           }
+         )
+      |> return(~is_edit=false, ~scroll=Never, ~historic=false);
+    | JumpToTypeSource(sources, target) =>
+      let model =
+        model
+        |> with_type_sources(type_sources =>
+             {
+               held: Globals.TypeSources.hold(sources, type_sources.held),
+               menu: None,
+             }
+           );
+      jump_in_active_editor(target, model);
+    | OpenTypeSourceMenu(x, y, ids, definition, binder) =>
+      let cursor = active_cursor(model);
+      let info_map = cursor.info_map;
+      let chain =
+        switch (binder) {
+        | Some(binder) => Language.TypSource.binders_from(info_map, binder)
+        | None =>
+          Option.value_map(cursor.info, ~default=[], ~f=info =>
+            Language.TypSource.binders(info_map, Language.Info.id_of(info))
+          )
+        };
+      let binders =
+        chain
+        |> List.filter_map(~f=id =>
+             switch (Id.Map.find(info_map, id)) {
+             | Some(
+                 Language.Info.InfoPat({
+                   user_term: { term: Var(x), _ },
+                   _,
+                 }),
+               ) =>
+               Some((id, x))
+             | _ => None
+             }
+           );
+      model
+      |> with_type_sources(type_sources =>
+           {
+             ...type_sources,
+             menu:
+               Some({
+                 x,
+                 y,
+                 sources: Language.TypSource.sources(info_map, ids),
+                 binders,
+                 definition,
+               }),
+           }
+         )
+      |> return_quiet;
+    | CloseTypeSourceMenu =>
+      model
+      |> with_type_sources(type_sources =>
+           {
+             ...type_sources,
+             menu: None,
+           }
+         )
+      |> return_quiet
+    | ClearTypeSources =>
+      model
+      |> with_type_sources(_ => Globals.TypeSources.init)
+      |> return(~is_edit=false, ~scroll=Never, ~historic=false)
     | Log(_)
     | Undo
     | Redo
@@ -526,6 +616,10 @@ module Update = {
             live: {
               ...model.globals.live,
               visible_rows: None,
+              type_sources: {
+                ...model.globals.live.type_sources,
+                menu: None,
+              },
             },
           }
           : model.globals;
@@ -684,6 +778,46 @@ module Update = {
             )
           }
         );
+      let shown =
+        get_problem_editors({
+          ...model,
+          editors,
+        })
+        |> List.concat_map(~f=snd);
+      let live = (h: Globals.TypeSources.held) =>
+        Id.Map.mem(cursor_info.info_map, h.source)
+        || List.exists(shown, ~f=(editor: CodeEditable.Model.t) =>
+             Id.Map.mem(editor.statics.info_map, h.source)
+           );
+      let model =
+        Model.with_live(
+          {
+            ...model.globals.live,
+            type_sources: {
+              ...model.globals.live.type_sources,
+              held:
+                List.filter(model.globals.live.type_sources.held, ~f=live),
+            },
+          },
+          model,
+        );
+      let color_highlights =
+        switch (model.globals.live.type_sources.held) {
+        | [] => color_highlights
+        | held =>
+          Some(
+            List.fold(
+              held,
+              ~init=Option.value(color_highlights, ~default=Id.Map.empty),
+              ~f=(acc, h) =>
+              Id.Map.set(
+                acc,
+                ~key=h.source,
+                ~data="source-" ++ Globals.TypeSources.tint_name(h.tint),
+              )
+            ),
+          )
+        };
       let globals = Globals.Update.calculate(color_highlights, model.globals);
       /* The visible rows are known from the first view that asks for them, or
          it would draw everything: by what the page shows now, which
@@ -1099,6 +1233,7 @@ module View = {
     let globals = {
       ...globals,
       inject_global: x => inject(Globals(x)),
+      type_sources_of: Language.TypSource.sources(cursor.info_map),
       export_submission: Store.export_submission(~get_log_and, model),
       get_log_count: _ =>
         failwith("get_log_count is deprecated, use Log.get_count_sync"),

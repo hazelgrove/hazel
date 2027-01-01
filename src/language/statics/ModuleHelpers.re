@@ -118,13 +118,56 @@ let visible = (items): list(value_export) => {
 
 let value_exports = items => visible(from_last(items));
 
-let labeled_tuple_exp = (exports: list(value_export)): Exp.t => {
+type export_part =
+  | Whole
+  | Entry
+  | EntryLabel;
+
+let export_id = (part: export_part, id: Id.t): Id.t =>
+  Id.derive(
+    ~salt=
+      switch (part) {
+      | Whole => "module export tuple"
+      | Entry => "module export entry"
+      | EntryLabel => "module export label"
+      },
+    id,
+  );
+
+let export_surface =
+    (~module_id: Id.t, items: list(Mod.t)): list((Id.t, Id.t)) => [
+  (export_id(Whole, module_id), module_id),
+  ...value_exports(items)
+     |> List.concat_map(~f=({ name_pat, _ }) => {
+          let binder = Pat.rep_id(name_pat);
+          [
+            (export_id(Entry, binder), binder),
+            (export_id(EntryLabel, binder), binder),
+          ];
+        }),
+];
+
+let labeled_tuple_exp =
+    (~module_id: Id.t, exports: list(value_export)): Exp.t => {
   let fields =
     exports
-    |> List.map(~f=({ name, _ }) =>
-         TupleEntry.labeled(name, Exp.fresh(Var(name)))
-       );
-  Exp.fresh(Tuple(fields));
+    |> List.map(~f=({ name, name_pat }) => {
+         let binder = Pat.rep_id(name_pat);
+         let eq: IdTagged.IdTag.t = {
+           ...IdTagged.IdTag.temp(),
+           ids: [export_id(Entry, binder)],
+         };
+         let label =
+           IdTagged.fast_copy(
+             export_id(EntryLabel, binder),
+             Label.temp(Label(name)),
+           );
+         Grammar.Labeled(eq, label, Exp.fresh(Var(name)));
+       });
+  IdTagged.fast_copy(
+    export_id(Whole, module_id),
+    Exp.fresh(Tuple(fields)),
+  );
 };
 
 let extract_ana_labels = (ctx: Ctx.t, ana: Typ.t): String.Map.t(Typ.t) =>
@@ -163,7 +206,7 @@ let extract_ana_labels = (ctx: Ctx.t, ana: Typ.t): String.Map.t(Typ.t) =>
 /* The labeled tuple of a module's type exports, the last of each name
    winning. Each label carries its definition's id, so var-highlight on
    the label of `M.T` can find where `T` is bound. */
-let type_exports_type = (exports: list(type_export)): Typ.t => {
+let type_exports_type = (~module_id: Id.t, exports: list(type_export)): Typ.t => {
   let deduped =
     List.fold_right(
       ~f=
@@ -174,7 +217,7 @@ let type_exports_type = (exports: list(type_export)): Typ.t => {
       exports,
     )
     |> snd;
-  Prod(
+  let fields =
     deduped
     |> List.map(~f=({ name, typ, binding_id }) =>
          Grammar.Labeled(
@@ -182,15 +225,15 @@ let type_exports_type = (exports: list(type_export)): Typ.t => {
            IdTagged.mk_internal([binding_id], Label(name): Label.term),
            typ,
          )
-       ),
-  )
-  |> Typ.temp;
+       );
+  TypSourceId.sourced(module_id, Prod(fields): Typ.term);
 };
 
-let type_exports_alias_type = (exports: list(type_export)): option(Typ.t) =>
+let type_exports_alias_type =
+    (~module_id: Id.t, exports: list(type_export)): option(Typ.t) =>
   switch (exports) {
   | [] => None
-  | _ => Some(type_exports_type(exports))
+  | _ => Some(type_exports_type(~module_id, exports))
   };
 
 /* The type the definition of the item `module mp = def` is checked against:
@@ -316,7 +359,8 @@ and definition_type_exports =
     lazy(ImplicitQuantification.quantifies_module(~ctx, ~ana, def));
   switch (Typ.module_types(ctx, ~under_typfun, def)) {
   | Some(Items(items)) =>
-    collect_type_exports(ctx, ~ana, items) |> type_exports_alias_type
+    collect_type_exports(ctx, ~ana, items)
+    |> type_exports_alias_type(~module_id=Exp.rep_id(def))
   | Some(Types_of(exports_ty)) => Some(exports_ty)
   | None => None
   };
@@ -463,7 +507,8 @@ let match_signature =
     );
   };
 
-let lower = (~ctx: Ctx.t, ~ana: Typ.t, items: list(Mod.t)): lowered => {
+let lower =
+    (~module_id: Id.t, ~ctx: Ctx.t, ~ana: Typ.t, items: list(Mod.t)): lowered => {
   let ana_labels = extract_ana_labels(ctx, ana);
   let items = from_last(items);
   let (value_exports, too_many, none_missing) =
@@ -472,7 +517,7 @@ let lower = (~ctx: Ctx.t, ~ana: Typ.t, items: list(Mod.t)): lowered => {
   let (expanded, _) =
     List.fold(
       items,
-      ~init=(labeled_tuple_exp(value_exports), ana_labels),
+      ~init=(labeled_tuple_exp(~module_id, value_exports), ana_labels),
       ~f=((body, ana_labels), (item, bindings)) => {
         let body = wrap_item(~ana_labels, item, body);
         let remaining =

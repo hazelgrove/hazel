@@ -820,6 +820,7 @@ let import_log_from =
         last: 50,
       }),
     settings_filter: "probe",
+    type_sources: Globals.TypeSources.init,
   };
   let page =
     OneLessonPage.first()

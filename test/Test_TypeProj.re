@@ -248,7 +248,8 @@ let reading = (info, model) =>
 /* What is written in a type, including holes drawn as pictures, titles and
    the destination of every link. Observe the destination by clicking. */
 let observe = (globals: Web.Globals.t) => {
-  let (inject_global, jumps_to) = Test_CursorInspector.binding_links();
+  let (inject_global, jumps_to, definition) =
+    Test_CursorInspector.binding_links();
   let rec read = (node: H.t) =>
     switch (node) {
     | Text(t) => t
@@ -262,7 +263,12 @@ let observe = (globals: Web.Globals.t) => {
         |> Option.value_map(~default="", ~f=t => "[" ++ t ++ "]");
       let link =
         H.has_class(node, ~cls="binding-link")
-          ? "@" ++ Id.to_string(jumps_to(node)) : "";
+          ? "@" ++ Id.to_string(jumps_to(node))
+          : H.has_class(node, ~cls="type-source")
+              ? Option.value_map(definition(node), ~default="", ~f=id =>
+                  "@" ++ Id.to_string(id)
+                )
+              : "";
       contents ++ title ++ link;
     };
   (

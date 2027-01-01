@@ -55,6 +55,13 @@ let temp: term => t;
 /* The element type of a list as the user writes it, which statics settles. */
 let unsettled: t;
 
+let valid_ids: list(Id.t) => list(Id.t);
+let with_ids: (list(Id.t), t) => t;
+
+let with_sources_of: (t, t) => t;
+
+let descendant: (t, term) => t;
+
 let all_ids_temp: t => t;
 
 let replace_temp: t => t;

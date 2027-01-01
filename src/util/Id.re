@@ -227,7 +227,8 @@ module Set = {
   include Set.Make_tree(Key);
 
   let mem = (s, id) => Core.Set.Tree.mem(~comparator=Key.comparator, s, id);
-  let add = (s, id) => Core.Set.Tree.add(~comparator=Key.comparator, s, id);
+  let add = (s, id) =>
+    mem(s, id) ? s : Core.Set.Tree.add(~comparator=Key.comparator, s, id);
   let is_subset = (s, ~of_) =>
     Core.Set.Tree.is_subset(~comparator=Key.comparator, s, ~of_);
   let is_empty = Core.Set.Tree.is_empty;

@@ -49,13 +49,20 @@ let status = (l: t): status =>
 
 /* What a type built from an entry with label `l` says about it: a malformed
    label is one not known yet */
-let for_type = (l: t): t =>
+let for_type = (l: t): t => {
+  let from_label = (term: term): t =>
+    switch (IdTagged.ids(l)) {
+    | [id, ..._] when !Id.equal(id, Id.invalid) =>
+      TypSourceId.sourced(id, term)
+    | _ => temp(term)
+    };
   switch (l.term) {
-  | (Label(_) | ExplicitNonlabel) as term => temp(term)
+  | (Label(_) | ExplicitNonlabel) as term => from_label(term)
   | EmptyHole
   | Invalid(_)
-  | MultiHole(_) => temp(EmptyHole)
+  | MultiHole(_) => from_label(EmptyHole)
   };
+};
 
 /* Same kind of label with the same text; a malformed label's pieces are
    not compared */

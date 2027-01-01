@@ -240,15 +240,126 @@ let view_type =
       typ: Typ.t,
     )
     : Node.t => {
-  CodeViewable.view_linked_typ(
-    ~globals,
-    ~ctx,
-    ~together?,
-    ~of_constructor,
-    typ,
-  )
+  TypeSourceView.view(~globals, ~ctx, ~together?, ~of_constructor, typ)
   |> code_box_container;
 };
+
+let source_menu_height = 260.;
+let source_menu_width = 180.;
+
+let source_menu_view = (~globals: Globals.t): list(Node.t) =>
+  switch (globals.live.type_sources.menu) {
+  | None => []
+  | Some(menu) =>
+    let item = (label, action: Globals.Action.t) =>
+      div(
+        ~attrs=[
+          clss(["named-menu-item"]),
+          Attr.on_pointerdown_js_of_ocaml(evt => {
+            Js_of_ocaml.Dom.preventDefault(evt);
+            Effect.Many([
+              Effect.Stop_propagation,
+              globals.inject_global(CloseTypeSourceMenu),
+              globals.inject_global(action),
+            ]);
+          }),
+        ],
+        [text(label)],
+      );
+    let held =
+      List.exists(
+        menu.sources,
+        ~f=Globals.TypeSources.is_held(globals.live.type_sources.held),
+      );
+    let jumps =
+      List.mapi(menu.sources, ~f=(i, source) =>
+        item(
+          List.length(menu.sources) > 1
+            ? Printf.sprintf("jump to source %d", i + 1) : "jump to source",
+          JumpToTypeSource(menu.sources, source),
+        )
+      );
+    let binders =
+      List.map(menu.binders, ~f=((binder, name)) =>
+        item("jump to binder (" ++ name ++ ")", JumpToTile(binder))
+      );
+    let definition =
+      Option.value_map(menu.definition, ~default=[], ~f=site =>
+        [item("jump to type definition", JumpToTileInActiveEditor(site))]
+      );
+    let toggle =
+      List.is_empty(menu.sources)
+        ? []
+        : [
+          item(
+            held ? "deselect type source" : "select type source",
+            ToggleTypeSource(menu.sources),
+          ),
+        ];
+    let clear =
+      Globals.TypeSources.tints_held(globals.live.type_sources.held) > 1
+        ? [item("deselect all type sources", ClearTypeSources)] : [];
+    let items = jumps @ definition @ binders @ toggle @ clear;
+    let close =
+      Effect.Many([
+        Effect.Stop_propagation,
+        globals.inject_global(CloseTypeSourceMenu),
+      ]);
+    [
+      div(
+        ~attrs=[
+          clss(["context-menu-backdrop"]),
+          Attr.on_pointerdown_js_of_ocaml(_ => close),
+          Attr.on_contextmenu_js_of_ocaml(evt => {
+            Js_of_ocaml.Dom.preventDefault(evt);
+            close;
+          }),
+        ],
+        [],
+      ),
+      div(
+        ~attrs=[
+          clss([
+            "type-source-menu",
+            "context-menu",
+            "nut-menu",
+            Util.Menu.space_from(
+              ~anchor_top=menu.y,
+              ~anchor_bot=menu.y,
+              ~anchor_left=menu.x,
+              ~anchor_right=menu.x,
+            )
+            |> Util.Menu.fit_direction(
+                 ~menu_height=source_menu_height,
+                 ~menu_width=source_menu_width,
+               )
+            |> Util.Menu.open_class,
+          ]),
+          Attr.create(
+            "style",
+            Printf.sprintf(
+              "position: fixed; left: %fpx; top: %fpx;",
+              menu.x,
+              menu.y,
+            ),
+          ),
+        ],
+        [
+          div(
+            ~attrs=[clss(["group"])],
+            [
+              div(
+                ~attrs=[clss(["contents"])],
+                List.is_empty(items)
+                  ? [item("no type source here", CloseTypeSourceMenu)]
+                  : items,
+              ),
+            ],
+          ),
+        ],
+      ),
+    ];
+  };
 
 /* A name shown as type syntax that refers to no type variable in scope: a
    sum's constructor, or the binder at the cursor. Unlike view_type, it
@@ -663,7 +774,7 @@ let typ_ok_view = (~globals, info: Info.typ, ok: Message.ok_typ) => {
     )
 
   | TypeAlias(name, ty_lookup) => [
-      view_type(Var(name) |> Typ.fresh),
+      view_type(Var(name) |> Typ.temp),
       text("is equal to"),
       view_type(ty_lookup),
     ]
@@ -733,7 +844,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
                | LivelitEntry(_) => None
                }
              );
-        view_type(Var(Option.value(meant, ~default=written)) |> Typ.fresh);
+        view_type(Var(Option.value(meant, ~default=written)) |> Typ.temp);
       },
       text("in this definition"),
     ]
@@ -1022,7 +1133,7 @@ let exp_mark_err_view =
       text("Function argument type"),
       view_type(ty),
       text("inconsistent with"),
-      view_type(Prod([]) |> Typ.fresh),
+      view_type(Prod([]) |> Typ.temp),
     ])
   | TupleExtensionRequiresTuples =>
     div_err([text("Tuple extension requires tuple")])
@@ -1273,17 +1384,17 @@ let tpat_view =
       | TPatShadowsType(name, BaseTyp) =>
         div_err([
           text("Can't shadow base type"),
-          view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
+          view_type(Var(TyVar.of_written(name)) |> Typ.temp),
         ])
       | TPatShadowsType(name, TyAlias) =>
         div_err([
           text("Can't shadow existing alias"),
-          view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
+          view_type(Var(TyVar.of_written(name)) |> Typ.temp),
         ])
       | TPatShadowsType(name, TyVar) =>
         div_err([
           text("Can't shadow existing type variable"),
-          view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
+          view_type(Var(TyVar.of_written(name)) |> Typ.temp),
         ])
       | TPatParamNotAtAliasHead(_) =>
         div_err([
@@ -1524,7 +1635,11 @@ let info_for_view = (~quiver: bool, cursor: Cursor.cursor('action)) =>
   };
 
 let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
-  let bar_view = div(~attrs=[Attr.id("bottom-bar")]);
+  let bar_view = nodes =>
+    div(
+      ~attrs=[Attr.id("bottom-bar")],
+      nodes @ source_menu_view(~globals),
+    );
   let err_view = err =>
     bar_view([
       div(

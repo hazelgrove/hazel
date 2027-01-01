@@ -121,6 +121,7 @@ let space_from:
    room, so a menu too big for either side keeps opening down and right. */
 let fit_direction:
   (~menu_height: float, ~menu_width: float, available_space) => open_direction;
+let open_class: open_direction => string;
 /* Give the element the open-* class for the direction (None: no such
    class). */
 let set_open_class:

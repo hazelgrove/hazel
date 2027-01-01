@@ -771,6 +771,7 @@ and uexp_to_info_map_core =
       m: Map.t,
     )
     : (Info.exp, Exp.t, Map.t) => {
+  let ana = TypSource.stamp_below(ancestors, ana);
   let ids = Exp.info_ids(uexp);
   let (term, rewrap) = Exp.unwrap(uexp);
   let add =
@@ -803,6 +804,8 @@ and uexp_to_info_map_core =
         m: Map.t,
       )
       : (Info.exp, Exp.t, Map.t) => {
+    let (elab_syn_ty, syn_ty) =
+      TypSource.stamp_both(Exp.rep_id(user_term), elab_syn_ty, syn_ty);
     let met = Typ.meet(ctx, ana, elab_syn_ty);
     let mismatch =
       expectation_mismatch_mark(~written_size?, ~met, ana, elab_syn_ty);
@@ -1402,7 +1405,7 @@ and uexp_to_info_map_core =
       let inner_elab_syn_ty =
         switch (carried_elem_typ(ctx, elem_ty, [hd.elab_syn_ty])) {
         | Some(ty) => ty
-        | None => Typ.all_ids_temp(hd.elab_syn_ty)
+        | None => hd.elab_syn_ty
         };
       let tail_ana_ty =
         Typ.match_synswitch(ana, List(inner_elab_syn_ty) |> Typ.temp);
@@ -1698,7 +1701,7 @@ and uexp_to_info_map_core =
         | None =>
           add(
             ~elab_term=elab_poly,
-            ~elab_syn_ty=Atom(Bool) |> Typ.fresh,
+            ~elab_syn_ty=Atom(Bool) |> Typ.temp,
             ~marks=[NoMeet(PolyEq, Typ.add_source(ids, tys))],
             ~co_ctx=co_poly,
             ~probe_targets=probe_targets_poly,
@@ -1707,7 +1710,7 @@ and uexp_to_info_map_core =
         | Some(ty) when Typ.has_fun_up_to_aliases(ctx, ty) =>
           add(
             ~elab_term=elab_poly,
-            ~elab_syn_ty=Atom(Bool) |> Typ.fresh,
+            ~elab_syn_ty=Atom(Bool) |> Typ.temp,
             ~marks=[CompareFun(ty)],
             ~co_ctx=co_poly,
             ~probe_targets=probe_targets_poly,
@@ -1716,7 +1719,7 @@ and uexp_to_info_map_core =
         | Some(_) =>
           add(
             ~elab_term=elab_poly,
-            ~elab_syn_ty=Atom(Bool) |> Typ.fresh,
+            ~elab_syn_ty=Atom(Bool) |> Typ.temp,
             ~marks=[],
             ~co_ctx=co_poly,
             ~probe_targets=probe_targets_poly,
@@ -2064,7 +2067,7 @@ and uexp_to_info_map_core =
             let (typ, label_marks) = field(ts);
             (
               typ
-              |> Option.map(~f=typ => List(typ) |> Typ.fresh)
+              |> Option.map(~f=typ => List(typ) |> Typ.temp)
               |> Option.value(~default=unknown),
               [],
               label_marks,
@@ -2365,7 +2368,7 @@ and uexp_to_info_map_core =
             switch (ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, name)) {
             | Some(ty_ana) =>
               switch (MatchedTyp.arrow(ctx, ty_ana)) {
-              | Some((ty1, ty2)) => Arrow(ty1, ty2) |> Typ.temp
+              | Some((ty1, ty2)) => Typ.descendant(ty_ana, Arrow(ty1, ty2))
               | None => Arrow(syn, syn) |> Typ.temp
               }
             | None => Arrow(syn, syn) |> Typ.temp
@@ -2848,33 +2851,36 @@ and uexp_to_info_map_core =
              The expected name is not in scope in the body, where it could mean
              another binder or an outer type. */
           let expected_binders = TPat.binders_of(expected_tpat);
-          let name_of = (user_b): Typ.term =>
+          let name_of = (user_b): Typ.t =>
             switch (TPat.tyvar_of_utpat(user_b)) {
-            | Some(name) when !Ctx.is_base_typ(name) => Var(name)
+            | Some(name) when !Ctx.is_base_typ(name) =>
+              TypSourceId.sourced(TPat.rep_id(user_b), Var(name): Typ.term)
             | Some(_)
-            | None => Unknown(Internal)
+            | None => Unknown(Internal) |> Typ.temp
             };
           let args =
             List.length(expected_binders) == List.length(user_binders)
               ? List.map(user_binders, ~f=name_of)
-              : List.map(expected_binders, ~f=_: Typ.term =>
-                  Unknown(Internal)
+              : List.map(expected_binders, ~f=_ =>
+                  Unknown(Internal) |> Typ.temp
                 );
-          Typ.subst_many(
-            List.map(args, ~f=Typ.temp),
-            expected_binders,
-            item,
-          );
+          Typ.subst_many(args, expected_binders, item);
         | None => item
         };
+      let quantified = (ty: Typ.t): Typ.t => {
+        let poly: Typ.t = Poly(utpat, leave(ty)) |> Typ.temp;
+        ImplicitQuantification.has_implicit_id(ids)
+        && Option.is_some(name_expected_opt)
+          ? Typ.with_sources_of(MatchedTyp.head(ctx, ana), poly) : poly;
+      };
       /* Only an inserted TypFun passes its chain through to the same
          source expression. A written TypFun starts with an empty chain. */
       let (body, body_elab, m) =
         go(~ctx=ctx_body, ~ana=mode_body, ~chain, body, m);
       add(
         ~elab_term=TypFun(utpat, body_elab, tfname) |> rewrap,
-        ~elab_syn_ty=Poly(utpat, leave(body.elab_syn_ty)) |> Typ.temp,
-        ~syn_ty=Poly(utpat, leave(body.syn_ty)) |> Typ.temp,
+        ~elab_syn_ty=quantified(body.elab_syn_ty),
+        ~syn_ty=quantified(body.syn_ty),
         ~marks=[],
         ~co_ctx=body.co_ctx,
         ~probe_targets=body.probe_targets,
@@ -3170,7 +3176,7 @@ and uexp_to_info_map_core =
                       ty_p,
                     )
                   );
-                Prod(tys) |> Typ.temp;
+                Typ.descendant(p_syn.ty, Prod(tys));
               | ((_, _), _) =>
                 ana_ty_fn(
                   (def_base.elab_syn_ty, def_base2.elab_syn_ty),
@@ -3346,7 +3352,7 @@ and uexp_to_info_map_core =
           ~ana=
             ImplicitQuantification.resolve_written(
               ctx,
-              Typ.fresh(ProofOf(e1)),
+              Typ.temp(ProofOf(e1)),
             ),
           p,
         );
@@ -3755,7 +3761,13 @@ and uexp_to_info_map_core =
          Module expression).
          A signature's members are looked for through its name. */
       let signature = MatchedTyp.head(ctx, ana);
-      let lowered = ModuleHelpers.lower(~ctx, ~ana=signature, items);
+      let lowered =
+        ModuleHelpers.lower(
+          ~module_id=Exp.rep_id(uexp),
+          ~ctx,
+          ~ana=signature,
+          items,
+        );
       let (expanded_info, expanded_elab, m) = go(lowered.expanded, m);
       let m =
         ModuleHelpers.reclassify_expanded_module_items(items, m)
@@ -3995,6 +4007,7 @@ and upat_to_info_map =
       m: Map.t,
     )
     : (Info.pat, Pat.t, Map.t) => {
+  let ana = TypSource.stamp_below(ancestors, ana);
   let (term, rewrap) = Pat.unwrap(upat);
   let ancestors_inclusive = [Pat.rep_id(upat)] @ ancestors;
   let duplicate_bindings =
@@ -4032,6 +4045,8 @@ and upat_to_info_map =
       : (Info.pat, Pat.t, Map.t) => {
     /* A mismatch is marked here, beside any other marks, and goes no
        further up: ty settles on ana, and parents build from ty. */
+    let (rule_ty, syn_ty) =
+      TypSource.stamp_both(Pat.rep_id(user_term), rule_ty, syn_ty);
     let met = Typ.meet(ctx, ana, rule_ty);
     let mismatch =
       expectation_mismatch_mark(~written_size?, ~met, ana, rule_ty);
@@ -4509,7 +4524,7 @@ and upat_to_info_map =
       let (hd, hd_elab, m) =
         only_type && !refines
           ? first : go(~ctx, ~ana=refined_inner, ~cast_variables, hd, m);
-      let refined_tail = List(refined_inner) |> Typ.fresh;
+      let refined_tail = List(refined_inner) |> Typ.temp;
       /* What is matched need not be known to be a list; its rest is one. */
       let is_list = Option.is_some(MatchedTyp.list_strict(ctx, ana));
       let (tl, tl_elab, m) =
@@ -4569,7 +4584,9 @@ and upat_to_info_map =
       /* NOTE: The self type assigned to pattern variables (Unknown)
          may be SynSwitch, but SynSwitch is never added to the context;
          Unknown(Internal) is used in this case */
-      let ctx_typ = fixed_typ(ctx, ana, Unknown(Internal) |> Typ.temp);
+      let ctx_typ =
+        fixed_typ(ctx, ana, Unknown(Internal) |> Typ.temp)
+        |> TypSource.stamp_at(Pat.rep_id(upat));
       let entry =
         Ctx.VarEntry({
           name,
@@ -5294,7 +5311,7 @@ and resolved_utyp_to_info_map_once =
           ok(
             Message.WHNormalizedTo({
               unnormalized: utyp,
-              whnormalized,
+              whnormalized: Typ.with_sources_of(utyp, whnormalized),
             }),
           )
         | None =>

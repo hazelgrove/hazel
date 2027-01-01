@@ -838,7 +838,7 @@ let create_type_alias =
     in_term: TyVar.of_written(name),
     id: Id.invalid,
     written_at: None,
-    kind: Ctx.Singleton(typ),
+    kind: Ctx.Singleton(typ |> TypSource.unsourced),
     typ_kind: TypKind.of_param_count(List.length(params)),
   });
 
@@ -861,7 +861,7 @@ let constructors: Ctx.t = {
     ~f=
       (ctx, (name, params, _typ, body)) => {
         let cons_map =
-          switch (Typ.term_of(body)) {
+          switch (Typ.term_of(TypSource.unsourced(body))) {
           | Sum(cons_map) => cons_map
           | Rec(_, tbody) =>
             switch (Typ.term_of(tbody)) {
@@ -887,7 +887,19 @@ let constructors: Ctx.t = {
 };
 
 let builtins = Option.builtins;
-let constructor_entries = constructors.entries @ types;
+let constructor_entries =
+  List.map(
+    constructors.entries,
+    ~f=
+      fun
+      | Ctx.ConstructorEntry(entry) =>
+        Ctx.ConstructorEntry({
+          ...entry,
+          typ: TypSource.unsourced(entry.typ),
+        })
+      | entry => entry,
+  )
+  @ types;
 
 /* Build an Ord-returning compare builtin from an Atom.compare_entry, the
  * same way of_atom_builtin handles atom-to-atom conversions. */

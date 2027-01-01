@@ -418,10 +418,10 @@ let lookup_alias = (ctx: t, name: TyVar.t): option(TermBase.Typ.t) =>
   | Some(Abstract) => None
   | Some(Called(_))
   | None =>
-    Some(
-      (Unknown(Hole(Invalid(TyVar.written(name)))): TermBase.Typ.term)
-      |> IdTagged.fresh,
-    )
+    Some({
+      term: Unknown(Hole(Invalid(TyVar.written(name)))),
+      annotation: IdTagged.IdTag.temp(),
+    })
   };
 
 /* The type a constructor of alias `name` produces: the alias applied
@@ -430,9 +430,13 @@ let lookup_alias = (ctx: t, name: TyVar.t): option(TermBase.Typ.t) =>
    `type R = abs e -> abs o -> …` gives `R(e)(o)`. A parameter
    that is not a name (a hole) is applied as an unknown type. */
 let result_type_for_params =
-    (name: TyVar.t, param_groups: list(list(TermBase.TPat.t)))
+    (
+      ~source: Id.t,
+      name: TyVar.t,
+      param_groups: list(list(TermBase.TPat.t)),
+    )
     : TermBase.Typ.t => {
-  let typ = (term: TermBase.Typ.term) => IdTagged.fresh(term);
+  let typ = (term: TermBase.Typ.term) => TypSourceId.sourced(source, term);
   let arg = (param: TermBase.TPat.t) =>
     switch (TermBase.TPat.tyvar_of_utpat(param)) {
     | Some(param_name) => typ(Var(param_name))
@@ -455,14 +459,17 @@ let result_type_for_params =
 /* A constructor schema quantifies all of its alias's parameters at once
    (`poly a, b -> …`), so one type application `C@<A, B>` instantiates it
    whether the alias's parameters are one group or curried. */
-let quantify_params = (params: list(TermBase.TPat.t), ty: TermBase.Typ.t) =>
+let quantify_params =
+    (~source: Id.t, params: list(TermBase.TPat.t), ty: TermBase.Typ.t) =>
   switch (params) {
   | [] => ty
-  | [param] => (Poly(param, ty): TermBase.Typ.term) |> IdTagged.fresh
+  | [param] =>
+    (Poly(param, ty): TermBase.Typ.term) |> TypSourceId.sourced(source)
   | [_, _, ..._] =>
     let tuple_binder: TermBase.TPat.t =
       (Tuple(params): TermBase.TPat.term) |> IdTagged.fresh;
-    (Poly(tuple_binder, ty): TermBase.Typ.term) |> IdTagged.fresh;
+    (Poly(tuple_binder, ty): TermBase.Typ.term)
+    |> TypSourceId.sourced(source);
   };
 
 let add_ctrs_with_params =
@@ -473,23 +480,25 @@ let add_ctrs_with_params =
       ctrs: TermBase.Typ.sum_map,
     )
     : t => {
-  let result_ty = result_type_for_params(name, param_groups);
   /* From the last, so that the first is the newest. */
   List.fold_right(ctrs, ~init=ctx, ~f=(ctr, ctx) =>
     switch (ctr) {
     | ConstructorMap.Variant(ctr, ann, typ) =>
+      let source = List.hd_exn(ann.ids);
+      let result_ty = result_type_for_params(~source, name, param_groups);
       let typ =
         switch (typ) {
         | None => result_ty
         | Some(typ) =>
-          (Arrow(typ, result_ty): TermBase.Typ.term) |> IdTagged.fresh
+          (Arrow(typ, result_ty): TermBase.Typ.term)
+          |> TypSourceId.sourced(source)
         };
       extend(
         ctx,
         ConstructorEntry({
           name: ctr,
-          id: List.hd_exn(ann.ids),
-          typ: quantify_params(List.concat(param_groups), typ),
+          id: source,
+          typ: quantify_params(~source, List.concat(param_groups), typ),
           custom_statics: None,
         }),
       );

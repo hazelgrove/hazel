@@ -36,13 +36,21 @@ let context_entry_view =
     (~globals, ~ctx: Language.Ctx.t, ~beside, entry: Language.Ctx.entry)
     : Node.t => {
   let view_type = (~ctx=ctx, ~of_constructor=false, ty) =>
-    CodeViewable.view_typ(
-      ~globals,
-      ~settings=CodeViewable.code_view_settings,
-      ~ctx,
-      ~beside,
-      ~of_constructor,
-      ty,
+    div(
+      ~attrs=[
+        clss(["context-entry-type"]),
+        Attr.on_click(_ => Effect.Stop_propagation),
+      ],
+      [
+        TypeSourceView.view(
+          ~globals,
+          ~ctx,
+          ~beside,
+          ~binder=Language.Ctx.get_id(entry),
+          ~of_constructor,
+          ty,
+        ),
+      ],
     );
   let div_name = div(~attrs=[clss(["name"])]);
   /* Render a type alias entry as a declaration:

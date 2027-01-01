@@ -41,5 +41,6 @@ let tests =
     Test_Statics_RecursiveLabels.tests,
     Test_Statics_AliasConstructors.tests,
     Test_Statics_Parens.tests,
+    Test_TypSource.tests,
     Test_Statics_Settling.tests,
   ];

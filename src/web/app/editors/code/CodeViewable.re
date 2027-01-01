@@ -142,6 +142,8 @@ let view_typ_shown =
       ~together: list(Language.Typ.t),
       ~beside: option(Language.Typ.names),
       ~link: Id.t => list(Virtual_dom.Vdom.Attr.t),
+      ~decorate:
+         (Id.t, option(Id.t)) => option(list(Virtual_dom.Vdom.Attr.t)),
       ~left_out: list(Language.TyVar.t),
       ~part: Language.Typ.t => Language.Typ.t,
       typ: Language.Typ.t,
@@ -165,7 +167,14 @@ let view_typ_shown =
   let extras = (tile: Id.t): option(Code.extras) =>
     switch (Id.Map.find(vars, tile)) {
     | Some({ site: None, tag: None, _ })
-    | None => None
+    | None =>
+      decorate(tile, None)
+      |> Option.map(~f=(attrs): Code.extras =>
+           {
+             attrs,
+             after: [],
+           }
+         )
     | Some({ var, written, site, tag }) =>
       let explain =
         switch (tag) {
@@ -178,7 +187,11 @@ let view_typ_shown =
         | None => []
         };
       Some({
-        attrs: Option.value_map(site, ~default=[], ~f=link) @ explain,
+        attrs:
+          Option.value_or_thunk(decorate(tile, site), ~default=() =>
+            Option.value_map(site, ~default=[], ~f=link)
+          )
+          @ explain,
         after: Option.value_map(tag, ~default=[], ~f=after_tag),
       });
     };
@@ -195,6 +208,12 @@ let view_typ =
       ~together: option(list(Language.Typ.t))=?,
       ~beside: option(Language.Typ.names)=?,
       ~link: Id.t => list(Virtual_dom.Vdom.Attr.t)=_ => [],
+      ~decorate:
+         (Id.t, option(Id.t)) => option(list(Virtual_dom.Vdom.Attr.t))=(
+                                                                    _,
+                                                                    _,
+                                                                    ) =>
+                                                                    None,
       ~of_constructor=false,
       typ: Language.Typ.t,
     )
@@ -239,6 +258,7 @@ let view_typ =
         ~together,
         ~beside,
         ~link,
+        ~decorate,
         ~left_out,
         ~part,
         plain_typ,
@@ -306,6 +326,8 @@ let view_linked_typ =
       ~against=?,
       ~ctx,
       ~together=?,
+      ~beside=?,
+      ~decorate=?,
       ~of_constructor=false,
       typ,
     ) => {
@@ -339,7 +361,9 @@ let view_linked_typ =
     ~against?,
     ~ctx,
     ~together?,
+    ~beside?,
     ~link,
+    ~decorate?,
     ~of_constructor,
     typ,
   );

@@ -806,7 +806,13 @@ module View = {
               correct_impl_trailing_hole_ctx,
               prelude_trailing_hole_ctx,
             );
-          ContextInspector.ctx_view(~globals, specific_ctx);
+          ContextInspector.ctx_view(
+            ~globals={
+              ...globals,
+              inert_type_sources: true,
+            },
+            specific_ctx,
+          );
         };
       };
       CellCommon.simple_cell_view([

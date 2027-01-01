@@ -47,17 +47,19 @@ open Grammar;
    literal. We replace that placeholder with a real deterministic id
    so each argument pattern is well-formed once it becomes a `Fun`
    parameter. */
+let argument = (fn: TermBase.Pat.t, arg: TermBase.Pat.t): TermBase.Pat.t =>
+  Id.is_nullary_ap_flag(IdTagged.ids(arg))
+    ? (Tuple([]): TermBase.Pat.term)
+      |> IdTagged.fresh_deterministic(IdTagged.rep_id(fn))
+    : arg;
+
+let fun_id = (arg: TermBase.Pat.t): Id.t => Id.next(IdTagged.rep_id(arg));
+
 let match_inner_binder =
     (pat: TermBase.Pat.t): option((TermBase.Pat.t, list(TermBase.Pat.t))) => {
   let rec go = (pat, args) =>
     switch (IdTagged.term_of(pat)) {
-    | Ap(fn, arg) =>
-      let arg =
-        Id.is_nullary_ap_flag(IdTagged.ids(arg))
-          ? (Tuple([]): TermBase.Pat.term)
-            |> IdTagged.fresh_deterministic(IdTagged.rep_id(fn))
-          : arg;
-      go(fn, [arg, ...args]);
+    | Ap(fn, arg) => go(fn, [argument(fn, arg), ...args])
     /* A name annotated with the function's type, as module lowering
        writes it for a member with a signature. */
     | Var(_)
@@ -119,8 +121,26 @@ let desugar =
         ~f=
           (args, body) =>
             (Fun(args, body, None, None): TermBase.Exp.term)
-            |> IdTagged.fresh_deterministic(IdTagged.rep_id(args)),
+            |> IdTagged.mk_internal([fun_id(args)]),
         ~init=def_in_fun,
       );
     (f_name, fun_exp);
   };
+
+let surface_of = (pat: TermBase.Pat.t): list((Id.t, Id.t)) => {
+  let rec spine = (pat: TermBase.Pat.t) =>
+    switch (IdTagged.term_of(pat)) {
+    | Ap(fn, written) =>
+      let arg = argument(fn, written);
+      let ap = IdTagged.rep_id(pat);
+      let unit =
+        Id.is_nullary_ap_flag(IdTagged.ids(written))
+          ? [(IdTagged.rep_id(arg), ap)] : [];
+      [(fun_id(arg), ap), ...unit] @ spine(fn);
+    | _ => []
+    };
+  switch (IdTagged.term_of(pat)) {
+  | Asc(inner, _) => spine(inner)
+  | _ => spine(pat)
+  };
+};

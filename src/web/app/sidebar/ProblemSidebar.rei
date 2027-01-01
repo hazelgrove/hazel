@@ -11,3 +11,6 @@ let view:
     ~collection: Haz3lcore.ProblemCollection.problem_collection
   ) =>
   Util.WebUtil.Node.t;
+
+let problem_status_view:
+  (~globals: Globals.t, Language.Info.t) => Util.WebUtil.Node.t;

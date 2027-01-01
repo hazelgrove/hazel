@@ -31,9 +31,11 @@ let collect_pat_type_refs:
 let definition_type_exports: (Ctx.t, ~ana: Typ.t, Exp.t) => option(Typ.t);
 /* The value bindings in the closing tuple, in export order. */
 let value_exports: list(Mod.t) => list(value_export);
+let export_surface: (~module_id: Id.t, list(Mod.t)) => list((Id.t, Id.t));
 /* A module as nested lets around the tuple of its members, checked against its
    signature `ana`, if that is one */
-let lower: (~ctx: Ctx.t, ~ana: Typ.t, list(Mod.t)) => lowered;
+let lower:
+  (~module_id: Id.t, ~ctx: Ctx.t, ~ana: Typ.t, list(Mod.t)) => lowered;
 /* The members of other types than the signature `ana` has for them, each with
    its error, `actual` being the module's type */
 let of_other_types:

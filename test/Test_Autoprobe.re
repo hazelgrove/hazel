@@ -612,6 +612,7 @@ let menu_text = (cell: Web.CellEditor.Model.t): string => {
   let { editor, statics, context_menu, _ }: Web.CodeWithStatics.Model.t =
     cell.editor;
   Web.ContextMenu.view(
+    ~held_sources=[],
     ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
     ~inject_menu=_ => Virtual_dom.Vdom.Effect.Ignore,
     ~syntax=editor.syntax,

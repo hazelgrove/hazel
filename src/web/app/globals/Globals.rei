@@ -18,6 +18,32 @@ module VisibleRows: {
   let filter: (option(t), list('a), 'a => (int, int)) => list('a);
   let changed: (option(t), option(t)) => bool;
 };
+module TypeSources: {
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+  type held = {
+    source: Haz3lcore.Id.t,
+    tint: int,
+  };
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+  type menu = {
+    x: float,
+    y: float,
+    sources: list(Haz3lcore.Id.t),
+    binders: list((Haz3lcore.Id.t, string)),
+    definition: option(Haz3lcore.Id.t),
+  };
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+  type t = {
+    held: list(held),
+    menu: option(menu),
+  };
+  let init: t;
+  let tint_name: int => string;
+  let is_held: (list(held), Haz3lcore.Id.t) => bool;
+  let toggle: (list(Haz3lcore.Id.t), list(held)) => list(held);
+  let hold: (list(Haz3lcore.Id.t), list(held)) => list(held);
+  let tints_held: list(held) => int;
+};
 /* What only the open page knows, and the store does not: kept whole when the
    page's state is replaced (Page.Model.keep_environment), so a field added
    here is kept too. */
@@ -28,6 +54,7 @@ module Live: {
     meta_down: bool,
     visible_rows: option(VisibleRows.t),
     settings_filter: string,
+    type_sources: TypeSources.t,
   };
 };
 module Action: {
@@ -56,6 +83,17 @@ module Action: {
     | SetMetaDown(bool)
     | SetSettingsFilter(string)
     | UpdateVisibleRows(option(VisibleRows.t))
+    | ToggleTypeSource(list(Haz3lcore.Id.t))
+    | JumpToTypeSource(list(Haz3lcore.Id.t), Haz3lcore.Id.t)
+    | OpenTypeSourceMenu(
+        float,
+        float,
+        list(Haz3lcore.Id.t),
+        option(Haz3lcore.Id.t),
+        option(Haz3lcore.Id.t),
+      )
+    | CloseTypeSourceMenu
+    | ClearTypeSources
     /* Render again, for UI state held outside the model (OpenMenu) */
     | Redraw
     | RethrowException
@@ -68,6 +106,8 @@ module Model: {
     settings: Settings.t,
     live: Live.t,
     color_highlights: option(ColorSteps.colorMap),
+    inert_type_sources: bool,
+    type_sources_of: list(Haz3lcore.Id.t) => list(Haz3lcore.Id.t),
     inject_global: Action.t => Ui_effect.t(unit),
     get_log_count: (int => unit) => unit,
     export_submission: (~filename: string) => unit,

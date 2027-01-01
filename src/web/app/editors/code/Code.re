@@ -299,7 +299,15 @@ let view =
                   ]
                 };
               (is_implicit_ctor_tile(t), [piece_nodes, ...acc]);
-            | Grout(g) => (false, [[of_grout(g)], ...acc])
+            | Grout(g) =>
+              let nodes =
+                switch (extras(g.id)) {
+                | None => [of_grout(g)]
+                | Some({ attrs, after }) => [
+                    span(~attrs, [of_grout(g), ...after]),
+                  ]
+                };
+              (false, [nodes, ...acc]);
             | Secondary(s) => (
                 after_implicit_ctor,
                 [[of_secondary(s)], ...acc],

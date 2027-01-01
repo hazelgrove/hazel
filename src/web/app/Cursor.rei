@@ -7,6 +7,7 @@ type cursor('update) = {
   selection: option(Haz3lcore.Segment.t),
   indicated_piece: option(Haz3lcore.Piece.t),
   editor: option(Haz3lcore.Editor.t),
+  info_map: Language.Statics.Map.t,
   editor_read_only: bool,
   editor_action: Haz3lcore.Action.t => option('update),
   undo_action: option('update),

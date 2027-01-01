@@ -174,7 +174,9 @@ let analyze_label_to_info_map =
        clear the mark AND patch the synthesized type so the cursor inspector
        shows Label(name) rather than Unknown(Internal). */
     let m = set_marks_exp(m, label, []);
-    (Some(name), patch_syn_tys_exp(m, label, Label(name) |> Typ.temp));
+    let label_ty: Typ.t =
+      TypSourceId.sourced(Exp.rep_id(label), Label(name): Typ.term);
+    (Some(name), patch_syn_tys_exp(m, label, label_ty));
   /* is_malformed_label lists the other forms, so it decides a new one too. */
   | _ => (
       None,
@@ -330,9 +332,11 @@ let type_of_arguments = (ctx, arguments: list((Exp.t, Typ.t))): Typ.t =>
 /* A builtin reads its argument tuple's type and marks its own way. The rest of
    the tuple's info stands as the tuple rule made it. */
 let retype_argument =
-    (arg_info: Info.exp, ~elab_syn_ty: Typ.t, ~syn_ty: Typ.t, m: Map.t) =>
+    (arg_info: Info.exp, ~elab_syn_ty: Typ.t, ~syn_ty: Typ.t, m: Map.t) => {
+  let id = Exp.rep_id(arg_info.user_term);
+  let (elab_syn_ty, syn_ty) = TypSource.stamp_both(id, elab_syn_ty, syn_ty);
   Map.replace_exp(
-    Exp.rep_id(arg_info.user_term),
+    id,
     {
       ...arg_info,
       elab_syn_ty,
@@ -341,6 +345,7 @@ let retype_argument =
     },
     m,
   );
+};
 
 // Common fallback for invalid arguments
 let invalid_args_fallback =

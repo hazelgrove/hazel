@@ -76,6 +76,7 @@ module Model = {
       |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
     selection: Some(model.editor.state.zipper.selection.content),
     editor: Some(model.editor),
+    info_map: model.statics.info_map,
     editor_read_only: true,
     editor_action: x => Some(x),
     undo_action: None,

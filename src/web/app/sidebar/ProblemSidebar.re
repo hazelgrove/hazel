@@ -42,7 +42,11 @@ let scroll_active_into_view: Attr.t =
 let jump_to = (~globals: Globals.t, id: Id.t, _) =>
   globals.inject_global(JumpToTile(id));
 
-let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
+let problem_status_view = (~globals: Globals.t, ci: Language.Info.t): Node.t => {
+  let globals = {
+    ...globals,
+    inert_type_sources: true,
+  };
   switch (ci) {
   /* Warnings share one rendering across all sorts. Errors take precedence. */
   | _ when Language.Info.is_warning(ci) && !Language.Info.is_error(ci) =>
@@ -69,6 +73,7 @@ let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
     span_c("problem-description", [text(Language.Cls.show(cls))])
   | Secondary(_) => div([])
   };
+};
 
 let line_num_view =
     (

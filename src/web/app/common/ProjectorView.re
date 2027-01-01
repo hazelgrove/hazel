@@ -513,10 +513,15 @@ let draw =
         }
       | a => inject(handle(idx, p.kind, a))
       },
-    view_typ:
+    view_typ: (~against=?, ~ctx, ~together=?, ~of_constructor=?, typ) =>
       CodeViewable.view_linked_typ(
         ~globals,
         ~settings=CodeViewable.code_view_settings,
+        ~against?,
+        ~ctx,
+        ~together?,
+        ~of_constructor?,
+        typ,
       ),
     view_seg:
       (~background=?, ~classes=?, ~text_only=?, ~bare=?, sort, segment) =>
