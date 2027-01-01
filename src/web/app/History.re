@@ -135,7 +135,8 @@ module Update = {
         && (
           switch (e.model.scope) {
           | Hidden(_) => false
-          | _ => true
+          | Slide(_)
+          | Layout(_) => true
           }
         )
       );
@@ -264,7 +265,8 @@ module Update = {
         List.filter(~f=(e: Updated.t(entry)) =>
           switch (e.model.scope) {
           | Hidden(id) => !Id.Set.mem(gone, id)
-          | _ => true
+          | Slide(_)
+          | Layout(_) => true
           }
         );
       (keep(undo), keep(redo));

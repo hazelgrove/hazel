@@ -386,14 +386,6 @@ module Persist = {
       (to_.current, to_.scratchpads),
     )
     |> List.iter(~f=save_slide(~autosave=false, prefix));
-    /* Undo can go back to before the slide was first opened: its placeholder
-       will be hydrated from the store. */
-    let left = List.nth_exn(from.scratchpads, from.current);
-    if (List.exists(to_.scratchpads, ~f=sp =>
-          sp.dormant && String.equal(sp.name, left.name)
-        )) {
-      save_slide(~autosave=false, prefix, left);
-    };
   };
 
   let load_scratchpad =

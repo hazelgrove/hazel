@@ -2354,7 +2354,7 @@ let tests = (
       () => {
         module Probes = Test_TutorialProbeSettings;
         Probes.with_settings((_, _) => {
-          let m = mk_model();
+          let m = apply(mk_model(), set(SetAutoprobe(Caret)));
           let make_lesson = name =>
             TutorialsMode.Exercise.of_model(
               TutorialMode.Model.of_spec(
@@ -2371,6 +2371,7 @@ let tests = (
                 exercises: [
                   make_lesson("Probes / Arithmetic and Holes"),
                   make_lesson("Probes / Bonus - Sample Colors"),
+                  make_lesson("Basics / Holes"),
                 ],
               }),
             );
@@ -2391,15 +2392,24 @@ let tests = (
             Many,
             Hybrid,
           );
-          let back =
-            apply_with_scheduled(
-              still_bonus,
-              Editors(Tutorial(SwitchExercise(0))),
-            );
+          let visit = (m, i) =>
+            apply_with_scheduled(m, Editors(Tutorial(SwitchExercise(i))));
+          let basics = visit(still_bonus, 2);
+          Probes.check_settings("leave", auto(basics), Caret, Many, Calls);
+          let back = visit(basics, 0);
           let restored = apply_with_scheduled(back, undo);
           Probes.check_settings("undo", auto(restored), Off, Single, Simple);
-          check(int, "defaults preserve redo", 1, redo_len(restored));
-          let redone = apply_with_scheduled(restored, redo);
+          let away = visit(restored, 2);
+          Probes.check_settings(
+            "leave after undo",
+            auto(away),
+            Caret,
+            Many,
+            Calls,
+          );
+          let returned = visit(away, 0);
+          check(int, "defaults preserve redo", 1, redo_len(returned));
+          let redone = apply_with_scheduled(returned, redo);
           Probes.check_settings("redo", auto(redone), Off, Single, Simple);
           check(int, "defaults add no history", 1, undo_len(redone));
         });

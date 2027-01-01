@@ -181,7 +181,7 @@ let redo_elsewhere =
   });
 
 /* Undo on the first slide must leave the second as it was saved on departure. */
-let undo_past_opening =
+let undo_after_leaving =
   with_clean_store(() => {
     let name = List.nth_exn(snd(Editors.Store.doc_defaults()), 1);
     let stored = () =>
@@ -307,7 +307,7 @@ let instructor_mode = (on, m: History.Model.t) =>
     ? m : run(m, toggle_instructor);
 
 /* Toggling instructor mode neither edits nor undoes the hidden tests. */
-let undo_of_instructor_toggle =
+let live_instructor_toggle =
   with_clean_store(() => {
     let stored = () =>
       Store.key_to_string(
@@ -881,20 +881,15 @@ let mode_menu_follows_undo =
     );
   });
 
-/* The law: whatever one does, the page and the store hold what was last seen, as
-   of the point in the undo history that one is at. A slide, lesson or exercise
-   that is off screen is stored with its last text; undo and redo go back to the
-   place and the slides there were; and as they take back only what is in the
-   program, no reply in a slide's conversation is ever lost, and the panels stay
-   as they are. */
+/* The page and store agree on the last text of each slide at its own
+   point in history. Replies and panel changes stay current throughout. */
 module Law = {
   type place =
     | Slide(string, string) // by key prefix and name
     | Lesson(int)
     | Exercise(int);
 
-  /* `GoTo` stays in the mode. What does not apply is passed over: undo with
-     nothing to undo, or going to where one is. */
+  /* GoTo stays in the mode. Undo and redo also run on empty histories. */
   [@deriving show({ with_path: false })]
   type step =
     | Edit(int)
@@ -1012,8 +1007,11 @@ module Law = {
       let+ change = edit;
       [GoToMode(Scratch), change, Reply, Delete, Reply, Undo, Redo, Undo];
     };
+    /* Restore an edit through deletion. Then interleave a derivation
+       addition and an edit to a surviving slide before undoing both. */
     let layout = {
-      let+ change = edit;
+      let* change = edit;
+      let+ other = edit;
       [
         GoTo(1),
         change,
@@ -1023,17 +1021,23 @@ module Law = {
         Undo,
         GoTo(1),
         Undo,
+        Redo,
         GoTo(0),
         Redo,
-        Redo,
         Add(NewDrv),
-        change,
+        GoTo(0),
+        other,
+        GoTo(2),
+        Undo,
         GoTo(0),
         Undo,
         GoTo(2),
+        change,
         Undo,
         Undo,
         Redo,
+        Redo,
+        GoTo(0),
         Redo,
       ];
     };
@@ -1448,6 +1452,7 @@ module Law = {
     switch (step) {
     | Edit(n) =>
       act(
+        ~step=true,
         act(t, cell(t.page)),
         Globals(ActiveEditor(Paste(Int.to_string(n)))),
       )
@@ -1865,7 +1870,7 @@ let tests = (
       ),
     ),
     quick("redo elsewhere saves what it redoes", redo_elsewhere),
-    quick("undo past a slide's first opening", undo_past_opening),
+    quick("undo leaves the previous slide saved", undo_after_leaving),
     quick("mode switch after undo", switch_after_undo),
     quick(
       "undo of a rename after a mode switch",
@@ -1888,7 +1893,7 @@ let tests = (
       "a hidden tab leaves the conversation unsaved",
       hidden_tab_then_export,
     ),
-    quick("instructor mode is outside history", undo_of_instructor_toggle),
+    quick("instructor mode is outside history", live_instructor_toggle),
     quick(
       "Import All saves the page first",
       import_all_keeps_what_the_file_lacks,

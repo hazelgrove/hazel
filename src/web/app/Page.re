@@ -571,7 +571,14 @@ module Update = {
     };
   };
 
-  let sync_tutorial_settings = (~schedule_action: t => unit, model: Model.t) => {
+  let finish_update = (~schedule_action: t => unit, model: Model.t) => {
+    /* The selection is held apart from the editors it points into, so any
+       edit or slide switch may strand it. */
+    let model = {
+      ...model,
+      selection:
+        Editors.Selection.clamp(~selection=model.selection, model.editors),
+    };
     let lesson =
       switch (model.editors) {
       | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
@@ -586,6 +593,7 @@ module Update = {
         m => schedule_action(Globals(Set(SetAutoprobeQuiet(m)))),
       lesson,
     );
+    model;
   };
 
   /* Undo restores the program. Keep the current panels and assistant, even
@@ -618,9 +626,7 @@ module Update = {
         settings,
       },
     };
-    let page = Model.keep_environment(~from, state);
-    sync_tutorial_settings(~schedule_action, page);
-    page;
+    Model.keep_environment(~from, state) |> finish_update(~schedule_action);
   };
 
   let update = (~import_log, ~get_log_and, ~schedule_action, action, model) => {
@@ -632,15 +638,7 @@ module Update = {
         action,
         model,
       );
-    /* The selection is held apart from the editors it points into, so any
-       edit or slide switch may strand it. */
-    let model = {
-      ...model,
-      selection:
-        Editors.Selection.clamp(~selection=model.selection, model.editors),
-    };
-    sync_tutorial_settings(~schedule_action, model);
-    model;
+    finish_update(~schedule_action, model);
   };
 
   let calculate =
