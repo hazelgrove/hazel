@@ -208,10 +208,16 @@ let tests = (
           );
         let map = statics(exp);
         check(
-          Alcotest.int,
+          Alcotest.bool,
+          "x stays unknown",
+          true,
+          Language.Typ.is_unknown(var_use_type(map, "x")),
+        );
+        check(
+          Alcotest.list(Alcotest.string),
           "only the type-member conflict is marked",
-          1,
-          List.length(errors(map)),
+          ["Expecting type Int but got inconsistent type m.T"],
+          messages(map),
         );
       },
     ),
