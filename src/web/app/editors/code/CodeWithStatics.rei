@@ -65,6 +65,7 @@ module View: {
       ~globals: Globals.t,
       ~overlays: list(Util.WebUtil.Node.t)=?,
       ~cull: bool=?,
+      ~show_refs: bool=?,
       Model.t
     ) =>
     Util.WebUtil.Node.t;

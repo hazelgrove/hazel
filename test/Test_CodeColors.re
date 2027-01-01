@@ -65,24 +65,40 @@ let tests = (
       check(list(string), "1 : { 2 }", ["2"], misplaced("1 : { 2 }"))
     ),
     test_case(
-      "a label token has no `ref` class, while the same token at Exp does",
+      "Go to definition marks only names that lead to a declaration",
       `Quick,
       () => {
-        let has_ref = (sort: Sort.t) =>
-          Web.Code.of_delim'((
-            "aa",
-            1,
-            sort,
-            true,
-            false,
-            true,
-            false,
-            Web.FontMetrics.init,
-          ))
+        let source = "module M = { type T = Int let x = 1 } in let p : (a=Int) = (a=1) in let t : M.T = M.x in (p.a, int_mod(3, 2), (a=1).a)";
+        let z = Option.value_exn(Parser.to_zipper(~root=Exp, source));
+        let statics =
+          CachedStatics.init(
+            ~settings=Language.CoreSettings.on,
+            ~is_dynamic_term=false,
+            ~stitch=Fun.id,
+            ~root=Exp,
+            z,
+          );
+        let model =
+          Web.CodeWithStatics.Model.mk(
+            ~statics,
+            Editor.Model.mk(~root=Exp, z),
+          );
+        let refs = show_refs =>
+          Web.CodeWithStatics.View.view(
+            ~globals=Web.Globals.Model.init(),
+            ~show_refs,
+            model,
+          )
           |> H.unsafe_convert_exn
-          |> H.has_class(~cls="ref");
-        check(bool, "Label has no ref class", false, has_ref(Label));
-        check(bool, "Exp has ref class", true, has_ref(Exp));
+          |> H.select(~selector=".token.ref")
+          |> List.map(~f=H.inner_text);
+        check(
+          list(string),
+          source,
+          ["M", "T", "M", "x", "p", "a"],
+          refs(true),
+        );
+        check(list(string), "without the modifier", [], refs(false));
       },
     ),
     test_case(
@@ -97,6 +113,7 @@ let tests = (
             true,
             false,
             true,
+            false,
             false,
             Web.FontMetrics.init,
           ))

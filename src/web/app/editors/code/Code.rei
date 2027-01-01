@@ -1,6 +1,16 @@
 let of_delim':
   Core.Memo.fn(
-    (string, int, Haz3lcore.Sort.t, bool, bool, bool, bool, FontMetrics.t),
+    (
+      string,
+      int,
+      Haz3lcore.Sort.t,
+      bool,
+      bool,
+      bool,
+      bool,
+      bool,
+      FontMetrics.t,
+    ),
     Virtual_dom.Vdom.Node.t,
   );
 type extras = {
@@ -9,6 +19,7 @@ type extras = {
 };
 let view:
   (
+    ~is_ref: Util.Id.t => bool=?,
     ~classes: Util.Id.t => list(string)=?,
     ~extras: Util.Id.t => option(extras)=?,
     ~measured: Haz3lcore.Measured.t,

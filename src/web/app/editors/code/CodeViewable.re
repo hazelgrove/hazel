@@ -6,6 +6,7 @@ open Haz3lcore;
 
 let view =
     (
+      ~is_ref=?,
       ~classes=?,
       ~extras=?,
       ~globals: Globals.t,
@@ -20,6 +21,7 @@ let view =
     : Node.t => {
   let code =
     Code.view(
+      ~is_ref?,
       ~classes?,
       ~extras?,
       ~measured,

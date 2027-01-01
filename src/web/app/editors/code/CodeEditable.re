@@ -1034,8 +1034,19 @@ module View = {
       @ [Node.div(~attrs=[Attr.classes(["overlays"])], overlays)]
       @ projectors
       @ refractors_model;
+    let show_refs =
+      switch (edit_mode) {
+      | ReadOnly => false
+      | Editable(_) => globals.live.meta_down
+      };
     let code_view =
-      CodeWithStatics.View.view(~globals, ~overlays, ~cull, model);
+      CodeWithStatics.View.view(
+        ~globals,
+        ~overlays,
+        ~cull,
+        ~show_refs,
+        model,
+      );
 
     let loc_and_side = (e: Pointer.Event.t) =>
       FontMetrics.get_goal_and_side(

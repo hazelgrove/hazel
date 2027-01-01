@@ -7,16 +7,6 @@ open Poly;
 
 /* Helpers for rendering code text with holes and syntax highlighting */
 
-/* Labels have no definition to go to; #3184 brings `ref` back for the members
-   of a module, whose names it can find. */
-let is_ref = (token: string, sort: Sort.t) =>
-  !Poly.equal(sort, Pat)
-  && !Poly.equal(sort, TPat)
-  && !Poly.equal(sort, Label)
-  && !Token.is_keyword_for_sort(sort, token)
-  && !Token.is_base_typ(token)
-  && Token.is_typ_var(token);
-
 /* One tuple argument, so the memo is keyed on all of it: memoizing the
    curried version cached only its partial application on the token. */
 let of_delim' =
@@ -32,6 +22,7 @@ let of_delim' =
         is_in_buffer: bool,
         is_complete: bool,
         is_infix_var: bool,
+        is_ref: bool,
         font_metrics: FontMetrics.t,
       ),
     ): t => {
@@ -51,7 +42,7 @@ let of_delim' =
         };
       let plurality = plurality == 1 ? "mono" : "poly";
       let in_buffer = is_in_buffer ? ["in-parsed-buffer"] : [];
-      let var_class = is_ref(token, sort) ? ["ref"] : [];
+      let var_class = is_ref ? ["ref"] : [];
       let keyword_class =
         Token.is_keyword_for_sort(sort, token) ? ["keyword"] : [];
       span(
@@ -120,6 +111,7 @@ let is_implicit_quantifier_tile =
 
 let view =
     (
+      ~is_ref=_ => false,
       ~classes=no_classes,
       ~extras=no_extras,
       ~measured: Measured.t,
@@ -179,6 +171,14 @@ let view =
     let token = Tile.token(t, i);
     /* A hole stands for code of any sort. */
     let is_hole = Token.is_explicit_hole(token) || Token.is_llm_hole(token);
+    /* A projection's dot and label resolve together. Only the name
+       should look like a link, never the surrounding delimiters. */
+    let reference =
+      switch (t.form) {
+      | Tok(_) => is_ref(t.id)
+      | Compound(_)
+      | TokInfix(_) => false
+      };
     of_delim'((
       token,
       Tile.arity(t),
@@ -187,6 +187,7 @@ let view =
       List.mem(buffer_ids, t.id, ~equal=Id.equal),
       Tile.is_complete(t),
       Piece.is_infix_delimiter_op_prefix(Tile(t)),
+      reference,
       font_metrics,
     ));
   };

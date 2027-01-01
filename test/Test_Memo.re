@@ -44,6 +44,7 @@ let of_delim' = (~token="let", ~plurality=3, ~is_complete=true, ()) =>
     false,
     is_complete,
     false,
+    false,
     FontMetrics.init,
   ));
 
@@ -261,6 +262,7 @@ let tests = (
           true,
           false,
           true,
+          false,
           false,
           FontMetrics.init,
         ))

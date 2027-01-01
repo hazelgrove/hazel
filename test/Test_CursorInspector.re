@@ -2042,6 +2042,7 @@ let tests = (
             false,
             true,
             false,
+            false,
             Web.FontMetrics.init,
           ))
           |> H.unsafe_convert_exn;
@@ -2059,12 +2060,6 @@ let tests = (
             );
             check(
               bool,
-              tok ++ " in Exp is ref",
-              true,
-              H.has_class(exp_node, ~cls="ref"),
-            );
-            check(
-              bool,
               tok ++ " in Pat is not keyword",
               false,
               H.has_class(pat_node, ~cls="keyword"),
@@ -2074,12 +2069,6 @@ let tests = (
               tok ++ " in Typ is keyword",
               true,
               H.has_class(typ_node, ~cls="keyword"),
-            );
-            check(
-              bool,
-              tok ++ " in Typ is not ref",
-              false,
-              H.has_class(typ_node, ~cls="ref"),
             );
           },
         );

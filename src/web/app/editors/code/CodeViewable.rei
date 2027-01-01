@@ -1,5 +1,6 @@
 let view:
   (
+    ~is_ref: Util.Id.t => bool=?,
     ~classes: Util.Id.t => list(string)=?,
     ~extras: Util.Id.t => option(Code.extras)=?,
     ~globals: Globals.t,

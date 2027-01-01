@@ -362,7 +362,13 @@ module View = {
   type event;
 
   let view =
-      (~globals, ~overlays: list(Node.t)=[], ~cull=false, model: Model.t) => {
+      (
+        ~globals,
+        ~overlays: list(Node.t)=[],
+        ~cull=false,
+        ~show_refs=false,
+        model: Model.t,
+      ) => {
     let {
       editor:
         {
@@ -384,8 +390,16 @@ module View = {
     let info_map = model.statics.info_map;
     let refine_sort = (id, mold_out) =>
       Language.Info.refine_sort_from_mold(~info_map, ~id, mold_out);
+    let is_ref = id =>
+      show_refs
+      && Option.exists(Language.Statics.Map.lookup(id, info_map), ~f=info =>
+           Option.is_some(
+             Language.Statics.Map.binding_site_of(info_map, info),
+           )
+         );
     let code_text_view =
       CodeViewable.view(
+        ~is_ref,
         ~globals,
         ~measured,
         ~term_data,
