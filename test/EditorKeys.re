@@ -211,6 +211,8 @@ let focus =
     commands,
     ~f=
       fun
+      /* This pool tests the two operations on the existing endpoints,
+         swapping them and naming one. Other gestures have separate draws. */
       | Select(ToggleFocus | SetFocus(_)) => true
       | _ => false,
   );
