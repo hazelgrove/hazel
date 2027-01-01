@@ -132,6 +132,11 @@ let settings_format = () => {
       List.iter(
         [
           "()",
+          "(",
+          Printf.sprintf(
+            "((format %d))",
+            Haz3lcore.PersistentZipper.current_format,
+          ),
           "((format 1))",
           Printf.sprintf(
             "((format %d))",
