@@ -20,6 +20,7 @@ module Model: {
       ),
     streaming_state: Util.Calc.saved(option(Language.EvaluatorState.t)),
     pending_eval_ids: Language.EvalWorklist.t,
+    awaiting_pending_ids: Language.EvalWorklist.t,
     display,
     theorems: Theorems.Model.t,
   };

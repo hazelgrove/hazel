@@ -487,6 +487,37 @@ let test_superseded_evaluation = () => {
 
   let model = update(model, edited(101), finish(evaluation));
   check(bool, "all marks at the end", true, reused(model) >= 2);
+
+  let pending = model => Web.EvalResult.Model.pending_eval_ids(model);
+  let reused_ids =
+    IncrEval.frozen_ids(Web.EvalResult.Model.latest_incr_eval(model));
+  let pending_reused = model =>
+    List.exists(reused_ids, ~f=id => Id.Map.mem(pending(model), id));
+  let quick = calculate(model, edited(102));
+  check(bool, "hide reused boxes before ack", false, pending_reused(quick));
+  check(
+    bool,
+    "changed definition still waits",
+    false,
+    Id.Map.is_empty(pending(quick)),
+  );
+  let again = calculate(quick, edited(103));
+  check(bool, "another edit keeps the hint", false, pending_reused(again));
+  let started = update(again, edited(103), StartStreamingEval);
+  check(
+    bool,
+    "the worker starts with the full worklist",
+    true,
+    pending_reused(started),
+  );
+  let failed =
+    update(started, edited(103), UpdateResult(ResultFail(Timeout)));
+  check(
+    bool,
+    "failure clears the hint",
+    true,
+    pending_reused(calculate(failed, edited(104))),
+  );
 };
 
 let tests = (

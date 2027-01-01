@@ -28,6 +28,7 @@ module Model = {
     streaming_outbox: Calc.saved(option(IncrEval.outbox(EvaluatorState.t))),
     streaming_state: Calc.saved(option(EvaluatorState.t)),
     pending_eval_ids: EvalWorklist.t,
+    awaiting_pending_ids: EvalWorklist.t,
     display,
     theorems: Theorems.Model.t,
   };
@@ -48,6 +49,7 @@ module Model = {
     streaming_outbox: Calc.Pending,
     streaming_state: Calc.Pending,
     pending_eval_ids: Id.Map.empty,
+    awaiting_pending_ids: Id.Map.empty,
     display: Evaluation(Calc.Pending),
     theorems: Theorems.Model.init,
   };
@@ -74,6 +76,7 @@ module Model = {
         streaming_outbox: Calc.Pending,
         streaming_state: Calc.Pending,
         pending_eval_ids: Id.Map.empty,
+        awaiting_pending_ids: Id.Map.empty,
         display: Stepper(StepperView.Model.unpersist(stepper)),
         theorems,
       }
@@ -135,7 +138,13 @@ module Model = {
       : model.incr_eval |> Calc.get_saved(IncrEval.empty);
 
   let pending_eval_ids = (model: t): EvalWorklist.t =>
-    eval_is_pending(model) ? model.pending_eval_ids : Id.Map.empty;
+    switch (Calc.get_value(model.result)) {
+    | ProgramResult.ResultPending(AwaitingWorkerAck) =>
+      model.awaiting_pending_ids
+    | ProgramResult.ResultPending(Evaluating) => model.pending_eval_ids
+    | ProgramResult.ResultOk(_)
+    | ProgramResult.ResultFail(_) => Id.Map.empty
+    };
 
   let get_elaboration = (model: t): option(Exp.t) =>
     model.elab |> Calc.get_saved_opt;
@@ -277,6 +286,7 @@ module Update = {
           streaming_outbox,
           streaming_state,
           pending_eval_ids,
+          awaiting_pending_ids,
           display,
           theorems,
         }: Model.t,
@@ -381,6 +391,20 @@ module Update = {
       | OldValue(ProgramResult.ResultPending(_)) => pending_eval_ids
       | OldValue(ProgramResult.ResultOk(_))
       | OldValue(ProgramResult.ResultFail(_)) => Id.Map.empty
+      };
+
+    /* Until the worker starts, avoid flashing pending boxes over definitions
+       reused by the last completed run. A superseded run has only partial
+       information. Keep the full worklist for the actual stream. */
+    let awaiting_pending_ids =
+      switch (result) {
+      | NewValue(ProgramResult.ResultPending(AwaitingWorkerAck)) =>
+        IncrEval.frozen_ids(prev_incr)
+        |> List.fold_left(~init=pending_eval_ids, ~f=Id.Map.remove)
+      | OldValue(ProgramResult.ResultPending(AwaitingWorkerAck)) => awaiting_pending_ids
+      /* Only AwaitingWorkerAck reads this hint. Each new request rebuilds
+         it from the last completed evaluation. */
+      | _ => Id.Map.empty
       };
 
     let streaming_state =
@@ -523,6 +547,7 @@ module Update = {
         streaming_outbox: streaming_outbox |> Calc.save,
         streaming_state: streaming_state |> Calc.save,
         pending_eval_ids,
+        awaiting_pending_ids,
         display,
         theorems,
       }: Model.t
