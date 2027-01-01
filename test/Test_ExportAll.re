@@ -523,10 +523,9 @@ let follow_share = (pad: ScratchMode.Scratchpad.t, model) => {
   );
 };
 
-let code_pad = (name, seg) => {
+let code_pad = (name, zipper) => {
   open Haz3lcore;
-  let editor =
-    CellEditor.Model.mk(Editor.Model.mk(Zipper.unzip(seg), ~root=Exp));
+  let editor = CellEditor.Model.mk(Editor.Model.mk(zipper, ~root=Exp));
   ScratchMode.Scratchpad.mk_code(~name, ~editor, ());
 };
 
@@ -537,9 +536,9 @@ let pad_text = (pad: ScratchMode.Scratchpad.t) =>
   };
 
 let share_roundtrip = {
-  let skipped = QuickAndSlow.aim("texts with no fast parse to share");
+  let typed = QuickAndSlow.aim("texts typed after a fast parse refusal");
   QuickAndSlow.law(
-    ~aims=[skipped],
+    ~aims=[typed],
     ~quick=5,
     ~count=200,
     ~slow_cases=
@@ -551,10 +550,14 @@ let share_roundtrip = {
       let text =
         QCheck_Util.fuzz_whitespace(choices, text)
         ++ String.make(lines, '\n');
-      let seg =
-        FastParse.of_text(~root=Exp, text)
-        |> Option.value_or_thunk(~default=() => QuickAndSlow.discard(skipped));
-      let pad = code_pad("Mine", seg);
+      let zipper =
+        switch (FastParse.of_text(~root=Exp, text)) {
+        | Some(seg) => Zipper.unzip(seg)
+        | None =>
+          QuickAndSlow.reach(typed);
+          MarkerParse.of_text(~root=Exp, text) |> Option.value_exn;
+        };
+      let pad = code_pad("Mine", zipper);
       let empty: ScratchMode.Model.t = {
         current: 0,
         scratchpads: [],
@@ -597,7 +600,11 @@ let truncated_share = () =>
 
 let save_text = (m: ScratchMode.Model.t, text) => {
   let seg = Haz3lcore.FastParse.of_text(~root=Exp, text) |> Option.value_exn;
-  let pad = code_pad(List.nth_exn(m.scratchpads, m.current).name, seg);
+  let pad =
+    code_pad(
+      List.nth_exn(m.scratchpads, m.current).name,
+      Haz3lcore.Zipper.unzip(seg),
+    );
   let scratchpads = Util.ListUtil.put_nth(m.current, pad, m.scratchpads);
   Editors.Store.save(
     ~autosave=true,

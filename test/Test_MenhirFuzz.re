@@ -20,11 +20,7 @@ let bare_tuple = {
   /* Printing a generated term puts parentheses back around tuples.
      Also draw the bare commas that the editor saves. */
   open QCheck.Gen;
-  let field =
-    map(
-      QCheck_Util.show_core_typ,
-      QCheck_Util.arb_typ(~minimal_idents=false, 2).gen,
-    );
+  let field = QCheck_Util.arb_typ(~minimal_idents=false, 2).gen;
   let* (prefix, suffix) =
     oneof_list([
       ("type T = ", " in 1"),
@@ -35,13 +31,26 @@ let bare_tuple = {
   let entry = {
     let* label = option(oneof_list(["x", "y"]));
     let+ ty = field;
-    switch (label) {
-    | Some(l) => l ++ "=" ++ ty
-    | None => ty
-    };
+    (label, ty);
   };
   let+ entries = list_size(int_range(2, 5), entry);
-  prefix ++ String.concat(~sep=", ", entries) ++ suffix;
+  let print = clean => {
+    let entry = ((name, ty)) => {
+      let ty =
+        clean
+          ? QCheck_Util.clean_for_menhir(Typ(ty))
+            |> Any.is_typ
+            |> Option.value_exn
+          : ty;
+      let text = QCheck_Util.show_core_typ(ty);
+      switch (name) {
+      | Some(l) => l ++ "=" ++ text
+      | None => text
+      };
+    };
+    prefix ++ String.concat(~sep=", ", List.map(entries, ~f=entry)) ++ suffix;
+  };
+  (print(false), () => print(true));
 };
 
 /* Keep the tree so a fallback can remove just the unsupported syntax.
@@ -61,9 +70,19 @@ let arb_menhir_fuzzed = (~fuel=?, ~size=?, ()) =>
       oneof_weighted([
         (
           9,
-          map(exp => (QCheck_Util.show_core_exp(exp), Some(exp)), terms),
+          map(
+            exp =>
+              (
+                QCheck_Util.show_core_exp(exp),
+                () =>
+                  QCheck_Util.show_core_exp(
+                    QCheck_Util.without_reasons_to_give_up(exp),
+                  ),
+              ),
+            terms,
+          ),
         ),
-        (1, make(Gen.map(text => (text, None), bare_tuple))),
+        (1, make(bare_tuple)),
       ]);
     pair(programs, make(Gen.(array_size(int_bound(24), int_bound(5)))))
     |> set_print((((text, _), choices)) =>
@@ -112,22 +131,15 @@ let tests = {
       ~aims=[left_to_editor],
       "Menhir reads a printed program as the editor does",
       arb_menhir_fuzzed(~fuel=2, ~size=5, ()),
-      (((source, tree), choices)) => {
-        let text = QCheck_Util.fuzz_whitespace(choices, source);
-        switch (tree) {
-        | None => parses_the_printed_program(text)
-        | Some(core_exp) =>
-          let fallback = () => {
-            QuickAndSlow.reach(left_to_editor);
-            QCheck_Util.fuzz_whitespace(
-              choices,
-              QCheck_Util.show_core_exp(
-                QCheck_Util.without_reasons_to_give_up(core_exp),
-              ),
-            );
-          };
-          parses_the_printed_program(~fallback, text);
+      (((source, cleaned), choices)) => {
+        let fallback = () => {
+          QuickAndSlow.reach(left_to_editor);
+          QCheck_Util.fuzz_whitespace(choices, cleaned());
         };
+        parses_the_printed_program(
+          ~fallback,
+          QCheck_Util.fuzz_whitespace(choices, source),
+        );
       },
     ),
   );

@@ -586,51 +586,28 @@ let qcheck_dynamic_ids_are_emitted = {
   );
 };
 
-/* COMPLETENESS, in the case that needs no oracle. If statics knew nothing, the
-   whole type came from runtime, and every tile of its print is green. */
-let every_tile_is_green = (dynamic_typ: Typ.t): bool => {
+/* Against a static hole, the whole displayed type comes from runtime
+   unless it too is a hole. Even ?(Void) contributes visible structure. */
+let runtime_colours = dynamic_typ => {
   let { dynamic_ids, tiles, _ } =
     dynamic_ids_and_printed(
       ~static_typ=Typ.fresh(Unknown(Internal)),
       ~dynamic_typ,
     );
-  Id.Set.is_subset(tiles, ~of_=dynamic_ids);
+  Typ.written_unknown(Typ.strip_wrappers(dynamic_typ))
+    ? Id.Set.is_empty(dynamic_ids)
+    : Id.Set.is_subset(tiles, ~of_=dynamic_ids);
 };
 
-/* Runtime learned nothing from an unknown type, nor from an application that is
-   one, `(abs t -> ?)(Int)`: nothing there should be green. */
-let rec says_nothing = (typ: Typ.t): bool => {
-  let is_unknown = (typ: Typ.t) =>
-    switch (Typ.written_term(typ)) {
-    | Unknown(_) => true
-    /* A name or a projection says something, whatever it stands for. */
-    | _ => false
-    };
-  switch (Typ.written_term(typ)) {
-  | TypParamAp(_) => is_unknown(Typ.head(Ctx.empty, typ))
-  | Parens(typ) => says_nothing(typ)
-  /* As above. */
-  | _ => is_unknown(typ)
-  };
-};
-
-let qcheck_fully_dynamic_colours_everything = {
-  let skipped = QuickAndSlow.aim("unknown types with no dynamic information");
+let qcheck_runtime_colours =
   QuickAndSlow.law(
-    ~aims=[skipped],
     ~quick=20,
     ~count=300,
     ~slow_cases=printed_types,
-    "a wholly runtime-derived type has every tile green",
+    "runtime_colours: only new type information is green",
     quick_types,
-    dynamic_typ => {
-      if (says_nothing(dynamic_typ)) {
-        QuickAndSlow.discard(skipped);
-      };
-      every_tile_is_green(dynamic_typ);
-    },
+    runtime_colours,
   );
-};
 
 /* A type runtime merely confirmed has nothing to colour. */
 let qcheck_identical_colours_nothing =
@@ -1392,7 +1369,7 @@ let tests = [
       repeated_incomplete_type_keeps_masks,
     ]
     @ qcheck_dynamic_ids_are_emitted
-    @ qcheck_fully_dynamic_colours_everything
+    @ qcheck_runtime_colours
     @ qcheck_identical_colours_nothing
     @ qcheck_prepared_ids_are_sufficient,
   ),

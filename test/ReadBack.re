@@ -291,9 +291,16 @@ let prints = (term: Exp.t): prints => {
 
 /* Menhir's lexer cuts a symbol that it doesn't know: `===` is `==` and `=`. */
 let whole_symbols = text =>
-  tokens_at(text)
-  |> List.fold(~init=[], ~f=(tokens, (start, token)) =>
+  tokens_with_projections(text)
+  |> List.fold(~init=[], ~f=(tokens, ((start, token), projects)) =>
        switch (tokens) {
+       /* In M@<T>.x the lexer gives the grammar one token for the closing
+          bracket and projection dot. Only there do the two words survive. */
+       | _ when projects && String.equal(token, ">.") => [
+           (start + 1, "."),
+           (start, ">"),
+           ...tokens,
+         ]
        | [(prev_start, prev), ...rest]
            when
              prev_start
