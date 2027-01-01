@@ -586,7 +586,13 @@ module Live = {
     |> List.fold(~init=t, ~f=(t, c) => act(Insert(String.of_char(c)), t));
   };
 
-  let caret_to = (row, col) => act(Move(Point(point(row, col), None)));
+  let caret_to = (~autoprobe_mode=?, row, col, t) =>
+    act(~autoprobe_mode?, Move(Point(point(row, col), None)), t);
+
+  let toggle_probe_at = (~autoprobe_mode=?, row, col, t) =>
+    t
+    |> caret_to(~autoprobe_mode?, row, col)
+    |> act(~autoprobe_mode?, Probe(ToggleManual));
 
   let editor = ({ cell, _ }): editor => {
     z: cell_zipper(cell),
@@ -2232,11 +2238,7 @@ let tests = (
       `Quick,
       () => {
         let off = Live.calculate(~autoprobe_mode=Off, ~is_edited=false);
-        let act = Live.act(~autoprobe_mode=Off);
-        let toggle = (row, col, t) =>
-          t
-          |> act(Move(Point(Live.point(row, col), None)))
-          |> act(Probe(ToggleManual));
+        let toggle = Live.toggle_probe_at(~autoprobe_mode=Off);
         /* x on row 1, then 100 on the same row */
         let before =
           Live.load(clamp)
@@ -4006,10 +4008,7 @@ classify(5)|},
       () => {
         let off = Haz3lcore.AutoProbe.Off;
         let act = Live.act(~autoprobe_mode=off);
-        let probe = (row, col, t) =>
-          t
-          |> act(Move(Point(Live.point(row, col), None)))
-          |> act(Probe(ToggleManual));
+        let probe = Live.toggle_probe_at(~autoprobe_mode=off);
         let t =
           Live.load(
             "let f(x) =\n  let _ = print(x) in\n  x + 1\nin\nlet a = f(1) in\nlet b = 2 + 2 in\na + b",
@@ -4444,6 +4443,64 @@ p(1)|},
           "it goes to the caret's line",
           Some(first),
           z.refractors.sample_focus.probe,
+        );
+      },
+    ),
+    test_case(
+      "An unfinished application still has a sample but loses its pin",
+      `Quick,
+      () => {
+        let act = Live.act(~autoprobe_mode=Off);
+        let finish = Live.finish(~autoprobe_mode=Off);
+        let probe = Live.toggle_probe_at(~autoprobe_mode=Off);
+        let t =
+          Live.load(
+            ~autoprobe_mode=Off,
+            {|let double: Int -> Int = fun n ->
+  n * 2 in
+let first = double(45) in
+let last = double(100) in
+(first, last)|},
+          )
+          |> probe(1, 4)
+          |> finish;
+        let body = Entry.manual(t);
+        let second = List.nth_exn(samples_of(Live.editor(t), body), 1);
+        let call = enclosing_call(second);
+        let t =
+          t
+          |> act(Project(SampleFocus(TogglePin(call))))
+          |> probe(3, 22)
+          |> finish
+          |> act(Move(Point(Live.point(3, 17), None)))
+          |> act(Destruct(Local(Left, ByChar)));
+        check(
+          bool,
+          "still pinned while waiting",
+          true,
+          Option.is_some(Live.focus(t).pinned),
+        );
+        let t = finish(t);
+        let ed = Live.editor(t);
+        check(
+          int,
+          "doubl(100) still sampled",
+          1,
+          List.length(samples_of(ed, List.hd_exn(call))),
+        );
+        check(
+          bool,
+          "no such call",
+          true,
+          Option.is_none(Live.focus(t).pinned),
+        );
+        check(
+          string,
+          "first call visible",
+          "90",
+          Test_Evaluator_Probes.format_sample_value(
+            List.hd_exn(fst(selection(ed, ed.z, body))).value,
+          ),
         );
       },
     ),

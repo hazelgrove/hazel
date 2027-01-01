@@ -168,6 +168,8 @@ module Result: {
   });
   type t('success) = Util.Result.t('success, Failure.t);
 };
+/* Run any deferred type check before performing this command. */
+let needs_statics: t => bool;
 let is_edit: t => bool;
 /* An edit of the program itself, which the probe actions are not. */
 let is_program_edit: t => bool;

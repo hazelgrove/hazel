@@ -240,6 +240,11 @@ module Update = {
           ~action,
           ~settings=model.globals.settings,
         );
+      /* Global Auto Probe places its lines during calculate, across cells.
+         Let the mode refresh their statics before choosing the lines. */
+      if (settings.autoprobe_mode != model.globals.settings.autoprobe_mode) {
+        CodeWithStatics.StaticsDebounce.force_on_next := true;
+      };
       {
         ...model,
         globals: {

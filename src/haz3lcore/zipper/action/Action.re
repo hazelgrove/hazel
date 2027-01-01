@@ -221,6 +221,51 @@ module Result = {
   type t('success) = Result.t('success, Failure.t);
 };
 
+/* Commands that ask about the term at the caret, a probed term, or
+   diagnostics. Typing itself can use hints from the previous pass. A
+   structural edit checks its own input (CachedStatics.for_zipper). */
+let needs_statics: t => bool =
+  fun
+  | Probe(ToggleManual | ToggleAuto | ToggleStatics | StepInto(_) | Pin(_))
+  | Introduce
+  | Select(Term(Current) | Smart(_))
+  | Move(Goal(BindingSiteOfIndicatedVar | NextProblem(_)))
+  | Buffer(Set(TyDi) | Accept)
+  /* A projector can require the elaborated term to initialize. */
+  | Project(SetIndicated(_)) => true
+  | Probe(RemoveAll)
+  | Select(
+      All | PointToPoint(_) | Resize(_) | Tile(_) | Term(Id(_)) | ToggleFocus |
+      SetFocus(_),
+    )
+  | Move(
+      Start | End | Line(_) | Local(_) | Vertical(_) | Point(_) |
+      Goal(Hole(_) | TileId(_)),
+    )
+  | Buffer(Set(LLM(_)) | Clear)
+  | Project(
+      SampleFocus(_) | RemoveIndicated | NewlineInString | JoinTextLines(_) |
+      SetSyntax(_) |
+      SetModel(_) |
+      ResetModel(_) |
+      Focus(_) |
+      Escape(_) |
+      EscapeToLineEnd(_),
+    )
+  | Reparse
+  | Paste(_)
+  | Copy
+  | Cut
+  | Unselect(_)
+  | Destruct(_)
+  | Insert(_)
+  | Put_down
+  | ApplyCompletion(_)
+  | Format(_)
+  | AdjustIndent(_)
+  | ToggleLineComment
+  | Structural(_) => false;
+
 let is_edit: t => bool =
   fun
   | Paste(_)
