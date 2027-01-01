@@ -36,6 +36,7 @@ let term_claim: t('e) => claim;
 type source('e) =
   | Literal(list(t('e)))
   | Typed;
+let has_named_entry: list(t('e)) => bool;
 let may_add_labels: source('e) => bool;
 let claim_at: (source('e), t('e)) => claim;
 let value_claim: t('e) => claim;

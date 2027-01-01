@@ -315,12 +315,7 @@ let labeled_pattern = (p: Pat.t): option(list(TupleEntry.t(Pat.t))) =>
   switch (Pat.strip_wrappers(p).term) {
   | Tuple(entries) =>
     let entries = TupleEntry.without_repeated_labels(entries);
-    Option.some_if(
-      List.exists(entries, ~f=e =>
-        Option.is_some(TupleEntry.known_label_name(e))
-      ),
-      entries,
-    );
+    Option.some_if(TupleEntry.has_named_entry(entries), entries);
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)

@@ -86,16 +86,15 @@ type source('e) =
   | Literal(list(t('e)))
   | Typed;
 
+let has_named_entry = entries =>
+  List.exists(entries, ~f=entry => Option.is_some(known_label_name(entry)));
+
 let may_add_labels =
   fun
   /* The written slot may turn out to be the requested singleton
      itself. It is too early to wrap it in another one. */
   | Literal([entry]) when label_unknown(entry) => false
-  | Literal(entries) =>
-    !
-      List.exists(entries, ~f=entry =>
-        Option.is_some(known_label_name(entry))
-      )
+  | Literal(entries) => !has_named_entry(entries)
   | Typed => false;
 
 let claim_at = source =>
