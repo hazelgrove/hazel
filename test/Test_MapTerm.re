@@ -926,6 +926,23 @@ let nullary_ap_copy = () => {
     ],
     ~f=check_form,
   );
+  /* Substitution visits the parameter before the result is copied. */
+  List.iter(
+    ["C()", "C(())"],
+    ~f=pattern => {
+      let src =
+        "type T = + C(()) in let f = fun " ++ pattern ++ " -> 1 in (f, f)";
+      let result =
+        Test_Evaluator_Prelude.(evaluate(elaborate(parse_exp(src))));
+      let fn = "fun " ++ pattern ++ ":(+ C(())) -> 1";
+      Alcotest.check(
+        Alcotest.string,
+        src,
+        "(" ++ fn ++ ", " ++ fn ++ ")",
+        QCheck_Util.show_core_exp(result),
+      );
+    },
+  );
   let evaluated =
     Test_Evaluator_Prelude.(
       evaluate(

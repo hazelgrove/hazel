@@ -457,6 +457,9 @@ and in_pat =
     (env, String.equal(name, x) ? p : Pat.fresh(Var(name)));
 
   // Atomic forms
+  /* The empty tuple binds nothing. Rebuilding it would lose the
+     spelling of the argument in a constructor pattern C(). */
+  | Tuple([])
   | Atom(_) => (env_acc, p)
   | Wild => (env_acc, p)
   | Invalid(_) => (env_acc, p)
