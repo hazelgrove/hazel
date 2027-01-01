@@ -69,7 +69,8 @@ let local_anchor = (~origin as (left, top), element) =>
     | Some(Local(x, y)) => Some((x, y))
     | None => None
     }
-  | _ => None
+  | Some(_)
+  | None => None
   };
 
 let of_probe = (probe: Id.t): option((string, Menu.state)) =>
@@ -133,7 +134,8 @@ let update = (owner: owner, action: Menu.action): Effect.t(unit) =>
         | Some(e) when equal_owner(e.owner, owner) =>
           set(~anchor=e.anchor, owner, Menu.update(action, Some(e.state)));
           true;
-        | _ => false
+        | Some(_)
+        | None => false
         }
       },
       (),
