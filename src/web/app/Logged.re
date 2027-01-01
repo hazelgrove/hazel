@@ -208,6 +208,12 @@ module Update = {
     /* The file has not changed storage while the reader is running.
        Let a pending save finish even if the reader later fails. */
     | (Reading, Save as action)
+    /* A window blur or font measurement belongs to whichever page
+       survives. The browser may never send it again. */
+    | (
+        Reading | Saving,
+        Globals(SetMetaDown(false) | SetFontMetrics(_)) as action,
+      )
     | (Reading, Globals(FinishImportAll(_)) as action)
     | (Saving, ImportFinished(_) as action)
     | (Idle, action) =>

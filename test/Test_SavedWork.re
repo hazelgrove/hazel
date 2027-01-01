@@ -1129,7 +1129,15 @@ let page_import = (during, expected, ()) =>
     let (log, actions) = mixed_log();
     let start: Page.Update.t =
       Globals(FinishImportAll(Some(log_file(file, log))));
+    send(Globals(SetMetaDown(true)));
+    Page.Store.phase := Reading;
+    send(Globals(SetMetaDown(false)));
+    let metrics: FontMetrics.t = {
+      row_height: 22.,
+      col_width: 11.,
+    };
     let ((), said) = with_alerts(() => send(start));
+    send(Globals(SetFontMetrics(metrics)));
     check(list(string), "no notices before commit", [], said);
     check(list(string), "still on A", ["A"], names(page^.current));
     check(option(string), "no preview", None, HazelDB.kv_get(key));
@@ -1155,6 +1163,14 @@ let page_import = (during, expected, ()) =>
     check(int, "one reply", 1, List.length(scheduled^));
     List.iter(scheduled^, ~f=send);
     check(list(string), "open", expected, names(page^.current));
+    let live = page^.current.current.globals.live;
+    check(bool, "window blur releases Cmd", false, live.meta_down);
+    check(
+      bool,
+      "font size",
+      true,
+      FontMetrics.equal(metrics, live.font_metrics),
+    );
     switch (during) {
     | `Reset =>
       check(list(string), "empty cache", [], HazelDB.kv_keys());
