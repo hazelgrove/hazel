@@ -150,6 +150,76 @@ let paste_law =
     paste_matches_typing,
   );
 
+let indented_nest = {
+  open QCheck.Gen;
+  let* depth = int_range(2, 4);
+  let* openers = list_size(return(depth - 1), int_range(0, 6));
+  let* body_indent = oneof([return(2 * depth), int_range(0, 8)]);
+  let+ cont_indent = int_range(0, 8);
+  (depth, openers, body_indent, cont_indent);
+};
+
+/* Pasting closing delimiters together aligns each completed opener to its
+   canonical depth and moves an unclamped inner block to its target while
+   preserving its internal offset (leaving a clamped inner block untouched). */
+let nested_closers_align = ((depth, openers, body_indent, cont_indent)) => {
+  let spaces = n => String.make(n, ' ');
+  let initial =
+    String.concat(
+      ~sep="\n",
+      ["("]
+      @ List.map(openers, ~f=n => spaces(n) ++ "(")
+      @ [spaces(body_indent) ++ "let y =", spaces(cont_indent) ++ "1"],
+    );
+  let target = 2 * depth;
+  let delta = target - body_indent;
+  let (exp_body, exp_cont) =
+    cont_indent + delta < 0
+      ? (body_indent, cont_indent) : (target, cont_indent + delta);
+  let expected =
+    String.concat(
+      ~sep="\n",
+      ["("]
+      @ List.mapi(openers, ~f=(i, _) => spaces(2 * (i + 1)) ++ "(")
+      @ [
+        spaces(exp_body) ++ "let y =",
+        spaces(exp_cont) ++ "1" ++ String.make(depth, ')'),
+      ],
+    );
+  let actual =
+    Test_Editing.perform(
+      ~settings,
+      Test_Editing.parse_text(initial),
+      [Move(End), Paste(String.make(depth, ')'))],
+    )
+    |> text_of;
+  String.equal(actual, expected)
+  || QCheck.Test.fail_reportf(
+       "nested_closers_align: got %S, expected %S (for %S)",
+       actual,
+       expected,
+       initial,
+     );
+};
+
+let nested_closers_law =
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=60,
+    "nested closer paste aligns each level and preserves inner offsets",
+    QCheck.make(
+      ~print=
+        QCheck.Print.quad(
+          QCheck.Print.int,
+          QCheck.Print.list(QCheck.Print.int),
+          QCheck.Print.int,
+          QCheck.Print.int,
+        ),
+      indented_nest,
+    ),
+    nested_closers_align,
+  );
+
 let paste_tests = [
   test_case("a pasted closing row belongs to the outer delimiter", `Quick, () =>
     check(
@@ -157,6 +227,36 @@ let paste_tests = [
       "outer closer",
       "(\n  (\n    let y =\n    1)\n)",
       run([Paste("(\n("), Paste("\nlet y =\n1)\n)")]),
+    )
+  ),
+  test_case(
+    "settled sibling in outer paren indents when inner paren is unfinished",
+    `Quick,
+    () =>
+    check(
+      string,
+      "settled sibling",
+      "(\n  (\n    let y =\n    1)\n  , 2\n)",
+      run([Paste("(\n  ("), Paste("\nlet y =\n1)\n, 2\n)")]),
+    )
+  ),
+  test_case(
+    "unowned pasted line after completed inner paren indents independently",
+    `Quick,
+    () =>
+    check(
+      string,
+      "unowned sibling",
+      "(\n  (\n    let y =\n    1)\n  + 2",
+      run([Paste("(\n  ("), Paste("\nlet y =\n1)\n+ 2")]),
+    )
+  ),
+  test_case("nested unfinished child does not clamp outer paren", `Quick, () =>
+    check(
+      string,
+      "outer aligns despite inner col 0",
+      "(\n  (\n    let y =\n    1))",
+      run([Paste("(\n    (\nlet y =\n1"), Paste("))")]),
     )
   ),
   test_case(
@@ -175,12 +275,38 @@ let paste_tests = [
       );
     },
   ),
+  test_case(
+    "a pasted closer replaces the suggested indentation",
+    `Quick,
+    () => {
+      let z = Test_Editing.parse_text("(\n  (\n    let y = 1\n      ");
+      let pasted =
+        Test_Editing.perform(~settings, z, [Move(End), Paste(")\n)")]);
+      let expected = "(\n  (\n    let y = 1\n  )\n)";
+      check(string, "closer under opener", expected, text_of(pasted));
+      check(
+        string,
+        "Indent leaves it there",
+        expected,
+        Test_Editing.perform(~settings, pasted, [Format(Indent)]) |> text_of,
+      );
+    },
+  ),
   test_case("an inner zero shift cancels the outer shift", `Quick, () =>
     check(
       string,
       "already aligned",
       "(\n  (\n    let y =\n    1))",
       run([Paste("(\n(\n    let y =\n    1"), Paste("))")]),
+    )
+  ),
+  test_case(
+    "a pasted comment starts after the last row of a string", `Quick, () =>
+    check(
+      string,
+      "both rows at column three",
+      "let x = \"a\nb\" #( foo\n   bar )# in x",
+      run([Paste("let x = \"a\nb\" "), Paste("#( foo\nbar )# in x")]),
     )
   ),
   test_case("comment offsets include pasted closing shards", `Quick, () =>
@@ -288,5 +414,5 @@ let paste_tests = [
 
 let tests = [
   ("LocalReformat", reformat_tests),
-  ("LocalReformat.Paste", paste_tests @ paste_law),
+  ("LocalReformat.Paste", paste_tests @ paste_law @ nested_closers_law),
 ];
