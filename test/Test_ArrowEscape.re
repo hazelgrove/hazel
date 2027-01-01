@@ -39,6 +39,7 @@ let is_escape = (dir: Util.Direction.t, d: CodeEditable.View.key_dispatch) =>
   | Copy
   | Cut
   | Paste
+  | NothingSelected
   | Action(_)
   | Ignore => false
   };
@@ -68,6 +69,7 @@ let not_collapsing = (z: Zipper.t) => {
     | Copy
     | Cut
     | Paste
+    | NothingSelected
     | Ignore => Some("is no move")
     };
 };
@@ -202,6 +204,74 @@ let tests = (
       },
     ),
     test_case(
+      "dispatch_key copies and cuts only what is selected",
+      `Quick,
+      () => {
+        let clipboard_key = (name, sys: Util.Key.sys): Util.Key.t =>
+          switch (sys) {
+          | Mac => {
+              ...plain_key(name),
+              sys,
+              meta: Down,
+            }
+          | PC => {
+              ...plain_key(name),
+              sys,
+              ctrl: Down,
+            }
+          };
+        let same = (a: CodeEditable.View.key_dispatch, b) =>
+          switch (a, b) {
+          | (Copy, `Copy)
+          | (Cut, `Cut)
+          | (NothingSelected, `NothingSelected) => true
+          | (
+              Copy | Cut | NothingSelected | Escape(_) | Paste | Action(_) |
+              Ignore,
+              _,
+            ) =>
+            false
+          };
+        let expect = (label, z, copy, cut) =>
+          List.iter(
+            ~f=
+              sys =>
+                List.iter(
+                  ~f=
+                    ((name, expected)) =>
+                      check(
+                        bool,
+                        label ++ ": " ++ name,
+                        true,
+                        same(
+                          CodeEditable.View.dispatch_key(
+                            model_of(z),
+                            clipboard_key(name, sys),
+                          ),
+                          expected,
+                        ),
+                      ),
+                  [("c", copy), ("x", cut)],
+                ),
+            [Util.Key.Mac, PC],
+          );
+        List.iter(
+          ~f=
+            program => {
+              let z = zipper(program);
+              expect(program, z, `NothingSelected, `NothingSelected);
+              expect(
+                program ++ ", all selected",
+                Test_Editing.perform(z, [Select(All)]),
+                `Copy,
+                `Cut,
+              );
+            },
+          ["¦678", "6¦78", "678¦", "(1, ¦2)", "1 +¦ 2"],
+        );
+      },
+    ),
+    test_case(
       "dispatch_key collapses a selected whole buffer on any arrow", `Quick, () => {
       List.iter(
         ~f=
@@ -260,6 +330,7 @@ let tests = (
           | Copy
           | Cut
           | Paste
+          | NothingSelected
           | Ignore => false;
 
         /* Selection immediately right of a TextArea projector: plain
@@ -364,6 +435,7 @@ let tests = (
           | Copy
           | Cut
           | Paste
+          | NothingSelected
           | Ignore => false;
         /* Bare caret at end of line with a manual probe on the row still
          * bounces into the probe on Cmd+Right (Mac) and End (PC). */
