@@ -461,7 +461,15 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
       ~operators="+ | - | :: | @ | ... | . | ; | && | == | ⧖ | , | , | = | =",
     );
   };
+  let path_arguments = {
+    let* label = choice("a = | _ = | ");
+    let* value = choice("1 | B . x");
+    let+ rest = choice(" | , 2 | , b = 2");
+    label ++ " " ++ value ++ " " ++ rest;
+  };
   let places = [
+    (path_arguments, "x : A (", ")"),
+    (path_arguments, "x : (", ")"),
     (typ, "type t =", "in 1"),
     (typ, "let x :", "= 1 in 2"),
     (typ, "fun x :", "-> 1"),
@@ -640,6 +648,10 @@ let random_texts = {
 /* What the law found, or a review did, by the reason in Parser.mly or
    Lexer.mll. Giving up is as good as agreeing, so either passes. */
 let found = [
+  (
+    "literals outside a call cannot form a tuple type",
+    ["x:(1,2)", "x:(a=1,B)", "x:[Int,2]", "x@<A,2>"],
+  ),
   (
     "unfinished fact names",
     [
@@ -953,6 +965,10 @@ let agree = [
       "case 1 | ^^probe(A :: A) ( ^o^ ) => 1 end ",
       "let ^^probe(x :: x) : ? # c # -> ( a = Int )#c#⧖ ? = 1 in 2 ",
     ],
+  ),
+  (
+    "a call in a type path can take a nested tuple of literals",
+    ["x:F((1,2),3).T", "x:F(A,(a=1,b=B.x)).T"],
   ),
   (
     "a floating-point comparison keeps a numeric operand",
