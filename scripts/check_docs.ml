@@ -538,6 +538,9 @@ let extract_links lines =
         :: _
         when link.destination <> "" ->
           links := (lineno, link.destination) :: !links
+      (* Only a nonempty link at the synthetic [x]( prefix can finish
+         this destination. Any other block or inline, including future
+         Omd forms, leaves later links to the scan of their own lines. *)
       | _ -> ()
   in
   let open_brackets = ref 0 in
