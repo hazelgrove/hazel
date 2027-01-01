@@ -455,10 +455,7 @@ let middle_split_plan =
       let junctions =
         indexed
         |> List.filter_map(~f=((j, pc): (int, Piece.t)) =>
-             switch (pc) {
-             | Grout({ shape: Concave, _ }) => legal(j)
-             | _ => None
-             }
+             Piece.is_missing_operator(pc) ? legal(j) : None
            );
       switch (token_sites, junctions) {
       | ([(pc, (left, right))], _) =>
@@ -923,15 +920,7 @@ let opener_schedule =
             );
           let candidates =
             List.init(max(idx - at, 0), ~f=k => at + k)
-            |> List.filter(~f=j =>
-                 switch (pieces[j]) {
-                 | Grout({ shape: Concave, _ }) => true
-                 | Grout({ shape: Convex, _ })
-                 | Tile(_)
-                 | Secondary(_)
-                 | Projector(_) => false
-                 }
-               )
+            |> List.filter(~f=j => Piece.is_missing_operator(pieces[j]))
             |> List.filter(~f=j => {
                  let left = slice(at, j);
                  let right = slice(j + 1, idx);
@@ -1348,28 +1337,21 @@ let level =
 /* The editor can leave the missing operator between two operands
    before or among the spaces. It occupies no column. A missing
    operand starts the content of the line. */
-let junction = (p: Piece.t) =>
-  switch (p) {
-  | Grout({ shape: Concave, _ }) => true
-  | Grout(_)
-  | Tile(_)
-  | Secondary(_)
-  | Projector(_) => false
-  };
-
 let next_line = (line, p) =>
   Piece.is_linebreak(p)
     ? Spaces(0)
     : (
       switch (line) {
       | Spaces(n) =>
-        Piece.is_space(p) ? Spaces(n + 1) : junction(p) ? line : Content(n)
+        Piece.is_space(p)
+          ? Spaces(n + 1) : Piece.is_missing_operator(p) ? line : Content(n)
       | Content(_) => line
       }
     );
 
 let after_break = (~skip=Piece.is_secondary, rest) => {
-  let (gap, next) = List.split_while(rest, ~f=p => skip(p) || junction(p));
+  let (gap, next) =
+    List.split_while(rest, ~f=p => skip(p) || Piece.is_missing_operator(p));
   (gap, level(List.fold(gap, ~init=Spaces(0), ~f=next_line)), next);
 };
 
@@ -1512,7 +1494,8 @@ let partition_segment =
         incomplete_indent,
       )
 
-    | [p, ...rest] when Piece.is_secondary(p) || junction(p) =>
+    | [p, ...rest]
+        when Piece.is_secondary(p) || Piece.is_missing_operator(p) =>
       go(
         parts,
         rest,
@@ -1744,15 +1727,7 @@ let find_trailing_site =
     | Concave(_) =>
       let legal =
         List.init(max(strong_end - cursor, 0), ~f=k => cursor + k)
-        |> List.filter(~f=j =>
-             switch (pieces[j]) {
-             | Grout({ shape: Concave, _ }) => true
-             | Grout({ shape: Convex, _ })
-             | Tile(_)
-             | Secondary(_)
-             | Projector(_) => false
-             }
-           )
+        |> List.filter(~f=j => Piece.is_missing_operator(pieces[j]))
         |> List.filter(~f=j => {
              let left = slice(cursor, j, seg);
              let right = slice(j + 1, strong_end, seg);

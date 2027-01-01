@@ -501,19 +501,11 @@ let level_of = (seg: Segment.t): level => {
 /* Segment.skel(~sort, level.seg). The collected skeleton is at sort Exp, and
  * only Mod and Sig read a segment differently: at a concave grout. */
 let skel_of = (~sort: Sort.t, level: level): Skel.t => {
-  let has_concave_grout =
-    Array.exists(~f=(p: Piece.t) =>
-      switch (p) {
-      | Grout({ shape: Concave, _ }) => true
-      | Grout({ shape: Convex, _ })
-      | Tile(_)
-      | Secondary(_)
-      | Projector(_) => false
-      }
-    );
   switch (level.skel) {
   | Some(skel)
-      when !Sort.has_members(sort) || !has_concave_grout(level.pieces) => skel
+      when
+        !Sort.has_members(sort)
+        || !Array.exists(level.pieces, ~f=Piece.is_missing_operator) => skel
   | Some(_)
   | None => Segment.skel(~sort, level.seg)
   };

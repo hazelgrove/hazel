@@ -259,9 +259,11 @@ let starts_declaration = (p: Piece.t) =>
    Both spellings start the next item at the same sort. */
 let item_hole = (p: Piece.t) =>
   switch (p) {
-  | Grout({ shape: Concave, _ }) => true
   | Tile({ form: Tok(token), _ }) => Token.is_concave_hole_marker(token)
-  | _ => false
+  | Grout(_) => Piece.is_missing_operator(p)
+  | Tile({ form: Compound(_) | TokInfix(_), _ })
+  | Secondary(_)
+  | Projector(_) => false
   };
 
 /* A missing semicolon can sit on either side of the line break, with

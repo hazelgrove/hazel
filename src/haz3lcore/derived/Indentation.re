@@ -13,7 +13,7 @@ let trim_non_content = (~members, seg: Segment.t) =>
     seg,
     ~f=
       fun
-      | Piece.Grout({ shape: Concave, _ }) when !members => None
+      | p when !members && Piece.is_missing_operator(p) => None
       | Secondary(s) when Secondary.is_space(s) => None
       | p => Some(p),
   );
