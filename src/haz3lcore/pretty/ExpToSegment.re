@@ -6972,7 +6972,11 @@ let uniquify_repeated_pieces = (seg: Segment.t): Segment.t => {
     | Tile(t) =>
       let (is_folded, id) =
         switch (fold) {
-        | Some((before, now)) when Id.equal(t.id, before) => (true, now)
+        | Some((before, now))
+            when Id.equal(t.id, before) && Tile.is_function(t) => (
+            true,
+            now,
+          )
         | Some(_)
         | None => (false, t.id)
         };

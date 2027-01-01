@@ -90,9 +90,16 @@ let iter_duplicate_ids = (seg, ~f) => {
     };
   let rec visit = (~folds, p: Piece.t) => {
     let id = Piece.id(p);
+    let others = Hashtbl.find_multi(seen, id);
     let others =
-      Hashtbl.find_multi(seen, id)
-      |> List.filter(~f=q => !List.mem(folds, q, ~equal=phys_equal));
+      switch (p) {
+      | Tile(t) when Tile.is_function(t) =>
+        List.filter(others, ~f=q => !List.mem(folds, q, ~equal=phys_equal))
+      | Tile(_)
+      | Projector(_)
+      | Grout(_)
+      | Secondary(_) => others
+      };
     if (!List.for_all(others, ~f=follows(p))) {
       f(id, [p, ...others]);
     };

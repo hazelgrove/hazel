@@ -38,6 +38,11 @@ let is_case_rule = (t: t): bool => t.form == Form.Compound(Rule);
 
 let is_case = (t: t): bool => t.form == Form.Compound(Case);
 
+let is_function = (t: t): bool =>
+  t.form == Form.Compound(Fun)
+  || t.form == Form.Compound(TypFun)
+  || t.form == Form.Compound(Fix);
+
 let is_semi = (t: t): bool => t.form == Form.Compound(CellJoin);
 
 let is_dot = (t: t): bool =>
