@@ -46,7 +46,10 @@ let value_claim: t('e) => claim;
      the cast from (?, Int) to (_=?, Int) stops a value (a=1, 2). */
 let type_claim: t(TermBase.Typ.t) => claim;
 let type_unknown: TermBase.Typ.t => option(TermBase.type_provenance);
-let both_or_neither_open: (t(TermBase.Typ.t), t(TermBase.Typ.t)) => bool;
+/* Compare corresponding entries of tuples with matching labels, counting
+   a repeated name in the first tuple as unwritten on both sides. */
+let both_or_neither_open:
+  (list(t(TermBase.Typ.t)), t(TermBase.Typ.t), t(TermBase.Typ.t)) => bool;
 /* Whether the entry's claim is Closed */
 let type_is_closed: t(TermBase.Typ.t) => bool;
 /* The entry, taking no label if that is asked: a bare `?` becomes `(?)`. */

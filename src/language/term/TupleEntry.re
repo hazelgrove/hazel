@@ -121,15 +121,6 @@ let type_claim = (entry: t(TermBase.Typ.t)): claim =>
     entry,
   );
 
-let both_or_neither_open =
-    (e1: t(TermBase.Typ.t), e2: t(TermBase.Typ.t)): bool =>
-  switch (type_claim(e1), type_claim(e2)) {
-  | (Open, Open)
-  | (Closed | Written(_), Closed | Written(_)) => true
-  | (Open, Closed | Written(_))
-  | (Closed | Written(_), Open) => false
-  };
-
 /* A `_` would close it too, but the program may have written none, and a cast
    gives it to the value, which would then show it. */
 let close_type_if =
@@ -238,6 +229,31 @@ let has_repeated_label = (entries: list(t('e))): (t('e) => bool) =>
       is_repeated_name(() => List.filter_map(entries, ~f=known_label_name));
     (entry => Option.exists(known_label_name(entry), ~f=is_repeated));
   };
+
+/* A repeated label counts as unwritten. Only look for repeats when
+   dropping a label would change the answer. */
+let both_or_neither_open = entries => {
+  let repeated = lazy(has_repeated_label(entries));
+  (x, y) =>
+    switch (x, y) {
+    | (Grammar.Labeled(_, _, a), Grammar.Labeled(_, _, b)) =>
+      switch (type_unknown(a), type_unknown(b)) {
+      | (None, None)
+      | (Some(_), Some(_)) => true
+      | (Some(_), None)
+      | (None, Some(_)) => !Lazy.force(repeated, x)
+      }
+    | (Unlabeled(_), Unlabeled(_))
+    | (Labeled(_), Unlabeled(_))
+    | (Unlabeled(_), Labeled(_)) =>
+      switch (type_claim(x), type_claim(y)) {
+      | (Open, Open)
+      | (Closed | Written(_), Closed | Written(_)) => true
+      | (Open, Closed | Written(_))
+      | (Closed | Written(_), Open) => false
+      }
+    };
+};
 
 let take_repeated_labels = (entries: list(t('e))): list(t((slot, 'e))) => {
   let is_repeated = has_repeated_label(entries);

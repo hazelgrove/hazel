@@ -6363,6 +6363,7 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
       has_form(
         fun
         | Parens(t) => Option.is_some(TupleEntry.type_unknown(t))
+        /* Only parentheses can close a bare hole this way. */
         | _ => false,
       );
     let wrapped = wraps(a) || wraps(b);
