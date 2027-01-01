@@ -151,6 +151,9 @@ module Update = {
              | Move(Point(_)) => Updated.Never
              | Select(All) => Never
              | Select(Resize(Point(_))) => Never
+             | Move(Goal(_) | Start | End)
+             | Select(Resize(Goal(_) | Start | End))
+             | Probe(StepInto(_)) => Jump
              | Move(_)
              | Select(_)
              | Destruct(_)
@@ -162,7 +165,6 @@ module Update = {
              | Cut
              | Reparse
              | Introduce
-             | Probe(StepInto(_))
              | Format(_)
              | AdjustIndent(_, _)
              | ApplyCompletion(_)

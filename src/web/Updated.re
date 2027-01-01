@@ -9,11 +9,14 @@ open Util;
 type scroll =
   | Never
   | Always
+  | Jump
   | IfCaretVisible;
 
 /* The stronger of two requests, for merging several actions' results */
 let merge_scroll = (a: scroll, b: scroll): scroll =>
   switch (a, b) {
+  | (Jump, _)
+  | (_, Jump) => Jump
   | (Always, _)
   | (_, Always) => Always
   | (IfCaretVisible, _)

@@ -4,9 +4,13 @@ open Util;
 /* Endpoints are given in viewport coordinates. */
 let height = 500.;
 let rh = 20.;
-let delta = (~editor_top=0., ~scroll_top, row) => {
+let delta = (~mode=JsUtil.WithMargin, ~editor_top=0., ~scroll_top, row) => {
   let top = editor_top +. float_of_int(row) *. rh -. scroll_top;
-  JsUtil.reveal_delta(~viewport=(0., height), ~element=(top, top +. rh));
+  JsUtil.reveal_delta(
+    mode,
+    ~viewport=(0., height),
+    ~element=(top, top +. rh),
+  );
 };
 let close = (name, want, got) => check(float(0.001), name, want, got);
 
@@ -28,16 +32,17 @@ let band = () => {
 };
 
 /* typing new lines at the bottom: each line scrolls by one row, and the
-   caret's row keeps its place at the bottom margin */
+   caret's row keeps its place at the bottom edge */
 let burst = () => {
-  let scroll = ref(delta(~scroll_top=0., 22));
-  for (row in 23 to 60) {
+  let delta = delta(~mode=JsUtil.Minimal);
+  let scroll = ref(delta(~scroll_top=0., 24));
+  for (row in 25 to 60) {
     let d = delta(~scroll_top=scroll^, row);
     close("one row per line", rh, d);
     scroll := scroll^ +. d;
   };
   let bottom = 60. *. rh +. rh -. scroll^;
-  close("still at the margin", 450., bottom);
+  close("still at the edge", height, bottom);
 };
 
 module Js = Js_of_ocaml.Js;
@@ -150,13 +155,7 @@ let editor =
   );
 
 let render =
-    (
-      ~reveal=false,
-      ~restore=?,
-      ~animate=false,
-      ~follow_rows=((), ()) => (),
-      key,
-    ) =>
+    (~reveal=?, ~restore=?, ~animate=false, ~follow_rows=((), ()) => (), key) =>
   Web.EditorLayout.after_display(
     ~editor_key=key,
     ~font_metrics=
@@ -211,7 +210,7 @@ let requests_in_one_cell = () =>
       Js.Unsafe.get(main, "scrollTop"),
     );
     render(~restore=300., "here");
-    render(~reveal=true, "here");
+    render(~reveal=Minimal, "here");
     FakePage.layout();
     close(
       "typing supersedes restore",
@@ -379,8 +378,8 @@ let viewport = () =>
 
 let frame = () =>
   on_page((main, box, caret) => {
-    render(~reveal=true, "here");
-    render(~reveal=true, "here");
+    render(~reveal=WithMargin, "here");
+    render(~reveal=Minimal, "here");
     check(int, "no read at render", 0, Js.Unsafe.get(main, "reads"));
     FakePage.layout();
     check(int, "one read before paint", 1, Js.Unsafe.get(main, "reads"));
@@ -397,13 +396,13 @@ let frame = () =>
       menu_top := Js.Unsafe.get(main, "scrollTop");
       () => ();
     });
-    render(~reveal=true, "here");
+    render(~reveal=WithMargin, "here");
     close("no synchronous scroll", 0., Js.Unsafe.get(main, "scrollTop"));
     FakePage.layout();
     close("shorter viewport", 150., Js.Unsafe.get(main, "scrollTop"));
     close("a menu scheduled earlier sees the scroll", 150., menu_top^);
     Js.Unsafe.set(box, "overflowY", Js.string("auto"));
-    render(~reveal=true, "here");
+    render(~reveal=WithMargin, "here");
     FakePage.layout();
     close("nearer scroller", 312., Js.Unsafe.get(box, "scrollTop"));
     close("outer one stands still", 150., Js.Unsafe.get(main, "scrollTop"));
@@ -426,7 +425,7 @@ let frame = () =>
         ),
       ],
       () => {
-        render(~reveal=true, "here");
+        render(~reveal=WithMargin, "here");
         FakePage.layout();
       },
     );
@@ -451,7 +450,7 @@ let glide = () => {
         "top",
         Js.string("500px"),
       );
-      render(~reveal=true, ~animate=true, "here");
+      render(~reveal=WithMargin, ~animate=true, "here");
       let during_reads = ref(None);
       AfterLayout.schedule(() => {
         during_reads := Some(from());
@@ -482,32 +481,66 @@ let histories =
           (1, int_range(10, 34)),
         ]),
         int_range(48, 108),
-        bool,
+        pair(bool, bool),
       ),
     )
+    |> set_shrink(Shrink.list)
   );
 
-/* Of the scroll positions which fit the whole row between the two
-   margins, take the nearest. With less room, center a row that fits
-   and show as much as possible starting at the top otherwise. */
-let nearest = (~before, ~top, ~height, ~pane) => {
-  let first = top +. height -. 0.9 *. pane;
-  let last = top -. 0.1 *. pane;
-  if (Float.(first > last)) {
-    top -. Float.max(0., (pane -. height) /. 2.);
-  } else {
-    Float.max(first, Float.min(last, before));
-  };
+type frame_scroll = {
+  top: float,
+  height: float,
+  pane: float,
+  before: float,
+  after: float,
+};
+
+/* Typing on a fully visible row does not scroll. */
+let stays_put = ({ before, after, top, height, pane }: frame_scroll) =>
+  Float.(
+    top < before || top + height > before + pane || equal(before, after)
+  );
+
+/* The whole row is visible after the reveal. */
+let visible = ({ after, top, height, pane, _ }: frame_scroll) =>
+  Float.(after <= top && top + height <= after + pane);
+
+/* Any smaller motion would cut off the edge we just brought into view. */
+let minimal = ({ before, after, top, height, pane }: frame_scroll) =>
+  Float.(
+    equal(before, after)
+    || after < before
+    && equal(top, after)
+    || after > before
+    && equal(top + height, after + pane)
+  );
+
+/* A jump leaves a tenth of the pane at each end, or shares the spare space. */
+let jump_room = ({ before, after, top, height, pane }: frame_scroll) => {
+  let above = top -. after;
+  let below = after +. pane -. top -. height;
+  let margin = pane /. 10.;
+  Float.(
+    pane - height < 2. * margin
+      ? abs(above - below) < 0.001
+      : min(above, below)
+        + 0.001 >= margin
+        && (
+          equal(before, after)
+          || abs((after < before ? above : below) - margin) < 0.001
+        )
+  );
 };
 
 /* Neither render may read the old size. Measure exactly once at layout. */
-let draw = (main, caret, ~pane, ~top, ~height, ~again) => {
+let draw = (main, caret, ~pane, ~top, ~height, ~again, ~jump) => {
   let reads = (): int => Js.Unsafe.get(main, "reads");
   let scroll = (): float => Js.Unsafe.get(main, "scrollTop");
   let n = reads();
   let before = scroll();
-  render(~reveal=true, "here");
-  render(~reveal=again, "here");
+  let reveal = jump ? JsUtil.WithMargin : Minimal;
+  render(~reveal=again ? Minimal : reveal, "here");
+  render(~reveal=?again ? Some(reveal) : None, "here");
   let untouched = reads() == n && Float.equal(scroll(), before);
   let px = v => Js.string(sprintf("%fpx", v));
   let style = Js.Unsafe.get(caret, "style");
@@ -526,22 +559,39 @@ let draw = (main, caret, ~pane, ~top, ~height, ~again) => {
 };
 
 /* Every frame reveals its final row, at the new font and pane size. */
-let follows_row = (main, caret, (row, h, quarters, again)) => {
+let follows_row = (main, caret, (row, h, quarters, (again, jump))) => {
   let pane = float_of_int(h);
   let height = float_of_int(quarters) /. 4.;
   let top = 100. +. float_of_int(row) *. height;
-  let (before, after) = draw(main, caret, ~pane, ~top, ~height, ~again);
-  let expected = nearest(~before, ~top, ~height, ~pane);
-  Float.(abs(after - expected) < 0.001)
-  || QCheck.Test.fail_reportf(
-       "row %d at %.2fpx, pane %.0f, scroll %.2f to %.2f, expected %.2f",
-       row,
-       height,
-       pane,
-       before,
-       after,
-       expected,
-     );
+  let (before, after) =
+    draw(main, caret, ~pane, ~top, ~height, ~again, ~jump);
+  let scroll = {
+    top,
+    height,
+    pane,
+    before,
+    after,
+  };
+  let require = (name, holds) =>
+    holds
+    || QCheck.Test.fail_reportf(
+         "%s: row %d at %.2fpx, pane %.0f, scroll %.2f to %.2f",
+         name,
+         row,
+         height,
+         pane,
+         before,
+         after,
+       );
+  if (Float.(height > pane)) {
+    require("tall row starts at the top", Float.equal(after, top));
+  } else if (jump) {
+    require("jump room", jump_room(scroll));
+  } else {
+    require("stays put", stays_put(scroll))
+    && require("visible", visible(scroll))
+    && require("minimal", minimal(scroll));
+  };
 };
 
 let law =
@@ -692,12 +742,22 @@ let tests = (
       `Quick,
       Breadcrumbs.windows,
     ),
-    test_case("the margin band", `Quick, band),
+    test_case(
+      "a row taller than the pane",
+      `Quick,
+      () => {
+        let reveal = element =>
+          JsUtil.reveal_delta(Minimal, ~viewport=(10., 20.), ~element);
+        close("align its top", 30., reveal((40., 60.)));
+        close("then stay put", 0., reveal((10., 30.)));
+      },
+    ),
+    test_case("the jump margin", `Quick, band),
     test_case("a burst of new lines", `Quick, burst),
     test_case("one reading of the visible pane", `Quick, viewport),
     test_case("a reveal before paint, after layout", `Quick, frame),
     test_case("only the requesting cell follows the caret", `Quick, () =>
-      switch_cells(key => render(~reveal=true, key))
+      switch_cells(key => render(~reveal=WithMargin, key))
     ),
     test_case("only the requesting slide restores its scroll", `Quick, () =>
       switch_cells(key => render(~restore=300., key))
