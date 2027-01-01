@@ -1245,6 +1245,8 @@ let argument = (ctx, ty, k: Known.t) =>
         entries,
         k,
       )
+    /* Positional information needs a product head to supply the field labels.
+     */
     | _ => None
     };
   | _ => k.at
