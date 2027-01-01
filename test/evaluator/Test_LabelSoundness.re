@@ -699,7 +699,8 @@ let filling = (src: string): verdict => {
           );
         },
       )
-    | _ => []
+    | Some(_)
+    | None => []
     };
   List.fold(verdicts, ~init=SaysNothing, ~f=(acc, verdict) =>
     switch (acc, verdict) {
