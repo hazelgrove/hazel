@@ -117,6 +117,38 @@ let reformat_tests = [
 /* === Region trigger: pasted lines re-indent === */
 let paste_tests = [
   test_case(
+    "a paste restores each comment's own margin when its line moves back",
+    `Quick,
+    () => {
+      let clipboard = "\n  # first\nb #\n  # second\n c #";
+      let pasted =
+        Test_Editing.perform(
+          ~settings,
+          Test_Editing.parse_text("1"),
+          [Paste(clipboard)],
+        );
+      check(
+        string,
+        "both clamped",
+        "1\n# first\nb #\n# second\nc #",
+        text_of(pasted),
+      );
+      let before_seg = Zipper.unselect_and_zip(pasted);
+      let targets =
+        Indentation.level_map(before_seg) |> Id.Map.map(~f=_ => 2);
+      let restored =
+        LocalReformat.set_lb_indents(targets, pasted)
+        |> LocalReformat.follow_auto_comments(~before_seg);
+      check(string, "original margins", "1" ++ clipboard, text_of(restored));
+      check(
+        int,
+        "originals consumed",
+        0,
+        List.length(restored.clamped_comments),
+      );
+    },
+  ),
+  test_case(
     "pasted flat lines re-indent to target depth (settled)",
     `Quick,
     () => {

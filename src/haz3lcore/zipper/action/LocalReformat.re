@@ -177,21 +177,27 @@ let follow_comments = (~before: Zipper.t, z: Zipper.t): Zipper.t =>
    entries for comments that did not move on this edit, so an unrelated
    delimiter edit elsewhere does not drop them. */
 let follow_auto_comments = (~before_seg, z: Zipper.t) => {
-  let clamped = ref(z.clamped_comments);
+  /* A paste can clamp many comments at once. Index the saved rows once
+     for the whole edit, and only if a comment actually moves. */
+  let clamped =
+    lazy(
+      Hashtbl.create_with_key_exn(
+        (module Id.Key),
+        ~get_key=((id, _, _)) => id,
+        z.clamped_comments,
+      )
+    );
   let shift = (id, delta, text) => {
     let move = Token.shift_continuation_rows;
-    let rest =
-      List.filter(clamped^, ~f=((other, _, _)) => !Id.equal(id, other));
+    let saved = Lazy.force(clamped);
+    let prev = Hashtbl.find_and_remove(saved, id);
     if (delta < 0) {
       let shifted = move(delta, text);
-      clamped :=
-        String.equal(move(- delta, shifted), text)
-          ? rest : [(id, delta, text), ...rest];
+      if (!String.equal(move(- delta, shifted), text)) {
+        Hashtbl.set(saved, ~key=id, ~data=(id, delta, text));
+      };
       shifted;
     } else {
-      let prev =
-        List.find(clamped^, ~f=((other, _, _)) => Id.equal(id, other));
-      clamped := rest;
       switch (prev) {
       | Some((_, d, original))
           when d == - delta && String.equal(move(d, original), text) => original
@@ -201,9 +207,12 @@ let follow_auto_comments = (~before_seg, z: Zipper.t) => {
     };
   };
   let z = follow_comments_seg(~shift, ~before_seg, z);
-  {
-    ...z,
-    clamped_comments: clamped^,
+  switch (Lazy.peek(clamped)) {
+  | None => z
+  | Some(saved) => {
+      ...z,
+      clamped_comments: Hashtbl.data(saved),
+    }
   };
 };
 
