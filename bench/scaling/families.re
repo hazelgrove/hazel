@@ -1138,6 +1138,25 @@ let editor_families: list(t) = [
     probed: false,
   },
   {
+    /* Two spellings of the same type alternate in the second field.
+       The first fields should take one comparison per occurrence. */
+    name: "aliased pair demands",
+    text: n =>
+      "type T0 = Int in type T1 = Int in "
+      ++ "fun (x : ?) -> ("
+      ++ String.concat(
+           ", ",
+           List.init(n, i =>
+             Printf.sprintf("((x : (?,T%d)), %s)", i mod 2, lit(i))
+           ),
+         )
+      ++ ")",
+    edit_after: middle_lit,
+    largest: 128,
+    by_typing: false,
+    probed: false,
+  },
+  {
     /* Many holes describe the same open structure in a function. */
     name: "shared list demands",
     text: n =>

@@ -878,6 +878,33 @@ let growing_cycle = d => {
   Poly.equal(inspect(ann, "x :: x"), inspect("x :: x", ann));
 };
 
+/* Supplying the two fields separately through equal abbreviations
+   resolves every occurrence, including a repeated open field. */
+let aliased_fields = d => {
+  let first = List.hd_exn(d.types);
+  let second = List.last_exn(d.types);
+  let prefix =
+    "type T0 = " ++ second ++ " in type T1 = " ++ second ++ " in fun (x: ?)->";
+  let fields = ["(?,T0)", "(?,T1)", "(" ++ first ++ ",?)"];
+  let (_, _, expected) =
+    observe("fun (x:(" ++ first ++ "," ++ second ++ ")) -> (x,x,x)");
+  let all = types => {
+    let (m, _, actual) = observe(prefix ++ uses("x", types));
+    let holes = solutions(m);
+    List.length(holes) == 4
+    && List.is_empty(messages(m))
+    && List.for_all(holes, ~f=(a: Solver.answer) =>
+         !Typ.has_unknown(a.ty) && !List.is_empty(Lazy.force(a.sources))
+       )
+    && Typ.equal_up_to_aliases(
+         Written.ctx,
+         actual.elab_syn_ty,
+         expected.elab_syn_ty,
+       );
+  };
+  all(fields) && all(List.rev(fields));
+};
+
 /* The type, elaboration and marks of a function are independent of its clients. */
 let callers = d => {
   let source = "let f = fun (x : ?) -> " ++ uses("x", d.types) ++ " in ";
@@ -1886,6 +1913,7 @@ let tests = (
   @ law(~aims=[holes, conflicts], "omission", omission)
   @ law("a missing member preserves evidence", sibling_evidence)
   @ law("permutation", permutation)
+  @ law(~quick=1, "each aliased field", aliased_fields)
   @ law(~quick=1, "permutation with a growing cycle", growing_cycle)
   @ law("callers", callers)
   @ law("captured callers", captured_callers)

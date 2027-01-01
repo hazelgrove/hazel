@@ -121,13 +121,23 @@ type state =
   | Pending
   | Visiting
   | Done(Ctx.t, resolved);
+/* A bucket contains representatives with the same comparison key.
+   The final equality checks the positions of inference references.
+   Ordinary consistency treats them just like other unknowns. */
+type index =
+  Hashtbl.Poly.t(
+    (bool, list(Definition.key)),
+    list((list(Typ.t), demand)),
+  );
 type cell = {
   key: (Id.t, list(Grammar.type_part)),
   mutable parent: option(cell),
   mutable selects: bool,
   mutable size: int,
   mutable demands: list(demand),
-  mutable open_demands: list((Typ.t, demand)),
+  mutable index: option(index),
+  mutable open_demands: list(demand),
+  mutable closed_demands: list(demand),
   mutable seen: Id.Map.t(list(Typ.t)),
   mutable limits: Id.Map.t(Typ.t),
   mutable state,
@@ -233,27 +243,57 @@ let compare_demands = (literals, queue, a: demand, b: demand) => {
   Queue.enqueue(queue, (match_literal(a, b), match_literal(b, a)));
 };
 
-/* Named arguments can themselves give evidence. Keep applications
-   separate even if the bodies have identical syntax. */
-let has_name = Typ.somewhere(ty => !List.is_empty(Typ.names_of(ty)));
 let slot = variable(Id.invalid);
 
-/* Two demands with the same syntax apart from references, e.g. [a]
-   and [b], make the comparison link the corresponding references.
-   Comparing with one representative then reaches all of them. Keep
-   both demands and sites for the final meet and explanations. */
-let compare_open = (compare, c, d: demand) => {
-  let skeleton = Typ.replace_open((_, _) => slot, d.ty);
-  let same = ((ty, _)) => Typ.equal(skeleton, ty) && !has_name(ty);
-  switch (has_name(d.ty) ? None : List.find(c.open_demands, ~f=same)) {
+/* A name like Ti = Int gives the shape of Int. Keep applied family
+   heads as well. Their arguments can contribute evidence of their
+   own, even when the body does not use them (OPEN Q below). */
+let skeleton = (d: demand) => {
+  let applied =
+    List.filter(Typ.calls(d.ctx, d.ty), ~f=call =>
+      !List.is_empty(snd(Typ.head_and_args(call)))
+    );
+  List.map(
+    [Typ.normalize(d.ctx, d.ty), ...applied],
+    ~f=Typ.replace_open((_, _) => slot),
+  );
+};
+
+/* Compare [a] to one [b], linking corresponding references. All
+   further evidence can reach both of them through that link. Each
+   original demand remains in demands for the result and sources. */
+let compare_open = (literals, compare, c, d: demand) => {
+  let index =
+    switch (c.index) {
+    | Some(h) => h
+    | None =>
+      let h = Hashtbl.Poly.create();
+      c.index = Some(h);
+      h;
+    };
+  let forms = skeleton(d);
+  let scope = Definition.scope(d.ctx);
+  let keys =
+    List.map(forms, ~f=ty =>
+      Question.key(scope, Definition.of_typ(scope, ty))
+    );
+  let key = (Id.Set.mem(literals, d.at), keys);
+  let bucket = Hashtbl.find_multi(index, key);
+  switch (
+    List.find(bucket, ~f=((other, _)) =>
+      List.equal(Typ.equal, forms, other)
+    )
+  ) {
   | Some((_, other)) => compare(d, other)
   | None =>
-    c.open_demands = [(skeleton, d), ...c.open_demands];
-    List.iter(c.demands, ~f=compare(d));
+    Hashtbl.add_multi(index, ~key, ~data=(forms, d));
+    List.iter(c.open_demands, ~f=compare(d));
+    List.iter(c.closed_demands, ~f=compare(d));
+    c.open_demands = [d, ...c.open_demands];
   };
 };
 
-let give = (compare, c, d: demand) => {
+let give = ((literals, compare), c, d: demand) => {
   let c = find(c);
   let seen = Id.Map.find(c.seen, d.at) |> Option.value(~default=[]);
   /* Two facts from one expression can mention different references.
@@ -261,12 +301,11 @@ let give = (compare, c, d: demand) => {
   if (!List.exists(seen, ~f=Typ.equal(d.ty))) {
     c.seen = Id.Map.set(c.seen, ~key=d.at, ~data=[d.ty, ...seen]);
     if (Typ.is_open(d.ty)) {
-      compare_open(compare, c, d);
+      compare_open(literals, compare, c, d);
     } else {
       /* Closed demands never teach each other anything. */
-      List.iter(c.open_demands, ~f=((_, other)) =>
-        compare(other, d)
-      );
+      List.iter(c.open_demands, ~f=other => compare(other, d));
+      c.closed_demands = [d, ...c.closed_demands];
     };
     c.demands = [d, ...c.demands];
   };
@@ -303,7 +342,7 @@ let family_arguments = (ctx, left, right, ~record) =>
 
 let collect = (literals, selected, roots, facts) => {
   let queue = Queue.create();
-  let compare = compare_demands(literals, queue);
+  let compare = (literals, compare_demands(literals, queue));
   let table = Hashtbl.Poly.create();
   let cell = (id, path) =>
     Hashtbl.find_or_add(table, (id, path), ~default=() =>
@@ -313,7 +352,9 @@ let collect = (literals, selected, roots, facts) => {
         selects: visited(selected, id, path),
         size: 1,
         demands: [],
+        index: None,
         open_demands: [],
+        closed_demands: [],
         seen: Id.Map.empty,
         limits: Id.Map.empty,
         state: Pending,
