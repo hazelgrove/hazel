@@ -39,9 +39,14 @@ let defensive_print_stable_test = (name: string, text: string) =>
   );
 
 module Typed = {
-  let read = (text: string): option(Exp.t) =>
+  let parse = text =>
     PersistentZipper.parse_text(~source="property", ~root=Exp, text)
-    |> Option.map(~f=z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term);
+    |> Option.map(~f=z =>
+         MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp)
+       );
+
+  let read = text =>
+    Option.map(parse(text), ~f=((parsed, _)) => parsed.term);
 };
 
 let some_annotation = (~f: IdTagged.IdTag.t => bool, e: Exp.t): bool => {
@@ -325,18 +330,149 @@ let ungrouped_tokens = text =>
        }
      );
 
-/* Printing can also add separators between items and quote labels. */
-let unquote_label = Token.strip_quotes(~quote=Token.label_delim);
-let characters = (text: string): string =>
-  ungrouped_tokens(text)
-  |> List.filter(~f=token => !String.equal(token, ";"))
-  |> List.map(~f=unquote_label)
-  |> String.concat;
+/* MakeTerm.split_items gives the enclosing term the ids of the gaps
+   where flatten_mod or flatten_sig split a multihole. Other gaps, even
+   across lines, cannot acquire a separator. */
+let item_separator = (terms: TermMap.t, p: Piece.t) =>
+  switch (p) {
+  | Grout({ shape: Concave, id, _ }) =>
+    let semi = sort =>
+      Some(
+        Piece.Tile({
+          id,
+          sort,
+          form: Compound(CellJoin),
+          shards: [0],
+          children: [],
+        }),
+      );
+    switch (Id.Map.find(terms, id)) {
+    | Some(Exp({ term: Module(_), _ })) => semi(Mod)
+    | Some(Typ({ term: Sig(_), _ })) => semi(Sig)
+    /* No other term is an item list. */
+    | _ => None
+    };
+  | Grout(_)
+  | Tile(_)
+  | Secondary(_)
+  | Projector(_) => None
+  };
 
-/* The print has the characters that were typed, all of them and no others, in
-   the same order. */
-let keeps_the_text = (typed: string, print: string): bool =>
-  String.equal(characters(typed), characters(print));
+/* Completion can close a bracket and put fresh grout on the other
+   side of the newline. Locate the separator beside the same whitespace
+   or comment in the source. Within a line only the gap may be there. */
+let recovered_items = (~include_splits, terms, completed, seg: Segment.t) => {
+  let separators = ref(Id.Map.empty);
+  let collect = level => {
+    let pieces = Array.of_list(level);
+    Array.iteri(pieces, ~f=(i, p) =>
+      if (include_splits || Segment.is_item_gap(pieces, i)) {
+        Option.iter(
+          item_separator(terms, p),
+          ~f=semi => {
+            let (next, before) =
+              i
+              + 1 < Array.length(pieces)
+              && Piece.is_secondary(pieces[i + 1])
+                ? (pieces[i + 1], true)
+                : i > 0 && Piece.is_secondary(pieces[i - 1])
+                    ? (pieces[i - 1], false) : (p, true);
+            separators :=
+              Id.Map.set(
+                separators^,
+                ~key=Piece.id(next),
+                ~data=(before, semi),
+              );
+          },
+        );
+      }
+    );
+    level;
+  };
+  ignore(Segment.map_deep(collect, completed));
+  let insert = p =>
+    switch (Id.Map.find(separators^, Piece.id(p))) {
+    | Some((true, semi)) => [semi, p]
+    | Some((false, semi)) => [p, semi]
+    | None => [p]
+    };
+  Id.Map.is_empty(separators^)
+    ? seg : Segment.map_deep(List.concat_map(~f=insert), seg);
+};
+
+let unquote_label = Token.strip_quotes(~quote=Token.label_delim);
+
+/* Count a separator by the characters before it, an empty label as one, so
+   that a separator cannot cross it. A semicolon inside a quoted label or
+   string belongs to the token, never to the item list. */
+let words_and_separators = text => {
+  let (_, words, semis) =
+    List.fold(
+      ungrouped_tokens(text),
+      ~init=(0, [], []),
+      ~f=((at, words, semis), token) =>
+      switch (token) {
+      | ";" => (at, words, [at, ...semis])
+      | _ =>
+        let word = unquote_label(token);
+        (at + Int.max(1, String.length(word)), [word, ...words], semis);
+      }
+    );
+  (List.rev(words), semis);
+};
+
+/* Every written separator stays in place, even when several are adjacent. */
+let rec contains_separators = (all, required) =>
+  switch (all, required) {
+  | (_, []) => true
+  | ([], [_, ..._]) => false
+  | ([x, ...xs], [y, ...ys]) =>
+    contains_separators(xs, x == y ? ys : required)
+  };
+
+/* Ignore word boundaries except at empty labels. Keep each empty label
+   as its own group, even when two are adjacent. */
+let same_characters = (a, b) => {
+  let runs = words =>
+    words
+    |> List.group(~break=(x, y) =>
+         String.is_empty(x) || String.is_empty(y)
+       )
+    |> List.map(~f=words => String.concat(words));
+  List.equal(String.equal, runs(a), runs(b));
+};
+
+/* An added separator must stand between recovered items of the source. */
+let only_recovered = (typed, words, printed) =>
+  Option.exists(
+    Typed.parse(typed),
+    ~f=((parsed, snapshot)) => {
+      /* Expand both segments so gaps inside a fold count too. */
+      let expanded =
+        recovered_items(
+          ~include_splits=true,
+          parsed.terms,
+          Printer.invocations(snapshot.completed),
+          Printer.invocations(snapshot.source),
+        );
+      let (source, allowed) = words_and_separators(print_seg(expanded));
+      same_characters(words, source) && contains_separators(allowed, printed);
+    },
+  );
+
+let keeps = (~same, typed, print) => {
+  let (words, written) = words_and_separators(typed);
+  let (back, printed) = words_and_separators(print);
+  same(words, back)
+  && (
+    List.equal(Int.equal, written, printed)
+    || contains_separators(printed, written)
+    && only_recovered(typed, words, printed)
+  );
+};
+
+/* The print keeps the characters in order and adds only recovered separators. */
+let keeps_the_text = keeps(~same=same_characters);
 
 /* A term with each multihole replaced by its tokens, for comparing terms
    up to how a hole reads back: MakeTerm sorts and groups a hole's pieces

@@ -642,40 +642,47 @@ module rec Exp: {
       exp,
     )
   /* As MakeTerm reads the token in label position */
-  and label_of_menhir_ast = (exp: AST.exp): Language.Grammar.label_t(bool) =>
+  and label_of_menhir_ast =
+      (~error=?, exp: AST.exp): Language.Grammar.label_t(bool) =>
     switch (exp) {
     | Var(s)
     | Label(s)
     | Constructor(s, None) => IndicatedG.Label.label(s)
+    | EmptyHole => IndicatedG.Label.empty_hole()
+    /* A lone entry stands for itself. A TupLabel still converts to a tuple. */
+    | TupleExp([e]) => label_of_menhir_ast(~error?, e)
+    | IndicationExp(l) =>
+      let label = label_of_menhir_ast(~error?, l);
+      switch (label.term) {
+      /* An indication inside an ill-sorted mark stays on its contents. */
+      | MultiHole(_) when Option.is_some(error) => label
+      | Label(_)
+      | EmptyHole
+      | MultiHole(_)
+      | ExplicitNonlabel
+      | Invalid(_) => {
+          ...label,
+          annotation: true,
+        }
+      };
+    | DynamicErrorHole(inner, _) =>
+      label_of_menhir_ast(~error=Option.value(error, ~default=exp), inner)
+    /* Only a name or a hole can carry an error mark. Keep every other
+       marked form whole, converting the outermost mark just once. */
+    | _ when Option.is_some(error) =>
+      IndicatedG.Label.multi_hole([
+        Exp(of_menhir_ast(Option.value_exn(error))),
+      ])
     | ExplicitNonlabel
     | Deferral => IndicatedG.Label.explicit_non_label()
-    | EmptyHole => IndicatedG.Label.empty_hole()
     | InvalidExp(s)
     | LivelitName(s) => IndicatedG.Label.invalid(s)
-    /* A lone entry stands for itself. A TupLabel still converts to a tuple. */
-    | TupleExp([e]) => label_of_menhir_ast(e)
-    | IndicationExp(l) => {
-        ...label_of_menhir_ast(l),
-        annotation: true,
-      }
     /* a literal is one token, which MakeTerm keeps as an invalid label */
     | Atom(c) => IndicatedG.Label.invalid(Language.Atom.to_literal(c))
     | Undefined => IndicatedG.Label.invalid(Language.Token.undefined)
     | TupleExp([]) => IndicatedG.Label.invalid("()")
     | ListExp([]) => IndicatedG.Label.invalid("[]")
     | Module([]) => IndicatedG.Label.invalid("{}")
-    /* The error mark a name can carry: `x. <<y ? `DivideByZero`>>` still names
-       `y`. Under one, any other form is ill-sorted and stays whole. */
-    | DynamicErrorHole(inner, _) =>
-      let label = label_of_menhir_ast(inner);
-      switch (label.term) {
-      | Label(_)
-      | EmptyHole => label
-      | ExplicitNonlabel
-      | Invalid(_)
-      | MultiHole(_) =>
-        IndicatedG.Label.multi_hole([Exp(of_menhir_ast(exp))])
-      };
     | ParenExp(_)
     | Constructor(_, Some(_))
     | ListExp(_)
