@@ -111,6 +111,64 @@ let preceding_projector = (z: Zipper.t, a) =>
   | _ => None
   };
 
+/* Expanding a char-level selection rounds up to the smallest enclosing term
+   without skipping it to its parent or leaving partial boundaries behind.
+   Case rules are excluded because rules are not terms in term_data. */
+let expand_char_selection_fault = (z: Zipper.t, apply) =>
+  if (!Zipper.has_char_selection(z)) {
+    None;
+  } else {
+    let is_rule =
+      fun
+      | Piece.Tile({ form: Form.Compound(Rule), _ }) => true
+      | _ => false;
+    if (List.exists(z.selection.content, ~f=is_rule)) {
+      None;
+    } else {
+      let syntax = CachedSyntax.init(z);
+      switch (
+        TermData.get_root_id_using_ranges(
+          z.selection.content,
+          syntax.term_data,
+          syntax.measured,
+        )
+      ) {
+      | None => None
+      | Some(root_id) =>
+        switch (
+          Select.term(
+            ~defs_exclude_bodies=false,
+            ~case_rules=true,
+            syntax.term_data,
+            root_id,
+            Zipper.unselect(z),
+          )
+        ) {
+        | None => None
+        | Some(root_sel) =>
+          let after = apply(Action.Select(Term(Current)));
+          if (Zipper.has_char_selection(after)) {
+            Some("Select(Term(Current)): kept char selection");
+          } else if (!
+                       Poly.equal(
+                         after.selection.content,
+                         root_sel.selection.content,
+                       )) {
+            Some(
+              Printf.sprintf(
+                "Select(Term(Current)): expected %S, got %S",
+                print(root_sel.selection.content),
+                print(after.selection.content),
+              ),
+            );
+          } else {
+            None;
+          };
+        }
+      };
+    };
+  };
+
 let faults = (z: Zipper.t) => {
   let selected = !Selection.is_empty(z.selection);
   let apply = Test_RoundtripFuzz.apply_from(z);
@@ -146,6 +204,7 @@ let faults = (z: Zipper.t) => {
     };
   };
   (caret_is_in_a_token(z) ? [] : ["caret_is_in_a_token"])
+  @ Option.to_list(expand_char_selection_fault(z, apply))
   @ List.filter_map(unselecting @ keys, ~f=check);
 };
 
