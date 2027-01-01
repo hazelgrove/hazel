@@ -227,7 +227,7 @@ let refused_twice = () =>
   });
 
 let recovery_case = () =>
-  List.iter(["missing", "damaged", "backup"], ~f=damage =>
+  List.iter(["missing", "damaged", "backup", "mixed"], ~f=damage =>
     DB.run(() => {
       Work.save(Work.make(3, 2));
       DB.drain();
@@ -237,6 +237,10 @@ let recovery_case = () =>
           const key = [...disk.keys()].find(k => k.startsWith('item:') && disk.get(k).includes('let x1 ='));
           if(!key) throw Error("middle item");
           const body = disk.get(key);
+          if (kind === "mixed") {
+            disk.delete([...disk.keys()].find(k => k.startsWith('item:') && disk.get(k).includes('let x0 =')));
+            kind = "backup";
+          }
           if (kind === "missing") disk.delete(key);
           else disk.set(key, "unreadable" + (kind === "backup" ? body.slice(body.indexOf('\n')) : ''));
         })('|}
@@ -255,8 +259,9 @@ let recovery_case = () =>
         };
       List.iter(
         [
-          "let x0 = 0 in",
-          String.equal(damage, "backup") ? "let x1 = x0 + 1 in" : "¿",
+          String.equal(damage, "mixed") ? "¿" : "let x0 = 0 in",
+          String.equal(damage, "mixed") || String.equal(damage, "backup")
+            ? "let x1 = x0 + 1 in" : "¿",
           "x1 + 0",
         ],
         ~f=substring =>

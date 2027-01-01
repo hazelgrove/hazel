@@ -200,47 +200,82 @@ let load = (~store, ~root, { roster, context: encoded }) => {
     );
   }) {
   | _ =>
-    let backup =
-      try({
-        let text =
-          String.concat(
-            List.map(records, ~f=r => snd(Option.value_exn(r))),
-          );
+    let parse = text =>
+      try(
         PersistentZipper.parse_text(
           ~source="slide backup",
           ~root,
           text ++ "\n",
-        );
-      }) {
+        )
+      ) {
+      /* A decoder can raise any exception. Keep recovering the other items. */
       | _ => None
       };
+    let backup =
+      List.map(records, ~f=Option.map(~f=snd))
+      |> Option.all
+      |> Option.bind(~f=texts => parse(String.concat(texts)));
     let partial = () => {
       let last = List.length(records) - 1;
-      let whole =
-        List.concat_mapi(records, ~f=(i, raw) =>
-          try(read(raw)) {
-          | _ =>
-            let hole = Piece.mk_grout(Convex);
-            i == last
-              ? [hole]
-              : [hole, Piece.mk_tile((Compound(CellJoin), root), [])];
-          }
+      let recover = (i, text) => {
+        /* A slice ending in in or ; needs a following expression.
+           Give it a temporary hole and keep only the original slice. */
+        let suffix = i == last ? "" : MarkerParse.default_implicit_hole;
+        Option.bind(
+          parse(text ++ suffix),
+          ~f=z => {
+            let seg = Zipper.zip(z);
+            let body =
+              if (i == last) {
+                Some(seg);
+              } else {
+                switch (Segment.top_items(seg)) {
+                | [body, [Piece.Grout(_)]] => Some(body)
+                /* No other partition isolates the temporary expression. */
+                | _ => None
+                };
+              };
+            Option.map(body, ~f=body => (body, z.refractors.manuals));
+          },
         );
-      /* The old path and selection may no longer make sense. */
-      let z = Zipper.unzip(~direction=Left, whole);
-      try({
-        let (old, _, _, _) = context();
-        let ids = Hash_set.of_list((module Id.Key), Segment.IDs.all(whole));
-        Zipper.update_manuals(
-          _ =>
-            List.filter(old.refractors.manuals, ~f=((id, _)) =>
-              Hash_set.mem(ids, id)
-            ),
-          z,
-        );
-      }) {
-      | _ => z
       };
+      let (slices, pins) =
+        List.mapi(records, ~f=(i, raw) =>
+          try((read(raw), [])) {
+          /* Any exception decoding the pieces leaves only this item's text. */
+          | _ =>
+            switch (Option.bind(raw, ~f=((_, text)) => recover(i, text))) {
+            | Some(recovered) => recovered
+            | None =>
+              let hole = Piece.mk_grout(Convex);
+              (
+                i == last
+                  ? [hole]
+                  : [hole, Piece.mk_tile((Compound(CellJoin), root), [])],
+                [],
+              );
+            }
+          }
+        )
+        |> List.unzip;
+      /* The old path and selection may no longer make sense. */
+      let whole = List.concat(slices);
+      let old_pins =
+        try({
+          let (old, _, _, _) = context();
+          old.refractors.manuals;
+        }) {
+        /* Even an undecodable context leaves the recovered pins usable. */
+        | _ => []
+        };
+      let ids = Hash_set.of_list((module Id.Key), Segment.IDs.all(whole));
+      Zipper.update_manuals(
+        _ =>
+          List.filter(old_pins @ List.concat(pins), ~f=((id, _)) =>
+            Hash_set.mem(ids, id)
+          ),
+        Zipper.unzip(~direction=Left, whole),
+      );
     };
     (Option.value_or_thunk(backup, ~default=partial), None);
   };
