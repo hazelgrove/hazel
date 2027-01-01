@@ -18,6 +18,7 @@ let ty_subst_many: (~into_closures: bool, list(Typ.t), list(TPat.t), t) => t;
    each from a `TypTuple` of matching length, or `tau` itself for a single
    binder; on an arity mismatch the binders are taken at unknown. */
 let type_args: (TPat.t, Typ.t) => (list(TPat.t), list(Typ.t));
+let instantiate_type: (TPat.t, Typ.t, Typ.t) => Typ.t;
 let constructor_type: t => option(Typ.t);
 /* on_group receives the size of each group whose common type is computed. */
 let ty_comparable: (~on_group: int => unit=?, t, t) => bool;

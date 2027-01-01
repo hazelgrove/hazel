@@ -835,8 +835,7 @@ module Transition = (EV: EV_MODE) => {
           | _ => generated(TypAp(ctor, tau))
           };
         let cast = ((tp, body), value) => {
-          let (binders, args) = DHExp.type_args(tp, tau);
-          let ty = Typ.subst_many(args, binders, body);
+          let ty = DHExp.instantiate_type(tp, tau, body);
           Ascriptions.transition_multiple(generated(Asc(value, ty)));
         };
         Step({
@@ -853,12 +852,11 @@ module Transition = (EV: EV_MODE) => {
            enclosing `TypAp`'s id (`rewrap`, not `fresh`) so probes on
            constructors (both implicit `None` and explicit `None@<Int>`)
            preserve their identity through specialization. */
-        let (binders, args) = DHExp.type_args(tpat, tau);
         Step({
           expr:
             Constructor(
               name,
-              Some(Some(Typ.subst_many(args, binders, body))),
+              Some(Some(DHExp.instantiate_type(tpat, tau, body))),
             )
             |> rewrap
             |> specialize(d'),
@@ -866,7 +864,7 @@ module Transition = (EV: EV_MODE) => {
           kind: typ_fun_ap(tpat),
           is_value: true,
           at: None,
-        });
+        })
       /* Only a polymorphic constructor is specialized in place; anything else
          must be a type function, which the unboxing below checks. */
       | (None, _) =>
