@@ -616,6 +616,22 @@ let restore_probe = (body, key, ()) => {
   check_saved(restored);
 };
 
+/* The two operands beside the selection meet only until paste fills the cut. */
+let paste_over_cut = () => {
+  let text = "^^probe(1)+a##+bc";
+  List.iter(
+    [(3, 7), (7, 3)],
+    ~f=((a, b)) => {
+      let z = select(text, (0, a), (0, b));
+      let clip = Test_Editing.copy_selection(z);
+      check(string, "part of the last word", "##+b", clip);
+      let restored = perform(z, [Paste(clip)]);
+      same(text, restored);
+      check_probes("neighbouring probe", probes(load(text)), restored);
+    },
+  );
+};
+
 let tabs = () => {
   let z = perform(load("#\t1#"), [Move(Start), del]);
   same(" 1#", z);
@@ -1269,6 +1285,10 @@ let tests = (
     run("a key with a hash in it closes a comment", hash_in_a_key),
     run("a bracket before a combining mark", bracket_before_a_mark),
     run("pairing uses only the current text", after_delete),
+    run(
+      "paste a hash over a partial selection beside a probe",
+      paste_over_cut,
+    ),
     run("a comment at either side and a selected delimiter", edges),
   ]
   @ law("Loading and paste continue an open comment", pastes)
