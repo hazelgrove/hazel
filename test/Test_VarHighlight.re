@@ -1552,7 +1552,9 @@ module Definition = {
     const code = {parentElement:box};
     let token = null;
     const marks = new Set();
-    return {firstChild:box, hit:() => ({closest:() => token}),
+    return {firstChild:box, target:{closest:() => token},
+      // A fresh hit test need not find the element that received the event.
+      hit:() => null,
       marked() {
         if (marks.size > 1 || (marks.size && !marks.has(token)))
           throw Error("mark on a different token");
@@ -1599,6 +1601,7 @@ module Definition = {
     };
     let primary_fields = (~buttons, pixel: pixel) => [
       ("currentTarget", target),
+      ("target", Js.Unsafe.get(target, "target")),
       ("clientX", Js.Unsafe.inject(pixel.x)),
       ("clientY", Js.Unsafe.inject(pixel.y)),
       ("button", Js.Unsafe.inject(0)),
@@ -1674,7 +1677,7 @@ module Definition = {
     let FontMetrics.{ col_width, row_height } = globals.live.font_metrics;
     let edge = (p: Util.Point.t, offset) => {
       x: Float.of_int(p.col) *. col_width +. offset,
-      y: (Float.of_int(p.row) +. 0.5) *. row_height,
+      y: (Float.of_int(p.row) +. 0.5) *. row_height +. 0.5,
     };
     let halves =
       if (m.origin.row == m.last.row) {
@@ -1688,7 +1691,13 @@ module Definition = {
         cell_halves(m.origin.row, m.origin.col)
         @ (m.last.col > 0 ? cell_halves(m.last.row, m.last.col - 1) : []);
       };
-    [edge(m.origin, 0.), edge(m.last, 1.), ...halves];
+    [
+      edge(m.origin, 0.5),
+      edge(m.last, -0.5),
+      edge(m.origin, 0.),
+      edge(m.last, 1.),
+      ...halves,
+    ];
   };
 
   /* Every laid-out single-shard token with its tile, text and span. */

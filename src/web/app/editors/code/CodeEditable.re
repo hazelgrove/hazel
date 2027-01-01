@@ -517,18 +517,16 @@ module View = {
      code changes. Keep only its viewport coordinates between renders. */
   module DefinitionHover = {
     type element = Js.t(Dom_html.element);
-    let mouse = ref(Point.zero);
+    let mouse = ref(None);
 
-    let hit_token = (editor: element, loc: Point.t) => {
+    /* Chromium rounds mousemove coordinates but preserves pointermove's
+       fractional pixels. Only a later render needs to hit-test again. */
+    let remember = (evt: Js.t(Dom_html.pointerEvent)) =>
+      mouse := Some((evt##.clientX, evt##.clientY));
+
+    let hit_token = (editor: element, target: Js.opt(element)) => {
       open OptUtil.Syntax;
-      let pixel = n => Js.float(float_of_int(n));
-      let* hit =
-        Js.Opt.to_option(
-          Dom_html.document##elementFromPoint(
-            pixel(loc.col),
-            pixel(loc.row),
-          ),
-        );
+      let* hit = Js.Opt.to_option(target);
       /* The container already has :hover on keydown. A result token
          only becomes a pointer target with the key down, so the browser
          may not give it :hover until the mouse moves again. */
@@ -548,9 +546,9 @@ module View = {
 
     /* A pixel on a token edge can round into its neighbour. The first
        fragment gives the start even for a multiline label. */
-    let token_at = (~font_metrics, editor, loc) => {
+    let token_at = (~font_metrics, editor, target) => {
       open OptUtil.Syntax;
-      let* (container, token) = hit_token(editor, loc);
+      let* (container, token) = hit_token(editor, target);
       let* rect = Js.Opt.to_option(token##getClientRects##item(0));
       let start =
         FontMetrics.get_goal(
@@ -568,7 +566,7 @@ module View = {
     };
 
     type preview = {
-      refresh: element => unit,
+      refresh: (element, Js.opt(element)) => unit,
       clear: unit => unit,
     };
 
@@ -593,10 +591,10 @@ module View = {
           ~cache_size_bound=1,
           can_jump,
         );
-      let refresh = editor =>
+      let refresh = (editor, target) =>
         mark(
           Option.bind(
-            token_at(~font_metrics, editor, mouse^), ~f=((token, start)) =>
+            token_at(~font_metrics, editor, target), ~f=((token, start)) =>
             Option.some_if(resolves(start), token)
           ),
         );
@@ -620,7 +618,14 @@ module View = {
         };
         let schedule = (input, editor) =>
           Dom_html.window##requestAnimationFrame(
-            Js.wrap_callback(_ => input.refresh(editor)),
+            Js.wrap_callback(_ =>
+              Option.iter(mouse^, ~f=((x, y)) =>
+                input.refresh(
+                  editor,
+                  Dom_html.document##elementFromPoint(x, y),
+                )
+              )
+            ),
           );
         let init = (input, editor) => ref(schedule(input, editor));
         let on_mount = `Do_nothing;
@@ -634,12 +639,12 @@ module View = {
         };
       });
 
-    let track = (preview, pointer: Pointer.Event.t) => {
-      mouse := pointer.loc;
+    let show = (preview, evt: Js.t(Dom_html.mouseEvent)) =>
       Option.iter(preview, ~f=p =>
-        Js.Opt.iter(pointer.current_target, p.refresh)
+        Js.Opt.iter(evt##.currentTarget, editor =>
+          p.refresh(editor, evt##.target)
+        )
       );
-    };
   };
 
   module PointerCapture = {
@@ -1185,14 +1190,14 @@ module View = {
         e.loc,
       );
     let loc = e => fst(loc_and_side(e));
-    let definition_at = (e: Pointer.Event.t) => {
+    let definition_at = (e: Pointer.Event.t, target) => {
       open OptUtil.Syntax;
       let* editor = Js.Opt.to_option(e.current_target);
       let* (_, start) =
         DefinitionHover.token_at(
           ~font_metrics=globals.live.font_metrics,
           editor,
-          e.loc,
+          target,
         );
       Update.definition_target(model, start);
     };
@@ -1240,7 +1245,7 @@ module View = {
       };
     };
 
-    let move_or_select = (mouse: Pointer.Event.t, pointer_id: int) =>
+    let move_or_select = (mouse: Pointer.Event.t, pointer_id: int, target) =>
       switch (mouse) {
       | { button: Left, shift: Down, _ } =>
         /* Shift+click extends (or starts) a selection and arms a
@@ -1263,7 +1268,7 @@ module View = {
           when
             Keyboard.primary_modifier(sys, ~meta, ~ctrl) == Pointer.Event.Down =>
         let action =
-          switch (definition_at(mouse)) {
+          switch (definition_at(mouse, target)) {
           | Some(jump) => jump
           | None => Move(Point(loc(mouse), None))
           };
@@ -1476,9 +1481,14 @@ module View = {
           | _ => Effect.Ignore
           }
         ),
-        Attr.on_pointerdown_js_of_ocaml(evt =>
-          move_or_select(Pointer.Event.mk(evt), Pointer.Event.id_of(evt))
-        ),
+        Attr.on_pointerdown_js_of_ocaml(evt => {
+          DefinitionHover.remember(evt);
+          move_or_select(
+            Pointer.Event.mk(evt),
+            Pointer.Event.id_of(evt),
+            evt##.target,
+          );
+        }),
         Attr.on_pointerup_js_of_ocaml(evt =>
           toggle_button(Pointer.Event.mk(evt), Pointer.Event.id_of(evt))
         ),
@@ -1495,15 +1505,18 @@ module View = {
               Effect.Ignore;
             }),
             Attr.on_mouseover_js_of_ocaml(evt => {
-              DefinitionHover.track(preview, Pointer.Event.mk(evt));
+              DefinitionHover.show(preview, evt);
               Effect.Ignore;
             }),
           ])
         },
+        Attr.on_pointermove_js_of_ocaml(evt => {
+          DefinitionHover.remember(evt);
+          Effect.Ignore;
+        }),
         Attr.on_mousemove_js_of_ocaml(evt => {
-          let pointer = Pointer.Event.mk(evt);
-          DefinitionHover.track(preview, pointer);
-          drag_select_or_hover(pointer);
+          DefinitionHover.show(preview, evt);
+          drag_select_or_hover(Pointer.Event.mk(evt));
         }),
       ],
       display_line_numbers
