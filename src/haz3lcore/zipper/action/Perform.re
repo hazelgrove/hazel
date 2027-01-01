@@ -7,8 +7,13 @@ type state = {
   col_target: option(int),
 };
 
-/* Only a deletion can pass an identity to the new hole at the caret. */
-let edited = z => (z, None);
+/* What settling and layout still need from the edit. */
+type edit_origin =
+  | Ordinary
+  | Deletion(option(Id.t))
+  | CachedPaste(Segment.t);
+
+let edited = z => (z, Ordinary);
 let ok = z => Ok(edited(z));
 let return = (error: Action.Failure.t, z: option(Zipper.t)) =>
   switch (z) {
@@ -292,12 +297,13 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
  * Indentation.re: PrettySegment depends on Indentation, and Zipper's
  * dependency cone reaches PrettySegment through ProbeProj. */
 let reindent_zipper = (~root=Sort.Exp, z: Zipper.t): Zipper.t => {
-  let indent_map = Indentation.level_map(~root, Zipper.unselect_and_zip(z));
+  let before = Zipper.unselect_and_zip(z);
+  let indent_map = Indentation.level_map(~root, before);
   ZipperBase.MapSegment.go(
     Indentation.fix_indentation_in_segment(indent_map),
     z,
   )
-  |> LocalReformat.follow_comments(~before=z);
+  |> LocalReformat.follow_comments(~before);
 };
 
 /* When formatting replaces the whitespace separating the caret from a
@@ -433,11 +439,12 @@ let act =
       a: Action.t,
       { zipper: z, col_target }: state,
     )
-    : Action.Result.t((Zipper.t, option(Id.t))) => {
+    : Action.Result.t((Zipper.t, edit_origin)) => {
   /* Count the same automatic spaces that Enter put before a closing brace. */
   let new_member = settings.auto_reindent;
   let destruct = d =>
     Destruct.go(~program, ~new_member, d, z, ~root)
+    |> Option.map(~f=((z, id)) => (z, Deletion(id)))
     |> Result.of_option(~error=Action.Failure.Cant_destruct);
   switch (a) {
   | Introduce =>
@@ -465,7 +472,7 @@ let act =
   | Paste(clipboard) =>
     let clipboard = Unicode.nfc_outside_strings(clipboard);
     switch (Parser.try_segment_paste(clipboard, z, ~root)) {
-    | Some(z) => ok(z)
+    | Some((z, segment)) => Ok((z, CachedPaste(segment)))
     | None =>
       /* console-visible paste telemetry (dev): which parser ran and why */
       let n = string_of_int(String.length(clipboard)) ++ " chars";
@@ -889,21 +896,29 @@ let act =
 /* The indentation to give what `a` completed or put in, from what the code is
    before. That changes only whitespace, in which no form or sort can change. */
 let reformat =
-    (~root, ~settings: Language.CoreSettings.t, a: Action.t, z: Zipper.t)
+    (
+      ~root,
+      ~origin,
+      ~settings: Language.CoreSettings.t,
+      a: Action.t,
+      z: Zipper.t,
+    )
     : (Zipper.t => Zipper.t) => {
   let pieces_before = () =>
     LocalReformat.snapshot_pieces(~enabled=settings.auto_reindent, z);
   /* Any edit can complete a form, a deletion too: removing junk between split
      shards lets them come together. */
-  let completed = () =>
+  let completed = (~before_pieces=None, ()) =>
     LocalReformat.go(
+      ~before_pieces,
       ~root,
       ~before=LocalReformat.snapshot(~enabled=settings.auto_reindent, z),
     );
   /* Check leading delimiters once, after the edit has settled. This
      also handles completion reformatting, sharing its indentation map. */
-  let delimiters = edit =>
+  let delimiters = (~before_pieces=None, edit) =>
     LeadingDelimiter.after_edit(
+      ~before_pieces,
       ~root,
       ~enabled=settings.auto_reindent,
       ~edit,
@@ -928,31 +943,22 @@ let reformat =
   /* pasted material carries its source indentation (the region trigger
      re-indents the pasted lines themselves) */
   | Paste(clipboard) =>
-    let completed = delimiters(Paste);
     let before_pieces = pieces_before();
-    let comment_pieces =
-      LocalReformat.snapshot_pieces(
-        ~enabled=
-          String.contains(clipboard, '#')
-          && String.contains(clipboard, '\n')
-          && Zipper.equal_caret(z.caret, Outer),
-        z,
-      );
-    (
-      z =>
-        z
-        |> LocalReformat.follow_pasted_comments(
-             ~before_pieces=comment_pieces,
-           )
-        |> completed
-        |> LocalReformat.go_region(~root, ~before_pieces)
-    );
-  /* agent edits funnel pasted code through introduce with indentation
-     stripped; re-indent new lines like user Paste */
-  | Structural(_) =>
-    let completed = completed();
-    let before_pieces = pieces_before();
-    (z => z |> completed |> LocalReformat.go_region(~root, ~before_pieces));
+    let comments =
+      String.contains(clipboard, '#')
+      && String.contains(clipboard, '\n')
+      && Zipper.equal_caret(z.caret, Outer)
+        ? switch (origin) {
+          /* A copied hole already occupied one display column when
+             Printer.copied aligned the comment on the clipboard. */
+          | CachedPaste(before) => LocalReformat.follow_comments(~before)
+          | Ordinary
+          | Deletion(_) => LocalReformat.follow_pasted_comments(~before=z)
+          }
+        : Fn.id;
+    let completed = delimiters(~before_pieces, Paste);
+    (z => z |> comments |> completed);
+  | Structural(_) => completed(~before_pieces=pieces_before(), ())
   | Introduce
   | Reparse
   | Copy
@@ -1325,7 +1331,6 @@ let go =
       Option.is_some(scope) && token_edit(a, z)
         ? (None, root, syntax, state.zipper) : (scope, sort, layout, z);
     let program = Option.is_some(scope) ? state.zipper : z;
-    let reformat = reformat(~root, ~settings, a, program);
     /* The offered separator leaves the caret immediately before it,
        ready for the body. Only a single delimiter needs a target search. */
     let completion =
@@ -1347,7 +1352,14 @@ let go =
         zipper: z,
       },
     )
-    |> Result.map(~f=((changed, grout_id)) =>
+    |> Result.map(~f=((changed, origin)) => {
+         let grout_id =
+           switch (origin) {
+           | Deletion(id) => id
+           | Ordinary
+           | CachedPaste(_) => None
+           };
+
          restore(~syntax, scope, a, state.zipper, changed)
          |> settle(
               ~neighbours=Option.exists(scope, ~f=s => s.neighbours),
@@ -1357,7 +1369,7 @@ let go =
               ~root,
               a,
             )
-         |> reformat
+         |> reformat(~root, ~settings, ~origin, a, program)
          |> prune_comments(a)
          |> (
            switch (completion) {
@@ -1372,7 +1384,7 @@ let go =
            | Some((_, _, _, Some(_)))
            | None => Fn.id
            }
-         )
-       );
+         );
+       });
   };
 };

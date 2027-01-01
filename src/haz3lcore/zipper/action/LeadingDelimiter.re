@@ -109,6 +109,7 @@ let after_edit =
       ~root: Sort.t,
       ~enabled: bool,
       ~edit: edit,
+      ~before_pieces=None,
       ~before: Zipper.t,
       z: Zipper.t,
     )
@@ -175,24 +176,17 @@ let after_edit =
           full,
         )
       );
-    let updated =
-      LocalReformat.go_with_seg(
-        ~root,
-        ~before=LocalReformat.snapshot_seg(~enabled, before),
-        ~full,
-        ~levels,
-        z,
+    let leading =
+      Id.Map.filter_mapi(changed, ~f=(~key as lb, ~data as _) =>
+        Id.Map.find(Lazy.force(levels), lb)
       );
-    if (Id.Map.is_empty(changed)) {
-      phys_equal(updated, z)
-        ? z : LocalReformat.follow_auto_comments(~before_seg=full, updated);
-    } else {
-      let targets =
-        Id.Map.filter_mapi(changed, ~f=(~key as lb, ~data as _) =>
-          Id.Map.find(Lazy.force(levels), lb)
-        );
-      LocalReformat.set_lb_indents(targets, updated)
-      |> LocalReformat.follow_auto_comments(~before_seg=full);
-    };
+    LocalReformat.go_with_seg(
+      ~before=LocalReformat.snapshot_seg(~enabled, before),
+      ~before_pieces,
+      ~leading,
+      ~full,
+      ~levels,
+      z,
+    );
   };
 };

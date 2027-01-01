@@ -5,5 +5,12 @@ type edit =
   | Completion;
 
 let after_edit:
-  (~root: Sort.t, ~enabled: bool, ~edit: edit, ~before: Zipper.t, Zipper.t) =>
+  (
+    ~root: Sort.t,
+    ~enabled: bool,
+    ~edit: edit,
+    ~before_pieces: option(Id.Map.t(unit))=?,
+    ~before: Zipper.t,
+    Zipper.t
+  ) =>
   Zipper.t;

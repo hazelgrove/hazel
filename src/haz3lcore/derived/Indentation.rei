@@ -28,9 +28,9 @@ let level_of:
     Segment.t
   ) =>
   int;
-/* Column of each multiline comment's opening `#` */
+/* For a paste, measure each comment from the original prefix, in clipboard columns. */
 let comment_columns:
-  (~restart: Tile.piece => bool=?, Segment.t) => Id.Map.t(int);
+  (~paste: (Segment.t, Tile.piece => bool)=?, Segment.t) => Id.Map.t(int);
 /* New text for each multiline comment whose `#` sits at a different
    column than in `before`. Later rows see earlier comments already moved,
    so a comment opening on another's continuation row moves with it. */
