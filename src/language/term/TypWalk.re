@@ -235,7 +235,22 @@ let map_value_path = (~written=false, ~in_type=Fn.id, f, path) => {
     | Prod(_)
     | TypTuple(_)
     | TypParamAp(_) => map_parts(go, p)
-    | _ => p
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | Deferral
+    | TypeMember(_)
+    | Var(_)
+    | Sig(_)
+    | List(_)
+    | Rec(_)
+    | Poly(_)
+    | TypAbs(_)
+    | ProdExtension(_)
+    | Arrow(_)
+    | Sum(_)
+    | Path(Literal(_) | This | Hidden(_)) => p
     };
   };
   go(path);
