@@ -73,6 +73,8 @@ let failed_casts = (name, programs) =>
           false,
           switch (DHExp.strip_ascriptions(result).term) {
           | Tuple(es) => Option.is_some(TupleEntry.find("a", es))
+          /* Only an outer tuple can be the inserted wrapper.
+             A field inside a blocked operation does not count. */
           | _ => false
           },
         );
