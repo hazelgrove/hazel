@@ -233,9 +233,10 @@ let gen_tyvar =
     ),
   );
 
+let gen_atom = QCheck.Gen.oneof_list([(Int: Atom.cls), Bool]);
 let gen_entry: QCheck.Gen.t(Ctx.entry) =
   QCheck.Gen.(
-    let atom = oneof_list([(Int: Atom.cls), Bool]) >|= Typ.fresh_atom;
+    let atom = gen_atom >|= Typ.fresh_atom;
     /* Values that may be modules and values that are not. */
     let typ = oneof([atom, return(Typ.fresh(Unknown(Internal)))]);
     let var = (name, typ): Ctx.var_entry => {
@@ -557,14 +558,14 @@ let random_ctxs =
 
 /* --- Ctx.added_bindings: what was put in front of a ctx --- */
 
-let var_entry = (name): Ctx.var_entry => {
+let var_entry = (~atom=(Int: Atom.cls), name): Ctx.var_entry => {
   name: TyVar.of_written(name),
   id: Id.mk(),
-  typ: Typ.fresh_atom(Int),
+  typ: Typ.fresh_atom(atom),
   custom_statics: None,
   known: Known.nothing,
 };
-let var = name => Ctx.VarEntry(var_entry(name));
+let var = (~atom=?, name) => Ctx.VarEntry(var_entry(~atom?, name));
 
 let check_added = (what, expected, ~after, ~before) =>
   check(

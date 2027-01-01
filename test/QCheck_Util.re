@@ -278,6 +278,49 @@ let core_typs = (menhir_arb: arbitrary(AST.typ)): arbitrary(Typ.t) =>
   )
   |> set_print(show_core_typ);
 
+/* The Menhir AST cannot put a projector around a type. Let a law draw
+   such an annotation (bare or parenthesized) while keeping both of the
+   original shrinkers. */
+let with_folded_type = (~ratio, types, expressions) =>
+  map(
+    ~rev=
+      (e: Exp.t) =>
+        switch (e.term) {
+        | Asc(body, ty) =>
+          let (wrapped, inner) =
+            switch (Typ.written_term(ty)) {
+            | Parens(inner) => (true, inner)
+            | _ => (false, ty)
+            };
+          switch (Typ.written_term(inner)) {
+          | Projector({ kind: Fold, _ }, typ) => (
+              body,
+              Some((wrapped, typ)),
+            )
+          | _ => (e, None)
+          };
+        /* Any other expression carries no folded-type annotation added here. */
+        | _ => (e, None)
+        },
+    fun
+    | (e, None) => e
+    | (e, Some((wrapped, ty))) => {
+        let folded =
+          Typ.fresh(
+            Projector(
+              {
+                kind: Fold,
+                model: "",
+              },
+              ty,
+            ),
+          );
+        Exp.fresh(Asc(e, wrapped ? Typ.fresh(Parens(folded)) : folded));
+      },
+    pair(expressions, option(~ratio, pair(bool, types))),
+  )
+  |> set_print(show_core_exp);
+
 let arb_typ_full = (~size=?, ~fuel=?, ()) =>
   core_typs(AST.arb_typ_full(~size?, ~fuel?, ()));
 

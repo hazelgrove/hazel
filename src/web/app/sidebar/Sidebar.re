@@ -377,7 +377,7 @@ let view =
               ~explainThisModel,
               {
                 cursor: cursor.info,
-                indicated: Cursor.indicated_id(cursor),
+                indicated: cursor.indicated_piece,
                 projector: Cursor.indicated_projector(cursor),
                 deduction: derivation_info,
               },

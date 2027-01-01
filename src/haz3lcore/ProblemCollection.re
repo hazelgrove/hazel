@@ -260,12 +260,9 @@ let collect_category =
 
 /* ---------- Convenience: all problems ---------- */
 
-let categories = [Syntax, Hole, Static, Runtime, Warning];
-
 [@for_tests]
 let collect_all_problems = (ctx: problem_context): list(problem) => {
-  categories
-  @ [Projector]
+  all_of_problem_category
   |> List.concat_map(~f=cat => collect_category(ctx, cat) |> Sequence.to_list);
 };
 
@@ -378,7 +375,7 @@ let prepare = (~display_warnings, inputs) => {
   let group = (input: editor_group_input) => {
     let sources = List.map(input.sources, ~f=claim);
     let by_category =
-      List.map(categories, ~f=cat =>
+      List.map(all_of_problem_category, ~f=cat =>
         (cat, List.map(sources, ~f=take => take(cat)))
       );
     let counts =
@@ -402,7 +399,7 @@ let prepare = (~display_warnings, inputs) => {
   };
   let groups = List.map(inputs, ~f=group);
   let counts =
-    List.map(categories, ~f=cat =>
+    List.map(all_of_problem_category, ~f=cat =>
       (
         cat,
         List.sum((module Int), groups, ~f=((counts, _)) =>

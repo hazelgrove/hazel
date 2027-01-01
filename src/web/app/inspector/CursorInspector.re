@@ -2144,7 +2144,7 @@ let view =
     dynamics == None ? div_empty : bar_view([]);
   } else {
     switch (info) {
-    | None => err_view("Whitespace or Comment")
+    | None => err_view(Cursor.syntax_label(cursor.indicated_piece))
     | Some(ci) =>
       bar_view([
         inspector_view(

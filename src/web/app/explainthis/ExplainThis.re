@@ -626,10 +626,6 @@ type doc = {
   options: list((ExplainThisForm.form_id, Segment.t)),
   explanation: string,
   colorings: list((Id.t, Id.t)),
-  /* DeferredAp alone hand-builds its color map instead of deriving it from the
-     explanation's links; every other branch leaves this None. The captions continue
-     from this map when present. */
-  color_map: option(ColorSteps.t),
 };
 
 type decision =
@@ -947,7 +943,6 @@ let decide_code =
         options,
         explanation: explanation_msg,
         colorings,
-        color_map: None,
       });
     };
   };
@@ -1535,46 +1530,15 @@ let decide_code =
             ),
           )
         | None =>
-          let args = List.map(~f=TupleEntry.value, args);
-          let x_id = IdTagged.rep_id(x);
-          /* Each link jumps to the first argument of its kind. Only
-             deferrals are guaranteed to be present. */
-          let (deferred, supplied) =
-            List.partition_tf(args, ~f=Exp.is_deferral);
-          let supplied_id =
-            List.hd(supplied) |> Option.map(~f=IdTagged.rep_id);
-          let deferred_id = IdTagged.rep_id(List.hd_exn(deferred));
-          /* Each nonempty group contributes one link, in prose order.
-             Show all also colors the other arguments in the group. */
-          let color_map =
-            List.fold(
-              [[x], supplied, deferred],
-              ~init=ColorSteps.empty,
-              ~f=(colors, group) =>
-              switch (group) {
-              | [] => colors
-              | [first, ...rest] =>
-                let (color, (mapping, next)) =
-                  ColorSteps.get_color(IdTagged.rep_id(first), colors);
-                let mapping =
-                  List.fold(rest, ~init=mapping, ~f=(map, arg) =>
-                    Id.Map.set(map, ~key=IdTagged.rep_id(arg), ~data=color)
-                  );
-                (mapping, next);
-              }
+          let slots =
+            List.map(
+              args,
+              ~f=entry => {
+                let arg = TupleEntry.value(entry);
+                (Exp.rep_id(arg), Exp.is_deferral(arg));
+              },
             );
-          switch (
-            get_message(
-              AppExp.deferredaps(~x_id, ~supplied_id, ~deferred_id),
-            )
-          ) {
-          | Doc(doc) =>
-            Doc({
-              ...doc,
-              color_map: Some(color_map),
-            })
-          | other => other
-          };
+          get_message(AppExp.deferredaps(~x_id=Exp.rep_id(x), ~slots));
         }
       | If(cond, then_, else_) =>
         let cond_id = IdTagged.rep_id(cond);
@@ -1828,6 +1792,8 @@ let decide_code =
     let rec visible_type = typ =>
       switch (Typ.written_term(typ)) {
       | Parens(inner) => visible_type(inner)
+      | Projector({ kind, _ }, inner) when ProjectorKind.is_refractor(kind) =>
+        visible_type(inner)
       | _ => typ
       };
     let typ =
@@ -2125,16 +2091,11 @@ let view_doc =
       ),
       [],
     )
-  | Doc({ group, form, options, explanation, colorings, color_map: override }) =>
+  | Doc({ group, form, options, explanation, colorings }) =>
     let (explanation, color_map) =
       mk_explanation(~globals, ~inject, group.id, form.id, explanation, docs);
     let (color_map, examples) =
-      translate_examples(
-        ~globals,
-        ~inject,
-        Option.value(override, ~default=color_map),
-        form.examples,
-      );
+      translate_examples(~globals, ~inject, color_map, form.examples);
     let syntactic_form_view =
       switch (form.id, colorings, form.expandable_id) {
       /* The standalone pattern already has its sort. Reparsing it as
@@ -2219,12 +2180,9 @@ let color_map_of = (~globals: Globals.t, decision: decision): ColorSteps.t =>
   | DrvSyntax(_)
   | Projected(_) => ColorSteps.empty
   | Markdown(msg) => snd(mk_translation(~globals, ~inject=_ => (), msg))
-  | Doc({ form, explanation, color_map, _ }) =>
+  | Doc({ form, explanation, _ }) =>
     let inject = _ => ();
-    let initial =
-      Option.value_or_thunk(color_map, ~default=() =>
-        snd(mk_translation(~globals, ~inject, explanation))
-      );
+    let initial = snd(mk_translation(~globals, ~inject, explanation));
     fst(translate_examples(~globals, ~inject, initial, form.examples));
   };
 
@@ -2256,7 +2214,7 @@ let get_color_map =
 type info = {
   cursor: option(Statics.Info.t),
   /* The indicated tile, which picks a labeled entry out of its tuple */
-  indicated: option(Id.t),
+  indicated: option(Piece.t),
   /* The projector that the caret is on */
   projector: option(Base.projector),
   deduction: info_deduction,
@@ -2294,12 +2252,20 @@ let view =
   // This gets the info from the infomap before singleton autolabelling
   let info_cursor = Option.map(~f=Info.pre_labeled_info, info.cursor);
   let decision =
-    decide(
-      ~docs=explainThisModel,
-      ~indicated=info.indicated,
-      ~projector=info.projector,
+    switch (
+      decide(
+        ~docs=explainThisModel,
+        ~indicated=Option.map(info.indicated, ~f=Piece.id),
+        ~projector=info.projector,
+        info_cursor,
+      ),
       info_cursor,
-    );
+      info.indicated,
+    ) {
+    | (NoDoc, None, Some(Grout(_) | Projector(_) | Tile(_))) =>
+      Prose("No type information is available for this piece.")
+    | (answer, _, _) => answer
+    };
   let (syn_form, (explanation, _), example) =
     view_doc(
       ~globals,
@@ -2346,7 +2312,8 @@ let view =
               Some(info),
             ) =>
             Info.cls_label(info)
-          | (NoDoc | Prose(_) | Markdown(_) | DrvSyntax(_) | Doc(_), None) => "Whitespace or Comment"
+          | (NoDoc | Prose(_) | Markdown(_) | DrvSyntax(_) | Doc(_), None) =>
+            Cursor.syntax_label(info.indicated)
           },
         syn_form @ explanation,
       ),

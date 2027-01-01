@@ -376,14 +376,11 @@ let sidebar = (e: editor, z: Zipper.t): string => {
     ~signal=_ => Ui_effect.Ignore,
     ~tutorial_reference=None,
   )
-  |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
-  |> Test_CursorInspector.inspector_text;
+  |> Test_ExplainThis.words_of;
 };
 
 let inspector = (~globals=globals, cursor): string =>
-  Web.CursorInspector.view(~globals, cursor)
-  |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
-  |> Test_CursorInspector.inspector_text;
+  Web.CursorInspector.view(~globals, cursor) |> Test_ExplainThis.words_of;
 
 let check_shows = (what: string, shown: string, part: string) =>
   check(

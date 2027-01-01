@@ -343,13 +343,7 @@ let inspector_node =
   |> H.unsafe_convert_exn;
 };
 
-let inspector_text = node => {
-  node
-  |> H.inner_text
-  |> String.split_on_chars(~on=[' ', '\n'])
-  |> List.filter(~f=word => !String.is_empty(word))
-  |> String.concat(~sep=" ");
-};
+let inspector_text = Test_ExplainThis.inspector_text;
 
 let editor_statics =
     (~settings=CoreSettings.on, ~is_dynamic_term=false, ~stitch=Fn.id, z) =>
@@ -1281,6 +1275,18 @@ let an_error_hides_the_warning = () => {
 
 let warnings_switched_off = () => {
   let info = find(infos("let x = 1 in 2"), ~f=Info.is_warning);
+  let enabled = bar(~inject_global=_ => Ui_effect.Ignore, info);
+  check(
+    int,
+    "before switching warnings off, the header indicates a warning",
+    1,
+    List.length(
+      H.select(
+        enabled,
+        ~selector="#cursor-inspector.warning > .ci-header.warning",
+      ),
+    ),
+  );
   let shown =
     bar(~inject_global=_ => Ui_effect.Ignore, ~display_warnings=false, info);
   check(

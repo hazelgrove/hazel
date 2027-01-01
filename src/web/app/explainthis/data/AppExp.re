@@ -65,49 +65,45 @@ let conapp_exp = (~name: string, ~x_id: Id.t, ~arg_id: Id.t): form => {
   examples: [conapp_exp_ex],
 };
 let exp_fun = exp("e_fun");
-let exp_deferral = deferral();
-let deferred_funapp_exp_coloring_ids =
-    (~x_id: Id.t, ~deferred_id: Id.t): list((Id.t, Id.t)) => [
-  (Piece.id(exp_fun), x_id),
-  (Piece.id(exp_deferral), deferred_id),
-];
-let deferred_funapp_exp_form = [
-  exp_fun,
-  mk_ap_exp([
-    [
-      exp("…"),
-      comma_exp(),
-      space(),
-      exp_deferral,
-      comma_exp(),
-      space(),
-      exp("…"),
+/* One placeholder and link for each actual argument, including each
+   underscore. A link to a whole class of arguments has no tile to jump to. */
+let deferred_funapp_exp = (~x_id: Id.t, ~slots: list((Id.t, bool))): form => {
+  let pieces =
+    List.mapi(slots, ~f=(i, (_, deferred)) =>
+      deferred ? deferral() : exp(sprintf("e%d", i + 1))
+    );
+  let args =
+    List.concat_mapi(pieces, ~f=(i, p) =>
+      i == 0 ? [p] : [comma_exp(), space(), p]
+    );
+  let arguments =
+    List.mapi(slots, ~f=(i, (id, deferred)) =>
+      (sprintf("argument %d", i + 1), id, deferred)
+    );
+  let (later, now) =
+    List.partition_tf(arguments, ~f=((_, _, deferred)) => deferred);
+  let link = args =>
+    named_links(List.map(args, ~f=((name, id, _)) => (name, id)));
+  let fn = sprintf("[*function*](%s)", Id.to_string(x_id));
+  {
+    id: DeferredApExp,
+    syntactic_form: [exp_fun, mk_ap_exp([args])],
+    colorings: [
+      (Piece.id(exp_fun), x_id),
+      ...zip_colorings(pieces, List.map(slots, ~f=fst)),
     ],
-  ]),
-];
-let deferred_funapp_exp =
-    (~x_id: Id.t, ~supplied_id: option(Id.t), ~deferred_id: Id.t): form => {
-  id: DeferredApExp,
-  syntactic_form: deferred_funapp_exp_form,
-  colorings: deferred_funapp_exp_coloring_ids(~x_id, ~deferred_id),
-  expandable_id: None,
-  explanation:
-    switch (supplied_id) {
-    | Some(id) =>
-      sprintf(
-        "Applies the [*function*](%s) to the [*supplied arguments*](%s). The [*deferred arguments*](%s) can be applied in future applications.",
-        Id.to_string(x_id),
-        Id.to_string(id),
-        Id.to_string(deferred_id),
-      )
-    | None =>
-      sprintf(
-        "All arguments to the [*function*](%s) are [*deferred*](%s) until a future application.",
-        Id.to_string(x_id),
-        Id.to_string(deferred_id),
-      )
-    },
-  examples: [deferred_funapp_exp_ex],
+    expandable_id: None,
+    explanation:
+      List.is_empty(now)
+        ? sprintf("Defers %s of the %s.", link(later), fn)
+        : sprintf(
+            "Applies the %s to %s, leaving %s for a later call.",
+            fn,
+            link(now),
+            link(later),
+          ),
+    examples: [deferred_funapp_exp_ex],
+  };
 };
 
 let funaps = (~x_id: Id.t, ~arg_id: Id.t): group =>
@@ -116,9 +112,8 @@ let funaps = (~x_id: Id.t, ~arg_id: Id.t): group =>
 let conaps = (~name: string, ~x_id: Id.t, ~arg_id: Id.t): group =>
   singleton(conapp_exp(~name, ~x_id, ~arg_id));
 
-let deferredaps =
-    (~x_id: Id.t, ~supplied_id: option(Id.t), ~deferred_id: Id.t): group =>
-  singleton(deferred_funapp_exp(~x_id, ~supplied_id, ~deferred_id));
+let deferredaps = (~x_id: Id.t, ~slots: list((Id.t, bool))): group =>
+  singleton(deferred_funapp_exp(~x_id, ~slots));
 
 let livelitapp_exp_ex = {
   sub_id: LivelitAp,
