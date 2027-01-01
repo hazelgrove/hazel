@@ -763,12 +763,16 @@ let wrapped_text = (delim, text) =>
   Token.is_comment_delim(delim)
     ? "#(" ++ text ++ ")#" : delim ++ text ++ delim;
 
+let closed_comment = t =>
+  switch (Token.comment(t)) {
+  | Some(Comment(_)) => true
+  | Some(UnclosedComment(_) | Whitespace(_))
+  | None => false
+  };
+
 let is_valid_quote_content = (delim: string, text: string): bool =>
   Token.is_comment_delim(delim)
-    ? switch (Token.comment(wrapped_text(delim, text))) {
-      | Some(Comment(_)) => true
-      | _ => false
-      }
+    ? closed_comment(wrapped_text(delim, text))
     : !String.contains(text, '\n') && !String.contains(text, delim.[0]);
 
 let unsafe_comment_wrap = (z: t) =>
@@ -909,13 +913,6 @@ let try_wrap_selection =
     wrap_quote(~auto_indent, char, z, ~root);
   } else {
     None;
-  };
-
-let closed_comment = t =>
-  switch (Token.comment(t)) {
-  | Some(Comment(_)) => true
-  | Some(UnclosedComment(_) | Whitespace(_))
-  | None => false
   };
 
 let go = (~auto_indent, ~apart, ~keyboard, char, z: t, ~root) => {
