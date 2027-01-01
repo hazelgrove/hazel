@@ -1143,7 +1143,13 @@ let system = (agent, action) =>
   run_update(ChatSystemAction(action), agent, ref([]));
 
 let history_event =
-    (~selector=".history-chat-item-delete", agent, event_name, key) => {
+    (
+      ~selector=".history-chat-item-delete",
+      ~repeat=false,
+      agent,
+      event_name,
+      key,
+    ) => {
   module H = Virtual_dom_test_helpers.Node_helpers;
   module J = Js_of_ocaml.Js;
   let ed = cell_editor();
@@ -1170,6 +1176,7 @@ let history_event =
       ("stopPropagation", noop),
       ("preventDefault", noop),
       ("key", J.Unsafe.inject(J.string(key))),
+      ("repeat", J.Unsafe.inject(J.bool(repeat))),
     ],
   );
   model^;
@@ -1192,8 +1199,16 @@ let history_confirm = () => {
     true,
     kept.chat_system.ui.active_screen == History,
   );
-  let ask = history_event(kept, "onclick", "");
-  let after = history_event(ask, "onkeydown", "Enter");
+  let ask = history_event(kept, "onkeydown", "Enter");
+  let repeated = history_event(~repeat=true, ask, "onkeydown", "Enter");
+  check(
+    bool,
+    "holding Enter leaves the question open",
+    true,
+    repeated.chat_system.ui.active_screen == ConfirmDelete(id)
+    && Id.Map.mem(repeated.chat_system.chat_map, id),
+  );
+  let after = history_event(repeated, "onkeydown", "Enter");
   check_chat_gone(after, id);
   check(
     bool,

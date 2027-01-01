@@ -24,7 +24,7 @@ let delete_button =
       | "Escape" when asking => keep()
       | "Enter" =>
         Js_of_ocaml.Dom.preventDefault(event);
-        activate();
+        J.to_bool(event##.repeat) ? Effect.Stop_propagation : activate();
       | _ => Effect.Ignore
       };
     });
