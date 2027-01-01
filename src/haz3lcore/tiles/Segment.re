@@ -228,11 +228,7 @@ let label_on_right = (t: Tile.t): option(Nib.Shape.t) =>
 
 /* Whether a labeled-tuple `=` takes an operand with `shape` to its left */
 let label_fits_after = (shape: Nib.Shape.t): bool =>
-  switch (shape) {
-  | Concave(left) =>
-    Precedence.right_takes_operand(~left, ~right=Precedence.lab)
-  | Convex => false
-  };
+  Nib.Shape.right_takes_operand(~right=Precedence.lab, shape);
 
 /* Whether a tile can be a label, where a dot or a tuple's `=` makes it one. */
 let can_be_label = (t: Tile.t): bool =>
