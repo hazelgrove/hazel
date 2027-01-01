@@ -3479,6 +3479,8 @@ module Projection = {
       switch (Exp.strip_wrappers(full).term) {
       | Tuple(_)
       | Atom(_) => true
+      /* These calls return tuples or a single projected atom. A stuck call
+         must not pass by agreeing with itself. */
       | _ => false
       };
     returned
