@@ -1422,10 +1422,7 @@ let value_projection = {
             bool,
             "highlight " ++ source,
             true,
-            Id.Set.mem(
-              Statics.Map.ids_referencing_binding(map, binding),
-              id,
-            ),
+            has_id(highlight_ids(map, Id.Map.find_exn(map, binding)), id),
           )
         );
       },

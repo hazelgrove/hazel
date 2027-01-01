@@ -283,6 +283,13 @@ module Map = {
       }
     );
 
+  let is_product_field = (m, id) =>
+    switch (parent_ci_of(m, id)) {
+    | Some(InfoTyp({ user_term: { term: Prod(_), _ }, _ })) => true
+    /* Only a label directly in a written product declares a field. */
+    | _ => false
+    };
+
   /* IDs to highlight for a variable/type/constructor reference:
    * all infos that resolve to the same binding site id, plus the binding id. */
   let var_highlight_ids = (m: t, ci: Info.t): list(Id.t) => {
@@ -291,6 +298,9 @@ module Map = {
       | Some(_) as b => b
       | None =>
         switch (ci) {
+        | InfoLabel({ user_term: { term: Label(_), _ }, _ })
+            when is_product_field(m, Info.id_of(ci)) =>
+          Some(Info.id_of(ci))
         | Info.InfoPat({ user_term: { term: Var(_), _ }, _ })
         | Info.InfoTPat({ user_term: { term: Var(_), _ }, _ })
         | Info.InfoMPat({ user_term: { term: Var(_), _ }, _ })
