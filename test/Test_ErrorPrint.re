@@ -471,6 +471,21 @@ let calls = [
   ("(x : Int) = 1", "(x : Int) = true", "Int -> Int", "(_)"),
   ("(x : Int) = 1", "(x : Bool) = 1", "Int -> Int", "(_)"),
   ("(x) = fun y -> 1", "(x) = fun y -> true", "Int", "(1)(2)"),
+  ("(x) = fun y -> 1", "(x) = fun y -> true", "Int -> Int", "(1)(_)"),
+  ("(x : Int) = 1", "(x : Int) = true", "Int", "(_)(1)"),
+  (
+    "(x : Int, y : Int) = 1",
+    "(x : Int, y : Bool) = 1",
+    "Int -> Int",
+    "(1, _)",
+  ),
+  (" = typfun a -> 1", " = typfun a -> true", "Int", "@<Int>"),
+  (
+    " = typfun a -> fun (x : a) -> x",
+    " = typfun a -> fun (x : a) -> true",
+    "Int -> Int",
+    "@<Int>(_)",
+  ),
   (
     " = typfun a -> fun (x : a) -> x",
     " = typfun a -> fun (x : a) -> true",
@@ -701,6 +716,19 @@ let tests = [
         says(
           "let foo(x : Bool) = 1 in let y : Int -> Int = fo(_) in y",
           "Variable fo is not bound",
+        )
+      ),
+      test_case("a partial call must produce a function", `Quick, () =>
+        reports(
+          "let foo(x : Int) = 1 in let y : Int = fo(_) in y",
+          "Variable fo is not bound$",
+        )
+      ),
+      test_case(
+        "an explicit constructor argument fixes the result", `Quick, () =>
+        says(
+          "type T(a) = + Read(a) in let y : T(Int) = Reed@<Bool>(true) in y",
+          "Constructor is not defined",
         )
       ),
       test_case("a partial call keeps the expected output", `Quick, () =>
