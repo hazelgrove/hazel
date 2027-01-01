@@ -1564,10 +1564,8 @@ module Definition = {
 
   let with_editor = (model, f) => {
     let dispatched = ref([]);
-    let inject = action => {
-      dispatched := dispatched^ @ [action];
-      Ui_effect.Ignore;
-    };
+    let inject = action =>
+      Ui_effect.of_sync_fun(() => dispatched := dispatched^ @ [action], ());
     let node = view(~inject, model);
     let marked = ref(false);
     let mark = Js.wrap_callback(b => marked := Js.to_bool(b));
@@ -1945,7 +1943,7 @@ module Definition = {
         /* A space beside a name never jumps on Command-click. */
         let model = editor("let x = 1 in x");
         let space_col =
-          String.substr_index_exn("let x = 1 in x", ~pattern=" x");
+          String.substr_index_exn("let x = 1 in x", ~pattern="in x") + 2;
         with_editor(model, (~hover, ~command_click) =>
           List.iter(
             cell_halves(0, space_col),
