@@ -403,15 +403,19 @@ let reuse_index_through_mk =
     },
   );
 
+let call_projection = x => {
+  let fn = Typ.temp(Var(TyVar.of_written("f")));
+  let arg = Typ.temp(Path(Literal(Float(x))));
+  Typ.project(Typ.temp(Path(Call(fn, arg))), ["T"]);
+};
+
 let path_argument =
   test_case(
     "the key keeps a signed zero inside a value path",
     `Quick,
     () => {
       let bits = x => {
-        let fn = Typ.temp(Var(TyVar.of_written("f")));
-        let arg = Typ.temp(Path(Literal(Float(x))));
-        let ana = Typ.project(Typ.temp(Path(Call(fn, arg))), ["T"]);
+        let ana = call_projection(x);
         FloatLitBits.of_key(~ana, ~ctx=Ctx.empty, Exp.fresh(EmptyHole)).bits;
       };
       List.iter([0.0, (-0.0)], ~f=x =>
@@ -614,9 +618,43 @@ let selection_owner =
     },
   );
 
+/* For type Tag(a) = Int, the literal in [Tag(f(-0.0).T)] occurs only
+   in the recorded name of the list element. */
+let named_export =
+  test_case(
+    "a checked export keeps the sign of zero in a type alias argument",
+    `Quick,
+    () => {
+      let (mk_mod, read) = checked_export();
+      let name = Typ.temp(Var(TyVar.of_written("Tag")));
+      let make = x => {
+        let called: IdTagged.IdTag.called = {
+          name,
+          args: [call_projection(x)],
+        };
+        Typ.temp(
+          List(IdTagged.with_called([called], Typ.temp(Atom(Int)))),
+        );
+      };
+      let a = make(0.0);
+      let b = make(-0.0);
+      check(
+        int,
+        "same polymorphic key",
+        0,
+        Poly.compare(mk_mod(a), mk_mod(b)),
+      );
+      let same = Typ.equal_with_annotations;
+      check(bool, "different arguments", false, same(a, b));
+      check(bool, "first +0.0", true, same(a, read(mk_mod(a))));
+      check(bool, "then -0.0", true, same(b, read(mk_mod(b))));
+    },
+  );
+
 let tests = (
   "Statics.MemoKey",
   [
+    named_export,
     selection_owner,
     checked_export_signed_zero,
     hidden_export_sharing,

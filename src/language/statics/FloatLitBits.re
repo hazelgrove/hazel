@@ -91,9 +91,28 @@ let once = (table, acc: acc, node, visit) =>
     });
   };
 
-let typ = (children, acc: acc, t) =>
-  TermBase.holds_other_terms(t)
-    ? once(acc.seen_typs, acc, t, a => children(a, t)) : acc;
+/* An expanded type can still be shown by a name like Tag(f(-0.0).T).
+   Its arguments matter even if the expansion never uses its parameter. */
+let names_hold_terms =
+  TypWalk.somewhere(~in_names=true, t =>
+    List.exists(TypWalk.in_names_of(t), ~f=TermBase.holds_other_terms)
+  );
+
+let rec typ = (children, acc: acc, t) =>
+  if (TermBase.holds_other_terms(t) || names_hold_terms(t)) {
+    once(
+      acc.seen_typs,
+      acc,
+      t,
+      a => {
+        let a =
+          List.fold(TypWalk.in_names_of(t), ~init=a, ~f=typ(children));
+        children(a, t);
+      },
+    );
+  } else {
+    acc;
+  };
 
 let rec known = (typ, acc: acc, { at, parts }: Known.t) => {
   let acc = Option.fold(at, ~init=acc, ~f=typ);

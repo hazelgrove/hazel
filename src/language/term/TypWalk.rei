@@ -65,6 +65,9 @@ type t = TermBase.Typ.t;
 /* The types [ty] is made of, those of a signature's items among them. A label
    is no such part. */
 let parts: t => list(t);
+/* The paths and arguments kept on this type for display, including
+   both paths where the names disagree. */
+let in_names_of: t => list(t);
 /* A stable expression in a type. The continuation descends through
    its value positions. [in_type] handles embedded type annotations.
    [written] reads applications in a receiver before name resolution. */
