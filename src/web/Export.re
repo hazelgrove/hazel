@@ -98,5 +98,3 @@ let import_all =
   );
   import_log(all.log);
 };
-
-let import_just_log = file => read(file, all => all.log);

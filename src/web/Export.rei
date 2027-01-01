@@ -29,4 +29,3 @@ let import_all:
     ~tutorial_lessons: list(TutorialText.lesson)
   ) =>
   unit;
-let import_just_log: string => string;

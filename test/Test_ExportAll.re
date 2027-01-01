@@ -340,7 +340,7 @@ let refuse_other_formats =
       [data, `Assoc([("format", `Int(1)), ("data", data)])],
       ~f=file => {
         check_raises("log", ExportFormat.Refused, () =>
-          ignore(Export.import_just_log(Yojson.Safe.to_string(file)))
+          ignore(Log.read_for_replay(Yojson.Safe.to_string(file)))
         );
         refused(file);
       },
@@ -599,17 +599,12 @@ let malformed_share = () =>
 let replay_after_import =
   TestStore.with_clean_store(() => {
     let all = Test_LivePage.small_export(Off);
-    let file =
+    let export_log = entries =>
       Export.to_json({
         ...all,
-        log:
-          Log.Entry.sexp_of_s([(1., Page.Update.Start)])
-          |> Sexplib.Sexp.to_string,
+        log: Log.Entry.sexp_of_s(entries) |> Sexplib.Sexp.to_string,
       });
-    let of_data = file =>
-      Export.import_just_log(file)
-      |> Sexplib.Sexp.of_string
-      |> Log.Entry.s_of_sexp;
+    let file = export_log([(1., Page.Update.Start)]);
     let check_history = (embedded, expected) => {
       let history: Log.Entry.s = [
         (0., Page.Update.Save),
@@ -619,7 +614,8 @@ let replay_after_import =
         ),
         (3., Refresh),
       ];
-      let actions = Log.flatten_imports(~of_data, history);
+      let actions =
+        export_log(history) |> Yojson.Safe.to_string |> Log.read_for_replay;
       check(
         list(int),
         "replayed timestamps",
@@ -628,6 +624,20 @@ let replay_after_import =
       );
     };
     check_history(file, [1, 3]);
+    List.iter(
+      ["(", "atom"],
+      ~f=log => {
+        let damaged =
+          Export.to_json({
+            ...all,
+            log,
+          });
+        check_raises("selected log", ExportFormat.Refused, () =>
+          ignore(Log.read_for_replay(Yojson.Safe.to_string(damaged)))
+        );
+        check_history(damaged, [3]);
+      },
+    );
     check_history(Yojson.Safe.Util.member("data", file), [3]);
   });
 
