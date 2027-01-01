@@ -181,18 +181,16 @@ let tests = (
           ["hazel-programs", "../hazel-programs"]
           |> List.concat_map(~f=ParsedCorpus.find_hz)
           |> List.dedup_and_sort(~compare=Poly.compare);
-        let t0 = Stdlib.Sys.time();
-        let (ok, bail, worst) =
+        let (ok, bail) =
           List.fold_left(
             ~f=
-              ((ok, bail, worst), path) => {
+              ((ok, bail), path) => {
                 /* mirror the production load path (of_slide_text keeps
                    committed indentation; the reader strips only the file's
                    final newline — other edge whitespace is content) */
                 let src =
                   In_channel.read_all(path)
                   |> Util.StringUtil.strip_final_newline;
-                let f0 = Stdlib.Sys.time();
                 let known_gap =
                   List.mem(
                     known_gaps,
@@ -208,33 +206,26 @@ let tests = (
                         ~root=Exp,
                         src,
                       );
-                let ms = (Stdlib.Sys.time() -. f0) *. 1000.;
-                let worst =
-                  ms > snd(worst) ? (Filename.basename(path), ms) : worst;
                 switch (r) {
-                | Some(_) => (ok + 1, bail, worst)
-                | None when known_gap => (ok, bail, worst)
+                | Some(_) => (ok + 1, bail)
+                | None when known_gap => (ok, bail)
                 | None =>
                   printf(
                     "BAIL %s: %s\n",
                     path,
                     Option.value(FastParse.bail_note^, ~default="?"),
                   );
-                  (ok, bail + 1, worst);
+                  (ok, bail + 1);
                 };
               },
-            ~init=(0, 0, ("", 0.)),
+            ~init=(0, 0),
             files,
           );
-        let total = (Stdlib.Sys.time() -. t0) *. 1000.;
         printf(
-          "HZPROBE: %d files, %d fast-path OK, %d bail, total %.1fms, worst %s %.1fms\n",
+          "HZPROBE: %d files, %d fast-path OK, %d bail\n",
           List.length(files),
           ok,
           bail,
-          total,
-          fst(worst),
-          snd(worst),
         );
         check(bool, "the corpus was found", true, !List.is_empty(files));
         check(int, "corpus files that bailed", 0, bail);

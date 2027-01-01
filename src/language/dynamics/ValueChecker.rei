@@ -24,9 +24,11 @@ module ValueCheckerEVMode: {
   let otherwise: (Environment.t(Exp.t), 'a) => requirements(unit, 'a);
 };
 module CV: (module type of Transition.Transition(ValueCheckerEVMode));
+/* As the evaluator sees it: a function or a stuck form without its closure is
+   still able to step. */
 let check_value:
-  (~in_closure: unit => unit=?, Environment.t(Exp.t), DHExp.t) =>
-  ValueCheckerEVMode.inner_result;
-/* Whether a result is evaluated to the end: nothing in it is stuck but in the
-   body of a function. */
+  (Environment.t(Exp.t), DHExp.t) => ValueCheckerEVMode.inner_result;
+/* Value, stuck (Indet), or still able to step (Expr), for both raw
+   samples and results with their environments substituted. */
+let classify: Exp.t => t;
 let is_value: Exp.t => bool;

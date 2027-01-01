@@ -7,11 +7,10 @@ let qcheck_statics_does_not_crash =
     ~count=10000,
     QCheck_Util.arb_exp(~minimal_idents=true, 50),
     exp => {
-    switch (statics(exp)) {
-    | _m => true
-    | exception Stack_overflow => true // TODO https://github.com/hazelgrove/hazel/issues/1622
-    }
-  });
+      ignore(statics(exp): Statics.Map.t);
+      true;
+    },
+  );
 
 /* Statics closes every signature where the type it is part of is well
    formed (see open_signatures_of): checked here on generated programs, which
@@ -29,19 +28,13 @@ let qcheck_statics_outputs_closed_signatures =
         "open signatures in: %s",
         String.concat(~sep=", ", found),
       )
-    | exception Stack_overflow => true // TODO https://github.com/hazelgrove/hazel/issues/1622
     }
   });
 
-let safe_statics = (~ana=?, ~ctx=Builtins.ctx_init(Some(Int)), exp) => {
-  switch (Statics.mk(~ana?, CoreSettings.on, ctx, exp)) {
-  | result => `Ok(result)
-  | exception Stack_overflow => `Skip
-  };
-};
+let statics_of = (~ana=?, exp) =>
+  Statics.mk(~ana?, CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
 
-/* Assert that `violations` finds nothing in the info map `exp` produces.
-   Programs statics cannot process are skipped, as in `safe_statics`. */
+/* Assert that `violations` finds nothing in the info map `exp` produces. */
 let check_no_violations =
     (
       ~violations: (Statics.Map.t, Language.Exp.t) => list('a),
@@ -49,19 +42,17 @@ let check_no_violations =
       ~msg: string,
       exp: Language.Exp.t,
     )
-    : unit =>
-  switch (safe_statics(exp)) {
-  | `Skip => ()
-  | `Ok(info_map, _elab) =>
-    Alcotest.(
-      check(
-        list(string),
-        msg,
-        [],
-        List.map(~f=show, violations(info_map, exp)),
-      )
+    : unit => {
+  let (info_map, _) = statics_of(exp);
+  Alcotest.(
+    check(
+      list(string),
+      msg,
+      [],
+      List.map(~f=show, violations(info_map, exp)),
     )
-  };
+  );
+};
 
 let elab_type_of =
     (info_map: Statics.Map.t, exp: Language.Exp.t): option(Typ.t) =>
@@ -497,19 +488,12 @@ let qcheck_types_resolved = (~name, ~count) =>
           "x",
           alias("A", Exp.fresh(Theorem(Hyp.fresh(Var("t")), prop, exp))),
         );
-      switch (
-        safe_statics(
-          ~ana=Typ.fresh(Var(TyVar.of_written("JSON"))),
-          program,
-        )
-      ) {
-      | `Skip => true
-      | `Ok(info_map, _) =>
-        switch (unresolved_types(info_map)) {
-        | [] => true
-        | unresolved =>
-          QCheck.Test.fail_report(String.concat(~sep="\n", unresolved))
-        }
+      let (info_map, _) =
+        statics_of(~ana=Typ.fresh(Var(TyVar.of_written("JSON"))), program);
+      switch (unresolved_types(info_map)) {
+      | [] => true
+      | unresolved =>
+        QCheck.Test.fail_report(String.concat(~sep="\n", unresolved))
       };
     },
   );
@@ -543,23 +527,38 @@ let path_types_resolved =
 /* Manifest type members remain in the stepped term. */
 let module_interface_preservation =
   Alcotest.test_case(
-    "module elaboration retains the full manifest interface", `Quick, () => {
-    List.iter(
-      [
-        "{type T = Int}",
-        "{type T = Int; let x : T = 1}",
-        "type A = Int in {type T = A; let x : T = 1}",
-        "{type T = Int; type U = T; type T = Bool; let x : U = 1}",
-        "{module N = {type T = Int; let x : T = 1}}",
-      ],
-      ~f=code =>
-      Alcotest.(check(bool))(
-        code,
-        true,
-        check_elaboration_preserves_type(~exactly=true, parse_exp(code)),
-      )
-    )
-  });
+    "module elaboration retains the full manifest interface",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          "{type T = Int}",
+          "{type T = Int; let x : T = 1}",
+          "type A = Int in {type T = A; let x : T = 1}",
+          "{type T = Int; type U = T; type T = Bool; let x : U = 1}",
+          "{module N = {type T = Int; let x : T = 1}}",
+          "{ module N : { let x : Int } = ? }",
+          "{ module y = (y=1) }",
+          "{ let y = (y=1) }",
+        ],
+        ~f=code =>
+        Alcotest.(check(bool))(
+          code,
+          true,
+          check_elaboration_preserves_type(~exactly=true, parse_exp(code)),
+        )
+      );
+      /* Modules with junk/multihole items still preserve consistent type (#2912). */
+      List.iter(
+        ["{ let a = 1 x let b = 2 }", "{ module x = ? x + x }"], ~f=code =>
+        Alcotest.(check(bool))(
+          code,
+          true,
+          check_elaboration_preserves_type(parse_exp(code)),
+        )
+      );
+    },
+  );
 
 let multihole_type_exclusion =
   Alcotest.test_case(
@@ -887,6 +886,187 @@ let member_types = (speed, name, programs) =>
     )
   );
 
+/* A constructor of `+ A + B(Int)` where it is known: that sum is expected of it,
+   or a function that returns the sum, or its declaration is in scope or
+   named explicitly by a module path. */
+type constructor_use = {
+  program: string,
+  /* The head that should carry the error, inside any wrappers. */
+  extra_arg: option((Sort.t, string)),
+};
+
+let wrapped_constructor = head =>
+  QCheck.Gen.oneof_list([
+    head,
+    "(" ++ head ++ ")",
+    "^^fold(" ++ head ++ ")",
+    "^^probe(" ++ head ++ ")",
+  ]);
+
+let constructor_use: QCheck.arbitrary(constructor_use) = {
+  open QCheck.Gen;
+  let gen = rs => {
+    let (declaration, sum, in_scope) =
+      oneof_list(
+        [
+          ("", "(+ A + B(Int))", false),
+          ("type T = + A + B(Int) in ", "T", true),
+          ("type T(a) = + A + B(a) in ", "T(Int)", true),
+          ("module M = { type T = + A + B(Int) } in ", "M.T", false),
+        ],
+        rs,
+      );
+    let by_sum =
+      List.map(["", "Int -> ", "Int -> Int -> "], ~f=arrows =>
+        " : " ++ arrows ++ sum
+      );
+    let expected =
+      oneof_list(in_scope ? ["", " : Int"] @ by_sum : by_sum, rs);
+    let ctr = oneof_list(["A", "A", "B"], rs);
+    let pattern = wrapped_constructor(ctr, rs);
+    let name =
+      switch (sum) {
+      | "M.T" when bool(rs) => "M." ++ ctr
+      | "T(Int)" when bool(rs) => ctr ++ "@<Int>"
+      | _ => ctr
+      };
+    let head = wrapped_constructor(name, rs);
+    let (in_exp, applied, use) =
+      oneof_list(
+        [
+          (true, false, head),
+          (true, true, head ++ "(1)"),
+          (true, true, head ++ "(_)"),
+          (true, true, head ++ "(1, _)"),
+          (true, true, "1 |> " ++ head),
+          (false, false, pattern),
+          (false, true, pattern ++ "(n)"),
+        ],
+        rs,
+      );
+    let body =
+      if (!in_exp) {
+        "fun (x" ++ expected ++ ") -> case x | " ++ use ++ " => 1 end";
+      } else if (String.equal(name, "M." ++ ctr) && bool(rs)) {
+        use;
+      } else {
+        "let x" ++ expected ++ " = " ++ use ++ " in 1";
+      };
+    {
+      program: declaration ++ body,
+      extra_arg:
+        applied && String.equal(ctr, "A")
+          ? Some(in_exp ? (Exp, name) : (Pat, ctr)) : None,
+    };
+  };
+  QCheck.make(gen, ~print=({ program, _ }) => program);
+};
+
+let constructor_errors = map => errors(map) |> List.concat_map(~f=snd);
+
+/* A constructor supplied by the scope or the expected sum is defined. */
+let known_constructor_is_defined = marks =>
+  !
+    List.exists(marks, ~f=mark =>
+      equal_mark(mark, FreeConstructor("A"))
+      || equal_mark(mark, FreeConstructor("B"))
+    );
+
+/* The only error on an applied A belongs to its head, inside any wrappers. */
+let exactly_the_extra_argument = (extra_arg, marks, map) =>
+  switch (extra_arg) {
+  | Some((sort, head)) =>
+    List.equal(equal_mark, marks, [CtrExtraArg("A")])
+    && (
+      switch (marked(map)) {
+      | [info] =>
+        let written = Haz3lcore.ErrorPrint.term_string_of(info);
+        Sort.equal(sort, Info.sort_of(info))
+        && String.equal(
+             head,
+             String.filter(written, ~f=Fn.non(Char.is_whitespace)),
+           )
+        && String.equal(
+             Haz3lcore.ErrorPrint.string_of_marks(info, marks),
+             "Constructor A takes no argument",
+           );
+      | _ => false
+      }
+    )
+  | None => !List.exists(marks, ~f=Mark.is_ctrextraarg)
+  };
+
+let extra_arguments_are_marked =
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=300,
+    "A known nullary constructor gets just one error on its head when applied",
+    constructor_use,
+    ({ program, extra_arg }) => {
+      let map = statics(parse_exp(program));
+      let marks = constructor_errors(map);
+      let fail = name =>
+        QCheck.Test.fail_reportf(
+          "%s: %s",
+          name,
+          String.concat(~sep="; ", List.map(marks, ~f=Mark.show)),
+        );
+      (
+        known_constructor_is_defined(marks)
+        || fail("known_constructor_is_defined")
+      )
+      && (
+        exactly_the_extra_argument(extra_arg, marks, map)
+        || fail("exactly_the_extra_argument")
+      );
+    },
+  );
+
+let deferred_constructor = {
+  open QCheck.Gen;
+  let gen = rs => {
+    let (prefix, head, sum) =
+      oneof_list(
+        [
+          ("type T(a) = + B(a) in ", "B", "T(Int)"),
+          ("type T(a) = + B(a) in ", "B@<Int>", "T(Int)"),
+          ("module M = { type T(a) = + B(a) } in ", "M.B", "M.T(Int)"),
+        ],
+        rs,
+      );
+    let head = wrapped_constructor(head, rs);
+    let expected =
+      oneof_list(
+        ["Bool -> " ++ sum, "Int -> Bool", "Int -> Int -> " ++ sum],
+        rs,
+      );
+    let program = suffix =>
+      prefix ++ "(" ++ head ++ suffix ++ " : " ++ expected ++ ")";
+    (program(""), program("(_)"));
+  };
+  QCheck.make(~print=snd, gen);
+};
+
+/* Deferring the only payload preserves the bare constructor's mismatch. */
+let deferred_mismatch = ((bare, deferred)) => {
+  let marks = src => constructor_errors(statics(parse_exp(src)));
+  switch (marks(bare)) {
+  | [Mark.ExpectationMismatch(_)] as expected =>
+    List.equal(equal_mark, expected, marks(deferred))
+    || QCheck.Test.fail_report("deferred_mismatch")
+  | _ => QCheck.Test.fail_report("bare constructor must have one mismatch")
+  };
+};
+
+let deferred_law =
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=60,
+    "Deferring a unary constructor preserves its mismatch",
+    deferred_constructor,
+    deferred_mismatch,
+  );
+
 let tests = (
   "Statics.Properties",
   [
@@ -1212,5 +1392,7 @@ let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0
       },
     ),
   ]
+  @ extra_arguments_are_marked
+  @ deferred_law
   @ elaboration_laws,
 );

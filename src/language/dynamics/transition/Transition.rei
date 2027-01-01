@@ -90,14 +90,6 @@ module type EV_MODE = {
 module Transition:
   (EV: EV_MODE) =>
    {
-    let wrap_closure_when_done:
-      (
-        ~in_closure: option(unit => unit),
-        Grammar.exp_t(IdTagged.IdTag.t),
-        Environment.t(Grammar.exp_t(IdTagged.IdTag.t)),
-        rule
-      ) =>
-      rule;
     let get_fn_name_from_expr: DHExp.t => option(string);
     let get_fn_def_id_from_expr: DHExp.t => option(Util.Id.t);
     let drv_transition:
@@ -105,15 +97,13 @@ module Transition:
       IdTagged.FreshGrammar.Exp.t;
     let transition:
       (
-        (~in_closure: unit => unit=?, Environment.t(Exp.t), DHExp.t) =>
-        EV.inner_result,
+        (Environment.t(Exp.t), DHExp.t) => EV.inner_result,
         ~mode: [
           | `Environment
           | `Substitution
         ],
         ~targets: Sample.targets=?,
         ~on_test: (EV.result, unit => EV.result) => EV.result=?,
-        ~in_closure: unit => unit=?,
         Environment.t(Exp.t),
         DHExp.t
       ) =>
