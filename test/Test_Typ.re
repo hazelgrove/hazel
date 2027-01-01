@@ -4197,6 +4197,8 @@ let normalize_tests = (
              violates the scope rule. */
           | _ => fail("only Y should name this occurrence")
           };
+        /* Only the recursive pair has the second occurrence under the
+           binder that this test inspects. */
         | _ => fail("expected a recursive pair")
         };
       },
