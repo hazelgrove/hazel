@@ -9,7 +9,7 @@ let get_name = function_string_field("name");
 
 let get_description = function_string_field("description");
 
-/** How a tool is gated by session mode (see [[AgentUpdate.tool_allowed_in_mode]]):
+/** How a tool is gated by session mode (see [[AgentSend.tool_allowed_in_mode]]):
     EditGated tools are blocked in Plan and Converse; WorkbenchGated and
     OverlayGated tools are blocked in Converse; Ungated tools run anywhere. */
 type gating =

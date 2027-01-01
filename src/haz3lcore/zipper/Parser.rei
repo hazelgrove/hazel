@@ -11,6 +11,7 @@ let next_keys: (Zipper.t, list(string)) => (list(string), list(string));
    whether or not the reader keeps the whole program at the caret. */
 let type_run:
   (
+    ~on_projector: (Util.Id.t, Util.Id.t) => unit=?,
     ~uncut: unit => bool,
     ~loading: bool,
     ~last: string,
@@ -21,12 +22,18 @@ let type_run:
   ) =>
   option(Zipper.t);
 /* What the pastes below leave is not settled: see Settle. */
-let try_segment_paste: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
+/* Keep the copied segment with its new ids so layout can measure it
+   before the paste joins it to its neighbors. */
+let try_segment_paste:
+  (string, Zipper.t, ~root: Sort.t) => option((Zipper.t, Segment.t));
 /* Type the text. It is settled, also before if `was` is given: the settled code
-   that `zipper_init` was made of. */
+   that `zipper_init` was made of. Only file recovery sets `recover_quotes`:
+   an unmatched string, label or comment ends on its opening line. */
 let to_zipper:
   (
+    ~recover_quotes: bool=?,
     ~root: Sort.t,
+    ~spans: ref(SourceSpans.t)=?,
     ~loading: bool=?,
     ~was: Zipper.t=?,
     ~zipper_init: Zipper.t=?,

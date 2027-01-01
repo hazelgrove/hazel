@@ -10,10 +10,19 @@ type t = {
   relatives: Relatives.t,
   caret,
   refractors: Refractor.t,
+  [@sexp.default []] [@sexp_drop_if _ => true] [@yojson.default []] [@yojson_drop_if
+                                                                    _ => true
+                                                                    ] [@equal
+                                                                    (_, _) =>
+                                                                    true
+                                                                    ]
+  clamped_comments: list((Util.Id.t, int, string)),
 };
 let update_refractors: (t, Refractor.t => Refractor.t) => t;
 let update_manuals:
   (Refractor.RefractorList.t => Refractor.RefractorList.t, t) => t;
+let manual_in: (Refractor.t, Util.Id.t) => bool;
+let has_manual: (t, Util.Id.t) => bool;
 let add_manual: (~model: string=?, Util.Id.t, ProjectorCore.Kind.t, t) => t;
 let update_ephemerals: (Refractor.Map.t => Refractor.Map.t, t) => t;
 let update_suppressed: (Util.Id.Map.t(unit) => Util.Id.Map.t(unit), t) => t;
