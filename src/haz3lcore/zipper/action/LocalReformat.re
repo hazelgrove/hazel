@@ -21,11 +21,11 @@ type row = {
   closing: bool,
 };
 
-let collect_lb_indents =
-    (~skip=Id.Map.empty, ~child, seg: Segment.t): list(row) => {
-  let rec go = (~child, acc, seg: Segment.t) =>
+/* Only the tiles whose rows we collect can make this region unsettled. */
+let collect_lb_indents = (~skip, ~child, seg: Segment.t) => {
+  let rec go = (~child, (rows, settled), seg: Segment.t) =>
     switch (seg) {
-    | [] => acc
+    | [] => (rows, settled)
     | [Piece.Secondary(w), ...rest] when Secondary.is_linebreak(w) =>
       let (spaces, rest) = Segment.split_space_run(rest);
       let row = {
@@ -33,33 +33,23 @@ let collect_lb_indents =
         col: List.length(spaces),
         closing: child && List.is_empty(rest),
       };
-      go(~child, [row, ...acc], rest);
-    | [Tile(t), ...rest] =>
+      go(~child, ([row, ...rows], settled), rest);
+    | [p, ...rest] =>
+      let acc = (rows, settled && Piece.is_complete(p));
       let acc =
-        Id.Map.mem(skip, t.id)
-          ? acc : List.fold_left(~f=go(~child=true), ~init=acc, t.children);
+        switch (p) {
+        | Tile(t) =>
+          Id.Map.mem(skip, t.id)
+            ? acc : List.fold_left(~f=go(~child=true), ~init=acc, t.children)
+        | Secondary(_)
+        | Grout(_)
+        | Projector(_) => acc
+        };
       go(~child, acc, rest);
-    | [Secondary(_) | Grout(_) | Projector(_), ...rest] =>
-      go(~child, acc, rest)
     };
-  List.rev(go(~child, [], seg));
+  let (rows, settled) = go(~child, ([], true), seg);
+  (List.rev(rows), settled);
 };
-
-/* Settled outside tiles that own their own indentation targets. */
-let rec own_complete = (~skip: Id.Map.t(unit), seg: Segment.t): bool =>
-  List.for_all(seg, ~f=(p: Piece.t) =>
-    switch (p) {
-    | Tile(t) =>
-      Tile.is_complete(t)
-      && (
-        Id.Map.mem(skip, t.id)
-        || List.for_all(t.children, ~f=own_complete(~skip))
-      )
-    | Secondary(_)
-    | Grout(_)
-    | Projector(_) => true
-    }
-  );
 
 /* The run of [spaces] cut or extended to [n], reusing its pieces */
 let resize_run = (n: int, spaces: Segment.t): Segment.t => {
@@ -240,9 +230,10 @@ let region_targets =
   switch (before_pieces) {
   | None => targets
   | Some(before) =>
-    collect_lb_indents(~skip, ~child=false, full)
+    let (rows, settled) = collect_lb_indents(~skip, ~child=false, full);
+    rows
     |> List.filter(~f=row => !Id.Map.mem(before, row.id))
-    |> target_columns(~levels, ~settled=own_complete(~skip, full), targets)
+    |> target_columns(~levels, ~settled, targets);
   };
 
 let go_region =
@@ -290,13 +281,14 @@ let go =
         ? Id.Map.empty
         : find_tiles(completed, full)
           |> List.fold_left(~init=Id.Map.empty, ~f=(acc, t: Tile.t) =>
-               List.fold_left(t.children, ~init=acc, ~f=(acc, child) =>
-                 target_columns(
-                   ~levels,
-                   ~settled=own_complete(~skip=completed, child),
-                   acc,
-                   collect_lb_indents(~skip=completed, ~child=true, child),
-                 )
+               List.fold_left(
+                 t.children,
+                 ~init=acc,
+                 ~f=(acc, child) => {
+                   let (rows, settled) =
+                     collect_lb_indents(~skip=completed, ~child=true, child);
+                   target_columns(~levels, ~settled, acc, rows);
+                 },
                )
              );
     region_targets(~skip=completed, ~levels, ~before_pieces, full, targets)
