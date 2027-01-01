@@ -574,6 +574,53 @@ let window_blur_releases_cmd = () => {
   check(bool, "Cmd is held after the window's blur", false, held());
 };
 
+let definition_modifier = () => {
+  module Js = Js_of_ocaml.Js;
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let page = OneLessonPage.first();
+  let held = (~mac, ~meta, ~ctrl) => {
+    let down = ref(false);
+    let inject = action => {
+      down := live_of(update(action, wrap(page))).meta_down;
+      Ui_effect.Ignore;
+    };
+    let node =
+      Virtual_dom.Vdom.Node.div(~attrs=Page.View.handlers(~inject, page), [])
+      |> H.unsafe_convert_exn;
+    let original = Util.Os.is_mac^;
+    Exn.protect(
+      ~finally=() => Util.Os.is_mac := original,
+      ~f=
+        () => {
+          Util.Os.is_mac := mac;
+          H.trigger(
+            node,
+            ~event_name="onkeydown",
+            ~extra_fields=[
+              (
+                "key",
+                Js.Unsafe.inject(Js.string(meta ? "Meta" : "Control")),
+              ),
+              ("code", Js.Unsafe.inject(Js.string(""))),
+              ("altKey", Js.Unsafe.inject(Js._false)),
+              ("shiftKey", Js.Unsafe.inject(Js._false)),
+              ("ctrlKey", Js.Unsafe.inject(Js.bool(ctrl))),
+              ("metaKey", Js.Unsafe.inject(Js.bool(meta))),
+            ],
+          );
+        },
+    );
+    down^;
+  };
+  List.iter(
+    [true, false],
+    ~f=mac => {
+      check(bool, "Command", mac, held(~mac, ~meta=true, ~ctrl=false));
+      check(bool, "Control", !mac, held(~mac, ~meta=false, ~ctrl=true));
+    },
+  );
+};
+
 let tests = (
   "LivePage",
   [
@@ -586,6 +633,11 @@ let tests = (
       "the crash screen follows no rows",
       `Quick,
       crash_screen_follows_no_rows,
+    ),
+    test_case(
+      "Go to definition uses Command on Mac and Ctrl on PC",
+      `Quick,
+      definition_modifier,
     ),
     test_case(
       "the window losing focus releases Cmd",

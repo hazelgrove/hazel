@@ -1367,6 +1367,339 @@ let recursive_label =
     },
   );
 
+/* Type, tuple and column projections name the same written field. */
+let value_projection = {
+  let collect = source => {
+    let map = statics(parse_exp(source));
+    let labels = ref([]);
+    let projections = ref([]);
+    Id.Map.iteri(nodes(map), ~f=(~key as _, ~data as info: Info.t) =>
+      switch (info) {
+      | InfoTyp({ user_term: { term: Prod(entries), _ }, _ }) =>
+        List.iter(
+          entries,
+          ~f=
+            fun
+            | Labeled(_, { term: Label("a"), _ } as label, _) =>
+              labels := [Label.rep_id(label), ...labels^]
+            | Labeled(_)
+            | Unlabeled(_) => (),
+        )
+      | InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ })
+      | InfoExp({ user_term: { term: Dot(_, label), _ }, _ }) =>
+        projections := [(info, label), ...projections^]
+      /* Only declarations of a and the projections are compared. */
+      | _ => ()
+      }
+    );
+    (map, List.dedup_and_sort(labels^, ~compare=Id.compare), projections^);
+  };
+  let check_projection = (map, source, labels, site, (dot, label)) => {
+    let id = Label.rep_id(label);
+    List.iter([dot, Id.Map.find_exn(map, id)], ~f=info =>
+      check(
+        option(testable(Id.pp, Id.equal)),
+        source,
+        site,
+        Statics.Map.binding_site_of(map, info),
+      )
+    );
+    List.iter(labels, ~f=binding =>
+      check(
+        bool,
+        "highlight " ++ source,
+        Option.exists(site, ~f=Id.equal(binding)),
+        has_id(highlight_ids(map, Id.Map.find_exn(map, binding)), id),
+      )
+    );
+  };
+  let check_site = (~count=1, expected, source) => {
+    let (map, labels, projections) = collect(source);
+    let site =
+      switch (labels, expected) {
+      | ([id], true) => Some(id)
+      | ([], false) => None
+      /* More than one declaration would make the expected target
+         ambiguous. Any other count contradicts the example. */
+      | _ => fail("unexpected declarations in " ++ source)
+      };
+    check(int, "projections in " ++ source, count, List.length(projections));
+    List.iter(projections, ~f=check_projection(map, source, labels, site));
+  };
+  /* Two identical types written separately declare separate fields.
+     Vary each receiver independently and reverse the declaration order. */
+  let distinct_fields = () => {
+    let receivers = name => [
+      "let " ++ name ++ " : (a=Int) = (a=1) in ",
+      "let " ++ name ++ " : [(a=Int)] = [(a=1)] in ",
+    ];
+    List.iter(receivers("p"), ~f=p =>
+      List.iter(receivers("q"), ~f=q =>
+        List.iter(
+          [p ++ q, q ++ p],
+          ~f=prefix => {
+            let source = prefix ++ "(p.a, q.a)";
+            let (map, labels, uses) = collect(source);
+            check(int, source, 2, List.length(labels));
+            check(int, source, 2, List.length(uses));
+            List.iter(
+              ["p", "q"],
+              ~f=name => {
+                /* The binder and its field share the ascribed pattern as
+                   an ancestor, regardless of the order of the two lets. */
+                let (_, binder) =
+                  Option.value_exn(find_var_binding(map, name));
+                let asc = Option.value_exn(Info.parent_id_of(binder));
+                let field =
+                  List.find_exn(labels, ~f=id =>
+                    has_id(Statics.Map.ancestors_of(id, map), asc)
+                  );
+                let (_, receiver) = first(name, find_var_refs(map, name));
+                let dot = Option.value_exn(Info.parent_id_of(receiver));
+                let use =
+                  List.find_exn(uses, ~f=((info, _)) =>
+                    Id.equal(Info.id_of(info), dot)
+                  );
+                check_projection(map, source, labels, Some(field), use);
+              },
+            );
+          },
+        )
+      )
+    );
+  };
+  test_case(
+    "Tuple and column projections go to the written field",
+    `Quick,
+    () => {
+      distinct_fields();
+      check_site(~count=2, true, "let p : (a=Int) = (a=1) in p.a + p.a");
+      check_site(true, "type P = (a=Int) in let p : P = (a=1) in p.a");
+      check_site(true, "let xs : [(a=Int)] = [(a=1)] in xs.a");
+      check_site(false, "(a=1).a");
+      check_site(false, "to_lvs((a=1)).value");
+      check_site(false, "(a=1).missing");
+      check_site(false, "let xs : [?] = [] in xs.a");
+      check_site(false, "let x : Int..a = 1 in x");
+      check_site(false, "(fun x -> x).a");
+      check_site(
+        ~count=2,
+        true,
+        "type P = (b=Int, a=Int) in let p : P = (b=1, a=2) in (p.a : P..a)",
+      );
+      check_site(
+        true,
+        "type P(t) = (a=t) in let xs : [P(Int)] = [(a=1)] in (xs).a",
+      );
+    },
+  );
+};
+
+module Definition = {
+  open Haz3lcore;
+  open Web;
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  module Js = Js_of_ocaml.Js;
+  let globals = {
+    let g = Globals.Model.init();
+    {
+      ...g,
+      live: {
+        ...g.live,
+        meta_down: true,
+        font_metrics: FontMetrics.init,
+      },
+    };
+  };
+
+  let editor = source => {
+    let z = EditorWork.zipper_of(source);
+    let statics = EditorWork.statics(~is_dynamic_term=false, z);
+    CodeWithStatics.Model.mk(~statics, Editor.Model.mk(z, ~root=Exp));
+  };
+
+  /* Only the browser's hit test and geometry are fake. Observe the class
+     on the token through the editor's actual mousemove handler. */
+  let view = model => {
+    let ignore = _ => Ui_effect.Ignore;
+    CodeEditable.View.view(
+      ~globals,
+      ~signal=ignore,
+      ~edit_mode=
+        Editable({
+          inject: ignore,
+          escape: ignore,
+          take_focus: ignore,
+          focus: None,
+        }),
+      ~lines=false,
+      ~shown=false,
+      ~dynamics=Dynamics.Map.empty,
+      model,
+    )
+    |> H.unsafe_convert_exn;
+  };
+
+  /* Handler.trigger wraps object fields in fresh proxies. A function
+     object lets the code node and event share the very same container. */
+  let make_box =
+    Js.Unsafe.eval_string(
+      {|(mark => {
+    const box = Object.assign(() => {}, {
+      classList: {contains: c => c === "code-container"},
+      getBoundingClientRect: () => ({top:0, left:0})
+    });
+    const code = {parentElement:box};
+    const token = {closest: () => code,
+      classList: {add:c => mark(c === "ref"), remove:() => mark(false)}};
+    return {firstChild:box, hit:() => ({closest:() => token})};
+  })|},
+    );
+
+  let with_hover = (model, f) => {
+    let node = view(model);
+    let marked = ref(false);
+    let mark = Js.wrap_callback(b => marked := Js.to_bool(b));
+    let target = Js.Unsafe.fun_call(make_box, [|Js.Unsafe.inject(mark)|]);
+    let hit = Js.Unsafe.get(target, "hit");
+    let hover = (p: Util.Point.t) => {
+      let FontMetrics.{ col_width, row_height } = globals.live.font_metrics;
+      H.trigger(
+        node,
+        ~event_name="onmousemove",
+        ~extra_fields=[
+          ("currentTarget", target),
+          ("clientX", Js.Unsafe.inject(Float.of_int(p.col) *. col_width)),
+          ("clientY", Js.Unsafe.inject(Float.of_int(p.row) *. row_height)),
+          ("button", Js.Unsafe.inject(0)),
+          ("buttons", Js.Unsafe.inject(0)),
+          ("shiftKey", Js.Unsafe.inject(Js._false)),
+          ("ctrlKey", Js.Unsafe.inject(Js._true)),
+          ("metaKey", Js.Unsafe.inject(Js._false)),
+          ("altKey", Js.Unsafe.inject(Js._false)),
+        ],
+      );
+      marked^;
+    };
+    FakePage.with_props(FakePage.document(), [("elementFromPoint", hit)], () =>
+      f(hover)
+    );
+  };
+
+  /* A successful goal counts even if the caret is already on the binding. */
+  let click = (model, point) => {
+    let move = (model, action) =>
+      CodeEditable.Update.update(
+        ~settings=globals.settings,
+        Perform(Move(action)),
+        model,
+      ).
+        model;
+    let at_point = move(model, Point(point, None));
+    switch (move(at_point, Goal(BindingSiteOfIndicatedVar))) {
+    | _ => true
+    | exception (Action.Failure.Exception(Cant_move)) => false
+    };
+  };
+
+  /* Both edges of every token, including every delimiter of a compound tile. */
+  let each_token = (model: CodeEditable.Model.t, check) => {
+    let tiles = model.editor.syntax.measured.tiles;
+    if (Id.Map.is_empty(tiles)) {
+      fail("no tokens");
+    };
+    Id.Map.iter(
+      tiles,
+      ~f=
+        List.iter(~f=((_, m: Measured.measurement)) => {
+          check(m.origin);
+          check(m.last);
+        }),
+    );
+  };
+
+  /* A token is marked exactly where the click can reach a definition. */
+  let hover_agrees_with_click = source => {
+    let model = editor(source);
+    with_hover(model, hover =>
+      each_token(model, point =>
+        if (hover(point) != click(model, point)) {
+          QCheck.Test.fail_reportf(
+            "hover_agrees_with_click at %s",
+            Util.Point.show(point),
+          );
+        }
+      )
+    );
+    true;
+  };
+
+  let programs =
+    QCheck.Gen.(
+      oneof([
+        Test_LabelSoundness.program,
+        map(
+          (d: Test_ModuleDisplay.draw) =>
+            Test_ShownReadsBack.client(d.use, d.program),
+          Test_ModuleDisplay.draws,
+        ),
+        QCheck_Util.gen_program(~stuck=true),
+      ])
+    );
+
+  let examples =
+    test_case(
+      "Definition hover on names, projections and builtins",
+      `Quick,
+      () => {
+        let example = (source, word, expected) => {
+          let col =
+            String.substr_index_exn(source, ~pattern=word)
+            + String.length(word)
+            - 1;
+          let model = editor(source);
+          with_hover(model, hover =>
+            check(
+              bool,
+              source,
+              expected,
+              hover(Util.Point.mk(~row=0, ~col)),
+            )
+          );
+        };
+        example("module M = { let x = 1 } in M.x", "M.x", true);
+        example("module M = { type T = Int } in (1 : M.T)", "M.T", true);
+        example("let p : (a=Int) = (a=1) in p.a", "p.a", true);
+        example("let p = (a=1) in p.a", "p.a", false);
+        example("let xs : [(a=Int)] = [(a=1)] in xs.a", "xs.a", true);
+        example("let x = 1 in x", "in x", true);
+        example("type T = Int in (1 : T)", ": T", true);
+        example("type T = + C in C", "in C", true);
+        example("module M = { let x = 1 } in M.x", "in M", true);
+        example("int_mod(5,2)", "int_mod", false);
+        example("let int_mod = 1 in int_mod", "in int_mod", true);
+      },
+    );
+  /* The short client always projects the one item its module declares. */
+  let short =
+    QCheck.Gen.map(
+      ((name, item)) => {
+        let use = String.equal(name, "T") ? "(? : Q.T)" : "Q." ++ name;
+        Test_ShownReadsBack.client(use, "{ " ++ item ++ " }");
+      },
+      Test_Evaluator_ModuleLaws.gen_literal_item,
+    );
+  let law =
+    QuickAndSlow.law(
+      ~quick=2,
+      ~count=12,
+      ~slow_cases=QCheck.make(~print=Fn.id, programs),
+      "Definition hover agrees with Go to definition at each token",
+      QCheck.make(~print=Fn.id, short),
+      hover_agrees_with_click,
+    );
+};
+
 let tests = (
   "VarHighlight",
   [
@@ -1402,6 +1735,7 @@ let tests = (
       "Constructor: an extra argument keeps the declaration in the result type",
       "module M = { type T = + Other } in let x : M.T = Other(1) in case x | Other(_) => 2 end",
     ),
+    value_projection,
     recursive_label,
     test_qualified_type_label_highlight,
     test_qualified_type_label_highlight_parameterized,
@@ -1468,5 +1802,7 @@ let tests = (
     test_sig_literal_projection_label_highlight,
     test_projection_label_disambiguates_module_and_type,
     test_sig_module_binder_highlights_projection_label,
-  ],
+    Definition.examples,
+  ]
+  @ Definition.law,
 );

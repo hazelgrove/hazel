@@ -2651,8 +2651,8 @@ let tests = (
             );
             check(
               bool,
-              tok ++ " in Exp is ref",
-              true,
+              tok ++ " in Exp has no cached hover mark",
+              false,
               H.has_class(exp_node, ~cls="ref"),
             );
             check(

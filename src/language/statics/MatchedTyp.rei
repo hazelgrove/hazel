@@ -26,6 +26,13 @@ let list_tolerant: (Ctx.t, Typ.t) => Typ.t;
 let args:
   (Ctx.t, Typ.t, int) => Core.result(list(TupleEntry.t(Typ.t)), int);
 
+/* A single list layer turns a field projection into a column projection.
+   Both the typing rule and navigation look up the label in this product. */
+type projection =
+  | Field(Typ.tuple_type)
+  | Column(Typ.tuple_type);
+let projection: (Ctx.t, Typ.t) => projection;
+
 /* Whether the sum an expected type denotes declares a constructor: not at
    all, or as the variant with this declaration id (None if invalid). */
 type ana_ctr_decl =
