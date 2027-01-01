@@ -448,7 +448,7 @@ let file_without_documentation = () => {
       ...Test_LivePage.small_export(Off),
       documentation: "",
     }
-    |> Export.yojson_of_all
+    |> Export.to_json
     |> Yojson.Safe.to_string;
   /* Not a color scheme, so the import applies no theme: that needs a
      document, which Node has not. */
@@ -496,18 +496,129 @@ let import_all_keeps_what_the_file_lacks =
     check(bool, "the edit is stored", true, in_store(Documentation));
   });
 
+/* Replay preserves the request each retry belongs to, or refuses the file. */
+let retry_log =
+  with_clean_store(() => {
+    let id = Haz3lcore.Id.mk();
+    let entries: Log.Entry.s = [
+      (1.0, Editors(Scratch(AgentAction(RetryApiError(id, 0, 7))))),
+      (2.0, Editors(Scratch(AgentAction(DoRetryApiSend(id, 0, 7))))),
+      (3.0, Editors(Scratch(AgentAction(RetryEmptyResponse(id, 1, 8))))),
+    ];
+    let file = log =>
+      Export.to_json({
+        ...Test_LivePage.small_export(Off),
+        log,
+      })
+      |> Yojson.Safe.to_string;
+    let log = Log.Entry.sexp_of_s(entries) |> Sexplib.Sexp.to_string;
+    check(
+      bool,
+      "same requests in order",
+      true,
+      Poly.equal(entries, Log.read(file(log))),
+    );
+    check_raises("unreadable action", ExportFormat.Refused, () =>
+      ignore(Log.read(file("((1 UnknownAction))")))
+    );
+  });
+
+/* An incompatible file is refused before even the pre-import save. */
+let incompatible_import =
+  with_clean_store(() => {
+    let all = Test_LivePage.small_export(Off);
+    let m = run(open_in(Scratch), paste);
+    check(int, "one edit", 1, List.length(m.undo_stack));
+    let stored = HazelDB.cache^;
+    let refuse = json => {
+      let file = Yojson.Safe.to_string(json);
+      check_raises("import refused", ExportFormat.Refused, () =>
+        ignore(run(m, Globals(FinishImportAll(Some(file)))))
+      );
+      check(
+        bool,
+        "store unchanged",
+        true,
+        phys_equal(stored, HazelDB.cache^),
+      );
+    };
+    switch (Export.to_json(all)) {
+    | `Assoc(fields) =>
+      let payload = List.Assoc.find_exn(fields, "data", ~equal=String.equal);
+      refuse(payload);
+      refuse(`Assoc([("format", `Int(2)), ("data", payload)]));
+    | _ => fail("expected a versioned export")
+    };
+    refuse(
+      Export.to_json({
+        ...all,
+        settings: "(999 ())",
+      }),
+    );
+  });
+
+let with_undo_and_redo = () => {
+  let m = run_all(open_in(Documentation), [paste, slide(1), paste, undo]);
+  check(bool, "something to undo", false, List.is_empty(m.undo_stack));
+  check(bool, "something to redo", false, List.is_empty(m.redo_stack));
+  m;
+};
+
 /* An undo entry does not hold what the store had, so an import cannot be
    undone in part: there is nothing left to undo or redo. */
 let import_all_ends_the_undo_history =
   with_clean_store(() => {
     let file = file_without_documentation();
-    let m =
-      run_all(open_in(Documentation), [paste, slide(1), paste, undo]);
-    check(bool, "something to undo", false, List.is_empty(m.undo_stack));
-    check(bool, "something to redo", false, List.is_empty(m.redo_stack));
+    let m = with_undo_and_redo();
     let m = run(m, Globals(FinishImportAll(Some(file))));
     check(int, "undo", 0, List.length(m.undo_stack));
     check(int, "redo", 0, List.length(m.redo_stack));
+  });
+
+let rejected_import_keeps_history =
+  with_clean_store(() => {
+    module Js = Js_of_ocaml.Js;
+    let file =
+      {
+        ...Test_LivePage.small_export(Off),
+        settings: "(",
+      }
+      |> Export.to_json
+      |> Yojson.Safe.to_string;
+    let before = with_undo_and_redo();
+    let alerted = ref(false);
+    let alert = Js.wrap_callback(_ => alerted := true);
+    let after =
+      FakePage.with_props(
+        FakePage.window, [("alert", Js.Unsafe.inject(alert))], ()
+        /* The log and ordinary imports share the refusal handler. */
+        =>
+          Logged.Update.update(
+            ~import_log=_ => (),
+            ~get_log_and=_ => (),
+            ~schedule_action=_ => (),
+            Globals(FinishImportAll(Some(file))),
+            {
+              ...Logged.Model.load(),
+              current: before,
+            },
+          ).
+            model.
+            current
+        );
+    check(bool, "rejection alert", true, alerted^);
+    check(
+      bool,
+      "undo preserved",
+      true,
+      phys_equal(before.undo_stack, after.undo_stack),
+    );
+    check(
+      bool,
+      "redo preserved",
+      true,
+      phys_equal(before.redo_stack, after.redo_stack),
+    );
   });
 
 /* A share link named like a scratchpad leaves that one alone. */
@@ -1592,6 +1703,11 @@ let quick = (name, f) => test_case(name, `Quick, f);
 let tests = (
   "SaveLeft",
   [
+    quick("log replay preserves retry requests", retry_log),
+    quick(
+      "incompatible imports leave history and storage alone",
+      incompatible_import,
+    ),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
     quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),
     quick("leaving a theorem exercise", leaving_an_exercise(`Theorem)),
@@ -1697,6 +1813,10 @@ let tests = (
     quick(
       "Import All ends the undo history",
       import_all_ends_the_undo_history,
+    ),
+    quick(
+      "a rejected import keeps undo and redo",
+      rejected_import_keeps_history,
     ),
     quick(
       "a share link keeps the scratchpad",

@@ -184,6 +184,7 @@ let settings_law = {
     SecondaryIcons,
     Statics,
     Dynamics,
+    IncrementalEval,
     ProbeAll,
     AutoReindent,
     FormatShortcut(Breaks),
@@ -192,6 +193,7 @@ let settings_law = {
     Elaborate,
     InstructorMode,
     DisplayWarnings,
+    ShowImplicitQuantifiers,
     FlipAnimations,
     CompletionDisplay(Hidden),
     ToggleLineNumbers,
@@ -955,7 +957,7 @@ let tests = (
     test_case(
       "settings persistence drops a hovered id and retains Highlight All",
       `Quick,
-      () => {
+      TestStore.with_clean_store(() => {
         let hovered = settings_of(apply(mk_model(), hover));
         let saved = Settings.Store.serialize(hovered);
         check(
@@ -964,9 +966,10 @@ let tests = (
           Settings.Store.serialize(Settings.Model.init),
           saved,
         );
-        let read = blob =>
-          (blob |> Sexplib.Sexp.of_string |> Settings.t_of_sexp).explainThis.
-            highlight;
+        let read = blob => {
+          Settings.Store.import(blob);
+          Settings.Store.load().explainThis.highlight;
+        };
         let all =
           apply(mk_model(), set(ExplainThis(SetHighlight(Toggle))));
         check_highlight(
@@ -974,7 +977,7 @@ let tests = (
           All,
           read(Settings.Store.serialize(settings_of(all))),
         );
-      },
+      }),
     ),
     test_case(
       "a live hover cannot follow undo or redo to another slide",

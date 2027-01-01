@@ -383,11 +383,12 @@ module Update = {
       |> return_quiet
     | FinishImportAll(None) => model |> return_quiet
     | FinishImportAll(Some(data)) =>
+      let all = Export.parse_all(data);
       /* A file need not replace everything that is open. */
       Store.save(model);
       Export.import_all(
         ~import_log,
-        data,
+        all,
         ~exercise_specs=ExerciseSettings.exercises,
         ~tutorial_lessons=TutorialSettings.lessons,
       );
