@@ -336,7 +336,7 @@ let without_comments in_comment line =
    block needs four columns beyond any list marker and cannot interrupt
    a paragraph. *)
 let iter_markdown ?(prose = fun _ _ -> ()) ?(opening = fun _ _ -> ())
-    ?(code = fun _ _ _ -> ()) lines =
+    ?(code = fun _ _ _ -> ()) ?(boundary = fun () -> ()) lines =
   let quote = Str.regexp " ? ? ?>[ \t]?" in
   let marker = Str.regexp " *\\([-*+]\\|[0-9]+[.)]\\)[ \t]+" in
   let rec unquote limit depth line =
@@ -360,8 +360,14 @@ let iter_markdown ?(prose = fun _ _ -> ()) ?(opening = fun _ _ -> ())
     if (not blank) && spaces < !list_indent then list_indent := 0;
     if !in_comment then prose lineno (without_comments in_comment line)
     else if (not !paragraph) && spaces >= !list_indent + 4 then ()
-    else (
-      if Str.string_match marker line 0 then list_indent := Str.match_end ();
+    else
+      let line =
+        if Str.string_match marker line 0 then (
+          list_indent := Str.match_end ();
+          boundary ();
+          Str.string_after line !list_indent)
+        else line
+      in
       match detect_fence line with
       | Some (f, info) ->
           paragraph := false;
@@ -370,7 +376,7 @@ let iter_markdown ?(prose = fun _ _ -> ()) ?(opening = fun _ _ -> ())
       | None ->
           let text = without_comments in_comment line in
           paragraph := String.trim text <> "";
-          prose lineno text)
+          prose lineno text
   in
   List.iteri
     (fun idx line ->
@@ -381,6 +387,7 @@ let iter_markdown ?(prose = fun _ _ -> ()) ?(opening = fun _ _ -> ())
       in
       let level, text = unquote limit 0 line in
       if level <> !depth then (
+        boundary ();
         depth := level;
         fence := None;
         in_comment := false;
@@ -646,7 +653,7 @@ let extract_links lines =
         block cleaned);
     open_brackets := 0
   in
-  iter_markdown lines
+  iter_markdown lines ~boundary:flush
     ~opening:(fun _ _ -> flush ())
     ~prose:(fun lineno line ->
       if String.trim line = "" then flush ()

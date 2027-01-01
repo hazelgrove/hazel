@@ -441,6 +441,17 @@ Mermaid node IDs may contain hyphens even when library names do not.
   $ printf '%s\n' '`src/libs`' '```mermaid' 'flowchart LR' 'my-node["base"]' 'my-node --> app' '```' > labelled/docs/overview.md
   $ ./check_docs.exe labelled
 
+A list item can start with a fence. Backticks cannot pair across items.
+
+  $ cp README.md README.bak
+  $ printf '%s\n' '- ~~~md' '  [example](example.md)' '  ~~~' '' '[real](bad.md)' '' '- `one' '- [real](other.md) `two' > README.md
+  $ ./check_docs.exe .
+  README.md:5: broken link `bad.md` (`bad.md` does not exist)
+  README.md:8: broken link `other.md` (`other.md` does not exist)
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
+  [1]
+  $ mv README.bak README.md
+
 A virtual library is a dependency of its implementation, even without a
 libraries field. Both ends of the arrow already occur in the diagram.
 
