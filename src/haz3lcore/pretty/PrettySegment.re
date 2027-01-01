@@ -731,11 +731,19 @@ let split_at_items = (s: doc_context, child: Segment.t): list(Segment.t) => {
         is_comment(p) && Id.Map.mem(s.trailing, Piece.id(p));
       let (after, comments) =
         List.split_while(List.rev(gap), ~f=p => !is_trailing(p));
-      go(
-        [List.rev(line) @ [hole, ...List.rev(comments)], ...lines],
-        after,
-        next,
-      );
+      /* The hole can follow the comment as well as precede it. A
+         standalone comment before the hole belongs on its own line,
+         outside the previous item's right-hand side. Keep the hole
+         and all comments in their original order. */
+      let finish = line =>
+        List.rev_append(line, [hole, ...List.rev(comments)]);
+      let (before, item) = List.split_while(line, ~f=Piece.is_secondary);
+      let (own, beside) = List.split_while(before, ~f=p => !is_trailing(p));
+      let lines =
+        List.exists(own, ~f=is_comment)
+          ? [finish(own), List.rev(beside @ item), ...lines]
+          : [finish(line), ...lines];
+      go(lines, after, next);
     | [p, ...rest] => go(lines, [p, ...line], rest)
     };
   go([], [], child);
@@ -1426,12 +1434,13 @@ and seg_loop =
     | _ => seg_loop(s, [Cat(rule_doc, HardBreak), ...acc_rev], remaining)
     };
 
-  /* Keep a projection on one line. */
+  /* Keep a projection on one line, while formatting compound left operands
+     such as tuples and modules via segment_to_doc. */
   | [p, op, ...rest] when is_infix(op) && Piece.is_dot(op) =>
     let sep = joins_dot(p) ? Space : Empty;
     seg_loop(
       s,
-      [cats([piece_doc(p), sep, piece_doc(op)]), ...acc_rev],
+      [cats([segment_to_doc(s, [p]), sep, piece_doc(op)]), ...acc_rev],
       rest,
     );
 

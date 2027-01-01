@@ -61,8 +61,8 @@ let leaves = {
   | TP => ["t", "?", "??"]
   | MP => ["M", "?", "??", "_"]
   | H => ["t", "?", "??"]
-  | M => ["1", "let x = 1"]
-  | S => ["let x : Int", "type t = Int"]
+  | M => ["1", "let x = 1", "?", "module ? = {}"]
+  | S => ["let x : Int", "type t = Int", "?", "module ? : {}"]
   | DE => ["a", "1", "true", "_", "[]", "()"]
   | DT => ["a", "1", "?"]
   | DP => ["x"];
@@ -1910,6 +1910,11 @@ let gen_edit = (~size) => {
 
 /* A later edit can change a tile before the caret. Start some runs
    beside such a tile, then allow further edits on the same zipper. */
+let finish_let = (
+  Sort.Exp,
+  "module M : { module N : { type T; let x : T le } }",
+  [Action.Move(Point(Util.Point.mk(~row=0, ~col=47), None)), Insert("t")],
+);
 let before_caret: list((Sort.t, string, list(Action.t))) = {
   let point = (row, col) =>
     Action.Move(Point(Util.Point.mk(~row, ~col), None));
@@ -1952,11 +1957,7 @@ let before_caret: list((Sort.t, string, list(Action.t))) = {
       "x\nth 2",
       [point(1, 0), Insert("#"), Insert("c"), Insert("#")],
     ),
-    (
-      Exp,
-      "module M : { module N : { type T; let x : T le } }",
-      [point(0, 47), Insert("t")],
-    ),
+    finish_let,
     (
       Mod,
       "let f = 1 in f(2)",
@@ -2498,6 +2499,13 @@ let check_no_fault = (text, edit) =>
     None,
     Option.map(fault_after(text, edit), ~f=show_fault),
   );
+
+/* A dot typed between the two texts, and taken out again. */
+let dot_settles = ((left, right)) => {
+  let i = String.length(left);
+  check_no_fault(left ++ right, Type(i, "."));
+  check_no_fault(left ++ "." ++ right, Key(i, Right));
+};
 
 let no_fault_case = (~speed=`Slow, text, edit) =>
   Alcotest.test_case(show_edit((text, edit)), speed, () =>
@@ -4021,7 +4029,7 @@ let touching_symbols = [
   ("let f=fun x->-x in f(-1)", "1"),
   ("case 1|a=>-a end", "-1"),
   ("type T=+A+B in (A:T)", "A"),
-  ("let x:+A+B=B in x", "B"),
+  ("let x:+A+Other=Other in x", "Other"),
   ("let f:Int->+A+B=fun x->A in f(-1)", "A"),
   ("let (x,y):(Int,+A)=(1,A) in x", "1"),
   /* No operator: one token, which is marked. */
@@ -4536,6 +4544,8 @@ let cached_copy = {
 };
 
 let retyped = [
+  "let m : {type t; type u(a) = (a,t); let x:u(t)} = c in m",
+  "1 : {type T(a); module M : {type U = T(Int)}}",
   "let m = {let a = 1; case a | b => c end; let d = 2} in m",
   "let m = {let f = if a then b else c; type t = Int} in m",
   "let m = {let f = fun x -> x; test f end; let d = 2} in m",
@@ -4559,6 +4569,9 @@ let typed_last = [
   ["", "1 : { x >", " y }"],
   ["{ ", "let ", "x = 1; x }"],
   ["1 : { ", "type ", "T = Int; type U = Int }"],
+  ["1 : { ", "type ", "T(a); let x : T(Int) }"],
+  ["1 : { type T(a)", " = a", "; let x : T(Int) }"],
+  ["1 : { type T(a)", " = ", "a; let x : T(Int) }"],
   ["case 1 ", "| ", "x => f(x) end"],
   ["", "let ", "x = f(1) in x"],
   ["(1 : a", ")", " -> (b)"],
@@ -5480,6 +5493,10 @@ let tests = [
         )
       ),
       Alcotest.test_case(
+        "a stray let stays a keyword in a signature", `Quick, () =>
+        ignore(action_sequence(finish_let))
+      ),
+      Alcotest.test_case(
         "a symbol before a type application keeps its delimiters and probe",
         `Quick,
         () => {
@@ -5670,6 +5687,29 @@ let tests = [
   (
     "Typing Order: Edits",
     [
+      Alcotest.test_case(
+        "a pattern dot settles its receiver on both insertion and deletion",
+        `Quick,
+        () => {
+          List.iter(
+            [
+              ("let (x)", ""),
+              ("let (a=undefined ", ""),
+              ("let m(x)", "C(v)=A in v"),
+            ],
+            ~f=dot_settles,
+          );
+          check_no_fault("fun (() . a)->_ @ 1", Wrap(7, 9, "("));
+          check_no_fault(
+            "let (a = undefined=)(?) . a ? (a=?in,b=??)",
+            Over(Pasted, 15, 17, "1"),
+          );
+          check_no_fault(
+            "let -1  of_alfa_typ 1 end  (true).theorems",
+            Folded(28, 37, Key_beside(Right, Right)),
+          );
+        },
+      ),
       /* Inserting the first rec leaves an unfinished one in its binder.
          Pasting the arrow can temporarily end the enclosing type at `-`. */
       Alcotest.test_case(
@@ -6170,6 +6210,26 @@ let tests = [
     @ rules_outlive_their_case
     @ [
       Alcotest.test_case(
+        "a missing operator beside a line break starts an item on that edit",
+        `Quick,
+        () => {
+          let check = (root, text, actions) =>
+            ignore(action_sequence((root, text, actions)));
+          check(Mod, "type (T(?)) = ?...{}", [Insert("\n"), Insert("x")]);
+          check(Sig, "let x : Int", [Insert("\n"), Insert("x")]);
+          check(
+            Mod,
+            "type T = Int x",
+            [
+              Move(Local(Left, ByChar)),
+              Insert("\n"),
+              Destruct(Local(Left, ByChar)),
+            ],
+          );
+          check(Mod, "type T = Int", [Insert("\n"), Paste("A(x)")]);
+        },
+      ),
+      Alcotest.test_case(
         "a kept `in` leaves the same operand gap across a line break or comment",
         `Quick,
         () => {
@@ -6267,7 +6327,7 @@ let tests = [
             [Select(Resize(Local(Right, ByChar))), Insert("=")],
           );
           edit(
-            "module M : ((a = {}, `a-b` = _)).a = {f()}",
+            "module M : ((a = {}, `a-b` = _))..a = {f()}",
             32,
             [Insert("|"), Move(Local(Left, ByChar)), Insert("=")],
           );
@@ -6280,12 +6340,30 @@ let tests = [
       ),
       wrapped_blank,
     ]
-    @ digit_edits,
+    @ digit_edits
+    @ [
+      Alcotest.test_case(
+        "a dot in the pattern of a rule or function settles its receiver",
+        `Quick,
+        () =>
+        List.iter(
+          [
+            ("fun ((M)", "C(y)) -> y"),
+            ("case x | make(A)", "C(i) => i end"),
+            ("case x | M.A", "C(y) => y end"),
+            ("case x | m", "N.C(y) => y end"),
+          ],
+          ~f=dot_settles,
+        )
+      ),
+    ],
   ),
   (
     "Typing Order: Changed Words",
     [
       changed_case(`Quick, ("type t = Int in 1", "type", "types")),
+      changed_case(`Quick, ("1 : {module M : Int}", "{", "[")),
+      changed_case(`Quick, ("1 : {module ? : {}; module ? : {}}", "{", "[")),
       changed_case(~side=Right, `Quick, ("fun x->1.2", "1.2", "letter")),
       changed_case(~side=Right, `Quick, ("{let x=1.2}", "1.2", "iffy")),
       changed_case(~side=Right, `Quick, ("let x = 1 in x", "let", "le")),
