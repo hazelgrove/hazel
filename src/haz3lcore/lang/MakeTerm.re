@@ -2781,7 +2781,11 @@ and label_term = (root: Sort.t, unsorted): TermBase.Label.term => {
     | ([(_, (F(Compound(Parens)), [Label(body)]))], []) =>
       switch (body.term) {
       | Many(ls) => Many(ls)
-      | _ => Many([body])
+      | Label(_)
+      | EmptyHole
+      | Invalid(_)
+      | ExplicitNonlabel
+      | MultiHole(_) => Many([body])
       }
     | ([(_id, (F(Tok(t)), []))], []) when Token.is_label_name(t) =>
       ret(Label(t))
