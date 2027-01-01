@@ -247,7 +247,10 @@ let editable_targets = opening => {
       let tiles = Segment.incomplete_tiles_deep(Zipper.zip(z));
       switch (tiles) {
       | [tile] => EditorKeys.on_tile(tile.id)
-      | _ => QCheck.Test.fail_reportf("expected an unfinished %S", opening)
+      /* Only a singleton identifies the target unambiguously. */
+      | []
+      | [_, _, ..._] =>
+        QCheck.Test.fail_reportf("expected an unfinished %S", opening)
       };
     },
   );
