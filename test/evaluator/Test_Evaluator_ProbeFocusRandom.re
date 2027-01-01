@@ -1915,10 +1915,14 @@ let pin_and_look_elsewhere = (s: session) => {
   Option.iter(
     pinned(),
     ~f=call => {
-      /* unless it is of what was there before the program was retyped */
+      /* unless it is of what was there before the program was retyped: then a
+         finished run has ended it, and it is gone also in the runs after */
+      let has_ended = ref(false);
       let stays = msg =>
         switch (run(s.now.cell)) {
-        | Finished(_) when !makes(program(s.now.cell), call) => ()
+        | _ when has_ended^ => ()
+        | Finished(_) when !makes(program(s.now.cell), call) =>
+          has_ended := true
         | Finished(_)
         | Stopped
         | Unsettled =>
@@ -2316,7 +2320,7 @@ let programs = [
   ("two callers", two_callers, [0, 24]),
   ("a function mapped twice", classify_twice, [10, 26, 2000006]),
   ("two callers in a map", two_callers_in_map, [21, 31]),
-  ("a partial application", partial, [13, 22]),
+  ("a partial application", partial, [13, 22, 9106000]),
   ("several tests", tests_of_sum, [1, 6]),
   ("a helper called in a recursion", helper_in_recursion, [4, 19]),
   ("a function that another calls", one_calls_another, [0, 28]),
