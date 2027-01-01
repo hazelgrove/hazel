@@ -346,7 +346,10 @@ let measure_row = (group: Js.t(Dom_html.element), height) =>
       |> Dom.list_of_nodeList
       |> List.filter_map(~f=place_row_item(row));
     Some(() => List.iter(writes, ~f=write => write()));
-  | _ => None
+  | (Some(_), Some(_))
+  | (Some(_), None)
+  | (None, Some(_))
+  | (None, None) => None
   };
 
 let elements = () =>
