@@ -1402,16 +1402,9 @@ let tests = [
         "closed shrink candidates contain no open signatures",
         `Quick,
         () => {
-          let has_open_sig =
-            TypWalk.somewhere(t =>
-              switch (Typ.term_of(t)) {
-              | Sig(Open(_)) => true
-              | _ => false
-              }
-            );
           let closed_ty =
             TypeDecl.close(Ctx.empty, typ("(abs a -> { let x : a })(Int)"));
-          check(bool, "seed is closed", false, has_open_sig(closed_ty));
+          check(bool, "seed is closed", false, Typ.has_open_sig(closed_ty));
           let shrink = Option.value_exn(quick_types.shrink);
           let count = ref(0);
           shrink(
@@ -1423,7 +1416,7 @@ let tests = [
                 "shrink candidate has no open signature: "
                 ++ Typ.pretty_print(cand),
                 false,
-                has_open_sig(cand),
+                Typ.has_open_sig(cand),
               );
               ignore(
                 dynamic_ids_and_printed(~static_typ=cand, ~dynamic_typ=cand),
