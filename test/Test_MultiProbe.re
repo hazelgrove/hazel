@@ -615,7 +615,12 @@ let test_header_toggle =
         Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
       let toggle = zipper => {
         let syntax =
-          CachedSyntax.mk(zipper, ~info_map, ~dyn_map=Id.Map.empty);
+          CachedSyntax.mk(
+            ~show_implicit_quantifiers=false,
+            zipper,
+            ~info_map,
+            ~dyn_map=Id.Map.empty,
+          );
         let z =
           ProbePerform.toggle_probe(~syntax, root_id, ~info_map, zipper);
         /* The editor regenerates ephemerals from the multi ids after every
