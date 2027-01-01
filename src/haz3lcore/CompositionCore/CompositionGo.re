@@ -148,7 +148,7 @@ module Local = {
       let new_segment = segment_of_term(new_zipper, None, new_syntax);
       Some((old_segment, new_segment));
     | Update(Definition, path, _)
-    | Delete(_, path) =>
+    | Delete(BindingClause | Definition | Pattern, path) =>
       let* old_node_map =
         HighLevelNodeMap.build(old_zipper, mk_statics(old_zipper));
       let old_target_id = path_to_id(old_node_map, path);
