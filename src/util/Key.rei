@@ -20,7 +20,8 @@ type held =
 [@deriving (show({ with_path: false }), yojson)]
 type t = {
   key,
-  code: string,
+  /* Shortcut name from keyCode, falling back to the physical code when absent. */
+  base_name: option(string),
   sys,
   shift: held,
   meta: held,
@@ -96,6 +97,7 @@ let mk:
               Js_of_ocaml.Js.t(Js_of_ocaml.Js.js_string),
             ),
         }),
+      keyCode: Js_of_ocaml.Js.gen_prop({.. get: int }),
       ctrlKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool) }),
       key:
         Js_of_ocaml.Js.gen_prop({
@@ -113,9 +115,6 @@ let mk:
     })
   ) =>
   t;
-/* The shortcut name for a browser keyCode, or for its physical code
-   when no number is available. */
-let name_of_code: (~key_code: int=?, string) => option(string);
 /* Whether a key press types a character: Option may be held on a Mac, where it
    is for typing, but not Alt elsewhere. */
 let types_character: t => bool;

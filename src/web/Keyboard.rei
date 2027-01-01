@@ -4,7 +4,7 @@ let mouse_modifier_chunk:
 let is_configured_shortcut:
   (
     ~overrides: list((string, option(string))),
-    ~code: string,
+    ~base_name: option(string),
     list(Util.Key.modifier),
     string
   ) =>

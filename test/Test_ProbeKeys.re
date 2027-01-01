@@ -42,6 +42,7 @@ let press =
     ~extra_fields=[
       ("key", string(key)),
       ("code", string("")),
+      ("keyCode", Js.Unsafe.inject(0)),
       ("ctrlKey", bool(ctrl)),
       ("shiftKey", bool(shift)),
       ("altKey", bool(alt)),

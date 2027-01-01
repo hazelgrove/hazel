@@ -426,7 +426,7 @@ module Selection = {
         when
           Keyboard.is_configured_shortcut(
             ~overrides,
-            ~code=key.code,
+            ~base_name=key.base_name,
             mods,
             name,
           ) =>

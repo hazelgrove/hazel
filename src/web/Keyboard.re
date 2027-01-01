@@ -23,14 +23,15 @@ let mouse_modifier_chunk =
 let kbd_default_chunk: Action.chunkiness = ByChar;
 let kbd_modifier_chunk: Action.chunkiness = BySmart;
 
-let is_configured_shortcut = (~overrides, ~code, mods, key) => {
-  let names = [key] @ Option.to_list(Key.name_of_code(code));
-  let chords = List.map(~f=ShortcutAction.S.string_of_chord(mods), names);
+let is_configured_shortcut = (~overrides, ~base_name, mods, key) => {
+  let chord =
+    ShortcutAction.S.string_of_chord(
+      mods,
+      Option.value(base_name, ~default=key),
+    );
   List.exists(ShortcutAction.all, ~f=action =>
     ShortcutAction.hotkey(~overrides, action)
-    |> Option.exists(~f=hotkey =>
-         List.exists(chords, ~f=ShortcutAction.S.equal_chord(hotkey))
-       )
+    |> Option.exists(~f=ShortcutAction.S.equal_chord(chord))
   );
 };
 
@@ -123,7 +124,8 @@ let handle_key_event =
   | (PC, Some(([Meta, Shift], "ArrowDown"))) =>
     now(Select(Resize(Vertical(Down, modif))))
   | (Mac, Some((([Alt] | [Alt, Shift]) as mods, key)))
-      when is_configured_shortcut(~overrides, ~code=k.code, mods, key) =>
+      when
+        is_configured_shortcut(~overrides, ~base_name=k.base_name, mods, key) =>
     None
   | _ when Key.types_character(k) =>
     /* Preserve the original grapheme, unless Option names a configured action. */

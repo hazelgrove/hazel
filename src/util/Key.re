@@ -24,7 +24,7 @@ type held =
 [@deriving (show({ with_path: false }), yojson)]
 type t = {
   key,
-  code: string,
+  base_name: option(string),
   sys,
   shift: held,
   meta: held,
@@ -113,7 +113,7 @@ let symbols = [
   ("Space", [32], "space"),
 ];
 
-let name_of_code = (~key_code=0, code: string): option(string) => {
+let name_of_code = (~key_code, code: string): option(string) => {
   let symbol = matches =>
     List.find_map(symbols, ~f=((position, numbers, name)) =>
       matches(position, numbers) ? Some(name) : None
@@ -144,7 +144,7 @@ let mk = (dir, evt): t => {
   let alt_gr = is_alt_gr(evt);
   {
     key: key_of(dir, evt),
-    code: get_code(evt),
+    base_name: name_of_code(~key_code=evt##.keyCode, get_code(evt)),
     sys: Os.is_mac^ ? Mac : PC,
     shift: to_held(shift_held(evt)),
     meta: to_held(meta_held(evt)),

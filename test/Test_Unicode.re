@@ -688,7 +688,7 @@ let name_tests = [
 let key_action = (k: string): option(Action.t) =>
   Web.Keyboard.handle_key_event({
     key: Key.D(k),
-    code: "",
+    base_name: None,
     sys: Key.Mac,
     shift: Key.Up,
     meta: Key.Up,

@@ -32,6 +32,7 @@ let keydown =
       ~alt=false,
       ~alt_gr=false,
       ~code="",
+      ~key_code=0,
       key: string,
     )
     : Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.keyboardEvent) => {
@@ -44,6 +45,7 @@ let keydown =
     Js.Unsafe.obj([|
       ("key", string(key)),
       ("code", string(code)),
+      ("keyCode", Js.Unsafe.inject(key_code)),
       ("shiftKey", bool(shift)),
       ("metaKey", bool(cmd)),
       ("ctrlKey", bool(ctrl)),
@@ -56,10 +58,11 @@ let keydown =
   event;
 };
 
-let press = (~shift=?, ~cmd=?, ~ctrl=?, ~alt=?, ~alt_gr=?, ~code=?, key) => {
+let press =
+    (~shift=?, ~cmd=?, ~ctrl=?, ~alt=?, ~alt_gr=?, ~code=?, ~key_code=?, key) => {
   Key.mk(
     KeyDown,
-    keydown(~shift?, ~cmd?, ~ctrl?, ~alt?, ~alt_gr?, ~code?, key),
+    keydown(~shift?, ~cmd?, ~ctrl?, ~alt?, ~alt_gr?, ~code?, ~key_code?, key),
   );
 };
 
@@ -236,6 +239,7 @@ let option_shortcuts_beat_typing = () => {
       ~extra_fields=[
         ("key", string(key)),
         ("code", string(code)),
+        ("keyCode", Js.Unsafe.inject(0)),
         ("ctrlKey", bool(false)),
         ("shiftKey", bool(shift)),
         ("altKey", bool(true)),
@@ -1094,6 +1098,35 @@ let shifted_bindings = () =>
     )
   );
 
+/* A binding on the US name of an AZERTY key leaves the editor command alone. */
+let shifted_azerty = () =>
+  on(
+    PC,
+    () => {
+      module C = Web.CodeEditable;
+      let model =
+        C.Model.mk(
+          Haz3lcore.Editor.Model.mk(Haz3lcore.Zipper.init(), ~root=Exp),
+        );
+      let dispatch = (binding, code, key, key_code) =>
+        C.View.dispatch_key(
+          ~overrides=[(A.label(Probe), Some(binding))],
+          model,
+          press(~ctrl=true, ~shift=true, ~code, ~key_code, key),
+        );
+      switch (dispatch("ctrl+shift+.", "Period", "/", 191)) {
+      | Action(Perform(ToggleLineComment)) => ()
+      /* Only the comment command handles this slash. */
+      | _ => fail("Ctrl+Shift+/ should toggle a line comment")
+      };
+      switch (dispatch("ctrl+shift+,", "Comma", ".", 190)) {
+      | Action(ContextMenu(Open)) => ()
+      /* Only opening the menu handles this period. */
+      | _ => fail("Ctrl+Shift+. should open the context menu")
+      };
+    },
+  );
+
 let recorded_punctuation = () =>
   on_both(sys => {
     let cmd = Poly.equal(sys, Key.Mac);
@@ -1120,7 +1153,7 @@ let recorded_punctuation = () =>
         reaches_action(
           ~overrides=[(A.label(Probe), binding)],
           ~key_code,
-          ~event=press(~shift=true, ~cmd, ~ctrl=!cmd, ~code, key),
+          ~event=press(~shift=true, ~cmd, ~ctrl=!cmd, ~code, ~key_code, key),
           browser(),
           sys,
           page_actions(),
@@ -1183,25 +1216,28 @@ let default_dispatch = () =>
   });
 
 let recorded_option_runs = () =>
-  on(
-    Mac,
-    () => {
-      let code = "KeyF";
-      let key = {js|ƒ|js};
-      let binding = record_key(~alt=true, ~code, key);
-      let overrides = [(A.label(Fold), binding)];
-      let event = press(~alt=true, ~code, key);
-      reaches_action(
-        ~overrides,
-        ~event,
-        browser(),
-        Mac,
-        page_actions(),
-        Fold,
-        Option.value_exn(binding),
-      );
-    },
-  );
+  on(Mac, () => {
+    List.iter(
+      [
+        ("KeyF", {js|ƒ|js}, 70),
+        ("KeyQ", {js|æ|js}, 65),
+        ("Semicolon", {js|µ|js}, 77),
+      ],
+      ~f=((code, key, key_code)) => {
+        let binding = record_key(~alt=true, ~code, ~key_code, key);
+        reaches_action(
+          ~overrides=[(A.label(Fold), binding)],
+          ~event=press(~alt=true, ~code, ~key_code, key),
+          ~key_code,
+          browser(),
+          Mac,
+          page_actions(),
+          Fold,
+          Option.value_exn(binding),
+        );
+      },
+    )
+  });
 
 let print_without_command = () =>
   on_both(sys => {
@@ -1353,7 +1389,16 @@ let tests = [
       ),
       test_case("the keys of the actions", `Quick, keys_of_actions),
       test_case("every default reaches its action", `Quick, default_dispatch),
-      test_case("recorded Option+F runs Fold", `Quick, recorded_option_runs),
+      test_case(
+        "AZERTY editor commands survive unrelated bindings",
+        `Quick,
+        shifted_azerty,
+      ),
+      test_case(
+        "recorded Option chords run Fold",
+        `Quick,
+        recorded_option_runs,
+      ),
       test_case(
         "recorded shifted punctuation runs Probe",
         `Quick,

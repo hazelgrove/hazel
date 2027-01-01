@@ -13,7 +13,7 @@ let model_of = (z: Zipper.t): CodeEditable.Model.t =>
 
 let plain_key = (name: string): Util.Key.t => {
   key: D(name),
-  code: name,
+  base_name: None,
   sys: PC,
   shift: Up,
   meta: Up,

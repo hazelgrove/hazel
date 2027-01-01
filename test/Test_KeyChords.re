@@ -203,6 +203,7 @@ let fire = (node: H.t, evt): unit =>
           "target",
           "key",
           "code",
+          "keyCode",
           "shiftKey",
           "ctrlKey",
           "altKey",
