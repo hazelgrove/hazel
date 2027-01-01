@@ -1259,11 +1259,57 @@ let module_self_reference = () => {
   Test_ErrorPrint.says(other, "Constructor is not defined");
 };
 
+/* Adding a fragment to a pattern cannot change the scope of its qualifier.
+   An earlier M, when present, exports the constructor being matched. */
+let unfinished_pattern_scope =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=40,
+    "a stray pattern fragment preserves the qualifier's diagnostic",
+    QCheck.pair(QCheck.int_range(0, 3), QCheck.int_range(0, 3)),
+    ((depth, extra)) => {
+      let rec nest = (n, item) =>
+        n == 0
+          ? item
+          : nest(
+              n - 1,
+              "module N" ++ Int.to_string(n) ++ " = { " ++ item ++ " }",
+            );
+      let check_scope = (prefix, expected) => {
+        let check_pattern = (suffix, broken) => {
+          let item = "let f = fun n -> case n | M.A" ++ suffix ++ " => 1 end";
+          let code =
+            prefix ++ "module M = { " ++ nest(depth, item) ++ " } in M";
+          let (syntax, rest) =
+            List.partition_tf(infos(code), ~f=Info.is_syntax_error);
+          check(bool, code, broken, !List.is_empty(syntax));
+          check(
+            list(testable(Mark.pp, equal_mark)),
+            code,
+            expected,
+            List.concat_map(rest, ~f=Info.marks_of),
+          );
+        };
+        check_pattern("", false);
+        check_pattern(
+          String.concat(
+            List.init(1 + extra, ~f=i => " x" ++ Int.to_string(i)),
+          ),
+          true,
+        );
+      };
+      check_scope("", [ModuleSelfReference("M")]);
+      check_scope("module M = { type T = + A } in ", []);
+      true;
+    },
+  );
+
 let called_int = ": Int inconsistent with expected type ->";
 
 let tests = (
   "CursorInspector",
   warning_law
+  @ unfinished_pattern_scope
   @ [
     test_case(
       "A module name in its own definition",
