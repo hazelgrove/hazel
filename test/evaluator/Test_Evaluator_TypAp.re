@@ -95,6 +95,68 @@ let slide_tests_pass = (name: string) =>
     },
   );
 
+/* A signature hides P. Both specialization and the subsequent call
+   happen with a different P in scope. */
+let captured_member = route => {
+  let Programs.{ intro, view, impl, suffix, _ } =
+    Programs.computed_box(
+      ~argument="{ let read : poly a -> a -> (Int, Int, a) }",
+      ~body=
+        {|{ module P = { let x = 1 };
+                let read = typfun a -> let saved = P.x in
+                  fun (arg : a) -> case arg | y => (saved, P.x, y) end }|},
+      route,
+    );
+  intro
+  ++ Printf.sprintf(
+       {|module A : %s = %s in
+         module P = { let x = 2 } in
+         let f = A%s.read@<Int> in
+         module P = { let x = 3 } in f(P.x)|},
+       view,
+       Option.value_exn(~message="finite route without a module", impl),
+       suffix,
+     );
+};
+
+/* A type function and its result read their defining module, and the argument reads the caller's. */
+let reads_defining_module = route => {
+  let program = captured_member(route);
+  let (info, elab) =
+    statics_with_probes(no_probes, Programs.parse(program));
+  check(
+    int,
+    "well-typed client",
+    0,
+    List.length(Statics.Map.error_ids(info)),
+  );
+  evaluation_test(
+    "defining module and caller",
+    parse_exp("(1, 1, 3)"),
+    elab,
+  );
+  true;
+};
+
+let captured_member_law = {
+  let routes = Programs.route_aims(~finite=true, ~minimum=1);
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=48,
+    ~aims=List.map(routes, ~f=snd),
+    "Specialization and application keep the private module of the definition",
+    QCheck.make(
+      ~print=captured_member,
+      ~shrink=Programs.shrink_route,
+      Programs.gen_finite_route,
+    ),
+    route => {
+      List.iter(Programs.drawn(routes, route), ~f=QuickAndSlow.reach);
+      reads_defining_module(route);
+    },
+  );
+};
+
 let tests = (
   "Evaluator.TypAp",
   List.map(RecursiveFamilyEquality.cases, ~f=((name, src, expected)) =>
@@ -1283,33 +1345,68 @@ let g = fun (y : T) -> y in
     ),
     slide_tests_pass("ADTs"),
     slide_tests_pass("Polymorphism"),
+    /* Specialization names the function before it takes its environment. */
+    test_case(
+      "type application keeps the specialized function name",
+      `Quick,
+      () => {
+        let result =
+          parse_and_evaluate(
+            "let id = typfun a -> fun (x : a) -> x in id@<Int>",
+          );
+        check(
+          option(string),
+          "specialized name",
+          Some("id@<Int>"),
+          Exp.get_fn_name(result),
+        );
+      },
+    ),
     /* A typfun's environment can't mention its binder, so type application
-       must not walk it: when it did, each len@<A> rewrote both 200-element
+       must not walk it: when it did, each len@<A> rewrote both captured
        lists, and this took tens of seconds (2493/F26). */
     test_case(
       "type application doesn't rewrite the typfun's environment",
       `Quick,
       () => {
-        let program = {|
+        let n = QuickAndSlow.is_quick_run ? 40 : 200;
+        let program =
+          Printf.sprintf(
+            {|
 let mk : Int -> [Int] = fun k -> if k == 0 then [] else k :: mk(k - 1) in
-let xs = mk(200) in
-let ys = mk(200) in
+let xs = mk(%d) in
+let ys = mk(%d) in
 let len : poly A -> [A] -> Int =
   typfun A -> fun l -> case l | [] => 0 | hd :: t => 1 + len@<A>(t) end in
 let f = fun (u : Int) -> len@<Int>(xs) + len@<Int>(ys) + u in
-f(1) + f(2) + f(3) + f(4)|};
+f(1) + f(2) + f(3) + f(4)|},
+            n,
+            n,
+          );
         let elaborated = elaborate(parse_exp(program));
-        let t0 = Stdlib.Sys.time();
-        let result = evaluate(elaborated);
-        let ms = (Stdlib.Sys.time() -. t0) *. 1000.;
-        check(dhexp_typ, "result", parse_exp("1610"), result);
+        let (result, nodes) =
+          WorkCount.nodes_built(() => evaluate(elaborated));
+        check(
+          dhexp_typ,
+          "result",
+          parse_exp(Int.to_string(8 * n + 10)),
+          result,
+        );
+        /* About 300 nodes per element for the two lists and eight calls
+           to len. Rewriting the environment builds over 850,000 at n=40. */
+        let budget = 375 * n;
         check(
           bool,
-          Printf.sprintf("under 3s (took %.0fms)", ms),
+          Printf.sprintf(
+            "type application built %d nodes (budget %d)",
+            nodes,
+            budget,
+          ),
           true,
-          Float.(ms < 3000.),
+          nodes > 0 && nodes <= budget,
         );
       },
     ),
+    ...captured_member_law,
   ],
 );

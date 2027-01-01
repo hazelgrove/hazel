@@ -22,7 +22,8 @@ import perf_report  # noqa: E402
 LOCAL = Path(__file__).resolve().parents[1] / "_build/default/bench/perf_incr.bc.js"
 REQUIRED = os.environ.get("PERF_INCR_BUNDLE")
 HARNESS = Path(REQUIRED).resolve() if REQUIRED else LOCAL
-COMMAND = ["node", "--expose-gc", "--stack-size=8192", str(HARNESS)]
+NODE = ["node", "--expose-gc", "--stack-size=8192"]
+COMMAND = NODE + [str(HARNESS)]
 
 
 @unittest.skipUnless(REQUIRED or HARNESS.is_file(), "build bench/perf_incr.bc.js first")
@@ -62,8 +63,12 @@ class PerfIncr(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             for name, source in programs.items():
                 (Path(tmp) / name).write_text(source)
-            subprocess.run(COMMAND + ["--reps", "2", "--budget-ms", "60000",
-                                      "--out", "results.json", "."],
+            # The harness may stop sampling when its time budget expires.
+            # Freeze its clock so --reps alone controls the sample count.
+            clock = Path(tmp) / "clock.cjs"
+            clock.write_text('Object.defineProperty(performance, "now", {value: () => 0});')
+            subprocess.run(NODE + ["--require", str(clock), str(HARNESS),
+                                   "--reps", "2", "--out", "results.json", "."],
                            cwd=tmp, check=True, capture_output=True)
             data = json.loads((Path(tmp) / "results.json").read_text())
         results = {Path(p["program"]).name: p for p in data["programs"]}
@@ -236,10 +241,12 @@ class PerfWork(unittest.TestCase):
             self.assertIsNone(error)
             self.assertFalse(data["skipped"])
             self.assertCountEqual(names, data["blocks"])
-            # Without warm-up, unrelated programs paid for 39% of rich statics.
-            n = first["rich/cold/statics"]
-            self.assertAlmostEqual(n, data["blocks"]["rich/cold/statics"], delta=n * 0.1)
-            # A filtered-out eval-bench must not consume ids or prime statics.
+            # Each benchmark pays for its own work, whatever ran before it. Only
+            # the ids differ, which moves the small counts by up to 3.5%.
+            for name, n in first.items():
+                with self.subTest(name=name):
+                    self.assertAlmostEqual(n, data["blocks"][name], delta=n * 0.05)
+            # A filtered-out eval-bench must not consume ids.
             rich, error = perf_report.run_json(cmd + ["--filter", "rich"], out, timeout)
             self.assertIsNone(error)
             self.assertEqual(rich["blocks"], {k: v for k, v in first.items() if k.startswith("rich/")})
