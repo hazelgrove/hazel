@@ -1415,6 +1415,11 @@ let with_remainder = (before, id, rest, z) => {
   };
 };
 
+let adjacent_operator = (tokens, t: Reading.token) =>
+  List.find(tokens, ~f=(left: Reading.token) =>
+    Reading.stop(left) == t.at && Token.is_potential_operator(left.word)
+  );
+
 /* Both insertion and deletion must leave the operator and all other
    pieces intact when the fraction disagrees with a fresh reading. */
 let only_number_changed = (~root, ~start, z, ~change) => {
@@ -1422,9 +1427,7 @@ let only_number_changed = (~root, ~start, z, ~change) => {
   let tokens = reading(~root, before).tokens;
   List.exists(tokens, ~f=t =>
     Option.exists(change(t), ~f=rest =>
-      List.exists(tokens, ~f=left =>
-        Reading.stop(left) == t.at && Token.is_potential_operator(left.word)
-      )
+      Option.is_some(adjacent_operator(tokens, t))
       && with_remainder(before, t.tile, rest, z)
     )
   );
@@ -1438,13 +1441,19 @@ let only_digit_changed = (~root=Sort.Exp, ~start, edit, z) =>
   | Key(at, side) =>
     let i = Util.Direction.equal(side, Left) ? at - 1 : at;
     only_number_changed(~root, ~start, z, ~change=t =>
-      if (t.at == i && Token.is_float(t.word)) {
-        let rest = String.drop_prefix(t.word, 1);
-        String.is_prefix(rest, ~prefix=".") ? Some(rest) : None;
+      if (t.at <= i
+          && i < Reading.stop(t)
+          && Token.is_float(t.word)
+          && Char.is_digit(t.word.[i - t.at])) {
+        let rest = Token.rm_nth(t.word, i - t.at);
+        String.equal(rest, ".") || Token.is_fraction(rest)
+          ? Some(rest) : None;
       } else {
         None;
       }
     );
+  /* Only Key specifies a single character to delete. Any other edit
+     must satisfy the ordinary comparison without this exception. */
   | _ => false
   };
 
@@ -2136,6 +2145,39 @@ let observe = (~root, before: Zipper.t, a: Action.t, z: Zipper.t) => {
   z;
 };
 
+/* A later edit elsewhere still prints !=.2. Supply a leading zero
+   for the comparison only when the very same operator and fraction
+   survive together unchanged. The rest must still read as printed. */
+let spell_kept_fractions = (~root, before, code) => {
+  let pairs = z => {
+    let tokens = reading(~root, Zipper.unselect_and_zip(z)).tokens;
+    List.filter_map(tokens, ~f=t =>
+      Token.is_fraction(t.word)
+        ? Option.map(adjacent_operator(tokens, t), ~f=op =>
+            (op.tile, op.word, t.tile, t.word)
+          )
+        : None
+    );
+  };
+  let old = lazy(pairs(before));
+  let kept =
+    List.filter_map(pairs(code), ~f=((_, _, id, _) as pair) =>
+      List.mem(Lazy.force(old), pair, ~equal=Poly.equal) ? Some(id) : None
+    );
+  Zipper.MapPiece.go(
+    fun
+    | Tile({ form: Tok(word), id, _ } as t)
+        when List.mem(kept, id, ~equal=Id.equal) => [
+        Tile({
+          ...t,
+          form: Tok("0" ++ word),
+        }),
+      ]
+    | (Tile(_) | Grout(_) | Projector(_) | Secondary(_)) as p => [p],
+    code,
+  );
+};
+
 /* The starting text is already typed from left to right. Compare each
    change with that reading before the next action can repair it. */
 let action_sequence = ((root, text, actions)) => {
@@ -2162,9 +2204,9 @@ let action_sequence = ((root, text, actions)) => {
     let before_code = Zipper.clear_buffer(before);
     let code_raw = Zipper.clear_buffer(z);
     if (!String.equal(printed(before_code), printed(code_raw))) {
-      let code = Zipper.MapPiece.go(mark_probed_holes(code_raw), code_raw);
+      let marked = Zipper.MapPiece.go(mark_probed_holes(code_raw), code_raw);
       let (text, read, code) =
-        with_fold_as_operand(~root, printed(code), code);
+        with_fold_as_operand(~root, printed(marked), marked);
       let read_r = reading(~root, read);
       if (String.equal(text, read_r.text)
           && (
@@ -2217,7 +2259,17 @@ let action_sequence = ((root, text, actions)) => {
             | _ => false
             };
           if (!preserved) {
-            fail(what);
+            let spelled = spell_kept_fractions(~root, before_code, marked);
+            if (phys_equal(spelled, marked)) {
+              fail(what);
+            };
+            let (text, read, code) =
+              with_fold_as_operand(~root, printed(spelled), spelled);
+            switch (against_whole(~root, ~pieces, text, read, code)) {
+            | Otherwise(_) => fail(what)
+            | Alike
+            | Hysteresis => ()
+            };
           };
         | Alike
         | Hysteresis => ()
@@ -5506,24 +5558,32 @@ let tests = [
         ignore(decimal_roundtrip(("let a =", "=", "-", ". in a", Left)))
       ),
       Alcotest.test_case(
-        "action_sequence accepts shortening and extending a decimal beside an operator",
+        "action sequences keep shortened fractions through later edits",
         `Quick,
-        () =>
-        Alcotest.(check(bool))(
-          "shortened and extended fraction",
-          true,
-          action_sequence((
-            Exp,
-            "a!=1.2",
-            [
-              Action.Move(Point(Util.Point.mk(~row=0, ~col=4), None)),
-              Action.Destruct(Local(Left, ByChar)),
-              Action.Move(Local(Right, ByChar)),
-              Action.Move(Local(Right, ByChar)),
-              Action.Insert("3"),
-            ],
-          )),
-        )
+        () => {
+          let right = Action.Move(Local(Right, ByChar));
+          let back = Action.Destruct(Local(Left, ByChar));
+          let cut = [
+            Action.Move(Point(Util.Point.mk(~row=0, ~col=4), None)),
+            back,
+          ];
+          let check = more =>
+            Alcotest.(check(bool))(
+              "preserved decimal",
+              true,
+              action_sequence((Exp, "a!=1.2", cut @ more)),
+            );
+          check([right, right, Insert("2"), back, back]);
+          check([right, right, back]);
+          check([right, Insert("1"), back]);
+          check([right, Destruct(Local(Right, ByChar))]);
+          check([right, right, Insert(" ")]);
+          check([
+            Move(Local(Left, ByToken)),
+            Move(Local(Left, ByToken)),
+            Insert("x"),
+          ]);
+        },
       ),
     ],
   ),
