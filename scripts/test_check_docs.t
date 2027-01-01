@@ -462,6 +462,18 @@ Indented code can follow either heading form without an intervening blank line.
   [1]
   $ mv README.bak README.md
 
+HTML inside a wrapped span supplies neither a comment opener nor an anchor.
+
+  $ cp README.md README.bak
+  $ printf '%s\n' 'Example `text' 'marker <!--`' '' '[real](bad.md)' '' 'Example `text' '<a id="fake"></a>`' '' '[link](#fake)' '' 'Text <!-- ` [hidden](ignore.md)' 'end --> [live](other.md)' > README.md
+  $ ./check_docs.exe .
+  README.md:4: broken link `bad.md` (`bad.md` does not exist)
+  README.md:9: broken anchor `#fake` (heading not found in `README.md`)
+  README.md:12: broken link `other.md` (`other.md` does not exist)
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
+  [1]
+  $ mv README.bak README.md
+
 A virtual library is a dependency of its implementation, even without a
 libraries field. Both ends of the arrow already occur in the diagram.
 
