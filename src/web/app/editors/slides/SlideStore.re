@@ -66,29 +66,6 @@ let chat_key = (mode, id) => program_key(mode, id) ++ ":agent";
 
 let read = (~get=HazelDB.kv_get, key, decode) =>
   Option.bind(get(key), ~f=Store.decode(decode));
-/* Export and import look up every name in the same list. */
-let parse_index =
-  Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=4,
-    Store.decode(index_of_sexp),
-  );
-/* Two tabs can each delete the last slide remaining in the other.
-   With no survivors, open the normal initial deck. */
-let decode = raw =>
-  Option.bind(raw, ~f=parse_index)
-  |> Option.filter(~f=m => !List.is_empty(m.slots));
-let read_index = (~get=HazelDB.kv_get, mode) =>
-  decode(get(meta_key(mode)));
-let id_of = (slots, name) =>
-  List.find_map(slots, ~f=((id, n)) =>
-    String.equal(name, n) ? Some(id) : None
-  );
-let locate = (mode, name) =>
-  Option.bind(read_index(mode), ~f=m => id_of(m.slots, name))
-  |> Option.value(~default=name);
-let slide_key = (mode, name) => program_key(mode, locate(mode, name));
-let agent_key = (mode, name) => chat_key(mode, locate(mode, name));
 
 /* The keys of a slide whose id is its name, as in initial, exported and
    imported decks. The editor keeps to them for every name, including
@@ -101,6 +78,44 @@ let roster_keys = (mode, names) => [
   meta_key(mode),
   ...List.concat_map(names, ~f=slide_keys(mode)),
 ];
+
+let distinct_keys = (mode, ids) =>
+  !List.contains_dup(roster_keys(mode, ids), ~compare=String.compare);
+
+/* A roster from a file or the browser's store must select a slide and
+   keep every slide, conversation and the roster itself under distinct keys. */
+let valid_roster = (mode, { current, names }) =>
+  current >= 0 && current < List.length(names) && distinct_keys(mode, names);
+
+let metadata = m => {
+  current: m.selected,
+  names: List.map(m.slots, ~f=snd),
+};
+
+/* A stored index has two sets of keys. The ids address the current
+   records and the labels become keys on import into a fresh store.
+   Check both once, before looking up a slide or reusing an id. */
+let parse_index =
+  Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly, ~cache_size_bound=4, ((mode, raw)) =>
+    Store.decode(index_of_sexp, raw)
+    |> Option.filter(~f=m =>
+         valid_roster(mode, metadata(m))
+         && distinct_keys(mode, List.map(m.slots, ~f=fst))
+       )
+  );
+let decode = (mode, raw) => Option.bind(raw, ~f=s => parse_index((mode, s)));
+let read_index = (~get=HazelDB.kv_get, mode) =>
+  decode(mode, get(meta_key(mode)));
+let id_of = (slots, name) =>
+  List.find_map(slots, ~f=((id, n)) =>
+    String.equal(name, n) ? Some(id) : None
+  );
+let locate = (mode, name) =>
+  Option.bind(read_index(mode), ~f=m => id_of(m.slots, name))
+  |> Option.value(~default=name);
+let slide_key = (mode, name) => program_key(mode, locate(mode, name));
+let agent_key = (mode, name) => chat_key(mode, locate(mode, name));
 
 /* Whether a slide newly called `name` would write over nothing of the slides
    `names`. Distinct names are not enough: "_meta" is the roster's key, and
@@ -128,22 +143,7 @@ let write = (~guard=?, ~dependencies=?, key, encode, value) =>
     value |> encode |> Sexplib.Sexp.to_string,
   );
 
-/* A roster from a file or the browser's store must select a slide and
-   keep every slide, conversation and the roster itself under distinct keys. */
-let valid_roster = (mode, { current, names }) =>
-  current >= 0
-  && current < List.length(names)
-  && !List.contains_dup(roster_keys(mode, names), ~compare=String.compare);
-
-let load_meta = mode =>
-  read_index(mode)
-  |> Option.map(~f=m =>
-       {
-         current: m.selected,
-         names: List.map(m.slots, ~f=snd),
-       }
-     )
-  |> Option.filter(~f=valid_roster(mode));
+let load_meta = mode => Option.map(read_index(mode), ~f=metadata);
 let load_agent = (mode, name) =>
   read(agent_key(mode, name), Agent.Persistent.t_of_sexp);
 
@@ -217,8 +217,10 @@ let leftovers = (~get, keys) => {
     );
   let keep = ids => List.iter(ids, ~f=Hash_set.remove(unused));
   if (!Hash_set.is_empty(unused)) {
+    /* An invalid index cannot be opened, but its records may still
+       be the only references to definitions. */
     List.iter([Scratch, Documentation], ~f=mode =>
-      Option.iter(read_index(~get, mode), ~f=meta =>
+      Option.iter(read(~get, meta_key(mode), index_of_sexp), ~f=meta =>
         List.iter(meta.slots, ~f=((id, _)) =>
           keep(item_keys(~get, ~unreadable, program_key(mode, id)))
         )
@@ -381,10 +383,11 @@ let reconcile = (mode, requested, value, ~writing, before, found) => {
       )) {
     value;
   } else {
-    let old = Option.value_map(decode(before), ~default=[], ~f=m => m.slots);
+    let old =
+      Option.value_map(decode(mode, before), ~default=[], ~f=m => m.slots);
     let disk =
       Option.value(
-        decode(found),
+        decode(mode, found),
         ~default={
           selected: 0,
           slots: [],
