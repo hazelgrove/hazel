@@ -1203,12 +1203,52 @@ let warnings_switched_off = () => {
   );
 };
 
+/* Only a failed lookup can be a reference to the module being defined. */
+let module_self_reference = () => {
+  let cases = [
+    ("M", true, "module M = { let f = fun n -> M.f(n) } in 1"),
+    ("m", true, "let m = ({ let f = fun n -> m.f(n) }) in m"),
+    ("N", false, "{ module N = { module X = { let x = N } } }"),
+    ("A", false, "module A : { let x : Int } = { let x = A.x } in A"),
+  ];
+  List.iter(
+    cases,
+    ~f=((name, call, code)) => {
+      let expected =
+        [name, "own definition"]
+        @ (call ? ["For example", "f(n)", name ++ ".f(n)"] : []);
+      let marked = find(infos(code), ~f=Info.is_error);
+      let text =
+        Haz3lcore.ErrorPrint.string_of_marks(marked, Info.marks_of(marked));
+      let shown =
+        H.inner_text(view_of(~inject_global=_ => Ui_effect.Ignore, marked));
+      List.iter([text, shown], ~f=message =>
+        check(
+          bool,
+          code ++ " — " ++ message,
+          true,
+          in_order(expected, message),
+        )
+      );
+    },
+  );
+  let outer = "module M = { let x = 1 } in module M = { let x = M.x } in M";
+  check(bool, outer, false, List.exists(infos(outer), ~f=Info.is_error));
+  let other = "module M = { let x = N.x } in M";
+  Test_ErrorPrint.says(other, "Constructor is not defined");
+};
+
 let called_int = ": Int inconsistent with expected type ->";
 
 let tests = (
   "CursorInspector",
   warning_law
   @ [
+    test_case(
+      "A module name in its own definition",
+      `Quick,
+      module_self_reference,
+    ),
     theorem_name(~wrong=true, "3", "Invalid theorem name", 1),
     theorem_name(~wrong=true, "(a, b)", "Invalid theorem name", 4),
     theorem_name(~wrong=true, "Foo", "Invalid theorem name", 1),

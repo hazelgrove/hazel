@@ -608,6 +608,7 @@ let core_mark_string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
+  | ModuleSelfReference(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
@@ -662,6 +663,13 @@ let drv_error = (ctx: Ctx.t): (DrvInfo.error => string) =>
       List.map(~f=DrvSort.to_string, actuals) |> String.concat(~sep=", "),
     );
 
+let module_self_reference = name =>
+  prn(
+    "Module %s is out of scope in its own definition. For example, to call a local function recursively, write f(n) instead of %s.f(n)",
+    name,
+    name,
+  );
+
 let exp_mark_to_string =
     (~cls: Cls.t, ~term: option(Exp.t)=?, ctx: Ctx.t, ana: Typ.t, m: Mark.t)
     : string => {
@@ -714,6 +722,7 @@ let exp_mark_to_string =
   | LabelNotFound(name, labels) =>
     string_of_parts(ctx, label_not_found_parts(name, labels))
   | HiddenType(error) => hidden_type(error)
+  | ModuleSelfReference(name) => module_self_reference(name)
   | ModuleMissingMembers(names) =>
     string_of_parts(ctx, module_missing_members_parts(names))
   | ModuleMemberNotFound(not_found) =>
@@ -908,6 +917,7 @@ let typ_mark_string =
   | ExpectedTheoremName
   | ExpectedStringLiteral
   | IsMulti
+  | ModuleSelfReference(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
@@ -941,6 +951,7 @@ let sig_mark_string: Mark.t => string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
+  | ModuleSelfReference(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
@@ -1008,6 +1019,7 @@ let tpat_mark_string: Mark.t => string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
+  | ModuleSelfReference(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)

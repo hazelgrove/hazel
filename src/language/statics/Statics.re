@@ -802,7 +802,10 @@ and drv_to_info_map =
   (CoCtx.union(List.rev(quoted^)), m);
 }
 and uexp_to_info_map =
+    /* Names of enclosing module definitions, for diagnostics only.
+       An outer binding of the same name is still in scope. */
     (
+      ~defining=[],
       ~result=false,
       ~ctx: Ctx.t,
       ~ana=syn,
@@ -838,6 +841,7 @@ and uexp_to_info_map =
   let scope = ImplicitQuantification.enter(scope, uexp);
   let go =
     uexp_to_info_map_core(
+      ~defining,
       ~guide,
       ~result,
       ~is_in_filter,
@@ -911,6 +915,7 @@ and uexp_to_info_map =
 }
 and uexp_to_info_map_core =
     (
+      ~defining,
       ~guide=None,
       ~result,
       ~ctx: Ctx.t,
@@ -1152,6 +1157,9 @@ and uexp_to_info_map_core =
     };
     (info, elab_term, add_info(Exp.info_ids(user_term), InfoExp(info), m));
   };
+  let missing = (name, otherwise) =>
+    List.mem(defining, name, ~equal=String.equal)
+      ? Mark.ModuleSelfReference(name) : otherwise;
   /* A qualified constructor elaborates just as the bare one at the
      same declaration. Its qualifier names a type, not a runtime field. */
   let constructor = (~qualified=?, ~co_ctx=CoCtx.empty, ctr, ty, m) => {
@@ -1194,7 +1202,9 @@ and uexp_to_info_map_core =
           ty,
         );
       switch (marks) {
-      | [FreeConstructor(_)] =>
+      | [FreeConstructor(_) as mark] =>
+        let marks =
+          Option.is_none(qualified) ? [missing(ctr, mark)] : marks;
         let elab_term = Constructor(ctr, Some(None)) |> rewrap;
         add(
           ~elab_term,
@@ -1378,6 +1388,7 @@ and uexp_to_info_map_core =
   let ignored = only_type ? parts_type_ignores(ctx, uexp) : [];
   let go =
       (
+        ~defining=defining,
         ~result=false,
         ~ctx=ctx,
         ~ana=syn,
@@ -1402,6 +1413,7 @@ and uexp_to_info_map_core =
     && !Typ.may_have_module(ctx, gives)
       ? (ignored_info(~ctx, ~ana, ~ancestors, uexp), uexp, m)
       : uexp_to_info_map(
+          ~defining,
           ~result,
           ~guide,
           ~ctx,
@@ -1572,6 +1584,15 @@ and uexp_to_info_map_core =
     let (p, own_tvars) = ImplicitQuantification.quantify_pat(~ctx, ~def, p);
     let go_def =
       go(
+        ~defining=
+          if (Exp.is_module(Exp.strip_value_wrappers(def))) {
+            switch (Pat.is_var(p)) {
+            | Some(name) => [name, ...defining]
+            | None => defining
+            };
+          } else {
+            defining;
+          },
         ~own_tvars,
         ~scope=ImplicitQuantification.(annotate(ctx, written_type(p), def)),
       );
@@ -2832,7 +2853,7 @@ and uexp_to_info_map_core =
         | None => (
             SynTy.unknown_internal(),
             Known.nothing,
-            [Mark.Free(name)],
+            [missing(name, Mark.Free(name))],
           )
         };
       add(
@@ -6105,6 +6126,7 @@ and uexp_to_info_map_core =
         );
       let (expanded_info, expanded_elab, m) =
         uexp_to_info_map_core(
+          ~defining,
           ~guide,
           ~result,
           ~settling,
@@ -10021,6 +10043,7 @@ and hyp_to_info_map =
 /* Only a rule knows that what it goes to is applied, or written at a type. */
 let uexp_to_info_map =
   uexp_to_info_map(
+    ~defining=[],
     ~result=true,
     ~ap_head=Unapplied,
     ~guide=None,

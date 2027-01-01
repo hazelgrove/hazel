@@ -318,6 +318,7 @@ let kinds = [
   ("HiddenType", "fun (m : { type T; let x : T }) -> m.x"),
   ("HiddenType", "? : { type T; let x : T }..x"),
   ("HiddenType", "{ type T = Int } : { type T(a) }"),
+  ("ModuleSelfReference", "module M = { let f = fun n -> M.f(n) } in 1"),
   ("ModuleMissingMembers", "{ let x = 1 } : { let y : Int }"),
   ("ModuleMemberNotFound", "module M = { let x = 1 } in M.y"),
   ("ModuleMemberIsType", "module M = { type T = Int } in M.T"),
