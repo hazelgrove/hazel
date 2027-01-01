@@ -99,6 +99,7 @@ let request_chat_name =
     (
       ~api_key: string,
       ~user_message: string,
+      ~seq,
       ~schedule_action: Action.t => unit,
       ~chat_id: Id.t,
     )
@@ -119,7 +120,9 @@ let request_chat_name =
     | Some(OpenRouter.Model.Reply(reply)) =>
       let title = String.strip(reply.content);
       if (String.length(title) > 0 && String.length(title) < 80) {
-        schedule_action(Action.HandleChatNamingResponse(title, chat_id));
+        schedule_action(
+          Action.HandleChatNamingResponse(title, chat_id, seq),
+        );
       };
     | _ => ()
     };
@@ -271,7 +274,7 @@ let dispatch_send =
       model,
     )
   | (Some(api_key), Some(llm_id)) =>
-    let main_flight_seq = next_flight();
+    let main_flight_seq = model.main_llm_seq;
     send_llm_request(
       ~api_key,
       ~payload=
@@ -297,22 +300,31 @@ let dispatch_send =
     );
     let current_chat = ChatSystem.Utils.find_chat(chat_id, model.chat_system);
     let tail = Chat.Utils.current_tail(current_chat);
-    if (String.equal(current_chat.title, "New Chat") && tail.role == User) {
-      if (Option.is_none(model.awaiting_response)
+    let pending_names =
+      if (String.equal(current_chat.title, "New Chat")
+          && tail.role == User
+          && Option.is_none(model.awaiting_response)
           && Option.is_none(model.compaction_in_progress)) {
         request_chat_name(
           ~api_key,
           ~user_message=tail.content,
+          ~seq=main_flight_seq,
           ~schedule_action,
           ~chat_id,
         );
+        List.Assoc.add(
+          model.pending_names,
+          chat_id,
+          main_flight_seq,
+          ~equal=Id.equal,
+        );
+      } else {
+        model.pending_names;
       };
-    };
     {
       ...model,
+      pending_names,
       awaiting_response: Some(chat_id),
-      main_llm_seq: main_flight_seq,
-      pending_ignore_main_reply_seq: None,
     };
   };
 };
@@ -328,12 +340,15 @@ let defer_follow_up_llm =
   | Some(_) => model
   | None =>
     eval_wait_attempts := 0;
+    let seq = next_flight();
     defer_dispatch_send^(() =>
-      schedule_action(Action.DispatchSend(chat_id))
+      schedule_action(Action.DispatchSend(chat_id, seq))
     );
     {
       ...model,
       pending_dispatch_send: Some(chat_id),
+      main_llm_seq: seq,
+      pending_ignore_main_reply_seq: None,
     };
   };
 
@@ -439,8 +454,9 @@ let handle_dispatch_send =
         && eval_wait_attempts^ < max_eval_wait_attempts^ =>
     /* keep the pending flag; look again once evaluation has had a beat */
     incr(eval_wait_attempts);
+    let seq = model.main_llm_seq;
     defer_eval_wait^(eval_wait_interval_ms, () =>
-      schedule_action(Action.DispatchSend(chat_id))
+      schedule_action(Action.DispatchSend(chat_id, seq))
     );
     (model, editor |> Updated.return_quiet);
   | Some(pending_chat_id) when pending_chat_id == chat_id =>
@@ -585,8 +601,7 @@ let handle_api_error_response =
           {
             ...model,
             pending_ignore_main_reply_seq: None,
-            awaiting_response:
-              model.main_llm_seq > seq ? model.awaiting_response : None,
+            awaiting_response: None,
           },
           editor |> Updated.return,
         )
@@ -604,12 +619,8 @@ let handle_api_error_response =
           {
             ...model,
             pending_ignore_compaction_reply_seq: None,
-            compaction_in_progress:
-              model.compaction_llm_seq > seq
-                ? model.compaction_in_progress : None,
-            compaction_method_override:
-              model.compaction_llm_seq > seq
-                ? model.compaction_method_override : None,
+            compaction_in_progress: None,
+            compaction_method_override: None,
           },
           editor |> Updated.return,
         )

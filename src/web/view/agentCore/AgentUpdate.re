@@ -50,10 +50,23 @@ let accepts = (model: Model.t, action: Action.t) => {
   | DoRetryApiSend(id, _, seq)
   | RetryEmptyResponse(id, _, seq) =>
     accepts_reply(id, seq, model.main_llm_seq, model.awaiting_response, None)
+  | DispatchSend(id, seq) =>
+    accepts_reply(
+      id,
+      seq,
+      model.main_llm_seq,
+      model.pending_dispatch_send,
+      None,
+    )
+  | HandleChatNamingResponse(_, id, seq) =>
+    present(id)
+    && Option.equal(
+         Int.equal,
+         List.Assoc.find(model.pending_names, id, ~equal=Id.equal),
+         Some(seq),
+       )
   | ChatSystemAction(ChatAction(_, id) | SwitchChat(id) | DeleteChat(id))
   | SendMessage(_, id)
-  | DispatchSend(id)
-  | HandleChatNamingResponse(_, id)
   | RequestForcedCompaction(id)
   | FlushPendingSend(id)
   | RunSlashCommandCost(id)
@@ -79,7 +92,17 @@ let accepts = (model: Model.t, action: Action.t) => {
 
 /* When the owner goes away there is no chat to receive a cancellation
    message or flush queued messages into. */
-let release_if_missing = (~present, model: Model.t): Model.t =>
+let release_if_missing = (~present, model: Model.t): Model.t => {
+  let model =
+    if (List.for_all(model.pending_names, ~f=((id, _)) => present(id))) {
+      model;
+    } else {
+      {
+        ...model,
+        pending_names:
+          List.filter(model.pending_names, ~f=((id, _)) => present(id)),
+      };
+    };
   switch (AgentSend.busy_chat(model)) {
   | Some(id) when !present(id) =>
     if (Option.is_some(model.awaiting_response)) {
@@ -100,6 +123,7 @@ let release_if_missing = (~present, model: Model.t): Model.t =>
   | Some(_)
   | None => model
   };
+};
 
 /* `update`, for an action whose chat, if any, is one of `model`'s. */
 let update_present =
@@ -135,7 +159,7 @@ let update_present =
     };
   | SendMessage(message, chat_id) =>
     AgentSend.send_message(message, chat_id, model, editor, schedule_action)
-  | DispatchSend(chat_id) =>
+  | DispatchSend(chat_id, _) =>
     AgentSend.handle_dispatch_send(
       chat_id,
       model,
@@ -266,7 +290,7 @@ let update_present =
       );
       (model, editor |> Updated.return);
     }
-  | HandleChatNamingResponse(title, chat_id) =>
+  | HandleChatNamingResponse(title, chat_id, _) =>
     let chat_system =
       ChatSystem.Update.update(
         ChatSystem.Update.Action.ChatAction(
@@ -280,6 +304,8 @@ let update_present =
       {
         ...model,
         chat_system,
+        pending_names:
+          List.Assoc.remove(model.pending_names, chat_id, ~equal=Id.equal),
       },
       editor |> Updated.return,
     );

@@ -16,6 +16,7 @@ type t =
         the browser paints between the phases. */
     DispatchSend(
       Id.t,
+      int,
     )
   | /** Last [int] is elapsed wall-time (ms) from send to reply,
         used to render "Thought for Ns" on reasoning-bearing turns. */
@@ -26,7 +27,7 @@ type t =
       int,
     )
   | HandleCompactionLLMReply(OpenRouter.Reply.Model.t, Id.t, int)
-  | HandleChatNamingResponse(string, Id.t)
+  | HandleChatNamingResponse(string, Id.t, int)
   | ApiErrorResponse(Id.t, Message.Model.t, llm_error_origin)
   /* Retry attempt and the request number it belongs to, including across backoff. */
   | RetryApiError(Id.t, int, int)

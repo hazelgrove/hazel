@@ -936,7 +936,7 @@ let renamed_and_undone = (~renames: list(string), ()) => {
 };
 
 /* As while the model speaks. */
-let busy = (~seq=1, m: History.Model.t): History.Model.t => {
+let busy = (~seq=1, ~naming=false, m: History.Model.t): History.Model.t => {
   let agent = conversation(m);
   let { scratchpads, current }: ScratchMode.Model.t = scratchpads(m);
   let on_screen = List.nth_exn(scratchpads, current);
@@ -951,6 +951,9 @@ let busy = (~seq=1, m: History.Model.t): History.Model.t => {
               ...agent,
               awaiting_response: Some(agent.chat_system.current),
               main_llm_seq: seq,
+              pending_names:
+                naming
+                  ? [(agent.chat_system.current, seq)] : agent.pending_names,
             },
           }),
       }

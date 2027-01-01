@@ -29,6 +29,7 @@ let init = (): Model.t => {
     pending_ignore_main_reply_seq: None,
     pending_ignore_compaction_reply_seq: None,
     pending_dispatch_send: None,
+    pending_names: [],
     pending_assistant_content: "",
     pending_assistant_reasoning: "",
   });

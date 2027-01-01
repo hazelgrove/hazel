@@ -774,22 +774,49 @@ let tests = (
       },
     ),
     test_case(
-      "undo and redo keep a chat title generated in between",
+      "only the current naming request can set the title across undo and redo",
       `Quick,
-      () => {
+      TestStore.with_clean_store(() => {
         let title = (m, id) =>
           ChatSystem.Utils.find_chat(id, scratchpad_of(m).agent.chat_system).
             title;
-        let m = apply(mk_model(), insert("1"));
+        let m =
+          Test_SaveLeft.busy(~naming=true, apply(mk_model(), insert("1")));
         let id = chat_id(m);
-        let name = (m, title) =>
-          apply(m, assistant(HandleChatNamingResponse(title, id)));
-        let redone = apply(name(apply(m, undo), "Sum"), redo);
+        /* Naming may finish after the main reply. */
+        let m = apply(m, assistant(llm_reply("done", id)));
+        let name = (m, title, seq) =>
+          apply(m, assistant(HandleChatNamingResponse(title, id, seq)));
+        let redone = apply(name(apply(m, undo), "Sum", 1), redo);
         check(string, "redo edit", text_of(m), text_of(redone));
         check(string, "redo keeps the title", "Sum", title(redone, id));
-        let undone = apply(name(m, "Late"), undo);
+        let undone = apply(name(m, "Late", 1), undo);
         check(string, "undo keeps the title", "Late", title(undone, id));
-      },
+        let back = apply(apply(m, Editors(Scratch(AddSlide))), undo);
+        check(
+          string,
+          "retired",
+          title(back, id),
+          title(name(back, "First", 1), id),
+        );
+        let fresh = Test_SaveLeft.busy(~naming=true, ~seq=2, back);
+        let ignored = name(fresh, "First", 1);
+        check(string, "wrong request", title(back, id), title(ignored, id));
+        let named = name(ignored, "Second", 2);
+        check(string, "new title", "Second", title(named, id));
+        check(
+          string,
+          "late title",
+          "Second",
+          title(name(named, "First", 1), id),
+        );
+        check(
+          string,
+          "consumed",
+          "Second",
+          title(name(named, "Again", 2), id),
+        );
+      }),
     ),
     title_case(
       "instructor code exercise renames are undoable",
@@ -1267,6 +1294,49 @@ let tests = (
       }),
     ),
     test_case(
+      "only the send scheduled after returning can dispatch",
+      `Quick,
+      TestStore.with_clean_store(() => {
+        let m = mk_model();
+        let id = chat_id(m);
+        let schedule = (m, text) => {
+          let actions = ref([]);
+          let pending =
+            apply_scheduling(
+              ~schedule_action=a => actions := [a, ...actions^],
+              m,
+              assistant(
+                SendMessage(Message.Utils.mk_user_message(text), id),
+              ),
+            );
+          let dispatch =
+            List.find_exn(
+              actions^,
+              ~f=
+                fun
+                | Page.Update.Editors(Scratch(AgentAction(DispatchSend(_)))) =>
+                  true
+                | _ => false,
+            );
+          (pending, dispatch);
+        };
+        let (first, late) = schedule(m, "first");
+        let back = apply(apply(first, Editors(Scratch(AddSlide))), undo);
+        let (second, current) = schedule(back, "second");
+        let waiting = m =>
+          Option.is_some(scratchpad_of(m).agent.pending_dispatch_send);
+        check(bool, "second pending", true, waiting(second));
+        let after = apply(second, late);
+        check(bool, "old callback ignored", true, waiting(after));
+        check(
+          bool,
+          "current callback consumed",
+          false,
+          waiting(apply(after, current)),
+        );
+      }),
+    ),
+    test_case(
       "a message queued before departure goes first after undo",
       `Quick,
       TestStore.with_clean_store(() => {
@@ -1426,7 +1496,11 @@ let tests = (
             ("credits", idle, RunSlashCommandFetchCredits(id)),
             ("usage", idle, RunSlashCommandFetchUsage(id)),
             ("reply", waiting, llm_reply("Hello", id)),
-            ("title", idle, HandleChatNamingResponse("Sum", id)),
+            (
+              "title",
+              Test_SaveLeft.busy(~naming=true, idle),
+              HandleChatNamingResponse("Sum", id, 1),
+            ),
             (
               "error",
               waiting,

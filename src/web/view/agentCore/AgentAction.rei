@@ -2,14 +2,14 @@
 type t =
   | ChatSystemAction(ChatSystem.Update.Action.t)
   | SendMessage(Message.Model.t, Haz3lcore.Id.t)
-  | DispatchSend(Haz3lcore.Id.t)
+  | DispatchSend(Haz3lcore.Id.t, int)
   | HandleLLMResponse(Util.OpenRouter.Reply.Model.t, Haz3lcore.Id.t, int, int)
   | HandleCompactionLLMReply(
       Util.OpenRouter.Reply.Model.t,
       Haz3lcore.Id.t,
       int,
     )
-  | HandleChatNamingResponse(string, Haz3lcore.Id.t)
+  | HandleChatNamingResponse(string, Haz3lcore.Id.t, int)
   | ApiErrorResponse(
       Haz3lcore.Id.t,
       Message.Model.t,

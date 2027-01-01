@@ -375,7 +375,7 @@ let test_send_appends_user_message_before_dispatch = () => {
     true,
     List.mem(
       scheduled^,
-      Agent.Update.Action.DispatchSend(chat_id),
+      Agent.Update.Action.DispatchSend(chat_id, after_phase1.main_llm_seq),
       ~equal=Poly.equal,
     ),
   );
@@ -736,10 +736,8 @@ let test_stream_delta_accumulates_on_seq_mismatch = () => {
 
 /* --- Eval-settled dispatch gate ---------------------------------------- */
 
-let with_pending_dispatch = (agent: Agent.Model.t): Agent.Model.t => {
-  ...agent,
-  pending_dispatch_send: Some(agent.chat_system.current),
-};
+let with_pending_dispatch = (agent: Agent.Model.t) =>
+  AgentSend.defer_follow_up_llm(agent, agent.chat_system.current, _ => ());
 
 /* A dispatch arriving while evaluation is pending re-defers and keeps the
    pending flag, so probe values/test results are present at send time. */
@@ -750,7 +748,11 @@ let test_eval_gate_waits_while_pending = () => {
   let scheduled = ref([]);
   /* init editor's result is ResultPending(AwaitingWorkerAck) */
   let agent' =
-    run_update(Agent.Update.Action.DispatchSend(chat_id), agent, scheduled);
+    run_update(
+      Agent.Update.Action.DispatchSend(chat_id, agent.main_llm_seq),
+      agent,
+      scheduled,
+    );
   Agent.Update.max_eval_wait_attempts := 0;
   check(
     bool,
@@ -765,7 +767,8 @@ let test_eval_gate_waits_while_pending = () => {
     List.exists(
       ~f=
         fun
-        | Agent.Update.Action.DispatchSend(id) => Id.equal(id, chat_id)
+        | Agent.Update.Action.DispatchSend(id, seq) =>
+          Id.equal(id, chat_id) && seq == agent.main_llm_seq
         | _ => false,
       scheduled^,
     ),
@@ -779,7 +782,11 @@ let test_eval_gate_gives_up_after_budget = () => {
   let chat_id = agent.chat_system.current;
   let scheduled = ref([]);
   let agent' =
-    run_update(Agent.Update.Action.DispatchSend(chat_id), agent, scheduled);
+    run_update(
+      Agent.Update.Action.DispatchSend(chat_id, agent.main_llm_seq),
+      agent,
+      scheduled,
+    );
   check(
     bool,
     "pending flag consumed",
@@ -808,7 +815,7 @@ let test_eval_gate_settled_dispatches = () => {
   let scheduled = ref([]);
   let agent' =
     run_update_with_editor(
-      Agent.Update.Action.DispatchSend(chat_id),
+      Agent.Update.Action.DispatchSend(chat_id, agent.main_llm_seq),
       agent,
       ce,
       scheduled,
@@ -838,7 +845,7 @@ let test_answers_for_a_missing_chat_are_dropped = () => {
   let reply = mk_reply(~content="late", []);
   let err = Message.Utils.mk_api_failure_message("late");
   let late: list(Agent.Update.Action.t) = [
-    HandleChatNamingResponse("T", gone),
+    HandleChatNamingResponse("T", gone, 1),
     ChatSystemAction(SwitchChat(gone)),
     ChatSystemAction(DeleteChat(gone)),
     HandleLLMResponse(reply, gone, 1, 0),
@@ -849,7 +856,7 @@ let test_answers_for_a_missing_chat_are_dropped = () => {
     RetryApiError(gone, 0, 1),
     DoRetryApiSend(gone, 0, 1),
     RetryEmptyResponse(gone, 0, 1),
-    DispatchSend(gone),
+    DispatchSend(gone, 1),
     FlushPendingSend(gone),
   ];
   List.iter(
