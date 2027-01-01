@@ -793,7 +793,14 @@ let gen_block = (~depth) => {
         ),
       ),
     ]);
-  let frames = [("(", [")"]), ("[", ["]"]), ("case 1 | _ =>", ["end"])];
+  let frames = [
+    ("(", [")"]),
+    ("[", ["]"]),
+    ("case 1 | _ =>", ["end"]),
+    ("let x =", ["in", "x"]),
+    ("if true then", ["else", "  2"]),
+    ("if", ["then", "  1", "else", "  2"]),
+  ];
   let* (inner, last) =
     oneof([
       pure((inner, 3)),

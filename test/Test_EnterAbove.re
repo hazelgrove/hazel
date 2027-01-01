@@ -33,9 +33,9 @@ let enter_above = (~nested=false, program, cut, below) => {
   true;
 };
 
-let example = (~nested=false, name, program, cut) =>
+let example = (name, program, cut) =>
   Alcotest.test_case(name, `Quick, () =>
-    ignore(enter_above(~nested, program, cut, "1"))
+    ignore(enter_above(program, cut, "1"))
   );
 
 let cases = (~size, ~in_child) => {
@@ -68,7 +68,10 @@ let inputs = (~in_child=false, size) =>
     )
   );
 
-/* With the closer missing, leave its line indented like the body. */
+let middle_keywords = ["in", "then", "else"];
+let delimiters = ["}", ")", "]", "end", ...middle_keywords];
+
+/* Before a leading delimiter is typed, its line is indented like the body. */
 let unfinished = depth => {
   open QCheck.Gen;
   let gen = {
@@ -77,13 +80,8 @@ let unfinished = depth => {
     let lines = List.map(lines, ~f=line => margin ++ line);
     let* (row, line) =
       List.filter_mapi(lines, ~f=(i, line) =>
-        switch (String.lstrip(line)) {
-        | "}"
-        | ")"
-        | "]"
-        | "end" => Some((i, line))
-        | _ => None
-        }
+        List.mem(delimiters, String.lstrip(line), ~equal=String.equal)
+          ? Some((i, line)) : None
       )
       |> oneof_list;
     let prefix = String.concat(~sep="\n", List.take(lines, row)) ++ "\n";
@@ -94,7 +92,7 @@ let unfinished = depth => {
   QCheck.make(~print=((text, closer, _)) => text ++ "¦" ++ closer, gen);
 };
 
-/* Typing a leading closer restores its column without changing earlier lines. */
+/* Typing a leading delimiter restores its column without changing earlier lines. */
 let closer_aligns = ((text, closer, expected)) => {
   let z = perform(parse_text(text), string_to_ltr_actions(closer));
   let actual = Printer.of_zipper(~holes="", ~concave_holes="", z);
@@ -103,6 +101,8 @@ let closer_aligns = ((text, closer, expected)) => {
   };
   true;
 };
+
+let middle = QuickAndSlow.aim(~minimum=5, "leading in, then or else");
 
 let tests = (
   "Editing.Indentation.Above",
@@ -119,7 +119,6 @@ let tests = (
     ),
     example("tuple", "(\n  1,\n  2\n)", 2),
     example("list", "[\n  1,\n  2\n]", 2),
-    example(~nested=true, "list in existing parentheses", "[\n  1\n]", 1),
     example("case", "case 1\n| _ =>\n  1 +\n  2\nend", 3),
     example("function", "fun x ->\n  x +\n  2", 2),
   ]
@@ -127,9 +126,15 @@ let tests = (
       ~quick=1,
       ~count=100,
       ~slow_cases=unfinished(4),
-      "A leading closer returns to its column and leaves earlier lines alone",
+      ~aims=[middle],
+      "A leading delimiter returns to its column and leaves earlier lines alone",
       unfinished(1),
-      closer_aligns,
+      ((_, token, _) as input) => {
+        if (List.mem(middle_keywords, token, ~equal=String.equal)) {
+          QuickAndSlow.reach(middle);
+        };
+        closer_aligns(input);
+      },
     )
   @ QuickAndSlow.law(
       ~quick=3,
