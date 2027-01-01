@@ -392,12 +392,21 @@ let ty_comparable = (~on_payload=() => (), d1: t, d2: t): bool => {
   let rec common = (values: list(t)): option(Typ.t) =>
     switch (values) {
     | [] => Some(Typ.temp(Unknown(Internal)))
-    | [first, ...rest] =>
-      let first = comparison_term(first);
+    | [value, ...rest] =>
+      let first = comparison_term(value);
       let others = List.map(rest, ~f=comparison_term);
       let all = (ty, f) =>
         Option.some_if(List.for_all(others, ~f), Typ.temp(ty));
       switch (first) {
+      /* With no peer, the hole's type is enough to check the enclosing
+         list. A comparison that needs the value must still wait. */
+      | EmptyHole when List.is_empty(rest) =>
+        switch (term_of(value)) {
+        | Asc({ term: EmptyHole, _ }, ty) => comparable_type([ty])
+        /* Only a direct ascription supplies a type without another
+           pending cast that could contradict it. */
+        | _ => None
+        }
       | Atom(a) =>
         all(
           Atom(Atom.cls_of_t(a)),
