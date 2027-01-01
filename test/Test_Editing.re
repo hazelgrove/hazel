@@ -1209,6 +1209,65 @@ let insertion_tests = [
   ),
 ];
 
+/* Removing a whole operand leaves its ID on a hole at exactly that
+   position, with the caret on the same side as the deletion key. */
+let replacement_in_place = ((before, operand, after, offset)) => {
+  let check_key = (operand, d, chunk, pos) => {
+    let (l, r) = Token.split_nth(operand, pos);
+    let start = before ++ l ++ caret_char ++ r ++ after;
+    let z = parse_with_caret(start);
+    let result = perform(z, [Destruct(Local(d, chunk))]);
+    let hole = Poly.(d == Right) ? "?¦" : "¦?";
+    check(string, start, before ++ hole ++ after, printer(result));
+    let ids = z => Segment.IDs.all(Zipper.zip(z));
+    check(
+      bool,
+      "piece ids in order",
+      true,
+      List.equal(Id.equal, ids(z), ids(result)),
+    );
+  };
+  check_key(operand, Right, ByToken, offset);
+  check_key(operand, Left, ByToken, offset);
+  check_key("1", Right, ByChar, 0);
+  check_key("1", Left, ByChar, 1);
+  true;
+};
+
+let replacement_law = {
+  let draws = rs => {
+    open QCheck.Gen;
+    let gap = () => QCheck_Util.fuzz_whitespace([|int_bound(5, rs)|], " ");
+    let (l, r) =
+      oneof_list(
+        [
+          ("", ""),
+          ("(", ")"),
+          ("(1 +", ")"),
+          ("#comment#", "+ 2"),
+          ("let x = 5 in", "+ 2"),
+          ("if true then", "else 3"),
+          ("[1,", ", 3]"),
+        ],
+        rs,
+      );
+    let name =
+      oneof_list(["total", "v" ++ Int.to_string(int_bound(9999, rs))], rs);
+    let suffix = String.equal(r, ")") && bool(rs) ? r : gap() ++ r;
+    (l ++ gap(), name, suffix, int_range(1, String.length(name) - 1, rs));
+  };
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=200,
+    "A replacement hole occupies the deleted operand's place and inherits its ID",
+    QCheck.make(
+      ~print=((l, x, r, i)) => Printf.sprintf("%S %s %S at %d", l, x, r, i),
+      draws,
+    ),
+    replacement_in_place,
+  );
+};
+
 let destruct_tests = [
   /* DESTRUCTION: BASIC */
   test(
@@ -9069,7 +9128,7 @@ let tests = [
   ("Editing.SmartSelection", smart_selection_tests),
   ("Editing.Basic", basic_tests),
   ("Editing.Insertion", insertion_tests),
-  ("Editing.Destruction", destruct_tests),
+  ("Editing.Destruction", replacement_law @ destruct_tests),
   ("Editing.Format", format_tests),
   ("Editing.CaseIndent", case_indent_tests),
   ("Editing.NestedCase", nested_case_tests),

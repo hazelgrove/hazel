@@ -69,10 +69,10 @@ let published = ty =>
    its type. Use the closed unlabeled entry of an elaborated tuple.
    Opening it instead would disagree with a closed parameter field
    such as _=b when unfolding a recursive application at b = ?. */
-let as_written = t => {
+let as_written = (~of_type=Typ.is_unknown, t) => {
   let field = entry => {
     let ty = Typ.strip_wrappers(TupleEntry.value(entry));
-    Typ.is_unknown(ty) && Option.is_none(TupleEntry.known_label_name(entry))
+    of_type(ty) && Option.is_none(TupleEntry.known_label_name(entry))
       ? TupleEntry.close_type_if(true, Grammar.Unlabeled(ty)) : entry;
   };
   let f_typ = (continue, t: Typ.t) =>
@@ -83,12 +83,51 @@ let as_written = t => {
   Typ.map_term(~f_typ, t);
 };
 
+/* Whether a definition has an entry `?=a` of its parameter `a`. At `?` that is an
+   entry of type `?`, which [as_written] closes in what the definition unfolds to,
+   but not in the definition. */
+let has_open_parameter: Typ.t => bool =
+  Typ.somewhere(t =>
+    switch (t.term) {
+    | TypAbs(tp, body) =>
+      let is_open = entry =>
+        Option.is_none(TupleEntry.known_label_name(entry))
+        && (
+          switch (Typ.term_of(Typ.strip_wrappers(TupleEntry.value(entry)))) {
+          | Var(x) => List.mem(TPat.tyvars_of(tp), x, ~equal=TyVar.equal)
+          /* Only at a parameter is another type put in its place. */
+          | _ => false
+          }
+        );
+      Typ.somewhere(
+        t =>
+          switch (t.term) {
+          | Prod(es) => List.exists(es, ~f=is_open)
+          /* No other form has entries. */
+          | _ => false
+          },
+        body,
+      );
+    /* No other form has parameters. */
+    | _ => false
+    }
+  );
+
 /* Whether [a] says everything [b] says. Use the full precision test on
-   both attempts. A bounded sample of a type can miss a disagreement. */
-let at_least = (a: Typ.t, b: Typ.t): bool =>
-  Typ.is_more_precise(Ctx.empty, a, b)
+   each attempt. A bounded sample of a type can miss a disagreement. Entries
+   closed by their labels alone, whatever their types, are the same ones before
+   and after a definition is unfolded. */
+let at_least = (a: Typ.t, b: Typ.t): bool => {
+  let says_all = (a, b) => Typ.is_more_precise(Ctx.empty, a, b);
+  let closed = as_written(~of_type=_ => true);
+  says_all(a, b)
   || Typ.is_consistent(Ctx.empty, a, b)
-  && Typ.is_more_precise(Ctx.empty, as_written(a), as_written(b));
+  && (
+    says_all(as_written(a), as_written(b))
+    || (has_open_parameter(a) || has_open_parameter(b))
+    && says_all(closed(a), closed(b))
+  );
+};
 let agree = (a: Typ.t, b: Typ.t): bool => at_least(a, b) && at_least(b, a);
 
 /* A ? can leave the pattern in a different order from the value's type. */
@@ -2195,6 +2234,44 @@ let labels_of_the_type_only =
     )
   );
 
+/* The type of the first branch has T(?) unfolded, and an entry that has no label
+   where the other has `?`. */
+let unfolded_beside_an_entry =
+  Alcotest.(
+    test_case(
+      "a definition with an entry `?=a`, and what it unfolds to",
+      `Quick,
+      () => {
+        let family = "type T(a) = ((Int, ?=a) -> Int, T(?)) in ";
+        let src =
+          family
+          ++ "let z : (T(?), (Int, ?)) = ? in let f : (T(?), (Int, ?)) = if true then ((?, ?), (1, ?)) else z in 0";
+        check(bool, src, true, holds(src));
+        let row = (expected, a, b) => {
+          let (ctx, a', b') =
+            pair_of(family ++ "let x : (" ++ a ++ ", " ++ b ++ ") = ? in 0");
+          let normal = Typ.normalize(ctx);
+          check(
+            bool,
+            a ++ " and " ++ b,
+            expected,
+            agree(normal(a'), normal(b')),
+          );
+        };
+        let unfolded = "((Int, ?=?) -> Int, T(?))";
+        row(true, "T(?)", unfolded);
+        row(true, "(T(?), (Int, ?))", "(" ++ unfolded ++ ", (Int, (?)))");
+        /* Another type, beside it or in it, is still another. */
+        row(false, "(T(?), (Int, ?))", "(" ++ unfolded ++ ", (Int, Int))");
+        row(false, "T(?)", "T(Int)");
+        row(false, "T(?)", "((Int, ?=Int) -> Int, T(?))");
+        row(false, "T(?)", "((Int, l=?) -> Int, T(?))");
+        /* So is an entry without such a definition. */
+        row(false, "((Int, ?), (?=Int, Int))", "((Int, (?)), (Int, Int))");
+      },
+    )
+  );
+
 /* A module is cast where members are left out. */
 let members_left_out =
   Alcotest.(
@@ -2396,6 +2473,7 @@ let tests = (
     label_from_the_type,
     partial_application_labels,
     labels_of_the_type_only,
+    unfolded_beside_an_entry,
     members_left_out,
     Alcotest.test_case(
       "a type argument binds its own sibling references", `Quick, () =>
