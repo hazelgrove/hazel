@@ -33,8 +33,8 @@ let let_chain = (n: int): string => {
 };
 
 /* 0, 1, ..., n-1 between LEFT and RIGHT: a list or a tuple literal. */
-let items = (left: string, right: string, n: int): string =>
-  left ++ String.concat(", ", List.init(n, string_of_int)) ++ right;
+let items = (~sep=", ", left: string, right: string, n: int): string =>
+  left ++ String.concat(sep, List.init(n, string_of_int)) ++ right;
 
 /* fun x : Int -> let f1 = fun x : Int -> ... in f1(x):
    n let-bound functions inside a first, each holding the next. NAME names

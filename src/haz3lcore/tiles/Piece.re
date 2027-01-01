@@ -161,6 +161,11 @@ let is_semi: t => bool =
   | Tile(t) => Tile.is_semi(t)
   | _ => false;
 
+let is_sequence_separator = (p: t): bool =>
+  Option.exists(is_tile(p), ~f=t =>
+    Sort.equal(t.sort, Exp) && Tile.is_semi(t)
+  );
+
 let is_dot: t => bool =
   fun
   | Tile(t) => Tile.is_dot(t)

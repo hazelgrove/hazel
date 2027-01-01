@@ -1153,6 +1153,16 @@ module View = {
         /* Check how many clicks have happened recently
          * and cycle between options on-click */
         switch (click_count mod 3 + 1) {
+        | 1
+            when
+              click_count > 0
+              && Option.exists(
+                   List.last(model.editor.state.zipper.selection.content),
+                   ~f=Piece.is_sequence_separator,
+                 ) =>
+          /* A fourth click extends the statement to its sequence. */
+          MouseState.pointerdown_no_count(loc(mouse));
+          inject(Perform(Select(Term(Current))));
         | 1 =>
           /* prepare to drag if the mouse moves */
           PointerCapture.set(mouse.current_target, pointer_id);
