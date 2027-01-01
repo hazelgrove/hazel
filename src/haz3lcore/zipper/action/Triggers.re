@@ -141,7 +141,8 @@ let replace_left = (~l: Segment.t, seg: Segment.t, z: t): t =>
     seg,
   );
 
-let expand_projector = (~on_projector=?, z: t): option(t) => {
+let expand_projector =
+    (~file_end=() => false, ~on_projector=?, z: t): option(t) => {
   let replace = (nt: Tile.t, syntax, rest) => {
     let+ piece = invoked_projector(Tile.token(nt, 0), syntax);
     Option.iter(on_projector, ~f=notify => notify(nt.id, Piece.id(piece)));
@@ -163,12 +164,19 @@ let expand_projector = (~on_projector=?, z: t): option(t) => {
         refractor_of_invoke_token(Tile.token(nt, 0)), ~default=() =>
         (of_refractor_trigger(Tile.token(nt, 0)), None)
       );
+    let (syntax, id) =
+      Segment.refractor_target(
+        ~first=
+          List.is_empty(z.relatives.ancestors)
+          && List.for_all(rest, ~f=Piece.is_secondary),
+        ~file_end=
+          () =>
+            List.for_all(snd(z.relatives.siblings), ~f=Piece.is_secondary)
+            && file_end(),
+        syntax,
+      );
     Zipper.update_siblings(((_, r)) => (List.rev(rest) @ syntax, r), z)
-    |> Zipper.add_manual(
-         ~model?,
-         Segment.root_id(Segment.skel(syntax), syntax),
-         kind,
-       )
+    |> Zipper.add_manual(~model?, id, kind)
     |> Option.some;
 
   | [Tile({ children: [syntax], _ } as parens), Tile(nt), ...rest]
@@ -276,14 +284,16 @@ let expand_livelit = (~ctx, z: t): option(t) =>
  * conditionally perform a syntax operation which may (or may not) take caret
  * position into account. Morally these should be mutually exclusive;
  * otherwise the order below is load-bearing. */
-let insert = (~on_projector=?, ~ci: option(Language.Info.t), z: t): t => {
+let insert =
+    (~file_end, ~on_projector=?, ~ci: option(Language.Info.t), z: t): t => {
   let ctx =
     Option.value_map(
       ci,
       ~default=Language.Ctx.empty,
       ~f=Language.Info.ctx_of,
     );
-  let z = Option.value(expand_projector(~on_projector?, z), ~default=z);
+  let z =
+    Option.value(expand_projector(~file_end, ~on_projector?, z), ~default=z);
   Option.value(expand_livelit(~ctx, z), ~default=z);
 };
 
