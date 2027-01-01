@@ -262,6 +262,8 @@ let rec match_exp =
         List.for_all(names, ~f=l => Option.is_some(Label.name(l)))
         && Label.equal(l1, l2) =>
     match_exp(alphas, ctx, e1, e2)
+  /* After stripping wrappers, a dot can only match a dot of the same
+     form with the same known names in the same order. */
   | (Dot(_, _), _) => None
   | (LivelitName(l1), LivelitName(l2)) when String.equal(l1, l2) =>
     Some(ctx)
