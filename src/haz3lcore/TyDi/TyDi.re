@@ -7,13 +7,23 @@ open Poly;
  * Adjust this value to control when suggestions first appear. */
 let min_prefix_len = 2;
 
+/* A completion prefix must be a whole token immediately before the caret. */
+let prefix_tile = (z: Zipper.t) =>
+  switch (z.caret) {
+  | Outer => Zipper.adjacent_monotile(Left, z)
+  | Inner(_) => None
+  };
+
+let token_to_left = z =>
+  Option.map(prefix_tile(z), ~f=t => Tile.token(t, 0));
+
 /* Delimiter suggestions come from the completion engine: a witness
    insertion anchored at the token left of the caret is the engine
    recognizing that token, so ghost and quiver share one recognition
    source. Syntax-derived; needs no statics. */
 let suggest_witnesses = (z: Zipper.t): list(t) =>
-  switch (z.caret, z.relatives.siblings |> fst |> List.rev) {
-  | (Outer, [Tile({ id, _ } as t), ..._]) when Tile.arity(t) == 1 =>
+  switch (prefix_tile(z)) {
+  | Some({ id, _ } as t) =>
     let tok = Tile.token(t, 0);
     let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
     let result = CanonicalCompletion.for_editor(seg);
@@ -31,7 +41,7 @@ let suggest_witnesses = (z: Zipper.t): list(t) =>
              }
            : None
        );
-  | _ => []
+  | None => []
   };
 
 /* Check if the expected type is unknown (no type annotation context) */
@@ -45,19 +55,6 @@ let has_unknown_expectation = (ci: Info.t): bool =>
     }
   /* Whether nothing is known: any type but ? says something. */
   | _ => false
-  };
-
-/* If there is a monotile to the left of the caret, return it. We
- * currently only make suggestions in such situations */
-let token_to_left = (z: Zipper.t): option(string) =>
-  switch (
-    z.caret,
-    z.relatives.siblings |> fst |> List.rev,
-    z.relatives.siblings |> snd,
-  ) {
-  | (Outer, [Tile(t), ..._], _) when Tile.arity(t) == 1 =>
-    Some(Tile.token(t, 0))
-  | _ => None
   };
 
 /* `label=` for a tuple entry being typed where a label is expected: the
@@ -112,7 +109,8 @@ let label_completion =
 
 /* ~prefix: the caller keeps only suggestions starting with it, so the
  * expensive ones that cannot are not computed. */
-let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
+let suggest_with_gate =
+    (~long_enough, ~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
   /* NOTE: Sorting ensures that if we have an exact match already,
    * we won't suggest extending it, but straight-up lexical sorting
    * may not be desirable in other ways, for example maybe we want
@@ -120,7 +118,7 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
    * combination because we want missing-shard suggestions to show up first */
   switch (ci) {
   | InfoLabel({ dot_labels, labels_to_apply, _ })
-      when !List.is_empty(Lazy.force(dot_labels)) =>
+      when long_enough && !List.is_empty(Lazy.force(dot_labels)) =>
     List.map(
       ~f=
         label =>
@@ -135,6 +133,8 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
   | InfoExp({ cls: Exp(LabelLit), _ })
   | InfoPat({ cls: Pat(LabelLit), _ })
   | InfoTyp({ cls: Typ(Label), _ }) => []
+  /* Outside labels and hypotheses only syntax may complete one letter. */
+  | _ when !long_enough => suggest_witnesses(z)
   | InfoExp(_)
   | InfoPat(_)
   | InfoTyp(_)
@@ -178,6 +178,9 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
     };
   };
 };
+
+let suggest = (~prefix=?, ci, z) =>
+  suggest_with_gate(~long_enough=true, ~prefix?, ci, z);
 
 /* The selection buffer used by TyDi is currently unstructured; it simply
  * holds an unparsed string, which is parsed via the same mechanism as
@@ -253,8 +256,9 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
     switch (z.selection.mode) {
     /* Make sure not to populate the completion buffer if there is a non-empty
      * selection, otherwise it will get clobbered by the buffer */
-    | Buffer(Unparsed | Parsed) => Some()
+    | Buffer(Unparsed) => Some()
     | Normal when Selection.is_empty(z.selection) => Some()
+    | Buffer(Parsed)
     | Normal => None
     };
   let* tok_to_left = token_to_left(z);
@@ -262,34 +266,15 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
     String.is_prefix(content, ~prefix=tok_to_left);
   /* Graphemes, not bytes: a single `é` or `日` must not clear a 2-char gate. */
   let long_enough = Util.Unicode.length(tok_to_left) >= min_prefix_len;
-  /* A single letter is completed only to a delimiter the syntax expects (see
-     expectation_backed below). Where none begins with it, as for the first
-     letter of nearly every name, the other suggestions are not computed. */
-  let* _ =
-    long_enough || List.exists(suggest_witnesses(z), ~f=starts_with_typed)
-      ? Some() : None;
-  /* witness suggestions need no statics — ci is None on exactly the
-     states they serve (completion consumed the prefix token) */
+  /* Only the syntax's expected delimiters may complete a short prefix. */
   let suggestions =
     switch (ci) {
-    | Some(ci) => suggest(~prefix=tok_to_left, ci, z)
+    | Some(ci) => suggest_with_gate(~long_enough, ~prefix=tok_to_left, ci, z)
     | None => suggest_witnesses(z)
     };
   let suggestions = List.filter(suggestions, ~f=starts_with_typed);
-  /* expectation-backed suggestions bypass the length gate: a 1-char
-     prefix of a delimiter the syntax expects is high-signal */
-  let expectation_backed =
-    List.exists(
-      ~f=
-        ({ strategy, _ }: TyDiSuggestion.t) =>
-          strategy == Any(FromMissingShards),
-      suggestions,
-    );
-  let* _ = long_enough || expectation_backed ? Some() : None;
-  /* If any suggestion is an exact match for the current token, suppress
-   * all suggestions. This check must scan the full list, not just the
-   * top suggestion, because exact-match variables and keyword suggestions
-   * come from different pipelines and may be ordered differently. */
+  let* top_suggestion = List.hd(suggestions);
+  /* An exact match can follow a higher-ranked suggestion from another source. */
   let has_exact_match =
     List.exists(
       ~f=
@@ -297,8 +282,10 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
           String.equal(content, tok_to_left),
       suggestions,
     );
-  let* _ = has_exact_match ? None : Some();
-  let* top_suggestion = suggestions |> List.hd;
+  /* In `case 1 | x =`, the expected `=>` wins even when `=` is an operator. */
+  let* _ =
+    has_exact_match && top_suggestion.strategy != Any(FromMissingShards)
+      ? None : Some();
   let* suggestion_suffix = suffix_of(top_suggestion.content, tok_to_left);
   let content = mk_unparsed_buffer(suggestion_suffix);
   let z = Zipper.set_buffer(z, ~content, ~mode=Unparsed);
