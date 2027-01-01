@@ -78,15 +78,18 @@ let tuple_position = (z: Zipper.t) => {
       Precedence.compare(left, Precedence.comma) < 0
       && Precedence.compare(right, Precedence.comma) < 0
       && (
-        switch (
-          Siblings.neighbor(Left, siblings),
-          Ancestors.parent(z.relatives.ancestors),
-        ) {
-        | (Some(Tile(t)), _) =>
+        switch (Siblings.neighbor(Left, siblings)) {
+        | Some(Tile(t)) =>
           !Tile.has_label_of(t, ListLit)
           && !(Tile.is_case_rule(t) && Tile.has_end(Right, t))
-        | (None, Some({ form: Compound(ListLit), _ })) => false
-        | _ => true
+        | Some(Grout(_) | Secondary(_) | Projector(_)) => true
+        | None =>
+          /* Only at the left edge can the parent itself be the list
+             opener whose element separator would capture this comma. */
+          !
+            Option.exists(Ancestors.parent(z.relatives.ancestors), ~f=a =>
+              a.form == Compound(ListLit)
+            )
         }
       );
     (label, comma);
