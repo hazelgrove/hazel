@@ -306,10 +306,81 @@ let fold_and_measure = () => {
   height(3);
 };
 
+/* Folding a non-table text sample in a Many-mode rich drawer persists. */
+let fold_beside_table_in_many_mode = () => {
+  module Js = Js_of_ocaml.Js;
+  let inner = G.module_([Mod.fresh(ModVal("x", G.int(7)))]);
+  let m = G.module_([Mod.fresh(ModVal("N", inner))]);
+  let info = probe([table(1), m]);
+  let model = model_of("table");
+  in_window(
+    Many,
+    () => {
+      let click = key => {
+        let nothing = Js.Unsafe.inject(Js.wrap_callback(() => ()));
+        drawer(info, model)
+        |> H.select_first_exn(
+             ~selector=".disclosure[data-fold-head='" ++ key ++ "']",
+           )
+        |> H.trigger(
+             ~event_name="onclick",
+             ~extra_fields=[
+               (
+                 "currentTarget",
+                 Js.Unsafe.inject(
+                   Js.Unsafe.obj([|
+                     (
+                       "closest",
+                       Js.Unsafe.inject(Js.wrap_callback(_ => Js.null)),
+                     ),
+                   |]),
+                 ),
+               ),
+               ("altKey", Js.Unsafe.inject(Js._false)),
+               ("metaKey", Js.Unsafe.inject(Js._false)),
+               ("shiftKey", Js.Unsafe.inject(Js._false)),
+               ("ctrlKey", Js.Unsafe.inject(Js._false)),
+               ("stopPropagation", nothing),
+               ("preventDefault", nothing),
+             ],
+           );
+      };
+      check(int, "initial rows", 2, drawer_rows(info, model));
+      check(
+        int,
+        "initial fold rows",
+        1,
+        count(drawer(info, model), ".fold-row"),
+      );
+      click("");
+      check(int, "expanded root reserved", 3, drawer_rows(info, model));
+      check(
+        int,
+        "expanded root drawn",
+        3,
+        count(drawer(info, model), ".fold-row"),
+      );
+      click("0");
+      check(int, "expanded nested reserved", 5, drawer_rows(info, model));
+      check(
+        int,
+        "expanded nested drawn",
+        5,
+        count(drawer(info, model), ".fold-row"),
+      );
+    },
+  );
+};
+
 let tests = (
   "ProbeDrawer",
   [
     test_case("fold_and_measure", `Quick, fold_and_measure),
+    test_case(
+      "fold_beside_table_in_many_mode",
+      `Quick,
+      fold_beside_table_in_many_mode,
+    ),
     test_case(
       "viewing even a short table opens the drawer, and again hides it",
       `Quick,

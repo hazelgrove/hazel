@@ -2205,6 +2205,7 @@ module SteadyValues = {
   let last: Hashtbl.t(Id.t, list(list((int, Exp.t)))) =
     Hashtbl.create((module Id.Key));
   let steady: PhysMemo.t(Exp.t, Exp.t) = PhysMemo.create();
+  let steady_sample: PhysMemo.t(Sample.t, Sample.t) = PhysMemo.create();
 
   /* As Equality.syntactic_with_annotations, which took ten times as long
      for the annotations as for the rest on a large table. The forms of a table
@@ -2244,18 +2245,27 @@ module SteadyValues = {
     let before = Hashtbl.find(last, probe) |> Option.value(~default=[]);
     let samples =
       List.map(samples, ~f=(sample: Sample.t) =>
-        {
-          ...sample,
-          value:
-            PhysMemo.find_or_add(steady, sample.value, ~compute=() =>
-              before
-              |> List.filter_map(~f=values =>
-                   List.Assoc.find(values, ~equal=Int.equal, sample.id)
-                 )
-              |> List.find(~f=equal(_, sample.value))
-              |> Option.value(~default=sample.value)
-            ),
-        }
+        PhysMemo.find_or_add(
+          steady_sample,
+          sample,
+          ~compute=() => {
+            let value =
+              PhysMemo.find_or_add(steady, sample.value, ~compute=() =>
+                before
+                |> List.filter_map(~f=values =>
+                     List.Assoc.find(values, ~equal=Int.equal, sample.id)
+                   )
+                |> List.find(~f=equal(_, sample.value))
+                |> Option.value(~default=sample.value)
+              );
+            phys_equal(value, sample.value)
+              ? sample
+              : {
+                ...sample,
+                value,
+              };
+          },
+        )
       );
     let values = List.map(samples, ~f=s => (s.id, s.value));
     let same =
