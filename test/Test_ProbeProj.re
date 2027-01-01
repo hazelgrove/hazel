@@ -32,9 +32,7 @@ let displayed_call = menu =>
    order when passed as one value to an unconstrained function. */
 let evaluated_arguments = ((source, y, pos, reorder)) => {
   let insert = (x, y, labeled, i) =>
-    List.take([x, y], i)
-    @ [labeled, ...List.drop([x, y], i)]
-    |> String.concat(~sep=" , ");
+    Util.ListUtil.insert(labeled, [x, y], i) |> String.concat(~sep=" , ");
   let fn = reorder ? "fun (p, q, a=r) -> p + q + r" : "fun p -> p";
   let code =
     "let x = ("
