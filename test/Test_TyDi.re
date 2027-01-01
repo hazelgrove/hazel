@@ -1824,6 +1824,65 @@ let tuple_completion_tests = {
   );
 };
 
+/* For a single candidate, grouping the callee and accessing it through
+   a module preserve eligibility. The argument is already written, so
+   the only possible addition is the rest of the name. */
+let applied_type_tests = {
+  let cases = (params, body) =>
+    List.concat_map([false, true], ~f=qualified =>
+      List.concat_map([false, true], ~f=grouped =>
+        List.map(
+          [false, true],
+          ~f=splice => {
+            let decl = "type Zzz" ++ params ++ " = " ++ body;
+            let decl = qualified ? "module M = { " ++ decl ++ " }" : decl;
+            let code = name => {
+              let callee = qualified ? "M." ++ name : name;
+              let callee = grouped ? "(" ++ callee ++ ")" : callee;
+              let app = callee ++ "(Int)";
+              let rhs = splice ? "(a=Int, ..." ++ app ++ ")" : app;
+              decl ++ " in type T = " ++ rhs ++ " in 1";
+            };
+            let edit = code("Zz¦");
+            test_case(
+              edit,
+              `Quick,
+              () => {
+                let z = Test_Editing.parse_text(code("Zzz"));
+                let errors =
+                  Statics.Map.error_ids(
+                    Test_Editing.statics_of(~settings=CoreSettings.on, z).
+                      info_map,
+                  );
+                let (z, ci) = loaded_with_ci(edit);
+                check(
+                  option(string),
+                  "prefix",
+                  Some("Zz"),
+                  TyDi.token_to_left(z),
+                );
+                check(bool, "statics", true, Option.is_some(ci));
+                check(
+                  option(string),
+                  edit,
+                  List.is_empty(errors) ? Some("z") : None,
+                  Option.bind(
+                    TyDi.set_buffer(~ci, z),
+                    ~f=TyDi.get_unparsed_buffer,
+                  ),
+                );
+              },
+            );
+          },
+        )
+      )
+    );
+  (
+    "TyDi.AppliedTypes",
+    cases("(t)", "(b=t)") @ cases("(t)", "[t]") @ cases("(s,t)", "(s,t)"),
+  );
+};
+
 let applied_member_tests = (
   "TyDi.MemberContext",
   [
@@ -1884,6 +1943,7 @@ let applied_member_tests = (
 );
 
 let tests = [
+  applied_type_tests,
   applied_member_tests,
   tuple_completion_tests,
   ("TyDi.Shadowed", shadowed_alias_tests),
