@@ -22,6 +22,9 @@ type t = {
   projector_list: list(Language.Id.t),
 };
 let ids: unsorted => list(Language.Id.t);
+/* A bare call head the printer must protect in an ordinary application. */
+let drv_special_call:
+  Language.Drv.Exp.term => option(Language.Drv.Exp.t => Language.Drv.Exp.term);
 /* Segment.skel(~sort) of a level's segment, reusing the level's own skeleton
    where that is the same. For tests. */
 let skel_of:
@@ -49,6 +52,8 @@ let go_impl:
   ) =>
   t;
 let go: Core.Memo.fn(Segment.t, t);
+/* The previous display supplies candidates. Only the segment determines the answer. */
+let after: (TermData.t, Segment.t) => t;
 let for_projection:
   Core.Memo.fn(
     Segment.t,

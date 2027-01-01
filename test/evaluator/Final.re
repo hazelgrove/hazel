@@ -108,8 +108,12 @@ let accepts_binders = (p, q) =>
 
 let rec parameters = (v: Exp.t) =>
   switch (v.term) {
-  | TypFun(p, _, _)
-  | Constructor(_, Some(Some({ term: Poly(p, _), _ }))) => Some(p)
+  | TypFun(p, _, _) => Some(p)
+  | Constructor(_, Some(Some(schema))) =>
+    switch (Typ.written_term(schema)) {
+    | Poly(p, _) => Some(p)
+    | _ => None
+    }
   | Asc(v, t) =>
     switch (Types.head(t), parameters(v)) {
     | (Poly(q, _), Some(p)) when accepts_binders(p, q) =>
@@ -118,6 +122,25 @@ let rec parameters = (v: Exp.t) =>
     | _ => None
     }
   /* No other value takes types. */
+  | _ => None
+  };
+
+/* Sealing checks names and type evidence, then casts the value members.
+   A retained guard remembers which members a hole may have supplied. */
+let signature = ty =>
+  switch (Typ.written_term(ty)) {
+  | Sig(s) => Some(s)
+  | _ => None
+  };
+let guard = (t: Typ.t) =>
+  switch (Typ.written_term(t)) {
+  | Sig(Closed(s)) =>
+    Option.first_some(
+      ClosedSig.guard(s),
+      Option.some_if(Typ.written_any_module(t), []),
+    )
+  /* Both an explicit guard and the unknown module view are encoded
+     only by a closed signature. No other type can carry that evidence. */
   | _ => None
   };
 
@@ -149,8 +172,7 @@ let lifts = (v: Exp.t, ~singleton, inner) => {
       /* A tuple cannot provide this field. */
       | _ => false
       }
-    | Module(items) =>
-      !Mod.has_hole_item(items) && Option.is_some(Mod.value_bindings(items))
+    | Module(items) => Option.is_some(Mod.value_bindings(items))
     | Atom(_)
     | DrvQuote(_)
     | LabelLit(_)
@@ -163,6 +185,8 @@ let lifts = (v: Exp.t, ~singleton, inner) => {
     | Cons(_)
     | Constructor(_, Some(Some(_))) => true
     | Ap(_, { term: Constructor(_, Some(Some(t))), _ }, _) => arrow(t)
+    | Asc({ term: Module(_), _ }, ty) when Option.is_some(guard(ty)) =>
+      true
     | Asc(_) => callable(v) || Option.is_some(parameters(v))
     /* An indeterminate term may still turn out to have the label. */
     | _ => false
@@ -178,21 +202,18 @@ let reveals = (v: Exp.t, t: Typ.t, ty: Typ.term) =>
   | (Fun(_), Arrow(_))
   | (ListLit(_) | Cons(_) | ListConcat(_), List(_)) => true
   | (BuiltinFun(_) | DeferredAp(_), Arrow(a, b)) =>
-    Typ.is_unknown(a) && Typ.is_unknown(b)
+    Typ.written_unknown(a) && Typ.written_unknown(b)
   | (TypFun(p, _, _), Poly(q, _)) => accepts_binders(p, q)
   | (Atom(a), Atom(cls)) => Atom.equal_cls(cls, Atom.cls_of_t(a))
   | (LabelLit(a), Label(b)) => String.equal(a, b)
   | (DrvQuote(_, a), DrvQuoteTy(b)) => DrvSort.equal(a, b)
-  | (Constructor(_, Some(Some(s))), Sum(_))
-  | (
-      Ap(
-        _,
-        { term: Constructor(_, Some(Some({ term: Arrow(_, s), _ }))), _ },
-        _,
-      ),
-      Sum(_),
-    ) =>
+  | (Constructor(_, Some(Some(s))), Sum(_)) =>
     Typ.is_consistent(Ctx.empty, s, t)
+  | (Ap(_, { term: Constructor(_, Some(Some(schema))), _ }, _), Sum(_)) =>
+    switch (Typ.written_term(schema)) {
+    | Arrow(_, s) => Typ.is_consistent(Ctx.empty, s, t)
+    | _ => false
+    }
   | _ => false
   };
 
@@ -226,16 +247,17 @@ let variables = (a, b) =>
    the outer cast first. A sum retains its combined constructor type. */
 let keeps_lists = (ctx, first, last) => {
   let lists =
-    Typ.somewhere(
-      fun
-      | { term: List(_), _ } => true
-      | _ => false,
+    Typ.somewhere(ty =>
+      switch (Typ.written_term(ty)) {
+      | List(_) => true
+      | _ => false
+      }
     );
   let rec keeps = (a: Typ.t, b: Typ.t) =>
     Typ.fast_equal(a, b)
     || !(lists(a) || lists(b))
     || (
-      switch (a.term, b.term) {
+      switch (Typ.written_term(a), Typ.written_term(b)) {
       | (Unknown(_), _)
       | (_, Unknown(_)) => true
       | (List(x), List(y)) => Typ.is_more_precise(ctx, y, x) && keeps(x, y)
@@ -264,10 +286,11 @@ let rec settled = (v: Exp.t) => {
   let known = t =>
     !
       Typ.somewhere(
-        fun
-        | { term: Prod(es), _ } =>
-          List.exists(es, ~f=TupleEntry.label_unknown)
-        | _ => false,
+        ty =>
+          switch (Typ.written_term(ty)) {
+          | Prod(es) => List.exists(es, ~f=TupleEntry.label_unknown)
+          | _ => false
+          },
         t,
       );
   switch (v.term) {
@@ -310,18 +333,6 @@ let available = (~through_unknown=false, items, name) =>
     || List.mem(Mod.labels(item), name, ~equal=String.equal)
   )
   |> Option.exists(~f=Mod.has_run);
-
-/* Sealing checks names and type evidence, then casts the value members.
-   A retained guard remembers which members a hole may have supplied. */
-let guard = (t: Typ.t) =>
-  switch (t.term) {
-  | Sig(Closed(s)) =>
-    Option.first_some(
-      ClosedSig.guard(s),
-      Option.some_if(Typ.is_any_module(t), []),
-    )
-  | _ => None
-  };
 
 let missing = (items, s) => {
   let holes = Mod.holes(items);
@@ -369,12 +380,16 @@ let fits_signature = (~known=?, ~assumed=[], items, s) => {
   /* A seal erases the representation, but the signature retained on the
      erased member still gives the kind a later seal must respect. */
   let member_kind = (name, own: Typ.t) =>
-    switch (own.term) {
-    | Unknown(Erased({ term: Sig(view), _ })) =>
-      switch (Sig.lookup(Typ.sig_members(view), TypeRoot(name))) {
-      | Abstract(_, _, params) => Sig.hidden_kind(params)
-      | Missing
-      | Manifest(_) => TypKind.Unknown
+    switch (Typ.written_term(own)) {
+    | Unknown(Erased(ty)) =>
+      switch (signature(ty)) {
+      | Some(view) =>
+        switch (Sig.lookup(Typ.sig_members(view), TypeRoot(name))) {
+        | Abstract(_, _, params) => Sig.hidden_kind(params)
+        | Missing
+        | Manifest(_) => TypKind.Unknown
+        }
+      | None => Kinding.kind_of_typ(Ctx.empty, own)
       }
     | _ => Kinding.kind_of_typ(Ctx.empty, own)
     };
@@ -454,19 +469,16 @@ let cast = (~require_mark, e, v: Exp.t, t, reason) => {
       steps()
     | None => blocked()
     }
-  | (
-      Asc({ term: Module(items), _ }, { term: Sig(first), _ } as ty),
-      Sig(s),
-    )
+  | (Asc({ term: Module(items), _ }, ty), Sig(s))
       when Option.is_some(guard(ty)) =>
     let assumed = Option.value_exn(guard(ty));
-    let known = Typ.sig_members(first);
-    Typ.is_any_module(t) || fits_signature(~known, ~assumed, items, s)
+    let known = Typ.sig_members(Option.value_exn(signature(ty)));
+    Typ.written_any_module(t) || fits_signature(~known, ~assumed, items, s)
       ? steps() : blocked();
   | (Asc(_, first), _)
       when !Typ.has_hole_item(first) && composes(v, first, t) =>
     steps()
-  | (If(_) | Match(_) | Let(_), _) => steps()
+  | (Match(_) | Let(_), _) => steps()
   | (_, Prod(ts)) =>
     switch (
       FinalPattern.product(~lifts=lifts(v), ts, FinalPattern.entries(v), v)
@@ -742,10 +754,9 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
       } else {
         Option.first_some(why, failed);
       }
-    | (
-        Label(name),
-        Asc({ term: Module(items), _ }, { term: Sig(s), _ } as t),
-      ) =>
+    | (Label(name), Asc({ term: Module(items), _ }, t))
+        when Typ.written_sig(t) =>
+      let s = Option.value_exn(signature(t));
       let declared =
         Option.is_some(Sig.find_value(Typ.sig_members(s), name));
       let selects =

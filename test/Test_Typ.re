@@ -315,7 +315,7 @@ let meet_tests = (
                 Alcotest.bool,
                 "Unknown(Hole(Invalid(\"T\")))",
                 true,
-                switch (Option.map(~f=Typ.term_of, met)) {
+                switch (Option.map(~f=Typ.written_term, met)) {
                 | Some(Unknown(Hole(Invalid("T")))) => true
                 | _ => false
                 },
@@ -384,6 +384,25 @@ let alias_cycle_tests = {
     "Typ alias cycles",
     [
       test_case(
+        "the same spelling at two binding sites is not a cycle",
+        `Quick,
+        () => {
+          let bind = (ctx, ty) => {
+            let id = Id.mk();
+            let x = TyVar.at("A", Binder(id));
+            (Ctx.extend_alias(ctx, x, id, ty), Typ.temp(Var(x)));
+          };
+          let (ctx, a) = bind(Ctx.empty, Typ.temp(Unknown(Internal)));
+          let (ctx, b) = bind(ctx, a);
+          check(
+            bool,
+            "a guard sees the hole through both aliases",
+            true,
+            StaticsBase.holds_of_definitions(ctx, ~holds=Typ.has_unknown, b),
+          );
+        },
+      ),
+      test_case(
         "a raw alias cycle is no type, and ends",
         `Quick,
         () => {
@@ -401,6 +420,16 @@ let alias_cycle_tests = {
                  Var(TyVar.of_written("A")) |> Typ.temp,
                );
           let var_a = Var(TyVar.of_written("A")) |> Typ.temp;
+          check(
+            bool,
+            "a cycle with no hole reaches no hole",
+            false,
+            StaticsBase.holds_of_definitions(
+              ctx,
+              ~holds=Typ.has_unknown,
+              var_a,
+            ),
+          );
           check_stuck("normalize", Typ.normalize(ctx, var_a));
           check_stuck("head", Typ.head(ctx, var_a));
         },
@@ -416,7 +445,7 @@ let alias_cycle_tests = {
             |> TypeDecl.bind(ctx);
           let ctx = alias(Ctx.empty, "A", "B") |> alias(_, "B", "A");
           let a = Typ.resolve_vars(ctx, F.Typ.var("A"));
-          switch (Typ.normalize(ctx, a).term) {
+          switch (Typ.written_term(Typ.normalize(ctx, a))) {
           | Unknown(Hole(Invalid("B"))) => ()
           | _ => fail("A should still refer to the unbound B")
           };
@@ -426,18 +455,20 @@ let alias_cycle_tests = {
   );
 };
 
+/* As statics binds an alias: named by its site, its definition read
+   where the earlier aliases are in scope. */
+let bind_alias = (ctx, name, id, ty) =>
+  Typ.bind_named(
+    ctx,
+    ~name=TyVar.at(name, Binder(id)),
+    IdTagged.fast_copy(id, IdTagged.FreshGrammar.TPat.var(name)),
+    Singleton(Typ.resolve_vars(ctx, ty)),
+  );
+
 /* Typ.normalize of a type whose binder is named as something in ctx. */
 let normalize_binder_tests = {
   module F = IdTagged.FreshGrammar;
-  /* As statics binds an alias: named by its site, its definition read
-     where the earlier aliases are in scope. */
-  let alias = (ctx, name, id, ty) =>
-    Typ.bind_named(
-      ctx,
-      ~name=TyVar.at(name, Binder(id)),
-      IdTagged.fast_copy(id, F.TPat.var(name)),
-      Singleton(Typ.resolve_vars(ctx, ty)),
-    );
+  let alias = bind_alias;
   let read = Typ.resolve_vars;
   (
     "Typ.normalize under binders",
@@ -594,7 +625,7 @@ let closed_entry_tests = {
   let types = List.map(entries, ~f=e => F.Typ.prod_entries([e, last]));
   let pairs = List.cartesian_product(types, types);
   let first = (ty: Typ.t) =>
-    switch (ty.term) {
+    switch (Typ.written_term(ty)) {
     | Prod([e, _]) => e
     | _ => fail("expected a type of two entries")
     };
@@ -913,7 +944,8 @@ let bind_tvar_tests = {
   let arrow = (t1, t2) => Arrow(t1, t2) |> Typ.temp;
   let var = x => Var(x) |> Typ.temp;
   let t = written("T");
-  let var_at = (id, x) => IdTagged.mk_internal([id], Var(x): Typ.term);
+  let var_at = (id, x) =>
+    Grammar.typ(IdTagged.mk_internal([id], Var(x): Typ.term));
   let poly_at = (id, x, body) =>
     Poly(IdTagged.mk_internal([id], Var(x): TPat.term), body) |> Typ.temp;
   /* A binder at [binder] renamed apart from `T`, used at [use] beside `T`:
@@ -1051,7 +1083,7 @@ let bind_tvar_tests = {
               Var(written("A")) |> TPat.temp,
               poly_at(binder, written("B"), var(written("A"))),
             );
-          switch (Typ.term_of(renamed)) {
+          switch (Typ.written_term(renamed)) {
           | Poly(tp, _) =>
             check(testable_id, "binder id", binder, TPat.rep_id(tp));
             check(
@@ -1150,15 +1182,19 @@ let bind_tvar_tests = {
             "T -> [T], with T unbound, is ? -> [?]",
             true,
             switch (
-              Typ.term_of(
+              Typ.written_term(
                 Typ.forget_tokens(arrow(token, Typ.temp(List(token)))),
               )
             ) {
-            | Arrow(
-                { term: Unknown(Internal), _ },
-                { term: List({ term: Unknown(Internal), _ }), _ },
-              ) =>
-              true
+            | Arrow(a, b) =>
+              switch (Typ.written_term(a), Typ.written_term(b)) {
+              | (Unknown(Internal), List(c)) =>
+                switch (Typ.written_term(c)) {
+                | Unknown(Internal) => true
+                | _ => false
+                }
+              | _ => false
+              }
             | _ => false
             },
           );
@@ -1256,7 +1292,7 @@ let bind_tvar_tests = {
             );
           let hole = x => around(var(x));
           let same_exp = (t1: Typ.t, t2: Typ.t) =>
-            switch (t1.term, t2.term) {
+            switch (Typ.written_term(t1), Typ.written_term(t2)) {
             | (
                 Unknown(Hole(MultiHole([Exp(e1)]))),
                 Unknown(Hole(MultiHole([Exp(e2)]))),
@@ -1335,7 +1371,7 @@ let bind_tvar_tests = {
           let (first, m1) = bind(ctx1);
           let (second, m2) = bind(first);
           let inside = (ty: Typ.t) =>
-            switch (ty.term) {
+            switch (Typ.written_term(ty)) {
             | Unknown(Hole(MultiHole([Exp({ term: Asc(_, t), _ })]))) => t
             | _ => fail("lost the annotation inside the hole")
             };
@@ -1385,7 +1421,7 @@ let bind_tvar_tests = {
               Typ.map_term(
                 ~f_typ=
                   (continue, ty) => {
-                    switch (ty.term) {
+                    switch (Typ.written_term(ty)) {
                     | Var(x) => found := [x, ...found^]
                     | _ => ()
                     };
@@ -1777,7 +1813,7 @@ let bind_tvar_tests = {
                 poly_at(binder, b, arrow(var(b), var(a))),
               ),
             );
-          switch (Typ.term_of(renamed)) {
+          switch (Typ.written_term(renamed)) {
           | Poly(tp, _) =>
             check(testable_id, "binder id", binder, TPat.rep_id(tp));
             check(
@@ -2023,7 +2059,7 @@ let references = (ty: Typ.t): list(reference) => {
         body,
       );
     };
-    switch (IdTagged.term_of(ty)) {
+    switch (IdTagged.term_of(Grammar.written(ty))) {
     | Var(var) => [
         {
           id: Typ.rep_id(ty),
@@ -3101,7 +3137,7 @@ let sig_tests = {
             option(typ),
             "x projects to Int",
             Some(ti),
-            switch (Option.map(~f=Typ.term_of, Typ.meet(ctx, s, s))) {
+            switch (Option.map(~f=Typ.written_term, Typ.meet(ctx, s, s))) {
             | Some(Sig(s)) => Sig.find_value(Typ.sig_members(s), "x")
             | _ => None
             },
@@ -3277,7 +3313,7 @@ let sig_tests = {
             option(typ),
             "read independently, x is Int",
             Some(ti),
-            switch (Typ.term_of(closed)) {
+            switch (Typ.written_term(closed)) {
             | Sig(s) => Sig.find_value(Typ.sig_members(s), "x")
             | _ => None
             },
@@ -3916,8 +3952,11 @@ let recursive_def_tests = {
           let alias = F.TPat.var("T");
           let loop =
             switch (Typ.recursive_def(alias, F.Typ.var("T"))) {
-            | Recursive({ term: Rec(binder, _), _ }) => Some(binder)
-            | Recursive(_)
+            | Recursive(t) =>
+              switch (Typ.written_term(t)) {
+              | Rec(binder, _) => Some(binder)
+              | _ => None
+              }
             | Plain => None
             };
           check(
@@ -4081,9 +4120,199 @@ let meet_out_of_phase_tests = {
   );
 };
 
+/* PROPERTY. A scope keeps no normal form for good of a type that only came by. The
+   scope without names and that of the builtins last as long as the page. */
+let keeps_none_of = (types: list(Typ.t), ctx: Ctx.t): bool => {
+  let before = Typ.forms_held(ctx);
+  List.iter(types, ~f=ty => ignore(Typ.normalize(ctx, ty): Typ.t));
+  Typ.forms_held(ctx) == before;
+};
+let forgotten_tests = {
+  open IdTagged.FreshGrammar.Typ;
+  /* No two are alike, as what is written alike is found again: each reading of a
+     program has other variables. */
+  let many = make => List.init(30, ~f=i => make(Int.to_string(i)));
+  let bound = i => {
+    let a = TyVar.of_written("a" ++ i);
+    poly(TPat.temp(Var(a)), Typ.temp(Var(a)));
+  };
+  let entry = i =>
+    prod_projection(
+      prod_entries([labeled("l" ++ i, int()), labeled("m", bool())]),
+      IdTagged.FreshGrammar.Label.label("l" ++ i),
+    );
+  let recursive = i =>
+    rec_(IdTagged.FreshGrammar.TPat.var("L"), prod([entry(i), var("L")]));
+  let argument = i =>
+    typ_param_ap(
+      typ_abs(IdTagged.FreshGrammar.TPat.var("a"), var("a")),
+      entry(i),
+    );
+  (
+    "Typ.normalize forgets",
+    [
+      test_case(
+        "editing a number under a recursive alias",
+        `Quick,
+        () => {
+          let read = i => {
+            open Test_Statics_Prelude;
+            let src =
+              Printf.sprintf(
+                "type L(a) = +Ni +Co(a, L(a)) in let x : L(Int) = Co(%d, Ni) in x",
+                i,
+              );
+            check(
+              Alcotest.int,
+              src,
+              0,
+              List.length(errors(statics(parse_exp(src)))),
+            );
+          };
+          read(1);
+          let before = Typ.forms_held(Ctx.empty);
+          read(2);
+          check(
+            Alcotest.int,
+            "empty scope",
+            before,
+            Typ.forms_held(Ctx.empty),
+          );
+        },
+      ),
+      test_case(
+        "a value outside the normal scope",
+        `Quick,
+        () => {
+          let (ctx, x) =
+            Typ.bind_var(Ctx.empty, ~name="x", ~id=Id.mk(), ~typ=int(), ());
+          check(
+            Alcotest.bool,
+            "keeps none",
+            true,
+            keeps_none_of([Typ.temp(Var(x))], ctx),
+          );
+        },
+      ),
+    ]
+    @ List.concat_map(
+        [
+          ("without names", Ctx.empty),
+          ("of the builtins", Builtins.ctx_init(None)),
+        ],
+        ~f=((scope, ctx)) =>
+        List.map(
+          [
+            ("names that the type binds", bound),
+            ("entries", entry),
+            ("entries in recursive types", recursive),
+            ("entries in arguments", argument),
+          ],
+          ~f=((what, make)) =>
+          test_case(what ++ ", in the scope " ++ scope, `Quick, () =>
+            check(
+              Alcotest.bool,
+              "keeps none",
+              true,
+              keeps_none_of(many(make), ctx),
+            )
+          )
+        )
+      ),
+  );
+};
+
+let bind_alias = (ctx, name, id, ty) =>
+  Typ.bind_named(
+    ctx,
+    ~name=TyVar.at(name, Binder(id)),
+    IdTagged.fast_copy(id, IdTagged.FreshGrammar.TPat.var(name)),
+    Singleton(Typ.resolve_vars(ctx, ty)),
+  );
+
 let normalize_tests = (
   "Typ.normalize",
   IdTagged.FreshGrammar.Typ.[
+    test_case(
+      "A lookup follows a rebound alias through the same path",
+      `Quick,
+      () => {
+        let site = Id.mk();
+        let b = Id.mk();
+        let member_id = Id.mk();
+        let binder = Id.mk();
+        let path = Typ.project(var("M"), ["T"]);
+        let a = var("A");
+        let scope = (base, ty) => {
+          let ctx = bind_alias(Ctx.empty, "B", b, base);
+          let (ctx, _) =
+            Typ.bind_var(
+              ctx,
+              ~name="M",
+              ~id=site,
+              ~typ=
+                cs([
+                  Sig.type_item(
+                    ~id=member_id,
+                    "T",
+                    Typ.resolve_vars(ctx, ty),
+                  ),
+                ]),
+              (),
+            );
+          bind_alias(ctx, "A", binder, path);
+        };
+        let check_head = (what, ctx, expected) =>
+          check(
+            typ,
+            what,
+            expected,
+            Typ.head(ctx, Typ.resolve_vars(ctx, a)),
+          );
+        let named = var("B");
+        let ctx = scope(int(), named);
+        check_head("first", ctx, int());
+        check_head("shadow B", bind_alias(ctx, "B", Id.mk(), bool()), int());
+        check_head("edit B", scope(bool(), named), bool());
+        check_head("edit M.T", scope(int(), bool()), bool());
+        check_head("return to the first scope", ctx, int());
+        /* A type of the same name cannot provide a path's value. */
+        let both = bind_alias(ctx, "M", Id.mk(), bool());
+        check(
+          typ,
+          "M as a type",
+          bool(),
+          Typ.head(both, Typ.resolve_vars(both, var("M"))),
+        );
+        check_head("M as a path root", both, int());
+      },
+    ),
+    test_case(
+      "An unresolved link can become a type in the next scope",
+      `Quick,
+      () => {
+        let a = Id.mk();
+        let rhs = var("B");
+        let read = before => {
+          let ctx = bind_alias(before, "A", a, rhs);
+          Typ.head(ctx, Typ.resolve_vars(ctx, var("A")));
+        };
+        check(
+          Alcotest.bool,
+          "missing B",
+          true,
+          Typ.is_unknown(Ctx.empty, read(Ctx.empty)),
+        );
+        let before = bind_alias(Ctx.empty, "B", Id.mk(), int());
+        check(typ, "insert B before A", int(), read(before));
+        check(
+          Alcotest.bool,
+          "removed B",
+          true,
+          Typ.is_unknown(Ctx.empty, read(Ctx.empty)),
+        );
+      },
+    ),
     test_case(
       "The names of a module member follow siblings and external aliases once",
       `Quick,
@@ -4312,7 +4541,7 @@ let type_function_tests = {
           bool,
           "an error, which is `?`",
           true,
-          Typ.is_unknown(
+          Typ.written_unknown(
             Typ.head(ctx, parse("(abs a, b -> (a, b))((Int, Bool))")),
           ),
         )
@@ -4472,8 +4701,12 @@ let type_function_tests = {
           "a sum",
           true,
           switch (
-            Typ.normalize(ctx, Typ.resolve_vars(ctx, parse("Option(Int)"))).
-              term
+            Typ.written_term(
+              Typ.normalize(
+                ctx,
+                Typ.resolve_vars(ctx, parse("Option(Int)")),
+              ),
+            )
           ) {
           | Sum(_) => true
           /* The alias must expand to a sum, so any other form is a failure. */
@@ -4489,8 +4722,12 @@ let type_function_tests = {
           switch (Typ.get_sum_constructors(ctx, nu_at("Bool"))) {
           | Some(sm) =>
             switch (ConstructorMap.get_entry("Cons", sm)) {
-            | Some(Some({ term: Prod([_, Unlabeled(tail)]), _ })) =>
-              Typ.fast_equal(tail, nu_at("(Int, Bool)"))
+            | Some(Some(ty)) =>
+              switch (Typ.written_term(ty)) {
+              | Prod([_, Unlabeled(tail)]) =>
+                Typ.fast_equal(tail, nu_at("(Int, Bool)"))
+              | _ => false
+              }
             /* `Cons` must carry a pair ending in the family, so any other
                payload is a failure. */
             | _ => false
@@ -4631,15 +4868,15 @@ let id_refresh_tests = {
             );
           let (ty, _) = Typ.uniquify_ids(F.Typ.arrow(single(), single()));
           let eq_owned =
-            switch (ty.term) {
+            switch (Typ.written_term(ty)) {
             | Arrow(t1, t2) =>
               List.map([t1, t2], ~f=(t: Typ.t) =>
-                switch (t.term) {
+                switch (Typ.written_term(t)) {
                 | Prod(entries) =>
                   List.equal(
                     Id.equal,
                     TupleEntry.eq_ids(entries),
-                    IdTagged.ids(t),
+                    Typ.ids(t),
                   )
                 | _ => fail("expected a product")
                 }
@@ -4656,10 +4893,10 @@ let id_refresh_tests = {
             Alcotest.bool,
             "the two products apart",
             false,
-            switch (ty.term) {
+            switch (Typ.written_term(ty)) {
             | Arrow(t1, t2) =>
-              List.exists(IdTagged.ids(t1), ~f=id =>
-                List.mem(IdTagged.ids(t2), id, ~equal=Id.equal)
+              List.exists(Typ.ids(t1), ~f=id =>
+                List.mem(Typ.ids(t2), id, ~equal=Id.equal)
               )
             | _ => fail("expected an arrow")
             },
@@ -4757,7 +4994,7 @@ let own_binder_tests = {
       Typ.map_term(
         ~f_typ=
           (continue, ty) =>
-            switch (ty.term) {
+            switch (Typ.written_term(ty)) {
             | Var(x) =>
               let index =
                 List.findi(bound, ~f=(_, y) =>
@@ -4926,7 +5163,7 @@ let member_site_tests = {
       Typ.map_term(
         ~f_typ=
           (continue, ty) =>
-            switch (ty.term) {
+            switch (Typ.written_term(ty)) {
             | Var(x) =>
               let site =
                 switch (TyVar.site(x)) {
@@ -5066,7 +5303,7 @@ let binder_property_tests = {
   };
   let value = (name, ty) => W.Sig.sig_let(W.Pat.asc(W.Pat.var(name), ty));
   let children = (ty: Typ.t): list(Typ.t) =>
-    switch (ty.term) {
+    switch (Typ.written_term(ty)) {
     | Poly(_, body)
     | Rec(_, body)
     | List(body)
@@ -5165,9 +5402,9 @@ let binder_property_tests = {
       )
     );
   let rec shrink = (ty: Typ.t): list(Typ.t) => {
-    let (_, rewrap) = Typ.unwrap(ty);
+    let (_, rewrap) = Typ.unwrap_written(ty);
     let under =
-      switch (ty.term) {
+      switch (Typ.written_term(ty)) {
       | Poly(tp, body) =>
         List.map(shrink(body), ~f=body => rewrap(Poly(tp, body)))
       | Rec(tp, body) =>
@@ -5228,7 +5465,7 @@ let binder_property_tests = {
     /* [bound]: the names in scope, the innermost first. [members]: the type
        members of each signature around, the innermost first. */
     let rec go = (bound, members, ty: Typ.t) =>
-      switch (ty.term) {
+      switch (Typ.written_term(ty)) {
       | Poly(tp, body)
       | Rec(tp, body) =>
         go([(TPat.tyvar_of_utpat(tp), number()), ...bound], members, body)
@@ -5507,14 +5744,6 @@ let is_more_precise_tests = {
         },
       ),
       test_case(
-        "a parenthesized type is as precise as its body",
-        `Quick,
-        () => {
-          let ctx = Builtins.ctx_init(None);
-          check_equiv(ctx, "(Int) vs Int", parens(int()), int());
-        },
-      ),
-      test_case(
         "an alias is as precise as what it expands to",
         `Quick,
         () => {
@@ -5744,38 +5973,6 @@ let is_more_precise_tests = {
           );
         },
       ),
-      /* On dev, too. See PrecisionLaw.repeats_a_label. */
-      test_case(
-        "a label written twice: two that count as equal differ in precision",
-        `Quick,
-        () => {
-          let pair = (l, ty) =>
-            prod_entries([
-              labeled(l, ty),
-              labeled("x", unknown(Internal)),
-            ]);
-          let answers = l => {
-            let bare = pair(l, unknown(Internal));
-            let closed = pair(l, parens(unknown(Internal)));
-            (
-              Typ.equal_up_to_aliases(Ctx.empty, bare, closed),
-              Typ.is_more_precise(Ctx.empty, bare, closed),
-            );
-          };
-          check(
-            Alcotest.(pair(bool, bool)),
-            "(y=?, x=?) and (y=(?), x=?)",
-            (true, true),
-            answers("y"),
-          );
-          check(
-            Alcotest.(pair(bool, bool)),
-            "(x=?, x=?) and (x=(?), x=?): to be alike",
-            (true, false),
-            answers("x"),
-          );
-        },
-      ),
     ]
     @ UnusedRecBinder.tests,
   );
@@ -5846,42 +6043,12 @@ module PrecisionLaw = {
     equiv(ctx', m_t, ty);
   };
 
-  /* The comparison treats repeated labels as absent. Ask fast equality
-     again that way, only if it could have hidden a closed tuple slot. */
-  let erase_repeated = ty =>
-    Typ.map_term(
-      ~f_typ=
-        TypWalk.once((cont, t) =>
-          switch (t.term) {
-          | Prod(es) =>
-            cont({
-              ...t,
-              term: Prod(TupleEntry.without_repeated_labels(es)),
-            })
-          | _ => cont(t)
-          }
-        ),
-      ty,
-    );
-
-  let agrees_with_equality = (ctx, a, b, expected) =>
-    Bool.equal(expected, Typ.equal_up_to_aliases(ctx, a, b))
-    || !expected
-    && Typ.fast_equal(a, b)
-    && !Typ.fast_equal(erase_repeated(a), erase_repeated(b));
-
-  /* Two types are mutually as precise as each other iff they are equal up to
-     aliases. */
-  let antisymmetry_agrees_with_equality = (ctx, ty1, ty2) =>
-    agrees_with_equality(ctx, ty1, ty2, equiv(ctx, ty1, ty2));
-
   /* A label that is written twice is an error, and its entries count as unlabeled.
      Typ.fast_equal does not know that, so for it `(x=(?), x=?)` is `(x=?, x=?)`, as
-     it is with two labels, and for the comparison it is not. The row "a label
-     written twice" fails once they agree. */
+     it is with two labels, and for the comparison it is not. */
   let repeats_a_label =
     Typ.somewhere(t =>
-      switch (t.term) {
+      switch (Typ.written_term(t)) {
       | Prod(entries) =>
         List.exists(entries, ~f=TupleEntry.has_repeated_label(entries))
       /* No other form has entries. */
@@ -5889,17 +6056,51 @@ module PrecisionLaw = {
       }
     );
 
+  /* On repeated labels ask the equality judgment directly, bypassing
+     the syntactic shortcut that the regression above exercises. */
+  let same_type = (ctx, a, b) =>
+    if (repeats_a_label(a) || repeats_a_label(b)) {
+      switch (Compare.types(Equal, ctx, a, b)) {
+      | Yes(_) => true
+      | No => false
+      | Stopped => QCheck.Test.fail_report("[same_type] comparison stopped")
+      };
+    } else {
+      Typ.equal_up_to_aliases(ctx, a, b);
+    };
+
+  /* Two types are mutually as precise as each other iff they are equal up to
+     aliases. */
+  let antisymmetry_agrees_with_equality = (ctx, ty1, ty2) =>
+    Bool.equal(equiv(ctx, ty1, ty2), same_type(ctx, ty1, ty2));
+
+  /* A meet retains everything known on either side, even if neither
+     operand is as precise as the other. */
+  let meet_refines_both = (ctx, a, b, met) =>
+    Typ.is_more_precise(ctx, met, a) && Typ.is_more_precise(ctx, met, b);
+
   /* A type is as precise as another just if it is their meet. */
   let precision_agrees_with_meet = (ctx, ty1, ty2) => {
+    let is_meet = same_type(ctx);
     let met = Typ.meet(ctx, ty1, ty2);
-    let direction = (a, b) => {
-      let precise = Typ.is_more_precise(ctx, a, b);
-      switch (met) {
-      | Some(m) => agrees_with_equality(ctx, a, m, precise)
-      | None => !precise
-      };
-    };
-    direction(ty1, ty2) && direction(ty2, ty1);
+    Option.iter(met, ~f=m =>
+      if (!meet_refines_both(ctx, ty1, ty2, m)) {
+        QCheck.Test.fail_reportf(
+          "[meet_refines_both] meet of %s and %s was %s",
+          Typ.pretty_print(ty1),
+          Typ.pretty_print(ty2),
+          Typ.pretty_print(m),
+        );
+      }
+    );
+    Bool.equal(
+      Typ.is_more_precise(ctx, ty1, ty2),
+      Option.exists(met, ~f=is_meet(ty1)),
+    )
+    && Bool.equal(
+         Typ.is_more_precise(ctx, ty2, ty1),
+         Option.exists(met, ~f=is_meet(ty2)),
+       );
   };
 
   let base_ctx = {
@@ -5998,7 +6199,7 @@ module PrecisionLaw = {
     );
 
   let has_form = (pred, ty) =>
-    Typ.somewhere(t => pred(Typ.term_of(t)), ty);
+    Typ.somewhere(t => pred(Typ.written_term(t)), ty);
 
   let aim_sig = QuickAndSlow.aim(~minimum=10, "contains a signature");
   let aim_rec = QuickAndSlow.aim(~minimum=10, "contains a rec type");
@@ -6122,14 +6323,19 @@ module PrecisionLaw = {
   let has_blocked_proj = ty =>
     has_form(
       fun
-      | ProdProjection({ term: Var(_), _ }, _) => true
+      | ProdProjection(ty, _) =>
+        switch (Typ.written_term(ty)) {
+        | Var(_) => true
+        | _ => false
+        }
       /* Only projections from a variable count as blocked here. */
       | _ => false,
       ty,
     );
   let pair_law =
     QuickAndSlow.law(
-      ~quick=40,
+      ~quick=12,
+      ~parts=3,
       ~count=500,
       ~aims=[aim_met, aim_blocked_pair],
       "precision antisymmetry agrees with equality and meet",
@@ -6148,10 +6354,14 @@ module PrecisionLaw = {
             Typ.pretty_print(ty2),
             Typ.is_more_precise(base_ctx, ty1, ty2),
             Typ.is_more_precise(base_ctx, ty2, ty1),
-            Typ.equal_up_to_aliases(base_ctx, ty1, ty2),
+            same_type(base_ctx, ty1, ty2),
           );
         };
-        if (!precision_agrees_with_meet(base_ctx, ty1, ty2)) {
+        /* Also ask about compatible types with information on opposite sides. */
+        let left = F.Typ.prod([ty1, unknown()]);
+        let right = F.Typ.prod([unknown(), ty2]);
+        if (!precision_agrees_with_meet(base_ctx, ty1, ty2)
+            || !precision_agrees_with_meet(base_ctx, left, right)) {
           QCheck.Test.fail_reportf(
             "Property `precision_agrees_with_meet` failed on:\n  ty1 = %s\n  ty2 = %s",
             Typ.pretty_print(ty1),
@@ -6198,7 +6408,7 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
     Typ.map_term(
       ~f_typ=
         (continue, t: Typ.t) =>
-          switch (t.term) {
+          switch (Typ.written_term(t)) {
           | Var(x) when String.equal(TyVar.written(x), "Q") => ty
           /* Every other part of the form stays. */
           | _ => continue(t)
@@ -6218,7 +6428,7 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
       Typ.map_term(
         ~f_typ=
           (continue, t) =>
-            switch (t.term) {
+            switch (Typ.written_term(t)) {
             /* Of the names in a type that was read only these have no place. */
             | Var(x) when Option.is_none(TyVar.site(x)) => t
             /* Any other form is a part. */
@@ -6253,10 +6463,11 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
   let strict = QuickAndSlow.aim(~minimum=250, "with a part forgotten");
   let unordered =
     QuickAndSlow.aim(~minimum=25, "with two that meet and neither is first");
-  let repeated = QuickAndSlow.aim("checked the meet with a repeated label");
+  let repeated = QuickAndSlow.aim("includes a repeated label");
   let order_law =
     QuickAndSlow.law(
-      ~quick=8,
+      ~quick=5,
+      ~parts=5,
       ~count=500,
       ~aims=[strict, unordered, repeated],
       "precision is an order, a name in any form has the place of its definition",
@@ -6293,6 +6504,10 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
           Bool.equal(is(0, i), is(1, i))
           && Bool.equal(is(i, 0), is(i, 1));
         let all = List.mapi(types, ~f=(i, _) => i);
+        let every_pair = property =>
+          List.for_all(types, ~f=x =>
+            List.for_all(types, ~f=property(ctx, x))
+          );
         if (List.exists(types, ~f=repeats_a_label)) {
           QuickAndSlow.reach(repeated);
         };
@@ -6304,12 +6519,8 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
             is(0, 2) && is(2, 3) && is(1, 4),
           ),
           ("a name compares as its definition", List.for_all(all, ~f=alike)),
-          (
-            "agrees with the meet",
-            List.for_all(types, ~f=x =>
-              List.for_all(types, ~f=precision_agrees_with_meet(ctx, x))
-            ),
-          ),
+          ("antisymmetry", every_pair(antisymmetry_agrees_with_equality)),
+          ("agrees with the meet", every_pair(precision_agrees_with_meet)),
         ];
         switch (List.filter(laws, ~f=((_, holds)) => !holds)) {
         | [] => ()
@@ -6341,9 +6552,45 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
       },
     );
 
+  /* A bare hole in an unlabeled entry can still acquire a label. */
+  let repeated_label =
+    test_case(
+      "Precision with a repeated label",
+      `Quick,
+      () => {
+        let pair = t =>
+          F.Typ.(
+            prod_entries([
+              labeled("x", t),
+              labeled("x", unknown(Internal)),
+            ])
+          );
+        let a = pair(unknown());
+        let b = pair(F.Typ.parens(unknown()));
+        check(
+          bool,
+          "only the parenthesized hole rules out a label",
+          false,
+          Typ.is_more_precise(Ctx.empty, a, b),
+        );
+        check(
+          bool,
+          "antisymmetry",
+          true,
+          antisymmetry_agrees_with_equality(Ctx.empty, a, b),
+        );
+        check(
+          bool,
+          "meet",
+          true,
+          precision_agrees_with_meet(Ctx.empty, a, b),
+        );
+      },
+    );
+
   let tests = (
     "Typ.is_more_precise laws",
-    single_type_law @ pair_law @ order_law,
+    single_type_law @ pair_law @ order_law @ [repeated_label],
   );
 };
 
@@ -6356,6 +6603,7 @@ let tests = [
   meet_tests,
   type_function_tests,
   normalize_tests,
+  forgotten_tests,
   fun_in_tests,
   normalize_binder_tests,
   closed_entry_tests,

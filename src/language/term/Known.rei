@@ -52,6 +52,17 @@ let made: unit => made;
 let map:
   (~through: parts => bool=?, ~made: made=?, ~f: typ => option(typ), t) => t;
 
+/* Share the walk across scopes. For each part [made] must give the same
+   table only where [f] gives the same answer on every path inside. */
+let map_in:
+  (
+    ~through: parts => bool=?,
+    ~made: parts => made,
+    ~f: typ => option(typ),
+    t
+  ) =>
+  t;
+
 /* [f] of the path of the thing and of those of its members, which are all that can
    start with its [This]. */
 let map_members: (~through: parts => bool=?, ~f: typ => typ, t) => t;
