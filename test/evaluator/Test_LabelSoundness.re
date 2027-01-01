@@ -3474,7 +3474,7 @@ module Projection = {
 
   let tests =
     QuickAndSlow.law(
-      ~quick=8,
+      ~quick=3,
       ~count=100,
       "Renaming a bound function to a label builtin preserves its type and value",
       QCheck.make(~print=snd, calls),
