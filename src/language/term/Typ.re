@@ -7696,13 +7696,7 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
        and an application that unfolds to it can agree, but the arguments
        of the application say nothing about the names of the payloads. */
     | (Sum(xs), Sum(ys))
-        when
-          !
-            List.equal(
-              ConstructorMap.equal_constructor((_, _) => true),
-              xs,
-              ys,
-            ) => a
+        when !ConstructorMap.equal_ordered((_, _) => true, xs, ys) => a
     | (Sum(_), Sum(_))
     | (Prod(_), Prod(_))
     | (List(_), List(_))
