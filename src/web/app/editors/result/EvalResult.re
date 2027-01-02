@@ -400,18 +400,22 @@ module Update = {
     switch (selection) {
     | None => e
     | Some((anchor, focus)) =>
-      open Haz3lcore;
-      let measured = e.editor.syntax.measured;
-      let z = e.editor.state.zipper;
-      let z =
-        Move.to_point(~measured, ~goal=anchor, z) |> Option.value(~default=z);
-      let z =
-        Select.to_point(~measured, ~goal=focus, z)
-        |> Option.value(~default=z);
-      {
-        ...e,
-        editor: Editor.Model.mk(~root=e.editor.root, z),
-      };
+      Haz3lcore.(
+        switch (
+          Select.point_to_point(
+            ~measured=e.editor.syntax.measured,
+            ~anchor,
+            ~focus,
+            e.editor.state.zipper,
+          )
+        ) {
+        | None => e
+        | Some(z) => {
+            ...e,
+            editor: Editor.Model.mk(~root=e.editor.root, z),
+          }
+        }
+      )
     };
   let same_program = Equality.for_evaluation(~remember=false, ()).exp;
 
