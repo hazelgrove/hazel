@@ -2743,6 +2743,7 @@ and label = (root: Sort.t, unsorted) =>
           [],
         )) =>
         ids(unsorted) @ annotation.ids
+      /* Only parenthesized label lists merge inner comma tile ids. */
       | _ => ids(unsorted)
       };
     return(l => Label(l), ~lexeme, ids, term);
@@ -2783,7 +2784,11 @@ and label_term = (root: Sort.t, unsorted): TermBase.Label.term => {
     | ([(_, (F(Compound(Parens)), [Label(body)]))], []) =>
       switch (body.term) {
       | Many(ls) => Many(ls)
-      | _ => Many([body])
+      | Label(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | ExplicitNonlabel => Many([body])
       }
     | ([(_id, (F(Tok(t)), []))], []) when Token.is_label_name(t) =>
       ret(Label(t))

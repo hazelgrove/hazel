@@ -675,6 +675,7 @@ let is_def_body = (id, parent_id, info_map) =>
       _,
     }) =>
     Id.equal(Language.IdTagged.rep_id(body), id)
+  /* Only binding forms with an explicit body escalate to that body. */
   | _ => false
   };
 

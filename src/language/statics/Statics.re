@@ -1189,9 +1189,11 @@ and uexp_to_info_map_core =
         | (BeforeDot, Some(Constructor(c))) when !Id.equal(c.id, Id.invalid) =>
           switch (Ctx.lookup_var(ctx, ctr)) {
           | Some(v) when Id.equal(v.id, c.id) => Some(Ctx.Variable(v))
-          | _ => entry
+          | Some(_)
+          | None => entry
           }
-        | _ => entry
+        | (BeforeDot, Some(Constructor(_) | Variable(_)) | None)
+        | (Unapplied | TypeArgument(_) | Direct(_) | Deferred(_), _) => entry
         };
       };
     switch (stands_for) {
@@ -2386,6 +2388,7 @@ and uexp_to_info_map_core =
           receiver,
           Some((l, [])),
         )
+      /* Any other source lacks a member list after a dot. */
       | _ => (source, None)
       };
     let under_dot = [Exp.rep_id(source), ...ancestors];

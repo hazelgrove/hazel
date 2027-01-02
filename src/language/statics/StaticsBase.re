@@ -77,7 +77,13 @@ module Map = {
               String.equal(TyVar.written(x), name)
             ) =>
         Some(TPat.rep_id(tp))
-      | _ => None
+      | SigType(_)
+      | SigLet(_)
+      | SigModule(_)
+      | SigHole(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => None
       }
     );
 
@@ -90,6 +96,7 @@ module Map = {
       switch (parent) {
       | Some(InfoLabel({ user_term: { term: Many(_), _ }, _ }) as list) =>
         parent_ci_of(m, Info.id_of(list))
+      /* Only a Many label list sits between a member name and its dot. */
       | _ => parent
       };
     switch (info, parent) {
@@ -131,6 +138,7 @@ module Map = {
       let* receiver =
         switch (e_info) {
         | InfoExp(receiver) => Some(receiver)
+        /* A module is an expression. */
         | _ => None
         };
       let* s = Typ.head_sig(ctx, receiver.elab_syn_ty);

@@ -5414,6 +5414,7 @@ and item_exp_to_pretty =
     | TyAlias(_)
     | EmptyHole
     | Invalid(_) => at_start
+    /* Only forms that begin a module item need item parentheses. */
     | _ => false
     };
   if (settings.parenthesization == Defensive
@@ -7048,6 +7049,7 @@ let rec result_context = (program: Exp.t, info_map) =>
   | Theorem(_, _, body)
   | Use(_, body)
   | Seq(_, body) => result_context(body, info_map)
+  /* Any other form is the program's result expression itself. */
   | _ => context_at(Exp.rep_id(program), info_map)
   };
 

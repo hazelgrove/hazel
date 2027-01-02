@@ -156,6 +156,7 @@ let import_bindings = (source: TermBase.Exp.t): Binding.s =>
         }
       )
     )
+  /* Only a dot with a member list names imported members. */
   | _ => []
   };
 
@@ -203,7 +204,10 @@ let labels = (item: t): list(Var.t) =>
 let is_local = (item: t) =>
   switch (item.annotation.checked) {
   | Exports([]) => true
-  | _ => false
+  | Exports([_, ..._])
+  | Unchecked
+  | Selected
+  | SelectedAt(_) => false
   };
 
 let local = (item: t): t => {
@@ -338,9 +342,12 @@ let is_value_hole = (item: t): bool =>
   | MultiHole(_) => true
   | ModLet(_)
   | ModRenamed(_)
-  | ModImport(_)
   | ModuleMod(_) => Option.exists(binder(item), ~f=Pat.has_hole_binder)
-  | _ => false
+  | ModImport(_)
+  | ModType(_)
+  | ModExp(_)
+  | ModVal(_)
+  | Invalid(_) => false
   };
 let holes = (items: list(t)): Sig.holes => {
   values: List.exists(items, ~f=is_value_hole),

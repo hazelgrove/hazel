@@ -94,7 +94,11 @@ let selection_holes = (known: Known.t, items) => {
       ...holes,
       values: true,
     }
-  | _ => holes
+  | Members(_)
+  | Nothing
+  | Entries(_)
+  | Elements(_)
+  | Result(_) => holes
   };
 };
 

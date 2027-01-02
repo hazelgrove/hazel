@@ -23,7 +23,11 @@ let temp: term => t = term => {
 let is_many = (l: t) =>
   switch (l.term) {
   | Many(_) => true
-  | _ => false
+  | Label(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | ExplicitNonlabel => false
   };
 /* The label's name, if it is a well-formed one */
 let name = (l: t): option(string) =>

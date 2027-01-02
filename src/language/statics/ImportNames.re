@@ -33,7 +33,9 @@ let read = (~ctx, receiver: Info.exp, labels) => {
     switch (signature, Typ.head(ctx, receiver.elab_syn_ty).term) {
     | (Some(_), _)
     | (None, Unknown(_)) => []
+    /* Any other non-signature type with prior marks already reports its own error. */
     | _ when !List.is_empty(receiver.marks) => []
+    /* Any other non-signature type without prior marks is not a module. */
     | _ => [Mark.ImportError("Expected a module to import from.")]
     };
   let seen = Hash_set.create((module String));
@@ -60,13 +62,17 @@ let read = (~ctx, receiver: Info.exp, labels) => {
       let constructor =
         switch (selected) {
         | Variant(q) => Some(q)
-        | _ => None
+        | Field(_)
+        | NeedsPath
+        | Missing => None
         };
       let missing = !field && !type_member && Option.is_none(constructor);
       let marks =
         switch (selected) {
         | NeedsPath => [Mark.TypWantPath]
-        | _
+        | Field(_)
+        | Variant(_)
+        | Missing
             when
               missing
               && Option.is_some(signature)
@@ -77,8 +83,14 @@ let read = (~ctx, receiver: Info.exp, labels) => {
               members: names,
             }),
           ]
-        | _ when type_member && Option.is_none(self) => [Mark.TypWantPath]
-        | _ => []
+        | Field(_)
+        | Variant(_)
+        | Missing when type_member && Option.is_none(self) => [
+            Mark.TypWantPath,
+          ]
+        | Field(_)
+        | Variant(_)
+        | Missing => []
         };
       let type_ =
         if (type_member) {
@@ -190,6 +202,7 @@ let warnings = (members, scope_co_ctx, m: StaticsBase.Map.t) => {
           Option.value_map(Ctx.lookup_ctr(ctx, name), ~default=ids, ~f=e =>
             Id.Set.add(ids, e.id)
           )
+        /* Only type variable and constructor nodes carry binding sites outside CoCtx. */
         | _ => ids
         }
       )
@@ -225,6 +238,7 @@ let warnings = (members, scope_co_ctx, m: StaticsBase.Map.t) => {
               constructor_site,
             }),
         );
+      /* Only unmarked, non-missing imported labels receive unused-import warnings. */
       | _ => m
       };
     },

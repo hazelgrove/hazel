@@ -13,6 +13,7 @@ let rec result_of = (e: Exp.t) =>
   | Use(_, e)
   | Filter(_, e)
   | Seq(_, e) => result_of(e)
+  /* Any other expression returns its own result directly. */
   | _ => e
   };
 

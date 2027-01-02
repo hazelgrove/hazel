@@ -442,7 +442,9 @@ and remold_onto = (acc: t, shape, seg: t, s: Sort.t): t =>
           ~f=
             fun
             | Tile(t) => !Tile.is_comma(t)
-            | _ => true,
+            | Grout(_)
+            | Secondary(_)
+            | Projector(_) => true,
         );
       let (name, _, tail) = remold_one(Label, acc, shape, entry);
       let acc =
@@ -455,6 +457,7 @@ and remold_onto = (acc: t, shape, seg: t, s: Sort.t): t =>
         let comma =
           Option.value(remold_tile(Label, Nib.Shape.Convex, t), ~default=t);
         names([Tile(comma), ...acc], snd(Tile.shapes(comma)), tl);
+      /* split_while stops only at a comma Tile or end of segment. */
       | _ => acc
       };
     };
