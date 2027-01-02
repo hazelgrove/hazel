@@ -488,7 +488,25 @@ let draw =
     inject_global: a =>
       switch (a) {
       | Redraw => actions^.inject_global(a)
-      | _ => Effect.Many([actions^.make_active, actions^.inject_global(a)])
+      | SetFontMetrics(_)
+      | Set(_)
+      | SetAgentGlobals(_)
+      | JumpToTile(_)
+      | JumpToTileInActiveEditor(_)
+      | InitImportAll(_)
+      | FinishImportAll(_)
+      | ExportForInit
+      | ActiveEditor(_)
+      | Undo
+      | Redo
+      | Log(_)
+      | SetMetaDown(_)
+      | SetSettingsFilter(_)
+      | UpdateVisibleRows(_)
+      | RethrowException
+      | ClearException
+      | RestoreLastKnownGood =>
+        Effect.Many([actions^.make_active, actions^.inject_global(a)])
       },
   };
   let (module P) = ProjectorInit.to_module(p.kind);

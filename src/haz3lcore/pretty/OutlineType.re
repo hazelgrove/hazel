@@ -183,7 +183,25 @@ let rec make = (~already_paren=false, ~settings, ~ctx, ty: Typ.t) => {
       );
     | List(t) => parts(~opener="[", ~closer="]", ~child=one, [t])
     | Parens(t) => parts(~opener="(", ~closer=")", ~child=enclosed, [t])
-    | _ =>
+    | Sig(_)
+    | Prod([])
+    | Sum([])
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | TypAbs(_, _)
+    | TypParamAp(_, _)
+    | TypTuple(_)
+    | Deferral
+    | Label(_)
+    | Projector(_, _)
+    | Rec(_, _)
+    | Poly(_, _)
+    | ProdProjection(_, _)
+    | ProdExtension(_, _)
+    | TypeMember(_)
+    | Path(_) =>
       switch (Naming.definition(ctx, ty)) {
       | None => atom()
       | Some(def) =>

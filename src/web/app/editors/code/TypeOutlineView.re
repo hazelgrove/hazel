@@ -73,7 +73,9 @@ let mk =
   let redraw = () => {
     switch (place) {
     | Probe(_) => incr(ProbeProj.Settings.version)
-    | _ => ()
+    | Bar
+    | Context(_)
+    | Panel(_) => ()
     };
     globals.inject_global(Redraw);
   };
@@ -138,7 +140,10 @@ let mk =
     let rows =
       switch (place) {
       | Probe(_) when !ValueOutline.root_open(state.folds) => 1
-      | _ => rows
+      | Probe(_)
+      | Bar
+      | Context(_)
+      | Panel(_) => rows
       };
     let layout =
       OutlineType.make(~settings, ~ctx, ty)
@@ -152,7 +157,14 @@ let mk =
           ~attrs=[Attr.classes(["code", "compact-type"])],
           [Node.text(s)],
         )
-      | _ => ValueOutlineView.mk(~change, ~view_inline, ~view_seg, layout)
+      | Row(
+          _,
+          Text(_, _) | Reference(_, _, _) | Summary(_, _) | Pretty(_, _, _) |
+          More(_, _, _, _),
+          _,
+        )
+      | Block(_) =>
+        ValueOutlineView.mk(~change, ~view_inline, ~view_seg, layout)
       };
     switch (state.selected) {
     | None => main

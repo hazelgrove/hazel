@@ -150,7 +150,30 @@ let names_in_row = (ctx, typ) => {
     | Var(_) => remember(ctx, Typ.rep_id(head), t)
     | Path(Select(_, _, label))
     | ProdProjection(_, label) => remember(ctx, Label.rep_id(label), t)
-    | _ => ()
+    | Path(
+        Call(_, _) | Literal(_) | Instantiate(_, _) | Narrow(_, _) |
+        Hidden(_) |
+        This,
+      )
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_, _)
+    | TypAbs(_, _)
+    | TypParamAp(_, _)
+    | TypTuple(_)
+    | Deferral
+    | Sum(_)
+    | Prod(_)
+    | Label(_)
+    | Parens(_)
+    | Projector(_, _)
+    | Rec(_, _)
+    | Poly(_, _)
+    | ProdExtension(_, _)
+    | Sig(_)
+    | TypeMember(_) => ()
     };
     switch (t.term) {
     | Sig(s) =>
@@ -158,7 +181,27 @@ let names_in_row = (ctx, typ) => {
         Option.iter(Sig.typ_of_item(item), ~f=visit(ctx))
       )
       |> ignore
-    | _ => List.iter(TypWalk.parts(t), ~f=visit(ctx))
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_, _)
+    | TypAbs(_, _)
+    | TypParamAp(_, _)
+    | TypTuple(_)
+    | Deferral
+    | Sum(_)
+    | Prod(_)
+    | Label(_)
+    | Parens(_)
+    | Projector(_, _)
+    | Rec(_, _)
+    | Poly(_, _)
+    | ProdProjection(_, _)
+    | ProdExtension(_, _)
+    | TypeMember(_)
+    | Path(_) => List.iter(TypWalk.parts(t), ~f=visit(ctx))
     };
   };
   visit(ctx, typ);
@@ -330,7 +373,9 @@ let view_typ =
           let activate =
             switch ((place: TypeOutlineView.place)) {
             | Bar => None
-            | _ => Some(activate)
+            | Context(_)
+            | Probe(_)
+            | Panel(_) => Some(activate)
             };
           phys_equal(ty, body)
             ? inline(~activate?, ~part, ~against, ~together, plain_typ)

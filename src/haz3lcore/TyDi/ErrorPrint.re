@@ -237,8 +237,11 @@ let definition_context = (ctx, mark: Mark.t) =>
     switch (TPat.tyvar_of_utpat(binder)) {
     | Some(x) when String.equal(TyVar.written(x), name) =>
       Naming.defining(ctx, x)
-    | _ => ctx
+    | Some(_)
+    | None => ctx
     }
+  /* Only ModuleTypeMemberMismatch displays a recursive declaration's own body
+     against its signature; every other mark keeps the ambient context. */
   | _ => ctx
   };
 

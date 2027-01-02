@@ -358,6 +358,8 @@ let alias_body = (~id, ~name, ty) =>
              TPat.tyvar_of_utpat(binder),
              Some(name),
            ) => body
+  /* Only a matching recursive binder is unwrapped; every other type is
+     already its own body. */
   | _ => ty
   };
 
@@ -377,10 +379,14 @@ let recursive_name = (ctx, ty) =>
           IdTagged.IdTag.name: Typ.temp(Var(name)),
           args: [],
         })
-      | _ => None
+      | Some({ kind: Singleton(_) | Abstract | Called(_), _ })
+      | None => None
       }
     )
-  | _ => None
+  /* Only an unnamed Rec carries a declaration binder to recover; any other
+     form or already-named type has no binder name to supply here. */
+  | (Disagree(_) | Names([_, ..._]), _)
+  | (Names([]), _) => None
   };
 
 /* Stop at an abstract member. A recursive name in the body is still a
