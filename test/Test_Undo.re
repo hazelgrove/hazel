@@ -2731,6 +2731,8 @@ let tests = (
                 fun
                 | Page.Update.Editors(Scratch(AgentAction(DispatchSend(_)))) =>
                   true
+                /* We need to replay the dispatch itself. No other scheduled
+                   action can deliver this send to the dispatch handler. */
                 | _ => false,
             );
           (pending, dispatch);
