@@ -136,7 +136,8 @@ module Store = {
           ~log,
         )
       ) {
-      | exception ExportFormat.Refused => ExportFormat.alert()
+      | exception ExportFormat.Refused =>
+        ExportFormat.alert(ExportFormat.export_message)
       | file => JsUtil.download_json(filename, file)
       };
     });

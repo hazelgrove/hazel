@@ -625,7 +625,7 @@ let saved_log_version =
         ~filename="refused.json",
       )
     );
-    check(string, "refused mixed log", ExportFormat.message, alert^);
+    check(string, "refused mixed log", ExportFormat.export_message, alert^);
     check(bool, "before saving", true, phys_equal(stored, HazelDB.cache^));
   });
 
