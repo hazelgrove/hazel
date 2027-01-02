@@ -727,6 +727,30 @@ let typ_is_constructor_expected = t =>
     false
   };
 
+/* The selected name, including through an unknown receiver. */
+let selection_label = (info: t): option(Label.t) =>
+  switch (info) {
+  | InfoExp({ user_term: { term: Dot(_, label), _ }, _ })
+  | InfoPat({ user_term: { term: Qualified(_, label), _ }, _ })
+  | InfoTyp({
+      user_term:
+        { term: ProdProjection(_, label) | Path(Select(_, _, label)), _ },
+      _,
+    }) =>
+    Some(label)
+  | InfoTyp(_)
+  | InfoExp(_)
+  | InfoPat(_)
+  | InfoTPat(_)
+  | InfoDrv(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoHyp(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => None
+  };
+
 /* If the info represents some kind of name binding which
    exists in the context, return the id where the binding occurs.
 
@@ -736,7 +760,7 @@ let typ_is_constructor_expected = t =>
    constructor's name being introduced, not a tvar reference; we
    return `None` there so the `var_highlight_ids` fallback uses the
    declaration's own id as the binding site. */
-let get_binding_site = (info: t): option(Id.t) => {
+let binding_site = (~written, info: t): option(Id.t) => {
   /* Use the declaration selected by statics, including through aliases
      and module projections. Capitalized module names bind as variables. */
   let ctr_binding_id = (~ctx, ~ana, ~syn_ty, name) => {
@@ -754,31 +778,39 @@ let get_binding_site = (info: t): option(Id.t) => {
     switch (MatchedTyp.ana_ctr_decl(ctx, name, target)) {
     | DeclaredInAna(id) => id
     | NotInAna =>
-      switch (Ctx.lookup_ctr(ctx, name)) {
-      | Some(entry) when !Id.equal(entry.id, Id.invalid) => Some(entry.id)
-      | None
-      | Some(_) =>
-        let* entry = Ctx.lookup_var(ctx, name);
-        Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
-      }
+      let* entry = Ctx.lookup_ctr(ctx, name);
+      Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
     };
   };
+  let variable = (ctx, name) => {
+    let* entry = Ctx.lookup_var(ctx, name);
+    Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
+  };
   switch (info) {
-  | InfoExp({ user_term: { term: Var(name), _ }, ctx, _ })
-  /* A capitalized name that statics found to be a variable, a module: its
-     class says so, whatever constructors share the name. */
+  /* Statics records a variable use even for a capitalized module name,
+     but none for the metavariables in a filter. */
   | InfoExp({
-      cls: Exp(Var),
-      user_term: { term: Constructor(name, _), _ },
+      user_term: { term: Var(name) | Constructor(name, _), _ },
+      co_ctx,
+      ctx,
+      _,
+    })
+      when CoCtx.has_any(co_ctx, [name]) =>
+    variable(ctx, name)
+  | InfoExp({
+      user_term: { term: Var(_) | Constructor(_, Some(None)), _ },
+      _,
+    }) =>
+    None
+  | InfoDrv({
+      term:
+        Exp({ term: Quote(name), _ }) | Pat({ term: Quote(name), _ }) |
+        Typ({ term: Quote(name), _ }) |
+        TPat({ term: Quote(name), _ }),
       ctx,
       _,
     }) =>
-    switch (Ctx.lookup_value(ctx, name)) {
-    | Some(Variable({ id, _ })) =>
-      Id.equal(id, Id.invalid) ? None : Some(id)
-    | Some(Constructor(_))
-    | None => None
-    }
+    variable(ctx, name)
   | InfoExp({
       user_term: { term: Constructor(name, _), _ },
       ctx,
@@ -810,12 +842,104 @@ let get_binding_site = (info: t): option(Id.t) => {
     let* { id, _ } = Ctx.lookup_var_named(ctx, name);
     Id.equal(id, Id.invalid) ? None : Some(id);
   | InfoTyp({ user_term: { term: Var(name), _ }, ctx, _ }) =>
-    let* id = Ctx.lookup_tvar_id(ctx, name);
+    let* { id, written_at, _ } = Ctx.lookup_tvar_entry(ctx, name);
+    /* A parameter can bind at its parentheses even though the edit
+       addresses its name, just as an implicit binder has a written site. */
+    let id = written ? Option.value(written_at, ~default=id) : id;
     Id.equal(id, Id.invalid) ? None : Some(id);
   | InfoDrv(_)
-  | InfoExp(_)
-  | InfoPat(_)
-  | InfoTyp(_)
+  /* The binders are not uses, and the other forms are not names. A livelit's
+     name is one, but livelits are built in and have no binding site. */
+  | InfoExp({
+      user_term:
+        {
+          term:
+            Invalid(_) | EmptyHole | MultiHole(_) | DynamicErrorHole(_) |
+            Deferral(_) |
+            Undefined |
+            Atom(_) |
+            DrvQuote(_) |
+            ListLit(_) |
+            Fun(_) |
+            TypFun(_) |
+            Tuple(_) |
+            LabelLit(_) |
+            Dot(_) |
+            LivelitName(_) |
+            Let(_) |
+            Theorem(_) |
+            Forall(_) |
+            FixF(_) |
+            TyAlias(_) |
+            Use(_) |
+            Ap(_) |
+            TypAp(_) |
+            DeferredAp(_) |
+            If(_) |
+            Seq(_) |
+            Test(_) |
+            HintedTest(_) |
+            Filter(_) |
+            Closure(_) |
+            Parens(_) |
+            Projector(_) |
+            Cons(_) |
+            ListConcat(_) |
+            UnOp(_) |
+            BinOp(_) |
+            BuiltinFun(_) |
+            Match(_) |
+            TupleExtension(_) |
+            Asc(_) |
+            Module(_) |
+            ModuleExp(_),
+          _,
+        },
+      _,
+    })
+  | InfoPat({
+      user_term:
+        {
+          term:
+            Invalid(_) | EmptyHole | MultiHole(_) | Wild | Atom(_) | ListLit(_) |
+            Cons(_) |
+            Var(_) |
+            Tuple(_) |
+            LabelLit(_) |
+            Qualified(_) |
+            TypeParams(_) |
+            Parens(_) |
+            Projector(_) |
+            Ap(_) |
+            Asc(_),
+          _,
+        },
+      _,
+    })
+  | InfoTyp({
+      user_term:
+        {
+          term:
+            Unknown(_) | Atom(_) | DrvQuoteTy(_) | List(_) | Arrow(_) | Sum(_) |
+            Prod(_) |
+            Label(_) |
+            Parens(_) |
+            Projector(_) |
+            Rec(_) |
+            Poly(_) |
+            TypAbs(_) |
+            TypParamAp(_) |
+            TypTuple(_) |
+            Deferral |
+            TypeMember(_) |
+            Path(_) |
+            ProdProjection(_) |
+            ProdExtension(_) |
+            Sig(_),
+          _,
+        },
+      _,
+    })
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
@@ -825,6 +949,9 @@ let get_binding_site = (info: t): option(Id.t) => {
   | Secondary(_) => None
   };
 };
+
+let get_binding_site = binding_site(~written=false);
+let written_binding_site = binding_site(~written=true);
 
 let rec pre_labeled_info = (info: t): t =>
   switch (info) {

@@ -211,32 +211,13 @@ module Map = {
   /* As own_binding_site_of, where a projection (`M.x` or `M.T`) has the binding site
      of its label: at the label, the caret indicates the projection. */
   let binding_site_of = (m: t, info: Info.t): option(Id.t) =>
-    switch (info) {
-    | InfoExp({ user_term: { term: Dot(_, label), _ }, _ })
-    | InfoPat({ user_term: { term: Qualified(_, label), _ }, _ })
-    | InfoTyp({
-        user_term:
-          {
-            term: ProdProjection(_, label) | Path(Select(_, _, label)),
-            _,
-          },
-        _,
-      }) =>
+    switch (Info.selection_label(info)) {
+    | Some(label) =>
       Option.bind(
         lookup(Label.rep_id(label), m),
         ~f=own_binding_site_of(m),
       )
-    | InfoTyp(_)
-    | InfoExp(_)
-    | InfoPat(_)
-    | InfoTPat(_)
-    | InfoDrv(_)
-    | InfoMod(_)
-    | InfoSig(_)
-    | InfoHyp(_)
-    | InfoMPat(_)
-    | InfoLabel(_)
-    | Secondary(_) => own_binding_site_of(m, info)
+    | None => own_binding_site_of(m, info)
     };
 
   /* Collect all infos whose binding site is `binding_id`, plus `binding_id`
