@@ -83,7 +83,22 @@ let all_ids_temp = {
       ~f_tpat=f,
       ~f_rul=f,
       ~f_hyp=f,
-      ~f_label=f,
+      /* As on implicit binders, the second id names the written site.
+         Distinct holes can be filled independently after elaboration. */
+      ~f_label=
+        (continue, l) =>
+          switch (Label.status(l)) {
+          | UnknownLabel =>
+            let site = Label.site(l);
+            continue(
+              IdTagged.mk_internal(
+                [Id.derive_implicit(~salt="label-hole", site), site],
+                l.term,
+              ),
+            );
+          | Named(_)
+          | NoLabel => f(continue, l)
+          },
       ~f_eq=_ => IdTagged.IdTag.temp(),
       ty,
     );
@@ -805,16 +820,43 @@ let has_unknown =
     }
   );
 
-let has_hole_item =
+/* Whether [ty] contains a signature hole item or an unsettled label,
+   the two kinds of holes whose source site distinguishes casts. */
+let has_hole_site: t => bool =
   somewhere(ty =>
     switch (term_of(ty)) {
     | Sig(s) => Sig.has_hole_item(Sig.items(s))
-    /* Any other form has one only in its parts. */
+    | Prod(entries) => List.exists(entries, ~f=TupleEntry.label_unknown)
+    /* Only signatures and tuples carry hole sites of their own. */
     | _ => false
     }
   );
 
-/* Two occurrences of one signature hole have the same possible
+let has_hole_item = {
+  let check =
+    somewhere(ty =>
+      switch (term_of(ty)) {
+      | Sig(s) => Sig.has_hole_item(Sig.items(s))
+      /* Any other form has one only in its parts. */
+      | _ => false
+      }
+    );
+  ty => has_hole_site(ty) && check(ty);
+};
+
+let has_label_hole: t => bool = {
+  let check =
+    somewhere(ty =>
+      switch (term_of(ty)) {
+      | Prod(entries) => List.exists(entries, ~f=TupleEntry.label_unknown)
+      /* No other form has labels of its own. */
+      | _ => false
+      }
+    );
+  ty => has_hole_site(ty) && check(ty);
+};
+
+/* Two occurrences of one signature or label hole have the same possible
    fillings. Two separately written holes can be filled independently.
    Only casts need to distinguish the sites. Their memoized comparisons
    must make the same distinction, even inside another type. */
@@ -825,7 +867,7 @@ let hole_site = item =>
 
 let hash_for_cast = {
   let rec go = (ty: t) =>
-    !has_hole_item(ty)
+    !has_hole_site(ty)
       ? TypHash.hash(ty)
       : TypHash.remember_cast(
           ty,
@@ -833,10 +875,20 @@ let hash_for_cast = {
             let* h = TypHash.hash(ty);
             let sites =
               switch (ty.term) {
+              | Prod(entries) =>
+                List.filter_map(entries, ~f=entry =>
+                  switch (entry) {
+                  | Labeled(_, l, _) when TupleEntry.label_unknown(entry) =>
+                    Some(TypHash.of_string(Id.to_string(Label.site(l))))
+                  | Labeled(_)
+                  | Unlabeled(_) => None
+                  }
+                )
               | Sig(s) =>
                 List.map(item_holes(Sig.items(s)), ~f=item =>
                   TypHash.of_string(Id.to_string(hole_site(item)))
                 )
+              /* Only Prod and Sig hold hole sites directly; nested sites are hashed via TypWalk.parts. */
               | _ => []
               };
             let+ parts = Option.all(List.map(TypWalk.parts(ty), ~f=go));
@@ -4564,7 +4616,7 @@ let normalize = (scope: Ctx.t, ty: t): t => {
     | TypParamAp(_)
     | Path(_)
     | ProdProjection(_) =>
-      switch (TypHash.hash(ty)) {
+      switch (hash_for_cast(ty)) {
       | Some(hash) =>
         let has_own =
           !List.is_empty(forms.own)
@@ -6271,6 +6323,16 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
   };
 };
 
+/* A module may become visible only when a type argument is supplied.
+   Its declared members then need the same guard at an unknown as
+   they would have received during elaboration. */
+let needs_payload_guard = (~from, written, stored) =>
+  has_hole_item(written)
+  || has_unknown(written)
+  && knows_a_module(stored)
+  || has_unknown(from)
+  && knows_a_module(written);
+
 type meet_purpose =
   | Common
   | Refine_member
@@ -6667,8 +6729,13 @@ let meet_of =
       made(TypTuple(List.map2_exn(xs, ys, ~f=part)))
     /* `h.T, k.T` give `z.T`. */
     | (Path(_), Path(_)) =>
-      Poly.equal(purpose, Common) && is(Consistent, ctx, a, b)
-        ? join_paths(~part, ~joining, ctx, a, b) : a
+      switch (purpose) {
+      | Common when is(Consistent, ctx, a, b) =>
+        join_paths(~part, ~joining, ctx, a, b)
+      | Common
+      | Refine_member
+      | Guard_payload => a
+      }
     | (Sig(s), _)
         when
           Poly.equal(purpose, Guard_payload)
@@ -6871,14 +6938,16 @@ let refine_member = (ctx, declared, checked) =>
   |> Option.value(~default=declared);
 
 let guarded_payload = (ctx, written, stored) =>
-  meet_of(
-    ~labels_known=true,
-    ~purpose=Guard_payload,
-    ~joining=joining(ctx),
-    ctx,
-    written,
-    stored,
-  );
+  has_hole_item(written)
+    ? meet_of(
+        ~labels_known=true,
+        ~purpose=Guard_payload,
+        ~joining=joining(ctx),
+        ctx,
+        written,
+        stored,
+      )
+    : Some(stored);
 
 /* Two types that are written alike need no reduction. */
 let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool =>
