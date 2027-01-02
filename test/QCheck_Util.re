@@ -559,9 +559,12 @@ type shared_step = {
   snd: int,
 };
 
-let shared_forms: list((Typ.t, Typ.t) => Typ.term) = {
-  let labeled = (label: Label.term, ty): TupleEntry.t(Typ.t) =>
-    Labeled(IdTagged.IdTag.fresh(), IdTagged.fresh(label), ty);
+let fresh_label_hole = (): Label.t => IdTagged.fresh(EmptyHole: Label.term);
+
+let shared_forms =
+    (~label_hole: unit => Label.t): list((Typ.t, Typ.t) => Typ.term) => {
+  let labeled = (label: Label.t, ty): TupleEntry.t(Typ.t) =>
+    Labeled(IdTagged.IdTag.fresh(), label, ty);
   let var = name => Typ.fresh(Var(TyVar.of_written(name)));
   let binder = (name): TPat.t =>
     IdTagged.fresh(Var(TyVar.of_written(name)): TPat.term);
@@ -569,7 +572,11 @@ let shared_forms: list((Typ.t, Typ.t) => Typ.term) = {
     ConstructorMap.Variant(name, ConstructorMap.empty_variant_ann, ty);
   [
     (a, b) => Prod([Unlabeled(a), Unlabeled(b)]),
-    (a, b) => Prod([labeled(Label("a"), a), labeled(EmptyHole, b)]),
+    (a, b) =>
+      Prod([
+        labeled(IdTagged.fresh(Label("a"): Label.term), a),
+        labeled(label_hole(), b),
+      ]),
     (a, b) => Arrow(a, b),
     (a, b) => TypParamAp(var("F"), Typ.fresh(TypTuple([a, b]))),
     (a, b) =>
@@ -580,7 +587,11 @@ let shared_forms: list((Typ.t, Typ.t) => Typ.term) = {
   ];
 };
 
-let shared_typ = (steps: list(shared_step)): Typ.t => {
+/* Two label holes are the same unknown only at the same written place, so
+   two copies of one type take the same [label_hole]. */
+let shared_typ =
+    (~label_hole=fresh_label_hole, steps: list(shared_step)): Typ.t => {
+  let forms = shared_forms(~label_hole);
   let leaves: list(Typ.t) = [
     Typ.fresh(Atom(Int)),
     Typ.fresh(Unknown(Hole(EmptyHole))),
@@ -588,10 +599,7 @@ let shared_typ = (steps: list(shared_step)): Typ.t => {
   ];
   let nth = (made, n) => List.nth_exn(made, n mod List.length(made));
   List.fold(steps, ~init=leaves, ~f=(made, { form, fst, snd }) =>
-    [
-      Typ.fresh(nth(shared_forms, form, nth(made, fst), nth(made, snd))),
-      ...made,
-    ]
+    [Typ.fresh(nth(forms, form, nth(made, fst), nth(made, snd))), ...made]
   )
   |> List.hd_exn;
 };
@@ -608,7 +616,9 @@ let arb_shared_typ = (~steps: int): arbitrary(list(shared_step)) => {
           fst,
           snd,
         },
-      int_bound(List.length(shared_forms) - 1),
+      int_bound(
+        List.length(shared_forms(~label_hole=fresh_label_hole)) - 1,
+      ),
       ago,
       ago,
     );

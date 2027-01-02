@@ -317,42 +317,9 @@ let common_types = (items, others) => {
   );
 };
 
-/* A comparison needs one common type for every set of values in the
-   same position. For lists all the elements share one position. For a
-   sum each tag has its own argument position, even across a list. */
-let rec comparison_term = (d: t): term =>
-  switch (d.term) {
-  | Parens(d)
-  | Projector(_, d) => comparison_term(d)
-  /* A successful cast to a list or signature has already yielded a
-     value. Looking through a failed one would lose the conflict. */
-  | Asc(inner, ty) =>
-    switch (Typ.term_of(Typ.head(Ctx.empty_post_elaboration, ty))) {
-    | List(_)
-    | Sig(_) => d.term
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Var(_)
-    | Arrow(_)
-    | TypAbs(_)
-    | TypParamAp(_)
-    | TypTuple(_)
-    | Deferral
-    | Sum(_)
-    | Prod(_)
-    | Label(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
-    | Poly(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | TypeMember(_)
-    | Path(_) => comparison_term(inner)
-    }
-  | term => term
-  };
+/* A cast still present on data has not succeeded. In particular a
+   label hole can change the value that would be compared. */
+let comparison_term = d => term_of(strip_wrappers(d));
 
 /* A constructor argument can carry type evidence the sum leaves
    unknown. Leave ordinary values to poly_equal, which can decide
@@ -568,7 +535,7 @@ let ty_comparable = (~on_group=?, d1: t, d2: t): bool => {
 /* Returns Some(true) if they are definitely equal, Some(false) if they are definitely not equal, and None if either d1 or d2 is indet or incomparable.*/
 let rec poly_equal = (d1, d2): option(bool) => {
   // With assumption that the types are consistent and have no arrow type
-  switch (term_of(d1), term_of(d2)) {
+  switch (comparison_term(d1), comparison_term(d2)) {
   // If either is indet or incomparable, return None
   | (Invalid(_), _)
   | (EmptyHole, _)
@@ -603,14 +570,9 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (Use(_), _)
   | (BuiltinFun(_), _) => None
 
-  // Wrapping forms: just look through them, on either side. The wildcards are
-  // safe: whatever the other operand is, the recursive call classifies it.
-  | (Parens(d1), _) => poly_equal(d1, d2)
-  | (_, Parens(d2)) => poly_equal(d1, d2)
-  | (Projector(_, d1), _) => poly_equal(d1, d2)
-  | (_, Projector(_, d2)) => poly_equal(d1, d2)
-  | (Asc(d1, _), _) => poly_equal(d1, d2)
-  | (_, Asc(d2, _)) => poly_equal(d1, d2)
+  | (Asc(_), _)
+  /* Already stripped by comparison_term. */
+  | (Parens(_) | Projector(_), _) => None
 
   // Comparable forms
   | (Atom(t1), Atom(t2)) =>

@@ -44,8 +44,38 @@ let fit = (~open_slot, ps, es, p, e) =>
     };
   };
 
-let order = (~open_slot, ps, es) => {
-  let name = TupleEntry.known_label_name;
+/* Each requested name picks out one field. Other fields must already
+   be in place, with a definite absence of a label on both sides. */
+let by_name = (~place, ~entry, ps, es) => {
+  let names =
+    List.filter_map(ps, ~f=p =>
+      switch ((place(p): Label.status)) {
+      | Named(n) => Some(n)
+      | NoLabel
+      | UnknownLabel => None
+      }
+    );
+  if (List.contains_dup(names, ~compare=String.compare)) {
+    Different;
+  } else {
+    let picked =
+      List.map2_exn(ps, es, ~f=(p, e) =>
+        switch (place(p), entry(e): Label.status) {
+        | (Named(n), Named(_)) =>
+          List.find(es, ~f=e => Poly.equal(entry(e), Label.Named(n)))
+        | (NoLabel, NoLabel) => Some(e)
+        | (Named(_), NoLabel | UnknownLabel)
+        | (NoLabel, Named(_) | UnknownLabel)
+        | (UnknownLabel, Named(_) | NoLabel | UnknownLabel) => None
+        }
+      );
+    Option.value_map(Option.all(picked), ~default=Different, ~f=es =>
+      Ordered(es)
+    );
+  };
+};
+
+let order = (~open_slot, ps, es) =>
   if (List.length(ps) != List.length(es)) {
     Different;
   } else {
@@ -57,27 +87,16 @@ let order = (~open_slot, ps, es) => {
     | Select => Ordered(es)
     | Blocked => Undecided
     | Next =>
-      let names = List.filter_map(ps, ~f=name);
-      if (List.length(names) == List.length(ps)
-          && !List.contains_dup(names, ~compare=String.compare)) {
-        switch (
-          Util.OptUtil.traverse(
-            n =>
-              List.find(es, ~f=e =>
-                Option.exists(name(e), ~f=String.equal(n))
-              ),
-            names,
-          )
-        ) {
-        | Some(es) => Ordered(es)
-        | None => Different
-        };
-      } else {
-        Different;
-      };
+      by_name(
+        ~place=
+          p =>
+            open_slot(p) ? Label.UnknownLabel : TupleEntry.label_status(p),
+        ~entry=TupleEntry.label_status,
+        ps,
+        es,
+      )
     };
   };
-};
 
 let type_order = (ts, es) =>
   order(~open_slot=t => Poly.equal(Typ.label_claim(t), Open), ts, es);
