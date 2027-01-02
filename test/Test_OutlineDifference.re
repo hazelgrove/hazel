@@ -925,6 +925,556 @@ let form_mismatch = ((container, edit, siblings, slot, with_hole)) => {
   );
 };
 
+let attr_value = (node: H.t, name: string): option(string) =>
+  switch (node) {
+  | Element({ attributes, _ }) =>
+    List.Assoc.find(attributes, name, ~equal=String.equal)
+  | Text(_)
+  | Widget => None
+  };
+
+let comparison_toggle_and_edge_views = () => {
+  open Alcotest;
+  module Js = Js_of_ocaml.Js;
+  let int_ty = Typ.fresh(Atom(Int));
+  let bool_ty = Typ.fresh(Atom(Bool));
+  let str_ty = Typ.fresh(Atom(String));
+  let redraws = ref(0);
+  let globals =
+    Web.Globals.Model.{
+      ...Test_ContextInspector.globals,
+      inject_global: action => {
+        switch (action) {
+        | Redraw => incr(redraws)
+        | _ => ()
+        };
+        Ui_effect.Ignore;
+      },
+    };
+  let expected =
+    Typ.fresh(
+      Sig(
+        Open([Sig.val_item("keep", int_ty), Sig.val_item("diff", int_ty)]),
+      ),
+    );
+  let actual =
+    Typ.fresh(
+      Sig(
+        Open([Sig.val_item("keep", int_ty), Sig.val_item("diff", bool_ty)]),
+      ),
+    );
+  let draw = () =>
+    Web.TypeComparisonView.draw(
+      ~place=Panel("toggle-test", 72, 8),
+      ~globals,
+      ~ctx=Ctx.empty,
+      ~expected,
+      ~actual,
+      () =>
+      []
+    )
+    |> List.hd_exn
+    |> H.unsafe_convert_exn;
+  let before = draw();
+  let btn = H.select_first_exn(before, ~selector=".agreeing");
+  check(
+    option(string),
+    "agreeing toggle starts collapsed",
+    Some("false"),
+    attr_value(btn, "aria-expanded"),
+  );
+  check(
+    bool,
+    "agreeing member hidden before toggle",
+    false,
+    String.is_substring(
+      Test_ContextInspector.text(before),
+      ~substring="keep",
+    ),
+  );
+  let stopped = ref(false);
+  H.trigger(
+    btn,
+    ~event_name="onclick",
+    ~extra_fields=[
+      (
+        "stopPropagation",
+        Js.Unsafe.inject(Js.wrap_callback(() => stopped := true)),
+      ),
+    ],
+  );
+  check(bool, "clicking agreeing toggle stops propagation", true, stopped^);
+  check(int, "clicking agreeing toggle triggers redraw", 1, redraws^);
+  let after = draw();
+  check(
+    option(string),
+    "agreeing toggle is expanded after click",
+    Some("true"),
+    attr_value(
+      H.select_first_exn(after, ~selector=".agreeing"),
+      "aria-expanded",
+    ),
+  );
+  check(
+    bool,
+    "agreeing member revealed after toggle",
+    true,
+    String.is_substring(
+      Test_ContextInspector.text(after),
+      ~substring="keep",
+    ),
+  );
+
+  /* Entry singular/plural wording and narrow width (< 74). */
+  let tuple_view = (~width, n) => {
+    let agreeing = List.init(n, ~f=_ => Grammar.Unlabeled(int_ty));
+    Web.TypeComparisonView.draw(
+      ~place=Panel("tuple-toggle-" ++ string_of_int(n), width, 8),
+      ~globals,
+      ~ctx=Ctx.empty,
+      ~expected=Typ.fresh(Prod(agreeing @ [Unlabeled(bool_ty)])),
+      ~actual=Typ.fresh(Prod(agreeing @ [Unlabeled(str_ty)])),
+      () =>
+      []
+    )
+    |> List.hd_exn
+    |> H.unsafe_convert_exn;
+  };
+  check(
+    list(string),
+    "singular entry wording",
+    ["1 entry agrees"],
+    texts(tuple_view(~width=50, 1), ".agreeing"),
+  );
+  check(
+    list(string),
+    "plural entries wording",
+    ["2 entries agree"],
+    texts(tuple_view(~width=80, 2), ".agreeing"),
+  );
+
+  /* Empty location falls back to plain "Type mismatch". */
+  let plain_view =
+    Web.TypeComparisonView.draw(
+      ~place=Panel("plain-mismatch", 72, 6),
+      ~globals,
+      ~ctx=Ctx.empty,
+      ~expected=int_ty,
+      ~actual=bool_ty,
+      () =>
+      []
+    )
+    |> List.hd_exn
+    |> H.unsafe_convert_exn;
+  check(
+    list(string),
+    "empty location heading",
+    ["Type mismatch"],
+    texts(plain_view, ".comparison-message"),
+  );
+
+  /* Non-Panel places delegate to ordinary(). */
+  let fallback =
+    Web.TypeComparisonView.draw(
+      ~place=Bar,
+      ~globals,
+      ~ctx=Ctx.empty,
+      ~expected=int_ty,
+      ~actual=bool_ty,
+      () =>
+      [Virtual_dom.Vdom.Node.text("ordinary-bar")]
+    );
+  check(
+    string,
+    "Bar place uses ordinary callback",
+    "ordinary-bar",
+    Virtual_dom.Vdom.Node.div(fallback)
+    |> H.unsafe_convert_exn
+    |> Test_ContextInspector.text,
+  );
+};
+
+let key_fields = (~prevented, ~stopped, key) => {
+  module Js = Js_of_ocaml.Js;
+  [
+    ("key", Js.Unsafe.inject(Js.string(key))),
+    ("code", Js.Unsafe.inject(Js.string(key))),
+    ("shiftKey", Js.Unsafe.inject(Js._false)),
+    ("metaKey", Js.Unsafe.inject(Js._false)),
+    ("ctrlKey", Js.Unsafe.inject(Js._false)),
+    ("altKey", Js.Unsafe.inject(Js._false)),
+    (
+      "preventDefault",
+      Js.Unsafe.inject(Js.wrap_callback(() => prevented := true)),
+    ),
+    (
+      "stopPropagation",
+      Js.Unsafe.inject(Js.wrap_callback(() => stopped := true)),
+    ),
+  ];
+};
+
+let inspector_panel_interactions = () => {
+  open Alcotest;
+  module Js = Js_of_ocaml.Js;
+  let raf = Js.Unsafe.inject(Js.wrap_callback(_ => 0));
+  FakePage.with_props(
+    FakePage.window,
+    [
+      ("requestAnimationFrame", raf),
+      ("innerHeight", Js.Unsafe.inject(800)),
+      ("innerWidth", Js.Unsafe.inject(1024)),
+    ],
+    () => {
+      let actions = ref([]);
+      let ctx_open = ref(false);
+      let statics_on = ref(true);
+      let mk_globals = () => {
+        let settings = Web.Settings.Model.init;
+        let settings = {
+          ...settings,
+          context_inspector: ctx_open^,
+          core: {
+            ...settings.core,
+            statics: statics_on^,
+          },
+        };
+        Web.Globals.Model.{
+          ...init(~settings, ()),
+          inject_global: action => {
+            actions := [action, ...actions^];
+            switch (action) {
+            | Set(ContextInspector) => ctx_open := ! ctx_open^
+            | _ => ()
+            };
+            Ui_effect.Ignore;
+          },
+        };
+      };
+      let last_dims = ref(None);
+      let render_panel = () =>
+        Virtual_dom.Vdom.Node.div([
+          Web.InspectorPanel.view(
+            ~globals=mk_globals(),
+            ~details=
+              (~width, ~rows) => {
+                last_dims := Some((width, rows));
+                [Virtual_dom.Vdom.Node.text("details-body")];
+              },
+            ~context=
+              (~width) => {
+                last_dims := Some((width, 0));
+                Virtual_dom.Vdom.Node.text("context-body");
+              },
+          ),
+        ])
+        |> H.unsafe_convert_exn;
+      let click = node =>
+        H.trigger(
+          node,
+          ~event_name="onclick",
+          ~extra_fields=[
+            (
+              "stopPropagation",
+              Js.Unsafe.inject(Js.wrap_callback(() => ())),
+            ),
+          ],
+        );
+      let ensure_closed = () => {
+        let toggle =
+          Web.InspectorPanel.details_toggle(~globals=mk_globals())
+          |> H.unsafe_convert_exn;
+        if (Option.equal(
+              String.equal,
+              attr_value(toggle, "aria-expanded"),
+              Some("true"),
+            )) {
+          click(toggle);
+        };
+        ctx_open := false;
+      };
+      Exn.protect(
+        ~finally=ensure_closed,
+        ~f=() => {
+          /* Closed by default. */
+          check(
+            int,
+            "panel closed initially",
+            0,
+            List.length(H.select(render_panel(), ~selector="#ci-expanded")),
+          );
+
+          /* Open Cursor details via toggle button. */
+          let toggle =
+            Web.InspectorPanel.details_toggle(~globals=mk_globals())
+            |> H.unsafe_convert_exn;
+          click(toggle);
+          let open_view = render_panel();
+          let panel = H.select_first_exn(open_view, ~selector="#ci-expanded");
+          check(
+            option(string),
+            "details panel aria-label",
+            Some("Cursor details"),
+            attr_value(panel, "aria-label"),
+          );
+          check(
+            bool,
+            "details body rendered",
+            true,
+            String.is_substring(
+              Test_ContextInspector.text(panel),
+              ~substring="details-body",
+            ),
+          );
+          check(
+            bool,
+            "panel passes positive dimensions",
+            true,
+            switch (last_dims^) {
+            | Some((w, r)) => w >= 15 && r >= 4
+            | None => false
+            },
+          );
+
+          /* Keyboard resize on grip changes aria-valuenow and style. */
+          let grip = H.select_first_exn(panel, ~selector=".ci-expanded-grip");
+          let initial_h =
+            attr_value(grip, "aria-valuenow")
+            |> Option.value_exn
+            |> Int.of_string;
+          let prevented = ref(false);
+          let stopped = ref(false);
+          H.trigger(
+            grip,
+            ~event_name="onkeydown",
+            ~extra_fields=key_fields(~prevented, ~stopped, "ArrowUp"),
+          );
+          check(bool, "ArrowUp prevents default", true, prevented^);
+          check(bool, "ArrowUp stops propagation", true, stopped^);
+          let resized_panel =
+            H.select_first_exn(render_panel(), ~selector="#ci-expanded");
+          let resized_h =
+            H.select_first_exn(resized_panel, ~selector=".ci-expanded-grip")
+            |> (g => attr_value(g, "aria-valuenow"))
+            |> Option.value_exn
+            |> Int.of_string;
+          check(
+            int,
+            "ArrowUp grows panel by 24px",
+            initial_h + 24,
+            resized_h,
+          );
+          check(
+            bool,
+            "resized panel uses explicit height style",
+            true,
+            Option.exists(
+              attr_value(resized_panel, "style"),
+              ~f=String.is_prefix(~prefix="height:"),
+            ),
+          );
+
+          /* Non-left mousedown on grip is ignored. */
+          let right_prevented = ref(false);
+          let right_stopped = ref(false);
+          H.trigger(
+            grip,
+            ~event_name="onmousedown",
+            ~extra_fields=[
+              ("button", Js.Unsafe.inject(2)),
+              (
+                "preventDefault",
+                Js.Unsafe.inject(
+                  Js.wrap_callback(() => right_prevented := true),
+                ),
+              ),
+              (
+                "stopPropagation",
+                Js.Unsafe.inject(
+                  Js.wrap_callback(() => right_stopped := true),
+                ),
+              ),
+            ],
+          );
+          check(
+            bool,
+            "right-click on grip does not start drag",
+            false,
+            right_prevented^ || right_stopped^,
+          );
+
+          /* Escape on toggle button stops propagation and closes panel. */
+          let open_toggle =
+            Web.InspectorPanel.details_toggle(~globals=mk_globals())
+            |> H.unsafe_convert_exn;
+          let esc_prevented = ref(false);
+          let esc_stopped = ref(false);
+          H.trigger(
+            open_toggle,
+            ~event_name="onkeydown",
+            ~extra_fields=
+              key_fields(
+                ~prevented=esc_prevented,
+                ~stopped=esc_stopped,
+                "Escape",
+              ),
+          );
+          check(
+            bool,
+            "Escape on open toggle prevents default",
+            true,
+            esc_prevented^,
+          );
+          check(
+            bool,
+            "Escape on open toggle stops propagation",
+            true,
+            esc_stopped^,
+          );
+          check(
+            int,
+            "Escape on open toggle closes panel",
+            0,
+            List.length(H.select(render_panel(), ~selector="#ci-expanded")),
+          );
+
+          /* Open Context panel, then close with Escape on #ci-expanded. */
+          let ctx_btn =
+            Web.InspectorPanel.context_toggle(~globals=mk_globals())
+            |> H.unsafe_convert_exn;
+          click(ctx_btn);
+          let ctx_panel =
+            H.select_first_exn(render_panel(), ~selector="#ci-expanded");
+          check(
+            option(string),
+            "context panel aria-label",
+            Some("Context"),
+            attr_value(ctx_panel, "aria-label"),
+          );
+          check(
+            bool,
+            "context body rendered",
+            true,
+            String.is_substring(
+              Test_ContextInspector.text(ctx_panel),
+              ~substring="context-body",
+            ),
+          );
+          let panel_esc_p = ref(false);
+          let panel_esc_s = ref(false);
+          H.trigger(
+            ctx_panel,
+            ~event_name="onkeydown",
+            ~extra_fields=
+              key_fields(
+                ~prevented=panel_esc_p,
+                ~stopped=panel_esc_s,
+                "Escape",
+              ),
+          );
+          check(bool, "Escape on panel closes context", false, ctx_open^);
+          check(bool, "Escape on panel prevents default", true, panel_esc_p^);
+
+          /* Statics off hides panel even if context_inspector is true. */
+          ctx_open := true;
+          statics_on := false;
+          check(
+            int,
+            "statics off hides panel",
+            0,
+            List.length(H.select(render_panel(), ~selector="#ci-expanded")),
+          );
+        },
+      );
+    },
+  );
+};
+
+let cursor_inspector_expanded_view = () => {
+  open Alcotest;
+  module Js = Js_of_ocaml.Js;
+  let raf = Js.Unsafe.inject(Js.wrap_callback(_ => 0));
+  FakePage.with_props(
+    FakePage.window,
+    [
+      ("requestAnimationFrame", raf),
+      ("innerHeight", Js.Unsafe.inject(800)),
+      ("innerWidth", Js.Unsafe.inject(1024)),
+    ],
+    () => {
+      let globals =
+        Web.Globals.Model.{
+          ...Test_ContextInspector.globals,
+          inject_global: _ => Ui_effect.Ignore,
+        };
+      let click = node =>
+        H.trigger(
+          node,
+          ~event_name="onclick",
+          ~extra_fields=[
+            (
+              "stopPropagation",
+              Js.Unsafe.inject(Js.wrap_callback(() => ())),
+            ),
+          ],
+        );
+      let toggle_details = () =>
+        Web.InspectorPanel.details_toggle(~globals)
+        |> H.unsafe_convert_exn
+        |> click;
+      toggle_details();
+      Exn.protect(
+        ~finally=toggle_details,
+        ~f=() => {
+          let empty_view =
+            Web.CursorInspector.expanded_view(~globals, Web.Cursor.empty)
+            |> H.unsafe_convert_exn;
+          check(
+            bool,
+            "empty cursor matches bar wording",
+            true,
+            String.is_substring(
+              Test_ContextInspector.text(empty_view),
+              ~substring="Whitespace or Comment",
+            ),
+          );
+          let code = "let m = { let a = 1; let b = \"hi\" } in let c : { let a : Int; let b : Bool } = m in c";
+          let info =
+            Test_CursorInspector.find(
+              Test_CursorInspector.infos(code),
+              ~f=
+                fun
+                | Info.InfoExp({ user_term: { term: Var("m"), _ }, _ }) =>
+                  true
+                | _ => false,
+            );
+          let cursor = {
+            ...Web.Cursor.empty,
+            inspected: Some(info),
+          };
+          let mismatch_view =
+            Web.CursorInspector.expanded_view(~globals, cursor)
+            |> H.unsafe_convert_exn;
+          check(
+            int,
+            "expanded view renders side-by-side comparison on mismatch",
+            1,
+            List.length(
+              H.select(mismatch_view, ~selector=".type-comparison"),
+            ),
+          );
+          check(
+            list(string),
+            "expanded view reports mismatch location",
+            ["Type mismatch at b"],
+            texts(mismatch_view, ".comparison-message"),
+          );
+        },
+      );
+    },
+  );
+};
+
 let tests = (
   "OutlineDifference",
   Alcotest.[
@@ -959,6 +1509,21 @@ let tests = (
       poly_wrapper_descends_to_differing_member,
     ),
     test_case("core type forms coverage", `Quick, core_type_forms_coverage),
+    test_case(
+      "comparison toggle and edge views",
+      `Quick,
+      comparison_toggle_and_edge_views,
+    ),
+    test_case(
+      "inspector panel interactions",
+      `Quick,
+      inspector_panel_interactions,
+    ),
+    test_case(
+      "cursor inspector expanded view",
+      `Quick,
+      cursor_inspector_expanded_view,
+    ),
   ]
   @ QuickAndSlow.law(~quick=2, ~count=40, "mismatch", examples, mismatch)
   @ QuickAndSlow.law(
