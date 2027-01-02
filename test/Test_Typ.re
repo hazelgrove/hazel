@@ -4188,6 +4188,38 @@ let forgotten_tests = {
 let normalize_tests = (
   "Typ.normalize",
   IdTagged.FreshGrammar.Typ.[
+    /* Reducing two identity applications must keep the source site
+       of each argument, even when both arguments are Int. */
+    test_case(
+      "Equal arguments at different sites",
+      `Quick,
+      () => {
+        let identity =
+          typ_abs(TPat.temp(Var(TyVar.of_written("a"))), var("a"));
+        let a = int();
+        let b = int();
+        let ty =
+          arrow(typ_param_ap(identity, a), typ_param_ap(identity, b));
+        let site = IdTagged.rep_id;
+        check(
+          Alcotest.bool,
+          "distinct arguments",
+          false,
+          Id.equal(site(a), site(b)),
+        );
+        switch (Typ.normalize(Ctx.empty, ty).term) {
+        | Arrow(x, y) =>
+          check(Alcotest.bool, "domain", true, Id.equal(site(x), site(a)));
+          check(
+            Alcotest.bool,
+            "codomain",
+            true,
+            Id.equal(site(y), site(b)),
+          );
+        | _ => fail("expected an arrow")
+        };
+      },
+    ),
     test_case(
       "A lookup follows a rebound alias through the same path",
       `Quick,
