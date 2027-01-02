@@ -397,43 +397,35 @@ module Update = {
         // TODO[Matt]: We could make this more fine-grained, we only care about one setting
         and.calc settings = settings
         and.calc _ = targets;
-        switch (queue_worker) {
-        | _ when !checked || !settings.dynamics =>
+        if (!checked || !settings.dynamics) {
           asked := None;
           ProgramResult.awaiting_worker_ack;
-        // Using the webworker:
-        | Some(queue_worker) =>
+        } else {
           let eval_info_map = Lazy.force(eval_info_map);
           let chosen = select_incr(~expr=elab, ~eval_info_map);
-          asked :=
-            Some(
-              queue_worker({
-                expr: elab,
-                eval_info_map,
-                prev: settings.incremental_eval ? chosen : IncrEval.empty,
-              }),
-            );
-          ProgramResult.awaiting_worker_ack;
-        // Using the main thread:
-        | None =>
-          let eval_info_map = Lazy.force(eval_info_map);
-          let chosen = select_incr(~expr=elab, ~eval_info_map);
-          asked := None;
-          switch (
-            WorkerServer.evaluate_sync({
-              expr: elab,
-              eval_info_map,
-              prev: settings.incremental_eval ? chosen : IncrEval.empty,
-            })
-          ) {
-          | Ok((exp, state)) =>
-            ProgramResult.ResultOk(
-              ProgramResult.{
-                result: exp,
-                state,
-              },
-            )
-          | Error(e) => ProgramResult.ResultFail(e)
+          let request: WorkerServer.Request.value = {
+            expr: elab,
+            eval_info_map,
+            prev: settings.incremental_eval ? chosen : IncrEval.empty,
+          };
+          switch (queue_worker) {
+          // Using the webworker:
+          | Some(queue_worker) =>
+            asked := Some(queue_worker(request));
+            ProgramResult.awaiting_worker_ack;
+          // Using the main thread:
+          | None =>
+            asked := None;
+            switch (WorkerServer.evaluate_sync(request)) {
+            | Ok((exp, state)) =>
+              ProgramResult.ResultOk(
+                ProgramResult.{
+                  result: exp,
+                  state,
+                },
+              )
+            | Error(e) => ProgramResult.ResultFail(e)
+            };
           };
         };
       };
