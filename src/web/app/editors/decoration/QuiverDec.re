@@ -430,10 +430,11 @@ let bubbles =
       ~font_metrics: FontMetrics.t,
       ~caret_pos: option((int, int)),
       ~owned: list(CanonicalCompletion.insertion),
+      ~probed: list(Id.t)=[],
       seg: Segment.t,
     )
     : list(positioned_insertion) => {
-  let insertions = CanonicalCompletion.for_editor(seg).insertions;
+  let insertions = CanonicalCompletion.for_editor(~probed, seg).insertions;
   /* records are unique per (anchor, side) after the engine's
      coalesce_insertions — match on that, not physical identity */
   let is_owned = (ins: CanonicalCompletion.insertion) =>
@@ -496,6 +497,7 @@ let view =
       /* the caret's chips (CompletionQuery.chips_at_caret): what Tab
          acts on, drawn as the bubble at the caret */
       ~owned: list(CanonicalCompletion.insertion),
+      ~probed: list(Id.t)=[],
       /* the engine segment, not CachedSyntax's display segment: the
          display still contains the suggestion-buffer ghost, which
          perturbs placement. Anchor pieces exist in both, so engine
@@ -503,7 +505,7 @@ let view =
       seg: Segment.t,
     )
     : Node.t => {
-  switch (bubbles(~measured, ~font_metrics, ~caret_pos, ~owned, seg)) {
+  switch (bubbles(~measured, ~font_metrics, ~caret_pos, ~owned, ~probed, seg)) {
   | [] =>
     /* No completions needed */
     div([])

@@ -6,15 +6,16 @@
 open Util;
 
 /* These gapless pairs are single atomic tokens, with no child hole.
-   Zero-space operand grouts between the opener and caret (`{` after
-   deleting ` }`) are invisible placeholders, not written whitespace. */
-let fuses_empty = (left: Segment.t, text: string): bool =>
+   Dispensable operand grouts between the opener and caret (`{` after
+   deleting ` }`) are invisible placeholders, not written whitespace or
+   manually probed holes. */
+let fuses_empty =
+    (~keep_hole: Grout.t => bool, left: Segment.t, text: string): bool =>
   List.rev(left)
   |> List.drop_while(
        ~f=
          fun
-         | Piece.Grout({ spaces: 0, _ }) => true
-         | Piece.Grout(_)
+         | Piece.Grout(g) => !keep_hole(g)
          | Piece.Tile(_)
          | Piece.Secondary(_)
          | Piece.Projector(_) => false,
@@ -63,7 +64,10 @@ let chips_at_caret =
       Option.value_or_thunk(seg, ~default=() =>
         Zipper.unselect_and_zip(~erase_buffer=true, z)
       );
-    let result = CanonicalCompletion.for_editor(seg);
+    let result =
+      CanonicalCompletion.for_editor(~probed=Zipper.manual_ids(z), seg);
+    let keep_hole =
+      Tile.keeps_empty_pair_hole(~is_probed=Zipper.has_manual(z));
     let indexed = List.mapi(~f=(i, ins) => (i, ins), result.insertions);
     /* a witness in progress (typed prefix of a delimiter): its Tab
        text is the token REMAINDER, which only extends the prefix when
@@ -154,7 +158,7 @@ let chips_at_caret =
           when shard > 0 =>
         switch (Segment.find_ctx(result.completed_seg, id)) {
         | Some((_, _, Piece.Tile(t))) when Tile.is_empty_brackets(t) =>
-          fuses_empty(l, text)
+          fuses_empty(~keep_hole, l, text)
         | Some((_, _, Piece.Tile(_) | Grout(_) | Secondary(_) | Projector(_)))
         | None => true
         }
@@ -188,7 +192,8 @@ let chips_at_caret =
                        when shard < Tile.arity(t) =>
                      let (ln, _) = Mold.nibs(~index=shard, Tile.mold(t));
                      switch (rn.shape, ln.shape) {
-                     | (Concave(_), Concave(_)) => !fuses_empty(l, d.text)
+                     | (Concave(_), Concave(_)) =>
+                       !fuses_empty(~keep_hole, l, d.text)
                      | (Convex, Convex | Concave(_))
                      | (Concave(_), Convex) => false
                      };
@@ -288,6 +293,7 @@ let accepts_right_hole = (z: Zipper.t): bool =>
   | Some({ delimiters: [{ of_shard: Some((id, shard)), _ }, ..._], _ }) =>
     let result =
       CanonicalCompletion.for_editor(
+        ~probed=Zipper.manual_ids(z),
         Zipper.unselect_and_zip(~erase_buffer=true, z),
       );
     switch (Segment.find_ctx(result.completed_seg, id)) {
@@ -332,8 +338,10 @@ let padding =
     | Some((p, _)) => Some(p)
     | None => None
     };
+  let keep_hole =
+    Tile.keeps_empty_pair_hole(~is_probed=Zipper.has_manual(z));
   let before =
-    if (fuses_empty(fst(relatives.siblings), d.text)) {
+    if (fuses_empty(~keep_hole, fst(relatives.siblings), d.text)) {
       "";
     } else {
       switch (beside(Left, relatives)) {
@@ -386,7 +394,9 @@ let next_input = z => {
     | None =>
       let (before, after) = padding(z, d);
       let text = before ++ d.text;
-      fuses_empty(fst(z.relatives.siblings), d.text)
+      let keep_hole =
+        Tile.keeps_empty_pair_hole(~is_probed=Zipper.has_manual(z));
+      fuses_empty(~keep_hole, fst(z.relatives.siblings), d.text)
         ? `Plain(text ++ after) : `ProtectHoles((text, after));
     };
   (z, input);

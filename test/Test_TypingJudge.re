@@ -590,7 +590,8 @@ let accept_all = (z: Zipper.t): Zipper.t =>
 /* Even whole tiles can be missing an enclosing form. */
 let offer = (z: Zipper.t): option(Segment.t) => {
   let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-  let guess = CanonicalCompletion.for_editor(seg);
+  let guess =
+    CanonicalCompletion.for_editor(~probed=Zipper.manual_ids(z), seg);
   Segment.deep_tile_complete(seg) && List.is_empty(guess.insertions)
     ? None : Some(guess.completed_seg);
 };
@@ -1352,6 +1353,85 @@ let accepted_offers = (~quick, ~count, name, gesture) => {
   );
 };
 
+/* Pin manual probes on operand holes of an unfinished zipper. `mask = 0`
+   probes every operand hole; nonzero masks probe a random subset. */
+let with_probed_holes = (mask: int, z: Zipper.t): Zipper.t => {
+  let holes =
+    Segment.holes(Zipper.unselect_and_zip(~erase_buffer=true, z))
+    |> List.filter(~f=(g: Grout.t) => Poly.equal(g.shape, Grout.Convex));
+  List.foldi(holes, ~init=z, ~f=(i, z, g: Grout.t) =>
+    mask == 0 || mask lsr (i mod 30) land 1 == 1
+      ? Zipper.add_manual(g.id, Probe, z) : z
+  );
+};
+
+/* With manual probes on holes of an unfinished program, reading the completed
+   term equals reading the text after Accept All. */
+let probed_holes_agree_with_accept_all = (~count, (mask, history)): bool =>
+  List.for_all(stages(history), ~f=({ steps, _ }) =>
+    switch (List.last(steps)) {
+    | None => true
+    | Some({ z, _ }) =>
+      let z_probed = with_probed_holes(mask, z);
+      if (List.is_empty(z_probed.refractors.manuals)) {
+        true;
+      } else {
+        /* Warm the unprobed entry first so stale memo keys are caught too. */
+        ignore(running(z));
+        switch (accepted_is_running(~accept=accept_all, z_probed)) {
+        | Not_finished => true
+        | Same =>
+          count(None);
+          true;
+        | Another(what) =>
+          let after = accept_all(z_probed);
+          switch (List.find(wrong_offers, ~f=o => o.covers(z_probed, after))) {
+          | Some(offer) =>
+            count(Some(offer));
+            true;
+          | None => fail("probed_holes_agree_with_accept_all", history, what)
+          };
+        };
+      };
+    }
+  );
+
+let accepted_offers_with_probed_holes = (~quick, ~count) => {
+  let accepted =
+    QuickAndSlow.aim(
+      ~minimum=count / 15,
+      "unfinished texts with probed holes, all accepted",
+    );
+  let known = QuickAndSlow.aim("of the kinds of wrong_offers");
+  let cases = (~size, ~upto) => {
+    let h = histories(~finish=false, ~forms=Order.forms, ~size, ~upto, ());
+    let mask =
+      QCheck.Gen.(
+        oneof_weighted([(1, return(0)), (1, int_range(1, 1023))])
+      );
+    QCheck.make(
+      QCheck.Gen.pair(mask, h.gen),
+      ~print=
+        ((m, hist)) =>
+          Printf.sprintf("mask=%d\n  %s", m, show_history(hist)),
+      ~shrink=
+        ((m, hist), yield) =>
+          Option.iter(h.shrink, ~f=s => s(hist, hist' => yield((m, hist')))),
+    );
+  };
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    ~aims=[accepted, known],
+    ~slow_cases=cases(~size=5, ~upto=8),
+    "with probes on holes, the completed term equals reading the text after Accept All",
+    cases(~size=3, ~upto=3),
+    probed_holes_agree_with_accept_all(~count=offer =>
+      QuickAndSlow.reach(Option.is_none(offer) ? accepted : known)
+    ),
+  );
+};
+
 let still_wrong = ({ name, covers, example: (gesture, history) }) =>
   Alcotest.test_case(
     "accepted otherwise than it ran: " ++ name,
@@ -1490,7 +1570,11 @@ let offer_around_middle =
 
 let check_offers = (expected, accept, z) => {
   let offers =
-    CanonicalCompletion.for_editor(Zipper.zip(z)).insertions
+    CanonicalCompletion.for_editor(
+      ~probed=Zipper.manual_ids(z),
+      Zipper.zip(z),
+    ).
+      insertions
     |> List.concat_map(~f=(i: CanonicalCompletion.insertion) =>
          List.map(i.delimiters, ~f=(d: CanonicalCompletion.delimiter_info) =>
            d.text
@@ -2025,6 +2109,46 @@ let empty_bracket_offers =
         Form.equal(closed_mpat.form, Form.Compound(ApEmpty))
         && Sort.equal(closed_mpat.sort, Sort.MPat),
       );
+      /* Manually probed holes inside open empty brackets stay as holes in
+         both virtual completion and Accept All / Tab, and toggling a probe
+         on the same segment never returns a stale cached completion. */
+      List.iter(
+        ["f(^^probe()", "(^^probe()", "[^^probe()", "{^^probe()"],
+        ~f=text => {
+          let z = Order.enter(Typed, Zipper.init(), text);
+          List.iter([All_at_once, Tab], ~f=gesture =>
+            switch (accepted_is_running(~accept=accept(gesture), z)) {
+            | Same => ()
+            | Another(what) => Alcotest.fail(what)
+            | Not_finished =>
+              Alcotest.fail(text ++ ": should finish on accept")
+            }
+          );
+        },
+      );
+      let f_probed = with_probed_holes(0, f_open);
+      Alcotest.(check(bool))(
+        "f( runs as f() before probing and as f(?) after probing the same segment",
+        false,
+        Test_MenhirCorpus.equal_terms(running(f_open), running(f_probed)),
+      );
+      let f_open_seg = Zipper.unselect_and_zip(~erase_buffer=true, f_open);
+      Alcotest.(check(bool))(
+        "for_editor memo distinguishes probed from unprobed on the same segment",
+        false,
+        Poly.equal(
+          CanonicalCompletion.for_editor(
+            ~probed=Zipper.manual_ids(f_open),
+            f_open_seg,
+          ).
+            completed_seg,
+          CanonicalCompletion.for_editor(
+            ~probed=Zipper.manual_ids(f_probed),
+            f_open_seg,
+          ).
+            completed_seg,
+        ),
+      );
       /* Missing openers before lone closers must still be offered and
          accepted by Tab. */
       List.iter(
@@ -2281,6 +2405,7 @@ let tests = [
         "accepting with Tab leaves the program that ran",
         Tab,
       )
+    @ accepted_offers_with_probed_holes(~quick=1, ~count=300)
     @ [
       member_with_in,
       separate_lines,

@@ -487,6 +487,7 @@ let lazy_completion =
     (z: Zipper.t): Lazy.t(CanonicalCompletion.completion_result) =>
   Lazy.from_fun(() =>
     CanonicalCompletion.for_editor(
+      ~probed=Zipper.manual_ids(z),
       Zipper.unselect_and_zip(~erase_buffer=true, z),
     )
   );

@@ -22,6 +22,7 @@ let bubbles:
     ~font_metrics: FontMetrics.t,
     ~caret_pos: option((int, int)),
     ~owned: list(Haz3lcore.CanonicalCompletion.insertion),
+    ~probed: list(Util.Id.t)=?,
     Haz3lcore.Segment.t
   ) =>
   list(positioned_insertion);
@@ -36,6 +37,7 @@ let view:
     ~caret_form: option((Util.Direction.t, option(Util.Direction.t)))=?,
     ~on_apply: option(Util.Id.t => Ui_effect.t(unit))=?,
     ~owned: list(Haz3lcore.CanonicalCompletion.insertion),
+    ~probed: list(Util.Id.t)=?,
     Haz3lcore.Segment.t
   ) =>
   Virtual_dom.Vdom.Node.t;

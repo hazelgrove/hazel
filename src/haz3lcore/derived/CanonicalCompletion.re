@@ -3156,10 +3156,16 @@ let derive_insertions =
 /* Collapse brackets completed around nothing (`f(`, `let x = (`) into their
    atomic empty-pair tokens (`f()`, `let x = ()`), matching `Settle.close_empty_pairs`
    so virtual completion agrees with acceptance. Only tiles completed by this
-   pass collapse, leaving any pre-existing probed `( ? )` or spaced hole
-   (`( ` after backspacing `)` in `( )`) alone. */
+   pass collapse; `Tile.keeps_empty_pair_hole` decides on the original segment
+   which holes stay (spaced or manually probed), since `complete_virtually`
+   strips owed spaces before completion. */
 let close_empty_pairs =
-    (~original: Segment.t, ~records: list(shard_record), seg: Segment.t)
+    (
+      ~probed: list(Id.t)=[],
+      ~original: Segment.t,
+      ~records: list(shard_record),
+      seg: Segment.t,
+    )
     : Segment.t =>
   if (List.is_empty(records)) {
     seg;
@@ -3168,20 +3174,15 @@ let close_empty_pairs =
       List.fold(records, ~init=Id.Set.empty, ~f=(s, r: shard_record) =>
         Id.Set.add(s, r.tile_id)
       );
-    let spaced_holes = {
-      let rec collect = (acc, sg: Segment.t) =>
-        List.fold(sg, ~init=acc, ~f=(acc, p: Piece.t) =>
-          switch (p) {
-          | Grout({ id, spaces, _ }) when spaces > 0 => Id.Set.add(acc, id)
-          | Tile(t) => List.fold(t.children, ~init=acc, ~f=collect)
-          | Grout(_)
-          | Secondary(_)
-          | Projector(_) => acc
-          }
-        );
-      collect(Id.Set.empty, original);
-    };
-    let keep_hole = id => Id.Set.mem(spaced_holes, id);
+    let probed_set = Id.Set.of_list(probed);
+    let stays =
+      Tile.keeps_empty_pair_hole(~is_probed=Id.Set.mem(probed_set));
+    let kept_holes =
+      Segment.holes(original)
+      |> List.fold(~init=Id.Set.empty, ~f=(acc, g: Grout.t) =>
+           stays(g) ? Id.Set.add(acc, g.id) : acc
+         );
+    let keep_hole = (g: Grout.t) => Id.Set.mem(kept_holes, g.id);
     let rec go = (sort: Sort.t, sg: Segment.t): Segment.t => {
       let collapsed_here = ref(false);
       let sg' =
@@ -3221,42 +3222,52 @@ let close_empty_pairs =
 let complete_virtually = (seg: Segment.t): completion_result =>
   complete_segment_deep(~sort=Sort.Exp, Segment.without_owed_spaces(seg));
 
-let for_make_term = (seg: Segment.t): completion_result => {
+let for_make_term = (~probed=[], seg: Segment.t): completion_result => {
   let result = complete_virtually(seg);
   {
     ...result,
     completed_seg:
       close_empty_pairs(
+        ~probed,
         ~original=seg,
         ~records=result.shard_records,
         result.completed_seg,
       ),
-  };
-};
-
-let for_editor = (seg: Segment.t): completion_result => {
-  let result = complete_virtually(seg);
-  /* Derive display/Tab insertions before closing empty pairs so `(` still
-     emits its closing `)` chip. */
-  let insertions =
-    derive_insertions(
-      ~original=seg,
-      ~records=result.shard_records,
-      result.completed_seg,
-    );
-  {
-    ...result,
-    completed_seg:
-      close_empty_pairs(
-        ~original=seg,
-        ~records=result.shard_records,
-        result.completed_seg,
-      ),
-    insertions,
   };
 };
 
 /* Rendered per frame by every completion-aware decoration (quiver
    chips, arm curtailing) and by tab dispatch — memoized on the
-   segment so one edit-state completes once. */
-let for_editor = BoundedMemo.general(~bound=64, for_editor);
+   segment and manual probe ids so one edit-state completes once and
+   toggling a probe never returns a stale completion. */
+let for_editor_memo =
+  BoundedMemo.general(
+    ~hash=
+      ((seg, probed)) => Stdlib.Hashtbl.(hash((hash(seg), hash(probed)))),
+    ~bound=64,
+    ((seg, probed): (Segment.t, list(Id.t))) => {
+      let result = complete_virtually(seg);
+      /* Derive display/Tab insertions before closing empty pairs so `(` still
+         emits its closing `)` chip. */
+      let insertions =
+        derive_insertions(
+          ~original=seg,
+          ~records=result.shard_records,
+          result.completed_seg,
+        );
+      {
+        ...result,
+        completed_seg:
+          close_empty_pairs(
+            ~probed,
+            ~original=seg,
+            ~records=result.shard_records,
+            result.completed_seg,
+          ),
+        insertions,
+      };
+    },
+  );
+
+let for_editor = (~probed=[], seg: Segment.t): completion_result =>
+  for_editor_memo((seg, probed));

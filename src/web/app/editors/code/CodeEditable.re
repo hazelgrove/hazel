@@ -558,7 +558,10 @@ module View = {
       Lazy.from_fun(() => Zipper.unselect_and_zip(~erase_buffer=true, z));
     let completion =
       Lazy.from_fun(() =>
-        CanonicalCompletion.for_editor(Lazy.force(engine_seg))
+        CanonicalCompletion.for_editor(
+          ~probed=Zipper.manual_ids(z),
+          Lazy.force(engine_seg),
+        )
       );
     [
       CaretDec.view(
@@ -631,6 +634,7 @@ module View = {
             /* the caret's chips — the same query Tab dispatches */
             ~owned=
               CompletionQuery.chips_at_caret(~seg=Lazy.force(engine_seg), z),
+            ~probed=Zipper.manual_ids(z),
             Lazy.force(engine_seg),
           ),
         ]

@@ -52,4 +52,5 @@ let disassemble: t => segment;
 let reassemble: Util.Aba.t(t, segment) => t;
 let pop_l: t => (piece, segment);
 let pop_r: t => (segment, piece);
-let close_empty_pair: (~keep_hole: Util.Id.t => bool, t) => t;
+let keeps_empty_pair_hole: (~is_probed: Util.Id.t => bool, Grout.t) => bool;
+let close_empty_pair: (~keep_hole: Grout.t => bool, t) => t;

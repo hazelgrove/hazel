@@ -326,16 +326,19 @@ let around_selection =
 /* A bracket and a hole can stand between two others that now belong together
    (the `(` typed into `f(g)`, until its `)` comes). Two with nothing else
    between are an empty pair, which is one token however it was typed. */
-let close_empty_pairs = (z: Zipper.t): Zipper.t =>
+let close_empty_pairs = (z: Zipper.t): Zipper.t => {
+  let keep_hole =
+    Tile.keeps_empty_pair_hole(~is_probed=Zipper.has_manual(z));
   Zipper.MapPiece.go(
     fun
     | Tile(t) as p => {
-        let t' = Tile.close_empty_pair(~keep_hole=Zipper.has_manual(z), t);
+        let t' = Tile.close_empty_pair(~keep_hole, t);
         phys_equal(t', t) ? [p] : [Tile(t')];
       }
     | (Grout(_) | Secondary(_) | Projector(_)) as p => [p],
     z,
   );
+};
 
 let settle =
     (

@@ -91,6 +91,12 @@ let has_manual = (z: t, id) =>
     },
   );
 
+let manual_ids = (z: t): list(Id.t) =>
+  switch (z.refractors.manuals) {
+  | [] => []
+  | manuals => List.map(manuals, ~f=fst)
+  };
+
 /* A trigger name or delimiter prefix may have filled a pinned hole.
    When the token disappears, give the pin its operand back. */
 let restore_pinned_hole = (z, id, pieces): Segment.t =>

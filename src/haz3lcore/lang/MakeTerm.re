@@ -3156,9 +3156,11 @@ let semantic_source = (z: Zipper.t): Segment.t =>
    zippers below: a caret move misses there, and is not to walk the source. */
 let of_semantic_source =
   memo_by_size(
+    ~hash=
+      ((seg, probed)) => Stdlib.Hashtbl.(hash((hash(seg), hash(probed)))),
     ~is_large=(_, (is_large, _)) => is_large,
-    (seg: Segment.t) => {
-      let result = CanonicalCompletion.for_make_term(seg);
+    ((seg, probed): (Segment.t, list(Id.t))) => {
+      let result = CanonicalCompletion.for_make_term(~probed, seg);
       let masks = CanonicalCompletion.masks_of_records(result.shard_records);
       /* complete_segment_deep rebuilds tiles even when nothing changed. Keeping
          the original seg when structurally equal preserves physical sharing
@@ -3200,6 +3202,7 @@ let zipper_hash = (z: Zipper.t) => {
       hash(right),
       Option.map(List.hd(z.selection.content), ~f=Piece.id),
       Option.map(parent, ~f=a => a.id),
+      List.length(z.refractors.manuals),
     ))
   );
 };
@@ -3217,7 +3220,7 @@ let from_zip_for_sem_with_completion = {
     memo_by_size(
       ~hash=zipper_hash,
       ~is_large=(_, (is_large, _)) => is_large,
-      z => of_semantic_source(semantic_source(z)),
+      z => of_semantic_source((semantic_source(z), Zipper.manual_ids(z))),
     );
   (z: Zipper.t, ~root as _: Sort.t) => snd(of_zipper(z));
 };

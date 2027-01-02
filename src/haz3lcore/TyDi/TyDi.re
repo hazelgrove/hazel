@@ -16,7 +16,8 @@ let suggest_witnesses = (z: Zipper.t): list(t) =>
   | (Outer, [Tile({ id, _ } as t), ..._]) when Tile.arity(t) == 1 =>
     let tok = Tile.token(t, 0);
     let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-    let result = CanonicalCompletion.for_editor(seg);
+    let result =
+      CanonicalCompletion.for_editor(~probed=Zipper.manual_ids(z), seg);
     result.insertions
     |> List.filter_map(~f=(i: CanonicalCompletion.insertion) =>
          Id.equal(i.adjacent_id, id) && i.side == Util.Direction.Right

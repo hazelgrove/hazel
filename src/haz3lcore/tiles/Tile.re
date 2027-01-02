@@ -292,17 +292,22 @@ let pop_r = (tile: t): (segment, piece) =>
   |> ListUtil.split_last_opt
   |> OptUtil.get_or_raise(Empty_tile);
 
-/* Brackets with only an unspaced, unprobed operand hole between them collapse
+/* A hole stays when an empty pair closes if it carries written spaces
+ * (e.g. `( `) or a manual probe. Both settling and virtual completion
+ * ask this predicate so running code agrees with Accept All. */
+let keeps_empty_pair_hole = (~is_probed: Id.t => bool, g: Grout.t): bool =>
+  g.spaces > 0 || is_probed(g.id);
+
+/* Brackets with only a dispensable operand hole between them collapse
  * into their atomic empty-pair token (`()`, `[]`, `{}`). Shared by settling
  * and virtual completion so offers and acceptance agree on `f(` and `let x = (`. */
-let close_empty_pair = (~keep_hole: Id.t => bool, t: t): t =>
+let close_empty_pair = (~keep_hole: Grout.t => bool, t: t): t =>
   switch (t) {
   | { children: [[Base.Grout(hole)]], sort, _ }
       when
-        hole.spaces == 0
-        && is_complete(t)
+        is_complete(t)
         && Token.is_opening_bracket(token(t, 0))
-        && !keep_hole(hole.id) =>
+        && !keep_hole(hole) =>
     let tok = String.concat(label(t));
     let (form, sort) =
       switch (t.form, sort) {
