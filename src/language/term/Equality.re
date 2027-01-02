@@ -6,6 +6,7 @@ module Pat = TermBase.Pat;
 module Typ = TermBase.Typ;
 module TPat = TermBase.TPat;
 module Rul = TermBase.Rul;
+module Mod = TermBase.Mod;
 module Any = TermBase.Any;
 
 /*
@@ -238,6 +239,17 @@ let equality_with =
     failwith("full closure equality has not been implemented yet");
   } else {
     ();
+  };
+
+  let import_alphas = (alphas_exp, alphas_typ, source) => {
+    let names = Mod.import_bindings(source) |> Binding.variable_names;
+    let alphas_exp' = List.map(names, ~f=x => (x, x));
+    let alphas_typ' =
+      List.map(names, ~f=x => (TyVar.of_written(x), TyVar.of_written(x)));
+    (
+      Alphas.combine(alphas_exp', alphas_exp),
+      Alphas.combine(alphas_typ', alphas_typ),
+    );
   };
 
   /* For each type, one it was found equal to, by the objects. A type that many
@@ -634,24 +646,9 @@ let equality_with =
     | (Module(_), _) => false
     | (Import(s, b), Import(t, c)) =>
       if (exp'(s, t)) {
-        let names =
-          switch (s.term) {
-          | Dot(_, { term: Many(labels), _ }) =>
-            List.filter_map(labels, ~f=Label.name)
-          /* Only a dot with a member list imports names. */
-          | _ => []
-          };
-        let alphas_exp' = List.map(names, ~f=x => (x, x));
-        let alphas_typ' =
-          List.map(names, ~f=x =>
-            (TyVar.of_written(x), TyVar.of_written(x))
-          );
-        exp(
-          Alphas.combine(alphas_exp', alphas_exp),
-          Alphas.combine(alphas_typ', alphas_typ),
-          b,
-          c,
-        );
+        let (alphas_exp, alphas_typ) =
+          import_alphas(alphas_exp, alphas_typ, s);
+        exp(alphas_exp, alphas_typ, b, c);
       } else {
         false;
       }
@@ -894,26 +891,7 @@ let equality_with =
          )
     | (ModType(_, _), _) => None
     | (ModImport(e1), ModImport(e2)) =>
-      if (exp'(e1, e2)) {
-        let names =
-          switch (e1.term) {
-          | Dot(_, { term: Many(labels), _ }) =>
-            List.filter_map(labels, ~f=Label.name)
-          /* Only a dot with a member list imports names. */
-          | _ => []
-          };
-        let alphas_exp' = List.map(names, ~f=x => (x, x));
-        let alphas_typ' =
-          List.map(names, ~f=x =>
-            (TyVar.of_written(x), TyVar.of_written(x))
-          );
-        Some((
-          Alphas.combine(alphas_exp', alphas_exp),
-          Alphas.combine(alphas_typ', alphas_typ),
-        ));
-      } else {
-        None;
-      }
+      exp'(e1, e2) ? Some(import_alphas(alphas_exp, alphas_typ, e1)) : None
     | (ModImport(_), _) => None
     | (ModExp(e1), ModExp(e2)) => binds_nothing(exp'(e1, e2))
     | (ModExp(_), _) => None

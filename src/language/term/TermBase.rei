@@ -255,6 +255,8 @@ and Mod: {
       t
     ) =>
     t;
+  /* Potential binders of an import source before statics resolves namespaces. */
+  let import_bindings: Exp.t => Binding.s;
 }
 
 and Sig: {

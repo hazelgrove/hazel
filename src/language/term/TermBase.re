@@ -1627,6 +1627,7 @@ and Mod: {
       t
     ) =>
     t;
+  let import_bindings: Exp.t => Binding.s;
 } = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = mod_term;
@@ -1774,6 +1775,31 @@ and Mod: {
     };
     x |> f_mod(rec_call);
   };
+
+  /* Before statics has the signature these are potential binders.
+     Statics determines which namespaces each name actually occupies. */
+  let import_bindings = (source: Exp.t): Binding.s =>
+    switch (source.term) {
+    | Dot(_, { term: Many(names), _ }) =>
+      List.filter_map(names, ~f=(l: Label.t) =>
+        switch (l.term) {
+        | Label(name) =>
+          Some(
+            Binding.{
+              name,
+              id: IdTagged.rep_id(l),
+            },
+          )
+        | Many(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_)
+        | ExplicitNonlabel => None
+        }
+      )
+    /* Only a dot with a member list imports names. */
+    | _ => []
+    };
 }
 and Sig: {
   [@deriving (show({ with_path: false }), sexp, yojson)]

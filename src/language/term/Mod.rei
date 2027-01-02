@@ -36,7 +36,6 @@ let binder: t => option(Pat.t);
 let pat: t => option(TermBase.Any.t);
 let def: t => option(TermBase.Any.t);
 /* The value names an item binds for the items after it. */
-let import_bindings: TermBase.Exp.t => Binding.s;
 let bound_names: t => list(string);
 /* The label of the member an item binds under a name: the name itself, unless
    substitution renamed the binder. */

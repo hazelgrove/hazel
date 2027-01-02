@@ -143,22 +143,6 @@ let def = (item: t): option(TermBase.Any.t) =>
   | MultiHole(_) => None
   };
 
-/* Before statics has the signature these are potential binders.
-   Statics determines which namespaces each name actually occupies. */
-let import_bindings = (source: TermBase.Exp.t): Binding.s =>
-  switch (source.term) {
-  | Dot(_, { term: Many(names), _ }) =>
-    List.filter_map(names, ~f=l =>
-      Option.map(Label.name(l), ~f=name =>
-        Binding.{
-          name,
-          id: Label.rep_id(l),
-        }
-      )
-    )
-  | _ => []
-  };
-
 /* The value names an item binds for the items after it. */
 let bound_names = (item: t): list(Var.t) =>
   switch (item.term) {
