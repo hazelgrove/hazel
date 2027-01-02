@@ -85,13 +85,17 @@ let completed_text = (z: Zipper.t): string => {
      );
 };
 
+let incomplete_shards_of_seg = (seg: Segment.t): int =>
+  Segment.incomplete_tiles_deep(seg)
+  |> List.sum((module Int), ~f=t =>
+       List.length(Tile.missing_shard_indices(t))
+     );
+
+let incomplete_shards = (z: Zipper.t): int =>
+  Zipper.unselect_and_zip(~erase_buffer=true, z) |> incomplete_shards_of_seg;
+
 let missing_shards = (z: Zipper.t): int => {
   let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-  let incomplete =
-    Segment.incomplete_tiles_deep(seg)
-    |> List.sum((module Int), ~f=t =>
-         List.length(Tile.missing_shard_indices(t))
-       );
   /* A wholly synthesized wrapper (e.g. case ... end around an orphaned rule)
      has no original tile in seg, so include its two planned shards. */
   let wrappers =
@@ -99,7 +103,7 @@ let missing_shards = (z: Zipper.t): int => {
     |> List.count(~f=(r: CanonicalCompletion.shard_record) =>
          List.is_empty(r.original_shards)
        );
-  incomplete + 2 * wrappers;
+  incomplete_shards_of_seg(seg) + 2 * wrappers;
 };
 
 let show_action = (a: Action.t) =>
@@ -146,11 +150,22 @@ let unfaithful = (~strict=false, z: Zipper.t): option(string) =>
         ),
       )
     | Ok(z') =>
-      let (m, m') = (missing_shards(z), missing_shards(z'));
-      let discharged =
+      /* Next only ever types a missing shard of an existing incomplete tile;
+         a change in how many wholly synthesized wrappers the forecast plans
+         is a global re-plan, not a failure of the local edit. */
+      let (m, m', discharged) =
         switch (a) {
-        | ApplyCompletion(Next) => m' == m - 1
-        | _ => m' < m
+        | ApplyCompletion(Next) =>
+          let (m, m') = (incomplete_shards(z), incomplete_shards(z'));
+          (m, m', m' == m - 1);
+        | ApplyCompletion(One(_)) =>
+          let (m, m') = (missing_shards(z), missing_shards(z'));
+          (m, m', m' < m);
+        /* CompletionQuery.tab_action only dispatches Next or One; reject
+           any other action rather than silently treating it as discharged. */
+        | _ =>
+          let (m, m') = (missing_shards(z), missing_shards(z'));
+          (m, m', false);
         };
       let (before, after) = (completed_text(z), completed_text(z'));
       if (!discharged) {
