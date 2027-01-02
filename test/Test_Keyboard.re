@@ -1174,8 +1174,7 @@ let keybinding_proj_records_shift_punctuation = () => {
   on(
     Mac,
     () => {
-      let recorded =
-        record_key(~ctrl=true, ~shift=true, ~code="Minus", "_");
+      let recorded = record_key(~ctrl=true, ~shift=true, ~code="Minus", "_");
       check(
         option(string),
         "Mac Control+Shift+- records ctrl+shift+-",
@@ -1255,7 +1254,9 @@ let alias_collision = () =>
       check(
         list(string),
         "alias collision reports conflict alert",
-        ["Alt+" ++ {js|↩|js} ++ " runs Fold. Choose another key for Statics."],
+        [
+          "Alt+" ++ {js|↩|js} ++ " runs Fold. Choose another key for Statics.",
+        ],
         A.conflicts(~overrides),
       );
       reaches_action(
@@ -1508,12 +1509,13 @@ let shortcut_gen = {
       "left",
     ]);
   QCheck.make(
-    ~print=((mods, key)) =>
-      Printf.sprintf(
-        "[%s] + %S",
-        String.concat(~sep="; ", List.map(~f=A.S.name_of_key_mod, mods)),
-        key,
-      ),
+    ~print=
+      ((mods, key)) =>
+        Printf.sprintf(
+          "[%s] + %S",
+          String.concat(~sep="; ", List.map(~f=A.S.name_of_key_mod, mods)),
+          key,
+        ),
     pair(list_size(int_range(0, 5), mod_gen), key_gen),
   );
 };

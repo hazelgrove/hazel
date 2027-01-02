@@ -15,6 +15,7 @@ module SlideScroll: {
   let scroll_action:
     (
       t,
+      ~editor_key: string,
       ~set_scroll: float => unit,
       ~reveal_caret: Util.JsUtil.reveal => unit,
       option(Util.JsUtil.reveal)

@@ -851,6 +851,7 @@ let navigate_protects_skipped_slide_scroll = () => {
     switch (
       S.scroll_action(
         state,
+        ~editor_key=Printf.sprintf("slide/%d", next),
         ~set_scroll=top => pane := top,
         ~reveal_caret=
           _ => {
@@ -963,15 +964,17 @@ let slide_scroll_protects_skipped_slides = (steps: list(slide_step)): bool => {
         switch (
           S.scroll_action(
             state,
-            ~set_scroll=top => {
-              let expected =
-                List.Assoc.find(saved^, ~equal=Int.equal, current^)
-                |> Option.value(~default=0.);
-              if (!Float.equal(top, expected)) {
-                ok := false;
-              };
-              pane := top;
-            },
+            ~editor_key=Printf.sprintf("slide/%d", next),
+            ~set_scroll=
+              top => {
+                let expected =
+                  List.Assoc.find(saved^, ~equal=Int.equal, current^)
+                  |> Option.value(~default=0.);
+                if (!Float.equal(top, expected)) {
+                  ok := false;
+                };
+                pane := top;
+              },
             ~reveal_caret=_ => pane := pane^ +. 17.,
             reveal,
           )

@@ -519,12 +519,12 @@ module Update = {
             update_editors(~globals, ~schedule_action, action, model);
           updated.is_edit
             ? {
-                ...updated,
-                model: {
-                  ...updated.model,
-                  selection,
-                },
-              }
+              ...updated,
+              model: {
+                ...updated.model,
+                selection,
+              },
+            }
             : updated;
         };
       }
@@ -794,7 +794,8 @@ module Selection = {
                ~f=
                  fun
                  | Some(id) => inject(Globals(RemoveProbe(id)))
-                 | None => inject(Globals(ActiveEditor(Probe(ToggleManual)))),
+                 | None =>
+                   inject(Globals(ActiveEditor(Probe(ToggleManual)))),
              ),
            Probe,
          ),

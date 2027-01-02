@@ -320,6 +320,7 @@ let start = default_model => {
         let scroll_request =
           EditorLayout.SlideScroll.scroll_action(
             slide_scroll,
+            ~editor_key=shift_key,
             ~set_scroll=JsUtil.set_main_scroll_top,
             ~reveal_caret=
               mode =>

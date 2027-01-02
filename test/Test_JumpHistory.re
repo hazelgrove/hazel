@@ -179,7 +179,8 @@ let show_between_edit =
   | Undo_redo => "undo_redo"
   | Disabled_buffer => "disabled_buffer";
 
-let apply_between_edit = (prefix: string, kind: between_edit, m: History.Model.t) =>
+let apply_between_edit =
+    (prefix: string, kind: between_edit, m: History.Model.t) =>
   switch (kind) {
   | Paste_prefix => go(m, [edit(Move(Start)), edit(Paste(prefix))])
   | Append_char => go(m, [edit(Move(End)), Test_Undo.insert(" ")])
@@ -198,11 +199,8 @@ let apply_between_edit = (prefix: string, kind: between_edit, m: History.Model.t
    the exact caret where Back began. */
 let round_trip_through_edits = (initial, prefix, steps) => {
   let final =
-    List.fold(
-      steps,
-      ~init=initial,
-      ~f=(m, (target, between)) =>
-        apply_between_edit(prefix, between, jump(m, target)),
+    List.fold(steps, ~init=initial, ~f=(m, (target, between)) =>
+      apply_between_edit(prefix, between, jump(m, target))
     );
   let rec walk_back = (count, m) => {
     let next = back_preserves_program(m);

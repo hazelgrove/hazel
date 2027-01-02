@@ -1095,7 +1095,12 @@ let focused_probe_in_inactive_cell = () => {
     Web.Editors.Selection.show(cell_sel(YourImpl)),
     Web.Editors.Selection.show(after_ro.selection),
   );
-  check(bool, "no focus scheduled for read-only probe", true, Option.is_none(focus_ro));
+  check(
+    bool,
+    "no focus scheduled for read-only probe",
+    true,
+    Option.is_none(focus_ro),
+  );
 };
 
 type probe_scenario =
@@ -1176,13 +1181,14 @@ let small_program_with_probe = {
   let scenario_gen =
     oneof_list([Manual_off, Autoprobe_all, Manual_under_autoprobe]);
   QCheck.make(
-    ~print=((src, idx, sc)) =>
-      Printf.sprintf(
-        "%s [probe #%d, %s]",
-        src,
-        idx,
-        show_probe_scenario(sc),
-      ),
+    ~print=
+      ((src, idx, sc)) =>
+        Printf.sprintf(
+          "%s [probe #%d, %s]",
+          src,
+          idx,
+          show_probe_scenario(sc),
+        ),
     triple(gen_src, int_range(0, 100), scenario_gen),
   );
 };
@@ -1212,8 +1218,11 @@ let focused_probe_key_law =
               add_probe_on(target_id, m);
             };
           (AutoProbe.Off, true, m);
-        | Autoprobe_all =>
-          (AutoProbe.All, true, mk_editor(~autoprobe_mode=AutoProbe.All, source))
+        | Autoprobe_all => (
+            AutoProbe.All,
+            true,
+            mk_editor(~autoprobe_mode=AutoProbe.All, source),
+          )
         | Manual_under_autoprobe =>
           let m =
             mk_editor(source)

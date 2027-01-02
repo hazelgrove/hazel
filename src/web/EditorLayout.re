@@ -8,7 +8,9 @@ open Util;
 module SlideScroll = {
   type pending =
     | Restore(float)
-    | Reveal;
+    /* None before the first after_display schedules the reveal; Some(key)
+       once queued in [scroll] under that editor_key. */
+    | Reveal(option(string));
 
   type t = {
     mutable saved: list((int, float)),
@@ -41,7 +43,7 @@ module SlideScroll = {
         ];
       };
       if (navigate) {
-        t.pending = Some(Reveal);
+        t.pending = Some(Reveal(None));
         false;
       } else {
         let top =
@@ -61,6 +63,7 @@ module SlideScroll = {
   let scroll_action =
       (
         t: t,
+        ~editor_key: string,
         ~set_scroll: float => unit,
         ~reveal_caret: JsUtil.reveal => unit,
         reveal: option(JsUtil.reveal),
@@ -74,14 +77,24 @@ module SlideScroll = {
           set_scroll(top);
         },
       )
-    | (Some(Reveal), Some(mode)) =>
+    | (Some(Reveal(_)), Some(mode)) =>
+      t.pending = Some(Reveal(Some(editor_key)));
       Some(
         () => {
           t.pending = None;
           reveal_caret(mode);
         },
-      )
-    | (Some(Reveal), None) => None
+      );
+    | (Some(Reveal(Some(owner))), None)
+        when String.equal(owner, editor_key) =>
+      None
+    | (Some(Reveal(Some(_))), None) =>
+      /* Another cell on the same slide took focus before layout, so
+         [in_editor] drops the queued reveal; clear pending so it cannot
+         stick. */
+      t.pending = None;
+      None;
+    | (Some(Reveal(None)), None) => Some(() => t.pending = None)
     | (None, Some(mode)) => Some(() => reveal_caret(mode))
     | (None, None) => None
     };
