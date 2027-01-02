@@ -184,11 +184,13 @@ let known: list(exception_) = {
   ]);
 };
 
-/* Families of which only the statics is measured. The fast parser reads no
-   type hole with an expression in it, so each program is typed in a character at a time,
-   which takes far longer than what is measured; and it is statics alone that
-   goes into a type hole. And those that are one type, and a use of it. */
+/* Families of which only the statics is measured: poly placement; programs
+   whose type hole holds an expression (the fast parser reads no type hole with
+   an expression in it, so each program is typed in a character at a time, which
+   takes far longer than what is measured; and it is statics alone that goes
+   into a type hole); and those that are one type, and a use of it. */
 let statics_only = [
+  "poly placement",
   "nested type holes",
   "shared tuple argument",
   "doubled entries",
@@ -362,7 +364,7 @@ let measure_editor = (family: Families.t, n: int): list((stage, float)) => {
         : PersistentZipper.parse_text(~source="scaling", ~root=Exp, text)
     );
   let zipper = Option.get(zipper);
-  let (_, make_term) =
+  let (parsed, make_term) =
     count(() => MakeTerm.from_zip_for_sem(zipper, ~root=Exp));
   /* EditorWork.statics makes the term again, which the memo table answers. */
   let ((cached, info), statics) =
@@ -371,6 +373,9 @@ let measure_editor = (family: Families.t, n: int): list((stage, float)) => {
       (cached, eval_info(cached));
     });
   if (List.mem(family.name, statics_only)) {
+    if (family.name == "poly placement") {
+      EditorWork.check_poly_placement(~leaves=32 * n, n, parsed.term);
+    };
     [(Statics, statics)];
   } else {
     let (state, eval) = count(() => evaluate(info, cached));
@@ -1113,6 +1118,23 @@ let () =
     print_string(program);
   | ["--list"] =>
     self_test();
+    /* The graph module must take the batch path. Typing its characters
+       one at a time can still reproduce the text verbatim (Test_FastParse). */
+    skip_uncounted();
+    let (segment, blocks) =
+      count(() => FastParse.of_text(~root=Exp, EditorWork.graph_module));
+    if (Option.is_none(segment)) {
+      failwith("FastParse rejected the graph module");
+    };
+    let budget = 380000.;
+    if (blocks > budget || blocks < 0.75 *. budget) {
+      Printf.eprintf(
+        "FastParse: graph module took %.0f blocks (budget %.0f). Check for a regression or lower a stale budget.\n",
+        blocks,
+        budget,
+      );
+      exit(1);
+    };
     check_constant("Caret move: MakeTerm", caret_work);
     check_clicks(~sep=", ", "single-line list");
     check_clicks(~sep=",\n", "list with one number per line");

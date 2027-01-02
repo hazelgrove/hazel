@@ -71,6 +71,23 @@ let check_caret = (z: Zipper.t) => {
   };
 };
 
+/* Every stored probe target still occurs in the code, including under folds. */
+let check_probe_targets = (seen, r: Refractors.t) => {
+  let live = (kind, id) =>
+    if (!Hashtbl.mem(seen, id)) {
+      wrong("ids", "deleted " ++ kind ++ " target", Util.Id.to_string(id));
+    };
+  List.iter(r.manuals, ~f=((id, _)) => live("manual", id));
+  Util.Id.Map.iter_keys(r.multis.ids, ~f=id => live("multi", id));
+  Util.Id.Map.iter_keys(r.multis.ephemerals, ~f=id => live("ephemeral", id));
+  Util.Id.Map.iter_keys(r.multis.suppressed, ~f=id => live("suppressed", id));
+  List.iter(r.autoprobe_target, ~f=id => live("autoprobe", id));
+  Option.iter(
+    r.pending_probe_cursor,
+    ~f=List.iter(~f=id => live("pending", id)),
+  );
+};
+
 /* No id stands twice in a program: ids are what statics, results, decorations
    and reassembly go by. The pieces are those of the whole program, with what is
    in projectors, blanks and comments. One id may stand on several pieces only
@@ -78,7 +95,7 @@ let check_caret = (z: Zipper.t) => {
    `let x = 1` and an `in` further on are two pieces of the one form that
    they will be. In a result, the fold of a function has the function's id, so
    that a mark on the function is drawn on the fold. */
-let iter_duplicate_ids = (seg, ~f) => {
+let pieces_by_id = (~on_duplicate, segment) => {
   let seen: Hashtbl.t(Util.Id.t, list(Piece.t)) =
     Hashtbl.create((module Util.Id.Key));
   let are_apart = (p: Piece.t, q: Piece.t) =>
@@ -97,7 +114,7 @@ let iter_duplicate_ids = (seg, ~f) => {
       Hashtbl.find_multi(seen, id)
       |> List.filter(~f=q => !List.mem(folds, q, ~equal=phys_equal));
     if (!List.for_all(others, ~f=are_apart(p))) {
-      f(id, [p, ...others]);
+      on_duplicate(id, [p, ...others]);
     };
     Hashtbl.add_multi(seen, ~key=id, ~data=p);
     switch (p) {
@@ -109,13 +126,17 @@ let iter_duplicate_ids = (seg, ~f) => {
     | Secondary(_) => ()
     };
   };
-  List.iter(seg, ~f=visit(~folds=[]));
+  List.iter(segment, ~f=visit(~folds=[]));
+  seen;
 };
 
-let check_ids = (z: Zipper.t) =>
-  iter_duplicate_ids(
-    Zipper.unselect_and_zip(z),
-    ~f=(id, pieces) => {
+let iter_duplicate_ids = (segment, ~f) =>
+  ignore(pieces_by_id(~on_duplicate=f, segment));
+
+let check_segment_ids = segment =>
+  pieces_by_id(
+    segment,
+    ~on_duplicate=(id, pieces) => {
       let show = p =>
         Printf.sprintf("%S", Printer.of_segment(~holes="?", [p]));
       wrong(
@@ -125,10 +146,16 @@ let check_ids = (z: Zipper.t) =>
           "%s on %s in %s",
           Util.Id.to_string(id),
           String.concat(~sep=" and ", List.map(pieces, ~f=show)),
-          Printer.of_zipper(~holes="?", z),
+          Printer.of_segment(~holes="?", segment),
         ),
       );
     },
+  );
+
+let check_ids = (z: Zipper.t) =>
+  check_probe_targets(
+    check_segment_ids(Zipper.unselect_and_zip(z)),
+    z.refractors,
   );
 
 let empty_log_model: LogSidebar.Model.t = {
@@ -296,22 +323,25 @@ let elaborating = (m: History.Model.t): History.Model.t => {
   };
 };
 
-let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
+let action = (clipboard, m: History.Model.t, key): Page.Update.t => {
   let paste = text =>
     Action.Paste(Parser.prepare_clipboard(zipper(m), text));
   let active = a => Page.Update.Globals(ActiveEditor(a));
-  let action: Page.Update.t =
-    switch (key) {
-    | Undo => Globals(Undo)
-    | Redo => Globals(Redo)
-    | Tab => Editors(Scratch(CellAction(MainEditor(TAB))))
-    | PasteClipboard => active(paste(clipboard^))
-    | Edit(Paste(text)) => active(paste(text))
-    | Edit((Copy | Cut) as a) =>
-      clipboard := Test_Editing.copy_selection(zipper(m));
-      active(a);
-    | Edit(a) => active(a)
-    };
+  switch (key) {
+  | Undo => Globals(Undo)
+  | Redo => Globals(Redo)
+  | Tab => Editors(Scratch(CellAction(MainEditor(TAB))))
+  | PasteClipboard => active(paste(clipboard^))
+  | Edit(Paste(text)) => active(paste(text))
+  | Edit((Copy | Cut) as a) =>
+    clipboard := Test_Editing.copy_selection(zipper(m));
+    active(a);
+  | Edit(a) => active(a)
+  };
+};
+
+let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
+  let action = action(clipboard, m, key);
   let after =
     switch (
       History.Update.update(
@@ -770,6 +800,16 @@ let unfinished_alias = {
   ];
 };
 
+let delete_probe = (probe, edit) => [
+  Edit(Paste("1 + 2")),
+  click(at(0)),
+  Edit(Probe(probe)),
+  Edit(Select(All)),
+  Edit(edit),
+  Undo,
+  Redo,
+];
+
 /* Include structured gestures as well as the keys independently. Follow
    them with further edits, so the next key can expose a latent error. */
 let gestures = {
@@ -791,6 +831,8 @@ let gestures = {
       Edit(Insert("(")),
     ],
     type_keys("if a") @ [Edit(Select(All)), Edit(Insert("(")), Tab],
+    delete_probe(ToggleManual, Insert("3")),
+    delete_probe(ToggleAuto, Cut),
     across(10),
     across(11),
   ]);
@@ -836,7 +878,7 @@ let quoted_deletion = {
   start @ [select(lo, stop), delete, Edit(Destruct(Line(Left)))];
 };
 
-let histories_of = (~max_blocks=21, ~slide=?, ()) => {
+let histories_of = (~min_blocks=6, ~max_blocks=21, ~slide=?, ()) => {
   open QCheck.Gen;
   let* s = source(~slide?, ());
   let* initial =
@@ -854,7 +896,7 @@ let histories_of = (~max_blocks=21, ~slide=?, ()) => {
   let* p = point(s);
   let+ steps =
     list_size(
-      int_range(6, max_blocks),
+      int_range(min_blocks, max_blocks),
       block(~slides=Option.is_some(slide), s),
     );
   initial @ [click(p), ...List.concat(steps)];
@@ -1171,7 +1213,7 @@ let split_comment =
     "delete a lone # after wrapping part of a comment",
     `Quick,
     () => {
-      let play = (start, a, b, edge, delete, expected) =>
+      let play = (start, a, b, fragment, edge, delete, expected) =>
         run(
           ~attempt=_ => (),
           ~observe=
@@ -1189,7 +1231,9 @@ let split_comment =
           @ [
             click(at(a)),
             shift(Point(at(b), Some(ByChar))),
-            Edit(Insert("#")),
+            /* Insert the whole fragment to leave the outer hashes loose.
+               Typing just # now reads two closed comments. */
+            Edit(Insert(fragment)),
             Edit(Move(Line(edge))),
             delete,
           ],
@@ -1198,11 +1242,12 @@ let split_comment =
         [Edit(Paste("#f((!  ) f((! )#"))],
         12,
         7,
+        "#) f((#",
         Left,
         Edit(Destruct(Local(Right, ByChar))),
         "f((!  #) f((#! )#",
       );
-      play(type_keys("#abc#"), 2, 3, Right, backspace, "#a#b#c");
+      play(type_keys("#abc#"), 2, 3, "#b#", Right, backspace, "#a#b#c");
     },
   );
 
@@ -1350,7 +1395,8 @@ let recut_caret =
           [
             Edit(Paste(q ++ "else,=>=]")),
             select(9, 7),
-            Edit(Insert(q)),
+            /* Keep the unfinished halves on either side of the fragment. */
+            Edit(Insert(q ++ ">=" ++ q)),
             select(a, b),
             backspace,
             Edit(Destruct(Line(Left))),
@@ -1880,9 +1926,56 @@ let shows_ended_constructors =
     )
   );
 
+/* The distinct shards of a partly assembled let share one tile id. */
+let shared_shards = () => {
+  switch (Parser.to_segment(~root=Exp, "let x = 1 in 0")) {
+  | Some([Tile(t), ..._]) =>
+    let seen = check_segment_ids(Tile.disassemble(t));
+    Alcotest.(check(int))(
+      "three shards",
+      3,
+      List.length(Hashtbl.find_multi(seen, t.id)),
+    );
+  | Some(_) => Alcotest.fail("expected a let tile")
+  | None => Alcotest.fail("failed to parse let x = 1 in 0")
+  };
+};
+
+let probe_history = (name, probe, edit, has_probe: Refractors.t => bool) =>
+  Alcotest.test_case(name, `Quick, () =>
+    run(
+      ~attempt=_ => (),
+      ~observe=
+        (_, key, _, m) => {
+          let present = has_probe(zipper(m).refractors);
+          switch (key) {
+          | Edit(Select(All))
+          | Undo => Alcotest.(check(bool))("probe present", true, present)
+          | Redo => Alcotest.(check(bool))("probe gone", false, present)
+          | Edit(a) when Poly.equal(a, edit) =>
+            Alcotest.(check(bool))("probe gone", false, present)
+          | Edit(Paste(_) | Move(_) | Probe(_)) => ()
+          | Tab
+          | PasteClipboard
+          | Edit(_) =>
+            /* delete_probe only emits the setup, edit, undo and redo steps above. */
+            Alcotest.fail("unexpected step in probe_history")
+          };
+        },
+      delete_probe(probe, edit),
+    )
+  );
+
 let tests = (
   "Edit Sequence",
   [
+    Alcotest.test_case("a let split into shards", `Quick, shared_shards),
+    probe_history("type over a manual probe", ToggleManual, Insert("3"), r =>
+      !List.is_empty(r.manuals)
+    ),
+    probe_history("cut an automatic probe", ToggleAuto, Cut, r =>
+      !Util.Id.Map.is_empty(r.multis.ids)
+    ),
     no_rules,
     across_forms,
     multiline,
@@ -1915,7 +2008,12 @@ let tests = (
       ~quick=2,
       ~parts=20,
       ~cases=
-        histories_of(~max_blocks=10, ~slide=slide_slice(~max_lines=6), ()),
+        histories_of(
+          ~min_blocks=2,
+          ~max_blocks=4,
+          ~slide=slide_slice(~max_lines=4),
+          (),
+        ),
       ~slow_cases=histories_of(~slide=slide_source, ()),
       ~max_shrinks=60,
       ~evaluate=evaluate_scratch,

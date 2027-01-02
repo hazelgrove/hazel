@@ -140,7 +140,8 @@ let rec evaluate =
     if (in_place) {
       switch (EvalInfo.find_opt(expr_id, eval_info)) {
       | Some(program) =>
-        let projected = IncrEval.project(~parent, reuse_map, program.co_ctx);
+        let projected =
+          IncrEval.project(~parent, reuse_map, program.co_ctx.uses);
         (Some((program, projected)), Some(projected));
       | None => (None, parent)
       };
@@ -531,7 +532,12 @@ let prepare_evaluation =
   let cache = ref(IncrEval.empty);
   let result =
     evaluate(
-      ~same=Equality.syntactic_with_annotations_remembering(),
+      ~same=
+        Equality.for_evaluation(
+          ~remember=true,
+          ~targets=eval_info.targets,
+          (),
+        ),
       ~prev,
       ~track_reuse,
       ~eval_info,
