@@ -107,6 +107,7 @@
 }
 
 .cell {
+  --cell-padding: 1em;
   border: none;
   width: fit-content;
   min-width: 100%;
@@ -116,8 +117,25 @@
 
 .cell > *,
 .code-scroll > * {
-  padding: 1em;
+  padding: var(--cell-padding);
   padding-left: 1.2em;
+}
+
+/* Reserve enough space below the last line to scroll it to the top of the
+ * pane, counting the last row and bottom padding toward it. The negative
+ * margin lets results use the same space instead of adding to it. */
+#main > :nth-last-child(1 of .cell.unlocked:has(> .code-scroll)) {
+  &::after {
+    --space: max(0px, var(--pane-height, 0px) - var(--cell-padding) - var(--row-height-px, 0px));
+    content: "";
+    flex: 0 0 var(--space);
+    margin-bottom: calc(-1 * var(--space));
+    pointer-events: none;
+  }
+
+  & > .code-scroll ~ * {
+    order: 1;
+  }
 }
 
 /* A long line scrolls here instead of widening the cell. The box clips
