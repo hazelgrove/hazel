@@ -1,5 +1,4 @@
 open Util;
-open Poly;
 
 /* This file handles the pagenation of Exercise Mode, and switching between
    exercises. CodeExerciseMode.re / DerivationExerciseMode.re /
@@ -49,12 +48,7 @@ module Model = {
     | Theorem(e: TheoremExerciseMode.Model.t) => e.id
     };
 
-  let id_of_spec = (spec: exercise_spec): Haz3lcore.Id.t =>
-    switch (spec) {
-    | Code(s) => s.id
-    | Derivation(s) => s.id
-    | Theorem(s) => s.id
-    };
+  let id_of_spec = Exercise.id_of;
 
   let unpersist_exercise =
       (
@@ -186,20 +180,34 @@ module StoreExerciseKey =
     let default = () =>
       List.hd_exn(ExerciseSettings.exercises) |> Model.id_of_spec;
     let key = Store.CurrentExercise;
+    let contents = Store.Preference;
+    let t_of_sexp = data =>
+      Store.known_id(
+        ExerciseSettings.exercises,
+        Model.id_of_spec,
+        t_of_sexp(data),
+      );
   });
 
 module Store = {
-  let save_exercise = (exercise: Model.exercise) => {
-    let key = Model.get_exercise_id(exercise);
-    let value = Model.persist_exercise(exercise);
+  /* The export already holds the same persistent values as the store.
+     Importing them need not build live editors for the entire course. */
+  let save_work = (key, value) => {
     module S =
       Store.F({
         [@deriving (show({ with_path: false }), sexp, yojson)]
         type t = Model.persistent_exercise;
         let default = () => failwith("default should not be used in save");
         let key = Store.Exercise(key);
+        let contents = Store.Work;
       });
     S.save(value);
+  };
+
+  let save_exercise = (exercise: Model.exercise) => {
+    let key = Model.get_exercise_id(exercise);
+    let value = Model.persist_exercise(exercise);
+    save_work(key, value);
   };
 
   let init_exercise = (~settings, spec, ~instructor_mode) => {
@@ -221,8 +229,9 @@ module Store = {
           |> Model.exercise_of_spec(~settings, ~instructor_mode)
           |> Model.persist_exercise;
         let key = Store.Exercise(key);
+        let contents = Store.Work;
       });
-    S.load();
+    S.load_named("exercise " ++ Exercise.title_of(spec));
   };
 
   let save = (model: Model.t) => {
@@ -299,28 +308,23 @@ module Store = {
     |> Sexplib.Sexp.to_string;
   };
 
-  let import = (data, ~exercise_specs, ~settings, ~instructor_mode) => {
-    let exercise_export =
-      data |> Sexplib.Sexp.of_string |> exercise_export_of_sexp;
-    StoreExerciseKey.save(exercise_export.cur_exercise);
-    List.iter(
-      ~f=
-        ((key, value)) => {
-          let n =
-            List.findi(exercise_specs, ~f=(_, spec) =>
-              Model.id_of_spec(spec) == key
-            )
-            |> Option.value_exn
-            |> fst;
-          let spec = List.nth_exn(exercise_specs, n);
-          save_exercise(
-            value
-            |> Model.unpersist_exercise(~settings, ~instructor_mode, spec),
-          );
-        },
-      exercise_export.exercise_data,
+  let prepare_import = (data, ~exercise_specs) =>
+    Store.sexp(
+      "exercise",
+      sexp => {
+        let data = exercise_export_of_sexp(sexp);
+        Store.prepare_exercises(
+          ~name="exercise",
+          ~specs=exercise_specs,
+          ~id_of=Model.id_of_spec,
+          ~save_current=StoreExerciseKey.save,
+          ~save=save_work,
+          data.cur_exercise,
+          data.exercise_data,
+        );
+      },
+      data,
     );
-  };
 
   let reset = (~settings, ~instructor_mode) => {
     let _ = StoreExerciseKey.reset();

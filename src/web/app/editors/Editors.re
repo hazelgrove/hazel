@@ -92,49 +92,14 @@ module Model = {
   };
 };
 
-/* Legacy-friendly wrapper for the Store.Mode key. Old persisted values
-   may read as "Derivations"; we accept that during deserialization and
-   coerce to Scratch. */
-module StoreMode = {
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type t = Model.mode;
-  let key_string = Store.key_to_string(Store.Mode);
-  let default = (): Model.mode => Tutorial;
-
-  let serialize = (data: t) => data |> sexp_of_t |> Sexplib.Sexp.to_string;
-
-  let deserialize = (data: string, default: t) =>
-    switch (Sexplib.Sexp.of_string(data)) {
-    | sexp =>
-      switch (t_of_sexp(sexp)) {
-      | m => m
-      | exception _ =>
-        /* Legacy: was "Derivations" or otherwise unparseable; fall back. */
-        switch (sexp) {
-        | Sexplib.Sexp.Atom("Derivations") => Model.Scratch
-        | _ =>
-          print_endline("Could not deserialize " ++ key_string ++ ".");
-          default;
-        }
-      }
-    | exception _ =>
-      print_endline("Could not deserialize " ++ key_string ++ ".");
-      default;
-    };
-
-  let save = (data: t): unit =>
-    HazelDB.kv_save(key_string, serialize(data));
-
-  let load = (): t =>
-    switch (HazelDB.kv_get(key_string)) {
-    | Some(data) => deserialize(data, default())
-    | None =>
-      switch (Store.legacy_get(key_string)) {
-      | None => default()
-      | Some(data) => deserialize(data, default())
-      }
-    };
-};
+module StoreMode =
+  Store.F({
+    [@deriving (show({ with_path: false }), sexp, yojson)]
+    type t = Model.mode;
+    let default = (): Model.mode => Tutorial;
+    let key = Store.Mode;
+    let contents = Store.Preference;
+  });
 
 module Store = {
   let scratch_defaults = () => {
@@ -266,7 +231,7 @@ module Store = {
 
   let reset = (~settings, ~instructor_mode) => {
     StoreMode.save(Tutorial);
-    HazelDB.kv_clear();
+    Store.clear_live();
     let _ = TutorialsMode.Store.reset(~settings, ~instructor_mode);
     let _ = ExercisesMode.Store.reset(~settings, ~instructor_mode);
     load(~settings, ~instructor_mode);

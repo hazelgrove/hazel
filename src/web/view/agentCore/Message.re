@@ -46,7 +46,7 @@ module Model = {
     | CostOutput(cost_output)
     | CreditsOutput(credits_output)
     | UsageOutput(usage_output)
-    | KeyOutput(string) // current OpenRouter API key; "" means none set
+    | KeyOutput(string) // hint for the current OpenRouter API key; "" means none set
     | HelpOutput(help_output)
     | Notice(string) // plain-text confirmation (e.g., toggle ack)
     | SlashError(string);

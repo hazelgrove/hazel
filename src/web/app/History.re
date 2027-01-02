@@ -109,20 +109,22 @@ module Update = {
           action,
           model.current,
         );
-      let* current = updated;
       switch (action) {
+      | Globals(FinishImportAll(_)) => return_quiet(model)
       /* Only a successful import replaces stored pages outside the snapshot,
          so the earlier history cannot be restored. */
-      | Globals(FinishImportAll(Some(_))) when updated.is_edit =>
+      | ImportFinished(true) when updated.historic =>
         print_endline("Import All cannot be undone: undo history cleared");
+        let* current = updated;
         Model.{
           current,
           undo_stack: [],
           redo_stack: [],
         };
       /* Page owns the history decision for every other update, including
-         a rejected import, which returns a quiet update. */
+         a failed import, which returns a quiet update. */
       | _ =>
+        let* current = updated;
         if (updated.historic) {
           let new_stack = [
             {
@@ -154,7 +156,7 @@ module Update = {
             ...model,
             current,
           };
-        }
+        };
       };
     };
   };

@@ -47,8 +47,7 @@ let fake_storage = () =>
 /* The journal tests share HazelDB's global state, so each starts from a
    fresh one: a test that fails midway (say between kv_clear and
    kv_cleared, leaving every key unsettled) can't fail the ones after it. */
-let fresh = () => {
-  fake_storage();
+let reset_memory = () => {
   HazelDB.cache := Util.Maps.StringMap.empty;
   HazelDB.committed := Util.Maps.StringMap.empty;
   HazelDB.pending := Util.Maps.StringMap.empty;
@@ -56,6 +55,186 @@ let fresh = () => {
   HazelDB.journaled := Util.Maps.StringMap.empty;
   HazelDB.journaling := false;
   HazelDB.saves_suspended := false;
+};
+
+let fresh = () => {
+  fake_storage();
+  reset_memory();
+};
+
+/* Drain opens in order, with all requests from one transaction working
+   on a private snapshot until commit. A request failure rolls it back. */
+let transactions = () =>
+  Js_of_ocaml.Js.Unsafe.eval_string(
+    {|
+    (() => {
+      const opens = [], tables = {kv: new Map(), log: new Map()};
+      let fail = 0;
+      function transaction(names) {
+        const copies = {}, requests = [];
+        let aborted = false;
+        const tx = {
+          abort() { aborted = true; },
+          objectStore(name) {
+            if (!names.includes(name)) throw Error("outside transaction");
+            const rows = copies[name] ??= new Map(tables[name]);
+            const keys = () => [...rows.keys()].sort();
+            function request(run) {
+              const r = {};
+              requests.push(() => { r.result = run(); if (!aborted) r.onsuccess?.(); });
+              return r;
+            }
+            function write(key, value, add) {
+              return request(() => {
+                if (--fail === 0 || (add && rows.has(key))) {
+                  aborted = true;
+                  return;
+                }
+                rows.set(key, value);
+                return key;
+              });
+            }
+            return {
+              transaction: tx,
+              get: k => request(() => rows.get(k)),
+              count: () => request(() => rows.size),
+              getAll: () => request(() => keys().map(k => rows.get(k))),
+              getAllKeys: () => request(keys),
+              openCursor() {
+                const r = {}, iterator = keys().values();
+                const next = () => {
+                  const k = iterator.next();
+                  r.result = k.done ? null : {
+                    key: k.value, value: rows.get(k.value),
+                    continue() { requests.push(next); }
+                  };
+                  r.onsuccess();
+                };
+                requests.push(next);
+                return r;
+              },
+              clear: () => request(() => rows.clear()),
+              delete: k => request(() => {
+                if (--fail === 0) aborted = true;
+                else rows.delete(k);
+              }),
+              put: (v,k) => write(k,v,false),
+              add: (v,k) => write(k,v,true)
+            };
+          },
+          finish() {
+            for (const run of requests) if (!aborted) run();
+            if (aborted) return tx.onabort?.();
+            Object.assign(tables, copies);
+            tx.oncomplete?.();
+          }
+        };
+        return tx;
+      }
+      return {
+        open() {
+          const pending = [];
+          const r = {result: {close() {}, transaction(names) {
+            const tx = transaction(names);
+            pending.push(tx);
+            return tx;
+          }}};
+          opens.push(failOpen => {
+            if (failOpen) return r.onerror();
+            r.onsuccess();
+            pending.forEach(tx => tx.finish());
+          });
+          return r;
+        },
+        seed(k,v) { tables.log.set(k,v); },
+        get(k) { return tables.kv.get(k); },
+        flush(n, failOpen) { fail = n; while (opens.length) opens.shift()(failOpen); }
+      };
+    })()
+    |},
+  );
+
+type flush = (~fail_at: int=?, ~fail_open: bool=?, unit) => unit;
+
+let reload = (flush: flush) => {
+  reset_memory();
+  let loaded = ref(false);
+  HazelDB.kv_load_all(_ => loaded := true);
+  flush();
+  check(bool, "read database on reload", true, loaded^);
+};
+
+let in_database = (~initial_log=[], f) => {
+  open Js_of_ocaml;
+  let db = transactions();
+  List.iter(initial_log, ~f=((k, v)) =>
+    Js.Unsafe.meth_call(
+      db,
+      "seed",
+      [|Js.Unsafe.inject(Js.string(k)), Js.Unsafe.inject(Js.string(v))|],
+    )
+  );
+  let flush = (~fail_at=0, ~fail_open=false, ()): unit =>
+    Js.Unsafe.meth_call(
+      db,
+      "flush",
+      [|Js.Unsafe.inject(fail_at), Js.Unsafe.inject(Js.bool(fail_open))|],
+    );
+  let get = key =>
+    Js.Optdef.to_option(
+      Js.Unsafe.meth_call(db, "get", [|Js.Unsafe.inject(Js.string(key))|]),
+    )
+    |> Option.map(~f=Js.to_string);
+  FakePage.with_props(FakePage.window, [("indexedDB", db)], () =>
+    f(~flush, ~get)
+  );
+};
+
+let with_transactions = (~initial_log=?, f) => {
+  let count = LogCount.get();
+  fresh();
+  Exn.protect(
+    ~finally=
+      () => {
+        fresh();
+        LogCount.set(count);
+      },
+    ~f=() => in_database(~initial_log?, f),
+  );
+};
+
+/* For round trips starting with a populated cache, finish the import
+   before reading it back. The usual Node stub never answers an open. */
+let commit = f =>
+  in_database((~flush, ~get as _) => {
+    let x = f();
+    flush();
+    x;
+  });
+
+let update = (apply, action: Page.Update.t, model) => {
+  let send = (~schedule_action=_ => (), action, model) => {
+    let result: Updated.t(_) =
+      apply(
+        ~import_log=_ => (),
+        ~get_log_and=_ => (),
+        ~schedule_action,
+        action,
+        model,
+      );
+    result.model;
+  };
+  switch (action) {
+  | Globals(FinishImportAll(Some(_))) =>
+    let queued = ref([]);
+    let model =
+      commit(() =>
+        send(~schedule_action=a => queued := [a, ...queued^], action, model)
+      );
+    List.fold(List.rev(queued^), ~init=model, ~f=(m, a) => send(a, m));
+  /* Only file imports need a transaction in these page tests. */
+  | other => send(other, model)
+  };
 };
 
 /* (This test library has no js_of_ocaml ppx, so no `##`.) */
@@ -333,7 +512,7 @@ let journal_tests = [
       saved("round-trip", "v1");
       HazelDB.kv_save("round-trip", "v2");
       HazelDB.kv_save("round-trip", "v1");
-      HazelDB.kv_journal(() => HazelDB.kv_save("round-trip", "v1"));
+      HazelDB.kv_journal(() => ());
       /* v2 commits; the write of v1 is lost */
       HazelDB.kv_committed("round-trip", "v2");
       check(
@@ -350,11 +529,13 @@ let journal_tests = [
     () => {
       fresh();
       saved("re-saved", "v1");
+      HazelDB.kv_save("re-saved", "v2");
       /* as in Editors.Store.reset */
       HazelDB.kv_clear();
       HazelDB.kv_save("re-saved", "v1");
-      HazelDB.kv_journal(() => HazelDB.kv_save("re-saved", "v1"));
-      /* the clear commits; the write of v1 is lost */
+      HazelDB.kv_journal(() => ());
+      /* v2 and the clear commit, the write of v1 is lost */
+      HazelDB.kv_committed("re-saved", "v2");
       HazelDB.kv_cleared();
       check(
         option(string),

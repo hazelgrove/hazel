@@ -47,7 +47,6 @@ module StoreTutorialKey: {
   let reset: unit => t;
   let load: unit => t;
   let export: unit => string;
-  let import: string => unit;
 };
 module Store: {
   let save_exercise: TutorialMode.Model.t => unit;
@@ -55,7 +54,11 @@ module Store: {
     (~settings: 'a, Tutorial.p(Haz3lcore.Zipper.t), ~instructor_mode: bool) =>
     TutorialMode.Model.t;
   let load_exercise:
-    (Haz3lcore.Id.t, ~default: unit => TutorialMode.Model.persistent) =>
+    (
+      ~title: string=?,
+      Haz3lcore.Id.t,
+      ~default: unit => TutorialMode.Model.persistent
+    ) =>
     TutorialMode.Model.persistent;
   let save: Model.t => unit;
   /* Saves what went off screen or changed there when `from` became the
@@ -65,14 +68,8 @@ module Store: {
   type exercise_export = Model.persistent;
   let load: unit => Model.persistent;
   let export: (~settings: 'a, ~instructor_mode: bool) => string;
-  let import:
-    (
-      ~settings: 'a,
-      string,
-      ~tutorial_lessons: list(TutorialText.lesson),
-      ~instructor_mode: bool
-    ) =>
-    unit;
+  let prepare_import:
+    (string, ~tutorial_lessons: list(TutorialText.lesson)) => Store.prepared;
   let reset: (~settings: 'a, ~instructor_mode: bool) => unit;
 };
 module Update: {

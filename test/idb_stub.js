@@ -55,6 +55,12 @@ globalThis.Worker ??= class Worker {
   }
   terminate() {}
 };
+// js_of_ocaml also captures FileReader when the bundle loads; a test answers
+// reads through on_file_read.
+globalThis.FileReader ??= class FileReader {
+  constructor() { this.result = null; }
+  readAsText(file) { globalThis.on_file_read?.(this, file); }
+};
 if (typeof IDBKeyRange === "undefined") {
   globalThis.IDBKeyRange = {
     only: () => ({}),

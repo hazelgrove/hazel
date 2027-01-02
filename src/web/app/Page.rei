@@ -17,6 +17,11 @@ module Model: {
   let reset: unit => t;
 };
 module Store: {
+  type phase =
+    | Idle
+    | Reading
+    | Saving;
+  let phase: ref(phase);
   let load: unit => Model.t;
   let save: (~autosave: bool=?, Model.t) => unit;
   /* Saves the page, then downloads all that is saved. */
@@ -39,6 +44,7 @@ module Update: {
     | ExplainThis(ExplainThisUpdate.update)
     | MakeActive(selection)
     | Benchmark(benchmark_action)
+    | ImportFinished(bool)
     | Refresh
     | Start
     | Save;

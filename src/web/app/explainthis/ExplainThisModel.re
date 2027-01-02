@@ -163,4 +163,5 @@ module Store =
     type t = explainthismodel;
     let default = () => init;
     let key = Store.ExplainThis;
+    let contents = Store.Preference;
   });

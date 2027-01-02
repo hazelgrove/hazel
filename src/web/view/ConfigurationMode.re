@@ -124,56 +124,54 @@ module Model = {
     ),
   );
 
-  let unpersist = (~settings, (current, slides): persistent): t => {
-    let get_persistent =
-        ((s: string, m: option(CellEditor.Model.persistent))) => {
-      let config_type =
-        switch (type_of_persistence_key(s)) {
-        | Some(ct) => ct
-        | None =>
-          // Fallback to first config type if name is not recognized
-          List.hd_exn(all_of_config_type)
-        };
-      (
-        config_type,
-        Option.value_or_thunk(m, ~default=() =>
-          default_source(config_type)
-          |> CellEditor.Model.from_persistent_zipper(~root=Exp)
-        )
-        |> CellEditor.Model.unpersist(~settings),
+  /* Every slide untouched, i.e. None, the same shape `persist`
+     gives an unedited config. Storing the built-in source as Some(..)
+     here would read as an edit wherever this is saved (`reset`, or Export
+     All of a never-visited Configuration followed by Import All), pinning
+     that copy of the default so later changes to it never arrive. */
+  let default = () => (
+    0,
+    List.map(~f=c => (persistence_key(c), None), all_of_config_type),
+  );
+
+  let selection = ((current, slides): persistent) =>
+    Store.selected(Store.key_to_string(Configuration), current, slides);
+
+  let checked = ((_, slides) as saved: persistent) =>
+    switch (selection(saved)) {
+    | Some((index, _)) => (index, slides)
+    | None => default()
+    };
+
+  let unpersist = (~settings, (_, slides) as saved: persistent): t => {
+    let current =
+      selection(saved)
+      |> Option.bind(~f=((_, (name, _))) => type_of_persistence_key(name));
+    let configs =
+      List.map(
+        all_of_config_type,
+        ~f=kind => {
+          let editor =
+            List.Assoc.find(
+              slides,
+              persistence_key(kind),
+              ~equal=String.equal,
+            )
+            |> Option.join
+            |> Option.value_or_thunk(~default=() =>
+                 default_source(kind)
+                 |> CellEditor.Model.from_persistent_zipper(~root=Exp)
+               );
+          (kind, CellEditor.Model.unpersist(~settings, editor));
+        },
       );
+    let first = {
+      current: 0,
+      configs,
     };
-    {
-      current:
-        List.findi(all_of_config_type, ~f=(_, config_type) =>
-          String.equal(
-            persistence_key(config_type),
-            List.nth_exn(slides, current) |> fst,
-          )
-        )
-        |> Option.value_map(~default=0, ~f=fst),
-      configs:
-        List.map(
-          ~f=
-            (config_type: config_type) =>
-              List.find_map(
-                ~f=
-                  s =>
-                    String.equal(fst(s), persistence_key(config_type))
-                      ? Some(get_persistent(s)) : None,
-                slides,
-              )
-              |> Option.value_or_thunk(~default=() =>
-                   (
-                     config_type,
-                     default_source(config_type)
-                     |> CellEditor.Model.from_persistent_zipper(~root=Exp)
-                     |> CellEditor.Model.unpersist(~settings),
-                   )
-                 ),
-          all_of_config_type,
-        ),
-    };
+    Option.value_map(current, ~default=first, ~f=kind =>
+      switch_config(kind, first)
+    );
   };
 };
 
@@ -182,18 +180,11 @@ module StoreConfig =
     [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = Model.persistent;
     let key = Store.Configuration;
-    /* Every slide untouched, i.e. None, the same shape `Model.persist`
-       gives an unedited config. Storing the built-in source as Some(..)
-       here would read as an edit wherever this is saved (`reset`, or Export
-       All of a never-visited Configuration followed by Import All), pinning
-       that copy of the default so later changes to it never arrive. */
-    let default = () => (
-      0,
-      List.map(
-        ~f=c => (Model.persistence_key(c), None),
-        Model.all_of_config_type,
-      ),
-    );
+    let contents = Store.Work;
+    let default = Model.default;
+    /* Also normalize the stored index on the way out. Export All can run
+       without the user ever having opened Configuration. */
+    let sexp_of_t = value => sexp_of_t(Model.checked(value));
   });
 
 /* ── The color theme, applied at startup ───────────────────────────────

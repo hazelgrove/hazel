@@ -42,8 +42,14 @@ module Update = {
         model: Model.t,
       )
       : Updated.t(Model.t) =>
-    switch (action) {
-    | Globals(Log(a)) =>
+    switch (Page.Store.phase^, action) {
+    | (Reading | Saving, Globals(InitImportAll(_)))
+    | (Saving, Globals(FinishImportAll(_))) =>
+      Store.report(
+        "An import is still being saved. Try again when it finishes.",
+      );
+      return_quiet(model);
+    | (Idle, Globals(Log(a))) =>
       switch (a) {
       | InitImport(f) =>
         JsUtil.read_file(f, data =>
@@ -54,59 +60,63 @@ module Update = {
         LogSidebar.log_error("Log import failed");
         model |> Updated.return_quiet;
       | FinishImport(Some(data)) =>
-        let of_data = (data: string): list((float, History.Update.t)) =>
-          Export.import_just_log(data)
-          |> Sexplib.Sexp.of_string
-          |> Log.Entry.s_of_sexp_opt
-          |> List.filter_opt;
-        let actions = data |> of_data |> Log.flatten_imports(~of_data);
-        let previous = model.current.current;
-        let current = History.Model.reset();
-        WorkerClient.cancel();
-        let page =
-          Page.Model.keep_environment(~from=previous, current.current);
-        // Retain log panel after import
-        let settings = previous.globals.settings;
-        let log_control =
-          SidebarModel.Settings.current(
-            ~mode=Editors.Model.mode_of(previous.editors),
-            settings.sidebar,
-          );
-        /* Sidebars are per mode and the reset may change mode, so an open
-           Log Control (and its replay controls) has to move with it. */
-        let sidebar =
-          log_control.show
-          && SidebarModel.Settings.equal_panel(log_control.panel, LogControl)
-            ? SidebarModel.Settings.set_current(
-                ~mode=Editors.Model.mode_of(page.editors),
-                log_control,
-                settings.sidebar,
-              )
-            : settings.sidebar;
-        let current = {
-          ...current,
-          current: {
-            ...page,
-            globals: {
-              ...page.globals,
-              settings: {
-                ...page.globals.settings,
-                show_log_panel: true,
-                sidebar,
+        switch (
+          Log.read(~from_export=Export.import_just_log, data) |> Store.accept
+        ) {
+        | None => model |> return_quiet
+        | Some(actions) =>
+          let previous = model.current.current;
+          let current = History.Model.reset();
+          WorkerClient.cancel();
+          let page =
+            Page.Model.keep_environment(~from=previous, current.current);
+          // Retain log panel after import
+          let settings = previous.globals.settings;
+          let log_control =
+            SidebarModel.Settings.current(
+              ~mode=Editors.Model.mode_of(previous.editors),
+              settings.sidebar,
+            );
+          /* Sidebars are per mode and the reset may change mode, so an open
+             Log Control (and its replay controls) has to move with it. */
+          let sidebar =
+            log_control.show
+            && SidebarModel.Settings.equal_panel(
+                 log_control.panel,
+                 LogControl,
+               )
+              ? SidebarModel.Settings.set_current(
+                  ~mode=Editors.Model.mode_of(page.editors),
+                  log_control,
+                  settings.sidebar,
+                )
+              : settings.sidebar;
+          let current = {
+            ...current,
+            current: {
+              ...page,
+              globals: {
+                ...page.globals,
+                settings: {
+                  ...page.globals.settings,
+                  show_log_panel: true,
+                  sidebar,
+                },
               },
             },
-          },
-        };
-        {
-          ...model,
-          current,
-          future_log: actions,
-          replay_messages: [
-            "Imported log entries: " ++ string_of_int(List.length(actions)),
-            ...model.replay_messages,
-          ],
+          };
+          Model.{
+            current,
+            past_log: [],
+            replay_toggle: false,
+            future_log: actions,
+            replay_messages: [
+              "Imported log entries: " ++ string_of_int(List.length(actions)),
+              ...model.replay_messages,
+            ],
+          }
+          |> Updated.return_quiet;
         }
-        |> Updated.return_quiet;
       | NextLog =>
         switch (model.future_log) {
         | [] =>
@@ -196,7 +206,18 @@ module Update = {
         }
         |> return_quiet;
       }
-    | action =>
+    /* The file has not changed storage while the reader is running.
+       Let a pending save finish even if the reader later fails. */
+    | (Reading, Save as action)
+    /* A window blur or font measurement belongs to whichever page
+       survives. The browser may never send it again. */
+    | (
+        Reading | Saving,
+        Globals(SetMetaDown(false) | SetFontMetrics(_)) as action,
+      )
+    | (Reading, Globals(FinishImportAll(_)) as action)
+    | (Saving, ImportFinished(_) as action)
+    | (Idle, action) =>
       let current =
         History.Update.update(
           ~import_log,
@@ -216,6 +237,10 @@ module Update = {
           replay_messages: model.replay_messages,
         },
       };
+    /* Only import progress may replace the page. Scheduled editor
+       replies wait in Page.Update, so no input here can edit either
+       version while we wait for the outcome. */
+    | (Reading | Saving, _) => return_quiet(model)
     };
 
   let calculate =

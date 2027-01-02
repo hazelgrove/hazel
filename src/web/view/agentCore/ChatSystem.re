@@ -60,18 +60,18 @@ module Utils = {
     };
   };
 
+  let first_chat = (model: Model.t) =>
+    Id.Map.min_elt(model.chat_map) |> Option.map(~f=fst);
+
   let delete_chat = (id: Id.t, model: Model.t): Model.t => {
-    let chat_map = Id.Map.remove(model.chat_map, id);
-    {
+    let remaining = {
       ...model,
-      chat_map,
-      /* Switch to the first remaining chat. Deleting the last chat leaves
-         `current` where it was: there is nothing to switch to. */
-      current:
-        switch (Id.Map.min_elt(chat_map)) {
-        | Some((first, _)) => first
-        | None => model.current
-        },
+      chat_map: Id.Map.remove(model.chat_map, id),
+    };
+    /* There is no selection to switch to after the last deletion. */
+    switch (first_chat(remaining)) {
+    | Some(first) => switch_chat(first, remaining)
+    | None => remaining
     };
   };
 

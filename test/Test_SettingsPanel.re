@@ -119,7 +119,22 @@ let settings_format =
         incremental_eval: false,
       },
     };
-    Settings.Store.import(Settings.Store.serialize(off));
+    let file = Test_LivePage.small_export(Off);
+    let import_settings = settings =>
+      Test_HazelDB.commit(() =>
+        Export.import_all(
+          ~import_log=_ => (),
+          {
+            ...file,
+            settings,
+          }
+          |> Export.yojson_of_all
+          |> Yojson.Safe.to_string,
+          ~exercise_specs=ExerciseSettings.exercises,
+          ~tutorial_lessons=TutorialSettings.lessons,
+        )
+      );
+    import_settings(Settings.Store.serialize(off));
     check(
       bool,
       "switch round trip",
@@ -142,14 +157,13 @@ let settings_format =
         "((format 2))",
       ],
       ~f=data => {
-        check_raises(
+        check(
+          option(string),
           "reject unsupported format",
-          Settings.Store.Unsupported_format(
-            "Unsupported settings format. Expected format 2.",
-          ),
-          () =>
-          Settings.Store.import(data)
+          Some("Unsupported settings format. Expected format 2."),
+          Result.error(Settings.Store.decode_import(data)),
         );
+        import_settings(data);
         check(
           bool,
           "switch unchanged",
