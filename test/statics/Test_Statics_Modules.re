@@ -1042,6 +1042,39 @@ let test_refutable_item_pattern_reported_on_item =
     },
   );
 
+/* An expression item and the expression share an id. The module must
+   leave the expression's own type and marks at that id. */
+let bare_item_info = (name, source) =>
+  Alcotest.test_case(
+    name,
+    `Quick,
+    () => {
+      let info = (program, item) => {
+        let map = statics(program);
+        let id = Language.Exp.rep_id(item);
+        switch (
+          Language.Id.Map.find(map, id),
+          type_of(~static_map=map, item),
+        ) {
+        | (Some(InfoExp({ marks, _ })), Some(ty)) => (ty, Marks(marks))
+        | _ => Alcotest.fail("missing expression info for " ++ source)
+        };
+      };
+      let alone = parse_exp(source);
+      let wrapped = parse_exp("{" ++ source ++ "}");
+      switch (wrapped.term) {
+      | Module([{ term: ModExp(item), _ }]) =>
+        Alcotest.check(
+          Alcotest.pair(testable_typ, testable_issue),
+          source,
+          info(alone, alone),
+          info(wrapped, item),
+        )
+      | _ => Alcotest.fail("expected a single expression item")
+      };
+    },
+  );
+
 let test_bare_item_parent_is_the_module =
   Alcotest.test_case(
     "A bare expression item's parent is the module",
@@ -5926,6 +5959,8 @@ let tests = (
     test_dot_on_sig_with_type_member,
     test_item_types,
     test_item_infos_are_module_items,
+    bare_item_info("A bare sum keeps its integer type", "1 + 1"),
+    bare_item_info("A bare variable keeps its unbound name error", "x"),
     test_bare_item_in_a_hole_is_its_expression,
     test_probed_module_hole,
     Alcotest.test_case(

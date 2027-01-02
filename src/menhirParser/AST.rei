@@ -226,21 +226,13 @@ let nonascii_name_chars: list(string);
 let nonascii_name_suffix: QCheck.Gen.t(string);
 /* Tokens that read as one invalid token in every sort */
 let invalid_token_examples: list(string);
-let gen_constructor_ident: (~minimal_idents: bool) => QCheck.Gen.t(string);
-let gen_ident: (~minimal_idents: bool) => QCheck.Gen.t(string);
-let gen_sized_array: int => QCheck.Gen.t(array(int));
-let gen_non_singleton_array: int => QCheck.Gen.t(array(int));
-let gen_non_empty_array: int => QCheck.Gen.t(array(int));
-let gen_tpat: (~minimal_idents: bool) => QCheck.Gen.t(tpat);
+let gen_constructor_ident: QCheck.Gen.t(string);
+let gen_ident: QCheck.Gen.t(string);
 let gen_string_literal: QCheck.Gen.t(string);
 let gen_float_literal: QCheck.Gen.t(float);
-let gen_exp_sized:
-  (~with_makers: bool=?, ~minimal_idents: bool, int) => QCheck.Gen.t(exp);
+/* Use just the two common names per sort for this draw. */
+let with_minimal_names: QCheck.Gen.t('a) => QCheck.Gen.t('a);
 let gen_module_path: QCheck.Gen.t(typ);
-let gen_typ_sized:
-  (~with_makers: bool=?, ~minimal_idents: bool, int) => QCheck.Gen.t(typ);
-let gen_pat_sized:
-  (~with_makers: bool=?, ~minimal_idents: bool, int) => QCheck.Gen.t(pat);
 /* A generated name is one character, so it shrinks only to "x". */
 let shrink_ident: QCheck.Shrink.t(string);
 let pat_typ_opt: pat => option(typ);
@@ -252,10 +244,6 @@ let shrink_exp: QCheck.Shrink.t(exp);
 let shrink_pat: QCheck.Shrink.t(pat);
 let shrink_typ: QCheck.Shrink.t(typ);
 let shrink_mpat: QCheck.Shrink.t(mpat);
-let arb_typ: (~minimal_idents: bool=?, int) => QCheck.arbitrary(typ);
-let arb_exp:
-  (~with_makers: bool=?, ~minimal_idents: bool=?, int) =>
-  QCheck.arbitrary(exp);
 
 /* How many more list-like elements the term being generated may have. */
 let ppx_size_budget: ref(int);

@@ -45,7 +45,7 @@ let typ_constructors = {
       "ParenTyp SumTyp UnknownType UnknownType(Internal) "
       ++ "UnknownType(EmptyHole) TupleType ArrayType ArrowType TypVar "
       ++ "InvalidTyp PolyType TypAbsType TypParamAp TypTuple RecType LabelType TupLabelType IndicationTyp "
-      ++ "ModuleProjection ProdProjection ProdExtension Sig Variant BadEntry InvalidTPat "
+      ++ "PathInst PathAsc PathLiteral ModuleProjection ProdProjection ProdExtension Sig Variant BadEntry InvalidTPat "
       ++ "VarTPat ParamTPat TupleTPat ParenTPat SigItemLet SigItemType SigItemTypeAbstract SigItemModule ParenPat AscPat AtomPat VarPat "
       ++ "ConstructorPat TuplePat ConsPat ListPat ApPat TypeParamsPat ArgumentsMPat TypeParamsMPat InvalidPat "
       ++ "TupLabelPat LabelPat IndicationPat InvalidMPat VarMPat AscMPat",
@@ -159,7 +159,8 @@ let check_generator_coverage = (~reached, ~unreached, draw) => {
     fun
     | Atom(a) => Hash_set.add(atoms, a)
     /* The payload is a `Language.Atom.t`, which AST.rei does not define. */
-    | List([Atom(("Atom" | "AtomPat") as c), _]) => Hash_set.add(applied, c)
+    | List([Atom(("Atom" | "AtomPat" | "PathLiteral") as c), _]) =>
+      Hash_set.add(applied, c)
     /* What no user types. None is the empty list, and Some is not. */
     | List([
         Atom(("Constructor" | "ConstructorPat") as c),

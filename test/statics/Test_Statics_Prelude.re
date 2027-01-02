@@ -745,7 +745,18 @@ let open_signatures_of = (term: Exp.t): list(string) => {
       term,
     );
   let found = ref([]);
+  /* The same immutable type occurs in many contexts. Reuse a clean
+     result, but report every place where an open signature occurs. */
+  let closed = ObjectTable.create();
   let rec check = (where: string, ty: Language.Typ.t) =>
+    if (Option.is_none(ObjectTable.find(closed, ty))) {
+      let before = found^;
+      visit(where, ty);
+      if (phys_equal(before, found^)) {
+        ObjectTable.set(closed, ty, ());
+      };
+    }
+  and visit = (where, ty) =>
     ignore(
       Language.Typ.map_term(
         ~f_typ=

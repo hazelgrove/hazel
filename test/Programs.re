@@ -3232,3 +3232,31 @@ let show =
 
 let arb = (options: options): QCheck.arbitrary(Exp.t) =>
   QCheck.make(~print=show, ~shrink, QCheck.Gen.map(parse, gen(options)));
+
+/* Combine loose rules, repeated names and running programs with shadowing. */
+let arb_for_elaboration = (~quick) => {
+  let repeated_names = size =>
+    QCheck_Util.with_minimal_names(
+      QCheck_Util.arb_exp_full(~size, ~fuel=2, ()),
+    );
+  if (quick) {
+    repeated_names(20);
+  } else {
+    let full = QCheck_Util.arb_exp_full(~loose_rules=true, ());
+    let sized = repeated_names(30);
+    let progs =
+      arb({
+        ...running,
+        shadows: true,
+        size: 2,
+      });
+    QCheck.make(
+      ~print=QCheck_Util.show_core_exp,
+      QCheck.Gen.oneof_weighted([
+        (2, full.gen),
+        (2, sized.gen),
+        (1, progs.gen),
+      ]),
+    );
+  };
+};
