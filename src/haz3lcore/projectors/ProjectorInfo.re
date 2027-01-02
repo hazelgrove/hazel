@@ -123,7 +123,9 @@ let mk_info =
     syntax: Piece.unparenthesize(p.syntax),
     statics: info,
     dynamics:
-      switch (Dynamics.Map.lookup(p.id, dynamics)) {
+      switch (
+        Dynamics.Map.lookup(FunctionSugar.sample_id(p.id, statics), dynamics)
+      ) {
       | Some(samples) =>
         Some({
           samples,
