@@ -25,12 +25,9 @@ let asks_for_labels: (Ctx.t, Typ.t) => bool;
    not a product. A single entry may have none where no tuple is expected. */
 let expected_labels_of_ana:
   (Ctx.t, Typ.t, list(TupleEntry.t('e))) => option(expected_labels);
-/* Whether no tuple is of the type. A type not known yet may still turn out to
-   be a tuple type. */
-let is_no_tuple: (Ctx.t, Typ.t) => bool;
 
 /* The field of a tuple type with one labeled field, and its label and type:
-   what a lone value is lifted into. A recursive type is what it unrolls to. None
+   what an eligible literal is lifted into. A recursive type is what it unrolls to. None
    for any other type, and for one that is nothing but labels, as
    `type R = (x=R)`. */
 let sole_labeled_field:
@@ -42,19 +39,10 @@ let mislabels_sole_field: (Ctx.t, ~field: Typ.t, TupleEntry.t(Typ.t)) => bool;
 /* The entries of a tuple literal; None for any other expression, also for one in
    parentheses */
 let literal_entries: Exp.t => option(list(TupleEntry.t(Exp.t)));
-/* The branches of an if or a case, the end of a let, and any other part of an
-   expression that gives its value and is of its type */
-let value_positions: Exp.t => list(Exp.t);
-/* The entries of a tuple literal with labels of its own, also in parentheses,
-   without the labels that it repeats.
-   Where a tuple of one label is expected, it is not put into one, as any other
-   expression may be. */
-let labeled_literal: Exp.t => option(list(TupleEntry.t(Exp.t)));
-/* The same for a tuple pattern with labels of its own */
+/* The literal eligible for a singleton wrapper, or an already typed term. */
+let label_source: (Ctx.t, Exp.t) => TupleEntry.source(Exp.t);
+/* A tuple pattern with names, setting aside repeated ones. */
 let labeled_pattern: Pat.t => option(list(TupleEntry.t(Pat.t)));
-/* Whether an expression is such a literal or a module that is written out, or
-   has one in a value position */
-let gives_labeled_literal: Exp.t => bool;
 /* The labels that are missing around such a literal for it to be of a type,
    outermost first, and the type expected within them. None if its own labels are
    wrong instead. */
@@ -74,12 +62,7 @@ let hidden_label_message:
    `distinct` (count_distinct) */
 let repeats_explain_misfit:
   (Ctx.t, ~ana: Typ.t, ~written: int, ~distinct: int) => bool;
-/* Whether an expression is a constructor or its (full or partial) application,
-   which is never a tuple, whatever type it synthesizes. A capitalized name
-   whose newest binding is a variable, such as a module's, is not a
-   constructor. */
-let is_constructed_exp: (Ctx.t, Exp.t) => bool;
-/* The same for a pattern */
+/* A constructor pattern or its application. */
 let is_constructed_pat: Pat.t => bool;
 /* The type of a tuple's entry that is written without a label, given its value
    and that value's type. It has none when the program runs either, so none may
@@ -97,10 +80,6 @@ type partial_application = {
      or of the parameter a deferral is for, says nothing yet: the type is
      unknown then. */
   left: Typ.t,
-  /* What the rest is cast to when it comes: `left`, but a single argument is put
-     into the tuple of its label also where `left` has none. None while a label is
-     a hole: the application then waits, as a call with such a label does. */
-  takes: option(Typ.t),
 };
 /* The partial application of a function with these fields, where `ana` is
    expected. The rest has no labels where a function of arguments without labels
@@ -114,10 +93,7 @@ let partial_application:
     list(TupleEntry.t(Exp.t))
   ) =>
   partial_application;
-/* The casts around its elaboration, outermost first: to its own type, if it
-   takes the rest, so that this is cast to that wherever it comes from. No other
-   cast takes this one off. The cast is for the labels of the rest: where the type asks for none, it is left
-   out, as it would take steps at each call, and the function has its own casts. */
+/* Cast the remaining arguments to their type if it checks labels. */
 let ascribe_partial_application:
   (Ctx.t, ~ty_out: Typ.t, partial_application, Exp.t) => list(Exp.t);
 /* Match a tuple's entries with the tuple type it is expected to be: the
@@ -127,12 +103,13 @@ let ascribe_partial_application:
 let match_entries:
   (
     Ctx.t,
+    ~pattern: bool=?,
     ~expected_labels: option(expected_labels),
     Typ.t,
     list(TupleEntry.t('e))
   ) =>
   (
-    list((option(string), TupleEntry.t('e))),
+    list((option(Label.t), TupleEntry.t('e))),
     list(TupleEntry.t(Typ.t)),
     bool,
   );

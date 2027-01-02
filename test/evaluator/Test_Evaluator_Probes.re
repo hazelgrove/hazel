@@ -689,13 +689,13 @@ let ascription_tests = [
      the whole ascription sees the tuple. */
   probe_line_test(
     "Probe on a value lifted into a labeled tuple",
-    {|let y = 1 in let r : (a=Int) = ^^probe(y + 1)
+    {|let r : (a=Int) = ^^probe(2)
 in ^^probe(r)|},
     [(0, ["2"]), (1, ["(a=2)"])],
   ),
   probe_line_test(
     "Probe on a value of the wrong type lifted into a labeled tuple",
-    {|let y = 1 in let r : (a=String) = ^^probe(y + 1)
+    {|let r : (a=String) = ^^probe(2)
 in ^^probe(r)|},
     [(0, ["2"]), (1, ["(a=2)"])],
   ),
@@ -782,8 +782,8 @@ in f(1)|},
     [(0, [{|(l="a")|}])],
   ),
   probe_line_test(
-    "Probe on a test under two inferred labels",
-    {|let t : (a=(b=())) = ^^probe(test true end)
+    "Probe on a literal under two inferred labels",
+    {|let t : (a=(b=())) = ^^probe(())
 in ^^probe(t)|},
     [(0, ["()"]), (1, ["(a=(b=()))"])],
   ),

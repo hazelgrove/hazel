@@ -61,7 +61,7 @@ let token_to_left = (z: Zipper.t): option(string) =>
   };
 
 /* `label=` for a tuple entry being typed where a label is expected: the
-   label statics inferred for an unlabeled entry, or the labels of the
+   label expected at an unlabeled entry, or the labels of the
    product an expression or pattern is expected to be. A label that needs
    backticks cannot extend a bare prefix, so it is not offered, nor is one
    already typed in full: that entry may be a punned variable, and its `=`

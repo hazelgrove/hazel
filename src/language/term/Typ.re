@@ -83,7 +83,15 @@ let all_ids_temp = {
       ~f_tpat=f,
       ~f_rul=f,
       ~f_hyp=f,
-      ~f_label=f,
+      /* A label hole's site, like that of a signature hole, is part
+         of the type that a cast compares. */
+      ~f_label=
+        (continue, l) =>
+          switch (Label.status(l)) {
+          | UnknownLabel => continue(l)
+          | Named(_)
+          | NoLabel => f(continue, l)
+          },
       ~f_eq=_ => IdTagged.IdTag.temp(),
       ty,
     );
@@ -623,30 +631,33 @@ let match_tup_label =
    go. A marked label is set aside, so its entry fits where no label is
    expected. */
 let entry_may_fit =
-    (~label_is_marked: bool, ty: TupleEntry.t(t), entry: TupleEntry.t('e))
+    (
+      ~claim=TupleEntry.term_claim,
+      ~label_is_marked: bool,
+      ty: TupleEntry.t(t),
+      entry: TupleEntry.t('e),
+    )
     : bool =>
   label_is_marked
     ? Option.is_none(match_tup_label(ty))
-    : TupleEntry.may_line_up(label_claim(ty), TupleEntry.term_claim(entry));
+    : TupleEntry.may_line_up(label_claim(ty), claim(entry));
 
 let align_entries =
     (tys: list(TupleEntry.t(t)), entries: list(TupleEntry.t('e)))
     : list(TupleEntry.t('e)) => {
-  let labels_known = !List.exists(entries, ~f=TupleEntry.label_unknown);
+  let source = TupleEntry.Literal(entries);
+  let infer =
+    TupleEntry.may_add_labels(source)
+    && !List.exists(entries, ~f=TupleEntry.label_unknown);
   switch (
     TupleEntry.arrange(
       ~place=label_claim,
-      ~entry=TupleEntry.term_claim,
+      ~entry=TupleEntry.claim_at(source),
       tys,
       entries,
     )
     |> List.map2(tys, ~f=(ty, entry) =>
-         switch (match_tup_label(ty)) {
-         | Some((name, _)) when labels_known =>
-           TupleEntry.with_inferred_label(name, entry)
-         | Some(_)
-         | None => entry
-         }
+         infer ? TupleEntry.with_inferred_label(ty, entry) : entry
        )
   ) {
   | Ok(entries) => entries
@@ -805,27 +816,58 @@ let has_unknown =
     }
   );
 
-let has_hole_item =
-  somewhere(ty =>
-    switch (term_of(ty)) {
-    | Sig(s) => Sig.has_hole_item(Sig.items(s))
-    /* Any other form has one only in its parts. */
-    | _ => false
-    }
+/* Whether [ty] or a part of it carries a signature hole item or a label
+   hole, found in one walk per type object so cast hashing and checks do
+   not traverse the same type twice. */
+let (has_hole_item, has_label_hole, has_cast_hole) = {
+  /* VALID for good: depends on the type object alone. */
+  let table = ObjectTable.create();
+  let hole_item = 1;
+  let label_hole = 2;
+  let both = hole_item lor label_hole;
+  let rec go = (ty: t) =>
+    ObjectTable.find_or_add(
+      table,
+      ty,
+      () => {
+        let here =
+          switch (term_of(ty)) {
+          | Prod(entries) =>
+            List.exists(entries, ~f=TupleEntry.label_unknown) ? label_hole : 0
+          | Sig(s) => Sig.has_hole_item(Sig.items(s)) ? hole_item : 0
+          /* Only products have labels of their own and only signatures have
+             items of their own; any other form can have them only in its
+             parts. */
+          | _ => 0
+          };
+        let rec in_parts = (flags, rest) =>
+          if (flags == both) {
+            flags;
+          } else {
+            switch (rest) {
+            | [] => flags
+            | [ty, ...rest] => in_parts(flags lor go(ty), rest)
+            };
+          };
+        in_parts(here, TypWalk.parts(ty));
+      },
+    );
+  (
+    (ty: t) => go(ty) land hole_item != 0,
+    (ty: t) => go(ty) land label_hole != 0,
+    (ty: t) => go(ty) != 0,
   );
+};
 
-/* Two occurrences of one signature hole have the same possible
+/* Two occurrences of one label or signature hole have the same possible
    fillings. Two separately written holes can be filled independently.
    Only casts need to distinguish the sites. Their memoized comparisons
    must make the same distinction, even inside another type. */
 let item_holes = items => List.filter(items, ~f=Sig.is_hole);
 
-let hole_site = item =>
-  Option.value(IdTagged.place(item), ~default=Sig.rep_id(item));
-
 let hash_for_cast = {
   let rec go = (ty: t) =>
-    !has_hole_item(ty)
+    !has_cast_hole(ty)
       ? TypHash.hash(ty)
       : TypHash.remember_cast(
           ty,
@@ -833,11 +875,43 @@ let hash_for_cast = {
             let* h = TypHash.hash(ty);
             let sites =
               switch (ty.term) {
+              | Prod(es) =>
+                List.filter_map(es, ~f=e =>
+                  switch (e) {
+                  | Labeled(_, l, _) when TupleEntry.label_unknown(e) =>
+                    Some(
+                      TypHash.of_string(
+                        Id.to_string(IdTagged.hole_site(l)),
+                      ),
+                    )
+                  | Labeled(_)
+                  | Unlabeled(_) => None
+                  }
+                )
               | Sig(s) =>
                 List.map(item_holes(Sig.items(s)), ~f=item =>
-                  TypHash.of_string(Id.to_string(hole_site(item)))
+                  TypHash.of_string(Id.to_string(IdTagged.hole_site(item)))
                 )
-              | _ => []
+              | Unknown(_)
+              | Atom(_)
+              | DrvQuoteTy(_)
+              | Var(_)
+              | List(_)
+              | Arrow(_)
+              | TypAbs(_)
+              | TypParamAp(_)
+              | TypTuple(_)
+              | Deferral
+              | Sum(_)
+              | Label(_)
+              | Parens(_)
+              | Projector(_)
+              | Rec(_)
+              | Poly(_)
+              | ProdProjection(_)
+              | ProdExtension(_)
+              | TypeMember(_)
+              | Path(_) => []
               };
             let+ parts = Option.all(List.map(TypWalk.parts(ty), ~f=go));
             TypHash.combine(38, [h, ...sites @ parts]);
@@ -6916,7 +6990,8 @@ let is_to_fill =
   somewhere(ty =>
     switch (term_of(ty)) {
     | Unknown(SynSwitch) => true
-    | Prod(entries) => List.exists(entries, ~f=is_open_entry)
+    | Prod(entries) =>
+      List.exists(without_repeated_labels(entries), ~f=is_open_entry)
     /* Any other form is what it says. */
     | _ => false
     }
@@ -6979,6 +7054,10 @@ and match_within = (~ctx, ~filled, t1, t2) => {
     Arrow(match_synswitch(ty1, ty1'), match_synswitch(ty2, ty2')) |> rewrap1
   | (Arrow(_), _) => t1
   | (Prod(tys1), Prod(tys2)) when List.length(tys1) == List.length(tys2) =>
+    let (tys1, tys2) = (
+      without_repeated_labels(tys1),
+      without_repeated_labels(tys2),
+    );
     /* an unknown label takes t2's */
     let match_entry = (e1: TupleEntry.t(t), e2: TupleEntry.t(t)) =>
       switch (e1, e2) {
@@ -7101,8 +7180,8 @@ let is_consistent = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
   | Stopped => false
   };
 
-let is_more_precise = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
-  switch (Compare.types(More_precise, ctx, ty1, ty2)) {
+let is_more_precise = (~labels_known=false, ctx: Ctx.t, ty1: t, ty2: t): bool =>
+  switch (Compare.types(~casts=labels_known, More_precise, ctx, ty1, ty2)) {
   | Yes(_) => true
   | No
   | Stopped => false

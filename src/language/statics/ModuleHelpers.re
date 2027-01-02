@@ -161,29 +161,6 @@ let meet_expectations =
     es,
   );
 
-let rec annotated_names = (pat: Pat.t): list(Var.t) =>
-  switch (pat.term) {
-  | Asc(p, _) => Pat.bound_vars(p)
-  | Parens(p)
-  | Projector(_, p) => annotated_names(p)
-  | Tuple(ps) =>
-    List.concat_map(ps, ~f=p => annotated_names(TupleEntry.value(p)))
-  /* As in expected_pat_type, the others are checked at their names. */
-  | Var(_)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | Atom(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Cons(_)
-  | Ap(_)
-  | Qualified(_)
-  | LabelLit(_)
-  | TypeParams(_) => []
-  };
-
 /* The expectation on a binder pattern, assembled from the signature's
    expectations on the names it binds: none when it binds none of them. A
    component the signature says nothing about is left to synthesis. */
@@ -203,6 +180,16 @@ let rec expected_pat_type =
            ty,
            names: [x],
          }
+       )
+  | Asc(p, _) when Option.is_some(Pat.is_var(p)) =>
+    /* An annotated name already has its type inside the module. Check a
+       singleton requirement on the name itself, like a constructor payload.
+       Wrapping the pattern would strip a field off the definition. */
+    go(p)
+    |> Option.filter(~f=e =>
+         Option.is_none(
+           LabeledTupleStaticsHelpers.sole_labeled_field(ctx, e.ty),
+         )
        )
   | Asc(p, _)
   | Parens(p)

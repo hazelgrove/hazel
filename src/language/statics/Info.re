@@ -116,7 +116,7 @@ type exp = {
   message: Message.t, /* DERIVED: non-error inspector payload (Exp only) */
   warnings: list(Warning.list_item),
   label_inference: option(label_inference(exp)), /* Label inference information for the tuple */
-  inferred_label: option(LabeledTuple.label) /* Inferred label for an expression within the tuple */
+  inferred_label: option(LabeledTuple.label) /* Expected name of an unlabeled entry, including a missing name */
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]

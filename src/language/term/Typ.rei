@@ -77,6 +77,7 @@ let temp: term => t;
 /* The element type of a list as the user writes it, which statics settles. */
 let unsettled: t;
 
+/* Keep the sites of holes that a cast must compare. */
 let all_ids_temp: t => t;
 
 let replace_temp: t => t;
@@ -142,12 +143,17 @@ let may_line_up_all:
 /* Whether a tuple's entry may stand where the first entry is expected, as far
    as labels go; one whose label is marked, only where no label is expected */
 let entry_may_fit:
-  (~label_is_marked: bool, TupleEntry.t(t), TupleEntry.t('e)) => bool;
+  (
+    ~claim: TupleEntry.t('e) => TupleEntry.claim=?,
+    ~label_is_marked: bool,
+    TupleEntry.t(t),
+    TupleEntry.t('e)
+  ) =>
+  bool;
 
 /* A tuple's entries in the order of the product's they go with
-   (TupleEntry.arrange), an entry without a label with the name of its
-   place, unless a label hole in the tuple could still be filled with it. A
-   tuple of another size is left as it is. */
+   (TupleEntry.arrange). Only a tuple with no names or unresolved labels
+   takes labels from its places. A tuple of another size is left as it is. */
 let align_entries:
   (list(TupleEntry.t(t)), list(TupleEntry.t('e))) =>
   list(TupleEntry.t('e));
@@ -879,7 +885,9 @@ let refine_member: (Ctx.t, t, t) => t;
    each signature hole. Other parts keep their refinements. */
 let guarded_payload: (Ctx.t, t, t) => option(t);
 
-/* As TypHash.hash, distinguishing signature holes by site as a cast does. */
+/* Label and signature holes can be filled independently at each site. */
+let has_cast_hole: t => bool;
+/* As TypHash.hash, distinguishing those holes by site as a cast does. */
 let hash_for_cast: t => option(TypHash.t);
 
 /* Each `?` that asks for synthesis made one that is not known */
@@ -910,8 +918,9 @@ let is_consistent: (Ctx.t, t, t) => bool;
 
 /* Whether the first type says all that the second does: it is their meet. As
    types, however the two are written. False too where the comparison was
-   stopped. */
-let is_more_precise: (Ctx.t, t, t) => bool;
+   stopped. With [labels_known], a cast must be able to rely on their
+   labels agreeing even after a hole is filled. */
+let is_more_precise: (~labels_known: bool=?, Ctx.t, t, t) => bool;
 
 /* The arguments of the family [owner], by the call of it on the way to the head of
    [ty]; None if that way does not go through it. */
@@ -931,6 +940,8 @@ let is_syn: t => bool;
 /* Exactly Unknown(SynSwitch), without is_syn's look-through. */
 let is_syn_switch: t => bool;
 let is_unknown: t => bool;
+/* Whether any product in the type has a label that is still unknown. */
+let has_label_hole: t => bool;
 /* TypWalk.somewhere */
 let somewhere: (~in_names: bool=?, t => bool, t) => bool;
 

@@ -45,13 +45,40 @@ let finality_tests = [
   ),
 ];
 
-/* Programs and their results. A value goes into a tuple type of one labeled
-   entry as that entry, by its type; one whose type is not known, when a cast
-   meets it. */
+/* Programs and their results. */
 let evaluates = (name, programs) =>
   test_case(name, `Quick, () =>
     List.iter(programs, ~f=((expected, program)) =>
       parse_and_evaluate_test(expected, program)
+    )
+  );
+
+/* A cast that asks for a missing label remains visible, including
+   when the enclosing call, pattern or projection waits for it. */
+let failed_casts = (name, programs) =>
+  test_case(name, `Quick, () =>
+    List.iter(
+      programs,
+      ~f=src => {
+        let result = parse_and_evaluate(src);
+        check(
+          Alcotest.bool,
+          src,
+          true,
+          Test_LabelSoundness.shows_why(result),
+        );
+        check(
+          Alcotest.bool,
+          "no outer field in " ++ src,
+          false,
+          switch (DHExp.strip_ascriptions(result).term) {
+          | Tuple(es) => Option.is_some(TupleEntry.find("a", es))
+          /* Only an outer tuple can be the inserted wrapper.
+             A field inside a blocked operation does not count. */
+          | _ => false
+          },
+        );
+      },
     )
   );
 
@@ -72,7 +99,7 @@ let singleton_lift_tests = [
       ("1", "let r = (a=1) in let (a=x) = r in x"),
       ("1", "let (a=x) = (let y = (a=1) in y) in x"),
       ("1", "let r : (a=Int) = 1 in let x : (a=Int) = r in x.a"),
-      ("(b=(a=1))", "let r = (a=1) in let x : (b=(a=Int)) = r in x"),
+      ("(b=(a=1))", "let r = (a=1) in let x : (b=(a=Int)) = (b=r) in x"),
       (
         "(b=(a=1), c=1)",
         "let r = (a=1) in let x : (b=(a=Int), c=Int) = (r, 1) in x",
@@ -95,37 +122,21 @@ let singleton_lift_tests = [
     ],
   ),
   evaluates(
-    "A value of unknown type that is not the labeled tuple is lifted",
+    "A cast checks the singleton label",
     [
-      ("(a=1)", "(1 : ?) : (a=Int)"),
-      ("1", "let v : ? = 1 in let r : (a=Int) = v in r.a"),
-      ("1", "let f = fun (y : ?) -> let (a=x) = y in x in f(1)"),
-      ("(a=(1, 2))", "let v : ? = (1, 2) in v : (a=(Int, Int))"),
-      ("(a=(b=1))", "let v : ? = (b=1) in v : (a=(b=Int))"),
-      ("(b=1)", "let f = fun (y : ?) -> let (a=x) = y in x in f((b=1))"),
-      ("(a=[1])", "let v : ? = [1] in v : (a=[Int])"),
+      ("1 : (a=Int)", "(1 : ?) : (a=Int)"),
+      ("(1, 2) : (a=(Int, Int))", "let v : ? = (1, 2) in v : (a=(Int, Int))"),
+      ("(b=1) : (a=(b=Int))", "let v : ? = (b=1) in v : (a=(b=Int))"),
+      ("[1] : (a=[Int])", "let v : ? = [1] in v : (a=[Int])"),
       ("(x=())", "() : (x=?)"),
     ],
   ),
-  evaluates(
-    "A function of unknown type is lifted whole",
+  failed_casts(
+    "A function of unknown type cannot provide a field",
     [
-      (
-        "2",
-        "let v : ? = fun z -> z + 1 in let r : (a=Int -> Int) = v in r.a(1)",
-      ),
-      (
-        "2",
-        "let v : ? = fun z -> z + 1 in let r : (a=Int -> Int) = v in case r | (a=g) => g(1) end",
-      ),
-      (
-        "3",
-        "let add = fun (x, y) -> x + y in let v : ? = add(_, 1) in let r : (a=Int -> Int) = v in r.a(2)",
-      ),
-      (
-        "3",
-        "let add = fun (x, y) -> x + y in let r : (a=Int -> Int) = add(_, 1) in r.a(2)",
-      ),
+      "let v : ? = fun z -> z + 1 in let r : (a=Int -> Int) = v in r.a(1)",
+      "let v : ? = fun z -> z + 1 in let r : (a=Int -> Int) = v in case r | (a=g) => g(1) end",
+      "let add = fun (x,y) -> x+y in let v : ? = add(_, 1) in v : (a=Int -> Int)",
     ],
   ),
   /* Another name on a value that is no tuple's is an error, and a type that
@@ -171,31 +182,37 @@ let singleton_lift_tests = [
       ("1", "let p : (rec t -> (x=Int)) = (x=1) in p.x"),
     ],
   ),
-  /* Which branch runs is not known, but that the value is the tuple is. */
-  evaluates(
-    "An undecided if or case is lifted whole",
-    [
-      ("5", "let x : (a=Int) = if ? then 1 else 2 in let (a=y) = x in 5"),
-      (
-        "5",
-        "let x : (a=Int) = case ? | 1 => 1 | _ => 2 end in let (a=y) = x in 5",
-      ),
-      (
-        "5",
-        "let x : (a=(b=Int)) = if ? then 1 else 2 in let (a=(b=y)) = x in 5",
-      ),
-    ],
+  /* An unresolved choice is not itself a tuple literal. */
+  test_case("An undecided branch waits before matching", `Quick, () =>
+    List.iter(
+      ["if ? then 1 else 2", "case ? | 1 => 1 | _ => 2 end"],
+      ~f=body => {
+        let src = "let x : (a=Int) = " ++ body ++ " in let (a=y) = x in 5";
+        let v = parse_and_evaluate(src);
+        check(
+          Alcotest.bool,
+          Test_LabelSoundness.show(v),
+          true,
+          switch (v.term) {
+          | Let(_) => true
+          /* The binding itself must still be waiting. Any other
+             outer form has lost that binding. */
+          | _ => false
+          },
+        );
+      },
+    )
   ),
   /* A branch of unknown type may be the tuple or its entry's value. */
   evaluates(
     "Each branch of an if or a case is lifted, or not, by itself",
-    List.concat_map(["(a=2)", "2"], ~f=v =>
+    List.concat_map(["(a=2)"], ~f=v =>
       List.map(
         [
           "if true then v else 1",
           "if true then (if true then v else 1) else 3",
           "case 0 | 0 => v | _ => 1 end",
-          "(let z = 1 in if z == 1 then v else z)",
+          "(let z = 1 in if z == 1 then v else 1)",
         ],
         ~f=branches =>
         (
@@ -209,22 +226,21 @@ let singleton_lift_tests = [
       )
     ),
   ),
-  /* The rule is one for every place where a labeled tuple is expected. */
-  evaluates(
-    "A value of unknown type is lifted wherever it goes",
-    List.concat_map(["1", "(a=1)"], ~f=v =>
-      List.map(
-        [
-          "let f = fun (a=y : Int) -> y in f(v)",
-          "let f = fun ((a=y), z) -> y in f(v, 2)",
-          "let f = fun (x : (a=Int), y) -> x.a in f(_, 2)(v)",
-          "type T = +A((a=Int)) in case A(v) | A(z) => z.a end",
-          "let (x, y) : ((a=Int), Int) = (v, 2) in x.a",
-          "case [v] : [(a=Int)] | [x] => x.a | _ => 0 end",
-        ],
-        ~f=program =>
-        ("1", "let v : ? = " ++ v ++ " in " ++ program)
-      )
+  failed_casts(
+    "A reference of unknown type gains no field from its use",
+    List.map(
+      [
+        "let f = fun (a=y : Int) -> y in f(v)",
+        "let f = fun ((a=y), z) -> y in f(v, 2)",
+        "let f = fun (x : (a=Int), y) -> x.a in f(_, 2)(v)",
+        "type T = +A((a=Int)) in case A(v) | A(z) => z.a end",
+        "let (x, y) : ((a=Int), Int) = (v, 2) in x.a",
+        "case [v] : [(a=Int)] | [x] => x.a | _ => 0 end",
+        "let (a=x) = v in x",
+        "(if true then v else 1) : (a=Int)",
+      ],
+      ~f=program =>
+      "let v : ? = 1 in " ++ program
     ),
   ),
   /* f(_)(v) is f(v), and f(l=_)(v) is f((l=v)). */
@@ -246,7 +262,7 @@ let singleton_lift_tests = [
         "project_labels((a=1, b=2), `a`)",
       ],
       ~f=call =>
-      ("(a=(_=1))", "(" ++ call ++ " : ?) : (a=(_=Int))")
+      ("(_=1) : (a=(_=Int))", "(" ++ call ++ " : ?) : (a=(_=Int))")
     ),
   ),
   /* 2782/F96: the value has its label, and a rule of another is not for it */
@@ -262,7 +278,7 @@ let singleton_lift_tests = [
       ("2", "let t : ? = (b=1) in case t | (a=x) => 0 | _ => 2 end"),
       (
         "0",
-        "let v = (b=1) in let t : (a=(b=Int)) = v in case t | (a=x) => 0 | _ => 2 end",
+        "let v = (b=1) in let t : (a=(b=Int)) = (a=v) in case t | (a=x) => 0 | _ => 2 end",
       ),
     ],
   ),
@@ -292,7 +308,7 @@ let singleton_lift_tests = [
     [
       (
         "1",
-        "let f = fun (x : (a=(b=Int))) -> case x | (a=(b=1)) => 1 | _ => 0 end in let v = (b=1) in f(v)",
+        "let f = fun (x : (a=(b=Int))) -> case x | (a=(b=1)) => 1 | _ => 0 end in let v = (b=1) in f(a=v)",
       ),
       ("1", "let t : ? = (b=1) in case t | (b=y) => y | (a=x) => 0 end"),
     ],
@@ -353,6 +369,13 @@ let tests = (
   "Evaluator.LabeledTuples",
   finality_tests
   @ [
+    evaluates(
+      "A custom built-in takes a bare value for the only named slot",
+      [
+        ("(_=1)", "let g : Int -> ? = omit_all_labels(a=_) in g(1)"),
+        ("(1, 2)", "let g : Int -> ? = omit_all_labels(a=_, b=2) in g(1)"),
+      ],
+    ),
     test_case(
       "Unknown label keeps a named let pattern indeterminate",
       `Quick,
@@ -578,23 +601,10 @@ let tests = (
         parse_and_evaluate_test(expected, program)
       )
     ),
-    /* A deferred application is a function, so it becomes the field of a
-       one-field record it is cast to, as a `fun` does. */
-    test_case(
-      "A deferred application lifts into a singleton label", `Quick, () =>
-      List.iter(
-        [
-          (
-            "3",
-            {|let add = fun (x, y) -> x + y in let v : ? = add(_, 1) in let r : (a=Int -> Int) = v in r.a(2)|},
-          ),
-          (
-            "3",
-            {|let add = fun (x, y) -> x + y in let r : (a=Int -> Int) = add(_, 1) in r.a(2)|},
-          ),
-        ],
-        ~f=((expected, program)) =>
-        parse_and_evaluate_test(expected, program)
+    test_case("A deferred application in a labeled field", `Quick, () =>
+      parse_and_evaluate_test(
+        "3",
+        "let add = fun (x, y) -> x + y in let r : (a=Int -> Int) = (a=add(_, 1)) in r.a(2)",
       )
     ),
     /* Whether a value takes a one-field record's label is decided by the
@@ -688,106 +698,17 @@ let tests = (
         {|let f : ? -> ? = fun x -> (a=x) in f(1) : (a=Int)|},
       )
     ),
-    /* One that isn't the record is lifted when the cast or the pattern
-       meets it, as it would have been by its type. */
-    test_case(
-      "Annotating a variable of unknown type that isn't the record", `Quick, () =>
-      parse_and_evaluate_test(
-        "1",
-        {|let v : ? = 1 in let r : (a=Int) = v in r.a|},
-      )
+    failed_casts(
+      "A binder cannot relabel a record",
+      [
+        "let (a=x) = (b=1) in x",
+        "let f = fun (y : ?) -> let (a=x) = y in x in f((b=1))",
+        "let v : ? = (b=1) in let x : (a=(b=Int)) = if true then v else 1 in x",
+      ],
     ),
-    test_case(
-      "Matching a variable of unknown type that isn't the record", `Quick, () =>
-      parse_and_evaluate_test(
-        "1",
-        {|let f = fun (y : ?) -> let (a=x) = y in x in f(1)|},
-      )
-    ),
-    /* Each branch is lifted, or not, by its own type: the whole's is `Int`
-       here though one branch is the record. */
-    test_case("A branch that is the record isn't wrapped again", `Quick, () =>
+    test_case("A rule passes a record under another label", `Quick, () =>
       List.iter(
         [
-          (
-            "2",
-            {|let v : ? = (a=2) in let x : (a=Int) = if true then v else 1 in x.a|},
-          ),
-          (
-            "2",
-            {|let v : ? = (a=2) in let x : (a=Int) = case 0 | 0 => v | _ => 1 end in x.a|},
-          ),
-          (
-            "2",
-            {|let v : ? = (a=2) in let x : (a=Int) = if true then (if true then v else 1) else 3 in x.a|},
-          ),
-          (
-            "2",
-            {|let v : ? = (a=2) in let x : (a=Int) = (let z = 1 in if z == 1 then v else z) in x.a|},
-          ),
-          (
-            "(a=(b=1))",
-            {|let v : ? = (b=1) in let x : (a=(b=Int)) = if true then v else 1 in x|},
-          ),
-          (
-            "2",
-            {|let g : Int -> (a=Int) = fun n -> (let v : ? = (a=2) in if n > 0 then v else 1) in g(1).a|},
-          ),
-        ],
-        ~f=((expected, program)) =>
-        parse_and_evaluate_test(expected, program)
-      )
-    ),
-    /* Which branch runs isn't known, but that the value is a record is. */
-    test_case("An undecided if or case is the record all the same", `Quick, () =>
-      List.iter(
-        [
-          {|let x : (a=Int) = if ? then 1 else 2 in let (a=y) = x in 5|},
-          {|let x : (a=Int) = case ? | 1 => 1 | _ => 2 end in let (a=y) = x in 5|},
-          {|let x : (a=(b=Int)) = if ? then 1 else 2 in let (a=(b=y)) = x in 5|},
-        ],
-        ~f=program =>
-        parse_and_evaluate_test("5", program)
-      )
-    ),
-    test_case("A branch that isn't the record is lifted", `Quick, () =>
-      List.iter(
-        [
-          (
-            "2",
-            {|let v : ? = 2 in let x : (a=Int) = if true then v else 1 in x.a|},
-          ),
-          (
-            "1",
-            {|let v : ? = 2 in let x : (a=Int) = if false then v else 1 in x.a|},
-          ),
-          /* no pattern here casts the argument: the branch does */
-          (
-            "2",
-            {|let f : (a=Int) -> Int = fun r -> r.a in let v : ? = 2 in f(if true then v else 1)|},
-          ),
-          ("2", {|let x : (a=Int) = if true then 2 else (a=1) in x.a|}),
-        ],
-        ~f=((expected, program)) =>
-        parse_and_evaluate_test(expected, program)
-      )
-    ),
-    /* A binder's pattern gives the value its type, so it takes a record
-       under another label as its field, as statics does when the value's
-       type is known. A rule's pattern is checked against the scrutinee:
-       there a record under another label is another record, and the
-       rules tell them apart, as they do on a typed scrutinee. */
-    test_case(
-      "A record under another label: a binder takes it, a rule passes it",
-      `Quick,
-      () =>
-      List.iter(
-        [
-          ("(b=1)", {|let (a=x) = (b=1) in x|}),
-          (
-            "(b=1)",
-            {|let f = fun (y : ?) -> let (a=x) = y in x in f((b=1))|},
-          ),
           (
             {|"b"|},
             {|let t : ? = (b=1) in case t | (a=x) => "a" | (b=y) => "b" end|},
@@ -846,34 +767,6 @@ let tests = (
         parse_and_evaluate_test(expected, program)
       )
     ),
-    test_case("Ascribing a record of other labels of unknown type", `Quick, () =>
-      parse_and_evaluate_test(
-        "(a=(b=1))",
-        {|let v : ? = (b=1) in v : (a=(b=Int))|},
-      )
-    ),
-    /* A function value is a closure: the whole closure becomes the field,
-       or the record is stuck inside it. */
-    test_case("Lifting a function of unknown type", `Quick, () =>
-      parse_and_evaluate_test(
-        "2",
-        {|let v : ? = fun z -> z + 1 in let r : (a=Int -> Int) = v in r.a(1)|},
-      )
-    ),
-    test_case("Matching a lifted function of unknown type", `Quick, () =>
-      parse_and_evaluate_test(
-        "2",
-        {|let v : ? = fun z -> z + 1 in let r : (a=Int -> Int) = v in case r | (a=g) => g(1) end|},
-      )
-    ),
-    test_case("Ascribing a tuple of unknown type", `Quick, () =>
-      parse_and_evaluate_test(
-        "(a=(1, 2))",
-        {|let v : ? = (1, 2) in v : (a=(Int, Int))|},
-      )
-    ),
-    /* Statics lifts at a one-field labeled type, not at a recursive type
-       that unrolls to one, which would lift without end. */
     test_case("A cast to a recursive labeled type doesn't lift", `Quick, () =>
       parse_and_evaluate_test(
         "1 : rec t -> (a=t)",

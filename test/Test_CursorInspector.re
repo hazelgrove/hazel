@@ -3573,19 +3573,7 @@ let tests = (
               "let f : (a=Int) -> Int = fun (a : Int) -> a in f((a=1))",
               ["Int", "(", "a", "=", "Int", ")", "a"],
             ),
-            /* Every label missing around a literal with one of its own */
-            (
-              "let r : (a=(c=Int)) = (c=1) in r",
-              words("( c = Int ) ( a = ( c = Int ) ) a"),
-            ),
-            (
-              "let r : (a=(b=(c=Int))) = (c=1) in r",
-              words("( c = Int ) ( a = ( b = ( c = Int ) ) ) a b"),
-            ),
-            (
-              "let r : (a=(b=(d=(c=Int)))) = (c=1) in r",
-              words("( c = Int ) ( a = ( b = ( d = ( c = Int ) ) ) ) a b d"),
-            ),
+            /* Pattern recovery can still show missing labels. */
             (
               "(fun (c=1) -> 1) : (a=(c=Int)) -> Int",
               words("( c = Int ) ( a = ( c = Int ) ) a"),
@@ -3631,6 +3619,15 @@ let tests = (
               |> List.map(~f=t => t.text),
             );
           },
+        );
+        List.iter(
+          [
+            "let r : (a=(c=Int)) = (c=1) in r",
+            "let r : (a=(b=(c=Int))) = (c=1) in r",
+            "let r : (a=(b=(d=(c=Int)))) = (c=1) in r",
+          ],
+          ~f=code =>
+          check(bool, code, false, List.exists(infos(code), ~f=lifted))
         );
         /* The error is the value's, and not also that of the copy in the tuple. */
         List.iter(

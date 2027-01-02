@@ -145,7 +145,7 @@ let by = (d, original, body) =>
   | Parens => fmt("let b=((%s)) in %s", original, body("b"))
   | Block => fmt("module B=(let c=%s in c) in %s", original, body("B"))
   | Pair => fmt("let (b,_)=(%s,1) in %s", original, body("b"))
-  | Lift => fmt("let (k=b)=%s in %s", original, body("b"))
+  | Lift => fmt("let (k=b)=(k=%s) in %s", original, body("b"))
   | Match => fmt("case %s | b => %s end", original, body("b"))
   };
 
@@ -3590,12 +3590,12 @@ module Abstract = {
     ignore(reject(both ++ "A.read(B.x)"));
     /* Move the annotation from the field to the enclosing tuple.
        Each signature still seals its own component, including when
-       that field was lifted or reached by a label. */
+       the tuple has only one named field. */
     let (binding, other) =
       switch (e.d.alias) {
       | Direct => ("let (m:Id,_)= (A,1) in ", "A")
       | Parens => ("let (m,_) : (Id,Int) = (A,1) in ", "A")
-      | Lift => ("let (a=m) : (a=Id) = A in ", "A")
+      | Lift => ("let (a=m) : (a=Id) = (a=A) in ", "A")
       | Block => ("let (a=m,b=_) : (b=Int,a=Id) = (a=A,b=1) in ", "A")
       | Pair => ("let (m,n) : (Id,Id) = (A,A) in ", "n")
       | Match => ("case (A,1) | (m,_) : (Id,Int) => ", "A")
@@ -4459,14 +4459,28 @@ module Abstract = {
     let arg = i => i % 2 == 0 ? "A" : "B";
     let args = List.map(entries, ~f=i => labeled(i, arg(i)));
     let call = xs => name ++ "@<Int>" ++ group(xs);
-    let direct = call(List.map(entries, ~f=arg));
+    /* A group of several arguments is a tuple literal. A single
+       argument here is a module name, so spell its field explicitly. */
+    let supplied = (i, x) => curried || n == 1 ? labeled(i, x) : x;
+    let direct = call(List.map(entries, ~f=i => supplied(i, arg(i))));
     let spelled = call(!curried && e.d.shadow ? List.rev(args) : args);
     let changed =
       List.map(entries, ~f=j =>
-        call(List.map(entries, ~f=i => arg(i == j ? i + 1 : i)))
+        call(
+          List.map(entries, ~f=i => supplied(i, arg(i == j ? i + 1 : i))),
+        )
       );
-    let via = curried ? spelled : name ++ "@<Int>(p)";
-    let pre = curried ? pre : pre ++ fmt("let p=%s in ", group(args));
+    let (pre, via) =
+      if (curried) {
+        let vars = List.map(entries, ~f=i => fmt("p%d", i));
+        let pre =
+          List.fold2_exn(vars, args, ~init=pre, ~f=(pre, v, arg) =>
+            pre ++ fmt("let %s=(%s) in ", v, arg)
+          );
+        (pre, call(vars));
+      } else {
+        (pre ++ fmt("let p=%s in ", group(args)), name ++ "@<Int>(p)");
+      };
     (pre, direct, spelled, via, changed);
   };
 

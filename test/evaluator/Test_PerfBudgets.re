@@ -466,8 +466,8 @@ len(mk(800, Nil), 0)|},
 
 /* A list of a sum type goes to a sum type that says less and back, again and
    again. It still has its own type, so it is not gone through, also where that
-   has a tuple of one label, which a cast may lift a value into: each round builds
-   as many nodes for a long list as for a short one. */
+   has a tuple of one label. Each round builds as many nodes for a long
+   list as for a short one. */
 let there_and_back_test = () => {
   let nodes = (~n, ~rounds, decls, field, value) => {
     let (_, _, _, nodes) =

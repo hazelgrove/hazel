@@ -300,7 +300,7 @@ module PlainTests = {
   let deferral_with_label = () => {
     let f = "(fun (a=x : Int, b=y : Int) -> x)";
     alco_check(
-      f ++ "(a=_, 1)",
+      f ++ "(a=_, b=1)",
       Exp.asc(
         Grammar.DeferredAp(
           dhexp_of_uexp(parse_exp(f)),
@@ -312,7 +312,7 @@ module PlainTests = {
         |> IdTagged.fresh,
         Typ.(arrow(prod_entries([labeled("a", int())]), int())),
       ),
-      dhexp_of_uexp(parse_exp(f ++ "(a=_, 1)")),
+      dhexp_of_uexp(parse_exp(f ++ "(a=_, b=1)")),
     );
   };
 
@@ -459,7 +459,7 @@ module PlainTests = {
           Pat.(asc(var("val"), typ)),
           parens(
             tuple_entries([
-              Unlabeled(int(1)),
+              labeled("a", int(1)),
               Unlabeled(float(1.0)),
               labeled("c", bool(true)),
               labeled("b", string("a")),

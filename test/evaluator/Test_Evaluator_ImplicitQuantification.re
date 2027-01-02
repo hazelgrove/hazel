@@ -111,7 +111,7 @@ let tests = (
         ),
         (
           "1",
-          "let id : a -> a = fun x -> x in let t : (l = poly b -> b -> b) = id in t.l@<Int>(1)",
+          "let id : a -> a = fun x -> x in let t : (l = poly b -> b -> b) = (l=id) in t.l@<Int>(1)",
         ),
         (
           "(l=1)",

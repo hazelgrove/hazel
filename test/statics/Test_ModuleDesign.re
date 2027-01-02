@@ -625,8 +625,8 @@ let second_names_shown =
       Errors(["y: Expecting type Bool but got inconsistent type M.T"]),
     ),
     (
-      "a module lifted into a labeled field",
-      "module A = { type T = Bool; let x : T = true } in let z = (let (a=b) = A in b.x) in let y : Int = z in y",
+      "a module in a labeled field",
+      "module A = { type T = Bool; let x : T = true } in let z = (let (a=b) = (a=A) in b.x) in let y : Int = z in y",
       Errors(["z: Expecting type Int but got inconsistent type A.T"]),
     ),
     (
@@ -1265,44 +1265,52 @@ type R(a) = { module P : { module Q : { type F(b) = [R(a)..P..Q..F(b)]; module J
     Runs("1"),
   ),
   line(
-    "an annotated name is labeled once",
+    "a signature cannot wrap an annotated member after pattern matching",
     {|module M : { let x : (a=Int) } = { let (a=x : Int) = 1 } in M.x.a + 1|},
-    Runs("2"),
+    Errors(["x: Expecting type (a=Int) but got inconsistent type Int"]),
   ),
   line(
-    "an annotated name has the label of the signature",
+    "a signature cannot put a different name around a typed member",
     {|module M : { let x : (b=Int) } = { let (a=x : Int) = 1 } in M.x.b + 1|},
-    Runs("2"),
+    Errors(["x: Expecting type (b=Int) but got inconsistent type Int"]),
   ),
   line(
-    "an annotated name without a label gets that of the signature",
+    "a signature cannot wrap a member annotated Int",
     {|module M : { let x : (a=Int) } = { let x : Int = 1 } in M.x.a + 1|},
-    Runs("2"),
+    Errors(["x: Expecting type (a=Int) but got inconsistent type Int"]),
   ),
   line(
-    "two annotated names are labeled once each",
+    "neither annotated name acquires a wrapper",
     {|module M : { let x : (a=Int); let y : (c=Int) } = { let (a=x : Int, b=y : Int) = (1, 2) } in M.x.a + M.y.c|},
-    Runs("3"),
+    Errors([
+      "x: Expecting type (a=Int) but got inconsistent type Int",
+      "y: Expecting type (c=Int) but got inconsistent type Int",
+    ]),
   ),
   line(
-    "an annotated function is labeled once",
+    "an annotated function cannot acquire a wrapper",
     {|module M : { let f : (a=(Int -> Int)) } = { let (a=f : Int -> Int) = fun n -> n + 1 } in M.f.a(1)|},
-    Runs("2"),
+    Errors([
+      "f: Expecting type (a=(Int -> Int)) but got inconsistent type Int -> Int",
+    ]),
   ),
   line(
-    "two annotated functions are labeled once each",
+    "neither annotated function acquires a wrapper",
     {|module M : { let f : (a=(Int -> Int)); let g : (c=(Int -> Int)) } = { let (a=f : Int -> Int, b=g : Int -> Int) = (fun n -> n + 1, fun n -> n * 2) } in M.f.a(M.g.c(3))|},
-    Runs("7"),
+    Errors([
+      "f: Expecting type (a=(Int -> Int)) but got inconsistent type Int -> Int",
+      "g: Expecting type (c=(Int -> Int)) but got inconsistent type Int -> Int",
+    ]),
   ),
   line(
-    "an annotated name is without the label of the signature inside the module",
+    "the internal use of a typed member does not need a label",
     {|module M : { let x : (a=Int); let y : Int } = { let (a=x : Int) = 1; let y = x + 1 } in M.x.a + M.y|},
-    Runs("3"),
+    Errors(["x: Expecting type (a=Int) but got inconsistent type Int"]),
   ),
   line(
-    "an annotated name of another type does not fit with a label either",
+    "a different inner type also fails the signature",
     {|module M : { let x : (a=Bool) } = { let (a=x : Int) = 1 } in M.x|},
-    Errors(["Int: Expecting type Bool but got inconsistent type Int"]),
+    Errors(["x: Expecting type (a=Bool) but got inconsistent type Int"]),
   ),
   line(
     "a recursive family beside a parameter module keeps the types of its fields",

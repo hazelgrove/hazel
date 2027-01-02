@@ -238,21 +238,21 @@ module LetPatternLabels = {
     ),
     no_marks(
       "A label left goes to its place, and moves no argument given before",
-      "let f = fun (a=x, b=y, c=z) -> x in f(_, 2, _)(c=1, 3)",
+      "let f = fun (a=x, b=y, c=z) -> x in f(_, 2, _)(c=1, a=3)",
     ),
     no_marks(
       "Also written before",
-      "let f = fun (a=x, b=y, c=z) -> x in f(c=_, 2, _)(c=1, 3)",
+      "let f = fun (a=x, b=y, c=z) -> x in f(c=_, a=2, b=_)(c=1, b=3)",
     ),
     no_marks(
       "A single argument left without a label has its parameter's",
-      "let f = fun (a=x, b=y, c=z) -> x in f(c=_, 2, _)(1, b=3)",
+      "let f = fun (a=x, b=y, c=z) -> x in f(c=_, a=2, b=_)(1, 3)",
     ),
     marks(
       "Another label is unexpected",
       "let f = fun (a=x, b=y, c=z) -> x in f(_, 2, _)(d=1, 3)",
       [
-        "Missing label a; expecting labels a, c",
+        "Missing labels a, c; expecting labels a, c",
         "Unexpected label d; expecting labels a, c",
       ],
     ),
@@ -267,7 +267,7 @@ module LetPatternLabels = {
     ),
     no_marks(
       "Also if one without a label comes after the one that had it",
-      "let f = fun (a=x : Int, y : Int, c=z : Int) -> x in let g : (Int, Int) -> Int = f(c=_, 1, _) in g",
+      "let f = fun (a=x : Int, y : Int, c=z : Int) -> x in let g : (Int, Int) -> Int = f(c=_, a=1, _) in g",
     ),
     no_marks(
       "The arguments left may come in an order that no label says",
@@ -308,8 +308,8 @@ module LetPatternLabels = {
       ["Missing label b; expecting labels a, b"],
     ),
     no_marks(
-      "But it takes one where it is written",
-      "let v : ? = 2 in let f = fun (a=x : Int, b=y : Int) -> x + y in f(a=1, v)",
+      "But a tuple written without any names takes both",
+      "let v : ? = 2 in let f = fun (a=x : Int, b=y : Int) -> x + y in f(1, v)",
     ),
     /* 2782/F134 */
     marks(
@@ -405,7 +405,7 @@ module LetPatternLabels = {
       "But not another one than is written",
       "to_lvs(a=_, b=0, c=_)(1, b=2)",
       [
-        "Missing label c; expecting labels a, c",
+        "Missing labels a, c; expecting labels a, c",
         "Unexpected label b; expecting labels a, c",
       ],
     ),
@@ -742,16 +742,16 @@ module DeferredApLabels = {
     ),
     LetPatternLabels.no_marks(
       "A labeled argument finds its field",
-      f ++ "f(b=1, _)",
+      f ++ "f(b=1, a=_)",
     ),
     LetPatternLabels.marks(
       "An unexpected label is reported once",
-      f ++ "f(c=1, _)",
+      f ++ "f(c=1, a=_)",
       ["Unexpected label c; expecting labels a, b"],
     ),
     LetPatternLabels.no_marks(
       "An unknown parameter entry takes the label its type lacks",
-      "let f = fun (x : (?, b=Int)) -> 1 in f(a=1, _)",
+      "let f = fun (x : (?, b=Int)) -> 1 in f(a=1, b=_)",
     ),
     LetPatternLabels.no_marks(
       "A parameter of unknown entries takes labels",
@@ -843,13 +843,15 @@ module OpenEntries = {
       "case (a=1) | (?=y) => y end",
     ),
     /* 2782/F79 */
-    LetPatternLabels.no_marks(
-      "An unlabeled entry takes a label from behind a labeled one",
+    LetPatternLabels.marks(
+      "A named entry beside a positional one leaves a missing label",
       "(b=1, 2) : (a=Int, ?)",
+      ["Missing label a; expecting label a"],
     ),
-    LetPatternLabels.no_marks(
-      "An unknown entry leaves the unlabeled one to the label",
+    LetPatternLabels.marks(
+      "A named entry beside an unknown type still counts",
       "(2, b=1) : (?, a=Int)",
+      ["Missing label a; expecting label a"],
     ),
     /* 2782/F89 */
     LetPatternLabels.no_marks(
@@ -944,7 +946,7 @@ module InferredLabels = {
   let tests = [
     inferred_label_of_one(
       "An unlabeled entry takes the field's label",
-      "(1, b=2) : (a=Int, b=Int)",
+      "(1, 2) : (a=Int, b=Int)",
       Some("a"),
     ),
     inferred_label_of_one(
@@ -959,9 +961,9 @@ module InferredLabels = {
     ),
     /* Matched by position, an unexpected label set aside */
     inferred_label_of_one(
-      "An unlabeled entry matched by position takes the field's label",
+      "An unexpected label also blocks inference",
       "(c=2, 1) : (Int, b=Int)",
-      Some("b"),
+      None,
     ),
     inferred_label_of_one(
       "An entry written with _ matched by position takes no label",
@@ -1445,7 +1447,7 @@ let tests = (
     ),
     fully_consistent_typecheck(
       "nested different singleton labeled arguments",
-      {|let v = (b=?) in let x : (a=b=c=?) = v in x|},
+      {|let v = (b=c=?) in let x : (a=b=c=?) = (a=v) in x|},
       Some(
         prod_entries([
           labeled(
@@ -1517,43 +1519,14 @@ let tests = (
       {|let x : (a=(Int, Int)) -> Int = fun (b, c) -> b in x((1, 2))|},
       Some(int()),
     ),
-    test_case("Unknown label in last position", `Quick, () => {
-      annotated_tree_test(
-        {|(1, 1.2, z="hello") : (a=Int, b=Float, String)|},
-        prod_entries([
-          labeled("a", int()),
-          labeled("b", float()),
-          Unlabeled(string()),
-        ]),
-        FIError.(
-          Exp.(
-            asc(
-              parens(
-                tuple_entries([
-                  Unlabeled(int(1)),
-                  Unlabeled(float(1.2)),
-                  labeled(
-                    ~label_ann=
-                      Some(Marks([InvalidLabel("z", ["a", "b"])])),
-                    "z",
-                    string("hello"),
-                  ),
-                ]),
-              ),
-              Typ.(
-                parens(
-                  prod_entries([
-                    labeled("a", int()),
-                    labeled("b", float()),
-                    Unlabeled(string()),
-                  ]),
-                )
-              ),
-            )
-          )
-        ),
-      )
-    }),
+    LetPatternLabels.marks(
+      "Unknown label in last position",
+      {|(1, 2, z=3) : (a=Int, b=Int, Int)|},
+      [
+        "Missing labels a, b; expecting labels a, b",
+        "Unexpected label z; expecting labels a, b",
+      ],
+    ),
     test_case(
       "Duplicate label synthesis",
       `Quick,

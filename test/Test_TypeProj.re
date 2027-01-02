@@ -949,7 +949,7 @@ let tests = (
     ),
     shows(
       ~show_implicit_quantifiers=false,
-      "let q : a -> ? = ? in type a = Int in let t : (f=Int -> (poly a' -> a')) = q in t",
+      "let q : a -> ? = ? in type a = Int in type a' = Bool in let t : (f=Int -> (poly a' -> a')) = (f=q) in t",
       "⇒a'' -> ?",
     ),
     test_case(

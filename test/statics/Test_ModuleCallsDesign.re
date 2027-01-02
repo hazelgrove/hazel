@@ -1234,6 +1234,21 @@ let call_paths = {
       true,
     ),
     check(
+      "a literal in a path gets the one field written on the parameter",
+      "module G(a=x:Int):S=f@<Int>(A) in let t:G(1).T=G(a=1).v in G(1).read(t)",
+      true,
+    ),
+    check(
+      "a module name in a path needs its own field",
+      "module G(a=x:Arg):S=f@<Int>(x) in let t:G(A).T=G(a=A).v in 0",
+      false,
+    ),
+    check(
+      "a partially labeled tuple argument does not infer a missing field",
+      "module B2={let n=1} in module G(x:Arg):S=f@<Int>(x) in let _:G(A).T=G(((b=B2,A):(a=Arg,b=Arg)).a).v in 0",
+      false,
+    ),
+    check(
       "the labeled entries of a tuple parameter are that argument",
       "module G(a=x:Arg,b=y:Arg):S=f@<Int>(x) in fun (p:(a=Arg,b=Arg)) -> let t:G(p.a,p.b).T=G(p).v in G(b=p.b,a=p.a).read(t)",
       true,
@@ -1379,7 +1394,8 @@ let projected_arguments = {
       (pair, "x=p,y=q", "(a=(y=q,x=p),b=p).a", wrong_pair),
       (pair, "x=p,y=q", "(a=(x=p,y=q),b=p).a", []),
       (modules, "A", "((a=A,b=B2):(a=Arg,b=Arg)).a", []),
-      (modules, "A", "((b=B2,A):(a=Arg,b=Arg)).a", []),
+      (modules, "A", "((A,B2):(a=Arg,b=Arg)).a", []),
+      (modules, "A", "((b=B2,a=A):(a=Arg,b=Arg)).a", []),
       (modules, "A", "(((a=A,b=B2):(a=Arg,b=Arg)):(a=Arg,b=Arg)).a", []),
     ],
     ~f=((setup, x, e, errors)) =>

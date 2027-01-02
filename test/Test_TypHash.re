@@ -314,15 +314,19 @@ let family = arg => {
    name tables turn over, including at cast sites. */
 let same_after_release = steps => {
   let site = Sig.fresh(EmptyHole);
-  let copy = () =>
+  let live =
     arrow(
       QCheck_Util.shared_typ(steps),
       t(Sig(Closed(ClosedSig.of_items([site])))),
     );
-  let live = copy();
   let keys = ty => (hash(ty), Option.value_exn(Typ.hash_for_cast(ty)));
   ignore(keys(live));
-  () => Poly.equal(keys(live), keys(copy()));
+  /* Typ.all_ids_temp allocates fresh nodes while keeping label and signature
+     hole sites, matching how elaboration copies a type across casts. */
+  () => {
+    let fresh = Typ.all_ids_temp(live);
+    !phys_equal(live, fresh) && Poly.equal(keys(live), keys(fresh));
+  };
 };
 
 /* Share one release across a batch of types. */
@@ -455,26 +459,39 @@ let tests = (
       },
     ),
     test_case(
-      "a label hole differs from a named label in consistent_by_hash and its direct oracle",
+      "cast comparisons distinguish a label hole from another site and a name",
       `Quick,
       () => {
         let named = prod([labeled("a", ty_int())]);
-        let hole =
+        let at_hole = () =>
           prod([
             Grammar.Labeled(
               IdTagged.IdTag.fresh(),
-              Label.temp(EmptyHole),
+              IdTagged.FreshGrammar.Label.empty_hole(),
               ty_int(),
             ),
           ]);
+        let hole = at_hole();
+        let another = at_hole();
+        let copy = Typ.all_ids_temp(hole);
         List.iter(
-          [(named, hole), (hole, named), (hole, hole)], ~f=((a, b)) =>
-          check(
-            bool,
-            Typ.pretty_print(a) ++ " and " ++ Typ.pretty_print(b),
-            consistent_directly(a, b),
-            Ascriptions.consistent_by_hash(a, b),
-          )
+          [
+            (named, hole, false),
+            (hole, named, false),
+            (hole, copy, true),
+            (hole, another, false),
+            (another, hole, false),
+            (another, another, true),
+          ],
+          ~f=((a, b, expected)) => {
+            check(bool, "direct", expected, consistent_directly(a, b));
+            check(
+              bool,
+              "cached",
+              expected,
+              Ascriptions.consistent_by_hash(a, b),
+            );
+          },
         );
       },
     ),

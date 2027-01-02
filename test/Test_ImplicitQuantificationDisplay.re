@@ -1032,8 +1032,8 @@ let g : b -> a -> ? = f in g|},
         /* The variables of the two types are told apart. */
         check(
           string,
-          "beside the type it is lifted to",
-          ": a ' -> a ' ; needs a type argument, e.g. id@<a> lifted to ( f = a -> a ) after automatically added label f",
+          "beside the expected tuple type",
+          ": a ' -> a ' inconsistent with expected type ( f = a -> a )",
           words(
             message(
               id
@@ -1044,8 +1044,8 @@ let g : b -> a -> ? = f in g|},
         );
         check(
           string,
-          "beside the type it is lifted to, which binds a name of its own",
-          ": a '' -> ? ; needs a type argument, e.g. k@<Int> lifted to ( f = Int -> ( poly a' -> a' ) ) after automatically added label f",
+          "beside the expected tuple type, which binds a name of its own",
+          ": a '' -> ? inconsistent with expected type ( f = Int -> ( poly a' -> a' ) )",
           words(
             message(
               "let k : a -> ? = ? in type a = Int in let t : (f=Int -> (poly a' -> a')) = k in t",
@@ -1062,11 +1062,6 @@ let g : b -> a -> ? = f in g|},
         List.iter(
           [
             (
-              id ++ "let t : (f=Int -> Int) = id in t",
-              is_var("id"),
-              ": a -> a ; needs a type argument, e.g. id@<Int> lifted to ( f = Int -> Int )",
-            ),
-            (
               "let g : (f=a -> a) = 1 in g",
               is_lifted,
               ": Int inconsistent with expected type a -> a lifted to ( f = a -> a )",
@@ -1077,9 +1072,9 @@ let g : b -> a -> ? = f in g|},
               ": ( Int , Bool ) inconsistent with expected type ( Int , Int ) lifted to ( f = ( Int , Int ) )",
             ),
             (
-              "let p : (Int, Int, Int) = ? in let y : (f=(Int, Int)) = p in y",
+              "let y : (f=(Int, Int)) = (1, 2, 3) in y",
               is_lifted,
-              "Expecting a tuple of 2 elements but got 3 elements lifted to ( f = ( Int , Int ) )",
+              ": ( Int , Int , Int ) inconsistent with expected type ( Int , Int ) lifted to ( f = ( Int , Int ) )",
             ),
           ],
           ~f=((src, f, expected)) =>

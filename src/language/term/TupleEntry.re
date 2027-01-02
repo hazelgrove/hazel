@@ -80,8 +80,27 @@ let claim = (~unwritten: 'e => claim, entry: t('e)): claim =>
 let term_claim = (entry: t('e)): claim =>
   claim(~unwritten=_ => Open, entry);
 
-let value_claim = (entry: t('e)): claim =>
-  claim(~unwritten=_ => Closed, entry);
+/* A literal's entries after setting aside repeated labels. An atom or
+   other single expression written as the field has no entries of its own. */
+type source('e) =
+  | Literal(list(t('e)))
+  | Typed;
+
+let has_named_entry = entries =>
+  List.exists(entries, ~f=entry => Option.is_some(known_label_name(entry)));
+
+let may_add_labels =
+  fun
+  /* The written slot may turn out to be the requested singleton
+     itself. It is too early to wrap it in another one. */
+  | Literal([entry]) when label_unknown(entry) => false
+  | Literal(entries) => !has_named_entry(entries)
+  | Typed => false;
+
+let claim_at = source =>
+  may_add_labels(source) ? term_claim : claim(~unwritten=_ => Closed);
+
+let value_claim = entry => claim_at(Typed, entry);
 
 /* The provenance of an unlabeled product entry's type if it is unknown,
    seen through projectors. Parentheses are not seen through: a
@@ -319,7 +338,9 @@ let line_up_all =
     shared_holes
     && (
       switch (c1, c2) {
-      | (Written(_, l1), Written(_, l2)) => Label.equal(l1, l2)
+      | (Written(_, l1), Written(_, l2)) =>
+        Label.equal(l1, l2)
+        && Id.equal(IdTagged.hole_site(l1), IdTagged.hole_site(l2))
       | (Open | Closed | Written(_), _) => false
       }
     );
@@ -576,7 +597,11 @@ let in_order_of_names =
 
 let cast_order = (~place, ~entry, places, entries) =>
   switch (
-    line_up_all(List.map(places, ~f=place), List.map(entries, ~f=entry))
+    line_up_all(
+      ~shared_holes=true,
+      List.map(places, ~f=place),
+      List.map(entries, ~f=entry),
+    )
   ) {
   | Fit(_) => Some(entries)
   | MayFit(_) => None
@@ -600,10 +625,24 @@ let combined_type_entry = (slot, left, right, ty) =>
   with_slot(slot, ty)
   |> close_type_if(type_is_closed(left) || type_is_closed(right));
 
-let inferred_label = (name, entry: t('e)): option(LabeledTuple.label) =>
+/* A signature can leave the label of a pattern variable open
+   (ModuleHelpers). No hole was written for that slot. */
+let implicit_label = (entry: t('e)) =>
   switch (entry) {
-  | Unlabeled(_) => Some(name)
-  | Labeled(_) => None
+  | Labeled(_, { term: EmptyHole, _ } as l, _) =>
+    Id.is_implicit(IdTagged.hole_site(l))
+  | Labeled(_)
+  | Unlabeled(_) => false
+  };
+
+let inferred_label = (field: t('ty), entry: t('e)): option(Label.t) =>
+  switch (field, entry) {
+  | (Labeled(_, { term: Label(_) | EmptyHole, _ } as l, _), Unlabeled(_))
+      when !implicit_label(field) =>
+    Some(Label.for_type(l))
+  | (Labeled(_) | Unlabeled(_), Labeled(_))
+  | (Unlabeled(_), Unlabeled(_))
+  | (Labeled(_), Unlabeled(_)) => None
   };
 
 /* known_label_name in the shape LabeledTuple's helpers take */
@@ -615,9 +654,27 @@ let get_label = (entry: t('e)): option((LabeledTuple.label, t('e))) =>
 let labeled = (name: LabeledTuple.label, v: 'e): t('e) =>
   Labeled(
     IdTagged.IdTag.fresh(),
-    IdTagged.fresh(Grammar.Label(name): TermBase.label_term),
+    IdTagged.fresh(Grammar.Label(name): Label.term),
     v,
   );
+
+/* A label inferred from a hole has a fresh occurrence, but is filled at
+   the written hole, just like a label copied by Exp.replace_all_ids. */
+let labeled_with = (label: Label.t, v: 'e): t('e) => {
+  let l =
+    switch (label.term) {
+    | EmptyHole =>
+      IdTagged.mk_internal(
+        [Id.mk_implicit(), IdTagged.hole_site(label)],
+        label.term,
+      )
+    | Label(_)
+    | Invalid(_)
+    | MultiHole(_)
+    | ExplicitNonlabel => IdTagged.fresh(label.term)
+    };
+  Labeled(IdTagged.IdTag.fresh(), l, v);
+};
 
 let find = (name: LabeledTuple.label, entries: list(t('e))): option('e) =>
   LabeledTuple.find_label(get_label, entries, name) |> Option.map(~f=value);
@@ -668,10 +725,10 @@ let unlabeled_value = (entry: t('e)): option('e) =>
 
 /* Inference may label a plain entry, but never overwrites a written label,
    including a hole or an explicit non-label. */
-let with_inferred_label = (name, entry: t('e)): t('e) =>
-  switch (entry) {
-  | Unlabeled(v) => labeled(name, v)
-  | Labeled(_) => entry
+let with_inferred_label = (field, entry) =>
+  switch (inferred_label(field, entry)) {
+  | Some(l) => labeled_with(l, value(entry))
+  | None => entry
   };
 
 /* Keep whole entries: an unknown label is not an absent label. */

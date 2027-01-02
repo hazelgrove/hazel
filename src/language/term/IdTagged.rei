@@ -116,6 +116,9 @@ let own_ids: list(Util.Id.t) => list(Util.Id.t);
 let place: t('a) => option(Util.Id.t);
 /* The same for a node of which only the id is left. */
 let place_of_id: Util.Id.t => option(Util.Id.t);
+/* The place that determines a label or signature hole's filling,
+   or its own id when there is no such place. */
+let hole_site: t('a) => Util.Id.t;
 let replace_temp: t('a) => t('a);
 
 /* Whether a term has the temporary id, so is nowhere in the program. */

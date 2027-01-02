@@ -785,13 +785,17 @@ let nested_cases =
         i,
       )
     ),
-    /* Where a type with one labeled field is expected, the type of what is
-       there is asked for first. */
+    /* Where a type with one labeled field is expected, only the literal pair
+       below can acquire the label. A variable, projection or call has its
+       own type. Check the same bound on the work of diagnosing these. */
   ]
   @ List.map(
-      ~f=((what, level)) => nested_recursive_lets(~depth=20, what, level),
+      ~f=
+        ((well_typed, what, level)) =>
+          nested_recursive_lets(~well_typed, ~depth=20, what, level),
       [
         (
+          false,
           "functions annotated to return a labeled tuple",
           (i, inner) =>
             Printf.sprintf(
@@ -802,6 +806,7 @@ let nested_cases =
             ),
         ),
         (
+          false,
           "functions with a labeled tuple as return type",
           (i, inner) =>
             Printf.sprintf(
@@ -812,6 +817,7 @@ let nested_cases =
             ),
         ),
         (
+          true,
           "lets annotated with a labeled tuple that is unknown in part",
           (i, inner) =>
             Printf.sprintf(
@@ -822,15 +828,18 @@ let nested_cases =
             ),
         ),
         (
+          false,
           "lets annotated with a labeled tuple",
           (i, inner) =>
             Printf.sprintf("let y%d : (a=Int) = (%s) in y%d.a", i, inner, i),
         ),
         (
+          false,
           "arguments for a labeled parameter",
           (_, inner) => Printf.sprintf("(? : (a=Int) -> Int)(%s)", inner),
         ),
         (
+          false,
           "ascriptions to a labeled tuple",
           (_, inner) => Printf.sprintf("((%s) : (a=Int)).a", inner),
         ),

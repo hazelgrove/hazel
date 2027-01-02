@@ -383,11 +383,7 @@ and signature = (scope, ty, items): form => {
         List.filter(items, ~f=Sig.is_hole)
         |> List.map(~f=(item: Sig.t) =>
              {
-               site:
-                 Option.value(
-                   IdTagged.place(item),
-                   ~default=Sig.rep_id(item),
-                 ),
+               site: IdTagged.hole_site(item),
                is_whole: Sig.is_whole_hole(item),
                mentions:
                  Option.value_map(

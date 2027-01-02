@@ -52,7 +52,9 @@ let status = (l: t): status =>
 let for_type = (l: t): t =>
   switch (l.term) {
   | (Label(_) | ExplicitNonlabel) as term => temp(term)
-  | EmptyHole
+  /* The same hole may appear again in the type inferred for a
+     literal. Keep its site so a cast can tell it from another hole. */
+  | EmptyHole => IdTagged.mk_internal(ids(l), l.term)
   | Invalid(_)
   | MultiHole(_) => temp(EmptyHole)
   };

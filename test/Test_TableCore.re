@@ -124,7 +124,7 @@ let tests = (
       },
     ),
     test_case(
-      "Mixed labels: some explicit, some auto",
+      "A partially named row lacks the other headers",
       `Quick,
       () => {
         let exp =
@@ -132,7 +132,12 @@ let tests = (
             {|type Row = (a=Int, b=String, c=Bool) in
               let t : [Row] = [(b="hi", 1, true)] in t|},
           );
-        assert_table_headers("mixed labels resolved", ["a", "b", "c"], exp);
+        check(
+          bool,
+          "not a table",
+          true,
+          Option.is_none(TableCore.parse_table(exp)),
+        );
       },
     ),
     test_case(

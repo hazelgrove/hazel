@@ -1393,14 +1393,30 @@ let list_label_hole_cast_test =
     () =>
     List.iter(
       [
+        /* Two separately written label holes do not refine for good, so a
+           typed list keeps the cast on the whole list (as for mismatched
+           labels in Test_Ascriptions); an untyped list hands it to its
+           elements, and weakening drops it in both evaluator and stepper. */
         (
           "let f1 : (a -> (a -> a)) = fun js -> fun x3 : (a) -> x3 in f1@<[(a=ALFAExp, ?=String)]>([])([(a=of_alfa_exp 2 + 1 end, ?=\"s\")])",
-          "[(a=of_alfa_exp 2 + 1 end, ?=\"s\"):(a=ALFAExp, ?=String)]",
+          "[(a=of_alfa_exp 2 + 1 end, ?=\"s\")]:[(a=ALFAExp, ?=String)]",
         ),
-        ("let x : [(?=Int)] = ([(?=1)] : ?) in x", "[(?=1):(?=Int)]"),
+        ("let x : [(?=Int)] = ([(?=1)] : ?) in x", "[(?=1)]:[(?=Int)]"),
         (
           "let x : [(a=?, ?=Int)] = ([(a=1, ?=2)] : ?) in x",
-          "[(a=1, ?=2):(a=Int, ?=Int)]",
+          "[(a=1, ?=2)]:[(a=?, ?=Int)]",
+        ),
+        ("let x : [(?=Int)] = ([((?=1) : ?)] : ?) in x", "[(?=1):(?=Int)]"),
+        ("let x : [?] = ([(?=1)] : ?) in x", "[(?=1)]"),
+        ("let x : [?] = ([(?=1), (?=2)] : ?) in x", "[(?=1), (?=2)]"),
+        ("let x : [(a=Int, ?)] = ([(a=1, ?=2)] : ?) in x", "[(a=1, ?=2)]"),
+        (
+          "let y : ? = 1 in let xs = [(a=y, ?=2)] in (xs : ?) : [(a=Int, ?)]",
+          "[(a=1, ?=2)]",
+        ),
+        (
+          "type H = (?=Int) in let xs : [H] = [((a=1) : ?)] in (xs : ?) : [H]",
+          "[(a=1):(?=Int)]",
         ),
       ],
       ~f=((src, expected)) => {

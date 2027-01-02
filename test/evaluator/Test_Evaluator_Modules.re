@@ -251,14 +251,6 @@ let test_module_of_one_value =
         "1",
         {|let x : (a={ let y : Int }, b=Int) = ({ let y = 1 }, 2) in x.a.y|},
       );
-      parse_and_evaluate_test(
-        "(m={ let x = 1 })",
-        {|(({ let x = 1 } : ?) : (m = { let x : Int }))|},
-      );
-      parse_and_evaluate_test(
-        "1",
-        {|let f = fun (m = x : { let a : Int }) -> x.a in let g : ? = f in g({ let a = 1 })|},
-      );
     },
   );
 
@@ -858,6 +850,14 @@ let test_casts_through_unknown =
   casts_through_unknown(
     "A module cast through ? waits where it does not fit its signature",
     [
+      (
+        "{ let x = 1 }:(m={ let x:Int })",
+        {|(({ let x = 1 } : ?) : (m = { let x : Int }))|},
+      ),
+      (
+        "(fun (m=x:{ let a:Int }):(m={ let a:Int }) -> x.a)({ let a = 1 }:(m={ let a:Int }))",
+        {|let f = fun (m = x : { let a : Int }) -> x.a in let g : ? = f in g({ let a = 1 })|},
+      ),
       /* As this does. */
       ("(x=1):(x=Int, y=Int)", {|(((x = 1) : ?) : (x = Int, y = Int))|}),
       (
@@ -999,7 +999,7 @@ let test_members_cast_through_unknown =
         {|let m:{let x:Int;let y:Int}={let x=1;module ?={}} in let n:{let x:Int}=m in n.x|},
       ),
       (
-        "(a=1)",
+        "1:(a=Int)",
         {|let m:{let x:?;let y:Int}={let x=1;let ?=0} in (m:{let x:(a=Int)}).x|},
       ),
       (
@@ -1035,7 +1035,7 @@ let test_members_cast_through_unknown =
         "({ let x = 1; let ? = 0 }:{ ? }:{ let x:Int }).x",
         {|let m:{let x:Int}=({let x=1;let ?=0}:?) in m.x|},
       ),
-      ("(a=1)", {|let m:{let x:(a=Int)}={let x=(1:?); let ?=0} in m.x|}),
+      ("1:(a=Int)", {|let m:{let x:(a=Int)}={let x=(1:?); let ?=0} in m.x|}),
       (
         "6",
         {|let z=4 in let m:{let x:Int -> Int}={let x=fun w -> w+z; let ?=0} in m.x(2)|},
@@ -1086,15 +1086,17 @@ let test_ascribed_through_unknown =
         "({ let x = 1; ? }:{ ? }).x",
         {|type A=+K({let x:Int;?}) in (fun K(m:?) -> m.x)(K({let x=1;?}))|},
       ),
-      /* A guard can leave the field's module waiting even though
-         its enclosing singleton has a known shape. */
-      ("1", {|(({ ?; let x = 1 } : ?) : (a = { let x : Int })).a.x|}),
+      /* A cast cannot put a label around a module under a guard. */
       (
-        "1",
+        "({ ?; let x = 1 }:{ ? }:(a={ let x:Int })).a.x",
+        {|(({ ?; let x = 1 } : ?) : (a = { let x : Int })).a.x|},
+      ),
+      (
+        "({ ?; let x = 1 }:{ let x:Int; ? }:(a={ let x:Int })).a.x",
         {|(({ ?; let x = 1 } : {let x:Int; ?}) : (a = { let x : Int })).a.x|},
       ),
       (
-        "({ let x = 1; ? }:{ ? }:{ let x:Int }).x",
+        "({ let x = 1; ? }:{ ? }:(a={ let x:Int })).a.x",
         {|(({ let x = 1; ? } : ?) : (a = { let x : Int })).a.x|},
       ),
       /* A member keeps its cast, as an entry does. */

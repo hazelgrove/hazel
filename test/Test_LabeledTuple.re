@@ -85,12 +85,17 @@ let each_pair =
 let written = String.concat(~sep=", ");
 
 let line_up_all =
-    (~shared_holes=?, places: list(string), entries: list(string)) =>
-  TupleEntry.line_up_all(
-    ~shared_holes?,
-    List.map(places, ~f=place),
-    List.map(entries, ~f=entry),
-  );
+    (~shared_holes=false, places: list(string), entries: list(string)) => {
+  let ps = List.map(places, ~f=place);
+  /* A shared hole is a copy of one site. The independent case
+     draws two different sites, even at the same tuple position. */
+  let es =
+    List.map2_exn(List.zip_exn(places, entries), ps, ~f=((p, e), site) =>
+      shared_holes && String.equal(p, "?") && String.equal(e, "?")
+        ? site : entry(e)
+    );
+  TupleEntry.line_up_all(~shared_holes, ps, es);
+};
 let may_fit = (places, entries) =>
   switch (line_up_all(places, entries)) {
   | Fit(_)
@@ -627,9 +632,39 @@ let laws_of_small_tuples =
       ]
     );
 
+/* Dropping _= in a value preserves the fit against every kind of slot,
+   regardless of what expression fills the field. */
+let same_fit_after_dropping = () => {
+  let field =
+    F.Exp.labeled'(F.Label.explicit_non_label(), F.Exp.empty_hole());
+  let dropped =
+    TupleEntry.drop_explicit_nonlabel([field, Unlabeled(F.Exp.int(2))])
+    |> List.hd_exn;
+  check(
+    bool,
+    "the marker was dropped",
+    false,
+    TupleEntry.is_explicit_nonlabel(dropped),
+  );
+  let fit = (against, e) =>
+    switch (TupleEntry.line_up(against, TupleEntry.value_claim(e))) {
+    | Agree(_) => "agrees"
+    | Differ => "differs"
+    | NotKnownYet(_) => "waits"
+    };
+  List.iter(labels, ~f=l =>
+    check(string, l, fit(place(l), field), fit(place(l), dropped))
+  );
+};
+
 let tests = (
   "LabeledTuple",
   [
+    test_case(
+      "A value has no open slot after dropping _=",
+      `Quick,
+      same_fit_after_dropping,
+    ),
     test_arrange("Singleton unlabeled", [""], [""], [1]),
     test_arrange("Singleton labeled", ["a"], ["a"], [1]),
     test_arrange(

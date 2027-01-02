@@ -23,8 +23,6 @@ type pat_expectation =
     ty: Typ.t,
     names: list(Var.t),
   };
-/* The names of a pattern that have a type written on them. */
-let annotated_names: Pat.t => list(Var.t);
 let expected_pat_type:
   (~ctx: Ctx.t, list(Sig.member), Pat.t) => option(pat_expectation);
 

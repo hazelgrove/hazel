@@ -1468,7 +1468,12 @@ let rec parts_of = (~casts, head: head): (string, list(child)) =>
         | Named(name) => quoted(name)
         | NoLabel => ","
         /* When it runs, one that is written at one place is one label. */
-        | UnknownLabel => casts ? "=" ++ quoted(Label.show(l)) : "="
+        | UnknownLabel =>
+          casts
+            ? "="
+              ++ quoted(Label.show(Label.temp(l.term)))
+              ++ quoted(Id.to_string(IdTagged.hole_site(l)))
+            : "="
         }
       };
     (

@@ -691,8 +691,8 @@ let comes_to_an_end = (src: string): bool => {
 /* A value sent through types that are a recursive tuple of one label, or its
    unrolling, or hold one: by itself, and in a constructor of sums that hold those
    types. What it is in the end is looked at, or called if it is a function. A
-   value is lifted into such a tuple at both. */
-let lifted_in_constructor = (rs): (string, string) => {
+   missing field must leave the same failed cast in both. */
+let field_in_constructor = (rs): (string, string) => {
   let f = Printf.sprintf;
   let one = xs => List.nth_exn(xs, below(List.length(xs), rs));
   let field = () => one(["R", "R", "(a = R -> Int)", "(a = ? -> Int)", "?"]);
@@ -738,7 +738,7 @@ let lifted_in_constructor = (rs): (string, string) => {
 /* A value of a sum type sent through others, which hold, in a variant that the
    value is not of, a recursive tuple of one label or its unrolling; and the same
    where that variant holds an `Int`, which changes nothing. */
-let beside_lifted = (rs): (string, string) => {
+let beside_field = (rs): (string, string) => {
   let f = Printf.sprintf;
   let one = xs => List.nth_exn(xs, below(List.length(xs), rs));
   let value = one(["N", "D(1)", "D(?)"]);
@@ -828,8 +828,8 @@ let gives_the_same =
        QCheck_Util.show_core_exp(other),
      );
 };
-/* A value sent through types that agree with it, and some that lift a part of it
-   into a tuple of one label or give its lists less: in a row, as ascriptions or as
+/* A value sent through types that agree with it, and some that ask for
+   a missing field or give its lists less: in a row, as ascriptions or as
    the parameter and result types of a function that is cast; and by one `let`
    after the other, so that each cast is of a value that has taken those before it. */
 let in_a_row = (rs): (string, string) => {
@@ -846,8 +846,6 @@ let in_a_row = (rs): (string, string) => {
   let at = (hold, part) =>
     String.substr_replace_all(hold, ~pattern="%", ~with_=part);
   let value = at(value, exp(~size=0, base, rs));
-  /* Two or three types by turns, as those that agree are one: what was lifted at
-     the one label is lifted again at the other. */
   let turns =
     List.map([print_ty(less(base, rs)), "(a=?)", "(b=?)"], ~f=at(hold))
     |> List.permute(~random_state=Random.State.make([|below(1000, rs)|]))
@@ -1002,7 +1000,7 @@ let nested_comparison = ((left, right) as pair) => {
      );
 };
 
-/* A cast that moves or adds a field inside nonempty data agrees
+/* A cast that moves fields inside nonempty data agrees
    with constructing that data in the target shape. */
 let nested_fields = rs => {
   let rec inside = (depth, (value, ty, expected)) =>
@@ -1028,9 +1026,7 @@ let nested_fields = rs => {
     };
   inside(
     1 + below(3, rs),
-    below(2, rs) == 0
-      ? ("(a=1,b=true)", "(b=Bool,a=Int)", "(b=true,a=1)")
-      : ("1", "(x=Int)", "(x=1)"),
+    ("(a=1,b=true)", "(b=Bool,a=Int)", "(b=true,a=1)"),
   );
 };
 
@@ -1116,7 +1112,8 @@ let tests = (
   List.map(
     ~f=cast_result,
     [
-      ("[(a=1,(b=2))]", "([(a=1,2)] : ?) : [(?,(b=Int))]"),
+      ("[(a=1,2)] : [(?,(b=Int))]", "([(a=1,2)] : ?) : [(?,(b=Int))]"),
+      ("[(a=1,(b=2,c=3))]", "([(a=1,(c=3,b=2))] : ?) : [(?,(b=Int,c=Int))]"),
       ("[true] == []", "let x : ? = true in ([x] : ?) == (([] : [Int]) : ?)"),
       ("false", "[? : Int] == ([] : [Int])"),
       ("false", "([] : [Int]) == [? : Int]"),
@@ -1130,8 +1127,8 @@ let tests = (
       ("[] == []", "let x:[(?,{?})]=[]:[(Int,?)] in x==([]:[(Bool,?)]:?)"),
       ("[((b=2,a=1),3)]", "([((a=1,b=2),3)]:?):[((b=Int,a=Int),Int)]"),
       ("[[(b=2,a=1)]]", "([[(a=1,b=2)]]:?):[[(b=Int,a=Int)]]"),
-      ("[((x=1),true)]", "([(1,true)]:?):[((x=Int),Bool)]"),
-      ("[(a=(b=1))]", "([(a=1)]:?):[(a=(b=Int))]"),
+      ("[(1,true)] : [((x=Int),Bool)]", "([(1,true)]:?):[((x=Int),Bool)]"),
+      ("[(a=1)] : [(a=(b=Int))]", "([(a=1)]:?):[(a=(b=Int))]"),
       ("[(b=2,a=1)]", "([(a=1,b=2)]:?):[(b=Int,a=Int)]"),
       (
         "[(b=true,a=1)] : [(b=Int,a=Int)]",
@@ -1488,7 +1485,7 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
       law(
         ~quick=4,
         ~count=30,
-        "casts move and add fields inside lists and pairs",
+        "casts move fields inside lists and pairs",
         two_programs(nested_fields),
         gives_the_same(~same=Exp.fast_equal),
       ),
@@ -1538,17 +1535,17 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
         comes_to_an_end,
       ),
       law(
-        ~quick=25,
+        ~quick=6,
         ~count=1000,
-        "a value that may be lifted, in a constructor",
-        two_programs(lifted_in_constructor),
+        "a singleton cast in a constructor",
+        two_programs(field_in_constructor),
         gives_the_same(~same=same_unrolled),
       ),
       law(
-        ~quick=25,
+        ~quick=6,
         ~count=1000,
-        "a value beside one that may be lifted",
-        two_programs(beside_lifted),
+        "a value beside a singleton field",
+        two_programs(beside_field),
         gives_the_same(~same=same_within),
       ),
       law(

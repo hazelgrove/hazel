@@ -267,17 +267,17 @@ let runs_in_labeled_pair = (name, binder) =>
     "let p : (a=Int, b=Int) = fix " ++ binder ++ " -> (a=1, b=2) in p.a + p.b",
   );
 
-/* Labels that are marked or empty are left out wherever `?` is expected of the
-   tuple they are in, so the fix has the value of its body as it is written. */
+/* Marked labels are ignored. An empty label in an open position can
+   still be filled, and has to remain a hole in the result. */
 let runs_where_open =
   List.cartesian_product(
     [
-      ("a repeated label", "(a=x, a=y)"),
-      ("a malformed label", "(1=x, y)"),
-      ("an empty label", "(?=x, y)"),
-      ("only malformed labels", "(1=x, 1=y)"),
-      ("only empty labels", "(?=x, ?=y)"),
-      ("a repeated label and a type", "(a=x : Int, a=y)"),
+      ("a repeated label", "(a=x, a=y)", "(1, 2)"),
+      ("a malformed label", "(1=x, y)", "(1, 2)"),
+      ("an empty label", "(?=x, y)", "(?=1, 2)"),
+      ("only malformed labels", "(1=x, 1=y)", "(1, 2)"),
+      ("only empty labels", "(?=x, ?=y)", "(?=1, ?=2)"),
+      ("a repeated label and a type", "(a=x : Int, a=y)", "(1, 2)"),
     ],
     [
       ("where nothing is expected", (b => b, e => "fix " ++ e)),
@@ -305,10 +305,11 @@ let runs_where_open =
       ),
     ],
   )
-  |> List.map(~f=(((label, entries), (place, (within, program)))) =>
+  |> List.map(
+       ~f=(((label, entries, expected), (place, (within, program)))) =>
        runs(
          label ++ " " ++ place,
-         within("(1, 2)"),
+         within(expected),
          program(within(entries) ++ " -> " ++ within("(1, 2)")),
        )
      );
@@ -400,8 +401,8 @@ let tests = (
     ),
     runs(
       "an empty label where the expected type is open",
-      "3",
-      "let p : (?, Int) = fix (?=x, y) -> (1, 2) in let (u, v) = p in u + v",
+      "(?=1, 2)",
+      "let p : (?, Int) = fix (?=x, y) -> (1, 2) in p",
     ),
     runs(
       "a good label beside repeated ones, where nothing is expected",

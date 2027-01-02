@@ -1081,11 +1081,10 @@ let rec refined_by_binder =
       )
     | Unlabeled(_) => false
     };
-  /* `ty`, an entry of a tuple type, refined by the binder's entry there. Only
-     a name that is not marked says what the label is: any other label is left
-     out, though ty may be open and so would take it. Where it is only a guess
-     that this is the entry's place, its form says nothing, but a type written on
-     it does. */
+  /* `ty`, an entry of a tuple type, refined by the binder's entry there. An
+     unmarked name or a hole refines an open position. A hole can still
+     be filled with a name, so a literal there must keep the slot.
+     Where the position is a guess, only a written type refines it. */
   let entry =
       (~is_guess, ty: TupleEntry.t(Typ.t), p: TupleEntry.t(Pat.t))
       : TupleEntry.t(Typ.t) =>
@@ -1094,11 +1093,12 @@ let rec refined_by_binder =
     } else {
       let refined = go(TupleEntry.value(ty), TupleEntry.value(p));
       let claim: TupleEntry.claim =
-        switch (TupleEntry.known_label_name(p)) {
-        | Some(name) when !label_is_marked(p) =>
-          Written(IdTagged.IdTag.temp(), Label.temp(Label(name)))
-        | Some(_)
-        | None => Open
+        switch (p) {
+        | Labeled(_, { term: Label(_) | EmptyHole, _ } as l, _)
+            when !label_is_marked(p) =>
+          Written(IdTagged.IdTag.temp(), Label.for_type(l))
+        | Labeled(_)
+        | Unlabeled(_) => Open
         };
       Typ.closed_if(
         Typ.is_closed(ty),
@@ -1286,16 +1286,10 @@ let should_emit_nomeet_mark =
    label, even a hole, stays as it is. */
 let expected_in_message = {
   let unknown = Unknown(Internal) |> Typ.temp;
-  let implicit = (entry: TupleEntry.t(Typ.t)) =>
-    switch (entry) {
-    | Labeled(_, { term: EmptyHole, _ } as l, _) =>
-      Id.is_implicit(Label.rep_id(l))
-    | _ => false
-    };
   let has_implicit =
     Typ.somewhere(ty =>
       switch (ty.term) {
-      | Prod(ts) => List.exists(ts, ~f=implicit)
+      | Prod(ts) => List.exists(ts, ~f=TupleEntry.implicit_label)
       | _ => false
       }
     );
@@ -1313,7 +1307,7 @@ let expected_in_message = {
           actual,
           ~f=(t, e) => {
             let ty = show(TupleEntry.value(t), TupleEntry.value(e));
-            TupleEntry.map(_ => ty, implicit(t) ? e : t);
+            TupleEntry.map(_ => ty, TupleEntry.implicit_label(t) ? e : t);
           },
         );
       {
@@ -1755,39 +1749,42 @@ let at_unknown =
      );
 };
 
-/* Casts to `ty`: `d`, of type `t`, cast to it unless the two are equal up to
-   aliases. The cast's id derives from `d`'s, so that results are reused after an
-   edit.
+/* Cast `d` of type `t` to `ty`. The cast's id derives from `d`'s, so
+   that results are reused after an edit.
 
    Expanding `ty` (embedded_typ) can cost far more than the cast, so it is done
    once, for the first part that needs it: a rule that casts several parts to one
    type applies this to the type once and the result to each part. */
-let cast_unless_equal = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
+let cast_to = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
   let expanded = lazy(embedded_typ(ctx, ty) |> Typ.all_ids_temp);
-  (d, t) =>
-    if (Typ.equal_up_to_aliases(ctx, ty, t)) {
-      d;
-    } else {
-      /* A failed meet can introduce `?` after the parts have been
-         checked, also inside the type of a list or a tuple. */
-      let operand =
-        at_unknown(ctx, ~ana=ty, d, t)
-        |> Option.value_map(~default=d, ~f=snd);
-      IdTagged.elab_ascription(
-        d,
-        Asc(operand, Lazy.force(expanded)): Exp.term,
-      );
-    };
+  (d, t) => {
+    /* A failed meet can introduce `?` after the parts have been
+       checked, also inside the type of a list or a tuple. */
+    let operand =
+      at_unknown(ctx, ~ana=ty, d, t) |> Option.value_map(~default=d, ~f=snd);
+    IdTagged.elab_ascription(
+      d,
+      Asc(operand, Lazy.force(expanded)): Exp.term,
+    );
+  };
+};
+
+let cast_unless_equal = (ctx, ty) => {
+  let cast = cast_to(ctx, ty);
+  (d, t) => Typ.equal_up_to_aliases(ctx, ty, t) ? d : cast(d, t);
 };
 
 /* Casts to `ty` if there is one, except to the internal `?`. Applied to parts
    as cast_unless_equal is. */
-let ascribe = (ctx: Ctx.t, ty: option(Typ.t)): ((Exp.t, Typ.t) => Exp.t) =>
+let ascribe_with =
+    (cast, ctx: Ctx.t, ty: option(Typ.t)): ((Exp.t, Typ.t) => Exp.t) =>
   switch (ty) {
   | Some({ term: Unknown(Internal), _ })
   | None => ((d, _) => d)
-  | Some(ty) => cast_unless_equal(ctx, ty)
+  | Some(ty) => cast(ctx, ty)
   };
+
+let ascribe = ascribe_with(cast_unless_equal);
 
 /* Casts to `ty` as ascribe does, for what is passed on: `d`, of type `t`, unless
    `fits(t, ty)`. Of a tuple that is written out only the entries that do not fit
@@ -1799,7 +1796,9 @@ let ascribe = (ctx: Ctx.t, ty: option(Typ.t)): ((Exp.t, Typ.t) => Exp.t) =>
 let rec ascribe_parts =
         (~fits: (Typ.t, Typ.t) => bool, ctx: Ctx.t, ty: Typ.t)
         : ((Exp.t, Typ.t) => Exp.t) => {
-  let whole = ascribe(ctx, Some(ty));
+  /* Use the one comparison below. Plain type equality would also
+     identify holes at different sites, undoing the cast check. */
+  let whole = ascribe_with(cast_to, ctx, Some(ty));
   let entries = ty =>
     switch (Typ.tuple_type(MatchedTyp.head(ctx, ty))) {
     | Entries(tys) => Some(tys)
@@ -1860,8 +1859,10 @@ let rec ascribe_parts =
 
 /* For the argument of a function that takes a `ty`: what says as much as that,
    or more, fits, as the callee takes it for of its parameter's type. */
-let ascribe_argument = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
-  let cast = ascribe_parts(~fits=Typ.is_more_precise(ctx), ctx, ty);
+let ascribe_input =
+    (~labels_known, ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
+  let cast =
+    ascribe_parts(~fits=Typ.is_more_precise(~labels_known, ctx), ctx, ty);
   /* A parameter without a type is `?` to the callee. */
   let ana = Typ.synswitch_to_internal(ty);
   (d, t) => {
@@ -1870,6 +1871,8 @@ let ascribe_argument = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
     cast(d, t);
   };
 };
+
+let ascribe_argument = ascribe_input(~labels_known=false);
 
 /* `cast` applied to `d`, of type `t`: the argument of a function, or an element
    of a list. `cast` can put its casts inside a tuple or parentheses, so in
@@ -2083,7 +2086,16 @@ let fixpoint =
       Typ.is_syn_switch(whole) && !has_written_type(p)
         ? p : ascribe_pat(ctx, without_idle_types(ctx, whole, p), whole)
     };
-  FixF(p, ascribe(ctx, Some(whole), def, def_ty), env);
+  /* An open label copied from the binder into a literal is the same
+     hole. A whole-value cast would wait for the two holes to agree.
+     As for an argument, check the parts that still need a cast.
+     A more precise label (including an explicit nonlabel) may be
+     different once the binder's hole is filled, so needs its cast. */
+  let body =
+    Typ.has_label_hole(whole)
+      ? ascribe_input(~labels_known=true, ctx, whole, def, def_ty)
+      : ascribe(ctx, Some(whole), def, def_ty);
+  FixF(p, body, env);
 };
 
 /* What `d` wraps, if `d` is an ascription that `ascribe` inserted. */

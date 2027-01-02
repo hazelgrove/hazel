@@ -993,21 +993,40 @@ and gen_arms = (scope, t: ty, st): list((string, scope)) => {
   };
 }
 /* An expression of type `t` where the program says `annotation`, which gives it
-   its labels if it has none or not all of them */
+   its labels if it is written there without any */
 and gen_for = (scope, t, ~annotation, fuel, st): string =>
   switch (t) {
   | _ when String.equal(annotation, "?") => gen_exp(scope, t, fuel, st)
-  /* A tuple with labels of its own does not get the one around it. */
-  | Labeled([(_, Labeled(_))]) => gen_exp(scope, t, fuel, st)
-  /* Nothing says that a hole is the label. */
-  | Labeled([(label, t)]) when String.(label != "?") && percent(60, st) =>
-    gen_exp(scope, t, fuel, st)
+  | Labeled([(label, (Int | String | Bool | Float | Pair(_)) as field)])
+      when String.(label != "?") && percent(60, st) =>
+    gen_field(scope, field, fuel, st)
   | Labeled([_, _, ..._] as fields) when percent(60, st) =>
-    let field = ((label, t)) =>
-      (percent(30, st) ? label ++ "=" : "") ++ gen_exp(scope, t, fuel, st);
+    let field = ((_, t)) => gen_exp(scope, t, fuel, st);
     "(" ++ String.concat(~sep=", ", List.map(fields, ~f=field)) ++ ")";
   /* An expression that is written in full fits any type. */
   | _ => gen_exp(scope, t, fuel, st)
+  }
+
+/* A field that can be written by itself. Larger expressions of these
+   types also include variables, calls and ascriptions. */
+and gen_field = (scope, t, fuel, st) =>
+  switch (t) {
+  | Int => digit(st)
+  | String => pick(["\"s\"", "\"t\""], st)
+  /* These introductions always write a literal. Int and String
+     above need to exclude the livelit alternatives in gen_intro. */
+  | Bool
+  | Float
+  | Pair(_) => gen_intro(scope, t, fuel, st)
+  | Param
+  | List(_)
+  | Arrow(_)
+  | Labeled(_)
+  | Sum(_)
+  | Numeral
+  | Family(_)
+  | Quoted
+  | Void => invalid_arg("gen_field")
   }
 
 /* Definitions, without the `in` or `;` after each, and the scope after them.
@@ -1066,13 +1085,10 @@ and gen_definition = (scope: scope, fuel, st): (scope, list(string)) => {
    entry gets two labels from the annotation, one after the other, or one if the
    first is written. */
 and gen_twice_labeled = (scope, st) => {
-  /* No tuple itself, which would have labels of its own */
-  let value = () => {
-    let t = gen_ty(scope, 0, st);
-    (t, gen_exp(scope, t, 1, st));
-  };
-  let (inner, entry) = value();
-  let (other_t, other) = value();
+  let inner = pick([Int, String, Bool, Float], st);
+  let entry = gen_field(scope, inner, 1, st);
+  let other_t = gen_ty(scope, 0, st);
+  let other = gen_exp(scope, other_t, 1, st);
   let label = pick(["c", "e"], st);
   let fields = [
     ("a", Labeled([(label, inner)]), entry),
@@ -1080,8 +1096,9 @@ and gen_twice_labeled = (scope, st) => {
   ];
   let fields = percent(50, st) ? fields : List.rev(fields);
   let t = Labeled(List.map(fields, ~f=((l, t, _)) => (l, t)));
+  let write_labels = percent(20, st);
   let written =
-    List.map(fields, ~f=((l, _, e)) => percent(20, st) ? l ++ "=" ++ e : e);
+    List.map(fields, ~f=((l, _, e)) => write_labels ? l ++ "=" ++ e : e);
   let x = name(scope, t, st);
   let scope = bind(scope, x, t);
   (
@@ -1282,9 +1299,10 @@ and gen_labeled_function = (scope, st) => {
   let x = name(scope, at, st);
   /* One that is a part of something else does not get the quantifier, unless it
      says its type. */
+  let literal = percent(50, st);
   let body =
-    percent(50, st)
-      ? gen_for_param(~left_out=true, scope, t, 2, st)
+    literal
+      ? gen_for_param(~left_out=true, scope, t, 0, st)
       : Printf.sprintf(
           "(%s : %s)",
           gen_for_param(~left_out=false, scope, t, 2, st),
@@ -1295,7 +1313,7 @@ and gen_labeled_function = (scope, st) => {
       "let p%s : (l=%s) = %s",
       x,
       show(t),
-      percent(70, st) ? body : "(l=" ++ body ++ ")",
+      literal && percent(70, st) ? body : "(l=" ++ body ++ ")",
     );
   /* The quantifier is around the tuple: without the application it is a static
      error. */

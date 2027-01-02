@@ -1143,8 +1143,10 @@ let call_rows =
       ("(?,?)", "a=1,2", "b=2,1", true),
       ("?", "a=1", "1", true),
       ("?", "?=1,2", "b=1,2", false),
-      (pair_type, "a=1,2", "b=2,1", false),
-      (pair_type, "a=1,2", "b=3,4", true),
+      (pair_type, "1,2", "b=2,a=1", false),
+      (pair_type, "1,2", "b=3,a=4", true),
+      (pair_type, "a=1,b=2", "b=2,a=1", false),
+      (pair_type, "a=1,b=2", "b=3,a=4", true),
     ],
     ~f=((ty, x, y, expected)) => {
       let program = (~named) => call_program(~named, (ty, x, y));
@@ -1167,8 +1169,20 @@ let tuple_pairs = {
   let* ty = oneof_list(["?", pair_type]);
   let* (a, b) = pair(int_bound(4), int_bound(4));
   let* (c, d) = oneof_list([(a, b), (b, a), (a, b + 1)]);
-  let+ label = oneof_list(["a", "b"]);
-  (ty, fmt("a=%d,%d", a, b), fmt("%s=%d,%d", label, c, d));
+  if (String.equal(ty, pair_type)) {
+    let pair_form = (u, v) =>
+      oneof_list([
+        fmt("%d,%d", u, v),
+        fmt("a=%d,b=%d", u, v),
+        fmt("b=%d,a=%d", u, v),
+      ]);
+    let* x = pair_form(a, b);
+    let+ y = pair_form(c, d);
+    (ty, x, y);
+  } else {
+    let+ label = oneof_list(["a", "b"]);
+    (ty, fmt("a=%d,%d", a, b), fmt("%s=%d,%d", label, c, d));
+  };
 };
 
 /* Naming both tuples before calling a module function preserves the errors. */

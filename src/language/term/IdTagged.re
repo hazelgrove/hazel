@@ -388,6 +388,10 @@ let place = ({ annotation: { ids, _ }, _ }: t('a)): option(Id.t) =>
   | [] => None
   };
 
+/* A copied hole is filled at the original site. For a hole without
+   a written place use its occurrence, as for signature items. */
+let hole_site = item => Option.value(place(item), ~default=rep_id(item));
+
 let is_temp = ({ annotation, _ }: t('a)): bool =>
   IdTag.is_temp(annotation);
 

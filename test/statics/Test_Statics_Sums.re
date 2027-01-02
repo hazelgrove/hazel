@@ -574,8 +574,8 @@ end
     /* A module's name is written as a constructor is, and a module is an entry
        like any other value */
     fully_consistent_typecheck(
-      "module that is the entry of a singleton labeled tuple is lifted",
-      {|module M = { let a = 1 } in let y : (m={ let a : Int }) = M in y.m.a|},
+      "a named module in an explicit field",
+      {|module M = { let a = 1 } in let y : (m={ let a : Int }) = (m=M) in y.m.a|},
       Some(int()),
     ),
     /* Lifting nested constructor applications or patterns under singleton

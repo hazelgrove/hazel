@@ -484,7 +484,9 @@ let rec annotated_parts =
     let too_many = List.length(es) - List.length(tys);
     let nothing = Grammar.Unlabeled(Unknown(Internal) |> Typ.temp);
     let tys = tys @ List.init(too_many, ~f=_ => nothing);
-    TupleEntry.(arrange(~place=Typ.label_claim, ~entry=term_claim, tys, es))
+    TupleEntry.(
+      arrange(~place=Typ.label_claim, ~entry=claim_at(Literal(es)), tys, es)
+    )
     |> List.map2_exn(tys, _, ~f=(ty, e) =>
          annotated_parts(TupleEntry.value(ty), TupleEntry.value(e))
        )

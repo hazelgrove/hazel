@@ -12,6 +12,8 @@ type deferral_position_t =
   | InAp
   /* Only in elaborations: it takes this one of the arguments left */
   | InApNth(int)
+  /* Only in elaborations: the lone named slot takes a bare argument. */
+  | InApBare
   | OutsideAp;
 
 /* A closed signature binds only the root of a path. `up` counts enclosing

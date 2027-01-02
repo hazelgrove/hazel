@@ -215,7 +215,7 @@ let entry_label_tests = (
       ~expect=Some("dth="),
     ),
     tydi_test(
-      ~name="Unlabeled entry gets its inferred label over a builtin",
+      ~name="A missing label is suggested before a builtin",
       ~code="let p : (width=Int, height=Int) = (width=1, he¦",
       ~expect=Some("ight="),
     ),

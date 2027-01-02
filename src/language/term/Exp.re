@@ -604,6 +604,7 @@ let is_deferral = (e: t) => {
 
 let deferral_number = (e: t): option(int) =>
   switch (e.term) {
+  | Deferral(InApBare) => Some(0)
   | Deferral(InApNth(n)) => Some(n)
   /* no numbered deferral */
   | _ => None
@@ -778,6 +779,12 @@ let (replace_all_ids, replace_all_ids_typ) = {
     | EmptyHole
     | MultiHole(_) => f(continue, item)
     };
+  let fresh_label = (continue, label: Label.t) =>
+    switch (Label.status(label)) {
+    | UnknownLabel => at_place(continue, label)
+    | Named(_)
+    | NoLabel => f(continue, label)
+    };
   let fresh_item = (continue, item: Sig.t) =>
     Sig.is_hole(item) ? at_place(continue, item) : f(continue, item);
   /* A misplaced pattern and its theorem name share the same tiles. Keep
@@ -808,7 +815,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
         ~f_mod=fresh_mod,
         ~f_sig=fresh_item,
         ~f_mpat=fresh_mpat,
-        ~f_label=f,
+        ~f_label=fresh_label,
         ~f_hyp=fresh_hyp,
         ~f_eq=fresh,
         e,
