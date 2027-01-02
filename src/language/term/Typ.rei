@@ -970,6 +970,10 @@ let entry_of_arg: t => TupleEntry.t(t);
    to be marked to show how [ty'] differs. Ids in either type must be
    distinct, or the result names the wrong nodes.
 
+   A `?` in [ty'] is never marked. What stands across from a `?` in [ty] is, as
+   it says more than [ty] does, unless [unknown_matches]: to show why two types
+   do not fit, a `?` on either side fits all. The same goes for labels.
+
    [expanded_aliases] names the aliases already expanded on the way here, so
    a cycle through the context (`type A = (B) in type B = (A)`) stops rather
    than expanding forever. Only the arms that see the same position again --

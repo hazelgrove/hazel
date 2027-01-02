@@ -749,6 +749,8 @@ let form_examples = {
   );
 };
 
+/* One edit in any kind of container, at any place and in any order, is the one
+   named and marked, and everything beside it, a `?` too, counts as agreeing. */
 let form_mismatch = ((container, edit, siblings, slot, with_hole)) => {
   let int_ty = Typ.fresh(Atom(Int));
   let bool_ty = Typ.fresh(Atom(Bool));
