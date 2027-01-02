@@ -254,15 +254,20 @@ comes from a fork. All others, and every re-run, use GitHub's machines.
 
 On the first run of a push, the same job's **Choose runner** step gives GitHub's runner
 API five seconds to list our machines. It picks the first pool with enough
-online, idle runners for the planned Static and Fast checks, preferring
-`batcat` (ARM64) over `fplab` (X64). If neither pool qualifies or the lookup
-fails, both use GitHub's `ubuntu-24.04-arm`. Working-branch PRs, fork PRs,
-merge groups, re-runs, Coverage and Full tests always use GitHub.
-The planner's test command above also runs `.github/scripts/choose-runner.test.js`.
+online, idle runners for the planned Static and Fast checks: `iphito` (X64), then
+`batcat` (ARM64), then `fplab` (X64). The runners on `iphito` have Hazel's opam
+packages installed; a commit with other packages (another lock file, overlay or
+toolchain action) finds none there. If no pool qualifies or the lookup
+fails, both checks use GitHub's `ubuntu-24.04-arm`. Before a landing, the four parts
+of Full tests choose in the same way between four runners of their own on `iphito`
+and GitHub. Working-branch PRs, fork PRs, merge groups, re-runs, Coverage and the
+Full tests of `dev` always use GitHub. The choice is made by
+`.github/scripts/choose-runner.js`; the planner's test command above also runs its tests.
 
 If a runner disappears during a check, the job can fail early or time out
-45 minutes after it started. GitHub does not move the running job to another
-machine. The lookup reserves no runner, so a job can also get stuck
+45 minutes after it started (60 for Full tests). GitHub does not move the
+running job to another machine. The lookup reserves no runner, so a job can
+also get stuck
 [in the queue for up to 24 hours](https://docs.github.com/en/actions/reference/limits)
 before it starts. Cancel a stranded run and re-run it on GitHub.
 
