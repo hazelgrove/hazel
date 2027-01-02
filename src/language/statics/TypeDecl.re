@@ -21,6 +21,49 @@ let bind = (~kind as binding=?, ctx: Ctx.t, decl: t): Ctx.t =>
     Option.value(binding, ~default=Ctx.Singleton(decl.typ)),
   );
 
+/* The binders in decl.typ are already resolved apart. Close recursive
+   payloads only after finding a written sum. */
+let bind_constructors = (ctx, decl: t) => {
+  let rec declared_sum = ty => {
+    let ty = Typ.strip_wrappers(ty);
+    switch (Typ.term_of(ty)) {
+    | Sum(ctrs) => Some(([], ctrs))
+    | TypAbs(tp, body) =>
+      Option.map(declared_sum(body), ~f=((groups, ctrs)) =>
+        ([TPat.binders_of(tp), ...groups], ctrs)
+      )
+    | Rec(tp, body) =>
+      Option.map(declared_sum(body), ~f=((groups, ctrs)) =>
+        (groups, ConstructorMap.map_preserving(Typ.subst(ty, tp), ctrs))
+      )
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Prod(_)
+    | Deferral
+    | Label(_)
+    | Parens(_)
+    | Projector(_)
+    | Poly(_)
+    | Path(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Sig(_)
+    | TypeMember(_) => None
+    };
+  };
+  switch (declared_sum(decl.typ)) {
+  | Some((groups, ctrs)) =>
+    Ctx.add_ctrs_with_params(ctx, decl.name, groups, ctrs)
+  | None => ctx
+  };
+};
+
 let bind_params = (ctx, params) =>
   Typ.bind_binders(~skip_base=true, ctx, params);
 
@@ -607,13 +650,11 @@ and sig_item_scopes_in =
           let ctx_after =
             switch (declares) {
             | Some((_, name)) =>
-              bind(
-                ctx,
-                {
-                  ...decl,
-                  name,
-                },
-              )
+              let decl = {
+                ...decl,
+                name,
+              };
+              bind_constructors(bind(ctx, decl), decl);
             | None => ctx
             };
           (
@@ -665,12 +706,3 @@ let read = (~any_kind=?, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
 
 let part = (~any_kind=?, ~known=?, ctx: Ctx.t, ty: Typ.t): Part.t =>
   Part.of_typ(read(~any_kind?, ~known?, ctx, ty));
-
-let bind_constructors = (ctx: Ctx.t, decl: t): Ctx.t =>
-  switch (
-    ConstructorStaticsHelpers.constructors(~disputed=false, ctx, decl.typ)
-  ) {
-  | Some((param_groups, ctrs)) =>
-    Ctx.add_ctrs_with_params(ctx, decl.name, param_groups, ctrs)
-  | None => ctx
-  };

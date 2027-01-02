@@ -485,15 +485,13 @@ When an expected type is available, such as `Either(Int, Bool)`,
 constructor checking uses the instantiated sum so `A(3)` is checked against
 `Int -> Either(Int, Bool)`.
 
-A type definition brings constructors into scope when it leads to a sum
-through names, projections, parentheses and `rec` only
-(`TypeDecl.bind_constructors`): `type T = M.T` brings those of `M.T`, and
-`type L = M.List` the polymorphic ones of the family. A type application on
-the way stops it, wherever it is met, so that neither
-`type IntOption = Option(Int)` nor an alias of `M.IntOption` hides the
-polymorphic `Some`. For that, a module's type members keep their
-applications unreduced.
+Only a written sum brings constructors into scope
+(`TypeDecl.bind_constructors`). This includes sums inside parentheses or
+projectors and under `rec` or `abs`. For example, `type T(a) = + C(a)`
+introduces `C`. Each of `type U = T`, `type U(a) = T(a)`, `type U = M.T`
+and `type U = Option(Int)` introduces only `U`.
 
+A module's type members keep their applications unreduced.
 Such a member, `(abs a -> + N + C(a))(Int)` once its family is spelled out, is
 shown to the user applied, as `+ N + C(Int)`: every type that is displayed
 first goes through `Typ.as_displayed`, which reduces the applications of a
