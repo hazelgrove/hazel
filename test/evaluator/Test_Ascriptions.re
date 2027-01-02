@@ -766,10 +766,10 @@ let keeps_cast_sites = (before, after) =>
 /* These terms are already in the evaluator. The two casts say different
    things about the same pair. Check the whole step, including the branches
    that never run, without asking the cast rules what the pair should be. */
-let check_push = (outer, before, expected) => {
+let check_push = (~recursive=false, outer, before, expected) => {
   let input = Exp.fresh(Asc(before, outer));
   let show = QCheck_Util.show_core_exp;
-  switch (Ascriptions.transition(input)) {
+  switch (Ascriptions.transition(~recursive, input)) {
   | Some(actual) when Equality.syntactic.exp(expected, actual) =>
     keeps_cast_sites(before, actual)
   /* A missing step also fails the comparison. */
@@ -784,10 +784,11 @@ let check_push = (outer, before, expected) => {
 };
 
 /* Put a cast at each result position of a stuck expression or a wrapper. */
-let cast_results = (last, before, after) => {
+let cast_results = (~recursive=false, last, before, after) => {
   open IdTagged.FreshGrammar;
   let hole = () => Exp.empty_hole();
-  let check = form => check_push(last, form(before), form(after));
+  let check = form =>
+    check_push(~recursive, last, form(before), form(after));
   check(p => Exp.if_(hole(), p(), p()))
   && check(p =>
        Exp.match(hole(), [(Pat.int(1), p()), (Pat.wild(), p())])
@@ -841,13 +842,23 @@ let keeps_both_fields = ((a, b)) => {
   && check_push(signature, member(before), member(after));
 };
 
-/* A cast to a pair replaces a cast to `?`, which checked nothing. */
+/* A cast to a pair replaces a cast to `?`, which checked nothing.
+   On a value in an unevaluated result position, even a recursive push only
+   replaces the cast and does not carry it into the value's parts. */
 let replaces_unknown = ((a, b)) => {
   open IdTagged.FreshGrammar;
   let pair = Typ.prod([a, b]);
   let before = () => Exp.asc(Exp.empty_hole(), Typ.unknown(Internal));
   let after = () => Exp.asc(Exp.empty_hole(), pair);
-  cast_results(pair, before, after);
+  let value_before = () =>
+    Exp.asc(
+      Exp.tuple([Exp.empty_hole(), Exp.empty_hole()]),
+      Typ.unknown(Internal),
+    );
+  let value_after = () =>
+    Exp.asc(Exp.tuple([Exp.empty_hole(), Exp.empty_hole()]), pair);
+  cast_results(pair, before, after)
+  && cast_results(~recursive=true, pair, value_before, value_after);
 };
 
 let qcheck_keeps_both_fields = {
