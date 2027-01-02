@@ -484,6 +484,16 @@ let insert_at_program_boundary_tests = (
 let update_definition_tests = (
   "AgentTools.UpdateDefinition",
   [
+    test_case("update_definition keeps a probe on the sum", `Quick, () =>
+      check_rendered(
+        "probe grouping",
+        "let a = (^^probe(1 + 2)) * 3 in a",
+        apply_and_render(
+          "let a = 1 in a",
+          Update(Definition, "a", "^^probe(1 + 2) * 3"),
+        ),
+      )
+    ),
     test_case(
       "update_definition with complex expression",
       `Quick,

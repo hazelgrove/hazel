@@ -89,3 +89,33 @@ other. The caret belongs under x in both files.
     --> -:2:9
   2 | ^^probe(x)
     |         ^
+
+Programs without probes keep dev's diagnostic positions.
+
+  $ printf '(x + 2) * y' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep -E ' --> |^1 \||\^$' errors
+    --> -:1:2
+  1 | (x + 2) * y
+    |  ^
+    --> -:1:11
+  1 | (x + 2) * y
+    |           ^
+  $ printf 'let a = 1 + 2 in\n  b + (1 : String)' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep -E ' --> |^2 \||\^$' errors
+    --> -:2:12
+  2 |   b + (1 : String)
+    |            ^^^^^^
+    --> -:2:8
+  2 |   b + (1 : String)
+    |        ^
+    --> -:2:3
+  2 |   b + (1 : String)
+    |   ^
+  $ printf 'let f = ^^fold(1 + 2) in\n  missing' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep -E ' --> |^2 \||\^$' errors
+    --> -:2:3
+  2 |   missing
+    |   ^^^^^^^

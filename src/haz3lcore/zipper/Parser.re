@@ -859,7 +859,23 @@ let fast_paste_blocker =
     None;
   };
 
-/* Fast paste: linear Menhir zip of the clipboard spliced at the caret.
+/* A target at the edge of the clipboard may need parentheses against the
+   caret's neighbours. Only direct targets can move here. Wrapping one
+   preserves its root and all pins inside it. Keep the right siblings on
+   the right even when several pieces on the left become one. */
+let group_pasted_targets = (~root, targets, z) => {
+  let settled = Zipper.remold_regrout(Left, z, ~root);
+  let (l, r) = settled.relatives.siblings;
+  switch (FastParse.group_targets(~sort=Sort.Exp, targets, l @ r)) {
+  | None => z
+  | Some(seg) =>
+    let siblings = List.split_n(seg, List.length(seg) - List.length(r));
+    Zipper.update_siblings(_ => siblings, settled)
+    |> Zipper.remold_regrout(Left, ~root);
+  };
+};
+
+/* Fast paste: Menhir zip of the clipboard spliced at the caret.
    A failed attempt costs ~1ms, and a hit turns the worst paste case (a
    whole external program) into milliseconds with formatting kept
    verbatim. Error carries why the fast path lost — a gate refusal or the
@@ -881,11 +897,17 @@ let fast_paste =
       )
     ) {
     | Error(why) => Error("parse bailed — " ++ why)
-    | Ok({ segment, refractors }) =>
+    | Ok({ segment, refractors, targets }) =>
       switch (FastParse.as_typed(~place=Insert.place(z, ~root), segment)) {
       | None => Error("typed, it has other tokens")
       | Some(segment) =>
-        Ok(splice(z, segment) |> Triggers.apply_refractors(refractors))
+        let z = splice(z, segment);
+        let z =
+          switch (targets) {
+          | [] => z
+          | [_, ..._] => group_pasted_targets(~root, targets, z)
+          };
+        Ok(Triggers.apply_refractors(refractors, z));
       }
     }
   };
