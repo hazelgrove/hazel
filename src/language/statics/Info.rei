@@ -204,7 +204,9 @@ let map_ctx: (Ctx.t => option(Ctx.t), t) => option(t);
    those that statics put around it, such as the `typfun` of a definition whose
    type variables are quantified implicitly: they have no syntax to go to. */
 let ancestors_of: t => ancestors;
+let first_ancestors: (~n: int, t) => ancestors;
 let all_ancestors_of: t => ancestors;
+let find_ancestor: (~f: Util.Id.t => bool, t) => option(Util.Id.t);
 let parent_id_of: t => option(Util.Id.t);
 let id_of: t => Util.Id.t;
 let marks_of: t => list(Mark.t);

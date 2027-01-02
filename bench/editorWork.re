@@ -342,3 +342,27 @@ let function_calls = (run: unit => unit): int => {
   };
   calls;
 };
+
+/* One numeric target per binding, shared by the action counts and
+   the browser. Include the header and final line in the size. */
+let drawing_program = (~brackets, shape, n) => {
+  let literal = i => string_of_int(10000 + i);
+  let (start, sep, tail, finish) =
+    switch (shape) {
+    | "module" => ("module M = {", ";\n", "", "} in 0")
+    | "chain" => ("let f = fun z ->", "\n", " in", "  z in 0")
+    | _ => failwith("expected module or chain")
+    };
+  let rows =
+    List.init(
+      n - 2,
+      i => {
+        let value = brackets ? "(" ++ literal(i) ++ ")" : literal(i);
+        "  let x" ++ string_of_int(i) ++ " = " ++ value ++ tail;
+      },
+    );
+  (
+    literal(n / 2),
+    start ++ "\n" ++ String.concat(sep, rows) ++ "\n" ++ finish,
+  );
+};

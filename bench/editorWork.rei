@@ -29,3 +29,4 @@ let syntax: (Zipper.t, CachedStatics.t) => CachedSyntax.t;
 let take_work: unit => float;
 let perform: (Zipper.t, list(Action.t)) => Zipper.t;
 let function_calls: (unit => unit) => int;
+let drawing_program: (~brackets: bool, string, int) => (string, string);

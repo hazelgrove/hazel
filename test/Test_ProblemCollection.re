@@ -341,32 +341,35 @@ let static_error_inside_fold = () => {
   );
 };
 
-/* The parentheses directly around a marked tuple are drawn with its mark. */
-let tuple_mark_drawn_over_parens = (src: string, ()) => {
-  let editor = editor_of_src(src);
-  let statics = statics_of_editor(editor);
+let tuples = (editor: Haz3lcore.Editor.Model.t) => {
   let exp =
     Haz3lcore.MakeTerm.from_zip_for_sem(editor.state.zipper, ~root=Exp).term;
-  let found = ref(None);
+  let found = ref([]);
   let _ =
     Language.Exp.map_term(
       ~f_exp=
         (cont, e) => {
           switch (Language.Exp.term_of(e)) {
-          | Parens({ term: Tuple(_), _ } as tuple) when found^ == None =>
+          | Parens({ term: Tuple(_), _ } as tuple) =>
             found :=
-              Some((Language.Exp.rep_id(e), Language.Exp.rep_id(tuple)))
+              [
+                (Language.Exp.rep_id(e), Language.Exp.rep_id(tuple)),
+                ...found^,
+              ]
           | _ => ()
           };
           cont(e);
         },
       exp,
     );
-  let (parens_id, tuple_id) =
-    switch (found^) {
-    | Some(ids) => ids
-    | None => fail("no parenthesized tuple")
-    };
+  List.rev(found^);
+};
+
+/* The parentheses directly around a marked tuple are drawn with its mark. */
+let tuple_mark_drawn_over_parens = (src: string, ()) => {
+  let editor = editor_of_src(src);
+  let statics = statics_of_editor(editor);
+  let (parens_id, tuple_id) = List.hd_exn(tuples(editor));
   check(
     list(string),
     "marked",
@@ -1045,7 +1048,43 @@ let collect_cases = [
   ),
 ];
 
+/* In the definition, in a member and in the body, the tuple's
+   nearest written ancestor is the parenthesis found in the term. */
+let parens_of_an_item = () => {
+  let z =
+    AtOnce.zipper(
+      "let a = (1, 2) in\nmodule M = {\n  let b = (3, 4)\n} in\n(a, M.b)",
+    );
+  let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
+  let info_map = statics_of_editor(editor).info_map;
+  let pairs = tuples(editor);
+  check(int, "tuples in parentheses", 3, List.length(pairs));
+  List.iter(
+    pairs,
+    ~f=((parens, id)) => {
+      let info = Haz3lcore.Id.Map.find_exn(info_map, id);
+      check(
+        bool,
+        "full ancestors",
+        true,
+        List.hd(Language.Info.ancestors_of(info)) == Some(parens),
+      );
+      check(
+        bool,
+        "nearest",
+        true,
+        Haz3lcore.ErrorSites.enclosing_parens(~info_map, id) == Some(parens),
+      );
+    },
+  );
+};
+
 let nearest_measured_id_cases = [
+  test_case(
+    "tuple marks agree with the full ancestors",
+    `Quick,
+    parens_of_an_item,
+  ),
   test_case(
     "nearest_measured_id returns self for measured id",
     `Quick,

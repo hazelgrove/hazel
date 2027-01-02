@@ -39,3 +39,19 @@ let is_drv =
   | Sig
   | MPat
   | Hyp => false;
+
+/* These bodies contain members separated by semicolons or item gaps. */
+let has_members =
+  fun
+  | Mod
+  | Sig => true
+  | Drv(_)
+  | Any
+  | Pat
+  | Typ
+  | TPat
+  | Rul
+  | Exp
+  | MPat
+  | Label
+  | Hyp => false;

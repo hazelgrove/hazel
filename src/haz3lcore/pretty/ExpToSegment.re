@@ -4024,17 +4024,7 @@ let rec has_exposed_semi = (seg: Segment.t): bool =>
 /* Whether an expression's print would be more than one item of a module: also
    pieces of a hole with only grout between them are items of their own. */
 let reads_as_items_printed = (seg: Segment.t): bool =>
-  has_exposed_semi(seg)
-  || List.exists(
-       seg,
-       ~f=
-         fun
-         | Piece.Grout({ shape: Concave, _ }) => true
-         | Piece.Grout({ shape: Convex, _ })
-         | Piece.Tile(_)
-         | Piece.Projector(_)
-         | Piece.Secondary(_) => false,
-     );
+  has_exposed_semi(seg) || List.exists(seg, ~f=Piece.is_missing_operator);
 
 /* The name that an item of a module defines, as it is printed. The first `=` in it
    would end it, also that of an unknown operator: `{ let x === y = 1 }`. Of a
@@ -6362,8 +6352,7 @@ let rec strip_synthesized_shards =
           && List.exists(after, ~f=(p: Piece.t) =>
                switch (p) {
                | Tile(t) =>
-                 (Sort.equal(t.sort, Mod) || Sort.equal(t.sort, Sig))
-                 && !Tile.has_end(Right, t)
+                 Sort.has_members(t.sort) && !Tile.has_end(Right, t)
                | _ => false
                }
              ) => (
@@ -6489,9 +6478,15 @@ let rec strip_synthesized_shards =
           x == y ? is_subsequence(xs', ys') : is_subsequence(xs, ys')
         };
       switch (Id.Map.find(masks, t.id)) {
-      /* No `;` between two items: there is a hole again. */
+      /* A missing separator can be an operator hole on the same line.
+         Keep a written break, or the next declaration can fill the
+         preceding operand instead of starting a new item. */
       | Some({ present: [], _ }) when Tile.is_semi(t) =>
-        go([Grout(Grout.mk(~id=t.id, Concave)), ...acc], rest)
+        let gap = Piece.mk_grout(~id=t.id, Concave);
+        let (acc, rest) =
+          !is_exact && starts_line(rest)
+            ? hole_ends_line(acc, gap, rest) : ([gap, ...acc], rest);
+        go(acc, rest);
       | Some({ present: [], _ }) =>
         /* Fully synthetic tile (e.g. the case/end wrapped around an
            orphaned rule chain): drop it, splice out all children */

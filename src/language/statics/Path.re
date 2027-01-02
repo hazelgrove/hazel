@@ -978,7 +978,12 @@ let bind = (~ctx, ~scope, names) =>
     switch (Ctx.lookup_var_named(scope, x)) {
     | Some({ name, _ }: Ctx.var_entry) =>
       let k =
-        Known.map(k, ~f=path => Some(by_first_name(ctx, path)))
+        /* A module held by two names has the same first names in both.
+           Writing them relative to the new binder is particular to it. */
+        Known.map_in(
+          k, ~made=Definition.first_in_parts(Definition.scope(ctx)), ~f=path =>
+          Some(by_first_name(ctx, path))
+        )
         |> relative(~this=name);
       Known.is_nothing(k) ? map : Ctx.TyVarMap.set(map, ~key=name, ~data=k);
     | None => map

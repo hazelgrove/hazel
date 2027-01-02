@@ -118,6 +118,28 @@ let is_implicit_quantifier_tile =
     && t.form == Form.Compound(Poly)
   );
 
+/* Keep one rendered span on a live measured line. A neighbouring edit
+   can change its colours without changing any of its pieces. Record
+   exactly the sort questions the token renderer asked. */
+[@deriving eq]
+type context = {
+  font: FontMetrics.t,
+  icons: bool,
+  implicit: bool,
+  bare_folds: bool,
+  buffer: list(Id.t),
+  inside: bool,
+  follows: bool,
+};
+type rendered = {
+  context,
+  colours: list((Id.t, Sort.t, (Sort.t, bool))),
+  after: bool,
+  nodes: list(Node.t),
+};
+let drawn: PhysMemo.t(Measured.line, ref(option(rendered))) =
+  PhysMemo.create();
+
 let view =
     (
       ~classes=no_classes,
@@ -151,10 +173,14 @@ let view =
   let lb_icon = settings.secondary_icons ? "⏎" : "";
   let ws_icon = settings.secondary_icons ? "·" : " ";
 
-  let sort = (t: Tile.t): Sort.t => refine_sort(t.id, Tile.mold(t).out);
+  let reuse =
+    phys_equal(classes, no_classes)
+    && phys_equal(extras, no_extras)
+    && Measured.for_display(measured, shape_map, refractor_rows);
+  let colours = ref([]);
 
-  let is_consistent = (sort: Sort.t, t: Tile.t) =>
-    switch (Id.Map.find(term_data, t.id)) {
+  let is_consistent = (sort: Sort.t, id) =>
+    switch (Id.Map.find(term_data, id)) {
     | None => true
     | Some(data) =>
       switch (sort, data.sort) {
@@ -174,8 +200,16 @@ let view =
       }
     };
 
+  let colour = (id, out) => {
+    let sort = refine_sort(id, out);
+    (sort, is_consistent(sort, id));
+  };
   let of_delim = (t: Piece.tile, i: int): t => {
-    let sort = sort(t);
+    let out = Tile.mold(t).out;
+    let (sort, ok) as observed = colour(t.id, out);
+    if (reuse && i == List.hd_exn(t.shards)) {
+      colours := [(t.id, out, observed), ...colours^];
+    };
     let token = Tile.token(t, i);
     /* A hole stands for code of any sort. */
     let is_hole = Token.is_explicit_hole(token) || Token.is_llm_hole(token);
@@ -183,7 +217,7 @@ let view =
       token,
       Tile.arity(t),
       sort,
-      is_hole || is_consistent(sort, t),
+      is_hole || ok,
       List.mem(buffer_ids, t.id, ~equal=Id.equal),
       Tile.is_complete(t),
       Piece.is_infix_delimiter_op_prefix(Tile(t)),
@@ -243,71 +277,116 @@ let view =
   };
 
   let rec of_segment = (~in_implicit=false, seg: Segment.t): list(Node.t) => {
-    /* fold_left processes pieces in document order so DeferredLinebreaks
-       side effects match Measured.of_segment, while tracking whether the
-       immediately preceding non-secondary piece was an implicit constructor
-       tile (for dimming its inserted `@<...>` without mutating `Tile.id`). */
-    let (_, rev_chunks) =
-      List.fold_left(
-        ~init=(false, []),
-        ~f=
-          ((after_implicit_ctor, acc), piece) =>
-            switch (piece) {
-            | Piece.Tile(t) =>
-              let is_implicit =
-                !in_implicit
-                && is_implicit_quantifier_tile(
-                     ~show_implicit_poly=
-                       settings.core.show_implicit_quantifiers,
-                     ~after_implicit_ctor,
-                     t,
-                   );
-              /* fold_left (not Aba.join, which folds right-to-left) so DeferredLinebreaks
-               * side effects fire in document order, matching Measured.of_segment */
-              let nodes =
-                Aba.fold_left(
-                  i => [of_delim(t, i)],
-                  (acc, seg, i) =>
-                    acc
-                    @ of_segment(
-                        ~in_implicit=in_implicit || is_implicit,
-                        seg,
-                      )
-                    @ [of_delim(t, i)],
-                  Aba.mk(t.shards, t.children),
-                );
-              let _ =
-                switch (Id.Map.find(refractor_rows, t.id)) {
-                | Some(n) =>
-                  DeferredLinebreaks.update(n) |> ignore;
-                  ();
-                | None => ()
-                };
-              let clss =
-                (is_implicit ? ["implicit-quantifier"] : []) @ classes(t.id);
-              let piece_nodes =
-                switch (clss, extras(t.id)) {
-                | ([], None) => nodes
-                | (clss, None) => [
-                    span(~attrs=[Attr.classes(clss)], nodes),
-                  ]
-                | (clss, Some({ attrs, after })) => [
-                    span(
-                      ~attrs=[Attr.classes(clss), ...attrs],
-                      nodes @ after,
-                    ),
-                  ]
-                };
-              (is_implicit_ctor_tile(t), [piece_nodes, ...acc]);
-            | Grout(g) => (false, [[of_grout(g)], ...acc])
-            | Secondary(s) => (
-                after_implicit_ctor,
-                [[of_secondary(s)], ...acc],
-              )
-            | Projector(pr) => (false, [[of_projector(pr)], ...acc])
-            },
-        seg,
-      );
+    let step = ((after_implicit_ctor, acc), piece) =>
+      switch (piece) {
+      | Piece.Tile(t) =>
+        let is_implicit =
+          !in_implicit
+          && is_implicit_quantifier_tile(
+               ~show_implicit_poly=settings.core.show_implicit_quantifiers,
+               ~after_implicit_ctor,
+               t,
+             );
+        /* fold_left (not Aba.join, which folds right-to-left) so DeferredLinebreaks
+         * side effects fire in document order, matching Measured.of_segment */
+        let nodes =
+          Aba.fold_left(
+            i => [of_delim(t, i)],
+            (acc, seg, i) =>
+              acc
+              @ of_segment(~in_implicit=in_implicit || is_implicit, seg)
+              @ [of_delim(t, i)],
+            Aba.mk(t.shards, t.children),
+          );
+        let _ =
+          switch (Id.Map.find(refractor_rows, t.id)) {
+          | Some(n) =>
+            DeferredLinebreaks.update(n) |> ignore;
+            ();
+          | None => ()
+          };
+        let clss =
+          (is_implicit ? ["implicit-quantifier"] : []) @ classes(t.id);
+        let piece_nodes =
+          switch (clss, extras(t.id)) {
+          | ([], None) => nodes
+          | (clss, None) => [span(~attrs=[Attr.classes(clss)], nodes)]
+          | (clss, Some({ attrs, after })) => [
+              span(~attrs=[Attr.classes(clss), ...attrs], nodes @ after),
+            ]
+          };
+        (is_implicit_ctor_tile(t), [piece_nodes, ...acc]);
+      | Grout(g) => (false, [[of_grout(g)], ...acc])
+      | Secondary(s) => (after_implicit_ctor, [[of_secondary(s)], ...acc])
+      | Projector(pr) => (false, [[of_projector(pr)], ...acc])
+      };
+    /* A line starts and ends with no deferred rows. Whitespace can
+       carry the implicit constructor flag across its ends. */
+    let render = (line, follows) => {
+      let context = {
+        font: font_metrics,
+        icons: settings.secondary_icons,
+        implicit: settings.core.show_implicit_quantifiers,
+        bare_folds: Id.Map.is_empty(shape_map),
+        buffer: buffer_ids,
+        inside: in_implicit,
+        follows,
+      };
+      let slot =
+        PhysMemo.find_or_add(drawn, line, ~compute=() =>
+          ref(None: option(rendered))
+        );
+      switch (slot^) {
+      | Some(r)
+          when
+            equal_context(r.context, context)
+            && List.for_all(r.colours, ~f=((id, out, old)) =>
+                 colour(id, out) == old
+               ) => r
+      | _ =>
+        colours := [];
+        let pieces = Measured.pieces(line);
+        let (after, rev) =
+          List.fold_left(pieces, ~init=(follows, []), ~f=step);
+        let key = Piece.id(List.hd_exn(pieces)) |> Id.to_string;
+        /* Each measured run ends in a real newline, the first group
+           in rev. Keep that break outside the box so it still breaks
+           the surrounding text. A multi-row run needs inline layout
+           throughout, and a blank line needs no box. */
+        let (attrs, body, ending) =
+          switch (rev) {
+          | [ending, ...[_, ..._] as body]
+              when Measured.line_height(line) == 1 => (
+              [Attr.classes(["code-chunk", "single-row"])],
+              body,
+              ending,
+            )
+          | []
+          | [_, ..._] => ([Attr.class_("code-chunk")], rev, [])
+          };
+        let node = span(~key, ~attrs, List.concat(List.rev(body)));
+        let r = {
+          context,
+          colours: colours^,
+          after,
+          nodes: [node, ...ending],
+        };
+        slot := Some(r);
+        r;
+      };
+    };
+    let rec draw = (fresh, (after, acc) as state, rest) =>
+      switch (rest) {
+      | [] => acc
+      | [p, ...tail] =>
+        switch (fresh && reuse ? Measured.line_at(rest, measured) : None) {
+        | Some((line, tail)) =>
+          let r = render(line, after);
+          draw(true, (r.after, [r.nodes, ...acc]), tail);
+        | None => draw(Piece.is_linebreak(p), step(state, p), tail)
+        }
+      };
+    let rev_chunks = draw(false, (false, []), seg);
     List.concat(List.rev(rev_chunks));
   };
 

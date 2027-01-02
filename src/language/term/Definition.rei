@@ -243,6 +243,9 @@ let head_of: (scope, value) => head;
    the types in the body, stay the same objects. So this belongs to the entries of
    these names. */
 let first_names: (scope, Typ.t) => ObjectTable.t(Typ.t, unit);
+/* VALID in the same entries as [first_names] for every path in the parts,
+   including the names in their arguments. Only for writing by first names. */
+let first_in_parts: (scope, Known.parts) => Known.made;
 /* The argument known at an application, with each tuple's labels. */
 let argument: (Ctx.t, Typ.t, Known.t) => option(Typ.t);
 /* The module that a type names as a path, None if it is no path to one. */
