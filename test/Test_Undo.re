@@ -6,17 +6,7 @@ open Web;
  * path the UI uses (Globals(ActiveEditor(_)) for edits, Globals(Undo/Redo)
  * for history navigation). */
 
-let mk_model = (): History.Model.t => {
-  let globals = Globals.Model.init();
-  let (default_current, slides) = Lazy.force(Init.startup).scratch;
-  let default_names = List.map(~f=fst, slides);
-  let scratch =
-    ScratchMode.Persist.load_all(
-      "scratch",
-      ~settings=globals.settings.core,
-      ~default_names,
-      ~default_current,
-    );
+let history = (globals, scratch): History.Model.t => {
   let editors: Editors.Model.t = Scratch(scratch);
   let page: Page.Model.t = {
     globals,
@@ -29,6 +19,20 @@ let mk_model = (): History.Model.t => {
     undo_stack: [],
     redo_stack: [],
   };
+};
+
+let mk_model = (): History.Model.t => {
+  let globals = Globals.Model.init();
+  let (default_current, slides) = Lazy.force(Init.startup).scratch;
+  let default_names = List.map(~f=fst, slides);
+  let scratch =
+    ScratchMode.Persist.load_all(
+      "scratch",
+      ~settings=globals.settings.core,
+      ~default_names,
+      ~default_current,
+    );
+  history(globals, scratch);
 };
 
 let apply = (model: History.Model.t, action: Page.Update.t): History.Model.t =>
@@ -500,6 +504,44 @@ let tests = (
         let m5 = apply(m4, undo);
         check(bool, "undo unpins", false, pinned(m5));
         check(string, "and leaves the code alone", t1, text_of(m5));
+      },
+    ),
+    test_case(
+      "resetting a rejected probe after loading adds no undo step",
+      `Quick,
+      () => {
+        let fresh = with_probe();
+        let z = zipper(fresh);
+        let (id, _) = List.hd_exn(z.refractors.manuals);
+        let model = "((active_renderer())(drawer_mode false)(auto_rich false)(rich_off false))";
+        let saved = Haz3lcore.Zipper.add_manual(~model, id, Probe, z);
+        let editor =
+          CellEditor.Model.from_persistent_zipper(
+            ~root=Exp,
+            {
+              zipper:
+                Haz3lcore.Zipper.sexp_of_t(saved) |> Sexplib.Sexp.to_string,
+              backup_text: "",
+            },
+          )
+          |> CellEditor.Model.unpersist;
+        let pad = ScratchMode.Scratchpad.mk_code(~name="Probe", ~editor, ());
+        let loaded =
+          history(
+            fresh.current.globals,
+            {
+              current: 0,
+              scratchpads: [pad],
+            },
+          );
+        let reset = apply(loaded, probe_local(loaded, ResetSettings));
+        check(int, "reset adds no undo step", 0, undo_len(reset));
+        check(
+          string,
+          "fresh before reset",
+          probe_model(fresh),
+          probe_model(loaded),
+        );
       },
     ),
     test_case(
