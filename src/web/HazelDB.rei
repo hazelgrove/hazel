@@ -326,6 +326,11 @@ let kv_load_all: (list((string, string)) => unit) => unit;
 /* Runs `save` (which calls kv_save) with its writes going to the journal,
    after those still on their way to the database. */
 let kv_journal: (unit => unit) => unit;
+/* Runs the function once the database holds all that was saved: kv_save only
+   queues a write. While a write has failed, it waits for a later save. */
+let when_all_saved: (unit => unit) => unit;
+/* What waits for that; exposed so tests can reset it. */
+let waiting: ref(list(unit => unit));
 /* The in-memory key-value cache; exposed so tests can reset it. */
 let cache: ref(Util.Maps.StringMap.t(string));
 /* What the database holds, as far as this tab knows; exposed so tests can

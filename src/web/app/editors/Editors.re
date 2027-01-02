@@ -174,9 +174,9 @@ module Store = {
     ConfigurationMode.StoreConfig.load()
     |> ConfigurationMode.Model.unpersist(~settings);
 
-  let has_share = () =>
-    Option.is_some(JsUtil.QueryParams.get_param("share"));
-  let clear_share = () => JsUtil.QueryParams.remove_params(["name", "share"]);
+  let has_share = () => JsUtil.QueryParams.has_param("share");
+  let share_fields = ["name", "share"];
+  let clear_share = () => JsUtil.QueryParams.remove_params(share_fields);
 
   let load = (~settings, ~instructor_mode) => {
     /* A link that can be read stays in the address: Main takes it out once
@@ -189,7 +189,9 @@ module Store = {
       )
     | None =>
       if (has_share()) {
+        open Js_of_ocaml;
         clear_share();
+        Dom_html.window##alert(Js.string("This share link is incomplete."));
       };
       let mode = StoreMode.load();
       switch (mode) {
@@ -230,12 +232,20 @@ module Store = {
     };
   };
 
-  /* Save before removing the link, so even an immediate reload finds
-     the scratchpad it opened. */
+  /* The link goes only once the scratchpad it opened is in the database. Until
+     then, and if the write fails, a reload opens the link again. Another
+     link may be in the address by then, from Share: that one stays. */
   let link_followed = model =>
     if (has_share()) {
+      let share = () =>
+        List.map(share_fields, ~f=JsUtil.QueryParams.get_param);
+      let followed = share();
       save(model);
-      clear_share();
+      HazelDB.when_all_saved(() =>
+        if (List.equal(Option.equal(String.equal), share(), followed)) {
+          clear_share();
+        }
+      );
     };
 
   /* What leaves the screen is saved. Autosave covers only what is on screen,

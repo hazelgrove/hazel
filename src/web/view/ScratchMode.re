@@ -580,18 +580,33 @@ let add_shared =
   place(0);
 };
 
+/* Count the UTF-8 bytes of the original text. The length travels in the
+   same parameter, before the text, so a cut cannot remove just the count. */
+let share_length = text => Int.to_string(String.length(text));
+let encode_share = text =>
+  share_length(text) ++ ":" ++ StringUtil.compress(text);
+
+let decode_share = data =>
+  switch (String.lsplit2(data, ~on=':')) {
+  | None => None
+  /* Query decoding can leave a partial UTF-8 sequence. Converting it to
+     JavaScript would silently substitute a three-byte replacement character. */
+  | Some((_, encoded)) when !Stdlib.String.is_valid_utf_8(encoded) => None
+  | Some((length, encoded)) =>
+    Option.try_with(() => StringUtil.decompress(encoded))
+    |> Option.filter(~f=text => String.equal(length, share_length(text)))
+  };
+
 let read_share = () =>
-  Option.bind(JsUtil.QueryParams.get_param("share"), ~f=data
-    /* A link cut short in the middle of an escape cannot be decoded. */
-    =>
-      Option.try_with(() => StringUtil.decompress(data))
-      |> Option.map(~f=text => {
-           let name =
-             JsUtil.QueryParams.get_param("name")
-             |> Option.value(~default="Unknown Share");
-           (name, text);
-         })
-    );
+  Option.bind(JsUtil.QueryParams.get_param("share"), ~f=decode_share)
+  |> Option.map(~f=text => {
+       let name =
+         JsUtil.QueryParams.get_param("name")
+         /* IndexedDB would replace invalid bytes after the name collision check. */
+         |> Option.filter(~f=Stdlib.String.is_valid_utf_8)
+         |> Option.value(~default="Unknown Share");
+       (name, text);
+     });
 
 module Update = {
   open Updated;
@@ -642,7 +657,7 @@ module Update = {
         ("name", Some(scratchpad.name)),
         (
           "share",
-          Some(editor |> CellEditor.Model.to_string |> StringUtil.compress),
+          Some(editor |> CellEditor.Model.to_string |> encode_share),
         ),
       ]
     | Drv(_) => [("name", None), ("share", None)]
