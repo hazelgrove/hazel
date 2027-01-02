@@ -467,7 +467,7 @@ module Update = {
       if (next.current != m.current) {
         WorkerClient.cancel();
       };
-      Model.Config(next) |> return;
+      Model.Config(next) |> return(~jump=next.current != m.current);
     | (ShowConfig(config_type), _) =>
       WorkerClient.cancel();
       let config = Store.load_config(~settings=globals.settings.core);
@@ -677,12 +677,20 @@ module Selection = {
 
   let default_selection =
     fun
-    | Model.Scratch(_) => Scratch(Cell(MainEditor))
-    | Model.Documentation(_) => Scratch(Cell(MainEditor))
-    | Model.Config(_) => Scratch(Cell(MainEditor))
+    | Model.Scratch(m)
+    | Model.Documentation(m) =>
+      switch (List.nth_exn(m.scratchpads, m.current).kind) {
+      | Code(_) => Scratch(Cell(MainEditor))
+      | Drv(_) => Scratch(Drv(InCell(Setup, MainEditor)))
+      }
+    | Model.Config(_) => Configuration(Cell(MainEditor))
     | Model.Tutorial(_) => Tutorial(Cell(Tutorial.YourImpl, MainEditor))
-    | Model.Exercises(_) =>
-      Exercises(Code(Cell(CodeExercise.Prelude, MainEditor)));
+    | Model.Exercises(m) =>
+      switch (ExercisesMode.Model.get_current(m)) {
+      | Code(_) => Exercises(Code(Cell(CodeExercise.Prelude, MainEditor)))
+      | Derivation(_) => Exercises(Derivation(InCell(Setup, MainEditor)))
+      | Theorem(_) => Exercises(TheoremExercise(Prelude(MainEditor)))
+      };
 
   /* Selection-aware variant of Model.get_derivation_info: reports the
      derivation context only when the user's current focus is inside a

@@ -86,7 +86,7 @@ module Model = {
   let default_source = (config_type: config_type): PersistentZipper.t => {
     switch (config_type) {
     | ColorScheme => ColorConfiguration.source
-    | Shortcuts => ShortcutConfiguration.source
+    | Shortcuts => Lazy.force(ShortcutConfiguration.source)
     };
   };
 
@@ -101,10 +101,10 @@ module Model = {
     let against = ct =>
       PersistentZipper.changed_from_source(~root=Exp, default_source(ct));
     let colors = against(ColorScheme);
-    let shortcuts = against(Shortcuts);
+    let shortcuts = lazy(against(Shortcuts));
     fun
     | ColorScheme => colors
-    | Shortcuts => shortcuts;
+    | Shortcuts => Lazy.force(shortcuts);
   };
 
   let persist = (model: t): persistent => (
@@ -387,11 +387,12 @@ module Update = {
         switch (config_type) {
         | ColorScheme => apply_color_theme(model, result)
         | Shortcuts =>
-          apply_settings(
-            SetShortcutOverrides(
-              ShortcutConfiguration.overrides_of_value(result),
-            ),
-          )
+          /* An interim () has no rows. Clearing every key still gives one
+             Unbound row per action, so it is a real update. */
+          switch (ShortcutConfiguration.overrides_of_value(result)) {
+          | [] => ()
+          | rows => apply_settings(SetShortcutOverrides(rows))
+          }
         }
       | _ => ()
       };
@@ -408,10 +409,13 @@ module Update = {
       if (i != model.current) {
         WorkerClient.cancel();
       };
-      Updated.return({
-        ...model,
-        current: i,
-      });
+      Updated.return(
+        ~jump=i != model.current,
+        {
+          ...model,
+          current: i,
+        },
+      );
     | ResetCurrent =>
       WorkerClient.cancel();
       let (config_type, _) = Model.get_current_config(model);
@@ -542,13 +546,30 @@ module View = {
     | MakeActive(Selection.t);
   let view =
       (
-        ~globals,
+        ~globals: Globals.t,
         ~signal: event => 'a,
         ~inject: Update.t => 'a,
         ~selected: option(Selection.t),
         model: Model.t,
       ) => {
-    [
+    let warnings =
+      switch (Model.get_current_config_type(model)) {
+      | ColorScheme => []
+      | Shortcuts =>
+        Virtual_dom.Vdom.(
+          ShortcutAction.conflicts(
+            ~overrides=globals.settings.shortcut_overrides,
+          )
+          |> List.map(~f=message =>
+               Node.div(
+                 ~attrs=[Attr.create("role", "alert")],
+                 [Node.text(message)],
+               )
+             )
+        )
+      };
+    warnings
+    @ [
       CellEditor.View.view(
         ~globals,
         ~signal=

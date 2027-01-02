@@ -1051,6 +1051,67 @@ module QueryParams = {
   };
 };
 
+/* What has the focus when a probe does. */
+let probe_selector = ".live-offside[tabindex]";
+
+let from = (selector: string, evt: Js.t(#Dom_html.event)): bool =>
+  Js.Opt.case(
+    evt##.target,
+    () => false,
+    target =>
+      Js.Opt.test(Js.Unsafe.coerce(target)##closest(Js.string(selector))),
+  );
+
+let from_probe = evt => from(probe_selector, evt);
+
+let probe_id_attr = (el: Js.t(Dom_html.element)): option(Id.t) =>
+  el##getAttribute(Js.string("data-probe-id"))
+  |> Js.Opt.to_option
+  |> Option.bind(~f=s => Id.of_string(Js.to_string(s)));
+
+/* The id of the probe that currently holds DOM focus, if any. */
+let focused_probe_id = (): option(Id.t) =>
+  /* Tests may run without a document. */
+  switch (Js.Optdef.to_option(Js.Unsafe.global##.document)) {
+  | None => None
+  | Some(document) =>
+    open OptUtil.Syntax;
+    let* (active: Js.t(Dom_html.element)) =
+      Js.Opt.to_option(document##.activeElement);
+    let* probe =
+      Js.Opt.to_option(active##closest(Js.string(probe_selector)));
+    probe_id_attr(probe);
+  };
+
+/* A color's text field: what is typed there is in the program only once it is
+   entered. */
+let color_text_selector = ".cp-text";
+
+/* The same selector is in prebundle.js. */
+let text_projector_selector = ".text-projector-input, " ++ color_text_selector;
+
+let from_text_projector = evt => from(text_projector_selector, evt);
+
+/* A dropdown keeps the focus once a slide or a mode is picked from it. */
+let from_dropdown = evt => from("select", evt);
+
+let run_in_color_text = (command: string): bool =>
+  /* The tests have no document. */
+  switch (Js.Optdef.to_option(Js.Unsafe.global##.document)) {
+  | None => false
+  | Some(document) =>
+    let focused =
+      Js.Opt.case(
+        document##.activeElement,
+        () => false,
+        el => Js.to_bool(el##matches(Js.string(color_text_selector))),
+      );
+    if (focused) {
+      ignore(document##execCommand(Js.string(command)));
+    };
+    focused;
+  };
+
 /* Navigate between the probe elements of a cell in document order.
    Finds the .live-offside[tabindex] elements in the focused one's editor,
    sorts them by visual position, and focuses the next/previous one.
@@ -1071,12 +1132,11 @@ let navigate_probes =
   open OptUtil.Syntax;
   let closest = (el: Js.t(Dom_html.element), selector: string) =>
     Js.Opt.to_option(el##closest(Js.string(selector)));
-  let probes = ".live-offside[tabindex]";
   let* current =
     Js.Opt.to_option(Dom_html.document##.activeElement)
-    |> Option.bind(~f=closest(_, probes));
+    |> Option.bind(~f=closest(_, probe_selector));
   let* editor = closest(current, ".code-editor");
-  let elements = editor##querySelectorAll(Js.string(probes));
+  let elements = editor##querySelectorAll(Js.string(probe_selector));
   let len = elements##.length;
   /* Collect elements with their bounding rects */
   let items = ref([]);
@@ -1143,9 +1203,7 @@ let navigate_probes =
       Js.Unsafe.obj([|("preventScroll", Js.Unsafe.inject(Js._true))|]),
     );
     scroll_vertically_into_view_ancestors(Js.Unsafe.coerce(el));
-    let probe_id_str =
-      el##getAttribute(Js.string("data-probe-id")) |> Js.Opt.to_option;
-    Option.bind(probe_id_str, ~f=s => Id.of_string(Js.to_string(s)));
+    probe_id_attr(Js.Unsafe.coerce(el));
   | None => None
   };
 };

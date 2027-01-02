@@ -25,7 +25,45 @@ let mouse_modifier_chunk =
 let kbd_default_chunk: Action.chunkiness = ByChar;
 let kbd_modifier_chunk: Action.chunkiness = BySmart;
 
-let handle_key_event = (k: Key.t): option(Action.t) => {
+/* What a key types, if it types anything: one grapheme cluster, which is
+ * exactly what KeyboardEvent.key reports for a character key -- named keys
+ * ("Shift", "Enter", "ArrowLeft", "F1", "Dead", "Process", ...) are all
+ * several clusters long. Counting BYTES here (as this used to) silently
+ * dropped every non-ASCII key: `é` is two bytes and `😀` is four. */
+let typed = (key: string): option(Action.t) =>
+  Unicode.length(key) == 1 ? Some(Insert(key)) : None;
+
+let is_configured_option_shortcut =
+    (
+      ~overrides: list((string, option(string))),
+      ~shift: Key.held,
+      ~code: string,
+      key: string,
+    )
+    : bool => {
+  let mods =
+    switch (shift) {
+    | Down => [ShortcutAction.Alt, ShortcutAction.Shift]
+    | Up => [ShortcutAction.Alt]
+    };
+  let names =
+    [String.lowercase(key)] @ Option.to_list(Key.name_of_code(code));
+  let chords = List.map(~f=ShortcutAction.S.string_of_chord(mods), names);
+  List.exists(ShortcutAction.all, ~f=action =>
+    ShortcutAction.hotkey(~overrides, action)
+    |> Option.exists(~f=hotkey =>
+         List.exists(chords, ~f=String.Caseless.equal(hotkey))
+       )
+  );
+};
+
+/* Keys fixed in the code editor. One handled here never reaches the command
+   palette's hotkeys, so an action whose key the user can rebind must not have
+   that key here: ShortcutAction and the Shortcuts slide would no longer
+   decide it. */
+let handle_key_event =
+    (~overrides: list((string, option(string)))=[], k: Key.t)
+    : option(Action.t) => {
   let now = (a: Action.t) => Some(a);
   let def = kbd_default_chunk;
   let modif = kbd_modifier_chunk;
@@ -52,8 +90,6 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | (Down, "Backspace") => now(AdjustIndent(Left, AtBoundary))
     | (_, "Delete") => now(Destruct(Local(Right, ByChar)))
     | (Up, "Escape") => now(Unselect)
-    | (Up, "F12") => now(Move(Goal(BindingSiteOfIndicatedVar)))
-    | (Down, "Tab") => now(Move(Goal(NextProblem(Left))))
     | (Down, "ArrowLeft") => now(Select(Resize(Local(Left, def))))
     | (Down, "ArrowRight") => now(Select(Resize(Local(Right, def))))
     | (Down, "ArrowUp") => now(Select(Resize(Vertical(Up, def))))
@@ -61,15 +97,7 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | (Down, "Home") => now(Select(Resize(Line(Left))))
     | (Down, "End") => now(Select(Resize(Line(Right))))
     | (_, "Enter") => now(Insert(Token.linebreak))
-    | _ when Unicode.length(key) == 1 =>
-      /* One grapheme cluster, which is exactly what KeyboardEvent.key
-       * reports for a character key -- named keys ("Shift", "Enter",
-       * "ArrowLeft", "F1", "Dead", "Process", ...) are all several
-       * clusters long, so they still fall through. Counting BYTES here
-       * (as this used to) silently dropped every non-ASCII key: `é` is
-       * two bytes and `😀` is four. */
-      now(Insert(key))
-    | _ => None
+    | _ => typed(key)
     }
   | { key: D(key), sys: Mac, shift: Down, meta: Up, ctrl: Up, alt: Down, _ } =>
     switch (key) {
@@ -77,7 +105,14 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | "ArrowRight" => now(Select(Resize(Local(Right, modif))))
     | "ArrowUp" => now(Select(Resize(Vertical(Up, modif))))
     | "ArrowDown" => now(Select(Resize(Vertical(Down, modif))))
-    | _ => None
+    | _ =>
+      is_configured_option_shortcut(
+        ~overrides,
+        ~shift=Down,
+        ~code=k.code,
+        key,
+      )
+        ? None : typed(key)
     }
   | { key: D(key), sys: Mac, shift: Down, meta: Down, ctrl: Up, alt: Up, _ } =>
     switch (key) {
@@ -85,7 +120,6 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | "ArrowRight" => now(Select(Resize(Line(Right))))
     | "ArrowUp" => now(Select(Resize(Start)))
     | "ArrowDown" => now(Select(Resize(End)))
-    | "s" => now(Format(Pretty))
     | _ => None
     }
   | { key: D(key), sys: PC, shift: Down, meta: Up, ctrl: Down, alt: Up, _ } =>
@@ -96,20 +130,14 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | "ArrowDown" => now(Select(Resize(Vertical(Down, modif))))
     | "Home" => now(Select(Resize(Start)))
     | "End" => now(Select(Resize(End)))
-    | "e" => now(Probe(ToggleAuto))
-    | "s" => now(Format(Pretty))
     | "Backspace" => now(Destruct(Line(Left)))
     | _ => None
     }
   | { key: D(key), sys: Mac, shift: Up, meta: Down, ctrl: Up, alt: Up, _ } =>
     switch (key) {
-    | "d" => now(Select(Term(Current)))
-    | "a" => now(Select(All))
-    | "e" => now(Probe(ToggleManual))
     | "s" => now(Format(Preferred))
     | "[" => now(AdjustIndent(Left, Always))
     | "]" => now(AdjustIndent(Right, Always))
-    | "/" => Some(Buffer(Set(TyDi)))
     | "Backspace" => now(Destruct(Line(Left)))
     | "ArrowLeft" => now(Move(Line(Left)))
     | "ArrowRight" => now(Move(Line(Right)))
@@ -120,13 +148,9 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
 
   | { key: D(key), sys: PC, shift: Up, meta: Up, ctrl: Down, alt: Up, _ } =>
     switch (key) {
-    | "d" => now(Select(Term(Current)))
-    | "a" => now(Select(All))
-    | "e" => now(Probe(ToggleManual))
     | "s" => now(Format(Preferred))
     | "[" => now(AdjustIndent(Left, Always))
     | "]" => now(AdjustIndent(Right, Always))
-    | "/" => Some(Buffer(Set(TyDi)))
     | "Backspace" => now(Destruct(Local(Left, ByToken)))
     | "Delete" => now(Destruct(Local(Right, ByToken)))
     | "ArrowLeft" => now(Move(Local(Left, ByToken)))
@@ -141,30 +165,28 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | "e" => now(Move(Line(Right)))
     | _ => None
     }
-  | { key: D("f"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
-    Some(Project(SetIndicated(Specific(Fold))))
-  | { key: D("ƒ"), sys: Mac, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
-    /* Curly ƒ is what holding option turns f into on Mac */
-    Some(Project(SetIndicated(Specific(Fold))))
-  | { key: D("t"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
-    Some(Probe(ToggleStatics))
-  | { key: D("†"), sys: Mac, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
-    /* † is what holding option turns t into on Mac */
-    Some(Probe(ToggleStatics))
-  | { key: D("l"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
-    Some(Project(SetIndicated(ChooseLivelit)))
-  | { key: D("¬"), sys: Mac, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
-    /* † is what holding option turns t into on Mac */
-    Some(Project(SetIndicated(ChooseLivelit)))
-  | { key: D("µ"), sys: Mac, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
-    Some(ApplyCompletion(All))
-  | { key: D(key), sys: _, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
+  | { key: D(key), sys, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
     switch (key) {
     | "Backspace" => now(Destruct(Local(Left, ByToken)))
     | "Delete" => now(Destruct(Local(Right, ByToken)))
-    | "ArrowLeft" => now(Move(Local(Left, ByToken)))
-    | "ArrowRight" => now(Move(Local(Right, ByToken)))
-    | _ => None
+    | "ArrowLeft" when Poly.equal(sys, Mac) =>
+      now(Move(Local(Left, ByToken)))
+    | "ArrowRight" when Poly.equal(sys, Mac) =>
+      now(Move(Local(Right, ByToken)))
+    | _ =>
+      /* Option on a Mac is for typing characters, unless the user bound the
+         chord to a shortcut; Alt elsewhere is not */
+      switch (sys) {
+      | Mac =>
+        is_configured_option_shortcut(
+          ~overrides,
+          ~shift=Up,
+          ~code=k.code,
+          key,
+        )
+          ? None : typed(key)
+      | PC => None
+      }
     }
   | { key: D(key), sys: _, shift: Down, meta: Up, ctrl: Up, alt: Down, _ } =>
     switch (key) {
@@ -172,6 +194,8 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | "ArrowRight" => now(Select(Resize(Local(Right, modif))))
     | _ => None
     }
+  /* The editor claims only the chords above. Every other one, and every
+     key-up, must go on to the page and the palette's hotkeys. */
   | _ => None
   };
 };

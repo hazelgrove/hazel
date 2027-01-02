@@ -13,7 +13,8 @@
 
 # A. A fold projector collapse a term, replacing     #
 #    it with `...` until it is expanded again.       #
-#    Terms can be projected using alt/option-f.      #
+#    Terms can be projected using alt-f              #
+#    (control-f on a Mac).                           #
 #    Clicking a fold toggles a hover term display.   #
 
 let fold = ^^fold((
@@ -27,7 +28,8 @@ let fold = ^^fold((
 )) in
 
 # B. Projectors applying to specific data literals.  #
-#    These can be applied using alt/option-l.        #
+#    These can be applied using alt-l                #
+#    (control-l on a Mac).                           #
 #    Three base types literals use inline views:     #
 
 let guard: Bool = ^^check(true) in

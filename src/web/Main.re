@@ -149,17 +149,48 @@ let apply =
           ...List.Assoc.remove(slide_scrolls^, ~equal=Int.equal, prev),
         ];
     };
-    let top =
-      List.Assoc.find(slide_scrolls^, ~equal=Int.equal, next)
-      |> Option.value(~default=0.);
-    pending_scroll_restore :=
-      Some(
-        () => {
-          pending_scroll_restore := None;
-          JsUtil.set_main_scroll_top(top);
-        },
-      );
-    scroll_to_caret := None;
+    switch (action) {
+    /* Back and Forward reveal a specific caret, even when the slide was
+       scrolled away from it before the jump. Every other slide-changing
+       action opens the destination slide at its saved scroll position. */
+    | Globals(Navigate(_)) => pending_scroll_restore := None
+    | Globals(
+        SetFontMetrics(_) | Set(_) | SetAgentGlobals(_) | JumpToTile(_) |
+        JumpToTileInActiveEditor(_) |
+        InitImportAll(_) |
+        FinishImportAll(_) |
+        ExportForInit |
+        ActiveEditor(_) |
+        Undo |
+        Redo |
+        Log(_) |
+        UpdateVisibleRows(_) |
+        Redraw |
+        SetMetaDown(_) |
+        SetSettingsFilter(_) |
+        ClearException |
+        RethrowException |
+        RestoreLastKnownGood,
+      )
+    | Editors(_)
+    | ExplainThis(_)
+    | MakeActive(_)
+    | Benchmark(_)
+    | Refresh
+    | Start
+    | Save =>
+      let top =
+        List.Assoc.find(slide_scrolls^, ~equal=Int.equal, next)
+        |> Option.value(~default=0.);
+      pending_scroll_restore :=
+        Some(
+          () => {
+            pending_scroll_restore := None;
+            JsUtil.set_main_scroll_top(top);
+          },
+        );
+      scroll_to_caret := None;
+    };
   | (Some(_), None) => pending_scroll_restore := None
   | (Some(_), Some(_))
   | (None, Some(_))
@@ -219,11 +250,6 @@ let start = default_model => {
     if (!BuildMeta.is_clean_dev) {
       Dom_html.document##.title := Js.string("hazel · " ++ BuildMeta.label);
     };
-    Os.is_mac :=
-      Dom_html.window##.navigator##.platform##toUpperCase##indexOf(
-        Js.string("MAC"),
-      )
-      >= 0;
     JsUtil.focus_page();
     JsUtil.install_text_selection_guards();
     Haz3lcore.ProbeProj.ResizeCursor.install();
@@ -384,6 +410,11 @@ let boot = (): unit =>
       LoadTimeline.phase("applying theme");
       ConfigurationMode.apply_theme_at_startup();
       LoadTimeline.phase("loading program");
+      Os.is_mac :=
+        Dom_html.window##.navigator##.platform##toUpperCase##indexOf(
+          Js.string("MAC"),
+        )
+        >= 0;
       let model = CrashHandling.Model.load();
       /* Joined with "loading program" rather than marked as type checking:
          is_edited=true makes StaticsDebounce.consume defer statics until

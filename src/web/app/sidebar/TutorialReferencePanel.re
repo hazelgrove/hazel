@@ -60,6 +60,7 @@ let strip_view =
       ? [ProbeSidebar.legend_view(~globals, ~explain_this_inject)] : [];
   toggle_panel
   @ quick_ref_panel(
+      ~globals,
       /* Tutorial references stay readable regardless of the indicated term. */
       ~context_clss=["can-probe", "has-probe", "has-manual"],
       ~new_flags,

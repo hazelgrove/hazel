@@ -15,6 +15,7 @@ module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     current: state,
+    jumps: JumpHistory.t,
     undo_stack: list(Updated.t(entry)),
     redo_stack: list(Updated.t(entry)),
   };
@@ -23,12 +24,14 @@ module Model = {
 
   let load = () => {
     current: Page.Store.load(),
+    jumps: JumpHistory.empty,
     undo_stack: [],
     redo_stack: [],
   };
 
   let reset = () => {
     current: Page.Model.reset(),
+    jumps: JumpHistory.empty,
     undo_stack: [],
     redo_stack: [],
   };
@@ -46,6 +49,55 @@ module Update = {
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
+
+  let same_mode = (a: Page.Model.t, b: Page.Model.t): bool =>
+    Poly.equal(
+      Editors.Model.mode_of(a.editors),
+      Editors.Model.mode_of(b.editors),
+    );
+
+  let travel =
+      (~import_log, ~get_log_and, ~schedule_action, direction, model: Model.t) =>
+    switch (JumpHistory.travel(direction, model.current, model.jumps)) {
+    | None => return_quiet(model)
+    | Some(({ change, selection, move }, jumps)) =>
+      let page =
+        switch (change) {
+        | None => return_quiet(model.current)
+        | Some(action) =>
+          Page.Update.update_model(
+            ~import_log,
+            ~get_log_and,
+            ~schedule_action,
+            Editors(action),
+            model.current,
+          )
+        };
+      let moved =
+        Page.Update.update(
+          ~import_log,
+          ~get_log_and,
+          ~schedule_action,
+          Editors(move),
+          {
+            ...page.model,
+            selection,
+          },
+        );
+      Haz3lcore.FocusEffect.schedule_cell();
+      {
+        ...moved,
+        historic: false,
+        jump: false,
+        is_edit: moved.is_edit || page.is_edit,
+        scroll: Jump,
+        model: {
+          ...model,
+          current: moved.model,
+          jumps,
+        },
+      };
+    };
 
   let navigate = (~focus, ~undo, model: Model.t) => {
     let (source, destination) =
@@ -72,11 +124,14 @@ module Update = {
         },
         ...destination,
       ];
+      let jumps =
+        same_mode(model.current, current) ? model.jumps : JumpHistory.empty;
       {
         ...x,
         model:
           Model.{
             current,
+            jumps,
             undo_stack: undo ? rest : destination,
             redo_stack: undo ? destination : rest,
           },
@@ -96,6 +151,8 @@ module Update = {
       : Updated.t(Model.t) => {
     let focus = Haz3lcore.FocusEffect.capture();
     switch (action) {
+    | Globals(Navigate(direction)) =>
+      travel(~import_log, ~get_log_and, ~schedule_action, direction, model)
     | Globals(Undo) => navigate(~focus, ~undo=true, model)
     | Globals(Redo) => navigate(~focus, ~undo=false, model)
     /* Undo and redo restore snapshots. All other actions go through Page,
@@ -117,12 +174,22 @@ module Update = {
         print_endline("Import All cannot be undone: undo history cleared");
         Model.{
           current,
+          jumps: JumpHistory.empty,
           undo_stack: [],
           redo_stack: [],
         };
       /* Page owns the history decision for every other update, including
          a rejected import, which returns a quiet update. */
       | _ =>
+        let jumps =
+          if (!same_mode(model.current, current)) {
+            /* Switching modes unloads the entire set of editors. */
+            JumpHistory.empty;
+          } else if (updated.jump) {
+            JumpHistory.record(~from=model.current, current, model.jumps);
+          } else {
+            model.jumps;
+          };
         if (updated.historic) {
           let new_stack = [
             {
@@ -146,6 +213,7 @@ module Update = {
             };
           Model.{
             current,
+            jumps,
             undo_stack,
             redo_stack: [],
           };
@@ -153,8 +221,9 @@ module Update = {
           {
             ...model,
             current,
+            jumps,
           };
-        }
+        };
       };
     };
   };
@@ -177,9 +246,8 @@ module Update = {
       ~redo=model.redo_stack,
     );
     {
+      ...model,
       current,
-      undo_stack: model.undo_stack,
-      redo_stack: model.redo_stack,
     };
   };
 };

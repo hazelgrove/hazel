@@ -9,6 +9,7 @@ module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     current: state,
+    jumps: JumpHistory.t,
     undo_stack: list(Updated.t(entry)),
     redo_stack: list(Updated.t(entry)),
   };

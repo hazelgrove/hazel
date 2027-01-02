@@ -25,6 +25,8 @@ module Scratchpad = {
   type t = {
     name: string,
     kind,
+    /* Live identity across rename and deletion of a preceding slide. */
+    session_id: Util.Id.t,
     dormant: bool,
   };
 
@@ -52,6 +54,7 @@ module Scratchpad = {
         editor,
         agent: Agent.Utils.init(),
       }),
+    session_id: Id.mk(),
     dormant: false,
   };
 
@@ -77,6 +80,7 @@ module Scratchpad = {
           spec,
         ),
       ),
+    session_id: Id.mk(),
     dormant: false,
   };
 
@@ -334,6 +338,7 @@ module Persist = {
               |> CellEditor.Model.unpersist(~settings),
             agent: Agent.Persistent.unpersist(agent),
           }),
+        session_id: Id.mk(),
         dormant: false,
       };
     | Some(DrvPersist(p)) =>
@@ -348,6 +353,7 @@ module Persist = {
               DerivationExercise.blank_spec(~title=name, ~module_name=name),
             ),
           ),
+        session_id: Id.mk(),
         dormant: false,
       }
     | None =>
@@ -372,6 +378,7 @@ module Persist = {
                 |> CellEditor.Model.unpersist(~settings),
               agent,
             }),
+          session_id: Id.mk(),
           dormant: false,
         };
       }
@@ -409,14 +416,14 @@ module Persist = {
   let hydrate_current = (~settings, prefix: string, model: Model.t): Model.t => {
     let sp = List.nth_exn(model.scratchpads, model.current);
     if (sp.dormant) {
+      let loaded = {
+        ...load_scratchpad(~settings, prefix, sp.name),
+        session_id: sp.session_id,
+      };
       {
         ...model,
         scratchpads:
-          Util.ListUtil.put_nth(
-            model.current,
-            load_scratchpad(~settings, prefix, sp.name),
-            model.scratchpads,
-          ),
+          Util.ListUtil.put_nth(model.current, loaded, model.scratchpads),
       };
     } else {
       model;
@@ -833,7 +840,8 @@ module Update = {
       model |> Updated.return_quiet(~recalculate=true);
     | SwitchSlide(i) =>
       WorkerClient.cancel();
-      let* current = i |> Updated.return(~historic=false);
+      let* current =
+        i |> Updated.return(~historic=false, ~jump=i != model.current);
       Persist.hydrate_current(
         ~settings=settings.core,
         key_prefix(~is_documentation),
@@ -842,26 +850,16 @@ module Update = {
           current,
         },
       );
-    | AddSlide =>
+    | (AddSlide | AddDrvSlide) as add =>
       WorkerClient.cancel();
-      Updated.return(
+      let next =
         add_new_slide(
-          ~kind=NewCode,
+          ~kind=add == AddSlide ? NewCode : NewDrv,
           ~settings=settings.core,
           model,
           is_documentation,
-        ),
-      );
-    | AddDrvSlide =>
-      WorkerClient.cancel();
-      Updated.return(
-        add_new_slide(
-          ~kind=NewDrv,
-          ~settings=settings.core,
-          model,
-          is_documentation,
-        ),
-      );
+        );
+      Updated.return(~jump=next.current != model.current, next);
     | RenameSlide =>
       let current = List.nth_exn(model.scratchpads, model.current);
       let new_name =

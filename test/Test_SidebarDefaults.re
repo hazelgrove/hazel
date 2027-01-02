@@ -854,6 +854,7 @@ let import_log_from =
       {
         current: {
           current: page,
+          jumps: Web.JumpHistory.empty,
           undo_stack: [],
           redo_stack: [],
         },

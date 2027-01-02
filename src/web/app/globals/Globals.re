@@ -121,6 +121,7 @@ module Action = {
     | FinishImportAll(option(string))
     | ExportForInit
     | ActiveEditor(Haz3lcore.Action.t)
+    | Navigate(Util.Direction.t)
     | Undo // These two currently happen at the editor level, and are just
     | Redo // global actions so they can be accessed by the command palette
     | Log(log)

@@ -2,6 +2,7 @@
 let runs_cut: ref(int);
 type t = ZipperBase.t;
 
+/* Tokens in the order Relatives.tokens_before counts them. */
 let taken_apart: Segment.t => Segment.t;
 
 /* Restore IDs on the unchanged sides of a paste, or throughout

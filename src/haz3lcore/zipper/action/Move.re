@@ -470,6 +470,23 @@ let move_dispatch =
   | Goal(Hole(d)) => to_next_grout(d, z)
   | Goal(NextProblem(d)) => to_next_problem(~measured, ~problem_ids, d, z)
   | Goal(TileId(id)) => jump_to_tile(z, id)
+  | Goal(AtToken(index, caret)) =>
+    let siblings = Segment.split_tokens(index, Zipper.zip(z));
+    let z = {
+      ...z,
+      relatives:
+        Relatives.reassemble({
+          siblings,
+          ancestors: [],
+        }),
+      caret: Outer,
+    };
+    /* The token may have become shorter since the jump. */
+    switch (caret, Caret.nhbr_max_idx(Right, z)) {
+    | (Inner(i), Some(last)) when i <= last => Some(Caret.set(caret, z))
+    | (Inner(_), _) => by_token(Right, z)
+    | (Outer, _) => Some(z)
+    };
   | Goal(BindingSiteOfIndicatedVar) =>
     let* ci = Indicated.ci_of(z, statics);
     let* binding_id = Language.Statics.Map.binding_site_of(statics, ci);
@@ -513,7 +530,20 @@ let go =
       a: Action.move,
       z: t,
     )
-    : option(t) =>
+    : option(t) => {
+  /* AtToken indexes tokens in the buffer-free program (CaretPreserving.return_goal).
+     Discard any lingering completion buffer before pre_unselect can commit it. */
+  let z =
+    switch (a) {
+    | Goal(AtToken(_)) => Zipper.clear_buffer(z)
+    | Local(_)
+    | Start
+    | End
+    | Line(_)
+    | Vertical(_)
+    | Point(_)
+    | Goal(Hole(_) | NextProblem(_) | TileId(_) | BindingSiteOfIndicatedVar) => z
+    };
   if (Selection.is_empty(z.selection)) {
     move_dispatch(
       ~statics,
@@ -547,3 +577,4 @@ let go =
       )
     };
   };
+};

@@ -2446,6 +2446,7 @@ let tests = (
         );
         let l_menu_text =
           Web.ContextMenu.view(
+            ~key_label=Web.ShortcutAction.key_label(~overrides=[]),
             ~inject=_ => Ui_effect.Ignore,
             ~inject_menu=_ => Ui_effect.Ignore,
             ~syntax,

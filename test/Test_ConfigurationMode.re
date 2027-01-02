@@ -444,6 +444,35 @@ let slide_models = () => {
   );
 };
 
+let one_shortcut_override = (): Language.Exp.t => {
+  module G = Language.IdTagged.FreshGrammar.Exp;
+  G.tuple_entries([
+    G.labeled(
+      "Projection",
+      G.tuple_entries([
+        G.labeled(
+          Web.ShortcutAction.label(Fold),
+          Language.BuiltinsADT.Shortcut.exp_of_binding(Unbound),
+        ),
+      ]),
+    ),
+  ]);
+};
+
+let pending_shortcuts = () =>
+  check(
+    int,
+    "interim () sends no shortcut override update",
+    0,
+    handle_answer(
+      ~slide=Shortcuts,
+      ~asked=1,
+      ~answers=1,
+      Language.Exp.fresh(Tuple([])),
+    )
+    |> List.length,
+  );
+
 /* An answer can come after an undo, or after the next edit. What it says is
    then of another text than the slide has. */
 let an_old_answer_is_not_applied = () => {
@@ -477,16 +506,89 @@ let an_old_answer_is_not_applied = () => {
     (shows(now), shows(old)),
   );
   let sent = answers =>
-    Language.Exp.fresh(EmptyHole)
+    one_shortcut_override()
     |> handle_answer(~slide=Shortcuts, ~asked=2, ~answers)
     |> List.length;
   check(pair(int, int), "nor old shortcuts", (1, 0), (sent(2), sent(1)));
 };
+let shortcut_conflict_alerts = () =>
+  Test_Keyboard.on(
+    PC,
+    () => {
+      module H = Virtual_dom_test_helpers.Node_helpers;
+      let cell =
+        Web.CellEditor.Model.mk(Editor.Model.mk(Zipper.init(), ~root=Exp));
+      let globals =
+        Web.Globals.Model.init(
+          ~settings={
+            ...Web.Settings.Model.init,
+            core: {
+              ...Web.Settings.Model.init.core,
+              dynamics: false,
+            },
+            shortcut_overrides: [
+              (Web.ShortcutAction.label(Fold), Some("alt+j")),
+              (Web.ShortcutAction.label(Statics), Some("alt+j")),
+            ],
+          },
+          (),
+        );
+      let render = current => {
+        let model: CM.Model.t =
+          CM.Update.calculate(
+            ~settings=globals.settings.core,
+            ~autoprobe_mode=Off,
+            ~is_edited=true,
+            ~schedule_action=_ => (),
+            {
+              current,
+              configs: [(ColorScheme, cell), (Shortcuts, cell)],
+            },
+          );
+        Virtual_dom.Vdom.Node.div(
+          CM.View.view(
+            ~globals,
+            ~signal=_ => Ui_effect.Ignore,
+            ~inject=_ => Ui_effect.Ignore,
+            ~selected=None,
+            model,
+          ),
+        )
+        |> H.unsafe_convert_exn
+        |> H.select(~selector="[role=alert]")
+        |> List.map(~f=H.inner_text);
+      };
+      check(
+        list(string),
+        "ColorScheme shows no shortcut alerts",
+        [],
+        render(0),
+      );
+      check(
+        list(string),
+        "Shortcuts renders conflict alerts",
+        ["Alt+J runs Fold. Choose another key for Statics."],
+        render(1),
+      );
+    },
+  );
 
 let tests = [
   (
     "ConfigurationMode.models",
-    [test_case("save model-only changes", `Slow, slide_models)],
+    [
+      test_case(
+        "pending shortcuts keep active bindings",
+        `Slow,
+        pending_shortcuts,
+      ),
+      test_case("save model-only changes", `Slow, slide_models),
+      test_case(
+        "Shortcuts view renders conflict alerts",
+        `Quick,
+        shortcut_conflict_alerts,
+      ),
+    ],
   ),
   (
     "ConfigurationMode.default_source",

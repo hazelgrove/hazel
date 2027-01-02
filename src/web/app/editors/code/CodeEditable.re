@@ -99,12 +99,38 @@ module Update = {
    * waits for. */
   let reads_term_info = (action: Action.t): bool =>
     switch (action) {
-    | Probe(ToggleManual | ToggleAuto | ToggleStatics | StepInto(_) | Pin(_))
+    | Probe(
+        ToggleManual | ToggleAuto | ToggleStatics | StepInto(_) | Pin(_) |
+        Remove(_),
+      )
     | Introduce
     | Select(Term(Current) | Smart(_))
     | Move(Goal(BindingSiteOfIndicatedVar))
     | Buffer(Set(TyDi)) => true
-    | _ => false
+    | Probe(RemoveAll)
+    | Select(
+        All | Resize(_) | Term(Id(_)) | Tile(_) | ToggleFocus | SetFocus(_) |
+        PointToPoint(_),
+      )
+    | Move(
+        Start | End | Line(_) | Local(_) | Vertical(_) | Point(_) |
+        Goal(Hole(_) | NextProblem(_) | TileId(_) | AtToken(_)),
+      )
+    | Buffer(Set(LLM(_)) | Clear | Accept)
+    | Reparse
+    | Paste(_)
+    | Copy
+    | Cut
+    | Project(_)
+    | Unselect
+    | Destruct(_)
+    | Insert(_)
+    | Put_down
+    | ApplyCompletion(_)
+    | Format(_)
+    | AdjustIndent(_)
+    | ToggleLineComment
+    | Structural(_) => false
     };
 
   let with_current_statics = (model: Model.t): Model.t => {
@@ -139,6 +165,40 @@ module Update = {
         | Error(err) => raise(Action.Failure.Exception(err))
       )
       |> Updated.return(
+           /* History checks whether the request changed cell or caret. */
+           ~jump=
+             switch (action) {
+             | Move(
+                 Goal(BindingSiteOfIndicatedVar | TileId(_) | NextProblem(_)),
+               )
+             | Probe(StepInto(_)) => true
+             | Move(
+                 Goal(Hole(_) | AtToken(_)) | Start | End | Line(_) | Local(_) |
+                 Vertical(_) |
+                 Point(_),
+               )
+             | Probe(
+                 ToggleManual | ToggleAuto | ToggleStatics | Pin(_) | Remove(_) |
+                 RemoveAll,
+               )
+             | Select(_)
+             | Destruct(_)
+             | Insert(_)
+             | Put_down
+             | Buffer(_)
+             | Paste(_)
+             | Copy
+             | Cut
+             | Reparse
+             | Introduce
+             | Format(_)
+             | AdjustIndent(_, _)
+             | ApplyCompletion(_)
+             | ToggleLineComment
+             | Project(_)
+             | Unselect
+             | Structural(_) => false
+             },
            ~historic=Action.is_historic(action),
            /* With probe_all on, a placed probe's samples already exist
             * (they show instantly), but ambient samples carry no env
@@ -193,7 +253,8 @@ module Update = {
              | Unselect
              | Structural(_)
              | Probe(
-                 ToggleManual | ToggleAuto | ToggleStatics | Pin(_) | RemoveAll,
+                 ToggleManual | ToggleAuto | ToggleStatics | Pin(_) | Remove(_) |
+                 RemoveAll,
                ) =>
                Never
              };
@@ -351,7 +412,19 @@ module Selection = {
            ~action=action(Project(SetIndicated(Specific(Fold)))),
            Fold,
          ),
-         of_shortcut(~action=action(Probe(ToggleManual)), Probe),
+         /* When a probe holds focus, the Probe shortcut removes that probe
+            regardless of what sits beside the editor's caret. */
+         of_shortcut(
+           ~action=
+             Ui_effect.bind(
+               Ui_effect.of_sync_fun(JsUtil.focused_probe_id, ()),
+               ~f=
+                 fun
+                 | Some(id) => action(Probe(Remove(id)))
+                 | None => action(Probe(ToggleManual)),
+             ),
+           Probe,
+         ),
          of_shortcut(~action=action(Probe(ToggleStatics)), Statics),
          of_shortcut(
            ~action=action(Project(SetIndicated(ChooseLivelit))),
@@ -364,6 +437,7 @@ module Selection = {
            ReparseCurrentEditor,
          ),
          of_shortcut(~action=action(Introduce), Introduce),
+         of_shortcut(~action=action(ApplyCompletion(All)), ApplyCompletion),
          of_shortcut(~action=action(Format(Indent)), ReIndent),
          of_shortcut(~action=action(Format(Spacing)), NormalizeSpacing),
          of_shortcut(~action=action(Format(Pretty)), PrettyPrint),
@@ -403,7 +477,8 @@ module Selection = {
   };
 
   let handle_key_event =
-      (~selection as (), model: Model.t): (Key.t => option(Update.t)) =>
+      (~overrides=[], ~selection as (), model: Model.t)
+      : (Key.t => option(Update.t)) =>
     fun
     | { key: D("Escape"), _ } when is_command_palette_open() =>
       /* Let Escape bubble so NinjaKeys can close itself. */
@@ -459,7 +534,20 @@ module Selection = {
         when Keyboard.is_f_key(key) =>
       Some(Update.DebugConsole(key))
     | k =>
-      Keyboard.handle_key_event(k) |> Option.map(~f=x => Update.Perform(x));
+      Keyboard.handle_key_event(~overrides, k)
+      |> Option.map(~f=(action: Haz3lcore.Action.t) =>
+           if (Poly.equal(k.sys, Mac)
+               && Poly.equal(k.alt, Down)
+               && Poly.equal(action, Insert(" "))
+               && !
+                    ProjectorPerform.can_newline_in_string(
+                      model.editor.state.zipper,
+                    )) {
+             Update.Perform(Insert(" "));
+           } else {
+             Update.Perform(action);
+           }
+         );
 
   let jump_to_tile = (id: Id.t, model: Model.t): option(Update.t) => {
     TermData.root_piece(id, model.editor.syntax.term_data)
@@ -723,7 +811,7 @@ module View = {
    * navigation handoffs, clipboard shortcuts, then normal editor handling.
    * Extracted from the Vdom listener so arrow-key behavior is directly
    * testable. */
-  let dispatch_key = (model: Model.t, key: Key.t): key_dispatch => {
+  let dispatch_key = (~overrides=[], model: Model.t, key: Key.t): key_dispatch => {
     let sel = model.editor.state.zipper.selection;
     let nothing_selected =
       Haz3lcore.Selection.is_empty(sel) || Haz3lcore.Selection.is_buffer(sel);
@@ -798,7 +886,9 @@ module View = {
       | _ =>
         /* 3. Normal editor key handling:
          *    context menu (capture listener) → Selection → Keyboard */
-        switch (Selection.handle_key_event(~selection=(), model, key)) {
+        switch (
+          Selection.handle_key_event(~overrides, ~selection=(), model, key)
+        ) {
         | Some(action) => Action(action)
         | None => Ignore
         }
@@ -949,6 +1039,10 @@ module View = {
             switch (model.context_menu) {
             | Some(_) => [
                 ContextMenu.view(
+                  ~key_label=
+                    ShortcutAction.key_label(
+                      ~overrides=globals.settings.shortcut_overrides,
+                    ),
                   ~inject=perform_from_menu,
                   ~inject_menu=a => inject(ContextMenu(a)),
                   ~syntax=model.editor.syntax,
@@ -1260,41 +1354,52 @@ module View = {
       } else {
         /* This div already has a tabindex. A second one makes vdom warn
            on every render. */
-        Key.listener(~f=key =>
-          switch (dispatch_key(model, key)) {
-          | Escape(dir) => Effect.Many([Effect.Prevent_default, escape(dir)])
-          | NothingSelected =>
-            Effect.Many([Effect.Prevent_default, Effect.Stop_propagation])
-          | Copy =>
-            Effect.Many([
-              copy_selection(),
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-            ])
-          | Cut =>
-            Effect.Many([
-              copy_selection(),
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-              inject(Perform(Destruct(Local(Right, ByChar)))),
-            ])
-          | Paste =>
-            Effect.Many([
-              paste_from_clipboard(),
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-            ])
-          /* CodeSelectable drops TAB. Let it reach the next control,
-           * including an abbreviated step label. */
-          | Action(TAB) when read_only => Effect.Ignore
-          | Action(action) =>
-            Effect.Many([
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-              inject(action),
-            ])
-          | Ignore => Effect.Ignore
-          }
+        Key.listener_except(
+          ~ignore=
+            evt => JsUtil.from_probe(evt) || JsUtil.from_text_projector(evt),
+          ~f=
+            key =>
+              switch (
+                dispatch_key(
+                  ~overrides=globals.settings.shortcut_overrides,
+                  model,
+                  key,
+                )
+              ) {
+              | Escape(dir) =>
+                Effect.Many([Effect.Prevent_default, escape(dir)])
+              | NothingSelected =>
+                Effect.Many([Effect.Prevent_default, Effect.Stop_propagation])
+              | Copy =>
+                Effect.Many([
+                  copy_selection(),
+                  Effect.Prevent_default,
+                  Effect.Stop_propagation,
+                ])
+              | Cut =>
+                Effect.Many([
+                  copy_selection(),
+                  Effect.Prevent_default,
+                  Effect.Stop_propagation,
+                  inject(Perform(Destruct(Local(Right, ByChar)))),
+                ])
+              | Paste =>
+                Effect.Many([
+                  paste_from_clipboard(),
+                  Effect.Prevent_default,
+                  Effect.Stop_propagation,
+                ])
+              /* CodeSelectable drops TAB. Let it reach the next control,
+               * including an abbreviated step label. */
+              | Action(TAB) when read_only => Effect.Ignore
+              | Action(action) =>
+                Effect.Many([
+                  Effect.Prevent_default,
+                  Effect.Stop_propagation,
+                  inject(action),
+                ])
+              | Ignore => Effect.Ignore
+              },
         );
       };
     Node.div(

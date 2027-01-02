@@ -96,6 +96,7 @@ let handle_llm_response =
           recalculate: acc.recalculate || step.recalculate,
           scroll: Updated.merge_scroll(acc.scroll, step.scroll),
           logged: acc.logged || step.logged,
+          jump: acc.jump || step.jump,
           historic: acc.historic || step.historic,
         };
       };

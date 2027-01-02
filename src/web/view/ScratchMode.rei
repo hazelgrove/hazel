@@ -12,6 +12,8 @@ module Scratchpad: {
   type t = {
     name: string,
     kind,
+    /* Live identity across rename and deletion of a preceding slide. */
+    session_id: Util.Id.t,
     dormant: bool,
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]

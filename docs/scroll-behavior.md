@@ -93,6 +93,21 @@ from mouse position — do not scroll.** Everything else does:
     of the program. Extending a selection to either program boundary
     counts as a jump too. Tab completing syntax is an edit.
 
+  - **Go Back** (Alt+Left on Windows and Linux, Control+minus on Mac)
+    returns to the caret you left. **Go Forward** (Alt+Right on Windows
+    and Linux, Control+Shift+minus on Mac) brings you back to the place
+    you left with Back. Ctrl+Left and Ctrl+Right still move by token on PC.
+
+  Following a definition, problem, context, probe or test link, stepping
+  into a call, switching slides or opening a new scratchpad counts as a
+  jump when the slide, cell or caret changes. A new jump clears Forward. A failed lookup
+  or another visit to the current problem leaves both lists alone, as do
+  ordinary moves, typing, scrolling, Undo and Redo.
+  Returning clears the selection and reveals the caret in its cell. Hazel
+  follows the piece through edits, tries its nearest surviving neighbour
+  if deleted, and skips missing cells and slides. The last 50 stops belong
+  to the open mode and disappear on reload.
+
   Jump commands are the most important case for scroll-to-caret because
   the destination is often completely off-screen. (Note: Cmd+click first
   dispatches `Move(Point(_))` to place the caret at the click site, then

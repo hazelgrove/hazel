@@ -314,3 +314,43 @@ let try_transform =
 
 let transform = (z, f) =>
   try_transform(z, seg => Some(f(seg))) |> Option.value_exn;
+
+/* A saved pair of relatives and caret shares pieces with the live zipper.
+   Look up the tokens only when returning. The same id can label several
+   delimiters, so keep the shard number too. */
+let return_goal = (~before: Relatives.t, ~caret: CaretBase.t, z: Zipper.t) => {
+  let tokens = rs => Reassociate.taken_apart(Relatives.zip(rs));
+  let key = (p: Piece.t) => (
+    Piece.id(p),
+    switch (p) {
+    | Tile(t) => t.shards
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => []
+    },
+  );
+  let current = Hashtbl.Poly.create();
+  let z = Zipper.unselect(Zipper.clear_buffer(z));
+  List.iteri(tokens(z.relatives), ~f=(i, p) =>
+    Hashtbl.set(current, ~key=key(p), ~data=i)
+  );
+  let index = Relatives.tokens_before(before);
+  let old = Array.of_list(tokens(before));
+  let lookup = i => Hashtbl.find(current, key(old[i]));
+  /* Prefer the right token (which holds an Inner caret), then the left
+     token, then the next pair out. Land on the side facing the deletion. */
+  let rec nearest = (l, r) =>
+    if (l < 0 && r >= Array.length(old)) {
+      None;
+    } else {
+      switch (
+        r < Array.length(old) ? lookup(r) : None,
+        l >= 0 ? lookup(l) : None,
+      ) {
+      | (Some(i), _) => Some(Action.AtToken(i, r == index ? caret : Outer))
+      | (_, Some(i)) => Some(Action.AtToken(i + 1, Outer))
+      | (None, None) => nearest(l - 1, r + 1)
+      };
+    };
+  nearest(index - 1, index);
+};

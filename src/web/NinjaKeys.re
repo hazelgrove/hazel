@@ -15,13 +15,23 @@ let open_command_palette = (): unit => {
   );
 };
 
+let accepts =
+    (action: ShortcutAction.t, evt: Js.t(Dom_html.keyboardEvent)): bool =>
+  (!JsUtil.from_probe(evt) || ShortcutAction.works_in_probe(action))
+  && (
+    !(JsUtil.from_text_projector(evt) || JsUtil.from_dropdown(evt))
+    || ShortcutAction.works_in_field(action)
+  );
+
 let of_contextual_action =
-    (action: ContextualAction.t)
+    (~redo_alias, action: ContextualAction.t)
     : {
         .
+        "accepts": Js.readonly_prop(Js.t(Dom_html.keyboardEvent) => bool),
         "handler": Js.readonly_prop(unit => unit),
         "id": Js.readonly_prop(string),
         "mdIcon": Js.readonly_prop(Js.optdef(string)),
+        "alias": Js.readonly_prop(Js.optdef(string)),
         "hotkey": Js.readonly_prop(Js.optdef(string)),
         "title": Js.readonly_prop(string),
         "section": Js.readonly_prop(Js.optdef(string)),
@@ -31,8 +41,13 @@ let of_contextual_action =
      val id = action.label;
      val title = action.label;
      val mdIcon = Js.Optdef.option(action.mdIcon);
+     val alias =
+       Js.Optdef.option(
+         Poly.equal(action.id, ShortcutAction.Redo) ? redo_alias : None,
+       );
      val hotkey = Js.Optdef.option(action.hotkey);
      val section = Js.Optdef.option(action.section);
+     val accepts = accepts(action.id);
      val handler =
        () => {
          switch (action.update_action) {
@@ -57,24 +72,42 @@ let apply_override =
       ~overrides: list((string, option(string))),
       action: ContextualAction.t,
     )
-    : ContextualAction.t =>
-  switch (List.Assoc.find(overrides, action.label, ~equal=String.equal)) {
-  | Some(hotkey) => {
-      ...action,
-      hotkey,
-    }
-  | None => action
-  };
+    : ContextualAction.t => {
+  ...action,
+  hotkey: ShortcutAction.hotkey(~overrides, action.id),
+};
 
-let initialize =
+let data =
     (
       ~overrides: list((string, option(string)))=[],
       actions: list(ContextualAction.t),
-    ) => {
-  let opts =
-    actions
-    |> List.map(~f=apply_override(~overrides))
-    |> List.map(~f=of_contextual_action)
-    |> Array.of_list;
-  Js.Unsafe.set(elem(), "data", Js.array(opts));
+    )
+    : Js.Unsafe.any => {
+  /* Ctrl+Y is an alias only while Redo still has its PC default and
+     the user has not given Ctrl+Y to another command. */
+
+  let redo_alias =
+    ! Util.Os.is_mac^
+    && Option.equal(
+         String.equal,
+         ShortcutAction.hotkey(~overrides, Redo),
+         ShortcutAction.default_hotkey(Redo),
+       )
+    && !
+         List.exists(ShortcutAction.all, ~f=a =>
+           Option.exists(
+             ShortcutAction.hotkey(~overrides, a),
+             ~f=String.Caseless.equal("ctrl+y"),
+           )
+         )
+      ? Some("ctrl+y") : None;
+  actions
+  |> List.map(~f=apply_override(~overrides))
+  |> List.map(~f=of_contextual_action(~redo_alias))
+  |> Array.of_list
+  |> Js.array
+  |> Js.Unsafe.inject;
 };
+
+let initialize = (~overrides=?, actions: list(ContextualAction.t)) =>
+  Js.Unsafe.set(elem(), "data", data(~overrides?, actions));

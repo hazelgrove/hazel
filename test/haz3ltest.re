@@ -16,6 +16,7 @@ let suites =
       Test_Undo.tests,
       Test_UndoDuringRun.tests,
       Test_LateResults.tests,
+      Test_JumpHistory.tests,
       Test_EditSequence.tests,
       Test_HistoryLaw.tests,
       Test_TextField.tests,
@@ -201,6 +202,10 @@ let suites =
     ]
     @ [Test_TypeProjToggle.tests]
     @ Test_ShortcutConfiguration.tests
+    @ Test_Keyboard.tests
+    @ Test_ProbeKeys.tests
+    @ Test_PaletteHotkeys.tests
+    @ Test_UndoKeys.tests
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests
     @ Test_BrowserCheck.tests
