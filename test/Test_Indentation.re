@@ -1478,13 +1478,6 @@ let pending_delimiter_tests = [
       let z =
         perform(parse_with_caret("let x =\n  i¦ #a\nb#"), [Insert("n")]);
       List.iter(
-        ((name, action)) =>
-          check(
-            int,
-            name,
-            1,
-            List.length(perform(z, [action]).clamped_comments),
-          ),
         [
           ("start", Action.Move(Start)),
           ("end", Move(End)),
@@ -1492,6 +1485,13 @@ let pending_delimiter_tests = [
           ("select to end", Select(Resize(End))),
           ("select all", Select(All)),
         ],
+        ~f=((name, action)) =>
+        check(
+          int,
+          name,
+          1,
+          List.length(perform(z, [action]).clamped_comments),
+        )
       );
     },
   ),
