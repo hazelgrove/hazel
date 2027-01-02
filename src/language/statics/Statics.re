@@ -1602,17 +1602,7 @@ and uexp_to_info_map_core =
         ~scope=ImplicitQuantification.(annotate(ctx, written_type(p), def)),
       );
     let binder_info = binder_info(~ctx, ~ancestors);
-    /* Some(n) when the definition is function-shaped: n functions for
-       the n variables the pattern binds. Only then can it be recursive. */
-    let fn_vars =
-      switch (Pat.get_num_of_vars(p), Exp.get_num_of_functions(def)) {
-      | (Some(num_vars), Some(num_fns))
-          when num_vars != 0 && num_vars == num_fns =>
-        Some(num_vars)
-      | (Some(_), Some(_))
-      | (None, _)
-      | (_, None) => None
-      };
+    let fn_vars = Exp.functions_bound(p, def);
     let fn_shaped = Option.is_some(fn_vars);
     let is_recursive = (syn: Typ.t) =>
       switch (fn_vars) {
