@@ -71,11 +71,11 @@ let reassemble = Tuple2.map(~f=Segment.reassemble);
  * then split back. Pre-split multi-shard orphans into singletons
  * first so each shard can be matched independently. None if nothing was
  * converted: reassembling would only undo the split. */
-let rescan = ((pre, suf): t): option(t) => {
+let rescan = (~joined=?, (pre, suf): t): option(t) => {
   let pre = Segment.presplit_orphans(pre);
   let suf = Segment.presplit_orphans(suf);
   let split = pre @ suf;
-  let combined = Segment.rescan(split);
+  let combined = Segment.rescan_recording(~joined?, split);
   phys_equal(combined, split)
     ? None : Some(ListUtil.split_n(List.length(pre), combined));
 };

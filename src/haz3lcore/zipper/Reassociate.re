@@ -368,10 +368,10 @@ let repair_fresh_ids =
    re-associate delimiters left-to-right, then restore any freshened ids that
    rescan did not actually displace. */
 let crack_rescan_repair =
-    (~explode=false, ~fresh_map=Id.Map.empty, siblings: Siblings.t)
+    (~joined=?, ~explode=false, ~fresh_map=Id.Map.empty, siblings: Siblings.t)
     : option(Siblings.t) => {
   let cracked = crack_siblings(~explode, siblings);
-  Siblings.rescan(cracked)
+  Siblings.rescan(~joined?, cracked)
   |> Option.value(~default=cracked)
   |> repair_fresh_ids(fresh_map);
 };
@@ -432,6 +432,7 @@ let should_accept_repair =
 
 let accept_candidate =
     (
+      ~restore,
       ~base_scope: Relatives.t,
       ~candidate_siblings: Siblings.t,
       ~outer_ancestors: Ancestors.t,
@@ -473,7 +474,8 @@ let accept_candidate =
           ancestors: local_relatives.ancestors @ outer_ancestors,
         },
       },
-    );
+    )
+    |> restore;
   } else {
     z;
   };
@@ -545,6 +547,7 @@ let go_request = (~root, z: t): t =>
   switch (request_of_relatives(z.relatives)) {
   | None => z
   | Some(request) =>
+    let (joined, restore) = Zipper.joining_probes(z);
     if (any_generation_consumes_request(request, z.relatives.ancestors)) {
       let (siblings, affected_ancestors, outer_ancestors, fresh_map) =
         expand_scope(
@@ -554,7 +557,7 @@ let go_request = (~root, z: t): t =>
           z.relatives.ancestors,
           Id.Map.empty,
         );
-      let candidate = crack_rescan_repair(~fresh_map, siblings);
+      let candidate = crack_rescan_repair(~joined?, ~fresh_map, siblings);
       /* If the result still has incomplete multi-delimiter tiles and
          there are unflattened outer ancestors, flatten them all and
          retry. This handles cascading reassociation where completing
@@ -572,7 +575,8 @@ let go_request = (~root, z: t): t =>
               siblings,
               outer_ancestors,
             );
-          let siblings = crack_rescan_repair(~fresh_map=more_fresh, siblings);
+          let siblings =
+            crack_rescan_repair(~joined?, ~fresh_map=more_fresh, siblings);
           (siblings, affected_ancestors @ more_affected, outer);
         | _ => (candidate, affected_ancestors, outer_ancestors)
         };
@@ -584,6 +588,7 @@ let go_request = (~root, z: t): t =>
       | None => z
       | Some(candidate_siblings) =>
         accept_candidate(
+          ~restore,
           ~base_scope,
           ~candidate_siblings,
           ~outer_ancestors,
@@ -598,12 +603,13 @@ let go_request = (~root, z: t): t =>
         z;
       } else {
         let siblings =
-          Option.value(Siblings.rescan(cracked), ~default=cracked);
+          Option.value(Siblings.rescan(~joined?, cracked), ~default=cracked);
         let base_scope = {
           Relatives.siblings: z.relatives.siblings,
           ancestors: [],
         };
         accept_candidate(
+          ~restore,
           ~base_scope,
           ~candidate_siblings=siblings,
           ~outer_ancestors=z.relatives.ancestors,
@@ -611,7 +617,7 @@ let go_request = (~root, z: t): t =>
           z,
         );
       };
-    }
+    };
   };
 
 /* A generous bound on how many ancestor generations the fallback will flatten
@@ -640,11 +646,17 @@ let flatten_and_repair = (~root, z: t): t => {
     } else {
       let (flattened, affected_ancestors, outer_ancestors, fresh_map) =
         flatten_to_depth(depth, z.relatives.siblings, z.relatives.ancestors);
+      /* Each depth tries a different reading. A rejected match must
+         never move a probe in the reading that wins. */
+      let (joined, restore) = Zipper.joining_probes(z);
       let result =
-        switch (crack_rescan_repair(~explode=true, ~fresh_map, flattened)) {
+        switch (
+          crack_rescan_repair(~joined?, ~explode=true, ~fresh_map, flattened)
+        ) {
         | None => z
         | Some(candidate_siblings) =>
           accept_candidate(
+            ~restore,
             ~base_scope={
               Relatives.siblings: z.relatives.siblings,
               ancestors: affected_ancestors,
@@ -1153,6 +1165,7 @@ let read_finished =
     (
       ~root,
       ~source=[],
+      ~joined=?,
       ~is_probed=_ => false,
       ~caret=ref({
                index: 0,
@@ -1367,6 +1380,11 @@ let read_finished =
       switch (taken) {
       | None => None
       | Some((shard, place, around, member)) =>
+        switch (joined) {
+        | Some(joined) when !Tile.has_end(Left, shard) => joined(t, shard)
+        | Some(_)
+        | None => ()
+        };
         let acc = [Piece.Tile(shard), ...acc];
         if (Tile.has_end(Right, shard)) {
           let member =
@@ -1497,9 +1515,11 @@ let finish = (~join: bool, ~root, z: t) => {
      side of the gap too, as when deleting the 1 in `fun x->1.2`. */
   let pieces = seg =>
     is_changed ? List.filter(seg, ~f=p => !Piece.is_gap(p)) : seg;
+  let (joined, restore) = Zipper.joining_probes(z);
   let finished =
     read_finished(
       ~root,
+      ~joined?,
       ~source=is_changed ? apart : [],
       ~is_probed,
       ~caret,
@@ -1507,7 +1527,8 @@ let finish = (~join: bool, ~root, z: t) => {
     )
     |> Option.bind(~f=read =>
          same_forms(pieces(read), pieces(apart))
-           ? Lazy.force(original) : as_program(~root, settled(read))
+           ? Lazy.force(original)
+           : Option.map(as_program(~root, settled(read)), ~f=restore)
        );
   (finished, is_changed, original);
 };

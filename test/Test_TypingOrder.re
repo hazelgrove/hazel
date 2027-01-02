@@ -5124,6 +5124,156 @@ let pins_are_live = (count, z: Zipper.t) => {
   && List.for_all(targets, ~f=id => List.mem(ids, id, ~equal=Id.equal));
 };
 
+/* Correct an opener while one or more later delimiters carry a probe.
+   Draw the delimiters from the same forms as the typing generator. */
+let probed_delimiters = {
+  open QCheck.Gen;
+  let* keyword = oneof_list(["let", "module", "type", "fun", "if"]);
+  let (label, _) = Form.Expansion.get(Exp, keyword);
+  let* sep = oneof_list([" a ", " "]);
+  let* which =
+    oneof_list([
+      List.tl_exn(label),
+      [List.last_exn(label)],
+      [List.nth_exn(label, 1)],
+    ]);
+  let* surround = oneof_list([("", ""), ("{", "}"), ("(", "")]);
+  let* on_opener = bool;
+  let+ side = oneof_list(Util.Direction.[Left, Right]);
+  let mark = word =>
+    List.mem(which, word, ~equal=String.equal)
+      ? "^^probe(" ++ word ++ ")" : word;
+  let text =
+    "x"
+    ++ String.concat(~sep, List.map(label, ~f=mark))
+    ++ (String.equal(sep, " ") ? "" : " a");
+  (fst(surround) ++ text ++ snd(surround), label, which, on_opener, side);
+};
+
+/* The joined form owns the only manual and uses a surviving probe's settings. */
+let joined_manual = (label, models, z: Zipper.t) =>
+  switch (z.refractors.manuals) {
+  | [(id, { kind: Probe, model })] =>
+    List.mem(models, model, ~equal=String.equal)
+    && !
+         List.is_empty(
+           EditingPrelude.find_tiles(
+             t =>
+               Id.equal(id, t.id)
+               && Tile.is_complete(t)
+               && Poly.equal(Tile.label(t), label),
+             Zipper.zip(z),
+           ),
+         )
+  /* The witness must be exactly one Probe, regardless of other manual kinds or counts. */
+  | _ => false
+  };
+
+/* An opener's own settings take precedence over the joining delimiters. */
+let probe_follows_join = ((text, label, which, on_opener, side)) => {
+  let z = Option.value_exn(MarkerParse.of_text(~root=Exp, text));
+  let probed =
+    EditingPrelude.find_tiles(
+      t => Zipper.has_manual(z, t.id),
+      Zipper.zip(z),
+    );
+  let pinned = List.concat_map(probed, ~f=Tile.effective_label);
+  let z =
+    List.fold(probed, ~init=z, ~f=(z, t) =>
+      Zipper.add_manual(
+        ~model=List.hd_exn(Tile.effective_label(t)),
+        t.id,
+        Probe,
+        z,
+      )
+    );
+  let opener =
+    List.find_exn(reading(Zipper.zip(z)).tokens, ~f=t =>
+      String.equal(t.word, "x" ++ List.hd_exn(label))
+    );
+  let z =
+    on_opener ? Zipper.add_manual(~model="opener", opener.tile, Probe, z) : z;
+  let z = move_to(~side, opener.at + (Poly.equal(side, Left) ? 1 : 0), z);
+  let after = perform(z, Destruct(Local(side, ByChar)));
+  List.equal(String.equal, pinned, which)
+  && List.length(z.refractors.manuals) == List.length(which)
+  + (on_opener ? 1 : 0)
+  && joined_manual(label, on_opener ? ["opener"] : which, after)
+  || QCheck.Test.fail_reportf(
+       "probe_follows_join: %s became %s",
+       text,
+       MarkerParse.to_text(after),
+     );
+};
+
+let delimiter_probes =
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=80,
+    "probes on surviving delimiters follow the joined form",
+    QCheck.make(probed_delimiters, ~print=((text, _, _, on_opener, side)) =>
+      text ++ (on_opener ? " with opener probe " : " ") ++ key_name(side)
+    ),
+    probe_follows_join,
+  );
+
+/* The open parenthesis leaves the two definitions to the repair scan.
+   Joining le and t lets the inner one take the first in. */
+let unfinished_probe = () =>
+  List.iter(
+    Util.Direction.[Left, Right],
+    ~f=side => {
+      let z =
+        Option.value_exn(
+          MarkerParse.of_text(
+            ~root=Exp,
+            "(let b = le t a = 1 in a ^^probe(in) b",
+          ),
+        );
+      let tokens = reading(Zipper.zip(z)).tokens;
+      let word = name =>
+        List.find_exn(tokens, ~f=t => String.equal(t.word, name));
+      let outer = word("let").tile;
+      let last_in =
+        List.find_exn(List.rev(tokens), ~f=t => String.equal(t.word, "in"));
+      Alcotest.(check(bool))(
+        "the loose in has its own probe",
+        true,
+        !Id.equal(last_in.tile, outer) && Zipper.has_manual(z, last_in.tile),
+      );
+      let z = Zipper.add_manual(~model="last", last_in.tile, Probe, z);
+      let z =
+        move_to(~side, word("t").at - (Poly.equal(side, Left) ? 0 : 1), z);
+      let after = perform(z, Destruct(Local(side, ByChar)));
+      Alcotest.(check(bool))(
+        key_name(side),
+        true,
+        Zipper.has_manual(after, outer)
+        && joined_manual(["let", "=", "in"], ["last"], after),
+      );
+    },
+  );
+
+/* A standalone = inserted inside an incomplete let belongs to that ancestor. */
+let ancestor_probe = () => {
+  let z = Test_Editing.parse_zipper("let a ¦1 in a");
+  let eq = Piece.mk_tile(Form.classify_label(Exp, ["="]), []);
+  let z =
+    Zipper.put_down_no_reassemble([eq], z)
+    |> Zipper.add_manual(~model="middle", Piece.id(eq), Probe);
+  let (a, _) = List.hd_exn(z.relatives.ancestors);
+  Alcotest.(check(bool))(
+    "missing middle shard",
+    true,
+    !List.is_empty(Ancestor.missing_middle_shards(a)),
+  );
+  Alcotest.(check(bool))(
+    "ancestor owns the probe",
+    true,
+    joined_manual(["let", "=", "in"], ["middle"], Zipper.rescan(z)),
+  );
+};
+
 /* The probe is on all that stands where the operand was, or still on the
    operand itself, if what was typed stands beside it. */
 let probe_is_on_operand = (prefix, target, z) => {
@@ -5606,6 +5756,7 @@ let tests = [
     paste_ids
     @ probe_edits
     @ trigger_pastes
+    @ delimiter_probes
     @ [
       paste_examples,
       joined_names,
@@ -5616,6 +5767,59 @@ let tests = [
             ~observe=() => (),
             ("?=", Over(Pasted, 0, 0, "let[")),
           ),
+        )
+      ),
+      Alcotest.test_case(
+        "an outer let takes a probed in during repair",
+        `Quick,
+        unfinished_probe,
+      ),
+      Alcotest.test_case(
+        "settle transfers a probed delimiter when reopening a form",
+        `Quick,
+        () => {
+          let z =
+            Test_Editing.perform(
+              Zipper.init(),
+              Test_Editing.string_to_ltr_actions("(1  poly t -> t"),
+            );
+          let tokens = reading(Zipper.zip(z)).tokens;
+          let one = List.find_exn(tokens, ~f=t => String.equal(t.word, "1"));
+          let poly_tok =
+            List.find_exn(tokens, ~f=t => String.equal(t.word, "poly"));
+          let arrow =
+            List.find_exn(tokens, ~f=t => String.equal(t.word, "->"));
+          Alcotest.(check(bool))(
+            "arrow is separate from poly before insert",
+            true,
+            !Id.equal(poly_tok.tile, arrow.tile),
+          );
+          let z = Zipper.add_manual(~model="arrow", arrow.tile, Probe, z);
+          let z = move_to(~side=Left, one.at + 2, z);
+          let after = perform(z, Insert(":"));
+          Alcotest.(check(bool))(
+            "reopened poly owns the probe from ->",
+            true,
+            joined_manual(["poly", "->"], ["arrow"], after),
+          );
+        },
+      ),
+      Alcotest.test_case(
+        "an ancestor takes a probed middle delimiter",
+        `Quick,
+        ancestor_probe,
+      ),
+      Alcotest.test_case("a module member takes a probed in", `Quick, () =>
+        List.iter([false, true], ~f=on_opener =>
+          ignore(
+            probe_follows_join((
+              "{xlet=^^probe(in)}",
+              ["let", "=", "in"],
+              ["in"],
+              on_opener,
+              Left,
+            )),
+          )
         )
       ),
       Alcotest.test_case(

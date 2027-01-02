@@ -46,6 +46,21 @@ let add_manual = (~model=?, id: Id.t, kind: ProjectorCore.Kind.t, z: t): t =>
     z,
   );
 
+/* Move a manual refractor to another id, preserving its kind and model.
+ * With [~keep_existing=true] (joining delimiters), a manual already on
+ * [to_id] wins; with [false] (projector replacement), the moved manual wins. */
+let move_manual =
+    (~keep_existing: bool, ~from_id: Id.t, ~to_id: Id.t, z: t): t =>
+  switch (List.Assoc.find(z.refractors.manuals, from_id, ~equal=Id.equal)) {
+  | None => z
+  | Some(entry) =>
+    let z =
+      update_manuals(List.Assoc.remove(_, from_id, ~equal=Id.equal), z);
+    keep_existing
+    && List.Assoc.mem(z.refractors.manuals, to_id, ~equal=Id.equal)
+      ? z : add_manual(~model=entry.model, to_id, entry.kind, z);
+  };
+
 let update_ephemerals = (f, z: t): t => {
   ...z,
   refractors: {

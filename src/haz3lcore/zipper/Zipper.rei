@@ -25,6 +25,9 @@ let settle:
     t
   ) =>
   t;
+/* Record delimiter matches, then transfer manuals on the accepted reading.
+   Returns (None, Fun.id) when the zipper has no manual refractors. */
+let joining_probes: t => (option((Tile.t, Tile.t) => unit), t => t);
 let rescan: t => t;
 let clear_buffer: t => t;
 let clear_unparsed_buffer: t => t;

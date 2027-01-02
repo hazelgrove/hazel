@@ -303,9 +303,10 @@ let tokens_before = ({ siblings: (pre, _), ancestors }: t): int =>
 /* The molds of all of the program, which was `was` before the edit and had them
  * (Segment.settle). */
 let settle =
-    (~was: Segment.t, ~settled: Segment.t=[], ~root: Sort.t, rs: t): t => {
+    (~was: Segment.t, ~settled: Segment.t=[], ~joined=?, ~root: Sort.t, rs: t)
+    : t => {
   let (settled, read_again) =
-    Segment.settle_reading(~was, ~settled, zip(rs), root);
+    Segment.settle_reading(~was, ~settled, ~joined?, zip(rs), root);
   if (read_again) {
     /* Forms around the caret can be others. */
     let siblings = Segment.split_tokens(tokens_before(rs), settled);

@@ -1898,7 +1898,7 @@ let take_in_before = (~has_first, before: t): option((Tile.t, t)) => {
 
 let take_in = take_in_before(~has_first=_ => true);
 
-let rescan_recording = (~joined, seg: t): t => {
+let rescan_recording = (~joined=?, seg: t): t => {
   let has_incomplete =
     List.exists(
       ~f=
@@ -2001,7 +2001,10 @@ let rescan_recording = (~joined, seg: t): t => {
           };
         switch (matched) {
         | Some((u, acc)) =>
-          joined(t, u);
+          switch (joined) {
+          | Some(f) => f(t, u)
+          | None => ()
+          };
           go(waiting_after(u, waiting), [Tile(u), ...acc], tl, true);
         | None => go(waiting_after(t, waiting), [p, ...acc], tl, changed)
         };
@@ -2010,7 +2013,7 @@ let rescan_recording = (~joined, seg: t): t => {
   };
 };
 
-let rescan = (seg: t) => rescan_recording(~joined=(_, _) => (), seg);
+let rescan = (seg: t) => rescan_recording(seg);
 
 /* Where the code after the delimiter `i` of `t` is typed. `in_case` is whether
    `t` itself stands in a `case`. */
@@ -2345,7 +2348,7 @@ let settle_reading =
       ~was: t,
       ~settled: t=[],
       ~keep_tokens: t => bool=_ => false,
-      ~joined=(_, _) => (),
+      ~joined=?,
       ~keep_forms=_ => true,
       seg: t,
       s: Sort.t,
@@ -2724,7 +2727,7 @@ let settle_reading =
           let seg =
             List.rev_append(before_rev, item)
             |> presplit_orphans
-            |> rescan_recording(~joined)
+            |> rescan_recording(~joined?)
             |> reassemble;
           let from = Lazy.force(n_before) + n;
           settle_from(~from, ~keep, ~keep_forms, ~in_case, [], [], seg, s);
