@@ -180,19 +180,15 @@ module Stacks = {
       | Convex => stacks
       | Concave(prec) => push_output(~prec, stacks)
       };
-    /* In `A : + + A :: []` each prefix ends where the expression colon
-       ends. Inherit its right shape on push so popping a run stays linear. */
+    /* In `A : + A :: []` the leading `+` ends where the expression colon
+       ends, so inherit its right shape on push. */
     let right =
       switch (piece, stacks.shunted) {
       | (
           Tile({ form: Compound(SumSingle), _ }),
           [
             {
-              piece:
-                Tile(
-                  { form: Compound(TypeAsc), sort: Exp, _ } |
-                  { form: Compound(SumSingle), _ },
-                ),
+              piece: Tile({ form: Compound(TypeAsc), sort: Exp, _ }),
               right,
               _,
             },
