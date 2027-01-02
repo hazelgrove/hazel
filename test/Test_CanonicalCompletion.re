@@ -2815,14 +2815,31 @@ let definition_openers = {
           Test_Editing.perform(z_sel, [Destruct(Local(Left, ByChar))]);
         (z, in_intact ? Some(true) : None);
       | EmptyNonOpenerCut =>
-        /* Step past the opener and delete the next token (e.g. `=` or `in`). */
+        /* Move to the definition's `=` or `in` shard and delete it, leaving
+           the opening keyword intact. */
+        let rec seek_inner_shard = (z: Zipper.t) =>
+          switch (z.relatives.siblings, z.relatives.ancestors) {
+          | ((_, []), [(a, _), ..._])
+              when Util.Id.equal(a.id, def_tile.id) => z
+          | ((_, [Piece.Tile(t), ..._]), _)
+              when Util.Id.equal(t.id, def_tile.id) && !Tile.has_end(Left, t) => z
+          | _ =>
+            seek_inner_shard(
+              Test_Editing.perform(
+                z,
+                [Action.Move(Local(Right, ByToken))],
+              ),
+            )
+          };
         let z =
-          Test_Editing.perform(
-            start,
-            [
-              Action.Move(Local(Right, ByToken)),
-              Destruct(Local(Right, ByToken)),
-            ],
+          Test_Editing.perform(start, [Action.Move(Local(Right, ByToken))])
+          |> seek_inner_shard
+          |> (
+            z =>
+              Test_Editing.perform(
+                z,
+                [Action.Destruct(Local(Right, ByToken))],
+              )
           );
         (z, Some(false));
       };
