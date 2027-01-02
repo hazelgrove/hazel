@@ -5,6 +5,40 @@ open Poly;
 
 let print_seg = Printer.of_segment(~holes="?", ~refractors=[]);
 
+/* Splice the unselected characters into the original text. A partially
+   selected string or comment keeps its enclosing delimiters. */
+let without_selection = (z: Zipper.t) => {
+  let (left, right) = Zipper.char_selection_offsets(z);
+  let content = z.selection.content;
+  let outside = (edge, shard, offset, keep, close) => {
+    let token =
+      Option.bind(edge(content), ~f=p => Piece.token_of(shard(p)));
+    switch (token, offset) {
+    | (Some(tok), Some(i)) =>
+      let chars = keep(Token.split_nth(tok, i + 1));
+      Token.is_string_or_comment(tok)
+        ? close(chars, Token.delims(tok)) : chars;
+    | _ => ""
+    };
+  };
+  let shared = List.length(content) == 1;
+  let head =
+    outside(List.hd, Piece.l_shard_of, left, fst, (s, (_, end_)) =>
+      shared && Option.is_some(right) ? s : s ++ end_
+    );
+  let tail =
+    outside(List.last, Piece.r_shard_of, right, snd, (s, (start, _)) =>
+      shared && Option.is_some(left) ? s : start ++ s
+    );
+  let sel = [Piece.mk_tile((Tok(head ++ tail), Exp), [])];
+  Printer.of_segment(
+    ~holes="",
+    ~concave_holes="",
+    ~refractors=[],
+    Relatives.zip(~sel, z.relatives),
+  );
+};
+
 /* The tokens of a text and where they start, as Menhir's lexer has them, and a
    character of which it makes none as it is. */
 let tokens_at = (text: string): list((int, string)) => {

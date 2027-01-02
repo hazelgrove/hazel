@@ -334,6 +334,46 @@ let reindent_zipper = (z: Zipper.t): Zipper.t => {
   |> LocalReformat.follow_comments(~before=z);
 };
 
+/* When formatting replaces the whitespace separating the caret from a
+   keyword, keep the next letter on the other side of the remaining blank. */
+let keep_keyword_space = (~before: Zipper.t, z: Zipper.t) => {
+  let beside = (z, d, f) =>
+    Option.exists(Zipper.generalized_neighbor(d, z), ~f);
+  let keyword = (z, d) =>
+    Option.exists(Zipper.neighbor_token(d, z), ~f=Language.Token.is_keyword);
+  let across = d => {
+    let other = Direction.toggle(d);
+    if (beside(before, d, Piece.is_whitespace)
+        && keyword(z, d)
+        && beside(z, other, Piece.is_whitespace)) {
+      Zipper.move(other, z)
+      |> Option.map(~f=moved
+           /* One separator between two keywords has no safe interior.
+              Keep a space on the caret's original side as well. */
+           =>
+             keyword(moved, other)
+               ? Zipper.replace_selected(
+                   other,
+                   [Piece.Secondary(Secondary.mk_space(Id.mk()))],
+                   z,
+                 )
+               : moved
+           );
+    } else {
+      None;
+    };
+  };
+  if (before.caret == Outer
+      && z.caret == Outer
+      && Selection.is_empty(before.selection)
+      && Selection.is_empty(z.selection)) {
+    List.find_map([Direction.Left, Right], ~f=across)
+    |> Option.value(~default=z);
+  } else {
+    z;
+  };
+};
+
 let multiline_string = (text, z) =>
   String.contains(text, '\n') && Zipper.within_string_or_label(z);
 
@@ -573,6 +613,7 @@ let act =
       };
     };
     PrettySegment.try_layout(~segment=MakeTerm.semantic_source, render, z)
+    |> Option.map(~f=keep_keyword_space(~before=z))
     |> return(CantFormat);
   | Format(Pretty) =>
     /* SpaceNormalize first: a no-op on parsed buffers (they can't
@@ -583,6 +624,7 @@ let act =
       seg |> SpaceNormalize.go_with_comments |> PrettySegment.try_prettify
     )
     |> Option.map(~f=LocalReformat.keep_inner_caret(~before=z))
+    |> Option.map(~f=keep_keyword_space(~before=z))
     |> return(CantFormat)
   | Buffer(a) =>
     Buffer.go(
@@ -648,12 +690,8 @@ let act =
      put the user's own code in the part that Clear discards. */
   | Select(Resize(Local(Left, _))) when z.selection.mode == Buffer(Parsed) =>
     ok(z)
-  | Select(Resize(Local(d, ByToken))) =>
-    Select.local(d, z) |> return(Cant_select)
-  | Select(Resize(Local(d, ByChar))) =>
-    Select.local_by_char(d, z) |> return(Cant_select)
-  | Select(Resize(Local(d, BySmart))) =>
-    Select.local_smart(d, z) |> return(Cant_select)
+  | Select(Resize(Local(d, size))) =>
+    Select.local(size, d, z) |> return(Cant_select)
   | Select(Resize(Vertical(d, chunkiness))) =>
     Select.vertical(
       ~col_target=Option.value(col_target, ~default=0),
@@ -731,7 +769,7 @@ let act =
     | None => Error(Cant_select)
     }
   | Select(ToggleFocus) => ok(Zipper.toggle_focus(z))
-  | Select(SetFocus(d)) => ok(Zipper.set_focus(z, d))
+  | Select(SetFocus(d)) => ok(Zipper.focus_on(d, z))
   | Destruct(d) =>
     let join =
       switch (d) {

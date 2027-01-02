@@ -96,6 +96,9 @@ let settle_reading:
     Sort.t
   ) =>
   (t, bool);
+
+/* Every token as its own piece: undoes reassemble, at every depth */
+let disassemble: t => t;
 let presplit_orphans: t => t;
 let ends_a_type: (~in_exp: bool, Tile.t) => bool;
 let in_item: Sort.t => Sort.t;

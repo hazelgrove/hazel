@@ -147,7 +147,8 @@ let clicks = {
 let clicks_agree = ((text, select, first, second)) => {
   let z = Parser.to_zipper(~root=Exp, text) |> Option.value_exn;
   let measured = CachedSyntax.init(z).measured;
-  let z = select ? Select.local(Left, z) |> Option.value(~default=z) : z;
+  let z =
+    select ? Select.local(ByChar, Left, z) |> Option.value(~default=z) : z;
   let agrees = (z, goal) => {
     let walked =
       Zipper.do_towards_point(~measured, Move.local(ByChar), goal, z)

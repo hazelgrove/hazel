@@ -703,7 +703,7 @@ module View = {
           _,
         }
       | { key: D("End"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Up, _ }
-          when Zipper.linebreak_on(Right, Zipper.generalized_neighbors(z)) =>
+          when Zipper.text_linebreak_on(Right, z) =>
         Selection.focus_probe_on_row(model)
         |> Option.map(~f=action => Action(action))
       /* Key.t carries open DOM key name strings, not a closed variant; any

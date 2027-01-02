@@ -74,6 +74,70 @@ let not_collapsing = (z: Zipper.t) => {
     };
 };
 
+/* The editor must let the configurable shortcut reach the palette. */
+let token_chord_reaches_palette = () => {
+  let settings = Settings.Model.init;
+  let act = (model, action) =>
+    CodeEditable.Update.update(~settings, action, model).model;
+  let press = (model, key) =>
+    switch (CodeEditable.View.dispatch_key(model, key)) {
+    | Action(action) => act(model, action)
+    | Escape(_)
+    | Copy
+    | Cut
+    | Paste
+    | NothingSelected
+    | Ignore => fail("the editor ignores the key")
+    };
+  let choose = (model, id: ShortcutAction.t) => {
+    let chosen = ref(None);
+    let inject =
+      Ui_effect.of_sync_fun(action => chosen := Some(act(model, action)));
+    let cursor =
+      CodeEditable.Selection.get_cursor_info(~inject, ~selection=(), model);
+    List.find_exn(cursor.contextual_actions, ~f=a => Poly.equal(a.id, id)).
+      update_action
+    |> Option.value_exn
+    |> Ui_effect.Expert.handle(~on_exn=raise);
+    Option.value_exn(chosen^);
+  };
+  List.iter(
+    [
+      (ShortcutAction.ExtendSelectionLeftByToken, "left", "ArrowLeft", "hel"),
+      (ExtendSelectionRightByToken, "right", "ArrowRight", "ium"),
+    ],
+    ~f=((id, name, arrow, selected)) => {
+      check(
+        option(string),
+        "advertised chord",
+        Some("alt+shift+" ++ name),
+        ShortcutAction.default_hotkey(id),
+      );
+      let shift = {
+        ...plain_key(arrow),
+        shift: Down,
+      };
+      let model = press(model_of(zipper("foo + hel¦ium")), shift);
+      let chord = {
+        ...shift,
+        alt: Down,
+      };
+      check(
+        bool,
+        "the editor lets the shortcut bubble",
+        true,
+        Poly.equal(CodeEditable.View.dispatch_key(model, chord), Ignore),
+      );
+      check(
+        string,
+        "palette",
+        selected,
+        Test_Editing.copied_text(choose(model, id).editor.state.zipper),
+      );
+    },
+  );
+};
+
 let check_collapses = (label: string, z: Zipper.t, key: Util.Key.t) => {
   check(bool, label ++ ": selected", false, Selection.is_empty(z.selection));
   check(
@@ -202,6 +266,11 @@ let tests = (
           ),
         );
       },
+    ),
+    test_case(
+      "PC token selection shortcuts reach the palette",
+      `Quick,
+      token_chord_reaches_palette,
     ),
     test_case(
       "dispatch_key copies and cuts only what is selected",
@@ -495,6 +564,35 @@ let tests = (
           ),
         );
 
+        let inside =
+          Test_Editing.perform(
+            Test_Editing.parse_with_caret("f¦oo"),
+            [Probe(ToggleManual)],
+          );
+        check(
+          bool,
+          "probe on foo",
+          false,
+          List.is_empty(inside.refractors.manuals),
+        );
+        List.iter(
+          [cmd_right, pc_end],
+          ~f=key => {
+            check(
+              bool,
+              "inside the last word, go to its end",
+              false,
+              is_probe_focus(
+                CodeEditable.View.dispatch_key(model_of(inside), key),
+              ),
+            );
+            check_collapses(
+              "inside the last word",
+              Test_Editing.perform(inside, Test_Editing.sel_r(1)),
+              key,
+            );
+          },
+        );
         /* With a selection reaching end of line, Cmd+Right (Mac) and End
          * (PC) must collapse the selection instead of focusing the probe. */
         let z_selected = Test_Editing.perform(z_bare_eol, [Select(All)]);

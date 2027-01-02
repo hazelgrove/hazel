@@ -179,7 +179,7 @@ let delete_to_line_start = (z: t, ~root) => {
   let rec select_chars = (n, z) =>
     n <= 0
       ? Some(z)
-      : Option.bind(Select.local_by_char(Left, z), ~f=select_chars(n - 1));
+      : Option.bind(Select.local(ByChar, Left, z), ~f=select_chars(n - 1));
   let* z =
     switch (in_multiline_comment) {
     | Some((_, before)) when String.contains(before, '\n') =>
@@ -191,7 +191,8 @@ let delete_to_line_start = (z: t, ~root) => {
         Option.is_some(in_multiline_comment)
           ? Zipper.Caret.set(Outer, z) : z;
       z.caret == Outer && row_start(Zipper.generalized_neighbors(z))
-        ? Some(z) : Zipper.do_until(Select.local(Left), row_start, z);
+        ? Some(z)
+        : Zipper.do_until(Select.local(ByToken, Left), row_start, z);
     };
   let removed = delete_selection(z, ~root);
   let z = Option.value_map(removed, ~default=z, ~f=fst);

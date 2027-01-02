@@ -676,50 +676,21 @@ let svg_of_group =
  * boundaries stay Blank, for bridge. */
 let clip_char_selection =
     (~measured: Measured.t, z: Zipper.t, rows: list(row)): list(row) => {
-  let content = z.selection.content;
-  switch (content, rows) {
-  | ([], _)
-  | (_, []) => rows
-  | ([_, ..._], [_, ..._]) =>
-    /* Determine left/right inner offsets based on focus direction.
-     * Content is always left-to-right spatially.
-     * focus=Right: anchor at left, focus at right.
-     * focus=Left: focus at left, anchor at right.
-     *
-     * When smart_rounded is set, the anchor end displays at the outer
-     * boundary of its piece (even if anchor_caret is Inner) — the
-     * selection has been rounded up beyond the starting token. */
-    let anchor_inner: option(int) =
-      z.selection.smart_rounded
-        ? None
-        : (
-          switch (z.selection.anchor_caret) {
-          | CaretBase.Inner(n) => Some(n)
-          | CaretBase.Outer => None
-          }
-        );
-    let focus_inner: option(int) =
-      switch (z.caret) {
-      | Inner(n) => Some(n)
-      | Outer => None
-      };
-    let (left_inner, right_inner) =
-      switch (z.selection.focus) {
-      | Right => (anchor_inner, focus_inner)
-      | Left => (focus_inner, anchor_inner)
-      };
+  let end_piece = side => Selection.end_piece(side, z.selection);
+  switch (end_piece(Left), end_piece(Right), rows) {
+  | (None, _, _)
+  | (_, None, _)
+  | (_, _, []) => rows
+  | (Some(first), Some(last), [_, ..._]) =>
+    let (left_inner, right_inner) = Zipper.char_selection_offsets(z);
 
     /* The boundary point, and the column where the token's line through
      * it ends on the selected side: its end for the left boundary, its
      * start for the right one */
-    let boundary = (inner, piece, d) => {
-      let shards = Piece.disassemble(piece);
-      let shard =
-        Direction.equal(d, Left)
-          ? List.hd_exn(shards) : List.last_exn(shards);
-      let m = Measured.find_p(shard, measured);
-      switch (inner, Piece.token_of(shard)) {
-      | (Some(n), Some(tok)) =>
+    let boundary = (inner, piece, d: Direction.t) => {
+      let m = Measured.find_p(piece, measured);
+      switch (inner, Piece.token_of(piece), d) {
+      | (Some(n), Some(tok), Left | Right) =>
         let p = Measured.point_in_token(m, tok, n + 1);
         let (before, after) = Token.split_nth(tok, n + 1);
         let lines = String.split(~on='\n');
@@ -729,16 +700,14 @@ let clip_char_selection =
             ? p.col + Token.columns(List.hd_exn(lines(after)))
             : p.col - Token.columns(List.last_exn(lines(before))),
         );
-      | (None, _)
-      | (Some(_), None) =>
-        let p = Direction.equal(d, Left) ? m.origin : m.last;
-        (p, p.col);
+      | (None, _, Left)
+      | (Some(_), None, Left) => (m.origin, m.origin.col)
+      | (None, _, Right)
+      | (Some(_), None, Right) => (m.last, m.last.col)
       };
     };
-    let (left, left_edge) =
-      boundary(left_inner, List.hd_exn(content), Left);
-    let (right, right_edge) =
-      boundary(right_inner, List.last_exn(content), Right);
+    let (left, left_edge) = boundary(left_inner, first, Left);
+    let (right, right_edge) = boundary(right_inner, last, Right);
     let on_left = row => row == left.row && Option.is_some(left_inner);
     let on_right = row => row == right.row && Option.is_some(right_inner);
     /* A boundary inside whitespace the backing skips (a comment line's
