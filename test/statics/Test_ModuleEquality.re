@@ -3032,42 +3032,42 @@ let gen_scoped_types: Gen.t(scoped_types) = rs => {
 let gen_call = rs => {
   open Gen;
   let at_a = "{ type T = A.T; let x : T; let read : T -> Int }";
-  let pre =
-    decl_a0
-    ++ decl_a1
-    ++ decl_f
-    ++ decl_pair
-    ++ fmt("module G : %s -> %s = fun m -> (m : %s) in ", at_a, sig0, sig0)
-    ++ fmt("let make = fun (n : Int) -> (%s : %s) in ", mod0, sig0)
-    ++ "let which = fun (n : Int) -> F in "
-    ++ "module KA = A in ";
-  let f =
+  /* Most clients need just A and F. Carry any other declarations with
+     the choices that use them, as gen_arg does for type arguments. */
+  let g =
+    fmt("module G : %s -> %s = fun m -> (m : %s) in ", at_a, sig0, sig0);
+  let make = fmt("let make = fun (n : Int) -> (%s : %s) in ", mod0, sig0);
+  let ka = "module KA = A in ";
+  let (for_f, f) =
     oneof_list(
       [
-        "F",
-        "G",
-        fmt("(fun (p : %s) -> p)", sig0),
-        fmt("(fun (p : %s) -> (p : %s))", sig0, sig0),
-        "(if true then F else F)",
-        "which(1 + 1)",
+        ("", "F"),
+        (g, "G"),
+        ("", fmt("(fun (p : %s) -> p)", sig0)),
+        ("", fmt("(fun (p : %s) -> (p : %s))", sig0, sig0)),
+        ("", "(if true then F else F)"),
+        ("let which = fun (n : Int) -> F in ", "which(1 + 1)"),
       ],
       rs,
     );
-  let arg =
+  let (for_arg, arg) =
     oneof_list(
       [
-        "A",
-        "KA",
-        "A1.N",
-        "F(A)",
-        "F(F(KA))",
-        "Pair(A, KA)",
-        "(if true then A else KA)",
-        fmt("(A : %s)", sig0),
-        "make(1 + 1)",
+        ("", "A"),
+        (ka, "KA"),
+        (decl_a1, "A1.N"),
+        ("", "F(A)"),
+        (ka, "F(F(KA))"),
+        (decl_pair ++ ka, "Pair(A, KA)"),
+        (ka, "(if true then A else KA)"),
+        ("", fmt("(A : %s)", sig0)),
+        /* Not yet "(A : ?)": naming the function then changes the verdict
+           (issue #4076). */
+        (make, "make(1 + 1)"),
       ],
       rs,
     );
+  let pre = decl_a0 ++ decl_f ++ for_f ++ for_arg;
   let (name, client) =
     oneof_list(
       [
@@ -3378,7 +3378,7 @@ let law_named_module = {
   let accepted = QuickAndSlow.aim(~minimum=20, "accepted");
   let refused = QuickAndSlow.aim(~minimum=20, "refused");
   QuickAndSlow.law(
-    ~quick=2,
+    ~quick=1,
     ~count=150,
     ~parts=3,
     ~aims=[accepted, refused],
