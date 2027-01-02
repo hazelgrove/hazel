@@ -1946,9 +1946,50 @@ let abandoned = () => {
   };
 };
 
+/* Editing the first use leaves both bindings in scope. A fresh check
+   now expands the two applications together in the list element type. */
+let applications = {
+  let twice = (name, aliases, body) =>
+    replace(
+      ~index=1,
+      (
+        name,
+        "type Id(a) = a in "
+        ++ aliases
+        ++ "let f : Apply(Int) = "
+        ++ body
+        ++ " in "
+        ++ "let g : Apply(Int) = "
+        ++ body
+        ++ " in "
+        ++ "let first = [f] in [(f, g)]",
+        "f",
+        "1",
+      ),
+    );
+  [
+    twice(
+      "An application through an alias",
+      "type Apply(x) = Id(x) -> Int in ",
+      "fun x -> x",
+    ),
+    twice(
+      "An application through two aliases",
+      "type Next(b) = Id(b) in type Apply(x) = Next(x) -> Int in ",
+      "fun x -> x",
+    ),
+    twice(
+      "A parameterized signature",
+      "type Apply(x) = {let h : Id(x) -> Int} in ",
+      "{let h = fun x -> x}",
+    ),
+  ];
+};
+
 let tests = (
   "Types by definition",
-  literal_edits
+  applications
+  @ literal_edits
   @ cmd_d_tests
   @ [boundaries]
   @ completed
