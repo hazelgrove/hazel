@@ -515,6 +515,15 @@ let rec gives_labeled_literal = (e: Exp.t): bool =>
   Option.is_some(labeled_literal(e))
   || List.exists(value_positions(e), ~f=gives_labeled_literal);
 
+/* Whether [entries] is a singleton whose label fits [field]. */
+let is_only_entry_for =
+    (field: TupleEntry.t(Typ.t), entries: list(TupleEntry.t('e))): bool =>
+  switch (entries) {
+  | [entry] => Typ.entry_may_fit(~label_is_marked=false, field, entry)
+  | []
+  | [_, _, ..._] => false
+  };
+
 /* The labels that are missing around a literal with these entries for it to be
    of type `ana`, outermost first, and the type expected within them: `c` and `d`
    for (a=1, b=2) where (c=(d=(a=Int, b=Int))) is expected. No labels if the
@@ -522,24 +531,12 @@ let rec gives_labeled_literal = (e: Exp.t): bool =>
    help: where no tuple is expected within them, or none with the label of the
    literal's one entry. In (b=(x=1, y=2)) for (a=(x=Int, y=Int)), b is written
    for a. */
-let is_only_entry_for =
-    (field: TupleEntry.t(Typ.t), entries: list(TupleEntry.t('e))): bool =>
-  switch (entries) {
-  | [entry] =>
-    TupleEntry.may_line_up(
-      Typ.label_claim(field),
-      TupleEntry.term_claim(entry),
-    )
-  | []
-  | [_, _, ..._] => false
-  };
-
 let rec labels_missing_around =
         (ctx: Ctx.t, ana: Typ.t, entries: list(TupleEntry.t('e)))
         : option((list(LabeledTuple.label), Typ.t)) => {
-  let is_only_entry_for = field => is_only_entry_for(field, entries);
   switch (sole_labeled_field(ctx, ana)) {
-  | Some((field, _, _)) when is_only_entry_for(field) => Some(([], ana))
+  | Some((field, _, _)) when is_only_entry_for(field, entries) =>
+    Some(([], ana))
   | Some((_, label, ty)) =>
     labels_missing_around(ctx, ty, entries)
     |> Option.map(~f=((labels, ty)) => ([label, ...labels], ty))
@@ -548,7 +545,8 @@ let rec labels_missing_around =
       switch (Typ.tuple_type(MatchedTyp.head(ctx, ana)), entries) {
       | (NoTuple, _) => false
       | (MayBeTuple, _) => true
-      | (Entries(fields), [_]) => List.exists(fields, ~f=is_only_entry_for)
+      | (Entries(fields), [_]) =>
+        List.exists(fields, ~f=field => is_only_entry_for(field, entries))
       | (Entries(_), [] | [_, _, ..._]) => true
       };
     may_be_read ? Some(([], ana)) : None;

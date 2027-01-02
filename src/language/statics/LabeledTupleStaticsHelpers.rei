@@ -35,6 +35,9 @@ let is_no_tuple: (Ctx.t, Typ.t) => bool;
    `type R = (x=R)`. */
 let sole_labeled_field:
   (Ctx.t, Typ.t) => option((TupleEntry.t(Typ.t), LabeledTuple.label, Typ.t));
+/* Whether [entries] is a singleton whose label fits [field]. */
+let is_only_entry_for:
+  (TupleEntry.t(Typ.t), list(TupleEntry.t('e))) => bool;
 /* Whether a tuple whose only entry is of type `entry` has the wrong label for
    a tuple type whose only field is of type `field`, rather than being that
    field's value with its label left out */
@@ -55,9 +58,6 @@ let labeled_pattern: Pat.t => option(list(TupleEntry.t(Pat.t)));
 /* Whether an expression is such a literal or a module that is written out, or
    has one in a value position */
 let gives_labeled_literal: Exp.t => bool;
-/* Whether [entries] has just one entry whose label claim lines up with [field]. */
-let is_only_entry_for:
-  (TupleEntry.t(Typ.t), list(TupleEntry.t('e))) => bool;
 /* The labels that are missing around such a literal for it to be of a type,
    outermost first, and the type expected within them. None if its own labels are
    wrong instead. */

@@ -794,7 +794,7 @@ and join_members = (~join, ~joined, ~branching, ctx, typ, ks): Known.t => {
                     ys,
                   ) =>
               Some(List.map(ys, ~f=TupleEntry.value))
-            /* Each row must supply exactly these product fields in this order. */
+            /* Only a product with matching labels has corresponding entries to join. */
             | _ => None
             };
           Option.all(List.map(xs, ~f=entries))
@@ -802,7 +802,7 @@ and join_members = (~join, ~joined, ~branching, ctx, typ, ks): Known.t => {
                Option.all(List.map(List.transpose_exn(rows), ~f=argument))
              )
           |> Option.map(~f=tuple_argument(es));
-        /* Only products have columns to transpose; every other argument uses the path rule. */
+        /* Only a product splits into argument slots; any unsplit argument uses the path join. */
         | _ => path(xs)
         };
       Option.map2(path(fs), argument(xs), ~f=(f, x) =>

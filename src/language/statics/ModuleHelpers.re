@@ -20,7 +20,7 @@ let is_module_dot = (m, id) =>
       }
     | None => true
     }
-  /* Only a dot checked as a projection proves this selection names a field. */
+  /* Only module and tuple projections certify the dot as a field selection. */
   | _ => false
   };
 

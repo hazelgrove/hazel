@@ -216,13 +216,8 @@ let needs_closing =
     | Path(Call(_))
     | Path(Literal(Int(_))) => true
     | Sig(Closed(_))
-    | Path(
-        Select(_) | Literal(SInt(_) | Nat(_) | Float(_) | Bool(_) | String(_)) |
-        Instantiate(_) |
-        Narrow(_) |
-        Hidden(_) |
-        This,
-      )
+    | Path(Select(_) | Instantiate(_) | Narrow(_) | Hidden(_) | This)
+    | Path(Literal(Nat(_) | SInt(_) | Float(_) | String(_) | Bool(_)))
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -250,7 +245,8 @@ let rec argument = (ctx: Ctx.t, input, x) => {
   switch (term) {
   | Parens(a) => wrap(Parens(argument(ctx, input, a)))
   | Projector(d, a) => wrap(Projector(d, argument(ctx, input, a)))
-  /* Wrappers stay outside the lifted value; every payload is checked below. */
+  /* Only transparent wrappers pass the expectation through; every other
+     argument is checked for lifting. */
   | _ =>
     let lift =
       switch (LabeledTupleStaticsHelpers.sole_labeled_field(ctx, input)) {
@@ -259,7 +255,8 @@ let rec argument = (ctx: Ctx.t, input, x) => {
           switch (term) {
           | Prod(es) => Some(es)
           | Path(Literal(_)) => Some([])
-          /* Only a literal or product gives its tuple shape directly; any other path is looked up. */
+          /* Only products and literals supply their shape directly; any other
+             path uses its value type. */
           | _ =>
             Typ.path_value_type(ctx, x)
             |> Option.bind(~f=t =>
@@ -271,8 +268,8 @@ let rec argument = (ctx: Ctx.t, input, x) => {
                )
           };
         switch (supplied) {
-        | Some(entries)
-            when LabeledTupleStaticsHelpers.is_only_entry_for(field, entries) =>
+        | Some(es)
+            when LabeledTupleStaticsHelpers.is_only_entry_for(field, es) =>
           None
         | Some(_) => Some((name, ty))
         | None => None
@@ -311,12 +308,10 @@ let rec argument = (ctx: Ctx.t, input, x) => {
         | Error(_) => x
         };
       | Path(
-          Select(_) | Call(_) |
-          Literal(Int(_) | SInt(_) | Nat(_) | Float(_) | Bool(_) | String(_)) |
-          Instantiate(_) |
-          Narrow(_) |
-          Hidden(_) |
-          This,
+          Select(_) | Call(_) | Instantiate(_) | Narrow(_) | Hidden(_) | This,
+        )
+      | Path(
+          Literal(Int(_) | Nat(_) | SInt(_) | Float(_) | String(_) | Bool(_)),
         )
       | Unknown(_)
       | Atom(_)

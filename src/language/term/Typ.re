@@ -3673,8 +3673,8 @@ let same_path = (~same_type, a, b) => {
       | (Path(Instantiate(f, x)), Path(Instantiate(g, y))) =>
         same(f, g) && same_type(x, y)
       | (Path(Hidden(h)), Path(Hidden(k))) => Thing.equal(h.thing, k.thing)
-      /* Every pair without a path rule requires full semantic equality,
-         which also rejects unlike constructors. */
+      /* Only these pairs have a rule of their own. Full equality decides
+         every other pair, also of two different forms. */
       | _ => fast_equal(a, b)
       }
     );
