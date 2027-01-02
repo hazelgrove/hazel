@@ -4747,8 +4747,11 @@ and mpat_to_seg =
       wrap(
         inner,
         [
-          Projector(
-            ProjectorCore.mk(~id=MPat.rep_id(inner), Fold, syntax, ""),
+          ProjectorInit.init_or_noop(
+            ~id=MPat.rep_id(inner),
+            Fold,
+            syntax,
+            MPat(inner),
           ),
         ],
       );
