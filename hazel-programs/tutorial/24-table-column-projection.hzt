@@ -44,7 +44,7 @@ Use dot-projection on the list parameter to extract the author column
 @reference
 ### Function Definition
 ```hazel
-fun n -> n + 1 # Increments n by 1 #
+fun n -> n + 1 # Increments n by 1 
 ```
 
 ### Column Projection

@@ -120,10 +120,6 @@ module Field = {
     range(s, word(s, Left, r), word(s, Right, l));
   };
 
-  /* In this alphabet hashes occur only as comment delimiters. */
-  let in_comment = (s, i) =>
-    String.count(String.prefix(s, i), ~f=c => c == '#') mod 2 == 1;
-
   let delete = (f, a: Action.destruct) => {
     let s = f.text;
     let i = f.focus;
@@ -155,10 +151,10 @@ module Field = {
     let (lo, _) = bounds(span);
     if (a == Line(Left)
         && f.anchor == i
-        && String.contains(selected(span), '#')
-        && in_comment(s, lo)) {
-      let kept = replace(span, "#");
-      at(kept.text, s.[lo] == '#' ? lo + 1 : lo);
+        && String.is_prefix(s, ~prefix="#(")
+        && String.is_substring(selected(span), ~substring=")#")) {
+      let kept = replace(span, ")#");
+      at(kept.text, s.[lo] == ')' ? lo + 2 : lo);
     } else {
       replace(span, "");
     };
@@ -195,6 +191,8 @@ module Field = {
       | Edit(Select(PointToPoint((p, q)))) =>
         current := range(f.text, point(f.text, p), point(f.text, q))
       | Edit(Select(Smart(2, side))) => current := clicked_word(f, side)
+      /* Shrinking can remove the double-click that chose the token. */
+      | Edit(Select(Smart(3, _))) when f.anchor == f.focus => ()
       | Edit(Select(Smart(3, _))) =>
         current :=
           range(
@@ -202,6 +200,11 @@ module Field = {
             edge(f.text, Left, f.focus),
             edge(f.text, Right, f.focus),
           )
+      | Edit(Select(ToggleFocus)) =>
+        current := range(f.text, f.focus, f.anchor)
+      | Edit(Select(SetFocus(d))) =>
+        let (i, j) = bounds(f);
+        current := d == Left ? range(f.text, j, i) : range(f.text, i, j);
       | Edit(Select(All)) =>
         current := range(f.text, 0, String.length(f.text))
       | Edit(Unselect) => current := at(f.text, f.focus)
@@ -216,15 +219,28 @@ module Field = {
         };
       | Edit(Insert(("(" | "[" | "{") as l)) when f.anchor != f.focus =>
         edit(wrap(f, l, l == "(" ? ")" : l == "[" ? "]" : "}"))
-      | Edit(Insert("#")) =>
-        /* The first hash supplies the pair. The second steps past it. */
-        let s = in_comment(f.text, f.focus) ? f.text : replace(f, "##").text;
-        edit(at(s, f.focus + 1));
       | Edit(Insert(s) | Paste(s)) => edit(replace(f, s))
-      /* The code clipboard removes leading indentation on each line.
-         Our copied selections are single lines without strings. */
-      | PasteClipboard => edit(replace(f, String.lstrip(clipboard^)))
-      | _ => invalid_arg("no text-field rule for " ++ show_key(key))
+      | PasteClipboard =>
+        if (!String.is_empty(clipboard^)) {
+          let trimmed = String.lstrip(clipboard^);
+          edit(replace(f, String.is_empty(trimmed) ? clipboard^ : trimmed));
+        }
+      /* The generator defines the subset this model supports. Any key
+         without a field rule must fail here, since ignoring it would
+         compare the editor and the field after different inputs. */
+      | Edit(
+          Select(Smart(_) | Tile(_) | Term(_)) | Reparse | Buffer(_) |
+          Project(_) |
+          Put_down |
+          ApplyCompletion(_) |
+          Introduce |
+          Probe(_) |
+          Format(_) |
+          AdjustIndent(_) |
+          ToggleLineComment |
+          Structural(_),
+        ) =>
+        invalid_arg("no text-field rule for " ++ show_key(key))
       };
       current^;
     };
@@ -297,6 +313,28 @@ let examples =
     )
   });
 
+/* Choosing which end moves keeps the selected characters. */
+let focus_ends =
+  Alcotest.test_case(
+    "Focus stays on the same two boundaries",
+    `Quick,
+    () => {
+      let replay = keys => run(~observe=start(), ~attempt=_ => (), keys);
+      replay([
+        Edit(Paste("ab+")),
+        Edit(Select(PointToPoint((at(1), at(3))))),
+        Edit(Select(SetFocus(Left))),
+        backspace,
+      ]);
+      replay([
+        Edit(Paste("ab")),
+        left,
+        Edit(Select(ToggleFocus)),
+        backspace,
+      ]);
+    },
+  );
+
 let at_boundary =
   Alcotest.test_case(
     "A line or word selection starts at the caret",
@@ -349,25 +387,12 @@ let plain = {
       ? ["xy", "wx", "xyz", "y", "zxyx"] : ["12", "345", "9", "111", "564"];
   let name = oneof_list(names);
   let* initial = name;
-  let move =
-    oneof_list(
-      Action.[
-        Start,
-        End,
-        Line(Left),
-        Line(Right),
-        Local(Left, ByChar),
-        Local(Right, ByChar),
-        Local(Left, ByToken),
-        Local(Right, ByToken),
-        Vertical(Up, ByChar),
-        Vertical(Down, ByChar),
-      ],
-    );
+  let move = oneof_list(EditorKeys.moves);
   let one = key => [key];
   let point = int_bound(String.length(initial)) >|= at;
   let block =
     oneof_weighted([
+      (2, oneof_list(EditorKeys.focus) >|= (a => one(Edit(a)))),
       (5, move >|= (m => one(Edit(Move(m))))),
       (6, move >|= (m => one(shift(m)))),
       (2, point >|= (p => one(click(p)))),
@@ -386,17 +411,7 @@ let plain = {
           [Undo, Redo],
         ]),
       ),
-      (
-        4,
-        oneof_list([
-          backspace,
-          Edit(Destruct(Local(Right, ByChar))),
-          Edit(Destruct(Local(Left, ByToken))),
-          Edit(Destruct(Local(Right, ByToken))),
-          Edit(Destruct(Line(Left))),
-        ])
-        >|= one,
-      ),
+      (4, oneof_list(EditorKeys.text_deletes) >|= (a => one(Edit(a)))),
       (4, name >|= (s => one(Edit(Paste(s))))),
       (4, name >|= type_keys),
       (
@@ -430,20 +445,8 @@ let gestures = {
   let* backwards = bool;
   let (i, j) = backwards ? (b, a) : (a, b);
   let span = Edit(Select(PointToPoint((at(i), at(j)))));
-  let* l = oneof_list(["(", "[", "{"]);
-  let* move =
-    oneof_list(
-      Action.[
-        Start,
-        End,
-        Line(Left),
-        Line(Right),
-        Local(Left, ByChar),
-        Local(Right, ByChar),
-        Local(Left, ByToken),
-        Local(Right, ByToken),
-      ],
-    );
+  let* l = oneof_list(EditorKeys.brackets);
+  let* move = oneof_list(EditorKeys.horizontal);
   let+ edits =
     oneof_list([
       [span, backspace],
@@ -465,18 +468,23 @@ let gestures = {
   [Edit(Paste(s)), ...edits] @ [Undo, Redo];
 };
 
-/* Triple-click selects the enclosing term. On these lines a single
-   binary expression fills the row, so the field can find it by scanning
+let word = QCheck.Gen.oneof_list(["abc", "numbers", "xy", "x", "42", "123"]);
+
+/* Each clicked row holds one expression, or one statement ending
+   in the clicked semicolon. The field can find either by scanning
    to the line breaks, without asking the editor for a term. */
 let clicks = {
   open QCheck.Gen;
-  let word = oneof_list(["abc", "numbers", "xy", "x", "42", "123"]);
   let* l = word;
   let* op = oneof_list(["+", "*"]);
   let* r = word;
   let line = l ++ op ++ r;
   let* row = int_bound(1);
-  let* i = int_bound(String.length(line) - 1);
+  let* separator = bool;
+  let* i =
+    separator
+      ? return(String.length(line)) : int_bound(String.length(line) - 1);
+  let line = separator ? line ++ ";\ny" : line;
   let* side = oneof_list(Direction.[Left, Right]);
   let+ triple = bool;
   let col = side == Left ? i + 1 : i;
@@ -507,16 +515,190 @@ let lines = {
   ];
 };
 
+/* An empty row forces a vertical move to remember the column. Trailing
+   spaces distinguish End from Shift+End and a row from the document. */
+let through_blank = {
+  open QCheck.Gen;
+  let* a = word
+  and* b = word
+  and* spaces = int_range(1, 4)
+  and* down = bool;
+  let pad = String.make(spaces, ' ');
+  let s = a ++ ";" ++ pad ++ "\n\n" ++ b ++ pad;
+  let+ col = int_range(1, min(String.length(a), String.length(b)));
+  let here = click(Point.mk(~row=down ? 0 : 2, ~col));
+  let by_line = Action.Vertical(down ? Down : Up, ByChar);
+  [
+    Edit(Paste(s)),
+    here,
+    Edit(Move(Line(Left))),
+    Edit(Move(Line(Right))),
+    shift(Line(Right)),
+    shift(Line(Left)),
+    here,
+    Edit(Move(by_line)),
+    Edit(Move(by_line)),
+    here,
+    shift(by_line),
+    shift(by_line),
+    here,
+    shift(Start),
+    shift(End),
+    Edit(Move(Start)),
+    Edit(Move(End)),
+  ];
+};
+
 let comment_lines = {
   open QCheck.Gen;
   let* first = oneof_list([" first", "note", " xyz"]);
   let* last = oneof_list(["", "second ", "  "]);
   let* tail = oneof_list([" + 2", " x", " + abc"]);
-  let s = "#" ++ first ++ "\n" ++ last ++ "#" ++ tail;
-  let* enter = oneof_list([[Edit(Paste(s))], type_keys(s)]);
+  let s = "#(" ++ first ++ "\n" ++ last ++ ")#" ++ tail;
+  let enter = [Edit(Paste(s))];
   let+ move = oneof_list([[], [left]]);
   enter @ move @ [Edit(Destruct(Line(Left))), Undo, Redo];
 };
+
+/* No automatic indentation in these fragments. Keep the caret in the
+   source, so the field need not navigate through implicit holes. */
+let erase_hashes = {
+  open QCheck.Gen;
+  /* A space always has text before it on its line, so clipboard
+     dedent and indentation backspace do not change the keystrokes. */
+  let* text = CommentExamples.fragments_with(["a ", "\n"]);
+  /* Enter and brackets can add characters. Paste those literally
+     here so we can check an arbitrary fragment against plain text. */
+  let keys =
+    Token.to_list(text)
+    |> List.map(~f=c =>
+         List.mem(["\n", "(", ")", "#"], c, ~equal=String.equal)
+           ? Edit(Paste(c)) : Edit(Insert(c))
+       );
+  let* prefix = oneof_list([keys, [Edit(Paste(text))]]);
+  let* n = int_range(1, String.length(text));
+  let+ side = bool;
+  let enter = List.init(n, ~f=_ => backspace);
+  side
+    ? prefix @ enter @ [Undo, Redo]
+    : prefix
+      @ [Edit(Move(Start))]
+      @ List.init(n, ~f=_ => Edit(Destruct(Local(Right, ByChar))));
+};
+
+/* Enter an issue reference with the keyboard, then take its
+   characters back out. Paste also allows a literal hash in a body. */
+let inside = {
+  open QCheck.Gen;
+  let* a = oneof_list(["", "see ", "1 + ", "a"]);
+  let* b = oneof_list(["", " b", "x", "123"]);
+  let* tail = oneof_list(["", " x", " #c# #d", "\ny", "##2#3#"]);
+  let* (opening, closing) = oneof_list([("#", ""), ("#(", ")#")]);
+  let text = opening ++ a ++ b ++ closing ++ tail;
+  let enter = [Edit(Paste(text))];
+  let* issue = oneof_list(["#", "#3", "#123"]);
+  let+ keys = oneof_list([type_keys(issue), [Edit(Paste(issue))]]);
+  enter
+  @ [click(at(String.length(opening) + String.length(a)))]
+  @ keys
+  @ List.init(String.length(issue), ~f=_ => backspace)
+  @ [Undo, Redo];
+};
+
+/* Erase and restore a single hash at arbitrary comment boundaries. */
+let retype_hash = {
+  open QCheck.Gen;
+  /* A screen column is a source offset up to the first operand.
+     Between two operands Hazel can display a missing operator with
+     no corresponding character in the field. Aim at a delimiter in
+     the leading comments, with arbitrary fragments to its right. */
+  let* pairs =
+    list_size(int_range(0, 3), oneof_list(["#()#", "#(a)# ", "#(123)#"]));
+  let* partial = oneof_list(["", "#", "# a ", "#123"]);
+  let before = String.concat(pairs) ++ partial;
+  let* rest = CommentExamples.fragments_with(["a "]);
+  let text = before ++ rest;
+  let i = String.length(before);
+  let select = (a, b) => Edit(Select(PointToPoint((at(a), at(b)))));
+  let del = Edit(Destruct(Local(Right, ByChar)));
+  let* erase =
+    oneof_list([
+      [click(at(i)), del],
+      [click(at(i + 1)), backspace],
+      [select(i, i + 1), backspace],
+      [select(i + 1, i), del],
+    ]);
+  let+ restore = oneof_list([Edit(Paste("#")), Edit(Insert("#"))]);
+  [Edit(Paste(text)), ...erase] @ [restore, Undo, Redo];
+};
+
+let hashes = QCheck.Gen.oneof([erase_hashes, inside, retype_hash]);
+
+let repair =
+  Alcotest.test_case(
+    "Delete just the hash under the caret",
+    `Quick,
+    () => {
+      let key = Edit(Insert("#"));
+      let del = Edit(Destruct(Local(Right, ByChar)));
+      List.iter(
+        [
+          type_keys("##x#") @ List.init(5, ~f=_ => backspace),
+          [Edit(Paste("#")), Edit(Move(End)), backspace],
+          [Edit(Paste("#abc#")), Edit(Move(End)), backspace, key],
+          [Edit(Paste("#abc#")), Edit(Move(Start)), del, key],
+        ],
+        ~f=keys =>
+        run(~observe=start(), ~attempt=_ => (), keys @ [Undo, Redo])
+      );
+      let replay = (text, col, key) =>
+        run(
+          ~observe=start(),
+          ~attempt=_ => (),
+          [
+            Edit(Paste(text)),
+            click(at(col)),
+            key,
+            Edit(Insert("#")),
+            Undo,
+            Redo,
+          ],
+        );
+      run(
+        ~observe=start(),
+        ~attempt=_ => (),
+        [
+          Edit(Insert("#")),
+          Edit(Paste(" see issue 123")),
+          Edit(Insert("#")),
+          backspace,
+        ],
+      );
+      /* Removing a hash can leave a hole between two comments.
+         The field has the same position as in the pasted spelling. */
+      List.iter([(3, 2, del), (2, 3, backspace)], ~f=((i, j, erase)) =>
+        run(
+          ~observe=start(),
+          ~attempt=_ => (),
+          [
+            Edit(Paste("####3#")),
+            Edit(Select(PointToPoint((at(i), at(j))))),
+            erase,
+            key,
+            Undo,
+            Redo,
+          ],
+        )
+      );
+      List.iter(
+        ["# a #3 b #\ny", "# a #3 b #", "# a #3#b#c#d#"],
+        ~f=text => {
+          replay(text, 5, backspace);
+          replay(text, 4, del);
+        },
+      );
+    },
+  );
 
 let complete_condition = {
   open QCheck.Gen;
@@ -551,13 +733,30 @@ let tests = (
   "Text Field",
   [
     examples,
+    focus_ends,
     at_boundary,
     empty_delete,
+    repair,
     ...law(
          ~cases,
          ~start,
          ~kinds=["text", "selection"],
          "Edits, selections and history agree with a text field",
        ),
-  ],
+  ]
+  @ law(
+      ~cases=hashes,
+      ~start,
+      ~count=120,
+      ~kinds=["text", "selection"],
+      "Each hash key and deletion agrees with a text field",
+    )
+  @ law(
+      ~cases=through_blank,
+      ~quick=6,
+      ~count=100,
+      ~start,
+      ~kinds=["text", "selection"],
+      "Line and document jumps and vertical moves across a blank row agree with a text field",
+    ),
 );

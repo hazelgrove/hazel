@@ -46,8 +46,8 @@ let import = (all: Export.all) => {
   };
   Export.import_all(
     ~import_log=_ => (),
-    all |> Export.yojson_of_all |> Yojson.Safe.to_string,
-    ~exercise_specs=ExerciseSettings.exercises,
+    all |> Export.to_json |> Yojson.Safe.to_string,
+    ~exercise_specs=ExerciseSettings.exercises(),
     ~tutorial_lessons=TutorialSettings.lessons,
   );
 };
@@ -250,7 +250,7 @@ let edited_slides = ((_, slides): CM.Model.persistent): list(string) =>
 let edited_config = (): CM.Model.persistent => {
   /* A short program of the slide's kind of text: the whole built-in slide
      takes seconds to parse, and what is exported is the stored text. */
-  let edited = "# my shortcuts #\nlet my_shortcuts =\n  ^^probe(1)\nin my_shortcuts";
+  let edited = "# my shortcuts \nlet my_shortcuts =\n  ^^probe(1)\nin my_shortcuts";
   let stored = (
     1,
     [
@@ -290,7 +290,7 @@ let configuration_round_trips = () => {
     string,
     "configuration survives export + import",
     CM.StoreConfig.serialize(edited),
-    CM.StoreConfig.export(),
+    HazelDB.kv_get(CM.StoreConfig.key_string) |> Option.value_exn,
   );
 };
 
@@ -311,49 +311,126 @@ let untouched_configuration_stays_untouched = () => {
   );
 };
 
-let drop_configuration = (json: Yojson.Safe.t): Yojson.Safe.t =>
-  switch (json) {
-  | `Assoc(fields) =>
-    `Assoc(
-      List.filter(
-        ~f=((k, _)) => !String.equal(k, "configuration"),
-        fields,
-      ),
-    )
-  | _ => fail("export is not a JSON object")
-  };
-
-/* exports made before the configuration field existed still import */
-let pre_configuration_export_imports = () => {
+/* The store can still hold unreadable data after the page has loaded defaults. */
+let export_uses_loaded_configuration = () => {
   HazelDB.kv_clear();
   leave_out_lessons();
-  let all =
-    export()
-    |> Export.yojson_of_all
-    |> drop_configuration
-    |> Export.all_of_yojson;
-  check(string, "configuration defaults to empty", "", all.configuration);
-};
-
-/* ...and leave the Configuration already stored alone */
-let pre_configuration_import_keeps_configuration = () => {
-  HazelDB.kv_clear();
-  leave_out_lessons();
-  let old_export =
-    export()
-    |> Export.yojson_of_all
-    |> drop_configuration
-    |> Export.all_of_yojson;
-  let edited = edited_config();
-  CM.StoreConfig.save(edited);
-  import(old_export);
+  HazelDB.kv_save(CM.StoreConfig.key_string, "damaged");
   check(
     string,
-    "stored configuration is unchanged",
-    CM.StoreConfig.serialize(edited),
-    CM.StoreConfig.export(),
+    "the new submission contains the configuration in use",
+    CM.StoreConfig.serialize(CM.StoreConfig.default()),
+    export().configuration,
   );
 };
+
+/* Both import buttons check the envelope before reading any mode. */
+let reject_old_exports = () => {
+  let all = {
+    ...Test_LivePage.small_export(Off),
+    log: "present",
+  };
+  let read = json => Export.import_just_log(Yojson.Safe.to_string(json));
+  let current = Export.to_json(all);
+  check(string, "current", "present", read(current));
+  let reject = json =>
+    check_raises("incompatible export", ExportFormat.Refused, () =>
+      ignore(read(json))
+    );
+  let fields = Yojson.Safe.Util.to_assoc(current);
+  let data = List.Assoc.find_exn(fields, "data", ~equal=String.equal);
+  reject(data);
+  reject(`Assoc([("format", `Int(0)), ("data", data)]));
+  reject(
+    ExportFormat.write(
+      `Assoc(
+        List.Assoc.remove(
+          Yojson.Safe.Util.to_assoc(data),
+          "configuration",
+          ~equal=String.equal,
+        ),
+      ),
+    ),
+  );
+};
+
+/* Usable backup text does not authorize recovery across a format change. */
+let reject_old_editors = () => {
+  module P = Haz3lcore.PersistentZipper;
+  let saved = P.of_text("1");
+  let roundtrip = editor => P.t_of_sexp(P.sexp_of_t(editor));
+  check(string, "current editor", "1", roundtrip(saved).backup_text);
+  let other = {
+    ...saved,
+    format: saved.format + 1,
+  };
+  let rejected = decode =>
+    switch (decode(other)) {
+    | _ => fail("accepted incompatible editor")
+    | exception (P.Unsupported_format(msg)) =>
+      check(bool, "diagnostic", true, String.length(msg) > 0)
+    };
+  rejected(editor => Haz3lcore.PersistentZipper.unpersist(~root=Exp, editor));
+  rejected(roundtrip);
+  rejected(editor => P.t_of_yojson(P.yojson_of_t(editor)));
+};
+/* The page save, all store writes and log import must wait for all versions. */
+let incompatible_import =
+  TestStore.with_clean_store(() => {
+    let all = Test_LivePage.small_export(Off);
+    let inner =
+      Sexplib.Sexp.of_string(all.exercise)
+      |> ExportFormat.read_sexp(Fn.id)
+      |> Sexplib.Sexp.to_string;
+    let old =
+      Export.to_json(all)
+      |> Yojson.Safe.Util.to_assoc
+      |> List.Assoc.find_exn(_, "data", ~equal=String.equal);
+    let files = [
+      old,
+      `Assoc([("format", `Int(0)), ("data", old)]),
+      Export.to_json({
+        ...all,
+        exercise: inner,
+      }),
+      Export.to_json({
+        ...all,
+        exercise: "((format 0)(data " ++ inner ++ "))",
+      }),
+    ];
+    let attempts = List.map(files, ~f=file => (file, ExportFormat.Refused));
+    let bad_settings = (
+      Export.to_json({
+        ...all,
+        settings: "(",
+      }),
+      Settings.Store.Unsupported_format(
+        "Unsupported settings format. Expected format 2.",
+      ),
+    );
+    List.iter(
+      [bad_settings, ...attempts],
+      ~f=((file, refusal)) => {
+        let called = ref(false);
+        let import = () =>
+          Export.import_all(
+            ~before=() => called := true,
+            ~import_log=_ => called := true,
+            Yojson.Safe.to_string(file),
+            ~exercise_specs=ExerciseSettings.exercises(),
+            ~tutorial_lessons=TutorialSettings.lessons,
+          );
+        check_raises("unreadable import", refusal, import);
+        check(bool, "page and log unchanged", false, called^);
+        check(
+          option(string),
+          "settings untouched",
+          None,
+          HazelDB.kv_get(Store.key_to_string(Settings)),
+        );
+      },
+    );
+  });
 
 /* Share sets `name` only together with `share`. A derivation slide has no
    text to share, so it removes both: a previously shared slide's link must
@@ -424,61 +501,319 @@ let follow_share = (pad: ScratchMode.Scratchpad.t, model) => {
   );
 };
 
-let code_pad = (name, seg) => {
-  open Haz3lcore;
-  let editor =
-    CellEditor.Model.mk(Editor.Model.mk(Zipper.unzip(seg), ~root=Exp));
-  ScratchMode.Scratchpad.mk_code(~name, ~editor, ());
+module Pad = ScratchMode.Scratchpad;
+module Deck = ScratchMode.Model;
+module Persist = ScratchMode.Persist;
+
+/* The grammar generator supplies the whole body. Vary the final newlines
+   and put a folded value under a probe, which that grammar never draws. */
+let prefix = "let a = ^^probe(^^fold(1)) in ";
+let programs_of = (arb: QCheck.arbitrary(_)) => {
+  let gen = {
+    open QCheck.Gen;
+    let* (text, choices) = arb.gen;
+    let* lines = int_bound(3);
+    let+ decorated = bool;
+    let body = QCheck_Util.fuzz_whitespace(choices, text);
+    let program = decorated ? prefix ++ body : body;
+    program ++ String.make(lines, '\n');
+  };
+  QCheck.make(~print=QCheck.Print.string, gen);
 };
 
-let pad_text = (pad: ScratchMode.Scratchpad.t) =>
+let programs = programs_of(Test_MenhirFuzz.arb_fuzzed);
+let probed = QuickAndSlow.aim(~minimum=50, "programs with a probe and fold");
+let trailing = QuickAndSlow.aim(~minimum=75, "programs ending in a newline");
+let aims = [probed, trailing];
+
+let code_pad = (name, z) => {
+  let editor = CellEditor.Model.mk(Haz3lcore.Editor.Model.mk(z, ~root=Exp));
+  Pad.mk_code(~name, ~editor, ());
+};
+
+let code_editor = (pad: Pad.t) => {
+  check(bool, "slide open", false, pad.dormant);
   switch (pad.kind) {
-  | Code({ editor, _ }) => CellEditor.Model.to_string(editor)
+  | Code({ editor, _ }) => editor
   | Drv(_) => fail("expected code")
   };
+};
+
+let pad_text = pad => CellEditor.Model.to_string(code_editor(pad));
+let zipper = pad => code_editor(pad).editor.editor.state.zipper;
+
+let selected_pad = (~name="Mine + 50% & λ", text) => {
+  open Haz3lcore;
+  let z =
+    PersistentZipper.parse_text(~source="slide", ~root=Exp, text ++ "\n")
+    |> Option.value_exn;
+  let z =
+    String.is_prefix(text, ~prefix)
+      ? Select.local(ByChar, Right, z) |> Option.value_exn : Select.all(z);
+  check(bool, "generated selection", false, Selection.is_empty(z.selection));
+  let pad = code_pad(name, z);
+  check(string, "generated program", text, pad_text(pad));
+  pad;
+};
+
+let same_zipper = (label, expected, actual) => {
+  Haz3lcore.(
+    check(
+      testable(Zipper.pp, Zipper.equal),
+      label,
+      zipper(expected),
+      zipper(actual),
+    )
+  );
+};
+
+let current = (deck: Deck.t) => List.nth_exn(deck.scratchpads, deck.current);
+
+let save = (current, scratchpads) => {
+  let deck: Deck.t = {
+    current,
+    scratchpads,
+  };
+  Persist.save_current(~autosave=false, "scratch", deck);
+  deck;
+};
+
+let load = () =>
+  Persist.load_all(
+    "scratch",
+    ~settings,
+    ~default_names=[],
+    ~default_current=0,
+  );
+
+let save_pair = pad => {
+  /* The neighbour must be distinguishable from a blank placeholder. */
+  let other = selected_pad(~name="Other", "2");
+  let slides = [pad, other];
+  ignore(save(0, slides));
+  save(1, slides);
+};
+
+/* Reload while the other slide is current. */
+let leave_pad = pad => {
+  ignore(save_pair(pad));
+  let deck = load();
+  check(
+    bool,
+    "shared slide is dormant",
+    true,
+    List.hd_exn(deck.scratchpads).dormant,
+  );
+  deck;
+};
+
+let check_text = (label, text, z: Haz3lcore.Zipper.t) => {
+  check(string, label, text, Haz3lcore.MarkerParse.to_text(z));
+  if (String.is_prefix(text, ~prefix)) {
+    check(int, "manual probe", 1, List.length(z.refractors.manuals));
+    let parsed = Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
+    check(int, "fold", 1, List.length(parsed.projector_list));
+  };
+};
+
+/* A new recipient gets the name and all the text, including final newlines. */
+let delivered = (pad: Pad.t, text) => {
+  let opened =
+    follow_share(
+      pad,
+      {
+        current: 0,
+        scratchpads: [],
+      },
+    );
+  check(
+    list(string),
+    "delivered name",
+    [pad.name],
+    Deck.scratchpad_names(opened),
+  );
+  check_text("delivered program", text, zipper(current(opened)));
+};
+
+/* Reopening a link selects the matching slide without replacing it or copying it. */
+let reopened = (~index, pad, deck) => {
+  let opened = follow_share(pad, deck);
+  check(
+    list(string),
+    "no copy",
+    Deck.scratchpad_names(deck),
+    Deck.scratchpad_names(opened),
+  );
+  check(int, "original position", index, opened.current);
+  same_zipper("original zipper", pad, current(opened));
+  if (deck.current != index) {
+    same_zipper(
+      "slide left open",
+      current(deck),
+      List.nth_exn(opened.scratchpads, deck.current),
+    );
+  };
+};
+
+let with_pad = (f, text) =>
+  TestStore.with_clean_store(
+    () => {
+      let pad = selected_pad(text);
+      f(pad, text);
+      if (String.is_suffix(text, ~suffix="\n")) {
+        QuickAndSlow.reach(trailing);
+      };
+      if (String.is_prefix(text, ~prefix)) {
+        QuickAndSlow.reach(probed);
+      };
+      true;
+    },
+    (),
+  );
 
 let share_roundtrip =
   QuickAndSlow.law(
-    ~quick=10,
+    ~slow_cases=programs_of(Test_MenhirFuzz.arb_fuzzed_full()),
+    ~aims,
+    ~quick=2,
+    ~parts=10,
     ~count=200,
-    "a share link keeps all the text and reopens its scratchpad",
-    QCheck.pair(Test_MenhirFuzz.arb_fuzzed, QCheck.int_bound(3)),
-    (((text, choices), lines)) => {
-      open Haz3lcore;
-      let text =
-        QCheck_Util.fuzz_whitespace(choices, text)
-        ++ String.make(lines, '\n');
-      let seg =
-        FastParse.of_text(~root=Exp, text)
-        |> Option.value_or_thunk(~default=() => QCheck.assume_fail());
-      let pad = code_pad("Mine", seg);
-      let empty: ScratchMode.Model.t = {
-        current: 0,
-        scratchpads: [],
-      };
-      let opened = follow_share(pad, empty);
-      check(
-        string,
-        "shared text",
-        pad_text(pad),
-        pad_text(List.nth_exn(opened.scratchpads, opened.current)),
+    "a share delivers the program and reopens its live or dormant original",
+    programs,
+    with_pad((pad, text) => {
+      delivered(pad, text);
+      reopened(
+        ~index=0,
+        pad,
+        {
+          current: 0,
+          scratchpads: [pad],
+        },
       );
-      let own =
-        follow_share(
-          pad,
+      let dormant = leave_pad(pad);
+      reopened(
+        ~index=1,
+        pad,
+        {
+          current: 0,
+          scratchpads: [current(dormant), pad],
+        },
+      );
+      reopened(~index=0, pad, dormant);
+    }),
+  );
+
+/* Import restores the roster and the entire zipper of each slide, even unopened ones. */
+let same_deck = (expected: Deck.t, restored: Deck.t) => {
+  check(int, "current slide", expected.current, restored.current);
+  check(
+    list(string),
+    "slide names",
+    Deck.scratchpad_names(expected),
+    Deck.scratchpad_names(restored),
+  );
+  List.iteri(
+    expected.scratchpads,
+    ~f=(i, pad) => {
+      let opened =
+        Persist.hydrate_current(
+          ~settings,
+          "scratch",
           {
-            ...empty,
-            scratchpads: [pad],
+            ...restored,
+            current: i,
           },
         );
-      check(
-        list(string),
-        "no copy",
-        ["Mine"],
-        ScratchMode.Model.scratchpad_names(own),
-      );
-      true;
+      same_zipper("saved zipper of " ++ pad.name, pad, current(opened));
     },
+  );
+};
+
+/* Damage only the serialized zipper of an imported slide. */
+let damage = name =>
+  switch (Persist.load_slide_kind("scratch", name)) {
+  | Some(CodePersist({ editor: Some(cell), agent })) =>
+    let saved = cell.editor.zipper;
+    check(
+      bool,
+      "nonempty serialization",
+      false,
+      String.is_empty(saved.zipper),
+    );
+    let editor = {
+      ...cell.editor,
+      zipper: {
+        ...saved,
+        zipper: "(",
+      },
+    };
+    Persist.save_slide_kind(
+      "scratch",
+      name,
+      CodePersist({
+        editor:
+          Some({
+            ...cell,
+            editor,
+          }),
+        agent,
+      }),
+    );
+  | None
+  | Some(DrvPersist(_) | CodePersist({ editor: None, _ })) =>
+    fail("expected a saved code slide")
+  };
+
+/* The backup supplies the damaged program, leaving the other slide intact. */
+let recovered = (pad: Pad.t, text, neighbour) => {
+  damage(pad.name);
+  let deck = load();
+  check(int, "current after damage", 0, deck.current);
+  let opened =
+    Persist.hydrate_current(
+      ~settings,
+      "scratch",
+      {
+        ...deck,
+        current: 1,
+      },
+    );
+  check_text("recovered program", text, zipper(current(opened)));
+  same_zipper(
+    "neighbour in memory",
+    neighbour,
+    List.nth_exn(opened.scratchpads, 0),
+  );
+  same_zipper("saved neighbour", neighbour, current(load()));
+};
+
+let roundtrip = deck => {
+  let file =
+    Persist.export_all("scratch", ~default_names=[], ~default_current=0);
+  HazelDB.kv_clear();
+  Persist.import_all(
+    "scratch",
+    Updated.decode_sexp_import(ScratchMode.Model.persistent_of_sexp, file),
+  );
+  same_deck(deck, load());
+};
+
+let archive_roundtrip =
+  QuickAndSlow.law(
+    ~aims,
+    ~quick=2,
+    ~parts=10,
+    ~count=200,
+    "export restores every slide and a damaged zipper still has its program",
+    programs,
+    with_pad((pad, text) => {
+      let deck = save_pair(pad);
+      roundtrip(deck);
+      /* Sorting by name or always opening the last slide would pass the first check. */
+      let reversed = save(0, List.rev(deck.scratchpads));
+      roundtrip(reversed);
+      recovered(pad, text, current(reversed));
+    }),
   );
 
 let truncated_share = () =>
@@ -493,7 +828,7 @@ let truncated_share = () =>
 
 let save_text = (m: ScratchMode.Model.t, text) => {
   let seg = Haz3lcore.FastParse.of_text(~root=Exp, text) |> Option.value_exn;
-  let pad = code_pad(List.nth_exn(m.scratchpads, m.current).name, seg);
+  let pad = code_pad(current(m).name, Haz3lcore.Zipper.unzip(seg));
   let scratchpads = Util.ListUtil.put_nth(m.current, pad, m.scratchpads);
   Editors.Store.save(
     ~autosave=true,
@@ -534,7 +869,7 @@ let load_pad = () =>
   };
 
 let check_current = (name, text, m: ScratchMode.Model.t) => {
-  let pad = List.nth_exn(m.scratchpads, m.current);
+  let pad = current(m);
   check(string, "current name", name, pad.name);
   check(string, name, text, pad_text(pad));
 };
@@ -592,7 +927,13 @@ let malformed_share = () =>
 let tests = (
   "ExportAll",
   share_roundtrip
+  @ archive_roundtrip
   @ [
+    test_case(
+      "refuse incompatible versions before Import All",
+      `Quick,
+      incompatible_import,
+    ),
     test_case(
       "reload keeps edits after opening a link",
       `Quick,
@@ -640,14 +981,19 @@ let tests = (
       untouched_configuration_stays_untouched,
     ),
     test_case(
-      "exports without a configuration field still parse",
+      "unreadable stored configuration stays out of submissions",
       `Quick,
-      pre_configuration_export_imports,
+      export_uses_loaded_configuration,
     ),
     test_case(
-      "importing an export without configuration keeps the stored one",
+      "exports require the current version and all fields",
       `Quick,
-      pre_configuration_import_keeps_configuration,
+      reject_old_exports,
+    ),
+    test_case(
+      "saved editors require the current version",
+      `Quick,
+      reject_old_editors,
     ),
     test_case(
       "Share on a derivation slide removes the share params",

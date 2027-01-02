@@ -34,21 +34,21 @@ cannot harvest immature crops
 PassDay increments day count
 
 @code
-# Moonlit Field Plotter #
-# Crops advance through growth stages #
+# Moonlit Field Plotter 
+# Crops advance through growth stages 
 
-# Growth stages that crops progress through #
-# Each stage represents a phase in the plant's lifecycle: #
-# Seed -> Sprout -> Growing -> Mature -> ReadyToHarvest #
+# Growth stages that crops progress through 
+# Each stage represents a phase in the plant's lifecycle: 
+# Seed -> Sprout -> Growing -> Mature -> ReadyToHarvest 
 type GrowthStage =
-  + Seed           # Just planted, dormant #
-  + Sprout         # First leaves emerge #
-  + Growing        # Building strength #
-  + Mature         # Fully developed #
-  + ReadyToHarvest # Ready to pick #
+  + Seed           # Just planted, dormant 
+  + Sprout         # First leaves emerge 
+  + Growing        # Building strength 
+  + Mature         # Fully developed 
+  + ReadyToHarvest # Ready to pick 
 in
 
-# Crops that flourish in the night garden #
+# Crops that flourish in the night garden 
 type CropKind =
   + Moonmelon
   + Nightshade
@@ -57,37 +57,37 @@ type CropKind =
   + Duskwheat
 in
 
-# A cell can be empty or contain a planted crop #
+# A cell can be empty or contain a planted crop 
 type Cell =
   + Empty
   + Planted(CropKind, GrowthStage)
 in
 
-# Row and column indices #
+# Row and column indices 
 type Row = Int in
 type Col = Int in
 
-# The garden field is a 2D grid of cells #
+# The garden field is a 2D grid of cells 
 type Field = [[Cell]] in
 
-# The model tracks the field and gardener state #
+# The model tracks the field and gardener state 
 type Model = (
   field = Field,
   currentSeed = CropKind,
   dayCount = Int
 ) in
 
-# Actions the moonlit gardener can take #
+# Actions the moonlit gardener can take 
 type Action =
-  + PlantCrop(Row, Col)      # Plant currentSeed at position #
-  + HarvestCrop(Row, Col)    # Harvest if ReadyToHarvest #
-  + WaterField               # Advance all planted crops one stage #
-  + PassDay                  # Let time flow #
-  + SelectSeed(CropKind)     # Choose which crop to plant next #
+  + PlantCrop(Row, Col)      # Plant currentSeed at position 
+  + HarvestCrop(Row, Col)    # Harvest if ReadyToHarvest 
+  + WaterField               # Advance all planted crops one stage 
+  + PassDay                  # Let time flow 
+  + SelectSeed(CropKind)     # Choose which crop to plant next 
 in
 
-# Read the types and comments above to get a feel for the program, #
-# then scroll down to the tests and find the failing one (✗). #
+# Read the types and comments above to get a feel for the program, 
+# then scroll down to the tests and find the failing one (✗). 
 
 let isPlanted(cell: Cell): Bool =
   case cell
@@ -96,8 +96,8 @@ let isPlanted(cell: Cell): Bool =
   end
 in
 
-# Check if a crop is ready to harvest #
-# Only ReadyToHarvest crops can be harvested #
+# Check if a crop is ready to harvest 
+# Only ReadyToHarvest crops can be harvested 
 let isHarvestable(cell: Cell): Bool =
   case cell
   | Empty => false
@@ -116,7 +116,7 @@ let getStage(cell: Cell): GrowthStage =
   end
 in
 
-# Each watering should move the plant to the next stage #
+# Each watering should move the plant to the next stage 
 let advanceStage(stage: GrowthStage): GrowthStage =
   case stage
   | Seed => Sprout
@@ -127,7 +127,7 @@ let advanceStage(stage: GrowthStage): GrowthStage =
   end
 in
 
-# Apply watering to a single cell - advances stage if planted #
+# Apply watering to a single cell - advances stage if planted 
 let waterCell(cell: Cell): Cell =
   case cell
   | Empty => Empty
@@ -135,19 +135,19 @@ let waterCell(cell: Cell): Cell =
   end
 in
 
-# Water the entire field - advance all planted crops by one growth stage #
+# Water the entire field - advance all planted crops by one growth stage 
 let waterField(field: Field): Field =
   map(field, fun row ->
     map(row, fun cell -> waterCell(cell))
   )
 in
 
-# Get a cell from the field at (row, col) #
+# Get a cell from the field at (row, col) 
 let getCell(field: Field, row: Row, col: Col): Cell =
   nth(nth(field, row), col)
 in
 
-# Update a cell at position (row, col) with a new value #
+# Update a cell at position (row, col) with a new value 
 let setCell(field: Field, targetRow: Row, targetCol: Col, newCell: Cell): Field =
   mapi(field, fun (r, row) ->
     mapi(row, fun (c, cell) ->
@@ -158,44 +158,44 @@ let setCell(field: Field, targetRow: Row, targetCol: Col, newCell: Cell): Field 
   )
 in
 
-# Create an empty n x m field #
+# Create an empty n x m field 
 let makeField(rows: Int, cols: Int): Field =
   map(range(0, rows - 1), fun _ ->
     map(range(0, cols - 1), fun _ -> Empty)
   )
 in
 
-# Initialize the garden model with a 4x4 field #
+# Initialize the garden model with a 4x4 field 
 let init : Model = (
   field = makeField(4, 4),
   currentSeed = Moonmelon,
   dayCount = 0
 ) in
 
-# Plant a crop at the given position #
-# Only plants if the cell is empty #
+# Plant a crop at the given position 
+# Only plants if the cell is empty 
 let plantAt(model: Model, row: Row, col: Col): Model =
   let cell = getCell(model.field, row, col) in
   if isPlanted(cell)
-  then model  # Can't plant on occupied cell #
+  then model  # Can't plant on occupied cell 
   else
     let newCell = Planted(model.currentSeed, Seed) in
     let newField = setCell(model.field, row, col, newCell) in
     (field = newField, currentSeed = model.currentSeed, dayCount = model.dayCount)
 in
 
-# Harvest a crop at the given position #
-# Only harvests if the crop is ReadyToHarvest #
+# Harvest a crop at the given position 
+# Only harvests if the crop is ReadyToHarvest 
 let harvestAt(model: Model, row: Row, col: Col): Model =
   let cell = getCell(model.field, row, col) in
   if isHarvestable(cell)
   then
     let newField = setCell(model.field, row, col, Empty) in
     (field = newField, currentSeed = model.currentSeed, dayCount = model.dayCount)
-  else model  # Can only harvest ReadyToHarvest crops #
+  else model  # Can only harvest ReadyToHarvest crops 
 in
 
-# Update the model based on an action #
+# Update the model based on an action 
 let update(model: Model, action: Action): Model =
   case action
   | PlantCrop(row, col) => plantAt(model, row, col)
@@ -210,12 +210,12 @@ let update(model: Model, action: Action): Model =
   end
 in
 
-# Run multiple actions in sequence #
+# Run multiple actions in sequence 
 let run(model: Model, actions: [Action]): Model =
   fold_left(actions, fun (m, a) -> update(m, a), model)
 in
 
-# Count all planted crops #
+# Count all planted crops 
 let countPlanted(field: Field): Int =
   fold_left(field, fun (acc, row) ->
     acc + fold_left(row, fun (acc2, cell) ->
@@ -226,12 +226,12 @@ in
 
 let getCropKind(cell: Cell): CropKind =
   case cell
-  | Empty => Moonmelon  # Default, shouldn't be used on empty #
+  | Empty => Moonmelon  # Default, shouldn't be used on empty 
   | Planted(crop, _) => crop
   end
 in
 
-# ===== TESTS ===== #
+# ===== TESTS ===== 
 
 hint "can plant a crop in empty cell"
 test
@@ -328,21 +328,21 @@ test
 end
 
 @solution
-# Moonlit Field Plotter #
-# Crops advance through growth stages #
+# Moonlit Field Plotter 
+# Crops advance through growth stages 
 
-# Growth stages that crops progress through #
-# Each stage represents a phase in the plant's lifecycle: #
-# Seed -> Sprout -> Growing -> Mature -> ReadyToHarvest #
+# Growth stages that crops progress through 
+# Each stage represents a phase in the plant's lifecycle: 
+# Seed -> Sprout -> Growing -> Mature -> ReadyToHarvest 
 type GrowthStage =
-  + Seed           # Just planted, dormant #
-  + Sprout         # First leaves emerge #
-  + Growing        # Building strength #
-  + Mature         # Fully developed #
-  + ReadyToHarvest # Ready to pick #
+  + Seed           # Just planted, dormant 
+  + Sprout         # First leaves emerge 
+  + Growing        # Building strength 
+  + Mature         # Fully developed 
+  + ReadyToHarvest # Ready to pick 
 in
 
-# Crops that flourish in the night garden #
+# Crops that flourish in the night garden 
 type CropKind =
   + Moonmelon
   + Nightshade
@@ -351,37 +351,37 @@ type CropKind =
   + Duskwheat
 in
 
-# A cell can be empty or contain a planted crop #
+# A cell can be empty or contain a planted crop 
 type Cell =
   + Empty
   + Planted(CropKind, GrowthStage)
 in
 
-# Row and column indices #
+# Row and column indices 
 type Row = Int in
 type Col = Int in
 
-# The garden field is a 2D grid of cells #
+# The garden field is a 2D grid of cells 
 type Field = [[Cell]] in
 
-# The model tracks the field and gardener state #
+# The model tracks the field and gardener state 
 type Model = (
   field = Field,
   currentSeed = CropKind,
   dayCount = Int
 ) in
 
-# Actions the moonlit gardener can take #
+# Actions the moonlit gardener can take 
 type Action =
-  + PlantCrop(Row, Col)      # Plant currentSeed at position #
-  + HarvestCrop(Row, Col)    # Harvest if ReadyToHarvest #
-  + WaterField               # Advance all planted crops one stage #
-  + PassDay                  # Let time flow #
-  + SelectSeed(CropKind)     # Choose which crop to plant next #
+  + PlantCrop(Row, Col)      # Plant currentSeed at position 
+  + HarvestCrop(Row, Col)    # Harvest if ReadyToHarvest 
+  + WaterField               # Advance all planted crops one stage 
+  + PassDay                  # Let time flow 
+  + SelectSeed(CropKind)     # Choose which crop to plant next 
 in
 
-# Read the types and comments above to get a feel for the program, #
-# then scroll down to the tests and find the failing one (✗). #
+# Read the types and comments above to get a feel for the program, 
+# then scroll down to the tests and find the failing one (✗). 
 
 let isPlanted(cell: Cell): Bool =
   case cell
@@ -390,8 +390,8 @@ let isPlanted(cell: Cell): Bool =
   end
 in
 
-# Check if a crop is ready to harvest #
-# Only ReadyToHarvest crops can be harvested #
+# Check if a crop is ready to harvest 
+# Only ReadyToHarvest crops can be harvested 
 let isHarvestable(cell: Cell): Bool =
   case cell
   | Empty => false
@@ -410,7 +410,7 @@ let getStage(cell: Cell): GrowthStage =
   end
 in
 
-# Each watering should move the plant to the next stage #
+# Each watering should move the plant to the next stage 
 let advanceStage(stage: GrowthStage): GrowthStage =
   case stage
   | Seed => Sprout
@@ -421,7 +421,7 @@ let advanceStage(stage: GrowthStage): GrowthStage =
   end
 in
 
-# Apply watering to a single cell - advances stage if planted #
+# Apply watering to a single cell - advances stage if planted 
 let waterCell(cell: Cell): Cell =
   case cell
   | Empty => Empty
@@ -429,19 +429,19 @@ let waterCell(cell: Cell): Cell =
   end
 in
 
-# Water the entire field - advance all planted crops by one growth stage #
+# Water the entire field - advance all planted crops by one growth stage 
 let waterField(field: Field): Field =
   map(field, fun row ->
     map(row, fun cell -> waterCell(cell))
   )
 in
 
-# Get a cell from the field at (row, col) #
+# Get a cell from the field at (row, col) 
 let getCell(field: Field, row: Row, col: Col): Cell =
   nth(nth(field, row), col)
 in
 
-# Update a cell at position (row, col) with a new value #
+# Update a cell at position (row, col) with a new value 
 let setCell(field: Field, targetRow: Row, targetCol: Col, newCell: Cell): Field =
   mapi(field, fun (r, row) ->
     mapi(row, fun (c, cell) ->
@@ -452,44 +452,44 @@ let setCell(field: Field, targetRow: Row, targetCol: Col, newCell: Cell): Field 
   )
 in
 
-# Create an empty n x m field #
+# Create an empty n x m field 
 let makeField(rows: Int, cols: Int): Field =
   map(range(0, rows - 1), fun _ ->
     map(range(0, cols - 1), fun _ -> Empty)
   )
 in
 
-# Initialize the garden model with a 4x4 field #
+# Initialize the garden model with a 4x4 field 
 let init : Model = (
   field = makeField(4, 4),
   currentSeed = Moonmelon,
   dayCount = 0
 ) in
 
-# Plant a crop at the given position #
-# Only plants if the cell is empty #
+# Plant a crop at the given position 
+# Only plants if the cell is empty 
 let plantAt(model: Model, row: Row, col: Col): Model =
   let cell = getCell(model.field, row, col) in
   if isPlanted(cell)
-  then model  # Can't plant on occupied cell #
+  then model  # Can't plant on occupied cell 
   else
     let newCell = Planted(model.currentSeed, Seed) in
     let newField = setCell(model.field, row, col, newCell) in
     (field = newField, currentSeed = model.currentSeed, dayCount = model.dayCount)
 in
 
-# Harvest a crop at the given position #
-# Only harvests if the crop is ReadyToHarvest #
+# Harvest a crop at the given position 
+# Only harvests if the crop is ReadyToHarvest 
 let harvestAt(model: Model, row: Row, col: Col): Model =
   let cell = getCell(model.field, row, col) in
   if isHarvestable(cell)
   then
     let newField = setCell(model.field, row, col, Empty) in
     (field = newField, currentSeed = model.currentSeed, dayCount = model.dayCount)
-  else model  # Can only harvest ReadyToHarvest crops #
+  else model  # Can only harvest ReadyToHarvest crops 
 in
 
-# Update the model based on an action #
+# Update the model based on an action 
 let update(model: Model, action: Action): Model =
   case action
   | PlantCrop(row, col) => plantAt(model, row, col)
@@ -504,12 +504,12 @@ let update(model: Model, action: Action): Model =
   end
 in
 
-# Run multiple actions in sequence #
+# Run multiple actions in sequence 
 let run(model: Model, actions: [Action]): Model =
   fold_left(actions, fun (m, a) -> update(m, a), model)
 in
 
-# Count all planted crops #
+# Count all planted crops 
 let countPlanted(field: Field): Int =
   fold_left(field, fun (acc, row) ->
     acc + fold_left(row, fun (acc2, cell) ->
@@ -520,12 +520,12 @@ in
 
 let getCropKind(cell: Cell): CropKind =
   case cell
-  | Empty => Moonmelon  # Default, shouldn't be used on empty #
+  | Empty => Moonmelon  # Default, shouldn't be used on empty 
   | Planted(crop, _) => crop
   end
 in
 
-# ===== TESTS ===== #
+# ===== TESTS ===== 
 
 hint "can plant a crop in empty cell"
 test

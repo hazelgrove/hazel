@@ -89,6 +89,31 @@ module Model = {
             ? TutorialMode.Model.return_title(Lazy.force(e.model)) : e.title,
       m.exercises,
     );
+
+  module Slides = Store.Slides(Exercise);
+
+  /* A lesson not yet built stays so: it has no editors to map. */
+  let map_editors =
+      (
+        ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t,
+        model: t,
+      )
+      : t => {
+    current: model.current,
+    exercises:
+      Slides.map_caches(model.exercises, ~f=(e: Exercise.t) =>
+        Lazy.is_val(e.model)
+          ? Exercise.of_model(
+              TutorialMode.Model.map_editors(
+                ~editor,
+                ~cell,
+                Lazy.force(e.model),
+              ),
+            )
+          : e
+      ),
+  };
 };
 module StoreTutorialKey =
   Store.F({
@@ -138,7 +163,7 @@ module Store = {
   };
   /* A lesson whose editors were never built was not edited. */
   let save_left = (~from: Model.t, to_: Model.t) =>
-    Store.off_screen_unsaved(
+    Model.Slides.off_screen_unsaved(
       ~from=(from.current, from.exercises),
       (to_.current, to_.exercises),
     )
@@ -192,9 +217,13 @@ module Store = {
     |> sexp_of_exercise_export
     |> Sexplib.Sexp.to_string;
 
-  let import = (~settings, data, ~tutorial_lessons, ~instructor_mode) => {
-    let exercise_export =
-      data |> Sexplib.Sexp.of_string |> exercise_export_of_sexp;
+  let import =
+      (
+        ~settings,
+        exercise_export: exercise_export,
+        ~tutorial_lessons,
+        ~instructor_mode,
+      ) => {
     StoreTutorialKey.save(exercise_export.cur_exercise);
     List.iter(
       ~f=

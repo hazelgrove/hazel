@@ -10,6 +10,7 @@ type type_callback =
 
 type traversal = {
   exp: Exp.t => Exp.t,
+  pat: TermBase.Pat.t => TermBase.Pat.t,
   typ: Typ.t => Typ.t,
   any: TermBase.Any.t => TermBase.Any.t,
 };
@@ -80,23 +81,44 @@ let traversal =
   let fresh_mod = (continue, item: Mod.t) =>
     switch (item.term) {
     | ModVal(_) => at_place(continue, item)
+    | ModType({ term: Var(_), _ } as binder, _) =>
+      /* A type member's label stays literal. Its uses in annotations
+         still refer to the place where that label was declared. */
+      let copied: Mod.t = f(continue, item);
+      switch (copied.term) {
+      | ModType(_, def) => {
+          ...copied,
+          term: ModType(at_place(Fn.id, binder), def),
+        }
+      /* Refreshing annotations preserves the outer constructor, so a
+         copy of a ModType cannot be any other kind of item. */
+      | _ => assert(false)
+      };
+    | ModType(
+        {
+          term:
+            Invalid(_) | EmptyHole | MultiHole(_) | Param(_) | Tuple(_) |
+            Nonrec(_) |
+            Parens(_),
+          _,
+        },
+        _,
+      )
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
     | ModLet(_, _)
-    | ModType(_, _)
     | ModExp(_)
     | ModuleMod(_, _)
     | ModRenamed(_, _, _) => f(continue, item)
     };
-  let f_sig = (continue, item: Sig.t) =>
-    if (!Sig.is_hole(item)) {
-      f(continue, item);
-    } else if (value) {
+  /* A cast may use a temporary label or signature hole. Keep the
+     written site until replace_temp gives this occurrence its own id. */
+  let hole = (continue, item) =>
+    if (value) {
       at_place(continue, item);
     } else {
-      let copy: Sig.t = f(continue, item);
-      /* A cast can use a temporary type before its ids are replaced. */
+      let copy = f(continue, item);
       switch (IdTagged.place(item)) {
       | Some(site) when IdTagged.is_temp(copy) => {
           ...copy,
@@ -108,6 +130,14 @@ let traversal =
       | _ => copy
       };
     };
+  let f_label = (continue, label) =>
+    switch (Label.status(label)) {
+    | UnknownLabel => hole(continue, label)
+    | Named(_)
+    | NoLabel => f(continue, label)
+    };
+  let f_sig = (continue, item) =>
+    Sig.is_hole(item) ? hole(continue, item) : f(continue, item);
   /* A misplaced pattern and its theorem name share the same tiles. Keep
      that link when freshening each occurrence of the result. */
   let fresh_hyp = (continue, h: Hyp.t) => {
@@ -131,54 +161,56 @@ let traversal =
   let owns = (node, eq: IdTagged.IdTag.t) =>
     keep_singletons && List.equal(Id.equal, IdTagged.ids(node), eq.ids);
   let visit_type =
-    types((continue, ty: Typ.t) =>
-      switch (ty.term) {
-      | Prod([Labeled(eq, _, _)]) => visit(continue, ty, owns(ty, eq))
-      | Sum(entries) when !List.is_empty(ty.annotation.incomplete) =>
-        let copy: Typ.t = f(continue, ty);
-        switch (copy.term) {
-        | Sum(changed) when !List.is_empty(copy.annotation.incomplete) =>
-          let incomplete =
-            IdTagged.IdTag.rename_masks(
-              ConstructorMap.ids(entries),
-              ConstructorMap.ids(changed),
-              copy.annotation.incomplete,
-            );
-          {
-            ...copy,
-            annotation: {
-              ...copy.annotation,
-              incomplete,
-            },
+    types(
+      Grammar.map_written((continue, ty) =>
+        switch (ty.term) {
+        | Prod([Labeled(eq, _, _)]) => visit(continue, ty, owns(ty, eq))
+        | Sum(entries) when !List.is_empty(ty.annotation.incomplete) =>
+          let copy = f(continue, ty);
+          switch (copy.term) {
+          | Sum(changed) when !List.is_empty(copy.annotation.incomplete) =>
+            let incomplete =
+              IdTagged.IdTag.rename_masks(
+                ConstructorMap.ids(entries),
+                ConstructorMap.ids(changed),
+                copy.annotation.incomplete,
+              );
+            {
+              ...copy,
+              annotation: {
+                ...copy.annotation,
+                incomplete,
+              },
+            };
+          /* A value copy drops all masks. */
+          | _ => copy
           };
-        /* A value copy drops all masks. */
-        | _ => copy
-        };
-      /* Listed so a new type form checks singleton `=` ownership and
-         child masks stored on the enclosing node. */
-      | Prod(_)
-      | Sum(_)
-      | Unknown(_)
-      | Atom(_)
-      | DrvQuoteTy(_)
-      | Var(_)
-      | List(_)
-      | Arrow(_)
-      | TypAbs(_)
-      | TypParamAp(_)
-      | TypTuple(_)
-      | Deferral
-      | Label(_)
-      | Parens(_)
-      | Projector(_)
-      | Rec(_)
-      | Poly(_)
-      | ProdProjection(_)
-      | ProdExtension(_)
-      | Sig(_)
-      | TypeMember(_)
-      | Path(_) => f(continue, ty)
-      }
+        /* Listed so a new type form checks singleton `=` ownership and
+           child masks stored on the enclosing node. */
+        | Prod(_)
+        | Sum(_)
+        | Unknown(_)
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | List(_)
+        | Arrow(_)
+        | TypAbs(_)
+        | TypParamAp(_)
+        | TypTuple(_)
+        | Deferral
+        | Label(_)
+        | Parens(_)
+        | Projector(_)
+        | Rec(_)
+        | Poly(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | Sig(_)
+        | TypeMember(_)
+        | Path(_) => f(continue, ty)
+        }
+      ),
     );
   /* Printed syntax may require a new id for each occurrence. Types in
      cached constructors and captures are never printed and can stand
@@ -218,8 +250,8 @@ let traversal =
     | Any () => continue(any)
     };
   };
-  let apply = (map_term, f_exp, f_pat, node) =>
-    map_term(
+  let apply = (f_exp, f_pat, node) =>
+    TermBase.map_program(
       ~f_exp=?Some(f_exp),
       ~f_pat=?Some(f_pat),
       ~f_typ=?Some(f_typ),
@@ -229,7 +261,7 @@ let traversal =
       ~f_sig=?Some(f_sig),
       ~f_mpat=?Some(value ? fresh_mpat : f),
       ~f_hyp=?Some(value ? fresh_hyp : f),
-      ~f_label=?Some(f),
+      ~f_label=?Some(f_label),
       ~f_eq=?Some(f_eq),
       ~f_any=?Some(f_any),
       node,
@@ -240,12 +272,22 @@ let traversal =
   /* A serialized copy can carry the same environment id. Only a
      physically shared prefix has a single set of occurrences to copy. */
   let memo = Environment.memo(~same=phys_equal);
-  let rec exp = e => apply(Exp.map_term, f_exp, f_pat, e)
-  and typ = t => apply(Typ.map_term, f_exp, f_pat, t)
+  let rec exp = e =>
+    switch (apply(f_exp, f_pat, Exp(e))) {
+    | Exp(e) => e
+    | _ => assert(false)
+    }
+  and typ = t =>
+    switch (apply(f_exp, f_pat, Typ(t))) {
+    | Typ(t) => t
+    | _ => assert(false)
+    }
   and environment = env => Environment.map(~memo, exp, env)
   and f_exp = (continue, e: Exp.t): Exp.t => {
     let e =
       switch (e.term) {
+      /* A written undefined still names the source hole after substitution. */
+      | Undefined when value => at_place(continue, e)
       | Tuple([Labeled(eq, _, _)]) => visit(continue, e, owns(e, eq))
       /* Only a singleton tuple can own its `=`. All forms are checked below. */
       | _ => f(continue, e)
@@ -350,8 +392,13 @@ let traversal =
   };
   {
     exp,
+    pat: p =>
+      switch (apply(f_exp, f_pat, Pat(p))) {
+      | Pat(p) => p
+      | _ => assert(false)
+      },
     typ,
-    any: apply(TermBase.Any.map_term, f_exp, f_pat),
+    any: apply(f_exp, f_pat),
   };
 };
 
@@ -372,5 +419,12 @@ let iter = (~types, ~syntax_only=?, ~on_any=?, note, any) => {
 
 let copy_exp = e =>
   traversal(~types=TypWalk.once_in_term, ~value=true, fresh).exp(e);
+let copy_pattern = p =>
+  /* Recursive projections need new pattern occurrences, with their
+     type annotations and cached constructor types still shared. */
+  traversal(~types=(_, _, ty) => ty, ~syntax_only=true, ~value=true, fresh).
+    pat(
+    p,
+  );
 let copy_typ = ty =>
   traversal(~types=TypWalk.once, ~value=true, fresh).typ(ty);

@@ -43,3 +43,4 @@ let iter:
 /* Value copies retain the sites of binders and the evidence carried by casts. */
 let copy_exp: TermBase.Exp.t => TermBase.Exp.t;
 let copy_typ: TermBase.Typ.t => TermBase.Typ.t;
+let copy_pattern: TermBase.Pat.t => TermBase.Pat.t;

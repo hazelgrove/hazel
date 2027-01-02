@@ -24,8 +24,8 @@ let jellyAnon : [JellyAnon] = (
     (false, true, false, false, false, true, true, false, true, false)
   ]
 ) in
-# Using alternative buildColumn that takes projection to new tuple #
-# The version taking a string can be used but it would give no static errors #
+# Using alternative buildColumn that takes projection to new tuple 
+# The version taking a string can be used but it would give no static errors 
 let build_column
 : poly r1 ->
   poly r2 ->

@@ -11,7 +11,7 @@ let students : [Student] = (
   ]
 ) in
 
-# (benchmark) select #
+# (benchmark) select 
 let requires = [] in
 let ensures = [
   (enforced=("static"), "schema(r1) == schema(t1)"),

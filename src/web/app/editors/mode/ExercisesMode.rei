@@ -14,13 +14,15 @@ module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent_exercise =
     | PCode(CodeExerciseMode.Model.persistent)
-    | PDerivation(DerivationExerciseMode.Model.persistent)
+    | PDerivation(DerivationExerciseMode.Model.persistent_exercise)
     | PTheorem(TheoremExerciseMode.Model.persistent);
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  type persistent = {
+  type entries('a) = {
     cur_exercise: Haz3lcore.Id.t,
-    exercise_data: list((Haz3lcore.Id.t, persistent_exercise)),
+    exercise_data: list((Haz3lcore.Id.t, 'a)),
   };
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type persistent = entries(persistent_exercise);
   let persist_exercise: exercise => persistent_exercise;
   let get_exercise_id: exercise => Haz3lcore.Id.t;
   let id_of_spec: exercise_spec => Haz3lcore.Id.t;
@@ -36,13 +38,21 @@ module Model: {
   let exercise_of_spec:
     (~settings: 'a, ~instructor_mode: bool, exercise_spec) => exercise;
   let get_current: t => exercise;
-  let get_exercise_module_name: exercise => string;
-  let export_exercise_module: exercise => string;
-  let export_transitionary_module: exercise => string;
+  let export_exercise_file:
+    (~confirm: string => bool, exercise) => option((string, string));
+  let export_transitionary_file: exercise => option((string, string));
+  let has_transitionary_export: exercise => bool;
   let get_editor: t => CodeEditable.Model.t;
   let get_problem_editors:
     (~instructor_mode: bool, t) =>
-    list((option(string), list(CodeEditable.Model.t)));
+    list((option(string), list(CellEditor.Model.t)));
+  let map_editors:
+    (
+      ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t,
+      ~cell: CellEditor.Model.t => CellEditor.Model.t,
+      t
+    ) =>
+    t;
 };
 module StoreExerciseKey: {
   type t = Haz3lcore.Id.t;
@@ -79,12 +89,17 @@ module Store: {
   /* Saves what went off screen or changed there when `from` became the
      given model. */
   let save_left: (~from: Model.t, Model.t) => unit;
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type exercise_export = Model.persistent;
+  /* Keep the keys of unreadable answers. Reject incompatible formats before import or grading. */
+  let read_export:
+    string => Model.entries(option(Model.persistent_exercise));
+  let write_export: Model.persistent => string;
   let load: (~settings: 'a, ~instructor_mode: bool) => Model.persistent;
   let export: (~settings: 'a, ~instructor_mode: bool) => string;
+  /* Passing the file and specs checks the version and reads the keys.
+     Supplying settings and instructor mode commits the import. */
   let import:
     (
+      ~report: string => unit=?,
       string,
       ~exercise_specs: list(Model.exercise_spec),
       ~settings: 'a,
@@ -125,6 +140,8 @@ module Selection: {
     | Code(CodeExerciseMode.Selection.t)
     | Derivation(DerivationExerciseMode.Selection.t)
     | TheoremExercise(TheoremExerciseMode.Selection.t);
+  let default_selection: Model.t => t;
+  let fits: (t, Model.t) => bool;
   let clamp: (~selection: t, Model.t) => t;
   let get_cursor_info:
     (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>

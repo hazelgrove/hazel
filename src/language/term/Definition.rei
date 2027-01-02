@@ -46,6 +46,8 @@ and seen = {
   /* Why it has no head but `?`, if that is by one of these errors in it or in
      what it was reduced to. */
   stuck: option(stuck),
+  /* The extension whose labels may collide, if that is why the head is unknown. */
+  pending_extension: option(closure),
 }
 and stuck =
   /* It is needed for its own head. */
@@ -243,8 +245,13 @@ let head_of: (scope, value) => head;
    the types in the body, stay the same objects. So this belongs to the entries of
    these names. */
 let first_names: (scope, Typ.t) => ObjectTable.t(Typ.t, unit);
+/* VALID in the same entries as [first_names] for every path in the parts,
+   including the names in their arguments. Only for writing by first names. */
+let first_in_parts: (scope, Known.parts) => Known.made;
 /* The argument known at an application, with each tuple's labels. */
-let argument: (Ctx.t, Typ.t, Known.t) => option(Typ.t);
+let argument:
+  (~tuple: list(TupleEntry.t(Typ.t)) => Typ.t, Ctx.t, Typ.t, Known.t) =>
+  option(Typ.t);
 /* The module that a type names as a path, None if it is no path to one. */
 let path_of_typ: (scope, Typ.t) => option(path);
 /* How many types it takes, by its kind; None if that is not known. */
@@ -351,11 +358,20 @@ let hides: (~by_a_hole: bool=?, scope, value) => bool;
 /* Whether the labels around a value of this type come to an end: they do not in
    `type R = (x=R)`. */
 let labels_end: (scope, value) => bool;
-/* Whether this is the type of a function, or can be, also below `poly`s. */
-let is_function: (scope, value) => bool;
+/* Follow `poly` bodies and report an arrow, an unknown, or None for neither. */
+let function_form:
+  (scope, value) =>
+  option(
+    [
+      | `Arrow
+      | `Unknown
+    ],
+  );
 /* Whether a module is in a value of this type, or in what a function of it gives. */
 let may_have_module: (scope, value) => bool;
-/* Whether this head is a `?`, or has a hole itself: a name that is not written yet, or
+/* For the consistency of module names, an explicit dynamic type leaves
+   identity just as open as a hole. Use Typ.has_hole for missing types.
+   A head can also have a hole itself: a name that is not written yet, or
    what a hole of a signature can declare. And whether one is anywhere in the tree
    of a type, or in what a path is made with: also in an argument of it, as in
    `F(G@<?>(A)).T`. */
@@ -375,3 +391,6 @@ let is_open: (scope, path) => bool;
    module `Σ..m` on the way to one of its types, which can need less. Given Σ, it is
    looked at once for all that are asked of it. */
 let hidden_by: (~through: bool=?, scope, Typ.t, string) => option(string);
+
+/* All parts along a circular demand, including calls to a sibling. */
+let head_circle: (scope, value) => list(Part.t);

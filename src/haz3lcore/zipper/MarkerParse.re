@@ -48,9 +48,10 @@ let print =
     ~refractors,
     ~projector_to_segment?,
     ~refractor_seg_to_seg?,
-    segment,
+    Segment.map_deep(Segment.holes_before_comments, segment),
   );
 
+[@for_tests]
 let seg_to_text = (~implicit_hole=?, ~refractors=?, segment) =>
   print(~implicit_hole?, ~refractors?, segment);
 
@@ -80,7 +81,7 @@ let replace_markers = (~implicit_hole: string, seg: Segment.t): Segment.t => {
   let rec replace = (descend, p: piece) =>
     switch (p) {
     | Tile(t) when Tile.has_label(t, [implicit_hole]) =>
-      Grout(Grout.mk(~id=t.id, Convex))
+      Grout(Grout.mk(~id=t.id, ~written=true, Convex))
     | Tile(t) when Tile.has_label(t, [Token.concave_hole_marker]) =>
       Grout(Grout.mk(~id=t.id, Concave))
     | Projector(pr) =>
@@ -100,7 +101,7 @@ let strip_implicit_holes = (~implicit_hole: string, z: Zipper.t): Zipper.t =>
   |> ZipperBase.update_refractors(_, _ => z.refractors);
 
 let of_text =
-    (~implicit_hole=default_implicit_hole, ~root, text: string)
+    (~spans=?, ~implicit_hole=default_implicit_hole, ~root, text: string)
     : option(Zipper.t) =>
-  Parser.to_zipper(~loading=true, ~root, text)
+  Parser.to_zipper(~spans?, ~recover_quotes=true, ~loading=true, ~root, text)
   |> Option.map(~f=strip_implicit_holes(~implicit_hole));

@@ -1,7 +1,7 @@
 type Image = ? in
-# Using ? for the categorical variables #
+# Using Any for the categorical variables 
 let pie_chart
-: poly row -> ([row], row -> ?, row -> Int) -> Image =
+: poly row -> ([row], row -> Any, row -> Int) -> Image =
   ? in
 
 type JellyAnon = (

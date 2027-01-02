@@ -23,6 +23,7 @@ let annotation = {
         | {
             ids: [id],
             secondary: ([], []),
+            after_name: [],
             incomplete: [],
             lexeme: None,
             checked: Unchecked,
@@ -59,9 +60,11 @@ let expected = (~wrapped, sexp) => {
     /* A sum's constructor name is presented as a type variable so its tile
        can be renamed along with the types. */
     | List([Atom("Variant"), _, ann, payload]) => {
-        let { ConstructorMap.ids, secondary } =
+        let { ConstructorMap.ids, secondary, before_argument: after_name } =
           ConstructorMap.variant_ann_of_sexp(ann);
-        add(Node(annotation(IdTagged.IdTag.mk(ids, secondary))));
+        add(
+          Node(annotation(IdTagged.IdTag.mk(~after_name, ids, secondary))),
+        );
         walk(payload);
       }
     /* Derivations have their own walk. The environment of a closure or
@@ -167,7 +170,7 @@ let check_core = (~wrapped=false, name, sexp_of, map, x) => {
       map(
         ~f_exp=?on(`Exp, visit(add)),
         ~f_pat=?on(`Pat, visit(add)),
-        ~f_typ=?on(`Typ, visit(add)),
+        ~f_typ=?on(`Typ, Grammar.map_written(visit(add))),
         ~f_tpat=?on(`TPat, visit(add)),
         ~f_rul=?on(`Rul, visit(add)),
         ~f_mod=?on(`Mod, visit(add)),
@@ -307,7 +310,7 @@ let keeps_results = (any: Any.t) => {
         ~f_mpat=f,
         ~f_hyp=f,
         ~f_any,
-        ~f_typ=?on(f),
+        ~f_typ=?on(Grammar.map_written(f)),
         ~f_tpat=?on(f),
         ~f_label=?on(f),
         ~f_eq=?on(_ => fresh(tag => Equals(tag))),
@@ -392,7 +395,7 @@ let check_temporary = (t, (shape, _) as original) => {
   /* The same term with and without temporary ids in one type. */
   let mixed = Typ.fresh(Arrow(t, temp));
   let result = Typ.replace_temp(mixed);
-  switch (result.term) {
+  switch (Typ.written_term(result)) {
   | Arrow(kept, copy)
       when
         Id.equal(Typ.rep_id(mixed), Typ.rep_id(result))
@@ -669,7 +672,7 @@ module Coverage = {
       note("Exp", Grammar.sexp_of_exp_term(ignore_tag), continue, e);
     };
     let f_typ = (continue, t: Typ.t) => {
-      switch (t.term) {
+      switch (Typ.written_term(t)) {
       | Sum(entries) =>
         seen("Typ.Sum");
         List.iter(entries, ~f=v => seen(entry(v)));
@@ -869,11 +872,17 @@ let copies_layout = (e: Exp.t) => {
 };
 
 let sum_layout = () => {
-  let e = AtOnce.exp("type T = + A #hi# + B in 1");
+  let e = AtOnce.written_exp("type T = + A #(hi)# (Int) #(there)# + B in 1");
   let layout = (e: Exp.t) =>
     switch (e.term) {
-    | TyAlias(_, { term: Sum([Variant("A", ann, _), ..._]), _ }, _) =>
-      ann.secondary
+    | TyAlias(_, t, _) =>
+      switch (Typ.written_term(t)) {
+      | Sum([Variant("A", ann, _), ..._]) => (
+          ann.secondary,
+          ann.before_argument,
+        )
+      | _ => Alcotest.fail("expected a sum starting with A")
+      }
     /* Fixed input declares a sum starting with A, which copying must preserve. */
     | _ => Alcotest.fail("expected a sum with a comment")
     };
@@ -882,7 +891,13 @@ let sum_layout = () => {
     Alcotest.bool,
     "comment on A",
     false,
-    Poly.equal(original, ([], [])),
+    Poly.equal(fst(original), ([], [])),
+  );
+  Alcotest.check(
+    Alcotest.bool,
+    "gap before the payload",
+    false,
+    List.is_empty(snd(original)),
   );
   Alcotest.check(
     Alcotest.bool,
@@ -894,7 +909,7 @@ let sum_layout = () => {
     Alcotest.bool,
     "value drops layout",
     true,
-    Poly.equal(([], []), layout(Exp.replace_all_ids(e))),
+    Poly.equal((([], []), []), layout(Exp.replace_all_ids(e))),
   );
 };
 
@@ -1079,7 +1094,8 @@ let copy_invariants = () => {
     true,
     Id.is_implicit(Exp.rep_id(imp_copy)),
   );
-  let imp_typ = IdTagged.mk_internal([imp_id], Atom(Int): Typ.term);
+  let imp_typ =
+    Grammar.typ(IdTagged.mk_internal([imp_id], Atom(Int): Typ.term));
   let imp_typ_copy = Exp.replace_all_ids_typ(imp_typ);
   Alcotest.check(
     Alcotest.bool,
@@ -1116,7 +1132,11 @@ let copy_invariants = () => {
   let sum_exp = AtOnce.exp("type T = + A(Int in 1");
   let sum_of = (e: Exp.t) =>
     switch (e.term) {
-    | TyAlias(_, { term: Sum(entries), _ } as s, _) => (s, entries)
+    | TyAlias(_, t, _) =>
+      switch (Grammar.written(t)) {
+      | { term: Sum(entries), _ } as s => (s, entries)
+      | _ => Alcotest.fail("expected a sum")
+      }
     /* Fixed input declares a sum type alias, which copying preserves. */
     | _ => Alcotest.fail("expected a sum type alias")
     };

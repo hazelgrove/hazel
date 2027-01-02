@@ -9,7 +9,7 @@ let stray_tokens =
     [
       "( ) () [ ] [] { } {} , ; : :: -> . ... + - * / ** ! = | => @ @< > |>",
       "< == +. -. && ++ ? ? ¿ ¿ ⧖ ⧖ ⧖ _ ^o^ $_$ ?_? x a' x1 A Ab1 Int Void",
-      "Unknown Internal 1 007 1_0 1. 1.5 1e3 true \"s\" \"a\nb\" \"a\\\" `l` `a-b` ^x ^^fold(",
+      "Unknown Internal 1 007 1_0 1. 1.5 1e3 1e-5 true \"s\" \"a\nb\" \"a\\\" `l` `a-b` ^x ^^fold(",
       "é Ćtr ^é ^Ć x\xc2\xa0y",
       "let in type module theorem use fun fix forall poly abs rec typfun if then",
       "else case end test hint eval undefined",
@@ -28,7 +28,7 @@ let delimiters = [
   "=>",
   "end",
 ];
-let quoted = [{|"s"|}, "`l`", "#c#"];
+let quoted = [{|"s"|}, "`l`", "#(c)#"];
 let strays = ["zz", "7", "true"] @ quoted;
 
 let change = (~loose=false, seed, render): list(FastParse.tok) => {
