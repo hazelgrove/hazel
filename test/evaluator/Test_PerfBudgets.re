@@ -1451,8 +1451,7 @@ let edit_among_others_test = () => {
   );
 };
 
-/* The other whole-program memo tables (Measured.of_program_segment,
-   CanonicalCompletion.for_editor, Statics.mk) also share BoundedMemo so
+/* Whole-program memo tables share BoundedMemo so
    repeat lookups on the newest version stay constant as versions and
    unrelated programs accumulate. */
 let other_memos_among_others_test = () => {
@@ -1465,13 +1464,14 @@ let other_memos_among_others_test = () => {
       edits(round),
       ~f=z => {
         let seg = Zipper.unselect_and_zip(z);
-        (seg, MakeTerm.go(seg).term);
+        (z, seg, MakeTerm.go(seg).term);
       },
     );
-  let measure = ((seg, _)) =>
+  let measure = ((_, seg, _)) =>
     ignore(Measured.of_program_segment(seg, Id.Map.empty, Id.Map.empty));
-  let complete = ((seg, _)) => ignore(CanonicalCompletion.for_editor(seg));
-  let statics = ((_, exp)) =>
+  let complete = ((_, seg, _)) =>
+    ignore(CanonicalCompletion.for_editor(seg));
+  let statics = ((_, _, exp)) =>
     ignore(Statics.mk(CoreSettings.on, ctx, exp));
   let check_table = (name, run) => {
     /* Seed unrelated programs and earlier versions first. */
@@ -1506,7 +1506,22 @@ let other_memos_among_others_test = () => {
     let (immediate, alternating) = List.unzip(hits);
     check_hits(name, immediate);
     check_hits(name ++ " alternating", alternating);
+    /* BoundedMemo moves the entry to the back of its queue after a
+       switch. That costs 31–33 calls here, independent of program size.
+       A constant miss on every switch also passes both spread checks. */
+    List.iter(hits, ~f=((immediate, alternating)) =>
+      within_budget(
+        name ++ " after switching editors",
+        ~what=Calls,
+        ~budget=immediate + 40,
+        alternating,
+      )
+    );
   };
+  check_table("MakeTerm.go", ((_, seg, _)) => ignore(MakeTerm.go(seg)));
+  check_table("MakeTerm.from_zip_for_sem_with_completion", ((z, _, _)) =>
+    ignore(MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp))
+  );
   check_table("Measured.of_program_segment", measure);
   check_table("CanonicalCompletion.for_editor", complete);
   check_table("Statics.mk", statics);
@@ -1545,6 +1560,30 @@ let module_cache_test = () => {
     ~budget=25400,
     String.length(Stdlib.Marshal.to_string(cache, [])),
   );
+};
+
+/* Doubling the number of error-marked projections should at most
+   triple the work of converting them, including the ill-sorted labels. */
+let nested_projection_test = () => {
+  open MenhirParser;
+  let rec nested = (n): AST.exp =>
+    n == 0
+      ? Var("y")
+      : Dot(Var("x"), DynamicErrorHole(nested(n - 1), "DivideByZero"));
+  let calls = depth => {
+    let ast = nested(depth);
+    function_calls(() => ignore(Conversion.Exp.of_menhir_ast(ast)));
+  };
+  let small = calls(4);
+  let large = calls(8);
+  let counts =
+    Printf.sprintf(
+      "error-marked projections: 4 levels %d calls, 8 levels %d calls",
+      small,
+      large,
+    );
+  Printf.printf("PERF %s\n", counts);
+  check(bool, counts ++ ", at most triple", true, large <= 3 * small);
 };
 
 let tests = (
@@ -1661,6 +1700,11 @@ let tests = (
       "FreshGrammar: one node per constructor, any annotation",
       `Quick,
       fresh_grammar_test,
+    ),
+    test_case(
+      "Nested error-marked projections",
+      `Quick,
+      nested_projection_test,
     ),
   ]
   @ [test_case("Load a file once", `Quick, loading_test)]
