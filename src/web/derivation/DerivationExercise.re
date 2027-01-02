@@ -264,10 +264,30 @@ type spec = p(Zipper.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type transitionary_spec = p(string);
 
+let pos_after_add_premise = (~pos, ~index): pos => {
+  let (i, tree_pos) = get_trees_pos(pos);
+  Trees(i, Tree.pos_child(tree_pos, index));
+};
+
+/* A deleted child yields its parent. For a root, the next tree shifts into
+   its slot, or the previous tree becomes last. Setup survives even when
+   the instructor deletes the only tree. */
+let pos_after_del_premise = (m: p('a), ~pos): pos =>
+  switch (get_trees_pos(pos)) {
+  | (index, Value) =>
+    let last = List.length(m.trees) - 2;
+    last < 0 ? Setup : Trees(min(index, last), Value);
+  | (i, pos) => Trees(i, snd(Tree.pos_split_last(pos)))
+  };
+
+let pos_after_pop_premise = (~pos): pos =>
+  Trees(fst(get_trees_pos(pos)), Value);
+
 let farthest_pos = (pos: pos, editors: p('a)): pos =>
   switch (pos) {
   | Prelude => Prelude
   | Setup => Setup
+  | Trees(_) when List.is_empty(editors.trees) => Setup
   | Trees(i, pos) =>
     let i = min(i, List.length(editors.trees) - 1);
     let tree = List.nth_exn(editors.trees, i);
