@@ -344,6 +344,12 @@
   pointer-events: none;
 }
 
+/* A selectable result receives Go to definition through its editor.
+   Let the hit test see the token while the shortcut is held. */
+.cell-result .code-editor:not(.read-only) > .code-container.meta-down > .code > .code-text .token {
+  pointer-events: auto;
+}
+
 /* STEPPER SETTINGS */
 
 .settings-modal {

@@ -1367,6 +1367,774 @@ let recursive_label =
     },
   );
 
+/* Type, tuple and column projections name the same written field. */
+let value_projection = {
+  let collect = source => {
+    let map = statics(parse_exp(source));
+    let labels = ref([]);
+    let projections = ref([]);
+    Id.Map.iteri(nodes(map), ~f=(~key as _, ~data as info: Info.t) =>
+      switch (info) {
+      | InfoTyp({ user_term: { term: Prod(entries), _ }, _ }) =>
+        List.iter(
+          entries,
+          ~f=
+            fun
+            | Labeled(_, { term: Label("a"), _ } as label, _) =>
+              labels := [Label.rep_id(label), ...labels^]
+            | Labeled(_)
+            | Unlabeled(_) => (),
+        )
+      | InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ })
+      | InfoExp({ user_term: { term: Dot(_, label), _ }, _ }) =>
+        projections := [(info, label), ...projections^]
+      /* Only declarations of a and the projections are compared. */
+      | _ => ()
+      }
+    );
+    (map, List.dedup_and_sort(labels^, ~compare=Id.compare), projections^);
+  };
+  let check_projection = (map, source, labels, site, (dot, label)) => {
+    let id = Label.rep_id(label);
+    List.iter([dot, Id.Map.find_exn(map, id)], ~f=info =>
+      check(
+        option(testable(Id.pp, Id.equal)),
+        source,
+        site,
+        Statics.Map.binding_site_of(map, info),
+      )
+    );
+    List.iter(labels, ~f=binding =>
+      check(
+        bool,
+        "highlight " ++ source,
+        Option.exists(site, ~f=Id.equal(binding)),
+        has_id(highlight_ids(map, Id.Map.find_exn(map, binding)), id),
+      )
+    );
+  };
+  let check_site = (~count=1, expected, source) => {
+    let (map, labels, projections) = collect(source);
+    let site =
+      switch (labels, expected) {
+      | ([id], true) => Some(id)
+      | ([], false) => None
+      /* More than one declaration would make the expected target
+         ambiguous. Any other count contradicts the example. */
+      | _ => fail("unexpected declarations in " ++ source)
+      };
+    check(int, "projections in " ++ source, count, List.length(projections));
+    List.iter(projections, ~f=check_projection(map, source, labels, site));
+  };
+  /* Two identical types written separately declare separate fields.
+     Vary each receiver independently and reverse the declaration order. */
+  let distinct_fields = () => {
+    let receivers = name => [
+      "let " ++ name ++ " : (a=Int) = (a=1) in ",
+      "let " ++ name ++ " : [(a=Int)] = [(a=1)] in ",
+    ];
+    List.iter(receivers("p"), ~f=p =>
+      List.iter(receivers("q"), ~f=q =>
+        List.iter(
+          [p ++ q, q ++ p],
+          ~f=prefix => {
+            let source = prefix ++ "(p.a, q.a)";
+            let (map, labels, uses) = collect(source);
+            check(int, source, 2, List.length(labels));
+            check(int, source, 2, List.length(uses));
+            List.iter(
+              ["p", "q"],
+              ~f=name => {
+                /* The binder and its field share the ascribed pattern as
+                   an ancestor, regardless of the order of the two lets. */
+                let (_, binder) =
+                  Option.value_exn(find_var_binding(map, name));
+                let asc = Option.value_exn(Info.parent_id_of(binder));
+                let field =
+                  List.find_exn(labels, ~f=id =>
+                    has_id(Statics.Map.ancestors_of(id, map), asc)
+                  );
+                let (_, receiver) = first(name, find_var_refs(map, name));
+                let dot = Option.value_exn(Info.parent_id_of(receiver));
+                let use =
+                  List.find_exn(uses, ~f=((info, _)) =>
+                    Id.equal(Info.id_of(info), dot)
+                  );
+                check_projection(map, source, labels, Some(field), use);
+              },
+            );
+          },
+        )
+      )
+    );
+  };
+  test_case(
+    "Tuple and column projections go to the written field",
+    `Quick,
+    () => {
+      distinct_fields();
+      check_site(~count=2, true, "let p : (a=Int) = (a=1) in p.a + p.a");
+      check_site(true, "type P = (a=Int) in let p : P = (a=1) in p.a");
+      check_site(true, "let xs : [(a=Int)] = [(a=1)] in xs.a");
+      check_site(false, "(a=1).a");
+      check_site(false, "to_lvs((a=1)).value");
+      check_site(false, "(a=1).missing");
+      check_site(false, "let xs : [?] = [] in xs.a");
+      check_site(false, "let x : Int..a = 1 in x");
+      check_site(false, "(fun x -> x).a");
+      check_site(
+        ~count=2,
+        true,
+        "type P = (b=Int, a=Int) in let p : P = (b=1, a=2) in (p.a : P..a)",
+      );
+      check_site(
+        true,
+        "type P(t) = (a=t) in let xs : [P(Int)] = [(a=1)] in (xs).a",
+      );
+    },
+  );
+};
+
+module Definition = {
+  open Haz3lcore;
+  open Web;
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  module Js = Js_of_ocaml.Js;
+  let globals = {
+    let g = Globals.Model.init();
+    {
+      ...g,
+      live: {
+        ...g.live,
+        meta_down: true,
+        font_metrics: FontMetrics.init,
+      },
+    };
+  };
+
+  let editor = source => {
+    let z = EditorWork.zipper_of(source);
+    let statics = EditorWork.statics(~is_dynamic_term=false, z);
+    CodeWithStatics.Model.mk(~statics, Editor.Model.mk(z, ~root=Exp));
+  };
+
+  let raw_view = (~meta_down=true, ~inject=_ => Ui_effect.Ignore, model) => {
+    let ignore = _ => Ui_effect.Ignore;
+    let globals = {
+      ...globals,
+      live: {
+        ...globals.live,
+        meta_down,
+      },
+    };
+    CodeEditable.View.view(
+      ~globals,
+      ~signal=ignore,
+      ~edit_mode=
+        Editable({
+          inject,
+          escape: ignore,
+          take_focus: ignore,
+          focus: None,
+        }),
+      ~lines=false,
+      ~shown=false,
+      ~dynamics=Dynamics.Map.empty,
+      model,
+    );
+  };
+
+  /* Observe the mark and the dispatched actions through the editor's
+     mousemove and pointerdown handlers. */
+  let view = (~inject=_ => Ui_effect.Ignore, model) =>
+    raw_view(~inject, model) |> H.unsafe_convert_exn;
+
+  /* Handler.trigger wraps object fields in fresh proxies. A function
+     object lets the code node and event share the very same container. */
+  let make_box =
+    Js.Unsafe.eval_string(
+      {|(inset => {
+    const box = Object.assign(() => {}, {
+      classList: {contains: c => c === "code-container"},
+      getBoundingClientRect: () => ({top:0, left:inset})
+    });
+    const code = {parentElement:box};
+    let token = null;
+    const marks = new Set();
+    return {firstChild:box, target:{closest:() => token},
+      // A fresh hit test need not find the element that received the event.
+      hit:() => null,
+      marked() {
+        if (marks.size > 1 || (marks.size && !marks.has(token)))
+          throw Error("mark on a different token");
+        return marks.has(token);
+      },
+      setToken(left, top, bottom) {
+        const rect = {left:left + inset, top, bottom};
+        const el = {closest: () => code,
+          getClientRects: () => ({item:i => i === 0 ? rect : null}),
+          classList: {add:c => c === "ref" && marks.add(el),
+                      remove:c => c === "ref" && marks.delete(el)}};
+        token = el;
+      }};
+  })|},
+    );
+
+  type pixel = {
+    x: float,
+    y: float,
+  };
+
+  let inset = 0.25;
+
+  let with_editor = (model, f) => {
+    let dispatched = ref([]);
+    let inject = action =>
+      Ui_effect.of_sync_fun(() => dispatched := dispatched^ @ [action], ());
+    let node = view(~inject, model);
+    let target = Js.Unsafe.fun_call(make_box, [|Js.Unsafe.inject(inset)|]);
+    let hit = Js.Unsafe.get(target, "hit");
+    /* Choose the browser hit independently of the event coordinates. */
+    let set_token = (origin: Util.Point.t): unit => {
+      let FontMetrics.{ col_width, row_height } = globals.live.font_metrics;
+      let top = Float.of_int(origin.row) *. row_height;
+      Js.Unsafe.meth_call(
+        target,
+        "setToken",
+        [|
+          Js.Unsafe.inject(Float.of_int(origin.col) *. col_width),
+          Js.Unsafe.inject(top),
+          Js.Unsafe.inject(top +. row_height),
+        |],
+      );
+    };
+    let primary_fields = (~buttons, pixel: pixel) => [
+      ("currentTarget", target),
+      ("target", Js.Unsafe.get(target, "target")),
+      ("clientX", Js.Unsafe.inject(pixel.x)),
+      ("clientY", Js.Unsafe.inject(pixel.y)),
+      ("button", Js.Unsafe.inject(0)),
+      ("buttons", Js.Unsafe.inject(buttons)),
+      ("pointerId", Js.Unsafe.inject(1)),
+      ("shiftKey", Js.Unsafe.inject(Js._false)),
+      ("ctrlKey", Js.Unsafe.inject(Js.bool(! Util.Os.is_mac^))),
+      ("metaKey", Js.Unsafe.inject(Js.bool(Util.Os.is_mac^))),
+      ("altKey", Js.Unsafe.inject(Js._false)),
+    ];
+    let hover = (pixel: pixel) => {
+      H.trigger(
+        node,
+        ~event_name="onmousemove",
+        ~extra_fields=primary_fields(~buttons=0, pixel),
+      );
+      Js.to_bool(Js.Unsafe.meth_call(target, "marked", [||]));
+    };
+    let command_click = (pixel: pixel) => {
+      dispatched := [];
+      H.trigger(
+        node,
+        ~event_name="onpointerdown",
+        ~extra_fields=primary_fields(~buttons=1, pixel),
+      );
+      dispatched^;
+    };
+    FakePage.with_props(FakePage.document(), [("elementFromPoint", hit)], () =>
+      f(~set_token, ~hover, ~command_click)
+    );
+  };
+
+  let caret_of = (model: CodeEditable.Model.t) =>
+    Zipper.Caret.point(
+      model.editor.syntax.measured,
+      model.editor.state.zipper,
+    );
+
+  let move = (model, action) =>
+    CodeEditable.Update.update(
+      ~settings=globals.settings,
+      Perform(Move(action)),
+      model,
+    ).
+      model;
+
+  let goal_of = (pixel: pixel): Util.Point.t => {
+    let FontMetrics.{ col_width, row_height } = globals.live.font_metrics;
+    {
+      row: Float.to_int(pixel.y /. row_height),
+      col: Float.to_int(Float.round((pixel.x -. inset) /. col_width)),
+    };
+  };
+
+  let cell_halves = (row: int, col: int): list(pixel) => {
+    let FontMetrics.{ col_width, row_height } = globals.live.font_metrics;
+    let y = (Float.of_int(row) +. 0.5) *. row_height;
+    [
+      {
+        x: (Float.of_int(col) +. 0.25) *. col_width,
+        y,
+      },
+      {
+        x: (Float.of_int(col) +. 0.75) *. col_width,
+        y,
+      },
+    ];
+  };
+
+  /* At either edge the browser can hit this token while the pixel
+     falls in the neighbouring cell. */
+  let positions_in = (m: Measured.measurement): list(pixel) => {
+    let FontMetrics.{ col_width, row_height } = globals.live.font_metrics;
+    let edge = (p: Util.Point.t, offset) => {
+      x: Float.of_int(p.col) *. col_width +. offset,
+      y: (Float.of_int(p.row) +. 0.5) *. row_height +. 0.5,
+    };
+    let halves =
+      if (m.origin.row == m.last.row) {
+        List.concat_map(
+          List.init(max(0, m.last.col - m.origin.col), ~f=i =>
+            m.origin.col + i
+          ),
+          ~f=cell_halves(m.origin.row),
+        );
+      } else {
+        cell_halves(m.origin.row, m.origin.col)
+        @ (m.last.col > 0 ? cell_halves(m.last.row, m.last.col - 1) : []);
+      };
+    [
+      edge(m.origin, 0.5),
+      edge(m.last, -0.5),
+      edge(m.origin, 0.),
+      edge(m.last, 1.),
+      ...halves,
+    ];
+  };
+
+  /* Every laid-out single-shard token with its tile, text and span. */
+  let measured_tokens =
+      (model: CodeEditable.Model.t)
+      : list((Tile.t, Token.t, Measured.measurement)) => {
+    let measured = model.editor.syntax.measured;
+    let seen = Hashtbl.Poly.create();
+    let tokens =
+      List.rev(measured.piece_rows)
+      |> List.concat_map(~f=row =>
+           List.rev(row)
+           |> List.filter_map(~f=piece =>
+                switch (piece) {
+                | Piece.Tile(t) =>
+                  let shard = Tile.l_shard(t);
+                  let key = (t.id, shard);
+                  if (Hashtbl.mem(seen, key)) {
+                    None;
+                  } else {
+                    Hashtbl.set(seen, ~key, ~data=());
+                    Some((
+                      t,
+                      Tile.token(t, shard),
+                      Measured.find_p(piece, measured),
+                    ));
+                  };
+                | Piece.Grout(_)
+                | Piece.Secondary(_)
+                | Piece.Projector(_) => None
+                }
+              )
+         );
+    if (List.is_empty(tokens)) {
+      fail("no tokens");
+    };
+    tokens;
+  };
+
+  let is_name = (tile: Tile.t, tok: Token.t): bool =>
+    switch (tile.form) {
+    | Form.Tok(_) =>
+      !Token.is_keyword_for_sort(tile.sort, tok)
+      && (
+        Token.is_var(tok) || Token.is_ctr(tok) || Token.is_quoted_label(tok)
+      )
+    | Form.Compound(_)
+    | Form.TokInfix(_) => false
+    };
+
+  /* Go to definition from inside a name token (or its left edge when one
+     grapheme wide), returning the destination caret point if it succeeds. */
+  let jump_from_inside = (model, tok: Token.t, m: Measured.measurement) => {
+    let inside =
+      Token.length(tok) > 1 ? Measured.point_in_token(m, tok, 1) : m.origin;
+    let at_inside = move(model, Point(inside, None));
+    switch (move(at_inside, Goal(BindingSiteOfIndicatedVar))) {
+    | jumped => Some(caret_of(jumped))
+    | exception (Action.Failure.Exception(Cant_move)) => None
+    };
+  };
+
+  /* Checking only the final caret would miss a dropped move when the
+     caret was already there. */
+  let only_places_caret = (pos, actions) =>
+    actions
+    == [CodeEditable.Update.Perform(Move(Point(goal_of(pos), None)))];
+
+  /* A name token is marked at every position in it iff Go to definition
+     from inside it succeeds. */
+  let name_marked_iff_jump_succeeds = (~hover, model, tile, tok, m) =>
+    if (is_name(tile, tok)) {
+      let expected = Option.is_some(jump_from_inside(model, tok, m));
+      List.iter(positions_in(m), ~f=pos =>
+        if (hover(pos) != expected) {
+          QCheck.Test.fail_reportf(
+            "name_marked_iff_jump_succeeds: token %S at %s (x=%.1f): expected %b, got %b",
+            tok,
+            Util.Point.show(m.origin),
+            pos.x,
+            expected,
+            hover(pos),
+          );
+        }
+      );
+    };
+
+  /* No non-name token (dot, comma, bracket, operator, keyword, literal,
+     hole) is ever marked at any position in it. */
+  let non_name_never_marked = (~hover, tile, tok, m) =>
+    if (!is_name(tile, tok)) {
+      List.iter(positions_in(m), ~f=pos =>
+        if (hover(pos)) {
+          QCheck.Test.fail_reportf(
+            "non_name_never_marked: token %S at %s (x=%.1f) was marked",
+            tok,
+            Util.Point.show(m.origin),
+            pos.x,
+          );
+        }
+      );
+    };
+
+  /* Every marked position jumps to the definition reached from inside
+     the name. Every other position just places the caret. */
+  let command_click_matches_mark =
+      (~hover, ~command_click, model, tile, tok, m) => {
+    let inside_dest =
+      is_name(tile, tok) ? jump_from_inside(model, tok, m) : None;
+    List.iter(
+      positions_in(m),
+      ~f=pos => {
+        let marked = hover(pos);
+        let actions = command_click(pos);
+        let matches =
+          switch (marked, actions, inside_dest) {
+          | (
+              true,
+              [CodeEditable.Update.Perform(Move(Goal(TileId(_)) as jump))],
+              Some(dest),
+            ) =>
+            Util.Point.equals(caret_of(move(model, jump)), dest)
+          /* Extra moves could scroll through an intermediate position. */
+          | (true, _, _) => false
+          | (false, _, _) => only_places_caret(pos, actions)
+          };
+        if (!matches) {
+          QCheck.Test.fail_reportf(
+            "command_click_matches_mark: token %S at %s (x=%.1f) marked=%b actions=[%s]",
+            tok,
+            Util.Point.show(m.origin),
+            pos.x,
+            marked,
+            String.concat(
+              ~sep=", ",
+              List.map(actions, ~f=CodeEditable.Update.show),
+            ),
+          );
+        };
+      },
+    );
+  };
+
+  let definition_hover_and_click = source => {
+    let model = editor(source);
+    with_editor(model, (~set_token, ~hover, ~command_click) =>
+      List.iter(
+        measured_tokens(model),
+        ~f=((tile, tok, m)) => {
+          set_token(m.origin);
+          name_marked_iff_jump_succeeds(~hover, model, tile, tok, m);
+          non_name_never_marked(~hover, tile, tok, m);
+          command_click_matches_mark(
+            ~hover,
+            ~command_click,
+            model,
+            tile,
+            tok,
+            m,
+          );
+        },
+      )
+    );
+    true;
+  };
+
+  let programs =
+    QCheck.Gen.(
+      oneof([
+        Test_LabelSoundness.program,
+        map(
+          (d: Test_ModuleDisplay.draw) =>
+            Test_ShownReadsBack.client(d.use, d.program),
+          Test_ModuleDisplay.draws,
+        ),
+        QCheck_Util.gen_program(~stuck=true),
+      ])
+    );
+
+  let fixed_examples = [
+    "let x = 1 in let f = fun n -> n in [x, f(x), (x + x)]",
+    "let p : (a=Int, b=Int) = (a=1, b=2) in (p.a, p.b)",
+    "module M = { type T = Int; let x = 1 } in (M.x : M.T)",
+    "let xs : [(a=Int, b=Int)] = [(a=1, b=2)] in (xs.a, xs.b)",
+  ];
+
+  let examples =
+    test_case(
+      "Definition hover and Command-click on names, projections, columns and punctuation",
+      `Quick,
+      () => {
+        List.iter(fixed_examples, ~f=source =>
+          ignore(definition_hover_and_click(source))
+        );
+        let example = (source, word, expected) => {
+          let col =
+            String.substr_index_exn(source, ~pattern=word)
+            + String.length(word)
+            - 1;
+          let model = editor(source);
+          with_editor(
+            model,
+            (~set_token, ~hover, ~command_click as _) => {
+              let (_, _, m) =
+                List.find_exn(measured_tokens(model), ~f=((_, _, m)) =>
+                  m.origin.col <= col && col < m.last.col
+                );
+              set_token(m.origin);
+              List.iter(cell_halves(0, col), ~f=pos =>
+                check(bool, source, expected, hover(pos))
+              );
+            },
+          );
+        };
+        example("module M = { let x = 1 } in M.x", "M.x", true);
+        example("module M = { type T = Int } in (1 : M.T)", "M.T", true);
+        example("let p : (a=Int) = (a=1) in p.a", "p.a", true);
+        example("let p = (a=1) in p.a", "p.a", false);
+        example("let xs : [(a=Int)] = [(a=1)] in xs.a", "xs.a", true);
+        example("let x = 1 in x", "in x", true);
+        example("type T = Int in (1 : T)", ": T", true);
+        example("type T = + C in C", "in C", true);
+        example("module M = { let x = 1 } in M.x", "in M", true);
+        example("int_mod(5,2)", "int_mod", false);
+        example("let int_mod = 1 in int_mod", "in int_mod", true);
+      },
+    );
+
+  let stationary_refresh =
+    test_case(
+      "Pressing Command over a stationary pointer keeps fractional coordinates",
+      `Quick,
+      () => {
+        let source = "let x = 1 in (x,x)";
+        let model = editor(source);
+        let tokens = measured_tokens(model);
+        let (_, _, comma_m) =
+          List.find_exn(tokens, ~f=((_, tok, _)) => String.equal(tok, ","));
+        let (_, _, x_m) =
+          List.find_exn(tokens, ~f=((_, tok, m)) =>
+            String.equal(tok, "x") && m.origin.col > comma_m.origin.col
+          );
+        let FontMetrics.{ col_width, row_height } = globals.live.font_metrics;
+        let px = Float.of_int(x_m.origin.col) *. col_width -. 0.5;
+        let py = (Float.of_int(x_m.origin.row) +. 0.5) *. row_height +. 0.5;
+        let make_stationary =
+          Js.Unsafe.eval_string(
+            {|((inset, px, py, commaLeft, xLeft, top, bottom) => {
+          const box = Object.assign(() => {}, {
+            classList: {contains: c => c === "code-container"},
+            getBoundingClientRect: () => ({top:0, left:inset})
+          });
+          const code = {parentElement:box};
+          const marks = new Set();
+          const mkTok = left => {
+            const rect = {left:left + inset, top, bottom};
+            const el = {closest: () => code,
+              getClientRects: () => ({item:i => i === 0 ? rect : null}),
+              classList: {add:c => c === "ref" && marks.add(el),
+                          remove:c => c === "ref" && marks.delete(el)}};
+            return el;
+          };
+          const comma = mkTok(commaLeft);
+          const name = mkTok(xLeft);
+          return {
+            firstChild: box,
+            nameTarget: {closest: () => name},
+            // Only the exact fractional pixel hits x; any truncated integer hits the comma.
+            hit: (x, y) => ({closest: () => (x === px && y === py) ? name : comma}),
+            nameMarked: () => marks.has(name),
+            commaMarked: () => marks.has(comma),
+          };
+        })|},
+          );
+        let top = Float.of_int(x_m.origin.row) *. row_height;
+        let editor_el =
+          Js.Unsafe.fun_call(
+            make_stationary,
+            [|
+              Js.Unsafe.inject(inset),
+              Js.Unsafe.inject(px),
+              Js.Unsafe.inject(py),
+              Js.Unsafe.inject(
+                Float.of_int(comma_m.origin.col) *. col_width,
+              ),
+              Js.Unsafe.inject(Float.of_int(x_m.origin.col) *. col_width),
+              Js.Unsafe.inject(top),
+              Js.Unsafe.inject(top +. row_height),
+            |],
+          );
+        let name_marked = () =>
+          Js.to_bool(Js.Unsafe.meth_call(editor_el, "nameMarked", [||]));
+        let comma_marked = () =>
+          Js.to_bool(Js.Unsafe.meth_call(editor_el, "commaMarked", [||]));
+        /* Pointer moves while Command is up, stopping on the half-pixel edge of x. */
+        let before_meta =
+          raw_view(~meta_down=false, model) |> H.unsafe_convert_exn;
+        H.trigger(
+          before_meta,
+          ~event_name="onpointermove",
+          ~extra_fields=[
+            ("currentTarget", editor_el),
+            ("clientX", Js.Unsafe.inject(px)),
+            ("clientY", Js.Unsafe.inject(py)),
+          ],
+        );
+        let hook_of = raw =>
+          Js.Unsafe.get(
+            Js.Unsafe.get(Virtual_dom.Vdom.Node.to_raw(raw), "properties"),
+            "definition-hover",
+          );
+        let raw1 = raw_view(~meta_down=true, model);
+        let raw2 = raw_view(~meta_down=true, model);
+        let hook1 = hook_of(raw1);
+        let hook2 = hook_of(raw2);
+        let hook_name = Js.Unsafe.inject(Js.string("definition-hover"));
+        let cancels = ref(0);
+        let window = FakePage.window;
+        FakePage.with_props(
+          FakePage.document(),
+          [("elementFromPoint", Js.Unsafe.get(editor_el, "hit"))],
+          () =>
+          FakePage.with_props(
+            window,
+            [
+              ("Window", Js.Unsafe.get(window, "constructor")),
+              (
+                "requestAnimationFrame",
+                Js.Unsafe.eval_string("(f => {f(0); return 1})"),
+              ),
+              (
+                "cancelAnimationFrame",
+                Js.Unsafe.inject(Js.wrap_callback(_ => incr(cancels))),
+              ),
+            ],
+            () => {
+              Js.Unsafe.meth_call(hook1, "hook", [|editor_el, hook_name|])
+              |> ignore;
+              check(
+                pair(bool, bool),
+                "keydown refresh marks x at fractional pixel, not comma",
+                (true, false),
+                (name_marked(), comma_marked()),
+              );
+              Js.Unsafe.meth_call(
+                hook2,
+                "hook",
+                [|editor_el, hook_name, hook1|],
+              )
+              |> ignore;
+              check(int, "update cancels prior frame", 1, cancels^);
+              check(
+                pair(bool, bool),
+                "post-render refresh keeps mark on x",
+                (true, false),
+                (name_marked(), comma_marked()),
+              );
+              let node2 = H.unsafe_convert_exn(raw2);
+              H.trigger(node2, ~event_name="onmouseleave");
+              check(bool, "mouseleave clears mark", false, name_marked());
+              H.trigger(
+                node2,
+                ~event_name="onmouseover",
+                ~extra_fields=[
+                  ("currentTarget", editor_el),
+                  ("target", Js.Unsafe.get(editor_el, "nameTarget")),
+                ],
+              );
+              check(bool, "mouseover marks target", true, name_marked());
+              Js.Unsafe.meth_call(hook2, "unhook", [|editor_el, hook_name|])
+              |> ignore;
+              check(int, "unhook cancels frame", 2, cancels^);
+              check(bool, "unhook clears mark", false, name_marked());
+            },
+          )
+        );
+      },
+    );
+
+  let no_token =
+    test_case(
+      "A Command-click that misses the text only places the caret",
+      `Quick,
+      () => {
+        let source = "let x = 1 in x";
+        let model = editor(source);
+        let col = String.length(source) - 1;
+        let gap = {
+          x:
+            (Float.of_int(col) +. 0.25) *. globals.live.font_metrics.col_width,
+          y: globals.live.font_metrics.row_height -. 1.,
+        };
+        with_editor(model, (~set_token as _, ~hover, ~command_click) =>
+          List.iter(
+            [gap, ...cell_halves(0, col - 1)],
+            ~f=pos => {
+              check(bool, "no mark", false, hover(pos));
+              check(
+                bool,
+                "only a point move",
+                true,
+                only_places_caret(pos, command_click(pos)),
+              );
+            },
+          )
+        );
+      },
+    );
+  /* The short client always projects the one item its module declares. */
+  let short =
+    QCheck.Gen.map(
+      ((name, item)) => {
+        let use = String.equal(name, "T") ? "(? : Q.T)" : "Q." ++ name;
+        Test_ShownReadsBack.client(use, "{ " ++ item ++ " }");
+      },
+      Test_Evaluator_ModuleLaws.gen_literal_item,
+    );
+  let law =
+    QuickAndSlow.law(
+      ~quick=2,
+      ~count=12,
+      ~slow_cases=QCheck.make(~print=Fn.id, programs),
+      "Definition hover and Command-click follow the token under the mouse",
+      QCheck.make(~print=Fn.id, short),
+      definition_hover_and_click,
+    );
+};
+
 let tests = (
   "VarHighlight",
   [
@@ -1402,6 +2170,7 @@ let tests = (
       "Constructor: an extra argument keeps the declaration in the result type",
       "module M = { type T = + Other } in let x : M.T = Other(1) in case x | Other(_) => 2 end",
     ),
+    value_projection,
     recursive_label,
     test_qualified_type_label_highlight,
     test_qualified_type_label_highlight_parameterized,
@@ -1468,5 +2237,9 @@ let tests = (
     test_sig_literal_projection_label_highlight,
     test_projection_label_disambiguates_module_and_type,
     test_sig_module_binder_highlights_projection_label,
-  ],
+    Definition.examples,
+    Definition.stationary_refresh,
+    Definition.no_token,
+  ]
+  @ Definition.law,
 );
