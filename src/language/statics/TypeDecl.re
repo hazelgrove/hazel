@@ -215,8 +215,8 @@ let needs_closing =
     | Sig(Open(_))
     | Path(Call(_))
     | Path(Literal(Int(_))) => true
-    /* Only open signatures and call/integer paths trigger closing here
-       (Select and Narrow in close_in run only under an enclosing match). */
+    /* close_in also rewrites Select and Narrow, but only when one of the
+       forms above asks for it (#4210). */
     | _ => false
     }
   );
