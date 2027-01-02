@@ -52,7 +52,7 @@ let evaluate_and_limit:
     ~prev: EvaluatorState.incr_eval=?,
     ~eval_info: EvalInfo.t=?,
     ~env: Environment.t(Exp.t),
-    ~reuse_map: IncrEval.reuse_map=?,
+    ~reuse_map: IncrEval.scope=?,
     ~outbox: ref(IncrEval.outbox(EvaluatorState.t))=?,
     Exp.t
   ) =>
@@ -63,7 +63,7 @@ let start_yielding_evaluation:
     ~prev: EvaluatorState.incr_eval=?,
     ~eval_info: EvalInfo.t=?,
     ~env: Environment.t(Exp.t),
-    ~reuse_map: IncrEval.reuse_map=?,
+    ~reuse_map: IncrEval.scope=?,
     Exp.t
   ) =>
   yielding_evaluation;

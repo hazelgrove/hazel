@@ -306,10 +306,10 @@ let update =
 let update_reuse_map_after_effects =
     (
       ~rhs_reused: Id.t => bool,
-      ~reuse_map: IncrEval.reuse_map,
+      ~reuse_map: IncrEval.scope,
       effects: list(effect),
     )
-    : IncrEval.reuse_map =>
+    : IncrEval.scope =>
   List.fold_left(
     ~f=
       (reuse_map, effect) =>

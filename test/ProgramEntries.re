@@ -9,7 +9,8 @@ open Util;
 
    - the entry's program_term is that expression,
    - its co_ctx has at least the names that the expression reads, and those that
-     the probes inside it capture, and
+     the probes inside it capture,
+   - a let includes the definition's dependencies outside its pattern, and
    - its probe targets include all the probes that evaluation can visit.
 
    A rule that breaks this gives a stale result after some edit. It must say
@@ -76,11 +77,33 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
      the reevaluator does. Otherwise the law walks every shared type
      again for each suffix, including all its names and arguments. */
   let same = Equality.syntactic_with_annotations_remembering();
+  /* A let depends on each name of the definition outside the pattern. */
+  let check_definition = (e: Exp.t, names) =>
+    switch (e.term) {
+    | Let(pat, rhs, _) =>
+      Option.iter(EvalInfo.find_opt(Exp.rep_id(rhs), eval_info), ~f=def =>
+        List.iter(def.co_ctx.uses, ~f=((name, _)) =>
+          if (!CoCtx.contains(names, name)
+              && !List.mem(Pat.bound_vars(pat), name, ~equal=String.equal)) {
+            differs(
+              Exp.rep_id(e),
+              e,
+              "A dependency of the definition is missing from the let: "
+              ++ name,
+            );
+          }
+        )
+      )
+    /* IncrEval.reuse_check tests the reads of a definition on behalf of a
+       let only. What every entry must have, of any form, check_entry asks. */
+    | _ => ()
+    };
   let check_entry = (e, probes, reads) => {
     let id = Exp.rep_id(e);
     switch (EvalInfo.find_opt(id, eval_info)) {
     | None => ()
     | Some({ program_term, co_ctx, probe_targets }) =>
+      check_definition(e, co_ctx);
       if (!same.exp(program_term, e)) {
         differs(
           id,
