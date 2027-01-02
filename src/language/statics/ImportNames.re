@@ -86,7 +86,9 @@ let read = (~ctx, receiver: Info.exp, labels) => {
         | Field(_)
         | Variant(_)
         | Missing when type_member && Option.is_none(self) => [
-            Mark.TypWantPath,
+            Mark.ImportError(
+              "A type member needs a module path. Give the module a name first.",
+            ),
           ]
         | Field(_)
         | Variant(_)

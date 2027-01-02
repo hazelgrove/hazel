@@ -2377,7 +2377,8 @@ and uexp_to_info_map_core =
      original scope (preserving its IDs for probes) and select every
      member from that fresh binding so earlier imports cannot shadow
      later selections. Each written name gets just one Label info. */
-  let import_names = (~ctx, ~ancestors, ~avoid, source: Exp.t, m) => {
+  let import_names =
+      (~in_module=false, ~ctx, ~ancestors, ~avoid, source: Exp.t, m) => {
     let (receiver, list) =
       switch (source.term) {
       | Dot(receiver, { term: Many(labels), _ } as l) => (
@@ -2406,7 +2407,9 @@ and uexp_to_info_map_core =
           [],
           [
             Mark.ImportError(
-              "List the names to import, as in import M.(a, b) in …",
+              in_module
+                ? "List the names to import, as in import M.(a, b)"
+                : "List the names to import, as in import M.(a, b) in …",
             ),
           ],
           m,
@@ -6076,6 +6079,7 @@ and uexp_to_info_map_core =
           | ModImport(source) =>
             let (inner, bindings, marks, targets, finish, m) =
               import_names(
+                ~in_module=true,
                 ~ctx,
                 ~ancestors,
                 ~avoid=

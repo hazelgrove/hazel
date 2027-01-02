@@ -620,8 +620,8 @@ let underdetermined_typ_view =
       switch (label.term) {
       | Invalid(token) => [code(token), text("is not a valid label")]
       | EmptyHole => [text("the label is missing")]
-      | MultiHole(_) => [text("the label is not a single name")]
-      | Many(_) => [text("Expected one name")]
+      | MultiHole(_)
+      | Many(_) => [text("the label is not a single name")]
       | ExplicitNonlabel => [code("_"), text("names no entry")]
       | Label(name) => [label_view(name), text("names no entry")]
       }
