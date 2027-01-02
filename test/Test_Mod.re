@@ -93,8 +93,9 @@ let bound_names_tests = (
   ],
 );
 
+let id = testable(Fmt.using(Id.show, Fmt.string), Id.equal);
+
 let of_exp_tests = {
-  let id = testable(Fmt.using(Id.show, Fmt.string), Id.equal);
   (
     "Mod.of_exp",
     [
@@ -140,4 +141,60 @@ let of_exp_tests = {
   );
 };
 
-let tests = [member_tests, bound_names_tests, of_exp_tests];
+let parts_tests = (
+  "Mod.pat and Mod.def",
+  [
+    test_case(
+      "the written parts of each item kind",
+      `Quick,
+      () => {
+        let e = F.Exp.var("v");
+        let ty = F.Typ.int();
+        let p = F.Pat.var("x");
+        let mp = F.MPat.var("M");
+        let tp = F.TPat.var("T");
+        let parts = (name, item, pat, def) => {
+          check(
+            option(id),
+            name ++ " pattern",
+            pat,
+            Option.map(Mod.pat(item), ~f=Any.rep_id),
+          );
+          check(
+            option(id),
+            name ++ " definition",
+            def,
+            Option.map(Mod.def(item), ~f=Any.rep_id),
+          );
+        };
+        let value = Some(Exp.rep_id(e));
+        parts("let", F.Mod.mod_let(p, e), Some(Pat.rep_id(p)), value);
+        parts(
+          "module",
+          F.Mod.module_mod(mp, e),
+          Some(MPat.rep_id(mp)),
+          value,
+        );
+        parts(
+          "type",
+          F.Mod.mod_type(tp, ty),
+          Some(TPat.rep_id(tp)),
+          Some(Typ.rep_id(ty)),
+        );
+        parts("expression", Mod.of_exp(e), None, value);
+        parts("evaluated", Mod.fresh(ModVal("x", e)), None, value);
+        parts(
+          "renamed",
+          Mod.fresh(ModRenamed([("x", "y")], p, e)),
+          Some(Pat.rep_id(p)),
+          value,
+        );
+        parts("hole", Mod.fresh(EmptyHole), None, None);
+        parts("broken", Mod.fresh(MultiHole([Exp(e)])), None, None);
+        parts("invalid", Mod.fresh(Invalid("!")), None, None);
+      },
+    ),
+  ],
+);
+
+let tests = [member_tests, bound_names_tests, parts_tests, of_exp_tests];
