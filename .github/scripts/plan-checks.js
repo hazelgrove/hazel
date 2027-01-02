@@ -1,6 +1,6 @@
-// Decides which of checks.yml's jobs and coverage.yml's ci.yml's `Plan checks`
-// job runs on a commit, and whether coverage-pr.yml runs Coverage. Each check runs once per commit: one whose latest verdict on this
-// commit is a pass is reused (reported as skipped) rather than run again.
+// Decides which PR heads get CI and a preview, which checks CI runs,
+// and whether coverage-pr.yml runs Coverage. Each check runs once per commit:
+// a pass as the latest verdict on this commit is reused (reported as skipped).
 //
 // The rules, each covered by plan-checks.test.js:
 //
@@ -19,13 +19,14 @@
 // - If the check runs cannot be listed, every wanted check runs.
 //
 // `Full tests` is wanted only when `wantFull` is set (the merge queue and dev),
-// and `Coverage` only when `wantCoverage` is: a push to dev, or to a branch with
+// and `Coverage` only when `wantCoverage` is: CI on dev, or on a branch with
 // an open pull request into dev (assumed if that cannot be looked up).
 //
 // A pull request can be opened after its last push, which then ran without
-// Coverage. So coverage-pr.yml asks here when one is opened or reopened, or its
-// base becomes dev; no other check runs then. Coverage runs unless the commit
-// has a Coverage run already. Opened within seconds of the push, it may get two:
+// Coverage. On open or reopen, coverage-pr.yml fills that gap for ordinary
+// branches. CI covers working branches. After a change of base to dev, both
+// wait for the next push. The gap only needs filling if the commit
+// has no Coverage run yet. Opened within seconds of the push, it may get two:
 // the push's run then finds the pull request too, and one more costs less than
 // waiting for it. Not for forks, whose checks are fork-ci.yml's.
 //
@@ -33,6 +34,39 @@
 // to call coverage.yml.
 
 'use strict';
+
+// Static checks compare these with both push filters. Only * (within one
+// component) and ** (across slashes) are used as wildcards.
+const WORKING_BRANCHES = ['finish/**', '**.partial-*', 'mm/suggested/**', 'tyvars*', 'small-merge-*'];
+
+function isWorkingBranch(ref) {
+  if (!ref || ref.startsWith('gh-readonly-queue/')) return false;
+  return WORKING_BRANCHES.some((pattern) => {
+    const re = pattern.replaceAll('.', '\\.').replace(/\*\*?/g, (s) => s === '**' ? '.*' : '[^/]*');
+    return new RegExp(`^${re}$`).test(ref);
+  });
+}
+
+// CI and the preview each check the PR when their job starts. An old event
+// may now refer to a closed PR or a branch name reused for another commit.
+async function currentWorkingPR({ github, context }) {
+  const { head, number } = context.payload.pull_request;
+  const { owner, repo } = context.repo;
+  if (head.repo?.full_name !== `${owner}/${repo}` || !isWorkingBranch(head.ref)) return;
+  const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+  if (pr.state !== 'open' || pr.head.repo?.full_name !== head.repo.full_name) return;
+  if (pr.head.ref === head.ref && pr.head.sha === head.sha) return pr;
+}
+
+// Deploy publishes under the branch name, not refs/pull/<number>/merge.
+async function dispatchPreview({ github, context }) {
+  const pr = await currentWorkingPR({ github, context });
+  if (pr) {
+    await github.rest.actions.createWorkflowDispatch({
+      ...context.repo, workflow_id: 'deploy.yml', ref: pr.head.ref,
+    });
+  }
+}
 
 const COVERAGE = 'checks / Coverage';
 
@@ -102,7 +136,7 @@ function planChecks({ wantFull, wantCoverage, attempt, checkRuns }) {
   return { outputs, log };
 }
 
-// Is this a push to dev, or to a branch with an open pull request into dev?
+// Is CI running on dev, or on a branch with an open pull request into dev?
 async function wantsCoverage({ github, context, core }) {
   if (context.eventName !== 'push' || !context.ref.startsWith('refs/heads/')) return false;
   const branch = context.ref.slice('refs/heads/'.length);
@@ -126,13 +160,14 @@ async function wantsCoverage({ github, context, core }) {
 
 // Should the pull request event at hand run Coverage?
 async function prWantsCoverage({ github, context, core, attempt }) {
-  const { action, changes, pull_request: pr } = context.payload;
-  const cameIntoDev =
-    action === 'opened' || action === 'reopened' || (action === 'edited' && Boolean(changes?.base));
+  const { action, pull_request: pr } = context.payload;
+  const opened = action === 'opened' || action === 'reopened';
   const { owner, repo } = context.repo;
-  if (!cameIntoDev || pr.base.ref !== 'dev' || pr.head.repo?.full_name !== `${owner}/${repo}`) {
+  if (!opened || pr.base.ref !== 'dev' || pr.head.repo?.full_name !== `${owner}/${repo}`) {
     return false;
   }
+  // CI covers working branches on both events.
+  if (isWorkingBranch(pr.head.ref)) return false;
   const sha = pr.head.sha;
   // A branch from before coverage.yml cannot run it, and its pushes measure
   // coverage in Fast checks.
@@ -174,37 +209,42 @@ async function prWantsCoverage({ github, context, core, attempt }) {
   }
 }
 
-// Entry point for actions/github-script:
-//   await require('./.github/scripts/plan-checks.js').run({ github, context, core })
+// coverage-pr.yml only fills gaps left by CI.
+async function runCoverage({ github, context, core, env = process.env }) {
+  const attempt = Number(env.GITHUB_RUN_ATTEMPT || '1');
+  const wanted = await prWantsCoverage({ github, context, core, attempt });
+  core.setOutput('run-coverage', String(wanted));
+}
+
+// ci.yml checks the head commit, even though context.sha on a PR is the merge.
 async function run({ github, context, core, env = process.env }) {
   const attempt = Number(env.GITHUB_RUN_ATTEMPT || '1');
-  if (context.eventName === 'pull_request') {
-    const wanted = await prWantsCoverage({ github, context, core, attempt });
-    const outputs = { 'run-coverage': String(wanted) };
-    core.setOutput('run-coverage', outputs['run-coverage']);
-    return outputs;
-  }
+  const isPR = context.eventName === 'pull_request';
+  const pr = isPR && await currentWorkingPR({ github, context });
+  if (isPR && !pr) return;
+  const sha = pr ? pr.head.sha : context.sha;
   const wantFull = env.WANT_FULL === 'true';
-  const wantCoverage = await wantsCoverage({ github, context, core });
+  const wantCoverage = pr ? pr.base.ref === 'dev' : await wantsCoverage({ github, context, core });
   let checkRuns = null;
   if (attempt <= 1) {
     try {
       checkRuns = await github.paginate(github.rest.checks.listForRef, {
         ...context.repo,
-        ref: context.sha,
+        ref: sha,
         filter: 'all',
         per_page: 100,
       });
     } catch (err) {
       core.warning(
-        `Could not list check runs for ${context.sha} (${err.status || '?'} ${err.message}); running every wanted check.`
+        `Could not list check runs for ${sha} (${err.status || '?'} ${err.message}); running every wanted check.`
       );
     }
   }
   const { outputs, log } = planChecks({ wantFull, wantCoverage, attempt, checkRuns });
+  if (pr) outputs.working = 'true';
   for (const line of log) core.info(line);
   for (const [k, v] of Object.entries(outputs)) core.setOutput(k, v);
   return outputs;
 }
 
-module.exports = { CHECKS, latestVerdicts, planChecks, run };
+module.exports = { CHECKS, latestVerdicts, planChecks, run, runCoverage, WORKING_BRANCHES, dispatchPreview };

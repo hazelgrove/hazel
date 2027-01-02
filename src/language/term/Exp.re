@@ -748,7 +748,35 @@ let (replace_all_ids, replace_all_ids_typ) = {
   let fresh_mod = (continue, item: Mod.t) =>
     switch (item.term) {
     | ModVal(_) => at_place(continue, item)
-    | _ => f(continue, item)
+    | ModType({ term: Var(_), _ } as binder, _) =>
+      /* A type member's label stays literal. Its uses in annotations
+         still refer to the place where that label was declared. */
+      let copied = f(continue, item);
+      switch (copied.term) {
+      | ModType(_, def) => {
+          ...copied,
+          term: ModType(at_place(Fn.id, binder), def),
+        }
+      /* Refreshing annotations preserves the outer constructor, so a
+         copy of a ModType cannot be any other kind of item. */
+      | _ => assert(false)
+      };
+    | ModType(
+        {
+          term:
+            Invalid(_) | EmptyHole | MultiHole(_) | Param(_) | Tuple(_) |
+            Parens(_),
+          _,
+        },
+        _,
+      )
+    | ModLet(_)
+    | ModExp(_)
+    | ModuleMod(_)
+    | ModRenamed(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => f(continue, item)
     };
   let fresh_item = (continue, item: Sig.t) =>
     Sig.is_hole(item) ? at_place(continue, item) : f(continue, item);
@@ -799,7 +827,9 @@ let (replace_all_ids, replace_all_ids_typ) = {
       | _ => assert(false)
       },
     ty =>
-      switch (freshen(~f_typ=TypWalk.once(f), ~f_mod=f, ~f_sig=f, Typ(ty))) {
+      switch (
+        freshen(~f_typ=TypWalk.once(f), ~f_mod=fresh_mod, ~f_sig=f, Typ(ty))
+      ) {
       | Typ(ty) => ty
       /* map_program rewrites children and ids within the supplied Typ tag. */
       | _ => assert(false)

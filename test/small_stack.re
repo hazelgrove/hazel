@@ -801,7 +801,7 @@ let depth = () => {
       e => F.Exp.tuple([e, F.Exp.int(1)]),
       F.Exp.int(0),
     );
-  let pending = calculate(~queue_worker=Some(_ => ()), request, short);
+  let pending = calculate(~queue_worker=Some(_ => 1), request, short);
   let reply =
     Web.EvalResult.Update.update(
       ~settings=Web.Settings.Model.init,

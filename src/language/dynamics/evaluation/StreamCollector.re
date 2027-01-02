@@ -38,10 +38,7 @@ let rec collect_stream_state_for =
     | None =>
       let (req_state, rule) =
         CollectStreamTransition.transition(
-          (~in_closure=?, _env, child) => {
-            ignore(in_closure);
-            (next(child), Indet);
-          },
+          (_env, child) => (next(child), Indet),
           ~mode=`Environment,
           ~targets=Sample.no_targets,
           Builtins.env_init,
