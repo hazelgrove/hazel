@@ -77,10 +77,10 @@ let draw =
                 Int.to_string(pair.agree)
                 ++ (
                   switch (pair.noun, pair.agree) {
-                  | ("member", 1) => " member agrees"
-                  | ("member", _) => " members agree"
-                  | (_, 1) => " entry agrees"
-                  | _ => " entries agree"
+                  | (Member, 1) => " member agrees"
+                  | (Member, _) => " members agree"
+                  | (Entry, 1) => " entry agrees"
+                  | (Entry, _) => " entries agree"
                   }
                 ),
               ),

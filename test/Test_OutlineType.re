@@ -109,6 +109,7 @@ let printed_forms = () =>
   List.iter(
     [
       "{ let x : (Int, String); module N : {type A; let y : A} }",
+      "{ let (x : Int) }",
       "(_ = String)",
       "(Int -> Bool) -> String",
       "Int -> Bool -> Int",
@@ -255,6 +256,26 @@ let name_in_a_row = () => {
     true,
     present(draw(entry.id, ty), ".with-definition"),
   );
+  Test_ProbeDrawer.click_fold(draw(entry.id, ty), "");
+  check(
+    bool,
+    "collapsing definition closes it",
+    false,
+    present(draw(entry.id, ty), ".with-definition"),
+  );
+  H.User_actions.click_on(
+    H.select_first_exn(draw(entry.id, ty), ~selector=".definition-name"),
+    ~extra_event_fields=[
+      ("stopPropagation", nothing),
+      ("preventDefault", nothing),
+    ],
+  );
+  check(
+    bool,
+    "definition reopened",
+    true,
+    present(draw(entry.id, ty), ".with-definition"),
+  );
   check(
     bool,
     "another binding",
@@ -290,6 +311,12 @@ let sibling_definition = () => {
       typ;
   let known = member("");
   let hidden = member(": {type T; let size : T -> Int}");
+  let nested_hidden =
+    Test_ContextInspector.value_entry(
+      "module M : {type T = Int; module N : {type T; let size : T -> Int}} = {type T = Int; module N = {type T = String; let size(x : T) = 1}} in M",
+      "M",
+    ).
+      typ;
   let count = (width, typ) => {
     let globals = Test_ContextInspector.globals;
     Web.CodeViewable.view_typ(
@@ -313,6 +340,12 @@ let sibling_definition = () => {
         count(width, known) > 0,
       );
       check(int, "a hidden type has no body", 0, count(width, hidden));
+      check(
+        int,
+        "a nested hidden type shadows an outer manifest member",
+        0,
+        count(width, nested_hidden),
+      );
     },
   );
 };
@@ -374,15 +407,332 @@ let projector_page = () => {
   check(list(string), "same page", page, read());
 };
 
+/* A single-line closed signature with sibling references still keeps
+   ~against dynamic highlights and ~together disambiguation. */
+let single_line_signature_keeps_diff = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let sig_of = src => Test_ContextInspector.value_entry(src, "M").typ;
+  let typ = sig_of("module M = { type T = Int; let x : T = 1 } in M");
+  let against = sig_of("module M = { type T = Int; let x : ? = 1 } in M");
+  let view =
+    Web.CodeViewable.view_typ(
+      ~globals=Test_ContextInspector.globals,
+      ~ctx=Ctx.empty,
+      ~settings,
+      ~outline=Probe(Id.mk()),
+      ~against,
+      typ,
+    )
+    |> H.unsafe_convert_exn;
+  check(
+    bool,
+    "dynamic highlight kept on single-line signature",
+    true,
+    !List.is_empty(H.select(view, ~selector=".dynamic")),
+  );
+};
+
+let parenthesized_sig_item = () =>
+  check(
+    bool,
+    "{ let (x : Int) }",
+    true,
+    outline_reads_back(read("{ let (x : Int) }")),
+  );
+
+let sum_bad_entry_and_large_operands = () => {
+  let int_ = Typ.fresh(Atom(Int));
+  let bool_ = Typ.fresh(Atom(Bool));
+  let bad_sum =
+    Typ.fresh(
+      Sum([
+        ConstructorMap.BadEntry(Typ.fresh(Arrow(int_, bool_))),
+        ConstructorMap.Variant("A", ConstructorMap.empty_variant_ann, None),
+      ]),
+    );
+  check(bool, "BadEntry arrow in sum", true, outline_reads_back(bad_sum));
+  let big = signature(20);
+  let big_arrow = Typ.fresh(Arrow(big, int_));
+  let big_sum =
+    Typ.fresh(
+      Sum([
+        ConstructorMap.Variant(
+          "A",
+          ConstructorMap.empty_variant_ann,
+          Some(big),
+        ),
+      ]),
+    );
+  let big_poly =
+    Typ.fresh(Poly(TPat.fresh(Var(TyVar.of_written("a"))), big));
+  List.iter(
+    [
+      ("large arrow arg", Typ.fresh(Arrow(big_arrow, bool_))),
+      ("large sum arg", Typ.fresh(Arrow(big_sum, bool_))),
+      (
+        "large poly entry",
+        Typ.fresh(Prod([Unlabeled(big_poly), Unlabeled(int_)])),
+      ),
+    ],
+    ~f=((label, ty)) =>
+    check(bool, label, true, outline_reads_back(ty))
+  );
+};
+
+let uncovered_outline_paths = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  module Js = Js_of_ocaml.Js;
+  /* Singular vs plural count_note */
+  check(
+    string,
+    "singular count_note",
+    "1 more member",
+    count_note(1, "member"),
+  );
+  check(
+    string,
+    "plural count_note",
+    "2 more members",
+    count_note(2, "member"),
+  );
+
+  /* Naming.in_signature with non-alias type pattern (`type ? = Int`) */
+  check(
+    bool,
+    "signature with hole type binder",
+    true,
+    outline_reads_back(read("{ type ? = Int }")),
+  );
+
+  /* ErrorPrint.definition_context leaves ctx unchanged when Rec binder does not match */
+  let non_matching_mark: Mark.t =
+    ModuleTypeMemberMismatch({
+      name: "Other",
+      expected: Typ.fresh(Atom(Int)),
+      actual: Typ.fresh(Rec(TPat.fresh(EmptyHole), Typ.fresh(Atom(Int)))),
+    });
+  check(
+    bool,
+    "definition_context ignores non-matching Rec binder",
+    true,
+    phys_equal(
+      ErrorPrint.definition_context(Ctx.empty, non_matching_mark),
+      Ctx.empty,
+    ),
+  );
+
+  /* Module path M.T: Naming.definition, names_in_row, keyboard & pointer events */
+  let src = "module M = { type T = Int } in let x : M.T = 1 in x";
+  let statics_map =
+    Test_Statics_Prelude.statics(Test_ContextInspector.parse_exp(src));
+  let info =
+    Id.Map.fold(statics_map, ~init=None, ~f=(~key as _, ~data, found) =>
+      switch (data) {
+      | InfoExp({ user_term: { term: Var("x"), _ }, _ }) => Some(data)
+      | _ => found
+      }
+    )
+    |> Option.value_exn;
+  let ctx = Info.ctx_of(info);
+  let ty = (Ctx.lookup_var(ctx, "x") |> Option.value_exn).typ;
+  let named_ty = Naming.called_applied(ctx, ty);
+  let def_text =
+    Naming.definition(ctx, named_ty)
+    |> Option.value_exn
+    |> Lazy.force
+    |> print;
+  check(string, "module path definition resolves", "Int", def_text);
+
+  let jumped = ref(0);
+  let redraws = ref(0);
+  let globals = {
+    ...Test_ContextInspector.globals,
+    inject_global: action =>
+      switch (action) {
+      | Redraw =>
+        incr(redraws);
+        Ui_effect.Ignore;
+      | JumpToTileInActiveEditor(_) =>
+        incr(jumped);
+        Ui_effect.Ignore;
+      | _ => fail("unexpected global action")
+      },
+  };
+  let ctx_id = Id.mk();
+  let draw_path = () =>
+    Web.CodeViewable.view_linked_typ(
+      ~globals,
+      ~ctx,
+      ~outline=Context(ctx_id),
+      ty,
+    )
+    |> H.unsafe_convert_exn;
+  let view = draw_path();
+  let def_btn = H.select_first_exn(view, ~selector=".definition-name");
+  let jump_btn = H.select_first_exn(view, ~selector=".binding-link");
+
+  /* Pointer button filtering and dblclick stop on .definition-name */
+  let check_stop = (node, event_name, button, expected) => {
+    let stopped = ref(false);
+    H.trigger(
+      node,
+      ~event_name,
+      ~extra_fields=[
+        ("button", Js.Unsafe.inject(button)),
+        (
+          "stopPropagation",
+          Js.Unsafe.inject(Js.wrap_callback(() => stopped := true)),
+        ),
+      ],
+    );
+    check(
+      bool,
+      Printf.sprintf("%s button %d stopPropagation", event_name, button),
+      expected,
+      stopped^,
+    );
+  };
+  check_stop(def_btn, "onpointerdown", 0, true);
+  check_stop(def_btn, "onpointerdown", 2, false);
+  check_stop(def_btn, "ondblclick", 0, true);
+
+  /* Keyboard Enter/Space toggles definition; other keys ignored */
+  let key_event = (node, key_name) => {
+    let prevented = ref(false);
+    let stopped = ref(false);
+    H.trigger(
+      node,
+      ~event_name="onkeydown",
+      ~extra_fields=[
+        ("key", Js.Unsafe.inject(Js.string(key_name))),
+        ("code", Js.Unsafe.inject(Js.string(""))),
+        ("shiftKey", Js.Unsafe.inject(Js._false)),
+        ("ctrlKey", Js.Unsafe.inject(Js._false)),
+        ("metaKey", Js.Unsafe.inject(Js._false)),
+        ("altKey", Js.Unsafe.inject(Js._false)),
+        (
+          "preventDefault",
+          Js.Unsafe.inject(Js.wrap_callback(() => prevented := true)),
+        ),
+        (
+          "stopPropagation",
+          Js.Unsafe.inject(Js.wrap_callback(() => stopped := true)),
+        ),
+      ],
+    );
+    (prevented^, stopped^);
+  };
+  let (p_ignored, _) = key_event(def_btn, "a");
+  check(bool, "non-activation key ignored", false, p_ignored);
+  let (p_open, _) = key_event(def_btn, "Enter");
+  check(bool, "Enter opens definition", true, p_open);
+  check(
+    bool,
+    "definition shown after Enter",
+    true,
+    !List.is_empty(H.select(draw_path(), ~selector=".with-definition")),
+  );
+  let def_btn_open =
+    H.select_first_exn(draw_path(), ~selector=".definition-name");
+  let (p_close, _) = key_event(def_btn_open, " ");
+  check(bool, "Space closes definition", true, p_close);
+  check(
+    bool,
+    "definition hidden after Space",
+    false,
+    !List.is_empty(H.select(draw_path(), ~selector=".with-definition")),
+  );
+
+  /* Keyboard Enter on .definition-jump jumps to binding; other key ignored */
+  let (p_j_ignored, _) = key_event(jump_btn, "Escape");
+  check(bool, "non-Enter jump key ignored", false, p_j_ignored);
+  check(int, "no jump on Escape", 0, jumped^);
+  let (p_j_enter, _) = key_event(jump_btn, "Enter");
+  check(bool, "Enter on jump link prevents default", true, p_j_enter);
+  check(int, "Enter on jump link dispatches jump", 1, jumped^);
+
+  /* ValueOutlineView Reference row, More row, and Pretty row (view_seg) */
+  let age_entry =
+    Test_ContextInspector.alias_entry("type Age = Int in 1", "Age");
+  let age_ctx = Ctx.of_entries([TVarEntry(age_entry)]);
+  let age_ref = Typ.fresh(Var(age_entry.name));
+  let sig_ty =
+    Typ.fresh(
+      Sig(
+        Open([
+          Sig.val_item("a", age_ref),
+          Sig.val_item("b", age_ref),
+          Sig.val_item("c", age_ref),
+          Sig.val_item("d", age_ref),
+        ]),
+      ),
+    );
+  let sig_view =
+    Web.CodeViewable.view_typ(
+      ~globals,
+      ~ctx=age_ctx,
+      ~settings,
+      ~outline=Panel("cov-ref", 16, 4),
+      sig_ty,
+    )
+    |> H.unsafe_convert_exn;
+  check(
+    bool,
+    "Reference row renders definition-name head",
+    true,
+    !
+      List.is_empty(
+        H.select(sig_view, ~selector=".fold-head.definition-name"),
+      ),
+  );
+  check(
+    bool,
+    "More row rendered when signature exceeds page",
+    true,
+    !List.is_empty(H.select(sig_view, ~selector=".more")),
+  );
+
+  /* Long atomic type triggers Pretty row and CodeViewable's view_seg */
+  let long_atom =
+    Typ.fresh(Var(TyVar.of_written("VeryLongUnboundTypeIdentifierName")));
+  let pretty_view =
+    Web.CodeViewable.view_typ(
+      ~globals,
+      ~ctx=Ctx.empty,
+      ~settings,
+      ~outline=Panel("cov-pretty", 8, 4),
+      long_atom,
+    )
+    |> H.unsafe_convert_exn;
+  check(
+    bool,
+    "Pretty row renders via view_seg",
+    true,
+    !List.is_empty(H.select(pretty_view, ~selector=".fold-pretty")),
+  );
+};
+
 let tests = (
   "OutlineType",
   [
+    test_case("uncovered_outline_paths", `Quick, uncovered_outline_paths),
+    test_case(
+      "sum_bad_entry_and_large_operands",
+      `Quick,
+      sum_bad_entry_and_large_operands,
+    ),
+    test_case("parenthesized_sig_item", `Quick, parenthesized_sig_item),
+    test_case(
+      "single_line_signature_keeps_diff",
+      `Quick,
+      single_line_signature_keeps_diff,
+    ),
     test_case("projector_page", `Quick, projector_page),
     test_case("sibling_definition", `Quick, sibling_definition),
     test_case("name_in_a_row", `Quick, name_in_a_row),
     test_case("declaration_name", `Quick, declaration_name),
     test_case("one_definition", `Quick, one_definition),
-    test_case("printed_forms", `Slow, printed_forms),
+    test_case("printed_forms", `Quick, printed_forms),
     test_case("one_screen", `Quick, one_screen),
   ]
   @ QuickAndSlow.law(

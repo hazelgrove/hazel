@@ -316,10 +316,327 @@ let fold_and_measure = () => {
   height(5);
 };
 
+/* Folding a non-table text sample in a Many-mode rich drawer persists. */
+let fold_beside_table_in_many_mode = () => {
+  module Js = Js_of_ocaml.Js;
+  let inner =
+    G.module_([Mod.fresh(ModVal("x", G.string(String.make(88, 'x'))))]);
+  let m = G.module_([Mod.fresh(ModVal("N", inner))]);
+  let info = probe([table(1), m]);
+  let model = model_of("table");
+  in_window(
+    Many,
+    () => {
+      let click = key => {
+        let nothing = Js.Unsafe.inject(Js.wrap_callback(() => ()));
+        drawer(info, model)
+        |> H.select_first_exn(
+             ~selector=".disclosure[data-fold-head='" ++ key ++ "']",
+           )
+        |> H.trigger(
+             ~event_name="onclick",
+             ~extra_fields=[
+               (
+                 "currentTarget",
+                 Js.Unsafe.inject(
+                   Js.Unsafe.obj([|
+                     (
+                       "closest",
+                       Js.Unsafe.inject(Js.wrap_callback(_ => Js.null)),
+                     ),
+                   |]),
+                 ),
+               ),
+               ("altKey", Js.Unsafe.inject(Js._false)),
+               ("metaKey", Js.Unsafe.inject(Js._false)),
+               ("shiftKey", Js.Unsafe.inject(Js._false)),
+               ("ctrlKey", Js.Unsafe.inject(Js._false)),
+               ("stopPropagation", nothing),
+               ("preventDefault", nothing),
+             ],
+           );
+      };
+      let height = (name, ~reserved, ~drawn) => {
+        check(int, name ++ " reserved", reserved, drawer_rows(info, model));
+        check(
+          int,
+          name ++ " drawn",
+          drawn,
+          count(drawer(info, model), ".fold-row"),
+        );
+      };
+      height("all open", ~reserved=5, ~drawn=5);
+      click("0");
+      height("nested folded", ~reserved=3, ~drawn=3);
+      click("");
+      height("root folded", ~reserved=2, ~drawn=1);
+      click("");
+      height("root open again", ~reserved=3, ~drawn=3);
+      click("0");
+      height("nested open again", ~reserved=5, ~drawn=5);
+    },
+  );
+};
+
+/* Keyboard activation, pagination (.more), pointer guards and refocus. */
+let outline_keyboard_pagination_and_refocus = () => {
+  module Js = Js_of_ocaml.Js;
+  let items =
+    List.init(25, ~f=i =>
+      Mod.fresh(ModVal("m" ++ Int.to_string(i), G.int(i)))
+    );
+  let info = probe([G.module_(items)]);
+  let model = plain |> update(info, SetDrawerMode(true));
+  let focused = ref(None);
+  let frames = ref([]);
+  let make_root = (~has_more) => {
+    let mk_target = tag =>
+      Js.some(
+        Js.Unsafe.obj([|
+          (
+            "focus",
+            Js.Unsafe.inject(Js.wrap_callback(_ => focused := Some(tag))),
+          ),
+        |]),
+      );
+    let query = selector => {
+      let s = Js.to_string(selector);
+      if (has_more && String.is_prefix(s, ~prefix=".more")) {
+        mk_target("more");
+      } else if (String.is_prefix(s, ~prefix=".disclosure")) {
+        mk_target("disclosure");
+      } else {
+        Js.null;
+      };
+    };
+    Js.Unsafe.obj([|
+      ("querySelector", Js.Unsafe.inject(Js.wrap_callback(query))),
+    |]);
+  };
+  let flush_frames = () => {
+    while (!List.is_empty(frames^)) {
+      let todo = List.rev(frames^);
+      frames := [];
+      List.iter(todo, ~f=cb => ignore(Js.Unsafe.fun_call(cb, [||])));
+    };
+  };
+  let with_raf = f =>
+    FakePage.with_props(
+      FakePage.window,
+      [
+        (
+          "requestAnimationFrame",
+          Js.Unsafe.inject(
+            Js.wrap_callback(cb => frames := [cb, ...frames^]),
+          ),
+        ),
+      ],
+      f,
+    );
+  let target_in = root =>
+    Js.Unsafe.obj([|
+      ("closest", Js.Unsafe.inject(Js.wrap_callback(_ => Js.some(root)))),
+    |]);
+  let nothing = Js.Unsafe.inject(Js.wrap_callback(() => ()));
+  let key_evt = (~shift=false, ~root, key) => [
+    ("key", Js.Unsafe.inject(Js.string(key))),
+    ("code", Js.Unsafe.inject(Js.string(key))),
+    ("currentTarget", Js.Unsafe.inject(target_in(root))),
+    ("altKey", Js.Unsafe.inject(Js._false)),
+    ("metaKey", Js.Unsafe.inject(Js._false)),
+    ("shiftKey", Js.Unsafe.inject(Js.bool(shift))),
+    ("ctrlKey", Js.Unsafe.inject(Js._false)),
+    ("stopPropagation", nothing),
+    ("preventDefault", nothing),
+  ];
+  let more_node = () =>
+    drawer(info, model) |> H.select_first_exn(~selector=".more");
+  check(
+    option(string),
+    "initial more aria-label",
+    Some("13 more members"),
+    attribute(more_node(), "aria-label"),
+  );
+  /* Pointerdown stops propagation for bare primary button and ignores Shift. */
+  let stopped = ref(false);
+  let record_stop = Js.Unsafe.inject(Js.wrap_callback(() => stopped := true));
+  let fire_pointerdown = (~shift, ~button) => {
+    stopped := false;
+    more_node()
+    |> H.trigger(
+         ~event_name="onpointerdown",
+         ~extra_fields=[
+           ("button", Js.Unsafe.inject(button)),
+           ("altKey", Js.Unsafe.inject(Js._false)),
+           ("metaKey", Js.Unsafe.inject(Js._false)),
+           ("shiftKey", Js.Unsafe.inject(Js.bool(shift))),
+           ("ctrlKey", Js.Unsafe.inject(Js._false)),
+           ("stopPropagation", record_stop),
+         ],
+       );
+    stopped^;
+  };
+  check(
+    bool,
+    "bare primary pointerdown stops propagation",
+    true,
+    fire_pointerdown(~shift=false, ~button=0),
+  );
+  check(
+    bool,
+    "Shift pointerdown passes through for resize",
+    false,
+    fire_pointerdown(~shift=true, ~button=0),
+  );
+  stopped := false;
+  more_node()
+  |> H.trigger(
+       ~event_name="ondblclick",
+       ~extra_fields=[("stopPropagation", record_stop)],
+     );
+  check(bool, "double click stops propagation", true, stopped^);
+  with_raf(() => {
+    /* Non-activation and modified keys do nothing. */
+    let root_more = make_root(~has_more=true);
+    more_node()
+    |> H.trigger(
+         ~event_name="onkeydown",
+         ~extra_fields=key_evt(~shift=true, ~root=root_more, "Enter"),
+       );
+    check(
+      int,
+      "Shift+Enter ignored",
+      15,
+      count(drawer(info, model), ".fold-row"),
+    );
+    more_node()
+    |> H.trigger(
+         ~event_name="onkeydown",
+         ~extra_fields=key_evt(~root=root_more, "a"),
+       );
+    check(
+      int,
+      "other key ignored",
+      15,
+      count(drawer(info, model), ".fold-row"),
+    );
+    /* Enter opens the second page (24 items + 1 remaining) and keeps focus on .more. */
+    more_node()
+    |> H.trigger(
+         ~event_name="onkeydown",
+         ~extra_fields=key_evt(~root=root_more, "Enter"),
+       );
+    flush_frames();
+    check(
+      option(string),
+      "refocus stays on .more while pages remain",
+      Some("more"),
+      focused^,
+    );
+    check(
+      option(string),
+      "second page aria-label",
+      Some("1 more member"),
+      attribute(more_node(), "aria-label"),
+    );
+    /* Space opens the final page; .more disappears so refocus returns to .disclosure. */
+    focused := None;
+    let root_done = make_root(~has_more=false);
+    more_node()
+    |> H.trigger(
+         ~event_name="onkeydown",
+         ~extra_fields=key_evt(~root=root_done, " "),
+       );
+    flush_frames();
+    check(
+      option(string),
+      "refocus returns to parent .disclosure when last .more vanishes",
+      Some("disclosure"),
+      focused^,
+    );
+    check(int, "no .more left", 0, count(drawer(info, model), ".more"));
+    check(
+      int,
+      "all 25 members plus opener and closer",
+      27,
+      count(drawer(info, model), ".fold-row"),
+    );
+  });
+};
+
+/* Multi-line leaves draw through .fold-pretty and fold/unfold via keyboard. */
+let outline_pretty_leaf_in_drawer = () => {
+  module Js = Js_of_ocaml.Js;
+  let long_fn =
+    G.fn(
+      IdTagged.FreshGrammar.Pat.var("x"),
+      G.if_(
+        G.var("x"),
+        G.string(String.make(40, 'a')),
+        G.string(String.make(40, 'b')),
+      ),
+      None,
+      None,
+    );
+  let info = probe([long_fn]);
+  let model = plain |> update(info, SetDrawerMode(true));
+  let d = drawer(info, model);
+  check(int, "renders .fold-pretty", 1, count(d, ".fold-pretty"));
+  let head = H.select_first_exn(d, ~selector=".disclosure");
+  check(
+    option(string),
+    "empty-label fold head aria-label",
+    Some("Collapse this entry"),
+    attribute(head, "aria-label"),
+  );
+  let nothing = Js.Unsafe.inject(Js.wrap_callback(() => ()));
+  let no_root =
+    Js.Unsafe.obj([|
+      ("closest", Js.Unsafe.inject(Js.wrap_callback(_ => Js.null))),
+    |]);
+  head
+  |> H.trigger(
+       ~event_name="onkeydown",
+       ~extra_fields=[
+         ("key", Js.Unsafe.inject(Js.string(" "))),
+         ("code", Js.Unsafe.inject(Js.string("Space"))),
+         ("currentTarget", Js.Unsafe.inject(no_root)),
+         ("altKey", Js.Unsafe.inject(Js._false)),
+         ("metaKey", Js.Unsafe.inject(Js._false)),
+         ("shiftKey", Js.Unsafe.inject(Js._false)),
+         ("ctrlKey", Js.Unsafe.inject(Js._false)),
+         ("stopPropagation", nothing),
+         ("preventDefault", nothing),
+       ],
+     );
+  check(int, "folded to 1 row", 1, drawer_rows(info, model));
+  check(
+    int,
+    "no .fold-pretty when folded",
+    0,
+    count(drawer(info, model), ".fold-pretty"),
+  );
+};
+
 let tests = (
   "ProbeDrawer",
   [
     test_case("fold_and_measure", `Quick, fold_and_measure),
+    test_case(
+      "fold_beside_table_in_many_mode",
+      `Quick,
+      fold_beside_table_in_many_mode,
+    ),
+    test_case(
+      "outline_keyboard_pagination_and_refocus",
+      `Quick,
+      outline_keyboard_pagination_and_refocus,
+    ),
+    test_case(
+      "outline_pretty_leaf_in_drawer",
+      `Quick,
+      outline_pretty_leaf_in_drawer,
+    ),
     test_case(
       "viewing even a short table opens the drawer, and again hides it",
       `Quick,

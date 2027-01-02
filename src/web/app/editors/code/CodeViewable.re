@@ -150,7 +150,30 @@ let names_in_row = (ctx, typ) => {
     | Var(_) => remember(ctx, Typ.rep_id(head), t)
     | Path(Select(_, _, label))
     | ProdProjection(_, label) => remember(ctx, Label.rep_id(label), t)
-    | _ => ()
+    | Path(
+        Call(_, _) | Literal(_) | Instantiate(_, _) | Narrow(_, _) |
+        Hidden(_) |
+        This,
+      )
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_, _)
+    | TypAbs(_, _)
+    | TypParamAp(_, _)
+    | TypTuple(_)
+    | Deferral
+    | Sum(_)
+    | Prod(_)
+    | Label(_)
+    | Parens(_)
+    | Projector(_, _)
+    | Rec(_, _)
+    | Poly(_, _)
+    | ProdExtension(_, _)
+    | Sig(_)
+    | TypeMember(_) => ()
     };
     switch (t.term) {
     | Sig(s) =>
@@ -158,7 +181,27 @@ let names_in_row = (ctx, typ) => {
         Option.iter(Sig.typ_of_item(item), ~f=visit(ctx))
       )
       |> ignore
-    | _ => List.iter(TypWalk.parts(t), ~f=visit(ctx))
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_, _)
+    | TypAbs(_, _)
+    | TypParamAp(_, _)
+    | TypTuple(_)
+    | Deferral
+    | Sum(_)
+    | Prod(_)
+    | Label(_)
+    | Parens(_)
+    | Projector(_, _)
+    | Rec(_, _)
+    | Poly(_, _)
+    | ProdProjection(_, _)
+    | ProdExtension(_, _)
+    | TypeMember(_)
+    | Path(_) => List.iter(TypWalk.parts(t), ~f=visit(ctx))
     };
   };
   visit(ctx, typ);
@@ -230,8 +273,7 @@ let view_typ_shown =
       Option.both(activate, Id.Map.find(names^, tile)),
       binding(tile),
     ) {
-    | (Some((activate, (ctx, ty))), Some({ attrs, after, _ }))
-        when List.is_empty(after) =>
+    | (Some((activate, (ctx, ty))), Some({ attrs, after, _ })) =>
       let jump =
         List.is_empty(attrs)
           ? []
@@ -247,7 +289,7 @@ let view_typ_shown =
           ];
       Some({
         Code.attrs: activate(ctx, ty),
-        after: [],
+        after,
         beside: jump,
       });
     | (Some((activate, (ctx, ty))), None) =>
@@ -310,15 +352,15 @@ let view_typ =
             },
           )
         );
+      let marked =
+        switch (outline) {
+        | Some(TypeOutlineView.Comparison(_, _, _, side, _)) => side.marks
+        | None
+        | Some(Bar | Context(_) | Probe(_) | Scope(_) | Panel(_)) => Id.Set.empty
+        };
       let inline = (~ctx=ctx, ~activate=?, ~part, ~together, ~against, ty) =>
         view_typ_shown(
-          ~marked=
-            switch (outline) {
-            | Some(TypeOutlineView.Comparison(_, _, _, side, _)) =>
-              side.marks
-            | Some(Bar | Context(_) | Probe(_) | Scope(_) | Panel(_))
-            | None => Id.Set.empty
-            },
+          ~marked,
           ~activate?,
           ~globals,
           ~settings,
@@ -341,7 +383,11 @@ let view_typ =
           let activate =
             switch ((place: TypeOutlineView.place)) {
             | Bar => None
-            | _ => Some(activate)
+            | Context(_)
+            | Probe(_)
+            | Scope(_)
+            | Panel(_)
+            | Comparison(_) => Some(activate)
             };
           phys_equal(ty, body)
             ? inline(~activate?, ~part, ~against, ~together, plain_typ)
@@ -364,18 +410,7 @@ let view_typ =
           ~view_seg=
             seg => {
               let classes = id =>
-                switch (place) {
-                | Comparison(_, _, _, side, _)
-                    when Id.Set.mem(side.marks, id) => [
-                    "mismatch-part",
-                  ]
-                | Bar
-                | Context(_)
-                | Probe(_)
-                | Scope(_)
-                | Panel(_)
-                | Comparison(_) => []
-                };
+                Id.Set.mem(marked, id) ? ["mismatch-part"] : [];
               view_segment(~classes, ~globals, seg);
             },
           body,

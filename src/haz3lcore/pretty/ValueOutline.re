@@ -45,7 +45,7 @@ type node('source) = {
   shape: shape('source),
 }
 and shape('source) =
-  | Leaf(int => Segment.t)
+  | Leaf(option(Lazy.t(Segment.t)), int => Segment.t)
   | Group(group('source))
 and group('source) = {
   /* An alias is a reference. Never infer a request to follow it from the
@@ -62,11 +62,11 @@ let from = (value, n) => {
   ...n,
   origin: Some(value),
 };
-let leaf = (~reveal=false, ~inline, pretty) => {
+let leaf = (~reveal=false, ~segment=?, ~inline, pretty) => {
   reveal,
   origin: None,
   inline,
-  shape: Leaf(pretty),
+  shape: Leaf(segment, pretty),
 };
 let group_by =
     (
@@ -121,6 +121,7 @@ let group =
 
 type body('source) =
   | Text(string, option('source))
+  | Segment(Segment.t)
   | Summary(string, string)
   | Reference(string, string, option('source))
   | Pretty(string, Segment.t, int)
@@ -143,7 +144,7 @@ let closing = (closer, suffix) =>
 let rec rows = (o: out('source)): int =>
   switch (o) {
   | Row(_, Pretty(_, _, r), _) => max(1, r)
-  | Row(_) => 1
+  | Row(_, Text(_) | Segment(_) | Summary(_) | Reference(_) | More(_), _) => 1
   | Block(b) =>
     List.fold_left(
       ~f=(acc, k) => acc + rows(k),
@@ -278,9 +279,13 @@ let layout = (~width, ~rows, ~fit_rows=?, ~folds, root) => {
       | Some(s) => row(Text(s, n.origin))
       | None => row(Summary(key, brief()))
       };
-    | Leaf(pretty) =>
+    | Leaf(segment, pretty) =>
       switch (flat(n, room)) {
-      | Some(s) => row(Text(s, n.origin))
+      | Some(s) =>
+        switch (segment) {
+        | Some(seg) => row(Segment(Lazy.force(seg)))
+        | None => row(Text(s, n.origin))
+        }
       | None
           when
             opened

@@ -503,7 +503,9 @@
   display: inline-block;
   vertical-align: top;
 }
-.with-definition > .fold-outline {
+/* The opened definition comes last. It is itself a .with-definition when a name
+   in it is opened too. */
+.with-definition > :is(.fold-outline, .with-definition):last-child {
   border-inline-start: 1px solid var(--border-soft);
   margin-inline-start: 1ch;
 }

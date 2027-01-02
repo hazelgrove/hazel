@@ -1102,10 +1102,14 @@ let paren_typ_beside =
 type operand =
   | Argument
   | Result
-  | Entry;
+  | Entry
+  | SumEntry;
 let group_operand = (~parenthesization, place, t: Typ.t) =>
+  /* Precedence helpers inspect [t] uniformly regardless of constructor; only
+     right-nested arrows are left unparenthesized on the right of `->`. */
   switch (place, t.term) {
   | (Entry, _) => paren_typ_at(~parenthesization, Precedence.comma, t)
+  | (SumEntry, _) => paren_typ_at(~parenthesization, Precedence.type_plus, t)
   | (Argument, _) =>
     paren_typ_beside(
       ~parenthesization,
@@ -1116,6 +1120,7 @@ let group_operand = (~parenthesization, place, t: Typ.t) =>
     )
   /* Of A -> B -> C, only C is asked whether it can end an arrow. */
   | (Result, Arrow(_)) => t
+  /* Any other type is checked by precedence at the right of an arrow. */
   | (Result, _) =>
     paren_typ_beside(
       ~parenthesization,
@@ -2330,7 +2335,8 @@ and parenthesize_typ =
           /* An entry that is no constructor is an operand of the `+` */
           | BadEntry(t) =>
             BadEntry(
-              parenthesize_typ(t) |> paren_typ_at(Precedence.type_plus),
+              parenthesize_typ(t)
+              |> group_operand(~parenthesization, SumEntry),
             ),
       ),
     )

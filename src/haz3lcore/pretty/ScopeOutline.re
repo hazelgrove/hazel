@@ -159,7 +159,8 @@ let bindings = rows => {
     | Block({ kids, _ }) => List.fold(kids, ~init=acc, ~f=loop)
     | Row(
         _,
-        Text(_, None) | Summary(_) | Reference(_) | Pretty(_) | More(_),
+        Text(_, None) | Segment(_) | Summary(_) | Reference(_) | Pretty(_) |
+        More(_),
         _,
       ) => acc
     };

@@ -125,9 +125,13 @@ let mk =
     };
     globals.inject_global(Redraw);
   };
-  let rec draw = (state, ctx, ty) => {
+  let rec draw = (~close=?, state, ctx, ty) => {
     let change = (key, choice) => {
-      state.folds = ValueOutline.change(state.folds, key, choice);
+      switch (close, key, choice) {
+      | (Some(close), "", ValueOutline.Open(false)) => close()
+      | (Some(_) | None, _, _) =>
+        state.folds = ValueOutline.change(state.folds, key, choice)
+      };
       redraw();
     };
     let activate = (ctx, name) => {
@@ -147,7 +151,17 @@ let mk =
         Attr.tabindex(0),
         Attr.create("aria-expanded", Bool.to_string(opened)),
         Attr.create("aria-description", "Show or hide this definition"),
-        Attr.on_pointerdown_js_of_ocaml(_ => Effect.Stop_propagation),
+        Attr.on_pointerdown_js_of_ocaml(evt =>
+          switch (Pointer.Event.button(evt)) {
+          | Right => Effect.Ignore
+          | Left
+          | MiddleWheel
+          | Back
+          | Forward
+          | Unknown(_) => Effect.Stop_propagation
+          }
+        ),
+        Attr.on_double_click_js_of_ocaml(_ => Effect.Stop_propagation),
         Attr.on_click(_ => toggle()),
         Attr.on_keydown_js_of_ocaml(evt =>
           switch (Key.mk(KeyDown, evt)) {
@@ -179,14 +193,22 @@ let mk =
           ~attrs=[Attr.classes(["code", "compact-type"])],
           [Node.text(s)],
         )
-      | _ => ValueOutlineView.mk(~change, ~view_inline, ~view_seg, layout)
+      | Row(
+          _,
+          Text(_, _) | Segment(_) | Reference(_, _, _) | Summary(_, _) |
+          Pretty(_, _, _) |
+          More(_, _, _, _),
+          _,
+        )
+      | Block(_) =>
+        ValueOutlineView.mk(~change, ~view_inline, ~view_seg, layout)
       };
     switch (state.selected) {
     | None => main
     | Some((ctx, name, below)) =>
       Node.div(
         ~attrs=[Attr.class_("with-definition")],
-        [main, draw(below, ctx, name)],
+        [main, draw(~close=() => state.selected = None, below, ctx, name)],
       )
     };
   };

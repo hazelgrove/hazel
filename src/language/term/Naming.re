@@ -358,6 +358,8 @@ let alias_body = (~id, ~name, ty) =>
              TPat.tyvar_of_utpat(binder),
              Some(name),
            ) => body
+  /* Only a matching recursive binder is unwrapped; every other type is
+     already its own body. */
   | _ => ty
   };
 
@@ -377,10 +379,14 @@ let recursive_name = (ctx, ty) =>
           IdTagged.IdTag.name: Typ.temp(Var(name)),
           args: [],
         })
-      | _ => None
+      | Some({ kind: Singleton(_) | Abstract | Called(_), _ })
+      | None => None
       }
     )
-  | _ => None
+  /* Only an unnamed Rec carries a declaration binder to recover; any other
+     form or already-named type has no binder name to supply here. */
+  | (Disagree(_) | Names([_, ..._]), _)
+  | (Names([]), _) => None
   };
 
 /* Stop at an abstract member. A recursive name in the body is still a
@@ -793,7 +799,8 @@ let called_here = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
 
 /* A signature already named for display, with its sibling references
    opened by Typ.members_as_written. A manifest declaration supplies the
-   definition that subsequent rows can open. Abstract members and values
+   definition that subsequent rows can open. An abstract member keeps the
+   name it is already shown by, so that later rows still mean it. Values
    bind exactly as they do when the type is read. */
 let in_signature = (ctx, items, ~f) =>
   List.folding_map(
@@ -808,7 +815,24 @@ let in_signature = (ctx, items, ~f) =>
             Typ.bind_named(ctx, ~name, head, Singleton(definition))
           | None => ctx
           }
-        | _ => Typ.bind_sig_item(ctx, item)
+        | SigType(tp, None) =>
+          switch (TPat.alias_head(tp)) {
+          | Some((name, head, params)) =>
+            Typ.bind_named(
+              ctx,
+              ~name,
+              ~typ_kind=Sig.hidden_kind(params),
+              head,
+              Abstract,
+            )
+          | None => ctx
+          }
+        | SigLet(_)
+        | SigModule(_)
+        | SigHole(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => Typ.bind_sig_item(ctx, item)
         };
       (next, f(ctx, item));
     },

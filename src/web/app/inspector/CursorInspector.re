@@ -2197,24 +2197,16 @@ let expanded_view =
   InspectorPanel.view(
     ~globals,
     ~details=
-      place =>
+      (~width, ~rows) =>
         switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
-        | None => [text("Whitespace or comment")]
+        | None => [text("Whitespace or Comment")]
         | Some(ci) =>
           let place =
-            switch ((place: TypeOutlineView.place)) {
-            | Panel(_, width, rows) =>
-              TypeOutlineView.Panel(
-                Id.to_string(Info.id_of(ci)),
-                width,
-                rows,
-              )
-            | Bar
-            | Context(_)
-            | Probe(_)
-            | Scope(_)
-            | Comparison(_) => place
-            };
+            TypeOutlineView.Panel(
+              Id.to_string(Info.id_of(ci)),
+              width,
+              rows,
+            );
           snd(inspector_contents(~place, ~globals, cursor, ci));
         },
     ~context=

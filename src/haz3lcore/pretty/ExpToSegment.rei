@@ -76,7 +76,8 @@ let parenthesize_pat:
 type operand =
   | Argument
   | Result
-  | Entry;
+  | Entry
+  | SumEntry;
 let group_operand:
   (~parenthesization: Settings.parenthesization, operand, Language.Typ.t) =>
   Language.Typ.t;
