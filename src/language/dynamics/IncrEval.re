@@ -653,7 +653,7 @@ let observes = (~select, dirty, probes: EvalInfo.probe_targets) =>
 let checked_descendants = (~dirty, ~dots, ~prev, ~root_id, ~root, cache) =>
   switch (dirty) {
   | [] => Some(copy_descendant_entries(~root_id, ~root, ~prev, cache))
-  | [_, ..._] =>
+  | [(first_name, _), ...more] =>
     let waiting = ref(dots);
     let without_dots = (continue, e: Exp.t): Exp.t =>
       switch (e.term) {
@@ -667,10 +667,9 @@ let checked_descendants = (~dirty, ~dots, ~prev, ~root_id, ~root, cache) =>
       };
     let rest = Exp.map_term(~f_exp=without_dots, root);
     let is_dirty_name =
-      switch (dirty) {
-      | [(name, _)] => String.equal(name)
-      | []
-      | [_, _, ..._] =>
+      switch (more) {
+      | [] => String.equal(first_name)
+      | [_, ..._] =>
         let names = String.Set.of_list(List.map(dirty, ~f=fst));
         Set.mem(names);
       };
