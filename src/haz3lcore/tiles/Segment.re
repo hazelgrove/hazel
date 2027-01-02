@@ -2895,19 +2895,22 @@ let rec binder_operand =
  * later one that is nothing by itself, takes back what `set_free` took from
  * between: with the `in`, the `=` in `le x = 1 in x` is a `let`'s. */
 let take_back = (~sort: Sort.t, seg: t): t => {
-  let owes = (t: Tile.t) =>
-    Tile.l_shard(t) > 1
-    && !
-         List.exists(
-           seg,
-           ~f=
-             fun
-             | Piece.Tile(t') =>
-               Id.equal(t'.id, t.id) && Tile.l_shard(t') < Tile.l_shard(t)
-             | Secondary(_)
-             | Grout(_)
-             | Projector(_) => false,
-         );
+  let has_earlier_shard = (t: Tile.t) =>
+    List.exists(
+      seg,
+      ~f=
+        fun
+        | Piece.Tile(t') =>
+          Id.equal(t'.id, t.id) && Tile.l_shard(t') < Tile.l_shard(t)
+        | Secondary(_)
+        | Grout(_)
+        | Projector(_) => false,
+    );
+  let owes = (t: Tile.t) => Tile.l_shard(t) > 1 && !has_earlier_shard(t);
+  let unfreed_def_tail = (t: Tile.t) =>
+    Tile.is_definition_form(t)
+    && Tile.l_shard(t) == 1
+    && !has_earlier_shard(t);
   let owed_by = (t: Tile.t) => Tile.shard_of(t, Tile.l_shard(t) - 1);
   let is_freed_shard = (shard: Tile.t, p: Piece.t): bool =>
     switch (p) {
@@ -2973,6 +2976,53 @@ let take_back = (~sort: Sort.t, seg: t): t => {
           } else {
             ([owed_by(t), ...owed], [p, ...acc], taken, freed);
           }
+        | (Tile(t), _) when unfreed_def_tail(t) =>
+          /* In sorts where `=` is not a standalone compound form (such as
+             `Drv(Exp)`), `set_free` leaves `= in` (or `=`) joined at shard 1.
+             Release its remaining delimiter tokens when no operand survives. */
+          let binder_sort = Mold.child_sort(Tile.mold(t), 0);
+          if (!body_operand(~ignore_ids=orphaned_eq_ids, orig_after)
+              && !
+                   List.exists(
+                     t.children,
+                     ~f=enclosed_operand(~ignore_ids=orphaned_eq_ids),
+                   )
+              && !
+                   binder_operand(
+                     ~ignore_ids=orphaned_eq_ids,
+                     ~binder_sort,
+                     before_rev,
+                   )) {
+            let rec release_shards = (shards, children) =>
+              switch (shards, children) {
+              | ([s], []) => [
+                  Piece.Tile({
+                    ...t,
+                    form: Tok(Tile.token(t, s)),
+                    shards: [0],
+                    children: [],
+                  }),
+                ]
+              | ([s, ...shards], [child, ...children]) => [
+                  Piece.Tile({
+                    ...t,
+                    id: Id.mk(),
+                    form: Tok(Tile.token(t, s)),
+                    shards: [0],
+                    children: [],
+                  }),
+                  ...child @ release_shards(shards, children),
+                ]
+              | ([], _)
+              | ([_, _, ..._], []) => []
+              };
+            let released = release_shards(t.shards, t.children);
+            let rest =
+              remold_after(List.rev(before_rev), released @ acc, sort);
+            (owed, rest, true, true);
+          } else {
+            (owed, [p, ...acc], taken, freed);
+          };
         | (Tile(_) | Secondary(_) | Grout(_) | Projector(_), _) => (
             owed,
             [p, ...acc],

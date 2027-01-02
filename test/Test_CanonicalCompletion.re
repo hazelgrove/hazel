@@ -1861,6 +1861,35 @@ let definition_openers = {
         () =>
         deleted_opener_in(~prefix="1, ", "type", " = in")
       ),
+      test_case("delete empty let in derivation matches fresh", `Quick, () =>
+        deleted_opener_in(~prefix="of_prop ", "let", " = in end")
+      ),
+      test_case(
+        "delete empty let without in in derivation matches fresh", `Quick, () =>
+        deleted_opener_in(~prefix="of_prop ", "let", " = end")
+      ),
+      test_case("restore occupied let in derivation", `Quick, () => {
+        List.iter(
+          [
+            " x = in end",
+            " = 1 in end",
+            " = in x end",
+            " x : Int -> ? = in end",
+          ],
+          ~f=rest => {
+            let deleted =
+              complete_zipper(
+                delete_keyword_in(~prefix="of_prop ", "let", rest),
+              );
+            check(
+              list(string),
+              "offer let for of_prop let" ++ rest,
+              ["let"],
+              insertion_texts(deleted),
+            );
+          },
+        )
+      }),
       test_case(
         "delete both lets when outer is occupied and inner is empty",
         `Quick,
