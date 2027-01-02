@@ -116,7 +116,8 @@ let rec evaluate_trampoline =
     if (in_place) {
       switch (EvalInfo.find_opt(expr_id, eval_info)) {
       | Some(program) =>
-        let projected = IncrEval.project(~parent, reuse_map, program.co_ctx);
+        let projected =
+          IncrEval.project(~parent, reuse_map, program.co_ctx.uses);
         (Some((program, projected)), Some(projected));
       | None => (None, parent)
       };
