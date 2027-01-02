@@ -4776,9 +4776,9 @@ let typed_last = [
 let gen_paste = (~size) => {
   open QCheck.Gen;
   let anywhere = {
-    let* program = gen_case(~size);
+    let* program = gen_case(~size, gen_tree(E));
     let text = text_of(program.tree);
-    let* clipboard = gen_case(~size);
+    let* clipboard = gen_case(~size, gen_tree(E));
     let+ (_, s) = oneof_list(pieces(clipboard));
     let i = at(text, program.retyped);
     let j = at(text, List.hd_exn(program.cuts));
