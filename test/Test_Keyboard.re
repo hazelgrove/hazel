@@ -625,6 +625,21 @@ let labels = () => {
           Probe,
         ),
       );
+      List.iter(
+        [
+          ("up", {js|↑|js}),
+          ("down", {js|↓|js}),
+          ("left", {js|←|js}),
+          ("right", {js|→|js}),
+          ("tab", {js|⇥|js}),
+          ("space", {js|␣|js}),
+          ("enter", {js|↩|js}),
+          ("escape", "Esc"),
+          ("backspace", {js|⌫|js}),
+        ],
+        ~f=((key, expected)) =>
+        check(string, "symbol " ++ key, expected, A.S.symbol(key))
+      );
     },
   );
 };

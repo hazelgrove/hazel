@@ -159,6 +159,128 @@ let text_area = () => {
   );
 };
 
+let dom_focus_helpers = () => {
+  let null_evt: Js.t(Js_of_ocaml.Dom_html.event) =
+    Js.Unsafe.obj([|("target", Js.Unsafe.inject(Js.null))|]);
+  check(bool, "from_probe null target", false, JsUtil.from_probe(null_evt));
+  check(
+    bool,
+    "from_text_projector null target",
+    false,
+    JsUtil.from_text_projector(null_evt),
+  );
+  check(
+    bool,
+    "from_dropdown null target",
+    false,
+    JsUtil.from_dropdown(null_evt),
+  );
+  let evt_of = (part: string): Js.t(Js_of_ocaml.Dom_html.event) =>
+    Js.Unsafe.obj([|("target", target(part))|]);
+  check(
+    bool,
+    "from_probe matches probe target",
+    true,
+    JsUtil.from_probe(evt_of(".live-offside[tabindex]")),
+  );
+  check(
+    bool,
+    "from_text_projector matches cp-text",
+    true,
+    JsUtil.from_text_projector(evt_of(".cp-text")),
+  );
+  check(
+    bool,
+    "from_dropdown matches select",
+    true,
+    JsUtil.from_dropdown(evt_of("select")),
+  );
+  FakePage.with_props(
+    FakePage.window,
+    [("document", Js.Unsafe.inject(Js.undefined))],
+    () => {
+      check(
+        bool,
+        "focused_probe_id without document",
+        true,
+        Option.is_none(JsUtil.focused_probe_id()),
+      );
+      check(
+        bool,
+        "run_in_color_text without document",
+        false,
+        JsUtil.run_in_color_text("undo"),
+      );
+    },
+  );
+  let ran = ref([]);
+  let exec_command = cmd => {
+    ran := ran^ @ [Js.to_string(cmd)];
+    Js._true;
+  };
+  let elem = (~is_color_text) =>
+    Js.Unsafe.obj([|
+      (
+        "matches",
+        Js.Unsafe.inject(
+          Js.wrap_callback(sel =>
+            Js.bool(
+              is_color_text && String.equal(Js.to_string(sel), ".cp-text"),
+            )
+          ),
+        ),
+      ),
+    |]);
+  FakePage.with_props(
+    FakePage.document(),
+    [
+      ("activeElement", Js.Unsafe.inject(Js.null)),
+      ("execCommand", Js.Unsafe.inject(Js.wrap_callback(exec_command))),
+    ],
+    () => {
+      check(
+        bool,
+        "run_in_color_text with null activeElement",
+        false,
+        JsUtil.run_in_color_text("undo"),
+      );
+      check(list(string), "no command on null activeElement", [], ran^);
+    },
+  );
+  FakePage.with_props(
+    FakePage.document(),
+    [
+      ("activeElement", elem(~is_color_text=false)),
+      ("execCommand", Js.Unsafe.inject(Js.wrap_callback(exec_command))),
+    ],
+    () => {
+      check(
+        bool,
+        "run_in_color_text outside color text",
+        false,
+        JsUtil.run_in_color_text("undo"),
+      );
+      check(list(string), "no command outside color text", [], ran^);
+    },
+  );
+  FakePage.with_props(
+    FakePage.document(),
+    [
+      ("activeElement", elem(~is_color_text=true)),
+      ("execCommand", Js.Unsafe.inject(Js.wrap_callback(exec_command))),
+    ],
+    () => {
+      check(
+        bool,
+        "run_in_color_text inside color text",
+        true,
+        JsUtil.run_in_color_text("undo"),
+      );
+      check(list(string), "execCommand called with undo", ["undo"], ran^);
+    },
+  );
+};
+
 let tests = [
   (
     "UndoKeys",
@@ -167,6 +289,11 @@ let tests = [
       test_case("in a projector's text or a dropdown", `Quick, in_text),
       test_case("hotkeys-js hears those", `Quick, hotkeys_hear),
       test_case("the keys a text area keeps", `Quick, text_area),
+      test_case(
+        "DOM focus and color text helpers",
+        `Quick,
+        dom_focus_helpers,
+      ),
     ],
   ),
 ];

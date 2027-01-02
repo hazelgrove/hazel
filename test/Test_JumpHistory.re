@@ -526,6 +526,92 @@ let nearest = () => {
   same_place("Back lands after the surviving left space", deleted, returned);
 };
 
+let return_goal_fallbacks = () => {
+  let goal = (~before: Zipper.t, z: Zipper.t) =>
+    CaretPreserving.return_goal(
+      ~before=before.relatives,
+      ~caret=before.caret,
+      z,
+    );
+  /* Non-Tile pieces (Secondary whitespace and Grout holes) key with empty shards. */
+  let with_hole = Test_Editing.mk_zipper("1 + ¦ ?");
+  check(
+    bool,
+    "return_goal handles Secondary and Grout pieces",
+    true,
+    Option.is_some(goal(~before=with_hole, with_hole)),
+  );
+  /* Deleting the right token falls back to the surviving left token. */
+  let before_two = Test_Editing.mk_zipper("1 + ¦2");
+  let without_two =
+    Test_Editing.perform(before_two, [Destruct(Local(Right, ByToken))]);
+  check(
+    bool,
+    "return_goal falls back to surviving left token",
+    true,
+    switch (goal(~before=before_two, without_two)) {
+    | Some(Action.AtToken(_, Outer)) => true
+    | Some(
+        AtToken(_, Inner(_)) | Hole(_) | NextProblem(_) | TileId(_) |
+        BindingSiteOfIndicatedVar,
+      )
+    | None => false
+    },
+  );
+  /* Deleting both immediate neighbors searches outward to the next surviving token. */
+  let without_both =
+    Test_Editing.perform(without_two, [Destruct(Local(Left, ByToken))]);
+  check(
+    bool,
+    "return_goal walks outward past two deleted neighbors",
+    true,
+    switch (goal(~before=before_two, without_both)) {
+    | Some(Action.AtToken(_, Outer)) => true
+    | Some(
+        AtToken(_, Inner(_)) | Hole(_) | NextProblem(_) | TileId(_) |
+        BindingSiteOfIndicatedVar,
+      )
+    | None => false
+    },
+  );
+  /* When no piece id from before survives, return_goal returns None. */
+  let fresh = Test_Editing.mk_zipper("¦9");
+  check(
+    bool,
+    "return_goal returns None when all tokens were replaced",
+    true,
+    Option.is_none(goal(~before=before_two, fresh)),
+  );
+  /* Shortening a token past a saved Inner offset clamps to the end of that token. */
+  let m = start(Test_Editing.mk_zipper("abc¦de + 1"));
+  let away = jump(m, 0);
+  let shortened =
+    go(
+      away,
+      [
+        edit(Move(Start)),
+        edit(Move(Local(Right, ByToken))),
+        edit(Destruct(Local(Left, ByChar))),
+        edit(Destruct(Local(Left, ByChar))),
+        edit(Destruct(Local(Left, ByChar))),
+        edit(Move(End)),
+      ],
+    );
+  check(
+    string,
+    "shortened token program",
+    "ab + 1¦",
+    Test_Editing.printer(zipper(shortened)),
+  );
+  let returned = apply(shortened, back);
+  check(
+    string,
+    "Back clamps Inner caret to end of shortened token",
+    "ab¦ + 1",
+    Test_Editing.printer(zipper(returned)),
+  );
+};
+
 let definition = edit(Move(Goal(BindingSiteOfIndicatedVar)));
 let problem = d => edit(Move(Goal(NextProblem(d))));
 
@@ -876,6 +962,11 @@ let tests = (
   "Jump history",
   [
     test_case("nearest surviving neighbour", `Quick, nearest),
+    test_case(
+      "return_goal fallbacks and shortened token",
+      `Quick,
+      return_goal_fallbacks,
+    ),
     test_case("bounded at fifty", `Quick, bounded),
     test_case("branch from a selected token", `Quick, branching),
     test_case(
