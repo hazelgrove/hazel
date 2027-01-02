@@ -1037,13 +1037,15 @@ and arguments
       | (None, Entries(parts)) =>
         switch (head_of(s, TupleEntry.value(e))) {
         | Prod({ entries, _ }) => arguments(s, ~leaf, ~tuple, entries, parts)
+        /* Only a product head supplies entry types for known tuple positions. */
         | _ => None
         }
-      | _ => None
+      | (None, Nothing | Members(_) | Result(_) | Elements(_)) => None
       };
     switch (found, project) {
     | (None, Some(f)) => Option.map(TupleEntry.known_label_name(e), ~f)
-    | _ => found
+    | (Some(_) as found, _)
+    | (None as found, None) => found
     };
   };
   switch (List.map2(entries, parts, ~f=entry)) {
@@ -1286,9 +1288,11 @@ let argument = (ctx, ty, k: Known.t) =>
         entries,
         parts,
       )
+    /* Only a product head supplies labels for an anonymous tuple's positions. */
     | _ => None
     };
-  | _ => k.at
+  | (Some(_) as at, _) => at
+  | (None, Nothing | Members(_) | Result(_) | Elements(_)) => None
   };
 
 let path_of_typ = (s, ty) => path_of_part(s, Part.of_typ(ty), []);

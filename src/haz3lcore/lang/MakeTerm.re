@@ -2901,11 +2901,12 @@ and unsorted =
     | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => s
     };
 
-  /* Commas and labels keep the enclosing call's argument position. */
   let operand =
     switch (Aba.first_a(root)) {
     | Tile({ form: Compound(Comma | TupleLabeled), _ })
         when inside == `Argument => `Argument
+    /* Only commas and labels pass the enclosing call's argument position;
+       every other piece starts its own operand position. */
     | _ => `Other
     };
   // maintaining this alternating ordered structure
