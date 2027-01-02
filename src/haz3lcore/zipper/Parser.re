@@ -226,6 +226,25 @@ let is_apart = (~loading, ~last, z: Zipper.t, cs) =>
   (ended(~last, z) || loading && z.caret == Outer && starts_trigger(cs))
   && Option.is_none(Zipper.in_comment(z));
 
+/* Only a typed quote supplies its own mate. Keep an unmatched quote
+   in a file or paste as written, with the following code still live. */
+let bare_quote = (~root, z, key, rest) =>
+  if (Token.is_quote_delim(key)
+      && !Zipper.within_string_or_label(z)
+      && Option.is_none(Zipper.in_comment(z))
+      && !List.exists(rest, ~f=s => String.contains(s, key.[0]))) {
+    let next =
+      Settle.step(
+        ~was=z,
+        Zipper.insert_segment(z, Zipper.exposed(key, z, ~root)),
+        ~root,
+      );
+    /* QuotedText.split kept the tail together. Read it as code. */
+    Some((next, keys_of(String.concat(rest))));
+  } else {
+    None;
+  };
+
 /* Type the first of `cs`, after `last`, without auto_indent, so that the input
    is reproduced faithfully, with no spaces added. Also what was typed and what is
    left. */
@@ -235,55 +254,30 @@ let type_keys =
       ~name: string,
       ~root,
       ~last: string,
-      ~comment_quotes: (bool, bool),
       z: Zipper.t,
       cs: list(string),
     ) => {
   let (keys, rest) = next_keys(z, cs);
   let key = String.concat(keys);
-  /* A comment cut can swallow a literal's opening quote and leave its
-     closing quote unpaired after intervening text. Keep that quote bare
-     unless a later mate pairs it. */
-  let (has_dquote, has_bquote) = comment_quotes;
-  let swallowed =
-    Token.is_string_delim(key)
-    && has_dquote
-    || Token.is_quoted_label_delim(key)
-    && has_bquote;
-  let exposed =
-    swallowed
-    && !Zipper.within_string_or_label(z)
-    && Option.is_none(Zipper.in_comment(z))
-    && !List.exists(rest, ~f=s => String.contains(s, key.[0]));
-  let z =
-    try(
-      if (exposed) {
-        Some(
-          Settle.step(
-            ~was=z,
-            Zipper.insert_segment(z, Zipper.exposed(key, z, ~root)),
-            ~root,
-          ),
-        );
-      } else {
-        Settle.type_text(
-          ~loading,
-          ~auto_indent=false,
-          ~apart=is_apart(~loading, ~last, z, cs),
-          [key],
-          z,
-          ~root,
-        );
-      }
-    ) {
-    | exn =>
-      print_endline("WARN: Parser." ++ name ++ ": " ++ Exn.to_string(exn));
-      None;
-    };
-  /* split kept the tail of an unmatched quote together for typing
-     into a literal. After a bare tile it starts in code instead. */
-  let rest = exposed ? keys_of(String.concat(rest)) : rest;
-  Option.map(z, ~f=z => (z, keys, rest));
+  try(
+    switch (bare_quote(~root, z, key, rest)) {
+    | Some((next, rest)) => Some((next, keys, rest))
+    | None =>
+      Settle.type_text(
+        ~loading,
+        ~auto_indent=false,
+        ~apart=is_apart(~loading, ~last, z, cs),
+        [key],
+        z,
+        ~root,
+      )
+      |> Option.map(~f=z => (z, keys, rest))
+    }
+  ) {
+  | exn =>
+    print_endline("WARN: Parser." ++ name ++ ": " ++ Exn.to_string(exn));
+    None;
+  };
 };
 
 /* What has to hold at a cut. Reading goes on after a cut with the same zipper,
@@ -692,14 +686,12 @@ let read =
       z,
       str,
     ) => {
-  let rec go = (~last, ~comment_quotes, settled, cuts, chars, z: Zipper.t, cs) =>
+  let rec go = (~last, settled, cuts, chars, z: Zipper.t, cs) =>
     switch (cs) {
     | _ when !within_budget() => Error(Budget_exceeded)
     | [] => Ok((settled, put_back(z, cuts)))
     | [_, ..._] =>
-      switch (
-        type_keys(~loading, ~name, ~root, ~last, ~comment_quotes, z, cs)
-      ) {
+      switch (type_keys(~loading, ~name, ~root, ~last, z, cs)) {
       | None => Error(Typing_failed)
       | Some((next, keys, rest)) =>
         /* Let the ordinary insertion decide which delimiter this is. If
@@ -724,40 +716,22 @@ let read =
             : List.split_while(cuts, ~f=c => !still_open(next, c));
         switch (closed) {
         | ([_, ..._] as closed, cuts) =>
-          go(
-            ~last,
-            ~comment_quotes,
-            settled,
-            cuts,
-            chars,
-            put_back(z, closed),
-            cs,
-          )
+          go(~last, settled, cuts, chars, put_back(z, closed), cs)
         | ([], _) =>
           let chars = chars + List.length(keys);
           let last = List.last_exn(keys);
-          let (has_dquote, has_bquote) = comment_quotes;
-          let comment_quotes =
-            Token.is_comment(last)
-              ? (
-                has_dquote || String.contains(last, '"'),
-                has_bquote || String.contains(last, '`'),
-              )
-              : comment_quotes;
           let split =
             chars >= min_segment_size && is_blank(last)
               ? split(~root, settled, cuts, next) : None;
           switch (split) {
-          | None =>
-            go(~last, ~comment_quotes, settled, cuts, chars, next, rest)
-          | Some((settled, cuts, z)) =>
-            go(~last, ~comment_quotes, settled, cuts, 0, z, rest)
+          | None => go(~last, settled, cuts, chars, next, rest)
+          | Some((settled, cuts, z)) => go(~last, settled, cuts, 0, z, rest)
           };
         };
       }
     };
   let (z, keys) = keys_at(z, str);
-  go(~last="", ~comment_quotes=(false, false), [], [], 0, z, keys);
+  go(~last="", [], [], 0, z, keys);
 };
 
 /* A cut was made at the top level. Put the pieces back there, even if
@@ -875,8 +849,7 @@ let recover = (~limit=recovery_limit, ~observe=ignore, str, ~root) => {
   );
 };
 
-/* An open quote or bracket needs typing at the caret: splicing a
-   segment parsed in isolation leaves the caret after its closing quote. */
+/* Read unbalanced delimiters in the context of the insertion point. */
 let has_balanced_delimiters = (~has_hash, s: string): bool => {
   /* Only comments need grouping into a single key. Without a hash,
      keep the ordinary graphemes without lexing and rejoining them. */

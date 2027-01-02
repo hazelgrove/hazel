@@ -1129,11 +1129,12 @@ let pasted_tests = {
       ~budget=n => 6 * n,
       modl("let a = (1 : A + B)"),
     ),
-    /* The quote ends the string, and the next opens another, which has all the
-       rest in it and is read at once. */
+    /* The quote after the backslash ends the string. The last quote
+       stands alone, so paste reads every following definition as code.
+       Bound that work per definition as in the derivation case. */
     pasted(
       "an escaped quote in a module",
-      ~budget=_ => 34,
+      ~budget=n => 24 * n,
       modl({|let s = "a\"b"|}),
     ),
     pasted(

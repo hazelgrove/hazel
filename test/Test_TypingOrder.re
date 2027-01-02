@@ -490,15 +490,20 @@ let typed_zipper =
         | Outer => Parser.next_keys(z, keys)
         | Inner(_) => ([key], others)
         };
-      Settle.type_text(
-        ~loading,
-        ~auto_indent=false,
-        ~apart=Parser.is_apart(~loading, ~last, z, keys),
-        [String.concat(run)],
-        z,
-        ~root,
-      )
-      |> Option.bind(~f=z => type_keys(~last=List.last_exn(run), z, rest));
+      let text = String.concat(run);
+      switch (Parser.bare_quote(~root, z, text, rest)) {
+      | Some((next, rest)) => type_keys(~last=text, next, rest)
+      | None =>
+        Settle.type_text(
+          ~loading,
+          ~auto_indent=false,
+          ~apart=Parser.is_apart(~loading, ~last, z, keys),
+          [text],
+          z,
+          ~root,
+        )
+        |> Option.bind(~f=z => type_keys(~last=List.last_exn(run), z, rest))
+      };
     };
   let (z, keys) = keys_at(go_on_from(zipper_init), text);
   type_keys(~last="", z, keys)
@@ -1919,7 +1924,7 @@ let gen_local_edit = (~size): QCheck.Gen.t((string, edit)) => {
         return((text, Cut(from, until))),
         here(
           {
-            /* A quote pasted by itself is closed, as one typed is. */
+            /* Only typing wraps a selection in quotes. */
             let* (entry, over) =
               oneof_list([
                 (Typed, ["x", "1", "=", "\""]),
@@ -4640,8 +4645,8 @@ let agent_previews = {
   );
 };
 
-/* A closing quote supplied by the editor is still to the right of the
-   caret. Continue typing to distinguish that from a closed token. */
+/* A pasted quote stays bare. A subsequent typed quote opens a pair,
+   except inside a line note where it is ordinary text. */
 let open_quotes = {
   open QCheck.Gen;
   let gen = {
@@ -4659,14 +4664,25 @@ let open_quotes = {
   QuickAndSlow.law(
     ~quick=6,
     ~count=100,
-    "typing continues inside a pasted open quote",
+    "paste preserves a quote and typing supplies its mate",
     QCheck.make(gen, ~print=QCheck.Print.(pair(string, string))),
     ((start, rest)) => {
       let z = enter(Typed, Zipper.init(), "1 + ");
-      let pasted = enter(Pasted, z, start) |> enter(Typed, _, rest);
-      let read = read_whole("1 + " ++ start ++ rest);
-      Option.is_none(difference(print(read), read, pasted))
-      || QCheck.Test.fail_reportf("got %s", Test_Editing.printer(pasted));
+      let pasted = enter(Pasted, z, start);
+      let text = "1 + " ++ start;
+      let read = read_whole(text);
+      let typed = enter(Typed, pasted, rest);
+      let quote = String.suffix(rest, 1);
+      let close = Token.is_comment_delim(quote) ? "" : quote;
+      String.equal(print(Zipper.zip(pasted)), text)
+      && Option.is_none(difference(text, read, pasted))
+      && String.equal(print(Zipper.zip(typed)), text ++ rest ++ close)
+      && offset(typed) == String.length(text ++ rest)
+      || QCheck.Test.fail_reportf(
+           "pasted %s, typed %s",
+           Test_Editing.printer(pasted),
+           Test_Editing.printer(typed),
+         );
     },
   );
 };

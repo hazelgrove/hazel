@@ -1420,7 +1420,11 @@ let recut_caret =
               };
             },
           [
-            Edit(Paste(q ++ "else,=>=]")),
+            Edit(
+              Paste(
+                q ++ "else,=>=]" ++ (Token.is_comment_delim(q) ? "" : q),
+              ),
+            ),
             select(9, 7),
             Edit(Insert(q)),
             select(a, b),

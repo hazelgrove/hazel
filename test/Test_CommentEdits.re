@@ -991,6 +991,40 @@ let exposed = {
   (quote, prefix, suffix);
 };
 
+/* A note or block before an unpaired quote changes only the prefix. */
+let independent_of_comments = ((q, prefix, suffix)) => {
+  let text = prefix ++ q ++ suffix;
+  let bare = reading(load(text));
+  let check_text = (s, expected) => {
+    let verify = (via, z) => {
+      check(string, via ++ " preserves spelling", s, source(z));
+      check(
+        EditingPrelude.segment,
+        via ++ " preserves reading",
+        expected,
+        reading(z),
+      );
+    };
+    verify("load", load(s));
+    verify("paste", perform(Zipper.init(), [Paste(s)]));
+  };
+  check_text(text, bare);
+  List.iter(
+    ["# " ++ q, "#( " ++ q ++ " )#"],
+    ~f=note => {
+      let secondary = s => Piece.mk_secondary(Id.mk(), s);
+      let expected =
+        EditingPrelude.holes_before_layout([
+          secondary(note),
+          secondary("\n"),
+          ...bare,
+        ]);
+      check_text(note ++ "\n" ++ text, expected);
+    },
+  );
+  true;
+};
+
 /* A close made inside a literal exposes its last quote and the following
    code. Neither saving nor pasting the result may pair the quote again. */
 let exposed_quote = ((q, prefix, suffix)) => {
@@ -1110,6 +1144,16 @@ let tests = (
       "Formatting preserves meaning and comments",
       CommentExamples.arb,
       formats,
+    )
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=60,
+      "An earlier comment changes neither a lone quote nor its suffix",
+      QCheck.make(
+        ~print=QCheck.Print.(triple(string, string, string)),
+        exposed,
+      ),
+      independent_of_comments,
     )
   @ QuickAndSlow.law(
       ~quick=2,

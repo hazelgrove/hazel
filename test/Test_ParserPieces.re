@@ -15,7 +15,7 @@ let typed_zipper = Test_TypingOrder.typed_zipper;
      up to its limit.
 
    The judge is [typed_zipper], which types key by key and settles the whole
-   program after each one. It shares lexical keys, Settle and Segment.rescan
+   program after each one. It shares lexical keys, bare quotes, Settle and Segment.rescan
    with the reader. A whole comment is one key. Pasting its opener separately
    could first absorb the code at the right, including its probes and holes,
    so that is a different edit. Test_TypingOrder checks character entry. */
@@ -390,7 +390,7 @@ let blank_counts = QCheck.int_range(32, 64);
 let minus_with_blanks = n => [("-", String.make(n, ' '))];
 
 /* Texts that no program prints as: strings and quoted labels left open at a
-   line's end (the reader then closes them behind the caret), comments side by
+   line's end (a quote with no mate is a bare tile), comments side by
    side, projectors, probes on unfinished operands, delimiters without the rest
    of their form, and both kinds of line ends. Each token is followed by a gap.
    The shrinker drops tokens. [often] are more likely than the others. */

@@ -617,14 +617,14 @@ let materialized_calls =
           1,
           invocations(segment(z)),
         );
-      let play = keys =>
+      let play = (~check=written, keys) =>
         run(
           ~attempt=_ => (),
           ~observe=
             (before, key, clipboard, after) => {
               start((), before, key, clipboard, after);
               if (key == all) {
-                written(zipper(after));
+                check(zipper(after));
               };
             },
           keys,
@@ -651,18 +651,32 @@ let materialized_calls =
           );
         },
       );
-      /* The clipboard closes the probe inside the open string. */
-      play([
-        Edit(Paste("\"a.b12>=")),
-        Edit(Select(PointToPoint((at(6), at(8))))),
-        Edit(Insert("\"")),
-        click(at(15)),
-        Edit(Probe(ToggleManual)),
-        shift(Local(Left, ByToken)),
-        Edit(Cut),
-        PasteClipboard,
-        all,
-      ]);
+      /* A quoted parenthesis leaves the call unfinished. In contrast,
+         the bare quote in the cut text lets the parenthesis close the
+         probe on paste, before acceptance. */
+      play([Edit(Paste("^^probe(\")\"")), all]);
+      let pinned = z => {
+        Alcotest.(check(int))("call consumed", 0, invocations(segment(z)));
+        Alcotest.(check(int))(
+          "pasted probe beside the original",
+          2,
+          List.length(z.refractors.manuals),
+        );
+      };
+      play(
+        ~check=pinned,
+        [
+          Edit(Paste("\"a.b12>=\"")),
+          Edit(Select(PointToPoint((at(6), at(8))))),
+          Edit(Insert("\"")),
+          click(at(15)),
+          Edit(Probe(ToggleManual)),
+          shift(Local(Left, ByToken)),
+          Edit(Cut),
+          PasteClipboard,
+          all,
+        ],
+      );
     },
   );
 

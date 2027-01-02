@@ -9,6 +9,10 @@ let keys_at: (Zipper.t, string) => (Zipper.t, list(string));
 /* The keys to type at once, and those after them: a pasted name before existing
    code is typed whole, as is more of a string or a quoted label. */
 let next_keys: (Zipper.t, list(string)) => (list(string), list(string));
+/* Insert an unpaired quote literally and resume in code, if applicable. */
+let bare_quote:
+  (~root: Sort.t, Zipper.t, string, list(string)) =>
+  option((Zipper.t, list(string)));
 /* Whether the next of these keys is to be typed apart from what is before it. It
    is after the end of an operand that it would go on with: a quote after a closed
    string opens the next one. And in a file, so is a trigger after a name. */

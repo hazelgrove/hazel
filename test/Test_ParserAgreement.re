@@ -182,15 +182,6 @@ let folded_entry_or_label = (text: string): bool => {
   go("", tokens_of(text));
 };
 
-/* `editor_keeps_the_text`, where the last quote is not closed, as in `"a\"b"`:
-   the editor closes a quote as it is typed. */
-let quote_left_open = (text: string): bool =>
-  Language.QuotedText.split(text)
-  |> List.exists(~f=part =>
-       Token.is_quote_delim(String.prefix(part, 1))
-       && !Token.is_quoted(part)
-     );
-
 /* `parses_the_program` and `editor_keeps_the_text`, at a `^^probe(...)` around
    an infix operator that no parentheses hold together. KNOWN FAILURE, on dev too:
    `^^probe(x + 1) * 2` loads as `x + 1 * 2`, with the probe on all of it, as
@@ -245,7 +236,6 @@ let exceptions = [
   ("parses_the_program", probe_around_an_operator),
   ("editor_keeps_the_text", probe_around_an_operator),
   ("editor_keeps_the_text", probed_type_binder),
-  ("editor_keeps_the_text", quote_left_open),
 ];
 
 type speed =
