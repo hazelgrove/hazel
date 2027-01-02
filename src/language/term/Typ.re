@@ -7108,20 +7108,26 @@ let is_more_precise = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
   | Stopped => false
   };
 
-/* A constructor's arguments are those of the family that declares it: of [ty], as
-   it is called on the way to its head. That is [owner] or, where the family goes
-   by another name, what has its definition. */
-let called_by_family = (ctx, ~owner, ty): option(list(t)) =>
-  List.find_map(
-    calls(ctx, ty),
-    ~f=call => {
-      let (fn, args) = head_and_args(call);
-      Option.some_if(
-        equal(fn, owner) || equal_up_to_aliases(ctx, fn, owner),
-        args,
-      );
-    },
-  );
+/* Prefer the call to the declaring family. An alias S(x) = T(Int) can
+   equal T as a type function when T ignores its argument, but the call
+   in S(Bool) still supplies Int. If the constructor was bound again by
+   U = T, neither call names U. Look from the sum back out so the call
+   that supplies its arguments wins over an equivalent alias. */
+let called_by_family = (ctx, ~owner, ty): option(list(t)) => {
+  let calls = calls(ctx, ty);
+  let find = (calls, matches) =>
+    List.find_map(
+      calls,
+      ~f=call => {
+        let (fn, args) = head_and_args(call);
+        Option.some_if(matches(fn, owner), args);
+      },
+    );
+  switch (find(calls, equal)) {
+  | Some(_) as args => args
+  | None => find(List.rev(calls), equal_up_to_aliases(ctx))
+  };
+};
 let unfold_sum = (ctx, ty) => {
   let head_of = head_by_path(ctx);
   switch (head_of(ty)) {
