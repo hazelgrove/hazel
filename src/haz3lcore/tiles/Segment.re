@@ -2796,28 +2796,33 @@ let set_free = (~opened: list(Id.t), seg: t, sort: Sort.t): t => {
   };
 };
 
-/* Whether a piece carries a non-hole operand, descending through folds
-   and into non-convex tile children. */
-let rec enclosed_operand = (seg: t): bool =>
-  List.exists(seg, ~f=piece_operand)
-and piece_operand = (p: Piece.t): bool =>
+/* Whether a piece carries non-hole content inside a definition slot or
+   fold, counting non-convex forms (such as `fun ? -> ?`, `?()`, `? + ?`)
+   just like convex ones while skipping orphaned `=` shards and empty
+   nested definitions. */
+let rec enclosed_operand = (~ignore_ids=Id.Set.empty, seg: t): bool =>
+  List.exists(seg, ~f=piece_operand(~ignore_ids))
+and piece_operand = (~ignore_ids=Id.Set.empty, p: Piece.t): bool =>
   switch (p) {
   | Grout(_)
   | Secondary(_) => false
   | Projector({ syntax, _ }) =>
-    enclosed_operand(Piece.unparenthesize(syntax))
+    enclosed_operand(~ignore_ids, Piece.unparenthesize(syntax))
   | Tile({ form: Tok(word), _ }) when Token.is_hole(word) => false
-  | Tile(t) =>
-    Piece.is_convex(p) || List.exists(t.children, ~f=enclosed_operand)
+  | Tile(t) when Id.Set.mem(ignore_ids, t.id) => false
+  | Tile(t) when Tile.is_definition_form(t) =>
+    List.exists(t.children, ~f=enclosed_operand(~ignore_ids))
+  | Tile(_) => true
   };
 
 /* Scan the definition's body (after `in`), stopping at `;` or a case
    rule while allowing nested definitions in the body. */
-let rec body_operand = (seg: t): bool =>
+let rec body_operand = (~ignore_ids=Id.Set.empty, seg: t): bool =>
   switch (seg) {
   | [] => false
   | [p, ..._] when Piece.is_semi(p) || Piece.is_case_rule(p) => false
-  | [p, ...rest] => piece_operand(p) || body_operand(rest)
+  | [p, ...rest] =>
+    piece_operand(~ignore_ids, p) || body_operand(~ignore_ids, rest)
   };
 
 /* Whether a tile can mold at the definition's binder sort or inside a
@@ -2859,23 +2864,31 @@ let fits_binder = (binder_sort: Sort.t, t: Tile.t): bool =>
    binder slot, or at a non-binder tile beyond a binder-compatible
    operator (such as `1` before `,` in `1, type = in`). */
 let rec binder_operand =
-        (~crossed_op=false, ~binder_sort: Sort.t, seg_rev: t): bool =>
+        (
+          ~ignore_ids=Id.Set.empty,
+          ~crossed_op=false,
+          ~binder_sort: Sort.t,
+          seg_rev: t,
+        )
+        : bool =>
   switch (seg_rev) {
   | [] => false
   | [Tile({ form: Tok(word), _ }), ...rest] when Token.is_hole(word) =>
-    binder_operand(~crossed_op, ~binder_sort, rest)
+    binder_operand(~ignore_ids, ~crossed_op, ~binder_sort, rest)
   | [Tile(t) as p, ...rest] =>
     switch (snd(Tile.shapes(t))) {
     | Concave(_) when !fits_binder(binder_sort, t) => false
     | Concave(_) =>
-      piece_operand(p)
-      || binder_operand(~crossed_op=true, ~binder_sort, rest)
+      List.exists(t.children, ~f=enclosed_operand(~ignore_ids))
+      || binder_operand(~ignore_ids, ~crossed_op=true, ~binder_sort, rest)
     | Convex when crossed_op && !fits_binder_sort(binder_sort, t) => false
     | Convex =>
-      piece_operand(p) || binder_operand(~crossed_op, ~binder_sort, rest)
+      piece_operand(~ignore_ids, p)
+      || binder_operand(~ignore_ids, ~crossed_op, ~binder_sort, rest)
     }
   | [(Grout(_) | Secondary(_) | Projector(_)) as p, ...rest] =>
-    piece_operand(p) || binder_operand(~crossed_op, ~binder_sort, rest)
+    piece_operand(~ignore_ids, p)
+    || binder_operand(~ignore_ids, ~crossed_op, ~binder_sort, rest)
   };
 
 /* For who completes the program: a form that lost its first token, and has a
@@ -2905,13 +2918,26 @@ let take_back = (~sort: Sort.t, seg: t): t => {
     | Secondary(_)
     | Projector(_) => false
     };
+  let orphaned_eq_ids =
+    List.fold(seg, ~init=Id.Set.empty, ~f=(ids, p) =>
+      switch (p) {
+      | Piece.Tile(t) when Tile.is_definition_form(t) && owes(t) =>
+        Id.Set.add(ids, freed_id(owed_by(t)))
+      | Tile(_)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => ids
+      }
+    );
   let has_before_operand = (t: Tile.t, before_rev: t): bool => {
     let binder_sort = Mold.child_sort(Tile.mold(t), 0);
     let eq = owed_by(t);
     switch (List.split_while(before_rev, ~f=p => !is_freed_shard(eq, p))) {
     | (value_rev, [_, ...binder_rev]) =>
-      enclosed_operand(value_rev) || binder_operand(~binder_sort, binder_rev)
-    | (_, []) => binder_operand(~binder_sort, before_rev)
+      enclosed_operand(~ignore_ids=orphaned_eq_ids, value_rev)
+      || binder_operand(~ignore_ids=orphaned_eq_ids, ~binder_sort, binder_rev)
+    | (_, []) =>
+      binder_operand(~ignore_ids=orphaned_eq_ids, ~binder_sort, before_rev)
     };
   };
   /* From right to left, the innermost form first, keeping the unmutated
@@ -2932,7 +2958,7 @@ let take_back = (~sort: Sort.t, seg: t): t => {
           /* A bare = and in carry the old owner's ids, but nothing
              remains to complete. Read in as a word just as on fresh input. */
           if (Tile.is_definition_form(t)
-              && !body_operand(orig_after)
+              && !body_operand(~ignore_ids=orphaned_eq_ids, orig_after)
               && !has_before_operand(t, before_rev)) {
             let word = Tile.token(t, Tile.l_shard(t));
             let free =

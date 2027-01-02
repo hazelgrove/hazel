@@ -1882,6 +1882,34 @@ let definition_openers = {
         },
       ),
       test_case(
+        "delete two nested empty lets matches fresh",
+        `Quick,
+        () => {
+          let fresh =
+            complete_acts(Test_Editing.string_to_ltr_actions(" =  = in in"));
+          let deleted =
+            Test_Editing.perform(
+              Zipper.init(),
+              [Action.Paste("let = let = in in"), Move(Start)],
+            )
+            |> delete_next_keyword("let")
+            |> delete_next_keyword("let")
+            |> complete_zipper;
+          check(
+            list(string),
+            "same insertions as fresh text",
+            insertion_texts(fresh),
+            insertion_texts(deleted),
+          );
+          check(
+            string_testable,
+            "same sorts outside folds",
+            sorts_outside_folds(fresh.completed_seg),
+            sorts_outside_folds(deleted.completed_seg),
+          );
+        },
+      ),
+      test_case(
         "delete two adjacent empty lets matches fresh",
         `Quick,
         () => {
@@ -1932,6 +1960,19 @@ let definition_openers = {
           ("let", " x : ? -> ? = in"),
           ("let", " (a = ?) = in"),
           ("type", " T, ? = in"),
+          ("let", " = fun ? -> ? in"),
+          ("let", " = if ? then ? else ? in"),
+          ("let", " = ?() in"),
+          ("let", " = ?(?) in"),
+          ("let", " = ?@<?> in"),
+          ("let", " = ? + ? in"),
+          ("let", " = ! ? in"),
+          ("let", " = in fun ? -> ?"),
+          ("let", " = ^^fold(fun ? -> ?) in"),
+          ("let", " ?() = in"),
+          ("type", " = ? -> ? in"),
+          ("type", " = rec ? -> ? in"),
+          ("type", " = poly ? -> ? in"),
         ],
         ~f=((keyword, rest)) =>
         test_case("restore " ++ keyword ++ rest, `Quick, () =>
