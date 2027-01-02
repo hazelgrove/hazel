@@ -2771,7 +2771,7 @@ let ends_definition_body = (p: Piece.t): bool =>
 
 /* Whether [orig] (with its trailing siblings [after] from before the edit)
    keeps any user content besides holes, blanks, comments, empty nested
-   definitions, and orphaned `in` keywords. */
+   definitions, and orphaned `=` / `in` shards. */
 let definition_has_content =
     (~surviving: Id.Set.t, orig: Tile.t, after: t): bool => {
   let rec has_seg = (~check_kept, seg: t): bool =>
@@ -2783,8 +2783,12 @@ let definition_has_content =
     | Secondary(_) => false
     | Projector({ id, syntax, _ }) =>
       kept(id) && has_seg(~check_kept=false, Piece.unparenthesize(syntax))
+    | Tile(t) when Tile.is_tuple_label_eq(t) => false
     | Tile({ form: Tok(word), _ })
-        when Token.is_hole(word) || String.equal(word, "in") =>
+        when
+          Token.is_hole(word)
+          || String.equal(word, "in")
+          || String.equal(word, "=") =>
       false
     | Tile(t) when Tile.is_definition_form(t) =>
       List.exists(t.children, ~f=has_seg(~check_kept))
