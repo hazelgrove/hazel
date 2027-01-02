@@ -4394,10 +4394,12 @@ type normal_forms = {
   made: TypWalk.visits(t),
   /* By the names of the scope. */
   named: Hashtbl.t(TyVar.t, t),
-  /* Applications, entries and members, by their hash: one is another object for
-     each way to it. Those that have a name of [own] are of that one alone. */
-  applied: Hashtbl.Poly.t(TypHash.t, (t, t)),
-  applied_to_own: Hashtbl.Poly.t(TypHash.t, (t, t)),
+  /* A normal form can carry sites from its arguments. Keep separately
+     written applications, entries and members apart. Each way through a
+     substitution can make a new copy at the same site, so share those
+     by their type hash. Names of [own] belong to that binder alone. */
+  applied: Hashtbl.Poly.t((TypHash.t, Id.t), t),
+  applied_to_own: Hashtbl.Poly.t((TypHash.t, Id.t), t),
   /* Recursive types that are a call. */
   recursive: TypWalk.visits(t),
   /* For the arguments of a name that a type was called by, None in there: the
@@ -4637,20 +4639,9 @@ let normalize = (scope: Ctx.t, ty: t): t => {
                ~f=List.mem(forms.own, ~equal=TyVar.equal),
              );
         let table = has_own ? forms.applied_to_own : forms.applied;
-        /* The hash ignores ids. A normal form can carry its argument's
-           sites in a display name. Which copy is visited first depends
-           on which subterms already have normal forms in this scope. */
-        let.trampoline (source, normal) =
-          find_or_add_in_steps(
-            table,
-            hash,
-            () => {
-              let.trampoline normal = by_head(forms, ctx, ty);
-              return((ty, normal));
-            },
-          );
-        FloatLitBits.same_type(ty, source)
-          ? return(normal) : by_head(forms, ctx, ty);
+        find_or_add_in_steps(table, (hash, rep_id(ty)), () =>
+          by_head(forms, ctx, ty)
+        );
       | None => by_head(forms, ctx, ty)
       }
     | Atom(_)

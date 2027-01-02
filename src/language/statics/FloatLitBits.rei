@@ -28,8 +28,8 @@ let of_key: (~ana: TermBase.typ_t, ~ctx: Ctx.t, TermBase.exp_t) => t;
 let has_signed_zero: t => bool;
 
 /* Exact annotated keys, including the sign of zero in subterms and paths. */
-let same_type: (TermBase.typ_t, TermBase.typ_t) => bool;
+let same_type: (Typ.t, Typ.t) => bool;
 let same_entry: (Ctx.entry, Ctx.entry) => bool;
-let same_pat: (TermBase.pat_t, TermBase.pat_t) => bool;
-let same_tpat: (TermBase.tpat_t, TermBase.tpat_t) => bool;
-let same_exp: (TermBase.exp_t, TermBase.exp_t) => bool;
+let same_pat: (Pat.t, Pat.t) => bool;
+let same_tpat: (TPat.t, TPat.t) => bool;
+let same_exp: (Exp.t, Exp.t) => bool;
