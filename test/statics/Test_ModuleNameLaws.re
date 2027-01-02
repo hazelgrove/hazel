@@ -4437,37 +4437,78 @@ module Abstract = {
     ignore(reject(bad));
   };
 
-  /* Supply the same list of arguments either together or one at a time. */
+  /* Supply the same list of arguments either together or one at a time,
+     including nested labeled tuple parameters and mixed projection/name calls. */
   let applications = (~curried, e) => {
-    let n = 1 + List.length(e.d.inside);
-    let entries = List.init(n, ~f=i => i);
-    let group = xs =>
-      "(" ++ String.concat(~sep=curried ? ")(" : ",", xs) ++ ")";
-    let labeled = (i, x) => e.d.shadow ? fmt("a%d=%s", i, x) : x;
     let (binding, name) =
       e.d.int_ ? ("module Make", "Make") : ("let make", "make");
-    let params = List.map(entries, ~f=i => labeled(i, fmt("x%d:Id", i)));
-    let pre =
-      scope(e, e.repr, false)
-      ++ fmt(
-           "module B:Id=%s in %s@<t>%s:Id=%s in ",
-           implementation(e, e.repr, true),
-           binding,
-           group(params),
-           implementation(e, e.repr, false),
-         );
-    let arg = i => i % 2 == 0 ? "A" : "B";
-    let args = List.map(entries, ~f=i => labeled(i, arg(i)));
-    let call = xs => name ++ "@<Int>" ++ group(xs);
-    let direct = call(List.map(entries, ~f=arg));
-    let spelled = call(!curried && e.d.shadow ? List.rev(args) : args);
-    let changed =
-      List.map(entries, ~f=j =>
-        call(List.map(entries, ~f=i => arg(i == j ? i + 1 : i)))
-      );
-    let via = curried ? spelled : name ++ "@<Int>(p)";
-    let pre = curried ? pre : pre ++ fmt("let p=%s in ", group(args));
-    (pre, direct, spelled, via, changed);
+    if (!curried && e.d.other_first) {
+      let inner = (a, b) =>
+        e.d.shadow ? fmt("(i=%s,j=%s)", a, b) : fmt("(%s,%s)", a, b);
+      let outer = (o, z) =>
+        e.d.shadow ? fmt("(o=%s,z=%s)", o, z) : fmt("(%s,%s)", o, z);
+      let params = outer(inner("x0:Id", "x1:Id"), "x2:Id");
+      let call = args => name ++ "@<Int>" ++ args;
+      let direct = call("((A,B),A)");
+      let spelled =
+        call(
+          e.d.shadow ? "(z=A,o=(j=B,i=A))" : outer(inner("A", "B"), "A"),
+        );
+      let via =
+        if (fst(e.table)) {
+          e.d.shadow
+            ? snd(e.table)
+                ? call("(o=p.o,z=A)") : call("(o=(i=p.o.i,j=o.j),z=p.z)")
+            : call("(o,A)");
+        } else {
+          call("(p)");
+        };
+      let changed = [
+        call("((B,B),A)"),
+        call("((A,A),A)"),
+        call("((A,B),B)"),
+      ];
+      let pre =
+        scope(e, e.repr, false)
+        ++ fmt(
+             "module B:Id=%s in %s@<t>%s:Id=%s in let o=%s in let p=%s in ",
+             implementation(e, e.repr, true),
+             binding,
+             params,
+             implementation(e, e.repr, false),
+             inner("A", "B"),
+             outer("o", "A"),
+           );
+      (pre, direct, spelled, via, changed);
+    } else {
+      let n = 1 + List.length(e.d.inside);
+      let entries = List.init(n, ~f=i => i);
+      let group = xs =>
+        "(" ++ String.concat(~sep=curried ? ")(" : ",", xs) ++ ")";
+      let labeled = (i, x) => e.d.shadow ? fmt("a%d=%s", i, x) : x;
+      let params = List.map(entries, ~f=i => labeled(i, fmt("x%d:Id", i)));
+      let pre =
+        scope(e, e.repr, false)
+        ++ fmt(
+             "module B:Id=%s in %s@<t>%s:Id=%s in ",
+             implementation(e, e.repr, true),
+             binding,
+             group(params),
+             implementation(e, e.repr, false),
+           );
+      let arg = i => i % 2 == 0 ? "A" : "B";
+      let args = List.map(entries, ~f=i => labeled(i, arg(i)));
+      let call = xs => name ++ "@<Int>" ++ group(xs);
+      let direct = call(List.map(entries, ~f=arg));
+      let spelled = call(!curried && e.d.shadow ? List.rev(args) : args);
+      let changed =
+        List.map(entries, ~f=j =>
+          call(List.map(entries, ~f=i => arg(i == j ? i + 1 : i)))
+        );
+      let via = curried ? spelled : name ++ "@<Int>(p)";
+      let pre = curried ? pre : pre ++ fmt("let p=%s in ", group(args));
+      (pre, direct, spelled, via, changed);
+    };
   };
 
   /* Naming the arguments and supplying labels gives the same readable hidden type. */
@@ -4620,11 +4661,14 @@ module Abstract = {
     );
   };
 
-  let law = (~aims=[], ~count=72, name, holds) => {
+  let law = (~aims=[], ~rare=[], ~count=72, name, holds) => {
     let goals =
       List.map(aims, ~f=((title, used)) =>
         (QuickAndSlow.aim(~minimum=count / 24, title), used)
-      );
+      )
+      @ List.map(rare, ~f=((title, used)) =>
+          (QuickAndSlow.aim(~minimum=1, title), used)
+        );
     let print = e => scope(e, e.repr, true) ++ fst(client(e));
     QuickAndSlow.law(
       ~quick=1,
@@ -4863,9 +4907,22 @@ module Abstract = {
   let parameter_groups =
     law(
       ~aims=[
-        ("three parameters", e => List.length(e.d.inside) == 2),
-        ("two parameters", e => List.length(e.d.inside) == 1),
+        (
+          "three parameters",
+          e => !e.d.other_first && List.length(e.d.inside) == 2,
+        ),
+        (
+          "two parameters",
+          e => !e.d.other_first && List.length(e.d.inside) == 1,
+        ),
         ("labels", e => e.d.shadow),
+        ("nested tuple parameters", e => e.d.other_first),
+      ],
+      ~rare=[
+        (
+          "mixed projection call",
+          e => e.d.other_first && e.d.shadow && fst(e.table),
+        ),
       ],
       "curried and uncurried calls agree exactly on the same arguments",
       e =>
