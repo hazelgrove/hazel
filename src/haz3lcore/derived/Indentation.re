@@ -57,10 +57,10 @@ let compute_context =
   go([], seg, None);
 };
 
-/* Until the arrow is present, a leading bar may still become `|>`.
-   Shallow completion synthesizes arrows, so remember which are pending. */
-let is_rule_delimiter = (~pending=Id.Set.empty, t: Tile.t) =>
-  Tile.is_case_rule(t) && Tile.is_complete(t) && !Id.Set.mem(pending, t.id);
+/* Expansion gives a bar the Rule form only in a case. A longer
+   operator loses that form, and a leftover arrow has no opening bar. */
+let is_rule_delimiter = (t: Tile.t) =>
+  Tile.is_case_rule(t) && Tile.has_end(Left, t);
 
 /* A case rule belongs to the nearest enclosing case, so it ends the
  * pending child of any other open tile before it, along with the
@@ -372,8 +372,7 @@ and go_part =
               /* Only the linebreak directly before a rule sets its margin.
                  Looking through blank lines here would take Enter out of
                  the previous arm before the user types anything. */
-              | (None | Some(_), Some(Tile(t)))
-                  when is_rule_delimiter(~pending, t) => base
+              | (None | Some(_), Some(Tile(t))) when is_rule_delimiter(t) => base
               /* Incomplete case rules (just `|`) shouldn't increment.
                * An incomplete `|` is Concave on right, so would match
                * is_incrementor without this check. */
@@ -383,8 +382,8 @@ and go_part =
               | (Some(prev), _) when is_incrementor(prev) =>
                 prev_is_lb ? level : level + 2
               | (None, _) when not_top => base + 2
-              /* Blank lines before a rule and a bar without its arrow
-                 keep the running level, even for a one-line arm. */
+              /* Blank lines before a rule keep the running level,
+                 even for a one-line arm. */
               | (None | Some(_), Some(_))
                   when Option.exists(effective_next, ~f=Piece.is_case_rule) => level
               /* The last line of a child. With its closer typed, this
@@ -400,12 +399,11 @@ and go_part =
                  `Some` here since `(_, None)` matched above). */
               | (None | Some(_), Some(_)) when Option.is_none(effective_next) =>
                 not_top || pending_close ? level : base
-              | (_, Some(p)) when Piece.is_infix_delimiter_op_prefix(p) =>
-                /* Backspacing a keyword resumes the running level. A
-                   prefix after an indented body stays inside it, while
-                   en after flush case rules stays with those rules. */
-                Option.exists(ignore_indent, ~f=lost => lost(w.id))
-                  ? level : base
+              /* Losing a delimiter resumes the level Enter gave the line,
+                 even after a one-line body (in to inp, | to |>). */
+              | (_, Some(_))
+                  when Option.exists(ignore_indent, ~f=lost => lost(w.id)) => level
+              | (_, Some(p)) when Piece.is_infix_delimiter_op_prefix(p) => base
               /* Continuation lines in children: with content before and
                * after the linebreak, use child indentation. Only fires
                * after Format (at typing time next is unknown). max, not
@@ -443,6 +441,13 @@ and go_part =
             };
             /* Local edits leave the opener where the user put it. */
             let opening = opening_indent(t.id, level);
+            /* An inline case after an arrow starts in its body, just
+               as if Enter had been pressed before the case. */
+            let opening =
+              Tile.is_case(t)
+              && !prev_is_lb
+              && Option.exists(prev, ~f=is_incrementor)
+                ? opening + 2 : opening;
             switch (target_id) {
             | Some(_) =>
               /* target mode: just recurse, don't accumulate */

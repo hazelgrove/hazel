@@ -767,8 +767,8 @@ let gen_program = (~stuck) =>
   gen_program_with_fuel(~stuck, Gen.int_range(4, 12));
 
 /* Multiline blocks for typing. As in TypingOrder's gen_tree, put a
-   program in an expression slot. Here each slot starts on a line of
-   its own, so the text also gives the expected column at a cut. */
+   program in an expression slot. The lines through the last cut
+   start at the column Enter should give them. */
 let gen_block = (~depth) => {
   open Gen;
   let nest = ((first, last), body) => [
@@ -793,17 +793,27 @@ let gen_block = (~depth) => {
         ),
       ),
     ]);
-  let frames = [
-    ("(", [")"]),
-    ("[", ["]"]),
-    ("case 1 | _ =>", ["end"]),
+  let inline = [
+    ("case 1 | 0 =>", ["| _ =>", "  2", "end"]),
     ("let x =", ["in", "x"]),
-    ("if true then", ["else", "  2"]),
-    ("if", ["then", "  1", "else", "  2"]),
   ];
+  let frames =
+    inline
+    @ [
+      ("(", [")"]),
+      ("[", ["]"]),
+      ("[", ["  , 2", "]"]),
+      ("if true then", ["else", "  2"]),
+      ("if", ["then", "  1", "else", "  2"]),
+    ];
   let* (inner, last) =
     oneof([
       pure((inner, 3)),
+      /* After a one-line body, Enter and the delimiter share a margin. */
+      map(
+        ((first, last)) => ([first ++ " 1", ...last], 1),
+        oneof_list(inline),
+      ),
       map(frame => (nest(frame, ["1"]), 1), oneof_list(frames)),
     ]);
   let+ outer = list_size(depth, oneof_list([("fun x ->", []), ...frames]));

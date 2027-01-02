@@ -7,7 +7,7 @@ let opening_indents:
     int
   ) =>
   int;
-let is_rule_delimiter: (~pending: Id.Set.t=?, Tile.t) => bool;
+let is_rule_delimiter: Tile.t => bool;
 let shallow_complete_segment: Segment.t => Segment.t;
 exception Found_indent(int);
 let level_map:

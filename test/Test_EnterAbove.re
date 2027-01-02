@@ -69,39 +69,136 @@ let inputs = (~in_child=false, size) =>
   );
 
 let middle_keywords = ["in", "then", "else"];
-let delimiters = ["}", ")", "]", "end", ...middle_keywords];
+let delimiters = ["}", ")", "]", "end", "|", ",", ...middle_keywords];
 
-/* Before a leading delimiter is typed, its line is indented like the body. */
+let longer = token => {
+  QCheck.Gen.(
+    switch (token) {
+    | "|" =>
+      Token.to_list(Token.operator_chars)
+      |> List.map(~f=c => token ++ c)
+      |> List.filter(~f=Form.is_potential_token)
+      |> oneof_list
+    | "in"
+    | "then"
+    | "else"
+    | "end" =>
+      map(s => token ++ s, MenhirParser.AST.gen_ident(~minimal_idents=true))
+    | _ => pure(token)
+    }
+  );
+};
+
+/* Cut before a delimiter and start the line at the body margin. */
 let unfinished = depth => {
   open QCheck.Gen;
   let gen = {
     let* (lines, _) = QCheck_Util.gen_block(~depth=int_bound(depth));
-    let* margin = oneof_list(["  ", "    ", ""]);
-    let lines = List.map(lines, ~f=line => margin ++ line);
+    let* enabled = bool;
+    let* margin = enabled ? pure("") : oneof_list(["  ", "    ", ""]);
     let* (row, line) =
-      List.filter_mapi(lines, ~f=(i, line) =>
-        List.mem(delimiters, String.lstrip(line), ~equal=String.equal)
-          ? Some((i, line)) : None
+      List.filter_mapi(
+        lines,
+        ~f=(i, line) => {
+          let token =
+            List.hd_exn(String.split(String.lstrip(line), ~on=' '));
+          let width = Token.leading_spaces(line) + String.length(token);
+          List.mem(delimiters, token, ~equal=String.equal)
+            ? Some((i, String.prefix(line, width))) : None;
+        },
       )
       |> oneof_list;
-    let prefix = String.concat(~sep="\n", List.take(lines, row)) ++ "\n";
-    let closer = String.lstrip(line);
-    let indent = String.drop_suffix(line, String.length(closer));
-    pure((prefix ++ indent ++ "  ", closer, prefix ++ line));
+    let token = String.lstrip(line);
+    let prefix =
+      List.take(lines, row)
+      |> List.map(~f=line => margin ++ line)
+      |> String.concat(~sep="\n");
+    /* With no case in the prefix a bar is ordinary text throughout. */
+    let+ word =
+      String.is_substring(prefix, ~substring="case ")
+        ? longer(token)
+        : oneof_weighted([(4, longer(token)), (1, longer("|"))]);
+    (enabled, prefix, margin, line, word);
   };
-  QCheck.make(~print=((text, closer, _)) => text ++ "¦" ++ closer, gen);
+  QCheck.make(
+    ~print=
+      ((enabled, prefix, _, _, word)) =>
+        Printf.sprintf("Auto re-indent %b\n%s\n¦%s", enabled, prefix, word),
+    gen,
+  );
 };
 
-/* Typing a leading delimiter restores its column without changing earlier lines. */
-let closer_aligns = ((text, closer, expected)) => {
-  let z = perform(parse_text(text), string_to_ltr_actions(closer));
-  let actual = Printer.of_zipper(~holes="", ~concave_holes="", z);
-  if (!String.equal(expected, actual)) {
-    QCheck.Test.fail_reportf("Expected\n%s\nGot\n%s", expected, actual);
+let text = z => Printer.of_zipper(~holes="", ~concave_holes="", z);
+
+/* Type a word, then erase it, recording the prefix after every key. */
+let keys = word => {
+  let forward =
+    List.zip_exn(string_to_ltr_actions(word), Token.prefixes(word));
+  let back =
+    List.rev_map(forward, ~f=((_, s)) =>
+      (Action.Destruct(Local(Left, ByChar)), Token.rm_edge(Left, s))
+    );
+  forward @ back;
+};
+
+/* A leading delimiter agrees with Format, shifted by the local margin. */
+let delimiter_aligns = (~prefix, ~margin, line, z) => {
+  /* Use Format's indentation pass. Rewriting the whole unfinished
+     program may be refused if it would change the reading. */
+  let formatted =
+    Zipper.unselect_and_zip(z)
+    |> Indentation.reindent_segment
+    |> Printer.of_segment(~holes="", ~concave_holes="")
+    |> String.split_lines
+    |> List.last_exn;
+  if (!String.equal(formatted, line)
+      || !String.equal(text(z), prefix ++ "\n" ++ margin ++ formatted)) {
+    QCheck.Test.fail_reportf(
+      "Expected delimiter line %S. Format gave %S. Typed\n%s",
+      margin ++ line,
+      formatted,
+      text(z),
+    );
   };
+};
+
+/* Every other prefix or extension leaves the line where Enter put it. */
+let body_restored = (body, typed, z) =>
+  if (!String.equal(text(z), body ++ typed)) {
+    QCheck.Test.fail_reportf(
+      "Restore the body after %S\nExpected\n%s\nGot\n%s",
+      typed,
+      body ++ typed,
+      text(z),
+    );
+  };
+
+/* Check the complete prefix after each insertion and deletion. */
+let closer_aligns = ((enabled, prefix, margin, line, word)) => {
+  let settings = {
+    ...default_settings,
+    Language.CoreSettings.auto_reindent: enabled,
+  };
+  let start = perform(~settings, parse_text(prefix), [Insert("\n")]);
+  let body = text(start);
+  List.fold(
+    keys(word),
+    ~init=start,
+    ~f=(z, (action, typed)) => {
+      let z = perform(~settings, z, [action]);
+      if (String.equal(typed, String.lstrip(line))) {
+        delimiter_aligns(~prefix, ~margin, line, z);
+      } else {
+        body_restored(body, typed, z);
+      };
+      z;
+    },
+  )
+  |> ignore;
   true;
 };
 
+let bar = QuickAndSlow.aim(~minimum=1, "leading rule bar");
 let middle = QuickAndSlow.aim(~minimum=5, "leading in, then or else");
 
 let tests = (
@@ -123,14 +220,19 @@ let tests = (
     example("function", "fun x ->\n  x +\n  2", 2),
   ]
   @ QuickAndSlow.law(
-      ~quick=1,
+      ~quick=3,
       ~count=100,
       ~slow_cases=unfinished(4),
-      ~aims=[middle],
-      "A leading delimiter returns to its column and leaves earlier lines alone",
+      ~aims=[middle, bar],
+      "Each key aligns a leading delimiter or restores the body column",
       unfinished(1),
-      ((_, token, _) as input) => {
-        if (List.mem(middle_keywords, token, ~equal=String.equal)) {
+      ((_, _, _, line, word) as input) => {
+        let token = String.lstrip(line);
+        if (String.equal(token, "|")) {
+          QuickAndSlow.reach(bar);
+        };
+        if (List.mem(middle_keywords, token, ~equal=String.equal)
+            && String.is_prefix(word, ~prefix=token)) {
           QuickAndSlow.reach(middle);
         };
         closer_aligns(input);

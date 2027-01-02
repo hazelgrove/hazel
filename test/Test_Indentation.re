@@ -1587,6 +1587,18 @@ let pending_delimiter_tests = [
     ~typed="module M = {\nlet a = 1;\nlet b = 2\n}",
     ~expected="module M = {\n  let a = 1;\n  let b = 2\n}¦",
   ),
+  typed(
+    ~name="case: align the second bar as soon as it is typed",
+    ~init="¦",
+    ~typed="case []\n| [] =>\n1 + 2\n|",
+    ~expected="case []\n| [] =>\n  1 + 2\n|¦?",
+  ),
+  typed(
+    ~name="case: rule of a function defined inline",
+    ~init="¦",
+    ~typed="let f = fun x -> case x | 0 => 5\n|",
+    ~expected="let f = fun x -> case x | 0 => 5\n  |¦?",
+  ),
   /* case, closed */
   typed(
     ~name="case: Enter after an arm body keeps the body level",
@@ -1616,13 +1628,13 @@ let pending_delimiter_tests = [
     ~expected="case x\n| A =>\n  1\n| B =>\n  2¦\nend",
   ),
   typed(
-    ~name="case: a bare `|` does not move its line (it may become `|>`)",
+    ~name="case: a bare `|` aligns immediately above end",
     ~init="case x\n| A =>\n  1¦\nend",
     ~typed="\n|",
-    ~expected="case x\n| A =>\n  1\n  |¦?\nend",
+    ~expected="case x\n| A =>\n  1\n|¦?\nend",
   ),
   test_case(
-    "Format leaves a pending bar at body level",
+    "Format agrees with the typed bar before the arrow",
     `Quick,
     () => {
       let z = parse_with_caret("case x\n| A =>\n  1¦\nend");
@@ -1649,7 +1661,7 @@ let pending_delimiter_tests = [
     },
   ),
   test_case(
-    "accepting a rule arrow dedents the bar",
+    "accepting a rule arrow preserves the rule margin",
     `Slow,
     () => {
       /* Typing leaves the caret immediately after the equals, before
@@ -2048,9 +2060,9 @@ let pending_delimiter_tests = [
   typed_with(
     ~settings=reindent_on,
     ~name="multiline comment follows a typed rule moved by rule 2",
-    ~init="case x\n| A =>\n  1\n  | B =¦ # a\n         b #",
-    ~typed=">",
-    ~expected="case x\n| A =>\n  1\n| B =>¦ # a\n       b #?",
+    ~init="case x\n| A =>\n  1\n  ¦ # a\n     b #",
+    ~typed="|",
+    ~expected="case x\n| A =>\n  1\n|¦? # a\n   b #",
   ),
   typed(
     ~name="multiline comment follows a typed `in` moved by rule 2",

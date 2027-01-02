@@ -4,10 +4,9 @@
  * delimiter is actually typed (pending delimiters come last), so Enter
  * puts the caret at the block's level. When typing then makes the first
  * token of a line a delimiter of an enclosing tile (`in`, `end`, `then`,
- * `else`, a closing paren or bracket, a case rule's `|` once its `=>` is
- * typed, a tuple or list's `,`), that line moves to the level
- * Indentation.re gives it: the enclosing tile's level (for `,`, its
- * elements' level). Lines typed after it follow from there.
+ * `else`, a closing paren or bracket, a case rule's `|`, a tuple or list's `,`),
+ * that line moves to the level Indentation.re gives it. A comma follows
+ * the elements. Other delimiters align with their enclosing tile.
  *
  * Only lines whose leading delimiter changes with this edit move, so a
  * line the user has re-indented by hand is not moved back on the next
