@@ -44,11 +44,19 @@ module ImplGradingReport: {
   let view:
     (
       ~signal_jump: Util.Id.t => Virtual_dom__.Effect.t(unit),
+      ~eval_pending: bool,
+      ~eval_error: option(Language.ProgramResult.error),
       ~report: t,
       ~max_points: int
     ) =>
     Virtual_dom.Vdom.Node.t;
 };
+let status_view:
+  (
+    Language.ProgramResult.t('a),
+    ~test_results: option(Language.TestResults.t)
+  ) =>
+  Virtual_dom.Vdom.Node.t;
 module GradingReport: {
   type t = {impl_grading_report: ImplGradingReport.t};
   let mk:
