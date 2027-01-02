@@ -1883,6 +1883,99 @@ let shows_ended_constructors =
     )
   );
 
+/* Native paste reaches the text area's input handler with the new value.
+   Use its actual SetSyntax as the page edit, as in #3956. */
+let textarea_input = (p: Base.projector, text) => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  module Js = Js_of_ocaml.Js;
+  let sent = ref(None);
+  let parent = action => {
+    switch (action) {
+    | ProjectorBase.SetSyntax(seg) => sent := Some(seg)
+    | _ => Alcotest.fail("expected a text edit")
+    };
+    Ui_effect.Ignore;
+  };
+  let (module P) = ProjectorInit.to_module(p.kind);
+  let view =
+    P.view({
+      info: Test_ProjectorEdits.info(p),
+      model: p.model,
+      local: _ => Ui_effect.Ignore,
+      parent,
+      view_typ: ProjectorStubs.view_typ,
+      view_seg: ProjectorStubs.view_seg,
+      status: {
+        ...Test_CheckboxProj.status,
+        kind: p.kind,
+      },
+      core_settings: Language.CoreSettings.off,
+    });
+  let node =
+    H.select_first_exn(
+      H.unsafe_convert_exn(view.inline),
+      ~selector="textarea",
+    );
+  let area =
+    Js.Unsafe.obj([|
+      ("id", Js.Unsafe.inject(Js.string(Util.Id.cls(p.id)))),
+      ("tagName", Js.Unsafe.inject(Js.string("TEXTAREA"))),
+      ("value", Js.Unsafe.inject(Js.string(text))),
+      ("selectionStart", Js.Unsafe.inject(String.length(text))),
+      ("selectionEnd", Js.Unsafe.inject(String.length(text))),
+      ("selectionDirection", Js.Unsafe.inject(Js.string("none"))),
+    |]);
+  FakePage.with_props(
+    FakePage.document(), [("activeElement", Js.Unsafe.inject(area))], () =>
+    H.User_actions.input_text(node, ~text)
+  );
+  Edit(Project(SetSyntax(0, TextArea, Option.value_exn(sent^))));
+};
+
+let quote_in_textarea =
+  Alcotest.test_case(
+    "paste a quote after Enter in a string (#4203)",
+    `Quick,
+    () => {
+      let clipboard = ref("");
+      let press = (m, key) => {
+        let after = step(clipboard, m, key);
+        view_page(after);
+        after;
+      };
+      let m =
+        List.fold(
+          [
+            Edit(Select(All)),
+            Edit(Paste("\"")),
+            click(at(1)),
+            Edit(Insert("1")),
+            Edit(Project(NewlineInString)),
+          ],
+          ~init=Test_Undo.mk_model(),
+          ~f=press,
+        );
+      let z = zipper(m);
+      Alcotest.(check(string))(
+        "Enter opened a text area",
+        "1\n",
+        Test_StringEnterProjector.content(z),
+      );
+      let p =
+        switch (Zipper.zip(z)) {
+        | [Projector(p)] => p
+        | _ => Alcotest.fail("expected one projector")
+        };
+      let m = press(m, textarea_input(p, "1\n\""));
+      Alcotest.(check(string))(
+        "exposed source",
+        "\"1\\n\"\"",
+        Test_Undo.text_of(m),
+      );
+      ignore(press(m, Edit(Insert("2"))));
+    },
+  );
+
 let tests = (
   "Edit Sequence",
   [
@@ -1903,6 +1996,7 @@ let tests = (
     recut_caret,
     livelit_comment,
     shows_ended_constructors,
+    quote_in_textarea,
   ]
   @ law(
       ~quick=0,
