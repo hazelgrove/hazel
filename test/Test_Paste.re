@@ -345,18 +345,15 @@ let check_against_fresh =
       Matches;
     } else {
       let (got_pre, got_suf) = split_at_caret(got, ~replacement="");
-      let expected_suf =
-        String.is_suffix(got_plain, ~suffix=suf) ? suf : got_suf;
-      if (!String.equal(got_suf, expected_suf)) {
+      if (!String.equal(got_suf, suf)) {
         Mismatch(
           Printf.sprintf(
             "caret not after paste: suffix %S != expected %S",
             got_suf,
-            expected_suf,
+            suf,
           ),
         );
-      } else if (String.length(got_pre) < String.length(pre)
-                 && !String.contains(clipboard, '^')) {
+      } else if (String.length(got_pre) < String.length(pre)) {
         Mismatch(
           Printf.sprintf(
             "caret before paste start: prefix %S shorter than %S",
