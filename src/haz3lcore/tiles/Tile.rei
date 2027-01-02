@@ -14,6 +14,7 @@ let has_label_of: (t, Form.family) => bool;
 let is_comma: t => bool;
 let is_case_rule: t => bool;
 let is_case: t => bool;
+let is_function: t => bool;
 let is_semi: t => bool;
 let is_dot: t => bool;
 let is_tuple_label_eq: t => bool;

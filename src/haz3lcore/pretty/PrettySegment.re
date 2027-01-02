@@ -1335,7 +1335,13 @@ and seg_finish = (acc_rev: list(doc), last: doc): doc =>
   List.fold_left(~f=(acc, d) => Cat(d, acc), ~init=last, acc_rev)
 
 and seg_loop =
-    (s: doc_context, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
+    (
+      ~check_semi=true,
+      s: doc_context,
+      acc_rev: list(doc),
+      pieces: list(Piece.t),
+    )
+    : doc =>
   switch (pieces) {
   | [] => seg_finish(acc_rev, Empty)
   | [p] =>
@@ -1357,7 +1363,7 @@ and seg_loop =
      independent layout group, so hard breaks after later semis can't
      force it to explode. (Without this, the first tile's body-doc
      swallows the whole remaining item list.) */
-  | _ when Option.is_some(split_at_semi_multi(pieces)) =>
+  | _ when check_semi && Option.is_some(split_at_semi_multi(pieces)) =>
     let (item, semi, after) = Option.value_exn(split_at_semi_multi(pieces));
     seg_finish(
       acc_rev,
@@ -1509,11 +1515,10 @@ and seg_loop =
     switch (rest_after) {
     | [] => seg_finish(acc_rev, p_doc)
     | _ when is_comment(p) =>
-      /* a standalone comment owns its line */
-      seg_finish(
-        acc_rev,
-        cats([p_doc, HardBreak, Group(segment_to_doc(s, rest_after))]),
-      )
+      /* A comment cannot be an unfinished opener. Removing it cannot
+         expose a semicolon that the split above did not already see. */
+      let tail = seg_loop(~check_semi=false, s, [], rest_after);
+      seg_finish(acc_rev, cats([p_doc, HardBreak, Group(tail)]));
     | [next, ..._] when Piece.is_case_rule(next) =>
       seg_loop(s, [Cat(p_doc, HardBreak), ...acc_rev], rest_after)
     | [next, ..._] when is_right_convex(p) && is_paren_or_bracket(next) =>
@@ -1665,31 +1670,38 @@ let keep_items = (s: doc_context, outputs: list(output)): list(output) => {
     | ONewline => None
     };
   let is_space = out => out == OSpace;
+  let primary = out =>
+    switch (out) {
+    | OPiece(p) => !Piece.is_secondary(p)
+    | OSpace
+    | ONewline => false
+    };
   let beside_comments = outputs =>
-    List.find(outputs, ~f=out =>
-      switch (out) {
-      | OPiece(p) => !Piece.is_secondary(p)
-      | OSpace
-      | ONewline => false
-      }
-    )
-    |> Option.bind(~f=hole);
-  let rec go = (acc, outputs) =>
+    List.find(outputs, ~f=primary) |> Option.bind(~f=hole);
+  /* All breaks in a run of comments and whitespace have the same
+     primary neighbours. Look them up only at the first break. */
+  let rec go = (acc, blocked, outputs) =>
     switch (outputs) {
     | [ONewline, ...rest] =>
       let (indent, next) = List.split_while(rest, ~f=is_space);
-      let starts_no_item =
-        beside_comments(acc) == Some(false)
-        || beside_comments(next) == Some(false)
-        /* The hole for a `;` stays on the line of the item before it. */
-        || Option.is_some(Option.bind(List.hd(next), ~f=hole));
-      starts_no_item
-        ? go([OSpace, ...List.drop_while(acc, ~f=is_space)], next)
-        : go(List.rev_append(indent, [ONewline, ...acc]), next);
-    | [out, ...rest] => go([out, ...acc], rest)
+      let blocked =
+        switch (blocked) {
+        | Some(b) => b
+        | None =>
+          beside_comments(acc) == Some(false)
+          || beside_comments(next) == Some(false)
+        };
+      /* The hole for a `;` stays on the line of the item before it. */
+      let acc =
+        blocked || Option.is_some(Option.bind(List.hd(next), ~f=hole))
+          ? [OSpace, ...List.drop_while(acc, ~f=is_space)]
+          : List.rev_append(indent, [ONewline, ...acc]);
+      go(acc, Some(blocked), next);
+    | [out, ...rest] =>
+      go([out, ...acc], primary(out) ? None : blocked, rest)
     | [] => List.rev(acc)
     };
-  go([], outputs);
+  Id.Map.is_empty(s.starts_item) ? outputs : go([], None, outputs);
 };
 
 /* === Main formatting === */

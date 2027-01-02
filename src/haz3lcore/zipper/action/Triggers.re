@@ -244,7 +244,8 @@ let expand_livelit = (~ctx, z: t): option(t) =>
         ) =>
     let t = Tile.token(lt, 0);
     let* ll = Language.Ctx.lookup_livelit(ctx, Token.parse_livelit(t));
-    let seg = exp_to_seg(ll.model_default);
+    /* The default is one term, which every use of the livelit gets anew. */
+    let (seg, _) = Segment.IDs.replace(exp_to_seg(ll.model_default));
     let seg =
       switch (ll.model_default) {
       | { term: Tuple(_), _ } => Segment.unparenthesize(seg)

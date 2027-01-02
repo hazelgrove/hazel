@@ -944,10 +944,8 @@ let probe_rows = () => {
 /* A gap is one secondary piece per space. Looking past it from each
    piece instead of just a sign used to cost the square of its length. */
 let spaces = "spaces before an operator";
-let format_spaces = n => {
-  let seg =
-    EditorWork.zipper_of("1" ++ String.make(n, ' ') ++ "+2")
-    |> Zipper.unselect_and_zip;
+let comments = "standalone comments";
+let format_work = seg => {
   skip_uncounted();
   let (_, work): (Segment.t, float) =
     count(() => PrettySegment.prettify(seg));
@@ -955,11 +953,32 @@ let format_spaces = n => {
 };
 
 let check = (~verbose: bool, name: string) => {
+  let parsed = text => EditorWork.zipper_of(text) |> Zipper.unselect_and_zip;
   let rows =
     if (name == probe) {
       probe_rows();
     } else if (name == spaces) {
-      [measure_row(spaces, Format, [1000, 2000, 4000], format_spaces)];
+      [
+        measure_row(spaces, Format, [1000, 2000, 4000], n =>
+          format_work(parsed("1" ++ String.make(n, ' ') ++ "+2"))
+        ),
+      ];
+    } else if (name == comments) {
+      /* Exercise both the empty item map and a missing semicolon. */
+      let row = (label, parse, suffix) =>
+        measure_row(label, Format, [500, 1000, 2000], n =>
+          format_work(
+            parse(String.concat("", List.init(n, _ => "# x #\n")) ++ suffix),
+          )
+        );
+      [
+        row(comments, parsed, "0"),
+        row(
+          "comments before a module",
+          text => Option.get(Parser.to_segment(~root=Exp, text)),
+          "module M = { let x = 1\nlet y = 2 } in 0",
+        ),
+      ];
     } else {
       let family =
         switch (
@@ -1102,6 +1121,7 @@ let () =
     check_read("nested module expressions", nested_members, [128, 256, 512]);
     print_endline(probe);
     print_endline(spaces);
+    print_endline(comments);
     List.iter((f: Families.t) => print_endline(f.name), Families.all);
   | ["--verbose", name] => check(~verbose=true, name)
   | [name] => check(~verbose=false, name)

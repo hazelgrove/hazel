@@ -428,17 +428,9 @@ let destroy_selection = (z: t): t =>
    buffer is copied as content: see Editor.Model.refresh_ids. */
 let refresh_ids = (z: t): t => {
   let (seg, fresh) = Segment.IDs.replace(zip(z));
-  let manuals =
-    List.filter_map(z.refractors.manuals, ~f=((id, entry)) =>
-      Id.Map.find(fresh, id) |> Option.map(~f=id => (id, entry))
-    );
   {
     ...unzip(~direction=Left, seg),
-    refractors:
-      Refractor.for_serialization({
-        ...z.refractors,
-        manuals,
-      }),
+    refractors: Refractor.for_copy(fresh, z.refractors),
   };
 };
 
