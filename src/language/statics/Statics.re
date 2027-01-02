@@ -548,6 +548,32 @@ let ignored_info = (~ctx, ~ana: Typ.t, ~ancestors, e: Exp.t): Info.exp => {
   inferred_label: None,
 };
 
+/* Only the pattern's own names end here. Hidden names already present
+   in its type or context still distinguish earlier modules. */
+let outside_pattern = (~ctx, ~only_type, ~inner, ty) =>
+  Path.result(
+    ~ctx,
+    ~inner,
+    ~only_type,
+    ~ana=ty,
+    ~expected=syn,
+    ~typ=ty,
+    Known.nothing,
+  ).
+    typ(
+    Typ.leave_scope(~inner, ~outer=ctx, ()).typ(ty),
+  );
+
+/* On the spine of a cons chain, the preview needs only the synthesized
+   type. The binding pass then knows it for every tail. Coverage needs the
+   whole elaborated pattern but no further refinement. It has the map of
+   the pass that made the elaboration, if there was one. */
+type list_pass =
+  | Refine
+  | PreviewTail
+  | RefinedTail
+  | Unrefined(Map.t);
+
 /* only_type is set when the caller reads nothing but the type of the
    expression it is working out. An expression inside a type, or inside a hole
    of any sort but expressions, has no part in that type, so the functions below
@@ -1194,7 +1220,7 @@ and uexp_to_info_map_core =
       )
     | Some(Constructor(_))
     | None =>
-      let ({ annotation, type_args, typ: syn_ty, marks }: ConstructorStaticsHelpers.resolved) =
+      let { annotation, type_args, typ: syn_ty, marks }: ConstructorStaticsHelpers.resolved =
         ConstructorStaticsHelpers.resolve(
           ~qualified?,
           ~explicit=
@@ -1345,21 +1371,8 @@ and uexp_to_info_map_core =
     };
     (ended, m);
   };
-  /* Only the pattern's own names end here. Hidden names already present
-     in its type or context still distinguish earlier modules. */
   let outside_pattern = (~ctx=ctx, ~inner, ty) =>
-    Path.result(
-      ~ctx,
-      ~inner,
-      ~only_type,
-      ~ana=ty,
-      ~expected=syn,
-      ~typ=ty,
-      Known.nothing,
-    ).
-      typ(
-      Typ.leave_scope(~inner, ~outer=ctx, ()).typ(ty),
-    );
+    outside_pattern(~ctx, ~only_type, ~inner, ty);
   /* Both a function and a fixpoint bind a pattern. Check what
      leaves it in the body even if the pattern said nothing about
      that type. A dependent annotation already marks the escape. */
@@ -6334,10 +6347,7 @@ and upat_to_info_map =
       ~not_a_name: bool=false,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       ~warn_unused: bool=true,
-      /* Whether a list's elements are analyzed again at what they all say of
-         their type. False for an elaborated pattern (constraint_of_elab), which
-         has the labels that gave: at each depth it would double the work. */
-      ~refine_lists: bool=true,
+      ~list_pass: list_pass=Refine,
       /* For the annotation of a closed signature's item
          (resolved_utyp_to_info_map). */
       ~seen: option(typ_infos)=None,
@@ -6490,6 +6500,15 @@ and upat_to_info_map =
   let leaf = add(~typ_co_ctx=CoCtx.empty);
   let ancestors = (); // Deliberately shadowed so there's no risk of using it by mistake
   let _ = ancestors;
+  /* A nested pattern starts its own chain. Only transparent wrappers
+     and the tail of a cons stay on the same spine. */
+  let (refine_lists, tail_pass, nested_pass) =
+    switch (list_pass) {
+    | Refine
+    | RefinedTail => (true, RefinedTail, Refine)
+    | PreviewTail => (false, PreviewTail, Unrefined(Map.empty))
+    | Unrefined(_) => (false, list_pass, list_pass)
+    };
   let go =
       (
         ~only_type=only_type,
@@ -6504,7 +6523,7 @@ and upat_to_info_map =
         ~ap_head=Unapplied,
         ~cast_variables=cast_variables,
         ~not_a_name=false,
-        ~refine_lists=refine_lists,
+        ~list_pass=nested_pass,
         upat: Pat.t,
         m: Map.t,
       ) => {
@@ -6527,7 +6546,7 @@ and upat_to_info_map =
       ~not_a_name,
       ~probe_ids,
       ~warn_unused,
-      ~refine_lists,
+      ~list_pass,
       upat,
       m: Map.t,
     );
@@ -6590,7 +6609,7 @@ and upat_to_info_map =
      labels of that type, but coverage is about the type that is `known`: a label
      that only a sibling says need not be the value's. */
   let constraint_of_elab =
-      (~refined, ~known, ~ctx, info: Info.pat, elab): Coverage.Constraint.t =>
+      (~refined, ~known, ~ctx, info: Info.pat, elab, m): Coverage.Constraint.t =>
     switch (info.constraint_) {
     | Hole(_) => info.constraint_
     | _ when Typ.fast_equal(refined, known) => info.constraint_
@@ -6601,7 +6620,7 @@ and upat_to_info_map =
           ~only_type=true,
           ~ctx,
           ~ana=known,
-          ~refine_lists=false,
+          ~list_pass=Unrefined(m),
           elab,
           Map.empty,
         );
@@ -6886,7 +6905,7 @@ and upat_to_info_map =
          elements can contribute to the refined element type via meet. The
          constraints are its: a label that only a sibling says is not known to
          be the value's. */
-      let (_, tys_first, _, _, _, _) as first =
+      let (_, _, _, _, infos_first, _) as first =
         analyze_at(~only_type=true, mode);
       /* Second pass: re-analyze each element against the refined element
          type so that pattern-variable bindings in sibling positions (e.g.
@@ -6898,8 +6917,16 @@ and upat_to_info_map =
          runs: work up to the square of the depth of nested list patterns. */
       let refined_mode =
         refine_lists
-          ? Typ.meet_all(~empty=unknown, ctx, tys_first)
-            |> Option.value(~default=mode)
+          ? {
+            let tys_first =
+              List.map(infos_first, ~f=(info: Info.pat) =>
+                fst(
+                  outside_pattern(~ctx, ~only_type, ~inner=info.ctx, info.ty),
+                )
+              );
+            Typ.meet_all(~empty=unknown, ctx, tys_first)
+            |> Option.value(~default=mode);
+          }
           : mode;
       let refines = !Typ.is_more_precise(ctx, mode, refined_mode);
       let (ctx', tys, cons, m, infos, ps_elabs) =
@@ -6920,6 +6947,7 @@ and upat_to_info_map =
                 ~ctx,
                 info,
                 elab,
+                m,
               )
             );
       let (_, used, m) =
@@ -6978,17 +7006,60 @@ and upat_to_info_map =
       };
     | Cons(hd, tl) =>
       let inner_ty = MatchedTyp.list_tolerant(ctx, ana);
-      /* First pass: determine the head's synthesized type so we can refine
-         the element type used to analyze both the head and tail in pass two. */
-      let (hd_first, _, _) as first =
+      let (hd_first, _, m_first) as first =
         go(~only_type=true, ~ctx, ~ana=inner_ty, hd, m);
-      let refined =
+      /* Like a list literal, take the meet before binding variables.
+         The tail synthesizes the meet down the whole chain even with
+         refinement off. Read it once at the outermost ::, so a chain
+         of variables does not check every suffix again. */
+      let refined_in_hd =
+        if (!refine_lists) {
+          inner_ty;
+        } else if (Poly.equal(list_pass, RefinedTail)) {
+          hd_first.ty;
+        } else {
+          let (tail, _, _) =
+            go(
+              ~only_type=true,
+              ~list_pass=PreviewTail,
+              ~ctx=hd_first.ctx,
+              ~ana=List(hd_first.ty) |> Typ.temp,
+              tl,
+              m_first,
+            );
+          /* Move tail's synthesized type into hd_first.ctx so tail bindings
+             cannot escape into hd, while head-bound modules remain in scope
+             for list alias expansion and conflict checking. */
+          let tail_ty =
+            fst(
+              outside_pattern(
+                ~ctx=hd_first.ctx,
+                ~only_type,
+                ~inner=tail.ctx,
+                tail.syn_ty,
+              ),
+            );
+          fixed_typ(
+            hd_first.ctx,
+            hd_first.ty,
+            MatchedTyp.list_tolerant(hd_first.ctx, tail_ty),
+          );
+        };
+      /* Pass 2 analyzes hd in ctx before hd's own bindings are in scope,
+         so resolve or erase paths rooted in hd before refining hd. */
+      let refined_hd =
         refine_lists
-          ? Typ.meet(ctx, inner_ty, hd_first.ty)
-            |> Option.value(~default=inner_ty)
+          ? fst(
+              outside_pattern(
+                ~ctx,
+                ~only_type,
+                ~inner=hd_first.ctx,
+                refined_in_hd,
+              ),
+            )
           : inner_ty;
-      let refines = !Typ.is_more_precise(ctx, inner_ty, refined);
-      let refined_inner = refines ? refined : inner_ty;
+      let refines_hd = !Typ.is_more_precise(ctx, inner_ty, refined_hd);
+      let refined_inner = refines_hd ? refined_hd : inner_ty;
       /* Second pass: re-analyze with the refined element type so that
          pattern-variable bindings (e.g. `x` in `0 :: x` giving `x : [Int]`)
          pick up the refined type in their context. Mirrors the re-analysis
@@ -6996,37 +7067,47 @@ and upat_to_info_map =
          list literal, the first pass can stand in for it only under only_type,
          and both head and tail take `inner_ty` itself if nothing was
          refined. */
-      let cast_variables = cast_variables || refines;
+      let cast_variables = cast_variables || refines_hd;
       let (hd, hd_elab, m) =
-        only_type && !refines
+        only_type && !refines_hd
           ? first : go(~ctx, ~ana=refined_inner, ~cast_variables, hd, m);
-      let refined_tail = List(refined_inner) |> Typ.fresh;
+      let refines_tl = !Typ.is_more_precise(hd.ctx, inner_ty, refined_in_hd);
+      let refined_tail =
+        List(refines_tl ? refined_in_hd : inner_ty) |> Typ.fresh;
       /* What is matched need not be known to be a list; its rest is one. */
       let is_list = Option.is_some(MatchedTyp.list_strict(ctx, ana));
       let (tl, tl_elab, m) =
         go(
           ~ctx=hd.ctx,
+          ~list_pass=tail_pass,
           ~ana=refined_tail,
-          ~cast_variables=cast_variables || !is_list,
+          ~cast_variables=cast_variables || refines_tl || !is_list,
           tl,
           m,
         );
-      let constraint_of = (info: Info.pat, elab, ~refined, ~known) =>
+      let constraint_of =
+          (~refines, ~ctx, info: Info.pat, elab, ~refined, ~known) =>
         refines
-          ? constraint_of_elab(~refined, ~known, ~ctx, info, elab)
+          ? constraint_of_elab(~refined, ~known, ~ctx, info, elab, m)
           : info.constraint_;
       let (free, m) = in_pattern(ctx, hd.ctx, tl.typ_co_ctx, m);
+      let tl_syn =
+        fst(
+          outside_pattern(~ctx=hd.ctx, ~only_type, ~inner=tl.ctx, tl.syn_ty),
+        );
+      let elem_syn =
+        meet_syn_types(
+          hd.ctx,
+          ~settled=hd.ty,
+          [hd.syn_ty, MatchedTyp.list_tolerant(hd.ctx, tl_syn)],
+        );
       add(
         ~typ_co_ctx=CoCtx.union([hd.typ_co_ctx, free]),
         ~elab_term=Cons(hd_elab, tl_elab) |> rewrap,
         ~rule_ty=List(hd.ty) |> Typ.temp,
         ~syn_ty=
           List(
-            meet_syn_types(
-              ctx,
-              ~settled=hd.ty,
-              [hd.syn_ty, MatchedTyp.list_tolerant(ctx, tl.syn_ty)],
-            ),
+            fst(outside_pattern(~ctx, ~only_type, ~inner=hd.ctx, elem_syn)),
           )
           |> Typ.temp,
         ~marks=[],
@@ -7036,12 +7117,16 @@ and upat_to_info_map =
         ~constraint_=
           Coverage.Constraint.cons(
             constraint_of(
+              ~refines=refines_hd,
+              ~ctx,
               hd,
               hd_elab,
               ~refined=refined_inner,
               ~known=inner_ty,
             ),
             constraint_of(
+              ~refines=refines_tl,
+              ~ctx=hd.ctx,
               tl,
               tl_elab,
               ~refined=refined_tail,
@@ -7309,7 +7394,8 @@ and upat_to_info_map =
         m,
       )
     | Parens(p) =>
-      let (p, p_elab, m) = go(~ctx, ~ana, ~ap_head, ~not_a_name, p, m);
+      let (p, p_elab, m) =
+        go(~ctx, ~ana, ~ap_head, ~not_a_name, ~list_pass, p, m);
       add(
         ~typ_co_ctx=p.typ_co_ctx,
         ~elab_term=Parens(p_elab) |> rewrap,
@@ -7323,7 +7409,8 @@ and upat_to_info_map =
         m,
       );
     | Projector(data, p) =>
-      let (p, p_elab, m) = go(~ctx, ~ana, ~ap_head, ~not_a_name, p, m);
+      let (p, p_elab, m) =
+        go(~ctx, ~ana, ~ap_head, ~not_a_name, ~list_pass, p, m);
       add(
         ~typ_co_ctx=p.typ_co_ctx,
         ~elab_term=Projector(data, p_elab) |> rewrap,
@@ -7515,41 +7602,74 @@ and upat_to_info_map =
           ann,
           m,
         );
-      let (p, p_elab, m) =
-        go(
+      /* An ascription supplies the entire synthesized type in the
+         surrounding scope. The binding pass starts a fresh chain below
+         it, so a preview continuing there would repeat every suffix. */
+      if (Poly.equal(list_pass, PreviewTail)) {
+        add(
+          ~typ_co_ctx=ann_info.co_ctx,
+          ~rule_ty=ann_ty,
+          ~marks=[],
           ~ctx,
-          ~under_ascription=true,
-          ~is_of_value=false,
-          ~from_call=false,
-          /* The value is cast here. */
-          ~cast_variables=false,
-          ~not_a_name,
-          ~ana=not_a_name ? ana : ann_ty,
-          p,
+          ~constraint_=Coverage.Constraint.Truth,
           m,
         );
-      /* As for an ascribed expression: the mark goes on the part of the
-         written type that does not fit what is expected. */
-      let misfit = !Typ.is_consistent(ctx, ana, ann_ty);
-      let (marked_in_type, m) =
-        misfit
-          ? MisfitAscription.mark(ctx, ~ann=ann_info.user_term, ~ana, m)
-          : (false, m);
-      add(
-        ~typ_co_ctx=CoCtx.union([ann_info.co_ctx, p.typ_co_ctx]),
-        ~elab_term={
-          let p = Asc(p_elab, embedded_typ(ctx, ann_ty)) |> rewrap;
-          from_call || not_a_name
-            ? p : guard_pattern(ctx, ~ana=ann_ty, p, ana);
-        },
-        ~rule_ty=ann_ty,
-        ~marks=[],
-        ~mark_mismatch=!marked_in_type,
-        ~ctx=p.ctx,
-        ~probe_targets=p.probe_targets,
-        ~constraint_=p.constraint_,
-        m,
-      );
+      } else {
+        /* What is below an ascription is checked at the type written there,
+           whatever the siblings say. So the pass that made this elaboration
+           has found what it covers. */
+        let checked =
+          switch (list_pass) {
+          | Unrefined(made_by) =>
+            switch (Map.lookup_pat(Pat.rep_id(p), made_by)) {
+            | Some(info) when phys_equal(info.elab_term, p) => Some(info)
+            | Some(_)
+            | None => None
+            }
+          | Refine
+          | PreviewTail
+          | RefinedTail => None
+          };
+        let (p, p_elab, m) =
+          switch (checked) {
+          | Some(info) => (info, p, m)
+          | None =>
+            go(
+              ~ctx,
+              ~under_ascription=true,
+              ~is_of_value=false,
+              ~from_call=false,
+              /* The value is cast here. */
+              ~cast_variables=false,
+              ~not_a_name,
+              ~ana=not_a_name ? ana : ann_ty,
+              p,
+              m,
+            )
+          };
+        /* As for an ascribed expression: the mark goes on the part of the
+           written type that does not fit what is expected. */
+        let misfit = !Typ.is_consistent(ctx, ana, ann_ty);
+        let (marked_in_type, m) =
+          misfit
+            ? MisfitAscription.mark(ctx, ~ann=ann_info.user_term, ~ana, m)
+            : (false, m);
+        add(
+          ~typ_co_ctx=CoCtx.union([ann_info.co_ctx, p.typ_co_ctx]),
+          ~elab_term={
+            let p = Asc(p_elab, embedded_typ(ctx, ann_ty)) |> rewrap;
+            from_call || not_a_name
+              ? p : guard_pattern(ctx, ~ana=ann_ty, p, ana);
+          },
+          ~rule_ty=ann_ty,
+          ~marks=[],
+          ~mark_mismatch=!marked_in_type,
+          ~ctx=p.ctx,
+          ~probe_targets=p.probe_targets,
+          ~constraint_=p.constraint_,
+          m,
+        );
+      };
     };
 
   /* Lifting a pattern is a source rule. It has already put the tuple
@@ -10086,7 +10206,7 @@ let upat_to_info_map =
     ~not_a_name=false,
     ~probe_ids=Id.Map.empty,
     ~warn_unused=true,
-    ~refine_lists=true,
+    ~list_pass=Refine,
     ~seen=None,
   );
 let utyp_to_info_map = utyp_to_info_map(~seen=?None, ~only_type=false);
