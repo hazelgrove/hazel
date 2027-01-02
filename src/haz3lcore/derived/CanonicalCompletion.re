@@ -1299,7 +1299,12 @@ let line_has_content = (rest: Segment.t): bool => {
    After the first incomplete tile, a blank line or a line no deeper
    than that tile can start a new partition. */
 let partition_segment =
-    (~use_indent_heuristic=true, ~absorb_empty_lines=false, seg: Segment.t)
+    (
+      ~use_indent_heuristic=true,
+      ~absorb_empty_lines=false,
+      ~ignore_indent: Id.t => bool=_ => false,
+      seg: Segment.t,
+    )
     : list((Segment.t, list(Tile.t))) => {
   /* [parts], the partitions before, last one first, keeps the recursion a tail
      call: each line of a paste can be a partition. */
@@ -1345,6 +1350,7 @@ let partition_segment =
           when
             use_indent_heuristic
             && List.length(spaces) <= indent
+            && !ignore_indent(w.id)
             && (!absorb_empty_lines || line_has_content(after_spaces))
             && !continuation_line(incomplete_acc, after_spaces) =>
         let current = List.rev(acc);
@@ -1469,19 +1475,26 @@ let rule_chain_spans =
           }
         : None;
     };
-  let rec go = (sk: Skel.t): list((int, int, Id.t)) => {
-    let kids_of_root = r => Aba.get_bs(r) |> List.concat_map(~f=go);
+  /* `before` has the spans to the left of `sk`, the last one first: a skeleton
+     goes down to the right by a level for each of a chain of `let`s. */
+  let rec go = (~before=[], sk: Skel.t): list((int, int, Id.t)) => {
+    let kids_of_root = r => Aba.get_bs(r) |> List.concat_map(~f=k => go(k));
+    let finish = spans => List.rev_append(before, spans);
     let here = r =>
       root_rule_id(r)
       |> Option.map(~f=id => [(skel_leftmost(sk), skel_rightmost(sk), id)]);
-    switch (sk) {
-    | Op(r) => here(r) |> Option.value(~default=kids_of_root(r))
-    | Pre(r, k) =>
-      here(r) |> Option.value(~default=kids_of_root(r) @ go(k))
-    | Post(k, r) =>
-      here(r) |> Option.value(~default=go(k) @ kids_of_root(r))
-    | Bin(l, r, rr) =>
-      here(r) |> Option.value(~default=go(l) @ kids_of_root(r) @ go(rr))
+    switch (here(Skel.root(sk)), sk) {
+    | (Some(span), _) => finish(span)
+    | (None, Op(r)) => finish(kids_of_root(r))
+    | (None, Pre(r, k)) =>
+      go(~before=List.rev_append(kids_of_root(r), before), k)
+    | (None, Post(k, r)) => finish(go(k) @ kids_of_root(r))
+    | (None, Bin(l, r, rr)) =>
+      go(
+        ~before=
+          List.rev_append(kids_of_root(r), List.rev_append(go(l), before)),
+        rr,
+      )
     };
   };
   go(sk);
@@ -3118,16 +3131,31 @@ let complete_virtually = (seg: Segment.t): completion_result =>
 
 let for_make_term = complete_virtually;
 
+/* As in shard_original, a single-token form is always original. Without
+   a multi-delimiter tile no synthesized run includes a shard to show as an
+   insertion. Avoid indexing and comparing the pieces in that case. */
+let has_delimiters =
+  Segment.exists_deep(
+    ~f=
+      fun
+      | Piece.Tile(t) => Tile.is_multidelimiter(t)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false,
+  );
+
 let for_editor = (seg: Segment.t): completion_result => {
   let result = complete_virtually(seg);
   {
     ...result,
     insertions:
-      derive_insertions(
-        ~original=seg,
-        ~records=result.shard_records,
-        result.completed_seg,
-      ),
+      has_delimiters(result.completed_seg)
+        ? derive_insertions(
+            ~original=seg,
+            ~records=result.shard_records,
+            result.completed_seg,
+          )
+        : [],
   };
 };
 

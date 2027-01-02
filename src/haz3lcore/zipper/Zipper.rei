@@ -4,6 +4,9 @@ include (module type of {
 let init: unit => t;
 let zip: t => Segment.t;
 let unzip: (~direction: Util.Direction.t=?, Segment.t) => t;
+let right_sibling_is_space: t => bool;
+let in_leading_whitespace: t => bool;
+let leading_whitespace_context: t => option((int, Util.Id.t));
 let caret_to_start: t => t;
 let refresh_ids: t => t;
 let hole_markers:
@@ -34,9 +37,10 @@ let has_char_selection: t => bool;
 let place: (t, ~root: Sort.t) => Form.Expansion.place;
 let typed_piece: (~id: Util.Id.t, Token.t, t, ~root: Sort.t) => Piece.t;
 let split_char_selection:
-  (t, ~root: Sort.t) => (Segment.t, Segment.t, Segment.t);
+  (t, ~root: Sort.t) => option((Segment.t, Segment.t, Segment.t));
 let normalize_char_selection: (t, ~root: Sort.t) => t;
-let normalize_and_destroy_selection: (t, ~root: Sort.t) => t;
+let normalize_and_destroy_selection:
+  (t, ~replacement: string, ~root: Sort.t) => (t, option((string, string)));
 let unselect_and_zip: (~erase_buffer: bool=?, t) => Segment.t;
 let replace_selection: (Util.Direction.t, Segment.t, t) => t;
 let grow_selection: t => option(t);

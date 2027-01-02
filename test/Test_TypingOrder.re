@@ -6468,19 +6468,26 @@ let tests = [
         () => {
           let back = Action.Destruct(Local(Left, ByChar));
           let check = (root, text, edits, left, right) => {
-            /* Quoting the last # leaves two loose hashes around the code. */
-            let actions =
-              Test_Editing.string_to_ltr_actions(text)
-              @ [
-                Action.ToggleLineComment,
-                Select(Resize(Local(Left, ByChar))),
-                Insert("\""),
-              ]
-              @ edits;
-            let z =
-              List.fold(actions, ~init=Zipper.init(), ~f=(z, a) =>
+            /* Explicitly wrap the last hash to leave two loose hashes.
+               Typing a quote there now keeps the comment closed. */
+            let play = (z, actions) =>
+              List.fold(actions, ~init=z, ~f=(z, a) =>
                 perform_at(~root, ~syntax=CachedSyntax.init(z), z, a)
               );
+            let was =
+              play(
+                Zipper.init(),
+                Test_Editing.string_to_ltr_actions(text)
+                @ [
+                  Action.ToggleLineComment,
+                  Select(Resize(Local(Left, ByChar))),
+                ],
+              );
+            let split =
+              Insert.try_wrap_selection("\"", was, ~root)
+              |> Option.value_exn
+              |> Settle.go(~was, ~d=Left, ~root);
+            let z = play(split, edits);
             Alcotest.(check(string))(
               text,
               left ++ right,

@@ -350,10 +350,110 @@ let rec map_known: 'a 'b. (typ_t('a) => typ_t('b), known('a)) => known('b) =
     },
 };
 
+/* What follows a definition is another expression on the same line of
+   descent. Leave the work for each definition on a list while visiting its
+   body. [enter] runs outside in (e.g. to allocate ids), [finish] inside out.
+   The other children of a definition start their own walks. */
+let program_body = (e: exp_t('a)) =>
+  switch (e.term) {
+  | Let(_, _, body)
+  | Theorem(_, _, body)
+  | TyAlias(_, _, body)
+  | Use(_, body)
+  | ModuleExp(_, _, body)
+  | Filter(Filter(_), body)
+  | Seq(_, body) => Some(body)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Forall(_)
+  | FixF(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Test(_)
+  | HintedTest(_)
+  | Closure(_)
+  | Parens(_)
+  | Projector(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_)
+  | Filter(Residue(_), _) => None
+  };
+
+let fold_program = (~body_of, ~find=_ => None, ~enter, ~leaf, ~finish, root) => {
+  let unwind = (frames, answer) =>
+    List.fold(frames, ~init=answer, ~f=(answer, frame) =>
+      finish(frame, answer)
+    );
+  let rec go = (pending, e) =>
+    switch (find(e)) {
+    | Some(answer) => unwind(pending, answer)
+    | None =>
+      switch (body_of(e)) {
+      | Some(body) => go([enter(e), ...pending], body)
+      | None => unwind(pending, leaf(e))
+      }
+    };
+  go([], root);
+};
+
+let map_program = (~body_of, node, root) => {
+  let rec go = e =>
+    switch (body_of(e)) {
+    | None => node(go, e)
+    | Some(_) =>
+      fold_program(
+        ~body_of,
+        ~enter=Fn.id,
+        ~leaf=go,
+        ~finish=(line, body) => node(_ => body, line),
+        e,
+      )
+    };
+  go(root);
+};
+
 let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
-        (f, e): exp_t(b) => {
-  let (term, annotation) = (e.term, e.annotation);
-  let new_annotation: b = f(annotation);
+        (f, e): exp_t(b) =>
+  switch (program_body(e)) {
+  | None => map_exp_node(f, map_exp_annotation(f), e.term, f(e.annotation))
+  | Some(_) =>
+    fold_program(
+      ~body_of=program_body,
+      ~enter=e => (e.term, f(e.annotation)),
+      ~leaf=map_exp_annotation(f),
+      ~finish=
+        ((term, annotation), body) =>
+          map_exp_node(f, _ => body, term, annotation),
+      e,
+    )
+  }
+and map_exp_node
+    : type a b. (a => b, exp_t(a) => exp_t(b), exp_term(a), b) => exp_t(b) =
+    (f, map_body, term, new_annotation) => {
   let term: exp_term(b) =
     switch (term) {
     | Invalid(s) => Invalid(s)
@@ -398,13 +498,13 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
       Let(
         map_pat_annotation(f, p),
         map_exp_annotation(f, e1),
-        map_exp_annotation(f, e2),
+        map_body(e2),
       )
     | Theorem(p, e1, e2) =>
       Theorem(
         map_hyp_annotation(f, p),
         map_exp_annotation(f, e1),
-        map_exp_annotation(f, e2),
+        map_body(e2),
       )
     | Forall(p, e) =>
       Forall(map_pat_annotation(f, p), map_exp_annotation(f, e))
@@ -414,9 +514,9 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
       TyAlias(
         map_tpat_annotation(f, p),
         map_typ_annotation(f, t),
-        map_exp_annotation(f, e),
+        map_body(e),
       )
-    | Use(t, e) => Use(map_typ_annotation(f, t), map_exp_annotation(f, e))
+    | Use(t, e) => Use(map_typ_annotation(f, t), map_body(e))
     | Ap(d, e1, e2) =>
       Ap(d, map_exp_annotation(f, e1), map_exp_annotation(f, e2))
     | TypAp(e, t) =>
@@ -432,16 +532,12 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
         map_exp_annotation(f, e2),
         map_exp_annotation(f, e3),
       )
-    | Seq(e1, e2) =>
-      Seq(map_exp_annotation(f, e1), map_exp_annotation(f, e2))
+    | Seq(e1, e2) => Seq(map_exp_annotation(f, e1), map_body(e2))
     | Test(e) => Test(map_exp_annotation(f, e))
     | HintedTest(e1, h) =>
       HintedTest(map_exp_annotation(f, e1), map_exp_annotation(f, h))
     | Filter(k, e) =>
-      Filter(
-        map_stepper_filter_kind_annotation(f, k),
-        map_exp_annotation(f, e),
-      )
+      Filter(map_stepper_filter_kind_annotation(f, k), map_body(e))
     | Closure(env, e) =>
       Closure(
         Environment.map(map_exp_annotation(f), env),
@@ -483,7 +579,7 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
       ModuleExp(
         map_mpat_annotation(f, mp),
         map_exp_annotation(f, def),
-        map_exp_annotation(f, body),
+        map_body(body),
       )
     };
   {

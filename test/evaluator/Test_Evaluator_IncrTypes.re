@@ -487,6 +487,10 @@ let test_edit_cast = () => {
       [(probes, exp), (probes, edited), (probes, exp)],
     );
   };
+  /* The outer cast replaces the type at the inner cast's id without
+     an ascription step there. */
+  edit("(1 : ?) : (%s)", "Float -> Int", "Float -> ?");
+  /* A lift changes the cast inside the tuple or the enclosing fixpoint. */
   edit("type T = + C((a=%s)) in C(fun n -> n)", "?", "? -> Int");
   edit("let f : (a=%s) -> Int = ? in f(fun n -> n)", "? -> ?", "? -> Int");
   edit("let f : %s = fun n -> f in f", "(b=?)", "(a=(b=?))");

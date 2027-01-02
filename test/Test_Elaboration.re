@@ -1920,8 +1920,9 @@ module RuntimeSafeElaboration = {
     };
   };
 
-  /* Replace names throughout the drawn term and also use one in a branch
-     opposite an unknown value. Even a draw with no type in it needs a cast. */
+  /* Check each drawn term as it is, directly ascribed to an alias, and in a
+     branch opposite an unknown value so even a draw with no type in it needs
+     a cast. */
   let no_alias_in_any_elaboration = {
     module T = IdTagged.FreshGrammar.Typ;
     module TP = IdTagged.FreshGrammar.TPat;
@@ -1988,6 +1989,15 @@ module RuntimeSafeElaboration = {
         e,
       );
     };
+    let ascription_type = variant =>
+      switch (variant) {
+      | `Builtin => T.var("Ord")
+      | `User => T.var("Number")
+      | `Recursive => T.var("Rec")
+      | `Module => alias_path("T")
+      | `Abstract => signature()
+      | `Functor => functor_type()
+      };
     let branch = (variant, operand) => {
       let other =
         switch (variant) {
@@ -2038,13 +2048,16 @@ module RuntimeSafeElaboration = {
     ];
     let case_arb = (exp_arb: QCheck.arbitrary(Exp.t)) =>
       QCheck.make(
-        ~print=((_, _, _, e)) => QCheck_Util.show_core_exp(e),
+        ~print=((_, _, _, _, _, e)) => QCheck_Util.show_core_exp(e),
         QCheck.Gen.(
           pair(oneof_list(variants), exp_arb.gen)
           |> map((((variant, aim), e)) => {
-               let operand = E.asc(with_aliases(variant, e), T.empty_hole());
+               let aliased = with_aliases(variant, e);
+               let ascribed =
+                 wrap_program(E.asc(aliased, ascription_type(variant)));
+               let operand = E.asc(aliased, T.empty_hole());
                let body = branch(variant, operand);
-               (aim, operand, body, wrap_program(body));
+               (aim, e, ascribed, operand, body, wrap_program(body));
              })
         ),
       );
@@ -2061,7 +2074,9 @@ module RuntimeSafeElaboration = {
       ~aims=[inserted, ...List.map(variants, ~f=snd)],
       "Elaborated types are closed and branch casts have the result type",
       quick_cases,
-      ((aim, operand, body, program)) => {
+      ((aim, raw, ascribed, operand, body, program)) => {
+        elaboration_has_no_unresolved_type_names(dhexp_of_uexp(raw));
+        elaboration_has_no_unresolved_type_names(dhexp_of_uexp(ascribed));
         let (info, elab) = statics_of(program);
         elaboration_has_no_unresolved_type_names(elab);
         branch_cast_has_result_type(info, body, operand, elab);
@@ -2204,6 +2219,10 @@ module RuntimeSafeElaboration = {
     names_no_alias(
       "a functor over a signature with a hidden type",
       "type S = { type U; let opt : Option(U) } in module F(X : S) : S = X in (F : S -> S)",
+    ),
+    names_no_alias(
+      "a fixpoint of a function",
+      "type T = Int -> Int in (fix (f : T) -> fun x -> x)(1)",
     ),
   ];
 

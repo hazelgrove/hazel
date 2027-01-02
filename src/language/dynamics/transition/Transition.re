@@ -804,9 +804,12 @@ module Transition = (EV: EV_MODE) => {
           /* Only a variable is the whole itself. Whatever else a pattern is, a
              `let` of it says what its names are, if it has any. */
           | _ =>
-            List.map(Pat.bindings(unpack), ~f=(Binding.{ name: v, id: _ }) =>
-              (v, let_(unpack, d, var(v)))
-            )
+            /* Only the source match samples the binder. The projections
+               share a pattern with their own probe ids. */
+            let parts = Exp.freshen_pattern(unpack);
+            Pat.map_bindings(unpack, ~f=(v, _) =>
+              (v, let_(parts, d, var(v)))
+            );
           },
         );
       /* The body runs where the fixpoint was closed, not where it was looked
@@ -1116,9 +1119,6 @@ module Transition = (EV: EV_MODE) => {
         };
       | Some((d1'', t1, t2)) => ascription_ap_step(d1'', t1, t2)
       | None =>
-        /* Extract function name and def ID before unboxing (unboxing discards them) */
-        let fn_name = get_fn_name_from_expr(d1');
-        let fn_def_id = get_fn_def_id_from_expr(d1');
         let-unbox unboxed_fun = (Fun, d1');
         switch (unboxed_fun) {
         /* One that takes no argument is no function. */
@@ -1136,7 +1136,11 @@ module Transition = (EV: EV_MODE) => {
               env'',
               d3,
               [
-                RecordStackFrame(fn_name, Some(d2'), fn_def_id),
+                RecordStackFrame(
+                  get_fn_name_from_expr(d1'),
+                  Some(d2'),
+                  get_fn_def_id_from_expr(d1'),
+                ),
                 /* Use pre-req_final `d2` so dirty propagation walks the
                  * source tree's stable ids (cache entries live at those). */
                 RecordPatMatch({
