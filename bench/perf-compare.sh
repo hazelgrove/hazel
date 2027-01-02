@@ -81,26 +81,30 @@ label() {
 BASE_LABEL="$(label "$BASE")"
 HEAD_LABEL="$(label "$HEAD")"
 
-HARNESS="dune editorWork.re editorWork.rei sameResults.re sameResults.rei perf_work.re perf_incr.re hazel_bench.re"
+HARNESS="bench/dune bench/editorWork.re bench/editorWork.rei bench/sameResults.re bench/sameResults.rei
+  bench/perf_work.re bench/perf_incr.re bench/hazel_bench.re
+  src/hzt/dune src/hzt/HztText.re src/hzt/HztText.rei src/hzt/TutorialSections.re src/hzt/TutorialSections.rei"
 
 # The base's own harness, if it has one (none before this report existed):
 # kept to fall back on, and to put back on exit.
 OWN="$OUT/base-own-harness"
 rm -rf "$OWN"
-mkdir -p "$OWN"
-CREATED_BENCH=false
-if [ ! -d "$BASE/bench" ]; then
-  # A base from before bench/ existed: the head's harness still goes in.
-  mkdir -p "$BASE/bench"
-  CREATED_BENCH=true
-fi
-for f in $HARNESS; do
-  if [ -f "$BASE/bench/$f" ]; then cp -p "$BASE/bench/$f" "$OWN/"; fi
+CREATED_DIRS=()
+for d in bench src/hzt; do
+  mkdir -p "$OWN/$d"
+  if [ ! -d "$BASE/$d" ]; then
+    # A base from before the directory existed: the head's harness still goes in.
+    mkdir -p "$BASE/$d"
+    CREATED_DIRS+=("$d")
+  fi
 done
-own_harness() { [ -f "$OWN/dune" ] && [ -f "$OWN/$1.re" ]; }
+for f in $HARNESS; do
+  if [ -f "$BASE/$f" ]; then cp -p "$BASE/$f" "$OWN/$f"; fi
+done
+own_harness() { [ -f "$OWN/bench/dune" ] && [ -f "$OWN/bench/$1.re" ]; }
 use_own_harness() {
   for f in $HARNESS; do
-    if [ -f "$OWN/$f" ]; then cp -p "$OWN/$f" "$BASE/bench/$f"; else rm -f "$BASE/bench/$f"; fi
+    if [ -f "$OWN/$f" ]; then cp -p "$OWN/$f" "$BASE/$f"; else rm -f "$BASE/$f"; fi
   done
 }
 restore_base() {
@@ -111,7 +115,9 @@ restore_base() {
     return
   fi
   use_own_harness
-  if $CREATED_BENCH; then rmdir "$BASE/bench" 2>/dev/null || true; fi
+  for d in ${CREATED_DIRS[@]+"${CREATED_DIRS[@]}"}; do
+    rmdir "$BASE/$d" 2>/dev/null || true
+  done
 }
 trap restore_base EXIT
 
@@ -171,7 +177,10 @@ set_harness() {
   esac
 }
 
-for f in $HARNESS; do cp "$HEAD/bench/$f" "$BASE/bench/"; done
+# A head from before a file existed has a bench/dune that does not need it.
+for f in $HARNESS; do
+  if [ -f "$HEAD/$f" ]; then cp "$HEAD/$f" "$BASE/$f"; fi
+done
 FAILED=""
 for target in "${TARGETS[@]}"; do
   if build base "$BASE" "$target" base; then
