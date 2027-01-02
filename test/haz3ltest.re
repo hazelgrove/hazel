@@ -159,7 +159,7 @@ let suites =
     ]
     @ Test_PrettyPrint.tests
     @ Test_TyDi.tests
-    @ [Test_Move.tests, Test_Move.point_tests]
+    @ [Test_Move.tests, Test_Move.point_tests, Test_Paste.tests]
     @ [Test_UnusedWarnings.tests]
     @ Test_Indication.tests
     @ [Test_Arms.tests]

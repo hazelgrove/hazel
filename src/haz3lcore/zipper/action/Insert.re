@@ -414,28 +414,11 @@ let read_on = (z: t, ~root): t => {
   };
 };
 
-/* Place the typed character between the two token fragments. If the
- * character joins the left part (for any token class, not only operators),
- * that makes two tokens; otherwise three, with the character as a new
- * single-character token (or grout) in the middle, which Settle joins to the
- * right part if it can. */
-let split =
-    (~auto_indent: bool, z: t, char: string, l: Token.t, r: Token.t, ~root)
-    : option(t) => {
+/* The token at the caret's right split into [l] and [r], the caret between,
+ * read on and rescanned. */
+let split_halves =
+    (~auto_indent: bool, z: t, l: Token.t, r: Token.t, ~root): option(t) => {
   let insert_shard = insert_shard(~root);
-  /* Join on the left as at an outer caret. Inserting = in >|= gives
-     >= followed by =. Inserting a in _|. makes _a followed by a dot. */
-  let prefix = Token.append(l, char);
-  let joined =
-    Form.is_potential_token(prefix)
-    && (
-      Token.is_potential_operator(prefix)
-      || Token.is_potential_operand(prefix)
-      || Token.is_empty_tuple(prefix)
-      || Token.is_empty_list(prefix)
-      || Token.is_empty_module(prefix)
-    );
-  let l = joined ? prefix : l;
   let id = Zipper.adjacent_monotile_or_new_id(Right, z);
   let+ z = z |> Caret.set(Outer) |> Zipper.delete(Right);
   let (_, label, _) = Form.Expansion.typed(place(z, ~root), l);
@@ -486,12 +469,46 @@ let split =
           left |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Right, r);
         };
       };
+  z |> read_on(~root) |> Zipper.rescan;
+};
+
+let open_empty_brackets = (z: t, ~root): option(t) =>
+  switch (z.caret, z.selection.content, neighbor_token(Right, z)) {
+  | (Inner(0), [], Some(t)) when Token.is_empty_brackets(t) =>
+    let (l, r) = Token.split_nth(t, 1);
+    let was = Zipper.zip(z);
+    split_halves(~auto_indent=false, z, l, r, ~root)
+    |> Option.map(~f=Zipper.settle(~was, ~root, ~d=Right));
+  | (Inner(_) | Outer, _, _) => None
+  };
+
+/* Place the typed character between the two token fragments. If the
+ * character joins the left part (for any token class, not only operators),
+ * that makes two tokens; otherwise three, with the character as a new
+ * single-character token (or grout) in the middle, which Settle joins to the
+ * right part if it can. */
+let split =
+    (~auto_indent: bool, z: t, char: string, l: Token.t, r: Token.t, ~root)
+    : option(t) => {
+  /* Join on the left as at an outer caret. Inserting = in >|= gives
+     >= followed by =. Inserting a in _|. makes _a followed by a dot. */
+  let prefix = Token.append(l, char);
+  let joined =
+    Form.is_potential_token(prefix)
+    && (
+      Token.is_potential_operator(prefix)
+      || Token.is_potential_operand(prefix)
+      || Token.is_empty_tuple(prefix)
+      || Token.is_empty_list(prefix)
+      || Token.is_empty_module(prefix)
+    );
+  let l = joined ? prefix : l;
   /* The character reads what the halves make: which form it opens
    * (Relatives.sort), and a new line's indentation. So the forms are matched
    * again before it is there: a bracket closed by what follows would stand
    * around the caret then, and the forms outside it are out of reach (the last
    * `in` of `let x = 1 in )= 1 in`, with a `(` typed into the first). */
-  let halves = z |> read_on(~root) |> Zipper.rescan;
+  let+ halves = split_halves(~auto_indent, z, l, r, ~root);
   let z = Zipper.remold_regrout(Right, halves, ~root);
   switch (Siblings.neighbor(Left, z.relatives.siblings)) {
   | _ when joined => z
@@ -924,7 +941,10 @@ let go =
      * in a comment, we are instead moved to the righthand side of
      * the operand. Note that this behavior is load-bearing for the
      * current parsing approach including Paste */
-    | (_, (_, Some(t))) when Token.closing_stringlit_or_comment(char, t) =>
+    | (caret, (_, Some(t)))
+        when
+          (caret != Outer || !apart)
+          && Token.closing_stringlit_or_comment(char, t) =>
       let* z =
         switch (parts) {
         | None => Some(z)

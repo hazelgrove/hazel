@@ -715,8 +715,14 @@ let as_typed =
         let* (before, place) = state;
         switch (p) {
         | Piece.Secondary(_)
-        | Grout(_)
-        | Projector(_) => Some((None, place))
+        | Grout(_) => Some((None, place))
+        /* Without a blank before it, typing `^^fold(...)` joins its `^` onto
+           the preceding token (e.g. `in^^fold(1)`). */
+        | Projector(_) =>
+          Option.exists(before, ~f=prev =>
+            Form.is_potential_token(Token.append(prev, "^"))
+          )
+            ? None : Some((None, place))
         | Tile(t) =>
           let shard = (before, i) => {
             let token = Tile.token(t, i);

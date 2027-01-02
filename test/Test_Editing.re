@@ -3367,8 +3367,7 @@ let paste_tests = [
   ),
   /* NON-EMPTY BACKPACK [BASELINE]
      Insert "(" puts caret inside parens (ancestors non-empty), so
-     fast_paste returns None via ancestors check before backpack check.
-     This tests correctness of paste inside an incomplete form. */
+     the form at the caret is open. This tests correctness of paste inside an incomplete form. */
   test(
     ~name="Paste with pending close paren in backpack",
     ~acts=mk("¦") @ [Insert("(")] @ [Paste("1 + 2")],

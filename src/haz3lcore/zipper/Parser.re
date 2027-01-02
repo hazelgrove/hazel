@@ -35,8 +35,7 @@ let set_segment_cache = (seg: option(Segment.t), str: string): unit =>
   };
 
 /* Would splicing [text] at the caret merge with a neighboring token
-   (e.g. pasting `+2` right after `x1`), as if typed there? Shared by the
-   segment-cache paste, the FastParse paste gate and the splice-paste gate. A whole-piece
+   (e.g. pasting `+2` right after `x1`), as if typed there? A whole-piece
    selection is replaced by the paste, so its own edge tokens are not
    neighbors. A char-level selection (an edge inside a token) cannot be
    spliced over at all — replacing its pieces would drop their unselected
@@ -70,30 +69,6 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
       );
     left || right;
   };
-};
-
-/* The operand that would fill a hole, were [seg] typed there: the first one,
-   as typing an operator, or the minus in `- 1`, leaves a probed hole. */
-let rec first_operand = (seg: Segment.t): option(Id.t) =>
-  switch (seg) {
-  | [] => None
-  | [Secondary(_) | Grout(_), ...rest] => first_operand(rest)
-  | [Projector(pr), ..._] => Some(pr.id)
-  | [Tile(t), ...rest] =>
-    let is_operand =
-      Nib.Shape.equal(fst(Tile.shapes(t)), Convex)
-      && !Token.is_potential_operator(Tile.token(t, Tile.l_shard(t)));
-    is_operand ? Some(t.id) : first_operand(rest);
-  };
-
-/* Regrouting protects a probed hole. Transfer its probe before splicing. */
-let splice = (z: Zipper.t, seg: Segment.t): Zipper.t => {
-  let filled = {
-    let* (hole, z) = Insert.take_grout(~accept=Zipper.has_manual(z), z);
-    let+ id = first_operand(seg);
-    ProjectorPerform.migrate_refractor(hole, id, z);
-  };
-  Zipper.insert_segment(Option.value(filled, ~default=z), seg);
 };
 
 /* The keys that type a text. */
@@ -189,9 +164,29 @@ let starts_trigger = cs =>
   | _ => false
   };
 
+/* Whether the first of `cs` opens a string, comment or quoted label beside an
+   existing closed one of the same kind: pasting `"b"` next to `"a"` must open
+   `"b"`, not swallow or skip over the quote. */
+let starts_same_literal = (z: Zipper.t, cs: list(string)): bool =>
+  switch (cs) {
+  | [("\"" | "#" | "`") as c, ..._] when z.caret == Outer =>
+    Option.exists(Zipper.neighbor_token(Left, z), ~f=t =>
+      Token.closing_stringlit_or_comment(c, t)
+    )
+    || Option.exists(Zipper.neighbor_token(Right, z), ~f=t =>
+         Token.closing_stringlit_or_comment(c, t)
+       )
+  | []
+  | [_, ..._] => false
+  };
+
 /* Whether the first of `cs`, after `last`, is typed apart from what is before */
 let is_apart = (~loading, ~last, z: Zipper.t, cs) =>
-  ended(~last, z) || loading && z.caret == Outer && starts_trigger(cs);
+  ended(~last, z)
+  || starts_same_literal(z, cs)
+  || loading
+  && z.caret == Outer
+  && starts_trigger(cs);
 
 /* Type the first of `cs`, after `last`, without auto_indent, so that the input
    is reproduced faithfully, with no spaces added. Also what was typed and what is
@@ -833,80 +828,279 @@ let has_balanced_delimiters = (s: string): bool => {
   ok^ && List.is_empty(stack^) && Option.is_none(quote^);
 };
 
-/* Gate for the FastParse paste attempt (segment splice at the caret).
-   Requires: caret between tokens, no incomplete tiles, Exp sort, no
-   token merging at boundaries, and balanced delimiters in the clipboard.
-   Unlike dev's can_fast_paste this does NOT require a top-level caret:
-   the splice + remold doesn't depend on ancestors beyond the sort check,
-   so nested pastes (inside parens, case arms) take the fast path too.
-   Returns the first failing condition (console telemetry), or None when
-   the splice is safe. */
-let fast_paste_blocker =
-    (clipboard: string, z: Zipper.t, ~root): option(string) =>
-  if (String.length(clipboard) == 0) {
-    Some("empty clipboard");
-  } else if (z.caret != Outer) {
-    Some("caret is inside a token");
-  } else if (!List.is_empty(Zipper.local_missing_shards(z))) {
-    Some("incomplete tiles (missing shards) at the caret");
-  } else if (Relatives.sort(~root, z.relatives) != Sort.Exp) {
-    Some("caret sort is not Exp");
-  } else if (!has_balanced_delimiters(clipboard)) {
-    Some("clipboard delimiters unbalanced");
-  } else if (boundary_merges(clipboard, z)) {
-    Some("clipboard would merge with a token at the caret boundary");
-  } else {
-    None;
+/* Items such as `1, 2, 3` are no program by themselves, so also try them as
+   the contents of a list, with an item beside a comma at either end, and take
+   all that off again. The text's own brackets must be balanced, or these could
+   match one of them. */
+let parse_items_or_program =
+    (text: string, ~root): result(FastParse.parsed, string) => {
+  let parse =
+    FastParse.parsed_of_text(
+      ~materialize=Triggers.invoked_projector,
+      ~collect_refractors=true,
+      ~root,
+    );
+  switch (parse(text)) {
+  | Error(why) when root == Sort.Exp && String.contains(text, ',') =>
+    let item = affix_is => affix_is ? "0" : "";
+    let l = item(String.is_prefix(String.lstrip(text), ~prefix=","));
+    let r = item(String.is_suffix(String.rstrip(text), ~suffix=","));
+    switch (parse("[" ++ l ++ text ++ r ++ "]")) {
+    | Ok({ segment: [Tile({ children: [items], _ } as t)], refractors })
+        when Tile.has_label(t, ["[", "]"]) =>
+      let items = String.is_empty(l) ? items : List.drop(items, 1);
+      let items = String.is_empty(r) ? items : List.drop_last_exn(items);
+      Ok({
+        segment: items,
+        refractors,
+      });
+    | Ok(_)
+    | Error(_) => Error(why)
+    };
+  | (Ok(_) | Error(_)) as parsed => parsed
   };
-
-/* Fast paste: linear Menhir zip of the clipboard spliced at the caret.
-   A failed attempt costs ~1ms, and a hit turns the worst paste case (a
-   whole external program) into milliseconds with formatting kept
-   verbatim. Error carries why the fast path lost — a gate refusal or the
-   parser's bail note — so the call site can report it; the failure POLICY
-   (falling back to the slower typing parser) lives there too. */
-let fast_paste =
-    (clipboard: string, z: Zipper.t, ~root): result(Zipper.t, string) =>
-  switch (fast_paste_blocker(clipboard, z, ~root)) {
-  | Some(why) => Error("gate refused — " ++ why)
-  | None =>
-    /* untrimmed: an edge linebreak is pasted text, and the gate's
-       boundary check was made on these edges */
-    switch (
-      FastParse.parsed_of_text(
-        ~materialize=Triggers.invoked_projector,
-        ~collect_refractors=true,
-        ~root,
-        clipboard,
-      )
-    ) {
-    | Error(why) => Error("parse bailed — " ++ why)
-    | Ok({ segment, refractors }) =>
-      switch (FastParse.as_typed(~place=Insert.place(z, ~root), segment)) {
-      | None => Error("typed, it has other tokens")
-      | Some(segment) =>
-        Ok(splice(z, segment) |> Triggers.apply_refractors(refractors))
-      }
-    }
-  };
-
-/* Typing-parser splice paste: parse the clipboard in isolation with the
-   segmented typing parser, then splice the segment and regrout. Slower
-   than fast_paste's Menhir path but handles INCOMPLETE forms (flush
-   let chains, dangling defs) that Menhir rejects, while producing the
-   splice-shaped grout layout the partition-aware auto-indent reads as
-   evidence (Test_Indentation flush pins). Sits between fast_paste and
-   the char-by-char to_zipper fallback. */
-let can_splice_paste = (clipboard: string, z: Zipper.t, ~root): bool => {
-  List.is_empty(z.relatives.ancestors)
-  && Option.is_none(fast_paste_blocker(clipboard, z, ~root));
 };
 
-/* Reuse a copy only where its text would be spliced even if the file
-   parser refused it. Otherwise the intermediate keys matter: the `-`
-   of `->` can end a type and change the forms to its right. */
+/* The text read by itself, and how to put its probes into a zipper that has
+   it. FastParse reads whole programs and items, by far the fastest. What it
+   refuses, such as a `let` without its body, the typing parser reads. */
+let read_apart =
+    (~place, text: string, ~root): option((Segment.t, Zipper.t => Zipper.t)) => {
+  let by_typing = () => {
+    let+ (segment, manuals) = read_segment(text, ~root) |> Result.ok;
+    (
+      segment,
+      z =>
+        List.fold_right(
+          manuals, ~init=z, ~f=((id, entry: Refractors.entry), z) =>
+          ZipperBase.add_manual(~model=entry.model, id, entry.kind, z)
+        ),
+    );
+  };
+  switch (parse_items_or_program(text, ~root)) {
+  | Ok({ segment, refractors }) =>
+    switch (FastParse.as_typed(~place, segment)) {
+    | Some(segment) =>
+      Some((segment, Triggers.apply_refractors(refractors)))
+    | None => by_typing()
+    }
+  | Error(_) => by_typing()
+  };
+};
+
+/* Whether settling after splicing [pasted] into [before] left the pasted
+   pieces and their surroundings as they were: same ancestors, same pieces
+   (id, form, sort, shards, children) on both sides of the caret, no probed
+   hole stranded against a new grout, and no tokens joining at either seam. */
+let seam_unchanged =
+    (
+      ~root,
+      ~before: Zipper.t,
+      ~before_sort: Sort.t,
+      ~pasted: Segment.t,
+      ~after: Zipper.t,
+    )
+    : bool => {
+  let unprobed_grout = (z: Zipper.t) =>
+    fun
+    | Piece.Grout(g) => !Zipper.has_manual(z, g.id)
+    | Tile(_)
+    | Secondary(_)
+    | Projector(_) => false;
+  let rec same_seg = (a: Segment.t, b: Segment.t): bool =>
+    phys_equal(a, b) || List.equal(same_piece, a, b)
+  and same_piece = (p: Piece.t, q: Piece.t): bool =>
+    phys_equal(p, q)
+    || (
+      switch (p, q) {
+      | (Tile(t), Tile(u)) =>
+        Id.equal(t.id, u.id)
+        && Poly.equal(t.form, u.form)
+        && Sort.equal(t.sort, u.sort)
+        && List.equal(Int.equal, t.shards, u.shards)
+        && List.equal(same_seg, t.children, u.children)
+      | (Secondary(s1), Secondary(s2)) =>
+        Id.equal(s1.id, s2.id) && Poly.equal(s1.content, s2.content)
+      | (Projector(p1), Projector(p2)) =>
+        Id.equal(p1.id, p2.id)
+        && Poly.equal(p1.kind, p2.kind)
+        && String.equal(p1.model, p2.model)
+        && same_piece(p1.syntax, p2.syntax)
+      | (Grout(g1), Grout(g2)) =>
+        Id.equal(g1.id, g2.id) && Poly.equal(g1.shape, g2.shape)
+      | (Tile(_) | Secondary(_) | Projector(_) | Grout(_), _) => false
+      }
+    );
+  let same_ancestor =
+      ((a: Ancestor.t, (al, ar)), (b: Ancestor.t, (bl, br))) =>
+    Id.equal(a.id, b.id)
+    && Poly.equal(a.form, b.form)
+    && Sort.equal(a.sort, b.sort)
+    && List.equal(Int.equal, fst(a.shards), fst(b.shards))
+    && List.equal(Int.equal, snd(a.shards), snd(b.shards))
+    && List.equal(same_seg, fst(a.children), fst(b.children))
+    && List.equal(same_seg, snd(a.children), snd(b.children))
+    && same_seg(al, bl)
+    && same_seg(ar, br);
+  let rec same_non_gap = (xs, extra, ys) =>
+    switch (xs, extra, ys) {
+    | ([], [], []) => true
+    | (xs, [], ys) when phys_equal(xs, ys) => true
+    | ([p, ...xs], extra, ys) when unprobed_grout(before, p) =>
+      same_non_gap(xs, extra, ys)
+    | ([], [p, ...extra], ys) when unprobed_grout(after, p) =>
+      same_non_gap([], extra, ys)
+    | (xs, extra, [q, ...ys]) when unprobed_grout(after, q) =>
+      same_non_gap(xs, extra, ys)
+    | ([p, ...xs], extra, [q, ...ys]) =>
+      same_piece(p, q) && same_non_gap(xs, extra, ys)
+    | ([], [p, ...extra], [q, ...ys]) =>
+      same_piece(p, q) && same_non_gap([], extra, ys)
+    | ([], [], [_, ..._])
+    | ([_, ..._], _, [])
+    | ([], [_, ..._], []) => false
+    };
+  /* Regrouting never puts two unprobed grouts side by side; two grouts
+     separated only by secondary mean a probed hole was kept instead of filled. */
+  let rec probed_grout_clash = (prev, prev_probed) =>
+    fun
+    | [] => false
+    | [Piece.Secondary(_), ...rest] =>
+      probed_grout_clash(prev, prev_probed, rest)
+    | [Piece.Grout(g), ...rest] => {
+        let p = Zipper.has_manual(after, g.id);
+        prev && (prev_probed || p) || probed_grout_clash(true, p, rest);
+      }
+    | [Piece.Tile(_) | Piece.Projector(_), ...rest] =>
+      probed_grout_clash(false, false, rest);
+  /* Tokens touching across a seam without whitespace or owed spaces:
+     Reassociate.cut_runs stops at probed tokens and join_loose does not
+     open complete tiles, so check both edges directly. */
+  let zero_grout =
+    fun
+    | Piece.Grout({ spaces: 0, _ }) => true
+    | Grout(_)
+    | Tile(_)
+    | Secondary(_)
+    | Projector(_) => false;
+  let token_of = (~pasted_left=false, d: Util.Direction.t) =>
+    fun
+    | Some(Piece.Tile(t)) =>
+      Some(
+        Tile.token(
+          t,
+          Util.Direction.equal(d, Left) ? Tile.l_shard(t) : Tile.r_shard(t),
+        ),
+      )
+    | Some(Piece.Projector(_)) => pasted_left ? Some("^") : None
+    | Some(Piece.Grout(_) | Piece.Secondary(_))
+    | None => None;
+  let edge_token = (d: Util.Direction.t, seg: Segment.t) =>
+    List.find(Util.Direction.equal(d, Left) ? seg : List.rev(seg), ~f=p =>
+      !zero_grout(p)
+    )
+    |> token_of(~pasted_left=Util.Direction.equal(d, Left), d);
+  let neighbor_at = (d: Util.Direction.t) => {
+    let (l, r) = before.relatives.siblings;
+    let z =
+      switch (d) {
+      | Left =>
+        let last =
+          List.fold(l, ~init=None, ~f=(acc, p) =>
+            zero_grout(p) ? acc : Some(p)
+          );
+        Zipper.update_siblings(_ => (Option.to_list(last), r), before);
+      | Right =>
+        Zipper.update_siblings(
+          _ => (l, List.drop_while(r, ~f=zero_grout)),
+          before,
+        )
+      };
+    token_of(Util.Direction.toggle(d), Zipper.generalized_neighbor(d, z));
+  };
+  let joins = (a, b) =>
+    switch (a, b) {
+    | (Some(a), Some(b)) =>
+      let literal = t =>
+        Token.is_string_or_comment(t) || Token.is_quoted_label(t);
+      !literal(a)
+      && !literal(b)
+      && (
+        Form.is_potential_token(Token.append(a, b))
+        || !List.equal(String.equal, Form.tokens_of_run(a ++ b), [a, b])
+      );
+    | (None, _)
+    | (Some(_), None) => false
+    };
+  let (l_b, r_b) = before.relatives.siblings;
+  let (l_a, r_a) = after.relatives.siblings;
+  after.caret == Outer
+  && Selection.is_empty(after.selection)
+  && List.equal(
+       same_ancestor,
+       before.relatives.ancestors,
+       after.relatives.ancestors,
+     )
+  && same_non_gap(l_b, pasted, l_a)
+  && same_non_gap(r_b, [], r_a)
+  && (
+    List.is_empty(r_b)
+    || Sort.equal(before_sort, Relatives.sort(~root, after.relatives))
+  )
+  && !probed_grout_clash(false, false, l_a @ r_a)
+  && !joins(neighbor_at(Left), edge_token(Left, pasted))
+  && !joins(edge_token(Right, pasted), neighbor_at(Right));
+};
+
+/* Read [text] by itself, splice its pieces at the caret, and settle once.
+   Accept when settling left the pasted pieces and their surroundings as they
+   were; otherwise leave the caller to type [text] in. Only what prevents
+   reading [text] by itself is refused up front. */
+let paste_with =
+    (~read, ~ci=None, text: string, z: Zipper.t, ~root)
+    : result(Zipper.t, string) => {
+  let z_open =
+    Option.value(Insert.open_empty_brackets(z, ~root), ~default=z);
+  if (String.is_empty(text)) {
+    Error("it is empty");
+  } else if (z_open.caret != Outer || Zipper.has_char_selection(z_open)) {
+    Error("the caret is inside a token");
+  } else if (!has_balanced_delimiters(text)) {
+    Error("its brackets, strings or comments are not balanced");
+  } else {
+    let z0 = Zipper.destroy_selection(z_open);
+    let place = Insert.place(z0, ~root);
+    switch (read(~place, text, ~root=place.local)) {
+    | None => Error("it cannot be read by itself")
+    | Some((seg, with_probes)) =>
+      let spliced: Zipper.t = Zipper.insert_segment(z0, seg) |> with_probes;
+      let settled =
+        Settle.go(
+          ~was=z_open,
+          ~settled=fst(spliced.relatives.siblings),
+          spliced,
+          ~root,
+        )
+        |> Settle.trigger(~ci, ~root);
+      if (seam_unchanged(
+            ~root,
+            ~before=z0,
+            ~before_sort=place.local,
+            ~pasted=seg,
+            ~after=settled,
+          )) {
+        Ok(settled);
+      } else {
+        Error("settling changed a form or token at the seam");
+      };
+    };
+  };
+};
+
+/* Reuse a copy only when splicing and settling it leaves its pieces and
+   surroundings intact. */
 let try_segment_paste =
-    (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
+    (~ci=None, clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
   let* (cached, seg) = segment_cache^;
   /* Paste reindents the lines after each new line break. The first
      line goes at the caret, so its leading spaces must match exactly. */
@@ -916,23 +1110,21 @@ let try_segment_paste =
          String.is_prefix(clipboard, ~prefix=String.prefix(cached, n))
          && String.equal(prepare_clipboard(z, cached), clipboard)
        );
-  if (!matches || !can_splice_paste(clipboard, z, ~root)) {
+  if (!matches) {
     None;
   } else {
-    let+ seg = FastParse.as_typed(~place=Insert.place(z, ~root), seg);
-    let (seg, _) = Segment.IDs.replace(seg);
-    splice(z, seg);
+    let read = (~place, _, ~root as _) => {
+      let+ seg = FastParse.as_typed(~place, seg);
+      let (seg, _) = Segment.IDs.replace(seg);
+      (seg, Fn.id);
+    };
+    paste_with(~read, ~ci, clipboard, z, ~root) |> Result.ok;
   };
 };
 
-let splice_paste = (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
-  let+ (segment, manuals) = read_segment(clipboard, ~root) |> Result.ok;
-  /* A probe pasted on the operand that fills a probed hole replaces its own. */
-  List.fold_right(
-    manuals, ~init=splice(z, segment), ~f=((id, entry: Refractors.entry), z) =>
-    ZipperBase.add_manual(~model=entry.model, id, entry.kind, z)
-  );
-};
+let paste_apart =
+    (~ci=None, text: string, z: Zipper.t, ~root): result(Zipper.t, string) =>
+  paste_with(~read=read_apart, ~ci, text, z, ~root);
 
 let to_term = (s: string, ~root): option(Language.Exp.t) => {
   let+ seg = to_segment(s, ~root);

@@ -47,7 +47,10 @@ type stage =
   | Reeval
   | ProbeValue
   | ProbeWidth(string)
-  | ProbeSamples;
+  | ProbeSamples
+  /* Pasting the family's size in items at the caret of one of
+     Families.pastes, given by its name */
+  | Paste(string);
 
 let stage_name = (stage: stage): string =>
   switch (stage) {
@@ -63,6 +66,7 @@ let stage_name = (stage: stage): string =>
   | ProbeValue => "parts at width 20"
   | ProbeWidth(kind) => "columns for " ++ kind
   | ProbeSamples => "samples at width 20"
+  | Paste(name) => "paste into " ++ name
   };
 
 /* The exponent k a stage should have, work growing like n^k. */
@@ -74,7 +78,8 @@ let expected = (stage: stage): float =>
   | Jump(_)
   | Statics
   | Syntax
-  | Eval => 1.
+  | Eval
+  | Paste(_) => 1.
   /* KNOWN EXCEPTION for every family. An edit should cost about the same
      whatever the size of the program (0, in #2771), but the editor redoes
      statics and the syntax cache for the whole program after each one. Lower
@@ -1002,12 +1007,40 @@ let jump_rows = () => {
   ];
 };
 
+let pastes = "pasting into closed forms";
+let paste_rows = () =>
+  List.map(
+    ({ before, after, items }: Families.paste) =>
+      measure_row(
+        pastes,
+        Paste(before ++ "|" ++ after),
+        [64, 128, 256],
+        n => {
+          let rec left = (k, z) =>
+            k == 0 ? z : left(k - 1, Option.get(Move.by_char(Left, z)));
+          let z =
+            left(
+              String.length(after),
+              Option.get(Parser.to_zipper(~root=Exp, before ++ after)),
+            );
+          let syntax = CachedSyntax.init(z);
+          let text = items(n);
+          skip_uncounted();
+          ignore(EditorWork.perform_one(~syntax, z, Paste(text)));
+          take_work();
+        },
+      ),
+    Families.pastes,
+  );
+
 let check = (~verbose: bool, name: string) => {
   let rows =
     if (name == probe) {
       probe_rows();
     } else if (name == jumps) {
       jump_rows();
+    } else if (name == pastes) {
+      paste_rows();
     } else if (name == spaces) {
       [measure_row(spaces, Format, [1000, 2000, 4000], format_spaces)];
     } else {
@@ -1153,6 +1186,7 @@ let () =
     print_endline(probe);
     print_endline(spaces);
     print_endline(jumps);
+    print_endline(pastes);
     List.iter((f: Families.t) => print_endline(f.name), Families.all);
   | ["--verbose", name] => check(~verbose=true, name)
   | [name] => check(~verbose=false, name)
