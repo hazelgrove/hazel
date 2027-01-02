@@ -1291,6 +1291,23 @@ let tests = [
           );
         },
       ),
+      hint_case(
+        "a named arrow domain mismatch marks the domain type",
+        "type S = { type T; let x : T } in let h : ((m : S) -> Int) -> Int = fun _ -> 0 in h((fun p -> 1) : (p : String) -> Int)",
+        [
+          error_on(
+            "String",
+            "Expecting type S but got inconsistent type String",
+          ),
+        ],
+      ),
+      hint_case(
+        "a dependent arrow result mismatch marks the differing component",
+        "type S = { type T; let x : T } in let h : ((m : S) -> (m.T, Int)) -> Int = fun _ -> 0 in h((fun p -> (1, 1)) : (p : S) -> (Int, Int))",
+        [
+          error_on("Int", "Expecting type p.T but got inconsistent type Int"),
+        ],
+      ),
     ],
   ),
 ];

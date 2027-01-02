@@ -248,7 +248,48 @@ let rec misfits =
         )
       | (List(ann), List(ana)) => go(ann, ana)
       | (Arrow(ann_in, ann_out), Arrow(ana_in, ana_out)) =>
-        within_parts([go(ann_in, ana_in), go(ann_out, ana_out)])
+        let under_argument =
+            (~ana_x, (ann_x, ann_node, ann_input), ana_input) => {
+          let shadows_val =
+            Option.is_some(Ctx.lookup_var(ctx, TyVar.written(ann_x)));
+          let free_in_ana =
+            Typ.free_vars(~bound=Option.to_list(ana_x), ana_out)
+            |> List.exists(~f=v =>
+                 String.equal(TyVar.written(v), TyVar.written(ann_x))
+               );
+          if (shadows_val || free_in_ana) {
+            None;
+          } else {
+            let ann_input_ty = TypeDecl.read(~known, ctx, ann_input);
+            let inner =
+              Typ.under_argument(ctx, ann_x, ann_node, ann_input_ty);
+            let ana_out =
+              Option.value_map(ana_x, ~default=ana_out, ~f=ana_x =>
+                Typ.subst(
+                  Typ.temp(Var(ann_x)),
+                  TPat.temp(Var(ana_x)),
+                  ana_out,
+                )
+              );
+            within_parts([
+              go(ann_input, ana_input),
+              misfits(~known, inner, ~ann=ann_out, ~ana=ana_out),
+            ]);
+          };
+        };
+        switch (TypWalk.parameter(ann_in), TypWalk.parameter(ana_in)) {
+        | (None, None) =>
+          within_parts([go(ann_in, ana_in), go(ann_out, ana_out)])
+        | (Some(ann_p), Some((ana_x, _, ana_input))) =>
+          under_argument(~ana_x=Some(ana_x), ann_p, ana_input)
+        | (Some(ann_p), None) => under_argument(~ana_x=None, ann_p, ana_in)
+        | (None, Some((ana_x, _, ana_input))) =>
+          if (List.mem(Typ.free_vars(ana_out), ana_x, ~equal=TyVar.equal)) {
+            None;
+          } else {
+            within_parts([go(ann_in, ana_input), go(ann_out, ana_out)]);
+          }
+        };
       | (Prod(anns), Prod(anas)) when Typ.may_line_up_all(anns, anas) =>
         within_parts(
           List.map2_exn(anns, anas, ~f=(ann, ana) =>
