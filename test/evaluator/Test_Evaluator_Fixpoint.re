@@ -377,9 +377,26 @@ let tests = (
       "fix [(p, a=q)] -> [(a=1, b=2)]",
     ),
     runs(
+      "a labeled tuple inside a list with open element types",
+      "[(a=1, b=2)]",
+      "let x : [(?, ?)] = fix [(p, a=q)] -> [(a=1, b=2)] in x",
+    ),
+    runs(
       "a labeled tuple inside a cons",
       "[(a=1, b=2)]",
       "fix (p, a=q)::tl -> [(a=1, b=2)]",
+    ),
+    runs(
+      "a labeled tuple inside a cons with open element types",
+      "[(a=1, b=2)]",
+      "let x : [(?, ?)] = fix (p, a=q)::tl -> [(a=1, b=2)] in x",
+    ),
+    runs(
+      "a labeled tuple inside a cons and a recursive call by position",
+      "(1, 2, 2)",
+      {|let x = fix (p, a=q)::tl ->
+          [(a=fun n -> if n == 0 then 1 else p(n-1), b=fun n -> 2)]
+        in case x | hd::_ => (fst(hd)(0), fst(hd)(1), snd(hd)(1)) | [] => (0, 0, 0) end|},
     ),
     runs("a single labeled entry lifting a value", "(a=1)", "fix (a=x) -> 1"),
     runs(
