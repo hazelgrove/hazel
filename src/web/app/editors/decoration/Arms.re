@@ -661,7 +661,7 @@ module Errors = {
       }
     };
 
-  let of_ids =
+  let of_targets =
       (
         ~refine_sort: (Id.t, Sort.t) => Sort.t=(_, sort) => sort,
         ~is_warning=false,
@@ -673,18 +673,31 @@ module Errors = {
       ) =>
     div_c(
       is_warning ? "warnings" : "errors",
-      List.map(error_ids, ~f=id =>
+      List.map(error_ids, ~f=((id, span)) =>
         div_c(
           is_warning ? "warnings-piece" : "errors-piece",
-          nodes_of_id(
-            ~refine_sort,
-            ~is_warning,
-            ~simple_indication,
-            ~font_metrics,
-            ~syntax,
-            ~completion,
-            id,
-          ),
+          switch (span) {
+          | Some(measurement) => [
+              ShardDec.simple(
+                {
+                  font_metrics,
+                  tips: (None, None),
+                  measurement,
+                },
+                ["error"],
+              ),
+            ]
+          | None =>
+            nodes_of_id(
+              ~refine_sort,
+              ~is_warning,
+              ~simple_indication,
+              ~font_metrics,
+              ~syntax,
+              ~completion,
+              id,
+            )
+          },
         )
       ),
     );

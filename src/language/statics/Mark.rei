@@ -28,7 +28,6 @@ type tpat_shadow_src =
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type tpat_var_err =
   | Other
-  | NotCapitalized
   /* Where a type parameter is bound, rather than an alias. */
   | NotAParameter;
 

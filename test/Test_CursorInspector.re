@@ -3295,9 +3295,30 @@ let tests = (
         let shows = (err, src) =>
           check(list(mark), src, [TPatNotAVar(err)], marks(src));
         shows(NotAParameter, "type T(1) = Int in ?");
+        shows(NotAParameter, "type T((1)) = Int in ?");
+        List.iter(
+          [
+            ("type ¦((1)) = Int in 0", "Not a valid type name: 1"),
+            ("type T(¦(1)) = Int in 0", "Expected a type parameter"),
+          ],
+          ~f=((src, advice)) => {
+            let shown = at_caret(src);
+            check(
+              bool,
+              src ++ " " ++ shown,
+              true,
+              String.is_substring(shown, ~substring=advice),
+            );
+          },
+        );
         shows(NotAParameter, "let x : poly 1 -> Int = ? in x");
         shows(NotAParameter, "typfun 1 -> 2");
-        shows(NotCapitalized, "type 1 = Int in ?");
+        check(
+          list(mark),
+          "invalid alias",
+          [BadToken("1")],
+          marks("type 1 = Int in ?"),
+        );
       },
     ),
     test_case(
@@ -3805,6 +3826,89 @@ let tests = (
             ~substring=
               ". Case expression is inexhaustive. An example of a missing pattern is",
           ),
+        );
+      },
+    ),
+    test_case(
+      "the pattern inside a folded binder borrows its missing case",
+      `Quick,
+      () => {
+        let z = Test_TabDispatch.padding_zipper("fun ¦^^fold(true) -> 1");
+        let map = editor_statics(z).info_map;
+        /* A caret on the fold itself would skip the projector step. */
+        let inner =
+          switch (Haz3lcore.Indicated.ci_of(z, map)) {
+          | Some(InfoPat({ user_term: { term: Projector(_, p), _ }, _ })) =>
+            Statics.Map.lookup(Pat.rep_id(p), map)
+          /* Only a folded binder exercises the projector step. */
+          | _ => fail("expected a folded pattern")
+          };
+        let shown =
+          Haz3lcore.Indicated.presented(map, inner)
+          |> Option.value_exn
+          |> view_of(~inject_global=_ => Ui_effect.Ignore)
+          |> H.inner_text;
+        check(
+          bool,
+          shown,
+          true,
+          in_order(["Bool", "missing pattern", "false"], shown),
+        );
+      },
+    ),
+    test_case(
+      "the indicated binder keeps its type and explains the missing case",
+      `Quick,
+      () => {
+        List.iter(
+          [
+            "fun ¦true -> 1",
+            "fun (¦true) -> 1",
+            "fun ((¦true)) -> 1",
+            "fun (¦true : Bool) -> 1",
+            "let ¦true = true in 1",
+            "let (¦true) = true in 1",
+            "{let ¦true = true}",
+          ],
+          ~f=code => {
+            let shown = at_caret(code);
+            List.iter(["Bool", "missing pattern", "false"], ~f=substring =>
+              check(
+                bool,
+                code ++ " " ++ shown,
+                true,
+                String.is_substring(shown, ~substring),
+              )
+            );
+          },
+        );
+        let local_error = at_caret("fun (¦true : Int) -> 1");
+        check(
+          bool,
+          local_error,
+          true,
+          in_order(
+            ["Bool", "inconsistent with expected type", "Int"],
+            local_error,
+          ),
+        );
+        /* A type mismatch alone can suppress the coverage check. Give a
+           known incomplete binder a local error so both compete. */
+        let z = Test_Editing.parse_zipper("fun (¦true) -> 1");
+        let map = editor_statics(z).info_map;
+        let term =
+          Haz3lcore.Indicated.ci_of(z, map)
+          |> Option.bind(~f=Info.any_of)
+          |> Option.value_exn;
+        let marked =
+          Statics.append_mark_any(map, term, [ExpectedConstructor]);
+        let shown = inspector_text(z, marked);
+        check(
+          bool,
+          shown,
+          true,
+          String.is_substring(shown, ~substring="Expected a constructor")
+          && !String.is_substring(shown, ~substring="missing pattern"),
         );
       },
     ),

@@ -354,6 +354,8 @@ let info_classes_modules = () => {
       Mod(F.Mod.mod_let(x(), F.Exp.int(1))),
       Mod(F.Mod.module_mod(F.MPat.var("M"), F.Exp.int(2))),
       Mod(F.Mod.empty_hole()),
+      Mod(F.Mod.invalid("1abc")),
+      Mod(F.Mod.multi_hole([Exp(F.Exp.int(1)), Exp(F.Exp.int(2))])),
       Sig(F.Sig.sig_let(x())),
       Sig(F.Sig.sig_type(F.TPat.var("T"), t())),
       Sig(F.Sig.multi_hole([])),
@@ -393,10 +395,18 @@ let info_classes_modules = () => {
     |> List.dedup_and_sort(~compare=String.compare),
   );
   check(
+    int,
+    "only broken items",
+    3,
+    List.count(module_infos, ~f=Info.is_error),
+  );
+  check(
     list(string),
-    "of module infos, only the broken signature item is an error",
-    ["Sig"],
-    List.filter(module_infos, ~f=Info.is_error) |> List.map(~f=Info.class_of),
+    "the broken items are syntax errors",
+    ["Mod", "Mod", "Sig"],
+    List.filter(module_infos, ~f=Info.is_syntax_error)
+    |> List.map(~f=Info.class_of)
+    |> List.sort(~compare=String.compare),
   );
 };
 
