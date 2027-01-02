@@ -1115,12 +1115,86 @@ let tests = (
       "unbalanced quote fallback strips implicit hole markers",
       `Quick,
       () => {
+        let rec count_literal_markers = (p: Piece.t): int =>
+          switch (p) {
+          | Tile(t)
+              when
+                Tile.has_label(t, [MarkerParse.default_implicit_hole])
+                || Tile.has_label(t, [Token.concave_hole_marker]) => 1
+          | Tile(t) =>
+            List.sum(
+              (module Int),
+              t.children,
+              ~f=List.sum((module Int), ~f=count_literal_markers),
+            )
+          | Projector(pr) => count_literal_markers(pr.syntax)
+          | Grout(_)
+          | Secondary(_) => 0
+          };
+        let literal_markers = (z: Zipper.t) =>
+          List.sum((module Int), Zipper.zip(z), ~f=count_literal_markers);
         let after = unwrap("#", "¿\"", true, "");
         let balanced = unwrap("#", "¿\"\"", true, "");
         Alcotest.(check(bool))(
           "matches balanced unwrap without literal marker tile",
           true,
           Sexp.equal(unwrapped_state(balanced), unwrapped_state(after)),
+        );
+        Alcotest.(check(int))(
+          "no literal marker after unwrapping ¿\"",
+          0,
+          literal_markers(after),
+        );
+        let concave = unwrap("#", "1⧖2\"", true, "");
+        let concave_balanced = unwrap("#", "1⧖2\"\"", true, "");
+        Alcotest.(check(bool))(
+          "concave marker fallback matches balanced unwrap",
+          true,
+          Sexp.equal(
+            unwrapped_state(concave_balanced),
+            unwrapped_state(concave),
+          ),
+        );
+        Alcotest.(check(int))(
+          "no literal concave marker after unwrapping 1⧖2\"",
+          0,
+          literal_markers(concave),
+        );
+        let folded = unwrap("#", "^^fold(¿)\"", true, "");
+        Alcotest.(check(bool))(
+          "folded marker fallback matches file",
+          true,
+          Sexp.equal(
+            unwrapped_state(read_file("^^fold(¿)\"")),
+            unwrapped_state(folded),
+          ),
+        );
+        Alcotest.(check(int))(
+          "no literal marker inside unwrapped fold projector",
+          0,
+          literal_markers(folded),
+        );
+        let with_existing =
+          Test_Editing.perform(
+            Test_Editing.parse_zipper("¦#¿\"#"),
+            List.map(Token.to_list("1 + ^^fold(¿) ¿ "), ~f=c =>
+              Action.Insert(c)
+            ),
+          );
+        Alcotest.(check(int))(
+          "two pre-existing literal markers before unwrap",
+          2,
+          literal_markers(with_existing),
+        );
+        let unwrapped_with_existing =
+          Test_Editing.perform(
+            with_existing,
+            [Destruct(Local(Right, ByChar))],
+          );
+        Alcotest.(check(int))(
+          "pre-existing literal markers survive while unwrapped marker is stripped",
+          2,
+          literal_markers(unwrapped_with_existing),
         );
       },
     ),
