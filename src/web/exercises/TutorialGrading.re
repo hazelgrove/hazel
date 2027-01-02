@@ -209,10 +209,7 @@ let status_view =
     (result: ProgramResult.t('a), ~test_results: option(TestResults.t)) =>
   switch (result) {
   | ResultPending(_) =>
-    div(
-      ~attrs=[Attr.classes(["checkmark-grey", "pending"])],
-      [text("🤔")],
-    )
+    div(~attrs=[Attr.classes(["checkmark-grey", "pending"])], [text("🤔")])
   | ResultFail(err) =>
     div(
       ~attrs=[
@@ -226,7 +223,7 @@ let status_view =
   | ResultOk(_) =>
     switch (test_results) {
     | None => div([])
-    | Some({total, passing, _}) =>
+    | Some({ total, passing, _ }) =>
       if (total == 0) {
         div([]);
       } else if (passing == total) {

@@ -7,7 +7,10 @@ let test_failure_messages = () => {
   check(
     string,
     "timeout",
-    "Tests did not finish. Evaluation timed out.",
+    Printf.sprintf(
+      "Tests did not finish. Evaluation timed out after %d s.",
+      Web.WorkerClient.eval_timeout_ms / 1000,
+    ),
     message(Timeout),
   );
   check(
@@ -46,7 +49,7 @@ let test_worker_stack_overflow = () => {
     |> WorkerServer.Active.encode_response
     |> WorkerServer.Active.decode_response;
   switch (received) {
-  | Result({response: [("cell", Error(StackOverflow as err))], _}) =>
+  | Result({ response: [("cell", Error(StackOverflow as err))], _ }) =>
     check(
       string,
       "evaluation error",

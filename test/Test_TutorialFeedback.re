@@ -7,26 +7,40 @@ open Util;
 open Web;
 module H = Virtual_dom_test_helpers.Node_helpers;
 
-/* A task slide whose solution passes all of its hidden tests. */
+/* A task slide whose solution passes all of its hidden tests. Lazy so
+   listing the tests parses no tutorial lesson. */
 let spec =
-  List.find_exn(TutorialSettings.lessons, ~f=(spec: Tutorial.spec) =>
-    spec.show_report && Option.is_some(spec.solution)
+  lazy(
+    List.find_map_exn(
+      TutorialSettings.lessons,
+      ~f=(lesson: TutorialText.lesson) => {
+        let spec = Lazy.force(lesson.spec);
+        spec.show_report && Option.is_some(spec.solution)
+          ? Some(spec) : None;
+      },
+    )
   );
 let passing_results =
-  Test_Tutorial.test_results_with(spec, Option.value_exn(spec.solution));
+  lazy({
+    let spec = Lazy.force(spec);
+    Test_Tutorial.test_results_with(spec, Option.value_exn(spec.solution));
+  });
 /* The slide's starter code, which fails some of those tests. */
-let failing_results = Test_Tutorial.test_results_with(spec, spec.your_impl);
+let failing_results =
+  lazy({
+    let spec = Lazy.force(spec);
+    Test_Tutorial.test_results_with(spec, spec.your_impl);
+  });
 
 /* The slide as rendered, with its report open, after the hidden tests ended
    in `result`. Their cached results are `test_results` (by default the
    passing ones from an earlier run, which must not be shown once a later
    run fails to finish). */
 let render =
-    (
-      ~test_results=passing_results,
-      result: ProgramResult.t(ProgramResult.inner),
-    )
-    : H.t => {
+    (~test_results=?, result: ProgramResult.t(ProgramResult.inner)): H.t => {
+  let spec = Lazy.force(spec);
+  let test_results =
+    Option.value(test_results, ~default=Lazy.force(passing_results));
   /* Statics are calculated here; the evaluation is stubbed below instead of
      being sent to the worker. */
   let settings = {
@@ -43,6 +57,7 @@ let render =
     ...model.cells.hidden_tests,
     result: {
       ...model.cells.hidden_tests.result,
+      cached_settings: Calc.Calculated(CoreSettings.on),
       result: Calc.NewValue(result),
       dynamics:
         Calc.Calculated(
@@ -65,9 +80,6 @@ let render =
       hidden_tests,
     },
   };
-  /* Rendering an editor attaches its context menu's listeners to the
-     document once. Node has no document, and these tests open no menus. */
-  Util.ContextMenuListener.listener_attached := true;
   H.unsafe_convert_exn(
     Virtual_dom.Vdom.Node.div(
       TutorialMode.View.view(
@@ -98,7 +110,7 @@ let face = (view: H.t): string =>
 /* The face's tooltip, if any. */
 let face_title = (view: H.t): option(string) =>
   switch (H.select_first(view, ~selector=".checkmark-container")) {
-  | Some(Element({attributes, _})) =>
+  | Some(Element({ attributes, _ })) =>
     List.Assoc.find(attributes, ~equal=String.equal, "title")
   | Some(Text(_) | Widget)
   | None => None
@@ -151,12 +163,13 @@ let finished = () => {
   check(
     int,
     "per-test reports",
-    passing_results.total,
+    Lazy.force(passing_results).total,
     individual_reports(view),
   );
 };
 
 let finished_failing = () => {
+  let failing_results = Lazy.force(failing_results);
   check(
     bool,
     "starter code fails some hidden tests",
@@ -224,7 +237,11 @@ let tests = (
       `Quick,
       unfinished(
         Timeout,
-        ~summary="Hidden tests did not finish. Evaluation timed out.",
+        ~summary=
+          Printf.sprintf(
+            "Hidden tests did not finish. Evaluation timed out after %d s.",
+            Web.WorkerClient.eval_timeout_ms / 1000,
+          ),
       ),
     ),
     test_case(
