@@ -1434,7 +1434,7 @@ let tests = (
             model,
           )
         ) {
-        | _ => fail("Expected refusal across cells")
+        | _updated => fail("Expected refusal across cells")
         | exception (Action.Failure.Exception(CantRename(reason))) =>
           check(
             string,
