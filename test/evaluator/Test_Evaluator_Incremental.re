@@ -2604,16 +2604,22 @@ let agrees_with_filtered_scopes =
         flag: Clean,
       }
     );
-  Bool.equal(
-    M.equal(Poly.equal, recorded, used(now)),
-    Option.is_none(
-      changed_dependency(
-        ~same_typ=Equality.syntactic.typ,
-        remember_dependencies(before),
-        now,
-      ),
-    ),
-  );
+  switch (
+    changed_dependency(
+      ~same_typ=Equality.syntactic.typ,
+      remember_dependencies(before),
+      now,
+    )
+  ) {
+  | None => M.equal(Poly.equal, recorded, used(now))
+  | Some(name) =>
+    !
+      Option.equal(
+        Poly.equal,
+        M.find(recorded, name),
+        M.find(used(now), name),
+      )
+  };
 };
 
 let qcheck_dependencies = {
