@@ -341,6 +341,20 @@ let shown_unfinished =
     )
   );
 
+let shown_folded_module_head =
+  Alcotest.test_case(
+    "a folded module head with parameters becomes an editor", `Quick, () =>
+    List.iter(
+      [
+        "module ^^fold(?:?) @< (^_^) > = y in undefined",
+        "module ^^fold(^_^:Bool) @< ^o^, Keglr(u), (x(?)), A(^_^), z, ^w^, A(?) > = _ in []",
+        "module ^^fold(M + N)@<a> = 1 in M",
+      ],
+      ~f=text =>
+      Alcotest.(check(bool))(text, true, becomes_an_editor(read_exn(text)))
+    )
+  );
+
 /* What the sentence is about, and what it is not */
 let place_tests = {
   let test = (is_expected, what, texts) =>
@@ -584,5 +598,5 @@ let tests = (
     )
   @ place_tests
   @ [refuted_test, repaired, ...kept]
-  @ [shown_unfinished, ...shown_law],
+  @ [shown_unfinished, shown_folded_module_head, ...shown_law],
 );

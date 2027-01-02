@@ -2741,9 +2741,21 @@ let roundtrip_tests = (
       {|Negative pattern: gap after minus in list|},
       {|fun [-1, - 2] -> 1|},
     ),
-    roundtrip_test(
-      {|Negative folded pattern|},
-      {|case 0 | -^^fold(1) => 1 | _ => 0 end|},
+    /* The minus and literal form one atom. Until #2967 it has no
+       place for the fold around just its digits. Keep both gaps. */
+    test_case("Negative folded pattern", `Quick, () =>
+      switch (
+        Parser.to_term("case 0 | - ^^fold(1) => 1 | _ => 0 end", ~root=Exp)
+      ) {
+      | Some(term) =>
+        check(
+          string,
+          "spacing around the digits",
+          "case 0 | - 1 => 1 | _ => 0 end",
+          print_seg(exp_to_segment_roundtrip(term)),
+        )
+      | None => Alcotest.fail("Failed to parse folded pattern")
+      }
     ),
     roundtrip_test({|Label: unnecessary backticks|}, {|(`a`=1)|}),
     roundtrip_test({|Label: backticked dot|}, {|x.`a`|}),

@@ -13,15 +13,19 @@ let empty_secondary: secondary_runs = ([], []);
 type variant_ann = {
   ids: list(Id.t),
   secondary: secondary_runs,
+  /* Between the constructor name and its payload parentheses. */
+  after_name: list(Secondary.t),
 };
 
 let empty_variant_ann: variant_ann = {
   ids: [],
   secondary: empty_secondary,
+  after_name: [],
 };
 let mk_variant_ann = (~ids, ~secondary=empty_secondary, ()): variant_ann => {
   ids,
   secondary,
+  after_name: [],
 };
 
 /* Variant now stores full annotation to preserve secondary for round-tripping.

@@ -4,6 +4,8 @@ type secondary_runs = (list(Secondary.t), list(Secondary.t));
 type variant_ann = {
   ids: list(Util.Id.t),
   secondary: secondary_runs,
+  /* Between the constructor name and its payload parentheses. */
+  after_name: list(Secondary.t),
 };
 let empty_variant_ann: variant_ann;
 let mk_variant_ann:
