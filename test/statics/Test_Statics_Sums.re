@@ -115,23 +115,23 @@ end
     in ?
     |},
     ),
-    inconsistent_typecheck(
-      "base type instead of constructor",
-      // #err: expected cons found type#
+    fully_consistent_typecheck(
+      "base type name as constructor",
       {|
-    type BadCons =
+    type Ctrs =
       + Bool
     in ?
     |},
+      Some(unknown(Internal)),
     ),
-    inconsistent_typecheck(
-      "base type instead of constructor in ap",
-      // #err: expected cons found type#
+    fully_consistent_typecheck(
+      "base type name as constructor in ap",
       {|
-    type BadCons =
+    type Ctrs =
       + Int(Int)
     in ?
     |},
+      Some(unknown(Internal)),
     ),
     inconsistent_typecheck(
       "parenthesis instead of constructor",

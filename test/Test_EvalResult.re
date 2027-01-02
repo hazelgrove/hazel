@@ -194,7 +194,21 @@ let evaluation_settings = {
 };
 
 let calculate =
-    (~settings=evaluation_settings, ~queue_worker=None, model, term) => {
+    (
+      ~settings=evaluation_settings,
+      ~queue_worker=None,
+      ~incremental_eval=?,
+      model,
+      term,
+    ) => {
+  let settings =
+    switch (incremental_eval) {
+    | Some(incremental_eval) => {
+        ...settings,
+        incremental_eval,
+      }
+    | None => settings
+    };
   Web.EvalResult.Update.calculate(
     ~settings,
     ~queue_worker,
@@ -414,13 +428,21 @@ let test_superseded_evaluation = () => {
   let requests = ref([]);
   let calculate =
     calculate(
-      ~queue_worker=Some(request => requests := [request, ...requests^]),
+      ~queue_worker=
+        Some(
+          request => {
+            let id = Web.WorkerClient.new_request_id();
+            requests := [(id, request), ...requests^];
+            id;
+          },
+        ),
     );
   let update = (model, term, action) =>
     calculate(update_result(action, model), term);
-  let last_request = (): WorkerServer.Request.value => List.hd_exn(requests^);
+  let last_request = (): (int, WorkerServer.Request.value) =>
+    List.hd_exn(requests^);
   let start = () => {
-    let { expr, eval_info_map, prev }: WorkerServer.Request.value =
+    let (_, { expr, eval_info_map, prev }: WorkerServer.Request.value) =
       last_request();
     Evaluator.start_yielding_evaluation(
       ~prev,
@@ -452,16 +474,18 @@ let test_superseded_evaluation = () => {
     Test_Evaluator_Incremental.replace_int_lit(~from=100, ~to_=n, exp);
 
   let model = calculate(Web.EvalResult.Model.init, exp);
-  let model = update(model, exp, StartStreamingEval);
-  let model = update(model, exp, finish(start()));
-  let finished = last_request().prev;
+  let (id1, req1) = last_request();
+  let model = update(model, exp, Answer(id1, StartStreamingEval));
+  let model = update(model, exp, Answer(id1, finish(start())));
+  let finished = req1.prev;
   check(bool, "the first has no cache", true, IncrEval.is_empty(finished));
   check(int, "and reuses nothing", 0, reused(model));
 
   let model = calculate(model, edited(101));
-  let cache = last_request().prev;
+  let (id2, req2) = last_request();
+  let cache = req2.prev;
   check(bool, "the second has one", false, IncrEval.is_empty(cache));
-  let model = update(model, edited(101), StartStreamingEval);
+  let model = update(model, edited(101), Answer(id2, StartStreamingEval));
   check(int, "no marks when it starts", 0, reused(model));
   let evaluation = start();
   let rec until_reuse = evaluation =>
@@ -473,11 +497,13 @@ let test_superseded_evaluation = () => {
         ? until_reuse(evaluation) : (evaluation, stream);
     };
   let (evaluation, stream) = until_reuse(evaluation);
-  let model = update(model, edited(101), MergeStreamingEval(stream));
+  let model =
+    update(model, edited(101), Answer(id2, MergeStreamingEval(stream)));
   check(int, "a mark once the first part is reused", 1, reused(model));
 
   let superseding = calculate(model, edited(102));
-  let sent = last_request().prev;
+  let (_, req3) = last_request();
+  let sent = req3.prev;
   check(
     bool,
     "the third gets just the entries completed by the second",
@@ -487,19 +513,140 @@ let test_superseded_evaluation = () => {
   check(int, "their cost", stream.completed.steps, sent.steps);
   check(int, "and no marks yet", 0, reused(superseding));
 
-  /* The worker never sends an empty update. A nonempty one would replace
-     the cache if accepted while waiting for an ack or after a result. */
-  let check_late = (msg, model: Web.EvalResult.Model.t) => {
-    let late = update_result(MergeStreamingEval(stream), model);
+  /* The worker never sends an empty update. A nonempty one from the
+     superseded run would replace the cache if accepted while waiting for
+     the next ack or after a result. */
+  let check_late = (msg, action, model: Web.EvalResult.Model.t) => {
+    let late = update_result(action, model);
     check(bool, msg, true, phys_equal(model, late));
   };
-  check_late("ignores a stream before acknowledgement", superseding);
+  check_late(
+    "ignores a superseded stream before acknowledgement",
+    Answer(id2, MergeStreamingEval(stream)),
+    superseding,
+  );
   let failed =
-    update(model, edited(101), UpdateResult(ResultFail(Timeout)));
-  check_late("ignores a stream after failure", failed);
-  let model = update(model, edited(101), finish(evaluation));
-  check_late("ignores a stream after success", model);
+    update(
+      model,
+      edited(101),
+      Answer(id2, UpdateResult(ResultFail(Timeout))),
+    );
+  check_late(
+    "ignores a stream after failure",
+    Answer(id2, MergeStreamingEval(stream)),
+    failed,
+  );
+  check_late(
+    "ignores a bare stream after failure",
+    MergeStreamingEval(stream),
+    failed,
+  );
+  let model = update(model, edited(101), Answer(id2, finish(evaluation)));
+  check_late(
+    "ignores a stream after success",
+    Answer(id2, MergeStreamingEval(stream)),
+    model,
+  );
+  check_late(
+    "ignores a bare stream after success",
+    MergeStreamingEval(stream),
+    model,
+  );
   check(bool, "all marks at the end", true, reused(model) >= 2);
+};
+
+/* The cache that the worker's evaluation of a request leaves. */
+let run_worker_request = value => {
+  Language.(
+    switch (WorkerServer.start_evaluation(value)) {
+    | CompletedImmediately(_) => fail("evaluation failed")
+    | Yielding(evaluation) =>
+      switch (
+        Evaluator.run_yielding_slice(~step_budget=Int.max_value, evaluation)
+      ) {
+      | EvaluationCompleted((_, state)) => state.incr_eval
+      | EvaluationYielded(_) => fail("evaluation yielded")
+      }
+    }
+  );
+};
+
+module IncrementalSetting = {
+  open Language;
+  module Model = Web.EvalResult.Model;
+  module Programs = Test_Evaluator_Incremental.Waiting;
+
+  /* Give the worker the cost of an expensive run, as in the cost gate test. */
+  let worker = (~incremental_eval, model: Model.t, term) => {
+    let prev = Model.latest_incr_eval(model);
+    let model = {
+      ...model,
+      incr_eval:
+        Calculated({
+          ...prev,
+          steps:
+            max(
+              WorkerServer.incremental_min_steps,
+              WorkerServer.incremental_min_steps_per_expression
+              * (Id.Map.length(prev.entries) + 100),
+            ),
+        }),
+    };
+    let request = ref(None);
+    ignore(
+      calculate(
+        ~queue_worker=
+          Some(
+            r => {
+              request := Some(r);
+              Web.WorkerClient.new_request_id();
+            },
+          ),
+        ~incremental_eval,
+        model,
+        term,
+      ),
+    );
+    run_worker_request(Option.value_exn(request^));
+  };
+
+  let sync = (~incremental_eval, model, term) =>
+    Model.latest_incr_eval(calculate(~incremental_eval, model, term));
+
+  /* With reuse off the cache records the edited literal and no reuse marks. */
+  let from_scratch = (term, cache: EvaluatorState.incr_eval) => {
+    let edited = Test_Evaluator_Incremental.nth_top_level_rhs(1, term);
+    Id.Map.is_empty(cache.reused)
+    && Option.exists(
+         Id.Map.find(cache.entries, Exp.rep_id(edited)), ~f=entry =>
+         Exp.fast_equal(entry.value, edited)
+       );
+  };
+
+  /* The unchanged first binding makes this edit reusable on both paths. */
+  let respects_setting = (run, model, term) => {
+    let on: EvaluatorState.incr_eval =
+      run(~incremental_eval=true, model, term);
+    !Id.Map.is_empty(on.reused)
+    && from_scratch(term, run(~incremental_eval=false, model, term));
+  };
+
+  let program = defs => "let keep = 10 + 1 in " ++ Programs.source_of(defs);
+  let law =
+    QuickAndSlow.law(
+      ~quick=2,
+      ~count=40,
+      "Turning off incremental evaluation prevents reuse in the worker and on the main thread",
+      QCheck.make(~print=program, Programs.program),
+      defs => {
+        let before = Test_Evaluator_Prelude.parse_exp(program(defs));
+        let model = calculate(Model.init, before);
+        let after =
+          Test_Evaluator_Incremental.replace_int_lit(~from=2, ~to_=7, before);
+        respects_setting(worker, model, after)
+        && respects_setting(sync, model, after);
+      },
+    );
 };
 
 let tests = (
@@ -602,5 +749,6 @@ let tests = (
       `Quick,
       test_superseded_evaluation,
     ),
-  ],
+  ]
+  @ IncrementalSetting.law,
 );

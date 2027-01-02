@@ -128,12 +128,24 @@ let in_order_of_names:
   (~place: 'p => claim, ~entry: 'e => claim, list('p), list('e)) =>
   option(list('e));
 
+/* A cast or its module guard can only use a definite order. Wait on
+   uncertain labels and move entries only by a complete set of names. */
+let cast_order:
+  (~place: 'p => claim, ~entry: 'e => claim, list('p), list('e)) =>
+  option(list('e));
+
 /* Whether two finished values' labels agree, by line_up; None if it is not
    known yet */
 let labels_agree: (t('e1), t('e2)) => option(bool);
 
 /* An entry with the label line_up gives */
 let with_slot: (slot, 'e) => t('e);
+
+/* A combined type takes the aligned label and stays closed to a new
+   label if either entry was closed, even if its type becomes a hole. */
+let combined_type_entry:
+  (slot, t(TermBase.Typ.t), t(TermBase.Typ.t), TermBase.Typ.t) =>
+  t(TermBase.Typ.t);
 
 /* For name lookup only: None does not imply that the entry is unlabeled. */
 let known_label_name: t('e) => option(LabeledTuple.label);
