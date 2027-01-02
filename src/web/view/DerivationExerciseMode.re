@@ -306,6 +306,7 @@ module Update = {
         ~settings: Settings.t,
         ~schedule_action as _,
         ~scratch_mode=false,
+        ~keep_other=_ => false,
         action,
         model: Model.t,
       )
@@ -410,7 +411,16 @@ module Update = {
       CodeWithStatics.StaticsDebounce.force_on_next := true;
       model |> Updated.return_quiet(~recalculate=true);
     | MapEditor(f) =>
-      WorkerClient.cancel();
+      ignore(
+        DerivationExercise.map_stitched(
+          (_, cell: CellEditor.Model.t) => {
+            Option.iter(cell.result.asked, ~f=WorkerClient.abandon);
+            cell;
+          },
+          model.cells,
+        ),
+      );
+      WorkerClient.retain(keep_other);
       let editors = model.editors |> f;
       let pos = DerivationExercise.farthest_pos(model.pos, editors);
       {

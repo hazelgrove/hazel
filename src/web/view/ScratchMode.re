@@ -737,15 +737,42 @@ module Update = {
       ) => {
     /* Code results follow their slides. Derivation results use positions
        within the visible derivation, so drop those on departure. */
-    let retain_code = slides =>
-      WorkerClient.retain(key =>
-        List.exists(slides, ~f=(sp: Scratchpad.t) =>
-          switch (sp.kind) {
-          | Code(_) => !sp.dormant && String.equal(key, Id.to_string(sp.id))
-          | Drv(_) => false
-          }
-        )
+    let is_live_code_key = (slides, key) =>
+      List.exists(slides, ~f=(sp: Scratchpad.t) =>
+        switch (sp.kind) {
+        | Code(_) => !sp.dormant && String.equal(key, Id.to_string(sp.id))
+        | Drv(_) => false
+        }
       );
+    let retain_code = slides =>
+      WorkerClient.retain(is_live_code_key(slides));
+    let abandon_drv = (m: DerivationExerciseMode.Model.t) =>
+      ignore(
+        DerivationExercise.map_stitched(
+          (_, cell: CellEditor.Model.t) => {
+            Option.iter(cell.result.asked, ~f=WorkerClient.abandon);
+            cell;
+          },
+          m.cells,
+        ),
+      );
+    let abandon_slide = (sp: Scratchpad.t) =>
+      switch (sp.kind) {
+      | Code({ editor, _ }) =>
+        Option.iter(editor.result.asked, ~f=WorkerClient.abandon)
+      | Drv(m) => abandon_drv(m)
+      };
+    let abandon_current_drv = () =>
+      switch (List.nth_exn(model.scratchpads, model.current).kind) {
+      | Drv(m) => abandon_drv(m)
+      | Code(_) => ()
+      };
+    let retain_other_code = () => {
+      abandon_slide(List.nth_exn(model.scratchpads, model.current));
+      retain_code(
+        List.filteri(model.scratchpads, ~f=(i, _) => i != model.current),
+      );
+    };
     let update_code = (i, f) => {
       let sp = List.nth_exn(model.scratchpads, i);
       switch (sp.kind) {
@@ -818,6 +845,7 @@ module Update = {
             ~settings,
             ~schedule_action=a => schedule_action(DrvAction(a)),
             ~scratch_mode=true,
+            ~keep_other=is_live_code_key(model.scratchpads),
             a,
             m,
           );
@@ -840,7 +868,10 @@ module Update = {
       CodeWithStatics.StaticsDebounce.force_on_next := true;
       model |> Updated.return_quiet(~recalculate=true);
     | SwitchSlide(i) =>
-      retain_code(model.scratchpads);
+      if (i != model.current) {
+        abandon_current_drv();
+        retain_code(model.scratchpads);
+      };
       let* current = i |> Updated.return(~historic=false);
       Persist.hydrate_current(
         ~settings=settings.core,
@@ -851,6 +882,7 @@ module Update = {
         },
       );
     | AddSlide =>
+      abandon_current_drv();
       retain_code(model.scratchpads);
       Updated.return(
         add_new_slide(
@@ -861,6 +893,7 @@ module Update = {
         ),
       );
     | AddDrvSlide =>
+      abandon_current_drv();
       retain_code(model.scratchpads);
       Updated.return(
         add_new_slide(
@@ -913,6 +946,7 @@ module Update = {
           ListUtil.remove_nth(model.current, model.scratchpads)
           |> Option.value(~default=model.scratchpads);
 
+        abandon_slide(List.nth_exn(model.scratchpads, model.current));
         retain_code(new_sp);
         let m: Model.t =
           List.is_empty(new_sp)
@@ -939,7 +973,7 @@ module Update = {
       };
 
     | ResetCurrent =>
-      WorkerClient.cancel();
+      retain_other_code();
       let scratchpad = List.nth_exn(model.scratchpads, model.current);
       switch (scratchpad.kind) {
       | Code({ agent, _ }) =>
@@ -1004,7 +1038,7 @@ module Update = {
             |> Sexplib.Sexp.of_string
             |> CellEditor.Model.persistent_of_sexp
             |> CellEditor.Model.unpersist(~settings=settings.core);
-          WorkerClient.cancel();
+          retain_other_code();
 
           let scratchpads =
             ListUtil.put_nth(

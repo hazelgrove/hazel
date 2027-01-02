@@ -517,9 +517,119 @@ let worker_saves = () => {
   );
 };
 
+let reset_keeps_background_eval = () => {
+  let model = scratch_model();
+  let first = List.hd_exn(model.scratchpads);
+  let away = update(SwitchSlide(1), model);
+  let segment =
+    Haz3lcore.Parser.to_zipper(~root=Exp, "test true end")
+    |> Option.value_exn
+    |> Haz3lcore.Zipper.zip;
+  let m = ref(away);
+  let rec send = action =>
+    m :=
+      SM.Update.update(
+        ~schedule_action=send,
+        ~is_documentation=false,
+        ~settings={
+          ...Web.Settings.Model.init,
+          core: Language.CoreSettings.on,
+        },
+        action,
+        m^,
+      ).
+        model;
+  Web.WorkerClient.cancel();
+  send(AgentAction(first.id, LoadSegmentIntoEditor(segment)));
+  send(ResetCurrent);
+  finish_worker();
+  let results =
+    switch (List.hd_exn(m^.scratchpads).kind) {
+    | Code({ editor, _ }) => Web.EvalResult.Model.test_results(editor.result)
+    | Drv(_) => None
+    };
+  check(
+    option(int),
+    "background slide still received its test result after resetting current slide",
+    Some(1),
+    Option.map(results, ~f=r => r.passing),
+  );
+};
+
+let leaving_drv_after_worker_finish_reasks = () => {
+  let model = scratch_model();
+  let with_drv = update(AddDrvSlide, model);
+  let drv_index = with_drv.current;
+  let m = ref(with_drv);
+  let rec send = action =>
+    m :=
+      SM.Update.update(
+        ~schedule_action=send,
+        ~is_documentation=false,
+        ~settings={
+          ...Web.Settings.Model.init,
+          core: Language.CoreSettings.on,
+        },
+        action,
+        m^,
+      ).
+        model;
+  Web.WorkerClient.cancel();
+  m :=
+    SM.Update.calculate(
+      ~settings=Language.CoreSettings.on,
+      ~autoprobe_mode=Off,
+      ~is_edited=false,
+      ~schedule_action=send,
+      m^,
+    );
+  let drv_asked = (m: SM.Model.t) =>
+    switch (List.nth_exn(m.scratchpads, drv_index).kind) {
+    | Drv(d) => d.cells.setup.result.asked
+    | Code(_) => fail("expected derivation slide")
+    };
+  let first_id = Option.value_exn(drv_asked(m^));
+  /* Simulate a worker response that cleared latest_request before SwitchSlide
+     ran, leaving the reply action queued until after we left the derivation. */
+  Web.WorkerClient.latest_request := None;
+  send(SwitchSlide(0));
+  check(
+    bool,
+    "left derivation's request is abandoned even after latest_request cleared",
+    true,
+    Web.WorkerClient.is_abandoned(first_id),
+  );
+  send(SwitchSlide(drv_index));
+  m :=
+    SM.Update.calculate(
+      ~settings=Language.CoreSettings.on,
+      ~autoprobe_mode=Off,
+      ~is_edited=false,
+      ~schedule_action=send,
+      m^,
+    );
+  Web.WorkerClient.cancel();
+  check(
+    bool,
+    "returning to the derivation asks again instead of staying stuck",
+    true,
+    Option.exists(drv_asked(m^), ~f=id => id != first_id),
+  );
+};
+
 let tests = (
   "ScratchMode.agent",
   [
+    test_case(
+      "resetting current slide keeps background evaluation",
+      `Quick,
+      TestStore.with_clean_store(reset_keeps_background_eval),
+    ),
+    test_case(
+      "leaving a derivation after worker finish re-asks on return",
+      `Quick,
+      TestStore.with_clean_store(leaving_drv_after_worker_finish_reasks),
+    ),
     test_case(
       "timeline log replay",
       `Slow,

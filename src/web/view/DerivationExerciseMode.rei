@@ -79,6 +79,7 @@ module Update: {
       ~settings: Settings.t,
       ~schedule_action: 'a,
       ~scratch_mode: bool=?,
+      ~keep_other: WorkerServer.key => bool=?,
       t,
       Model.t
     ) =>

@@ -1051,10 +1051,50 @@ let an_old_answer_is_not_applied = () => {
   check(pair(int, int), "nor old shortcuts", (1, 0), (sent(2), sent(1)));
 };
 
+let reset_keeps_background_config_eval = () => {
+  let segment =
+    Parser.to_zipper(~root=Exp, "test true end")
+    |> Option.value_exn
+    |> Zipper.zip;
+  let m = ref(config_model());
+  let rec send = a =>
+    m :=
+      CM.Update.update(
+        ~schedule_action=send,
+        ~apply_settings=_ => (),
+        ~settings={
+          ...Web.Settings.Model.init,
+          core: Language.CoreSettings.on,
+        },
+        a,
+        m^,
+      ).
+        model;
+  Web.WorkerClient.cancel();
+  send(AgentAction(Shortcuts, LoadSegmentIntoEditor(segment)));
+  send(ResetCurrent);
+  Test_ScratchAgent.finish_worker();
+  let results =
+    Web.EvalResult.Model.test_results(
+      CM.Model.get_slide(Shortcuts, m^).editor.result,
+    );
+  check(
+    option(int),
+    "background config slide still received its test result after resetting current slide",
+    Some(1),
+    Option.map(results, ~f=r => r.passing),
+  );
+};
+
 let tests = [
   (
     "ConfigurationMode.agent",
     [
+      test_case(
+        "resetting current config keeps background evaluation",
+        `Quick,
+        reset_keeps_background_config_eval,
+      ),
       test_case("settings context", `Quick, settings_context),
       test_case("replay with a missing chat", `Quick, missing_chat),
       test_case("reply after mode change", `Quick, reply_after_mode_change),

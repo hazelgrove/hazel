@@ -625,8 +625,10 @@ module Update = {
       })
       |> Updated.return
     | ResetCurrent =>
-      WorkerClient.cancel();
-      let (config_type, _) = Model.get_current_config(model);
+      let (config_type, ed) = Model.get_current_config(model);
+      Option.iter(ed.result.asked, ~f=WorkerClient.abandon);
+      let current_key = Model.persistence_key(config_type);
+      WorkerClient.retain(key => !String.equal(key, current_key));
       let source = Model.default_source(config_type);
       /* resets the program, not the conversation about it */
       Model.put_current_editor(
