@@ -158,32 +158,119 @@ type refinement =
   | Same
   | To(Typ.t);
 
-/* Whether [d] is a constructor that takes no argument. */
-let is_nullary = (d: DHExp.t): bool =>
+/* A polymorphic constructor must take its types before a value.
+   An unbound constructor can still take a value. */
+let constructor_arity = (d: DHExp.t) =>
   switch (DHExp.term_of(d)) {
   | Constructor(_, Some(Some(ty))) =>
     switch (Typ.term_of(head_of(ty))) {
-    | Arrow(_)
-    | Poly(_) => false
-    /* Its own type is that of the value. */
-    | _ => true
+    | Arrow(_) => `Value
+    | Poly(_) => `Types
+    /* The constructor already has its result type. */
+    | _ => `Nullary
     }
-  /* A free one is not known to take none. */
-  | _ => false
+  | Constructor(_, None | Some(None)) => `Value
+  /* Only constructors have this calling convention. */
+  | _ => `Not_constructor
   };
 
+let is_nullary = d => Poly.equal(constructor_arity(d), `Nullary);
+let takes_value_arg = d => Poly.equal(constructor_arity(d), `Value);
+
+/* A hole or an unfinished computation could still give a function.
+   A known data value or an incompatible inner cast cannot. */
+let rec may_take_argument = (d: DHExp.t): bool => {
+  let d = DHExp.strip_value_layers(~casts=false, d);
+  switch (d.term) {
+  | Constructor(_) => takes_value_arg(d)
+  | Asc(inner, ty) =>
+    switch (Typ.term_of(head_of(ty))) {
+    | Arrow(_)
+    | Unknown(_)
+    /* Stuck on a variable or an abstract type, which can stand for an arrow. */
+    | Var(_)
+    | TypParamAp(_)
+    | ProdProjection(_)
+    | Path(_)
+    | TypeMember(_) => may_take_argument(inner)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | List(_)
+    | Sum(_)
+    | Prod(_)
+    | ProdExtension(_)
+    | Poly(_)
+    | Sig(_)
+    /* No value has one of these. */
+    | TypAbs(_)
+    | TypTuple(_)
+    | Deferral => false
+    /* No head is one of these; what is inside decides. */
+    | Rec(_)
+    | Parens(_)
+    | Projector(_) => may_take_argument(inner)
+    }
+  | Ap(_, { term: Constructor(_), _ }, _)
+  | Atom(_)
+  | DrvQuote(_)
+  | LabelLit(_)
+  | ListLit(_)
+  | Cons(_)
+  | ListConcat(_)
+  | Tuple(_)
+  | TypFun(_)
+  | Module(_) => false
+  | Fun(_)
+  | BuiltinFun(_)
+  | DeferredAp(_)
+  /* Nothing says yet what these give. */
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Closure(_)
+  | Ap(_)
+  | TypAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Parens(_)
+  | Projector(_)
+  | UnOp(_)
+  | BinOp(_)
+  | Match(_)
+  | TupleExtension(_)
+  | ModuleExp(_) => true
+  };
+};
+
 /* A function under a cast that stays on it, with the argument and result type it
-   is cast to: a builtin, a partial application or a constructor, which have no
-   body to put the cast in. The type can be a recursive one that unrolls to a
-   function type, as `F` is in `type F = Int -> F`. */
+   is cast to: a builtin, a partial application or a value-taking constructor,
+   which have no body to put the cast in, or something not yet a value. The type
+   can be a recursive one that unrolls to a function type, as `F` is in
+   `type F = Int -> F`. None for a value that is no function (including a
+   nullary or polymorphic constructor, or a cast to a non-function type): its
+   cast has failed, and stays on the callee. */
 let cast_function = (d: DHExp.t): option((DHExp.t, Typ.t, Typ.t)) =>
   switch (DHExp.term_of(d)) {
-  /* No function: its cast has failed, and stays. */
-  | Asc(d, _) when is_nullary(d) => None
   | Asc(d, ty) =>
     switch (Typ.term_of(head_of(ty))) {
-    | Arrow(t1, t2) => Some((d, t1, t2))
-    /* A cast to a type of any other form is no function's. */
+    | Arrow(t1, t2) when may_take_argument(d) => Some((d, t1, t2))
+    /* A failed cast stays on its operand. */
     | _ => None
     }
   /* Nothing else is a cast. */
@@ -295,7 +382,7 @@ let rec parts_of_value = (d: DHExp.t): option(list(DHExp.t)) =>
     String.is_prefix(name, ~prefix="$") ? None : Some([])
   /* As in Transition, one that takes no argument cannot be applied. */
   | Ap(_, { term: Constructor(name, _), _ } as ctor, d) =>
-    String.is_prefix(name, ~prefix="$") || is_nullary(ctor)
+    String.is_prefix(name, ~prefix="$") || !takes_value_arg(ctor)
       ? None : Some([d])
   | Closure(_, d) => parts_of_value(d)
   /* A function may have its own type with it, as a constructor and a partial

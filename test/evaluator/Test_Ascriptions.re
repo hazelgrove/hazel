@@ -734,6 +734,221 @@ let x : S1 = C(7) in let y : S2 = (x : ?) in y|},
   ),
 ];
 
+/* Generate the value and its exact type together. In particular a list
+   already carries its element type and a constructor knows its own sum. */
+let plain_data = {
+  open QCheck.Gen;
+  let atom =
+    oneof_list([
+      ("1", "Int"),
+      ("true", "Bool"),
+      ({|"hi"|}, "String"),
+      ("1.5", "Float"),
+    ]);
+  let rec data = depth =>
+    if (depth == 0) {
+      atom;
+    } else {
+      let part = data(depth - 1);
+      let wrap = f => map(((v, t)) => (f(v), f(t)), part);
+      let both = f =>
+        map2(((v, t), (w, u)) => (f(v, w), f(t, u)), part, part);
+      oneof([
+        atom,
+        wrap(Printf.sprintf("[%s]")),
+        wrap(Printf.sprintf("(a=%s)")),
+        both(Printf.sprintf("(%s, %s)")),
+        both(Printf.sprintf("(a=%s, b=%s)")),
+        map(
+          ((v, t)) => {
+            let sum = Printf.sprintf("+ N + C(%s)", t);
+            (Printf.sprintf("(type S = %s in C(%s))", sum, v), sum);
+          },
+          part,
+        ),
+        return(("(type S = + N + C(Int) in N)", "+ N + C(Int)")),
+      ]);
+    };
+  data(2);
+};
+
+/* A cast to a plain value's own type gives back the same object. */
+let same_object_when_already_typed = ((src, ty)) => {
+  let v = parse_and_evaluate(src);
+  Ascriptions.is_finished(v) && phys_equal(push(v, typ(ty)), v);
+};
+
+let label_hole_conflicts =
+  List.cartesian_product(
+    [("(a=1)", "(?=Int)"), ("(a=1, b=2)", "(?=Int, b=Int)")],
+    ["[Int]", "String", "Bool", "(c=Int)", "Int -> Int"],
+  );
+
+let rec has_cast_to = (target, e: Exp.t) =>
+  switch (e.term) {
+  | Asc(inner, t) => Typ.fast_equal(t, target) || has_cast_to(target, inner)
+  /* The outer row ends at its first operand without a cast. */
+  | _ => false
+  };
+
+/* A conflicting cast between two waiting casts remains visible both
+   before and after filling the label with the value's own label. */
+let label_hole_cast_keeps_later_conflict = (((value, hole), mid)) => {
+  let via = ty =>
+    parse_and_evaluate(
+      Printf.sprintf(
+        "let x : ? = ((%s : ?) : %s) in (((x : %s) : ?) : %s)",
+        value,
+        ty,
+        mid,
+        ty,
+      ),
+    );
+  let waiting = via(hole);
+  let filled =
+    via(String.substr_replace_all(hole, ~pattern="?", ~with_="a"));
+  /* A one-field cast can lift the tuple, leaving the conflict on the
+     field. Compare with the same cast in isolation, under any outer cast. */
+  let conflict =
+    parse_and_evaluate(Printf.sprintf("((%s : ?) : %s)", value, mid));
+  let rec retains = (e: Exp.t) =>
+    Exp.fast_equal(e, conflict)
+    || (
+      switch (e.term) {
+      | Asc(inner, _) => retains(inner)
+      /* No more casts to look through. */
+      | _ => false
+      }
+    );
+  has_cast_to(typ(mid), waiting)
+  && !Ascriptions.is_finished(conflict)
+  && retains(filled)
+  || failf(
+       "lost %s in %s or %s",
+       mid,
+       printed_with_ascriptions(waiting),
+       printed_with_ascriptions(filled),
+     );
+};
+
+let operator_cases = [
+  ("1 == 2", "Int"),
+  ("1 == 2", "String"),
+  ("1 != 2", "Int"),
+  ("true == false", "(Int, Int)"),
+  ("1 + 2", "Bool"),
+  ("1 + 2", "String"),
+  ("1 < 2", "Int"),
+  ("-(1)", "Bool"),
+  ("!true", "Int"),
+  ("true && false", "Int"),
+];
+
+/* The failed cast encloses exactly the result of the operator. */
+let operator_cast_preserves_failure = ((expr, target)) => {
+  let v = parse_and_evaluate(Printf.sprintf("((%s) : %s)", expr, target));
+  switch (v.term) {
+  | Asc(inner, t) =>
+    Typ.fast_equal(t, typ(target))
+    && Exp.fast_equal(inner, parse_and_evaluate(expr))
+  /* Only an ascription records the failure. */
+  | _ => false
+  };
+};
+
+let non_functions = [
+  ("", "1 :: ?"),
+  ("", "? @ [1]"),
+  ("", "typfun a -> 1"),
+  ("", "(1 : String)"),
+  ("", "(? : String)"),
+  ("type S = + N + C(Int) in ", "N"),
+  ("type S = + N + C(Int) in ", "C(1)"),
+  ("type S(a) = + N + C(a) in ", "(N : poly a -> S(a))"),
+  ("type S(a) = + N + C(a) in ", "(C : poly a -> a -> S(a))"),
+  ("", "{ let x = 1 }"),
+  (
+    "module M : { type T; let x : T } = { type T = Int; let x = 1 } in ",
+    "M.x",
+  ),
+  ("", "({ let x = 1; ? } : { let x : Int; ? })"),
+];
+
+/* Calling a non-function leaves the failed arrow cast on the same
+   callee and leaves the argument alone. */
+let non_function_arrow_cast_stays_on_callee = ((prelude, callee)) => {
+  let value =
+    parse_and_evaluate(prelude ++ "let f : ? = " ++ callee ++ " in f");
+  /* Build the call after elaboration. A written application can already
+     have a cast on its argument before the evaluator takes a step. */
+  let fn = IdTagged.FreshGrammar.Exp.asc(value, typ("String -> Bool"));
+  let call =
+    IdTagged.FreshGrammar.Exp.ap(
+      Forward,
+      fn,
+      IdTagged.FreshGrammar.Exp.int(99),
+    );
+  let result = evaluate(call);
+  Exp.fast_equal(result, call)
+  || failf(
+       "expected %s, got %s",
+       printed_with_ascriptions(call),
+       printed_with_ascriptions(result),
+     );
+};
+
+/* A law whose cases are few enough to try each of them. */
+let every = (name, cases, ~print, holds) =>
+  test_case(name, `Quick, () =>
+    List.iter(cases, ~f=case => check(bool, print(case), true, holds(case)))
+  );
+
+/* A call cannot move a failed function cast off a data value. */
+let data_keeps_failed_cast = (program: Programs.typed) =>
+  non_function_arrow_cast_stays_on_callee(("", "(" ++ program.alone ++ ")"));
+
+let cast_laws =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=400,
+    "a plain value cast to its own type is the same object",
+    QCheck.make(~print=((e, t)) => e ++ " : " ++ t, plain_data),
+    same_object_when_already_typed,
+  )
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=150,
+      "data_keeps_failed_cast",
+      QCheck.make(
+        ~print=(p: Programs.typed) => p.alone,
+        Programs.gen_typed({
+          ...Programs.running,
+          size: 2,
+        }),
+      ),
+      data_keeps_failed_cast,
+    )
+  @ [
+    every(
+      "a cast waiting on a label hole keeps a later conflict",
+      label_hole_conflicts,
+      ~print=(((v, t), m)) => v ++ " : " ++ t ++ " via " ++ m,
+      label_hole_cast_keeps_later_conflict,
+    ),
+    every(
+      "an inconsistent cast stays on the operator result",
+      operator_cases,
+      ~print=((e, t)) => e ++ " : " ++ t,
+      operator_cast_preserves_failure,
+    ),
+    every(
+      "calling a non-function keeps the failed cast on the callee",
+      non_functions,
+      ~print=((p, c)) => p ++ c,
+      non_function_arrow_cast_stays_on_callee,
+    ),
+  ];
+
 let tests = (
   "Ascriptions",
   memo_tests
@@ -741,7 +956,59 @@ let tests = (
   @ label_value_tests
   @ row_tests
   @ kept_type_tests
+  @ cast_laws
   @ [
+    cast_case(
+      "calling a number leaves the failed arrow cast on the number",
+      ~expect="(1:String -> Bool)(99:String)",
+      {|let f : ? = 1 in (f : String -> Bool)(99)|},
+    ),
+    cast_case(
+      "repeated casts to a non-contractive recursive type do not pile up",
+      ~expect="1",
+      {|type R = R in let f = fun (x : ?) -> (x : R) in f(f(f(f(1 : R))))|},
+    ),
+    cast_case(
+      "a non-contractive type acts as a hole on either side of Int",
+      ~expect="1",
+      {|type R = R in (((1 : R) : ? : Int) : ? : R)|},
+    ),
+    test_case(
+      "a partial application casts the argument that fills its slot",
+      `Quick,
+      () => {
+        /* Neither the body nor elaboration of the call can insert this cast. */
+        let fn =
+          parse_and_evaluate(
+            {|let f : ? = (fun (_, y) -> y)(1, _) in (f : String -> ?)|},
+          );
+        let call =
+          IdTagged.FreshGrammar.Exp.ap(
+            Forward,
+            fn,
+            IdTagged.FreshGrammar.Exp.int(99),
+          );
+        check(
+          string,
+          "slot",
+          "99:String",
+          printed_with_ascriptions(evaluate(call)),
+        );
+      },
+    ),
+    cast_case(
+      "a type function with an unnamed binder avoids capturing a later binder",
+      ~expect={|"hi"|},
+      {|let h0 : ? = typfun ?, ? -> fun x -> x in
+let h1 : ? = (h0 : poly ?, a -> a -> a) in
+let f : poly a, b -> b -> b = h1 in
+f@<Int, String>("hi")|},
+    ),
+    cast_case(
+      "joining aliases that name themselves in an unused argument",
+      ~expect="1",
+      {|type F(a) = Int in type A = F(A) in type B = F(B) in if true then (1 : A) else (1 : B)|},
+    ),
     test_case(
       "a value that already has the type is given back, not copied",
       `Quick,

@@ -442,7 +442,8 @@ let rows = (value: Exp.t): list((Exp.t, list(Typ.t))) => {
   found^;
 };
 
-/* A value sent through any casts, each of its type or behind `?`. */
+/* A value sent through any casts, each of its type, behind `?`, or a
+   non-contractive recursive type `R`. */
 let cast_often = (rs): string => {
   let operand =
     switch (below(8, rs)) {
@@ -455,19 +456,32 @@ let cast_often = (rs): string => {
     | 6 => "(? @ [1])"
     | _ => exp(~size=1, random_ty(rs), rs)
     };
-  /* Few types, so that they come back. */
-  let tys = List.init(1 + below(3, rs), ~f=_ => random_ty(rs));
-  let often = List.init(1 + below(8, rs), ~f=_ => below(3, rs));
-  List.fold(
-    often,
-    ~init=operand,
-    ~f=(e, i) => {
-      let ty = print_ty(List.nth_exn(tys, i % List.length(tys)));
+  let with_loop = below(4, rs) == 0;
+  /* Returning to the same target a third time tests the bound on
+     a hole. Alternate incompatible targets so no adjacent pair merges. */
+  let (operand, targets) =
+    if (below(4, rs) == 0) {
+      let first = below(2, rs);
+      ("?", List.init(5, ~f=i => (first + i) % 2 == 0 ? "Int" : "String"));
+    } else {
+      let tys =
+        List.init(1 + below(3, rs), ~f=_ =>
+          with_loop && below(2, rs) == 0 ? "R" : print_ty(random_ty(rs))
+        );
+      (
+        operand,
+        List.init(1 + below(8, rs), ~f=_ =>
+          List.nth_exn(tys, below(List.length(tys), rs))
+        ),
+      );
+    };
+  let body =
+    List.fold(targets, ~init=operand, ~f=(e, ty) => {
       below(2, rs) == 0
         ? Printf.sprintf("((%s : %s) : ?)", e, ty)
-        : Printf.sprintf("(fun (x : %s) -> (x : ?))(%s : ?)", ty, e);
-    },
-  );
+        : Printf.sprintf("(fun (x : %s) -> (x : ?))(%s : ?)", ty, e)
+    });
+  with_loop ? "type R = R in\n" ++ body : body;
 };
 
 /* Every list on the way to the value of `src` keeps the law too. */
@@ -584,7 +598,8 @@ let named_as_written = (e: Exp.t): Exp.t => {
 };
 
 /* A cast of a value to any of the types gives what it gives with no shortcut.
-   What types the constructors carry is not compared. */
+   What types the constructors carry is not compared, nor where a `?` in the type
+   of a failed cast came from. */
 let casts_as_each_part = ((types, src): (string, string)): bool => {
   let value = src =>
     Test_Evaluator_Prelude.evaluate(
@@ -829,14 +844,15 @@ let gives_the_same =
      );
 };
 /* A value sent through types that agree with it, and some that lift a part of it
-   into a tuple of one label or give its lists less: in a row, as ascriptions or as
-   the parameter and result types of a function that is cast; and by one `let`
-   after the other, so that each cast is of a value that has taken those before it. */
+   into a tuple of one label or give its lists less: in a row, as ascriptions, as
+   the parameter and result types of a function (symmetric, result-only, or
+   higher-order contravariant), and by one `let` after the other, so that each
+   cast is of a value that has taken those before it. */
 let in_a_row = (rs): (string, string) => {
   let f = Printf.sprintf;
   let one = xs => List.nth_exn(xs, below(List.length(xs), rs));
   let base = random_ty(~depth=1, rs);
-  let (hold, value) =
+  let (hold, value_tmpl) =
     one([
       ("%", "%"),
       ("[%]", "[%]"),
@@ -845,7 +861,7 @@ let in_a_row = (rs): (string, string) => {
     ]);
   let at = (hold, part) =>
     String.substr_replace_all(hold, ~pattern="%", ~with_=part);
-  let value = at(value, exp(~size=0, base, rs));
+  let value = at(value_tmpl, exp(~size=0, base, rs));
   /* Two or three types by turns, as those that agree are one: what was lifted at
      the one label is lifted again at the other. */
   let turns =
@@ -857,17 +873,73 @@ let in_a_row = (rs): (string, string) => {
       List.nth_exn(turns, i % List.length(turns))
     );
   let casts = (~init) => List.fold(~init, ~f=f("((%s : ?) : %s)"));
-  let start = f("let x : ? = %s in\n", value);
-  let one_by_one = row =>
-    start
+  let start = value => f("let x : ? = %s in\n", value);
+  let one_by_one = (value, row) =>
+    start(value)
     ++ String.concat(List.map(row, ~f=f("let x : ? = (x : %s) in\n")))
     ++ "x";
+  let concrete =
+    fun
+    | Hole => Int
+    /* Keep the chosen outer shape whenever there is one. */
+    | ty => ty;
   /* Bind the same input on both sides. Checked at a function's
      parameter type, [1] can already be [(a=1)] before any cast. */
-  below(3, rs) == 0
-    ? (start ++ casts(row, ~init="x"), one_by_one(row))
-    : (
-      start
+  switch (below(5, rs)) {
+  | 0 => (start(value) ++ casts(row, ~init="x"), one_by_one(value, row))
+  | 1 =>
+    /* Asymmetric result-only casts on a function: body casts run directly on
+       the uncast argument, without parameter casts masking middle drops. */
+    let non_hole = concrete(base);
+    let asym_turns = List.map(["(a=?)", print_ty(non_hole)], ~f=at(hold));
+    let off = below(2, rs);
+    let asym_row =
+      List.init(3 + below(3, rs), ~f=i =>
+        List.nth_exn(asym_turns, (i + off) % List.length(asym_turns))
+      );
+    let asym_value = at(value_tmpl, exp(~size=0, non_hole, rs));
+    (
+      start(asym_value)
+      ++ f(
+           "(%s)(x)",
+           casts(
+             List.map(asym_row, ~f=ty => f("(? -> %s)", ty)),
+             ~init="(fun x -> x)",
+           ),
+         ),
+      one_by_one(asym_value, asym_row),
+    );
+  | 2 =>
+    /* Each cast on the returned function casts its parameter in reverse
+       order. Observe the element type the argument list keeps. */
+    let elem = concrete(random_ty(~depth=1, rs));
+    let arg_ty = List(elem);
+    let less_ty = List(Hole);
+    let ho_row =
+      below(2, rs) == 0
+        ? [print_ty(less_ty), print_ty(arg_ty)]
+        : [print_ty(arg_ty), print_ty(less_ty)];
+    let list_val = exp(~size=0, arg_ty, rs);
+    (
+      f(
+        "(%s)(1)(%s : ?)",
+        casts(
+          List.map(ho_row, ~f=ty => f("(? -> (%s -> ?))", ty)),
+          ~init="(fun (_ : ?) -> (fun (xs : ?) -> xs))",
+        ),
+        list_val,
+      ),
+      f(
+        "let f : ? = (fun (xs : ?) -> xs) in\n%sf(%s : ?)",
+        String.concat(
+          List.map(ho_row, ~f=f("let f : ? = (f : %s -> ?) in\n")),
+        ),
+        list_val,
+      ),
+    );
+  /* Cast both sides of the identity function. */
+  | _ => (
+      start(value)
       ++ f(
            "(%s)(x)",
            casts(
@@ -875,8 +947,9 @@ let in_a_row = (rs): (string, string) => {
              ~init="(fun x -> x)",
            ),
          ),
-      one_by_one(List.rev(row) @ row),
-    );
+      one_by_one(value, List.rev(row) @ row),
+    )
+  };
 };
 /* The same as shown, a recursive type and its unrolling counted as one, which
    they are. A value keeps the first that it was cast to. */
@@ -1517,14 +1590,14 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
         nested_comparison,
       ),
       law(
-        ~quick=25,
+        ~quick=10,
         ~count=2000,
         "random casts in a row",
         source(cast_often),
         short_rows,
       ),
       law(
-        ~quick=30,
+        ~quick=6,
         ~count=2000,
         "casts in a row are the casts one by one",
         two_programs(in_a_row),

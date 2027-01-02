@@ -1121,8 +1121,9 @@ module Transition = (EV: EV_MODE) => {
         let fn_def_id = get_fn_def_id_from_expr(d1');
         let-unbox unboxed_fun = (Fun, d1');
         switch (unboxed_fun) {
-        /* One that takes no argument is no function. */
-        | Constructor(_) => Ascriptions.is_nullary(d1') ? Indet : Constructor
+        /* One that takes no value argument is no function. */
+        | Constructor(_) =>
+          Ascriptions.takes_value_arg(d1') ? Constructor : Indet
         | Fun(dp, d3, closure_env) =>
           let matches = matches(targets, dp, d2');
           switch (matches.matches) {
