@@ -198,6 +198,7 @@ let is_apart = (~loading, ~last, z: Zipper.t, cs) =>
    left. */
 let type_keys =
     (
+      ~on_projector=?,
       ~loading,
       ~name: string,
       ~root,
@@ -209,6 +210,7 @@ let type_keys =
   let z =
     try(
       Settle.type_text(
+        ~on_projector?,
         ~loading,
         ~auto_indent=false,
         ~apart=is_apart(~loading, ~last, z, cs),
@@ -625,27 +627,93 @@ let read =
       ~last="",
       ~loading=false,
       ~name,
+      ~spans=?,
       ~within_budget=() => true,
       ~min_segment_size,
       ~root,
       z,
       str,
     ) => {
+  let record = Option.map(spans, ~f=SourceSpans.start);
+  /* A key can be retried after restoring a cut. Transfer the invocation
+     span only when its closing key is committed. */
+  let projector = ref(None);
+  let on_projector =
+    Option.map(record, ~f=(_, trigger, wrapper) =>
+      projector := Some((trigger, wrapper))
+    );
+  /* A word can change IDs as it grows, for instance when "let" becomes
+     "letter". Commit the token once, under the ID of its final spelling. */
+  let pending = ref(None);
+  let flush = () => {
+    Option.iter(Option.both(record, pending^), ~f=((write, (id, text))) =>
+      write(~id, text)
+    );
+    pending := None;
+  };
+  /* A refractor's ')' belongs to no adjacent piece. A hole inserted just
+     before a token has a position but consumes no input. */
+  let record_keys = (~closes_trigger, keys, next: Zipper.t) =>
+    Option.iter(
+      record,
+      ~f=write => {
+        let side: Util.Direction.t =
+          switch (next.caret) {
+          | Outer => Left
+          | Inner(_) => Right
+          };
+        let text = String.concat(keys);
+        let landed =
+          closes_trigger ? None : Relatives.pop(side, next.relatives);
+        switch (landed) {
+        | None =>
+          flush();
+          let id = Option.map(projector^, ~f=fst);
+          write(~id?, text);
+        | Some((piece, before)) =>
+          let token =
+            switch (pending^, Piece.token_of(piece)) {
+            | (Some((_, prefix)), Some(token))
+                when String.equal(token, prefix ++ text) => token
+            | (None | Some(_), None | Some(_)) =>
+              flush();
+              text;
+            };
+          switch (Siblings.neighbor(Left, before.siblings)) {
+          | Some(Grout(g)) => write(~id=g.id, "")
+          | Some(Tile(_) | Secondary(_) | Projector(_))
+          | None => ()
+          };
+          pending := Some((Piece.id(piece), token));
+        };
+        Option.iter(
+          Option.both(spans, projector^), ~f=((spans, (trigger, wrapper))) =>
+          SourceSpans.materialize(spans, trigger, wrapper)
+        );
+      },
+    );
   let rec go = (~last, settled, cuts, chars, z: Zipper.t, cs) =>
     switch (cs) {
     | _ when !within_budget() => Error(Budget_exceeded)
-    | [] => Ok((settled, put_back(z, cuts)))
+    | [] =>
+      flush();
+      Ok((settled, put_back(z, cuts)));
     | [_, ..._] =>
-      switch (type_keys(~loading, ~name, ~root, ~last, z, cs)) {
+      projector := None;
+      switch (type_keys(~on_projector?, ~loading, ~name, ~root, ~last, z, cs)) {
       | None => Error(Typing_failed)
       | Some((next, keys, rest)) =>
         /* Let the ordinary insertion decide which delimiter this is. If
            it took in a cut, or the whole is read again, settle that key with
            its full contents. */
+        let last_key = List.last_exn(keys);
+        let closes_trigger =
+          String.equal(last_key, ")")
+          && (!loading || Option.is_some(record))
+          && expanded(~before=z, next);
         let closed =
           !loading
-          && String.equal(List.last_exn(keys), ")")
-          && expanded(~before=z, next)
+          && closes_trigger
           /* Only a lone `in` can belong to a saved member. Look at the
              assembled sibling: neighbor_token would also select the last
              shard of an inner binding that already took this `in`. */
@@ -663,8 +731,9 @@ let read =
         | ([_, ..._] as closed, cuts) =>
           go(~last, settled, cuts, chars, put_back(z, closed), cs)
         | ([], _) =>
+          record_keys(~closes_trigger, keys, next);
           let chars = chars + List.length(keys);
-          let last = List.last_exn(keys);
+          let last = last_key;
           let split =
             chars >= min_segment_size && is_blank(last)
               ? split(~root, settled, cuts, next) : None;
@@ -673,7 +742,7 @@ let read =
           | Some((settled, cuts, z)) => go(~last, settled, cuts, 0, z, rest)
           };
         };
-      }
+      };
     };
   go(~last, [], [], 0, z, keys_of(str));
 };
@@ -710,6 +779,7 @@ let restore = ((settled, z: Zipper.t)) =>
 let to_zipper =
     (
       ~root,
+      ~spans=?,
       ~loading=false,
       ~was: option(Zipper.t)=?,
       ~zipper_init=Zipper.init(),
@@ -723,6 +793,7 @@ let to_zipper =
     );
   read(
     ~last?,
+    ~spans?,
     ~loading,
     ~name="to_zipper",
     ~min_segment_size=1,
