@@ -5908,9 +5908,6 @@ module PrecisionLaw = {
     equiv(ctx', m_t, ty);
   };
 
-  /* A label that is written twice is an error, and its entries count as unlabeled.
-     Typ.fast_equal does not know that, so for it `(x=(?), x=?)` is `(x=?, x=?)`, as
-     it is with two labels, and for the comparison it is not. */
   let repeats_a_label =
     Typ.somewhere(t =>
       switch (t.term) {
@@ -5921,23 +5918,13 @@ module PrecisionLaw = {
       }
     );
 
-  /* On repeated labels ask the equality judgment directly, bypassing
-     the syntactic shortcut that the regression above exercises. */
-  let same_type = (ctx, a, b) =>
-    if (repeats_a_label(a) || repeats_a_label(b)) {
-      switch (Compare.types(Equal, ctx, a, b)) {
-      | Yes(_) => true
-      | No => false
-      | Stopped => QCheck.Test.fail_report("[same_type] comparison stopped")
-      };
-    } else {
-      Typ.equal_up_to_aliases(ctx, a, b);
-    };
-
   /* Two types are mutually as precise as each other iff they are equal up to
      aliases. */
   let antisymmetry_agrees_with_equality = (ctx, ty1, ty2) =>
-    Bool.equal(equiv(ctx, ty1, ty2), same_type(ctx, ty1, ty2));
+    Bool.equal(
+      equiv(ctx, ty1, ty2),
+      Typ.equal_up_to_aliases(ctx, ty1, ty2),
+    );
 
   /* A meet retains everything known on either side, even if neither
      operand is as precise as the other. */
@@ -5946,7 +5933,7 @@ module PrecisionLaw = {
 
   /* A type is as precise as another just if it is their meet. */
   let precision_agrees_with_meet = (ctx, ty1, ty2) => {
-    let is_meet = same_type(ctx);
+    let is_meet = Typ.equal_up_to_aliases(ctx);
     let met = Typ.meet(ctx, ty1, ty2);
     Option.iter(met, ~f=m =>
       if (!meet_refines_both(ctx, ty1, ty2, m)) {
@@ -6215,7 +6202,7 @@ module PrecisionLaw = {
             Typ.pretty_print(ty2),
             Typ.is_more_precise(base_ctx, ty1, ty2),
             Typ.is_more_precise(base_ctx, ty2, ty1),
-            same_type(base_ctx, ty1, ty2),
+            Typ.equal_up_to_aliases(base_ctx, ty1, ty2),
           );
         };
         /* Also ask about compatible types with information on opposite sides. */
@@ -6413,6 +6400,108 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
       },
     );
 
+  /* Equality up to aliases gives the answer of the equality judgment. */
+  let agrees_with_judgment = (ctx, a, b) =>
+    Bool.equal(
+      Typ.equal_up_to_aliases(ctx, a, b),
+      switch (Compare.types(Equal, ctx, a, b)) {
+      | Yes(_) => true
+      | No => false
+      | Stopped =>
+        QCheck.Test.fail_report("[agrees_with_judgment] comparison stopped")
+      },
+    );
+
+  /* Independent types seldom differ only in the parentheses on one hole.
+     Also draw the same tuple twice, changing just those parentheses. */
+  let equality_pairs = {
+    open QCheck.Gen;
+    let ty = arb_prepared_typ.gen;
+    let q = F.Typ.var("Q");
+    let outer = oneof_list([q, F.Typ.list(q), ...forms]);
+    let near = {
+      let* other = ty;
+      let* label = oneof_list([None, Some("x"), Some("y")]);
+      let* form = outer;
+      let+ folded = bool;
+      let tuple = t => {
+        let t =
+          folded
+            ? F.Typ.projector(
+                {
+                  kind: Fold,
+                  model: "",
+                },
+                t,
+              )
+            : t;
+        let first =
+          switch (label) {
+          | Some(l) => F.Typ.labeled(l, t)
+          | None => Grammar.Unlabeled(t)
+          };
+        fill(
+          named_ctx,
+          form,
+          F.Typ.prod_entries([first, F.Typ.labeled("x", other)]),
+        );
+      };
+      (named_ctx, tuple(unknown()), tuple(F.Typ.parens(unknown())));
+    };
+    let independent = map2((a, b) => (base_ctx, a, b), ty, ty);
+    QCheck.make(oneof([independent, near]));
+  };
+
+  let shortcut = QuickAndSlow.aim(~minimum=25, "answered by fast_equal");
+  let parenthesized =
+    QuickAndSlow.aim(~minimum=100, "includes a parenthesized hole");
+  let both = QuickAndSlow.aim(~minimum=25, "includes both");
+  let count_pair = (a, b) => {
+    if (Typ.fast_equal(a, b)) {
+      QuickAndSlow.reach(shortcut);
+    };
+    let repeats = repeats_a_label(a) || repeats_a_label(b);
+    let wraps =
+      has_form(
+        fun
+        | Parens(t) => Option.is_some(TupleEntry.type_unknown(t))
+        /* Only parentheses can close a bare hole this way. */
+        | _ => false,
+      );
+    let wrapped = wraps(a) || wraps(b);
+    if (repeats) {
+      QuickAndSlow.reach(repeated);
+    };
+    if (wrapped) {
+      QuickAndSlow.reach(parenthesized);
+    };
+    if (repeats && wrapped) {
+      QuickAndSlow.reach(both);
+    };
+  };
+
+  let equality_law =
+    QuickAndSlow.law(
+      ~quick=16,
+      ~count=500,
+      ~parts=2,
+      ~aims=[shortcut, repeated, parenthesized, both],
+      "equality up to aliases agrees with the equality judgment",
+      equality_pairs,
+      ((ctx, a, b)) => {
+        count_pair(a, b);
+        if (!agrees_with_judgment(ctx, a, b)
+            || !agrees_with_judgment(ctx, b, a)) {
+          QCheck.Test.fail_reportf(
+            "Property `agrees_with_judgment` failed on:\n%s\n%s",
+            QCheck_Util.show_core_typ(a),
+            QCheck_Util.show_core_typ(b),
+          );
+        };
+        true;
+      },
+    );
+
   /* A bare hole in an unlabeled entry can still acquire a label. */
   let repeated_label =
     test_case(
@@ -6474,6 +6563,7 @@ let tests = [
   meet_out_of_phase_tests,
   is_more_precise_tests,
   PrecisionLaw.tests,
+  ("Typ.equal_up_to_aliases laws", PrecisionLaw.equality_law),
   fast_equal_tests,
   diff_tests,
   sig_tests,
