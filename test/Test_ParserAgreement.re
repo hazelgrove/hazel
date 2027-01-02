@@ -490,9 +490,7 @@ let outcome = (text: string): outcome => {
     | Ok({ dropped_refractors, _ }) => !Set.is_empty(dropped_refractors)
     | Error(_) => false
     };
-  let moved =
-    !kept
-    && (has_dropped || probe_can_change(text) || probe_has_edge_gap(text));
+  let moved = !kept && probe_can_change(text);
   let editor =
     switch (fast) {
     | Ok({ zipper: loaded, _ }) when moved =>
