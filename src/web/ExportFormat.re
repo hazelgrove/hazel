@@ -34,5 +34,7 @@ let read = (decode, file) =>
     };
     decode(envelope.data);
   }) {
+  /* `exn` is open; any JSON parse, envelope, or caller decoder failure
+     means the input is unreadable and must be refused as a whole. */
   | _ => raise(Refused)
   };

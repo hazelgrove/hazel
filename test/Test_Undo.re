@@ -1289,7 +1289,12 @@ let tests = (
           switch (last_step(m.root).step_kind) {
           | MissingStep({ open_box: AxiomsOpen(box), _ }) =>
             Util.Calc.get_value(box.filter)
-          | _ => fail("expected open assumptions")
+          | MissingStep({ open_box: RewritesOpen(_) | NoneOpen, _ })
+          | SingleStep(_)
+          | InductionStep(_)
+          | ForallStep(_)
+          | AxiomStep(_)
+          | AlgebriteStep(_) => fail("expected open assumptions")
           };
         let before =
           stepped()

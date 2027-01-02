@@ -101,14 +101,15 @@ let kind_of = (e: ExercisesMode.Model.exercise) =>
   | Theorem(_) => `Theorem
   };
 
+let spec_kind =
+  fun
+  | Exercise.Code(_) => `Code
+  | Derivation(_) => `Derivation
+  | Theorem(_) => `Theorem;
+
 let index_of_kind = kind =>
   List.findi_exn(ExerciseSettings.exercises, ~f=(_, spec) =>
-    switch (spec, kind) {
-    | (Exercise.Code(_), `Code)
-    | (Derivation(_), `Derivation)
-    | (Theorem(_), `Theorem) => true
-    | _ => false
-    }
+    Poly.equal(spec_kind(spec), kind)
   )
   |> fst;
 

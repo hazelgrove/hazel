@@ -194,7 +194,9 @@ module Update = {
             before.selection.mode == Buffer(Unparsed)
             && !Selection.is_buffer(state.zipper.selection) =>
         Ok(state.zipper)
-      | result => result
+      /* Every other outcome (any Ok or any failure other than Cant_move
+         after dismissing an inline suggestion) passes through unchanged. */
+      | (Ok(_) | Error(_)) as result => result
       };
 
     Model.{

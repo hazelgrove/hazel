@@ -797,7 +797,8 @@ and Stepper: {
     let preserve =
       switch (selection(editor), expr) {
       | (Some(old), OldValue(_)) => Some(old.editor.state.zipper)
-      | _ => None
+      | (Some(_), NewValue(_))
+      | (None, OldValue(_) | NewValue(_)) => None
       };
     /* Reprint a dropped editor before StepKind looks up its selection.
        A selection update can mark real syntax old too. Only the shared

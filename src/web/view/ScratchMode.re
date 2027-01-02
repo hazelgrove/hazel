@@ -203,6 +203,8 @@ module Persist = {
           data |> Sexplib.Sexp.of_string |> Scratchpad.kind_persistent_of_sexp,
         )
       ) {
+      /* `exn` is open; Sexplib/deserializers can raise arbitrary exceptions,
+         and unreadable stored slide data is dropped (as in Store.F.deserialize). */
       | _ => None
       }
     };

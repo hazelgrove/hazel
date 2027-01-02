@@ -58,7 +58,9 @@ let read_file = (file, decode) =>
 let rec decode_log = data => {
   let entries =
     try(data |> Sexplib.Sexp.of_string |> ActionLog.Entry.s_of_sexp) {
-    /* Any exception from a decoder means we cannot replay this log. */
+    /* `exn` is open and Sexplib/deserializers can raise arbitrary exceptions;
+       any unreadable action (including inside an earlier import) refuses the
+       whole log so replay stays all-or-nothing. */
     | _ => raise(ExportFormat.Refused)
     };
   let replay_rev =

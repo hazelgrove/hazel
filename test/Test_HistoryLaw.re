@@ -73,7 +73,13 @@ let move_dismisses = (key, after) =>
         show_key(key) ++ " left " ++ text,
       )
     )
-  | _ => ()
+  | Undo
+  | Redo
+  | Tab
+  | PasteClipboard => ()
+  /* Only explicit moves must dismiss an inline suggestion; other edits
+     may validly open, update, or leave a suggestion in place. */
+  | Edit(_) => ()
   };
 
 let start = () => {

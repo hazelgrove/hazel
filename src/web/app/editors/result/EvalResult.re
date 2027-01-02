@@ -174,7 +174,10 @@ module Model = {
       |> Option.map(~f=anchor =>
            (anchor, Haz3lcore.Zipper.Caret.point(measured, z))
          );
-    | _ => model.pending_selection
+    | (Evaluation(Pending | Calculated(None)), ResultOk(_))
+    | (Evaluation(_), ResultPending(_) | ResultFail(_))
+    | (Stepper(_), ResultOk(_) | ResultPending(_) | ResultFail(_)) =>
+      model.pending_selection
     };
 
   /* Drop derived evaluation caches (result, probe samples, elaboration,
@@ -711,7 +714,9 @@ module Update = {
         pending_selection:
           switch (display, Calc.get_value(result)) {
           | (Evaluation(_), ResultPending(_)) => pending_selection
-          | _ => None
+          | (Evaluation(_), ResultOk(_) | ResultFail(_))
+          | (Stepper(_), ResultOk(_) | ResultPending(_) | ResultFail(_)) =>
+            None
           },
         theorems,
       }: Model.t
