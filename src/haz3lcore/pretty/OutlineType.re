@@ -24,14 +24,38 @@ let operand = (~settings: ExpToSegment.Settings.t, place, t: Typ.t) => {
     switch (t.term) {
     | Prod(_)
     | Parens(_) => slot
-    | _ when Abbreviate.small_type(~limit=16, t) => t
     | Arrow(_)
     | ProdExtension(_)
     | Poly(_)
     | Rec(_)
-    | TypAbs(_) => TypWalk.map_parts(_ => slot, t)
-    | Sum([_, ..._]) => Typ.temp(Sum([BadEntry(slot)]))
-    | _ => slot
+    | TypAbs(_) =>
+      Abbreviate.small_type(~limit=16, t)
+        ? t : TypWalk.map_parts(_ => slot, t)
+    | Sum([_, ..._]) =>
+      Abbreviate.small_type(~limit=16, t)
+        ? t : Typ.temp(Sum([BadEntry(slot)]))
+    | Unknown(Hole(MultiHole(_))) =>
+      Abbreviate.small_type(~limit=16, t)
+        ? t : Typ.temp(Unknown(Hole(MultiHole([Typ(slot), Typ(slot)]))))
+    | TypTuple(_) =>
+      Abbreviate.small_type(~limit=16, t)
+        ? t : Typ.temp(TypTuple([slot, slot]))
+    | Sum([])
+    | Unknown(
+        SynSwitch | Internal | Erased(_) | Hole(Invalid(_) | EmptyHole),
+      )
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | TypParamAp(_)
+    | Deferral
+    | Label(_)
+    | Projector(_)
+    | ProdProjection(_)
+    | Sig(_)
+    | TypeMember(_)
+    | Path(_) => Abbreviate.small_type(~limit=16, t) ? t : slot
     };
   let grouped =
     ExpToSegment.group_operand(
@@ -90,7 +114,7 @@ let rec make = (~already_paren=false, ~settings, ~ctx, ty: Typ.t) => {
   };
   let variant = (v: ConstructorMap.variant(Typ.t)) =>
     switch (v) {
-    | BadEntry(t) => one(t)
+    | BadEntry(t) => one(operand(~settings, SumEntry, t))
     | Variant(name, _, None) => (
         "",
         fragment(lazy(print(Typ.temp(Var(TyVar.of_written(name)))))),

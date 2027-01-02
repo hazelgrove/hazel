@@ -440,9 +440,53 @@ let parenthesized_sig_item = () =>
     outline_reads_back(read("{ let (x : Int) }")),
   );
 
+let sum_bad_entry_and_large_operands = () => {
+  let int_ = Typ.fresh(Atom(Int));
+  let bool_ = Typ.fresh(Atom(Bool));
+  let bad_sum =
+    Typ.fresh(
+      Sum([
+        ConstructorMap.BadEntry(Typ.fresh(Arrow(int_, bool_))),
+        ConstructorMap.Variant("A", ConstructorMap.empty_variant_ann, None),
+      ]),
+    );
+  check(bool, "BadEntry arrow in sum", true, outline_reads_back(bad_sum));
+  let big = signature(20);
+  let big_arrow = Typ.fresh(Arrow(big, int_));
+  let big_sum =
+    Typ.fresh(
+      Sum([
+        ConstructorMap.Variant(
+          "A",
+          ConstructorMap.empty_variant_ann,
+          Some(big),
+        ),
+      ]),
+    );
+  let big_poly =
+    Typ.fresh(Poly(TPat.fresh(Var(TyVar.of_written("a"))), big));
+  List.iter(
+    [
+      ("large arrow arg", Typ.fresh(Arrow(big_arrow, bool_))),
+      ("large sum arg", Typ.fresh(Arrow(big_sum, bool_))),
+      (
+        "large poly entry",
+        Typ.fresh(Prod([Unlabeled(big_poly), Unlabeled(int_)])),
+      ),
+    ],
+    ~f=((label, ty)) =>
+    check(bool, label, true, outline_reads_back(ty))
+  );
+};
+
 let tests = (
   "OutlineType",
   [
+    test_case(
+      "sum_bad_entry_and_large_operands",
+      `Quick,
+      sum_bad_entry_and_large_operands,
+    ),
     test_case("parenthesized_sig_item", `Quick, parenthesized_sig_item),
     test_case(
       "single_line_signature_keeps_diff",

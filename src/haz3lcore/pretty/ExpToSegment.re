@@ -1102,10 +1102,12 @@ let paren_typ_beside =
 type operand =
   | Argument
   | Result
-  | Entry;
+  | Entry
+  | SumEntry;
 let group_operand = (~parenthesization, place, t: Typ.t) =>
   switch (place, t.term) {
   | (Entry, _) => paren_typ_at(~parenthesization, Precedence.comma, t)
+  | (SumEntry, _) => paren_typ_at(~parenthesization, Precedence.type_plus, t)
   | (Argument, _) =>
     paren_typ_beside(
       ~parenthesization,
@@ -2330,7 +2332,8 @@ and parenthesize_typ =
           /* An entry that is no constructor is an operand of the `+` */
           | BadEntry(t) =>
             BadEntry(
-              parenthesize_typ(t) |> paren_typ_at(Precedence.type_plus),
+              parenthesize_typ(t)
+              |> group_operand(~parenthesization, SumEntry),
             ),
       ),
     )
