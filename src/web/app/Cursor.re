@@ -41,6 +41,8 @@ let map_opt = (f: 'a => option('b), cursor) => {
   contextual_actions: cursor.contextual_actions,
 };
 
+let has_caret = cursor => Option.is_some(cursor.editor);
+
 let empty = {
   info: None,
   inspected: None,

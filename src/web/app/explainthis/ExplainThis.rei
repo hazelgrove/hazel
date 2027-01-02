@@ -80,6 +80,7 @@ type info = {
   indicated: option(Util.Id.t),
   deduction: info_deduction,
 };
+let view_empty: (~globals: Globals.t) => Virtual_dom.Vdom.Node.t;
 let view:
   (
     ~globals: Globals.t,
