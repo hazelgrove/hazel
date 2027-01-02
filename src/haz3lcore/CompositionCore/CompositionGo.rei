@@ -110,6 +110,17 @@ module Local: {
       (Zipper.t, Language.Id.t, string, Util.Direction.t, CachedSyntax.t) =>
       Core.result(Zipper.t, Action.Failure.t);
   };
+  let finalize_definition_update:
+    (
+      ~edit_action: Action.Structural.t,
+      ~path: string,
+      ~code: string,
+      ~initial_node: node,
+      ~initial_info_map: Language.Id.Map.t(Language.Info.t),
+      ~mk_statics: Zipper.t => (Language.StaticsBase.Map.t, Language.Exp.t),
+      Zipper.t
+    ) =>
+    Core._result(Zipper.t, Action.Failure.t);
   let edit_dispatch:
     (
       ~e: Action.Structural.t,
@@ -117,7 +128,7 @@ module Local: {
       ~initial_node_map: node_map,
       ~initial_info_map: Language.Id.Map.t(Language.Info.t),
       ~syntax: CachedSyntax.t,
-      ~mk_statics: Zipper.t => Language.StaticsBase.Map.t
+      ~mk_statics: Zipper.t => (Language.StaticsBase.Map.t, Language.Exp.t)
     ) =>
     Core._result(Zipper.t, Action.Failure.t);
   let composition_dispatch:
@@ -126,12 +137,12 @@ module Local: {
       Action.Structural.t,
       CachedSyntax.t,
       Zipper.t,
-      Zipper.t => Language.StaticsBase.Map.t
+      Zipper.t => (Language.StaticsBase.Map.t, Language.Exp.t)
     ) =>
     Core._result(Zipper.t, Action.Failure.t);
   let go:
     (
-      ~mk_statics: Zipper.t => Language.StaticsBase.Map.t,
+      ~mk_statics: Zipper.t => (Language.StaticsBase.Map.t, Language.Exp.t),
       ~initial_info_map: option(Language.StaticsBase.Map.t),
       ~syntax: CachedSyntax.t,
       ~z: Zipper.t,
