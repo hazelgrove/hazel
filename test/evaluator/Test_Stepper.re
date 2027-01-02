@@ -269,6 +269,68 @@ let is_hidden = src =>
   | AvailableSteps(_) => false
   };
 
+let filtered_if = rs => {
+  open Test_Evaluator_ListTypes;
+  let ty = random_ty(rs);
+  let left = exp(~size=0, less(ty, rs), rs);
+  let right = exp(~size=0, less(ty, rs), rs);
+  let body = (a, b) =>
+    Printf.sprintf(
+      "(debug () in if ? then %s else %s) : %s",
+      a,
+      b,
+      print_ty(ty),
+    );
+  switch (below(3, rs)) {
+  | 0 => body(left, right)
+  | 1 => "let x = " ++ left ++ " in " ++ body("x", right)
+  | _ => "let x = " ++ right ++ " in " ++ body(left, "x")
+  };
+};
+
+/* Saving and taking the first offered step must give the evaluator's result, casts included. */
+let same_conditional_result = src => {
+  check(
+    testable_core_exp,
+    src,
+    parse_and_evaluate(src),
+    step_to_value(src),
+  );
+};
+
+let waiting_if = rs => {
+  open Test_Evaluator_ListTypes;
+  let ty = random_ty(rs);
+  let branch = () => exp(~size=1, less(ty, rs), rs);
+  let body = Printf.sprintf("if ? then %s else %s", branch(), branch());
+  let cast = e => Printf.sprintf("(%s) : %s", e, print_ty(ty));
+  (cast(body), cast("debug () in " ++ body));
+};
+
+/* Until the guard decides, the cast and both branches stay where elaboration put them. */
+let cast_waits_for_guard = ((plain, filtered)) => {
+  let close = Substitution.in_exp(Builtins.env_init);
+  /* A bare ? directs elaboration but imposes no run-time check. */
+  let expected =
+    switch (close(elaborate(parse_exp(plain)))) {
+    | { term: Asc(inner, ty), _ } when Typ.is_unknown(ty) => inner
+    | e => e
+    };
+  check(
+    testable_core_exp,
+    "cast_waits_for_guard: evaluation",
+    expected,
+    parse_and_evaluate(filtered),
+  );
+  check(
+    testable_core_exp,
+    "cast_waits_for_guard: stepping",
+    expected,
+    close(step_to_value(filtered)),
+  );
+  true;
+};
+
 let tests = (
   "Evaluator.Stepper",
   [
@@ -903,6 +965,18 @@ m.two@<Int>(4)|},
       "Stepper: a written recursive type function",
       "type T = rec R -> rec S -> abs a -> + Leaf + One(a, R(a)) + Two(a, S(a)) in let x : T(Int) = One(1, Two(2, Leaf)) in case x | One(m, Two(n, Leaf)) => m + n | _ => 0 end",
     ),
+    test_case(
+      "A filtered if in a list keeps the same cast (#2514)", `Quick, () =>
+      same_conditional_result("[(), (debug () in if ? then () else B)]")
+    ),
+    test_case("A cast waits on a conditional with a bound name", `Quick, () =>
+      same_conditional_result("let x=1 in (if ? then x else x):Int")
+    ),
+    test_case("A filter does not change a cast over a bound name", `Quick, () =>
+      same_conditional_result(
+        "let x=1 in (debug () in if ? then x else x):Int",
+      )
+    ),
     /* #2331: a `pause` filter directly around a redex made
        EvaluatorStep.persist raise "exp_idx: e1 not found in e2", crashing
        the stepper. Every step offered along the way must persist and
@@ -1477,5 +1551,22 @@ m.two@<Int>(4)|},
         );
       },
     ),
-  ],
+  ]
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=100,
+      "cast_waits_for_guard",
+      QCheck.make(~print=snd, waiting_if),
+      cast_waits_for_guard,
+    )
+  @ QuickAndSlow.law(
+      ~quick=3,
+      ~count=100,
+      "Stepping a filtered if agrees with evaluation including casts",
+      QCheck.make(~print=Fn.id, filtered_if),
+      src => {
+        same_conditional_result(src);
+        true;
+      },
+    ),
 );

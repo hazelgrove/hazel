@@ -1457,18 +1457,9 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         DHExp.rep_id(e),
         TypFun(tp, add_cast_exp(body, body_ty), name) |> DHExp.fresh,
       );
-    | (If(cond, e1, e2), _) =>
-      Some(
-        IdTagged.fast_copy(
-          DHExp.rep_id(e),
-          If(
-            recur(cond),
-            recur(Asc(e1, t) |> DHExp.fresh),
-            recur(Asc(e2, t) |> DHExp.fresh),
-          )
-          |> DHExp.fresh,
-        ),
-      )
+    /* Wait for the condition to choose a branch. While it is stuck the
+       evaluator still sees names where the stepper already sees values. */
+    | (If(_), _) => None
     | (Match(scrut, rules), _) =>
       Some(
         IdTagged.fast_copy(
@@ -1786,10 +1777,8 @@ let rec input_type = (fn: DHExp.t): option(Typ.t) =>
 
 /* The argument `d` of a call that is stuck, cast to the type that `fn` takes, if
    that asks for labels: the cast puts values into tuples of one label, or it
-   fails and shows the labels asked for. d has to be finished: a cast goes into
-   the branches of an `if`, which would be cast again, and the call waits for a
-   label that is a hole. The call may also be stuck for another reason, and is
-   then left as it is, or its argument would be cast without end. */
+   fails and shows the labels asked for. Wait for a finished argument so
+   a stuck call cannot keep casting the same unfinished argument. */
 let cast_to_labels = (~fn: DHExp.t, d: DHExp.t): option(DHExp.t) => {
   let* ty = input_type(fn);
   if (LabeledTupleStaticsHelpers.asks_for_labels(Ctx.empty, ty)
