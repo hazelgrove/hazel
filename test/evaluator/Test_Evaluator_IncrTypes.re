@@ -354,10 +354,9 @@ let test_probed_module_is_labeled = () => {
   );
 };
 
-/* The body of a `let` is evaluated directly under a closure, which gives a
-   function there its values, so it gets none of its own. The sample at the
-   function has the closure all the same (`omitted_closure` in the evaluator), or
-   it would not say what `x` is. The edit puts the function there. */
+/* The body of a `let` evaluates under its environment (`SetEnv`), and a
+   function there gets its own closure so its sample knows what `x` is. The edit
+   puts the function under a second `let`. */
 let test_sampled_function_has_closure = () => {
   let probes: Test_Evaluator_Prelude.probes = {
     all: true,

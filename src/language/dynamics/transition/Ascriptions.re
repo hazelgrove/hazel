@@ -1275,17 +1275,17 @@ let has_type = (d: DHExp.t, t: Typ.t): bool =>
    for the same reason. A guard on a module says what a hole may still change, so
    a cast on it takes a step of its own, once the guard is a value. */
 let join = (e: DHExp.t, t: Typ.t): option(DHExp.t) =>
-  switch (DHExp.term_of(e), Typ.term_of(head_of(t))) {
-  | (Asc(_), _) when Option.is_some(guarded(e)) => None
-  | (Asc(_), Unknown(_)) => Some(e)
+  switch (DHExp.term_of(e)) {
+  | Asc(_) when Option.is_some(guarded(e)) => None
+  | Asc(_) when Typ.is_unknown(head_of(t)) => Some(e)
   /* What goes through a signature with a hole item forgets members there, and
      the two together would not say so: the inner one runs first. Repeating
      precisely the same view waits on the same filling. */
-  | (Asc(_, t'), _) when Typ.has_hole_item(t') =>
+  | Asc(_, t') when Typ.has_hole_item(t') =>
     Option.some_if(same_cast(t', t), e)
   // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
-  | (Asc(e', _), _) when says_nothing_new(e', t) => Some(e)
-  | (Asc(e', t'), _) =>
+  | Asc(e', _) when says_nothing_new(e', t) => Some(e)
+  | Asc(e', t') =>
     let+ one = meet_for_good(t, t');
     IdTagged.fast_copy(DHExp.rep_id(e), Asc(e', one) |> DHExp.fresh);
   /* Only a cast joins one. */
