@@ -1071,6 +1071,46 @@ let tests = (
         );
       },
     ),
+    Alcotest.test_case(
+      "loading directly before an operand keeps a trigger apart",
+      `Quick,
+      () => {
+        let loaded =
+          Haz3lcore.Parser.to_zipper(
+            ~loading=true,
+            ~root=Exp,
+            ~zipper_init=Test_Editing.parse_zipper("¦3"),
+            "1^^probe(2)",
+          )
+          |> Option.value_exn;
+        Alcotest.(check(bool))(
+          "live probe before operand",
+          true,
+          Test_TypingOrder.pins_are_live(1, loaded),
+        );
+        Alcotest.(check(string))(
+          "loaded probe before operand",
+          "1⧖^^probe(2)⧖3",
+          MarkerParse.to_text(loaded),
+        );
+        List.iter(
+          ["3", "x"],
+          ~f=suffix => {
+            let after = unwrap("#", "1^^probe(2)\"", true, suffix);
+            Alcotest.(check(bool))(
+              "unbalanced quote fallback probe before " ++ suffix,
+              true,
+              Test_TypingOrder.pins_are_live(1, after),
+            );
+            Alcotest.(check(string))(
+              "unbalanced quote fallback text before " ++ suffix,
+              "1⧖^^probe(2)⧖\"\"⧖" ++ suffix,
+              MarkerParse.to_text(after),
+            );
+          },
+        );
+      },
+    ),
   ]
   @ List.map(
       [

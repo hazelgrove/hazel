@@ -93,7 +93,13 @@ let keys_of = (text: string): list(string) =>
    Look ahead before the first caret can join a name, as in `in^^probe((x))`. */
 let starts_trigger = (~loading, z: Zipper.t, cs) =>
   loading
-  && z.caret == Outer
+  && (
+    switch (z.caret, Zipper.neighbor_token(Right, z)) {
+    | (Outer, Some(_) | None) => true
+    | (Inner(_), Some(t)) => !Token.is_string_or_comment(t)
+    | (Inner(_), None) => false
+    }
+  )
   && (
     switch (cs) {
     | ["^", "^", ...rest] =>
