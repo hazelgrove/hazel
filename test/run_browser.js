@@ -145,7 +145,7 @@ function runScript(scriptPath, args) {
   });
 }
 
-function selectSuites(args, url) {
+function selectSuites(args) {
   const layoutParts = new Set(require("./layout_browser.js").PARTS.map(p => p.name));
   const foldParts = new Set(require("./fold_browser.js").PARTS.map(p => p.name));
   if (args.includes("--list")) {
@@ -154,8 +154,8 @@ function selectSuites(args, url) {
   }
   if (!args.length) {
     return [
-      {name: "test/layout_browser.js", path: path.join(__dirname, "layout_browser.js"), args: [url]},
-      {name: "test/fold_browser.js", path: path.join(__dirname, "fold_browser.js"), args: []},
+      {name: "test/layout_browser.js", path: path.join(__dirname, "layout_browser.js"), needsServer: true, args: []},
+      {name: "test/fold_browser.js", path: path.join(__dirname, "fold_browser.js"), needsServer: false, args: []},
     ];
   }
   const unknown = args.filter(a => !layoutParts.has(a) && !foldParts.has(a));
@@ -170,13 +170,15 @@ function selectSuites(args, url) {
     suites.push({
       name: "test/layout_browser.js",
       path: path.join(__dirname, "layout_browser.js"),
-      args: [url, ...chosenLayout],
+      needsServer: true,
+      args: chosenLayout,
     });
   }
   if (chosenFold.length) {
     suites.push({
       name: "test/fold_browser.js",
       path: path.join(__dirname, "fold_browser.js"),
+      needsServer: false,
       args: chosenFold,
     });
   }
@@ -185,31 +187,29 @@ function selectSuites(args, url) {
 
 async function main() {
   const args = process.argv.slice(2);
-  if (args.includes("--list")) {
-    selectSuites(args, "");
-    return;
-  }
+  const suites = selectSuites(args);
+  if (!suites) return;
   const wwwDir = process.env.HAZEL_WWW_DIR ||
     path.resolve(__dirname, "../_build/default/src/web/www");
-  const server = await serveDir(wwwDir);
+  const server = suites.some(s => s.needsServer) ? await serveDir(wwwDir) : null;
   const stop = () => {
     if (activeChild) activeChild.kill("SIGTERM");
-    server.close().finally(() => process.exit(130));
+    Promise.resolve(server?.close()).finally(() => process.exit(130));
   };
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   const failed = [];
   try {
-    const suites = selectSuites(args, server.url);
     for (const suite of suites) {
       console.log("=== " + suite.name + " ===");
-      const code = await runScript(suite.path, suite.args);
+      const suiteArgs = suite.needsServer ? [server.url, ...suite.args] : suite.args;
+      const code = await runScript(suite.path, suiteArgs);
       if (code !== 0) failed.push(suite.name);
     }
   } finally {
     process.removeListener("SIGINT", stop);
     process.removeListener("SIGTERM", stop);
-    await server.close();
+    if (server) await server.close();
   }
   if (failed.length) {
     console.error("\nBrowser test suite failures: " + failed.join(", "));
