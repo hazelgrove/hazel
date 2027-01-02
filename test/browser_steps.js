@@ -1,6 +1,6 @@
 "use strict";
 const {execFileSync} = require("node:child_process");
-const {launchBrowser, shortcut, primaryModifier} = require("./run_browser");
+const {launchBrowser, shortcut, primaryModifier, frames} = require("./run_browser");
 const {laws, noError, textAreaQuote4203, caret, afterKey, nearestClick, pointerLaws,
   shown, undoRedo, cutPaste, emptySelection, layout} = require("./browser_laws");
 const shrink = require("./browser_shrink");
@@ -59,9 +59,6 @@ function sequence([source, name, item, proof], below) {
     ["x", "1"].includes(step.key) && !below(3)
       ? [step, {key: shortcut("z")}, {key: shortcut("Shift+z")}] : [step])};
 }
-
-const frames = page => page.evaluate(() => new Promise(done =>
-  requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 
 async function settle(page) {
   // Playwright's action timeout is only a guard against a hung page.

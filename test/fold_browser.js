@@ -3,7 +3,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { launchBrowser } = require("./run_browser.js");
+const { launchBrowser, selectParts } = require("./run_browser.js");
 
 async function check(page) {
   await page.goto(require("node:url").pathToFileURL(__filename).href);
@@ -39,24 +39,13 @@ const PARTS = [
   {name: "check", run: check},
 ];
 
-function selectParts(names) {
-  if (!names.length) return PARTS;
-  const byName = new Map(PARTS.map(p => [p.name, p]));
-  const unknown = names.filter(n => !byName.has(n));
-  if (unknown.length) {
-    throw new Error("Unknown part(s): " + unknown.join(", ") +
-      ". Available: " + PARTS.map(p => p.name).join(", "));
-  }
-  return names.map(n => byName.get(n));
-}
-
 async function main() {
   const args = process.argv.slice(2);
   if (args.includes("--list")) {
     console.log(PARTS.map(p => p.name).join("\n"));
     return;
   }
-  const selected = selectParts(args);
+  const selected = selectParts(PARTS, args);
   const browser = await launchBrowser();
   const failures = [];
   try {

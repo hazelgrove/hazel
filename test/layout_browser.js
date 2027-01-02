@@ -4,10 +4,7 @@
 // Each part runs in a fresh browser context. Read positions only after counting layouts.
 "use strict";
 const assert = require("node:assert/strict");
-const { launchBrowser, shortcut } = require("./run_browser.js");
-
-const frames = page => page.evaluate(() => new Promise(resolve =>
-  requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+const { launchBrowser, shortcut, frames, selectParts } = require("./run_browser.js");
 
 // A focus-bar transition is a series of real layouts. Finish the preceding
 // gesture before charging a layout to the next one. The caret blinks forever.
@@ -965,19 +962,8 @@ const PARTS = [
   {name: "tinyPane", checkOnly: true, run: tinyPane},
 ];
 
-function selectParts(names) {
-  if (!names.length) return PARTS;
-  const byName = new Map(PARTS.map(p => [p.name, p]));
-  const unknown = names.filter(n => !byName.has(n));
-  if (unknown.length) {
-    throw new Error("Unknown part(s): " + unknown.join(", ") +
-      ". Available: " + PARTS.map(p => p.name).join(", "));
-  }
-  return names.map(n => byName.get(n));
-}
-
 async function run(url, check, names = []) {
-  const selected = selectParts(names);
+  const selected = selectParts(PARTS, names);
   const browser = await launchBrowser();
   try {
     const counts = {};

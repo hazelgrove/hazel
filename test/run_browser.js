@@ -19,6 +19,20 @@ function launchBrowser() {
   );
 }
 
+const frames = page => page.evaluate(() => new Promise(resolve =>
+  requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
+function selectParts(parts, names) {
+  if (!names.length) return parts;
+  const byName = new Map(parts.map(p => [p.name, p]));
+  const unknown = names.filter(n => !byName.has(n));
+  if (unknown.length) {
+    throw new Error("Unknown part(s): " + unknown.join(", ") +
+      ". Available: " + parts.map(p => p.name).join(", "));
+  }
+  return names.map(n => byName.get(n));
+}
+
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
@@ -202,7 +216,7 @@ async function main() {
   }
 }
 
-module.exports = { launchBrowser, serveDir, shortcut, primaryModifier };
+module.exports = { launchBrowser, serveDir, shortcut, primaryModifier, frames, selectParts };
 
 if (require.main === module) {
   main().catch(e => { console.error(e); process.exitCode = 1; });
