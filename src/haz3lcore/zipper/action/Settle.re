@@ -187,28 +187,11 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
             caret: Outer,
           },
         );
-      /* Lengthen a probed operator in place. Retyping the whole of +..
-         after cutting 1 from +.1.2 would orphan the probe on +. */
-      let* (start, olds, to_type) =
-        switch (olds, news, Zipper.adjacent_monotile_id(Right, start)) {
-        | ([old, ...os], [next, ...ns], Some(id))
-            when
-              Zipper.has_manual(start, id)
-              && is_symbol(old)
-              && String.is_prefix(next, ~prefix=old) =>
-          let+ past = Zipper.move(Right, start);
-          (
-            past,
-            os,
-            [String.drop_prefix(next, String.length(old)), ...ns],
-          );
-        | _ => Some((start, olds, news))
-        };
       let* start = delete_tokens(List.length(olds), start);
       let* (_, typed) =
         OptUtil.fold_left_opt(
           type_,
-          List.concat_map(to_type, ~f=t =>
+          List.concat_map(news, ~f=t =>
             String.equal(t, "@<") ? [t] : Token.to_list(t)
           ),
           (program(z), start),
