@@ -557,7 +557,7 @@ let rec same_value = (v1: value, v2: value): bool =>
   | _ => Poly.equal(v1, v2)
   };
 
-let truncated = QuickAndSlow.aim("partial constructor type checks");
+let truncated = QuickAndSlow.aim("partial constructor or list type checks");
 
 /* The type each constructor or list in a value keeps says at least what the value's
    type [ty] says of it. */
