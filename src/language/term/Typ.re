@@ -1040,21 +1040,31 @@ let map_dependencies_at = (~f) => {
     switch (term_of(sel)) {
     | TypeMember({ up: depth, root: ValueRoot(name) }) when depth >= up =>
       Some((depth - up, call, [name, ...labels]))
-    | Path(Select(left, ModuleStep, { term: Label(name), _ })) =>
-      owner(~call, up, left, [name, ...labels])
-    | Path(Call(fn, arg)) =>
-      switch (owner(~call=true, up, fn, labels)) {
-      | Some(_) as found => found
-      | None => owner(~call=true, up, arg, labels)
+    | Path(step) =>
+      switch (step) {
+      | Select(left, ModuleStep, { term: Label(name), _ }) =>
+        owner(~call, up, left, [name, ...labels])
+      | Select(_, TypeStep, _)
+      | Select(_, ModuleStep, _)
+      | Literal(_)
+      | Hidden(_)
+      | This => None
+      | Call(fn, arg) =>
+        switch (owner(~call=true, up, fn, labels)) {
+        | Some(_) as found => found
+        | None => owner(~call=true, up, arg, labels)
+        }
+      | Instantiate(p, _) => owner(~call=true, up, p, labels)
+      | Narrow(p, _) => owner(~call, up, p, labels)
       }
     | Prod(entries) =>
       List.find_map(entries, ~f=e =>
         owner(~call, up, TupleEntry.value(e), labels)
       )
-    | Path(Instantiate(p, _)) => owner(~call=true, up, p, labels)
     | Parens(p)
-    | Projector(_, p)
-    | Path(Narrow(p, _)) => owner(~call, up, p, labels)
+    | Projector(_, p) => owner(~call, up, p, labels)
+    /* Only a path to a sibling value owns this selection; other types
+       are visited by the outer reference traversal. */
     | _ => None
     };
   map_refs_out(
@@ -3642,6 +3652,8 @@ let same_path = (~same_type, a, b) => {
       | (Path(Instantiate(f, x)), Path(Instantiate(g, y))) =>
         same(f, g) && same_type(x, y)
       | (Path(Hidden(h)), Path(Hidden(k))) => Thing.equal(h.thing, k.thing)
+      /* Only matching path steps above expose type arguments or hidden
+         identities; other pairs compare structurally via [fast_equal]. */
       | _ => fast_equal(a, b)
       }
     );
@@ -4056,7 +4068,12 @@ let canonical_path = {
             switch (root) {
             | Tuple(es) =>
               temp(Prod(List.map(es, ~f=TupleEntry.map(written))))
-            | _ => typ_of_path(s, Itself(root))
+            | Module(_)
+            | Ended(_)
+            | The(_)
+            | Literal(_)
+            | Unfinished(_)
+            | Nobody => typ_of_path(s, Itself(root))
             };
           List.fold_right(steps, ~init=start, ~f=(step, p) =>
             switch (step) {
@@ -4171,7 +4188,7 @@ let is_call = (c: Definition.closure): bool =>
    looked up, or the head if there is none. */
 let last_call = (ctx: Ctx.t, ty: t): t => {
   let (s, seen) = look(ctx, ty);
-  switch (List.filter(List.rev(seen.calls), ~f=is_call)) {
+  switch (List.filter(List.rev(seen.after_aliases), ~f=is_call)) {
   /* The definition of a member, which the path calls. */
   | [
       { part: { form: Rec(_), _ }, _ },
@@ -4233,11 +4250,12 @@ let named_by_path = (ctx, ty): list((t, list(IdTagged.IdTag.called))) => {
       | _ => go(rest)
       }
     | [{ part: { form: Apply(fn, _), _ }, env, _ }, ...rest] =>
-      go(Definition.look(s, Definition.value(s, fn, env)).calls) @ go(rest)
+      let fn = Definition.look(s, Definition.value(s, fn, env));
+      go(fn.after_aliases) @ go(rest);
     | [_, ...rest] => go(rest)
     | [] => []
     };
-  go(seen.calls);
+  go(seen.after_aliases);
 };
 /* The head, with the names that these have. */
 let head_by_path = (ctx, ty): t => {
@@ -4606,9 +4624,15 @@ let normalize = (scope: Ctx.t, ty: t): t => {
         let head = head(ctx, ty);
         visit_in_steps(forms.made, head, () => parts(forms, ctx, head));
       };
-    let.trampoline names =
-      concat_in_steps(called(forms, ctx, s), seen.calls);
-    return(also_called(IdTagged.called(ty) @ names, made));
+    /* Inside a recursive definition [called] also checks which names
+       belong to the definition itself. */
+    let (aliases, calls) =
+      List.is_empty(forms.own)
+        ? (seen.aliases, seen.after_aliases) : ([], seen.calls);
+    let.trampoline names = concat_in_steps(called(forms, ctx, s), calls);
+    return(
+      also_called(IdTagged.called(ty) @ aliases, also_called(names, made)),
+    );
   }
   /* The names of what was reduced, at the arguments that they are given there. A
      type function has those of all that it stands for: `C(Int)` is also `A(Int)`
@@ -5229,6 +5253,8 @@ let rec resolve_vars =
         | Path(_)
         | Parens(_)
         | Projector(_) => go(p)
+        /* After path steps and wrappers, check for a value root; any other
+           type form cannot name a value and resolves as a type. */
         | _ =>
           switch (name_token(term)) {
           | None => resolve_vars(~in_hole, ~on_line, ctx, p)

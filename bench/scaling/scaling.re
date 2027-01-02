@@ -159,8 +159,6 @@ let known: list(exception_) = {
     /* The fast parser (menhirParser) has no derivations, so these are typed in a
        character at a time. */
     hold(2., Parse, ["nested derivations"]),
-    /* Each T_i is looked up through the whole chain of aliases before it. */
-    hold(2., Statics, ["type chain"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
@@ -191,6 +189,7 @@ let known: list(exception_) = {
    into a type hole); and those that are one type, and a use of it. */
 let statics_only = [
   "poly placement",
+  "long type chain",
   "nested type holes",
   "shared tuple argument",
   "doubled entries",

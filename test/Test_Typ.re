@@ -4207,9 +4207,12 @@ let normalize_tests = (
             ],
           );
         let (ctx, c) = bind(ctx, "C", [member("W", b("V"))]);
-        let names = ty =>
-          Typ.names_of(Typ.normalize(ctx, ty))
-          |> List.map(~f=(n: IdTagged.IdTag.called) => n.name);
+        let names = (~scope=ctx, ty) =>
+          Typ.names_of(Typ.normalize(scope, ty))
+          |> List.map(~f=(n: IdTagged.IdTag.called) => {
+               check(Alcotest.list(typ), "no type arguments", [], n.args);
+               n.name;
+             });
         check(
           Alcotest.list(typ),
           "outside",
@@ -4222,6 +4225,81 @@ let normalize_tests = (
           [c("W"), b("V"), b("U"), a("T")],
           names(c("W")),
         );
+        /* Read the same chain in two scopes. Both the aliases and the
+           path they lead to must be present, outermost first. */
+        let x = var("X");
+        let y = var("Y");
+        let through = target => {
+          let scope =
+            Ctx.extend_alias(ctx, TyVar.of_written("X"), Id.mk(), target)
+            |> Ctx.extend_alias(_, TyVar.of_written("Y"), Id.mk(), x);
+          names(~scope, y);
+        };
+        check(
+          Alcotest.list(typ),
+          "through aliases of a sibling",
+          [y, x, b("V"), b("U"), a("T")],
+          through(b("V")),
+        );
+        check(
+          Alcotest.list(typ),
+          "through aliases of the original",
+          [y, x, a("T")],
+          through(a("T")),
+        );
+      },
+    ),
+    test_case(
+      "for X = Int and Y = X, the tail of Y’s names is X’s list",
+      `Quick,
+      () => {
+        let x = var("X");
+        let ctx =
+          Ctx.extend_alias(Ctx.empty, TyVar.of_written("X"), Id.mk(), int())
+          |> Ctx.extend_alias(_, TyVar.of_written("Y"), Id.mk(), x);
+        let names = ty => Typ.names_of(Typ.normalize(ctx, ty));
+        /* Copying the tail at each link costs quadratic space. */
+        switch (names(var("Y")), names(x)) {
+        | ([{ name, args: [] }, ...tail], [_] as original) =>
+          check(typ, "first name", var("Y"), name);
+          check(
+            Alcotest.bool,
+            "Y shares X's names",
+            true,
+            phys_equal(tail, original),
+          );
+        /* Tail identity only applies to one unapplied name over a single-name tail. */
+        | _ => fail("expected Y = X and X = Int to have names")
+        };
+      },
+    ),
+    test_case(
+      "an alias inside a recursive type omits the binder's own name",
+      `Quick,
+      () => {
+        /* Bind the cycle directly so Y leads back to the binder of X. */
+        let binder = IdTagged.FreshGrammar.TPat.var("X");
+        let x = var("X");
+        let y = var("Y");
+        let ctx =
+          Ctx.extend_alias(
+            Ctx.empty,
+            TyVar.of_written("X"),
+            TPat.rep_id(binder),
+            rec_(binder, prod([x, y])),
+          )
+          |> Ctx.extend_alias(_, TyVar.of_written("Y"), Id.mk(), x);
+        switch (Typ.normalize(ctx, x).term) {
+        | Rec(_, { term: Prod([_, Unlabeled(via_y)]), _ }) =>
+          check(typ, "Y refers to X", x, via_y);
+          switch (Typ.names_of(via_y)) {
+          | [{ name, args: [] }] => check(typ, "the alias", y, name)
+          /* Any other length or applied name violates the scope rule. */
+          | _ => fail("only Y should name this occurrence")
+          };
+        /* Only the recursive pair exposes the second occurrence under the binder. */
+        | _ => fail("expected a recursive pair")
+        };
       },
     ),
     test_case(

@@ -512,7 +512,7 @@ and first_staying =
       ~asked=Hash_set.create((module Int)),
       ~is_staying,
       s,
-      { calls, at, _ }: seen,
+      { after_aliases, at, _ }: seen,
     )
     : option(closure) => {
   let stays = ({ part, env, _ }: closure, next) => {
@@ -563,7 +563,7 @@ and first_staying =
         };
       stays(c, next) ? Some(c) : first(rest);
     };
-  first(calls);
+  first(after_aliases);
 }
 /* The needs in the order of [vars]. */
 and in_order = (s, part, vars) => {

@@ -43,6 +43,10 @@ and seen = {
   head,
   at: value,
   calls: list(closure),
+  /* The plain type names at the front of [calls], in order, and the rest.
+     A name has no arguments or operands and cannot itself be a recursive call. */
+  aliases: list(IdTagged.IdTag.called),
+  after_aliases: list(closure),
   /* Why it has no head but `?`, if that is by one of these errors in it or in
      what it was reduced to. */
   stuck: option(stuck),
@@ -295,9 +299,9 @@ let for_good: int;
    been read has a head. */
 let is_contractive: (Ctx.t, Typ.t) => bool;
 
-/* The calls that led to a head, and those that led to the heads that these need:
-   of a type function that is applied, and of what an entry is taken of or that is
-   extended. Each part once. It would say the same again, at whatever arguments, as
+/* The calls leading to a head, skipping the initial aliases. Also those leading
+   to the heads of applied type functions and of operands of projections and
+   extensions. Each part once. It would say the same again, at whatever arguments, as
    what is found of an operand does not depend on them (§1). */
 let on_the_way: (scope, seen) => list(closure);
 

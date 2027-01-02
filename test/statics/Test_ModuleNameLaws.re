@@ -4601,6 +4601,20 @@ module Abstract = {
     );
   };
 
+  /* Selecting a module from a tuple literal has the selected module's identity. */
+  let literal_field = e => {
+    let pre =
+      "type Arg={let n:Int} in module A={let n=1} in module B={let n=1} in "
+      ++ "fun (f:Arg -> {type T;let x:T}) -> ";
+    let tuple = e.d.shadow ? "(b=B,a=A)" : "(a=A,b=B)";
+    let (label, same, other) =
+      e.d.other_first ? ("a", "A", "B") : ("b", "B", "A");
+    let use = arg =>
+      pre ++ fmt("let _:f(%s.%s).T=f(%s).x in 0", tuple, label, arg);
+    ignore(clean(use(same)));
+    read_mismatch(fmt("f(%s).T", other), use(other));
+  };
+
   /* Giving a nested tuple its own name preserves the argument of a call. */
   let named_entries = e => {
     let q = e.d.shadow ? "(2,1)" : "(1,2)";
@@ -4910,7 +4924,10 @@ module Abstract = {
         ("reordered labels", e => e.d.shadow),
       ],
       "fields of one type give their own arguments",
-      shared_type,
+      e => {
+        shared_type(e);
+        literal_field(e);
+      },
     );
   let named_entries_law =
     law(

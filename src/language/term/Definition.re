@@ -24,6 +24,10 @@ and seen = {
   head,
   at: value,
   calls: list(closure),
+  /* The plain type names at the front of [calls], in order, and the rest.
+     A name has no arguments or operands and cannot itself be a recursive call. */
+  aliases: list(IdTagged.IdTag.called),
+  after_aliases: list(closure),
   stuck: option(stuck),
 }
 and stuck =
@@ -454,12 +458,15 @@ type outcome =
   | Done(seen)
   | Is(value);
 
-let made = head => {
+let unreduced = (at, head) => {
   head,
-  at: Made(head),
+  at,
   calls: [],
+  aliases: [],
+  after_aliases: [],
   stuck: None,
 };
+let made = head => unreduced(Made(head), head);
 /* An error on the way, or a hole. */
 let nothing = Done(made(unknown));
 
@@ -571,17 +578,12 @@ let literal_extensions: ObjectTable.t(Part.t, option(Part.tuple(Part.t))) =
 let rec look = (s, v: value): seen =>
   switch (v) {
   | Made(head) => made(head)
-  | Unknown_type(x) => {
-      head: Variable(Unknown_var(x)),
-      at: v,
-      calls: [],
-      stuck: None,
-    }
+  | Unknown_type(x) => unreduced(v, Variable(Unknown_var(x)))
   | Closure({ found: Some(seen), _ }) => seen
   | Closure(c) =>
     switch (find(s, c)) {
     | Done(seen) => seen
-    | Is(v) => keep(c, after(c, look(s, v)))
+    | Is(v) => keep(c, after(s, c, look(s, v)))
     }
   }
 /* What was found of [c] is kept. */
@@ -591,9 +593,34 @@ and keep = (c, seen) => {
 }
 and head_of = (s, v) => look(s, v).head
 /* What was found of [c], on the way of which [seen] was. */
-and after = (c, seen) => {
-  ...seen,
-  calls: [c, ...seen.calls],
+and after = (s, c, seen) => {
+  let calls = [c, ...seen.calls];
+  /* Share the spelling as well as the reduction of the tail. A module
+     may have a second spelling (Typ.called_by), so leave it to that rule. */
+  switch (c.part.form) {
+  | Name(x) when Option.is_none(Ctx.lookup_var_named(s.ctx, x)) =>
+    let name: Typ.t = {
+      term: Var(x),
+      annotation: IdTagged.IdTag.temp(),
+    };
+    {
+      ...seen,
+      calls,
+      aliases: [
+        {
+          name,
+          args: [],
+        },
+        ...seen.aliases,
+      ],
+    };
+  | _ => {
+      ...seen,
+      calls,
+      aliases: [],
+      after_aliases: calls,
+    }
+  };
 }
 /* What is said of a part that is still looked for, for whoever needs it on its own
    way, is no answer about it, and is not kept: it lacks the way. */
@@ -694,17 +721,11 @@ and reduce = (s, { part, env, _ } as c: closure): outcome => {
   let here = part => value(s, part, env);
   let whole = part => look(s, here(part));
   /* It is a head as it is. */
-  let is = head =>
-    Done({
-      head,
-      at: Closure(c),
-      calls: [],
-      stuck: None,
-    });
+  let is = head => Done(unreduced(Closure(c), head));
   /* What it is reduced to. */
   let then_ = outcome =>
     switch (outcome) {
-    | Done(seen) => Done(after(c, seen))
+    | Done(seen) => Done(after(s, c, seen))
     | Is(_) => outcome
     };
   let give = head => then_(Done(made(head)));
@@ -946,15 +967,9 @@ and signature_at = (s, p: path): option((Part.signature, env)) =>
 and member = (s, { env, _ } as c: closure, p: path, name): outcome => {
   let then_ =
     fun
-    | Done(seen) => Done(after(c, seen))
+    | Done(seen) => Done(after(s, c, seen))
     | Is(_) as from_outside => from_outside;
-  let abstract =
-    Done({
-      head: Hidden(p, name),
-      at: Closure(c),
-      calls: [],
-      stuck: None,
-    });
+  let abstract = Done(unreduced(Closure(c), Hidden(p, name)));
   let nothing = then_(nothing);
   switch (signature_at(s, p)) {
   | Some((signature, own)) =>
@@ -1010,7 +1025,9 @@ and as_argument = (s, ~expand, p: path, parts) =>
       }
     | None => p
     };
-  | _ => p
+  /* Only a product head supplies entry order and labels to expand a path. */
+  | Some(_)
+  | None => p
   }
 and arguments
     :
@@ -1032,18 +1049,27 @@ and arguments
     );
   let entry = (e, part: Known.t) => {
     let found =
-      switch (part.at, part.parts) {
-      | (Some(x), _) => leaf(x)
-      | (None, Entries(parts)) =>
-        switch (head_of(s, TupleEntry.value(e))) {
-        | Prod({ entries, _ }) => arguments(s, ~leaf, ~tuple, entries, parts)
-        | _ => None
+      switch (part.at) {
+      | Some(x) => leaf(x)
+      | None =>
+        switch (part.parts) {
+        | Entries(parts) =>
+          switch (head_of(s, TupleEntry.value(e))) {
+          | Prod({ entries, _ }) =>
+            arguments(s, ~leaf, ~tuple, entries, parts)
+          /* Only a product head supplies entry types in order for nested parts. */
+          | _ => None
+          }
+        | Nothing
+        | Members(_)
+        | Result(_)
+        | Elements(_) => None
         }
-      | _ => None
       };
     switch (found, project) {
     | (None, Some(f)) => Option.map(TupleEntry.known_label_name(e), ~f)
-    | _ => found
+    | (Some(_), Some(_) | None)
+    | (None, None) => found
     };
   };
   switch (List.map2(entries, parts, ~f=entry)) {
@@ -1219,6 +1245,23 @@ and path_of_part = (s, part, env) =>
   }
 /* A member of a module, or an entry of a tuple by its label. */
 and field = (s, p: path, name) => {
+  let selected =
+    switch (p.root, p.steps) {
+    | (Tuple(entries), []) =>
+      TupleEntry.find(name, TupleEntry.without_repeated_labels(entries))
+    /* Only a tuple literal carries its entries directly at the root. */
+    | _ => None
+    };
+  switch (selected) {
+  | Some(entry) => {
+      ...entry,
+      called: Field_of(p.called, name),
+      in_scope: p.in_scope && entry.in_scope,
+    }
+  | None => field_by_type(s, p, name)
+  };
+}
+and field_by_type = (s, p: path, name) => {
   let typ =
     lazy(
       switch (signature_at(s, p)) {
@@ -1271,26 +1314,34 @@ and known_of_field = (s, p: path, name) =>
   };
 
 let argument = (ctx, ty, k: Known.t) =>
-  switch (k.at, k.parts) {
-  | (None, Entries(parts)) =>
-    let s = scope(ctx);
-    switch (head_of(s, of_typ(s, ty))) {
-    | Prod({ entries, _ }) =>
-      arguments(
-        s,
-        ~leaf=Option.some,
-        ~tuple=
-          es =>
-            {
-              term: Grammar.Prod(es),
-              annotation: IdTagged.IdTag.temp(),
-            },
-        entries,
-        parts,
-      )
-    | _ => None
-    };
-  | _ => k.at
+  switch (k.at) {
+  | Some(_) => k.at
+  | None =>
+    switch (k.parts) {
+    | Entries(parts) =>
+      let s = scope(ctx);
+      switch (head_of(s, of_typ(s, ty))) {
+      | Prod({ entries, _ }) =>
+        arguments(
+          s,
+          ~leaf=Option.some,
+          ~tuple=
+            es =>
+              {
+                term: Grammar.Prod(es),
+                annotation: IdTagged.IdTag.temp(),
+              },
+          entries,
+          parts,
+        )
+      /* Only a product head supplies entry labels to rebuild a tuple argument. */
+      | _ => None
+      };
+    | Nothing
+    | Members(_)
+    | Result(_)
+    | Elements(_) => None
+    }
   };
 
 let path_of_typ = (s, ty) => path_of_part(s, Part.of_typ(ty), []);
@@ -2230,8 +2281,8 @@ let at_new =
 
 let on_the_way = (s, seen: seen): list(closure) => {
   let been = Hash_set.create((module Int));
-  let rec of_seen = ({ calls, _ }: seen) =>
-    List.concat_map(calls, ~f=of_call)
+  let rec of_seen = ({ after_aliases, _ }: seen) =>
+    List.concat_map(after_aliases, ~f=of_call)
   and of_call = ({ part, env, _ } as c) =>
     if (Hash_set.mem(been, part.id)) {
       [];

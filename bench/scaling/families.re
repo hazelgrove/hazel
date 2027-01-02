@@ -706,6 +706,15 @@ let typed_open = ((name, opening)): t => {
   probed: false,
 };
 
+let aliases: t = {
+  name: "type chain",
+  text: type_chain,
+  edit_after: middle_lit,
+  largest: 32,
+  by_typing: false,
+  probed: false,
+};
+
 let editor_families: list(t) = [
   {
     name: "typed let chain",
@@ -840,13 +849,13 @@ let editor_families: list(t) = [
     by_typing: false,
     probed: false,
   },
+  aliases,
   {
-    name: "type chain",
-    text: type_chain,
-    edit_after: middle_lit,
-    largest: 32,
-    by_typing: false,
-    probed: false,
+    /* At 32 the fixed work per binding can hide a walk through every earlier
+       alias. Take statics alone further, on the very same programs. */
+    ...aliases,
+    name: "long type chain",
+    largest: 256,
   },
   {
     /* Edit a member halfway through a mix of patterns and expressions. */
