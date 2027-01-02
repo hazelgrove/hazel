@@ -19,6 +19,8 @@
    its anchor (scrolled out of a code box or the pane). One that hangs from
    an edge of an anchor partly in view hangs from the visible part. */
 
+let code_anchor: (~left: float, ~top: float) => list(Virtual_dom.Vdom.Attr.t);
+
 /* The part of a span (start, stop) that shows through a clip, if any. */
 let clip_span:
   (~clip: (float, float), (float, float)) => option((float, float));
