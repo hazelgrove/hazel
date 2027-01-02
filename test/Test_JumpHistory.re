@@ -685,6 +685,49 @@ let completion_buffer_disabled = () => {
   same_place("Back discards the buffer and returns to origin", m, returned);
 };
 
+let undo_redo_across_mode_clears_jumps =
+  TestStore.with_clean_store(() => {
+    ScratchMode.Persist.import_all(
+      "doc",
+      Lazy.force(Test_LivePage.empty_slide),
+    );
+    let m = start(Test_Editing.mk_zipper("ab¦c + 1"));
+    let doc = apply(m, Test_SaveLeft.switch_mode(Documentation));
+    let doc_pasted = apply(doc, edit(Paste("1 + 2")));
+    let doc_jumped = jump(doc_pasted, 0);
+    check(
+      bool,
+      "jump recorded in Documentation",
+      false,
+      phys_equal(doc_jumped, apply(doc_jumped, back)),
+    );
+    let doc_undone = apply(doc_jumped, Test_Undo.undo);
+    let scratch_undone = apply(doc_undone, Test_Undo.undo);
+    let doc_redone = go(scratch_undone, [Test_Undo.redo, Test_Undo.redo]);
+    check(
+      bool,
+      "cross-mode Undo clears jump history",
+      true,
+      phys_equal(doc_redone, apply(doc_redone, back)),
+    );
+    let scratch_again = go(doc_redone, [Test_Undo.undo, Test_Undo.undo]);
+    let scratch_jumped = jump(scratch_again, 0);
+    check(
+      bool,
+      "jump recorded in Scratch",
+      false,
+      phys_equal(scratch_jumped, apply(scratch_jumped, back)),
+    );
+    let doc_after_redo = apply(scratch_jumped, Test_Undo.redo);
+    let scratch_after_undo = apply(doc_after_redo, Test_Undo.undo);
+    check(
+      bool,
+      "cross-mode Redo clears jump history",
+      true,
+      phys_equal(scratch_after_undo, apply(scratch_after_undo, back)),
+    );
+  });
+
 let tests = (
   "Jump history",
   [
@@ -695,6 +738,11 @@ let tests = (
       "completion buffer with assist disabled",
       `Quick,
       completion_buffer_disabled,
+    ),
+    test_case(
+      "cross-mode undo and redo clear jump history",
+      `Quick,
+      undo_redo_across_mode_clears_jumps,
     ),
     test_case("independent undo and redo", `Quick, undo_redo),
     test_case("skip a deleted slide", `Quick, slides),
