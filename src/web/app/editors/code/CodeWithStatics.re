@@ -131,6 +131,8 @@ module Model = {
       show_error(Exp.rep_id(Exp.strip_wrappers(e)))
     | Some(InfoPat({ user_term: { term: Projector(_, p), _ }, _ })) =>
       show_error(Pat.rep_id(Pat.strip_wrappers(p)))
+    | Some(InfoTyp({ user_term: { term: Projector(_, t), _ }, _ })) =>
+      show_error(Typ.rep_id(Typ.strip_wrappers(t)))
     | Some(
         InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) |
         InfoMod(_) |
