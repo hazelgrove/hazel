@@ -193,6 +193,13 @@ build just leaves the PR link off), but it's also handy for working with PRs
   make deps
   ```
 
+  To include the OCaml language server for your editor, use opam 2.2 or
+  newer and run `OPAMWITHDEVSETUP=true make deps`. This enables
+  `--with-dev-setup` for the install. The default keeps the compiler,
+  formatters and indexer available without installing the language server.
+  Regenerating the lock file with `make change-deps` also needs opam 2.2
+  or newer so it can include the optional dependencies.
+
   It is a good idea to run `make deps` whenever you pull new versions of the code from GitHub so you can be sure that you have the latest dependencies installed.
 
   `make deps` first runs `scripts/opam-repos.sh`, which checks that the current
