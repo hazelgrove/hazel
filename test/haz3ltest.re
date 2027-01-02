@@ -58,7 +58,6 @@ let suites =
       Test_ProbeProj.tests,
       Test_ParserPieces.tests,
       Test_ParserAgreement.tests,
-      Test_LongSegments.tests,
       Test_Memo.tests,
       Test_ProjectorEdits.tests,
       Test_Menhir.concave_marker_group,

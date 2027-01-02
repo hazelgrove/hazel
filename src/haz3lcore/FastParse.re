@@ -674,6 +674,11 @@ let attempt =
   | None => None
   | Some({ toks, trailing_gap, _ } as lexed) =>
     switch (term_of_lexed(lexed)) {
+    /* Conversion to a term can run out of stack before the editor has
+       any tiles. Let the recovering parser read those, as below. */
+    | exception Stack_overflow =>
+      note("nested too deeply");
+      None;
     | None => None
     | Some(term) =>
       switch (ExpToSegment.read_exp_to_segment(term)) {

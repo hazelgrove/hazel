@@ -24,13 +24,30 @@ let parse_program = (s: string) =>
   | None => failwith("Failed to parse expression: " ++ s)
   };
 
-let run_hazel = path => {
-  let program = read_input(path);
-  let parsed = parse_program(program);
-  let (infos, evaluated) = Run.evaluate(parsed);
-  let ctx = Haz3lcore.ExpToSegment.result_context(parsed, infos);
-  print_endline(Print.print(~ctx, evaluated));
-};
+let with_depth_error = (stage, f) =>
+  try(f()) {
+  | Stack_overflow =>
+    `Error((false, Language.ProgramResult.depth_message(stage)))
+  };
+
+let run_hazel = path =>
+  with_depth_error(
+    Checking,
+    () => {
+      let parsed = read_input(path) |> parse_program;
+      let (infos, elab) =
+        Language.StandaloneProgram.statics_and_elab(parsed);
+      with_depth_error(
+        Evaluation,
+        () => {
+          let evaluated = Run.evaluate_elab(elab);
+          let ctx = Haz3lcore.ExpToSegment.result_context(parsed, infos);
+          print_endline(Print.print(~ctx, evaluated));
+          `Ok();
+        },
+      );
+    },
+  );
 
 let format_hazel = (implicit_hole: string, width, path) =>
   switch (
@@ -470,7 +487,7 @@ let input_arg = {
 let run_cmd = {
   let doc = "Run a Hazel program.";
   let info = Cmd.info("run", ~doc);
-  Cmd.v(info, Term.(const(run_hazel) $ input_arg));
+  Cmd.v(info, Term.ret(Term.(const(run_hazel) $ input_arg)));
 };
 
 let implicit_hole_arg = {
@@ -512,6 +529,8 @@ let analyze_cmd = {
     Arg.(value & flag & info(["W", "warnings"], ~doc));
   };
   let info = Cmd.info("analyze", ~doc);
+  let analyze_hazel = (warnings, path) =>
+    with_depth_error(Checking, () => analyze_hazel(warnings, path));
   Cmd.v(
     info,
     Term.ret(Term.(const(analyze_hazel) $ warnings_arg $ input_arg)),
