@@ -1,84 +1,111 @@
-/* The names a probe's call display puts beside a call's arguments */
 open Alcotest;
 open Language;
-open Test_Statics_Prelude;
+open Haz3lcore;
+open Test_ProbeDrawer;
 
-/* get_arg_var_info at the call in [code], an application of f */
-let arg_names = (code: string): list(option(string)) => {
-  let calls =
-    Id.Map.fold(
-      statics(parse_exp(code)),
-      ~init=[],
-      ~f=(~key as id, ~data as info: Info.t, calls) =>
-      switch (info) {
-      | InfoExp({
-          user_term: { term: Ap(_, { term: Var("f"), _ }, _), _ },
-          _,
-        })
-          when Id.equal(id, Info.id_of(info)) => [
-          info,
-          ...calls,
-        ]
-      | _ => calls
-      }
-    );
-  switch (calls) {
-  | [call] => Haz3lcore.ProbeProj.get_arg_var_info(call)
-  | _ => failf("expected one call of f, found %d", List.length(calls))
+/* Open the menu on the one sample of a probed application. */
+let menu_of = code => {
+  let (map, samples) =
+    Test_Evaluator_ProbeCallStack.samples_with_statics(code);
+  let sample =
+    Test_Evaluator_ProbeCallStack.require_single_sample(code, samples);
+  let info: ProjectorBase.info = {
+    ...probe([]),
+    id: sample.syntax_id,
+    statics: Some(Id.Map.find_exn(map, sample.syntax_id)),
+    dynamics:
+      Some({
+        samples,
+        sample_focus: Sample.Focus.init,
+        pinned_interval: None,
+      }),
   };
+  with_menu(ProbeProj.sample_menu(info.id, sample), () =>
+    view(info, plain).offside |> Option.value_exn |> H.unsafe_convert_exn
+  );
 };
+
+let displayed_call = menu =>
+  H.select_first_exn(menu, ~selector=".call-display") |> H.inner_text;
+
+/* Calls show the evaluated tuple in parameter order, or in its own
+   order when passed as one value to an unconstrained function. */
+let evaluated_arguments = ((source, y, pos, reorder)) => {
+  let insert = (x, y, labeled, i) =>
+    Util.ListUtil.insert(labeled, [x, y], i) |> String.concat(~sep=" , ");
+  let fn = reorder ? "fun (p, q, a=r) -> p + q + r" : "fun p -> p";
+  let code =
+    "let x = ("
+    ++ source
+    ++ ") in let y = "
+    ++ Int.to_string(y)
+    ++ " in let f = "
+    ++ fn
+    ++ " in ^^probe(f("
+    ++ insert("x", "y", "a = x + y", pos)
+    ++ "))";
+  let args =
+    insert(
+      "7",
+      Int.to_string(y),
+      "a = " ++ Int.to_string(7 + y),
+      reorder ? 2 : pos,
+    );
+  check(
+    string,
+    code,
+    "f ( " ++ args ++ " )",
+    displayed_call(menu_of(code)),
+  );
+  true;
+};
+
+let argument_law =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=100,
+    "the menu shows argument values in the order received",
+    QCheck.(
+      quad(
+        make(~print=x => x, Programs.gen_member_read),
+        int_bound(99),
+        int_bound(2),
+        bool,
+      )
+    ),
+    evaluated_arguments,
+  );
 
 let tests = (
   "ProbeProj",
-  [
-    test_case("Positional arguments are named by their variables", `Quick, () =>
-      check(
-        list(option(string)),
-        "names",
-        [Some("y"), Some("x")],
-        arg_names(
-          "let f = fun (a, b) -> a in let x = 1 in let y = 2 in f(y, x)",
-        ),
-      )
-    ),
-    /* the argument value has labeled entries in f's order, not as written */
-    test_case("Labeled arguments are not named by position", `Quick, () =>
-      check(
-        list(option(string)),
-        "names",
-        [None, None],
-        arg_names(
-          "let f = fun (a=p, b=q) -> p in let x = 1 in let y = 2 in f(b=y, a=x)",
-        ),
-      )
-    ),
-    /* the row shows a = 1, not (a=1) */
+  argument_law
+  @ [
     test_case(
-      "A labeled argument's row shows its label and bare value",
+      "A label moves past both positional arguments",
       `Quick,
       () => {
-        let v = IdTagged.FreshGrammar.Exp.int(1);
-        let (name, value) =
-          Haz3lcore.ProbeProj.call_arg_row(
-            ~var_info=None,
-            TupleEntry.labeled("a", v),
+        let menu =
+          menu_of(
+            {|let x = 1 in let y = 2 in
+let f = fun (p, q, a=r) -> p * 100 + q * 10 + r in
+^^probe(f(a=3, x, y))|},
           );
-        check(option(string), "name", Some("a"), name);
-        check(Alcotest.bool, "the value itself", true, phys_equal(value, v));
+        check(string, "call", "f ( 1 , 2 , a = 3 )", displayed_call(menu));
       },
     ),
     test_case(
-      "A positional argument's row shows its parameter's name",
+      "A variable names its binding in the environment only",
       `Quick,
       () => {
-        let v = IdTagged.FreshGrammar.Exp.int(1);
-        let (name, value) =
-          Haz3lcore.ProbeProj.call_arg_row(
-            ~var_info=Some("x"),
-            Unlabeled(v),
-          );
-        check(option(string), "name", Some("x"), name);
-        check(Alcotest.bool, "the value itself", true, phys_equal(value, v));
+        let menu =
+          menu_of("let x = 1 in let f = fun p -> p in ^^probe(f(x))");
+        check(string, "call", "f ( 1 )", displayed_call(menu));
+        check(
+          list(string),
+          "environment",
+          ["x ≡ 1"],
+          H.select(menu, ~selector=".live-env") |> List.map(~f=H.inner_text),
+        );
       },
     ),
   ],

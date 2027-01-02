@@ -1,6 +1,5 @@
-/* Gesture-keyed one-shot horizontal follow for Left/Right sample nav:
- * capture the target at keydown, then after the next render scroll it into
- * a comfort band. Gesture-keyed so it never fires on unrelated re-renders.
+/* One-shot horizontal follow for sample navigation and view changes:
+ * reveal the target of navigation or keep a visible sample in place.
  * Vertical shifts (drawers reflowing above the probe) are RefractorShift's. */
 
 open Js_of_ocaml;
@@ -31,6 +30,7 @@ type anchor = {
 };
 
 type request =
+  | Preserve(unit => unit)
   | Navigate(anchor)
   | RestoreFocus;
 let pending: ref(option(request)) = ref(None);
@@ -55,6 +55,43 @@ let capture =
         fallback: selector_for(~scope, ~sample_id=None),
       }),
     );
+
+let position = selector =>
+  Option.bind(find(selector), ~f=sample =>
+    Option.map(JsUtil.CodeScroll.containing(sample), ~f=box =>
+      (box, Js.to_float(sample##getBoundingClientRect##.left))
+    )
+  );
+
+/* Measure before the samples change width. After placement the code box
+   may already have clamped scrollLeft, so correct only the remaining shift. */
+let preserve = (~scope=?, ()) => {
+  let selector =
+    switch (scope) {
+    | Some(_) => selector_for(~scope, ~sample_id=None)
+    | None => cell ++ default_selector
+    };
+  Option.iter(
+    position(selector),
+    ~f=((box, left)) => {
+      let (first, last) = JsUtil.CodeScroll.visible_x(box);
+      if (Float.(first <= left && left < last)) {
+        pending :=
+          Some(
+            Preserve(
+              () =>
+                switch (position(selector)) {
+                | Some((parent, next)) when phys_equal(parent, box) =>
+                  JsUtil.CodeScroll.scroll_by(box, next -. left)
+                | Some(_)
+                | None => ()
+                },
+            ),
+          );
+      };
+    },
+  );
+};
 
 /* How far to scroll sideways to bring a sample into a comfort band of the
  * viewport, with minimal motion. Margin adapts to width: small samples get a
@@ -107,6 +144,7 @@ let take = (~focused) => {
   let target = pending^;
   pending := None;
   switch (target) {
+  | Some(Preserve(restore)) => Some(restore)
   | Some(Navigate(a)) =>
     Some(
       () =>
