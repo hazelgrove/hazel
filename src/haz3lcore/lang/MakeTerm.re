@@ -2612,9 +2612,9 @@ and sig_term: unsorted => TermBase.Sig.term = {
     switch (tiles) {
     | ([(_id, tile)], []) =>
       switch (tile) {
-      /* split_sig gives the hole a fresh id. Read a projector at its
-         own sort so its id keeps the surrounding whitespace, as for
-         other guests of a signature. */
+      /* split_sig gives the hole a fresh id, so each projector keeps
+         its own id and whitespace. Any tile without an item rule must
+         go through hole to preserve its guest or children for editing. */
       | (ProjWrap, [Exp(_)]) => ret(Sig.hole([Exp(exp(tm))]))
       | (ProjWrap, [Typ(_)]) => ret(Sig.hole([Typ(typ(tm))]))
       | (ProjWrap, [Pat(_)]) => ret(Sig.hole([Pat(pat(tm))]))
