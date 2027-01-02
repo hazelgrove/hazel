@@ -206,12 +206,71 @@ let sibling_type_in_search = () => {
   );
 };
 
+/* Opening Prelude or paging a later section still steps by a full page
+   even after Local names fills the initial viewport. */
+let prelude_pages = () => {
+  module Js = Js_of_ocaml.Js;
+  let nothing = Js.Unsafe.inject(Js.wrap_callback(() => ()));
+  let click_more = view =>
+    view
+    |> H.select_first_exn(~selector=".more")
+    |> H.trigger(
+         ~event_name="onclick",
+         ~extra_fields=[
+           (
+             "currentTarget",
+             Js.Unsafe.inject(
+               Js.Unsafe.obj([|
+                 (
+                   "closest",
+                   Js.Unsafe.inject(Js.wrap_callback(_ => Js.null)),
+                 ),
+               |]),
+             ),
+           ),
+           ("altKey", Js.Unsafe.inject(Js._false)),
+           ("metaKey", Js.Unsafe.inject(Js._false)),
+           ("shiftKey", Js.Unsafe.inject(Js._false)),
+           ("ctrlKey", Js.Unsafe.inject(Js._false)),
+           ("stopPropagation", nothing),
+           ("preventDefault", nothing),
+         ],
+       );
+  let globals = {
+    ...Test_ContextInspector.globals,
+    inject_global: _ => Ui_effect.Ignore,
+  };
+  let draw = ctx =>
+    Web.ContextInspector.tree(~globals, ~width=76, ~rows=10, ~query="", ctx)
+    |> H.unsafe_convert_exn;
+  let prelude_of = view =>
+    H.select(view, ~selector=".context-section") |> List.last_exn;
+  let count = section =>
+    List.length(H.select(section, ~selector=".context-entry"));
+  Web.ContextInspector.in_editor("prelude-pages");
+  let ctx =
+    List.init(15, ~f=string_of_int)
+    |> List.fold(~init=builtin, ~f=(ctx, n) => bind(ctx, "x" ++ n, int));
+  Test_ProbeDrawer.click_fold(prelude_of(draw(ctx)), "");
+  let opened = prelude_of(draw(ctx));
+  check(Alcotest.int, "opening Prelude shows one page", 7, count(opened));
+  click_more(opened);
+  check(
+    Alcotest.int,
+    "clicking more adds another page",
+    14,
+    count(prelude_of(draw(ctx))),
+  );
+  Web.ContextInspector.in_editor("prelude-pages-done");
+};
+
 let tests = (
   "ScopeOutline",
   [
     test_case("one_screen", `Quick, one_screen),
     test_case("matching_path", `Quick, matching_path),
     test_case("sibling_type_in_search", `Quick, sibling_type_in_search),
+    test_case("prelude_pages", `Quick, prelude_pages),
   ]
   @ QuickAndSlow.law(
       ~quick=4,

@@ -312,14 +312,15 @@ let sections = (~width, ~rows, ~query, ctx) => {
   let (here, there, prelude) =
     String.is_empty(query) ? regular^ : filtering^;
   let available = ref(rows - 1);
-  let section = (~show_empty=false, kind, state, entries) =>
+  let section = (~show_empty=false, ~fit_rows=?, kind, state, entries) =>
     if (List.is_empty(entries) && !show_empty) {
       [];
     } else {
       let layout =
         ScopeOutline.layout(
           ~width,
-          ~rows=max(4, available^),
+          ~rows,
+          ~fit_rows=Option.value(fit_rows, ~default=max(4, available^)),
           ~folds=state^,
           kind,
           entries,
@@ -335,7 +336,9 @@ let sections = (~width, ~rows, ~query, ctx) => {
     | Some(_) when ValueOutline.closed(prelude^, "") =>
       section(~show_empty=true, Prelude, prelude, [])
     | Some(entries) =>
-      section(Prelude, prelude, filter(Lazy.force(entries)))
+      /* Opening Prelude by hand outside search reveals a full page. */
+      let fit_rows = String.is_empty(query) ? Some(1) : None;
+      section(~fit_rows?, Prelude, prelude, filter(Lazy.force(entries)));
     };
   (available^, revealed^, local @ modules @ builtin);
 };

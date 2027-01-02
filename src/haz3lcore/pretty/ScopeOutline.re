@@ -126,7 +126,7 @@ let title =
   | Modules => "Modules"
   | Prelude => "Prelude";
 let closed = change(no_folds, "", Open(false));
-let layout = (~width, ~rows, ~folds, section, entries) => {
+let layout = (~width, ~rows, ~fit_rows=?, ~folds, section, entries) => {
   let child = entry => (
     "",
     from(entry, leaf(~inline=_ => Some(""), _ => [])),
@@ -140,7 +140,7 @@ let layout = (~width, ~rows, ~folds, section, entries) => {
     ~child,
     entries,
   )
-  |> ValueOutline.layout(~width, ~rows, ~folds);
+  |> ValueOutline.layout(~width, ~rows, ~fit_rows?, ~folds);
 };
 
 /* Only the sources actually retained by the layout participate in

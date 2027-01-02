@@ -13,6 +13,13 @@ type section =
 let title: section => string;
 let closed: folds;
 let layout:
-  (~width: int, ~rows: int, ~folds: folds, section, list(Ctx.entry)) =>
+  (
+    ~width: int,
+    ~rows: int,
+    ~fit_rows: int=?,
+    ~folds: folds,
+    section,
+    list(Ctx.entry)
+  ) =>
   out(Ctx.entry);
 let bindings: list(out(Ctx.entry)) => list(Ctx.entry);
