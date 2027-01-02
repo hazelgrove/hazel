@@ -392,9 +392,9 @@ module Update = {
     | FinishImportAll(None) => model |> return_quiet
     | FinishImportAll(Some(data)) =>
       /* A file need not replace everything that is open. */
-      Store.save(model);
       switch (
         Export.import_all(
+          ~before=() => Store.save(model),
           ~import_log,
           data,
           ~exercise_specs=ExerciseSettings.exercises,
@@ -417,7 +417,7 @@ module Update = {
         imported
         |> Model.keep_environment(~live_rows=false, ~from=model)
         |> return;
-      };
+      }
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {

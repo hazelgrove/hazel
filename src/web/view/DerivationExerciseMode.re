@@ -53,9 +53,9 @@ module Model = {
     editing_flags,
   };
 
-  let of_spec = (~settings as _, ~instructor_mode as _: bool, spec) => {
+  let of_editors = (~assign_starters=false, ~spec, source) => {
     let editors =
-      DerivationExercise.mapi(spec, pos =>
+      DerivationExercise.mapi(~assign_starters, source, pos =>
         Editor.Model.mk(~root=DerivationExercise.root_of_pos(pos))
       );
     let term_item_to_cell =
@@ -77,31 +77,14 @@ module Model = {
     };
   };
 
-  let is_editable =
-      (
-        ~instructor_mode,
-        ~scratch_mode=false,
-        ~trees: list('a),
-        pos: DerivationExercise.pos,
-      )
-      : bool =>
-    /* In the unified scratch/derivation mode, all positions are freely
-       editable (there is no instructor/student distinction, and no goal
-       conclusion that should be locked). */
-    if (scratch_mode) {
-      true;
-    } else {
-      switch (pos) {
-      | Prelude => instructor_mode
-      | Setup => true
-      | Trees(i, Value) when i + 1 == List.length(trees) => instructor_mode
-      | Trees(_) => true
-      };
-    };
+  let of_spec =
+      (~settings as _, ~instructor_mode as _: bool, ~scratch_mode=false, spec) =>
+    of_editors(~assign_starters=!scratch_mode, ~spec, spec);
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = DerivationExercise.persistent_state;
 
+  /* A slide of its own, which no exercise is behind: all of it is saved. */
   let persist = (exercise: t): persistent => {
     DerivationExercise.map(exercise.editors, editor =>
       editor.state.zipper |> PersistentZipper.persist
@@ -111,44 +94,24 @@ module Model = {
   /* Saved state only restores the editors. `spec` stays the registered one,
      which scoring reads. */
   let unpersist =
-      (~settings, ~instructor_mode, persistent: persistent, spec): t => {
-    let saved =
-      DerivationExercise.mapi(persistent, pos =>
-        PersistentZipper.unpersist(~root=DerivationExercise.root_of_pos(pos))
-      );
-    {
-      ...of_spec(~settings, ~instructor_mode, saved),
-      spec,
-    };
-  };
+      (~settings as _, ~instructor_mode as _, persistent: persistent, spec): t =>
+    of_editors(~spec, DerivationExercise.of_persistent(persistent));
 
-  /* What a student's export holds of saved work: the cells a student can edit,
-     and all else as the exercise has it. */
-  let students_part =
-      (saved: persistent, ~spec: DerivationExercise.spec): persistent => {
-    let own = DerivationExercise.map(spec, PersistentZipper.persist);
-    let cells =
-      DerivationExercise.mapi(saved, (pos, cell) =>
-        if (is_editable(~instructor_mode=false, ~trees=saved.trees, pos)) {
-          cell;
-        } else {
-          let selection: DerivationExercise.pos =
-            switch (pos) {
-            /* the goal: a student may have added trees before it */
-            | Trees(_, path) => Trees(List.length(own.trees) - 1, path)
-            | Prelude
-            | Setup => pos
-            };
-          DerivationExercise.main_editor_of_state(~selection, own);
-        }
-      );
-    {
-      ...own,
-      prelude: cells.prelude,
-      setup: cells.setup,
-      trees: cells.trees,
-    };
-  };
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type persistent_exercise = DerivationExercise.Saved.t;
+
+  let persist_exercise = (exercise: t): persistent_exercise =>
+    DerivationExercise.persist(exercise.editors, ~spec=exercise.spec);
+
+  let unpersist_exercise =
+      (
+        ~settings as _,
+        ~instructor_mode as _,
+        saved: persistent_exercise,
+        spec,
+      )
+      : t =>
+    of_editors(~spec, DerivationExercise.unpersist(saved, ~spec));
 
   let get_derivation_info_at = (pos: DerivationExercise.pos, model: t) => {
     let trees = model.verified_tree;
@@ -319,7 +282,7 @@ module Update = {
       | None => Updated.return_quiet(model)
       | Some(cell) =>
         let editable =
-          Model.is_editable(
+          DerivationExercise.is_editable(
             pos,
             ~instructor_mode,
             ~scratch_mode,
@@ -531,19 +494,17 @@ module Update = {
                    fun
                    | (
                        Some(di: CellEditor.Model.t),
-                       DerivationExercise.Abbr.Just(
-                         DerivationExercise.{ jdmt, rule },
-                       ),
+                       DerivationExercise.Abbr.Just(d),
                      ) => {
                        DerivationExercise.Abbr.Just(
                          DerivationExercise.{
+                           ...d,
                            jdmt:
                              calculate(
                                di.editor.statics,
                                di.editor.dynamics,
-                               jdmt,
+                               d.jdmt,
                              ),
-                           rule,
                          },
                        );
                      }
@@ -1000,9 +961,12 @@ module View = {
           }
         )
         @ (
-          !globals.settings.instructor_mode
-          && pos == Trees(List.length(eds.trees) - 1, Value)
-            ? [] : [del_premise_btn_view(~pos)]
+          DerivationExercise.is_editable(
+            ~instructor_mode=globals.settings.instructor_mode,
+            ~trees=eds.trees,
+            pos,
+          )
+            ? [del_premise_btn_view(~pos)] : []
         )
         @ [dropdown_switch_rule_view(~pos)],
       );

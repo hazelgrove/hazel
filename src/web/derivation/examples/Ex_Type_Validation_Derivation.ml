@@ -97,6 +97,7 @@ let exercise : DerivationExercise.spec =
           Node
             ( Just
                 {
+                  starter = None;
                   jdmt =
                     {
                       zipper =
@@ -162,6 +163,7 @@ let exercise : DerivationExercise.spec =
                 Node
                   ( Just
                       {
+                        starter = None;
                         jdmt =
                           {
                             zipper =
@@ -196,6 +198,7 @@ let exercise : DerivationExercise.spec =
                 Node
                   ( Just
                       {
+                        starter = None;
                         jdmt =
                           {
                             zipper =

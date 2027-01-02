@@ -51,13 +51,12 @@ let score_of_verified_tree =
 };
 
 let grade_derivation =
-    (
-      spec: DerivationExercise.spec,
-      persistent_state: DerivationExercise.persistent_state,
-    )
-    : report => {
+    (spec: DerivationExercise.spec, saved: DerivationExercise.Saved.t): report => {
   let zipper_spec: DerivationExercise.spec =
-    DerivationExercise.of_persistent(persistent_state);
+    DerivationExercise.unpersist(
+      DerivationExercise.students_part(saved),
+      ~spec,
+    );
   let editors: DerivationExercise.eds =
     DerivationExercise.mapi(zipper_spec, pos =>
       Editor.Model.mk(~root=DerivationExercise.root_of_pos(pos))
@@ -89,8 +88,7 @@ let grade_derivation =
 let grade_theorem = (spec: TheoremExercise.spec, persistent_state): report => {
   let max = float_of_int(spec.max_points);
   let { prelude, lemmas, theorem }: TheoremExerciseMode.Model.cells =
-    TheoremExerciseMode.Model.unpersist(~settings, spec, persistent_state).
-      cells;
+    TheoremExerciseMode.Model.unpersist(spec, persistent_state).cells;
   let term = (cell: CellEditor.Model.t) =>
     MakeTerm.from_zip_for_sem(cell.editor.editor.state.zipper, ~root=Exp).
       term;

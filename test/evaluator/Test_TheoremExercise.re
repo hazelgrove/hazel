@@ -596,7 +596,7 @@ module Session = {
     Mode.Model.persist(model)
     |> Mode.Model.sexp_of_persistent
     |> Mode.Model.persistent_of_sexp
-    |> Mode.Model.unpersist(~settings=settings.core, spec);
+    |> Mode.Model.unpersist(spec);
 
   /* `name` gets the letters of `typed`, one after the other. `refuses` is the
      one that makes it a name of the exercise. */

@@ -46,7 +46,7 @@ let import = (all: Export.all) => {
   };
   Export.import_all(
     ~import_log=_ => (),
-    all |> Export.yojson_of_all |> Yojson.Safe.to_string,
+    all |> Export.to_json |> Yojson.Safe.to_string,
     ~exercise_specs=ExerciseSettings.exercises,
     ~tutorial_lessons=TutorialSettings.lessons,
   );
@@ -311,49 +311,53 @@ let untouched_configuration_stays_untouched = () => {
   );
 };
 
-let drop_configuration = (json: Yojson.Safe.t): Yojson.Safe.t =>
-  switch (json) {
-  | `Assoc(fields) =>
-    `Assoc(
-      List.filter(
-        ~f=((k, _)) => !String.equal(k, "configuration"),
-        fields,
-      ),
-    )
-  | _ => fail("export is not a JSON object")
-  };
-
-/* exports made before the configuration field existed still import */
-let pre_configuration_export_imports = () => {
-  HazelDB.kv_clear();
-  leave_out_lessons();
-  let all =
-    export()
-    |> Export.yojson_of_all
-    |> drop_configuration
-    |> Export.all_of_yojson;
-  check(string, "configuration defaults to empty", "", all.configuration);
-};
-
-/* ...and leave the Configuration already stored alone */
-let pre_configuration_import_keeps_configuration = () => {
-  HazelDB.kv_clear();
-  leave_out_lessons();
-  let old_export =
-    export()
-    |> Export.yojson_of_all
-    |> drop_configuration
-    |> Export.all_of_yojson;
-  let edited = edited_config();
-  CM.StoreConfig.save(edited);
-  import(old_export);
-  check(
-    string,
-    "stored configuration is unchanged",
-    CM.StoreConfig.serialize(edited),
-    CM.StoreConfig.export(),
-  );
-};
+/* The page save, all store writes and log import must wait for both versions. */
+let incompatible_import =
+  TestStore.with_clean_store(() => {
+    let all = Test_LivePage.small_export(Off);
+    let inner =
+      Sexplib.Sexp.of_string(all.exercise)
+      |> ExportFormat.read_sexp(Fn.id)
+      |> Sexplib.Sexp.to_string;
+    let old =
+      Export.to_json(all)
+      |> Yojson.Safe.Util.to_assoc
+      |> List.Assoc.find_exn(_, "data", ~equal=String.equal);
+    let files = [
+      old,
+      `Assoc([("format", `Int(0)), ("data", old)]),
+      Export.to_json({
+        ...all,
+        exercise: inner,
+      }),
+      Export.to_json({
+        ...all,
+        exercise: "((format 0)(data " ++ inner ++ "))",
+      }),
+    ];
+    List.iter(
+      files,
+      ~f=file => {
+        let called = ref(false);
+        let import = () =>
+          Export.import_all(
+            ~before=() => called := true,
+            ~import_log=_ => called := true,
+            Yojson.Safe.to_string(file),
+            ~exercise_specs=ExerciseSettings.exercises,
+            ~tutorial_lessons=TutorialSettings.lessons,
+          );
+        check_raises("old format", ExportFormat.Refused, import);
+        check(bool, "page and log unchanged", false, called^);
+        check(
+          option(string),
+          "settings untouched",
+          None,
+          HazelDB.kv_get(Store.key_to_string(Settings)),
+        );
+      },
+    );
+  });
 
 /* Share sets `name` only together with `share`. A derivation slide has no
    text to share, so it removes both: a previously shared slide's link must
@@ -594,6 +598,11 @@ let tests = (
   share_roundtrip
   @ [
     test_case(
+      "refuse incompatible versions before Import All",
+      `Quick,
+      incompatible_import,
+    ),
+    test_case(
       "reload keeps edits after opening a link",
       `Quick,
       reload_share,
@@ -638,16 +647,6 @@ let tests = (
       "an untouched configuration stays untouched after export + import",
       `Quick,
       untouched_configuration_stays_untouched,
-    ),
-    test_case(
-      "exports without a configuration field still parse",
-      `Quick,
-      pre_configuration_export_imports,
-    ),
-    test_case(
-      "importing an export without configuration keeps the stored one",
-      `Quick,
-      pre_configuration_import_keeps_configuration,
     ),
     test_case(
       "Share on a derivation slide removes the share params",

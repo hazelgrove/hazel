@@ -335,8 +335,10 @@ let undo_of_instructor_toggle =
     check(bool, "saved after undoing the toggle", true, stored());
   });
 
+let spec_of = kind =>
+  List.nth_exn(ExerciseSettings.exercises, index_of_kind(kind));
 let stored_exercise = kind =>
-  List.nth_exn(ExerciseSettings.exercises, index_of_kind(kind))
+  spec_of(kind)
   |> ExercisesMode.Model.id_of_spec
   |> (id => Store.key_to_string(Exercise(id)))
   |> HazelDB.kv_get
@@ -353,9 +355,7 @@ let instructor_edits = () => {
     paste,
   ];
   let goal =
-    switch (
-      List.nth_exn(ExerciseSettings.exercises, index_of_kind(`Derivation))
-    ) {
+    switch (spec_of(`Derivation)) {
     | Derivation(spec) =>
       DerivationExercise.Trees(List.length(spec.trees) - 1, Value)
     | Code(_)
@@ -412,30 +412,186 @@ let instructor_edits_survive_student_mode =
     )
   );
 
-/* Cells left as the exercise has them are left to the exercise. */
-let untouched_instructor_cells_are_not_stored =
+/* The entry of an exercise that was opened and left, and after `edit`. */
+let entry_after = (~edit=[], kind): ExercisesMode.Model.persistent_exercise => {
+  HazelDB.kv_clear();
+  let i = index_of_kind(kind);
+  let _: History.Model.t =
+    run_all(
+      open_in(Exercises) |> instructor_mode(true),
+      [exercise(i)] @ edit @ [exercise_after(i)],
+    );
+  ExercisesMode.Store.load_exercise(
+    ~settings=Language.CoreSettings.on,
+    ExercisesMode.Model.id_of_spec(spec_of(kind)),
+    spec_of(kind),
+    ~instructor_mode=true,
+  );
+};
+
+let entry =
+  testable(
+    ExercisesMode.Model.pp_persistent_exercise,
+    Poly.equal:
+                (
+                  ExercisesMode.Model.persistent_exercise,
+                  ExercisesMode.Model.persistent_exercise
+                ) =>
+                bool,
+  );
+
+/* What only an instructor can edit is in the entry only if it was edited. */
+let entries_hold_only_changes =
   with_clean_store(() => {
-    let spec =
-      List.nth_exn(ExerciseSettings.exercises, index_of_kind(`Code));
+    let students = (e: ExercisesMode.Model.persistent_exercise) =>
+      switch (e) {
+      | PCode(e) => ExercisesMode.Model.PCode(CodeExercise.students_part(e))
+      | PDerivation(e) => PDerivation(DerivationExercise.students_part(e))
+      | PTheorem(_) => e
+      };
+    let untouched = entry_after(`Code);
+    check(entry, "opened and left", students(untouched), untouched);
     switch (
-      ExercisesMode.Model.exercise_of_spec(
-        ~settings=Language.CoreSettings.on,
-        ~instructor_mode=true,
-        spec,
+      entry_after(
+        `Code,
+        ~edit=[
+          Editors(Exercises(Exercise(Instructor(UpdatePrompt(mark))))),
+        ],
       )
-      |> ExercisesMode.Model.persist_exercise
     ) {
-    | PCode({ editors, _ }) =>
+    | PCode(e) as edited =>
+      check(option(string), "the prompt", Some(mark), e.prompt);
       check(
-        bool,
-        "only the cells a student can edit",
-        true,
-        List.for_all(editors, ~f=((pos, _)) =>
-          CodeExercise.is_editable(pos, ~instructor_mode=false)
-        ),
-      )
+        entry,
+        "and just that",
+        students(edited),
+        PCode({
+          ...e,
+          prompt: None,
+        }),
+      );
     | PDerivation(_)
     | PTheorem(_) => fail("not a code exercise")
+    };
+    let untouched = entry_after(`Derivation);
+    check(entry, "a derivation", students(untouched), untouched);
+  });
+
+/* The student answers, then the course staff correct every instructor field.
+   Give the whole corrected records so adding a field requires a case here.
+   Compare the cells by text, independent of cursors and node ids. */
+let corrections_are_seen =
+  with_clean_store(() => {
+    let replace = (cell, text): list(Page.Update.t) => [
+      cell,
+      Globals(ActiveEditor(Select(All))),
+      Globals(ActiveEditor(Paste(text))),
+    ];
+    let reload = (kind, edit, corrected) =>
+      entry_after(kind, ~edit)
+      |> ExercisesMode.Model.unpersist_exercise(
+           ~settings=Language.CoreSettings.on,
+           ~instructor_mode=false,
+           corrected,
+         );
+    let text = (e: Haz3lcore.Editor.t) =>
+      Haz3lcore.PersistentZipper.to_string(e.state.zipper);
+    let code: CodeExercise.transitionary_spec = {
+      id: Exercise.id_of(spec_of(`Code)),
+      title: "New title",
+      module_name: "NewModule",
+      prompt: "New prompt",
+      point_distribution: {
+        test_validation: 3,
+        mutation_testing: 4,
+        impl_grading: 5,
+      },
+      prelude: "1",
+      correct_impl: "2",
+      your_tests: {
+        tests: "3",
+        required: 7,
+        provided: 1,
+      },
+      your_impl: "4",
+      hidden_bugs: [
+        {
+          impl: "5",
+          hint: "New mutant hint",
+        },
+      ],
+      hidden_tests: {
+        tests: "6",
+        hints: ["New hidden test hint"],
+      },
+      syntax_tests: [("New syntax hint", IsTailRecursive("f"))],
+    };
+    let exp = DerivationExercise.zipper_of_code(~root=Exp);
+    let tests: Page.Update.t =
+      MakeActive(Exercises(Code(Cell(YourTestsValidation, MainEditor))));
+    switch (
+      reload(
+        `Code,
+        replace(tests, "myTests") @ replace(answer(`Code), "myCode"),
+        Code(CodeExercise.map(code, exp, exp)),
+      )
+    ) {
+    | Code(e) =>
+      check(
+        testable(CodeExercise.pp_transitionary_spec, Poly.equal),
+        "corrected code exercise with the student's tests and implementation",
+        {
+          ...code,
+          your_tests: {
+            ...code.your_tests,
+            tests: "myTests",
+          },
+          your_impl: "myCode",
+        },
+        CodeExercise.map(e.editors, text, text),
+      )
+    | Derivation(_)
+    | Theorem(_) => fail("not a code exercise")
+    };
+    let derivation: DerivationExercise.transitionary_spec = {
+      id: Exercise.id_of(spec_of(`Derivation)),
+      title: "New derivation",
+      module_name: "NewDerivation",
+      prompt: "New derivation prompt",
+      max_points: 12,
+      prelude: "7",
+      setup: "8",
+      rule_set: AL,
+      trees: [
+        Node(
+          Just({
+            jdmt: "9",
+            starter: None,
+            rule: None,
+          }),
+          [],
+        ),
+      ],
+    };
+    switch (
+      reload(
+        `Derivation,
+        replace(answer(`Derivation), "mySetup"),
+        Derivation(DerivationExercise.transition(derivation)),
+      )
+    ) {
+    | Derivation(e) =>
+      check(
+        testable(DerivationExercise.pp_transitionary_spec, Poly.equal),
+        "corrected derivation with the student's setup",
+        {
+          ...derivation,
+          setup: "mySetup",
+        },
+        DerivationExercise.map(e.editors, text),
+      )
+    | Code(_)
+    | Theorem(_) => fail("not a derivation exercise")
     };
   });
 
@@ -446,7 +602,7 @@ let file_without_documentation = () => {
       ...Test_LivePage.small_export(Off),
       documentation: "",
     }
-    |> Export.yojson_of_all
+    |> Export.to_json
     |> Yojson.Safe.to_string;
   /* Not a color scheme, so the import applies no theme: that needs a
      document, which Node has not. */
@@ -520,7 +676,7 @@ let rejected_import_keeps_history =
         ...Test_LivePage.small_export(Off),
         settings: "(",
       }
-      |> Export.yojson_of_all
+      |> Export.to_json
       |> Yojson.Safe.to_string;
     let before = with_undo_and_redo();
     let alerted = ref(false);
@@ -961,13 +1117,11 @@ module Law = {
     };
   let lesson_text = (m: TutorialMode.Model.t) =>
     Haz3lcore.PersistentZipper.to_string(m.editors.your_impl.state.zipper);
-  let exercise_text = (e: ExercisesMode.Model.persistent_exercise) =>
+  let exercise_text = (e: ExercisesMode.Model.exercise) =>
     switch (e) {
-    | PCode({ editors, _ }) =>
-      List.Assoc.find_exn(editors, CodeExercise.YourImpl, ~equal=Poly.equal).
-        backup_text
-    | PDerivation({ setup, _ }) => setup.backup_text
-    | PTheorem({ lemmas, _ }) => lemmas.editor.zipper.backup_text
+    | Code(m) => Haz3lcore.Editor.Model.to_string(m.editors.your_impl)
+    | Derivation(m) => Haz3lcore.Editor.Model.to_string(m.editors.setup)
+    | Theorem(m) => CellEditor.Model.to_string(m.cells.lemmas)
     };
 
   let load = place =>
@@ -993,6 +1147,11 @@ module Law = {
         spec,
         ~instructor_mode=false,
       )
+      |> ExercisesMode.Model.unpersist_exercise(
+           ~settings,
+           ~instructor_mode=false,
+           spec,
+         )
       |> exercise_text;
     };
 
@@ -1021,8 +1180,7 @@ module Law = {
       )
     | Exercises(m) => (
         Exercise(m.current),
-        ExercisesMode.Model.(get_current(m) |> persist_exercise)
-        |> exercise_text,
+        ExercisesMode.Model.get_current(m) |> exercise_text,
       )
     | Config(_) => fail("the law does not go to Configuration")
     };
@@ -1327,11 +1485,519 @@ module ConversationLaw = {
     );
 };
 
+module ProofCorrections = {
+  open DerivationExercise;
+  module M = DerivationExerciseMode.Model;
+
+  let cases = {
+    open QCheck;
+    let few = cell => list_size(Gen.int_bound(4), cell);
+    pair(few(int_bound(9)), few(option(int_bound(9))));
+  };
+
+  let goal: pos = Trees(0, Value);
+  let premise = (i): pos => Trees(0, Children(i, Value));
+  let cell = text => zipper_of_code(text, ~root=Drv(Exp));
+  let editor = text =>
+    Haz3lcore.Editor.Model.mk(~root=Drv(Exp), cell(text));
+  let put = (pos, text, eds) =>
+    put_main_editor(~selection=pos, eds, editor(text));
+
+  let proof = (blank: transitionary_spec, extra, goal, premises) => {
+    let tree = (jdmt, children): tree(abbr(deduction(string))) =>
+      Node(
+        Just({
+          jdmt,
+          starter: None,
+          rule: None,
+        }),
+        children,
+      );
+    let leaves = List.map(~f=s => tree(s, []));
+    {
+      ...blank,
+      trees: leaves(extra) @ [tree(goal, leaves(premises))],
+    };
+  };
+
+  let write = (eds, edits, added) => {
+    let eds =
+      List.foldi(edits, ~init=eds, ~f=(i, eds, edit) =>
+        switch (edit) {
+        | None => eds
+        | Some(n) => put(premise(i), n == 0 ? "" : Int.to_string(n), eds)
+        }
+      );
+    /* Match the displaced starter exactly whenever there is one. */
+    let eds =
+      add_premise(eds, ~pos=goal, ~index=0) |> put(premise(0), "10");
+    List.foldi(added, ~init=eds, ~f=(i, eds, n) =>
+      add_abbr(eds, ~index=i) |> put(Trees(i, Value), Int.to_string(n))
+    );
+  };
+
+  let reload = (spec, model) => {
+    let work =
+      model
+      |> M.persist_exercise
+      |> students_part
+      |> Saved.sexp_of_t
+      |> Saved.t_of_sexp;
+    M.unpersist_exercise(
+      ~settings=Language.CoreSettings.on,
+      ~instructor_mode=false,
+      work,
+      spec,
+    );
+  };
+
+  let open_proof = spec =>
+    M.of_spec(
+      ~settings=Language.CoreSettings.on,
+      ~instructor_mode=false,
+      spec,
+    );
+
+  let contents = spec =>
+    positioned_editors(spec)
+    |> List.map(~f=((pos, z)) =>
+         (show_pos(pos), Haz3lcore.PersistentZipper.to_string(z))
+       );
+
+  /* A correction follows each untouched premise through insertions and
+     a second save, while new cells and edits keep their written text. */
+  let corrected_proof = ((added, edits)) => {
+    let blank = blank_spec(~title="D", ~module_name="D") |> map(_, _ => "");
+    let premises = base =>
+      List.mapi(edits, ~f=(i, _) => Int.to_string(i + base));
+    let spec = transition(proof(blank, [], "1", premises(10)));
+    let start = open_proof(spec);
+    let work = {
+      ...start,
+      editors: write(start.editors, edits, added),
+    };
+    let current = transition(proof(blank, [], "8", premises(20)));
+    let after = reload(spec, work) |> reload(current);
+    let answers =
+      List.mapi(edits, ~f=(i, edit) =>
+        switch (edit) {
+        | None => Int.to_string(i + 20)
+        | Some(0) => ""
+        | Some(n) => Int.to_string(n)
+        }
+      );
+    let extra = List.map(added, ~f=Int.to_string);
+    let expected = transition(proof(blank, extra, "8", ["10", ...answers]));
+    check(
+      list(pair(string, string)),
+      "corrected_proof",
+      contents(expected),
+      contents(map(after.editors, e => e.state.zipper)),
+    );
+    true;
+  };
+
+  /* Lifting a starter into an abbreviation moves it. Inlining the
+     abbreviation makes a separate copy with the student's current text. */
+  let copied_premise = () => {
+    let blank = blank_spec(~title="D", ~module_name="D") |> map(_, _ => "");
+    let spec = transition(proof(blank, [], "1", ["2"]));
+    let start = open_proof(spec);
+    let editors =
+      start.editors
+      |> pop_premise(~pos=premise(0))
+      |> push_premise(~pos=Trees(1, Children(0, Value)));
+    let after =
+      reload(
+        transition(proof(blank, [], "3", ["4"])),
+        {
+          ...start,
+          editors,
+        },
+      );
+    let expected = transition(proof(blank, ["4"], "3", ["2"]));
+    check(
+      list(pair(string, string)),
+      "copied_premise",
+      contents(expected),
+      contents(map(after.editors, e => e.state.zipper)),
+    );
+  };
+
+  let tests =
+    QuickAndSlow.law(
+      ~quick=4,
+      ~count=200,
+      "corrected_proof",
+      cases,
+      corrected_proof,
+    );
+};
+
+module Corrections = {
+  open Haz3lcore;
+  let cases = {
+    QCheck.Gen.(
+      QCheck.make(
+        ~print=QCheck.Print.pair(QCheck.Print.string, QCheck.Print.bool),
+        pair(
+          map(
+            QCheck_Util.show_core_exp,
+            QCheck_Util.arb_exp(~minimal_idents=false, 4).gen,
+          ),
+          bool,
+        ),
+      )
+    );
+  };
+
+  let text = PersistentZipper.to_string;
+  let editor = Editor.Model.mk(~root=Exp);
+  let saved = exercise =>
+    ExercisesMode.Model.(
+      persist_exercise(exercise)
+      |> sexp_of_persistent_exercise
+      |> Sexplib.Sexp.to_string
+      |> Sexplib.Sexp.of_string
+      |> persistent_exercise_of_sexp
+    );
+  let reopen = (spec, work) =>
+    ExercisesMode.Model.unpersist_exercise(
+      ~settings=Language.CoreSettings.on,
+      ~instructor_mode=false,
+      spec,
+      work,
+    );
+
+  let code_spec = () => {
+    switch (spec_of(`Code)) {
+    | Code(s) => s
+    | Derivation(_)
+    | Theorem(_) => fail("expected code")
+    };
+  };
+  let corrected_code = (spec: CodeExercise.spec) => {
+    let exp = DerivationExercise.zipper_of_code(~root=Exp);
+    {
+      ...spec,
+      your_impl: exp("111"),
+      your_tests: {
+        ...spec.your_tests,
+        tests: exp("222"),
+      },
+      hidden_tests: {
+        ...spec.hidden_tests,
+        tests: exp("333"),
+      },
+      point_distribution: {
+        ...spec.point_distribution,
+        impl_grading: 99,
+      },
+    };
+  };
+
+  let edit_code = (spec, edited, restored, answer) => {
+    open CodeExercise;
+    let start =
+      CodeExerciseMode.Model.of_spec(
+        ~settings=Language.CoreSettings.on,
+        ~instructor_mode=false,
+        spec,
+      );
+    let original = main_editor_of_state(~selection=restored, start.editors);
+    let editors =
+      start.editors
+      |> put_main_editor(~selection=edited, _, editor(answer))
+      |> put_main_editor(~selection=restored, _, editor(answer))
+      |> put_main_editor(
+           ~selection=restored,
+           _,
+           Editor.Model.refresh_ids(original),
+         );
+    saved(
+      Code({
+        ...start,
+        editors,
+      }),
+    );
+  };
+
+  /* Students edit one cell and restore the other to its starting text. */
+  let code = (answer, impl) => {
+    open CodeExercise;
+    let spec = code_spec();
+    let edited = impl ? YourImpl : YourTestsValidation;
+    let restored = impl ? YourTestsValidation : YourImpl;
+    let work = edit_code(spec, edited, restored, answer);
+    let corrected = corrected_code(spec);
+    switch (reopen(Code(corrected), work)) {
+    | Code(m) =>
+      let expected = put_main_editor(~selection=edited, corrected, answer);
+      check(
+        testable(pp_transitionary_spec, Poly.equal),
+        "student edit and current starter, tests and points",
+        map(expected, text, text),
+        map(
+          m.editors,
+          e => text(e.state.zipper),
+          e => text(e.state.zipper),
+        ),
+      );
+    | Derivation(_)
+    | Theorem(_) => fail("expected code")
+    };
+  };
+
+  /* An untouched setup follows the exercise while a written one survives. */
+  let derivation = (answer, edit) => {
+    let spec = DerivationExercise.blank_spec(~title="D", ~module_name="D");
+    let start =
+      DerivationExerciseMode.Model.of_spec(
+        ~settings=Language.CoreSettings.on,
+        ~instructor_mode=false,
+        spec,
+      );
+    let editors =
+      edit
+        ? {
+          ...start.editors,
+          setup: editor(answer),
+        }
+        : start.editors;
+    let work =
+      saved(
+        Derivation({
+          ...start,
+          editors,
+        }),
+      );
+    let setup = DerivationExercise.zipper_of_code("444", ~root=Exp);
+    switch (
+      reopen(
+        Derivation({
+          ...spec,
+          setup,
+        }),
+        work,
+      )
+    ) {
+    | Derivation(m) =>
+      check(
+        string,
+        "setup",
+        text(edit ? answer : setup),
+        text(m.editors.setup.state.zipper),
+      )
+    | Code(_)
+    | Theorem(_) => fail("expected derivation")
+    };
+  };
+
+  /* The lemmas in a theorem exercise follow the same rule. */
+  let theorem = (answer, edit) => {
+    let spec = TheoremExercise.blank_spec(~title="T", ~module_name="T");
+    let start = TheoremExerciseMode.Model.of_spec(spec);
+    let cells =
+      edit
+        ? {
+          ...start.cells,
+          lemmas: CellEditor.Model.mk(editor(answer)),
+        }
+        : start.cells;
+    let work =
+      saved(
+        Theorem({
+          ...start,
+          cells,
+        }),
+      );
+    let lemmas = DerivationExercise.zipper_of_code("555", ~root=Exp);
+    let corrected =
+      Exercise.Theorem({
+        ...spec,
+        lemmas,
+      });
+    let again = reopen(corrected, work) |> saved;
+    switch (reopen(corrected, again)) {
+    | Theorem(m) =>
+      check(
+        string,
+        "lemmas",
+        text(edit ? answer : lemmas),
+        text(m.cells.lemmas.editor.editor.state.zipper),
+      )
+    | Code(_)
+    | Derivation(_) => fail("expected theorem")
+    };
+  };
+
+  let holds = ((source, edit)) => {
+    let answer =
+      PersistentZipper.parse_text(
+        ~source="student answer",
+        "let answer = (" ++ source ++ ") in answer",
+        ~root=Exp,
+      )
+      |> Option.value_exn;
+    code(answer, edit);
+    derivation(answer, edit);
+    theorem(answer, edit);
+    true;
+  };
+  let tests =
+    QuickAndSlow.law(
+      ~quick=3,
+      ~count=50,
+      "only changed answers survive a starter correction",
+      cases,
+      holds,
+    );
+};
+
+/* A readable code prompt from another format must not become an override. */
+let incompatible_entry =
+  with_clean_store(() => {
+    let spec = spec_of(`Code);
+    let id = Exercise.id_of(spec);
+    let key = Store.key_to_string(Exercise(id));
+    let answer = "(PCode ((editors ())(prompt " ++ mark ++ ")))";
+    let load = () =>
+      ExercisesMode.Store.load_exercise(
+        ~settings=Language.CoreSettings.on,
+        id,
+        spec,
+        ~instructor_mode=true,
+      );
+    let original = load();
+    List.iter(
+      [answer, "((format 0)(data " ++ answer ++ "))"],
+      ~f=data => {
+        HazelDB.kv_save(key, data);
+        check(entry, "use the assignment", original, load());
+        check(
+          option(string),
+          "no migration on load",
+          Some(data),
+          HazelDB.kv_get(key),
+        );
+      },
+    );
+  });
+
+let import_unmatched_exercises =
+  with_clean_store(() => {
+    let settings = Language.CoreSettings.on;
+    let proof = Exercise.id_of(spec_of(`Derivation));
+    let code = Exercise.id_of(spec_of(`Code));
+    let unknown = Haz3lcore.Id.mk();
+    let answer =
+      ExercisesMode.Store.load_exercise(
+        ~settings,
+        code,
+        spec_of(`Code),
+        ~instructor_mode=false,
+      );
+    let stored = id => HazelDB.kv_get(Store.key_to_string(Exercise(id)));
+    let warnings = ref([]);
+    let data =
+      ExercisesMode.Store.write_export({
+        cur_exercise: code,
+        exercise_data: [
+          (proof, answer),
+          (unknown, answer),
+          (code, answer),
+        ],
+      });
+    ExercisesMode.Store.import(
+      ~report=message => warnings := [message, ...warnings^],
+      data,
+      ~exercise_specs=ExerciseSettings.exercises,
+      ~settings,
+      ~instructor_mode=false,
+    );
+    let warning = id =>
+      "Could not import exercise " ++ Haz3lcore.Id.to_string(id) ++ ".";
+    check(
+      list(string),
+      "unmatched answers",
+      [warning(proof), warning(unknown)],
+      List.rev(warnings^),
+    );
+    check(option(string), "no replacement proof", None, stored(proof));
+    check(
+      bool,
+      "later answer restored",
+      true,
+      Option.is_some(stored(code)),
+    );
+  });
+
+let import_independent_exercises =
+  with_clean_store(() => {
+    let settings = Language.CoreSettings.on;
+    let spec = spec_of(`Code);
+    let key = Exercise.id_of(spec);
+    let code = Haz3lcore.Id.to_string(key);
+    let proof =
+      Haz3lcore.Id.to_string(Exercise.id_of(spec_of(`Derivation)));
+    let theorem = Haz3lcore.Id.to_string(Exercise.id_of(spec_of(`Theorem)));
+    /* A bad theorem id fails in Id.t_of_sexp, outside Sexplib's own
+       conversion errors. The exercise key itself is valid. */
+    let result = "((stepper ())(theorems ((thm_map ((bad ((stepper_view ((root ((step_kind (MissingStep ())) (next_step ()))))))))))))";
+    let data =
+      Printf.sprintf(
+        "((cur_exercise %s)(exercise_data ((%s (PDerivation ())) (%s (PTheorem ((lemmas_result %s)(theorem %s)))) (%s (PCode ((editors ())(prompt %s)))))))",
+        code,
+        proof,
+        theorem,
+        result,
+        result,
+        code,
+        mark,
+      )
+      |> Sexplib.Sexp.of_string
+      |> ExportFormat.write_sexp(Fn.id)
+      |> Sexplib.Sexp.to_string;
+    let warnings = ref([]);
+    ExercisesMode.Store.import(
+      ~report=message => warnings := [message, ...warnings^],
+      data,
+      ~exercise_specs=ExerciseSettings.exercises,
+      ~settings,
+      ~instructor_mode=true,
+    );
+    let warning = id => "Could not import exercise " ++ id ++ ".";
+    let sorted = List.sort(~compare=String.compare);
+    check(
+      list(string),
+      "one warning for each unreadable exercise",
+      sorted([warning(proof), warning(theorem)]),
+      sorted(warnings^),
+    );
+    switch (
+      ExercisesMode.Store.load_exercise(
+        ~settings,
+        key,
+        spec,
+        ~instructor_mode=true,
+      )
+    ) {
+    | PCode(e) =>
+      check(option(string), "imported prompt", Some(mark), e.prompt)
+    | PDerivation(_)
+    | PTheorem(_) => fail("expected code")
+    };
+  });
+
 let quick = (name, f) => test_case(name, `Quick, f);
 
 let tests = (
   "SaveLeft",
   [
+    quick("skip unknown and mismatched answers", import_unmatched_exercises),
+    quick("import exercises independently", import_independent_exercises),
+    quick("reject incompatible local answers", incompatible_entry),
+    quick("corrections reach existing answers", corrections_are_seen),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
     quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),
     quick("leaving a theorem exercise", leaving_an_exercise(`Theorem)),
@@ -1426,10 +2092,7 @@ let tests = (
       "instructor edits survive student mode",
       instructor_edits_survive_student_mode,
     ),
-    quick(
-      "untouched instructor cells are not stored",
-      untouched_instructor_cells_are_not_stored,
-    ),
+    quick("entries hold only changes", entries_hold_only_changes),
     quick(
       "Import All ends the undo history",
       import_all_ends_the_undo_history,
@@ -1453,6 +2116,9 @@ let tests = (
     quick("leaving a busy conversation", leaving_a_busy_conversation),
     quick("the mode menu shows the mode after undo", mode_menu_follows_undo),
   ]
+  @ [quick("copied premise", ProofCorrections.copied_premise)]
+  @ ProofCorrections.tests
+  @ Corrections.tests
   @ Law.tests
   @ ConversationLaw.tests,
 );

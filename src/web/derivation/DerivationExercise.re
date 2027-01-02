@@ -44,6 +44,13 @@ type abbr('a) = Abbr.p('a);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type abbr_trees('a) = list(tree(abbr('a)));
 
+/* The goal tree follows the last tree of the assignment even if staff
+   add abbreviations. All other starter trees are numbered from the front. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type starter =
+  | GoalTree(Tree.pos)
+  | EarlierTree(int, Tree.pos);
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type p('code) = {
   id: Id.t,
@@ -58,16 +65,15 @@ type p('code) = {
 }
 and deduction('code) = {
   jdmt: 'code,
+  [@sexp.option]
+  starter: option(starter),
   rule: option(Language.RuleImage.t),
 };
 
-let map_jdmt = f =>
-  Abbr.map_just(d =>
-    {
-      ...d,
-      jdmt: f(d.jdmt),
-    }
-  );
+let map_jdmt = (f, d) => {
+  ...d,
+  jdmt: f(d.jdmt),
+};
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type pos =
@@ -100,11 +106,12 @@ let get_trees_pos =
   | _ as pos =>
     failwith("DerivationExercise.get_trees_pos: " ++ show_pos(pos));
 
-/* A fresh empty deduction node (blank conclusion, no selected rule). */
-let blank_deduction = (~pos: pos): abbr(deduction('a)) =>
+/* A fresh deduction has no starter, including when replacing a reference. */
+let blank_deduction = (~rule=None, pos: pos): abbr(deduction('a)) =>
   Abbr.Just({
     jdmt: init(~root=root_of_pos(pos)),
-    rule: None,
+    starter: None,
+    rule,
   });
 
 let add_premise = (m: p('a), ~pos, ~index): p('a) => {
@@ -112,7 +119,7 @@ let add_premise = (m: p('a), ~pos, ~index): p('a) => {
   let trees =
     m.trees
     |> List.nth_exn(_, i)
-    |> Tree.insert(blank_deduction(~pos), index, _, tree_pos)
+    |> Tree.insert(blank_deduction(pos), index, _, tree_pos)
     |> ListUtil.put_nth(i, _, m.trees);
   {
     ...m,
@@ -138,7 +145,7 @@ let del_premise_internal = (m: p('a), ~pos): p('a) => {
 };
 
 let add_abbr = (m: p('a), ~index): p('a) => {
-  let abbr = Tree.empty(blank_deduction(~pos=Trees(0, Value)));
+  let abbr = Tree.empty(blank_deduction(Trees(0, Value)));
   let trees =
     m.trees
     |> List.mapi(~f=i =>
@@ -202,7 +209,15 @@ let push_premise = (m: p('a), ~pos): p('a) => {
   let abbr =
     m.trees
     |> List.nth_exn(_, addr_index)
-    |> Tree.map(map_jdmt(Editor.Model.refresh_ids));
+    |> Tree.map(
+         Abbr.map_just(d =>
+           {
+             ...d,
+             starter: None,
+             jdmt: Editor.Model.refresh_ids(d.jdmt),
+           }
+         ),
+       );
   let trees =
     m.trees |> ListUtil.map_nth(index, Tree.put_nth_node(abbr, _, pos));
   {
@@ -212,22 +227,21 @@ let push_premise = (m: p('a), ~pos): p('a) => {
 };
 
 let switch_rule = (m: p('a), ~pos: pos, ~rule): p('a) => {
-  let root = root_of_pos(pos);
-  let (i, pos) = get_trees_pos(pos);
+  let (i, path) = get_trees_pos(pos);
   let tree = List.nth_exn(m.trees, i);
   let trees =
     tree
-    |> Tree.nth(_, pos)
-    |> Abbr.get_just_opt
-    |> Option.value_map(~default=init(~root), ~f=d => d.jdmt)
+    |> Tree.nth(_, path)
     |> (
-      jdmt =>
+      fun
+      | Abbr.Just(d) =>
         Abbr.Just({
-          jdmt,
+          ...d,
           rule,
         })
+      | Abbr(_) => blank_deduction(~rule, pos)
     )
-    |> Tree.put_nth(_, tree, pos)
+    |> Tree.put_nth(_, tree, path)
     |> ListUtil.put_nth(i, _, m.trees);
   {
     ...m,
@@ -292,11 +306,40 @@ let map = (p: p('a), f: 'a => 'b): p('b) => {
     prelude: p.prelude |> f,
     setup: p.setup |> f,
     rule_set: p.rule_set,
-    trees: p.trees |> List.map(~f=Tree.map(map_jdmt(f))),
+    trees: p.trees |> List.map(~f=Tree.map(Abbr.map_just(map_jdmt(f)))),
   };
 };
 
-let mapi = (p: p('a), f: (pos, 'a) => 'b): p('b) => {
+let map_deductions = (trees: abbr_trees('a), f: (pos, 'a) => 'b) =>
+  List.mapi(trees, ~f=i =>
+    Tree.mapi(pos => Abbr.map_just(f(Trees(i, pos))))
+  );
+
+let is_goal = (~last, i, path: Tree.pos) =>
+  switch (path) {
+  | Value => i == last
+  | Children(_) => false
+  };
+
+/* Assign starter positions only when opening a fresh exercise. Insertions
+   and copies have no starter. Moves and reloads keep the original one. */
+let mapi = (~assign_starters=false, p: p('a), f: (pos, 'a) => 'b): p('b) => {
+  let last = List.length(p.trees) - 1;
+  let deduction = (pos, d) => {
+    let d = map_jdmt(f(pos), d);
+    if (assign_starters) {
+      let (i, path) = get_trees_pos(pos);
+      let starter =
+        is_goal(~last, i, path)
+          ? None : Some(i == last ? GoalTree(path) : EarlierTree(i, path));
+      {
+        ...d,
+        starter,
+      };
+    } else {
+      d;
+    };
+  };
   {
     id: p.id,
     title: p.title,
@@ -306,9 +349,7 @@ let mapi = (p: p('a), f: (pos, 'a) => 'b): p('b) => {
     prelude: p.prelude |> f(Prelude),
     setup: p.setup |> f(Setup),
     rule_set: p.rule_set,
-    trees:
-      p.trees
-      |> List.mapi(~f=i => Tree.mapi(pos => map_jdmt(f(Trees(i, pos))))),
+    trees: map_deductions(p.trees, deduction),
   };
 };
 
@@ -343,7 +384,10 @@ let put_main_editor = (~selection: pos, eds: p('a), editor: 'a): p('a) =>
   | Trees(i, pos) =>
     let trees =
       eds.trees
-      |> ListUtil.map_nth(i, Tree.map_nth(map_jdmt(_ => editor), _, pos));
+      |> ListUtil.map_nth(
+           i,
+           Tree.map_nth(Abbr.map_just(map_jdmt(_ => editor)), _, pos),
+         );
     {
       ...eds,
       trees,
@@ -374,18 +418,8 @@ let editors = (eds: p('a)) =>
     |> List.map(~f=d => d.jdmt)
   );
 
-let editor_positions = eds =>
-  [Prelude, Setup]
-  @ (
-    eds.trees
-    |> List.mapi(~f=i => Tree.mapi(pos => map_jdmt(_ => Trees(i, pos))))
-    |> List.concat_map(~f=Tree.flatten)
-    |> List.filter_map(~f=Abbr.get_just_opt)
-    |> List.map(~f=d => d.jdmt)
-  );
-
 let positioned_editors = state =>
-  List.zip_exn(editor_positions(state), editors(state));
+  mapi(state, (pos, editor) => (pos, editor)) |> editors;
 
 let transition: transitionary_spec => spec =
   mapi(_, pos => zipper_of_code(_, ~root=root_of_pos(pos)));
@@ -582,6 +616,7 @@ let blank_spec = (~title, ~module_name): spec => {
       Tree.empty(
         Abbr.Just({
           jdmt: "",
+          starter: None,
           rule: None,
         }),
       ),
@@ -598,3 +633,182 @@ type persistent_state = p(PersistentZipper.t);
  * example modules. Same shape as the save-state above, so reuse it. */
 let of_persistent: persistent_state => spec =
   mapi(_, pos => PersistentZipper.unpersist(_, ~root=root_of_pos(pos)));
+
+let is_editable =
+    (~instructor_mode, ~scratch_mode=false, ~trees: list('a), pos: pos): bool =>
+  /* In the unified scratch/derivation mode, all positions are freely
+     editable (there is no instructor/student distinction, and no goal
+     conclusion that should be locked). */
+  if (scratch_mode) {
+    true;
+  } else {
+    switch (pos) {
+    | Prelude => instructor_mode
+    | Setup => true
+    | Trees(i, path) =>
+      instructor_mode || !is_goal(~last=List.length(trees) - 1, i, path)
+    };
+  };
+
+/* What is saved of an exercise. What only an instructor can edit is there only
+   if it differs from the exercise's own (PersistentZipper.if_changed): the
+   title and so on, the prelude, and the goal, which is the judgement at the
+   root of the last tree. */
+module Saved = {
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type deduction = {
+    starter: option(starter),
+    [@sexp.option]
+    jdmt: option(PersistentZipper.t),
+    rule: option(Language.RuleImage.t),
+  };
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type t = {
+    [@sexp.option]
+    title: option(string),
+    [@sexp.option]
+    module_name: option(string),
+    [@sexp.option]
+    prompt: option(string),
+    [@sexp.option]
+    prelude: option(PersistentZipper.t),
+    [@sexp.option]
+    setup: option(PersistentZipper.t),
+    [@sexp.option]
+    rule_set: option(Language.RuleImage.rule_set),
+    trees: abbr_trees(deduction),
+  };
+
+  /* Verification looks up references among earlier trees. Validate that
+     invariant while the reader can still reject this answer by ID. */
+  let t_of_sexp = sexp => {
+    let saved = t_of_sexp(sexp);
+    List.iteri(saved.trees, ~f=(i, tree) =>
+      Tree.fold_deep(
+        (node, _) =>
+          switch (node) {
+          | Abbr.Abbr(Some(j)) when j < 0 || j >= i =>
+            Sexplib.Conv.of_sexp_error("Invalid derivation reference", sexp)
+          | Abbr(_)
+          | Just(_) => ()
+          },
+        tree,
+      )
+    );
+    saved;
+  };
+};
+
+let own_cell = (spec: spec, ~trees, pos: pos, starter) =>
+  switch (pos) {
+  | Prelude => Some(spec.prelude)
+  | Setup => Some(spec.setup)
+  | Trees(_) =>
+    /* A submission cannot choose the source of the locked goal. */
+    let starter =
+      is_editable(~instructor_mode=false, ~trees, pos)
+        ? starter : Some(GoalTree(Value));
+    let cell = (tree, path) =>
+      tree
+      |> Option.bind(~f=tree => Tree.nth_opt(tree, path))
+      |> Option.bind(~f=Abbr.get_just_opt)
+      |> Option.map(~f=d => d.jdmt);
+    switch (starter) {
+    | None => None
+    | Some(GoalTree(path)) => cell(List.last(spec.trees), path)
+    | Some(EarlierTree(i, path)) =>
+      i >= 0 && i < List.length(spec.trees) - 1
+        ? cell(List.nth(spec.trees, i), path) : None
+    };
+  };
+
+let persist = (eds: eds, ~spec: spec): Saved.t => {
+  let changed = (part: p('a) => string, original) =>
+    PersistentZipper.if_changed(~equal=String.equal, ~original, part(eds));
+  let cell = (~starter=None, pos, editor: Editor.t) => {
+    let zipper = editor.state.zipper;
+    switch (own_cell(spec, ~trees=eds.trees, pos, starter)) {
+    | None => Some(PersistentZipper.persist(zipper))
+    | Some(original) =>
+      PersistentZipper.persist_changed(
+        ~text_only=is_editable(~instructor_mode=false, ~trees=eds.trees, pos),
+        ~original,
+        zipper,
+      )
+    };
+  };
+  {
+    title: changed(eds => eds.title, spec.title),
+    module_name: changed(eds => eds.module_name, spec.module_name),
+    prompt: changed(eds => eds.prompt, spec.prompt),
+    prelude: cell(Prelude, eds.prelude),
+    setup: cell(Setup, eds.setup),
+    rule_set:
+      PersistentZipper.if_changed(
+        ~equal=Poly.equal,
+        ~original=spec.rule_set,
+        eds.rule_set,
+      ),
+    trees:
+      map_deductions(
+        eds.trees, (pos, { jdmt, rule, starter }: deduction(Editor.t)) =>
+        Saved.{
+          starter,
+          jdmt: cell(~starter, pos, jdmt),
+          rule,
+        }
+      ),
+  };
+};
+
+/* What a student's export holds of saved work: what a student can edit. All
+   else is as the exercise has it. */
+let students_part = (saved: Saved.t): Saved.t => {
+  title: None,
+  module_name: None,
+  prompt: None,
+  prelude: None,
+  setup: saved.setup,
+  rule_set: None,
+  trees:
+    map_deductions(saved.trees, (pos, deduction: Saved.deduction) =>
+      is_editable(~instructor_mode=false, ~trees=saved.trees, pos)
+        ? deduction
+        : {
+          ...deduction,
+          jdmt: None,
+        }
+    ),
+};
+
+let unpersist = (saved: Saved.t, ~spec: spec): spec => {
+  let or_own = (saved, own) => Option.value(saved, ~default=own);
+  let cell = (~starter=None, pos, override) =>
+    switch (override) {
+    | Some(saved) =>
+      PersistentZipper.unpersist(saved, ~root=root_of_pos(pos))
+    | None =>
+      switch (own_cell(spec, ~trees=saved.trees, pos, starter)) {
+      | Some(original) => original
+      | None => zipper_of_code("", ~root=root_of_pos(pos))
+      }
+    };
+  {
+    ...spec,
+    title: or_own(saved.title, spec.title),
+    module_name: or_own(saved.module_name, spec.module_name),
+    prompt: or_own(saved.prompt, spec.prompt),
+    prelude: cell(Prelude, saved.prelude),
+    setup: cell(Setup, saved.setup),
+    rule_set: or_own(saved.rule_set, spec.rule_set),
+    trees:
+      map_deductions(
+        saved.trees, (pos, { jdmt, rule, starter }: Saved.deduction) =>
+        {
+          starter,
+          jdmt: cell(~starter, pos, jdmt),
+          rule,
+        }
+      ),
+  };
+};

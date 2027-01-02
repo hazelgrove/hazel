@@ -162,8 +162,7 @@ let small_export = (mode: Haz3lcore.AutoProbe.t): Export.all => {
           ExercisesMode.StoreExerciseKey.load(),
         exercise_data: [],
       }
-      |> ExercisesMode.Store.sexp_of_exercise_export
-      |> Sexplib.Sexp.to_string,
+      |> ExercisesMode.Store.write_export,
     tutorial:
       {
         TutorialsMode.Model.cur_exercise:
@@ -178,7 +177,7 @@ let small_export = (mode: Haz3lcore.AutoProbe.t): Export.all => {
   all;
 };
 let export = mode =>
-  small_export(mode) |> Export.yojson_of_all |> Yojson.Safe.to_string;
+  small_export(mode) |> Export.to_json |> Yojson.Safe.to_string;
 let export_off = lazy(export(Off));
 let export_all = lazy(export(All));
 let export_of = (mode: Haz3lcore.AutoProbe.t): string =>
