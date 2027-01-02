@@ -580,18 +580,72 @@ let add_shared =
   place(0);
 };
 
-let read_share = () =>
-  Option.bind(JsUtil.QueryParams.get_param("share"), ~f=data
-    /* A link cut short in the middle of an escape cannot be decoded. */
-    =>
-      Option.try_with(() => StringUtil.decompress(data))
-      |> Option.map(~f=text => {
-           let name =
-             JsUtil.QueryParams.get_param("name")
-             |> Option.value(~default="Unknown Share");
-           (name, text);
-         })
-    );
+type share_link =
+  | No_link
+  | Incomplete
+  | Program({
+      name: string,
+      text: string,
+    });
+
+let share_fields = ["n", "name", "share"];
+
+/* UTF-8 byte length of the program comes first so cutting the end of the
+   URL cannot remove `n` before `share`. */
+let write_share = (~name: string, ~text: string): string =>
+  Js_of_ocaml.Url.encode_arguments([
+    ("n", Int.to_string(String.length(text))),
+    ("name", name),
+    ("share", StringUtil.compress(text)),
+  ]);
+
+let decode_share = (encoded: string): option(string) =>
+  /* Query decoding can leave a partial UTF-8 sequence. Converting it to
+     JavaScript would silently substitute a three-byte replacement character. */
+  Stdlib.String.is_valid_utf_8(encoded)
+    ? Option.try_with(() => StringUtil.decompress(encoded)) : None;
+
+let read_share_query = (query: string): share_link => {
+  let entries = JsUtil.QueryParams.parse(query);
+  let lookup = key => List.Assoc.find(entries, ~equal=String.equal, key);
+  let name = () =>
+    switch (lookup("name")) {
+    | Some(Some(name)) when Stdlib.String.is_valid_utf_8(name) => name
+    /* IndexedDB would replace invalid bytes after the name collision check. */
+    | Some(Some(_))
+    | Some(None)
+    | None => "Unknown Share"
+    };
+  switch (lookup("n"), lookup("share")) {
+  | (None, None) => No_link
+  | (Some(Some(expected)), Some(Some(encoded))) =>
+    switch (decode_share(encoded)) {
+    | Some(text)
+        when String.equal(expected, Int.to_string(String.length(text))) =>
+      Program({
+        name: name(),
+        text,
+      })
+    | Some(_)
+    | None => Incomplete
+    }
+  | (None, Some(Some(encoded))) =>
+    switch (decode_share(encoded)) {
+    | Some(text) =>
+      Program({
+        name: name(),
+        text,
+      })
+    | None => Incomplete
+    }
+  | (Some(None), None | Some(None | Some(_)))
+  | (Some(Some(_)), None | Some(None))
+  | (None, Some(None)) => Incomplete
+  };
+};
+
+let read_share = (): share_link =>
+  read_share_query(JsUtil.QueryParams.query());
 
 module Update = {
   open Updated;
@@ -632,28 +686,25 @@ module Update = {
     };
   };
 
-  /* What Share does to the URL's query params for a slide, in order; `None`
-     removes one. A derivation slide has no shareable text, so it removes
-     both, lest an earlier slide's link be copied as this one's. */
-  let share_params =
-      (scratchpad: Scratchpad.t): list((string, option(string))) =>
+  /* What Share writes to the URL query for a slide: `None` removes the share
+     fields, lest an earlier slide's link be copied as a derivation slide's. */
+  let share_query = (scratchpad: Scratchpad.t): option(string) =>
     switch (scratchpad.kind) {
-    | Code({ editor, _ }) => [
-        ("name", Some(scratchpad.name)),
-        (
-          "share",
-          Some(editor |> CellEditor.Model.to_string |> StringUtil.compress),
+    | Code({ editor, _ }) =>
+      Some(
+        write_share(
+          ~name=scratchpad.name,
+          ~text=CellEditor.Model.to_string(editor),
         ),
-      ]
-    | Drv(_) => [("name", None), ("share", None)]
+      )
+    | Drv(_) => None
     };
 
   let encode_scratch_slide = (model: Model.t): unit =>
-    List.nth_exn(model.scratchpads, model.current)
-    |> share_params
-    |> List.iter(~f=((name, value)) =>
-         JsUtil.QueryParams.set_param(name, value)
-       );
+    JsUtil.QueryParams.push_params(
+      ~remove=share_fields,
+      ~prepend=share_query(List.nth_exn(model.scratchpads, model.current)),
+    );
 
   let key_prefix = (~is_documentation) =>
     is_documentation ? "doc" : "scratch";

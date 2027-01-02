@@ -113,10 +113,12 @@ let watch_font:
 /** Runs `f` when the page is hidden or unloaded (tab switch, close, reload). */
 let on_page_leave: (unit => unit) => unit;
 module QueryParams: {
-  let get_param: string => option(string);
+  let query: unit => string;
+  /* Splits raw `&`-separated query entries, keeping bare flags as `None`. */
+  let parse: string => list((string, option(string)));
   let remove_params: list(string) => unit;
-  /* `None` removes the param */
-  let set_param: (string, option(string)) => unit;
+  /* Removes `remove` and prepends `prepend`, keeping other fields untouched. */
+  let push_params: (~remove: list(string), ~prepend: option(string)) => unit;
 };
 let navigate_probes:
   (
