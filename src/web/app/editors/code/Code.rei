@@ -9,6 +9,7 @@ type extras = {
 };
 let view:
   (
+    ~fold: Haz3lcore.Base.projector => Virtual_dom.Vdom.Node.t=?,
     ~classes: Util.Id.t => list(string)=?,
     ~extras: Util.Id.t => option(extras)=?,
     ~measured: Haz3lcore.Measured.t,

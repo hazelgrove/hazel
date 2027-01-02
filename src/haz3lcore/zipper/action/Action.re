@@ -73,6 +73,7 @@ type chooser =
 type project =
   | SampleFocus(sample_focus)
   | SetIndicated(chooser) /* Project syntax at caret */
+  | Unfold(list(Util.Id.t)) /* From the outermost preview to the clicked fold */
   | RemoveIndicated /* Remove projector at caret */
   | NewlineInString /* Convert a string to an editable text projector */
   | JoinTextLines(int, int, int, Direction.t) /* Projector index, UTF-16 selection, deletion direction */
@@ -246,6 +247,7 @@ let is_edit: t => bool =
     | SetIndicated(_)
     | NewlineInString
     | JoinTextLines(_)
+    | Unfold(_)
     | RemoveIndicated => true
     | SetModel(_)
     /* SetModel isn't an edit: CachedSyntax detects shape-affecting model
@@ -287,6 +289,7 @@ let is_historic: t => bool =
     | SetIndicated(_)
     | NewlineInString
     | JoinTextLines(_)
+    | Unfold(_)
     | RemoveIndicated => true
     | Focus(_)
     | SampleFocus(_)
@@ -332,6 +335,7 @@ let should_animate: t => bool =
     | SetIndicated(_)
     | NewlineInString
     | JoinTextLines(_)
+    | Unfold(_)
     | RemoveIndicated
     | Focus(_)
     | SampleFocus(_)

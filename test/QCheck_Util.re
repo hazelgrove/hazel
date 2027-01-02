@@ -679,7 +679,7 @@ let fuzz_whitespace = (choices: array(int), s: string): string => {
    out a part (`if`, `case`, `&&`). With `stuck` also what never gets a value:
    holes, unbound names, divisions by zero and a cast that fails. Every
    expression is an Int. */
-let gen_program = (~stuck: bool): Gen.t(string) => {
+let gen_program_sized = (~stuck: bool, size: Gen.t(int)): Gen.t(string) => {
   let sp = Printf.sprintf;
   rs => {
     let names = ref(0);
@@ -759,6 +759,9 @@ let gen_program = (~stuck: bool): Gen.t(string) => {
             (2, module_),
           ]);
     };
-    exp([], Gen.int_range(4, 12, rs));
+    exp([], size(rs));
   };
 };
+
+let gen_program = (~stuck) =>
+  gen_program_sized(~stuck, Gen.int_range(4, 12));

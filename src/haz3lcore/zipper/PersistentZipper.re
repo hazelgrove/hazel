@@ -6,6 +6,32 @@ type t = {
   backup_text: string,
 };
 
+/* The zipper includes opaque projector models. Check its format before
+   decoding any of them, outside the recovery path for damaged zippers.
+   Version 2 stores only the label of a fold. */
+[@deriving (sexp, yojson)]
+type wire = (int, t);
+
+let version = 2;
+let unsupported =
+  "Unsupported Hazel program format. Expected version "
+  ++ string_of_int(version);
+let check_version = ((v, saved)) =>
+  if (v == version) {
+    saved;
+  } else {
+    failwith(unsupported);
+  };
+
+let sexp_of_t = saved => sexp_of_wire((version, saved));
+let t_of_sexp = sexp =>
+  switch (sexp) {
+  | Sexplib.Sexp.List([Atom(_), _]) => check_version(wire_of_sexp(sexp))
+  | _ => failwith(unsupported)
+  };
+let yojson_of_t = saved => yojson_of_wire((version, saved));
+let t_of_yojson = json => check_version(wire_of_yojson(json));
+
 /* Lossless: holes print as markers, `¿` for an operand hole and `⧖` for
    an operator hole (MarkerParse turns them back into Grout on read), so
    crash-recovery text and share links keep hole positions. */
@@ -187,9 +213,7 @@ let unpersist = (persisted: t, ~root) =>
     /* Exceptions are an open type, and whichever one decoding raises, the
        backup text is what there is left to load. */
     | _ =>
-      prerr_endline(
-        "Warning: using backup text! Serialization may be for an older version of Hazel.",
-      );
+      prerr_endline("Warning: damaged zipper, using backup text.");
       from_backup_text(persisted.backup_text, ~root);
     };
   };

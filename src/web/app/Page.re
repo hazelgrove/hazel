@@ -401,7 +401,10 @@ module Update = {
           ~tutorial_lessons=TutorialSettings.lessons,
         )
       ) {
-      | exception (Settings.Store.Unsupported_format(message)) =>
+      | exception (
+                    Settings.Store.Unsupported_format(message) |
+                    Export.Unsupported_format(message)
+                  ) =>
         Dom_html.window##alert(Js.string(message));
         return_quiet(model);
       | () =>
@@ -1206,10 +1209,13 @@ module View = {
       ~overrides=model.globals.settings.shortcut_overrides,
       cursor.contextual_actions,
     );
-    div(
-      ~attrs=[Attr.id("page"), ...handlers(~inject, model)],
-      [FontSpecimen.view]
-      @ main_view(~log_model, ~get_log_and, ~cursor, ~inject, model),
-    );
+    let page =
+      div(
+        ~attrs=[Attr.id("page"), ...handlers(~inject, model)],
+        [FontSpecimen.view]
+        @ main_view(~log_model, ~get_log_and, ~cursor, ~inject, model),
+      );
+    Haz3lcore.FoldProj.Preview.finish_frame();
+    page;
   };
 };

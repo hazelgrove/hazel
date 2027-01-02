@@ -120,6 +120,7 @@ let is_implicit_quantifier_tile =
 
 let view =
     (
+      ~fold=?,
       ~classes=no_classes,
       ~extras=no_extras,
       ~measured: Measured.t,
@@ -229,10 +230,14 @@ let view =
        would render as invisible whitespace. Show the standard fold glyph. */
     switch (pr.kind) {
     | ProjectorCore.Kind.Fold when Id.Map.is_empty(shape_map) =>
-      span(
-        ~attrs=[Attr.classes(["token", "fold-projector", "mono"])],
-        [text({|⋱|})],
-      )
+      switch (fold) {
+      | Some(view) => view(pr)
+      | None =>
+        span(
+          ~attrs=[Attr.classes(["token", "fold-projector", "mono"])],
+          [text({|⋱|})],
+        )
+      }
     | _ =>
       let indent = measure_of(Projector(pr)).last.col;
       let size = DeferredLinebreaks.of_projector(pr, shape_map);

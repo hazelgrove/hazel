@@ -5,10 +5,9 @@
   font-family: var(--code-font);
 }
 
-/* FoldProj renders the preview on expansion or reveals it by checkbox.
-   Keep the open fold under the pointer above other open folds, even with
+/* Keep the open fold under the pointer above other open folds, even with
    the generic projector hover rule later in proj-base.css. */
-.projector.fold:has(> div > .hover-view:not(.collapsed), > label > .fold-toggle-checkbox:checked) {
+.projector.fold:has(> div > .hover-view) {
   z-index: calc(var(--projector-overlay-z) - 1);
 
   &:hover {
@@ -16,8 +15,19 @@
   }
 }
 
-.result .projector.fold {
-  cursor: default;
+.projector.fold > div {
+  width: 100%;
+  text-align: center;
+}
+
+.projector.fold .nested-fold {
+  position: relative;
+  color: var(--text-inverse);
+  background: var(--fold-accent);
+}
+
+.projector.fold .fold-label:has(+ .hover-view) {
+  visibility: hidden;
 }
 
 .projector.fold > svg {
@@ -46,75 +56,22 @@
 }
 
 .projector.fold .hover-view {
-  transition: all 0.1s ease-out;
   position: absolute;
   display: block;
+  text-align: left;
   left: 10px;
-  top: 0px;
-  filter: drop-shadow(-5px 0px 0px var(--fold-accent))
-    drop-shadow(5px 5px 5px var(--SHADOW));
-  transform-origin: top left;
-}
-
-.projector.fold .hover-view {
-  animation: shadowSlideIn 0.15s ease-in;
-}
-
-.projector.fold .hover-view.collapsed {
-  display: none;
-}
-
-/* Always render mode: CSS-only toggle using checkbox hack */
-.projector.fold .fold-always-render {
-  cursor: pointer;
-  font-family: var(--code-font);
-}
-
-.projector.fold .fold-toggle-checkbox {
-  display: none !important;
-}
-
-/* Hide hover-view by default in always-render mode */
-.projector.fold .fold-always-render .hover-view.always-render {
-  display: none;
-}
-
-/* Show hover-view when checkbox is checked */
-.projector.fold .fold-toggle-checkbox:checked ~ .hover-view.always-render {
-  display: block;
-}
-
-/* Ensure animations work in always-render mode */
-.projector.fold .fold-always-render .hover-view.always-render {
-  transition: all 0.1s ease-out;
-  position: absolute;
-  left: 10px;
-  top: 0px;
+  top: 0;
   filter: drop-shadow(-5px 0px 0px var(--fold-accent))
     drop-shadow(5px 5px 5px var(--SHADOW));
   transform-origin: top left;
   animation: shadowSlideIn 0.15s ease-in;
-}
-
-/* Hover effects for always-render mode */
-.projector.fold .fold-always-render:hover .hover-view.always-render,
-.projector.fold div:hover .hover-view {
-  left: 9px;
-  filter: drop-shadow(-4px 0px 0px var(--fold-accent))
-    drop-shadow(5px 5px 5px var(--SHADOW));
 }
 
 @keyframes shadowSlideIn {
   from {
-    left: 0;
-    filter: drop-shadow(0px 0px 0px var(--fold-accent))
-      drop-shadow(5px 5px 5px var(--SHADOW));
     transform: scale(0);
   }
   to {
-    left: 10px;
-    filter: drop-shadow(-5px 0px 0px var(--fold-accent))
-      drop-shadow(5px 5px 5px var(--SHADOW));
     transform: scale(1);
   }
 }
@@ -160,15 +117,15 @@
   filter: brightness(1.2);
 }
 
-.projector.fold div:hover + svg,
-.projector.fold div:has(.hover-view) + svg {
+.projector.fold:hover > svg,
+.projector.fold:has(> div > .hover-view) > svg {
   fill: var(--fold-accent) !important;
   stroke-width: 1px;
   stroke: var(--fold-accent);
 }
 
-.projector.fold div:hover,
-.projector.fold div:has(.hover-view) {
+.projector.fold:hover > div,
+.projector.fold .hover-view {
   color: var(--text-inverse);
 }
 

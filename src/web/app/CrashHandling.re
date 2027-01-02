@@ -142,6 +142,9 @@ module Update = {
           t |> Haz3lcore.Action.Failure.message,
         );
         model |> Updated.return_quiet;
+      | Export.Unsupported_format(message) =>
+        Js_of_ocaml.Dom_html.window##alert(Js_of_ocaml.Js.string(message));
+        model |> Updated.return_quiet;
       | Updated.InvalidAction =>
         print_endline("cannot perform action");
         model |> Updated.return_quiet;

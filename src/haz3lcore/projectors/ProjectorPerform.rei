@@ -40,6 +40,7 @@ let model_at:
 /* What this and the functions below leave is not settled (Settle). */
 let go:
   (
+    ~settle: (~was: Zipper.t, Zipper.t, ~root: Sort.t) => Zipper.t,
     TermData.t,
     Action.project,
     Zipper.t,

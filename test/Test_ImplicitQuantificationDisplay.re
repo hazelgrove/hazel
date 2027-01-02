@@ -199,9 +199,9 @@ let render_eval_result =
 };
 
 let stepper_of =
-    (~show_implicit_quantifiers: bool, code: string)
+    (~show_fn_bodies=false, ~show_implicit_quantifiers: bool, code: string)
     : (Web.Globals.t, SemanticCtx.t, Web.StepperView.Model.t) => {
-  let globals = mk_globals(~show_implicit_quantifiers, ());
+  let globals = mk_globals(~show_fn_bodies, ~show_implicit_quantifiers, ());
   let st = cached_statics_of(code);
   let ctx =
     SemanticCtx.of_ctx_and_env(Builtins.ctx_init(None), Builtins.env_init);
@@ -228,8 +228,13 @@ let render_stepper_model =
   Virtual_dom.Vdom.Node.div(nodes) |> H.unsafe_convert_exn;
 };
 
-let render_stepper = (~show_implicit_quantifiers: bool, code: string): H.t => {
-  let (globals, _, stepper) = stepper_of(~show_implicit_quantifiers, code);
+/* A closed fold now draws only its name. Show bodies when checking
+   the spans inside them, even with implicit quantification hidden. */
+let render_stepper =
+    (~show_fn_bodies=true, ~show_implicit_quantifiers: bool, code: string)
+    : H.t => {
+  let (globals, _, stepper) =
+    stepper_of(~show_fn_bodies, ~show_implicit_quantifiers, code);
   render_stepper_model(~globals, stepper);
 };
 
@@ -1651,6 +1656,7 @@ let g : b -> a -> ? = f in g|},
           String.is_substring(
             H.inner_text(
               render_stepper(
+                ~show_fn_bodies=false,
                 ~show_implicit_quantifiers=false,
                 define("fun x -> x"),
               ),

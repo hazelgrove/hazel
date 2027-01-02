@@ -518,6 +518,7 @@ let tests = (
           FocusEffect.scheduled := None;
           let res =
             ProjectorPerform.go(
+              ~settle=(~was, z, ~root) => Settle.go(~was, z, ~root),
               syntax.term_data,
               Focus(0, TextArea, Some(d)),
               projected,

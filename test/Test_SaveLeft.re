@@ -515,33 +515,45 @@ let import_all_ends_the_undo_history =
 let rejected_import_keeps_history =
   with_clean_store(() => {
     module Js = Js_of_ocaml.Js;
-    let file =
+    let bad_settings =
       {
         ...Test_LivePage.small_export(Off),
         settings: "(",
       }
       |> Export.yojson_of_all
       |> Yojson.Safe.to_string;
+    let old_version =
+      switch (Export.yojson_of_all(Test_LivePage.small_export(Off))) {
+      | `Assoc(fields) =>
+        `Assoc(List.Assoc.remove(fields, "version", ~equal=String.equal))
+        |> Yojson.Safe.to_string
+      | _ => fail("expected a JSON object")
+      };
     let before = with_undo_and_redo();
-    let alerted = ref(false);
-    let alert = Js.wrap_callback(_ => alerted := true);
-    let after =
-      FakePage.with_props(
-        FakePage.window, [("alert", Js.Unsafe.inject(alert))], () =>
-        run(before, Globals(FinishImportAll(Some(file))))
-      );
-    check(bool, "rejection alert", true, alerted^);
-    check(
-      bool,
-      "undo preserved",
-      true,
-      phys_equal(before.undo_stack, after.undo_stack),
-    );
-    check(
-      bool,
-      "redo preserved",
-      true,
-      phys_equal(before.redo_stack, after.redo_stack),
+    List.iter(
+      [bad_settings, old_version],
+      ~f=file => {
+        let alerted = ref(false);
+        let alert = Js.wrap_callback(_ => alerted := true);
+        let after =
+          FakePage.with_props(
+            FakePage.window, [("alert", Js.Unsafe.inject(alert))], () =>
+            run(before, Globals(FinishImportAll(Some(file))))
+          );
+        check(bool, "rejection alert", true, alerted^);
+        check(
+          bool,
+          "undo preserved",
+          true,
+          phys_equal(before.undo_stack, after.undo_stack),
+        );
+        check(
+          bool,
+          "redo preserved",
+          true,
+          phys_equal(before.redo_stack, after.redo_stack),
+        );
+      },
     );
   });
 

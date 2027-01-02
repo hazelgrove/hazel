@@ -94,6 +94,57 @@ let update_piece =
   | x => [x]
   };
 
+let restore_refractor = (pr: Base.projector, underlying_seg, z) =>
+  switch (seg_root_id(underlying_seg)) {
+  | Some(term_id) => migrate_refractor(pr.id, term_id, z)
+  | None => z
+  };
+
+/* A preview has no editor of its own. Descend through its storage
+   parentheses, settling each edited child before putting it back.
+   The visible caret stays at the start of the outermost piece. */
+let rec unfold = (~settle, path, z: Zipper.t): option(Zipper.t) => {
+  let* id = List.hd(path);
+  let inside = List.tl_exn(path);
+  let* z = Move.jump_to_side_of_id(Left, z, id);
+  let* z = Zipper.select(Right, z);
+  switch (z.selection.content) {
+  | [Projector({ kind: Fold, _ } as pr)] when Id.equal(pr.id, id) =>
+    switch (inside) {
+    | [] =>
+      let seg = Piece.unparenthesize(pr.syntax);
+      Some(
+        Zipper.replace_selected(Left, seg, restore_refractor(pr, seg, z)),
+      );
+    | _ =>
+      let was = {
+        ...Zipper.unzip([pr.syntax]),
+        refractors: z.refractors,
+      };
+      let* child = unfold(~settle, inside, was);
+      let child = settle(~was, child, ~root=fst(Piece.sort(pr.syntax)));
+      switch (Zipper.zip(child)) {
+      | [syntax] =>
+        Some(
+          replace_with(
+            Projector({
+              ...pr,
+              syntax,
+            }),
+            Left,
+            {
+              ...z,
+              refractors: child.refractors,
+            },
+          ),
+        )
+      | _ => None
+      };
+    }
+  | _ => None
+  };
+};
+
 /* Changes only what is inside a projector, its model or its syntax. Nothing
  * around it looks there, so nothing is put together or taken apart. */
 let update =
@@ -272,6 +323,7 @@ let model_at =
 
 let go =
     (
+      ~settle,
       term_data: TermData.t,
       a: Action.project,
       z: Zipper.t,
@@ -317,11 +369,7 @@ let go =
       /* Remove projector: restore original syntax */
       let restore_syntax = pr.syntax;
       let underlying_seg = Piece.unparenthesize(restore_syntax);
-      let z =
-        switch (seg_root_id(underlying_seg)) {
-        | Some(term_id) => migrate_refractor(pr.id, term_id, z)
-        | None => z
-        };
+      let z = restore_refractor(pr, underlying_seg, z);
       Some(remove(restore_syntax, focus, z));
     | [Projector(pr)] =>
       /* Switch projector kind: migrate refractor to new projector */
@@ -354,11 +402,7 @@ let go =
     | [Projector(pr)] =>
       let restore_syntax = pr.syntax;
       let underlying_seg = Piece.unparenthesize(restore_syntax);
-      let z =
-        switch (seg_root_id(underlying_seg)) {
-        | Some(term_id) => migrate_refractor(pr.id, term_id, z)
-        | None => z
-        };
+      let z = restore_refractor(pr, underlying_seg, z);
       Some(remove(restore_syntax, focus, z));
     | _ => None
     };
@@ -397,6 +441,11 @@ let go =
     ) {
     | [hd, ..._] => Ok(hd)
     | [] => Error(Cant_project)
+    }
+  | Unfold(path) =>
+    switch (unfold(~settle, path, z)) {
+    | Some(z) => Ok(z)
+    | None => Error(Cant_project)
     }
   | RemoveIndicated =>
     switch (remove_indicated(z)) {
@@ -643,11 +692,7 @@ let try_toggle_syntax_projector =
     switch (z.selection.content) {
     | [Projector(pr)] when ProjectorCore.Kind.equal(pr.kind, kind) =>
       let underlying_seg = Piece.unparenthesize(pr.syntax);
-      let z =
-        switch (seg_root_id(underlying_seg)) {
-        | Some(term_id) => migrate_refractor(pr.id, term_id, z)
-        | None => z
-        };
+      let z = restore_refractor(pr, underlying_seg, z);
       Some(remove(pr.syntax, focus, z));
     | [Projector(pr)] =>
       let* piece = init(kind, Piece.unparenthesize(pr.syntax), ~elaborated);
@@ -677,11 +722,7 @@ let try_remove_syntax_projector =
     switch (z.selection.content) {
     | [Projector(pr)] =>
       let underlying_seg = Piece.unparenthesize(pr.syntax);
-      let z =
-        switch (seg_root_id(underlying_seg)) {
-        | Some(term_id) => migrate_refractor(pr.id, term_id, z)
-        | None => z
-        };
+      let z = restore_refractor(pr, underlying_seg, z);
       Some(remove(pr.syntax, focus, z));
     | _ => None
     }

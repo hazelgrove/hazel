@@ -594,6 +594,7 @@ let act =
     |> Result.map(~f=edited)
   | Project(a) =>
     ProjectorPerform.go(
+      ~settle=(~was, z, ~root) => Settle.go(~was, z, ~root),
       syntax.term_data,
       a,
       z,

@@ -161,28 +161,22 @@ module Persist = {
     HazelDB.kv_save(key, serialized);
   };
 
-  /* Load a slide blob. Tries the new schema first; on parse failure,
-     falls back to legacy CellEditor-only blobs and wraps them as a Code kind. */
   let load_slide_kind =
       (prefix: string, name: string): option(Scratchpad.kind_persistent) =>
     switch (HazelDB.kv_get(slide_key(prefix, name))) {
     | None => None
     | Some(data) =>
-      let sexp = Sexplib.Sexp.of_string(data);
-      switch (Scratchpad.kind_persistent_of_sexp(sexp)) {
-      | k => Some(k)
-      | exception _ =>
-        switch (CellEditor.Model.persistent_of_sexp(sexp)) {
-        | e =>
-          Some(
-            Scratchpad.CodePersist({
-              editor: Some(e),
-              agent: Agent.Persistent.persist(Agent.Utils.init()),
-            }),
-          )
-        | exception _ => None
-        }
-      };
+      try(
+        Some(
+          Scratchpad.kind_persistent_of_sexp(Sexplib.Sexp.of_string(data)),
+        )
+      ) {
+      | exn =>
+        prerr_endline(
+          "Cannot load slide " ++ name ++ ": " ++ Exn.to_string(exn),
+        );
+        None;
+      }
     };
 
   let save_agent =
@@ -512,7 +506,8 @@ module Persist = {
         scratchpads,
       );
     }) {
-    | _ => print_endline("ScratchMode.Persist.import_all: error")
+    | exn =>
+      prerr_endline("Cannot import scratchpads: " ++ Exn.to_string(exn))
     };
 };
 
@@ -991,31 +986,42 @@ module Update = {
         let scratchpad = List.nth_exn(model.scratchpads, model.current);
         switch (scratchpad.kind) {
         | Code({ agent, _ }) =>
-          let new_data =
+          switch (
             data
             |> Sexplib.Sexp.of_string
             |> CellEditor.Model.persistent_of_sexp
-            |> CellEditor.Model.unpersist(~settings=settings.core);
-          WorkerClient.cancel();
-
-          let scratchpads =
-            ListUtil.put_nth(
-              model.current,
-              {
-                ...scratchpad,
-                kind:
-                  Code({
-                    editor: new_data,
-                    agent,
-                  }),
-              },
-              model.scratchpads,
+          ) {
+          | exception exn =>
+            Js_of_ocaml.Dom_html.window##alert(
+              Js_of_ocaml.Js.string(
+                "Cannot import scratchpad: " ++ Exn.to_string(exn),
+              ),
             );
-          {
-            ...model,
-            scratchpads,
+            model |> return_quiet;
+          | saved =>
+            let new_data =
+              CellEditor.Model.unpersist(~settings=settings.core, saved);
+            WorkerClient.cancel();
+
+            let scratchpads =
+              ListUtil.put_nth(
+                model.current,
+                {
+                  ...scratchpad,
+                  kind:
+                    Code({
+                      editor: new_data,
+                      agent,
+                    }),
+                },
+                model.scratchpads,
+              );
+            {
+              ...model,
+              scratchpads,
+            }
+            |> Updated.return;
           }
-          |> Updated.return;
         | Drv(_) => model |> return_quiet
         };
       };

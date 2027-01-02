@@ -63,6 +63,7 @@ module Local = {
         | Some(z') =>
           switch (
             ProjectorPerform.go(
+              ~settle=(~was, z, ~root) => Settle.go(~was, z, ~root),
               CachedSyntax.init(z').term_data,
               SetIndicated(Specific(Fold)),
               z',

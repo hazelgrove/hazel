@@ -8,21 +8,37 @@ type all = {
   tutorial: string,
   exercise: string,
   documentation: string,
-  /* absent from exports that predate it */
-  [@default ""]
   configuration: string,
   log: string,
 };
-
-// fallback for saved state prior to release of lang doc in 490F22
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type all_public = {
-  settings: string,
-  scratch: string,
-  exercise: string,
-  tutorial: string,
-  log: string,
-};
+exception Unsupported_format(string);
+/* Check the whole file before importing any section. The command-line
+   grader reads this same envelope. */
+let version = Haz3lcore.PersistentZipper.version;
+let yojson_of_all = all =>
+  switch (yojson_of_all(all)) {
+  | `Assoc(fields) => `Assoc([("version", `Int(version)), ...fields])
+  | _ => assert(false)
+  };
+let all_of_yojson = json =>
+  switch (json) {
+  | `Assoc(fields)
+      when
+        Poly.equal(
+          List.Assoc.find(fields, "version", ~equal=String.equal),
+          Some(`Int(version)),
+        ) =>
+    all_of_yojson(
+      `Assoc(List.Assoc.remove(fields, "version", ~equal=String.equal)),
+    )
+  | _ =>
+    raise(
+      Unsupported_format(
+        "Unsupported Hazel export. Expected version "
+        ++ string_of_int(version),
+      ),
+    )
+  };
 
 let mk_all = (~core_settings, ~instructor_mode, ~log) => {
   let settings = Settings.Store.export();
@@ -65,20 +81,7 @@ let export_all = (~settings, ~instructor_mode, ~log) => {
 };
 
 let parse_all = (data: string): all =>
-  try(data |> Yojson.Safe.from_string |> all_of_yojson) {
-  | _ =>
-    let all_public = data |> Yojson.Safe.from_string |> all_public_of_yojson;
-    {
-      settings: all_public.settings,
-      scratch: all_public.scratch,
-      documentation: "",
-      configuration: "",
-      exercise: all_public.exercise,
-      tutorial: all_public.tutorial,
-      log: all_public.log,
-      explainThisModel: "",
-    };
-  };
+  data |> Yojson.Safe.from_string |> all_of_yojson;
 
 let import_all =
     (~import_log: string => unit, data, ~exercise_specs, ~tutorial_lessons) => {

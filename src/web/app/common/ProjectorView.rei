@@ -52,9 +52,10 @@ module Model: {
     ) =>
     list(projector_data);
 };
-/* A segment as plain code, with no projectors or probes. */
+/* A segment as plain code, with an optional renderer for folds. */
 let simple_code:
   (
+    ~fold: Haz3lcore.Base.projector => Virtual_dom.Vdom.Node.t=?,
     ~core_settings: Language.CoreSettings.t=?,
     ~background: bool=?,
     ~bare: bool=?,
