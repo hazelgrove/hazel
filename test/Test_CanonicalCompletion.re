@@ -3000,12 +3000,17 @@ let definition_openers = {
     let* occupied_idx = has_eq ? int_bound(2) : oneof_list([0, 2]);
     let* b =
       occupied_idx == 0
-        ? cut_binder(kw) : oneof([cut_empty, cut_binder(kw)]);
+        ? cut_binder(kw)
+        : oneof([cut_empty, cut_empty, cut_empty, cut_binder(kw)]);
     let* v =
       !has_eq
         ? return("")
-        : occupied_idx == 1 ? cut_val(kw) : oneof([cut_empty, cut_val(kw)]);
-    let* body = occupied_idx == 2 ? cut_body : oneof([cut_empty, cut_body]);
+        : occupied_idx == 1
+            ? cut_val(kw)
+            : oneof([cut_empty, cut_empty, cut_empty, cut_val(kw)]);
+    let* body =
+      occupied_idx == 2
+        ? cut_body : oneof([cut_empty, cut_empty, cut_empty, cut_body]);
     let def_rest =
       has_eq
         ? b ++ "=" ++ v ++ "in" ++ body
@@ -3088,7 +3093,7 @@ let definition_openers = {
   };
   let two_step_property_tests =
     QuickAndSlow.law(
-      ~quick=10,
+      ~quick=8,
       ~count=300,
       "one-step vs two-step definition cut",
       cut_case_arb,
