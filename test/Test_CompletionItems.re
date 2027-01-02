@@ -361,7 +361,17 @@ let left_open = (shape, n) => {
       |> String.substr_replace_first(~pattern="\nend", ~with_="\n§end§")
     | _ => "(" ++ MemberWork.program("local", n + 2) ++ "§)§"
     };
-  let (_, z, _) = Boundaries.erase(~root=Exp, marked);
+  /* Erasing the module closer restores the member margin before
+     the surviving space. Brackets and case arms start elsewhere. */
+  let remaining = text =>
+    String.equal(shape, "members")
+      ? String.substr_replace_first(
+          ~pattern="\n M.x0",
+          ~with_="\n   M.x0",
+          text,
+        )
+      : text;
+  let (_, z, _) = Boundaries.erase(~root=Exp, ~remaining, marked);
   z;
 };
 
