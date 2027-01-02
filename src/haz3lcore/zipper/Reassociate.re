@@ -718,7 +718,7 @@ let is_program = (~root, seg) => {
              )
            );
       | Grout({ shape: Concave, _ }) =>
-        (Sort.equal(place.parent, Mod) || Sort.equal(place.parent, Sig))
+        Sort.has_members(place.parent)
         && Segment.is_item_gap(Lazy.force(pieces), i)
       | Grout({ shape: Convex, _ })
       | Secondary(_)

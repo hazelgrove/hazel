@@ -226,6 +226,10 @@ let paths =
     : list(Node.t) =>
   switch (tiles) {
   | [] => []
+  /* One shard already spans the term. There are no ends to connect. */
+  | [(_, _, [(_, m)])]
+      when Point.equal(first, m.origin) && Point.equal(last, m.last) =>
+    []
   | [(id, { out: mold_out, _ }, _), ..._] =>
     let sort = refine_sort(id, mold_out);
     let shards = shards_of_tiles(tiles);
@@ -255,7 +259,7 @@ let paths =
 let shards =
     (
       ~refine_sort: (Id.t, Sort.t) => Sort.t=(_, sort) => sort,
-      ~attr: option(list(Attr.t))=?,
+      ~paint,
       ~font_metrics: FontMetrics.t,
       ~base_clss: option(string),
       tiles: tile_data,
@@ -268,9 +272,8 @@ let shards =
         List.map(
           ~f=
             ((index: int, measurement: Measured.measurement)) =>
-              ShardDec.simple(
-                ~attr?,
-                {
+              paint(
+                ShardDec.{
                   font_metrics,
                   measurement,
                   tips:
@@ -290,7 +293,7 @@ let shards =
 let term =
     (
       ~refine_sort: (Id.t, Sort.t) => Sort.t=(_, sort) => sort,
-      ~attr: option(list(Attr.t))=?,
+      ~paint,
       ~font_metrics: FontMetrics.t,
       ~rows: Rows.t,
       ~tiles: tile_data,
@@ -299,7 +302,7 @@ let term =
       range: (Point.t, Point.t),
     )
     : list(Node.t) =>
-  shards(~refine_sort, ~attr?, ~font_metrics, ~base_clss, tiles)
+  shards(~refine_sort, ~paint, ~font_metrics, ~base_clss, tiles)
   @ paths(~refine_sort, tiles, line_clss, font_metrics, rows, range);
 
 /* A projection whose dot and label sit on one row is drawn as one postfix
@@ -347,16 +350,15 @@ let projection_postfix =
   | ([_, _, ..._], _) => None
   };
 
-let tiles_data =
-    (
-      ~term_data: TermData.t,
-      ~terms: TermMap.t,
-      ~measured: Measured.t,
-      tile: Tile.t,
-    ) => {
+/* Both the extent and the form ids belong to this representative. */
+let representative = (~terms: TermMap.t, tile: Tile.t) => {
+  let term = Id.Map.find_exn(terms, tile.id);
+  let id = Language.Any.rep_id(term);
+  (id, Id.equal(id, tile.id) ? term : Id.Map.find_exn(terms, id));
+};
+
+let tiles_of_term = (~term_data, ~measured, (id, any_term)) => {
   let msg = "Arms.tiles_data";
-  let id = Language.Any.rep_id(Id.Map.find_exn(terms, tile.id));
-  let any_term = Id.Map.find_exn(terms, id);
   let of_tile = (id: Id.t) => {
     open OptUtil.Syntax;
     let+ tile = TermData.root_tile(id, term_data);
@@ -393,6 +395,9 @@ let tiles_data =
   };
 };
 
+let tiles_data = (~term_data, ~terms, ~measured, tile) =>
+  tiles_of_term(~term_data, ~measured, representative(~terms, tile));
+
 let term =
     (
       ~refine_sort: (Id.t, Sort.t) => Sort.t=(_, sort) => sort,
@@ -400,13 +405,12 @@ let term =
       ~terms: TermMap.t,
       ~measured: Measured.t,
       ~font_metrics: FontMetrics.t,
-      ~attr: option(list(Attr.t))=?,
+      ~paint,
       ~clip_right: option(Point.t)=None,
       tile: Tile.t,
     )
     : list(Node.t) => {
-  let id = Language.Any.rep_id(Id.Map.find_exn(terms, tile.id));
-  let any_term = Id.Map.find_exn(terms, id);
+  let (id, any_term) = representative(~terms, tile);
 
   /* Module decoration: semicolons render as lone shards (no arms),
      curly braces render as a pair (arms between braces, excluding semicolons) */
@@ -422,14 +426,14 @@ let term =
       open OptUtil.Syntax;
       let* t = TermData.root_tile(tile.id, term_data);
       /* not measured, e.g. inside a fold */
-      let+ shards = Id.Map.find(measured.tiles, t.id);
+      let+ shards = Measured.shards(t.id, measured);
       (t, shards);
     };
     switch (measured_root) {
     | Some((t, tile_shards)) =>
       shards(
         ~refine_sort,
-        ~attr?,
+        ~paint,
         ~font_metrics,
         ~base_clss=None,
         [(tile.id, Tile.mold(t), tile_shards)],
@@ -440,7 +444,7 @@ let term =
     switch (TermData.extreme_measures(id, term_data, measured)) {
     | Some((l, r)) =>
       let r = apply_clip(clip_right, r);
-      let tiles = tiles_data(~term_data, ~terms, ~measured, tile);
+      let tiles = tiles_of_term(~term_data, ~measured, (id, any_term));
       let tiles =
         is_module_or_sig ? List.filter(~f=is_not_semi_tile, tiles) : tiles;
       term(
@@ -449,12 +453,30 @@ let term =
         ~rows=measured.rows,
         ~tiles,
         (l, r),
-        ~attr?,
+        ~paint,
       );
     | None => []
     };
   };
 };
+
+/* The SVG under a delimiter is a pure function of its dimensions
+   and classes. Keep callbacks out of this cache, including on a hit.
+   Place the position first so many like warnings hash separately. */
+let still_shard =
+  Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly,
+    ~cache_size_bound=4096,
+    ((measurement, font_metrics, tips, classes)) =>
+    ShardDec.simple(
+      {
+        measurement,
+        font_metrics,
+        tips,
+      },
+      classes,
+    )
+  );
 
 let term =
     (
@@ -462,15 +484,32 @@ let term =
       ~syntax: CachedSyntax.t,
       ~font_metrics: FontMetrics.t,
       ~clip_right: option(Point.t)=None,
-    ) =>
+      ~attr: option(list(Attr.t))=?,
+      tile,
+    ) => {
+  let paint = (dims: ShardDec.shard_dims, classes) =>
+    switch (attr) {
+    | None
+        when
+          Measured.for_display(
+            syntax.measured,
+            syntax.shape_map,
+            syntax.refractor_rows,
+          ) =>
+      still_shard((dims.measurement, dims.font_metrics, dims.tips, classes))
+    | _ => ShardDec.simple(~attr?, dims, classes)
+    };
   term(
     ~refine_sort,
     ~term_data=syntax.term_data,
     ~terms=syntax.terms,
     ~measured=syntax.measured,
     ~font_metrics,
+    ~paint,
     ~clip_right,
+    tile,
   );
+};
 
 /* Completion-curtailed extent: an incomplete tile's raw term runs to
    wherever the parse absorbed material, but the semantic reading
@@ -486,7 +525,7 @@ let term =
 let lazy_completion =
     (z: Zipper.t): Lazy.t(CanonicalCompletion.completion_result) =>
   Lazy.from_fun(() =>
-    CanonicalCompletion.for_editor(
+    CanonicalCompletion.for_query(
       Zipper.unselect_and_zip(~erase_buffer=true, z),
     )
   );
@@ -598,7 +637,7 @@ module Errors = {
     switch (Id.Map.find(syntax.projectors, id)) {
     | Some(p) =>
       /* Special case for projectors as they are not in tile map */
-      switch (Id.Map.find(syntax.measured.projectors, id)) {
+      switch (Measured.projector(id, syntax.measured)) {
       | Some(measurement) => [
           ShardDec.simple(
             {

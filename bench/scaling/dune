@@ -35,3 +35,9 @@
  (name test-perf)
  (deps
   (alias scaling)))
+
+(rule
+ (alias test-perf)
+ (deps typing.js)
+ (action
+  (run node --test %{dep:test_typing.js})))
