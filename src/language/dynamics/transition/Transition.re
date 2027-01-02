@@ -594,6 +594,7 @@ module Transition = (EV: EV_MODE) => {
            | `Environment
          ],
         ~targets: Sample.targets=Sample.no_targets,
+        ~on_test=(body, _) => body,
         env: Environment.t(Exp.t), // In substitution mode, the bindings not yet written into the term
         d,
       )
@@ -689,6 +690,41 @@ module Transition = (EV: EV_MODE) => {
       | `Environment => (_ => [])
       | `Substitution => Pat.bound_vars
       };
+
+    let test = (body, wrap, context, hint, unit_value) => {
+      let report = status =>
+        Step({
+          expr: unit_value(),
+          side_effects: [
+            RecordTest({
+              exp: d,
+              status,
+              hint,
+            }),
+          ],
+          kind: UpdateTest,
+          is_value: true,
+          at: None,
+        });
+      let run = {
+        let. _ = otherwise(env, wrap)
+        and. result = req_final(req(env), context, body);
+        report(
+          switch (Unboxing.unbox(Atom(Bool), result)) {
+          | DoesNotMatch
+          | IndetMatch => Indet
+          | Matches(b) => b ? Pass : Fail
+          },
+        );
+      };
+      on_test(
+        run,
+        () => {
+          let. _ = otherwise(env, d);
+          report(Timeout);
+        },
+      );
+    };
 
     // Transition rules
     switch (term) {
@@ -832,56 +868,28 @@ module Transition = (EV: EV_MODE) => {
           }),
         ],
       );
-    | Test(d'') =>
-      let. _ = otherwise(env, d => Test(d) |> rewrap)
-      and. d' = req_final(req(env), d => Test(d) |> wrap_ctx, d'');
-      let result: TestStatus.t =
-        switch (Unboxing.unbox(Atom(Bool), d')) {
-        | DoesNotMatch
-        | IndetMatch => Indet
-        | Matches(b) => b ? Pass : Fail
-        };
-      Step({
-        expr: tuple([]),
-        side_effects: [
-          RecordTest({
-            exp: d,
-            status: result,
-            hint: None,
-          }),
-        ],
-        kind: UpdateTest,
-        is_value: true,
-        at: None,
-      });
-    | HintedTest(d'', h) =>
-      let. _ = otherwise(env, d => HintedTest(d, h) |> rewrap)
-      and. d' = req_final(req(env), d => HintedTest(d, h) |> wrap_ctx, d'');
-      let result: TestStatus.t =
-        switch (Unboxing.unbox(Atom(Bool), d')) {
-        | DoesNotMatch
-        | IndetMatch => Indet
-        | Matches(b) => b ? Pass : Fail
-        };
+    | Test(body) =>
+      test(
+        body,
+        d => Test(d) |> rewrap,
+        d => Test(d) |> wrap_ctx,
+        None,
+        () => tuple([]),
+      )
+    | HintedTest(body, h) =>
       let hint =
         switch (Unboxing.unbox(Atom(String), Exp.strip_wrappers(h))) {
         | Matches(s) => Some(s)
         | DoesNotMatch
         | IndetMatch => None
         };
-      Step({
-        expr: generated(Tuple([])),
-        side_effects: [
-          RecordTest({
-            exp: d,
-            status: result,
-            hint,
-          }),
-        ],
-        kind: UpdateTest,
-        is_value: true,
-        at: None,
-      });
+      test(
+        body,
+        d => HintedTest(d, h) |> rewrap,
+        d => HintedTest(d, h) |> wrap_ctx,
+        hint,
+        () => generated(Tuple([])),
+      );
     | TypAp(inner, tau) =>
       let. _ = otherwise(env, d => TypAp(d, tau) |> rewrap)
       and. d' = req_final(req(env), d => TypAp(d, tau) |> wrap_ctx, inner);

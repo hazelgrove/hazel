@@ -1146,6 +1146,59 @@ let rec finish_yielding_with_stream =
   };
 };
 
+/* A timeout is streamed even across one-step slices, but a later
+   evaluation with enough steps must run that test again. */
+let retry_after_timeout = () => {
+  let term =
+    parse_exp(
+      "let f = fun (x : Int) -> if x == 0 then 0 else f(x - 1) in hint \"slow\" test f(30) == 0 end; test true end",
+    );
+  let (elab, eval_info) = StandaloneProgram.prepare(term);
+  let env = Builtins.env_init;
+  let evaluation =
+    Evaluator.start_yielding_evaluation(
+      ~test_step_limit=500,
+      ~eval_info,
+      ~env,
+      elab,
+    );
+  let ((_, first), stream) =
+    finish_yielding_with_stream(
+      ~remaining_slices=1500,
+      ~stream=IncrEval.empty,
+      evaluation,
+    );
+  let statuses = (state: EvaluatorState.t) =>
+    List.map(
+      TestResults.mk_results(state.tests).statuses,
+      ~f=TestStatus.to_string,
+    );
+  check(
+    list(string),
+    "timed out across slices",
+    ["Timeout", "Pass"],
+    statuses(first),
+  );
+  let streamed =
+    StreamCollector.collect_stream_state(
+      {
+        completed: stream,
+        current: None,
+      },
+      elab,
+    );
+  check(list(string), "streamed", statuses(first), statuses(streamed));
+  let (_, second) =
+    Evaluator.evaluate(~prev=first.incr_eval, ~eval_info, ~env, elab);
+  check(list(string), "retried", ["Pass", "Pass"], statuses(second));
+  check(
+    bool,
+    "reused completed work",
+    false,
+    Id.Map.is_empty(second.incr_eval.reused),
+  );
+};
+
 let yielding_evaluation_test =
   test_case(
     "Yielding evaluation resumes to the synchronous result",
@@ -1452,6 +1505,11 @@ let tests = (
         check_same_result(stepped, evaluated)
       | _ => fail("did not finish")
       }
+    ),
+    test_case(
+      "a timeout is streamed and retried",
+      `Quick,
+      retry_after_timeout,
     ),
     yielding_evaluation_test,
     yielding_streaming_outbox_test,

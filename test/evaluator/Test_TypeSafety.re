@@ -457,7 +457,8 @@ let classify = (~probe=false, info, e) => {
   };
 };
 
-/* A test steps to (), so check each report against the return from that call. */
+/* A report lacks a test sample exactly when an enclosing test rolled back
+   that call. Each surviving call also needs its body return unless it timed out. */
 let test_results = (~complete, info, state) => {
   let agrees = (sample, report: TestMap.instance_report) => {
     let e = sample_value(sample);
@@ -465,7 +466,9 @@ let test_results = (~complete, info, state) => {
     | (Atom(Bool(b)), Pass) => b
     | (Atom(Bool(b)), Fail) => !b
     | (Atom(Bool(_)), Indet)
-    | (_, Pass | Fail) => false
+    /* Only a Boolean can witness Pass or Fail. Timeout has no return
+       value, so no expression can witness it. */
+    | (_, Pass | Fail | Timeout) => false
     | (_, Indet) =>
       /* Any non-Bool value fails the test's unboxing demand. */
       switch (classify(~probe=true, info, e)) {
@@ -488,27 +491,40 @@ let test_results = (~complete, info, state) => {
       | _ => None
       }
     );
-  let reports = TestMap.to_list(EvaluatorState.get_tests(state));
-  let mismatch = ((id, instances): TestMap.report) =>
-    switch (Id.Map.find(calls, id), instances) {
-    | (
-        Some((_, n)),
-        [{ exp: { term: Test(body) | HintedTest(body, _), _ }, _ }, ..._],
-      ) =>
+  let reports = TestMap.with_rollbacks(EvaluatorState.get_tests(state));
+  let mismatch = ((id, instances: list((TestMap.instance_report, bool)))) =>
+    switch (instances) {
+    | [
+        ({ exp: { term: Test(body) | HintedTest(body, _), _ }, _ }, _),
+        ..._,
+      ] =>
+      let kept =
+        List.filter_map(instances, ~f=((r, rolled_back)) =>
+          rolled_back ? None : Some(r)
+        );
+      let n = Option.value_map(Id.Map.find(calls, id), ~default=0, ~f=snd);
       let returns = probes(state, body);
-      n == List.length(instances)
-      && n == List.length(returns)
-      && List.for_all2_exn(returns, instances, ~f=agrees)
+      /* A timed-out test returned (), but its body did not return. */
+      let completed =
+        List.filter(kept, ~f=(r: TestMap.instance_report) =>
+          !Poly.equal(r.status, TestStatus.Timeout)
+        );
+      n == List.length(kept)
+      && List.length(completed) == List.length(returns)
+      && List.for_all2_exn(returns, completed, ~f=agrees)
         ? None : Some(body);
-    | (_, [r, ..._]) => Some(r.exp)
-    | (_, []) => None
+    | [(r, _), ..._] => Some(r.exp)
+    | [] => None
     };
   switch (List.find_map(reports, ~f=mismatch)) {
   | Some(body) =>
-    fails(body, "a test did not give the reported Bool or a reason")
+    fails(
+      body,
+      "test reports disagree with surviving test samples or body returns",
+    )
   | None =>
     Id.Map.fold(calls, ~init=Holds, ~f=(~key as id, ~data as (site, _), ok) =>
-      Option.is_some(TestMap.lookup(id, reports))
+      List.Assoc.mem(reports, id, ~equal=Id.equal)
         ? ok : fails(site, "a test has no report")
     )
   };
@@ -677,7 +693,7 @@ let check_steps =
   };
 };
 
-let evaluate = (~prev, info, exp, elab) => {
+let evaluate = (~step_limit=evaluator_limit, ~prev, info, exp, elab) => {
   let eval_info =
     Test_Evaluator_Prelude.eval_info_with_probes(
       {
@@ -691,10 +707,88 @@ let evaluate = (~prev, info, exp, elab) => {
     ~prev,
     ~eval_info,
     ~env=Builtins.env_init,
-    ~step_limit=evaluator_limit,
+    ~step_limit,
     elab,
   );
 };
+
+/* Exercise the report law on the short, deliberately looping programs
+   of the timeout tests, with a smaller allowance than the general law. */
+let checked_reports = exp => {
+  let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+  let state =
+    switch (evaluate(~step_limit=4000, ~prev=IncrEval.empty, info, exp, elab)) {
+    | LimitedCompleted((_, state)) => state
+    | StepLimitExceeded =>
+      Alcotest.fail("a test exhausted the program budget")
+    };
+  let judge = test_results(~complete=is_complete(info, exp, elab), info);
+  switch (judge(state)) {
+  | Holds => (state, judge)
+  | Fails(problem) => Alcotest.fail(problem.why)
+  };
+};
+
+/* After checking the real run, remove a surviving sample at each site in
+   turn. Even the outer test that timed out must have its own sample. */
+let check_rollback = (src, expected) => {
+  let (state, judge) =
+    checked_reports(Test_Evaluator_Prelude.parse_exp(src));
+  let reports = TestMap.to_list(state.tests);
+  let samples = id =>
+    Option.value(Id.Map.find(state.probes, id), ~default=[]);
+  Alcotest.(check(list(pair(list(string), int))))(
+    "calls and surviving samples by site",
+    expected,
+    List.map(reports, ~f=((id, rs)) =>
+      (
+        List.map(rs, ~f=(r: TestMap.instance_report) =>
+          TestStatus.to_string(r.status)
+        ),
+        List.length(samples(id)),
+      )
+    ),
+  );
+  List.iter(reports, ~f=((id, _)) =>
+    switch (samples(id)) {
+    | [] => ()
+    | [_, ...rest] =>
+      let probes =
+        List.is_empty(rest)
+          ? Id.Map.remove(state.probes, id)
+          : Id.Map.set(state.probes, ~key=id, ~data=rest);
+      switch (
+        judge({
+          ...state,
+          probes,
+        })
+      ) {
+      | Fails(_) => ()
+      | Holds =>
+        Alcotest.fail("accepted a missing test sample outside rollback")
+      };
+    }
+  );
+};
+
+let nested_rollback = () =>
+  check_rollback(
+    "let f = fun x -> f(x) in test let _ = test true end in f(1) == 1 end; test true end",
+    [(["Pass"], 0), (["Timeout"], 1), (["Pass"], 1)],
+  );
+
+/* The very same test runs before, inside and after the rollback. */
+let lost_sample = () =>
+  check_rollback(
+    {|let f = fun x -> f(x) in
+let g = fun b -> test b end in
+let h = fun x ->
+  let _ = g(true) in
+  let _ = test let _ = g(false) in let _ = g(false) in f(x) == 1 end in
+  g(true)
+in h(1)|},
+    [(["Timeout"], 1), (["Pass", "Fail", "Fail", "Pass"], 2)],
+  );
 
 /* Check elaboration, the evaluator and its discarded results, then the stepper. */
 let run = (~prev, ~order=?, ~max_steps, info, exp, elab) => {
@@ -1901,6 +1995,16 @@ let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun
 let tests = (
   "TypeSafety",
   [
+    Alcotest.test_case(
+      "an expired test discards its inner samples",
+      `Quick,
+      nested_rollback,
+    ),
+    Alcotest.test_case(
+      "only rolled-back calls may lack samples",
+      `Quick,
+      lost_sample,
+    ),
     Alcotest.test_case(
       "each wrong name of a theorem needs its own error",
       `Quick,

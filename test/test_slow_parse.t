@@ -33,6 +33,31 @@ of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
   >   documentation: "", log: "",
   >   exercise: fs.readFileSync("exercise.sexp", "utf8") }))'
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json submission.json >grades.json 2>notes
-  $ node -e 'JSON.parse(require("fs").readFileSync("grades.json", "utf8"))'
+  $ node -e 'const [fib] = JSON.parse(require("fs").readFileSync("grades.json", "utf8")); require("assert").deepStrictEqual(fib.report.overall, [1, 3])'
   $ grep '^Warning' notes
   Warning: using backup text! Serialization may be for an older version of Hazel.
+
+The bundled theorem is read from reverse-reverse.hzt. Both report formats
+must keep parser notes off stdout.
+
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json cli/theorem_submission.json 2>notes || { cat notes; exit 1; }
+  [
+    {
+      "name": "Reverse! Reverse!",
+      "report": {
+        "summary": "Theorem: manual grading required (10 points possible)\n",
+        "overall": [ 0.0, 10.0 ]
+      }
+    }
+  ]
+
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-report cli/theorem_submission.json >report 2>notes || { cat notes; exit 1; }
+  $ diff -u cli/grade_report.expected report
+
+A failing site can also have a call that ran out of steps.
+
+  $ echo 'let f = fun x -> if x == 0 then f(x) else x in let _ = map([0,1], fun n -> test f(n) == 2 end) in test true end' > mixed.hz
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js test mixed.hz > report 2>&1
+  [124]
+  $ grep FAIL report
+  FAIL / TIMEOUT [line 1]: test f(n) == 2 end

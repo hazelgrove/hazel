@@ -10,21 +10,28 @@ type t = {
   passing: int,
   failing: int,
   unfinished: int,
+  timed_out: int,
 };
 
-let mk_results = (~descriptions=[], tests: TestMap.t): t => {
-  let test_map = TestMap.to_list(tests);
+let of_reports = (~descriptions, test_map): t => {
+  let statuses =
+    List.map(test_map, ~f=((_, reports)) => TestMap.joint_status(reports));
+  let count = status => List.count(statuses, ~f=Poly.equal(status));
   {
     test_map,
-    statuses: test_map |> List.map(~f=r => r |> snd |> TestMap.joint_status),
+    statuses,
     descriptions,
     hints: TestMap.hints(test_map),
     total: List.length(test_map),
-    passing: TestMap.count_status(Pass, test_map),
-    failing: TestMap.count_status(Fail, test_map),
-    unfinished: TestMap.count_status(Indet, test_map),
+    passing: count(Pass),
+    failing: count(Fail),
+    unfinished: count(Indet),
+    timed_out: count(Timeout),
   };
 };
+
+let mk_results = (~descriptions=[], tests: TestMap.t): t =>
+  of_reports(~descriptions, TestMap.to_list(tests));
 
 let result_summary_str =
     (~n, ~p, ~q, ~n_str, ~ns_str, ~p_str, ~q_str, ~r_str): string => {
@@ -38,8 +45,6 @@ let result_summary_str =
   | (_, 0, 0) => "All " ++ ns_str ++ " " ++ r_str ++ "! "
   | (n, _, c) when n == c => "All " ++ ns_str ++ " " ++ q_str ++ " "
   | (n, f, _) when n == f => "All " ++ ns_str ++ " " ++ p_str ++ " "
-  | (1, 0, 1) => "One " ++ n_str ++ " " ++ q_str ++ " "
-  | (1, 1, 0) => "One " ++ n_str ++ " " ++ p_str ++ " "
   | (2, 1, 1) =>
     "One " ++ n_str ++ " " ++ p_str ++ " and one " ++ q_str ++ " "
   | (_, 0, 1) => of_n ++ one_q
@@ -53,14 +58,27 @@ let result_summary_str =
   };
 };
 
-let test_summary_str = (test_results: t): string =>
-  result_summary_str(
-    ~n=test_results.total,
-    ~p=test_results.failing,
-    ~q=test_results.unfinished,
-    ~n_str="test",
-    ~ns_str="tests",
-    ~p_str="failing",
-    ~q_str="indeterminate",
-    ~r_str="passing",
-  );
+let test_summary_str = (~passing="passing", test_results: t): string =>
+  if (test_results.timed_out > 0) {
+    [
+      (test_results.passing, passing),
+      (test_results.failing, "failing"),
+      (test_results.unfinished, "indeterminate"),
+      (test_results.timed_out, "timed out"),
+    ]
+    |> List.filter_map(~f=((count, label)) =>
+         count == 0 ? None : Some(sprintf("%d %s", count, label))
+       )
+    |> String.concat(~sep=", ");
+  } else {
+    result_summary_str(
+      ~n=test_results.total,
+      ~p=test_results.failing,
+      ~q=test_results.unfinished,
+      ~n_str="test",
+      ~ns_str="tests",
+      ~p_str="failing",
+      ~q_str="indeterminate",
+      ~r_str=passing,
+    );
+  };

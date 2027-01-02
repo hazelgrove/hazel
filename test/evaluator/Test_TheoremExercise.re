@@ -7,7 +7,7 @@ let term = z => Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
 
 let theorem_exercises =
   List.filter_map(
-    Web.ExerciseSettings_base.exercises,
+    Web.ExerciseSettings_base.exercises(),
     ~f=
       fun
       | Web.Exercise.Theorem(spec) => Some(spec)

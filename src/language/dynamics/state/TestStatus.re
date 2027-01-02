@@ -2,20 +2,20 @@
 type t =
   | Pass
   | Fail
-  | Indet;
+  | Indet
+  | Timeout;
 
-let to_string: t => string =
-  fun
-  | Pass => "Pass"
-  | Fail => "Fail"
-  | Indet => "Indet";
+let to_string = show;
 
 let join: (t, t) => t = (a, b) =>
   switch (a, b) {
-  | (Fail, _) => Fail
-  | (Indet, Fail) => Fail
-  | (Indet, _) => Indet
-  | (Pass, x) => x
+  | (Fail, Pass | Indet | Timeout | Fail)
+  | (Pass | Indet | Timeout, Fail) => Fail
+  | (Timeout, Pass | Indet | Timeout)
+  | (Pass | Indet, Timeout) => Timeout
+  | (Indet, Pass | Indet)
+  | (Pass, Indet) => Indet
+  | (Pass, Pass) => Pass
   };
 
 let join_all: list(t) => t = List.fold_left(~f=join, ~init=Pass);

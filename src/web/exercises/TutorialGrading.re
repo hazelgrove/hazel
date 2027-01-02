@@ -76,18 +76,8 @@ module ImplGradingReport = {
     };
   };
 
-  let test_summary_str = (test_results: TestResults.t) => {
-    TestResults.result_summary_str(
-      ~n=test_results.total,
-      ~p=test_results.failing,
-      ~q=test_results.unfinished,
-      ~n_str="test",
-      ~ns_str="tests",
-      ~p_str="failing",
-      ~q_str="indeterminate",
-      ~r_str="valid",
-    );
-  };
+  let test_summary_str = tests =>
+    TestResults.test_summary_str(~passing="valid", tests);
 
   let textual_summary = (report: t) => {
     switch (report.test_results) {

@@ -23,25 +23,7 @@ module ValueCheckerEVMode: {
     requirements(('a, 'c), 'b);
   let otherwise: (Environment.t(Exp.t), 'a) => requirements(unit, 'a);
 };
-module CV: {
-  let get_fn_name_from_expr: DHExp.t => option(string);
-  let get_fn_def_id_from_expr: DHExp.t => option(Util.Id.t);
-  let drv_transition:
-    (Environment.t(DHExp.t), IdTagged.FreshGrammar.Exp.t) =>
-    IdTagged.FreshGrammar.Exp.t;
-  let transition:
-    (
-      (Environment.t(Exp.t), DHExp.t) => ValueCheckerEVMode.inner_result,
-      ~mode: [
-        | `Environment
-        | `Substitution
-      ],
-      ~targets: Sample.targets=?,
-      Environment.t(Exp.t),
-      DHExp.t
-    ) =>
-    ValueCheckerEVMode.result;
-};
+module CV: (module type of Transition.Transition(ValueCheckerEVMode));
 /* As the evaluator sees it: a function or a stuck form without its closure is
    still able to step. */
 let check_value:

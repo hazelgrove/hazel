@@ -8,7 +8,10 @@ type t = {
   passing: int,
   failing: int,
   unfinished: int,
+  timed_out: int,
 };
+/* A grading report can include a site with no calls. */
+let of_reports: (~descriptions: list(string), list(TestMap.report)) => t;
 let mk_results: (~descriptions: list(string)=?, TestMap.t) => t;
 let result_summary_str:
   (
@@ -22,4 +25,4 @@ let result_summary_str:
     ~r_str: string
   ) =>
   string;
-let test_summary_str: t => string;
+let test_summary_str: (~passing: string=?, t) => string;

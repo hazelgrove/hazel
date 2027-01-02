@@ -192,3 +192,6 @@ let has_module: Exp.t => bool;
 /* For other generators */
 let pick: list('a) => QCheck.Gen.t('a);
 let percent: int => QCheck.Gen.t(bool);
+
+/* A test of the given condition, with a literal hint or without. */
+let gen_test: (string, Stdlib.Random.State.t) => string;

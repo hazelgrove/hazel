@@ -46,6 +46,8 @@ let evaluate_counting_work_limited:
   ) =>
   option(((Exp.t, EvaluatorState.t), int));
 
+/* Test bodies get at most 100,000 trampoline steps or a quarter of the
+   whole limit. A test that runs out records Timeout and returns (). */
 let evaluate_and_limit:
   (
     ~step_limit: int,
@@ -58,8 +60,10 @@ let evaluate_and_limit:
   ) =>
   limited_result;
 
+/* test_step_limit counts across all slices of a test, default 100,000. */
 let start_yielding_evaluation:
   (
+    ~test_step_limit: int=?,
     ~prev: EvaluatorState.incr_eval=?,
     ~eval_info: EvalInfo.t=?,
     ~env: Environment.t(Exp.t),
