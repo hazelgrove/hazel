@@ -127,3 +127,6 @@ let navigate_probes:
     ]
   ) =>
   option(Id.t);
+
+/* Whether the stack did not suffice, however the runtime reports it */
+let is_stack_overflow: exn => bool;

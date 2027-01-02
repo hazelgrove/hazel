@@ -611,7 +611,7 @@ module Update = {
       )
       : Model.t =>
     try(calculate(~settings, ~queue_worker, ~is_edited, statics, model)) {
-    | Stack_overflow => {
+    | exn when Util.JsUtil.is_stack_overflow(exn) => {
         ...Model.init,
         theorems: model.theorems,
         cached_settings: Calculated(settings),
