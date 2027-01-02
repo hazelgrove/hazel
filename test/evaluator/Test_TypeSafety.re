@@ -629,7 +629,7 @@ let result_keeps_type = (~complete, v, typ) =>
 let breaks = ({ at, why }) => Breaks(why ++ "\n" ++ Types.text(at));
 
 /* Check each step, up to the work limits, and progress when no step is offered. */
-let check_steps =
+let check_casts =
     (~order, ~max_steps, ~complete, ~evaluated, info_map, elab, typ) => {
   let other = ref(0);
   let choose =
@@ -707,7 +707,7 @@ let run = (~prev, ~order=?, ~max_steps, info, exp, elab) => {
   | Holds =>
     switch (evaluate(~prev, info, exp, elab)) {
     | StepLimitExceeded => (
-        check_steps(
+        check_casts(
           ~order,
           ~max_steps,
           ~complete,
@@ -727,7 +727,7 @@ let run = (~prev, ~order=?, ~max_steps, info, exp, elab) => {
         ) {
         | Fails(problem) => breaks(problem)
         | Holds =>
-          check_steps(
+          check_casts(
             ~order,
             ~max_steps,
             ~complete,
@@ -1901,6 +1901,23 @@ let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun
 let tests = (
   "TypeSafety",
   [
+    Alcotest.test_case(
+      "A hole can name a field in from_lvs but cannot supply a string",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        let call = (name, arg) => ap(Forward, builtin_fun(name), arg);
+        let row =
+          tuple_entries([
+            labeled("label", empty_hole()),
+            labeled("value", int(1)),
+          ]);
+        let rows =
+          list_lit(~ty=IdTagged.FreshGrammar.Typ.unknown(Internal), [row]);
+        check_cast(~steps=true, call("from_lvs", rows));
+        check_cast(~steps=false, call("string_length", empty_hole()));
+      },
+    ),
     Alcotest.test_case(
       "each wrong name of a theorem needs its own error",
       `Quick,

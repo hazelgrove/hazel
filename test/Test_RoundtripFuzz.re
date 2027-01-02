@@ -371,25 +371,22 @@ let rec as_items = (seg: Segment.t): Segment.t =>
    of a module on lines of their own come back with the `;` that they lacked, and
    without it an item can stand there as another form's delimiters: the `let` of
    an expression. */
-let lost_in_walk = (seg: Segment.t): option(string) => {
+let lost_in_walk =
+    (
+      ~print=term => Test_ExpToSegment.exp_to_segment_roundtrip(term),
+      seg: Segment.t,
+    )
+    : option(string) => {
   let (masks, completed) = complete(seg);
-  let back =
-    MakeTerm.go_impl(~masks, completed).term
-    |> Test_ExpToSegment.exp_to_segment_roundtrip;
+  let { term, terms, _ }: MakeTerm.t = MakeTerm.go_impl(~masks, completed);
+  let back = print(term);
+  /* An exact print leaves same-line splits as gaps. */
+  let seg =
+    ReadBack.recovered_items(~include_splits=false, terms, completed, seg);
   let (there, came) = (print_g(seg), print_g(back));
-  let count_semis = String.count(~f=Char.equal(';'));
-  let gained_semis =
-    String.exists(there, ~f=c => Char.equal(c, '{') || Char.equal(c, '}'))
-    && String.contains(there, '\n')
-    && count_semis(came) > count_semis(there);
-  let without_semis =
-    gained_semis ? String.filter(~f=c => !Char.equal(c, ';')) : Fn.id;
   let reading = seg =>
     Reading.of_segment(~print=print_g, Segment.without_owed_spaces(seg)).
-      tokens
-    |> List.filter(~f=(t: Reading.token) =>
-         !(gained_semis && String.equal(t.word, ";"))
-       );
+      tokens;
   let same_token = (t: Reading.token, t': Reading.token) =>
     String.equal(t.word, t'.word);
   let same_delimiter = (t: Reading.token, t': Reading.token) =>
@@ -400,10 +397,8 @@ let lost_in_walk = (seg: Segment.t): option(string) => {
     Some(what("not completed"));
   } else if (!List.equal(same_token, reading(seg), reading(back))) {
     Some(what("other tokens"));
-  } else if (!String.equal(without_semis(there), without_semis(came))) {
+  } else if (!String.equal(there, came)) {
     Some(what("other blanks"));
-  } else if (gained_semis) {
-    None;
   } else if (!
                List.equal(
                  same_delimiter,
@@ -1732,13 +1727,55 @@ let items_on_lines =
     "items on lines of their own come back with a `;` and nothing else",
     `Quick,
     () =>
-    List.iter(["a\ny}", "{ a\ny }", "{ let a = 1\nlet b = 2 }"], ~f=text =>
+    List.iter(
+      [
+        "a\ny}",
+        "{ a\ny }",
+        "{ let a = 1\nlet b = 2 }",
+        "{a;{b\nc}}",
+        "{[c\na}",
+        "{[c\na: ,:}",
+        "1 : {let a : Int\nlet b : Int}",
+      ],
+      ~f=text =>
       Alcotest.(check(pair(option(string), option(pair(string, string)))))(
         text,
         (None, None),
         (lost_in_walk(typed(text)), UnfinishedPrints.broken(text)),
       )
     )
+  );
+
+let misplaced_separator =
+  Alcotest.test_case(
+    "A newline after an operator does not end an item",
+    `Quick,
+    () => {
+      let semi =
+        List.hd_exn(EditingPrelude.find_tiles(Tile.is_semi, typed(";")));
+      let add_semi = term =>
+        Test_ExpToSegment.exp_to_segment_roundtrip(term)
+        |> Segment.map_deep(
+             List.concat_map(~f=p =>
+               switch (Piece.token_of(p)) {
+               | Some("1") => [p, Piece.Tile(semi)]
+               | Some(_)
+               | None => [p]
+               }
+             ),
+           );
+      let seg = typed("{let x=1+\n2}");
+      Alcotest.(check(option(string)))(
+        "unchanged",
+        None,
+        lost_in_walk(seg),
+      );
+      Alcotest.(check(bool))(
+        "reject the extra semicolon",
+        true,
+        Option.is_some(lost_in_walk(~print=add_semi, seg)),
+      );
+    },
   );
 
 let labels_in_a_signature =
@@ -2251,7 +2288,12 @@ let tests = [
   (
     "Round-Trip: Printed Programs",
     [stray_operators, ...needed_parentheses @ kept_promises]
-    @ [items_on_lines, labels_in_a_signature, ...known_to_fail]
+    @ [
+      items_on_lines,
+      misplaced_separator,
+      labels_in_a_signature,
+      ...known_to_fail,
+    ]
     @ Unfinished.tests
     @ [nested_signs, spaced_type_ap_not_excused, ...sign_runs]
     @ printed_programs
