@@ -4281,6 +4281,97 @@ let normalize_tests = (
         check_pair(list(a), list(a));
       },
     ),
+    /* Recursive type functions are normalized once in the enclosing scope
+       and shared across calls, while each call keeps its own argument sites
+       and display-name arguments. */
+    test_case(
+      "Recursive type functions share their normalized definition across calls",
+      `Quick,
+      () => {
+        let site = IdTagged.rep_id;
+        let check_shared = (label, ctx, fn_name, a, b) => {
+          check(
+            Alcotest.bool,
+            label ++ ": distinct arguments",
+            false,
+            Id.equal(site(a), site(b)),
+          );
+          let call = arg =>
+            Typ.normalize(
+              ctx,
+              Typ.resolve_vars(ctx, typ_param_ap(var(fn_name), arg)),
+            );
+          let first = call(a);
+          let second = call(b);
+          switch (first.term, second.term) {
+          | (TypParamAp(fn1, arg1), TypParamAp(fn2, arg2)) =>
+            check(
+              Alcotest.bool,
+              label ++ ": shared recursive callee",
+              true,
+              phys_equal(fn1, fn2),
+            );
+            check(
+              Alcotest.bool,
+              label ++ ": first argument site",
+              true,
+              Id.equal(site(arg1), site(a)),
+            );
+            check(
+              Alcotest.bool,
+              label ++ ": second argument site",
+              true,
+              Id.equal(site(arg2), site(b)),
+            );
+            let name_arg = ty =>
+              switch (Typ.names_of(ty)) {
+              | [{ args: [arg], _ }, ..._] => arg
+              | _ => fail(label ++ ": expected a display name with one arg")
+              };
+            check(
+              Alcotest.bool,
+              label ++ ": first display name argument site",
+              true,
+              Id.equal(site(name_arg(first)), site(a)),
+            );
+            check(
+              Alcotest.bool,
+              label ++ ": second display name argument site",
+              true,
+              Id.equal(site(name_arg(second)), site(b)),
+            );
+          | _ => fail(label ++ ": expected recursive type applications")
+          };
+        };
+        /* Refer to another alias in scope so forms_for stays in ctx rather
+           than switching to of_empty_scope. */
+        let r_tpat = IdTagged.FreshGrammar.TPat.var("R");
+        let a_tpat = TPat.temp(Var(TyVar.of_written("a")));
+        let r_def =
+          rec_(
+            r_tpat,
+            typ_abs(
+              a_tpat,
+              prod([
+                var("Helper"),
+                var("a"),
+                typ_param_ap(var("R"), var("a")),
+              ]),
+            ),
+          );
+        let ctx =
+          bind_alias(Ctx.empty, "Helper", Id.mk(), int())
+          |> bind_alias(_, "R", TPat.rep_id(r_tpat), r_def);
+        check_shared("user recursive", ctx, "R", int(), int());
+        check_shared(
+          "builtin Html",
+          Builtins.ctx_init(None),
+          "Html",
+          unknown(Internal),
+          unknown(Internal),
+        );
+      },
+    ),
     test_case(
       "A lookup follows a rebound alias through the same path",
       `Quick,

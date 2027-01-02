@@ -2039,6 +2039,11 @@ let applications = {
       "type Apply(x) = {let h : Id(x) -> Int} in ",
       "{let h = fun z -> z}",
     ),
+    twice(
+      "A recursive type function",
+      "type Helper = Int in type R(a) = + Base(Helper) + Leaf(Id(a)) + More(R(a)) in type Apply(x) = R(Id(x)) -> Int in ",
+      "fun z -> let _ = z in 1",
+    ),
   ];
 };
 
