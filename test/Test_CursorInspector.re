@@ -1202,12 +1202,127 @@ let warnings_switched_off = () => {
   );
 };
 
+/* Only a failed lookup can be a reference to the module being defined. */
+let module_self_reference = () => {
+  let cases = [
+    ("M", true, "module M = { let f = fun n -> M.f(n) } in 1"),
+    (
+      "M",
+      false,
+      "module M = { let f = fun n -> case n | M.A => 1 end } in M",
+    ),
+    ("m", true, "let m = ({ let f = fun n -> m.f(n) }) in m"),
+    ("N", false, "{ module N = { module X = { let x = N } } }"),
+    ("A", false, "module A : { let x : Int } = { let x = A.x } in A"),
+  ];
+  let check_case = (~syntax_errors=0, (name, call, code)) => {
+    let expected =
+      [name, "own definition"]
+      @ (call ? ["For example", "f(n)", name ++ ".f(n)"] : []);
+    let (syntax, rest) =
+      List.partition_tf(infos(code), ~f=Info.is_syntax_error);
+    check(int, code, syntax_errors, List.length(syntax));
+    let marked = find(rest, ~f=Info.is_error);
+    let text =
+      Haz3lcore.ErrorPrint.string_of_marks(marked, Info.marks_of(marked));
+    let shown =
+      H.inner_text(view_of(~inject_global=_ => Ui_effect.Ignore, marked));
+    List.iter([text, shown], ~f=message =>
+      check(
+        bool,
+        code ++ " — " ++ message,
+        true,
+        in_order(expected, message),
+      )
+    );
+  };
+  List.iter(cases, ~f=case => check_case(case));
+  /* The stray x breaks the pattern, but M still has its own diagnostic. */
+  check_case(
+    ~syntax_errors=1,
+    (
+      "M",
+      false,
+      "module M = { let f = fun n -> case n | M.A x => 1 end } in M",
+    ),
+  );
+  /* A misplaced expression or pattern keeps its own errors alongside
+     the error on the label or theorem name that hosts it. */
+  List.iter(
+    [
+      ("(M.x = 1)", "Invalid label"),
+      ("fun n -> case n | (M.A = x) => 1 end", "Invalid label"),
+      ("theorem M.A = true in 1", "Not a valid theorem name"),
+    ],
+    ~f=((body, error)) => {
+      let code = "module M = { let f = " ++ body ++ " } in M";
+      Test_ErrorPrint.check_has(code, error);
+      Test_ErrorPrint.check_has(code, "Module M is out of scope");
+    },
+  );
+  let outer = "module M = { let x = 1 } in module M = { let x = M.x } in M";
+  check(bool, outer, false, List.exists(infos(outer), ~f=Info.is_error));
+  let other = "module M = { let x = N.x } in M";
+  Test_ErrorPrint.says(other, "Constructor is not defined");
+};
+
+/* Adding a fragment to a pattern cannot change the scope of its qualifier.
+   An earlier M, when present, exports the constructor being matched. */
+let unfinished_pattern_scope =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=40,
+    "a stray pattern fragment preserves the qualifier's diagnostic",
+    QCheck.pair(QCheck.int_range(0, 3), QCheck.int_range(0, 3)),
+    ((depth, extra)) => {
+      let rec nest = (n, item) =>
+        n == 0
+          ? item
+          : nest(
+              n - 1,
+              "module N" ++ Int.to_string(n) ++ " = { " ++ item ++ " }",
+            );
+      let check_scope = (prefix, expected) => {
+        let check_pattern = (suffix, broken) => {
+          let item = "let f = fun n -> case n | M.A" ++ suffix ++ " => 1 end";
+          let code =
+            prefix ++ "module M = { " ++ nest(depth, item) ++ " } in M";
+          let (syntax, rest) =
+            List.partition_tf(infos(code), ~f=Info.is_syntax_error);
+          check(bool, code, broken, !List.is_empty(syntax));
+          check(
+            list(testable(Mark.pp, equal_mark)),
+            code,
+            expected,
+            List.concat_map(rest, ~f=Info.marks_of),
+          );
+        };
+        check_pattern("", false);
+        check_pattern(
+          String.concat(
+            List.init(1 + extra, ~f=i => " x" ++ Int.to_string(i)),
+          ),
+          true,
+        );
+      };
+      check_scope("", [ModuleSelfReference("M")]);
+      check_scope("module M = { type T = + A } in ", []);
+      true;
+    },
+  );
+
 let called_int = ": Int inconsistent with expected type ->";
 
 let tests = (
   "CursorInspector",
   warning_law
+  @ unfinished_pattern_scope
   @ [
+    test_case(
+      "A module name in its own definition",
+      `Quick,
+      module_self_reference,
+    ),
     theorem_name(~wrong=true, "3", "Invalid theorem name", 1),
     theorem_name(~wrong=true, "(a, b)", "Invalid theorem name", 4),
     theorem_name(~wrong=true, "Foo", "Invalid theorem name", 1),

@@ -115,6 +115,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (TupleExtensionRequiresTuples, TupleExtensionRequiresTuples) => true
   | (LabelNotFound(l1, ls1), LabelNotFound(l2, ls2)) =>
     String.equal(l1, l2) && List.equal(String.equal, ls1, ls2)
+  | (ModuleSelfReference(x), ModuleSelfReference(y)) => String.equal(x, y)
   | (ModuleMissingMembers(ns1), ModuleMissingMembers(ns2)) =>
     List.equal(String.equal, ns1, ns2)
   | (ModuleMemberNotFound(nf1), ModuleMemberNotFound(nf2)) =>
@@ -207,6 +208,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
+      ModuleSelfReference(_) |
       ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |

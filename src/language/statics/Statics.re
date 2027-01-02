@@ -562,6 +562,7 @@ let ignored_info = (~ctx, ~ana: Typ.t, ~ancestors, e: Exp.t): Info.exp => {
    exponential in the nesting of recursive lets (see Let). */
 let rec any_to_info_map =
         (
+          ~defining,
           ~only_type: bool,
           ~ctx: Ctx.t,
           ~ancestors,
@@ -575,11 +576,12 @@ let rec any_to_info_map =
   | _ when only_type => (CoCtx.empty, any, m)
   | Exp(e) =>
     let ({ co_ctx, _ }: Info.exp, elab, m) =
-      uexp_to_info_map(~ctx, ~ancestors, ~probe_ids, e, m);
+      uexp_to_info_map(~defining, ~ctx, ~ancestors, ~probe_ids, e, m);
     (co_ctx, Exp(elab), m);
   | Pat(p) =>
     let (info, elab, m) =
       upat_to_info_map(
+        ~defining,
         /* A pattern in a hole has no body in which to use its names. */
         ~warn_unused=false,
         ~only_type,
@@ -601,25 +603,51 @@ let rec any_to_info_map =
   | Drv(drv) =>
     let (co_ctx, m) = drv_to_info_map(drv, m, ~ctx, ~ancestors, ~sort=Jdmt);
     (co_ctx, Drv(drv), m);
-  | Rul(r) => rul_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, r, m)
+  | Rul(r) =>
+    rul_to_info_map(~defining, ~only_type, ~ctx, ~ancestors, ~probe_ids, r, m)
   | Mod(m_term) =>
-    mod_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, m_term, m)
+    mod_to_info_map(
+      ~defining,
+      ~only_type,
+      ~ctx,
+      ~ancestors,
+      ~probe_ids,
+      m_term,
+      m,
+    )
   | Sig(s_term) =>
     sig_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, s_term, m)
   | MPat(mp_term) =>
     mpat_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, mp_term, m)
   | Label(l) =>
     let (co_ctx, l, m) =
-      label_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, l, m);
+      label_to_info_map(
+        ~defining,
+        ~only_type,
+        ~ctx,
+        ~ancestors,
+        ~probe_ids,
+        l,
+        m,
+      );
     (co_ctx, Label(l), m);
   | Hyp(h) =>
     let (co_ctx, h, m) =
-      hyp_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, h, m);
+      hyp_to_info_map(
+        ~defining,
+        ~only_type,
+        ~ctx,
+        ~ancestors,
+        ~probe_ids,
+        h,
+        m,
+      );
     (co_ctx, Hyp(h), m);
   | Any () => (CoCtx.empty, Any(), m)
   }
 and multi =
     (
+      ~defining,
       ~only_type,
       ~ctx,
       ~ancestors,
@@ -628,13 +656,14 @@ and multi =
       tms,
     )
     : (list(CoCtx.t), list(Any.t), Map.t) => {
+  let part =
+    any_to_info_map(~defining, ~only_type, ~ctx, ~ancestors, ~probe_ids);
   let (m, results) =
     List.fold_map(
       tms,
       ~init=m,
       ~f=(m, any) => {
-        let (co_ctx, any_elab, m) =
-          any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, any, m);
+        let (co_ctx, any_elab, m) = part(any, m);
         (m, (co_ctx, any_elab));
       },
     );
@@ -817,7 +846,10 @@ and drv_to_info_map =
   (CoCtx.union(List.rev(quoted^)), m);
 }
 and uexp_to_info_map =
+    /* Names of enclosing module definitions, for diagnostics only.
+       An outer binding of the same name is still in scope. */
     (
+      ~defining=[],
       ~result=false,
       ~ctx: Ctx.t,
       ~ana=syn,
@@ -853,6 +885,7 @@ and uexp_to_info_map =
   let scope = ImplicitQuantification.enter(scope, uexp);
   let go =
     uexp_to_info_map_core(
+      ~defining,
       ~guide,
       ~result,
       ~is_in_filter,
@@ -926,6 +959,7 @@ and uexp_to_info_map =
 }
 and uexp_to_info_map_core =
     (
+      ~defining,
       ~guide=None,
       ~result,
       ~ctx: Ctx.t,
@@ -1169,6 +1203,9 @@ and uexp_to_info_map_core =
     };
     (info, elab_term, add_info(Exp.info_ids(user_term), InfoExp(info), m));
   };
+  let missing = (name, otherwise) =>
+    List.mem(defining, name, ~equal=String.equal)
+      ? Mark.ModuleSelfReference(name) : otherwise;
   /* A qualified constructor elaborates just as the bare one at the
      same declaration. Its qualifier names a type, not a runtime field. */
   let constructor = (~qualified=?, ~co_ctx=CoCtx.empty, ctr, ty, m) => {
@@ -1211,7 +1248,9 @@ and uexp_to_info_map_core =
           ty,
         );
       switch (marks) {
-      | [FreeConstructor(_)] =>
+      | [FreeConstructor(_) as mark] =>
+        let marks =
+          Option.is_none(qualified) ? [missing(ctr, mark)] : marks;
         let elab_term = Constructor(ctr, Some(None)) |> rewrap;
         add(
           ~elab_term,
@@ -1404,6 +1443,7 @@ and uexp_to_info_map_core =
   let ignored = only_type ? parts_type_ignores(ctx, uexp) : [];
   let go =
       (
+        ~defining=defining,
         ~result=false,
         ~ctx=ctx,
         ~ana=syn,
@@ -1428,6 +1468,7 @@ and uexp_to_info_map_core =
     && !Typ.may_have_module(ctx, gives)
       ? (ignored_info(~ctx, ~ana, ~ancestors, uexp), uexp, m)
       : uexp_to_info_map(
+          ~defining,
           ~result,
           ~guide,
           ~ctx,
@@ -1458,6 +1499,7 @@ and uexp_to_info_map_core =
   };
   let go_pat =
     upat_to_info_map(
+      ~defining,
       ~only_type,
       ~ctx,
       ~ancestors=ancestors_inclusive,
@@ -1480,6 +1522,7 @@ and uexp_to_info_map_core =
       : (Info.pat, Map.t) => {
     let (info, _, m) =
       upat_to_info_map(
+        ~defining,
         ~only_type=true,
         ~ctx,
         ~ancestors,
@@ -1598,6 +1641,15 @@ and uexp_to_info_map_core =
     let (p, own_tvars) = ImplicitQuantification.quantify_pat(~ctx, ~def, p);
     let go_def =
       go(
+        ~defining=
+          if (Exp.is_module(Exp.strip_value_wrappers(def))) {
+            switch (Pat.is_var(p)) {
+            | Some(name) => [name, ...defining]
+            | None => defining
+            };
+          } else {
+            defining;
+          },
         ~own_tvars,
         ~scope=ImplicitQuantification.(annotate(ctx, written_type(p), def)),
       );
@@ -2051,6 +2103,7 @@ and uexp_to_info_map_core =
       : (let_finished, Map.t) => {
     let (p_ana, p_elab, m) =
       upat_to_info_map(
+        ~defining,
         ~only_type,
         ~ctx,
         ~ancestors,
@@ -2310,6 +2363,8 @@ and uexp_to_info_map_core =
   /* Only expressions in a multi-hole survive elaboration. Their probes
      are still live, whether the hole is an expression or a module item. */
   let hole_parts = (~ctx, ~ancestors, m, tms) => {
+    let part =
+      any_to_info_map(~defining, ~only_type, ~ctx, ~ancestors, ~probe_ids);
     let (m, results) =
       List.fold_map(tms, ~init=m, ~f=(m, any: Any.t) =>
         switch (any) {
@@ -2327,8 +2382,7 @@ and uexp_to_info_map_core =
         | MPat(_)
         | Label(_)
         | Any(_) =>
-          let (co_ctx, _any_elab, m) =
-            any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, any, m);
+          let (co_ctx, _any_elab, m) = part(any, m);
           (m, (co_ctx, None));
         }
       );
@@ -2868,7 +2922,7 @@ and uexp_to_info_map_core =
         | None => (
             SynTy.unknown_internal(),
             Known.nothing,
-            [Mark.Free(name)],
+            [missing(name, Mark.Free(name))],
           )
         };
       add(
@@ -3223,6 +3277,7 @@ and uexp_to_info_map_core =
               };
             let entry_label_to_info_map =
               entry_label_to_info_map(
+                ~defining,
                 ~only_type,
                 ~ctx,
                 ~ancestors=ancestors_inclusive,
@@ -3426,6 +3481,7 @@ and uexp_to_info_map_core =
           };
         let (label_co_ctx, l_elab, m) =
           label_to_info_map(
+            ~defining,
             ~only_type,
             ~ctx,
             ~ancestors=ancestors_inclusive,
@@ -4125,6 +4181,7 @@ and uexp_to_info_map_core =
         LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ty_in, args);
       let entry_label_to_info_map =
         entry_label_to_info_map(
+          ~defining,
           ~only_type,
           ~ctx,
           ~ancestors=ancestors_inclusive,
@@ -4524,6 +4581,7 @@ and uexp_to_info_map_core =
       let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
       let (name_co_ctx, name_elab, m) =
         hyp_to_info_map(
+          ~defining,
           ~only_type,
           ~probe_ids,
           ~ctx,
@@ -4959,7 +5017,8 @@ and uexp_to_info_map_core =
               ...t,
               term: Var(x),
             }
-          | _ => t
+          | Some(_)
+          | None => t
           };
         };
         Typ.needs_owner(ty) ? Typ.map_member_refs(~f=from_sibling, ty) : ty;
@@ -5081,7 +5140,8 @@ and uexp_to_info_map_core =
                 && Typ.equal_up_to_aliases(ctx, local, resolved)
                   ? local : resolved,
               );
-            | _ => Some(resolved)
+            | Some(_)
+            | None => Some(resolved)
             };
           };
         };
@@ -5457,6 +5517,9 @@ and uexp_to_info_map_core =
               ty_p: ty,
               own_ty: ty,
             }
+          /* Only a single unannotated variable can take the entire expectation
+             as its own spelling; every other pattern keeps its inferred
+             bindings. */
           | _ => b
           };
         let (f, m) =
@@ -6182,6 +6245,7 @@ and uexp_to_info_map_core =
         );
       let (expanded_info, expanded_elab, m) =
         uexp_to_info_map_core(
+          ~defining,
           ~guide,
           ~result,
           ~settling,
@@ -6296,7 +6360,9 @@ and uexp_to_info_map_core =
   };
 }
 and upat_to_info_map =
+    /* The qualifier of a constructor pattern is an expression. */
     (
+      ~defining=[],
       ~only_type,
       ~is_synswitch,
       ~ctx,
@@ -6509,6 +6575,7 @@ and upat_to_info_map =
         m: Map.t,
       ) => {
     upat_to_info_map(
+      ~defining,
       ~only_type,
       ~is_synswitch,
       ~ctx,
@@ -6725,6 +6792,7 @@ and upat_to_info_map =
     | MultiHole(tms) =>
       let (co_ctxs, tms_elab, m) =
         multi(
+          ~defining,
           ~only_type,
           ~ctx,
           ~ancestors=ancestors_inclusive,
@@ -7160,6 +7228,7 @@ and upat_to_info_map =
               );
             let entry_label_to_info_map =
               entry_label_to_info_map(
+                ~defining,
                 ~only_type,
                 ~ctx,
                 ~ancestors=ancestors_inclusive,
@@ -7340,6 +7409,7 @@ and upat_to_info_map =
     | Qualified(path, label) =>
       let (owner, _, m) =
         uexp_to_info_map(
+          ~defining,
           ~only_type,
           ~ctx,
           ~ap_head=BeforeDot,
@@ -7393,6 +7463,7 @@ and upat_to_info_map =
         };
       let (labels_ctx, _, m) =
         label_to_info_map(
+          ~defining,
           ~only_type,
           ~ctx,
           ~ancestors=ancestors_inclusive,
@@ -8706,6 +8777,7 @@ and resolved_utyp_to_info_map_once =
       };
     let (label_co_ctx, _, m) =
       label_to_info_map(
+        ~defining=[],
         ~pending,
         ~only_type,
         ~ctx,
@@ -8915,6 +8987,7 @@ and resolved_utyp_to_info_map_once =
   | Unknown(Hole(MultiHole(tms))) =>
     let (co_ctxs, _, m) =
       multi(
+        ~defining=[],
         ~only_type,
         ~ctx,
         ~ancestors=ancestors_inclusive,
@@ -9018,6 +9091,7 @@ and resolved_utyp_to_info_map_once =
             switch (entry) {
             | Labeled(_, l, _) =>
               entry_label_to_info_map(
+                ~defining=[],
                 ~pending,
                 ~only_type,
                 ~ctx,
@@ -9254,6 +9328,7 @@ and utpat_to_info_map =
   | MultiHole(tms) =>
     let (co_ctxs, _, m) =
       multi(
+        ~defining=[],
         ~only_type,
         ~ctx,
         ~ancestors=ancestors_inclusive,
@@ -9456,6 +9531,7 @@ and variant_to_info_map =
 }
 and rul_to_info_map =
     (
+      ~defining,
       ~only_type,
       ~ctx,
       ~ancestors,
@@ -9463,23 +9539,21 @@ and rul_to_info_map =
       r: Rul.t,
       m: Map.t,
     )
-    : (CoCtx.t, Any.t, Map.t) =>
+    : (CoCtx.t, Any.t, Map.t) => {
+  let part =
+    any_to_info_map(~defining, ~only_type, ~ctx, ~ancestors, ~probe_ids);
   /* These are stranded rules. MakeTerm absorbs the others into Match. */
   switch (r.term) {
   | Rules(scrut, []) =>
     /* With no rule delimiters, only the scrutinee has syntax and an id.
        A synthetic multihole here would have no representative. */
-    any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Exp(scrut), m)
+    part(Exp(scrut), m)
   | Rules(scrut, rules) =>
     let tms =
       List.concat_map(rules, ~f=((p, e)) =>
         [Grammar.Pat(p), Grammar.Exp(e)]
       );
-    any_to_info_map(
-      ~only_type,
-      ~ctx,
-      ~ancestors,
-      ~probe_ids,
+    part(
       Exp({
         term: MultiHole([Exp(scrut), ...tms]),
         annotation: r.annotation,
@@ -9488,12 +9562,14 @@ and rul_to_info_map =
     );
   | MultiHole(tms) =>
     let (co_ctxs, _, m) =
-      multi(~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
+      multi(~defining, ~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
     (CoCtx.union(co_ctxs), Rul(r), m);
   | Invalid(_) => (CoCtx.empty, Rul(r), m)
-  }
+  };
+}
 and mod_to_info_map =
     (
+      ~defining,
       ~only_type,
       ~ctx,
       ~ancestors,
@@ -9523,19 +9599,19 @@ and mod_to_info_map =
       }),
       m,
     );
+  let part =
+    any_to_info_map(~defining, ~only_type, ~ctx, ~ancestors, ~probe_ids);
   switch (m_term.term) {
   | Invalid(_)
   | EmptyHole => (CoCtx.empty, Mod(m_term), add_mod_info(m))
   | MultiHole(tms) =>
     let (co_ctxs, _, m) =
-      multi(~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
+      multi(~defining, ~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
     (CoCtx.union(co_ctxs), Mod(m_term), add_mod_info(m));
   | ModLet(p, e)
   | ModRenamed(_, p, e) =>
-    let (co_ctx_e, _, m) =
-      any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Exp(e), m);
-    let (co_ctx_p, _, m) =
-      any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Pat(p), m);
+    let (co_ctx_e, _, m) = part(Exp(e), m);
+    let (co_ctx_p, _, m) = part(Pat(p), m);
     (CoCtx.union([co_ctx_e, co_ctx_p]), Mod(m_term), add_mod_info(m));
   | ModType(tp, t) =>
     let (d, m) =
@@ -9551,18 +9627,14 @@ and mod_to_info_map =
     (d.co_ctx, Mod(m_term), add_mod_info(m));
   | ModExp(e) =>
     /* Its expression's info is the item's: they share ids. */
-    let (co_ctx, _, m) =
-      any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Exp(e), m);
+    let (co_ctx, _, m) = part(Exp(e), m);
     (co_ctx, Mod(m_term), m);
   | ModuleMod(mp, e) =>
-    let (co_ctx_mp, _, m) =
-      any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, MPat(mp), m);
-    let (co_ctx_e, _, m) =
-      any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Exp(e), m);
+    let (co_ctx_mp, _, m) = part(MPat(mp), m);
+    let (co_ctx_e, _, m) = part(Exp(e), m);
     (CoCtx.union([co_ctx_mp, co_ctx_e]), Mod(m_term), add_mod_info(m));
   | ModVal(_, e) =>
-    let (co_ctx, _, m) =
-      any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Exp(e), m);
+    let (co_ctx, _, m) = part(Exp(e), m);
     (co_ctx, Mod(m_term), add_mod_info(m));
   };
 }
@@ -9731,7 +9803,7 @@ and sig_to_info_map =
   | EmptyHole => (CoCtx.empty, Sig(s_term), add_sig_info(m))
   | MultiHole(tms) =>
     let (co_ctxs, _, m) =
-      multi(~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
+      multi(~defining=[], ~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
     /* Mark what stands beside an item, e.g. `B : T` in `module A B : T`.
        The item keeps its own marks. */
     let mark = (tm: Any.t): Mark.t =>
@@ -9899,6 +9971,7 @@ and mpat_to_info_map =
    (LabeledTupleStaticsHelpers.check_label) */
 and entry_label_to_info_map =
     (
+      ~defining,
       ~only_type,
       ~pending: Written.t=ref(None),
       ~ctx,
@@ -9911,6 +9984,7 @@ and entry_label_to_info_map =
     )
     : (CoCtx.t, Label.t, Map.t) =>
   label_to_info_map(
+    ~defining,
     ~pending,
     ~only_type,
     ~ctx,
@@ -9930,6 +10004,7 @@ and entry_label_to_info_map =
    module. */
 and label_to_info_map =
     (
+      ~defining,
       ~only_type,
       ~pending: Written.t=ref(None),
       ~ctx,
@@ -9954,6 +10029,7 @@ and label_to_info_map =
       /* A malformed label stays one, around its terms' elaborations. */
       let (co_ctxs, tms_elab, m) =
         multi(
+          ~defining,
           ~only_type,
           ~ctx,
           ~ancestors=[Label.rep_id(l), ...ancestors],
@@ -10007,6 +10083,7 @@ and label_to_info_map =
 }
 and hyp_to_info_map =
     (
+      ~defining,
       ~only_type,
       ~ctx,
       ~ancestors,
@@ -10025,6 +10102,7 @@ and hyp_to_info_map =
     | MultiHole(tms) =>
       let (co_ctxs, tms_elab, m) =
         multi(
+          ~defining,
           ~only_type,
           ~ctx,
           ~ancestors=[Hyp.rep_id(h), ...ancestors],
@@ -10063,6 +10141,7 @@ and hyp_to_info_map =
 /* Only a rule knows that what it goes to is applied, or written at a type. */
 let uexp_to_info_map =
   uexp_to_info_map(
+    ~defining=[],
     ~result=true,
     ~ap_head=Unapplied,
     ~guide=None,
@@ -10074,6 +10153,7 @@ let uexp_to_info_map =
    where in a rule a pattern stands: outside, it stands on its own. */
 let upat_to_info_map =
   upat_to_info_map(
+    ~defining=[],
     ~only_type=false,
     ~under_ascription=false,
     ~is_of_value=false,
