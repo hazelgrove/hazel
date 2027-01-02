@@ -36,6 +36,7 @@ module Width: {
   let columns_of_width: t => int;
   let graphemes: string => list(string);
   let classify_cluster: string => t;
+  let is_wide_cluster: string => bool;
   let has_zwj: string => bool;
   let columns_of_cluster: string => int;
   let columns_of_string: string => int;

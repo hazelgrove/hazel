@@ -433,6 +433,12 @@ module Width = {
       One;
     };
 
+  let is_wide_cluster = (cluster: string): bool =>
+    switch (classify_cluster(cluster)) {
+    | Two => true
+    | One => false
+    };
+
   let columns_of_cluster = (cluster: string): int =>
     columns_of_width(classify_cluster(cluster));
 
