@@ -163,7 +163,8 @@ let rec evaluate =
     if (in_place && !Option.exists(current_top_id, ~f=Id.equal(expr_id))) {
       switch (EvalInfo.find_opt(expr_id, eval_info)) {
       | Some(program) =>
-        let projected = IncrEval.project(~parent, reuse_map, program.co_ctx);
+        let projected =
+          IncrEval.project(~parent, reuse_map, program.co_ctx.uses);
         (Some((program, projected)), Some(projected));
       | None => (None, parent)
       };

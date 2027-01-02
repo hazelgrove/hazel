@@ -81,7 +81,7 @@ let update_maps_after_binding:
 /* A projection is local to evaluation. Only its clean bindings go into
    the cache. A parent's projection may save work, never change the result. */
 type projected;
-let project: (~parent: option(projected), reuse_map, CoCtx.t) => projected;
+let project: (~parent: option(projected), reuse_map, CoCtx.uses) => projected;
 let bindings: projected => reuse_map;
 let is_dirty: projected => bool;
 
