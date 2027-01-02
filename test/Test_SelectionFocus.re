@@ -285,6 +285,69 @@ let paths = {
   );
 };
 
+let smart_ranges = {
+  open QCheck.Gen;
+  let gen = {
+    let* s = Test_EditSequence.source();
+    let* p = Test_EditSequence.point(s);
+    let+ q = Test_EditSequence.point(s);
+    (s, p, q);
+  };
+  QCheck.make(
+    ~print=QCheck.Print.(triple(string, Point.show, Point.show)),
+    gen,
+  );
+};
+
+let rounded = QuickAndSlow.aim(~minimum=5, "rounded smart anchors");
+
+/* Changing ends exchanges the visible points even when the drag rounded a token. */
+let exchanges_visible_ends = (measured, before: Zipper.t, action) => {
+  let ends = z => (
+    Zipper.Caret.point(measured, z),
+    Zipper.selection_anchor_point(measured, z),
+  );
+  let expected =
+    switch (ends(before)) {
+    | (p, Some(q)) => (q, Some(p))
+    | (p, None) => (p, None)
+    };
+  let after = perform(before, [action]);
+  Test_EditSequence.check_caret(after);
+  (
+    Poly.equal(ends(after), expected)
+    && !after.selection.smart_rounded
+    || QCheck.Test.fail_reportf(
+         "exchanges_visible_ends: %s",
+         Action.show(action),
+       )
+  )
+  && keeps_text(before, after);
+};
+
+let smart_focus =
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=250,
+    ~aims=[rounded],
+    "refocusing a smart drag exchanges its visible endpoints",
+    smart_ranges,
+    ((s, p, q)) => {
+      let z = Test_MultilineComments.parse(s);
+      let measured = Test_MultilineComments.measure(z);
+      let before = perform(z, [Move(Point(p, None)), resize(BySmart, q)]);
+      if (before.selection.smart_rounded) {
+        QuickAndSlow.reach(rounded);
+      };
+      let other = Util.Direction.toggle(before.selection.focus);
+      idempotent(before.selection.focus, before)
+      && List.for_all(
+           [focus(other), Action.Select(ToggleFocus)],
+           ~f=exchanges_visible_ends(measured, before),
+         );
+    },
+  );
+
 let tests = (
   "Selection.Focus",
   [
@@ -311,6 +374,7 @@ let tests = (
            "focus preserves text, is idempotent and acts like a drag",
            ranges,
            refocus,
-         ),
+         )
+       @ smart_focus,
   ],
 );

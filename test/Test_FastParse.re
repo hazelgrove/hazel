@@ -205,6 +205,80 @@ let reads_what_is_written =
     },
   );
 
+/* Vary both sides of each delimiter, as in the probed tests of #3985. */
+let diagnostic_sources = {
+  open QCheck.Gen;
+  let gen = {
+    let* trigger = oneof_list(["^^fold", "^^probe", "^^statics"]);
+    let* prefix = oneof_list(["", "#日本#"]);
+    let* ending = oneof_list(["\n", "\r", "\r\n"]);
+    let+ choices = array_size(pure(7), int_bound(5));
+    let text = prefix ++ " " ++ trigger ++ "( inside + 1 ) ; after";
+    let source = QCheck_Util.fuzz_whitespace(choices, text);
+    (
+      source,
+      String.substr_replace_all(source, ~pattern="\n", ~with_=ending),
+    );
+  };
+  QCheck.make(~print=((_, s)) => String.escaped(s), gen);
+};
+
+/* Each name, inside or after the invocation, spans its own file columns. */
+let points_at_name = (source, measured, tokens, name) => {
+  let start = String.substr_index_exn(source, ~pattern=name);
+  let lines = String.split(String.prefix(source, start), ~on='\n');
+  let col = Test_Unicode.reference_columns(List.last_exn(lines));
+  let point = col => Util.Point.mk(~row=List.length(lines) - 1, ~col);
+  let id =
+    List.find_exn(tokens, ~f=((_, t)) => String.equal(t, name)) |> fst;
+  let origin = point(col);
+  let last = point(col + String.length(name));
+  Measured.find_opt_by_id(id, measured)
+  == Some(
+       Measured.{
+         origin,
+         last,
+       },
+     )
+  || QCheck.Test.fail_reportf(
+       "points_at_name: %s at %s",
+       name,
+       Util.Point.show(origin),
+     );
+};
+
+let diagnostic_positions =
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=200,
+    "source positions span names inside and after an invocation",
+    diagnostic_sources,
+    ((source, file)) => {
+      let z =
+        PersistentZipper.parse_text(~source="cli", ~root=Exp, file)
+        |> Option.value_exn;
+      let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+      let tokens =
+        Test_CompletionScoreboard.tokens_with_ids(
+          ~include_comments_and_projectors=true,
+          seg,
+        );
+      let refractors = z.refractors.manuals;
+      let expanded = Printer.invocations(~refractors, seg);
+      let measured =
+        Measured.of_segment(
+          List.is_empty(refractors)
+            ? expanded : FastParse.with_source_gaps(file, expanded),
+          ProjectorCore.Shape.Map.empty,
+          Id.Map.empty,
+        );
+      List.for_all(
+        ["inside", "after"],
+        ~f=points_at_name(source, measured, tokens),
+      );
+    },
+  );
+
 let tests = (
   "FastParse",
   [
@@ -679,5 +753,6 @@ let tests = (
       [verbatim(name, src), semantic(name, src)]
     )
   @ [verbatim("graph module chunk", EditorWork.graph_module)]
-  @ reads_what_is_written,
+  @ reads_what_is_written
+  @ diagnostic_positions,
 );
