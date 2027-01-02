@@ -5781,8 +5781,7 @@ let cases = fun x ->
     # Note how each activate exactly one branch below: #
   | 4 => true
     # Select the `5` above and then the `false` below: #
-  | 5 =>
-    false
+  | 5 => false
     # Note the same things are highlit as both cells are #
     # from the same call to cases#
   | _ => true

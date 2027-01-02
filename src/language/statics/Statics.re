@@ -6452,7 +6452,9 @@ and upat_to_info_map =
       label_inference,
       inferred_label,
     };
-    (info, elab_term, add_info(Pat.info_ids(user_term), InfoPat(info), m));
+    /* Only a written tuple owns `=` tiles. The inferred label in
+       user_term has no tile to carry another copy of this info. */
+    (info, elab_term, add_info(Pat.info_ids(upat), InfoPat(info), m));
   };
   let constructor = (~qualified=?, ~typ_co_ctx=CoCtx.empty, ctr, ty, m) => {
     let (syn_ctr, cms_ctr) =
@@ -6563,8 +6565,10 @@ and upat_to_info_map =
                   List.filter(info.warnings, ~f=(Pat(UnusedVar(x))) =>
                     !String.equal(name, x)
                   );
+                /* The variable owns just its binding tile, even if the
+                   inferred pattern in its info is a tuple. */
                 add_info(
-                  Pat.info_ids(info.user_term),
+                  [id],
                   InfoPat({
                     ...info,
                     co_ctx,
@@ -6615,8 +6619,24 @@ and upat_to_info_map =
   let lift_into_singleton = (~inner_labels=[], l, entry_ty, m) => {
     /* The binding pass and the pass that records uses must give this
        entry the same site, including when a type path names it. */
-    let original =
-      IdTagged.derived(~salt="singleton-pattern", Pat.rep_id(upat), term);
+    let original = {
+      let salt = "singleton-pattern";
+      let id = Pat.rep_id(upat);
+      switch (term) {
+      | Var(_) =>
+        /* As on a copied binder, Typ.bind_local uses the occurrence for
+           paths and the written place for references in the editor. */
+        let ids = [
+          Id.derive_implicit(~salt, id),
+          ...Option.to_list(IdTagged.place(upat)),
+        ];
+        IdTagged.mk_internal(
+          MPat.renamed_ids(IdTagged.ids(upat), ids),
+          term,
+        );
+      | _ => IdTagged.derived(~salt, id, term)
+      };
+    };
     /* In a tuple of each inner label */
     let within = (~f, x) => List.fold_right(inner_labels, ~init=x, ~f);
     let singleton = p =>
@@ -6636,14 +6656,15 @@ and upat_to_info_map =
     };
     let (entry, entry_elab, m) =
       go(~ana=entry_ty, ~duplicate_bindings, original, m);
-    /* The cursor is on the pattern as written, whose marks are those of the
-       entry. They are recorded there, below, and not also on the entry. */
+    /* Record marks and warnings once, on the written pattern. A use
+       in a sibling's type clears the warning there (in_pattern). */
     let m =
       add_info(
         Pat.info_ids(original),
         InfoPat({
           ...entry,
           marks: [],
+          warnings: [],
         }),
         m,
       );
@@ -6655,6 +6676,7 @@ and upat_to_info_map =
         ~rule_ty=singleton_type(entry.ty),
         ~syn_ty=singleton_type(entry.syn_ty),
         ~marks=entry.marks,
+        ~warnings=entry.warnings,
         ~message=entry.message,
         ~typ_co_ctx=entry.typ_co_ctx,
         ~probe_targets=entry.probe_targets,

@@ -946,7 +946,7 @@ let needs_owner = ty => TypWalk.member_depth(ty) > 0;
 /* The visits of a pass over a type for which only the number of signatures
    around a part matters: those of each number. So a signature that is shared is
    gone through once for each, however many hold it. */
-let visits_by_depth_from = (make: int => TypWalk.visits(t)) => {
+let visits_by_depth_from = (make: int => 'a) => {
   let table = Hashtbl.create((module Int));
   up => Hashtbl.find_or_add(table, up, ~default=() => make(up));
 };
@@ -1140,26 +1140,38 @@ let rec subst = (s: t, x: TPat.t): (t => t) => {
     };
   switch (TPat.tyvar_of_utpat(x)) {
   | Some(str) =>
-    /* What becomes of a type depends on nothing but the type, so an object in
-       many places becomes one, in as many. */
-    let visits = TypWalk.visits();
-    let made = Known.made();
-    let rec go = (ty: t): t =>
+    /* A reference in [s] to an outer member moves out one level per
+       signature. At each depth share both the substitution and its
+       visits, including those of the paths in Known. */
+    let outside = (0, s, TypWalk.visits(), Known.made());
+    let deeper =
+      lazy(
+        visits_by_depth_from(by =>
+          (
+            by,
+            further_in(~by, s),
+            TypWalk.visits_keeping(~after=0),
+            Known.made(),
+          )
+        )
+      );
+    let rec at = ((_, replacement, visits, _) as scope, ty: t): t =>
       TypWalk.visit(visits, ty, () =>
         switch (IdTagged.called(ty)) {
-        | [] => within(ty)
+        | [] => within(scope, ty)
         | [_, ..._]
             when !List.mem(mentioned_vars(ty), str, ~equal=TyVar.equal) => ty
         | [_, ..._] =>
-          let ty = map_names(~f=go, ty);
+          let ty = map_names(~f=at(scope), ty);
           switch (term_of(ty)) {
           | Var(y) when TyVar.equal(str, y) =>
-            also_called(IdTagged.called(ty), s)
-          | _ => within(ty)
+            also_called(IdTagged.called(ty), replacement)
+          | _ => within(scope, ty)
           };
         }
       )
-    and within = (ty: t): t => {
+    and within = ((by, replacement, _, made) as scope, ty: t): t => {
+      let go = at(scope);
       let (term, rewrap) = Annotated.unwrap(ty);
       switch (term) {
       | Prod(_)
@@ -1200,22 +1212,20 @@ let rec subst = (s: t, x: TPat.t): (t => t) => {
         let (tp2', ty') = avoid_capture(tp2, ty);
         Rec(tp2', go(ty')) |> rewrap;
       | List(ty) => List(go(ty)) |> rewrap
-      | Var(y) => TyVar.equal(str, y) ? s : Var(y) |> rewrap
+      | Var(y) => TyVar.equal(str, y) ? replacement : Var(y) |> rewrap
       | Parens(ty) => Parens(go(ty)) |> rewrap
       | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
       | ProdProjection(t, l) => ProdProjection(go(t), l) |> rewrap
       | Path(_) => TypWalk.map_parts(~made, go, ty)
       | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
       | Sig(Open(_)) => raise(Sig.OpenSignature)
-      /* The items bind nothing by name, but a member can be referred to in
-         [s], by where it is, which is further out from in here. */
       | Sig(Closed(items)) =>
-        let go = needs_owner(s) ? subst(further_in(~by=1, s), x) : go;
-        Sig(Closed(ClosedSig.map(Sig.map_typ(go), items))) |> rewrap;
+        let inside = needs_owner(s) ? at(Lazy.force(deeper, by + 1)) : go;
+        Sig(Closed(ClosedSig.map(Sig.map_typ(inside), items))) |> rewrap;
       | DrvQuoteTy(_) => ty
       };
     };
-    go;
+    at(outside);
   | None => Fn.id
   };
 };

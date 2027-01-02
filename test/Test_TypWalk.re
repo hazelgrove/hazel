@@ -66,19 +66,20 @@ let signature = (n: int, leaf: Typ.t): Typ.t =>
       t(Sig(Closed(ClosedSig.of_items([member("a"), member("b")]))));
     },
   );
+let member_ref = (up): Typ.t =>
+  t(
+    TypeMember({
+      up,
+      root: TypeRoot("T"),
+    }),
+  );
 /* The same, where the members are of a type the signature declares. */
 let signature_of_type = (n: int, leaf: Typ.t): Typ.t =>
   List.fold(
     List.init(n, ~f=Fn.id),
     ~init=leaf,
     ~f=(ty, _) => {
-      let own =
-        t(
-          TypeMember({
-            up: 0,
-            root: TypeRoot("T"),
-          }),
-        );
+      let own = member_ref(0);
       let both = t(Prod([Unlabeled(own), Unlabeled(ty)]));
       let member = x =>
         Sig.temp(SigLet(Pat.fresh(Asc(Pat.fresh(Var(x)), both))));
@@ -578,6 +579,25 @@ let resolved =
     )
   )
   @ [
+    at_once(~count=looks, ~n=4, "substitution of a reference, signatures", n =>
+      ignore(Typ.subst(member_ref(0), binder, signature(n, var())))
+    ),
+    test_case(
+      "One variable under different numbers of signatures",
+      `Quick,
+      () => {
+        let shared = var();
+        let both = (one, two) =>
+          t(Arrow(signature(1, one), signature(2, two)));
+        let actual = Typ.subst(member_ref(0), binder, both(shared, shared));
+        check(
+          bool,
+          "reference reaches its owner",
+          true,
+          Typ.equal(actual, both(member_ref(1), member_ref(2))),
+        );
+      },
+    ),
     at_once(~count=looks, ~n=10, "names shown, signatures of a type", n =>
       ignore(Naming.called_here(bound, signature_of_type(n, var())))
     ),
@@ -614,13 +634,7 @@ let resolved =
       ~n=10,
       "resolved_items (map_member_refs), doubled",
       n => {
-        let leaf =
-          t(
-            TypeMember({
-              up: 0,
-              root: TypeRoot("T"),
-            }),
-          );
+        let leaf = member_ref(0);
         let items = [
           Sig.temp(
             SigType(

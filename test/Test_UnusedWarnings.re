@@ -404,6 +404,29 @@ let hole_scope_law =
 let tests = (
   "Unused Variable Warnings",
   [
+    test_case(
+      "Only the written parameter can carry the unused warning",
+      `Quick,
+      () => {
+        let exp = parse_exp("let _ : (x=Int) -> Int = fun x -> 0 in 0");
+        let binder =
+          switch (exp.term) {
+          | Let(_, { term: Fun(p, _, _, _), _ }, _) => Pat.rep_id(p)
+          | _ => fail("expected a function binding")
+          };
+        check(
+          list(string),
+          "unused sites",
+          [Id.to_string(binder)],
+          unused_by((id, _) => Id.to_string(id), statics(exp)),
+        );
+      },
+    ),
+    check_unused(
+      "a sibling type uses a twice lifted parameter",
+      "let _ : ((m=(m={type T=Int})), Int) -> Int = fun (m, x : m.T) -> x in 0",
+      [],
+    ),
     check_unused(
       "a tuple sibling names a module in a type",
       "let (m : { type T = Int }, x : m.T) = ({ type T = Int }, 1) in x",

@@ -1372,6 +1372,29 @@ let tests = (
   [
     test_sig_module_highlight,
     test_value_member_highlight,
+    test_case(
+      "A lifted parameter and its use highlight one another",
+      `Quick,
+      () => {
+        let exp = parse_exp("let f : (x=Int) -> Int = fun x -> x in f(1)");
+        let m = statics(exp);
+        let (use_id, use) = first("x reference", find_var_refs(m, "x"));
+        let binder =
+          switch (exp.term) {
+          | Let(_, { term: Fun(p, _, _, _), _ }, _) => Pat.rep_id(p)
+          | _ => fail("expected a function binding")
+          };
+        let info = Option.value_exn(Statics.Map.lookup(binder, m));
+        check(
+          option(string),
+          "definition",
+          Some(Id.to_string(binder)),
+          Statics.Map.binding_site_of(m, use) |> Option.map(~f=Id.to_string),
+        );
+        check(bool, "binder", true, has_id(highlight_ids(m, use), binder));
+        check(bool, "use", true, has_id(highlight_ids(m, info), use_id));
+      },
+    ),
     test_let_ref_to_binding,
     test_let_binding_to_refs,
     test_fun_param,
