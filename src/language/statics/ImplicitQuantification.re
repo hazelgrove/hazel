@@ -552,28 +552,9 @@ and names_from_let = (~ctx, ~has_import, p, def, after) => {
 }
 and names_from_import = (~ctx, ~has_import, source: Exp.t, after) => {
   has_import := true;
-  let bound =
-    switch (source.term) {
-    | Dot(receiver, { term: Many(labels), _ }) =>
-      switch (Typ.receiver_sig(ctx, receiver)) {
-      | Some(s) =>
-        let members = Sig.members(Sig.items(s));
-        List.filter_map(labels, ~f=l =>
-          Option.bind(Label.name(l), ~f=name =>
-            Option.some_if(
-              Sig.has_type(members, name),
-              TyVar.of_written(name),
-            )
-          )
-        );
-      | None => []
-      }
-    /* Only a dot with a member list imports type names. */
-    | _ => []
-    };
   Names.union(
     names_in(~ctx, ~has_import, Exp(source)),
-    except(after, bound),
+    except(after, Typ.imported_type_names(ctx, source)),
   );
 }
 and names_from_module = (~ctx, ~has_import, mp, def, after) =>

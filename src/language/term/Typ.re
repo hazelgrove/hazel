@@ -5590,21 +5590,32 @@ and receiver_sig =
     };
   Option.bind(expr_ty(ctx, e), ~f=((ctx, ty)) => sig_of(ctx, ty));
 }
-and import_scope = (~f_binder, ctx: Ctx.t, source: TermBase.Exp.t): Ctx.t =>
+and import_members = (ctx: Ctx.t, source: TermBase.Exp.t) =>
   switch (source.term) {
   | Dot(receiver, { term: Many(labels), _ }) =>
     let bindings =
       List.filter_map(labels, ~f=l =>
         Option.map(Label.name(l), ~f=name => (name, Label.rep_id(l)))
       );
+    let members =
+      Option.map(receiver_sig(ctx, receiver), ~f=s =>
+        Sig.members(Sig.items(s))
+      );
+    Some((bindings, members));
+  /* Only a dot with a member list imports names into scope. */
+  | _ => None
+  }
+and import_scope = (~f_binder, ctx: Ctx.t, source: TermBase.Exp.t): Ctx.t =>
+  switch (import_members(ctx, source)) {
+  | None => ctx
+  | Some((bindings, members)) =>
     let bind_type = (ctx, (name, id)) =>
       f_binder(
         ctx,
         IdTagged.mk_internal([id], Var(TyVar.of_written(name)): TPat.term),
       );
-    switch (receiver_sig(ctx, receiver)) {
-    | Some(s) =>
-      let members = Sig.members(Sig.items(s));
+    switch (members) {
+    | Some(members) =>
       List.fold(
         bindings,
         ~init=ctx,
@@ -5613,14 +5624,22 @@ and import_scope = (~f_binder, ctx: Ctx.t, source: TermBase.Exp.t): Ctx.t =>
           Option.is_some(Sig.find_value(members, name))
             ? keep_values_written(ctx, [name]) : ctx;
         },
-      );
+      )
     | None =>
       List.fold(bindings, ~init=ctx, ~f=(ctx, (name, _) as b) =>
         keep_values_written(bind_type(ctx, b), [name])
       )
     };
-  /* Only a dot with a member list imports names into scope. */
-  | _ => ctx
+  };
+
+let imported_type_names = (ctx: Ctx.t, source: TermBase.Exp.t): list(TyVar.t) =>
+  switch (import_members(ctx, source)) {
+  | Some((bindings, Some(members))) =>
+    List.filter_map(bindings, ~f=((name, _)) =>
+      Option.some_if(Sig.has_type(members, name), TyVar.of_written(name))
+    )
+  | Some((_, None))
+  | None => []
   };
 
 let map_types_in_exp = (in_exp: in_exp, ctx: Ctx.t, exp: TermBase.Exp.t) =>
