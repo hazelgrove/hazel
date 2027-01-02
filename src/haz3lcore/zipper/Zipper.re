@@ -81,16 +81,6 @@ let hole_markers = (~protect, ~added=?, ()) => {
   (mark, restore);
 };
 
-let has_manual = (z: t, id) =>
-  List.Assoc.mem(
-    z.refractors.manuals,
-    id,
-    ~equal=(a, b) => {
-      TypingWork.add(1);
-      Id.equal(a, b);
-    },
-  );
-
 /* The i in "let x = ^^probe() in x" briefly occupies the same operand
    position as the hole. Leave a missing operator between them until the
    rest of the delimiter arrives. */
