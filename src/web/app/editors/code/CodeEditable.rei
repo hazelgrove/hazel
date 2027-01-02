@@ -151,6 +151,8 @@ module View: {
     | Cut
     | Paste
     | Action(Update.t)
+    | /** Copy or cut with nothing selected: the key ends here. */
+      NothingSelected
     | Ignore;
   let dispatch_key:
     (~overrides: list((string, option(string)))=?, Model.t, Util.Key.t) =>
