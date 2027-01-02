@@ -12,9 +12,13 @@ let button = (~clss=[], ~tooltip="", icon, action) =>
     [icon],
   );
 
-let button_named = (~tooltip="", icon, action) =>
+let button_named = (~attrs=[], ~tooltip="", icon, action) =>
   div(
-    ~attrs=[clss(["named-menu-item"]), Attr.on_click_js_of_ocaml(action)],
+    ~attrs=[
+      clss(["named-menu-item"]),
+      Attr.on_click_js_of_ocaml(action),
+      ...attrs,
+    ],
     [button(icon, _ => Effect.Ignore), div([text(tooltip)])],
   );
 

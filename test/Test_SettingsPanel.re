@@ -42,6 +42,32 @@ let old_blob = () => {
   );
 };
 
+let buttons_keep_focus = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let globals = Globals.Model.init();
+  let panel =
+    SettingsPanel.view(
+      ~globals={
+        ...globals,
+        inject_global: _ => Virtual_dom.Vdom.Effect.Ignore,
+      },
+      ~editors_inject=_ =>
+      Virtual_dom.Vdom.Effect.Ignore
+    )
+    |> H.unsafe_convert_exn;
+  List.iter(
+    [
+      ".settings-section-header",
+      ".settings-toggle",
+      ".segment",
+      ".settings-button",
+    ],
+    ~f=selector =>
+    H.select_first_exn(panel, ~selector)
+    |> FakePage.check_mousedown_keeps_focus
+  );
+};
+
 let switch_action = settings => {
   module H = Virtual_dom_test_helpers.Node_helpers;
   let globals = Globals.Model.init(~settings, ());
@@ -179,6 +205,7 @@ let settings_format =
 let tests = (
   "SettingsPanel",
   [
+    test_case("buttons preserve focus", `Quick, buttons_keep_focus),
     test_case("Settings format", `Quick, settings_format),
     test_case("Incremental evaluation switch", `Quick, incremental_switch),
     test_case("settings saved before the panel load", `Quick, old_blob),

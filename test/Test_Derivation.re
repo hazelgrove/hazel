@@ -1480,9 +1480,313 @@ let test_refresh_statics_forces = () => {
 
 /* ----------------------- test registration ----------------------- */
 
+/* A premise-edit fixture whose cells can be told apart: the derivation
+   `root (∧-I) <- mid (∨-I-L) <- leaf (⊃-I)`. Every existing cell carries its
+   own rule, and cells created by an edit carry none, so the rule at a
+   landing position names the cell the selection landed on. */
+let premise_root = Web.DerivationExercise.Trees(0, Value);
+let premise_mid = Web.DerivationExercise.Trees(0, Children(0, Value));
+let premise_leaf =
+  Web.DerivationExercise.Trees(0, Children(0, Children(0, Value)));
+
+let tagged_eds = (): Web.DerivationExercise.eds => {
+  open Web.DerivationExercise;
+  let eds = eds_of_blank_spec();
+  let eds = add_premise(eds, ~pos=premise_root, ~index=0);
+  let eds = add_premise(eds, ~pos=premise_mid, ~index=0);
+  eds
+  |> switch_rule(~pos=premise_root, ~rule=Some(RuleImage.And_I))
+  |> switch_rule(~pos=premise_mid, ~rule=Some(RuleImage.Or_I_L))
+  |> switch_rule(~pos=premise_leaf, ~rule=Some(RuleImage.Implies_I));
+};
+
+let landed_on =
+    (eds: Web.DerivationExercise.eds, pos: Web.DerivationExercise.pos)
+    : option(RuleImage.t) => {
+  switch (pos) {
+  | Trees(i, tree_pos) =>
+    switch (Tree.nth(List.nth_exn(eds.trees, i), tree_pos)) {
+    | Just({ rule, _ }) => rule
+    | Abbr(_) => fail("selected an abbreviation reference")
+    }
+  | Prelude
+  | Setup => fail("expected a derivation cell")
+  };
+};
+
+let landing: testable(option(RuleImage.t)) =
+  option(testable(Fmt.of_to_string(RuleImage.show), (==)));
+
+let created = None;
+let cell = rule => Some(rule);
+
+module H = Virtual_dom_test_helpers.Node_helpers;
+
+let premise_view = (eds: Web.DerivationExercise.eds) => {
+  open Web.DerivationExerciseMode;
+  let settings = {
+    ...Web.Settings.Model.init,
+    instructor_mode: true,
+  };
+  let spec = Web.DerivationExercise.map(eds, editor => editor.state.zipper);
+  let model = Model.of_spec(~settings, ~instructor_mode=true, spec);
+  let actions = ref([]);
+  let record = action =>
+    Ui_effect.of_sync_fun(() => actions := [action, ...actions^], ());
+  let nodes =
+    View.view(
+      ~globals=Web.Globals.Model.init(~settings, ()),
+      ~signal=(e: View.event) => record(`Signal(e)),
+      ~inject=(a: Update.t) => record(`Edit(a)),
+      ~inject_explainthis=_ => Ui_effect.Ignore,
+      ~selection=None,
+      ~scratch_mode=true,
+      model,
+    );
+  (List.map(nodes, ~f=H.unsafe_convert_exn), actions);
+};
+
+let click_in_view = (eds, ~button) => {
+  let (nodes, actions) = premise_view(eds);
+  let button = button(nodes);
+  module Js = Js_of_ocaml.Js;
+  FakePage.check_mousedown_keeps_focus(button);
+  H.User_actions.click_on(button);
+  /* The newly selected editor becomes available after the click. */
+  let focused = ref(false);
+  let editor =
+    Js.Unsafe.obj([|
+      ("focus", Js.Unsafe.inject(Js.wrap_callback(_ => focused := true))),
+    |]);
+  let lookup = id =>
+    Js.to_string(id) == "active-code-editor"
+      ? Js.Opt.return(editor) : Js.null;
+  FakePage.with_props(
+    FakePage.document(),
+    [("getElementById", Js.Unsafe.inject(Js.wrap_callback(lookup)))],
+    () =>
+    ignore(FocusEffect.execute(): bool)
+  );
+  check(bool, "focus the active editor after render", true, focused^);
+  switch (List.rev(actions^)) {
+  | [
+      `Edit(MapEditor(edit)),
+      `Signal(MakeActive(InCell(pos, MainEditor))),
+    ] => (
+      edit(eds),
+      pos,
+    )
+  | _ => fail("a premise edit injects one edit and selects one main editor")
+  };
+};
+
+let by_class = (nodes, cls) =>
+  List.concat_map(nodes, ~f=node => H.select(node, ~selector="." ++ cls));
+
+let children_with = (~cls, node: H.t): list(H.t) =>
+  switch (node) {
+  | Element({ children, _ }) =>
+    List.filter(children, ~f=child => H.has_class(child, ~cls))
+  | Text(_)
+  | Widget => []
+  };
+
+let only = (what: string): (list(H.t) => H.t) =>
+  fun
+  | [node] => node
+  | found => failf("expected one %s, found %d", what, List.length(found));
+
+/* Whether [node] is the label-and-menu of the cell labelled [label]. */
+let is_cell_label = (~label: string, node: H.t): bool =>
+  H.has_class(node, ~cls="deduction-label-wrapper")
+  && List.exists(children_with(~cls="deduction-label", node), ~f=l =>
+       String.equal(String.strip(H.inner_text(l)), label)
+     );
+
+let cell_label = (nodes: list(H.t), ~label: string): H.t =>
+  by_class(nodes, "deduction-label-wrapper")
+  |> List.filter(~f=is_cell_label(~label))
+  |> only("cell labelled " ++ label);
+
+/* The menu item [tooltip] of the cell labelled [label]. */
+let menu_item = (~label, ~tooltip, nodes) =>
+  cell_label(nodes, ~label)
+  |> children_with(~cls="dropdown")
+  |> only("dropdown")
+  |> children_with(~cls="named-menu-item")
+  |> List.filter(~f=item =>
+       String.is_substring(H.inner_text(item), ~substring=tooltip)
+     )
+  |> only(tooltip);
+
+/* The button adding premise [index] of the cell labelled [label]. */
+let add_premise_button = (~label, ~index, nodes) =>
+  by_class(nodes, "deduction-prems-label")
+  |> List.filter(~f=node =>
+       List.exists(
+         children_with(~cls="deduction-label-wrapper", node),
+         ~f=is_cell_label(~label),
+       )
+     )
+  |> only("premises of " ++ label)
+  |> children_with(~cls="deduction-prems")
+  |> only("premise list")
+  |> children_with(~cls="deduction-just-wrapper")
+  |> (wrappers => List.nth_exn(wrappers, index))
+  |> children_with(~cls="add-premise-btn")
+  |> only("add-premise button");
+
+let add_abbr_button = (~index, nodes) =>
+  by_class(nodes, "add-abbr-btn")
+  |> (buttons => List.nth_exn(buttons, index));
+
+/* The view's premise-edit buttons apply their edit and select the cell it
+   affected. */
+let test_premise_edit_buttons_select = () => {
+  let eds = tagged_eds();
+  let lands = (msg, expected_pos, expected, (eds, pos)) => {
+    check(
+      testable(Fmt.of_to_string(Web.DerivationExercise.show_pos), (==)),
+      msg,
+      expected_pos,
+      pos,
+    );
+    check(landing, msg, expected, landed_on(eds, pos));
+  };
+  lands(
+    "add premise selects the new cell",
+    Trees(0, Children(1, Value)),
+    created,
+    click_in_view(eds, ~button=add_premise_button(~label="∧-I", ~index=1)),
+  );
+  lands(
+    "add a nested premise",
+    Trees(0, Children(0, Children(1, Value))),
+    created,
+    click_in_view(eds, ~button=add_premise_button(~label="∨-I-L", ~index=1)),
+  );
+  lands(
+    "delete premise selects the parent",
+    premise_mid,
+    cell(RuleImage.Or_I_L),
+    click_in_view(
+      eds,
+      ~button=menu_item(~label="⊃-I", ~tooltip="Delete Premise"),
+    ),
+  );
+  lands(
+    "pop selects the popped cell",
+    premise_root,
+    cell(RuleImage.Implies_I),
+    click_in_view(
+      eds,
+      ~button=menu_item(~label="⊃-I", ~tooltip="Pop out to Abbr"),
+    ),
+  );
+  lands(
+    "push selects the pushed cell",
+    Trees(1, Children(0, Children(0, Value))),
+    cell(RuleImage.Implies_I),
+    click_in_view(
+      Web.DerivationExercise.pop_premise(eds, ~pos=premise_leaf),
+      ~button=menu_item(~label="•", ~tooltip="Push back Abbr"),
+    ),
+  );
+  let popped = Web.DerivationExercise.pop_premise(eds, ~pos=premise_leaf);
+  lands(
+    "delete first abbreviation",
+    premise_root,
+    cell(RuleImage.And_I),
+    click_in_view(
+      popped,
+      ~button=menu_item(~label="⊃-I", ~tooltip="Delete Abbr"),
+    ),
+  );
+  lands(
+    "delete last tree",
+    premise_root,
+    cell(RuleImage.Implies_I),
+    click_in_view(
+      popped,
+      ~button=menu_item(~label="∧-I", ~tooltip="Delete Abbr"),
+    ),
+  );
+  let three =
+    eds
+    |> Web.DerivationExercise.add_abbr(~index=0)
+    |> Web.DerivationExercise.add_abbr(~index=2);
+  lands(
+    "pop from the middle tree",
+    Trees(1, Value),
+    cell(RuleImage.Implies_I),
+    click_in_view(
+      three,
+      ~button=menu_item(~label="⊃-I", ~tooltip="Pop out to Abbr"),
+    ),
+  );
+  lands(
+    "delete the middle tree",
+    Trees(1, Value),
+    created,
+    click_in_view(
+      three,
+      ~button=menu_item(~label="∧-I", ~tooltip="Delete Abbr"),
+    ),
+  );
+  lands(
+    "add abbr selects the new abbr",
+    premise_root,
+    created,
+    click_in_view(eds, ~button=add_abbr_button(~index=0)),
+  );
+};
+
+let missing_reference_has_no_pop = () => {
+  let missing =
+    tagged_eds()
+    |> Web.DerivationExercise.pop_premise(~pos=premise_leaf)
+    |> Web.DerivationExercise.del_premise(~pos=premise_root);
+  let (nodes, _) = premise_view(missing);
+  let menu =
+    cell_label(nodes, ~label="•")
+    |> children_with(~cls="dropdown")
+    |> only("dropdown");
+  check(
+    bool,
+    "no deduction to pop",
+    false,
+    String.is_substring(H.inner_text(menu), ~substring="Pop out to Abbr"),
+  );
+};
+
+let delete_only_root_selects_setup = () => {
+  let (eds, pos) =
+    click_in_view(
+      tagged_eds(),
+      ~button=menu_item(~label="∧-I", ~tooltip="Delete Abbr"),
+    );
+  check(int, "no roots", 0, List.length(eds.trees));
+  check(
+    string,
+    "selected Setup",
+    Web.DerivationExercise.show_pos(Setup),
+    Web.DerivationExercise.show_pos(pos),
+  );
+};
+
 let tests = (
   "Derivation",
   [
+    test_case(
+      "missing reference cannot be popped",
+      `Quick,
+      missing_reference_has_no_pop,
+    ),
+    test_case(
+      "delete only root selects Setup",
+      `Quick,
+      delete_only_root_selects_setup,
+    ),
     test_case(
       "side conditions read only bound variables",
       `Quick,
@@ -1587,6 +1891,11 @@ let tests = (
       test_propositional_rule_set_only_includes_prop_logic,
     ),
     /* exercise manipulations */
+    test_case(
+      "premise-edit buttons select the affected cell",
+      `Quick,
+      test_premise_edit_buttons_select,
+    ),
     test_case("blank_spec defaults", `Quick, test_blank_spec_defaults),
     test_case("add_abbr grows trees", `Quick, test_add_abbr_grows_trees),
     test_case("del_abbr shrinks trees", `Quick, test_del_abbr_shrinks_trees),
