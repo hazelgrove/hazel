@@ -11,7 +11,7 @@ let students : [Student] = (
   ]
 ) in
 
-# (benchmark) renameColumns #
+# (benchmark) renameColumns 
 let requires = [
   (enforced=("no"), "for all (c1, _) in ccs, c1 is in header(t1)"),
   (enforced=("no"), "[c1 | (c1, _) in ccs] has no duplicates"),
@@ -25,7 +25,7 @@ let ensures = [
 ] in
 
 let rename_columns =
-  fun (t1 : [?], ccs : [(String, String)]) ->
+  fun (t1 : [Any], ccs : [(String, String)]) ->
     map(
       t1,
       fun r ->
@@ -40,7 +40,7 @@ let rename_columns =
         )
         |> from_lvs
     )
-    : [?] in
+    : [Any] in
 let expected = (
   [
     (`first name`="Bob", age=12, `preferred color`="blue"),
@@ -58,7 +58,7 @@ test
   )
   == expected end;
 
-# (idiomatic) Idiomatic way to do this which gives better type feedback#
+# (idiomatic) Idiomatic way to do this which gives better type feedback
 map(
   students,
   fun r ->

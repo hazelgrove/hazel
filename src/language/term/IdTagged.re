@@ -41,8 +41,8 @@ module IdTag = {
   /* Copy semantics: every field must declare what happens under the
      copy/re-id operations (fast_copy, Exp.replace_all_ids, replace_temp).
      Two axes decide it:
-     - id-bearing? secondary entries and incomplete masks reference ids,
-       so value copies must DROP them (or remap, which nothing needs yet);
+     - id-bearing? secondary entries (also after_name) and incomplete masks reference ids,
+       so value copies drop them and syntax copies rename mask keys;
        naively preserving them would duplicate ids one level down.
      - source- or value-meaning? lexeme is id-free and carries semantics
        into values (hole flavor, stuck unknown ops), so copies KEEP it;
@@ -58,6 +58,9 @@ module IdTag = {
     [@show.opaque]
     ids: list(Id.t),
     secondary: secondary_runs,
+    /* Between a name and the parentheses after it, where the two are one
+       term with no node for the name, as in a derivation's L(e). */
+    after_name: list(Secondary.t),
     incomplete: incomplete_tiles,
     /* Surface spelling of single-token terms whose canonical print
        differs (int/float spellings, quoted labels, explicit/LLM hole
@@ -107,6 +110,7 @@ module IdTag = {
   let fresh = (): t => {
     ids: [Id.mk()],
     secondary: empty_secondary,
+    after_name: [],
     incomplete: [],
     lexeme: None,
     checked: Unchecked,
@@ -118,6 +122,7 @@ module IdTag = {
     //TODO(andrew): understand why this is thunked
     ids: [Id.invalid],
     secondary: empty_secondary,
+    after_name: [],
     incomplete: [],
     lexeme: None,
     checked: Unchecked,
@@ -125,23 +130,60 @@ module IdTag = {
   };
 
   let is_temp = ({ ids, _ }: t): bool =>
-    List.equal(Id.equal, ids, [Id.invalid]);
+    switch (ids) {
+    | [id, ..._] => Id.equal(id, Id.invalid)
+    | [] => false
+    };
+
+  /* The name and application tiles of a constructor have ids of
+     their own, but their masks live on the surrounding sum. */
+  let rename_masks = (before, after, masks: incomplete_tiles) =>
+    switch (masks) {
+    | [] => []
+    | masks =>
+      let changes =
+        List.fold2_exn(
+          before, after, ~init=Id.Map.empty, ~f=(changes, old_id, new_id) =>
+          Id.Map.update(changes, old_id, ~f=Option.value(_, ~default=new_id))
+        );
+      List.map(masks, ~f=((id, mask)) =>
+        (Option.value(Id.Map.find(changes, id), ~default=id), mask)
+      );
+    };
+  let with_ids = (tag: t, ids): t => {
+    ...tag,
+    ids,
+    incomplete: rename_masks(tag.ids, ids, tag.incomplete),
+  };
 
   /* Replace an invalid temp id with a fresh id, preserving secondary */
-  let replace_temp = (tag: t): t => {
-    ...tag,
-    ids: is_temp(tag) ? [Id.mk()] : tag.ids,
-  };
+  let replace_temp = (tag: t): t =>
+    switch (tag.ids) {
+    | [id, ...rest] when Id.equal(id, Id.invalid) =>
+      let fresh = List.is_empty(rest) ? Id.mk() : Id.mk_implicit();
+      with_ids(tag, [fresh, ...rest]);
+    | _ => tag
+    };
 
   /* Create annotation with specific ids and empty secondary.
      Use for internally-generated terms that don't touch surface syntax. */
   let mk_internal = (ids: list(Id.t)): t => {
     ids,
     secondary: empty_secondary,
+    after_name: [],
     incomplete: [],
     lexeme: None,
     checked: Unchecked,
     called: Names([]),
+  };
+
+  /* Retain value-level metadata (lexeme, checked evidence, type names)
+     on new ids while discarding surface layout (secondary, masks). */
+  let copy_value = (tag: t, ids: list(Id.t)): t => {
+    ...mk_internal(ids),
+    lexeme: tag.lexeme,
+    checked: tag.checked,
+    called: tag.called,
   };
 
   /* Create annotation with specific ids and secondary.
@@ -150,12 +192,14 @@ module IdTag = {
       (
         ~incomplete: incomplete_tiles=[],
         ~lexeme: option(string)=None,
+        ~after_name=[],
         ids: list(Id.t),
         secondary,
       )
       : t => {
     ids,
     secondary,
+    after_name,
     incomplete,
     lexeme,
     checked: Unchecked,
@@ -177,6 +221,17 @@ module IdTag = {
 
   let is_hole_parens = (ann: t) =>
     Option.equal(String.equal, ann.lexeme, Some("("));
+
+  /* An empty call `f()` has no argument tile of its own: derive its
+     occurrence id from the `()` tile and keep `()` as its lexeme so
+     copies and repeated displays keep it distinct from `f(())`. */
+  let nullary_ap = (id: Id.t): t => {
+    ...mk_internal([Id.derive(~salt="nullary-ap", id)]),
+    lexeme: Some("()"),
+  };
+
+  let is_nullary_ap = (ann: t) =>
+    Option.equal(String.equal, ann.lexeme, Some("()"));
 
   let selected = tag =>
     switch (tag.checked) {
@@ -220,7 +275,7 @@ module IdTag = {
   [@deriving eq]
   type annotation_entry = {
     lexeme: option(string),
-    /* per incomplete tile: (present shards, [(shard, len)] prefixes) */
+    /* per incomplete tile */
     masks: list((list(int), list((int, int)))),
     /* a sum type written with one (ConstructorMap.has_leading_plus) */
     leading_plus: bool,
@@ -314,13 +369,14 @@ let mk =
     (
       ~incomplete: IdTag.incomplete_tiles=[],
       ~lexeme: option(string)=None,
+      ~after_name=[],
       ids: list(Id.t),
       secondary: IdTag.secondary_runs,
       term: 'a,
     )
     : t('a) => {
   term,
-  annotation: IdTag.mk(~incomplete, ~lexeme, ids, secondary),
+  annotation: IdTag.mk(~incomplete, ~lexeme, ~after_name, ids, secondary),
 };
 
 let term_of = (x: Annotated.t('a, 'b)) => x.term;
@@ -358,32 +414,31 @@ let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
   incr(built);
   {
     term,
-    annotation: {
-      ids: [id],
-      secondary: IdTag.empty_secondary,
-      incomplete: [],
-      lexeme: annotation.lexeme,
-      checked: annotation.checked,
-      called: annotation.called,
-    },
+    annotation: IdTag.copy_value(annotation, [id]),
   };
 };
 
 let ids = ({ annotation: { ids, _ }, _ }: t('a)) => ids;
 
+/* An inserted or temporary occurrence can also carry the original
+   source site. A signature hole needs it even in a temporary cast. */
+let has_no_tile = id => Id.is_implicit(id) || Id.equal(id, Id.invalid);
+
+let module_name_id = Id.derive_implicit(~salt="module-name", Id.invalid);
 let own_ids = (ids: list(Id.t)): list(Id.t) =>
   switch (ids) {
-  | [id, _, ..._] when Id.is_implicit(id) => [id]
+  | [id, _, ..._] when has_no_tile(id) => [id]
+  | [id, marker] when Id.equal(marker, module_name_id) => [id]
   | []
   | [_, ..._] => ids
   };
 
 let place_of_id = (id: Id.t): option(Id.t) =>
-  Option.some_if(!Id.equal(id, Id.invalid) && !Id.is_implicit(id), id);
+  Option.some_if(!has_no_tile(id), id);
 
 let place = ({ annotation: { ids, _ }, _ }: t('a)): option(Id.t) =>
   switch (ids) {
-  | [id, place, ..._] when Id.is_implicit(id) => place_of_id(place)
+  | [id, place, ..._] when has_no_tile(id) => place_of_id(place)
   | [id, ..._] => place_of_id(id)
   | [] => None
   };
@@ -396,6 +451,20 @@ let replace_temp = ({ term, annotation }: t('a)): t('a) => {
   term,
   annotation: IdTag.replace_temp(annotation),
 };
+
+let without_nullary_ap = (x: t('a)): t('a) =>
+  if (IdTag.is_nullary_ap(x.annotation)) {
+    incr(built);
+    {
+      ...x,
+      annotation: {
+        ...x.annotation,
+        lexeme: None,
+      },
+    };
+  } else {
+    x;
+  };
 
 let checked_selection = (x: t('a)): t('a) =>
   if (IdTag.selected(x.annotation)) {
@@ -411,23 +480,28 @@ let checked_selection = (x: t('a)): t('a) =>
     };
   };
 
-let names = (x: t('a)): IdTag.names => x.annotation.called;
-let called = (x: t('a)): list(IdTag.called) =>
+let names = (x: Grammar.typ_t(IdTag.t)): IdTag.names =>
+  Grammar.written(x).annotation.called;
+let called = (x: Grammar.typ_t(IdTag.t)): list(IdTag.called) =>
   switch (names(x)) {
   | Names(names) => names
   | Disagree(_) => []
   };
-let with_names = (called: IdTag.names, x: t('a)): t('a) => {
+let with_names =
+    (called: IdTag.names, x: Grammar.typ_t(IdTag.t)): Grammar.typ_t(IdTag.t) => {
   incr(built);
-  {
+  let x = Grammar.written(x);
+  Grammar.typ({
     ...x,
     annotation: {
       ...x.annotation,
       called,
     },
-  };
+  });
 };
-let with_called = (names: list(IdTag.called)): (t('a) => t('a)) =>
+let with_called =
+    (names: list(IdTag.called))
+    : (Grammar.typ_t(IdTag.t) => Grammar.typ_t(IdTag.t)) =>
   with_names(Names(names));
 
 type annotation_entry = IdTag.annotation_entry;

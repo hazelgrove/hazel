@@ -1,8 +1,8 @@
 type OptInt = + None + Some(Int) in
 type OptString = + None + Some(String) in
 
-# This only works if every column in the dataset was optional otherwise it will get stuck in indet #
-# (benchmark) dropna #
+# This only works if every column in the dataset was optional otherwise it will get stuck in indet 
+# (benchmark) dropna 
 let requires = [] in
 let ensures = [
   (enforced=("static"), "schema(t2) is equal to schema(t1)")
@@ -13,7 +13,7 @@ let dropna =
       filter(
         t1,
         fun row ->
-          ! any(to_lvs(row), fun e -> e.value == (None : Option(?)))
+          ! any(to_lvs(row), fun e -> e.value == (None : Option(Any)))
       )
       : [R] in
 type StudentFullyOptional = (

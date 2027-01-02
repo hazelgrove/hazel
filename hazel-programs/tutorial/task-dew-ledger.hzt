@@ -27,42 +27,42 @@ bottling fills a jar
 a spill loses half the loose drops
 
 @code
-# The Dew Ledger #
-# The dew keepers collect dew and bottle it in jars. #
-# This program tracks the ledger. #
+# The Dew Ledger 
+# The dew keepers collect dew and bottle it in jars. 
+# This program tracks the ledger. 
 
-# What the ledger tracks #
+# What the ledger tracks 
 type Model = (
-  dew = Int,   # loose drops on hand #
-  jars = Int   # full jars stored away #
+  dew = Int,   # loose drops on hand 
+  jars = Int   # full jars stored away 
 ) in
 
-# What can happen to the ledger #
+# What can happen to the ledger 
 type Action =
-  + Collect(Int)  # gather n more drops #
-  + Bottle        # pour 10 loose drops into a new jar #
-  + Spill         # an accident: half the loose drops are lost #
+  + Collect(Int)  # gather n more drops 
+  + Bottle        # pour 10 loose drops into a new jar 
+  + Spill         # an accident: half the loose drops are lost 
 in
 
-# Read the types above, then find the failing test (✗) below. #
+# Read the types above, then find the failing test (✗) below. 
 
 let init : Model = (dew = 0, jars = 0) in
 
-# Apply one action to the ledger #
+# Apply one action to the ledger 
 let update(m: Model, action: Action): Model =
     case action
     | Collect(n) =>
         (dew = m.dew + n, jars = m.jars)
     | Bottle =>
         if m.dew < 10
-        then m  # not enough to fill a jar #
+        then m  # not enough to fill a jar 
         else (dew = m.dew - 10, jars = m.jars + 1)
     | Spill =>
         (dew = m.dew, jars = m.jars / 2)
     end
 in
 
-# ===== TESTS ===== #
+# ===== TESTS ===== 
 
 hint "collecting adds drops"
 test
@@ -91,42 +91,42 @@ test
 end
 
 @solution
-# The Dew Ledger #
-# The dew keepers collect dew and bottle it in jars. #
-# This program tracks the ledger. #
+# The Dew Ledger 
+# The dew keepers collect dew and bottle it in jars. 
+# This program tracks the ledger. 
 
-# What the ledger tracks #
+# What the ledger tracks 
 type Model = (
-  dew = Int,   # loose drops on hand #
-  jars = Int   # full jars stored away #
+  dew = Int,   # loose drops on hand 
+  jars = Int   # full jars stored away 
 ) in
 
-# What can happen to the ledger #
+# What can happen to the ledger 
 type Action =
-  + Collect(Int)  # gather n more drops #
-  + Bottle        # pour 10 loose drops into a new jar #
-  + Spill         # an accident: half the loose drops are lost #
+  + Collect(Int)  # gather n more drops 
+  + Bottle        # pour 10 loose drops into a new jar 
+  + Spill         # an accident: half the loose drops are lost 
 in
 
-# Read the types above, then find the failing test (✗) below. #
+# Read the types above, then find the failing test (✗) below. 
 
 let init : Model = (dew = 0, jars = 0) in
 
-# Apply one action to the ledger #
+# Apply one action to the ledger 
 let update(m: Model, action: Action): Model =
     case action
     | Collect(n) =>
         (dew = m.dew + n, jars = m.jars)
     | Bottle =>
         if m.dew < 10
-        then m  # not enough to fill a jar #
+        then m  # not enough to fill a jar 
         else (dew = m.dew - 10, jars = m.jars + 1)
     | Spill =>
         (dew = m.dew / 2, jars = m.jars)
     end
 in
 
-# ===== TESTS ===== #
+# ===== TESTS ===== 
 
 hint "collecting adds drops"
 test

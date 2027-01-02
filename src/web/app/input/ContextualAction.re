@@ -10,7 +10,6 @@ open Virtual_dom.Vdom;
 type t = {
   id: ShortcutAction.t,
   update_action: option(Effect.t(unit)),
-  hotkey: option(string),
   label: string,
   mdIcon: option(string),
   section: option(string),
@@ -19,7 +18,6 @@ type t = {
 let of_shortcut = (~action=?, id: ShortcutAction.t): t => {
   id,
   update_action: action,
-  hotkey: ShortcutAction.default_hotkey(id),
   label: ShortcutAction.label(id),
   mdIcon: Some(ShortcutAction.md_icon(id)),
   section: ShortcutAction.section_string(id),

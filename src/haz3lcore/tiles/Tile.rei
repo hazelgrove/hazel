@@ -4,6 +4,8 @@ exception Invalid_mold;
 exception Empty_tile;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = tile;
+/* Same form, sort and present shards. Ignores children and ids. */
+let same_header: (t, t) => bool;
 let label: t => FormLabel.t;
 let mold: t => Mold.t;
 let has_label: (t, FormLabel.t) => bool;
@@ -14,6 +16,7 @@ let has_label_of: (t, Form.family) => bool;
 let is_comma: t => bool;
 let is_case_rule: t => bool;
 let is_case: t => bool;
+let is_function: t => bool;
 let is_semi: t => bool;
 let is_dot: t => bool;
 let is_tuple_label_eq: t => bool;
@@ -44,6 +47,7 @@ let left_missing_shards: t => list(t);
 let right_missing_shards: t => list(t);
 let missing_shard_indices: t => list(int);
 let missing_shards: t => list(t);
+let missing_tokens: t => list(Token.t);
 let child_index_before: (t, int) => int;
 let effective_label: t => list(string);
 let disassemble: t => segment;

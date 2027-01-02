@@ -51,7 +51,7 @@ let corpus = [
   ("regional indicator flag", "\xf0\x9f\x87\xba\xf0\x9f\x87\xb8"), /* 🇺🇸 */
   ("hangul syllable", "\xed\x95\x9c\xea\xb5\xad"), /* 한국 */
   ("hangul jamo", "\xe1\x84\x92\xe1\x85\xa1\xe1\x86\xab"), /* ᄒ + ᅡ + ᆫ */
-  ("mixed", "x = \"\xf0\x9f\x98\x80\xe6\x97\xa5\" # \xc3\xa9 #"),
+  ("mixed", "x = \"\xf0\x9f\x98\x80\xe6\x97\xa5\" # \xc3\xa9 "),
 ];
 
 /* Columns computed the slow way: segment with the reference, then add up the
@@ -308,6 +308,27 @@ let operator_tests = [
       check(bool, "++", true, Token.is_potential_operator("++"));
     },
   ),
+  test_case("negative exponents are joined from their parts", `Quick, () => {
+    List.iter(
+      [
+        ("1e-5", ["1e-5"]),
+        ("2.5E-10", ["2.5E-10"]),
+        ("1e-x", ["1e", "-", "x"]),
+        ("1e-5a", ["1e", "-", "5a"]),
+        ("_1e-1", ["_1e", "-", "1"]),
+        ("1-5", ["1", "-", "5"]),
+        ("1e-", ["1e", "-"]),
+        ("->", ["->"]),
+      ],
+      ~f=((text, expected)) => {
+      check(
+        list(string),
+        text,
+        expected,
+        Haz3lcore.Form.tokens_of_run(text),
+      )
+    })
+  }),
   test_case(
     "the non-ASCII whitelist is operator, and it is the Drv vocabulary",
     `Quick,
@@ -505,7 +526,7 @@ let operator_tests = [
       potential(Token.implicit_hole_marker);
       /* non-ASCII inside quoted forms */
       potential("\"caf\xc3\xa9\"");
-      potential("#\xf0\x9f\x98\x80#");
+      potential("#\xf0\x9f\x98\x80");
       potential("`\xe6\x97\xa5\xe6\x9c\xac`");
     },
   ),

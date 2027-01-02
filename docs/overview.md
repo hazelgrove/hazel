@@ -7,8 +7,8 @@ the result on screen. The topic docs listed at the end go deeper on each part.
 ## Libraries
 
 Each top-level directory in `src/` holds one or more dune libraries or
-executables. The dependencies run in one direction, from the editor-independent
-core out to the UI:
+executables. An arrow points from a library to a user or implementation of it.
+The diagram may omit a direct arrow when another path connects the two.
 
 ```mermaid
 flowchart LR
@@ -21,6 +21,10 @@ flowchart LR
   haz3lcore --> web
   slides --> web
   workerServer --> web
+  buildInfo --> web
+  buildInfo --> buildInfoStamped
+  buildInfo --> buildInfoFixed
+  buildInfoFixed --> CLI
   web --> CLI
 ```
 
@@ -31,6 +35,7 @@ flowchart LR
 | `src/menhirParser` | `menhirParser` | A conventional Menhir/ocamllex parser from Hazel text straight to `Exp.t`. Used by tests (elaborator tests, corpus and fuzz tests) and by `FastParse` for bulk text inserts; the editor does not otherwise parse this way. See its [README](../src/menhirParser/README.md). |
 | `src/haz3lcore` | `haz3lcore` | The structure editor: tiles and segments, the zipper and its edit actions, turning segments into terms (`MakeTerm`), derived caches, projectors and probes, and type-directed completion (TyDi). |
 | `src/docslides`, `src/tutorialslides`, `src/b2t2` | same names | The Documentation, Tutorial and B2T2 slides, compiled in from the plain-text sources in [`hazel-programs/`](../hazel-programs/README.md). |
+| `src/buildInfo` | `buildInfo`, `buildInfoStamped`, `buildInfoFixed` | The web app gets the commit, branch and pull request from the default implementation, `buildInfoStamped`. The CLI and tests link fixed values so a commit alone does not invalidate their builds. |
 | `src/web` | `web`, `workerServer`, plus the `main`, `worker` and `migrate_exercises` executables | The browser app: a Bonsai model–view–update application, the evaluation web worker, editor modes (Scratch, Documentation, Exercises, Tutorial, Configuration), exercise grading, and all views. `migrate_exercises` is a dev tool that regenerates the example exercise modules. |
 | `src/ppx_fuse_fun` | `ppx_fuse_fun` | A preprocessor every stanza in `src/` and `test/` lists. It fuses the nested one-argument closures Reason generates back into multi-argument functions; the comment in its `dune` file says why. |
 | `src/CLI` | `cli` executable | The `hazel` command-line tool (run, format, analyze, grade, slide tooling). See its [README](../src/CLI/README.md). |
@@ -53,6 +58,14 @@ not free of JS dependencies.
   `Typ`, `TPat`, `Rul`, `Mod` and `Sig` wrap them with helpers. Every node
   carries an `Id.t` (`IdTagged`), and those ids tie the term back to the tiles
   the user edited.
+- **Types and modules.** Start with `Typ` for written types and `Sig` for
+  signature members and lookup. `Part` records binding sites as it reads a
+  type. `Definition` pairs a part with an environment so it can follow a
+  definition without copying the type. `Compare` checks equality, consistency
+  and precision. Two modules can have the same signature yet own different
+  abstract types. `Known` records which value an expression denotes alongside
+  its type. In `statics/`, `Path` computes this information for selections,
+  calls and other expressions. See [modules.md](modules.md).
 - **`grammar/`** (not to be confused with `term/Grammar.re`): tokens, labels
   and form ids shared by the term and editor layers.
 - **`statics/`**: the type checker. `Statics.mk` takes a term and an initial
@@ -78,8 +91,8 @@ not free of JS dependencies.
 ## `haz3lcore`: the structure editor
 
 - **`tiles/`**: the editor's syntax. Code is a `Segment.t`, a list of `Piece`s:
-  `Tile`s (tokens with matched delimiters), `Grout` (holes the editor inserts
-  to keep things well-formed) and `Secondary` (whitespace and comments).
+  `Tile`s (possibly incomplete groups of delimiters), `Grout` (holes the editor inserts
+  to keep things well-formed), `Secondary` (whitespace and comments) and projectors.
   Segments match delimiters but leave operators flat. See
   [segments.md](segments.md).
 - **`zipper/`**: the cursor. A `Zipper.t` is a segment split around the caret:
@@ -161,8 +174,9 @@ The app follows the component pattern in
 flowchart TD
   key["Key event"] --> action["Action.t<br/>(CodeEditable.Update)"]
   action --> perform["Perform.go<br/>(new Zipper.t)"]
-  perform --> maketerm["MakeTerm<br/>(Segment.t → Exp.t)"]
-  maketerm --> statics["Statics.mk (debounced)<br/>(info map + elaborated Exp.t)"]
+  perform --> syntax
+  perform --> maketerm["MakeTerm on refresh<br/>(completed Segment.t → Exp.t)"]
+  maketerm --> statics["Statics.mk<br/>(info map + elaborated Exp.t)"]
   statics --> syntax["Editor.Update.calculate<br/>(CachedSyntax, Measured, probes)"]
   statics --> request["EvalRequest / WorkerClient"]
   request --> worker["Worker: WorkerServer → Evaluator"]
@@ -177,10 +191,10 @@ flowchart TD
    `Keyboard.handle_key_event`.
 2. **Edit.** `Editor.Update.update` calls `Perform.go`, which applies the
    action to the zipper (inserting or deleting tokens, remolding, regrouting)
-   and returns the new zipper. Nothing semantic is recomputed yet.
+   and returns the new zipper. The view can update before types refresh.
 3. **Calculate.** After `update`, the app runs `calculate` down the component
    tree. In `CodeWithStatics`, `CachedStatics.init` rebuilds the term from the
-   zipper's segment with `MakeTerm` and runs `Statics.mk` on it, giving the
+   completed copy of the segment with `MakeTerm` and runs `Statics.mk`, giving the
    info map (types, errors) and the elaborated expression. This is debounced
    while typing (`CodeWithStatics.StaticsDebounce`): an edit returns
    `StaticsMode.Defer` and keeps the previous statics (minus completion) until
@@ -208,6 +222,7 @@ elaborates it with `Statics`, and calls `Evaluator.evaluate` directly.
 
 ## Topic docs
 
+- [tylr.md](tylr.md) follows a keystroke from the zipper to the term.
 - [segments.md](segments.md): the segment data structure.
 - [ui-architecture.md](ui-architecture.md): the `Model`/`Update`/`View`
   component pattern in `src/web`.
@@ -216,6 +231,8 @@ elaborates it with `Statics`, and calls `Evaluator.evaluate` directly.
 - [rich-probes.md](rich-probes.md): probes and their custom renderers.
 - [livelits.md](livelits.md): live literals.
 - [modules.md](modules.md): the module system.
+- [parameterized-types.md](parameterized-types.md) explains type parameters and
+  multi-binder polymorphism.
 - [deriver.md](deriver.md): derivation exercises.
 - [performance.md](performance.md): performance budgets and reports.
 - [scroll-behavior.md](scroll-behavior.md): viewport scrolling.
@@ -242,7 +259,9 @@ elaborates it with `Statics`, and calls `Evaluator.evaluate` directly.
   compiler version.
 - [browser-coverage.md](browser-coverage.md): measuring coverage from browser
   sessions.
+- [changed-lines.md](changed-lines.md): finding edits of changed lines that the
+  quick tests let pass.
 
 An earlier architecture diagram, from July 2024, is in
 [hazel-architecture-july-2024.png](hazel-architecture-july-2024.png) (source:
-`hazel-architecture-july-2024.tldr`).
+[hazel-architecture-july-2024.tldr](hazel-architecture-july-2024.tldr)).

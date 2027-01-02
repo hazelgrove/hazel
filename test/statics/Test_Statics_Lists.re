@@ -34,7 +34,7 @@ let same_head_type = ((whole, split, must_refine)) => {
       Alcotest.bool,
       whole ++ " refines x beyond ?",
       false,
-      Language.Typ.is_unknown(expected),
+      Language.Typ.written_unknown(expected),
     );
   };
   let actual = check_pat(split);
@@ -205,7 +205,7 @@ let tests = (
           Alcotest.bool,
           "x stays unknown",
           true,
-          Language.Typ.is_unknown(var_use_type(map, "x")),
+          Language.Typ.written_unknown(var_use_type(map, "x")),
         );
         check(
           Alcotest.list(Alcotest.string),
@@ -336,7 +336,7 @@ let tests = (
           )
           |> Option.value_exn;
         let has_only_unlabeled =
-          switch (pat_info.ana.term) {
+          switch (Language.Grammar.written(pat_info.ana).term) {
           | Prod(entries) =>
             List.for_all(
               entries,
@@ -375,7 +375,7 @@ let tests = (
           )
           |> Option.value_exn;
         let is_empty_hole =
-          switch (x_info.ana.term) {
+          switch (Language.Grammar.written(x_info.ana).term) {
           | Unknown(Hole(EmptyHole)) => true
           | _ => false
           };
@@ -412,7 +412,7 @@ let tests = (
           )
           |> Option.value_exn;
         let is_parens =
-          switch (asc_info.ana.term) {
+          switch (Language.Grammar.written(asc_info.ana).term) {
           | Parens(_) => true
           | _ => false
           };
@@ -421,7 +421,11 @@ let tests = (
           Language.Id.Map.fold(
             s, ~init=0, ~f=(~key as _, ~data as info: Language.Info.t, acc) =>
             switch (info) {
-            | InfoTyp({ user_term: { term: Atom(Int), _ }, _ }) => acc + 1
+            | InfoTyp({ user_term, _ }) =>
+              switch (Language.Typ.written_term(user_term)) {
+              | Atom(Int) => acc + 1
+              | _ => acc
+              }
             | _ => acc
             }
           );
@@ -489,7 +493,7 @@ let tests = (
           )
           |> Option.value_exn;
         let has_only_unlabeled =
-          switch (tail_tuple_info.ana.term) {
+          switch (Language.Grammar.written(tail_tuple_info.ana).term) {
           | Prod(entries) =>
             List.for_all(
               entries,
@@ -524,8 +528,12 @@ let tests = (
           )
           |> Option.value_exn;
         let tail_has_empty_hole =
-          switch (xs_info.ana.term) {
-          | List({ term: Unknown(Hole(EmptyHole)), _ }) => true
+          switch (Language.Grammar.written(xs_info.ana).term) {
+          | List(t) =>
+            switch (Language.Typ.written_term(t)) {
+            | Unknown(Hole(EmptyHole)) => true
+            | _ => false
+            }
           | _ => false
           };
         check(

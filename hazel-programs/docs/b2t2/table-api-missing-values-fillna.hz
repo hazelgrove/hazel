@@ -13,7 +13,7 @@ let studentsMissing : [StudentMissing] = (
   ]
 ) in
 
-# (benchmark) fillna #
+# (benchmark) fillna 
 let requires = [
   (enforced=("no"), "c is in header(t1)"),
   (enforced=("no"), "v is of sort schema(t1)[c]")
@@ -23,7 +23,7 @@ let ensures = [
   (enforced=("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
 let fillna =
-  fun (t1 : [?], c : String, v) ->
+  fun (t1 : [Any], c : String, v) ->
     let rows = map(t1, to_lvs) in
     let mapped =
       map(
@@ -42,7 +42,7 @@ let fillna =
             ]
           )
       )
-      : [?] in
+      : [Any] in
     mapped in
 test
   fillna(studentsMissing, "favorite_color", "white")
@@ -53,7 +53,7 @@ test
   ]
   : [(name= String, age= OptInt, favorite_color= String)] end;
 
-# (idiomatic) The idiomatic way to do this would be to just map the column. This gives you the schema safety. #
+# (idiomatic) The idiomatic way to do this would be to just map the column. This gives you the schema safety. 
 test
   map(
     studentsMissing,

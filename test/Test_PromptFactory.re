@@ -244,47 +244,47 @@ let doc_examples_clean = (read, ()) =>
       "1.5 +. 2.5 ==. 4.0",
       "let inc(x) = x + 1 in 1 |> inc",
       /* HazelSyntaxNotes: parameterized types */
-      {|# Parameterized alias / ADT; constructors work at any type arguments #
+      "# Parameterized alias / ADT; constructors work at any type arguments\x20
 type Result(err, ok) = + Error(err) + Ok(ok) in
 let r : Result(String, Int) = Ok(1) in
 
-# Structural: an applied type equals its expansion #
+# Structural: an applied type equals its expansion\x20
 let r2 : + Error(String) + Ok(Int) = r in
 
-# type F(a, b) = body is sugar for type F = abs a, b -> body #
+# type F(a, b) = body is sugar for type F = abs a, b -> body\x20
 type Result2 = abs err, ok -> + Error(err) + Ok(ok) in
 
-# Nested abs is curried: apply one argument at a time #
+# Nested abs is curried: apply one argument at a time\x20
 type Curried = abs err -> abs ok -> + Error(err) + Ok(ok) in
 let r3 : Curried(String)(Int) = r in
 
-# _ defers an argument: Result(String, _) = abs ok -> Result(String, ok) #
+# _ defers an argument: Result(String, _) = abs ok -> Result(String, ok)\x20
 type StringResult = Result(String, _) in
 let r4 : StringResult(Int) = r in
 let r5 : Result(_, Int)(String) = r in
 
-# Recursion may be non-uniform #
+# Recursion may be non-uniform\x20
 type NUList(a) = + Nil + Cons(a, NUList((Int, a))) in
-let nu : NUList(String) = Cons("a", Cons((1, "b"), Nil)) in
-r|},
+let nu : NUList(String) = Cons(\"a\", Cons((1, \"b\"), Nil)) in
+r",
       /* HazelSyntaxNotes: polymorphism */
-      {|# The poly annotation pushes a into the body, so x needs no annotation #
+      "# The poly annotation pushes a into the body, so x needs no annotation\x20
 let id : poly a -> a -> a = typfun a -> fun x -> x in
 
-# Without one, annotate parameters: typfun a -> fun x : a -> x #
+# Without one, annotate parameters: typfun a -> fun x : a -> x\x20
 
-# Multi-binder: all type arguments at once (arity must match) #
+# Multi-binder: all type arguments at once (arity must match)\x20
 let const : poly a, b -> (a, b) -> a = typfun a, b -> fun (x, _) -> x in
 
-# Curried: one at a time, so partial instantiation works #
+# Curried: one at a time, so partial instantiation works\x20
 let swap : poly a -> poly b -> (a, b) -> (b, a) =
   typfun a -> typfun b -> fun (x, y) -> (y, x) in
 let swap_int = swap@<Int> in
 
-# Polymorphic values, not only functions #
+# Polymorphic values, not only functions\x20
 let empty : poly a -> [a] = typfun a -> [] in
 
-# Recursive calls instantiate explicitly #
+# Recursive calls instantiate explicitly\x20
 let map : poly a, b -> ([a], a -> b) -> [b] =
   typfun a, b -> fun (xs, f) ->
     case xs
@@ -292,7 +292,7 @@ let map : poly a, b -> ([a], a -> b) -> [b] =
     | hd :: tl => f(hd) :: map@<a, b>(tl, f)
     end in
 
-# Over parameterized types: (...) for type functions, @<...> for poly values #
+# Over parameterized types: (...) for type functions, @<...> for poly values\x20
 let map_option : poly a, b -> (Option(a), a -> b) -> Option(b) =
   typfun a, b -> fun (o, f) ->
     case o
@@ -300,16 +300,16 @@ let map_option : poly a, b -> (Option(a), a -> b) -> Option(b) =
     | Some(x) => Some(f(x))
     end in
 
-# Higher-rank: a polymorphic parameter used at two types #
+# Higher-rank: a polymorphic parameter used at two types\x20
 let apply_both : poly a, b -> (poly c -> c -> c, a, b) -> (a, b) =
   typfun a, b -> fun (f, x, y) -> (f@<a>(x), f@<b>(y)) in
 
 test id@<Int>(1) == 1 end;
-test const@<Int, String>(2, "hi") == 2 end;
+test const@<Int, String>(2, \"hi\") == 2 end;
 test swap_int@<Bool>(1, true) == (true, 1) end;
 test empty@<Int> == [] end;
-test map_option@<Int, String>(Some(1), string_of_int) == Some("1") end;
-apply_both@<Int, String>(id, 3, "hi")|},
+test map_option@<Int, String>(Some(1), string_of_int) == Some(\"1\") end;
+apply_both@<Int, String>(id, 3, \"hi\")",
       /* HazelSyntaxNotes: modules */
       "let m = { let x = 1; let y = true } in m.x",
       "let m = { type T = Int; let x = 5 : T } in m.x",

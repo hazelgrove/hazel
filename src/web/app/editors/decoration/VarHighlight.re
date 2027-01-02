@@ -12,29 +12,11 @@ open Haz3lcore;
 let ids_from_info =
     (~info_map: Language.Statics.Map.t, ci: Language.Info.t): list(Id.t) => {
   let current_id =
-    switch (ci) {
-    | InfoExp({ user_term: { term: Dot(_, label), _ }, _ })
-    | InfoTyp({
-        user_term:
-          {
-            term: ProdProjection(_, label) | Path(Select(_, _, label)),
-            _,
-          },
-        _,
-      }) =>
-      Language.Label.rep_id(label)
-    | InfoTyp(_)
-    | InfoExp(_)
-    | InfoPat(_)
-    | InfoTPat(_)
-    | InfoDrv(_)
-    | InfoMod(_)
-    | InfoSig(_)
-    | InfoHyp(_)
-    | InfoMPat(_)
-    | InfoLabel(_)
-    | Secondary(_) => Language.Info.id_of(ci)
-    };
+    Option.value_map(
+      Language.Info.projection_label(ci),
+      ~default=Language.Info.id_of(ci),
+      ~f=Language.Label.rep_id,
+    );
   Language.Statics.Map.var_highlight_ids(info_map, ci)
   |> List.filter(~f=id => !Id.equal(id, current_id));
 };
@@ -51,6 +33,11 @@ let compute_caret_ids =
   };
 };
 
+/* The highlight's sort class (sorts.css), which colors it. An id statics
+   does not know gets no class and so no sort color. */
+let sort_classes = (ci: option(Language.Info.t)): list(string) =>
+  Option.to_list(Option.map(~f=Language.Info.class_of, ci));
+
 /* Render a single highlight overlay for an ID using Measured position data */
 let highlight_of_id =
     (
@@ -61,21 +48,18 @@ let highlight_of_id =
     )
     : list(Node.t) => {
   switch (Measured.find_by_id(id, measured)) {
-  | Some(measurement) =>
-    let sort_cls =
-      switch (Language.Statics.Map.lookup(id, info_map)) {
-      | Some(ci) => Sort.to_string(Language.Info.sort_of(ci))
-      | None => "Any"
-      };
-    [
+  | Some(measurement) => [
       Node.div(
         ~attrs=[
-          Attr.classes(["var-highlight", sort_cls]),
+          Attr.classes([
+            "var-highlight",
+            ...sort_classes(Language.Statics.Map.lookup(id, info_map)),
+          ]),
           DecUtil.abs_style(~font_metrics, measurement),
         ],
         [],
       ),
-    ];
+    ]
   | None => []
   };
 };

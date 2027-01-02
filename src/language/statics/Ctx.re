@@ -120,13 +120,15 @@ type names = {
 type t = {
   use_mode: option(Operators.mode), // None if elaboration has already occurred
   entries: list(entry), // the newest first
-  size: int // how many entries
+  size: int, // how many entries
+  type_items: list(string),
 };
 
 let empty: t = {
   use_mode: None,
   entries: [],
   size: 0,
+  type_items: [],
 };
 
 let extend = (ctx: t, entry): t => {
@@ -139,6 +141,7 @@ let of_entries = (~use_mode=None, entries: list(entry)): t => {
   use_mode,
   entries,
   size: List.length(entries),
+  type_items: [],
 };
 
 let no_names: names = {
@@ -156,7 +159,7 @@ let no_names: names = {
 /* Whether a value of type [ty] may be a module, as far as the form of [ty]
    tells. A name can stand for the type of one, and `?` can be one. */
 let rec may_be_module = (ty: TermBase.typ_t): bool =>
-  switch (ty.term) {
+  switch (TermBase.Typ.written_term(ty)) {
   | Parens(ty)
   | Projector(_, ty)
   | Rec(_, ty) => may_be_module(ty)
@@ -184,7 +187,7 @@ let rec may_be_module = (ty: TermBase.typ_t): bool =>
 /* An expression in a type can also use the result of applying
    a function, possibly more than once, to supply a module. */
 let rec may_supply_module = (ty: TermBase.typ_t) =>
-  switch (ty.term) {
+  switch (TermBase.Typ.written_term(ty)) {
   | Parens(ty)
   | Projector(_, ty)
   | Rec(_, ty)
@@ -298,6 +301,19 @@ let add_name = (~entries, entry: entry, names: names): names => {
   };
 };
 
+/* Start at the nearest known suffix, which can be a whole program
+   away. Both building the index and replacing a context's tail need the
+   intervening entries in order from oldest to newest. */
+let fold_prefix = (~known, ~empty, ~f, entries) => {
+  let rec collect = (pending, entries) =>
+    switch (known(entries), entries) {
+    | (Some(answer), _) => List.fold(pending, ~init=answer, ~f)
+    | (None, []) => List.fold(pending, ~init=empty, ~f)
+    | (None, [e, ...rest]) => collect([(entries, e), ...pending], rest)
+    };
+  collect([], entries);
+};
+
 /* The names of some entries, made when a lookup first asks for them, from those
    of all but the newest. A ctx nobody looks up in costs nothing, and those that
    extend one list share its names, for as long as it is in use.
@@ -305,15 +321,19 @@ let add_name = (~entries, entry: entry, names: names): names => {
    Outside the ctx, because a ctx is part of the key by which Statics.mk
    remembers its answers, under polymorphic compare: what depends on the lookups
    made so far must not be in it. */
-let names_of_list: PhysMemo.t(list(entry), names) = PhysMemo.create();
-let rec names_of = (entries: list(entry)): names =>
-  switch (entries) {
-  | [] => no_names
-  | [entry, ...rest] =>
-    PhysMemo.find_or_add(names_of_list, entries, ~compute=() =>
-      add_name(~entries, entry, names_of(rest))
-    )
-  };
+let names_of_list = ObjectTable.create();
+let names_of = entries =>
+  fold_prefix(
+    ~known=ObjectTable.find(names_of_list),
+    ~empty=no_names,
+    ~f=
+      (names, (entries, entry)) => {
+        let names = add_name(~entries, entry, names);
+        ObjectTable.set(names_of_list, entries, names);
+        names;
+      },
+    entries,
+  );
 let names = (ctx: t): names => names_of(ctx.entries);
 
 /* A ctx is written as its entries, without the size. */
@@ -544,7 +564,7 @@ let lookup_ctr = (ctx: t, name: string): option(var_entry) =>
    constructor schema's result-type head with an analysis target's
    head for type-directed disambiguation. */
 let rec result_head_name_of = (ty: TermBase.Typ.t): option(TyVar.t) =>
-  switch (ty.term) {
+  switch (TermBase.Typ.written_term(ty)) {
   /* Look-through forms: walk towards the result-type's head. */
   | Poly(_, body) => result_head_name_of(body)
   | Arrow(_, out) => result_head_name_of(out)
@@ -613,30 +633,37 @@ let scope_of = (ctx: t, xs: list(TyVar.t)): list(entry) => {
 };
 let normal_scope = (ctx: t): list(entry) => names(ctx).normal_scope;
 
-/* [retail(~from, ~onto)] maps a ctx that extends FROM (physically: a ctx some
-   analysis consed onto its entries) to ONTO extended by the same entries, and
-   anything else to None. It is for repairing every ctx of an analyzed subtree
-   at once, so the rebuilt ctxs are memoized and shared: mapping them all
-   costs the number of distinct prefix cells, not the sum of their lengths. */
-let retail = (~from: t, ~onto: t): (t => option(t)) => {
+/* Replace the physical tail [from] with [onto]. If we reach [preserve]
+   first, leave that tail alone. Other contexts give None. Memoizing
+   rebuilt prefixes shares work across the entire analyzed subtree. */
+let retail = (~from: t, ~onto: t, ~preserve=?, ()): (t => option(t)) => {
   let memo = PhysEntries.create(64);
-  let rec go = (entries: list(entry)): option(t) =>
-    if (phys_equal(entries, from.entries)) {
-      Some(onto);
-    } else {
-      switch (PhysEntries.find_opt(memo, entries)) {
-      | Some(r) => r
-      | None =>
-        let r =
-          switch (entries) {
-          | [] => None
-          | [e, ...rest] => Option.map(go(rest), ~f=extend(_, e))
-          };
-        PhysEntries.add(memo, entries, r);
-        r;
-      };
-    };
-  ctx => Option.map(go(ctx.entries), ~f=set_use_mode(_, ctx.use_mode));
+  Option.iter(preserve, ~f=(outer: t) =>
+    PhysEntries.add(memo, outer.entries, Some(outer))
+  );
+  let go = entries =>
+    fold_prefix(
+      ~known=
+        entries =>
+          phys_equal(entries, from.entries)
+            ? Some(Some(onto)) : PhysEntries.find_opt(memo, entries),
+      ~empty=None,
+      ~f=
+        (ctx, (entries, e)) => {
+          let result = Option.map(ctx, ~f=extend(_, e));
+          PhysEntries.add(memo, entries, result);
+          result;
+        },
+      entries,
+    );
+  ctx =>
+    Option.map(go(ctx.entries), ~f=rebuilt =>
+      {
+        ...ctx,
+        entries: rebuilt.entries,
+        size: rebuilt.size,
+      }
+    );
 };
 
 let is_alias = (ctx: t, name: TyVar.t): bool =>
@@ -659,10 +686,7 @@ let lookup_alias = (ctx: t, name: TyVar.t): option(TermBase.Typ.t) =>
   | Some(Abstract) => None
   | Some(Called(_))
   | None =>
-    Some(
-      (Unknown(Hole(Invalid(TyVar.written(name)))): TermBase.Typ.term)
-      |> IdTagged.fresh,
-    )
+    Some(TermBase.Typ.fresh(Unknown(Hole(Invalid(TyVar.written(name))))))
   };
 
 /* The type a constructor of a family produces: the family applied
@@ -673,7 +697,7 @@ let lookup_alias = (ctx: t, name: TyVar.t): option(TermBase.Typ.t) =>
 let result_type_for_params =
     (head: TermBase.Typ.t, param_groups: list(list(TermBase.TPat.t)))
     : TermBase.Typ.t => {
-  let typ = (term: TermBase.Typ.term) => IdTagged.fresh(term);
+  let typ = TermBase.Typ.fresh;
   let arg = (param: TermBase.TPat.t) =>
     switch (TermBase.TPat.tyvar_of_utpat(param)) {
     | Some(param_name) => typ(Var(param_name))
@@ -699,11 +723,11 @@ let result_type_for_params =
 let quantify_params = (params: list(TermBase.TPat.t), ty: TermBase.Typ.t) =>
   switch (params) {
   | [] => ty
-  | [param] => (Poly(param, ty): TermBase.Typ.term) |> IdTagged.fresh
+  | [param] => (Poly(param, ty): TermBase.Typ.term) |> TermBase.Typ.fresh
   | [_, _, ..._] =>
     let tuple_binder: TermBase.TPat.t =
       (Tuple(params): TermBase.TPat.term) |> IdTagged.fresh;
-    (Poly(tuple_binder, ty): TermBase.Typ.term) |> IdTagged.fresh;
+    (Poly(tuple_binder, ty): TermBase.Typ.term) |> TermBase.Typ.fresh;
   };
 
 let constructor_schema = (head, param_groups) => {
@@ -714,7 +738,7 @@ let constructor_schema = (head, param_groups) => {
       switch (payload) {
       | None => result_ty
       | Some(typ) =>
-        (Arrow(typ, result_ty): TermBase.Typ.term) |> IdTagged.fresh
+        (Arrow(typ, result_ty): TermBase.Typ.term) |> TermBase.Typ.fresh
       };
     quantify_params(params, typ);
   };
@@ -729,10 +753,7 @@ let add_ctrs_with_params =
     )
     : t => {
   let schema =
-    constructor_schema(
-      IdTagged.fresh(Var(name): TermBase.Typ.term),
-      param_groups,
-    );
+    constructor_schema(TermBase.Typ.fresh(Var(name)), param_groups);
   /* From the last, so that the first is the newest. */
   List.fold_right(ctrs, ~init=ctx, ~f=(ctr, ctx) =>
     switch (ctr) {
@@ -776,6 +797,11 @@ let note_known = (notes, ctx: t): t => {
   };
 };
 
+let shared = (a: t, b: t) =>
+  phys_equal(a.entries, b.entries)
+  && Poly.equal(a.use_mode, b.use_mode)
+  && List.equal(String.equal, a.type_items, b.type_items);
+
 /* What ctx_after has in front of ctx_before. Only the sizes are looked at: that it
    extends ctx_before is for the caller to know. */
 let added_bindings = (ctx_after: t, ctx_before: t): t =>
@@ -783,6 +809,36 @@ let added_bindings = (ctx_after: t, ctx_before: t): t =>
     ~use_mode=ctx_after.use_mode,
     List.take(ctx_after.entries, ctx_after.size - ctx_before.size),
   );
+
+let same_entries = (a: t, b: t): bool => {
+  let same_entry = (e: entry, e': entry) =>
+    switch (e) {
+    /* A livelit contains functions. Reuse only the very same one. */
+    | LivelitEntry(l) =>
+      switch (e') {
+      | LivelitEntry(r) => phys_equal(l, r)
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | TheoremEntry(_) => false
+      }
+    | VarEntry(_)
+    | ConstructorEntry(_)
+    | TVarEntry(_)
+    | TheoremEntry(_) => Poly.equal(e, e')
+    };
+  let rec same = (es: list(entry), es': list(entry)) =>
+    phys_equal(es, es')
+    || (
+      switch (es, es') {
+      | ([e, ...es], [e', ...es']) => same_entry(e, e') && same(es, es')
+      /* Two empty lists already passed the physical equality check. */
+      | ([], _)
+      | (_, []) => false
+      }
+    );
+  a.size == b.size && same(a.entries, b.entries);
+};
 
 /* Removes shadowed variables from the context. A type variable is shadowed
    by a later one with the same written name, whatever site binds it; one no
@@ -851,24 +907,45 @@ let filter_shadowed = (ctx: t): t =>
   |> (((ctx, _, _, _)) => List.rev(ctx))
   |> of_entries(~use_mode=ctx.use_mode);
 
-let filter_stepper_filter_variables = (ctx: t): t =>
+let filter_stepper_filter_variables = (ctx: t): t => {
+  /* The stepper's type and its constructors come from the prelude.
+     A program can bind even the same written names. */
+  let meta = TyVar.at("$Meta", Builtin);
   List.filter(ctx.entries, ~f=entry =>
     switch (entry) {
-    | TheoremEntry({ name, _ })
-    | LivelitEntry({ name, _ }) => !String.is_prefix(name, ~prefix="$")
-    | VarEntry({ name, _ })
-    | ConstructorEntry({ name, _ })
-    | TVarEntry({ name, _ }) =>
-      !String.is_prefix(TyVar.written(name), ~prefix="$")
+    | TVarEntry({ name, _ }) => !TyVar.equal(name, meta)
+    | ConstructorEntry({ typ, _ }) =>
+      !Option.exists(result_head_name_of(typ), ~f=TyVar.equal(meta))
+    | VarEntry(_)
+    | TheoremEntry(_)
+    | LivelitEntry(_) => true
     }
   )
   |> of_entries(~use_mode=ctx.use_mode);
+};
 
 /* Whether a type variable is written as a base type's name. */
 let is_base_typ = (x: TyVar.t): bool =>
   Option.exists(TyVar.as_written(x), ~f=name =>
     List.mem(Token.base_typs, name, ~equal=String.equal)
   );
+
+/* A free type name in the items can only be one of these if it is
+   declared further down. This is for the diagnostic alone. */
+let with_type_items = (ctx, names) =>
+  switch (names) {
+  | [] => ctx
+  | [_, ..._] => {
+      ...ctx,
+      type_items: names @ ctx.type_items,
+    }
+  };
+
+let at_type_item = (ctx, name) => {
+  ...ctx,
+  type_items:
+    List.filter(ctx.type_items, ~f=other => !String.equal(name, other)),
+};
 
 let empty_pre_elaboration =
   set_use_mode(empty, Some(Operators.default_mode));

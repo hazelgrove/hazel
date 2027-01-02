@@ -1,0 +1,94 @@
+src/haz3lcore/TyDi/ErrorPrint.re build,match,read Render errors at written types
+src/haz3lcore/TyDi/TyDi.re build Build completion candidates
+src/haz3lcore/TyDi/TyDiCtx.re build,match,read Build applications and look ahead at written expectations (including aliases left unresolved)
+src/haz3lcore/TyDi/TyDiForms.re build,match,read Offer syntax for type forms
+src/haz3lcore/derived/CachedStatics.re match,read Compare syntax for reuse
+src/haz3lcore/derived/ErrorSites.re match,read Locate error annotations
+src/haz3lcore/derived/MultiProbe.re match,read Place probes on syntax
+src/haz3lcore/lang/MakeTerm.re build,match,read Build the editor term
+src/haz3lcore/pretty/Abbreviate.re build,match,read Shorten syntax for display
+src/haz3lcore/pretty/ExpToSegment.re build,match,read Render types as segments
+src/haz3lcore/pretty/PadIds.re build,match,read Pad annotation ids
+src/haz3lcore/pretty/TypToSegment.re match,read Render type syntax
+src/haz3lcore/pretty/TypeReadings.re build,match,read Explain the spelling shown
+src/haz3lcore/projectors/DynamicTypInfer.re build Build inferred projector types
+src/haz3lcore/projectors/implementations/TableTransforms.re match,read Recognize table annotations
+src/haz3lcore/tiles/Outline.re match,read Find a heading through a single misplaced item in a written type hole
+src/haz3lcore/zipper/action/Indicated.re match,read Locate the indicated syntax
+src/language/Livelit.re build Build livelit types
+src/language/builtins/BuiltinsADT.re build,match,read Declare algebraic builtins
+src/language/builtins/BuiltinsBase.re build Declare primitive types
+src/language/builtins/BuiltinsColor.re build,read Describe color constructors
+src/language/builtins/BuiltinsHtml.re read Read HTML declarations
+src/language/builtins/BuiltinsList.re build,read Describe list primitives
+src/language/builtins/BuiltinsTupleOperations.re build Declare tuple primitives
+src/language/builtins/BuiltinsUtil.re build Construct builtin signatures
+src/language/builtins/LabelOperations.re build Construct label types
+src/language/dynamics/DHExp.re build,match,read Walk dynamic syntax
+src/language/dynamics/transition/Ascriptions.re build,match,read Place casts and preserve annotations
+src/language/dynamics/transition/Transition.re build,match,read Construct runtime terms and inspect erased types
+src/language/grammar/BaseAtom.re build Construct atom types
+src/language/proof/ProofCtx.re build Construct proof contexts
+src/language/proof/ProofHacks.re build Construct proof annotations
+src/language/proof/ProofRule.re build Construct proof rules
+src/language/statics/CoCtx.re build Build co-context expectations
+src/language/statics/ConstructorStaticsHelpers.re build,match,read Inspect constructor schemas
+src/language/statics/Coverage.re build,match,read Translate types for coverage
+src/language/statics/CoverageTyp.re build Construct coverage types
+src/language/statics/Ctx.re build,match,read Record named bindings
+src/language/statics/CustomStatics.re build,match,read Check custom syntax
+src/language/statics/FloatLitBits.re match,read Walk annotations for literal bits
+src/language/statics/ImplicitQuantification.re build,match,read Find and bind implicit names
+src/language/statics/Info.re match,read Retain source types for editor information
+src/language/statics/Kinding.re build,match,read Check kind and application syntax
+src/language/statics/LabeledTupleStaticsHelpers.re build Construct tuple types
+src/language/statics/MatchedTyp.re build Construct expected types and holes
+src/language/statics/MisfitAscription.re build,match,read Diagnose written ascriptions
+src/language/statics/ModuleHelpers.re build,match,read Process module annotations
+src/language/statics/ModuleNames.re match,read Resolve names in module syntax
+src/language/statics/Path.re build,match,read Resolve path syntax
+src/language/statics/Statics.re build,match,read Elaborate written types and insert annotations
+src/language/statics/StaticsBase.re build,match,read Construct and classify annotations
+src/language/statics/SynTy.re build Build synthesized types
+src/language/statics/TypeDecl.re build,match,read Close type declarations
+src/language/term/Any.re match,read Traverse heterogeneous syntax
+src/language/term/Compare.re match,read Compare unreduced type syntax
+src/language/term/Equality.re build,match,read Compare syntax for equality
+src/language/term/Exp.re match,read Collect embedded annotation ids and recognize value paths in definitions
+src/language/term/RecursiveBinding.re match,read Recover source product labels before elaboration
+src/language/term/Grammar.re build,match Define the recursive grammar
+src/language/term/IdTagged.re read Read node annotations
+src/language/term/Known.re match,read Inspect known syntax
+src/language/term/Naming.re build,match,read Walk binders and occurrences
+src/language/term/Part.re build,match,read Lower syntax to definition parts
+src/language/term/Printed.re build,match,read Preserve printed syntax
+src/language/term/Sig.re match,read Walk signature declarations
+src/language/term/SugaredLet.re read Read annotations on sugared bindings
+src/language/term/TermBase.re build,match,read Implement annotated terms
+src/language/term/TermTags.re match,read Rename incomplete masks on written sum constructors when copying annotations
+src/language/term/TupleEntry.re build,match,read Pack tuple entries
+src/language/term/Typ.re match,private,read Expose the public view
+src/language/term/TypBinding.re build,match,private,read Resolve bindings
+src/language/term/TypDeferral.re build,match,read Read deferred argument slots
+src/language/term/TypDisplay.re build,match,private,read Choose display names
+src/language/term/TypHash.re match,read Hash original syntax
+src/language/term/TypHead.re build,match,private,read Read back reduced heads
+src/language/term/TypMeet.re build,match,private,read Construct meets
+src/language/term/TypMessage.re build,match,private,read Print types in messages
+src/language/term/TypNormal.re build,match,private,read Normalize types
+src/language/term/TypScope.re build,match,private,read Close over departing bindings
+src/language/term/TypSignature.re build,match,private,read Open signatures
+src/language/term/TypSubstitution.re build,match,private,read Substitute in syntax
+src/language/term/TypSyntax.re build,match,read Implement syntax operations
+src/language/term/TypWalk.re build,match,read Traverse type syntax
+src/language/term/WrittenNames.re build,match,read Collect written names
+src/menhirParser/Conversion.re build,match,read Convert parser syntax
+src/web/app/editors/decoration/Arms.re match,read Decorate written arms
+src/web/app/editors/result/Theorems.re build Build theorem annotations
+src/web/app/editors/stepper/ForallStep.re build Build quantified step types
+src/web/app/explainthis/ExplainThis.re match,read Explain type syntax
+src/web/app/inspector/CursorInspector.re build,match,read Inspect the cursor's annotation
+src/web/derivation/DrvCursorInspector.re match,read Display derivation annotations
+src/web/exercises/CodeExercise.re build Build exercise expectations
+src/web/view/ContextInspector.re match,read Display context entries
+src/web/view/StepperView.re build Build stepper annotations

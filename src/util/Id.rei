@@ -73,14 +73,14 @@ module Map: {
   /* A map of all the table's bindings, built in linear time. */
   let of_table: Hashtbl.t(Key.t, 'a) => t('a);
 
+  /* The same ordering for a list, rejecting any repeated id. */
+  let of_unique_keys: list((Key.t, 'a)) => option(t('a));
+
   /* Prints only the empty map; raises on any other. */
   let pp: ('a, Format.formatter, t('b)) => unit;
 };
 
 let invalid: t;
-/* Marks a trivial (empty) function application. */
-let nullary_ap_flag: t;
-let is_nullary_ap_flag: list(t) => bool;
 
 /* Union-find over ids. */
 module Uf: {
