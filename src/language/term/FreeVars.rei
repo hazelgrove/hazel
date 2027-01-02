@@ -34,11 +34,16 @@ let replacement: (Environment.t(Exp.t), Var.t) => option(Exp.t);
 /* Terms' names keyed by physical identity. */
 module Memo: Stdlib.Hashtbl.S with type key = Exp.t;
 
-let exp: (~memo: Memo.t(t)=?, Exp.t) => t;
+type memo;
+let create_memo: unit => memo;
+/* The captured replacements found since the previous call, dependencies first. */
+let take_captured: memo => list(Exp.t);
+
+let exp: (~memo: memo=?, Exp.t) => t;
 
 /* The names free in a sequence of module items, and the names free in the
    suffix after each item (in order, one per item). */
-let mod_items_suffixes: (~memo: Memo.t(t)=?, list(Mod.t)) => (t, list(t));
+let mod_items_suffixes: (~memo: memo=?, list(Mod.t)) => (t, list(t));
 
 /* Only a value that closes to a variable can replace a written path root. */
 let root: (Environment.t(Exp.t), Var.t) => Var.t;

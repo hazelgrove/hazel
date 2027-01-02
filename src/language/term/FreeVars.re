@@ -133,6 +133,28 @@ module Memo =
     let hash = Stdlib.Hashtbl.hash;
   });
 
+/* The order in which captured values finish is also a substitution
+   order. Save it during the name walk, before aliases or fresh ids. */
+type memo = {
+  names: Memo.t(t),
+  mutable captured: list(Exp.t),
+};
+
+let create_memo = () => {
+  names: Memo.create(16),
+  captured: [],
+};
+
+let take_captured = memo => {
+  let values = memo.captured;
+  memo.captured = [];
+  List.rev(values);
+};
+
+type work =
+  | Read(Exp.t)
+  | Seal(Exp.t, Names.t);
+
 let remove_vars = (bound: list(Var.t), names: t): t => {
   let drop = set =>
     List.fold(~f=(acc, x) => Names.remove(x, acc), ~init=set, bound);
@@ -151,10 +173,10 @@ let remove_vars = (bound: list(Var.t), names: t): t => {
   };
 };
 
-let rec exp = (~memo: option(Memo.t(t))=?, e: Exp.t): t => {
-  let find = e => Option.bind(memo, ~f=memo => Memo.find_opt(memo, e));
+let rec exp = (~memo: memo, e: Exp.t): t => {
+  let find = e => Memo.find_opt(memo.names, e);
   let save = (e, names) => {
-    Option.iter(~f=memo => Memo.add(memo, e, names), memo);
+    Memo.replace(memo.names, e, names);
     names;
   };
   /* Save every suffix for substitution, including the ones between
@@ -162,8 +184,8 @@ let rec exp = (~memo: option(Memo.t(t))=?, e: Exp.t): t => {
   let finish = (line: Exp.t, after) => {
     let binding = (piece, p, def) =>
       union(
-        inside(~memo?, piece),
-        union(exp(~memo?, def), remove_vars(Pat.bound_vars(p), after)),
+        inside(~memo, piece),
+        union(exp(~memo, def), remove_vars(Pat.bound_vars(p), after)),
       );
     let names =
       switch (line.term) {
@@ -174,13 +196,13 @@ let rec exp = (~memo: option(Memo.t(t))=?, e: Exp.t): t => {
         let (mp, def) = SugaredLet.desugar_module(mp, def);
         binding(MPat(mp), MPat.to_pat(mp), def);
       | Theorem(h, def, _) =>
-        union(inside(~memo?, Hyp(h)), union(exp(~memo?, def), after))
+        union(inside(~memo, Hyp(h)), union(exp(~memo, def), after))
       | TyAlias(tp, ty, _) =>
-        union(inside(~memo?, TPat(tp)), union(in_typ(~memo?, ty), after))
-      | Use(ty, _) => union(in_typ(~memo?, ty), after)
+        union(inside(~memo, TPat(tp)), union(in_typ(~memo, ty), after))
+      | Use(ty, _) => union(in_typ(~memo, ty), after)
       | Seq(first, _)
       | Filter(Filter({ pat: first, _ }), _) =>
-        union(exp(~memo?, first), after)
+        union(exp(~memo, first), after)
       /* Grammar.program_body selects just these lines. */
       | _ => assert(false)
       };
@@ -197,12 +219,12 @@ let rec exp = (~memo: option(Memo.t(t))=?, e: Exp.t): t => {
       Exp.map_term(
         ~f_typ=
           (_cont, t) => {
-            add(in_typ(~memo?, t));
+            add(in_typ(~memo, t));
             t;
           },
         ~f_rul=
           (_cont, r) => {
-            add(in_rul(~memo?, r));
+            add(in_rul(~memo, r));
             r;
           },
         ~f_exp=
@@ -221,12 +243,12 @@ let rec exp = (~memo: option(Memo.t(t))=?, e: Exp.t): t => {
               fixed := [name, ...fixed^];
               e;
             | Fun(p, body, t, _) =>
-              Option.iter(~f=t => add(in_typ(~memo?, t)), t);
-              add(under(~memo?, p, body));
+              Option.iter(~f=t => add(in_typ(~memo, t)), t);
+              add(under(~memo, p, body));
               e;
             | Forall(p, body)
             | FixF(p, body, None) =>
-              add(under(~memo?, p, body));
+              add(under(~memo, p, body));
               e;
             | Let(_)
             | ModuleExp(_)
@@ -235,20 +257,18 @@ let rec exp = (~memo: option(Memo.t(t))=?, e: Exp.t): t => {
             | Use(_)
             | Seq(_)
             | Filter(Filter(_), _) =>
-              add(exp(~memo?, e));
+              add(exp(~memo, e));
               e;
             | Match(scrut, rules) =>
-              collect_cases(~memo?, ~add, scrut, rules);
+              collect_cases(~memo, ~add, scrut, rules);
               e;
             | Module(items) =>
-              let (names, _) = mod_items_suffixes(~memo?, items);
+              let (names, _) = mod_items_suffixes(~memo, items);
               add(names);
               e;
-            | Closure(env, body) =>
-              add(seal(~memo?, env, exp(~memo?, body)));
-              e;
-            | FixF(p, body, Some(env)) =>
-              add(seal(~memo?, env, under(~memo?, p, body)));
+            | Closure(_)
+            | FixF(_, _, Some(_)) =>
+              add(seal(~memo, e));
               e;
             | Invalid(_)
             | EmptyHole
@@ -308,12 +328,12 @@ let rec exp = (~memo: option(Memo.t(t))=?, e: Exp.t): t => {
   );
 }
 
-and collect_cases = (~memo: option(Memo.t(t))=?, ~add, scrut, rules) => {
-  add(exp(~memo?, scrut));
-  List.iter(rules, ~f=((p, body)) => add(under(~memo?, p, body)));
+and collect_cases = (~memo: memo, ~add, scrut, rules) => {
+  add(exp(~memo, scrut));
+  List.iter(rules, ~f=((p, body)) => add(under(~memo, p, body)));
 }
 
-and in_rul = (~memo: option(Memo.t(t))=?, r: Rul.t): t => {
+and in_rul = (~memo: memo, r: Rul.t): t => {
   let found = ref(empty);
   let add = names => found := union(found^, names);
   let _ =
@@ -322,19 +342,19 @@ and in_rul = (~memo: option(Memo.t(t))=?, r: Rul.t): t => {
         (cont, r) =>
           switch (r.term) {
           | Rules(scrut, rules) =>
-            collect_cases(~memo?, ~add, scrut, rules);
+            collect_cases(~memo, ~add, scrut, rules);
             r;
           | Invalid(_) => r
           | MultiHole(_) => cont(r)
           },
       ~f_typ=
         (_, t) => {
-          add(in_typ(~memo?, t));
+          add(in_typ(~memo, t));
           t;
         },
       ~f_exp=
         (_, e) => {
-          add(exp(~memo?, e));
+          add(exp(~memo, e));
           e;
         },
       r,
@@ -344,7 +364,7 @@ and in_rul = (~memo: option(Memo.t(t))=?, r: Rul.t): t => {
 
 /* The names in a type's expressions and module-path roots. Typ.map_values
    skips types that hold neither without walking them. */
-and in_typ = (~memo: option(Memo.t(t))=?, t: Typ.t): t => {
+and in_typ = (~memo: memo, t: Typ.t): t => {
   let found = ref(empty);
   let note = (members, names) => {
     let names = remove_vars(members, names);
@@ -389,7 +409,7 @@ and in_typ = (~memo: option(Memo.t(t))=?, t: Typ.t): t => {
     Typ.map_values(
       ~rule=
         (bound, _, r) => {
-          note(bound, in_rul(~memo?, r));
+          note(bound, in_rul(~memo, r));
           r;
         },
       ~bind=(bound, x) => [x, ...bound],
@@ -406,7 +426,7 @@ and in_typ = (~memo: option(Memo.t(t))=?, t: Typ.t): t => {
         },
       ~expression=
         (bound, e) => {
-          note(bound, exp(~memo?, e));
+          note(bound, exp(~memo, e));
           e;
         },
       [],
@@ -417,7 +437,7 @@ and in_typ = (~memo: option(Memo.t(t))=?, t: Typ.t): t => {
 
 /* A pattern, a module name and an item's definition all see the
    surrounding scope. Their binders affect only what follows. */
-and inside = (~memo: option(Memo.t(t))=?, piece: TermBase.Any.t): t => {
+and inside = (~memo: memo, piece: TermBase.Any.t): t => {
   let found = ref(empty);
   let collect = (names, node) => {
     found := union(found^, names);
@@ -425,22 +445,21 @@ and inside = (~memo: option(Memo.t(t))=?, piece: TermBase.Any.t): t => {
   };
   let _ =
     TermBase.Any.map_term(
-      ~f_rul=(_, r) => collect(in_rul(~memo?, r), r),
-      ~f_typ=(_, t) => collect(in_typ(~memo?, t), t),
-      ~f_exp=(_, e) => collect(exp(~memo?, e), e),
+      ~f_rul=(_, r) => collect(in_rul(~memo, r), r),
+      ~f_typ=(_, t) => collect(in_typ(~memo, t), t),
+      ~f_exp=(_, e) => collect(exp(~memo, e), e),
       piece,
     );
   found^;
 }
 
-and under = (~memo: option(Memo.t(t))=?, p: Pat.t, body: Exp.t): t =>
+and under = (~memo: memo, p: Pat.t, body: Exp.t): t =>
   union(
-    inside(~memo?, Pat(p)),
-    remove_vars(Pat.bound_vars(p), exp(~memo?, body)),
+    inside(~memo, Pat(p)),
+    remove_vars(Pat.bound_vars(p), exp(~memo, body)),
   )
 
-and mod_items_suffixes =
-    (~memo: option(Memo.t(t))=?, items: list(Mod.t)): (t, list(t)) => {
+and mod_items_suffixes = (~memo: memo, items: list(Mod.t)): (t, list(t)) => {
   /* Single right-to-left pass: computes both the total free names of `items`
      and the free names of the suffix strictly after each item. */
   List.fold_right(
@@ -448,7 +467,7 @@ and mod_items_suffixes =
     ~init=(empty, []),
     ~f=(item, (after, suffixes)) => {
       let item = SugaredLet.desugar_item(item);
-      let here = inside(~memo?, Mod(item));
+      let here = inside(~memo, Mod(item));
       let bound =
         Option.value_map(Mod.binder(item), ~default=[], ~f=Pat.bound_vars);
       let total = union(here, remove_vars(bound, after));
@@ -457,27 +476,71 @@ and mod_items_suffixes =
   );
 }
 
-/* The names of a closure with environment `env` around a body with names
-   `inner`: everything free inside is sealed outside. */
-and seal =
-    (~memo: option(Memo.t(t))=?, env: Environment.t(Exp.t), inner: t): t => {
-  let from_roots =
-    Names.fold(
-      (x, sealed) => Names.add(root(env, x), sealed),
-      inner.roots,
-      Names.union(inner.fixed, inner.sealed),
-    );
-  {
-    ...empty,
-    sealed:
+/* A closure seals only the values its body actually reads. Suspend it
+   while those values are open. A fixpoint binds itself before lookup. */
+and seal = (~memo, closure) => {
+  let children = (env, inner, pending) => {
+    let sealed =
       Names.fold(
-        (x, sealed) =>
-          switch (replacement(env, x)) {
-          | Some(value) => Names.union(all(exp(~memo?, value)), sealed)
-          | None => Names.add(x, sealed)
-          },
-        inner.vars,
-        from_roots,
-      ),
+        (x, sealed) => Names.add(root(env, x), sealed),
+        inner.roots,
+        Names.union(inner.fixed, inner.sealed),
+      );
+    Names.fold(
+      (x, (sealed, pending)) =>
+        switch (replacement(env, x)) {
+        | Some(value) => (sealed, [Read(value), ...pending])
+        | None => (Names.add(x, sealed), pending)
+        },
+      inner.vars,
+      (sealed, pending),
+    );
   };
+  let rec collect = ((sealed, pending)) =>
+    switch (pending) {
+    | [] => {
+        ...empty,
+        sealed,
+      }
+    | [Read(value), ...rest] =>
+      let resume = names => (Names.union(sealed, all(names)), rest);
+      let next =
+        switch (Memo.find_opt(memo.names, value)) {
+        | Some(names) => resume(names)
+        | None =>
+          switch (value.term) {
+          | Closure(env, body) =>
+            children(env, exp(~memo, body), [Seal(value, sealed), ...rest])
+          | FixF(p, body, Some(env)) =>
+            children(
+              env,
+              under(~memo, p, body),
+              [Seal(value, sealed), ...rest],
+            )
+          /* No other value closes over an environment of its own. */
+          | _ => resume(exp(~memo, value))
+          }
+        };
+      collect(next);
+    | [Seal(value, outer), ...rest] =>
+      /* The enclosing exp saves its own result. Only environment
+         replacements need to be normalized ahead of their users. */
+      if (!phys_equal(value, closure)) {
+        Memo.add(
+          memo.names,
+          value,
+          {
+            ...empty,
+            sealed,
+          },
+        );
+        memo.captured = [value, ...memo.captured];
+      };
+      collect((Names.union(sealed, outer), rest));
+    };
+  collect((Names.empty, [Read(closure)]));
 };
+
+let exp = (~memo=create_memo(), e) => exp(~memo, e);
+let mod_items_suffixes = (~memo=create_memo(), items) =>
+  mod_items_suffixes(~memo, items);

@@ -147,7 +147,7 @@ let recursive_def = (p: Pat.t, def: Exp.t, def': Exp.t) => {
    `danger` widened by every new name chosen. */
 let with_renamer =
     (
-      memo: FreeVars.Memo.t(FreeVars.t),
+      memo: FreeVars.memo,
       ~scope: scope,
       ~recursive: option(recursive_def)=?,
       env: Environment.t(Exp.t),
@@ -228,7 +228,7 @@ let with_renamer =
    looking beneath it. */
 let rec go =
         (
-          memo: FreeVars.Memo.t(FreeVars.t),
+          memo: FreeVars.memo,
           normalized: FreeVars.Memo.t(Exp.t),
           ~scope: scope,
           env: Environment.t(Exp.t),
@@ -425,7 +425,7 @@ and in_cases = (memo, normalized, ~scope, env, scrut, cases) => {
 
 and in_rul =
     (
-      memo: FreeVars.Memo.t(FreeVars.t),
+      memo: FreeVars.memo,
       normalized: FreeVars.Memo.t(Exp.t),
       ~scope: scope,
       env: Environment.t(Exp.t),
@@ -456,7 +456,7 @@ and in_rul =
    nothing: its binding step already substituted into the items that follow. */
 and go_mod_items =
     (
-      memo: FreeVars.Memo.t(FreeVars.t),
+      memo: FreeVars.memo,
       normalized: FreeVars.Memo.t(Exp.t),
       ~scope: scope,
       env: Environment.t(Exp.t),
@@ -575,7 +575,7 @@ and go_mod_items =
    binder renamed that must be, and `scope` with the new names. */
 and bind_pat =
     (
-      memo: FreeVars.Memo.t(FreeVars.t),
+      memo: FreeVars.memo,
       normalized: FreeVars.Memo.t(Exp.t),
       ~scope: scope,
       ~recursive: option(recursive_def)=?,
@@ -593,7 +593,7 @@ and bind_pat =
 
 and in_mpat =
     (
-      memo: FreeVars.Memo.t(FreeVars.t),
+      memo: FreeVars.memo,
       normalized: FreeVars.Memo.t(Exp.t),
       ~scope: scope,
       ~rename: Var.t => Var.t,
@@ -662,7 +662,7 @@ and in_mpat =
    MultiHole) under `env_outer`, leaving its own variables untouched. */
 and in_pat_nonbinding =
     (
-      memo: FreeVars.Memo.t(FreeVars.t),
+      memo: FreeVars.memo,
       normalized: FreeVars.Memo.t(Exp.t),
       ~scope: scope,
       env_outer: Environment.t(Exp.t),
@@ -678,7 +678,7 @@ and in_pat_nonbinding =
 
 and in_pat =
     (
-      memo: FreeVars.Memo.t(FreeVars.t),
+      memo: FreeVars.memo,
       normalized: FreeVars.Memo.t(Exp.t),
       ~scope: scope,
       ~rename: Var.t => Var.t,
@@ -782,7 +782,7 @@ and in_pat =
 /* A written module path can change its root only by renaming. */
 and in_typ =
     (
-      memo: FreeVars.Memo.t(FreeVars.t),
+      memo: FreeVars.memo,
       normalized: FreeVars.Memo.t(Exp.t),
       ~scope: scope,
       env: Environment.t(Exp.t),
@@ -798,28 +798,38 @@ and in_typ =
   )
 
 and expand = (memo, normalized, scope, env, e) => {
-  let value = start(memo, normalized, env, e);
+  let value = start(Some((memo, normalized)), env, e);
   switch (scope.aliases) {
   | Empty => value
   | E(_)
-  | Fact(_) => start(memo, normalized, scope.aliases, value)
+  | Fact(_) => start(Some((memo, normalized)), scope.aliases, value)
   };
 }
 
 and normalize_value =
-    (
-      memo: FreeVars.Memo.t(FreeVars.t),
-      normalized: FreeVars.Memo.t(Exp.t),
-      value: Exp.t,
-    )
-    : Exp.t =>
-  switch (FreeVars.Memo.find_opt(normalized, value)) {
-  | Some(ready) => ready
-  | None =>
-    let ready = start(memo, normalized, Environment.empty, value);
-    FreeVars.Memo.add(normalized, value, ready);
-    ready;
-  }
+    (memo: FreeVars.memo, normalized: FreeVars.Memo.t(Exp.t), value: Exp.t)
+    : Exp.t => {
+  let normalize = (v: Exp.t) =>
+    switch (FreeVars.Memo.find_opt(normalized, v)) {
+    | Some(ready) => ready
+    | None =>
+      let caches = Some((memo, normalized));
+      let ready =
+        switch (v.term) {
+        /* An inserted value starts with no outer aliases. Its caller
+           freshens each insertion, so the cache needs no copy. */
+        | Closure(env, body) => start(caches, env, body)
+        /* Other forms, including fixpoints, keep their own binders. */
+        | _ => start(caches, Environment.empty, v)
+        };
+      FreeVars.Memo.add(normalized, v, ready);
+      ready;
+    };
+  /* The name walk finished each captured value before its users.
+     Drain once. Lookups made as we go can use the earlier answers. */
+  List.iter(FreeVars.take_captured(memo), ~f=v => ignore(normalize(v)));
+  normalize(value);
+}
 
 /* Substitute into a whole term or an inserted value. The values share one
    memo of free names and one cache of normalized values: a closure's values
@@ -827,8 +837,7 @@ and normalize_value =
    otherwise be recomputed at every level. */
 and start =
     (
-      memo: FreeVars.Memo.t(FreeVars.t),
-      normalized: FreeVars.Memo.t(Exp.t),
+      caches: option((FreeVars.memo, FreeVars.Memo.t(Exp.t))),
       env: Environment.t(Exp.t),
       exp: Exp.t,
     )
@@ -845,6 +854,11 @@ and start =
   if (is_empty && !has_closure(exp)) {
     exp;
   } else {
+    let (memo, normalized) =
+      switch (caches) {
+      | Some(pair) => pair
+      | None => (FreeVars.create_memo(), FreeVars.Memo.create(16))
+      };
     let names = FreeVars.exp(~memo, exp);
     let danger = brought_in(~memo, env, names, names.sealed);
     /* A signature member keeps its label. Give each name it would
@@ -916,7 +930,7 @@ and start =
                 y,
                 (scope, v) => {
                   let rename = Environment.of_list([(y, v)]);
-                  let value = start(memo, normalized, rename, ready);
+                  let value = start(Some((memo, normalized)), rename, ready);
                   /* A single inserted expression may need several aliases. */
                   protect(
                     Environment.extend(env, (name, value)),
@@ -944,7 +958,7 @@ let in_exp = (env: Environment.t(Exp.t), exp: Exp.t): Exp.t =>
   switch (exp.term) {
   | Atom(_) => exp
   /* Other values can contain names or closures, including in their types. */
-  | _ => start(FreeVars.Memo.create(16), FreeVars.Memo.create(16), env, exp)
+  | _ => start(None, env, exp)
   };
 
 let in_drv = (env: Environment.t(Exp.t), drv: Drv.Any.t): Drv.Any.t =>
