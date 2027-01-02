@@ -32,8 +32,15 @@ let close_args () =
   match !delim_stack with
   | '<' :: rest -> delim_stack := rest; true
   | _ -> false
-let projects = function
+let in_selection () =
+  match !delim_stack with '.' :: _ -> true | _ -> false
+let projects ~label = function
   | DOT -> true
+  (* Reuse the delimiter stack to keep a later number's spelling too.
+     A parenthesis around a selection has just been pushed by raw_token. *)
+  | OPEN_PAREN when label ->
+      pop_delim (); push_delim '.'; true
+  | COMMA -> in_selection ()
   | TYP_AP_SYMBOL -> push_delim '<'; false
   | GREATER_THAN -> ignore (close_args ()); false
   | GREATER_THAN_FLOAT -> close_args ()
@@ -317,6 +324,7 @@ rule raw_token =
     | "\xc2\xbf" {QUESTION} (* ¿ implicit-hole marker (TextRoundtrip) *)
     | "\xe2\xa7\x96" {CONCAVE_HOLE} (* ⧖ concave-grout marker: an OPERATOR hole *)
     | "_" {WILD}
+    | "import" {IMPORT}
     | "use" {USE}
     | "fix" {FIX}
     | "typfun" {TYP_FUN}        (* value-level type abstraction *)
@@ -354,19 +362,19 @@ let token ~is_potential_token lexbuf =
     raise (Failure ("Lex error: the editor reads '" ^ last ^ "' and '" ^ text ^ "' otherwise here"));
   if label && spelling_lost text token then
     raise (Failure ("Lex error: the editor keeps the spelling of the label '" ^ text ^ "'"));
-  (* A projector stands for a pattern here. Dropping the wrapper in the
-     grammar would turn a misplaced pattern into a fact name. A refractor
-     such as a probe only decorates the token and leaves the name bare. *)
+  (* Dropping a projector in the grammar would turn its contents into
+     a fact name or a selected field. A refractor such as a probe only
+     decorates the token and leaves the name bare. *)
   let fact_name =
     match token with
     | THEOREM -> true
-    | PROJECTOR_INVOKE trigger when fact_name ->
+    | PROJECTOR_INVOKE trigger when fact_name || label && in_selection () ->
       let kind = Option.bind (Language.Token.of_projector_invoke_base trigger)
         ~f:Language.ProjectorKind.of_name_opt in
-      if Option.exists kind ~f:Language.ProjectorKind.is_refractor then true
-      else raise (Failure "Lex error: projector in place of a theorem name")
+      if Option.exists kind ~f:Language.ProjectorKind.is_refractor then fact_name
+      else raise (Failure "Lex error: projector in place of a name")
     | OPEN_PAREN when fact_name -> Option.is_some (Language.Token.of_projector_invoke last)
     | _ -> false in
-  last_token := (text, lexeme_end lexbuf, fact_name, projects token);
+  last_token := (text, lexeme_end lexbuf, fact_name, projects ~label token);
   token
 }

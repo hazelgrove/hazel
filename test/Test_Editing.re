@@ -4572,10 +4572,10 @@ let label_sort_tests = {
         @ [Insert("("), Move(Local(Right, ByToken)), Insert(")")],
       )
     ),
-    test_case("Wrapping a dot's label remolds it", `Quick, () =>
+    test_case("Wrapping a dot's label selects one labeled entry", `Quick, () =>
       check_sorts(
         ~token="a",
-        ~expected=[Exp],
+        ~expected=[Label],
         mk("e.¦a") @ [Select(Resize(Local(Right, ByToken))), Insert("(")],
       )
     ),

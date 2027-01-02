@@ -356,7 +356,20 @@ module rec Exp: {
     /* a lone `_` is a deferral, as MakeTerm reads it */
     | ExplicitNonlabel => deferral(OutsideAp)
     | TupLabel(_) as tl => tuple_entries([entry_of_menhir_ast(tl)])
-    | Dot(e1, e2) => dot(of_menhir_ast(e1), label_of_menhir_ast(e2))
+    | Dot(e1, e2) =>
+      let many = ls =>
+        IndicatedG.Label.many(List.map(ls, ~f=label_of_menhir_ast));
+      /* A singleton tuple is transparent here too. Only parentheses
+         introduce a nonempty label list. */
+      let rec dot_label = (e: AST.exp) =>
+        switch (e) {
+        | TupleExp([entry]) => dot_label(entry)
+        | TupleExp([]) => many([])
+        | ParenExp(TupleExp([_, ..._] as ls)) => many(ls)
+        | ParenExp(l) => many([l])
+        | _ => label_of_menhir_ast(e)
+        };
+      dot(of_menhir_ast(e1), dot_label(e2));
     | Let(p, e1, e2) =>
       let_(Pat.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
     | Theorem(p, e1, e2) =>
@@ -372,6 +385,7 @@ module rec Exp: {
         Typ.of_menhir_ast(ty),
         of_menhir_ast(e),
       )
+    | Import(s, e) => import(of_menhir_ast(s), of_menhir_ast(e))
     | Use(t, e) => use(Typ.of_menhir_ast(t), of_menhir_ast(e))
     | BuiltinFun(s) => builtin_fun(s)
     | Fun(p, e, name_opt) =>
@@ -435,6 +449,7 @@ module rec Exp: {
         | Constructor(_)
         | Ap(_)
         | Module(_)
+        | Import(_)
         | ModuleExp(_) => None
         };
       };
@@ -504,6 +519,7 @@ module rec Exp: {
       | Constructor(_)
       | Ap(_)
       | Module(_)
+      | Import(_)
       | ModuleExp(_) => ap(Language.Operators.Forward, f, arg)
       };
     | BinExp(e1, op, e2) =>
@@ -629,6 +645,7 @@ module rec Exp: {
     | Use(_)
     | TupleExtension(_)
     | Module(_)
+    | Import(_)
     | ModuleExp(_) => Unlabeled(of_menhir_ast(exp))
     }
   /* The operands of a hole chain `a ⧖ b ⧖ c`, in order */
@@ -671,6 +688,7 @@ module rec Exp: {
       switch (label.term) {
       | Label(_)
       | EmptyHole => label
+      | Many(_)
       | ExplicitNonlabel
       | Invalid(_)
       | MultiHole(_) =>
@@ -707,6 +725,7 @@ module rec Exp: {
     | Use(_)
     | TupleExtension(_)
     | Module(_)
+    | Import(_)
     | ModuleExp(_) => IndicatedG.Label.multi_hole([Exp(of_menhir_ast(exp))])
     /* several terms, as MakeTerm keeps them: one item each */
     | BinHole(_) => IndicatedG.Label.multi_hole(bin_hole_items(exp))
@@ -733,6 +752,7 @@ module rec Exp: {
     | Undefined => Undefined
     | TyAlias(tp, ty, e) =>
       TyAlias(TPat.of_core(tp), Typ.of_core(ty), of_core(e))
+    | Import(s, e) => Import(of_core(s), of_core(e))
     | Use(ty, e) => Use(Typ.of_core(ty), of_core(e))
     | BuiltinFun(s) => BuiltinFun(s)
     | Ap(Forward, e1, e2) => ApExp(of_core(e1), of_core(e2))
@@ -801,6 +821,9 @@ module rec Exp: {
     }
   and label_of_core = (l: Language.Grammar.label_t(bool)): AST.exp =>
     switch (l.term) {
+    | Many([]) => TupleExp([])
+    | Many([l]) => ParenExp(label_of_core(l))
+    | Many(ls) => ParenExp(TupleExp(List.map(ls, ~f=label_of_core)))
     | Label(s) => Label(s)
     | ExplicitNonlabel => ExplicitNonlabel
     | EmptyHole => EmptyHole
@@ -847,6 +870,7 @@ module rec Exp: {
             | ModLet(_)
             | ModRenamed(_)
             | ModType(_)
+            | ModImport(_)
             | ModuleMod(_)
             | ModVal(_) => item
             };
@@ -1168,6 +1192,7 @@ and Typ: {
   and label_of_core = (l: Language.Grammar.label_t(bool)): AST.typ =>
     switch (l.term) {
     | Label(s) => LabelType(s)
+    | Many(_) => BinHoleChain.unsupported()
     | ExplicitNonlabel => ExplicitNonlabelType
     | EmptyHole => UnknownType(EmptyHole)
     | Invalid(s) => InvalidTyp(s)
@@ -1444,6 +1469,7 @@ and Pat: {
   and label_of_core = (l: Language.Grammar.label_t(bool)): AST.pat =>
     switch (l.term) {
     | Label(s) => LabelPat(s)
+    | Many(_) => BinHoleChain.unsupported()
     | ExplicitNonlabel => ExplicitNonlabelPat
     | EmptyHole => EmptyHolePat
     | Invalid(s) => InvalidPat(s)
@@ -1529,6 +1555,7 @@ and ModItem: {
       /* Any other expression is a member as it is. */
       | _ => mod_exp(e)
       };
+    | ModItemImport(e) => mod_import(Exp.of_menhir_ast(e))
     | ModItemModule(mp, e) =>
       module_mod(MPat.of_menhir_ast(mp), Exp.of_menhir_ast(e))
     };
@@ -1540,6 +1567,7 @@ and ModItem: {
     | ModRenamed(_, p, e) => ModItemLet(Pat.of_core(p), Exp.of_core(e))
     | ModType(tp, t) => ModItemType(TPat.of_core(tp), Typ.of_core(t))
     | ModExp(e) => ModItemExp(Exp.of_core(e))
+    | ModImport(e) => ModItemImport(Exp.of_core(e))
     | ModuleMod(mp, e) => ModItemModule(MPat.of_core(mp), Exp.of_core(e))
     | ModVal(x, e) =>
       ModItemLet(Pat.of_core(IndicatedG.Pat.var(x)), Exp.of_core(e))

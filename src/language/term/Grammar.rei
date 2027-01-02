@@ -50,6 +50,8 @@ and label_term('a) =
   | EmptyHole
   | MultiHole(list(any_t('a)))
   | Label(string)
+  /* Parentheses and their commas own the list of names after a dot. */
+  | Many(list(label_t('a)))
   /* `_ = e`: an entry explicitly left unlabeled */
   | ExplicitNonlabel
 and label_t('a) = Annotated.t(label_term('a), 'a)
@@ -82,6 +84,7 @@ and exp_term('a) =
   | Forall(pat_t('a), exp_t('a))
   | FixF(pat_t('a), exp_t('a), option(Environment.t(exp_t('a))))
   | TyAlias(tpat_t('a), typ_t('a), exp_t('a))
+  | Import(exp_t('a), exp_t('a))
   | Use(typ_t('a), exp_t('a))
   | Ap(Operators.ap_direction, exp_t('a), exp_t('a))
   | TypAp(exp_t('a), typ_t('a))
@@ -226,6 +229,7 @@ and mod_term('a) =
   | MultiHole(list(any_t('a)))
   | ModLet(pat_t('a), exp_t('a))
   | ModType(tpat_t('a), typ_t('a))
+  | ModImport(exp_t('a))
   | ModExp(exp_t('a))
   | ModuleMod(mpat_t('a), exp_t('a))
   /* Dynamics only: a `let` item some of whose binders substitution renamed,
@@ -332,6 +336,9 @@ module Factory:
         (~ann: DefaultAnnotation.t=?, string) => label_t(DefaultAnnotation.t);
       let label:
         (~ann: DefaultAnnotation.t=?, string) => label_t(DefaultAnnotation.t);
+      let many:
+        (~ann: DefaultAnnotation.t=?, list(label_t(DefaultAnnotation.t))) =>
+        label_t(DefaultAnnotation.t);
       let explicit_non_label:
         (~ann: DefaultAnnotation.t=?, unit) => label_t(DefaultAnnotation.t);
       let empty_hole:
@@ -640,6 +647,13 @@ module Factory:
       let module_:
         (~ann: DefaultAnnotation.t=?, list(mod_t(DefaultAnnotation.t))) =>
         exp_t(DefaultAnnotation.t);
+      let import:
+        (
+          ~ann: DefaultAnnotation.t=?,
+          exp_t(DefaultAnnotation.t),
+          exp_t(DefaultAnnotation.t)
+        ) =>
+        exp_t(DefaultAnnotation.t);
       let module_exp:
         (
           ~ann: DefaultAnnotation.t=?,
@@ -941,6 +955,9 @@ module Factory:
           typ_t(DefaultAnnotation.t)
         ) =>
         mod_t(DefaultAnnotation.t);
+      let mod_import:
+        (~ann: DefaultAnnotation.t=?, exp_t(DefaultAnnotation.t)) =>
+        mod_t(DefaultAnnotation.t);
       let mod_exp:
         (~ann: DefaultAnnotation.t=?, exp_t(DefaultAnnotation.t)) =>
         mod_t(DefaultAnnotation.t);
@@ -1150,6 +1167,7 @@ module UnitGrammar: {
       exp_t(unit);
     let asc: (~ann: unit=?, exp_t(unit), typ_t(unit)) => exp_t(unit);
     let module_: (~ann: unit=?, list(mod_t(unit))) => exp_t(unit);
+    let import: (~ann: unit=?, exp_t(unit), exp_t(unit)) => exp_t(unit);
     let module_exp:
       (~ann: unit=?, mpat_t(unit), exp_t(unit), exp_t(unit)) => exp_t(unit);
   };
@@ -1251,6 +1269,7 @@ module UnitGrammar: {
     let multi_hole: (~ann: unit=?, list(any_t(unit))) => mod_t(unit);
     let mod_let: (~ann: unit=?, pat_t(unit), exp_t(unit)) => mod_t(unit);
     let mod_type: (~ann: unit=?, tpat_t(unit), typ_t(unit)) => mod_t(unit);
+    let mod_import: (~ann: unit=?, exp_t(unit)) => mod_t(unit);
     let mod_exp: (~ann: unit=?, exp_t(unit)) => mod_t(unit);
     let module_mod:
       (~ann: unit=?, mpat_t(unit), exp_t(unit)) => mod_t(unit);

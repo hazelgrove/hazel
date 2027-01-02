@@ -1107,6 +1107,8 @@ let tests = [
               ctx: Builtins.ctx_init(Some(Operators.default_mode)),
               ancestors: [],
               marks: [IsMulti],
+              warnings: [],
+              constructor_site: None,
               dot_labels: lazy([]),
               labels_to_apply: lazy([]),
             });

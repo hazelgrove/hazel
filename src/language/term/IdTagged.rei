@@ -160,6 +160,9 @@ module FreshGrammar: {
   module Label: {
     let invalid: (~ann: IdTag.t=?, string) => Grammar.label_t(IdTag.t);
     let label: (~ann: IdTag.t=?, string) => Grammar.label_t(IdTag.t);
+    let many:
+      (~ann: IdTag.t=?, list(Grammar.label_t(IdTag.t))) =>
+      Grammar.label_t(IdTag.t);
     let explicit_non_label:
       (~ann: IdTag.t=?, unit) => Grammar.label_t(IdTag.t);
     let empty_hole: (~ann: IdTag.t=?, unit) => Grammar.label_t(IdTag.t);
@@ -387,6 +390,7 @@ module FreshGrammar: {
     let module_:
       (~ann: IdTag.t=?, list(Grammar.mod_t(IdTag.t))) =>
       Grammar.exp_t(IdTag.t);
+    let import: (~ann: IdTag.t=?, exp, exp) => exp;
     let module_exp:
       (
         ~ann: IdTag.t=?,
@@ -575,6 +579,7 @@ module FreshGrammar: {
     let mod_type:
       (~ann: IdTag.t=?, Grammar.tpat_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
       Grammar.mod_t(IdTag.t);
+    let mod_import: (~ann: IdTag.t=?, exp) => mod_;
     let mod_exp:
       (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t)) => Grammar.mod_t(IdTag.t);
     let module_mod:

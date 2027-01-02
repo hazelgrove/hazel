@@ -72,6 +72,7 @@ let is_implicit_typap = (e: Exp.t): bool =>
     | Parens(_)
     | Projector(_)
     | Module(_)
+    | Import(_)
     | ModuleExp(_) => false
     }
   | Invalid(_)
@@ -116,6 +117,7 @@ let is_implicit_typap = (e: Exp.t): bool =>
   | Parens(_)
   | Projector(_)
   | Module(_)
+  | Import(_)
   | ModuleExp(_) => false
   };
 
@@ -276,6 +278,7 @@ let rec fun_of = (e: Exp.t): option((Pat.t, Exp.t)) =>
   | TupleExtension(_)
   | Asc(_)
   | Module(_)
+  | Import(_)
   | ModuleExp(_) => None
   };
 
@@ -330,6 +333,7 @@ and returned = (body: Exp.t): list(Typ.t) =>
   | Match(_)
   | TupleExtension(_)
   | Module(_)
+  | Import(_)
   | ModuleExp(_) => []
   };
 
@@ -508,14 +512,17 @@ let except = (names: Names.t, bound: list(TyVar.t)): Names.t =>
 let names_in_parts: ObjectTable.t(Exp.t, Names.t) = ObjectTable.create();
 
 /* The type names in [body] that neither [tp] nor anything in it binds. */
-let rec names_under = (tp: TPat.t, body: Any.t): Names.t =>
-  except(names_in(body), TPat.tyvars_of(tp))
+let rec names_under = (~ctx, ~has_import, tp: TPat.t, body: Any.t): Names.t =>
+  except(names_in(~ctx, ~has_import, body), TPat.tyvars_of(tp))
 /* An abstract declaration binds the same head in the following
    items. Parameters bind only in a definition, if there is one. */
 and names_from_type =
-    (tp: TPat.t, def: option(Typ.t), after: Names.t): Names.t => {
+    (~ctx, ~has_import, tp: TPat.t, def: option(Typ.t), after: Names.t)
+    : Names.t => {
   let here =
-    Option.value_map(def, ~default=Names.empty, ~f=t => names_in(Typ(t)));
+    Option.value_map(def, ~default=Names.empty, ~f=t =>
+      names_in(~ctx, ~has_import, Typ(t))
+    );
   switch (TPat.alias_head(tp)) {
   | Some((head, _, params)) =>
     List.fold(params, ~init=here, ~f=(names, param) =>
@@ -528,56 +535,136 @@ and names_from_type =
 }
 /* The variables quantified for a definition are scoped over its parts. */
 and names_from_def =
-    (line: Any.t, ty: Typ.t, def: Exp.t, after: Names.t): Names.t => {
+    (~ctx, ~has_import, line: Any.t, ty: Typ.t, def: Exp.t, after: Names.t)
+    : Names.t => {
   List.fold(
     annotated_parts(ty, def),
-    ~init=Names.union(names_in(line), after),
+    ~init=Names.union(names_in(~ctx, ~has_import, line), after),
     ~f=(names, (part, variables)) =>
-    names_in(Exp(part))
+    names_in(~ctx, ~has_import, Exp(part))
     |> except(_, List.map(variables, ~f=fst))
     |> Names.union(names)
   );
 }
-and names_from_let = (p, def, after) => {
+and names_from_let = (~ctx, ~has_import, p, def, after) => {
   let (p, def) = SugaredLet.desugar(p, def);
-  names_from_def(Pat(p), written_type(p), def, after);
+  names_from_def(~ctx, ~has_import, Pat(p), written_type(p), def, after);
 }
-and names_from_module = (mp, def, after) =>
-  names_from_let(MPat.to_pat(mp), def, after)
+and names_from_import = (~ctx, ~has_import, source: Exp.t, after) => {
+  has_import := true;
+  let bound =
+    switch (source.term) {
+    | Dot(receiver, { term: Many(labels), _ }) =>
+      switch (Typ.receiver_sig(ctx, receiver)) {
+      | Some(s) =>
+        let members = Sig.members(Sig.items(s));
+        List.filter_map(labels, ~f=l =>
+          Option.bind(Label.name(l), ~f=name =>
+            Option.some_if(
+              Sig.has_type(members, name),
+              TyVar.of_written(name),
+            )
+          )
+        );
+      | None => []
+      }
+    /* Only a dot with a member list imports type names. */
+    | _ => []
+    };
+  Names.union(
+    names_in(~ctx, ~has_import, Exp(source)),
+    except(after, bound),
+  );
+}
+and names_from_module = (~ctx, ~has_import, mp, def, after) =>
+  names_from_let(~ctx, ~has_import, MPat.to_pat(mp), def, after)
 /* The type names in [part] that nothing in it binds, by rule 3. */
-and names_in = (part: Any.t): Names.t =>
+and names_in = (~ctx, ~has_import, part: Any.t): Names.t =>
   switch (part) {
   | Exp(e) =>
-    ObjectTable.find_or_add(names_in_parts, e, () => compute_names_in(part))
+    switch (ObjectTable.find(names_in_parts, e)) {
+    | Some(names) => names
+    | None =>
+      let inner_import = ref(false);
+      let names = compute_names_in(~ctx, ~has_import=inner_import, part);
+      if (inner_import^) {
+        has_import := true;
+      } else {
+        ObjectTable.set(names_in_parts, e, names);
+      };
+      names;
+    }
   /* Any other is as small as a line. */
-  | _ => compute_names_in(part)
+  | _ => compute_names_in(~ctx, ~has_import, part)
   }
-and compute_names_in = (part: Any.t): Names.t => {
+and compute_names_in = (~ctx, ~has_import, part: Any.t): Names.t => {
   let found = ref(Names.empty);
   let add = names => found := Names.union(found^, names);
   let f_exp = (continue, e: Exp.t) => {
     switch (e.term) {
-    | TypFun(tp, body, _) => add(names_under(tp, Exp(body)))
+    | TypFun(tp, body, _) =>
+      add(names_under(~ctx, ~has_import, tp, Exp(body)))
     | TyAlias(tp, def, body) =>
-      add(names_from_type(tp, Some(def), names_in(Exp(body))))
+      add(
+        names_from_type(
+          ~ctx,
+          ~has_import,
+          tp,
+          Some(def),
+          names_in(~ctx, ~has_import, Exp(body)),
+        ),
+      )
     | Let(p, def, body) =>
-      add(names_from_let(p, def, names_in(Exp(body))))
+      add(
+        names_from_let(
+          ~ctx,
+          ~has_import,
+          p,
+          def,
+          names_in(~ctx, ~has_import, Exp(body)),
+        ),
+      )
+    | Import(source, body) =>
+      add(
+        names_from_import(
+          ~ctx,
+          ~has_import,
+          source,
+          names_in(~ctx, ~has_import, Exp(body)),
+        ),
+      )
     | ModuleExp(mp, def, body) =>
-      add(names_from_module(mp, def, names_in(Exp(body))))
-    | Asc(def, t) => add(names_from_def(Typ(t), t, def, Names.empty))
+      add(
+        names_from_module(
+          ~ctx,
+          ~has_import,
+          mp,
+          def,
+          names_in(~ctx, ~has_import, Exp(body)),
+        ),
+      )
+    | Asc(def, t) =>
+      add(names_from_def(~ctx, ~has_import, Typ(t), t, def, Names.empty))
     | Module(items) =>
       List.fold_right(items, ~init=Names.empty, ~f=(item: Mod.t, after) =>
         switch (item.term) {
-        | ModType(tp, def) => names_from_type(tp, Some(def), after)
+        | ModType(tp, def) =>
+          names_from_type(~ctx, ~has_import, tp, Some(def), after)
         | ModLet(p, def)
-        | ModRenamed(_, p, def) => names_from_let(p, def, after)
-        | ModuleMod(mp, def) => names_from_module(mp, def, after)
+        | ModRenamed(_, p, def) =>
+          names_from_let(~ctx, ~has_import, p, def, after)
+        | ModImport(source) =>
+          names_from_import(~ctx, ~has_import, source, after)
+        | ModuleMod(mp, def) =>
+          names_from_module(~ctx, ~has_import, mp, def, after)
         /* These bind no type name and are not annotated. */
         | Invalid(_)
         | EmptyHole
         | MultiHole(_)
-        | ModExp(_) => Names.union(names_in(Mod(item)), after)
-        | ModVal(_, value) => Names.union(names_in(Exp(value)), after)
+        | ModExp(_) =>
+          Names.union(names_in(~ctx, ~has_import, Mod(item)), after)
+        | ModVal(_, value) =>
+          Names.union(names_in(~ctx, ~has_import, Exp(value)), after)
         }
       )
       |> add
@@ -627,12 +714,14 @@ and compute_names_in = (part: Any.t): Names.t => {
     switch (t.term) {
     | Var(x) => add(Names.singleton(x))
     | Path(Select(base, _, _)) =>
-      List.iter(TypWalk.path_types(base), ~f=t => add(names_in(Typ(t))))
+      List.iter(TypWalk.path_types(base), ~f=t =>
+        add(names_in(~ctx, ~has_import, Typ(t)))
+      )
     | Path(_)
     | ProdProjection(_) => ignore(continue(t): Typ.t)
     | Poly(tp, body)
     | TypAbs(tp, body)
-    | Rec(tp, body) => add(names_under(tp, Typ(body)))
+    | Rec(tp, body) => add(names_under(~ctx, ~has_import, tp, Typ(body)))
     | Sig(s) =>
       let items =
         switch (s) {
@@ -642,13 +731,15 @@ and compute_names_in = (part: Any.t): Names.t => {
       List.fold_right(items, ~init=Names.empty, ~f=(item: Sig.t, after) =>
         switch (item.term) {
         | SigHole(_) => after
-        | SigType(tp, def) => names_from_type(tp, def, after)
+        | SigType(tp, def) =>
+          names_from_type(~ctx, ~has_import, tp, def, after)
         /* These bind no type name. */
         | Invalid(_)
         | EmptyHole
         | MultiHole(_)
         | SigLet(_)
-        | SigModule(_) => Names.union(names_in(Sig(item)), after)
+        | SigModule(_) =>
+          Names.union(names_in(~ctx, ~has_import, Sig(item)), after)
         }
       )
       |> add;
@@ -724,6 +815,7 @@ let place = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): place =>
   | Theorem(h, def, _) => Inside([Hyp(h), Exp(def)])
   | TyAlias(tp, def, _) =>
     Inside([Exp(Exp.fresh(TyAlias(tp, def, Exp.fresh(EmptyHole))))])
+  | Import(source, _) => Inside([Exp(source)])
   | Use(t, _) => Inside([Typ(t)])
   | ModuleExp(mp, def, _) =>
     Inside([Exp(Exp.fresh(ModuleExp(mp, def, Exp.fresh(EmptyHole))))])
@@ -940,6 +1032,7 @@ let example_instantiation =
     | TupleExtension(_)
     | Asc(_)
     | Module(_)
+    | Import(_)
     | ModuleExp(_) => None
     };
   switch (MatchedTyp.head(ctx, ana).term) {
@@ -1168,7 +1261,10 @@ let wrap_exp =
                others,
                ~f=other => {
                  let is_used = x => List.mem(names, x, ~equal=TyVar.equal);
-                 Names.exists(is_used, names_in(other));
+                 Names.exists(
+                   is_used,
+                   names_in(~ctx, ~has_import=ref(false), other),
+                 );
                },
              );
         };
@@ -1323,6 +1419,7 @@ let split_implicit_typfun = (e: Exp.t): option(Exp.t) =>
   | Parens(_)
   | Projector(_)
   | Module(_)
+  | Import(_)
   | ModuleExp(_) => None
   };
 
@@ -1381,6 +1478,7 @@ let strip_layer = (~keep=_ => false, recurse, continue, e: Exp.t): Exp.t =>
   | Parens(_)
   | Projector(_)
   | Module(_)
+  | Import(_)
   | ModuleExp(_) => continue(e)
   };
 

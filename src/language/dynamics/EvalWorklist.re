@@ -23,6 +23,7 @@ let shape_of = (exp: Exp.t): shape =>
   | ModuleExp(_, def, body)
   | Seq(def, body) => Chain(Some(def), body)
   /* These elaborate to their body: no result ever arrives for their own id. */
+  | Import(_, body)
   | TyAlias(_, _, body)
   | Use(_, body) => Chain(None, body)
   /* A step filter has no definition, and what a theorem states is not

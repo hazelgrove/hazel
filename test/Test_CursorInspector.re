@@ -2543,7 +2543,8 @@ let tests = (
               named("x"),
               "Module has no member x; its members are y",
             ),
-            ("module M = { } in M.x", named("x"), "Module has no member x"),
+            ("module M = {} in M.x", named("x"), "Module has no member x"),
+            ("module M = { } in M.x", named("x"), "Module member x"),
             (
               "module M = { module N = { let y = 1 } } in M.N.x",
               named("x"),

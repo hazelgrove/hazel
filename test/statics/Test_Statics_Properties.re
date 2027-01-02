@@ -327,6 +327,7 @@ let has_module = (exp: Language.Exp.t): bool => {
   let f_exp = (continue, e: Language.Exp.t) => {
     switch (e.term) {
     | Module(_)
+    | Import(_)
     | ModuleExp(_) => found := true
     /* Only module expressions are looked for. */
     | _ => ()

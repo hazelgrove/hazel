@@ -138,6 +138,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       ModuleTypeMemberMismatch({ name: n2, expected: e2, actual: a2 }),
     ) =>
     String.equal(n1, n2) && typ_equal(e1, e2) && typ_equal(a1, a2)
+  | (ImportError(s1), ImportError(s2)) => String.equal(s1, s2)
   | (BadOperator(s1), BadOperator(s2)) => String.equal(s1, s2)
   | (BadLivelitModel(t1), BadLivelitModel(t2)) => typ_equal(t1, t2)
   | (Redundant, Redundant) => true
@@ -211,6 +212,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
       SigDuplicateMember(_) |
+      ImportError(_) |
       BadOperator(_) |
       BadLivelitModel(_) |
       IsLivelitName(_) |

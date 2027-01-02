@@ -434,6 +434,7 @@ let is_meet =
       switch (l.term) {
       | Label(name) => `Name(name)
       | ExplicitNonlabel => unless_as_unknown(`None)
+      | Many(_)
       | EmptyHole
       | Invalid(_)
       | MultiHole(_) => unless_as_unknown(`Unknown)

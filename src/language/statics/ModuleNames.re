@@ -7,6 +7,7 @@ let rec result_of = (e: Exp.t) =>
   | Projector(_, e)
   | Let(_, _, e)
   | TyAlias(_, _, e)
+  | Import(_, e)
   | ModuleExp(_, _, e)
   | Theorem(_, _, e)
   | Use(_, e)

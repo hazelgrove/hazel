@@ -3091,6 +3091,7 @@ let has_module =
   has(
     fun
     | Module(_)
+    | Import(_)
     | ModuleExp(_) => true
     /* A module comes from no other form. */
     | _ => false,

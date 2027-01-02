@@ -267,6 +267,7 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
       LivelitName(_) |
       Match(_) |
       Module(_) |
+      Import(_) |
       ModuleExp(_),
     ) =>
     IndetMatch

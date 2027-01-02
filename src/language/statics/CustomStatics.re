@@ -157,6 +157,7 @@ let is_malformed_label = (label: Exp.t): bool =>
   | Constructor(_)
   | Ap(_)
   | Module(_)
+  | Import(_)
   | ModuleExp(_) => true
   };
 
@@ -376,7 +377,11 @@ let mark_argument_labels =
       set_marks_label(m, l, [InvalidLabel(name, [])])
     | Labeled(
         _,
-        { term: ExplicitNonlabel | EmptyHole | Invalid(_) | MultiHole(_), _ },
+        {
+          term:
+            Many(_) | ExplicitNonlabel | EmptyHole | Invalid(_) | MultiHole(_),
+          _,
+        },
         _,
       )
     | Unlabeled(_) => m

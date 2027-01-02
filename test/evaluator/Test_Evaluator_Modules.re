@@ -2266,6 +2266,7 @@ module ModuleBindingWrittenTypes = {
                   | ModVal(_)
                   | ModType(_)
                   | ModExp(_)
+                  | ModImport(_)
                   | Invalid(_)
                   | EmptyHole
                   | MultiHole(_) => ()

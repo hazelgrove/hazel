@@ -185,6 +185,7 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
             | UnOp(_)
             | Projector(_)
             | Module(_)
+            | Import(_)
             | ModuleExp(_) => continue(exp)
             },
         exp,
@@ -666,6 +667,7 @@ let rec poly_equal = (d1, d2): option(bool) => {
     let* pairs = Mod.paired_bindings(items1, items2);
     ListUtil.forall_opt(((_, (v1, v2))) => poly_equal(v1, v2), pairs);
   | (Module(_), _) => None
+  | (Import(_), _)
   | (ModuleExp(_), _) => None
   };
 };

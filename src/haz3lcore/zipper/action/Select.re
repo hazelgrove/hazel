@@ -539,7 +539,7 @@ let term_of_piece =
     )
     : option(t) =>
   switch (p) {
-  | Tile({ form: Form.Compound(Let | TypeAlias | ModuleExp), _ })
+  | Tile({ form: Form.Compound(Let | TypeAlias | Import | ModuleExp), _ })
       when defs_exclude_bodies =>
     tile(Piece.id(p), z)
   | Tile({ form: Form.Compound(Rule), _ }) when case_rules =>
@@ -668,7 +668,8 @@ let is_def_body = (id, parent_id, info_map) =>
       user_term:
         {
           term:
-            Let(_, _, body) | TyAlias(_, _, body) | ModuleExp(_, _, body),
+            Let(_, _, body) | TyAlias(_, _, body) | Import(_, body) |
+            ModuleExp(_, _, body),
           _,
         },
       _,

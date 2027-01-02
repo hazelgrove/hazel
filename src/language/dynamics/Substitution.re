@@ -270,6 +270,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | LabelLit(_)
         | Dot(_)
         | TyAlias(_)
+        | Import(_)
         | Use(_)
         | Ap(_)
         | TypAp(_)
@@ -365,6 +366,13 @@ and go_mod_items =
               {
                 ...item,
                 term: (ModVal(x, go(avoid, env, e)): Mod.term),
+              },
+            )
+          | ModImport(e) => (
+              env,
+              {
+                ...item,
+                term: (ModImport(go(avoid, env, e)): Mod.term),
               },
             )
           | ModExp(e) => (

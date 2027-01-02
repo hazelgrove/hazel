@@ -129,6 +129,8 @@ let template = ((family: Form.family, { label, mold, _ }: Form.def)) => {
   | (HintedTest, _) => ["hint a test %e end"]
   /* Module templates below already supply the optional ascription. */
   | (TypeAsc, MPat) => []
+  | (Import, _) => ["import M.(a, b) in %e"]
+  | (ModImport, _) => ["import M.(a, b)"]
   | (ModuleExp, _) => [
       "module %n = {%m} in %e",
       "module %n : %t = {%m} in %e",
@@ -137,7 +139,15 @@ let template = ((family: Form.family, { label, mold, _ }: Form.def)) => {
   | (SigModule, _) => ["module %n : %t"]
   | (SigLet, _) => ["let %p : %t"]
   | (UnaryMinus, Pat) => ["-1"]
-  | (Dot, Exp | Typ) => ["(" ++ hole(out) ++ ") . a"]
+  | (Comma | Parens, Label) => []
+  | (Dot, Exp) => [
+      "(%e).a",
+      "(%e).()",
+      "(%e).(a,b)",
+      "(%e).(a)",
+      "(%e).(a,`two words`).a",
+    ]
+  | (Dot, Typ) => ["(" ++ hole(out) ++ ") . a"]
   | (TupleLabeled, _) => ["(a = " ++ hole(out) ++ ")"]
   | (Comma, Exp | Pat | Typ | Drv(Pat)) => [
       "(" ++ hole(out) ++ ", " ++ hole(out) ++ ")",
@@ -209,11 +219,11 @@ let forms = {
 };
 
 let check_atoms = () => {
-  /* Labels are literal leaves in the tuple templates. */
+  /* Labels occur in tuple entries and after dots. */
   let label = word =>
-    List.exists(
-      forms(E),
-      ~f=String.is_prefix(_, ~prefix="(" ++ word ++ " = "),
+    List.exists(forms(E), ~f=form =>
+      String.is_prefix(form, ~prefix="(" ++ word ++ " = ")
+      || String.equal(form, "(%e)." ++ word)
     );
   let samples =
     List.map(kinds, ~f=((kind, s, _)) => (s, leaves(kind)))
@@ -1708,12 +1718,19 @@ let show_edit = ((text, edit)): string =>
   };
 
 /* The text's words, spaces and symbols. */
+/* Generated quoted labels are balanced. Their spaces belong to the
+   name and must stay inside one token during edits and layout changes. */
 let tokens_of = (text): list(string) =>
-  String.to_list(text)
-  |> List.group(~break=(a, b) =>
-       !(is_word(a) && is_word(b) || is_symbol(a) && is_symbol(b))
-     )
-  |> List.map(~f=String.of_char_list);
+  String.split(text, ~on='`')
+  |> List.concat_mapi(~f=(i, chunk) =>
+       i % 2 == 1
+         ? ["`" ++ chunk ++ "`"]
+         : String.to_list(chunk)
+           |> List.group(~break=(a, b) =>
+                !(is_word(a) && is_word(b) || is_symbol(a) && is_symbol(b))
+              )
+           |> List.map(~f=String.of_char_list)
+     );
 
 /* A program with, more often than not, two of its delimiters swapped or one of
    them missing; then a form opened in it, or a part of it, whole tokens or not,
@@ -6709,6 +6726,26 @@ let tests = [
             true,
             reads_as_typed(text),
           );
+        },
+      ),
+    ]
+    @ [
+      Alcotest.test_case(
+        "Every prefix of a named import reads as typed",
+        `Quick,
+        () => {
+          let text = "import M.(a, b) in";
+          for (i in 1 to String.length(text)) {
+            let prefix = String.prefix(text, i);
+            let typed = Option.value_exn(typed_zipper(prefix, ~root=Exp));
+            Alcotest.(check(EditingPrelude.segment))(
+              prefix,
+              holes_first(
+                Zipper.unselect_and_zip(~erase_buffer=true, typed),
+              ),
+              holes_first(read_whole(prefix)),
+            );
+          };
         },
       ),
     ]

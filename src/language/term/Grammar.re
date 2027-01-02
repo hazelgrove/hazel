@@ -58,6 +58,8 @@ and label_term('a) =
   | EmptyHole
   | MultiHole(list(any_t('a)))
   | Label(string)
+  /* Parentheses and their commas own the list of names after a dot. */
+  | Many(list(label_t('a)))
   /* `_ = e`: an entry explicitly left unlabeled */
   | ExplicitNonlabel
 and label_t('a) = Annotated.t(label_term('a), 'a)
@@ -131,6 +133,7 @@ and exp_term('a) =
   | Forall(pat_t('a), exp_t('a))
   | FixF(pat_t('a), exp_t('a), option(Environment.t(exp_t('a))))
   | TyAlias(tpat_t('a), typ_t('a), exp_t('a))
+  | Import(exp_t('a), exp_t('a))
   | Use(typ_t('a), exp_t('a))
   | Ap(Operators.ap_direction, exp_t('a), exp_t('a))
   | TypAp(exp_t('a), typ_t('a))
@@ -276,6 +279,7 @@ and mod_term('a) =
   | MultiHole(list(any_t('a)))
   | ModLet(pat_t('a), exp_t('a))
   | ModType(tpat_t('a), typ_t('a))
+  | ModImport(exp_t('a))
   | ModExp(exp_t('a))
   | ModuleMod(mpat_t('a), exp_t('a))
   /* Dynamics only: a `let` item some of whose binders substitution renamed,
@@ -416,6 +420,8 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
         map_typ_annotation(f, t),
         map_exp_annotation(f, e),
       )
+    | Import(s, e) =>
+      Import(map_exp_annotation(f, s), map_exp_annotation(f, e))
     | Use(t, e) => Use(map_typ_annotation(f, t), map_exp_annotation(f, e))
     | Ap(d, e1, e2) =>
       Ap(d, map_exp_annotation(f, e1), map_exp_annotation(f, e2))
@@ -682,6 +688,7 @@ and map_mod_annotation: 'a 'b. ('a => 'b, mod_t('a)) => mod_t('b) = (f, e) => {
       | ModType(tp, t) =>
         ModType(map_tpat_annotation(f, tp), map_typ_annotation(f, t))
       | ModExp(e) => ModExp(map_exp_annotation(f, e))
+      | ModImport(e) => ModImport(map_exp_annotation(f, e))
       | ModuleMod(mp, e) =>
         ModuleMod(map_mpat_annotation(f, mp), map_exp_annotation(f, e))
       | ModRenamed(labels, p, e) =>
@@ -774,6 +781,7 @@ and map_label_annotation: 'a 'b. ('a => 'b, label_t('a)) => label_t('b) =
     | MultiHole(l) =>
       MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
     | Label(s) => Label(s)
+    | Many(ls) => Many(List.map(ls, ~f=map_label_annotation(f)))
     | ExplicitNonlabel => ExplicitNonlabel
     },
   annotation: f(e.annotation),
@@ -844,6 +852,10 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let label = (~ann=?, name): label_t(DefaultAnnotation.t) => {
       term: Label(name),
+      annotation: default_annotation(ann),
+    };
+    let many = (~ann=?, ls): label_t(DefaultAnnotation.t) => {
+      term: Many(ls),
       annotation: default_annotation(ann),
     };
     let explicit_non_label = (~ann=?, ()): label_t(DefaultAnnotation.t) => {
@@ -1087,6 +1099,10 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let module_ = (~ann=?, m): exp_t(DefaultAnnotation.t) => {
       term: Module(m),
+      annotation: default_annotation(ann),
+    };
+    let import = (~ann=?, source, body): exp_t(DefaultAnnotation.t) => {
+      term: Import(source, body),
       annotation: default_annotation(ann),
     };
     let module_exp = (~ann=?, mp, def, body): exp_t(DefaultAnnotation.t) => {
@@ -1408,6 +1424,10 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let mod_type = (~ann=?, tp, t): mod_t(DefaultAnnotation.t) => {
       term: ModType(tp, t),
+      annotation: default_annotation(ann),
+    };
+    let mod_import = (~ann=?, source): mod_t(DefaultAnnotation.t) => {
+      term: ModImport(source),
       annotation: default_annotation(ann),
     };
     let mod_exp = (~ann=?, e): mod_t(DefaultAnnotation.t) => {

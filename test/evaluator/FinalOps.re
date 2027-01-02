@@ -304,6 +304,7 @@ let rec evidence_agrees = (~payload=false, values) => {
     | Match(_)
     | TupleExtension(_)
     | Asc(_)
+    | Import(_)
     | ModuleExp(_) => false
     };
   let evidence = List.map(values, ~f=collect([]));

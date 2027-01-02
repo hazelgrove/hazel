@@ -150,6 +150,9 @@ type hyp = {
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type label = {
+  /* A constructor offered by a module is declared inside a sum. */
+  constructor_site: option(Id.t),
+  warnings: list(Warning.list_item),
   user_term: Label.t,
   cls: Cls.t,
   ctx: Ctx.t,

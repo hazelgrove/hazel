@@ -141,5 +141,15 @@ let tests = (
       "let (a=f) = (b=fun x -> f(x)) in f",
       [(IsRecursive("f"), false)],
     ),
+    test_predicates(
+      "An import receiver is inspected for variable applications",
+      {|import {let x = string_length("a")}.(x) in x|},
+      [(VarApplied("string_length"), true)],
+    ),
+    test_predicates(
+      "A recursive call in an import receiver is not tail recursive",
+      "let f = fun n -> import {let x = f(n - 1)}.(x) in x in f",
+      [(IsRecursive("f"), true), (IsTailRecursive("f"), false)],
+    ),
   ],
 );

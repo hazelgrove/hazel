@@ -149,6 +149,7 @@ let form = (any: Any.t): Any.t => {
       };
     | Invalid(_)
     | Label(_)
+    | Many(_)
     | ExplicitNonlabel =>
       continue({
         ...l,
@@ -229,6 +230,7 @@ let form = (any: Any.t): Any.t => {
     | TupleExtension(_)
     | Asc(_)
     | Module(_)
+    | Import(_)
     | ModuleExp(_) => continue(rewrap(e.term))
     };
   };

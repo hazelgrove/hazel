@@ -49,6 +49,7 @@ type cls =
   | LivelitAp
   | ListConcat
   | Module
+  | Import
   | ModuleExp;
 
 include TermBase.Exp;
@@ -171,6 +172,7 @@ let rec split_layers = (~value, ~casts, e: t): (t, t => t) => {
   | TupleExtension(_)
   | Asc(_)
   | Module(_)
+  | Import(_)
   | ModuleExp(_) => (e, (replacement => replacement))
   };
 };
@@ -232,6 +234,7 @@ let rec cls_of_term: type a. Grammar.exp_term(a) => cls =
   | LivelitName(_) => LivelitName
   | Asc(_) => Asc
   | Module(_) => Module
+  | Import(_) => Import
   | ModuleExp(_) => ModuleExp;
 
 let show_cls: cls => string =
@@ -288,6 +291,7 @@ let show_cls: cls => string =
   | Projector => "Projector"
   | Asc => "Type ascription expression"
   | Module => "Module expression"
+  | Import => "Import"
   | ModuleExp => "Module definition";
 
 /* The ids e's statics info is stored under: a tuple also owns its
@@ -338,6 +342,7 @@ let info_ids = (e: t): list(Id.t) =>
   | LivelitName(_)
   | Constructor(_)
   | Module(_)
+  | Import(_)
   | ModuleExp(_) => IdTagged.ids(e)
   };
 
@@ -388,6 +393,7 @@ let dot_entry = (e: t, l: TermBase.Label.t): option(t) =>
   | LivelitName(_)
   | Constructor(_)
   | Module(_)
+  | Import(_)
   | ModuleExp(_) => None
   };
 
@@ -438,6 +444,7 @@ let rec is_fun = (e: t) => {
   | LivelitName(_)
   | Constructor(_)
   | Module(_)
+  | Import(_)
   | ModuleExp(_) => false
   };
 };
@@ -489,6 +496,7 @@ let module_items = (e: t): option(list(Mod.t)) =>
   | Match(_)
   | LivelitName(_)
   | Constructor(_)
+  | Import(_)
   | ModuleExp(_) => None
   };
 
@@ -543,6 +551,7 @@ let rec is_tuple_of_functions = (e: t) =>
     | LivelitName(_)
     | Constructor(_)
     | Module(_)
+    | Import(_)
     | ModuleExp(_) => false
     }
   );
@@ -592,6 +601,7 @@ let rec ctr_name = (e: t): option(Constructor.t) =>
   | TupleExtension(_)
   | Asc(_)
   | Module(_)
+  | Import(_)
   | ModuleExp(_) => None
   };
 
@@ -683,6 +693,7 @@ let rec get_num_of_functions = (e: t) =>
     | LivelitName(_)
     | Constructor(_)
     | Module(_)
+    | Import(_)
     | ModuleExp(_)
     | DrvQuote(_) => None
     };
@@ -772,6 +783,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
       )
     | ModLet(_)
     | ModExp(_)
+    | ModImport(_)
     | ModuleMod(_)
     | ModRenamed(_)
     | Invalid(_)
@@ -879,6 +891,7 @@ let rec value_path = (e: t): list(t) => [
      | Match(_)
      | TupleExtension(_)
      | Module(_)
+     | Import(_)
      | ModuleExp(_) => []
      },
 ];
@@ -942,6 +955,7 @@ let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
   | Match(_)
   | TupleExtension(_)
   | Module(_)
+  | Import(_)
   | ModuleExp(_) => e
   };
 };
@@ -1028,6 +1042,7 @@ let tpat_binder = (exp: t): option(TPat.t) =>
   | Parens(_)
   | Projector(_)
   | Module(_)
+  | Import(_)
   | ModuleExp(_) => None
   };
 
@@ -1108,6 +1123,10 @@ let free_vars_with_paths = (~path, e: t): list(Var.t) => {
       go_pat(bound, p);
       go(bound, def);
       under(Pat.bindings(p) @ bound, [body]);
+    | Import(source, body) =>
+      /* Raw imports do not distinguish value from type members; keep names free conservatively. */
+      go(bound, source);
+      go(bound, body);
     | ModuleExp(mp, def, body) =>
       let (p, def) = SugaredLet.desugar(MPat.to_pat(mp), def);
       go_pat(bound, p);
@@ -1140,7 +1159,8 @@ let free_vars_with_paths = (~path, e: t): list(Var.t) => {
             ),
           );
           switch (item.term) {
-          | ModVal(_, _) => bound
+          | ModVal(_, _)
+          | ModImport(_) => bound
           | ModLet(_)
           | ModRenamed(_)
           | ModuleMod(_)
@@ -1299,6 +1319,7 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
     | TupleExtension(_)
     | Asc(_)
     | Module(_)
+    | Import(_)
     | ModuleExp(_) => ()
     };
     f(continue, e);

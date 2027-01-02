@@ -53,6 +53,7 @@ let beside = (items: list(string), neighbours: list(string)): list(string) =>
 
 /* What a member can be, with the parentheses it takes to type it. */
 let module_members = [
+  "import M.(x, T)",
   "x",
   "(1; 2)",
   "(let y = 1 in y)",

@@ -381,7 +381,7 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
     /* Include a nonbreaking space inside a would-be dollar name. */
     chain(
       ~operands=
-        "x | y | $x | $A | $x y | A | 1 | 007 | 1.50 | ? | _ | ^o^ | ^o^ | - x | ! x | f ( x ) | ^o^ ( x ) | x @< A > | let x = 1 in x | type t = A in x | module M = 1 in x | theorem x = 1 in x | use A in x | eval x in x | fun x -> x | if x then y else x | ( x ) | [ x ] | `a-b` | ( a = x ) | ( _ = x , ? = y ) | f ( ? = x ) | f ( a = _ ) | t . a | x : A | x : "
+        "x | y | $x | $A | $x y | A | 1 | 007 | 1.50 | ? | _ | ^o^ | ^o^ | - x | ! x | f ( x ) | ^o^ ( x ) | x @< A > | let x = 1 in x | type t = A in x | module M = 1 in x | import M . ( a , b ) in x | theorem x = 1 in x | use A in x | eval x in x | fun x -> x | if x then y else x | ( x ) | [ x ] | `a-b` | ( a = x ) | ( _ = x , ? = y ) | f ( ? = x ) | f ( a = _ ) | t . a | x : A | x : "
         ++ t,
       ~operators="+ | - | :: | @ | ... | . | ; | && | == | ⧖ | , | , | = | =",
     );
@@ -586,12 +586,15 @@ let found = [
     ["x : { module $_$ : Int }"],
   ),
   (
-    "what stands right after a probe or a quote joins neither",
+    "projectors at a name and tokens following a probe or a quote",
     [
       "let x = ^^probe(1)in x",
       "let y = 1+-1 in let x = ^^probe(1)in x",
       "let y = 1+-1 in let x = ^^probe()in x",
       "^^probe(x)y",
+      "x.(^^fold(x))",
+      "x.(a, ^^fold(x))",
+      "x.(a, ^^probe(x))",
       "^^probe(1)^^probe(2)",
       "\"a\"\"b\"",
       "`a``b`",
@@ -721,6 +724,7 @@ let found = [
       "(theorem x = 1 in x, 2)",
       "[let x = 1 in x, 2]",
       "(let x=a in a, b)",
+      "(import M.(a, b) in a, b)",
       "(hide x in a, b)",
       "(eval x in a, b)",
       "(debug x in a, b)",
@@ -740,6 +744,7 @@ let found = [
       "{ let x = 1 in 2 }",
       "{ type y = ? in $_$ }",
       "{ module M = 1 in 2 }",
+      "{ import M.(x) in x }",
       "{ let y = 1; x : A }",
       "{ let y = 1; 2 + x : A }",
     ],
@@ -834,6 +839,8 @@ let found = [
       "x.007",
       "x . # c # 007",
       "x . (007)",
+      "x.(a, 007, b)",
+      "x.(a, 1.)",
       "x . (1.)",
       "type t = (007 = Int) in 1",
       "type t = A . 007 in 1",
@@ -1026,6 +1033,9 @@ let agree = [
       "x.a(y)",
       "x.^b",
       "x.()",
+      "x.(a, b)",
+      "x.(a)",
+      "x.(a, `two words`)",
       "x.[]",
       "x.{}",
     ],

@@ -265,6 +265,7 @@ let mark_dynamic_errors = (term, info_map) => {
     | BuiltinFun(_)
     | Parens(_)
     | Projector(_)
+    | Import(_)
     | ModuleExp(_) => m
     };
   }

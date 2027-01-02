@@ -7,11 +7,13 @@ type cls =
   | EmptyHole
   | MultiHole
   | Label
+  | Many
   | ExplicitNonlabel;
 include (module type of TermBase.Label);
 let rep_id: t => Id.t;
 let ids: t => list(Id.t);
 let temp: term => t;
+let is_many: t => bool;
 /* The label's name, if it is a well-formed one */
 let name: t => option(string);
 /* What a label tells us when lining it up with another label: a written

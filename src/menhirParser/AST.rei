@@ -196,6 +196,7 @@ and exp =
   | TypAp(exp, typ)
   | DynamicErrorHole(exp, string)
   | TyAlias(tpat, typ, exp)
+  | Import(exp, exp)
   | Use(typ, exp)
   | IndicationExp(exp)
   | TupleExtension(exp, exp)
@@ -206,6 +207,7 @@ and mod_item =
   | ModItemType(tpat, typ)
   | ModItemExp(exp)
   | ModItemModule(mpat, exp)
+  | ModItemImport(exp)
 and mpat =
   | InvalidMPat(string)
   | EmptyHoleMPat

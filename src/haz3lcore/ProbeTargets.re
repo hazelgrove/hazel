@@ -74,6 +74,7 @@ let rec targets =
       | Invalid(_)
       | EmptyHole
       | MultiHole(_)
+      | ModImport(_)
       | ModType(_) => []
       }
     | Some(

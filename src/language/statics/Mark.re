@@ -90,6 +90,7 @@ type t =
   | ModuleMissingMembers(list(Var.t))
   /* `M.y` where the module has no value member y: on the label, while the
      dot carries a message. */
+  | ImportError(string)
   | ModuleMemberNotFound(member_not_found)
   /* `M.T` in an expression, where T is a type member of the module. */
   | ModuleMemberIsType(Var.t)
@@ -244,6 +245,7 @@ let syntax_mark: t => option(syntax_mark) =
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
   | ModuleMissingMembers(_)
+  | ImportError(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | SigDuplicateMember(_)

@@ -324,6 +324,7 @@ let holds_expression: Mod.t => bool = (item: Mod.t) =>
   | EmptyHole
   | ModLet(_)
   | ModRenamed(_)
+  | ModImport(_)
   | ModuleMod(_)
   | ModExp(_)
   | ModVal(_) => false
@@ -448,6 +449,7 @@ module Transition = (EV: EV_MODE) => {
     | Asc(_)
     | Projector(_)
     | Module(_)
+    | Import(_)
     | ModuleExp(_) => None
     };
   };
@@ -1420,7 +1422,11 @@ module Transition = (EV: EV_MODE) => {
         | DoesNotMatch => Indet
         }
 
-      | (Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel, _) => Indet
+      | (
+          Many(_) | Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel,
+          _,
+        ) =>
+        Indet
       };
     | Tuple(ds) =>
       let unknown_label = List.exists(~f=TupleEntry.label_unknown, ds);
@@ -1640,6 +1646,7 @@ module Transition = (EV: EV_MODE) => {
       | TupleExtension(_)
       | Asc(_)
       | Module(_)
+      | Import(_)
       | ModuleExp(_) => Indet
       };
     | MultiHole(_) =>
@@ -1823,13 +1830,15 @@ module Transition = (EV: EV_MODE) => {
           | Matches(_) when Pat.has_hole_binder(dp) => Indet
           | Matches(env') =>
             let prefix' =
-              List.fold_left(
-                ~f=
-                  (prefix, (x, v)) =>
-                    Mod.add_modval(~item, prefix, Mod.label(item, x), v),
-                ~init=prefix,
-                env',
-              );
+              Mod.is_local(item)
+                ? prefix
+                : List.fold_left(
+                    ~f=
+                      (prefix, (x, v)) =>
+                        Mod.add_modval(~item, prefix, Mod.label(item, x), v),
+                    ~init=prefix,
+                    env',
+                  );
             let env'' = Environment.add_bindings(env, env');
             let side_effects: list(EvaluatorState.effect) = [
               RecordPatMatch({
@@ -1909,6 +1918,7 @@ module Transition = (EV: EV_MODE) => {
         /* Elaboration turns a `module` item into a `let` item, as
            ModuleExp into Let. Type and hole items are skipped by
            split_pending: a hole may be a member still to be written. */
+        | ModImport(_)
         | ModuleMod(_, _)
         | ModType(_, _)
         | EmptyHole
@@ -1927,6 +1937,7 @@ module Transition = (EV: EV_MODE) => {
         };
       };
     // ModuleExp is elaborated to Let before reaching dynamics
+    | Import(_)
     | ModuleExp(_) =>
       let. _ = otherwise(env, d);
       Indet;

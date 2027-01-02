@@ -754,6 +754,10 @@ let as_sig: (Ctx.t, t) => option(ClosedSig.t(Sig.t));
 /* The signature [ty] is, if it is one, its items as they are. */
 let head_sig: (Ctx.t, t) => option(Grammar.signature(IdTagged.IdTag.t));
 
+/* The signature of an import receiver from [ctx] alone, if it is a path. */
+let receiver_sig:
+  (Ctx.t, TermBase.Exp.t) => option(Grammar.signature(IdTagged.IdTag.t));
+
 /* What is found where [inner] is in scope, as read where [outer] is, [inner] being
    [outer] with some values and type aliases bound: a type, and what is known of
    a thing. No name of [inner] is left in it but those that [keep] holds of, which

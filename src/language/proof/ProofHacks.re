@@ -115,6 +115,7 @@ let rec exp_to_pat = (exp: Exp.t): Pat.t => {
   | Match(_)
   | TupleExtension(_)
   | Module(_)
+  | Import(_)
   | ModuleExp(_) => MultiHole([Exp(exp)]) |> Pat.fresh
   };
 };
@@ -389,6 +390,28 @@ let rec replace_exp =
             |> rewrap;
           } else {
             continue(exp);
+          };
+        | Import(source, body) =>
+          let bvn = Mod.import_bindings(source) |> Binding.variable_names;
+          let bound =
+            CoCtx.has_any(replace_coctx, bvn)
+            || CoCtx.has_any(with_coctx, bvn);
+          let body_blacklist =
+            List.filter(
+              ~f=v => !List.mem(bvn, v, ~equal=String.equal),
+              blacklist_vars,
+            );
+          if (bound) {
+            if (uses_blacklist_var(body, body_blacklist)) {
+              raise(BlacklistVarFound);
+            };
+            Import(replace_exp(source, blacklist_vars), body) |> rewrap;
+          } else {
+            Import(
+              replace_exp(source, blacklist_vars),
+              replace_exp(body, body_blacklist),
+            )
+            |> rewrap;
           };
         | FixF(p, e, env) =>
           if (is_bound(p)) {

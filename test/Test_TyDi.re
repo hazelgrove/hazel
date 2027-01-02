@@ -152,6 +152,31 @@ let shadowed_alias_tests = {
 let dot_label_tests = (
   "TyDi.DotLabel",
   [
+    test_case(
+      "An unfinished import offers value and type names",
+      `Quick,
+      () => {
+        let (z, ci) =
+          typed_with_ci(
+            "module M = {let width = 1; type Size = Int} in import M.(¦",
+          );
+        let names =
+          TyDi.suggest(Option.value_exn(ci), z)
+          |> List.map(~f=({ content, _ }: TyDiSuggestion.t) => content)
+          |> List.sort(~compare=String.compare);
+        check(list(string), "member names", ["Size", "width"], names);
+      },
+    ),
+    tydi_test(
+      ~name="Second name in an import",
+      ~code="module M = {let x = 2; let width = 1} in import M.(x, wi¦)",
+      ~expect=Some("dth"),
+    ),
+    tydi_test(
+      ~name="Import a submodule",
+      ~code="module M = {module Inner = {}} in import M.(In¦)",
+      ~expect=Some("ner"),
+    ),
     tydi_test(
       ~name="Labeled tuple: prefix match",
       ~code="let m : (x=Int, length=Int) = (x=1, length=5) in m.le¦",

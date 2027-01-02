@@ -41,6 +41,22 @@ module Units = {
 } in
 let distance : Units.Length.T = Units.marathon in
 
+# IMPORTING NAMES #
+
+# List the members you want to use by their short names. #
+# Here Point means Geometry.Point and add means Geometry.add. #
+import Geometry.(Point, add, origin) in
+let step : Point = (2, 3) in
+test add(origin, step) == step end;
+
+# You can import a submodule too. Inside a module, imported names #
+# are private. Only race is a member of Route. #
+module Route = {
+  import Units.(Length);
+  let race = Length.km(10)
+} in
+test Route.race == 10000 end;
+
 # 2. SIGNATURES #
 
 # The type of a module is called a signature. It lists the members and #

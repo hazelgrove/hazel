@@ -257,6 +257,11 @@ let rec match_exp =
   | (Dot(e1, { term: Label(n1), _ }), Dot(e2, { term: Label(n2), _ }))
       when String.equal(n1, n2) =>
     match_exp(alphas, ctx, e1, e2)
+  | (Dot(e1, { term: Many([_, ..._] as names), _ } as l1), Dot(e2, l2))
+      when
+        List.for_all(names, ~f=l => Option.is_some(Label.name(l)))
+        && Label.equal(l1, l2) =>
+    match_exp(alphas, ctx, e1, e2)
   | (Dot(_, _), _) => None
   | (LivelitName(l1), LivelitName(l2)) when String.equal(l1, l2) =>
     Some(ctx)
@@ -268,10 +273,12 @@ let rec match_exp =
   | (Use(_, _), _) => None
   /* A module is matched as a whole, not item by item: its items bind names
      for one another. */
+  | (Import(_), Import(_))
   | (Module(_), Module(_))
   | (ModuleExp(_), ModuleExp(_)) =>
     equal_modules(alphas, ctx, exp_r, exp) ? Some(ctx) : None
   | (Module(_), _)
+  | (Import(_), _)
   | (ModuleExp(_), _) => None
   };
 }

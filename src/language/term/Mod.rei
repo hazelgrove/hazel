@@ -6,6 +6,7 @@ type cls =
   | ModLet
   | ModType
   | ModExp
+  | ModImport
   | ModuleMod
   | ModVal;
 include (module type of TermBase.Mod);
@@ -35,12 +36,15 @@ let binder: t => option(Pat.t);
 let pat: t => option(TermBase.Any.t);
 let def: t => option(TermBase.Any.t);
 /* The value names an item binds for the items after it. */
+let import_bindings: TermBase.Exp.t => Binding.s;
 let bound_names: t => list(string);
 /* The label of the member an item binds under a name: the name itself, unless
    substitution renamed the binder. */
 let label: (t, string) => string;
 /* The labels of the members a binding item exports. */
 let labels: t => list(string);
+let local: t => t;
+let is_local: t => bool;
 let exported: t => list((string, TermBase.Typ.t));
 let with_exports: (list((string, TermBase.Typ.t)), t) => t;
 /* A single renamed item with its exported names. */

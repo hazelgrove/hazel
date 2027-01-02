@@ -125,6 +125,11 @@ let tests = (
           ("module M = {type T=Int} in theorem (t : M.T) = true in 0", []),
           ("theorem (t : {module M : {}; let x : M.T}) = true in 0", []),
           ("theorem t = t in t", ["t"]),
+          ("module m = { type f = Int } in import m.(f) in f", ["f"]),
+          (
+            "{ module m = { type f = Int }; import m.(f); let g = f }",
+            ["f"],
+          ),
         ],
         ~f=((source, free)) =>
         check(list(string), source, free, Exp.free_vars(parse_exp(source)))

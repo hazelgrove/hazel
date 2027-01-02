@@ -64,6 +64,7 @@ module Utils = {
     | Projector(_, _)
     | Var(_)
     | Module(_) => []
+    | Import(def, body)
     | ModuleExp(_, def, body) => [def, body]
     | DrvQuote(_) => []
     };
@@ -264,6 +265,7 @@ module Namer = {
       | ModType(tpat, _) => mk_name_from_tpat(tpat)
       | ModuleMod(mp, _) => mk_name_from_mpat(mp)
       | ModVal(name, _) => name
+      | ModImport(_) => "{import}"
       | ModExp(_) => "{expression}"
       | Invalid(name) => name
       | EmptyHole => "{empty module hole}"
@@ -463,6 +465,7 @@ let rec build_children =
             | ModLet(_)
             | ModRenamed(_)
             | ModType(_)
+            | ModImport(_)
             | ModuleMod(_)
             | ModVal(_) =>
               switch (Id.Map.find(info_map, Mod.rep_id(item))) {

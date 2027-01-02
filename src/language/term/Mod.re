@@ -6,6 +6,7 @@ type cls =
   | ModLet
   | ModType
   | ModExp
+  | ModImport
   | ModuleMod
   | ModVal;
 
@@ -54,6 +55,7 @@ let token_as_exp = (item: t): t =>
   | ModRenamed(_)
   | ModType(_)
   | ModExp(_)
+  | ModImport(_)
   | ModuleMod(_)
   | ModVal(_) => item
   };
@@ -73,6 +75,7 @@ let cls_of_term: Grammar.mod_term('a) => cls =
   | ModRenamed(_, _, _) => ModLet
   | ModType(_, _) => ModType
   | ModExp(_) => ModExp
+  | ModImport(_) => ModImport
   | ModuleMod(_) => ModuleMod
   | ModVal(_, _) => ModVal;
 
@@ -84,6 +87,7 @@ let show_cls: cls => string =
   | ModLet => "Let definition"
   | ModType => "Type definition"
   | ModExp => "Module expression"
+  | ModImport => "Import"
   | ModuleMod => "Module definition"
   | ModVal => "Module binding";
 
@@ -101,6 +105,7 @@ let binder = (item: t): option(TermBase.Pat.t) =>
   | ModuleMod(mp, _) => Some(SugaredLet.binder(MPat.to_pat(mp)))
   | ModVal(_, _)
   | ModType(_, _)
+  | ModImport(_)
   | ModExp(_)
   | Invalid(_)
   | EmptyHole
@@ -117,6 +122,7 @@ let pat = (item: t): option(TermBase.Any.t) =>
   | ModuleMod(mp, _) => Some(MPat(mp))
   | ModType(tp, _) => Some(TPat(tp))
   | ModVal(_, _)
+  | ModImport(_)
   | ModExp(_)
   | Invalid(_)
   | EmptyHole
@@ -128,12 +134,29 @@ let def = (item: t): option(TermBase.Any.t) =>
   | ModLet(_, e)
   | ModRenamed(_, _, e)
   | ModuleMod(_, e)
+  | ModImport(e)
   | ModExp(e)
   | ModVal(_, e) => Some(Exp(e))
   | ModType(_, ty) => Some(Typ(ty))
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => None
+  };
+
+/* Before statics has the signature these are potential binders.
+   Statics determines which namespaces each name actually occupies. */
+let import_bindings = (source: TermBase.Exp.t): Binding.s =>
+  switch (source.term) {
+  | Dot(_, { term: Many(names), _ }) =>
+    List.filter_map(names, ~f=l =>
+      Option.map(Label.name(l), ~f=name =>
+        Binding.{
+          name,
+          id: Label.rep_id(l),
+        }
+      )
+    )
+  | _ => []
   };
 
 /* The value names an item binds for the items after it. */
@@ -144,6 +167,7 @@ let bound_names = (item: t): list(Var.t) =>
   | ModRenamed(_)
   | ModuleMod(_)
   | ModType(_, _)
+  | ModImport(_)
   | ModExp(_)
   | Invalid(_)
   | EmptyHole
@@ -164,6 +188,7 @@ let label = (item: t, name: Var.t): Var.t =>
   | ModuleMod(_)
   | ModVal(_)
   | ModType(_, _)
+  | ModImport(_)
   | ModExp(_)
   | Invalid(_)
   | EmptyHole
@@ -172,6 +197,22 @@ let label = (item: t, name: Var.t): Var.t =>
 
 let labels = (item: t): list(Var.t) =>
   List.map(~f=label(item), bound_names(item));
+
+/* An import expands to local let items. Preserve this distinction when
+   a partially evaluated module is checked again after a step. */
+let is_local = (item: t) =>
+  switch (item.annotation.checked) {
+  | Exports([]) => true
+  | _ => false
+  };
+
+let local = (item: t): t => {
+  ...item,
+  annotation: {
+    ...item.annotation,
+    checked: Exports([]),
+  },
+};
 
 let exported = (item: t) =>
   switch (item.annotation.checked) {
@@ -237,6 +278,10 @@ let with_def = (item: t, d: TermBase.Exp.t): t =>
       ...item,
       term: (ModuleMod(mp, d): term),
     }
+  | ModImport(_) => {
+      ...item,
+      term: (ModImport(d): term),
+    }
   | ModExp(_) => {
       ...item,
       term: (ModExp(d): term),
@@ -270,6 +315,7 @@ let module_item_as_written = (item: t): t =>
     }
   | ModVal(_)
   | ModRenamed(_)
+  | ModImport(_)
   | ModuleMod(_)
   | ModExp(_)
   | ModType(_)
@@ -292,6 +338,7 @@ let is_value_hole = (item: t): bool =>
   | MultiHole(_) => true
   | ModLet(_)
   | ModRenamed(_)
+  | ModImport(_)
   | ModuleMod(_) => Option.exists(binder(item), ~f=Pat.has_hole_binder)
   | _ => false
   };
@@ -312,6 +359,7 @@ let has_run = (item: t): bool =>
   | ModRenamed(_)
   | ModType(_)
   | ModExp(_)
+  | ModImport(_)
   | ModuleMod(_) => false
   };
 
@@ -344,6 +392,7 @@ let modval_defs = (items: list(t)): list(TermBase.Exp.t) =>
         | ModRenamed(_, _, _)
         | ModType(_, _)
         | ModExp(_)
+        | ModImport(_)
         | ModuleMod(_, _) => None
         },
     items,
@@ -382,6 +431,7 @@ let value_bindings =
     | ModLet(_, _)
     | ModRenamed(_, _, _)
     | ModExp(_)
+    | ModImport(_)
     | ModuleMod(_, _) => None
     }
   );
@@ -396,6 +446,7 @@ let type_name = (item: t) =>
   | ModLet(_)
   | ModRenamed(_)
   | ModExp(_)
+  | ModImport(_)
   | ModuleMod(_)
   | ModVal(_) => None
   };
@@ -410,6 +461,7 @@ let type_bindings = (items: list(t)) =>
     | (
         Invalid(_) | EmptyHole | MultiHole(_) | ModLet(_) | ModVal(_) |
         ModRenamed(_) |
+        ModImport(_) |
         ModExp(_) |
         ModuleMod(_),
         _,
@@ -513,6 +565,7 @@ let add_modval =
         | ModRenamed(_, _, _)
         | ModType(_, _)
         | ModExp(_)
+        | ModImport(_)
         | ModuleMod(_, _) => true
         },
     items,
@@ -550,6 +603,7 @@ let run_names: list(t) => String.Set.t = {
           | ModRenamed(_, _, _)
           | ModType(_, _)
           | ModExp(_)
+          | ModImport(_)
           | ModuleMod(_, _) => names
           };
         ObjectTable.set(table, items, names);
@@ -574,6 +628,7 @@ let in_front = (items: list(t), ~rest: list(t)): list(t) =>
         | ModRenamed(_, _, _)
         | ModType(_, _)
         | ModExp(_)
+        | ModImport(_)
         | ModuleMod(_, _) => false
         };
       bound_again ? rest : [item, ...rest];

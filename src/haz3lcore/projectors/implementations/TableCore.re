@@ -204,7 +204,11 @@ let extract_entry =
   switch (entry) {
   | Labeled(_, { term: Label(l), _ }, v) => Some((Some(l), v))
   | Labeled(_, { term: EmptyHole, _ }, v) => Some((None, v))
-  | Labeled(_, { term: Invalid(_) | MultiHole(_) | ExplicitNonlabel, _ }, _)
+  | Labeled(
+      _,
+      { term: Many(_) | Invalid(_) | MultiHole(_) | ExplicitNonlabel, _ },
+      _,
+    )
   | Unlabeled(_) => None
   };
 
@@ -263,6 +267,7 @@ let rec normalize_row = (~ctx: Ctx.t, e: Exp.t): Exp.t =>
   | Match(_)
   | TupleExtension(_)
   | Module(_)
+  | Import(_)
   | ModuleExp(_) => e
   };
 

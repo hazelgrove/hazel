@@ -118,6 +118,8 @@ type family =
   | ModLet
   | SigTypeAbstract
   | ModType
+  | Import
+  | ModImport
   | ModuleExp
   | ModuleMod
   | SigLet

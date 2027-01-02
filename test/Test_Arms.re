@@ -172,6 +172,8 @@ let label_error_ids = (label: Language.Label.t): list(Id.t) =>
       Language.Label.rep_id(label),
       ...List.map(tms, ~f=Language.Any.rep_id),
     ]
+  /* Only a single name shares its error site with the dot. */
+  | Many(_) => []
   | Label(_)
   | Invalid(_)
   | EmptyHole
@@ -431,7 +433,7 @@ let entry_label_error_stays_on_label =
   let { measured, term_data, terms, _ }: CachedSyntax.t = editor.syntax;
   List.for_all(error_ids, ~f=id =>
     switch (Language.Statics.Map.lookup(id, info_map)) {
-    | Some(InfoLabel(_))
+    | Some(InfoLabel({ user_term: label, _ }))
         when
           !mem_id(projection_labels, id)
           && Option.is_some(Measured.find_opt_by_id(id, measured)) =>
@@ -444,6 +446,10 @@ let entry_label_error_stays_on_label =
       switch (TermData.root_tile(id, term_data)) {
       | Some(tile) =>
         switch (Web.Arms.tiles_data(~term_data, ~terms, ~measured, tile)) {
+        /* The list's delimiters, unlike a name, have two shards. */
+        | [(root, _, [_, _]), ..._] when Language.Label.is_many(label) =>
+          Id.equal(root, id)
+          || fail_prop("entry_label_error_stays_on_label", "wrong label list")
         | [(_, mold, [_])] =>
           switch (Mold.nib_shapes(~index=0, mold)) {
           | (Convex, Convex) => true
@@ -618,6 +624,8 @@ let test_issue_3709_examples = () =>
       "let n = 1 in n.b",
       "let n = 1 in n.1",
       "let t = (a=1) in t.(1)",
+      "let t = (a=1) in t.(a,b)",
+      "let t = (a=1) in t.()",
       "let t = (a=1) in t.(a)",
       "let n = 1 in n.",
       "let n = 1 in n.?",

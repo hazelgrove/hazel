@@ -104,6 +104,7 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   | Closure(env, e) => exp(environment(acc, env), e)
   | Match(e, rules) => list(rule, exp(acc, e), rules)
   | Module(items) => list(mod_, acc, items)
+  | Import(s, body) => exp(exp(acc, s), body)
   | ModuleExp(mp, e1, e2) => exp(exp(mpat(acc, mp), e1), e2)
   }
 and rule = (acc, (p, e)) => exp(pat(acc, p), e)
@@ -124,6 +125,7 @@ and label = (acc, l: TermBase.label_t) =>
   | EmptyHole
   | Label(_)
   | ExplicitNonlabel => acc
+  | Many(ls) => List.fold(ls, ~init=acc, ~f=label)
   | MultiHole(l) => list(any, acc, l)
   }
 and environment = (acc: acc, env: Environment.t(TermBase.exp_t)) =>
@@ -248,6 +250,7 @@ and mod_ = (acc, m: TermBase.mod_t) =>
   | ModRenamed(_, p, e) => exp(pat(acc, p), e)
   | ModType(tp, t) => typ(tpat(acc, tp), t)
   | ModExp(e) => exp(acc, e)
+  | ModImport(e) => exp(acc, e)
   | ModuleMod(mp, e) => exp(mpat(acc, mp), e)
   | ModVal(_, e) => exp(acc, e)
   }

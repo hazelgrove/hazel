@@ -1894,6 +1894,48 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "Imports shadow outer alpha mappings in expressions and module items",
+      `Quick,
+      () => {
+        check(
+          bool,
+          "imported value shadows outer parameter",
+          false,
+          Equality.semantic.exp(
+            parse("fun x -> import M.(x) in x"),
+            parse("fun y -> import M.(x) in y"),
+          ),
+        );
+        check(
+          bool,
+          "same imported value in both bodies",
+          true,
+          Equality.semantic.exp(
+            parse("fun x -> import M.(x) in x"),
+            parse("fun y -> import M.(x) in x"),
+          ),
+        );
+        check(
+          bool,
+          "module import shadows outer parameter in later items",
+          false,
+          Equality.semantic.exp(
+            parse("fun x -> { import M.(x); let z = x }"),
+            parse("fun y -> { import M.(x); let z = y }"),
+          ),
+        );
+        check(
+          bool,
+          "imported type shadows outer type parameter",
+          false,
+          Equality.semantic.exp(
+            parse("typfun T -> import M.(T) in (? : T)"),
+            parse("typfun U -> import M.(T) in (? : U)"),
+          ),
+        );
+      },
+    ),
   ]
   /* Property law for Equality.semantic.typ vs Compare.types on closed
      hole-free types with parameterized abstract type declarations. */

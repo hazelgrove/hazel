@@ -935,7 +935,7 @@ let rec type_of =
             };
             (
               vars @ env,
-              List.map(vars, ~f=((x, (_, ty))) =>
+              List.map(Mod.is_local(item) ? [] : vars, ~f=((x, (_, ty))) =>
                 Option.map(ty, ~f=field(item, Mod.label(item, x)))
               )
               @ members,
@@ -945,6 +945,7 @@ let rec type_of =
             (env, members);
           /* A hole can supply a member required by a cast but contributes
              no name to the module's own type. Keep all the known names. */
+          | ModImport(_)
           | EmptyHole
           | Invalid(_)
           | MultiHole(_) => (env, members)
@@ -1010,6 +1011,7 @@ let rec type_of =
     /* See NOT LOOKED AT, above. */
     | TyAlias(_)
     | Use(_)
+    | Import(_)
     | ModuleExp(_) => None
     };
   /* A cast can give the whole a type even when its operand had none. */

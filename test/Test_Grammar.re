@@ -66,7 +66,7 @@ let exp_constructors = {
       ++ "Let Theorem Fun ForallExp CaseExp Label TupLabel Dot ApExp "
       ++ "PipelineExp FixF Asc Filter BuiltinFun Seq Test HintedTest TypFun "
       ++ "Cons ListConcat If InvalidExp TypAp DynamicErrorHole TyAlias Use "
-      ++ "IndicationExp TupleExtension Module ModuleExp ModItemLet "
+      ++ "IndicationExp TupleExtension Module ModuleExp Import ModItemImport ModItemLet "
       ++ "ModItemType ModItemExp ModItemModule "
       ++ "Filter(Pause) Filter(Debug) "
       ++ "Filter(Hide) Filter(Eval) IntOp IntOp(Plus) IntOp(Minus) "
@@ -377,6 +377,7 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
           empty_hole(),
         )
       | Module => module_([Mod.empty_hole()])
+      | Import => import(empty_hole(), empty_hole())
       | ModuleExp => module_exp(MPat.var("M"), empty_hole(), empty_hole())
       }
     )

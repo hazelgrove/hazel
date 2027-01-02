@@ -198,6 +198,7 @@ let doc_fingerprint = (src: string): string => {
    exercise a doc form the refactor touches. Hand-written because
    AST.gen_exp_sized cannot produce Asc, SInt/Nat, module forms or pipelines. */
 let corpus = [
+  ("import", "module M = {let a = 1} in import M.(a) in a"),
   ("fun-var", "fun x -> x"),
   ("fun-parens-var", "fun (x) -> x"),
   ("fun-tuple2", "fun (a, b) -> a"),
@@ -287,6 +288,21 @@ let corpus = [
    pattern while the Var form links the inner `x`. That asymmetry is real and
    easy to erase by accident, so it is pinned here. */
 let golden = [
+  (
+    "import",
+    {|(a) => (no group doc)
+1 => IntExp colorings=[]
+M => VarExp colorings=[]
+M => VarPat colorings=[]
+M. (a) => ModuleDotExp colorings=[(a),M]
+a => ModuleMember colorings=[]
+a => VarExp colorings=[]
+a => VarPat colorings=[]
+import M. (a) in a => ImportNamesExp colorings=[]
+let a = 1 => ModLetDecl colorings=[]
+module M = { let a = 1 } in import M. (a) in a => ModuleKeywordExp colorings=[]
+{ let a = 1 } => ModuleExp colorings=[]|},
+  ),
   (
     "fun-var",
     {|fun x -> x => (FunctionExp Base) colorings=[x,x]
@@ -1029,6 +1045,7 @@ let expected_groups = [
   "EmptyHoleExp",
   "FunApExp",
   "IfExp",
+  "ImportNamesExp",
   "IntExp",
   "IntPat",
   "IntTyp",

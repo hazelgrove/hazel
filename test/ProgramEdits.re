@@ -214,6 +214,7 @@ let definition = (e: Exp.t): option((Exp.t => Exp.t, Exp.t)) => {
   | Let(p, d, b) => next(b, b => Let(p, d, b))
   | Theorem(p, d, b) => next(b, b => Theorem(p, d, b))
   | TyAlias(p, t, b) => next(b, b => TyAlias(p, t, b))
+  | Import(d, b) => next(b, b => Import(d, b))
   | ModuleExp(p, d, b) => next(b, b => ModuleExp(p, d, b))
   | Seq(test, b) => next(b, b => Seq(test, b))
   | Use(t, b) => next(b, b => Use(t, b))

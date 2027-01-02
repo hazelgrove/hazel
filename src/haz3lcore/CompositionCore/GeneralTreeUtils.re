@@ -21,25 +21,26 @@ let subtree_of =
         "UNIMPLEMENTED_NODE_TYPE: Only let, type alias, and module expressions are currently supported as nodes",
       ),
     );
-  let (pat, def, body) =
+  let (pat, defs, body) =
     switch (info) {
     | InfoExp({ user_term, _ }) =>
       switch (Exp.term_of(user_term)) {
       | Let(pat, def, body) => (
           Pat.rep_id(pat),
-          Exp.rep_id(def),
+          [Exp.rep_id(def)],
           Exp.rep_id(body),
         )
       | TyAlias(tpat, def, body) => (
           TPat.rep_id(tpat),
-          Typ.rep_id(def),
+          [Typ.rep_id(def)],
           Exp.rep_id(body),
         )
       | ModuleExp(mpat, def, body) => (
           MPat.rep_id(mpat),
-          Exp.rep_id(def),
+          [Exp.rep_id(def)],
           Exp.rep_id(body),
         )
+      | Import(_)
       | Invalid(_)
       | EmptyHole
       | MultiHole(_)
@@ -83,10 +84,24 @@ let subtree_of =
       | Module(_) => no_binding()
       }
     | InfoMod({ user_term: item, _ }) =>
-      /* A module item has no body. An item is checked as part of its module. */
+      /* A module item has no body. An item is checked as part of its module.
+         An import item stores its missing-list mark on the item itself. */
       let id = part =>
         Option.value_map(part, ~default=Id.invalid, ~f=Any.rep_id);
-      (id(Mod.pat(item)), id(Mod.def(item)), Id.invalid);
+      let defs =
+        switch (item.term) {
+        | ModImport(_) => [Mod.rep_id(item), id(Mod.def(item))]
+        | ModLet(_)
+        | ModRenamed(_)
+        | ModuleMod(_)
+        | ModType(_)
+        | ModVal(_)
+        | ModExp(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => [id(Mod.def(item))]
+        };
+      (id(Mod.pat(item)), defs, Id.invalid);
     | InfoPat(_)
     | InfoTyp(_)
     | InfoTPat(_)
@@ -98,7 +113,7 @@ let subtree_of =
     | Secondary(_) => raise(Failure("Current node is not an expression"))
     };
   let roots =
-    (of_pat ? [pat] : []) @ (of_def ? [def] : []) @ (of_body ? [body] : []);
+    (of_pat ? [pat] : []) @ (of_def ? defs : []) @ (of_body ? [body] : []);
   let is_root = List.mem(roots, ~equal=Id.equal);
   Id.Map.filteri(orig_info_map, ~f=(~key as id, ~data as part) =>
     is_root(id) || List.exists(Info.ancestors_of(part), ~f=is_root)

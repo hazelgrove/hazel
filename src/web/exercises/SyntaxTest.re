@@ -136,6 +136,7 @@ let rec find_fn = (name: string, uexp: Exp.t, l: list(Exp.t)): list(Exp.t) => {
             |> find_in_let(name, MPat.to_pat(mp), def)
             |> find_fn(name, def)
           | ModVal(_, def)
+          | ModImport(def)
           | ModExp(def) => acc |> find_fn(name, def)
           | ModType(_, _)
           | Invalid(_)
@@ -145,6 +146,7 @@ let rec find_fn = (name: string, uexp: Exp.t, l: list(Exp.t)): list(Exp.t) => {
       ~init=l,
       items,
     )
+  | Import(s, body) => l |> find_fn(name, s) |> find_fn(name, body)
   | ModuleExp(mp, def, body) =>
     l
     |> find_in_let(name, MPat.to_pat(mp), def)
@@ -244,6 +246,7 @@ let rec occurs = (~applied, name: string, uexp: Exp.t): bool => {
   | DeferredAp(f, args) =>
     callee(f) || List.exists(args, ~f=arg => visit(TupleEntry.value(arg)))
   | Theorem(_, u1, u2)
+  | Import(u1, u2)
   | Seq(u1, u2)
   | Cons(u1, u2, _)
   | TupleExtension(u1, u2)
@@ -327,6 +330,7 @@ let rec tail_check = (name: string, uexp: Exp.t): bool => {
   | Ap(_, u1, u2) => var_mention(name, u2) ? false : tail_check(name, u1)
   | DeferredAp(fn, args) =>
     tail_check(name, Ap(Forward, fn, Tuple(args) |> Exp.fresh) |> Exp.fresh)
+  | Import(u1, u2)
   | Seq(u1, u2) => var_mention(name, u1) ? false : tail_check(name, u2)
   | Cons(u1, u2, _)
   | TupleExtension(u1, u2)

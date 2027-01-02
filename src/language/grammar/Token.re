@@ -364,6 +364,7 @@ let keywords = [
   "then",
   "else",
   "hint",
+  "import",
   "module",
   /* The words that open a form and may be followed by a parenthesis
      (`typfun (a, b) -> …`): listing them keeps the space before the `(` */
@@ -599,6 +600,7 @@ let label_breaking_words = [
   "if",
   "in",
   "let",
+  "import",
   "module",
   "of_alfa_exp",
   "of_alfa_pat",

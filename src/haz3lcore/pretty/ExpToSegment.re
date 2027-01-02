@@ -531,6 +531,7 @@ let rec sides = (piece: Any.t): sides => {
     | Use(_, r)
     | Let(_, _, r)
     | Theorem(_, _, r)
+    | Import(_, r)
     | ModuleExp(_, _, r) => ending(Exp(r), prefix(Precedence.let_))
 
     // Indivisible, or already surrounded
@@ -630,6 +631,7 @@ let rec sides = (piece: Any.t): sides => {
   | Label(l) =>
     switch (l.term) {
     | Label(_)
+    | Many(_)
     | ExplicitNonlabel
     | Invalid(_)
     | EmptyHole => closed
@@ -1149,6 +1151,7 @@ let rec starts_in_type = (piece: Any.t): bool =>
     | TyAlias(_)
     | Use(_)
     | Filter(_)
+    | Import(_)
     | ModuleExp(_) => true
     /* A token with no mold in either sort can be recovered as
        an invalid expression in a label even after an ascription.
@@ -1200,7 +1203,8 @@ let rec starts_in_type = (piece: Any.t): bool =>
   | Label({ term: MultiHole([first, ..._]), _ }) => starts_in_type(first)
   | Label({
       term:
-        MultiHole([]) | Label(_) | ExplicitNonlabel | Invalid(_) | EmptyHole,
+        MultiHole([]) | Many(_) | Label(_) | ExplicitNonlabel | Invalid(_) |
+        EmptyHole,
       _,
     })
   | TPat(_)
@@ -1366,6 +1370,7 @@ let rec is_float_by_form = (exp: Exp.t): bool =>
   | Let(_)
   | Theorem(_)
   | MultiHole(_)
+  | Import(_)
   | ModuleExp(_) => false
   };
 
@@ -1766,6 +1771,12 @@ let rec parenthesize =
       ),
     )
     |> rewrap
+  | Import(source, body) =>
+    Import(
+      parenthesize(source),
+      parenthesize(body) |> paren_assoc_at(Precedence.let_),
+    )
+    |> rewrap
   | ModuleExp(mp, def, body) =>
     ModuleExp(
       parenthesize_mpat(
@@ -1803,6 +1814,7 @@ and parenthesize_mod_item =
     | ModRenamed(labels, p, e) =>
       ModRenamed(labels, binder(p), parenthesize(e))
     | ModVal(x, e) => ModVal(x, parenthesize(e))
+    | ModImport(e) => ModImport(parenthesize(e))
     | ModuleMod(mp, e) =>
       ModuleMod(
         parenthesize_mpat(
@@ -2835,6 +2847,22 @@ and parenthesize_label =
     )
     : Label.t =>
   switch (l.term) {
+  | Many(ls) => {
+      ...l,
+      term:
+        Many(
+          List.map(
+            ls,
+            ~f=
+              parenthesize_label(
+                ~beside=Precedence.comma,
+                ~parenthesization,
+                ~show_filters,
+                ~show_ascriptions,
+              ),
+          ),
+        ),
+    }
   | Invalid(_)
   | EmptyHole
   | Label(_)
@@ -2861,7 +2889,8 @@ and parenthesize_label =
             switch (open_at(Left), open_at(Right), kid) {
             /* After a dot a prefix form takes in all that follows the field:
                `x.fun y -> y; z`. */
-            | (None, Some(_), _) when beside != Precedence.lab => [
+            | (None, Some(_), _)
+                when beside != Precedence.lab && beside != Precedence.comma => [
                 enclose(kid),
               ]
             | (
@@ -3056,7 +3085,11 @@ let invalid_to_pretty = (~around=?, id, sort, str): pretty => {
   let (form, sort) =
     switch (
       List.find(
-        candidates(sort)
+        /* Empty parentheses are a selection only when printed by Many. */
+        (
+          Token.is_empty_tuple(str) && Sort.equal(sort, Label)
+            ? [] : candidates(sort)
+        )
         @ Option.value_map(around, ~default=[], ~f=candidates),
         ~f=((form, sort)) =>
         switch (Form.mold_of(form, sort).nibs) {
@@ -4681,6 +4714,12 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
           )
       };
     wrap(exp, [mk_form(ModBody, id, [body])]);
+  | Import(source, body) =>
+    let+ source = go(source)
+    and+ body = go(body);
+    let body =
+      settings.inline ? body : [Secondary(mk_newline(Id.mk()))] @ body;
+    wrap(exp, [mk_form(Import, Exp.rep_id(exp), [source])] @ body);
   | ModuleExp(mp, def, body) =>
     let id = exp |> Exp.rep_id;
     let mp_seg = mpat_to_seg(~settings, mp);
@@ -5370,6 +5409,7 @@ and item_exp_to_pretty =
   let needs_item_parens =
     switch (e.term) {
     | Let(_)
+    | Import(_)
     | ModuleExp(_)
     | TyAlias(_)
     | EmptyHole
@@ -5434,6 +5474,9 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
        expression it holds (MakeTerm.mod_term reads both off the same
        tiles), so the expression's own wrap writes the item's secondary. */
     item_exp_to_pretty(~settings, ~at_start=true, e)
+  | ModImport(source) =>
+    let+ source = item_exp_to_pretty(~settings, source);
+    wrap_item(item, [mk_form(ModImport, Mod.rep_id(item), [])] @ source);
   | ModuleMod(mp, e) =>
     let id = item |> Mod.rep_id;
     let mp_seg = mpat_to_seg(~settings, ~in_module=true, mp);
@@ -5543,6 +5586,20 @@ and label_to_seg =
         name,
         id,
       )
+    | Many([]) => text_to_pretty(id, Sort.Label, "()")
+    | Many([first, ...rest]) =>
+      let form = mk_form(~secondary=settings.secondary, ~sort=Sort.Label);
+      let print = label_to_seg(~settings, ~around?);
+      let commas =
+        PadIds.pad_ids(List.length(rest), List.tl_exn(Label.ids(l)));
+      let inside =
+        print(first)
+        @ List.concat(
+            List.map2_exn(commas, rest, ~f=(comma, name) =>
+              [form(Comma, comma, []), ...print(name)]
+            ),
+          );
+      [form(Parens, id, [inside])];
     | ExplicitNonlabel => text_to_pretty(id, Sort.Label, Token.wild)
     | Invalid(t) => invalid_to_pretty(~around?, id, Sort.Label, t)
     | EmptyHole =>
@@ -6985,6 +7042,7 @@ let context_at = (id, info_map) =>
 let rec result_context = (program: Exp.t, info_map) =>
   switch (program.term) {
   | Let(_, _, body)
+  | Import(_, body)
   | ModuleExp(_, _, body)
   | TyAlias(_, _, body)
   | Theorem(_, _, body)
@@ -7147,6 +7205,7 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
     | Match(_)
     | TupleExtension(_)
     | Module(_)
+    | Import(_)
     | ModuleExp(_) => e
     };
   };
@@ -7169,6 +7228,7 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
       | ModLet(p, def) => ModLet(p, shown_def(p, def))
       | ModRenamed(labels, p, def) =>
         ModRenamed(labels, p, shown_def(p, def))
+      | ModImport(_)
       | ModuleMod(_)
       | ModType(_)
       | ModExp(_)

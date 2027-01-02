@@ -58,6 +58,7 @@ let rec fold_cell = (~modules, ~f, ~last, e1: Exp.t) => {
   | Let(p, def, body) => under(body, e => Let(p, def, e))
   | Theorem(h, stmt, body) => under(body, e => Theorem(h, stmt, e))
   | TyAlias(tp, def, body) => under(body, e => TyAlias(tp, def, e))
+  | Import(s, body) => under(body, e => Import(s, e))
   | Use(t, body) => under(body, e => Use(t, e))
   };
 };

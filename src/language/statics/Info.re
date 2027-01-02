@@ -218,6 +218,9 @@ type hyp = {
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type label = {
+  /* A constructor offered by a module is declared inside a sum. */
+  constructor_site: option(Id.t),
+  warnings: list(Warning.list_item),
   user_term: Label.t,
   cls: Cls.t,
   ctx: Ctx.t,
@@ -621,6 +624,7 @@ let is_error = (ci: t): bool =>
 let warnings_of: t => list(Warning.list_item) =
   fun
   | InfoExp({ warnings, _ })
+  | InfoLabel({ warnings, _ })
   | InfoPat({ warnings, _ }) => warnings
   | InfoTyp(_)
   | InfoTPat(_)
@@ -629,7 +633,6 @@ let warnings_of: t => list(Warning.list_item) =
   | InfoSig(_)
   | InfoHyp(_)
   | InfoMPat(_)
-  | InfoLabel(_)
   | Secondary(_) => [];
 
 let is_warning = (ci: t): bool => !List.is_empty(warnings_of(ci));
@@ -773,12 +776,8 @@ let get_binding_site = (info: t): option(Id.t) => {
       ctx,
       _,
     }) =>
-    switch (Ctx.lookup_value(ctx, name)) {
-    | Some(Variable({ id, _ })) =>
-      Id.equal(id, Id.invalid) ? None : Some(id)
-    | Some(Constructor(_))
-    | None => None
-    }
+    let* { id, _ } = Ctx.lookup_var(ctx, name);
+    Id.equal(id, Id.invalid) ? None : Some(id);
   | InfoExp({
       user_term: { term: Constructor(name, _), _ },
       ctx,
@@ -812,6 +811,7 @@ let get_binding_site = (info: t): option(Id.t) => {
   | InfoTyp({ user_term: { term: Var(name), _ }, ctx, _ }) =>
     let* id = Ctx.lookup_tvar_id(ctx, name);
     Id.equal(id, Id.invalid) ? None : Some(id);
+  | InfoLabel({ constructor_site: Some(_) as site, _ }) => site
   | InfoDrv(_)
   | InfoExp(_)
   | InfoPat(_)

@@ -187,6 +187,7 @@ let rec flatten_mod = (~separator, m: TermBase.Mod.t): list(TermBase.Mod.t) => {
   | ModLet(_, _)
   | ModType(_, _)
   | ModExp(_)
+  | ModImport(_)
   | ModuleMod(_, _)
   | ModRenamed(_, _, _)
   | ModVal(_, _)
@@ -1228,6 +1229,8 @@ let module_definition: unsorted => option(TermBase.Mod.term) =
   /* ModLet: let p = e - the pattern is inside the tile, expression is the body */
   | Pre(([(_id, (F(Compound(ModLet)), [Pat(p)]))], []), Exp(e)) =>
     Some(ModLet(p, e))
+  | Pre(([(_, (F(Compound(ModImport)), []))], []), Exp(e)) =>
+    Some(ModImport(e))
   /* ModuleMod: module M = e - MPat inside tile, expression is the body */
   | Pre(([(_id, (F(Compound(ModuleMod)), [MPat(mp)]))], []), Exp(e)) =>
     Some(ModuleMod(mp, e))
@@ -1879,6 +1882,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
             }),
             r,
           )
+        | (F(Compound(Import)), [Exp(source)]) => Import(source, r)
         | (F(Compound(Use)), [Typ(ty)]) => Use(ty, r)
         | (F(Compound(TypeAlias)), [TPat(tpat), Typ(def)]) =>
           TyAlias(tpat, def, r)
@@ -2722,9 +2726,25 @@ and label = (root: Sort.t, unsorted) =>
       Grammar.MultiHole([any]): TermBase.Label.term,
     )
   | None =>
-    let term = label_term(unsorted);
+    let term = label_term(root, unsorted);
     let lexeme = take_lexeme();
-    let ids = ids(unsorted);
+    let ids =
+      switch (unsorted) {
+      | Op((
+          [
+            (
+              _,
+              (
+                F(Compound(Parens)),
+                [Label({ term: Many(_), annotation })],
+              ),
+            ),
+          ],
+          [],
+        )) =>
+        ids(unsorted) @ annotation.ids
+      | _ => ids(unsorted)
+      };
     return(l => Label(l), ~lexeme, ids, term);
   }
 /* Something other than a single token in label position, such as `x + y`
@@ -2751,12 +2771,20 @@ and non_label = (root: Sort.t, unsorted): option(Any.t) =>
     | Any => None
     }
   }
-and label_term: unsorted => TermBase.Label.term = {
+and label_term = (root: Sort.t, unsorted): TermBase.Label.term => {
   let ret = (term: TermBase.Label.term) => term;
   let hole = unsorted => Label.hole(hole_kids(unsorted));
-  fun
+  switch (unsorted) {
   | Op(tiles) as tm =>
     switch (tiles) {
+    | ([(_, (F(f), []))], [])
+        when Sort.equal(root, Label) && is_empty_tuple_form(f) =>
+      Many([])
+    | ([(_, (F(Compound(Parens)), [Label(body)]))], []) =>
+      switch (body.term) {
+      | Many(ls) => Many(ls)
+      | _ => Many([body])
+      }
     | ([(_id, (F(Tok(t)), []))], []) when Token.is_label_name(t) =>
       ret(Label(t))
     | ([(_id, (F(Tok(t)), []))], []) when Token.is_quoted_label(t) =>
@@ -2770,7 +2798,13 @@ and label_term: unsorted => TermBase.Label.term = {
     | ([(_id, (F(Tok(t)), []))], []) => ret(Invalid(t))
     | _ => ret(hole(tm))
     }
-  | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
+  | Bin(Label(left), tiles, Label(right)) as tm =>
+    switch (is_nary(Any.is_label, is_comma_form, tiles)) {
+    | Some(middle) => Many([left, ...middle @ [right]])
+    | None => hole(tm)
+    }
+  | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm))
+  };
 }
 
 and rul = (unsorted): Rul.t => {

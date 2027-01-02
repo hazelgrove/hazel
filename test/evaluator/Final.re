@@ -614,6 +614,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
            submodule binding should have elaborated to ModLet. */
         | ModExp(_)
         | Invalid(_)
+        | ModImport(_)
         | ModuleMod(_) => stuck()
         }
       };
@@ -670,11 +671,11 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
     let why = go(v);
     switch (l.term, v.term) {
     | (EmptyHole | MultiHole(_) | Invalid(_), _) => Some(Hole)
-    | (ExplicitNonlabel, _) =>
+    | (Many(_) | ExplicitNonlabel, _) =>
       has_mark(
         info,
         fun
-        | BadLabel(Label({ term: ExplicitNonlabel, _ })) => true
+        | BadLabel(Label({ term: Many(_) | ExplicitNonlabel, _ })) => true
         /* This mark must refer to the explicit nonlabel. */
         | _ => false,
       )
@@ -773,6 +774,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
   | TyAlias(_)
   | Test(_)
   | HintedTest(_)
+  | Import(_)
   | ModuleExp(_)
   | Deferral(_) => stuck()
   };

@@ -217,7 +217,7 @@ type exp_end =
 let rec exp_end = function
   | Asc (_, t) -> Ascription t
   | Let (_, _, _) | Theorem (_, _, _) | Use (_, _) | TyAlias (_, _, _)
-  | ModuleExp (_, _, _) | Filter (_, _, _) -> BodyAfterIn
+  | Import (_, _) | ModuleExp (_, _, _) | Filter (_, _, _) -> BodyAfterIn
   | BinExp (_, _, e) | BinHole (_, e) | UnOp (_, e) | Cons (_, e)
   | ListConcat (_, e) | PipelineExp (_, e) | TupleExtension (_, e) | Seq (_, e)
   | Dot (_, e) | If (_, _, e) | Fun (_, e, _) | ForallExp (_, e) | FixF (_, e)
@@ -261,7 +261,7 @@ let entries es =
    with `let`, `type` or `module` as a definition, `in` or not. *)
 let mod_exp e =
   match e with
-  | Let (_, _, _) | TyAlias (_, _, _) | ModuleExp (_, _, _) -> give_up ()
+  | Import (_, _) | Let (_, _, _) | TyAlias (_, _, _) | ModuleExp (_, _, _) -> give_up ()
   | Asc (_, _) | ParenExp _ | Atom _ | Var _ | LivelitName _ | Constructor (_, _)
   | ListExp _ | TupleExp _ | BinExp (_, _, _) | UnOp (_, _)
   | Theorem (_, _, _) | Fun (_, _, _) | ForallExp (_, _)
@@ -319,6 +319,7 @@ let mod_exp e =
 %token <Bigint.t> INT
 %token <float> FLOAT
 %token LET
+%token IMPORT
 %token USE
 %token MODULE
 %token FUN
@@ -969,6 +970,7 @@ exp:
     | f = exp; OPEN_PAREN; l = expLabel; SINGLE_EQUAL; e = exp; CLOSE_PAREN { ApExp(after_asc f, TupleExp([TupLabel(exp_label(l), e)])) }
     | LET; i = pat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Let (i, e1, e2) } %prec LET_EXP
     | THEOREM; i = pat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Theorem(i, e1, e2) } %prec LET_EXP
+    | IMPORT; s = exp; IN; e = exp { Import(s, e) } %prec LET_EXP
     | USE; t = delimitedTyp; IN; e = exp { Use(t, e) } %prec LET_EXP
     (* Bare tuples at a let: `let a, b = e in` / `let x = e1, e2 in` *)
     | LET; p = bareTuplePat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Let (p, e1, e2) } %prec LET_EXP
@@ -1043,6 +1045,7 @@ mpat:
       }
 
 modItem:
+    | IMPORT; e = exp { ModItemImport(e) }
     | LET; i = pat; SINGLE_EQUAL; e = exp { ModItemLet(i, e) }
     (* Bare tuples, as at an expression let *)
     | LET; p = bareTuplePat; SINGLE_EQUAL; e = exp { ModItemLet(p, e) }

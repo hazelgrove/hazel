@@ -1094,6 +1094,18 @@ in m.f(5)|},
     [(1, ["3"]), (2, ["7"])],
   ),
   probe_line_test(
+    "Probe on import receiver",
+    {|module M = { let x = 1; let y = 2 }
+in import ^^probe(M).(x, y) in x + y|},
+    [(1, ["{ let x = 1; let y = 2 }"])],
+  ),
+  probe_line_test(
+    "Probe on type-only import receiver",
+    {|module M = { type T = Int }
+in import ^^probe(M).(T) in (1 : T)|},
+    [(1, ["{ type T = Int }"])],
+  ),
+  probe_line_test(
     "Probe on module expression collects sample",
     {|let m = ^^probe({ let x = 5 }) in m.x|},
     [(0, ["{ let x = 5 }"])],

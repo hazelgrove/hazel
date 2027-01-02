@@ -414,6 +414,7 @@ let core_mark_err_view =
     | TupleExtensionRequiresTuples
     | LabelNotFound(_)
     | ModuleMissingMembers(_)
+    | ImportError(_)
     | ModuleMemberNotFound(_)
     | ModuleMemberIsType(_)
     | ModuleTypeMemberMismatch(_)
@@ -620,6 +621,7 @@ let underdetermined_typ_view =
       | Invalid(token) => [code(token), text("is not a valid label")]
       | EmptyHole => [text("the label is missing")]
       | MultiHole(_) => [text("the label is not a single name")]
+      | Many(_) => [text("Expected one name")]
       | ExplicitNonlabel => [code("_"), text("names no entry")]
       | Label(name) => [label_view(name), text("names no entry")]
       }
@@ -898,6 +900,7 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
   | ExpectedStringLiteral
   | IsMulti
   | ModuleMissingMembers(_)
+  | ImportError(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | SigDuplicateMember(_)
@@ -962,6 +965,7 @@ let exp_mark_err_view =
           TupleExtensionRequiresTuples |
           LabelNotFound(_) |
           ModuleMissingMembers(_) |
+          ImportError(_) |
           ModuleMemberNotFound(_) |
           ModuleMemberIsType(_) |
           SigDuplicateMember(_) |
@@ -1130,6 +1134,7 @@ let exp_mark_err_view =
         Haz3lcore.ErrorPrint.module_missing_members_parts(names),
       ),
     )
+  | ImportError(message) => div_err([text(message)])
   | ModuleMemberNotFound(not_found) =>
     div_err(
       parts_view(
@@ -1379,6 +1384,7 @@ let mod_view =
     )
     : Node.t =>
   switch (Mark.highest(marks)) {
+  | Some(ImportError(message)) => div_err([text(message)])
   | Some(InexhaustiveMatch(_, example)) =>
     div_err(inexhaustive_view(~globals, Cls.show(cls), example))
   | Some(
@@ -1455,6 +1461,7 @@ let mod_view =
         | ModLet(_)
         | ModRenamed(_)
         | ModExp(_)
+        | ModImport(_)
         | ModuleMod(_) => Option.bind(Mod.binder(user_term), ~f=Pat.is_var)
         }
       )
@@ -1473,6 +1480,7 @@ let mod_view =
         | ModLet(_)
         | ModRenamed(_)
         | ModExp(_)
+        | ModImport(_)
         | ModuleMod(_)
         | ModVal(_) => ":"
         };
@@ -1592,6 +1600,7 @@ let tpat_view =
       | ExpectedStringLiteral
       | IsMulti
       | ModuleMissingMembers(_)
+      | ImportError(_)
       | ModuleMemberNotFound(_)
       | ModuleMemberIsType(_)
       | ModuleTypeMemberMismatch(_)
@@ -1652,6 +1661,7 @@ let label_info_view =
           " of a tuple with labels: ",
         ),
       )
+    | (Many(_), _) => div_ok([text("Member names")])
     | (EmptyHole, _) => div_ok([text("Fillable by any label")])
     | (ExplicitNonlabel, _) => div_ok([text("Explicitly unlabeled entry")])
     | (Invalid(_) | MultiHole(_), _) => div_ok([text(Cls.show(cls))])
@@ -1669,6 +1679,7 @@ let label_info_view =
     div_err(
       parts_view(Haz3lcore.ErrorPrint.label_not_found_parts(name, labels)),
     )
+  | Some(ImportError(message)) => div_err([text(message)])
   | Some(ModuleMemberNotFound(not_found)) =>
     div_err(
       parts_view(
@@ -1790,6 +1801,7 @@ let sig_view =
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
       ModuleMissingMembers(_) |
+      ImportError(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
       BadOperator(_) |
@@ -1862,6 +1874,7 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
       ModuleMissingMembers(_) |
+      ImportError(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
       SigDuplicateMember(_) |

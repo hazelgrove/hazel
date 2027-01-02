@@ -49,6 +49,7 @@ type cls =
   | LivelitAp
   | ListConcat
   | Module
+  | Import
   | ModuleExp;
 include (module type of TermBase.Exp);
 let fast_equal: (Equality.Exp.t, Equality.Exp.t) => bool;

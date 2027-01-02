@@ -274,6 +274,7 @@ and entry =
 and label = (l: TermBase.Label.t): option(t) =>
   switch (l.term) {
   | Label(name) => Some(combine(27, [of_string(name)]))
+  | Many(_) => None
   | ExplicitNonlabel => Some(tag(9))
   | EmptyHole => Some(tag(28))
   | Invalid(s) => Some(combine(29, [of_string(s)]))

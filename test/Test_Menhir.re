@@ -326,6 +326,19 @@ let menhir_read = (text: string): option(Exp.t) =>
    Keep every parameter and annotation, in the order of appliedMPat. */
 let for_printing = (e: Exp.t): Exp.t =>
   Exp.map_term(
+    /* An arbitrary term standing for a name needs the parentheses
+       of a selection to be expressible in the grammar. */
+    ~f_exp=
+      (continue, e) => {
+        let e: Exp.t = continue(e);
+        switch (e.term) {
+        | Dot(receiver, { term: MultiHole([Exp(_)]), _ } as l) => {
+            ...e,
+            term: Dot(receiver, Fresh.Label.many([l])),
+          }
+        | _ => e
+        };
+      },
     ~f_mpat=
       (continue, mp) => {
         let mp: MPat.t = continue(mp);
@@ -460,7 +473,8 @@ let rare_forms_in = (e: Exp.t): list(rare_form) => {
       ~f_exp=
         (continue, e) => {
           switch (e.term) {
-          | Dot(_, { term: MultiHole(_), _ }) => note(FieldNoName)
+          | Dot(_, { term: Many([{ term: MultiHole(_), _ }]), _ }) =>
+            note(FieldNoName)
           | _ => ()
           };
           continue(e);
@@ -2592,6 +2606,14 @@ let ex5 = list_of_mylist(x) in
           "Sig annotation with single-item module",
           {|let m : { let x : Int } = { let x = 1 } in m.x|},
         ),
+        menhir_maketerm_equivalent_test(
+          "Import a value and a type from a nested module",
+          {|import N.M.(x, T) in x : T|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Single import in a module",
+          {|{ import M.(a); let x = a }|},
+        ),
         /* Module keyword tests */
         menhir_maketerm_equivalent_test(
           "Module keyword lowercase",
@@ -4512,7 +4534,7 @@ let found_read_back = [
     "A use after a dot stops at the next list element",
     AST.(
       ListExp([
-        Dot(Var("x"), Use(IntType, Var("x"))),
+        Dot(Var("x"), ParenExp(Use(IntType, Var("x")))),
         Atom(Int(Bigint.zero)),
       ])
     ),

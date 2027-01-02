@@ -68,10 +68,31 @@ module Map = {
     Info.any_of(ci);
   };
 
+  let type_name_id = (items, name) =>
+    List.find_map(items, ~f=(item: Sig.t) =>
+      switch (item.term) {
+      | SigType(tp, _)
+          when
+            Option.exists(TPat.head_name_of(tp), ~f=x =>
+              String.equal(TyVar.written(x), name)
+            ) =>
+        Some(TPat.rep_id(tp))
+      | _ => None
+      }
+    );
+
   /* Where the member `x` of `m.x` is declared: the name of that item in the
      signature of the module, which is the module's own where it has none. */
-  let member_binding_site = (m: t, info: Info.t): option(Id.t) =>
-    switch (info, parent_ci_of(m, Info.id_of(info))) {
+  let member_binding_site =
+      (~type_use=false, m: t, info: Info.t): option(Id.t) => {
+    let parent = parent_ci_of(m, Info.id_of(info));
+    let parent =
+      switch (parent) {
+      | Some(InfoLabel({ user_term: { term: Many(_), _ }, _ }) as list) =>
+        parent_ci_of(m, Info.id_of(list))
+      | _ => parent
+      };
+    switch (info, parent) {
     | (
         InfoLabel({
           cls: Exp(ModuleMember),
@@ -107,17 +128,27 @@ module Map = {
         Some(InfoExp({ user_term: { term: Dot(e, _), _ }, _ })),
       ) =>
       let* e_info = lookup(Exp.rep_id(e), m);
-      let* s =
+      let* receiver =
         switch (e_info) {
-        | InfoExp({ elab_syn_ty, _ }) => Typ.head_sig(ctx, elab_syn_ty)
-        /* A module is an expression. */
+        | InfoExp(receiver) => Some(receiver)
         | _ => None
         };
-      let* id = Sig.value_name_id(Sig.items(s), name);
+      let* s = Typ.head_sig(ctx, receiver.elab_syn_ty);
+      let items = Sig.items(s);
+      let* id =
+        if (type_use) {
+          type_name_id(items, name);
+        } else {
+          switch (Sig.value_name_id(items, name)) {
+          | Some(_) as value => value
+          | None => type_name_id(items, name)
+          };
+        };
       Id.equal(id, Id.invalid) ? None : Some(id);
     /* Only a member's name in an expression is one. */
     | _ => None
     };
+  };
 
   /* Follow the same step for go-to-definition as for reduction. */
   let label_binding_site = (m: t, info: Info.t): option(Id.t) => {
@@ -148,31 +179,10 @@ module Map = {
           );
         let is_module_item = (item: Sig.t) =>
           Option.exists(Sig.typ_of_item(item), ~f=Typ.is_module(ctx));
-        let declared = (~as_module) =>
-          List.find_map(resolved, ~f=(item: Sig.t) =>
-            switch (item.term) {
-            | SigType(tp, _)
-                when
-                  !as_module
-                  && Option.exists(TPat.head_name_of(tp), ~f=x =>
-                       String.equal(TyVar.written(x), name)
-                     ) =>
-              Some(TPat.rep_id(tp))
-            | SigModule(_)
-            | SigLet(_) when as_module && is_module_item(item) =>
-              Sig.value_name_id([item], name)
-            | SigHole(_)
-            | SigType(_)
-            | SigModule(_)
-            | SigLet(_)
-            | Invalid(_)
-            | EmptyHole
-            | MultiHole(_) => None
-            }
-          );
         switch (Typ.signature_selection(step, Sig.members(resolved), name)) {
-        | TypeStep => declared(~as_module=false)
-        | ModuleStep => declared(~as_module=true)
+        | TypeStep => type_name_id(resolved, name)
+        | ModuleStep =>
+          Sig.value_name_id(List.filter(resolved, ~f=is_module_item), name)
         };
       | None when Option.is_some(step) => None
       | None =>
@@ -200,7 +210,20 @@ module Map = {
      `Info.get_binding_site`. */
   let own_binding_site_of = (m: t, info: Info.t): option(Id.t) =>
     switch (Info.get_binding_site(info)) {
-    | Some(_) as b => b
+    | Some(id) as b =>
+      /* A use of an imported binding points to its label. Follow
+         the label to the original declaration, as for M.x. */
+      switch (lookup(id, m)) {
+      | Some(InfoLabel(_) as label) =>
+        let type_use =
+          switch (info) {
+          | InfoTyp({ expects: ProjectionExpected, _ }) => false
+          | InfoTyp(_) => true
+          | _ => false
+          };
+        Option.first_some(member_binding_site(~type_use, m, label), b);
+      | _ => b
+      }
     | None =>
       Option.first_some(
         member_binding_site(m, info),
@@ -1076,7 +1099,11 @@ let rec refined_by_binder =
       }
     | Labeled(
         _,
-        { term: Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel, _ },
+        {
+          term:
+            Many(_) | Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel,
+          _,
+        },
         _,
       )
     | Unlabeled(_) => false
@@ -2156,6 +2183,7 @@ let rec without_inserted_ascription = (d: Exp.t): Exp.t =>
     | TupleExtension(_)
     | Asc(_)
     | Module(_)
+    | Import(_)
     | ModuleExp(_) => d
     };
   };

@@ -330,6 +330,7 @@ let rec parts_of_value = (d: DHExp.t): option(list(DHExp.t)) =>
   | BinOp(_)
   | Match(_)
   | TupleExtension(_)
+  | Import(_)
   | ModuleExp(_) => None
   }
 and is_function = (d: DHExp.t): bool =>
@@ -381,6 +382,7 @@ and is_function = (d: DHExp.t): bool =>
   | Match(_)
   | TupleExtension(_)
   | Module(_)
+  | Import(_)
   | ModuleExp(_) => false
   };
 
@@ -673,6 +675,7 @@ let seal =
         | ModLet(_)
         | ModRenamed(_)
         | ModExp(_)
+        | ModImport(_)
         | ModuleMod(_) => ([item, ...items], dropped)
         };
       },
@@ -1671,6 +1674,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (Cons(_), _)
     | (Constructor(_), _)
     | (Module(_), _)
+    | (Import(_), _)
     | (ModuleExp(_), _) => None
     };
   /* This is the step of an ascription; no other form is one. */
