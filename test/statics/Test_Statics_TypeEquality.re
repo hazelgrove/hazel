@@ -1784,6 +1784,254 @@ let uses_a_hole = {
   ];
 };
 
+/* Direct checks of Compare.is_instance across curried families, local binders,
+   unknown-arity abstractions, and each head form. */
+let is_instance_tests = {
+  let aliases_of = (~defs, ~family, ~candidate) => {
+    let source =
+      Printf.sprintf(
+        "%stype Fam = %s in type Cand = %s in let x : Int = ? in 0",
+        defs,
+        family,
+        candidate,
+      );
+    let (ctx, _) = Test_Statics_TypeLoops.annotation(source);
+    let lookup = name =>
+      switch (
+        Option.bind(
+          Ctx.lookup_tvar_as_written(ctx, name),
+          ~f=Ctx.lookup_tvar(ctx),
+        )
+      ) {
+      | Some(Singleton(ty)) => ty
+      | Some(Abstract | Called(_))
+      | None => fail("missing alias " ++ name ++ " in " ++ source)
+      };
+    (ctx, lookup("Fam"), lookup("Cand"), source);
+  };
+  let check_pair = (name, ~defs="", ~family, ~candidate, expected) =>
+    test_case(
+      "is_instance: " ++ name,
+      `Quick,
+      () => {
+        let (ctx, family, candidate, source) =
+          aliases_of(~defs, ~family, ~candidate);
+        check(
+          bool,
+          source,
+          expected,
+          Compare.is_instance(ctx, ~family, candidate),
+        );
+      },
+    );
+  let check_head = (name, ~defs="", body_a, body_inst) =>
+    test_case(
+      "is_instance head: " ++ name,
+      `Quick,
+      () => {
+        let (ctx, fam, cand_abs, _) =
+          aliases_of(
+            ~defs,
+            ~family="abs a -> " ++ body_a,
+            ~candidate="abs a -> " ++ body_a,
+          );
+        check(
+          bool,
+          "same ref",
+          true,
+          Compare.is_instance(ctx, ~family=fam, fam),
+        );
+        check(
+          bool,
+          "abs vs abs",
+          true,
+          Compare.is_instance(ctx, ~family=fam, cand_abs),
+        );
+        let (ctx, fam, cand_inst, _) =
+          aliases_of(
+            ~defs,
+            ~family="abs a -> " ++ body_a,
+            ~candidate=body_inst,
+          );
+        check(
+          bool,
+          "inst vs abs",
+          true,
+          Compare.is_instance(ctx, ~family=fam, cand_inst),
+        );
+      },
+    );
+  let with_param = "typfun X -> ";
+  let with_mod = "fun (m : { type T; type F(x) }) -> ";
+  [
+    check_pair(
+      "curried and uncurried families match in order",
+      ~family="abs a -> abs b -> (a, b)",
+      ~candidate="abs a, b -> (a, b)",
+      true,
+    ),
+    check_pair(
+      "swapped curried parameters do not match",
+      ~family="abs a -> abs b -> (a, b)",
+      ~candidate="abs a, b -> (b, a)",
+      false,
+    ),
+    check_pair(
+      "differing curried arities do not match",
+      ~family="abs a -> abs b -> (a, b)",
+      ~candidate="abs a -> (a, a)",
+      false,
+    ),
+    check_pair(
+      "repeated parameter must instantiate consistently",
+      ~family="abs a -> (a, a)",
+      ~candidate="(Int, Bool)",
+      false,
+    ),
+    check_pair(
+      "local poly variable cannot escape into family parameter",
+      ~family="abs a -> poly b -> (a, b)",
+      ~candidate="poly b -> (b, b)",
+      false,
+    ),
+    check_pair(
+      "outer abstract type variable instantiates family parameter",
+      ~defs=with_param,
+      ~family="abs a -> (a, X)",
+      ~candidate="(X, X)",
+      true,
+    ),
+    check_pair(
+      "unknown slot beside family parameter",
+      ~family="abs a -> (a, ?)",
+      ~candidate="(Int, ?)",
+      true,
+    ),
+    check_pair(
+      "module hidden type beside family parameter",
+      ~defs=with_mod,
+      ~family="abs a -> (a, m.T)",
+      ~candidate="(m.T, m.T)",
+      true,
+    ),
+    check_pair(
+      "nested abs payload in specialized instance",
+      ~family="abs a -> (a, abs b -> b)",
+      ~candidate="(Int, abs b -> b)",
+      true,
+    ),
+    check_pair(
+      "unknown-arity abstraction matches itself",
+      ~family="abs ? -> + C",
+      ~candidate="abs ? -> + C",
+      true,
+    ),
+    check_pair(
+      "unknown-arity candidate does not match fixed-arity family",
+      ~family="abs a -> + C",
+      ~candidate="abs ? -> + C",
+      false,
+    ),
+    check_pair(
+      "fixed-arity candidate does not match unknown-arity family",
+      ~family="abs ? -> + C",
+      ~candidate="abs a -> + C",
+      false,
+    ),
+    check_pair(
+      "specialized candidate matches unknown-arity family",
+      ~family="abs ? -> + C",
+      ~candidate="+ C",
+      true,
+    ),
+    check_pair(
+      "non-parameterized equal types",
+      ~family="Int",
+      ~candidate="Int",
+      true,
+    ),
+    check_pair(
+      "recursive abs cycle terminates on equal",
+      ~family="rec F -> abs a -> F",
+      ~candidate="rec F -> abs a -> F",
+      true,
+    ),
+    check_pair(
+      "recursive abs cycle terminates on non-abs candidate",
+      ~family="rec F -> abs a -> F",
+      ~candidate="Int",
+      false,
+    ),
+    check_head("unknown", "?", "?"),
+    check_head("atom", "Int", "Int"),
+    check_head("variable", ~defs=with_param, "X", "X"),
+    check_head("list", "[a]", "[Int]"),
+    check_head("arrow", "(a -> Int)", "(Int -> Int)"),
+    check_head("prod", "(a, Int)", "(Int, Int)"),
+    check_head("sum", "(+ C(a))", "(+ C(Int))"),
+    check_head("poly", "(poly b -> (a, b))", "(poly b -> (Int, b))"),
+    check_head("sig", "{ let x : a }", "{ let x : Int }"),
+    check_head("hidden", ~defs=with_mod, "m.T", "m.T"),
+    check_head("applied", ~defs=with_mod, "m.F(a)", "m.F(Int)"),
+    test_case(
+      "is_instance head: label and drv quote",
+      `Quick,
+      () => {
+        let a = TyVar.of_written("a");
+        let tp = TPat.fresh(Var(a));
+        let wrap = body => Typ.temp(TypAbs(tp, body));
+        let lbl = Typ.temp(Label("l"));
+        let drv = Typ.temp(DrvQuoteTy(Exp));
+        let pair_with_a = leaf =>
+          Typ.temp(
+            Prod([
+              Grammar.Unlabeled(Typ.temp(Var(a))),
+              Grammar.Unlabeled(leaf),
+            ]),
+          );
+        let pair_with_int = leaf =>
+          Typ.temp(
+            Prod([
+              Grammar.Unlabeled(Typ.temp(Atom(Int))),
+              Grammar.Unlabeled(leaf),
+            ]),
+          );
+        List.iter(
+          [lbl, drv],
+          ~f=leaf => {
+            check(
+              bool,
+              "abs vs abs",
+              true,
+              Compare.is_instance(
+                Ctx.empty,
+                ~family=wrap(leaf),
+                wrap(leaf),
+              ),
+            );
+            check(
+              bool,
+              "inst vs abs",
+              true,
+              Compare.is_instance(Ctx.empty, ~family=wrap(leaf), leaf),
+            );
+            check(
+              bool,
+              "in payload",
+              true,
+              Compare.is_instance(
+                Ctx.empty,
+                ~family=wrap(pair_with_a(leaf)),
+                pair_with_int(leaf),
+              ),
+            );
+          },
+        );
+      },
+    ),
+  ];
+};
+
 /* A type, with its holes. */
 type holed =
   | A_hole
@@ -2723,6 +2971,7 @@ let tests = {
     "Statics.TypeEquality",
     examples
     @ uses_a_hole
+    @ is_instance_tests
     @ meet_precision
     @ law_uses_a_hole
     @ List.concat(comparisons),
