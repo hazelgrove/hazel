@@ -8,7 +8,11 @@ open Web;
    in EditorModeView both depend on how those are shaped. */
 
 let lessons = TutorialSettings.lessons;
-let paths = List.map(~f=Tutorial.path_of, lessons);
+let paths =
+  List.map(
+    ~f=(l: TutorialText.lesson) => SlidePath.of_string(l.title),
+    lessons,
+  );
 let strings = list(string);
 
 let folder_of = (p: SlidePath.t): string =>
@@ -16,14 +20,7 @@ let folder_of = (p: SlidePath.t): string =>
 
 /* Folders in first-appearance order. */
 let folders =
-  paths
-  |> List.map(~f=folder_of)
-  |> List.fold_left(
-       ~f=
-         (acc, f) =>
-           List.mem(acc, f, ~equal=String.equal) ? acc : acc @ [f],
-       ~init=[],
-     );
+  paths |> List.map(~f=folder_of) |> Util.ListUtil.dedup_f(String.equal);
 
 /* The hidden-test results of a lesson with `solution` in place of its @code,
    stitched to the tests the way TutorialMode.of_spec does. */
@@ -47,24 +44,28 @@ let test_results_with = (spec: Tutorial.spec, solution): TestResults.t => {
   TestResults.mk_results(EvaluatorState.get_tests(state));
 };
 
+/* Named from the source text, so that listing the tests parses no lesson. */
 let solution_cases =
-  lessons
-  |> List.filter_map(~f=(spec: Tutorial.spec) =>
-       Option.map(spec.solution, ~f=solution =>
-         test_case(
-           spec.title ++ " @solution passes its tests",
-           `Quick,
-           () => {
-             let results = test_results_with(spec, solution);
-             check(bool, "has tests", true, results.total > 0);
-             check(
-               int,
-               TestResults.test_summary_str(results),
-               results.total,
-               results.passing,
-             );
-           },
-         )
+  List.zip_exn(lessons, Tutorialslides.Slides.all)
+  |> List.filter(~f=((_, (_, source))) =>
+       TutorialText.has_solution(source)
+     )
+  |> List.map(~f=((lesson: TutorialText.lesson, _)) =>
+       test_case(
+         lesson.title ++ " @solution passes its tests",
+         `Quick,
+         () => {
+           let spec = Lazy.force(lesson.spec);
+           let results =
+             test_results_with(spec, Option.value_exn(spec.solution));
+           check(bool, "has tests", true, results.total > 0);
+           check(
+             int,
+             TestResults.test_summary_str(results),
+             results.total,
+             results.passing,
+           );
+         },
        )
      );
 
@@ -99,15 +100,7 @@ let tests = [
             folders,
             paths
             |> List.map(~f=folder_of)
-            |> List.fold_left(
-                 ~f=
-                   (acc, f) =>
-                     switch (List.rev(acc)) {
-                     | [last, ..._] when String.equal(last, f) => acc
-                     | _ => acc @ [f]
-                     },
-                 ~init=[],
-               ),
+            |> List.remove_consecutive_duplicates(~equal=String.equal),
           )
         ),
       test_case(
@@ -120,7 +113,7 @@ let tests = [
              lessons sharing an id would share saved work. */
           let ids =
             List.map(
-              ~f=spec => Tutorial.id_of(spec) |> Haz3lcore.Id.to_string,
+              ~f=(l: TutorialText.lesson) => Haz3lcore.Id.to_string(l.id),
               lessons,
             );
           check(
@@ -154,7 +147,7 @@ let tests = [
                         List.length(a) < List.length(b)
                         && List.equal(
                              String.equal,
-                             Util.ListUtil.take(List.length(a), b),
+                             List.take(b, List.length(a)),
                              a,
                            ),
                       ),

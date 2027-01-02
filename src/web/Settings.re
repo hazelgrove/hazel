@@ -1,7 +1,7 @@
 open Util;
 
 module CompletionDisplay = {
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t =
     | Quiver
     | Flag
@@ -9,7 +9,7 @@ module CompletionDisplay = {
 };
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     captions: bool,
     secondary_icons: bool,
@@ -49,11 +49,13 @@ module Model = {
       assist: true,
       dynamics: true,
       probe_all: false,
+      incremental_eval: true,
       auto_reindent: true,
       format_shortcut: Language.CoreSettings.FormatShortcut.Spaces,
       indentation_ux: true,
       flip_animations: true,
       display_warnings: true,
+      show_implicit_quantifiers: false,
       selection_chunkiness: false,
       evaluation: {
         show_case_clauses: true,
@@ -83,8 +85,7 @@ module Model = {
       highlight: NoHighlight,
     },
     sidebar: {
-      panel: TaskReference,
-      show: true,
+      by_mode: SidebarModel.Settings.init_by_mode,
       problems: {
         collapsed: [],
         collapsed_editors: [],
@@ -119,20 +120,86 @@ module Model = {
   let completion_display = (settings: t): CompletionDisplay.t =>
     !settings.quiver ? Hidden : settings.quiver_flagpole ? Flag : Quiver;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  /* Whether `panel` can be shown at all right now: Debug and Log Control can
+     be disabled in settings, and TaskReference needs a tutorial reference.
+     A mode may still have an unavailable panel selected. */
+  let panel_available =
+      (
+        ~tutorial_reference_available: bool,
+        settings: t,
+        panel: SidebarModel.Settings.panel,
+      )
+      : bool =>
+    switch (panel) {
+    | TaskReference => tutorial_reference_available
+    | LogControl => settings.show_log_panel
+    | DebugInfo => settings.show_debug_panel
+    | LanguageDocumentation
+    | HelpfulAssistant
+    | Probes
+    | Problems
+    | Settings => true
+    };
+
+  /* Whether a sidebar in `state` is actually on screen. An unavailable panel
+     hides it even though `show` and the selected panel are remembered. */
+  let panel_visible =
+      (
+        ~tutorial_reference_available: bool,
+        settings: t,
+        state: SidebarModel.Settings.panel_state,
+      )
+      : bool =>
+    state.show
+    && panel_available(~tutorial_reference_available, settings, state.panel);
+
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = t;
 };
 
-module Store =
-  Store.F({
-    [@deriving (show({with_path: false}), sexp, yojson)]
+module Store = {
+  exception Unsupported_format(string);
+
+  let version = "2";
+  let reject = () =>
+    raise(
+      Unsupported_format(
+        "Unsupported settings format. Expected format " ++ version ++ ".",
+      ),
+    );
+
+  include Store.F({
+    [@deriving (show({ with_path: false }), yojson)]
     type t = Model.persistent;
+
+    /* The settings record is also the settings section of Export All.
+       Check its format before decoding any preferences. */
+    let format = Sexplib.Sexp.List([Atom("format"), Atom(version)]);
+    let sexp_of_t = settings =>
+      switch (Model.sexp_of_persistent(settings)) {
+      | List(fields) => Sexplib.Sexp.List([format, ...fields])
+      /* The derived serializer for the settings record emits a field list. */
+      | Atom(_) => assert(false)
+      };
+    let t_of_sexp = (data: Sexplib.Sexp.t) =>
+      switch (data) {
+      | List([header, ...fields]) when Sexplib.Sexp.equal(header, format) =>
+        Model.persistent_of_sexp(List(fields))
+      | List(_)
+      | Atom(_) => reject()
+      };
+
     let key = Store.Settings;
     let default = () => Model.init;
   });
 
+  /* An unreadable import must leave the user's current preferences intact. */
+  let import = data => save(deserialize(data, reject));
+  let export = () => serialize(load());
+};
+
 module Update = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type evaluation =
     | ShowRecord
     | ForceShowRecord
@@ -149,13 +216,14 @@ module Update = {
     | ShowHiddenSteps
     | ProjectTables;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Captions
     | SecondaryIcons
     | Statics
     | Dynamics
     | ProbeAll
+    | IncrementalEval
     | AutoReindent
     | FormatShortcut(Language.CoreSettings.FormatShortcut.t)
     | SelectionChunkiness
@@ -170,6 +238,7 @@ module Update = {
     | Sidebar(SidebarModel.Settings.action)
     | ExplainThis(ExplainThisModel.Settings.action)
     | DisplayWarnings
+    | ShowImplicitQuantifiers
     | FlipAnimations
     | CompletionDisplay(CompletionDisplay.t)
     | AutoprobeMode
@@ -183,7 +252,16 @@ module Update = {
     | SetShortcutOverrides(list((string, option(string))))
     | SimpleIndication;
 
-  let update = (~action, ~settings: Model.t): Updated.t(Model.t) => {
+  /* `mode` is the current editor mode, whose sidebar ToggleShow and
+     SwitchPanel act on. */
+  let update =
+      (
+        ~mode: EditorMode.t,
+        ~tutorial_reference_available: bool,
+        ~action,
+        ~settings: Model.t,
+      )
+      : Updated.t(Model.t) => {
     (
       switch (action) {
       | Statics => {
@@ -219,6 +297,13 @@ module Update = {
             dynamics: !settings.core.probe_all || settings.core.dynamics,
             statics: !settings.core.probe_all || settings.core.statics,
             probe_all: !settings.core.probe_all,
+          },
+        }
+      | IncrementalEval => {
+          ...settings,
+          core: {
+            ...settings.core,
+            incremental_eval: !settings.core.incremental_eval,
           },
         }
       | AutoReindent => {
@@ -262,6 +347,14 @@ module Update = {
           core: {
             ...settings.core,
             display_warnings: !settings.core.display_warnings,
+          },
+        }
+      | ShowImplicitQuantifiers => {
+          ...settings,
+          core: {
+            ...settings.core,
+            show_implicit_quantifiers:
+              !settings.core.show_implicit_quantifiers,
           },
         }
       | Evaluation(u) =>
@@ -332,25 +425,65 @@ module Update = {
             evaluation,
           },
         };
-      | Sidebar(ToggleShow) => {
+      | Sidebar(ToggleShow) =>
+        let current = SidebarModel.Settings.current(~mode, settings.sidebar);
+        /* With an unavailable panel selected the sidebar is visually closed
+           regardless of `show`, so toggling opens LanguageDocumentation. */
+        let toggled: SidebarModel.Settings.panel_state =
+          Model.panel_available(
+            ~tutorial_reference_available,
+            settings,
+            current.panel,
+          )
+            ? {
+              ...current,
+              show: !current.show,
+            }
+            : {
+              panel: LanguageDocumentation,
+              show: true,
+            };
+        {
           ...settings,
-          sidebar: {
-            ...settings.sidebar,
-            show: !settings.sidebar.show,
-          },
-        }
-      | Sidebar(SwitchPanel(windowToSwitchTo)) => {
+          sidebar:
+            SidebarModel.Settings.set_current(
+              ~mode,
+              toggled,
+              settings.sidebar,
+            ),
+        };
+      | Sidebar(SwitchPanel(panel)) =>
+        let current = SidebarModel.Settings.current(~mode, settings.sidebar);
+        let is_current =
+          SidebarModel.Settings.equal_panel(current.panel, panel);
+        let switched: SidebarModel.Settings.panel_state =
+          if (Model.panel_available(
+                ~tutorial_reference_available,
+                settings,
+                panel,
+              )) {
+            {
+              panel,
+              /* Clicking the open panel's tab closes the sidebar */
+              show: !current.show || !is_current,
+            };
+          } else if (is_current) {
+            {
+              ...current,
+              show: false,
+            };
+          } else {
+            current;
+          };
+        {
           ...settings,
-          sidebar: {
-            ...settings.sidebar,
-            show:
-              !settings.sidebar.show
-                ? true
-                : Poly.equal(settings.sidebar.panel, windowToSwitchTo)
-                    ? false : true,
-            panel: windowToSwitchTo,
-          },
-        }
+          sidebar:
+            SidebarModel.Settings.set_current(
+              ~mode,
+              switched,
+              settings.sidebar,
+            ),
+        };
       | Sidebar(Problems(ToggleCollapsed(label, cat))) => {
           ...settings,
           sidebar: {
@@ -541,6 +674,7 @@ module Update = {
          ~scroll=Never,
          ~historic=
            switch (action) {
+           /* Only opening or closing the stepper settings is outside history. */
            | Evaluation(ShowSettings) => false
            | _ => true
            },
@@ -548,5 +682,5 @@ module Update = {
   };
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = Model.t;

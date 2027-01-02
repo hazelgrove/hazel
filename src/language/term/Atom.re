@@ -2,7 +2,7 @@ open Util;
 
 /* ========== DEFINITIONS ========== */
 
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Int
   | SInt
@@ -21,21 +21,38 @@ type kind('a) =
   | Bool: kind(bool)
   | String: kind(string);
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | Int(Bigint.t)
   | SInt(int)
   | Nat(Bigint.t)
-  | Float
-      // This equality condition is used to say that two floats are equal if they are equal in the ExpToSegment serialization
-      (
-        [@equal
-          (a, b) =>
-            Printf.(String.equal(sprintf("%f", a), sprintf("%f", b)))
-        ] float,
-      )
+  /* Two floats are equal when they print alike: `to_literal` writes each one
+     so that it reads back as itself. */
+  | Float([@equal FloatUtil.same] float)
   | Bool(bool)
   | String(string);
+
+/* `show` is no such text: it rounds a float to 12 digits. */
+let key = (a: t): string =>
+  switch (a) {
+  | Int(n) => "i" ++ Bigint.to_string(n)
+  | SInt(n) => "s" ++ Int.to_string(n)
+  | Nat(n) => "n" ++ Bigint.to_string(n)
+  | Float(x) => "f" ++ Int64.to_string(FloatUtil.bits(x))
+  | Bool(b) => "b" ++ Bool.to_string(b)
+  | String(s) => "t" ++ s
+  };
+
+/* The minus in the literal's spelling, including that of negative zero. */
+let is_negative = (a: t) =>
+  switch (a) {
+  | Int(n) => Bigint.(n < zero)
+  | SInt(n) => n < 0
+  | Float(f) => Float.ieee_negative(f)
+  | Nat(_)
+  | String(_)
+  | Bool(_) => false
+  };
 
 let cls_of_kind = (type a, kind: kind(a)): cls =>
   switch (kind) {
@@ -123,6 +140,58 @@ let (let.cls) = (type b, cls: cls, f: cls_wrapper => b): b =>
 
 /* ========== CONVERSION ========== */
 
+/* A float as the `string_of_float` builtin returns it. Code writes the finite
+   ones so too; see `to_literal`. */
+let string_of_float = (f: float): string =>
+  if (!Float.is_finite(f)) {
+    sprintf("%f", f);
+  } else {
+    /* `f` rounded to the fewest significant digits that read back as it (17
+       always do). A few powers of two, such as 2^-44, have a decimal one
+       digit shorter that is not `f` rounded. Written out in full, since
+       menhirParser's lexer reads no exponent. */
+    let shortest =
+      List.range(1, 17, ~stop=`inclusive)
+      |> List.find_map_exn(~f=p => {
+           let text = sprintf("%.*g", p, f);
+           Option.some_if(Float.equal(float_of_string(text), f), text);
+         });
+    let (sign, unsigned) =
+      String.is_prefix(shortest, ~prefix="-")
+        ? ("-", String.drop_prefix(shortest, 1)) : ("", shortest);
+    let (mantissa, exponent) =
+      switch (String.lsplit2(unsigned, ~on='e')) {
+      | Some((m, e)) => (m, int_of_string(e))
+      | None => (unsigned, 0)
+      };
+    let (whole, fraction) =
+      switch (String.lsplit2(mantissa, ~on='.')) {
+      | Some((w, f)) => (w, f)
+      | None => (mantissa, "")
+      };
+    let digits = whole ++ fraction;
+    let point = String.length(whole) + exponent;
+    let zeros = n => String.make(n, '0');
+    sign
+    ++ (
+      if (point <= 0) {
+        "0." ++ zeros(- point) ++ digits;
+      } else if (point >= String.length(digits)) {
+        digits ++ zeros(point - String.length(digits)) ++ ".0";
+      } else {
+        String.prefix(digits, point)
+        ++ "."
+        ++ String.drop_prefix(digits, point);
+      }
+    );
+  };
+
+/* Conversion to a big integer truncates a finite float. On either infinity
+   or NaN it would raise instead of reporting a failed conversion. */
+let bigint_of_float = f =>
+  Float.is_finite(f)
+    ? Ok(Bigint.of_float(f)) : Error(InvalidOperationError.IntegerTooBig);
+
 let convert =
     (type a, type b, from: kind(a), to_: kind(b), v: a)
     : result(b, InvalidOperationError.t) => {
@@ -160,10 +229,10 @@ let convert =
 
   | (Float, Float) => Ok(v)
   | (Float, SInt) => Ok(int_of_float(v))
-  | (Float, Int) => Ok(Bigint.of_float(v))
+  | (Float, Int) => bigint_of_float(v)
   | (Float, Nat) =>
     Float.(v < 0.0)
-      ? Error(InvalidOperationError.NegativeNat) : Ok(Bigint.of_float(v))
+      ? Error(InvalidOperationError.NegativeNat) : bigint_of_float(v)
   | (Float, Bool) => Ok(!Float.equal(v, 0.0))
   | (Float, String) => Ok(string_of_float(v))
 
@@ -209,7 +278,11 @@ let to_literal = (e: t): string =>
   | Int(i) => i |> Bigint.to_string
   | Nat(i) => i |> Bigint.to_string
   | SInt(i) => i |> string_of_int
-  | Float(f) => sprintf("%f", f)
+  /* Code reads no `inf`: the infinities go by the names of their builtins,
+     as `nan` does. A program's own variable of such a name captures it. */
+  | Float(f) when Float.equal(f, Float.infinity) => "infinity"
+  | Float(f) when Float.equal(f, Float.neg_infinity) => "neg_infinity"
+  | Float(f) => string_of_float(f)
   | Bool(b) => b |> string_of_bool
   | String(s) => "\"" ++ s ++ "\""
   };

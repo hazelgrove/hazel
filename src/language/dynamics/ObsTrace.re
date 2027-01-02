@@ -20,7 +20,7 @@ open Util;
  * balanced brackets), cleared by `clear_transient` before
  * serialization. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type event =
   | SpanOpen({
       syntax_id: Id.t,
@@ -44,7 +44,7 @@ type event =
 
 /* An in-flight observation span: pushed at SpanOpen, enriched by a
  * matching CallEnter, popped and minted at SpanClose. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type open_span = {
   syntax_id: Id.t,
   stack: CallStack.t,
@@ -52,7 +52,7 @@ type open_span = {
   app: option((CallStack.elided_value, CallStack.frame)),
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type fold = {
   probes: Sample.Map.t,
   opens: list(open_span),
@@ -72,7 +72,7 @@ let add_sample = (probes, sample: Sample.t) =>
  * `assemble` (tests, retention-mode queries). */
 let fold_step = (acc: fold, ev: event): fold =>
   switch (ev) {
-  | SpanOpen({syntax_id, stack, step}) => {
+  | SpanOpen({ syntax_id, stack, step }) => {
       ...acc,
       opens: [
         {
@@ -84,7 +84,7 @@ let fold_step = (acc: fold, ev: event): fold =>
         ...acc.opens,
       ],
     }
-  | CallEnter({frame, arg, stack}) =>
+  | CallEnter({ frame, arg, stack }) =>
     /* Attach to the open span this enter belongs to: same id, same
      * call-stack instance. Unique if present (delegation law), and
      * usually at or near the head (the entered ap's own span), so stop
@@ -109,7 +109,7 @@ let fold_step = (acc: fold, ev: event): fold =>
       ...acc,
       opens: attach(acc.opens),
     };
-  | SpanClose({syntax_id, value, env, spec, step: step_end}) =>
+  | SpanClose({ syntax_id, value, env, spec, step: step_end }) =>
     let (opened, opens) =
       switch (acc.opens) {
       | [o, ...rest] when Id.equal(o.syntax_id, syntax_id) => (o, rest)

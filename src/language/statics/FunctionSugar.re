@@ -1,130 +1,24 @@
-open Grammar;
+/* Function sugar, `let f(x) = e`, for statics: the terms are in SugaredLet, and
+   the info map is here. */
+include SugaredLet;
 
-/* Function-definition syntactic sugar for `let`-bindings.
+let sample_id = (id: Id.t, m: StaticsBase.Map.t): Id.t =>
+  switch (StaticsBase.Map.lookup_pat(id, m)) {
+  | Some({ user_term, _ }) =>
+    switch (SugaredLet.detect(user_term)) {
+    | Some((name, _, _)) => Pat.rep_id(name)
+    | None => id
+    }
+  | None => id
+  };
 
-   Hazel supports a user-facing shorthand for defining functions:
-
-       let f(x: Int, y) = x + y
-
-   is sugar for the explicit `Fun` form:
-
-       let f = fun (x: Int, y) -> x + y
-
-   An optional return-type annotation on the binder
-
-       let f(x: Int, y): Ret = x + y
-
-   desugars to an ascription on the body:
-
-       let f = fun (x: Int, y) -> (x + y : Ret)
-
-   The desugaring is handled entirely within the statics pass: the
-   surface parser produces `Let(Ap(Var(f), args), def, body)` (optionally
-   wrapped in `Asc(_, ret_ty)`), and the `Let` case of `Statics.re`
-   delegates to `rewrite` below to build an equivalent `Let(f, fun ..., body)`.
-
-   This is structurally analogous to other sugar handlers in the statics
-   pipeline:
-     - `autolabel_singleton_tuple` (in Statics.re) which lifts values into
-       singleton labeled tuples,
-     - `ModuleExp(mp, def, body)` (in Statics.re) which expands to
-       `Let(mpat_to_pat(mp), def, body)`,
-     - `Typ.desugar_sig` which expands signature types.
-
-   All of these reuse the id (and formatting secondary) of the surface
-   term for the desugared outer term by going through `Exp.unwrap`, so
-   that statics on the desugared form populates the info map under the
-   user's original ids. */
-
-/* Match an `Ap` spine headed by `Var(f)`.
-
-   For the nullary form `f()`, the parser tags the empty tuple with
-   `Id.nullary_ap_flag` so it can be distinguished from a 0-tuple
-   literal. We replace that placeholder with a real deterministic id
-   so each argument pattern is well-formed once it becomes a `Fun`
-   parameter. */
-let match_inner_binder = (pat: Pat.t): option((Pat.t, list(Pat.t))) => {
-  let rec go = (pat, args) =>
-    switch (IdTagged.term_of(pat)) {
-    | Ap(fn, arg) =>
-      let arg =
-        Id.is_nullary_ap_flag(IdTagged.ids(arg))
-          ? (Tuple([]): Pat.term)
-            |> IdTagged.fresh_deterministic(Pat.rep_id(fn))
-          : arg;
-      go(fn, [arg, ...args]);
-    /* A name annotated with the function's type, as module lowering
-       writes it for a member with a signature. */
-    | Var(_)
-    | Asc({term: Var(_), _}, _) =>
-      switch (args) {
-      | [] => None
-      | _ => Some((pat, args))
-      }
-    | _ => None
-    };
-  go(pat, []);
-};
-
-/* Detect whether a let-binder has the form `f(args)…` or
-   `f(args): Ret`, returning the function name pattern, argument
-   pattern, and optional return-type annotation. */
-let detect = (pat: Pat.t): option((Pat.t, list(Pat.t), option(Typ.t))) => {
-  let (inner_pat, ret_ty) =
-    switch (IdTagged.term_of(pat)) {
-    | Asc(inner, ret_ty) => (inner, Some(ret_ty))
-    | _ => (pat, None)
-    };
-  match_inner_binder(inner_pat)
-  |> Option.map(~f=((fn, args)) => (fn, args, ret_ty));
-};
-
-/* Build the desugared expression:
-
-       Let(f_name, Fun(args, (def : ret_ty)?, None, None), body)
-
-   The outer `Let` is produced via `Exp.unwrap` on the surface `Let`,
-   which preserves its ids and secondary (formatting) so that statics
-   on the rewrite populates the info map under the user-facing id.
-   The `Fun` and (optional) `Asc` wrappers use fresh deterministic ids
-   derived from adjacent surface ids, keeping the rewrite stable across
-   runs. */
-let rewrite =
-    (
-      ~orig_let: Exp.t,
-      ~f_name: Pat.t,
-      ~args: list(Pat.t),
-      ~ret_ty: option(Typ.t),
-      ~def: Exp.t,
-      ~body: Exp.t,
-    )
-    : Exp.t => {
-  let def_in_fun =
-    switch (ret_ty) {
-    | Some(ty) =>
-      (Asc(def, ty): Exp.term)
-      |> IdTagged.fresh_deterministic(Typ.rep_id(ty))
-    | None => def
-    };
-  let fun_exp =
-    List.fold_right(
-      args,
-      ~f=
-        (args, body) =>
-          (Fun(args, body, None, None): Exp.term)
-          |> IdTagged.fresh_deterministic(Pat.rep_id(args)),
-      ~init=def_in_fun,
-    );
-  let (_, rewrap) = Exp.unwrap(orig_let);
-  rewrap(Let(f_name, fun_exp, body));
-};
-
-/* After statics has processed the desugared `Let`, the info map is
-   missing entries for ids that only exist in the original binder
-   pattern -- the `Ap(f, args)` wrapper and the optional outer
-   `Asc(..., ret_ty)`. Populate those entries using the info already
-   computed for the function name, since both sub-trees denote the
-   same binder and share type and context with `f_name`.
+/* After statics has processed the binding, the info map is missing
+   entries for ids that only exist in the shorthand's binder pattern --
+   each `Ap` or `TypeParams` on the spine (`f(x)(y)` has an inner `f(x)` node the caret
+   can rest on) and the optional outer `Asc(..., ret_ty)`. Populate those
+   entries using the info already computed for the function name, since
+   both sub-trees denote the same binder and share type and context with
+   it. A binding written plainly needs nothing.
 
    We also copy the ana type into `ty` so that the cursor inspector
    shows the binder's type directly (e.g. `: Int -> Int`) rather than
@@ -133,41 +27,56 @@ let rewrite =
    inspector renders them with the same clean "var-like" shape
    regardless of whether the user wrote a return-type annotation. */
 let add_binder_infos =
-    (m: StaticsBase.Map.t, ~user_pat: Pat.t, ~f_name: Pat.t)
-    : StaticsBase.Map.t => {
-  let f_id = Pat.rep_id(f_name);
-  switch (StaticsBase.Map.lookup_pat(f_id, m)) {
-  | None => m
-  | Some(f_info) =>
+    (~probe_ids, ~user_pat: Pat.t, targets, m: StaticsBase.Map.t) => {
+  switch (
+    Option.bind(SugaredLet.detect(user_pat), ~f=((f_name, _, _)) =>
+      StaticsBase.Map.lookup_pat(Pat.rep_id(f_name), m)
+      |> Option.map(~f=f_info => (f_name, f_info))
+    )
+  ) {
+  | None => (targets, m)
+  | Some((f_name, f_info)) =>
+    let f_id = Pat.rep_id(f_name);
     let binder_info: Info.pat = {
       ...f_info,
       cls: Cls.Pat(ApFunc),
       ty: f_info.ana,
-      elab_syn_ty: f_info.ana,
       syn_ty: f_info.ana,
     };
-    let add_for = (pat, m) =>
-      StaticsBase.Map.add_info(
-        IdTagged.ids(pat),
-        Info.InfoPat({
-          ...binder_info,
-          user_term: pat,
-          elab_term: pat,
-        }),
-        m,
-      );
-    /* Every Ap on the spine is part of the binder: `f(x)(y)` has an
-       inner `f(x)` node the caret can rest on. */
-    let rec add_spine = (pat, m) =>
+    /* A probe can be placed on a whole written header or any prefix.
+       Record the function's name (which evaluation binds and samples) in
+       probe_targets, in the same walk as the missing pattern info. */
+    let add_for = (pat, (targets, m)) => {
+      let id = Pat.rep_id(pat);
+      let probe_targets =
+        SubexpProbeTargets.add_self(
+          ~is_probed=Id.Map.mem(probe_ids, id),
+          ~captures=() => Pat.bindings(f_name),
+          f_id,
+          targets,
+        );
+      let m =
+        StaticsBase.Map.add_info(
+          IdTagged.ids(pat),
+          Info.InfoPat({
+            ...binder_info,
+            user_term: pat,
+            elab_term: pat,
+            probe_targets,
+          }),
+          m,
+        );
+      (probe_targets, m);
+    };
+    let rec add_spine = (pat: Pat.t) =>
       switch (IdTagged.term_of(pat)) {
-      | Ap(fn, _) => add_spine(fn, add_for(pat, m))
-      | _ => m
+      | TypeParams(fn, _)
+      | Ap(fn, _) => add_for(pat, add_spine(fn))
+      | _ => (targets, m)
       };
     switch (IdTagged.term_of(user_pat)) {
-    | Asc(inner, _) =>
-      let m = add_for(user_pat, m);
-      add_spine(inner, m);
-    | _ => add_spine(user_pat, m)
+    | Asc(inner, _) => add_for(user_pat, add_spine(inner))
+    | _ => add_spine(user_pat)
     };
   };
 };

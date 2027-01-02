@@ -45,10 +45,7 @@ let rep_tips = (tiles: tile_data) => {
 let min_col = (~first: Point.t, ~last: Point.t, ~rows: Rows.t): int =>
   min(
     first.col,
-    Rows.min_content_start(
-      ListUtil.range(~lo=first.row, last.row + 1),
-      rows,
-    ),
+    Rows.min_content_start(List.range(first.row, last.row + 1), rows),
   );
 
 /* Truncate a term extent's right edge at a completion clip point
@@ -56,7 +53,8 @@ let min_col = (~first: Point.t, ~last: Point.t, ~rows: Rows.t): int =>
 let apply_clip = (clip: option(Point.t), r: Point.t): Point.t =>
   switch (clip) {
   | Some(c) when Point.compare(c, r) < 0 => c
-  | _ => r
+  | Some(_)
+  | None => r
   };
 
 let m_horizontal = (~hx, ~first: Point.t, ~last: Point.t): path => [
@@ -84,35 +82,50 @@ let r_horizontal = (~hx: float, ~first: Point.t, ~last: Point.t): path => [
 
 /* This draws a C-shaped path with chamfered corners opening to the right.
  * The corners have radius `hx`, and the C is intended to be drawn starting
- * at the point `first`, with the initial (top) stroke of the the C going
- * towards the left, then down, then right. If the C would have no bottom
- * edge, that is, when the last point aligns with min_col, the C ends one
- * line early. */
+ * at the point `first` (at row offset `vf_delta`: 0 for the top edge of
+ * `first`'s row, 1 for the bottom), with the initial (top) stroke of the C
+ * going towards the left, then down, then right. If the C would have no
+ * bottom edge, that is, when the last point aligns with `min_col`, the C
+ * ends one line early. When that leaves no vertical drop (starting at row
+ * offset 1 with `last` on the next row at `min_col`), only the horizontal
+ * stroke is drawn—or nothing if `first` is already at `min_col`. */
 let base_path =
-    (~hx: float, ~min_col: int, ~first: Point.t, ~last: Point.t): path => {
+    (
+      ~vf_delta: int,
+      ~hx: float,
+      ~min_col: int,
+      ~first: Point.t,
+      ~last: Point.t,
+    )
+    : path => {
   let v_delta = last.col == min_col ? 0 : 1;
-  [
-    h(~x=min_col - first.col),
-    hook(hx, -1, 1),
-    v(~y=last.row - first.row + v_delta) |> cmdfudge(~y=-. hx /. 2.),
-    hook(hx, 1, 1),
-    h(~x=last.col - first.col),
-  ];
+  if (last.row - first.row + v_delta <= vf_delta) {
+    first.col == min_col ? [] : [h(~x=min_col - first.col)];
+  } else {
+    [
+      h(~x=min_col - first.col),
+      hook(hx, -1, 1),
+      v(~y=last.row - first.row + v_delta) |> cmdfudge(~y=-. hx /. 2.),
+      hook(hx, 1, 1),
+      h(~x=last.col - first.col),
+    ];
+  };
 };
 
 /* This draws a C-shaped path without edge hooks */
 let m_vertical =
-    (~hx: float, ~min_col: int, ~first: Point.t, ~last: Point.t): path => [
-  m(~x=0, ~y=1) |> cmdfudge(~x=hx),
-  ...base_path(~hx, ~min_col, ~first, ~last),
-];
+    (~hx: float, ~min_col: int, ~first: Point.t, ~last: Point.t): path =>
+  switch (base_path(~vf_delta=1, ~hx, ~min_col, ~first, ~last)) {
+  | [] => []
+  | path => [m(~x=0, ~y=1) |> cmdfudge(~x=hx), ...path]
+  };
 
 /* This draws a C-shaped path with a hook on the right */
 let r_vertical =
     (~hx: float, ~min_col: int, ~first: Point.t, ~last: Point.t): path =>
   [
     m(~x=0, ~y=1) |> cmdfudge(~x=hx),
-    ...base_path(~hx, ~min_col, ~first, ~last),
+    ...base_path(~vf_delta=1, ~hx, ~min_col, ~first, ~last),
   ]
   @ [hook(hx, 1, -1)];
 
@@ -121,26 +134,21 @@ let l_vertical =
     (~flip: bool, ~hx: float, ~min_col: int, ~first: Point.t, ~last: Point.t)
     : path => {
   let vf_delta = first.col == min_col ? 0 : 1;
-  let edge_case =
-    last.row - first.row == 1 && last.col == min_col && first.col != min_col;
   [
     m(~x=0, ~y=vf_delta)
     |> cmdfudge(~y=float_of_int(vf_delta) *. (-. hx) /. 2.),
-    hook(hx, flip ? vf_delta : - vf_delta, vf_delta) /* hacky; don't draw if vf_delta==0 */
-  ]
-  @ (
-    edge_case
-      ? [h(~x=min_col - first.col)]
-      : base_path(~hx, ~min_col, ~first, ~last)
-  );
+    hook(hx, flip ? vf_delta : - vf_delta, vf_delta), /* hacky; don't draw if vf_delta==0 */
+    ...base_path(~vf_delta, ~hx, ~min_col, ~first, ~last),
+  ];
 };
 
 /* This draws the inner lines between shards; that is, lines other than
  * those that have one end not touching a shard. These are drawn by considering
  * the shards divided into lists representing rows. Pairs of shards in the same list,
- * and hence onthe same row, get a horizontal line between them (`m_horizontal`).
- * Pairs of shards that span two lists, and hence rows, get C-shaped vertical paths
- * between them (`m_vertical`))  */
+ * and hence on the same row, get a horizontal line between them (`m_horizontal`).
+ * Pairs of shards that span two lists, and hence rows, get paths between them
+ * (`m_vertical`), omitting any empty path (touching shards on consecutive rows
+ * that both sit at `min_col`). */
 let inner_lines =
     (~shard_rows: list(Shards.t), ~hx: float, ~min_col: int)
     : list(positioned_path) => {
@@ -164,7 +172,10 @@ let inner_lines =
          let first = snd(List.hd_exn(l)).origin;
          let last = snd(List.hd_exn(r)).origin;
          if (last.row > first.row) {
-           Some((first, m_vertical(~first, ~last, ~min_col, ~hx)));
+           switch (m_vertical(~first, ~last, ~min_col, ~hx)) {
+           | [] => None
+           | path => Some((first, path))
+           };
          } else {
            None;
          };
@@ -215,12 +226,12 @@ let paths =
     : list(Node.t) =>
   switch (tiles) {
   | [] => []
-  | [(id, {out: mold_out, _}, _), ..._] =>
+  | [(id, { out: mold_out, _ }, _), ..._] =>
     let sort = refine_sort(id, mold_out);
     let shards = shards_of_tiles(tiles);
     assert(shards != []);
     let path_cls = ["child-line", Sort.class_of(sort)] @ line_clss;
-    let hx = Stdlib.abs_float(ShardDec.offset_of(fst(rep_tips(tiles))));
+    let hx = Float.abs(ShardDec.offset_of(fst(rep_tips(tiles))));
     let min_col = min_col(~first, ~last, ~rows);
     let shard_rows = Shards.split_by_row(shards);
     List.concat([
@@ -232,7 +243,7 @@ let paths =
         ~last=snd(List.hd_exn(shards)).origin,
       )
       |> Option.to_list,
-      r_path(~hx, ~min_col, ~first=snd(ListUtil.last(shards)).last, ~last)
+      r_path(~hx, ~min_col, ~first=snd(List.last_exn(shards)).last, ~last)
       |> Option.to_list,
       inner_lines(~hx, ~min_col, ~shard_rows),
     ])
@@ -291,6 +302,51 @@ let term =
   shards(~refine_sort, ~attr?, ~font_metrics, ~base_clss, tiles)
   @ paths(~refine_sort, tiles, line_clss, font_metrics, rows, range);
 
+/* A projection whose dot and label sit on one row is drawn as one postfix
+   shard (concave left, convex right) spanning from the dot through the end of
+   the label, rather than an infix dot beside an operand label. */
+let projection_postfix =
+    (
+      ~term_data: TermData.t,
+      ~measured: Measured.t,
+      id: Id.t,
+      dot_mold: Mold.t,
+      dot_shards: Shards.t,
+    )
+    : option(tile_data) =>
+  switch (dot_shards, TermData.extreme_measures(id, term_data, measured)) {
+  | ([(0, dot_m)], Some((_, term_r)))
+      when dot_m.origin.row == term_r.row && dot_m.last.col <= term_r.col =>
+    let postfix_mold: Mold.t = {
+      ...dot_mold,
+      nibs: (
+        fst(dot_mold.nibs),
+        {
+          ...snd(dot_mold.nibs),
+          shape: Convex,
+        },
+      ),
+    };
+    Some([
+      (
+        id,
+        postfix_mold,
+        [
+          (
+            0,
+            {
+              origin: dot_m.origin,
+              last: term_r,
+            },
+          ),
+        ],
+      ),
+    ]);
+  | ([], _)
+  | ([_], _)
+  | ([_, _, ..._], _) => None
+  };
+
 let tiles_data =
     (
       ~term_data: TermData.t,
@@ -300,14 +356,41 @@ let tiles_data =
     ) => {
   let msg = "Arms.tiles_data";
   let id = Language.Any.rep_id(Id.Map.find_exn(terms, tile.id));
+  let any_term = Id.Map.find_exn(terms, id);
   let of_tile = (id: Id.t) => {
     open OptUtil.Syntax;
     let+ tile = TermData.root_tile(id, term_data);
     (id, Tile.mold(tile), Measured.find_shards(~msg, tile, measured));
   };
-  Id.Map.find_exn(terms, id)
-  |> Language.Any.ids
-  |> List.filter_map(~f=of_tile);
+  let is_projection =
+    switch (any_term) {
+    | Language.Grammar.Exp({ term: Dot(_, _), _ })
+    | Typ({ term: ProdProjection(_) | Path(Select(_)), _ }) => true
+    | Exp(_)
+    | Pat(_)
+    | Typ(_)
+    | TPat(_)
+    | Rul(_)
+    | Drv(_)
+    | Mod(_)
+    | Sig(_)
+    | Hyp(_)
+    | MPat(_)
+    | Label(_)
+    | Any () => false
+    };
+  let default = () =>
+    any_term |> Language.Any.form_ids |> List.filter_map(~f=of_tile);
+  switch (is_projection ? of_tile(id) : None) {
+  | Some((id, dot_mold, dot_shards)) =>
+    switch (
+      projection_postfix(~term_data, ~measured, id, dot_mold, dot_shards)
+    ) {
+    | Some(merged) => merged
+    | None => default()
+    }
+  | None => default()
+  };
 };
 
 let term =
@@ -327,29 +410,29 @@ let term =
 
   /* Module decoration: semicolons render as lone shards (no arms),
      curly braces render as a pair (arms between braces, excluding semicolons) */
-  let is_module =
-    switch (any_term) {
-    | Exp({term: Module(_), _}) => true
-    | Typ({term: Sig(_), _}) => true
-    | _ => false
-    };
+  let is_module_or_sig = Language.Any.is_module_or_sig(any_term);
   let is_semi = Tile.is_semi(tile);
   let is_not_semi_tile = ((tid, _, _)) =>
-    switch (TermData.root_tile(tid, term_data)) {
-    | Some(t) => !Tile.is_semi(t)
-    | None => true
-    };
+    Option.for_all(TermData.root_tile(tid, term_data), ~f=t =>
+      !Tile.is_semi(t)
+    );
 
-  if (is_module && is_semi) {
-    let msg = "Arms.term";
-    switch (TermData.root_tile(tile.id, term_data)) {
-    | Some(t) =>
+  if (is_module_or_sig && is_semi) {
+    let measured_root = {
+      open OptUtil.Syntax;
+      let* t = TermData.root_tile(tile.id, term_data);
+      /* not measured, e.g. inside a fold */
+      let+ shards = Id.Map.find(measured.tiles, t.id);
+      (t, shards);
+    };
+    switch (measured_root) {
+    | Some((t, tile_shards)) =>
       shards(
         ~refine_sort,
         ~attr?,
         ~font_metrics,
         ~base_clss=None,
-        [(tile.id, Tile.mold(t), Measured.find_shards(~msg, t, measured))],
+        [(tile.id, Tile.mold(t), tile_shards)],
       )
     | None => []
     };
@@ -358,7 +441,8 @@ let term =
     | Some((l, r)) =>
       let r = apply_clip(clip_right, r);
       let tiles = tiles_data(~term_data, ~terms, ~measured, tile);
-      let tiles = is_module ? List.filter(~f=is_not_semi_tile, tiles) : tiles;
+      let tiles =
+        is_module_or_sig ? List.filter(~f=is_not_semi_tile, tiles) : tiles;
       term(
         ~refine_sort,
         ~font_metrics,
@@ -367,7 +451,7 @@ let term =
         (l, r),
         ~attr?,
       );
-    | _ => []
+    | None => []
     };
   };
 };
@@ -417,7 +501,7 @@ let completion_clip =
   if (Tile.is_complete(t)) {
     None;
   } else {
-    switch (ListUtil.last_opt(Tile.right_missing_shards(t))) {
+    switch (List.last(Tile.right_missing_shards(t))) {
     | None => None
     | Some(sh) =>
       let i = Tile.r_shard(sh);
@@ -486,7 +570,7 @@ let simple_arm =
       (first, last): (Point.t, Point.t),
     )
     : list(Node.t) => {
-  let hx = Stdlib.abs_float(ShardDec.offset_of(Some(Left))); // always left-convex
+  let hx = Float.abs(ShardDec.offset_of(Some(Left))); // always left-convex
   let min_col = min_col(~first, ~last, ~rows);
   switch (l_path(~flip=true, ~hx, ~min_col, ~first, ~last)) {
   | Some((orig, path)) => [
@@ -499,7 +583,9 @@ let simple_arm =
 open Util.WebUtil;
 
 module Errors = {
-  let of_id =
+  /* The nodes drawn for one error/warning id; empty if the id has no
+   * on-screen measurements (e.g. inside a fold). */
+  let nodes_of_id =
       (
         ~refine_sort: (Id.t, Sort.t) => Sort.t=(_, sort) => sort,
         ~is_warning=false,
@@ -509,35 +595,40 @@ module Errors = {
         ~completion: Lazy.t(CanonicalCompletion.completion_result),
         id: Id.t,
       ) =>
-    div_c(
-      is_warning ? "warnings-piece" : "errors-piece",
-      switch (Id.Map.find(syntax.projectors, id)) {
-      | Some(p) =>
-        /* Special case for projectors as they are not in tile map */
-        switch (Id.Map.find(syntax.measured.projectors, id)) {
-        | Some(measurement) => [
-            ShardDec.simple(
-              {
-                font_metrics,
-                tips: p |> ProjectorCore.shapes |> ShardDec.tips_of_shapes,
-                measurement,
-              },
-              [is_warning ? "warning" : "error"],
-            ),
-          ]
-        | None =>
-          /* This is caused by the statics overloading for exercise mode. The overriding
-           * Exercise mode statics maps are calculated based on splicing together multiple
-           * editors, but error_ids are extracted generically from the statics map, so
-           * there may be error holes that don't occur in the editor being rendered */
-          []
-        }
+    switch (Id.Map.find(syntax.projectors, id)) {
+    | Some(p) =>
+      /* Special case for projectors as they are not in tile map */
+      switch (Id.Map.find(syntax.measured.projectors, id)) {
+      | Some(measurement) => [
+          ShardDec.simple(
+            {
+              font_metrics,
+              tips: p |> ProjectorCore.shapes |> ShardDec.tips_of_shapes,
+              measurement,
+            },
+            [is_warning ? "warning" : "error"],
+          ),
+        ]
       | None =>
-        switch (TermData.root_tile(id, syntax.term_data)) {
-        /* Simplified style: bare term arm (like indication) in the
-         * error/warning color, over a strokeless term-shaped backing (the
-         * red/orange analog of the probe refractor backing). */
-        | Some(t) when simple_indication =>
+        /* This is caused by the statics overloading for exercise mode. The overriding
+         * Exercise mode statics maps are calculated based on splicing together multiple
+         * editors, but error_ids are extracted generically from the statics map, so
+         * there may be error holes that don't occur in the editor being rendered */
+        []
+      }
+    | None =>
+      switch (TermData.root_tile(id, syntax.term_data)) {
+      /* Simplified style: bare term arm (like indication) in the
+       * error/warning color, over a strokeless term-shaped backing (the
+       * red/orange analog of the probe refractor backing). */
+      | Some(t) when simple_indication =>
+        switch (term_range(~syntax, Piece.Tile(t))) {
+        /* Not measured, e.g. inside a fold (or an exercise-mode editor that
+         * doesn't contain the term). Checking the term's two end points is
+         * enough for the backing below too: a term's segment is either
+         * entirely measured or entirely inside a fold. */
+        | None => []
+        | Some(range) =>
           let backing =
             switch (TermData.segment(id, syntax.term_data)) {
             | Some(seg) =>
@@ -551,29 +642,24 @@ module Errors = {
               )
             | None => []
             };
-          let arm =
-            switch (term_range(~syntax, Piece.Tile(t))) {
-            | Some(range) =>
-              simple_arm(
-                ~font_metrics,
-                ~rows=syntax.measured.rows,
-                ~path_cls=[
-                  "child-line",
-                  "simple",
-                  is_warning ? "warning" : "error",
-                ],
-                range,
-              )
-            | None => []
-            };
-          backing @ arm;
-        | Some(t) =>
-          let clip_right = completion_clip(~syntax, ~completion, t);
-          term(~refine_sort, ~syntax, ~font_metrics, ~clip_right, t);
-        | None => []
+          backing
+          @ simple_arm(
+              ~font_metrics,
+              ~rows=syntax.measured.rows,
+              ~path_cls=[
+                "child-line",
+                "simple",
+                is_warning ? "warning" : "error",
+              ],
+              range,
+            );
         }
-      },
-    );
+      | Some(t) =>
+        let clip_right = completion_clip(~syntax, ~completion, t);
+        term(~refine_sort, ~syntax, ~font_metrics, ~clip_right, t);
+      | None => []
+      }
+    };
 
   let of_ids =
       (
@@ -587,17 +673,19 @@ module Errors = {
       ) =>
     div_c(
       is_warning ? "warnings" : "errors",
-      List.map(
-        ~f=
-          of_id(
+      List.map(error_ids, ~f=id =>
+        div_c(
+          is_warning ? "warnings-piece" : "errors-piece",
+          nodes_of_id(
             ~refine_sort,
             ~is_warning,
             ~simple_indication,
             ~font_metrics,
             ~syntax,
             ~completion,
+            id,
           ),
-        error_ids,
+        )
       ),
     );
 };
@@ -651,14 +739,17 @@ module Indicated = {
         z: Zipper.t,
       )
       : list(Node.t) =>
-    switch (Indicated.for_decoration(z)) {
-    | _ when z.selection.content != [] => []
-    | Some({piece: Tile(t) as p, _}) =>
-      let clip_right = completion_clip(~syntax, ~completion, t);
-      of_piece(~refine_sort, ~font_metrics, ~syntax, ~clip_right, p);
-    | Some({piece: p, _}) =>
-      of_piece(~refine_sort, ~font_metrics, ~syntax, p)
-    | _ => []
+    if (z.selection.content != []) {
+      [];
+    } else {
+      switch (Indicated.for_decoration(z)) {
+      | Some({ piece: Tile(t) as p, _ }) =>
+        let clip_right = completion_clip(~syntax, ~completion, t);
+        of_piece(~refine_sort, ~font_metrics, ~syntax, ~clip_right, p);
+      | Some({ piece: p, _ }) =>
+        of_piece(~refine_sort, ~font_metrics, ~syntax, p)
+      | None => []
+      };
     };
 
   /* Simplified indication: just the bare term arm (no shard backing), in the
@@ -671,26 +762,32 @@ module Indicated = {
         z: Zipper.t,
       )
       : list(Node.t) =>
-    switch (Indicated.for_decoration(z)) {
-    | _ when z.selection.content != [] => []
-    | Some({piece: p, _}) when !Piece.is_infix_delimiter_op_prefix(p) =>
-      let rep_id =
-        Language.Any.rep_id(Id.Map.find_exn(syntax.terms, Piece.id(p)));
-      switch (
-        term_range(~syntax, p),
-        TermData.root_piece(rep_id, syntax.term_data),
-      ) {
-      | (Some(range), Some(root)) =>
-        let sort = refine_sort(rep_id, Piece.sort(root) |> fst);
-        simple_arm(
-          ~font_metrics,
-          ~rows=syntax.measured.rows,
-          ~path_cls=["child-line", Sort.class_of(sort)],
-          range,
-        );
-      | _ => []
+    if (z.selection.content != []) {
+      [];
+    } else {
+      switch (Indicated.for_decoration(z)) {
+      | Some({ piece: p, _ }) when !Piece.is_infix_delimiter_op_prefix(p) =>
+        let rep_id =
+          Language.Any.rep_id(Id.Map.find_exn(syntax.terms, Piece.id(p)));
+        switch (
+          term_range(~syntax, p),
+          TermData.root_piece(rep_id, syntax.term_data),
+        ) {
+        | (Some(range), Some(root)) =>
+          let sort = refine_sort(rep_id, Piece.sort(root) |> fst);
+          simple_arm(
+            ~font_metrics,
+            ~rows=syntax.measured.rows,
+            ~path_cls=["child-line", Sort.class_of(sort)],
+            range,
+          );
+        | (Some(_), None)
+        | (None, Some(_))
+        | (None, None) => []
+        };
+      | Some(_)
+      | None => []
       };
-    | _ => []
     };
 
   let term =
@@ -709,8 +806,7 @@ module Indicated = {
         ? "indication-refractored" : "indication";
     let kind_cls =
       refractor_kind
-      |> Option.map(~f=ProjectorCore.Kind.name)
-      |> Option.value(~default="");
+      |> Option.value_map(~default="", ~f=ProjectorCore.Kind.name);
     let cls =
       String.equal(kind_cls, "") ? base_cls : base_cls ++ " " ++ kind_cls;
     /* Simplified style suppresses the shard hexagons: regular terms get just
@@ -746,7 +842,9 @@ module Refractors = {
           switch (t.root_piece) {
           | Tile(rt) =>
             apply_clip(completion_clip(~syntax, ~completion, rt), last)
-          | _ => last
+          | Grout(_)
+          | Projector(_)
+          | Secondary(_) => last
           };
         let range = (first, last);
         let sort = Piece.sort(t.root_piece) |> fst;
@@ -761,7 +859,7 @@ module Refractors = {
           ],
           range,
         );
-      | _ => []
+      | None => []
       }
     | None => []
     };

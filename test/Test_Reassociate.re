@@ -51,7 +51,7 @@ let deep_reassociate_tests = [
       let count_complete_lets = (z: Zipper.t) => {
         let seg = Zipper.zip(z);
         let lets = Test_Editing.find_tiles_by_label(["let", "=", "in"], seg);
-        List.length(List.filter(~f=Tile.is_complete, lets));
+        List.count(lets, ~f=Tile.is_complete);
       };
       let z1 =
         Test_Editing.string_to_ltr_actions("let ")
@@ -95,7 +95,7 @@ let deep_reassociate_tests = [
       let count_complete_lets = (z: Zipper.t) => {
         let seg = Zipper.zip(z);
         let lets = Test_Editing.find_tiles_by_label(["let", "=", "in"], seg);
-        List.length(List.filter(~f=Tile.is_complete, lets));
+        List.count(lets, ~f=Tile.is_complete);
       };
       let z1 =
         Test_Editing.string_to_ltr_actions(" let b = ")
@@ -134,7 +134,7 @@ let deep_reassociate_tests = [
       let count_complete_lets = (z: Zipper.t) => {
         let seg = Zipper.zip(z);
         let lets = Test_Editing.find_tiles_by_label(["let", "=", "in"], seg);
-        List.length(List.filter(~f=Tile.is_complete, lets));
+        List.count(lets, ~f=Tile.is_complete);
       };
       let z1 =
         Test_Editing.perform(
@@ -179,7 +179,7 @@ let deep_reassociate_tests = [
       let count_complete_lets = (z: Zipper.t) => {
         let seg = Zipper.zip(z);
         let lets = Test_Editing.find_tiles_by_label(["let", "=", "in"], seg);
-        List.length(List.filter(~f=Tile.is_complete, lets));
+        List.count(lets, ~f=Tile.is_complete);
       };
       let z1 =
         Test_Editing.string_to_ltr_actions("let c = ")
@@ -250,7 +250,7 @@ let deep_reassociate_tests = [
         let seg = Zipper.zip(z);
         let ifs =
           Test_Editing.find_tiles_by_label(["if", "then", "else"], seg);
-        List.length(List.filter(~f=Tile.is_complete, ifs));
+        List.count(ifs, ~f=Tile.is_complete);
       };
       let z1 =
         Test_Editing.string_to_ltr_actions("if ")
@@ -290,7 +290,7 @@ let deep_reassociate_tests = [
       let count_complete_funs = (z: Zipper.t) => {
         let seg = Zipper.zip(z);
         let funs = Test_Editing.find_tiles_by_label(["fun", "->"], seg);
-        List.length(List.filter(~f=Tile.is_complete, funs));
+        List.count(funs, ~f=Tile.is_complete);
       };
       let z1 =
         Test_Editing.string_to_ltr_actions("fun ")
@@ -325,7 +325,7 @@ let deep_reassociate_tests = [
       let count_complete_parens = (z: Zipper.t) => {
         let seg = Zipper.zip(z);
         let ps = Test_Editing.find_tiles_by_label(["(", ")"], seg);
-        List.length(List.filter(~f=Tile.is_complete, ps));
+        List.count(ps, ~f=Tile.is_complete);
       };
       if (count_complete_parens(z1) < 2) {
         Alcotest.fail(
@@ -363,7 +363,7 @@ let deep_reassociate_tests = [
         let seg = Zipper.zip(z);
         let ifs =
           Test_Editing.find_tiles_by_label(["if", "then", "else"], seg);
-        List.length(List.filter(~f=Tile.is_complete, ifs));
+        List.count(ifs, ~f=Tile.is_complete);
       };
       let z1 =
         Test_Editing.string_to_ltr_actions("let x = ")
@@ -380,7 +380,7 @@ let deep_reassociate_tests = [
       let count_complete_lets = (z: Zipper.t) => {
         let seg = Zipper.zip(z);
         let lets = Test_Editing.find_tiles_by_label(["let", "=", "in"], seg);
-        List.length(List.filter(~f=Tile.is_complete, lets));
+        List.count(lets, ~f=Tile.is_complete);
       };
       if (count_complete_lets(z2) != 1) {
         Alcotest.fail(
@@ -866,11 +866,8 @@ let wrap_reassociate_tests = [
   ),
 ];
 
-/* Regression tests for three cross-scope reassociation failures that were a
-   regression from the 2026-03-22 "ordered requests" rewrite: all three left a
-   delimiter form incomplete OUTSIDE the caret-local cone, so the request-driven
-   path generated no request and reassociation was a no-op. Fixed by the
-   guarded spine-flattening fallback in Reassociate.go. */
+/* Edits after which a delimiter's partner is in another form's child, so that
+   what is around the caret cannot put the two together. */
 
 let complete_count = (label, z: Zipper.t): int =>
   Test_Editing.find_tiles_by_label(label, Zipper.zip(z))
@@ -892,6 +889,9 @@ let cut_and_paste = (z: Zipper.t): Zipper.t => {
     [Paste(sel_text)],
   );
 };
+
+let perform_all =
+  Test_Editing.perform(~settings=deep_reassociate_settings, Zipper.init());
 
 let reassociate_regression_tests = [
   /* Typing `(Foo(5` then inserting a closing `)` before the existing one
@@ -1052,6 +1052,48 @@ in
    * `in` is typed just before existing content instead of at the document
    * end (space-separated so the keyword doesn't merge with it). Exercises
    * the accept-path regrout where no new grout is needed. */
+  /* While something else is unfinished, here a `[`, the text is not read whole, and
+     the delimiters that are typed still find their forms. */
+  test_case("Second let and its in, after an open bracket", `Quick, () =>
+    check(
+      int,
+      "lets",
+      2,
+      complete_count(
+        ["let", "=", "in"],
+        perform_all(
+          Test_Editing.mk("[let a = ¦1 in a")
+          @ Test_Editing.string_to_ltr_actions("let b = ")
+          @ [Move(End)]
+          @ Test_Editing.string_to_ltr_actions(" in c"),
+        ),
+      ),
+    )
+  ),
+  test_case(
+    "Second pair of brackets, after an open bracket",
+    `Quick,
+    () => {
+      let z =
+        perform_all(
+          Test_Editing.mk("[(¦a)") @ [Insert("("), Move(End), Insert(")")],
+        );
+      check(int, "pairs", 2, complete_count(["(", ")"], z));
+    },
+  ),
+  test_case(
+    "Second let, its in uncommented, after an open bracket",
+    `Quick,
+    () => {
+      let z =
+        perform_all(
+          Test_Editing.mk("[let a = ¦1 in a\n# in c#")
+          @ Test_Editing.string_to_ltr_actions("let b = ")
+          @ [Move(End), ToggleLineComment],
+        );
+      check(int, "lets", 2, complete_count(["let", "=", "in"], z));
+    },
+  ),
   test_case(
     "Second in before outer body reassociates without crash",
     `Quick,

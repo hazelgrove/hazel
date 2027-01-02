@@ -1,11 +1,10 @@
 /* Run f and return how long it took (wall-clock via performance.now) alongside
    its result. */
-let timed: 'a. (unit => 'a) => (Core.Time_ns.Span.t, 'a) =
-  f => {
-    let t0 = JsUtil.precise_timestamp();
-    let x = f();
-    (Core.Time_ns.Span.of_ms(JsUtil.precise_timestamp() -. t0), x);
-  };
+let timed: 'a. (unit => 'a) => (Core.Time_ns.Span.t, 'a) = f => {
+  let t0 = JsUtil.precise_timestamp();
+  let x = f();
+  (Core.Time_ns.Span.of_ms(JsUtil.precise_timestamp() -. t0), x);
+};
 
 /* A duration for types that derive their converters. Core gives Time_ns.Span a
    pp and sexp converters but no yojson ones, so naming it here is what lets a

@@ -34,12 +34,50 @@ module Model = {
 
   let equal = phys_equal;
 
-  let load = () => {model: Logged.Model.load()};
+  let load = () => { model: Logged.Model.load() };
 };
 
 module Update = {
   [@deriving (sexp, yojson)]
   type t = Logged.Update.t;
+
+  let map_page =
+      (f: Page.Model.t => Page.Model.t, state: Model.state): Model.state => {
+    ...state,
+    current: {
+      ...state.current,
+      current: f(state.current.current),
+    },
+  };
+
+  let keep_environment =
+      (~live_rows=?, ~from: Model.state, state: Model.state): Model.state =>
+    map_page(
+      Page.Model.keep_environment(~live_rows?, ~from=from.current.current),
+      state,
+    );
+
+  /* The crash screen hears no key releases, and drops the SetMetaDown that a
+     window blur sends, so nothing counts as held on leaving it. */
+  let release_modifier: Model.state => Model.state =
+    map_page(page =>
+      Page.Model.with_live(
+        {
+          ...page.globals.live,
+          meta_down: false,
+        },
+        page,
+      )
+    );
+
+  /* The error screen drops page actions, including worker replies that
+     have already retired their requests. On either way back, let pending
+     cells ask again even if the program itself has not changed. */
+  let leave_error_screen = () => {
+    WorkerClient.cancel();
+    clear_last_exception();
+    clear_current_exception();
+  };
 
   let update =
       (
@@ -52,9 +90,8 @@ module Update = {
       : Updated.t(Model.t) =>
     switch (action) {
     | Globals(ClearException) =>
-      clear_last_exception();
-      clear_current_exception();
-      model |> Updated.return_quiet;
+      leave_error_screen();
+      Model.{ model: release_modifier(model.model) } |> Updated.return_quiet;
     | Globals(RethrowException) =>
       switch (last_exception^) {
       | None => model |> Updated.return_quiet
@@ -63,9 +100,16 @@ module Update = {
     | Globals(RestoreLastKnownGood) =>
       switch (last_known_good^) {
       | Some(good_model) =>
-        clear_last_exception();
-        clear_current_exception();
-        Model.{model: good_model} |> Updated.return_quiet;
+        leave_error_screen();
+        /* Not the live culling range: scrolling to a probe whose view
+           crashes would bring it straight back. The snapshot's range is the
+           one that drew. */
+        Model.{
+          model:
+            keep_environment(~live_rows=false, ~from=model.model, good_model)
+            |> release_modifier,
+        }
+        |> Updated.return_quiet;
       | None =>
         /* No known-good state (e.g. first render crashed).
            Redirect to #debug so the user can reset. */
@@ -95,7 +139,7 @@ module Update = {
       | Haz3lcore.Action.Failure.Exception(t) =>
         printf(
           "ERROR: Action.Failure: %s\n",
-          t |> Haz3lcore.Action.Failure.show,
+          t |> Haz3lcore.Action.Failure.message,
         );
         model |> Updated.return_quiet;
       | Updated.InvalidAction =>
@@ -130,7 +174,7 @@ module Update = {
       let msg = Exn.to_string(exn);
       print_endline("CrashHandling: Caught exception in calculate: " ++ msg);
       set_current_exception(Calculate(msg));
-      previous_model;
+      { model: keep_environment(~from=model.model, previous_model.model) };
     };
 };
 
@@ -192,7 +236,7 @@ module View = {
                               "hsod-button",
                               "hsod-button-primary",
                             ]),
-                            Attr.on_click(_ => inject_backtrack),
+                            Attr.on_click_js_of_ocaml(_ => inject_backtrack),
                           ],
                           [Node.text("Revert to previous state")],
                         ),
@@ -200,7 +244,7 @@ module View = {
                           ~attrs=[
                             Attr.create("type", "button"),
                             Attr.class_("hsod-button"),
-                            Attr.on_click(_ => inject_rethrow),
+                            Attr.on_click_js_of_ocaml(_ => inject_rethrow),
                           ],
                           [Node.text("Rethrow exception")],
                         ),
@@ -214,6 +258,14 @@ module View = {
         ),
       ],
     );
+
+  /* Not on the crash screen: it shows no code, so the page would ask to forget
+     its rows, and as Update.update drops that, ask again at each frame. */
+  let follow_rows = (model: Model.t): option(Update.t) =>
+    switch (current_exception^) {
+    | Some(_) => None
+    | None => Page.View.follow_rows(model.model.current.current)
+    };
 
   let view =
       (~get_log_and, ~inject: Update.t => Ui_effect.t(unit), model: Model.t) =>
