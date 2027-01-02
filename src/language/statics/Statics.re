@@ -1860,18 +1860,7 @@ and uexp_to_info_map_core =
       let* (def_info, def_elab, m_def) =
         fn_shaped && Lazy.force(may_be_final)
           ? Some(Lazy.force(probe)) : None;
-      /* Both ctxs are entries consed onto ctx's, so this stops there. */
-      let rec same = (es: list(Ctx.entry), es': list(Ctx.entry)) =>
-        phys_equal(es, es')
-        || (
-          switch (es, es') {
-          | ([e, ...es], [e', ...es']) =>
-            Poly.equal(e, e') && same(es, es')
-          | ([], _)
-          | (_, []) => false
-          }
-        );
-      let same_binders = lazy(same(onto.entries, probe_ctx.entries));
+      let same_binders = lazy(Ctx.same_entries(onto, probe_ctx));
       let mentions_binders =
         CoCtx.has_any(def_info.co_ctx, Pat.bound_vars(p))
         || Lazy.force(names_binders);
