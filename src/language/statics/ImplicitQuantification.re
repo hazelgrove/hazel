@@ -1252,7 +1252,7 @@ let leave_out_poly =
       let changes_scope =
         Typ.knows_a_module(body)
         && {
-          let used = Typ.free_vars(body);
+          let used = TypWalk.free_type_vars(body);
           let inferred = Typ.free_vars(~types_only=true, body);
           List.exists(names, ~f=x =>
             List.mem(used, x, ~equal=TyVar.equal)
