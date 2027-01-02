@@ -2026,11 +2026,11 @@ let prefix_before_bracket_closer =
     "a closing bracket stays before a delimiter prefix", `Quick, () =>
     List.iter(
       [
-        ("case|(=", 6, "case|()=>  end"),
-        ("case|(a=", 7, "case|(a)=>  end"),
-        ("case|[=", 6, "case|[]=>  end"),
+        ("case|(=", 6, "case|(=>  end", "case|()=>  end"),
+        ("case|(a=", 7, "case|(a=>  end", "case|(a)=>  end"),
+        ("case|[=", 6, "case|[=>  end", "case|[]=>  end"),
       ],
-      ~f=((text, before_eq, expected_full)) => {
+      ~f=((text, before_eq, expected_at_end, expected_full)) => {
         let z = Order.enter(Typed, Zipper.init(), text);
         switch (accepted_is_running(~accept=accept_all, z)) {
         | Same => ()
@@ -2040,10 +2040,10 @@ let prefix_before_bracket_closer =
         /* At the end (after `=`), Tab completes `=>` and `end`, never
            putting `)`/`]` after `=`. */
         let at_end = accept_by_tab(z);
-        Alcotest.(check(bool))(
+        Alcotest.(check(string))(
           text ++ ": Tab at end does not trap = inside brackets",
-          true,
-          String.is_substring(text_in(at_end), ~substring="=>"),
+          expected_at_end,
+          text_in(at_end),
         );
         /* Accepting before `=` closes the bracket there, and then Tab
            at the end finishes the exact program that was running. */
