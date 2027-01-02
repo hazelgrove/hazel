@@ -449,6 +449,16 @@ Restore and confirm passing again.
   $ mv overview.md.bak docs/overview.md
   $ ./check_docs.exe .
 
+Indented code can follow either heading form without an intervening blank line.
+
+  $ cp README.md README.bak
+  $ printf '%s\n' '# Heading' '    [code](example.md)' '' 'Other' '-----' '    [code](second.md)' '' 'paragraph' '    [real](bad.md)' > README.md
+  $ ./check_docs.exe .
+  README.md:9: broken link `bad.md` (`bad.md` does not exist)
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
+  [1]
+  $ mv README.bak README.md
+
 A virtual library is a dependency of its implementation, even without a
 libraries field. Both ends of the arrow already occur in the diagram.
 
