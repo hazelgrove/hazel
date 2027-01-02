@@ -161,6 +161,9 @@ let known: list(exception_) = {
     hold(2., Edit, ["name read at the end"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
+    /* The type of v_i is shown by all the names T_0 to T_i, and each value is
+       kept only if they are the same as before (Equality.same_names). */
+    hold(2., Reeval, ["type chain"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
