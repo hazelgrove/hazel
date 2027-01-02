@@ -220,7 +220,7 @@ let rec gen_closed_value =
     some(
       oneof_list(["", "0", "1 + 1", "hello", "x"]) >|= (s => G.Exp.string(s)),
     )
-  | Label(s) => some(return(G.Exp.label_lit(s)))
+  | Label(s) => some(pure() >|= (() => G.Exp.label_lit(s)))
   | Unknown(_) => some(int_range(0, 10) >|= (n => G.Exp.int(n)))
   | Parens(t)
   | Projector(_, t) => gen_closed_value(~fuel, t)
@@ -244,12 +244,15 @@ let rec gen_closed_value =
       go(entries) >|= Option.map(~f=es => tuple_entries(es));
     }
   | List(elem_t) =>
-    let empty_list = list_lit(~ty=Typ.fresh(Unknown(SynSwitch)), []);
+    let empty_list =
+      some(
+        pure() >|= (() => list_lit(~ty=Typ.fresh(Unknown(SynSwitch)), [])),
+      );
     if (fuel <= 0) {
-      some(return(empty_list));
+      empty_list;
     } else {
       oneof_weighted([
-        (1, some(return(empty_list))),
+        (1, empty_list),
         (
           2,
           int_range(1, 2)
@@ -317,7 +320,13 @@ let rec gen_closed_value =
     fuel <= 0
       ? return(None)
       : gen_closed_value(~fuel=fuel - 1, body)
-        >|= Option.map(~f=body => typ_fun(tp, body, None))
+        >|= Option.map(~f=body =>
+              typ_fun(
+                Grammar.map_tpat_annotation(_ => IdTagged.IdTag.fresh(), tp),
+                body,
+                None,
+              )
+            )
   | Var(_)
   | DrvQuoteTy(_)
   | TypAbs(_)
