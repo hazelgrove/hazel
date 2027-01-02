@@ -802,6 +802,12 @@ let g : b -> a -> ? = f in g|},
               ": Int -> Int",
             ),
             (
+              "a variable left only in a signature by a local alias",
+              "f",
+              {|let f = (type K(a) = Int in let g : { let x : a } -> K(a) = fun m -> 1 in g) in f|},
+              ": poly a -> { let x : a } -> Int",
+            ),
+            (
               "variables reordered by a module's alias",
               "g",
               {|module M = { type Swap(x, y) = (y, x); let f : Swap(a, b) -> (a, b) = fun (y, x) -> (x, y) } in let g = M.f in g|},
@@ -828,6 +834,44 @@ let g : b -> a -> ? = f in g|},
           ],
           ~f=((msg, of_, src, expected)) =>
           check(string, msg, expected, shown(of_, src))
+        );
+        /* Error messages also choose names before hiding an implicit `poly`. */
+        let joined = {|type S(a) = { let x : a } in type K(a) = Int in let g1 : S(a) -> Int = fun m -> 1 in let g2 : { let x : a } -> K(a) = fun m -> 1 in let h = if true then g1 else g2 in (h : Int)|};
+        check(
+          string,
+          "in-scope aliases recovered at a join hide the outer poly in the inspector",
+          ": S ( a ) -> K ( a ) inconsistent with expected type Int",
+          shown("h", joined),
+        );
+        check(
+          bool,
+          "and in error messages",
+          true,
+          List.exists(
+            ErrorPrint.all(statics(parse_exp(joined))),
+            ~f=String.is_suffix(_, ~suffix="inconsistent type S(a) -> K(a)"),
+          ),
+        );
+        /* Copy/read-back keeps an outer implicit `poly` beside a nameless
+           variable that appears only inside a signature. */
+        let nameless_in_sig = {|module M : { let p : { let item : c } -> c -> Int } = { let p = fun x -> fun _ -> let f = fun (y : a) -> x in let g = f in 1 } in M|};
+        let f_info = find_exp_info(nameless_in_sig, ~f=is_var("f"));
+        let copied =
+          TypToSegment.typ_to_segment(
+            ~settings=
+              ProjectorInfo.seg_settings(
+                ~inline=true,
+                ~show_implicit_quantifiers=false,
+              ),
+            ~ctx=f_info.typ_ctx,
+            f_info.syn_ty,
+          )
+          |> Printer.of_segment(~holes="?");
+        check(
+          string,
+          "keeps poly beside nameless variable inside a signature",
+          "poly a -> a -> { let item:c }",
+          copied,
         );
         /* The context panel, of `id` where the program names it */
         let panel = src => {
