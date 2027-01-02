@@ -2392,28 +2392,9 @@ let y : O.I.T = ? in y|},
       "poly placement accepts a use of the last of forty binders",
       `Quick,
       () => {
-        /* 40 curried `poly` binders over a balanced 1024-leaf expression
-           mentioning the last binder. The work of this check is counted
-           with #3780. */
-        let rec tree = depth =>
-          depth <= 0
-            ? "1"
-            : {
-              let sub = tree(depth - 1);
-              "(" ++ sub ++ " + " ++ sub ++ ")";
-            };
         let k = 40;
-        let polys =
-          List.init(k, ~f=i => Printf.sprintf("poly a%d", i + 1))
-          |> String.concat(~sep=" -> ");
-        let src =
-          Printf.sprintf(
-            "let f : %s -> Int -> Int = (%s + (let _ : [a%d] = [] in 1)); fun x -> x in f",
-            polys,
-            tree(10),
-            k,
-          );
-        let exp = AtOnce.exp(src);
+        let exp = AtOnce.exp(EditorWork.poly_placement(~leaves=1024, k));
+        EditorWork.check_poly_placement(~leaves=1024, k, exp);
         let s = statics_unchecked(exp);
         check(bool, "no static errors", true, List.is_empty(errors(s)));
       },
