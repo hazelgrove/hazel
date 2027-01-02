@@ -51,16 +51,19 @@ module Update = {
      before an import can arrive during Reading or Saving. Match every mode
      exhaustively so new modes or async callbacks cannot be dropped. */
   let is_deferred_reply = (action: Editors.Update.t): bool => {
+    let rec eval_reply =
+      fun
+      | EvalResult.Update.UpdateResult(_)
+      | StartStreamingEval
+      | MergeStreamingEval(_) => true
+      | Answer(_, a) => eval_reply(a)
+      | ToggleStepper
+      | StepperAction(_)
+      | EvalEditorAction(_)
+      | TheoremsAction(_) => false;
     let cell_reply =
       fun
-      | CellEditor.Update.ResultAction(
-          UpdateResult(_) | StartStreamingEval | MergeStreamingEval(_),
-        ) =>
-        true
-      | ResultAction(
-          ToggleStepper | StepperAction(_) | EvalEditorAction(_) |
-          TheoremsAction(_),
-        )
+      | CellEditor.Update.ResultAction(a) => eval_reply(a)
       | MainEditor(_) => false;
     let drv_reply =
       fun
@@ -205,6 +208,7 @@ module Update = {
         | Some(actions) =>
           let previous = model.current.current;
           let current = History.Model.reset();
+          WorkerClient.cancel();
           let page =
             Page.Model.keep_environment(~from=previous, current.current);
           // Retain log panel after import

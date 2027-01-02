@@ -47,9 +47,14 @@ if (typeof document === "undefined") {
     activeElement: null,
   };
 }
-// js_of_ocaml captures this one too. It never answers: a test reads what was
-// asked from WorkerClient.latest_request.
-globalThis.Worker ??= class Worker { postMessage() {} terminate() {} };
+// The page's evaluation worker, which js_of_ocaml also looks up when the bundle
+// loads. It says nothing unless a test answers for it (PlayedWorker).
+globalThis.Worker ??= class Worker {
+  postMessage(message) {
+    globalThis.on_worker_request?.(this, message);
+  }
+  terminate() {}
+};
 // Captured at bundle load. The import test delivers the read result itself.
 globalThis.FileReader ??= class FileReader { readAsText() {} };
 if (typeof IDBKeyRange === "undefined") {

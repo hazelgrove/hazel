@@ -71,7 +71,12 @@ let prepare_import =
   open Result.Syntax;
   let* all = Store.decode("the export file", parse_all, data);
   let* settings =
-    Store.sexp("settings", Settings.Store.t_of_sexp, all.settings);
+    switch (Settings.Store.t_of_sexp(Sexplib.Sexp.of_string(all.settings))) {
+    | settings => Ok(settings)
+    | exception (Settings.Store.Unsupported_format(message)) =>
+      Error(message)
+    | exception _ => Error("Could not read settings.")
+    };
   let* explain =
     Store.sexp(
       "Explain This",
