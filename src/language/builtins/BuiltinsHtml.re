@@ -72,7 +72,7 @@ let forms =
   List.map([false, true], ~f=custom =>
     (
       form(custom),
-      binary((f, reply) => Some(map_reply(custom, f, reply))),
+      binary((f, reply) => Some(Ok(map_reply(custom, f, reply)))),
     )
   );
 
@@ -175,9 +175,11 @@ let rec map_html = (f, d) => {
 
 let builtin = (name, ty, map): BuiltinsUtil.fn => {
   name,
-  arg: Fresh.Typ.prod([ty, Fresh.Typ.arrow(unknown, unknown)]).term,
-  ret: ty.term,
-  imp: binary((d, f) => map(f, d)),
+  arg:
+    Grammar.written(Fresh.Typ.prod([ty, Fresh.Typ.arrow(unknown, unknown)])).
+      term,
+  ret: Typ.written_term(ty),
+  imp: binary((d, f) => Option.map(map(f, d), ~f=v => Ok(v))),
   custom_statics: None,
 };
 let builtins = [

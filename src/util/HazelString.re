@@ -49,8 +49,7 @@ let grapheme_of_utf16 = (s: string, u: int): int => {
 };
 
 /* UTF-16 offset where grapheme [g] starts; clamped into range. */
-let utf16_of_grapheme = (s: string, g: int): int => {
-  let clusters = graphemes(s);
+let utf16_offset = (clusters, g: int): int => {
   let n = Array.length(clusters);
   let g = g < 0 ? 0 : g > n ? n : g;
   let acc = ref(0);
@@ -59,6 +58,8 @@ let utf16_of_grapheme = (s: string, g: int): int => {
   };
   acc^;
 };
+
+let utf16_of_grapheme = (s, g) => utf16_offset(graphemes(s), g);
 
 /* [len] graphemes starting at grapheme [idx]. None when the range falls
    outside the string, mirroring String.sub's Invalid_argument. Never splits a
@@ -191,9 +192,15 @@ let split = (sep: string, s: string): list(string) =>
 /* Grapheme index of the first match at or after grapheme [start]; -1 if none. */
 let search = (src: string, s: string, start: int): option(int) => {
   let+ re = pattern(src);
-  re##.lastIndex := utf16_of_grapheme(s, start);
-  switch (Js.Opt.to_option(re##exec(Js.string(s)))) {
-  | None => (-1)
-  | Some(handle) => grapheme_of_utf16(s, Js.match_result(handle)##.index)
+  let clusters = graphemes(s);
+  /* Clamping past the end would allow an empty match before start. */
+  if (start > Array.length(clusters)) {
+    (-1);
+  } else {
+    re##.lastIndex := utf16_offset(clusters, start);
+    switch (Js.Opt.to_option(re##exec(Js.string(s)))) {
+    | None => (-1)
+    | Some(handle) => grapheme_of_utf16(s, Js.match_result(handle)##.index)
+    };
   };
 };

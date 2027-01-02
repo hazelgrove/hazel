@@ -1,16 +1,16 @@
-# (benchmark) ncols #
+# (benchmark) ncols 
 let requires = [] in
 let ensures = [
   (enforced=("no"), "n is equal to ncols(t)")
 ] in
-# Only works for non-empty tables since we don't keep a schema #
+# Only works for non-empty tables since we don't keep a schema 
 let ncols =
-  fun (t : [?]) ->
+  fun (t : [Any]) ->
     case t
     | (x::xs) => to_lvs(x) |> length
     | _ => 0
     end in
-# Examples #
+# Examples 
 test
   ncols([()]) == 0 end;
 test

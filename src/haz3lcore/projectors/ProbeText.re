@@ -31,7 +31,7 @@ let get_probes_by_line =
         if (entry.kind != Probe) {
           acc;
         } else {
-          switch (Measured.find_by_id(tile_id, measured)) {
+          switch (Measured.find_opt_by_id(tile_id, measured)) {
           | Some(m) =>
             /* Use last.row to place probe value at END of expression,
              * not origin.row which is the START. This matters for
@@ -181,7 +181,11 @@ let format_probe_values =
     : string => {
   let format_one = (probe_id: Id.t): option(string) => {
     let samples =
-      Dynamics.Map.lookup(probe_id, probe_map) |> Option.value(~default=[]);
+      Dynamics.Map.lookup(
+        FunctionSugar.sample_id(probe_id, info_map),
+        probe_map,
+      )
+      |> Option.value(~default=[]);
 
     switch (get_empty_status(~window, samples)) {
     | Some(NoSamplesExist) => Some(no_samples_indicator)
@@ -246,13 +250,10 @@ let of_segment =
   if (List.is_empty(refractors)) {
     base_text;
   } else {
-    /* Compute measured to get probe line positions */
+    /* Measure the same lines we printed. A projector can expose its
+       contents here, or hide them behind a single fold marker. */
     let measured =
-      Measured.of_segment(
-        segment,
-        ProjectorCore.Shape.Map.empty,
-        Id.Map.empty,
-      );
+      Printer.measured_no_projectors(~projector_to_segment, segment);
 
     /* Build map of probes by line */
     let probes_by_line = get_probes_by_line(refractors, measured);

@@ -310,6 +310,7 @@ let rows_of: family => list(row) =
     ]
   | Theorem => [mk_pre_c(L, P.let_, Exp, [Hyp, Exp])]
   | TypeAlias => [mk_pre_c(L, P.let_, Exp, [TPat, Typ])]
+  | Nonrec => [mk_pre_c(L, P.fun_, TPat, [])]
   | ModBody => [mk_op_c(LT, Exp, [Mod]), mk_op_c(LT, Typ, [Sig])]
   | ModLet => [mk_pre_c'(L, P.let_, Mod, [Pat], Exp)]
   | ModType => [
@@ -408,6 +409,10 @@ let prefix_operators: list(Token.t) =
      )
   |> Token.sort_uniq;
 
+let contains_separator = t =>
+  String.contains(t, ',') || String.contains(t, ';');
+let is_separator = t => String.length(t) == 1 && contains_separator(t);
+
 /* Could this string be one token? Character classes decide, except for a
  * run of two or more operator characters, which is one token iff:
  * - it contains no separator (`,` `;` join nothing), and
@@ -417,8 +422,8 @@ let prefix_operators: list(Token.t) =
  *   an unknown run like `===` or `@@@` stays one token rather than splitting
  *   into operators with holes between them (except around type application
  *   brackets).
- * The accepted set is closed under prefixes but not under suffixes, so what
- * a run is cut into goes from left to right: see tokens_of_run. */
+ * Read from left to right, except that a negative exponent needs
+ * the complete word on each side of the minus. See tokens_of_run. */
 let is_potential_token = (t: Token.t): bool =>
   if (Token.is_potential_operator(t)) {
     let operand_may_start_after_first = () => {
@@ -432,8 +437,7 @@ let is_potential_token = (t: Token.t): bool =>
     let bracket_like = () =>
       Char.equal(t.[0], '>') || String.is_substring(t, ~substring="@<");
     Token.length(t) == 1
-    || !String.contains(t, ',')
-    && !String.contains(t, ';')
+    || !contains_separator(t)
     && (
       is_operator_prefix(t)
       || !bracket_like()
@@ -446,10 +450,24 @@ let is_potential_token = (t: Token.t): bool =>
     || Token.is_implicit_hole_marker(t)
     || Token.is_concave_hole_marker(t)
     || Token.is_potential_operand(t)
-    || Token.is_string(t)
-    || Token.is_comment(t)
-    || Token.is_quoted_label(t);
+    || Token.is_string_or_comment(t);
   };
+
+/* Wait for the whole word after the minus. In 1e-5a the 5 belongs
+   to 5a, so the minus remains subtraction. */
+let join_exponents = reversed => {
+  let rec go = (words, rest) =>
+    switch (rest) {
+    | [digits, "-", mantissa, ...before] =>
+      let number = mantissa ++ "-" ++ digits;
+      Token.has_negative_exponent(number)
+        ? go([number, ...words], before)
+        : go(["-", digits, ...words], [mantissa, ...before]);
+    | [word, ...before] => go([word, ...words], before)
+    | [] => words
+    };
+  go([], reversed);
+};
 
 /* What symbols and words that touch come apart into, typed from left to right:
  * `=>>` is one token, `+++` is `++` `+`, and `||-1` is `||` `-` `1`. Typed in
@@ -476,7 +494,15 @@ let tokens_of_run = (run: string): list(Token.t) =>
        | _ => [char, ...tokens]
        }
      )
-  |> List.rev;
+  |> join_exponents;
+
+/* Text exposed by cutting a comment can contain any number of tokens.
+   Keep the same quoted texts whole as the file reader does. */
+let exposed_tokens = parts =>
+  List.concat_map(parts, ~f=part =>
+    Token.is_string_or_comment(part)
+      ? [part] : tokens_of_run(Token.in_code(part))
+  );
 
 /* These are tokens that have proven annoying as TyDi suggestions.
  * This category is doubly nominative in that it has proven hard
@@ -577,34 +603,28 @@ let concave_hole_molds =
 let is_infix_delimiter_prefix_mold = (m: Mold.t): bool =>
   List.mem(infix_delimiter_prefix_molds, m, ~equal=Mold.equal);
 
-/* Tokens that appear both as single-token labels and in other forms labels.
- * These have special put-down behavior to make sure we can actually enter
- * the single-delimiter variant during left-to-right entry */
-let amiguous_polymorphs: list(Token.t) = {
-  let single_token_labels =
-    forms
-    |> List.filter_map(~f=((_, { label, _ })) =>
-         switch (label) {
-         | [token] => Some(token)
-         | _ => None
-         }
-       )
-    |> Token.sort_uniq;
-  let appears_in_other_forms = (target_token: Token.t): bool => {
-    forms
-    |> List.exists(~f=((_, { label, _ })) =>
-         switch (label) {
-         | [token] when String.equal(token, target_token) => false
-         | label => List.mem(label, target_token, ~equal=Poly.equal)
-         }
-       );
-  };
-  single_token_labels |> List.filter(~f=appears_in_other_forms);
+/* Is the token one of a form's two or more delimiters? */
+let in_long_label: Token.t => bool = {
+  let tokens =
+    List.concat_map(forms, ~f=((_, { label, _ }: def)) =>
+      List.length(label) > 1 ? label : []
+    )
+    |> String.Set.of_list;
+  Set.mem(tokens);
 };
 
+/* A token in a longer label can also be a form on its own. Give
+   that reading a chance when typing from left to right. */
 let is_ambiguous_polymorph: Token.t => bool = {
-  let tbl = Hash_set.of_list((module String), amiguous_polymorphs);
-  t => Hash_set.mem(tbl, t);
+  let tokens =
+    List.filter_map(forms, ~f=((_, { label, _ }: def)) =>
+      switch (label) {
+      | [token] when in_long_label(token) => Some(token)
+      | _ => None
+      }
+    )
+    |> Hash_set.of_list((module String));
+  Hash_set.mem(tokens);
 };
 
 let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
@@ -684,7 +704,7 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
   | EmptyModule => (Token.is_empty_module, [op(Exp), op(Typ)])
   | Deferral => (Token.is_wild, [op(Exp)])
   | TyVar => (Token.is_typ_var, [op(Typ)])
-  | TyVarP => (Token.is_typ_var, [op(TPat)])
+  | TyVarP => (Token.is_tpat_var, [op(TPat)])
   | Ctr => (Token.is_ctr, [op(Exp), op(Pat)])
   | MPatName => ((t => Token.is_var(t) || Token.is_ctr(t)), [op(MPat)])
   | LabelName => (Token.is_label_name, [op(Label)])
@@ -768,27 +788,16 @@ module Expansion = {
       (sort: Sort.t, t: Token.t): option((FormLabel.t, Direction.t)) =>
     in_sort(sort, expansions_of(t));
 
-  /* Get expansion for a token in a specific sort context.
-     Returns monotile if no expansion exists for this sort.
-     Exception: Rul context is permissive - falls back to any expansion.
-     This is because Rul (case rules) contains Exp/Pat operands but has no
-     direct forms for things like parens. Other sorts remain strict. */
+  /* The scrutinee and each rule body are expressions. A rule's
+     pattern and an ascribed type have their own local sorts. Taking
+     an expansion of any sort would open a type binder for the name
+     in `case poly end`. */
   let choose =
       (expansions: sorted_expansions, sort: Sort.t, t: Token.t)
       : (FormLabel.t, Direction.t) =>
-    switch (in_sort(sort, expansions)) {
+    switch (in_sort(sort == Rul ? Exp : sort, expansions)) {
     | Some(expansion) => expansion
-    | None =>
-      switch (sort) {
-      | Rul =>
-        /* Rul context: fall back to any expansion since rules contain
-           Exp/Pat operands but have no direct operand forms. */
-        switch (List.hd(expansions)) {
-        | Some((_, _, lbl, dir)) => (lbl, dir)
-        | None => ([t], Right)
-        }
-      | _ => ([t], Right)
-      }
+    | None => ([t], Right)
     };
   let get = (sort, t) => choose(expansions_of(t), sort, t);
 
@@ -943,6 +952,7 @@ let atomic_candidates = (t: Token.t): list((t, Mold.t)) =>
   | None => remember(atomic_candidates_tbl, t, atomic_candidates_uncached(t))
   };
 
+[@for_tests]
 let remembered_tokens = () => (
   Hashtbl.length(atomic_candidates_tbl),
   Hashtbl.length(base_candidates_tbl),
@@ -1046,6 +1056,23 @@ let base_candidates: FormLabel.t => list((t, Mold.t)) = {
 /* Every defined mold of a label, in candidate order */
 let base_molds = (label: FormLabel.t): list(Mold.t) =>
   base_candidates(label) |> List.map(~f=snd);
+
+let word_classes = [
+  Token.is_unqualified_var,
+  Token.is_ctr,
+  Token.is_int,
+  Token.is_float,
+];
+let is_ordinary_word = token =>
+  !in_long_label(token) && List.exists(word_classes, ~f=is => is(token));
+
+/* Extending a number or name must leave the same choices in every
+   sort. A delimiter or the prefix of one can change those choices. */
+let same_word_molds = (a, b) =>
+  !in_long_label(a)
+  && !in_long_label(b)
+  && List.exists(word_classes, ~f=is => is(a) && is(b))
+  && List.equal(Mold.equal, base_molds([a]), base_molds([b]));
 
 /* Rows, labels, and (family, out-sort) molds are built once at
  * startup; accessors below are single table lookups. defs_tbl groups

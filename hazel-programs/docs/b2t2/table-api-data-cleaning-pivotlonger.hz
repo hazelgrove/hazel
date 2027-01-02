@@ -1,4 +1,4 @@
-# (benchmark) pivotLonger #
+# (benchmark) pivotLonger 
 let requires = [
   (enforced=("no"), "length(cs) is positive"),
   (enforced=("no"), "cs has no duplicates"),
@@ -31,7 +31,7 @@ let pivot_longer =
             ... (from_lvs([(label=c1, value=l), (label= c2, value= v)]))
         )
     )
-    : [?] in
+    : [Any] in
 type GradebookEntry = (
   name= String,
   age= Int,
@@ -68,7 +68,7 @@ test
   )
   == expected end;
 
-# (idiomatic) The idiomatic way to do this with concrete data. Giving good type feedback#
+# (idiomatic) The idiomatic way to do this with concrete data. Giving good type feedback
 test
   flat_map(
     gradebook,

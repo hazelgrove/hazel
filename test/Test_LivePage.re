@@ -151,7 +151,6 @@ let small_export = (mode: Haz3lcore.AutoProbe.t): Export.all => {
     autoprobe_mode: mode,
   });
   let all: Export.all = {
-    format: Haz3lcore.PersistentZipper.current_format,
     settings: Settings.Store.export(),
     explainThisModel: ExplainThisModel.Store.export(),
     scratch: Lazy.force(empty_slide),
@@ -163,8 +162,7 @@ let small_export = (mode: Haz3lcore.AutoProbe.t): Export.all => {
           ExercisesMode.StoreExerciseKey.load(),
         exercise_data: [],
       }
-      |> ExercisesMode.Store.sexp_of_exercise_export
-      |> Sexplib.Sexp.to_string,
+      |> ExercisesMode.Store.write_export,
     tutorial:
       {
         TutorialsMode.Model.cur_exercise:
@@ -179,7 +177,7 @@ let small_export = (mode: Haz3lcore.AutoProbe.t): Export.all => {
   all;
 };
 let export = mode =>
-  small_export(mode) |> Export.yojson_of_all |> Yojson.Safe.to_string;
+  small_export(mode) |> Export.to_json |> Yojson.Safe.to_string;
 let export_off = lazy(export(Off));
 let export_all = lazy(export(All));
 let export_of = (mode: Haz3lcore.AutoProbe.t): string =>
@@ -581,7 +579,13 @@ let window_blur_releases_cmd = () => {
 let rejected_imports = () => {
   let m = Lazy.force(waiting_start);
   let rejected = (label, action) => {
-    let after = update(action, m);
+    module Js = Js_of_ocaml.Js;
+    let alert = Js.wrap_callback(_ => ());
+    let after =
+      FakePage.with_props(
+        FakePage.window, [("alert", Js.Unsafe.inject(alert))], () =>
+        update(action, m)
+      );
     let crashed = Option.is_some(CrashHandling.current_exception^);
     if (crashed) {
       ignore(update(Globals(ClearException), m));
@@ -591,15 +595,13 @@ let rejected_imports = () => {
       bool,
       label ++ " kept the page and history",
       true,
-      phys_equal(m, after),
+      phys_equal(m.model, after.model),
     );
   };
   let current = small_export(Off);
-  let saved = {
-    ...current,
-    format: 1,
-  };
-  let file = saved |> Export.yojson_of_all |> Yojson.Safe.to_string;
+  let file =
+    `Assoc([("format", `Int(1)), ("data", Export.to_json(current))])
+    |> Yojson.Safe.to_string;
   let unsupported = {
     ...Haz3lcore.PersistentZipper.of_text("1"),
     format: 1,
@@ -620,7 +622,7 @@ let rejected_imports = () => {
   let slides = () => HazelDB.kv_get(ScratchMode.Persist.meta_key("scratch"));
   let before = slides();
   let nested = (label, submission) => {
-    let data = submission |> Export.yojson_of_all |> Yojson.Safe.to_string;
+    let data = submission |> Export.to_json |> Yojson.Safe.to_string;
     rejected(label, Globals(FinishImportAll(Some(data))));
     check(
       option(string),

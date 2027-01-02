@@ -1,8 +1,7 @@
 open Util;
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving yojson]
 type all = {
-  format: Haz3lcore.PersistentZipper.format,
   settings: string,
   explainThisModel: string,
   scratch: string,
@@ -32,8 +31,6 @@ let mk_all = (~core_settings, ~instructor_mode, ~log) => {
       ~default_names=doc_names,
       ~default_current=doc_current,
     );
-  /* A stored configuration may contain an unreadable editor. Export the
-     configuration Hazel loads so this submission can be opened again. */
   let configuration =
     ConfigurationMode.StoreConfig.load()
     |> ConfigurationMode.StoreConfig.serialize;
@@ -42,7 +39,6 @@ let mk_all = (~core_settings, ~instructor_mode, ~log) => {
   let exercise =
     ExercisesMode.Store.export(~settings=core_settings, ~instructor_mode);
   {
-    format: Haz3lcore.PersistentZipper.current_format,
     settings,
     explainThisModel,
     scratch,
@@ -54,52 +50,53 @@ let mk_all = (~core_settings, ~instructor_mode, ~log) => {
   };
 };
 
-let export_all = (~settings, ~instructor_mode, ~log) => {
-  mk_all(~core_settings=settings, ~instructor_mode, ~log) |> yojson_of_all;
-};
+let to_json = all => ExportFormat.write(yojson_of_all(all));
+let read = (file, decode) =>
+  ExportFormat.read(json => decode(all_of_yojson(json)), file);
+let parse_all = file => read(file, Fn.id);
 
-let parse_all = (data: string): all =>
-  Updated.decode_import(
-    data => data |> Yojson.Safe.from_string |> all_of_yojson,
-    data,
-  );
+let export_all = (~settings, ~instructor_mode, ~log) =>
+  mk_all(~core_settings=settings, ~instructor_mode, ~log) |> to_json;
 
 let import_all =
-    (~import_log: string => unit, data, ~exercise_specs, ~tutorial_lessons) => {
-  let all = parse_all(data);
-  /* The JSON holds these sections as strings. Check the embedded editor
-     formats before any part of the submission replaces saved work. */
-  let optional = (decode, data) =>
-    String.is_empty(data)
-      ? None : Some(Updated.decode_sexp_import(decode, data));
-  let slides = ScratchMode.Model.persistent_of_sexp;
-  let scratch = Updated.decode_sexp_import(slides, all.scratch);
-  let documentation = optional(slides, all.documentation);
-  let configuration =
-    optional(ConfigurationMode.StoreConfig.t_of_sexp, all.configuration);
-  let exercise =
-    Updated.decode_sexp_import(
-      ExercisesMode.Store.exercise_export_of_sexp,
-      all.exercise,
+    (
+      ~import_log: string => unit,
+      ~before=() => (),
+      file,
+      ~exercise_specs,
+      ~tutorial_lessons,
+    ) => {
+  /* Validate every nested editor before the first store write. */
+  let (all, exercises, scratch, documentation, configuration, tutorial) =
+    read(
+      file,
+      all => {
+        let decode = (of_sexp, data) =>
+          of_sexp(Sexplib.Sexp.of_string(data));
+        let optional = (of_sexp, data) =>
+          String.is_empty(data) ? None : Some(decode(of_sexp, data));
+        let slides = ScratchMode.Model.persistent_of_sexp;
+        (
+          all,
+          ExercisesMode.Store.import(all.exercise, ~exercise_specs),
+          decode(slides, all.scratch),
+          optional(slides, all.documentation),
+          optional(
+            ConfigurationMode.StoreConfig.t_of_sexp,
+            all.configuration,
+          ),
+          decode(TutorialsMode.Store.exercise_export_of_sexp, all.tutorial),
+        );
+      },
     );
-  let tutorial =
-    Updated.decode_sexp_import(
-      TutorialsMode.Store.exercise_export_of_sexp,
-      all.tutorial,
-    );
-  Settings.Store.import(all.settings);
+  Settings.Store.import(~before, all.settings);
   let settings = Settings.Store.load();
   ExplainThisModel.Store.import(all.explainThisModel);
   let instructor_mode = settings.instructor_mode;
   ScratchMode.Persist.import_all("scratch", scratch);
   Option.iter(documentation, ~f=ScratchMode.Persist.import_all("doc"));
   Option.iter(configuration, ~f=ConfigurationMode.StoreConfig.save);
-  ExercisesMode.Store.import(
-    ~settings,
-    exercise,
-    ~exercise_specs,
-    ~instructor_mode,
-  );
+  exercises(~settings, ~instructor_mode);
   TutorialsMode.Store.import(
     ~settings=settings.core,
     tutorial,
@@ -109,4 +106,4 @@ let import_all =
   import_log(all.log);
 };
 
-let import_just_log = (data: string) => parse_all(data).log;
+let import_just_log = file => parse_all(file).log;

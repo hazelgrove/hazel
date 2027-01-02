@@ -1,3 +1,8 @@
+(library
+ (name source_text)
+ (modules source_text)
+ (libraries str compiler-libs.common))
+
 ; The bisect_ppx exclusions for derived serializers, which every instrumented
 ; stanza under src/ passes to the backend. See gen_bisect_exclude.ml. It is given
 ; the source files by name: listing src in the build directory would race with
@@ -6,7 +11,7 @@
 (executable
  (name gen_bisect_exclude)
  (modules gen_bisect_exclude)
- (libraries str compiler-libs.common))
+ (libraries str source_text))
 
 (rule
  (targets bisect.exclude)
@@ -18,6 +23,11 @@
    (chdir
     %{project_root}
     (run %{exe:gen_bisect_exclude.exe} %{deps})))))
+
+(executable
+ (name check_docs)
+ (modules check_docs)
+ (libraries source_text sexplib uri omd uucp str))
 
 (executable
  (name check_test_linkage)
@@ -33,4 +43,23 @@
   (:standard -linkall)))
 
 (cram
- (deps check_test_linkage.exe gen_bisect_exclude.exe show_ppx.exe))
+ (applies_to test_check_docs)
+ (deps check_docs.exe))
+
+(cram
+ (applies_to test_check_test_linkage test_gen_bisect_exclude test_dead_code_marks)
+ (deps
+  check_test_linkage.exe
+  gen_bisect_exclude.exe
+  show_ppx.exe
+  dead_code_marks.exe))
+
+(executable
+ (name dead_code_marks)
+ (modules dead_code_marks)
+ (libraries reason ppxlib str))
+
+(executable
+ (name check_typ)
+ (modules check_typ)
+ (libraries sexplib compiler-libs.common))

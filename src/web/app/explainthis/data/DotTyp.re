@@ -5,14 +5,14 @@ let tuple_example: example = {
   sub_id: DotTyp,
   term: mk_example({|type P = (x = Int, y = Bool) in
 let a : P..x = 1 in a|}),
-  message: "The type P..x is the type of P's element labeled x, which is Int.",
+  message: "The projection `P..x` gives the type `Int` of the element labeled `x` in `P`.",
 };
 
 let module_example: example = {
   sub_id: ModuleDotTyp1,
   term: mk_example({|module M = { type T = Int } in
 let x : M.T = 1 in x|}),
-  message: "The type M.T is the type member T of module M, which is Int.",
+  message: "The type `M.T` projects the type member `T` from module `M`, resolving to `Int`.",
 };
 
 let dot: group =

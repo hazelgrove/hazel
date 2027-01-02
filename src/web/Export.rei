@@ -1,6 +1,4 @@
-[@deriving (show({ with_path: false }), sexp, yojson)]
 type all = {
-  format: Haz3lcore.PersistentZipper.format,
   settings: string,
   explainThisModel: string,
   scratch: string,
@@ -10,7 +8,8 @@ type all = {
   configuration: string,
   log: string,
 };
-
+let to_json: all => Yojson.Safe.t;
+let read: (string, all => 'a) => 'a;
 let mk_all:
   (
     ~core_settings: Language.CoreSettings.t,
@@ -24,6 +23,7 @@ let export_all:
 let import_all:
   (
     ~import_log: string => unit,
+    ~before: unit => unit=?,
     string,
     ~exercise_specs: list(ExercisesMode.Model.exercise_spec),
     ~tutorial_lessons: list(TutorialText.lesson)

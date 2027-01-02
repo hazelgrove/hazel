@@ -48,8 +48,8 @@ let watering_amount(
   in
   base + adjust
 in
-# ledger (ml): fern 220, orchid 230, cactus 50, #
-#              lily 220, daisy 210, rose 140    #
+# ledger (ml): fern 220, orchid 230, cactus 50, 
+#              lily 220, daisy 210, rose 140    
 let fern = watering_amount("fern", 250, Full) in
 let orchid = watering_amount("orchid", 180, New) in
 let cactus = watering_amount("cactus", 50, Waning) in
@@ -74,8 +74,8 @@ let watering_amount(
   in
   base + adjust
 in
-# ledger (ml): fern 220, orchid 230, cactus 50, #
-#              lily 220, daisy 210, rose 140    #
+# ledger (ml): fern 220, orchid 230, cactus 50, 
+#              lily 220, daisy 210, rose 140    
 let fern = watering_amount("fern", 250, Full) in
 let orchid = watering_amount("orchid", 180, New) in
 let cactus = watering_amount("cactus", 50, Waning) in

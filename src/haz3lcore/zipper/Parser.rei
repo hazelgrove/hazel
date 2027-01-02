@@ -1,23 +1,46 @@
 let segment_cache: ref(option((string, Segment.t)));
 /* Clipboard preprocessing must retain indentation in text bodies,
-   including fragments pasted at an existing comment's inner caret. */
+   including at the end of an unfinished comment. */
 let prepare_clipboard: (ZipperBase.t, string) => string;
 let set_segment_cache: (option(Segment.t), string) => unit;
 let boundary_merges: (string, Zipper.t) => bool;
+/* Lexical input at this caret. A comment or its continuation is one key. */
+let keys_at: (Zipper.t, string) => (Zipper.t, list(string));
 /* The keys to type at once, and those after them: a pasted name before existing
-   code is typed whole, as is more of a string, a comment or a quoted label. */
+   code is typed whole, as is more of a string or a quoted label. */
 let next_keys: (Zipper.t, list(string)) => (list(string), list(string));
-/* Whether the next of these keys is to be typed apart from what is before it. It
-   is after the end of an operand that it would go on with: a quote after a closed
-   string opens the next one. And in a file, so is a trigger after a name. */
-let is_apart: (~loading: bool, ~last: string, Zipper.t, list(string)) => bool;
+/* Why a clipboard cannot just be put at the caret, if so. The pastes below ask
+   it at most once. */
+let fast_paste_blocker:
+  (~has_hash: bool, string, Zipper.t, ~root: Sort.t) => option(string);
+/* Type the next run and settle triggers with the same file boundaries
+   whether or not the reader keeps the whole program at the caret. */
+let type_run:
+  (
+    ~on_projector: (Util.Id.t, Util.Id.t) => unit=?,
+    ~uncut: unit => bool,
+    ~loading: bool,
+    ~last: string,
+    Zipper.t,
+    list(string),
+    (list(string), list(string)),
+    ~root: Sort.t
+  ) =>
+  option(Zipper.t);
 /* What the pastes below leave is not settled: see Settle. */
-let try_segment_paste: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
+/* Keep the copied segment with its new ids so layout can measure it
+   before the paste joins it to its neighbors. */
+let try_segment_paste:
+  (~blocker: Lazy.t(option(string))=?, string, Zipper.t, ~root: Sort.t) =>
+  option((Zipper.t, Segment.t));
 /* Type the text. It is settled, also before if `was` is given: the settled code
-   that `zipper_init` was made of. */
+   that `zipper_init` was made of. Only file recovery sets `recover_quotes`:
+   an unmatched string, label or comment ends on its opening line. */
 let to_zipper:
   (
+    ~recover_quotes: bool=?,
     ~root: Sort.t,
+    ~spans: ref(SourceSpans.t)=?,
     ~loading: bool=?,
     ~was: Zipper.t=?,
     ~zipper_init: Zipper.t=?,
@@ -50,7 +73,8 @@ let recover:
   (~limit: int=?, ~observe: int => unit=?, string, ~root: Sort.t) =>
   Core.result((Segment.t, Refractors.RefractorList.t), read_error);
 let fast_paste:
-  (string, Zipper.t, ~root: Sort.t) => Core.result(Zipper.t, string);
-let can_splice_paste: (string, Zipper.t, ~root: Sort.t) => bool;
+  (~blocker: Lazy.t(option(string)), string, Zipper.t, ~root: Sort.t) =>
+  Core.result(Zipper.t, string);
+let can_splice_paste: (~blocker: Lazy.t(option(string)), Zipper.t) => bool;
 let splice_paste: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
 let to_term: (string, ~root: Sort.t) => option(Language.Exp.t);

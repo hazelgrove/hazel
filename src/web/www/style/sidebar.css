@@ -17,21 +17,54 @@
   overflow-y: auto;
   overflow-x: hidden;
   display: flex;
-  flex: 1;
+  flex: none;
   width: 2em;
   flex-direction: column;
   gap: 1em;
   background-color: var(--ui-bkg);
-  scrollbar-color: var(--main-scroll-thumb) var(--surface-none);
+  scrollbar-width: none;
+}
+
+/* Supported WebKit and Chromium versions can lack scrollbar-width. */
+#persistent::-webkit-scrollbar {
+  display: none;
 }
 
 #persistent .tabs {
+  --shadow-height: 0.75em;
   display: flex;
   flex-direction: column;
   flex-grow: 1;
 }
 
+/* Keep the scroll hint over hovered tabs without adding scrollable space. */
+#persistent .tabs::after {
+  content: "";
+  position: sticky;
+  bottom: 0;
+  flex: 0 0 var(--shadow-height);
+  margin-top: calc(-1 * var(--shadow-height));
+  background: linear-gradient(transparent, var(--main-scroll-thumb));
+  pointer-events: none;
+}
+
+/* The last tab's own background covers the hint at the end of the list. */
+#persistent .tabs > :last-child .tab {
+  position: relative;
+}
+
+#persistent .tabs > :last-child .tab::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: var(--shadow-height);
+  background-color: inherit;
+  z-index: 1;
+  pointer-events: none;
+}
+
 #persistent .tab {
+  background-color: var(--ui-bkg);
   box-sizing: border-box;
   display: flex;
   justify-content: center;
@@ -116,15 +149,15 @@
 
 .resize-handle {
   position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 4px;
+  inset: 0 auto 0 -3px;
+  width: 6px;
+  z-index: 1;
   cursor: col-resize;
-  background-color: transparent;
-  transition: background-color 0.2s ease;
-  z-index: 1000; /* Ensure resize handle is above other content */
-  pointer-events: auto;
+  touch-action: none;
+}
+
+.resize-handle:is(:hover, :active, :focus-visible) {
+  background: var(--border-default);
 }
 
 /* Problems Panel */
