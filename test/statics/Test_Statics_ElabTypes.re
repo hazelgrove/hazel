@@ -1146,8 +1146,8 @@ let differing =
   );
 };
 
-/* Look at the data the evaluator holds. Closures and filters are
-   transparent here, but a pending cast still protects its argument. */
+/* Only an application is matched two layers deep, at its constructor.
+   Other children get their own call to held_term. Casts still protect them. */
 let held_term = (v: Exp.t): Exp.term => {
   let data = Exp.strip_value_layers(~casts=false);
   switch (Exp.term_of(data(v))) {
