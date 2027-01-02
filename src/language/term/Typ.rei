@@ -123,6 +123,9 @@ let of_source: list(source) => list(t);
    shape of a type without normalizing it must look through them. */
 let strip_wrappers: t => t;
 
+/* Like strip_wrappers, but stops at a projector matching [stop_projector]. */
+let strip_wrappers_until: (~stop_projector: ProjectorKind.t => bool, t) => t;
+
 /* What a product entry says about its label (TupleEntry.claim) */
 let label_claim: TupleEntry.t(t) => TupleEntry.claim;
 

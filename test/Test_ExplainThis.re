@@ -3,12 +3,6 @@ open Language;
 
 module ET = Web.ExplainThis;
 
-/* Property-based test ensuring ExplainThis never raises while producing
-   documentation for any sub-term of an expression. The documentation for
-   each form substitutes term ids into its explanation string via a format,
-   so a mismatch between the number of `%s` placeholders and the number of
-   supplied arguments crashes at runtime. This test guards against that. */
-
 let globals = Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
 let docs = Web.ExplainThisModel.init;
 
@@ -21,33 +15,263 @@ let statics = term =>
     ),
   );
 
-let qcheck_explainthis_does_not_crash =
-  QCheck.Test.make(
-    ~name="ExplainThis.decide does not crash",
-    ~count=1000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 12),
-    exp => {
-    /* Statics failures are out of scope; we only assert that ExplainThis
-       itself does not raise for any sub-term it is asked to document. The
-       color map is harvested too, since that is where the explanation's
-       markdown is parsed. */
-    switch (statics(exp)) {
-    | exception _ => true
-    | info_map =>
-      Id.Map.iter(
-        info_map,
-        ~f=(info: Info.t) => {
-          let _ =
-            ET.color_map_of(
-              ~globals,
-              ET.decide(~docs, ~indicated=None, Some(info)),
-            );
-          ();
-        },
-      );
-      true;
+/* A term at the cursor gets an answer even when it is ill typed. */
+let has_answer = (decision: ET.decision) =>
+  switch (decision) {
+  | NoDoc => false
+  | Prose(text)
+  | Markdown(text)
+  | DrvSyntax(_, text) => !String.is_empty(text)
+  | Doc(d) => !String.is_empty(d.explanation)
+  };
+
+/* With no saved choice the first (most specific) form is shown. */
+let default_form = (d: ET.doc) =>
+  List.hd(d.group.forms)
+  |> Option.exists(~f=(form: Web.ExplainThisForm.form) =>
+       Poly.equal(form.id, d.form.id)
+     );
+
+/* A Boolean's example in the header has the value under the cursor. */
+let same_boolean = (info: Info.t, decision: ET.decision) =>
+  switch (info) {
+  | InfoExp({ user_term: { term: Atom(Bool(b)), _ }, _ }) =>
+    switch (decision) {
+    | Doc(d) =>
+      String.equal(
+        Printer.of_segment(d.form.syntactic_form),
+        string_of_bool(b),
+      )
+    | NoDoc
+    | Prose(_)
+    | Markdown(_)
+    | DrvSyntax(_) => false
     }
-  });
+  /* Only Boolean literal expressions are constrained here. */
+  | _ => true
+  };
+
+/* At an equals sign the linked label and the equals sign select the same value. */
+let right_entry = (term, value, links) =>
+  Id.Map.length(links) == 2
+  && Id.Map.mem(links, Any.rep_id(value))
+  && List.exists(Id.Map.keys(links), ~f=id =>
+       Any.value_at_label(id, term)
+       |> Option.exists(~f=v => Id.equal(Any.rep_id(v), Any.rep_id(value)))
+     );
+
+/* Every highlight belongs to the local term. */
+let actual_targets = (term, links) => {
+  let ids = Option.value_map(term, ~default=[], ~f=Test_Exp.ids_of_any);
+  List.for_all(Id.Map.keys(links), ~f=id =>
+    List.mem(ids, id, ~equal=Id.equal)
+  );
+};
+
+let clicks = explanation => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let actions = ref([]);
+  let globals =
+    Web.Globals.Model.{
+      ...globals,
+      inject_global: action => {
+        actions := [action, ...actions^];
+        Ui_effect.Ignore;
+      },
+    };
+  let (nodes, _) = ET.mk_translation(~globals, ~inject=_ => (), explanation);
+  let view = Virtual_dom.Vdom.Node.div(nodes) |> H.unsafe_convert_exn;
+  H.select(view, ~selector=".clickable")
+  |> List.map(~f=link => {
+       actions := [];
+       H.User_actions.click_on(link);
+       switch (actions^) {
+       | [Web.Globals.Action.JumpToTile(id)] => (H.inner_text(link), id)
+       /* Any other action list violates the single-jump invariant. */
+       | _ => QCheck.Test.fail_report("one jump per link")
+       };
+     });
+};
+
+/* Each numbered link jumps to that position, including repeated arguments. */
+let partial_call = (fn, args, decision: ET.decision, links) => {
+  let expected = [
+    ("function", Exp.rep_id(fn)),
+    ...List.mapi(args, ~f=(i, arg) =>
+         (
+           Printf.sprintf("argument %d", i + 1),
+           Exp.rep_id(TupleEntry.value(arg)),
+         )
+       ),
+  ];
+  switch (decision) {
+  | Doc(d) =>
+    let jumped = clicks(d.explanation);
+    List.length(jumped) == List.length(expected)
+    && Id.Map.length(links) == List.length(expected)
+    && List.for_all(expected, ~f=((_, id) as target) =>
+         List.mem(jumped, target, ~equal=Poly.equal) && Id.Map.mem(links, id)
+       );
+  | NoDoc
+  | Prose(_)
+  | Markdown(_)
+  | DrvSyntax(_) => false
+  };
+};
+
+/* A colored placeholder belongs to this template and names a linked term. */
+let template_links = (d: ET.doc, links) => {
+  let pieces = Segment.ids(d.form.syntactic_form);
+  List.for_all(d.colorings, ~f=((piece, target)) =>
+    List.mem(pieces, piece, ~equal=Id.equal) && Id.Map.mem(links, target)
+  );
+};
+
+/* Each multi-form group offers all of its forms from general to specific. */
+let menu_order = (d: ET.doc) =>
+  switch (d.group.forms) {
+  | [] => false
+  | [_] => List.is_empty(d.options)
+  | forms =>
+    List.equal(
+      Poly.equal,
+      List.rev_map(forms, ~f=(form: Web.ExplainThisForm.form) => form.id),
+      List.map(d.options, ~f=fst),
+    )
+    && List.for_all(d.options, ~f=((_, seg)) => !List.is_empty(seg))
+  };
+
+let choose_form = (group, selected) =>
+  Web.ExplainThisUpdate.set_update(
+    docs,
+    UpdateGroupSelection(group, selected),
+  ).
+    model;
+
+/* Each saved alternative explains the same term using the selected form. */
+let saved_form = (id, info, group, selected) => {
+  let docs = choose_form(group, selected);
+  let decision = ET.decide(~docs, ~indicated=Some(id), Some(info));
+  switch (decision) {
+  | Doc(d) =>
+    let links = fst(ET.color_map_of(~globals, decision));
+    Poly.equal(selected, d.form.id)
+    && has_answer(decision)
+    && actual_targets(Info.any_of(info), links)
+    && template_links(d, links);
+  | NoDoc
+  | Prose(_)
+  | Markdown(_)
+  | DrvSyntax(_) => false
+  };
+};
+
+let explained = QuickAndSlow.aim(~minimum=1000, "map entries");
+let equals = QuickAndSlow.aim(~minimum=1, "entry equals signs");
+let folds = QuickAndSlow.aim(~minimum=1, "folded types");
+let partial = QuickAndSlow.aim(~minimum=1, "partial calls");
+let choices = QuickAndSlow.aim(~minimum=1, "saved choices");
+let menus = QuickAndSlow.aim(~minimum=1, "specificity menus");
+let booleans = QuickAndSlow.aim(~minimum=1, "Boolean literals");
+
+let check_forms = (require, id, info, decision: ET.decision, links) => {
+  switch (decision) {
+  | Doc(d) =>
+    if (!List.is_empty(d.options)) {
+      QuickAndSlow.reach(menus);
+    };
+    require("default_form", default_form(d));
+    require("template_links", template_links(d, links));
+    require("menu_order", menu_order(d));
+    List.iter(
+      d.options,
+      ~f=((selected, _)) => {
+        QuickAndSlow.reach(choices);
+        require("saved_form", saved_form(id, info, d.group.id, selected));
+      },
+    );
+  | NoDoc
+  | Prose(_)
+  | Markdown(_)
+  | DrvSyntax(_) => ()
+  };
+};
+
+let is_folded_type = (t: Typ.t) =>
+  switch (
+    Typ.strip_wrappers_until(~stop_projector=ProjectorKind.equal(Fold), t).
+      term
+  ) {
+  | Projector({ kind: Fold, _ }, _) => true
+  /* Only a Projector can carry a Fold projector. */
+  | _ => false
+  };
+
+let at_tile = (~key as id, ~data as info) => {
+  QuickAndSlow.reach(explained);
+  let decision = ET.decide(~docs, ~indicated=Some(id), Some(info));
+  let require = (name, holds) =>
+    if (!holds) {
+      QCheck.Test.fail_reportf("%s at %s", name, Info.cls_label(info));
+    };
+  require("has_answer", has_answer(decision));
+  require("same_boolean", same_boolean(info, decision));
+  let links = fst(ET.color_map_of(~globals, decision));
+  switch (info) {
+  | InfoExp({ user_term: { term: Atom(Bool(_)), _ }, _ }) =>
+    QuickAndSlow.reach(booleans)
+  | InfoTyp({ user_term, _ }) when is_folded_type(user_term) =>
+    QuickAndSlow.reach(folds);
+    require(
+      "folded_type_hides_inner",
+      switch (decision) {
+      | Prose(msg) =>
+        String.is_substring(msg, ~substring="fold hides a type")
+        && Id.Map.is_empty(links)
+      | NoDoc
+      | Markdown(_)
+      | DrvSyntax(_)
+      | Doc(_) => false
+      },
+    );
+  /* Other info kinds need no extra aim or fold check here. */
+  | _ => ()
+  };
+  let term = Info.any_of(info);
+  require("actual_targets", actual_targets(term, links));
+  switch (term) {
+  | Some(t) =>
+    switch (Any.value_at_eq(id, t), t) {
+    | (Some(value), _) =>
+      QuickAndSlow.reach(equals);
+      require("right_entry", right_entry(t, value, links));
+    | (None, Exp({ term: DeferredAp(fn, args), _ })) =>
+      QuickAndSlow.reach(partial);
+      require("partial_call", partial_call(fn, args, decision, links));
+    /* Only entry equals signs and partial calls have extra checks here. */
+    | _ => ()
+    }
+  | None => ()
+  };
+  check_forms(require, id, info, decision, links);
+};
+
+let explanations =
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=1000,
+    ~aims=[explained, equals, partial, folds, menus, choices, booleans],
+    "ExplainThis answers at each tile and links to the indicated term",
+    QCheck_Util.(
+      arb_exp(~minimal_idents=true, 12)
+      |> with_folded_type(~ratio=0.2, arb_typ(~minimal_idents=true, 5))
+    ),
+    exp => {
+      let map = statics(exp);
+      Id.Map.iteri(map, ~f=at_tile);
+      Id.Map.mem(map, Exp.rep_id(exp));
+    },
+  );
 
 /* The ExplainThis section title and the cursor inspector label both come
    from Info.cls_label, which must reflect the statics-re-kinded negation
@@ -82,9 +306,8 @@ let negation_labels = () => {
 
 /* ===================== Characterization (golden) test =====================
 
-   The property test above only asserts that `decide` doesn't raise. Nothing
-   pinned down *which* sub-term each explanation actually links to, which is
-   exactly what a refactor of the coloring/specificity plumbing moves around.
+   The law above checks the links in an explanation. These examples also
+   check which terms the template colors at each specificity level.
 
    The color map is no use as a fingerprint: it is re-derived from the
    explanation's markdown links and never reads `colorings` at all, so it is
@@ -150,15 +373,7 @@ let swept_docs = (info: Info.t): list(ET.doc) =>
   | Some(d) =>
     d.group.forms
     |> List.filter_map(~f=(form: Web.ExplainThisForm.form) => {
-         let docs': Web.ExplainThisModel.t = {
-           ...Web.ExplainThisModel.init,
-           groups: [
-             {
-               group: d.group.id,
-               selected: form.id,
-             },
-           ],
-         };
+         let docs' = choose_form(d.group.id, form.id);
          doc_of(~docs=docs', info);
        })
   };
@@ -195,8 +410,8 @@ let doc_fingerprint = (src: string): string => {
 };
 
 /* Each entry is chosen so that its root, plus the sub-terms it contains,
-   exercise a doc form the refactor touches. Hand-written because
-   AST.gen_exp_sized cannot produce Asc, SInt/Nat, module forms or pipelines. */
+   exercise a doc form the refactor touches. Fixed inputs let us compare
+   the names and children of specific forms across changes. */
 let corpus = [
   ("fun-var", "fun x -> x"),
   ("fun-parens-var", "fun (x) -> x"),
@@ -666,7 +881,7 @@ let plus = fun (x, y) -> x + y in plus(1, _) => (LetExp Base) colorings=[fun (x,
 let plus = fun (x, y) -> x + y in plus(1, _) => (LetExp Var) colorings=[fun (x, y) -> x + y,plus,plus(1, _)]
 plus => VarExp colorings=[]
 plus => VarPat colorings=[]
-plus(1, _) => DeferredApExp colorings=[_,plus]
+plus(1, _) => DeferredApExp colorings=[1,_,plus]
 x + y => (BinOpExp (Int Plus)) colorings=[x,y]
 x => VarExp colorings=[]
 x => VarPat colorings=[]
@@ -1085,8 +1300,7 @@ let expected_groups = [
    the test says so rather than staying silent.
 
    - SInt/Nat binary operators: Operators.op_bin has these arms and form_id
-     admits the groups, but OpExp defines no docs for them, so they fall through
-     to "No docs available".
+     admits the groups, but they share the Int forms.
    - SIntPat: MakeTerm only ever builds Atom(Int) literal patterns from surface
      syntax, so the SInt pattern doc appears unreachable from the editor. */
 let known_unreachable = [
@@ -1977,7 +2191,8 @@ let float_spelling = () =>
 
 let tests = (
   "ExplainThis",
-  narrow_color_map_tests
+  explanations
+  @ narrow_color_map_tests
   @ [
     Alcotest.test_case(
       "member explanations cover a projection from a signature",
@@ -2021,7 +2236,138 @@ let tests = (
         )
       )
     ),
-    QCheck_alcotest.to_alcotest(qcheck_explainthis_does_not_crash),
+    Alcotest.test_case("a function with a label pattern", `Quick, () =>
+      Alcotest.(check(bool))(
+        "function",
+        true,
+        String.is_substring(
+          doc_fingerprint("fun `x` -> 0"),
+          ~substring="(FunctionExp Base)",
+        ),
+      )
+    ),
+    Alcotest.test_case("a let with a label pattern", `Quick, () =>
+      Alcotest.(check(bool))(
+        "let",
+        true,
+        String.is_substring(
+          doc_fingerprint("let `x` = 0 in 0"),
+          ~substring="(LetExp Base)",
+        ),
+      )
+    ),
+    Alcotest.test_case(
+      "equal supplied arguments have different sites",
+      `Quick,
+      () => {
+        let e = AtOnce.exp("f(1, _, 1)");
+        let id = Exp.rep_id(e);
+        let info = Id.Map.find_exn(statics(e), id);
+        switch (e.term) {
+        | DeferredAp(fn, args) =>
+          let decision = ET.decide(~docs, ~indicated=Some(id), Some(info));
+          Alcotest.(check(bool))(
+            "partial_call",
+            true,
+            partial_call(
+              fn,
+              args,
+              decision,
+              fst(ET.color_map_of(~globals, decision)),
+            ),
+          );
+        /* The fixed test expression parses as a partial application. */
+        | _ => Alcotest.fail("expected a partial application")
+        };
+      },
+    ),
+    Alcotest.test_case(
+      "a folded type has its own explanation",
+      `Quick,
+      () => {
+        let check_fold = (label, info) => {
+          let decision = ET.decide(~docs, ~indicated=None, Some(info));
+          Alcotest.(check(bool))(
+            label ++ " describes the fold",
+            true,
+            switch (decision) {
+            | Prose(msg) =>
+              String.is_substring(msg, ~substring="fold hides a type")
+            | NoDoc
+            | Markdown(_)
+            | DrvSyntax(_)
+            | Doc(_) => false
+            },
+          );
+          Alcotest.(check(int))(
+            label ++ " links no hidden sub-terms",
+            0,
+            Id.Map.length(fst(ET.color_map_of(~globals, decision))),
+          );
+        };
+        let folded =
+          statics(AtOnce.exp("0 : ^^fold(Int)"))
+          |> Id.Map.data
+          |> List.filter(~f=info =>
+               switch (info) {
+               | Info.InfoTyp({ user_term: { term: Projector(_), _ }, _ }) =>
+                 true
+               /* Only folded type infos are sought. */
+               | _ => false
+               }
+             );
+        Alcotest.(check(int))("one folded type", 1, List.length(folded));
+        check_fold("fold", List.hd_exn(folded));
+        let wrapped =
+          statics(AtOnce.exp("0 : (^^fold(Int -> Bool))"))
+          |> Id.Map.data
+          |> List.filter(~f=info =>
+               switch (info) {
+               | Info.InfoTyp({ user_term: { term: Parens(_), _ }, _ }) =>
+                 true
+               /* Only the enclosing parens around the fold are sought. */
+               | _ => false
+               }
+             );
+        Alcotest.(check(int))(
+          "one parenthesized folded type",
+          1,
+          List.length(wrapped),
+        );
+        check_fold("parenthesized fold", List.hd_exn(wrapped));
+        let proj_wrapped_typ =
+          Typ.fresh(
+            Projector(
+              {
+                kind: Statics,
+                model: "",
+              },
+              Typ.fresh(
+                Projector(
+                  {
+                    kind: Fold,
+                    model: "",
+                  },
+                  Typ.fresh(Atom(Int)),
+                ),
+              ),
+            ),
+          );
+        Alcotest.(check(bool))(
+          "non-Fold projector around fold is detected as folded",
+          true,
+          is_folded_type(proj_wrapped_typ),
+        );
+        let proj_wrapped =
+          statics(
+            Exp.fresh(
+              Asc(Exp.fresh(Atom(Int(Bigint.zero))), proj_wrapped_typ),
+            ),
+          )
+          |> Id.Map.find_exn(_, Typ.rep_id(proj_wrapped_typ));
+        check_fold("non-Fold projector around fold", proj_wrapped);
+      },
+    ),
     Alcotest.test_case(
       "a parenthesized binder is explained as what it holds",
       `Quick,

@@ -23,3 +23,4 @@ let empty: cursor('a);
 let indicated_id: cursor(_) => option(Util.Id.t);
 let with_actions: (list(ContextualAction.t), cursor('a)) => cursor('a);
 let (let+): (cursor('a), 'a => 'b) => cursor('b);
+let syntax_label: option(Haz3lcore.Piece.t) => string;
