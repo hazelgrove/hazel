@@ -1078,6 +1078,19 @@ let editor_families: list(t) = [
     probed: false,
   },
   {
+    /* Each let reads both the unchanged field and an outer clean binding. */
+    name: "unchanged reads with a clean binding",
+    text: n =>
+      "let b = 1 in\n"
+      ++ "let m = { let x = 2; let y = 3 } in\n"
+      ++ repeat(n, i => Printf.sprintf("let a%d = m.x + b in\n", i))
+      ++ "9",
+    edit_after: _ => "let y = 3",
+    largest: 128,
+    by_typing: false,
+    probed: false,
+  },
+  {
     /* Only the last probe captures the changed m. */
     name: "probes before one that captures a changed name",
     text: probes_before("^^probe(m.x)"),
