@@ -659,14 +659,28 @@ let model_closed_law = {
   };
 };
 
-let has_bad_livelit_model = (info_map: Statics.Map.t, exp: Language.Exp.t) => {
-  let expected = Mark.BadLivelitModel(Typ.temp(Atom(Int)));
-  Option.value_map(
-    Statics.Map.lookup(Language.Exp.rep_id(exp), info_map),
-    ~default=[],
-    ~f=Info.marks_of,
-  )
-  |> List.exists(~f=Test_Statics_Prelude.equal_mark(expected));
+let check_only_bad_livelit_model =
+    (label: string, info_map: Statics.Map.t, exp: Language.Exp.t) => {
+  let marks =
+    Option.value_map(
+      Statics.Map.lookup(Language.Exp.rep_id(exp), info_map),
+      ~default=[],
+      ~f=Info.marks_of,
+    );
+  check(
+    Test_Statics_Prelude.testable_issue,
+    label ++ " reports only BadLivelitModel(Int)",
+    Test_Statics_Prelude.Marks([
+      Mark.BadLivelitModel(Typ.temp(Atom(Int))),
+    ]),
+    Test_Statics_Prelude.Marks(marks),
+  );
+  check(
+    Alcotest.int,
+    label ++ " has only that error node",
+    1,
+    List.length(Statics.Map.error_ids(info_map)),
+  );
 };
 
 let tests = (
@@ -736,33 +750,15 @@ let tests = (
              expression form, including future ones, fails the assertion. */
           | _ => Alcotest.fail("expected a let expression")
           };
-        check(
-          Alcotest.bool,
-          "let a = 4 in ^slider(a) has BadLivelitModel",
-          true,
-          has_bad_livelit_model(var_map, var_use),
-        );
-        check(
-          Alcotest.int,
-          "let a = 4 in ^slider(a) has only that error",
-          1,
-          List.length(Statics.Map.error_ids(var_map)),
+        check_only_bad_livelit_model(
+          "let a = 4 in ^slider(a)",
+          var_map,
+          var_use,
         );
 
         let with_op = parse_exp("^slider(2 + 3)");
         let (op_map, _) = StandaloneProgram.statics_and_elab(with_op);
-        check(
-          Alcotest.bool,
-          "^slider(2 + 3) has BadLivelitModel",
-          true,
-          has_bad_livelit_model(op_map, with_op),
-        );
-        check(
-          Alcotest.int,
-          "^slider(2 + 3) has only that error",
-          1,
-          List.length(Statics.Map.error_ids(op_map)),
-        );
+        check_only_bad_livelit_model("^slider(2 + 3)", op_map, with_op);
 
         let with_lit = parse_exp("^slider(50)");
         let (lit_map, _) = StandaloneProgram.statics_and_elab(with_lit);
