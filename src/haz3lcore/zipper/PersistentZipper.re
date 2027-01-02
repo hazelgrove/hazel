@@ -108,10 +108,11 @@ let slow_parse_note = (~source: string, ~why: string, text: string): string =>
   ++ HazelString.escaped(StringUtil.abbreviate(60, text));
 
 /* The segment before and the zipper after load-time molding. */
-let fast_load = (~root, text) =>
+let fast_load = (~spans=?, ~root, text) =>
   FastParse.parsed_of_text(
     ~materialize=Triggers.invoked_projector,
     ~loading=true,
+    ~spans?,
     ~collect_refractors=true,
     ~root,
     text,
@@ -143,15 +144,16 @@ let fast_load = (~root, text) =>
    sites (the CLI reports an error, persistence loads an empty buffer).
    Only the writer's final newline is stripped (see persist); all other
    edge whitespace is content — leading/trailing blank lines round-trip. */
-let parse_text = (~source: string, ~root, text: string): option(Zipper.t) => {
+let parse_text =
+    (~spans=?, ~source: string, ~root, text: string): option(Zipper.t) => {
   let text = StringUtil.strip_final_newline(text);
-  switch (fast_load(~root, text)) {
+  switch (fast_load(~spans?, ~root, text)) {
   | Ok((_, z)) => Some(z)
   | Error(why) =>
     /* MarkerParse subsumes the plain typing parse and also turns
        `¿`/`⧖` markers back into Grout (fast-path bails land here). Console-visible: every slow parse names itself. */
     prerr_endline(slow_parse_note(~source, ~why, text));
-    switch (MarkerParse.of_text(~root, text)) {
+    switch (MarkerParse.of_text(~spans?, ~root, text)) {
     | None => None
     | Some(z) =>
       /* reposition the caret to the start WITHOUT dropping refractors:

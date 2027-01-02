@@ -3,6 +3,14 @@
    parentheses are drawn alongside the tuple's own mark, and the mark on a
    projection's label is drawn on its projection. */
 
+/* The same choice for spans recorded from a file or measured on screen. */
+let located_by:
+  (
+    ~info_map: Language.Statics.Map.t,
+    ~is_measured: Language.Id.t => bool,
+    Language.Id.t
+  ) =>
+  option(Language.Id.t);
 let located:
   (~info_map: Language.Statics.Map.t, ~measured: Measured.t, Language.Id.t) =>
   option(Language.Id.t);

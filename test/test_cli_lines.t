@@ -2,7 +2,7 @@ A lone carriage return starts a new line in both the parser and the
 diagnostic. Check the source displayed under the reported location.
 
   $ printf '\rx' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
-  [124]
+  [1]
   $ grep -E ' --> |^2 \|' errors
     --> -:2:1
   2 | x
@@ -35,7 +35,7 @@ A fold hides a line in the editor. All three file endings put x on line 3.
 A table also occupies different rows on screen and in the file.
 
   $ printf 'let a = ^^table([(a=1),\n(a=2)]) in\n  missing' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
-  [124]
+  [1]
   $ grep -E ' --> |^3 \||\^$' errors
     --> -:3:3
   3 |   missing
@@ -58,7 +58,7 @@ the unbound variable named in the diagnostic.
   >     console.log("let a = " + form + " in" + gap + "missing" + n++ + ";");
   > console.log("0");' >program
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - <program 2>errors
-  [124]
+  [1]
   $ node -e '
   > const read = file => require("fs").readFileSync(file, "utf8");
   > const lines = read("program").split("\n");
@@ -78,13 +78,13 @@ The opening parenthesis and the newline can be on either side of each
 other. The caret belongs under x in both files.
 
   $ printf '^^probe(\nx)' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
-  [124]
+  [1]
   $ grep -E ' --> |^2 \||\^$' errors
     --> -:2:1
   2 | x)
     | ^
   $ printf '\n^^probe(x)' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
-  [124]
+  [1]
   $ grep -E ' --> |^2 \||\^$' errors
     --> -:2:9
   2 | ^^probe(x)
