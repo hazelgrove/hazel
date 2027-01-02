@@ -273,8 +273,8 @@ let sort_of: t => Sort.t =
    `Drv(Jdmt)`, `Drv(Ctx)`, `Drv(Prop)`, and `Drv(Exp)` (see DrvSort.re on the
    "remolding issue"). Statics disambiguates these sub-sorts, so the info_map
    is the source of truth when we need the precise Drv sub-sort (e.g. to pick
-   a CSS class like `.token.Drv` vs `.token.Exp`). For any non-Drv mold or
-   when no InfoDrv entry is present, we defer to the mold's outer sort. */
+   a CSS class like `.token.Drv` vs `.token.Exp`). A call argument also starts
+   as an expression until the head resolves to a label builtin. */
 let refine_sort_from_mold =
     (~info_map: Id.Map.t(t), ~id: Id.t, mold_out: Sort.t): Sort.t =>
   switch (mold_out) {
@@ -291,12 +291,24 @@ let refine_sort_from_mold =
       )
     | None => mold_out
     }
+  | Exp =>
+    switch (Id.Map.find(info_map, id)) {
+    | Some(InfoLabel(_)) => Label
+    | Some(
+        InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
+        InfoSig(_) |
+        InfoHyp(_) |
+        InfoMPat(_) |
+        InfoDrv(_) |
+        Secondary(_),
+      )
+    | None => Exp
+    }
   | Any
   | Pat
   | Typ
   | TPat
   | Rul
-  | Exp
   | Mod
   | Sig
   | MPat

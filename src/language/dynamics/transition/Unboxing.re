@@ -53,8 +53,7 @@ type unbox_request('a) =
   | Fun: unbox_request(unboxed_fun)
   | TupleElementPivot(LabeledTuple.label)
     : unbox_request((LabeledTuple.label, list(TupleEntry.t(DHExp.t))))
-  | LabeledTupleProjection(LabeledTuple.label)
-    : unbox_request(projection_target)
+  | LabeledTupleProjection: unbox_request(projection_target)
   | TupleEntries: unbox_request(list(TupleEntry.t(DHExp.t)));
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
@@ -91,13 +90,8 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
     IndetMatch
 
   | (Label, LabelLit(l)) => Matches(l)
-  | (LabeledTupleProjection(l), Tuple(ds)) =>
-    switch (TupleEntry.find(l, ds)) {
-    | Some(_) => Matches(Entries(ds))
-    /* an entry whose label is unknown may yet be filled with it */
-    | None => IndetMatch
-    }
-  | (LabeledTupleProjection(_), ListLit((ds, ty))) =>
+  | (LabeledTupleProjection, Tuple(ds)) => Matches(Entries(ds))
+  | (LabeledTupleProjection, ListLit((ds, ty))) =>
     Matches(Elements(ds, ty))
   | (TupleElementPivot(l), Tuple(ds)) =>
     let pivot_value = entry =>
@@ -229,7 +223,7 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
     | Cons
     | SumNoArg(_)
     | TupleElementPivot(_)
-    | LabeledTupleProjection(_)
+    | LabeledTupleProjection
     | TupleEntries
     | SumWithArg(_)
     | Variant

@@ -6,13 +6,11 @@ type part('e) =
 let project = (~field, labels) =>
   List.map(labels, ~f=label => NoLabel(field(label)));
 
-let select = (~field, labels) =>
-  List.map(labels, ~f=label =>
-    switch (label) {
-    | Some(name) => Named(name, field(label))
-    | None => AsItWas(Grammar.Unlabeled(field(label)))
-    }
-  );
+let selected = (label, value) =>
+  switch (Label.name(label)) {
+  | Some(name) => Named(name, value)
+  | None => AsItWas(Grammar.Unlabeled(value))
+  };
 
 let rest = entries => List.map(entries, ~f=entry => AsItWas(entry));
 

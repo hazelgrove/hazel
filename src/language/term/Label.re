@@ -7,6 +7,7 @@ type cls =
   | EmptyHole
   | MultiHole
   | Label
+  | Many
   | ExplicitNonlabel;
 
 include TermBase.Label;
@@ -19,10 +20,20 @@ let temp: term => t = term => {
   annotation: IdTagged.IdTag.temp(),
 };
 
+let is_many = (l: t) =>
+  switch (l.term) {
+  | Many(_) => true
+  | Label(_)
+  | EmptyHole
+  | ExplicitNonlabel
+  | Invalid(_)
+  | MultiHole(_) => false
+  };
 /* The label's name, if it is a well-formed one */
 let name = (l: t): option(string) =>
   switch (l.term) {
   | Label(name) => Some(name)
+  | Many(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -42,6 +53,7 @@ let status = (l: t): status =>
   switch (l.term) {
   | Label(name) => Named(name)
   | ExplicitNonlabel => NoLabel
+  | Many(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => UnknownLabel
@@ -53,16 +65,21 @@ let for_type = (l: t): t =>
   switch (l.term) {
   | (Label(_) | ExplicitNonlabel) as term => temp(term)
   | EmptyHole
+  | Many(_)
   | Invalid(_)
   | MultiHole(_) => temp(EmptyHole)
   };
 
 /* Same kind of label with the same text; a malformed label's pieces are
    not compared */
-let equal = (l1: t, l2: t): bool =>
+let rec equal = (l1: t, l2: t): bool =>
   switch (l1.term, l2.term) {
   | (Label(s1), Label(s2))
   | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
+  | (Many(xs), Many(ys)) => List.equal(equal, xs, ys)
+  /* Only another list can name the same selection. A single name projects the
+     value instead. */
+  | (Many(_), _) => false
   | (EmptyHole, EmptyHole)
   | (MultiHole(_), MultiHole(_))
   | (ExplicitNonlabel, ExplicitNonlabel) => true
@@ -78,6 +95,7 @@ let hole = (tms: list(TermBase.Any.t)): term =>
 
 let cls_of_term: Grammar.label_term('a) => cls =
   fun
+  | Many(_) => Many
   | Invalid(_) => Invalid
   | EmptyHole => EmptyHole
   | MultiHole(_) => MultiHole
@@ -86,6 +104,7 @@ let cls_of_term: Grammar.label_term('a) => cls =
 
 let show_cls: cls => string =
   fun
+  | Many => "Projection labels"
   | Invalid => "Invalid label"
   | EmptyHole => "Empty label hole"
   | MultiHole => "Broken label"

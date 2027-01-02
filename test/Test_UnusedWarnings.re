@@ -829,19 +829,19 @@ let tests = (
       [],
     ),
     check_unused(
-      "select_labels: variable in label position",
-      {|let k = 1 in select_labels((x=2), k)|},
-      [],
+      "multi-projection: variable in label position",
+      {|let k = 1 in (x=2).(k)|},
+      ["k"],
     ),
     check_unused(
       "group_by_label: variable in pivot position",
       {|let k = 1 in group_by_label([(x="a")], k)|},
-      [],
+      ["k"],
     ),
     check_unused(
-      "partial select_labels: variable in label position",
-      {|let k = 1 in select_labels(_, k)|},
-      [],
+      "projection in a function: variable in label position",
+      {|let k = 1 in fun row -> row.(k)|},
+      ["k"],
     ),
     check_unused(
       "livelit: a variable of its name is not read",
@@ -859,9 +859,9 @@ let tests = (
       ["foo"],
     ),
     check_unused(
-      "select_labels: hole in label position",
-      {|let y = 1 in select_labels((x=2), ?)|},
-      [],
+      "multi-projection: hole in label position",
+      {|let y = 1 in (x=2).(?)|},
+      ["y"],
     ),
   ]
   @ [Mentions.shadowed]

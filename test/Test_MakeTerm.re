@@ -1238,17 +1238,14 @@ x",
       test_case("Scientific notation floating point", `Quick, () =>
         exp_check(float(1.2e30), "1.2e30")
       ),
-      test_case("group_by_label flips variable to label sort", `Quick, () => {
+      test_case("group_by_label takes expression syntax", `Quick, () => {
         exp_check(
           ap(
             Forward,
             var("group_by_label"),
-            tuple([
-              label_lit("l"),
-              list_lit(~ty=Language.Typ.unsettled, []),
-            ]),
+            tuple([list_lit(~ty=Language.Typ.unsettled, []), var("l")]),
           ),
-          {|group_by_label(`l`,  [])|},
+          {|group_by_label([], l)|},
         )
       }),
       test_case("Livelit name parsing", `Quick, () =>

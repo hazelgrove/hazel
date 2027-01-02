@@ -298,7 +298,8 @@ let presented_here =
     | Some(InfoLabel({ marks, _ })) as label_ci
         when
           !List.is_empty(marks)
-          || Option.is_none(Language.Label.name(label)) => label_ci
+          || !Language.Label.is_many(label)
+          && Option.is_none(Language.Label.name(label)) => label_ci
     | Some(
         InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) |
         InfoMod(_) |

@@ -38,7 +38,7 @@ let gradebook_with_average =
     fun e: GradebookEntry ->
       let ^^statics(with_average) = 
         e ... (quiz_average=
-        to_lvs(omit_labels(e, `name`))
+        to_lvs(omit_labels(e, name))
         |> filter(_, fun (label, _score):^^fold((label=String, value=Int)) -> string_match("quiz.*", label))
         |> map(_, fun e -> e.value)
         |> average)
@@ -56,7 +56,7 @@ let leaderboard = [
   (level="desert", player="Eli", score=1300)
 ] in
 
-let ^^probe(by_level) = group_by_label(leaderboard, `level`) in
+let ^^probe(by_level) = group_by_label(leaderboard, level) in
 ^^probe(by_level.forest);
 ^^probe(by_level.cave);
 ^^probe(by_level.desert).score;
@@ -76,7 +76,7 @@ let sightings : [DailySighting] = [
   (9, ^^check(false), ^^check(true), ^^check(false), ^^check(false), ^^check(true), ^^check(false), ^^check(false), ^^check(false))
 ] in
 # to_lvs the grid into a long format table for analysis #
-let lvs : [(label=String, value=Bool)] = flat_map(sightings, fun sighting:^^fold((day=Int, fox=Bool, deer=Bool, rabbit=Bool, bear=Bool, owl=Bool, raccoon=Bool, wolf=Bool, moose=Bool)) -> to_lvs(omit_labels(sighting, `day`))) in
+let lvs : [(label=String, value=Bool)] = flat_map(sightings, fun sighting:^^fold((day=Int, fox=Bool, deer=Bool, rabbit=Bool, bear=Bool, owl=Bool, raccoon=Bool, wolf=Bool, moose=Bool)) -> to_lvs(omit_labels(sighting, day))) in
 let counts : [String] -> [(String, Int)] = ^^fold(fun elems -> case elems
 | [] => []
 | (hd :: tl) => 

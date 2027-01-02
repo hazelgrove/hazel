@@ -110,79 +110,49 @@ let analyze_table_argument = (module S: ExpressionStatics, ~ctx, m, table) => {
   );
 };
 
-/* Whether an expression in label position is neither a label nor a hole for
-   one */
-let is_malformed_label = (label: Exp.t): bool =>
-  switch (label.term) {
-  | LabelLit(_)
-  | EmptyHole => false
-  | Invalid(_)
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | DeferredAp(_)
-  | Undefined
-  | Var(_)
-  | Let(_)
-  | Theorem(_)
-  | Forall(_)
-  | FixF(_)
-  | TyAlias(_)
-  | TypAp(_)
-  | If(_)
-  | Seq(_)
-  | Test(_)
-  | HintedTest(_)
-  | Filter(_)
-  | Closure(_)
-  | Cons(_)
-  | ListConcat(_)
-  | UnOp(_)
-  | BinOp(_)
-  | TupleExtension(_)
-  | Match(_)
-  | Dot(_)
-  | LivelitName(_)
-  | Fun(_)
-  | TypFun(_)
-  | Use(_)
-  | BuiltinFun(_)
-  | Parens(_)
-  | Projector(_)
-  | Asc(_)
-  | Atom(_)
-  | DrvQuote(_)
-  | ListLit(_)
-  | Tuple(_)
-  | Constructor(_)
-  | Ap(_)
-  | Module(_)
-  | ModuleExp(_) => true
-  };
-
-/* Mark an argument in label position as a label, after the pass over all
-   arguments; the label's name if it is a label literal. */
-let analyze_label_to_info_map =
-    (module S: ExpressionStatics, ~ctx, label: Exp.t, m: Map.t)
-    : (option(string), Map.t) => {
-  let (_, m) = argument_info((module S), ~ctx, m, label);
-  switch (label.term) {
-  | LabelLit(name) =>
-    /* `uexp_to_info_map` defaults LabelLit(name) to UnexpectedLabelSort with
-       elab_syn_ty=Unknown(Internal) because most occurrences of a bare label
-       are wrong. In label position, the correct self type is Label(name);
-       clear the mark AND patch the synthesized type so the cursor inspector
-       shows Label(name) rather than Unknown(Internal). */
-    let m = set_marks_exp(m, label, []);
-    (Some(name), patch_syn_tys_exp(m, label, Label(name) |> Typ.temp));
-  /* is_malformed_label lists the other forms, so it decides a new one too. */
-  | _ => (
-      None,
-      is_malformed_label(label)
-        ? append_mark_exp(m, label, [BadLabel(Exp(label))]) : m,
-    )
+/* A label argument has an expression slot in the tuple, but the editor
+   sees the same label as it would after a dot, at the original id. */
+let argument_label = (arg: Exp.t): option(Label.t) => {
+  let label = (term: Label.term): option(Label.t) =>
+    Some({
+      term,
+      annotation: arg.annotation,
+    });
+  switch (arg.term) {
+  | LabelLit(name) => label(Label(name))
+  | EmptyHole => label(EmptyHole)
+  | Invalid("_") => label(ExplicitNonlabel)
+  /* Only a literal name, a hole and the rejected underscore have label
+     syntax. No computed expression can supply a name. */
+  | _ => None
   };
 };
+
+/* Preserve the argument's context while giving the name the same sort,
+   completion and marks as after a dot. */
+let analyze_label_to_info_map =
+    (
+      module S: ExpressionStatics,
+      ~ctx,
+      ~expected_labels=?,
+      arg: Exp.t,
+      m: Map.t,
+    ) => {
+  let (info, m) = argument_info((module S), ~ctx, m, arg);
+  switch (argument_label(arg)) {
+  | Some(label) =>
+    let labels = Option.value(expected_labels, ~default=[]);
+    let m = S.argument_label(~ancestors=info.ancestors, ~labels, label, m);
+    (Label.name(label), m);
+  | None => (None, append_mark_exp(m, arg, [BadLabel(Exp(arg))]))
+  };
+};
+
+let mark_label = (m, arg, marks) =>
+  switch (argument_label(arg)) {
+  | Some(label) => append_mark_any(m, Label(label), marks)
+  | None => append_mark_exp(m, arg, marks)
+  };
 
 let labels_to_info_map =
     (
@@ -198,7 +168,13 @@ let labels_to_info_map =
     ~init=([], m),
     ~f=((labels: list(option(string)), m: Map.t), label) => {
       let (lab_name, m) =
-        analyze_label_to_info_map((module S), ~ctx, label, m);
+        analyze_label_to_info_map(
+          (module S),
+          ~ctx,
+          ~expected_labels?,
+          label,
+          m,
+        );
       /* If expected_labels provided and this label isn't in the set,
          mark it InvalidLabel and suppress the label name */
       let (lab_name, m) =
@@ -206,7 +182,7 @@ let labels_to_info_map =
         | (Some(name), Some(expected))
             when !List.mem(expected, name, ~equal=String.equal) => (
             None,
-            append_mark_exp(m, label, [InvalidLabel(name, expected)]),
+            mark_label(m, label, [InvalidLabel(name, expected)]),
           )
         | (Some(_), Some(_))
         | (Some(_), None)
@@ -277,12 +253,11 @@ let add_builtin_ap =
 /* The arguments' elaborations, given the arguments, those after the first
    being labels. A malformed label stays malformed: elaborating it can drop
    what is around the `a` of (`a`), and evaluating it does, after which the
-   builtin would use a label that statics marked as a bad one. The `_` of a
-   partial application is filled later, so it stays. */
+   builtin would use a label that statics marked as a bad one. */
 let keep_malformed_labels =
     (args: list(Exp.t), elabs: list(Exp.t)): list(Exp.t) =>
   List.mapi(List.zip_exn(args, elabs), ~f=(i, (arg, elab)) =>
-    i > 0 && is_malformed_label(arg) && !Exp.is_deferral(arg)
+    i > 0 && Option.is_none(argument_label(arg))
       ? IdTagged.fresh_deterministic(
           Exp.rep_id(elab),
           MultiHole([Exp(elab)]): Exp.term,
@@ -345,6 +320,7 @@ let retype_argument =
 // Common fallback for invalid arguments
 let invalid_args_fallback =
     (
+      ~labels=[],
       module S: ExpressionStatics,
       ~annotation: IdTagged.IdTag.t,
       ~ctx,
@@ -354,6 +330,7 @@ let invalid_args_fallback =
       arg,
     ) => {
   let (arg_info, _, m) = S.uexp_to_info_map(~ctx, ~ana=syn, arg, m);
+  let (_, m) = labels_to_info_map((module S), ~ctx, labels, m);
   add_builtin_ap(
     (module S),
     ~annotation,
@@ -376,7 +353,11 @@ let mark_argument_labels =
       set_marks_label(m, l, [InvalidLabel(name, [])])
     | Labeled(
         _,
-        { term: ExplicitNonlabel | EmptyHole | Invalid(_) | MultiHole(_), _ },
+        {
+          term:
+            Many(_) | ExplicitNonlabel | EmptyHole | Invalid(_) | MultiHole(_),
+          _,
+        },
         _,
       )
     | Unlabeled(_) => m
@@ -388,11 +369,78 @@ let mark_argument_labels =
 let takes_positional_arguments: Ctx.custom_statics => bool =
   fun
   | ProjectLabels
-  | SelectLabels
   | OmitLabels
   | GroupByLabel => true
   | ToLvs
   | OmitAllLabels => false;
+
+let label_builtins =
+  List.filter_map(BuiltinsTupleOperations.builtins, ~f=(fn: BuiltinsUtil.fn) =>
+    Option.some_if(
+      Option.exists(fn.custom_statics, ~f=takes_positional_arguments),
+      fn.name,
+    )
+  );
+
+/* Read the names before the ordinary tuple pass so they never contribute
+   variable references, even when the context binds the same names. */
+let read_label_argument = (e: Exp.t): Exp.t =>
+  switch (e.term) {
+  | Var(name)
+  | Constructor(name, None) when Token.is_label_name(name) => {
+      ...e,
+      term: LabelLit(name),
+    }
+  | Deferral(_) => {
+      ...e,
+      term: Invalid("_"),
+    }
+  /* Only a bare identifier or underscore changes meaning here. Preserve every
+     other argument for the label check. */
+  | _ => e
+  };
+
+let read_call = (kind, call: Exp.t): Exp.term => {
+  let read = (first, rest) => [
+    first,
+    ...List.map(rest, ~f=TupleEntry.map(read_label_argument)),
+  ];
+  if (!takes_positional_arguments(kind)) {
+    call.term;
+  } else {
+    switch (call.term) {
+    | Ap(dir, fn, { term: Tuple([first, ...rest]), _ } as arg) =>
+      let term: Exp.term = Tuple(read(first, rest));
+      Ap(
+        dir,
+        fn,
+        {
+          ...arg,
+          term,
+        },
+      );
+    | DeferredAp(fn, [first, ...rest]) =>
+      let args = read(first, rest);
+      /* The parser defers any call containing a bare underscore. Only
+         the receiver can defer this builtin. With just a bad label,
+         check a full call, including the receiver and remaining names. */
+      if (Exp.is_deferral(TupleEntry.value(first))) {
+        DeferredAp(fn, args);
+      } else {
+        let arg =
+          IdTagged.derived(
+            ~salt="label-arguments",
+            Exp.rep_id(call),
+            Tuple(args): Exp.term,
+          );
+        Ap(Forward, fn, arg);
+      };
+    /* Only written argument slots after a receiver are label positions. Never
+       look inside a computed argument. */
+    | _ => call.term
+    };
+  };
+};
 
 let mark_argument_labels_of =
     (kind: Ctx.custom_statics, entries: list(TupleEntry.t(Exp.t)), m: Map.t)
@@ -407,8 +455,6 @@ let handle_tuple_operation =
       ~fn_info: Info.exp,
       ~ctx: Ctx.t,
       ~compute_result_type,
-      /* Marks on the label arguments beyond each one's own */
-      ~mark_labels=(_, _, m) => m,
       m: Map.t,
       arg: Exp.t,
     ) => {
@@ -428,7 +474,6 @@ let handle_tuple_operation =
       let expected_labels = Option.bind(labeled_tup_info, ~f=extract_labels);
       let (labels, m) =
         labels_to_info_map((module S), ~ctx, ~expected_labels?, labs, m);
-      let m = mark_labels(labs, labels, m);
 
       let args_typ =
         type_of_arguments(
@@ -492,52 +537,6 @@ let project_labels_statics =
         LabelOperations.(
           type_(project(~field=field_type(labeled_tup_info), labels))
         ),
-    m,
-    arg,
-  );
-};
-
-/* A repeated label gives select_labels a tuple with that label twice, which is
-   marked as a written one is, each time it is there, and counts as none, as in a
-   written one (LabelOperations) */
-let mark_duplicate_labels =
-    (labs: list(Exp.t), labels: list(option(string)), m: Map.t): Map.t => {
-  let is_repeated =
-    TupleEntry.is_repeated_name(() => List.filter_opt(labels));
-  List.fold2_exn(labs, labels, ~init=m, ~f=(m, lab, label) =>
-    switch (label) {
-    | Some(name) when is_repeated(name) =>
-      append_mark_exp(
-        m,
-        lab,
-        [DuplicateLabel(name, Label(name) |> Typ.temp)],
-      )
-    | Some(_)
-    | None => m
-    }
-  );
-};
-
-let select_labels_statics =
-    (
-      module S: ExpressionStatics,
-      ~annotation: IdTagged.IdTag.t,
-      ~fn_info: Info.exp,
-      ~ctx: Ctx.t,
-      m: Map.t,
-      arg: Exp.t,
-    ) => {
-  handle_tuple_operation(
-    (module S),
-    ~annotation,
-    ~fn_info,
-    ~ctx,
-    ~compute_result_type=
-      (labeled_tup_info, labels, ~labs as _) =>
-        LabelOperations.(
-          type_(select(~field=field_type(labeled_tup_info), labels))
-        ),
-    ~mark_labels=mark_duplicate_labels,
     m,
     arg,
   );
@@ -609,12 +608,18 @@ let group_by_label_statics =
 
       let expected_labels = Option.bind(row_info, ~f=extract_labels);
       let (label, m) =
-        analyze_label_to_info_map((module S), ~ctx, pivot_label, m);
+        analyze_label_to_info_map(
+          (module S),
+          ~ctx,
+          ~expected_labels?,
+          pivot_label,
+          m,
+        );
       let m =
         switch (label, expected_labels) {
         | (Some(name), Some(expected))
             when !List.mem(expected, name, ~equal=String.equal) =>
-          append_mark_exp(m, pivot_label, [InvalidLabel(name, expected)])
+          mark_label(m, pivot_label, [InvalidLabel(name, expected)])
         | (Some(_), Some(_) | None)
         | (None, Some(_) | None) => m
         };
@@ -644,7 +649,7 @@ let group_by_label_statics =
       let m =
         switch (pivot_type) {
         | Some(ty) when !Typ.is_consistent(ctx, ty, Typ.temp(Atom(String))) =>
-          append_mark_exp(
+          mark_label(
             m,
             pivot_label,
             [BuiltinError(PivotLabelIsNotString(ty))],
@@ -668,6 +673,11 @@ let group_by_label_statics =
         ~annotation,
         ~ctx,
         ~fn_info,
+        ~labels=
+          List.drop(
+            Option.value_map(entries, ~default=[], ~f=positional_arguments),
+            1,
+          ),
         ~error=BuiltinError(Exactly2Arguments),
         m,
         arg,
@@ -817,7 +827,7 @@ let custom_statics_deferred_ap =
       ]
     | (ToLvs | OmitAllLabels, [] | [_, _, ..._])
     | (GroupByLabel, [] | [_] | [_, _, _, ..._])
-    | (ProjectLabels | SelectLabels | OmitLabels, _) =>
+    | (ProjectLabels | OmitLabels, _) =>
       List.map(written, ~f=_ => Grammar.Unlabeled(unknown))
     };
   /* The types of the entries of the whole tuple */
@@ -839,7 +849,7 @@ let custom_statics_deferred_ap =
 
   let (elab_syn_ty, marks, m) =
     switch (kind, args) {
-    | (ProjectLabels | SelectLabels | OmitLabels, [_, label, ...labels]) =>
+    | (ProjectLabels | OmitLabels, [_, label, ...labels]) =>
       let (_, m) =
         labels_to_info_map((module S), ~ctx, [label, ...labels], m);
       (Arrow(partial.left, unknown) |> Typ.temp, [], m);
@@ -849,16 +859,15 @@ let custom_statics_deferred_ap =
       (Arrow(partial.left, unknown) |> Typ.temp, [], m);
 
     // Arity error cases
-    | (ProjectLabels | SelectLabels | OmitLabels, [] | [_]) => (
+    | (ProjectLabels | OmitLabels, [] | [_]) => (
         unknown,
         [Mark.BuiltinError(AtLeast2Arguments)],
         m,
       )
-    | (GroupByLabel, [] | [_] | [_, _, _, ..._]) => (
-        unknown,
-        [Mark.BuiltinError(Exactly2Arguments)],
-        m,
-      )
+    | (GroupByLabel, [] | [_] | [_, _, _, ..._]) =>
+      let (_, m) =
+        labels_to_info_map((module S), ~ctx, List.drop(args, 1), m);
+      (unknown, [Mark.BuiltinError(Exactly2Arguments)], m);
 
     | (ToLvs | OmitAllLabels, _) => (
         Arrow(partial.left, unknown) |> Typ.temp,
@@ -873,7 +882,7 @@ let custom_statics_deferred_ap =
           ]
         | (ToLvs, _)
         | (OmitAllLabels, _)
-        | (ProjectLabels | SelectLabels | OmitLabels | GroupByLabel, _) => []
+        | (ProjectLabels | OmitLabels | GroupByLabel, _) => []
         },
         m,
       )
@@ -937,7 +946,6 @@ let custom_statics_ap =
     | ProjectLabels => project_labels_statics
     | GroupByLabel => group_by_label_statics
     | ToLvs => to_lvs_statics
-    | SelectLabels => select_labels_statics
     | OmitLabels => omit_labels_statics
     | OmitAllLabels => omit_all_labels_statics
     };

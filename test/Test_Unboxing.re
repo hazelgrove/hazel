@@ -290,7 +290,7 @@ let tests = (
               ])
             );
           let actual =
-            switch (unbox(LabeledTupleProjection("j"), orig)) {
+            switch (unbox(LabeledTupleProjection, orig)) {
             | Matches(Entries(entries)) =>
               Matches(Exp.tuple_entries(entries))
             | Matches(Elements(elements, ty)) =>

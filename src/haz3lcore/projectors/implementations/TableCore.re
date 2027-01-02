@@ -204,7 +204,11 @@ let extract_entry =
   switch (entry) {
   | Labeled(_, { term: Label(l), _ }, v) => Some((Some(l), v))
   | Labeled(_, { term: EmptyHole, _ }, v) => Some((None, v))
-  | Labeled(_, { term: Invalid(_) | MultiHole(_) | ExplicitNonlabel, _ }, _)
+  | Labeled(
+      _,
+      { term: Invalid(_) | MultiHole(_) | Many(_) | ExplicitNonlabel, _ },
+      _,
+    )
   | Unlabeled(_) => None
   };
 

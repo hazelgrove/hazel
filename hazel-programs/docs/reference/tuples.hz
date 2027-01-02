@@ -125,17 +125,17 @@ let ^^probe(extended) = base ... (_="Engineer") in
 
 # Label Selection and Projection #
 let tup = (a=1,b=2,3,c=4) in        
-# select_labels keeps selected labels and preserves them #   
-^^probe(select_labels(tup, `a`, `b`));
+# Select fields in the order written, keeping their labels. #
+^^probe(tup.(a, b));
 # project_labels keeps selected labels but drops label names #
-^^probe(project_labels(tup, `a`, `b`));
+^^probe(project_labels(tup, a, b));
 # omit_labels removes the given labels from the tuple #
-^^probe(omit_labels(tup, `a`, `b`)); 
+^^probe(omit_labels(tup, a, b));
 # Edge case: project_labels, omit_labels resulting in singleton unlabeled tuple #
 ^^fold((
   let tup = (a=1, b=2, c=3, 4) in
-  ^^probe(project_labels(tup, `a`));
-  ^^probe(omit_labels(tup, `a`, `b`, `c`))
+  ^^probe(project_labels(tup, a));
+  ^^probe(omit_labels(tup, a, b, c))
 ));
 
 # omit_all_labels removes all labels from a tuple #
@@ -167,15 +167,15 @@ let ^^statics(i) =
   let missing_single_label : (point=(x=Int, y=Int)) = (x=0, y=0) in
   
   let missing_labels =
-    select_labels((a=1, b=2, c=3), `a`, `z`);
-    project_labels((a=1, b=2, c=3), `b`, `q`);
-    omit_labels((x=1, y=2), `x`, `not there`) in
+    (a=1, b=2, c=3).(a, z);
+    project_labels((a=1, b=2, c=3), b, q);
+    omit_labels((x=1, y=2), x, `not there`) in
   let sort_errors =
-    select_labels((a=1, b=2), 1) in
+    (a=1, b=2).(1) in
   let not_a_tuple =
-    project_labels(1, `a`) in
+    project_labels(1, a) in
   let arity_error = 
-    select_labels((a=1, b=2));
+    (a=1, b=2).();
     omit_all_labels(3)
   in¿  
 ))

@@ -1013,9 +1013,6 @@ let labeled_exp = (label: entry_label, e: exp): exp =>
   | EntryLabelHole => TupLabel(EmptyHole, e)
   };
 
-/* The builtins that take a tuple and labels */
-let label_builtins = ["select_labels", "omit_labels", "project_labels"];
-
 /* Both F(A, B) and e@<A, B> pack two or more arguments in TypTuple.
    Keep it out of the generator for standalone types. */
 let gen_typ_application = (n, gen_fn, gen_typ) =>
@@ -1142,10 +1139,13 @@ let rec gen_exp_sized =
             TupleExp(entries);
           },
           {
-            /* A label is an expression where a builtin takes it. */
-            let* name = oneof_list(label_builtins);
+            /* Label positions in a call or after a dot. */
+            let* name = oneof_list(Language.CustomStatics.label_builtins);
             let* e = self(n - 1);
-            let+ ls = list_size(int_range(1, 2), gen_label);
+            let size =
+              String.equal(name, "group_by_label")
+                ? pure(1) : int_range(1, 2);
+            let+ ls = list_size(size, gen_label);
             ApExp(
               Var(name),
               TupleExp([e, ...List.map(ls, ~f=l => Label(l))]),
@@ -1220,8 +1220,17 @@ let rec gen_exp_sized =
             /* The operand of `e.x` is a name, which is a constructor's in
                `M.C`. */
             let* e1 = self(n - 1);
-            let+ l = oneof([gen_label, gen_constructor_ident]);
-            Dot(e1, Label(l));
+            let label =
+              map(l => Label(l), oneof([gen_label, gen_constructor_ident]));
+            let+ labels =
+              oneof([
+                label,
+                map(
+                  ls => ParenExp(TupleExp(ls)),
+                  list_size(int_range(1, 3), label),
+                ),
+              ]);
+            Dot(e1, labels);
           },
           {
             let* e1 = self((n - 1) / 2);

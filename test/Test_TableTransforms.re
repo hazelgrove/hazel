@@ -268,13 +268,22 @@ let transform_tests = [
   test_case("drop_column", `Quick, () =>
     assert_transforms(
       [TableTransforms.drop_column("col")],
-      {|table |> map(_, omit_labels(_, `col`))|},
+      {|table |> map(_, omit_labels(_, col))|},
+    )
+  ),
+  test_case("drop_column with capitalized and quoted names", `Quick, () =>
+    assert_transforms(
+      [
+        TableTransforms.drop_column("Grade"),
+        TableTransforms.drop_column("two words"),
+      ],
+      {|table |> map(_, omit_labels(_, Grade)) |> map(_, omit_labels(_, `two words`))|},
     )
   ),
   test_case("rename_column", `Quick, () =>
     assert_transforms(
       [TableTransforms.rename_column("old_col", "new_col")],
-      {|table |> map(_, fun r -> (omit_labels(r, `old_col`)) ... (new_col=r.old_col))|},
+      {|table |> map(_, fun r -> (omit_labels(r, old_col)) ... (new_col=r.old_col))|},
     )
   ),
   test_case("add_column", `Quick, () =>
@@ -560,11 +569,7 @@ let type_utility_tests = {
             ("c", T.string()),
           ]);
         switch (TableTransforms.move_column(Some(ty), "b", true)) {
-        | Some(t) =>
-          assert_transforms(
-            [t],
-            {|table |> map(_, select_labels(_, `b`, `a`, `c`))|},
-          )
+        | Some(t) => assert_transforms([t], {|table.(b, a, c)|})
         | None => fail("Expected Some transform for move")
         };
       },

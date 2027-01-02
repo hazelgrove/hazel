@@ -6,8 +6,7 @@ type custom_statics =
   | ProjectLabels
   | OmitLabels
   | OmitAllLabels
-  | GroupByLabel
-  | SelectLabels;
+  | GroupByLabel;
 
 type kind =
   | Singleton(TermBase.typ_t)

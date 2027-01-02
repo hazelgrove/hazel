@@ -3,6 +3,7 @@ open ProjectorBase;
 open Language;
 
 type transform =
+  | Columns(list(string))
   | Rowwise(Exp.t)
   | Listwise(Exp.t);
 
@@ -97,21 +98,27 @@ let atom_cls_of_typ = (ty: Typ.t): option(Atom.cls) =>
   };
 
 /* Apply a list of transforms to a base expression, producing the
- * piped result: base |> transform1 |> transform2 |> ... */
+ * result in order, piping into calls and projecting columns directly. */
 let apply_transforms = (base: Exp.t, transforms: list(transform)): Exp.t => {
-  open IdTagged.FreshGrammar;
-  let to_listwise = (t: transform): Exp.t =>
-    switch (t) {
-    | Rowwise(row_fn) =>
-      Exp.(deferred_ap(var("map"), [deferral(InAp), row_fn]))
-    | Listwise(expr) => expr
-    };
-  let transformations = List.map(~f=to_listwise, transforms);
-  let base = strip_parens(base);
-  List.fold_left(
-    ~f=(acc, transformation) => Exp.ap(Reverse, transformation, acc),
-    ~init=base,
-    transformations,
+  IdTagged.FreshGrammar.(
+    List.fold_left(transforms, ~init=strip_parens(base), ~f=(acc, transform) =>
+      switch (transform) {
+      | Rowwise(row_fn) =>
+        Exp.(
+          ap(
+            Reverse,
+            deferred_ap(var("map"), [deferral(InAp), row_fn]),
+            acc,
+          )
+        )
+      | Listwise(fn) => Exp.ap(Reverse, fn, acc)
+      | Columns(names) =>
+        Exp.dot(
+          acc,
+          Label.many(List.map(names, ~f=name => Label.label(name))),
+        )
+      }
+    )
   );
 };
 
@@ -136,13 +143,21 @@ let to_segment =
 };
 
 /* Column transformation operations */
+/* Write the expression that the editor reads at this column name. */
+let column_argument = name =>
+  IdTagged.FreshGrammar.Exp.(
+    !String.equal(Token.quote_label_when_necessary(name), name)
+      ? label_lit(name)
+      : Token.is_ctr(name) ? constructor(name, None) : var(name)
+  );
+
 let drop_column = (column: string): transform => {
   IdTagged.FreshGrammar.(
     Rowwise(
       Exp.(
         deferred_ap(
           var("omit_labels"),
-          [deferral(InAp), label_lit(column)],
+          [deferral(InAp), column_argument(column)],
         )
       ),
     )
@@ -186,7 +201,7 @@ let rename_column = (old_name: string, new_name: string): transform => {
             ap(
               Forward,
               var("omit_labels"),
-              tuple([var("r"), label_lit(old_name)]),
+              tuple([var("r"), column_argument(old_name)]),
             ),
             tuple_entries([
               labeled(new_name, dot(var("r"), Label.label(old_name))),
@@ -441,16 +456,7 @@ let move_column =
                 },
             columns,
           );
-        Some(
-          Rowwise(
-            IdTagged.FreshGrammar.Exp.(
-              deferred_ap(
-                var("select_labels"),
-                [deferral(InAp)] @ List.map(~f=label_lit, new_columns),
-              )
-            ),
-          ),
-        );
+        Some(Columns(new_columns));
       };
     | None => None
     };

@@ -1,4 +1,4 @@
-/* What the builtins on a tuple's labels return: project_labels, select_labels,
+/* What the builtins on a tuple's labels return: project_labels, projection,
    omit_labels, omit_all_labels and, for each row, group_by_label. It is said
    once, for entries of any kind. The builtins (BuiltinsTupleOperations) make a
    value of it, and their statics (CustomStatics) a type, so that the type says
@@ -14,19 +14,14 @@ type part('e) =
   | AsItWas(TupleEntry.t('e));
 
 /* The fields of the labels asked for; a label is None if it is not known.
-   project leaves the labels out, and select keeps them. */
+   project leaves the labels out, and selected keeps them. */
 let project:
   (
     ~field: option(LabeledTuple.label) => 'e,
     list(option(LabeledTuple.label))
   ) =>
   list(part('e));
-let select:
-  (
-    ~field: option(LabeledTuple.label) => 'e,
-    list(option(LabeledTuple.label))
-  ) =>
-  list(part('e));
+let selected: (Label.t, 'e) => part('e);
 
 /* The entries without those of the names */
 let omit:

@@ -4490,6 +4490,13 @@ let label_sort_tests = {
       |> List.map(~f=t => Tile.mold(t).out),
     );
     check_label_tiles_parse_as_labels(z);
+    check(
+      list(sort),
+      token ++ " tile sorts after remolding",
+      expected,
+      find_tiles_by_label([token], Segment.remold_deep(Zipper.zip(z), Exp))
+      |> List.map(~f=t => Tile.mold(t).out),
+    );
   };
   let typed = (~token, ~expected, text) =>
     test_case(text, `Quick, () =>
@@ -4499,6 +4506,10 @@ let label_sort_tests = {
     typed(~token="x", ~expected=[Label], "x=1"),
     typed(~token="a", ~expected=[Label, Label], "(a=1, a=2)"),
     typed(~token="a", ~expected=[Label], "e.a"),
+    typed(~token="a", ~expected=[Label], "e.(b,a)"),
+    /* A call has expression syntax even when statics expects labels. */
+    typed(~token="a", ~expected=[Exp], "omit_labels(t,a,b)"),
+    typed(~token="_", ~expected=[Exp, Exp], "omit_labels(_,_)"),
     typed(~token="`a b`", ~expected=[Label], "(`a b`=1)"),
     typed(~token="_", ~expected=[Label], "(_=1)"),
     /* a type's `_` is Wild's type mold */
@@ -4572,10 +4583,10 @@ let label_sort_tests = {
         @ [Insert("("), Move(Local(Right, ByToken)), Insert(")")],
       )
     ),
-    test_case("Wrapping a dot's label remolds it", `Quick, () =>
+    test_case("Wrapping a dot's label selects one labeled entry", `Quick, () =>
       check_sorts(
         ~token="a",
-        ~expected=[Exp],
+        ~expected=[Label],
         mk("e.¦a") @ [Select(Resize(Local(Right, ByToken))), Insert("(")],
       )
     ),

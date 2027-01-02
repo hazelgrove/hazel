@@ -6,8 +6,7 @@ type custom_statics =
   | ProjectLabels
   | OmitLabels
   | OmitAllLabels
-  | GroupByLabel
-  | SelectLabels;
+  | GroupByLabel;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type kind =

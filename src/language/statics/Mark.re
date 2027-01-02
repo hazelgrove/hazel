@@ -85,6 +85,7 @@ type t =
   | BadTrivAp(Typ.t)
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
+  | ProjectionError(string)
   | LabelNotFound(LabeledTuple.label, list(LabeledTuple.label))
   | HiddenType(hidden_error)
   | ModuleMissingMembers(list(Var.t))
@@ -242,6 +243,7 @@ let syntax_mark: t => option(syntax_mark) =
   | BadTrivAp(_)
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
+  | ProjectionError(_)
   | LabelNotFound(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)

@@ -47,7 +47,7 @@ module DeclaredTypes = {
       `Quick,
       () => {
         let (_, elab) =
-          parse_exp({|group_by_label([(l="a", j=1, k=true)], `l`).a|})
+          parse_exp({|group_by_label([(l="a", j=1, k=true)], l).a|})
           |> StandaloneProgram.statics_and_elab;
         check(
           option(testable(Fmt.using(Typ.show, Fmt.string), Typ.equal)),
@@ -72,21 +72,91 @@ module DeclaredTypes = {
 let tests = (
   "Evaluator.BuiltinsTupleOperations",
   [
+    test_case(
+      "Selected functions keep their recursive scope",
+      `Quick,
+      () => {
+        parse_and_evaluate_test(
+          "2",
+          "let (a=f,b=g)=(a=fun x -> g(x), b=fun y -> y).(a,b) in f(2)",
+        );
+        parse_and_evaluate_test(
+          "1",
+          "let f=(a=fun x -> if x==0 then 1 else f(x-1)).(a).a in f(1)",
+        );
+        parse_and_evaluate_test(
+          "2",
+          "let (a=f,b=g)=(inner=(a=fun x -> g(x), b=fun y -> y)).inner.(a,b) in f(2)",
+        );
+      },
+    ),
+    test_case("A local function can shadow a label builtin", `Quick, () =>
+      List.iter(Language.CustomStatics.label_builtins, ~f=name =>
+        parse_and_evaluate_test(
+          "3",
+          Printf.sprintf(
+            "let %s = fun (x, y) -> x + y in let a = 1 in %s(2, a)",
+            name,
+            name,
+          ),
+        )
+      )
+    ),
+    test_case(
+      "A label takes precedence over a variable at a builtin", `Quick, () =>
+      List.iter(
+        ["omit_labels", "(omit_labels)", "^^fold(omit_labels)"], ~f=head =>
+        parse_and_evaluate_test(
+          "(b=2)",
+          "let a = 1 in " ++ head ++ "((a=1, b=2), a)",
+        )
+      )
+    ),
+    test_case(
+      "An earlier cell can shadow a label builtin",
+      `Quick,
+      () => {
+        let cell = AtOnce.zipper("let a=1 in omit_labels(2,a)");
+        let before = parse_exp("let omit_labels=fun (x,y) -> x+y in ()");
+        let run = stitch =>
+          Haz3lcore.CachedStatics.init(
+            ~settings=CoreSettings.on,
+            ~is_dynamic_term=false,
+            ~stitch,
+            ~root=Exp,
+            cell,
+          );
+        let bound = run(Web.EditorUtil.append_exp(before, _));
+        check(int, "no errors", 0, List.length(bound.error_ids));
+        check(dhexp_typ, "sum", parse_exp("3"), evaluate(bound.elaborated));
+        check(
+          bool,
+          "the builtin rejects the same receiver",
+          true,
+          !List.is_empty(run(Fn.id).error_ids),
+        );
+      },
+    ),
+    test_case("A module member shadows the builtin in later items", `Quick, () =>
+      parse_and_evaluate_test(
+        "3",
+        "{let omit_labels = fun (x,y) -> x+y; let a=1; let result=omit_labels(2,a)}.result",
+      )
+    ),
+    stays_unapplied("project_labels", "project_labels((a=1), _)"),
+    stays_unapplied("omit_labels", "omit_labels((a=1), _)"),
+    stays_unapplied("group_by_label", {|group_by_label([(a="x")], _)|}),
     stays_unapplied(
       "project_labels",
-      {|let m : ? = {let a = 1; let b = 2} in project_labels(m, `a`)|},
-    ),
-    stays_unapplied(
-      "select_labels",
-      {|let m : ? = {let a = 1; let b = 2} in select_labels(m, `a`, `b`)|},
+      {|let m : ? = {let a = 1; let b = 2} in project_labels(m, a)|},
     ),
     stays_unapplied(
       "omit_labels",
-      {|let m : ? = {let a = 1; let b = 2} in omit_labels(m, `b`)|},
+      {|let m : ? = {let a = 1; let b = 2} in omit_labels(m, b)|},
     ),
     stays_unapplied(
       "group_by_label",
-      {|group_by_label(table=[(a="x", b=1)], key=`a`)|},
+      {|group_by_label(table=[(a="x", b=1)], key=a)|},
     ),
     test_case(
       "fst and snd give an entry's value, whatever its label", `Quick, () =>
@@ -115,20 +185,20 @@ let tests = (
     test_case("Primitive pivot of list of labeled tuple", `Quick, () =>
       check(
         dhexp_typ,
-        {|group_by_label([(l="a", j=1, 3), (l="b", j=2, 9), (l="c", j=3, 9)], `l`)|},
+        {|group_by_label([(l="a", j=1, 3), (l="b", j=2, 9), (l="c", j=3, 9)], l)|},
         parse_exp({|a=[(j=1, 3)], b=[(j=2, 9)], c=[(j=3, 9)]|}),
         parse_and_evaluate(
-          {|group_by_label([(l="a", j=1, 3), (l="b", j=2, 9), (l="c", j=3, 9)], `l`)|},
+          {|group_by_label([(l="a", j=1, 3), (l="b", j=2, 9), (l="c", j=3, 9)], l)|},
         ),
       )
     ),
     test_case("Projection of pivoted list of labeled tuples", `Quick, () =>
       check(
         dhexp_typ,
-        {|group_by_label([(l="a", j=1, 3), (l="b", j=2, 9), (l="c", j=3, 9)], `l`).a|},
+        {|group_by_label([(l="a", j=1, 3), (l="b", j=2, 9), (l="c", j=3, 9)], l).a|},
         parse_exp({|[(j=1, 3)]|}),
         parse_and_evaluate(
-          {|group_by_label([(l="a", j=1, 3), (l="b", j=2, 9), (l="c", j=3, 9)], `l`).a|},
+          {|group_by_label([(l="a", j=1, 3), (l="b", j=2, 9), (l="c", j=3, 9)], l).a|},
         ),
       )
     ),
@@ -136,20 +206,20 @@ let tests = (
       "Nested projection of pivoted list of labeled tuples", `Quick, () =>
       check(
         dhexp_typ,
-        {|group_by_label([(l="a", j=1, 3), (l="b", j=2, 9), (l="c", j=3, 9)], `l`)|},
+        {|group_by_label([(l="a", j=1, 3), (l="b", j=2, 9), (l="c", j=3, 9)], l)|},
         parse_exp({|[1]|}),
         parse_and_evaluate(
-          {|group_by_label([(l="a", j=1, 3), (l="b", j=2, 9), (l="c", j=3, 9)], `l`).a.j|},
+          {|group_by_label([(l="a", j=1, 3), (l="b", j=2, 9), (l="c", j=3, 9)], l).a.j|},
         ),
       )
     ),
     test_case("Pivoting list bound to variable", `Quick, () =>
       check(
         dhexp_typ,
-        {|let i = [(l="a", j=1, 3)] in group_by_label(i, `l`).a|},
+        {|let i = [(l="a", j=1, 3)] in group_by_label(i, l).a|},
         parse_exp({|[(j=1, 3)]|}),
         parse_and_evaluate(
-          {|let i = [(l="a", j=1, 3)] in group_by_label(i, `l`).a|},
+          {|let i = [(l="a", j=1, 3)] in group_by_label(i, l).a|},
         ),
       )
     ),
@@ -157,12 +227,12 @@ let tests = (
       "pivoted list of labeled tuples with multiple entries", `Quick, () =>
       check(
         dhexp_typ,
-        {|group_by_label([(l="a", 1, true), (l="b", 2, true), (l="c", 3, true), (l="a", 4, true)], `l`)|},
+        {|group_by_label([(l="a", 1, true), (l="b", 2, true), (l="c", 3, true), (l="a", 4, true)], l)|},
         parse_exp(
           {|(a=[(1, true), (4, true)], b=[(2, true)], c=[(3, true)])|},
         ),
         parse_and_evaluate(
-          {|group_by_label([(l="a", 1, true), (l="b", 2, true), (l="c", 3, true), (l="a", 4, true)], `l`)|},
+          {|group_by_label([(l="a", 1, true), (l="b", 2, true), (l="c", 3, true), (l="a", 4, true)], l)|},
         ),
       )
     ),
@@ -348,7 +418,7 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
       "Project labels to singleton",
       `Quick,
       () => {
-        let program = {|project_labels((a=1, b=2), `a`)|};
+        let program = {|project_labels((a=1, b=2), a)|};
         check(
           dhexp_typ,
           program,
@@ -361,7 +431,7 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
       "Omit several labels keeps the rest",
       `Quick,
       () => {
-        let program = {|omit_labels((a=1, b=2, c=3, 4), `a`, `c`)|};
+        let program = {|omit_labels((a=1, b=2, c=3, 4), a, c)|};
         check(
           dhexp_typ,
           program,
@@ -374,7 +444,7 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
       "Omit labels to unlabeled singleton",
       `Quick,
       () => {
-        let program = {|omit_labels((a=1, 2), `a`)|};
+        let program = {|omit_labels((a=1, 2), a)|};
         check(
           dhexp_typ,
           program,
@@ -400,7 +470,7 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
       "Group by label to rows of an unlabeled singleton",
       `Quick,
       () => {
-        let program = {|group_by_label([(k="a", 1)], `k`)|};
+        let program = {|group_by_label([(k="a", 1)], k)|};
         check(
           dhexp_typ,
           program,
@@ -428,9 +498,8 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
         )
       )
     ),
-    test_case(
-      "A stray _ in a partial application's tuple is a hole", `Quick, () =>
-      parse_and_evaluate_test("(a=?)", "omit_labels((a=_, b=2), _)(`b`)")
+    test_case("A stray _ in a tuple is a hole", `Quick, () =>
+      parse_and_evaluate_test("(a=?)", "omit_labels((a=_, b=2), b)")
     ),
     test_case(
       "Partial application evaluates its argument's elaboration",
@@ -438,12 +507,42 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
       () => {
         /* `g(2)` stands for `g(x=2)`, which only the elaboration says. */
         let program = {|let g = fun (x=v) -> v + 1 in
-let f = select_labels((a=g(2), b=1), _) in f(`a`)|};
+let f = omit_labels(_, b) in f((a=g(2), b=1))|};
         check(
           dhexp_typ,
           program,
           parse_and_evaluate({|(a=3)|}),
           parse_and_evaluate(program),
+        );
+      },
+    ),
+    test_case(
+      "A projection keeps names in request order",
+      `Quick,
+      () => {
+        parse_and_evaluate_test("(b=2, a=1)", "(a=1,b=2,c=3).(b,a)");
+        parse_and_evaluate_test("(a=1)", "(a=1,b=2).(a)");
+        parse_and_evaluate_test(
+          "(`two words`=1)",
+          "(`two words`=1,b=2).(`two words`)",
+        );
+        parse_and_evaluate_test(
+          "(b=2)",
+          "omit_labels((`two words`=1,b=2), `two words`)",
+        );
+        parse_and_evaluate_test("2", "(a=1,b=2).(missing,b).b");
+        parse_and_evaluate_test(
+          "1",
+          "let f = fun x -> (u=x) in f((a=1,b=2)).u.(b,a).a",
+        );
+        parse_and_evaluate_test(
+          "[(b=2, a=1), (b=4, a=3)]",
+          "[(a=1,b=2),(a=3,b=4)].(b,a)",
+        );
+        parse_and_evaluate_test("(a=1, b=2)", "((1,2):(a=Int,b=Int)).(a,b)");
+        parse_and_evaluate_test(
+          "[(b=2)]",
+          "map([(a=1,b=2)], omit_labels(_, a))",
         );
       },
     ),

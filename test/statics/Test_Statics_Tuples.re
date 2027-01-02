@@ -455,13 +455,10 @@ module LetPatternLabels = {
     no_marks("With labels it has them", "to_lvs(a=_, b=0, c=_)(1, 2)"),
     marks(
       "The table left to group_by_label has to be a list",
-      "group_by_label(_, `k`)(1)",
+      "group_by_label(_, k)(1)",
       ["Expecting type [?] but got inconsistent type Int"],
     ),
-    no_marks(
-      "And may be any list",
-      {|group_by_label(_, `k`)([(k="a", b=1)])|},
-    ),
+    no_marks("And may be any list", {|group_by_label(_, k)([(k="a", b=1)])|}),
     no_marks(
       "But a single argument left is a value of any type",
       "omit_all_labels(_, 0)((a=1, b=2))",
@@ -820,12 +817,12 @@ module OpenEntries = {
     ),
     typed(
       "A label to project may be behind a label hole",
-      "project_labels((?=1, b=2), `a`, `b`)",
+      "project_labels((?=1, b=2), a, b)",
       prod([parens(unknown(Internal)), int()]),
     ),
     typed(
       "Omitting a label that may be behind a label hole gives no known type",
-      "omit_labels((?=1, b=2), `a`)",
+      "omit_labels((?=1, b=2), a)",
       unknown(Internal),
     ),
     LetPatternLabels.marks(

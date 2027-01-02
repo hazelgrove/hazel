@@ -178,6 +178,8 @@ let map: ('e1 => 'e2, t('e1)) => t('e2);
 let labeled: (LabeledTuple.label, 'e) => t('e);
 let with_inferred_label: (LabeledTuple.label, t('e)) => t('e);
 let find: (LabeledTuple.label, list(t('e))) => option('e);
+/* For several lookups in one row. A missing or ambiguous name has no value. */
+let index_unique: (list(t('e)), LabeledTuple.label) => option('e);
 let eq_ids: list(t('e)) => list(Id.t);
 let value_at_eq: (Id.t, list(t('e))) => option('e);
 let value_at_label: (Id.t, list(t('e))) => option('e);

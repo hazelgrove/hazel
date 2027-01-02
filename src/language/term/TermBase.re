@@ -205,13 +205,14 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
     | Tuple(tps) => List.exists(tps, ~f=in_tpat)
     | Parens(tp) => in_tpat(tp)
     };
-  let in_label = (l: label_t) =>
+  let rec in_label = (l: label_t) =>
     switch (l.term) {
     | MultiHole(_) => true
     | Invalid(_)
     | EmptyHole
     | Label(_)
     | ExplicitNonlabel => false
+    | Many(ls) => List.exists(ls, ~f=in_label)
     };
   let in_parts = (go, ty) => List.exists(typ_parts(ty), ~f=go);
   let rec go = (ty: typ_t) =>
@@ -2115,6 +2116,8 @@ and Label: {
         | EmptyHole
         | Label(_)
         | ExplicitNonlabel => term
+        | Many(ls) =>
+          Many(List.map(ls, ~f=child => f_label(rec_call, child)))
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         },
     };

@@ -722,6 +722,22 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
           declared && fits_signature(items, s) && available(items, name)
         };
       selects ? stuck() : Option.first_some(why, failed);
+    | (Many([_, ..._]), Tuple(_) | ListLit(_)) => stuck()
+    | (Many(_), _)
+        when
+          has_mark(
+            info,
+            fun
+            | ProjectionError(_)
+            | DotOperatorRequiresTuple => true
+            /* Only errors on the selection itself or its receiver can explain
+               stopping here. A field error still permits projection. */
+            | _ => false,
+          ) =>
+      Some(Marked)
+    /* Only tuples and lists support nonempty selections. Other receivers fail
+       that demand or are themselves indeterminate. */
+    | (Many(_), _) => Option.first_some(why, failed)
     | (Label(_), ListLit(_)) => stuck()
     /* No other value supports projection. */
     | (Label(name), _) =>

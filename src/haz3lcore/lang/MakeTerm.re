@@ -2722,9 +2722,27 @@ and label = (root: Sort.t, unsorted) =>
       Grammar.MultiHole([any]): TermBase.Label.term,
     )
   | None =>
-    let term = label_term(unsorted);
+    let term = label_term(root, unsorted);
     let lexeme = take_lexeme();
-    let ids = ids(unsorted);
+    let ids =
+      switch (unsorted) {
+      | Op((
+          [
+            (
+              _,
+              (
+                F(Compound(Parens)),
+                [Label({ term: Many(_), annotation })],
+              ),
+            ),
+          ],
+          [],
+        )) =>
+        ids(unsorted) @ annotation.ids
+      /* Only flattening a parenthesized list removes a node whose comma ids
+         must move to its parent. */
+      | _ => ids(unsorted)
+      };
     return(l => Label(l), ~lexeme, ids, term);
   }
 /* Something other than a single token in label position, such as `x + y`
@@ -2751,12 +2769,24 @@ and non_label = (root: Sort.t, unsorted): option(Any.t) =>
     | Any => None
     }
   }
-and label_term: unsorted => TermBase.Label.term = {
+and label_term = (root: Sort.t, unsorted): TermBase.Label.term => {
   let ret = (term: TermBase.Label.term) => term;
   let hole = unsorted => Label.hole(hole_kids(unsorted));
-  fun
+  switch (unsorted) {
   | Op(tiles) as tm =>
     switch (tiles) {
+    | ([(_, (F(f), []))], [])
+        when Sort.equal(root, Label) && is_empty_tuple_form(f) =>
+      Many([])
+    | ([(_, (F(Compound(Parens)), [Label(body)]))], []) =>
+      switch (body.term) {
+      | Many(ls) => Many(ls)
+      | Label(_)
+      | EmptyHole
+      | Invalid(_)
+      | ExplicitNonlabel
+      | MultiHole(_) => Many([body])
+      }
     | ([(_id, (F(Tok(t)), []))], []) when Token.is_label_name(t) =>
       ret(Label(t))
     | ([(_id, (F(Tok(t)), []))], []) when Token.is_quoted_label(t) =>
@@ -2768,9 +2798,17 @@ and label_term: unsorted => TermBase.Label.term = {
       set_lexeme(t);
       ret(hole(tm));
     | ([(_id, (F(Tok(t)), []))], []) => ret(Invalid(t))
+    /* A label is one token or a parenthesized selection. Any other operator
+       belongs intact in a hole. */
     | _ => ret(hole(tm))
     }
-  | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
+  | Bin(Label(left), tiles, Label(right)) as tm =>
+    switch (is_nary(Any.is_label, is_comma_form, tiles)) {
+    | Some(middle) => Many([left, ...middle @ [right]])
+    | None => hole(tm)
+    }
+  | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm))
+  };
 }
 
 and rul = (unsorted): Rul.t => {

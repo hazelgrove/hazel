@@ -551,14 +551,12 @@ let tests = (
         )
       )
     ),
-    /* What stands in place of a label is not evaluated, and keeps the values of
-       its names. Compared as text: semantic equality does not look there. */
-    test_case(
-      "A stuck computed projection shows values, not names", `Quick, () =>
+    /* Even a missing name in a selection is a label, not a variable. */
+    test_case("A missing label stays a projection under a binder", `Quick, () =>
       check(
         string,
         "result",
-        "(a=1). (2)",
+        "(x=(a=1).x)",
         shown_result("let x = 2 in (a=1).(x)"),
       )
     ),
@@ -1361,14 +1359,15 @@ let tests = (
           Test_Menhir.menhir_matches(expected, printed);
         };
         let no_label = e => Label.multi_hole([Exp(e)]);
-        let enclosed = e => no_label(parens(e));
-        check_rhs(no_label(var("x")), "t. (x)", enclosed(var("x")));
+        let computed = e => Label.many([no_label(e)]);
+        let enclosed = e => computed(parens(e));
+        check_rhs(computed(var("x")), "t. ((x))", enclosed(var("x")));
         let c = constructor("C", None);
-        check_rhs(no_label(c), "t. (C)", enclosed(c));
+        check_rhs(computed(c), "t. ((C))", enclosed(c));
         /* Built-ins read back as variables until evaluation resolves them. */
         check_rhs(
-          no_label(builtin_fun("float_mod")),
-          "t. (float_mod)",
+          computed(builtin_fun("float_mod")),
+          "t. ((float_mod))",
           enclosed(var("float_mod")),
         );
         check_rhs(Label.label("C"), "t.C", Label.label("C"));
@@ -1489,7 +1488,7 @@ let tests = (
       },
     ),
     test_case("Function call with label arguments", `Quick, () => {
-      equivalent_to_make_term({|omit_labels((a=1), `a`)|})
+      equivalent_to_make_term({|omit_labels((a=1), a)|})
     }),
     test_case("Doc page labeled tuple example", `Quick, () => {
       equivalent_to_make_term(
@@ -2663,6 +2662,15 @@ let roundtrip_ids_test = (name: string, input: string) =>
 let roundtrip_tests = (
   "Secondary Round-Trip",
   [
+    roundtrip_test(
+      "Projection with a quoted label",
+      "f(x).(a, `two words`, b).a",
+    ),
+    roundtrip_ids_test(
+      "Parentheses and comma ids in a projection",
+      "t.(c,b,a)",
+    ),
+    roundtrip_test("Label call with deferred tuple", "omit_labels(_, a, b)"),
     test_case(
       "A missing item separator stays out and leaves later tile ids in place",
       `Quick,
@@ -7153,7 +7161,7 @@ let read_back = (text: string): option(Exp.t) =>
 /* `t.` with [rhs] where a label goes. */
 let projection = (rhs: Exp.t): Exp.t =>
   IdTagged.FreshGrammar.(
-    Exp.dot(Exp.var("t"), Label.multi_hole([Exp(rhs)]))
+    Exp.dot(Exp.var("t"), Label.many([Label.multi_hole([Exp(rhs)])]))
   );
 
 /* Printed and read back, no state of a running program binds with `let` a name
@@ -7165,18 +7173,29 @@ let a_module_stays_a_module = (text: string): bool => {
   );
 };
 
-/* `t.(e)`, printed with its parentheses or after a step has taken them away,
-   reads back as `t.(e)`, not as a field name, and prints the same again. */
-let a_computed_projection_stays_computed = (e: Exp.t): bool => {
+/* In t.((e)), the inner parentheses distinguish an expression from a name.
+   Printing after a step has taken them away restores that distinction. */
+let a_malformed_selection_preserves_its_expression = (e: Exp.t): bool => {
   let expected = projection(IdTagged.FreshGrammar.Exp.parens(e));
   List.for_all(
     [expected, projection(e)],
     ~f=term => {
       let printed = print_editable(term);
-      Option.exists(read_back(printed), ~f=read =>
-        Test_Menhir.same_term(expected, read)
-        && String.equal(print_editable(read), printed)
-      );
+      switch (read_back(printed)) {
+      | Some(read)
+          when
+            Test_Menhir.same_term(expected, read)
+            && String.equal(print_editable(read), printed) =>
+        true
+      | Some(read) =>
+        QCheck.Test.fail_reportf(
+          "Selection changed when reading %s (reprinted %s, expected %s)",
+          printed,
+          print_editable(read),
+          print_editable(expected),
+        )
+      | None => QCheck.Test.fail_reportf("Could not read %s", printed)
+      };
     },
   );
 };
@@ -7194,9 +7213,9 @@ let shown_binding_tests = (
     QuickAndSlow.law(
       ~quick=8,
       ~count=500,
-      "a computed projection stays computed",
+      "a malformed selection preserves the expression in it",
       arb_projected,
-      a_computed_projection_stays_computed,
+      a_malformed_selection_preserves_its_expression,
     ),
   ]),
 );

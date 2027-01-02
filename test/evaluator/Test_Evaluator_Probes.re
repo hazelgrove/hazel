@@ -1299,10 +1299,15 @@ let custom_statics_tuple_op_tests = [
     {|let t = (a=1, b=2) in ^^probe(project_labels(t, a))|},
     [(0, 1)],
   ),
-  /* Full Ap: select_labels (uses handle_tuple_operation) */
   probe_count_test(
-    "Probe on select_labels full application",
-    {|let t = (a=1, b=2) in ^^probe(select_labels(t, a))|},
+    "Each selected field samples its probe once",
+    {|(a=^^probe(1),
+ b=^^probe(2)).(b,a)|},
+    [(0, 1), (1, 1)],
+  ),
+  probe_count_test(
+    "Probe on a singleton projection",
+    {|let t = (a=1, b=2) in ^^probe(t.(a))|},
     [(0, 1)],
   ),
   /* Full Ap: omit_labels (uses handle_tuple_operation) */

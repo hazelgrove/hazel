@@ -948,7 +948,7 @@ let decide =
         ),
       )
     | (Label(name), _) => get_message(LabelTerm.labels(name))
-    | (Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel, _) =>
+    | (Invalid(_) | EmptyHole | MultiHole(_) | Many(_) | ExplicitNonlabel, _) =>
       Prose(Cls.show(cls))
     }
   | Some(InfoExp({ user_term: term, cls, _ })) =>
@@ -1173,6 +1173,13 @@ let decide =
         | Asc(_) => NoDoc // Shouldn't get hit?
         };
       | LabelLit(name) => get_message(LabelTerm.labels(name))
+      | Dot(left, lab) when Label.is_many(lab) =>
+        get_message(
+          DotExp.fields(
+            ~lab_id=Label.rep_id(lab),
+            ~tup_id=Exp.rep_id(left),
+          ),
+        )
       | Dot(left, lab) =>
         Cls.equal(cls, Exp(ModuleProjection))
           ? get_message(

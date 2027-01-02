@@ -498,7 +498,7 @@ let tuple_input = (kind: Ctx.custom_statics, v: Exp.t) =>
       }
     )
   | (
-      SelectLabels | ProjectLabels | OmitLabels,
+      ProjectLabels | OmitLabels,
       Tuple([Unlabeled({ term: Tuple(es), _ }), lab, ...labs]),
     ) =>
     List.for_all(

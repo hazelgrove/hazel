@@ -588,6 +588,7 @@ let core_mark_string =
   | BadTrivAp(_)
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
+  | ProjectionError(_)
   | LabelNotFound(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
@@ -692,6 +693,7 @@ let exp_mark_to_string =
   | TupleExtensionRequiresTuples => "Expected tuples for both arguments"
   | BadOperator(_) => "Invalid operator"
   | BadLivelitModel(_) => "Bad internal livelit model"
+  | ProjectionError(message) => message
   | LabelNotFound(name, labels) =>
     string_of_parts(ctx, label_not_found_parts(name, labels))
   | HiddenType(error) => hidden_type(error)
@@ -870,6 +872,7 @@ let typ_mark_string =
   | BadTrivAp(_)
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
+  | ProjectionError(_)
   | LabelNotFound(_)
   | BadOperator(_)
   | BadLivelitModel(_)
@@ -923,6 +926,7 @@ let sig_mark_string: Mark.t => string =
   | BadTrivAp(_)
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
+  | ProjectionError(_)
   | LabelNotFound(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
@@ -991,6 +995,7 @@ let tpat_mark_string: Mark.t => string =
   | BadTrivAp(_)
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
+  | ProjectionError(_)
   | LabelNotFound(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)

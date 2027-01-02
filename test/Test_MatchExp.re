@@ -113,6 +113,16 @@ let tests = [
         match_check("(a=1).a", "(a=1).a", Some([])),
       ),
       test_case(
+        "Dot with a list of known labels",
+        `Quick,
+        () => {
+          match_check("t.(a,b)", "t.(a,b)", Some([]), ());
+          match_check("t.(a,b)", "t.(b,a)", None, ());
+          match_check("t.(a)", "t.a", None, ());
+          match_check("t.(?,b)", "t.(?,b)", None, ());
+        },
+      ),
+      test_case(
         "Dot with different labels",
         `Quick,
         match_check("(a=1).a", "(a=1).b", None),

@@ -630,6 +630,7 @@ let rec sides = (piece: Any.t): sides => {
   | Label(l) =>
     switch (l.term) {
     | Label(_)
+    | Many(_)
     | ExplicitNonlabel
     | Invalid(_)
     | EmptyHole => closed
@@ -1200,7 +1201,8 @@ let rec starts_in_type = (piece: Any.t): bool =>
   | Label({ term: MultiHole([first, ..._]), _ }) => starts_in_type(first)
   | Label({
       term:
-        MultiHole([]) | Label(_) | ExplicitNonlabel | Invalid(_) | EmptyHole,
+        MultiHole([]) | Many(_) | Label(_) | ExplicitNonlabel | Invalid(_) |
+        EmptyHole,
       _,
     })
   | TPat(_)
@@ -2835,6 +2837,22 @@ and parenthesize_label =
     )
     : Label.t =>
   switch (l.term) {
+  | Many(ls) => {
+      ...l,
+      term:
+        Many(
+          List.map(
+            ls,
+            ~f=
+              parenthesize_label(
+                ~beside=Precedence.comma,
+                ~parenthesization,
+                ~show_filters,
+                ~show_ascriptions,
+              ),
+          ),
+        ),
+    }
   | Invalid(_)
   | EmptyHole
   | Label(_)
@@ -2861,7 +2879,8 @@ and parenthesize_label =
             switch (open_at(Left), open_at(Right), kid) {
             /* After a dot a prefix form takes in all that follows the field:
                `x.fun y -> y; z`. */
-            | (None, Some(_), _) when beside != Precedence.lab => [
+            | (None, Some(_), _)
+                when beside != Precedence.lab && beside != Precedence.comma => [
                 enclose(kid),
               ]
             | (
@@ -3056,7 +3075,11 @@ let invalid_to_pretty = (~around=?, id, sort, str): pretty => {
   let (form, sort) =
     switch (
       List.find(
-        candidates(sort)
+        /* Empty parentheses are a selection only when printed by Many. */
+        (
+          Token.is_empty_tuple(str) && Sort.equal(sort, Label)
+            ? [] : candidates(sort)
+        )
         @ Option.value_map(around, ~default=[], ~f=candidates),
         ~f=((form, sort)) =>
         switch (Form.mold_of(form, sort).nibs) {
@@ -5543,6 +5566,20 @@ and label_to_seg =
         name,
         id,
       )
+    | Many([]) => text_to_pretty(id, Sort.Label, "()")
+    | Many([first, ...rest]) =>
+      let form = mk_form(~secondary=settings.secondary, ~sort=Sort.Label);
+      let print = label_to_seg(~settings, ~around?);
+      let commas =
+        PadIds.pad_ids(List.length(rest), List.tl_exn(Label.ids(l)));
+      let inside =
+        print(first)
+        @ List.concat(
+            List.map2_exn(commas, rest, ~f=(comma, name) =>
+              [form(Comma, comma, []), ...print(name)]
+            ),
+          );
+      [form(Parens, id, [inside])];
     | ExplicitNonlabel => text_to_pretty(id, Sort.Label, Token.wild)
     | Invalid(t) => invalid_to_pretty(~around?, id, Sort.Label, t)
     | EmptyHole =>

@@ -147,7 +147,7 @@ let tidy_term = fun (gradebook: [GradebookEntry]) ->
       | _ => Spring
       end
     in
-    omit_labels(r, `term`) ... (year=int_of_string(string_sub(r.term, 0, 4)), semester=semester))
+    omit_labels(r, term) ... (year=int_of_string(string_sub(r.term, 0, 4)), semester=semester))
 in
 
 tidy_term(gradebook)

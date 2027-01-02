@@ -218,21 +218,6 @@ let builtins: list(BuiltinsUtil.fn) = [
     custom_statics: Some(Ctx.ProjectLabels),
   },
   {
-    name: "select_labels",
-    arg: Unknown(Internal),
-    ret: Unknown(Internal),
-    imp: d => {
-      open OptUtil.Syntax;
-      let+ (tup, _, labels) = tuple_and_labels(d);
-      LabelOperations.(
-        value(
-          select(~field=field_of(tup), List.map(labels, ~f=Option.some)),
-        )
-      );
-    },
-    custom_statics: Some(SelectLabels),
-  },
-  {
     name: "omit_labels",
     arg: Unknown(Internal),
     ret: Unknown(Internal),

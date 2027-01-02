@@ -442,14 +442,14 @@ let rec ascribes_all_variables = (p: Pat.t): bool =>
    parts of its own, the passes would double at each level of nesting.
 
    Nothing may read what comes of such a part, be it by way of the info map. */
-let parts_type_ignores = (ctx: Ctx.t, e: Exp.t): list(Exp.t) => {
+let parts_type_ignores = (~custom_statics, term: Exp.term): list(Exp.t) => {
   /* The binders have their types in the scope from the definition, unless
      each is ascribed one. Function sugar is checked as the binding it stands
      for, whose function has the ascription in it. */
   let of_binding = (p: Pat.t, def: Exp.t) =>
     Option.is_none(SugaredLet.detect(p)) && ascribes_all_variables(p)
       ? [def] : [];
-  switch (e.term) {
+  switch (term) {
   | Asc(e, _) => [e]
   /* A fact binds no value whose type the body could need. Only the
      full pass needs the statement, to check it and record the rule. */
@@ -471,8 +471,7 @@ let parts_type_ignores = (ctx: Ctx.t, e: Exp.t): list(Exp.t) => {
     )
   /* A call has the type the function returns, whatever it is given. But a
      builtin with statics of its own reads the type of its argument. */
-  | Ap(_, fn, arg) =>
-    Option.is_none(custom_statics_of_head(ctx, fn)) ? [arg] : []
+  | Ap(_, _, arg) => Option.is_none(custom_statics) ? [arg] : []
   /* What is left to give depends on which arguments are a `_`, and on their
      labels, which are not among these, but not on what the others are. Nor
      does it for those builtins, which read a type only once they have all. */
@@ -1401,7 +1400,61 @@ and uexp_to_info_map_core =
   // reads it, which is the point, so it is exempt from the unused warning.
   [@warning "-26"]
   let ancestors = ();
-  let ignored = only_type ? parts_type_ignores(ctx, uexp) : [];
+  /* Resolve once, before deciding which arguments the type depends on.
+     A deferred call can become a full call when a label is an underscore. */
+  let custom_statics =
+    switch (term) {
+    | Ap(_, fn, _)
+    | DeferredAp(fn, _) => custom_statics_of_head(ctx, fn)
+    | Var(_)
+    | BuiltinFun(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Let(_)
+    | Theorem(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | TypAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_)
+    | Parens(_)
+    | Projector(_) => None
+    };
+  let term =
+    switch (custom_statics) {
+    | Some(kind) => CustomStatics.read_call(kind, uexp)
+    | None => term
+    };
+  let ignored = only_type ? parts_type_ignores(~custom_statics, term) : [];
   let go =
       (
         ~result=false,
@@ -1445,6 +1498,29 @@ and uexp_to_info_map_core =
           uexp,
           m,
         );
+  let custom_rules = (): (module ExpressionStatics) =>
+    (module
+     {
+       let argument_label = (~ancestors, ~labels, l, m) => {
+         let (_, _, m) =
+           label_to_info_map(
+             ~only_type,
+             ~ctx,
+             ~ancestors,
+             ~probe_ids,
+             ~projection=true,
+             ~dot_labels=Lazy.from_val(labels),
+             l,
+             m,
+           );
+         m;
+       };
+       let uexp_to_info_map =
+           (~ctx, ~ana=?, ~is_in_filter=?, ~ancestors=?, exp, m) =>
+         go(~ctx, ~ana?, ~is_in_filter?, ~ancestors?, exp, m);
+       let add =
+         add(~disputed=?None, ~known=?None, ~fits_without_marked=?None);
+     });
   let map_m_go = (~guide=None, m, anas, es) => {
     let (pairs, m) =
       map_m2(
@@ -2269,7 +2345,7 @@ and uexp_to_info_map_core =
             _,
             {
               term:
-                Label(_) | ExplicitNonlabel | EmptyHole | Invalid(_) |
+                Many(_) | Label(_) | ExplicitNonlabel | EmptyHole | Invalid(_) |
                 MultiHole(_),
               _,
             },
@@ -3406,6 +3482,7 @@ and uexp_to_info_map_core =
           (
             ~cls: Exp.cls,
             ~checked_selection=?,
+            ~field=?,
             ~labels_to_apply=[],
             ~qualified=?,
             ~label_cls=?,
@@ -3416,14 +3493,6 @@ and uexp_to_info_map_core =
             ~known=Known.nothing,
             elab_syn_ty,
           ) => {
-        let label_marks =
-          switch (l.term) {
-          | ExplicitNonlabel => [Mark.BadLabel(Label(l)), ...label_marks]
-          | Label(_)
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_) => label_marks
-          };
         let (label_co_ctx, l_elab, m) =
           label_to_info_map(
             ~only_type,
@@ -3432,6 +3501,8 @@ and uexp_to_info_map_core =
             ~probe_ids,
             ~cls=?label_cls,
             ~marks=label_marks,
+            ~field?,
+            ~projection=true,
             ~dot_labels=Lazy.from_val(labels),
             ~labels_to_apply=Lazy.from_val(labels_to_apply),
             l,
@@ -3469,6 +3540,14 @@ and uexp_to_info_map_core =
         };
       };
       switch (Typ.head_sig(ctx, info_e1.elab_syn_ty)) {
+      | Some(_) when Label.is_many(l) =>
+        dot(
+          ~cls=Dot,
+          ~label_marks=[],
+          ~marks=[ProjectionError("Select one module member at a time.")],
+          ~labels=[],
+          unknown,
+        )
       | Some(s) =>
         /* `m.x`: the module's value member x. A missing member, or a type
            member named as a value, is marked on the label; the dot carries
@@ -3536,6 +3615,7 @@ and uexp_to_info_map_core =
                   };
               (unknown, [mark], Some(Message.Exp(message)), None);
             }
+          | Many(_)
           | ExplicitNonlabel
           | Invalid(_)
           | EmptyHole
@@ -3600,7 +3680,11 @@ and uexp_to_info_map_core =
               elab_syn_ty,
               Path.member(info_e1.known, name),
             )
-          | (_, ExplicitNonlabel | Invalid(_) | EmptyHole | MultiHole(_)) => (
+          | (
+              _,
+              Many(_) | ExplicitNonlabel | Invalid(_) | EmptyHole |
+              MultiHole(_),
+            ) => (
               elab_syn_ty,
               Known.nothing,
             )
@@ -3636,16 +3720,16 @@ and uexp_to_info_map_core =
           | (Some(_), _) => Path.member(info_e1.known, name)
           };
         /* `t.x`: the entry x of a tuple, or the column x of a list of
-           tuples, at the type [projected] from the entry's. */
-        let project = (~unplaced=_ => Known.nothing, ts, ~projected, ~known) => {
+           tuples. Look up each name once for its type and position. */
+        let project = (~table=false, ~unplaced=_ => Known.nothing, ts, ~known) => {
           let labels =
             List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst);
-          let (elab_syn_ty, known, label_marks) =
-            switch (l.term) {
-            | Label(name) =>
+          let field = (label: Label.t) =>
+            switch (Label.name(label)) {
+            | Some(name) =>
               switch (Typ.project_type_at(ts, name)) {
               | Some((place, typ)) => (
-                  projected(typ),
+                  typ,
                   switch (place) {
                   | Some(i) => known(i)
                   | None => unplaced(name)
@@ -3658,17 +3742,47 @@ and uexp_to_info_map_core =
                   [Mark.LabelNotFound(name, labels)],
                 )
               }
-            | Invalid(_)
-            | EmptyHole
-            | MultiHole(_)
-            | ExplicitNonlabel => (unknown, Known.nothing, [])
+            | None => (unknown, Known.nothing, [])
             };
+          let (ty, known, label_marks, field) =
+            switch (l.term) {
+            | Many(ls) =>
+              let fields = List.map(ls, ~f=field);
+              let parts =
+                List.map2_exn(ls, fields, ~f=(label, (ty, _, _)) =>
+                  LabelOperations.selected(label, ty)
+                );
+              let known =
+                Known.entries(List.map(fields, ~f=((_, k, _)) => k));
+              (
+                LabelOperations.type_(parts),
+                known,
+                [],
+                Some(List.map(fields, ~f=((_, _, marks)) => marks)),
+              );
+            | Label(_)
+            | EmptyHole
+            | ExplicitNonlabel
+            | Invalid(_)
+            | MultiHole(_) =>
+              let (ty, k, marks) = field(l);
+              (ty, k, marks, None);
+            };
+          /* A missing single column has no known result shape. */
+          let column =
+            table
+            && (
+              Label.is_many(l)
+              || Option.is_some(Label.name(l))
+              && List.is_empty(label_marks)
+            );
           dot(
             ~cls=TupleProjection,
             ~label_marks,
             ~labels,
-            ~known,
-            elab_syn_ty,
+            ~field?,
+            ~known=column ? Known.elements(known) : known,
+            column ? List(ty) |> Typ.fresh : ty,
           );
         };
         let not_a_tuple = () =>
@@ -3683,21 +3797,14 @@ and uexp_to_info_map_core =
         | Prod(ts) =>
           project(
             ts,
-            ~projected=Fun.id,
             ~known=Path.entry(ctx, info_e1.elab_syn_ty, info_e1.known),
             ~unplaced,
           )
         | List(elem) =>
           switch (MatchedTyp.head(ctx, elem).term) {
           | Prod(ts) =>
-            project(
-              ts,
-              ~projected=typ => List(typ) |> Typ.fresh,
-              ~known=
-                i =>
-                  Known.elements(
-                    Known.entry(Known.element_of(info_e1.known), i),
-                  ),
+            project(ts, ~table=true, ~known=i =>
+              Known.entry(Known.element_of(info_e1.known), i)
             )
           | Unknown(_) =>
             dot(
@@ -3732,6 +3839,7 @@ and uexp_to_info_map_core =
           let known =
             switch (l.term) {
             | Label(name) => unplaced(name)
+            | Many(_)
             | ExplicitNonlabel
             | Invalid(_)
             | EmptyHole
@@ -3927,9 +4035,6 @@ and uexp_to_info_map_core =
           m,
         );
       | _ =>
-        /* If this is a builtin with custom statics */
-        let custom_statics = custom_statics_of_head(ctx, fn);
-
         let (fn_ana, lookup) = fn_ana(~deferred=false, ctx, ana, fn);
         let (fn, fn_elab, m) =
           go(~ana=fn_ana, ~ap_head=Direct(lookup), fn, m);
@@ -3940,18 +4045,7 @@ and uexp_to_info_map_core =
             ~ctx,
             ~fn_info=fn,
             kind,
-            (module
-             {
-               let uexp_to_info_map =
-                   (~ctx, ~ana=?, ~is_in_filter=?, ~ancestors=?, exp, m) =>
-                 go(~ctx, ~ana?, ~is_in_filter?, ~ancestors?, exp, m);
-               let add =
-                 add(
-                   ~disputed=?None,
-                   ~known=?None,
-                   ~fits_without_marked=?None,
-                 );
-             }),
+            custom_rules(),
             m,
             arg,
           )
@@ -4097,9 +4191,6 @@ and uexp_to_info_map_core =
         m,
       );
     | DeferredAp(fn, args) =>
-      /* If this is a builtin with custom statics */
-      let custom_statics = custom_statics_of_head(ctx, fn);
-
       let (fn_ana, lookup) = fn_ana(~deferred=true, ctx, ana, fn);
       let (fn, fn_elab, m) =
         go(~ana=fn_ana, ~ap_head=Deferred(lookup), fn, m);
@@ -4174,18 +4265,7 @@ and uexp_to_info_map_core =
               co_ctx: fn_co_ctx,
             },
             kind,
-            (module
-             {
-               let uexp_to_info_map =
-                   (~ctx, ~ana=?, ~is_in_filter=?, ~ancestors=?, exp, m) =>
-                 go(~ctx, ~ana?, ~is_in_filter?, ~ancestors?, exp, m);
-               let add =
-                 add(
-                   ~disputed=?None,
-                   ~known=?None,
-                   ~fits_without_marked=?None,
-                 );
-             }),
+            custom_rules(),
             m,
             ~as_written,
             args,
@@ -8638,6 +8718,7 @@ and resolved_utyp_to_info_map_once =
                 ]
               };
             | Label(_)
+            | Many(_)
             | ExplicitNonlabel
             | Invalid(_)
             | EmptyHole
@@ -8659,6 +8740,7 @@ and resolved_utyp_to_info_map_once =
                 [InvalidLabel(name, labels)],
               )
             | Label(_)
+            | Many(_)
             | ExplicitNonlabel
             | Invalid(_)
             | EmptyHole
@@ -8698,6 +8780,7 @@ and resolved_utyp_to_info_map_once =
     let marks =
       switch (label.term) {
       /* `_` leaves an entry unlabeled; it names nothing to project */
+      | Many(_)
       | ExplicitNonlabel => [Mark.BadLabel(Label(label))]
       | Label(_)
       | Invalid(_)
@@ -9936,6 +10019,8 @@ and label_to_info_map =
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       ~marks as context_marks: list(Mark.t)=[],
+      ~field: option(list(list(Mark.t)))=?,
+      ~projection=false,
       ~dot_labels: lazy_t(list(string))=lazy([]),
       ~labels_to_apply: lazy_t(list(string))=lazy([]),
       ~cls: option(Cls.t)=?,
@@ -9945,6 +10030,61 @@ and label_to_info_map =
     : (CoCtx.t, Label.t, Map.t) => {
   let (co_ctx, l_elab, marks, m): (CoCtx.t, Label.t, list(Mark.t), Map.t) =
     switch (l.term) {
+    | Many(ls) =>
+      let seen = Hash_set.create((module String));
+      let checks =
+        Option.value_or_thunk(field, ~default=() => List.map(ls, ~f=_ => []));
+      let (children, m) =
+        List.fold2_exn(
+          ls,
+          checks,
+          ~init=([], m),
+          ~f=((acc, m), child, marks) => {
+            let marks =
+              switch (Label.name(child)) {
+              | Some(name) when Hash_set.mem(seen, name) => [
+                  Mark.DuplicateLabel(name, Typ.temp(Label(name))),
+                ]
+              | Some(name) =>
+                Hash_set.add(seen, name);
+                marks;
+              | None => marks
+              };
+            let (co, elab, m) =
+              label_to_info_map(
+                ~only_type,
+                ~pending,
+                ~ctx,
+                ~ancestors=[Label.rep_id(l), ...ancestors],
+                ~probe_ids,
+                ~marks,
+                ~dot_labels,
+                ~projection=true,
+                child,
+                m,
+              );
+            ([(co, elab), ...acc], m);
+          },
+        );
+      let (cos, ls) = List.unzip(List.rev(children));
+      let marks =
+        List.is_empty(ls)
+          ? [Mark.ProjectionError("Expected at least one label.")] : [];
+      (
+        CoCtx.union(cos),
+        {
+          ...l,
+          term: Many(ls),
+        },
+        marks,
+        m,
+      );
+    | ExplicitNonlabel when projection => (
+        CoCtx.empty,
+        l,
+        [Mark.BadLabel(Label(l))],
+        m,
+      )
     | Label(_)
     | ExplicitNonlabel
     | EmptyHole => (CoCtx.empty, l, [], m)
@@ -9995,6 +10135,7 @@ and label_to_info_map =
       l_elab,
       add_missing_info(IdTagged.ids(l), info, m),
     )
+  | Many(_)
   | Label(_)
   | ExplicitNonlabel
   | EmptyHole

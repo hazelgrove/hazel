@@ -1394,7 +1394,7 @@ let ys = ("a" : ?) :: xs in ys : [Int] end|},
     one("([] : [?]).a"),
     one({|([(a = 1), (a = "x")] : [?]).a|}),
     one(
-      {|group_by_label(([(l = "a", j = 1), (l = "a", j = "x")] : [?]), `l`).a|},
+      {|group_by_label(([(l = "a", j = 1), (l = "a", j = "x")] : [?]), l).a|},
     ),
     one({|case ([0, "a"] : [?]) | [0, x] => [x] | _ => [] end|}),
     one({|case ([0, "a"] : [?]) | 0 :: x :: _ => [x] | _ => [] end|}),

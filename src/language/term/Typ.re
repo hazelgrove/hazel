@@ -567,7 +567,11 @@ let match_tup_optional_label =
     (entry: TupleEntry.t(t)): option((option(LabeledTuple.label), t)) =>
   switch (entry) {
   | Labeled(_, { term: Label(name), _ }, t) => Some((Some(name), t))
-  | Labeled(_, { term: EmptyHole | Invalid(_) | MultiHole(_), _ }, t) =>
+  | Labeled(
+      _,
+      { term: Many(_) | EmptyHole | Invalid(_) | MultiHole(_), _ },
+      t,
+    ) =>
     Some((None, t))
   | Labeled(_, { term: ExplicitNonlabel, _ }, _) => None
   | Unlabeled(t) => Option.map(entry_unknown(t), ~f=_ => (None, t))
@@ -6985,7 +6989,7 @@ and match_within = (~ctx, ~filled, t1, t2) => {
       | (
           Labeled(
             eq,
-            { term: EmptyHole | Invalid(_) | MultiHole(_), _ },
+            { term: Many(_) | EmptyHole | Invalid(_) | MultiHole(_), _ },
             ty1,
           ),
           Labeled(_, l2, ty2),
@@ -7006,7 +7010,9 @@ and match_within = (~ctx, ~filled, t1, t2) => {
           Labeled(
             eq,
             {
-              term: ExplicitNonlabel | Invalid(_) | EmptyHole | MultiHole(_),
+              term:
+                Many(_) | ExplicitNonlabel | Invalid(_) | EmptyHole |
+                MultiHole(_),
               _,
             } as l1,
             ty1,
@@ -7020,7 +7026,10 @@ and match_within = (~ctx, ~filled, t1, t2) => {
           Unlabeled(ty1),
           Labeled(
             eq,
-            { term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _ } as l2,
+            {
+              term: Many(_) | Label(_) | Invalid(_) | EmptyHole | MultiHole(_),
+              _,
+            } as l2,
             ty2,
           ),
         ) =>
@@ -7467,6 +7476,10 @@ and print_head = (ty: t): string =>
 and print_written_label = (l: Label.t): string =>
   switch (l.term) {
   | Label(name) => name
+  | Many(ls) =>
+    "("
+    ++ String.concat(~sep=", ", List.map(ls, ~f=print_written_label))
+    ++ ")"
   | ExplicitNonlabel => "_"
   | Invalid(s) => s
   | EmptyHole

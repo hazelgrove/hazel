@@ -64,7 +64,7 @@ let jellyAnon : [JellyAnon] = (
 let pHacking =
   fun t ->
     let jelly_anon =
-      map(t, fun r -> omit_labels(r, `get_acne`)) in
+      map(t, fun r -> omit_labels(r, get_acne)) in
     let get_acne = t.get_acne in
     let header =
       to_lvs(head(jelly_anon)) |> map(_, fun e -> e.label) in

@@ -151,8 +151,6 @@ let view =
   let lb_icon = settings.secondary_icons ? "⏎" : "";
   let ws_icon = settings.secondary_icons ? "·" : " ";
 
-  let sort = (t: Tile.t): Sort.t => refine_sort(t.id, Tile.mold(t).out);
-
   let is_consistent = (sort: Sort.t, t: Tile.t) =>
     switch (Id.Map.find(term_data, t.id)) {
     | None => true
@@ -164,25 +162,23 @@ let view =
       | (Exp, Rul) => true
       /* An expression is an item of a module. */
       | (Exp, Mod) => true
-      /* All Drv(_) sub-sorts (Jdmt/Ctx/Prop/Exp) are treated as mutually
-         consistent for highlighting purposes. term_data carries the sort
-         the parser assigned (always the collapsed Drv(Exp) for these), so
-         strict sort equality with the statics-refined sort would spuriously
-         flag judgments/contexts/propositions as inconsistent. */
+      /* All derivation sub-sorts share one mold. */
       | (Drv(_), _) => true
       | _ => sort == data.sort
       }
     };
 
   let of_delim = (t: Piece.tile, i: int): t => {
-    let sort = sort(t);
+    /* Check the mold against the parse. Statics can refine the display
+       sort, for instance from an expression to a builtin label argument. */
+    let sort = Tile.mold(t).out;
     let token = Tile.token(t, i);
     /* A hole stands for code of any sort. */
     let is_hole = Token.is_explicit_hole(token) || Token.is_llm_hole(token);
     of_delim'((
       token,
       Tile.arity(t),
-      sort,
+      refine_sort(t.id, sort),
       is_hole || is_consistent(sort, t),
       List.mem(buffer_ids, t.id, ~equal=Id.equal),
       Tile.is_complete(t),

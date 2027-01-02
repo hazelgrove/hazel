@@ -293,7 +293,7 @@ let custom_output = (~arg, kind: Ctx.custom_statics, input, output) => {
   LabelOperations.(
     switch (kind, head(input)) {
     | (OmitAllLabels, Prod(es)) => type_(omit_all(es))
-    | (ProjectLabels | SelectLabels | OmitLabels, Prod([row, ...labs])) =>
+    | (ProjectLabels | OmitLabels, Prod([row, ...labs])) =>
       let fields =
         switch (head(TupleEntry.value(row))) {
         | Prod(es) => es
@@ -313,7 +313,6 @@ let custom_output = (~arg, kind: Ctx.custom_statics, input, output) => {
         |> Option.value(~default=unknown);
       switch (kind) {
       | ProjectLabels => type_(project(~field, labels))
-      | SelectLabels => type_(select(~field, labels))
       | OmitLabels =>
         /* A label hole can remove any field. A malformed label is
            already stuck and cannot acquire a name. Both have type ?. */
@@ -344,11 +343,7 @@ let custom_output = (~arg, kind: Ctx.custom_statics, input, output) => {
       | GroupByLabel
       | ToLvs => output
       };
-    | (
-        OmitAllLabels | ProjectLabels | SelectLabels | OmitLabels | GroupByLabel |
-        ToLvs,
-        _,
-      ) => output
+    | (OmitAllLabels | ProjectLabels | OmitLabels | GroupByLabel | ToLvs, _) => output
     }
   );
 };
@@ -848,7 +843,19 @@ let rec type_of =
       };
     | Dot(e, l) =>
       let* ty = go(e);
+      let selection = (tys, ls) =>
+        List.map(
+          ls,
+          ~f=l => {
+            let field =
+              Option.bind(Label.name(l), ~f=Typ.project_type(tys))
+              |> Option.value(~default=unknown);
+            LabelOperations.selected(l, field);
+          },
+        )
+        |> LabelOperations.type_;
       switch (head(ty), l.term) {
+      | (Prod(tys), Many(ls)) => Some(selection(tys, ls))
       | (Prod(tys), Label(l)) =>
         Option.first_some(Typ.project_type(tys, l), indet)
       | (Sig(s), Label(l)) =>
@@ -864,6 +871,7 @@ let rec type_of =
       /* That of each element */
       | (List(ty), label) =>
         switch (head(ty), label) {
+        | (Prod(tys), Many(ls)) => Some(List(selection(tys, ls)) |> temp)
         | (Prod(tys), Label(l)) =>
           Option.first_some(
             Option.map(Typ.project_type(tys, l), ~f=ty => List(ty) |> temp),

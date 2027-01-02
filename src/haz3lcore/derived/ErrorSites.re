@@ -81,7 +81,8 @@ let enclosing_parens = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
   };
 
 let is_projection_label = (id: Id.t, label: Label.t): bool =>
-  Id.equal(Label.rep_id(label), id)
+  !Label.is_many(label)
+  && Id.equal(Label.rep_id(label), id)
   || (
     switch (label.term) {
     | MultiHole(tms) =>
@@ -89,6 +90,7 @@ let is_projection_label = (id: Id.t, label: Label.t): bool =>
     | Label(_)
     | Invalid(_)
     | EmptyHole
+    | Many(_)
     | ExplicitNonlabel => false
     }
   );

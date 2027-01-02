@@ -372,10 +372,13 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
       oneof_weighted([(1, e), (3, map(sp("(a=%s, b=true)"), e))]);
     let builtin =
       oneof([
-        map(sp("project_labels(%s, `a`)"), labels),
-        map(sp("project_labels(%s, `b`, `a`)"), labels),
-        map(sp("select_labels(%s, `a`)"), labels),
-        map(sp("omit_labels(%s, `a`)"), labels),
+        map(sp("project_labels(%s, a)"), labels),
+        map(sp("project_labels(%s, b, a)"), labels),
+        map(sp("(%s).(a)"), labels),
+        map(sp("(%s).(b,a)"), labels),
+        map(sp("[%s].(a,b)"), labels),
+        map(sp("(%s).(?,b)"), labels),
+        map(sp("omit_labels(%s, a)"), labels),
         map(sp("omit_all_labels(%s)"), labels),
         map(sp("to_lvs(%s)"), labels),
         map2(
@@ -383,7 +386,7 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
           e,
           oneof_list(["a", "b"]),
         ),
-        map(sp("select_labels(%s, _)"), labels),
+        map(sp("omit_labels(%s, _)"), labels),
       ]);
     let module_ = {
       let* x = name;
@@ -765,7 +768,7 @@ let nested_cases =
       "recursive functions in a label builtin's tuple",
       (i, inner) =>
       Printf.sprintf(
-        "let f%d = fun x : Int -> let (y, _) = project_labels((a=(%s), b=2), `a`, `b`) in y + f%d(x - 1) in f%d(1) + 1",
+        "let f%d = fun x : Int -> let (y, _) = project_labels((a=(%s), b=2), a, b) in y + f%d(x - 1) in f%d(1) + 1",
         i,
         inner,
         i,
@@ -1314,12 +1317,12 @@ let tests = (
           "a misplaced fact name and an ill-typed statement",
           "type T = Int in theorem _ : T = 1 in (a=true)",
         ),
-        ("project_labels", "project_labels((a=1, b=true), `b`, `a`)"),
-        ("select_labels", "select_labels((a=1, b=true), `a`)"),
-        ("omit_labels", "omit_labels((a=1, b=true), `a`)"),
+        ("project_labels", "project_labels((a=1, b=true), b, a)"),
+        ("multi-projection", "(a=1, b=true).(a)"),
+        ("omit_labels", "omit_labels((a=1, b=true), a)"),
         ("omit_all_labels", "omit_all_labels((a=1, b=true))"),
         ("to_lvs", "to_lvs((a=1, b=2))"),
-        ("group_by_label", {|group_by_label([(a="x", b=1)], `a`)|}),
+        ("group_by_label", {|group_by_label([(a="x", b=1)], a)|}),
         ("a partial project_labels", "project_labels((a=1, b=true), _)"),
         /* Forms that leave nothing out, each around one that does. */
         ("a case", "case ((a=1) : (a=?)) | z => z end"),

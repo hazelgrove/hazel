@@ -676,7 +676,7 @@ module Transition = (EV: EV_MODE) => {
        hide its known fields from Unboxing. */
     let close_label = (l: Label.t) =>
       switch (mode, l.term) {
-      | (`Environment, MultiHole(_)) =>
+      | (`Environment, Many(_) | MultiHole(_)) =>
         Label.map_term(~f_exp=(_, e) => generated(Closure(env, e)), l)
       /* Stepping already substitutes, and no other label carries code. */
       | _ => l
@@ -1361,53 +1361,108 @@ module Transition = (EV: EV_MODE) => {
           is_value: true,
           at: None,
         })
-      | (Label(name), None) =>
-        switch (Unboxing.unbox(LabeledTupleProjection(name), d1')) {
+      | (Many([]), _) => Indet
+      | (Label(_) | Many(_), None) =>
+        switch (Unboxing.unbox(LabeledTupleProjection, d1')) {
         | Matches(Entries(ds)) =>
-          let projected =
-            List.filter_map(ds, ~f=entry =>
-              Option.equal(
-                String.equal,
-                TupleEntry.known_label_name(entry),
-                Some(name),
+          /* A final receiver has already sampled its probes. Each chosen
+             value is final too, even when another field is stuck. */
+          let field = name =>
+            switch (
+              List.filter_map(ds, ~f=entry =>
+                Option.equal(
+                  String.equal,
+                  TupleEntry.known_label_name(entry),
+                  Some(name),
+                )
+                  ? Some(TupleEntry.value(entry)) : None
               )
-                ? Some(TupleEntry.value(entry)) : None
-            );
-
-          switch (projected) {
-          | [exp] =>
+            ) {
+            | [v] => Some(v)
+            | _ => None
+            };
+          let result =
+            switch (l.term) {
+            | Label(name) => field(name)
+            | Many(ls) =>
+              let field =
+                switch (ls) {
+                | []
+                | [_] => field
+                | [_, _, ..._] => TupleEntry.index_unique(ds)
+                };
+              let get = (label: Label.t) =>
+                switch (Label.name(label)) {
+                | Some(name) =>
+                  Option.value_or_thunk(field(name), ~default=() =>
+                    generated(Dot(d1', label))
+                  )
+                | None => generated(EmptyHole)
+                };
+              Some(
+                LabelOperations.value(
+                  List.map(ls, ~f=label =>
+                    LabelOperations.selected(label, get(label))
+                  ),
+                ),
+              );
+            | Invalid(_)
+            | EmptyHole
+            | ExplicitNonlabel
+            | MultiHole(_) => assert(false)
+            };
+          switch (result) {
+          | Some(expr) =>
             Step({
-              expr: exp,
+              expr,
               side_effects: [],
               kind: Dot,
-              /* d1 is req_final so all tuple elements are already values.
-                 Must be true to avoid re-entering evaluate on the projected
-                 value, which would trigger duplicate probe samples when the
-                 value carries a probe target ID. */
               is_value: true,
               at: None,
             })
-          | _ => Indet
+          | None => Indet
           };
         | Matches(Elements(ds, row)) =>
-          /* Each projection gets its own copy of the label, made as
-             generated makes the projection: no two terms share an id */
-          let copy_label = () =>
-            IdTagged.fast_copy(
-              Id.Map.is_empty(targets) ? Id.invalid : Id.mk(),
-              l,
-            );
+          let copy_label = () => {
+            let copy = l =>
+              IdTagged.fast_copy(
+                Id.Map.is_empty(targets) ? Id.invalid : Id.mk(),
+                l,
+              );
+            switch (l.term) {
+            | Many(_) => Label.map_term(~f_label=(go, l) => copy(go(l)), l)
+            | Label(_) => copy(l)
+            | Invalid(_)
+            | EmptyHole
+            | ExplicitNonlabel
+            | MultiHole(_) => assert(false)
+            };
+          };
           let mapped =
             List.map(~f=d => generated(Dot(d, copy_label())), ds);
+          /* As in statics, a row of unknown shape may be a table
+             itself. Give the result fields only for a known tuple. */
+          let unknown = Typ.temp(Unknown(Internal));
           let ty =
-            (
-              switch (Typ.tuple_type(MatchedTyp.head(Ctx.empty, row))) {
-              | Entries(entries) => TupleEntry.find(name, entries)
-              | MayBeTuple
-              | NoTuple => None
-              }
-            )
-            |> Option.value(~default=Unknown(Internal) |> Typ.temp);
+            switch (Typ.tuple_type(MatchedTyp.head(Ctx.empty, row))) {
+            | MayBeTuple
+            | NoTuple => unknown
+            | Entries(entries) =>
+              let field = label =>
+                Option.bind(Label.name(label), ~f=Typ.project_type(entries))
+                |> Option.value(~default=unknown);
+              switch (l.term) {
+              | Many(ls) =>
+                LabelOperations.(
+                  type_(List.map(ls, ~f=l => selected(l, field(l))))
+                )
+              | Label(_) => field(l)
+              | Invalid(_)
+              | EmptyHole
+              | ExplicitNonlabel
+              | MultiHole(_) => assert(false)
+              };
+            };
           let ls = generated(ListLit((mapped, ty)));
           Step({
             expr: ls,
@@ -1420,6 +1475,7 @@ module Transition = (EV: EV_MODE) => {
         | DoesNotMatch => Indet
         }
 
+      | (Many(_), Some(_))
       | (Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel, _) => Indet
       };
     | Tuple(ds) =>

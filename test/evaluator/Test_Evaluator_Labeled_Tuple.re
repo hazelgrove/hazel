@@ -242,8 +242,8 @@ let singleton_lift_tests = [
     List.map(
       [
         "omit_all_labels((a=1))",
-        "omit_labels((b=2, 1), `b`)",
-        "project_labels((a=1, b=2), `a`)",
+        "omit_labels((b=2, 1), b)",
+        "project_labels((a=1, b=2), a)",
       ],
       ~f=call =>
       ("(a=(_=1))", "(" ++ call ++ " : ?) : (a=(_=Int))")
@@ -429,7 +429,7 @@ let tests = (
         Language.Exp.show_cls(
           Language.Exp.cls_of_term(
             Language.Exp.term_of(
-              parse_and_evaluate("omit_labels((?=1, b=2), `c`)"),
+              parse_and_evaluate("omit_labels((?=1, b=2), c)"),
             ),
           ),
         ),
@@ -440,7 +440,7 @@ let tests = (
       "Omitting a label the tuple names steps past an unknown label",
       `Quick,
       () =>
-      parse_and_evaluate_test("(?=1)", "omit_labels((?=1, b=2), `b`)")
+      parse_and_evaluate_test("(?=1)", "omit_labels((?=1, b=2), b)")
     ),
     /* Every valid fill of ? differs from b, so the projection is 2 */
     test_case("Projecting past an unknown label steps", `Quick, () =>
@@ -979,22 +979,16 @@ in fn("hello")|},
       },
     ),
     test_case("labeled tuple multi-label selection", `Quick, () =>
-      parse_and_evaluate_test(
-        "(a=1, b=2)",
-        {|select_labels((a=1,b=2,c=3), `a`, `b`)|},
-      )
+      parse_and_evaluate_test("(a=1, b=2)", {|(a=1,b=2,c=3).(a, b)|})
     ),
     test_case("labeled tuple multi-label projection", `Quick, () =>
       parse_and_evaluate_test(
         "(3, 1, 3)",
-        {|project_labels((a=1,b=2,c=3), `c`, `a`, `c`)|},
+        {|project_labels((a=1,b=2,c=3), c, a, c)|},
       )
     ),
     test_case("Omit labels", `Quick, () =>
-      parse_and_evaluate_test(
-        "(c=3)",
-        {|omit_labels((a=1,b=2,c=3), `a`, `b`)|},
-      )
+      parse_and_evaluate_test("(c=3)", {|omit_labels((a=1,b=2,c=3), a, b)|})
     ),
     test_case("Omit all labels", `Quick, () =>
       parse_and_evaluate_test(

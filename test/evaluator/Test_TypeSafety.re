@@ -1679,7 +1679,7 @@ let observations = () => {
       ),
     );
   List.iter(
-    ["project_labels", "select_labels", "omit_labels"],
+    ["project_labels", "omit_labels"],
     ~f=builtin => {
       expect_stop("a tuple supplies a", false, ask(builtin, ab, "a"));
       expect_stop(
@@ -1829,11 +1829,11 @@ let omission = () => {
     };
   };
   check("(a=1,b=true), ?", "?");
-  check("(a=1,b=true), `b`", "(a=Int)");
-  check("(a=1,b=true), `b`, ?", "?");
+  check("(a=1,b=true), b", "(a=Int)");
+  check("(a=1,b=true), b, ?", "?");
   check("(a=1,b=true), 1", "(a=Int, b=Bool)");
-  check("(a=1,?=true), `b`", "?");
-  check("(a=1,?=true), `a`", "(?=Bool)");
+  check("(a=1,?=true), b", "?");
+  check("(a=1,?=true), a", "(?=Bool)");
 };
 
 /* Check the actual glyph the editor marks, including a value that
@@ -1901,6 +1901,41 @@ let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun
 let tests = (
   "TypeSafety",
   [
+    Alcotest.test_case(
+      "a projection must step even beside a bad projection",
+      `Quick,
+      () => {
+        let parse = Test_Evaluator_Prelude.parse_exp;
+        let (info, _) =
+          StandaloneProgram.statics_and_elab(parse("(a=1).()"));
+        let row =
+          Exp.temp(
+            Tuple([
+              TupleEntry.labeled("a", Exp.temp(Atom(Int(Bigint.one)))),
+            ]),
+          );
+        let rows = Exp.temp(ListLit(([row], Types.unknown)));
+        let fields =
+          IdTagged.FreshGrammar.Label.(
+            many([label("a"), label("missing")])
+          );
+        List.iter(
+          [row, rows],
+          ~f=receiver => {
+            let dot = Exp.temp(Dot(receiver, fields));
+            Alcotest.(check(bool))(
+              "a nonempty selection must step",
+              true,
+              switch (Final.observe(info, dot).status) {
+              | Unexplained(site) => phys_equal(site, dot)
+              | Indeterminate(_)
+              | Value => false
+              },
+            );
+          },
+        );
+      },
+    ),
     Alcotest.test_case(
       "each wrong name of a theorem needs its own error",
       `Quick,
@@ -2548,7 +2583,7 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
     holds_of("option_bind(Some(1), (fun f:(Int,Int) -> None)(_,3))"),
     holds_of("let (x,x) = (1,true) in x"),
     holds_of(
-      "let t=(a=1,b=true) in (project_labels(t,`a`), omit_all_labels(t))",
+      "let t=(a=1,b=true) in (project_labels(t,a), omit_all_labels(t))",
     ),
     holds_of("to_lvs(1)"),
     holds_of(
@@ -2689,21 +2724,19 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
       quotations,
     ),
     Alcotest.test_case("what omit_labels leaves", `Quick, omission),
+    holds_of(~speed=`Quick, "[y].(a,b)"),
     holds_of(~speed=`Quick, "omit_labels((a=1,b=true), ?) : (a=Int)"),
-    holds_of(~speed=`Quick, "omit_labels((a=1,b=true), `b`) : (a=Int)"),
-    holds_of(~speed=`Quick, "project_labels(`b`, `a`)"),
-    holds_of(
-      ~speed=`Quick,
-      "let m : ? = {let a=1} in project_labels(m, `a`)",
-    ),
-    holds_of(~speed=`Quick, "let m : ? = {let a=1} in select_labels(m, `a`)"),
-    holds_of("omit_labels(((a=1,?=true):?),`b`)"),
-    holds_of("omit_labels((a=1,?=true),`a`)"),
-    holds_of("group_by_label(?,`a`)"),
-    holds_of("group_by_label(5,`a`)"),
+    holds_of(~speed=`Quick, "omit_labels((a=1,b=true), b) : (a=Int)"),
+    holds_of(~speed=`Quick, "project_labels(`b`, a)"),
+    holds_of(~speed=`Quick, "let m : ? = {let a=1} in project_labels(m, a)"),
+    holds_of(~speed=`Quick, "let m : ? = {let a=1} in m.(a)"),
+    holds_of("omit_labels(((a=1,?=true):?),b)"),
+    holds_of("omit_labels((a=1,?=true),a)"),
+    holds_of("group_by_label(?,a)"),
+    holds_of("group_by_label(5,a)"),
     holds_of("group_by_label()"),
     holds_of("group_by_label((1:?),_)(`a`)"),
-    holds_of({|let t : ? = [(a="x",b=2)] in group_by_label(t,`a`)|}),
+    holds_of({|let t : ? = [(a="x",b=2)] in group_by_label(t,a)|}),
     holds_of("let t : (a=Int,b=Bool) = (1, ?=true) in t"),
     holds_of("((1,?=true) : (a=poly t -> Int,b=Bool))"),
     holds_of("type U=+C(Int) in ((C,?=true) : (a=Int -> U,b=Bool))"),

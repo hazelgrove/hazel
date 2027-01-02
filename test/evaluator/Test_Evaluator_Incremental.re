@@ -4263,9 +4263,10 @@ let test_unbound_variable_reuse = () => {
 
 /* Edits the `1` in `src` to `5`, keeping ids, and checks that evaluating with
  * the first run's cache gives what a fresh run gives. */
-let check_builtin_edit = (src, ()) => {
+let check_builtin_edit =
+    (~edit=e => replace_int_lit(~from=1, ~to_=5, e), src, ()) => {
   let exp1 = parse_exp(src);
-  let exp2 = replace_int_lit(~from=1, ~to_=5, exp1);
+  let exp2 = edit(exp1);
   let (r1, _, incr1) = eval_incr(exp1);
   let (fresh, _, _) = eval_incr(exp2);
   let (incr, _, _) = eval_incr(~prev=incr1, exp2);
@@ -5047,47 +5048,66 @@ let tests = (
       test_label_edit_keeps_probe_sample,
     ),
     test_case(
-      "Edit under select_labels updates the result",
+      "Reorder projections of equally typed fields with the same syntax IDs",
       `Quick,
       check_builtin_edit(
-        {|let a = 1 in let t = (x=a, y=2) in select_labels(t, `x`)|},
+        ~edit=
+          exp =>
+            Exp.map_term(
+              ~f_label=
+                (go, l) =>
+                  switch (l.term) {
+                  | Many(labels) => {
+                      ...l,
+                      term: Many(List.rev(labels)),
+                    }
+                  /* This edit reverses selection lists only. Traverse every
+                     other label without editing it. */
+                  | _ => go(l)
+                  },
+              exp,
+            ),
+        "let t=(x=1,y=2) in t.(x,y)",
       ),
+    ),
+    test_case(
+      "Edit under multi-projection updates the result",
+      `Quick,
+      check_builtin_edit({|let a = 1 in let t = (x=a, y=2) in t.(x)|}),
     ),
     test_case(
       "Edit under omit_labels updates the result",
       `Quick,
       check_builtin_edit(
-        {|let a = 1 in let t = (x=a, y=2) in omit_labels(t, `y`)|},
+        {|let a = 1 in let t = (x=a, y=2) in omit_labels(t, y)|},
       ),
     ),
     test_case(
       "Edit under project_labels updates the result",
       `Quick,
       check_builtin_edit(
-        {|let a = 1 in let t = (x=a, y=2) in project_labels(t, `x`)|},
+        {|let a = 1 in let t = (x=a, y=2) in project_labels(t, x)|},
       ),
     ),
     test_case(
-      "Edit under select_labels on a written tuple updates the result",
+      "Edit under multi-projection on a written tuple updates the result",
       `Quick,
-      check_builtin_edit({|let a = 1 in select_labels((x=a, y=2), `x`)|}),
+      check_builtin_edit({|let a = 1 in (x=a, y=2).(x)|}),
     ),
     test_case(
       "Edit under group_by_label updates the result",
       `Quick,
-      check_builtin_edit(
-        {|let a = 1 in group_by_label([(k="g", v=a)], `k`)|},
-      ),
+      check_builtin_edit({|let a = 1 in group_by_label([(k="g", v=a)], k)|}),
     ),
     test_case(
-      "Probe added under select_labels gets a sample",
+      "Probe added under multi-projection gets a sample",
       `Quick,
-      check_added_probe({|select_labels((x=^^probe(1+1), y=2), `x`)|}),
+      check_added_probe({|(x=^^probe(1+1), y=2).(x)|}),
     ),
     test_case(
       "Probe added under group_by_label gets a sample",
       `Quick,
-      check_added_probe({|group_by_label([(k="g", v=^^probe(1+1))], `k`)|}),
+      check_added_probe({|group_by_label([(k="g", v=^^probe(1+1))], k)|}),
     ),
     test_case(
       "Probe added under to_lvs gets a sample",
@@ -5100,14 +5120,14 @@ let tests = (
       check_added_probe({|omit_all_labels((x=^^probe(1+1), y=2))|}),
     ),
     test_case(
-      "Probe added under partial select_labels gets a sample",
+      "Probe added under a projection with an invalid label gets a sample",
       `Quick,
-      check_added_probe({|select_labels((x=^^probe(1+1), y=2), _)|}),
+      check_added_probe({|(x=^^probe(1+1), y=2).(_)|}),
     ),
     test_case(
-      "Probe added under select_labels without labels gets a sample",
+      "Probe added under multi-projection without labels gets a sample",
       `Quick,
-      check_added_probe({|select_labels((x=^^probe(1+1), y=2))|}),
+      check_added_probe({|(x=^^probe(1+1), y=2).()|}),
     ),
   ]
   @ members_left_out

@@ -364,6 +364,7 @@ module Law = {
             | MultiHole(_) => hole(l.annotation)
             | Invalid(_)
             | Label(_)
+            | Many(_) => ()
             | ExplicitNonlabel => ()
             };
             continue(l);

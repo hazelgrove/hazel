@@ -74,9 +74,9 @@ test
     gradebook,
     fun (entry : GradebookEntry) ->
       map(
-        to_lvs(select_labels(entry, `midterm`, `final`)),
+        to_lvs(entry.(midterm, final)),
         fun (e : (label= String, value= Int)) ->
-          omit_labels(entry, `midterm`, `final`)
+          omit_labels(entry, midterm, final)
           ... (exam= e.label, score= e.value)
       )
   )

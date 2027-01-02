@@ -176,6 +176,9 @@ type leaves_out =
   | If_written_out(Sig.holes);
 
 module type ExpressionStatics = {
+  let argument_label:
+    (~ancestors: Info.ancestors, ~labels: list(string), Label.t, Map.t) =>
+    Map.t;
   let uexp_to_info_map:
     (
       ~ctx: Ctx.t,

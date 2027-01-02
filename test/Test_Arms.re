@@ -172,6 +172,8 @@ let label_error_ids = (label: Language.Label.t): list(Id.t) =>
       Language.Label.rep_id(label),
       ...List.map(tms, ~f=Language.Any.rep_id),
     ]
+  /* Only a single name shares its error site with the dot. */
+  | Many(_) => []
   | Label(_)
   | Invalid(_)
   | EmptyHole
@@ -618,6 +620,8 @@ let test_issue_3709_examples = () =>
       "let n = 1 in n.b",
       "let n = 1 in n.1",
       "let t = (a=1) in t.(1)",
+      "let t = (a=1) in t.(a,b)",
+      "let t = (a=1) in t.()",
       "let t = (a=1) in t.(a)",
       "let n = 1 in n.",
       "let n = 1 in n.?",

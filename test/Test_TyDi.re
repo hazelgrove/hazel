@@ -152,6 +152,81 @@ let shadowed_alias_tests = {
 let dot_label_tests = (
   "TyDi.DotLabel",
   [
+    test_case(
+      "Completions after the opening parenthesis",
+      `Quick,
+      () => {
+        let (z, ci) = typed_with_ci("(length=1,width=2).(¦");
+        let names =
+          TyDi.suggest(Option.value_exn(ci), z)
+          |> List.map(~f=({ content, _ }: TyDiSuggestion.t) => content);
+        check(list(string), "available labels", ["length", "width"], names);
+      },
+    ),
+    tydi_accept_test(
+      ~name="Quoted field in a projection",
+      ~code="(`two words`=1,x=2).(x,tw¦)",
+      ~expect=Some("(`two words`=1,x=2).(x,`two words`¦)"),
+    ),
+    tydi_test(
+      ~name="First field in a projection",
+      ~code="(x=1, length=5).(le¦,x)",
+      ~expect=Some("ngth"),
+    ),
+    tydi_test(
+      ~name="Second column in a projection",
+      ~code="[(x=1, length=5)].(x,le¦)",
+      ~expect=Some("ngth"),
+    ),
+    test_case(
+      "A call argument gets its editor sort from the binding",
+      `Quick,
+      () => {
+        let check_sort = (text, expected) => {
+          let ci = Option.value_exn(snd(loaded_with_ci(text)));
+          check(
+            string,
+            "inspector",
+            Sort.show(expected),
+            Sort.show(Info.sort_of(ci)),
+          );
+          check(bool, "no errors", false, Info.is_error(ci));
+        };
+        check_sort("let a=1 in (omit_labels)((a=1,b=2), a¦)", Label);
+        check_sort(
+          "let omit_labels=fun (x,y) -> x+y in let a=1 in omit_labels(2,a¦)",
+          Exp,
+        );
+        check_sort("omit_labels((a=1,b=2), ?¦)", Label);
+      },
+    ),
+    test_case(
+      "Only a builtin colors the argument as a label",
+      `Quick,
+      () => {
+        let labels = text =>
+          Test_LineNumbers.(
+            let node =
+              cell_view(~line_numbers=false, ~lines=false, cell(text));
+            select(".code-scroll .code-text .token.Label", html([node]))
+            |> List.map(~f=H.inner_text)
+          );
+        check(list(string), "builtin", ["a"], labels("omit_labels(_,a)"));
+        check(
+          list(string),
+          "bound",
+          [],
+          labels(
+            "let omit_labels=fun (x,y) -> x+y in let a=1 in omit_labels(_,a)",
+          ),
+        );
+      },
+    ),
+    tydi_test(
+      ~name="A label argument",
+      ~code="omit_labels((x=1, length=5), le¦)",
+      ~expect=Some("ngth"),
+    ),
     tydi_test(
       ~name="Labeled tuple: prefix match",
       ~code="let m : (x=Int, length=Int) = (x=1, length=5) in m.le¦",

@@ -412,6 +412,7 @@ let core_mark_err_view =
     | BadTrivAp(_)
     | DotOperatorRequiresTuple
     | TupleExtensionRequiresTuples
+    | ProjectionError(_)
     | LabelNotFound(_)
     | ModuleMissingMembers(_)
     | ModuleMemberNotFound(_)
@@ -620,6 +621,7 @@ let underdetermined_typ_view =
       | Invalid(token) => [code(token), text("is not a valid label")]
       | EmptyHole => [text("the label is missing")]
       | MultiHole(_) => [text("the label is not a single name")]
+      | Many(_)
       | ExplicitNonlabel => [code("_"), text("names no entry")]
       | Label(name) => [label_view(name), text("names no entry")]
       }
@@ -877,6 +879,7 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
   | BadTrivAp(_)
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
+  | ProjectionError(_)
   | LabelNotFound(_)
   | BadOperator(_)
   | BadLivelitModel(_)
@@ -960,6 +963,7 @@ let exp_mark_err_view =
           BadTrivAp(_) |
           DotOperatorRequiresTuple |
           TupleExtensionRequiresTuples |
+          ProjectionError(_) |
           LabelNotFound(_) |
           ModuleMissingMembers(_) |
           ModuleMemberNotFound(_) |
@@ -1119,6 +1123,7 @@ let exp_mark_err_view =
       div_err([text("(internal) livelit should not surface as error")])
     }
   | BadOperator(msg) => div_err([text("Invalid operator: "), text(msg)])
+  | ProjectionError(message) => div_err([text(message)])
   | LabelNotFound(name, labels) =>
     div_err(label_not_found_view(~view_type, name, labels))
   | HiddenType(error) =>
@@ -1386,6 +1391,7 @@ let mod_view =
       BadTrivAp(_) |
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
+      ProjectionError(_) |
       LabelNotFound(_) |
       ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
@@ -1556,6 +1562,7 @@ let tpat_view =
       | BadTrivAp(_)
       | DotOperatorRequiresTuple
       | TupleExtensionRequiresTuples
+      | ProjectionError(_)
       | LabelNotFound(_)
       | BadOperator(_)
       | BadLivelitModel(_)
@@ -1607,7 +1614,10 @@ let tpat_view =
 };
 
 let label_info_view =
-    (~globals, { user_term, cls, ctx, marks, dot_labels, _ }: Info.label) => {
+    (
+      ~globals,
+      { user_term, cls, ctx, marks, dot_labels, _ } as info: Info.label,
+    ) => {
   let parts_view = parts_view(~view_type=view_type(~globals, ~ctx));
   let listed = (~as_part, sort, name, of_) =>
     parts_view(
@@ -1654,7 +1664,8 @@ let label_info_view =
       )
     | (EmptyHole, _) => div_ok([text("Fillable by any label")])
     | (ExplicitNonlabel, _) => div_ok([text("Explicitly unlabeled entry")])
-    | (Invalid(_) | MultiHole(_), _) => div_ok([text(Cls.show(cls))])
+    | (Many(_) | Invalid(_) | MultiHole(_), _) =>
+      div_ok([text(Cls.show(cls))])
     }
   | Some(BadToken(token)) =>
     div_err([code(token), text("is not a valid label")])
@@ -1665,6 +1676,7 @@ let label_info_view =
   | Some(InvalidLabel(name, expected)) =>
     div_err(invalid_label_view(name, expected))
   | Some(DuplicateLabel(name, _)) => div_err(duplicate_label_view(name))
+  | Some(ProjectionError(message)) => div_err([text(message)])
   | Some(LabelNotFound(name, labels)) =>
     div_err(
       parts_view(Haz3lcore.ErrorPrint.label_not_found_parts(name, labels)),
@@ -1693,10 +1705,13 @@ let label_info_view =
   /* `_` where a projection names a field. The terms a malformed label holds
      have this mark on their own infos, which own its tiles. */
   | Some(BadLabel(_)) => div_err([text("Invalid label")])
+  | Some(BuiltinError(_)) =>
+    div_err([
+      text(Haz3lcore.ErrorPrint.string_of_marks(InfoLabel(info), marks)),
+    ])
   /* Not marks statics puts on a label. */
   | Some(
-      BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
-      InvalidUseMode(_) |
+      Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) | InvalidUseMode(_) |
       BadTrivAp(_) |
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
@@ -1788,6 +1803,7 @@ let sig_view =
       BadTrivAp(_) |
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
+      ProjectionError(_) |
       LabelNotFound(_) |
       ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
@@ -1853,7 +1869,8 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
   | Some(BadToken(_) | IsMulti) => div_err([text("Invalid module name")])
   /* Not marks statics puts on a module's name. */
   | Some(
-      InvalidLabel(_) | LabelNotFound(_) | BadLabel(_) | BuiltinError(_) |
+      InvalidLabel(_) | ProjectionError(_) | LabelNotFound(_) | BadLabel(_) |
+      BuiltinError(_) |
       Free(_) |
       IsBadPartialAp(_) |
       InexhaustiveMatch(_) |

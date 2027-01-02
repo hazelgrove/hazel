@@ -113,6 +113,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (BadTrivAp(t1), BadTrivAp(t2)) => typ_equal(t1, t2)
   | (DotOperatorRequiresTuple, DotOperatorRequiresTuple) => true
   | (TupleExtensionRequiresTuples, TupleExtensionRequiresTuples) => true
+  | (ProjectionError(x), ProjectionError(y)) => String.equal(x, y)
   | (LabelNotFound(l1, ls1), LabelNotFound(l2, ls2)) =>
     String.equal(l1, l2) && List.equal(String.equal, ls1, ls2)
   | (ModuleMissingMembers(ns1), ModuleMissingMembers(ns2)) =>
@@ -206,6 +207,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       BadTrivAp(_) |
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
+      ProjectionError(_) |
       LabelNotFound(_) |
       ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |

@@ -27,8 +27,7 @@ type unbox_request('a) =
   | Fun: unbox_request(unboxed_fun)
   | TupleElementPivot(LabeledTuple.label)
     : unbox_request((LabeledTuple.label, list(TupleEntry.t(DHExp.t))))
-  | LabeledTupleProjection(LabeledTuple.label)
-    : unbox_request(projection_target)
+  | LabeledTupleProjection: unbox_request(projection_target)
   | TupleEntries: unbox_request(list(TupleEntry.t(DHExp.t)));
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type unboxed('a) =

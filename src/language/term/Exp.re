@@ -341,11 +341,33 @@ let info_ids = (e: t): list(Id.t) =>
   | ModuleExp(_) => IdTagged.ids(e)
   };
 
-/* The entry of tuple e named by the label l */
-let dot_entry = (e: t, l: TermBase.Label.t): option(t) =>
+/* For recursive scope, a selection has the shape of a written tuple
+   of single projections. Look only through literal rows. */
+let rec dot_entry = (e: t, l: TermBase.Label.t): option(t) => {
+  let project = entries =>
+    switch (l.term) {
+    | Label(name) => TupleEntry.find(name, entries)
+    | Many([_, ..._] as labels) =>
+      let find = TupleEntry.index_unique(entries);
+      let selected = (label: Label.t) =>
+        Option.bind(Label.name(label), ~f=find)
+        |> Option.map(~f=value =>
+             Grammar.Labeled(label.annotation, label, value)
+           );
+      Util.OptUtil.traverse(selected, labels)
+      |> Option.map(~f=entries =>
+           temp(Tuple(TupleEntry.without_repeated_labels(entries)))
+         );
+    | Many([])
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | ExplicitNonlabel => None
+    };
   switch (strip_wrappers(e).term) {
-  | Tuple(entries) =>
-    Option.bind(Label.name(l), ~f=name => TupleEntry.find(name, entries))
+  | Tuple(entries) => project(entries)
+  | Dot(row, names) =>
+    Option.bind(dot_entry(row, names), ~f=selected => dot_entry(selected, l))
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -357,7 +379,6 @@ let dot_entry = (e: t, l: TermBase.Label.t): option(t) =>
   | LabelLit(_)
   | ListLit(_)
   | TupleExtension(_)
-  | Dot(_)
   | Asc(_)
   | Parens(_)
   | Projector(_)
@@ -390,6 +411,7 @@ let dot_entry = (e: t, l: TermBase.Label.t): option(t) =>
   | Module(_)
   | ModuleExp(_) => None
   };
+};
 
 // Typfun should be treated as a function here as this is only used to
 // determine when to allow for recursive definitions in a let binding.

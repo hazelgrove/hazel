@@ -1239,7 +1239,7 @@ let fisherTest = (
 ) in
 
 let pHacking = fun t ->
-  let jelly_anon = map(t, fun r -> omit_labels(r, `get_acne`)) in
+  let jelly_anon = map(t, fun r -> omit_labels(r, get_acne)) in
   let get_acne = t.get_acne in
   let header = to_lvs(head(jelly_anon)) |> map(_, fun e -> e.label) in
   map(
@@ -1288,7 +1288,7 @@ let jellyNamed
   ("Nicholas", false, true, false, false, false, true, true, false, true, false)
 ] in
 
-pHacking(map(jellyNamed, fun r -> omit_labels(r, `name`)))
+pHacking(map(jellyNamed, fun r -> omit_labels(r, name)))
 === example-programs-phackinghomogeneous.hz
 let fisherTest = (
   fun (xs : [Bool], ys : [Bool]) ->
@@ -1349,7 +1349,7 @@ let jellyAnon
 ) in
 
 let pHacking = fun t ->
-  let jelly_anon = map(t, fun r -> omit_labels(r, `get_acne`)) in
+  let jelly_anon = map(t, fun r -> omit_labels(r, get_acne)) in
   let get_acne = t.get_acne in
   let header = to_lvs(head(jelly_anon)) |> map(_, fun e -> e.label) in
   map(
@@ -1886,7 +1886,7 @@ let ensures = [
 let count = fun (t1 : [?], c : String) ->
   (
     flat_map(t1, to_lvs) |> filter(_, fun e -> e.label == c)
-    |> group_by_label(_, `value`) |> to_lvs
+    |> group_by_label(_, value) |> to_lvs
     |> map(_, fun e -> (value = e.label) ... (count = length(e.value)))
   )
   : [(value = String, count = Int)] in
@@ -2860,9 +2860,9 @@ test
     gradebook,
     fun (entry : GradebookEntry) ->
       map(
-        to_lvs(select_labels(entry, `midterm`, `final`)),
+        to_lvs(entry.(midterm, final)),
         fun (e : (label = String, value = Int)) ->
-          omit_labels(entry, `midterm`, `final`) ... (exam = e.label, score = e.value)
+          omit_labels(entry, midterm, final) ... (exam = e.label, score = e.value)
       )
   )
   == expected end
@@ -3398,9 +3398,7 @@ let distinct = typfun row ->
       []
     )
     : [row] in
-test
-  distinct@<(quiz3 = Int)>(map(gradebook, select_labels(_, `quiz3`)))
-  == [7, 8] : [(quiz3 = Int)] end
+test distinct@<(quiz3 = Int)>(gradebook.(quiz3)) == [7, 8] : [(quiz3 = Int)] end
 === table-api-subtable-dropcolumn.hz
 type GradebookEntry = (
   name = String,
@@ -3463,7 +3461,7 @@ test
 
 # (idiomatic) omit_labels is a primitive operation to drop columns but without row types there's no way to give it a first-class type. This is the idiomatic way to do the operation #
 test
-  map(gradebook, omit_labels(_, `final`))
+  map(gradebook, omit_labels(_, final))
   == [
     ("Bob", 12, 8, 9, 77, 7, 9),
     ("Alice", 17, 6, 8, 88, 8, 7),
@@ -3537,7 +3535,7 @@ test
 
 # (idiomatic) omit_labels is a primitive operation to drop columns but without row types there's no way to give it a first-class type. This is the idiomatic way to do the operation #
 test
-  map(gradebook, omit_labels(_, `final`, `midterm`))
+  map(gradebook, omit_labels(_, final, midterm))
   == [("Bob", 12, 8, 9, 7, 9), ("Alice", 17, 6, 8, 8, 7), ("Eve", 13, 7, 9, 8, 8)]
   : (
     [(name = String, age = Int, quiz1 = Int, quiz2 = Int, quiz3 = Int, quiz4 = Int)]
@@ -3661,7 +3659,7 @@ test
 
 # (idiomatic) We have label filtering on tuples as a primitive operation but without row types there's no way to give it a first-class type. This is the idiomatic way to do the operation #
 test
-  map(students, select_labels(_, `favorite_color`, `age`))
+  students.(favorite_color, age)
   == [
     (favorite_color = "blue", age = 12),
     (favorite_color = "green", age = 17),
@@ -4237,7 +4235,7 @@ map(
   students,
   fun r ->
     (`first name` = r.name, `preferred color` = r.favorite_color)
-    ... omit_labels(r, `favorite_color`, `name`)
+    ... omit_labels(r, favorite_color, name)
 )
 === table-api-utilities-select.hz
 type Student = (name = String, age = Int, favorite_color = String) in
@@ -6018,7 +6016,7 @@ let gradebook_with_average =
         e
         ... (
           quiz_average =
-          to_lvs(omit_labels(e, `name`))
+          to_lvs(omit_labels(e, name))
           |> filter(_, fun (label, _score) : ^^fold((label=String, value=Int)) -> string_match("quiz.*", label))
           |> map(_, fun e -> e.value) |> average
         ) in
@@ -6036,7 +6034,7 @@ let leaderboard = [
   (level = "desert", player = "Eli", score = 1300)
 ] in
 
-let by_level = group_by_label(leaderboard, `level`) in
+let by_level = group_by_label(leaderboard, level) in
 by_level.forest;
 by_level.cave;
 by_level.desert.score;
@@ -6162,7 +6160,7 @@ let sightings
 let lvs : [(label = String, value = Bool)] =
   flat_map(
     sightings,
-    fun sighting : ^^fold((day=Int, fox=Bool, deer=Bool, rabbit=Bool, bear=Bool, owl=Bool, raccoon=Bool, wolf=Bool, moose=Bool)) -> to_lvs(omit_labels(sighting, `day`))
+    fun sighting : ^^fold((day=Int, fox=Bool, deer=Bool, rabbit=Bool, bear=Bool, owl=Bool, raccoon=Bool, wolf=Bool, moose=Bool)) -> to_lvs(omit_labels(sighting, day))
   ) in
 let counts : [String] -> [(String, Int)] = ^^fold(fun elems -> case elems
 | [] => []
@@ -6341,17 +6339,17 @@ let extended = base ... (_ = "Engineer") in
 
 # Label Selection and Projection #
 let tup = (a = 1, b = 2, 3, c = 4) in
-# select_labels keeps selected labels and preserves them #
-select_labels(tup, `a`, `b`);
+# Select fields in the order written, keeping their labels. #
+tup.(a, b);
 # project_labels keeps selected labels but drops label names #
-project_labels(tup, `a`, `b`);
+project_labels(tup, a, b);
 # omit_labels removes the given labels from the tuple #
-omit_labels(tup, `a`, `b`);
+omit_labels(tup, a, b);
 # Edge case: project_labels, omit_labels resulting in singleton unlabeled tuple #
 ^^fold((
   let tup = (a=1, b=2, c=3, 4) in
-  project_labels(tup, `a`);
-  omit_labels(tup, `a`, `b`, `c`)
+  project_labels(tup, a);
+  omit_labels(tup, a, b, c)
 ));
 
 # omit_all_labels removes all labels from a tuple #
@@ -6382,15 +6380,15 @@ i;
   let missing_single_label : (point=(x=Int, y=Int)) = (x=0, y=0) in
   
   let missing_labels =
-    select_labels((a=1, b=2, c=3), `a`, `z`);
-    project_labels((a=1, b=2, c=3), `b`, `q`);
-    omit_labels((x=1, y=2), `x`, `not there`) in
+    (a=1, b=2, c=3).(a, z);
+    project_labels((a=1, b=2, c=3), b, q);
+    omit_labels((x=1, y=2), x, `not there`) in
   let sort_errors =
-    select_labels((a=1, b=2), 1) in
+    (a=1, b=2).(1) in
   let not_a_tuple =
-    project_labels(1, `a`) in
+    project_labels(1, a) in
   let arity_error = 
-    select_labels((a=1, b=2));
+    (a=1, b=2).();
     omit_all_labels(3)
   in  
 ))

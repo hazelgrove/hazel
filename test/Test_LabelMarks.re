@@ -491,28 +491,54 @@ let tests = [
         "Invalid label",
       ),
       marked(
+        "an empty projection",
+        "(a=1).⟦()⟧",
+        "Expected at least one label.",
+      ),
+      marked(
+        "select one member of a module",
+        "let m={let a=1; let b=2} in m⟦.(a,b)⟧",
+        "Select one module member at a time.",
+      ),
+      marked("an underscore among fields", "(a=1).(a,⟦_⟧)", "Invalid label"),
+      marked(
+        "a label cannot be deferred",
+        "omit_labels((a=1), ⟦_⟧)",
+        "Invalid label",
+      ),
+      marked(
+        "only the row can be deferred",
+        "project_labels(_, ⟦_⟧, a)",
+        "Invalid label",
+      ),
+      marked(
+        "a pivot cannot be deferred",
+        "group_by_label([], ⟦_⟧)",
+        "Invalid label",
+      ),
+      marked(
         "a label project_labels does not find",
-        "project_labels((a=1, b=2), ⟦`c`⟧)",
+        "project_labels((a=1, b=2), ⟦c⟧)",
         "Unexpected label c; expecting labels a, b",
       ),
       marked(
-        "a label select_labels does not find",
-        "select_labels((a=1, b=2), ⟦`c`⟧)",
-        "Unexpected label c; expecting labels a, b",
+        "a label multi-projection does not find",
+        "(a=1, b=2).(a, ⟦c⟧)",
+        "Label c not found; the tuple's labels are a, b",
       ),
       marked(
-        "a label select_labels repeats",
-        "select_labels((a=1, b=2), ⟦`a`⟧, ⟦`a`⟧)",
+        "a label multi-projection repeats",
+        "(a=1, b=2).(a, ⟦a⟧)",
         "Duplicate label",
       ),
       marked(
         "a label omit_labels does not find",
-        "omit_labels((a=1, b=2), ⟦`c`⟧)",
+        "omit_labels((a=1, b=2), ⟦c⟧)",
         "Unexpected label c; expecting labels a, b",
       ),
       marked(
         "a label group_by_label does not find",
-        {|group_by_label([(a="x", b=2)], ⟦`c`⟧)|},
+        {|group_by_label([(a="x", b=2)], ⟦c⟧)|},
         "Unexpected label c; expecting labels a, b",
       ),
       marked(
@@ -522,7 +548,7 @@ let tests = [
       ),
       marked(
         "a label on a label builtin's argument",
-        "project_labels(⟦a⟧=(a=1, b=2), `a`)",
+        "project_labels(⟦a⟧=(a=1, b=2), a)",
         none_expected,
       ),
       marked(

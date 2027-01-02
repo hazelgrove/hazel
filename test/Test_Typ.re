@@ -620,7 +620,10 @@ let closed_entry_tests = {
     | Open
     | Written(
         _,
-        { term: Label(_) | EmptyHole | Invalid(_) | MultiHole(_), _ },
+        {
+          term: Many(_) | Label(_) | EmptyHole | Invalid(_) | MultiHole(_),
+          _,
+        },
       ) =>
       false
     };

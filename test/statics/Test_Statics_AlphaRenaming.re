@@ -77,7 +77,7 @@ type exp =
   | Path(names, list(string))
   | Asc(exp, typ)
   | If(exp, exp, exp)
-  | Ap(exp, exp)
+  | Ap(exp, list(exp))
   | TypAp(exp, list(typ))
   | TypFun(list(names), exp)
   | Fun(names, typ, exp)
@@ -214,7 +214,13 @@ module Print = {
       )
     | Asc(e, t) => ParenExp(Asc(exp(e), typ(t)))
     | If(c, e1, e2) => ParenExp(If(exp(c), exp(e1), exp(e2)))
-    | Ap(e1, e2) => ParenExp(ApExp(exp(e1), exp(e2)))
+    | Ap(fn, args) =>
+      let arg =
+        switch (args) {
+        | [e] => exp(e)
+        | _ => AST.TupleExp(List.map(args, ~f=exp))
+        };
+      ParenExp(ApExp(exp(fn), arg));
     | TypAp(e, args) => ParenExp(TypAp(exp(e), typ_arg(side, args)))
     | TypFun(bs, e) => ParenExp(TypFun(tpat_of(side, bs), exp(e)))
     | Fun(x, t, e) => ParenExp(fun_(x, t, exp(e)))
@@ -299,12 +305,15 @@ let same_sort = (a: sort, b: sort): bool =>
 let types = ["x", "y", "T"];
 let values = ["x", "y"];
 let ctrs = ["A", "B", "T"];
-let pool =
-  fun
+/* A builtin may be shadowed but can never stand for an unbound name. */
+let pool = (~binding, sort) =>
+  switch (sort) {
   | Type(_) => types
+  | Value(_) when binding => values @ Language.CustomStatics.label_builtins
   | Fact
   | Value(_) => values
-  | Ctor => ctrs;
+  | Ctor => ctrs
+  };
 /* A module's value and module labels: see the top. */
 let value_labels = ["p", "q"];
 let module_labels = ["P", "Q"];
@@ -382,7 +391,7 @@ let binder_avoiding =
     (~pool as p=?, counter, sort, ~avoid_left, ~avoid_right, rs): bound => {
   let pick = avoid => {
     let avail =
-      List.filter(Option.value(p, ~default=pool(sort)), ~f=n =>
+      List.filter(Option.value(p, ~default=pool(~binding=true, sort)), ~f=n =>
         !List.mem(avoid, n, ~equal=String.equal)
       );
     if (!List.is_empty(avail) && Gen.int_bound(2, rs) < 2) {
@@ -491,7 +500,10 @@ let unbound = (sort, scope): choice(names) =>
     | Ctor =>
       let pick = side =>
         Gen.oneof_list(
-          ["free", ...List.filter(pool(sort), ~f=available(side))],
+          [
+            "free",
+            ...List.filter(pool(~binding=false, sort), ~f=available(side)),
+          ],
           rs,
         );
       let left = pick(Left);
@@ -714,7 +726,10 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, rs): exp => {
   let vars = [reference, reference, path, ctr, ...closed ? [] : [free]];
   let ascribe = some(rs => Asc(sub(~fn, rs), typ(rs)));
   let if_ = some(rs => If(sub(rs), sub(rs), sub(rs)));
-  let ap = some(rs => Ap(sub(rs), sub(rs)));
+  let ap =
+    some(rs =>
+      Ap(sub(rs), List.init(1 + Gen.int_bound(1, rs), ~f=_ => sub(rs)))
+    );
   let typ_ap =
     some(rs => {
       let e = sub(rs);
@@ -1003,10 +1018,10 @@ module Shrink = {
       <+> (exp(c) >|= (c => If(c, e1, e2)))
       <+> (exp(e1) >|= (e1 => If(c, e1, e2)))
       <+> (exp(e2) >|= (e2 => If(c, e1, e2)))
-    | Ap(e1, e2) =>
-      of_list([One, e1, e2])
-      <+> (exp(e1) >|= (e1 => Ap(e1, e2)))
-      <+> (exp(e2) >|= (e2 => Ap(e1, e2)))
+    | Ap(fn, args) =>
+      of_list([One, fn, ...args])
+      <+> (exp(fn) >|= (fn => Ap(fn, args)))
+      <+> (shrink_nonempty(exp, args) >|= (args => Ap(fn, args)))
     | TypAp(e, args) =>
       of_list([One, e])
       <+> (exp(e) >|= (e => TypAp(e, args)))
