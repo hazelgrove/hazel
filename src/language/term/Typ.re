@@ -76,6 +76,9 @@ let all_ids_temp = {
       term: exp.term,
       annotation: {
         ...IdTagged.IdTag.temp(),
+        ids:
+          Id.is_nullary_ap_flag(exp.annotation.ids)
+            ? [Id.nullary_ap_flag] : [Id.invalid],
         checked: exp.annotation.checked,
         called: IdTagged.names(exp),
       },

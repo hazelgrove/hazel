@@ -1652,6 +1652,13 @@ let replace_all_ids_keeps_unit_spellings =
             true,
             Law.reads_back(d),
           );
+          let temp_t = Language.Typ.all_ids_temp(t);
+          check(
+            bool,
+            text ++ " all_ids_temp equal",
+            true,
+            Printed.equal.typ(t, temp_t),
+          );
         /* Only function examples carry a parameter ascription to move into
            Fun's elaborated type slot. */
         | _ => ()
