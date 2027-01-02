@@ -7,6 +7,9 @@ type extras = {
   attrs: list(Util.WebUtil.Attr.t),
   after: list(Virtual_dom.Vdom.Node.t),
 };
+/* Observe each drawing during the synchronous call to f. */
+let observing:
+  ((Haz3lcore.Segment.t, Haz3lcore.Measured.t) => unit, ~f: unit => 'a) => 'a;
 let view:
   (
     ~classes: Util.Id.t => list(string)=?,

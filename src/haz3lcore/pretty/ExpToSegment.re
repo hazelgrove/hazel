@@ -6972,6 +6972,14 @@ let uniquify_repeated_pieces = (seg: Segment.t): Segment.t => {
   go_seg(~fold=None, seg);
 };
 
+/* A rule can repeat a metavariable, even across children of one tile.
+   Separate occurrences once per display, after joining all its parts. */
+let drv_to_segment = (~settings, syntax, ~sort) =>
+  drv_to_pretty(~settings, syntax, ~sort) |> uniquify_repeated_pieces;
+
+let drv_formula_to_segment = (formula, sort) =>
+  drv_formula_to_pretty(formula, sort) |> uniquify_repeated_pieces;
+
 let in_scope_everywhere = Builtins.ctx_init(Some(Int));
 let context_at = (id, info_map) =>
   Option.value(

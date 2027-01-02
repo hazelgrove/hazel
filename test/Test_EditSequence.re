@@ -539,33 +539,41 @@ let point = s => {
   Util.Point.mk(~row, ~col);
 };
 
+let livelit_triggers =
+  List.map(
+    Language.Livelit.livelits, ~f=(ll: Language.LivelitCtx.raw_livelit) =>
+    "^" ++ ll.name ++ " "
+  );
+
 /* Texts of one form each, to paste one after the other: what is made for a
    form without looking at anything of its own is the same in both. */
-let same_forms = [
-  ["type A(x, y, z) = (x, y) in ", "type B(x, y, z) = (y, x) in "],
-  ["type A(x, y) = (x, y) in 0", "type B(x, y) = [A(x, y)] in 0"],
-  ["(1, 2, 3)", "(a, b, c)"],
-  ["[1, 2, 3]", "[a, b]"],
-  ["(a=1, b=2)", "(c=3, d=4)"],
-  ["fun (x, y, z) -> x", "fun (a, b, c) -> (a, b)"],
-  ["let f(x, y, z) = x in ", "let g(a, b, c) = f(a, b, c) in "],
-  ["f(1, 2, 3)", "f(_, 2, _)"],
-  ["type S = + A(Int, Bool) + B in ", "type T = + C(Int, Bool) + D in "],
-  ["type S = A + B + C in 0", "type T = D + E + F in 0"],
+let same_forms =
   [
-    "module M = { let x = 1; let y = 2; type T = Int } in ",
-    "module N = { let x = 3; let y = 4; type T = Int } in ",
-  ],
-  [
-    "let m : { let x : Int; let y : Int } = ? in ",
-    "let n : { let x : Int; let y : Int } = ? in ",
-  ],
-  ["case x | 1 => a | 2 => b end", "case y | A => 1 | B => 2 end"],
-  ["poly a -> (a, a)", "typfun a -> fun (x : a, y : a) -> x"],
-  ["let (a, b) : (Int, Int) = (1, 2) in ", "let [a, b] : [Int] = [1] in "],
-  ["1 2 3", "1 2 3 4"],
-  ["f(1, 2)\n  # note #\n", "\"a\\nb\" ++ `c d`"],
-];
+    ["type A(x, y, z) = (x, y) in ", "type B(x, y, z) = (y, x) in "],
+    ["type A(x, y) = (x, y) in 0", "type B(x, y) = [A(x, y)] in 0"],
+    ["(1, 2, 3)", "(a, b, c)"],
+    ["[1, 2, 3]", "[a, b]"],
+    ["(a=1, b=2)", "(c=3, d=4)"],
+    ["fun (x, y, z) -> x", "fun (a, b, c) -> (a, b)"],
+    ["let f(x, y, z) = x in ", "let g(a, b, c) = f(a, b, c) in "],
+    ["f(1, 2, 3)", "f(_, 2, _)", "f(_)"],
+    ["type S = + A(Int, Bool) + B in ", "type T = + C(Int, Bool) + D in "],
+    ["type S = A + B + C in 0", "type T = D + E + F in 0"],
+    [
+      "module M = { let x = 1; let y = 2; type T = Int } in ",
+      "module N = { let x = 3; let y = 4; type T = Int } in ",
+    ],
+    [
+      "let m : { let x : Int; let y : Int } = ? in ",
+      "let n : { let x : Int; let y : Int } = ? in ",
+    ],
+    ["case x | 1 => a | 2 => b end", "case y | A => 1 | B => 2 end"],
+    ["poly a -> (a, a)", "typfun a -> fun (x : a, y : a) -> x"],
+    ["let (a, b) : (Int, Int) = (1, 2) in ", "let [a, b] : [Int] = [1] in "],
+    ["1 2 3", "1 2 3 4"],
+    ["f(1, 2)\n  # note #\n", "\"a\\nb\" ++ `c d`"],
+  ]
+  @ List.map(livelit_triggers, ~f=List.return);
 
 /* Copying and cutting go with the segment that the page keeps, too, which it
    puts back without reading the text anew. */
@@ -711,6 +719,22 @@ let block = (~slides, s) => {
     ),
     (2, oneof_list(fragments) >|= (t => [Edit(Paste(t))])),
     (6, pastes(~selection)),
+    /* Copy the whole program and paste inside the original, then reuse
+       the same clipboard again after an undo and redo. */
+    (
+      1,
+      return([
+        Edit(Select(All)),
+        Edit(Copy),
+        Edit(Unselect),
+        Edit(Move(Start)),
+        Edit(Move(Local(Right, ByChar))),
+        PasteClipboard,
+        Undo,
+        Redo,
+        PasteClipboard,
+      ]),
+    ),
     (5, oneof_list([[Undo], [Redo], [Undo, Redo], [Undo, Undo]])),
     (
       3,

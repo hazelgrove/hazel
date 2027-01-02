@@ -112,7 +112,13 @@ let in_window = (window: Sample.Window.mode, f: unit => 'a): 'a => {
 
 /* What the probe draws, inline and in its drawer. Embedded code is its text. */
 let view =
-    (~parent=_ => Ui_effect.Ignore, ~indication=None, info, model)
+    (
+      ~parent=_ => Ui_effect.Ignore,
+      ~indication=None,
+      ~observe=_ => (),
+      info,
+      model,
+    )
     : ProjectorBase.View.t =>
   ProbeProj.M.view({
     model,
@@ -128,8 +134,10 @@ let view =
         ~bare as _=?,
         _,
         seg,
-      ) =>
-      Virtual_dom.Vdom.Node.text(Printer.of_segment(~holes="?", seg)),
+      ) => {
+      observe(seg);
+      Virtual_dom.Vdom.Node.text(Printer.of_segment(~holes="?", seg));
+    },
     status: {
       kind: Probe,
       sort: Exp,

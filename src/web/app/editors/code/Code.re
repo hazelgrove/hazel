@@ -118,6 +118,11 @@ let is_implicit_quantifier_tile =
     && t.form == Form.Compound(Poly)
   );
 
+/* Observe the actual segment and map at the drawing boundary, including
+   those built inside views which return only virtual DOM nodes. */
+let observer = ref((_, _) => ());
+let observing = (visit, ~f) => Core.Ref.set_temporarily(observer, visit, ~f);
+
 let view =
     (
       ~classes=no_classes,
@@ -136,6 +141,7 @@ let view =
       ~buffer_ids: list(Id.t),
       segment: Segment.t,
     ) => {
+  observer^(segment, measured);
   module DeferredLinebreaks = Measured.MkDeferredLinebreaks();
 
   let g_convex = EmptyHoleDec.view((font_metrics, Convex));
