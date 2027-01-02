@@ -81,7 +81,10 @@ let of_members:
    if the type needs it (Definition.needs) and what is [expected] of it has no `?`, and
    else it is `?`. An `@` of what has no place is forgotten. What has a gap, or a member
    before its own that can be it by a hole, is `[·]` ([Thing]). [only_type]: whether
-   errors are not kept. Then what is lost is not `?`, but stays hidden. */
+   errors are not kept. Then what is lost is not `?`, but stays hidden.
+
+   [inner]: the scope that ends, if only its own names end with it. What its entries
+   speak of had ended before. */
 type lost = {
   path: Typ.t,
   /* The first name in it that has ended and that the type needs. */
@@ -97,6 +100,7 @@ let result:
     ~argument: TyVar.t=?,
     ~leave: Known.t => Known.t=?,
     ~ctx: Ctx.t,
+    ~inner: Ctx.t=?,
     ~only_type: bool,
     ~ana: Typ.t,
     ~expected: Typ.t,

@@ -195,4 +195,85 @@ let module_law =
     },
   );
 
-let tests = ("Statics: names that have ended", cases @ module_law);
+module Holes = Test_ModuleHoles;
+
+/* Each function takes a client of the local module's hidden type. */
+let scoped_function = {
+  open Gen;
+  let* m = gen_module_name;
+  let* f = gen_name;
+  let* result = oneof_list(["Int", "Bool"]);
+  let+ body = oneof_list(["1", "true"]);
+  let fn = fmt("fun (%s : %s.T -> %s) -> %s(%s.x)", f, m, result, f, m);
+  let e = Holes.hides(m, fn);
+  let x = fmt("fun v -> %s", body);
+  (
+    Holes.s0 ++ fmt("%s(%s)", e, x),
+    Holes.s0 ++ fmt("let g = %s in g(%s)", e, x),
+  );
+};
+
+/* Naming a function that leaves a module's scope preserves all errors at a call. */
+let naming_preserves_errors = ((direct, named)) =>
+  Alcotest.(check(list(string)))(named, errors(named), errors(direct));
+
+let function_law =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=40,
+    "naming a function from a module's scope preserves call errors",
+    QCheck.make(~print=fst, scoped_function),
+    draw => {
+      naming_preserves_errors(draw);
+      true;
+    },
+  );
+
+let binder_cases = {
+  let dependent = term =>
+    fmt(
+      "Error in term: %s Nature of error: Type m.T is hidden and m goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
+      term,
+    );
+  [
+    has_errors(
+      "call a function from a local module's scope",
+      Holes.s0
+      ++ Holes.hides("X", "fun (f : X.T -> Int) -> f(X.x)")
+      ++ "(fun v -> 1)",
+      [],
+    ),
+    has_errors(
+      "a single parameter's hidden type is bound in the result",
+      Holes.s0 ++ "fun (m : S) -> m.x",
+      [],
+    ),
+    has_errors(
+      "a tuple parameter's hidden type in the result",
+      Holes.s0 ++ "fun (m : S, n : Int) -> m.x",
+      [dependent("m.x")],
+    ),
+    has_errors(
+      "a parameter's hidden type in another parameter",
+      Holes.s0 ++ "fun ((m : S), (v : m.T)) -> m.read(v)",
+      [dependent("m.T")],
+    ),
+    has_errors(
+      "a let pattern's hidden type cannot supply the definition's type",
+      Holes.s0 ++ Holes.m0 ++ "let (m:S,v:m.T) = (M,M.x) in m.read(v)",
+      [
+        "Error in term: m.T Nature of error: Expecting type M.T but got inconsistent type m.T",
+      ],
+    ),
+    has_errors(
+      "a fixpoint pattern's hidden type in another entry",
+      Holes.s0 ++ "fix (m:S,v:m.T) -> (m,v)",
+      [dependent("m.T")],
+    ),
+  ];
+};
+
+let tests = (
+  "Statics: names that have ended",
+  cases @ module_law @ function_law @ binder_cases,
+);

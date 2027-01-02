@@ -1,4 +1,4 @@
-// Offline tests for the script inline in ci.yml's `choose-runner` job, read out
+// Offline tests for the script inline in ci.yml's `Choose runner` step, read out
 // of the workflow so that what runs here is what CI runs. plan-checks.test.js
 // requires this file, so Static checks runs it.
 'use strict';
@@ -15,11 +15,19 @@ function workflowJob(file, name) {
   return job.split(/^  \S/m)[0];
 }
 
-// The `script: |` block of the choose-runner job.
+// The `Choose runner` step of ci.yml's plan job.
+function chooseRunnerStep() {
+  const step = workflowJob('ci.yml', 'plan').split(/^      - /m)
+    .find((text) => text.startsWith('name: Choose runner'));
+  assert.ok(step, 'ci.yml has no Choose runner step');
+  return step;
+}
+
+// Its `script: |` block.
 function chooseRunnerScript() {
-  const lines = workflowJob('ci.yml', 'choose-runner').split(/\r?\n/);
+  const lines = chooseRunnerStep().split(/\r?\n/);
   const start = lines.findIndex((l) => l.trim() === 'script: |');
-  assert.ok(start >= 0, 'choose-runner has no script block');
+  assert.ok(start >= 0, 'Choose runner has no script block');
   const indent = lines[start].indexOf('script') + 2;
   const body = [];
   for (const line of lines.slice(start + 1)) {
@@ -39,7 +47,7 @@ const HOSTED = ['ubuntu-24.04-arm'];
 test('only a first push can query or use a self-hosted pool', () => {
   // These two expressions use operators shared with JS. Supply the original
   // labels even on retry, as when only the failed check is re-run.
-  const condition = workflowJob('ci.yml', 'choose-runner').match(/^    if: \$\{\{(.*?)\}\}/m);
+  const condition = chooseRunnerStep().match(/^        if: \$\{\{(.*?)\}\}/m);
   const choice = workflowJob('checks.yml', 'Static').match(
     /^    runs-on: &(\S+) >-\s+\$\{\{([^}]+)\}\}/m
   );
@@ -59,6 +67,34 @@ test('only a first push can query or use a self-hosted pool', () => {
     assert.equal(query(github, () => false), eligible);
     const result = select(github, JSON.parse, JSON.stringify(BATCAT));
     assert.deepEqual([result].flat(), eligible ? BATCAT : HOSTED);
+  }
+});
+
+test('a landing uses our runners only when it is marked as ours and they are free', () => {
+  const condition = workflowJob('ci.yml', 'plan').match(/^    if: \$\{\{(.*?)\}\}/m);
+  const choice = workflowJob('ci.yml', 'checks').match(/^      runs-on: >-\s+\$\{\{([^}]+)\}\}/m);
+  assert.ok(condition);
+  assert.ok(choice);
+  // GitHub Actions ignores case in startsWith.
+  const startsWith = (text, start) => text.toLowerCase().startsWith(start.toLowerCase());
+  const shouldPlan = new Function('github', 'startsWith', `return (${condition[1]})`);
+  const expression = choice[1].replace('needs.plan.outputs.runs-on', 'planned').trim().replace(/\s+/g, ' ');
+  const select = new Function('github', 'vars', 'planned', 'startsWith', `return (${expression})`);
+  // Give the planner a different pool so we notice if it runs on a landing.
+  const runsOn = (branch, { free = true, planned = JSON.stringify(BATCAT) } = {}) => {
+    const github = { ref: `refs/heads/${branch}` };
+    const vars = { LANDING_RUNNER: free ? JSON.stringify(FPLAB) : '' };
+    const output = shouldPlan(github, startsWith) ? planned : '';
+    return JSON.parse(select(github, vars, output, startsWith));
+  };
+  assert.deepEqual(runsOn('mm/queue/own-4120-ff18b28b'), FPLAB);
+  assert.deepEqual(runsOn('mm/queue/OWN-4120-ff18b28b'), FPLAB);
+  assert.deepEqual(runsOn('mm/queue/own-4120-ff18b28b', { free: false }), HOSTED);
+  // Code of a fork may be in it, or nobody has said that there is none.
+  assert.deepEqual(runsOn('mm/queue/4120-ff18b28b'), HOSTED);
+  for (const branch of ['dev', 'feature', 'try/mm/queue/own-1-a']) {
+    assert.deepEqual(runsOn(branch, { planned: '' }), HOSTED);
+    assert.deepEqual(runsOn(branch), BATCAT);
   }
 });
 

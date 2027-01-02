@@ -712,7 +712,152 @@ let use_law =
     },
   );
 
+/* pN shares both of its entries at every level. */
+let shared_tuple = (~labels, ~member, n) => {
+  let bindings =
+    Test_TypWalk.chain(n, (i, j) =>
+      fmt(
+        "let p%d=(%sp%d,%sp%d)",
+        i,
+        labels ? "a=" : "",
+        j,
+        labels ? "b=" : "",
+        j,
+      )
+    );
+  let p = fmt("p%d", n);
+  let (before, x) =
+    member ? (fmt("module M={let pair=%s} in ", p), "M.pair") : ("", p);
+  ("let p0=0 in " ++ bindings ++ before, x);
+};
+
+let shared_calls = (~labels, ~member, ~show, n) => {
+  let (pre, x) = shared_tuple(~labels, ~member, n);
+  let source =
+    pre
+    ++ (
+      show
+        ? fmt(
+            "fun (f:? -> {type T;let x:T}) -> let it=f(%s).x in let _:f(%s).T=it in 0",
+            x,
+            x,
+          )
+        : fmt("fun (f:? -> Int) -> f(%s)", x)
+    );
+  let exp = Test_ModuleDesign.read(source);
+  EditorWork.function_calls(() => {
+    let c = Laws.clean(~reader=_ => exp, source);
+    if (show) {
+      let (ctx, ty) = Laws.at_it(c);
+      let shown = Laws.inspect(ctx, ty);
+      Alcotest.(check(string))(
+        "name of the result",
+        fmt("f(%s).T", x),
+        shown,
+      );
+    };
+  });
+};
+
+/* Doubling the depth should roughly double the work, including naming the result. */
+let linear_work = run => {
+  let double = (n, previous) => {
+    let count = run(n);
+    Alcotest.(check(bool))(
+      fmt("%d calls at depth %d, up from %d", count, n, previous),
+      true,
+      count <= 3 * previous,
+    );
+    count;
+  };
+  let first = run(10);
+  let second = double(20, first);
+  ignore(double(40, second));
+};
+
+let sharing =
+  List.map(
+    [
+      ("plain", false, false, false),
+      ("labeled", true, false, false),
+      ("in a module", false, true, false),
+      ("comparing and showing", true, true, true),
+    ],
+    ~f=((name, labels, member, show)) =>
+    Alcotest.test_case("shared tuple argument, " ++ name, `Slow, () =>
+      linear_work(shared_calls(~labels, ~member, ~show))
+    )
+  );
+
+/* The same name as in the slow test, which also counts the work */
+let shared_name =
+  Alcotest.test_case(
+    "naming the result of a call with a shared tuple", `Quick, () =>
+    ignore(shared_calls(~labels=true, ~member=true, ~show=true, 3))
+  );
+
+/* A and B are two views of one hidden module. Give the call a
+   physically shared pair, so a cache keyed by that pair alone would
+   use A again in the second position, where only B fits. */
+let distinct_inputs =
+  Alcotest.test_case(
+    "one shared pair needs different names at different inputs",
+    `Quick,
+    () => {
+      let (ctx, _) =
+        Laws.at_it(
+          Laws.clean(
+            "type L={let a:Int} in type R={let b:Int} in fun (f:((L,L),(R,R)) -> {type T}) -> let it=0 in it",
+          ),
+        );
+      let read = Test_Statics_Naming.read(ctx);
+      let wanted = read("{module A:L; module B:R; let x:f((A,A),(B,B)).T}");
+      let name = TyVar.at("M", Binder(Id.mk()));
+      let m =
+        Typ.temp(
+          Path(
+            Hidden({
+              name,
+              thing: One(name),
+              typ: read("{let a:Int; let b:Int}"),
+              known: Known.nothing,
+            }),
+          ),
+        );
+      let twice = x => Typ.temp(Prod([Unlabeled(x), Unlabeled(x)]));
+      let argument = twice(twice(m));
+      let before =
+        Typ.map_term(
+          ~f_typ=
+            (continue, ty) =>
+              switch (ty.term) {
+              | Path(Call(f, _)) => Typ.temp(Path(Call(f, argument)))
+              /* Only the call carries the pair we want to share. */
+              | _ => continue(ty)
+              },
+          wanted,
+        );
+      let known = Known.members([("A", Known.at(m)), ("B", Known.at(m))]);
+      let after =
+        Path.of_members(ctx, ~siblings=Ctx.TyVarMap.empty, known, before);
+      Alcotest.(check(bool))(
+        "the two aliases",
+        true,
+        Typ.equal_up_to_aliases(ctx, wanted, after),
+      );
+    },
+  );
+
 let tests = (
   "Statics: remembered questions",
-  List.concat([literals, signatures, meets, literal_law, type_laws, use_law]),
+  List.concat([
+    [shared_name, distinct_inputs],
+    sharing,
+    literals,
+    signatures,
+    meets,
+    literal_law,
+    type_laws,
+    use_law,
+  ]),
 );

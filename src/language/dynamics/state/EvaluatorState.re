@@ -59,7 +59,10 @@ type effect =
       samples: PatternMatch.sample_closures,
     })
   | RecordTheorem(Id.t, string, Environment.t(Exp.t), Exp.t)
-  | RecordPrint(DHExp.t); /* Println for probes study */
+  | RecordPrint(DHExp.t) /* Println for probes study */
+  /* Scope of the next expression. RecordPatMatch supplies the bindings
+     for the incremental reuse map. */
+  | SetEnv(Environment.t(Exp.t));
 
 let empty: t = {
   initial_step_count: 0,
@@ -177,7 +180,7 @@ let update =
       init: DHExp.t,
       side_effects: list(effect),
     )
-    : (CallStack.t, t) => {
+    : (CallStack.t, t, Environment.t(Exp.t)) => {
   /* Elide arg value for storage (handles closures, etc.) */
   let elide_arg =
       (env: Environment.t(Exp.t), d: DHExp.t): Sample.Env.elided_value =>
@@ -205,9 +208,11 @@ let update =
     step_count: state.step_count + 1,
   };
 
+  /* Record observations in the scope of the redex. Only its continuation
+     runs in next_env, including when SetEnv precedes RecordStackFrame. */
   List.fold_left(
     ~f=
-      ((call_stack: CallStack.t, state: t), effect: effect) =>
+      ((call_stack: CallStack.t, state: t, next_env), effect: effect) =>
         switch (effect) {
         | RecordStackFrame(fn_name, arg_opt, fn_def_id) =>
           let app_id = DHExp.rep_id(init);
@@ -232,10 +237,11 @@ let update =
             | Some(_)
             | None => state
             };
-          (CallStack.add_entry(call_stack, frame), state);
+          (CallStack.add_entry(call_stack, frame), state, next_env);
         | RecordTest(instance_report) => (
             call_stack,
             add_test(state, instance_report),
+            next_env,
           )
         | RecordPatMatch({ samples: sample_closures, _ }) =>
           /* Pattern probes are recorded at the current step, then we
@@ -262,7 +268,7 @@ let update =
             ...state,
             step_count: state.step_count + 1,
           };
-          (call_stack, state);
+          (call_stack, state, next_env);
         | RecordPrint(value) =>
           /* Print happens in a single step */
           let step = state.step_count;
@@ -277,13 +283,19 @@ let update =
               call_stack,
               Sample.empty_capture_spec,
             );
-          (call_stack, record_event(state, ObsTrace.Minted(sample)));
+          (
+            call_stack,
+            record_event(state, ObsTrace.Minted(sample)),
+            next_env,
+          );
         | RecordTheorem(id, name, env, goal) => (
             call_stack,
             add_theorem(state, id, name, env, goal),
+            next_env,
           )
+        | SetEnv(scope) => (call_stack, state, scope)
         },
-    ~init=(call_stack, state),
+    ~init=(call_stack, state, env),
     side_effects,
   );
 };
@@ -310,6 +322,9 @@ let update_reuse_map_after_effects =
             pat,
             ~reuse_map,
           );
+        /* The bindings a step makes come as its pattern matches; the
+           environment it sets holds the same ones. */
+        | SetEnv(_)
         | RecordTest(_)
         | RecordStackFrame(_)
         | RecordTheorem(_)
