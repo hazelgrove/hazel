@@ -3125,16 +3125,31 @@ let complete_virtually = (seg: Segment.t): completion_result =>
 
 let for_make_term = complete_virtually;
 
+/* As in shard_original, a single-token form is always original. Without
+   a multi-delimiter tile no synthesized run includes a shard to show as an
+   insertion. Avoid indexing and comparing the pieces in that case. */
+let has_delimiters =
+  Segment.exists_deep(
+    ~f=
+      fun
+      | Piece.Tile(t) => Tile.is_multidelimiter(t)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false,
+  );
+
 let for_editor = (seg: Segment.t): completion_result => {
   let result = complete_virtually(seg);
   {
     ...result,
     insertions:
-      derive_insertions(
-        ~original=seg,
-        ~records=result.shard_records,
-        result.completed_seg,
-      ),
+      has_delimiters(result.completed_seg)
+        ? derive_insertions(
+            ~original=seg,
+            ~records=result.shard_records,
+            result.completed_seg,
+          )
+        : [],
   };
 };
 
