@@ -113,6 +113,7 @@ type stitched('a) = {
   hidden_tests: 'a,
 };
 let map_stitched: ((pos, 'a) => 'b, stitched('a)) => stitched('b);
+let get_stitched_opt: (pos, stitched('a)) => option('a);
 let get_stitched: (pos, stitched('a)) => 'a;
 let map2_stitched:
   ((pos, 'a, 'b) => 'c, stitched('a), stitched('b)) => stitched('c);

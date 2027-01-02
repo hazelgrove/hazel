@@ -323,10 +323,84 @@ let config = () => {
   );
 };
 
+let deleted_hidden_bug = () => {
+  let pos = CodeExercise.HiddenBugs(0);
+  let blank =
+    CodeExercise.blank_spec(
+      ~title="",
+      ~module_name="",
+      ~point_distribution={
+        test_validation: 1,
+        mutation_testing: 1,
+        impl_grading: 1,
+      },
+      ~required_tests=1,
+      ~provided_tests=1,
+      ~num_wrong_impls=1,
+    );
+  let ex =
+    CodeExerciseMode.Model.of_spec(
+      ~settings=settings.core,
+      ~instructor_mode=true,
+      CodeExercise.put_main_editor(~selection=pos, blank, code()),
+    );
+  let page = selection =>
+    Page.Model.{
+      globals: Globals.Model.init(~settings, ()),
+      editors:
+        Exercises({
+          current: 0,
+          exercises: [Code(ex)],
+        }),
+      explain_this: ExplainThisModel.init,
+      selection,
+    };
+  let delete =
+    Page.Update.Editors(
+      Exercises(Exercise(Instructor(DeleteBuggyImplementation(0)))),
+    );
+  let updated =
+    Test_DerivationSelection.page_update(
+      delete,
+      page(Exercises(Code(Cell(pos, MainEditor)))),
+    );
+  check(
+    string,
+    "deleting selected hidden bug does not crash",
+    Editors.Selection.show(Exercises(Code(Cell(pos, MainEditor)))),
+    Editors.Selection.show(updated.selection),
+  );
+  let span: Language.Sample.span_ref = {
+    probe_id: Id.mk(),
+    stack: [],
+    opened: None,
+  };
+  let clamped =
+    Test_LiveDrawers.Replay.returns_to_source(() =>
+      Test_DerivationSelection.page_update(
+        delete,
+        page(
+          Exercises(Code(Cell(pos, Result(ProbeSteps(span, Here()))))),
+        ),
+      )
+    );
+  check(
+    string,
+    "deleting hidden bug with focused steps clamps to main editor",
+    Editors.Selection.show(Exercises(Code(Cell(pos, MainEditor)))),
+    Editors.Selection.show(clamped.selection),
+  );
+};
+
 let tests = (
   "ExerciseDrawers",
   [
     test_case("steps in a code exercise", `Quick, code_exercise),
+    test_case(
+      "deleted hidden bug in a code exercise",
+      `Quick,
+      deleted_hidden_bug,
+    ),
     test_case("steps in a tutorial", `Quick, tutorial),
     test_case("steps in a derivation exercise", `Quick, derivation(false)),
     test_case("steps in a scratch derivation", `Quick, derivation(true)),

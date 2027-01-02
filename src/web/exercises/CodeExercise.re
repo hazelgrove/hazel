@@ -468,6 +468,17 @@ let map_stitched = (f: (pos, 'a) => 'b, s: stitched('a)): stitched('b) => {
   hidden_tests: f(HiddenTests, s.hidden_tests),
 };
 
+let get_stitched_opt = (pos, s: stitched('a)): option('a) =>
+  switch (pos) {
+  | YourTestsValidation => Some(s.test_validation)
+  | YourImpl => Some(s.user_impl)
+  | YourTestsTesting => Some(s.user_tests)
+  | Prelude => Some(s.prelude)
+  | CorrectImpl => Some(s.instructor)
+  | HiddenBugs(i) => List.nth(s.hidden_bugs, i)
+  | HiddenTests => Some(s.hidden_tests)
+  };
+
 let get_stitched = (pos, s: stitched('a)): 'a =>
   switch (pos) {
   | YourTestsValidation => s.test_validation

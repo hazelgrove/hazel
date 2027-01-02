@@ -538,11 +538,7 @@ module Selection = {
       Derivation(DerivationExerciseMode.Selection.clamp(~selection=s, e))
     | (Code(Cell(pos, s)), Code(e)) =>
       /* A selected hidden bug can outlive its index. */
-      let cell =
-        switch (CodeExercise.get_stitched(pos, e.cells)) {
-        | c => Some(c)
-        | exception (Invalid_argument(_)) => None
-        };
+      let cell = CodeExercise.get_stitched_opt(pos, e.cells);
       Code(Cell(pos, CellEditor.Selection.clamp(~selection=s, cell)));
     | (TheoremExercise(s), Theorem(e)) =>
       let clamp = (selection, cell) =>
