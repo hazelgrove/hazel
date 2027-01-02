@@ -149,6 +149,49 @@ let test_let_binding_to_refs =
     },
   );
 
+/* With the caret on any of the binder, the quoted use and the other use, all
+   three are highlighted. */
+let test_quoted_use = sort =>
+  test_case(
+    "Derivation: highlight the binding and both uses for of_alfa_" ++ sort,
+    `Quick,
+    () => {
+      let prefix = "let $f = 1 in of_alfa_" ++ sort ++ " ";
+      let editor =
+        Test_ProblemCollection.editor_of_src(prefix ++ "$f end + $f");
+      let info_map =
+        Test_ProblemCollection.statics_of_editor(editor).info_map;
+      let at = column =>
+        Test_Indication.(
+          perform(
+            editor.state.zipper,
+            [Haz3lcore.Action.Move(Start)] @ mv_r(column),
+          )
+        )
+        |> Haz3lcore.Indicated.ci_of(_, info_map)
+        |> Option.value_exn;
+      let quote = String.length(prefix) + 1;
+      let sites = [at(5), at(quote), at(quote + 9)];
+      let sorted = ids =>
+        List.map(ids, ~f=Id.to_string) |> List.sort(~compare=String.compare);
+      let expected = sorted(List.map(sites, ~f=Info.id_of));
+      check(
+        int,
+        "distinct sites",
+        3,
+        List.length(List.dedup_and_sort(expected, ~compare=String.compare)),
+      );
+      List.iter(sites, ~f=site =>
+        check(
+          list(string),
+          "highlighted sites",
+          expected,
+          sorted(highlight_ids(info_map, site)),
+        )
+      );
+    },
+  );
+
 let test_fun_param =
   test_case(
     "Fun: parameter binding highlights body uses",
@@ -1374,6 +1417,10 @@ let tests = (
     test_value_member_highlight,
     test_let_ref_to_binding,
     test_let_binding_to_refs,
+    test_quoted_use("exp"),
+    test_quoted_use("pat"),
+    test_quoted_use("typ"),
+    test_quoted_use("tpat"),
     test_fun_param,
     test_match_case,
     test_match_ref_to_binding,
