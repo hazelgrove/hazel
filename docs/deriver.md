@@ -164,7 +164,7 @@ This is why the cursor inspector can show things like "Expected a variable of so
 - `Rule.t` (in `Rule.re`) enumerates **every rule across every supported rule set**, with names following a `sort_judgement_form` convention (e.g. `T_Plus`, `S_Ap`, `A_Case`, `E_If_T`, `V_Num`, `TV_Arrow`, `C_UnkL`, `Truth_I`, `Assumption`, `Implies_I`, …).
 - `RuleImage.t` (in `RuleImage.re`) is the **display-level** image of a rule used in the UI (the rule's "icon" as it appears in command-palette listings and node labels). `RuleImage.to_rule(rule_set, image)` resolves an image to a concrete `Rule.t` *given a specific rule set*, handling rule-set-specific remappings (e.g. `T_LetAnn` is remapped to `T_LetAnn_TV` in `RecursiveALFA` where it needs an extra type-validity premise).
 - `RuleImage.rule_set` enumerates the supported rule sets: `PropositionalLogic`, `AL`, `ALB`, `ALF`, `ALFp`, `ALFA`, `RecursiveALFA`, `GradualALFA`. Each exercise pins one rule set (`DerivationExercise.spec.rule_set`), and scratch slides default to `PropositionalLogic` (changeable from the Rule Set cell).
-- `RuleImage.all_rules_of_rule_set(rule_set)` filters the universe of rules to those available in a given rule set — used to populate the command-palette list.
+- `RuleImage.all_rules_of_rule_set(rule_set)` pairs each available rule image with the rule it denotes in that set.
 
 ### Rule specifications (`RuleSpec.re`)
 
@@ -241,14 +241,14 @@ Each deduction node is a three-row layout:
 ```
   ┌──────── premises (child deductions) ────────┐
   │                                             │
-  ├─── horizontal bar + rule label (click to open ninja-keys-rules palette)
+  ├─── horizontal bar + rule label (choose Switch Rule from the label’s menu)
   │
   └──────── conclusion (a single CellEditor) ───┘
 ```
 
-`NinjaKeys.open_command_palette(~rule_set, ~pos, ~inject)` pops a ninja-keys palette of available rules (filtered by `all_rules_of_rule_set`) when the user clicks the rule label.
+`NinjaKeys.open_command_palette` opens the rule picker. After each successful render the palette requests a page redraw. `HoverRuleSpec.view` reads the active action while the palette is visible and uses its resolved rule for the preview. Confirming the choice applies the rule image to the selected proof node.
 
-`DrvCursorInspector` shows, for a node under the cursor, the chosen rule's spec via `HoverRuleSpec.view` — rendering the spec's premises and conclusion through `DrvExplainThis.exp_show` and side-conditions through `DrvExplainThis.test_show` (both of which build a read-only `Editor.Model.mk(..., ~root=Drv(Jdmt))` and reuse `CodeWithStatics.View.view` for syntax highlighting).
+The preview and the inspector share `DrvExplainThis.deduction_view`. It renders the premises and conclusion through `exp_show` and the side conditions through `test_show`. Both use read-only editors with `CodeWithStatics.View.view` for syntax highlighting.
 
 Highlight colors between the spec view and the user's derivation come from `ColorSteps` applied to `RuleVerify.specced` ids, so hovering a spec-side `e` lights up the user's matched subterm and vice versa.
 
@@ -404,7 +404,7 @@ Regardless of which case you're in:
 | `src/web/derivation/DrvGrading.re`           | `ProofTree` + `VerifiedTree` — turns editor trees into graded `info` trees |
 | `src/web/derivation/DrvCursorInspector.re`   | Cursor inspector panel content for a derivation node                      |
 | `src/web/derivation/DrvExplainThis.re`       | Spec/formula rendering used in the Explain-This pane                      |
-| `src/web/derivation/HoverRuleSpec.re`        | Hover preview of a rule's spec                                            |
+| `src/web/derivation/HoverRuleSpec.re`        | Preview of the active rule                                               |
 | `src/web/view/DerivationExerciseMode.re`     | The main derivation-mode view (cell layout, tree rendering, ninja keys)   |
 | `src/web/app/common/Icons.re`                | `entail` icon used in the scratchpad toolbar                              |
 

@@ -70,7 +70,6 @@ module Update: {
     | Editor(DerivationExercise.pos, CellEditor.Update.t)
     | MapEditor(DerivationExercise.eds => DerivationExercise.eds)
     | Instructor(instructor)
-    | Refresh
     | RefreshStatics;
   let instructor_update:
     (~settings: Settings.t, instructor, Model.t) => Updated.t(Model.t);
@@ -110,68 +109,14 @@ module Selection: {
     (~selection: t, Model.t) => option(DrvGrading.VerifiedTree.info);
 };
 module NinjaKeys: {
-  let current_hover_rule: ref(Language.Rule.t);
-  let ( let* ):
-    (Js_of_ocaml.Js.Opt.t('a), 'a => Js_of_ocaml.Js.t(bool)) =>
-    Js_of_ocaml.Js.t(bool);
-  let loop: (~max_tries: int=?, unit => bool, float) => unit;
-  let selector: string;
-  let selector_origin: string;
-  let selector_copied: string;
-  let opt_get_origin:
-    unit =>
-    Js_of_ocaml__.Js.opt(Js_of_ocaml__.Js.t(Js_of_ocaml.Dom_html.element));
-  let opt_get_copied:
-    unit =>
-    Js_of_ocaml__.Js.opt(Js_of_ocaml__.Js.t(Js_of_ocaml.Dom_html.element));
-  let try_remove_copied: 'a => Js_of_ocaml.Js.t(bool);
-  let elem: Core.Lazy.t(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
-  let shadow_root:
-    Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) =>
-    option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
-  module Open:
-    (
-       {
-        let rule_set: Language.RuleImage.rule_set;
-        let pos: DerivationExercise.pos;
-        let schedule_action: Update.t => Ui_effect.t(unit);
-      },
-    ) =>
-     {
-      let copy_hover_rule_spec:
-        (
-          Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element),
-          Js_of_ocaml.Js.t({
-            ..
-            clientX:
-              Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.number_t }),
-            clientY:
-              Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.number_t }),
-          })
-        ) =>
-        Js_of_ocaml.Js.t(bool);
-      let bind_event_handler:
-        Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) => unit;
-      let bind_event_handler_all: unit => bool;
-      let bind_event_handler_search: unit => unit;
-      let from_rule:
-        Language.RuleImage.t =>
-        Js_of_ocaml.Js.t({
-          .
-          handler: Js_of_ocaml.Js.readonly_prop(unit => unit),
-          id: Js_of_ocaml.Js.readonly_prop(string),
-          keywords: Js_of_ocaml.Js.readonly_prop(string),
-          section:
-            Js_of_ocaml.Js.readonly_prop(Js_of_ocaml.Js.optdef(string)),
-          title: Js_of_ocaml.Js.readonly_prop(string),
-        });
-      let set_data: unit => unit;
-    };
+  let focus_search: unit => unit;
+  let active_rule: unit => option(Language.Rule.t);
   let open_command_palette:
     (
       ~rule_set: Language.RuleImage.rule_set,
       ~pos: DerivationExercise.pos,
-      ~inject: Update.t => Ui_effect.t(unit)
+      ~inject: Update.t => Ui_effect.t(unit),
+      ~inject_global: Globals.Action.t => Ui_effect.t(unit)
     ) =>
     unit;
 };

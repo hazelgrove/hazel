@@ -410,7 +410,7 @@
   position: relative;
 }
 
-#page>.context-inspector {
+#page-layout>.context-inspector {
   position: absolute;
   z-index: var(--context-inspector-z);
   bottom: 2em;
