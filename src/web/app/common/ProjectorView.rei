@@ -73,6 +73,8 @@ let mk_view:
     list(Util.Id.t)
   ) =>
   Haz3lcore.ProjectorBase.View.t;
+let projector_clss:
+  (~view_error: bool=?, ~id: Util.Id.t, Model.status) => list(string);
 let split_views:
   (
     Haz3lcore.Action.t => Ui_effect.t(unit),
