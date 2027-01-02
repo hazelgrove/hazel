@@ -96,28 +96,40 @@ let weaves_the_program = (~woven, ~editor) =>
 let parses_the_program = (~term, ~editor) =>
   same_term(read(segment(editor)), term);
 
+/* Added grout is invisible only outside strings, labels and comments. */
+let next_quote = (quote, c) =>
+  switch (quote) {
+  | Some(q) => String.equal(q, c) ? None : quote
+  | None => Token.is_string_or_comment_delim(c) ? Some(c) : None
+  };
+
 /* The editor's reader keeps every character of the text, a tab as a space and
    each kind of line end as `\n`, and adds only holes. */
-let editor_keeps_the_text = (~text, ~editor) => {
+let keeps_characters = (text, printed) => {
   let is_hole = c =>
     Token.is_implicit_hole_marker(c) || Token.is_concave_hole_marker(c);
-  let rec keeps = (written, printed) =>
+  let rec keeps = (quote, written, printed) =>
     switch (written, printed) {
     | ([w, ...written], [p, ...printed])
         when
           String.equal(w, p)
           || String.equal(w, "\t")
           && String.equal(p, Token.space) =>
-      keeps(written, printed)
-    | (_, [p, ...printed]) when is_hole(p) => keeps(written, printed)
+      keeps(next_quote(quote, w), written, printed)
+    | (_, [p, ...printed]) when Option.is_none(quote) && is_hole(p) =>
+      keeps(quote, written, printed)
     | ([], []) => true
     | _ => false
     };
   keeps(
+    None,
     Token.to_list(Util.StringUtil.unix_linebreaks(text)),
-    Token.to_list(MarkerParse.to_text(editor)),
+    Token.to_list(printed),
   );
 };
+
+let editor_keeps_the_text = (~text, ~editor) =>
+  keeps_characters(text, MarkerParse.to_text(editor));
 
 /* THE EXCEPTIONS, each to one property, and only at the places it names. */
 
@@ -145,8 +157,9 @@ let hole_after_a_type_or_in_braces = (text: string): bool => {
 };
 
 /* `parses_the_program`, at a `^^fold(...)` that is an entry of a sum, a label
-   after a `.` or beside a `⧖`: the projector makes another term of a bare name
-   there, and the grammar drops the trigger. FastParse puts it back. */
+   after `.`, `..` or the `>.` of `F@<A>.`, or beside a `⧖`: the projector
+   makes another term of a bare name there, and the grammar drops the trigger.
+   FastParse puts it back. The comparison `>.` is let through as well. */
 let folded_entry_or_label = (text: string): bool => {
   /* What follows the trigger's parentheses, and those of its arguments */
   let rec after = (depth, tokens) =>
@@ -167,8 +180,11 @@ let folded_entry_or_label = (text: string): bool => {
     };
   let rec go = (before, tokens) =>
     switch (tokens) {
-    | [token, ...rest] when Token.is_projector_invoke(token) =>
-      List.mem([".", "+", "⧖"], before, ~equal=String.equal)
+    | [token, ...rest]
+        when
+          Token.is_projector_invoke(token)
+          && !Triggers.is_refractor_trigger(token) =>
+      List.mem([".", "..", ">.", "+", "⧖"], before, ~equal=String.equal)
       || (
         switch (after(0, rest)) {
         | ["+" | "⧖", ..._] => true
@@ -184,14 +200,8 @@ let folded_entry_or_label = (text: string): bool => {
 
 /* `editor_keeps_the_text`, where the last quote is not closed, as in `"a\"b"`:
    the editor closes a quote as it is typed. */
-let quote_left_open = (text: string): bool =>
-  List.fold(Token.to_list(text), ~init=None, ~f=(quote, c) =>
-    switch (quote) {
-    | Some(q) => String.equal(q, c) ? None : quote
-    | None => Token.is_string_or_comment_delim(c) ? Some(c) : None
-    }
-  )
-  |> Option.is_some;
+let open_quote = text =>
+  List.fold(Token.to_list(text), ~init=None, ~f=next_quote);
 
 /* `parses_the_program` and `editor_keeps_the_text`, at a `^^probe(...)` around
    an infix operator that no parentheses hold together. KNOWN FAILURE, on dev too:
@@ -241,14 +251,311 @@ let probed_type_binder = (text: string): bool => {
   go(false, tokens_of(text));
 };
 
-let exceptions = [
-  ("parses_the_program", hole_after_a_type_or_in_braces),
-  ("parses_the_program", folded_entry_or_label),
-  ("parses_the_program", probe_around_an_operator),
-  ("editor_keeps_the_text", probe_around_an_operator),
-  ("editor_keeps_the_text", probed_type_binder),
-  ("editor_keeps_the_text", quote_left_open),
-];
+/* MakeTerm.split_items records the separators after the brace ID.
+   A grout separator split one member into two. Rejoin just that run,
+   using its separator ID to mark the member for the word comparison. */
+let rejoin = (grout, ids, items, ~hole) => {
+  let rec go = (separators, items) =>
+    switch (separators, items) {
+    | ([id, ...rest], [_, _, ...tail]) when Id.Set.mem(grout, id) =>
+      go(rest, [IdTagged.mk_internal([id], hole), ...tail])
+    | ([_, ...rest], [item, ...tail]) => [item, ...go(rest, tail)]
+    /* No separator or no following item, so nothing can split here. */
+    | _ => items
+    };
+  go(List.drop(ids, 1), items);
+};
+
+let rejoin_members = (grout, typed) =>
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) =>
+        switch (e.term) {
+        | Module(items) =>
+          let items =
+            rejoin(grout, e.annotation.ids, items, ~hole=EmptyHole: Mod.term);
+          continue({
+            ...e,
+            term: Module(items),
+          });
+        /* Only a module has expression-level member separators. */
+        | _ => continue(e)
+        },
+    ~f_typ=
+      (continue, t) =>
+        switch (t.term) {
+        | Sig(Open(items)) =>
+          let items =
+            rejoin(grout, t.annotation.ids, items, ~hole=EmptyHole: Sig.term);
+          continue({
+            ...t,
+            term: Sig(Open(items)),
+          });
+        /* Only open signatures come from source member lists. */
+        | _ => continue(t)
+        },
+    typed,
+  );
+
+/* The grammar drops projectors and has no nullary-ap flag, but retains
+   ordinary parentheses in all three sorts that can have projectors. */
+let parser_form = {
+  let rec f_pat = (continue, p: Pat.t): Pat.t =>
+    switch (p.term) {
+    | Projector(_, x) => f_pat(continue, x)
+    /* Only projector wrappers disappear. */
+    | _ => continue(p)
+    };
+  let rec f_typ = (continue, t: Typ.t): Typ.t =>
+    switch (t.term) {
+    | Projector(_, x) => f_typ(continue, x)
+    /* Only projector wrappers disappear. */
+    | _ => continue(t)
+    };
+  let strip_nullary_ap = (ann: IdTagged.IdTag.t) =>
+    Id.is_nullary_ap_flag(ann.ids)
+      ? {
+        ...ann,
+        ids: [],
+      }
+      : ann;
+  any =>
+    Any.map_term(~f_exp=ReadBack.unfold_exp, ~f_pat, ~f_typ, any)
+    |> Grammar.map_any_annotation(strip_nullary_ap);
+};
+
+/* A pattern ending in an unparenthesized ascription can absorb a following
+   `⧖` piece into its type. `::` binds tighter than `⧖`, so `a :: x : A ⧖ B`
+   wraps the ascription in Cons inside the multihole. */
+let rec pat_ends_with_asc = (p: Pat.t) =>
+  switch (p.term) {
+  | Asc(_) => true
+  | Cons(_, r) => pat_ends_with_asc(r)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_, _)
+  | Qualified(_, _)
+  | Var(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Parens(_)
+  | Projector(_, _)
+  | Ap(_, _)
+  | TypeParams(_, _) => false
+  };
+
+/* A hole can also move across an ascription in a pattern. Compare
+   every other member and the rest of the program structurally. */
+let same_beside_hole = (seg, term, typed) => {
+  let grout =
+    Segment.holes(seg)
+    |> List.filter_map(~f=(g: Grout.t) =>
+         switch (g.shape) {
+         | Concave => Some(g.id)
+         | Convex => None
+         }
+       )
+    |> Id.Set.of_list;
+  let same =
+    ReadBack.same_outside_excused(
+      ~form=parser_form,
+      ~excused_pat=
+        p =>
+          switch (p.term) {
+          | MultiHole(pieces) =>
+            /* Only an ascription with a following piece can take that
+               piece into its type. Other holes still compare in full. */
+            Option.exists(List.drop_last(pieces), ~f=before =>
+              List.exists(before, ~f=piece =>
+                switch (piece) {
+                | Pat(p) => pat_ends_with_asc(p)
+                /* Only a pattern ascription can move this boundary. */
+                | _ => false
+                }
+              )
+            )
+          /* Other patterns have no sequence of pieces to regroup. */
+          | _ => false
+          },
+      ~excused_mod=m => Id.Set.mem(grout, Mod.rep_id(m)),
+      ~excused_sig=s => Id.Set.mem(grout, Sig.rep_id(s)),
+    );
+  same(rejoin_members(grout, typed), term) || same(term, typed);
+};
+
+/* Menhir gives each node one id, losing an optional leading plus on
+   a sum. Print both with one id, keeping the tokens recorded on holes. */
+let words = e =>
+  Grammar.map_exp_annotation(
+    (a: IdTagged.IdTag.t) =>
+      {
+        ...IdTagged.IdTag.fresh(),
+        /* Let the printer choose whether a label needs quotes in its
+           position. A label literal such as `()` must keep them. */
+        lexeme: Option.filter(a.lexeme, ~f=t => !Token.is_quoted_label(t)),
+      },
+    e,
+  )
+  |> ReadBack.exp_to_segment
+  |> Printer.of_segment(~holes="?", ~concave_holes=" ⧖ ", ~refractors=[])
+  |> ReadBack.whole_symbols
+  |> List.filter(~f=t =>
+       !Token.is_projector_invoke(t)
+       /* The lexer returns a unit as one token. Only grouping parentheses
+          and the placement of holes may differ. */
+       && !List.mem(["(", ")", "?", "¿"], t, ~equal=String.equal)
+     )
+  /* Menhir drops the spelling of numbers (007 becomes 7). */
+  |> List.map(~f=t =>
+       Token.is_int(t)
+         ? Util.Bigint.(to_string(of_string(t)))
+         : Token.is_float(t) ? Float.(to_string(of_string(t))) : t
+     );
+
+/* At the hole alone, the editor can start a new item or keep a sum's
+   leading plus that the grammar took for part of the hole. */
+let rec same_words = (parsed, edited) =>
+  switch (parsed, edited) {
+  | ([], []) => true
+  | (["⧖", ...xs], [";" | "⧖", ...ys]) =>
+    same_words(xs, ys)
+    || (
+      switch (ys) {
+      | ["+", ...ys] => same_words(xs, ys)
+      /* Only the leading plus may belong to the hole. Any other
+         token must match in the ordinary comparison above. */
+      | _ => false
+      }
+    )
+  | ([x, ...xs], [y, ...ys]) => String.equal(x, y) && same_words(xs, ys)
+  /* With just one list exhausted, a word would be lost or added. */
+  | _ => false
+  };
+
+/* A trigger has its own pair of parentheses. Match just that pair,
+   keeping parentheses in its argument and in neighbouring expressions. */
+let probe_parts = (~mode, text) => {
+  /* A trigger separates tokens even without a gap, as in in^^probe(x).
+     Preserve that boundary when reparsing, but never invent spaces
+     when comparing the characters the editor kept. */
+  let (grouped, replacement) =
+    switch (mode) {
+    | `Grouped => (true, "^^fold")
+    | `Bare => (false, Token.space)
+    | `Characters => (false, "")
+    };
+  /* A gap leaves a written call in the editor, with its own parentheses. */
+  let invokes = ((at, t), left) =>
+    at + String.length(t) == left && Triggers.is_refractor_trigger(t);
+  let rec scan = (stack, probes, omit, tokens) =>
+    switch (tokens) {
+    /* The lexer gives ^^probe() and ^^probe_table() a single () token.
+       Their empty argument expands to a pinned hole and prints as ¿,
+       unlike the unit argument in ^^probe(()). */
+    | [(_, t) as trigger, (left, "()") as empty, ...rest]
+        when Poly.equal(mode, `Characters) && invokes(trigger, left) =>
+      scan(stack, [t, ...probes], [empty, trigger, ...omit], rest)
+    | [(_, t) as trigger, (at, "(") as left, ...rest]
+        when invokes(trigger, at) =>
+      let omit = grouped ? [trigger, ...omit] : [left, trigger, ...omit];
+      scan([true, ...stack], [t, ...probes], omit, rest);
+    | [(_, "("), ...rest] => scan([false, ...stack], probes, omit, rest)
+    | [(_, ")") as right, ...rest] =>
+      switch (stack) {
+      | [probe, ...stack] =>
+        scan(
+          stack,
+          probes,
+          probe && !grouped ? [right, ...omit] : omit,
+          rest,
+        )
+      | [] => scan([], probes, omit, rest)
+      }
+    | [_, ...rest] => scan(stack, probes, omit, rest)
+    | [] => (probes, omit)
+    };
+  let (probes, omit) = scan([], [], [], EditingPrelude.tokens_at(text));
+  let bare =
+    List.fold(omit, ~init=text, ~f=(s, (at, token)) =>
+      String.prefix(s, at)
+      ++ replacement
+      ++ String.drop_prefix(s, at + String.length(token))
+    );
+  (probes, bare);
+};
+
+/* A fold groups the operand as Menhir does and same_term ignores its
+   wrapper, leaving ordinary parentheses visible. Typing expands the
+   probe before its neighbours arrive, so check that reading bare. */
+let only_probe_grouping = (text, typed, ~agrees) => {
+  let reread = mode => editor_zipper(snd(probe_parts(~mode, text)));
+  Option.exists(reread(`Bare), ~f=z => same_term(typed, read(segment(z))))
+  && Option.exists(reread(`Grouped), ~f=agrees);
+};
+
+/* The grammar sees a bare token even for a malformed label such as
+   x.^^fold(1). Reread just those tokens without their projectors. */
+let same_with_bare_tokens = (editor, ~agrees) => {
+  let unfold_token = (p: Base.projector) => {
+    let body = Piece.unparenthesize(p.syntax);
+    switch (List.filter(body, ~f=p => !Piece.is_secondary(p))) {
+    | [Tile({ form: Tok(_), _ })] =>
+      /* Removing the wrapper must not join the token to a neighbour,
+         as in y.^^fold(a)in or in^^fold(y). */
+      [SpaceNormalize.space(), ...body] @ [SpaceNormalize.space()]
+    /* Dropping a compound operand's wrapper could change its grouping. */
+    | _ => Triggers.projector_to_invoke(p)
+    };
+  };
+  MarkerParse.to_text(~projector_to_segment=unfold_token, editor)
+  |> editor_zipper
+  |> Option.exists(~f=agrees);
+};
+
+let local_disagreement = (text, term, editor) => {
+  let seg = segment(editor);
+  let typed = read(seg);
+  /* Compare the words in the same reading as the tree. In x.^^fold(`a`)
+     the bare token is a projection label, but the fold's body on its
+     own is a literal and must keep its quotes. */
+  let keeps_words = e => same_words(words(term), words(e));
+  let at_hole = (seg, e) =>
+    hole_after_a_type_or_in_braces(text) && same_beside_hole(seg, term, e);
+  let agrees = z => {
+    let seg = segment(z);
+    let e = read(seg);
+    (same_term(term, e) || at_hole(seg, e)) && keeps_words(e);
+  };
+  let at_fold = z =>
+    folded_entry_or_label(text) && same_with_bare_tokens(z, ~agrees);
+  at_hole(seg, typed)
+  && keeps_words(typed)
+  || at_fold(editor)
+  || probe_around_an_operator(text)
+  && only_probe_grouping(text, typed, ~agrees=z => agrees(z) || at_fold(z));
+};
+
+/* Moving a probe can move its parentheses and its trigger. It must keep
+   the same triggers and the same words, including quoted contents. */
+let same_through_probe = (written, printed) => {
+  let (before, text) = probe_parts(~mode=`Characters, written);
+  let (after, output) = probe_parts(~mode=`Characters, printed);
+  List.equal(String.equal, before, after) && keeps_characters(text, output);
+};
+
+let local_text_change = (text, editor) => {
+  /* The editor can close a quote and move a probe in the same edit.
+     Close it before lexing so its contents stay a single token. */
+  let closed = text ++ Option.value(open_quote(text), ~default="");
+  let printed = MarkerParse.to_text(editor);
+  keeps_characters(closed, printed)
+  || (probe_around_an_operator(closed) || probed_type_binder(closed))
+  && same_through_probe(closed, printed);
+};
 
 type speed =
   | Loads
@@ -302,9 +609,14 @@ let outcome = (text: string): outcome => {
          holds ? None : Some(property)
        )
     |> List.partition_tf(~f=property =>
-         List.exists(exceptions, ~f=((excused, applies)) =>
-           String.equal(excused, property) && applies(text)
-         )
+         switch (property) {
+         | "parses_the_program" =>
+           Option.exists(term, ~f=term =>
+             local_disagreement(text, term, editor)
+           )
+         | "editor_keeps_the_text" => local_text_change(text, editor)
+         | _ => false
+         }
        );
   {
     speed:
@@ -408,7 +720,7 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
     (typ, "type t ( a , b ) =", "in 1"),
     (typ, "fun x : A (", ") -> 1"),
     (typ, "module M :", "= 1 in 2"),
-    (typ, "{ type t =", "}"),
+    (typ, "( 5 , { type t =", "} )"),
     (typ, "type s = { type t =", "} in 1"),
     (typ, "type t = [", "] in 1"),
     (typ_entries, "type t = (", ") in 1"),
@@ -1093,6 +1405,181 @@ let table = (~must_load, rows) =>
     )
   );
 
+let check_disagreement = (~allowed=false, text, changed) => {
+  let editor = Option.value_exn(editor_zipper(text));
+  let term = Option.value_exn(menhir_term(changed));
+  Alcotest.(check(bool))(
+    "the readings differ",
+    false,
+    parses_the_program(~term, ~editor),
+  );
+  Alcotest.(check(bool))(
+    changed,
+    allowed,
+    local_disagreement(text, term, editor),
+  );
+};
+
+let beside_hole =
+  Alcotest.test_case(
+    "a local disagreement cannot hide a changed neighbour",
+    `Quick,
+    () => {
+      let good = "fun x : A ⧖ B -> 1";
+      check_disagreement(~allowed=true, good, good);
+      List.iter(
+        [
+          ("fun () : A ⧖ B -> 1", "fun ? : A ⧖ B -> 1"),
+          ("fun () : A ⧖ B -> 1", "fun `()` : A ⧖ B -> 1"),
+          ("fun 1 : A ⧖ B -> 1", "fun `1` : A ⧖ B -> 1"),
+          ("fun x : A ⧖ () -> 1", "fun x : A ⧖ ? -> 1"),
+          ("x : {let x : A ⧖ ()}", "x : {let x : A ⧖ ?}"),
+        ],
+        ~f=((text, changed)) => {
+          check_disagreement(~allowed=true, text, text);
+          check_disagreement(text, changed);
+        },
+      );
+      Alcotest.(check(bool))(
+        "a moved probe preserves neighbouring literals",
+        false,
+        same_through_probe(
+          {|^^probe(x + 1) * "(a)"|},
+          {|^^probe(x + 1 * "a")|},
+        ),
+      );
+      List.iter(
+        [
+          "fun x : A ⧖ B -> (1)",
+          "fun x : A ⧖ B -> f()",
+          "fun a :: x : A ⧖ B -> 1",
+          "fun `()` : A ⧖ B -> x.`a`",
+          "fun x : A ⧖ B -> ^^fold(1)",
+          "fun x : A ⧖ B -> fun ^^fold(y) -> y",
+          "fun x : A ⧖ B -> 1 : ^^fold(A)",
+        ],
+        ~f=text =>
+        check_disagreement(~allowed=true, text, text)
+      );
+      check_disagreement(
+        "fun a :: x : A ⧖ B -> 1",
+        "fun b :: x : A ⧖ B -> 1",
+      );
+      check_disagreement(
+        "fun a :: x : A ⧖ B -> 1",
+        "fun a :: x : A ⧖ B -> 2",
+      );
+      let nested_cons = "fun x : A ⧖ B -> fun a :: y ⧖ () -> 1";
+      check_disagreement(~allowed=true, nested_cons, nested_cons);
+      check_disagreement(nested_cons, "fun x : A ⧖ B -> fun a :: y ⧖ ? -> 1");
+      let nested = "fun x : A ⧖ B -> fun y ⧖ () -> 1";
+      check_disagreement(~allowed=true, nested, nested);
+      check_disagreement(nested, "fun x : A ⧖ B -> fun y ⧖ ? -> 1");
+      check_disagreement("fun x : A ⧖ B -> (1)", good);
+      check_disagreement("fun x : A ⧖ B -> 1", "fun x : A ⧖ C -> 1");
+      check_disagreement("(5, {let x = 1 ⧖ 2})", "(6, {let x = 1 ⧖ 2})");
+      check_disagreement(
+        {|("a b", {let x = 1 ⧖ 2})|},
+        {|("ab", {let x = 1 ⧖ 2})|},
+      );
+      check_disagreement("fun x : A ⧖ B -> 1 + 2", "fun x : A ⧖ B -> 1 - 2");
+      check_disagreement(
+        "fun x : A ⧖ B -> 1 + 2 * 3",
+        "fun x : A ⧖ B -> (1 + 2) * 3",
+      );
+    },
+  );
+
+let probe_neighbours =
+  Alcotest.test_case(
+    "moving a probe keeps adjacent operands and grouping",
+    `Quick,
+    () => {
+      let grouped = "^^probe(x + 1) * (2)";
+      check_disagreement(~allowed=true, grouped, grouped);
+      List.iter(
+        ["", " "],
+        ~f=gap => {
+          let text = "let x = 1 in" ++ gap ++ "^^probe(x + 1) * 2";
+          check_disagreement(~allowed=true, text, text);
+          Alcotest.(check(list(string)))(text, [], outcome(text).broken);
+        },
+      );
+      List.iter(
+        [
+          "fun x : A ⧖ B -> ^^probe(x + 1) * 2",
+          "fun x : A ⧖ B -> x.^^fold(a)",
+          "(x.^^fold(a), ^^probe(x + 1) * 2)",
+          "fun x : A ⧖ B -> (x.^^fold(a), ^^probe(x + 1) * (2))",
+        ],
+        ~f=text =>
+        check_disagreement(~allowed=true, text, text)
+      );
+      check_disagreement(
+        "fun x : A ⧖ B -> (x.^^fold(a), ^^probe(x + 1) * (2))",
+        "fun x : A ⧖ B -> (x.^^fold(a), ^^probe(x + 1) * 2)",
+      );
+      check_disagreement(grouped, "^^probe(x + 1) * 2");
+      check_disagreement("1 + ^^probe(x + 1) * ()", "1 + ^^probe(x + 1) * ?");
+      check_disagreement("^^probe(x + 1) * ()", "^^probe(x + 1) * ?");
+      check_disagreement(
+        "^^probe(x + 1) * (2 + 3)",
+        "^^probe(x + 1) * 2 + 3",
+      );
+    },
+  );
+
+let probe_text =
+  Alcotest.test_case(
+    "moving a probe preserves its trigger, quotes and other parentheses",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          {|^^probe(x + 1) * "a|},
+          "^^probe(x + 1) * #a",
+          "^^probe(x + 1) * `a",
+          "^^probe(x + 1) * ^^probe()",
+          "^^probe(x + 1) * ^^probe_table()",
+        ],
+        ~f=text =>
+        Alcotest.(check(list(string)))(text, [], outcome(text).broken)
+      );
+      let open_string = {|^^probe(x + 1) * "a|};
+      Alcotest.(check(bool))(
+        "closing a quote preserves the literal",
+        false,
+        local_text_change(
+          open_string,
+          Option.value_exn(editor_zipper({|^^probe(x + 1) * "a¿"|})),
+        ),
+      );
+      let changed = (text, other) =>
+        Alcotest.(check(bool))(
+          other,
+          false,
+          same_through_probe(text, other),
+        );
+      changed("^^probe(x + 1) * (2 + 3)", "^^probe(x + 1) * 2 + 3");
+      changed({|^^probe(x + 1) * "a"|}, {|^^probe(x + 1 * "a¿")|});
+      changed("^^probe(x + 1) * 2", "^^statics(x + 1 * 2)");
+      let spaced = "^^probe(x + 1) * ^^probe (2)";
+      Alcotest.(check(bool))(
+        "the second call stays written when the first probe moves",
+        true,
+        local_text_change(spaced, Option.value_exn(editor_zipper(spaced))),
+      );
+      changed(spaced, "^^probe(x + 1 *  ^^probe(2))");
+      let empty = "^^probe(x + 1) * ^^probe()";
+      changed(empty, "^^probe(x + 1 * ^^probe(()))");
+      changed(empty, "^^probe(x + 1 * ^^statics(¿))");
+      changed(
+        "^^probe(x + 1) * ^^probe_table()",
+        "^^probe(x + 1 * ^^probe_table(()))",
+      );
+    },
+  );
+
 let tests = (
   "MenhirParser: reads as the editor or gives up",
   table(found, ~must_load=false)
@@ -1100,8 +1587,24 @@ let tests = (
   @ [
     Alcotest.test_case(
       "A module keeps its type before a stray unit", `Quick, () =>
-      List.iter(["x:{module M : Int ()}", "x:{module _ : Int ()}"], ~f=text =>
-        ignore(module_with_int_type(text))
+      List.iter(
+        ["x:{module M : Int ()}", "x:{module _ : Int ()}"],
+        ~f=text => {
+          ignore(module_with_int_type(text));
+          let z = Option.value_exn(editor_zipper(text));
+          /* The unit is a new operand, never a call on Int. Check the
+             mold as well as the annotation that survives recovery. */
+          let units =
+            EditingPrelude.find_tiles(
+              Tile.is_empty_tuple_shaped,
+              segment(z),
+            );
+          Alcotest.(check(list(testable(Sort.pp, Sort.equal))))(
+            text,
+            [Sort.Exp],
+            List.map(units, ~f=t => Tile.mold(t).out),
+          );
+        },
       )
     ),
     Alcotest.test_case(
@@ -1115,6 +1618,73 @@ let tests = (
         };
       },
     ),
+    beside_hole,
+    probe_neighbours,
+    Alcotest.test_case(
+      "folds preserve grouping in neighbouring operands",
+      `Quick,
+      () => {
+        let label = "(x.^^fold(a), 1 + 2 * 3)";
+        let entry = "type t = A + ^^fold(B) in 1 + 2 * 3";
+        check_disagreement(~allowed=true, label, label);
+        check_disagreement(~allowed=true, "x.^^fold(1)", "x.^^fold(1)");
+        check_disagreement("x.^^fold(`a`)", "x.^^fold(`b`)");
+        check_disagreement("x : A..^^fold(a)", "x : A..^^fold(b)");
+        check_disagreement("x : F@<A>.^^fold(a)", "x : F@<A>.^^fold(b)");
+        check_disagreement(~allowed=true, entry, entry);
+        List.iter(
+          [
+            "let x = y.^^fold(a)in x",
+            "x.^^fold(`a`)",
+            "x : A.^^fold(`a`)",
+            "x : A..^^fold(a)",
+            "x : A..^^fold(`a`)",
+            "x : F@<A>.^^fold(a)",
+            "x@<A>.^^fold(`a`)",
+            "^^probe(x + 1) * x.^^fold(`a`)",
+            "let x = y.^^fold(a) in x",
+            "type t = A + ^^fold(B)in 1",
+            "let x = 1 in^^fold(y) + z.^^fold(a)",
+            "let x = y.^^fold(a)in^^probe(x + 1) * 2",
+          ],
+          ~f=text => {
+            check_disagreement(~allowed=true, text, text);
+            Alcotest.(check(list(string)))(text, [], outcome(text).broken);
+          },
+        );
+        check_disagreement(label, "(x.^^fold(a), (1 + 2) * 3)");
+        check_disagreement(entry, "type t = A + ^^fold(B) in (1 + 2) * 3");
+        check_disagreement("(x.^^fold(a), ^^fold(1 + 2) * 3)", label);
+      },
+    ),
+    Alcotest.test_case(
+      "a hole preserves other module and signature members",
+      `Quick,
+      () => {
+        check_disagreement(
+          "(5, {let x = 1 ⧖ 2; let y = ()})",
+          "(5, {let x = 1 ⧖ 2; let y = ?})",
+        );
+        check_disagreement(
+          "{let x = 1 ⧖ 2; let y = 1 + 2 * 3}",
+          "{let x = 1 ⧖ 2; let y = (1 + 2) * 3}",
+        );
+        check_disagreement(
+          "{let x = 1 ⧖ 2; let y = (3)}",
+          "{let x = 1 ⧖ 2; let y = 3}",
+        );
+        check_disagreement(
+          "x : {let x : A ⧖ B; let y : (Int)}",
+          "x : {let x : A ⧖ B; let y : Int}",
+        );
+        let split = "x : {let x : A ⧖ B; let y : ()}";
+        check_disagreement(~allowed=true, split, split);
+        check_disagreement(split, "x : {let x : A ⧖ B; let y : ?}");
+        let nullary = "(f(), x : {let x : A ⧖ B})";
+        check_disagreement(~allowed=true, nullary, nullary);
+      },
+    ),
+    probe_text,
   ]
   @ random_texts,
 );
