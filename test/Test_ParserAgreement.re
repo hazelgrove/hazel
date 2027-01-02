@@ -64,7 +64,135 @@ let same_term: (Exp.t, Exp.t) => bool =
 
 let tokens_of = text => List.map(EditingPrelude.tokens_at(text), ~f=snd);
 
+/* Line and display column (0-based) of byte offset `offset` in unix-normalized `text`. */
+let point_at = (text: string, offset: int): Util.Point.t => {
+  let prefix = String.prefix(text, offset);
+  let lines = String.split(prefix, ~on='\n');
+  {
+    row: List.length(lines) - 1,
+    col: Token.columns(List.last_exn(lines)),
+  };
+};
+
+let is_known_trigger = (token: string): bool =>
+  Option.bind(
+    Token.of_projector_invoke_base(token),
+    ~f=ProjectorKind.of_name_opt,
+  )
+  |> Option.is_some;
+
+/* Non-trigger, non-implicit-hole tokens of `text` with their direct
+   character positions. All trigger wrappers (both kept and dropped) are
+   stripped, leaving the tokens that stand in the loaded zipper. */
+let source_tokens = (text: string): list((Util.Point.t, string)) => {
+  let text = Util.StringUtil.unix_linebreaks(text);
+  let rec go = (stack, tokens) =>
+    switch (tokens) {
+    | [(off, token), (paren_off, "("), ...rest]
+        when
+          is_known_trigger(token) && paren_off == off + String.length(token) =>
+      go([true, ...stack], rest)
+    | [(off, token), (paren_off, "()"), ...rest]
+        when
+          is_known_trigger(token) && paren_off == off + String.length(token) =>
+      go(stack, rest)
+    | [(off, "("), ...rest] => [
+        (point_at(text, off), "("),
+        ...go([false, ...stack], rest),
+      ]
+    | [(off, ")"), ...rest] =>
+      switch (stack) {
+      | [true, ...stack] => go(stack, rest)
+      | [false, ...stack] => [
+          (point_at(text, off), ")"),
+          ...go(stack, rest),
+        ]
+      | [] => [(point_at(text, off), ")"), ...go([], rest)]
+      }
+    | [(_, token), ...rest]
+        when
+          Token.is_implicit_hole_marker(token)
+          || Token.is_concave_hole_marker(token) =>
+      go(stack, rest)
+    | [(off, token), ...rest] => [
+        (point_at(text, off), token),
+        ...go(stack, rest),
+      ]
+    | [] => []
+    };
+  go([], EditingPrelude.tokens_at(text));
+};
+
+/* Reported (origin, token) for every tile shard in `seg`, skipping only
+   editor-added grouping parentheses that were unwrapped for measurement. */
+let rec reported_tokens =
+        (measured: Measured.t, seg: Segment.t)
+        : option(list((Util.Point.t, string))) => {
+  open Util.OptUtil.Syntax;
+  let piece = (p: Piece.t) =>
+    switch (p) {
+    | Secondary(_)
+    | Grout(_) => Some([])
+    | Projector(pr) =>
+      reported_tokens(measured, Piece.unparenthesize(pr.syntax))
+    | Tile(t) =>
+      switch (Id.Map.find(measured.tiles, t.id)) {
+      | None =>
+        switch (t.form, t.children) {
+        | (Form.Compound(Parens), [child]) =>
+          reported_tokens(measured, child)
+        /* Only editor-added grouping parentheses may be absent from
+           measured.tiles; any other form or arity is a lost real tile. */
+        | _ => None
+        }
+      | Some(shards) =>
+        let shard_point = i =>
+          List.Assoc.find(shards, i, ~equal=Int.equal)
+          |> Option.map(~f=(m: Measured.measurement) => m.origin);
+        Util.Aba.mk(t.shards, t.children)
+        |> Util.Aba.fold_left(
+             i => {
+               let+ pt = shard_point(i);
+               [(pt, Tile.token(t, i))];
+             },
+             (acc, child, i) => {
+               let* acc = acc;
+               let* child_toks = reported_tokens(measured, child);
+               let+ pt = shard_point(i);
+               acc @ child_toks @ [(pt, Tile.token(t, i))];
+             },
+           );
+      }
+    };
+  let+ parts = List.map(seg, ~f=piece) |> Option.all;
+  List.concat(parts);
+};
+
+let rec token_positions_match = (reported, expected) =>
+  switch (reported, expected) {
+  | ([], []) => true
+  | ([(rp, rt), ...rs], [(ep, et), ...es])
+      when Util.Point.equals(rp, ep) && String.equal(rt, et) =>
+    token_positions_match(rs, es)
+  | ([(rp, rt), ...rs], [(ep, et1), (_, et2), ...es])
+      when Util.Point.equals(rp, ep) && String.equal(rt, et1 ++ et2) =>
+    token_positions_match(rs, es)
+  | ([], [_, ..._])
+  | ([_, ..._], [])
+  | ([_, ..._], [_, ..._]) => false
+  };
+
 /* THE PROPERTIES */
+
+/* The position reported for every term's tokens equals their place in the
+   source text, whatever marks stand around them. */
+let positions_match_source = (~dropped, ~text, ~loaded) => {
+  let measured = PersistentZipper.source_positions(~dropped, text, loaded);
+  switch (reported_tokens(measured, segment(loaded))) {
+  | Some(reported) => token_positions_match(reported, source_tokens(text))
+  | None => false
+  };
+};
 
 /* What loads is the program that the editor makes of the text. */
 let loads_the_program = (~loaded, ~editor) =>
@@ -194,19 +322,7 @@ let quote_left_open = (text: string): bool =>
   )
   |> Option.is_some;
 
-/* Only one manual pin fits on a root. When the entire operand is
-   another invocation, the outer pin wins (closing order). */
-let shares_root = tokens =>
-  switch (tokens) {
-  | [token, "(", ...rest]
-      when Option.is_some(Triggers.refractor_of_invoke_token(token)) =>
-    Option.equal(String.equal, List.hd(after_group(1, rest)), Some(")"))
-  | []
-  | [_, ..._] => false
-  };
-
-/* Typing can merge coincident pins or extend a probed operator or
-   the final branch of an if.
+/* Typing can extend a probed operator or the final branch of an if.
    Its printed text then differs from the source. Loading sees the entire
    expression and can keep the target grouped. */
 let probe_can_change = (text: string): bool => {
@@ -224,11 +340,41 @@ let probe_can_change = (text: string): bool => {
     switch (tokens) {
     | [token, "(", ...rest]
         when Option.is_some(Triggers.refractor_of_invoke_token(token)) =>
-      shares_root(rest) || can_extend(1, rest) || go(rest)
+      can_extend(1, rest) || go(rest)
     | [_, ...rest] => go(rest)
     | [] => false
     };
   go(tokens_of(text));
+};
+
+/* `editor_keeps_the_text`, when a refractor trigger has whitespace or a
+   comment right inside its parens: printing a pin moves edge gaps outside. */
+let probe_has_edge_gap = (text: string): bool => {
+  let rec closes_with_gap = (depth, prev_end, tokens) =>
+    switch (tokens) {
+    | [(off, ")"), ..._] when depth == 1 => off > prev_end
+    | [(off, ")"), ...rest] => closes_with_gap(depth - 1, off + 1, rest)
+    | [(off, "("), ...rest] => closes_with_gap(depth + 1, off + 1, rest)
+    | [(off, tok), ...rest] =>
+      closes_with_gap(depth, off + String.length(tok), rest)
+    | [] => false
+    };
+  let rec go = tokens =>
+    switch (tokens) {
+    | [(_, token), (open_off, "("), (next_off, next_tok), ...rest]
+        when Option.is_some(Triggers.refractor_of_invoke_token(token)) =>
+      next_off > open_off
+      + 1
+      || closes_with_gap(
+           1,
+           next_off + String.length(next_tok),
+           [(next_off, next_tok), ...rest],
+         )
+      || go([(next_off, next_tok), ...rest])
+    | [_, ...rest] => go(rest)
+    | [] => false
+    };
+  go(EditingPrelude.tokens_at(Util.StringUtil.unix_linebreaks(text)));
 };
 
 /* `editor_keeps_the_text`, at a `^^probe(...)` between a `poly`, `rec` or `abs`
@@ -255,6 +401,7 @@ let exceptions = [
   ("parses_the_program", folded_entry_or_label),
   ("parses_the_program", probe_can_change),
   ("editor_keeps_the_text", probe_can_change),
+  ("editor_keeps_the_text", probe_has_edge_gap),
   ("editor_keeps_the_text", probed_type_binder),
   ("editor_keeps_the_text", quote_left_open),
 ];
@@ -268,50 +415,45 @@ type speed =
 
 /* Compare the tokens inside every trigger, including nested ones.
    Grouping parentheses do not count, but a trigger's closing edge does.
-   Spaces can move outside the trigger when the editor prints a pin. */
-let probe_coverage = (~source=false, text) => {
-  let rec skip_shared = (stack, tokens) =>
+   Triggers in `dropped` (recorded by FastParse's collecting weave) are
+   skipped so no second rule has to guess which nested pins survive. */
+let probe_coverage = (~dropped=Int.Set.empty, text) => {
+  let rec go = (i, stack, tokens) =>
     switch (tokens) {
     | [token, "(", ...rest]
-        when
-          Option.is_some(Triggers.refractor_of_invoke_token(token))
-          && Option.equal(
-               String.equal,
-               List.hd(after_group(1, rest)),
-               Some(")"),
-             ) =>
-      skip_shared([false, ...stack], rest)
-    | _ => go(stack, tokens)
-    }
-  and go = (stack, tokens) =>
-    switch (tokens) {
-    | [token, "(", ...rest]
-        when Option.is_some(Triggers.refractor_of_invoke_token(token)) => [
-        token,
-        ...source
-             ? skip_shared([true, ...stack], rest)
-             : go([true, ...stack], rest),
-      ]
-    | ["(", ...rest] => go([false, ...stack], rest)
+        when Option.is_some(Triggers.refractor_of_invoke_token(token)) =>
+      if (Set.mem(dropped, i)) {
+        go(i + 2, [false, ...stack], rest);
+      } else {
+        [token, ...go(i + 2, [true, ...stack], rest)];
+      }
+    | [token, "()", ...rest]
+        when Option.is_some(Triggers.refractor_of_invoke_token(token)) =>
+      if (Set.mem(dropped, i)) {
+        go(i + 2, stack, rest);
+      } else {
+        [token, ")", ...go(i + 2, stack, rest)];
+      }
+    | ["(", ...rest] => go(i + 1, [false, ...stack], rest)
     | [")", ...rest] =>
       switch (stack) {
-      | [true, ...stack] => [")", ...go(stack, rest)]
-      | [false, ...stack] => go(stack, rest)
+      | [true, ...stack] => [")", ...go(i + 1, stack, rest)]
+      | [false, ...stack] => go(i + 1, stack, rest)
       | [] => tokens
       }
     | [token, ...rest] when Token.is_implicit_hole_marker(token) =>
-      go(stack, rest)
-    | [token, ...rest] => [token, ...go(stack, rest)]
+      go(i + 1, stack, rest)
+    | [token, ...rest] => [token, ...go(i + 1, stack, rest)]
     | [] => []
     };
-  go([], tokens_of(text));
+  go(0, [], tokens_of(text));
 };
 
 /* Every saved trigger must cover the same tokens, even if typing also agrees. */
-let keeps_probes = (text, loaded) =>
+let keeps_probes = (~dropped=Int.Set.empty, text, loaded) =>
   List.equal(
     String.equal,
-    probe_coverage(~source=true, text),
+    probe_coverage(~dropped, text),
     probe_coverage(MarkerParse.to_text(loaded)),
   );
 
@@ -343,44 +485,68 @@ let outcome = (text: string): outcome => {
      source and grammar independently below. */
   let probed =
     List.exists(tokens_of(text), ~f=Triggers.is_refractor_trigger);
-  let moved = !kept && probe_can_change(text);
+  let has_dropped =
+    switch (fast) {
+    | Ok({ dropped_refractors, _ }) => !Set.is_empty(dropped_refractors)
+    | Error(_) => false
+    };
+  let moved =
+    !kept
+    && (has_dropped || probe_can_change(text) || probe_has_edge_gap(text));
   let editor =
     switch (fast) {
-    | Ok((_, loaded)) when moved =>
+    | Ok({ zipper: loaded, _ }) when moved =>
       editor_zipper(MarkerParse.to_text(loaded)) |> Option.value_exn
     | Ok(_)
     | Error(_) => typed
     };
   let on_loading = holds =>
-    Option.for_all(Result.ok(fast), ~f=((woven, loaded)) =>
-      holds(woven, loaded)
+    Option.for_all(Result.ok(fast), ~f=(loaded: PersistentZipper.loaded) =>
+      holds(loaded)
     );
   let (excused, broken) =
     [
       ("editor_keeps_the_text", kept),
       (
         "keeps_probes",
-        !probed || on_loading((_, loaded) => keeps_probes(text, loaded)),
+        !probed
+        || on_loading(({ zipper: loaded, dropped_refractors, _ }) =>
+             keeps_probes(~dropped=dropped_refractors, text, loaded)
+           ),
       ),
       (
         "groups_probes",
         !probed
         || Option.for_all(term, ~f=t =>
-             on_loading((_, loaded) => groups_probes(text, t, loaded))
+             on_loading(({ zipper: loaded, _ }) =>
+               groups_probes(text, t, loaded)
+             )
            ),
       ),
       (
+        "positions_match_source",
+        on_loading(({ zipper: loaded, dropped_refractors, _ }) =>
+          positions_match_source(~dropped=dropped_refractors, ~text, ~loaded)
+        ),
+      ),
+      (
         "loads_the_program",
-        on_loading((_, loaded) => loads_the_program(~loaded, ~editor)),
+        on_loading(({ zipper: loaded, _ }) =>
+          loads_the_program(~loaded, ~editor)
+        ),
       ),
       (
         "loads_the_text",
-        on_loading((_, loaded) => loads_the_text(~loaded, ~editor)),
+        on_loading(({ zipper: loaded, _ }) =>
+          loads_the_text(~loaded, ~editor)
+        ),
       ),
       (
         "weaves_the_program",
         Option.is_none(term)
-        || on_loading((woven, _) => weaves_the_program(~woven, ~editor)),
+        || on_loading(({ segment: woven, _ }) =>
+             weaves_the_program(~woven, ~editor)
+           ),
       ),
       (
         "parses_the_program",
@@ -393,9 +559,11 @@ let outcome = (text: string): outcome => {
          holds ? None : Some(property)
        )
     |> List.partition_tf(~f=property =>
-         List.exists(exceptions, ~f=((excused, applies)) =>
-           String.equal(excused, property) && applies(text)
-         )
+         String.equal(property, "editor_keeps_the_text")
+         && has_dropped
+         || List.exists(exceptions, ~f=((excused, applies)) =>
+              String.equal(excused, property) && applies(text)
+            )
        );
   {
     speed:
@@ -561,24 +729,53 @@ let gen_marked_chain: QCheck.Gen.t(list(string)) = {
   };
 };
 
-/* Give an extendible operand a right neighbour. The two triggers may
-   share a root, and a sum annotation can precede the calculation. */
+/* Random programs with random nested marks (including renderer options),
+   written parentheses, tuples, applications and extendible operands. */
 let gen_probed_expression = {
   open QCheck.Gen;
+  let mark =
+    oneof_list(["^^probe", "^^statics", "^^probe_table", "^^probe_card"]);
+  let pad =
+    oneof_weighted([(4, pure("")), (1, pure(" ")), (1, pure("\n  "))]);
+  let wrap = (n, body) => {
+    let rec go = (k, acc) =>
+      if (k <= 0) {
+        pure(acc);
+      } else {
+        let* m = mark;
+        let* l = pad;
+        let* r = pad;
+        go(k - 1, m ++ "(" ++ l ++ acc ++ r ++ ")");
+      };
+    go(n, body);
+  };
   let* x = oneof_list(["1", "x", "f()"]);
+  let* inner_depth =
+    oneof_weighted([(2, pure(0)), (2, pure(1)), (1, pure(2))]);
+  let* sub = wrap(inner_depth, x);
   let* operand =
-    oneof_list([x, x ++ "+2", "if true then " ++ x ++ " else 2"]);
-  let probe = "^^probe(" ++ operand ++ ")";
-  let* marked =
     oneof_list([
-      probe,
-      "^^statics(" ++ probe ++ ")",
-      "^^probe(" ++ probe ++ ")",
+      sub,
+      "(" ++ sub ++ ")",
+      "(" ++ sub ++ ", y)",
+      sub ++ " + 2",
+      sub ++ " * 3",
+      "(" ++ sub ++ " + 2)",
+      "if true then " ++ sub ++ " else 2",
+      sub ++ "(y)",
     ]);
+  let* outer_depth =
+    oneof_weighted([(1, pure(1)), (3, pure(2)), (2, pure(3))]);
+  let* marked = wrap(outer_depth, operand);
   let* prefix =
-    oneof_list([[], ["let f : ^^statics(+ A + B) -> Int = ? in"]]);
-  let+ op = oneof_list(["+", "*", "-"]);
-  prefix @ [marked, op, "3"];
+    oneof_list([
+      [],
+      ["let f : ^^statics(+ A + B) -> Int = ? in"],
+      ["^^probe(x+2)*y;"],
+    ]);
+  let* suffix =
+    oneof_list([["+", "3"], ["*", "3"], ["-", "3"], [";", "z"]]);
+  pure(prefix @ [marked] @ suffix);
 };
 
 /* Empty brackets mostly stay `[]`: with a gap in them Menhir gives up. */
@@ -985,6 +1182,21 @@ let agree = [
       "^^statics(^^probe(1+2)) * 3",
       "^^probe(1+2)*^^probe(3+4)",
       "(^^probe(1 + 2) * 3, (1 + 2) * 3, ^^probe(fun x -> x)(1))",
+    ],
+  ),
+  (
+    "dropped nested triggers before subterm triggers, written parens, tuples and empty triggers",
+    [
+      "^^probe(^^probe(^^probe(x) + 1))",
+      "^^probe(^^probe_table(^^probe(x) + 1))",
+      "^^probe(^^probe((x)))",
+      "^^statics(^^probe((x, y)))",
+      "let a : ^^probe(^^statics((Int, Int))) = x in a",
+      "let ^^probe(^^statics((a, b))) = x in a + b",
+      "^^statics(^^probe()); x",
+      "^^statics(^^probe( )); x",
+      "^^probe(); x",
+      "^^probe( ); x",
     ],
   ),
   (

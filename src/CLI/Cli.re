@@ -40,23 +40,10 @@ let format_hazel = (implicit_hole: string, width, path) =>
   | Some(output) => print_endline(output)
   };
 
-/* The file includes the text inside folds and the invocation delimiters
-   around projectors and probes. Measure that text for all CLI excerpts. */
-let source_positions = (source, zipper: Haz3lcore.Zipper.t) => {
-  open Haz3lcore;
-  let refractors = zipper.refractors.manuals;
-  let expanded =
-    Zipper.unselect_and_zip(~erase_buffer=true, zipper)
-    |> Printer.invocations(~refractors);
-  let segment =
-    List.is_empty(refractors)
-      ? expanded : FastParse.with_source_gaps(source, expanded);
-  Measured.of_segment(
-    segment,
-    ProjectorCore.Shape.Map.empty,
-    Util.Id.Map.empty,
+let parse_with_positions = (s: string) =>
+  Haz3lcore.(
+    PersistentZipper.parse_with_positions(~source="cli", ~root=Exp, s)
   );
-};
 
 let analyze_hazel =
     (show_warnings: bool, path: string)
@@ -66,15 +53,14 @@ let analyze_hazel =
       ] => {
   let program = read_input(path);
   /* Parse to zipper to preserve structure for measurement */
-  switch (parse_to_zipper(program)) {
+  switch (parse_with_positions(program)) {
   | None =>
     prerr_endline("Failed to parse program");
     `Error((false, "Parse error"));
-  | Some(zipper) =>
+  | Some((zipper, measured)) =>
     open Language;
     open Util;
     let term = Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term;
-    let measured = source_positions(program, zipper);
 
     /* Run static analysis */
     let (static_map, _) =
@@ -249,14 +235,13 @@ let test_hazel =
         | `Ok(unit)
       ] => {
   let program = read_input(path);
-  switch (parse_to_zipper(program)) {
+  switch (parse_with_positions(program)) {
   | None =>
     prerr_endline("Failed to parse program");
     `Error((false, "Parse error"));
-  | Some(zipper) =>
+  | Some((zipper, measured)) =>
     open Language;
     let term = Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term;
-    let measured = source_positions(program, zipper);
 
     /* Evaluate and get test results */
     let (_, test_results) = Run.evaluate_with_tests(term);

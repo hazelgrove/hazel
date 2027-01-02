@@ -5596,7 +5596,7 @@ let outer_pin_wins = (prefix, outer, inner) => {
   );
   switch (PersistentZipper.fast_load(~root=Exp, text)) {
   | Error(why) => fail(why)
-  | Ok((_, z)) => check_pin("loaded ", z)
+  | Ok({ zipper: z, _ }) => check_pin("loaded ", z)
   };
 };
 

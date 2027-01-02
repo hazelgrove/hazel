@@ -900,7 +900,7 @@ let fast_paste =
       )
     ) {
     | Error(why) => Error("parse bailed — " ++ why)
-    | Ok({ segment, refractors, targets }) =>
+    | Ok({ segment, refractors, dropped_refractors: _, targets }) =>
       switch (FastParse.as_typed(~place=Insert.place(z, ~root), segment)) {
       | None => Error("typed, it has other tokens")
       | Some(segment) =>

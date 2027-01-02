@@ -107,6 +107,12 @@ let slow_parse_note = (~source: string, ~why: string, text: string): string =>
   ++ " | head: "
   ++ HazelString.escaped(StringUtil.abbreviate(60, text));
 
+type loaded = {
+  segment: Segment.t,
+  zipper: Zipper.t,
+  dropped_refractors: Int.Set.t,
+};
+
 /* The segment before and the zipper after load-time molding. */
 let fast_load = (~root, text) =>
   FastParse.parsed_of_text(
@@ -116,7 +122,8 @@ let fast_load = (~root, text) =>
     ~root,
     text,
   )
-  |> Result.bind(~f=({ segment, refractors, _ }: FastParse.parsed) => {
+  |> Result.bind(
+       ~f=({ segment, refractors, dropped_refractors, _ }: FastParse.parsed) => {
        /* Caret starts at the top: unzip's default direction (Right) leaves
           the caret after the whole program, and the editor scrolls the caret
           into view on display — a freshly loaded slide would open at the
@@ -131,9 +138,36 @@ let fast_load = (~root, text) =>
          |> Zipper.remold_regrout(Left, ~root);
        /* MarkerParse puts the holes back when all the rest is molded. */
        Segment.keeps_holes(~before=segment, Zipper.zip(loaded))
-         ? Ok((segment, loaded))
+         ? Ok({
+             segment,
+             zipper: loaded,
+             dropped_refractors,
+           })
          : Error("loading would take away a written hole");
      });
+
+/* The file includes the text inside folds and the invocation delimiters
+   around projectors and probes. Measure that text for CLI excerpts and
+   position checks. */
+let source_positions =
+    (~dropped=Int.Set.empty, source: string, zipper: Zipper.t): Measured.t => {
+  let refractors = zipper.refractors.manuals;
+  let zipped = Zipper.unselect_and_zip(~erase_buffer=true, zipper);
+  let expanded = Printer.invocations(~refractors, zipped);
+  let is_projector =
+    fun
+    | Piece.Projector(_) => true
+    | Piece.Tile(_)
+    | Piece.Grout(_)
+    | Piece.Secondary(_) => false;
+  let has_invocations =
+    !List.is_empty(refractors)
+    || Segment.exists_deep(zipped, ~f=is_projector);
+  let segment =
+    has_invocations
+      ? FastParse.with_source_gaps(~dropped, source, expanded) : expanded;
+  Measured.of_segment(segment, ProjectorCore.Shape.Map.empty, Id.Map.empty);
+};
 
 /* Fast-first text→zipper, shared by persistence load and the CLI:
    FastParse (linear, complete terms) with pin collection, then the
@@ -143,10 +177,12 @@ let fast_load = (~root, text) =>
    sites (the CLI reports an error, persistence loads an empty buffer).
    Only the writer's final newline is stripped (see persist); all other
    edge whitespace is content — leading/trailing blank lines round-trip. */
-let parse_text = (~source: string, ~root, text: string): option(Zipper.t) => {
+let parse_text_with_dropped =
+    (~source: string, ~root, text: string): option((Zipper.t, Int.Set.t)) => {
   let text = StringUtil.strip_final_newline(text);
   switch (fast_load(~root, text)) {
-  | Ok((_, z)) => Some(z)
+  | Ok({ zipper, dropped_refractors, _ }) =>
+    Some((zipper, dropped_refractors))
   | Error(why) =>
     /* MarkerParse subsumes the plain typing parse and also turns
        `¿`/`⧖` markers back into Grout (fast-path bails land here). Console-visible: every slow parse names itself. */
@@ -159,13 +195,24 @@ let parse_text = (~source: string, ~root, text: string): option(Zipper.t) => {
          fresh (empty) refractor state — losing pins built from trigger
          text during the parse */
       let refractors = z.refractors;
-      Some(
+      Some((
         Zipper.unzip(~direction=Left, Zipper.unselect_and_zip(z))
         |> ZipperBase.update_refractors(_, _ => refractors),
-      );
+        Int.Set.empty,
+      ));
     };
   };
 };
+
+let parse_text = (~source: string, ~root, text: string): option(Zipper.t) =>
+  parse_text_with_dropped(~source, ~root, text) |> Option.map(~f=fst);
+
+let parse_with_positions =
+    (~source: string, ~root, text: string): option((Zipper.t, Measured.t)) =>
+  parse_text_with_dropped(~source, ~root, text)
+  |> Option.map(~f=((zipper, dropped)) =>
+       (zipper, source_positions(~dropped, text, zipper))
+     );
 
 /* Persistence never hard-fails: boot has no error channel, and one
    unreadable blob must not brick the app — load an empty buffer

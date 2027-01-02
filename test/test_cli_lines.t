@@ -144,6 +144,30 @@ second pair has distinct operands, so neither invocation is missing.
     --> -:1:42
     --> -:1:52
 
+A dropped inner trigger before a surviving subterm trigger of the same
+kind, before written parentheses or a tuple, or around an empty slot
+still occupies its exact columns in the file.
+
+  $ printf '^^probe(^^probe(^^probe(x) + 1))' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep ' --> ' errors
+    --> -:1:25
+  $ printf '^^probe(^^probe((x))) + y' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep ' --> ' errors
+    --> -:1:18
+    --> -:1:25
+  $ printf '^^statics(^^probe((x, y))); z' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep ' --> ' errors
+    --> -:1:20
+    --> -:1:23
+    --> -:1:29
+  $ printf '^^statics(^^probe()); x' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep -E 'SLOW PARSE| --> ' errors
+    --> -:1:23
+
 A pin discards an unused option. Its spelling still counts in the file,
 and must not undo the grouping correction on the earlier probe.
 
