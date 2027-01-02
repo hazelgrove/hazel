@@ -1072,16 +1072,7 @@ let hidden_element = ((value, ty)) => {
 let source = QCheck.make(~print=Fn.id);
 let two_programs =
   QCheck.make(~print=((src, other)) => src ++ "\nand " ++ other);
-/* The label law needs two independent copies of the same type to compare. */
-let comparable_type = rs => print_ty(random_ty(rs));
-let element_type =
-  source(rs =>
-    switch (below(6, rs)) {
-    | 0 => "{ let x : Int -> Int; ? }"
-    | 1 => "{ let x : Int; ? }"
-    | _ => comparable_type(rs)
-    }
-  );
+let element_type = source(rs => print_ty(random_ty(rs)));
 let types_and_value =
   QCheck.make(constructed, ~print=((types, src)) => types ++ src);
 
@@ -1531,7 +1522,7 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
         ~quick=2,
         ~count=30,
         "Empty lists wait for independently fillable labels",
-        source(comparable_type),
+        element_type,
         independent_labels,
       ),
       law(

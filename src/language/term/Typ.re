@@ -6323,16 +6323,6 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
   };
 };
 
-/* A module may become visible only when a type argument is supplied.
-   Its declared members then need the same guard at an unknown as
-   they would have received during elaboration. */
-let needs_payload_guard = (~from, written, stored) =>
-  has_hole_item(written)
-  || has_unknown(written)
-  && knows_a_module(stored)
-  || has_unknown(from)
-  && knows_a_module(written);
-
 type meet_purpose =
   | Common
   | Refine_member
@@ -6729,13 +6719,8 @@ let meet_of =
       made(TypTuple(List.map2_exn(xs, ys, ~f=part)))
     /* `h.T, k.T` give `z.T`. */
     | (Path(_), Path(_)) =>
-      switch (purpose) {
-      | Common when is(Consistent, ctx, a, b) =>
-        join_paths(~part, ~joining, ctx, a, b)
-      | Common
-      | Refine_member
-      | Guard_payload => a
-      }
+      Poly.equal(purpose, Common) && is(Consistent, ctx, a, b)
+        ? join_paths(~part, ~joining, ctx, a, b) : a
     | (Sig(s), _)
         when
           Poly.equal(purpose, Guard_payload)
@@ -6938,16 +6923,14 @@ let refine_member = (ctx, declared, checked) =>
   |> Option.value(~default=declared);
 
 let guarded_payload = (ctx, written, stored) =>
-  has_hole_item(written)
-    ? meet_of(
-        ~labels_known=true,
-        ~purpose=Guard_payload,
-        ~joining=joining(ctx),
-        ctx,
-        written,
-        stored,
-      )
-    : Some(stored);
+  meet_of(
+    ~labels_known=true,
+    ~purpose=Guard_payload,
+    ~joining=joining(ctx),
+    ctx,
+    written,
+    stored,
+  );
 
 /* Two types that are written alike need no reduction. */
 let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool =>

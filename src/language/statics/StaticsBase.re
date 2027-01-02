@@ -1734,31 +1734,6 @@ let guards_at_unknown = (ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t): list(Typ.t) => {
   };
 };
 
-/* Type application can expose a module after elaboration. Reuse the
-   elaborator's multi-level guards for every unknown boundary, then
-   restore [written] at any signature hole item. */
-let guarded_payloads = (~from, ctx, written, stored) => {
-  let from_guards =
-    !phys_equal(from, stored)
-    && Typ.has_unknown(from)
-    && module_depth(~argument=true, written) > 0
-      ? guards_at_unknown(ctx, ~ana=written, from) : [];
-  let stored_guards =
-    Typ.has_unknown(written) && Typ.knows_a_module(stored)
-      ? guards_at_unknown(ctx, ~ana=written, stored) : [];
-  let after_guards = Option.value(List.last(stored_guards), ~default=stored);
-  if (Typ.has_hole_item(written)) {
-    Option.map(Typ.guarded_payload(ctx, written, after_guards), ~f=final =>
-      (from_guards @ stored_guards, final)
-    );
-  } else {
-    switch (List.rev(stored_guards)) {
-    | [last, ...init] => Some((from_guards @ List.rev(init), last))
-    | [] => Some((from_guards, stored))
-    };
-  };
-};
-
 /* Expression casts run from the inside out. Keep the guard distinct
    from an inserted ascription, which a written `: ?` does not repeat. */
 let at_unknown =
