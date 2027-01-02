@@ -514,7 +514,7 @@
   display: inline-block;
   vertical-align: top;
 }
-.with-definition > .fold-outline {
+.with-definition > .fold-outline:last-child {
   border-inline-start: 1px solid var(--border-soft);
   margin-inline-start: 1ch;
 }

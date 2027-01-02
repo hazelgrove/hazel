@@ -103,7 +103,17 @@ let mk =
         Attr.tabindex(0),
         Attr.create("aria-expanded", Bool.to_string(opened)),
         Attr.create("aria-description", "Show or hide this definition"),
-        Attr.on_pointerdown_js_of_ocaml(_ => Effect.Stop_propagation),
+        Attr.on_pointerdown_js_of_ocaml(evt =>
+          switch (Pointer.Event.button(evt)) {
+          | Right => Effect.Ignore
+          | Left
+          | MiddleWheel
+          | Back
+          | Forward
+          | Unknown(_) => Effect.Stop_propagation
+          }
+        ),
+        Attr.on_double_click_js_of_ocaml(_ => Effect.Stop_propagation),
         Attr.on_click(_ => toggle()),
         Attr.on_keydown_js_of_ocaml(evt =>
           switch (Key.mk(KeyDown, evt)) {
