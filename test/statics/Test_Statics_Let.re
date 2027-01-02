@@ -3,48 +3,49 @@ open Test_Statics_Prelude;
 open FTemp;
 open Typ;
 
-let checks_in_seconds =
-    (~well_typed=true, ~speed=`Quick, name, program: unit => Exp.t) =>
-  Alcotest.test_case(
-    name,
-    speed,
-    () => {
-      let exp = program();
-      let t0 = Stdlib.Sys.time();
-      let s = statics_unchecked(exp);
-      let dt = Stdlib.Sys.time() -. t0;
-      Alcotest.check(
-        Alcotest.bool,
-        "no static errors",
-        well_typed,
-        List.is_empty(errors(s)),
-      );
-      Alcotest.check(
-        Alcotest.option(testable_typ),
-        "type",
-        Some(int()),
-        synthesized_type(s, exp),
-      );
-      Alcotest.check(
-        Alcotest.bool,
-        Printf.sprintf("took %.1f s", dt),
-        true,
-        Float.(dt < 10.),
-      );
-    },
-  );
+let nested_tests =
+    (~well_typed=true, ~speed=`Quick, ~depth=12, what, program: int => Exp.t) => {
+  let check = d => {
+    let exp = program(d);
+    let (s, nodes) = WorkCount.nodes_built(() => statics_unchecked(exp));
+    Alcotest.check(
+      Alcotest.bool,
+      Printf.sprintf("no static errors at depth %d", d),
+      well_typed,
+      List.is_empty(errors(s)),
+    );
+    Alcotest.check(
+      Alcotest.option(testable_typ),
+      Printf.sprintf("type at depth %d", d),
+      Some(int()),
+      synthesized_type(s, exp),
+    );
+    nodes;
+  };
+  [
+    Alcotest.test_case(
+      Printf.sprintf("nested %s stay within node growth limit", what),
+      speed,
+      () =>
+      WorkCount.check_growth(~n=5, ~what="nodes", check)
+    ),
+    Alcotest.test_case(
+      Printf.sprintf("type and marks for %d nested %s", depth, what),
+      speed,
+      () =>
+      ignore(check(depth))
+    ),
+  ];
+};
 
-/* Twelve let-bound functions, each holding the next
+/* Nested let-bound functions, each holding the next
    (EditorWork.nested_functions, which the scaling check in bench/scaling
-   counts at several depths). Every let used to analyze its definition up to
-   four times, so this took 4^n passes, over 300 s. NAME names the i-th
-   function: helpers that all shadow one another (`go`) or a builtin
-   (`length`) are as fast. */
-let nested_lets_are_fast = (~name=Printf.sprintf("f%d"), what) =>
-  checks_in_seconds(
-    Printf.sprintf("twelve nested %s check in a few seconds", what), () =>
-    AtOnce.exp(EditorWork.nested_functions(~name, 12))
-  );
+   also counts at several depths). Every let used to analyze its definition up
+   to four times, so this took 4^n passes. NAME names the i-th function:
+   helpers that all shadow one another (`go`) or a builtin (`length`) must
+   avoid exponential blowup too. */
+let nested_lets = (~name=Printf.sprintf("f%d"), what) =>
+  nested_tests(what, d => AtOnce.exp(EditorWork.nested_functions(~name, d)));
 
 /* LEVEL(i, inner) is the i-th let of DEPTH, holding INNER, and the last holds
    `x`. Parse one level and give each copy fresh ids. A misplaced expression
@@ -111,16 +112,13 @@ let nested = (~depth, level): Exp.t => {
   IdTagged.FreshGrammar.(Exp.let_(Pat.var("x"), Exp.int(1), body));
 };
 
-/* The same for functions that call themselves, which took 3^n passes: over
-   a minute. The most expensive ones are left to the full run. */
-let nested_recursive_lets_are_fast =
-    (~well_typed=?, ~speed=?, ~depth=12, what, level) =>
-  checks_in_seconds(
-    ~well_typed?,
-    ~speed?,
-    Printf.sprintf("%d nested %s check in a few seconds", depth, what),
-    () =>
-    nested(~depth, level)
+/* The same for functions that call themselves, which took 2^n or 3^n passes.
+   Under ~only_type, nested recursive lets take at most quadratic work (<= 4x
+   when depth doubles), whereas 2^n multiplies nodes by 2^depth (32x from 5
+   to 10). The most expensive shapes to parse are left to the full run. */
+let nested_recursive_lets = (~well_typed=?, ~speed=?, ~depth=?, what, level) =>
+  nested_tests(~well_typed?, ~speed?, ~depth?, what, d =>
+    nested(~depth=d, level)
   );
 
 /* Programs of let-bound functions that call themselves, each other and the
@@ -380,6 +378,11 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
         map(sp("omit_labels(%s, `a`)"), labels),
         map(sp("omit_all_labels(%s)"), labels),
         map(sp("to_lvs(%s)"), labels),
+        map2(
+          sp({|from_lvs([(label="a", value=%s), (label="%s", value=true)])|}),
+          e,
+          oneof_list(["a", "b"]),
+        ),
         map(sp("select_labels(%s, _)"), labels),
       ]);
     let module_ = {
@@ -714,68 +717,12 @@ let binder_repaired_everywhere_inside = (name, code, kinds) =>
 
 let fact = {|let fact = fun n -> if n == 0 then 1 else n * fact(n - 1) in fact(5)|};
 
-let tests = (
-  "Statics.Let",
+let nested_cases =
   [
-    synthesizes(
-      "inexhaustive let synthesizes its body type (#1671)",
-      {|let [x] = [1] in 1|},
-      Some(int()),
-    ),
-    fully_consistent_typecheck(
-      "exhaustive let synthesizes its body type",
-      {|let x = [1] in 1|},
-      Some(int()),
-    ),
-    fully_consistent_typecheck(
-      "a let-bound function",
-      {|let f = fun x -> x + 1 in f(2)|},
-      Some(int()),
-    ),
-    Alcotest.test_case(
-      "a let-bound function that calls itself is still recursive",
-      `Quick,
-      () => {
-        let exp = parse_exp(fact);
-        let (s, elab) =
-          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
-        Alcotest.check(
-          Alcotest.int,
-          "no static errors",
-          0,
-          List.length(errors(s)),
-        );
-        Alcotest.check(
-          Alcotest.option(testable_typ),
-          "type",
-          Some(int()),
-          synthesized_type(s, exp),
-        );
-        Alcotest.check(
-          Alcotest.bool,
-          "elaborates to a fixpoint",
-          true,
-          String.is_substring(Language.Exp.show(elab), ~substring="FixF"),
-        );
-        Test_Evaluator_Prelude.evaluation_test(
-          "fact(5)",
-          parse_exp("120"),
-          elab,
-        );
-      },
-    ),
-    fully_consistent_typecheck(
-      "a let-bound function shadowing an earlier one",
-      {|let f = fun x -> x in let f = fun y -> y + 1 in f(2)|},
-      Some(int()),
-    ),
-    nested_lets_are_fast("let-bound functions"),
-    nested_lets_are_fast(~name=_ => "go", "helpers all named go"),
-    nested_lets_are_fast(
-      ~name=_ => "length",
-      "helpers all named length, a builtin",
-    ),
-    nested_recursive_lets_are_fast("recursive functions", (i, inner) =>
+    nested_lets("let-bound functions"),
+    nested_lets(~name=_ => "go", "helpers all named go"),
+    nested_lets(~name=_ => "length", "helpers all named length, a builtin"),
+    nested_recursive_lets("recursive functions", (i, inner) =>
       Printf.sprintf(
         "let f%d = fun x : Int -> if x < 1 then 1 else (%s) + f%d(x - 1) in f%d(1)",
         i,
@@ -784,8 +731,7 @@ let tests = (
         i,
       )
     ),
-    nested_recursive_lets_are_fast(
-      "annotated recursive functions", (i, inner) =>
+    nested_recursive_lets("annotated recursive functions", (i, inner) =>
       Printf.sprintf(
         "let f%d : Int -> Int = fun x -> (%s) + f%d(x - 1) in f%d(1)",
         i,
@@ -794,7 +740,7 @@ let tests = (
         i,
       )
     ),
-    nested_recursive_lets_are_fast(
+    nested_recursive_lets(
       "recursive functions that return a labeled tuple", (i, inner) =>
       Printf.sprintf(
         "let f%d = fun x : Int -> (a=if x < 1 then 1 else (%s) + f%d(x - 1).a) in f%d(1).a",
@@ -804,7 +750,7 @@ let tests = (
         i,
       )
     ),
-    nested_recursive_lets_are_fast(
+    nested_recursive_lets(
       "recursive functions with a labeled parameter", (i, inner) =>
       Printf.sprintf(
         "let f%d = fun (a=x : Int) -> if x < 1 then 1 else (%s) + f%d(a=x - 1) in f%d(1)",
@@ -814,7 +760,7 @@ let tests = (
         i,
       )
     ),
-    nested_recursive_lets_are_fast(
+    nested_recursive_lets(
       ~speed=`Slow,
       "recursive functions in a label builtin's tuple",
       (i, inner) =>
@@ -826,7 +772,7 @@ let tests = (
         i,
       )
     ),
-    nested_recursive_lets_are_fast(
+    nested_recursive_lets(
       ~well_typed=false,
       ~speed=`Slow,
       "recursive functions in the type of a list pattern's element",
@@ -843,9 +789,7 @@ let tests = (
        there is asked for first. */
   ]
   @ List.map(
-      ~f=
-        ((what, level)) =>
-          nested_recursive_lets_are_fast(~depth=20, what, level),
+      ~f=((what, level)) => nested_recursive_lets(~depth=20, what, level),
       [
         (
           "functions annotated to return a labeled tuple",
@@ -893,8 +837,7 @@ let tests = (
       ],
     )
   @ [
-    nested_recursive_lets_are_fast(
-      "pairs of mutually recursive functions", (i, inner) =>
+    nested_recursive_lets("pairs of mutually recursive functions", (i, inner) =>
       Printf.sprintf(
         "let (f%d, g%d) = (fun x -> g%d(x) + (%s), fun x -> f%d(x) + 1) in f%d(1) + 1",
         i,
@@ -905,7 +848,7 @@ let tests = (
         i,
       )
     ),
-    nested_recursive_lets_are_fast(
+    nested_recursive_lets(
       "recursive functions that call the outermost", (i, inner) =>
       Printf.sprintf(
         "let f%d = fun x -> (%s) + f%d(x) + f0(x) in f%d(1) + 1",
@@ -915,7 +858,7 @@ let tests = (
         i,
       )
     ),
-    nested_recursive_lets_are_fast(
+    nested_recursive_lets(
       ~well_typed=false, "ill-typed recursive functions", (i, inner) =>
       Printf.sprintf(
         "let f%d = fun x : Int -> (%s) + f%d(true) in f%d(1)",
@@ -925,7 +868,7 @@ let tests = (
         i,
       )
     ),
-    nested_recursive_lets_are_fast(
+    nested_recursive_lets(
       /* 2^n passes, not 3^n */
       ~depth=16,
       "recursive functions whose name is also a helper's parameter",
@@ -960,7 +903,7 @@ let tests = (
         ("a hole in a type", "(? : Int (", "))", false, `Quick),
       ],
       ~f=((what, before, after, well_typed, speed)) =>
-      nested_recursive_lets_are_fast(
+      nested_recursive_lets(
         ~well_typed, ~speed, "recursive functions in " ++ what, (i, inner) =>
         Printf.sprintf(
           "let f%d = fun x : Int -> let _ = %s%s%s in f%d(x - 1) in f%d(1) + 1",
@@ -974,7 +917,7 @@ let tests = (
       )
     )
   @ [
-    nested_recursive_lets_are_fast(
+    nested_recursive_lets(
       "recursive functions in a theorem statement", (i, inner) =>
       Printf.sprintf(
         "let f%d = fun x : Int -> theorem t = (%s) == 1 in f%d(x - 1) in f%d(1) + 1",
@@ -984,7 +927,7 @@ let tests = (
         i,
       )
     ),
-    nested_recursive_lets_are_fast(
+    nested_recursive_lets(
       /* 2^n passes, not 3^n */
       ~depth=16,
       ~speed=`Slow,
@@ -998,7 +941,7 @@ let tests = (
         i,
       )
     ),
-    nested_recursive_lets_are_fast(
+    nested_recursive_lets(
       ~well_typed=false,
       /* 2^n passes, not 3^n */
       ~depth=20,
@@ -1012,7 +955,7 @@ let tests = (
         i,
       )
     ),
-    nested_recursive_lets_are_fast(
+    nested_recursive_lets(
       ~well_typed=false,
       ~depth=20,
       "functions ascribed a type that is not a function's",
@@ -1025,6 +968,249 @@ let tests = (
         i,
       )
     ),
+    nested_recursive_lets(
+      ~depth=20,
+      ~well_typed=false,
+      "functions with a derivation, annotated with a type that is not a function's",
+      (_, inner) =>
+      Printf.sprintf(
+        "let f : Int = fun x -> let d = of_alfa_exp 1 end in (%s) in 1",
+        inner,
+      )
+    ),
+    nested_recursive_lets(
+      ~depth=20, ~speed=`Slow, "functions with a derivation", (_, inner) =>
+      Printf.sprintf(
+        "let f = fun x : Int -> let d = of_alfa_exp 1 end in (%s) in f(1)",
+        inner,
+      )
+    ),
+  ];
+
+/* Nest a partly annotated pattern inside pairs and singleton lists. */
+let sibling_program = {
+  open QCheck.Gen;
+  let* layers = list_size(int_range(0, 4), int_range(0, 2));
+  let* inner = bool;
+  let+ shape = int_range(0, 5);
+  let pair =
+    switch (shape) {
+    | 0 => ("(? : T)", "(a : String, b)")
+    | 1 => ("(y=1, x=true)", "(x=a : String, y=b)")
+    | 2 => ("(true, 1)", "(a : String, ?=b)")
+    | 3 => ("(true, ?=(1, 2))", "(a : String, (b, _))")
+    | 4 => ("(true, ?=[1])", "(a : String, [b])")
+    | _ =>
+      inner
+        ? ("(true, [1])", "(a : String, [b])")
+        : ("(true, 1)", "(a : String, b)")
+    };
+  let (value, pat) =
+    List.fold(
+      layers,
+      ~init=pair,
+      ~f=((v, p), layer) => {
+        let wrap = (s, other) =>
+          switch (layer) {
+          | 0 => "[" ++ s ++ "]"
+          | 1 => "(" ++ s ++ ", " ++ other ++ ")"
+          | _ => "(" ++ other ++ ", " ++ s ++ ")"
+          };
+        (wrap(v, "1"), wrap(p, "_"));
+      },
+    );
+  Printf.sprintf(
+    "type T = (Bool, Int) in let t = %s in let %s = t in (a,b)",
+    value,
+    pat,
+  );
+};
+
+/* A mismatch keeps the annotation on a and the corresponding inferred type on b. */
+let sibling_keeps_type = code => {
+  let e = AtOnce.exp(code);
+  let s = statics(e);
+  Option.exists(
+    synthesized_type(s, e),
+    ~f=Language.Typ.fast_equal(prod([string(), int()])),
+  );
+};
+
+let sibling_law =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=80,
+    "an unannotated sibling keeps its type on mismatch (#2742)",
+    QCheck.make(~print=Fn.id, sibling_program),
+    sibling_keeps_type,
+  );
+
+let tests = (
+  "Statics.Let",
+  sibling_law
+  @ [
+    Alcotest.test_case(
+      "a written poly with an open tuple entry keeps its body",
+      `Quick,
+      () => {
+        let written = parse_typ("poly c -> (?, Int)");
+        let inferred = parse_typ("poly b -> Bool");
+        Alcotest.check(
+          testable_typ,
+          "written poly",
+          written,
+          Language.Typ.match_synswitch(written, inferred),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "a wrapped synthesis request takes the inferred poly",
+      `Quick,
+      () => {
+        let request = poly(TPat.var("c"), parens(unknown(SynSwitch)));
+        let inferred = parse_typ("poly b -> Bool");
+        Alcotest.check(
+          testable_typ,
+          "inferred poly",
+          inferred,
+          Language.Typ.match_synswitch(request, inferred),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "the definition and the use of b both mismatch (#2742)",
+      `Quick,
+      () => {
+        let s =
+          statics(
+            AtOnce.exp(
+              "let t = (true, 1) in let (a : Int, b) = t in (b : String)",
+            ),
+          );
+        let mismatches =
+          marked(s)
+          |> List.map(
+               ~f=
+                 fun
+                 | Language.Info.InfoExp({
+                     user_term: { term: Var(name), _ },
+                     marks: [ExpectationMismatch(_) as m],
+                     _,
+                   }) => {
+                     if (String.equal(name, "b")) {
+                       Alcotest.(
+                         check(
+                           bool,
+                           "b is Int against String",
+                           true,
+                           Test_Statics_Modules.is_atom_vs(String, Int, m),
+                         )
+                       );
+                     };
+                     name;
+                   }
+                 | _ => Alcotest.fail("unexpected mark"),
+             );
+        Alcotest.(
+          check(
+            list(string),
+            "mismatches",
+            ["b", "t"],
+            List.sort(mismatches, ~compare=String.compare),
+          )
+        );
+      },
+    ),
+    reports_errors(
+      2,
+      "a label hole keeps the type of an unlabeled sibling",
+      "let t=(true,1) in let (a:String,?=b)=t in b&&true",
+    ),
+    reports_errors(
+      2,
+      "a label hole in the value keeps the types of nested siblings",
+      "let t = (true, ?=(1, 2)) in let (a:String, (b, c)) = t in b && true",
+    ),
+    reports_errors(
+      1,
+      "an unrelated label gives no type to b",
+      "let t=(x=1,z=true) in let (x=a:Int,y=b)=t in b+1",
+    ),
+    reports_errors(
+      1,
+      "a reordered label does not give b the type of x",
+      "let t=(y=1,x=true) in let (x=a:Bool,y=b)=t in b+1",
+    ),
+    reports_errors(
+      2,
+      "the inferred component is visible through a type alias",
+      "type T=(Bool,Int) in let (a:Int,b)=(?:T) in b&&true",
+    ),
+    synthesizes(
+      "inexhaustive let synthesizes its body type (#1671)",
+      {|let [x] = [1] in 1|},
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "exhaustive let synthesizes its body type",
+      {|let x = [1] in 1|},
+      Some(int()),
+    ),
+    synthesizes(
+      "a recursive binding is bound at the type its definition has with the pattern at its own type",
+      {|let f = fun x -> f in f|},
+      Some(arrow(unknown(Internal), unknown(Internal))),
+    ),
+    fully_consistent_typecheck(
+      "a recursive binding checks against an annotation its unrolling would not",
+      {|let f = fun x -> f in let y : Int -> Int = f in y|},
+      Some(arrow(int(), int())),
+    ),
+    fully_consistent_typecheck(
+      "a let-bound function",
+      {|let f = fun x -> x + 1 in f(2)|},
+      Some(int()),
+    ),
+    Alcotest.test_case(
+      "a let-bound function that calls itself is still recursive",
+      `Quick,
+      () => {
+        let exp = parse_exp(fact);
+        let (s, elab) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+        Alcotest.check(
+          Alcotest.int,
+          "no static errors",
+          0,
+          List.length(errors(s)),
+        );
+        Alcotest.check(
+          Alcotest.option(testable_typ),
+          "type",
+          Some(int()),
+          synthesized_type(s, exp),
+        );
+        Alcotest.check(
+          Alcotest.bool,
+          "elaborates to a fixpoint",
+          true,
+          String.is_substring(Language.Exp.show(elab), ~substring="FixF"),
+        );
+        Test_Evaluator_Prelude.evaluation_test(
+          "fact(5)",
+          parse_exp("120"),
+          elab,
+        );
+      },
+    ),
+    fully_consistent_typecheck(
+      "a let-bound function shadowing an earlier one",
+      {|let f = fun x -> x in let f = fun y -> y + 1 in f(2)|},
+      Some(int()),
+    ),
+  ]
+  @ List.concat(nested_cases)
+  @ [
     ascription_decides("Int", ~recursive=false),
     ascription_decides("N", ~recursive=false),
     ascription_decides("(F, F)", ~recursive=false),
@@ -1054,23 +1240,6 @@ let tests = (
       ~write=Printf.sprintf("(%s : F)"),
       "Int",
       ~recursive=true,
-    ),
-    nested_recursive_lets_are_fast(
-      ~well_typed=false,
-      ~depth=20,
-      "functions with a derivation, annotated with a type that is not a function's",
-      (_, inner) =>
-      Printf.sprintf(
-        "let f : Int = fun x -> let d = of_alfa_exp 1 end in (%s) in 1",
-        inner,
-      )
-    ),
-    nested_recursive_lets_are_fast(
-      ~depth=20, ~speed=`Slow, "functions with a derivation", (_, inner) =>
-      Printf.sprintf(
-        "let f = fun x : Int -> let d = of_alfa_exp 1 end in (%s) in f(1)",
-        inner,
-      )
     ),
   ]
   @ List.map(
@@ -1272,7 +1441,17 @@ let tests = (
           let a = (a = x) in
           case (a = x) | 0 => id@<Int>(M.z) | _ => s.z + a end
         in foo(1)|},
-      ["exp", "label", "pat", "pre_labeled_info", "sig", "tpat", "typ"],
+      /* module items record their own infos (InfoMod) here */
+      [
+        "exp",
+        "label",
+        "mod",
+        "pat",
+        "pre_labeled_info",
+        "sig",
+        "tpat",
+        "typ",
+      ],
     ),
   ]
   @ uses_see_binder_types,

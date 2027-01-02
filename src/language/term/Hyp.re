@@ -44,6 +44,8 @@ let is_unfinished = (h: t): bool =>
     | Ap(_)
     | Parens(_)
     | Projector(_)
+    | Qualified(_)
+    | TypeParams(_)
     | Asc(_) => false
     }
   /* The reader puts any other pattern into a hole as its only guest. */

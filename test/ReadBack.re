@@ -10,7 +10,10 @@ open EditingPrelude;
 let exp_to_segment_settings = ExpToSegment.Settings.editable(~inline=true);
 
 let exp_to_segment =
-  ExpToSegment.exp_to_segment(~settings=exp_to_segment_settings);
+  ExpToSegment.exp_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
+    ~settings=exp_to_segment_settings,
+  );
 
 let defensive_print = (exp: Exp.t): string =>
   print_seg(exp_to_segment(exp));
@@ -56,8 +59,16 @@ let some_annotation = (~f: IdTagged.IdTag.t => bool, e: Exp.t): bool => {
   found^;
 };
 
-/* Whether some tile in the term is missing a shard. */
-let is_incomplete = some_annotation(~f=ann => !List.is_empty(ann.incomplete));
+/* Whether a tile in the term is missing a shard. A missing separator
+   between items is a gap, not an unfinished tile: still check every
+   promise for those programs. */
+let is_incomplete =
+  some_annotation(~f=ann =>
+    List.exists(ann.incomplete, ~f=((id, mask)) =>
+      Id.equal(id, IdTagged.IdTag.rep_id(ann))
+      || !List.is_empty(mask.present)
+    )
+  );
 
 /* Whether a program is finished and every piece of it stands where it belongs:
    no delimiter is missing, no hole holds pieces, no operand is missing and no
@@ -154,6 +165,10 @@ let is_in_place = (e: Exp.t): bool => {
         ask(
           fun
           | (Invalid(text): MPat.term) => is_no_token(text)
+          /* The AST generator can attach a parameter to an ascribed
+             binder. In M:A(x) or M:A@<a> it belongs to the type. */
+          | Arguments({ term: Asc(_), _ }, _)
+          | TypeParams({ term: Asc(_), _ }, _) => true
           | _ => false,
         ),
       ~f_mod=
@@ -237,48 +252,6 @@ let rec paren_after_hole_piece = (seg: Segment.t): bool =>
   | [Grout(_) | Secondary(_) | Projector(_), ...rest] =>
     paren_after_hole_piece(rest)
   };
-
-/* Whether a module has an item that is a hole without an expression in it. The
-   reader splits a hole that holds items into its items, so that they still bind
-   (MakeTerm.flatten_mod), and a piece of another sort left between them (the
-   type `SInt` of `{ let x = 9 : w SInt }`) becomes an item of its own, as
-   `Void ... ()` does in `{ type t = w Void ... () }`. Alone after a `;` its
-   print reads back as an expression, so no text reads back as that item. In a
-   signature it is a labeled entry (`x === = ()` in `{ a x === = () }`), whose
-   `=` after a `;` is no entry's. Only these two shapes lose their sort. Nested
-   modules and signatures are looked through too.
-   TODO: read these back. */
-let has_split_piece = (e: Exp.t): bool => {
-  let found = ref(false);
-  let _ =
-    Exp.map_term(
-      ~f_mod=
-        (continue, item: Mod.t) => {
-          switch (item.term) {
-          | ModExp({ term: MultiHole([_, ..._] as pieces), _ })
-              when
-                !
-                  List.exists(pieces, ~f=piece =>
-                    Option.is_some(Any.is_exp(piece))
-                  ) =>
-            found := true
-          | _ => ()
-          };
-          continue(item);
-        },
-      ~f_sig=
-        (continue, item: Sig.t) => {
-          switch (item.term) {
-          | MultiHole([Exp({ term: Tuple([Labeled(_)]), _ })]) =>
-            found := true
-          | _ => ()
-          };
-          continue(item);
-        },
-      e,
-    );
-  found^;
-};
 
 /* === What printing promises, whatever was typed === */
 
@@ -382,7 +355,11 @@ let keeps_the_text = (typed: string, print: string): bool =>
 let holes_as_text = (e: Exp.t): Exp.t => {
   let text = (hole: Any.t) =>
     print_seg(
-      ExpToSegment.any_to_segment(~settings=exp_to_segment_settings, hole),
+      ExpToSegment.any_to_segment(
+        ~ctx=ExpToSegment.in_scope_everywhere,
+        ~settings=exp_to_segment_settings,
+        hole,
+      ),
     )
     |> ungrouped_tokens
     |> String.concat(~sep=" ");
@@ -459,6 +436,164 @@ let holes_as_text = (e: Exp.t): Exp.t => {
   );
 };
 
+/* Whether two terms agree under Printed.equal everywhere outside the subtrees
+   that the caller's predicates excuse. Excused subtrees are replaced with a
+   unique sentinel before normalization so only those subtrees may differ;
+   everything around and beside them is compared in full. */
+let same_outside_excused =
+    (
+      ~normalize=Fn.id,
+      ~excused_exp=_ => false,
+      ~excused_pat=_ => false,
+      ~excused_typ=_ => false,
+      ~excused_tpat=_ => false,
+      ~excused_mpat=_ => false,
+      ~excused_mod=_ => false,
+      ~excused_sig=_ => false,
+      a: Exp.t,
+      b: Exp.t,
+    )
+    : bool => {
+  let sentinel = "__hazel_excused__";
+  let mark =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          excused_exp(e) ? Exp.fresh(Invalid(sentinel)) : continue(e),
+      ~f_pat=
+        (continue, p) =>
+          excused_pat(p) ? Pat.fresh(Invalid(sentinel)) : continue(p),
+      ~f_typ=
+        (continue, t) =>
+          excused_typ(t)
+            ? Typ.fresh(Unknown(Hole(Invalid(sentinel)))) : continue(t),
+      ~f_tpat=
+        (continue, tp) =>
+          excused_tpat(tp) ? TPat.fresh(Invalid(sentinel)) : continue(tp),
+      ~f_mpat=
+        (continue, mp) =>
+          excused_mpat(mp) ? MPat.fresh(Invalid(sentinel)) : continue(mp),
+      ~f_mod=
+        (continue, m) =>
+          excused_mod(m) ? Mod.fresh(Invalid(sentinel)) : continue(m),
+      ~f_sig=
+        (continue, s) =>
+          excused_sig(s) ? Sig.fresh(Invalid(sentinel)) : continue(s),
+    );
+  let to_sexp = (~mark_it, e: Exp.t) => {
+    let any = Any.written_apart(Exp(e));
+    let e' =
+      switch (any) {
+      | Exp(e') => e'
+      /* Any.written_apart preserves the Exp sort. */
+      | _ => e
+      };
+    let e' = normalize(mark_it ? mark(e') : e');
+    Grammar.sexp_of_any_t(
+      Tuple2.sexp_of_t(Option.sexp_of_t(String.sexp_of_t), Bool.sexp_of_t),
+      Grammar.map_any_annotation(
+        Printed.annotation_key,
+        Printed.form(Exp(e')),
+      ),
+    );
+  };
+  let is_sentinel = (s: Sexp.t) =>
+    switch (s) {
+    | List([List([Atom("term"), List([Atom("Invalid"), Atom(tok)])]), _])
+        when String.equal(tok, sentinel) =>
+      true
+    | List([
+        List([
+          Atom("term"),
+          List([
+            Atom("Unknown"),
+            List([Atom("Hole"), List([Atom("Invalid"), Atom(tok)])]),
+          ]),
+        ]),
+        _,
+      ])
+        when String.equal(tok, sentinel) =>
+      true
+    | _ => false
+    };
+  let rec match_sexp = (sa: Sexp.t, sb: Sexp.t): bool =>
+    if (is_sentinel(sa)) {
+      true;
+    } else {
+      switch (sa, sb) {
+      | (Atom(x), Atom(y)) => String.equal(x, y)
+      | (List(xs), List(ys)) =>
+        List.length(xs) == List.length(ys)
+        && List.for_all2_exn(xs, ys, ~f=match_sexp)
+      | (Atom(_), List(_))
+      | (List(_), Atom(_)) => false
+      };
+    };
+  match_sexp(to_sexp(~mark_it=true, a), to_sexp(~mark_it=false, b));
+};
+
+/* Whether a single hole prints with a `(` immediately after a concave grout,
+   which reads back as a call instead of a hole. */
+let hole_has_paren_after_piece = (any: Any.t): bool =>
+  paren_after_hole_piece(
+    ExpToSegment.any_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
+      ~settings=exp_to_segment_settings,
+      any,
+    ),
+  );
+
+/* Compare two terms everywhere outside any multihole whose print puts `(`
+   after a concave grout. */
+let same_outside_argument_holes = (a: Exp.t, b: Exp.t): bool =>
+  same_outside_excused(
+    ~normalize=holes_as_text,
+    ~excused_exp=
+      (e: Exp.t) =>
+        switch (e.term) {
+        | MultiHole(_) => hole_has_paren_after_piece(Exp(e))
+        | _ => false
+        },
+    ~excused_pat=
+      (p: Pat.t) =>
+        switch (p.term) {
+        | MultiHole(_) => hole_has_paren_after_piece(Pat(p))
+        | _ => false
+        },
+    ~excused_typ=
+      (t: Typ.t) =>
+        switch (t.term) {
+        | Unknown(Hole(MultiHole(_))) => hole_has_paren_after_piece(Typ(t))
+        | _ => false
+        },
+    ~excused_tpat=
+      (tp: TPat.t) =>
+        switch (tp.term) {
+        | MultiHole(_) => hole_has_paren_after_piece(TPat(tp))
+        | _ => false
+        },
+    ~excused_mpat=
+      (mp: MPat.t) =>
+        switch (mp.term) {
+        | MultiHole(_) => hole_has_paren_after_piece(MPat(mp))
+        | _ => false
+        },
+    ~excused_mod=
+      (m: Mod.t) =>
+        switch (m.term) {
+        | MultiHole(_) => hole_has_paren_after_piece(Mod(m))
+        | _ => false
+        },
+    ~excused_sig=
+      (s: Sig.t) =>
+        switch (s.term) {
+        | MultiHole(_) => hole_has_paren_after_piece(Sig(s))
+        | _ => false
+        },
+    a,
+    b,
+  );
+
 /* Whether two terms are the same reading, a hole compared as its text, at
    whatever sort its pieces are read. */
 let same_reading = (a: Exp.t, b: Exp.t): bool =>
@@ -478,7 +613,8 @@ let holds_still = ({ second, third, _ }: prints): bool =>
 
 /* A finished program is printed as a text that reads as the same term and
    prints as itself. Of the two kinds of hole above, one is another term when
-   read, and one changes until the second print. An unfinished program (with a
+   read (only that hole is excused; everything outside it is still compared),
+   and one changes until the second print. An unfinished program (with a
    delimiter missing) is completed by where its lines break, and this print is
    on one line: of it only the text is compared here (see also
    same_term_over_lines and holds_still). */
@@ -502,7 +638,8 @@ let check_prints = (~typed: option(string)=?, p: prints): bool => {
     is_incomplete(term)
     || promised(
          "the print reads as the same term",
-         argument || has_split_piece(term) || same_term(p),
+         argument
+           ? same_outside_argument_holes(term, p.reread) : same_term(p),
        )
     && promised("the print prints as itself", argument || same_print(p))
     && promised("the second print holds still", holds_still(p))
@@ -516,6 +653,7 @@ let print_reads_back = (~typed=?, term: Exp.t): bool =>
 let same_term_over_lines = (term: Exp.t): bool => {
   let print =
     ExpToSegment.exp_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
       ~settings=ExpToSegment.Settings.editable(~inline=false),
       term,
     )
@@ -529,9 +667,47 @@ let same_term_over_lines = (term: Exp.t): bool => {
    evaluation makes one of them. Each is taken as the reader takes it:
    - a minus before a float is read as that of the integers,
    - a capital name is read as a constructor,
+   - an evaluated module member reads as a binding of that name
+     (a capital name via module_bindings),
    - the literal -1, which evaluation makes, is the negation of 1. */
 let as_read =
+  /* Only statics closes a signature. The reader sees the sibling
+     paths and the exact hole token and pieces. The inputs a filling
+     could mention are computed when the signature closes again. */
   Exp.map_term(
+    ~f_sig=
+      (continue, item) =>
+        switch (item.term) {
+        | SigHole(pieces, _) =>
+          continue({
+            ...item,
+            term: Sig.hole(pieces),
+          })
+        | _ => continue(item)
+        },
+    ~f_mod=
+      (continue, item) =>
+        switch (item.term) {
+        | ModVal(x, def) =>
+          continue({
+            ...item,
+            term: ModLet(Pat.fresh(Var(x)), def),
+          })
+        /* Items yet to run still have their binders. */
+        | _ => continue(item)
+        },
+    ~f_typ=
+      (continue, t) =>
+        switch (t.term) {
+        | Sig(Closed(items)) =>
+          continue({
+            ...t,
+            term: Sig(Open(ClosedSig.items(items))),
+          })
+        | TypeMember(r) => Typ.member_as_written(r)
+        /* All other types retain their written form. */
+        | _ => continue(t)
+        },
     ~f_exp=
       (continue, e) => {
         let negated = (a: Atom.t) => {
@@ -575,6 +751,17 @@ let module_bindings =
           })
         /* No other form defines a module for a body. */
         | _ => continue(e)
+        },
+    ~f_mod=
+      (continue, item) =>
+        switch (item.term) {
+        | ModuleMod(mp, def) =>
+          continue({
+            ...item,
+            term: ModLet(MPat.to_pat(mp), def),
+          })
+        /* Other items keep their form through elaboration. */
+        | _ => continue(item)
         },
     _,
   );
@@ -636,6 +823,7 @@ let types_as_text = {
         Hole(
           Invalid(
             ExpToSegment.any_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
               ~settings=exp_to_segment_settings,
               Typ(t),
             )
@@ -660,20 +848,29 @@ let without_projectors = {
 
 /* The text of a display. One that folds bodies would fold a body again that is
    folded already, so it gets the program without its folds. */
-let shown_text = (display: ExpToSegment.Settings.t, program: Exp.t): string => {
+let text_in = (ctx, display: ExpToSegment.Settings.t, program: Exp.t): string => {
   let folds =
     display.fold_case_clauses || Poly.equal(display.fold_fn_bodies, `Fold);
   ExpToSegment.exp_to_segment(
-    ~settings=display,
+    ~ctx,
+    /* This text spells each operand hole as `?`. Tell layout before it
+       decides which tokens need separating. With an invisible hole the
+       space in `[ ]` is significant, whereas `[?]` needs none. */
+    ~settings={
+      ...display,
+      hole_tiles: true,
+    },
     folds ? without_projectors(program) : program,
   )
   |> (seg => display.inline ? seg : PrettySegment.prettify(seg))
   |> print_seg;
 };
 
+let shown_text = text_in(ExpToSegment.in_scope_everywhere);
+
 /* The program without what the display hides, as the printer has it */
-let shown_program = (display, program: Exp.t): Exp.t =>
-  ExpToSegment.displayed(~settings=display, Exp(program))
+let shown_program = (~ctx=?, display, program: Exp.t): Exp.t =>
+  ExpToSegment.displayed(~ctx?, ~settings=display, Exp(program))
   |> Any.is_exp
   |> Option.value_exn;
 
@@ -719,24 +916,21 @@ let may_decline = (~well_typed, reader, program) =>
   !String.equal(reader.name, "editor")
   && (!well_typed || Programs.has_quotation(program));
 
-/* Typed key by key this is not folded (see "a folded () is no fold when it is
-   typed"), so only the other readers are asked about a text with it. */
-let folded_unit = "^^fold(())";
-
 /* What a display shows of a program is read, by every reader, as the program
    without what the display hides, and that prints the same again. */
 let reads_back =
     (
+      ~ctx=ExpToSegment.in_scope_everywhere,
+      ~print=text_in(ctx),
       ~on_read_by_all=ignore,
       ~on_regrouped_quotation=ignore,
       ~on_type_as_text=ignore,
-      ~on_folded_unit=ignore,
       ~well_typed=true,
       display,
       program,
     ) => {
-  let text = shown_text(display, program);
-  let expected = as_read(shown_program(display, program));
+  let text = print(display, program);
+  let expected = as_read(shown_program(~ctx, display, program));
   let is_expected = read => {
     let same_but_for = (as_text, excused) =>
       Printed.equal.exp(as_text(expected), as_text(read))
@@ -750,8 +944,7 @@ let reads_back =
     || !well_typed
     && same_but_for(types_as_text, on_type_as_text);
   };
-  let prints_the_same = read =>
-    String.equal(shown_text(display, read), text);
+  let prints_the_same = read => String.equal(print(display, read), text);
   let fail = (reader, what) =>
     QCheck.Test.fail_reportf("%s %s:\n%s", reader.name, what, text);
   let has_read = reader =>
@@ -764,18 +957,15 @@ let reads_back =
         fail(reader, "reads another program in what is shown");
       };
       if (reader.keeps_spelling && !prints_the_same(read)) {
-        fail(
-          reader,
-          "reads what then prints as " ++ shown_text(display, read),
-        );
+        fail(reader, "reads what then prints as " ++ print(display, read));
       };
       true;
     };
-  if (String.is_substring(text, ~substring=folded_unit)) {
-    on_folded_unit();
-    List.filter(readers, ~f=reader => !String.equal(reader.name, "editor"))
-    |> List.iter(~f=reader => ignore(has_read(reader)));
-  } else if (List.for_all(List.map(readers, ~f=has_read), ~f=Fn.id)) {
+  let results = List.map(readers, ~f=has_read);
+  if (!List.exists(results, ~f=Fn.id)) {
+    QCheck.Test.fail_reportf("no reader checked what is shown:\n%s", text);
+  };
+  if (List.for_all(results, ~f=Fn.id)) {
     on_read_by_all();
   };
   true;
@@ -788,7 +978,8 @@ let reads_back =
    - quantifiers: what implicit quantification adds.
    Hidden in any display is a constructor's cast to its own type. This is
    written apart from ExpToSegment.displayed, which it judges. */
-let without_hidden = (display: ExpToSegment.Settings.t, program: Exp.t): Exp.t => {
+let without_hidden =
+    (~shown, display: ExpToSegment.Settings.t, program: Exp.t): Exp.t => {
   /* Two patterns that differ only in their types bind the same. */
   let without_types =
     Pat.map_term(~f_pat=(continue, p: Pat.t) =>
@@ -797,6 +988,32 @@ let without_hidden = (display: ExpToSegment.Settings.t, program: Exp.t): Exp.t =
       | _ => continue(p)
       }
     );
+  /* Elaboration can insert the same fixpoint at a module item as at
+     a let. Substitution can also rename the binder of that item. */
+  let hides_fix = (p, bound) =>
+    display.hide_fixpoints
+    && Printed.equal.pat(without_types(p), without_types(bound));
+  let f_mod = (continue, item: Mod.t) => {
+    let item: Mod.t = continue(item);
+    switch (item.term) {
+    | ModLet(p, { term: FixF(bound, def, _), _ })
+    | ModRenamed(_, p, { term: FixF(bound, def, _), _ })
+        when hides_fix(p, bound) =>
+      Mod.with_def(item, def)
+    | _ => item
+    };
+  };
+  let definition = (continue, e: Exp.t): Exp.t => {
+    let e: Exp.t = continue(e);
+    switch (e.term) {
+    | Let(p, { term: FixF(bound, def, _), _ }, body)
+        when hides_fix(p, bound) => {
+        ...e,
+        term: Let(p, def, body),
+      }
+    | _ => e
+    };
+  };
   let f_exp = (continue, e: Exp.t) => {
     let e: Exp.t = continue(e);
     switch (e.term) {
@@ -805,13 +1022,6 @@ let without_hidden = (display: ExpToSegment.Settings.t, program: Exp.t): Exp.t =
     | Fun(p, body, Some(_), name) when !display.show_ascriptions => {
         ...e,
         term: Fun(p, body, None, name),
-      }
-    | Let(p, { term: FixF(bound, def, _), _ }, body)
-        when
-          display.hide_fixpoints
-          && Printed.equal.pat(without_types(p), without_types(bound)) => {
-        ...e,
-        term: Let(p, def, body),
       }
     | Filter(Filter(_), x) when !display.show_filters => x
     /* -. x can be shown as -0.0 -. x, the same number. */
@@ -835,13 +1045,23 @@ let without_hidden = (display: ExpToSegment.Settings.t, program: Exp.t): Exp.t =
     | _ => p
     };
   };
-  (
-    display.show_implicit_quantifiers
-      ? program : ImplicitQuantification.strip_exp(program)
-  )
-  |> (e => Any.written_apart(Exp(e)))
-  |> Any.is_exp
-  |> Option.value_exn
+  /* Decide which implicit binders are needed once, in their original
+     scope. The display has made that choice already. After it hides an
+     outer binder a second pass could hide the inner one it protected. */
+  let quantifiers = e =>
+    shown
+      ? e
+      : ImplicitQuantification.as_written(
+          ~ctx=ExpToSegment.in_scope_everywhere,
+          ~show_ascriptions=display.show_ascriptions,
+          ~show_implicit_quantifiers=display.show_implicit_quantifiers,
+          Exp(e),
+        )
+        |> Any.is_exp
+        |> Option.value_exn;
+  program
+  |> Exp.map_term(~f_exp=definition, ~f_mod)
+  |> quantifiers
   |> Exp.map_term(~f_exp, ~f_pat)
   |> as_read;
 };
@@ -853,9 +1073,27 @@ let hides_only_what_is_switched_off = (display, program) => {
     ExpToSegment.Settings.cut_types: false,
   };
   let shown = shown_program(display, program);
+  /* Judge what the cast adds while the constructor and the cast
+     still carry their full types. Giving just the latter its name
+     (e.g. Option) can make the same type look different. Count only
+     the type arguments of the constructor that will be visible. */
+  let visible = x =>
+    display.show_implicit_quantifiers
+      ? x : ImplicitQuantification.strip_exp_head(x);
+  let f_exp = (continue, e: Exp.t) =>
+    switch (e.term) {
+    | Asc(x, t) when Ascriptions.says_nothing_new(visible(x), t) =>
+      continue(x)
+    | _ => continue(e)
+    };
+  /* Even a hidden binder can name part of a shown type argument. */
+  let named =
+    program
+    |> Exp.map_term(~f_exp)
+    |> Naming.exp(ExpToSegment.in_scope_everywhere);
   Printed.equal.exp(
-    without_hidden(display, program),
-    without_hidden(display, shown),
+    without_hidden(~shown=false, display, named),
+    without_hidden(~shown=true, display, shown),
   )
   || QCheck.Test.fail_reportf(
        "More than the switches say is hidden in:\n%s\nof:\n%s",

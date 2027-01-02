@@ -397,18 +397,27 @@ let toggle_multi =
     }
   };
 
-/* Definition forms (Let/Test): the unified probe action uses a multi probe (per-line expansion) rather than manual. */
+/* A definition can span several lines. Toggle one probe per line. */
 let is_definition_form = (id: Id.t, info_map: Statics.Map.t): bool =>
   switch (Statics.Map.lookup(id, info_map)) {
-  | Some(InfoExp({ user_term: { term: Let(_, _, _), _ }, _ })) => true
   | Some(
-      InfoExp({ user_term: { term: Test(_) | HintedTest(_, _), _ }, _ }),
+      InfoExp({
+        user_term:
+          { term: Let(_) | ModuleExp(_) | Test(_) | HintedTest(_), _ },
+        _,
+      }),
+    )
+  | Some(
+      InfoMod({
+        user_term: { term: ModLet(_) | ModuleMod(_) | ModRenamed(_), _ },
+        _,
+      }),
     ) =>
     true
   | _ => false
   };
 
-/* Unified probe toggle: on definition forms (Let, Test), adds/removes multi
+/* Unified probe toggle: on definitions and tests, adds/removes multi
    probes; on other terms, adds/removes manual probes. This merges the
    previously separate ToggleManual/ToggleMulti actions into a single
    context-sensitive action behind one keyboard shortcut (Cmd+E). */
@@ -503,26 +512,42 @@ let toggle_probe =
 /* For function-sugar (`let f(args) = body`, or curried `let f(x)(y) = body`),
    params live in the surface binder outside the body's rows, so return their
    pattern ids (one per argument group) to anchor separately.
-   Climb to the enclosing Let (not parent_term_of: desugaring inserts Fun parents). */
+   Desugaring inserts Fun parents. Climb past them to the enclosing let
+   expression or module item. */
 let function_sugar_param_anchors =
     (info_map: Statics.Map.t, def_id: Id.t): list(Id.t) => {
   let anchors = {
     let* ci = Statics.Map.lookup(def_id, info_map);
+    /* A call in the continuation belongs to its caller. Only the
+       definition itself receives the written value parameters. */
+    let anchor = (pat, def: Exp.t) =>
+      if (Id.equal(def_id, Exp.rep_id(def))) {
+        SugaredLet.detect(pat)
+        |> Option.map(~f=((_, args, _)) =>
+             List.map(SugaredLet.value_params(args), ~f=Pat.rep_id)
+           );
+      } else {
+        None;
+      };
     let rec climb = (ancs: list(Id.t)): option(list(Id.t)) =>
       switch (ancs) {
       | [] => None
       | [anc_id, ...rest] =>
         switch (Statics.Map.lookup(anc_id, info_map)) {
-        | Some(InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ })) =>
-          /* Anchor params only when def_id is THIS let's def (the fn body); if it's the `in` body (a call site) the params are someone else's. Stop at the first let either way. */
-          if (Id.equal(def_id, IdTagged.rep_id(def))) {
-            FunctionSugar.detect(pat)
-            |> Option.map(~f=((_, args, _)) =>
-                 List.map(args, ~f=Pat.rep_id)
-               );
-          } else {
-            None;
-          }
+        | Some(InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ }))
+        | Some(
+            InfoMod({
+              user_term:
+                { term: ModLet(pat, def) | ModRenamed(_, pat, def), _ },
+              _,
+            }),
+          ) =>
+          anchor(pat, def)
+        | Some(
+            InfoExp({ user_term: { term: ModuleExp(mp, def, _), _ }, _ }),
+          )
+        | Some(InfoMod({ user_term: { term: ModuleMod(mp, def), _ }, _ })) =>
+          anchor(MPat.to_pat(mp), def)
         | _ => climb(rest)
         }
       };
@@ -639,10 +664,20 @@ let step_into_call_stack =
   Move.jump_to_tile(z, jump_target);
 };
 
-let can_statics = (id: Id.t, info_map: Statics.Map.t): bool =>
-  Info.is_typable_term(
-    Statics.Map.lookup(ProbeTargets.entry_to_value(id, info_map), info_map),
-  );
+/* An item of a module has no type, but what it defines does: its type probe is
+   there, as its value probe is. */
+let can_statics = (id: Id.t, info_map: Statics.Map.t): bool => {
+  let id = ProbeTargets.entry_to_value(id, info_map);
+  let typable = id => Info.is_typable_term(Statics.Map.lookup(id, info_map));
+  switch (Statics.Map.lookup(id, info_map)) {
+  | Some(InfoMod(_)) =>
+    switch (statics_targets(id, info_map)) {
+    | [] => false
+    | targets => List.for_all(~f=typable, targets)
+    }
+  | _ => typable(id)
+  };
+};
 
 /* Type annotations don't support auto mode or pins. */
 let toggle_statics =
@@ -651,7 +686,7 @@ let toggle_statics =
   if (!can_statics(id, info_map)) {
     z;
   } else {
-    let target_ids = target_subterm_ids(id, info_map);
+    let target_ids = statics_targets(id, info_map);
     let add_statics = z =>
       List.fold_left(
         ~f=(z, id) => Zipper.add_manual(id, Statics, z),
@@ -675,7 +710,7 @@ let place_statics_at =
   if (!can_statics(id, info_map)) {
     z;
   } else {
-    let target_ids = target_subterm_ids(id, info_map);
+    let target_ids = statics_targets(id, info_map);
     let add_statics = z =>
       List.fold_left(
         ~f=(z, tid) => Zipper.add_manual(tid, Statics, z),
@@ -695,7 +730,7 @@ let place_statics_at =
 /** Remove only statics manual entries for targets of this path; leaves probes intact. */
 let remove_statics_at =
     (id: Id.t, info_map: Statics.Map.t, z: Zipper.t): Zipper.t => {
-  let target_ids = target_subterm_ids(id, info_map);
+  let target_ids = statics_targets(id, info_map);
   Zipper.update_manuals(
     manuals =>
       List.filter(

@@ -208,26 +208,72 @@ let extract_entry =
   | Unlabeled(_) => None
   };
 
-/* Peel Parens and push outer Asc wrappers into the tuple so labeled
- * entries surface in their normal shape. Revisit if elaboration changes
- * how it adds ascriptions to list rows. */
-let rec normalize_row = (e: Exp.t): Exp.t =>
+/* Two row casts need not merge. Expose the tuple from the inside out,
+ * closing each written row type in scope. A single nonrecursive step pushes
+ * a cast onto the fields without interpreting any cell in the row's scope. */
+let rec normalize_row = (~ctx: Ctx.t, e: Exp.t): Exp.t =>
   switch (e.term) {
-  | Parens(inner) => normalize_row(inner)
-  | Asc(_, _) =>
-    let stepped = Ascriptions.transition_multiple(e);
-    phys_equal(stepped, e) ? e : normalize_row(stepped);
-  | _ => e
+  | Parens(inner) => normalize_row(~ctx, inner)
+  | Asc(inner, ty) =>
+    let ty = Typ.has_open_sig(ty) ? TypeDecl.close(ctx, ty) : ty;
+    let row: Exp.t = {
+      ...e,
+      term: Asc(normalize_row(~ctx, inner), ty),
+    };
+    Ascriptions.transition(~recursive=false, row)
+    |> Option.value(~default=row);
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Projector(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Module(_)
+  | ModuleExp(_) => e
   };
 
-let parse_table = (exp: Exp.t): option(table_data) =>
+let parse_table = (~ctx: Ctx.t=Ctx.empty, exp: Exp.t): option(table_data) =>
   switch (exp.term) {
   | ListLit((es, _)) =>
     let data =
       List.map(
         ~f=
           (e: Exp.t) =>
-            switch (normalize_row(e).term) {
+            switch (normalize_row(~ctx, e).term) {
             | Tuple(ds) =>
               OptUtil.traverse(extract_entry, ds)
               |> Option.map(~f=List.unzip)

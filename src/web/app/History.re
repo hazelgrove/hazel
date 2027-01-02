@@ -122,6 +122,29 @@ module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
 
+  let navigate = (~here: Model.snapshot, ~undo: bool, model: Model.t) => {
+    let (source, destination) =
+      undo
+        ? (model.undo_stack, model.redo_stack)
+        : (model.redo_stack, model.undo_stack);
+    switch (source) {
+    | [] =>
+      print_endline(undo ? "Cannot undo" : "Cannot redo");
+      model |> Updated.raise_invalid_action;
+    | [x, ...rest] =>
+      let (current, destination) = restore(here, x, destination);
+      {
+        ...x,
+        model:
+          Model.{
+            current,
+            undo_stack: undo ? rest : destination,
+            redo_stack: undo ? destination : rest,
+          },
+      };
+    };
+  };
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   let update =
       (
@@ -138,43 +161,12 @@ module Update = {
         focus: Haz3lcore.FocusEffect.capture(),
       };
     switch (action) {
-    | Globals(Undo) =>
-      switch (model.undo_stack) {
-      | [] =>
-        print_endline("Cannot undo");
-        model |> Updated.raise_invalid_action;
-      | [x, ...rest] =>
-        let (current, redo_stack) = restore(here, x, model.redo_stack);
-        {
-          ...x,
-          model: {
-            current,
-            undo_stack: rest,
-            redo_stack,
-          },
-        };
-      }
-    | Globals(Redo) =>
-      switch (model.redo_stack) {
-      | [] =>
-        print_endline("Cannot redo");
-        model |> Updated.raise_invalid_action;
-      | [x, ...rest] =>
-        let (current, undo_stack) = restore(here, x, model.undo_stack);
-        {
-          ...x,
-          model: {
-            current,
-            undo_stack,
-            redo_stack: rest,
-          },
-        };
-      }
-    /* An undo entry holds the page, not what the store has for the other
-       modes and the slides not opened, all of which an import replaces. So
-       what came before it cannot be brought back. */
-    | Globals(FinishImportAll(Some(_))) =>
-      let current =
+    | Globals(Undo) => navigate(~here, ~undo=true, model)
+    | Globals(Redo) => navigate(~here, ~undo=false, model)
+    /* Undo and redo restore snapshots. All other actions go through Page,
+       which tells us whether to record the previous state. */
+    | action =>
+      let updated =
         Page.Update.update(
           ~import_log,
           ~get_log_and,
@@ -182,59 +174,53 @@ module Update = {
           action,
           model.current,
         );
-      print_endline("Import All cannot be undone: undo history cleared");
-      {
-        ...current,
-        model: {
-          current: current.model,
+      let* current = updated;
+      switch (action) {
+      /* Only a successful import replaces stored pages outside the snapshot,
+         so the earlier history cannot be restored. */
+      | Globals(FinishImportAll(Some(_))) when updated.is_edit =>
+        print_endline("Import All cannot be undone: undo history cleared");
+        Model.{
+          current,
           undo_stack: [],
           redo_stack: [],
-        },
-      };
-    | action =>
-      let current =
-        Page.Update.update(
-          ~import_log,
-          ~get_log_and,
-          ~schedule_action,
-          action,
-          model.current,
-        );
-      if (current.historic) {
-        let new_stack = [
-          {
-            ...current,
-            model:
-              Model.{
-                target: here,
-                departed: None,
-              },
-          },
-          ...model.undo_stack,
-        ];
-        let undo_stack =
-          if (model.current.globals.settings.cap_undo_stack) {
-            List.filteri(~f=(i, _) => i < capped_undo_stack_size, new_stack);
-          } else {
-            new_stack;
-          };
-        {
-          ...current,
-          model: {
-            current: current.model,
+        };
+      /* Page owns the history decision for every other update, including
+         a rejected import, which returns a quiet update. */
+      | _ =>
+        if (updated.historic) {
+          let new_stack = [
+            {
+              ...updated,
+              model:
+                Model.{
+                  target: here,
+                  departed: None,
+                },
+            },
+            ...model.undo_stack,
+          ];
+          let undo_stack =
+            if (model.current.globals.settings.cap_undo_stack) {
+              List.filteri(
+                ~f=(i, _) => i < capped_undo_stack_size,
+                new_stack,
+              );
+            } else {
+              new_stack;
+            };
+          Model.{
+            current,
             undo_stack,
             redo_stack: [],
-          },
-        };
-      } else {
-        {
-          ...current,
-          model: {
-            current: current.model,
-            undo_stack: leave(here, current.model, model.undo_stack),
-            redo_stack: leave(here, current.model, model.redo_stack),
-          },
-        };
+          };
+        } else {
+          Model.{
+            current,
+            undo_stack: leave(here, current, model.undo_stack),
+            redo_stack: leave(here, current, model.redo_stack),
+          };
+        }
       };
     };
   };

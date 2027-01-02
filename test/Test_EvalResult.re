@@ -178,13 +178,14 @@ let check_result_hidden_by_settings = () => {
   );
 };
 
-let calculate = (~queue_worker=None, model, term) => {
+let calculate = (~queue_worker=None, ~incremental_eval=true, model, term) => {
   open Language;
   let settings = {
     ...CoreSettings.off,
     statics: true,
     elaborate: true,
     dynamics: true,
+    incremental_eval,
   };
   Web.EvalResult.Update.calculate(
     ~settings,
@@ -196,6 +197,80 @@ let calculate = (~queue_worker=None, model, term) => {
       term,
     ),
     model,
+  );
+};
+
+/* Read the editor itself. A result is shown below the last binding
+   of the program. A sibling expression has its own scope. */
+let constructor_result = (program, expected) => {
+  open Haz3lcore;
+  let term = Test_Evaluator_Prelude.parse_exp(program);
+  let model = calculate(Web.EvalResult.Model.init, term);
+  switch (model.display) {
+  | Evaluation(Calculated(Some((_, editor)))) =>
+    let text =
+      Zipper.unselect_and_zip(~erase_buffer=true, editor.editor.state.zipper)
+      |> Printer.of_segment(~holes="?");
+    /* Layout may break a parenthesized type definition across lines. */
+    let spelling = text =>
+      String.filter(text, ~f=Fn.non(Char.is_whitespace));
+    check(string, program, spelling(expected), spelling(text));
+  | _ => fail("no result editor")
+  };
+};
+
+let constructor_names = () => {
+  let m = "module M={type T=+ C(Int)} in ";
+  let n = "module M={type T=+ C(Bool)} in ";
+  let local = "(" ++ m ++ "M.C(1))";
+  constructor_result(m ++ "M.C(1)", "M.C(1)");
+  constructor_result(
+    "module Shape={type T=+ Circle(Int)+Square(Int)} in [Shape.Circle(1),Shape.Square(2)]",
+    "[Shape.Circle(1), Shape.Square(2)]",
+  );
+  constructor_result("module M={type T=+ C(Int); let x=C(1)} in M.x", "C(1)");
+  constructor_result("type T=+ C(Int) in C(1)", "C(1)");
+  constructor_result("type A=Int in type T=+ C(A) in C(1)", "C(1)");
+  constructor_result("type R=(a=R -> Int) in type T=+ C(R) in C", "C");
+  constructor_result("let x=" ++ local ++ " in x", "C(1)");
+  constructor_result(n ++ "let x=" ++ local ++ " in x", "C(1)");
+  constructor_result(
+    "let f=fun (m:{type T=+ C(Int)}) -> m.C(1) in " ++ m ++ "f(M)",
+    "C(1)",
+  );
+  constructor_result(
+    m ++ "let v=M.C(1) in " ++ n ++ "(v,M.C(true))",
+    "(C(1), M.C(true))",
+  );
+};
+
+let constructor_collisions = () => {
+  let m = "module M={type T=+ C(Int)} in ";
+  constructor_result(
+    "let f=fun (x:Int) -> " ++ m ++ "M.C(x) in f(1)",
+    "C(1)",
+  );
+  constructor_result(
+    "module A : {let v : + C(Int)} = {module M={type T=+ C(Int)};let v=M.C(1)} in A.v",
+    "C(1)",
+  );
+  constructor_result(m ++ "module N=M in N.C(1)", "N.C(1)");
+  constructor_result(
+    m ++ "module N={type T=+ C(Bool)} in (M.C(1),N.C(true))",
+    "(M.C(1), N.C(true))",
+  );
+  constructor_result(
+    "type U=+ C(Bool) in (" ++ m ++ "M.C(1))",
+    "(type t = + C(Int) in C)(1)",
+  );
+  let both = "((type t = + C(Int) in C)(1), (type t' = + C(Bool) in C)(true))";
+  constructor_result(
+    "((" ++ m ++ "M.C(1)),(module M={type T=+ C(Bool)} in M.C(true)))",
+    both,
+  );
+  constructor_result(
+    "((type T=+ C(Int) in C(1)),(type T=+ C(Bool) in C(true)))",
+    both,
   );
 };
 
@@ -254,14 +329,21 @@ let test_unmatched = () => {
       List.length(Statics.Map.error_ids(info)),
     );
     let statics = result_statics(program);
+    let ctx = Haz3lcore.ExpToSegment.result_context(program, info);
     let witnesses =
       List.concat_map(statics.error_ids, ~f=id =>
         List.filter_map(
           Info.marks_of(Id.Map.find_exn(statics.info_map, id)),
           ~f=
             fun
-            | InexhaustiveMatch(_, _, Exp(v)) =>
-              Some(Test_Statics_ElabTypes.text(v))
+            | InexhaustiveMatch(_, Exp(v)) =>
+              Some(
+                ReadBack.text_in(
+                  ctx,
+                  Test_ShownReadsBack.shown_with(~casts=true, ()),
+                  v,
+                ),
+              )
             | _ => None,
         )
       );
@@ -281,6 +363,12 @@ let test_unmatched = () => {
   shown("((fun K : ? -> 3) : ? -> Int)(L(2))", ["L(2)"]);
   shown("case C(L(2)) | C(K) => 0 end", ["C(L(2))"]);
   shown("let C(K) = C(L(2)) in 0", ["C(L(2))"]);
+  /* Visit earlier values and the first pending binding, never its suffix. */
+  shown("{ let C(K) = C(L(2)); let C(K) = C(L(4)) }", ["C(L(2))"]);
+  shown(
+    "let f = fun x : T -> case x | C(K) => 3 end in { module N = { let x = f(C(L(2))) }; let C(K) = C(L(4)) }",
+    ["C(L(2))", "C(L(4))"],
+  );
   shown("case C(2) | C(1) => 0 | _ => 1 end", []);
   shown("case C(?) | C(1) => 0 | _ => 1 end", []);
   shown("fun x -> (fun K : ? -> 3)(L(2))", []);
@@ -319,7 +407,13 @@ let test_superseded_evaluation = () => {
   let requests = ref([]);
   let calculate =
     calculate(
-      ~queue_worker=Some(request => requests := [request, ...requests^]),
+      ~queue_worker=
+        Some(
+          request => {
+            requests := [request, ...requests^];
+            Web.WorkerClient.new_request_id();
+          },
+        ),
     );
   let update = (model, term, action) =>
     calculate(
@@ -402,6 +496,79 @@ let test_superseded_evaluation = () => {
   check(bool, "all marks at the end", true, reused(model) >= 2);
 };
 
+module IncrementalSetting = {
+  open Language;
+  module Model = Web.EvalResult.Model;
+  module Programs = Test_Evaluator_Incremental.Waiting;
+
+  /* Give the worker the cost of an expensive run, as in the cost gate test. */
+  let worker = (~incremental_eval, model: Model.t, term) => {
+    let prev = Model.latest_incr_eval(model);
+    let model = {
+      ...model,
+      incr_eval:
+        Calculated({
+          ...prev,
+          steps: WorkerServer.incremental_min_prev_steps,
+        }),
+    };
+    let request = ref(None);
+    ignore(
+      calculate(
+        ~queue_worker=
+          Some(
+            r => {
+              request := Some(r);
+              Web.WorkerClient.new_request_id();
+            },
+          ),
+        ~incremental_eval,
+        model,
+        term,
+      ),
+    );
+    Test_WorkerServer.run_request(Option.value_exn(request^));
+  };
+
+  let sync = (~incremental_eval, model, term) =>
+    Model.latest_incr_eval(calculate(~incremental_eval, model, term));
+
+  /* With reuse off the cache records the edited literal and no reuse marks. */
+  let from_scratch = (term, cache: EvaluatorState.incr_eval) => {
+    let edited = Test_Evaluator_Incremental.nth_top_level_rhs(1, term);
+    Id.Map.is_empty(cache.reused)
+    && Option.exists(
+         Id.Map.find(cache.entries, Exp.rep_id(edited)), ~f=entry =>
+         Exp.fast_equal(entry.value, edited)
+       );
+  };
+
+  /* The unchanged first binding makes this edit reusable on both paths. */
+  let respects_setting = (run, model, term) => {
+    let on: EvaluatorState.incr_eval =
+      run(~incremental_eval=true, model, term);
+    !Id.Map.is_empty(on.reused)
+    && from_scratch(term, run(~incremental_eval=false, model, term));
+  };
+
+  let program = defs => "let keep = 10 + 1 in " ++ Programs.source_of(defs);
+  let law =
+    QuickAndSlow.law(
+      ~quick=2,
+      ~count=40,
+      "Turning off incremental evaluation prevents reuse in the worker and on the main thread",
+      QCheck.make(~print=program, Programs.program),
+      defs => {
+        let before = Test_Evaluator_Prelude.parse_exp(program(defs));
+        let model = calculate(Model.init, before);
+        let after =
+          Test_Evaluator_Incremental.replace_int_lit(~from=2, ~to_=7, before);
+        respects_setting(worker, model, after)
+        && respects_setting(sync, model, after);
+      },
+    );
+};
+
 let tests = (
   "EvalResult",
   [
@@ -473,6 +640,16 @@ let tests = (
       check_result_hidden_by_settings,
     ),
     test_case(
+      "Constructor names below the last binding",
+      `Quick,
+      constructor_names,
+    ),
+    test_case(
+      "Keep different sums apart in a result",
+      `Slow,
+      constructor_collisions,
+    ),
+    test_case(
       "unmatched values are identified at the result, including inside a tuple",
       `Quick,
       test_unmatched,
@@ -492,5 +669,6 @@ let tests = (
       `Quick,
       test_superseded_evaluation,
     ),
-  ],
+  ]
+  @ IncrementalSetting.law,
 );

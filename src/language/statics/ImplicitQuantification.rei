@@ -11,6 +11,7 @@
         means `let swap = typfun a, b -> fun (p : (a, b)) -> …`. An annotation
         deeper in the body does not count, as it would change how many types
         `x` takes, and a function literal anywhere else quantifies nothing.
+      A module function quantifies its header just as a `let` does.
       `module x : t = e` quantifies nothing, and neither does the line
       `module x : t` of a signature: a polymorphic module is written with its
       `poly`. The lines of its signature quantify as any other's.
@@ -45,7 +46,7 @@
    The inserted `poly` binders, `typfun`s and type applications carry
    implicit ids (`Id.derive_implicit`), which is how the display tells them
    apart from written ones. With the "Implicit quantifiers" setting off it
-   hides every inserted `typfun` and `@<...>` in a term, and an implicit `poly`
+   hides inserted `typfun` and `@<...>` in a term where the binder is recoverable, and an implicit `poly`
    where it is outermost in a type ([leave_out_poly]), in the inspector and in
    messages. Where it is the reason for an error, the message says so after the
    type ([type_arguments_message]), or shows it, if two types would read the same
@@ -126,12 +127,6 @@ let wrap_exp:
    [ana] is expected: under all the implicit `typfun`s it gets by rule 2. */
 let under_typfuns: (Ctx.t, Typ.t) => (Ctx.t, Typ.t);
 
-/* Whether the module literal [def], checked against [ana], gets an implicit
-   `typfun`. One that does exports no type aliases, as under a written
-   `typfun`: they may mention its binders, which are out of scope outside
-   it. Every place that exports a module literal's aliases asks this. */
-let quantifies_module: (~ctx: Ctx.t, ~ana: Typ.t, Exp.t) => bool;
-
 /* Whether a node with these ids is nowhere in the program, as statics made it
    there. */
 let has_implicit_id: list(Id.t) => bool;
@@ -150,7 +145,10 @@ let split_implicit_poly: Typ.t => option((TPat.t, Typ.t));
    is one that nobody wrote: without that, and the variables that it binds. One
    whose name means something else there is told apart from that by
    Typ.show_vars_in, with primes: `a' -> a'` for `a -> a` below `type a = Int`.
-   So what is shown, read there, is the type.
+   So what is shown, read there, is the type, but for a variable of an implicit
+   `typfun` that has no name there: it is shown by the name it was written with, and
+   would be read as one more that the type quantifies. [to_read_back] keeps the `poly`
+   beside one.
    [of_constructor]: the type is a constructor's own, whose `poly` is over the
    parameters of its type. Nobody wrote that one either. */
 let leave_out_poly:
@@ -181,7 +179,17 @@ let under_implicit_polys: (Ctx.t, Typ.t) => (Ctx.t, Typ.t);
    type applications elaboration inserted at any depth. */
 let strip_typ: Typ.t => Typ.t;
 let strip_exp: Exp.t => Exp.t;
-let strip_any: Any.t => Any.t;
+let strip_any: (~keep: TPat.t => bool=?, Any.t) => Any.t;
+/* Name first, then omit only quantifiers the displayed context can
+   supply. Exposed function headers need their names when types show. */
+let as_written:
+  (
+    ~ctx: Ctx.t,
+    ~show_ascriptions: bool,
+    ~show_implicit_quantifiers: bool,
+    Any.t
+  ) =>
+  Any.t;
 
 /* Remove just the inserted wrappers at the head, for a bounded display
    that need not visit the whole value. */

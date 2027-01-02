@@ -48,7 +48,11 @@ let display_settings: ExpToSegment.Settings.t = {
   project_tables: false,
 };
 
-let exp_to_segment = ExpToSegment.exp_to_segment(~settings=display_settings);
+let exp_to_segment =
+  ExpToSegment.exp_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
+    ~settings=display_settings,
+  );
 
 let print_seg = Printer.of_segment(~holes="?", ~refractors=[]);
 
@@ -144,7 +148,7 @@ let tests = (
              )
           |> Option.value_exn;
         let ids =
-          ExpToSegment.uniquify_repeated_tiles([tile, tile])
+          ExpToSegment.uniquify_repeated_pieces([tile, tile])
           |> List.map(
                ~f=
                  fun
@@ -162,6 +166,55 @@ let tests = (
         | [_]
         | [_, _, _, ..._] => fail("expected two tiles")
         };
+      },
+    ),
+    /* As in a recursive function shown inside itself: the same holes and
+     * folds stand there again. */
+    test_case(
+      "repeated holes and folds get ids of their own",
+      `Quick,
+      () => {
+        open Language.IdTagged.FreshGrammar;
+        let hole = Language.Exp.fresh(EmptyHole);
+        let f = Exp.fn(Pat.var("x"), hole, None, None);
+        let seg =
+          ExpToSegment.exp_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings={
+              ...display_settings,
+              fold_fn_bodies: `Fold,
+            },
+            Exp.tuple([hole, f, hole, f]),
+          );
+        Test_EditSequence.check_ids(Zipper.unzip(seg));
+        let parsed = MakeTerm.go(seg);
+        let folds = parsed.projector_list;
+        check(int, "two folds", 2, List.length(folds));
+        let kept = (ids, id) => List.mem(ids, id, ~equal=Id.equal);
+        check(
+          bool,
+          "original hole",
+          true,
+          kept(Segment.ids(seg), Language.Exp.rep_id(hole)),
+        );
+        check(
+          bool,
+          "original function",
+          true,
+          kept(folds, Language.Exp.rep_id(f)),
+        );
+        List.iter(
+          folds,
+          ~f=id => {
+            let p = Language.Id.Map.find_exn(parsed.projectors, id);
+            check(
+              int,
+              "fold shares its function's id",
+              1,
+              List.count(Segment.ids([p.syntax]), ~f=Id.equal(id)),
+            );
+          },
+        );
       },
     ),
     /* Minimal shape of the field crash: a lambda whose body contains a
@@ -347,7 +400,11 @@ let projector_display_settings = {
 };
 
 let sample_to_seg = (v: Language.Exp.t): Segment.t =>
-  ExpToSegment.any_to_segment(~settings=projector_display_settings, Exp(v));
+  ExpToSegment.any_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
+    ~settings=projector_display_settings,
+    Exp(v),
+  );
 
 let check_sample_values = (msg: string, probes: Language.Sample.Map.t) => {
   let all: list(Language.Sample.t) = List.concat(Id.Map.data(probes));
@@ -652,6 +709,7 @@ let drawer_settings = {
 
 let drawer_seg_of_value = (v: Language.Exp.t): Segment.t =>
   ExpToSegment.any_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
     ~settings=drawer_settings,
     Exp(v |> Language.DHExp.strip_ascriptions),
   );
@@ -771,15 +829,38 @@ let drawer_case = (~passes: int, ~prog: string, msg: string) => {
   };
 };
 
-/* ── THE RED TEST: duplicate-id value through the display path ──────────
- * All synchronous producers tested above freshen correctly, but the field
- * crash proves SOME producer delivers values with repeated ids (stale
- * worker results / adoption / any future producer). The display layer
- * must not die on them: it is a pretty-printer, not an invariant checker.
- * This grafts the same subterm twice into one value (ids shared — exactly
- * what the crash dumps show: out-of-order shards [0,1,2,0,1,2,...]) and
- * requires the display path to survive. RED until ExpToSegment de-dupes
- * repeated tile ids at its public exits. */
+/* A captured value can share a subtree even in one synchronous run.
+   Exercise both the actual probes and the shared value directly. */
+let shared_sample = (source, expected) =>
+  test_case(
+    "shared value in " ++ source,
+    `Quick,
+    () => {
+      let (_, expr, info_map, targets) = parse_with_probes(source);
+      let eval_info =
+        Language.EvalInfo.of_info_map(~probe_all=false, ~targets, info_map);
+      let (_, state) =
+        Language.Evaluator.evaluate(
+          ~eval_info,
+          ~env=Language.Builtins.env_init,
+          expr,
+        );
+      let samples = Language.EvaluatorState.get_probes(state);
+      switch (List.concat(Id.Map.data(samples))) {
+      | [sample] =>
+        check(
+          string,
+          "both occurrences",
+          expected,
+          print_seg(sample_to_seg(sample.value)),
+        );
+        check_sample_values("probe", samples);
+        check_sample_values_drawer("probe", samples);
+      | []
+      | [_, _, ..._] => fail("expected one sample")
+      };
+    },
+  );
 
 let grafted_dup_value = (): Language.Exp.t => {
   /* An if/then/else = a 3-shard tile, matching the field dump's
@@ -828,6 +909,11 @@ let dup_display_case = (msg: string) => {
 };
 
 let drawer_tests = [
+  shared_sample("let x = [1] in ^^probe((x,x))", "([1], [1])"),
+  shared_sample(
+    "let x = if y then 1 else 2 in ^^probe((x,x))",
+    "(if y then 1 else 2, if y then 1 else 2)",
+  ),
   test_case("drawer: recursive walk stuck on free col", `Quick, () =>
     drawer_case(~passes=2, ~prog=rec_stuck_prog, "drawer rec-stuck")
   ),
