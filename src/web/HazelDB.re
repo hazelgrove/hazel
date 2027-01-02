@@ -56,7 +56,7 @@ let store_names = (db: db): list(string) => {
 };
 
 let blocked_message = "Hazel was updated, and can't open your saved work while an older version is open. Close Hazel's other tabs, and this one will go on by itself.";
-let outdated_message = "A newer version of Hazel has opened in this browser, so this tab can no longer load or save your work. Reload the page to go on.";
+let outdated_message = "A newer version of Hazel has opened in this browser, so this tab can no longer load or save your work. Copy what you just typed here, as it may be lost, and reload the page.";
 
 /* Every save opens the database, so say it only the first time. */
 let told_outdated = ref(false);
