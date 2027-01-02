@@ -685,7 +685,7 @@ let map_roots = (f: t => t) => {
     );
   go;
 };
-let each = (f: t => unit, ty: t): unit => {
+let each = (~in_names=false, f: t => unit, ty: t): unit => {
   let visits = visits();
   let rec go = ty =>
     visit(
@@ -694,6 +694,9 @@ let each = (f: t => unit, ty: t): unit => {
       () => {
         f(ty);
         List.iter(parts(ty), ~f=go);
+        if (in_names) {
+          List.iter(in_names_of(ty), ~f=go);
+        };
       },
     );
   go(ty);

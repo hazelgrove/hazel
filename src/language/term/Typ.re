@@ -4398,7 +4398,7 @@ type normal_forms = {
      sites even at the same type hash. Share copies by site and hash only
      inside one expansion, with its own object tables so that a partial
      expansion cannot escape or be skipped by a later caller. */
-  expanding: option(t),
+  expanding: option(Lazy.t(Id.Set.t)),
   applied: Hashtbl.Poly.t((TypHash.t, Id.t), list((t, t))),
   applied_to_own: Hashtbl.Poly.t((TypHash.t, Id.t), list((t, t))),
   /* Recursive types that are a call. */
@@ -4545,14 +4545,20 @@ let find_or_add_in_steps = (table, key, find: unit => Trampoline.t('a)) =>
     )
   };
 
+/* Collect every site in an input type once, lazily, when a candidate
+   comparison actually needs to distinguish input sites from intermediate
+   constructors introduced while unfolding. */
+let ids_in = (ty: t): Id.Set.t => {
+  let ids = ref(Id.Set.empty);
+  TypWalk.each(~in_names=true, t => ids := Id.Set.add(ids^, rep_id(t)), ty);
+  ids^;
+};
+
 /* Unfolding can put different constructors around the same input on
    different paths through a definition. Only those intermediate sites
    can differ, never a leaf, a site in the input or a display name. */
-let same_inputs = (input, a, b) => {
-  let from_input = ty => {
-    let id = rep_id(ty);
-    TypWalk.somewhere(~in_names=true, t => Id.equal(rep_id(t), id), input);
-  };
+let same_inputs = (input_ids: Lazy.t(Id.Set.t), a, b) => {
+  let from_input = ty => Id.Set.mem(Lazy.force(input_ids), rep_id(ty));
   let visits = TypWalk.visits();
   let rec same = (a, b) =>
     phys_equal(a, b)
@@ -4658,13 +4664,13 @@ let normalize = (scope: Ctx.t, ty: t): t => {
       | None =>
         let local =
           new_normal_forms(
-            ~expanding=ty,
+            ~expanding=lazy(ids_in(ty)),
             ~is_held=forms.is_held,
             ~in_name=Option.is_none(forms.in_names),
             forms.own,
           );
         by_head(local, ctx, ty);
-      | Some(input) =>
+      | Some(input_ids) =>
         switch (TypHash.hash(ty)) {
         | Some(hash) =>
           let has_own =
@@ -4677,7 +4683,7 @@ let normalize = (scope: Ctx.t, ty: t): t => {
           let key = (hash, rep_id(ty));
           switch (
             List.find(Hashtbl.find_multi(table, key), ~f=((source, _)) =>
-              same_inputs(input, source, ty)
+              same_inputs(input_ids, source, ty)
             )
           ) {
           | Some((_, made)) => return(made)
