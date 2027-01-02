@@ -174,16 +174,9 @@ module Model = {
     let exercises =
       switch (live) {
       | Some(live) =>
-        let live = Array.of_list(live.exercises);
-        let i = ref(0);
-        Slides.map_caches(
-          restored.exercises,
-          ~f=e => {
-            let l = live[i^];
-            incr(i);
-            exercise(e, Some(l));
-          },
-        );
+        List.map2_exn(restored.exercises, live.exercises, ~f=(e, l) =>
+          Slides.same_version(e, exercise(e, Some(l)))
+        )
       | None =>
         Slides.map_caches(restored.exercises, ~f=e => exercise(e, None))
       };
