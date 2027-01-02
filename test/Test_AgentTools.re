@@ -25,8 +25,7 @@ let mk_statics = (z: Zipper.t): StaticsBase.Map.t =>
 let render_zipper = (z: Zipper.t): string =>
   Printer.of_zipper(~holes="?", z);
 
-let run_agent_action = (code: string, a: Action.Structural.t) => {
-  let z = mk_zipper(code);
+let run_agent_action_on = (z: Zipper.t, a: Action.Structural.t) => {
   Perform.go(
     ~settings=CoreSettings.on,
     ~statics=CachedStatics.empty,
@@ -39,6 +38,8 @@ let run_agent_action = (code: string, a: Action.Structural.t) => {
     },
   );
 };
+
+let run_agent_action = code => run_agent_action_on(mk_zipper(code));
 
 /** Runs a no-path insert_before / insert_after (the InsertAtProgramBoundary
     action). Before → prepend at program start; After → append at program end. */
@@ -4453,29 +4454,424 @@ let rename_and_path_safety_tests = (
       },
     ),
     test_case(
-      "rename to a name shadowed later in scope is rejected", `Quick, ()
-      /* Renaming x -> y would make the rewritten use of x in [x + y] be
-         captured by the inner [let y = 2]; statics would not flag this. */
-      =>
-        expect_failure_mentioning(
-          "let x = 1 in let y = 2 in x + y",
-          Update(Pattern, "x", "y"),
-          ["already occurs", "\"y\""],
-          "rename_to_shadowing_name",
-        )
-      ),
+      "renaming the second x keeps the first x in its definition", `Quick, () =>
+      check_rendered(
+        "shadowed x",
+        "let x = 1 in let y = x + 1 in y * 2",
+        apply_and_render(
+          "let x = 1 in let x = x + 1 in x * 2",
+          Update(Pattern, "x#2", "y"),
+        ),
+      )
+    ),
     test_case(
-      "rename to an outer name referenced in scope is rejected", `Quick, ()
-      /* Renaming b -> a would make the existing reference to outer [a] in
-         [a + b] resolve to the renamed binding instead (capture). */
-      =>
+      "renaming an annotated recursive function updates both calls", `Quick, () =>
+      check_rendered(
+        "recursive calls",
+        "let g : Int -> Int = fun x -> if x < 1 then 0 else g(x - 1) in g(3)",
+        apply_and_render(
+          "let f : Int -> Int = fun x -> if x < 1 then 0 else f(x - 1) in f(3)",
+          Update(Pattern, "f", "g : Int -> Int"),
+        ),
+      )
+    ),
+    test_case(
+      "a recursive type alias is renamed in its definition too", `Quick, () =>
+      check_rendered(
+        "rename_recursive_type_alias",
+        "type U = +A +B(U) in let a : U = B(A) in a",
+        apply_and_render(
+          "type T = +A +B(T) in let a : T = B(A) in a",
+          Update(Pattern, "T", "U"),
+        ),
+      )
+    ),
+    test_case(
+      "a name that is bound inside but hides no use is allowed", `Quick, () =>
+      check_rendered(
+        "rename_to_harmless_name",
+        "let y = 1 in y + (let y = 2 in y)",
+        apply_and_render(
+          "let x = 1 in x + (let y = 2 in y)",
+          Update(Pattern, "x", "y"),
+        ),
+      )
+    ),
+    test_case("a type alias and its parameter", `Quick, () =>
+      check_rendered(
+        "parameterized",
+        "type U(b) = +A(b) in let x : U(Int) = A(1) in x",
+        apply_and_render(
+          "type T(a) = +A(a) in let x : T(Int) = A(1) in x",
+          Update(Pattern, "T", "U(b)"),
+        ),
+      )
+    ),
+    test_case("a parenthesized alias parameter shadows an alias", `Quick, () =>
+      check_rendered(
+        "alias parameter",
+        "type a = Int in type T((b)) = b in fun (x : T(String)) -> x",
+        apply_and_render(
+          "type a = Int in type T((a)) = a in fun (x : T(String)) -> x",
+          Update(Pattern, "T", "T((b))"),
+        ),
+      )
+    ),
+    test_case(
+      "a parenthesized alias parameter cannot capture an alias", `Quick, () =>
+      expect_failure_mentioning(
+        "type b = Int in type T((a)) = b in fun (x : T(String)) -> x",
+        Update(Pattern, "T", "T((b))"),
+        ["use"],
+        "captured alias",
+      )
+    ),
+    test_case(
+      "a type parameter hole keeps its argument position",
+      `Quick,
+      () => {
+        let code = "let f@<a, b, ?>(n) = fun (x : b) -> x in f@<String, Bool, Int>(0)";
         expect_failure_mentioning(
-          "let a = 1 in let b = 2 in a + b",
-          Update(Pattern, "b", "a"),
-          ["already occurs", "\"a\""],
-          "rename_captures_outer_reference",
-        )
-      ),
+          code,
+          Update(Pattern, "f", "f@<?, c, d>(n)"),
+          ["type parameter holes"],
+          "moving the hole",
+        );
+        check_rendered(
+          "keeping the hole",
+          "let f@<c, d, ?>(n) = fun (x : d) -> x in f@<String, Bool, Int>(0)",
+          apply_and_render(code, Update(Pattern, "f", "f@<c, d, ?>(n)")),
+        );
+      },
+    ),
+    test_case("a value parameter cannot replace a type parameter", `Quick, () =>
+      expect_failure_mentioning(
+        "let f@<a>(x) = x in f",
+        Update(Pattern, "f", "f(y, z)"),
+        ["value and type parameters"],
+        "different parameter kinds",
+      )
+    ),
+    test_case(
+      "type parameters stay in their argument group",
+      `Quick,
+      () => {
+        let code = "let f@<a>() = fun (x : a) -> x in f";
+        expect_failure_mentioning(
+          code,
+          Update(Pattern, "f", "f()@<b>"),
+          ["same positions"],
+          "moving past an empty argument",
+        );
+        expect_failure_mentioning(
+          "let f@<a, b>@<c> = fun (x : b) -> x in f",
+          Update(Pattern, "f", "f@<p>@<q, r>"),
+          ["same positions"],
+          "moving between type groups",
+        );
+        check_rendered(
+          "keeping the type group",
+          "let f@<b> () = fun (x : b) -> x in f",
+          apply_and_render(code, Update(Pattern, "f", "f@<b>()")),
+        );
+      },
+    ),
+    test_case(
+      "tuple positions include empty entries and labels",
+      `Quick,
+      () => {
+        let code = "let f(x, _, ()) = x in f((), 2, ())";
+        expect_failure_mentioning(
+          code,
+          Update(Pattern, "f", "f((), y, _)"),
+          ["same positions"],
+          "moving an empty tuple",
+        );
+        check_rendered(
+          "keeping the empty tuple",
+          "let f(y, _, ()) = y in f((), 2, ())",
+          apply_and_render(code, Update(Pattern, "f", "f(y, _, ())")),
+        );
+        let labeled = "let f(a=x, b=y) = x in f(a=1, b=2)";
+        expect_failure_mentioning(
+          labeled,
+          Update(Pattern, "f", "f(b=p, a=q)"),
+          ["tuple labels"],
+          "swapping labels",
+        );
+        check_rendered(
+          "keeping labels",
+          "let f(a=p, b=q) = p in f(a=1, b=2)",
+          apply_and_render(labeled, Update(Pattern, "f", "f(a=p, b=q)")),
+        );
+      },
+    ),
+    test_case(
+      "an omitted label can take the caller's label",
+      `Quick,
+      () => {
+        expect_failure_mentioning(
+          "let f(x, y) = x in f(a=1, 2)",
+          Update(Pattern, "f", "f(_=p, q)"),
+          ["tuple labels"],
+          "closing a label",
+        );
+        check_rendered(
+          "keeping an explicit nonlabel",
+          "let f(_=p, q) = p in f(a=1, 2)",
+          apply_and_render(
+            "let f(_=x, y) = x in f(a=1, 2)",
+            Update(Pattern, "f", "f(_=p, q)"),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "an empty tuple still claims its label",
+      `Quick,
+      () => {
+        let code = "let f(a=(), x, y) = x in f(a=(), c=1, b=())";
+        expect_failure_mentioning(
+          code,
+          Update(Pattern, "f", "f(b=(), p, q)"),
+          ["tuple labels"],
+          "changing a sibling's label",
+        );
+        check_rendered(
+          "keeping the sibling's label",
+          "let f(a= (), p, q) = p in f(a= (), c=1, b= ())",
+          apply_and_render(code, Update(Pattern, "f", "f(a=(), p, q)")),
+        );
+      },
+    ),
+    test_case("a wildcard or hole keeps its argument position", `Quick, () =>
+      List.iter(
+        ["_", "?"],
+        ~f=slot => {
+          let code = "let f(x, y, " ++ slot ++ ") = y in f(1, 2, 3)";
+          expect_failure_mentioning(
+            code,
+            Update(Pattern, "f", "f(" ++ slot ++ ", a, b)"),
+            ["same positions"],
+            "moving " ++ slot,
+          );
+          check_rendered(
+            "keeping " ++ slot,
+            "let f(a, b, " ++ slot ++ ") = b in f(1, 2, 3)",
+            apply_and_render(
+              code,
+              Update(Pattern, "f", "f(a, b, " ++ slot ++ ")"),
+            ),
+          );
+        },
+      )
+    ),
+    test_case(
+      "each poly in an annotation takes its own type arguments",
+      `Quick,
+      () => {
+        let code = "let f : poly a -> poly b -> ? = fun (x : b) -> x in f";
+        expect_failure_mentioning(
+          code,
+          Update(Pattern, "f", "f : poly p, q -> ?"),
+          ["same positions"],
+          "combining two type argument groups",
+        );
+        expect_failure_mentioning(
+          "let f : poly a, b -> ? = fun (x : b) -> x in f",
+          Update(Pattern, "f", "f : poly p -> poly q -> ?"),
+          ["same positions"],
+          "splitting a type argument group",
+        );
+        expect_failure_mentioning(
+          "let f(x : a) : ? = fun (y : a) -> y in f",
+          Update(Pattern, "f", "f(x : Int) : poly b -> ?"),
+          ["same positions"],
+          "moving a type argument into the return annotation",
+        );
+        check_rendered(
+          "renaming within each group",
+          "let f : poly p -> poly q -> ? = fun (x : q) -> x in f",
+          apply_and_render(
+            code,
+            Update(Pattern, "f", "f : poly p -> poly q -> ?"),
+          ),
+        );
+        expect_failure_mentioning(
+          "let f : (poly a -> ?, poly b -> ?) = (fun (x : a) -> x, fun (y : b) -> y) in f",
+          Update(Pattern, "f", "f : poly p -> poly q -> ?"),
+          ["same positions"],
+          "turning a tuple of polys into a curried poly",
+        );
+        expect_failure_mentioning(
+          "let (f : poly a -> ?, g : poly b -> ?) = (typfun t -> fun (x : t) -> x, typfun u -> fun (y : u) -> y) in (f, g)",
+          Update(Pattern, "(f, g)", "(f : poly p -> poly q -> ?, g : ?)"),
+          ["same positions"],
+          "moving a poly group across tuple entries",
+        );
+        expect_failure_mentioning(
+          "let f : (x=poly a -> a -> a, y=poly b -> b -> b) = (x=typfun t -> fun v -> v, y=typfun u -> fun w -> w) in f.x@<Int>(1)",
+          Update(
+            Pattern,
+            "f",
+            "f : (y=poly p -> p -> p, x=poly q -> q -> q)",
+          ),
+          ["same positions"],
+          "swapping tuple labels in an annotation",
+        );
+        check_rendered(
+          "renaming within tuple annotation entries",
+          "let f : (x= poly p -> p -> p, y= poly q -> q -> q) = (x= typfun t -> fun v -> v, y= typfun u -> fun w -> w) in f.x@<Int>(1)",
+          apply_and_render(
+            "let f : (x=poly a -> a -> a, y=poly b -> b -> b) = (x=typfun t -> fun v -> v, y=typfun u -> fun w -> w) in f.x@<Int>(1)",
+            Update(
+              Pattern,
+              "f",
+              "f : (x=poly p -> p -> p, y=poly q -> q -> q)",
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "an annotation hole keeps its type argument position",
+      `Quick,
+      () => {
+        let code = "let f : poly a, b, ? -> b -> b = typfun s, t, u -> fun x -> x in f@<String, Bool, Int>";
+        expect_failure_mentioning(
+          code,
+          Update(Pattern, "f", "f : poly ?, a, b -> b -> b"),
+          ["type parameter holes"],
+          "moving the annotation hole",
+        );
+        check_rendered(
+          "keeping the annotation hole",
+          "let f : poly c, d, ? -> d -> d = typfun s, t, u -> fun x -> x in f@<String, Bool, Int>",
+          apply_and_render(
+            code,
+            Update(Pattern, "f", "f : poly c, d, ? -> d -> d"),
+          ),
+        );
+      },
+    ),
+    test_case("a function type parameter shadows an alias", `Quick, () =>
+      check_rendered(
+        "type parameter in the body",
+        {|type a = Int in let f@<b>(x : b) = fun (y : b) -> y in f@<String>("s")|},
+        apply_and_render(
+          {|type a = Int in let f@<a>(x : a) = fun (y : a) -> y in f@<String>("s")|},
+          Update(Pattern, "f", "f@<b>(x : b)"),
+        ),
+      )
+    ),
+    test_case("a function type parameter cannot capture an alias", `Quick, () =>
+      expect_failure_mentioning(
+        {|type b = Int in let f@<a>(x : a) = fun (y : b) -> y in f@<String>("s")|},
+        Update(Pattern, "f", "f@<b>(x : b)"),
+        ["use"],
+        "captured type alias",
+      )
+    ),
+    test_case(
+      "annotation parameters follow their argument positions", `Quick, () =>
+      check_rendered(
+        "swapped quantifiers",
+        "let f : poly b, a -> Int -> ? = fun n -> fun (x : b) -> x in f@<String, Bool>(0)",
+        apply_and_render(
+          "let f : poly a, b -> Int -> ? = fun n -> fun (x : a) -> x in f@<String, Bool>(0)",
+          Update(Pattern, "f", "f : poly b, a -> Int -> ?"),
+        ),
+      )
+    ),
+    test_case(
+      "an implicit annotation parameter binds in the definition", `Quick, () =>
+      check_rendered(
+        "implicit parameter",
+        {|let f : b -> ? = fun n -> fun (x : b) -> x in f@<String>("s")|},
+        apply_and_render(
+          {|let f : a -> ? = fun n -> fun (x : a) -> x in f@<String>("s")|},
+          Update(Pattern, "f", "f : b -> ?"),
+        ),
+      )
+    ),
+    test_case("a written typfun has its own parameter", `Quick, () =>
+      check_rendered(
+        "explicit shadow",
+        "let f : poly b -> Int -> ? = typfun a -> fun n -> fun (x : a) -> x in f@<String>(0)",
+        apply_and_render(
+          "let f : poly a -> Int -> ? = typfun a -> fun n -> fun (x : a) -> x in f@<String>(0)",
+          Update(Pattern, "f", "f : poly b -> Int -> ?"),
+        ),
+      )
+    ),
+    test_case(
+      "a function header quantifies its argument annotation", `Quick, () =>
+      check_rendered(
+        "implicit header",
+        {|let f(x : b) = fun (y : b) -> y in f@<String>("s")|},
+        apply_and_render(
+          {|let f(x : a) = fun (y : a) -> y in f@<String>("s")|},
+          Update(Pattern, "f", "f(x : b)"),
+        ),
+      )
+    ),
+    test_case(
+      "a function's return annotation scopes over its body", `Quick, () =>
+      check_rendered(
+        "return annotation",
+        "let f(n) : poly b -> ? = fun (x : b) -> x in f(0)@<String>",
+        apply_and_render(
+          "let f(n) : poly a -> ? = fun (x : a) -> x in f(0)@<String>",
+          Update(Pattern, "f", "f(n) : poly b -> ?"),
+        ),
+      )
+    ),
+    test_case("naming a type hole", `Quick, () =>
+      check_rendered(
+        "type hole",
+        "type T = Int in 1",
+        apply_and_render(
+          "type ? = Int in 1",
+          Update(Pattern, "{empty type pattern hole}", "T"),
+        ),
+      )
+    ),
+    test_case("a use inside a projector", `Quick, () =>
+      check_rendered(
+        "fold",
+        "let y = 1 in ^^fold(y + 1) + ?",
+        apply_and_render(
+          "let x = 1 in ^^fold(x + 1) + ?",
+          Update(Pattern, "x", "y"),
+        ),
+      )
+    ),
+    test_case("a quote is a use and a filter metavariable is not", `Quick, () =>
+      check_rendered(
+        "quote",
+        "let $w = 0 in pause $v in of_alfa_exp $w end + $w",
+        apply_and_render(
+          "let $v = 0 in pause $v in of_alfa_exp $v end + $v",
+          Update(Pattern, "$v", "$w"),
+        ),
+      )
+    ),
+    test_case("a filter use cannot become a metavariable", `Quick, () =>
+      expect_failure_mentioning(
+        "let $x = 0 in pause $x in 1",
+        Update(Pattern, "$x", "$v"),
+        ["use"],
+        "filter",
+      )
+    ),
+    test_case("swapping two names would capture the second", `Quick, () =>
+      expect_failure_mentioning(
+        "let (x,y) = (1,2) in let x = 5 in x + y",
+        Update(Pattern, "(x, y)", "(y,x)"),
+        ["use"],
+        "swap",
+      )
+    ),
     test_case("tuple-pattern arity change is rejected", `Quick, ()
       /* Old binds 2 names, new binds 3: old->new use-site mapping is
          ambiguous, so this must hard-error instead of silently leaving
@@ -5689,12 +6085,12 @@ let module_member_tests = (
       () => {
         let result =
           apply_and_render(
-            "let m = { let x = 1; let y = x + 2 } in m",
+            "let m = { let x = 1; let y = x == 2 } in m",
             Update(Pattern, "m/x", "base"),
           );
         check_rendered(
           "member_rename",
-          "let m = { let base = 1; let y = base + 2 } in m",
+          "let m = { let base = 1; let y = base == 2 } in m",
           result,
         );
       },
@@ -5708,11 +6104,6 @@ let module_member_tests = (
           [
             (
               "let m = { type T = Int } in let k = { type T = Bool } in let f = fun (x : m.T) -> x in (f : ?)(1)",
-              "k",
-              "m",
-            ),
-            (
-              "let k = { type T = Int } in type m = { type T = Bool } in let x : k.T = 1 in x",
               "k",
               "m",
             ),
@@ -5741,11 +6132,21 @@ let module_member_tests = (
           expect_failure_mentioning(
             code,
             Update(Pattern, path, pattern),
-            ["already occurs"],
+            ["Not renaming"],
             code,
           )
         );
       },
+    ),
+    test_case("a type cannot capture a value at a single dot", `Quick, () =>
+      check_rendered(
+        "path root",
+        "let m = { type T = Int } in type m = { type T = Bool } in let x : m.T = 1 in x",
+        apply_and_render(
+          "let k = { type T = Int } in type m = { type T = Bool } in let x : k.T = 1 in x",
+          Update(Pattern, "k", "m"),
+        ),
+      )
     ),
     test_case(
       "locals in earlier member definitions cannot capture a rename",
@@ -5797,26 +6198,62 @@ let module_member_tests = (
       },
     ),
     test_case(
-      "renaming an exported member used outside is rejected", `Quick, () => {
-      switch (
-        run_agent_action(
-          "module M = { let x = 1; let y = 2 } in M.x",
+      "a member selected directly or through an unknown type", `Quick, () =>
+      List.iter(
+        [
+          "M.x",
+          "let m : ? = M in m.x",
+          "let m : ? = M in m.z",
+          "let m : ? = M in (m : { let x : Int })",
+        ],
+        ~f=read =>
+        expect_failure_mentioning(
+          "module M = { let x = 1; let y = 2 } in " ++ read,
           Update(Pattern, "M/x", "z"),
+          ["member"],
+          read,
         )
-      ) {
-      | Ok(_) =>
-        Alcotest.fail("expected rename breaking external M.x to be rejected")
-      | Error(Action.Failure.Composition_action_failure(msg)) =>
-        check(
-          bool,
-          "member_rename_external_rejected",
-          true,
-          StringUtil.match(StringUtil.regexp("static error"), msg),
+      )
+    ),
+    test_case(
+      "equality observes either member name through an unknown type",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "(m:?) == {let x=1}",
+          "(m:?) == {let y=1}",
+          "(m:?) == ({let x=1}:?)",
+          "m != {let x=1}",
+        ],
+        ~f=comparison =>
+        expect_failure_mentioning(
+          "let m={let x=1} in " ++ comparison,
+          Update(Pattern, "m/x", "y"),
+          ["equality"],
+          comparison,
         )
-      | Error(e) =>
-        Alcotest.fail("unexpected failure kind: " ++ Action.Failure.show(e))
-      }
-    }),
+      )
+    ),
+    test_case("a type member in a projection or signature", `Quick, () =>
+      List.iter(
+        ["let a : M.T = 1 in a", "fun (m : { type T = Int }) -> 1"], ~f=read =>
+        expect_failure_mentioning(
+          "module M = { type T = Int } in " ++ read,
+          Update(Pattern, "M/T", "U"),
+          ["member"],
+          read,
+        )
+      )
+    ),
+    test_case("renaming a repeated member would expose the first", `Quick, () =>
+      expect_failure_mentioning(
+        "module M = { let x = 1; let x = 2 } in M.x",
+        Update(Pattern, "M/x#2", "y"),
+        ["another member"],
+        "repeated",
+      )
+    ),
     test_case(
       "oversized chunk on the fast path succeeds",
       `Slow,
@@ -6005,10 +6442,632 @@ let module_member_tests = (
         );
       },
     ),
+    test_case("a local mem does not use library equality", `Quick, () =>
+      check_rendered(
+        "local mem",
+        "let mem = fun a -> a in let m = { let y = 1 } in mem(m)",
+        apply_and_render(
+          "let mem = fun a -> a in let m = { let x = 1 } in mem(m)",
+          Update(Pattern, "m/x", "y"),
+        ),
+      )
+    ),
+    ...List.map(
+         [
+           "((m:?):Int) == (({let x=1}:?):Int)",
+           "let eq(a : Int, b : Int) = a == b in eq((m:?), ({let x=1}:?))",
+           "mem([m], {let x=1})",
+           "let contains=mem in contains([m], {let x=1})",
+           "assoc([(m,7)], {let x=1})",
+           "unique([m, {let x=1}])",
+         ],
+         ~f=comparison =>
+         test_case("equality through " ++ comparison, `Quick, () =>
+           expect_failure_mentioning(
+             "let m={let x=1} in " ++ comparison,
+             Update(Pattern, "m/x", "y"),
+             ["equality"],
+             comparison,
+           )
+         )
+       ),
   ],
 );
 
+module RenameLaw = {
+  type edit = {
+    id: Id.t,
+    path: string,
+    name: string,
+    pattern: string,
+    by: string,
+    replacement: string,
+    fresh: bool,
+    member: bool,
+  };
+
+  let nodes = z =>
+    HighLevelNodeMap.build(z, mk_statics(z))
+    |> Option.value(~default=Id.Map.empty);
+
+  /* Number repeated paths using the order seen by the tool. */
+  let path_to = (nodes, id) => {
+    let node = HighLevelNodeMap.find(nodes, id);
+    let base =
+      List.map(node.path, ~f=HighLevelNodeMap.id_to_name(nodes))
+      |> String.concat(~sep="/");
+    let rec numbered = n => {
+      let path = base ++ "#" ++ Int.to_string(n);
+      switch (HighLevelNodeMap.path_to_id_opt(nodes, path)) {
+      | Some(other) when !Id.equal(other, id) => numbered(n + 1)
+      | Some(_) => path
+      | None => QCheck.Test.fail_report("no path to " ++ path)
+      };
+    };
+    numbered(1);
+  };
+
+  /* Programs.gen_tuple_pattern can put the annotation after both
+     names. Swap the names when they are written together. */
+  let swap = name =>
+    switch (
+      String.split_on_chars(name, ~on=['(', ')', ',', ' '])
+      |> List.filter(~f=s => !String.is_empty(s))
+    ) {
+    | [x, y]
+        when
+          Token.is_var(x)
+          && Token.is_var(y)
+          && String.equal(name, "(" ++ x ++ ", " ++ y ++ ")") =>
+      Some("(" ++ y ++ ", " ++ x ++ ")")
+    | _ => None
+    };
+
+  /* Use fresh names for exports so the inverse is unambiguous, except
+     when deliberately making compared members agree or disagree. */
+  let proposal = (~comparison, ~member, collide, name) =>
+    if (comparison && !member) {
+      None;
+    } else if (comparison && collide) {
+      Some((name, String.equal(name, "x") ? "y" : "x", false));
+    } else if (Token.is_var(name) || Token.is_ctr(name)) {
+      let upper = Char.is_uppercase(name.[0]);
+      let quoted = String.is_prefix(name, ~prefix="$");
+      let fresh = !collide || member || quoted;
+      let by =
+        if (quoted) {
+          "$renamed";
+        } else if (upper) {
+          fresh ? "Renamed" : "M";
+        } else {
+          fresh ? "renamed" : "x";
+        };
+      Some((name, by, fresh));
+    } else if (collide && !member) {
+      Option.map(swap(name), ~f=by => (name, by, false));
+    } else {
+      None;
+    };
+
+  let pattern_of = (z, node) => {
+    let pat = CompositionGo.Local.Utils.get_inner_term_id(Pat, node);
+    let seg =
+      CompositionGo.Local.segment_of_term(
+        z,
+        Some(pat),
+        CachedSyntax.init(z),
+      )
+      |> Option.value_exn;
+    Printer.of_segment(~holes="?", seg);
+  };
+
+  let choose = (~comparison, z, index, collide) => {
+    let ns = nodes(z);
+    let available =
+      Id.Map.to_alist(ns)
+      |> List.filter_map(~f=((id, node)) => {
+           let member = CompositionGo.Local.Utils.is_module_member(node);
+           let name = HighLevelNodeMap.id_to_name(ns, id);
+           Option.map(proposal(~comparison, ~member, collide, name), ~f=names =>
+             (id, node, member, names)
+           );
+         });
+    if (List.is_empty(available)) {
+      QCheck.assume_fail();
+    };
+    let (id, node, member, (name, by, fresh)) =
+      List.nth_exn(available, index mod List.length(available));
+    let pattern = pattern_of(z, node);
+    let rest =
+      String.chop_prefix(pattern, ~prefix=name)
+      |> Option.value_or_thunk(~default=QCheck.assume_fail);
+    {
+      id,
+      path: path_to(ns, id),
+      name,
+      pattern,
+      by,
+      replacement: by ++ rest,
+      fresh,
+      member,
+    };
+  };
+
+  let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+
+  let observe = z => {
+    let exp = term(z);
+    let (map, elab) =
+      Statics.mk(
+        CoreSettings.on,
+        Builtins.ctx_init(Some(Operators.default_mode)),
+        exp,
+      );
+    let ty =
+      (Statics.Map.lookup_exp(Exp.rep_id(exp), map) |> Option.value_exn).
+        syn_ty;
+    let result =
+      switch (
+        Evaluator.evaluate_and_limit(
+          ~step_limit=20000,
+          ~env=Builtins.env_init,
+          elab,
+        )
+      ) {
+      | StepLimitExceeded =>
+        QCheck.Test.fail_report("evaluation exceeded the step limit")
+      | LimitedCompleted((value, _)) => value
+      };
+    (result, ty, ErrorPrint.all(map));
+  };
+
+  let same = (property, a, b) =>
+    String.equal(a, b)
+    || QCheck.Test.fail_reportf("%s\nbefore: %s\nafter: %s", property, a, b);
+
+  /* The evaluator returns the same value, up to a renamed export. */
+  let value_preserved = (undo, a, b) =>
+    Equality.semantic.exp(a, b)
+    || same(
+         "value",
+         QCheck_Util.show_core_exp(a),
+         undo(QCheck_Util.show_core_exp(b)),
+       );
+
+  /* The result type keeps its structure and names other than this one. */
+  let type_preserved = (undo, a, b) =>
+    Equality.semantic.typ(a, b)
+    || same(
+         "type",
+         QCheck_Util.show_core_typ(a),
+         undo(QCheck_Util.show_core_typ(b)),
+       );
+
+  /* Errors stay the same after restoring the fresh spelling. */
+  let errors_preserved = (undo, a, b) => {
+    let sorted = xs =>
+      List.sort(xs, ~compare=String.compare) |> String.concat(~sep="\n");
+    same("errors", sorted(a), sorted(List.map(b, ~f=undo)));
+  };
+
+  /* Renaming back restores the syntax even when the new name was in use. */
+  let renamed = (edit, z, after, undo) => {
+    let ns = nodes(after);
+    let name = HighLevelNodeMap.id_to_name(ns, edit.id);
+    same("name", edit.by, name)
+    && (
+      !edit.fresh
+      || same(
+           "text",
+           QCheck_Util.show_core_exp(term(z)),
+           undo(QCheck_Util.show_core_exp(term(after))),
+         )
+    )
+    && (
+      switch (
+        run_agent_action_on(
+          after,
+          Update(Pattern, path_to(ns, edit.id), edit.pattern),
+        )
+      ) {
+      | Ok(back) =>
+        Equality.syntactic.exp(term(z), term(back))
+        || QCheck.Test.fail_report("rename back: " ++ render_zipper(back))
+      | Error(e) =>
+        QCheck.Test.fail_report("rename back: " ++ Action.Failure.show(e))
+      }
+    );
+  };
+
+  /* A fresh name can only be refused for a member of a module. */
+  let refused = (edit, e) =>
+    switch (e) {
+    | Action.Failure.Composition_action_failure(why)
+        when
+          !String.equal(edit.name, edit.by)
+          && String.is_prefix(why, ~prefix="Not ")
+          && (
+            !edit.fresh
+            || edit.member
+            && String.is_substring(why, ~substring="member")
+          ) =>
+      true
+    | _ =>
+      QCheck.Test.fail_report(
+        edit.path ++ " refused: " ++ Action.Failure.show(e),
+      )
+    };
+
+  let cases = (~comparisons=false, options) => {
+    let ordinary =
+      QCheck.Gen.map(
+        code => (code, false),
+        Programs.gen(~one_result=true, options),
+      );
+    let compared =
+      QCheck.Gen.map(code => (code, true), Programs.gen_member_comparison);
+    QCheck.make(
+      ~print=
+        (((code, _), i, c)) =>
+          Printf.sprintf("%s\nchoice %d, try collision %b", code, i, c),
+      QCheck.Gen.triple(
+        comparisons
+          ? QCheck.Gen.oneof_weighted([(9, ordinary), (1, compared)])
+          : ordinary,
+        QCheck.Gen.int_range(0, 999),
+        QCheck.Gen.bool,
+      ),
+    );
+  };
+
+  let preserved = (undo, z, after) => {
+    let (v, t, errors) = observe(z);
+    let (v2, t2, errors2) = observe(after);
+    value_preserved(undo, v, v2)
+    && type_preserved(undo, t, t2)
+    && errors_preserved(undo, errors, errors2);
+  };
+
+  /* Renaming a declaration preserves the program or explains the refusal. */
+  let keeps_meaning = (((code, comparison), index, collide)) => {
+    let z =
+      switch (
+        FastParse.of_text(
+          ~materialize=Triggers.invoked_projector,
+          ~root=Exp,
+          code,
+        )
+      ) {
+      | Some(seg) => Zipper.unzip(seg)
+      | None => mk_zipper(code)
+      };
+    let edit = choose(~comparison, z, index, collide);
+    let undo =
+      edit.fresh
+        ? String.substr_replace_all(~pattern=edit.by, ~with_=edit.name)
+        : Fn.id;
+    switch (
+      run_agent_action_on(z, Update(Pattern, edit.path, edit.replacement))
+    ) {
+    | Error(e) => refused(edit, e)
+    | Ok(after) =>
+      renamed(edit, z, after, undo) && preserved(undo, z, after)
+    };
+  };
+
+  let parameter_list = (size, f) =>
+    List.init(size, ~f) |> String.concat(~sep=", ");
+
+  /* A parameter at any position gets String. Following a neighbour or
+     the outer alias instead gives Bool or Int. */
+  let parameter_case = (~annotation, (left, right)) => {
+    let arguments = (here, other) =>
+      parameter_list(left + 1 + right, i => i == left ? here : other(i));
+    let pattern = name => {
+      let names = arguments(name, i => "t" ++ Int.to_string(i));
+      annotation
+        ? Printf.sprintf("f : poly %s -> Int -> ?", names)
+        : Printf.sprintf("f@<%s>(x : %s)", names, name);
+    };
+    let program = alias =>
+      Printf.sprintf(
+        "type %s = Int in let %s = %sfun (y : %s) -> y in f@<%s>(%s)",
+        alias,
+        pattern("a"),
+        annotation ? "fun n -> " : "",
+        alias,
+        arguments("String", _ => "Bool"),
+        annotation ? "0" : {|"s"|},
+      );
+    (program("a"), program("b"), pattern("b"));
+  };
+
+  /* Renaming a parameter preserves the definition's uses and its result. */
+  let parameter_preserved = (code, path, pattern) => {
+    let z = mk_zipper(code);
+    switch (run_agent_action_on(z, Update(Pattern, path, pattern))) {
+    | Error(e) => QCheck.Test.fail_report(Action.Failure.show(e))
+    | Ok(after) =>
+      let node = HighLevelNodeMap.path_to_node(nodes(after), path);
+      same("pattern", pattern, pattern_of(after, node))
+      && preserved(Fn.id, z, after);
+    };
+  };
+
+  /* A reference to the outer alias must prevent capture. */
+  let alias_protected = (code, action) => {
+    expect_failure_mentioning(code, action, ["use"], "alias capture");
+    true;
+  };
+
+  let type_parameter = (~annotation, positions) => {
+    let (code, capture, pattern) = parameter_case(~annotation, positions);
+    parameter_preserved(code, "f", pattern)
+    && alias_protected(capture, Update(Pattern, "f", pattern));
+  };
+
+  /* Give one parameter String and every other argument Bool. The outer
+     alias is Int, so losing a use or moving it can both be observed. */
+  let parameter_slots = ((left, right, hole_first)) => {
+    let index = left + (hole_first ? 1 : 0);
+    let hole = left + (hole_first ? 0 : 1);
+    let arguments = parameter_list(left + right + 2);
+    let types = arguments(i => i == index ? "String" : "Bool");
+    let params = (at, name) =>
+      arguments(i =>
+        i == at
+          ? name : i == index || i == hole ? "?" : "t" ++ Int.to_string(i)
+      );
+    let alias = name => "T(" ++ params(index, "(" ++ name ++ ")") ++ ")";
+    let header = (at, name) => "f@<" ++ params(at, name) ++ ">(n)";
+    let code =
+      "let "
+      ++ header(index, "a")
+      ++ " = fun (x : a) -> x in f@<"
+      ++ types
+      ++ ">(0)";
+    expect_failure_mentioning(
+      code,
+      Update(Pattern, "f", header(hole, "b")),
+      ["type parameter holes"],
+      "a hole changed places with a parameter",
+    );
+    parameter_preserved(code, "f", header(index, "b"))
+    && parameter_preserved(
+         "type a = Int in type "
+         ++ alias("a")
+         ++ " = a in fun (x : T("
+         ++ types
+         ++ ")) -> x",
+         "T",
+         alias("b"),
+       );
+  };
+
+  /* The caller supplies the selected entry first. Its label must keep
+     finding it wherever the parameter occurs in the tuple. */
+  let mixed_header = ((left, right)) => {
+    let args = parameter_list(left + right + 2);
+    let header = (group, label, name) =>
+      "f"
+      ++ group
+      ++ "("
+      ++ args(i => i == left ? label ++ "=" ++ name : "_")
+      ++ ")";
+    let definition = "let " ++ header("@<a>", "selected", "x") ++ " = x in f";
+    let code =
+      definition ++ "@<Int>(" ++ args(i => i == 0 ? "selected=1" : "0") ++ ")";
+    /* Return f itself so a bad call cannot mask an unsafe edit. */
+    let refuses = (group, label) =>
+      expect_failure_mentioning(
+        definition,
+        Update(Pattern, "f", header(group, label, "p")),
+        ["same positions"],
+        "changing a parameter's kind or label",
+      );
+    refuses("(z)", "selected");
+    refuses("@<b>", "other");
+    parameter_preserved(code, "f", header("@<b>", "selected", "p"));
+  };
+
+  /* Each outermost poly group keeps its position and enclosing tuple
+     entry (and label) across an annotation rename. */
+  let annotation_groups = ((left, right)) => {
+    let prefix = (count, start) =>
+      List.init(count, ~f=i => "t" ++ Int.to_string(start + i));
+    let curried = middle => {
+      let lead =
+        prefix(left, 0)
+        |> List.map(~f=n => "poly " ++ n ++ " -> ")
+        |> String.concat;
+      let tail =
+        prefix(right, left)
+        |> List.map(~f=n => "poly " ++ n ++ " -> ")
+        |> String.concat;
+      "f : " ++ lead ++ middle ++ tail ++ "?";
+    };
+    let curried_code = middle =>
+      "let " ++ curried(middle) ++ " = fun (x : b) -> x in f";
+    let refuses = (code, pat, why) =>
+      expect_failure_mentioning(
+        code,
+        Update(Pattern, "f", pat),
+        ["same positions"],
+        why,
+      );
+    let split = curried_code("poly a -> poly b -> ");
+    let combined = curried_code("poly a, b -> ");
+    refuses(split, curried("poly p, q -> "), "combining poly groups");
+    refuses(
+      combined,
+      curried("poly p -> poly q -> "),
+      "splitting a poly group",
+    );
+    let entries = (a, b, label_a, label_b) =>
+      parameter_list(left + right + 2, i =>
+        i == left
+          ? label_a ++ "= poly " ++ a ++ " -> " ++ a ++ " -> " ++ a
+          : i == left + 1
+              ? label_b ++ "= poly " ++ b ++ " -> " ++ b ++ " -> " ++ b : "?"
+      );
+    let values =
+      parameter_list(left + right + 2, i =>
+        i == left
+          ? "selected=typfun t -> fun v -> v"
+          : i == left + 1 ? "other=typfun u -> fun w -> w" : "0"
+      );
+    let tuple_def = (a, b, la, lb) =>
+      "let f : ("
+      ++ entries(a, b, la, lb)
+      ++ ") = ("
+      ++ values
+      ++ ") in f.selected@<Int>(1)";
+    let moved_entries = (p, q) =>
+      parameter_list(left + right + 2, i =>
+        i == left
+          ? "selected= poly " ++ p ++ " -> poly " ++ q ++ " -> ?"
+          : i == left + 1 ? "other= ?" : "?"
+      );
+    let tuple_code = tuple_def("a", "b", "selected", "other");
+    refuses(
+      tuple_code,
+      "f : (" ++ entries("p", "q", "other", "selected") ++ ")",
+      "swapping tuple annotation labels",
+    );
+    refuses(
+      tuple_code,
+      "f : (" ++ moved_entries("p", "q") ++ ")",
+      "moving a poly group across tuple entries",
+    );
+    refuses(
+      tuple_code,
+      "f : poly p -> poly q -> ?",
+      "flattening a tuple of polys into a curried poly",
+    );
+    parameter_preserved(
+      tuple_code,
+      "f",
+      "f : (" ++ entries("p", "q", "selected", "other") ++ ")",
+    )
+    && parameter_preserved(split, "f", curried("poly p -> poly q -> "));
+  };
+
+  /* Either rename merges the two spellings. Only a use of the outer x
+     under the inner y would change its binding. */
+  let capture_iff_outer_used = ((uses, outer, read)) => {
+    let program = (first, second, body) =>
+      Printf.sprintf(
+        "let %s = 1 in let %s = %s in %s",
+        first,
+        second,
+        read ? first ++ " + 1" : "2",
+        String.concat(~sep=" + ", body),
+      );
+    let code = program("x", "y", uses);
+    let (from, by) = outer ? ("x", "y") : ("y", "x");
+    let edit: Action.Structural.t = Update(Pattern, from, by);
+    if (List.mem(uses, "x", ~equal=String.equal)) {
+      expect_failure_mentioning(
+        code,
+        edit,
+        ["use", "\"" ++ by ++ "\""],
+        "capture_iff_outer_used",
+      );
+    } else {
+      check_rendered(
+        "capture_iff_outer_used",
+        program(by, by, List.map(uses, ~f=_ => by)),
+        apply_and_render(code, edit),
+      );
+    };
+    true;
+  };
+
+  let scopes = {
+    open QCheck.Gen;
+    let name = MenhirParser.AST.gen_ident(~minimal_idents=true);
+    QCheck.make(
+      ~print=QCheck.Print.(triple(list(string), bool, bool)),
+      triple(list_size(int_range(1, 5), name), bool, bool),
+    );
+  };
+
+  let tests = (
+    "AgentTools.RenameLaw",
+    QuickAndSlow.law(
+      ~quick=1,
+      ~count=100,
+      ~parts=10,
+      ~slow_cases=
+        cases(
+          ~comparisons=true,
+          {
+            ...Programs.running,
+            shadows: true,
+            size: 2,
+          },
+        ),
+      "a rename keeps the value, type and errors or explains its refusal",
+      cases({
+        ...Programs.running,
+        shadows: true,
+        size: 1,
+        quantifiers: false,
+        quotations: false,
+      }),
+      keeps_meaning,
+    )
+    @ QuickAndSlow.law(
+        ~quick=1,
+        ~count=16,
+        "renaming any type parameter preserves meaning or refuses capture",
+        QCheck.pair(QCheck.int_range(0, 3), QCheck.int_range(0, 3)),
+        type_parameter(~annotation=false),
+      )
+    @ QuickAndSlow.law(
+        ~quick=1,
+        ~count=16,
+        "renaming an annotation parameter preserves meaning or refuses capture",
+        QCheck.pair(QCheck.int_range(0, 3), QCheck.int_range(0, 3)),
+        type_parameter(~annotation=true),
+      )
+    @ QuickAndSlow.law(
+        ~quick=1,
+        ~count=16,
+        "renaming next to a hole keeps the same type argument",
+        QCheck.triple(
+          QCheck.int_range(0, 2),
+          QCheck.int_range(0, 2),
+          QCheck.bool,
+        ),
+        parameter_slots,
+      )
+    @ QuickAndSlow.law(
+        ~quick=1,
+        ~count=16,
+        "a mixed header keeps argument kinds and tuple labels",
+        QCheck.pair(QCheck.int_range(0, 3), QCheck.int_range(0, 3)),
+        mixed_header,
+      )
+    @ QuickAndSlow.law(
+        ~quick=1,
+        ~count=16,
+        "annotation poly groups keep their positions and tuple labels",
+        QCheck.pair(QCheck.int_range(0, 3), QCheck.int_range(0, 3)),
+        annotation_groups,
+      )
+    @ QuickAndSlow.law(
+        ~quick=8,
+        ~count=100,
+        "capture_iff_outer_used",
+        scopes,
+        capture_iff_outer_used,
+      ),
+  );
+};
+
 let tests = [
+  RenameLaw.tests,
   whitespace_normalization_tests,
   paste_funnel_tests,
   edit_action_tests,
