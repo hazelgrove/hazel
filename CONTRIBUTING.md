@@ -265,8 +265,9 @@ Full tests of `dev` always use GitHub. The choice is made by
 `.github/scripts/choose-runner.js`; the planner's test command above also runs its tests.
 
 If a runner disappears during a check, the job can fail early or time out
-45 minutes after it started. GitHub does not move the running job to another
-machine. The lookup reserves no runner, so a job can also get stuck
+45 minutes after it started (60 for Full tests). GitHub does not move the
+running job to another machine. The lookup reserves no runner, so a job can
+also get stuck
 [in the queue for up to 24 hours](https://docs.github.com/en/actions/reference/limits)
 before it starts. Cancel a stranded run and re-run it on GitHub.
 
