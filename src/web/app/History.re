@@ -50,7 +50,7 @@ module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
 
-  let navigate =
+  let travel =
       (~import_log, ~get_log_and, ~schedule_action, direction, model: Model.t) =>
     switch (JumpHistory.travel(direction, model.current, model.jumps)) {
     | None => return_quiet(model)
@@ -93,6 +93,44 @@ module Update = {
       };
     };
 
+  let navigate = (~focus, ~undo, model: Model.t) => {
+    let (source, destination) =
+      undo
+        ? (model.undo_stack, model.redo_stack)
+        : (model.redo_stack, model.undo_stack);
+    switch (source) {
+    | [] =>
+      print_endline(undo ? "Cannot undo" : "Cannot redo");
+      model |> Updated.raise_invalid_action;
+    | [{ model: entry, _ } as x, ...rest] =>
+      WorkerClient.cancel();
+      Haz3lcore.FocusEffect.restore(entry.focus);
+      let current = restore(~from=model.current, entry.state);
+      let left =
+        Model.{
+          state: model.current,
+          focus,
+        };
+      let destination = [
+        {
+          ...x,
+          model: left,
+        },
+        ...destination,
+      ];
+      {
+        ...x,
+        model:
+          Model.{
+            ...model,
+            current,
+            undo_stack: undo ? rest : destination,
+            redo_stack: undo ? destination : rest,
+          },
+      };
+    };
+  };
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   let update =
       (
@@ -106,66 +144,13 @@ module Update = {
     let focus = Haz3lcore.FocusEffect.capture();
     switch (action) {
     | Globals(Navigate(direction)) =>
-      navigate(~import_log, ~get_log_and, ~schedule_action, direction, model)
-    | Globals(Undo) =>
-      switch (model.undo_stack) {
-      | [] =>
-        print_endline("Cannot undo");
-        model |> Updated.raise_invalid_action;
-      | [x, ...rest] =>
-        Haz3lcore.FocusEffect.restore(x.model.focus);
-        {
-          ...x,
-          model: {
-            ...model,
-            current: restore(~from=model.current, x.model.state),
-            undo_stack: rest,
-            redo_stack: [
-              {
-                ...x,
-                model:
-                  Model.{
-                    state: model.current,
-                    focus,
-                  },
-              },
-              ...model.redo_stack,
-            ],
-          },
-        };
-      }
-    | Globals(Redo) =>
-      switch (model.redo_stack) {
-      | [] =>
-        print_endline("Cannot redo");
-        model |> Updated.raise_invalid_action;
-      | [x, ...rest] =>
-        Haz3lcore.FocusEffect.restore(x.model.focus);
-        {
-          ...x,
-          model: {
-            ...model,
-            current: restore(~from=model.current, x.model.state),
-            undo_stack: [
-              {
-                ...x,
-                model:
-                  Model.{
-                    state: model.current,
-                    focus,
-                  },
-              },
-              ...model.undo_stack,
-            ],
-            redo_stack: rest,
-          },
-        };
-      }
-    /* An undo entry holds the page, not what the store has for the other
-       modes and the slides not opened, all of which an import replaces. So
-       what came before it cannot be brought back. */
-    | Globals(FinishImportAll(Some(_))) =>
-      let current =
+      travel(~import_log, ~get_log_and, ~schedule_action, direction, model)
+    | Globals(Undo) => navigate(~focus, ~undo=true, model)
+    | Globals(Redo) => navigate(~focus, ~undo=false, model)
+    /* Undo and redo restore snapshots. All other actions go through Page,
+       which tells us whether to record the previous state. */
+    | action =>
+      let updated =
         Page.Update.update(
           ~import_log,
           ~get_log_and,
@@ -173,77 +158,70 @@ module Update = {
           action,
           model.current,
         );
-      print_endline("Import All cannot be undone: undo history cleared");
-      {
-        ...current,
-        model: {
-          current: current.model,
+      let* current = updated;
+      switch (action) {
+      /* Only a successful import replaces stored pages outside the snapshot,
+         so the earlier history cannot be restored. */
+      | Globals(FinishImportAll(Some(_))) when updated.is_edit =>
+        print_endline("Import All cannot be undone: undo history cleared");
+        Model.{
+          current,
           jumps: JumpHistory.empty,
           undo_stack: [],
           redo_stack: [],
-        },
-      };
-    | action =>
-      let current =
-        Page.Update.update(
-          ~import_log,
-          ~get_log_and,
-          ~schedule_action,
-          action,
-          model.current,
-        );
-      let jumps =
-        if (current.jump) {
-          JumpHistory.record(~from=model.current, current.model, model.jumps);
-        } else {
-          /* Switching modes unloads the entire set of editors. */
-          switch (action) {
-          | Editors(SwitchMode(_) | ShowConfig(_))
-              when
-                !
-                  Poly.equal(
-                    Editors.Model.mode_of(model.current.editors),
-                    Editors.Model.mode_of(current.model.editors),
-                  ) => JumpHistory.empty
-          | _ => model.jumps
-          };
         };
-      if (current.historic) {
-        let new_stack = [
-          {
-            ...current,
-            model:
-              Model.{
-                state: model.current,
-                focus,
-              },
-          },
-          ...model.undo_stack,
-        ];
-        let undo_stack =
-          if (model.current.globals.settings.cap_undo_stack) {
-            List.filteri(~f=(i, _) => i < capped_undo_stack_size, new_stack);
+      /* Page owns the history decision for every other update, including
+         a rejected import, which returns a quiet update. */
+      | _ =>
+        let jumps =
+          if (updated.jump) {
+            JumpHistory.record(~from=model.current, current, model.jumps);
           } else {
-            new_stack;
+            /* Switching modes unloads the entire set of editors. */
+            switch (action) {
+            | Editors(SwitchMode(_) | ShowConfig(_))
+                when
+                  !
+                    Poly.equal(
+                      Editors.Model.mode_of(model.current.editors),
+                      Editors.Model.mode_of(current.editors),
+                    ) => JumpHistory.empty
+            | _ => model.jumps
+            };
           };
-        {
-          ...current,
-          model: {
-            current: current.model,
+        if (updated.historic) {
+          let new_stack = [
+            {
+              ...updated,
+              model:
+                Model.{
+                  state: model.current,
+                  focus,
+                },
+            },
+            ...model.undo_stack,
+          ];
+          let undo_stack =
+            if (model.current.globals.settings.cap_undo_stack) {
+              List.filteri(
+                ~f=(i, _) => i < capped_undo_stack_size,
+                new_stack,
+              );
+            } else {
+              new_stack;
+            };
+          Model.{
+            current,
             jumps,
             undo_stack,
             redo_stack: [],
-          },
-        };
-      } else {
-        {
-          ...current,
-          model: {
-            current: current.model,
+          };
+        } else {
+          {
+            ...model,
+            current,
             jumps,
-            undo_stack: model.undo_stack,
-            redo_stack: model.redo_stack,
-          },
+          };
         };
       };
     };

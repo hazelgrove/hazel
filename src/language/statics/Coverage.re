@@ -318,6 +318,7 @@ module type UnseenPatternList = {
 
   /* A wildcard for each of the given columns */
   let wilds: list(Typ.t) => t;
+  let empty_witness: (Ctx.t, Typ.t, Typ.t, Ctr.all_ctrs) => t;
 
   /*
    Generate and prepend the new item to the list based on the type of the column.
@@ -593,6 +594,49 @@ module UnseenPatternList: UnseenPatternList = {
     | Infinite =>
       cons_from_type(seen_in_col, col_type, all_ctrs, Ctr.default_ctr, rest)
     };
+
+  /* The empty matrix starts with one column. Only products need examples
+     for their fields. Share the space equally among siblings and stop on
+     returning to a recursive definition, even with different arguments. */
+  let empty_witness = (ctx, first, head, ctrs) => {
+    let rec column = (sites, space, ty, head: Typ.t, ctrs: Ctr.all_ctrs, tail) =>
+      switch (ctrs, head.term) {
+      /* Whatever the type, an empty map gives find_first_unseen_ctr
+         nothing to pick. A wildcard fills just this field, even for an
+         open sum whose only variants are unknown. */
+      | (Finite(map), _) when Ctr.Map.is_empty(map) => cons_wild(tail)
+      | (Finite(map), Prod(_)) =>
+        let (ctr, fields) = Ctr.Map.min_elt_exn(map);
+        let width = List.length(fields);
+        let site = Typ.recursive_site(ctx, ty);
+        if (width >= space
+            || Option.exists(site, ~f=id =>
+                 List.mem(sites, id, ~equal=Id.equal)
+               )) {
+          cons_wild(tail);
+        } else {
+          let sites = Option.to_list(site) @ sites;
+          let share = (space - 1) / max(1, width);
+          let field = (ty, tail) => {
+            let head = Typ.head(ctx, ty);
+            column(sites, share, ty, head, Ctr.all_ctrs_of_typ(head), tail);
+          };
+          cons_ctr(
+            ctr,
+            head,
+            ctrs,
+            List.fold_right(fields, ~init=tail, ~f=field),
+          );
+        };
+      /* Only products need field examples. For any other finite type the
+         map is nonempty and Seen.init leaves every constructor available,
+         so cons_unseen can pick one and wildcard its arguments. Infinite
+         types use cons_from_type's exhaustive literal or wildcard rules. */
+      | (Finite(_) | Infinite, _) => cons_unseen(Seen.init, head, ctrs, tail)
+      };
+    /* 63 positions fit five complete levels of pairs and their leaves. */
+    column([], 63, first, head, ctrs, empty);
+  };
 
   let cons_type_default =
       (
@@ -1099,7 +1143,6 @@ module CheckMatrix: CheckMatrix = {
       unseen_pattern;
     };
 
-  // We assume col_tys is already normalized.
   let rec check_matrix =
           (
             ~concrete,
@@ -1114,8 +1157,8 @@ module CheckMatrix: CheckMatrix = {
     let check_matrix = check_matrix(~ctx, ~concrete, ~may_miss, ~on_call);
     switch (col_tys) {
     | [] => failwith("Empty column types.")
-    | [first_col_ty, ...rem_col_tys] =>
-      let first_col_ty = Typ.head(ctx, first_col_ty);
+    | [first, ...rem_col_tys] =>
+      let first_col_ty = Typ.head(ctx, first);
       switch (Ctr.all_ctrs_of_typ(first_col_ty)) {
       | Finite(map) when Ctr.Map.is_empty(map) && !Ctr.open_sum(first_col_ty) =>
         /* No constructors (e.g. Void): no value of this type can exist, so
@@ -1170,10 +1213,19 @@ module CheckMatrix: CheckMatrix = {
             ~init=(
               true, // fold initialized to true regardless of current column so unseen checks work.
               // stays if no row has a constructor of the type
-              Ctr.Map.is_empty(ctrs)
-                ? unnamed_value(UnseenPatternList.wilds(rem_col_tys))
-                  |> Option.value(~default=UnseenPatternList.wilds(col_tys))
-                : UnseenPatternList.wilds(col_tys),
+              if (!Ctr.Map.is_empty(ctrs)) {
+                UnseenPatternList.wilds(col_tys);
+              } else if (List.is_empty(m) && !first_col_exhaustive) {
+                UnseenPatternList.empty_witness(
+                  ctx,
+                  first,
+                  first_col_ty,
+                  all_ctrs,
+                );
+              } else {
+                unnamed_value(UnseenPatternList.wilds(rem_col_tys))
+                |> Option.value(~default=UnseenPatternList.wilds(col_tys));
+              },
               first_col_redundant_rows,
             ),
             ~f=(

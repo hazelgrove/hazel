@@ -111,6 +111,7 @@ and path =
   | Beyond(int, string)
   | Select(path, string)
   | Call(path, path)
+  | Tuple(list(TupleEntry.t(path)))
   | Instantiate(path, list(t))
   /* `(P : S)`, an argument with fewer members. It is the module P. */
   | Narrow(path, t)

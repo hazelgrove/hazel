@@ -90,7 +90,7 @@ let add_shared:
     Model.t
   ) =>
   Model.t;
-let integrate_share: (~settings: Language.CoreSettings.t, Model.t) => Model.t;
+let read_share: unit => option((string, string));
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =

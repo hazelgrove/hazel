@@ -942,7 +942,9 @@ module B : { module M : R({type T=Int})..slot; let x : M.J.T; let f : M.J.T -> I
   let x = "bad";
   let f(n) = n + 1
 } in B.f(B.x)|},
-    Errors(["\"bad\": Expecting type Int but got inconsistent type String"]),
+    Errors([
+      "\"bad\": Expecting type M.J.T but got inconsistent type String",
+    ]),
   ),
   line(
     "a module supplied by an argument between two signature projections",
@@ -1351,7 +1353,9 @@ module B : { module M : R..Slot(H); let x : M.J.T } = {
   module M = { type J = { type T = String }; module J = { type T = Int }; let back = [] };
   let x = "bad"
 } in B.x|},
-    Errors(["\"bad\": Expecting type Int but got inconsistent type String"]),
+    Errors([
+      "\"bad\": Expecting type M.J.T but got inconsistent type String",
+    ]),
   ),
   line(
     "a later application of a recursive member still checks the argument",
@@ -2965,7 +2969,7 @@ let at_signatures = [
       (
         "a member of the wrong type",
         "{ type T = Int; let x = true; let y(n) = n < 1 }",
-        Errors(["true: Expecting type Int but got inconsistent type Bool"]),
+        Errors(["true: Expecting type T but got inconsistent type Bool"]),
       ),
       (
         "a missing member",
@@ -4062,6 +4066,47 @@ and reading_at = (scope, path) =>
     reading_at(before, path)
   };
 
+/* Whether [ty] is of a missing type by whose name the module has another one, further
+   out: in `{ type T = [Int]; module X = { type U = T } }` a T that X lacks is [Int]
+   for U. That is an error too where the signature says something else of U. */
+let rec takes_another = (scope: list(member), ty: ty): bool =>
+  switch (ty) {
+  | Int
+  | Bool
+  | Implicit => false
+  | List(ty) => takes_another(scope, ty)
+  | Named(path) => takes_another_at(scope, String.split(path, ~on='.'))
+  }
+and takes_another_at = (scope, path) =>
+  switch (scope, path) {
+  | ([], _)
+  | (_, []) => false
+  | ([Type(name, ty, fault), ...before], [t]) when String.equal(name, t) =>
+    switch (fault) {
+    | Missing =>
+      List.exists(
+        before,
+        ~f=
+          fun
+          | Type(name, _, _) => String.equal(name, t)
+          | Value(_)
+          | Module(_) => false,
+      )
+    | Right => takes_another(before, ty)
+    | Too_many
+    | Wrong_type
+    | Wrong_kind => false
+    }
+  | (
+      [Module({ name, _ }, members, _), ...before],
+      [m, ...[_, ..._] as rest],
+    )
+      when String.equal(name, m) =>
+    takes_another_at(List.rev(members) @ before, rest)
+  | ([Value(_) | Type(_) | Module(_), ...before], _) =>
+    takes_another_at(before, path)
+  };
+
 /* The original dispute must be marked. A dependent member may
    fit the local reading, or have to fit the declared one, e.g. when
    another field forces that reading of the whole submodule. Only
@@ -4128,6 +4173,8 @@ let errors_of_faults = (members: list(member)): errors_of_faults => {
             /* An unapplied type function cannot fill a slot for a type. */
             | Type(name, ty, Right)
                 when Poly.equal(meaning(ty), Type_function) =>
+              error(~possible=true, mismatch(name, ty_text(ty)))
+            | Type(name, ty, Right) when takes_another(scope, ty) =>
               error(~possible=true, mismatch(name, ty_text(ty)))
             | Value(_, ty, Wrong_type) =>
               error(~possible=Poly.equal(meaning(ty), Text), wrong)
@@ -4236,6 +4283,38 @@ let faults_are_errors =
            ),
          );
     },
+  );
+
+let faults_apart =
+  List.map(
+    [
+      (
+        "What a module lacks does not change what is said of a member after it",
+        "{ module X : { let y : Int }; let m; let v : [m.T] }",
+        "{ let more = 1; module X = { let z = 1 }; let m = { type T = String }; let v = [1] }",
+        ["module: ModuleMissingMembers"],
+      ),
+      (
+        "A type that a module lacks can be another around it",
+        "{ type T = [Int]; module X : { type T = Bool; type U = T } }",
+        "{ type T = [Int]; module X = { type U = T } }",
+        ["T: ModuleTypeMemberMismatch U", "module: ModuleMissingMembers"],
+      ),
+    ],
+    ~f=((name, signature, body, expected)) =>
+    Alcotest.test_case(
+      name,
+      `Quick,
+      () => {
+        let program =
+          Printf.sprintf("(fun (m : %s) -> m)(%s)", signature, body);
+        Alcotest.(check(list(string)))(
+          program,
+          expected,
+          List.sort(errors_by_term(program), ~compare=String.compare),
+        );
+      },
+    )
   );
 
 /* A function that calls itself is analyzed more than once, at first for its type
@@ -4634,5 +4713,6 @@ let tests = (
   @ second_names
   @ module_lines
   @ faults_are_errors
+  @ faults_apart
   @ in_a_recursive_function,
 );

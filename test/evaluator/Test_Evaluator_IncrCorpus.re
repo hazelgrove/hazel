@@ -15,6 +15,14 @@ open Haz3lcore;
 let edits_per_program = 3;
 let min_compared = 120;
 
+/* FastParse also accepts fragments. Complete missing operands as the
+   editor does before passing a slide to the evaluator. */
+let read_slide = src =>
+  FastParse.of_text(~root=Exp, src)
+  |> Option.map(~f=seg =>
+       MakeTerm.from_zip_for_sem(Zipper.unzip(seg), ~root=Exp).term
+     );
+
 let tests = (
   "Evaluator.IncrCorpus",
   [
@@ -38,14 +46,10 @@ let tests = (
         List.iter(
           files,
           ~f=path => {
-            let src =
-              In_channel.read_all(path)
-              |> Util.StringUtil.trim_leading
-              |> Util.StringUtil.strip_final_newline;
-            switch (FastParse.of_text(~root=Exp, src)) {
+            let src = In_channel.read_all(path) |> ParsedCorpus.normalize;
+            switch (read_slide(src)) {
             | None => ()
-            | Some(seg) =>
-              let exp = MakeTerm.go(seg).term;
+            | Some(exp) =>
               for (_ in 1 to edits_per_program) {
                 let edit = ProgramEdits.gen(st);
                 let edited = ProgramEdits.apply(edit, exp);
@@ -78,7 +82,7 @@ let tests = (
                     edited,
                   );
                 };
-              };
+              }
             };
           },
         );
@@ -98,6 +102,19 @@ let tests = (
           compared^ >= min_compared,
         );
       },
+    ),
+    test_case(
+      "a slide ending in a semicolon has a hole for its last expression",
+      `Quick,
+      () =>
+      switch (read_slide("0;")) {
+      | Some({
+          term: Seq({ term: Atom(Int(_)), _ }, { term: EmptyHole, _ }),
+          _,
+        }) =>
+        ()
+      | _ => fail("expected a sequence of an integer and a hole")
+      }
     ),
   ],
 );
