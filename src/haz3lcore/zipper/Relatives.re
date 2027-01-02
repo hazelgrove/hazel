@@ -88,10 +88,13 @@ let token_sort = (~root, ~text=?, r: t): Sort.t =>
       let s = sort(~root, r);
       if (Sort.is_drv(s)) {
         s;
-      } else if (Segment.has_unclosed_drv(fst(r.siblings))) {
-        Sort.Drv(Exp);
       } else {
-        s;
+        switch (Segment.last_unclosed(fst(r.siblings))) {
+        | Some((_, t, _)) when Sort.is_drv(snd(Tile.nibs(t)).sort) =>
+          snd(Tile.nibs(t)).sort
+        | Some(_)
+        | None => s
+        };
       };
     };
   };

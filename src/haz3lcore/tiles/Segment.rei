@@ -101,7 +101,6 @@ let byte_length: Piece.t => int;
 let original_at: (t, int) => option(Tile.t);
 let recut_caret:
   (run_place, int, int, list(Piece.t), list(Token.t)) => run_place;
-let has_unclosed_drv: t => bool;
 let cut_runs:
   (
     ~sort: Sort.t=?,

@@ -199,7 +199,6 @@ let forms = {
               "+ A(%t) + B",
             ]
           | M => ["%e"]
-          | DE => ["(%d|-%d)", "(|-%d)"]
           | _ => []
           };
         let spaced = List.concat_map(rows, ~f=template) @ more;
@@ -680,9 +679,23 @@ let gen_case = (~size): QCheck.Gen.t(case) => {
     oneof_weighted([(9, often), (1, seldom)]);
   let* n = mostly(int_range(Int.min(2, size), size), return(0));
   let gen_drv = {
+    let drv_forms = kind =>
+      switch (kind) {
+      | DE => ["(%d|-%d)", "(|-%d)", ...forms(DE)]
+      | E
+      | P
+      | T
+      | TP
+      | MP
+      | H
+      | M
+      | S
+      | DT
+      | DP => forms(kind)
+      };
     let* opener =
       oneof_list(["of_jdmt ", "of_alfa_exp ", "of_prop ", "of_ctx "]);
-    let+ body = gen_tree(DE, Int.max(1, n - 1));
+    let+ body = gen_tree(~forms=drv_forms, DE, Int.max(1, n - 1));
     Node(E, [Text(opener), Sub(body), Text(" end")]);
   };
   let* tree = oneof_weighted([(7, gen_tree(E, n)), (1, gen_drv)]);
@@ -1805,8 +1818,6 @@ let gen_local_edit = (~size): QCheck.Gen.t((string, edit)) => {
     "(",
     "[",
     "{",
-    "of_jdmt ",
-    "of_prop ",
     "of_alfa_exp ",
     "of_alfa_typ ",
     "of_alfa_pat ",
@@ -6513,6 +6524,16 @@ let tests = [
       ),
       no_fault_case(~speed=`Quick, "let a = 1 in a", Over(Typed, 1, 2, "e")),
       keyword_deleted,
+      no_fault_case(
+        ~speed=`Quick,
+        "of_ctx a - ()*(|- |- 1) end",
+        Wrap(11, 14, "{"),
+      ),
+      no_fault_case(
+        ~speed=`Quick,
+        "of_ctx (|-])  || _ : _",
+        Wrap(8, 13, "{"),
+      ),
       subtracts_in_a_derivation("of_alfa_exp 1 : Int - 2 end"),
       subtracts_in_a_derivation("of_alfa_exp 1 : a - 2 end"),
       Alcotest.test_case(

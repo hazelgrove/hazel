@@ -2524,19 +2524,6 @@ let is_drv_only_piece = (p: Piece.t): bool =>
   | Projector(_) => false
   };
 
-let has_unclosed_drv = (seg: t): bool =>
-  List.exists(
-    seg,
-    ~f=
-      fun
-      | Piece.Tile(t) when !Tile.has_end(Right, t) =>
-        Sort.is_drv(snd(Tile.nibs(t)).sort)
-      | Piece.Tile(_)
-      | Grout(_)
-      | Secondary(_)
-      | Projector(_) => false,
-  );
-
 let cut_runs =
     (
       ~sort=Sort.Exp,
@@ -2564,19 +2551,16 @@ let cut_runs =
     | Projector(_) => false;
   let word = t => Tile.token(t, Tile.l_shard(t));
   let next_sort_piece = (sort, p) =>
-    Sort.is_drv(sort)
-      ? sort
-      : (
-        switch (p) {
-        | Piece.Tile(t) => next_sort(sort, t)
-        | Grout(_)
-        | Secondary(_)
-        | Projector(_) => sort
-        }
-      );
+    switch (p) {
+    | Piece.Tile(t) when !Tile.has_end(Right, t) => snd(Tile.nibs(t)).sort
+    | Piece.Tile(t) when !Sort.is_drv(sort) => next_sort(sort, t)
+    | Piece.Tile(_)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => sort
+    };
   let next_sort = (sort, seg) =>
-    track_sort && !Sort.is_drv(sort)
-      ? List.fold(seg, ~init=sort, ~f=next_sort_piece) : sort;
+    track_sort ? List.fold(seg, ~init=sort, ~f=next_sort_piece) : sort;
   let rec go = (sort, start, before, caret: run_place, changed, rest: t) =>
     switch (rest) {
     | [] => {
@@ -2853,17 +2837,7 @@ let settle_reading =
          following words a new sort. */
       let keep =
         keep && (List.for_all(seg, ~f=Piece.is_complete) || keep_tokens(seg));
-      let seg =
-        recut_operators(
-          !keep
-          && (
-            Sort.is_drv(s)
-            || List.exists(seg, ~f=is_drv_only_piece)
-            || has_unclosed_drv(seg)
-          ),
-          seg,
-          s,
-        );
+      let seg = recut_operators(!keep && Sort.is_drv(s), seg, s);
       settle_from(
         ~keep,
         ~keep_forms=Tile.is_complete,
