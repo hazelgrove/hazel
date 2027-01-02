@@ -161,7 +161,8 @@ let select_actions = (n: int): list(Action.t) => {
 };
 
 /* Direct Move(Start | End) and Select(Resize(Start | End)) must reach the
-   exact same zipper as walking a token at a time. */
+   same zipper as walking a token at a time. Only action dispatch updates
+   the pending comment inverse, which the local token walk never sees. */
 let extreme_matches_walk = (z: Zipper.t): option(string) => {
   let perform =
     Test_Editing.perform_from(~settings=Test_RoundtripFuzz.settings, z);
@@ -179,7 +180,13 @@ let extreme_matches_walk = (z: Zipper.t): option(string) => {
           )
         };
       let expected = walked(z);
-      if (Poly.equal(direct, expected)) {
+      if (Poly.equal(
+            direct,
+            {
+              ...expected,
+              reversal: direct.reversal,
+            },
+          )) {
         None;
       } else {
         Some(
