@@ -1104,6 +1104,9 @@ let same_cast = (a, b) =>
     || Option.is_some(meet_for_good(a, b))
   );
 
+let arrange_fields = (~entry, fields, entries) =>
+  TupleEntry.cast_order(~place=Typ.label_claim, ~entry, fields, entries);
+
 /* A record cast can move fields or wrap an element in a field.
    Refine the old constraints at their new positions. With no values
    to transform, a conflict in the stored type stops the cast. */
@@ -1116,85 +1119,102 @@ let rec list_element_type = (ds, from, ty) => {
   | Some(_) as stored => stored
   | None when List.is_empty(ds) => None
   | None =>
-    switch (
-      Typ.written_term(head_of(from)),
-      Typ.written_term(head_of(ty)),
-    ) {
-    | (List(own), List(written)) =>
-      let* rows =
-        Util.OptUtil.traverse(
-          d =>
-            switch (DHExp.term_of(d)) {
-            | ListLit(([_, ..._] as vs, _)) => Some(vs)
-            /* Empty or non-literal inner lists have no elements to transform. */
-            | _ => None
-            },
-          ds,
-        );
-      let+ stored = list_element_type(List.concat(rows), own, written);
-      Typ.temp(List(stored));
-    | (Prod(entries), Prod(fields))
-        when
-          List.length(entries) == List.length(fields)
-          && (
-            List.length(fields) > 1 || Typ.may_line_up_all(entries, fields)
-          ) =>
-      let* () =
-        Option.some_if(
-          !List.exists(entries, ~f=TupleEntry.label_unknown),
-          (),
-        );
-      let* rows =
-        Util.OptUtil.traverse(
-          d =>
-            switch (DHExp.term_of(d)) {
-            | Tuple(es) when List.length(es) == List.length(entries) =>
-              List.map2_exn(es, entries, ~f=(e, own) =>
-                TupleEntry.map(v => (v, own), e)
-              )
-              |> TupleEntry.in_cast_order(
-                   ~entry=TupleEntry.value_claim,
-                   fields,
-                 )
-            /* Only finished tuples of the expected arity can reorder here. */
-            | _ => None
-            },
-          ds,
-        );
-      let refine = (written, column) => {
-        let owns = List.map(column, ~f=e => snd(TupleEntry.value(e)));
-        let first = List.hd_exn(owns);
-        let* () =
-          Option.some_if(
-            List.for_all(owns, ~f=o => phys_equal(o, first))
-            || List.for_all(owns, ~f=o =>
-                 Poly.equal(Typ.label_claim(o), Open)
-               ),
-            (),
-          );
-        let+ stored =
-          list_element_type(
-            List.map(column, ~f=e => fst(TupleEntry.value(e))),
-            TupleEntry.value(first),
-            TupleEntry.value(written),
-          );
-        let template =
-          Poly.equal(Typ.label_claim(first), Open) ? written : first;
-        TupleEntry.map(_ => stored, template);
-      };
-      let* refined =
-        List.map2_exn(fields, List.transpose_exn(rows), ~f=refine)
-        |> Option.all;
-      at(Typ.temp(Prod(refined)));
-    /* Any other pair can only step by lifting each element into a sole labeled field. */
-    | _ =>
-      let* (field, _, inner) =
-        LabeledTupleStaticsHelpers.sole_labeled_field(Ctx.empty, ty);
-      let* () =
-        Option.some_if(List.for_all(ds, ~f=is_value_of_field(field)), ());
+    switch (LabeledTupleStaticsHelpers.sole_labeled_field(Ctx.empty, ty)) {
+    | Some((field, _, inner))
+        when List.for_all(ds, ~f=is_value_of_field(field)) =>
       let+ stored = list_element_type(ds, from, inner);
       same_cast(inner, stored)
         ? ty : Typ.temp(Prod([TupleEntry.map(_ => stored, field)]));
+    | Some(_)
+    | None =>
+      switch (
+        Typ.written_term(head_of(from)),
+        Typ.written_term(head_of(ty)),
+      ) {
+      | (List(a), List(b)) =>
+        let* rows =
+          Util.OptUtil.traverse(
+            d =>
+              switch (DHExp.term_of(d)) {
+              | ListLit(([_, ..._] as xs, _)) => Some(xs)
+              /* Empty or non-literal inner lists have no elements to transform. */
+              | _ => None
+              },
+            ds,
+          );
+        let+ inner = list_element_type(List.concat(rows), a, b);
+        Typ.temp(List(inner));
+      | (Prod(entries), Prod(fields))
+          when List.length(entries) == List.length(fields) =>
+        let* () =
+          Option.some_if(
+            !List.exists(entries, ~f=TupleEntry.label_unknown),
+            (),
+          );
+        switch (
+          Option.bind(
+            arrange_fields(~entry=Typ.label_claim, fields, entries),
+            ~f=ordered =>
+            at(Typ.temp(Prod(ordered)))
+          )
+        ) {
+        | Some(_) as stored => stored
+        | None =>
+          let* rows =
+            Util.OptUtil.traverse(
+              d =>
+                switch (DHExp.term_of(d)) {
+                | Tuple(es) when List.length(es) == List.length(entries) =>
+                  List.map2_exn(es, entries, ~f=(e, own) =>
+                    TupleEntry.map(v => (v, own), e)
+                  )
+                  |> arrange_fields(~entry=TupleEntry.value_claim, fields)
+                /* Only finished tuples of the expected arity can reorder here. */
+                | _ => None
+                },
+              ds,
+            );
+          let* columns = List.transpose(rows);
+          /* Combine labels before replacing the types. An open slot
+             may take the other entry's name in either direction. */
+          let refine = (written, column) => {
+            let owns = List.map(column, ~f=e => snd(TupleEntry.value(e)));
+            let first = List.hd_exn(owns);
+            let* () =
+              Option.some_if(
+                List.for_all(owns, ~f=o => phys_equal(o, first))
+                || List.for_all(owns, ~f=o =>
+                     Poly.equal(Typ.label_claim(o), Open)
+                   ),
+                (),
+              );
+            let* slot =
+              switch (
+                TupleEntry.line_up(
+                  Typ.label_claim(first),
+                  Typ.label_claim(written),
+                )
+              ) {
+              | Agree(slot) => Some(slot)
+              | Differ
+              | NotKnownYet(_) => None
+              };
+            let+ stored =
+              list_element_type(
+                List.map(column, ~f=e => fst(TupleEntry.value(e))),
+                TupleEntry.value(first),
+                TupleEntry.value(written),
+              );
+            TupleEntry.combined_type_entry(slot, first, written, stored);
+          };
+          let* refined =
+            List.map2_exn(fields, columns, ~f=refine) |> Option.all;
+          at(Typ.temp(Prod(refined)));
+        };
+      /* Only lists and products distribute a shape change over their
+         parts. Every other head still needs the original refinement. */
+      | _ => None
+      }
     }
   };
 };
@@ -1543,8 +1563,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
          gives its labels only to a tuple that is written out, in statics.
          Entries whose names are those of the type in another order are put
          in its order. */
-      let* arranged =
-        TupleEntry.in_cast_order(~entry=TupleEntry.value_claim, tys, es);
+      let* arranged = arrange_fields(~entry=TupleEntry.value_claim, tys, es);
       let es' =
         List.map2_exn(arranged, tys, ~f=(entry, ty) =>
           TupleEntry.map(cast_part(_, TupleEntry.value(ty)), entry)

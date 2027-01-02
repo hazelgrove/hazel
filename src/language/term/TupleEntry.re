@@ -604,16 +604,13 @@ let in_order_of_names =
   };
 };
 
-let in_cast_order = (~entry, fields, entries) =>
+let cast_order = (~place, ~entry, places, entries) =>
   switch (
-    line_up_all(
-      List.map(fields, ~f=type_claim),
-      List.map(entries, ~f=entry),
-    )
+    line_up_all(List.map(places, ~f=place), List.map(entries, ~f=entry))
   ) {
   | Fit(_) => Some(entries)
   | MayFit(_) => None
-  | Misfit => in_order_of_names(~place=type_claim, ~entry, fields, entries)
+  | Misfit => in_order_of_names(~place, ~entry, places, entries)
   };
 
 let labels_agree = (e1: t('e1), e2: t('e2)): option(bool) =>
@@ -628,6 +625,10 @@ let with_slot = (slot: slot, v: 'e): t('e) =>
   | Some((eq, l)) => Labeled(eq, l, v)
   | None => Unlabeled(v)
   };
+
+let combined_type_entry = (slot, left, right, ty) =>
+  with_slot(slot, ty)
+  |> close_type_if(type_is_closed(left) || type_is_closed(right));
 
 let inferred_label = (name, entry: t('e)): option(LabeledTuple.label) =>
   switch (entry) {

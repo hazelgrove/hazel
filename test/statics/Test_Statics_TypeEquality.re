@@ -1904,13 +1904,10 @@ type holed =
   /* What is written around these parts. A `C` does not need its own. */
   | Made(string, list(holed), string);
 
-/* RULE. Two types that agree use a hole exactly if one of them has one that it
-   needs. And if they do not, they still agree when each hole is filled, by any
-   type and by another one on each side. */
-let law_uses_a_hole = {
+/* A compatible pair in one scope, whether it needs a hole, and a pair
+   with the holes filled independently that can also disagree. */
+let pairs_with_holes = {
   let defs = "type C(a) = Int in type Two(a) = (a, [a]) in type Tree(a) = + L + N(a, Tree(a)) in ";
-  let without = QuickAndSlow.aim(~minimum=20, "without a use");
-  let with_one = QuickAndSlow.aim(~minimum=20, "by a hole");
   let rec print =
     fun
     | A_hole => "?"
@@ -1967,6 +1964,96 @@ let law_uses_a_hole = {
       source(filled(left, rs), filled(right, rs)),
     );
   };
+  QCheck.make(~print=((source, _, _)) => source, case);
+};
+
+/* A meet says at least as much as each input in the context of the pair. */
+let meet_refines_both = (ctx, left, right, met) =>
+  Typ.is_more_precise(ctx, met, left) && Typ.is_more_precise(ctx, met, right);
+
+let check_precision = (~compatible, source) => {
+  let (ctx, left, right) = pair_of(source);
+  switch (Typ.meet(ctx, left, right)) {
+  | None when compatible =>
+    QCheck.Test.fail_report("no meet for compatible types")
+  | None =>
+    String.equal(agreement(ctx, left, right), "no")
+    || QCheck.Test.fail_reportf("no meet despite agreement in %s", source)
+  | Some(met) =>
+    meet_refines_both(ctx, left, right, met)
+    || QCheck.Test.fail_reportf(
+         "meet_refines_both failed for %s in %s",
+         Typ.pretty_print(met),
+         source,
+       )
+  };
+};
+
+let meet_precision =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=250,
+    "the meet refines both inputs in their common scope",
+    pairs_with_holes,
+    ((source, _, filled)) =>
+    check_precision(~compatible=true, source)
+    && check_precision(~compatible=false, filled)
+  );
+
+/* Returning the less precise input would pass a one-sided comparison. */
+let asymmetric_precision =
+  test_case(
+    "agreement with just one input is insufficient",
+    `Quick,
+    () => {
+      let ctx = Builtins.ctx_init(Some(Int));
+      let hole = IdTagged.FreshGrammar.Typ.empty_hole();
+      let int_ty = IdTagged.FreshGrammar.Typ.int();
+      check(
+        bool,
+        "left only",
+        false,
+        meet_refines_both(ctx, hole, int_ty, hole),
+      );
+      check(
+        bool,
+        "right only",
+        false,
+        meet_refines_both(ctx, int_ty, hole, hole),
+      );
+      check(
+        bool,
+        "both",
+        true,
+        meet_refines_both(ctx, hole, int_ty, int_ty),
+      );
+    },
+  );
+
+let free_variables =
+  test_case(
+    "the meet of two unbound names refines both during recovery",
+    `Quick,
+    () => {
+      let ctx = Builtins.ctx_init(Some(Int));
+      let left = IdTagged.FreshGrammar.Typ.var("");
+      let right = IdTagged.FreshGrammar.Typ.var("a");
+      let met = Option.value_exn(Typ.meet(ctx, left, right));
+      check(
+        bool,
+        "meet_refines_both",
+        true,
+        meet_refines_both(ctx, left, right, met),
+      );
+    },
+  );
+
+/* RULE. Two types that agree use a hole exactly if one of them has one that it
+   needs. And if they do not, they still agree when each hole is filled, by any
+   type and by another one on each side. */
+let law_uses_a_hole = {
+  let without = QuickAndSlow.aim(~minimum=20, "without a use");
+  let with_one = QuickAndSlow.aim(~minimum=20, "by a hole");
   let compare = source => {
     let (ctx, left, right) = pair_of(source);
     agreement(ctx, left, right);
@@ -1976,7 +2063,7 @@ let law_uses_a_hole = {
     ~count=2000,
     ~aims=[without, with_one],
     "two types agree by a hole exactly if one of them needs it",
-    QCheck.make(~print=((source, _, _)) => source, case),
+    pairs_with_holes,
     ((source, needs_one, filled)) => {
       QuickAndSlow.reach(needs_one ? with_one : without);
       let expected = needs_one ? "yes, by a hole" : "yes";
@@ -1997,6 +2084,8 @@ let law_uses_a_hole = {
 
 let tests = {
   let examples = [
+    free_variables,
+    asymmetric_precision,
     test_case(
       "a recursive pair first met inside another meet",
       `Quick,
@@ -2792,6 +2881,10 @@ let tests = {
   ];
   (
     "Statics.TypeEquality",
-    examples @ uses_a_hole @ law_uses_a_hole @ List.concat(comparisons),
+    examples
+    @ uses_a_hole
+    @ meet_precision
+    @ law_uses_a_hole
+    @ List.concat(comparisons),
   );
 };

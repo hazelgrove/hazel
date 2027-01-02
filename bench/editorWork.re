@@ -57,6 +57,92 @@ let nested_functions = (~name: int => string, n: int): string => {
   );
 };
 
+/* The last binder is used after a balanced expression. Walking that
+   expression for each variable at each poly layer costs k^2 * leaves. */
+let poly_placement = (~leaves, k) => {
+  let rec tree = n =>
+    n <= 1
+      ? "1"
+      : {
+        let sub = tree(n / 2);
+        "(" ++ sub ++ " + " ++ sub ++ ")";
+      };
+  let polys =
+    List.init(k, i => Printf.sprintf("poly a%d", i + 1))
+    |> String.concat(" -> ");
+  Printf.sprintf(
+    "let f : %s -> Int -> Int = (%s + (let _ : [a%d] = [] in 1)); fun x -> x in f",
+    polys,
+    tree(leaves),
+    k,
+  );
+};
+
+/* Both callers measure a parsed program. Check the binders, the sole type
+   variable use and the size of the expression before it there, before any
+   implicit quantification. */
+let check_poly_placement = (~leaves, k, exp) => {
+  let binders = ref([]);
+  let uses = ref([]);
+  let numbers = ref(0);
+  let _ =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          switch (e.term) {
+          | Atom(Int(_)) => incr(numbers)
+          /* Only the leaves are numbers. */
+          | _ => ()
+          };
+          continue(e);
+        },
+      ~f_typ=
+        (continue, ty) => {
+          switch (Typ.written_term(ty)) {
+          | Poly(tp, _) =>
+            binders := [Typ.pretty_print_tvar(tp), ...binders^]
+          | Var(x) => uses := [TyVar.written(x), ...uses^]
+          /* Other types can contain binders or uses in their children. */
+          | _ => ()
+          };
+          continue(ty);
+        },
+      exp,
+    );
+  let name = i => "a" ++ string_of_int(i);
+  if (List.rev(binders^) != List.init(k, i => name(i + 1))
+      || uses^ != [name(k)]
+      /* One more stands below the use. */
+      || numbers^ != leaves
+      + 1) {
+    failwith(
+      Printf.sprintf(
+        "expected %d poly binders, %d leaves and a use of a%d",
+        k,
+        leaves,
+        k,
+      ),
+    );
+  };
+};
+
+/* A module chunk, the realistic agent insert: type members, annotated values
+   and functions with a multi-line case. */
+let graph_module = {|module Graph = {
+  type Model = ([(Int, Int)], Int);
+  type Action = + Down(Int, Int) + Clear;
+  let init : Model = ([(40, 40), (150, 40)], -1);
+  let len : [(Int, Int)] -> Int = fun xs -> case xs | [] => 0 | _ :: tl => 1 + len(tl) end;
+  let update = fun (m, a) : (Model, Action) ->
+    let (nodes, sel) = m in
+    case a
+    | Clear => ([], -1)
+    | Down(x, y) => (nodes @ [(x, y)], len(nodes))
+    end;
+  let view = fun m : Model -> Text("graph");
+  let expand = fun m : Model -> m
+} in ?|};
+
 /* The scaling check uses these distinct literals to locate the edit. */
 let edit_literal = (i: int): string => string_of_int(1000 + i);
 

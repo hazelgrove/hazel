@@ -496,15 +496,14 @@ let ignored_info = (~ctx, ~ana: Typ.t, ~ancestors, e: Exp.t): Info.exp => {
   inferred_label: None,
 };
 
-/* First name what leaves the pattern. Of the hidden names in the result,
-   preserve those already known from the given scope and type. */
-let project_pattern_type = (~ctx, ~only_type, ~inner, ~preserve, ty) => {
-  let (scope, ana) = preserve;
+/* Only the pattern's own names end here. Preserve hidden names that
+   were already in its type or context, including in list parts. */
+let outside_part = (~ctx, ~only_type, ~inner, ty) =>
   Path.result(
     ~ctx,
-    ~inner=scope,
+    ~inner,
     ~only_type,
-    ~ana,
+    ~ana=ty,
     ~expected=syn,
     ~typ=ty,
     Known.nothing,
@@ -512,13 +511,6 @@ let project_pattern_type = (~ctx, ~only_type, ~inner, ~preserve, ty) => {
     typ(
     Typ.leave_scope(~inner, ~outer=ctx, ()).typ(ty),
   );
-};
-
-/* The type of a part of a list pattern outside of it. What it asks of its own
-   names nothing there can say. A name that had ended before is not its own: it
-   stays, as it is what tells two hidden types apart. */
-let outside_part = (~ctx, ~only_type, ~inner, ty) =>
-  project_pattern_type(~ctx, ~only_type, ~inner, ~preserve=(inner, ty), ty);
 
 /* On the spine of a cons chain, the preview needs only the synthesized
    type. The binding pass then knows it for every tail. Coverage needs the
@@ -1475,10 +1467,8 @@ and uexp_to_info_map_core =
     };
     (ended, m);
   };
-  /* The type of a pattern outside of it. What it asks of its own names nothing
-     there can say. */
   let outside_pattern = (~ctx=ctx, ~inner, ty) =>
-    project_pattern_type(~ctx, ~only_type, ~inner, ~preserve=(ctx, syn), ty);
+    outside_part(~ctx, ~only_type, ~inner, ty);
   /* Both a function and a fixpoint bind a pattern. Check what
      leaves it in the body even if the pattern said nothing about
      that type. A dependent annotation already marks the escape. */
@@ -3872,6 +3862,15 @@ and uexp_to_info_map_core =
           elab_syn_ty,
         );
       | None =>
+        /* A hole in the receiver type or in a label can leave the
+           position open. An anonymous tuple has no path to use instead. */
+        let unplaced = name =>
+          switch (info_e1.known.at, info_e1.known.parts) {
+          | (None, Entries(_)) => Known.hole
+          | (None, Members(_) | Elements(_) | Result(_) | Nothing)
+          /* Selection by name is available on every path. */
+          | (Some(_), _) => Path.member(info_e1.known, name)
+          };
         /* `t.x`: the entry x of a tuple, or the column x of a list of
            tuples, at the type [projected] from the entry's. */
         let project = (~unplaced=_ => Known.nothing, ts, ~projected, ~known) => {
@@ -3922,8 +3921,7 @@ and uexp_to_info_map_core =
             ts,
             ~projected=Fun.id,
             ~known=Path.entry(ctx, info_e1.elab_syn_ty, info_e1.known),
-            /* An open entry can supply the field even before its position is known. */
-            ~unplaced=Path.member(info_e1.known),
+            ~unplaced,
           )
         | List(elem) =>
           switch (Typ.view(ctx, elem)) {
@@ -3961,7 +3959,7 @@ and uexp_to_info_map_core =
         | Unknown(_) =>
           let known =
             switch (l.term) {
-            | Label(name) => Path.member(info_e1.known, name)
+            | Label(name) => unplaced(name)
             | ExplicitNonlabel
             | Invalid(_)
             | EmptyHole

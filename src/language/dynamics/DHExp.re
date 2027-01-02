@@ -278,37 +278,36 @@ let rec constructor_type = (d: t): option(Typ.t) =>
 let same_atom_class = (t1: Atom.t, t2: Atom.t): bool =>
   Atom.equal_cls(Atom.cls_of_t(t1), Atom.cls_of_t(t2));
 
-let have_common_type = (~labels_known, types) =>
-  Option.is_some(
-    OptUtil.fold_left_opt(
-      Typ.meet(~labels_known, Ctx.empty_post_elaboration),
-      List.tl_exn(types),
-      List.hd_exn(types),
-    ),
+let common_type = (~labels_known, types) =>
+  OptUtil.fold_left_opt(
+    Typ.meet(~labels_known, Ctx.empty_post_elaboration),
+    List.tl_exn(types),
+    List.hd_exn(types),
   );
 
 /* A hole in one stored type must not hide a function in another. */
-let comparable_types = (~labels_known, types) =>
-  !List.exists(types, ~f=Typ.has_fun)
-  && have_common_type(~labels_known, types);
+let comparable_type = (~labels_known, types) =>
+  List.exists(types, ~f=Typ.has_fun)
+    ? None : common_type(~labels_known, types);
 
 /* A module retains type evidence, which can be observed by a cast
-   after going through ?. Check it here, before comparing values. */
+   after going through ?. Include it in the type of the group. */
 let common_types = (~labels_known, items, others) => {
   let first = Mod.type_bindings(items);
   let rest = List.map(others, ~f=Mod.type_bindings);
-  List.for_all(rest, ~f=types => Map.length(first) == Map.length(types))
-  && Map.for_alli(
-       first,
-       ~f=(~key, ~data) => {
-         let (_, ty) = data;
-         Option.exists(
-           Option.all(List.map(rest, ~f=types => Map.find(types, key))),
-           ~f=defs =>
-           have_common_type(~labels_known, [ty, ...List.map(defs, ~f=snd)])
-         );
-       },
-     );
+  let* () =
+    Option.some_if(
+      List.for_all(rest, ~f=types => Map.length(first) == Map.length(types)),
+      (),
+    );
+  OptUtil.traverse(
+    ((key, (_, ty))) => {
+      let* defs = OptUtil.traverse(types => Map.find(types, key), rest);
+      let+ ty = common_type(~labels_known, [ty, ...List.map(defs, ~f=snd)]);
+      Sig.item_of_member(TypeManifest(key, ty));
+    },
+    Map.to_alist(first),
+  );
 };
 
 /* A cast still present on data has not succeeded. In particular a
@@ -337,134 +336,190 @@ let carries_evidence = {
   has;
 };
 
-/* A comparison needs one common type for every set of values in the
-   same position. For lists all the elements share one position. For a
-   sum each tag has its own argument position, even across a list. */
-let rec comparable = (~labels_known, values: list(t)): bool =>
-  switch (values) {
+/* Several columns may refer to the same values, even without constructors.
+   Bound hashing independently of tree size and check every identity. */
+module ValueGroups =
+  Stdlib.Hashtbl.Make({
+    type nonrec t = list(t);
+    let equal = List.equal(phys_equal);
+    let hash = Stdlib.Hashtbl.hash_param(10, 20);
+  });
+
+/* The same list can occur many times in a shared value. Two copies
+   suffice for the checks that distinguish a lone hole or constructor
+   argument from one with peers. All stored types are checked separately. */
+let observed_elements = rows =>
+  switch (rows) {
   | []
-  | [_] => true
-  | [first, ...rest] =>
-    let first = comparison_term(first);
-    let others = List.map(rest, ~f=comparison_term);
-    let all = f => List.for_all(others, ~f);
-    let together = (read, check) =>
-      List.map(others, ~f=read) |> Option.all |> Option.exists(~f=check);
-    switch (first) {
-    | Atom(a) =>
-      all(
-        fun
-        | Atom(b) => same_atom_class(a, b)
-        | _ => false,
-      )
-    | DrvQuote(_, a) =>
-      all(
-        fun
-        | DrvQuote(_, b) => DrvSort.equal(a, b)
-        | _ => false,
-      )
-    | LabelLit(x) =>
-      all(
-        fun
-        | LabelLit(y) => String.equal(x, y)
-        | _ => false,
-      )
-    | ListLit((xs, ty)) =>
-      together(
-        (
-          fun
-          | ListLit((ys, other)) => Some((ys, other))
-          | _ => None
-        ),
-        lists => {
-          let (elements, types) = List.unzip([(xs, ty), ...lists]);
-          comparable_types(~labels_known, types)
-          && comparable(~labels_known, List.concat(elements));
-        },
-      )
-    | Tuple(xs) =>
-      together(
-        (
-          fun
-          | Tuple(ys) => Some(ys)
-          | _ => None
-        ),
-        ys =>
-        Option.exists(
-          List.transpose([xs, ...ys]),
-          ~f=
-            List.for_all(~f=entries => {
-              let entry = List.hd_exn(entries);
-              List.for_all(entries, ~f=other =>
-                Option.value(
-                  TupleEntry.labels_agree(entry, other),
-                  ~default=false,
-                )
-              )
-              && comparable(
-                   ~labels_known,
-                   List.map(entries, ~f=TupleEntry.value),
-                 );
-            }),
-        )
-      )
-    | Ap(_)
-    | Constructor(_) =>
-      let read = (term: term) =>
-        switch (term) {
-        | Constructor(_, Some(Some(ty))) => Some((ty, None))
-        | Ap(_, { term: Constructor(c, Some(Some(schema))), _ }, arg) =>
-          switch (Typ.written_term(schema)) {
-          | Arrow(_, ty) => Some((ty, Some((c, arg))))
-          /* Only an arrow schema gives the result of a constructor application. */
-          | _ => None
-          }
-        | _ => None
-        };
-      Option.exists(
-        Option.all(List.map([first, ...others], ~f=read)),
-        ~f=sums => {
-          let (types, args) = List.unzip(sums);
-          comparable_types(~labels_known, types)
-          && List.filter_map(args, ~f=Fn.id)
-          |> String.Map.of_alist_multi
-          |> Map.for_all(~f=ds =>
-               !List.exists(ds, ~f=carries_evidence)
-               || comparable(~labels_known, ds)
-             );
-        },
-      );
-    | Module(items) =>
-      together(
-        (
-          fun
-          | Module(xs) => Some(xs)
-          | _ => None
-        ),
-        others =>
-        common_types(~labels_known, items, others)
-        && Option.exists(
-             Option.all(List.map(others, ~f=Mod.paired_bindings(items))),
-             ~f=rows =>
-             List.for_all(
-               List.transpose_exn(rows),
-               ~f=pairs => {
-                 let (_, (first, _)) = List.hd_exn(pairs);
-                 comparable(
-                   ~labels_known,
-                   [first, ...List.map(pairs, ~f=((_, (_, d))) => d)],
-                 );
-               },
-             )
-           )
-      )
-    /* No other form is a comparable value. */
-    | _ => false
-    };
+  | [_]
+  | [_, _] => List.concat(rows)
+  | [_, _, _, ..._] =>
+    let seen = ObjectTable.create();
+    List.concat_map(rows, ~f=row =>
+      switch (row) {
+      | [] => []
+      | [_, ..._] =>
+        let count = ObjectTable.find_or_add(seen, row, () => ref(0));
+        incr(count);
+        count^ <= 2 ? row : [];
+      }
+    );
   };
 
-let ty_comparable = (~labels_known=true, d1: t, d2: t): bool =>
-  comparable(~labels_known, [d1, d2]);
+let ty_comparable = (~labels_known=true, ~on_group=?, d1: t, d2: t): bool => {
+  let completed = lazy(ValueGroups.create(16));
+  /* Return the common type to the enclosing list. Even a single
+     observed element can contradict a different list's stored type. */
+  let rec common = values => {
+    let completed = Lazy.force(completed);
+    switch (ValueGroups.find_opt(completed, values)) {
+    | Some(ty) => ty
+    | None =>
+      let ty = compute(values);
+      ValueGroups.add(completed, values, ty);
+      ty;
+    };
+  }
+  and compute = (values: list(t)): option(Typ.t) => {
+    Option.iter(on_group, ~f=visit => visit(List.length(values)));
+    switch (values) {
+    | [] => Some(Typ.temp(Unknown(Internal)))
+    /* A lone hole needs only its type. Read a direct annotation before
+       comparison_term preserves a possible failed list or module cast.
+       An intervening cast can still contradict the annotation. */
+    | [{ term: Asc({ term: EmptyHole, _ }, ty), _ }] =>
+      comparable_type(~labels_known, [ty])
+    | [value, ...rest] =>
+      let first = comparison_term(value);
+      let others = List.map(rest, ~f=comparison_term);
+      let all = (ty, f) =>
+        Option.some_if(List.for_all(others, ~f), Typ.temp(ty));
+      switch (first) {
+      | Atom(a) =>
+        all(
+          Atom(Atom.cls_of_t(a)),
+          fun
+          | Atom(b) => same_atom_class(a, b)
+          | _ => false,
+        )
+      | DrvQuote(_, a) =>
+        all(
+          DrvQuoteTy(a),
+          fun
+          | DrvQuote(_, b) => DrvSort.equal(a, b)
+          | _ => false,
+        )
+      | LabelLit(x) =>
+        all(
+          Label(x),
+          fun
+          | LabelLit(y) => String.equal(x, y)
+          | _ => false,
+        )
+      | ListLit((xs, ty)) =>
+        let* lists =
+          OptUtil.traverse(
+            (term: term) =>
+              switch (term) {
+              | ListLit((ys, other)) => Some((ys, other))
+              | _ => None
+              },
+            others,
+          );
+        let (elements, types) = List.unzip([(xs, ty), ...lists]);
+        let* stored = comparable_type(~labels_known, types);
+        let* observed = common(observed_elements(elements));
+        let+ ty = common_type(~labels_known, [stored, observed]);
+        Typ.temp(List(ty));
+      | Tuple(xs) =>
+        let* ys =
+          OptUtil.traverse(
+            (term: term) =>
+              switch (term) {
+              | Tuple(ys) => Some(ys)
+              | _ => None
+              },
+            others,
+          );
+        let* columns = List.transpose([xs, ...ys]);
+        let+ fields =
+          OptUtil.traverse(
+            entries => {
+              let entry = List.hd_exn(entries);
+              let* () =
+                Option.some_if(
+                  List.for_all(entries, ~f=other =>
+                    Option.value(
+                      TupleEntry.labels_agree(entry, other),
+                      ~default=false,
+                    )
+                  ),
+                  (),
+                );
+              let+ ty = common(List.map(entries, ~f=TupleEntry.value));
+              TupleEntry.map(_ => ty, entry);
+            },
+            columns,
+          );
+        Typ.temp(Prod(fields));
+      | Ap(_)
+      | Constructor(_) =>
+        let read = (term: term) =>
+          switch (term) {
+          | Constructor(_, Some(Some(ty))) => Some((ty, None))
+          | Ap(_, { term: Constructor(c, Some(Some(schema))), _ }, arg) =>
+            switch (Typ.written_term(schema)) {
+            | Arrow(_, ty) => Some((ty, Some((c, arg))))
+            /* Only an arrow schema gives the result of a constructor application. */
+            | _ => None
+            }
+          /* Only a typed constructor supplies a sum type. */
+          | _ => None
+          };
+        let* sums = OptUtil.traverse(read, [first, ...others]);
+        let (types, args) = List.unzip(sums);
+        let* ty = comparable_type(~labels_known, types);
+        let groups = List.filter_opt(args) |> String.Map.of_alist_multi;
+        Option.some_if(Map.for_all(groups, ~f=payloads_agree), ty);
+      | Module(items) =>
+        let* others =
+          OptUtil.traverse(
+            (term: term) =>
+              switch (term) {
+              | Module(xs) => Some(xs)
+              | _ => None
+              },
+            others,
+          );
+        let* types = common_types(~labels_known, items, others);
+        /* Pair with itself too so a singleton contributes its fields. */
+        let* rows =
+          OptUtil.traverse(Mod.paired_bindings(items), [items, ...others]);
+        let+ fields =
+          OptUtil.traverse(
+            pairs => {
+              let (name, _) = List.hd_exn(pairs);
+              let+ ty = common(List.map(pairs, ~f=((_, (_, d))) => d));
+              Sig.val_item(name, ty);
+            },
+            List.transpose_exn(rows),
+          );
+        Typ.temp(Sig(Closed(ClosedSig.of_items(types @ fields))));
+      /* No other form is a comparable value. */
+      | _ => None
+      };
+    };
+  }
+  and payloads_agree = ds =>
+    switch (ds) {
+    | []
+    | [_] => true
+    | [_, _, ..._] =>
+      !List.exists(ds, ~f=carries_evidence) || Option.is_some(common(ds))
+    };
+  /* Only descendants can recur. A scalar comparison needs no table. */
+  Option.is_some(compute([d1, d2]));
+};
 
 /* Returns Some(true) if they are definitely equal, Some(false) if they are definitely not equal, and None if either d1 or d2 is indet or incomparable.*/
 let rec poly_equal = (d1, d2): option(bool) => {

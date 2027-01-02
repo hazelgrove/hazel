@@ -1686,7 +1686,12 @@ let guards_at_unknown = (ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t): list(Typ.t) => {
         /* A cast can put named entries in another order. Pair them as it
            does, keeping the guard in the order of the operand. */
         let* anas =
-          TupleEntry.in_cast_order(~entry=Typ.label_claim, tys, anas);
+          TupleEntry.cast_order(
+            ~place=Typ.label_claim,
+            ~entry=Typ.label_claim,
+            tys,
+            anas,
+          );
         let changed =
           List.map2_exn(tys, anas, ~f=(entry, ana) =>
             go(~ana=TupleEntry.value(ana), TupleEntry.value(entry))

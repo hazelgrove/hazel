@@ -428,16 +428,17 @@ let family = arg => {
 };
 
 /* A surviving type and a fresh copy must still share a key after the
-   name tables turn over, including at cast sites. */
+   name tables turn over, including at cast sites. A copy has the holes of
+   the original: a signature or label hole elsewhere is another unknown. */
 let same_after_release = steps => {
   let site = Sig.fresh(EmptyHole);
-  let drawn = QCheck_Util.shared_typ(steps);
-  let with_site = ty =>
-    arrow(ty, t(Sig(Closed(ClosedSig.of_items([site])))));
-  let live = with_site(drawn);
-  /* A second draw would mint independent holes in tuple labels.
-     Copy the type at the same written sites, as for the signature. */
-  let copy = () => with_site(twin(drawn));
+  let label_hole = QCheck_Util.fresh_label_hole();
+  let copy = () =>
+    arrow(
+      QCheck_Util.shared_typ(~label_hole=() => label_hole, steps),
+      t(Sig(Closed(ClosedSig.of_items([site])))),
+    );
+  let live = copy();
   let keys = ty => (hash(ty), Option.value_exn(Typ.hash_for_cast(ty)));
   ignore(keys(live));
   () => Poly.equal(keys(live), keys(copy()));

@@ -1353,7 +1353,8 @@ async function menuAtPointer(page) {
 // Results stay flush with the code and supply any space they already occupy.
 async function resultSpace(page, main) {
   const result = main.locator(".cell-result").first();
-  await result.evaluate(el => { el.style.minHeight = "400px"; });
+  const tall = await main.evaluate(m => Math.ceil(m.clientHeight * 1.25));
+  await result.evaluate((el, h) => { el.style.minHeight = h + "px"; }, tall);
   await settle(page);
   const bounds = await main.evaluate(m => {
     const code = m.querySelector(".code-scroll").getBoundingClientRect();
@@ -1367,36 +1368,65 @@ async function resultSpace(page, main) {
   await result.evaluate(el => el.style.removeProperty("min-height"));
 }
 
-// Programs whose last line already fits above the middle need no extra scroll.
+// Every program scrolls until its last line reaches the top of the pane.
+// A one-line program already starts near the top, so its range is at most
+// the cell's own top padding.
 async function pageEnd(page) {
   // firstFit can leave the sample bar open. Start with the normal Scratch height.
   const bar = page.locator("#sample-focus-bar");
-  await bar.evaluate(el => { el.style.height = "0px"; });
-  await settle(page);
   const main = page.locator("#main");
-  for (const [height, source, token] of [[170, "1", "1"], [400, "1+\n".repeat(5) + "42", "42"]]) {
-    await page.setViewportSize({width: 820, height});
+  const programs = [
+    [1, "1", "1"],
+    [2, "let x = 1 in\n42", "42"],
+    [6, "1+\n".repeat(5) + "42", "42"],
+    [29, "let x = 1 in\n".repeat(28) + "43", "43"],
+  ];
+  for (const [lines, source, token] of programs) {
+    await page.setViewportSize({width: 820, height: 600});
+    await bar.evaluate(el => { el.style.height = "0px"; });
+    await settle(page);
     await scratch(page, source, token);
-    assert.equal(await main.evaluate(m => m.scrollHeight - m.clientHeight), 0, "fits at " + height);
-  }
-  await scratch(page, "let x = 1 in\n".repeat(28) + "43", "43");
-  for (const height of [600, 400]) {
-    await page.setViewportSize({width: 820, height});
-    if (height === 400) await bar.evaluate(el => { el.style.height = "100px"; });
-    await settle(page);
-    await main.evaluate(m => { m.scrollTop = m.scrollHeight; });
-    await settle(page);
-    const {middle, caret, target} = await main.evaluate(m => {
-      const row = m.querySelector(".code-editor.selected #caret").getBoundingClientRect();
-      const box = m.getBoundingClientRect();
-      return {middle: box.top + m.clientHeight / 2, caret: row.top + row.height / 2,
-        target: document.elementFromPoint(box.left + 8, box.bottom - 8).id};
-    });
-    near(caret, middle, "last caret at maximum scroll");
-    assert((await position(page)).visible);
-    assert.equal(target, "main", "empty space lets pointer events through");
+    const heights = lines === 29
+      ? [[600, "0px"], [400, "100px"], [600, "0px"]]
+      : [[600, "0px"], [400, "100px"]];
+    for (const [height, barHeight] of heights) {
+      await page.setViewportSize({width: 820, height});
+      await bar.evaluate((el, h) => { el.style.height = h; }, barHeight);
+      await settle(page);
+      await main.evaluate(m => { m.scrollTop = m.scrollHeight; });
+      await settle(page);
+      const {top, caretTop, prevBottom, range, padding, target} = await main.evaluate(m => {
+        const box = m.getBoundingClientRect();
+        const ed = m.querySelector(".code-editor.selected");
+        const row = ed.querySelector("#caret").getBoundingClientRect();
+        const above = Array.from(ed.querySelectorAll(".code .token"),
+          t => t.getBoundingClientRect()).filter(r => r.top < row.top - 1);
+        return {
+          top: box.top,
+          caretTop: row.top,
+          prevBottom: above.length ? Math.max(...above.map(r => r.bottom)) : null,
+          range: m.scrollHeight - m.clientHeight,
+          padding: parseFloat(getComputedStyle(ed).paddingTop),
+          target: document.elementFromPoint(box.left + 8, box.bottom - 8).id
+        };
+      });
+      const label = lines + " lines at height " + height;
+      assert(Math.abs(caretTop - top) <= 2,
+        label + ": last caret top " + caretTop + " vs pane top " + top);
+      assert((await position(page)).visible, label + ": caret visible");
+      if (lines === 1) {
+        assert.equal(prevBottom, null, label + ": no line above");
+        assert(range > 0 && range <= Math.ceil(padding),
+          label + ": one-line range " + range + " exceeds cell padding " + padding);
+      } else {
+        assert(prevBottom !== null && prevBottom <= top,
+          label + ": line above bottom " + prevBottom + " still below pane top " + top);
+      }
+      assert.equal(target, "main", label + ": empty space lets pointer events through");
+    }
   }
   await bar.evaluate(el => el.style.removeProperty("height"));
+  await settle(page);
   await resultSpace(page, main);
 }
 

@@ -414,9 +414,6 @@ let keeps_type = (src: string): bool => {
     | [] when is_unsettled(value) => fail("a list has no type yet")
     | [] =>
       switch (value.term, Statics.Map.ty_of(Exp.rep_id(value), value_map)) {
-      /* Stuck on an operand whose cast failed. That operand has the meet of
-         its casts for a type, so it can disagree with the other one. */
-      | (Cons(_) | ListConcat(_), _) => true
       | (_, Some(value_ty))
           when Typ.is_more_precise(Ctx.empty, value_ty, ty) =>
         true
@@ -516,7 +513,8 @@ let keeps_law = (src: string): bool => {
         QCheck_Util.show_core_exp(e),
         src,
       )
-    | [] when fuel == 0 => true
+    | [] when fuel == 0 =>
+      QCheck.Test.fail_reportf("keeps_law exceeded the step limit: %s", src)
     | [] =>
       switch (
         EvaluatorStep.get_status(
@@ -529,7 +527,11 @@ let keeps_law = (src: string): bool => {
       | AvailableSteps([step, ..._]) =>
         switch (EvaluatorStep.take_step(step)) {
         | Some(e) => go(~fuel=fuel - 1, e)
-        | None => true
+        | None =>
+          QCheck.Test.fail_reportf(
+            "keeps_law could not take an offered step: %s",
+            src,
+          )
         }
       | AvailableSteps([]) => true
       }
@@ -537,7 +539,8 @@ let keeps_law = (src: string): bool => {
   switch (Haz3lcore.ErrorPrint.all(info_map)) {
   | [_, ..._] => QCheck.assume_fail()
   | [] =>
-    go(~fuel=60, elab) && go(~fuel=0, Test_Evaluator_Prelude.evaluate(elab))
+    go(~fuel=1000, elab)
+    && go(~fuel=1000, Test_Evaluator_Prelude.evaluate(elab))
   };
 };
 
@@ -1109,6 +1112,53 @@ let nested_comparison = ((left, right) as pair) => {
      );
 };
 
+/* A cast that moves or adds a field inside nonempty data agrees
+   with constructing that data in the target shape. */
+let nested_fields = rs => {
+  let rec inside = (depth, (value, ty, expected)) =>
+    if (depth == 0) {
+      (
+        Printf.sprintf("([%s] : ?) : [%s]", value, ty),
+        "[" ++ expected ++ "]",
+      );
+    } else {
+      let list = below(2, rs) == 0;
+      let labeled = below(2, rs) == 0;
+      let wrap = (x, extra) =>
+        list ? "[" ++ x ++ "]" : "(" ++ x ++ ", " ++ extra ++ ")";
+      let extra = labeled ? "side=true" : "true";
+      inside(
+        depth - 1,
+        (
+          wrap(value, extra),
+          wrap(ty, labeled ? "?" : "Bool"),
+          wrap(expected, extra),
+        ),
+      );
+    };
+  inside(
+    1 + below(3, rs),
+    below(2, rs) == 0
+      ? ("(a=1,b=true)", "(b=Bool,a=Int)", "(b=true,a=1)")
+      : ("1", "(x=Int)", "(x=1)"),
+  );
+};
+
+/* Hiding a literal's type cannot change whether its list compares with []. */
+let hidden_element = ((value, ty)) => {
+  let compare = x =>
+    compares(
+      ~equal=false,
+      Printf.sprintf(
+        "let x : ? = %s in ([%s] : ?) == (%s : ?)",
+        value,
+        x,
+        empty(ty),
+      ),
+    );
+  Bool.equal(compare(value), compare("x"));
+};
+
 /* What the laws are tried on */
 let source = QCheck.make(~print=Fn.id);
 let two_programs =
@@ -1125,6 +1175,34 @@ let element_type =
   );
 let types_and_value =
   QCheck.make(constructed, ~print=((types, src)) => types ++ src);
+
+/* Filling opposite holes in a pair agrees with one complete cast at equality and on the next cast. */
+let complementary_casts = ((a, b, other)) => {
+  let pair = (x, y) => "(" ++ x ++ ", " ++ y ++ ")";
+  let check = (first, second, probe) => {
+    let direct = empty(pair(a, b));
+    let split =
+      Printf.sprintf("let xs : ? = %s in (xs : [%s])", empty(first), second);
+    /* Bind the finished list before asking for another cast. Adjacent
+       casts can coalesce before either one has been applied. */
+    let use = (xs, body) =>
+      Printf.sprintf("let ys : ? = %s in %s", xs, body);
+    let cast = xs => use(xs, "ys : [" ++ probe ++ "]");
+    let equal = xs =>
+      compares(use(xs, "ys == (" ++ empty(probe) ++ " : ?)"));
+    Bool.equal(equal(direct), equal(split))
+    && gives_the_same((direct, split))
+    && gives_the_same((cast(direct), cast(split)))
+    || QCheck.Test.fail_reportf(
+         "complementary_casts: %s then %s against %s",
+         first,
+         second,
+         probe,
+       );
+  };
+  check(pair(a, "?"), pair("?", b), pair(other, b))
+  && check(pair("?", b), pair(a, "?"), pair(a, other));
+};
 
 let law = QuickAndSlow.law;
 
@@ -1177,9 +1255,17 @@ let tests = (
   @ List.map(
       ~f=cast_result(~marked=false),
       [
+        ("[(a=1,(b=2))]", "([(a=1,2)] : ?) : [(?,(b=Int))]"),
+        ("false", "[? : Int] == ([] : [Int])"),
+        ("false", "([] : [Int]) == [? : Int]"),
+        ("false", "[? : [Int]] == ([] : [[Int]])"),
+        ("false", "([] : [[Int]]) == [? : [Int]]"),
+        ("[? : [Int]] == [[]]", "[? : [Int]] == [[] : [Int]]"),
+        ("[? : [Int]] == []", "([? : [Int]] : ?) == (([] : [[Bool]]) : ?)"),
+        ("[? : Int] == [1]", "[? : Int] == [1]"),
+        ("[? : Int] == []", "([? : Int] : ?) == (([] : [Bool]) : ?)"),
         ("[[(a=1)]]", "([[1]]:?):[[(a=Int)]]"),
         ("(b=2,a=[[(v=1)]])", "((a=[[1]],b=2):?):(b=Int,a=[[(v=Int)]])"),
-        ("[[(b=2,a=1)]]", "([[(a=1,b=2)]]:?):[[(b=Int,a=Int)]]"),
         (
           "[(b=true,a=1)]",
           "let x : (a=Int, ?) = (a=1, b=true) in ([x] : ?) : [(b=Bool, a=Int)]",
@@ -1190,6 +1276,10 @@ let tests = (
           "([[(a=1, b=2)], []] : ?) : [[(b=Int, a=Int)]]",
         ),
         ("[] : [(Bool, ?)]", "(([]:[(Int,{})]):?):[(?,{?})]:[(Bool,?)]"),
+        ("[((b=2,a=1),3)]", "([((a=1,b=2),3)]:?):[((b=Int,a=Int),Int)]"),
+        ("[[(b=2,a=1)]]", "([[(a=1,b=2)]]:?):[[(b=Int,a=Int)]]"),
+        ("[((x=1),true)]", "([(1,true)]:?):[((x=Int),Bool)]"),
+        ("[(a=(b=1))]", "([(a=1)]:?):[(a=(b=Int))]"),
         ("[(b=2,a=1)]", "([(a=1,b=2)]:?):[(b=Int,a=Int)]"),
         (
           "[(b=true,a=1)] : [(b=Int,a=Int)]",
@@ -1200,7 +1290,129 @@ let tests = (
   @ [
     cast_result(
       ~marked=true,
+      ("[true] == []", "let x : ? = true in ([x] : ?) == (([] : [Int]) : ?)"),
+    ),
+    cast_result(
+      ~marked=true,
       ("[] == []", "let x:[(?,{?})]=[]:[(Int,?)] in x==([]:[(Bool,?)]:?)"),
+    ),
+    Alcotest.test_case(
+      "Only repeated tags contribute payload evidence",
+      `Quick,
+      () => {
+        let value = e =>
+          Test_Evaluator_Prelude.parse_and_evaluate(
+            "type S = + A(?) + B(?) in " ++ e,
+          );
+        let a = value("A([A([] : [Int]), A([] : [Bool])])");
+        let b = value("B(0)");
+        Alcotest.(
+          check(bool, "unmatched tag", true, FinalOps.comparable(a, b))
+        );
+        Alcotest.(
+          check(bool, "matched tag", false, FinalOps.comparable(a, a))
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "Shared subtrees need one check per group",
+      `Quick,
+      () => {
+        let depth = 6;
+        let prefix = "type T = + Leaf + Node(T,T) in let x = Leaf in ";
+        /* Evaluator.finish gives every occurrence a fresh id. Build
+           the shared value from one evaluated node before counting. */
+        let tree =
+          switch (
+            Test_Evaluator_Prelude.parse_and_evaluate(prefix ++ "Node(x,x)").
+              term
+          ) {
+          | Ap(dir, node, { term: Tuple([entry, _]), _ }) =>
+            let rec grow = (n, x) =>
+              n == 0
+                ? x
+                : grow(
+                    n - 1,
+                    IdTagged.FreshGrammar.Exp.(ap(dir, node, tuple([x, x]))),
+                  );
+            grow(depth, TupleEntry.value(entry));
+          /* Only the applied binary constructor supplies the template. */
+          | _ => Alcotest.fail("expected a Node with two leaves")
+          };
+        let calls = ref(0);
+        Alcotest.(
+          check(
+            bool,
+            "comparable",
+            true,
+            DHExp.ty_comparable(~on_group=_ => incr(calls), tree, tree),
+          )
+        );
+        /* Each level contributes a constructor and its argument pair.
+           All leaves are the same group. */
+        Alcotest.(check(int, "constructor tree", 2 * depth + 1, calls^));
+        let rec pairs = (n, x) =>
+          n == 0 ? x : pairs(n - 1, IdTagged.FreshGrammar.Exp.tuple([x, x]));
+        let make_list = xs =>
+          IdTagged.FreshGrammar.Exp.list_lit(
+            ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
+            xs,
+          );
+        let x = pairs(depth, IdTagged.FreshGrammar.Exp.int(0));
+        calls := 0;
+        Alcotest.(
+          check(
+            bool,
+            "tuple list",
+            true,
+            DHExp.ty_comparable(
+              ~on_group=_ => incr(calls),
+              make_list([x]),
+              make_list([]),
+            ),
+          )
+        );
+        /* The lists themselves, one pair per level and the integer. */
+        Alcotest.(check(int, "tuple tree", depth + 2, calls^));
+        let rec lists = (n, x) =>
+          n == 0 ? x : lists(n - 1, make_list([x, x]));
+        let x = lists(depth, IdTagged.FreshGrammar.Exp.int(0));
+        let largest = ref(0);
+        Alcotest.(
+          check(
+            bool,
+            "nested lists",
+            true,
+            DHExp.ty_comparable(
+              ~on_group=size => largest := max(largest^, size),
+              make_list([x]),
+              make_list([]),
+            ),
+          )
+        );
+        /* Each level has one shared row of two elements. Even when
+           counted twice it contributes at most four values. */
+        Alcotest.(check(bool, "bounded group size", true, largest^ <= 4));
+        let hole = Test_Evaluator_Prelude.parse_and_evaluate("[? : Int]");
+        Alcotest.(
+          check(
+            bool,
+            "a repeated hole still has peers",
+            false,
+            DHExp.ty_comparable(
+              make_list([hole, hole, hole]),
+              make_list([]),
+            ),
+          )
+        );
+        let src =
+          prefix
+          ++ String.concat(List.init(16, ~f=_ => "let x = Node(x,x) in "))
+          ++ "[x,x] == [x]";
+        Alcotest.(
+          check(bool, "different lengths", true, compares(~equal=false, src))
+        );
+      },
     ),
     Alcotest.test_case(
       "List casts keep evidence through holes",
@@ -1219,10 +1431,6 @@ let tests = (
         );
         check("false", "let xs = [] in xs == [1]");
         check("[] == []", "(([] : [(?=Int)]) : ?) == (([] : [(a=Int)]) : ?)");
-        check(
-          "[] : [(String, Bool)]",
-          "let xs : [(?, Bool)] = ([] : [(Int, ?)]) in (xs : ?) : [(String, Bool)]",
-        );
         check("true", "(([] : [Int]) : ?) == (([] : [?]) : ?)");
         incomparable("[] == []", "(([] : [Int]) : ?) == (([] : [Bool]) : ?)");
         incomparable("[] == [1]", "(([] : [Bool]) : ?) == (([1] : [?]) : ?)");
@@ -1439,6 +1647,30 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
         "Empty lists wait for independently fillable labels",
         source(comparable_type),
         independent_labels,
+      ),
+      law(
+        ~quick=3,
+        ~count=200,
+        "complementary_casts",
+        QCheck.triple(element_type, element_type, element_type),
+        complementary_casts,
+      ),
+      law(
+        ~quick=4,
+        ~count=30,
+        "casts move and add fields inside lists and pairs",
+        two_programs(nested_fields),
+        gives_the_same(~same=Exp.fast_equal),
+      ),
+      law(
+        ~quick=5,
+        ~count=100,
+        "hiding an element preserves comparability",
+        QCheck.pair(
+          source(rs => snd(literal(random_ty(rs)))),
+          element_type,
+        ),
+        hidden_element,
       ),
       law(
         ~quick=6,

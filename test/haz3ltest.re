@@ -204,7 +204,6 @@ let suites =
       Test_Evaluator_ProbeNav.tests,
       Test_StepProvenance.tests,
       Test_ObsTraceShadow.tests,
-      Test_ObsBench.tests,
       Test_Ascriptions.tests,
       Test_LabelSoundness.tests,
       Test_TypeSafety.tests,

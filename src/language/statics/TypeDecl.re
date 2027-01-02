@@ -744,9 +744,12 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
   } else {
     let under = (tp, body) =>
       close_in(~scope, ~own, ~known?, Typ.bind_apart(ctx, tp), body);
-    Typ.map_term(
-      ~f_typ=
-        TypWalk.once((continue, ty) => {
+    let visits = TypWalk.visits();
+    let rec walk = (continue, ty) =>
+      TypWalk.visit(
+        visits,
+        ty,
+        () => {
           let (term, rewrap) = Typ.unwrap_written(ty);
           switch (term) {
           | Sig(Open(items)) =>
@@ -758,19 +761,72 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
               ),
             )
             |> rewrap
-          | Path(Call(_)) =>
-            let call = continue(ty);
-            switch (Typ.written_term(call)) {
-            | Path(Call(f, x)) =>
-              let input =
-                Typ.path_value_type(ctx, f)
-                |> Option.bind(~f=MatchedTyp.arrow(ctx))
-                |> Option.value_map(
-                     ~default=Typ.temp(Unknown(Internal)),
-                     ~f=fst,
-                   );
-              rewrap(Path(Call(f, argument(ctx, input, x))));
-            | _ => call
+          /* Infer labels where the tuple is written. A selection can
+             itself yield a tuple, which already has its own labels. */
+          | Path(Call(f, x)) =>
+            let f = walk(continue, f);
+            let input =
+              Typ.path_value_type(ctx, f)
+              |> Option.bind(~f=MatchedTyp.arrow(ctx))
+              |> Option.value_map(
+                   ~default=Typ.temp(Unknown(Internal)),
+                   ~f=fst,
+                 );
+            rewrap(
+              Path(Call(f, walk(continue, argument(ctx, input, x)))),
+            );
+          | Path(Select(p, ModuleStep, { term: Label(name), _ } as label)) =>
+            let p = walk(continue, p);
+            let keep = () => rewrap(Path(Select(p, ModuleStep, label)));
+            let receiver = Typ.strip_wrappers(p);
+            switch (Typ.written_tuple(receiver)) {
+            | Entries(es) =>
+              let es = TupleEntry.without_repeated_labels(es);
+              Typ.project_entry(es, name)
+              |> Option.value_map(~default=keep(), ~f=TupleEntry.value);
+            | MayBeTuple => keep()
+            | NoTuple =>
+              /* A later view can restore the tuple type, but cannot
+                 recover the field identity erased by an earlier ?. */
+              let rec erased = p =>
+                switch (Typ.written_term(Typ.strip_wrappers(p))) {
+                | Path(Narrow(inner, t)) =>
+                  Typ.is_unknown(ctx, t) || erased(inner)
+                /* Only consecutive views describe this receiver. */
+                | _ => false
+                };
+              erased(receiver) ? Typ.temp(Unknown(Internal)) : keep();
+            };
+          /* Infer labels only on a written tuple. Closing the receiver
+             can also expose a tuple that already has its own labels. */
+          | Path(Narrow(p, t)) =>
+            let t = walk(continue, t);
+            let p =
+              (
+                switch (Typ.written_tuple(Typ.strip_wrappers(p))) {
+                | Entries(_) => argument(ctx, t, p)
+                | MayBeTuple
+                | NoTuple => p
+                }
+              )
+              |> walk(continue);
+            let keep = () => rewrap(Path(Narrow(p, t)));
+            switch (Typ.written_tuple(Typ.strip_wrappers(p))) {
+            | Entries(es) =>
+              let parts =
+                Known.entries(
+                  List.map(es, ~f=e => Known.at(TupleEntry.value(e))),
+                );
+              let tuple = es => Typ.temp(Prod(es));
+              Definition.argument(
+                ~tuple,
+                ctx,
+                t,
+                Path.ascribed(ctx, t, parts),
+              )
+              |> Option.value_or_thunk(~default=keep);
+            | MayBeTuple
+            | NoTuple => keep()
             };
           | Rec(tp, body) =>
             let names = TPat.tyvars_of(tp);
@@ -807,13 +863,13 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
           | Projector(_)
           | TypParamAp(_)
           | TypTuple(_)
-          | Path(_)
+          | Path(Select(_) | Literal(_) | Instantiate(_) | Hidden(_) | This)
           | ProdProjection(_)
           | ProdExtension(_) => continue(ty)
           };
-        }),
-      ty,
-    );
+        },
+      );
+    Typ.map_term(~f_typ=walk, ty);
   }
 /* All the type names have sites by now. They become sibling references
    when the definition is put in the signature, including forward uses. */

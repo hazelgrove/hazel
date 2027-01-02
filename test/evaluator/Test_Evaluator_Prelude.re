@@ -181,7 +181,13 @@ type value_comparison = {
   equal: (Exp.t, Exp.t) => bool,
   held: ref(String.Set.t),
 };
-let value_comparison = (): value_comparison => {
+let value_comparison =
+    (
+      ~ignore_unknown_provenance=Equality.semantic_settings.
+                                   ignore_unknown_provenance,
+      (),
+    )
+    : value_comparison => {
   /* What each name in `resolved` stands for: an environment and a name in it */
   let read = Stdlib.Hashtbl.create(256);
   /* `e` without environments, where each name that a function reads from one says
@@ -249,6 +255,7 @@ let value_comparison = (): value_comparison => {
     || Equality.(
          equality({
            ...semantic_settings,
+           ignore_unknown_provenance,
            free_var_handler: Some((_, x, e2) => equal_free(x, e2)),
          })
        ).

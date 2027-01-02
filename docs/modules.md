@@ -374,8 +374,20 @@ start at the same number. A second name for `tickets` works too. If the
 function has type parameters, the type arguments also count. For instance,
 when `type N = Int`, `make@<N>(Red).T` and `make@<Int>(Alias).T` agree.
 
-For several arguments, `F(One, Two).T` is the same type whenever each argument
-has the same path in parameter order, including through labels or a name for the tuple.
+Hazel compares the arguments of a module function **after label inference**.
+It compares the labels and paths in order, whether the tuple is written in
+the call or named first. For example, suppose `f` returns a module with
+signature `{ type T; let x : T }`.
+
+- With parameter type `(a=Int, b=Int)`, both `f(a=1, 2)` and `f(b=2, 1)`
+  pass `(a=1, b=2)`. So `f(b=2, 1).x` has type `f(a=1, 2).T`.
+- With parameter type `?`, Hazel infers no labels. The two tuples differ
+  and that use of `x` is an error. An unlabeled entry stays positional.
+  A hole in a label, as in `?=1`, can still stand for any label.
+
+To tell which module an expression stands for, Hazel follows names through
+`let`, looks inside known tuples and modules, and uses what all branches
+agree on. It never runs a function or chooses a branch of an `if` to decide.
 
 A path may contain further calls, selections from modules and constants.
 A signature view such as `(Big : Desk)` can explicitly drop extra members.
@@ -401,6 +413,11 @@ alone can mention a function, but it cannot expose a hidden representation
 to comparison.
 
 ### Modules with holes
+
+The hole law applies **after label inference**. Filling a hole cannot
+remove an error. Making a hole in a correct program adds no error. Filling the parameter type in the example above makes
+Hazel infer labels, so it gives a different program. To see the rule at
+work, write `f(a=1, b=2)` in both calls before replacing the type by `?`.
 
 A hole item may still become an item of any name and type, and so may a hole that
 an item binds, as in `let ? = 1`. So where a module goes through `?`, a cast or a
