@@ -704,7 +704,7 @@ let brown_get_acne =
           let go = fun (groups : [(value = v, count = Int)], row : row) ->
             case find_opt(groups, fun g -> g.value == proj(row))
             | None => (value = proj(row), count = 1) :: groups
-            | Some(value=v,count=c) =>
+            | Some(value = v, count = c) =>
               (value = proj(row), count = c + 1)
               :: filter(groups, fun g -> g.value != proj(row))
             end in
@@ -1036,7 +1036,7 @@ let count = typfun row ->
       let go = fun (groups : [(value = v, count = Int)], row : row) ->
         case find_opt(groups, fun g -> g.value == proj(row))
         | None => (value = proj(row), count = 1) :: groups
-        | Some(value=v,count=c) =>
+        | Some(value = v, count = c) =>
           (value = proj(row), count = c + 1)
           :: filter(groups, fun g -> g.value != proj(row))
         end in
@@ -1215,11 +1215,7 @@ let fisherTest = (
     let contigencyTable =
       fold_left(
         zipped,
-        fun (
-          ((a, b), (c, d)),
-          e
-          : (Bool, Bool)
-        ) ->
+        fun (((a, b), (c, d)), e : (Bool, Bool)) ->
           case e
           | (false, false) => ((a + 1, b), (c, d))
           | (false, true) => ((a, b + 1), (c, d))
@@ -1296,11 +1292,7 @@ let fisherTest = (
     let contigencyTable =
       fold_left(
         zipped,
-        fun (
-          ((a, b), (c, d)),
-          e
-          : (Bool, Bool)
-        ) ->
+        fun (((a, b), (c, d)), e : (Bool, Bool)) ->
           case e
           | (false, false) => ((a + 1, b), (c, d))
           | (false, true) => ((a, b + 1), (c, d))
@@ -1699,10 +1691,7 @@ let bin_int = fun (is : [Int], bin_size : Int) ->
   let grouped =
     fold_left(
       floored,
-      fun (
-        acc,
-        i
-      ) ->
+      fun (acc, i) ->
         case find_opt(acc, fun (i', count) -> i == i')
         | None => (i, 1) :: acc
         | Some((i, cnt)) => (i, cnt + 1) :: filter(acc, fun (i', count) -> i != i')
@@ -1749,10 +1738,7 @@ let bin_int = fun (is : [Int], bin_size : Int) ->
   let grouped =
     fold_left(
       floored,
-      fun (
-        acc,
-        i
-      ) ->
+      fun (acc, i) ->
         case find_opt(acc, fun (i', count) -> i == i')
         | None => (i, 1) :: acc
         | Some((i, cnt)) => (i, cnt + 1) :: filter(acc, fun (i', count) -> i != i')
@@ -1809,10 +1795,7 @@ let count = fun (t1 : [?], c : String) ->
     flat_map(t1, to_lvs) |> filter(_, fun e -> e.label == c)
     |> fold_left(
       _,
-      fun (
-        counts,
-        e
-      ) ->
+      fun (counts, e) ->
         case find_opt(counts, fun entry -> e.value == entry.value)
         | None => counts @ [(value = e.value, count = 1)]
         | Some(_) =>
@@ -1858,7 +1841,7 @@ let count = typfun row ->
         let counts = count@<row>@<key>(tl, c) in
         case find_opt(counts, fun entry -> k == entry.value)
         | None => (value = k, count = 1) :: counts
-        | Some((value=key,count=c)) =>
+        | Some((value = key, count = c)) =>
           (value = key, count = c + 1)
           :: filter(counts, fun entry -> k != entry.value)
         end
@@ -3173,7 +3156,7 @@ let order_by = typfun row ->
     let compare = fun (a, b, comparators) ->
       case comparators
       | [] => Eq
-      | (hd::tl) =>
+      | (hd :: tl) =>
         case hd.comparator(hd.get_key(a), hd.get_key(b))
         | Eq => compare(a, b, tl)
         | other => other
@@ -3241,7 +3224,7 @@ let lexicographical = typfun t ->
     | ([], []) => Eq
     | ([], _) => Lt
     | (_, []) => Gt
-    | (x::xs, y::ys) =>
+    | (x :: xs, y :: ys) =>
       case comparator(x, y)
       | Eq => lexicographical@<t>(comparator, xs, ys)
       | ord => ord
@@ -3317,10 +3300,8 @@ let tsort = typfun r ->
   fun (t : [?], c : String, b : Bool) ->
     let sorted =
       sort(
-        fun (
-          first,
-          second
-        ) -> if get_value(first, c) < get_value(second, c) then Lt else Gt,
+        fun (first, second) ->
+          if get_value(first, c) < get_value(second, c) then Lt else Gt,
         t
       ) in
     (if b then sorted else reverse(sorted)) : [r] in
@@ -3339,7 +3320,7 @@ let ensures = [(enforced = ("no"), "cs is equal to header(t)")] in
 # Only works for non-empty tables since we don't keep a schema #
 let header = fun (t : [?]) ->
   case t
-  | (x::xs) => to_lvs(x) |> map(_, fun x -> x.label)
+  | (x :: xs) => to_lvs(x) |> map(_, fun x -> x.label)
   | _ => []
   end in
 # Examples #
@@ -3352,7 +3333,7 @@ let ensures = [(enforced = ("no"), "n is equal to ncols(t)")] in
 # Only works for non-empty tables since we don't keep a schema #
 let ncols = fun (t : [?]) ->
   case t
-  | (x::xs) => to_lvs(x) |> length
+  | (x :: xs) => to_lvs(x) |> length
   | _ => 0
   end in
 # Examples #
@@ -3822,10 +3803,7 @@ let flatten = fun (t1 : [?], cs : [String]) ->
       | e :: es =>
         fold_left(
           es,
-          fun (
-            acc,
-            e2
-          ) ->
+          fun (acc, e2) ->
             zip(acc, e2.value)
             |> map(_, fun (lvs, v) -> lvs @ [(label = e2.label, value = v)]),
           map(e.value, fun v -> [(label = e.label, value = v)])
@@ -3942,7 +3920,7 @@ let group_by_retentive
       fun (t1, c) ->
         case t1
         | [] => []
-        | x::xs =>
+        | x :: xs =>
           let key = c(x) in
           let grouped = group_by_retentive@<row>@<key>(xs, c) in
           case find_opt(grouped, fun g -> g.key == key)
@@ -4318,10 +4296,7 @@ test
     Int
   )>(
     gradebook,
-    fun (
-      r,
-      i
-    ) ->
+    fun (r, i) ->
       if i == 0
       then [r]
       else
@@ -4798,13 +4773,13 @@ let list_literals : [Int] = [1, 2, 3] in
 let length : [Int] -> Int = fun xs ->
   case xs
   | [] => 0
-  | _hd::tl => 1 + length(tl)
+  | _hd :: tl => 1 + length(tl)
   end in
 let has_at_least_two_elements : [Int] -> Bool = fun xs ->
   case xs
   | [] => false
-  | _:: [] => false
-  | _::_::_ => true
+  | _ :: [] => false
+  | _ :: _ :: _ => true
   end in
 
 # Algebraic Data Types #
@@ -4833,7 +4808,7 @@ let map : poly a, b -> ([a], a -> b) -> [b] = typfun a, b ->
   fun (xs, f) ->
     case xs
     | [] => []
-    | hd::tl => f(hd) :: map@<a, b>(tl, f)
+    | hd :: tl => f(hd) :: map@<a, b>(tl, f)
     end in
 
 # Tests, separated by semicolons #
@@ -4904,8 +4879,7 @@ let insert(card : Card, hand : Hand) : Hand =
   case hand
   | [] => [card]
   | hd :: tl =>
-    case value(card)
-      <= value(hd)
+    case value(card) <= value(hd)
     | true => card :: hand
     | false => hd :: insert((card, tl))
     end
@@ -4923,8 +4897,7 @@ let filter_le(pivot : Card, hand : Hand) : Hand =
   case hand
   | [] => []
   | hd :: tl =>
-    case value(hd)
-      <= value(pivot)
+    case value(hd) <= value(pivot)
     | true => hd :: filter_le(pivot, tl)
     | false => filter_le(pivot, tl)
     end
@@ -4934,8 +4907,7 @@ let filter_gt(pivot : Card, hand : Hand) : Hand =
   case hand
   | [] => []
   | hd :: tl =>
-    case value(hd)
-      <= value(pivot)
+    case value(hd) <= value(pivot)
     | true => filter_gt(pivot, tl)
     | false => hd :: filter_gt(pivot, tl)
     end
