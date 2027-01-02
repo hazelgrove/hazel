@@ -277,7 +277,7 @@ let view = (payload: Message.Model.slash_command_payload): Node.t =>
   | CostOutput(p) => view_cost(p)
   | CreditsOutput(p) => view_credits(p)
   | UsageOutput(p) => view_usage(p)
-  | KeyOutput(k) => view_key(k)
+  | KeyOutput(k) => view_key(Util.ApiKey.hint_to_string(k))
   | HelpOutput(p) => view_help(p)
   | Notice(s) => view_notice(s)
   | SlashError(s) => view_error(s)

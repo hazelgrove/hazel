@@ -1,23 +1,5 @@
 // A generic key-value store backed by IndexedDB (via HazelDB cache)
 
-/* Legacy localStorage read — for one-time migration of pre-existing
-   data to IndexedDB. Safe to remove once all users have upgraded. */
-let legacy_get = (k: string): option(string) =>
-  try({
-    let local_store =
-      Js_of_ocaml.Dom_html.window##.localStorage
-      |> Js_of_ocaml.Js.Optdef.get(_, () => assert(false));
-    local_store##getItem(Js_of_ocaml.Js.string(k))
-    |> (
-      x =>
-        Js_of_ocaml.Js.Opt.get(x, () => assert(false))
-        |> Js_of_ocaml.Js.to_string
-        |> Option.some
-    );
-  }) {
-  | _ => None
-  };
-
 type key =
   | Settings
   | ExplainThis
@@ -57,6 +39,31 @@ let off_screen_unsaved =
   );
 };
 
+/* Both file and browser decoders must be able to open the selected slide. */
+let check_selection = ((current, slides) as saved) => {
+  if (current < 0 || current >= List.length(slides)) {
+    raise(ExportFormat.Refused);
+  };
+  saved;
+};
+
+/* Resolve and prepare every item before saving even the selection. */
+let prepare_items = (~items, ~id, ~prepare, ~save_selection, current, data) => {
+  let writes =
+    List.map(
+      data,
+      ~f=((key, value)) => {
+        let item =
+          List.find_exn(items, ~f=item => Haz3lcore.Id.equal(id(item), key));
+        prepare(item, value);
+      },
+    );
+  () => {
+    save_selection(current);
+    List.iter(writes, ~f=write => write());
+  };
+};
+
 module F =
        (
          STORE_KIND: {
@@ -74,10 +81,12 @@ module F =
     data |> sexp_of_t |> Sexplib.Sexp.to_string;
   };
 
+  let decode = data => data |> Sexplib.Sexp.of_string |> t_of_sexp;
+
   /* `default` can be costly (a tutorial lesson's parses it), so it runs only
      when there is nothing else to return. */
   let deserialize = (data: string, default: unit => t) =>
-    try(data |> Sexplib.Sexp.of_string |> t_of_sexp) {
+    try(decode(data)) {
     /* Exceptions are an open type, and whichever one decoding raises, the
        data is unreadable and only the default is left. */
     | _ =>
@@ -95,30 +104,11 @@ module F =
     default();
   };
 
-  /* Load from IndexedDB cache, falling back to legacy localStorage
-     for migration of pre-existing data. */
   let load = (): t =>
     switch (HazelDB.kv_get(key_string)) {
     | Some(data) => deserialize(data, default)
-    | None =>
-      switch (legacy_get(key_string)) {
-      | None => default()
-      | Some(data) => deserialize(data, default)
-      }
+    | None => default()
     };
 
-  let export = () =>
-    switch (HazelDB.kv_get(key_string)) {
-    | Some(data) => data
-    | None =>
-      switch (legacy_get(key_string)) {
-      | None => serialize(default())
-      | Some(data) => data
-      }
-    };
-
-  let import = data => {
-    let data = deserialize(data, default);
-    save(data);
-  };
+  let export = () => serialize(load());
 };

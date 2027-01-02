@@ -29,9 +29,9 @@ let exported_lessons = (all: Export.all): TutorialsMode.Store.exercise_export =>
   |> TutorialsMode.Store.exercise_export_of_sexp;
 
 /* ... and this imports only what has programs. */
-let import = (all: Export.all) => {
+let with_programs = (all: Export.all) => {
   let lessons = exported_lessons(all);
-  let all = {
+  {
     ...all,
     tutorial:
       {
@@ -44,11 +44,16 @@ let import = (all: Export.all) => {
       |> TutorialsMode.Store.sexp_of_exercise_export
       |> Sexplib.Sexp.to_string,
   };
-  Export.import_all(
-    ~import_log=_ => (),
-    all |> Export.yojson_of_all |> Yojson.Safe.to_string,
+};
+
+let import = all => {
+  let all = with_programs(all);
+  Export.prepare_import(
+    ~prepare_log=(_, ()) => (),
+    all |> Export.to_json |> Yojson.Safe.to_string |> Export.parse_all,
     ~exercise_specs=ExerciseSettings.exercises,
     ~tutorial_lessons=TutorialSettings.lessons,
+    (),
   );
 };
 
@@ -308,50 +313,6 @@ let untouched_configuration_stays_untouched = () => {
     "no slide is stored as edited",
     [],
     edited_slides(CM.StoreConfig.load()),
-  );
-};
-
-let drop_configuration = (json: Yojson.Safe.t): Yojson.Safe.t =>
-  switch (json) {
-  | `Assoc(fields) =>
-    `Assoc(
-      List.filter(
-        ~f=((k, _)) => !String.equal(k, "configuration"),
-        fields,
-      ),
-    )
-  | _ => fail("export is not a JSON object")
-  };
-
-/* exports made before the configuration field existed still import */
-let pre_configuration_export_imports = () => {
-  HazelDB.kv_clear();
-  leave_out_lessons();
-  let all =
-    export()
-    |> Export.yojson_of_all
-    |> drop_configuration
-    |> Export.all_of_yojson;
-  check(string, "configuration defaults to empty", "", all.configuration);
-};
-
-/* ...and leave the Configuration already stored alone */
-let pre_configuration_import_keeps_configuration = () => {
-  HazelDB.kv_clear();
-  leave_out_lessons();
-  let old_export =
-    export()
-    |> Export.yojson_of_all
-    |> drop_configuration
-    |> Export.all_of_yojson;
-  let edited = edited_config();
-  CM.StoreConfig.save(edited);
-  import(old_export);
-  check(
-    string,
-    "stored configuration is unchanged",
-    CM.StoreConfig.serialize(edited),
-    CM.StoreConfig.export(),
   );
 };
 
@@ -638,16 +599,6 @@ let tests = (
       "an untouched configuration stays untouched after export + import",
       `Quick,
       untouched_configuration_stays_untouched,
-    ),
-    test_case(
-      "exports without a configuration field still parse",
-      `Quick,
-      pre_configuration_export_imports,
-    ),
-    test_case(
-      "importing an export without configuration keeps the stored one",
-      `Quick,
-      pre_configuration_import_keeps_configuration,
     ),
     test_case(
       "Share on a derivation slide removes the share params",

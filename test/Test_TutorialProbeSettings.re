@@ -124,7 +124,7 @@ let tests = (
         let requested = ref([]);
         let _ =
           Page.Update.update(
-            ~import_log=_ => (),
+            ~prepare_log=(_, ()) => (),
             ~get_log_and=_ => (),
             ~schedule_action=a => requested := [a, ...requested^],
             Start,
