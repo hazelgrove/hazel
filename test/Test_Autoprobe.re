@@ -1342,35 +1342,40 @@ let probe_on_new_term = (~probe_all, ()) => {
 };
 
 /* What the context menu shows */
-let menu_text = (cell: Web.CellEditor.Model.t): string => {
+let menu_view = (~inject_menu, cell: Web.CellEditor.Model.t) => {
   let { editor, statics, context_menu, _ }: Web.CodeWithStatics.Model.t =
     cell.editor;
   Web.ContextMenu.view(
     ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
-    ~inject_menu=_ => Virtual_dom.Vdom.Effect.Ignore,
+    ~inject_menu,
     ~syntax=editor.syntax,
     ~info_map=statics.info_map,
     ~elaborated=statics.elaborated,
     ~font_metrics=Web.FontMetrics.init,
     ~model=context_menu,
     editor.state.zipper,
-  )
+  );
+};
+
+let menu_text = cell =>
+  menu_view(~inject_menu=_ => Virtual_dom.Vdom.Effect.Ignore, cell)
   |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
   |> Virtual_dom_test_helpers.Node_helpers.inner_text;
-};
+
+let toggle_menu = (~probe_all, cell) =>
+  Web.CellEditor.Update.update(
+    ~settings=probe_all_settings(probe_all),
+    MainEditor(ContextMenu(Toggle)),
+    cell,
+  ).
+    model;
 
 /* The right click toggles the menu. Opened on a term typed since statics
    last ran, it offers what it would after the pause. */
 let menu_on_new_term = (~probe_all, ()) => {
   let (_, waiting) =
     typed_and_waiting(~probe_all, "let x = 1 in x¦", ["+", "3"]);
-  let toggle = cell =>
-    Web.CellEditor.Update.update(
-      ~settings=probe_all_settings(probe_all),
-      MainEditor(ContextMenu(Toggle)),
-      cell,
-    ).
-      model;
+  let toggle = toggle_menu(~probe_all);
   let after_pause =
     waiting
     |> calculate_cell(~probe_all, ~is_edited=false, ~statics_mode=Force)
@@ -1490,7 +1495,277 @@ let probe_all_tests = [
   ),
 ];
 
+/* CodeWithStatics records the first pass before cleanup can change the
+   probe set and legitimately trigger a second statics calculation. */
+let after_edit = (z, edit) => {
+  let settings = probe_all_settings(true).core;
+  let statics =
+    CachedStatics.init(
+      ~settings,
+      ~is_dynamic_term=false,
+      ~stitch=Fn.id,
+      ~root=Exp,
+      z,
+    );
+  let cell = Web.CellEditor.Model.mk(Editor.Model.mk(z, ~root=Exp));
+  let cell =
+    perform_cell(
+      edit,
+      {
+        ...cell,
+        editor: {
+          ...cell.editor,
+          statics,
+        },
+      },
+    );
+  module Metrics = Web.PerfMetrics;
+  let saved = Metrics.history^;
+  Fun.protect(
+    ~finally=
+      () => {
+        Metrics.sync(~enabled=false);
+        Metrics.history := saved;
+      },
+    () => {
+      Metrics.sync(~enabled=true);
+      let editor =
+        Metrics.time_frame(() =>
+          Web.CodeEditable.Update.calculate(
+            ~settings,
+            ~is_edited=true,
+            ~statics_mode=Defer,
+            ~stitch=Fn.id,
+            ~dynamics=Dynamics.Map.empty,
+            ~is_dynamic_term=false,
+            cell.editor,
+          )
+        );
+      check(
+        option(string),
+        "first statics pass",
+        Some("Deferred"),
+        Option.map(
+          List.hd_exn(Metrics.history^).statics_outcome,
+          ~f=Metrics.show_statics_outcome,
+        ),
+      );
+      editor.editor.state.zipper;
+    },
+  );
+};
+
+let check_fold_roundtrip = (z: Zipper.t) => {
+  let (id, entry) = List.hd_exn(z.refractors.manuals);
+  let step = (z, edit) => {
+    let z = after_edit(Test_Editing.perform(z, [Select(All)]), edit);
+    check(
+      bool,
+      "same probe",
+      true,
+      Refractors.RefractorList.equal([(id, entry)], z.refractors.manuals),
+    );
+    z;
+  };
+  let folded = step(z, Test_Editing.fold);
+  check(bool, "folded", true, Test_Editing.has_fold(folded));
+  let unfolded = step(folded, Project(RemoveIndicated));
+  check(bool, "unfolded", false, Test_Editing.has_fold(unfolded));
+};
+
+/* A comment has a measured position but no term. A saved probe on that
+   piece still belongs to the program. */
+let measured_probe = () => {
+  let z = Test_Editing.parse_zipper("1 + # comment # 2¦");
+  let comment =
+    List.find_exn(
+      Zipper.unselect_and_zip(z),
+      ~f=
+        fun
+        | Secondary(w) => Haz3lcore.Secondary.is_comment(w)
+        | Tile(_)
+        | Grout(_)
+        | Projector(_) => false,
+    );
+  let id = Piece.id(comment);
+  let z = Zipper.add_manual(id, Probe, z);
+  let syntax = CachedSyntax.init(z);
+  check(
+    bool,
+    "measured",
+    true,
+    Option.is_some(Measured.find_opt_by_id(id, syntax.measured)),
+  );
+  check(bool, "no term", false, Id.Map.mem(syntax.term_data, id));
+  let z = ProbePerform.remove_colliding_probes(~syntax, z);
+  check(bool, "probe still present", true, Zipper.has_manual(z, id));
+  check_fold_roundtrip(z);
+};
+
+/* The probe inside a fold has no row but still has its original target. */
+let folded_probe = () => {
+  let z =
+    PersistentZipper.parse_text(~source="fold", ~root=Exp, "^^probe(1) + 2")
+    |> Option.value_exn;
+  check_fold_roundtrip(z);
+};
+
+/* Deleting a target removes its probe even while statics waits for a pause. */
+let deleted_probes = (name, code, count, select, edit, expected) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let loaded =
+        PersistentZipper.parse_text(~source=name, ~root=Exp, code)
+        |> Option.value_exn;
+      let selected = Test_Editing.perform(loaded, [select]);
+      check(
+        int,
+        "placed before edit",
+        count,
+        List.length(selected.refractors.manuals),
+      );
+      let z = after_edit(selected, edit);
+      check(
+        string,
+        "remaining code",
+        expected,
+        Printer.of_segment(
+          ~holes="",
+          ~refractors=[],
+          Zipper.unselect_and_zip(z),
+        ),
+      );
+      check(int, "remaining probes", 0, List.length(z.refractors.manuals));
+    },
+  );
+
+/* A pending request can lose just one of its targets before samples arrive. */
+let pending_after_cut = line => {
+  let z =
+    PersistentZipper.parse_text(
+      ~source="pending",
+      ~root=Exp,
+      "let x = ^^probe(1) in\n^^probe(3)",
+    )
+    |> Option.value_exn;
+  let ids = List.map(z.refractors.manuals, ~f=fst);
+  check(int, "two pending probes", 2, List.length(ids));
+  let selected =
+    Test_Editing.perform(ProbePerform.set_pending_probe(ids, z), [line]);
+  let z = Test_Editing.perform(selected, [Cut]);
+  let z =
+    ProbeFocus.editor_effects(
+      ~is_edited=true,
+      ~syntax=CachedSyntax.init(z),
+      ~info_map=Statics.Map.empty,
+      ~dynamics=Dynamics.Map.empty,
+      z,
+    );
+  let live = Piece.id(List.last_exn(Zipper.unselect_and_zip(z)));
+  check(bool, "surviving probe", true, Zipper.has_manual(z, live));
+  check(
+    option(list(string)),
+    "only the surviving probe is pending",
+    Some([Id.show(live)]),
+    Option.map(z.refractors.pending_probe_cursor, ~f=List.map(~f=Id.show)),
+  );
+};
+
+/* Caret autoprobe must not keep a deleted definition id in autoprobe_target
+   when statics is deferred after deleting the definition body. */
+let caret_autoprobe_deleted_deferred = () => {
+  let at = (row, col) => Util.Point.mk(~row, ~col);
+  let settings = probe_all_settings(false).core;
+  let z =
+    Test_Indication.(mk("let x = ¦1 + 2 in\n3") |> perform(Zipper.init()));
+  let editor =
+    Web.CodeEditable.Model.mk(Editor.Model.mk(z, ~root=Exp))
+    |> Web.CodeEditable.Update.calculate(
+         ~settings,
+         ~autoprobe_mode=AutoProbe.Caret,
+         ~is_edited=true,
+         ~statics_mode=Normal,
+         ~stitch=Fn.id,
+         ~dynamics=Dynamics.Map.empty,
+         ~is_dynamic_term=false,
+       );
+  check(
+    int,
+    "autoprobe target placed",
+    1,
+    List.length(editor.editor.state.zipper.refractors.autoprobe_target),
+  );
+  let cell: Web.CellEditor.Model.t = {
+    editor,
+    result: Web.EvalResult.Model.init,
+  };
+  let cell =
+    cell
+    |> perform_cell(
+         ~probe_all=false,
+         Select(PointToPoint((at(0, 8), at(0, 13)))),
+       )
+    |> perform_cell(~probe_all=false, Destruct(Local(Left, ByChar)));
+  let after =
+    Web.CodeEditable.Update.calculate(
+      ~settings,
+      ~autoprobe_mode=AutoProbe.Caret,
+      ~is_edited=true,
+      ~statics_mode=Defer,
+      ~stitch=Fn.id,
+      ~dynamics=Dynamics.Map.empty,
+      ~is_dynamic_term=false,
+      cell.editor,
+    );
+  let r = after.editor.state.zipper.refractors;
+  let live_ids =
+    Segment.IDs.all(Zipper.unselect_and_zip(after.editor.state.zipper));
+  let dead =
+    List.filter(r.autoprobe_target, ~f=id =>
+      !List.mem(live_ids, id, ~equal=Id.equal)
+    );
+  check(int, "no dead autoprobe_target", 0, List.length(dead));
+  check(int, "no multis.ids", 0, Id.Map.length(r.multis.ids));
+};
+
+let deletion_tests = {
+  let at = (row, col) => Util.Point.mk(~row, ~col);
+  let line = Action.Select(PointToPoint((at(0, 0), at(1, 0))));
+  let backspace = Action.Destruct(Local(Left, ByChar));
+  [
+    test_case(
+      "caret autoprobe drops deleted target during deferred statics",
+      `Quick,
+      caret_autoprobe_deleted_deferred,
+    ),
+    test_case("cut one of two pending targets", `Quick, () =>
+      pending_after_cut(line)
+    ),
+    test_case("a measured piece survives", `Quick, measured_probe),
+    test_case("a folded probe survives", `Quick, folded_probe),
+    deleted_probes(
+      "delete a probed line",
+      "let x = ^^probe(1 + 2) in\n3",
+      1,
+      line,
+      backspace,
+      "3",
+    ),
+    deleted_probes(
+      "merge probed shards",
+      "xlet ^^probe(=)^^probe(in)",
+      2,
+      Move(Point(at(0, 1), None)),
+      backspace,
+      "let =in",
+    ),
+  ];
+};
+
 let tests = [
+  ("Autoprobe.Deletion", deletion_tests),
   ("Autoprobe.All", all_mode_tests),
   ("Autoprobe.ProbeAll", probe_all_tests),
   ("Autoprobe.Pause", pause_tests),

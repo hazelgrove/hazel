@@ -57,7 +57,7 @@ module Update: {
   let update:
     (
       ~schedule_action: 'a,
-      ~schedule_global: Globals.Update.t => unit,
+      ~apply_settings: Settings.Update.t => unit,
       ~settings: Settings.t,
       t,
       Model.t
