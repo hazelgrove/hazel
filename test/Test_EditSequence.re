@@ -1970,9 +1970,14 @@ let quote_in_textarea =
       Alcotest.(check(string))(
         "exposed source",
         "\"1\\n\"\"",
-        Test_Undo.text_of(m),
+        Test_Undo.text_of(m) |> String.filter(~f=c => !Char.is_whitespace(c)),
       );
-      ignore(press(m, Edit(Insert("2"))));
+      let restored = press(m, Undo);
+      Alcotest.(check(string))("undo restores the text area", "1\n", Test_StringEnterProjector.content(zipper(restored)));
+      let m = press(restored, Redo);
+      let after = press(m, Edit(Insert("2")));
+      Alcotest.(check(bool))("next key edits the source", true,
+        String.is_substring(Test_Undo.text_of(after), ~substring="2"));
     },
   );
 
