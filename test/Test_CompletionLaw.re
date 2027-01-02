@@ -547,7 +547,8 @@ let materialized_calls =
       play([
         Edit(Paste("\"a.b12>=")),
         Edit(Select(PointToPoint((at(6), at(8))))),
-        Edit(Insert("\"")),
+        /* Insert the fragment as one token so the string stays open. */
+        Edit(Insert({|">="|})),
         click(at(15)),
         Edit(Probe(ToggleManual)),
         shift(Local(Left, ByToken)),
