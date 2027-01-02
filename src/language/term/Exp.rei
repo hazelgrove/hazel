@@ -75,6 +75,8 @@ let cls_of_term: Grammar.exp_term('a) => cls;
    entries' `=` tiles, as it owns its commas, and a partial application its
    arguments' */
 let info_ids: t => list(Id.t);
+/* The selected expression of a projection from a literal tuple. */
+let dot_entry: (t, TermBase.Label.t) => option(t);
 let is_fun: t => bool;
 /* Whether the term is itself a module (not looking through parens). */
 let is_module: t => bool;
@@ -87,6 +89,9 @@ let deferral_number: t => option(int);
    order they are in, unless they have theirs. A stray `_` is given, not left */
 let number_deferrals: list(TupleEntry.t(t)) => list(TupleEntry.t(t));
 let get_num_of_functions: t => option(int);
+/* The number of variables when each has a function definition. */
+let get_num_of_defined_functions: (Pat.t, t) => option(int);
+
 let replace_all_ids: t => t;
 let replace_all_ids_typ: Typ.t => Typ.t;
 let value_path: t => list(t);
