@@ -13,7 +13,8 @@ module Model: {
   let tutorial_reference_of:
     Editors.Model.t => option(TutorialReferencePanel.context);
   let with_live: (Globals.Live.t, t) => t;
-  let keep_environment: (~live_rows: bool=?, ~from: t, t) => t;
+  let keep_environment:
+    (~live_rows: bool=?, ~importing: bool=?, ~from: t, t) => t;
   let reset: unit => t;
 };
 module Store: {
@@ -45,7 +46,7 @@ module Update: {
   let equal: (t, t) => bool;
   let update_global:
     (
-      ~import_log: string => unit,
+      ~prepare_log: (string, unit) => unit,
       ~schedule_action: t => unit,
       ~globals: Globals.Model.t,
       Globals.Update.t,
@@ -54,7 +55,7 @@ module Update: {
     Updated.t(Model.t);
   let update_model:
     (
-      ~import_log: string => unit,
+      ~prepare_log: (string, unit) => unit,
       ~get_log_and: (string => unit) => unit,
       ~schedule_action: t => unit,
       t,
@@ -63,7 +64,7 @@ module Update: {
     Updated.t(Model.t);
   let update:
     (
-      ~import_log: string => unit,
+      ~prepare_log: (string, unit) => unit,
       ~get_log_and: (string => unit) => unit,
       ~schedule_action: t => unit,
       t,

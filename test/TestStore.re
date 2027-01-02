@@ -16,7 +16,7 @@ let save_code_slide = (prefix, name, text) => {
     name,
     CodePersist({
       editor: Some(editor),
-      agent: Agent.Persistent.persist(Agent.Utils.init()),
+      agent: None,
     }),
   );
 };

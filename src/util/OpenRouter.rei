@@ -109,7 +109,7 @@ module Utils: {
   let start_chat:
     (
       ~payload: Payload.Model.t,
-      ~key: string,
+      ~key: ApiKey.t,
       ~handler: option(API.Json.t) => unit
     ) =>
     unit;
@@ -130,7 +130,7 @@ module Utils: {
   let start_streaming_chat:
     (
       ~payload: Payload.Model.t,
-      ~key: string,
+      ~key: ApiKey.t,
       ~on_chunk: API.Json.t => unit,
       ~on_done: unit => unit
     ) =>
@@ -159,7 +159,7 @@ module AvailableLLMs: {
   let is_free: Model.llm_info => bool;
   module Utils: {
     let get_models:
-      (~key: string, ~handler: option(API.Json.t) => unit) => unit;
+      (~key: ApiKey.t, ~handler: option(API.Json.t) => unit) => unit;
     let parse_available_models_response: API.Json.t => option(Model.t);
   };
 };
@@ -173,7 +173,7 @@ module Credits: {
   };
   module Utils: {
     let get_credits:
-      (~key: string, ~handler: option(API.Json.t) => unit) => unit;
+      (~key: ApiKey.t, ~handler: option(API.Json.t) => unit) => unit;
     let parse_credits_response: API.Json.t => option(Model.t);
   };
 };
@@ -192,7 +192,8 @@ module KeyInfo: {
     };
   };
   module Utils: {
-    let get_key: (~key: string, ~handler: option(API.Json.t) => unit) => unit;
+    let get_key:
+      (~key: ApiKey.t, ~handler: option(API.Json.t) => unit) => unit;
     let parse_key_response: API.Json.t => option(Model.t);
   };
 };

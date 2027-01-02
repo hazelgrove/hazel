@@ -13,26 +13,17 @@ module Model = {
     | Edit
     | Plan;
 
-  /* Persisted via yojson/sexp (see Settings). Later-added fields carry
-     [@default] so older persisted blobs still deserialize; the four
-     undefaulted fields are original. */
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     active_screen: screen,
-    api_key: option(string),
+    api_key: ApiKey.slot,
     active_llm: option(OpenRouter.AvailableLLMs.Model.llm_info),
     available_llms: OpenRouter.AvailableLLMs.Model.t,
-    [@yojson.default ""] [@sexp.default ""]
     model_filter: string,
-    [@yojson.default false] [@sexp.default false]
     only_free_models: bool,
-    [@yojson.default None] [@sexp.default None]
     reasoning_effort: option(OpenRouter.Payload.Model.effort_level),
-    [@yojson.default true] [@sexp.default true]
     show_thinking: bool,
-    [@yojson.default Edit] [@sexp.default Edit]
     session_mode,
-    [@yojson.default false] [@sexp.default false]
     collapse_top_bar: bool,
   };
 };
@@ -131,7 +122,10 @@ let active_supports_reasoning = (model: Model.t): bool => {
 module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
-    | SetApiKey(string)
+    /* Always Some, except in an action read back from text: see ApiKey */
+    | SetApiKey(ApiKey.slot)
+    | RemoveApiKey
+    | ReloadModels
     | SetActiveLlm(OpenRouter.AvailableLLMs.Model.llm_info)
     | SetAvailableLLMs(OpenRouter.AvailableLLMs.Model.t)
     | SetModelFilter(string)
@@ -142,31 +136,44 @@ module Update = {
     | CycleSessionMode
     | SwitchInterface(Model.screen);
 
+  let fetch_models = (key: ApiKey.t, schedule_action: action => unit): unit =>
+    OpenRouter.AvailableLLMs.Utils.get_models(~key, ~handler=response => {
+      switch (response) {
+      | Some(json) =>
+        switch (
+          OpenRouter.AvailableLLMs.Utils.parse_available_models_response(json)
+        ) {
+        | Some(available_llms) =>
+          schedule_action(SetAvailableLLMs(available_llms))
+        | None => ()
+        }
+      | None => ()
+      }
+    });
+
   let update =
       (action: action, model: Model.t, schedule_action: action => unit)
       : Model.t => {
     switch (action) {
-    | SetApiKey(api_key) =>
-      OpenRouter.AvailableLLMs.Utils.get_models(
-        ~key=api_key, ~handler=response => {
-        switch (response) {
-        | Some(json) =>
-          switch (
-            OpenRouter.AvailableLLMs.Utils.parse_available_models_response(
-              json,
-            )
-          ) {
-          | Some(available_llms) =>
-            schedule_action(SetAvailableLLMs(available_llms))
-          | None => ()
-          }
-        | None => ()
-        }
-      });
+    | SetApiKey(None) => model
+    | SetApiKey(Some(api_key)) =>
+      ApiKeyStore.save(api_key);
+      fetch_models(api_key, schedule_action);
       {
         ...model,
         api_key: Some(api_key),
       };
+    | RemoveApiKey =>
+      ApiKeyStore.remove();
+      {
+        ...model,
+        api_key: None,
+      };
+    | ReloadModels =>
+      Option.iter(model.api_key, ~f=key =>
+        fetch_models(key, schedule_action)
+      );
+      model;
     | SetActiveLlm(active_llm) => {
         ...model,
         active_llm: Some(active_llm),

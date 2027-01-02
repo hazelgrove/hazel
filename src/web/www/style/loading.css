@@ -127,3 +127,16 @@
 #load-timeline .name.running::after {
   content: " …";
 }
+
+/* Outside the editor so a redraw cannot dismiss the warning. */
+#storage-warning {
+  position: fixed;
+  bottom: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10000;
+  padding: 0.75rem;
+  background: var(--ui-bkg);
+  color: var(--text-error);
+  border: 1px solid var(--border-error);
+}

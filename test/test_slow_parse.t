@@ -10,7 +10,7 @@ keeping the excerpt on the same line.
   $ sed -n 's/^SLOW PARSE (cli, .* | head: /head: /p' notes
   head: let x = f y in\nx
 
-A submission saved by an older Hazel loads from its backup text. The warning
+A current submission with a stale zipper loads from its backup text. The warning
 must stay out of the grades on stdout, which are read as JSON. The id is that
 of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
 
@@ -29,10 +29,24 @@ of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
   > EOF
   $ node -e 'const fs = require("fs");
   > fs.writeFileSync("submission.json", JSON.stringify({
-  >   settings: "", explainThisModel: "", scratch: "", tutorial: "",
-  >   documentation: "", log: "",
-  >   exercise: fs.readFileSync("exercise.sexp", "utf8") }))'
+  >   format: 1, data: {settings: "", explainThisModel: "", scratch: "", tutorial: "",
+  >   documentation: "", configuration: "", log: "()",
+  >   exercise: fs.readFileSync("exercise.sexp", "utf8") }}))'
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json submission.json >grades.json 2>notes
   $ node -e 'JSON.parse(require("fs").readFileSync("grades.json", "utf8"))'
   $ grep '^Warning' notes
   Warning: using backup text! Serialization may be for an older version of Hazel.
+
+Both grading commands refuse an incompatible file before opening the output.
+
+  $ sed 's/"format":[0-9]*,//' submission.json > refused.json
+  $ echo untouched > report
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json refused.json --output report
+  This file was exported by a different version of Hazel and can't be imported.
+  [1]
+  $ sed 's/"format":[0-9]*/"format":-1/' submission.json > refused.json
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-report refused.json --output report
+  This file was exported by a different version of Hazel and can't be imported.
+  [1]
+  $ cat report
+  untouched

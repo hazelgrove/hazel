@@ -1,4 +1,3 @@
-let legacy_get: string => option(string);
 type key =
   | Settings
   | ExplainThis
@@ -15,6 +14,18 @@ let key_to_string: key => string;
    and may not be stored, given that all those off screen in `~from` are. */
 let off_screen_unsaved:
   (~from: (int, list('a)), (int, list('a))) => list('a);
+let check_selection: ((int, list('a))) => (int, list('a));
+let prepare_items:
+  (
+    ~items: list('a),
+    ~id: 'a => Haz3lcore.Id.t,
+    ~prepare: ('a, 'b, unit) => unit,
+    ~save_selection: Haz3lcore.Id.t => unit,
+    Haz3lcore.Id.t,
+    list((Haz3lcore.Id.t, 'b)),
+    unit
+  ) =>
+  unit;
 module F:
   (
     STORE_KIND: {
@@ -35,11 +46,9 @@ module F:
     });
     let key_string: string;
     let serialize: t => string;
-    /* Called with a fallback for unreadable data, before any write. */
-    let deserialize: (string, unit => t) => t;
     let save: t => unit;
     let reset: unit => t;
     let load: unit => t;
     let export: unit => string;
-    let import: string => unit;
+    let decode: string => t;
   };

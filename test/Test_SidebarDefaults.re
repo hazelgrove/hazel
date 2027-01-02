@@ -71,7 +71,7 @@ let current_state = (page: Page.Model.t) =>
 
 let page_update = (action: Page.Update.t, model: Page.Model.t): Page.Model.t =>
   Page.Update.update(
-    ~import_log=_ => (),
+    ~prepare_log=(_, ()) => (),
     ~get_log_and=_ => (),
     ~schedule_action=_ => (),
     action,
@@ -115,8 +115,8 @@ let with_clean_tutorial_state = f => {
 /* Switching to Config opens both editors. For the sidebar checks only
    their mode matters, so give them short saved programs. The full run
    also exercises the built-in slides. */
-let small_config = () =>
-  if (QuickAndSlow.is_quick_run) {
+let small_config = (~use_small=QuickAndSlow.is_quick_run, ()) =>
+  if (use_small) {
     let slides =
       List.map(ConfigurationMode.Model.all_of_config_type, ~f=kind =>
         (
@@ -834,7 +834,7 @@ let import_log_from =
     |> source_sidebar
     |> Page.Model.with_live(live);
   let data =
-    Export.yojson_of_all({
+    Export.to_json({
       settings: "",
       explainThisModel: "",
       scratch: "",
@@ -847,7 +847,7 @@ let import_log_from =
     |> Yojson.Safe.to_string;
   let imported =
     Logged.Update.update(
-      ~import_log=_ => (),
+      ~prepare_log=(_, ()) => (),
       ~get_log_and=_ => (),
       ~schedule_action=_ => (),
       Globals(Log(FinishImport(Some(data)))),

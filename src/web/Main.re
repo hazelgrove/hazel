@@ -17,6 +17,36 @@ let pending_scroll_restore: ref(option(unit => unit)) = ref(None);
    close would otherwise lose the last edits. */
 let latest_page: ref(option(Page.Model.t)) = ref(None);
 
+/* Not while the crash screen is up: that would save the state that
+   crashed, and every reload would crash again. Autosave already skips
+   saving then (CrashHandling drops actions during an exception). */
+let save_on_leave = () =>
+  if (Option.is_none(CrashHandling.current_exception^)) {
+    Option.iter(latest_page^, ~f=page =>
+      HazelDB.kv_journal(() => Page.Store.save(page))
+    );
+  };
+
+let loading_message = message =>
+  Js.Opt.iter(
+    Dom_html.document##querySelector(Js.string("#container .loading")),
+    el => {
+      el##setAttribute(Js.string("role"), Js.string("alert"));
+      el##.textContent := Js.some(Js.string(message));
+    },
+  );
+
+let blocked = () =>
+  loading_message("Hazel was updated. Close your other Hazel tabs to go on.");
+
+let version_changed = () => {
+  loading_message("Hazel was updated. Reload this tab to go on.");
+  Option.iter(JsUtil.get_elem_by_id_opt("storage-warning"), ~f=el =>
+    el##removeAttribute(Js.string("hidden"))
+  );
+  save_on_leave();
+};
+
 /* The current tutorial slide index, if the app is in tutorial mode. */
 let tutorial_slide = (m: CrashHandling.Model.t): option(int) =>
   switch (m.model.current.current.editors) {
@@ -87,7 +117,7 @@ let apply =
   // ---------- UPDATE PHASE ----------
   let updated: Updated.t(CrashHandling.Model.t) =
     CrashHandling.Update.update(
-      ~import_log=Log.import,
+      ~prepare_log=Log.prepare_import,
       ~get_log_and=Log.get_and,
       ~schedule_action,
       action,
@@ -228,16 +258,7 @@ let start = default_model => {
     JsUtil.install_text_selection_guards();
     Haz3lcore.ProbeProj.ResizeCursor.install();
     Haz3lcore.FocusEffect.install_press_tracking();
-    /* Not while the crash screen is up: that would save the state that
-       crashed, and every reload would crash again. Autosave already skips
-       saving then (CrashHandling drops actions during an exception). */
-    JsUtil.on_page_leave(() =>
-      if (Option.is_none(CrashHandling.current_exception^)) {
-        Option.iter(latest_page^, ~f=page =>
-          HazelDB.kv_journal(() => Page.Store.save(page))
-        );
-      }
-    );
+    JsUtil.on_page_leave(save_on_leave);
     /* A held key is only followed while the window has focus */
     JsUtil.on_window_blur(() =>
       schedule_action(Page.Update.Globals(SetMetaDown(false)))
@@ -373,11 +394,11 @@ let boot = (): unit =>
        loaded and listening before the first request. */
     ignore(WorkerClient.get_worker());
     /* Load all IndexedDB data, then construct model and start Bonsai.
-       The hazelnut loading spinner (in index.html) stays visible until
-       Bonsai renders its first frame. The load's phases are listed under
+       Until Bonsai renders its first frame, index.html shows the spinner
+       or the message about other tabs. The load's phases are listed under
        the nut (LoadTimeline, index.html); the scripts have run by here. */
     LoadTimeline.phase("reading saved state");
-    HazelDB.kv_load_all(_pairs => {
+    let loaded = () => {
       /* The user's theme, before the first frame and whatever mode they are
          in. The inline script in index.html has already themed the loading
          screen from the same cache; this validates it and fills a miss. */
@@ -405,7 +426,8 @@ let boot = (): unit =>
         start(default_model),
         ~bind_to_element_with_id="container",
       );
-    });
+    };
+    HazelDB.kv_load_all(~blocked, ~version_changed, loaded);
   };
 
 JsUtil.when_browser_ready(boot);

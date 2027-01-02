@@ -311,7 +311,7 @@ let info_shows_a_rule_chosen_since_verification = () => {
    Page.Update to see where an edit leaves it. */
 let page_update = (action: Page.Update.t, page: Page.Model.t): Page.Model.t =>
   Page.Update.update(
-    ~import_log=_ => (),
+    ~prepare_log=(_, ()) => (),
     ~get_log_and=_ => (),
     ~schedule_action=_ => (),
     action,

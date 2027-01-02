@@ -35,91 +35,52 @@ module Entry = {
       sprintf("%.0f", ts),
       (ts, action) |> sexp_of_t |> Sexplib.Sexp.to_string,
     );
-
-  let s_of_sexp_opt = (sexp: Sexplib.Sexp.t): list(option(t)) =>
-    switch (sexp) {
-    | Sexplib.Sexp.List(lst) =>
-      List.rev_map(
-        ~f=
-          entry_sexp =>
-            try(Some(t_of_sexp(entry_sexp))) {
-            | _ => None
-            },
-        lst,
-      )
-      |> List.rev
-    | _ => []
-    };
 };
 
-let get_and = (f: string => unit): unit =>
-  DB.get_all(entries => f("(" ++ String.concat(~sep=" ", entries) ++ ")"));
+let get_and = (f: string => unit): unit => {
+  let export = entries => f("(" ++ String.concat(~sep=" ", entries) ++ ")");
+  /* A tab that released its connection can still rescue the current work. */
+  DB.get_all(
+    ~unavailable=
+      () =>
+        if (JsUtil.confirm(
+              "Hazel can't read the log. Export the submission without it?",
+            )) {
+          export([]);
+        },
+    export,
+  );
+};
 
 // Sync the cached count with the database
-let sync_count = (): unit =>
-  DB.get_all(entries => LogCount.set(List.length(entries)));
+let sync_count = (): unit => HazelDB.log_count(LogCount.set);
 
-let import = (data: string): unit =>
-  /* Should be fine to fire saves concurrently? */
-  DB.clear_and(() => {
-    try(
-      data
-      |> Sexplib.Sexp.of_string
-      |> Entry.s_of_sexp
-      |> List.iter(~f=Entry.save)
-    ) {
-    | _ => printf("Log.Entry.import: Deserialization error")
-    };
-    // Sync count after import completes
-    sync_count();
-  });
+let decode = data => data |> Sexplib.Sexp.of_string |> Entry.s_of_sexp;
+
+/* Check every nested submission. An import replaces the history up to
+   that entry for replay, but the stored log keeps the original actions. */
+let rec replay_rev = (entries: Entry.s) =>
+  List.fold(entries, ~init=[], ~f=(acc, entry) =>
+    switch (entry) {
+    | (_, Globals(FinishImportAll(Some(file)))) => read_rev(file)
+    | _ => [entry, ...acc]
+    }
+  )
+and read_rev = file => Export.read(file, all => replay_rev(decode(all.log)));
+
+let read = file => List.rev(read_rev(file));
+
+let prepare_import = data => {
+  let entries = decode(data);
+  ignore(replay_rev(entries));
+  () =>
+    DB.clear_and(() => {
+      List.iter(entries, ~f=Entry.save);
+      sync_count();
+    });
+};
 
 let update = (action: Page.Update.t, result: Updated.t('a)): unit =>
   if (result.logged) {
     Entry.save(Entry.mk(action));
   };
-
-let to_actions = () => {
-  print_endline("HELLO??");
-  let actions = ref([]);
-  DB.get_all(entries => {
-    print_endline(
-      "num of entries: " ++ string_of_int(List.length(entries)),
-    );
-    entries
-    |> List.iter(~f=entry_str =>
-         try({
-           let (_ts, action) =
-             entry_str |> Sexplib.Sexp.of_string |> Entry.t_of_sexp;
-           actions := [action, ...actions^];
-         }) {
-         | _ => print_endline("Log.to_actions: Deserialization error")
-         }
-       );
-    actions := List.rev(actions^);
-  });
-  print_endline("num of actions: " ++ string_of_int(List.length(actions^)));
-  actions^;
-};
-
-// If the user switched browsers or devices, they may have imported a save state from another device, this includes the log from the previous device in a complete stitched log.
-let flatten_imports =
-    (
-      ~of_data: string => list((float, Page.Update.t)),
-      log: list((float, Page.Update.t)),
-    )
-    : list((float, Page.Update.t)) => {
-  let rec inner =
-          (
-            log: list((float, Page.Update.t)),
-            acc: list((float, Page.Update.t)),
-          ) => {
-    switch (log) {
-    | [] => acc
-    | [(_t, Globals(FinishImportAll(Some(data)))), ..._rest] =>
-      inner(List.rev(of_data(data)), acc)
-    | [x, ...rest] => inner(rest, [x, ...acc])
-    };
-  };
-  log |> List.rev |> inner(_, []);
-};
