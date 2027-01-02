@@ -2,6 +2,8 @@
 let runs_cut: ref(int);
 type t = ZipperBase.t;
 
+let taken_apart: Segment.t => Segment.t;
+
 /* Restore IDs on the unchanged sides of a paste, or throughout
    the same text after its tokens were cut again. */
 let preserve_ids:
