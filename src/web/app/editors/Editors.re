@@ -573,25 +573,62 @@ module Selection = {
 
   /* A tree edit can remove a cell, and a new result can remove a drawer. */
   let clamp = (~selection: t, editors: Model.t): t =>
-    switch (selection, editors) {
-    | (Scratch(s), Scratch(m))
-    | (Scratch(s), Documentation(m)) =>
-      Scratch(ScratchMode.Selection.clamp(~selection=s, m))
-    | (Exercises(s), Exercises(m)) =>
-      Exercises(ExercisesMode.Selection.clamp(~selection=s, m))
-    | (Tutorial(Cell(pos, s)), Tutorial(m)) =>
-      let cell =
-        Tutorial.get_stitched(pos, TutorialsMode.Model.get_current(m).cells);
-      Tutorial(
-        Cell(pos, CellEditor.Selection.clamp(~selection=s, Some(cell))),
-      );
-    | (Configuration(Cell(s)), Config(m)) =>
-      let (_, cell) = ConfigurationMode.Model.get_current_config(m);
-      Configuration(
-        Cell(CellEditor.Selection.clamp(~selection=s, Some(cell))),
-      );
-    /* Only a cell selection in the active mode can own a drawer. */
-    | _ => selection
+    switch (selection) {
+    | Scratch(s) =>
+      switch (editors) {
+      | Scratch(m)
+      | Documentation(m) =>
+        Scratch(ScratchMode.Selection.clamp(~selection=s, m))
+      | Config(_)
+      | Tutorial(_)
+      | Exercises(_) => selection
+      }
+    | Exercises(s) =>
+      switch (editors) {
+      | Exercises(m) =>
+        Exercises(ExercisesMode.Selection.clamp(~selection=s, m))
+      | Scratch(_)
+      | Documentation(_)
+      | Config(_)
+      | Tutorial(_) => selection
+      }
+    | Tutorial(s) =>
+      switch (editors) {
+      | Tutorial(m) =>
+        switch (s) {
+        | Cell(pos, s) =>
+          let cell =
+            Tutorial.get_stitched(
+              pos,
+              TutorialsMode.Model.get_current(m).cells,
+            );
+          Tutorial(
+            Cell(pos, CellEditor.Selection.clamp(~selection=s, Some(cell))),
+          );
+        | TextBox => selection
+        }
+      | Scratch(_)
+      | Documentation(_)
+      | Config(_)
+      | Exercises(_) => selection
+      }
+    | Configuration(s) =>
+      switch (editors) {
+      | Config(m) =>
+        switch (s) {
+        | Cell(s) =>
+          let (_, cell) = ConfigurationMode.Model.get_current_config(m);
+          Configuration(
+            Cell(CellEditor.Selection.clamp(~selection=s, Some(cell))),
+          );
+        | TextBox => selection
+        }
+      | Scratch(_)
+      | Documentation(_)
+      | Tutorial(_)
+      | Exercises(_) => selection
+      }
+    | Assistant => selection
     };
 
   let get_cursor_info =
