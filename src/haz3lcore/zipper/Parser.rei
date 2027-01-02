@@ -11,7 +11,7 @@ let keys_at: (Zipper.t, string) => (Zipper.t, list(string));
 let next_keys: (Zipper.t, list(string)) => (list(string), list(string));
 /* Insert an unpaired quote literally and resume in code, if applicable. */
 let bare_quote:
-  (~root: Sort.t, Zipper.t, string, list(string)) =>
+  (~following: string=?, ~root: Sort.t, Zipper.t, string, list(string)) =>
   option((Zipper.t, list(string)));
 /* Whether the next of these keys is to be typed apart from what is before it. It
    is after the end of an operand that it would go on with: a quote after a closed
@@ -26,13 +26,15 @@ let try_segment_paste:
   (~blocker: Lazy.t(option(string))=?, string, Zipper.t, ~root: Sort.t) =>
   option(Zipper.t);
 /* Type the text. It is settled, also before if `was` is given: the settled code
-   that `zipper_init` was made of. */
+   that `zipper_init` was made of. When continuing a read, `last` is the previous key. */
 let to_zipper:
   (
     ~root: Sort.t,
     ~loading: bool=?,
     ~was: Zipper.t=?,
     ~zipper_init: Zipper.t=?,
+    ~last: string=?,
+    ~following: string=?,
     string
   ) =>
   option(Zipper.t);

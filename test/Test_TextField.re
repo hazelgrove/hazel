@@ -1,7 +1,7 @@
 /* An independent text field. The only inputs from Hazel are the names of
    keys and points. Positions are offsets in the source, and a range has
-   a fixed anchor even when the moving end crosses it. Generate ASCII so
-   byte, character and column offsets agree. */
+   a fixed anchor even when the moving end crosses it. The field uses byte offsets.
+   Literal selections also draw combining marks in single-column clusters. */
 open Util;
 open Haz3lcore;
 open Test_EditSequence;
@@ -30,10 +30,23 @@ module Field = {
 
   let replace = (f, word) => {
     let (i, j) = bounds(f);
-    at(
-      String.prefix(f.text, i) ++ word ++ String.drop_prefix(f.text, j),
-      i + String.length(word),
-    );
+    let before = String.prefix(f.text, i);
+    let after = String.drop_prefix(f.text, j);
+    let combined = before ++ word ++ after;
+    /* A trailing combining mark in [after] fuses into the last grapheme of
+       [word], so the caret lands after the combined cluster. */
+    let focus =
+      if (!String.is_empty(word)
+          && !String.is_empty(after)
+          && Unicode.length(word ++ after) < Unicode.length(word)
+          + Unicode.length(after)) {
+        String.length(
+          fst(Unicode.split_nth(combined, Unicode.length(before ++ word))),
+        );
+      } else {
+        i + String.length(word);
+      };
+    at(combined, focus);
   };
 
   /* Wrapping leaves the original text selected inside the new pair. */
@@ -41,6 +54,30 @@ module Field = {
     let g = replace(f, l ++ selected(f) ++ r);
     let (i, j) = bounds(f);
     range(g.text, i + 1, j + 1);
+  };
+
+  /* A blank range or a lone quote under a quote key is replaced. */
+  let surround = (f, key) => {
+    let text = selected(f);
+    let quote = s => List.mem(["'", "\"", "`"], s, ~equal=String.equal);
+    /* A mark at either boundary can attach to the new delimiter. */
+    let suffix = String.drop_prefix(f.text, snd(bounds(f)));
+    if (Unicode.length("a" ++ text) == Unicode.length(text)
+        || Unicode.length("a" ++ suffix) == Unicode.length(suffix)
+        || String.for_all(text, ~f=c => c == ' ' || c == '\t')
+        || quote(key)
+        && quote(text)) {
+      replace(f, key);
+    } else {
+      let close =
+        switch (key) {
+        | "(" => ")"
+        | "[" => "]"
+        | "{" => "}"
+        | _ => key
+        };
+      wrap(f, key, close);
+    };
   };
 
   let scan = (s, d, i, pred) => {
@@ -65,7 +102,9 @@ module Field = {
       n <= 0 || i >= String.length(s)
         ? i : row(edge(s, Right, i) + 1, n - 1);
     let i = min(String.length(s), row(0, p.row));
-    min(i + p.col, edge(s, Right, i));
+    let line = String.sub(s, ~pos=i, ~len=edge(s, Right, i) - i);
+    let col = min(p.col, Unicode.length(line));
+    i + String.length(fst(Unicode.split_nth(line, col)));
   };
 
   let move = (f, extend, m: Action.move) => {
@@ -212,8 +251,10 @@ module Field = {
         if (g.text != f.text) {
           edit(g);
         };
-      | Edit(Insert(("(" | "[" | "{") as l)) when f.anchor != f.focus =>
-        edit(wrap(f, l, l == "(" ? ")" : l == "[" ? "]" : "}"))
+      | Edit(Insert(("(" | "[" | "{" | "'" | "\"" | "`") as l))
+          when f.anchor != f.focus =>
+        edit(surround(f, l))
+      | Edit(Insert("#")) when f.anchor != f.focus => edit(replace(f, "#"))
       | Edit(Insert(s) | Paste(s)) => edit(replace(f, s))
       /* The code clipboard removes leading indentation on each line.
          Our copied selections are single lines without strings. */
@@ -231,16 +272,37 @@ module Field = {
 /* Read the two ends independently of movement and of clipboard formatting. */
 let code = seg =>
   Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[], seg);
+let inner_bytes = (tok, n) =>
+  switch (tok) {
+  | Some(tok) => String.length(fst(Token.split_nth(tok, n + 1)))
+  | None => n + 1
+  };
 let read = (z: Zipper.t) => {
   let z = Zipper.clear_buffer(z);
   let text = code(Zipper.unselect_and_zip(z));
+  let start =
+    Test_TypingOrder.offset_with(~print=code, Zipper.Caret.set(Outer, z));
   if (Selection.is_empty(z.selection)) {
-    Field.at(text, Test_TypingOrder.offset_with(~print=code, z));
+    let inner =
+      switch (z.caret) {
+      | Outer => 0
+      | Inner(n) => inner_bytes(Zipper.caret_token(z), n)
+      };
+    Field.at(text, start + inner);
   } else {
-    let start =
-      Test_TypingOrder.offset_with(~print=code, Zipper.Caret.set(Outer, z));
     let (l, _) = Zipper.char_selection_offsets(z);
-    let i = start + Option.value(l, ~default=-1) + 1;
+    let first_tok =
+      Option.bind(List.hd(z.selection.content), ~f=p =>
+        Piece.token_of(Piece.l_shard_of(p))
+      );
+    let i =
+      start
+      + (
+        switch (l) {
+        | None => 0
+        | Some(n) => inner_bytes(first_tok, n)
+        }
+      );
     let selected = Zipper.trim_selected_text(z, code(z.selection.content));
     let j = i + String.length(selected);
     z.selection.focus == Right
@@ -293,6 +355,29 @@ let examples =
       )
     )
   });
+
+let literal_history = (s, span, keys) =>
+  [Edit(Paste(s)), Edit(Select(PointToPoint(span)))]
+  @ List.concat_map(keys, ~f=key => [Edit(Insert(key)), Undo, Redo]);
+
+let undo_wrap =
+  Alcotest.test_case(
+    "Undo a pair inside a literal in one step",
+    `Quick,
+    () => {
+      let replay = (s, a, b, keys) =>
+        run(
+          ~observe=start(),
+          ~attempt=_ => (),
+          literal_history(s, (at(a), at(b)), keys),
+        );
+      replay("#( abcdef )#", 7, 5, ["(", "["]);
+      replay("# abcdef", 6, 4, ["(", "["]);
+      replay({|"abcd"|}, 2, 4, ["["]);
+      replay("#( abcd )#", 4, 6, ["\""]);
+      replay("# abcd", 3, 5, ["\""]);
+    },
+  );
 
 let at_boundary =
   Alcotest.test_case(
@@ -692,6 +777,7 @@ let tests = (
   "Text Field",
   [
     examples,
+    undo_wrap,
     at_boundary,
     empty_delete,
     repair,

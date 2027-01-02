@@ -10,6 +10,7 @@ let source_offset: t => int;
 let before_hash: (~writes_hash: bool, Action.t, t) => t;
 /* Read a literal opener without reassociating a partial program. */
 let comments: (~root: Sort.t, t) => t;
+let taken_apart: Segment.t => Segment.t;
 /* Restore IDs on the unchanged sides of a paste, or throughout
    the same text after its tokens were cut again. */
 let preserve_ids:

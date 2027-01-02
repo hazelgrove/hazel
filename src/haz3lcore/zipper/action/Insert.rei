@@ -34,11 +34,29 @@ let read_on: (Zipper.t, ~root: Sort.t) => Zipper.t;
  * As it goes between the given quotes. */
 let selected_text: (string, ZipperBase.t) => string;
 /* What it leaves is not settled: see Settle. With [apart] the character joins
- * no token before it and fills no hole there. */
+ * no token before it and fills no hole there. Perform supplies [split_literal]
+ * for a selection that becomes code. The reader itself only types keys. */
 let go:
-  (~auto_indent: bool=?, ~apart: bool=?, string, Zipper.t, ~root: Sort.t) =>
+  (
+    ~auto_indent: bool=?,
+    ~apart: bool=?,
+    ~split_literal: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t)=?,
+    string,
+    Zipper.t,
+    ~root: Sort.t
+  ) =>
   option(Zipper.t);
-/* Only the keyboard pairs a new #. */
-let key: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
+let insert_inside:
+  (~auto_indent: bool, Zipper.t, string, (string, string), ~root: Sort.t) =>
+  option(Zipper.t);
+/* Only the keyboard pairs a new #(. */
+let key:
+  (
+    ~split_literal: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t)=?,
+    string,
+    Zipper.t,
+    ~root: Sort.t
+  ) =>
+  option(Zipper.t);
 
 let unsafe_comment_wrap: ZipperBase.t => bool;

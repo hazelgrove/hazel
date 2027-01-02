@@ -1952,13 +1952,8 @@ let comment_work = (~writes_hash, (before, (old, now), after)) => {
       when unfinished(a) && unfinished(b) || comment(a) && closed(b) =>
     None
   | (_, [b]) when closed(b) && Option.is_none(before) => None
-  /* A released quote can reach past the end of its old comment. */
-  | _
-      when
-        List.exists(old, ~f=comment)
-        && List.exists(now, ~f=quote)
-        && cut_comment(comment, old, now) =>
-    Some(`Quotes)
+  /* A released or pasted bare quote can pair with a later quote. */
+  | _ when List.exists(now, ~f=quote) => Some(`Quotes)
   /* Closing a known unfinished end exposes its tail as code.
      No later delimiter existed, so the tail cannot contain another. */
   | ([a], _) when unfinished(a) && !List.exists(now, ~f=unfinished) => None

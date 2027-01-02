@@ -226,6 +226,57 @@ let realign_offset = (~before: string, ~after: string, k: int): int => {
   go(0, k, String.split(before, ~on='\n'), String.split(after, ~on='\n'));
 };
 
+let is_delim_char = c =>
+  Char.equal(c, '#') || Char.equal(c, '"') || Char.equal(c, '`');
+
+/* A leading ASCII delimiter starts or ends a literal only when the
+   typing parser splits it from any trailing marks, keeping wide emoji
+   clusters such as `#️⃣` out of delimiter matching. */
+let delimiter_of_cluster = (cluster: string): option(char) =>
+  if (!String.is_empty(cluster)
+      && is_delim_char(cluster.[0])
+      && !Unicode.Width.is_wide_cluster(cluster)) {
+    Some(cluster.[0]);
+  } else {
+    None;
+  };
+
+/* A clipboard can start inside a token. String contents keep their
+   exact code points, while names and comments use NFC. */
+let nfc_outside_strings = (~before="", ~after="", s) =>
+  if (Unicode.is_simple_ascii(s)) {
+    s;
+  } else {
+    let full = before ++ s ++ after;
+    let lo = String.length(before);
+    let hi = lo + String.length(s);
+    let buf = Buffer.create(String.length(s));
+    let lexbuf = Lexing.from_string(full);
+    let pairs = QuotedText.pairs();
+    let rec go = pos =>
+      if (pos >= hi) {
+        ();
+      } else {
+        switch (QuotedText.next(~pairs, lexbuf)) {
+        | "" => ()
+        | part =>
+          let next_pos = pos + String.length(part);
+          if (next_pos > lo) {
+            let a = max(lo, pos);
+            let b = min(hi, next_pos);
+            let slice = String.sub(part, ~pos=a - pos, ~len=b - a);
+            Buffer.add_string(
+              buf,
+              is_string(part) ? slice : Unicode.normalize_nfc(slice),
+            );
+          };
+          go(next_pos);
+        };
+      };
+    go(0);
+    Buffer.contents(buf);
+  };
+
 /* Source indentation is recomputed for code, but leading whitespace inside
    a comment is content: a continuation row loses only as much as the row
    its comment opened on, so it keeps its place relative to the `#`, and one of

@@ -68,6 +68,13 @@ let realign_offset: (~before: t, ~after: t, int) => int;
    ASCII delimiters without changing UTF-8 bytes; hashes in strings or
    quoted labels must not open comments. */
 let trim_leading_code_whitespace: t => t;
+/* [Some c] when a grapheme cluster begins with literal delimiter [c] and
+   is not a wide emoji cluster such as `#️⃣`. */
+let delimiter_of_cluster: string => option(char);
+/* [before] and [after] are the surviving sides of a literal containing the
+   paste, so strings stay verbatim across comments and nested blocks. */
+let nfc_outside_strings:
+  (~before: string=?, ~after: string=?, string) => string;
 let true_: string;
 let false_: string;
 let is_bool: string => bool;

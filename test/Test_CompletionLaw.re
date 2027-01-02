@@ -658,8 +658,8 @@ let materialized_calls =
       let pinned = z => {
         Alcotest.(check(int))("call consumed", 0, invocations(segment(z)));
         Alcotest.(check(int))(
-          "pasted probe beside the original",
-          2,
+          "pasted probe replaces the cut one",
+          1,
           List.length(z.refractors.manuals),
         );
       };
@@ -668,7 +668,8 @@ let materialized_calls =
         [
           Edit(Paste("\"a.b12>=\"")),
           Edit(Select(PointToPoint((at(6), at(8))))),
-          Edit(Insert("\"")),
+          /* Insert the fragment as one token so the trailing quote stays bare. */
+          Edit(Insert({|">="|})),
           click(at(15)),
           Edit(Probe(ToggleManual)),
           shift(Local(Left, ByToken)),

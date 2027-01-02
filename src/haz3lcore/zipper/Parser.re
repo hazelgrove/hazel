@@ -8,12 +8,30 @@ open Poly;
 let segment_cache: ref(option((string, Segment.t))) = ref(None);
 
 /* Clipboard preprocessing must retain indentation in text bodies,
-   including at the end of an unfinished comment. */
-let prepare_clipboard = (z: Zipper.t, text: string): string =>
-  Option.is_some(Zipper.in_comment(z))
-  || z.caret != Outer
-  && Option.exists(Zipper.caret_token(z), ~f=Token.is_string)
-    ? text : Token.trim_leading_code_whitespace(text);
+   including at the end of an unfinished comment or when a partial
+   selection leaves an open comment or string before the paste. */
+let prepare_clipboard = (z: Zipper.t, text: string): string => {
+  let inside =
+    switch (z.selection.content) {
+    | [] =>
+      Option.is_some(Zipper.in_comment(z))
+      || z.caret != Outer
+      && Option.exists(Zipper.caret_token(z), ~f=Token.is_string)
+    | [p] when Zipper.has_char_selection(z) =>
+      Option.exists(Piece.token_of(p), ~f=token =>
+        Token.is_string(token)
+        || Token.is_comment(token)
+        && Option.is_some(fst(Zipper.char_selection_offsets(z)))
+      )
+    | [first, ..._] =>
+      Option.is_some(fst(Zipper.char_selection_offsets(z)))
+      && Option.exists(
+           Piece.token_of(Piece.l_shard_of(first)),
+           ~f=Token.is_comment,
+         )
+    };
+  inside ? text : Token.trim_leading_code_whitespace(text);
+};
 
 let set_segment_cache = (seg: option(Segment.t), str: string): unit =>
   switch (seg) {
@@ -228,28 +246,44 @@ let is_apart = (~loading, ~last, z: Zipper.t, cs) =>
 
 /* Only a typed quote supplies its own mate. Keep an unmatched quote
    in a file or paste as written, with the following code still live. */
-let bare_quote = (~root, z, key, rest) =>
-  if (Token.is_quote_delim(key)
-      && !Zipper.within_string_or_label(z)
-      && Option.is_none(Zipper.in_comment(z))
-      && !List.exists(rest, ~f=s => String.contains(s, key.[0]))) {
+let bare_quote = (~following="", ~root, z, key, rest) => {
+  let delim =
+    Token.is_quote_delim(key)
+      ? Some(key.[0])
+      : String.length(key) > 1 && Token.length(key) == 1
+          ? Token.delimiter_of_cluster(key)
+            |> Option.filter(~f=c =>
+                 Char.equal(c, '"') || Char.equal(c, '`')
+               )
+          : None;
+  switch (delim) {
+  | Some(q)
+      when
+        !Zipper.within_string_or_label(z)
+        && Option.is_none(Zipper.in_comment(z))
+        && !List.exists(rest, ~f=s => String.contains(s, q))
+        && !String.contains(following, q) =>
+    let q_str = String.make(1, q);
     let next =
       Settle.step(
         ~was=z,
-        Zipper.insert_segment(z, Zipper.exposed(key, z, ~root)),
+        Zipper.insert_segment(z, Zipper.exposed(q_str, z, ~root)),
         ~root,
       );
+    let tail = String.drop_prefix(key, 1) ++ String.concat(rest);
     /* QuotedText.split kept the tail together. Read it as code. */
-    Some((next, keys_of(String.concat(rest))));
-  } else {
-    None;
+    Some((next, keys_of(tail)));
+  | Some(_)
+  | None => None
   };
+};
 
 /* Type the first of `cs`, after `last`, without auto_indent, so that the input
    is reproduced faithfully, with no spaces added. Also what was typed and what is
    left. */
 let type_keys =
     (
+      ~following="",
       ~loading,
       ~name: string,
       ~root,
@@ -260,7 +294,7 @@ let type_keys =
   let (keys, rest) = next_keys(z, cs);
   let key = String.concat(keys);
   try(
-    switch (bare_quote(~root, z, key, rest)) {
+    switch (bare_quote(~following, ~root, z, key, rest)) {
     | Some((next, rest)) => Some((next, keys, rest))
     | None =>
       Settle.type_text(
@@ -678,6 +712,8 @@ let is_blank = c =>
    newest first so each offset refers to the zipper that made the cut. */
 let read =
     (
+      ~last="",
+      ~following="",
       ~loading=false,
       ~name,
       ~within_budget=() => true,
@@ -691,7 +727,7 @@ let read =
     | _ when !within_budget() => Error(Budget_exceeded)
     | [] => Ok((settled, put_back(z, cuts)))
     | [_, ..._] =>
-      switch (type_keys(~loading, ~name, ~root, ~last, z, cs)) {
+      switch (type_keys(~following, ~loading, ~name, ~root, ~last, z, cs)) {
       | None => Error(Typing_failed)
       | Some((next, keys, rest)) =>
         /* Let the ordinary insertion decide which delimiter this is. If
@@ -731,7 +767,7 @@ let read =
       }
     };
   let (z, keys) = keys_at(z, str);
-  go(~last="", [], [], 0, z, keys);
+  go(~last, [], [], 0, z, keys);
 };
 
 /* A cut was made at the top level. Put the pieces back there, even if
@@ -769,6 +805,8 @@ let to_zipper =
       ~loading=false,
       ~was: option(Zipper.t)=?,
       ~zipper_init=Zipper.init(),
+      ~last=?,
+      ~following=?,
       str: string,
     )
     : option(Zipper.t) => {
@@ -776,7 +814,16 @@ let to_zipper =
     Option.value_map(was, ~default=zipper_init, ~f=was =>
       Settle.step(~was, zipper_init, ~root)
     );
-  read(~loading, ~name="to_zipper", ~min_segment_size=1, ~root, z, str)
+  read(
+    ~last?,
+    ~following?,
+    ~loading,
+    ~name="to_zipper",
+    ~min_segment_size=1,
+    ~root,
+    z,
+    str,
+  )
   |> Result.ok
   |> Option.map(~f=restore);
 };
@@ -810,17 +857,16 @@ let to_pieces = (~min_segment_size=?, str, ~root) =>
   |> Result.ok
   |> Option.map(~f=fst);
 
-/* The pieces, concatenated, with a final top-level regrout to make shapes
-   consistent across the boundaries. */
-let join_pieces = (pieces: list(Segment.t)): Segment.t =>
-  Segment.regrout(Nib.Shape.(concave(), concave()), List.concat(pieces));
-
 let read_segment =
     (~min_segment_size=?, ~loading=false, ~within_budget=?, str, ~root) => {
   open Util.Result.Syntax;
-  let+ (pieces, { manuals, _ }) =
+  let+ (pieces, refractors) =
     read_in_pieces(~min_segment_size?, ~loading, ~within_budget?, str, ~root);
-  (join_pieces(pieces), manuals);
+  /* Regrout across cuts with the pins still protecting their holes. */
+  (
+    Zipper.regrout_segment(refractors, List.concat(pieces)),
+    refractors.manuals,
+  );
 };
 
 let to_segment = (~min_segment_size=?, str, ~root) =>
