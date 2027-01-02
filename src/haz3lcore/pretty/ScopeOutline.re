@@ -43,55 +43,53 @@ let is_module = (ctx, entry: Ctx.entry) =>
   | LivelitEntry(_) => false
   };
 
-/* Filter names, never printed types. As in Naming.definitions_in, follow
-   each shared signature once and stop at a repeated recursive site. A
-   matching module itself retains its entire subtree for later disclosure. */
+/* Filter names, never printed types. Stop at a repeated recursive site. A
+   matching module itself retains its entire subtree for later disclosure.
+   Two modules can share one signature, and what each keeps names the types
+   of that module by its own path. So only a signature without a match, which
+   has none at any path, is remembered. */
 let search = (~reveal=?, ~ctx, ~query) => {
   let query = String.lowercase(query);
   let matches = s =>
     String.is_substring(String.lowercase(s), ~substring=query);
   let results = ObjectTable.create();
-  let rec inside = (seen, parents, self, typ: Typ.t): option(Typ.t) =>
-    Option.bind(signature(ctx, typ), ~f=s =>
-      ObjectTable.find_or_add(
-        seen,
-        s,
-        () => {
-          let head = Typ.is_sig(typ) ? None : Typ.recursive_site(ctx, typ);
-          let repeated =
-            Option.exists(head, ~f=h =>
-              List.mem(parents, h, ~equal=Id.equal)
-            );
-          let parents = Option.to_list(head) @ parents;
-          let select = item =>
-            switch (Sig.declared_by(item)) {
-            | Some((name, _)) when matches(name) => Some(item)
-            | Some((label, _)) when !repeated && !Sig.declares_type(item) =>
-              let path = Typ.project(~last=ModuleStep, self, [label]);
-              Sig.typ_of_item(item)
-              |> Option.bind(~f=inside(seen, parents, path))
-              |> Option.map(~f=t => Sig.map_typ(_ => t, item));
-            | Some(_)
-            | None => None
-            };
-          let items =
-            switch (s) {
-            | Closed(_) => Typ.resolved_items(~ctx, ~self, s)
-            | Open(items) => items
-            };
-          switch (List.filter_map(items, ~f=select)) {
-          | [] => None
-          | kept =>
-            let filtered =
-              Typ.fresh(Sig(Closed(ClosedSig.of_items(kept))));
-            Option.iter(reveal, ~f=ids =>
-              ids := Id.Set.add(ids^, Typ.rep_id(filtered))
-            );
-            Some(filtered);
-          };
-        },
-      )
-    );
+  let rec inside = (unmatched, parents, self, typ: Typ.t): option(Typ.t) =>
+    switch (signature(ctx, typ)) {
+    | None => None
+    | Some(s) when Option.is_some(ObjectTable.find(unmatched, s)) => None
+    | Some(s) =>
+      let head = Typ.is_sig(typ) ? None : Typ.recursive_site(ctx, typ);
+      let repeated =
+        Option.exists(head, ~f=h => List.mem(parents, h, ~equal=Id.equal));
+      let parents = Option.to_list(head) @ parents;
+      let select = item =>
+        switch (Sig.declared_by(item)) {
+        | Some((name, _)) when matches(name) => Some(item)
+        | Some((label, _)) when !repeated && !Sig.declares_type(item) =>
+          let path = Typ.project(~last=ModuleStep, self, [label]);
+          Sig.typ_of_item(item)
+          |> Option.bind(~f=inside(unmatched, parents, path))
+          |> Option.map(~f=t => Sig.map_typ(_ => t, item));
+        | Some(_)
+        | None => None
+        };
+      let items =
+        switch (s) {
+        | Closed(_) => Typ.resolved_items(~ctx, ~self, s)
+        | Open(items) => items
+        };
+      switch (List.filter_map(items, ~f=select)) {
+      | [] =>
+        ObjectTable.set(unmatched, s, ());
+        None;
+      | kept =>
+        let filtered = Typ.fresh(Sig(Closed(ClosedSig.of_items(kept))));
+        Option.iter(reveal, ~f=ids =>
+          ids := Id.Set.add(ids^, Typ.rep_id(filtered))
+        );
+        Some(filtered);
+      };
+    };
   entries =>
     String.is_empty(query)
       ? entries

@@ -313,6 +313,33 @@ let sibling_type_in_search = () => {
   );
 };
 
+/* Two modules of one signature share its object. Each must still name its
+   own hidden type. */
+let shared_signature_in_search = () => {
+  let infos =
+    Test_CursorInspector.infos(
+      "type S = { type Meter; let km : Meter } in module Pair = { module Near : S = { type Meter = Int; let km = 1 }; module Far : S = { type Meter = Int; let km = 2 } } in let z = 1 in z",
+    );
+  let ctx =
+    Test_CursorInspector.find(
+      infos,
+      ~f=
+        fun
+        | InfoExp({ user_term: { term: Var("z"), _ }, _ }) => true
+        | _ => false,
+    )
+    |> Info.ctx_of;
+  let shown = draw(~query="km", ctx) |> Test_ContextInspector.text;
+  List.iter(["Pair.Near.Meter", "Pair.Far.Meter"], ~f=path =>
+    check(
+      bool,
+      path ++ " in " ++ shown,
+      true,
+      String.is_substring(shown, ~substring=path),
+    )
+  );
+};
+
 /* Opening Prelude or paging a later section still steps by a full page
    even after Local names fills the initial viewport. */
 let prelude_pages = () => {
@@ -468,6 +495,11 @@ let tests = (
     test_case("one_screen", `Quick, one_screen),
     test_case("matching_path", `Quick, matching_path),
     test_case("sibling_type_in_search", `Quick, sibling_type_in_search),
+    test_case(
+      "shared_signature_in_search",
+      `Quick,
+      shared_signature_in_search,
+    ),
     test_case("prelude_pages", `Quick, prelude_pages),
     test_case("empty_module_inline", `Quick, empty_module_inline),
     test_case("search_empty_and_jump", `Quick, search_empty_and_jump),
