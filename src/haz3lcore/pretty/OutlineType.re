@@ -123,14 +123,14 @@ let rec make =
     };
   };
   let component = (~single, it: TupleEntry.t(Typ.t)) => {
-    let label =
-      switch (it) {
-      | Unlabeled(_) => single ? "_ = " : ""
-      | Labeled(_, l, _) =>
-        text(ExpToSegment.any_to_segment(~settings, ~ctx, Label(l)))
-        ++ " = "
-      };
-    (label, child(operand(~settings, Entry, TupleEntry.value(it))));
+    let body = child(operand(~settings, Entry, TupleEntry.value(it)));
+    switch (it) {
+    | Unlabeled(_) => (single ? "_ = " : "", body)
+    | Labeled(_, l, _) =>
+      let seg = lazy(ExpToSegment.any_to_segment(~settings, ~ctx, Label(l)));
+      let label = text(Lazy.force(seg)) ++ " = ";
+      (label, compare ? with_label_segment(seg, " = ", body) : body);
+    };
   };
   let variant = (v: ConstructorMap.variant(Typ.t)) =>
     switch (v) {

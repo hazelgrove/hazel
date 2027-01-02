@@ -206,6 +206,24 @@ let renamed_tuple_label_keeps_body = () => {
     true,
     String.is_substring(rendered, ~substring="let x"),
   );
+  let narrow_view =
+    Web.TypeComparisonView.draw(
+      ~place=Panel("label-test-narrow", 24, 10),
+      ~globals=Test_ContextInspector.globals,
+      ~ctx=Ctx.empty,
+      ~expected,
+      ~actual,
+      () =>
+      []
+    )
+    |> List.hd_exn
+    |> H.unsafe_convert_exn;
+  check(
+    list(string),
+    "multiline renamed tuple label keeps mismatch highlights",
+    ["a", "b"],
+    texts(narrow_view, ".mismatch-part"),
+  );
 };
 
 let type_hole_is_not_a_mismatch = () => {

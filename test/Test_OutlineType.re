@@ -17,8 +17,8 @@ let opened = ty => {
     let rec next = (acc, o) =>
       switch (o) {
       | Block(b) => List.fold(b.kids, ~init=acc, ~f=next)
-      | Row(_, Summary(key, _), _) => change(acc, key, Open(true))
-      | Row(_, More(key, _, n, _), _) => change(acc, key, Show(n))
+      | Row(_, _, Summary(key, _), _) => change(acc, key, Open(true))
+      | Row(_, _, More(key, _, n, _), _) => change(acc, key, Show(n))
       | _ => acc
       };
     let clicked = next(folds, drawn);

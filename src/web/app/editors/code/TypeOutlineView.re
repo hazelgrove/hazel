@@ -174,14 +174,15 @@ let mk =
       |> ValueOutline.layout(~width, ~rows, ~folds=state.folds);
     let main =
       switch (layout) {
-      | Row("", Text(_, Some(t)) | Reference(_, _, _, Some(t)), "") =>
+      | Row("", _, Text(_, Some(t)) | Reference(_, _, _, Some(t)), "") =>
         view_inline(t)
-      | Row(_, Summary(_, s), _) when Poly.(place == Bar) =>
+      | Row(_, _, Summary(_, s), _) when Poly.(place == Bar) =>
         Node.span(
           ~attrs=[Attr.classes(["code", "compact-type"])],
           [Node.text(s)],
         )
       | Row(
+          _,
           _,
           Text(_, _) | Segment(_) | Reference(_, _, _, _) | Summary(_, _) |
           Pretty(_, _, _) |

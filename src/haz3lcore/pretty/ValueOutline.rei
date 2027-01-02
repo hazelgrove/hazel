@@ -19,6 +19,10 @@ let from: ('source, node('source)) => node('source);
 /* Preserve a node's printed segment on a one-line row (for example, to keep
    tile ids for mismatch marks without re-parenthesizing an enclosed tuple). */
 let with_segment: (Lazy.t(Segment.t), node('source)) => node('source);
+/* Preserve a labeled row's prefix segment (plus its plain separator) so
+   mismatch marks on a tuple label survive multiline layout. */
+let with_label_segment:
+  (Lazy.t(Segment.t), string, node('source)) => node('source);
 let leaf:
   (
     ~reveal: bool=?,
@@ -65,11 +69,12 @@ type body('source) =
   | Pretty(string, Segment.t, int)
   | More(string, int, int, string);
 type out('source) =
-  | Row(string, body('source), string)
+  | Row(string, option((Segment.t, string)), body('source), string)
   | Block(block('source))
 and block('source) = {
   key: string,
   label: string,
+  label_seg: option((Segment.t, string)),
   opener: string,
   kids: list(out('source)),
   closer: string,
