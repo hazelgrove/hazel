@@ -50,7 +50,6 @@ module Model: {
   type persistent = t;
 };
 module Store: {
-  exception Unsupported_format(string);
   type t = Model.persistent;
   let pp: (Ppx_deriving_runtime.Format.formatter, t) => unit;
   let show: t => string;
@@ -67,7 +66,6 @@ module Store: {
   let load: unit => t;
   let export: unit => string;
   let decode_import: string => Result.t(t, string);
-  let import: string => unit;
 };
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]

@@ -158,12 +158,9 @@ module Model = {
 };
 
 module Store = {
-  exception Unsupported_format(string);
-
   let version = "2";
   let unsupported_message =
     "Unsupported settings format. Expected format " ++ version ++ ".";
-  let reject = () => raise(Unsupported_format(unsupported_message));
 
   include Store.F({
     [@deriving (show({ with_path: false }), yojson)]
@@ -183,7 +180,7 @@ module Store = {
       | List([header, ...fields]) when Sexplib.Sexp.equal(header, format) =>
         Model.persistent_of_sexp(List(fields))
       | List(_)
-      | Atom(_) => reject()
+      | Atom(_) => failwith(unsupported_message)
       };
 
     let key = Store.Settings;
@@ -194,13 +191,6 @@ module Store = {
   let decode_import = data =>
     Store.sexp("settings", t_of_sexp, data)
     |> Result.map_error(~f=_ => unsupported_message);
-
-  /* An unreadable import must leave the user's current preferences intact. */
-  let import = data =>
-    switch (decode_import(data)) {
-    | Ok(settings) => save(settings)
-    | Error(message) => raise(Unsupported_format(message))
-    };
 };
 
 module Update = {
