@@ -100,7 +100,7 @@ let token_sort = (~root, ~text=?, r: t): Sort.t =>
       let s = sort(~root, r);
       if (Sort.is_drv(s)) {
         s;
-      } else if (Option.is_some(text) && has_unclosed_drv(fst(r.siblings))) {
+      } else if (has_unclosed_drv(fst(r.siblings))) {
         Sort.Drv(Exp);
       } else {
         s;

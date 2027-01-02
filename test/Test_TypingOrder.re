@@ -6105,6 +6105,18 @@ let tests = [
         Cut(22, 23),
       ),
       Alcotest.test_case(
+        "Relatives.token_sort keeps derivation sort without ~text across stray operators",
+        `Quick,
+        () => {
+          let z = enter(Typed, Zipper.init(), "of_alfa_exp [] |- _ / 1");
+          Alcotest.(check(bool))(
+            "unclosed derivation after stray / stays Drv",
+            true,
+            Sort.is_drv(Relatives.token_sort(~root=Exp, z.relatives)),
+          );
+        },
+      ),
+      Alcotest.test_case(
         "reading an operator waits for its settled sort", `Quick, () =>
         List.iter(
           [
