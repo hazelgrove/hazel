@@ -328,7 +328,13 @@ let tests = (
            which may drop focus. */
         let info = probe([table(2)]);
         let focus_after =
-            (~in_other_cell=false, ~indication, ~dropped, focused: string)
+            (
+              ~in_other_cell=false,
+              ~moved_to=?,
+              ~indication,
+              ~dropped,
+              focused: string,
+            )
             : string => {
           open Js_of_ocaml;
           let page =
@@ -336,7 +342,7 @@ let tests = (
               Js.Unsafe.eval_string(
                 {|((focused, probe, in_other_cell) => {
                   const page = {};
-                  const el = id => ({id, isConnected: true,
+                  const el = id => ({id, tagName: "DIV", isConnected: true,
                     focus() { page.active = this; }});
                   const all = {};
                   const get = id => all[id] ??= el(id);
@@ -347,7 +353,7 @@ let tests = (
                   page.active = get(focused);
                   /* the probe's double, in another cell; the render replaces it */
                   if (in_other_cell) {
-                    page.active = {id: probe, isConnected: false};
+                    page.active = {id: probe, tagName: "DIV", isConnected: false};
                     page.chevron = {closest: () => ({contains: () => false})};
                   }
                   return page;
@@ -391,6 +397,16 @@ let tests = (
           if (dropped) {
             Js.Unsafe.set(page, "active", Js.null);
           };
+          Option.iter(moved_to, ~f=((tag, id)) =>
+            Js.Unsafe.set(
+              page,
+              "active",
+              Js.Unsafe.obj([|
+                ("tagName", Js.Unsafe.inject(Js.string(tag))),
+                ("id", Js.Unsafe.inject(Js.string(id))),
+              |]),
+            )
+          );
           show_focus(() => ignore(FocusEffect.execute(): bool));
           Js.to_string(Js.Unsafe.get(active(), "id"));
         };
@@ -421,6 +437,28 @@ let tests = (
               focus_after(~indication, ~dropped=true, focused),
             );
           },
+        );
+        /* The next frame can find a new owner or just the page background. */
+        List.iter(["active-code-editor", Id.cls(info.id)], ~f=focused =>
+          List.iter(
+            [
+              ("INPUT", "other-input", "other-input"),
+              ("BODY", "", focused),
+              ("DIV", "page", focused),
+            ],
+            ~f=((tag, id, expected)) =>
+            check(
+              string,
+              focused ++ " moved to " ++ tag ++ " #" ++ id,
+              expected,
+              focus_after(
+                ~moved_to=(tag, id),
+                ~indication=None,
+                ~dropped=false,
+                focused,
+              ),
+            )
+          )
         );
         check(
           string,
