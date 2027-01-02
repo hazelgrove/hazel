@@ -361,7 +361,7 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
       [first, ...List.map(rest, ~f=((op, e)) => op ++ " " ++ e)],
     );
   };
-  let typ_operands = "A | A | Int | a | ? | ^o^ | A ( Int ) | A ( a = Int ) | + A | + A ( Int ) | + Int | rec t -> t | poly t -> A | abs t , u -> t | poly ( t , u ) -> t ( Int ) | a ( Int , _ ) | ( A ) ( _ ) | A . A ( Int ) | [ Int ] | ( A ) | Void | _ | `a-b` | ( a = Int ) | ( _ = A , ? = B ) | A ( ? = Int ) | [ `a-b` = Int ]";
+  let typ_operands = "A | A | Int | 1 | a | ? | ^o^ | A ( Int ) | A ( a = Int ) | + A | + A ( Int ) | + Int | rec t -> t | poly t -> A | abs t , u -> t | poly ( t , u ) -> t ( Int ) | a ( Int , _ ) | ( A ) ( _ ) | A . A ( Int ) | [ Int ] | ( A ) | Void | _ | `a-b` | ( a = Int ) | ( _ = A , ? = B ) | A ( ? = Int ) | [ `a-b` = Int ]";
   let typ =
     chain(~operands=typ_operands, ~operators="-> | ... | . | + | + | ⧖");
   /* What parentheses hold: entries, labeled or not. */
@@ -389,12 +389,16 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
   let path_arguments = {
     let* label = choice("a = | _ = | ");
     let* value = choice("1 | B . x");
-    let+ rest = choice(" | , 2 | , b = 2");
+    let+ rest = choice(" | , 2 | , b = 2 | , Int");
     label ++ " " ++ value ++ " " ++ rest;
   };
   let places = [
     (path_arguments, "x : A (", ")"),
     (path_arguments, "x : (", ")"),
+    (path_arguments, "x : [", "]"),
+    (path_arguments, "x @<", ">"),
+    (path_arguments, "type t = (", ") in 1"),
+    (path_arguments, "type t = [", "] in 1"),
     (typ, "type t =", "in 1"),
     (typ_entries, "type t = ^^fold(¿) ,", "in 1"),
     (typ_entries, "use", ", ^^fold(¿) in 1"),
