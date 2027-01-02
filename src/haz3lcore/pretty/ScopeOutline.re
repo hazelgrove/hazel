@@ -45,8 +45,8 @@ let search = (~ctx, ~query) => {
   let query = String.lowercase(query);
   let matches = s =>
     String.is_substring(String.lowercase(s), ~substring=query);
-  let seen = ObjectTable.create();
-  let rec inside = (parents, typ: Typ.t): option(Typ.t) =>
+  let results = ObjectTable.create();
+  let rec inside = (seen, parents, self, typ: Typ.t): option(Typ.t) =>
     Option.bind(signature(ctx, typ), ~f=s =>
       ObjectTable.find_or_add(
         seen,
@@ -61,19 +61,21 @@ let search = (~ctx, ~query) => {
           let select = item =>
             switch (Sig.declared_by(item)) {
             | Some((name, _)) when matches(name) => Some(item)
-            | Some(_) when !repeated && !Sig.declares_type(item) =>
+            | Some((label, _)) when !repeated && !Sig.declares_type(item) =>
+              let path = Typ.project(~last=ModuleStep, self, [label]);
               Sig.typ_of_item(item)
-              |> Option.bind(~f=inside(parents))
-              |> Option.map(~f=t => Sig.map_typ(_ => t, item))
+              |> Option.bind(~f=inside(seen, parents, path))
+              |> Option.map(~f=t => Sig.map_typ(_ => t, item));
             | _ => None
             };
-          switch (List.filter_map(Sig.items(s), ~f=select)) {
+          let items =
+            switch (s) {
+            | Closed(_) => Typ.resolved_items(~ctx, ~self, s)
+            | Open(items) => items
+            };
+          switch (List.filter_map(items, ~f=select)) {
           | [] => None
-          | kept =>
-            Some({
-              ...typ,
-              term: (Sig(Open(kept)): Typ.term),
-            })
+          | kept => Some(Typ.fresh(Sig(Closed(ClosedSig.of_items(kept)))))
           };
         },
       )
@@ -87,11 +89,20 @@ let search = (~ctx, ~query) => {
           } else {
             switch (entry) {
             | VarEntry(v) =>
-              Option.map(inside([], v.typ), ~f=typ =>
-                Ctx.VarEntry({
-                  ...v,
-                  typ,
-                })
+              ObjectTable.find_or_add(results, v, () =>
+                Option.map(
+                  inside(
+                    ObjectTable.create(),
+                    [],
+                    Typ.temp(Var(v.name)),
+                    v.typ,
+                  ),
+                  ~f=typ =>
+                  Ctx.VarEntry({
+                    ...v,
+                    typ,
+                  })
+                )
               )
             | _ => None
             };

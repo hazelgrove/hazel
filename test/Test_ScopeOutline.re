@@ -122,11 +122,73 @@ let matching_path = () => {
     names(draw(ctx)),
   );
 };
+
+/* A filtered module member still resolves references to its sibling types. */
+let sibling_type_in_search = () => {
+  let infos =
+    Test_CursorInspector.infos(
+      "type Meter = String in module Units = { type Meter = Int; let km : Meter = 1000; let mile : Meter = 1609 } in let z = Units.km in z",
+    );
+  let ctx =
+    Test_CursorInspector.find(
+      infos,
+      ~f=
+        fun
+        | InfoExp({ user_term: { term: Var("z"), _ }, _ }) => true
+        | _ => false,
+    )
+    |> Info.ctx_of;
+  let view = draw(~query="km", ctx);
+  let shown = Test_ContextInspector.text(view);
+  check(
+    bool,
+    "resolves sibling type through its module path: " ++ shown,
+    true,
+    String.is_substring(shown, ~substring="Units.Meter"),
+  );
+  check(
+    bool,
+    "does not prime sibling type as unbound: " ++ shown,
+    false,
+    String.is_substring(shown, ~substring="Meter'"),
+  );
+  check(
+    bool,
+    "keeps in-place definition for sibling type",
+    true,
+    !List.is_empty(H.select(view, ~selector=".definition-name")),
+  );
+  /* A filtered signature with a shadowed outer type alias must stay closed
+     so Naming's alias search does not raise Sig.OpenSignature. */
+  let shadowed_infos =
+    Test_CursorInspector.infos(
+      "type T = Int in module Units = { let km : T = 1000 } in type T = Bool in let z = Units.km in z",
+    );
+  let shadowed_ctx =
+    Test_CursorInspector.find(
+      shadowed_infos,
+      ~f=
+        fun
+        | InfoExp({ user_term: { term: Var("z"), _ }, _ }) => true
+        | _ => false,
+    )
+    |> Info.ctx_of;
+  let shadowed_shown =
+    draw(~query="km", shadowed_ctx) |> Test_ContextInspector.text;
+  check(
+    bool,
+    "renders shadowed type alias without crashing: " ++ shadowed_shown,
+    true,
+    String.is_substring(shadowed_shown, ~substring="km"),
+  );
+};
+
 let tests = (
   "ScopeOutline",
   [
     test_case("one_screen", `Quick, one_screen),
     test_case("matching_path", `Quick, matching_path),
+    test_case("sibling_type_in_search", `Quick, sibling_type_in_search),
   ]
   @ QuickAndSlow.law(
       ~quick=4,
