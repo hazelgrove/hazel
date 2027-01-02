@@ -125,6 +125,26 @@ let indentation_tests = [
     ~init="fun z ->\n\n\nz",
     ~goal="fun z ->\n\n\n  z",
   ),
+  test_indent_after_format(
+    ~name="trailing comment after fun arrow still indents body",
+    ~init="fun x -> # c #\nx + 1",
+    ~goal="fun x -> # c #\n  x + 1",
+  ),
+  test_indent_after_format(
+    ~name="standalone comment after fun arrow does not staircase",
+    ~init="fun x ->\n# c #\nx + 1",
+    ~goal="fun x ->\n  # c #\n  x + 1",
+  ),
+  test_indent_after_format(
+    ~name="trailing comment after else still indents branch",
+    ~init="if true then 1 else # c #\n2",
+    ~goal="if true then 1 else # c #\n  2",
+  ),
+  test_indent_after_format(
+    ~name="trailing comment after comma still resets tuple indent",
+    ~init="(\na = fun x ->\nx, # c #\nb = 2\n)",
+    ~goal="(\n  a = fun x ->\n    x, # c #\n  b = 2\n)",
+  ),
   /* INDENTATION OF COMPLETE SYNTAX */
   test_indent(
     ~name="Top level doesn't auto indent",
@@ -923,28 +943,28 @@ let selective_reindent_tests = [
   //   1 + 1
   // in¦ y|},
   //   ),
-  /* ================================================================
-     SKIP TEST: Documents desired future behavior
-     ================================================================ */
-  /* Example 7: SKIP - Incomplete if in body
-     User WANTS this indented, but current heuristic says NO.
-     Marking as Skip for future heuristic improvement. */
   test_case(
-    "Selective: SKIP - incomplete if in body (future improvement)", `Quick, () => {
-    /* Skip this test for now - documents desired future behavior */
-    [@warning "-21"]
-    {
-      Alcotest.skip();
-      let z = parse_with_caret({|¦
-if true then 1|});
-      let result =
-        string_to_ltr_actions("fun x ->") |> perform(z) |> printer;
-      /* Desired behavior: SHOULD re-indent */
-      let desired = {|fun x ->¦
-  if true then 1|};
-      check(testable(Fmt.string, String.equal), desired, desired, result);
-    }
-  }),
+    "completing a function indents its parameter only",
+    `Quick,
+    () => {
+      let settings = {
+        ...default_settings,
+        auto_reindent: true,
+      };
+      let z =
+        perform(
+          parse_text("fun\nx \nif true then 1"),
+          [move_point(~row=1, ~col=2, ())],
+        );
+      let result = perform(~settings, z, string_to_ltr_actions("->"));
+      check(
+        string,
+        "the unfinished sibling stays flush",
+        "fun\n  x ->¦\nif true then 1",
+        printer(result),
+      );
+    },
+  ),
   /* ================================================================
      NESTED STRUCTURE TESTS
      ================================================================ */

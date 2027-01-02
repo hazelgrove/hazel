@@ -906,7 +906,7 @@ let can_splice_paste = (clipboard: string, z: Zipper.t, ~root): bool => {
    parser refused it. Otherwise the intermediate keys matter: the `-`
    of `->` can end a type and change the forms to its right. */
 let try_segment_paste =
-    (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
+    (clipboard: string, z: Zipper.t, ~root): option((Zipper.t, Segment.t)) => {
   let* (cached, seg) = segment_cache^;
   /* Paste reindents the lines after each new line break. The first
      line goes at the caret, so its leading spaces must match exactly. */
@@ -921,7 +921,7 @@ let try_segment_paste =
   } else {
     let+ seg = FastParse.as_typed(~place=Insert.place(z, ~root), seg);
     let (seg, _) = Segment.IDs.replace(seg);
-    splice(z, seg);
+    (splice(z, seg), seg);
   };
 };
 

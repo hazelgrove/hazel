@@ -297,7 +297,8 @@ let tests = (
     safe(
       "re-indent a new line, as after a paste",
       on_each([lazy([linebreak(), ...Lazy.force(words)])], seg =>
-        LocalReformat.go_region(
+        LocalReformat.go(
+          ~before=None,
           ~before_pieces=Some(Id.Map.empty),
           Zipper.unzip(seg),
         )
