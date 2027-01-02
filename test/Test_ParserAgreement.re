@@ -410,6 +410,7 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
     (typ, "module M :", "= 1 in 2"),
     (typ, "{ type t =", "}"),
     (typ, "type s = { type t =", "} in 1"),
+    (typ, "type s = { module M :", "} in 1"),
     (typ, "type t = [", "] in 1"),
     (typ_entries, "type t = (", ") in 1"),
     (typ_entries, "type t = [", "] in 1"),
