@@ -6,10 +6,7 @@ open Language;
    and a text-loaded use adds a Parens layer; the model lookup has to see
    through both, or the livelit renders "No livelit found". The placeholder
    width comes from the livelit's own size only when the lookup succeeds. */
-let infos_of_projectors = (source: string) => {
-  let z =
-    PersistentZipper.parse_text(~source="livelit test", ~root=Exp, source)
-    |> Option.value_exn;
+let infos_at = (z: Zipper.t) => {
   let statics =
     CachedStatics.init(
       ~settings=CoreSettings.on,
@@ -35,6 +32,13 @@ let infos_of_projectors = (source: string) => {
       (p, info);
     },
   );
+};
+
+let infos_of_projectors = (source: string) => {
+  let z =
+    PersistentZipper.parse_text(~source="livelit test", ~root=Exp, source)
+    |> Option.value_exn;
+  infos_at(z);
 };
 
 let info_of_first_projector = (source: string) =>
