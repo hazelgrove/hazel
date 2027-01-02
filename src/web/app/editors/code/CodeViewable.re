@@ -310,14 +310,14 @@ let view_typ =
             },
           )
         );
+      let marked =
+        switch (outline) {
+        | Some(TypeOutlineView.Comparison(_, _, _, side, _)) => side.marks
+        | _ => Id.Set.empty
+        };
       let inline = (~ctx=ctx, ~activate=?, ~part, ~together, ~against, ty) =>
         view_typ_shown(
-          ~marked=
-            switch (outline) {
-            | Some(TypeOutlineView.Comparison(_, _, _, side, _)) =>
-              side.marks
-            | _ => Id.Set.empty
-            },
+          ~marked,
           ~activate?,
           ~globals,
           ~settings,
@@ -363,13 +363,7 @@ let view_typ =
           ~view_seg=
             seg => {
               let classes = id =>
-                switch (place) {
-                | Comparison(_, _, _, side, _)
-                    when Id.Set.mem(side.marks, id) => [
-                    "mismatch-part",
-                  ]
-                | _ => []
-                };
+                Id.Set.mem(marked, id) ? ["mismatch-part"] : [];
               view_segment(~classes, ~globals, seg);
             },
           body,

@@ -8,11 +8,14 @@ type side = {
   location: string,
   reveal: Id.Set.t,
 };
+type noun =
+  | Member
+  | Entry;
 type t = {
   expected: side,
   actual: side,
   agree: int,
-  noun: string,
+  noun,
 };
 
 /* Give occurrences of shared parts different ids before asking which
@@ -200,7 +203,7 @@ let compare = (~ctx, ~expected, ~actual) => {
     expected,
     actual,
     agree: max(left, right),
-    noun: l && r ? "member" : "entry",
+    noun: l && r ? Member : Entry,
   };
 };
 let location = ({ expected, actual, _ }) =>

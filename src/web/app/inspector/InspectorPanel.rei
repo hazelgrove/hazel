@@ -4,7 +4,7 @@ let context_toggle: (~globals: Globals.t) => Node.t;
 let view:
   (
     ~globals: Globals.t,
-    ~details: TypeOutlineView.place => list(Node.t),
-    ~context: unit => Node.t
+    ~details: (~width: int, ~rows: int) => list(Node.t),
+    ~context: (~width: int) => Node.t
   ) =>
   Node.t;

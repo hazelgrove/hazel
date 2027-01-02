@@ -2140,23 +2140,20 @@ let expanded_view =
   InspectorPanel.view(
     ~globals,
     ~details=
-      place =>
+      (~width, ~rows) =>
         switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
         | None => [text("Whitespace or comment")]
         | Some(ci) =>
           let place =
-            switch ((place: TypeOutlineView.place)) {
-            | Panel(_, width, rows) =>
-              TypeOutlineView.Panel(
-                Id.to_string(Info.id_of(ci)),
-                width,
-                rows,
-              )
-            | _ => place
-            };
+            TypeOutlineView.Panel(
+              Id.to_string(Info.id_of(ci)),
+              width,
+              rows,
+            );
           snd(inspector_contents(~place, ~globals, cursor, ci));
         },
-    ~context=() => ContextInspector.view(~globals, cursor.info),
+    ~context=
+      (~width) => ContextInspector.view(~width, ~globals, cursor.info),
   );
 
 /* The one-line views also serve the problems sidebar. */
