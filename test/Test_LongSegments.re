@@ -389,5 +389,111 @@ let tests = (
         ),
       )
     ),
+    /* Deleting a closing delimiter in the middle of a long module reopens
+       forms across the remaining members. Counting seen tokens at each step
+       made visits grow with the square of the number of members. */
+    Alcotest.test_case(
+      "backspace over closing paren in a module counts tokens linearly",
+      `Quick,
+      () => {
+        let visits_at = m => {
+          let members =
+            List.init(m, ~f=i => Printf.sprintf("let x%d = (%d);", i, i))
+            |> String.concat(~sep="\n");
+          let z = AtOnce.zipper("module M = {\n" ++ members ++ "\n} in M.x0");
+          let mid = string_of_int(m / 2);
+          let rec find_paren = (seg: Segment.t) =>
+            List.find_map(
+              seg,
+              ~f=
+                fun
+                | Piece.Tile({
+                    form: Compound(Parens),
+                    children: [[Tile({ form: Tok(tok), _ })]],
+                    id,
+                    _,
+                  })
+                    when String.equal(tok, mid) =>
+                  Some(id)
+                | Tile(t) => List.find_map(t.children, ~f=find_paren)
+                | Grout(_)
+                | Secondary(_)
+                | Projector(_) => None,
+            );
+          let id = Option.value_exn(find_paren(Zipper.unselect_and_zip(z)));
+          let z = Option.value_exn(Move.jump_to_side_of_id(Right, z, id));
+          let syntax = CachedSyntax.init(z);
+          let (res, visits) =
+            WorkCount.counted(Segment.tokens_counted, () =>
+              Test_Editing.perform_one(
+                ~statics=CachedStatics.empty,
+                ~syntax,
+                Action.Destruct(Local(Left, ByChar)),
+                z,
+              )
+            );
+          let z' =
+            Result.ok_or_failwith(
+              Result.map_error(res, ~f=Action.Failure.show),
+            );
+          Alcotest.(check(bool))(
+            "deleted closing paren",
+            true,
+            String.is_substring(
+              Printer.of_segment(Zipper.unselect_and_zip(z')),
+              ~substring=Printf.sprintf("let x%d = (%d;", m / 2, m / 2),
+            ),
+          );
+          visits;
+        };
+        WorkCount.check_growth(
+          ~n=100,
+          ~growth=3,
+          ~strict=true,
+          ~what="count_tokens visits",
+          visits_at,
+        );
+      },
+    ),
+    /* When every form stays, `reopen_forms` must not walk tile children to
+       maintain a token count it never reads (pasting lists or settling deeply
+       nested delimiters would otherwise walk children at every level). */
+    Alcotest.test_case(
+      "settling without reopening counts no tokens",
+      `Quick,
+      () => {
+        let nested_parens = depth => {
+          let rec wrap = (d, seg) =>
+            d <= 0
+              ? seg
+              : wrap(
+                  d - 1,
+                  [
+                    Piece.mk_tile(
+                      Form.classify_label(Sort.Exp, ["(", ")"]),
+                      [seg],
+                    ),
+                  ],
+                );
+          wrap(depth, [tile(["0"])]);
+        };
+        let ((_, read_again), nested_visits) =
+          WorkCount.counted(Segment.tokens_counted, () =>
+            Segment.settle_reading(~was=[], nested_parens(200), Sort.Exp)
+          );
+        Alcotest.(check(bool))("nested stayed", false, read_again);
+        Alcotest.(check(int))("nested visits", 0, nested_visits);
+        let list_text =
+          "["
+          ++ (List.init(64, ~f=string_of_int) |> String.concat(~sep=", "))
+          ++ "]";
+        let (parsed, parse_visits) =
+          WorkCount.counted(Segment.tokens_counted, () =>
+            FastParse.of_text(~root=Exp, list_text)
+          );
+        Alcotest.(check(bool))("parsed list", true, Option.is_some(parsed));
+        Alcotest.(check(int))("parse visits", 0, parse_visits);
+      },
+    ),
   ],
 );

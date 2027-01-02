@@ -18,6 +18,8 @@ let tiles_remolded: ref(int);
 /* How many pieces `rescan` has looked at, other than each once, to find what a
    form waits for: also for the tests. */
 let pieces_searched: ref(int);
+/* How many piece visits `count_tokens` has made: also for the tests. */
+let tokens_counted: ref(int);
 let remold: (~shape: Nib.Shape.t=?, t, Sort.t) => t;
 let remold_deep: (t, Sort.t) => t;
 let last_unclosed: t => option((t, Tile.t, t));
