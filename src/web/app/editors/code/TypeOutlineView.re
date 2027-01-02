@@ -1,0 +1,177 @@
+open Virtual_dom.Vdom;
+open Language;
+open Haz3lcore;
+open Util;
+
+type place =
+  | Bar
+  | Context(Id.t)
+  | Probe(Id.t)
+  | Panel(string, int, int);
+type activate = (Ctx.t, Typ.t) => list(Attr.t);
+type choices = {
+  mutable folds: ValueOutline.folds,
+  mutable selected: option((Ctx.t, Typ.t, choices)),
+};
+let fresh = () => {
+  folds: ValueOutline.no_folds,
+  selected: None,
+};
+
+/* Separate a probe's view, an entry's view and the sides of an error
+   even if they point to exactly the same type. Nothing is serialized. */
+let by_type: PhysMemo.t(Typ.t, ref(list((string, choices)))) =
+  PhysMemo.create();
+let editor = ref("");
+let in_editor = key =>
+  if (!String.equal(editor^, key)) {
+    PhysMemo.clear(by_type);
+    editor := key;
+  };
+let for_type = (original, key) => {
+  let uses = PhysMemo.find_or_add(by_type, original, ~compute=() => ref([]));
+  switch (List.Assoc.find(uses^, key, ~equal=String.equal)) {
+  | Some(state) => state
+  | None =>
+    let state = fresh();
+    uses := [(key, state), ...uses^];
+    state;
+  };
+};
+
+let dimensions = (globals: Globals.t, place) => {
+  open Js_of_ocaml;
+  let px: float =
+    Js.Optdef.get(Js.Unsafe.get(Dom_html.window, "innerWidth"), _ => 1024.);
+  let columns =
+    Int.of_float(px /. Float.max(1., globals.live.font_metrics.col_width));
+  let line = max(20, columns - 28);
+  switch (place) {
+  | Bar => ("cursor", line, 1)
+  | Context(id) => (
+      "context:" ++ Id.to_string(id),
+      max(20, min(55, columns - 24)),
+      5,
+    )
+  | Probe(id) => ("probe:" ++ Id.to_string(id), line, 8)
+  | Panel(key, width, rows) => (key, width, rows)
+  };
+};
+
+let mk =
+    (
+      ~globals: Globals.t,
+      ~settings,
+      ~ctx,
+      ~place,
+      ~original,
+      ~view_inline,
+      ~view_seg,
+      ty,
+    ) => {
+  let (key, width, rows) = dimensions(globals, place);
+  let redraw = () => {
+    switch (place) {
+    | Probe(_) => incr(ProbeProj.Settings.version)
+    | Bar
+    | Context(_)
+    | Panel(_) => ()
+    };
+    globals.inject_global(Redraw);
+  };
+  let rec draw = (~close=?, state, ctx, ty) => {
+    let change = (key, choice) => {
+      switch (close, key, choice) {
+      | (Some(close), "", ValueOutline.Open(false)) => close()
+      | (Some(_) | None, _, ValueOutline.Open(_) | Show(_)) =>
+        state.folds = ValueOutline.change(state.folds, key, choice)
+      };
+      redraw();
+    };
+    let activate = (ctx, name) => {
+      let opened =
+        Option.exists(state.selected, ~f=((_, shown, _)) =>
+          Typ.fast_equal(shown, name)
+        );
+      let toggle = () => {
+        let next = fresh();
+        next.folds = ValueOutline.change(next.folds, "", Open(true));
+        state.selected = opened ? None : Some((ctx, name, next));
+        Effect.Many([Effect.Stop_propagation, redraw()]);
+      };
+      [
+        Attr.class_("definition-name"),
+        Attr.create("role", "button"),
+        Attr.tabindex(0),
+        Attr.create("aria-expanded", Bool.to_string(opened)),
+        Attr.create("aria-description", "Show or hide this definition"),
+        Attr.on_pointerdown_js_of_ocaml(evt =>
+          switch (Pointer.Event.button(evt)) {
+          | Right => Effect.Ignore
+          | Left
+          | MiddleWheel
+          | Back
+          | Forward
+          | Unknown(_) => Effect.Stop_propagation
+          }
+        ),
+        Attr.on_double_click_js_of_ocaml(_ => Effect.Stop_propagation),
+        Attr.on_click(_ => toggle()),
+        Attr.on_keydown_js_of_ocaml(evt =>
+          switch (Key.mk(KeyDown, evt)) {
+          | {
+              key: D("Enter" | " "),
+              shift: Up,
+              ctrl: Up,
+              meta: Up,
+              alt: Up,
+              _,
+            } =>
+            Js_of_ocaml.Dom.preventDefault(evt);
+            toggle();
+          | _ => Effect.Ignore
+          }
+        ),
+      ];
+    };
+    let view_inline = view_inline(~activate);
+    /* A type projector starts with the same one-line reading as the
+       bar. Its disclosure opens the extra rows in place. */
+    let rows =
+      switch (place) {
+      | Probe(_) when !ValueOutline.root_open(state.folds) => 1
+      | Probe(_)
+      | Bar
+      | Context(_)
+      | Panel(_) => rows
+      };
+    let layout =
+      OutlineType.make(~settings, ~ctx, ty)
+      |> ValueOutline.layout(~width, ~rows, ~folds=state.folds);
+    let main =
+      switch (layout) {
+      | Row("", Text(_, Some(t)), "") => view_inline(t)
+      | Row(_, Summary(_, s), _) when Poly.(place == Bar) =>
+        Node.span(
+          ~attrs=[Attr.classes(["code", "compact-type"])],
+          [Node.text(s)],
+        )
+      | Row(
+          _,
+          Text(_, _) | Summary(_, _) | Pretty(_, _, _) | More(_, _, _, _),
+          _,
+        )
+      | Block(_) =>
+        ValueOutlineView.mk(~change, ~view_inline, ~view_seg, layout)
+      };
+    switch (state.selected) {
+    | None => main
+    | Some((ctx, name, below)) =>
+      Node.div(
+        ~attrs=[Attr.class_("with-definition")],
+        [main, draw(~close=() => state.selected = None, below, ctx, name)],
+      )
+    };
+  };
+  draw(for_type(original, key), ctx, ty);
+};

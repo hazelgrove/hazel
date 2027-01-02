@@ -484,9 +484,30 @@ let draw =
     ...Globals.Model.init(~settings, ()),
     live,
     color_highlights,
-    /* The only global action of a projector is to follow a link out of it. */
+    /* A fold redraws in place. Following a link also activates its editor. */
     inject_global: a =>
-      Effect.Many([actions^.make_active, actions^.inject_global(a)]),
+      switch (a) {
+      | Redraw => actions^.inject_global(a)
+      | SetFontMetrics(_)
+      | Set(_)
+      | SetAgentGlobals(_)
+      | JumpToTile(_)
+      | JumpToTileInActiveEditor(_)
+      | InitImportAll(_)
+      | FinishImportAll(_)
+      | ExportForInit
+      | ActiveEditor(_)
+      | Undo
+      | Redo
+      | Log(_)
+      | SetMetaDown(_)
+      | SetSettingsFilter(_)
+      | UpdateVisibleRows(_)
+      | RethrowException
+      | ClearException
+      | RestoreLastKnownGood =>
+        Effect.Many([actions^.make_active, actions^.inject_global(a)])
+      },
   };
   let (module P) = ProjectorInit.to_module(p.kind);
   let index = id =>
@@ -515,6 +536,7 @@ let draw =
       },
     view_typ:
       CodeViewable.view_linked_typ(
+        ~outline=Probe(p.id),
         ~globals,
         ~settings=CodeViewable.code_view_settings,
       ),

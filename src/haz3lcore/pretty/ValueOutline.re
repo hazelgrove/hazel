@@ -15,6 +15,8 @@ let no_folds = {
   opened: Paths.empty,
   shown: Paths.empty,
 };
+let root_open = folds =>
+  Poly.(Paths.find_opt("", folds.opened) == Some(true));
 let change = (folds, key, choice) =>
   switch (choice) {
   | Open(b) => {
@@ -28,67 +30,128 @@ let change = (folds, key, choice) =>
   };
 
 let ellipsis = "…";
-let count_note = n => ellipsis ++ "+" ++ string_of_int(n);
+let count_note = (n, noun) =>
+  string_of_int(n) ++ " more " ++ noun ++ (n == 1 ? "" : "s");
 let cols = Unicode.Width.columns_of_string;
 let child_key = (key, i) =>
   String.is_empty(key) ? string_of_int(i) : key ++ "." ++ string_of_int(i);
 
 /* The count may walk a list spine. Taking a page neither allocates a node
    for the tail nor asks a printer about its members. */
-type node = {
+type node('source) = {
+  origin: option('source),
   inline: int => option(string),
-  shape,
+  shape: shape('source),
 }
-and shape =
+and shape('source) =
   | Leaf(int => Segment.t)
-  | Group(group)
-and group = {
+  | Group(group('source))
+and group('source) = {
+  /* An alias is a reference. Never infer a request to follow it from the
+     space occupied by its spelling. */
+  reference: option(string),
+  noun: string,
   opener: string,
   closer: string,
   separator: string,
+  /* What stands for the group when it is folded and not on one line. */
+  brief: string,
   count: Lazy.t(int),
-  take: int => list((string, node)),
+  take: int => list((string, node('source))),
+};
+let from = (value, n) => {
+  ...n,
+  origin: Some(value),
 };
 let leaf = (~inline, pretty) => {
+  origin: None,
   inline,
   shape: Leaf(pretty),
 };
-let group = (~inline, ~opener, ~closer, ~separator, ~child, items) => {
+let group_by =
+    (
+      ~reference=?,
+      ~noun="item",
+      ~inline,
+      ~opener,
+      ~closer,
+      ~separator,
+      ~brief=opener ++ ellipsis ++ closer,
+      ~children,
+      items,
+    ) => {
+  origin: None,
   inline,
   shape:
     Group({
+      reference,
+      noun,
       opener,
       closer,
       separator,
+      brief,
       count: lazy(List.length(items)),
-      take: n => List.take(items, n) |> List.map(~f=child),
+      take: n => List.take(items, n) |> children,
     }),
 };
 
-type body =
-  | Text(string)
+let group =
+    (
+      ~reference=?,
+      ~noun=?,
+      ~inline,
+      ~opener,
+      ~closer,
+      ~separator,
+      ~brief=?,
+      ~child,
+      items,
+    ) =>
+  group_by(
+    ~reference?,
+    ~noun?,
+    ~inline,
+    ~opener,
+    ~closer,
+    ~separator,
+    ~brief?,
+    ~children=List.map(~f=child),
+    items,
+  );
+
+type body('source) =
+  | Text(string, option('source))
   | Summary(string, string)
   | Pretty(string, Segment.t, int)
-  | More(string, int, int);
+  | More(string, int, int, string);
 
-type out =
-  | Row(string, body, string)
-  | Block(block)
-and block = {
+type out('source) =
+  | Row(string, body('source), string)
+  | Block(block('source))
+and block('source) = {
   key: string,
   label: string,
   opener: string,
-  kids: list(out),
+  kids: list(out('source)),
   closer: string,
   suffix: string,
 };
 
-let rec rows = (o: out): int =>
+/* A sum or a definition has nothing after its last row, unless it has to
+   be separated from a next entry. */
+let closing_row = (b: block('source)) =>
+  Option.some_if(
+    !(String.is_empty(b.closer) && String.is_empty(b.suffix)),
+    b.closer ++ b.suffix,
+  );
+
+let rec rows = (o: out('source)): int =>
   switch (o) {
   | Row(_, Pretty(_, _, r), _) => max(1, r)
   | Row(_, Text(_) | Summary(_) | More(_), _) => 1
   | Block(b) =>
-    List.fold_left(~f=(acc, k) => acc + rows(k), ~init=2, b.kids)
+    let ends = Option.is_some(closing_row(b)) ? 2 : 1;
+    List.fold_left(~f=(acc, k) => acc + rows(k), ~init=ends, b.kids);
   };
 
 let row_count = seg =>
@@ -112,7 +175,8 @@ let fit = (~width, ~rows, ~folds, root) => {
     | Leaf(_) => ()
     | Group(g)
         when
-          Poly.(Paths.find_opt(key, folds.opened) != Some(false))
+          Option.is_none(g.reference)
+          && Poly.(Paths.find_opt(key, folds.opened) != Some(false))
           && Option.is_none(flat(n, room)) =>
       let count = Lazy.force(g.count);
       let whole = count + 1 <= remaining^;
@@ -181,7 +245,7 @@ let layout = (~width, ~rows, ~folds, root) => {
           ? [
             Row(
               "",
-              More(key, count - shown, min(count, shown + chunk)),
+              More(key, count - shown, min(count, shown + chunk), g.noun),
               "",
             ),
           ]
@@ -194,16 +258,21 @@ let layout = (~width, ~rows, ~folds, root) => {
         closer: g.closer,
         suffix,
       });
+    | Group({ reference: Some(name), _ }) => row(Text(name, n.origin))
     | Group(g) =>
-      let brief = () => g.opener ++ ellipsis ++ g.closer;
-      let summary =
-        Poly.(choice == Some(false))
-          ? brief() : Option.value_or_thunk(flat(n, room), ~default=brief);
-      row(Summary(key, summary));
+      switch (Poly.(choice == Some(false)) ? None : flat(n, room)) {
+      | Some(s) => row(Text(s, n.origin))
+      | None => row(Summary(key, g.brief))
+      }
     | Leaf(pretty) =>
       switch (flat(n, room)) {
-      | Some(s) => row(Text(s))
-      | None when opened || String.is_empty(key) && Option.is_none(choice) =>
+      | Some(s) => row(Text(s, n.origin))
+      | None
+          when
+            opened
+            || rows > 1
+            && String.is_empty(key)
+            && Option.is_none(choice) =>
         let seg = pretty(max(20, room));
         row(Pretty(key, seg, row_count(seg)));
       | None => row(Summary(key, ellipsis))

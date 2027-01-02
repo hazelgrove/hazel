@@ -1200,6 +1200,9 @@ let whole_value = (~show_implicit_quantifiers, ~limit, e) => {
   |> Option.map(~f=t => DHExp.strip_ascriptions(as_exp(t)));
 };
 
+let small_type = (~limit, ty) =>
+  Option.is_some(whole(~cleanup=Syntax, limit, Typ(ty)));
+
 let whole_mod = (~limit, m) =>
   whole(~cleanup=Syntax, limit, Mod(m))
   |> Option.map(~f=t => DHExp.strip_mod_ascriptions(as_mod(t)));

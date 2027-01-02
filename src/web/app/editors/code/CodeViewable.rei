@@ -43,6 +43,7 @@ let names_beside:
    one name with numbers instead (Typ.written_apart). */
 let view_typ:
   (
+    ~outline: TypeOutlineView.place=?,
     ~globals: Globals.t,
     ~settings: Haz3lcore.ExpToSegment.Settings.t,
     ~ctx: Language.Ctx.t=?,
@@ -66,6 +67,7 @@ let code_view_settings: Haz3lcore.ExpToSegment.Settings.t;
 /* Inspector types link to the binding in the active editor. */
 let view_linked_typ:
   (
+    ~outline: TypeOutlineView.place=?,
     ~globals: Globals.t,
     ~settings: Haz3lcore.ExpToSegment.Settings.t=?,
     ~against: Language.Typ.t=?,

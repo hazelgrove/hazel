@@ -224,6 +224,27 @@ let member_not_found_parts =
 
 let is_stopped = Typ.is_meet_stopped;
 
+/* We are describing the declaration itself. As in the context inspector,
+   "T is defined as T" cannot explain the difference. Keep recursive uses
+   named inside the two bodies. */
+let definition_context = (ctx, mark: Mark.t) =>
+  switch (mark) {
+  | ModuleTypeMemberMismatch({
+      name,
+      actual: { term: Rec(binder, _), _ },
+      _,
+    }) =>
+    switch (TPat.tyvar_of_utpat(binder)) {
+    | Some(x) when String.equal(TyVar.written(x), name) =>
+      Naming.defining(ctx, x)
+    | Some(_)
+    | None => ctx
+    }
+  /* Only ModuleTypeMemberMismatch displays a recursive declaration's own body
+     against its signature; every other mark keeps the ambient context. */
+  | _ => ctx
+  };
+
 let type_member_mismatch_parts =
     (~ctx, name, ~expected: Typ.t, ~actual: Typ.t): list(part) =>
   [
@@ -646,6 +667,7 @@ let drv_error = (ctx: Ctx.t): (DrvInfo.error => string) =>
 let exp_mark_to_string =
     (~cls: Cls.t, ~term: option(Exp.t)=?, ctx: Ctx.t, ana: Typ.t, m: Mark.t)
     : string => {
+  let ctx = definition_context(ctx, m);
   let common_from_core = () => core_mark_string(~cls, ctx, ana, m);
   switch (m) {
   | Free("abs") when Typ.is_arrow(Typ.head(ctx, ana)) => "Variable abs is not bound (for integer absolute value, use abs_int)"
@@ -790,7 +812,8 @@ let pat_marks_to_string =
   };
 
 let typ_mark_string =
-    (~as_root=false, ~projection=false, ctx: Ctx.t, m: Mark.t): string =>
+    (~as_root=false, ~projection=false, ctx: Ctx.t, m: Mark.t): string => {
+  let ctx = definition_context(ctx, m);
   switch (m) {
   | TypFreeTypeVariable(name) when as_root =>
     string_of_parts(ctx, free_path_root_parts(name))
@@ -897,6 +920,7 @@ let typ_mark_string =
   | SigDuplicateMember(_)
   | DuplicateVar(_) => "(static error)"
   };
+};
 
 /* A token or a term where an item of a signature belongs. */
 let sig_not_an_item = "A signature item begins with let, type or module";

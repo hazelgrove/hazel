@@ -73,10 +73,27 @@ let ctx_entries = {
       (entry: Ctx.entry) =>
         switch (entry) {
         | TVarEntry({ kind: Singleton(ty), _ } as e) =>
+          /* The declaration already binds its own recursive name in
+             named. Resolving the rec as a second binder would shadow it. */
+          let (term, rewrap) = Typ.unwrap(ty);
+          let ty =
+            switch (term) {
+            | Rec(binder, body)
+                when
+                  Option.equal(
+                    TyVar.equal,
+                    TPat.tyvar_of_utpat(binder),
+                    Some(e.in_term),
+                  ) =>
+              rewrap(Rec(TPat.rename(e.name, binder), resolve(body)))
+            /* Only a self-recursive Rec renames its own binder; every other
+               type form resolves uniformly via Typ.resolve_vars. */
+            | _ => resolve(ty)
+            };
           Ctx.TVarEntry({
             ...e,
-            kind: Singleton(resolve(ty)),
-          })
+            kind: Singleton(ty),
+          });
         | VarEntry(e) =>
           VarEntry({
             ...e,

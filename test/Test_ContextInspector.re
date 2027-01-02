@@ -23,8 +23,14 @@ let rec text = (node: H.t): string =>
 /* The text the context panel shows for [entry], alone in its context: its
    columns (name, separator, type), each trimmed, a space apart. */
 let render = (entry: Ctx.entry): string =>
+  /* Check the whole declaration in a wide view. A narrow view can
+     replace a suffix with a count. */
   switch (
-    Web.ContextInspector.ctx_view(~globals, Ctx.of_entries([entry]))
+    Web.ContextInspector.ctx_view(
+      ~width=2048,
+      ~globals,
+      Ctx.of_entries([entry]),
+    )
     |> H.unsafe_convert_exn
   ) {
   | Element({ children: [Element({ children: columns, _ })], _ }) =>
@@ -146,6 +152,24 @@ let kinds_of_tag = List.map(~f=text_without_tag_ids);
 let tests = (
   "ContextInspector",
   [
+    test_case("built-in recursive aliases display as declarations", `Quick, () =>
+      List.iter(
+        [
+          ("JSON", "JSON"),
+          ("ColorValue", "ColorValue"),
+          ("Html", "Html(m)"),
+        ],
+        ~f=((name, head)) => {
+          let shown = render(TVarEntry(alias_entry("1", name)));
+          check(
+            bool,
+            shown,
+            true,
+            String.is_prefix(shown, ~prefix="type " ++ head ++ " = + "),
+          );
+        },
+      )
+    ),
     test_case(
       "a multi-binder recursive alias shows its head and its self-reference",
       `Quick,

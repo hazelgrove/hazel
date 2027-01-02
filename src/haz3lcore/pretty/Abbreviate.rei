@@ -36,5 +36,8 @@ let flat_ellipses: string;
 let whole_value:
   (~show_implicit_quantifiers: bool, ~limit: int, Exp.t) => option(Exp.t);
 
+/* Whether to try one line of a type. Count occurrences up to the budget. */
+let small_type: (~limit: int, Typ.t) => bool;
+
 /* A module item with casts stripped, if bounded for one-line display. */
 let whole_mod: (~limit: int, Mod.t) => option(Mod.t);

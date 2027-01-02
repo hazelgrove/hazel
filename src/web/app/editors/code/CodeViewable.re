@@ -134,11 +134,86 @@ let names_beside = (~globals, ctx, typs: list(own_typ)): Language.Typ.names =>
     ),
   );
 
+/* The tile that names a definition, including the arguments of an
+   application and the final member of a path. Only inspect the printed
+   row, where show_vars_in has already given each use a distinct id. */
+let names_in_row = (ctx, typ) => {
+  open Language;
+  let names = ref(Id.Map.empty);
+  let remember = (ctx, id, t) =>
+    if (!Id.Map.mem(names^, id) && Option.is_some(Naming.definition(ctx, t))) {
+      names := Id.Map.set(names^, ~key=id, ~data=(ctx, t));
+    };
+  let rec visit = (ctx, t: Typ.t) => {
+    let (head, _) = Typ.head_and_args(t);
+    switch (head.term) {
+    | Var(_) => remember(ctx, Typ.rep_id(head), t)
+    | Path(Select(_, _, label))
+    | ProdProjection(_, label) => remember(ctx, Label.rep_id(label), t)
+    | Path(
+        Call(_, _) | Literal(_) | Instantiate(_, _) | Narrow(_, _) |
+        Hidden(_) |
+        This,
+      )
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_, _)
+    | TypAbs(_, _)
+    | TypParamAp(_, _)
+    | TypTuple(_)
+    | Deferral
+    | Sum(_)
+    | Prod(_)
+    | Label(_)
+    | Parens(_)
+    | Projector(_, _)
+    | Rec(_, _)
+    | Poly(_, _)
+    | ProdExtension(_, _)
+    | Sig(_)
+    | TypeMember(_) => ()
+    };
+    switch (t.term) {
+    | Sig(s) =>
+      Naming.in_signature(ctx, Sig.items(s), ~f=(ctx, item) =>
+        Option.iter(Sig.typ_of_item(item), ~f=visit(ctx))
+      )
+      |> ignore
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_, _)
+    | TypAbs(_, _)
+    | TypParamAp(_, _)
+    | TypTuple(_)
+    | Deferral
+    | Sum(_)
+    | Prod(_)
+    | Label(_)
+    | Parens(_)
+    | Projector(_, _)
+    | Rec(_, _)
+    | Poly(_, _)
+    | ProdProjection(_, _)
+    | ProdExtension(_, _)
+    | TypeMember(_)
+    | Path(_) => List.iter(TypWalk.parts(t), ~f=visit(ctx))
+    };
+  };
+  visit(ctx, typ);
+  names^;
+};
+
 /* A type as it is shown where [~ctx] is in scope, among [~together], as they are
    shown. [~left_out]: the variables of a `poly` that is left out of the type.
    [~part]: what to show of the type, whose names are read in the whole. */
 let view_typ_shown =
     (
+      ~activate: option(TypeOutlineView.activate)=?,
       ~globals: Globals.t,
       ~settings: ExpToSegment.Settings.t,
       ~ctx: Language.Ctx.t,
@@ -152,6 +227,7 @@ let view_typ_shown =
     )
     : Node.t => {
   let show = Language.Typ.show_vars_in(~ctx, ~beside?, together);
+  let names = ref(Id.Map.empty);
   let (segment, vars, dynamic_ids) =
     TypToSegment.shown_with_diff_ids(
       ~against,
@@ -159,14 +235,18 @@ let view_typ_shown =
       ~show=
         typ => {
           let (typ, vars) = show(typ);
-          (part(typ), vars);
+          let body = part(typ);
+          if (Option.is_some(activate)) {
+            names := names_in_row(ctx, body);
+          };
+          (body, vars);
         },
       typ,
     );
   let after_tag = tag => [
     span_c("binder-tag", [Virtual_dom.Vdom.Node.text(tag)]),
   ];
-  let extras = (tile: Id.t): option(Code.extras) =>
+  let binding = (tile: Id.t): option(Code.extras) =>
     switch (Id.Map.find(vars, tile)) {
     | Some({ site: None, tag: None, _ })
     | None => None
@@ -184,7 +264,40 @@ let view_typ_shown =
       Some({
         attrs: Option.value_map(site, ~default=[], ~f=link) @ explain,
         after: Option.value_map(tag, ~default=[], ~f=after_tag),
+        beside: [],
       });
+    };
+  let extras = tile =>
+    switch (
+      Option.both(activate, Id.Map.find(names^, tile)),
+      binding(tile),
+    ) {
+    | (Some((activate, (ctx, ty))), Some({ attrs, after, _ })) =>
+      let jump =
+        List.is_empty(attrs)
+          ? []
+          : [
+            Virtual_dom.Vdom.Node.span(
+              ~attrs=[
+                Virtual_dom.Vdom.Attr.class_("definition-jump"),
+                Virtual_dom.Vdom.Attr.create("aria-label", "Jump to binding"),
+                ...attrs,
+              ],
+              [],
+            ),
+          ];
+      Some({
+        Code.attrs: activate(ctx, ty),
+        after,
+        beside: jump,
+      });
+    | (Some((activate, (ctx, ty))), None) =>
+      Some({
+        Code.attrs: activate(ctx, ty),
+        after: [],
+        beside: [],
+      })
+    | (_, existing) => existing
     };
   let classes = id => Id.Set.mem(dynamic_ids, id) ? ["dynamic"] : [];
   view_segment(~classes, ~extras, ~globals, segment);
@@ -192,6 +305,7 @@ let view_typ_shown =
 
 let view_typ =
     (
+      ~outline=?,
       ~globals: Globals.t,
       ~settings: ExpToSegment.Settings.t,
       ~ctx: option(Language.Ctx.t)=?,
@@ -235,18 +349,56 @@ let view_typ =
             },
           )
         );
-      view_typ_shown(
-        ~globals,
-        ~settings,
-        ~ctx,
-        ~against,
-        ~together,
-        ~beside,
-        ~link,
-        ~left_out,
-        ~part,
-        plain_typ,
-      );
+      let inline = (~ctx=ctx, ~activate=?, ~part, ~together, ~against, ty) =>
+        view_typ_shown(
+          ~activate?,
+          ~globals,
+          ~settings,
+          ~ctx,
+          ~against,
+          ~together,
+          ~beside,
+          ~link,
+          ~left_out,
+          ~part,
+          ty,
+        );
+      switch (outline) {
+      | None => inline(~part, ~against, ~together, plain_typ)
+      | Some(place) =>
+        let body = part(plain_typ);
+        /* The compact bar follows a binding, as before. Definitions
+           open where there is room for rows. */
+        let view_inline = (~activate, (ctx, ty)) => {
+          let activate =
+            switch ((place: TypeOutlineView.place)) {
+            | Bar => None
+            | Context(_)
+            | Probe(_)
+            | Panel(_) => Some(activate)
+            };
+          phys_equal(ty, body)
+            ? inline(~activate?, ~part, ~against, ~together, plain_typ)
+            : inline(
+                ~ctx,
+                ~activate?,
+                ~part=Fn.id,
+                ~against=None,
+                ~together=[ty],
+                ty,
+              );
+        };
+        TypeOutlineView.mk(
+          ~globals,
+          ~settings,
+          ~ctx,
+          ~place,
+          ~original=typ,
+          ~view_inline,
+          ~view_seg=seg => view_segment(~globals, seg),
+          body,
+        );
+      };
     | None =>
       part(plain_typ)
       |> TypToSegment.typ_to_segment_for_view(
@@ -313,6 +465,7 @@ let code_view_settings: Haz3lcore.ExpToSegment.Settings.t = {
 
 let view_linked_typ =
     (
+      ~outline=?,
       ~globals: Globals.t,
       ~settings=code_view_settings,
       ~against=?,
@@ -327,6 +480,19 @@ let view_linked_typ =
      open its context menu, as on the rest of the projector. */
   let link = site => [
     Attr.class_("binding-link"),
+    Attr.tabindex(0),
+    Attr.create("role", "link"),
+    Attr.on_keydown_js_of_ocaml(evt =>
+      switch (Util.Key.mk(KeyDown, evt)) {
+      | { key: D("Enter"), meta: Up, ctrl: Up, alt: Up, shift: Up, _ } =>
+        Js_of_ocaml.Dom.preventDefault(evt);
+        Effect.Many([
+          Effect.Stop_propagation,
+          globals.inject_global(JumpToTileInActiveEditor(site)),
+        ]);
+      | _ => Effect.Ignore
+      }
+    ),
     Attr.on_pointerdown_js_of_ocaml(evt =>
       switch (Pointer.Event.button(evt)) {
       | Right => Effect.Ignore
@@ -346,6 +512,7 @@ let view_linked_typ =
     ),
   ];
   view_typ(
+    ~outline?,
     ~globals,
     ~settings,
     ~against?,

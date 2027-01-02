@@ -486,3 +486,47 @@
 #page .binding-link:hover {
   text-decoration: underline;
 }
+
+/* A complete type uses the ordinary code view. A name whose definition
+   is available opens it in place, with its source link alongside. */
+.definition-name {
+  color: var(--token-typ);
+  cursor: pointer;
+  text-underline-offset: .2em;
+  text-decoration: underline dotted;
+}
+.definition-name:hover, .definition-name[aria-expanded=true] {
+  text-decoration-style: solid;
+}
+.definition-name:focus-visible, .binding-link:focus-visible {
+  outline: 1.5px solid var(--caret-color);
+  outline-offset: 2px;
+}
+.definition-jump::after {
+  content: "↗";
+  font-size: .8em;
+}
+.definition-name:not(:hover):not(:focus-visible) + .definition-jump:not(:hover):not(:focus-visible) {
+  position: absolute;
+  opacity: 0;
+}
+.fold-row > .code, .fold-row > .with-definition {
+  display: inline-block;
+  vertical-align: top;
+}
+/* The opened definition comes last. It is itself a .with-definition when a name
+   in it is opened too. */
+.with-definition > :is(.fold-outline, .with-definition):last-child {
+  border-inline-start: 1px solid var(--border-soft);
+  margin-inline-start: 1ch;
+}
+.context-entry:has(.fold-outline) {
+  max-width: min(72ch, 95vw);
+}
+#cursor-inspector .fold-outline,
+.context-inspector .fold-outline {
+  color: var(--text-default);
+}
+#cursor-inspector .compact-type, #cursor-inspector .fold-outline .fold-head {
+  color: var(--token-typ);
+}

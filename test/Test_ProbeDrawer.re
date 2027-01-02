@@ -253,41 +253,49 @@ let with_keyboard = (f: keyboard => unit): unit => {
   );
 };
 
+let click_fold = (view, key) => {
+  module Js = Js_of_ocaml.Js;
+  let nothing = Js.Unsafe.inject(Js.wrap_callback(() => ()));
+  view
+  |> H.select_first_exn(
+       ~selector=".disclosure[data-fold-head='" ++ key ++ "']",
+     )
+  |> H.trigger(
+       ~event_name="onclick",
+       ~extra_fields=[
+         (
+           "currentTarget",
+           Js.Unsafe.inject(
+             Js.Unsafe.obj([|
+               ("closest", Js.Unsafe.inject(Js.wrap_callback(_ => Js.null))),
+             |]),
+           ),
+         ),
+         ("altKey", Js.Unsafe.inject(Js._false)),
+         ("metaKey", Js.Unsafe.inject(Js._false)),
+         ("shiftKey", Js.Unsafe.inject(Js._false)),
+         ("ctrlKey", Js.Unsafe.inject(Js._false)),
+         ("stopPropagation", nothing),
+         ("preventDefault", nothing),
+       ],
+     );
+};
+
 /* A fold changes the actual drawer and the height reserved for it together. */
 let fold_and_measure = () => {
-  module Js = Js_of_ocaml.Js;
-  let inner = G.module_([Mod.fresh(ModVal("x", G.int(7)))]);
+  let small = probe([G.module_([Mod.fresh(ModVal("x", G.int(7)))])]);
+  let short = plain |> update(small, SetDrawerMode(true));
+  check(
+    int,
+    "complete rows have no disclosure",
+    0,
+    count(drawer(small, short), ".disclosure"),
+  );
+  let inner =
+    G.module_([Mod.fresh(ModVal("x", G.string(String.make(88, 'x'))))]);
   let info = probe([G.module_([Mod.fresh(ModVal("N", inner))])]);
   let model = plain |> update(info, SetDrawerMode(true));
-  let click = key => {
-    let nothing = Js.Unsafe.inject(Js.wrap_callback(() => ()));
-    drawer(info, model)
-    |> H.select_first_exn(
-         ~selector=".disclosure[data-fold-head='" ++ key ++ "']",
-       )
-    |> H.trigger(
-         ~event_name="onclick",
-         ~extra_fields=[
-           (
-             "currentTarget",
-             Js.Unsafe.inject(
-               Js.Unsafe.obj([|
-                 (
-                   "closest",
-                   Js.Unsafe.inject(Js.wrap_callback(_ => Js.null)),
-                 ),
-               |]),
-             ),
-           ),
-           ("altKey", Js.Unsafe.inject(Js._false)),
-           ("metaKey", Js.Unsafe.inject(Js._false)),
-           ("shiftKey", Js.Unsafe.inject(Js._false)),
-           ("ctrlKey", Js.Unsafe.inject(Js._false)),
-           ("stopPropagation", nothing),
-           ("preventDefault", nothing),
-         ],
-       );
-  };
+  let click = key => click_fold(drawer(info, model), key);
   let height = expected => {
     check(int, "rows reserved", expected, drawer_rows(info, model));
     check(
@@ -297,19 +305,22 @@ let fold_and_measure = () => {
       count(drawer(info, model), ".fold-row"),
     );
   };
+  height(5);
+  click("0");
+  height(3);
+  click("");
   height(1);
   click("");
   height(3);
   click("0");
   height(5);
-  click("0");
-  height(3);
 };
 
 /* Folding a non-table text sample in a Many-mode rich drawer persists. */
 let fold_beside_table_in_many_mode = () => {
   module Js = Js_of_ocaml.Js;
-  let inner = G.module_([Mod.fresh(ModVal("x", G.int(7)))]);
+  let inner =
+    G.module_([Mod.fresh(ModVal("x", G.string(String.make(88, 'x'))))]);
   let m = G.module_([Mod.fresh(ModVal("N", inner))]);
   let info = probe([table(1), m]);
   let model = model_of("table");
@@ -345,29 +356,24 @@ let fold_beside_table_in_many_mode = () => {
              ],
            );
       };
-      check(int, "initial rows", 2, drawer_rows(info, model));
-      check(
-        int,
-        "initial fold rows",
-        1,
-        count(drawer(info, model), ".fold-row"),
-      );
-      click("");
-      check(int, "expanded root reserved", 3, drawer_rows(info, model));
-      check(
-        int,
-        "expanded root drawn",
-        3,
-        count(drawer(info, model), ".fold-row"),
-      );
+      let height = (name, ~reserved, ~drawn) => {
+        check(int, name ++ " reserved", reserved, drawer_rows(info, model));
+        check(
+          int,
+          name ++ " drawn",
+          drawn,
+          count(drawer(info, model), ".fold-row"),
+        );
+      };
+      height("all open", ~reserved=5, ~drawn=5);
       click("0");
-      check(int, "expanded nested reserved", 5, drawer_rows(info, model));
-      check(
-        int,
-        "expanded nested drawn",
-        5,
-        count(drawer(info, model), ".fold-row"),
-      );
+      height("nested folded", ~reserved=3, ~drawn=3);
+      click("");
+      height("root folded", ~reserved=2, ~drawn=1);
+      click("");
+      height("root open again", ~reserved=3, ~drawn=3);
+      click("0");
+      height("nested open again", ~reserved=5, ~drawn=5);
     },
   );
 };
@@ -448,7 +454,7 @@ let outline_keyboard_pagination_and_refocus = () => {
   check(
     option(string),
     "initial more aria-label",
-    Some("Show more, 13 remaining"),
+    Some("13 more members"),
     attribute(more_node(), "aria-label"),
   );
   /* Pointerdown stops propagation for bare primary button and ignores Shift. */
@@ -530,7 +536,7 @@ let outline_keyboard_pagination_and_refocus = () => {
     check(
       option(string),
       "second page aria-label",
-      Some("Show more, 1 remaining"),
+      Some("1 more member"),
       attribute(more_node(), "aria-label"),
     );
     /* Space opens the final page; .more disappears so refocus returns to .disclosure. */
@@ -580,7 +586,7 @@ let outline_pretty_leaf_in_drawer = () => {
   check(
     option(string),
     "empty-label fold head aria-label",
-    Some("Fold this entry"),
+    Some("Collapse this entry"),
     attribute(head, "aria-label"),
   );
   let nothing = Js.Unsafe.inject(Js.wrap_callback(() => ()));

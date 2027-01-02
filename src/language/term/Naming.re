@@ -311,6 +311,107 @@ type declared = {
   id: Id.t,
 };
 
+/* A variable that is no alias is its own definition, and what nothing binds
+   has none. */
+let definition_of = (ctx, name: Typ.t): option(Typ.t) =>
+  switch (Typ.var_of(name)) {
+  | Some(x) =>
+    switch (Ctx.lookup_tvar(ctx, x)) {
+    /* An internal placeholder, e.g. a binder the typfun still
+       leaves blank, supplies no definition to write in its place. */
+    | Some(Singleton({ term: Unknown(Internal), _ })) => None
+    | Some(Singleton(ty)) => Some(ty)
+    | Some(Abstract | Called(_))
+    | None => None
+    }
+  | None =>
+    Option.first_some(
+      Typ.member_definition(ctx, name),
+      Some(Typ.head(ctx, name))
+      |> Option.filter(~f=ty =>
+           !Typ.is_unknown(ty) && !Typ.fast_equal(ty, name)
+         ),
+    )
+  };
+/* That, at the arguments the name is applied to. */
+let apply_definition = (definition, args) =>
+  Typ.is_unknown(definition)
+    ? definition
+    : List.fold(args, ~init=definition, ~f=(fn, arg) =>
+        Typ.beta(fn, arg)
+        |> Option.value(~default=TypParamAp(fn, arg) |> Typ.temp)
+      )
+      |> Typ.apply_written_abs;
+
+let defined_as = (ctx, { name, args }: IdTagged.IdTag.called) =>
+  Option.map(definition_of(ctx, name), ~f=ty => apply_definition(ty, args));
+
+/* When a recursive declaration is displayed at its name, the binder
+   already lives there. Only that declaration may omit it. */
+let alias_body = (~id, ~name, ty) =>
+  switch (Typ.term_of(ty)) {
+  | Rec(binder, body)
+      when
+        Id.equal(TPat.rep_id(binder), id)
+        && Option.equal(
+             TyVar.equal,
+             TPat.tyvar_of_utpat(binder),
+             Some(name),
+           ) => body
+  /* Only a matching recursive binder is unwrapped; every other type is
+     already its own body. */
+  | _ => ty
+  };
+
+/* On a type taken from a declaration the syntax of the use may be
+   gone. The binder itself still identifies that declaration. The normal
+   checks for scope and equality below apply to this name too. */
+let recursive_name = (ctx, ty) =>
+  /* As in Typ.names_of, Disagree means there is no single name.
+     Preserve any names the checker supplied before trying the binder. */
+  switch (IdTagged.names(ty), Typ.term_of(ty)) {
+  | (Names([]), Rec(binder, _)) =>
+    Option.bind(TPat.tyvar_of_utpat(binder), ~f=name =>
+      switch (Ctx.lookup_tvar_entry(ctx, name)) {
+      | Some({ kind: Singleton(_), id, _ })
+          when Id.equal(id, TPat.rep_id(binder)) =>
+        Some({
+          IdTagged.IdTag.name: Typ.temp(Var(name)),
+          args: [],
+        })
+      | Some({ kind: Singleton(_) | Abstract | Called(_), _ })
+      | None => None
+      }
+    )
+  /* Only an unnamed Rec carries a declaration binder to recover; any other
+     form or already-named type has no binder name to supply here. */
+  | (Disagree(_) | Names([_, ..._]), _)
+  | (Names([]), _) => None
+  };
+
+/* Stop at an abstract member. A recursive name in the body is still a
+   name, available to open again by a separate action. */
+let definition = (ctx, ty) =>
+  Option.bind(
+    written_name(ty),
+    ~f=by => {
+      let body =
+        switch (Typ.var_of(by.name)) {
+        | Some(x) =>
+          Option.bind(Ctx.lookup_tvar_entry(ctx, x), ~f=entry =>
+            Option.map(
+              definition_of(ctx, by.name),
+              ~f=alias_body(~id=entry.id, ~name=x),
+            )
+          )
+        | None => Typ.member_definition(ctx, by.name)
+        };
+      Option.map(body, ~f=definition =>
+        lazy(apply_definition(definition, by.args))
+      );
+    },
+  );
+
 /* [definitions]: those of [definitions_in], for the whole of the type shown.
    [written_out]: the names around this that cannot be read, and that are defined by
    themselves. Such a one is written out once. */
@@ -420,40 +521,7 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
       };
     List.find_map(names, ~f=c => try_name(name_in_scope(c)));
   };
-  /* A variable that is no alias is its own definition, and what nothing binds
-     has none. */
-  let definition_of = (name: Typ.t): option(Typ.t) =>
-    switch (Typ.var_of(name)) {
-    | Some(x) =>
-      switch (Ctx.lookup_tvar(ctx, x)) {
-      /* An internal placeholder, e.g. a binder the typfun still
-         leaves blank, supplies no definition to write in its place. */
-      | Some(Singleton({ term: Unknown(Internal), _ })) => None
-      | Some(Singleton(ty)) => Some(ty)
-      | Some(Abstract | Called(_))
-      | None => None
-      }
-    | None =>
-      Option.first_some(
-        Typ.member_definition(ctx, name),
-        Some(Typ.head(ctx, name))
-        |> Option.filter(~f=ty =>
-             !Typ.is_unknown(ty) && !Typ.fast_equal(ty, name)
-           ),
-      )
-    };
-  /* That, at the arguments the name is applied to. */
-  let defined_as = ({ name, args }: IdTagged.IdTag.called): option(Typ.t) =>
-    definition_of(name)
-    |> Option.map(~f=definition =>
-         Typ.is_unknown(definition)
-           ? definition
-           : List.fold(args, ~init=definition, ~f=(fn, arg) =>
-               Typ.beta(fn, arg)
-               |> Option.value(~default=TypParamAp(fn, arg) |> Typ.temp)
-             )
-             |> Typ.apply_written_abs
-       );
+  let defined_as = defined_as(ctx);
   let otherwise = (~itself, ~otherwise) =>
     choose_name(
       ~by_name,
@@ -563,7 +631,11 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
     }
   | Some(itself) =>
     otherwise(~itself=[itself], ~otherwise=() => defined(itself))
-  | None => otherwise(~itself=[], ~otherwise=structure)
+  | None =>
+    otherwise(
+      ~itself=Option.to_list(recursive_name(ctx, ty)),
+      ~otherwise=structure,
+    )
   };
 }
 /* A member is a name like any other while its signature is gone through: a
@@ -724,6 +796,47 @@ let called_here = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
     });
   called(~definitions, new_scope(ctx), ty);
 };
+
+/* A signature already named for display, with its sibling references
+   opened by Typ.members_as_written. A manifest declaration supplies the
+   definition that subsequent rows can open. An abstract member keeps the
+   name it is already shown by, so that later rows still mean it. Values
+   bind exactly as they do when the type is read. */
+let in_signature = (ctx, items, ~f) =>
+  List.folding_map(
+    items,
+    ~init=ctx,
+    ~f=(ctx, item: Sig.t) => {
+      let next =
+        switch (item.term) {
+        | SigType(tp, Some(definition)) =>
+          switch (TPat.alias_head(tp)) {
+          | Some((name, head, _)) =>
+            Typ.bind_named(ctx, ~name, head, Singleton(definition))
+          | None => ctx
+          }
+        | SigType(tp, None) =>
+          switch (TPat.alias_head(tp)) {
+          | Some((name, head, params)) =>
+            Typ.bind_named(
+              ctx,
+              ~name,
+              ~typ_kind=Sig.hidden_kind(params),
+              head,
+              Abstract,
+            )
+          | None => ctx
+          }
+        | SigLet(_)
+        | SigModule(_)
+        | SigHole(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => Typ.bind_sig_item(ctx, item)
+        };
+      (next, f(ctx, item));
+    },
+  );
 
 /* ctx for showing the definition of the alias [name] in it, which is not to be
    shown as that alias, and where the name can still mean the type itself. */

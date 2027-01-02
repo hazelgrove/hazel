@@ -4,6 +4,7 @@ let comparison_stopped: string;
 let is_stopped: (Language.Ctx.t, list(Language.Typ.t)) => bool;
 let want_path: string;
 let constructor_path: string;
+let definition_context: (Language.Ctx.t, Language.Mark.t) => Language.Ctx.t;
 type part = Language.Message.part;
 /* [what] names the sort of member, e.g. "type member". */
 let member_not_found_parts:

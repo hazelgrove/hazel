@@ -4,40 +4,70 @@ type choice =
   | Show(int);
 type folds;
 let no_folds: folds;
+/* True only after the user has opened the root. */
+let root_open: folds => bool;
 let change: (folds, string, choice) => folds;
-let count_note: int => string;
+let count_note: (int, string) => string;
 let row_count: Segment.t => int;
 
 /* [inline] can decline before printing if the one-line budget runs out.
    [child] supplies the prefix and subtree of a visible entry. */
-type node;
-let leaf: (~inline: int => option(string), int => Segment.t) => node;
-let group:
+type node('source);
+/* The caller can attach the original item for its ordinary, linked
+   one-line view. A truncated row never carries that item. */
+let from: ('source, node('source)) => node('source);
+let leaf:
+  (~inline: int => option(string), int => Segment.t) => node('source);
+/* [brief] stands for a folded group too wide for one line, by default an
+   ellipsis between the delimiters.
+   In a signature, an entry can introduce a name for the rest of
+   this page. The adapter gets precisely the prefix being drawn. */
+let group_by:
   (
+    ~reference: string=?,
+    ~noun: string=?,
     ~inline: int => option(string),
     ~opener: string,
     ~closer: string,
     ~separator: string,
-    ~child: 'a => (string, node),
+    ~brief: string=?,
+    ~children: list('a) => list((string, node('source))),
     list('a)
   ) =>
-  node;
+  node('source);
 
-type body =
-  | Text(string)
+let group:
+  (
+    ~reference: string=?,
+    ~noun: string=?,
+    ~inline: int => option(string),
+    ~opener: string,
+    ~closer: string,
+    ~separator: string,
+    ~brief: string=?,
+    ~child: 'a => (string, node('source)),
+    list('a)
+  ) =>
+  node('source);
+
+type body('source) =
+  | Text(string, option('source))
   | Summary(string, string)
   | Pretty(string, Segment.t, int)
-  | More(string, int, int);
-type out =
-  | Row(string, body, string)
-  | Block(block)
-and block = {
+  | More(string, int, int, string);
+type out('source) =
+  | Row(string, body('source), string)
+  | Block(block('source))
+and block('source) = {
   key: string,
   label: string,
   opener: string,
-  kids: list(out),
+  kids: list(out('source)),
   closer: string,
   suffix: string,
 };
-let rows: out => int;
-let layout: (~width: int, ~rows: int, ~folds: folds, node) => out;
+/* The text of the row that ends a block, if it has one. */
+let closing_row: block('source) => option(string);
+let rows: out('source) => int;
+let layout:
+  (~width: int, ~rows: int, ~folds: folds, node('source)) => out('source);

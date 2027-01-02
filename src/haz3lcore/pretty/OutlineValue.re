@@ -71,8 +71,8 @@ let rec make =
   let inline = limit =>
     Abbreviate.whole_value(~show_implicit_quantifiers, ~limit, e)
     |> Option.bind(~f=e => one_line(limit, Exp(e)));
-  let entries = (~opener, ~closer, ~separator, ~child, xs) =>
-    group(~inline, ~opener, ~closer, ~separator, ~child, xs);
+  let entries = (~noun=?, ~opener, ~closer, ~separator, ~child, xs) =>
+    group(~noun?, ~inline, ~opener, ~closer, ~separator, ~child, xs);
   let one = e => ("", value(e));
   let entry = (it: TupleEntry.t(Exp.t)) =>
     switch (it) {
@@ -150,6 +150,7 @@ let rec make =
       ~opener="{",
       ~closer="}",
       ~separator=";",
+      ~noun="member",
       ~child=module_item,
       items,
     )

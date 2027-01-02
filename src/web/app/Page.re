@@ -1116,6 +1116,7 @@ module View = {
       get_log_count: _ =>
         failwith("get_log_count is deprecated, use Log.get_count_sync"),
     };
+    TypeOutlineView.in_editor(Editors.Model.editor_key(editors));
     let bottom_bar = CursorInspector.view(~globals, cursor);
     let tutorial_reference = Model.tutorial_reference_of(editors);
     let sidebar =

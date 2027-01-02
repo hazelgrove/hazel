@@ -34,10 +34,24 @@ let typ_of = (entry: Language.Ctx.entry): option(CodeViewable.own_typ) =>
 /* [ctx]: the context that the panel shows, which [entry] is in. [beside]: the
    names in all its rows. */
 let context_entry_view =
-    (~globals, ~ctx: Language.Ctx.t, ~beside, entry: Language.Ctx.entry)
+    (
+      ~globals,
+      ~width,
+      ~ctx: Language.Ctx.t,
+      ~beside,
+      entry: Language.Ctx.entry,
+    )
     : Node.t => {
+  let id = Language.Ctx.get_id(entry);
+  let outline: TypeOutlineView.place =
+    switch ((width: option(int))) {
+    | None => Context(id)
+    | Some(columns) =>
+      Panel("context:" ++ Language.Id.to_string(id), columns, 5)
+    };
   let view_type = (~ctx=ctx, ~of_constructor=false, ty) =>
     CodeViewable.view_typ(
+      ~outline,
       ~globals,
       ~settings=CodeViewable.code_view_settings,
       ~ctx,
@@ -73,19 +87,7 @@ let context_entry_view =
         Kind.view(~globals, ~ctx, ~typ_kind, kind),
       ]
     | Singleton(ty) =>
-      let unwrapped =
-        switch (Language.Typ.term_of(ty)) {
-        | Rec(binder, body)
-            when
-              Option.equal(
-                Language.TyVar.equal,
-                Language.TPat.tyvar_of_utpat(binder),
-                Some(tvar),
-              )
-              && Language.Id.equal(Language.TPat.rep_id(binder), id) => body
-        /* Not this alias's own `rec` wrapper: show the type as it is. */
-        | _ => ty
-        };
+      let unwrapped = Language.Naming.alias_body(~id, ~name=tvar, ty);
       switch (Language.Typ.term_of(unwrapped)) {
       | TypAbs(binder, body) => [
           div_name([
@@ -174,7 +176,7 @@ let context_entry_view =
   };
 };
 
-let ctx_sorts_view = (~globals, ctx: Language.Ctx.t): list(Node.t) => {
+let ctx_sorts_view = (~width=?, ~globals, ctx: Language.Ctx.t): list(Node.t) => {
   let entries =
     (
       ctx
@@ -189,11 +191,11 @@ let ctx_sorts_view = (~globals, ctx: Language.Ctx.t): list(Node.t) => {
       ctx,
       List.filter_map(entries, ~f=typ_of),
     );
-  List.map(entries, ~f=context_entry_view(~globals, ~ctx, ~beside));
+  List.map(entries, ~f=context_entry_view(~width, ~globals, ~ctx, ~beside));
 };
 
-let ctx_view = (~globals, ctx: Language.Ctx.t): Node.t =>
-  div_c("context-inspector", ctx_sorts_view(~globals, ctx));
+let ctx_view = (~width=?, ~globals, ctx: Language.Ctx.t): Node.t =>
+  div_c("context-inspector", ctx_sorts_view(~width?, ~globals, ctx));
 
 let view = (~globals: Globals.t, ci: option(Language.Statics.Info.t)): Node.t => {
   let clss =

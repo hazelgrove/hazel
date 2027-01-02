@@ -58,3 +58,7 @@ let shown_with_diff_ids:
 /* Whether preparing [typ] gives every node the ids printing it consumes, so
    the printer never mints one. Preparing guarantees this. */
 let ids_sufficient: (~settings: ExpToSegment.Settings.t, Typ.t) => bool;
+
+/* A part of an outline, already named in the scope of the whole. */
+let named_to_segment:
+  (~settings: ExpToSegment.Settings.t, Typ.t) => Base.segment;

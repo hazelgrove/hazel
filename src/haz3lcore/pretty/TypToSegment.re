@@ -161,3 +161,6 @@ let typ_to_segment_shown = (~settings, ~show, typ) => {
     shown_with_diff_ids(~against=None, ~settings, ~show, typ);
   (segment, shown);
 };
+
+let named_to_segment = (~settings, ty) =>
+  prepare(~settings, ty) |> to_segment;

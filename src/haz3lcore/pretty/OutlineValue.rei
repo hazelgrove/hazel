@@ -5,4 +5,4 @@ let make:
     ~show_implicit_quantifiers: bool,
     Language.Exp.t
   ) =>
-  ValueOutline.node;
+  ValueOutline.node(unit);
