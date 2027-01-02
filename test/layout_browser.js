@@ -165,35 +165,40 @@ async function harness(browser, url, check, counts = {}, scrolls = {}) {
     permissions: ["clipboard-read", "clipboard-write"],
     viewport: {width: 820, height: 400},
   });
-  const page = await context.newPage();
-  page.setDefaultTimeout(15000);
-  const errors = [];
-  page.on("pageerror", e => errors.push(e.message));
-  page.on("console", msg => {
-    if (msg.type() === "error" && msg.text().includes("AfterLayout")) errors.push(msg.text());
-  });
-  await page.addInitScript(audit);
-  await page.goto(url);
-  const session = await context.newCDPSession(page);
-  await session.send("Performance.enable");
-  const total = async () => (await session.send("Performance.getMetrics")).metrics
-    .find(m => m.name === "LayoutCount").value;
-  async function key(group, name, evaluates = false) {
-    const done = evaluates && await page.evaluate(() => layout.acknowledged);
-    const before = await total();
-    await page.keyboard.press(name);
-    if (evaluates) {
-      // The first message can be the liveness ping. Wait until this cell
-      // has applied the result, then include the layouts of its rendering.
-      await page.waitForFunction(n => layout.acknowledged > n &&
-        document.querySelector(".code-editor.selected")?.closest(".cell")
-          ?.querySelector(".cell-result .result.ok"), done);
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    const errors = [];
+    page.on("pageerror", e => errors.push(e.message));
+    page.on("console", msg => {
+      if (msg.type() === "error" && msg.text().includes("AfterLayout")) errors.push(msg.text());
+    });
+    await page.addInitScript(audit);
+    await page.goto(url);
+    const session = await context.newCDPSession(page);
+    await session.send("Performance.enable");
+    const total = async () => (await session.send("Performance.getMetrics")).metrics
+      .find(m => m.name === "LayoutCount").value;
+    async function key(group, name, evaluates = false) {
+      const done = evaluates && await page.evaluate(() => layout.acknowledged);
+      const before = await total();
+      await page.keyboard.press(name);
+      if (evaluates) {
+        // The first message can be the liveness ping. Wait until this cell
+        // has applied the result, then include the layouts of its rendering.
+        await page.waitForFunction(n => layout.acknowledged > n &&
+          document.querySelector(".code-editor.selected")?.closest(".cell")
+            ?.querySelector(".cell-result .result.ok"), done);
+      }
+      await settle(page);
+      (counts[group] ??= []).push(await total() - before);
+      return position(page);
     }
-    await settle(page);
-    (counts[group] ??= []).push(await total() - before);
-    return position(page);
+    return {context, page, key, counts, check, errors, scrolls};
+  } catch (e) {
+    await context.close();
+    throw e;
   }
-  return {context, page, key, counts, check, errors, scrolls};
 }
 
 // Exercise the pointer click counter as well as the selection actions.
@@ -977,36 +982,39 @@ async function run(url, check, names = []) {
     const prefix = check ? "" : "dev/";
     for (const part of selected) {
       if (!check && part.checkOnly) continue;
-      const h = await harness(browser, url, check, counts, scrolls);
+      let h = null;
       let partError = null;
       try {
+        h = await harness(browser, url, check, counts, scrolls);
         await part.run(h);
       } catch (e) {
         partError = e;
       }
-      if (h.errors.length) {
-        errors.push(...h.errors.map(err => part.name + ": " + err));
-      }
-      try {
-        const partStats = await h.page.evaluate(() => {
-          const {calls, owner, displays, bar, outside, duplicate} = layout;
-          const passes = calls.filter(a => a[1] === owner).map(a => a[0]);
-          return {passes: passes.length, frames: new Set(passes).size,
-            displays, bar, outside, duplicate};
-        });
-        for (const k of Object.keys(stats)) stats[k] += partStats[k];
-        if (!partError) {
-          assert.deepEqual(h.errors, [], "page errors");
-          if (check) {
-            assert.equal(partStats.frames, partStats.passes, "one page pass per frame");
-            assert.equal(partStats.outside, 0, "measure displays and bar only after layout");
-            assert.equal(partStats.duplicate, 0, "one read per display and bar per frame");
-          }
+      if (h) {
+        if (h.errors.length) {
+          errors.push(...h.errors.map(err => part.name + ": " + err));
         }
-      } catch (e) {
-        if (!partError) partError = e;
-      } finally {
-        await h.context.close();
+        try {
+          const partStats = await h.page.evaluate(() => {
+            const {calls, owner, displays, bar, outside, duplicate} = layout;
+            const passes = calls.filter(a => a[1] === owner).map(a => a[0]);
+            return {passes: passes.length, frames: new Set(passes).size,
+              displays, bar, outside, duplicate};
+          });
+          for (const k of Object.keys(stats)) stats[k] += partStats[k];
+          if (!partError) {
+            assert.deepEqual(h.errors, [], "page errors");
+            if (check) {
+              assert.equal(partStats.frames, partStats.passes, "one page pass per frame");
+              assert.equal(partStats.outside, 0, "measure displays and bar only after layout");
+              assert.equal(partStats.duplicate, 0, "one read per display and bar per frame");
+            }
+          }
+        } catch (e) {
+          if (!partError) partError = e;
+        } finally {
+          await h.context.close();
+        }
       }
       if (partError) {
         const message = partError.message || String(partError);
