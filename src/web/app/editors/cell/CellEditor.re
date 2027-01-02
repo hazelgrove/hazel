@@ -33,6 +33,31 @@ module Model = {
     result: model.result |> EvalResult.Model.persist,
   };
 
+  /* Worker updates rebuild the cell and its probe state. Check the inputs
+     to persistence before printing the whole program again. The source
+     subtrees are shared when only evaluation changed. */
+  let same_persistence_inputs = (a: t, b: t) => {
+    let left = a.editor.editor;
+    let right = b.editor.editor;
+    let z = left.state.zipper;
+    let other = right.state.zipper;
+    phys_equal(a, b)
+    || Sort.equal(left.root, right.root)
+    && phys_equal(z.relatives, other.relatives)
+    && phys_equal(z.selection, other.selection)
+    && Zipper.equal_caret(z.caret, other.caret)
+    && Zipper.Refractor.equal(z.refractors, other.refractors)
+    && phys_equal(a.result.theorems.thm_map, b.result.theorems.thm_map)
+    && (
+      switch (a.result.display, b.result.display) {
+      | (Evaluation(_), Evaluation(_)) => true
+      | (Stepper(l), Stepper(r)) => phys_equal(l.root, r.root)
+      | (Stepper(_), Evaluation(_))
+      | (Evaluation(_), Stepper(_)) => false
+      }
+    );
+  };
+
   let unpersist = (~settings as _=?, { editor, result }: persistent): t => {
     editor: CodeEditable.Model.unpersist(editor),
     result: EvalResult.Model.unpersist(result),

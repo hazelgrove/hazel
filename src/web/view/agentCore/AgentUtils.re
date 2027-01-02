@@ -79,39 +79,6 @@ let test_results_for_context =
   };
 };
 
-/** Exact context snapshot string the API uses ([[Message.Utils.context_snapshot_body_for_llm]]),
-    from the live scratchpad and chat agent view / workbench — same as [[mk_context_message]]
-    when built from the same inputs (e.g. after [[Update.update_context]] on send). */
-let llm_context_snapshot_text =
-    (
-      ~session_mode: AgentGlobals.Model.session_mode,
-      ~cell_result: EvalResult.Model.t,
-      cws: CodeWithStatics.Model.t,
-      chat: Chat.Model.t,
-    )
-    : string => {
-  let agent_editor_view_string =
-    CompositionView.Public.print(
-      ~probe_map=cws.dynamics,
-      cws.editor,
-      chat.agent_view,
-    );
-  let static_errors_info_string =
-    ErrorPrint.all(CompositionGo.Public.mk_statics(cws.editor.state.zipper))
-    |> String.concat(~sep="\n");
-  let test_results_info_string =
-    test_results_for_context(EvalResult.Model.test_results(cell_result));
-  Message.Utils.context_snapshot_body_for_llm(
-    ~session_mode,
-    agent_editor_view_string,
-    static_errors_info_string,
-    test_results_info_string,
-    AgentWorkbench.Utils.MainUtils.active_task_to_pretty_string(
-      chat.agent_workbench,
-    ),
-  );
-};
-
 /* (zipper, statics, dynamics, agent view) -> (printed program, error list) */
 let context_memo:
   ref(
@@ -128,6 +95,68 @@ let context_memo:
   ) =
   ref(None);
 
+/* Settings slides are checked against an expected type. Copy, compaction
+   and normal sends must all use the editor's diagnostics. */
+let program_context =
+    (editor: CodeWithStatics.Model.t, view: AgentContext.Model.t) => {
+  /* the printed program and its error list depend only on the zipper, the
+     statics, probe values and the agent's collapse state: the same (physically
+     identical) inputs give the same strings, and a reply's tools followed
+     by its send ask several times for one program */
+  let zipper = editor.editor.state.zipper;
+  let info_map = CachedStatics.up_to_date(zipper, editor.statics).info_map;
+  switch (context_memo^) {
+  | Some((z, info, dyn, previous_view, printed, errs))
+      when
+        phys_equal(z, zipper)
+        && phys_equal(info, info_map)
+        && phys_equal(dyn, editor.dynamics)
+        && previous_view == view => (
+      printed,
+      errs,
+    )
+  | Some(_)
+  | None =>
+    let printed =
+      CompositionView.Public.print(
+        ~probe_map=editor.dynamics,
+        ~info_map,
+        editor.editor,
+        view,
+      );
+    let errs = ErrorPrint.all(info_map) |> String.concat(~sep="\n");
+    context_memo :=
+      Some((zipper, info_map, editor.dynamics, view, printed, errs));
+    (printed, errs);
+  };
+};
+
+/** Exact context snapshot string the API uses ([[Message.Utils.context_snapshot_body_for_llm]]),
+    from the live scratchpad and chat agent view / workbench — same as [[mk_context_message]]
+    when built from the same inputs (e.g. after [[Update.update_context]] on send). */
+let llm_context_snapshot_text =
+    (
+      ~session_mode: AgentGlobals.Model.session_mode,
+      ~cell_result: EvalResult.Model.t,
+      cws: CodeWithStatics.Model.t,
+      chat: Chat.Model.t,
+    )
+    : string => {
+  let (agent_editor_view_string, static_errors_info_string) =
+    program_context(cws, chat.agent_view);
+  let test_results_info_string =
+    test_results_for_context(EvalResult.Model.test_results(cell_result));
+  Message.Utils.context_snapshot_body_for_llm(
+    ~session_mode,
+    agent_editor_view_string,
+    static_errors_info_string,
+    test_results_info_string,
+    AgentWorkbench.Utils.MainUtils.active_task_to_pretty_string(
+      chat.agent_workbench,
+    ),
+  );
+};
+
 let update_context =
     (
       ~session_mode: AgentGlobals.Model.session_mode,
@@ -138,43 +167,8 @@ let update_context =
     )
     : Model.t => {
   let curr_chat = ChatSystem.Utils.find_chat(chat_id, model.chat_system);
-  /* the printed program and its error list depend only on the zipper, the
-     statics, probe values and the agent's collapse state: the same (physically
-     identical) inputs give the same strings, and a reply's tools followed
-     by its send ask several times for one program */
   let (agent_editor_view_string, static_errors_info_string) =
-    switch (context_memo^) {
-    | Some((z, info, dyn, view, printed, errs))
-        when
-          phys_equal(z, editor.editor.state.zipper)
-          && phys_equal(info, editor.statics.info_map)
-          && phys_equal(dyn, editor.dynamics)
-          && view == curr_chat.agent_view => (
-        printed,
-        errs,
-      )
-    | _ =>
-      /* the statics the editor already computed for this program */
-      let info_map = editor.statics.info_map;
-      let printed =
-        CompositionView.Public.print(
-          ~probe_map=editor.dynamics,
-          ~info_map,
-          editor.editor,
-          curr_chat.agent_view,
-        );
-      let errs = ErrorPrint.all(info_map) |> String.concat(~sep="\n");
-      context_memo :=
-        Some((
-          editor.editor.state.zipper,
-          editor.statics.info_map,
-          editor.dynamics,
-          curr_chat.agent_view,
-          printed,
-          errs,
-        ));
-      (printed, errs);
-    };
+    program_context(editor, curr_chat.agent_view);
   let test_results_info_string = test_results_for_context(test_results);
   let chat_system =
     ChatSystem.Update.update(

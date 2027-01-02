@@ -969,6 +969,49 @@ let missing_chat = () => {
   );
 };
 
+let settings_context = () => {
+  open Web;
+  /* An Int checks on its own, but the Shortcuts slide requires a tuple. */
+  let segment =
+    Parser.to_zipper(~root=Exp, "1 + 2") |> Option.value_exn |> Zipper.zip;
+  let m =
+    update(
+      AgentAction(Shortcuts, LoadSegmentIntoEditor(segment)),
+      config_model(),
+    );
+  let { editor, agent }: CM.Model.slide = CM.Model.get_slide(Shortcuts, m);
+  let id = agent.chat_system.current;
+  let session_mode = Settings.Model.init.agent_globals.session_mode;
+  let sent =
+    Agent.Utils.update_context(
+      ~session_mode,
+      ~test_results=?EvalResult.Model.test_results(editor.result),
+      agent,
+      editor.editor,
+      id,
+    );
+  let chat = ChatSystem.Utils.find_chat(id, sent.chat_system);
+  let context = Option.value_exn(chat.context).content;
+  let errors = ErrorPrint.all(editor.editor.statics.info_map);
+  check(
+    bool,
+    "send includes the settings error",
+    true,
+    String.is_substring(context, ~substring=List.hd_exn(errors)),
+  );
+  check(
+    string,
+    "copy and compaction match the send",
+    context,
+    Agent.Utils.llm_context_snapshot_text(
+      ~session_mode,
+      ~cell_result=editor.result,
+      editor.editor,
+      chat,
+    ),
+  );
+};
+
 /* An answer can come after an undo, or after the next edit. What it says is
    then of another text than the slide has. */
 let an_old_answer_is_not_applied = () => {
@@ -1012,6 +1055,7 @@ let tests = [
   (
     "ConfigurationMode.agent",
     [
+      test_case("settings context", `Quick, settings_context),
       test_case("replay with a missing chat", `Quick, missing_chat),
       test_case("reply after mode change", `Quick, reply_after_mode_change),
       test_case("restore hidden Colors", `Quick, restore_hidden_colors),

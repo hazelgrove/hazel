@@ -474,6 +474,49 @@ let background_stream = () => {
   check(bool, "same serialized editor", true, phys_equal(before, stored()));
 };
 
+let worker_saves = () => {
+  let prefix = "scratch-worker";
+  let model = scratch_model();
+  let first = List.hd_exn(model.scratchpads);
+  let away = update(SwitchSlide(1), model);
+  SM.Persist.save_left(prefix, ~from=model, away);
+  let segment =
+    Haz3lcore.Parser.to_zipper(~root=Exp, "test true end")
+    |> Option.value_exn
+    |> Haz3lcore.Zipper.zip;
+  let m = ref(away);
+  let rec send = action => {
+    let before = m^;
+    m :=
+      SM.Update.update(
+        ~schedule_action=send,
+        ~is_documentation=false,
+        ~settings={
+          ...Web.Settings.Model.init,
+          core: Language.CoreSettings.on,
+        },
+        action,
+        before,
+      ).
+        model;
+    SM.Persist.save_left(prefix, ~from=before, m^);
+  };
+  let stored = () =>
+    Web.HazelDB.kv_get(SM.Persist.slide_key(prefix, first.name))
+    |> Option.value_exn;
+  let blank = stored();
+  send(AgentAction(first.id, LoadSegmentIntoEditor(segment)));
+  let edited = stored();
+  check(bool, "saved the edit", false, String.equal(blank, edited));
+  finish_worker();
+  check(
+    bool,
+    "worker callbacks kept the stored editor",
+    true,
+    phys_equal(edited, stored()),
+  );
+};
+
 let tests = (
   "ScratchMode.agent",
   [
@@ -486,6 +529,11 @@ let tests = (
       "background stream leaves stored editor alone",
       `Quick,
       TestStore.with_clean_store(background_stream),
+    ),
+    test_case(
+      "worker results leave stored editor alone",
+      `Quick,
+      TestStore.with_clean_store(worker_saves),
     ),
     test_case("hidden test results", `Quick, hidden_results(~undo=false)),
     test_case(
