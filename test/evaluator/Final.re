@@ -433,7 +433,7 @@ let cast = (~require_mark, e, v: Exp.t, t, reason) => {
   | (Asc(_, first), _)
       when !Typ.has_hole_item(first) && composes(v, first, t) =>
     steps()
-  | (If(_) | Match(_) | Let(_), _) => steps()
+  | (Match(_) | Let(_), _) => steps()
   | (_, Prod(ts)) =>
     switch (
       FinalPattern.product(~lifts=lifts(v), ts, FinalPattern.entries(v), v)
