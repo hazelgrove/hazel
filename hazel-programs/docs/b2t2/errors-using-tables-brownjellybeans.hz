@@ -24,7 +24,7 @@ let jellyAnon : [JellyAnon] = (
     (false, true, false, false, false, true, true, false, true, false)
   ]
 ) in
-# Version that uses string params for the column names gives no static errors #
+# Version that uses string params for the column names gives no static errors 
 let get_value =
   fun (r, c : String) ->
     (to_lvs(r) |> find_opt(_, fun label= l, value= v -> l == c))
@@ -49,7 +49,7 @@ let correct =
       nrows(tfilter(t, keep)) in
   count_participants(jellyAnon, "brown") in
 ?;
-# Version that uses higher order functions to get static errors #
+# Version that uses higher order functions to get static errors 
 let nrows = length in
 let tfilter = filter in
 let incorrect =

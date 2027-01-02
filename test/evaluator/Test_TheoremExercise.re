@@ -7,7 +7,7 @@ let term = z => Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
 
 let theorem_exercises =
   List.filter_map(
-    Web.ExerciseSettings_base.exercises,
+    Web.ExerciseSettings_base.exercises(),
     ~f=
       fun
       | Web.Exercise.Theorem(spec) => Some(spec)
@@ -499,16 +499,11 @@ module Session = {
         model,
       );
     let id = Exp.rep_id(term(spec.theorem));
-    let step = (model: Mode.Model.t, action) => {
-      let theorems = model.cells.theorem.result.theorems;
-      let (n, _) =
-        Calc.get_saved([], theorems.thms)
-        |> List.findi_exn(~f=(_, x) => Id.equal(x, id));
+    let step = (model, action) =>
       act(
         model,
-        Theorem(ResultAction(TheoremsAction(TheoremUpdate(n, action)))),
+        Theorem(ResultAction(TheoremsAction(TheoremUpdate(id, action)))),
       );
-    };
     let model = step(model, StepForward(0));
     let thm =
       Id.Map.find(model.cells.theorem.result.theorems.thm_map, id)
@@ -523,6 +518,36 @@ module Session = {
       model,
       NextStep(AddAxiomStep("assumed", 0, goal, Right, "assumed")),
     );
+  };
+
+  let frozen_errors = () => {
+    let base = Mode.Model.of_spec(spec);
+    let with_lemmas = (model: Mode.Model.t, code) =>
+      {
+        ...model,
+        cells: {
+          ...model.cells,
+          lemmas: Test_LineNumbers.cell(code),
+        },
+      }
+      |> calculate(~is_edited=true)
+      |> answered;
+    let count = model =>
+      Mode.Model.get_problem_editors(model)
+      |> List.concat_map(~f=snd)
+      |> List.sum((module Int), ~f=(cell: Web.CellEditor.Model.t) =>
+           Id.Map.length(Web.EvalResult.Model.runtime_errors(cell.result))
+         );
+    let first = with_lemmas(base, "let n = 1 / 0 in ?");
+    check(int, "the theorem evaluated Lemmas", 1, count(first));
+    let frozen = with_lemmas(first, "let n = 1 / 1 in let same = 1 in ?");
+    check(
+      bool,
+      "proof frozen",
+      true,
+      Option.is_some(Mode.Model.redefinitions(frozen)),
+    );
+    check(int, "no reports from the old proof", 0, count(frozen));
   };
 
   let refused = model => Option.is_some(Mode.Model.redefinitions(model));
@@ -596,7 +621,7 @@ module Session = {
     Mode.Model.persist(model)
     |> Mode.Model.sexp_of_persistent
     |> Mode.Model.persistent_of_sexp
-    |> Mode.Model.unpersist(~settings=settings.core, spec);
+    |> Mode.Model.unpersist(spec);
 
   /* `name` gets the letters of `typed`, one after the other. `refuses` is the
      one that makes it a name of the exercise. */
@@ -655,6 +680,11 @@ let tests = (
   "TheoremExercise",
   goal_reads_the_prelude
   @ [
+    test_case(
+      "a frozen proof has no current errors",
+      `Quick,
+      Session.frozen_errors,
+    ),
     test_case(
       "Reverse! Reverse! uses unfold_rev and rev_nil",
       `Quick,

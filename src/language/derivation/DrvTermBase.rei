@@ -62,10 +62,14 @@ and Exp: {
     ) =>
     t;
   let subst: (t, string, t) => t;
+  /* Replace both names simultaneously. The second shadows the first. */
+  let subst_pair: ((t, t), (string, string), t) => t;
   let eq: (t, t, ~skip_hole: bool) => bool;
   let eq_with_annotations: (t, t, ~skip_hole: bool) => bool;
   let mem_ctx: (t, list(t)) => bool;
   let subset_ctx: (list(t), list(t)) => bool;
+  let eq_ctx: (list(t), list(t)) => bool;
+  let eq_key: (~skip_hole: bool, t, t) => bool;
   let cons_ctx: (list(t), t) => list(t);
 }
 
@@ -84,6 +88,7 @@ and Pat: {
       t
     ) =>
     t;
+  let bound_vars: t => String.Set.t;
   let eq: (t, t, ~skip_hole: bool) => bool;
 }
 
@@ -104,6 +109,9 @@ and Typ: {
     t;
   let subst: (t, string, t) => t;
   let glb: (t, t) => t;
+  /* Combine compatible observations of the same type, keeping the
+     information each supplies at the other's blanks. */
+  let fill: (t, t) => t;
   let eq: (t, t, ~skip_hole: bool) => bool;
 }
 

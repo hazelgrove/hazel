@@ -50,13 +50,40 @@ let is_chainable = (p1: Piece.t, p2: Piece.t): bool =>
   | _ => false
   };
 
+/* The same shapes and the same possible chains, at any sort.
+   A convex token cannot chain, even with an unmolded plus. Its
+   spelling affects the term but never the grouping. */
+let same_input = (a: Piece.t, b: Piece.t) =>
+  phys_equal(a, b)
+  || (
+    switch (a, b) {
+    | (Tile(x), Tile(y)) =>
+      Tile.same_header(x, y)
+      || (
+        switch (x.form, y.form) {
+        | (Tok(_), Tok(_)) => Piece.is_convex(a) && Piece.is_convex(b)
+        | _ => false
+        }
+      )
+    | (Secondary(_), Secondary(_)) => true
+    | _ => false
+    }
+  );
+
 module Stacks = {
   [@deriving show({ with_path: false })]
   type skel = t;
   [@deriving show({ with_path: false })]
+  type pending = {
+    index: int,
+    piece: Piece.t,
+    left: Nib.Shape.t,
+    right: Nib.Shape.t,
+  };
+  [@deriving show({ with_path: false })]
   type t = {
     output: list(skel),
-    shunted: list(ip),
+    shunted: list(pending),
   };
 
   let empty = {
@@ -65,14 +92,15 @@ module Stacks = {
   };
 
   let rec pop_chain =
-          (~popped=[], shunted: list(ip)): (list(ip), list(ip)) =>
+          (~popped=[], shunted: list(pending))
+          : (list(pending), list(pending)) =>
     switch (shunted) {
     | [] => (popped, shunted)
     | [hd, ...tl] =>
       switch (popped) {
       | [] => pop_chain(~popped=[hd], tl)
       | [p, ..._] =>
-        if (is_chainable(snd(hd), snd(p))) {
+        if (is_chainable(hd.piece, p.piece)) {
           pop_chain(~popped=[hd, ...popped], tl);
         } else {
           (popped, shunted);
@@ -110,28 +138,21 @@ module Stacks = {
   /* Whether PREC, the left precedence of an incoming operator, leaves alone
      the chain on top of the shunted stack, whose right shape is R. */
   let stops_at = (~prec: option(Precedence.t), r: Nib.Shape.t): bool =>
-    switch (prec, r) {
-    | (Some(prec), Concave(prec')) =>
-      Precedence.right_takes_operand(~left=prec', ~right=prec)
-    | (None, _)
-    | (_, Convex) => false
+    switch (prec) {
+    | Some(right) => Nib.Shape.right_takes_operand(~right, r)
+    | None => false
     };
 
-  let rec push_output =
-          (~sort: Sort.t, ~prec: option(Precedence.t)=?, stacks: t): t => {
+  let rec push_output = (~prec: option(Precedence.t)=?, stacks: t): t => {
     switch (stacks.shunted) {
     | [] => stacks
-    | [(_, last), ..._] =>
-      /* The top piece is the last of its chain, so it alone says whether to
-         stop. Popping first would walk a list's whole chain of commas again
-         for each comma. */
-      let (_, r) = shapes(~sort, last);
+    | [{ right: r, _ }, ..._] =>
       if (stops_at(~prec, r)) {
         stacks;
       } else {
         let (chain, shunted) = pop_chain(stacks.shunted);
-        let (l, _) = shapes(~sort, snd(List.hd_exn(chain)));
-        let is = List.map(~f=fst, chain);
+        let l = List.hd_exn(chain).left;
+        let is = List.map(~f=op => op.index, chain);
         let chain_len = List.length(chain);
         let split_kids = (n: int): (list(skel), list(skel)) =>
           try(
@@ -160,31 +181,61 @@ module Stacks = {
             [Bin(l, Aba.mk(is, kids), r), ...output];
           };
         push_output(
-          ~sort,
           ~prec?,
           {
             shunted,
             output,
           },
         );
-      };
+      }
     };
   };
 
-  let push_shunted = (~sort: Sort.t, (_, p) as ip: ip, stacks: t): t => {
-    let (l, _) = shapes(~sort, p);
+  let push_shunted = (~sort: Sort.t, (index, piece): ip, stacks: t): t => {
+    let (left, right) = shapes(~sort, piece);
     let stacks =
-      switch (l) {
+      switch (left) {
       | Convex => stacks
-      | Concave(prec) => push_output(~sort, ~prec, stacks)
+      | Concave(prec) => push_output(~prec, stacks)
+      };
+    /* In `A : + + A :: []` each prefix ends where the expression colon
+       ends. Inherit its right shape on push so popping a run stays linear. */
+    let right =
+      switch (piece, stacks.shunted) {
+      | (
+          Tile({ form: Compound(SumSingle), _ }),
+          [
+            {
+              piece:
+                Tile(
+                  { form: Compound(TypeAsc), sort: Exp, _ } |
+                  { form: Compound(SumSingle), _ },
+                ),
+              right,
+              _,
+            },
+            ..._,
+          ],
+        ) => right
+      /* An intervening operator such as an arrow starts its own operand.
+         Everywhere else the piece keeps its ordinary precedence. */
+      | _ => right
       };
     {
       ...stacks,
-      shunted: [ip, ...stacks.shunted],
+      shunted: [
+        {
+          index,
+          piece,
+          left,
+          right,
+        },
+        ...stacks.shunted,
+      ],
     };
   };
 
-  let finish = (~sort: Sort.t, stacks) => push_output(~sort, stacks);
+  let finish = stacks => push_output(stacks);
 };
 
 let mk = (~sort=Sort.Exp, seg: list(ip)): t => {
@@ -194,7 +245,7 @@ let mk = (~sort=Sort.Exp, seg: list(ip)): t => {
          ~f=Fun.flip(Stacks.push_shunted(~sort)),
          ~init=Stacks.empty,
        )
-    |> Stacks.finish(~sort);
+    |> Stacks.finish;
   List.hd(stacks.output) |> OptUtil.get_or_raise(Nonconvex_segment);
 };
 

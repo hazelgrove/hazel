@@ -444,6 +444,26 @@ let says =
       Errors(["v: Expecting type m.T but got inconsistent type Y~.T"]),
     ),
     row(
+      "the same list, split before an empty one",
+      s0
+      ++ "case (if true then "
+      ++ hides("X", hides("Y", "(X, [Y.x])"))
+      ++ " else "
+      ++ hides("X", "(X, [])")
+      ++ ") | (m, v :: []) => m.read(v) | _ => 0 end",
+      Errors(["v: Expecting type m.T but got inconsistent type Y~.T"]),
+    ),
+    row(
+      "the same list, split before any other",
+      s0
+      ++ "case (if true then "
+      ++ hides("X", hides("Y", "(X, [Y.x])"))
+      ++ " else "
+      ++ hides("X", "(X, [])")
+      ++ ") | (m, v :: _) => m.read(v) | _ => 0 end",
+      Errors(["v: Expecting type m.T but got inconsistent type Y~.T"]),
+    ),
+    row(
       "a list of the module that is beside it, and an empty one",
       s0
       ++ "case (if true then "
@@ -860,15 +880,12 @@ let with_holes = (places, e: Exp.t): (Exp.t, list(Any.t)) => {
           },
       ~f_typ=
         (continue, ty) =>
-          switch (ty.term) {
+          switch (Typ.written_term(ty)) {
           /* The arguments of an application are no type. */
           | TypTuple(_) => continue(ty)
           | _ when is_next() =>
             gone := [(Typ(ty): Any.t), ...gone^];
-            {
-              ...ty,
-              term: Unknown(Hole(EmptyHole)),
-            };
+            Typ.with_term(ty, Unknown(Hole(EmptyHole)));
           | _ => continue(ty)
           },
       e,
@@ -887,7 +904,7 @@ let with_holes = (places, e: Exp.t): (Exp.t, list(Any.t)) => {
 let is_of_what_went = (infos, gone: list(Any.t)) => {
   let undefined = ref([]);
   let rec is_open = (ctx, ana) =>
-    switch (Typ.term_of(Typ.head(ctx, ana))) {
+    switch (Typ.written_term(Typ.head(ctx, ana))) {
     | Unknown(_) => true
     /* It is applied. */
     | Arrow(_, sum) => is_open(ctx, sum)
@@ -918,7 +935,7 @@ let is_of_what_went = (infos, gone: list(Any.t)) => {
       Any.map_term(
         ~f_typ=
           (continue, ty) => {
-            switch (ty.term) {
+            switch (Typ.written_term(ty)) {
             | Sum(variants) =>
               List.iter(
                 variants,

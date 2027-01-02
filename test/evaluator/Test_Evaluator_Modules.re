@@ -1360,12 +1360,58 @@ let keeps_its_guard = (~x, ~casts="", program) => {
     ),
   );
 };
+let forget = "let forget = typfun a -> fun (xs : [a]) -> (xs : [?]) in ";
+
+/* A module crosses the same unknown whether the container type is
+   supplied before or after elaboration. */
+let nested_argument = wrap => {
+  let ty = wrap("{ let x : Int; ? }");
+  let body =
+    Printf.sprintf(
+      "([%s]) | [%s] => (m : { let x : Int }).x | _ => 0 end",
+      wrap("{ let x = 1; ? }"),
+      wrap("m"),
+    );
+  keeps_its_guard(
+    ~x="1",
+    "case (fun (xs : [" ++ ty ++ "]) -> (xs : [?]))" ++ body,
+  );
+  keeps_its_guard(~x="1", forget ++ "case forget@<" ++ ty ++ ">" ++ body);
+};
+
+let test_nested_arguments = {
+  let list = x => "[" ++ x ++ "]";
+  let tuple = x => "(v=" ++ x ++ ")";
+  List.map(
+    [list, tuple, x => tuple(list(x)), x => list(tuple(x))], ~f=wrap =>
+    test_case("Guard a module passed at " ++ wrap("T"), `Quick, () =>
+      nested_argument(wrap)
+    )
+  );
+};
+
 let test_nested_modules_through_unknown =
   test_case(
     "A module in the unknown part of a type keeps its guard",
     `Quick,
     () => {
       let waits = keeps_its_guard;
+      waits(
+        ~x="1",
+        {|let forget = typfun a -> fun (xs : [a]) -> (xs : [?]) in case forget@<{ let x : Int; ? }>([{ let x = 1; ? }]) | [m] => (m : { let x : Int }).x | _ => 0 end|},
+      );
+      waits(
+        ~x="1",
+        {|type T = {let x : Int; ?} in let forget = typfun a -> fun (xs : [a]) -> (xs : [?]) in case forget@<T>([{ let x = 1; ? }]) | [m] => (m : { let x : Int }).x | _ => 0 end|},
+      );
+      waits(
+        ~x="1",
+        {|let forget = typfun a -> fun (xs : [(v=a)]) -> (xs : [(v=?)]) in case forget@<{ let x : Int; ? }>([(v={ let x = 1; ? })]) | [(v=m)] => (m : { let x : Int }).x | _ => 0 end|},
+      );
+      waits(
+        ~x="1",
+        {|let forget = typfun a -> fun (xs : [[a]]) -> (xs : [[?]]) in case forget@<{ let x : Int; ? }>([[{ let x = 1; ? }]]) | [[m]] => (m : { let x : Int }).x | _ => 0 end|},
+      );
       waits(
         ~x="2",
         ~casts=":{ let x:Int; ? }",
@@ -1403,6 +1449,25 @@ let test_nested_modules_in_entries =
       waits(
         ~x="1",
         {|type R = { module A : { module Inner : { let x : Int; ? } }; let self : () -> R } in let mk : () -> R = fun () -> { module A = { module Inner = { let x = 1; ? } }; let self = mk } in let f = fun (n : { module A : ?; let self : ? }) -> (n.A.Inner : { let x : Int }).x in f(mk())|},
+      );
+      let recursive = {|module Types = {
+            type R = S;
+            type S = { module A : { module Inner : { let x : Int; ? } }; let self : () -> R }
+          } in
+          let mk : () -> Types.R = fun () -> {
+            module A = { module Inner = { let x = 1; ? } }; let self = mk
+          } in |};
+      waits(
+        ~x="1",
+        recursive
+        ++ {|let f = fun (n : { module A : ?; let self : ? }) ->
+            (n.A.Inner : { let x : Int }).x
+          in f(mk())|},
+      );
+      waits(
+        ~x="1",
+        recursive
+        ++ {|((mk() : ?) : {module A : {module Inner : {let x : Int}}}).A.Inner.x|},
       );
       /* A guard on p leaves the surrounding hole in place. */
       check_results(
@@ -1766,32 +1831,108 @@ let test_hole_item_annotation_closed =
     },
   );
 
-/* Polymorphic equality on module values compares members by name. */
-let check_incomparable = program => {
+/* Both evaluation modes must stop at the disputed operation. */
+let check_waits = (program, waiting) => {
   open Language;
   let operand = elaborate(parse_exp(program));
-  let waits = (how, d) =>
+  let check_result = (how, d) =>
     check(
       Alcotest.bool,
       how ++ " " ++ program,
       true,
-      switch (DHExp.term_of(d)) {
-      | BinOp(Poly(Equals | NotEquals), _, _) => true
-      | _ => false
-      },
+      waiting(DHExp.term_of(d)),
     );
-  waits("evaluated", evaluate(operand));
+  check_result("evaluated", evaluate(operand));
   switch (full_small_step_reduction(operand)) {
-  | LimitedCompleted((result, _)) => waits("stepped", result)
+  | LimitedCompleted((result, _)) => check_result("stepped", result)
   | StepLimitExceeded => fail("step limit exceeded")
   };
 };
 
-let test_type_member_equality =
+/* #3814 distinguishes an open label from incompatible operands. */
+let check_incomparable = (~blocked, program) =>
+  check_waits(
+    program,
+    fun
+    | BinOp(Poly(Equals | NotEquals), _, _) => blocked
+    | DynamicErrorHole(
+        { term: BinOp(Poly(Equals | NotEquals), _, _), _ },
+        Incomparable,
+      ) =>
+      !blocked
+    | _ => false,
+  );
+
+let forgotten_list = (ty, value) =>
+  forget
+  ++ Printf.sprintf("(forget@<{ let x : %s; ? }>([%s]) : ?)", ty, value);
+
+let list_evidence =
+  List.concat_map(
+    [
+      ("an empty", "", ""),
+      ("a nonempty", "{ let x = 1 }", "{ let x = fun (n : Int) -> n }"),
+    ],
+    ~f=((size, value, fn)) =>
+    [
+      test_case("Incompatible member cast on " ++ size ++ " list", `Quick, () =>
+        check_waits(
+          forgotten_list("Int", value) ++ " : [{ let x : Bool }]",
+          fun
+          | Asc({ term: ListLit(_), _ }, ty) =>
+            switch (Language.Typ.written_term(ty)) {
+            | List(_) => true
+            | _ => false
+            }
+          /* The conflict must stop the cast on the list itself. */
+          | _ => false,
+        )
+      ),
+      test_case("Function equality on " ++ size ++ " list", `Quick, () =>
+        check_incomparable(
+          ~blocked=false,
+          forgotten_list("Int -> Int", fn) ++ " == ([] : ?)",
+        )
+      ),
+    ]
+  );
+
+let test_open_member_label =
   test_case(
-    "Module equality needs matching type members, also through ?",
+    "Module equality waits for a label in a type member",
     `Quick,
     () => {
+      /* The two completions of this label give different answers. */
+      check_incomparable(
+        ~blocked=true,
+        {|({type T=(?=Int)}:?) == ({type T=(a=Int)}:?)|},
+      );
+      check_results(
+        ~expected="true",
+        {|({type T=(a=Int)}:?) == ({type T=(a=Int)}:?)|},
+      );
+      check_incomparable(
+        ~blocked=false,
+        {|({type T=(b=Int)}:?) == ({type T=(a=Int)}:?)|},
+      );
+    },
+  );
+
+let test_type_member_mismatch =
+  test_case(
+    "Module equality distinguishes failed casts from incompatible types",
+    `Quick,
+    () => {
+      /* A failed cast blocks the comparison itself. */
+      List.iter(
+        [
+          {|(({type T=Int}:?):{type T=Bool}) == {type T=Bool}|},
+          {|(({} : ?) : {let x:Int}) == ({}:?)|},
+          "let a : { type T = ? } = { type T = Int } in let b : { type T = Bool } = a in b == { type T = Bool }",
+          "({} : ?) == (({} : ?) : { let x : Int })",
+        ],
+        ~f=check_incomparable(~blocked=true),
+      );
       List.iter(
         [
           {|({type T={?}}:?)==({type T={?}}:?)|},
@@ -1799,20 +1940,24 @@ let test_type_member_equality =
           {|({type T=Int}:?) == ({type T=Bool}:?)|},
           {|({type T=Int}:?) != ({type T=Bool}:?)|},
           {|({type U=Int;type T=U}:?) == ({type T=Int}:?)|},
-          {|(({type T=Int}:?):{type T=Bool}) == {type T=Bool}|},
-          {|(({} : ?) : {let x:Int}) == ({}:?)|},
           {|[{type T=Int}:?] == [{type T=Bool}:?]|},
           "{type T = Int; let x = 1} == {type T = Bool; let x = 1}",
-          "let a : { type T = ? } = { type T = Int } in let b : { type T = Bool } = a in b == { type T = Bool }",
           "({module I = {type T = Int}} : ?) == ({module I = {type T = Bool}} : ?)",
           "[({type T = ?} : ?), ({type T = Int} : ?)] == [({type T = ?} : ?), ({type T = Bool} : ?)]",
           "({type F(a) = a} : ?) == ({type F(a) = Int} : ?)",
           "({type F = Int} : ?) == ({type F(a) = Int} : ?)",
           "({type T = Int} : ?) == ({type U = Int} : ?)",
-          "({} : ?) == (({} : ?) : { let x : Int })",
         ],
-        ~f=check_incomparable,
+        ~f=check_incomparable(~blocked=false),
       );
+    },
+  );
+
+let test_type_member_equality =
+  test_case(
+    "Module equality needs matching type members, also through ?",
+    `Quick,
+    () => {
       List.iter(
         [
           {|let m = {type U=Int;type T=U} in (m:?) == ({type U=Int;type T=Int}:?)|},
@@ -1849,10 +1994,14 @@ let test_payload_equality =
     "Equality checks the arguments of each constructor, even under ?",
     `Quick,
     () => {
+      /* A failed cast blocks the comparison itself. */
+      List.iter(
+        [{|type S=+A(?) in A(({}:?):{let x:Int}) == A({})|}],
+        ~f=check_incomparable(~blocked=true),
+      );
       List.iter(
         [
           {|type S=+A(?) in A({type T=Int}) == A({type T=Bool})|},
-          {|type S=+A(?) in A(({}:?):{let x:Int}) == A({})|},
           {|type S=+A(?) in [A({type T=Int})] == [A({type T=Bool})]|},
           {|type S=+A(?) in { let v = A({type T=Int}) } == { let v = A({type T=Bool}) }|},
           {|type S=+A(?) in A([{type T=Int}]) == A([{type T=Bool}])|},
@@ -1860,7 +2009,7 @@ let test_payload_equality =
           {|type S=+A(?) + B in [(A({type T=Int}),3),(B,2)] == [(B,3),(A({type T=Bool}),2)]|},
           {|type S=+A(?) in A((1,{type T=Int})) == A((1,{}))|},
         ],
-        ~f=check_incomparable,
+        ~f=check_incomparable(~blocked=false),
       );
       /* Differing lengths and tags can still settle a comparison
          without inspecting ordinary arguments at an unknown type. */
@@ -1978,6 +2127,7 @@ let retained_module_interfaces =
       "{module N = {type T = Int; let x : T = 1 + 1}}",
       "({type T = Int; let x = 1 + 1} : {type T = Int; let x : T})",
       "{type T = Int; let x = 1 + 1; type U = T}",
+      "{type T = [U]; type U = [T]; let x:T = if true then [] else []}",
     ],
     ~f=code =>
     test_case("Each step keeps the interface of " ++ code, `Quick, () =>
@@ -2659,6 +2809,8 @@ let tests = (
     retained_type_stepper_regression,
     retained_type_visibility,
     test_empty_module,
+    test_open_member_label,
+    test_type_member_mismatch,
     test_type_member_equality,
     test_payload_equality,
     test_equal_module_values,
@@ -2835,6 +2987,8 @@ let tests = (
     test_sealing_with_hole_item_keeps_only_last_type_of_a_name,
     test_sealed_value_reads_back_without_capture,
   ]
+  @ list_evidence
+  @ test_nested_arguments
   @ [
     ModuleBindingWrittenTypes.fixed_annotations,
     ModuleBindingWrittenTypes.lost_result_type,

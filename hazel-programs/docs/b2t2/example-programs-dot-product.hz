@@ -16,7 +16,7 @@ let gradebook : [GradebookEntry] = (
   ]
 ) in
 
-# (benchmark) Version with String Columns matching API #
+# (benchmark) Version with String Columns matching API 
 let get_value =
   fun (r, c) ->
     find(to_lvs(r), fun e -> e.label == c).value in
@@ -30,7 +30,7 @@ let dot_product =
 dot_product(gradebook, "quiz1", "quiz2")
 ;
 
-# (idiomatic) Version using function for column access #
+# (idiomatic) Version using function for column access 
 let dot_product =
   typfun R ->
     fun (t1 : [R], c1 : R -> Int, c2 : R -> Int) ->

@@ -2,6 +2,8 @@ let offside_offset: int;
 module ViewCache: {
   /* Drop all views: for what the lookup does not compare. */
   let clear: unit => unit;
+  /* Projectors and probes considered before measurement and culling. */
+  let candidates: ref(int);
   let hits: ref(int);
   let misses: ref(int);
   /* The page is drawn again: views that the last frame did not draw go. */
@@ -73,11 +75,15 @@ let mk_view:
     list(Util.Id.t)
   ) =>
   Haz3lcore.ProjectorBase.View.t;
+let projector_clss:
+  (~view_error: bool=?, ~id: Util.Id.t, Model.status) => list(string);
 let split_views:
   (
     Haz3lcore.Action.t => Ui_effect.t(unit),
     Virtual_dom.Vdom.Effect.t(unit),
     ~globals: Globals.t,
+    ~drawer: Haz3lcore.ProjectorBase.info => option(Util.WebUtil.Node.t)=?,
+    ~below_line: int => (int, bool)=?,
     ~skip_inline: bool,
     Model.projector_data,
     list(Util.Id.t)
@@ -97,3 +103,14 @@ let all:
 let key_handoff:
   (Haz3lcore.Editor.t, Util.Key.t, list(Util.Id.t)) =>
   option(Haz3lcore.Action.project);
+
+let below_wrapper:
+  (
+    FontMetrics.t,
+    int,
+    ~program_value: bool,
+    ~shift: int,
+    ~shared: bool,
+    Util.WebUtil.Node.t
+  ) =>
+  Util.WebUtil.Node.t;

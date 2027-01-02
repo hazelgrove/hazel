@@ -201,7 +201,7 @@ let under_params = (scope, tp) => {
    Every object is read once in a scope (TypWalk), and one that has no name of
    the scope in it once for good: it means the same everywhere. */
 let rec read = (scope: scope, ty: Typ.t): t =>
-  switch (ty.term) {
+  switch (Typ.written_term(ty)) {
   | Parens(inner)
   | Projector(_, inner) => read(scope, inner)
   | _ =>
@@ -225,7 +225,7 @@ let rec read = (scope: scope, ty: Typ.t): t =>
   }
 and form = (scope, ty: Typ.t): form => {
   let here = read(scope);
-  switch (ty.term) {
+  switch (Typ.written_term(ty)) {
   | Unknown(p) => Unknown(p)
   | Atom(c) => Atom(c)
   | DrvQuoteTy(s) => DrvQuoteTy(s)
@@ -405,7 +405,7 @@ and path = (scope, ty) =>
   ObjectTable.find_or_add(scope.paths, ty, () => path_form(scope, ty))
 and path_form = (scope, ty: Typ.t): option(path) => {
   let here = path(scope);
-  switch (ty.term) {
+  switch (Typ.written_term(ty)) {
   | Parens(ty)
   | Projector(_, ty) => here(ty)
   | Var(x) => Some(Root(x))
@@ -457,8 +457,7 @@ and path_form = (scope, ty: Typ.t): option(path) => {
 
 let of_typ = read(nowhere);
 let of_known = {
-  let no_signature =
-    lazy(of_typ(IdTagged.fresh(Unknown(Internal): Typ.term)));
+  let no_signature = lazy(of_typ(Typ.fresh(Unknown(Internal))));
   read({
     binders: [Members(no_signature)],
     depth: 1,

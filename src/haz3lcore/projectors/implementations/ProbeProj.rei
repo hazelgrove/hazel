@@ -2,9 +2,13 @@
 type probe_model = {
   active_renderer: option(RichProbe.packed_model),
   drawer_mode: bool,
+  [@default false]
+  bare: bool,
   auto_rich: bool,
   rich_off: bool,
 };
+let tail_model: string;
+let is_bare: string => bool;
 let model_string_for_renderer: string => option(string);
 let renderer_of_model_string: string => option(string);
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -53,7 +57,6 @@ module Settings: {
   let init: settings;
   let skip_unaligned_nav: bool;
   let update: (settings, set_action) => settings;
-  let offset: Core.Hashtbl.t(Language.Id.Key.t, int);
   let s: ref(settings);
   let version: ref(int);
   let sticky: ref(bool);
@@ -85,13 +88,15 @@ let sample_menu: (Language.Id.t, Language.Sample.t) => Util.OpenMenu.owner;
 module WindowState: {
   let get_offset: Language.Id.t => int;
   let set_offset: (Language.Id.t, int) => unit;
+  let size: unit => int;
   let reform:
     (~window: Language.Sample.Window.mode, Language.Id.t, int, int) =>
     (int, int);
 };
 module SampleLength: {
-  let lengths: Core.Hashtbl.t(int, int);
   let reset: unit => unit;
+  let size: unit => int;
+  let find_opt: int => option(int);
   let is_explicit: Language.Sample.t => bool;
   let get: (Language.Sample.Window.mode, Language.Sample.t) => int;
   let set: (int, int) => unit;
@@ -104,8 +109,8 @@ module DrawerHeight: {
   let max_rows: int;
   let row_count: Segment.t => int;
   let sample_rows: (ProjectorBase.utility, Language.Sample.t) => int;
-  let content_rows: ProjectorBase.info => int;
-  let compute: ProjectorBase.info => int;
+  let content_rows: (~model: probe_model=?, ProjectorBase.info) => int;
+  let compute: (~model: probe_model=?, ProjectorBase.info) => int;
 };
 let cursor_clss:
   (
@@ -119,6 +124,8 @@ module Debug: {
   let stack: Language.CallStack.t => string;
   let str: (~ap_id: option(Language.Id.t), Language.Sample.t) => string;
 };
+/* The sample menu and focus bar use the same label for an unwrapped callee. */
+let callee_name: Language.Exp.t => string;
 /* The variable each argument of the indicated call is, if it is one */
 let get_arg_var_info: Language.Statics.Info.t => list(option(string));
 /* The name beside a call argument's row, and the value in it. A labeled
@@ -130,12 +137,18 @@ let call_arg_row:
 /* The pin on the call that produced the sample, if any did. */
 let enclosing_call_pin: Language.Sample.t => option(Action.sample_focus);
 let pin_call: probe_ctx => Virtual_dom.Vdom.Effect.t(unit);
-module ValueState: {
-  let mousedown:
-    ref(option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)));
-};
 /* The horizontal resize cursor over samples while Shift is held. */
 module ResizeCursor: {
+  open Js_of_ocaml;
+  let start:
+    (
+      ~drawer: bool=?,
+      Js.t(Dom_html.pointerEvent),
+      int => Ui_effect.t(unit)
+    ) =>
+    unit;
+  let release: Js.t(Dom_html.pointerEvent) => Ui_effect.t(unit);
+  let move: Js.t(Dom_html.mouseEvent) => Ui_effect.t(unit);
   /* Attaches the document listeners. Call once at startup; repeat calls are
      ignored. */
   let install: unit => unit;
@@ -155,6 +168,7 @@ type offside_data = {
 /* What is kept for a value goes by its identity, and an evaluation makes all
    values anew. */
 module SteadyValues: {
+  let size: unit => int;
   /* The samples of a probe, with the values this gave them before where those
      are equal and written the same. Their ids are then the old ones. */
   let of_samples:

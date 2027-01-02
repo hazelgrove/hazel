@@ -1,753 +1,7 @@
-/* Drive the same update and calculation as the scratch editor. In particular
-   a Tab consults the current offer, a paste can reuse a copied segment, and
-   a key after undo sees the restored editor. Keep the input independent of
-   the interpreter so a failure can be replayed and shortened. */
 open Haz3lcore;
 open Web;
 
-type key =
-  | Edit(Action.t)
-  | Tab
-  | Undo
-  | Redo
-  | PasteClipboard;
-
-let show_key =
-  fun
-  | Edit(a) => Action.show(a)
-  | Tab => "Tab"
-  | Undo => "Undo"
-  | Redo => "Redo"
-  | PasteClipboard => "Paste clipboard";
-
-let show = keys => String.concat(~sep="; ", List.map(keys, ~f=show_key));
-let zipper = (m: History.Model.t) =>
-  Page.Update.get_editor(m.current).editor.state.zipper;
-
-/* A crash in the editor and a mismatch observed after a key are
-   different failures. Never run another key after either one. */
-exception Mismatch(string, string, string);
-let wrong = (kind, what, details) => raise(Mismatch(kind, what, details));
-
-/* Check the state that each key leaves, before the next one can use
-   a stale offset. A selection can reassemble the form at either end,
-   so the offset belongs to the shard at that end. */
-let check_caret = (z: Zipper.t) => {
-  let check = (side, n, token) =>
-    switch (token) {
-    | Some(t) when n >= 0 && n + 2 <= Token.length(t) => ()
-    | Some(_)
-    | None =>
-      wrong(
-        "caret",
-        side,
-        Printf.sprintf(
-          "Inner(%d) in %s after editing %S",
-          n,
-          Option.value_map(
-            token,
-            ~default="no token",
-            ~f=Printf.sprintf("%S"),
-          ),
-          Printer.of_zipper(~holes="?", z),
-        ),
-      )
-    };
-  switch (z.selection.content, z.caret) {
-  | ([], Outer) => ()
-  | ([], Inner(n)) => check("inside token", n, Zipper.caret_token(z))
-  | ([first, ..._] as content, _) =>
-    let (left, right) = Zipper.char_selection_offsets(z);
-    Option.iter(left, ~f=n =>
-      check("left boundary", n, Piece.token_of(Piece.l_shard_of(first)))
-    );
-    Option.iter(right, ~f=n =>
-      check(
-        "right boundary",
-        n,
-        Piece.token_of(Piece.r_shard_of(List.last_exn(content))),
-      )
-    );
-  };
-};
-
-/* No id stands twice in a program: ids are what statics, results, decorations
-   and reassembly go by. The pieces are those of the whole program, with what is
-   in projectors, blanks and comments. One id may stand on several pieces only
-   if they are shards of one tile that is not whole, and each shard once:
-   `let x = 1` and an `in` further on are two pieces of the one form that
-   they will be. In a result, the fold of a function has the function's id, so
-   that a mark on the function is drawn on the fold. */
-let iter_duplicate_ids = (seg, ~f) => {
-  let seen: Hashtbl.t(Util.Id.t, list(Piece.t)) =
-    Hashtbl.create((module Util.Id.Key));
-  let are_apart = (p: Piece.t, q: Piece.t) =>
-    switch (p, q) {
-    | (Tile(t), Tile(u)) =>
-      Form.equal(t.form, u.form)
-      && !
-           List.exists(t.shards, ~f=i =>
-             List.mem(u.shards, i, ~equal=Int.equal)
-           )
-    | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => false
-    };
-  let rec visit = (~folds, p: Piece.t) => {
-    let id = Piece.id(p);
-    let others =
-      Hashtbl.find_multi(seen, id)
-      |> List.filter(~f=q => !List.mem(folds, q, ~equal=phys_equal));
-    if (!List.for_all(others, ~f=are_apart(p))) {
-      f(id, [p, ...others]);
-    };
-    Hashtbl.add_multi(seen, ~key=id, ~data=p);
-    switch (p) {
-    | Tile(t) => List.iter(t.children, ~f=List.iter(~f=visit(~folds)))
-    | Projector({ kind: Fold, syntax, _ }) =>
-      visit(~folds=[p, ...folds], syntax)
-    | Projector({ syntax, _ }) => visit(~folds, syntax)
-    | Grout(_)
-    | Secondary(_) => ()
-    };
-  };
-  List.iter(seg, ~f=visit(~folds=[]));
-};
-
-let check_ids = (z: Zipper.t) =>
-  iter_duplicate_ids(
-    Zipper.unselect_and_zip(z),
-    ~f=(id, pieces) => {
-      let show = p =>
-        Printf.sprintf("%S", Printer.of_segment(~holes="?", [p]));
-      wrong(
-        "ids",
-        "one id twice",
-        Printf.sprintf(
-          "%s on %s in %s",
-          Util.Id.to_string(id),
-          String.concat(~sep=" and ", List.map(pieces, ~f=show)),
-          Printer.of_zipper(~holes="?", z),
-        ),
-      );
-    },
-  );
-
-let empty_log_model: LogSidebar.Model.t = {
-  messages: [],
-  is_playing: false,
-  current_step: 0,
-  total_steps: 0,
-  show_details: false,
-};
-
-let with_fake_dom = f => {
-  module Js = Js_of_ocaml.Js;
-  FakePage.with_props(
-    FakePage.document(),
-    [
-      (
-        "getElementById",
-        Js.Unsafe.inject(
-          Js.wrap_callback(id =>
-            if (String.equal(Js.to_string(id), "ninja-keys")) {
-              Js.Unsafe.obj([||]);
-            } else {
-              Js.Unsafe.inject(Js.null);
-            }
-          ),
-        ),
-      ),
-    ],
-    f,
-  );
-};
-
-let view_page = (m: History.Model.t): unit =>
-  with_fake_dom(() =>
-    ignore(
-      Page.View.view(
-        ~log_model=empty_log_model,
-        ~get_log_and=_ => (),
-        ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
-        m.current,
-      ),
-    )
-  );
-
-let scratch_cell = (m: History.Model.t): option(CellEditor.Model.t) =>
-  switch (m.current.editors) {
-  | Scratch(sm)
-  | Documentation(sm) =>
-    switch (List.nth(sm.scratchpads, sm.current)) {
-    | Some({ kind: Code({ editor: cell, _ }), _ }) => Some(cell)
-    | Some({ kind: Drv(_), _ })
-    | None => None
-    }
-  | Exercises(_)
-  | Config(_)
-  | Tutorial(_) => None
-  };
-
-/* The value that the cell holds and shows, not a new evaluation */
-let shown_value = (m: History.Model.t): option(Language.Exp.t) =>
-  Option.bind(scratch_cell(m), ~f=cell =>
-    EvalResult.Model.get_value(cell.result)
-  );
-
-/* The text of that value, which can be copied into the program */
-let shown_result = (m: History.Model.t): option(Zipper.t) =>
-  switch (scratch_cell(m)) {
-  | Some({ result: { display: Evaluation(display), _ }, _ }) =>
-    Util.Calc.get_saved_opt(display)
-    |> Option.join
-    |> Option.map(~f=((_, result: CodeSelectable.Model.t)) =>
-         result.editor.state.zipper
-       )
-  | Some({ result: { display: Stepper(_), _ }, _ })
-  | None => None
-  };
-
-let evaluate_program =
-    (~settings: Language.CoreSettings.t, ~prev, statics: CachedStatics.t)
-    : Language.ProgramResult.t(Language.ProgramResult.inner) => {
-  let eval_info_map =
-    Language.EvalInfo.of_info_map(
-      ~targets=statics.targets,
-      ~probe_all=settings.probe_all,
-      statics.info_map,
-    );
-  switch (
-    Language.Evaluator.evaluate_and_limit(
-      ~step_limit=20_000,
-      ~prev,
-      ~eval_info=eval_info_map,
-      ~env=Language.Builtins.env_init,
-      statics.elaborated,
-    )
-  ) {
-  | LimitedCompleted((result, state)) =>
-    ResultOk({
-      result,
-      state: Language.EvaluatorState.clear_transient(state),
-    })
-  | StepLimitExceeded => ResultFail(Timeout)
-  | exception (Language.EvaluatorError.Exception(reason)) =>
-    ResultFail(EvaulatorError(reason))
-  };
-};
-
-let eval_result_of_scratch =
-    (m: History.Model.t)
-    : option(Language.ProgramResult.t(Language.ProgramResult.inner)) =>
-  Option.map(
-    scratch_cell(m),
-    ~f=(cell): Language.ProgramResult.t(Language.ProgramResult.inner) => {
-      let settings = m.current.globals.settings.core;
-      let statics = CodeEditable.Model.get_statics(cell.editor);
-      let prev =
-        cell.result.incr_eval |> Util.Calc.get_saved(Language.IncrEval.empty);
-      evaluate_program(~settings, ~prev, statics);
-    },
-  );
-
-let evaluate_scratch = (m: History.Model.t): History.Model.t =>
-  switch (eval_result_of_scratch(m)) {
-  | Some(res) =>
-    let action =
-      Page.Update.Editors(
-        Scratch(CellAction(ResultAction(UpdateResult(res)))),
-      );
-    let u =
-      History.Update.update(
-        ~import_log=_ => (),
-        ~get_log_and=_ => (),
-        ~schedule_action=_ => (),
-        action,
-        m,
-      );
-    History.Update.calculate(
-      ~schedule_action=_ => (),
-      ~is_edited=false,
-      ~dynamics=false,
-      u.model,
-    );
-  | None => m
-  };
-
-/* The player calculates without dynamics, so that nothing is sent to a worker.
-   Statics then elaborates a program only if it is asked to. */
-let elaborating = (m: History.Model.t): History.Model.t => {
-  let globals = m.current.globals;
-  let settings = globals.settings;
-  {
-    ...m,
-    current: {
-      ...m.current,
-      globals: {
-        ...globals,
-        settings: {
-          ...settings,
-          core: {
-            ...settings.core,
-            elaborate: true,
-          },
-        },
-      },
-    },
-  };
-};
-
-let action = (clipboard, m: History.Model.t, key): Page.Update.t => {
-  let paste = text =>
-    Action.Paste(Parser.prepare_clipboard(zipper(m), text));
-  let active = a => Page.Update.Globals(ActiveEditor(a));
-  switch (key) {
-  | Undo => Globals(Undo)
-  | Redo => Globals(Redo)
-  | Tab => Editors(Scratch(CellAction(MainEditor(TAB))))
-  | PasteClipboard => active(paste(clipboard^))
-  | Edit(Paste(text)) => active(paste(text))
-  | Edit((Copy | Cut) as a) =>
-    clipboard := Test_Editing.copy_selection(zipper(m));
-    active(a);
-  | Edit(a) => active(a)
-  };
-};
-
-let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
-  let action = action(clipboard, m, key);
-  let after =
-    switch (
-      History.Update.update(
-        ~import_log=_ => (),
-        ~get_log_and=_ => (),
-        ~schedule_action=_ => (),
-        action,
-        m,
-      )
-    ) {
-    /* The UI's two ways of declining an action (e.g. no undo left). */
-    | exception (Action.Failure.Exception(_) | Updated.InvalidAction) => m
-    | u when u.recalculate =>
-      CodeWithStatics.StaticsDebounce.force_on_next := true;
-      History.Update.calculate(
-        ~schedule_action=_ => (),
-        ~is_edited=u.is_edit,
-        ~dynamics=false,
-        u.model,
-      )
-      |> Option.value(evaluate, ~default=Fn.id);
-    | u => u.model
-    };
-  check_caret(zipper(after));
-  check_ids(zipper(after));
-  Option.iter(shown_result(after), ~f=check_ids);
-  after;
-};
-
-let run = (~evaluate=?, ~observe, ~attempt, keys) => {
-  let cache = Parser.segment_cache^;
-  let force = CodeWithStatics.StaticsDebounce.force_on_next^;
-  Exn.protect(
-    ~finally=
-      () => {
-        Parser.segment_cache := cache;
-        CodeWithStatics.StaticsDebounce.force_on_next := force;
-      },
-    ~f=
-      () => {
-        Parser.segment_cache := None;
-        let clipboard = ref("");
-        let edit = (before, key) => {
-          attempt(key);
-          let text = clipboard^;
-          let after = step(~evaluate?, clipboard, before, key);
-          observe(before, key, text, after);
-          after;
-        };
-        let start = Test_Undo.mk_model();
-        let init = Option.is_some(evaluate) ? elaborating(start) : start;
-        ignore(List.fold(keys, ~init, ~f=edit));
-      },
-  );
-};
-
-let type_keys = s => Token.to_list(s) |> List.map(~f=c => Edit(Insert(c)));
-let at = col => Util.Point.mk(~row=0, ~col);
-let backspace = Edit(Destruct(Local(Left, ByChar)));
-let left = Edit(Move(Local(Left, ByChar)));
-let shift = move => Edit(Select(Resize(move)));
-let click = p => Edit(Move(Point(p, None)));
-
-let starts = [
-  "if true then else 1",
-  "let x = 1 in f((?)",
-  "[a",
-  "if a",
-  "f(",
-  "case|(=",
-  "^^fold(1 + 2",
-  "1 + 2",
-  "foo(bar)",
-  "1 :: [2, 3]",
-  "let x = 1 in\n  x + x",
-  "if true then 1 else 0",
-  "fun (x : Int) -> x",
-  "case x | A => 1 | B => 2 end",
-  "type T = + A + B in A",
-  "let (a, b) = (3, 4) in a",
-  "([1], [2])",
-  "{a = 1, b = 2}",
-  "1 #note# + 2",
-  "\"hello world\"",
-  "fun x ->\n  (x, x)",
-  "",
-];
-
-let projector_starts = [
-  "^^fold(1 + 2)",
-  "let f = fun x -> ^^statics(x + 1) in f(^^slider(3))",
-  "let p = (name=\"Ada\", age=36) in\n^^probe(p).name",
-  "let ^^probe(pow) = ^^slider(54) ** 2 in pow",
-  "let (a, b) = (^^check(true), ^^slider(28)) in (a, b)",
-  "^^text(\"hello\")",
-  /* A pattern inside a type (#3264) */
-  "fun (m : [{ let x : Int } 1]) -> m",
-];
-
-let slide_texts: list(string) =
-  Docslides.Slides.all_slides
-  |> List.map(~f=((_, pz: PersistentZipper.t)) => pz.backup_text);
-
-let fragments = [
-  "x",
-  "a",
-  "1",
-  "12",
-  " ",
-  "\n",
-  "(",
-  ")",
-  "[",
-  "]",
-  "{",
-  "}",
-  ",",
-  "|",
-  ":",
-  ";",
-  "->",
-  ".",
-  "+",
-  "-",
-  "=",
-  "=>",
-  "?",
-  "!",
-  "\"",
-  "#",
-  "if",
-  "then",
-  "else",
-  "let",
-  "in",
-  "type",
-  "case",
-  "end",
-  "fun",
-];
-
-let projector_fragments =
-  fragments @ ["::", "^^probe(1)", "^^statics(1)", "^^slider(3)", "^^fold(1)"];
-
-let slide_slice = (~max_lines) => {
-  open QCheck.Gen;
-  let* text = oneof_list(slide_texts);
-  let lines = String.split(text, ~on='\n');
-  let n = List.length(lines);
-  let* start = int_bound(max(0, n - 1));
-  let* len = int_range(1, min(max_lines, max(1, n - start)));
-  return(lines |> List.sub(~pos=start, ~len) |> String.concat(~sep="\n"));
-};
-
-let slide_source =
-  QCheck.Gen.(
-    oneof_weighted([
-      (2, oneof_list(slide_texts)),
-      (3, slide_slice(~max_lines=25)),
-    ])
-  );
-
-let source = (~slide=?, ()) => {
-  open QCheck.Gen;
-  let (starts, fragments) =
-    switch (slide) {
-    | None => (starts, fragments)
-    | Some(_) => (starts @ projector_starts, projector_fragments)
-    };
-  let intact = oneof_list(starts);
-  let damaged = {
-    let* s = intact;
-    let* i = int_bound(String.length(s));
-    let* n = int_range(0, String.length(s) - i);
-    let+ t = oneof_list(["", "", "(", "[", "|", "#", "a", " "]);
-    String.prefix(s, i) ++ t ++ String.drop_prefix(s, i + n);
-  };
-  let pieces =
-    list_size(int_range(1, 10), oneof_list(fragments))
-    >|= String.concat(~sep="");
-  switch (slide) {
-  | None => oneof_weighted([(5, intact), (3, damaged), (2, pieces)])
-  | Some(slide) =>
-    oneof_weighted([(4, intact), (3, slide), (2, damaged), (2, pieces)])
-  };
-};
-
-/* A point anywhere in a row, including inside a token. It can also
-   end up past the new end of a line the user just shortened. */
-let point = s => {
-  open QCheck.Gen;
-  let rows = String.split(s, ~on='\n');
-  let* row = int_bound(List.length(rows) - 1);
-  let+ col = int_bound(String.length(List.nth_exn(rows, row)));
-  Util.Point.mk(~row, ~col);
-};
-
-/* Texts of one form each, to paste one after the other: what is made for a
-   form without looking at anything of its own is the same in both. */
-let same_forms = [
-  ["type A(x, y, z) = (x, y) in ", "type B(x, y, z) = (y, x) in "],
-  ["type A(x, y) = (x, y) in 0", "type B(x, y) = [A(x, y)] in 0"],
-  ["(1, 2, 3)", "(a, b, c)"],
-  ["[1, 2, 3]", "[a, b]"],
-  ["(a=1, b=2)", "(c=3, d=4)"],
-  ["fun (x, y, z) -> x", "fun (a, b, c) -> (a, b)"],
-  ["let f(x, y, z) = x in ", "let g(a, b, c) = f(a, b, c) in "],
-  ["f(1, 2, 3)", "f(_, 2, _)"],
-  ["type S = + A(Int, Bool) + B in ", "type T = + C(Int, Bool) + D in "],
-  ["type S = A + B + C in 0", "type T = D + E + F in 0"],
-  [
-    "module M = { let x = 1; let y = 2; type T = Int } in ",
-    "module N = { let x = 3; let y = 4; type T = Int } in ",
-  ],
-  [
-    "let m : { let x : Int; let y : Int } = ? in ",
-    "let n : { let x : Int; let y : Int } = ? in ",
-  ],
-  ["case x | 1 => a | 2 => b end", "case y | A => 1 | B => 2 end"],
-  ["poly a -> (a, a)", "typfun a -> fun (x : a, y : a) -> x"],
-  ["let (a, b) : (Int, Int) = (1, 2) in ", "let [a, b] : [Int] = [1] in "],
-  ["1 2 3", "1 2 3 4"],
-  ["f(1, 2)\n  # note #\n", "\"a\\nb\" ++ `c d`"],
-];
-
-/* Copying and cutting go with the segment that the page keeps, too, which it
-   puts back without reading the text anew. */
-let pastes = (~selection) => {
-  open QCheck.Gen;
-  let away =
-    oneof_list([
-      [],
-      [Edit(Move(Start))],
-      [Edit(Move(End))],
-      [Edit(Move(Local(Left, ByToken)))],
-    ]);
-  let paste = t => [Edit(Paste(t))];
-  let* m = away;
-  oneof_weighted([
-    (
-      5,
-      {
-        let* form = oneof_list(same_forms);
-        let* a = oneof_list(form);
-        let+ b = oneof_list(form);
-        paste(a) @ m @ paste(b);
-      },
-    ),
-    (
-      2,
-      {
-        let* sel = selection;
-        let+ a = oneof_list([Edit(Cut), Edit(Copy)]);
-        sel @ [a, PasteClipboard] @ m @ [PasteClipboard];
-      },
-    ),
-    (
-      2,
-      {
-        let+ t =
-          oneof_list([
-            "^^slider(3)",
-            "^^fold((1, 2))",
-            "^^fold(fun (x, y) -> x)",
-            "^^text(\"a\")",
-            "[^^check(true), ^^slider(4)]",
-          ]);
-        paste(t)
-        @ [Edit(Select(Term(Current))), Edit(Copy)]
-        @ [Edit(Unselect), Edit(Move(End)), PasteClipboard]
-        @ m
-        @ [PasteClipboard];
-      },
-    ),
-  ]);
-};
-
-let moves: list(Action.move) = [
-  Start,
-  End,
-  Local(Left, ByChar),
-  Local(Right, ByChar),
-  Local(Left, ByToken),
-  Local(Right, ByToken),
-  Vertical(Up, ByChar),
-  Vertical(Down, ByChar),
-  Line(Left),
-  Line(Right),
-];
-
-let block = (~slides, s) => {
-  let fragments = slides ? projector_fragments : fragments;
-  open QCheck.Gen;
-  let move = oneof_list(moves);
-  let selection =
-    oneof_weighted([
-      (3, move >|= (m => [shift(m)])),
-      (
-        2,
-        oneof_list([
-          [Edit(Select(All))],
-          [Edit(Select(Term(Current)))],
-          [Edit(Select(Smart(2, Right)))],
-        ]),
-      ),
-      (
-        3,
-        {
-          let* p = point(s);
-          let* q = point(s);
-          let+ style = oneof_list(Action.[ByChar, BySmart, ByToken]);
-          [click(p), shift(Point(q, Some(style)))];
-        },
-      ),
-      (
-        2,
-        {
-          let* p = point(s);
-          let+ q = point(s);
-          [Edit(Select(PointToPoint((p, q))))];
-        },
-      ),
-    ]);
-  let one = options => oneof_list(options) >|= (a => [a]);
-  let delete =
-    one([
-      backspace,
-      Edit(Destruct(Local(Right, ByChar))),
-      Edit(Destruct(Local(Left, ByToken))),
-      Edit(Destruct(Local(Right, ByToken))),
-      Edit(Destruct(Line(Left))),
-      Edit(Cut),
-    ]);
-  let wrap = oneof_list(["(", "[", "{", "\"", "#"]);
-  oneof_weighted([
-    (9, oneof_list(fragments) >|= type_keys),
-    (
-      5,
-      one([
-        backspace,
-        Edit(Destruct(Local(Right, ByChar))),
-        Edit(Insert("\n")),
-        Edit(Insert(" ")),
-      ]),
-    ),
-    (4, delete),
-    (6, one([Tab, Tab, Edit(ApplyCompletion(All))])),
-    (6, move >|= (m => [Edit(Move(m))])),
-    (4, point(s) >|= (p => [click(p)])),
-    (6, selection),
-    (
-      3,
-      {
-        let* sel = selection;
-        let+ c = wrap;
-        sel @ [Edit(Insert(c))];
-      },
-    ),
-    (
-      2,
-      {
-        let* sel = selection;
-        let* a = oneof_list([Edit(Cut), Edit(Copy)]);
-        let+ m = move;
-        sel @ [a, Edit(Move(m)), PasteClipboard];
-      },
-    ),
-    (2, oneof_list(fragments) >|= (t => [Edit(Paste(t))])),
-    (6, pastes(~selection)),
-    (5, oneof_list([[Undo], [Redo], [Undo, Redo], [Undo, Undo]])),
-    (
-      3,
-      one([
-        Edit(Project(SetIndicated(Specific(Fold)))),
-        Edit(Project(RemoveIndicated)),
-        ...slides
-             ? [
-               Edit(Project(SetIndicated(Specific(Slider)))),
-               Edit(Project(SetIndicated(Specific(Checkbox)))),
-               Edit(Project(SetIndicated(Specific(TextArea)))),
-               Edit(Project(NewlineInString)),
-               Edit(Project(Focus(0, TextArea, Some(Left)))),
-               Edit(Project(Focus(0, TextArea, Some(Right)))),
-             ]
-             : [],
-      ]),
-    ),
-    (
-      3,
-      one([
-        Edit(Probe(ToggleManual)),
-        Edit(Probe(ToggleAuto)),
-        Edit(Probe(ToggleStatics)),
-        Edit(Probe(RemoveAll)),
-      ]),
-    ),
-    (
-      2,
-      one([
-        Edit(Format(Spacing)),
-        Edit(Format(Pretty)),
-        Edit(Format(Indent)),
-        Edit(AdjustIndent(Left, Always)),
-        Edit(AdjustIndent(Right, Always)),
-        Edit(ToggleLineComment),
-        ...slides
-             ? [
-               Edit(AdjustIndent(Left, AtBoundary)),
-               Edit(Buffer(Set(TyDi))),
-               Edit(Move(Goal(NextProblem(Left)))),
-               Edit(Move(Goal(NextProblem(Right)))),
-               Edit(Introduce),
-             ]
-             : [],
-      ]),
-    ),
-    (
-      2,
-      {
-        let* p = point(s);
-        let* m = move;
-        let+ tail = delete;
-        [
-          click(p),
-          shift(m),
-          shift(Line(Left)),
-          shift(Line(Right)),
-          ...tail,
-        ];
-      },
-    ),
-  ]);
-};
+include EditSequence;
 
 /* A probe survives as the surrounding program changes sort and its
    binder becomes incomplete. Check every prefix while the alias has
@@ -773,6 +27,16 @@ let unfinished_alias = {
   ];
 };
 
+let delete_probe = (probe, edit) => [
+  Edit(Paste("1 + 2")),
+  click(at(0)),
+  Edit(Probe(probe)),
+  Edit(Select(All)),
+  Edit(edit),
+  Undo,
+  Redo,
+];
+
 /* Include structured gestures as well as the keys independently. Follow
    them with further edits, so the next key can expose a latent error. */
 let gestures = {
@@ -785,6 +49,8 @@ let gestures = {
     backspace,
   ];
   QCheck.Gen.oneof_list([
+    [Edit(Insert("#")), backspace, Undo, Redo],
+    type_keys("th") @ [Edit(Move(Local(Right, ByChar))), Tab],
     type_keys("[a")
     @ [left, backspace, Undo, Edit(Move(Start))]
     @ type_keys("f("),
@@ -794,14 +60,42 @@ let gestures = {
       Edit(Insert("(")),
     ],
     type_keys("if a") @ [Edit(Select(All)), Edit(Insert("(")), Tab],
+    delete_probe(ToggleManual, Insert("3")),
+    delete_probe(ToggleAuto, Cut),
     across(10),
     across(11),
   ]);
 };
 
+let hashes = {
+  open QCheck.Gen;
+  let* s = CommentExamples.fragments;
+  let* p = point(s);
+  let* at_end = bool;
+  let* insert =
+    oneof_list([
+      Edit(Insert("#")),
+      Edit(Paste("#")),
+      Edit(ToggleLineComment),
+      Edit(Paste("x #( \")#\" + ^^probe(1)")),
+      Edit(Paste("a\n^^fold(2)#")),
+    ]);
+  let* step =
+    oneof_list([backspace, Edit(Destruct(Local(Right, ByChar))), Tab]);
+  let+ more = block(~slides=false, s);
+  [Edit(Paste(s)), click(p), insert, step, ...more]
+  @ [
+    Edit(Move(at_end ? End : Start)),
+    Edit(Insert("#")),
+    backspace,
+    Undo,
+    Redo,
+  ];
+};
+
 /* Delete within a quoted token, across two, or in the fragment left
    when wrapping some of its text in the same delimiters. */
-let quotes = ["#", "\"", "`"];
+let quotes = EditorKeys.quotes;
 let quoted_deletion = {
   open QCheck.Gen;
   let* q = oneof_list(quotes);
@@ -839,7 +133,7 @@ let quoted_deletion = {
   start @ [select(lo, stop), delete, Edit(Destruct(Line(Left)))];
 };
 
-let histories_of = (~max_blocks=21, ~slide=?, ()) => {
+let histories_of = (~min_blocks=6, ~max_blocks=21, ~slide=?, ()) => {
   open QCheck.Gen;
   let* s = source(~slide?, ());
   let* initial =
@@ -851,13 +145,14 @@ let histories_of = (~max_blocks=21, ~slide=?, ()) => {
         (9, return([Edit(Paste(s))])),
         (1, gestures),
         (1, unfinished_alias),
+        (3, hashes),
         (2, quoted_deletion),
       ]);
     };
   let* p = point(s);
   let+ steps =
     list_size(
-      int_range(6, max_blocks),
+      int_range(min(min_blocks, max_blocks), max_blocks),
       block(~slides=Option.is_some(slide), s),
     );
   initial @ [click(p), ...List.concat(steps)];
@@ -915,43 +210,17 @@ let check = (~start, ~evaluate=?, ~attempt, keys) => {
   };
 };
 
-/* Drop chunks anywhere, down to individual keys. Do the same inside
-   pasted text so an entire source file need not be a single step. */
-let deletions = (xs, yield) => {
-  let rec chunks = width =>
-    if (width > 0) {
-      let rec drop = (before, after) =>
-        if (!List.is_empty(after)) {
-          let (chunk, rest) = List.split_n(after, width);
-          yield(List.rev_append(before, rest));
-          drop(List.rev_append(chunk, before), rest);
-        };
-      drop([], xs);
-      chunks(width / 2);
-    };
-  chunks(List.length(xs));
-};
-
-let shrink = (keys, yield) => {
-  deletions(keys, yield);
-  let pasted = (key, give) =>
-    switch (key) {
-    | Edit(Paste(s)) =>
-      let lines = String.split(s, ~on='\n');
-      if (List.length(lines) > 1) {
-        deletions(lines, ls =>
-          give(Edit(Paste(String.concat(~sep="\n", ls))))
-        );
-      };
-      if (String.length(s) <= 200) {
-        deletions(Token.to_list(s), cs =>
-          give(Edit(Paste(String.concat(cs))))
-        );
-      };
-    | _ => ()
-    };
-  QCheck.Shrink.list_elems(pasted, keys, yield);
-};
+let shrink =
+  EditorKeys.shrink(
+    ~paste=
+      fun
+      /* Only a literal paste owns clipboard text here. PasteClipboard
+         reads an earlier copy and other keys have no paste to shrink. */
+      | Edit(Paste(s)) => Some(s)
+      | _ => None,
+    ~of_paste=s =>
+    Edit(Paste(s))
+  );
 
 /* Replaying a whole slide can be expensive. Stop shrinking when the
    replay budget runs out and keep the shortest prefix found so far. */
@@ -1144,7 +413,7 @@ let multiline =
   Alcotest.test_case(
     "a probe can read every row of a pasted multiline token", `Quick, () =>
     List.iter(
-      ["\"\n", "\"a\nb\"", "#abc\ndef#", "\"a\n\nb\""],
+      ["\"\n", "\"a\nb\"", "#(abc\ndef)#", "\"a\n\nb\""],
       ~f=text => {
         let pasted = Edit(Paste(text));
         let rows = String.split(text, ~on='\n') |> List.length;
@@ -1166,6 +435,32 @@ let multiline =
           [pasted, Edit(Probe(ToggleAuto)), Undo, Redo],
         );
       },
+    )
+  );
+
+let unsafe_wrap =
+  Alcotest.test_case(
+    "decline the line alternative to an unsafe block", `Quick, () =>
+    run(
+      ~attempt=_ => (),
+      ~observe=
+        (before, key, _, after) =>
+          switch (key) {
+          | Edit(Insert("#")) =>
+            Alcotest.(check(bool))(
+              "unbalanced selection",
+              true,
+              Insert.unsafe_comment_wrap(zipper(before)),
+            );
+            Alcotest.(check(bool))(
+              "unchanged selection",
+              true,
+              Zipper.equal(zipper(before), zipper(after)),
+            );
+          /* Setup keys before the disputed "#" wrap have no wrap assertion. */
+          | _ => ()
+          },
+      [Edit(Paste(")#")), Edit(Select(All)), Edit(Insert("#"))],
     )
   );
 
@@ -1198,14 +493,14 @@ let split_comment =
           ],
         );
       play(
-        [Edit(Paste("#f((!  ) f((! )#"))],
-        12,
-        7,
+        [Edit(Paste("#(f((!  ) f((! ))#"))],
+        13,
+        8,
         Left,
         Edit(Destruct(Local(Right, ByChar))),
-        "f((!  #) f((#! )#",
+        "(f((!  #() f(()#! ))#",
       );
-      play(type_keys("#abc#"), 2, 3, Right, backspace, "#a#b#c");
+      play(type_keys("#(abc)#"), 3, 4, Right, backspace, "#(a#(b)#c)");
     },
   );
 
@@ -1240,7 +535,7 @@ let recut_ids =
                 );
               | _ => ()
               },
-          [Edit(Paste("#   b#\n(1)(2)"))]
+          [Edit(Paste("#(   b)#\n(1)(2)"))]
           @ selection
           @ [Edit(Insert("\""))],
         );
@@ -1328,7 +623,7 @@ let recut_caret =
     () => {
       let select = (a, b) => Edit(Select(PointToPoint((at(a), at(b)))));
       let caret = Alcotest.testable(Zipper.pp_caret, Zipper.equal_caret);
-      let play = (q, a, b, expected) =>
+      let play = (q, a, b, expected, after_line) =>
         run(
           ~attempt=_ => (),
           ~observe=
@@ -1344,7 +639,7 @@ let recut_caret =
               | Edit(Destruct(Line(_))) =>
                 Alcotest.(check(string))(
                   "delete to start",
-                  "e,=" ++ q ++ ">=" ++ q ++ "]" ++ q,
+                  after_line,
                   Printer.of_zipper(~holes="", ~concave_holes="", z),
                 )
               | _ => ()
@@ -1359,12 +654,16 @@ let recut_caret =
             Edit(Destruct(Line(Left))),
           ],
         );
-      List.iter(
-        quotes,
-        ~f=q => {
-          play(q, 4, 2, (Inner(0), Some("ee")));
-          play(q, 1, 4, (Outer, Some("e")));
-        },
+      /* Wrapping part of a line note stays inside that note. */
+      List.iter(quotes, ~f=q =>
+        if (Token.is_comment_delim(q)) {
+          play(q, 4, 2, (Inner(1), Some("#ee,=#(>=)#]")), "e,=#(>=)#]");
+          play(q, 1, 4, (Inner(0), Some("#e,=#(>=)#]")), "e,=#(>=)#]");
+        } else {
+          let after_line = "e,=" ++ q ++ ">=" ++ q ++ "]" ++ q;
+          play(q, 4, 2, (Inner(0), Some("ee")), after_line);
+          play(q, 1, 4, (Outer, Some("e")), after_line);
+        }
       );
     },
   );
@@ -1726,6 +1025,21 @@ let evaluates =
     },
   );
 
+let wide_line_end =
+  Alcotest.test_case(
+    "A click can land after a wide character and the text following it",
+    `Quick,
+    () => {
+      let rand = Stdlib.Random.State.make([|42|]);
+      let points = QCheck.Gen.generate(~rand, ~n=64, point("😀x"));
+      Alcotest.(check(bool))(
+        "end of line",
+        true,
+        List.exists(points, ~f=(p: Util.Point.t) => p.col == 3),
+      );
+    },
+  );
+
 /* The function stands where the point's label should be, so the point's error
    mark is drawn at both. The result shows the function as a fold, which has
    the same id as the hidden `fun`: the mark must not look for the latter.
@@ -1763,37 +1077,164 @@ let point_before_function =
     )
   );
 
-/* A result can show one thing of the program several times. */
-let shown_twice =
-  Alcotest.test_case("a result that shows one thing twice", `Quick, () =>
-    List.iter(
-      [
-        "let f = fun x -> x in (f, f)",
-        "let x = ? in (x, x)",
-        "let x = 1 2 3 in (x, x)",
-        "let t = (1, 2, 3) in (t, t)",
-      ],
-      ~f=text =>
+/* An unmatched closing parenthesis can leave the ascription among its
+   own parents. Inspecting the name must still present the binding. */
+let inspect_unfinished_binding =
+  Alcotest.test_case(
+    "inspect a name before an unmatched parenthesis",
+    `Quick,
+    () => {
+      let inspected = ref(None);
       run(
-        ~evaluate=evaluate_scratch,
         ~attempt=_ => (),
         ~observe=
-          (_, _, _, m) =>
-            Alcotest.(check(bool))(
-              "has a result",
-              true,
-              Option.is_some(shown_result(m)),
-            ),
+          (_, _, _, m) => {
+            view_page(m);
+            let cell = Option.value_exn(scratch_cell(m));
+            let statics = CodeEditable.Model.get_statics(cell.editor);
+            inspected := Indicated.presented_ci(zipper(m), statics.info_map);
+          },
+        [
+          Edit(Paste("1)=")),
+          Edit(Move(Start)),
+          Edit(Paste("let n:Int=")),
+          click(at(5)),
+        ],
+      );
+      switch (inspected^) {
+      | Some(InfoPat({ user_term: { term: Var("n"), _ }, _ })) => ()
+      /* Every other inspector result, including no selection, fails:
+         this click must identify exactly the pattern binding n. */
+      | _ => Alcotest.fail("expected to inspect the binding of n")
+      };
+    },
+  );
+
+/* The source slider stands on 3. Beside `-.` the result keeps a
+   slider for the promoted float, including after editing a line break. */
+let slider_beside_float =
+  Alcotest.test_case("a slider beside a float operator, evaluated", `Quick, () =>
+    List.iter(
+      [
+        (
+          [Edit(Paste("^^slider(3)i")), Edit(Move(Start))]
+          @ type_keys("-."),
+          "? -. ^^sliderf(3.0) i ?",
+        ),
+        (
+          [
+            Edit(Paste("i\n^^slider(3)")),
+            Edit(Move(Point(Util.Point.mk(~row=1, ~col=0), None))),
+          ]
+          @ type_keys("in-."),
+          "i in ? -. ^^sliderf(3.0)",
+        ),
+      ],
+      ~f=((keys, expected)) => {
+        let shown = ref("");
+        run(
+          ~evaluate=evaluate_scratch,
+          ~attempt=_ => (),
+          ~observe=
+            (_, _, _, m) => {
+              view_page(m);
+              shown :=
+                Option.value_map(
+                  shown_value(m),
+                  ~default="",
+                  ~f=_ => {
+                    let (_, editor) =
+                      selectable_result(Option.value_exn(scratch_cell(m)));
+                    Printer.of_zipper(~holes="?", editor.editor.state.zipper);
+                  },
+                );
+            },
+          keys,
+        );
+        Alcotest.(check(string))("the result", expected, shown^);
+      },
+    )
+  );
+
+/* Each paste checks the selectable result and the drawer on the page. */
+let pasted_results = (name, examples) =>
+  Alcotest.test_case(name, `Quick, () =>
+    List.iter(examples, ~f=text =>
+      run(
+        ~evaluate=evaluate_drawer,
+        ~attempt=_ => (),
+        ~observe=(_, _, _, m) => check_drawer(text, m),
         [Edit(Paste(text))],
       )
     )
   );
 
-/* The paste both expands a livelit and opens a comment after it.
-   The inner offset belongs to the comment. */
+/* A result can hold a form that nobody finished, whose operand is missing. */
+let unfinished_result =
+  Alcotest.test_case("a result that ends in an unfinished form", `Quick, () =>
+    List.iter(
+      ["} in let [= {let]", "} let [s = {let]", "+} in let c[s = { let] x"],
+      ~f=text => {
+        let has_result = ref(false);
+        run(
+          ~evaluate=evaluate_scratch,
+          ~attempt=_ => (),
+          ~observe=
+            (_, _, _, m) => {
+              view_page(m);
+              has_result := Option.is_some(shown_value(m));
+            },
+          [Edit(Paste(text))],
+        );
+        Alcotest.(check(bool))(text, true, has_result^);
+      },
+    )
+  );
+
+/* Each use of a livelit starts from the same default model. */
+let two_livelits =
+  Alcotest.test_case(
+    "type one livelit twice",
+    `Quick,
+    () => {
+      let last = ref(None);
+      run(
+        ~attempt=_ => (),
+        ~observe=
+          (_, _, _, m) => {
+            view_page(m);
+            last := Some(zipper(m));
+          },
+        type_keys("^slider + ^slider "),
+      );
+      let parsed =
+        MakeTerm.from_zip_for_sem(Option.value_exn(last^), ~root=Exp);
+      Alcotest.(check(int))(
+        "both expanded",
+        2,
+        List.length(parsed.projector_list),
+      );
+    },
+  );
+
+let shown_twice =
+  pasted_results(
+    "a result that shows one thing twice",
+    ["let f = fun x -> x in (f, f)", "let t = (1, 2, 3) in (t, t)"],
+  );
+
+let holes_twice =
+  pasted_results(
+    "a result that shows the same hole twice",
+    ["let x = ? in (x, x)", "let x = 1 2 3 in (x, x)"],
+  );
+
+/* The inner offset belongs to the comment after the expanding livelit.
+   Pasting a lone hash leaves the caret outside an unfinished comment.
+   Replace it by typing the opener to put the caret inside the pair. */
 let livelit_comment =
   Alcotest.test_case(
-    "expanding a pasted livelit leaves the caret in the following comment",
+    "expanding a livelit leaves the caret in the following comment",
     `Quick,
     () => {
       let play = keys =>
@@ -1816,7 +1257,7 @@ let livelit_comment =
                 );
                 Alcotest.(check(option(string)))(
                   "inside comment",
-                  Some(Poly.equal(key, Redo) ? "##" : "#x#"),
+                  Some(Poly.equal(key, Redo) ? "#()#" : "#(x)#"),
                   Zipper.caret_token(z),
                 );
               | _ => ()
@@ -1824,15 +1265,81 @@ let livelit_comment =
           keys @ [Undo, Redo, Edit(Insert("x"))],
         );
       List.iter(["^slider", "^emotion"], ~f=name =>
-        play([Edit(Paste("=")), Edit(Paste(name ++ " #"))])
+        play([
+          Edit(Paste("=")),
+          Edit(Paste(name ++ " #")),
+          backspace,
+          Edit(Insert("#")),
+          Edit(Insert("(")),
+        ])
       );
-      let stop = Util.Point.mk(~row=1, ~col=10);
-      play([
-        Edit(Paste("#ab#\n#^slider #\n#c#")),
-        Edit(Select(PointToPoint((at(2), stop)))),
-        Edit(Copy),
-        PasteClipboard,
-      ]);
+      /* Pasting the same selection back leaves the name in the comment. */
+      let stop = Util.Point.mk(~row=1, ~col=12);
+      let text = "#(ab)#\n#(^slider )#\n#(c)#";
+      run(
+        ~attempt=_ => (),
+        ~observe=
+          (_, key, _, m) =>
+            switch (key) {
+            | Redo
+            | Edit(Insert("x")) =>
+              Alcotest.(check(string))(
+                "no trigger in a comment",
+                Poly.equal(key, Redo) ? text : "#(ab)#\n#(^slider )#x\n#(c)#",
+                Printer.of_zipper(~holes="", ~concave_holes="", zipper(m)),
+              )
+            | _ => () /* Check the restored paste and the next keystroke. */
+            },
+        [
+          Edit(Paste(text)),
+          Edit(Select(PointToPoint((at(2), stop)))),
+          Edit(Copy),
+          PasteClipboard,
+          Undo,
+          Redo,
+          Edit(Insert("x")),
+        ],
+      );
+    },
+  );
+
+/* A result can have a float where the source has an integer slider. */
+let promoted_slider =
+  Alcotest.test_case(
+    "The slider displays the literal in the result",
+    `Quick,
+    () => {
+      let has = (kind, z) =>
+        Segment.exists_deep(
+          Zipper.zip(z),
+          ~f=
+            fun
+            | Projector(p) => ProjectorCore.Kind.equal(p.kind, kind)
+            | Tile(_)
+            | Secondary(_)
+            | Grout(_) => false,
+        );
+      run(
+        ~attempt=_ => (),
+        ~evaluate=evaluate_scratch,
+        ~observe=
+          (_, _, _, m) => {
+            view_page(m);
+            Alcotest.(check(bool))("source", true, has(Slider, zipper(m)));
+            Alcotest.(check(bool))(
+              "result",
+              true,
+              Option.exists(
+                scratch_cell(m),
+                ~f=cell => {
+                  let (_, editor) = selectable_result(cell);
+                  has(SliderF, editor.editor.state.zipper);
+                },
+              ),
+            );
+          },
+        [Edit(Paste("^^slider(1)>.="))],
+      );
     },
   );
 
@@ -1856,39 +1363,98 @@ let select_across_pastes =
    ended. A card reads its constructors as text, and the declaration is new
    syntax, which has ids of its own. */
 let shows_ended_constructors =
+  pasted_results(
+    "a result with constructors whose declarations have ended",
+    [
+      /* Both the fold and B are printed from the ended declaration. */
+      "(type T=B+^^fold(1) in B)",
+      ")) in\nlet card: (+Spades, +Jack) = ^^card((Spades, Jack)) in",
+      "let (bad, Result) = (type t = Error(?) + Ok(?) in Ok)(1) in ?",
+    ],
+  );
+
+/* A fold may share the id of the outer function. Even a second function
+   inside that fold needs its own id. */
+let fold_identity =
   Alcotest.test_case(
-    "a result with constructors whose declarations have ended", `Quick, () =>
-    List.iter(
-      [
-        /* Both the fold and B are printed from the ended declaration. */
-        "(type T=B+^^fold(1) in B)",
-        ")) in\nlet card: (+Spades, +Jack) = ^^card((Spades, Jack)) in",
-        "let (bad, Result) = (type t = Error(?) + Ok(?) in Ok)(1) in ?",
-      ],
-      ~f=text =>
-      run(
-        ~evaluate=evaluate_scratch,
-        ~attempt=_ => (),
-        ~observe=
-          (_, _, _, m) => {
-            Alcotest.(check(bool))(
-              "shows a result",
-              true,
-              Option.is_some(shown_result(m)),
-            );
-            view_page(m);
-          },
-        [Edit(Paste(text))],
-      )
+    "only the function represented by a fold shares its id",
+    `Quick,
+    () => {
+      let code =
+        AtOnce.zipper("fun x -> fun y -> x") |> Zipper.unselect_and_zip;
+      let syntax = Segment.parenthesize(~sort=Exp, code);
+      let folded = piece => {
+        let p = ProjectorCore.mk(~id=Piece.id(piece), Fold, syntax, "");
+        Zipper.unzip([Piece.Projector(p)]);
+      };
+      switch (List.filter(code, ~f=p => !Piece.is_secondary(p))) {
+      | [outer, inner, body] =>
+        check_ids(~result=true, folded(outer));
+        List.iter([inner, body], ~f=p =>
+          switch (check_ids(~result=true, folded(p))) {
+          | exception (Mismatch("ids", _, _)) => ()
+          | () =>
+            Alcotest.fail("fold took the id of " ++ Printer.of_segment([p]))
+          }
+        );
+      | _ => Alcotest.fail("expected the two functions and their body")
+      };
+    },
+  );
+
+/* The distinct shards of a partly assembled let share one tile id. */
+let shared_shards = () => {
+  switch (Haz3lcore.Parser.to_segment(~root=Exp, "let x = 1 in 0")) {
+  | Some([Tile(t), ..._]) =>
+    let seen = check_segment_ids(Tile.disassemble(t));
+    Alcotest.(check(int))(
+      "three shards",
+      3,
+      List.length(Hashtbl.find_multi(seen, t.id)),
+    );
+  | _ => Alcotest.fail("expected a let tile")
+  };
+};
+
+let probe_history = (name, probe, edit, has_probe: Refractors.t => bool) =>
+  Alcotest.test_case(name, `Quick, () =>
+    run(
+      ~attempt=_ => (),
+      ~observe=
+        (_, key, _, m) => {
+          let present = has_probe(zipper(m).refractors);
+          switch (key) {
+          | Edit(Select(All))
+          | Undo => Alcotest.(check(bool))("probe present", true, present)
+          | Redo => Alcotest.(check(bool))("probe gone", false, present)
+          | Edit(a) when Poly.equal(a, edit) =>
+            Alcotest.(check(bool))("probe gone", false, present)
+          | Edit(Paste(_) | Move(_) | Probe(_)) => ()
+          | Tab
+          | PasteClipboard
+          | Edit(_) =>
+            /* delete_probe only emits the setup, edit, undo and redo steps above. */
+            Alcotest.fail("unexpected step in probe_history")
+          };
+        },
+      delete_probe(probe, edit),
     )
   );
 
 let tests = (
   "Edit Sequence",
   [
+    Alcotest.test_case("a let split into shards", `Quick, shared_shards),
+    probe_history("type over a manual probe", ToggleManual, Insert("3"), r =>
+      !List.is_empty(r.manuals)
+    ),
+    probe_history("cut an automatic probe", ToggleAuto, Cut, r =>
+      !Util.Id.Map.is_empty(r.multis.ids)
+    ),
     no_rules,
     across_forms,
     multiline,
+    unsafe_wrap,
     split_comment,
     recut_ids,
     wrap_again,
@@ -1898,11 +1464,35 @@ let tests = (
     timeout_agreement,
     different_observations,
     different_source_info,
+    wide_line_end,
     point_before_function,
     shown_twice,
     recut_caret,
     livelit_comment,
+    promoted_slider,
     shows_ended_constructors,
+    slider_beside_float,
+    unfinished_result,
+    two_livelits,
+    inspect_unfinished_binding,
+    ...law(
+         /* Every key evaluates and renders a whole page. Keep the quick
+            history short, and exercise full slides in the 500 long runs. */
+         ~quick=1,
+         ~parts=20,
+         ~cases=
+           histories_of(
+             ~min_blocks=2,
+             ~max_blocks=4,
+             ~slide=slide_slice(~max_lines=4),
+             (),
+           ),
+         ~slow_cases=histories_of(~slide=slide_source, ()),
+         ~max_shrinks=60,
+         ~evaluate=evaluate_scratch,
+         ~start=((), _, _, _, after) => view_page(after),
+         "No sequence of edits raises",
+       ),
   ]
   @ law(
       ~quick=0,
@@ -1914,15 +1504,5 @@ let tests = (
       ~start=((), _, _, _, after) => agrees_after_key(after),
       "every key agrees with a fresh check and evaluation",
     )
-  @ law(
-      ~quick=2,
-      ~parts=20,
-      ~cases=
-        histories_of(~max_blocks=10, ~slide=slide_slice(~max_lines=6), ()),
-      ~slow_cases=histories_of(~slide=slide_source, ()),
-      ~max_shrinks=60,
-      ~evaluate=evaluate_scratch,
-      ~start=((), _, _, _, after) => view_page(after),
-      "No sequence of edits raises",
-    ),
+  @ [fold_identity, holes_twice],
 );

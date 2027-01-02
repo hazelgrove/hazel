@@ -241,50 +241,167 @@ let census = () => {
   );
 };
 
-/* A copy with every unknown's provenance changed: new objects, the same
+/* A copy with every hole's provenance changed: new objects, the same
    hash, so a remembered answer is what it gets. */
 let twin = (ty: Typ.t): Typ.t =>
   Typ.map_term(
     ~f_typ=
       (continue, t: Typ.t) =>
-        switch (t.term) {
-        | Unknown(_) => {
-            ...t,
-            term: Unknown(Internal),
-          }
+        switch (Typ.written_term(t)) {
+        | Unknown(Dynamic) => continue(t)
+        | Unknown(_) => Typ.with_term(t, Unknown(Internal))
         | _ => continue(t)
         },
     ty,
   );
-/* consistent_by_hash's question, asked with no memo */
-let consistent_directly = (x, y) =>
-  Ascriptions.unrolled_consistent(x, Ascriptions.head_of(y));
 
-/* Cached consistency agrees with a direct check in either direction,
-   even when unknowns have a different provenance. */
-let remembered_is_direct = ((a, b)) => {
-  let ctx = Builtins.ctx_init(None);
-  let closed = ty => TypeDecl.close(ctx, Typ.resolve_vars(ctx, ty));
-  let (a, b) = (closed(a), closed(b));
-  List.for_all(
-    ~f=
-      ((x, y)) =>
-        Bool.equal(
-          Ascriptions.consistent_by_hash(x, y),
-          consistent_directly(x, y),
-        ),
-    [(a, b), (twin(a), twin(b)), (b, a), (twin(b), twin(a))],
-  );
+/* The type with one of its atoms or labels changed, the [n]th if one counts
+   around. Two types drawn apart hardly ever share a key by mistake; a type and
+   its near miss do as soon as the key leaves out that part. None if it has
+   neither. */
+let near_miss = (n: int, ty: Typ.t): option(Typ.t) => {
+  let change = place => {
+    let seen = ref(0);
+    let is_here = () => {
+      incr(seen);
+      seen^ == place;
+    };
+    let changed =
+      Typ.map_term(
+        ~f_typ=
+          (go, t: Typ.t) =>
+            switch (Typ.written_term(t)) {
+            | Atom(c) when is_here() =>
+              Typ.with_term(t, Atom(Atom.equal_cls(c, Int) ? String : Int))
+            /* A hole's contents are provenance, which a key leaves out. */
+            | Unknown(_) => t
+            /* Look for a place in every part. */
+            | _ => go(t)
+            },
+        ~f_label=
+          (go, l: Label.t) =>
+            switch (l.term) {
+            | Label(name) when is_here() => {
+                ...l,
+                term: Label(name ++ "_"),
+              }
+            /* Any other label has no name to change. */
+            | _ => go(l)
+            },
+        ty,
+      );
+    (changed, seen^);
+  };
+  let (_, places) = change(0);
+  places == 0 ? None : Some(fst(change(1 + n % places)));
 };
 
+let consistent_directly = Ascriptions.consistent_directly;
+
+/* An open signature, a projector, an expression literal or unparsed
+   binder or label anywhere in the type rules out a structural key.
+   An unknown's contents are provenance and play no part. */
+let needs_direct_check = ty => {
+  let found = ref(false);
+  let note = part => {
+    found := true;
+    part;
+  };
+  ignore(
+    Typ.map_term(
+      ~f_typ=
+        (go, t: Typ.t) =>
+          switch (Typ.written_term(t)) {
+          | Projector(_)
+          | Path(Literal(_))
+          | Sig(Open(_)) => note(t)
+          | Unknown(_) => t
+          /* Look for the same syntax in every part. */
+          | _ => go(t)
+          },
+      ~f_label=
+        (go, l: Label.t) =>
+          switch (l.term) {
+          | MultiHole(_) => note(l)
+          /* Other labels have no unparsed contents. */
+          | _ => go(l)
+          },
+      ~f_tpat=
+        (go, p: TPat.t) =>
+          switch (p.term) {
+          | MultiHole(_) => note(p)
+          /* A parameter group or tuple can contain another binder. */
+          | _ => go(p)
+          },
+      ty,
+    ),
+  );
+  found^;
+};
+
+/* The remembered answer agrees with the direct one in either order,
+   including after a change to the provenance of unknowns. */
+let remembered_is_direct = (a, b) =>
+  List.for_all(
+    [(a, b), (twin(a), twin(b)), (b, a), (twin(b), twin(a))],
+    ~f=((x, y)) =>
+    Bool.equal(
+      Ascriptions.consistent_by_hash(x, y),
+      consistent_directly(x, y),
+    )
+  );
+
 let consistency_law = {
-  let ty = QCheck_Util.arb_typ(~minimal_idents=true, 5);
+  let direct = QuickAndSlow.aim(~minimum=1, "unhashable syntax");
+  let deferred = QuickAndSlow.aim("deferred types");
+  let compared = QuickAndSlow.aim(~minimum=100, "runtime comparisons");
+  let near = QuickAndSlow.aim(~minimum=100, "types beside their near miss");
+  let gen =
+    QCheck.Gen.oneof_weighted([
+      (2, QCheck_Util.arb_typ(~minimal_idents=true, 5).gen),
+      (1, QCheck_Util.arb_typ_full(~size=2, ~fuel=2, ()).gen),
+    ]);
+  let arb = QCheck.make(~print=Typ.show, gen);
+  let check_key = ty =>
+    if (needs_direct_check(ty)) {
+      QuickAndSlow.reach(direct);
+      Option.is_none(TypHash.hash(ty))
+      || QCheck.Test.fail_report("unhashable syntax got a key");
+    } else {
+      true;
+    };
+  let ctx = Builtins.ctx_init(None);
+  let close = ty => TypeDecl.close(ctx, Typ.resolve_vars(ctx, ty));
+  let is_function = Typ.somewhere(TypDeferral.is_deferral);
   QuickAndSlow.law(
-    ~quick=50,
-    ~count=1000,
+    ~quick=30,
+    ~count=1500,
+    ~aims=[direct, deferred, compared, near],
     "the remembered consistency answer is the direct one, both ways",
-    QCheck.pair(ty, ty),
-    remembered_is_direct,
+    QCheck.triple(arb, arb, QCheck.nat_small),
+    ((x, y, n)) => {
+      let safe = check_key(x) && check_key(y);
+      /* Signatures have been closed by the time they reach a cast. */
+      let (a, b) = (close(x), close(y));
+      if (is_function(a) || is_function(b)) {
+        /* A deferred application is a type function. Only its key is at issue. */
+        QuickAndSlow.reach(deferred);
+        safe;
+      } else {
+        QuickAndSlow.reach(compared);
+        safe
+        && remembered_is_direct(a, b)
+        && Option.for_all(
+             near_miss(n, a),
+             ~f=missed => {
+               QuickAndSlow.reach(near);
+               /* The type itself first, so that its answer is there to be
+                  taken for the other's. */
+               remembered_is_direct(a, a) && remembered_is_direct(a, missed);
+             },
+           );
+      };
+    },
   );
 };
 
@@ -311,12 +428,14 @@ let family = arg => {
 };
 
 /* A surviving type and a fresh copy must still share a key after the
-   name tables turn over, including at cast sites. */
+   name tables turn over, including at cast sites. A copy has the holes of
+   the original: a signature or label hole elsewhere is another unknown. */
 let same_after_release = steps => {
   let site = Sig.fresh(EmptyHole);
+  let label_hole = QCheck_Util.fresh_label_hole();
   let copy = () =>
     arrow(
-      QCheck_Util.shared_typ(steps),
+      QCheck_Util.shared_typ(~label_hole=() => label_hole, steps),
       t(Sig(Closed(ClosedSig.of_items([site])))),
     );
   let live = copy();
@@ -467,8 +586,18 @@ let tests = (
               ty_int(),
             ),
           ]);
+        /* Even if a pending extension has an unknown head, filling its
+           label hole can still change the fields. */
+        let pending = t(ProdExtension(named, hole));
         List.iter(
-          [(named, hole), (hole, named), (hole, hole)], ~f=((a, b)) =>
+          [
+            (named, hole),
+            (hole, named),
+            (hole, hole),
+            (pending, named),
+            (named, pending),
+          ],
+          ~f=((a, b)) =>
           check(
             bool,
             Typ.pretty_print(a) ++ " and " ++ Typ.pretty_print(b),
@@ -537,6 +666,11 @@ let tests = (
       "a constructor with and without a payload",
       sum([("A", Some(ty_int())), ("B", None)]),
       sum([("A", None), ("B", None)]),
+    ),
+    same(
+      "two copies of a type",
+      arrow(ty_int(), ty_bool()),
+      arrow(ty_int(), ty_bool()),
     ),
     same(
       "a copy with every id replaced",

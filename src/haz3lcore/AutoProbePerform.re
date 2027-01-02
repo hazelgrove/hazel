@@ -4,10 +4,9 @@
  * Driven by Editor.calculate. */
 open Language;
 
-/* Walk ancestors outermost-to-innermost, picking the def of the
- * enclosing Let / first component of a Seq / the bare expression at the cursor
- * (types aren't probeable); fall back to the cursor's own piece. A Test target
- * is rewritten to its body (unwrap_test) to probe the boolean condition. */
+/* Traverse continuation bodies and module members. An unevaluated
+   header stops the search even when the caret sits on an expression.
+   A test probes its condition. */
 let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) => {
   open Language;
 
@@ -25,13 +24,6 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
 
   let probe_for_piece = (id: Id.t): option(Id.t) =>
     switch (Statics.Map.lookup(id, statics)) {
-    | Some(
-        InfoExp({
-          user_term: { term: Let(_, def, _) | ModuleExp(_, def, _), _ },
-          _,
-        }),
-      ) =>
-      Some(IdTagged.rep_id(def))
     | Some(InfoMod({ user_term, _ })) =>
       switch (Mod.def(user_term)) {
       | Some(Exp(def)) => Some(Exp.rep_id(def))
@@ -39,8 +31,11 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
       }
     | Some(InfoExp({ user_term: { term: Seq(e1, _), _ }, _ })) =>
       Some(IdTagged.rep_id(e1))
-    | Some(InfoExp({ user_term: { term: TyAlias(_), _ }, _ })) => None
-    | Some(InfoExp({ user_term, _ })) => Some(IdTagged.rep_id(user_term))
+    | Some(InfoExp({ user_term, _ })) =>
+      switch (DefForm.parts(user_term)) {
+      | Some({ value, _ }) => Option.map(value, ~f=Exp.rep_id)
+      | None => Some(Exp.rep_id(user_term))
+      }
     | _ => None
     };
 
@@ -54,63 +49,46 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
     | _ => false
     };
 
-  let find_target = (starting_id: Id.t, ancestors: list(Id.t)): option(Id.t) => {
-    let len = List.length(ancestors);
-    let rec walk = (idx: int): option(Id.t) =>
-      if (idx < 0) {
-        None;
-      } else {
-        let anc_id = List.nth_exn(ancestors, idx);
-        let child_id =
-          if (idx == 0) {
-            starting_id;
-          } else {
-            List.nth_exn(ancestors, idx - 1);
-          };
+  let find_target = (starting_id, ancestors) => {
+    /* Only falling off the end uses the caret piece as a fallback. */
+    let rec walk = ids =>
+      switch (ids) {
+      | [] => probe_for_piece(starting_id)
+      | [anc_id, ...rest] =>
+        let child_id = Option.value(List.hd(rest), ~default=starting_id);
+        let descend = def =>
+          Id.equal(child_id, Exp.rep_id(def)) && module_literal(def);
         switch (Statics.Map.lookup(anc_id, statics)) {
         | Some(InfoExp({ user_term, _ })) when module_literal(user_term) =>
-          walk(idx - 1)
-        | Some(
-            InfoExp({
-              user_term:
-                { term: Let(_, def, body) | ModuleExp(_, def, body), _ },
-              _,
-            }),
-          ) =>
-          if (Id.equal(child_id, Exp.rep_id(body))
-              || Id.equal(child_id, Exp.rep_id(def))
-              && module_literal(def)) {
-            walk(idx - 1);
-          } else {
-            Some(Exp.rep_id(def));
-          }
+          walk(rest)
         | Some(InfoMod({ user_term, _ })) =>
           switch (Mod.def(user_term)) {
-          | Some(Exp(def))
-              when
-                Id.equal(child_id, Exp.rep_id(def)) && module_literal(def) =>
-            walk(idx - 1)
+          | Some(Exp(def)) when descend(def) => walk(rest)
           | Some(Exp(def)) => Some(Exp.rep_id(def))
           | _ => None
           }
-        | Some(InfoExp({ user_term: { term: Seq(e1, e2), _ }, _ })) =>
-          let e1_id = IdTagged.rep_id(e1);
-          let e2_id = IdTagged.rep_id(e2);
-          if (Id.equal(child_id, e1_id) || Id.equal(child_id, e2_id)) {
-            walk(idx - 1);
+        | Some(InfoExp({ user_term: { term: Seq(first, second), _ }, _ })) =>
+          if (Id.equal(child_id, Exp.rep_id(first))
+              || Id.equal(child_id, Exp.rep_id(second))) {
+            walk(rest);
           } else {
-            Some(e1_id);
-          };
-        | Some(InfoExp({ user_term: { term: TyAlias(_, _, body), _ }, _ })) =>
-          if (Id.equal(child_id, IdTagged.rep_id(body))) {
-            walk(idx - 1);
-          } else {
-            None;
+            Some(Exp.rep_id(first));
+          }
+        | Some(InfoExp({ user_term, _ })) =>
+          switch (DefForm.parts(user_term)) {
+          | Some({ body, value, _ }) =>
+            if (Id.equal(child_id, Exp.rep_id(body))
+                || Option.exists(value, ~f=descend)) {
+              walk(rest);
+            } else {
+              Option.map(value, ~f=Exp.rep_id);
+            }
+          | None => Some(anc_id)
           }
         | _ => Some(anc_id)
         };
       };
-    walk(len - 1);
+    walk(List.rev(ancestors));
   };
 
   /* WORKAROUND: function-sugar reuses the surface Let's id, so it appears twice
@@ -129,11 +107,7 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
   switch (Statics.Map.lookup(id, statics)) {
   | Some(info) =>
     let ancestors = dedup_adjacent(Info.ancestors_of(info));
-    let target =
-      switch (find_target(id, ancestors)) {
-      | Some(_) as result => result
-      | None => probe_for_piece(id)
-      };
+    let target = find_target(id, ancestors);
     Option.map(~f=unwrap_test, target);
   | None => None
   };
@@ -265,11 +239,16 @@ let update_autoprobe =
         )
       }
     | Caret =>
-      let current_def = current_toplevel_def(info_map, z);
+      /* Statics can lag an edit; ignore anchors from stale info_map whose
+         syntax was just deleted so autoprobe_target does not retain them. */
+      let live = ProbePerform.live_target(~syntax);
+      let current_def =
+        current_toplevel_def(info_map, z) |> Option.filter(~f=live);
       /* Function-sugar: also anchor the param patterns so params are probed on the header line(s). */
       let current_params =
         Option.value_map(current_def, ~default=[], ~f=def_id =>
           ProbePerform.function_sugar_param_anchors(info_map, def_id)
+          |> List.filter(~f=live)
         );
       let anchors = Option.to_list(current_def) @ current_params;
       /* def body carries cursor following (gated on auto_focus); the param anchor is added without it, keeping focus on the body's first sample. */
@@ -336,6 +315,71 @@ let update_autoprobe =
         ...r,
         autoprobe_target: current_anchors,
       }
+    );
+  };
+};
+
+let tail_id = (syntax: CachedSyntax.t) => syntax.last_expression;
+
+/* the ⇓ toggle: one probe on the last expression, an open drawer with no
+   marks on the code. it follows the expression as it changes; a previous
+   anchor the auto-probe still holds goes back to a plain probe */
+let update_tail =
+    (
+      ~on: bool,
+      ~syntax: CachedSyntax.t,
+      ~info_map: Statics.Map.t,
+      z: Zipper.t,
+    )
+    : Zipper.t => {
+  let target = on ? tail_id(syntax) : None;
+  let prev = z.refractors.tail_target;
+  /* its entry keeps the drawer's own state (a menu, a rich view) */
+  let placed =
+    switch (target) {
+    | Some(id) =>
+      /* A manual probe takes precedence. Rebuild if adding one left
+         both entries at this site, or removing it left neither. */
+      !
+        Bool.equal(
+          Id.Map.mem(z.refractors.multis.ephemerals, id),
+          List.Assoc.mem(z.refractors.manuals, ~equal=Id.equal, id),
+        )
+    | None => true
+    };
+  if (Option.equal(Id.equal, target, prev) && placed) {
+    z;
+  } else {
+    let z =
+      Zipper.update_refractors(z, r =>
+        {
+          ...r,
+          tail_target: target,
+        }
+      )
+      |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map);
+    Zipper.update_ephemerals(
+      eph => {
+        let eph =
+          switch (prev) {
+          | Some(old)
+              when
+                !Option.equal(Id.equal, Some(old), target)
+                && Id.Map.mem(eph, old) =>
+            Id.Map.set(eph, ~key=old, ~data=Refractors.mk_entry(Probe))
+          | _ => eph
+          };
+        switch (target) {
+        | Some(id) when Id.Map.mem(eph, id) =>
+          Id.Map.set(
+            eph,
+            ~key=id,
+            ~data=Refractors.mk_entry(~model=ProbeProj.tail_model, Probe),
+          )
+        | _ => eph
+        };
+      },
+      z,
     );
   };
 };

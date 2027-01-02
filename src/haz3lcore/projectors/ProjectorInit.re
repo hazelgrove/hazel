@@ -38,6 +38,22 @@ let init_or_noop =
   | None => syntax
   };
 
+let init_from_str =
+    (
+      ~id=?,
+      kind: ProjectorCore.Kind.t,
+      syntax: syntax,
+      any: Language.Any.t,
+      model_str: string,
+    )
+    : option(syntax) => {
+  let (module P) = to_module(kind);
+  P.init(any)
+  |> Option.map(~f=_: syntax =>
+       Projector(ProjectorCore.mk(~id?, kind, syntax, model_str))
+     );
+};
+
 let init_or_noop_from_str =
     (
       ~id=?,
@@ -46,10 +62,8 @@ let init_or_noop_from_str =
       any: Language.Any.t,
       model_str: string,
     )
-    : syntax => {
-  let (module P) = to_module(kind);
-  switch (P.init(any)) {
+    : syntax =>
+  switch (init_from_str(~id?, kind, syntax, any, model_str)) {
+  | Some(pr) => pr
   | None => syntax
-  | Some(_) => Projector(ProjectorCore.mk(~id?, kind, syntax, model_str))
   };
-};

@@ -21,9 +21,51 @@ let call_of_builtin = (name: string): string =>
     fail("no call that shows what " ++ name ++ " does with other builtins")
   };
 
+/* The two deliberate errors are outside the slide's passing assertions. */
+let check_float_slide = (text, probes: Sample.Map.t) => {
+  open Alcotest;
+  let path =
+    Test_MenhirCorpus.corpus_roots
+    |> List.map(~f=dir => Filename.concat(dir, "docs/reference/floats.hz"))
+    |> List.find_exn(~f=Stdlib.Sys.file_exists);
+  let expected =
+    Haz3lcore.PersistentZipper.of_slide_text(In_channel.read_all(path));
+  check(string, "registered Floats source", expected.backup_text, text);
+  let values =
+    Id.Map.data(probes)
+    |> List.concat
+    |> List.map(~f=(s: Sample.t) => s.value.term);
+  /* Both counts select exact probe results. Any other term, including a
+     future constructor, is neither a DivideByZero hole nor a string atom. */
+  let errors =
+    List.count(
+      values,
+      ~f=
+        fun
+        | DynamicErrorHole(_, DivideByZero) => true
+        | _ => false,
+    );
+  check(int, "integer division and float remainder by zero", 2, errors);
+  List.iter(["0.0", "-0.0"], ~f=sign =>
+    check(
+      int,
+      "one clamp probe showing " ++ sign,
+      1,
+      List.count(
+        values,
+        ~f=
+          fun
+          | Atom(String(s)) => String.equal(s, sign)
+          | _ => false,
+      ),
+    )
+  );
+};
+
 let tests = (
   "Evaluator.Builtins",
   [
+    slide_tests_pass(~check_slide=check_float_slide, "Floats"),
     test_case(
       "a local shadows a builtin before and after another binding",
       `Quick,
@@ -238,6 +280,46 @@ let tests = (
         ~f=((program, expected)) =>
         parse_and_evaluate_test(expected, program)
       )
+    ),
+    test_case("Builtins on floats, ints and colors return", `Quick, () =>
+      List.iter(
+        [
+          ("is_finite(1.0)", "true"),
+          ("is_infinite(infinity)", "true"),
+          ("is_nan(nan)", "true"),
+          ("abs_int(0 - 3)", "3"),
+          ("color_lightness(Transparent)", "0."),
+          ("color_lightness(color_mix(Transparent, Transparent, 0.5))", "0."),
+          /* a start past any machine integer finds nothing */
+          ({|string_search("a", "a", 99999999999999999999) + 1|}, "0"),
+        ],
+        ~f=((program, expected)) =>
+        parse_and_evaluate_test(expected, program)
+      )
+    ),
+    /* the parser has no syntax for Nat and SInt literals */
+    test_case(
+      "Builtins on Nat and SInt return",
+      `Quick,
+      () => {
+        let call = (name, a, b) =>
+          ap(Forward, builtin_fun(name), tuple([a, b]));
+        let n = i => nat(Bigint.of_int(i));
+        List.iter(
+          [
+            ("monus(2, 5)", n(0), call("monus", n(2), n(5))),
+            ("monus(5, 2)", n(3), call("monus", n(5), n(2))),
+            ("nat_mod(7, 2)", n(1), call("nat_mod", n(7), n(2))),
+            (
+              "sint_mod(7, 2)",
+              sint(1),
+              call("sint_mod", sint(7), sint(2)),
+            ),
+          ],
+          ~f=((msg, expected, d)) =>
+          evaluation_test(msg, expected, d)
+        );
+      },
     ),
   ],
 );

@@ -14,11 +14,13 @@ let fresh = (c: CellEditor.Model.t) => {
 
 let printed = (m: EvalResult.Model.t) =>
   switch (m.display) {
-  | Evaluation(Calculated(Some((value, ed)))) => (
+  | Evaluation(Calculated(Some((value, ed)))) =>
+    Some((
       value,
       Haz3lcore.Printer.of_zipper(~holes="?", ed.editor.state.zipper),
-    )
-  | Evaluation(Pending | Calculated(None))
+    ))
+  | Evaluation(Calculated(None)) => None
+  | Evaluation(Pending)
   | Stepper(_) => failwith("no displayed value")
   };
 
@@ -94,11 +96,14 @@ let check_cell =
       if (!Poly.equal(theorem_sites(state), theorem_sites(current))) {
         fail("different theorem sites");
       };
-      let (value, text) = printed(a);
-      let (shown, rendered) = printed(b);
-      if (!same(value, shown) || !String.equal(text, rendered)) {
-        let (expected, shown) = SameResults.excerpts(text, rendered);
-        fail("expected " ++ expected ++ ", shown " ++ shown);
+      switch (printed(a), printed(b)) {
+      | (None, None) => ()
+      | (Some((value, text)), Some((shown, rendered))) =>
+        if (!same(value, shown) || !String.equal(text, rendered)) {
+          let (expected, shown) = SameResults.excerpts(text, rendered);
+          fail("expected " ++ expected ++ ", shown " ++ shown);
+        }
+      | _ => fail("different result rows")
       };
       let probes = r => EvalResult.Model.probe_results(r) |> Option.value_exn;
       Test_Evaluator_Prelude.check_same_samples(
@@ -141,10 +146,24 @@ let compare = (~errors, page) => {
       deliver(n - 1);
     };
   deliver(10);
-  Test_EditSequence.view_page(history(fresh));
+  /* Scratch shows the final value in a drawer instead of a result row. */
+  let values = page => {
+    module H = Virtual_dom_test_helpers.Node_helpers;
+    EditSequence.page_node(history(page))
+    |> H.unsafe_convert_exn
+    |> H.select(~selector=".below-wrapper.program-value")
+    |> List.map(~f=H.inner_text);
+  };
+  Alcotest.(
+    check(list(string), "program drawers", values(fresh), values(page))
+  );
   List.iter2_exn(
     cells(fresh),
     cells(page),
-    ~f=check_cell(~dynamics=current.globals.settings.core.dynamics),
+    ~f=
+      check_cell(
+        ~dynamics=
+          Language.CoreSettings.evaluating(current.globals.settings.core),
+      ),
   );
 };

@@ -86,10 +86,15 @@ let rerun_command = (~getenv, ~title, ~index) => {
       )
     )
     |> String.concat;
+  let runner =
+    String.equal(Filename.basename(Stdlib.Sys.argv[0]), "small_stack.bc.js")
+      ? "node --stack-size=768 -r ./test/idb_stub.js _build/default/test/small_stack.bc.js"
+      : "./run_tests";
   /* HAZEL_TEST_SHARD is cleared: an exported one would renumber the cases. */
   Printf.sprintf(
-    "HAZEL_TEST_SHARD= %s./run_tests test %s %d",
+    "HAZEL_TEST_SHARD= %s%s test %s %d",
     env,
+    runner,
     Filename.quote("^" ++ quote_regex(title) ++ "$"),
     index,
   );

@@ -1,5 +1,8 @@
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
-type capture_spec = {refs: Binding.s};
+type capture_spec = {
+  refs: Binding.s,
+  full: bool,
+};
 let empty_capture_spec: capture_spec;
 type targets = Util.Id.Map.t(capture_spec);
 let no_targets: targets;
@@ -21,9 +24,11 @@ module Env: {
   [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = list(entry);
   let empty: list('a);
-  let elide: (Environment.t(Exp.t), DHExp.t) => elided_value;
-  let mk_entry: (Environment.t(Exp.t), Binding.t) => option(entry);
-  let filter: (Environment.t(Exp.t), Binding.s) => list(entry);
+  let elide: (~full: bool=?, Environment.t(Exp.t), DHExp.t) => elided_value;
+  let mk_entry:
+    (~full: bool=?, Environment.t(Exp.t), Binding.t) => option(entry);
+  let filter:
+    (~full: bool=?, Environment.t(Exp.t), Binding.s) => list(entry);
   let remove_opaques: list(entry) => list(entry);
 };
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
@@ -67,9 +72,22 @@ module Map: {
   let empty: Util.Id.Map.t('c);
   let lookup: (Util.Id.Key.t, Util.Id.Map.t(list('a))) => option(list('a));
   let fold: ((Util.Id.Key.t, list(sample), 'a) => 'a, t, 'a) => 'a;
-  let extend: (Util.Id.Key.t, sample, t) => Util.Id.Map.t(list(sample));
   let finalize: t => t;
-  let dominated: (sample, t) => bool;
+};
+module Log: {
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type t;
+  let empty: t;
+  /* Records a sample, unless one of the same probe outside of all calls
+     stands for it. */
+  let add: (sample, t) => t;
+  /* append(first, last) takes time proportional to the smaller of the two (up
+     to a logarithm). */
+  let append: (t, t) => t;
+  let shift_steps: (int, t) => t;
+  /* Newest first for lookup and fold, oldest first for display. */
+  let to_map: t => Map.t;
+  let finalize: t => Map.t;
 };
 module Window: {
   [@deriving (show({ with_path: false }), sexp, yojson)]

@@ -145,18 +145,10 @@ let every_value_is_css = () => {
    per color — the previous shape tested `dark_mode` at all 50-odd places a
    color differed. Comments are stripped first, since the header prose names
    the flags. */
-let strip_comments = (text: string) => {
-  let buf = Buffer.create(String.length(text));
-  let inside = ref(false);
-  String.iter(text, ~f=c =>
-    if (Char.equal(c, '#')) {
-      inside := ! inside^;
-    } else if (! inside^) {
-      Buffer.add_char(buf, c);
-    }
-  );
-  Buffer.contents(buf);
-};
+let strip_comments = text =>
+  Language.QuotedText.split(text)
+  |> List.filter(~f=s => !Haz3lcore.Token.is_comment(s))
+  |> String.concat(~sep=" ");
 
 /* Identifier tokens, split on anything that cannot appear in a name. The
    flags are read inside a tuple scrutinee — `case (dark_mode, ...` — so
@@ -642,18 +634,18 @@ let a_partial_theme_yields_nothing = () => {
    */
 let theme_css_rel = "src/web/www/style/theme-generated.css";
 
-let theme_css_path = () =>
+let source_path = rel =>
   switch (
     List.find(
       ~f=Stdlib.Sys.file_exists,
       List.map(
-        ~f=p => p ++ theme_css_rel,
+        ~f=p => p ++ rel,
         ["", "../", "../../", "../../../", "../../../../"],
       ),
     )
   ) {
   | Some(p) => p
-  | None => failwith("cannot find " ++ theme_css_rel)
+  | None => failwith("cannot find " ++ rel)
   };
 
 /* The full run and regeneration evaluate the slide. Quick tests read the
@@ -709,7 +701,7 @@ let render_theme_css = light => {
 };
 
 let theme_css_is_current = () => {
-  let path = theme_css_path();
+  let path = source_path(theme_css_rel);
   let update = Option.is_some(Stdlib.Sys.getenv_opt("UPDATE_CSS_DEFAULTS"));
   let light =
     QuickAndSlow.is_quick_run && !update
@@ -748,6 +740,51 @@ let theme_css_is_current = () => {
   };
 };
 
+/* ExplainThis colors its links with the classes named after
+   ColorSteps.child_colors, so a step without its rules, or whose variable no
+   theme field writes, is a link that silently gets no color. */
+let every_highlight_step_is_styled = () => {
+  let css =
+    In_channel.read_all(source_path("src/web/www/style/explainthis.css"))
+    |> Str.global_replace(
+         Str.regexp("/[*]\\([^*]\\|[*]+[^*/]\\)*[*]+/"),
+         " ",
+       );
+  let is_styled = ((cls, property)) => {
+    let rule =
+      Str.regexp(
+        Printf.sprintf(
+          "\\.%s[ \n]*{[ \n]*%s: var(--\\([a-z0-9-]+\\))",
+          cls,
+          property,
+        ),
+      );
+    switch (Str.search_forward(rule, css, 0)) {
+    | _ =>
+      List.mem(
+        CC.all_targets,
+        Str.matched_group(1, css),
+        ~equal=String.equal,
+      )
+    | exception Stdlib.Not_found => false
+    };
+  };
+  check(
+    list(string),
+    "every highlight step has a themed rule",
+    [],
+    Web.ColorSteps.child_colors
+    |> List.concat_map(~f=c =>
+         [
+           ("highlight-" ++ c, "background-color"),
+           ("highlight-code-" ++ c, "fill"),
+         ]
+       )
+    |> List.filter(~f=rule => !is_styled(rule))
+    |> List.map(~f=fst),
+  );
+};
+
 let tests = [
   (
     "ColorConfiguration",
@@ -762,7 +799,7 @@ let tests = [
          committed slide's colors from it, so it must not go stale. */
       test_case(
         "takes the fast parse path",
-        `Quick,
+        `Slow,
         slide_takes_the_fast_parse_path,
       ),
       test_case(
@@ -783,6 +820,11 @@ let tests = [
         "one color for every field reaches every target or none",
         `Quick,
         uniform_theme,
+      ),
+      test_case(
+        "every highlight step is styled",
+        `Quick,
+        every_highlight_step_is_styled,
       ),
       test_case("fan-out table is well formed", `Quick, table_is_well_formed),
       test_case(

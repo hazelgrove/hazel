@@ -67,18 +67,27 @@ let run_handle_llm_response =
   let scheduled = ref([]);
   let schedule_action = (a: Agent.Update.Action.t) =>
     scheduled := scheduled^ @ [a];
+  /* an agent edit asks for a forced statics pass that no frame consumes
+     here; clear it even if the update raises, or later dispatch tests wait
+     on it (StaticsDebounce.pending) */
+  let previous_force = CodeWithStatics.StaticsDebounce.force_on_next^;
   let (agent', _cell_ed) =
-    Agent.Update.update(
-      Agent.Update.Action.HandleLLMResponse(
-        reply,
-        chat_id,
-        agent.main_llm_seq,
-        0,
-      ),
-      agent,
-      cell_editor,
-      settings,
-      schedule_action,
+    Fun.protect(
+      ~finally=
+        () => CodeWithStatics.StaticsDebounce.force_on_next := previous_force,
+      () =>
+        Agent.Update.update(
+          Agent.Update.Action.HandleLLMResponse(
+            reply,
+            chat_id,
+            agent.main_llm_seq,
+            0,
+          ),
+          agent,
+          cell_editor,
+          settings,
+          schedule_action,
+        ),
     );
   (agent', scheduled^);
 };
@@ -132,31 +141,32 @@ let test_two_workbench_tools_two_results = () => {
   );
 };
 
+let task_payload =
+  yo_assoc([
+    (
+      "task",
+      yo_assoc([
+        ("title", `String("mt-order")),
+        ("description", `String("desc")),
+        (
+          "subtasks",
+          `List([
+            yo_assoc([
+              ("title", `String("s1")),
+              ("description", `String("d1")),
+            ]),
+          ]),
+        ),
+      ]),
+    ),
+  ]);
+
 let test_three_tools_preserve_order = () => {
   let settings = Settings.Model.init;
   let agent = Agent.Utils.init();
   let chat_id = agent.chat_system.current;
   let cell_editor =
     CellEditor.Model.mk(Editor.Model.mk(Zipper.init(), ~root=Exp));
-  let task_payload =
-    yo_assoc([
-      (
-        "task",
-        yo_assoc([
-          ("title", `String("mt-order")),
-          ("description", `String("desc")),
-          (
-            "subtasks",
-            `List([
-              yo_assoc([
-                ("title", `String("s1")),
-                ("description", `String("d1")),
-              ]),
-            ]),
-          ),
-        ]),
-      ),
-    ]);
   let reply =
     mk_reply(
       ~content="batch",
@@ -264,10 +274,182 @@ let test_single_tool_call_regression = () => {
   check(string, "name", "unset_active_task", List.hd_exn(names));
 };
 
+let active_subtask_tool_names =
+    (model: Agent.Model.t, chat_id: Id.t): list(string) => {
+  let wb =
+    ChatSystem.Utils.find_chat(chat_id, model.chat_system).agent_workbench;
+  switch (AgentWorkbench.Utils.MainUtils.active_task(wb)) {
+  | None => fail("no active task")
+  | Some(task) =>
+    switch (AgentWorkbench.Utils.TaskUtils.active_subtask(task)) {
+    | None => fail("no active subtask")
+    | Some(subtask) =>
+      List.map(
+        ~f=(tr: AgentToolResult.tool_result) => tr.tool_call.name,
+        subtask.tools_used,
+      )
+    }
+  };
+};
+
+let cell_editor_of = (code: string) =>
+  CellEditor.Model.mk(
+    Editor.Model.mk(Test_AgentTools.mk_zipper(code), ~root=Exp),
+  );
+
+let run_subtask = (source, calls) => {
+  let agent = Agent.Utils.init();
+  let chat_id = agent.chat_system.current;
+  let reply =
+    mk_reply(
+      ~content="batch",
+      [tool_call("task", "create_new_task", task_payload), ...calls],
+    );
+  let (updated, _) =
+    run_handle_llm_response(
+      reply,
+      ~agent,
+      ~cell_editor=cell_editor_of(source),
+      ~settings=Settings.Model.init,
+    );
+  (
+    tool_results_in_order(updated, chat_id),
+    active_subtask_tool_names(updated, chat_id),
+  );
+};
+
+let boundary_inserts =
+  QCheck.make(
+    ~print=QCheck.Print.(pair(bool, int)),
+    QCheck.Gen.(pair(bool, int_bound(999))),
+  );
+
+/* A successful boundary insert shows the complete before and after programs. */
+let boundary_insert_diff = ((before, n)) => {
+  let number = Int.to_string(n);
+  let (name, source, code) =
+    before
+      ? ("insert_before", "x", "let x = " ++ number ++ " in")
+      : ("insert_after", number, "+ 2");
+  let (trs, tools) =
+    run_subtask(
+      source,
+      [tool_call("ins", name, yo_assoc([("code", `String(code))]))],
+    );
+  check(int, "two ToolResult rows", 2, List.length(trs));
+  let ins = List.nth_exn(trs, 1);
+  check(bool, "insert succeeded: " ++ ins.content, true, ins.success);
+  check(
+    list(string),
+    "the insert is listed under the active subtask, the workbench tool is not",
+    [name],
+    tools,
+  );
+  switch (ins.diff) {
+  | Some({ old_text, new_text: Some(new_text) }) =>
+    check(string, "original program", source, old_text);
+    let tokens = Test_ParserAgreement.tokens_of;
+    check(
+      list(string),
+      "edited program",
+      tokens(before ? code ++ " " ++ source : source ++ " " ++ code),
+      tokens(new_text),
+    );
+    check(
+      option(string),
+      "original snapshot",
+      Some(old_text ++ "\n"),
+      ins.before_text,
+    );
+    check(
+      option(string),
+      "edited snapshot",
+      Some(new_text ++ "\n"),
+      ins.after_text,
+    );
+  | Some({ new_text: None, _ })
+  | None => fail("pathless insert has no diff")
+  };
+  true;
+};
+
+/* Probe, statics and syntax-projector calls change the program's
+   decorations, so they are listed under the active subtask like any other
+   program tool (only the workbench's own tools are left out). They used to
+   fall into a catch-all that left them out. */
+let test_overlay_tools_listed_in_subtask = () => {
+  let paths = `List([`String("x")]);
+  let (trs, tools) =
+    run_subtask(
+      "let x = 1 in x",
+      [
+        tool_call("p", "place_probe", yo_assoc([("paths", paths)])),
+        tool_call("s", "place_statics", yo_assoc([("paths", paths)])),
+        tool_call(
+          "f",
+          "place_syntax_projector",
+          yo_assoc([("kind", `String("fold")), ("paths", paths)]),
+        ),
+      ],
+    );
+  check(int, "four ToolResult rows", 4, List.length(trs));
+  List.iter(trs, ~f=(tr: AgentToolResult.tool_result) =>
+    check(bool, "tool succeeded", true, tr.success)
+  );
+  check(
+    list(string),
+    "the overlay tools are listed under the active subtask",
+    ["place_probe", "place_statics", "place_syntax_projector"],
+    tools,
+  );
+};
+
+/* A failed pathless insert still records the program it was tried on: the
+   chat's edit timeline starts from the first edit's before_text. */
+let test_failed_boundary_insert_has_before_text = () => {
+  let settings = Settings.Model.init;
+  let agent = Agent.Utils.init();
+  let chat_id = agent.chat_system.current;
+  let reply =
+    mk_reply(
+      ~content="one",
+      [
+        tool_call(
+          "ins",
+          "insert_before",
+          yo_assoc([("code", `String("let x : Int = true in"))]),
+        ),
+      ],
+    );
+  let (agent', _) =
+    run_handle_llm_response(
+      reply,
+      ~agent,
+      ~cell_editor=cell_editor_of("1"),
+      ~settings,
+    );
+  let trs = tool_results_in_order(agent', chat_id);
+  check(int, "one ToolResult row", 1, List.length(trs));
+  let ins = List.hd_exn(trs);
+  check(bool, "insert rejected (new static error)", false, ins.success);
+  check(option(string), "original snapshot", Some("1\n"), ins.before_text);
+  check(option(string), "no changed program", None, ins.after_text);
+};
+
 let tests = [
   (
     "AgentMultiTool",
     [
+      test_case(
+        "probe, statics and syntax-projector calls listed in the active subtask",
+        `Quick,
+        test_overlay_tools_listed_in_subtask,
+      ),
+      test_case(
+        "pathless insert failure: before_text recorded",
+        `Quick,
+        test_failed_boundary_insert_has_before_text,
+      ),
       test_case(
         "HandleLLMResponse: two tool_calls => two ToolResult messages in order",
         `Quick,
@@ -293,6 +475,13 @@ let tests = [
         `Quick,
         test_single_tool_call_regression,
       ),
-    ],
+    ]
+    @ QuickAndSlow.law(
+        ~quick=2,
+        ~count=40,
+        "boundary insert diff",
+        boundary_inserts,
+        boundary_insert_diff,
+      ),
   ),
 ];

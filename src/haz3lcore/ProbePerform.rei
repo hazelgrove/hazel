@@ -13,8 +13,11 @@ let rm_multi:
   ) =>
   Zipper.t;
 let rm_manual: (list(Language.Id.t), Zipper.t) => Zipper.t;
+let remove_in:
+  (~syntax: CachedSyntax.t, Language.Id.t, Segment.t, Zipper.t) => Zipper.t;
 let move_probes_to_values:
   (~info_map: Language.Statics.Map.t, Zipper.t) => Zipper.t;
+let live_target: (~syntax: CachedSyntax.t, Language.Id.t) => bool;
 let remove_colliding_probes: (~syntax: CachedSyntax.t, Zipper.t) => Zipper.t;
 let add_manual:
   (~syntax: CachedSyntax.t, Language.Id.t, Language.Statics.Map.t, Zipper.t) =>
@@ -52,6 +55,8 @@ let toggle_statics:
 let place_statics_at:
   (~syntax: CachedSyntax.t, Language.Id.t, Language.Statics.Map.t, Zipper.t) =>
   Zipper.t;
+let remove_probe_at:
+  (Language.Id.t, Language.Statics.Map.t, Zipper.t) => Zipper.t;
 let remove_statics_at:
   (Language.Id.t, Language.Statics.Map.t, Zipper.t) => Zipper.t;
 let go:
@@ -64,3 +69,9 @@ let go:
   Zipper.t;
 let refractor_kind: (Language.Id.t, Zipper.t) => option(ProjectorCore.Kind.t);
 let can_probe: (Language.Id.t, Language.Statics.Map.t) => bool;
+
+/* Body and written parameter groups for direct function definitions. */
+let static_callee:
+  (Language.Statics.Map.t, Language.Id.t) =>
+  option((Language.Id.t, list(Language.Id.t)));
+let promote_to_manual: (Id.t, Zipper.t) => Zipper.t;

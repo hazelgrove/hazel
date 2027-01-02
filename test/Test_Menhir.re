@@ -18,7 +18,7 @@ let strip_wrap =
         },
     ~f_typ=
       (cont, e) =>
-        switch (e.term) {
+        switch (Grammar.written(e).term) {
         | Parens(e) => cont(e)
         | _ => cont(e)
         },
@@ -29,18 +29,7 @@ let strip_wrap =
 let same_term = (e1: Exp.t, e2: Exp.t): bool =>
   Printed.equal.exp(strip_wrap(e1), strip_wrap(e2));
 
-/* Two readings of one text, up to parentheses and projectors. Nothing was
-   printed in between, so this is stricter than `same_term`, which takes any
-   two type holes, constructor types or function names to be equal. */
-let same_reading: (Exp.t, Exp.t) => bool =
-  Equality.(
-    equality({
-      ...syntactic_settings,
-      ignore_parens: true,
-      ignore_projectors: true,
-    })
-  ).
-    exp;
+let same_reading = QCheck_Util.same_reading;
 
 let alco_check =
   (testable(Fmt.using(Exp.show, Fmt.string)))(same_reading)
@@ -238,77 +227,7 @@ let menhir_maketerm_print_equivalent_test = (name: string, exp: AST.exp) =>
 /* [e] without what Menhir leaves to the editor's parser (see GIVING UP in
    Parser.mly): a hole stands for each token of no sort, which the editor reads
    by where it is, and for each `test` inside a hint. */
-let without_reasons_to_give_up = (e: Exp.t): Exp.t => {
-  let no_test =
-    Exp.map_term(
-      ~f_exp=
-        (continue, e) =>
-          switch (e.term) {
-          | Test(_)
-          | HintedTest(_) => {
-              ...e,
-              term: EmptyHole,
-            }
-          /* no other form has the keyword */
-          | _ => continue(e)
-          },
-      _,
-    );
-  /* Below, no other form is one Menhir leaves. */
-  Exp.map_term(
-    ~f_exp=
-      (continue, e) =>
-        switch (e.term) {
-        | Invalid(_) => {
-            ...e,
-            term: EmptyHole,
-          }
-        | HintedTest(body, hint) =>
-          continue({
-            ...e,
-            term: HintedTest(body, no_test(hint)),
-          })
-        | _ => continue(e)
-        },
-    ~f_pat=
-      (continue, p) =>
-        switch (p.term) {
-        | Invalid(_) => {
-            ...p,
-            term: EmptyHole,
-          }
-        | _ => continue(p)
-        },
-    ~f_typ=
-      (continue, t) =>
-        switch (t.term) {
-        | Unknown(Hole(Invalid(_))) => {
-            ...t,
-            term: Unknown(Hole(EmptyHole)),
-          }
-        | _ => continue(t)
-        },
-    ~f_hyp=
-      (continue, h) =>
-        switch (h.term) {
-        | Invalid(_) => {
-            ...h,
-            term: EmptyHole,
-          }
-        | _ => continue(h)
-        },
-    ~f_label=
-      (continue, l) =>
-        switch (l.term) {
-        | Invalid(_) => {
-            ...l,
-            term: EmptyHole,
-          }
-        | _ => continue(l)
-        },
-    e,
-  );
-};
+let without_reasons_to_give_up = QCheck_Util.without_reasons_to_give_up;
 
 /* What Menhir reads in a text, or None if it gives up */
 let menhir_read = (text: string): option(Exp.t) =>
@@ -320,53 +239,6 @@ let menhir_read = (text: string): option(Exp.t) =>
     )
   | exception (Failure(_)) => None
   };
-
-/* Draw the forms the grammar can write. The recursive AST can put
-   a parameter after a result annotation. In M:A(x) it belongs to A.
-   Keep every parameter and annotation, in the order of appliedMPat. */
-let for_printing = (e: Exp.t): Exp.t =>
-  Exp.map_term(
-    ~f_mpat=
-      (continue, mp) => {
-        let mp: MPat.t = continue(mp);
-        let rec before = (head: MPat.t, attach: MPat.t => MPat.term): MPat.t =>
-          switch (head.term) {
-          | Asc(inner, t) => {
-              ...head,
-              term: Asc(before(inner, attach), t),
-            }
-          | _ => {
-              ...mp,
-              term: attach(head),
-            }
-          };
-        switch (mp.term) {
-        | Arguments(head, p) => before(head, m => Arguments(m, p))
-        | TypeParams(head, t) => before(head, m => TypeParams(m, t))
-        | _ => mp
-        };
-      },
-    /* A field that is no name keeps its error mark inside a hole.
-       The field prints without the mark. */
-    ~f_label=
-      (continue, l) =>
-        switch (l.term) {
-        | MultiHole([Exp({ term: DynamicErrorHole(field, _), _ })]) =>
-          let field =
-            Conversion.Exp.of_core(
-              Grammar.map_exp_annotation(_ => false, field),
-            );
-          let dot =
-            Conversion.Exp.of_menhir_ast(AST.Dot(Var("x"), field))
-            |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
-          switch (dot.term) {
-          | Dot(_, l) => l
-          | _ => l
-          };
-        | _ => continue(l)
-        },
-    e,
-  );
 
 /* A program, its print, and what each parser reads in that. */
 type printed = {
@@ -475,7 +347,7 @@ let rare_forms_in = (e: Exp.t): list(rare_form) => {
         },
       ~f_typ=
         (continue, t) => {
-          switch (t.term) {
+          switch (Language.Typ.written_term(t)) {
           | Sum([Variant("Void", _, None)]) => note(PlusVoid)
           | Sum([Variant("Void", _, Some(_))]) => note(AppliedVoid)
           | _ => ()
@@ -500,15 +372,12 @@ let rare_or = (rare, others) =>
     (rare, AST.arb_exp_rare_forms),
     (10 - rare, others),
   ]);
-/* Test_Grammar replays the quick sample: with those of Test_Printed it has
-   every form at the seed of CI. The stream is split off for that: which one has
-   the rarest operators is chance. */
-/* Include all enabled constructors after adding the second form of a
-   signature type declaration (Test_Grammar replays these draws). */
-let quick_count = 175;
+/* Test_Grammar checks that this stream together with Test_Printed
+   draws every enabled constructor at the CI seed. */
+let quick_count = 28;
 let quick_cases = {
   let cases = rare_or(3, AST.arb_exp_full(~fuel=2, ~size=5, ()));
-  let split = Fn.apply_n_times(~n=11, Stdlib.Random.State.split);
+  let split = Fn.apply_n_times(~n=97, Stdlib.Random.State.split);
   QCheck.set_gen(state => cases.gen(split(state)), cases);
 };
 
@@ -533,7 +402,7 @@ let printed_programs_read_back = {
     "Printed programs read back, alike in both parsers",
     QCheck_Util.core_exps(quick_cases),
     program => {
-      let program = for_printing(program);
+      let program = QCheck_Util.for_printing(program);
       let printed = print_and_read(program);
       if (Option.is_none(printed.by_menhir)) {
         QuickAndSlow.reach(given_up);
@@ -558,7 +427,9 @@ let base_constructor = {
 
 /* A base name in a sum reads back as a constructor with its original payload. */
 let constructor_reads_back = program =>
-  has_the_print_properties(print_and_read(for_printing(program)));
+  has_the_print_properties(
+    print_and_read(QCheck_Util.for_printing(program)),
+  );
 
 let base_constructors_read_back =
   QuickAndSlow.law(
@@ -1328,16 +1199,26 @@ let (parse_cases, agreement_cases, read_back_cases) =
               let text = "type t = T(" ++ arg ++ ") in x";
               let ast = Haz3lcore.FastParse.parse_program(text);
               switch (Conversion.Exp.of_menhir_ast(ast).term) {
-              | TyAlias(_, { term: TypParamAp(_, arg), _ }, _) => arg
+              | TyAlias(_, ty, _) =>
+                switch (Grammar.written(ty).term) {
+                | TypParamAp(_, arg) => arg
+                | _ => fail(text)
+                }
               | _ => fail(text)
               };
             };
-            switch (slot("{{{_}}}")) {
+            switch (Grammar.written(slot("{{{_}}}"))) {
             | { term: Deferral, annotation: true } => ()
             | _ => fail("T({{{_}}}) should mark a deferral")
             };
-            switch (slot("(_)").term) {
-            | Parens({ term: Unknown(Hole(Invalid("_"))), _ }) => ()
+            switch (Grammar.written(slot("(_)")).term) {
+            | Parens(t)
+                when
+                  switch (Grammar.written(t).term) {
+                  | Unknown(Hole(Invalid("_"))) => true
+                  | _ => false
+                  } =>
+              ()
             | _ => fail("T((_)) should keep an invalid type in parentheses")
             };
           },
@@ -1692,9 +1573,14 @@ let (parse_cases, agreement_cases, read_back_cases) =
           "a list type ending in a comma",
           ["type t = [Int,] in 1"],
         ),
-        gives_up_on_each_test(
+        agrees_on_each_test(
           "a leading plus after an expression ascription",
-          ["x : + A + B"],
+          [
+            "x : + A + B",
+            "A:+A::[]",
+            "(x : + A, 1 : Int + 2)",
+            "{x : + A + B; 1}",
+          ],
         ),
         gives_up_on_each_test(
           "a leading plus after an expression ascription's arrow",
@@ -2989,6 +2875,7 @@ let signature_keeps_member_types = (t: AST.typ): bool => {
 
 /* Menhir AST shrinkers, and converting core types to Menhir's AST. */
 let shrink_and_convert_group = {
+  let str = s => MenhirParser.AST.Atom(String(s));
   let exp = testable(MenhirParser.AST.pp_exp, MenhirParser.AST.equal_exp);
   let pat = testable(MenhirParser.AST.pp_pat, MenhirParser.AST.equal_pat);
   let typ = testable(MenhirParser.AST.pp_typ, MenhirParser.AST.equal_typ);
@@ -3007,10 +2894,18 @@ let shrink_and_convert_group = {
     List.rev(shrunk^);
   };
   let roundtrip = e => {
-    let exp = Conversion.Exp.of_menhir_ast(e);
-    menhir_matches(
-      Grammar.map_exp_annotation(_ => IdTagged.IdTag.temp(), exp),
-      print_exp(exp),
+    let exp =
+      Conversion.Exp.of_menhir_ast(e)
+      |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
+    let text = print_exp(exp);
+    let parsed =
+      Conversion.Exp.of_menhir_ast(Haz3lcore.FastParse.parse_program(text))
+      |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
+    check(
+      bool,
+      "menhir reads back: " ++ text,
+      true,
+      Printed.equal.exp(exp, parsed),
     );
   };
   (
@@ -3033,8 +2928,8 @@ let shrink_and_convert_group = {
           open MenhirParser.AST;
           let rand = Stdlib.Random.State.make([|2254|]);
           let sample = gen => QCheck.Gen.generate(~rand, ~n=1024, gen);
-          let types = sample(gen_typ_sized(~minimal_idents=false, 7));
-          let exprs = sample(gen_exp_sized(~minimal_idents=false, 7));
+          let types = sample(gen_typ_full(~fuel=2, ~size=10, ()));
+          let exprs = sample(gen_exp_full(~fuel=2, ~size=10, ()));
           let example = (name, xs, matches) =>
             switch (List.find(xs, ~f=matches)) {
             | Some(x) => x
@@ -3482,42 +3377,25 @@ let shrink_and_convert_group = {
         },
       ),
       test_case(
-        "Shrinking a string literal drops whole characters",
-        `Quick,
-        () => {
-          let shrunk = ref([]);
-          MenhirParser.AST.shrink_exp(Atom(String("a日b")), e =>
-            switch (e) {
-            | Atom(String(s)) => shrunk := [s, ...shrunk^]
-            | _ => ()
-            }
-          );
-          check(
-            list(string),
-            "shrinks",
-            ["a日", "b", "ab", "日b"],
-            List.rev(shrunk^),
-          );
-        },
-      ),
+        "Shrinking a string literal drops whole characters", `Quick, () => {
+        check(
+          list(exp),
+          "shrinks",
+          [TupleExp([]), str("a日"), str("b"), str("ab"), str("日b")],
+          shrinks(MenhirParser.AST.shrink_exp, str("a日b")),
+        )
+      }),
       /* man, ZWJ, woman, ZWJ, girl: one grapheme, so it goes whole. */
       test_case(
         "Shrinking a string literal drops whole grapheme clusters",
         `Quick,
         () => {
           let family = "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7";
-          let shrunk = ref([]);
-          MenhirParser.AST.shrink_exp(Atom(String("a" ++ family)), e =>
-            switch (e) {
-            | Atom(String(s)) => shrunk := [s, ...shrunk^]
-            | _ => ()
-            }
-          );
           check(
-            list(string),
+            list(exp),
             "shrinks",
-            ["", "a", family],
-            List.rev(shrunk^),
+            [TupleExp([]), str(""), str("a"), str(family)],
+            shrinks(MenhirParser.AST.shrink_exp, str("a" ++ family)),
           );
         },
       ),
@@ -3723,6 +3601,16 @@ let shrink_and_convert_group = {
           );
         },
       ),
+      test_case(
+        "A singleton type multi-hole cannot form a chain",
+        `Quick,
+        () => {
+          let item = Grammar.Typ(IdTagged.FreshGrammar.Typ.int());
+          check_raises("singleton", Failure("MultiHole not supported"), () =>
+            ignore(of_core(Typ.fresh(Unknown(Hole(MultiHole([item]))))))
+          );
+        },
+      ),
       /* Only a gap after an annotation has a spelling here. */
       test_case("An empty module multi-hole does not convert", `Quick, () =>
         check_raises("raises", Failure("MultiHole not supported"), () =>
@@ -3730,6 +3618,36 @@ let shrink_and_convert_group = {
             mpat_of_core(MPat.fresh(MultiHole([]))): MenhirParser.AST.mpat,
           )
         )
+      ),
+      /* Filter(Residue) must be rejected before descending into its body. */
+      test_case(
+        "Filter(Residue) fails before inspecting its body",
+        `Quick,
+        () => {
+          let bad: MenhirParser.Conversion.IndicatedG.exp = {
+            annotation: false,
+            term:
+              Filter(
+                Residue(0, (Eval, One)),
+                {
+                  annotation: false,
+                  term:
+                    Closure(
+                      Environment.empty,
+                      {
+                        annotation: false,
+                        term: Var("x"),
+                      },
+                    ),
+                },
+              ),
+          };
+          check_raises("raises", Failure("Residue not supported"), () =>
+            ignore(
+              MenhirParser.Conversion.Exp.of_core(bad): MenhirParser.AST.exp,
+            )
+          );
+        },
       ),
     ]
     @ QuickAndSlow.law(
@@ -3926,6 +3844,20 @@ let found_parse = [
     `Quick,
     () => {
       open AST;
+      let twice =
+        Dot(
+          Var("x"),
+          DynamicErrorHole(
+            DynamicErrorHole(IndicationExp(Label("y")), "DivideByZero"),
+            "DivideByZero",
+          ),
+        );
+      check(
+        testable(pp_exp, equal_exp),
+        "two error marks still name the field",
+        Dot(Var("x"), Label("y")),
+        Conversion.Exp.(of_core(of_menhir_ast(twice))),
+      );
       List.iter(
         ~f=
           e => {
@@ -3933,9 +3865,13 @@ let found_parse = [
               Conversion.Exp.(get_indicated_ids(of_menhir_ast(e)));
             let field =
               switch (term.term) {
-              | Dot(_, field)
-              | TypAp(_, { term: Path(Select(_, _, field)), _ })
-              | TypAp(_, { term: ProdProjection(_, field), _ }) => field
+              | Dot(_, field) => field
+              | TypAp(_, t) =>
+                switch (Grammar.written(t).term) {
+                | Path(Select(_, _, field))
+                | ProdProjection(_, field) => field
+                | _ => fail(show_exp(e))
+                }
               | _ => fail(show_exp(e))
               };
             check(
@@ -3946,12 +3882,27 @@ let found_parse = [
             );
           },
         [
+          twice,
           Dot(Var("x"), IndicationExp(Var("y"))),
           Dot(Var("x"), IndicationExp(EmptyHole)),
           Dot(Var("x"), IndicationExp(Atom(Int(Bigint.one)))),
           Dot(
             Var("x"),
             IndicationExp(DynamicErrorHole(Var("y"), "DivideByZero")),
+          ),
+          Dot(
+            Var("x"),
+            DynamicErrorHole(
+              IndicationExp(TupleExp([EmptyHole])),
+              "DivideByZero",
+            ),
+          ),
+          Dot(
+            Var("x"),
+            DynamicErrorHole(
+              IndicationExp(Constructor("Y", None)),
+              "DivideByZero",
+            ),
           ),
           TypAp(
             Var("x"),
@@ -4007,6 +3958,7 @@ let found_parse = [
         };
       };
       go(Typ.unknown(Hole(Invalid("o^o"))), InvalidTyp("o^o"));
+      go(Typ.unknown(Dynamic), TypVar(BaseAtom.dynamic_token));
       go(Typ.unknown(SynSwitch), UnknownType(EmptyHole));
       go(Typ.unknown(Hole(EmptyHole)), UnknownType(EmptyHole));
       go(Typ.unknown(Internal), UnknownType(Internal));
@@ -4645,11 +4597,11 @@ let lexed_once =
   test_case("Tokens parse as their text does", `Quick, () =>
     List.iter(
       [
-        "let x = -1 in\n# a\nb # [x, 007, 1.50]",
+        "let x = -1 in\n#( a\nb )# [x, 007, 1.50]",
         "{ let x = 1; let y = (x; 2) }",
         "",
         "let x = 1 in",
-        "[1,\n 2,\n # c # +]\n",
+        "[1,\n 2,\n #( c )# +]\n",
         "(1, 2",
         "x : A ⧖ y",
         "(x : A ⧖ y)",

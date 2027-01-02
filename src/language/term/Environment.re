@@ -143,19 +143,58 @@ let add_bindings = (type a, env: t(a), bindings: list(binding(a))): t(a) =>
 let of_bindings = (type a, bindings: list(binding(a))): t(a) =>
   add_bindings(empty, bindings);
 
-/* The old id indexes the work already done. A rebuilt node may
-   hold a different value, statement or prefix. Only deserializing
-   an existing node may restore its id. */
-let map = (~once=(_, rebuild) => rebuild(), f: 'a => 'b, env: t('a)): t('b) => {
-  let rec go = env =>
+/* Only the original object has the same occurrences. Substitution may
+   also reuse a copy of the same serialized environment by identity. */
+type memo('a, 'b) = {
+  same: (t('a), t('a)) => bool,
+  mutable copies: Id.Map.t(list((t('a), t('b)))),
+};
+let memo = (~same) => {
+  same,
+  copies: Id.Map.empty,
+};
+
+/* Walk back to the nearest shared prefix, then extend it oldest first.
+   The chain can be much longer than the call stack. Each rebuilt node
+   needs its own identity for serialization. */
+let map = (~memo=?, f: 'a => 'b, env: t('a)): t('b) => {
+  let rebuild = (prefix, pending) =>
+    List.fold(
+      pending,
+      ~init=prefix,
+      ~f=(prefix, (id, original)) => {
+        let copy =
+          switch (original) {
+          | E({ binding: (x, v), _ }) => extend(prefix, (x, f(v)))
+          | Fact({ fact: (x, v), _ }) => extend_fact(prefix, (x, f(v)))
+          | Empty => assert(false) /* never pending */
+          };
+        Option.iter(memo, ~f=m =>
+          m.copies =
+            Id.Map.add_multi(m.copies, ~key=id, ~data=(original, copy))
+        );
+        copy;
+      },
+    );
+  let rec go = (pending, env) =>
     switch (env) {
-    | Empty => Empty
-    | E({ id, binding: (name, value), prev_env, _ }) =>
-      once(id, () => extend(go(prev_env), (name, f(value))))
-    | Fact({ id, fact: (name, statement), prev_env, _ }) =>
-      once(id, () => extend_fact(go(prev_env), (name, f(statement))))
+    | Empty => rebuild(Empty, pending)
+    | E({ id, prev_env, _ })
+    | Fact({ id, prev_env, _ }) =>
+      let found =
+        Option.bind(memo, ~f=m =>
+          List.Assoc.find(
+            Id.Map.find_multi(m.copies, id),
+            env,
+            ~equal=m.same,
+          )
+        );
+      switch (found) {
+      | Some(prefix) => rebuild(prefix, pending)
+      | None => go([(id, env), ...pending], prev_env)
+      };
     };
-  go(env);
+  go([], env);
 };
 
 let rec fold = (f: ((Var.t, 'a), 'b) => 'b, init: 'b, env: t('a)): 'b =>

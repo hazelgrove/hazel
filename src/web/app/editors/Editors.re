@@ -29,6 +29,32 @@ module Model = {
     | Tutorial(_) => "Tutorial"
     | Exercises(_) => "Exercises";
 
+  /* Only a code slide owns an outline and a stack of open panes. */
+  let code_slide = (model: t) =>
+    switch (model) {
+    | Scratch(m)
+    | Documentation(m) =>
+      Option.bind(List.nth(m.scratchpads, m.current), ~f=sp =>
+        switch (sp.kind) {
+        | Code(code) => Some(code)
+        | Drv(_) => None
+        }
+      )
+    | Tutorial(_)
+    | Config(_)
+    | Exercises(_) => None
+    };
+  /* RefractorShift and viewport culling measure the active copy's
+     container. Only the open editors can change its position on screen. */
+  let open_editors = model =>
+    Option.bind(code_slide(model), ~f=({ stack, _ }) =>
+      Option.map(
+        List.find(stack.panes, ~f=((id, _)) => CellStack.active(stack, id)),
+        ~f=((id, editor)) =>
+        (id, editor, List.map(stack.panes, ~f=snd))
+      )
+    );
+  /* Only one editor on the page may opt into viewport culling. */
   /* Whether the page keeps the range of visible rows (globals.live.visible_rows):
      while automatic probes are on or code waits for evaluation, both of which
      draw much for each row. The range is measured on ONE code container (the
@@ -45,14 +71,9 @@ module Model = {
         )
       || !Id.Map.is_empty(EvalResult.Model.pending_eval_ids(cell.result));
     switch (model) {
-    | Scratch(m)
-    | Documentation(m) =>
-      Option.exists(List.nth(m.scratchpads, m.current), ~f=sp =>
-        switch (sp.kind) {
-        | Code({ editor, _ }) => tracks(editor)
-        | Drv(_) => false
-        }
-      )
+    | Scratch(_)
+    | Documentation(_) =>
+      Option.exists(code_slide(model), ~f=c => tracks(c.editor))
     | Tutorial(m) =>
       tracks(TutorialsMode.Model.get_current(m).cells.user_impl)
     | Config(_)
@@ -60,16 +81,27 @@ module Model = {
     };
   };
 
-  /* Identity of the editor Page.Update.get_editor returns: stable across
+  /* Identity of the editor that owns the viewport: stable across
      frames of the same editor, distinct across slides/exercises/modes. For
      after-display caches (RefractorShift) and culling-range resets. */
-  let editor_key: t => string =
+  let slide_key: t => string =
     fun
     | Scratch(m) => "scratch:" ++ string_of_int(m.current)
     | Documentation(m) => "documentation:" ++ string_of_int(m.current)
     | Tutorial(m) => "tutorial:" ++ string_of_int(m.current)
     | Config(m) => "config:" ++ string_of_int(m.current)
     | Exercises(m) => "exercises:" ++ string_of_int(m.current);
+
+  let active_cell = model =>
+    Option.bind(code_slide(model), ~f=c => List.hd(c.stack.ids));
+  let editor_key = model => {
+    let key = slide_key(model);
+    /* The requested copy may still be waiting for refresh. */
+    switch (active_cell(model)) {
+    | None => key
+    | Some(id) => key ++ "/" ++ Util.Id.to_string(id)
+    };
+  };
 
   /* Auxiliary classes on the main div, so CSS can target derivation-kind
      scratchpads inside the unified Scratch/Documentation modes. */
@@ -88,6 +120,35 @@ module Model = {
     | Exercises(_)
     /* config slides are always Code, never derivations */
     | Config(_) => []
+    };
+  };
+
+  /* Map over every editor a mode holds: [cell] runs on every
+     [CellEditor.Model.t], and [editor] runs on every [Haz3lcore.Editor.t]
+     (both inside cells and in stitched modes' part-editor records).
+     What a mode computed from its editors is out of date afterwards, so its
+     map_editors empties that for [calculate] to fill, and names every field of
+     its record so that a new one has to be considered.
+     Exhaustive over all modes, slide kinds, and exercise kinds so
+     mode-agnostic passes (such as undo history slimming) cover new modes
+     automatically. */
+  let map_editors =
+      (
+        ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t=Fn.id,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t=Fn.id,
+        model: t,
+      )
+      : t => {
+    let cell = c => c |> cell |> CellEditor.Model.map_editor(editor);
+    switch (model) {
+    | Scratch(m) => Scratch(ScratchMode.Model.map_editors(~editor, ~cell, m))
+    | Documentation(m) =>
+      Documentation(ScratchMode.Model.map_editors(~editor, ~cell, m))
+    | Config(m) => Config(ConfigurationMode.Model.map_editors(~cell, m))
+    | Tutorial(m) =>
+      Tutorial(TutorialsMode.Model.map_editors(~editor, ~cell, m))
+    | Exercises(m) =>
+      Exercises(ExercisesMode.Model.map_editors(~editor, ~cell, m))
     };
   };
 };
@@ -293,9 +354,11 @@ module Update = {
   let cancelled_cell = (action: CellEditor.Update.t) =>
     switch (action) {
     | ResultAction(Answer(id, _)) => WorkerClient.is_abandoned(id)
+    | DrawerRows(_, _)
     | MainEditor(_)
     | ResultAction(
-        ToggleStepper | StepperAction(_) | EvalEditorAction(_) |
+        ToggleStepper | ProbeStepperAction(_) | StepperAction(_) |
+        EvalEditorAction(_) |
         UpdateResult(_) |
         StartStreamingEval |
         MergeStreamingEval(_) |
@@ -318,13 +381,14 @@ module Update = {
       | Editor(_, a) => cancelled_cell(a)
       | MapEditor(_)
       | Instructor(_)
-      | Refresh
       | RefreshStatics => false
       }
     | SwitchMode(_)
     | ShowConfig(_)
     | Scratch(
-        RefreshStatics | AgentAction(_) | SwitchSlide(_) | ResetCurrent |
+        Stack(_) | FoldOutline(_) | RefreshStatics | AgentAction(_) |
+        SwitchSlide(_) |
+        ResetCurrent |
         InitImportScratchpad(_) |
         FinishImportScratchpad(_) |
         Export |
@@ -411,6 +475,8 @@ module Update = {
           m,
         );
       Model.Exercises(m');
+    | (Scratch(CellAction(ResultAction(Answer(_, _)))), _) =>
+      model |> return_quiet
     | (Tutorial(_), Exercises(_))
     | (Tutorial(_), Scratch(_))
     | (Tutorial(_), Documentation(_))
@@ -480,6 +546,7 @@ module Update = {
 
   let update =
       (~globals: Globals.t, ~schedule_action, ~apply_settings, action, model) => {
+    let evaluating = Option.is_some(WorkerClient.latest_request^);
     let updated =
       update_model(
         ~globals,
@@ -489,11 +556,36 @@ module Update = {
         model,
       );
     Store.save_left(~from=model, updated.model);
-    updated;
+    /* Slide switches cancel the worker during update, before calculate
+       queues the next batch. Even choosing the same slide can cancel it.
+       Any pending cells kept in this mode must ask again when shown. */
+    if (evaluating && Option.is_none(WorkerClient.latest_request^)) {
+      let retry = (cell: CellEditor.Model.t) => {
+        ...cell,
+        result:
+          EvalResult.Model.ask_again(
+            ~statics=cell.editor.statics,
+            cell.result,
+          ),
+      };
+      {
+        ...updated,
+        model: Model.map_editors(~cell=retry, updated.model),
+      };
+    } else {
+      updated;
+    };
   };
 
   let calculate =
-      (~settings, ~autoprobe_mode, ~is_edited, ~schedule_action, model) => {
+      (
+        ~settings,
+        ~autoprobe_mode,
+        ~tail_probe=false,
+        ~is_edited,
+        ~schedule_action,
+        model,
+      ) => {
     switch (model) {
     | Model.Scratch(m) =>
       Model.Scratch(
@@ -501,6 +593,7 @@ module Update = {
           ~schedule_action=a => schedule_action(Scratch(a)),
           ~settings,
           ~autoprobe_mode,
+          ~tail_probe,
           ~is_edited,
           m,
         ),
@@ -511,6 +604,7 @@ module Update = {
           ~schedule_action=a => schedule_action(Scratch(a)),
           ~settings,
           ~autoprobe_mode,
+          ~tail_probe,
           ~is_edited,
           m,
         ),
@@ -560,30 +654,69 @@ module Selection = {
     | Assistant;
   /* Assistant = user has focus in the sidebar (e.g. agent panel text box) */
 
-  /* Only derivations have cells that an edit can remove. */
+  /* A selection paired with the editors of its mode. This is the one
+     place that lists which selection belongs to which mode, so a new mode
+     or selection kind is a compile error here and nowhere else. */
+  module Resolved = {
+    type t =
+      | Scratch(ScratchMode.Selection.t, ScratchMode.Model.t)
+      | Exercises(ExercisesMode.Selection.t, ExercisesMode.Model.t)
+      | Tutorial(TutorialMode.Selection.t, TutorialsMode.Model.t)
+      | Configuration(
+          ConfigurationMode.Selection.t,
+          ConfigurationMode.Model.t,
+        )
+      /* the sidebar has focus: no editor in any mode */
+      | Assistant
+      /* left over from another mode: it reaches no editor, so no cell is
+         selected and cursor actions (Reparse, Problems next/previous)
+         find nothing */
+      | OtherMode;
+  };
+
+  let resolve = (selection: t, editors: Model.t): Resolved.t =>
+    switch (selection, editors) {
+    | (Scratch(s), Scratch(m) | Documentation(m)) => Scratch(s, m)
+    | (Exercises(s), Exercises(m)) => Exercises(s, m)
+    | (Tutorial(s), Tutorial(m)) => Tutorial(s, m)
+    | (Configuration(s), Config(m)) => Configuration(s, m)
+    | (Assistant, _) => Assistant
+    | (Scratch(_), Exercises(_) | Tutorial(_) | Config(_))
+    | (Exercises(_), Scratch(_) | Documentation(_) | Tutorial(_) | Config(_))
+    | (Tutorial(_), Scratch(_) | Documentation(_) | Exercises(_) | Config(_))
+    | (
+        Configuration(_),
+        Scratch(_) | Documentation(_) | Exercises(_) | Tutorial(_),
+      ) =>
+      OtherMode
+    };
+
+  /* Whether [selection] can point into [editors]: it belongs to their mode,
+     and to the kind of exercise or scratchpad shown (a code cell selection
+     reaches no editor on a derivation one). Page.Update replaces a
+     selection that doesn't fit with default_selection. */
+  let fits = (~switched=false, selection: t, editors: Model.t): bool =>
+    switch (resolve(selection, editors)) {
+    | Scratch(s, m) => ScratchMode.Selection.fits(s, m)
+    | Exercises(s, m) => ExercisesMode.Selection.fits(s, m)
+    /* every tutorial and config slide has the same cells */
+    | Tutorial(_)
+    | Configuration(_) => true
+    /* Sidebar focus survives its own updates, but leaves with the mode. */
+    | Assistant => !switched
+    | OtherMode => false
+    };
+
+  /* A tree edit can remove a cell, and a new result can remove a drawer. */
   let clamp = (~selection: t, editors: Model.t): t =>
-    switch (selection) {
-    | Scratch(s) =>
-      switch (editors) {
-      | Scratch(m)
-      | Documentation(m) =>
-        Scratch(ScratchMode.Selection.clamp(~selection=s, m))
-      | Config(_)
-      | Tutorial(_)
-      | Exercises(_) => selection
-      }
-    | Exercises(s) =>
-      switch (editors) {
-      | Exercises(m) =>
-        Exercises(ExercisesMode.Selection.clamp(~selection=s, m))
-      | Scratch(_)
-      | Documentation(_)
-      | Config(_)
-      | Tutorial(_) => selection
-      }
+    switch (resolve(selection, editors)) {
+    | Scratch(s, m) => Scratch(ScratchMode.Selection.clamp(~selection=s, m))
+    | Exercises(s, m) =>
+      Exercises(ExercisesMode.Selection.clamp(~selection=s, m))
     | Tutorial(_)
     | Configuration(_)
-    | Assistant => selection
+    | Assistant
+    | OtherMode => selection
     };
 
   let get_cursor_info =
@@ -593,8 +726,8 @@ module Selection = {
         editors: Model.t,
       )
       : cursor(Update.t) => {
-    switch (selection, editors) {
-    | (Scratch(selection), Scratch(m)) =>
+    switch (resolve(selection, editors)) {
+    | Scratch(selection, m) =>
       let ci =
         ScratchMode.Selection.get_cursor_info(
           ~inject=a => inject(Scratch(a)),
@@ -603,16 +736,7 @@ module Selection = {
         );
       let+ a = ci;
       Update.Scratch(a);
-    | (Scratch(selection), Documentation(m)) =>
-      let ci =
-        ScratchMode.Selection.get_cursor_info(
-          ~inject=a => inject(Scratch(a)),
-          ~selection,
-          m,
-        );
-      let+ a = ci;
-      Update.Scratch(a);
-    | (Configuration(selection), Config(m)) =>
+    | Configuration(selection, m) =>
       let ci =
         ConfigurationMode.Selection.get_cursor_info(
           ~inject=a => inject(Configuration(a)),
@@ -621,8 +745,7 @@ module Selection = {
         );
       let+ a = ci;
       Update.Configuration(a);
-    | (Assistant, _) => empty
-    | (Tutorial(selection), Tutorial(m)) =>
+    | Tutorial(selection, m) =>
       let ci =
         TutorialsMode.Selection.get_cursor_info(
           ~inject=a => inject(Tutorial(a)),
@@ -631,7 +754,7 @@ module Selection = {
         );
       let+ a = ci;
       Update.Tutorial(a);
-    | (Exercises(selection), Exercises(m)) =>
+    | Exercises(selection, m) =>
       let ci =
         ExercisesMode.Selection.get_cursor_info(
           ~inject=a => inject(Exercises(a)),
@@ -640,16 +763,8 @@ module Selection = {
         );
       let+ a = ci;
       Update.Exercises(a);
-    | (Scratch(_), Tutorial(_))
-    | (Scratch(_), Exercises(_))
-    | (Exercises(_), Scratch(_))
-    | (Exercises(_), Documentation(_))
-    | (Exercises(_), Tutorial(_))
-    | (Tutorial(_), Scratch(_))
-    | (Tutorial(_), Exercises(_))
-    | (Tutorial(_), Documentation(_))
-    | (Configuration(_), _)
-    | (_, Config(_)) => empty
+    | Assistant
+    | OtherMode => empty
     };
   };
 
@@ -675,14 +790,17 @@ module Selection = {
       |> Option.map(~f=((x, y)) => (Update.Exercises(x), Exercises(y)))
     };
 
+  /* The cell a fresh visit to the mode selects: the first one the user can
+     edit in the slide, scratchpad or exercise shown. */
   let default_selection =
     fun
-    | Model.Scratch(_) => Scratch(Cell(MainEditor))
-    | Model.Documentation(_) => Scratch(Cell(MainEditor))
-    | Model.Config(_) => Scratch(Cell(MainEditor))
+    | Model.Scratch(m)
+    | Model.Documentation(m) =>
+      Scratch(ScratchMode.Selection.default_selection(m))
+    | Model.Config(_) => Configuration(Cell(MainEditor))
     | Model.Tutorial(_) => Tutorial(Cell(Tutorial.YourImpl, MainEditor))
-    | Model.Exercises(_) =>
-      Exercises(Code(Cell(CodeExercise.Prelude, MainEditor)));
+    | Model.Exercises(m) =>
+      Exercises(ExercisesMode.Selection.default_selection(m));
 
   /* Selection-aware variant of Model.get_derivation_info: reports the
      derivation context only when the user's current focus is inside a
@@ -690,13 +808,17 @@ module Selection = {
      maps, sidebar) should prefer this over the Model version, which reads
      the stale `model.pos`. */
   let get_derivation_info = (~selection: t, editors: Model.t) =>
-    switch (selection, editors) {
-    | (Scratch(sel), Scratch(m))
-    | (Scratch(sel), Documentation(m)) =>
+    switch (resolve(selection, editors)) {
+    | Scratch(sel, m) =>
       ScratchMode.Selection.get_derivation_info(~selection=sel, m)
-    | (Exercises(sel), Exercises(m)) =>
+    | Exercises(sel, m) =>
       ExercisesMode.Selection.get_derivation_info(~selection=sel, m)
-    | _ => None
+    /* tutorial and config slides are code, never derivations; the sidebar
+       and a selection from another mode have no derivation either */
+    | Tutorial(_)
+    | Configuration(_)
+    | Assistant
+    | OtherMode => None
     };
 };
 

@@ -6,16 +6,32 @@ open Web;
  * path the UI uses (Globals(ActiveEditor(_)) for edits, Globals(Undo/Redo)
  * for history navigation). */
 
-let mk_model = (): History.Model.t => {
-  let globals = Globals.Model.init();
+let saved_scratch = settings => {
   let (default_current, slides) = Lazy.force(Init.startup).scratch;
   let default_names = List.map(~f=fst, slides);
+  ScratchMode.Persist.load_all(
+    "scratch",
+    ~settings,
+    ~default_names,
+    ~default_current,
+  );
+};
+
+let mk_model =
+    (~autoprobe=?, ~tail_probe=true, ~scratch=?, ()): History.Model.t => {
+  let globals = Globals.Model.init();
+  let globals = {
+    ...globals,
+    settings: {
+      ...globals.settings,
+      autoprobe_mode:
+        Option.value(autoprobe, ~default=globals.settings.autoprobe_mode),
+      tail_probe,
+    },
+  };
   let scratch =
-    ScratchMode.Persist.load_all(
-      "scratch",
-      ~settings=globals.settings.core,
-      ~default_names,
-      ~default_current,
+    Option.value_or_thunk(scratch, ~default=() =>
+      saved_scratch(globals.settings.core)
     );
   let editors: Editors.Model.t = Scratch(scratch);
   let page: Page.Model.t = {
@@ -31,15 +47,47 @@ let mk_model = (): History.Model.t => {
   };
 };
 
-let apply = (model: History.Model.t, action: Page.Update.t): History.Model.t =>
+/* What a test wants of the mode or exercise it set up; any other fails. */
+let unexpected = (found, _) => fail("unexpected " ++ found);
+let in_mode =
+    (
+      ~scratch=unexpected("Scratch"),
+      ~documentation=unexpected("Documentation"),
+      ~tutorial=unexpected("Tutorial"),
+      ~exercises=unexpected("Exercises"),
+      ~config=unexpected("Config"),
+      editors: Editors.Model.t,
+    ) =>
+  switch (editors) {
+  | Scratch(m) => scratch(m)
+  | Documentation(m) => documentation(m)
+  | Tutorial(m) => tutorial(m)
+  | Exercises(m) => exercises(m)
+  | Config(m) => config(m)
+  };
+let in_exercise =
+    (
+      ~code=unexpected("code exercise"),
+      ~derivation=unexpected("derivation exercise"),
+      ~theorem=unexpected("theorem exercise"),
+      exercise: ExercisesMode.Model.exercise,
+    ) =>
+  switch (exercise) {
+  | Code(e) => code(e)
+  | Derivation(e) => derivation(e)
+  | Theorem(e) => theorem(e)
+  };
+
+let update = (model: History.Model.t, action: Page.Update.t) =>
   History.Update.update(
     ~import_log=_ => (),
     ~get_log_and=_ => (),
     ~schedule_action=_ => (),
     action,
     model,
-  ).
-    model;
+  );
+
+let apply = (model, action) => update(model, action).model;
 
 let insert = (s: string): Page.Update.t =>
   Globals(ActiveEditor(Insert(s)));
@@ -55,6 +103,117 @@ let text_of = (model: History.Model.t): string =>
 
 let undo_len = (model: History.Model.t) => List.length(model.undo_stack);
 let redo_len = (model: History.Model.t) => List.length(model.redo_stack);
+
+/* Evaluation results are what the newest few undo entries keep (see
+   History.entries_with_results). A model has none until the page
+   evaluates, so mark every cell with a pending eval id
+   (EvalResult.Model.init has none) and look for the mark in entries. */
+let marker_id = Haz3lcore.Id.mk();
+let map_cells =
+    (f: CellEditor.Model.t => CellEditor.Model.t, m: Page.Model.t)
+    : Page.Model.t => {
+  ...m,
+  editors: Editors.Model.map_editors(~cell=f, m.editors),
+};
+let mark_cell = (c: CellEditor.Model.t): CellEditor.Model.t => {
+  ...c,
+  result: {
+    ...c.result,
+    pending_eval_ids: Haz3lcore.Id.Map.singleton(marker_id, ()),
+  },
+};
+let mark_page_results = (m: Page.Model.t): Page.Model.t =>
+  map_cells(mark_cell, m);
+let mark_results = (model: History.Model.t): History.Model.t => {
+  ...model,
+  current: mark_page_results(model.current),
+};
+let has_results = (e: Updated.t(History.Model.entry)): bool => {
+  let found = ref(false);
+  let _ =
+    map_cells(
+      c => {
+        if (!Haz3lcore.Id.Map.is_empty(c.result.pending_eval_ids)) {
+          found := true;
+        };
+        c;
+      },
+      e.model.state,
+    );
+  found^;
+};
+let with_results = (stack: list(Updated.t(History.Model.entry))): int =>
+  List.count(stack, ~f=has_results);
+let edits = (m: History.Model.t, n: int): History.Model.t =>
+  List.fold(List.init(n, ~f=Fn.id), ~init=m, ~f=(m, _) =>
+    apply(m, insert("1"))
+  );
+let repeat = (m: History.Model.t, action: Page.Update.t, n: int) =>
+  List.fold(List.init(n, ~f=Fn.id), ~init=m, ~f=(m, _) => apply(m, action));
+
+/* Inspect the cells independently of map_editors, through the Problems
+   sidebar. Restore without an edit: marking the source changed could mask
+   a cache that calculate doesn't know it must rebuild. */
+let check_rebuild = (page: Page.Model.t) => {
+  let visible = p =>
+    Page.Update.get_problem_editors(p)
+    |> List.concat_map(~f=snd)
+    |> List.map(~f=(c: CellEditor.Model.t) => c.editor);
+  let settings = page.globals.settings;
+  let settings = {
+    ...settings,
+    core: {
+      ...settings.core,
+      show_implicit_quantifiers: true,
+    },
+  };
+  let page = {
+    ...page,
+    globals: {
+      ...page.globals,
+      settings,
+    },
+  };
+  let stored = History.slim(~drop_results=true, page);
+  let cells = visible(stored);
+  check(bool, "has visible editors", false, List.is_empty(cells));
+  List.iter(cells, ~f=(c: CodeEditable.Model.t) =>
+    check(
+      bool,
+      "no syntax or statics in the entry",
+      true,
+      phys_equal(
+        c.editor.syntax,
+        Lazy.force(CodeWithStatics.Model.stale_syntax),
+      )
+      && phys_equal(c.statics, Haz3lcore.CachedStatics.empty),
+    )
+  );
+  let restored =
+    Page.Update.calculate(
+      ~schedule_action=_ => (),
+      ~is_edited=false,
+      ~dynamics=false,
+      stored,
+    );
+  let text = p => List.map(visible(p), ~f=CodeEditable.Model.to_string);
+  check(list(string), "same programs", text(page), text(restored));
+  List.iter(
+    visible(restored),
+    ~f=(c: CodeEditable.Model.t) => {
+      let syntax = c.editor.syntax;
+      check(
+        bool,
+        "fresh syntax with this cell's type information",
+        true,
+        !syntax.old
+        && !Language.Id.Map.is_empty(c.statics.info_map)
+        && phys_equal(syntax.shape_info_map, c.statics.info_map)
+        && syntax.shape_show_implicit_quantifiers,
+      );
+    },
+  );
+};
 
 /* Pins */
 
@@ -80,8 +239,11 @@ let pinned = (model: History.Model.t) =>
 /* "1" with a manual probe on it; placing one needs statics. */
 let with_probe = (): History.Model.t => {
   CodeWithStatics.StaticsDebounce.force_on_next := true;
+  /* without the ⇓ tail probe: on "1" it would hold an ephemeral probe,
+     which ToggleManual suppresses instead of placing a manual one */
+  let m = mk_model(~tail_probe=false, ());
   let m =
-    apply(mk_model(), insert("1"))
+    apply(m, insert("1"))
     |> History.Update.calculate(
          ~schedule_action=_ => (),
          ~is_edited=true,
@@ -139,6 +301,140 @@ let model_step_historic =
     Updated.return(before),
   ).
     historic;
+
+/* Steppers */
+
+let stepper_exp =
+  lazy(
+    Haz3lcore.Parser.to_term("(1 + 2) + (3 + 4)", ~root=Language.Sort.Exp)
+    |> Option.value_exn
+  );
+/* [is_new]: the program and its context were calculated again. */
+let calculate_stepper =
+    (
+      ~exp=Lazy.force(stepper_exp),
+      ~settings=Util.Calc.OldValue(Language.CoreSettings.on),
+      ~is_new=false,
+      m: StepperView.Model.t,
+    )
+    : StepperView.Model.t => {
+  let input = x => is_new ? Util.Calc.NewValue(x) : Util.Calc.OldValue(x);
+  StepperView.Update.calculate(
+    ~settings,
+    ~ctx=
+      input(
+        Language.SemanticCtx.of_ctx_and_env(
+          Language.Builtins.ctx_init(None),
+          Language.Builtins.env_init,
+        ),
+      ),
+    input(exp),
+    m,
+  );
+};
+let rec last_step = (s: StepperBase.step_model): StepperBase.step_model =>
+  Option.value_map(s.next_step, ~default=s, ~f=last_step);
+/* An action on the last step, which is where a click lands. */
+let at_last_step = (a: StepperBase.step_action, m: StepperView.Model.t) => {
+  let rec wrap = (s: StepperBase.step_model): StepperBase.step_action =>
+    switch (s.next_step) {
+    | Some(n) => NextStep(wrap(n))
+    | None => a
+    };
+  StepperView.Update.update(~settings=Settings.Model.init, wrap(m.root), m).
+    model
+  |> calculate_stepper;
+};
+let stepper_action = (a: StepperBase.step_kind_action) =>
+  at_last_step(StepKindAction(a));
+/* Two steps taken by hand. */
+let stepped = () =>
+  calculate_stepper(StepperView.Model.init)
+  |> at_last_step(StepForward(0))
+  |> at_last_step(StepForward(0));
+let steps_of = (m: StepperView.Model.t): string =>
+  StepperView.Model.persist(m)
+  |> StepperView.Model.sexp_of_persistent
+  |> Sexp.to_string;
+/* Whether any Calc.saved in it, however deep, holds a value. Only for a
+   stepper whose caches were dropped: a cached editor has no sexp. */
+let has_caches = (m: StepperView.Model.t): bool =>
+  String.is_substring(
+    Sexp.to_string(StepperView.Model.sexp_of_t(m)),
+    ~substring="Calculated",
+  );
+/* has_caches for a proof: the editors of an induction have no sexp. */
+let caches_dropped = (m: StepperView.Model.t): bool => {
+  let pending = (c: Util.Calc.saved(_)) =>
+    switch (c) {
+    | Pending => true
+    | Calculated(_) => false
+    };
+  let stale = (e: CodeEditable.Model.t) =>
+    phys_equal(
+      e.editor.syntax,
+      Lazy.force(CodeWithStatics.Model.stale_syntax),
+    )
+    && phys_equal(e.statics, Haz3lcore.CachedStatics.empty);
+  let rec step = (s: StepperBase.step_model) =>
+    pending(s.expr)
+    && pending(s.editor)
+    && pending(s.hidden)
+    && pending(s.proof_validity)
+    && pending(s.editor_info_map)
+    && step_kind(s.step_kind)
+    && Option.for_all(s.next_step, ~f=step)
+  and step_kind = (k: StepperBase.step_kind_model) =>
+    switch (k) {
+    | SingleStep(s) => pending(s.evalobj) && pending(s.next_exp)
+    | InductionStep(s) =>
+      stale(s.scrut)
+      && pending(s.elab_scrut_raw)
+      && pending(s.elab_scrut_sub)
+      && pending(s.scrut_ty)
+      && pending(s.scrut_co_ctx)
+      && pending(s.result)
+      && pending(s.join_exp)
+      && pending(s.is_exhaustive)
+      && pending(s.validity)
+      && List.for_all(s.cases, ~f=case =>
+           stale(case.pattern)
+           && pending(case.elab_pattern)
+           && pending(case.inner_exp)
+           && pending(case.last_exp)
+           && pending(case.inner_ctx)
+           && pending(case.hypotheses)
+           && pending(case.pattern_info)
+           && step(case.step)
+         )
+    | ForallStep(s) =>
+      pending(s.inner_exp)
+      && pending(s.inner_ctx)
+      && pending(s.result_function)
+      && step(s.inner_stepper)
+    | MissingStep(s) =>
+      pending(s.next_steps)
+      && pending(s.refls)
+      && pending(s.selected_id)
+      && pending(s.selected_exp)
+      && pending(s.full_exp)
+      && pending(s.cached_ctx)
+    | AxiomStep(s) => pending(s.next_exp)
+    | AlgebriteStep(s) => pending(s.next_exp)
+    };
+  pending(m.cached_elab_subst) && step(m.root);
+};
+let rewrite_editor = (m: StepperView.Model.t): CodeEditable.Model.t =>
+  switch (last_step(m.root).step_kind) {
+  | MissingStep({ open_box: RewritesOpen({ editor, _ }), _ }) => editor
+  | MissingStep({ open_box: AxiomsOpen(_) | NoneOpen, _ })
+  | SingleStep(_)
+  | InductionStep(_)
+  | ForallStep(_)
+  | AxiomStep(_)
+  | AlgebriteStep(_) => fail("expected an open rewrite box")
+  };
+let rewrite_text = m => CodeEditable.Model.to_string(rewrite_editor(m));
 
 let edit = (a: Haz3lcore.Action.t): Page.Update.t =>
   Globals(ActiveEditor(a));
@@ -215,6 +511,1203 @@ let tests = (
     undone_deletion,
     undo_space,
     test_case(
+      "undo entries don't keep syntax; it is rebuilt on restore",
+      `Quick,
+      () => {
+        let m0 = mk_model();
+        check_rebuild(m0.current);
+        let scratch = in_mode(~scratch=Fn.id, m0.current.editors);
+        check_rebuild({
+          ...m0.current,
+          editors: Documentation(scratch),
+        });
+        let m1 = apply(m0, insert("1"));
+        let entry = List.hd_exn(m1.undo_stack).model.state;
+        check(
+          bool,
+          "stored syntax is the shared stale placeholder",
+          true,
+          phys_equal(
+            Page.Update.get_editor(entry).editor.syntax,
+            Lazy.force(CodeWithStatics.Model.stale_syntax),
+          ),
+        );
+        check(
+          bool,
+          "which calculate rebuilds",
+          true,
+          Page.Update.get_editor(entry).editor.syntax.old,
+        );
+      },
+    ),
+    test_case(
+      "an old result releases the incremental cache and evaluates to the same value",
+      `Quick,
+      () => {
+        let term = Test_Evaluator_Prelude.parse_exp("let x = 1 + 2 in x");
+        let evaluate = result => Test_EvalResult.calculate(result, term);
+        let cached = (result: EvalResult.Model.t) =>
+          !
+            Language.IncrEval.is_empty(
+              Util.Calc.get_saved(Language.IncrEval.empty, result.incr_eval),
+            );
+        let value = result =>
+          EvalResult.Model.get_value(result) |> Option.value_exn;
+        let before = evaluate(EvalResult.Model.init);
+        check(bool, "evaluation filled the cache", true, cached(before));
+        let stored = EvalResult.Model.drop_results(before);
+        check(bool, "released the cache", false, cached(stored));
+        let restored = evaluate(stored);
+        check(bool, "rebuilt the cache", true, cached(restored));
+        check(
+          bool,
+          "same value",
+          true,
+          Language.Exp.fast_equal_with_annotations(
+            value(before),
+            value(restored),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "only the newest entries keep evaluation results",
+      `Quick,
+      () => {
+        let m = edits(mark_results(mk_model()), 20);
+        check(
+          int,
+          "entries past the newest few dropped their results",
+          History.entries_with_results,
+          with_results(m.undo_stack),
+        );
+      },
+    ),
+    test_case(
+      "undo and redo keep the results bound on both stacks",
+      `Quick,
+      () => {
+        let m = edits(mark_results(mk_model()), 30);
+        let m = repeat(m, undo, 25);
+        let m = repeat(m, redo, 25);
+        check(
+          bool,
+          "undo stack keeps results on at most the newest few entries",
+          true,
+          with_results(m.undo_stack) <= History.entries_with_results,
+        );
+        let m = repeat(m, undo, 25);
+        check(
+          bool,
+          "redo stack keeps results on at most the newest few entries",
+          true,
+          with_results(m.redo_stack) <= History.entries_with_results,
+        );
+        let m = apply(m, insert("1"));
+        check(int, "an edit clears the redo stack", 0, redo_len(m));
+        check(
+          bool,
+          "and the undo stack is still bounded",
+          true,
+          with_results(m.undo_stack) <= History.entries_with_results,
+        );
+      },
+    ),
+    test_case(
+      "slimming Tutorial entries replaces every editor's syntax",
+      `Quick,
+      () => {
+        let m = mk_model();
+        let globals = m.current.globals;
+        let spec = Lazy.force(List.hd_exn(TutorialSettings.lessons).spec);
+        let unbuilt: TutorialsMode.Exercise.t = {
+          title: "not shown yet",
+          model: lazy(fail("slimming built a lesson")),
+        };
+        let editors: Editors.Model.t =
+          Tutorial({
+            current: 0,
+            exercises: [
+              TutorialsMode.Exercise.of_model(
+                TutorialMode.Model.of_spec(
+                  ~settings=globals.settings.core,
+                  ~instructor_mode=false,
+                  spec,
+                ),
+              ),
+              unbuilt,
+            ],
+          });
+        let page: Page.Model.t = {
+          ...m.current,
+          editors,
+          selection: Editors.Selection.default_selection(editors),
+        };
+        let stale = Lazy.force(CodeWithStatics.Model.stale_syntax);
+        check_rebuild(page);
+        let lessons =
+          in_mode(~tutorial=m => m.exercises, History.slim(page).editors);
+        let ex = Lazy.force(List.hd_exn(lessons).model);
+        check(
+          bool,
+          "a lesson not yet shown stays unbuilt",
+          false,
+          Lazy.is_val(List.nth_exn(lessons, 1).model),
+        );
+        check(
+          bool,
+          "part editors hold the placeholder",
+          true,
+          phys_equal(ex.editors.your_impl.syntax, stale),
+        );
+        check(
+          bool,
+          "stitched cells hold the placeholder",
+          true,
+          phys_equal(ex.cells.user_impl.editor.editor.syntax, stale)
+          && phys_equal(ex.cells.hidden_tests.editor.editor.syntax, stale),
+        );
+        check(
+          bool,
+          "stitched cells have no statics",
+          true,
+          phys_equal(
+            ex.cells.user_impl.editor.statics,
+            Haz3lcore.CachedStatics.empty,
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a finished lesson keeps its check mark in an old entry",
+      `Quick,
+      () => {
+        let m = mk_model();
+        let lesson =
+          TutorialMode.Model.of_spec(
+            ~settings=m.current.globals.settings.core,
+            ~instructor_mode=false,
+            Lazy.force(List.hd_exn(TutorialSettings.lessons).spec),
+          );
+        let test_map: Language.TestMap.t =
+          Language.TestMap.extend(
+            (
+              marker_id,
+              {
+                exp: Language.Exp.fresh(EmptyHole),
+                status: Pass,
+                hint: None,
+              },
+            ),
+            Language.TestMap.empty,
+          );
+        let hidden_tests: CellEditor.Model.t = {
+          ...lesson.cells.hidden_tests,
+          result: {
+            ...EvalResult.Model.init,
+            dynamics:
+              Util.Calc.Calculated(
+                Some({
+                  probe_map: Language.Sample.Map.empty,
+                  test_results: Language.TestResults.mk_results(test_map),
+                  theorems: [],
+                }),
+              ),
+          },
+        };
+        let finished: TutorialMode.Model.t = {
+          ...lesson,
+          cells: {
+            ...lesson.cells,
+            hidden_tests,
+          },
+        };
+        /* the lesson on screen is another one, so undo won't evaluate
+           the finished one again */
+        let editors: Editors.Model.t =
+          Tutorial({
+            current: 0,
+            exercises:
+              List.map(
+                ~f=TutorialsMode.Exercise.of_model,
+                [lesson, finished],
+              ),
+          });
+        let old =
+          History.slim(
+            ~drop_results=true,
+            {
+              ...m.current,
+              editors,
+              selection: Editors.Selection.default_selection(editors),
+            },
+          );
+        let marks =
+          in_mode(
+            ~tutorial=
+              m =>
+                List.map(m.exercises, ~f=e =>
+                  TutorialMode.Model.all_tests_passed(Lazy.force(e.model))
+                ),
+            old.editors,
+          );
+        check(list(bool), "check marks", [false, true], marks);
+      },
+    ),
+    test_case(
+      "slimming Config entries replaces the syntax and honors drop_results",
+      `Quick,
+      () => {
+        let m = mark_results(mk_model());
+        let cell =
+          in_mode(
+            ~scratch=
+              m =>
+                switch (List.nth_exn(m.scratchpads, m.current).kind) {
+                | Code({ editor, _ }) => editor
+                | Drv(_) => fail("expected Code scratchpad")
+                },
+            m.current.editors,
+          );
+        let editors: Editors.Model.t =
+          Config({
+            current: 0,
+            configs: [(ColorScheme, cell)],
+          });
+        let page: Page.Model.t = {
+          ...m.current,
+          editors,
+          selection: Editors.Selection.default_selection(editors),
+        };
+        check_rebuild(page);
+        let config_cell = (p: Page.Model.t) =>
+          in_mode(~config=m => snd(List.hd_exn(m.configs)), p.editors);
+        let kept = config_cell(History.slim(page));
+        check(
+          bool,
+          "syntax is the placeholder",
+          true,
+          phys_equal(
+            kept.editor.editor.syntax,
+            Lazy.force(CodeWithStatics.Model.stale_syntax),
+          ),
+        );
+        check(
+          bool,
+          "results are kept by default",
+          true,
+          !Haz3lcore.Id.Map.is_empty(kept.result.pending_eval_ids),
+        );
+        check(
+          bool,
+          "results are dropped on request",
+          true,
+          Haz3lcore.Id.Map.is_empty(
+            config_cell(History.slim(~drop_results=true, page)).result.
+              pending_eval_ids,
+          ),
+        );
+      },
+    ),
+    test_case(
+      "slimming Exercises entries slims Code, Derivation, and Theorem exercises",
+      `Quick,
+      () => {
+        let m = mk_model();
+        let globals = m.current.globals;
+        let stale = Lazy.force(CodeWithStatics.Model.stale_syntax);
+        let is_stale_editor = (e: Haz3lcore.Editor.t) =>
+          phys_equal(e.syntax, stale);
+        let is_slim_cell = (~dropped: bool, c: CellEditor.Model.t) =>
+          is_stale_editor(c.editor.editor)
+          && phys_equal(c.editor.statics, Haz3lcore.CachedStatics.empty)
+          && Bool.equal(
+               Haz3lcore.Id.Map.is_empty(c.result.pending_eval_ids),
+               dropped,
+             );
+        let thm_id = Haz3lcore.Id.mk();
+        let sample_thm: Theorems.Model.theorem = {
+          ...Theorems.Model.theorem_init("rev_rev"),
+          ctx: Util.Calc.Calculated(Language.Ctx.empty),
+        };
+        let specs =
+          QuickAndSlow.is_quick_run
+            ? List.map(
+                [`Code, `Derivation, `Theorem],
+                ~f=Test_SaveLeft.first_spec,
+              )
+            : ExerciseSettings.exercises();
+        let exercises =
+          List.map(specs, ~f=spec =>
+            switch (
+              ExercisesMode.Model.exercise_of_spec(
+                ~settings=globals.settings.core,
+                ~instructor_mode=false,
+                spec,
+              )
+            ) {
+            | Theorem(tm) =>
+              ExercisesMode.Model.Theorem({
+                ...tm,
+                cells: {
+                  ...tm.cells,
+                  theorem: {
+                    ...tm.cells.theorem,
+                    result: {
+                      ...tm.cells.theorem.result,
+                      theorems: {
+                        thm_map:
+                          Language.Id.Map.singleton(thm_id, sample_thm),
+                        thms: Util.Calc.Calculated([thm_id]),
+                      },
+                    },
+                  },
+                },
+              })
+            | Code(_) as e
+            | Derivation(_) as e => e
+            }
+          );
+        let editors: Editors.Model.t =
+          Exercises({
+            current: 0,
+            exercises,
+          });
+        let page: Page.Model.t =
+          mark_page_results({
+            ...m.current,
+            editors,
+            selection: Editors.Selection.default_selection(editors),
+          });
+        List.iter(exercises, ~f=exercise =>
+          check_rebuild({
+            ...page,
+            editors:
+              Exercises({
+                current: 0,
+                exercises: [exercise],
+              }),
+          })
+        );
+        let check_exercises = (~drop_results: bool) => {
+          let slimmed = History.slim(~drop_results, page);
+          let saw_code = ref(false);
+          let saw_drv = ref(false);
+          let saw_thm = ref(false);
+          List.iter(
+            in_mode(~exercises=m => m.exercises, slimmed.editors),
+            ~f=
+              fun
+              | Code(ex) => {
+                  saw_code := true;
+                  check(
+                    bool,
+                    "Code part editors hold stale placeholder",
+                    true,
+                    List.for_all(
+                      CodeExercise.editors(ex.editors),
+                      ~f=is_stale_editor,
+                    ),
+                  );
+                  let cells = [
+                    ex.cells.test_validation,
+                    ex.cells.user_impl,
+                    ex.cells.user_tests,
+                    ex.cells.prelude,
+                    ex.cells.instructor,
+                    ex.cells.hidden_tests,
+                    ...ex.cells.hidden_bugs,
+                  ];
+                  check(
+                    bool,
+                    "Code stitched cells are slimmed",
+                    true,
+                    List.for_all(
+                      cells,
+                      ~f=is_slim_cell(~dropped=drop_results),
+                    ),
+                  );
+                }
+              | Derivation(ex) => {
+                  saw_drv := true;
+                  check(
+                    bool,
+                    "Derivation part editors hold stale placeholder",
+                    true,
+                    List.for_all(
+                      DerivationExercise.editors(ex.editors),
+                      ~f=is_stale_editor,
+                    ),
+                  );
+                  let tree_cells =
+                    ex.cells.trees
+                    |> List.concat_map(~f=Util.Tree.flatten)
+                    |> List.filter_map(~f=Fn.id);
+                  check(
+                    bool,
+                    "Derivation has non-empty tree cells",
+                    true,
+                    !List.is_empty(tree_cells),
+                  );
+                  let cells = [
+                    ex.cells.prelude,
+                    ex.cells.setup,
+                    ...tree_cells,
+                  ];
+                  check(
+                    bool,
+                    "Derivation stitched cells are slimmed",
+                    true,
+                    List.for_all(
+                      cells,
+                      ~f=is_slim_cell(~dropped=drop_results),
+                    ),
+                  );
+                }
+              | Theorem(ex) => {
+                  saw_thm := true;
+                  let cells = [
+                    ex.cells.prelude,
+                    ex.cells.lemmas,
+                    ex.cells.theorem,
+                  ];
+                  check(
+                    bool,
+                    "Theorem cells are slimmed",
+                    true,
+                    List.for_all(
+                      cells,
+                      ~f=is_slim_cell(~dropped=drop_results),
+                    ),
+                  );
+                  let thms = ex.cells.theorem.result.theorems;
+                  let preserved = Language.Id.Map.find(thms.thm_map, thm_id);
+                  check(
+                    bool,
+                    "Theorem proof map entry is preserved",
+                    true,
+                    Option.is_some(preserved),
+                  );
+                  if (drop_results) {
+                    check(
+                      bool,
+                      "Theorem eval caches (thms/ctx) are cleared on drop_results",
+                      true,
+                      Option.is_none(Util.Calc.get_saved_opt(thms.thms))
+                      && Option.is_none(
+                           Util.Calc.get_saved_opt(
+                             Option.value_exn(preserved).ctx,
+                           ),
+                         ),
+                    );
+                  };
+                },
+          );
+          check(
+            bool,
+            "covered Code, Derivation, and Theorem exercises",
+            true,
+            saw_code^ && saw_drv^ && saw_thm^,
+          );
+        };
+        check_exercises(~drop_results=false);
+        check_exercises(~drop_results=true);
+      },
+    ),
+    test_case(
+      "Exercises mode undo/redo bounds results and rebuilds syntax on restore",
+      `Quick,
+      () => {
+        let base = mk_model();
+        let globals = base.current.globals;
+        let code_spec = Test_SaveLeft.first_spec(`Code);
+        let editors: Editors.Model.t =
+          Exercises({
+            current: 0,
+            exercises: [
+              ExercisesMode.Model.exercise_of_spec(
+                ~settings=globals.settings.core,
+                ~instructor_mode=false,
+                code_spec,
+              ),
+            ],
+          });
+        let m0: History.Model.t = {
+          current:
+            mark_page_results({
+              ...base.current,
+              editors,
+              selection:
+                Exercises(Code(Cell(CodeExercise.YourImpl, MainEditor))),
+            }),
+          undo_stack: [],
+          redo_stack: [],
+        };
+        let t0 = text_of(m0);
+        let m = edits(m0, 20);
+        check(
+          int,
+          "Exercises undo stack keeps results on only the newest entries",
+          History.entries_with_results,
+          with_results(m.undo_stack),
+        );
+        let m = repeat(m, undo, 15);
+        check(
+          bool,
+          "Exercises redo stack also bounds results",
+          true,
+          with_results(m.redo_stack) <= History.entries_with_results,
+        );
+        let m = repeat(m, undo, 5);
+        check(
+          string,
+          "undoing all edits restores original text",
+          t0,
+          text_of(m),
+        );
+        let calc =
+          History.Update.calculate(
+            ~schedule_action=_ => (),
+            ~is_edited=true,
+            ~dynamics=false,
+            m,
+          );
+        check(
+          bool,
+          "calculate rebuilds fresh syntax after Exercises restore",
+          false,
+          Page.Update.get_editor(calc.current).editor.syntax.old,
+        );
+      },
+    ),
+    test_case(
+      "slimming derivation slides in Scratch and Documentation",
+      `Quick,
+      () => {
+        let base = mk_model();
+        let globals = base.current.globals;
+        let stale = Lazy.force(CodeWithStatics.Model.stale_syntax);
+        let drv_name = List.hd_exn(Init.documentation_drv_slide_names());
+        let drv_spec =
+          Option.value_exn(Init.find_documentation_drv_spec(drv_name));
+        let drv_model =
+          DerivationExerciseMode.Model.of_spec(
+            ~settings=globals.settings.core,
+            ~instructor_mode=false,
+            drv_spec,
+          );
+        let sp: ScratchMode.Scratchpad.t = {
+          name: drv_name,
+          kind: Drv(drv_model),
+          dormant: false,
+        };
+        let scratch_model: ScratchMode.Model.t = {
+          current: 0,
+          scratchpads: [sp],
+        };
+        let check_drv_mode =
+            (mk_editors: ScratchMode.Model.t => Editors.Model.t) => {
+          let editors = mk_editors(scratch_model);
+          let page =
+            mark_page_results({
+              ...base.current,
+              editors,
+              selection:
+                Scratch(Drv(InCell(DerivationExercise.Setup, MainEditor))),
+            });
+          check_rebuild(page);
+          let extract_drv = (p: Page.Model.t) => {
+            let drv = (m: ScratchMode.Model.t) =>
+              switch (List.hd_exn(m.scratchpads).kind) {
+              | Drv(dm) => dm
+              | Code(_) => fail("expected a Drv slide")
+              };
+            in_mode(~scratch=drv, ~documentation=drv, p.editors);
+          };
+          let check_one = (~drop_results: bool) => {
+            let dm = extract_drv(History.slim(~drop_results, page));
+            check(
+              bool,
+              "derivation slide part editors hold stale placeholder",
+              true,
+              List.for_all(DerivationExercise.editors(dm.editors), ~f=e =>
+                phys_equal(e.syntax, stale)
+              ),
+            );
+            let tree_cells =
+              dm.cells.trees
+              |> List.concat_map(~f=Util.Tree.flatten)
+              |> List.filter_map(~f=Fn.id);
+            check(
+              bool,
+              "derivation slide has tree cells",
+              true,
+              !List.is_empty(tree_cells),
+            );
+            let all_cells = [dm.cells.prelude, dm.cells.setup, ...tree_cells];
+            check(
+              bool,
+              "derivation slide cells are slimmed and honor drop_results",
+              true,
+              List.for_all(all_cells, ~f=c =>
+                phys_equal(c.editor.editor.syntax, stale)
+                && phys_equal(
+                     c.editor.statics,
+                     Haz3lcore.CachedStatics.empty,
+                   )
+                && Bool.equal(
+                     Haz3lcore.Id.Map.is_empty(c.result.pending_eval_ids),
+                     drop_results,
+                   )
+              ),
+            );
+          };
+          check_one(~drop_results=false);
+          check_one(~drop_results=true);
+        };
+        check_drv_mode(sm => Scratch(sm));
+        check_drv_mode(sm => Documentation(sm));
+        /* Edit + undo + calculate on a Scratch derivation slide */
+        let editors: Editors.Model.t = Scratch(scratch_model);
+        let m0: History.Model.t = {
+          current: {
+            ...base.current,
+            editors,
+            selection:
+              Scratch(Drv(InCell(DerivationExercise.Setup, MainEditor))),
+          },
+          undo_stack: [],
+          redo_stack: [],
+        };
+        let t0 = text_of(m0);
+        let m1 = apply(m0, insert("1"));
+        let entry = List.hd_exn(m1.undo_stack).model.state;
+        check(
+          bool,
+          "derivation undo entry stores stale placeholder",
+          true,
+          phys_equal(Page.Update.get_editor(entry).editor.syntax, stale),
+        );
+        let m2 = apply(m1, undo);
+        check(
+          string,
+          "undo restores derivation setup text",
+          t0,
+          text_of(m2),
+        );
+        let calc =
+          History.Update.calculate(
+            ~schedule_action=_ => (),
+            ~is_edited=true,
+            ~dynamics=false,
+            m2,
+          );
+        check(
+          bool,
+          "calculate rebuilds fresh derivation syntax on restore",
+          false,
+          Page.Update.get_editor(calc.current).editor.syntax.old,
+        );
+      },
+    ),
+    test_case(
+      "dropping results keeps an open stepper and clears its caches",
+      `Quick,
+      () => {
+        let stepper = stepped();
+        let theorem: Theorems.Model.theorem = {
+          ...Theorems.Model.theorem_init("t"),
+          stepper_view: stepper,
+        };
+        let model: EvalResult.Model.t = {
+          ...EvalResult.Model.init,
+          elab: Util.Calc.Calculated(Language.Exp.fresh(EmptyHole)),
+          pending_eval_ids: Haz3lcore.Id.Map.singleton(marker_id, ()),
+          display: Stepper(stepper),
+          theorems: {
+            thm_map: Haz3lcore.Id.Map.singleton(marker_id, theorem),
+            thms: Util.Calc.Calculated([marker_id]),
+          },
+        };
+        check(
+          bool,
+          "a step has a cached editor before",
+          false,
+          Poly.equal(
+            Util.Calc.map_saved(_ => (), stepper.root.editor),
+            Util.Calc.Pending,
+          ),
+        );
+        let dropped = EvalResult.Model.drop_results(model);
+        let kept =
+          switch (dropped.display) {
+          | Stepper(s) => s
+          | Evaluation(_) => fail("stepper was replaced by evaluation")
+          };
+        let kept_theorem =
+          Haz3lcore.Id.Map.find_exn(dropped.theorems.thm_map, marker_id).
+            stepper_view;
+        List.iter(
+          [kept, kept_theorem],
+          ~f=s => {
+            check(string, "steps kept", steps_of(stepper), steps_of(s));
+            check(bool, "no step keeps a cache", false, has_caches(s));
+            check(
+              string,
+              "and calculate rebuilds the same steps",
+              steps_of(stepper),
+              steps_of(calculate_stepper(s)),
+            );
+          },
+        );
+        check(
+          bool,
+          "elaboration dropped",
+          true,
+          Poly.equal(dropped.elab, Util.Calc.Pending),
+        );
+        check(
+          bool,
+          "pending eval ids dropped",
+          true,
+          Haz3lcore.Id.Map.is_empty(dropped.pending_eval_ids),
+        );
+      },
+    ),
+    test_case(
+      "dropping a stepper's caches keeps a half-typed rewrite",
+      `Quick,
+      () => {
+        let stepper =
+          stepper_action(MissingStep(ProposeRewrite), stepped())
+          |> stepper_action(
+               MissingStep(RewriteEditorAction(Perform(Insert("42")))),
+             );
+        check(string, "typed", "42", rewrite_text(stepper));
+        let dropped = StepperView.Model.drop_caches(stepper);
+        check(string, "kept", "42", rewrite_text(dropped));
+        check(
+          bool,
+          "without its syntax",
+          true,
+          phys_equal(
+            rewrite_editor(dropped).editor.syntax,
+            Lazy.force(CodeWithStatics.Model.stale_syntax),
+          ),
+        );
+        check(
+          string,
+          "and after calculate",
+          "42",
+          rewrite_text(calculate_stepper(dropped)),
+        );
+      },
+    ),
+    test_case(
+      "a proof keeps its assumptions filter",
+      `Quick,
+      () => {
+        let filter = (m: StepperView.Model.t) =>
+          switch (last_step(m.root).step_kind) {
+          | MissingStep({ open_box: AxiomsOpen(box), _ }) =>
+            Util.Calc.get_value(box.filter)
+          | _ => fail("expected open assumptions")
+          };
+        let before =
+          stepped()
+          |> at_last_step(EditorAction(Select(All)))
+          |> stepper_action(MissingStep(ToggleAxioms))
+          |> stepper_action(MissingStep(AxiomBoxAction(SetFilter("rev"))));
+        check(string, "typed", "rev", filter(before));
+        let restored =
+          StepperView.Model.drop_caches(before)
+          |> calculate_stepper(~is_new=true);
+        check(string, "restored", "rev", filter(restored));
+      },
+    ),
+    test_case(
+      "an old entry of a proof keeps the selection its open box is drawn at",
+      `Quick,
+      () => {
+        let typed =
+          stepped()
+          |> at_last_step(EditorAction(Select(All)))
+          |> stepper_action(MissingStep(ProposeRewrite))
+          |> stepper_action(
+               MissingStep(RewriteEditorAction(Perform(Insert("10")))),
+             );
+        let assumptions =
+          stepped()
+          |> at_last_step(EditorAction(Select(All)))
+          |> stepper_action(MissingStep(ToggleAxioms));
+        let selected = (m: StepperView.Model.t): string =>
+          switch (last_step(m.root).editor) {
+          | Calculated(e) =>
+            e.editor.state.zipper.selection.content
+            |> Haz3lcore.Printer.of_segment(~holes="?", ~refractors=[])
+          | Pending => "nothing"
+          };
+        /* The expression that a rewrite or an assumption would replace. */
+        let to_replace = (m: StepperView.Model.t) =>
+          switch (last_step(m.root).step_kind) {
+          | MissingStep(s) =>
+            Util.Calc.get_saved(None, s.selected_exp) |> Option.is_some
+          | SingleStep(_)
+          | InductionStep(_)
+          | ForallStep(_)
+          | AxiomStep(_)
+          | AlgebriteStep(_) => fail("expected an unfinished proof")
+          };
+        List.iter(
+          [typed, assumptions],
+          ~f=before => {
+            check(string, "selected", "3 + 7", selected(before));
+            /* On the page the proof is a result, whose settings and program
+               are calculated again after an undo, and a theorem's context is
+               new too. */
+            let drop_and_restore = proof => {
+              let old =
+                EvalResult.Model.drop_results({
+                  ...EvalResult.Model.init,
+                  cached_settings:
+                    Util.Calc.Calculated(Language.CoreSettings.on),
+                  display: Stepper(proof),
+                });
+              let dropped =
+                switch (old.display) {
+                | Stepper(s) => s
+                | Evaluation(_) => fail("stepper was replaced by evaluation")
+                };
+              check(
+                bool,
+                "the steps before it keep no editor",
+                true,
+                Poly.equal(
+                  Util.Calc.map_saved(_ => (), dropped.root.editor),
+                  Util.Calc.Pending,
+                ),
+              );
+              calculate_stepper(
+                ~settings=
+                  Util.Calc.set(
+                    Language.CoreSettings.on,
+                    old.cached_settings,
+                  ),
+                ~is_new=true,
+                dropped,
+              );
+            };
+            let restored = drop_and_restore(before);
+            check(string, "still selected", "3 + 7", selected(restored));
+            check(bool, "and found in the step", true, to_replace(restored));
+            /* Later passes, and an entry made after them, find it too. */
+            let again = drop_and_restore(calculate_stepper(restored));
+            check(string, "selected again", "3 + 7", selected(again));
+            check(bool, "and found again", true, to_replace(again));
+          },
+        );
+      },
+    ),
+    test_case(
+      "dropping a stepper's caches reaches the editors of an induction",
+      `Quick,
+      () => {
+        let scrut: Language.Exp.t =
+          Language.Exp.fresh(Atom(Int(Bigint.of_int(7))));
+        let stepper = at_last_step(AddInduction(Some(scrut)), stepped());
+        let rec scrut_of = (s: StepperBase.step_model) =>
+          switch (s.step_kind, s.next_step) {
+          | (InductionStep({ scrut, _ }), _) => scrut
+          /* a step of any other kind has its next step beside it */
+          | (_, Some(next)) => scrut_of(next)
+          | (_, None) => fail("expected an induction step")
+          };
+        let scrut_editor = (m: StepperView.Model.t) => scrut_of(m.root);
+        let dropped = StepperView.Model.drop_caches(stepper);
+        check(
+          bool,
+          "the scrutinee's syntax is dropped",
+          true,
+          phys_equal(
+            scrut_editor(dropped).editor.syntax,
+            Lazy.force(CodeWithStatics.Model.stale_syntax),
+          ),
+        );
+        let restored = scrut_editor(calculate_stepper(dropped));
+        check(
+          string,
+          "and calculate rebuilds it",
+          "7",
+          CodeEditable.Model.to_string(restored),
+        );
+        check(
+          bool,
+          "with statics",
+          false,
+          Language.Id.Map.is_empty(restored.statics.info_map),
+        );
+      },
+    ),
+    test_case(
+      "dropping a proof's caches reaches inside forall and induction steps",
+      `Quick,
+      () => {
+        let goal =
+          Haz3lcore.Parser.to_term(
+            "fun x -> x + 1 == 1 + x",
+            ~root=Language.Sort.Exp,
+          )
+          |> Option.value_exn;
+        let calculate = calculate_stepper(~exp=goal);
+        /* An action on the proof under the first forall step. A step of any
+           other kind has its next step beside it, so the walk goes on there. */
+        let rec under_forall =
+                (s: StepperBase.step_model, a): StepperBase.step_action =>
+          switch (s.step_kind, s.next_step) {
+          | (ForallStep(_), _) => StepKindAction(ForallStep(InnerExp(a)))
+          | (_, Some(next)) => NextStep(under_forall(next, a))
+          | (_, None) => fail("expected a forall step")
+          };
+        let update = (a, m: StepperView.Model.t) =>
+          StepperView.Update.update(~settings=Settings.Model.init, a, m).model
+          |> calculate;
+        let in_proof = (a, m: StepperView.Model.t) =>
+          update(under_forall(m.root, a), m);
+        let proof =
+          calculate(StepperView.Model.init)
+          |> update(AddForall)
+          |> in_proof(AddInduction(None))
+          |> in_proof(
+               StepKindAction(
+                 InductionStep(ScrutUpdate(Perform(Insert("x")))),
+               ),
+             )
+          |> in_proof(StepKindAction(InductionStep(AddCase)))
+          |> in_proof(
+               StepKindAction(
+                 InductionStep(
+                   CaseUpdate(0, PatternUpdate(Perform(Insert("7")))),
+                 ),
+               ),
+             );
+        let dropped = StepperView.Model.drop_caches(proof);
+        check(string, "proof kept", steps_of(proof), steps_of(dropped));
+        check(bool, "caches before", false, caches_dropped(proof));
+        check(bool, "no step keeps a cache", true, caches_dropped(dropped));
+        let restored = calculate(dropped);
+        check(
+          string,
+          "calculate rebuilds the same proof",
+          steps_of(proof),
+          steps_of(restored),
+        );
+        check(
+          option(bool),
+          "with the same verdict",
+          StepperView.Model.get_validity(proof),
+          StepperView.Model.get_validity(restored),
+        );
+      },
+    ),
+    test_case(
+      "an old entry of a derivation holds no graded tree; calculate rebuilds it and the statics",
+      `Quick,
+      () => {
+        let globals = Globals.Model.init();
+        let spec =
+          List.find_exn(
+            ExerciseSettings.exercises(),
+            ~f=
+              fun
+              | Exercise.Derivation(_) => true
+              | Code(_)
+              | Theorem(_) => false,
+          );
+        let model: ExercisesMode.Model.t = {
+          current: 0,
+          exercises: [
+            ExercisesMode.Model.exercise_of_spec(
+              ~settings=globals.settings.core,
+              ~instructor_mode=false,
+              spec,
+            ),
+          ],
+        };
+        let slimmed =
+          Editors.Model.map_editors(
+            ~editor=History.slim_editor,
+            ~cell=History.slim_cell(~drop_results=true),
+            Exercises(model),
+          );
+        let calculated =
+          ExercisesMode.Update.calculate(
+            ~settings={
+              ...globals.settings.core,
+              dynamics: false,
+            },
+            ~autoprobe_mode=globals.settings.autoprobe_mode,
+            ~is_edited=false,
+            ~schedule_action=_ => (),
+            in_mode(~exercises=Fn.id, slimmed),
+          );
+        let derivation = (m: ExercisesMode.Model.t) =>
+          in_exercise(~derivation=Fn.id, List.hd_exn(m.exercises));
+        let info_map =
+          derivation(calculated).cells.setup.editor.statics.info_map;
+        let graded = m => List.length(derivation(m).verified_tree);
+        check(
+          int,
+          "the slimmed one holds no graded tree",
+          0,
+          graded(in_mode(~exercises=Fn.id, slimmed)),
+        );
+        check(
+          int,
+          "and calculate grades it again",
+          graded(model),
+          graded(calculated),
+        );
+        check(bool, "there is something to grade", true, graded(model) > 0);
+        check(
+          bool,
+          "an unedited calculate fills the empty statics",
+          false,
+          Language.Id.Map.is_empty(info_map),
+        );
+      },
+    ),
+    test_case(
+      "a restored editor gets statics while the typing debounce defers them",
+      `Quick,
+      () => {
+        let calculate = (~settings, m: CodeWithStatics.Model.t) =>
+          CodeWithStatics.Update.calculate(
+            ~settings,
+            ~is_edited=true,
+            ~statics_mode=Defer,
+            ~stitch=Fn.id,
+            ~dynamics=Language.Dynamics.Map.empty,
+            ~is_dynamic_term=false,
+            m,
+          );
+        let m = apply(mk_model(), insert("1"));
+        let settings = m.current.globals.settings.core;
+        let slimmed = Page.Update.get_editor(History.slim(m.current));
+        let restored = calculate(~settings, slimmed);
+        check(
+          bool,
+          "statics are computed at once",
+          false,
+          Language.Id.Map.is_empty(restored.statics.info_map),
+        );
+        check(
+          bool,
+          "and deferred again once there are some",
+          true,
+          phys_equal(
+            restored.statics.info_map,
+            calculate(~settings, restored).statics.info_map,
+          ),
+        );
+      },
+    ),
+    test_case(
+      "undo and redo do not force a statics refresh",
+      `Quick,
+      () => {
+        CodeWithStatics.StaticsDebounce.force_on_next := false;
+        let m = apply(mk_model(), insert("1"));
+        let m = apply(m, undo);
+        check(
+          bool,
+          "after undo",
+          false,
+          CodeWithStatics.StaticsDebounce.force_on_next^,
+        );
+        let _ = apply(m, redo);
+        check(
+          bool,
+          "after redo",
+          false,
+          CodeWithStatics.StaticsDebounce.force_on_next^,
+        );
+      },
+    ),
+    test_case(
+      "the undo stack is capped",
+      `Quick,
+      () => {
+        let m0 = mk_model();
+        let m =
+          List.fold(List.init(255, ~f=Fn.id), ~init=m0, ~f=(m, _) =>
+            apply(m, insert("1"))
+          );
+        check(int, "stack stops at the cap", 250, undo_len(m));
+      },
+    ),
+    test_case(
+      "hiding the outline and resizing both panels leave undo for the edit",
+      `Quick,
+      () => {
+        let initial = mk_model();
+        let m = apply(initial, insert("1"));
+        let m = apply(m, Globals(Set(ShowOutline(false))));
+        let m = apply(m, Globals(Set(OutlineWidth(321))));
+        let m = apply(m, Globals(Set(SidebarWidth(507))));
+        let undone = apply(m, undo);
+        check(
+          string,
+          "undid the insertion",
+          text_of(initial),
+          text_of(undone),
+        );
+        check(
+          option(bool),
+          "still hidden",
+          Some(false),
+          undone.current.globals.settings.outline_visible,
+        );
+        check(
+          int,
+          "kept width",
+          321,
+          undone.current.globals.settings.outline_width,
+        );
+        check(
+          int,
+          "kept sidebar width",
+          507,
+          undone.current.globals.settings.sidebar_width,
+        );
+      },
+    ),
+    test_case(
+      "undoing a reset brings back the outline with its folds",
+      `Quick,
+      () => {
+        let outline = (m: History.Model.t) =>
+          switch (m.current.editors) {
+          | Scratch({ scratchpads, current }) =>
+            switch (List.nth_exn(scratchpads, current).kind) {
+            | Code({ outline, _ }) => outline
+            | Drv(_) => fail("expected a code slide")
+            }
+          | Documentation(_)
+          | Exercises(_)
+          | Tutorial(_)
+          | Config(_) => fail("expected scratch mode")
+          };
+        let initial = apply(mk_model(), insert("1"));
+        let reset = apply(initial, Editors(Scratch(ResetCurrent)));
+        check(
+          bool,
+          "the same outline",
+          true,
+          phys_equal(outline(initial), outline(apply(reset, undo))),
+        );
+      },
+    ),
+    test_case(
       "edit then undo restores the original state",
       `Quick,
       () => {
@@ -230,11 +1723,16 @@ let tests = (
         check(int, "edit pushed one undo entry", 1, undo_len(m1));
         let m2 = apply(m1, undo);
         check(string, "undo restores original text", t0, text_of(m2));
+        /* entries drop derived state (see History.slim), so compare the
+           editor state that undo is responsible for */
         check(
           bool,
-          "undo restores the exact pre-edit model",
+          "undo restores the exact pre-edit editor state",
           true,
-          phys_equal(m2.current, m0.current),
+          phys_equal(
+            Page.Update.get_editor(m2.current).editor.state,
+            Page.Update.get_editor(m0.current).editor.state,
+          ),
         );
         check(int, "undo stack is empty again", 0, undo_len(m2));
         check(int, "undone edit moved to redo stack", 1, redo_len(m2));
@@ -293,9 +1791,12 @@ let tests = (
         check(string, "redo restores the edited text", t1, text_of(m3));
         check(
           bool,
-          "redo restores the exact post-edit model",
+          "redo restores the exact post-edit editor state",
           true,
-          phys_equal(m3.current, m1.current),
+          phys_equal(
+            Page.Update.get_editor(m3.current).editor.state,
+            Page.Update.get_editor(m1.current).editor.state,
+          ),
         );
         check(int, "redo moved the entry back to undo", 1, undo_len(m3));
         check(int, "redo stack is empty again", 0, redo_len(m3));
@@ -340,6 +1841,41 @@ let tests = (
       },
     ),
     test_case(
+      "after undoing a deletion, a new hole does not get the id of what is back",
+      `Quick,
+      () => {
+        let act = (m, a: Haz3lcore.Action.t) =>
+          apply(m, Globals(ActiveEditor(a)));
+        let m =
+          List.fold(
+            [
+              Haz3lcore.Action.Select(All),
+              Insert("1"),
+              Move(Local(Left, ByChar)),
+              Insert("-"),
+              Destruct(Local(Left, ByChar)),
+            ],
+            ~init=mk_model(),
+            ~f=act,
+          );
+        let m =
+          List.fold(
+            [Haz3lcore.Action.Move(Local(Right, ByChar)), Insert("+")],
+            ~init=apply(m, undo),
+            ~f=act,
+          );
+        check(string, "program", "-1+?", text_of(m));
+        check(
+          int,
+          "no two pieces have the same id",
+          0,
+          Page.Update.get_editor(m.current).editor.state.zipper
+          |> Haz3lcore.Zipper.unselect_and_zip
+          |> PieceIds.duplicate_ids,
+        );
+      },
+    ),
+    test_case(
       "undo after pasting over part of a word restores the word",
       `Quick,
       () => {
@@ -376,6 +1912,141 @@ let tests = (
           "redo pastes again",
           "let foobar = 1 in foobaz",
           text_of(m6),
+        );
+      },
+    ),
+    test_case(
+      "undo keeps the current font metrics",
+      `Quick,
+      () => {
+        /* On load a slide's default is applied (historic) before the font
+           is first measured, so the undo entry holds placeholder metrics */
+        let m0 = mk_model();
+        let m1 = apply(m0, insert("1"));
+        let fm: FontMetrics.t = {
+          row_height: 25.,
+          col_width: 10.4,
+        };
+        let m2 = apply(m1, Globals(SetFontMetrics(fm)));
+        let m3 = apply(m2, undo);
+        check(
+          bool,
+          "undo kept the measured font",
+          true,
+          FontMetrics.equal(m3.current.globals.live.font_metrics, fm),
+        );
+        /* Re-measure (e.g. zoom) while undone: redo keeps the new metrics,
+           not the ones the redo entry was taken with */
+        let fm2: FontMetrics.t = {
+          row_height: 30.,
+          col_width: 12.,
+        };
+        let m4 = apply(m3, Globals(SetFontMetrics(fm2)));
+        let m5 = apply(m4, redo);
+        check(
+          bool,
+          "redo kept the re-measured font",
+          true,
+          FontMetrics.equal(m5.current.globals.live.font_metrics, fm2),
+        );
+      },
+    ),
+    test_case(
+      "undo and redo keep the held modifier keys",
+      `Quick,
+      () => {
+        /* Cmd+Z runs with Cmd held; the snapshot was taken with it up */
+        let m0 = mk_model();
+        let m1 = apply(m0, insert("1"));
+        let m2 = apply(m1, Globals(SetMetaDown(true)));
+        let m3 = apply(m2, undo);
+        check(
+          bool,
+          "undo kept Cmd held",
+          true,
+          m3.current.globals.live.meta_down,
+        );
+        /* Redo from the command palette, with Cmd released; the redo entry
+           was taken with it held */
+        let m4 = apply(m3, Globals(SetMetaDown(false)));
+        let m5 = apply(m4, redo);
+        check(
+          bool,
+          "redo kept Cmd released",
+          false,
+          m5.current.globals.live.meta_down,
+        );
+      },
+    ),
+    test_case(
+      "undo keeps the visible rows within the same editor",
+      `Quick,
+      () => {
+        let rows = (first, last): Globals.VisibleRows.t => {
+          first,
+          last,
+        };
+        let m0 =
+          apply(
+            mk_model(~autoprobe=All, ()),
+            Globals(UpdateVisibleRows(Some(rows(0, 40)))),
+          );
+        let m1 = apply(m0, insert("1"));
+        /* Scroll down: the snapshot still holds the old range */
+        let m2 =
+          apply(m1, Globals(UpdateVisibleRows(Some(rows(30, 70)))));
+        let m3 = apply(m2, undo);
+        check(
+          bool,
+          "undo kept the scrolled range",
+          true,
+          Option.equal(
+            Globals.VisibleRows.equal,
+            m3.current.globals.live.visible_rows,
+            Some(rows(30, 70)),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "undo into another editor resets the visible rows",
+      `Quick,
+      () => {
+        /* The live range belongs to the current slide; a restored state
+           showing a different slide has it re-measured */
+        let rows = (first, last): Globals.VisibleRows.t => {
+          first,
+          last,
+        };
+        let key = (m: History.Model.t) =>
+          Editors.Model.editor_key(m.current.editors);
+        let m0 =
+          apply(
+            mk_model(~autoprobe=All, ()),
+            Globals(UpdateVisibleRows(Some(rows(0, 40)))),
+          );
+        /* Adding a slide is undoable and switches to the new slide */
+        let m1 = apply(m0, Editors(Scratch(AddSlide)));
+        check(
+          bool,
+          "switched to another slide",
+          true,
+          !String.equal(key(m1), key(m0)),
+        );
+        let m2 =
+          apply(m1, Globals(UpdateVisibleRows(Some(rows(30, 70)))));
+        let m3 = apply(m2, undo);
+        check(
+          string,
+          "undo went back to the first slide",
+          key(m0),
+          key(m3),
+        );
+        check(
+          bool,
+          "undo reset the range",
+          true,
+          Option.is_none(m3.current.globals.live.visible_rows),
         );
       },
     ),

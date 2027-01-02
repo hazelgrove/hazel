@@ -11,7 +11,7 @@ let students : [Student] = (
   ]
 ) in
 
-# (benchmark) selectColumns (by bools) #
+# (benchmark) selectColumns (by bools) 
 let requires = [
   (enforced=("no"), "length(bs) is equal to ncols(t1)")
 ] in
@@ -22,7 +22,7 @@ let ensures = [
   (enforced=("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
 let select_cols1 =
-  fun (t1 : [?], bs : [Bool]) ->
+  fun (t1 : [Any], bs : [Bool]) ->
     map(
       t1,
       fun r ->
@@ -39,7 +39,7 @@ test
     (name= "Eve", age= 13)
   ] end;
 
-# (benchmark) selectColumns (by indices) #
+# (benchmark) selectColumns (by indices) 
 let requires = [
   (enforced=("no"), "ns has no duplicates"),
   (enforced=("no"), "for all n in ns, n is in range(ncols(t1))")
@@ -51,7 +51,7 @@ let ensures = [
   (enforced=("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
 let select_cols2 =
-  fun (t1 : [?], ns : [Int]) ->
+  fun (t1 : [Any], ns : [Int]) ->
     map(
       t1,
       fun r ->
@@ -68,7 +68,7 @@ test
     (favorite_color= "red", age= 13)
   ] end;
 
-# (benchmark) selectColumns (by names) #
+# (benchmark) selectColumns (by names) 
 let requires = [
   (enforced=("no"), "cs has no duplicates"),
   (enforced=("no"), "for all c in cs, c is in header(t1)")
@@ -79,7 +79,7 @@ let ensures = [
   (enforced=("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
 let select_cols3 =
-  fun (t1 : [?], cs : [String]) ->
+  fun (t1 : [Any], cs : [String]) ->
     map(
       t1,
       fun r ->
@@ -101,7 +101,7 @@ test
     (favorite_color= "red", age= 13)
   ] end;
 
-# (idiomatic) We have label filtering on tuples as a primitive operation but without row types there's no way to give it a first-class type. This is the idiomatic way to do the operation #
+# (idiomatic) We have label filtering on tuples as a primitive operation but without row types there's no way to give it a first-class type. This is the idiomatic way to do the operation 
 test
   map(students, select_labels(_, `favorite_color`, `age`))
   == [

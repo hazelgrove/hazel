@@ -16,6 +16,13 @@ How hazel.org and these previews are hosted (Cloudflare Pages and R2) is describ
 
 <!-- TODO: include some screenshots / animated GIFs once the UI stabilizes -->
 
+## Troubleshooting browser extensions
+
+If typing or clicking in Hazel makes text jump or produces errors, try
+turning off grammar and paraphrasing extensions for the Hazel site you
+are using, then reload the page. Hazel asks writing assistants to leave
+its editors and text fields alone, but extensions can ignore these hints.
+
 ## Building Hazel
 
 ### Short version

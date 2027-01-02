@@ -16,18 +16,18 @@ let gradebook : [GradebookEntry] = (
   ]
 ) in
 
-# (benchmark) dropColumns #
+# (benchmark) dropColumns 
 let requires = [
-  (enforced=("no"), "for all c in cs, c is in header(t1)"), # This is ensured if using omit_labels #
+  (enforced=("no"), "for all c in cs, c is in header(t1)"), # This is ensured if using omit_labels 
   (enforced=("no"), "cs has no duplicates")
 ] in
 let ensures = [
   (enforced=("no"), "nrows(t2) is equal to nrows(t1)"),
-  (enforced=("live"), "header(t2) is equal to removeAll(header(t1), cs)"), # This is ensured if using omit_labels #
+  (enforced=("live"), "header(t2) is equal to removeAll(header(t1), cs)"), # This is ensured if using omit_labels 
   (enforced=("live"), "schema(t2) is a subsequence of schema(t1)")
 ] in
 let drop_columns =
-  fun (t : [?], cs : [String]) ->
+  fun (t : [Any], cs : [String]) ->
     map(
       t,
       fun row ->
@@ -38,7 +38,7 @@ let drop_columns =
         )
         |> from_lvs
     )
-    : [?] in
+    : [Any] in
 test
   drop_columns(gradebook, ["final", "midterm"])
   == [
@@ -59,7 +59,7 @@ test
     ]
   ) end;
 
-# (idiomatic) omit_labels is a primitive operation to drop columns but without row types there's no way to give it a first-class type. This is the idiomatic way to do the operation #
+# (idiomatic) omit_labels is a primitive operation to drop columns but without row types there's no way to give it a first-class type. This is the idiomatic way to do the operation 
 test
   map(gradebook, omit_labels(_, `final`, `midterm`))
   == [

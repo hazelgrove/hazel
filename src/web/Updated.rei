@@ -2,7 +2,8 @@
 type scroll =
   | Never
   | Always
-  | IfCaretVisible;
+  | IfCaretVisible
+  | NewStep(Haz3lcore.CachedSyntax.owner);
 let merge_scroll: (scroll, scroll) => scroll;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = {
@@ -36,3 +37,4 @@ let return_quiet:
   t('a);
 exception InvalidAction;
 let raise_invalid_action: 'a => 'b;
+let decode_sexp_import: (Sexplib.Sexp.t => 'a, string) => 'a;

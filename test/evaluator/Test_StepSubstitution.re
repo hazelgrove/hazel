@@ -130,15 +130,16 @@ let popup_headings = () => {
 /* A user can choose between substituting the whole right-hand side and
    stepping inside it. Only an abbreviated label should offer a popup. */
 let offered_labels = {
-  let compared = QuickAndSlow.aim("programs offering a step");
+  let compared = QuickAndSlow.aim(~minimum=1, "programs offering a step");
   let plain = QuickAndSlow.aim(~minimum=1, "labels without a popup");
   let abbreviated = QuickAndSlow.aim(~minimum=1, "labels with a popup");
   QuickAndSlow.law(
-    ~quick=120,
+    ~quick=30,
     ~count=1000,
     ~aims=[compared, plain, abbreviated],
     "A step shows the names it substitutes, in the line or in a popup",
-    QCheck_Util.arb_exp(~minimal_idents=true, 5),
+    ~slow_cases=QCheck_Util.arb_exp_full(),
+    QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
     rhs => {
       open IdTagged.FreshGrammar;
       let name = "value_before_rounding";
@@ -216,10 +217,10 @@ let tests = (
     test_case("Let binding duplicate names records both bindings", `Quick, () =>
       check_step(
         "let (x, x) = (1, 2) in x",
-        /* the step that takes off the value's parentheses substitutes in
-           the pattern first, which renames the second binder */
-        ~kind=LetBind(["x", "x'"]),
-        ~justification="substitution for x, x'",
+        /* Removing parentheses introduces no free name to capture.
+           Both positions keep the spelling in the pattern. */
+        ~kind=LetBind(["x", "x"]),
+        ~justification="substitution for x, x",
         ~hover_vars=[],
       )
     ),

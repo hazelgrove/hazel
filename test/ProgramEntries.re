@@ -17,7 +17,13 @@ open Util;
 
 /* What the entries of `term` have wrong, with a probe on each of its
    expressions and patterns */
-let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
+let differences =
+    (
+      ~analyze=(~probe_ids, ctx, term) =>
+                 Statics.mk(~probe_ids, CoreSettings.on, ctx, term),
+      ~ctx=Builtins.ctx_init(Some(Int)),
+      term: Exp.t,
+    ) => {
   let probe_ids = ref(Id.Map.empty);
   let probe = (continue, t: IdTagged.t(_)) => {
     probe_ids := Id.Map.set(probe_ids^, ~key=IdTagged.rep_id(t), ~data=());
@@ -25,7 +31,7 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
   };
   ignore(Exp.map_term(~f_exp=probe, ~f_pat=probe, term));
   let probe_ids = probe_ids^;
-  let (info_map, elab) = Statics.mk(~probe_ids, CoreSettings.on, ctx, term);
+  let (info_map, elab) = analyze(~probe_ids, ctx, term);
   let eval_info =
     EvalInfo.of_info_map(~probe_all=false, ~targets=Id.Map.empty, info_map);
   let found = ref([]);
@@ -48,6 +54,7 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
     };
     switch (targets) {
     | ProbeAll({ probe_ids })
+    | Stepping(_, { probe_ids }, _)
     | ProbeTargets({ probe_ids }) =>
       ignore(MerkleSet.sexp_of_t(note, probe_ids))
     };
@@ -94,7 +101,7 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
         |> List.filter(~f=x =>
              !List.mem(["$e", "$v"], x, ~equal=String.equal)
            )
-        |> List.filter(~f=x => !VarMap.contains(co_ctx, x))
+        |> List.filter(~f=x => !CoCtx.contains(co_ctx, x))
         |> List.dedup_and_sort(~compare=String.compare);
       if (!List.is_empty(missing)) {
         differs(
@@ -193,8 +200,8 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
   List.rev(found^);
 };
 
-let check = (~ctx=?, ~what="", term: Exp.t): unit =>
-  switch (differences(~ctx?, term)) {
+let check = (~analyze=?, ~ctx=?, ~what="", term: Exp.t): unit =>
+  switch (differences(~analyze?, ~ctx?, term)) {
   | [] => ()
   | [first, ..._] as all =>
     Alcotest.failf(

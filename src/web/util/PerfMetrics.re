@@ -233,7 +233,7 @@ let record_syntax_counts = (syntax: Haz3lcore.CachedSyntax.t): unit =>
       {
         ...current^,
         segment_tokens: List.length(syntax.segment),
-        tiles: Haz3lcore.Id.Map.length(syntax.measured.tiles),
+        tiles: Haz3lcore.Measured.tile_count(syntax.measured),
         rows: Haz3lcore.Measured.Rows.cardinal(syntax.measured.rows),
         projectors: List.length(syntax.projector_list),
       };
@@ -244,9 +244,9 @@ let record_syntax_counts = (syntax: Haz3lcore.CachedSyntax.t): unit =>
       };
   });
 
-/* Takes the stacks, not their depths: `List.length` on an uncapped undo stack is
- * O(n) and this runs every frame, so it belongs inside the gate. Polymorphic in
- * the entries so the collector needn't know History's types. */
+/* Takes the stacks, not their depths: `List.length` walks the whole stack and
+ * this runs every frame, so it belongs inside the gate. Polymorphic in the
+ * entries so the collector needn't know History's types. */
 let record_history = (~undo: list('a), ~redo: list('b)): unit =>
   when_enabled(() =>
     live :=

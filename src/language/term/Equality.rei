@@ -15,17 +15,8 @@ type equality = {
   mpat: (TermBase.MPat.t, TermBase.MPat.t) => bool,
   any: (Any.t, Any.t) => bool,
 };
-module Alphas: {
-  type t('a) = list(('a, 'a));
-  let singleton: ('a, 'b) => list(('a, 'b));
-  let empty: t('a);
-  type is_equiv =
-    | Free
-    | Equiv
-    | NotEquiv;
-  let are_alpha_equiv: (~equal: ('a, 'a) => bool, 'a, 'a, t('a)) => is_equiv;
-  let combine: (t('a), t('a)) => t('a);
-};
+module Alphas = Alphas;
+
 type settings = {
   type_alpha: bool,
   exp_alpha: bool,

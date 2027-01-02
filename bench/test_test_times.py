@@ -41,11 +41,12 @@ class ReadTimes(unittest.TestCase):
             finish(["-modules", "a.ml"], 9, ["_build/.actions/default/x"]),
             finish(["--test", "test_run_node.js"], 4, ["_build/.actions/default/z"]),
             finish(["./run_node.sh", "-q"], 200, ["_build/.actions/default/y"])]
-        steps, run, passed, scripts = tt.read_trace(events, root)
+        steps, run, passed, scripts, small = tt.read_trace(events, root)
+        self.assertIsNone(small)
         self.assertEqual({n: round(s, 3) for n, s in steps.items()},
                          {"test/A.cmo": 2, "test/A.cmo.js": 3})
         self.assertAlmostEqual(run, 200)
-        self.assertTrue(passed)
+        self.assertFalse(passed)  # No small-stack process in this trace.
         self.assertAlmostEqual(scripts, 4)
 
     def test_a_run_that_failed_or_was_not_reached(self):
@@ -54,7 +55,7 @@ class ReadTimes(unittest.TestCase):
         self.assertEqual(tt.read_trace([], "/r")[1:3], (None, False))
         # with its report as a target it is still the run, and no build step
         event = finish(["./run_node.sh", "-q"], 9, ["/r/test/junit_tests_quick.xml"])
-        self.assertEqual(tt.read_trace([event], "/r"), ({}, 9, True, 0))
+        self.assertEqual(tt.read_trace([event], "/r"), ({}, 9, False, 0, None))
 
     def test_cached_steps_keep_the_time_of_the_run_that_did_them(self):
         with tempfile.TemporaryDirectory() as root:
@@ -135,6 +136,37 @@ class ReadTimes(unittest.TestCase):
                 f.write("S\tt\t99\n")
             os.utime(f.name, (1, 1))
             self.assertEqual(tt.read_tests(build), ({"S › t": 2}, 1, None))
+
+    def test_small_stack_cases_join_the_run_only_when_executed(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = f"{root}/default/test"
+            os.makedirs(folder)
+            args = argparse.Namespace(build_dir=root, out=f"{root}/out.json", head="h",
+                                      history=f"{root}/history/steps.json", github_output=False)
+            for name in ("quick", "small_quick"):
+                with open(f"{folder}/junit_tests_{name}.times", "w") as f:
+                    f.write(f"S\t{name}\t1\n")
+            with open(f"{folder}/junit_tests_quick.perf", "w") as f:
+                f.write("700,,instructions:u,1,100.00,,\n")
+
+            def measure(*events):
+                with mock.patch.object(tt.subprocess, "run", return_value=mock.Mock(stdout="\n".join(events))):
+                    tt.measure(args)
+                with open(args.out) as f:
+                    return json.load(f)
+
+            main = finish(["./run_node.sh", "-q"], 7)
+            small = finish(["./small_stack.bc.js", "test", "-q"], 2,
+                           [f"{folder}/junit_tests_small_quick.xml", f"{folder}/junit_tests_small_quick.times"])
+            both = measure(small, main)
+            self.assertEqual(both["run"]["tests"], {"S › quick": 1, "S › small_quick": 1})
+            self.assertEqual((both["run"]["secs"], both["build"]["secs"]), (9, 0))
+            self.assertEqual(tt.rate(both["run"]), 100)
+            self.assertTrue(both["run"]["passed"])
+            for event, case in ((main, "quick"), (small, "small_quick")):
+                partial = measure(event)["run"]
+                self.assertEqual(partial["tests"], {f"S › {case}": 1})
+                self.assertFalse(partial["passed"])
 
     def test_measure_when_dune_had_the_result(self):
         with tempfile.TemporaryDirectory() as root:

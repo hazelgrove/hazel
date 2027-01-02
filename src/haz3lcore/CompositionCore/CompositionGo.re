@@ -25,31 +25,14 @@ module Local = {
        */
       switch (node.info) {
       | InfoExp({ user_term: term, _ }) =>
-        switch (Exp.term_of(term)) {
-        | Let(pat, def, body) =>
+        switch (DefForm.binding_ids(term)) {
+        | Some((pat, def, body)) =>
           switch (inner_term) {
-          | Pat => Pat.rep_id(pat)
-          | Def => Exp.rep_id(def)
-          | Body => Exp.rep_id(body)
+          | Pat => pat
+          | Def => def
+          | Body => body
           }
-        | TyAlias(tpat, tdef, body) =>
-          switch (inner_term) {
-          | Pat => TPat.rep_id(tpat)
-          | Def => Typ.rep_id(tdef)
-          | Body => Exp.rep_id(body)
-          }
-        | ModuleExp(mp, def, body) =>
-          switch (inner_term) {
-          | Pat => MPat.rep_id(mp)
-          | Def => Exp.rep_id(def)
-          | Body => Exp.rep_id(body)
-          }
-        | _ =>
-          raise(
-            Failure(
-              "UNIMPLEMENTED_NODE_TYPE: Only let, type alias, and module expressions are currently supported as nodes",
-            ),
-          )
+        | None => raise(Failure("Expected a binding"))
         }
       | InfoMod({ user_term: item, _ }) =>
         let part =
@@ -75,23 +58,6 @@ module Local = {
         )
       };
     };
-
-    /* Module members are nodes of their own. Their pat/def ids are real
-       syntax; they end at their `;` and have no body to edit. */
-    let is_module_member = (node: node): bool =>
-      switch (node.info) {
-      | InfoMod(_) => true
-      | InfoDrv(_)
-      | InfoExp(_)
-      | InfoPat(_)
-      | InfoTyp(_)
-      | InfoTPat(_)
-      | InfoSig(_)
-      | InfoHyp(_)
-      | InfoMPat(_)
-      | InfoLabel(_)
-      | Secondary(_) => false
-      };
 
     let member_body_error = (what: string) =>
       Error(
@@ -137,96 +103,62 @@ module Local = {
         ~new_syntax: CachedSyntax.t,
       )
       : option((Segment.t, option(Segment.t))) => {
+    let clause_old = path => {
+      let* old_node_map =
+        HighLevelNodeMap.build(old_zipper, mk_statics(old_zipper));
+      let old_target_id = path_to_id(old_node_map, path);
+      segment_of_term(old_zipper, Some(old_target_id), old_syntax);
+    };
     switch (action) {
-    | Insert(_, _, _) =>
+    /* A body is outside the selected clause. A rename changes both its
+       path and its uses. Show both programs for those edits, as for
+       insertion, since the old path need not denote the edited code. */
+    | Insert(_, _, _)
+    | Update(Body | Pattern | BindingClause, _, _)
+    | Delete(Body, _) =>
       let* old_segment = segment_of_term(old_zipper, None, old_syntax);
       let new_segment = segment_of_term(new_zipper, None, new_syntax);
       Some((old_segment, new_segment));
-    | Update(_, path, _)
-    | Delete(_, path) =>
-      /* Delete (especially BindingClause) removes the target from the new
-         program; Delete(Pattern) replaces the naming pat with a hole so the
-         path no longer resolves by name. Resolve the new-side target with
-         [[path_to_id_opt]] and treat non-resolution as "no replacement
-         segment" — the diff becomes "old segment deleted" instead of
-         raising. Historical bug: using [[path_to_id]] here raised
-         "Path X not found in node map" after every successful delete,
-         surfacing to the agent as a spurious tool-call failure. */
-      let old_statics = mk_statics(old_zipper);
-      let* old_node_map = HighLevelNodeMap.build(old_zipper, old_statics);
-      let new_statics = mk_statics(new_zipper);
-      let* new_node_map = HighLevelNodeMap.build(new_zipper, new_statics);
-      let old_target_id = path_to_id(old_node_map, path);
-      let* old_segment =
-        segment_of_term(old_zipper, Some(old_target_id), old_syntax);
-      let new_segment =
-        switch (path_to_id_opt(new_node_map, path)) {
-        | Some(new_target_id) =>
-          segment_of_term(new_zipper, Some(new_target_id), new_syntax)
-        | None => None
-        };
+    | Update(Definition, path, _) =>
+      let* old_segment = clause_old(path);
+      let new_segment = {
+        let* new_node_map =
+          HighLevelNodeMap.build(new_zipper, mk_statics(new_zipper));
+        let* id = path_to_id_opt(new_node_map, path);
+        segment_of_term(new_zipper, Some(id), new_syntax);
+      };
       Some((old_segment, new_segment));
+    /* Deleting the last binding leaves no map. A surviving path
+       after deletion names a different binding. */
+    | Delete(BindingClause | Definition | Pattern, path) =>
+      let* old_segment = clause_old(path);
+      Some((old_segment, None));
     };
   };
 
   module PerformUtils = {
-    let edit_action_to_static_error_scrutiny =
-        (~edit_action: Action.Structural.t): (bool, bool, bool) => {
-      // Returns (of_pat, of_def, of_body), i.e. which parts of the program to check for static errors.
-      switch (edit_action) {
-      | Update(Definition, _, _) => (true, true, false)
-      | Update(Body, _, _) => (true, true, true)
-      | Update(Pattern, _, _) => (true, false, false)
-      | Update(BindingClause, _, _) => (false, true, false)
-      | Insert(_, _, _) => (false, false, false)
-      | Delete(BindingClause, _) => (false, true, false)
-      | Delete(Body, _) => (false, false, true)
-      | Delete(Definition | Pattern, _) => (false, false, false)
-      };
-    };
-
     let static_error_check =
         (
-          ~edit_action: Action.Structural.t,
-          ~initial_node: option(node),
+          ~target: Action.Structural.target,
+          ~initial_node: node,
           ~initial_info_map: Id.Map.t(Info.t),
-          ~new_node: node,
+          ~new_info: Info.t,
           ~new_info_map: Id.Map.t(Info.t),
         )
         : option(string) => {
-      /*
-       A localized static error check to ensure that newly inserted segments do not introduce any errors.
-
-       This is a localized check, as obligations occuring elsewhere in the program are inevitable for
-       many types of edits.
-
-       of_pat, of_def, and of_body are used to specify which parts of the program to check for errors.
-       */
-      let (of_pat, of_def, of_body) =
-        edit_action_to_static_error_scrutiny(~edit_action);
-      let initial_errors =
-        switch (initial_node) {
-        | None => []
-        | Some(initial_node) =>
-          let initial_subtree =
-            GeneralTreeUtils.subtree_of(
-              ~info=initial_node.info,
-              ~orig_info_map=initial_info_map,
-              ~of_pat,
-              ~of_def,
-              ~of_body,
-            );
-          ErrorPrint.all(initial_subtree);
-        };
-      let new_subtree =
+      /* Edits may leave obligations elsewhere in the program. Compare
+         only the affected parts, in their respective typing contexts. */
+      let errors = (info, orig_info_map) =>
         GeneralTreeUtils.subtree_of(
-          ~info=new_node.info,
-          ~orig_info_map=new_info_map,
-          ~of_pat,
-          ~of_def,
-          ~of_body,
-        );
-      let new_errors = ErrorPrint.all(new_subtree);
+          ~target,
+          ~before=initial_node.info,
+          ~initial_info_map,
+          ~info,
+          ~orig_info_map,
+        )
+        |> ErrorPrint.all;
+      let initial_errors = errors(initial_node.info, initial_info_map);
+      let new_errors = errors(new_info, new_info_map);
       if (List.length(new_errors) > List.length(initial_errors)) {
         Some(
           "Not applying the action you requested as it would have the following static error(s): "
@@ -248,7 +180,7 @@ module Local = {
     let pad_fusing_edges = (z: Zipper.t, seg: Segment.t): Segment.t => {
       let edge_token = (d: Direction.t, p: Piece.t): option(Token.t) =>
         switch (p) {
-        | Secondary({ content: Whitespace(s) | Comment(s), _ }) => Some(s)
+        | Secondary(w) => Some(Secondary.get_string(w.content))
         | Grout(_)
         | Projector(_) => None
         | Tile(t) =>
@@ -268,7 +200,13 @@ module Local = {
       };
       let fuses = (l: option(Token.t), r: option(Token.t)): bool =>
         switch (l, r) {
-        | (Some(l), Some(r)) => Form.is_potential_token(Token.append(l, r))
+        | (Some(l), Some(r)) =>
+          Form.is_potential_token(
+            Token.append(
+              Token.operand_edge(Right, l),
+              Token.operand_edge(Left, r),
+            ),
+          )
         | _ => false
         };
       let space = () =>
@@ -615,6 +553,7 @@ module Local = {
         : {
           ...Zipper.unzip(next),
           refractors: z.refractors,
+          clamped_comments: z.clamped_comments,
         };
     };
 
@@ -656,51 +595,25 @@ module Local = {
        eval cannot turn it into a reserved name. */
     let note_bytes = 1024;
 
+    /* QuotedText.split keeps a final unfinished literal together too.
+       A separator or a keyword inside it is still literal text. */
+    let opaque_part = part =>
+      Token.is_string_or_comment_delim(String.prefix(part, 1));
+
     /* Split [code] into Hazel tokens for diagnostics without requiring Menhir
        to accept every token (so an unrelated unknown operator like `===` never
-       hides a reserved-binder note). Comments `#...#` are gaps; `"..."` and
-       `` `...` `` stay single tokens; other runs use Form.tokens_of_run. */
+       hides a reserved-binder note). QuotedText already recognizes literals and gaps. */
     let tokens_of_code = (code: string): list(Token.t) => {
       let oversized = String.length(code) > max_chunk_chars;
-      let n = oversized ? note_bytes : String.length(code);
-      let is_ws = c => c == ' ' || c == '\t' || c == '\n' || c == '\r';
-      let is_delim = c => c == '#' || c == '"' || c == '`';
-      let flush_run = (start, stop, acc) =>
-        stop > start
-          ? List.rev_append(
-              Form.tokens_of_run(
-                String.sub(code, ~pos=start, ~len=stop - start),
-              ),
-              acc,
-            )
-          : acc;
-      let rec scan_delim = (delim, i) =>
-        if (i >= n) {
-          n;
-        } else if (Char.equal(code.[i], delim)) {
-          i + 1;
-        } else {
-          scan_delim(delim, i + 1);
-        };
-      let rec go = (i, run_start, acc) =>
-        if (i >= n) {
-          List.rev(oversized ? acc : flush_run(run_start, n, acc));
-        } else {
-          let c = code.[i];
-          if (is_ws(c)) {
-            go(i + 1, i + 1, flush_run(run_start, i, acc));
-          } else if (is_delim(c)) {
-            let acc = flush_run(run_start, i, acc);
-            let next = scan_delim(c, i + 1);
-            let acc =
-              Char.equal(c, '#') || oversized && next == n
-                ? acc : [String.sub(code, ~pos=i, ~len=next - i), ...acc];
-            go(next, next, acc);
-          } else {
-            go(i + 1, run_start, acc);
-          };
-        };
-      go(0, 0, []);
+      let parts =
+        Language.QuotedText.split(
+          oversized ? String.prefix(code, note_bytes) : code,
+        );
+      let parts = oversized ? List.drop_last_exn(parts) : parts;
+      List.concat_map(parts, ~f=part =>
+        opaque_part(part) ? [part] : Form.exposed_tokens([part])
+      )
+      |> List.filter(~f=part => !Token.is_secondary(part) && part != "\r");
     };
 
     /* For diagnostics without a segment, scan Hazel's tokens directly so
@@ -732,11 +645,6 @@ module Local = {
         ~f=keyword_note,
       );
 
-    /* Every agent-supplied code string funnels through here. Strip
-       per-line leading whitespace (models emit indented code; Hazel
-       re-indents structurally on render), then parse to a segment and
-       paste it. Safe: Hazel strings and comments are single-line, so
-       no token can span a linebreak. */
     /* When the batch parser rejected the chunk, its position-bearing
        message is far more useful than term-level static-error soup;
        attach it to rejections. */
@@ -775,8 +683,17 @@ module Local = {
            | _ => None
            }
          );
+    /* A final space or semicolon inside a line note belongs to the
+       note, even at the edge of an assistant-supplied chunk. */
+    let strip_code = code =>
+      Language.QuotedText.split(code)
+      |> List.drop_while(~f=p => String.is_empty(String.strip(p)))
+      |> List.rev
+      |> List.drop_while(~f=p => String.is_empty(String.strip(p)))
+      |> List.rev
+      |> String.concat;
     let edge_ws = (code: string): (string, string) => {
-      let trimmed = String.strip(code);
+      let trimmed = strip_code(code);
       switch (Util.StringUtil.plain_search(trimmed, code, 0)) {
       | i when i >= 0 => (
           String.sub(code, ~pos=0, ~len=i),
@@ -801,7 +718,7 @@ module Local = {
     let split_separators =
         (code: string): (option(string), string, option(string)) => {
       let is_ws = c => c == ' ' || c == '\t' || c == '\n' || c == '\r';
-      let t = String.strip(code);
+      let t = strip_code(code);
       let n = String.length(t);
       let (lead, t) =
         if (n > 0 && t.[0] == ';') {
@@ -819,7 +736,13 @@ module Local = {
         };
       let n = String.length(t);
       let (trail, t) =
-        if (n > 0 && t.[n - 1] == ';') {
+        if (n > 0
+            && t.[n - 1] == ';'
+            && !
+                 Option.exists(
+                   List.last(Language.QuotedText.split(t)),
+                   ~f=opaque_part,
+                 )) {
           let rest = String.sub(t, ~pos=0, ~len=n - 1);
           let k = ref(String.length(rest));
           while (k^ > 0 && is_ws(rest.[k^ - 1])) {
@@ -838,7 +761,7 @@ module Local = {
        Check the opener in source order, even when the introducer and
        binder are separate incomplete tiles. */
     let reserved_binder_garbage = (code: string, segment): option(string) => {
-      let whole = String.strip(code);
+      let whole = strip_code(code);
       let rec scan = (binder, pieces: Segment.t) =>
         switch (pieces) {
         | [] => None
@@ -876,6 +799,23 @@ module Local = {
           ),
         )
       | None =>
+        /* A block can pair across a newline with a close in retained
+           code. Complete it while the submitted text is still isolated. */
+        let segment =
+          Segment.exists_deep(~f=Piece.is_unclosed_comment, segment)
+            ? CanonicalCompletion.close_comments(segment) : segment;
+        /* A trailing note must not absorb a retained token, including a
+           delimiter of the surrounding form. Reuse an existing break. */
+        let rec code_follows = rs =>
+          switch (Relatives.pop(Right, rs)) {
+          | None => false
+          | Some((p, rest)) =>
+            Piece.is_gap(p) || Piece.is_space(p)
+              ? code_follows(rest) : !Piece.is_linebreak(p)
+          };
+        let segment =
+          code_follows(z.relatives)
+            ? Segment.before_close(segment) : segment;
         let kept = EditIdentity.reuse(z.selection.content, segment);
         /* Reused code keeps its own probes. Don't attach submitted
            probes to discarded ids. Projector contents aren't indexed
@@ -921,7 +861,7 @@ module Local = {
               ~materialize=Triggers.invoked_projector,
               ~collect_refractors=true,
               ~root,
-              String.strip(core),
+              strip_code(core),
             )
             |> Result.ok
             |> Option.bind(~f=({ FastParse.segment, refractors }) => {
@@ -1097,50 +1037,41 @@ module Local = {
        splice: after → ";\n" ++ code (the member's original following `;` —
        or `}` for the last member — ends the new code), before → code ++
        ";\n". `introduce` trims leading whitespace, so the `;` must lead. */
-    /* Member boundaries: `;` at bracket depth 0, outside strings and
-       single-line #...# comments. */
+    /* A member separator is outside every pair of brackets and every
+       literal, label and comment. Keep the exact input slice. */
     let split_members = (code: string): list(string) => {
       let n = String.length(code);
       let parts = ref([])
       and start = ref(0)
       and depth = ref(0)
-      and in_str = ref(false)
-      and in_comment = ref(false);
-      let i = ref(0);
-      while (i^ < n) {
-        let c = code.[i^];
-        if (in_comment^) {
-          if (c == '#' || c == '\n') {
-            in_comment := false;
+      and offset = ref(0);
+      List.iter(
+        Language.QuotedText.split(code),
+        ~f=part => {
+          if (!opaque_part(part)) {
+            String.iteri(part, ~f=(index, c) =>
+              switch (c) {
+              | '('
+              | '['
+              | '{' => incr(depth)
+              | ')'
+              | ']'
+              | '}' => decr(depth)
+              | ';' when depth^ == 0 =>
+                let i = offset^ + index;
+                parts :=
+                  [String.sub(code, ~pos=start^, ~len=i - start^), ...parts^];
+                start := i + 1;
+              | _ => ()
+              }
+            );
           };
-        } else if (in_str^) {
-          if (c == '\\') {
-            incr(i);
-          } else if (c == '"') {
-            in_str := false;
-          };
-        } else {
-          switch (c) {
-          | '#' => in_comment := true
-          | '"' => in_str := true
-          | '('
-          | '['
-          | '{' => incr(depth)
-          | ')'
-          | ']'
-          | '}' => decr(depth)
-          | ';' when depth^ == 0 =>
-            parts :=
-              [String.sub(code, ~pos=start^, ~len=i^ - start^), ...parts^];
-            start := i^ + 1;
-          | _ => ()
-          };
-        };
-        incr(i);
-      };
+          offset := offset^ + String.length(part);
+        },
+      );
       let last = String.sub(code, ~pos=start^, ~len=n - start^);
       List.rev([last, ...parts^])
-      |> List.map(~f=String.strip)
+      |> List.map(~f=strip_code)
       |> List.filter(~f=m => !String.is_empty(m));
     };
 
@@ -1182,13 +1113,26 @@ module Local = {
           switch (acc) {
           | Error(e) => Error(e)
           | Ok(z) =>
+            /* End the submitted text before adding a separator. Otherwise
+               recovery can put the separator inside the final literal. */
+            let m =
+              switch (List.last(Language.QuotedText.split(m))) {
+              | None => m
+              | Some(part) =>
+                switch (Token.comment(part)) {
+                | Some(content) => Token.ends_line(content) ? m ++ "\n" : m
+                | None =>
+                  opaque_part(part) && !Token.is_quoted(part)
+                    ? m ++ String.prefix(part, 1) : m
+                }
+              };
             introduce(
               ~root,
               ~fast,
               ~keep_edge_ws=true,
               z,
               d == Left ? m ++ ";\n" : ";\n" ++ m,
-            )
+            );
           }
         );
       };
@@ -1244,12 +1188,15 @@ module Local = {
         switch (build(new_z, new_info_map)) {
         | None => Error(Action.Failure.Cant_derive_local_AST_information)
         | Some(new_node_map) =>
+          /* The binder is unchanged. A nested binding under the caret
+             would omit its continuation from the definition check. */
+          let binding_node = path_to_node(new_node_map, path);
           switch (
             PerformUtils.static_error_check(
-              ~edit_action=e,
-              ~initial_node=Some(initial_node),
+              ~target=Definition,
+              ~initial_node,
               ~initial_info_map,
-              ~new_node=node_of_cursor(new_node_map, new_z, new_info_map),
+              ~new_info=binding_node.info,
               ~new_info_map,
             )
           ) {
@@ -1265,7 +1212,6 @@ module Local = {
             let z_after_projectors =
               try({
                 let fresh_syn = CachedSyntax.init(new_z);
-                let binding_node = path_to_node(new_node_map, path);
                 let def_id = Utils.get_inner_term_id(Def, binding_node);
                 switch (
                   Select.term(
@@ -1294,11 +1240,14 @@ module Local = {
               | Failure(_) => new_z
               };
             Ok(z_after_projectors);
-          }
+          };
         };
       };
     | Update(Body, path, code)
-        when Utils.is_module_member(path_to_node(initial_node_map, path)) =>
+        when
+          GeneralTreeUtils.is_module_member(
+            path_to_node(initial_node_map, path).info,
+          ) =>
       ignore(code);
       Utils.member_body_error("update the body");
     | Update(Body, path, code) =>
@@ -1315,10 +1264,14 @@ module Local = {
         | Some(new_node_map) =>
           switch (
             PerformUtils.static_error_check(
-              ~edit_action=e,
-              ~initial_node=Some(initial_node),
+              ~target=Body,
+              ~initial_node,
               ~initial_info_map,
-              ~new_node=node_of_cursor(new_node_map, new_z, new_info_map),
+              /* Replacing the body preserves the binding tile. The new
+                 body may shadow its name or end at a different binding. */
+              ~new_info=
+                HighLevelNodeMap.find(new_node_map, id_of(initial_node)).
+                  info,
               ~new_info_map,
             )
           ) {
@@ -1354,11 +1307,11 @@ module Local = {
           let new_node = node_of_cursor(new_node_map, new_z, new_info_map);
           switch (
             PerformUtils.static_error_check(
-              ~edit_action=e,
+              ~target=Pattern,
               ~initial_info_map,
-              ~initial_node=Some(initial_node),
+              ~initial_node,
               ~new_info_map,
-              ~new_node,
+              ~new_info=new_node.info,
             )
           ) {
           | Some(e) =>
@@ -1376,92 +1329,26 @@ module Local = {
               |> OptUtil.get_or_fail(
                    "Failed trying to rename all occurences of the pattern. Could not find the new pattern in the statics map.",
                  );
-            let old_bindings = GeneralTreeUtils.pattern_bindings(old_pat);
-            let names = List.map(~f=(b: Binding.t) => b.name);
-            let old_names = names(old_bindings);
-            let new_names =
-              names(GeneralTreeUtils.pattern_bindings(new_pat));
-            /* Old pattern binding no names (hole/wild) has no use sites to
-               rewrite; any other bound-name count change makes old→new use
-               site mapping ambiguous, so reject rather than silently leaving
-               stale references. */
-            if (!List.is_empty(old_names)
-                && List.length(old_names) != List.length(new_names)) {
-              Error(
-                Action.Failure.Composition_action_failure(
-                  "Cannot rewrite use sites: the old pattern binds "
-                  ++ string_of_int(List.length(old_names))
-                  ++ " name(s) ("
-                  ++ String.concat(~sep=", ", old_names)
-                  ++ ") but the new pattern binds "
-                  ++ string_of_int(List.length(new_names))
-                  ++ " ("
-                  ++ String.concat(~sep=", ", new_names)
-                  ++ "). Keep the same number of bound names, or update the definition and body references explicitly.",
-                ),
-              );
-            } else {
-              /* Capture pre-check: statics won't flag capture (the reference
-                 still resolves), so reject genuinely-new names that already
-                 occur anywhere in this binding's scope. Conservative:
-                 over-rejects some shadow-safe cases. */
-              let added_names =
-                List.filter(
-                  ~f=n => !List.mem(old_names, n, ~equal=Poly.equal),
-                  new_names,
-                );
-              let scope_root = id_of(initial_node);
-              let taken_name =
-                List.find(
-                  ~f=
-                    GeneralTreeUtils.name_occurs_within(
-                      ~root_id=scope_root,
-                      ~info_map=initial_info_map,
-                    ),
-                  added_names,
-                );
-              switch (taken_name) {
-              | Some(name) =>
-                Error(
-                  Action.Failure.Composition_action_failure(
-                    "Not renaming to \""
-                    ++ name
-                    ++ "\": that name already occurs as a binder or variable reference within this binding's scope, so the rename could silently change which binding existing references point to. Choose a name that is unused in this scope.",
-                  ),
-                )
-              | None =>
-                let final_z =
-                  List.is_empty(old_names)
-                    ? new_z
-                    : GeneralTreeUtils.update_use_sites_of_pat(
-                        ~z=new_z,
-                        ~info_map=initial_info_map,
-                        ~old_bindings,
-                        ~new_names,
-                      );
-                /* Belt-and-suspenders: re-validate after the use-site rewrite;
-                   anything the pre-checks missed must not grow the error count. */
-                let initial_errors = ErrorPrint.all(initial_info_map);
-                let final_errors = ErrorPrint.all(mk_statics(final_z));
-                if (List.length(final_errors) > List.length(initial_errors)) {
-                  Error(
-                    Action.Failure.Composition_action_failure(
-                      "Not applying the rename: rewriting the use sites would introduce new static error(s): "
-                      ++ String.concat(~sep=", ", final_errors),
-                    ),
-                  );
-                } else {
-                  Ok(final_z);
-                };
-              };
-            };
+            BindingRename.changes(old_pat, new_pat)
+            |> Result.bind(~f=changes =>
+                 BindingRename.apply(
+                   ~before=initial_info_map,
+                   ~recheck=mk_statics,
+                   changes,
+                   new_z,
+                 )
+               )
+            |> Result.map_error(~f=reason =>
+                 Action.Failure.Composition_action_failure(reason)
+               );
           };
         };
       };
     | Update(BindingClause, path, code) =>
       let initial_node = path_to_node(initial_node_map, path);
       let target_id = path_to_id(initial_node_map, path);
-      let root = Utils.is_module_member(initial_node) ? Sort.Mod : Sort.Exp;
+      let member = GeneralTreeUtils.is_module_member(initial_node.info);
+      let root = member ? Sort.Mod : Sort.Exp;
       switch (
         PerformUtils.overwrite_term(
           ~root,
@@ -1475,16 +1362,28 @@ module Local = {
       | Error(e) => Error(e)
       | Ok(new_z) =>
         let new_info_map = mk_statics(new_z);
-        switch (build(new_z, new_info_map)) {
+        /* A replacement made entirely of unnamed headers can leave the
+           outline empty. Its syntax still bounds the clause check. */
+        let clause =
+          HighLevelNodeMap.nearest_form(new_z, new_info_map, Left)
+          |> Option.filter(~f=info =>
+               member
+               || Option.is_some(
+                    Info.any_of(info)
+                    |> Option.bind(~f=Any.is_exp)
+                    |> Option.bind(~f=DefForm.parts),
+                  )
+             );
+        switch (clause) {
         | None => Error(Action.Failure.Cant_derive_local_AST_information)
-        | Some(new_node_map) =>
+        | Some(new_info) =>
           switch (
             PerformUtils.static_error_check(
-              ~edit_action=e,
+              ~target=BindingClause,
               ~initial_info_map,
-              ~initial_node=Some(initial_node),
+              ~initial_node,
               ~new_info_map,
-              ~new_node=node_of_cursor(new_node_map, new_z, new_info_map),
+              ~new_info,
             )
           ) {
           | Some(e) =>
@@ -1503,7 +1402,9 @@ module Local = {
       // todo: figure out a better method than magic space
       let target_id = path_to_id(initial_node_map, path);
       let is_member =
-        Utils.is_module_member(path_to_node(initial_node_map, path));
+        GeneralTreeUtils.is_module_member(
+          path_to_node(initial_node_map, path).info,
+        );
       switch (
         is_member
           ? PerformUtils.insert_member(
@@ -1542,7 +1443,9 @@ module Local = {
       // todo: figure out a better method than magic space
       let target_id = path_to_id(initial_node_map, path);
       let is_member =
-        Utils.is_module_member(path_to_node(initial_node_map, path));
+        GeneralTreeUtils.is_module_member(
+          path_to_node(initial_node_map, path).info,
+        );
       switch (
         is_member
           ? PerformUtils.insert_member(
@@ -1586,7 +1489,10 @@ module Local = {
         syntax,
       );
     | Delete(Body, path)
-        when Utils.is_module_member(path_to_node(initial_node_map, path)) =>
+        when
+          GeneralTreeUtils.is_module_member(
+            path_to_node(initial_node_map, path).info,
+          ) =>
       Utils.member_body_error("delete the body")
     | Delete(Body, path) =>
       let node = path_to_node(initial_node_map, path);

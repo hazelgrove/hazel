@@ -8,7 +8,43 @@ This link lets you type OCaml and see what the corresponding ReasonML syntax is:
 <https://reasonml.github.io/en/try>. You can also convert between OCaml and ReasonML syntax at the terminal using
 `refmt` at the terminal. See `refmt --help` for the details.
 
+## Code style
+
+**What CI checks.** Run [`make fmt`](Makefile) to format the code, then review
+the diff. Dune uses `refmt` for Reason and the repository's
+[ocamlformat settings](.ocamlformat) for OCaml.
+[Static checks](#continuous-integration) verify formatting under
+`src/` and `test/`, run the release checks with `make ci-check` and require
+a sibling `.rei` for each `.re` in `src/` except the modules listed in
+[check-interfaces.sh](scripts/check-interfaces.sh).
+
+**Conventions for review.** Keep the public interface small. In a
+single-library directory whose `dune` file defines that library first
+(such as `src/util/`), you can start with `make rei FILE=src/path/Module.re`
+and remove private helpers. In nested directories such as
+`src/web/app/editors/code/`, or under `src/web/` (where
+[src/web/dune](src/web/dune) puts `(alias (name default))` and other
+stanzas ahead of `(library (name web))`, so the generator looks under the
+wrong library name), write the sibling `.rei` by hand. Document what
+callers can rely on. Compare
+[Tree.rei](src/util/Tree.rei) with [Tree.re](src/util/Tree.re). Use
+`UpperCamelCase` for modules and constructors and `lower_snake_case` for
+values. Name a predicate for what it checks and explain any surprising
+case beside the branch that handles it.
+
+For a UI component, follow the `Model`, `Update` and `View` split in
+[CodeEditable.re](src/web/app/editors/code/CodeEditable.re). Keep state
+changes in `Update` so a test can drive them without rendering the page.
+Put examples in the corresponding `test/Test_*.re` suite and remove
+temporary debug prints before submitting.
+
 ## Editor Setup
+
+To use the OCaml language server, follow the
+[optional editor setup](INSTALL.md#install-library-dependencies).
+With opam 2.2 or newer, `OPAMWITHDEVSETUP=true make deps` installs
+`ocamllsp` in the Hazel switch.
+
 ### Visual Studio Code
 
 Most of our team uses Visual Studio Code (VS Code) to write code. 
@@ -37,18 +73,14 @@ breadcrumbs bar visible:
 
 ### NeoVim
 
-If you enjoy your Vim setup, the following may help you set up your Reason IDE in NeoVim. If you use vi/vim/gvim, I recommend you to switch to NeoVim since it has a better support for multi-threading, and thus is less likely to block you when you are programming.
+Start NeoVim with the Hazel switch active. If you use
+[LanguageClient-neovim](https://github.com/autozimu/LanguageClient-neovim),
+point both file types at the switch's language server.
 
-To set up the LSP (Language Server Protocol), you need to set up your Language Client for Neovim and Language Server for ocaml.
-- [ocaml-language-server](https://www.npmjs.com/package/ocaml-language-server)
-- [LanguageClient-neovim](https://github.com/autozimu/LanguageClient-neovim)
-
-After installing the previous two, you may want to copy the following to your neovim config file. 
-(assuming `npm` has `ocaml-language-server` installed under `/usr/bin`)
-```
+```vim
 let g:LanguageClient_serverCommands = {
-    \ 'ocaml': ['/usr/bin/ocaml-language-server', '--stdio'],
-    \ 'reason': ['/usr/bin/ocaml-language-server', '--stdio']
+    \ 'ocaml': ['ocamllsp'],
+    \ 'reason': ['ocamllsp']
     \ }
 " LanguageClient-neovim
 nnoremap <F5> :call LanguageClient_contextMenu()<CR>
@@ -97,6 +129,48 @@ This can be combined with using `make hot` rather than `make serve` to add hot r
 
 ## Debugging
 
+### Trace a type error from the terminal to the editor
+
+Suppose the editor stopped underlining `true` in `1 + true`. Start in the
+repository root with your Hazel switch active and run the same program
+without the browser.
+
+```sh
+printf '%s\n' '1 + true' | ./hazel analyze -
+```
+
+Expect a nonzero exit and one static error at line 1, column 5. The right
+operand has type `Bool` where `+` expects `Int`. Now run the editor's
+[Type mismatch test](test/Test_ProblemCollection.re) under Node.
+
+```sh
+dune build test/haz3ltest.bc.js test/idb_stub.js
+bash test/run_node.sh test 'ProblemCollection.Collect' 2
+```
+
+Check that the passing test is named **Type mismatch**. If the cases move,
+use the number beside that name in the output. This test checks that the
+editor collects a static error. If it passes but the underline is missing,
+look at the error's location and how it gets drawn. If both checks miss the error, inspect the parsed term and the
+checker first. After editing a test, rebuild the JavaScript before rerunning it.
+
+In a local development build, open the browser console, focus the code
+editor and put the caret on `true`. Press [**Shift+F3**](src/web/debug/DebugConsole.re)
+to print the term and **Shift+F6** to see the indicated id and its static
+information. Use
+**Shift+F4** for the whole map. If the term is wrong, **Shift+F2** shows
+the segment before parsing and **Shift+F1** shows the zipper with the
+caret and selection.
+
+For an evaluation problem, change the example to `1 + 2`. With dynamics
+enabled, **Shift+F5** evaluates the elaborated term directly and prints
+the result. To follow a normal edit through the worker, open the debugger,
+select `worker.js` in the threads list, set a breakpoint in
+`start_evaluation` in [WorkerServer.re](src/web/util/WorkerServer.re)
+and edit the number again. Inspect the request's `expr` there. Select
+the worker in the console's execution context menu to inspect its state.
+On the page thread, [WorkerClient.re](src/web/util/WorkerClient.re) sends
+the request and handles the reply.
 
 ### Troubleshooting dependency updates and build failures
 
@@ -169,16 +243,36 @@ Extended Tests files one issue per failing property itself; close it once the pr
 
 ## Finding unused definitions
 
-Run `make dead-code` with the instructor or student settings you want to
-check. It builds the dev indexes and lists unused values in `src/` separately
-from values referenced only by `test/`. A declaration in a `.rei` or `.mli`
-doesn't count as a use. Calls from executables and benchmarks do.
+Run `make check-dead-code` after changing a definition or its callers. It
+builds the release indexes and checks `src/` and `test/`. Uses in libraries,
+executables and benchmarks count. An interface declaration and self-recursion
+alone do not. Both settings variants are indexed in one build.
 
-After that build, run `python3 scripts/find_dead_code.py --no-build
---include-tests --show-suppressed` to see unused test helpers and excluded
-candidates. Check for functor arguments, generated code and names in emitted
-source before deleting a binding. Build both settings and rerun the search
-after deletions. See the script for the limits of the check.
+Remove unused values and their interface declarations. If a value needs to
+stay, put one mark on the **implementation** binding, never on the interface.
+
+```reason
+[@keep "for debugging by hand"]
+let dump = model => print_endline(show(model));
+
+[@for_tests]
+let work_count = state => state.steps;
+```
+
+A pull request cannot justify `[@keep]` (the check rejects `#` followed by
+digits or a pull request link), so remove the unused definition and let
+the PR that needs it restore it from Git.
+Use `[@for_tests]` if only tests use it. Remove the mark when a
+regular caller arrives. A missing or blank reason, the wrong mark, and a mark
+that is no longer needed all fail the check. Put the mark before `let rec`
+or on its own binding as in `and [@keep "for manual debugging"] helper = ...`.
+In OCaml use `let[@keep "reason"]` or `let[@for_tests]`.
+
+`make dead-code` prints the advisory report with the dev profile.
+After either target, `python3 scripts/find_dead_code.py --no-build
+--include-tests --show-suppressed` also shows test helpers and exclusions.
+Check for functor arguments and generated callers before deleting code.
+See the script for the limits of the search.
 
 ## Continuous Integration
 
@@ -195,7 +289,14 @@ run in parallel:
 
 - **Static checks** — `scripts/check-interfaces.sh`, formatting and
   `make ci-check`, a `release`-profile build where unused variables and the like
-  are errors (under `dev` they are warnings).
+  are errors (under `dev` they are warnings), plus `scripts/check_docs.ml`
+  (relative links and heading anchors in the docs, READMEs and this file).
+  Run `dune exec scripts/check_docs.exe` to check just the docs. When moving
+  code, update the backticked names and library diagram in
+  [the overview](docs/overview.md). List new top-level source directories
+  there and link new files under `docs/`.
+  Run `make check-dead-code` after these checks
+  ([Finding unused definitions](#finding-unused-definitions)).
 - **Fast checks** — the suite without `Slow`-tagged tests (so without QCheck
   properties), then the performance tests, which count work
   (`make test-perf`; see [docs/performance.md](docs/performance.md)).
