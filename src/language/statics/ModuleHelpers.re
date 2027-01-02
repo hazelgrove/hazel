@@ -362,15 +362,15 @@ let map_entries = (~f, ctx, fits, ~ana, ty) =>
   | _ => ty
   };
 
-/* Whether these members have one by this way through the modules in them. */
-let rec declares = (ctx, members, names) =>
+/* Whether these members declare a type at this path through submodules:
+   each leading segment names a module, and the last names a type. */
+let rec declares_type = (ctx, members, names) =>
   switch (names) {
   | [] => false
-  | [x] =>
-    Sig.has_type(members, x) || Option.is_some(Sig.find_value(members, x))
+  | [x] => Sig.has_type(members, x)
   | [m, ...names] =>
     switch (Option.bind(Sig.find_value(members, m), ~f=Typ.head_sig(ctx))) {
-    | Some(s) => declares(ctx, Typ.sig_members(~ctx, s), names)
+    | Some(s) => declares_type(ctx, Typ.sig_members(~ctx, s), names)
     | None => false
     }
   };
@@ -407,8 +407,10 @@ let rec at_expected =
           ignore(
             Typ.map_dependencies(
               ty,
-              ~f=(~out, ~call as _, names, ty) => {
-                stays := stays^ && (out > 0 || declares(ctx, expected, names));
+              ~f=(~out, ~call, names, ty) => {
+                stays :=
+                  stays^
+                  && (out > 0 || !call && declares_type(ctx, expected, names));
                 ty;
               },
             ),

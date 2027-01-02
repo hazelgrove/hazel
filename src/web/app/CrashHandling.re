@@ -70,6 +70,15 @@ module Update = {
       )
     );
 
+  /* The error screen drops page actions, including worker replies that
+     have already retired their requests. On either way back, let pending
+     cells ask again even if the program itself has not changed. */
+  let leave_error_screen = () => {
+    WorkerClient.cancel();
+    clear_last_exception();
+    clear_current_exception();
+  };
+
   let update =
       (
         ~import_log,
@@ -81,8 +90,7 @@ module Update = {
       : Updated.t(Model.t) =>
     switch (action) {
     | Globals(ClearException) =>
-      clear_last_exception();
-      clear_current_exception();
+      leave_error_screen();
       Model.{ model: release_modifier(model.model) } |> Updated.return_quiet;
     | Globals(RethrowException) =>
       switch (last_exception^) {
@@ -92,8 +100,7 @@ module Update = {
     | Globals(RestoreLastKnownGood) =>
       switch (last_known_good^) {
       | Some(good_model) =>
-        clear_last_exception();
-        clear_current_exception();
+        leave_error_screen();
         /* Not the live culling range: scrolling to a probe whose view
            crashes would bring it straight back. The snapshot's range is the
            one that drew. */

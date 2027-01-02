@@ -527,7 +527,7 @@ let used_in_body = (source): list(string) => {
   | Fun(_, body, _, _) =>
     switch (Language.Id.Map.find(statics(e), Language.Exp.rep_id(body))) {
     | Some(InfoExp({ co_ctx, _ })) =>
-      co_ctx
+      co_ctx.uses
       |> List.map(~f=fst)
       |> List.dedup_and_sort(~compare=String.compare)
     | _ => Alcotest.fail("no expression info for the body of " ++ source)
@@ -1136,7 +1136,7 @@ let test_item_scope_references_are_variables =
         |> List.concat_map(~f=((_, info: Language.Info.t)) =>
              switch (info) {
              | InfoMod({ scope_co_ctx, _ }) =>
-               List.concat_map(~f=snd, scope_co_ctx)
+               List.concat_map(~f=snd, scope_co_ctx.uses)
              | _ => []
              }
            );
@@ -6597,6 +6597,98 @@ let tests = (
     test_type_hole_head_stands_for_missing_members,
     test_hole_fn_shorthand_stands_for_missing_members,
     test_path_root_by_namespace,
+    Alcotest.test_case(
+      "Sealing hides a type even when a module or value of the same name stays visible",
+      `Quick,
+      () => {
+        /* A sealed argument's elaborated type must not retain a TypeRoot
+           for a type member that the signature hid, even when a module or
+           value of the same name stays visible. */
+        let sealed_arg_x_typ = (~pred, src) => {
+          Alcotest.(check(list(string)))(
+            "no static errors: " ++ src,
+            [],
+            List.map(marks_of(src), ~f=Language.Mark.show),
+          );
+          let infos = exp_infos_at(src, pred);
+          let outer = List.hd_exn(infos);
+          switch (Language.Typ.head_sig(outer.ctx, outer.elab_syn_ty)) {
+          | Some(s) =>
+            switch (
+              Language.Sig.find_value(
+                Language.Sig.members(Language.Sig.items(s)),
+                "x",
+              )
+            ) {
+            | Some(ty) => ty
+            | None =>
+              Alcotest.fail("no member x in sealed signature: " ++ src)
+            }
+          | None => Alcotest.fail("expected signature type: " ++ src)
+          };
+        };
+        let is_module_with_x =
+          fun
+          | Language.Info.InfoExp({
+              user_term: { term: Module(items), _ },
+              _,
+            }) =>
+            List.exists(items, ~f=item =>
+              List.mem(Language.Mod.labels(item), "x", ~equal=String.equal)
+            )
+          /* Only the literal argument defining x carries the view we inspect. */
+          | _ => false;
+        let is_sealed_a0 =
+          fun
+          | Language.Info.InfoExp({
+              user_term: { term: Constructor("A0", _), _ },
+              _,
+            }) =>
+            true
+          /* The only ascribed receiver in this fixture is the use of A0. */
+          | _ => false;
+        let int_arrow_int = arrow(int(), int());
+        let check_resolved = (label, ~pred, src) => {
+          let ty = sealed_arg_x_typ(~pred, src);
+          Alcotest.(check(bool))(
+            label ++ ": got " ++ Language.Typ.pretty_print(ty),
+            true,
+            Language.Equality.semantic.typ(ty, int_arrow_int),
+          );
+          Alcotest.(check(bool))(
+            label ++ ": no dangling member ref",
+            false,
+            Language.Typ.needs_owner(ty),
+          );
+        };
+        check_resolved(
+          "hidden type T alongside kept module T",
+          ~pred=is_module_with_x,
+          "let f(m : { module T : {}; let x : ? }) = m.x(\"hello\") in f({ type T = Int; module T = {}; let x : T -> Int = fun y -> y + 1 })",
+        );
+        check_resolved(
+          "hidden type t alongside kept value t",
+          ~pred=is_module_with_x,
+          "let f(m : { let t : Int; let x : ? }) = m.x(\"hello\") in f({ type t = Int; let t = 1; let x : t -> Int = fun y -> y + 1 })",
+        );
+        check_resolved(
+          "hidden M.T alongside kept module M.T",
+          ~pred=is_sealed_a0,
+          "module A0 = { module M = { type T = Int; module T = {} }; let x : M.T -> Int = fun y -> y + 1 } in (A0 : { module M : { module T : {} }; let x : ? }).x(\"hello\")",
+        );
+        /* When type T itself stays visible alongside module T, T is kept. */
+        let kept =
+          sealed_arg_x_typ(
+            ~pred=is_module_with_x,
+            "let f(m : { type T; module T : {}; let x : ? }) = m in f({ type T = Int; module T = {}; let x : T -> Int = fun y -> y + 1 })",
+          );
+        Alcotest.(check(bool))(
+          "kept type T stays T -> Int",
+          true,
+          Language.Typ.needs_owner(kept),
+        );
+      },
+    ),
   ]
   @ test_wrapped_path_roots
   @ test_paths_in_a_function_at_its_own_name

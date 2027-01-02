@@ -10,11 +10,19 @@ let update = (z: Zipper.t, f: Sample.Focus.t => Sample.Focus.t) =>
 
 let update_pinned_call =
     (z: Zipper.t, f: option(CallStack.t) => option(CallStack.t)) =>
-  update(z, sample_focus =>
-    {
-      ...sample_focus,
-      pinned_stack: f(sample_focus.pinned_stack),
-    }
+  update(
+    z,
+    sample_focus => {
+      let pinned_stack = f(sample_focus.pinned_stack);
+      {
+        /* A span alone would still bias selection towards the shallowest call. */
+
+        ...sample_focus,
+        pinned_stack,
+        pinned_span:
+          Option.is_none(pinned_stack) ? None : sample_focus.pinned_span,
+      };
+    },
   );
 
 /* Sightline write side: updates the sightline on click/navigation.

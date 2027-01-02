@@ -1247,23 +1247,25 @@ and field = (s, p: path, name) => {
 and known_of_field = (s, p: path, name) =>
   switch (p.about.parts) {
   | Entries(_) =>
-    let place =
-      switch (type_at(s, p)) {
-      | Some(Prod({ entries, _ })) =>
+    switch (type_at(s, p)) {
+    | Some(Prod({ entries, is_open, _ })) =>
+      let place =
         List.findi(
           Lazy.force(entries), ~f=(_, { value, _ }: Part.entry(value)) =>
           Option.exists(
             TupleEntry.known_label_name(value),
             ~f=String.equal(name),
           )
-        )
-      | Some(_)
-      | None => None
+        );
+      switch (place) {
+      | Some((i, _)) => Known.entry(p.about, i)
+      /* A label hole can still name one of the known entries. */
+      | None => Lazy.force(is_open) ? Known.hole : Known.nothing
       };
-    switch (place) {
-    | Some((i, _)) => Known.entry(p.about, i)
+    /* Only a product assigns positions to the known entries. */
+    | Some(_)
     | None => Known.nothing
-    };
+    }
   | Members(_)
   | Result(_)
   | Elements(_)

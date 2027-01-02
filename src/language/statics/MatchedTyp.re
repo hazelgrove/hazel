@@ -123,17 +123,31 @@ type ana_ctr_decl =
   | NotInAna
   | DeclaredInAna(option(Id.t));
 
-/* A constructor stands for a sum or takes one payload to a sum. Look
-   through recursion for both shapes, and stop after that one arrow:
-   the result of a recursive arrow can itself be an arrow forever. */
+/* Look for the expected sum through arrows. A recursive arrow can
+   grow its arguments forever, so stop at a repeated definition site. */
 let constructor = (ctx, name, ana) => {
-  let exposed = head(ctx, ana);
-  let (result, sums) =
-    switch (exposed.term) {
-    | Arrow(_, out) => (out, get_sum_constructors(ctx, out))
-    /* Only an arrow can supply a separate result type. */
-    | _ => (ana, get_sum_constructors(ctx, ana))
+  let rec find_sum = (seen, ty: Typ.t) =>
+    switch (ty.term) {
+    /* A written arrow needs no unfolding or recursion check. */
+    | Arrow(_, out) => find_sum(seen, out)
+    /* Ask for the sum first so a named sum is only unfolded once. */
+    | _ =>
+      switch (get_sum_constructors(ctx, ty)) {
+      | Some(_) as sums => (ty, sums)
+      | None =>
+        switch (head(ctx, ty).term) {
+        | Arrow(_, out) =>
+          switch (recursive_site(ctx, ty)) {
+          | Some(id) when List.mem(seen, id, ~equal=Id.equal) => (ty, None)
+          | Some(id) => find_sum([id, ...seen], out)
+          | None => find_sum(seen, out)
+          }
+        /* Only an arrow has a separate result. */
+        | _ => (ty, None)
+        }
+      }
     };
+  let (result, sums) = find_sum([], ana);
   let variant = (v: ConstructorMap.variant(Typ.t)) =>
     switch (v) {
     | Variant(ctr, { ids, _ }, payload) when Constructor.equal(ctr, name) =>
