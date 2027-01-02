@@ -329,7 +329,10 @@ module F = (Stepper: STEPPER) => {
         model.pattern,
       );
     let pattern_editor =
-      WebUtil.div_c("inline-editor-wrapper", [pattern_editor]);
+      WebUtil.div_c(
+        "inline-editor-wrapper",
+        [WebUtil.div_c(JsUtil.CodeScroll.class_name, [pattern_editor])],
+      );
     module StepperTargetBox = StepperTargetBox.F(Stepper);
     let stepper_view =
       StepperTargetBox.target_box(
@@ -381,7 +384,10 @@ module F = (Stepper: STEPPER) => {
                   Some(
                     WebUtil.div_c(
                       "induction-case-hypothesis",
-                      [WebUtil.Node.text("assume "), code],
+                      [
+                        WebUtil.Node.text("assume "),
+                        WebUtil.div_c(JsUtil.CodeScroll.class_name, [code]),
+                      ],
                     ),
                   );
                 },

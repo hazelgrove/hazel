@@ -122,13 +122,25 @@ let editor_gutters = () => {
         nodes;
       };
       let algebra = render(rewrite);
-      gutter(algebra, ".code-scroll", !line_numbers);
+      gutter(algebra, ".cell > .code-scroll", !line_numbers);
       gutter(algebra, ".result", true);
       gutter(algebra, ".step-output", true);
-      gutter(algebra, ".rewrite-box .inline-editor-wrapper", false);
+      gutter(
+        algebra,
+        ".rewrite-box .inline-editor-wrapper > .code-scroll",
+        false,
+      );
       let cases = render(induction);
-      gutter(cases, ".induction-scrut .inline-editor-wrapper", false);
-      gutter(cases, ".induction-case-header .inline-editor-wrapper", false);
+      gutter(
+        cases,
+        ".induction-scrut .inline-editor-wrapper > .code-scroll",
+        false,
+      );
+      gutter(
+        cases,
+        ".induction-case-header .inline-editor-wrapper > .code-scroll",
+        false,
+      );
     },
   );
 };

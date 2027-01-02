@@ -926,6 +926,133 @@ async function editorMenu(page) {
   await editor.evaluate(e => e.style.removeProperty("isolation"));
 }
 
+/* A long expression in an induction proof's inline editor scrolls in its own
+   box within the row, leaving its label clear, at narrow and wide panes. */
+async function proofScroll({page, scrolls}) {
+  const clickToken = async locator => {
+    await locator.scrollIntoViewIfNeeded();
+    await settle(page);
+    const r = await locator.boundingBox();
+    assert(r, "token bounding box");
+    await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
+    await settle(page);
+  };
+  const checkWidths = async (mode, widths) => {
+    const out = [];
+    for (const width of widths) {
+      await page.setViewportSize({width, height: 800});
+      await settle(page);
+      const m = await page.evaluate(() => {
+        const main = document.querySelector("#main");
+        const thm = document.querySelector(".theorem");
+        const scr = document.querySelector(".induction-scrut");
+        const wrap = scr.querySelector(".inline-editor-wrapper");
+        const box = wrap.querySelector(".code-scroll");
+        const range = document.createRange();
+        range.selectNodeContents(scr.firstChild);
+        const label = range.getBoundingClientRect();
+        const lines = Array.from(range.getClientRects()).filter(r => r.width > 0).length;
+        const r = el => el.getBoundingClientRect();
+        return {
+          mainOverflow: main.scrollWidth - main.clientWidth,
+          mainLeft: main.scrollLeft,
+          thmR: r(thm).right,
+          scrR: r(scr).right,
+          wrapL: r(wrap).left,
+          wrapR: r(wrap).right,
+          labelR: label.right,
+          lines,
+          boxSW: box?.scrollWidth ?? 0,
+          boxCW: box?.clientWidth ?? 0,
+        };
+      });
+      assert.equal(m.mainOverflow, 0, mode + " pane overflow at " + width);
+      assert(m.wrapR <= m.scrR + 1 && m.wrapR <= m.thmR + 1,
+        mode + " scrutinee box stays inside row at " + width);
+      assert(m.labelR < m.wrapL && m.lines === 1,
+        mode + " label stays on one line clear of box at " + width);
+      assert(m.boxSW > m.boxCW + 1000,
+        mode + " scrutinee scrolls inside its own box at " + width);
+      out.push([width, Math.round(m.boxCW), Math.round(m.boxSW)]);
+    }
+    return out;
+  };
+
+  // Exercises mode: "Reverse! Reverse!" theorem exercise.
+  await page.setViewportSize({width: 1120, height: 800});
+  await page.locator(".mode-name select").selectOption("Exercises");
+  await page.locator("#main.Exercises").waitFor();
+  await settle(page);
+  const next = page.locator("#slide-navigation > .icon").last();
+  for (let i = 0; i < 30; ++i) {
+    const title = await page.locator(".title-cell").first().innerText().catch(() => "");
+    if (title.includes("Reverse! Reverse!")) break;
+    await next.click();
+    await settle(page);
+  }
+  await page.locator(".theorems .step-display").first().waitFor();
+  await settle(page);
+  await clickToken(
+    page.locator(".theorems .step-output").first().locator(".token", {hasText: /^\($/}).nth(1)
+  );
+  await page.locator(".proof-button", {hasText: "Cases/Induction"}).click();
+  await page.locator(".induction-scrut").first().waitFor();
+  await page.locator(".add-case-button").first().click({force: true});
+  await page.locator(".induction-case-header").first().waitFor();
+  await settle(page);
+  scrolls.proofExercises = await checkWidths("Exercises", [1120, 520]);
+
+  // Keyboard movement inside the scrutinee scrolls its code-scroll box, not #main.
+  await page.locator(".induction-scrut .code-editor").first().click({position: {x: 20, y: 10}});
+  await settle(page);
+  await page.keyboard.press("End");
+  await settle(page);
+  const afterEnd = await page.evaluate(() => ({
+    box: document.querySelector(".induction-scrut .code-scroll").scrollLeft,
+    main: document.querySelector("#main").scrollLeft,
+  }));
+  assert(afterEnd.box > 1000 && afterEnd.main === 0, "End reveals caret in scrutinee box");
+
+  // Short case pattern keeps a tight box with no spurious horizontal scrollbar.
+  const pat = page.locator(".induction-case-header .inline-editor-wrapper .code-editor").first();
+  await clickToken(pat);
+  await page.keyboard.type("h::t");
+  await settle(page);
+  const shortPat = await page.evaluate(() => {
+    const box = document.querySelector(".induction-case-header .code-scroll");
+    return {sw: box.scrollWidth, cw: box.clientWidth};
+  });
+  assert.equal(shortPat.sw, shortPat.cw, "short pattern has no horizontal scrollbar");
+
+  // Scratch mode: min-width: max-content on .theorems must not widen with the scrutinee.
+  await page.setViewportSize({width: 1000, height: 800});
+  const revProgram = `let snoc = fun (t, h) ->
+  case t
+  | [] => h :: []
+  | h' :: t => h' :: snoc(t, h)
+  end
+in
+let rev = fun l ->
+  case l
+  | [] => []
+  | h :: t => snoc(rev(t), h)
+  end
+in
+theorem rev_rev =
+  forall xs:[Int] -> rev(rev(xs)) == xs
+in 0`;
+  await scratch(page, revProgram, "rev_rev");
+  await page.locator(".theorems .step-display").first().waitFor();
+  await settle(page);
+  await clickToken(
+    page.locator(".theorems .step-output").first().locator(".token", {hasText: /^\($/}).nth(1)
+  );
+  await page.locator(".proof-button", {hasText: "Cases/Induction"}).click();
+  await page.locator(".induction-scrut").first().waitFor();
+  await settle(page);
+  scrolls.proofScratch = await checkWidths("Scratch", [1000, 520]);
+}
+
 async function run(url, check) {
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM || "/usr/bin/chromium"});
   try {
@@ -949,6 +1076,7 @@ async function run(url, check) {
       await pageEnd(h.page);
       await menuAtPointer(h.page);
       await tinyPane(h);
+      await proofScroll(h);
     }
     const stats = await h.page.evaluate(() => {
       const {calls, owner, displays, bar, outside, duplicate} = layout;

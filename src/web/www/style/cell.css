@@ -116,7 +116,7 @@
 }
 
 .cell > *,
-.code-scroll > * {
+.cell > .code-scroll > * {
   padding: var(--cell-padding);
   padding-left: 1.2em;
 }
@@ -138,28 +138,36 @@
   }
 }
 
-/* A long line scrolls here instead of widening the cell. The box clips
+/* A long line scrolls here instead of widening its container. The box clips
  * vertically too, so what shows past the code is position: fixed. */
-.cell > .code-scroll {
-  /* the editor inside takes the padding, to scroll with the code */
-  padding: 0;
+.code-scroll {
+  min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
-  /* keeps the code's width out of the cell's own max-content width */
-  contain: inline-size;
   scrollbar-width: thin;
 }
 
+.cell > .code-scroll {
+  /* the editor inside takes the padding, to scroll with the code */
+  padding: 0;
+  /* keeps the code's width out of the cell's own max-content width */
+  contain: inline-size;
+}
+
 /* At least as wide as the box, so the whole visible row takes clicks. */
-.cell > .code-scroll > .code-editor {
+.code-scroll > .code-editor {
   width: max-content;
+  min-width: 100%;
+  /* Clipped here, vertical overflow adds no scrollable height to the box,
+   * which overflow-y: hidden would otherwise let scrollIntoView scroll. */
+  overflow-y: clip;
+}
+
+.cell > .code-scroll > .code-editor {
   /* Out to the end of the probe displays, and down to it (ScrollWidth). The
    * padding is the gap that the code's own end has from the edge. */
   min-width: max(100%, var(--code-box-displays-width, 0px) + 1em);
   min-height: var(--code-box-displays-height, 0px);
-  /* Clipped here, vertical overflow adds no scrollable height to the box,
-   * which overflow-y: hidden would otherwise let scrollIntoView scroll. */
-  overflow-y: clip;
 }
 
 /* A drawer spans both editor paddings. Line numbers replace the

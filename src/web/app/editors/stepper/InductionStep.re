@@ -441,7 +441,10 @@ module F =
         "induction-scrut",
         [
           WebUtil.Node.text("Induction on: "),
-          WebUtil.div_c("inline-editor-wrapper", [scrut_editor]),
+          WebUtil.div_c(
+            "inline-editor-wrapper",
+            [WebUtil.div_c(JsUtil.CodeScroll.class_name, [scrut_editor])],
+          ),
         ],
       ),
     ]

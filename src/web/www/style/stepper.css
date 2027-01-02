@@ -41,6 +41,10 @@
   flex-direction: row;
   gap: 0.5em;
   align-items: center;
+  /* Keeps a wide scrutinee out of the proof's max-content width (Scratch)
+   * while letting the wrapper hug a short one and scroll a long one. */
+  contain: inline-size;
+  white-space: nowrap;
 }
 
 .induction-case {
@@ -61,6 +65,12 @@
   border-top: 1px dotted var(--cell-result-border);
   padding-top: 0.5em;
   margin-left: -1em;
+  contain: inline-size;
+  white-space: nowrap;
+}
+
+.induction-case-header > .subtle-button {
+  flex-shrink: 0;
 }
 
 .induction-case-hypothesis {
@@ -69,6 +79,8 @@
   gap: 0.5em;
   margin-left: 3em;
   align-items: center;
+  contain: inline-size;
+  white-space: nowrap;
 }
 
 .induction-case-patten {
@@ -113,6 +125,22 @@
   position: relative;
   padding: 0.2em 0.5em 0.2em 0.5em;
   border: 1px solid transparent;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Positioned after ::before in tree order so the scrollbar paints above the
+ * hexagon background without creating a stacking context. */
+.inline-editor-wrapper > .code-scroll {
+  position: relative;
+}
+
+/* The caret SVG at the end of a line is 1ch wide although its bar is ~0.2ch.
+ * Leave room for the bar and clip the empty tail so short expressions don't
+ * get a spurious scrollbar. */
+.inline-editor-wrapper > .code-scroll > .code-editor {
+  padding-right: 0.25ch;
+  overflow-x: clip;
 }
 
 /* Positioned with z-index auto, so it paints under the editor's (positioned)
