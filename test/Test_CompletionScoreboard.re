@@ -7,8 +7,8 @@ open Poly;
    (plans/completion-heuristics.md, "Scoreboard v2 spec")
 
    For each corpus program: delete each delimiter shard through the
-   real edit pipeline — fully (repair states) and, for multi-char
-   delimiters, its last char only (prefix-witness states) — then
+   real edit pipeline from both ends. Delete a whole delimiter or,
+   for multi-character delimiters, just the first or last character. Then
    canonically complete and check whether the completion restores the
    original token stream (whitespace/grout-insensitive: restoration
    means the delimiter lands back at its original position among the
@@ -87,36 +87,23 @@ let rec tokens_with_ids =
 
 let tokens = seg => List.map(tokens_with_ids(seg), ~f=snd);
 
-/* Delimiter-shard targets: every shard of every multi-token tile,
-   with the caret point just after its last char */
-let targets = (z: Zipper.t): list((Token.t, Point.t)) => {
+/* A missing measurement is a test failure, including for paired deletions. */
+let targets = (~closers=false, ~from: Direction.t, z: Zipper.t) => {
   let measured = CachedSyntax.init(z).measured;
-  let acc = ref([]);
-  let rec walk = (sg: Segment.t) =>
-    List.iter(
-      ~f=
-        (p: Piece.t) =>
-          switch (p) {
-          | Tile(t) =>
-            List.iter(~f=walk, t.children);
-            if (Tile.arity(t) > 1) {
-              switch (Measured.find_shards(~msg="scoreboard", t, measured)) {
-              | shards =>
-                List.iter(
-                  ~f=
-                    ((i, m: Measured.measurement)) =>
-                      acc := [(Tile.token(t, i), m.last), ...acc^],
-                  shards,
-                )
-              | exception _ => ()
-              };
-            };
-          | _ => ()
-          },
-      sg,
-    );
-  walk(Zipper.unselect_and_zip(z));
-  List.rev(acc^);
+  EditingPrelude.find_tiles(
+    Tile.is_multidelimiter,
+    Zipper.unselect_and_zip(z),
+  )
+  |> List.concat_map(~f=t =>
+       List.filter_map(
+         Measured.find_shards(~msg="scoreboard", t, measured),
+         ~f=((i, m: Measured.measurement)) =>
+         Option.some_if(
+           !closers || i == Tile.arity(t) - 1,
+           (Tile.token(t, i), from == Left ? m.origin : m.last),
+         )
+       )
+     );
 };
 
 /* Error-tolerant perform: a failed action makes the mutation
@@ -126,7 +113,6 @@ let perform_soft = (z: Zipper.t, acts: list(Action.t)): option(Zipper.t) => {
     switch (Test_Editing.perform_one(~settings, a, z)) {
     | Ok(z) => Some(z)
     | Error(_) => None
-    | exception _ => None
     };
   List.fold_left(
     ~f=(z, a) => Option.bind(z, ~f=z => step(z, a)),
@@ -174,50 +160,61 @@ let evidence_intact =
   go([], original);
 };
 
-let run_class = (~prefix_only: bool, name: string, text: string): outcome => {
+let run_class =
+    (~from: Direction.t, ~single: bool, name: string, text: string): outcome => {
   let z0 = build(text);
   let original = tokens(Zipper.unselect_and_zip(z0));
-  let shards = targets(z0);
+  let kind =
+    switch (from, single) {
+    | (Right, true) => "prefix"
+    | (Left, true) => "suffix"
+    | (Right, false) => "full right"
+    | (Left, false) => "full left"
+    };
+  let shards = targets(~from, z0);
   let shards =
-    prefix_only
+    single
       ? List.filter(~f=((tok, _)) => Token.length(tok) > 1, shards)
       : shards;
   List.fold_left(
     ~f=
       (acc, (tok, pt: Point.t)) => {
-        let k = prefix_only ? 1 : Token.length(tok);
+        let direction = Direction.toggle(from);
+        let k = single ? 1 : Token.length(tok);
         let acts =
           [Action.Move(Point(pt, None))]
-          @ List.init(k, ~f=_ => Action.Destruct(Local(Left, ByChar)));
+          @ List.init(k, ~f=_ => Action.Destruct(Local(direction, ByChar)));
         switch (perform_soft(z0, acts)) {
         | None =>
-          print_endline(
-            Printf.sprintf(
-              "[%s/%s] INAPPLICABLE %s at %d:%d",
-              name,
-              prefix_only ? "prefix" : "full",
-              tok,
-              pt.row,
-              pt.col,
-            ),
-          );
-          {
-            ...acc,
-            total: acc.total + 1,
-          };
+          Alcotest.failf(
+            "[%s/%s] cannot delete %s at %d:%d",
+            name,
+            kind,
+            tok,
+            pt.row,
+            pt.col,
+          )
         | Some(z') =>
           let mutated =
             tokens(Zipper.unselect_and_zip(~erase_buffer=true, z'));
           let replacement =
-            prefix_only
-              ? Some(String.sub(tok, ~pos=0, ~len=Token.length(tok) - 1))
-              : None;
+            if (single) {
+              let chars = Token.to_list(tok);
+              Some(
+                String.concat(
+                  from == Left
+                    ? List.tl_exn(chars) : List.drop_last_exn(chars),
+                ),
+              );
+            } else {
+              None;
+            };
           if (!evidence_intact(~replacement, original, mutated, tok)) {
             print_endline(
               Printf.sprintf(
                 "[%s/%s] DESTROYED %s at %d:%d -> %s",
                 name,
-                prefix_only ? "prefix" : "full",
+                kind,
                 tok,
                 pt.row,
                 pt.col,
@@ -237,7 +234,7 @@ let run_class = (~prefix_only: bool, name: string, text: string): outcome => {
                 Printf.sprintf(
                   "[%s/%s] MISS %s at %d:%d -> %s",
                   name,
-                  prefix_only ? "prefix" : "full",
+                  kind,
                   tok,
                   pt.row,
                   pt.col,
@@ -266,38 +263,7 @@ let run_class = (~prefix_only: bool, name: string, text: string): outcome => {
    first), complete jointly; check restoration AND that the joint
    result is delimiter-complete. */
 
-let closer_targets = (z: Zipper.t): list((Token.t, Point.t)) => {
-  let measured = CachedSyntax.init(z).measured;
-  let acc = ref([]);
-  let rec walk = (sg: Segment.t) =>
-    List.iter(
-      ~f=
-        (p: Piece.t) =>
-          switch (p) {
-          | Tile(t) =>
-            List.iter(~f=walk, t.children);
-            let n = Tile.arity(t);
-            if (n > 1) {
-              switch (Measured.find_shards(~msg="scoreboard", t, measured)) {
-              | shards =>
-                List.iter(
-                  ~f=
-                    ((i, m: Measured.measurement)) =>
-                      if (i == n - 1) {
-                        acc := [(Tile.token(t, i), m.last), ...acc^];
-                      },
-                  shards,
-                )
-              | exception _ => ()
-              };
-            };
-          | _ => ()
-          },
-      sg,
-    );
-  walk(Zipper.unselect_and_zip(z));
-  List.rev(acc^);
-};
+let closer_targets = targets(~closers=true, ~from=Right);
 
 type joint_outcome = {
   j_restored: int,
@@ -654,8 +620,10 @@ let pair_tests =
        )
      );
 
-/* (program, full "restored/destroyed/total", prefix same) — PINNED:
-   update deliberately when heuristics (or delete semantics) change.
+/* (program, full deletion from either end, prefix) — PINNED:
+   A suffix alone is no evidence for prefix completion. It is preserved
+   by the edit, and never restores the delimiter on this corpus.
+   Update deliberately when heuristics (or delete semantics) change.
    `destroyed` = the edit merged tokens; not a completion miss. */
 let pins = [
   ("let-chain", "6/0/6", "4/0/4"),
@@ -679,20 +647,25 @@ let scoreboard_tests =
          `Slow,
          () => {
            let text = List.Assoc.find_exn(corpus, name, ~equal=String.equal);
-           let full = run_class(~prefix_only=false, name, text);
-           let prefix = run_class(~prefix_only=true, name, text);
+           let full = from => run_class(~from, ~single=false, name, text);
            let show = o =>
              Printf.sprintf("%d/%d/%d", o.restored, o.destroyed, o.total);
-           print_endline(
-             Printf.sprintf(
-               "SCORE %s: full %s, prefix %s",
-               name,
-               show(full),
-               show(prefix),
-             ),
+           let prefix = run_class(~from=Right, ~single=true, name, text);
+           let suffix = run_class(~from=Left, ~single=true, name, text);
+           check(
+             string,
+             name ++ " full right",
+             full_pin,
+             show(full(Right)),
            );
-           check(string, name ++ " full", full_pin, show(full));
+           check(string, name ++ " full left", full_pin, show(full(Left)));
            check(string, name ++ " prefix", prefix_pin, show(prefix));
+           check(
+             string,
+             name ++ " suffix",
+             Printf.sprintf("0/0/%d", prefix.total),
+             show(suffix),
+           );
          },
        )
      );
