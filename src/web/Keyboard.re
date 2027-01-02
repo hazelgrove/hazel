@@ -1,8 +1,6 @@
 open Haz3lcore;
 open Util;
 
-let is_f_key = s => StringUtil.(match(regexp("^F[0-9][0-9]*$"), s));
-
 let meta = (): string => {
   let sys = Util.Os.is_mac^ ? Util.Key.Mac : PC;
   switch (sys) {
@@ -25,152 +23,115 @@ let mouse_modifier_chunk =
 let kbd_default_chunk: Action.chunkiness = ByChar;
 let kbd_modifier_chunk: Action.chunkiness = BySmart;
 
-let handle_key_event = (k: Key.t): option(Action.t) => {
+let is_configured_shortcut = (~overrides, ~base_name, mods, key) => {
+  let chord =
+    ShortcutAction.S.string_of_chord(
+      mods,
+      Option.value(base_name, ~default=key),
+    );
+  List.exists(ShortcutAction.all, ~f=action =>
+    ShortcutAction.hotkey(~overrides, action)
+    |> Option.exists(~f=ShortcutAction.S.equal_chord(chord))
+  );
+};
+
+/* Keys fixed in the code editor. One handled here never reaches the command
+   palette's hotkeys, so an action whose key the user can rebind must not have
+   that key here: ShortcutAction and the Shortcuts slide would no longer
+   decide it. */
+let handle_key_event =
+    (~overrides: list((string, option(string)))=[], k: Key.t)
+    : option(Action.t) => {
   let now = (a: Action.t) => Some(a);
   let def = kbd_default_chunk;
   let modif = kbd_modifier_chunk;
-  switch (k) {
-  | { key: U(key), _ } =>
-    /* Keu-UPpEvents:
-       NOTE: Remember that since there is a keyup for every
-       keydown, making an update here may trigger an entire
-       extra redraw, contingent on model.cutoff */
-    switch (key) {
-    | _ => None
-    }
-  | { key: D(key), sys: _, shift, meta: Up, ctrl: Up, alt: Up, _ } =>
-    switch (shift, key) {
-    | (Up, "ArrowLeft") => now(Move(Local(Left, ByChar)))
-    | (Up, "ArrowRight") => now(Move(Local(Right, ByChar)))
-    | (Up, "ArrowUp") => now(Move(Vertical(Up, ByChar)))
-    | (Up, "ArrowDown") => now(Move(Vertical(Down, ByChar)))
-    | (Up, "Home") => now(Move(Line(Left)))
-    | (Up, "End") => now(Move(Line(Right)))
-    | (Up, "Backspace") => now(Destruct(Local(Left, ByChar)))
-    /* dedent at the line's leading-whitespace boundary; plain
-       backspace elsewhere (gated in Perform) */
-    | (Down, "Backspace") => now(AdjustIndent(Left, AtBoundary))
-    | (_, "Delete") => now(Destruct(Local(Right, ByChar)))
-    | (Up, "Escape") => now(Unselect)
-    | (Up, "F12") => now(Move(Goal(BindingSiteOfIndicatedVar)))
-    | (Down, "Tab") => now(Move(Goal(NextProblem(Left))))
-    | (Down, "ArrowLeft") => now(Select(Resize(Local(Left, def))))
-    | (Down, "ArrowRight") => now(Select(Resize(Local(Right, def))))
-    | (Down, "ArrowUp") => now(Select(Resize(Vertical(Up, def))))
-    | (Down, "ArrowDown") => now(Select(Resize(Vertical(Down, def))))
-    | (Down, "Home") => now(Select(Resize(Line(Left))))
-    | (Down, "End") => now(Select(Resize(Line(Right))))
-    | (_, "Enter") => now(Insert(Token.linebreak))
-    | _ when Unicode.length(key) == 1 =>
-      /* One grapheme cluster, which is exactly what KeyboardEvent.key
-       * reports for a character key -- named keys ("Shift", "Enter",
-       * "ArrowLeft", "F1", "Dead", "Process", ...) are all several
-       * clusters long, so they still fall through. Counting BYTES here
-       * (as this used to) silently dropped every non-ASCII key: `é` is
-       * two bytes and `😀` is four. */
-      now(Insert(key))
-    | _ => None
-    }
-  | { key: D(key), sys: Mac, shift: Down, meta: Up, ctrl: Up, alt: Down, _ } =>
-    switch (key) {
-    | "ArrowLeft" => now(Select(Resize(Local(Left, modif))))
-    | "ArrowRight" => now(Select(Resize(Local(Right, modif))))
-    | "ArrowUp" => now(Select(Resize(Vertical(Up, modif))))
-    | "ArrowDown" => now(Select(Resize(Vertical(Down, modif))))
-    | _ => None
-    }
-  | { key: D(key), sys: Mac, shift: Down, meta: Down, ctrl: Up, alt: Up, _ } =>
-    switch (key) {
-    | "ArrowLeft" => now(Select(Resize(Line(Left))))
-    | "ArrowRight" => now(Select(Resize(Line(Right))))
-    | "ArrowUp" => now(Select(Resize(Start)))
-    | "ArrowDown" => now(Select(Resize(End)))
-    | "s" => now(Format(Pretty))
-    | _ => None
-    }
-  | { key: D(key), sys: PC, shift: Down, meta: Up, ctrl: Down, alt: Up, _ } =>
-    switch (key) {
-    | "ArrowLeft" => now(Select(Resize(Local(Left, modif))))
-    | "ArrowRight" => now(Select(Resize(Local(Right, modif))))
-    | "ArrowUp" => now(Select(Resize(Vertical(Up, modif))))
-    | "ArrowDown" => now(Select(Resize(Vertical(Down, modif))))
-    | "Home" => now(Select(Resize(Start)))
-    | "End" => now(Select(Resize(End)))
-    | "e" => now(Probe(ToggleAuto))
-    | "s" => now(Format(Pretty))
-    | "Backspace" => now(Destruct(Line(Left)))
-    | _ => None
-    }
-  | { key: D(key), sys: Mac, shift: Up, meta: Down, ctrl: Up, alt: Up, _ } =>
-    switch (key) {
-    | "d" => now(Select(Term(Current)))
-    | "a" => now(Select(All))
-    | "e" => now(Probe(ToggleManual))
-    | "s" => now(Format(Preferred))
-    | "[" => now(AdjustIndent(Left, Always))
-    | "]" => now(AdjustIndent(Right, Always))
-    | "/" => Some(Buffer(Set(TyDi)))
-    | "Backspace" => now(Destruct(Line(Left)))
-    | "ArrowLeft" => now(Move(Line(Left)))
-    | "ArrowRight" => now(Move(Line(Right)))
-    | "ArrowUp" => now(Move(Start))
-    | "ArrowDown" => now(Move(End))
-    | _ => None
-    }
-
-  | { key: D(key), sys: PC, shift: Up, meta: Up, ctrl: Down, alt: Up, _ } =>
-    switch (key) {
-    | "d" => now(Select(Term(Current)))
-    | "a" => now(Select(All))
-    | "e" => now(Probe(ToggleManual))
-    | "s" => now(Format(Preferred))
-    | "[" => now(AdjustIndent(Left, Always))
-    | "]" => now(AdjustIndent(Right, Always))
-    | "/" => Some(Buffer(Set(TyDi)))
-    | "Backspace" => now(Destruct(Local(Left, ByToken)))
-    | "Delete" => now(Destruct(Local(Right, ByToken)))
-    | "ArrowLeft" => now(Move(Local(Left, ByToken)))
-    | "ArrowRight" => now(Move(Local(Right, ByToken)))
-    | "Home" => now(Move(Start))
-    | "End" => now(Move(End))
-    | _ => None
-    }
-  | { key: D(key), sys: Mac, shift: Up, meta: Up, ctrl: Down, alt: Up, _ } =>
-    switch (key) {
-    | "a" => now(Move(Line(Left)))
-    | "e" => now(Move(Line(Right)))
-    | _ => None
-    }
-  | { key: D("f"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
-    Some(Project(SetIndicated(Specific(Fold))))
-  | { key: D("ƒ"), sys: Mac, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
-    /* Curly ƒ is what holding option turns f into on Mac */
-    Some(Project(SetIndicated(Specific(Fold))))
-  | { key: D("t"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
-    Some(Probe(ToggleStatics))
-  | { key: D("†"), sys: Mac, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
-    /* † is what holding option turns t into on Mac */
-    Some(Probe(ToggleStatics))
-  | { key: D("l"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
-    Some(Project(SetIndicated(ChooseLivelit)))
-  | { key: D("¬"), sys: Mac, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
-    /* † is what holding option turns t into on Mac */
-    Some(Project(SetIndicated(ChooseLivelit)))
-  | { key: D("µ"), sys: Mac, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
-    Some(ApplyCompletion(All))
-  | { key: D(key), sys: _, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>
-    switch (key) {
-    | "Backspace" => now(Destruct(Local(Left, ByToken)))
-    | "Delete" => now(Destruct(Local(Right, ByToken)))
-    | "ArrowLeft" => now(Move(Local(Left, ByToken)))
-    | "ArrowRight" => now(Move(Local(Right, ByToken)))
-    | _ => None
-    }
-  | { key: D(key), sys: _, shift: Down, meta: Up, ctrl: Up, alt: Down, _ } =>
-    switch (key) {
-    | "ArrowLeft" => now(Select(Resize(Local(Left, modif))))
-    | "ArrowRight" => now(Select(Resize(Local(Right, modif))))
-    | _ => None
+  switch (k.sys, Key.chord(k)) {
+  | (_, Some(([], "ArrowLeft"))) => now(Move(Local(Left, ByChar)))
+  | (_, Some(([], "ArrowRight"))) => now(Move(Local(Right, ByChar)))
+  | (_, Some(([], "ArrowUp"))) => now(Move(Vertical(Up, ByChar)))
+  | (_, Some(([], "ArrowDown"))) => now(Move(Vertical(Down, ByChar)))
+  | (_, Some(([], "Home"))) => now(Move(Line(Left)))
+  | (_, Some(([], "End"))) => now(Move(Line(Right)))
+  | (_, Some(([], "Backspace"))) => now(Destruct(Local(Left, ByChar)))
+  /* dedent at the line's leading-whitespace boundary; plain
+     backspace elsewhere (gated in Perform) */
+  | (_, Some(([Shift], "Backspace"))) =>
+    now(AdjustIndent(Left, AtBoundary))
+  | (_, Some(([] | [Shift], "Delete"))) =>
+    now(Destruct(Local(Right, ByChar)))
+  | (_, Some(([], "Escape"))) => now(Unselect)
+  | (_, Some(([Shift], "ArrowLeft"))) =>
+    now(Select(Resize(Local(Left, def))))
+  | (_, Some(([Shift], "ArrowRight"))) =>
+    now(Select(Resize(Local(Right, def))))
+  | (_, Some(([Shift], "ArrowUp"))) =>
+    now(Select(Resize(Vertical(Up, def))))
+  | (_, Some(([Shift], "ArrowDown"))) =>
+    now(Select(Resize(Vertical(Down, def))))
+  | (_, Some(([Shift], "Home"))) => now(Select(Resize(Line(Left))))
+  | (_, Some(([Shift], "End"))) => now(Select(Resize(Line(Right))))
+  | (_, Some(([] | [Shift], "Enter"))) => now(Insert(Token.linebreak))
+  | (_, Some(([Meta], "s"))) => now(Format(Preferred))
+  | (_, Some(([Meta] | [Meta, Shift], "["))) =>
+    now(AdjustIndent(Left, Always))
+  | (_, Some(([Meta] | [Meta, Shift], "]"))) =>
+    now(AdjustIndent(Right, Always))
+  | (Mac, Some(([Meta2], "a"))) => now(Move(Line(Left)))
+  | (Mac, Some(([Meta2], "e"))) => now(Move(Line(Right)))
+  | (Mac, Some(([Meta], "Backspace"))) => now(Destruct(Line(Left)))
+  | (Mac, Some(([Meta], "ArrowLeft"))) => now(Move(Line(Left)))
+  | (Mac, Some(([Meta], "ArrowRight"))) => now(Move(Line(Right)))
+  | (Mac, Some(([Meta], "ArrowUp"))) => now(Move(Start))
+  | (Mac, Some(([Meta], "ArrowDown"))) => now(Move(End))
+  | (Mac, Some(([Meta, Shift], "ArrowLeft"))) =>
+    now(Select(Resize(Line(Left))))
+  | (Mac, Some(([Meta, Shift], "ArrowRight"))) =>
+    now(Select(Resize(Line(Right))))
+  | (Mac, Some(([Meta, Shift], "ArrowUp"))) => now(Select(Resize(Start)))
+  | (Mac, Some(([Meta, Shift], "ArrowDown"))) => now(Select(Resize(End)))
+  | (PC, Some(([Meta], "Home"))) => now(Move(Start))
+  | (PC, Some(([Meta], "End"))) => now(Move(End))
+  | (PC, Some(([Meta, Shift], "Home"))) => now(Select(Resize(Start)))
+  | (PC, Some(([Meta, Shift], "End"))) => now(Select(Resize(End)))
+  | (PC, Some(([Meta, Shift], "Backspace"))) => now(Destruct(Line(Left)))
+  | (Mac, Some(([Alt], "Backspace")))
+  | (PC, Some(([Meta2], "Backspace")))
+  | (PC, Some(([Meta], "Backspace"))) =>
+    now(Destruct(Local(Left, ByToken)))
+  | (Mac, Some(([Alt], "Delete")))
+  | (PC, Some(([Meta2], "Delete")))
+  | (PC, Some(([Meta], "Delete"))) =>
+    now(Destruct(Local(Right, ByToken)))
+  | (Mac, Some(([Alt], "ArrowLeft")))
+  | (PC, Some(([Meta2], "ArrowLeft")))
+  | (PC, Some(([Meta], "ArrowLeft"))) => now(Move(Local(Left, ByToken)))
+  | (Mac, Some(([Alt], "ArrowRight")))
+  | (PC, Some(([Meta2], "ArrowRight")))
+  | (PC, Some(([Meta], "ArrowRight"))) =>
+    now(Move(Local(Right, ByToken)))
+  | (Mac, Some(([Alt, Shift], "ArrowLeft")))
+  | (PC, Some(([Meta2, Shift], "ArrowLeft")))
+  | (PC, Some(([Meta, Shift], "ArrowLeft"))) =>
+    now(Select(Resize(Local(Left, modif))))
+  | (Mac, Some(([Alt, Shift], "ArrowRight")))
+  | (PC, Some(([Meta2, Shift], "ArrowRight")))
+  | (PC, Some(([Meta, Shift], "ArrowRight"))) =>
+    now(Select(Resize(Local(Right, modif))))
+  | (Mac, Some(([Alt, Shift], "ArrowUp")))
+  | (PC, Some(([Meta, Shift], "ArrowUp"))) =>
+    now(Select(Resize(Vertical(Up, modif))))
+  | (Mac, Some(([Alt, Shift], "ArrowDown")))
+  | (PC, Some(([Meta, Shift], "ArrowDown"))) =>
+    now(Select(Resize(Vertical(Down, modif))))
+  | (Mac, Some((([Alt] | [Alt, Shift]) as mods, key)))
+      when
+        is_configured_shortcut(~overrides, ~base_name=k.base_name, mods, key) =>
+    None
+  | _ when Key.types_character(k) =>
+    /* Preserve the original grapheme, unless Option names a configured action. */
+    switch (k.key) {
+    | D(text) => now(Insert(text))
+    | U(_) => None
     }
   | _ => None
   };

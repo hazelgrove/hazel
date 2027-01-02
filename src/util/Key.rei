@@ -20,13 +20,42 @@ type held =
 [@deriving (show({ with_path: false }), yojson)]
 type t = {
   key,
-  code: string,
+  /* Shortcut name from keyCode, falling back to the physical code when absent. */
+  base_name: option(string),
   sys,
   shift: held,
   meta: held,
   ctrl: held,
   alt: held,
 };
+/* A modifier as shortcuts name it. `Meta` is the platform's: Cmd on a Mac,
+   Ctrl elsewhere. `Meta2` is Control on Mac and Alt on PC. Literal `Ctrl`
+   is available in configured bindings. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type modifier =
+  | Meta
+  | Meta2
+  | Ctrl
+  | Shift
+  | Alt;
+/* The modifiers held, in the order Meta, Meta2, Alt, Shift. The Windows key
+   counts as Meta. */
+let mods: t => list(modifier);
+/* The key that goes down and exactly the modifiers held, to match on:
+
+     | Some(([], "Escape")) => ...
+     | Some(([Meta, Shift], "z")) => ...
+
+   The modifiers are in the order of `mods`: a pattern in another order matches
+   nothing. A letter is in lower case, whatever Shift and Caps Lock make of it.
+   A character that some keyboards have on Shift ("/" on a German one) needs a
+   pattern for either. None if the key goes up, or if the Windows key is held,
+   which no shortcut names.
+
+   The name of a key is the browser's string, not a variant, so a match on a
+   chord cannot list them all: it ends in `| _`, for the keys that the handler
+   does not take. */
+let chord: t => option((list(modifier), string));
 let ctrl_held:
   Js_of_ocaml.Js.t({
     ..
@@ -51,6 +80,9 @@ let meta_held:
     metaKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool) }),
   }) =>
   bool;
+/* AltGr is not a modifier here: it chooses a character, as Shift does, so a
+   key pressed with it has `ctrl` and `alt` up even where the browser reports
+   AltGr as Ctrl+Alt (Windows). */
 let mk:
   (
     dir,
@@ -65,6 +97,7 @@ let mk:
               Js_of_ocaml.Js.t(Js_of_ocaml.Js.js_string),
             ),
         }),
+      keyCode: Js_of_ocaml.Js.gen_prop({.. get: int }),
       ctrlKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool) }),
       key:
         Js_of_ocaml.Js.gen_prop({
@@ -76,10 +109,23 @@ let mk:
         }),
       metaKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool) }),
       shiftKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool) }),
+      getModifierState:
+        Js_of_ocaml.Js.t(Js_of_ocaml.Js.js_string) =>
+        Js_of_ocaml.Js.meth(Js_of_ocaml.Js.t(bool)),
     })
   ) =>
   t;
-/* Listens for key presses and releases without adding a tabindex.
-   The element sets its own tabindex if it needs one. */
+/* Whether a key press types a character: Option may be held on a Mac, where it
+   is for typing, but not Alt elsewhere. */
+let types_character: t => bool;
+/* A key listener without tabindex, for an element that catches bubbled
+   key events but should not itself take focus. */
 let listener:
   (~f: t => Virtual_dom.Vdom.Effect.t(unit)) => Virtual_dom.Vdom.Attr.t;
+/* The same, but events that `ignore` holds of pass it by. */
+let listener_except:
+  (
+    ~ignore: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.keyboardEvent) => bool,
+    ~f: t => Virtual_dom.Vdom.Effect.t(unit)
+  ) =>
+  Virtual_dom.Vdom.Attr.t;

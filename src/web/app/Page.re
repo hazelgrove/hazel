@@ -733,6 +733,13 @@ module Selection = {
       (~inject: Update.t => Ui_effect.t(unit), ~selection: t, model: Model.t)
       : cursor(Editors.Update.t) => {
     let of_shortcut = ContextualAction.of_shortcut;
+    /* What is typed in a color's text is not in the program until it is
+       entered, so there it is the typing that is undone. */
+    let history = (command, action: Globals.Update.t) =>
+      Ui_effect.bind(
+        Ui_effect.of_sync_fun(JsUtil.run_in_color_text, command), ~f=in_text =>
+        in_text ? Ui_effect.Ignore : inject(Globals(action))
+      );
     Editors.Selection.get_cursor_info(
       ~inject=a => inject(Editors(a)),
       ~selection,
@@ -740,8 +747,12 @@ module Selection = {
     )
     |> Cursor.with_actions([
          /* Undo / Redo */
-         of_shortcut(~action=inject(Globals(Undo)), Undo),
-         of_shortcut(~action=inject(Globals(Redo)), Redo),
+         of_shortcut(~action=history("undo", Undo), Undo),
+         of_shortcut(~action=history("redo", Redo), Redo),
+         of_shortcut(
+           ~action=inject(Globals(Set(AutoprobeMode))),
+           AutoProbe,
+         ),
          /* Settings */
          of_shortcut(~action=inject(Globals(Set(Statics))), ToggleStatics),
          of_shortcut(
@@ -832,92 +843,21 @@ module Selection = {
 };
 
 module View = {
+  /* Editors can stop this key. Rebindable actions go through the palette. */
+  let page_action = (key: Key.t): option(Update.t) =>
+    switch (Key.chord(key)) {
+    | Some(([Shift], "F7")) => Some(Benchmark(Start))
+    | _ => None
+    };
+
   let handlers = (~inject: Update.t => Ui_effect.t(unit), model: Model.t) => {
     let handle_key_event = (key: Key.t): Effect.t(unit) => {
       let meta_down = key.meta == Down;
       let meta_effects =
         Bool.equal(model.globals.live.meta_down, meta_down)
           ? [] : [inject(Globals(SetMetaDown(meta_down)))];
-      /* Page-level keys only. Editor-specific keys are handled by
-       * each editor's own Key.listener and won't bubble here
-       * (they call Stop_propagation). */
-      let page_action =
-        switch (key) {
-        | {
-            key: D("F7"),
-            sys: Mac | PC,
-            shift: Down,
-            meta: Up,
-            ctrl: Up,
-            alt: Up,
-            _,
-          } =>
-          Some(Update.Benchmark(Start))
-        | {
-            key: D("Z" | "z"),
-            sys: Mac,
-            shift: Down,
-            meta: Down,
-            ctrl: Up,
-            alt: Up,
-            _,
-          }
-        | {
-            key: D("Z" | "z"),
-            sys: PC,
-            shift: Down,
-            meta: Up,
-            ctrl: Down,
-            alt: Up,
-            _,
-          } =>
-          Some(Update.Globals(Redo))
-        | {
-            key: D("Z" | "z"),
-            sys: Mac,
-            shift: Up,
-            meta: Down,
-            ctrl: Up,
-            alt: Up,
-            _,
-          }
-        | {
-            key: D("Z" | "z"),
-            sys: PC,
-            shift: Up,
-            meta: Up,
-            ctrl: Down,
-            alt: Up,
-            _,
-          } =>
-          Some(Update.Globals(Undo))
-        /* Cmd+P (Mac) / Ctrl+P (PC) toggles auto-probe mode.
-           Lost in the keyboard-handling refactor; re-added at the page
-           level since the toggle dispatches Globals(Set(AutoprobeMode)),
-           matching the deferral comment in ProbeProj.re. */
-        | {
-            key: D("P" | "p"),
-            sys: Mac,
-            shift: Up,
-            meta: Down,
-            ctrl: Up,
-            alt: Up,
-            _,
-          }
-        | {
-            key: D("P" | "p"),
-            sys: PC,
-            shift: Up,
-            meta: Up,
-            ctrl: Down,
-            alt: Up,
-            _,
-          } =>
-          Some(Update.Globals(Set(AutoprobeMode)))
-        | _ => None
-        };
       Effect.(
-        switch (page_action) {
+        switch (page_action(key)) {
         | None => meta_effects == [] ? Ignore : Many(meta_effects)
         | Some(action) =>
           Many(

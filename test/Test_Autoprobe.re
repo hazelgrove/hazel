@@ -677,6 +677,7 @@ let menu_view = (~inject_menu, cell: Web.CellEditor.Model.t) => {
   let { editor, statics, context_menu, _ }: Web.CodeWithStatics.Model.t =
     cell.editor;
   Web.ContextMenu.view(
+    ~key_label=Web.ShortcutAction.key_label(~overrides=[]),
     ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
     ~inject_menu,
     ~syntax=editor.syntax,

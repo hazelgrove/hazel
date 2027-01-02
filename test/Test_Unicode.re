@@ -688,7 +688,7 @@ let name_tests = [
 let key_action = (k: string): option(Action.t) =>
   Web.Keyboard.handle_key_event({
     key: Key.D(k),
-    code: "",
+    base_name: None,
     sys: Key.Mac,
     shift: Key.Up,
     meta: Key.Up,
@@ -709,6 +709,7 @@ let keyboard_tests = [
     () => {
       let inserts = k => check(option(string), k, Some(k), inserted(k));
       inserts("a");
+      inserts("A");
       inserts("+");
       inserts("\xc3\xa9"); /* é, two bytes */
       inserts("\xc2\xa2"); /* ¢ */

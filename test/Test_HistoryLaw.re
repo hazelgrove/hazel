@@ -102,6 +102,47 @@ let start = () => {
   };
 };
 
+/* A commit before a name is one edit, with the caret after the whole word. */
+let composed_word =
+  Alcotest.test_case(
+    "Undo and redo a composed word",
+    `Quick,
+    () => {
+      let observe = start();
+      run(
+        ~attempt=_ => (),
+        ~observe=
+          (before, key, clipboard, after) => {
+            observe(before, key, clipboard, after);
+            let expect = text =>
+              Alcotest.(check(string))(
+                show_key(key),
+                text,
+                Printer.of_zipper(
+                  ~holes="",
+                  ~concave_holes="",
+                  zipper(after),
+                ),
+              );
+            switch (key) {
+            | Edit(Insert("y")) => expect("日本語yx")
+            | Edit(Insert(_)) => expect("日本語x")
+            /* Only inserts add a text check to the history law. */
+            | _ => ()
+            };
+          },
+        [
+          Edit(Paste("x")),
+          Edit(Move(Start)),
+          Edit(Insert("日本語")),
+          Undo,
+          Redo,
+          Edit(Insert("y")),
+        ],
+      );
+    },
+  );
+
 let restores =
   Alcotest.test_case(
     "History around Tab, accept-all, a probe and a fold",
@@ -412,6 +453,7 @@ let probe_join_law =
 let tests = (
   "History Law",
   [
+    composed_word,
     restores,
     restored_offer,
     probe_cursor,

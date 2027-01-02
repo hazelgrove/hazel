@@ -10,9 +10,5 @@ let caret_base_path:
   (Util.Direction.t, option(Util.Direction.t)) => list(Util.SvgUtil.Path.cmd);
 let side_of: Haz3lcore.Zipper.t => Util.Direction.t;
 let view:
-  (
-    ~measured: Haz3lcore.Measured.t,
-    ~font_metrics: FontMetrics.t,
-    Haz3lcore.Zipper.t
-  ) =>
+  (~origin: Util.Point.t, ~font_metrics: FontMetrics.t, Haz3lcore.Zipper.t) =>
   Util.WebUtil.Node.t;

@@ -13,7 +13,7 @@ Below we'll learn how to add probes to see these results. As we go, new probe co
 
 A nightshade plant drinks 125 ml twice a day, plus a 50 ml weekly top-up. 
 
-1. Check on the below program's evaluation with a **probe**: put your caret on the `+` token and press **Cmd/Ctrl+E** (or right-click, *Add probe*). A sample value appears at the end of the line. Note what it shows: the complete subexpression `2 * 125` has evaluated, while the `*` next to the hole is stuck. Evaluation goes exactly as far as the holes allow.
+1. Check on the below program's evaluation with a **probe**: put your caret on the `+` token and press **Cmd/Ctrl+P** (or right-click, *Add probe*). A sample value appears at the end of the line. Note what it shows: the complete subexpression `2 * 125` has evaluated, while the `*` next to the hole is stuck. Evaluation goes exactly as far as the holes allow.
 
 2. Fill the hole with the number of days in a week. You don't have to select it; just type into it. Watch the probe; it should read **1800**.
 

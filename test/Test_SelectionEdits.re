@@ -282,6 +282,7 @@ let keeps_probe = ((n, left)) => {
          (Action.Cut, ""),
          (Destruct(Local(Left, ByChar)), ""),
          (Insert("3"), "3"),
+         (Insert("34"), "34"),
          (Paste("4"), "4"),
        ],
        ~f=((a, replacement)) => {
@@ -940,6 +941,47 @@ let tests = (
     sum_probe,
     paste_before_probe,
     paste_opens_probe,
+    Alcotest.test_case(
+      "A committed composition over a partial string keeps its probe and combining order",
+      `Quick,
+      () => {
+        let at = Test_EditSequence.at;
+        let z =
+          Test_Editing.perform(
+            AtOnce.zipper({|"hello"|}),
+            [
+              Select(All),
+              Probe(ToggleManual),
+              Select(PointToPoint((at(2), at(5)))),
+            ],
+          );
+        let id = Piece.id(List.hd_exn(Zipper.zip(z)));
+        List.iter(
+          [("日本語", {|"h日本語o"|}), ("(a)", {|"h(a)o"|})],
+          ~f=((word, expected)) => {
+            let after = Test_Editing.perform(z, [Insert(word)]);
+            Alcotest.(check(string))(word, expected, text(after));
+            Alcotest.(check(bool))(
+              word ++ " keeps probe",
+              true,
+              Zipper.has_manual(after, id)
+              && Id.equal(Piece.id(List.hd_exn(Zipper.zip(after))), id),
+            );
+          },
+        );
+        let mark_z =
+          Test_Editing.perform(
+            Test_Editing.parse_text("\"a\t\xcc\x81b\""),
+            [Select(PointToPoint((at(2), at(3))))],
+          );
+        let after_mark = Test_Editing.perform(mark_z, [Insert("日本語")]);
+        Alcotest.(check(string))(
+          "combining mark stays after committed word",
+          "\"a日本語\xcc\x81b\"",
+          text(after_mark),
+        );
+      },
+    ),
     Alcotest.test_case(
       "Typing a quote across the edge of a comment replaces the selection",
       `Quick,

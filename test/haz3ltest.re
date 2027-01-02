@@ -124,6 +124,7 @@ let suites =
     @ Test_QuiverDisplay.tests
     @ Test_TabDispatch.tests
     @ [Test_ArrowEscape.tests]
+    @ [Test_KeyChords.tests]
     @ [Test_SelectionEdits.tests]
     @ [Test_SelectionFocus.tests]
     @ Test_ImpliedHole.tests
@@ -201,6 +202,10 @@ let suites =
     ]
     @ [Test_TypeProjToggle.tests]
     @ Test_ShortcutConfiguration.tests
+    @ Test_Keyboard.tests
+    @ Test_ProbeKeys.tests
+    @ Test_PaletteHotkeys.tests
+    @ Test_UndoKeys.tests
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests
     @ Test_BrowserCheck.tests

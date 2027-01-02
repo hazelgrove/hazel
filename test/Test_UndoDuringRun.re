@@ -243,14 +243,46 @@ let tests = (
       with_page((page, ~run as _, ~finish) => {
         let bindings = () =>
           history(page).current.globals.settings.shortcut_overrides;
+        let cleared_program =
+          Language.IdTagged.FreshGrammar.Exp.(
+            tuple_entries(
+              List.map(ShortcutAction.populated_sections, ~f=s =>
+                labeled(
+                  ShortcutAction.section_label(s),
+                  tuple_entries(
+                    List.map(ShortcutAction.in_section(s), ~f=a =>
+                      labeled(
+                        ShortcutAction.label(a),
+                        Language.BuiltinsADT.Shortcut.exp_of_binding(Unbound),
+                      )
+                    ),
+                  ),
+                )
+              ),
+            )
+          )
+          |> Haz3lcore.ExpToSegment.exp_to_segment(
+               ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
+               ~settings=
+                 Haz3lcore.ExpToSegment.Settings.editable(~inline=true),
+             )
+          |> Haz3lcore.Printer.of_segment;
         act(page, Editors(ShowConfig(Shortcuts)));
         fire_timer(page);
         finish();
         let original = bindings();
+        let cleared = List.map(original, ~f=((name, _)) => (name, None));
         act(page, Test_SaveLeft.config_cell);
         check(bool, "built-in bindings", false, List.is_empty(original));
+        check(
+          bool,
+          "built-in slide binds some keys",
+          true,
+          List.exists(original, ~f=((_, key)) => Option.is_some(key)),
+        );
         act(page, Globals(ActiveEditor(Select(All))));
-        act(page, Globals(ActiveEditor(Paste("2"))));
+        act(page, Globals(ActiveEditor(Paste(cleared_program))));
+        let edited_text = text_of(history(page));
         refresh(page);
         complete(page);
         Queue.enqueue(page.scheduled, undo);
@@ -261,10 +293,10 @@ let tests = (
           Queue.dequeue_exn(page.scheduled),
         );
         check(
-          bool,
+          list(pair(string, option(string))),
           "the answer clears the bindings",
-          true,
-          List.is_empty(bindings()),
+          cleared,
+          bindings(),
         );
         check(bool, "save the new bindings", true, autosave^);
         settle(page);
@@ -276,8 +308,18 @@ let tests = (
         );
         check(int, "can redo the paste", 1, redo_len(history(page)));
         act(page, redo);
-        check(string, "redone program", "2", text_of(history(page)));
-        check(bool, "redone bindings", true, List.is_empty(bindings()));
+        check(
+          string,
+          "redone program",
+          edited_text,
+          text_of(history(page)),
+        );
+        check(
+          list(pair(string, option(string))),
+          "redone bindings",
+          cleared,
+          bindings(),
+        );
       })
     ),
     /* Leaving a configuration slide while it runs must abandon its request so

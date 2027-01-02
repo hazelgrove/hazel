@@ -13,7 +13,7 @@ let model_of = (z: Zipper.t): CodeEditable.Model.t =>
 
 let plain_key = (name: string): Util.Key.t => {
   key: D(name),
-  code: name,
+  base_name: None,
   sys: PC,
   shift: Up,
   meta: Up,
@@ -230,7 +230,7 @@ let tests = (
           | Action(_) => "Action"
           | Ignore => "Ignore"
           };
-        let expect = (label, z, copy, cut) =>
+        let expect = (~read_only=false, label, z, copy, cut) =>
           List.iter(
             ~f=
               sys =>
@@ -243,6 +243,7 @@ let tests = (
                         dispatch_name(expected),
                         dispatch_name(
                           CodeEditable.View.dispatch_key(
+                            ~read_only,
                             model_of(z),
                             clipboard_key(name, sys),
                           ),
@@ -258,10 +259,20 @@ let tests = (
               let z = zipper(program);
               expect(program, z, NothingSelected, NothingSelected);
               expect(
-                program ++ ", all selected",
-                Test_Editing.perform(z, [Select(All)]),
+                ~read_only=true,
+                program ++ ", read-only",
+                z,
+                NothingSelected,
+                Ignore,
+              );
+              let all = Test_Editing.perform(z, [Select(All)]);
+              expect(program ++ ", all selected", all, Copy, Cut);
+              expect(
+                ~read_only=true,
+                program ++ ", all selected read-only",
+                all,
                 Copy,
-                Cut,
+                Ignore,
               );
             },
           ["¦678", "6¦78", "678¦", "(1, ¦2)", "1 +¦ 2"],

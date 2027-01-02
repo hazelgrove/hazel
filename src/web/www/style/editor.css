@@ -490,6 +490,43 @@ svg.shard.selected.buffer-parsed > path {
   vector-effect: non-scaling-stroke;
 }
 
+/* One native input per writable editor. The browser draws the candidate
+   and positions its own suggestion UI. Keep taps on the code beneath it.
+   iOS zooms on focus below 16px and inherits the page's user-select. */
+.code-editor-input {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: text;
+  -webkit-user-select: text;
+  font-family: var(--code-font);
+  font-size: max(16px, var(--base-font-size));
+  line-height: var(--line-height);
+  color: var(--token-any);
+  background: var(--cell-bkg);
+  opacity: 0;
+}
+
+.code-editor-input[data-composing] {
+  opacity: 1;
+  z-index: calc(var(--caret-z) + 1);
+  min-width: 12ch;
+}
+
+/* Browsers with intrinsic field sizing can show the whole candidate and
+   cover only as much underlying code as it occupies. */
+@supports (field-sizing: content) {
+  .code-editor-input[data-composing] {
+    field-sizing: content;
+    width: auto !important; /* override the inline caret width */
+    min-width: 1ch;
+  }
+}
+
 /* CARET DECO */
 
 #caret {
@@ -498,7 +535,8 @@ svg.shard.selected.buffer-parsed > path {
   visibility: hidden;
 }
 
-.code-editor:focus > * > * > #caret {
+.code-editor:focus > * > * > #caret,
+.code-container:has(> .code-editor-input:focus) > .code-deco > #caret {
   visibility: visible;
 }
 

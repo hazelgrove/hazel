@@ -38,7 +38,13 @@ module Selection: {
   let focus_indicated_probe: Model.t => option(Update.t);
   let focus_probe_on_row: Model.t => option(Update.t);
   let handle_key_event:
-    (~selection: unit, Model.t, Util.Key.t) => option(Update.t);
+    (
+      ~overrides: list((string, option(string)))=?,
+      ~selection: unit,
+      Model.t,
+      Util.Key.t
+    ) =>
+    option(Update.t);
   let jump_to_tile: (Util.Id.t, Model.t) => option(Update.t);
 };
 /* Always exactly one node, so the siblings after it keep their positions. */
@@ -129,16 +135,6 @@ module View: {
       Js_of_ocaml.Js.opt(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)) =>
       unit;
   };
-  let deco:
-    (
-      ~expand_selection: bool=?,
-      ~syntax: Haz3lcore.CachedSyntax.t,
-      ~info_map: Language.Statics.Map.t,
-      ~globals: Globals.t,
-      ~on_apply: option(Util.Id.t => Ui_effect.t(unit))=?,
-      Haz3lcore.Zipper.t
-    ) =>
-    list(Util.WebUtil.Node.t);
   type key_dispatch =
     | Escape(Util.Direction.t)
     | Copy
@@ -148,7 +144,14 @@ module View: {
     | /** Copy or cut with nothing selected: the key ends here. */
       NothingSelected
     | Ignore;
-  let dispatch_key: (Model.t, Util.Key.t) => key_dispatch;
+  let dispatch_key:
+    (
+      ~overrides: list((string, option(string)))=?,
+      ~read_only: bool=?,
+      Model.t,
+      Util.Key.t
+    ) =>
+    key_dispatch;
   let view:
     (
       ~globals: Globals.t,
@@ -158,7 +161,7 @@ module View: {
       ~lines: bool,
       ~gutter: bool=?,
       ~cull: bool=?,
-      ~read_only: bool=?,
+      ~accept_action: Update.t => bool=?,
       ~dynamics: Language.Dynamics.Map.t,
       ~incr_eval: Language.EvaluatorState.incr_eval=?,
       ~pending_eval_ids: Language.EvalWorklist.t=?,

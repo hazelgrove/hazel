@@ -387,11 +387,12 @@ module Update = {
         switch (config_type) {
         | ColorScheme => apply_color_theme(model, result)
         | Shortcuts =>
-          apply_settings(
-            SetShortcutOverrides(
-              ShortcutConfiguration.overrides_of_value(result),
-            ),
-          )
+          /* An interim () has no rows. Clearing every key still gives one
+             Unbound row per action, so it is a real update. */
+          switch (ShortcutConfiguration.overrides_of_value(result)) {
+          | [] => ()
+          | rows => apply_settings(SetShortcutOverrides(rows))
+          }
         }
       | _ => ()
       };
@@ -542,13 +543,30 @@ module View = {
     | MakeActive(Selection.t);
   let view =
       (
-        ~globals,
+        ~globals: Globals.t,
         ~signal: event => 'a,
         ~inject: Update.t => 'a,
         ~selected: option(Selection.t),
         model: Model.t,
       ) => {
-    [
+    let warnings =
+      switch (Model.get_current_config_type(model)) {
+      | ColorScheme => []
+      | Shortcuts =>
+        Virtual_dom.Vdom.(
+          ShortcutAction.conflicts(
+            ~overrides=globals.settings.shortcut_overrides,
+          )
+          |> List.map(~f=message =>
+               Node.div(
+                 ~attrs=[Attr.create("role", "alert")],
+                 [Node.text(message)],
+               )
+             )
+        )
+      };
+    warnings
+    @ [
       CellEditor.View.view(
         ~globals,
         ~signal=

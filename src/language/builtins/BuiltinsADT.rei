@@ -77,16 +77,12 @@ module Shortcut: {
   let chord_typ: Typ.t;
   let typ: Typ.t;
   [@deriving (show({ with_path: false }), sexp, yojson, eq)]
-  type key_mod =
-    | Meta
-    | Ctrl
-    | Shift
-    | Alt;
+  type key_mod = Util.Key.modifier = | Meta | Meta2 | Ctrl | Shift | Alt;
   [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type binding =
     | Unbound
     | Bound(list(key_mod), string);
-  let all_key_mods: list(key_mod);
+  let ordered_mods: list(key_mod) => list(key_mod);
   let name_of_key_mod: key_mod => string;
   let ctr: string => Exp.t;
   let exp_of_key_mod: key_mod => Exp.t;
@@ -96,6 +92,9 @@ module Shortcut: {
   let string_of_key_mod: key_mod => string;
   let string_of_chord: (list(key_mod), string) => string;
   let string_of_binding: binding => option(string);
+  let symbol: string => string;
+  let equal_chord: (string, string) => bool;
+  let label_of_chord: string => string;
 };
 module Color: {
   let self: Typ.t;

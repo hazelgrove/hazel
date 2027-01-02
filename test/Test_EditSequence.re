@@ -371,7 +371,57 @@ let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
   after;
 };
 
-let run = (~evaluate=?, ~observe, ~attempt, keys) => {
+let with_zipper = (z: Zipper.t): History.Model.t => {
+  let m = Test_Undo.mk_model();
+  let editors =
+    switch (m.current.editors) {
+    | Scratch(sm) =>
+      let scratchpads =
+        List.mapi(sm.scratchpads, ~f=(i, sp: ScratchMode.Scratchpad.t) =>
+          i == sm.current
+            ? ScratchMode.Scratchpad.mk_code(
+                ~name=sp.name,
+                ~editor=CellEditor.Model.mk(Editor.Model.mk(z, ~root=Exp)),
+                (),
+              )
+            : sp
+        );
+      Editors.Model.Scratch({
+        ...sm,
+        scratchpads,
+      });
+    | Documentation(_)
+    | Exercises(_)
+    | Config(_)
+    | Tutorial(_) => failwith("with_zipper: expected scratch mode")
+    };
+  CodeWithStatics.StaticsDebounce.force_on_next := true;
+  History.Update.calculate(
+    ~schedule_action=_ => (),
+    ~is_edited=true,
+    ~dynamics=false,
+    {
+      ...m,
+      current: {
+        ...m.current,
+        editors,
+      },
+    },
+  );
+};
+
+/* Wrap a selection explicitly to construct loose outer delimiters for
+   older regression scenarios, since typing or committing now splits cleanly. */
+let wrap_selection = (delim: string, setup: list(key)): History.Model.t => {
+  let m = List.fold(setup, ~init=Test_Undo.mk_model(), ~f=step(ref("")));
+  let was = zipper(m);
+  Insert.try_wrap_selection(delim, was, ~root=Exp)
+  |> Option.value_exn
+  |> Settle.go(~was, ~d=Left, ~root=Exp)
+  |> with_zipper;
+};
+
+let run = (~start=?, ~evaluate=?, ~observe, ~attempt, keys) => {
   let cache = Parser.segment_cache^;
   let force = CodeWithStatics.StaticsDebounce.force_on_next^;
   Exn.protect(
@@ -391,7 +441,7 @@ let run = (~evaluate=?, ~observe, ~attempt, keys) => {
           observe(before, key, text, after);
           after;
         };
-        let start = Test_Undo.mk_model();
+        let start = Option.value_or_thunk(start, ~default=Test_Undo.mk_model);
         let init = Option.is_some(evaluate) ? elaborating(start) : start;
         ignore(List.fold(keys, ~init, ~f=edit));
       },
@@ -619,6 +669,24 @@ let pastes = (~selection) => {
   ]);
 };
 
+/* A word committed by an input method arrives in one action. */
+let composed_words =
+  Test_Unicode.corpus
+  |> List.map(~f=snd)
+  |> List.filter(~f=s =>
+       Token.length(s) > 1 && Token.is_potential_operand(s)
+     );
+
+/* After undoing a replacement, the next key should replace the same range.
+   Take it from the word so it stays in the text-field generator's alphabet. */
+let replace_then_undo = word => [
+  Edit(Move(Start)),
+  shift(Local(Right, ByChar)),
+  Edit(Insert(word)),
+  Undo,
+  Edit(Insert(List.hd_exn(Token.to_list(word)))),
+];
+
 let moves: list(Action.move) = [
   Start,
   End,
@@ -678,6 +746,8 @@ let block = (~slides, s) => {
   let wrap = oneof_list(["(", "[", "{", "\"", "#"]);
   oneof_weighted([
     (9, oneof_list(fragments) >|= type_keys),
+    (1, oneof_list(composed_words) >|= (s => [Edit(Insert(s))])),
+    (2, oneof_list(composed_words) >|= replace_then_undo),
     (
       5,
       one([
@@ -1213,8 +1283,14 @@ let split_comment =
     "delete a lone # after wrapping part of a comment",
     `Quick,
     () => {
-      let play = (start, a, b, fragment, edge, delete, expected) =>
+      let play = (start, a, b, edge, delete, expected) => {
+        let start =
+          wrap_selection(
+            "#",
+            start @ [click(at(a)), shift(Point(at(b), Some(ByChar)))],
+          );
         run(
+          ~start,
           ~attempt=_ => (),
           ~observe=
             (_, key, _, m) =>
@@ -1227,27 +1303,18 @@ let split_comment =
                 )
               | _ => ()
               },
-          start
-          @ [
-            click(at(a)),
-            shift(Point(at(b), Some(ByChar))),
-            /* Insert the whole fragment to leave the outer hashes loose.
-               Typing just # now reads two closed comments. */
-            Edit(Insert(fragment)),
-            Edit(Move(Line(edge))),
-            delete,
-          ],
+          [Edit(Move(Line(edge))), delete],
         );
+      };
       play(
         [Edit(Paste("#f((!  ) f((! )#"))],
         12,
         7,
-        "#) f((#",
         Left,
         Edit(Destruct(Local(Right, ByChar))),
         "f((!  #) f((#! )#",
       );
-      play(type_keys("#abc#"), 2, 3, "#b#", Right, backspace, "#a#b#c");
+      play(type_keys("#abc#"), 2, 3, Right, backspace, "#a#b#c");
     },
   );
 
@@ -1370,8 +1437,14 @@ let recut_caret =
     () => {
       let select = (a, b) => Edit(Select(PointToPoint((at(a), at(b)))));
       let caret = Alcotest.testable(Zipper.pp_caret, Zipper.equal_caret);
-      let play = (q, a, b, expected) =>
+      let play = (q, a, b, expected) => {
+        let start =
+          wrap_selection(
+            q,
+            [Edit(Paste(q ++ "else,=>=]")), select(9, 7)],
+          );
         run(
+          ~start,
           ~attempt=_ => (),
           ~observe=
             (_, key, _, m) => {
@@ -1392,16 +1465,9 @@ let recut_caret =
               | _ => ()
               };
             },
-          [
-            Edit(Paste(q ++ "else,=>=]")),
-            select(9, 7),
-            /* Keep the unfinished halves on either side of the fragment. */
-            Edit(Insert(q ++ ">=" ++ q)),
-            select(a, b),
-            backspace,
-            Edit(Destruct(Line(Left))),
-          ],
+          [select(a, b), backspace, Edit(Destruct(Line(Left)))],
         );
+      };
       List.iter(
         quotes,
         ~f=q => {

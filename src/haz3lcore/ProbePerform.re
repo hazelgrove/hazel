@@ -446,7 +446,7 @@ let is_definition_form = (id: Id.t, info_map: Statics.Map.t): bool =>
 /* Unified probe toggle: on definitions and tests, adds/removes multi
    probes; on other terms, adds/removes manual probes. This merges the
    previously separate ToggleManual/ToggleMulti actions into a single
-   context-sensitive action behind one keyboard shortcut (Cmd+E). */
+   context-sensitive action behind one keyboard shortcut (ShortcutAction.Probe). */
 let toggle_probe =
     (~syntax: CachedSyntax.t, id: Id.t, ~info_map: Statics.Map.t, z: Zipper.t)
     : Zipper.t =>
@@ -796,11 +796,15 @@ let go =
     )
     : Zipper.t =>
   switch (a) {
+  | ToggleFocused(id) =>
+    FocusEffect.schedule_editor();
+    has_probe(id, z) ? toggle_probe(~syntax, id, ~info_map, z) : z;
   | ToggleManual =>
+    FocusEffect.schedule_editor();
     switch (toggle_target(~syntax, z)) {
     | Some((id, z)) => toggle_probe(~syntax, id, ~info_map, z)
     | None => z
-    }
+    };
   | ToggleAuto =>
     switch (Indicated.index(z)) {
     | Some(id) => toggle_multi(~syntax, id, info_map, z)

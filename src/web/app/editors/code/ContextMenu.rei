@@ -27,7 +27,7 @@ module WithContext: {
       ~dispatch_menu: Model.action => Ui_effect.t(unit),
       ~dispatch_action: command => Ui_effect.t(unit),
       Util.Menu.t,
-      string
+      Util.Key.t
     ) =>
     option(Ui_effect.t(unit));
 };
@@ -36,6 +36,7 @@ module WithContext: {
 let element_id: string;
 let view:
   (
+    ~key_label: ShortcutAction.t => option(string),
     ~inject: command => Ui_effect.t(unit),
     ~inject_menu: Model.action => Ui_effect.t(unit),
     ~syntax: Haz3lcore.CachedSyntax.t,

@@ -4855,7 +4855,7 @@ type Rank =
 type Card = (Suit, Rank) in
 type Hand = [Card] in
 
-# Use Alt/Option-L to individual toggle card display #
+# Use Alt-L (Control-L on a Mac) to toggle the display of one card #
 let _card = ^^card((Spades,Jack)) in
 
 # Hands (list of cards) can also be displayed as cards #
@@ -5721,7 +5721,7 @@ test g@<Int>@<String>("s") == "s" end; # the inner a wins #
 let chips = 10 + 10 in
 
 # To probe the below expression, put your caret to #
-# left of the `(` and either press ctrl/cmd-E or #
+# left of the `(` and either press ctrl/cmd-P or #
 # context-click and select `Add probe` from the menu. #
 let mult = (1 + 2 * 3) in
 # The expression should be underlined in green, #
@@ -5923,7 +5923,8 @@ inventory
 
 # A. A fold projector collapse a term, replacing     #
 #    it with `...` until it is expanded again.       #
-#    Terms can be projected using alt/option-f.      #
+#    Terms can be projected using alt-f              #
+#    (control-f on a Mac).                           #
 #    Clicking a fold toggles a hover term display.   #
 
 let fold = ^^fold((
@@ -5937,7 +5938,8 @@ let fold = ^^fold((
 )) in
 
 # B. Projectors applying to specific data literals.  #
-#    These can be applied using alt/option-l.        #
+#    These can be applied using alt-l                #
+#    (control-l on a Mac).                           #
 #    Three base types literals use inline views:     #
 
 let guard : Bool = ^^check(true) in

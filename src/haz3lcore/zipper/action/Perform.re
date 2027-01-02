@@ -337,11 +337,15 @@ let reindent_zipper = (z: Zipper.t): Zipper.t => {
 let multiline_string = (text, z) =>
   String.contains(text, '\n') && Zipper.within_string_or_label(z);
 
-/* Only a literal paste can leave the selected text in the token. It must use
-   the two surviving fragments before the ordinary paste paths run. */
+/* Replacing part of a literal leaves the original token under the caret so
+   the two surviving fragments stay apart until the replacement is read. */
+type literal_edit =
+  | Pasted
+  | Composed;
+
 type resolved =
   | Ordinary(Action.t, Zipper.t)
-  | LiteralPaste(string, Zipper.t, (string, string));
+  | LiteralEdit(literal_edit, string, Zipper.t, (string, string));
 
 /* The action that `a` stands for where the caret is, and what it acts on */
 let resolve =
@@ -384,8 +388,21 @@ let resolve =
           )
         : (z, None);
     switch (parts) {
-    | Some(parts) => LiteralPaste(clipboard, z, parts)
+    | Some(parts) => LiteralEdit(Pasted, clipboard, z, parts)
     | None => Ordinary(Paste(clipboard), z)
+    };
+  /* An input method commits a run of graphemes as one Insert. Replace any
+     selection first so a leading bracket or quote does not wrap it, and keep
+     a partial literal's fragments apart. */
+  | Insert(text) when Token.length(text) > 1 =>
+    let text = StringUtil.unix_linebreaks(text);
+    let (z, parts) =
+      !Selection.is_empty(z.selection) && !multiline_string(text, z)
+        ? Zipper.normalize_and_destroy_selection(z, ~replacement=text, ~root)
+        : (z, None);
+    switch (parts) {
+    | Some(parts) => LiteralEdit(Composed, text, z, parts)
+    | None => Ordinary(Insert(text), z)
     };
   | Reparse
   | Buffer(_)
@@ -805,6 +822,11 @@ let act =
       | None => destruct(d)
       };
     };
+  /* An input method commits a run of graphemes as one typed edit.
+     Insert.go alone positions the caret for just the first grapheme. */
+  | Insert(text) when Token.length(text) > 1 =>
+    paste_text(normalize_paste(z, text), z, None, ~root)
+    |> return(Cant_insert)
   | Insert(char) =>
     Insert.go(~split_literal, char, z, ~root) |> return(Cant_insert)
   | ApplyCompletion(Next) =>
@@ -1107,19 +1129,19 @@ let go =
         },
       )
     )
-  | LiteralPaste(clipboard, z, parts) =>
-    run(Paste(clipboard), z, () =>
+  | LiteralEdit(kind, text, z, parts) =>
+    let (a, error) =
+      switch (kind) {
+      | Pasted => (Action.Paste(text), Action.Failure.CantPaste)
+      | Composed => (Action.Insert(text), Action.Failure.Cant_insert)
+      };
+    run(a, z, () =>
       (
-        multiline_string(clipboard, z)
-          ? text_in_string(
-              ~elaborated=statics.elaborated,
-              ~parts,
-              z,
-              clipboard,
-            )
-          : paste_text(normalize_paste(z, clipboard), z, Some(parts), ~root)
+        multiline_string(text, z)
+          ? text_in_string(~elaborated=statics.elaborated, ~parts, z, text)
+          : paste_text(normalize_paste(z, text), z, Some(parts), ~root)
       )
-      |> return(CantPaste)
-    )
+      |> return(error)
+    );
   };
 };
