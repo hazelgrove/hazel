@@ -77,6 +77,12 @@ let same_stop = (a: entry, b: entry) =>
   && Relatives.tokens_before(a.relatives)
   == Relatives.tokens_before(b.relatives);
 
+let same_mode = (a: Page.Model.t, b: Page.Model.t): bool =>
+  Poly.equal(
+    Editors.Model.mode_of(a.editors),
+    Editors.Model.mode_of(b.editors),
+  );
+
 let record = (~from, page, history) =>
   switch (here(from), here(page)) {
   | (Some(origin), Some(target)) when !same_stop(origin, target) => {
@@ -86,6 +92,22 @@ let record = (~from, page, history) =>
   | (Some(_), Some(_))
   | (Some(_), None)
   | (None, Some(_) | None) => history
+  };
+
+/* One rule for updating jump history across every page transition (edits,
+   jumps, slide switches, mode changes, Undo, and Redo):
+   - Changing modes unloads the open editors, so both lists are emptied.
+   - Staying in the same mode records the departure (clearing Forward) iff
+     [jump] is true and the slide, cell, or caret actually changed;
+     otherwise both lists stay unchanged. */
+let after_transition =
+    (~from: Page.Model.t, ~jump: bool, page: Page.Model.t, history: t): t =>
+  if (!same_mode(from, page)) {
+    empty;
+  } else if (jump) {
+    record(~from, page, history);
+  } else {
+    history;
   };
 
 /* Resolve against the live cell before switching. A removed cell must not

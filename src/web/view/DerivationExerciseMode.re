@@ -385,6 +385,15 @@ module Update = {
                   model.editors,
                   new_editor.editor,
                 ),
+              cells:
+                DerivationExercise.put_stitched(
+                  pos,
+                  model.cells,
+                  {
+                    ...cell,
+                    editor: new_editor,
+                  },
+                ),
             };
           | None => Updated.return_quiet(model)
           }

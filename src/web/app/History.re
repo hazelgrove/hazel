@@ -50,12 +50,6 @@ module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
 
-  let same_mode = (a: Page.Model.t, b: Page.Model.t): bool =>
-    Poly.equal(
-      Editors.Model.mode_of(a.editors),
-      Editors.Model.mode_of(b.editors),
-    );
-
   let travel =
       (~import_log, ~get_log_and, ~schedule_action, direction, model: Model.t) =>
     switch (JumpHistory.travel(direction, model.current, model.jumps)) {
@@ -125,7 +119,12 @@ module Update = {
         ...destination,
       ];
       let jumps =
-        same_mode(model.current, current) ? model.jumps : JumpHistory.empty;
+        JumpHistory.after_transition(
+          ~from=model.current,
+          ~jump=false,
+          current,
+          model.jumps,
+        );
       {
         ...x,
         model:
@@ -182,14 +181,12 @@ module Update = {
          a rejected import, which returns a quiet update. */
       | _ =>
         let jumps =
-          if (!same_mode(model.current, current)) {
-            /* Switching modes unloads the entire set of editors. */
-            JumpHistory.empty;
-          } else if (updated.jump) {
-            JumpHistory.record(~from=model.current, current, model.jumps);
-          } else {
-            model.jumps;
-          };
+          JumpHistory.after_transition(
+            ~from=model.current,
+            ~jump=updated.jump,
+            current,
+            model.jumps,
+          );
         if (updated.historic) {
           let new_stack = [
             {

@@ -164,23 +164,107 @@ let follows_edit = (initial, prefix) => {
   );
 };
 
+type between_edit =
+  | Paste_prefix
+  | Append_char
+  | Local_move
+  | Undo_redo
+  | Disabled_buffer;
+
+let show_between_edit =
+  fun
+  | Paste_prefix => "paste_prefix"
+  | Append_char => "append_char"
+  | Local_move => "local_move"
+  | Undo_redo => "undo_redo"
+  | Disabled_buffer => "disabled_buffer";
+
+let apply_between_edit = (prefix: string, kind: between_edit, m: History.Model.t) =>
+  switch (kind) {
+  | Paste_prefix => go(m, [edit(Move(Start)), edit(Paste(prefix))])
+  | Append_char => go(m, [edit(Move(End)), Test_Undo.insert(" ")])
+  | Local_move => apply(m, edit(Move(Local(Right, ByChar))))
+  | Undo_redo =>
+    let edited = go(m, [edit(Move(End)), Test_Undo.insert(" ")]);
+    go(edited, [Test_Undo.undo, Test_Undo.redo]);
+  | Disabled_buffer =>
+    let buffered = apply(m, edit(Buffer(Set(LLM("999")))));
+    buffered.current.globals.settings.core.assist
+      ? apply(buffered, Globals(Set(Assist))) : buffered;
+  };
+
+/* After jumps with random edits between them, walking Back all the way and
+   then Forward all the way preserves the program at every step and ends at
+   the exact caret where Back began. */
+let round_trip_through_edits = (initial, prefix, steps) => {
+  let final =
+    List.fold(
+      steps,
+      ~init=initial,
+      ~f=(m, (target, between)) =>
+        apply_between_edit(prefix, between, jump(m, target)),
+    );
+  let rec walk_back = (count, m) => {
+    let next = back_preserves_program(m);
+    phys_equal(next, m) ? (count, m) : walk_back(count + 1, next);
+  };
+  let rec walk_forward = (count, m) => {
+    let next = apply(m, forward);
+    check(
+      bool,
+      "Forward preserves the program and all piece ids",
+      true,
+      Sexp.equal(
+        Segment.sexp_of_t(program(m)),
+        Segment.sexp_of_t(program(next)),
+      ),
+    );
+    phys_equal(next, m) ? (count, m) : walk_forward(count + 1, next);
+  };
+  let (back_steps, earliest) = walk_back(0, final);
+  let (forward_steps, ended) = walk_forward(0, earliest);
+  check(
+    int,
+    "Forward retraces the same number of stops as Back",
+    back_steps,
+    forward_steps,
+  );
+  same_place(
+    "Back then Forward through edits ends where Back began",
+    final,
+    ended,
+  );
+};
+
+let between_gen =
+  QCheck.Gen.oneof_list([
+    Paste_prefix,
+    Append_char,
+    Local_move,
+    Undo_redo,
+    Disabled_buffer,
+  ]);
+
 let draw = (~prefix, body) => {
   QCheck.Gen.(
     map3(
-      (body, targets, prefix) =>
-        ("let number = 42 in (" ++ body ++ ")", targets, prefix),
+      (body, steps, prefix) =>
+        ("let number = 42 in (" ++ body ++ ")", steps, prefix),
       body,
-      list_size(int_range(1, 5), nat_small),
+      list_size(int_range(1, 5), pair(nat_small, between_gen)),
       prefix,
     )
   );
 };
 
-let describe = ((source, targets, prefix)) =>
+let describe = ((source, steps, prefix)) =>
   Printf.sprintf(
-    "%S, jump indices %s, prefix %S",
+    "%S, steps %s, prefix %S",
     source,
-    QCheck.Print.list(QCheck.Print.int, targets),
+    QCheck.Print.list(
+      QCheck.Print.pair(QCheck.Print.int, show_between_edit),
+      steps,
+    ),
     prefix,
   );
 
@@ -221,10 +305,12 @@ let initial = source =>
     edit(Test_Editing.move_point(~col=6, ())),
   );
 
-let law = ((source, targets, prefix)) => {
+let law = ((source, steps, prefix)) => {
   let initial = initial(source);
+  let targets = List.map(steps, ~f=fst);
   round_trip(initial, targets);
   follows_edit(initial, prefix);
+  round_trip_through_edits(initial, prefix, steps);
   true;
 };
 
@@ -958,6 +1044,123 @@ let tutorial_and_documentation =
     );
   });
 
+let readonly_prelude_f12_records_jump = () => {
+  let prelude_code = "let x = 1 in x¦";
+  let check_mode = (name, editors, selection) => {
+    let m = Test_Undo.mk_model();
+    let base =
+      {
+        ...m,
+        current: {
+          ...m.current,
+          globals: {
+            ...m.current.globals,
+            settings: {
+              ...m.current.globals.settings,
+              instructor_mode: false,
+            },
+          },
+          editors,
+          selection,
+        },
+      }
+      |> (
+        m => {
+          ...m,
+          current:
+            Page.Update.calculate(
+              ~schedule_action=_ => (),
+              ~is_edited=true,
+              ~dynamics=false,
+              m.current,
+            ),
+        }
+      );
+    /* Seed an existing Forward entry by jumping once and pressing Back. */
+    let seed_jump = apply(base, definition);
+    check(
+      string,
+      name ++ ": F12 in read-only prelude reaches binder",
+      "let ¦x = 1 in x",
+      Test_Editing.printer(selected(seed_jump)),
+    );
+    let back_to_use = apply(seed_jump, back);
+    same_place(
+      name ++ ": Back returns to use in read-only prelude",
+      base,
+      back_to_use,
+    );
+    check(
+      bool,
+      name ++ ": Forward is populated after Back",
+      false,
+      phys_equal(back_to_use, apply(back_to_use, forward)),
+    );
+    /* A fresh F12 jump records a new stop and clears Forward. */
+    let jumped_again = apply(back_to_use, definition);
+    check(
+      bool,
+      name ++ ": fresh F12 clears Forward",
+      true,
+      phys_equal(jumped_again, apply(jumped_again, forward)),
+    );
+    same_place(
+      name ++ ": Back returns after fresh F12",
+      back_to_use,
+      apply(jumped_again, back),
+    );
+  };
+  let drv_spec = {
+    ...DerivationExercise.blank_spec(~title="drv", ~module_name="Drv"),
+    prelude: Test_Editing.mk_zipper(prelude_code),
+  };
+  let base_settings = Test_Undo.mk_model().current.globals.settings;
+  let drv_ex =
+    DerivationExerciseMode.Model.of_spec(
+      ~settings=base_settings.core,
+      ~instructor_mode=false,
+      drv_spec,
+    );
+  check_mode(
+    "DerivationExercise",
+    Exercises({
+      current: 0,
+      exercises: [Derivation(drv_ex)],
+    }),
+    Exercises(Derivation(InCell(Prelude, MainEditor))),
+  );
+  let code_spec = {
+    ...
+      CodeExercise.blank_spec(
+        ~title="code",
+        ~module_name="Code",
+        ~point_distribution={
+          test_validation: 10,
+          mutation_testing: 40,
+          impl_grading: 50,
+        },
+        ~required_tests=0,
+        ~provided_tests=0,
+        ~num_wrong_impls=0,
+      ),
+    prelude: Test_Editing.mk_zipper(prelude_code),
+  };
+  let code_ex =
+    CodeExerciseMode.Model.of_spec(
+      ~settings=base_settings,
+      ~instructor_mode=false,
+      code_spec,
+    );
+  check_mode(
+    "CodeExercise",
+    Exercises({
+      current: 0,
+      exercises: [Code(code_ex)],
+    }),
+    Exercises(Code(Cell(Prelude, MainEditor))),
+  );
+};
+
 let tests = (
   "Jump history",
   [
@@ -995,6 +1198,11 @@ let tests = (
     test_case("configuration menu", `Quick, configuration),
     test_case("Back from a call frame", `Quick, step_into),
     test_case("skip a deleted premise", `Quick, deleted_cell),
+    test_case(
+      "read-only prelude F12 records jump and clears Forward",
+      `Quick,
+      readonly_prelude_f12_records_jump,
+    ),
     test_case("failed F12", `Quick, () => missed(definition)),
     test_case("no problems", `Quick, () => missed(problem(Right))),
     test_case("missing call frame", `Quick, () =>

@@ -100,9 +100,11 @@ from mouse position — do not scroll.** Everything else does:
 
   Following a definition, problem, context, probe or test link, stepping
   into a call, switching slides or opening a new scratchpad counts as a
-  jump when the slide, cell or caret changes. A new jump clears Forward. A failed lookup
-  or another visit to the current problem leaves both lists alone, as do
-  ordinary moves, typing, scrolling, Undo and Redo.
+  jump when the slide, cell or caret changes. A new jump clears Forward.
+  A failed lookup, another visit to the current problem, ordinary moves,
+  typing, scrolling, and same-mode Undo or Redo leave both lists alone.
+  Leaving the open mode—directly or through Undo or Redo—empties both
+  lists (`JumpHistory.after_transition`).
   Returning clears the selection and reveals the caret in its cell. Hazel
   follows the piece through edits, tries its nearest surviving neighbour
   if deleted, and skips missing cells and slides. The last 50 stops belong
