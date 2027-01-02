@@ -42,6 +42,7 @@ let rec distinct = keys =>
       || (
         switch (k, l) {
         | (Shard(i), Shard(j)) => i != j
+        /* Only distinct shards of one tile can share a visible ID. */
         | _ => false
         }
       )
