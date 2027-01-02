@@ -3230,7 +3230,7 @@ let law = (~tries=?, ~excused=?, name, ~count, ~enough, ~print, gen, verdict) =>
   );
 };
 
-    /* The programs that showed the laws to be broken; each has to say something */
+/* The programs that showed the laws to be broken; each has to say something */
 let holds = (name, verdict) =>
   test_case(name, `Quick, () =>
     switch (verdict()) {
