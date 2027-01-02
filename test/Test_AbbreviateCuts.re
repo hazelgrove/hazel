@@ -425,13 +425,14 @@ let prints_inline_as_in_full = (value: Exp.t): bool => {
 /* Use the editor's rule for split tiles and folds, including hidden pieces. */
 let distinct_ids = seg => {
   let distinct = ref(true);
-  Test_EditSequence.iter_duplicate_ids(seg, ~f=(_, _) => distinct := false);
+  EditSequence.iter_duplicate_ids(seg, ~f=(_, _) => distinct := false);
   distinct^;
 };
 
-/* Printing leaves distinct pieces alone and separates repeated ones. */
+/* Printed pieces can be reassembled, and valid IDs survive unchanged. */
 let separates_repeated_pieces = (seg: Segment.t): bool => {
   let printed = ExpToSegment.uniquify_repeated_pieces(seg);
+  ignore(Segment.reassemble(printed));
   distinct_ids(printed)
   && List.length(printed) == List.length(seg)
   && (!distinct_ids(seg) || Poly.equal(printed, seg));
@@ -545,12 +546,12 @@ let gen_text =
     )
   );
 
-/* Mix split cases with repeated copies of a hole and a folded function. */
+/* Give shards of cases and lists the same pool of IDs, alongside repeated holes and folds. */
 let gen_pieces = {
   let ids = List.init(3, ~f=_ => Util.Id.mk());
-  let whole =
+  let whole = text =>
     lazy(
-      exp_to_seg(parse("case 1 end"))
+      exp_to_seg(parse(text))
       |> List.find_map_exn(
            ~f=
              fun
@@ -560,7 +561,8 @@ let gen_pieces = {
              | Projector(_) => None,
          )
     );
-  let tile = (id, shards): Piece.t => {
+  let forms = [whole("case 1 end"), whole("[1]")];
+  let tile = (whole, id, shards): Piece.t => {
     let whole = Lazy.force(whole);
     Tile({
       ...whole,
@@ -576,7 +578,12 @@ let gen_pieces = {
       oneof_weighted([
         (
           6,
-          map2(tile, int_range(0, 2), oneof_list([[0], [1], [0, 1]])),
+          map3(
+            tile,
+            oneof_list(forms),
+            int_range(0, 2),
+            oneof_list([[0], [1], [0, 1]]),
+          ),
         ),
         (2, map(_ => Lazy.force(fold), return())),
         (1, return(hole)),
@@ -877,7 +884,7 @@ let laws =
   @ QuickAndSlow.law(
       ~quick=100,
       ~count=1000,
-      "printed pieces have distinct ids, including inside folds",
+      "printed pieces reassemble and have distinct ids, including inside folds",
       QCheck.make(~print=Segment.show, gen_pieces),
       separates_repeated_pieces,
     );
