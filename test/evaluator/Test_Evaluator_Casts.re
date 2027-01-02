@@ -249,10 +249,23 @@ let stands_alone = (defs: list(def), v: value): bool =>
            let ty = Use(i, List.init(arity, ~f=_ => Hole));
            switch (unroll(defs, ty)) {
            | Sum(entries)
-           | Open(entries)
-               when List.Assoc.mem(entries, c, ~equal=String.equal) =>
-             fits(~defs, v, ty)
-           | _ => true
+           | Open(entries) =>
+             !List.Assoc.mem(entries, c, ~equal=String.equal)
+             || fits(~defs, v, ty)
+           | Int
+           | Bool
+           | Hole
+           | Held
+           | Param(_)
+           | List(_)
+           | Arrow(_)
+           | Tuple(_)
+           | Use(_)
+           | Written(_)
+           | Get(_)
+           | Dropped(_)
+           | Poly(_)
+           | Bound(_) => true
            };
          },
        )
