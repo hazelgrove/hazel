@@ -9,6 +9,7 @@ type t = {
    * between the two views. */
   term_data: TermData.t,
   terms: TermMap.t,
+  semantic_terms: Lazy.t(TermMap.t),
   /* A list of projector IDs in the order they appear in the segment
    * (allows actions to refer to projectors by index) */
   projector_list: list(Id.t),
@@ -119,6 +120,14 @@ let mk =
   let segment = Zipper.unselect_and_zip(z);
   let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } =
     MakeTerm.go(segment);
+  let missing_shards = Segment.global_missing_shards(segment);
+  /* A sample can come from a call whose closing parenthesis is implied.
+     Share the evaluator's parse in that case, without running completion
+     just to measure an editor or counting a suggestion as user code. */
+  let semantic_terms =
+    List.is_empty(missing_shards) && !Selection.is_buffer(z.selection)
+      ? Lazy.from_val(terms)
+      : (lazy(MakeTerm.from_zip_for_sem(z, ~root=Exp).terms));
   let (projector_shapes, projector_errors) =
     ProjectorInfo.ShapeMapSemantics.mk(
       ~show_implicit_quantifiers,
@@ -146,6 +155,7 @@ let mk =
     measured,
     selection_ids: Selection.selection_ids(z.selection),
     terms,
+    semantic_terms,
     projectors,
     projector_list,
     shape_map: projector_shapes,
@@ -153,7 +163,7 @@ let mk =
     cached_manuals: z.refractors.manuals,
     cached_ephemerals: z.refractors.multis.ephemerals,
     projector_errors,
-    missing_shards: Segment.global_missing_shards(segment),
+    missing_shards,
     shape_info_map: info_map,
     shape_dyn_map: dyn_map,
     shape_elaborated: elaborated,

@@ -232,6 +232,92 @@ let align_to_indicated_probe =
     };
   };
 
+/* A frame from a library or another cell was never in this editor. Only
+   retire calls present before the edit or when these samples were taken.
+   The term map includes folded syntax and is current even when statics
+   and the worker are still catching up. */
+let after_edit = (~sample_terms=?, ~before, ~after, z: Zipper.t) => {
+  /* Cutting just the head of f(2) can leave the application ID on (2). */
+  let is_call = (terms: TermMap.t, id) =>
+    switch (Id.Map.find(terms, id)) {
+    /* A bare module item shares its expression's IDs. */
+    | Some(Mod({ term: ModExp(e), _ }))
+    | Some(Exp(e)) =>
+      switch (e.term) {
+      | Ap(_)
+      | TypAp(_)
+      | DeferredAp(_) => true
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | Deferral(_)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Fun(_)
+      | TypFun(_)
+      | Tuple(_)
+      | LabelLit(_)
+      | Dot(_)
+      | LivelitName(_)
+      | Var(_)
+      | Let(_)
+      | Theorem(_)
+      | Forall(_)
+      | FixF(_)
+      | TyAlias(_)
+      | Use(_)
+      | If(_)
+      | Seq(_)
+      | Test(_)
+      | HintedTest(_)
+      | Filter(_)
+      | Closure(_)
+      | Cons(_)
+      | ListConcat(_)
+      | UnOp(_)
+      | BinOp(_)
+      | BuiltinFun(_)
+      | Match(_)
+      | TupleExtension(_)
+      | Asc(_)
+      | Parens(_)
+      | Projector(_)
+      | Module(_)
+      | ModuleExp(_) => false
+      }
+    /* No other item or sort records an expression frame at its own ID. */
+    | Some(_)
+    | None => false
+    };
+  let removed =
+    List.exists(~f=(frame: CallStack.frame) =>
+      !is_call(after, frame.id)
+      && (
+        is_call(before, frame.id)
+        || Option.exists(sample_terms, ~f=terms => is_call(terms, frame.id))
+      )
+    );
+  let focus = z.refractors.sample_focus;
+  let z =
+    Option.exists(focus.pinned_stack, ~f=removed)
+      ? SampleFocusPerform.update_pinned_call(z, _ => None) : z;
+  if (removed(focus.call_stack)) {
+    SampleFocusPerform.update(z, f =>
+      {
+        ...Sample.Focus.init,
+        pinned_stack: f.pinned_stack,
+        pinned_span: f.pinned_span,
+      }
+    );
+  } else {
+    z;
+  };
+};
+
 /* Drop a pinned call stack once no sample matches it (call site deleted/
  * unreached) — a dead pin darkens every probe (⍟), since recovery is gated on
  * auto_focus. Checked against eval RESULTS, not statics: pinned stacks contain

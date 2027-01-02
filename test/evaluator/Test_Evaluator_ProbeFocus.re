@@ -501,6 +501,287 @@ let only_value_probes_select_law =
     },
   );
 
+/* Recalculate with the samples available while the worker runs. */
+let edit_model =
+    (~dynamics, ~autoprobe_mode, m: Haz3lcore.Editor.Model.t, actions) => {
+  open Haz3lcore;
+  let settings = {
+    ...CoreSettings.on,
+    assist: false,
+  };
+  let zipper = Test_Editing.perform(m.state.zipper, actions);
+  Editor.Update.calculate(
+    ~settings,
+    ~autoprobe_mode,
+    ~is_edited=true,
+    Test_Editing.statics_of(~settings, zipper),
+    dynamics,
+    {
+      ...m,
+      state: {
+        ...m.state,
+        zipper,
+      },
+      pending_edit: true,
+    },
+  );
+};
+
+let edit_focus = (~dynamics=Id.Map.empty, z, actions) => {
+  let m = Haz3lcore.Editor.Model.mk(~root=Exp, z);
+  edit_model(~dynamics, ~autoprobe_mode=Off, m, actions).state.zipper.
+    refractors.
+    sample_focus;
+};
+
+/* Replacing the program retires every focused call, even before evaluation. */
+let replacement_forgets_calls = () => {
+  List.iter(
+    Lazy.force(law_programs),
+    ~f=((_, (_, ed))) => {
+      let z = click(ed, ed.z, 1, 0);
+      let stack = z.refractors.sample_focus.call_stack;
+      check(bool, "focused before replacement", false, List.is_empty(stack));
+      let z = Haz3lcore.SampleFocusPerform.go(z, TogglePin(stack));
+      let focus =
+        edit_focus(z, [Select(All), Paste("let n = 1 + 2 in\n42")]);
+      check(
+        bool,
+        "no old focus or pin",
+        true,
+        Sample.Focus.equal(Sample.Focus.init, focus),
+      );
+    },
+  );
+};
+
+let cut_second = (start, stop) => {
+  let at = col => Util.Point.mk(~row=5, ~col);
+  [Haz3lcore.Action.Select(PointToPoint((at(start), at(stop)))), Cut];
+};
+
+/* A bare module item contributes the same call frame as an expression. */
+let module_call = () => {
+  open Haz3lcore;
+  let ed = load("{ let f(x) =\nx;\nf(1) }");
+  let z = click(ed, ed.z, 1, 0);
+  let stack = z.refractors.sample_focus.call_stack;
+  let frame = List.hd_exn(stack);
+  switch (Id.Map.find(ed.syntax.terms, frame.id)) {
+  | Some(Mod({ term: ModExp({ term: Ap(_), _ }), _ })) => ()
+  /* Only a bare application stored as a module item exercises this path. */
+  | _ => fail("expected the frame ID on the bare module call")
+  };
+  let z = SampleFocusPerform.go(z, TogglePin(stack));
+  let at = col => Util.Point.mk(~row=2, ~col);
+  let focus = edit_focus(z, [Select(PointToPoint((at(0), at(4)))), Cut]);
+  check(
+    bool,
+    "deleted module call",
+    true,
+    Sample.Focus.equal(focus, Sample.Focus.init),
+  );
+};
+
+/* Reusing a result across edits cannot bring back a deleted call. */
+let pending_edits = (~call, ()) => {
+  open Haz3lcore;
+  let line = "+ " ++ call;
+  let ed = load("let f =\nfun n ->\nn\nin\n0\n" ++ line);
+  let z = click(ed, ed.z, 2, 0);
+  let stack = z.refractors.sample_focus.call_stack;
+  check(int, "one selected call", 1, List.length(stack));
+  let edit = edit_model(~dynamics=ed.dynamics, ~autoprobe_mode=All);
+  let original = Editor.Model.mk(~root=Exp, z);
+  let deleted = edit(original, cut_second(0, String.length(line)));
+  let focus = (m: Editor.Model.t) =>
+    m.state.zipper.refractors.sample_focus.call_stack;
+  check(bool, "deletion clears focus", true, List.is_empty(focus(deleted)));
+  let body = [
+    Action.Move(Point(Util.Point.mk(~row=2, ~col=1), None)),
+    Insert(" "),
+  ];
+  let realign = m => edit(m, body);
+  check(
+    bool,
+    "retained samples can select the surviving call",
+    true,
+    CallStack.equal(
+      stack,
+      focus(
+        realign(Editor.Model.mk(~root=Exp, SampleFocusPerform.reset(z))),
+      ),
+    ),
+  );
+  check(
+    bool,
+    "old samples cannot recapture the deleted call",
+    true,
+    List.is_empty(focus(realign(deleted))),
+  );
+};
+
+/* Cutting only the callee leaves parentheses with the call's former ID. */
+let parentheses_are_not_calls = () => {
+  open Haz3lcore;
+  let ed = snd(loaded(calls));
+  let frame =
+    List.hd_exn(click(ed, ed.z, 2, 1).refractors.sample_focus.call_stack);
+  let id = frame.id;
+  let scheduled = FocusEffect.scheduled^;
+  let z =
+    Exn.protect(
+      ~f=
+        () =>
+          ProbePerform.go(
+            ~statics={
+              ...CachedStatics.empty,
+              info_map: ed.info_map,
+            },
+            ~syntax=ed.syntax,
+            StepInto([], frame),
+            ed.z,
+          ),
+      ~finally=() => FocusEffect.scheduled := scheduled,
+    );
+  check(
+    bool,
+    "inside f(2)",
+    true,
+    CallStack.equal([frame], z.refractors.sample_focus.call_stack),
+  );
+  let cut = cut_second(2, 3);
+  let syntax = CachedSyntax.init(Test_Editing.perform(z, cut));
+  switch (Id.Map.find(syntax.terms, id)) {
+  | Some(Exp({ term: Parens(_), _ })) => ()
+  /* Only Parens at this exact ID distinguishes a changed call from a
+     deleted one here. Any other result would invalidate the fixture. */
+  | _ => fail("expected the old call ID on (2)")
+  };
+  let focus = edit_focus(z, cut);
+  check(
+    bool,
+    "no focus or pin on parentheses",
+    true,
+    Sample.Focus.equal(focus, Sample.Focus.init),
+  );
+};
+
+/* A surviving call stays focused when the independently pinned call goes. */
+let removing_only_the_pin = (~partial, ()) => {
+  let ed = snd(loaded(calls));
+  let z = click(ed, ed.z, 2, 1);
+  let stack = z.refractors.sample_focus.call_stack;
+  let z = Haz3lcore.SampleFocusPerform.toggle_pin_call(z, stack);
+  let z = click(ed, z, 2, 0);
+  let before = z.refractors.sample_focus;
+  check(
+    bool,
+    "different live calls",
+    true,
+    !List.is_empty(before.call_stack)
+    && !CallStack.equal(stack, before.call_stack),
+  );
+  check(bool, "pin span present", true, Option.is_some(before.pinned_span));
+  let id = probe_on_row(ed, 2);
+  let dynamics =
+    partial
+      ? Id.Map.singleton(id, [List.hd_exn(samples_of(ed, id))])
+      : Id.Map.empty;
+  let focus = edit_focus(~dynamics, z, cut_second(0, 6));
+  check(
+    bool,
+    "first call survives",
+    true,
+    CallStack.equal(before.call_stack, focus.call_stack),
+  );
+  check(bool, "pin removed", true, Option.is_none(focus.pinned_stack));
+  check(bool, "span removed", true, Option.is_none(focus.pinned_span));
+};
+
+/* Frames from other cells and library code are absent from both maps. */
+let external_frames_survive = () => {
+  open Haz3lcore;
+  let ed = snd(loaded(calls));
+  let stack = [Test_SampleSelection.frame(Id.mk())];
+  let z =
+    SampleFocusPerform.update(ed.z, f =>
+      {
+        ...f,
+        call_stack: stack,
+      }
+    )
+    |> SampleFocusPerform.toggle_pin_call(_, stack);
+  let focus = edit_focus(z, cut_second(0, 6));
+  check(
+    bool,
+    "external stack and pin",
+    true,
+    Sample.Focus.equal(z.refractors.sample_focus, focus),
+  );
+};
+
+/* Removing the outer call must also retire a stack inside it. Mix local
+   and external frames at arbitrary depths on either side of the cut. */
+let stack_survival = {
+  open Haz3lcore;
+  let ed = snd(loaded(calls));
+  let frame = i =>
+    List.hd_exn(click(ed, ed.z, 2, i).refractors.sample_focus.call_stack);
+  let kept = frame(0);
+  let lost = frame(1);
+  let external_frame = Test_SampleSelection.frame(Id.mk());
+  let after =
+    CachedSyntax.init(Test_Editing.perform(ed.z, cut_second(2, 3)));
+  let stacks = {
+    QCheck.Gen.(
+      list_size(int_range(1, 6), oneof_list([kept, lost, external_frame]))
+    );
+  };
+  let stack = QCheck.make(~print=CallStack.show, stacks);
+  let cases = QCheck.pair(stack, stack);
+  /* A cut clears each stack exactly when it contains the removed call. */
+  let only_surviving_stacks = (browsed, pinned, z: Zipper.t) => {
+    let survives = stack =>
+      !List.mem(stack, lost, ~equal=CallStack.equal_frame);
+    let focus = z.refractors.sample_focus;
+    CallStack.equal(focus.call_stack, survives(browsed) ? browsed : [])
+    && Option.equal(
+         CallStack.equal,
+         focus.pinned_stack,
+         Option.some_if(survives(pinned), pinned),
+       )
+    && Bool.equal(Option.is_some(focus.pinned_span), survives(pinned));
+  };
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=400,
+    "a cut retires exactly the stacks containing the removed call",
+    cases,
+    ((browsed, pinned)) => {
+      let z =
+        SampleFocusPerform.update(ed.z, f =>
+          {
+            ...f,
+            call_stack: browsed,
+          }
+        )
+        |> SampleFocusPerform.toggle_pin_call(_, pinned);
+      let survives = only_surviving_stacks(browsed, pinned);
+      survives(
+        ProbeFocus.after_edit(~before=ed.syntax.terms, ~after=after.terms, z),
+      )
+      && survives(
+           ProbeFocus.after_edit(
+             ~sample_terms=ed.syntax.terms,
+             ~before=after.terms,
+             ~after=after.terms,
+             z,
+           ),
+         );
+    },
+  );
+};
 /* Keep a call site fixed while its caller, argument and captured value vary.
    Equal arguments still have different callers. */
 let call_program = ((k, args)) =>
@@ -770,6 +1051,75 @@ let pinned_table =
 let tests = (
   "Evaluator.ProbeFocus",
   [
+    test_case("deleting a bare module call", `Quick, module_call),
+    test_case(
+      "editing again before evaluation",
+      `Quick,
+      pending_edits(~call="f(2)"),
+    ),
+    test_case(
+      "deleting a call with an implied closing parenthesis",
+      `Quick,
+      pending_edits(~call="f(2"),
+    ),
+    test_case(
+      "a call becomes parentheses",
+      `Quick,
+      parentheses_are_not_calls,
+    ),
+    test_case(
+      "only the pin disappears",
+      `Quick,
+      removing_only_the_pin(~partial=false),
+    ),
+    test_case(
+      "a partial result retires both pin fields",
+      `Quick,
+      removing_only_the_pin(~partial=true),
+    ),
+    test_case("external frames survive", `Quick, external_frames_survive),
+    test_case("replacement forgets calls", `Quick, replacement_forgets_calls),
+    test_case(
+      "a surviving pin outlives the browsed call",
+      `Quick,
+      () => {
+        let ed = snd(loaded(calls));
+        let z = click(ed, ed.z, 2, 0);
+        let first = z.refractors.sample_focus.call_stack;
+        let z = Haz3lcore.SampleFocusPerform.go(z, TogglePin(first));
+        let z = click(ed, z, 2, 1);
+        let second = z.refractors.sample_focus.call_stack;
+        check(
+          bool,
+          "different calls",
+          false,
+          CallStack.equal(first, second),
+        );
+        let unchanged = edit_focus(z, [Move(End), Insert(" ")]);
+        check(
+          bool,
+          "still focused",
+          true,
+          CallStack.equal(second, unchanged.call_stack),
+        );
+        let focus = edit_focus(z, cut_second(0, 6));
+        let span = z.refractors.sample_focus.pinned_span;
+        check(
+          bool,
+          "surviving span",
+          true,
+          Option.is_some(span)
+          && Option.equal(Sample.equal_span_ref, span, focus.pinned_span),
+        );
+        check(
+          bool,
+          "other call pinned",
+          true,
+          Option.equal(CallStack.equal, Some(first), focus.pinned_stack),
+        );
+        check(bool, "cut call gone", true, List.is_empty(focus.call_stack));
+      },
+    ),
     test_case(
       "Pin enclosing call pins the whole call, probed or not", `Quick, () => {
       /* With the calls probed, the pin's span is clamp(150)'s own sample;
@@ -835,6 +1185,7 @@ let tests = (
       )
     ),
   ]
+  @ stack_survival
   @ [removed_pin, pinned_table]
   @ only_value_probes_select_law
   @ nested_call_law,
