@@ -265,36 +265,41 @@ module Update = {
      * not a stale captured one. A recompute first takes the statics the agent
      * tool path OFFERED for this very program (CachedStatics.offered_for),
      * computed there for its error check — one statics pass per tool call
-     * instead of several. */
+     * instead of several. A program too deep for the stack stays as it is,
+     * without statics, and its result says why (EvalResult). */
     let do_init = (~previous=?, editor: Editor.t) =>
-      switch (
-        settings.Language.CoreSettings.statics
-        && ctx == None
-        && ana == None
-        && !is_dynamic_term
-        && editor.root == Sort.Exp
-          ? CachedStatics.offered_for(~settings, editor.state.zipper) : None
-      ) {
-      | Some(st)
-          when
-            phys_equal(stitch(st.term), st.term)
-            && Option.is_none(st.catch_up) =>
-        Option.iter(previous, ~f=CachedStatics.Walks.forget);
-        st;
-      | Some(_)
-      | None =>
-        PerfMetrics.time_statics(() =>
-          CachedStatics.init(
-            ~previous?,
-            ~settings,
-            ~stitch,
-            ~ctx?,
-            ~ana?,
-            ~is_dynamic_term,
-            ~root=editor.root,
-            editor.state.zipper,
+      try(
+        switch (
+          settings.Language.CoreSettings.statics
+          && ctx == None
+          && ana == None
+          && !is_dynamic_term
+          && editor.root == Sort.Exp
+            ? CachedStatics.offered_for(~settings, editor.state.zipper) : None
+        ) {
+        | Some(st)
+            when
+              phys_equal(stitch(st.term), st.term)
+              && Option.is_none(st.catch_up) =>
+          Option.iter(previous, ~f=CachedStatics.Walks.forget);
+          st;
+        | Some(_)
+        | None =>
+          PerfMetrics.time_statics(() =>
+            CachedStatics.init(
+              ~previous?,
+              ~settings,
+              ~stitch,
+              ~ctx?,
+              ~ana?,
+              ~is_dynamic_term,
+              ~root=editor.root,
+              editor.state.zipper,
+            )
           )
-        )
+        }
+      ) {
+      | Stack_overflow => CachedStatics.too_deep
       };
     let needs_refresh =
       statics_mode == StaticsMode.Force

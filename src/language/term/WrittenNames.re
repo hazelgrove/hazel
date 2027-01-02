@@ -893,7 +893,93 @@ let apart =
         }
       };
     }
-    and exp = (~let_rhs=?, scope, go, e: E.t): E.t => {
+    and exp = (~let_rhs=?, scope, go, e) =>
+      E.program(
+        ~enter,
+        ~f_exp=ordinary(~let_rhs?),
+        ~f_typ=in_type,
+        scope,
+        go,
+        e,
+      )
+    and enter = (scope, e: E.t) => {
+      let (term, wrap): (E.term, E.term => E.t) = IdTagged.unwrap(e);
+      switch (term) {
+      | Let(p, d, _) when Option.is_none(SugaredLet.detect(p)) =>
+        let (below, p, d) = definition(scope, p, d);
+        Some((below, (body => wrap(Let(p, d, body)))));
+      | ModuleExp(mp, d, _) when module_binder(mp) =>
+        let (below, p, d) = definition(scope, MPat.to_pat(mp), d);
+        Some((
+          below,
+          (
+            body =>
+              wrap(
+                ModuleExp(
+                  Option.value(MPat.of_pat(p), ~default=mp),
+                  d,
+                  body,
+                ),
+              )
+          ),
+        ));
+      | TyAlias(tp, def, _) =>
+        let (below, inside, tp) = declaration(scope, tp);
+        let member = empty();
+        let below = constructors(below, member, def);
+        Some((
+          below,
+          (
+            body =>
+              outside(member, wrap(TyAlias(tp, typ(inside, def), body)))
+          ),
+        ));
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | Deferral(_)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Fun(_)
+      | TypFun(_)
+      | Tuple(_)
+      | LabelLit(_)
+      | Dot(_)
+      | LivelitName(_)
+      | Var(_)
+      | Let(_)
+      | Theorem(_)
+      | Forall(_)
+      | FixF(_)
+      | Use(_)
+      | Ap(_)
+      | TypAp(_)
+      | DeferredAp(_)
+      | If(_)
+      | Seq(_)
+      | Test(_)
+      | HintedTest(_)
+      | Filter(_)
+      | Closure(_)
+      | Parens(_)
+      | Projector(_)
+      | Cons(_)
+      | ListConcat(_)
+      | UnOp(_)
+      | BinOp(_)
+      | BuiltinFun(_)
+      | Match(_)
+      | TupleExtension(_)
+      | Asc(_)
+      | Module(_)
+      | ModuleExp(_) => None
+      };
+    }
+    and ordinary = (~let_rhs=?, scope, go, e: E.t): E.t => {
       let (term, wrap): (E.term, E.term => E.t) = IdTagged.unwrap(e);
       let builtin = x => {
         let name = value(~free=true, scope, TyVar.of_written(x));
@@ -938,18 +1024,6 @@ let apart =
       | FixF(p, body, env) =>
         let (inside, p) = pattern(~ordinary=true, scope, p);
         wrap(FixF(p, expr(inside, body), env));
-      | Let(p, d, body) when Option.is_none(SugaredLet.detect(p)) =>
-        let (below, p, d) = definition(scope, p, d);
-        wrap(Let(p, d, expr(below, body)));
-      | ModuleExp(mp, d, body) when module_binder(mp) =>
-        let (below, p, d) = definition(scope, MPat.to_pat(mp), d);
-        wrap(
-          ModuleExp(
-            Option.value(MPat.of_pat(p), ~default=mp),
-            d,
-            expr(below, body),
-          ),
-        );
       | Forall(p, body) =>
         let (inside, p) = pattern(~ordinary=true, scope, p);
         wrap(Forall(p, expr(inside, body)));
@@ -974,14 +1048,6 @@ let apart =
           tp,
         );
         wrap(TypFun(tp, body, n));
-      | TyAlias(tp, def, body) =>
-        let (below, inside, tp) = declaration(scope, tp);
-        let member = empty();
-        let below = constructors(below, member, def);
-        outside(
-          member,
-          wrap(TyAlias(tp, typ(inside, def), expr(below, body))),
-        );
       | Module(items) =>
         let member = empty();
         let inside = {

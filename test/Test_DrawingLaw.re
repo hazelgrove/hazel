@@ -435,6 +435,7 @@ let draw_code =
       measured,
     ) =>
   Web.Code.view(
+    ~group_lines=true,
     ~refine_sort,
     ~settings,
     ~measured,

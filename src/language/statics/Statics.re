@@ -179,16 +179,14 @@ let custom_statics_of_head =
 
 /* Whether a branch of the ifs and cases that give `e`'s value is of unknown
    type, given the infos `e` was synthesized with. */
-let rec has_branch_of_unknown_type = (ctx: Ctx.t, m: Map.t, e: Exp.t): bool => {
+let has_branch_of_unknown_type = (m: Map.t, e: Exp.t): bool => {
   let is_unknown = (branch: Exp.t) =>
     switch (Map.lookup_exp(Exp.rep_id(branch), m)) {
     | Some({ elab_syn_ty, ctx, _ }) =>
       Typ.is_unknown(MatchedTyp.head(ctx, elab_syn_ty))
     | None => false
     };
-  List.exists(LabeledTupleStaticsHelpers.value_positions(e), ~f=branch =>
-    is_unknown(branch) || has_branch_of_unknown_type(ctx, m, branch)
-  );
+  LabeledTupleStaticsHelpers.exists_in_value_positions(~f=is_unknown, e);
 };
 
 /* The first pass finds each checked member's own type, including those
@@ -1785,6 +1783,7 @@ and uexp_to_info_map_core =
            settles. It also finds the uses free_vars does not count: a
            module's name is written as a constructor, and a derivation quotes
            names (any derivation counts, whatever it quotes). */
+        let (visit, finish) = Exp.pending_lines();
         let has_name = ref(false);
         let has_other_use = ref(false);
         let f_exp = (continue, e: Exp.t) => {
@@ -1796,7 +1795,7 @@ and uexp_to_info_map_core =
              forms there are. */
           | _ => ()
           };
-          has_other_use^ ? e : continue(e);
+          has_other_use^ ? e : visit(continue, e);
         };
         /* A path of types in the definition may start at a binder. */
         let f_typ = (continue, ty: Typ.t) => {
@@ -1826,6 +1825,7 @@ and uexp_to_info_map_core =
           continue(any);
         };
         ignore(Exp.map_term(~f_exp, ~f_typ, ~f_any, def));
+        finish();
         has_other_use^
         || has_name^
         && List.exists(Exp.free_vars(def), ~f=is_bound);
@@ -4812,7 +4812,10 @@ and uexp_to_info_map_core =
         ~elab_syn_ty=leave.typ(body.elab_syn_ty),
         ~syn_ty=leave.typ(body.syn_ty),
         ~disputed=_ => ModuleHelpers.map_dispute(body.disputed, ~f=leave.typ),
-        ~known=leave.known(body.known),
+        /* At the synthesized program result no enclosing rule will
+           apply this value or select one of its members. Expanding its
+           identity here could build f3(f2(f1(...))) from flat lets. */
+        ~known=result ? Known.nothing : leave.known(body.known),
         ~marks=f.marks,
         ~co_ctx=f.co_ctx,
         ~probe_targets=
@@ -4882,7 +4885,7 @@ and uexp_to_info_map_core =
         ~elab_syn_ty=leave.typ(ty_body),
         ~syn_ty=leave.typ(syn_ty_body),
         ~disputed=_ => ModuleHelpers.map_dispute(disputed, ~f=leave.typ),
-        ~known=leave.known(known),
+        ~known=result ? Known.nothing : leave.known(known),
         ~marks=[],
         ~co_ctx=CoCtx.union([d.co_ctx, co_ctx]),
         ~probe_targets,
@@ -4933,49 +4936,28 @@ and uexp_to_info_map_core =
         };
       let+ (body, body_elab, m) = rest(~ctx=ctx', body, m);
       let co_ctx = CoCtx.union([typ.co_ctx, body.co_ctx]);
-      switch (use_mode) {
-      | Some(_) =>
-        add(
-          ~elab_term=body_elab,
-          ~elab_syn_ty=body.elab_syn_ty,
-          ~syn_ty=body.syn_ty,
-          ~disputed=_ => body.disputed,
-          ~known=body.known,
-          ~marks=[],
-          ~co_ctx,
-          ~probe_targets=body.probe_targets,
-          m,
-        )
-      | None when Typ.is_unknown(Typ.head(ctx, typ.ty)) =>
-        add(
-          ~elab_term=body_elab,
-          ~elab_syn_ty=body.elab_syn_ty,
-          ~syn_ty=body.syn_ty,
-          ~disputed=_ => body.disputed,
-          ~known=body.known,
-          ~marks=[],
-          ~co_ctx,
-          ~probe_targets=body.probe_targets,
-          m,
-        )
-      | None =>
-        add(
-          ~elab_term=body_elab,
-          ~elab_syn_ty=body.elab_syn_ty,
-          ~syn_ty=body.syn_ty,
-          ~disputed=_ => body.disputed,
-          ~known=body.known,
-          ~marks=[
-            InvalidUseMode({
+      let marks =
+        switch (use_mode) {
+        | Some(_) => []
+        | None when Typ.is_unknown(Typ.head(ctx, typ.ty)) => []
+        | None => [
+            Mark.InvalidUseMode({
               bad_typ: typ.user_term,
               inner_typ: body.elab_syn_ty,
             }),
-          ],
-          ~co_ctx,
-          ~probe_targets=body.probe_targets,
-          m,
-        )
-      };
+          ]
+        };
+      add(
+        ~elab_term=body_elab,
+        ~elab_syn_ty=body.elab_syn_ty,
+        ~syn_ty=body.syn_ty,
+        ~disputed=_ => body.disputed,
+        ~known=body.known,
+        ~marks,
+        ~co_ctx,
+        ~probe_targets=body.probe_targets,
+        m,
+      );
     | ModuleExp(mp, def, body) =>
       /* Expand module M = def in body → let M = def in body. */
       let pat = MPat.to_pat(mp);
@@ -6396,8 +6378,7 @@ and uexp_to_info_map_core =
     /* A branch whose type is not known may be the tuple, though another is
        known to be the entry's value: each is lifted by itself. */
     | Entries(_)
-    | NoTuple when has_branch_of_unknown_type(ctx, m_types, uexp) =>
-      default_case()
+    | NoTuple when has_branch_of_unknown_type(m_types, uexp) => default_case()
     | Entries(_)
     | NoTuple => Done(lift_into_singleton(l1, ana_ty, m))
     };
@@ -10187,7 +10168,6 @@ and hyp_to_info_map =
 /* Only a rule knows that what it goes to is applied, or written at a type. */
 let root =
   exp_step(
-    ~result=true,
     ~ap_head=Unapplied,
     ~guide=None,
     ~ana_written=false,
@@ -10252,7 +10232,16 @@ let check_program = (~pass, (ana, ctx, e, probe_ids)) => {
   let ana = Typ.resolve_vars(ctx, ana);
   let ( let* ) = bind;
   let* (_, elab, m) =
-    root(~pass, ~ana, ~ctx, ~ancestors=[], ~probe_ids, e, Id.Map.empty);
+    root(
+      ~pass,
+      ~result=Typ.is_syn(ana),
+      ~ana,
+      ~ctx,
+      ~ancestors=[],
+      ~probe_ids,
+      e,
+      Id.Map.empty,
+    );
   let (m, cache) =
     switch (pass) {
     | None => (m, None)

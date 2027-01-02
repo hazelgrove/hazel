@@ -571,6 +571,29 @@ and Exp: {
   type t = exp_t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type deferral_position = deferral_position_t;
+  /* For passes over a program. [enter] can change scope for a line's body
+     and supply its rebuilding function. Otherwise [f_exp] must map
+     the line through its continuation, with the body already mapped. */
+  let program:
+    (
+      ~enter: ('s, t) => option(('s, t => t))=?,
+      ~f_exp: ('s, t => t, t) => t,
+      ~f_typ: ('s, Typ.t => Typ.t, Typ.t) => Typ.t,
+      ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
+      ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
+      ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
+      ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
+      ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
+      ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
+      ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
+      's,
+      t => t,
+      t
+    ) =>
+    t;
   let map_term:
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
@@ -596,8 +619,9 @@ and Exp: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type deferral_position = deferral_position_t;
 
-  let map_term =
+  let map_node =
       (
+        ~line,
         ~f_exp=continue,
         ~f_pat=continue,
         ~f_typ=continue,
@@ -747,6 +771,11 @@ and Exp: {
         ~f_eq,
         ~f_any,
       );
+    let map_body =
+      switch (line) {
+      | None => exp_map_term
+      | Some((_, body)) => (_ => body)
+      };
     let rec_call = ({ term, _ } as exp: t) => {
       ...exp,
       term:
@@ -784,14 +813,14 @@ and Exp: {
           TupleExtension(exp_map_term(e1), exp_map_term(e2))
         | Dot(e, l) => Dot(exp_map_term(e), label_map_term(l))
         | Let(p, e1, e2) =>
-          Let(pat_map_term(p), exp_map_term(e1), exp_map_term(e2))
+          Let(pat_map_term(p), exp_map_term(e1), map_body(e2))
         | Theorem(p, e1, e2) =>
-          Theorem(hyp_map_term(p), exp_map_term(e1), exp_map_term(e2))
+          Theorem(hyp_map_term(p), exp_map_term(e1), map_body(e2))
         | Forall(p, e) => Forall(pat_map_term(p), exp_map_term(e))
         | FixF(p, e, env) => FixF(pat_map_term(p), exp_map_term(e), env)
         | TyAlias(tp, t, e) =>
-          TyAlias(tpat_map_term(tp), typ_map_term(t), exp_map_term(e))
-        | Use(t, e) => Use(typ_map_term(t), exp_map_term(e))
+          TyAlias(tpat_map_term(tp), typ_map_term(t), map_body(e))
+        | Use(t, e) => Use(typ_map_term(t), map_body(e))
         | Ap(op, e1, e2) => Ap(op, exp_map_term(e1), exp_map_term(e2))
         | TypAp(e, t) => TypAp(exp_map_term(e), typ_map_term(t))
         | DeferredAp(e, es) =>
@@ -804,10 +833,10 @@ and Exp: {
           )
         | If(e1, e2, e3) =>
           If(exp_map_term(e1), exp_map_term(e2), exp_map_term(e3))
-        | Seq(e1, e2) => Seq(exp_map_term(e1), exp_map_term(e2))
+        | Seq(e1, e2) => Seq(exp_map_term(e1), map_body(e2))
         | Test(e) => Test(exp_map_term(e))
         | HintedTest(e, h) => HintedTest(exp_map_term(e), exp_map_term(h))
-        | Filter(f, e) => Filter(flt_map_term(f), exp_map_term(e))
+        | Filter(f, e) => Filter(flt_map_term(f), map_body(e))
         | Closure(env, e) => Closure(env, exp_map_term(e))
         | Parens(e) => Parens(exp_map_term(e))
         | Projector(data, e) => Projector(data, exp_map_term(e))
@@ -850,18 +879,76 @@ and Exp: {
             ),
           )
         | ModuleExp(mp, def, body) =>
-          ModuleExp(
-            mpat_map_term(mp),
-            exp_map_term(def),
-            exp_map_term(body),
-          )
+          ModuleExp(mpat_map_term(mp), exp_map_term(def), map_body(body))
         },
     };
     let rec_call = node => {
       incr(IdTagged.built);
       rec_call(node);
     };
-    x |> f_exp(rec_call);
+    switch (line) {
+    | None => f_exp(rec_call, x)
+    | Some((at_root, _)) => at_root(rec_call, x)
+    };
+  };
+  let map_term = map_node(~line=None);
+  let program =
+      (
+        ~enter=(_, _) => None,
+        ~f_exp,
+        ~f_typ,
+        ~f_pat=?,
+        ~f_mod=?,
+        ~f_sig=?,
+        ~f_hyp=?,
+        ~f_tpat=?,
+        ~f_rul=?,
+        ~f_mpat=?,
+        ~f_label=?,
+        ~f_eq=?,
+        ~f_any=?,
+        scope,
+        descend,
+        root,
+      ) => {
+    let rec visit = (scope, descend, e) =>
+      switch (Grammar.program_body(e)) {
+      | None => f_exp(scope, descend, e)
+      | Some(_) => lines(scope, [], e)
+      }
+    and lines = (scope, pending, e) => {
+      let map =
+        map_node(
+          ~f_exp=visit(scope),
+          ~f_typ=f_typ(scope),
+          ~f_pat?,
+          ~f_mod?,
+          ~f_sig?,
+          ~f_hyp?,
+          ~f_tpat?,
+          ~f_rul?,
+          ~f_mpat?,
+          ~f_label?,
+          ~f_eq?,
+          ~f_any?,
+        );
+      switch (Grammar.program_body(e)) {
+      | None =>
+        let last = map(~line=None, e);
+        List.fold(pending, ~init=last, ~f=(body, finish) => finish(body));
+      | Some(body) =>
+        let (below, finish) =
+          switch (enter(scope, e)) {
+          | Some(binding) => binding
+          | None => (
+              scope,
+              (answer => map(~line=Some((f_exp(scope), answer)), e)),
+            )
+          };
+        lines(below, [finish, ...pending], body);
+      };
+    };
+    visit(scope, descend, root);
   };
 }
 and Pat: {
@@ -2278,3 +2365,50 @@ and StepperFilterKind: {
     );
   };
 };
+
+let map_program =
+    (
+      ~f_exp=continue,
+      ~f_typ=continue,
+      ~f_pat=?,
+      ~f_mod=?,
+      ~f_sig=?,
+      ~f_hyp=?,
+      ~f_tpat=?,
+      ~f_rul=?,
+      ~f_mpat=?,
+      ~f_label=?,
+      ~f_eq=?,
+      ~f_any=?,
+      any,
+    ) =>
+  Any.map_term(
+    ~f_exp=
+      Exp.program(
+        ~f_exp=() => f_exp,
+        ~f_typ=() => f_typ,
+        ~f_pat?,
+        ~f_mod?,
+        ~f_sig?,
+        ~f_hyp?,
+        ~f_tpat?,
+        ~f_rul?,
+        ~f_mpat?,
+        ~f_label?,
+        ~f_eq?,
+        ~f_any?,
+        (),
+      ),
+    ~f_typ,
+    ~f_pat?,
+    ~f_mod?,
+    ~f_sig?,
+    ~f_hyp?,
+    ~f_tpat?,
+    ~f_rul?,
+    ~f_mpat?,
+    ~f_label?,
+    ~f_eq?,
+    ~f_any?,
+    any,
+  );

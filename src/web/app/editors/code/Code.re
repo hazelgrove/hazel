@@ -142,6 +142,7 @@ let drawn: PhysMemo.t(Measured.line, ref(option(rendered))) =
 
 let view =
     (
+      ~group_lines=false,
       ~classes=no_classes,
       ~extras=no_extras,
       ~measured: Measured.t,
@@ -174,7 +175,8 @@ let view =
   let ws_icon = settings.secondary_icons ? "·" : " ";
 
   let reuse =
-    phys_equal(classes, no_classes)
+    group_lines
+    && phys_equal(classes, no_classes)
     && phys_equal(extras, no_extras)
     && Measured.for_display(measured, shape_map, refractor_rows);
   let colours = ref([]);

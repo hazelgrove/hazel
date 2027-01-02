@@ -20,6 +20,7 @@ let view =
     : Node.t => {
   let code =
     Code.view(
+      ~group_lines=true,
       ~classes?,
       ~extras?,
       ~measured,
