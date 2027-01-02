@@ -4956,6 +4956,102 @@ let five : Hand = ^^card([(Clubs, Jack), (Hearts, Ace), (Spades, Three), (Diamon
 quicksort(five);
 
 test sort(five) == quicksort(five) end
+=== floats.hz
+# Floating Point Numbers #
+
+# Write a Float with a decimal point. A whole number literal also works #
+# where Hazel expects a Float. #
+let half = 0.5 in
+let two = 2. in
+let three : Float = 3 in
+
+# Use the dotted operators for Float arithmetic. #
+test half *. two +. three ==. 4. end;
+test 7. /. 2. ==. 3.5 end;
+test 2. **. 10. ==. 1024. end;
+
+# Precision #
+
+# Floats use binary fractions. Most decimal fractions are approximate. #
+# Hazel prints enough digits to read the same value back. #
+let sum = 0.1 +. 0.2 in
+test sum ==. 0.30000000000000004 end;
+test sum ==. 0.3 == false end;
+# Choose a tolerance appropriate for your calculation. #
+test abs_float(sum -. 0.3) <. 0.000001 end;
+let tiny = 1. /. 10000000. in
+test string_of_float(tiny) == "0.0000001" end;
+
+# Division and remainder #
+
+# Floats have two zeros. The sign of zero affects division. #
+test 1. /. 0. == infinity end;
+test 1. /. -0. == neg_infinity end;
+test -1. /. 0. == neg_infinity end;
+# Zero divided by zero gives nan, short for "not a number". #
+test is_nan(0. /. 0.) end;
+
+# These two examples deliberately show division errors. #
+1 / 0;
+float_mod(1., 0.);
+# A nonzero remainder has the sign of the first argument. #
+test float_mod(7.5, 2.) ==. 1.5 end;
+test float_mod(-7.5, 2.) ==. -1.5 end;
+
+# Comparing floats #
+
+# Numeric equality (==.) treats the zeros as equal. #
+# Even nan itself fails a numeric equality check against nan. #
+test 0. ==. -0. end;
+test (nan ==. nan) == false end;
+test nan !=. nan end;
+# Value equality (==) distinguishes the zeros and treats nan as itself. #
+test (0. == -0.) == false end;
+test nan == nan end;
+
+# All four ordering comparisons with nan return false. #
+test
+  (nan <. 1., nan >. 1., nan <=. nan, nan >=. nan)
+  == (false, false, false, false) end;
+# So negating <. can give a different answer from >=. #
+test (! (nan <. 1.), nan >=. 1.) == (true, false) end;
+# The two zeros compare equally. #
+test (-0. <. 0., -0. <=. 0.) == (false, true) end;
+
+# Rounding #
+
+# round picks the nearest whole number. Halves go away from zero. #
+test (round(2.5), round(-2.5)) == (3., -3.) end;
+test (round(0.5), round(2.4)) == (1., 2.) end;
+# floor rounds down and ceil rounds up. #
+test (floor(-2.5), ceil(-2.5)) == (-3., -2.) end;
+
+# Bounds #
+
+# float_min and float_max put negative zero first. Both propagate nan. #
+test (float_min(0., -0.), float_max(-0., 0.)) == (-0., 0.) end;
+test (float_min(nan, 1.), float_max(1., nan)) == (nan, nan) end;
+# float_clamp keeps its first argument between the two bounds. #
+test float_clamp(5., 0., 1.) == 1. end;
+test is_nan(float_clamp(nan, 0., 1.)) end;
+# A lower bound of positive zero and an upper bound of negative zero #
+# give different signs. Probe the text to see each sign. #
+test string_of_float(float_clamp(-0., 0., 1.)) == "0.0" end;
+test string_of_float(float_clamp(0., -1., -0.)) == "-0.0" end;
+
+# Converting between Int and Float #
+
+test float_of_int(7) /. 2. ==. 3.5 end;
+# int_of_float drops the fractional part, rounding toward zero. #
+test (int_of_float(2.9), int_of_float(-2.9), -7 / 2) == (2, -2, -3) end;
+# Round first to get the nearest Int. #
+test int_of_float(round(2.5)) == 3 end;
+# Check for a finite value before calling int_of_float. #
+test
+  (is_finite(1.5), is_finite(infinity), is_finite(nan))
+  == (true, false, false) end;
+
+
 === livelits-builtins.hz
 # LIVELITS #
 # A livelit is a live GUI widget which can be inserted into expressions. #
