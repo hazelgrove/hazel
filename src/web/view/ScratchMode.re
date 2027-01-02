@@ -233,8 +233,9 @@ module Persist = {
   };
 
   let save_left = (prefix: string, ~from: Model.t, to_: Model.t): unit => {
-    /* A stream chunk changes the agent record on an already stored slide.
-       Only reuse the stored editor if it was off screen under this name. */
+    /* A stream chunk or background eval update rebuilds the slide without
+       changing its persisted editor data. Only reuse the stored editor if
+       it was off screen under this name and its persisted inputs match. */
     let editor_stored = (sp: Scratchpad.t, editor) =>
       switch (Model.index_of_id(sp.id, from)) {
       | Some(i) when i != from.current =>
@@ -243,7 +244,8 @@ module Persist = {
         && String.equal(old.name, sp.name)
         && (
           switch (old.kind) {
-          | Code(code) => phys_equal(code.editor, editor)
+          | Code(code) =>
+            CellEditor.Model.same_persisted(code.editor, editor)
           | Drv(_) => false
           }
         );

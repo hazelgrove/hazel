@@ -31,6 +31,7 @@ module Model: {
   };
   let init: t;
   let persist: t => persistent;
+  let same_persisted: (t, t) => bool;
   let unpersist: persistent => t;
   let probe_results: t => option(Language.Sample.Map.t);
   let test_results: t => option(Language.TestResults.t);

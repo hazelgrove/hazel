@@ -58,10 +58,24 @@ module Model = {
     stepper:
       switch (model.display) {
       | Stepper(stepper) => Some(StepperView.Model.persist(stepper))
-      | _ => None
+      | Evaluation(_) => None
       },
     theorems: Theorems.Model.persist(model.theorems),
   };
+
+  /* Whether two results carry identical inputs to [persist]: skips rewriting
+     already-stored off-screen slides on streaming/worker evaluation updates. */
+  let same_persisted = (a: t, b: t): bool =>
+    phys_equal(a, b)
+    || Theorems.Model.same_persisted(a.theorems, b.theorems)
+    && (
+      switch (a.display, b.display) {
+      | (Evaluation(_), Evaluation(_)) => true
+      | (Stepper(sa), Stepper(sb)) => phys_equal(sa, sb)
+      | (Evaluation(_), Stepper(_))
+      | (Stepper(_), Evaluation(_)) => false
+      }
+    );
 
   let unpersist = (p: persistent): t => {
     let theorems = Theorems.Model.unpersist(p.theorems);

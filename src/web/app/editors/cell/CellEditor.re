@@ -33,6 +33,26 @@ module Model = {
     result: model.result |> EvalResult.Model.persist,
   };
 
+  /* Whether two cells carry identical inputs to [persist]. Background
+     recalculations rebuild the zipper's refractors wrapper even when no
+     refractor changed, so compare the program tree by identity and only
+     the small refractor table structurally. */
+  let same_zipper = (a: Zipper.t, b: Zipper.t): bool =>
+    phys_equal(a, b)
+    || phys_equal(a.selection, b.selection)
+    && phys_equal(a.relatives, b.relatives)
+    && ZipperBase.equal_caret(a.caret, b.caret)
+    && Refractors.equal(a.refractors, b.refractors);
+
+  let same_persisted = (a: t, b: t): bool =>
+    phys_equal(a, b)
+    || Language.Sort.equal(a.editor.editor.root, b.editor.editor.root)
+    && same_zipper(
+         a.editor.editor.state.zipper,
+         b.editor.editor.state.zipper,
+       )
+    && EvalResult.Model.same_persisted(a.result, b.result);
+
   let unpersist = (~settings as _=?, { editor, result }: persistent): t => {
     editor: CodeEditable.Model.unpersist(editor),
     result: EvalResult.Model.unpersist(result),

@@ -47,6 +47,16 @@ module Model = {
       ),
   };
 
+  let same_persisted = (a: t, b: t): bool =>
+    phys_equal(a, b)
+    || phys_equal(a.thm_map, b.thm_map)
+    || Id.Map.equal(
+         (ta: theorem, tb: theorem) =>
+           phys_equal(ta.stepper_view, tb.stepper_view),
+         a.thm_map,
+         b.thm_map,
+       );
+
   let unpersist = (p: persistent): t => {
     thm_map:
       Id.Map.map(p.thm_map, ~f=(p_thm: persistent_theorem): theorem =>
