@@ -197,23 +197,14 @@ module Model = {
      are in display order. */
   let get_problem_editors =
       (~scratch_mode: bool, model: t)
-      : list((option(string), list(CodeEditable.Model.t))) => {
+      : list((option(string), list(CellEditor.Model.t))) => {
     let rec postorder = (Tree.Node(v, c)) =>
       List.concat_map(~f=postorder, c) @ [v];
     let tree_editors =
       model.cells.trees
-      |> List.concat_map(~f=tree =>
-           tree
-           |> postorder
-           |> List.filter_map(~f=cell_opt =>
-                Option.map(
-                  ~f=(cell: CellEditor.Model.t) => cell.editor,
-                  cell_opt,
-                )
-              )
-         );
-    (scratch_mode ? [] : [(Some("Prelude"), [model.cells.prelude.editor])])
-    @ [(Some("Setup"), [model.cells.setup.editor])]
+      |> List.concat_map(~f=tree => tree |> postorder |> List.filter_opt);
+    (scratch_mode ? [] : [(Some("Prelude"), [model.cells.prelude])])
+    @ [(Some("Setup"), [model.cells.setup])]
     @ [(Some("Derivation"), tree_editors)];
   };
 };

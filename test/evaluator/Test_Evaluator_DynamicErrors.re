@@ -28,12 +28,15 @@ let evaluates_to = (src, expected) =>
 let term_evaluates_to = (msg, d, expected) =>
   test_case(msg, `Quick, () => evaluation_test(msg, expected, d));
 
-/* As for int_of_string, a partial primitive leaves the call in place.
-   The operator spelling of power reports the error around the operation. */
+/* A partial primitive reports the error around the call or operation. */
 let partial_primitives = {
-  let stopped = (name, arg) => {
+  let stopped = (name, arg, err) => {
     let call = ap(Forward, builtin_fun(name), arg);
-    term_evaluates_to(name ++ " outside its domain", call, call);
+    term_evaluates_to(
+      name ++ " outside its domain",
+      call,
+      dynamic_error_hole(call, err),
+    );
   };
   let large = Bigint.(of_int(Int.max_value) + one);
   let power = (name, kind, one, exponent) => {
@@ -41,23 +44,52 @@ let partial_primitives = {
     term_evaluates_to(name, op, dynamic_error_hole(op, IntegerTooBig));
   };
   [
-    stopped("int_of_float", float(Float.nan)),
-    stopped("nat_of_float", float(Float.infinity)),
-    stopped("string_unescaped", string("\\q")),
-    stopped("string_match", tuple([string("["), string("x")])),
+    stopped("int_of_float", float(Float.nan), NonFiniteFloat),
+    stopped("nat_of_float", float(Float.infinity), NonFiniteFloat),
+    stopped("bool_of_string", string("a"), InvalidBoolOfString),
+    stopped("string_unescaped", string("\\q"), InvalidEscape),
+    stopped(
+      "string_match",
+      tuple([string("["), string("x")]),
+      InvalidPattern,
+    ),
     stopped(
       "string_replace",
       tuple([string("("), string("x"), string("y")]),
+      InvalidPattern,
     ),
-    stopped("string_search", tuple([string("["), string("x"), int(0)])),
+    stopped(
+      "string_search",
+      tuple([string("["), string("x"), int(0)]),
+      InvalidPattern,
+    ),
     stopped(
       "string_search",
       tuple([string("["), string("x"), big_int(large)]),
+      InvalidPattern,
     ),
     evaluates_to({|string_match("{", "{")|}, bool(true)),
     evaluates_to({|string_unescaped("\123")|}, string("{")),
-    stopped("int_power", tuple([int(1), big_int(large)])),
-    stopped("nat_power", tuple([nat7, nat(large)])),
+    /* The exponent fits but the result cannot. */
+    stopped(
+      "int_power",
+      tuple([int(2), int(Int.max_value)]),
+      IntegerTooBig,
+    ),
+    stopped(
+      "nat_power",
+      tuple([nat7, nat(Bigint.of_int(Int.max_value))]),
+      IntegerTooBig,
+    ),
+    power("Int result too large", Int(Power), int(2), int(Int.max_value)),
+    power(
+      "Nat result too large",
+      Nat(Power),
+      nat7,
+      nat(Bigint.of_int(Int.max_value)),
+    ),
+    stopped("int_power", tuple([int(1), big_int(large)]), IntegerTooBig),
+    stopped("nat_power", tuple([nat7, nat(large)]), IntegerTooBig),
     power("Int exponent too large", Int(Power), int(1), big_int(large)),
     power("Nat exponent too large", Nat(Power), nat7, nat(large)),
   ];

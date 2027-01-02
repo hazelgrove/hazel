@@ -13,6 +13,211 @@ module DeclaredTypes = {
   ];
 };
 
+let lists =
+  QCheck.list_size(QCheck.Gen.int_bound(6), QCheck.int_range(-4, 4));
+let below_zero =
+  QuickAndSlow.aim(~minimum=8, "negative cuts of nonempty lists");
+let empty = QuickAndSlow.aim(~minimum=2, "empty lists");
+
+let literal = xs =>
+  "[" ++ String.concat(~sep=",", List.map(xs, ~f=Int.to_string)) ++ "]";
+
+/* In parsed source -1 is a negation, in the result it is a literal. */
+module E = Language.IdTagged.FreshGrammar.Exp;
+let int_list = xs =>
+  E.list_lit(
+    ~ty=Language.IdTagged.FreshGrammar.Typ.int(),
+    List.map(xs, ~f=E.int),
+  );
+let pair_result = (source, a, b) =>
+  evaluation_test(source, E.tuple([a, b]), elaborate(AtOnce.exp(source)));
+
+/* A cut keeps exactly the positions before it on the left and the rest on the right. */
+let cut = (xs, i) => {
+  let text = literal(xs);
+  let source =
+    Printf.sprintf("(take(%s, %d), drop(%s, %d))", text, i, text, i);
+  let before = List.filteri(xs, ~f=(j, _) => j < i);
+  let after = List.filteri(xs, ~f=(j, _) => j >= i);
+  pair_result(source, int_list(before), int_list(after));
+};
+
+let sum = List.sum((module Int), ~f=Fn.id);
+let alternating_sum = xs =>
+  sum(List.mapi(xs, ~f=(i, x) => i mod 2 == 0 ? x : - x));
+
+/* Right subtraction alternates signs starting with plus. Left subtraction negates the sum. */
+let folds = xs => {
+  let text = literal(xs);
+  let source =
+    Printf.sprintf(
+      "(fold_left(%s, fun (a,x) -> a - x, 0), fold_right(%s, fun (x,a) -> x - a, 0))",
+      text,
+      text,
+    );
+  pair_result(source, E.int(- sum(xs)), E.int(alternating_sum(xs)));
+};
+
+/* Every two-list operation stops at the shorter side, even when it is empty. */
+let paired = ((xs, ys)) => {
+  let n = min(List.length(xs), List.length(ys));
+  let pairs = List.zip_exn(List.take(xs, n), List.take(ys, n));
+  let source =
+    Printf.sprintf(
+      {|let a = %s in let b = %s in
+    (zip(a, b), map2(a, b, fun (x,y) -> x - y),
+     all2(a, b, fun (x,y) -> x < y), any2(a, b, fun (x,y) -> x == y),
+     fold_left2(a, b, fun (acc,x,y) -> acc + x - y, 0),
+     fold_right2(a, b, fun (x,y,acc) -> x - y - acc, 0))|},
+      literal(xs),
+      literal(ys),
+    );
+  let differences = List.map(pairs, ~f=((x, y)) => x - y);
+  let values =
+    List.map(pairs, ~f=((x, y)) => E.tuple([E.int(x), E.int(y)]));
+  let expected =
+    E.tuple([
+      E.list_lit(
+        ~ty=Language.IdTagged.FreshGrammar.Typ.unknown(Internal),
+        values,
+      ),
+      int_list(differences),
+      E.bool(List.for_all(pairs, ~f=((x, y)) => x < y)),
+      E.bool(List.exists(pairs, ~f=((x, y)) => x == y)),
+      E.int(sum(differences)),
+      E.int(alternating_sum(differences)),
+    ]);
+  evaluation_test(source, expected, elaborate(AtOnce.exp(source)));
+};
+
+/* Sorting keeps all duplicates, unique keeps just the first of each. */
+let repeated = xs => {
+  let source =
+    Printf.sprintf(
+      "let a = %s in (sort(int_compare, a), unique(a))",
+      literal(xs),
+    );
+  pair_result(
+    source,
+    int_list(List.sort(xs, ~compare=Int.compare)),
+    int_list(List.stable_dedup(xs, ~compare=Int.compare)),
+  );
+};
+
+let unequal = QuickAndSlow.aim(~minimum=20, "unequal lengths");
+let duplicates = QuickAndSlow.aim(~minimum=3, "lists with duplicates");
+
+let paired_tests =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=48,
+    ~aims=[unequal, duplicates],
+    "Paired calls consume a shared prefix and sorting and unique respect multiplicity",
+    QCheck.pair(lists, lists),
+    ((xs, ys)) => {
+      if (List.length(xs) != List.length(ys)) {
+        QuickAndSlow.reach(unequal);
+      };
+      if (List.contains_dup(xs, ~compare=Int.compare)) {
+        QuickAndSlow.reach(duplicates);
+      };
+      paired((xs, ys));
+      repeated(xs);
+      true;
+    },
+  );
+
+let position_tests =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=80,
+    ~aims=[below_zero, empty],
+    "List cuts and subtraction folds follow the original positions",
+    QCheck.pair(lists, QCheck.int_range(-6, 9)),
+    ((xs, i)) => {
+      if (List.is_empty(xs)) {
+        QuickAndSlow.reach(empty);
+      } else if (i < 0) {
+        QuickAndSlow.reach(below_zero);
+      };
+      cut(xs, i);
+      folds(xs);
+      true;
+    },
+  );
+
+/* A failed lookup identifies the library call that exhausted its list. */
+let reports_failure = (~index=`One, source, name, reason) => {
+  Language.(
+    switch (DHExp.strip_ascriptions(parse_and_evaluate(source)).term) {
+    | DynamicErrorHole(
+        { term: Ap(_, { term: BuiltinFun(actual), _ }, arg), _ },
+        err,
+      ) =>
+      String.equal(name, actual)
+      && InvalidOperationError.equal(reason, err)
+      && (
+        switch (name, arg.term) {
+        | (
+            "nth",
+            Tuple([Unlabeled({ term: ListLit(([], _)), _ }), Unlabeled(i)]),
+          ) =>
+          switch (index, i.term) {
+          | (`One, Atom(Int(n))) => Bigint.equal(n, Bigint.one)
+          | (`Hole, EmptyHole)
+          | (`Error, DynamicErrorHole(_, DivideByZero)) => true
+          /* The remaining index itself must survive the lookup. */
+          | _ => false
+          }
+        /* Only nth has a remaining index. No other argument shape can
+           witness its expected empty list and index. */
+        | ("nth", _) => false
+        | _ => true
+        }
+      )
+    /* Only an error around a builtin call identifies both name and reason. */
+    | _ => false
+    }
+  );
+};
+
+/* Every index past the end and every unsuccessful search have a reason. */
+let failed_lookups =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=40,
+    "Missing list elements leave a marked call with a reason",
+    QCheck.pair(lists, QCheck.bool),
+    ((xs, hole)) => {
+      let text = literal(xs);
+      let index = Int.to_string(List.length(xs) + 1);
+      let pairs =
+        "["
+        ++ String.concat(
+             ~sep=",",
+             List.map(xs, ~f=x => "(" ++ Int.to_string(x) ++ ",0)"),
+           )
+        ++ "]";
+      reports_failure(
+        "nth(" ++ text ++ "," ++ index ++ ")",
+        "nth",
+        ListIndexOutOfBounds,
+      )
+      && reports_failure(
+           ~index=hole ? `Hole : `Error,
+           hole ? "nth([], ?)" : "nth([], 1 / 0)",
+           "nth",
+           ListIndexOutOfBounds,
+         )
+      && reports_failure(
+           "find(" ++ text ++ ",fun x -> false)",
+           "find",
+           NoMatchingElement,
+         )
+      && reports_failure("assoc(" ++ pairs ++ ",9)", "assoc", MissingKey);
+    },
+  );
+
 let tests = (
   "Evaluator.ListBuiltins",
   [
@@ -497,5 +702,27 @@ let tests = (
       )
     ),
   ]
-  @ DeclaredTypes.tests,
+  @ DeclaredTypes.tests
+  @ position_tests
+  @ paired_tests
+  @ failed_lookups
+  @ [
+    test_case("head and tail need an element", `Quick, () =>
+      List.iter(["head", "tail"], ~f=name =>
+        check(
+          bool,
+          name,
+          true,
+          reports_failure(name ++ "([])", name, EmptyList),
+        )
+      )
+    ),
+    test_case("a written undefined stays a hole", `Quick, () =>
+      evaluation_test(
+        "undefined",
+        E.undefined(),
+        elaborate(parse_exp("undefined")),
+      )
+    ),
+  ],
 );

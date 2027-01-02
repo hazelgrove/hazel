@@ -99,6 +99,8 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
     List.equal(equal_mark, ms1, ms2) && Any.fast_equal(ex1, ex2)
   | (IsDeferral(p1), IsDeferral(p2)) => p1 == p2
   | (IsBadPartialAp(e1), IsBadPartialAp(e2)) => equal_partial_ap(e1, e2)
+  | (DynamicError(e1), DynamicError(e2)) =>
+    InvalidOperationError.equal(e1, e2)
   | (BuiltinError(b1), BuiltinError(b2)) => equal_builtin(b1, b2)
   | (
       InvalidUseMode({ bad_typ: b1, inner_typ: i1 }),
@@ -201,7 +203,8 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
      side is ignored because each like pair is matched above, and marks of
      different constructors are never equal. */
   | (
-      BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
+      DynamicError(_) | BuiltinError(_) | Free(_) | IsBadPartialAp(_) |
+      InexhaustiveMatch(_) |
       InvalidUseMode(_) |
       BadTrivAp(_) |
       DotOperatorRequiresTuple |

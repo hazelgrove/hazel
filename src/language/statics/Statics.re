@@ -2879,15 +2879,19 @@ and uexp_to_info_map_core =
         ~co_ctx,
         m,
       );
-    | DynamicErrorHole(e, err) =>
-      let (e, e_elab, m) = go(~ana, e, m);
+    | DynamicErrorHole(operation, err) =>
+      let (e, e_elab, m) = go(~ana, operation, m);
+      let m = append_mark_exp(m, operation, [DynamicError(err)]);
       add(
         ~elab_term=DynamicErrorHole(e_elab, err) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
         ~syn_ty=e.syn_ty,
         ~disputed=_ => e.disputed,
         ~known=e.known,
-        ~marks=e.marks,
+        /* What is inside is marked. The hole itself is not shown, so a mark
+           on it would be drawn on what is around it. */
+        ~mark_mismatch=false,
+        ~marks=[],
         ~co_ctx=e.co_ctx,
         ~probe_targets=e.probe_targets,
         m,

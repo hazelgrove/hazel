@@ -28,6 +28,22 @@ let aliases = [
   ("combine", "zip"),
 ];
 
+/* These evaluator forms are reached only in the empty arm of a list
+   function. Its public binding remains the Hazel function, so looking for
+   an element still evaluates the predicate exactly once per candidate. */
+let failures: forms =
+  List.map(
+    [
+      ("head", InvalidOperationError.EmptyList),
+      ("tail", EmptyList),
+      ("nth", ListIndexOutOfBounds),
+      ("find", NoMatchingElement),
+      ("assoc", MissingKey),
+    ],
+    ~f=((name, reason)) =>
+    (name, arg => undefined_call(name, arg, reason))
+  );
+
 let builtins =
   [
     {
@@ -800,7 +816,10 @@ let builtins =
                 match(
                   var("xs"),
                   [
-                    (Pat.list_lit([]), undefined()),
+                    (
+                      Pat.list_lit([]),
+                      ap(Forward, builtin_fun("head"), var("xs")),
+                    ),
                     (Pat.cons(Pat.var("x"), Pat.wild()), var("x")),
                   ],
                 ),
@@ -830,7 +849,10 @@ let builtins =
                 match(
                   var("xs"),
                   [
-                    (Pat.list_lit([]), undefined()),
+                    (
+                      Pat.list_lit([]),
+                      ap(Forward, builtin_fun("tail"), var("xs")),
+                    ),
                     (Pat.cons(Pat.wild(), Pat.var("xs")), var("xs")),
                   ],
                 ),
@@ -890,7 +912,14 @@ let builtins =
                 match(
                   var("xs"),
                   [
-                    (Pat.list_lit([]), undefined()),
+                    (
+                      Pat.list_lit([]),
+                      ap(
+                        Forward,
+                        builtin_fun("nth"),
+                        tuple([var("xs"), var("n")]),
+                      ),
+                    ),
                     (
                       Pat.cons(Pat.var("x"), Pat.var("xs")),
                       if_(
@@ -1712,7 +1741,14 @@ let builtins =
                 match(
                   var("xs"),
                   [
-                    (Pat.list_lit([]), undefined()),
+                    (
+                      Pat.list_lit([]),
+                      ap(
+                        Forward,
+                        builtin_fun("find"),
+                        tuple([var("xs"), var("pred")]),
+                      ),
+                    ),
                     (
                       Pat.cons(Pat.var("x"), Pat.var("xs")),
                       if_(
@@ -2275,7 +2311,14 @@ let builtins =
                 match(
                   var("xs"),
                   [
-                    (Pat.list_lit([]), undefined()),
+                    (
+                      Pat.list_lit([]),
+                      ap(
+                        Forward,
+                        builtin_fun("assoc"),
+                        tuple([var("xs"), var("key")]),
+                      ),
+                    ),
                     (
                       Pat.cons(
                         Pat.tuple([Pat.var("k"), Pat.var("v")]),

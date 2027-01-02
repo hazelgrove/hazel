@@ -94,15 +94,25 @@ let mix = (c1: C.t, c2: C.t, t: float): C.t => {
 
 /* --- builtin wrappers --- */
 
+let with_color = (name, arg, color, f) =>
+  switch (C.read(color)) {
+  | None => None
+  | Some(Error(err)) => undefined_call(name, arg, err)
+  | Some(Ok(c)) => f(c)
+  };
+
 let color_unary = (name, f): BuiltinsUtil.fn => {
   name,
   arg: Prod([Unlabeled(C.typ), Unlabeled(float())]),
   ret: ty,
-  imp:
-    binary((d1, d2) => {
-      let-unbox amount = (Atom(Float), d2);
-      C.of_exp(d1) |> Option.map(~f=c => C.exp_of(f(c, amount)));
-    }),
+  imp: arg =>
+    binary(
+      (d1, d2) => {
+        let-unbox amount = (Atom(Float), d2);
+        with_color(name, arg, d1, c => Some(C.exp_of(f(c, amount))));
+      },
+      arg,
+    ),
   custom_statics: None,
 };
 
@@ -127,18 +137,7 @@ let builtins: list(BuiltinsUtil.fn) = [
   color_unary("color_with_lightness", (c, l') =>
     map_oklch(((_, ch, h)) => (l', ch, h), c)
   ),
-  {
-    name: "color_fade",
-    arg: Prod([Unlabeled(C.typ), Unlabeled(float())]),
-    ret: ty,
-    imp:
-      binary((d1, d2) => {
-        let-unbox a = (Atom(Float), d2);
-        C.of_exp(d1)
-        |> Option.map(~f=c => C.exp_of(C.Fade(c, clamp(0., 100., a))));
-      }),
-    custom_statics: None,
-  },
+  color_unary("color_fade", (c, a) => C.Fade(c, clamp(0., 100., a))),
   {
     /* The only component a derivation actually needs to read: it is what lets a
        program place a color RELATIVE to a scheme's own background and text,
@@ -148,21 +147,27 @@ let builtins: list(BuiltinsUtil.fn) = [
     arg: ty,
     ret: Atom(Float),
     imp: d =>
-      C.of_exp(d) |> Option.map(~f=c => Fresh.Exp.float(lightness(c))),
+      with_color("color_lightness", d, d, c =>
+        Some(Fresh.Exp.float(lightness(c)))
+      ),
     custom_statics: None,
   },
   {
     name: "color_mix",
     arg: Prod([Unlabeled(C.typ), Unlabeled(C.typ), Unlabeled(float())]),
     ret: ty,
-    imp:
-      ternary((d1, d2, d3) => {
-        let-unbox t = (Atom(Float), d3);
-        switch (C.of_exp(d1), C.of_exp(d2)) {
-        | (Some(c1), Some(c2)) => Some(C.exp_of(mix(c1, c2, t)))
-        | _ => None
-        };
-      }),
+    imp: arg =>
+      ternary(
+        (d1, d2, d3) => {
+          let-unbox t = (Atom(Float), d3);
+          with_color("color_mix", arg, d1, c1 =>
+            with_color("color_mix", arg, d2, c2 =>
+              Some(C.exp_of(mix(c1, c2, t)))
+            )
+          );
+        },
+        arg,
+      ),
     custom_statics: None,
   },
 ];

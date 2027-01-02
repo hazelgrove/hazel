@@ -867,10 +867,10 @@ module Color = {
   /* Strip ascriptions first: a builtin's result carries an ascription to its
      declared return type, so `color_with_lightness(...)` decodes as
      `Asc(Oklch(...), ColorValue)` and the unboxing below would miss it. */
-  let rec of_exp = (v: Exp.t): option(t) => {
+  let rec read = (v: Exp.t): option(result(t, InvalidOperationError.t)) => {
     let v = DHExp.strip_ascriptions(v);
     switch (Unboxing.unbox(SumNoArg("Transparent"), v)) {
-    | Matches () => Some(Transparent)
+    | Matches () => Some(Ok(Transparent))
     | _ =>
       switch (Unboxing.unbox(SumWithArg("Rgb"), v)) {
       | Matches(arg) =>
@@ -882,8 +882,8 @@ module Color = {
             Unboxing.unbox(Atom(Int), b),
           ) {
           /* Hazel Ints are arbitrary-precision, so a byte has to come back
-             through `Bigint.to_int`; anything outside 0..255 is clamped
-             rather than rejected, since a picker drag can overshoot. */
+             through `Bigint.to_int`. Clamp machine integers to 0..255
+             since a picker drag can overshoot. */
           | (Matches(r), Matches(g), Matches(b)) =>
             let byte = v =>
               switch (Bigint.to_int(v)) {
@@ -891,8 +891,8 @@ module Color = {
               | None => None
               };
             switch (byte(r), byte(g), byte(b)) {
-            | (Some(r), Some(g), Some(b)) => Some(Rgb(r, g, b))
-            | _ => None
+            | (Some(r), Some(g), Some(b)) => Some(Ok(Rgb(r, g, b)))
+            | _ => Some(Error(IntegerTooBig))
             };
           | _ => None
           }
@@ -908,7 +908,8 @@ module Color = {
               Unboxing.unbox(Atom(Float), c),
               Unboxing.unbox(Atom(Float), h),
             ) {
-            | (Matches(l), Matches(c), Matches(h)) => Some(Oklch(l, c, h))
+            | (Matches(l), Matches(c), Matches(h)) =>
+              Some(Ok(Oklch(l, c, h)))
             | _ => None
             }
           | _ => None
@@ -918,8 +919,9 @@ module Color = {
           | Matches(arg) =>
             switch (Unboxing.unbox(Tuple(2), arg)) {
             | Matches([inner, a]) =>
-              switch (of_exp(inner), Unboxing.unbox(Atom(Float), a)) {
-              | (Some(inner), Matches(a)) => Some(Fade(inner, a))
+              switch (read(inner), Unboxing.unbox(Atom(Float), a)) {
+              | (Some(inner), Matches(a)) =>
+                Some(Result.map(inner, ~f=c => Fade(c, a)))
               | _ => None
               }
             | _ => None
@@ -930,6 +932,8 @@ module Color = {
       }
     };
   };
+
+  let of_exp = v => Core.Option.bind(read(v), ~f=Result.ok);
 
   /* ---- Rendering to CSS ---- */
 

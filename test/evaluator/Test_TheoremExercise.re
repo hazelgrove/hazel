@@ -525,6 +525,36 @@ module Session = {
     );
   };
 
+  let frozen_errors = () => {
+    let base = Mode.Model.of_spec(spec);
+    let with_lemmas = (model: Mode.Model.t, code) =>
+      {
+        ...model,
+        cells: {
+          ...model.cells,
+          lemmas: Test_LineNumbers.cell(code),
+        },
+      }
+      |> calculate(~is_edited=true)
+      |> answered;
+    let count = model =>
+      Mode.Model.get_problem_editors(model)
+      |> List.concat_map(~f=snd)
+      |> List.sum((module Int), ~f=(cell: Web.CellEditor.Model.t) =>
+           Id.Map.length(Web.EvalResult.Model.runtime_errors(cell.result))
+         );
+    let first = with_lemmas(base, "let n = 1 / 0 in ?");
+    check(int, "the theorem evaluated Lemmas", 1, count(first));
+    let frozen = with_lemmas(first, "let n = 1 / 1 in let same = 1 in ?");
+    check(
+      bool,
+      "proof frozen",
+      true,
+      Option.is_some(Mode.Model.redefinitions(frozen)),
+    );
+    check(int, "no reports from the old proof", 0, count(frozen));
+  };
+
   let refused = model => Option.is_some(Mode.Model.redefinitions(model));
 
   /* A reply queued before a redefinition cannot advance the hidden goal. */
@@ -655,6 +685,11 @@ let tests = (
   "TheoremExercise",
   goal_reads_the_prelude
   @ [
+    test_case(
+      "a frozen proof has no current errors",
+      `Quick,
+      Session.frozen_errors,
+    ),
     test_case(
       "Reverse! Reverse! uses unfold_rev and rev_nil",
       `Quick,

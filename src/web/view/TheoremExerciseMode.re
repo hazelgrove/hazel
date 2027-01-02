@@ -108,16 +108,6 @@ module Model = {
     prefix ++ TheoremExercise.show_spec(spec) ++ "\n";
   };
 
-  /* Editors whose problems should appear in the Problems sidebar. All three
-     cells are always rendered (Prelude read-only, Theorem prove-only) and
-     all are jumpable, so all are listed. */
-  let get_problem_editors =
-      (model: t): list((option(string), list(CodeEditable.Model.t))) => [
-    (Some("Prelude"), [model.cells.prelude.editor]),
-    (Some("Lemmas"), [model.cells.lemmas.editor]),
-    (Some("Theorem"), [model.cells.theorem.editor]),
-  ];
-
   /* That the lemmas change what the goal means */
   let redefinitions = (model: t): option(list(Redefinitions.part)) => {
     let { term: scratch, info_map, _ }: CachedStatics.t =
@@ -127,6 +117,32 @@ module Model = {
       ~scratch,
       info_map,
     );
+  };
+
+  /* Editors whose problems should appear in the Problems sidebar. All three
+     cells are always rendered (Prelude read-only, Theorem prove-only) and
+     all are jumpable, so all are listed. */
+  let get_problem_editors =
+      (model: t): list((option(string), list(CellEditor.Model.t))) => {
+    /* The worker sends the Lemmas result to Prelude too. Only Lemmas
+       tracks its freshness. A frozen proof likewise keeps an old result.
+       Problems already shares current reports across all three editors. */
+    let without_result = (cell: CellEditor.Model.t) => {
+      ...cell,
+      result: EvalResult.Model.init,
+    };
+    let theorem = model.cells.theorem;
+    [
+      (Some("Prelude"), [without_result(model.cells.prelude)]),
+      (Some("Lemmas"), [model.cells.lemmas]),
+      (
+        Some("Theorem"),
+        [
+          Option.is_some(redefinitions(model))
+            ? without_result(theorem) : theorem,
+        ],
+      ),
+    ];
   };
 };
 

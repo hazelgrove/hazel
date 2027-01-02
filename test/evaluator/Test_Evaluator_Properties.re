@@ -973,6 +973,16 @@ let check_incremental_runs =
             EvaluatorState.get_probes(state_fresh),
             EvaluatorState.get_probes(state_incr),
           );
+          check(
+            bool,
+            msg ++ ": the same runtime errors",
+            true,
+            Id.Map.equal(
+              InvalidOperationError.equal,
+              EvaluatorState.get_errors(state_fresh),
+              EvaluatorState.get_errors(state_incr),
+            ),
+          );
           on_compared(before, exp, elab, state_incr);
           go(~prev=Some((exp, state_incr.incr_eval)), rest);
         | (Some(StepLimitExceeded), Some(StepLimitExceeded))

@@ -215,14 +215,13 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         let-unbox m = (Atom(Int), d1);
         let-unbox n = (Atom(Int), d2);
         if (Bigint.equal(n, Bigint.zero)) {
-          Some(
-            dynamic_error_hole(
-              ap(Forward, builtin_fun("int_mod"), tuple([d1, d2])),
-              DivideByZero,
-            ),
-          );
+          undefined_call("int_mod", tuple([d1, d2]), DivideByZero);
         } else {
-          Some(big_int(Bigint.(%)(m, n)));
+          /* Euclidean residue is independent of the divisor's sign.
+             Bigint.% requires a positive divisor. */
+          Some(
+            big_int(Bigint.(%)(m, Bigint.abs(n))),
+          );
         };
       }),
     custom_statics: None,
@@ -237,12 +236,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         let-unbox m = (Atom(SInt), d1);
         let-unbox n = (Atom(SInt), d2);
         if (n == 0) {
-          Some(
-            dynamic_error_hole(
-              ap(Forward, builtin_fun("sint_mod"), tuple([d1, d2])),
-              DivideByZero,
-            ),
-          );
+          undefined_call("sint_mod", tuple([d1, d2]), DivideByZero);
         } else {
           Some(sint(m mod n));
         };
@@ -259,12 +253,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         let-unbox m = (Atom(Nat), d1);
         let-unbox n = (Atom(Nat), d2);
         if (Bigint.equal(n, Bigint.zero)) {
-          Some(
-            dynamic_error_hole(
-              ap(Forward, builtin_fun("nat_mod"), tuple([d1, d2])),
-              DivideByZero,
-            ),
-          );
+          undefined_call("nat_mod", tuple([d1, d2]), DivideByZero);
         } else {
           Some(nat(Bigint.(%)(m, n)));
         };
@@ -281,12 +270,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         let-unbox m = (Atom(Float), d1);
         let-unbox n = (Atom(Float), d2);
         if (Float.equal(n, 0.0)) {
-          Some(
-            dynamic_error_hole(
-              ap(Forward, builtin_fun("float_mod"), tuple([d1, d2])),
-              DivideByZero,
-            ),
-          );
+          undefined_call("float_mod", tuple([d1, d2]), DivideByZero);
         } else {
           Some(float(Float.mod_float(m, n)));
         };
@@ -386,7 +370,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
       let-unbox s = (Atom(String), d);
       try(Some(Exp.string(Scanf.unescaped(s)))) {
       | Scanf.Scan_failure(_)
-      | End_of_file => None
+      | End_of_file => undefined_call("string_unescaped", d, InvalidEscape)
       };
     },
     custom_statics: None,
@@ -468,12 +452,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
         switch (sliced) {
         | Some(sliced) => Some(string(sliced))
         | None =>
-          Some(
-            dynamic_error_hole(
-              ap(Forward, builtin_fun("string_sub"), tuple([d1, d2, d3])),
-              IndexOutOfBounds,
-            ),
-          )
+          undefined_call("string_sub", tuple([d1, d2, d3]), IndexOutOfBounds)
         };
       }),
     custom_statics: None,
@@ -501,8 +480,11 @@ let string_fns: list(BuiltinsUtil.fn) = [
       binary((d1, d2) => {
         let-unbox regexp = (Atom(String), d1);
         let-unbox str = (Atom(String), d2);
-        let+ found = HazelString.matches(regexp, str);
-        Exp.bool(found);
+        switch (HazelString.matches(regexp, str)) {
+        | Some(found) => Some(Exp.bool(found))
+        | None =>
+          undefined_call("string_match", Exp.tuple([d1, d2]), InvalidPattern)
+        };
       }),
     custom_statics: None,
   },
@@ -520,8 +502,15 @@ let string_fns: list(BuiltinsUtil.fn) = [
         let-unbox regexp = (Atom(String), d1);
         let-unbox str = (Atom(String), d2);
         let-unbox repl = (Atom(String), d3);
-        let+ result = HazelString.replace(regexp, str, repl);
-        Exp.string(result);
+        switch (HazelString.replace(regexp, str, repl)) {
+        | Some(result) => Some(Exp.string(result))
+        | None =>
+          undefined_call(
+            "string_replace",
+            Exp.tuple([d1, d2, d3]),
+            InvalidPattern,
+          )
+        };
       }),
     custom_statics: None,
   },
@@ -537,7 +526,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
         let-unbox regexp = (Atom(String), d1);
         let-unbox str = (Atom(String), d2);
         let-unbox idx = (Atom(Int), d3);
-        let+ found =
+        let found =
           switch (Bigint.to_int(idx)) {
           | None when Bigint.(idx < zero) =>
             HazelString.search(regexp, str, 0)
@@ -546,7 +535,15 @@ let string_fns: list(BuiltinsUtil.fn) = [
             (-1);
           | Some(idx) => HazelString.search(regexp, str, idx)
           };
-        Exp.int(found);
+        switch (found) {
+        | Some(found) => Some(Exp.int(found))
+        | None =>
+          undefined_call(
+            "string_search",
+            Exp.tuple([d1, d2, d3]),
+            InvalidPattern,
+          )
+        };
       }),
     custom_statics: None,
   },

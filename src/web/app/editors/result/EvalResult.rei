@@ -34,6 +34,7 @@ module Model: {
   let unpersist: persistent => t;
   let probe_results: t => option(Language.Sample.Map.t);
   let test_results: t => option(Language.TestResults.t);
+  let runtime_errors: t => Util.Id.Map.t(Language.InvalidOperationError.t);
   let dynamics: t => Language.Dynamics.Map.t;
   type shown =
     | Nothing

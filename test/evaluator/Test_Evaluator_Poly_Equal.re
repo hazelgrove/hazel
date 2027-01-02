@@ -41,11 +41,12 @@ let tests = (
       },
     ),
     test_case(
-      "Labels that differ inside a constructor keep equality indeterminate",
+      "Values with labels that differ inside a constructor cannot be compared",
       `Quick,
       () =>
       parse_and_evaluate_test(
         ~ignore_constructor_types=true,
+        ~error=Incomparable,
         "Some(a=1, b=2) == Some(a=3, c=2)",
         "type T = + Some(?) in Some((a=1, b=2)) == Some((a=3, c=2))",
       )
@@ -190,10 +191,10 @@ let tests = (
           false,
           "type S = +A(?)+B(Int) in [A(1), B(0)] == [A(true), B(1)]",
         );
-        /* When the decided member is equal, an indeterminate sibling still leaves == stuck. */
+        /* With no unequal member, the conflicting payloads prevent a verdict. */
         check(
           Alcotest.bool,
-          "equal member + indeterminate member stays stuck",
+          "an equal member leaves the payload conflict marked",
           true,
           switch (
             DHExp.term_of(
@@ -202,8 +203,11 @@ let tests = (
               ),
             )
           ) {
-          | BinOp(Poly(Equals), _, _) => true
-          /* Any other root means the comparison itself did not stay stuck. */
+          | DynamicErrorHole(
+              { term: BinOp(Poly(Equals), _, _), _ },
+              Incomparable,
+            ) =>
+            true
           | _ => false
           },
         );
@@ -261,13 +265,11 @@ let tests = (
       `Quick,
       () => {
         evaluation_test(
-          ~ignore_dynamic_errors=true,
           "Hidden inconsistency caught in dynamics",
           dynamic_error_hole(elaborate(parse_exp("1 == 1.")), Incomparable),
           elaborate(parse_exp("let x: ? = 1 in let y: ? = 1. in x == y")),
         );
         evaluation_test(
-          ~ignore_dynamic_errors=true,
           "Hidden containing arrow caught in dynamics",
           dynamic_error_hole(
             elaborate(parse_exp("(fun x -> x) == (fun x -> x)")),
@@ -276,7 +278,6 @@ let tests = (
           elaborate(parse_exp("let f = fun x -> x in f == f")),
         );
         evaluation_test(
-          ~ignore_dynamic_errors=true,
           "Labeled tuple with different labels",
           dynamic_error_hole(
             elaborate(parse_exp("(a=1, b=2) == (a=1, c=2)")),
@@ -285,7 +286,6 @@ let tests = (
           elaborate(parse_exp("(a=1, b=2) == (a=1, c=2)")),
         );
         evaluation_test(
-          ~ignore_dynamic_errors=true,
           "Labeled tuple with rearragned labels",
           dynamic_error_hole(
             elaborate(parse_exp("(a=1, b=2) == (b=2, a=1)")),
@@ -294,7 +294,6 @@ let tests = (
           elaborate(parse_exp("(a=1, b=2) == (b=2, a=1)")),
         );
         evaluation_test(
-          ~ignore_dynamic_errors=true,
           "Typfun is not comparable",
           ~ignore_constructor_types=true,
           dynamic_error_hole(
@@ -304,7 +303,6 @@ let tests = (
           elaborate(parse_exp("let f = typfun X -> 1 in f == f")),
         );
         evaluation_test(
-          ~ignore_dynamic_errors=true,
           "Hidden containing arrow in tuple caught in dynamics",
           ~ignore_constructor_types=true,
           dynamic_error_hole(
@@ -330,7 +328,11 @@ let tests = (
             msg,
             true,
             switch (DHExp.term_of(parse_and_evaluate(s))) {
-            | BinOp(Poly(Equals), _, _) => true
+            | DynamicErrorHole(
+                { term: BinOp(Poly(Equals), _, _), _ },
+                Incomparable,
+              ) =>
+              true
             /* Anything else means `==` was decided (a Bool) or the term
                evaluated to some other form, neither of which is stuck. */
             | _ => false

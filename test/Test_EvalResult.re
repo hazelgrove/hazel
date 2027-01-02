@@ -178,13 +178,14 @@ let check_result_hidden_by_settings = () => {
   );
 };
 
-let calculate = (~queue_worker=None, ~incremental_eval=true, model, term) => {
+let calculate =
+    (~queue_worker=None, ~dynamics=true, ~incremental_eval=true, model, term) => {
   open Language;
   let settings = {
     ...CoreSettings.off,
     statics: true,
     elaborate: true,
-    dynamics: true,
+    dynamics,
     incremental_eval,
   };
   Web.EvalResult.Update.calculate(
@@ -313,6 +314,50 @@ let test_unmatched_literal = () => {
       "let y = 5 in let f = fun 3 -> y in f(2)",
     ],
   );
+};
+
+/* The errors kept from before evaluation was switched off can be of a program
+   that has changed since. */
+let test_errors_without_evaluation = () => {
+  let count = model =>
+    Language.Id.Map.length(Web.EvalResult.Model.runtime_errors(model));
+  let program = Test_Evaluator_Prelude.parse_exp("1 / 0");
+  let on = calculate(Web.EvalResult.Model.init, program);
+  check(int, "with evaluation", 1, count(on));
+  let edited =
+    Test_Evaluator_Incremental.replace_int_lit(~from=0, ~to_=1, program);
+  let pending =
+    calculate(
+      ~queue_worker=Some(_ => Web.WorkerClient.new_request_id()),
+      on,
+      edited,
+    );
+  let timed_out =
+    Web.EvalResult.Update.update(
+      ~settings=Web.Settings.Model.init,
+      UpdateResult(ResultFail(Timeout)),
+      pending,
+    ).
+      model;
+  let failed =
+    calculate(
+      ~queue_worker=Some(_ => Web.WorkerClient.new_request_id()),
+      timed_out,
+      edited,
+    );
+  let successful = calculate(on, edited);
+  check(
+    list(int),
+    "edit, timeout, successful edit and undo",
+    [0, 0, 0, 1],
+    List.map(
+      [pending, failed, successful, calculate(successful, program)],
+      ~f=count,
+    ),
+  );
+  let off = calculate(~dynamics=false, on, program);
+  check(int, "without", 0, count(off));
+  check(int, "and with it again", 1, count(calculate(off, program)));
 };
 
 /* A result still knows which value was missed when the coverage
@@ -648,6 +693,11 @@ let tests = (
       "Keep different sums apart in a result",
       `Slow,
       constructor_collisions,
+    ),
+    test_case(
+      "no runtime errors while evaluation is off",
+      `Quick,
+      test_errors_without_evaluation,
     ),
     test_case(
       "unmatched values are identified at the result, including inside a tuple",

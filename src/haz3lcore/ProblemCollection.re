@@ -9,6 +9,7 @@ type problem_category =
   | Syntax
   | Hole
   | Static
+  | Runtime
   | Warning
   | Projector;
 
@@ -33,6 +34,7 @@ type problem_context = {
   hole_ids: list(Grout.t),
   concave_holes: list(Grout.t),
   static_error_ids: list((Id.t, Info.t)),
+  runtime_errors: list((Id.t, InvalidOperationError.t)),
   warning_ids: list((Id.t, Info.t)),
   projector_errors: list((Id.t, ProjectorKind.t, ProjectorBase.error)),
   segment: Segment.t,
@@ -53,6 +55,7 @@ let make_problem_context =
     (
       ~display_warnings: bool,
       ~statics: CachedStatics.t,
+      ~runtime_errors: Id.Map.t(InvalidOperationError.t),
       ~syntax: CachedSyntax.t,
     )
     : problem_context => {
@@ -102,6 +105,14 @@ let make_problem_context =
       ~init=([], []),
       statics.error_ids,
     );
+  /* The result can be that of a program with other editors' code around this
+     one's, or, until the next one is there, of the program before an edit. */
+  let runtime_errors =
+    Id.Map.to_alist(runtime_errors)
+    |> List.filter(~f=((id, _)) =>
+         Option.is_some(Statics.Map.lookup(id, info_map))
+         && Option.exists(resolve_nearest(id), ~f=id_in_this_editor)
+       );
   /* Collect warning ids with their info */
   let warning_ids =
     if (display_warnings) {
@@ -140,6 +151,7 @@ let make_problem_context =
     hole_ids,
     concave_holes,
     static_error_ids,
+    runtime_errors,
     warning_ids,
     projector_errors,
     segment: syntax.segment,
@@ -220,6 +232,16 @@ let collect_category =
            source: FromInfo(ci),
          }
        )
+  | Runtime =>
+    ctx.runtime_errors
+    |> Sequence.of_list
+    |> Sequence.map(~f=((id, err)) =>
+         {
+           id,
+           category: Runtime,
+           source: Structural(InvalidOperationError.err_msg(err)),
+         }
+       )
   | Warning =>
     ctx.warning_ids
     |> Sequence.of_list
@@ -244,8 +266,11 @@ let collect_category =
 
 /* ---------- Convenience: all problems ---------- */
 
+let categories = [Syntax, Hole, Static, Runtime, Warning];
+
 let collect_all_problems = (ctx: problem_context): list(problem) => {
-  [Syntax, Hole, Static, Warning, Projector]
+  categories
+  @ [Projector]
   |> List.concat_map(~f=cat => collect_category(ctx, cat) |> Sequence.to_list);
 };
 
@@ -254,6 +279,7 @@ let collect_all_problems = (ctx: problem_context): list(problem) => {
 /* One editor contributing problems to a sidebar group. */
 type editor_source = {
   statics: CachedStatics.t,
+  runtime_errors: Id.Map.t(InvalidOperationError.t),
   syntax: CachedSyntax.t,
 };
 
@@ -308,11 +334,24 @@ let make =
     (~display_warnings: bool, inputs: list(editor_group_input))
     : problem_collection => {
   let seen: Hash_set.t((Id.t, problem_category)) = Hash_set.Poly.create();
+  /* One cell can run the code of another, as an exercise's Setup that of its
+     Prelude. An error is listed where the code is, whichever cell ran it. */
+  let runtime_errors =
+    List.concat_map(inputs, ~f=(input: editor_group_input) => input.sources)
+    |> List.fold(
+         ~init=Id.Map.empty,
+         ~f=(errors, { runtime_errors, _ }: editor_source) =>
+         Id.Map.merge_skewed(
+           errors, runtime_errors, ~combine=(~key as _, first, _) =>
+           first
+         )
+       );
   let collect_source = (source: editor_source) => {
     let ctx =
       make_problem_context(
         ~display_warnings,
         ~statics=source.statics,
+        ~runtime_errors,
         ~syntax=source.syntax,
       );
     let problems_by_category =
@@ -345,7 +384,7 @@ let make =
               |> List.sort(~compare=(a, b) => compare(a.pos, b.pos));
             (cat, located);
           },
-        [Syntax, Hole, Static, Warning],
+        categories,
       );
     problems_by_category;
   };
@@ -372,7 +411,7 @@ let make =
                       per_source,
                     ),
                   ),
-              [Syntax, Hole, Static, Warning],
+              categories,
             );
           let counts =
             List.map(
@@ -394,7 +433,7 @@ let make =
       inputs,
     );
   let counts =
-    [Syntax, Hole, Static, Warning]
+    categories
     |> List.map(~f=cat =>
          (
            cat,

@@ -32,7 +32,8 @@ let table =
       info,
       ~parent as _: external_action => Ui_effect.t(unit),
       (headers, rows): (list(LabeledTuple.label), list(list(Exp.t))),
-      ~view_seg: (Sort.t, Segment.t) => Node.t,
+      ~view_seg:
+         (~classes: Id.t => list(string), Sort.t, Segment.t) => Node.t,
     ) => {
   let numeric = numeric_columns(rows);
   table_view(
@@ -141,7 +142,15 @@ module M: Projector = {
       View.mk(
         Node.div(
           ~attrs=[Attr.classes(["table-inner"])],
-          [table(info, ~view_seg, ~parent, data)],
+          [
+            table(
+              info,
+              ~view_seg=
+                (~classes, sort, seg) => view_seg(~classes, sort, seg),
+              ~parent,
+              data,
+            ),
+          ],
         ),
       )
     };

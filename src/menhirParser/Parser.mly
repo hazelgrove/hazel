@@ -999,8 +999,8 @@ exp:
     | ERROR_HOLE; e = exp; QUESTION; s = QUOTED_LABEL; GREATER_THAN; GREATER_THAN {
         (* Conversion runs after the parser's fallback handler. Only pass it
            names that decode to an error. *)
-        match Language.InvalidOperationError.t_of_sexp (Sexp.Atom s) with
-        | exception Sexplib.Conv.Of_sexp_error _ -> give_up ()
+        match Language.InvalidOperationError.t_of_sexp (Sexplib.Sexp.of_string s) with
+        | exception (Sexplib.Conv.Of_sexp_error _ | Sexplib.Sexp.Parse_error _ | Failure _) -> give_up ()
         | _ -> DynamicErrorHole (e, s)
       }
     | UNDEF; {Undefined}

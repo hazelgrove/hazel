@@ -939,7 +939,8 @@ let lawful = src =>
     Alcotest.(check(bool, "keeps the law", true, keeps_law(src)))
   );
 
-/* An equality either stops or gives the answer dictated by the lengths. */
+/* With no term holes, equality must give the answer dictated by the
+   lengths or mark this comparison as incomparable. */
 let compares = (~equal=true, src) => {
   let (map, elab) = StandaloneProgram.statics_and_elab(AtOnce.exp(src));
   if (!List.is_empty(Haz3lcore.ErrorPrint.all(map))) {
@@ -947,8 +948,9 @@ let compares = (~equal=true, src) => {
   };
   switch (Test_Evaluator_Prelude.evaluate(elab).term) {
   | Atom(Bool(b)) when Bool.equal(b, equal) => true
-  | BinOp(Poly(Equals), _, _) => false
-  /* Only the expected Boolean or the suspended equality satisfies the law. */
+  | DynamicErrorHole({ term: BinOp(Poly(Equals), _, _), _ }, Incomparable) =>
+    false
+  /* A bare comparison would give no reason for stopping. */
   | _ => QCheck.Test.fail_reportf("unexpected comparison result: %s", src)
   };
 };
@@ -1087,7 +1089,7 @@ let complementary_casts = ((a, b, other)) => {
 
 let law = QuickAndSlow.law;
 
-let cast_result = ((expected, src)) =>
+let cast_result = (~error=?, (expected, src)) =>
   Alcotest.test_case(
     src,
     `Quick,
@@ -1104,6 +1106,7 @@ let cast_result = ((expected, src)) =>
       );
       Test_Evaluator_Prelude.stepper_agrees(src);
       Test_Evaluator_Prelude.evaluation_test(
+        ~error?,
         src,
         AtOnce.exp(expected),
         elab,
@@ -1114,10 +1117,9 @@ let cast_result = ((expected, src)) =>
 let tests = (
   "Evaluator.List: random lists keep their types",
   List.map(
-    ~f=cast_result,
+    ~f=pair => cast_result(pair),
     [
       ("[(a=1,(b=2))]", "([(a=1,2)] : ?) : [(?,(b=Int))]"),
-      ("[true] == []", "let x : ? = true in ([x] : ?) == (([] : [Int]) : ?)"),
       ("false", "[? : Int] == ([] : [Int])"),
       ("false", "([] : [Int]) == [? : Int]"),
       ("false", "[? : [Int]] == ([] : [[Int]])"),
@@ -1127,7 +1129,6 @@ let tests = (
       ("[? : Int] == [1]", "[? : Int] == [1]"),
       ("[? : Int] == []", "([? : Int] : ?) == (([] : [Bool]) : ?)"),
       ("[] : [(Bool, ?)]", "(([]:[(Int,{})]):?):[(?,{?})]:[(Bool,?)]"),
-      ("[] == []", "let x:[(?,{?})]=[]:[(Int,?)] in x==([]:[(Bool,?)]:?)"),
       ("[((b=2,a=1),3)]", "([((a=1,b=2),3)]:?):[((b=Int,a=Int),Int)]"),
       ("[[(b=2,a=1)]]", "([[(a=1,b=2)]]:?):[[(b=Int,a=Int)]]"),
       ("[((x=1),true)]", "([(1,true)]:?):[((x=Int),Bool)]"),
@@ -1140,6 +1141,14 @@ let tests = (
     ],
   )
   @ [
+    cast_result(
+      ~error=Incomparable,
+      ("[true] == []", "let x : ? = true in ([x] : ?) == (([] : [Int]) : ?)"),
+    ),
+    cast_result(
+      ~error=Incomparable,
+      ("[] == []", "let x:[(?,{?})]=[]:[(Int,?)] in x==([]:[(Bool,?)]:?)"),
+    ),
     Alcotest.test_case(
       "Only repeated tags contribute payload evidence",
       `Quick,
@@ -1268,23 +1277,37 @@ let tests = (
           "[] : [String]",
           "let xs : [?] = ([] : [Int]) in xs : [String]",
         );
-        check("[] == []", "(([] : [Int -> Int]) : ?) == (([] : [?]) : ?)");
+        check(
+          ~error=Incomparable,
+          "[] == []",
+          "(([] : [Int -> Int]) : ?) == (([] : [?]) : ?)",
+        );
         check("false", "let xs = [] in xs == [1]");
         check("[] == []", "(([] : [(?=Int)]) : ?) == (([] : [(a=Int)]) : ?)");
         check("true", "(([] : [Int]) : ?) == (([] : [?]) : ?)");
-        check("[] == []", "(([] : [Int]) : ?) == (([] : [Bool]) : ?)");
-        check("[] == [1]", "(([] : [Bool]) : ?) == (([1] : [?]) : ?)");
+        check(
+          ~error=Incomparable,
+          "[] == []",
+          "(([] : [Int]) : ?) == (([] : [Bool]) : ?)",
+        );
+        check(
+          ~error=Incomparable,
+          "[] == [1]",
+          "(([] : [Bool]) : ?) == (([1] : [?]) : ?)",
+        );
         check(
           "([] : [Bool]) == []",
           "(((([] : [Int]) : ?) : [Bool]) : ?) == (([] : [Int]) : ?)",
         );
         check(
           ~ignore_constructor_types=true,
+          ~error=Incomparable,
           "A([]) == A([])",
           "type S=+A(?) in A([] : [Int]) == A([] : [Bool])",
         );
         check(
           ~ignore_constructor_types=true,
+          ~error=Incomparable,
           "A(None) == A(None)",
           "type S=+A(?) in A(None@<Int>) == A(None@<Bool>)",
         );

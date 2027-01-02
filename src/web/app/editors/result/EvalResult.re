@@ -89,6 +89,21 @@ module Model = {
     |> Calc.get_saved(None)
     |> Option.map(~f=(d: Dynamics.t) => d.test_results);
 
+  /* Saved dynamics can describe the previous edit while a request is
+     pending or after a timeout. Only the current result or stream owns errors. */
+  let runtime_errors = (model: t): Id.Map.t(InvalidOperationError.t) =>
+    switch (Calc.get_value(model.result)) {
+    | ResultOk({ state, _ }) => EvaluatorState.get_errors(state)
+    | ResultPending(Evaluating) =>
+      Option.value_map(
+        Calc.get_saved(None, model.streaming_state),
+        ~default=Id.Map.empty,
+        ~f=EvaluatorState.get_errors,
+      )
+    | ResultPending(AwaitingWorkerAck)
+    | ResultFail(_) => Id.Map.empty
+    };
+
   let dynamics = (model: t): Dynamics.Map.t =>
     switch (probe_results(model)) {
     | Some(dynamics_map) => Dynamics.Map.mk(dynamics_map)

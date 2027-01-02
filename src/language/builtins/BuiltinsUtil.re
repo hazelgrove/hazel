@@ -197,6 +197,18 @@ let float_op = (fn, d) => {
   Some(Fresh.Exp.float(fn(f)));
 };
 
+/* What a call to a builtin gives that has no result for this argument, as
+   int_of_string("abc"): an error hole that names the call. None would leave a
+   stuck term that does not say why, as for an argument with a hole. */
+let undefined_call =
+    (name: string, d: DHExp.t, err: InvalidOperationError.t): option(DHExp.t) =>
+  Some(
+    Fresh.Exp.dynamic_error_hole(
+      Fresh.Exp.ap(Operators.Forward, Fresh.Exp.builtin_fun(name), d),
+      err,
+    ),
+  );
+
 let of_atom_builtin = ((name: string, b: Atom.builtin)): builtin => {
   switch (b) {
   | OneFun(k1, k2, f) =>
@@ -208,7 +220,7 @@ let of_atom_builtin = ((name: string, b: Atom.builtin)): builtin => {
         let-unbox x = (Atom(k1), d);
         switch (f(x)) {
         | Ok(x) => Some(Atom(Atom.repack(k2, x)) |> Exp.fresh)
-        | Error(_) => None
+        | Error(err) => undefined_call(name, d, err)
         };
       },
       custom_statics: None,
@@ -231,7 +243,7 @@ let of_atom_builtin = ((name: string, b: Atom.builtin)): builtin => {
             let-unbox y = (Atom(k2), y);
             switch (f(x, y)) {
             | Ok(x) => Some(Atom(Atom.repack(k3, x)) |> Exp.fresh)
-            | Error(_) => None
+            | Error(err) => undefined_call(name, d, err)
             };
           }
         ),

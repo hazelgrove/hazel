@@ -925,6 +925,37 @@ let has_label_hole: Typ.t => bool =
     }
   );
 
+/* Equality checks stored list and constructor types and module definitions.
+   A label in any of these may still change which values can be compared. */
+let rec contains_open_label = (d: DHExp.t): bool => {
+  let own =
+    switch (DHExp.term_of(d)) {
+    | Constructor(_, Some(Some({ term: Arrow(_), _ }))) => false
+    | ListLit((_, ty))
+    | Constructor(_, Some(Some(ty)))
+    | Ap(_, { term: Constructor(_, Some(Some(ty))), _ }, _) =>
+      has_label_hole(ty)
+    | Module(items) =>
+      Map.exists(Mod.type_bindings(items), ~f=((_, ty)) =>
+        has_label_hole(ty)
+      )
+    /* No other data has a type that counts for [==]. */
+    | _ => false
+    };
+  own
+  || Option.exists(
+       parts_of_value(d),
+       ~f=List.exists(~f=contains_open_label),
+     );
+};
+
+/* Filling a type label can settle the meet, but cannot change the data
+   compared or repair an independent mismatch elsewhere in the operands. */
+let awaits_label = (a: DHExp.t, b: DHExp.t) =>
+  (contains_open_label(a) || contains_open_label(b))
+  && DHExp.ty_comparable(~labels_known=false, a, b)
+  && Option.is_some(DHExp.poly_equal(a, b));
+
 /* A refinement as it is remembered: by hash, so for all types equal to the two,
    which can have been written by other names. The one it was ascribed is the one
    at hand, and one made of both has no names. */

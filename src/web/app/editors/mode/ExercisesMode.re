@@ -167,7 +167,7 @@ module Model = {
      groups are present. */
   let get_problem_editors =
       (~instructor_mode: bool, model: t)
-      : list((option(string), list(CodeEditable.Model.t))) => {
+      : list((option(string), list(CellEditor.Model.t))) => {
     let current = List.nth_exn(model.exercises, model.current);
     switch (current) {
     | Code(e) =>
