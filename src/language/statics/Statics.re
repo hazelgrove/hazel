@@ -603,17 +603,33 @@ let rec any_to_info_map =
     mpat_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, mp_term, m)
   | Label(l) =>
     let (co_ctx, l, m) =
-      label_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, l, m);
+      label_to_info_map(
+        ~defining,
+        ~only_type,
+        ~ctx,
+        ~ancestors,
+        ~probe_ids,
+        l,
+        m,
+      );
     (co_ctx, Label(l), m);
   | Hyp(h) =>
     let (co_ctx, h, m) =
-      hyp_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, h, m);
+      hyp_to_info_map(
+        ~defining,
+        ~only_type,
+        ~ctx,
+        ~ancestors,
+        ~probe_ids,
+        h,
+        m,
+      );
     (co_ctx, Hyp(h), m);
   | Any () => (CoCtx.empty, Any(), m)
   }
 and multi =
     (
-      ~defining=[],
+      ~defining,
       ~only_type,
       ~ctx,
       ~ancestors,
@@ -3451,6 +3467,7 @@ and uexp_to_info_map_core =
               };
             let entry_label_to_info_map =
               entry_label_to_info_map(
+                ~defining,
                 ~only_type,
                 ~ctx,
                 ~ancestors=ancestors_inclusive,
@@ -3654,6 +3671,7 @@ and uexp_to_info_map_core =
           };
         let (label_co_ctx, l_elab, m) =
           label_to_info_map(
+            ~defining,
             ~only_type,
             ~ctx,
             ~ancestors=ancestors_inclusive,
@@ -4275,6 +4293,7 @@ and uexp_to_info_map_core =
         LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ty_in, args);
       let entry_label_to_info_map =
         entry_label_to_info_map(
+          ~defining,
           ~only_type,
           ~ctx,
           ~ancestors=ancestors_inclusive,
@@ -6261,6 +6280,7 @@ and uexp_to_info_map_core =
       let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
       let (name_co_ctx, name_elab, m) =
         hyp_to_info_map(
+          ~defining,
           ~only_type,
           ~probe_ids,
           ~ctx,
@@ -7495,6 +7515,7 @@ and upat_to_info_map =
               );
             let entry_label_to_info_map =
               entry_label_to_info_map(
+                ~defining,
                 ~only_type,
                 ~ctx,
                 ~ancestors=ancestors_inclusive,
@@ -7731,6 +7752,7 @@ and upat_to_info_map =
         };
       let (labels_ctx, _, m) =
         label_to_info_map(
+          ~defining,
           ~only_type,
           ~ctx,
           ~ancestors=ancestors_inclusive,
@@ -9096,6 +9118,7 @@ and resolved_utyp_to_info_map_once =
       };
     let (label_co_ctx, _, m) =
       label_to_info_map(
+        ~defining=[],
         ~pending,
         ~only_type,
         ~ctx,
@@ -9323,6 +9346,7 @@ and resolved_utyp_to_info_map_once =
   | Unknown(Hole(MultiHole(tms))) =>
     let (co_ctxs, _, m) =
       multi(
+        ~defining=[],
         ~only_type,
         ~ctx,
         ~ancestors=ancestors_inclusive,
@@ -9426,6 +9450,7 @@ and resolved_utyp_to_info_map_once =
             switch (entry) {
             | Labeled(_, l, _) =>
               entry_label_to_info_map(
+                ~defining=[],
                 ~pending,
                 ~only_type,
                 ~ctx,
@@ -9668,6 +9693,7 @@ and utpat_to_info_map =
   | MultiHole(tms) =>
     let (co_ctxs, _, m) =
       multi(
+        ~defining=[],
         ~only_type,
         ~ctx,
         ~ancestors=ancestors_inclusive,
@@ -10157,7 +10183,7 @@ and sig_to_info_map =
   | EmptyHole => (CoCtx.empty, Sig(s_term), add_sig_info(m))
   | MultiHole(tms) =>
     let (co_ctxs, _, m) =
-      multi(~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
+      multi(~defining=[], ~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
     /* Mark what stands beside an item, e.g. `B : T` in `module A B : T`.
        The item keeps its own marks. */
     let mark = (tm: Any.t): Mark.t =>
@@ -10325,6 +10351,7 @@ and mpat_to_info_map =
    (LabeledTupleStaticsHelpers.check_label) */
 and entry_label_to_info_map =
     (
+      ~defining,
       ~only_type,
       ~pending: Written.t=ref(None),
       ~ctx,
@@ -10337,6 +10364,7 @@ and entry_label_to_info_map =
     )
     : (CoCtx.t, Label.t, Map.t) =>
   label_to_info_map(
+    ~defining,
     ~pending,
     ~only_type,
     ~ctx,
@@ -10356,6 +10384,7 @@ and entry_label_to_info_map =
    module. */
 and label_to_info_map =
     (
+      ~defining,
       ~only_type,
       ~pending: Written.t=ref(None),
       ~ctx,
@@ -10380,6 +10409,7 @@ and label_to_info_map =
       /* A malformed label stays one, around its terms' elaborations. */
       let (co_ctxs, tms_elab, m) =
         multi(
+          ~defining,
           ~only_type,
           ~ctx,
           ~ancestors=[Label.rep_id(l), ...ancestors],
@@ -10433,6 +10463,7 @@ and label_to_info_map =
 }
 and hyp_to_info_map =
     (
+      ~defining,
       ~only_type,
       ~ctx,
       ~ancestors,
@@ -10451,6 +10482,7 @@ and hyp_to_info_map =
     | MultiHole(tms) =>
       let (co_ctxs, tms_elab, m) =
         multi(
+          ~defining,
           ~only_type,
           ~ctx,
           ~ancestors=[Hyp.rep_id(h), ...ancestors],

@@ -321,6 +321,7 @@ let kinds = [
   ("HiddenType", "{ type T = Int } : { type T(a) }"),
   ("ModuleMissingMembers", "{ let x = 1 } : { let y : Int }"),
   ("ModuleMemberNotFound", "module M = { let x = 1 } in M.y"),
+  ("ModuleSelfReference", "module M = { let f = fun n -> M.f(n) } in 1"),
   ("ModuleMemberIsType", "module M = { type T = Int } in M.T"),
   ("SigDuplicateMember", "? : { let x : Int; let x : Bool }"),
   ("SigDuplicateMember", "? : { type T = Int; type T = Bool }"),
