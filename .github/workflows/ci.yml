@@ -40,10 +40,11 @@ jobs:
   # Each check runs once per commit: check runs belong to the commit, so one
   # whose latest completed run on it passed (in the queue before dev moved
   # there, or on another branch) is skipped. Runs still in progress are not
-  # waited for. A re-run (attempt 2+) runs everything. `Full tests` is wanted
-  # only in the queue and on dev, to spare the runner limit; `Coverage` only on
-  # dev and on branches with an open PR into dev. The rules live in
-  # .github/scripts/plan-checks.js, tested by Static checks.
+  # waited for. A re-run (attempt 2+) runs everything. `Full tests` and
+  # `Browser tests` are wanted only in the queue and on dev, to spare the
+  # runner limit; `Coverage` only on dev and on branches with an open PR into
+  # dev. The rules live in .github/scripts/plan-checks.js, tested by Static
+  # checks.
   #
   # One job for all that the checks wait for: with every machine busy, each
   # job waits in line for one of its own, and the checks wait for it. The trial
@@ -77,6 +78,7 @@ jobs:
       run-static: ${{ steps.plan.outputs.run-static }}
       run-fast: ${{ steps.plan.outputs.run-fast }}
       run-full: ${{ steps.plan.outputs.run-full }}
+      run-browser: ${{ steps.plan.outputs.run-browser }}
       run-coverage: ${{ steps.plan.outputs.run-coverage }}
       runs-on: ${{ steps.pick.outputs.runs-on }}
     steps:
@@ -169,6 +171,11 @@ jobs:
       run-full: >-
         ${{
         needs.plan.result == 'success' && needs.plan.outputs.run-full == 'true' ||
+        needs.plan.result != 'success' && (github.event_name == 'merge_group' || github.ref == 'refs/heads/dev')
+        }}
+      run-browser: >-
+        ${{
+        needs.plan.result == 'success' && needs.plan.outputs.run-browser == 'true' ||
         needs.plan.result != 'success' && (github.event_name == 'merge_group' || github.ref == 'refs/heads/dev')
         }}
       runs-on: >-

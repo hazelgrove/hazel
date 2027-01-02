@@ -14,6 +14,7 @@ require('./cancel-superseded.test.js');
 const STATIC = 'checks / Static checks';
 const FAST = 'checks / Fast checks';
 const FULL = 'checks / Full tests';
+const BROWSER = 'checks / Browser tests';
 const COVERAGE = 'checks / Coverage';
 
 let nextId = 1;
@@ -28,9 +29,27 @@ const cr = (name, conclusion, at, extra = {}) => ({
   ...extra,
 });
 
-const ALL = { 'run-static': 'true', 'run-fast': 'true', 'run-full': 'true', 'run-coverage': 'false' };
-const BRANCH_ALL = { 'run-static': 'true', 'run-fast': 'true', 'run-full': 'false', 'run-coverage': 'false' };
-const NONE = { 'run-static': 'false', 'run-fast': 'false', 'run-full': 'false', 'run-coverage': 'false' };
+const ALL = {
+  'run-static': 'true',
+  'run-fast': 'true',
+  'run-full': 'true',
+  'run-browser': 'true',
+  'run-coverage': 'false',
+};
+const BRANCH_ALL = {
+  'run-static': 'true',
+  'run-fast': 'true',
+  'run-full': 'false',
+  'run-browser': 'false',
+  'run-coverage': 'false',
+};
+const NONE = {
+  'run-static': 'false',
+  'run-fast': 'false',
+  'run-full': 'false',
+  'run-browser': 'false',
+  'run-coverage': 'false',
+};
 
 const cases = [
   {
@@ -39,7 +58,7 @@ const cases = [
     want: BRANCH_ALL,
   },
   {
-    name: 'no prior runs: merge queue / dev also runs Full',
+    name: 'no prior runs: merge queue / dev also runs Full and Browser',
     input: { wantFull: true, attempt: 1, checkRuns: [] },
     want: ALL,
   },
@@ -48,9 +67,56 @@ const cases = [
     input: {
       wantFull: true,
       attempt: 1,
-      checkRuns: [cr(STATIC, 'success', 1), cr(FAST, 'success', 2), cr(FULL, 'success', 3)],
+      checkRuns: [
+        cr(STATIC, 'success', 1),
+        cr(FAST, 'success', 2),
+        cr(FULL, 'success', 3),
+        cr(BROWSER, 'success', 4),
+      ],
     },
     want: NONE,
+  },
+  {
+    name: 'Full passed before landing but Browser failed: dev still runs Browser',
+    input: {
+      wantFull: true,
+      attempt: 1,
+      checkRuns: [
+        cr(STATIC, 'success', 1),
+        cr(FAST, 'success', 2),
+        cr(FULL, 'success', 3),
+        cr(BROWSER, 'failure', 4),
+      ],
+    },
+    want: { ...NONE, 'run-browser': 'true' },
+  },
+  {
+    name: 'Full passed before landing but Browser was skipped, cancelled, or absent: dev runs Browser',
+    input: {
+      wantFull: true,
+      attempt: 1,
+      checkRuns: [
+        cr(STATIC, 'success', 1),
+        cr(FAST, 'success', 2),
+        cr(FULL, 'success', 3),
+        cr(BROWSER, 'skipped', 4),
+      ],
+    },
+    want: { ...NONE, 'run-browser': 'true' },
+  },
+  {
+    name: 'Browser passed before landing but Full failed: dev runs only Full',
+    input: {
+      wantFull: true,
+      attempt: 1,
+      checkRuns: [
+        cr(STATIC, 'success', 1),
+        cr(FAST, 'success', 2),
+        cr(FULL, 'failure', 3),
+        cr(BROWSER, 'success', 4),
+      ],
+    },
+    want: { ...NONE, 'run-full': 'true' },
   },
   {
     name: 'partial success: only the passed check is reused',
@@ -59,7 +125,7 @@ const cases = [
       attempt: 1,
       checkRuns: [cr(STATIC, 'success', 1), cr(FAST, 'failure', 2)],
     },
-    want: { 'run-static': 'false', 'run-fast': 'true', 'run-full': 'true', 'run-coverage': 'false' },
+    want: { ...ALL, 'run-static': 'false' },
   },
   {
     name: 'older pass + newer failure re-runs',
@@ -68,7 +134,7 @@ const cases = [
       attempt: 1,
       checkRuns: [cr(FAST, 'success', 1), cr(FAST, 'failure', 5), cr(STATIC, 'success', 1)],
     },
-    want: { 'run-static': 'false', 'run-fast': 'true', 'run-full': 'false', 'run-coverage': 'false' },
+    want: { ...BRANCH_ALL, 'run-static': 'false' },
   },
   {
     name: 'older pass + newer failure re-runs regardless of list order',
@@ -86,7 +152,7 @@ const cases = [
       attempt: 1,
       checkRuns: [cr(FAST, 'success', 9), cr(FAST, 'failure', 1)],
     },
-    want: { 'run-static': 'true', 'run-fast': 'false', 'run-full': 'false', 'run-coverage': 'false' },
+    want: { ...BRANCH_ALL, 'run-fast': 'false' },
   },
   {
     name: 'same completed_at: the larger id is the later run',
@@ -100,7 +166,7 @@ const cases = [
         cr(FAST, 'failure', 3, { id: 300 }),
       ],
     },
-    want: { 'run-static': 'true', 'run-fast': 'false', 'run-full': 'false', 'run-coverage': 'false' },
+    want: { ...BRANCH_ALL, 'run-fast': 'false' },
   },
   {
     name: 'newer cancelled / timed-out run masks an older pass',
@@ -154,7 +220,7 @@ const cases = [
         cr(FULL, 'skipped', 5),
       ],
     },
-    want: { 'run-static': 'false', 'run-fast': 'true', 'run-full': 'true', 'run-coverage': 'false' },
+    want: { ...ALL, 'run-static': 'false' },
   },
   {
     name: 'neutral is not a pass',
@@ -175,8 +241,8 @@ const cases = [
     want: BRANCH_ALL,
   },
   {
-    name: 'Full is not wanted on a branch even with no pass',
-    input: { wantFull: false, attempt: 1, checkRuns: [cr(FULL, 'failure', 1)] },
+    name: 'Full and Browser are not wanted on a branch even with no pass',
+    input: { wantFull: false, attempt: 1, checkRuns: [cr(FULL, 'failure', 1), cr(BROWSER, 'failure', 1)] },
     want: BRANCH_ALL,
   },
   {
@@ -189,14 +255,19 @@ const cases = [
     input: {
       wantFull: true,
       attempt: 2,
-      checkRuns: [cr(STATIC, 'success', 1), cr(FAST, 'success', 1), cr(FULL, 'success', 1)],
+      checkRuns: [
+        cr(STATIC, 'success', 1),
+        cr(FAST, 'success', 1),
+        cr(FULL, 'success', 1),
+        cr(BROWSER, 'success', 1),
+      ],
     },
     want: ALL,
   },
   {
     name: 'Coverage, where wanted, runs without a pass',
     input: { wantFull: false, wantCoverage: true, attempt: 1, checkRuns: [cr(FAST, 'success', 1)] },
-    want: { 'run-static': 'true', 'run-fast': 'false', 'run-full': 'false', 'run-coverage': 'true' },
+    want: { ...BRANCH_ALL, 'run-fast': 'false', 'run-coverage': 'true' },
   },
   {
     name: 'a Coverage pass is reused',
@@ -262,7 +333,7 @@ test('run(): lists all check runs for the commit and sets outputs', async () => 
     filter: 'all',
     per_page: 100,
   });
-  assert.deepEqual(f.outputs, { 'run-static': 'false', 'run-fast': 'true', 'run-full': 'true', 'run-coverage': 'false' });
+  assert.deepEqual(f.outputs, { ...ALL, 'run-static': 'false' });
 });
 
 test('run(): API error warns and runs every wanted check', async () => {
@@ -535,7 +606,7 @@ function ciJobs(github, planned, outputs) {
   const value = (job, key = 'if') => workflowValue(ciJob(job), key, github, plan);
   const jobs = planned ? ['plan'] : [];
   if (value('checks')) {
-    for (const check of ['static', 'fast', 'full']) {
+    for (const check of ['static', 'fast', 'full', 'browser']) {
       if (value('checks', `run-${check}`)) jobs.push(check);
     }
   }
@@ -547,10 +618,10 @@ function ciJobs(github, planned, outputs) {
 for (const [branch, want] of [
   ['topic', ['plan', 'static', 'fast', 'cancel', 'preview']],
   ['finish/x', []],
-  ['dev', ['plan', 'static', 'fast', 'full', 'coverage', 'preview']],
+  ['dev', ['plan', 'static', 'fast', 'full', 'browser', 'coverage', 'preview']],
   ['mm/queue/x', ['static', 'fast', 'preview']],
   ['mm/queue/own-x', ['static', 'fast', 'preview']],
-  ['merge_group', ['plan', 'static', 'fast', 'full']],
+  ['merge_group', ['plan', 'static', 'fast', 'full', 'browser']],
 ]) {
   test(`event: ${branch === 'merge_group' ? branch : 'push to ' + branch}`, async () => {
     const group = branch === 'merge_group';
@@ -655,4 +726,74 @@ test('dev keeps the current run and only the newest pending landing', () => {
   const push = { event_name: 'push', ref: 'refs/heads/dev', run_id: 1 };
   assert.equal(workflowValue(ci, 'group', push), workflowValue(ci, 'group', { ...push, run_id: 2 }));
   assert.equal(workflowValue(ci, 'cancel-in-progress', push), false);
+});
+
+test('Browser tests in checks.yml run only when requested, fail red everywhere, and build once', () => {
+  const browser = workflowJob('checks.yml', 'Browser');
+  const full = workflowJob('checks.yml', 'Full');
+  assert.match(browser, /^    name: Browser tests$/m);
+  assert.match(browser, /^    runs-on: ubuntu-latest$/m);
+  // Failures must be red everywhere: no continue-on-error anywhere in the job.
+  assert.doesNotMatch(browser, /\bcontinue-on-error\b/);
+  // Browser runs beside Full, never blocking or waiting on it.
+  assert.doesNotMatch(browser, /^    needs:/m);
+  assert.doesNotMatch(full, /\bBrowser\b/);
+
+  for (const [runBrowser, cancelled, expected] of [
+    [true, false, true],
+    [false, false, false],
+    [true, true, false],
+  ]) {
+    assert.equal(
+      workflowValue(browser, 'if', {}, {}, {}, { 'run-browser': runBrowser }, cancelled),
+      expected
+    );
+  }
+
+  // Build release once, then invoke node test/run_browser.js directly (not make test-browser).
+  const steps = browser.split(/^      - /m);
+  const buildStep = steps.find((s) => s.startsWith('name: Build release'));
+  const runStep = steps.find((s) => s.startsWith('name: Run browser tests'));
+  assert.ok(buildStep, 'Browser job has a Build release step');
+  assert.ok(runStep, 'Browser job has a Run browser tests step');
+  assert.match(buildStep, /dune build src --profile release/);
+  assert.match(runStep, /^\s*run: node test\/run_browser\.js$/m);
+  assert.doesNotMatch(runStep, /make test-browser|dune|DUNE_CACHE/);
+});
+
+test('ci.yml wires run-browser independently of run-full and checks refs/heads/dev on plan failure', () => {
+  assert.match(ciJob('plan'), /run-browser: \$\{\{ steps\.plan\.outputs\.run-browser \}\}/);
+  const checks = ciJob('checks');
+
+  // Plan succeeded: run-full and run-browser are controlled independently.
+  const devPush = { event_name: 'push', ref: 'refs/heads/dev' };
+  const fullOnlyPassed = { result: 'success', outputs: { 'run-full': 'false', 'run-browser': 'true' } };
+  assert.equal(workflowValue(checks, 'run-full', devPush, fullOnlyPassed), false);
+  assert.equal(workflowValue(checks, 'run-browser', devPush, fullOnlyPassed), true);
+  const bothPassed = { result: 'success', outputs: { 'run-full': 'false', 'run-browser': 'false' } };
+  assert.equal(workflowValue(checks, 'run-browser', devPush, bothPassed), false);
+
+  // Plan failed: fall back to running Browser on merge_group and refs/heads/dev only
+  // (never on a tag named dev or an ordinary branch).
+  const failedPlan = { result: 'failure', outputs: {} };
+  for (const [github, expected] of [
+    [{ event_name: 'merge_group', ref: 'refs/heads/gh-readonly-queue/dev/pr-1' }, true],
+    [{ event_name: 'push', ref: 'refs/heads/dev' }, true],
+    [{ event_name: 'push', ref: 'refs/tags/dev' }, false],
+    [{ event_name: 'push', ref: 'refs/heads/topic' }, false],
+  ]) {
+    assert.equal(workflowValue(checks, 'run-browser', github, failedPlan), expected);
+  }
+});
+
+test('pre-land-full-tests.yml runs Full and Browser tests; fork-ci.yml disables both', () => {
+  const preLand = workflowJob('pre-land-full-tests.yml', 'checks');
+  assert.match(preLand, /^      run-static: false$/m);
+  assert.match(preLand, /^      run-fast: false$/m);
+  assert.match(preLand, /^      run-full: true$/m);
+  assert.match(preLand, /^      run-browser: true$/m);
+
+  const fork = workflowJob('fork-ci.yml', 'checks');
+  assert.match(fork, /^      run-full: false$/m);
+  assert.match(fork, /^      run-browser: false$/m);
 });

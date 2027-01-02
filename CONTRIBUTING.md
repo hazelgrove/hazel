@@ -207,7 +207,7 @@ workflows. Mergemageddon uses its own token, so its merges of `dev` trigger
 the usual runs.
 
 `ci.yml` calls
-`.github/workflows/checks.yml` and `coverage.yml`, which define four checks that
+`.github/workflows/checks.yml` and `coverage.yml`, which define five checks that
 run in parallel:
 
 - **Static checks** — `scripts/check-interfaces.sh`, formatting and
@@ -231,6 +231,14 @@ run in parallel:
   dropped.
   A new push to the PR branch cancels the pre-land runs of its older commits.
   Use `make test` to run the suite locally.
+- **Browser tests** — headless Chromium layout and fold checks
+  (`test/layout_browser.js`, `test/fold_browser.js`) against the release web
+  build, with each part running in its own fresh browser context. Runs
+  alongside Full tests in the merge queue, on `dev` (unless already passed on
+  the commit), and via `.github/workflows/pre-land-full-tests.yml`. Not
+  required by the `dev` ruleset, though any failure turns the check red
+  everywhere. Use `make test-browser` locally, or `node test/run_browser.js
+  [PART...]` (`--list` to list parts) to run individual parts alone.
 
 Each check runs once per commit: one whose latest completed, non-skipped run on
 the commit passed is skipped, and the run's **Plan checks** job logs which. Only
@@ -260,8 +268,8 @@ packages installed; a commit with other packages (another lock file, overlay or
 toolchain action) finds none there. If no pool qualifies or the lookup
 fails, both checks use GitHub's `ubuntu-24.04-arm`. Before a landing, the four parts
 of Full tests choose in the same way between four runners of their own on `iphito`
-and GitHub. Working-branch PRs, fork PRs, merge groups, re-runs, Coverage and the
-Full tests of `dev` always use GitHub. The choice is made by
+and GitHub. Working-branch PRs, fork PRs, merge groups, re-runs, Coverage,
+Browser tests and the Full tests of `dev` always use GitHub. The choice is made by
 `.github/scripts/choose-runner.js`; the planner's test command above also runs its tests.
 
 If a runner disappears during a check, the job can fail early or time out

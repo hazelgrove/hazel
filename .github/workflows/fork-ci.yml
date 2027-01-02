@@ -18,6 +18,7 @@ jobs:
     # Forks get no secrets, so no Codecov token.
     with:
       run-full: false
+      run-browser: false
       upload-coverage: false
 
   # As in ci.yml, but only in the job's summary: a fork's token cannot write a
