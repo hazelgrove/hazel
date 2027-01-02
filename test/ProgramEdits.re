@@ -289,20 +289,29 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
   /* Use the same binding as jump-to-definition, including under a
      signature or shadowing. */
   let types = ref(Id.Map.empty);
+  let remember = (p, t) =>
+    types :=
+      Id.Map.set(types^, ~key=TPat.rep_id(TPat.unwrap_parens(p)), ~data=t);
   let f_mod = (continue, item: Mod.t) => {
     switch (item.term) {
-    | ModType(p, t) =>
-      types :=
-        Id.Map.set(types^, ~key=TPat.rep_id(TPat.unwrap_parens(p)), ~data=t)
-    /* Only type members define a type to copy. */
+    | ModType(p, t) => remember(p, t)
     | _ => ()
     };
     continue(item);
   };
-  ignore(Exp.map_term(~f_mod, exp));
+  /* For a signed module the path refers to its declaration. */
+  let f_sig = (continue, item: Sig.t) => {
+    switch (item.term) {
+    | SigType(p, Some(t)) => remember(p, t)
+    | _ => ()
+    };
+    continue(item);
+  };
+  ignore(Exp.map_term(~f_mod, ~f_sig, exp));
   let statics = lazy(fst(StandaloneProgram.statics_and_elab(exp)));
   let meant = (t: Typ.t): option(Typ.t) =>
     switch (t.term) {
+    | Path(Select(_, TypeStep, _))
     | ProdProjection(_) =>
       let map = Lazy.force(statics);
       /* Shadowed modules can have the same written type name. Check
@@ -318,7 +327,7 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
       Statics.Map.lookup(Typ.rep_id(t), map)
       |> Option.bind(~f=Statics.Map.binding_site_of(map))
       |> Option.bind(~f=Id.Map.find(types^))
-      /* free_vars skips names inside signatures and holes. */
+      /* Move a plain type only when its free names keep their sites. */
       |> Option.filter(~f=ty =>
            !TermBase.holds_other_terms(ty)
            && List.for_all(Typ.free_vars(ty), ~f=x =>
@@ -683,9 +692,42 @@ let misplace = (index, exp: Exp.t): option(Exp.t) => {
   Option.is_some(edited) ? edited : anywhere();
 };
 
+/* Replace a declaration, or put a broken item beside it. Keep the
+   running source valid until the edit. */
+let break_signature = (index, item, replaces, exp) =>
+  at_place(
+    index,
+    is_here => {
+      let change = (written: Sig.t) =>
+        if (!is_here()) {
+          [written];
+        } else {
+          let broken =
+            switch (parse("(? : { " ++ item ++ " })").term) {
+            | Parens({ term: Asc(_, { term: Sig(Open([item])), _ }), _ })
+            | Asc(_, { term: Sig(Open([item])), _ }) => item
+            | _ => Alcotest.fail("Not a signature of one item: " ++ item)
+            };
+          replaces ? [broken] : [written, broken];
+        };
+      let f_typ = (continue: Typ.t => Typ.t, t: Typ.t) =>
+        switch (t.term) {
+        | Sig(Open(items)) =>
+          continue({
+            ...t,
+            term: Sig(Open(List.concat_map(items, ~f=change))),
+          })
+        /* No other type has written declarations. */
+        | _ => continue(t)
+        };
+      Exp.map_term(~f_typ, exp);
+    },
+  );
+
 type edit =
   | Type(int, change, place)
   | Spell_out(int)
+  | Break_signature(int, string, bool)
   /* and whether it is one in a derivation term */
   | Number(int, bool)
   | Label(int, Label.term)
@@ -710,6 +752,7 @@ let rec apply = (edit: edit, exp: Exp.t): Exp.t => {
         | _ => Some(Type(index, Write("?"), Any_type))
         },
       )
+    | Break_signature(i, x, r) => (break_signature(i, x, r, exp), None)
     | Spell_out(index) => (spell_out_type(index, exp), None)
     | Number(index, quoted) => (
         edit_number(index, ~quoted, exp),
@@ -746,6 +789,13 @@ let show =
       index,
       show_change(change),
     )
+  | Break_signature(i, x, r) =>
+    Printf.sprintf(
+      "%s declaration %d with %s",
+      r ? "replace" : "follow",
+      i,
+      x,
+    )
   | Spell_out(index) =>
     Printf.sprintf("name %d of a module's type written out", index)
   | Number(index, quoted) =>
@@ -780,7 +830,13 @@ let gen = (st): edit => {
   let pair = QCheck.Gen.int_range(0, 999999, st);
   let index = pair mod 1000;
   if (percent(50, st)) {
-    switch (QCheck.Gen.int_range(0, 6, st)) {
+    switch (QCheck.Gen.int_range(0, 7, st)) {
+    | 6 =>
+      Break_signature(
+        index,
+        pick(["1 @@ 2", "1abc", "[1]", "?"], st),
+        percent(50, st),
+      )
     | 0 => Rename(index, percent(70, st))
     | 1 => Add(pair, percent(60, st))
     | 2 => Delete(index)
@@ -837,7 +893,10 @@ let probes_of =
           ids := [Exp.rep_id(e), ...ids^];
           switch (e.term) {
           | Module(_)
-          | Asc(_, { term: ProdProjection(_), _ }) =>
+          | Asc(
+              _,
+              { term: Path(Select(_, TypeStep, _)) | ProdProjection(_), _ },
+            ) =>
             at_modules := [Exp.rep_id(e), ...at_modules^]
           /* Any other form is only among all of them. */
           | _ => ()

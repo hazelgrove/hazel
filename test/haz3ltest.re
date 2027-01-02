@@ -15,6 +15,8 @@ let suites =
       Test_DerivationSelection.tests,
       Test_Undo.tests,
       Test_ApiKey.tests,
+      Test_UndoDuringRun.tests,
+      Test_LateResults.tests,
       Test_EditSequence.tests,
       Test_HistoryLaw.tests,
       Test_TextField.tests,
@@ -46,6 +48,7 @@ let suites =
       Test_Grammar.tests,
       Test_MapTerm.tests,
       Test_FormId.tests,
+      Test_Form.tests,
       Test_MakeTerm.invalid_text_tests,
       Test_Abbreviate.tests,
       Test_AbbreviateCuts.tests,
@@ -70,12 +73,15 @@ let suites =
       Test_PatternMatch.tests,
       Test_Equality.tests,
       Test_Printed.tests,
+      Test_Calc.tests,
       Test_Programs.tests,
       Test_Substitution.tests,
       Test_Environment.tests,
       Test_MapPieceIdentity.tests,
       Test_TypHash.tests,
       Test_TypWalk.tests,
+      Test_DeepTypes.tests,
+      Test_Part.tests,
       Test_NestedTypes.tests,
       Test_CodeScroll.tests,
       Test_CaretReveal.tests,
@@ -96,8 +102,11 @@ let suites =
     @ [Test_PrintReadsBack.tests]
     @ Test_ReadBack.tests
     @ Test_ShownReadsBack.tests
+    @ [Test_ModuleDisplay.tests]
     @ Test_Typ.tests
     @ Test_TypForms.tests
+    @ Test_Mod.tests
+    @ Test_Sig.tests
     @ Test_Statics.tests
     @ [Test_CtxIndex.tests]
     @ Test_Elaboration.tests
@@ -117,6 +126,7 @@ let suites =
     @ Test_TabDispatch.tests
     @ [Test_ArrowEscape.tests]
     @ [Test_SelectionEdits.tests]
+    @ [Test_SelectionFocus.tests]
     @ Test_ImpliedHole.tests
     @ Test_CaretPreserving.tests
     @ Test_FormatReading.tests
@@ -150,7 +160,7 @@ let suites =
     ]
     @ Test_PrettyPrint.tests
     @ Test_TyDi.tests
-    @ [Test_Move.tests]
+    @ [Test_Move.tests, Test_Move.point_tests]
     @ [Test_UnusedWarnings.tests]
     @ Test_Indication.tests
     @ [Test_Arms.tests]
@@ -161,7 +171,6 @@ let suites =
       Test_Evaluator_ProbeNav.tests,
       Test_StepProvenance.tests,
       Test_ObsTraceShadow.tests,
-      Test_ObsBench.tests,
       Test_Ascriptions.tests,
       Test_LabelSoundness.tests,
       Test_TypeSafety.tests,

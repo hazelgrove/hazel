@@ -221,18 +221,18 @@ let tests = (
     ),
     /* 2254/F222. The type of an entry, and an extension, of a recursive
        tuple. */
-    evaluates_to("an entry's type", "1", tree ++ "(1 : T.a)"),
-    with_errors(1, "not of an entry's type", tree ++ "(true : T.a)"),
+    evaluates_to("an entry's type", "1", tree ++ "(1 : T..a)"),
+    with_errors(1, "not of an entry's type", tree ++ "(true : T..a)"),
     evaluates_to(
       "an entry's type that is recursive",
       "1",
       tree
-      ++ "let x : T.b = [(a = 1, b = [])] in case x | [t] => t.a | _ => 0 end",
+      ++ "let x : T..b = [(a = 1, b = [])] in case x | [t] => t.a | _ => 0 end",
     ),
     evaluates_to(
       "an entry's type, of a recursive type function",
       "1",
-      "type F(x) = (a = x, b = [F([x])]) in (1 : F(Int).a)",
+      "type F(x) = (a = x, b = [F([x])]) in (1 : F(Int)..a)",
     ),
     evaluates_to(
       "an extension of the type",
@@ -242,14 +242,14 @@ let tests = (
     /* A projection from a type in its own definition has no end. */
     without_errors(
       "an entry's type inside itself",
-      "type T = (a = (T.a, T.a)) in type S = (a = (S.a, S.a)) in let x : T.a = ? in let y : S.a = x in 1",
+      "type T = (a = (T..a, T..a)) in type S = (a = (S..a, S..a)) in let x : T..a = ? in let y : S..a = x in 1",
     ),
     /* 2254/F215. A type function applied to itself has no normal form. Where it
        is written it is marked, and nothing normalizes it. */
     with_errors(
       5,
       "an ill-kinded type in a projection",
-      "let x : (l = " ++ omega ++ ").l = ? in x",
+      "let x : (l = " ++ omega ++ ")..l = ? in x",
     ),
     with_errors(
       5,
@@ -264,7 +264,7 @@ let tests = (
     with_errors(
       5,
       "an ill-kinded type in a recursive type",
-      "let x : Option((rec T -> (l = (" ++ omega ++ ", T))).l) = ? in x",
+      "let x : Option((rec T -> (l = (" ++ omega ++ ", T)))..l) = ? in x",
     ),
     with_errors(
       6,
@@ -274,7 +274,7 @@ let tests = (
     with_errors(
       1,
       "one wrong number of arguments, in a projection",
-      "let x : (l = Option(Int, Int), m = Int).l = Some(1) in case x | Some(n) => n | None => 0 end",
+      "let x : (l = Option(Int, Int), m = Int)..l = Some(1) in case x | Some(n) => n | None => 0 end",
     ),
     /* Many labels, but an end to them. */
     without_errors(
@@ -296,6 +296,15 @@ let tests = (
       ++ "let u : ? = 1 in let w : R20 = u in w"
       ++ String.concat(List.init(20, ~f=_ => ".x")),
     ),
+    /* It calls itself, in an argument that K does not need. */
+    evaluates_to(
+      "a value lifted into one recursive type function twenty times over",
+      "1",
+      "type K(a, b) = a in type F(a) = (x = K(a, F(a))) in let w : "
+      ++ nested(~depth=20, "F(", "Int", ")")
+      ++ " = 1 in w"
+      ++ String.concat(List.init(20, ~f=_ => ".x")),
+    ),
     /* No number of labels lifts a value into these. */
     one_error(
       "nothing but labels, by two types in turn",
@@ -309,6 +318,10 @@ let tests = (
     one_error(
       "nothing but labels, at growing arguments",
       "type R(a) = (x = R([a])) in let r : R(Int) = 1 in r",
+    ),
+    one_error(
+      "nothing but labels, at arguments that double",
+      "type R(a) = (x = R((a, a))) in let r : R(Int) = 1 in r",
     ),
     one_error(
       "nothing but labels, for a pattern",

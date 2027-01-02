@@ -31,6 +31,7 @@ let return:
     Language.IdTagged.t('a) => Language.Any.t,
     ~lexeme: option(string)=?,
     list(Id.t),
+    ~mask_ids: list(Id.t)=?,
     'a
   ) =>
   Language.IdTagged.t('a);

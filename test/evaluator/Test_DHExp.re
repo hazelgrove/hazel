@@ -282,6 +282,7 @@ let neighbours_test =
           };
           switch (
             DHExp.ty_subst(
+              ~into_closures=true,
               free,
               x,
               Exp.typ_fun(tp, Exp.asc(Exp.int(1), body), None),
@@ -298,14 +299,103 @@ let neighbours_test =
     },
   );
 
+/* A worker response can contain a closure and the result of sealing
+   it, with both value bindings and theorem statements in scope. */
+let different_environments = () => {
+  let name = Util.Id.mk();
+  let statement = t => Exp.asc(Exp.int(1), t);
+  let original =
+    Environment.extend(Environment.empty, ("v", statement(ty_a())));
+  let with_fact =
+    Environment.extend_fact(original, (name, statement(ty_a())));
+  let closure = env => Exp.closure(env, Exp.var("v"));
+  let env_of = (e: Language.Exp.t) =>
+    switch (e.term) {
+    | Closure(env, _)
+    | FixF(_, _, Some(env)) => env
+    | _ => fail("lost a captured environment")
+    };
+  let seal = e => DHExp.ty_subst(~into_closures=true, Typ.int(), tp_a(), e);
+  let pair =
+    Exp.tuple([
+      closure(with_fact),
+      Language.Exp.fresh(
+        FixF(Pat.var("f"), Exp.var("v"), Some(with_fact)),
+      ),
+    ]);
+  let (sealed, via_fix) =
+    switch (seal(pair).term) {
+    | Tuple([left, right]) => (
+        TupleEntry.value(left),
+        TupleEntry.value(right),
+      )
+    | _ => fail("lost a pair of closures")
+    };
+  let mapped = Environment.map(_ => statement(Typ.bool()), with_fact);
+  let (send, receive) =
+    Util.StructureShareSexp.structure_share_in(
+      Language.Exp.sexp_of_t,
+      Language.Exp.t_of_sexp,
+    );
+  let contents = (t, env) => {
+    let expected = Some(statement(t));
+    check(option(exp), "value", expected, Environment.lookup(env, "v"));
+    check(
+      option(exp),
+      "fact",
+      expected,
+      Environment.lookup_fact(env, name),
+    );
+  };
+  let original = closure(with_fact);
+  contents(
+    ty_a(),
+    env_of(
+      DHExp.ty_subst(~into_closures=false, Typ.int(), tp_a(), original),
+    ),
+  );
+  contents(Typ.int(), env_of(sealed));
+  let batch = Exp.tuple([original, sealed, via_fix, closure(mapped)]);
+  switch (batch |> send |> receive |> Language.Exp.term_of) {
+  | Tuple([old, after, fixed, copied]) =>
+    let sent = item => env_of(TupleEntry.value(item));
+    contents(ty_a(), sent(old));
+    contents(Typ.int(), sent(after));
+    contents(Typ.int(), sent(fixed));
+    contents(Typ.bool(), sent(copied));
+  | _ => fail("lost closure batch")
+  };
+  check(
+    bool,
+    "both captured the same rewritten prefix",
+    true,
+    phys_equal(env_of(sealed), env_of(via_fix)),
+  );
+  check(
+    bool,
+    "changed evidence distinguishes the closure",
+    false,
+    Equality.semantic.exp(original, sealed),
+  );
+};
 let ty_subst_tests = [
+  test_case(
+    "A worker keeps both the original and the sealed environment",
+    `Quick,
+    different_environments,
+  ),
   neighbours_test,
   test_case("ty_subst replaces the type variable in ascriptions", `Quick, () =>
     check(
       exp,
       "(1 : a)[Int/a]",
       Exp.asc(Exp.int(1), Typ.int()),
-      DHExp.ty_subst(Typ.int(), tp_a(), Exp.asc(Exp.int(1), ty_a())),
+      DHExp.ty_subst(
+        ~into_closures=false,
+        Typ.int(),
+        tp_a(),
+        Exp.asc(Exp.int(1), ty_a()),
+      ),
     )
   ),
   test_case(
@@ -314,7 +404,12 @@ let ty_subst_tests = [
       exp,
       "(f @ <a>)[Int/a]",
       Exp.typ_ap(Exp.var("f"), Typ.int()),
-      DHExp.ty_subst(Typ.int(), tp_a(), Exp.typ_ap(Exp.var("f"), ty_a())),
+      DHExp.ty_subst(
+        ~into_closures=false,
+        Typ.int(),
+        tp_a(),
+        Exp.typ_ap(Exp.var("f"), ty_a()),
+      ),
     )
   ),
   test_case(
@@ -326,7 +421,10 @@ let ty_subst_tests = [
         bool,
         "returned as-is",
         true,
-        phys_equal(e, DHExp.ty_subst(Typ.int(), tp_a(), e)),
+        phys_equal(
+          e,
+          DHExp.ty_subst(~into_closures=false, Typ.int(), tp_a(), e),
+        ),
       );
     },
   ),
@@ -337,6 +435,7 @@ let ty_subst_tests = [
       "typfun b -> (1 : a)",
       Exp.typ_fun(tp_b(), Exp.asc(Exp.int(1), Typ.int()), None),
       DHExp.ty_subst(
+        ~into_closures=false,
         Typ.int(),
         tp_a(),
         Exp.typ_fun(tp_b(), Exp.asc(Exp.int(1), ty_a()), None),
@@ -354,6 +453,7 @@ let ty_subst_tests = [
         Exp.var("x"),
       ),
       DHExp.ty_subst(
+        ~into_closures=false,
         Typ.int(),
         tp_a(),
         Exp.let_(Pat.asc(Pat.var("x"), ty_a()), Exp.int(1), Exp.var("x")),
@@ -364,10 +464,11 @@ let ty_subst_tests = [
     "ty_subst avoids capture by binders inside embedded types",
     `Quick,
     () => {
-      /* (1 : forall b -> b -> a)[b/a]: the free `b` substituted for `a`
-         must not be captured by the `forall b`. */
+      /* (1 : poly b -> b -> a)[b/a]: the binder is renamed, so the free `b`
+         substituted for `a` stays free. */
       let result =
         DHExp.ty_subst(
+          ~into_closures=false,
           Typ.var("b"),
           tp_a(),
           Exp.asc(
@@ -407,7 +508,13 @@ let ty_subst_tests = [
       let b = () => Typ.var("b");
       let typfun = (tp, ty) =>
         Exp.typ_fun(tp, Exp.asc(Exp.int(1), ty), None);
-      let result = DHExp.ty_subst(b(), tp_a(), typfun(tp_b(), ty_a()));
+      let result =
+        DHExp.ty_subst(
+          ~into_closures=false,
+          b(),
+          tp_a(),
+          typfun(tp_b(), ty_a()),
+        );
       check(
         exp_type_alpha,
         "(typfun b -> (1 : a))[b/a] = typfun c -> (1 : b)",
@@ -424,7 +531,12 @@ let ty_subst_tests = [
         exp_type_alpha,
         "(typfun b -> (1 : b -> a))[b/a] = typfun c -> (1 : c -> b)",
         typfun(TPat.var("c"), Typ.arrow(Typ.var("c"), b())),
-        DHExp.ty_subst(b(), tp_a(), typfun(tp_b(), Typ.arrow(b(), ty_a()))),
+        DHExp.ty_subst(
+          ~into_closures=false,
+          b(),
+          tp_a(),
+          typfun(tp_b(), Typ.arrow(b(), ty_a())),
+        ),
       );
       /* `b/1`, the first renaming of `b`, is already free in the body. */
       let b1 = () => Language.Typ.temp(Var(TyVar_Util.renamed("b", 1)));
@@ -433,6 +545,7 @@ let ty_subst_tests = [
         "(typfun b -> (1 : b/1 -> a))[b/a] = typfun c -> (1 : b/1 -> b)",
         typfun(TPat.var("c"), Typ.arrow(b1(), b())),
         DHExp.ty_subst(
+          ~into_closures=false,
           b(),
           tp_a(),
           typfun(tp_b(), Typ.arrow(b1(), ty_a())),
@@ -456,6 +569,7 @@ let ty_subst_tests = [
         "(typfun (b, c) -> (1 : b -> a))[b/a] renames only the binder b",
         typfun("d", "c", Typ.arrow(Typ.var("d"), b())),
         DHExp.ty_subst(
+          ~into_closures=false,
           b(),
           tp_a(),
           typfun("b", "c", Typ.arrow(b(), ty_a())),
@@ -466,7 +580,10 @@ let ty_subst_tests = [
         Alcotest.bool,
         "a later binder of the tuple shadows the variable",
         true,
-        phys_equal(shadowing, DHExp.ty_subst(b(), tp_a(), shadowing)),
+        phys_equal(
+          shadowing,
+          DHExp.ty_subst(~into_closures=false, b(), tp_a(), shadowing),
+        ),
       );
     },
   ),
@@ -485,7 +602,8 @@ let ty_subst_tests = [
           arg,
         );
       let id = () => Exp.fn(Pat.var("x"), Exp.var("x"), None, None);
-      let inst = d => DHExp.ty_subst(fn_ty(), tp_a(), d);
+      let inst = d =>
+        DHExp.ty_subst(~into_closures=false, fn_ty(), tp_a(), d);
       check(
         exp,
         "A(id)[Int -> Int/a]",
@@ -516,8 +634,18 @@ let ty_subst_tests = [
         "A(1) and B(2) are comparable once instantiated at Int",
         true,
         DHExp.ty_comparable(
-          DHExp.ty_subst(Typ.int(), tp_a(), ap("A", ty_a(), Exp.int(1))),
-          DHExp.ty_subst(Typ.int(), tp_a(), ap("B", ty_a(), Exp.int(2))),
+          DHExp.ty_subst(
+            ~into_closures=false,
+            Typ.int(),
+            tp_a(),
+            ap("A", ty_a(), Exp.int(1)),
+          ),
+          DHExp.ty_subst(
+            ~into_closures=false,
+            Typ.int(),
+            tp_a(),
+            ap("B", ty_a(), Exp.int(2)),
+          ),
         ),
       );
     },
@@ -544,6 +672,7 @@ let ty_subst_tests = [
           None,
         ),
         DHExp.ty_subst(
+          ~into_closures=false,
           Typ.var("b"),
           tp_a(),
           Exp.typ_fun(tp_b(), ctr(Typ.arrow(b1(), ty_a())), None),
@@ -560,7 +689,15 @@ let ty_subst_tests = [
         bool,
         "returned as-is",
         true,
-        phys_equal(e, DHExp.ty_subst(Typ.int(), TPat.empty_hole(), e)),
+        phys_equal(
+          e,
+          DHExp.ty_subst(
+            ~into_closures=false,
+            Typ.int(),
+            TPat.empty_hole(),
+            e,
+          ),
+        ),
       );
     },
   ),
@@ -971,6 +1108,24 @@ let poly_equal_tests = [
         Exp.list_lit(~ty=Typ.unknown(Internal), [Exp.empty_hole()]),
         Exp.list_lit(~ty=Typ.unknown(Internal), [Exp.int(1)]),
       );
+      poly(
+        "[0, ?] = [1, 1]",
+        Some(false),
+        Exp.list_lit(
+          ~ty=Typ.unknown(Internal),
+          [Exp.int(0), Exp.empty_hole()],
+        ),
+        Exp.list_lit(~ty=Typ.unknown(Internal), [Exp.int(1), Exp.int(1)]),
+      );
+      poly(
+        "[?, 0] = [1, 1]",
+        Some(false),
+        Exp.list_lit(
+          ~ty=Typ.unknown(Internal),
+          [Exp.empty_hole(), Exp.int(0)],
+        ),
+        Exp.list_lit(~ty=Typ.unknown(Internal), [Exp.int(1), Exp.int(1)]),
+      );
     },
   ),
   test_case(
@@ -988,6 +1143,49 @@ let poly_equal_tests = [
         Some(false),
         Exp.tuple([Exp.int(1), Exp.bool(true)]),
         Exp.tuple([Exp.int(1), Exp.bool(false)]),
+      );
+      poly(
+        "(?, 0) = (1, 1)",
+        Some(false),
+        Exp.tuple([Exp.empty_hole(), Exp.int(0)]),
+        Exp.tuple([Exp.int(1), Exp.int(1)]),
+      );
+    },
+  ),
+  test_case(
+    "poly_equal: modules",
+    `Quick,
+    () => {
+      let mod_of = bindings =>
+        Exp.module_(
+          List.map(bindings, ~f=((x, v)) =>
+            Language.Mod.fresh(ModVal(x, v))
+          ),
+        );
+      let ap = (c, d) => Exp.ap(Forward, Exp.constructor(c, None), d);
+      poly(
+        "{ a=0; b=1 } = { b=1; a=0 }",
+        Some(true),
+        mod_of([("a", Exp.int(0)), ("b", Exp.int(1))]),
+        mod_of([("b", Exp.int(1)), ("a", Exp.int(0))]),
+      );
+      poly(
+        "{ a=0; b=A(1) } = { a=1; b=A(true) }",
+        Some(false),
+        mod_of([("a", Exp.int(0)), ("b", ap("A", Exp.int(1)))]),
+        mod_of([("a", Exp.int(1)), ("b", ap("A", Exp.bool(true)))]),
+      );
+      poly(
+        "{ a=0; b=A(1) } = { b=A(true); a=1 }",
+        Some(false),
+        mod_of([("a", Exp.int(0)), ("b", ap("A", Exp.int(1)))]),
+        mod_of([("b", ap("A", Exp.bool(true))), ("a", Exp.int(1))]),
+      );
+      poly(
+        "{ a=0; b=A(1) } = { a=0; b=A(true) }",
+        None,
+        mod_of([("a", Exp.int(0)), ("b", ap("A", Exp.int(1)))]),
+        mod_of([("a", Exp.int(0)), ("b", ap("A", Exp.bool(true)))]),
       );
     },
   ),
@@ -1077,6 +1275,7 @@ let poly_equal_tests = [
 let show_exp = (e: Exp.t): string =>
   Haz3lcore.(
     ExpToSegment.exp_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
       ~settings={
         ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.off),
         show_ascriptions: true,

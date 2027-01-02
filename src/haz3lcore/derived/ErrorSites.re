@@ -102,7 +102,14 @@ let enclosing_projection = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
     switch (Statics.Map.lookup(parent, info_map)) {
     | Some(
         InfoExp({ user_term: { term: Dot(_, label), _ }, _ }) |
-        InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }),
+        InfoTyp({
+          user_term:
+            {
+              term: ProdProjection(_, label) | Path(Select(_, _, label)),
+              _,
+            },
+          _,
+        }),
       )
         when is_projection_label(id, label) =>
       Some(parent)
@@ -153,3 +160,17 @@ let drawn =
     }
   )
   |> List.dedup_and_sort(~compare=Id.compare);
+
+/* The marks on `ids` that the projector `id` folds away: shown at it, but
+   on syntax it hides. */
+let folded_into =
+    (~info_map: Statics.Map.t, ~measured: Measured.t, id: Id.t, ids)
+    : list(Id.t) =>
+  List.filter(ids, ~f=error =>
+    !Id.equal(error, id)
+    && Option.equal(
+         Id.equal,
+         located(~info_map, ~measured, error),
+         Some(id),
+       )
+  );

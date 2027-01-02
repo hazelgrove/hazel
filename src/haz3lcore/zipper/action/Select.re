@@ -31,7 +31,12 @@ let local = (d: Direction.t, z: t): option(t) => {
     | []
     | [_, _, ..._] => false;
   if (inner && !growing && one_token(z.selection.content)) {
-    Some(Zipper.set_focus(z, d) |> Zipper.Caret.set(Outer));
+    /* Cross the fixed anchor to the opposite edge of its token. */
+    Some({
+      ...z,
+      caret: Outer,
+      selection: Selection.toggle_focus(z.selection),
+    });
   } else if (z.caret == Outer) {
     inner && growing ? Zipper.grow_selection_raw(z) : Zipper.select(d, z);
   } else if (!Selection.is_empty(z.selection)) {
@@ -655,19 +660,22 @@ let clicked_token = (~side: Direction.t, z: t): option(t) => {
   };
 };
 
-/* See `select_as_parent` */
-let def_body_indicated =
-    (z: t, info_map: Language.Statics.Map.t): option(Id.t) => {
-  let* id = Indicated.index(z);
-  let* parent_id = Language.Statics.Map.ancestors_of(id, info_map) |> List.hd;
-  let* ci_parent = Language.Statics.Map.lookup_exp(parent_id, info_map);
-  switch (ci_parent) {
-  | { user_term: { term: Let(_, _, body) | TyAlias(_, _, body), _ }, _ } =>
-    let body_id = Language.IdTagged.rep_id(body);
-    id == body_id ? Some(body_id) : None;
-  | _ => None
+/* Escalation from the body must keep it selected. Both keyboard
+   selection and a click on a one-token body ask the same question. */
+let is_def_body = (id, parent_id, info_map) =>
+  switch (Language.Statics.Map.lookup_exp(parent_id, info_map)) {
+  | Some({
+      user_term:
+        {
+          term:
+            Let(_, _, body) | TyAlias(_, _, body) | ModuleExp(_, _, body),
+          _,
+        },
+      _,
+    }) =>
+    Id.equal(Language.IdTagged.rep_id(body), id)
+  | _ => false
   };
-};
 
 /* Rules aren't treated as terms in the syntax model, but we
  * do want to treat them as possible parents for selection */
@@ -715,54 +723,6 @@ let is_rule_tile =
   | Piece.Tile({ form: Form.Compound(Rule), _ }) => true
   | _ => false;
 
-/* Check if id has a module item cls (ModLet, ModType, etc.).
- * Module items are elaborated as nested Lets, so they need
- * special handling to avoid escalating between siblings. */
-let has_mod_cls = (id, info_map) =>
-  switch (Id.Map.find(info_map, id)) {
-  | Some(
-      Language.Statics.Info.InfoExp({
-        cls: Mod(ModLet | ModType | ModuleMod | ModExp),
-        _,
-      }),
-    ) =>
-    true
-  | Some(
-      Language.Statics.Info.(
-        InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
-        InfoMod(_) |
-        InfoSig(_) |
-        InfoMPat(_) |
-        InfoLabel(_) |
-        InfoHyp(_) |
-        Secondary(_)
-      ),
-    )
-  | None => false
-  };
-
-/* Check if from_id is the body of the definition at parent_id.
- * Returns false for module items (elaborated as nested Lets
- * where each item appears as the "body" of the previous). */
-let is_def_body = (from_id, parent_id, info_map) =>
-  switch (Language.Statics.Map.lookup(parent_id, info_map)) {
-  | Some(
-      Language.Statics.Info.InfoExp({
-        cls: Mod(ModLet | ModType | ModuleMod),
-        _,
-      }),
-    ) =>
-    false
-  | Some(
-      Language.Statics.Info.InfoExp({
-        user_term: { term: Let(_, _, body) | TyAlias(_, _, body), _ },
-        _,
-      }),
-    ) =>
-    Language.IdTagged.rep_id(body) == from_id
-  | _ => false
-  };
-
 /* Select a term as a parent. In general we use
  * defs_exclude_bodies=true so definitions are treated as
  * pseudo-terms (header only). But if the indicated piece
@@ -773,7 +733,11 @@ let is_def_body = (from_id, parent_id, info_map) =>
  * or def terms. */
 let select_as_parent =
     (parent_id: Id.t, z: t, term_data: TermData.t, info_map) => {
-  let defs_exclude_bodies = Option.is_none(def_body_indicated(z, info_map));
+  let defs_exclude_bodies =
+    !
+      Option.exists(Indicated.index(z), ~f=id =>
+        is_def_body(id, parent_id, info_map)
+      );
   term(~defs_exclude_bodies, ~case_rules=true, term_data, parent_id, z);
 };
 
@@ -787,9 +751,8 @@ let parent_of = (id: Id.t, z: t, term_data, info_map) => {
 /* Escalate from a fully-matched selection to its parent.
  * Priority order:
  * 1. Def body → parent def (include body in selection)
- * 2. Module item → enclosing module tile {…}
- * 3. Inside case rule → enclosing rule tile |=>
- * 4. Default → parent term from info_map ancestors */
+ * 2. Inside case rule → enclosing rule tile |=>
+ * 3. Default → parent term from info_map ancestors */
 let escalate_from_term =
     (root_id: Id.t, parent_id: Id.t, z: t, term_data: TermData.t, info_map) =>
   if (is_def_body(root_id, parent_id, info_map)) {
@@ -800,11 +763,6 @@ let escalate_from_term =
       parent_id,
       z,
     );
-  } else if (has_mod_cls(root_id, info_map)
-             || !Id.Map.mem(term_data, parent_id)) {
-    /* A parent without syntax is a let that expanding a module made */
-    let* p = Zipper.parent(z);
-    select_as_parent(Piece.id(p), z, term_data, info_map);
   } else {
     /* Find the closest enclosing rule tile in left siblings.
      * Left siblings are in document order, so reverse to
@@ -880,6 +838,11 @@ let smart = (term_data, info_map, ~side, clicks, z: t): option(t) => {
      * unselect changes the cursor's structural position (e.g.
      * creating ancestors from multi-shard tile shards). */
     switch (z.selection.content) {
+    | [p] when Piece.is_sequence_separator(p) =>
+      /* The sequence starts at its left statement and runs through
+         the rest of the program. Stop at the clicked separator. */
+      let* (first, _) = TermData.extremes_shards(Piece.id(p), term_data);
+      shard_range(first, p, Zipper.unselect(z));
     | [p] when Piece.is_term(p) =>
       /* Single-token term: two clicks already selected the whole
        * term, so three escalates to the parent term. Unselect
@@ -941,7 +904,7 @@ let to_point =
       z: t,
     )
     : option(t) => {
-  let anchor = z |> toggle_focus |> Zipper.Caret.point(measured);
+  let anchor = Zipper.drag_anchor_point(measured, z);
   let step =
     switch (chunkiness) {
     | ByChar => local_by_char

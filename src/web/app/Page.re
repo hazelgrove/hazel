@@ -242,6 +242,51 @@ module Update = {
 
   let equal = phys_equal;
 
+  let update_settings = (action, model: Model.t) => {
+    let tutorial_reference_available =
+      Option.is_some(Model.tutorial_reference_of(model.editors));
+    let* settings =
+      Settings.Update.update(
+        ~mode=Editors.Model.mode_of(model.editors),
+        ~tutorial_reference_available,
+        ~action,
+        ~settings=model.globals.settings,
+      );
+    {
+      ...model,
+      globals: {
+        ...model.globals,
+        settings,
+      },
+    };
+  };
+
+  /* A Shortcuts answer and its bindings belong to one history state.
+     Queuing a settings action would let undo run in between. Preserve
+     autosave without making the answer a separate undo step. */
+  let update_editors = (~globals, ~schedule_action, action, model: Model.t) => {
+    let page = ref(return_quiet(model));
+    let apply_settings = action =>
+      page := update_settings(action, page^.model);
+    let updated =
+      Editors.Update.update(
+        ~globals,
+        ~schedule_action=a => schedule_action(Editors(a)),
+        ~apply_settings,
+        action,
+        model.editors,
+      );
+    {
+      ...updated,
+      is_edit: updated.is_edit || page^.is_edit,
+      recalculate: updated.recalculate || page^.recalculate,
+      model: {
+        ...page^.model,
+        editors: updated.model,
+      },
+    };
+  };
+
   let update_global =
       (
         ~prepare_log,
@@ -260,14 +305,8 @@ module Update = {
       switch (jump) {
       | None => model |> Updated.raise_invalid_action
       | Some((action, selection)) =>
-        let* editors =
-          Editors.Update.update(
-            ~globals,
-            ~schedule_action=a => schedule_action(Editors(a)),
-            ~schedule_global=a => schedule_action(Globals(a)),
-            action,
-            model.editors,
-          );
+        let* model =
+          update_editors(~globals, ~schedule_action, action, model);
         /* The jump moves the model selection to the target cell but not DOM
            focus (which stays on the clicked sidebar row). Schedule a focus
            of the now-active cell after render so the editor receives
@@ -275,7 +314,6 @@ module Update = {
         Haz3lcore.FocusEffect.schedule_cell();
         {
           ...model,
-          editors,
           selection,
         };
       };
@@ -297,23 +335,7 @@ module Update = {
            font_metrics: fm,
          })
       |> Updated.return_quiet(~scroll=IfCaretVisible);
-    | Set(action) =>
-      let tutorial_reference_available =
-        Option.is_some(Model.tutorial_reference_of(model.editors));
-      let* settings =
-        Settings.Update.update(
-          ~mode=Editors.Model.mode_of(model.editors),
-          ~tutorial_reference_available,
-          ~action,
-          ~settings=model.globals.settings,
-        );
-      {
-        ...model,
-        globals: {
-          ...model.globals,
-          settings,
-        },
-      };
+    | Set(action) => update_settings(action, model)
     | SetAgentGlobals(agent_globals_action) =>
       let agent_globals =
         AgentGlobals.Update.update(
@@ -344,20 +366,11 @@ module Update = {
       switch (move) {
       | None => jump_to_tile(id)
       | Some(action) =>
-        let* editors =
-          Editors.Update.update(
-            ~globals,
-            ~schedule_action=a => schedule_action(Editors(a)),
-            ~schedule_global=a => schedule_action(Globals(a)),
-            action,
-            model.editors,
-          );
+        let* model =
+          update_editors(~globals, ~schedule_action, action, model);
         /* DOM focus stays on the clicked link; return it to the editor */
         Haz3lcore.FocusEffect.schedule_editor();
-        {
-          ...model,
-          editors,
-        };
+        model;
       };
     | InitImportAll(file) =>
       JsUtil.read_file(file, data =>
@@ -411,7 +424,10 @@ module Update = {
       /* Not the live culling range: the imported program may be shorter,
          and the range would hide its probes until the scroll position
          caught up. */
-      Store.load()
+      let imported = Store.load();
+      /* Only a successful import replaces the page. */
+      WorkerClient.cancel();
+      imported
       |> Model.keep_environment(
            ~live_rows=false,
            ~importing=true,
@@ -485,18 +501,12 @@ module Update = {
       switch (cursor_info.editor_action(action)) {
       | None => model |> return_quiet
       | Some(action) =>
-        let* editors =
-          Editors.Update.update(
-            ~globals=model.globals,
-            ~schedule_action=a => schedule_action(Editors(a)),
-            ~schedule_global=a => schedule_action(Globals(a)),
-            action,
-            model.editors,
-          );
-        {
-          ...model,
-          editors,
-        };
+        update_editors(
+          ~globals=model.globals,
+          ~schedule_action,
+          action,
+          model,
+        )
       };
     | Log(_)
     | Undo
@@ -526,33 +536,21 @@ module Update = {
     | Globals(action) =>
       update_global(~globals, ~prepare_log, ~schedule_action, action, model)
     | Editors(action) =>
-      let* editors =
-        Editors.Update.update(
-          ~globals,
-          ~schedule_action=a => schedule_action(Editors(a)),
-          ~schedule_global=a => schedule_action(Globals(a)),
-          action,
-          model.editors,
-        );
+      let* updated =
+        update_editors(~globals, ~schedule_action, action, model);
       /* A different editor (mode/slide/exercise switch) invalidates the
        * culling range: stale bounds would hide its projectors until the next
        * scroll. View.follow_rows measures anew where they are tracked. */
-      let globals =
-        Editors.Model.editor_key(editors)
-        != Editors.Model.editor_key(model.editors)
-          ? {
-            ...model.globals,
-            live: {
-              ...model.globals.live,
+      Editors.Model.editor_key(updated.editors)
+      != Editors.Model.editor_key(model.editors)
+        ? Model.with_live(
+            {
+              ...updated.globals.live,
               visible_rows: None,
             },
-          }
-          : model.globals;
-      {
-        ...model,
-        editors,
-        globals,
-      };
+            updated,
+          )
+        : updated;
     | ExplainThis(action) =>
       let* explain_this =
         ExplainThisUpdate.set_update(model.explain_this, action);
@@ -583,36 +581,50 @@ module Update = {
     };
   };
 
-  let update = (~prepare_log, ~get_log_and, ~schedule_action, action, model) => {
-    let* model =
-      update_model(
-        ~prepare_log,
-        ~get_log_and,
-        ~schedule_action,
-        action,
-        model,
-      );
-    /* The selection is held apart from the editors it points into, so any
-       edit or slide switch may strand it. */
-    let model = {
-      ...model,
-      selection:
-        Editors.Selection.clamp(~selection=model.selection, model.editors),
+  /* A refused import unwinds before saving the page, cancelling the worker,
+     clamping selection or running slide hooks, and returns the live model
+     unchanged so History keeps undo and redo. */
+  let update = (~prepare_log, ~get_log_and, ~schedule_action, action, model) =>
+    try(
+      {
+        let* model =
+          update_model(
+            ~prepare_log,
+            ~get_log_and,
+            ~schedule_action,
+            action,
+            model,
+          );
+        /* The selection is held apart from the editors it points into, so any
+           edit or slide switch may strand it. */
+        let model = {
+          ...model,
+          selection:
+            Editors.Selection.clamp(
+              ~selection=model.selection,
+              model.editors,
+            ),
+        };
+        /* Synchronize after every update, including startup and mode changes.
+           Only Probes lessons apply overrides; leaving restores user settings. */
+        let lesson =
+          switch (model.editors) {
+          | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
+          | _ => None
+          };
+        TutorialSlideInit.maybe_apply_on_change(
+          ~autoprobe=model.globals.settings.autoprobe_mode,
+          ~set_autoprobe=
+            m => schedule_action(Globals(Set(SetAutoprobe(m)))),
+          lesson,
+        );
+        model;
+      }
+    ) {
+    | ExportFormat.Refused =>
+      Dom_html.window##alert(Js.string(ExportFormat.message));
+      return_quiet(model);
     };
-    /* Synchronize after every update, including startup and mode changes.
-       Only Probes lessons apply overrides; leaving restores user settings. */
-    let lesson =
-      switch (model.editors) {
-      | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
-      | _ => None
-      };
-    TutorialSlideInit.maybe_apply_on_change(
-      ~autoprobe=model.globals.settings.autoprobe_mode,
-      ~set_autoprobe=m => schedule_action(Globals(Set(SetAutoprobe(m)))),
-      lesson,
-    );
-    model;
-  };
 
   let calculate =
       (~schedule_action, ~is_edited, ~dynamics: bool, model: Model.t) => {
@@ -1104,7 +1116,13 @@ module View = {
       None;
     };
 
-  let follow_rows = page => follow(page);
+  /* A visible-row change already redraws the bar. Otherwise a resize
+     can be the only reason to refit the displayed call path. */
+  let follow_rows = page =>
+    switch (follow(page)) {
+    | None when SampleFocusBar.needs_reflow() => Some(Update.Globals(Redraw))
+    | action => action
+    };
 
   let main_view =
       (

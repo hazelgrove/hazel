@@ -45,6 +45,7 @@ let holes = [
   "module ?? = { let x = 1 } in 1",
   /* What an operator applies to */
   "{ ? + 1 }",
+  "{ ? : Int }",
   "{ ? : { let x : Int } }",
   "{ ?(1) }",
   /* In a derivation */

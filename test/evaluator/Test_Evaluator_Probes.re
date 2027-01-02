@@ -38,6 +38,7 @@ open Language;
 let format_sample_value = (value: Exp.t): string => {
   let seg =
     ExpToSegment.exp_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
       ~settings={
         ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.off),
         show_unknown_as_hole: false,
@@ -449,29 +450,29 @@ in f(A(42))|},
   /* Integration tests - complex real-world scenarios (originally from user bug report) */
   probe_line_test(
     "Probe on case containing if inside multiarg function with type annotation",
-    {|type Exp = + Var(String) in
+    {|type Exp = + Ident(String) in
 let subst: (Exp, String, Exp) -> Exp =
 fun (v, name, e) ->
 ^^probe(case e
-| Var(x) =>
+| Ident(x) =>
 if x == name then v else e
 end)
-in subst(Var("foo"), "foo", Var("bar"))|},
-    /* x="bar", name="foo", so x==name is false, result is e=Var("bar") */
-    [(3, ["Var(\"bar\")"])],
+in subst(Ident("foo"), "foo", Ident("bar"))|},
+    /* x="bar", name="foo", so x==name is false, result is e=Ident("bar") */
+    [(3, ["Ident(\"bar\")"])],
   ),
   probe_line_test(
     "Probe on if inside case inside function with type annotation",
-    {|type Exp = + Var(String) in
+    {|type Exp = + Ident(String) in
 let subst: (Exp, String, Exp) -> Exp =
 fun (v, name, e) ->
 case e
-| Var(x) =>
+| Ident(x) =>
 ^^probe(if x == name then v else e)
 end
-in subst(Var("foo"), "foo", Var("bar"))|},
-    /* x="bar", name="foo", so x==name is false, result is e=Var("bar") */
-    [(5, ["Var(\"bar\")"])],
+in subst(Ident("foo"), "foo", Ident("bar"))|},
+    /* x="bar", name="foo", so x==name is false, result is e=Ident("bar") */
+    [(5, ["Ident(\"bar\")"])],
   ),
   /* Case inside function (without type annotation for contrast) */
   probe_line_test(
@@ -1026,26 +1027,21 @@ g(f(x))|},
     {|^^probe(x)|},
     [(0, ["x"])],
   ),
-  /* Function value at top level: wrap_closure_when_done wraps Fun in
-   * Closure, causing re-evaluation of inner expression with same target ID */
+  /* Closing a function must sample its source id just once. */
   probe_line_test(
     "Probe on function value produces single sample",
     {|^^probe(fun x -> x)|},
     [(0, ["^^fold(fun x -> x)"])],
   ),
-  /* Indet case with no rules: wrap_closure_when_done wraps the indet
-   * Match in Closure, causing re-evaluation with same target ID */
+  /* A stuck match also keeps its environment without a second sample. */
   probe_line_test(
     "Probe on case with no rules produces single sample",
     {|^^probe(case 1 end)|},
     [(0, ["case 1 end"])],
   ),
-  /* wrap_closure re-evaluation bug: when a recursive function returns an
-   * indeterminate value (e.g. if with hole condition), and the caller's
-   * let-destructuring fails (IndetMatch), wrap_closure_when_done wraps in
-   * Closure and re-evaluates. The re-evaluation traverses into the return
-   * value from the deeper call, re-evaluating probed sub-expressions at
-   * the wrong call stack. This produces spurious samples.
+  /* A failed let match closes over the recursive call's stuck result.
+   * Evaluating that result again would sample the deeper call's
+   * subexpressions on the caller's stack.
    *
    * Minimal case: partition_at([5, 10], 7)
    * - partition_at([10], 7): let succeeds, evaluates `10 < ?` → 1 sample
@@ -1121,13 +1117,11 @@ let module_tests = [
     {|let m = { let x = ^^probe(1 + 2) } in m.x|},
     [(0, ["3"])],
   ),
-  /* ^^probe({ let x = 1 }) captures the module's value (x=1). The elaborator
-     places the Module's ID on the labeled tuple so the evaluator records
-     samples under the correct ID. */
+  /* ^^probe(m) captures the module's value, a module literal. */
   probe_line_test(
     "Probe on module value via variable",
     {|let m = { let x = 5 } in ^^probe(m)|},
-    [(0, ["(x=5)"])],
+    [(0, ["{ let x = 5 }"])],
   ),
   probe_line_test(
     "Probe on module dot access",
@@ -1156,7 +1150,32 @@ in m.f(5)|},
   probe_line_test(
     "Probe on module expression collects sample",
     {|let m = ^^probe({ let x = 5 }) in m.x|},
-    [(0, ["(x=5)"])],
+    [(0, ["{ let x = 5 }"])],
+  ),
+  probe_line_test(
+    "Probe on module expression samples once after an expression item",
+    {|let m = ^^probe({ 1; let x = 2 }) in m.x|},
+    [(0, ["{ let x = 2 }"])],
+  ),
+  probe_line_test(
+    "Probe on module expression samples once after a hole item",
+    {|let m = ^^probe({ ?; let x = 2 }) in m.x|},
+    [(0, ["{ ?; let x = 2 }"])],
+  ),
+  probe_line_test(
+    "Probed literal member samples once",
+    {|let m = { let y = ^^probe(2); type T = Int } in m.y|},
+    [(0, ["2"])],
+  ),
+  probe_line_test(
+    "Probed literal member samples once after an expression item",
+    {|let m = { let y = ^^probe(2); 3; type T = Int } in m.y|},
+    [(0, ["2"])],
+  ),
+  probe_line_test(
+    "Probed literal member samples once after a hole item",
+    {|let m = { let y = ^^probe(2); ?; type T = Int } in m.y|},
+    [(0, ["2"])],
   ),
 ];
 
