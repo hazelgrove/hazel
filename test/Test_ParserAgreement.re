@@ -303,16 +303,10 @@ type speed =
 let probe_coverage = (~source=false, text) => {
   let rec skip_shared = (stack, tokens) =>
     switch (tokens) {
-    | [token, "(", ...rest]
-        when
-          Option.is_some(Triggers.refractor_of_invoke_token(token))
-          && Option.equal(
-               String.equal,
-               List.hd(after_group(1, rest)),
-               Some(")"),
-             ) =>
+    | [_, "(", ...rest] when shares_root(tokens) =>
       skip_shared([false, ...stack], rest)
-    | _ => go(stack, tokens)
+    | []
+    | [_, ..._] => go(stack, tokens)
     }
   and go = (stack, tokens) =>
     switch (tokens) {
