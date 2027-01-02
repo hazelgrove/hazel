@@ -1474,8 +1474,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          If(recur(cond), cast_part(e1, t), cast_part(e2, t))
-          |> DHExp.fresh,
+          If(cond, push_cast(e1, t), push_cast(e2, t)) |> DHExp.fresh,
         ),
       )
     | (Match(scrut, rules), _) =>

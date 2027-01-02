@@ -739,6 +739,7 @@ let same_site = (tree, cast, operand) =>
   switch (Exp.find_by_id(Exp.rep_id(cast), tree)) {
   | Some({ term: Asc(other, _), _ }) =>
     Id.equal(Exp.rep_id(operand), Exp.rep_id(other))
+  /* Any missing node or other form is not a cast at this site. */
   | _ => false
   };
 
@@ -748,6 +749,7 @@ let keeps_cast_sites = (before, after) =>
     Exp.find_subterm(before, ~f=e =>
       switch (e.term) {
       | Asc(body, _) => !same_site(after, e, body)
+      /* Only a cast has a cast site to keep. */
       | _ => false
       }
     )
@@ -945,10 +947,12 @@ let has_joinable_pair = (~present=(_, _) => false, exp) =>
           | Some({ term: Asc(operand, _), _ } as joined) =>
             phys_equal(operand, body)
             && Id.equal(Exp.rep_id(joined), Exp.rep_id(inner))
+          /* A step to any other form, or no step, did not join the pair. */
           | Some(_)
           | None => false
           }
         )
+      /* Only two adjacent casts can form a joinable pair. */
       | _ => false
       }
     ),
@@ -1021,6 +1025,7 @@ let check_step = (~chain, ~stuck, ~steps, ~onto_cast, elab: Exp.t) =>
         if (has_cast_part(inner)) {
           reach(onto_cast);
         };
+      /* Ascriptions.transition only steps an ascription, so any other form is a bug. */
       | _ => QCheck.Test.fail_report("ascription step without a cast")
       };
       joins_in_one_step(elab, stepped);
