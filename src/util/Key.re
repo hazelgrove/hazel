@@ -71,9 +71,11 @@ let browser_history = (key: t) =>
   | (PC, Down) =>
     switch (chord(key)) {
     | Some(([Alt], "ArrowLeft" | "ArrowRight")) => true
-    | _ => false
+    | Some(_)
+    | None => false
     }
-  | _ => false
+  | (PC, Up)
+  | (Mac, Up | Down) => false
   };
 
 /* A browser that fills in a form can send a keydown that has no key. */
