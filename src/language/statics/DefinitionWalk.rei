@@ -102,7 +102,7 @@ type cache;
 type pass;
 exception Overlap;
 let empty: (~surrounding: Map.t=?, Id.Map.t(unit)) => cache;
-let changes: (pass, cache, Map.t) => (cache,list(change));
+let changes: (pass, cache, Map.t) => (cache, list(change));
 let container: (~pass: pass, ~ctx: Ctx.t, Pat.t, let_binding) => let_binding;
 let active: option(pass) => option(pass);
 let start: (~previous: option(cache), ~probe_ids: Id.Map.t(unit)) => pass;
@@ -119,7 +119,11 @@ let prepare:
     Map.t => (let_binding, Map.t),
     (let_binding, CoCtx.t, Map.t) => (let_finished, Map.t)
   ) =>
-  (let_binding, Map.t, (let_binding, CoCtx.t, Map.t) => (let_finished, Map.t));
+  (
+    let_binding,
+    Map.t,
+    (let_binding, CoCtx.t, Map.t) => (let_finished, Map.t),
+  );
 let statement:
   (
     ~pass: pass,

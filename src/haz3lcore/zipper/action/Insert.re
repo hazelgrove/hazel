@@ -977,7 +977,8 @@ let go =
 
 let replace_shard = replace_shard(~auto_indent=Indent);
 let try_wrap_selection = try_wrap_selection(~auto_indent=Indent);
-let insert_inside = (~auto_indent) => insert_inside(~auto_indent=auto_indent ? Indent : Off);
+let insert_inside = (~auto_indent) =>
+  insert_inside(~auto_indent=auto_indent ? Indent : Off);
 
 /* What it leaves is not settled, and may trigger something then: see
  * Settle.trigger. */

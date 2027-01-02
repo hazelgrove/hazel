@@ -193,27 +193,40 @@ let assemble = (pass, rest) => {
         if (!pass.stopped) {
           pass.bindings = Id.Map.remove(pass.bindings, key);
         };
-        pass.changes = [{definition:Some(key),before:data.local,after:Map.empty}, ...pass.changes];
+        pass.changes = [
+          {
+            definition: Some(key),
+            before: data.local,
+            after: Map.empty,
+          },
+          ...pass.changes,
+        ];
       }
     );
   };
-  let merged = if (pass.stopped) {
-    /* Rebuild only the retained prefix. No walk over discarded sites. */
-    pass.bindings = Id.Map.empty;
-    List.fold(pass.completed, ~init=Map.empty, ~f=(m, (key, saved)) => {
-      pass.bindings = Id.Map.set(pass.bindings, ~key, ~data=saved);
-      merge_infos(m, saved.local);
-    });
-  } else {
-    let merged = List.fold(pass.changes, ~init=pass.previous.merged, ~f=(m, edit) =>
-      Id.Map.fold(edit.before, ~init=m, ~f=(~key, ~data as _, m) =>
-        Id.Map.mem(edit.after, key) ? m : Id.Map.remove(m, key)
-      )
-    );
-    List.fold(pass.changes, ~init=merged, ~f=(m, edit) =>
-      merge_infos(m, edit.after)
-    );
-  };
+  let merged =
+    if (pass.stopped) {
+      /* Rebuild only the retained prefix. No walk over discarded sites. */
+      pass.bindings = Id.Map.empty;
+      List.fold(
+        pass.completed,
+        ~init=Map.empty,
+        ~f=(m, (key, saved)) => {
+          pass.bindings = Id.Map.set(pass.bindings, ~key, ~data=saved);
+          merge_infos(m, saved.local);
+        },
+      );
+    } else {
+      let merged =
+        List.fold(pass.changes, ~init=pass.previous.merged, ~f=(m, edit) =>
+          Id.Map.fold(edit.before, ~init=m, ~f=(~key, ~data as _, m) =>
+            Id.Map.mem(edit.after, key) ? m : Id.Map.remove(m, key)
+          )
+        );
+      List.fold(pass.changes, ~init=merged, ~f=(m, edit) =>
+        merge_infos(m, edit.after)
+      );
+    };
   (merged, join(merged, rest));
 };
 
@@ -414,32 +427,38 @@ let after_step = (step, f) =>
   | Bind(_) => bind(step, r => Done(f(r)))
   };
 
-type stack('a,'b) =
-  | Empty: stack('a,'a)
-  | Finish('a => 'a, stack('a,'b))
-  | Continue('a => walk('c), stack('c,'b)): stack('a,'b);
+type stack('a, 'b) =
+  | Empty: stack('a, 'a)
+  | Finish('a => 'a, stack('a, 'b))
+  | Continue('a => walk('c), stack('c, 'b)): stack('a, 'b);
 
 type progress('a) =
   | Complete('a)
   | More(unit => progress('a));
 
-let rec drive: type a b. (walk(a), stack(a,b)) => progress(b) = (step, pending) =>
+let rec drive: type a b. (walk(a), stack(a, b)) => progress(b) =
+        (step, pending) =>
   switch (step) {
-  | Bind(inner,k) => drive(inner,Continue(k,pending))
-  | Next(next,finish) => More(() => drive(next(),Finish(finish,pending)))
+  | Bind(inner, k) => drive(inner, Continue(k, pending))
+  | Next(next, finish) =>
+    More(() => drive(next(), Finish(finish, pending)))
   | Done(value) =>
-    switch(pending) {
+    switch (pending) {
     | Empty => Complete(value)
-    | Continue(k,rest) => drive(k(value),rest)
-    | Finish(f,rest) => More(() => drive(Done(f(value)),rest))
+    | Continue(k, rest) => drive(k(value), rest)
+    | Finish(f, rest) => More(() => drive(Done(f(value)), rest))
     }
   };
 
 let begin_walk = step => drive(step, Empty);
-let rec drain = fun
+let rec drain =
+  fun
   | Complete(value) => value
   | More(next) => drain(next());
-let run = fun | Done(value) => value | step => drain(begin_walk(step));
+let run =
+  fun
+  | Done(value) => value
+  | step => drain(begin_walk(step));
 
 let statement =
     (~pass, ~ctx, ~mode, ~ancestors, source: statement, m, compute) => {
@@ -547,7 +566,10 @@ let prepare =
     let prior =
       switch (old, kept) {
       | (Some(s), Unchanged | Moved(_))
-          when phys_equal(finished_at, s.finished_at) && probes_unchanged(pass, s.local) && CoCtx.equal(s.uses, uses) =>
+          when
+            phys_equal(finished_at, s.finished_at)
+            && probes_unchanged(pass, s.local)
+            && CoCtx.equal(s.uses, uses) =>
         switch (kept) {
         | Unchanged => Some(s)
         | Moved(move) => move_finish(s, down, move)
@@ -581,7 +603,14 @@ let prepare =
       };
     if (!kept) {
       let before = Option.value_map(old, ~default=Map.empty, ~f=s => s.local);
-      pass.changes = [{definition:Some(key), before, after:saved.local}, ...pass.changes];
+      pass.changes = [
+        {
+          definition: Some(key),
+          before,
+          after: saved.local,
+        },
+        ...pass.changes,
+      ];
       pass.bindings = Id.Map.set(pass.bindings, ~key, ~data=saved);
     };
     (saved.finished, m);
@@ -640,19 +669,41 @@ let start = (~previous, ~probe_ids) => {
 /* Statements and type declarations, unlike let fragments, are present
    during the enclosing rule. Keep its final writes at those sites. */
 let separate = (units, (rest, other)) =>
-  Id.Map.fold(units, ~init=(rest,other), ~f=(~key, ~data, (rest,other)) => {
-    let (rest, infos) = Id.Map.fold(data.infos, ~init=(rest,data.infos),
-      ~f=(~key, ~data, (rest,infos)) => {
-        let actual = switch(Id.Map.find(rest,key)){ | Some(i) => i | None => raise(Overlap) };
-        (Id.Map.remove(rest,key), phys_equal(actual,data) ? infos : Id.Map.set(infos,~key,~data=actual));
-      });
-    if (Id.Map.mem(other,key)) {raise(Overlap);};
-    (rest, Id.Map.set(other,~key,~data=infos));
-  });
+  Id.Map.fold(
+    units,
+    ~init=(rest, other),
+    ~f=(~key, ~data, (rest, other)) => {
+      let (rest, infos) =
+        Id.Map.fold(
+          data.infos,
+          ~init=(rest, data.infos),
+          ~f=(~key, ~data, (rest, infos)) => {
+            let actual =
+              switch (Id.Map.find(rest, key)) {
+              | Some(i) => i
+              | None => raise(Overlap)
+              };
+            (
+              Id.Map.remove(rest, key),
+              phys_equal(actual, data)
+                ? infos : Id.Map.set(infos, ~key, ~data=actual),
+            );
+          },
+        );
+      if (Id.Map.mem(other, key)) {
+        raise(Overlap);
+      };
+      (rest, Id.Map.set(other, ~key, ~data=infos));
+    },
+  );
 
 let finish = (~probe_ids, pass, rest) => {
   let (merged, m) = assemble(pass, rest);
-  let (surrounding, other) = separate(pass.declarations, separate(pass.statements,(rest,Id.Map.empty)));
+  let (surrounding, other) =
+    separate(
+      pass.declarations,
+      separate(pass.statements, (rest, Id.Map.empty)),
+    );
   if (Id.Map.length(merged) != pass.local_size || Id.Map.mem(m, Id.invalid)) {
     raise(Overlap);
   };
@@ -678,15 +729,39 @@ let changes = (pass, cache: cache, shards) => {
   let surrounding = join(cache.surrounding, shards);
   let edits = ref(pass.changes);
   let note = (key, before, after) =>
-    if (!phys_equal(before,after)) {
-      edits := [{definition:Some(key),before,after}, ...edits^];
+    if (!phys_equal(before, after)) {
+      edits :=
+        [
+          {
+            definition: Some(key),
+            before,
+            after,
+          },
+          ...edits^,
+        ];
     };
   Id.Map.iteri(previous.other, ~f=(~key, ~data) =>
-    if (!Id.Map.mem(cache.other,key)) {note(key,data,Map.empty);}
+    if (!Id.Map.mem(cache.other, key)) {
+      note(key, data, Map.empty);
+    }
   );
   Id.Map.iteri(cache.other, ~f=(~key, ~data) =>
-    note(key, Option.value(Id.Map.find(previous.other,key),~default=Map.empty), data)
+    note(
+      key,
+      Option.value(Id.Map.find(previous.other, key), ~default=Map.empty),
+      data,
+    )
   );
-  let shell = {definition:None, before:previous.surrounding, after:surrounding};
-  ({...cache,surrounding}, [shell, ...edits^]);
+  let shell = {
+    definition: None,
+    before: previous.surrounding,
+    after: surrounding,
+  };
+  (
+    {
+      ...cache,
+      surrounding,
+    },
+    [shell, ...edits^],
+  );
 };

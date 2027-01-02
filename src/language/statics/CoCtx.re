@@ -58,7 +58,8 @@ let equal = (a: t, b: t) => {
     Id.equal(a.id, b.id)
     && FloatLitBits.same_type(a.expected_ty, b.expected_ty);
   phys_equal(a, b)
-  || Bool.equal(a.has_hole, b.has_hole) && List.equal(
+  || Bool.equal(a.has_hole, b.has_hole)
+  && List.equal(
        ((x, xs), (y, ys)) =>
          String.equal(x, y) && List.equal(use, xs, ys),
        a.uses,

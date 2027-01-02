@@ -2836,7 +2836,12 @@ let rec complete_segment =
                (
                  Option.is_none(chosen_id)
                    ? []
-                   : leading_insertions(~sort, subseg, ~only=chosen_id, incomplete)
+                   : leading_insertions(
+                       ~sort,
+                       subseg,
+                       ~only=chosen_id,
+                       incomplete,
+                     )
                )
                @ middle_insertions(chosen)
                @ wrap_ins;

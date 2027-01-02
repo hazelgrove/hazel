@@ -26,14 +26,17 @@ module Map = {
       },
     );
 
-  let add_missing_info = (~added=_ => (), ids: list(Id.t), info: Info.t, m: t): t =>
+  let add_missing_info =
+      (~added=_ => (), ids: list(Id.t), info: Info.t, m: t): t =>
     ids
     |> List.fold_left(
          ~f=
            (m, id) =>
              switch (Id.Map.find(m, id)) {
              | Some(_) => m
-             | None => added(id); Id.Map.set(m, ~key=id, ~data=info)
+             | None =>
+               added(id);
+               Id.Map.set(m, ~key=id, ~data=info);
              },
          ~init=m,
        );

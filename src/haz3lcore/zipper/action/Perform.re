@@ -811,7 +811,14 @@ let act =
       };
     };
   | Insert(char) =>
-    Insert.go(~auto_reindent=settings.auto_reindent, ~split_literal, char, z, ~root) |> return(Cant_insert)
+    Insert.go(
+      ~auto_reindent=settings.auto_reindent,
+      ~split_literal,
+      char,
+      z,
+      ~root,
+    )
+    |> return(Cant_insert)
   | ApplyCompletion(Next) =>
     /* Keep the caret in front of an accepted member separator so
        the next key fills the inner definition's body. */

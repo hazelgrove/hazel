@@ -20,7 +20,7 @@ let step = (~root, previous, z) => {
       z,
     );
   let (fresh, _) = WholeCheck.check(current);
-  ignore(WholeCheck.changes_agree(cache,previous.info_map,current,fresh));
+  ignore(WholeCheck.changes_agree(cache, previous.info_map, current, fresh));
   current;
 };
 
@@ -38,7 +38,7 @@ let term_step = (~probes=Eval.no_probes, previous, term) => {
       term,
     );
   let (fresh, _) = WholeCheck.check(current);
-  ignore(WholeCheck.changes_agree(cache,previous.info_map,current,fresh));
+  ignore(WholeCheck.changes_agree(cache, previous.info_map, current, fresh));
   current;
 };
 
@@ -387,7 +387,7 @@ let neighbors = root =>
 
 /* Replay adjacent states even through undo, redo, probe and fold changes. */
 let history_agrees = keys => {
-  let prior = ref((None,Statics.Map.empty));
+  let prior = ref((None, Statics.Map.empty));
   Test_EditSequence.run(
     ~evaluate=Fn.id,
     ~attempt=_ => (),
@@ -407,9 +407,9 @@ let history_agrees = keys => {
           true,
           FloatLitBits.same_exp(st.term, current),
         );
-        let (fresh,_) = WholeCheck.check(st);
+        let (fresh, _) = WholeCheck.check(st);
         let (cache, before) = prior^;
-        prior := WholeCheck.changes_agree(cache,before,st,fresh);
+        prior := WholeCheck.changes_agree(cache, before, st, fresh);
       },
     keys,
   );
@@ -1539,55 +1539,120 @@ let distinct_positions = () => {
    pattern with the ordinary pattern checker at each spelling. */
 let binder_spelling = () => {
   let written = Programs.parse("let a:Int = 1 in let b:Int = 2 in b");
-  let spellings = switch(written.term) {
-  | Let(a,_,{term:Let(b,_,_),_}) => List.map([a,b],~f=ImplicitQuantification.written_type)
-  | _ => fail("expected two annotated bindings")
-  };
+  let spellings =
+    switch (written.term) {
+    | Let(a, _, { term: Let(b, _, _), _ }) =>
+      List.map([a, b], ~f=ImplicitQuantification.written_type)
+    | _ => fail("expected two annotated bindings")
+    };
   open DefinitionWalk;
   let ctx = WholeCheck.ctx;
   let p = Pat.fresh(Var("x"));
   let def = Programs.parse("1");
-  let source: binding = {p, user_pat:p, def, expectation:None, guide:None, at_binder:[]};
-  let mode: mode = {scope:ImplicitQuantification.empty_scope, ana_written:false, is_in_filter:false};
+  let source: binding = {
+    p,
+    user_pat: p,
+    def,
+    expectation: None,
+    guide: None,
+    at_binder: [],
+  };
+  let mode: mode = {
+    scope: ImplicitQuantification.empty_scope,
+    ana_written: false,
+    is_in_filter: false,
+  };
   let probe_ids = Id.Map.empty;
   let compute = m => {
-    let (def, def_elab, m) = Statics.uexp_to_info_map(~ctx, ~ancestors=[], def, m);
-    let b: let_binding = {p, def, def_elab, ty_p:def.syn_ty, ctx_scope:ctx,
-      modules:ModuleNames.empty, declared:[], is_rec:false, checked_at:None,
-      at_binder:[], own_ty:def.syn_ty};
-    (b,m);
+    let (def, def_elab, m) =
+      Statics.uexp_to_info_map(~ctx, ~ancestors=[], def, m);
+    let b: let_binding = {
+      p,
+      def,
+      def_elab,
+      ty_p: def.syn_ty,
+      ctx_scope: ctx,
+      modules: ModuleNames.empty,
+      declared: [],
+      is_rec: false,
+      checked_at: None,
+      at_binder: [],
+      own_ty: def.syn_ty,
+    };
+    (b, m);
   };
   let pattern = (ana, co_ctx, m) =>
-    Statics.upat_to_info_map(~is_synswitch=false, ~ctx, ~co_ctx, ~ancestors=[], ~ana, p, m);
+    Statics.upat_to_info_map(
+      ~is_synswitch=false,
+      ~ctx,
+      ~co_ctx,
+      ~ancestors=[],
+      ~ana,
+      p,
+      m,
+    );
   let complete = (b: let_binding, co_ctx, m) => {
-    let (p_ana,p_elab,m) = pattern(b.ty_p,co_ctx,m);
-    ({p_ana,p_elab,def_elab:b.def_elab,marks:[],co_ctx,probe_targets:SubexpProbeTargets.empty},m);
+    let (p_ana, p_elab, m) = pattern(b.ty_p, co_ctx, m);
+    (
+      {
+        p_ana,
+        p_elab,
+        def_elab: b.def_elab,
+        marks: [],
+        co_ctx,
+        probe_targets: SubexpProbeTargets.empty,
+      },
+      m,
+    );
   };
   let check = (previous, ty_p) => {
     let pass = start(~previous, ~probe_ids);
-    let (b,m,done_) = prepare(~pass,~ctx,~mode,~ancestors=[],source,Statics.Map.empty,compute,complete);
-    let (f,m) = done_({...b,ty_p},CoCtx.empty,m);
-    let (expected,_,_) = pattern(ty_p,CoCtx.empty,Statics.Map.empty);
-    WholeCheck.require("binder_spelling",WholeCheck.agrees(WholeCheck.relation(written), expected, f.p_ana));
-    Some(snd(finish(~probe_ids, pass,m)));
+    let (b, m, done_) =
+      prepare(
+        ~pass,
+        ~ctx,
+        ~mode,
+        ~ancestors=[],
+        source,
+        Statics.Map.empty,
+        compute,
+        complete,
+      );
+    let (f, m) =
+      done_(
+        {
+          ...b,
+          ty_p,
+        },
+        CoCtx.empty,
+        m,
+      );
+    let (expected, _, _) = pattern(ty_p, CoCtx.empty, Statics.Map.empty);
+    WholeCheck.require(
+      "binder_spelling",
+      WholeCheck.agrees(WholeCheck.relation(written), expected, f.p_ana),
+    );
+    Some(snd(finish(~probe_ids, pass, m)));
   };
-  ignore(List.fold(spellings, ~init=None,~f=check));
+  ignore(List.fold(spellings, ~init=None, ~f=check));
 };
 
 /* A reader gets the changed binding and can keep the unaffected one. */
 let changed_binding = () => {
   let a = Programs.parse("let x = 1 in let y = 2 in 0");
   let b = token(~keep_id=true, "2", "3", a);
-  let (_, _, cache, _) = Statics.incremental(~previous=None,WholeCheck.ctx,a);
-  let (_, _, _, changes) = Statics.incremental(~previous=Some(cache),WholeCheck.ctx,b);
+  let (_, _, cache, _) =
+    Statics.incremental(~previous=None, WholeCheck.ctx, a);
+  let (_, _, _, changes) =
+    Statics.incremental(~previous=Some(cache), WholeCheck.ctx, b);
   switch (a.term, changes) {
-  | (Let(p,_,{term:Let(q,_,_),_}), Patch(edits)) =>
+  | (Let(p, _, { term: Let(q, _, _), _ }), Patch(edits)) =>
     let present = pat =>
       List.exists(edits, ~f=edit =>
-        Option.equal(Id.equal,edit.definition,Some(Pat.rep_id(pat)))
+        Option.equal(Id.equal, edit.definition, Some(Pat.rep_id(pat)))
       );
-    check(bool,"unchanged definition",false,present(p));
-    check(bool,"edited definition",true,present(q));
+    check(bool, "unchanged definition", false, present(p));
+    check(bool, "edited definition", true, present(q));
   | _ => fail("expected a patch for the two bindings")
   };
 };
@@ -1595,26 +1660,46 @@ let changed_binding = () => {
 /* Abandoning a check at any boundary leaves the previous answer intact.
    A different edit can still start from it and agree with a whole check. */
 let abandoned = () => {
-  let a = Programs.parse("module M : {module N : {let x:Int}} = {module N = {let a=1; let b=2; let c=?; let x=a+b}} in M.N.x");
-  let previous = term_step(CachedStatics.empty,a);
-  let cache = Some(Option.value_exn(CachedStatics.Walks.previous(~root=Exp,previous)));
-  let edit = token(~keep_id=true,"2","3",a);
-  let newer = token(~keep_id=true,"1","4",a);
-  let (fresh, program) = Statics.whole(WholeCheck.ctx,newer);
-  let start = () => Statics.start(~previous=cache,WholeCheck.ctx,edit);
+  let a =
+    Programs.parse(
+      "module M : {module N : {let x:Int}} = {module N = {let a=1; let b=2; let c=?; let x=a+b}} in M.N.x",
+    );
+  let previous = term_step(CachedStatics.empty, a);
+  let cache =
+    Some(
+      Option.value_exn(CachedStatics.Walks.previous(~root=Exp, previous)),
+    );
+  let edit = token(~keep_id=true, "2", "3", a);
+  let newer = token(~keep_id=true, "1", "4", a);
+  let (fresh, program) = Statics.whole(WholeCheck.ctx, newer);
+  let start = () => Statics.start(~previous=cache, WholeCheck.ctx, edit);
   let (steps, _) = WholeCheck.through(start());
-  WholeCheck.require("pauses inside the nested literal",steps >= 8);
+  WholeCheck.require("pauses inside the nested literal", steps >= 8);
   for (stop in 1 to steps) {
     let cursor = start();
     for (_i in 1 to stop) {
-      WholeCheck.require("unfinished prefix",Option.is_none(Statics.advance(cursor)));
+      WholeCheck.require(
+        "unfinished prefix",
+        Option.is_none(Statics.advance(cursor)),
+      );
     };
     ignore(WholeCheck.check(previous));
-    let (m,e,_,changes) = Statics.incremental(~previous=cache,WholeCheck.ctx,newer);
+    let (m, e, _, changes) =
+      Statics.incremental(~previous=cache, WholeCheck.ctx, newer);
     let r = WholeCheck.relation(newer);
-    WholeCheck.require("elaboration after dropping a check",WholeCheck.agrees(r,program,e));
-    WholeCheck.sites_agree(r,fresh,m);
-    WholeCheck.require("patch after dropping a check", Id.Map.equal(phys_equal,m,WholeCheck.apply(previous.info_map,changes)));
+    WholeCheck.require(
+      "elaboration after dropping a check",
+      WholeCheck.agrees(r, program, e),
+    );
+    WholeCheck.sites_agree(r, fresh, m);
+    WholeCheck.require(
+      "patch after dropping a check",
+      Id.Map.equal(
+        phys_equal,
+        m,
+        WholeCheck.apply(previous.info_map, changes),
+      ),
+    );
   };
 };
 

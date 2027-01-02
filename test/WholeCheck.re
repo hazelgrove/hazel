@@ -219,13 +219,16 @@ let apply = (previous, changes) =>
   switch (changes) {
   | Statics.Replace(m) => m
   | Patch(edits) =>
-    let kept = List.fold(edits, ~init=previous, ~f=(m, edit) =>
-      Id.Map.fold(edit.before, ~init=m, ~f=(~key, ~data as _, m) =>
-        Id.Map.remove(m, key)
-      )
-    );
+    let kept =
+      List.fold(edits, ~init=previous, ~f=(m, edit) =>
+        Id.Map.fold(edit.before, ~init=m, ~f=(~key, ~data as _, m) =>
+          Id.Map.remove(m, key)
+        )
+      );
     List.fold(edits, ~init=kept, ~f=(m, edit) =>
-      Id.Map.merge_skewed(m,edit.after,~combine=(~key as _,_,info) => info)
+      Id.Map.merge_skewed(m, edit.after, ~combine=(~key as _, _, info) =>
+        info
+      )
     );
   };
 
@@ -233,8 +236,8 @@ let apply = (previous, changes) =>
 let through = cursor => {
   let rec loop = n =>
     switch (Statics.advance(cursor)) {
-    | None => loop(n+1)
-    | Some(result) => (n,result)
+    | None => loop(n + 1)
+    | Some(result) => (n, result)
     };
   loop(0);
 };
@@ -243,11 +246,19 @@ let through = cursor => {
    the sites of this check, and agrees with a fresh check. */
 let changes_agree = (previous, before, actual: CachedStatics.t, fresh) => {
   let (_, (m, e, cache, changes)) =
-    through(Statics.start(~previous, ~probe_ids=actual.probe_ids, ctx, actual.term));
+    through(
+      Statics.start(~previous, ~probe_ids=actual.probe_ids, ctx, actual.term),
+    );
   let rebuilt = apply(before, changes);
-  require("changes_agree: all and only current sites", Id.Map.equal(phys_equal,m,rebuilt));
+  require(
+    "changes_agree: all and only current sites",
+    Id.Map.equal(phys_equal, m, rebuilt),
+  );
   let r = relation(actual.term);
-  require("stopping at each step preserves elaboration",agrees(r,actual.elaborated,e));
-  sites_agree(relation(actual.term),fresh,rebuilt);
-  (Some(cache),rebuilt);
+  require(
+    "stopping at each step preserves elaboration",
+    agrees(r, actual.elaborated, e),
+  );
+  sites_agree(relation(actual.term), fresh, rebuilt);
+  (Some(cache), rebuilt);
 };
