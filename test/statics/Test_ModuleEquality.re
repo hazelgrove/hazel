@@ -36,8 +36,7 @@
    names have ended.
 
       Left out (not faults): functor application at a module literal in place of
-   a path, results that name the parameter (#3838), and programs with holes
-   except in the law about naming a call or its argument. */
+   a path, results that name the parameter (#3838), and programs with holes. */
 
 open Language;
 module Laws = Test_ModuleNameLaws;
