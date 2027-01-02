@@ -688,7 +688,7 @@ let rec get_num_of_functions = (e: t) =>
     };
   };
 
-let (replace_all_ids, replace_all_ids_typ) = {
+let (replace_all_ids, replace_all_ids_typ, freshen_pattern) = {
   /* fresh ids, implicit nodes staying implicit (Id.derive_implicit);
      keep the lexeme (hole flavor, unknown-op tokens) and a type's names,
      so re-idded results still display faithfully. Secondary and
@@ -834,6 +834,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
       /* map_program rewrites children and ids within the supplied Typ tag. */
       | _ => assert(false)
       },
+    pat => Pat.map_term(~f_pat=fresh_pat, ~f_typ=(_, ty) => ty, pat),
   );
 };
 
@@ -964,18 +965,24 @@ let to_tuple = (es: list(TupleEntry.t(t))): t =>
   };
 
 let find_subterm = (~f: t => bool, exp: t): option(t) => {
-  module M = {
-    exception Found(t);
+  /* Proof occurrences are numbered in map_term order. Save the children
+     of a line in that order, ahead of its remaining siblings. */
+  let children = ref([]);
+  let defer = (cont, e) => {
+    children := [(cont, e), ...children^];
+    e;
   };
-  switch (
-    map_term(
-      ~f_exp=(cont, exp) => f(exp) ? raise(M.Found(exp)) : cont(exp),
-      exp,
-    )
-  ) {
-  | exception (M.Found(x)) => Some(x)
-  | _ => None
-  };
+  let rec search = pending =>
+    switch (pending) {
+    | [] => None
+    | [(_, e), ..._] when f(e) => Some(e)
+    | [(cont, e), ...rest] =>
+      children := [];
+      ignore(cont(e): t);
+      search(List.rev_append(children^, rest));
+    };
+  ignore(map_term(~f_exp=defer, exp));
+  search(children^);
 };
 
 let find_by_id = (id: Id.t): (t => option(t)) =>
@@ -1037,6 +1044,15 @@ let tpat_binder = (exp: t): option(TPat.t) =>
   | ModuleExp(_) => None
   };
 
+let functions_bound = (p: Pat.t, def: t): option(int) =>
+  switch (Pat.get_num_of_vars(p), get_num_of_functions(def)) {
+  | (Some(vars), Some(functions)) when vars != 0 && vars == functions =>
+    Some(vars)
+  | (Some(_), Some(_))
+  | (None, _)
+  | (_, None) => None
+  };
+
 /* The type stored on a constructor, which `Exp.map_term` does not visit:
    [f_typ] does not see it, so callers that rewrite types must handle it. */
 let map_constructor_typ = (f: Typ.t => Typ.t, exp: t): t =>
@@ -1082,20 +1098,14 @@ let map_constructor_pat_typ = (f: Typ.t => Typ.t, pat: Pat.t): Pat.t =>
  * which also walks expressions nested inside patterns (`Asc`) under the
  * enclosing scope. An item of a module binds over the items after it, but
  * for an evaluated one, whose value is already put into them. */
-let free_vars_with_paths = (~path, e: t): list(Var.t) => {
+let free_vars = (e: t): list(Var.t) => {
   let found = ref([]);
-  let find = (~members=[], bound, x) => {
-    let free =
-      !List.exists(bound, ~f=(b: Binding.t) => String.equal(b.name, x));
-    if (free) {
+  let find = (bound, x) =>
+    if (!List.exists(bound, ~f=(b: Binding.t) => String.equal(b.name, x))) {
       found := [x, ...found^];
     };
-    if (!List.is_empty(members)) {
-      path(members, Option.some_if(free, x));
-    };
-  };
   let rec f_exp = (bound, cont, e) =>
-    program(~enter, ~f_exp=ordinary, ~f_typ, bound, cont, e)
+    program(~enter, ~f_exp=ordinary, ~f_typ, ~f_rul, bound, cont, e)
   and enter = (bound, e: t) => {
     let bind = (p, def) => {
       let (p, def) = SugaredLet.desugar(p, def);
@@ -1170,16 +1180,7 @@ let free_vars_with_paths = (~path, e: t): list(Var.t) => {
     | Forall(p, body) =>
       go_pat(bound, p);
       under(Pat.bindings(p) @ bound, [body]);
-    | Match(scrut, cases) =>
-      go(bound, scrut);
-      List.iter(
-        ~f=
-          ((p, body)) => {
-            go_pat(bound, p);
-            under(Pat.bindings(p) @ bound, [body]);
-          },
-        cases,
-      );
+    | Match(scrut, cases) => rules(bound, scrut, cases)
     | Module(items) =>
       List.fold(
         items,
@@ -1190,6 +1191,7 @@ let free_vars_with_paths = (~path, e: t): list(Var.t) => {
             TermBase.Mod.map_term(
               ~f_exp=f_exp(bound),
               ~f_typ=f_typ(bound),
+              ~f_rul=f_rul(bound),
               item,
             ),
           );
@@ -1250,41 +1252,71 @@ let free_vars_with_paths = (~path, e: t): list(Var.t) => {
     e;
   }
   and go = (bound, e) =>
-    ignore(map_term(~f_exp=f_exp(bound), ~f_typ=f_typ(bound), e))
+    ignore(
+      map_term(
+        ~f_exp=f_exp(bound),
+        ~f_typ=f_typ(bound),
+        ~f_rul=f_rul(bound),
+        e,
+      ),
+    )
   and go_pat = (bound, p) =>
-    ignore(Pat.map_term(~f_exp=f_exp(bound), ~f_typ=f_typ(bound), p))
+    ignore(
+      Pat.map_term(
+        ~f_exp=f_exp(bound),
+        ~f_typ=f_typ(bound),
+        ~f_rul=f_rul(bound),
+        p,
+      ),
+    )
+  and rules = (bound, scrut, cases) => {
+    go(bound, scrut);
+    List.iter(
+      cases,
+      ~f=((p, body)) => {
+        go_pat(bound, p);
+        go(Pat.bindings(p) @ bound, body);
+      },
+    );
+  }
+  /* The rules of a `case` can also stand in a hole. */
+  and f_rul = (bound, cont, r: TermBase.Rul.t) =>
+    switch (r.term) {
+    | Rules(scrut, cases) =>
+      rules(bound, scrut, cases);
+      r;
+    | Invalid(_)
+    | MultiHole(_) => cont(r)
+    }
   and go_typ = (bound, t) => ignore(f_typ(bound, Fn.id, t))
   and f_typ = (bound, _, t) =>
     Typ.map_values(
+      ~rule=f_rul,
       ~bind=
-        ((bound, members), x) =>
-          (
-            [
-              {
-                Binding.name: x,
-                id: Id.invalid,
-              },
-              ...bound,
-            ],
-            [x, ...members],
-          ),
+        (bound, x) =>
+          [
+            {
+              Binding.name: x,
+              id: Id.invalid,
+            },
+            ...bound,
+          ],
       ~root=
-        ((bound, members), x) => {
-          find(~members, bound, x);
+        (bound, x) => {
+          find(bound, x);
           x;
         },
       ~expression=
-        ((bound, _), e) => {
+        (bound, e) => {
           go(bound, e);
           e;
         },
-      (bound, []),
+      bound,
       t,
     );
   go([], e);
   List.dedup_and_sort(~compare=String.compare, found^);
 };
-let free_vars = free_vars_with_paths(~path=(_, _) => ());
 
 /* A read-only map_term visitor can return the node immediately. Run
    the saved continuations outside the calls that encountered them. */

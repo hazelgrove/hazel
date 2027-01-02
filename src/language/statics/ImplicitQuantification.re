@@ -1480,7 +1480,7 @@ let as_written = (~ctx, ~show_ascriptions, ~show_implicit_quantifiers, any) =>
     WrittenNames.apart(
       ~ctx,
       ~same_type=Typ.equal_up_to_aliases(ctx),
-      ~functions=Exp.get_num_of_functions,
+      ~functions_bound=Exp.functions_bound,
       any,
     );
   } else {
@@ -1492,7 +1492,7 @@ let as_written = (~ctx, ~show_ascriptions, ~show_implicit_quantifiers, any) =>
     WrittenNames.apart(
       ~ctx,
       ~same_type=Typ.equal_up_to_aliases(ctx),
-      ~functions=Exp.get_num_of_functions,
+      ~functions_bound=Exp.functions_bound,
       ~keep,
       any,
     )

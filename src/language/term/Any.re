@@ -188,4 +188,4 @@ let with_types_cut = (any: t): t =>
   TermBase.map_program(~f_typ=(_, ty) => Typ.cut_to_show(ty), any);
 
 let written_apart = any =>
-  WrittenNames.apart(~functions=Exp.get_num_of_functions, any);
+  WrittenNames.apart(~functions_bound=Exp.functions_bound, any);

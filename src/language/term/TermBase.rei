@@ -108,7 +108,7 @@ and Exp: {
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
       ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
-      ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
+      ~f_rul: ('s, Rul.t => Rul.t, Rul.t) => Rul.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
