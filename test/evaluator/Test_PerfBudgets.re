@@ -1527,7 +1527,7 @@ let shadowed_member_test = () => {
   check(bool, "changed the first a", false, Exp.fast_equal(exp, edited));
   let (result, _, steps) = work(~prev, edited);
   check(dhexp_typ, "unchanged b0", parse_exp("100"), result);
-  within_budget("edit before a shadowing binding", ~budget=62, steps);
+  within_budget("edit before a shadowing binding", ~budget=48, steps);
 };
 
 /* Each entry shares its remaining items with the enclosing module.

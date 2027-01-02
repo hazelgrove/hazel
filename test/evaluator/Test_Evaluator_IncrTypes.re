@@ -534,9 +534,301 @@ let test_labeled_test = () => {
   );
 };
 
+/* A selection beside a whole read, or one that cannot run, is insufficient. */
+let test_selection_limits = () =>
+  List.iter(
+    [
+      "module M = { let x = 1; let y = 2 } in (M.x, M)",
+      "module M = { let x = 1; let y = 2 } in (M.x, fun _ -> M.y)",
+      "module M = { let x = 1; let y = 2 } in let make = fun (n : { let x : Int; let y : Int }) -> { let v = n.y } in (M.x, make(M).v)",
+      "module M = { let x = 1; let y = 2; let (a, b) = ?; let x = 4 } in M.x",
+      "module M = { let y = 2; let x = fun _ -> y } in M.x(())",
+      "module M = { let y = 2; let x = y + 1; let y = 4 } in M.x",
+    ],
+    ~f=src => {
+      let exp = AtOnce.exp(src);
+      let edited =
+        Test_Evaluator_Incremental.replace_int_lit(~from=2, ~to_=7, exp);
+      let none = Test_Evaluator_Prelude.no_probes;
+      check_runs(
+        ~require_comparison=true,
+        ~may_diverge=false,
+        [(none, exp), (none, edited)],
+      );
+    },
+  );
+
+/* A sample of the selection captures m. A sample beside it does not. */
+let test_selection_probes = () => {
+  let exp = AtOnce.exp("let m = { let x = 1; let y = 2 } in m.x + 0");
+  let edited =
+    Test_Evaluator_Incremental.replace_int_lit(~from=2, ~to_=7, exp);
+  let (sum_id, read, other) =
+    switch (exp.term) {
+    | Let(_, _, { term: BinOp(_, a, b), _ } as sum) => (
+        Exp.rep_id(sum),
+        a,
+        b,
+      )
+    | _ => Alcotest.fail("expected a sum") // Only this shape exposes both probe sites.
+    };
+  let check = (target, reuse) => {
+    let id = Exp.rep_id(target);
+    let probes: Test_Evaluator_Prelude.probes = {
+      all: false,
+      own: [id],
+    };
+    let on_compared = (_, _, _, state: EvaluatorState.t) => {
+      Alcotest.(
+        check(
+          bool,
+          "the target was sampled",
+          true,
+          Id.Map.mem(state.probes, id),
+        )
+      );
+      Alcotest.(
+        check(
+          bool,
+          "reuse the sum only if the probe cannot see m",
+          reuse,
+          Test_Evaluator_Incremental.directly_reused(sum_id, state.incr_eval),
+        )
+      );
+    };
+    check_runs(
+      ~on_compared,
+      ~require_comparison=true,
+      ~may_diverge=false,
+      [(probes, exp), (probes, edited)],
+    );
+  };
+  check(read, false);
+  check(other, true);
+};
+
+/* Multiple explicit probes fold their captured names across MerkleSet branches,
+   and reuse across multiple dirty bindings checks all of them. */
+let test_multi_probe_and_dirty_reuse = () => {
+  let exp =
+    AtOnce.exp(
+      "let a = 10 in let b = 20 in let m = { let x = 1; let y = 2 } in [a + b, a + 0, m.x, 0]",
+    );
+  let edited =
+    Test_Evaluator_Incremental.replace_int_lit(~from=2, ~to_=7, exp);
+  let (body_id, ab_site, a0_site, mx_site, lit_site) =
+    switch (exp.term) {
+    | Let(
+        _,
+        _,
+        {
+          term:
+            Let(
+              _,
+              _,
+              {
+                term:
+                  Let(
+                    _,
+                    _,
+                    { term: ListLit(([ab, a0, mx, lit], _)), _ } as body,
+                  ),
+                _,
+              },
+            ),
+          _,
+        },
+      ) => (
+        Exp.rep_id(body),
+        ab,
+        a0,
+        mx,
+        lit,
+      )
+    /* Only this shape exposes all four probe sites. */
+    | _ => Alcotest.fail("expected nested lets ending in a four-element list")
+    };
+  let check_probes = (targets, reuse) => {
+    let ids = List.map(targets, ~f=Exp.rep_id);
+    let probes: Test_Evaluator_Prelude.probes = {
+      all: false,
+      own: ids,
+    };
+    let on_compared = (_, _, _, state: EvaluatorState.t) => {
+      List.iter(ids, ~f=id =>
+        Alcotest.(
+          check(
+            bool,
+            "the target was sampled",
+            true,
+            Id.Map.mem(state.probes, id),
+          )
+        )
+      );
+      Alcotest.(
+        check(
+          bool,
+          "reuse only if no probe in the tree sees m",
+          reuse,
+          Test_Evaluator_Incremental.directly_reused(
+            body_id,
+            state.incr_eval,
+          ),
+        )
+      );
+    };
+    check_runs(
+      ~on_compared,
+      ~require_comparison=true,
+      ~may_diverge=false,
+      [(probes, exp), (probes, edited)],
+    );
+  };
+  /* Clean probes capturing 2, 1 and 0 bindings fold across branches and allow reuse. */
+  check_probes([ab_site, a0_site, lit_site], true);
+  /* A second probe capturing m blocks reuse across the branch. */
+  check_probes([ab_site, mx_site], false);
+
+  /* Editing one element of a tuple dirties both bound modules. */
+  let multi =
+    AtOnce.exp(
+      "let (m1, m2) = ({ let x = 1; let y = 2 }, { let x = 3; let y = 4 }) in m1.x + m2.x",
+    );
+  let multi_edited =
+    Test_Evaluator_Incremental.replace_int_lit(~from=2, ~to_=7, multi);
+  let sum_id =
+    switch (multi.term) {
+    | Let(_, _, body) => Exp.rep_id(body)
+    /* Only this shape exposes the body reading both dirty modules. */
+    | _ => Alcotest.fail("expected a let")
+    };
+  check_runs(
+    ~on_compared=
+      (_, _, _, state: EvaluatorState.t) =>
+        Alcotest.(
+          check(
+            bool,
+            "reuses when all dirty modules are read only through unchanged members",
+            true,
+            Test_Evaluator_Incremental.directly_reused(
+              sum_id,
+              state.incr_eval,
+            ),
+          )
+        ),
+    ~require_comparison=true,
+    ~may_diverge=false,
+    [
+      (Test_Evaluator_Prelude.no_probes, multi),
+      (Test_Evaluator_Prelude.no_probes, multi_edited),
+    ],
+  );
+
+  let multi_whole =
+    AtOnce.exp(
+      "let (m1, m2) = ({ let x = 1; let y = 2 }, { let x = 3; let y = 4 }) in (m1.x, m2)",
+    );
+  let multi_whole_edited =
+    Test_Evaluator_Incremental.replace_int_lit(~from=2, ~to_=7, multi_whole);
+  let pair_id =
+    switch (multi_whole.term) {
+    | Let(_, _, body) => Exp.rep_id(body)
+    /* Only this shape exposes the body reading one dirty module whole. */
+    | _ => Alcotest.fail("expected a let")
+    };
+  check_runs(
+    ~on_compared=
+      (_, _, _, state: EvaluatorState.t) =>
+        Alcotest.(
+          check(
+            bool,
+            "does not reuse when a second dirty module is read whole",
+            false,
+            Test_Evaluator_Incremental.directly_reused(
+              pair_id,
+              state.incr_eval,
+            ),
+          )
+        ),
+    ~require_comparison=true,
+    ~may_diverge=false,
+    [
+      (Test_Evaluator_Prelude.no_probes, multi_whole),
+      (Test_Evaluator_Prelude.no_probes, multi_whole_edited),
+    ],
+  );
+};
+
+/* After one member edit, reuse gives the fresh result and all the same samples. */
+let same_after_member_edit = (defs, probing) => {
+  open Test_Evaluator_Incremental.Waiting;
+  let exp = AtOnce.exp(source_of(defs));
+  let probes = ProgramEdits.probes_of(exp, probing);
+  /* Even a draw with no other targets samples the changed definition. */
+  let id = Exp.rep_id(Test_Evaluator_Incremental.nth_top_level_rhs(0, exp));
+  let probes = {
+    ...probes,
+    own: [id, ...probes.own],
+  };
+  let sampled = (_, _, _, state) =>
+    Alcotest.check(
+      Alcotest.bool,
+      "edited definition sampled",
+      true,
+      Id.Map.mem(EvaluatorState.get_probes(state), id),
+    );
+  check_runs(
+    ~on_compared=sampled,
+    ~require_comparison=true,
+    ~may_diverge=false,
+    [(probes, exp), (probes, edit(exp))],
+  );
+  true;
+};
+
+let member_edits = {
+  Test_Evaluator_Incremental.Waiting.(
+    QuickAndSlow.law(
+      ~quick=2,
+      ~count=300,
+      ~parts=15,
+      "a member edit gives the same result and samples with reuse as from scratch",
+      QCheck.pair(
+        QCheck.make(~print=source_of, program(members)),
+        QCheck.make(
+          ~print=ProgramEdits.show_probing,
+          ProgramEdits.gen_probing,
+        ),
+      ),
+      ((defs, probing)) =>
+      same_after_member_edit(defs, probing)
+    )
+  );
+};
+
 let tests = (
   "Evaluator.IncrTypes",
-  edit_programs(~module_types=false, ~shadows=false, "programs that run")
+  [
+    Alcotest.test_case(
+      "reads that need the whole module",
+      `Quick,
+      test_selection_limits,
+    ),
+  ]
+  @ member_edits
+  @ [
+    Alcotest.test_case(
+      "the names a probe sees at a selection",
+      `Quick,
+      test_selection_probes,
+    ),
+    Alcotest.test_case(
+      "multi-probe capture trees and multi-binding dirty reuse",
+      `Quick,
+      test_multi_probe_and_dirty_reuse,
+    ),
+  ]
+  @ edit_programs(~module_types=false, ~shadows=false, "programs that run")
   @ edit_programs(
       ~module_types=false,
       ~shadows=true,

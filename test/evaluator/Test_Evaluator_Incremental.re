@@ -3702,6 +3702,45 @@ let test_same_value = () => {
   expect("closures within closures", true, nested(60), nested(60));
 };
 
+let test_member_call = () => {
+  let exp =
+    parse_exp(
+      "let f = fun n -> n in module M = { let x = 2; let y = 3 } in f(M.x)",
+    );
+  let run = (~prev=IncrEval.empty, e) => {
+    let (elab, eval_info) = StandaloneProgram.prepare(e);
+    let call =
+      switch (elab.term) {
+      | Let(_, _, { term: Let(_, _, call), _ }) => Exp.rep_id(call)
+      | _ => fail("expected f and M") // Only these lets locate the call.
+      };
+    let ((result, state), work) =
+      Evaluator.evaluate_counting_work(
+        ~prev,
+        ~eval_info,
+        ~env=Builtins.env_init,
+        elab,
+      );
+    (result, state.incr_eval, work, call);
+  };
+  let (_, prev, _, _) = run(exp);
+  let edit = from => run(~prev, replace_int_lit(~from, ~to_=7, exp));
+  let (same, reused, less, call) = edit(3);
+  let (changed, dirty, more, after_x) = edit(2);
+  check(dhexp_typ, "after editing y", parse_exp("2"), same);
+  check(dhexp_typ, "after editing x", parse_exp("7"), changed);
+  check(bool, "x changes the call", false, directly_reused(after_x, dirty));
+  check(
+    bool,
+    "y leaves f(M.x) reusable",
+    true,
+    directly_reused(call, reused),
+  );
+  if (less >= more) {
+    failf("editing y took %d steps, editing x took %d", less, more);
+  };
+};
+
 /* Later items see the changed binding, as does the exported member. */
 let test_module_member_edit = () => {
   let exp =
@@ -4213,6 +4252,101 @@ let test_theorem_after_edit = () => {
   check(list(string), "incremental run", ["2 == 3"], goals(incremental));
 };
 
+/* A theorem records its whole environment, including module members and
+   earlier theorem facts that the body after it does not read. */
+let test_theorem_env_after_member_edit = () => {
+  let find_theorem_env = (name, state) =>
+    EvaluatorState.get_theorems(state)
+    |> List.find_map(~f=((_, n, env, _)) =>
+         String.equal(n, name) ? Some(env) : None
+       )
+    |> Option.value_exn;
+  let eval_m_y = env => {
+    let m_y =
+      IdTagged.FreshGrammar.(Exp.dot(Exp.var("M"), Label.label("y")));
+    let (res, _) = Evaluator.evaluate(~env, m_y);
+    res;
+  };
+  let exp =
+    parse_exp(
+      "module M = { let x = 1; let y = 2 } in theorem t = true in M.x",
+    );
+  let edited = replace_int_lit(~from=2, ~to_=7, exp);
+  let mx_id = ref(None);
+  ignore(
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          switch (e.term) {
+          | Dot(_, { term: Label("x"), _ }) => mx_id := Some(Exp.rep_id(e))
+          /* Only the single M.x selection is recorded. */
+          | _ => ()
+          };
+          continue(e);
+        },
+      exp,
+    ),
+  );
+  let mx_id = Option.value_exn(mx_id^);
+  let (_, _, prev) = eval_incr(exp);
+  let (_, fresh, _) = eval_incr(edited);
+  let (_, incremental, incr) = eval_incr(~prev, edited);
+  let fresh_env = find_theorem_env("t", fresh);
+  let incr_env = find_theorem_env("t", incremental);
+  check(
+    dhexp_typ,
+    "M.y in t's recorded environment matches fresh run",
+    eval_m_y(fresh_env),
+    eval_m_y(incr_env),
+  );
+  check(
+    bool,
+    "unchanged M.x is still reused",
+    true,
+    directly_reused(mx_id, incr),
+  );
+
+  let with_fact =
+    parse_exp(
+      "module M = { let x = 1; let y = 2 } in theorem u = M.y == 7 in theorem t = true in M.x",
+    );
+  let edited_fact = replace_int_lit(~from=2, ~to_=7, with_fact);
+  let u_name_id = ref(None);
+  ignore(
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          switch (e.term) {
+          | Theorem({ term: Var("u"), _ } as name, _, _) =>
+            u_name_id := Some(Hyp.rep_id(name))
+          /* Only the theorem u's name id is recorded. */
+          | _ => ()
+          };
+          continue(e);
+        },
+      with_fact,
+    ),
+  );
+  let u_id = Option.value_exn(u_name_id^);
+  let (_, _, prev_fact) = eval_incr(with_fact);
+  let (_, fresh_fact, _) = eval_incr(edited_fact);
+  let (_, incr_fact, _) = eval_incr(~prev=prev_fact, edited_fact);
+  let fresh_t_env = find_theorem_env("t", fresh_fact);
+  let incr_t_env = find_theorem_env("t", incr_fact);
+  check(
+    dhexp_typ,
+    "M.y in t's environment with earlier theorem u",
+    eval_m_y(fresh_t_env),
+    eval_m_y(incr_t_env),
+  );
+  check(
+    option(dhexp_typ),
+    "earlier fact u in t's environment matches fresh run",
+    Environment.lookup_fact(fresh_t_env, u_id),
+    Environment.lookup_fact(incr_t_env, u_id),
+  );
+};
+
 /* A variable that nothing binds is not in the reuse map. An expression that
  * reads it is reused while it stays unbound, and not once something binds it. */
 let test_unbound_variable_reuse = () => {
@@ -4440,62 +4574,103 @@ let test_list_annotation_edit = () => {
 
 /* --- What an edit leaves waiting --- */
 
-/* Definitions one after another, a number or a module, whose parts read earlier
-   ones. The first is the number that is edited. */
+/* Each part reads earlier definitions. Mark the parts that depend on the
+   edited literal as we draw them, independently of the evaluator. */
 module Waiting = {
+  type changes =
+    | Number(bool)
+    | Fields(bool, bool);
   type def = {
-    is_module: bool,
     source: string,
-    /* What it reads, by place. */
-    reads: list(int),
+    changes,
   };
   let name = Printf.sprintf("d%d");
 
-  let program: QCheck.Gen.t(list(def)) = {
+  let part = (defs: list(def)) => {
     open QCheck.Gen;
-    /* A number, or an earlier definition's. No literal is the edited one. */
-    let part = (defs: list(def)) => {
-      let* i = int_bound(List.length(defs) + 1);
-      switch (List.nth(defs, i)) {
-      | None => return((string_of_int(100 + i), []))
-      | Some({ is_module, _ }) =>
-        let+ member = oneof_list(["a", "b"]);
-        (is_module ? name(i) ++ "." ++ member : name(i), [i]);
-      };
+    let* i = int_bound(List.length(defs) + 1);
+    switch (List.nth(defs, i)) {
+    | None => return((string_of_int(100 + i), false))
+    | Some({ changes: Number(read), _ }) => return((name(i), read))
+    | Some({ changes: Fields(a, b), _ }) =>
+      oneof_list([(name(i) ++ ".a", a), (name(i) ++ ".b", b)])
     };
-    let def = defs => {
-      let* (a, read) = part(defs);
-      let* (b, read') = part(defs);
-      let+ (is_module, source) =
-        oneof_list([
-          (false, a ++ " + " ++ b),
-          (true, Printf.sprintf("{ let a = %s; let b = a }", a)),
-          (
-            true,
-            Printf.sprintf(
-              "{ type T = Int; let a : T = %s; let i = { let a = a }; let b = i.a + %s }",
-              a,
-              b,
-            ),
-          ),
-        ]);
-      let mentions = read =>
-        List.for_all(read, ~f=i =>
-          String.is_substring(source, ~substring=name(i))
-        );
+  };
+
+  let def = defs => {
+    open QCheck.Gen;
+    let* (a, x) = part(defs);
+    let* (b, y) = part(defs);
+    oneof_list([
       {
-        is_module,
+        source: a ++ " + " ++ b,
+        changes: Number(x || y),
+      },
+      {
+        source: Printf.sprintf("{ let a = %s; let b = a }", a),
+        changes: Fields(x, x),
+      },
+      {
+        source: Printf.sprintf("{ let a = %s; let b = %s }", a, b),
+        changes: Fields(x, y),
+      },
+      {
+        source:
+          Printf.sprintf(
+            "{ type T = Int; let a : T = %s; let i = { let a = a }; let b = i.a + %s }",
+            a,
+            b,
+          ),
+        changes: Fields(x, x || y),
+      },
+    ]);
+  };
+
+  /* Edit just one member. Both are read, including one read that can be reused. */
+  let member_pair = {
+    open QCheck.Gen;
+    let* first = bool;
+    let (a, b) = first ? ("2", "3") : ("3", "2");
+    let+ source =
+      oneof_list([
+        Printf.sprintf("{ let a = %s; let b = %s }", a, b),
+        Printf.sprintf("{ let a = 5; let b = %s; let a = %s }", b, a),
+        Printf.sprintf("(a=%s, b=%s)", a, b),
+      ]);
+    (source, first);
+  };
+
+  let members = {
+    open QCheck.Gen;
+    let+ (source, first) = member_pair;
+    [
+      {
         source,
-        reads: List.concat(List.filter([read, read'], ~f=mentions)),
-      };
-    };
-    let edited = {
-      is_module: false,
-      source: "2",
-      reads: [],
-    };
+        changes: Fields(first, !first),
+      },
+      {
+        source: "d0.a",
+        changes: Number(first),
+      },
+      {
+        source: "d0.b",
+        changes: Number(!first),
+      },
+    ];
+  };
+
+  let numbers =
+    QCheck.Gen.return([
+      {
+        source: "2",
+        changes: Number(true),
+      },
+    ]);
+
+  let program = initial => {
+    open QCheck.Gen;
     let* n = int_range(1, 6);
-    List.fold(List.init(n, ~f=Fn.id), ~init=return([edited]), ~f=(defs, _) =>
+    List.fold(List.init(n, ~f=Fn.id), ~init=initial, ~f=(defs, _) =>
       defs >>= (defs => def(defs) >|= (d => defs @ [d]))
     );
   };
@@ -4506,49 +4681,151 @@ module Waiting = {
         Printf.sprintf("let %s = %s in ", name(i), source)
       ),
     )
-    ++ name(0);
+    ++ "("
+    ++ String.concat(~sep=", ", List.init(List.length(defs), ~f=name))
+    ++ ")";
 
-  /* The places of the definitions that have to run again. */
-  let run_again = (defs: list(def)): list(int) =>
-    List.foldi(defs, ~init=[], ~f=(i, again, { reads, _ }) =>
-      i == 0 || List.exists(reads, ~f=List.mem(again, ~equal=Int.equal))
-        ? [i, ...again] : again
-    )
-    |> List.rev;
+  let edit = before => replace_int_lit(~from=2, ~to_=7, before);
+
+  /* Exactly the definitions that read the edit, directly or indirectly, run again. */
+  let only_readers_run = (defs, after, incr) => {
+    let frozen = IncrEval.frozen_ids(incr);
+    List.iteri(
+      defs,
+      ~f=(i, { changes, _ }) => {
+        let rhs = Exp.rep_id(nth_top_level_rhs(i, after));
+        let depends =
+          switch (changes) {
+          | Number(x) => x
+          | Fields(x, y) => x || y
+          };
+        if (Bool.equal(depends, List.mem(frozen, rhs, ~equal=Id.equal))) {
+          QCheck.Test.fail_reportf(
+            "only readers run: %s should %s",
+            name(i),
+            depends ? "run" : "be reused",
+          );
+        };
+      },
+    );
+    true;
+  };
 
   let law =
     QuickAndSlow.law(
-      ~quick=7,
+      ~quick=3,
       ~count=500,
-      "what runs again after an edit is what reads it, a module like a number",
-      QCheck.make(~print=source_of, program),
+      ~parts=15,
+      "only readers of the edited number or member run again",
+      QCheck.make(
+        ~print=source_of,
+        program(QCheck.Gen.oneof([members, numbers])),
+      ),
       defs => {
         let before = parse_exp(source_of(defs));
         let (_, _, prev) = eval_incr(before);
-        let after = replace_int_lit(~from=2, ~to_=7, before);
-        let (_, _, incr) = eval_incr(~prev, after);
-        let not_run_again = IncrEval.frozen_ids(incr);
-        let found =
-          List.filter(List.init(List.length(defs), ~f=Fn.id), ~f=i =>
-            !
-              List.mem(
-                not_run_again,
-                Exp.rep_id(nth_top_level_rhs(i, after)),
-                ~equal=Id.equal,
-              )
-          );
-        List.equal(Int.equal, found, run_again(defs))
-        || QCheck.Test.fail_reportf(
-             "run again: %s",
-             String.concat(~sep=" ", List.map(found, ~f=name)),
-           );
+        let after = edit(before);
+        only_readers_run(defs, after, rerun(~prev, after));
       },
     );
 };
 
+/* Another m bound below the unchanged reads is no read of the edited one. */
+let test_shadowed_name_reuse = () =>
+  List.iter(
+    [
+      "let m = 9 in m",
+      "(fun m -> m)(9)",
+      "case 9 | m => m end",
+      "{ let m = 9; let z = m }.z",
+    ],
+    ~f=tail => {
+      let exp =
+        parse_exp(
+          "let m = { let x = 2; let y = 3 } in let a = m.x in " ++ tail,
+        );
+      let edited = replace_int_lit(~from=3, ~to_=7, exp);
+      let (_, _, prev) = eval_incr(exp);
+      let (value, _, incr) = eval_incr(~prev, edited);
+      check(dhexp_typ, tail, parse_exp("9"), value);
+      let body =
+        switch (edited.term) {
+        | Let(_, _, body) => Exp.rep_id(body)
+        | _ => fail("expected a let") // The source begins with one.
+        };
+      check(bool, "reused: " ++ tail, true, directly_reused(body, incr));
+    },
+  );
+
+/* After reusing a selection across a sibling edit, dropping the last
+   projection reveals the current receiver, as in a fresh run. */
+let expose_receiver = (((members, first), depth, parens)) => {
+  let rec nest = (n, value, path) =>
+    n == 0
+      ? (value, path)
+      : nest(n - 1, "{ module N = " ++ value ++ " }", path ++ ".N");
+  let (value, path) = nest(depth, members, "M");
+  let path = parens ? "(" ++ path ++ ")" : path;
+  let src = "module M = " ++ value ++ " in " ++ path ++ (first ? ".b" : ".a");
+  let exp = parse_exp(src);
+  let (_, _, prev) = eval_incr(exp);
+  let edited = replace_int_lit(~from=2, ~to_=7, exp);
+  let (receiver, selection) =
+    switch (edited.term) {
+    | ModuleExp(_, _, { term: Dot(receiver, _), _ } as selection) => (
+        receiver,
+        selection,
+      )
+    | _ => fail("expected a selection") // Only this shape exposes the receiver.
+    };
+  let (value, _, prev) = eval_incr(~prev, edited);
+  check(dhexp_typ, "unchanged member", parse_exp("3"), value);
+  check(
+    bool,
+    "the nested selection is reused",
+    true,
+    directly_reused(Exp.rep_id(selection), prev),
+  );
+  let exposed =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          Id.equal(Exp.rep_id(e), Exp.rep_id(selection))
+            ? receiver : continue(e),
+      edited,
+    );
+  let (actual, _, _) = eval_incr(~prev, exposed);
+  let (fresh, _, _) = eval_incr(exposed);
+  check(dhexp_typ, "the current receiver", fresh, actual);
+  true;
+};
+
+let receiver_law =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=100,
+    "dropping a reused projection exposes the edited receiver",
+    QCheck.(
+      triple(
+        make(~print=((s, _)) => s, Waiting.member_pair),
+        int_bound(3),
+        bool,
+      )
+    ),
+    expose_receiver,
+  );
+
 let tests = (
   "Evaluator.Incremental",
-  module_annotation_edits
+  [
+    test_case("call on one member", `Quick, test_member_call),
+    test_case(
+      "a shadowed name does not read the edited binding",
+      `Quick,
+      test_shadowed_name_reuse,
+    ),
+  ]
+  @ module_annotation_edits
   @ [
     test_case(
       "only the same environment shares its clean bindings",
@@ -4584,6 +4861,11 @@ let tests = (
       "A theorem has the edited values of its variables",
       `Quick,
       test_theorem_after_edit,
+    ),
+    test_case(
+      "A theorem keeps fresh module members and earlier facts after a member edit",
+      `Quick,
+      test_theorem_env_after_member_edit,
     ),
     test_case(
       "Explicit probes keep captured bindings fresh after edits",
@@ -5124,5 +5406,6 @@ let tests = (
   @ qcheck_append_keeps_the_order_of_tests
   @ qcheck_remembering_equality_agrees
   @ qcheck_dependencies
-  @ Waiting.law,
+  @ Waiting.law
+  @ receiver_law,
 );

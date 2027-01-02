@@ -415,6 +415,7 @@ let union_keeps_uses = {
             CoCtx.{
               id: Id.mk(),
               expected_ty: Typ.fresh_atom(cls),
+              selected_by: None,
             },
           oneof_list([(Int: Atom.cls), Bool]),
         );

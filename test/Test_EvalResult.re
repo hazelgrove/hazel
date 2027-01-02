@@ -557,7 +557,7 @@ module IncrementalSetting = {
       ~quick=2,
       ~count=40,
       "Turning off incremental evaluation prevents reuse in the worker and on the main thread",
-      QCheck.make(~print=program, Programs.program),
+      QCheck.make(~print=program, Programs.program(Programs.numbers)),
       defs => {
         let before = Test_Evaluator_Prelude.parse_exp(program(defs));
         let model = calculate(Model.init, before);

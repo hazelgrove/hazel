@@ -15,3 +15,14 @@ let empty: t('a);
 let singleton: 'a => t('a);
 let union: (t('a), t('a)) => t('a);
 let equal: (t('a), t('a)) => bool;
+/* Bottom-up reduction over the set's tree. `remember` is asked at each
+   non-empty node so trees that share a subtree reduce it once. */
+let fold_tree:
+  (
+    ~remember: (t('a), unit => 'b) => 'b,
+    ~empty: 'b,
+    ~leaf: 'a => 'b,
+    ~branch: ('b, 'b) => 'b,
+    t('a)
+  ) =>
+  'b;

@@ -31,6 +31,9 @@ open Util;
 type entry = {
   id: Id.t,
   expected_ty: Typ.t,
+  /* The outermost dot of a direct selection at this use, within
+     the expression whose co-context this is. */
+  selected_by: option(Id.t),
 };
 
 /* A hole can still use any binder. Leaving a scope removes the names
@@ -161,12 +164,40 @@ let singleton = (name, id, expected_ty): t => {
         {
           id,
           expected_ty,
+          selected_by: None,
         },
       ],
     ),
   ],
   has_hole: false,
 };
+
+/* Only the receiver of a direct path, never a variable somewhere
+   inside a call, cast or other expression. Keep its own entry intact. */
+let select = (~receiver, ~dot, co_ctx: t): t =>
+  switch (co_ctx.uses) {
+  | [(name, [use])]
+      when
+        !co_ctx.has_hole
+        && Id.equal(
+             Exp.rep_id(Exp.strip_wrappers(receiver)),
+             Option.value(use.selected_by, ~default=use.id),
+           ) => {
+      uses: [
+        (
+          name,
+          [
+            {
+              ...use,
+              selected_by: Some(dot),
+            },
+          ],
+        ),
+      ],
+      has_hole: false,
+    }
+  | _ => co_ctx
+  };
 
 let meet: (Ctx.t, list(entry)) => Typ.t = (ctx, entries) => {
   let expected_tys = List.map(~f=entry => entry.expected_ty, entries);
@@ -201,6 +232,7 @@ let of_bindings = (bindings: Binding.s): t => {
               {
                 id: b.id,
                 expected_ty: Typ.fresh(Unknown(Internal)),
+                selected_by: None,
               },
             ],
           ),

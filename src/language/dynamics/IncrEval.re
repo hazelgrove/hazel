@@ -158,7 +158,13 @@ let merge_outbox =
 };
 
 let copy_descendant_entries =
-    (~root_id: Id.t, ~root: Exp.t, ~prev: t('state), incr: t('state))
+    (
+      ~selected=?,
+      ~root_id: Id.t,
+      ~root: Exp.t,
+      ~prev: t('state),
+      incr: t('state),
+    )
     : t('state) => {
   let acc = ref(incr);
   /* A module item can start a cached suffix. */
@@ -172,7 +178,16 @@ let copy_descendant_entries =
     };
     continue(e);
   };
-  let _ = TermBase.Exp.map_term(~f_exp=copy, ~f_mod=copy, root);
+  /* Keep the selection itself, but a receiver that was allowed to
+     change cannot supply a whole value on a later edit. */
+  let f_exp =
+    switch (selected) {
+    | None => copy
+    | Some(check) => (
+        (continue, e) => copy(check(e) ? Fn.id : continue, e)
+      )
+    };
+  let _ = TermBase.Exp.map_term(~f_exp, ~f_mod=copy, root);
   acc^;
 };
 
@@ -296,11 +311,11 @@ type projected = {
   names: CoCtx.uses,
   bindings: reuse_map,
   unbound: String.Set.t,
-  dirty: bool,
+  dirty: CoCtx.uses,
 };
 
 let bindings = projected => projected.bindings;
-let is_dirty = projected => projected.dirty;
+let is_dirty = projected => !List.is_empty(projected.dirty);
 
 /* We can extend a projection when the new names are a prefix (possibly
    empty) on the shared tail, and no name of the tail changed binding.
@@ -339,16 +354,17 @@ let project = (~parent, scope, names) => {
   let (init, added) =
     Option.value(
       Option.bind(parent, ~f=prev => extension(prev, scope, names)),
-      ~default=((empty_reuse_map, String.Set.empty, false), names),
+      ~default=((empty_reuse_map, String.Set.empty, []), names),
     );
   let (bindings, unbound, dirty) =
-    List.fold(added, ~init, ~f=((bindings, unbound, dirty), (name, _)) =>
+    List.fold(
+      added, ~init, ~f=((bindings, unbound, dirty), (name, _) as use) =>
       switch (Maps.StringMap.find(scope, name)) {
       | None => (bindings, Set.add(unbound, name), dirty)
       | Some(p) => (
           Maps.StringMap.set(bindings, ~key=name, ~data=clean(p)),
           unbound,
-          dirty || equal_flag(p.flag, Dirty),
+          equal_flag(p.flag, Dirty) ? [use, ...dirty] : dirty,
         )
       }
     );
@@ -470,20 +486,244 @@ let update_maps_after_binding =
   with_pat_provenance(~source_id, ~flag, pat, reuse_map);
 };
 
+/* Check a path in the previous program against the current binding.
+   Remember common prefixes: missing M.N.x can lead straight to checking
+   M.N. The table lives for just this evaluation. */
+type selections = {
+  lookup: (Environment.t(Exp.t), Exp.t) => option((Id.t, string, Exp.t)),
+  suffixes:
+    ObjectTable.t(
+      list(CoCtx.entry),
+      (string, Exp.t, option(Id.Map.t(unit))),
+    ),
+  /* Names captured by any probe in a subtree, shared across dirty names
+     and enclosing expressions during one evaluation. */
+  captures: ObjectTable.t(MerkleSet.t((Id.t, Binding.s)), String.Set.t),
+};
+
+let selections = (): selections => {
+  let table = ObjectTable.create();
+  let rec lookup = (env, e) => {
+    let e = Exp.strip_wrappers(e);
+    switch (ObjectTable.find(table, e)) {
+    | Some((scope, result)) when phys_equal(scope, env) => result
+    | None
+    | Some(_) =>
+      let result = resolve(env, e);
+      ObjectTable.set(table, e, (env, result));
+      result;
+    };
+  }
+  and resolve = (env, e: Exp.t) => {
+    OptUtil.Syntax.(
+      switch (e.term) {
+      | Var(name) =>
+        let+ value = Environment.lookup(env, name);
+        (Exp.rep_id(e), name, value);
+      | Dot(receiver, label) =>
+        let* (id, name, value) = lookup(env, receiver);
+        switch (Unboxing.select(value, label)) {
+        | Selected(v) => Some((id, name, v))
+        | Rows(_)
+        | Unresolved => None
+        };
+      /* Only a variable followed by dots depends on lookup and selection
+         alone. Other forms can require evaluation of the receiver. */
+      | _ => None
+      }
+    );
+  };
+  {
+    lookup,
+    suffixes: ObjectTable.create(),
+    captures: ObjectTable.create(),
+  };
+};
+
+/* CoCtx.union shares the last list of uses. A let and its body can thus
+   ask about the same suffix, even in different environments. Within this
+   evaluation the previous entries are fixed and a direct path depends
+   only on the value bound to its root. Remember both hits and misses
+   under that name and value. Stop at the first changed use. */
+let check_uses = (~select, ~env, ~name, ~check, uses) => {
+  open OptUtil.Syntax;
+  let* value = Environment.lookup(env, name);
+  let rec walk = (pending, uses) =>
+    switch (uses) {
+    | [] => (pending, Some(Id.Map.empty))
+    | [use, ...rest] =>
+      switch (ObjectTable.find(select.suffixes, uses)) {
+      | Some((x, v, result))
+          when String.equal(x, name) && phys_equal(v, value) => (
+          pending,
+          result,
+        )
+      | None
+      | Some(_) =>
+        switch (check(use)) {
+        | None => (pending, None)
+        | Some(dot) => walk([(uses, dot), ...pending], rest)
+        }
+      }
+    };
+  let (pending, result) = walk([], uses);
+  List.fold(
+    pending,
+    ~init=result,
+    ~f=(tail, (uses, dot)) => {
+      let result =
+        Option.map(tail, ~f=ids => Id.Map.set(ids, ~key=dot, ~data=()));
+      ObjectTable.set(select.suffixes, uses, (name, value, result));
+      result;
+    },
+  );
+};
+
+/* Reject a changed read before comparing and copying the whole term.
+   A names-only co-context has no witness for its reads. */
+let unchanged_reads = (~select: selections, ~prev, ~env, dirty) => {
+  open OptUtil.Syntax;
+  let check = (name, use: CoCtx.entry) => {
+    let* dot = use.selected_by;
+    let* entry = Id.Map.find(prev.entries, dot);
+    switch (entry.prev_program_term.term) {
+    | Dot(_) =>
+      let* (id, x, v) = select.lookup(env, entry.prev_program_term);
+      Option.some_if(
+        Id.equal(use.id, id)
+        && String.equal(name, x)
+        && phys_equal(v, entry.value),
+        dot,
+      );
+    /* An edit can leave the id on another expression. Its old value
+       says nothing about which member the dot selected. */
+    | _ => None
+    };
+  };
+  OptUtil.fold_left_opt(
+    (ids, (name, uses)) =>
+      switch (uses) {
+      | [] => None
+      | [use] =>
+        let+ dot = check(name, use);
+        Id.Map.set(ids, ~key=dot, ~data=());
+      | [_, _, ..._] =>
+        let+ dots =
+          check_uses(~select, ~env, ~name, ~check=check(name), uses);
+        Id.Map.merge_skewed(ids, dots, ~combine=(~key as _, (), ()) => ());
+      },
+    dirty,
+    Id.Map.empty,
+  );
+};
+
+let captured_names = (~select: selections, probes) => {
+  let remember = ObjectTable.find_or_add(select.captures);
+  MerkleSet.fold_tree(
+    ~remember,
+    ~empty=String.Set.empty,
+    ~leaf=
+      ((_, bindings)) =>
+        switch (bindings) {
+        | [] => String.Set.empty
+        | [b] => String.Set.singleton(b.name)
+        | [_, _, ..._] =>
+          List.fold(bindings, ~init=String.Set.empty, ~f=(acc, b: Binding.t) =>
+            Set.add(acc, b.name)
+          )
+        },
+    ~branch=(a, b) => phys_equal(a, b) ? a : Set.union(a, b),
+    probes,
+  );
+};
+
+/* A probe on a receiver, or one that captures the binding, sees the whole value. */
+let observes = (~select, dirty, probes: EvalInfo.probe_targets) =>
+  switch (probes) {
+  | ProbeAll(_) => true
+  | ProbeTargets({ probe_ids }) =>
+    let captured = captured_names(~select, probe_ids);
+    !Set.is_empty(captured)
+    && List.exists(dirty, ~f=((name, _)) => Set.mem(captured, name));
+  };
+
+/* Equal programs can have different ids. Require the checked dots to
+   belong to this previous term and to be all it reads of the dirty
+   bindings. Stop copying at their receivers. */
+let checked_descendants = (~dirty, ~dots, ~prev, ~root_id, ~root, cache) =>
+  switch (dirty) {
+  | [] => Some(copy_descendant_entries(~root_id, ~root, ~prev, cache))
+  | [(first_name, _), ...more] =>
+    let waiting = ref(dots);
+    let without_dots = (continue, e: Exp.t): Exp.t =>
+      switch (e.term) {
+      | Dot(_) when Id.Map.mem(waiting^, Exp.rep_id(e)) =>
+        waiting := Id.Map.remove(waiting^, Exp.rep_id(e));
+        {
+          ...e,
+          term: EmptyHole,
+        };
+      | _ => continue(e) // Any other node can have a dot inside.
+      };
+    let rest = Exp.map_term(~f_exp=without_dots, root);
+    let is_dirty_name =
+      switch (more) {
+      | [] => String.equal(first_name)
+      | [_, ..._] =>
+        let names = String.Set.of_list(List.map(dirty, ~f=fst));
+        Set.mem(names);
+      };
+    if (Id.Map.is_empty(waiting^)
+        && !List.exists(Exp.free_vars(rest), ~f=is_dirty_name)) {
+      let selected = e => Id.Map.mem(dots, Exp.rep_id(e));
+      Some(
+        copy_descendant_entries(~selected, ~root_id, ~root, ~prev, cache),
+      );
+    } else {
+      None;
+    };
+  };
+
+/* A dirty binding may be read only through selections. Each must have
+   run in place and still select the very same value. The binding has
+   already run, including whatever its members read. Normal selection
+   sees the last export and can fail on an unfinished member. A closure
+   includes its environment. Passing the binding itself (e.g. to a
+   functor), capturing it in a probe, recording a theorem's environment,
+   or deferring the read into a function body needs the whole binding.
+
+   Under these conditions lookup and selection give the same input to
+   the rest of the computation and have no observations of their own,
+   so the result and samples can be replayed. The receiver may differ.
+   Its entry must not be copied for the next edit. */
 let reuse_check =
     (
       ~same: Equality.equality,
       ~prev: t('state),
       ~projected: projected,
+      ~select,
+      ~observes_env: 'state => bool,
+      ~env,
+      ~cache,
       ~program: EvalInfo.entry,
       ~ascribed: option(Typ.t),
       ~id: Id.t,
     )
-    : option(entry('state)) => {
+    : option((entry('state), t('state))) => {
   open OptUtil.Syntax;
 
-  let* () = Option.some_if(!is_dirty(projected) && !is_empty(prev), ());
+  let* () = Option.some_if(!is_empty(prev), ());
   let* entry = Id.Map.find(prev.entries, id);
+  let dirty = projected.dirty;
+  let* () =
+    Option.some_if(!is_dirty(projected) || !observes_env(entry.state), ());
+  let* dots = unchanged_reads(~select, ~prev, ~env, dirty);
+  let* () =
+    Option.some_if(
+      !is_dirty(projected)
+      || !observes(~select, dirty, program.probe_targets),
+      (),
+    );
 
   let* () =
     Option.some_if(
@@ -506,12 +746,23 @@ let reuse_check =
       (),
     );
 
-  Option.some_if(
-    equal_reuse_map(
-      ~same_typ=same.typ,
-      entry.prev_reuse_map,
-      projected.bindings,
-    ),
-    entry,
-  );
+  let* () =
+    Option.some_if(
+      equal_reuse_map(
+        ~same_typ=same.typ,
+        entry.prev_reuse_map,
+        projected.bindings,
+      ),
+      (),
+    );
+  let+ cache =
+    checked_descendants(
+      ~dots,
+      ~dirty,
+      ~prev,
+      ~root_id=id,
+      ~root=entry.prev_program_term,
+      cache,
+    );
+  (entry, add_reused(id, entry, cache));
 };

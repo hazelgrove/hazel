@@ -346,6 +346,15 @@ let module_of_many_members = (n: int): string =>
   ++ String.concat(", ", List.init(n, Printf.sprintf("M.x%d")))
   ++ "]";
 
+/* n probes, each of eight names other than the m whose member is edited. */
+let probes_before = (last, n) =>
+  "let m = { let x = 2; let y = 3 } in\n"
+  ++ "let (b, c, d, e, f, g, h, i) = (1, 1, 1, 1, 1, 1, 1, 1) in\n"
+  ++ repeat(n, i =>
+       Printf.sprintf("let a%d = ^^probe((b, c, d, e, f, g, h, i)) in\n", i)
+     )
+  ++ last;
+
 /* The module of many members, and n modules that each use one of them. */
 let users_of_a_module = (n: int): string =>
   members_in_turn(n)
@@ -1050,6 +1059,107 @@ let editor_families: list(t) = [
     text: module_of_many_members,
     edit_after: middle_lit,
     largest: 1024,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    /* Each let sees the same changed read after all the remaining x's. */
+    name: "unchanged reads before a changed member",
+    text: n =>
+      "module M = { let x = 2; let y = 3 } in\n"
+      ++ repeat(n, i => Printf.sprintf("let a%d = M.x in\n", i))
+      ++ "M.y",
+    edit_after: _ => "let y = 3",
+    largest: 256,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    /* The m at the end is not the changed one. */
+    name: "unchanged reads before a shadowed name",
+    text: n =>
+      "let m = { let x = 2; let y = 3 } in\n"
+      ++ repeat(n, i => Printf.sprintf("let a%d = m.x in\n", i))
+      ++ "let m = 9 in m",
+    edit_after: _ => "let y = 3",
+    largest: 128,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    /* Each let reads both the unchanged field and an outer clean binding. */
+    name: "unchanged reads with a clean binding",
+    text: n =>
+      "let b = 1 in\n"
+      ++ "let m = { let x = 2; let y = 3 } in\n"
+      ++ repeat(n, i => Printf.sprintf("let a%d = m.x + b in\n", i))
+      ++ "9",
+    edit_after: _ => "let y = 3",
+    largest: 128,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    /* Only the last probe captures the changed m. */
+    name: "probes before one that captures a changed name",
+    text: probes_before("^^probe(m.x)"),
+    edit_after: _ => "let y = 3",
+    largest: 256,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    /* No probe captures the changed m, and only the end reads y. */
+    name: "probes before a changed member",
+    text: probes_before("m.y"),
+    edit_after: _ => "let y = 3",
+    largest: 256,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    /* Editing one tuple element dirties all n names alongside 2n probes. */
+    name: "dirty bindings before probes",
+    text: n =>
+      "let ("
+      ++ String.concat(", ", List.init(n, Printf.sprintf("a%d")))
+      ++ ") = ("
+      ++ String.concat(", ", List.init(n, i => i == 0 ? "3" : "1"))
+      ++ ") in\n(["
+      ++ String.concat(", ", List.init(n, Printf.sprintf("a%d")))
+      ++ "],\n"
+      ++ repeat(n, i =>
+           Printf.sprintf("let p%d = (^^probe(0), ^^probe(0)) in\n", i)
+         )
+      ++ "0)",
+    edit_after: _ => "= (3",
+    largest: 128,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    /* Editing one tuple element dirties all n modules whose unchanged
+       fields are read alongside 2n probes. */
+    name: "dirty module members before probes",
+    text: n =>
+      "let ("
+      ++ String.concat(", ", List.init(n, Printf.sprintf("m%d")))
+      ++ ") = ("
+      ++ String.concat(
+           ", ",
+           List.init(n, i =>
+             i == 0 ? "{ let x = 1; let y = 3 }" : "{ let x = 1; let y = 2 }"
+           ),
+         )
+      ++ ") in\n(["
+      ++ String.concat(", ", List.init(n, Printf.sprintf("m%d.x")))
+      ++ "],\n"
+      ++ repeat(n, i =>
+           Printf.sprintf("let p%d = (^^probe(0), ^^probe(0)) in\n", i)
+         )
+      ++ "0)",
+    edit_after: _ => "let y = 3",
+    largest: 128,
     by_typing: false,
     probed: false,
   },

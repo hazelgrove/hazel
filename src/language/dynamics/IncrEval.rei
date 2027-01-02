@@ -66,9 +66,6 @@ let set_outbox_current:
   (~id: Util.Id.t, ~state: 'state, outbox('state)) => outbox('state);
 let add_stream: (t('state), t('state)) => t('state);
 let merge_outbox: (outbox('state), outbox('state)) => outbox('state);
-let copy_descendant_entries:
-  (~root_id: Util.Id.t, ~root: Exp.t, ~prev: t('state), t('state)) =>
-  t('state);
 let visible_ids: (~finished: t('state), t('state)) => list(Util.Id.t);
 let frozen_ids: t('state) => list(Util.Id.t);
 /* Whether two reuse maps bind the same names in the same way. */
@@ -86,7 +83,12 @@ let project: (~parent: option(projected), reuse_map, CoCtx.uses) => projected;
 let bindings: projected => reuse_map;
 let is_dirty: projected => bool;
 
-/* The previous run's entry for an expression, if it still holds. `program` is
+/* Shared path prefixes are resolved once per evaluation and scope. */
+type selections;
+let selections: unit => selections;
+
+/* The previous run's entry for an expression, if it still holds,
+   with the next cache including the valid descendants. `program` is
    what the program has there now, and `ascribed` the type of the ascription
    pushed into it, if one was. `same` says whether terms are what they were. The
    program at an expression has in it that at each expression inside, all asked
@@ -100,14 +102,21 @@ let is_dirty: projected => bool;
    (`in_place`) keeps to that: elsewhere no entry is recorded or reused, and
    the reuse map is not kept up. And the term that is checked at an id is the
    one evaluated there, with the names that one depends on: EvalInfo takes both
-   from the Info at the id, where statics keeps to that (Statics.in_program). */
+   from the Info at the id, where statics keeps to that (Statics.in_program).
+   `observes_env` reports whether a cached state captured the whole environment
+   (for example, recorded a theorem), which rules out reuse across dirty
+   bindings. */
 let reuse_check:
   (
     ~same: Equality.equality,
     ~prev: t('state),
     ~projected: projected,
+    ~select: selections,
+    ~observes_env: 'state => bool,
+    ~env: Environment.t(Exp.t),
+    ~cache: t('state),
     ~program: EvalInfo.entry,
     ~ascribed: option(Typ.t),
     ~id: Util.Id.t
   ) =>
-  option(entry('state));
+  option((entry('state), t('state)));

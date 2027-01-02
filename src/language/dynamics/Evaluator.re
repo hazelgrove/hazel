@@ -98,6 +98,7 @@ let rec evaluate =
           /* Compares terms, and remembers what this evaluation has compared
              (IncrEval.reuse_check). */
           ~same: Equality.equality,
+          ~select: IncrEval.selections,
           ~track_reuse: bool,
           /* What this evaluation leaves for the next one, so far. One for all
              of it: kept in the state of each expression, the entries would be
@@ -130,7 +131,15 @@ let rec evaluate =
    * running. */
 
   let evaluate =
-    evaluate(~same, ~prev, ~track_reuse, ~cache, ~eval_info, ~outbox);
+    evaluate(
+      ~same,
+      ~select,
+      ~prev,
+      ~track_reuse,
+      ~cache,
+      ~eval_info,
+      ~outbox,
+    );
   let expr_id = DHExp.rep_id(exp);
   /* What the program has here, if this is one of its expressions, evaluated in
    * its place (EvalInfo.find_opt). Keep the last projection through
@@ -382,13 +391,18 @@ let rec evaluate =
             ~same,
             ~prev,
             ~projected,
+            ~select,
+            ~observes_env=
+              state => !List.is_empty(EvaluatorState.get_theorems(state)),
+            ~env,
+            ~cache=cache^,
             ~program,
             ~ascribed,
             ~id=expr_id,
           )
         )
       ) {
-      | Some(entry) =>
+      | Some((entry, reused)) =>
         // Evaluation cache hit: reuse previous result
         switch (outbox) {
         | Some(outbox) =>
@@ -397,15 +411,7 @@ let rec evaluate =
         };
         state := EvaluatorState.append(state^, entry.state);
         update_outbox_current(state^);
-        // Add the entry to the next incremental evaluation cache, with those
-        // for all descendants skipped by this hit
-        cache :=
-          IncrEval.add_reused(expr_id, entry, cache^)
-          |> IncrEval.copy_descendant_entries(
-               ~root_id=expr_id,
-               ~root=entry.prev_program_term,
-               ~prev,
-             );
+        cache := reused;
         Trampoline.return(entry.value);
       | None =>
         // Evaluation cache miss: evaluate the expression from scratch
@@ -538,6 +544,7 @@ let prepare_evaluation =
           ~targets=eval_info.targets,
           (),
         ),
+      ~select=IncrEval.selections(),
       ~prev,
       ~track_reuse,
       ~eval_info,

@@ -273,6 +273,40 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
   };
 };
 
+/* A dot either returns one value directly, maps over rows, or is stuck. */
+type selection =
+  | Selected(DHExp.t)
+  | Rows(string, list(DHExp.t), Typ.t)
+  | Unresolved;
+let select = (d, label) =>
+  switch (Label.name(label)) {
+  | None => Unresolved
+  | Some(name) =>
+    switch (Ascriptions.module_member(d, name)) {
+    | Some(v) => Selected(v)
+    | None =>
+      switch (unbox(LabeledTupleProjection(name), d)) {
+      | Matches(Entries(ds)) =>
+        switch (
+          List.filter(ds, ~f=entry =>
+            Option.equal(
+              String.equal,
+              TupleEntry.known_label_name(entry),
+              Some(name),
+            )
+          )
+        ) {
+        | [entry] => Selected(TupleEntry.value(entry))
+        | []
+        | [_, _, ..._] => Unresolved
+        }
+      | Matches(Elements(ds, row)) => Rows(name, ds, row)
+      | IndetMatch
+      | DoesNotMatch => Unresolved
+      }
+    }
+  };
+
 let read_data = (request: unbox_request('a), d): option('a) =>
   Option.bind(readable(d), ~f=data =>
     switch (unbox(request, data)) {

@@ -67,3 +67,16 @@ let rec equal = (a: t('a), b: t('a)): bool =>
     | (Empty | Leaf(_) | Branch(_), _) => false
     }
   );
+
+let rec fold_tree = (~remember, ~empty, ~leaf, ~branch, t) =>
+  switch (t.node) {
+  | Empty => empty
+  | Leaf(x) => remember(t, () => leaf(x))
+  | Branch(l, r) =>
+    remember(t, () =>
+      branch(
+        fold_tree(~remember, ~empty, ~leaf, ~branch, l),
+        fold_tree(~remember, ~empty, ~leaf, ~branch, r),
+      )
+    )
+  };

@@ -38,6 +38,13 @@ type unboxed('a) =
 let ( let* ): (unboxed('a), 'a => unboxed('b)) => unboxed('b);
 let unbox: (unbox_request('a), DHExp.t) => unboxed('a);
 
+/* A dot either returns one value directly, maps over rows, or is stuck. */
+type selection =
+  | Selected(DHExp.t)
+  | Rows(string, list(DHExp.t), Typ.t)
+  | Unresolved;
+let select: (DHExp.t, Label.t) => selection;
+
 /* Look through value wrappers on data, rejecting a failed cast.
    For a function, use unbox to keep its closure. */
 let read_data: (unbox_request('a), DHExp.t) => option('a);
