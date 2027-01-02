@@ -44,19 +44,6 @@ let show_relationship =
   | Contains => "Contains"
   | Equal => "Equal";
 
-/* Helper to get all samples from evaluated code with probes */
-let get_all_samples = (code: string): list(Sample.t) => {
-  let (_term, elaborated, _info_map, targets) = parse_with_probes(code);
-  let (_, state) =
-    Evaluator.evaluate(
-      ~eval_info=EvalInfo.of_targets(targets),
-      ~env=Builtins.env_init,
-      elaborated,
-    );
-  let probes = EvaluatorState.get_probes(state);
-  Id.Map.to_alist(probes) |> List.concat_map(~f=snd);
-};
-
 /* Basic step range tests */
 let basic_tests = [
   test_case(

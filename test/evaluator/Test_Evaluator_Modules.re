@@ -2055,28 +2055,22 @@ in f(y)|};
 /* A member's written type is checked when the program runs, as any annotation
    is: a value of unknown type that is not of it stops where it is given, by both
    the evaluator and the stepper. */
+let check_member_annotation = code => {
+  let e = elaborate(parse_exp(code));
+  let check_result = (label, result) =>
+    check(string, label, "true:Int + 1", printed_with_ascriptions(result));
+  check_result(code, evaluate(e));
+  switch (full_small_step_reduction(e)) {
+  | LimitedCompleted((result, _)) =>
+    check_result("step by step, " ++ code, result)
+  | StepLimitExceeded => fail("step limit exceeded for " ++ code)
+  };
+};
+
 let test_member_annotation_is_checked =
   test_case("A member's annotation is checked at run time", `Quick, () =>
     List.iter(
-      ~f=
-        code => {
-          check(
-            string,
-            code,
-            "true:Int + 1",
-            printed_with_ascriptions(parse_and_evaluate(code)),
-          );
-          switch (full_small_step_reduction(elaborate(parse_exp(code)))) {
-          | LimitedCompleted((result, _)) =>
-            check(
-              string,
-              "step by step, " ++ code,
-              "true:Int + 1",
-              printed_with_ascriptions(result),
-            )
-          | StepLimitExceeded => Alcotest.fail("step limit exceeded")
-          };
-        },
+      ~f=check_member_annotation,
       [
         {|module M = { let x : Int = (true : ?) } in M.x + 1|},
         {|let m = { let x : Int = (true : ?) } in m.x + 1|},
@@ -2092,6 +2086,539 @@ let test_member_annotation_is_checked =
       ],
     )
   );
+
+let test_member_annotation_under_wrappers =
+  test_case(
+    "Member annotations survive wider signatures, shadowing and recursion",
+    `Quick,
+    () =>
+    List.iter(
+      ~f=check_member_annotation,
+      [
+        {|module M : { let x : ? } = { let x : Int = (true : ?) } in M.x + 1|},
+        {|{ let x : Int = (true : ?); let y = x + 1; let x = 2 }.y|},
+        {|module M = { let (x : Int) = (true : ?) } in M.x + 1|},
+        {|module M : { let x : Int } = { let (x : Int) = (true : ?) } in M.x + 1|},
+        {|module M : { let f : ? } = { let f : Int -> Int = fun x -> if x == 0 then (true : ?) else f(x - 1) } in M.f(0) + 1|},
+        {|module M : { let f : ? } = { let f(x : Int) : Int = (true : ?) } in M.f(1) + 1|},
+        {|module M : { let f : ? -> ? } = { let f(x : Int) : Int = (true : ?) } in M.f(1) + 1|},
+        {|module M : { let f : ? } = { let f(x : Int) = x + 1 } in M.f(true : ?)|},
+        {|module M : { module N : ? } = { module N : { let x : Int } = ({ let x = true } : ?) } in M.N.x + 1|},
+        {|module M : { module N : { let x : ? } } = { module N : { let x : Int } = ({ let x = true } : ?) } in M.N.x + 1|},
+        {|module M = { let [x : Int] = [(true : ?)] } in M.x + 1|},
+        {|module M = { let (x : Int) :: _ = [(true : ?)] } in M.x + 1|},
+        {|module M = { let Some(x : Int) = Some(true : ?) } in M.x + 1|},
+        {|module M : { let e : ?; let o : ? } = { let (e : Int -> Int, o : Int -> Int) = (fun n -> if n == 0 then (true : ?) else o(n - 1), fun n -> if n == 0 then 0 else e(n - 1)) } in M.e(0) + 1|},
+      ],
+    )
+  );
+
+/* Matt's #2912 cases: nested signature-ascribed module, junk in modules,
+   inner ascriptions, and module-binder signature casts. */
+let test_module_bindings_keep_written_types =
+  test_case(
+    "Module bindings keep their written types (#2912)",
+    `Quick,
+    () => {
+      parse_and_evaluate_test(
+        "{ let y = 2 }",
+        {|module M = { module N : { let y : Int } = { let y = 2 } } in M.N|},
+      );
+      check(
+        string,
+        "an ascription inside an item's definition stays",
+        "?:Int",
+        printed_with_ascriptions(
+          parse_and_evaluate(
+            {|let m = { let y = (let z : Int = ? in z) } in m.y|},
+          ),
+        ),
+      );
+      List.iter(
+        ~f=
+          ((label, src)) =>
+            check(
+              string,
+              label,
+              {|"s":Int|},
+              printed_with_ascriptions(parse_and_evaluate(src)),
+            ),
+        [
+          (
+            "module item signature casts the module",
+            {|let m : ? = { let f = fun x -> "s" } in module N = { module M : { let f : Int -> Int } = m } in N.M.f(1)|},
+          ),
+          (
+            "module ... in signature casts the module",
+            {|let m : ? = { let f = fun x -> "s" } in module M : { let f : Int -> Int } = m in M.f(1)|},
+          ),
+        ],
+      );
+      /* Junk items in a module do not discard valid bindings around them. */
+      parse_and_evaluate_test("2", {|{ let a = 1 x let b = 2 }.b|});
+      parse_and_evaluate_test("1", {|{ let a = 1; x; let b = 2 }.a|});
+      parse_and_evaluate_test("2", {|{ let a = 1; x; let b = 2 }.b|});
+      /* The last expression in the broken definition supplies x. */
+      check(
+        string,
+        "incomplete module",
+        "{ let x = x + x }",
+        printed_with_ascriptions(
+          parse_and_evaluate({|{ module x = ? x + x }|}),
+        ),
+      );
+    },
+  );
+
+/* Written annotations on module bindings, including functor headers. */
+module ModuleBindingWrittenTypes = {
+  open Language;
+
+  type annotation =
+    | Pattern(Id.t)
+    | Result(Id.t);
+
+  /* A shorthand's arguments become function patterns and its result type
+     becomes a cast on the body. Use the ids of those nodes on the source side. */
+  let written_annotations = (e: Exp.t) => {
+    let found = ref([]);
+    let collect_pat = (p: Pat.t) =>
+      ignore(
+        Pat.map_term(
+          ~f_typ=(_, t) => t,
+          ~f_pat=
+            (cont, p) => {
+              switch (p.term) {
+              | Asc(_, t) =>
+                found := [(Pattern(Pat.rep_id(p)), t), ...found^]
+              /* Nested patterns can carry annotations of their own. */
+              | _ => ()
+              };
+              cont(p);
+            },
+          p,
+        ),
+      );
+    let binding = (p, def) => {
+      let (name, rhs) = SugaredLet.desugar(p, def);
+      collect_pat(name);
+      let rec header = (e: Exp.t) =>
+        if (!phys_equal(e, def)) {
+          switch (e.term) {
+          | Fun(arg, body, _, _) =>
+            collect_pat(arg);
+            header(body);
+          | TypFun(_, body, _) => header(body)
+          | Asc(_, t) => found := [(Result(Exp.rep_id(e)), t), ...found^]
+          /* Only functions and a result cast can surround the definition. */
+          | _ =>
+            QCheck.Test.fail_report("Unexpected module binding expansion")
+          };
+        };
+      header(rhs);
+    };
+    /* Types, loose rules and hints have no evaluated binding. In a broken
+       expression or item, only expression pieces are elaborated. */
+    let rec walk = (e: Exp.t) => {
+      let _ =
+        Exp.map_term(
+          ~f_typ=(_, t) => t,
+          ~f_rul=(_, r) => r,
+          ~f_mod=
+            (cont, m) =>
+              switch (m.term) {
+              | MultiHole(tms) =>
+                List.iter(tms, ~f=tm =>
+                  switch (tm) {
+                  | Grammar.Exp(sub) => walk(sub)
+                  /* Only expression pieces of a MultiHole are elaborated. */
+                  | _ => ()
+                  }
+                );
+                m;
+              /* Every other module item is traversed normally. */
+              | _ => cont(m)
+              },
+          ~f_exp=
+            (cont, e) =>
+              switch (e.term) {
+              | HintedTest(body, _hint) =>
+                walk(body);
+                e;
+              | MultiHole(tms) =>
+                List.iter(tms, ~f=tm =>
+                  switch (tm) {
+                  | Grammar.Exp(sub) => walk(sub)
+                  /* Only expression pieces of a MultiHole are elaborated. */
+                  | _ => ()
+                  }
+                );
+                e;
+              | ModuleExp(mp, def, _) =>
+                binding(MPat.to_pat(mp), def);
+                cont(e);
+              | Module(items) =>
+                List.iter(items, ~f=(item: Mod.t) =>
+                  switch (item.term) {
+                  | ModLet(p, def)
+                  | ModRenamed(_, p, def) => binding(p, def)
+                  | ModuleMod(mp, def) => binding(MPat.to_pat(mp), def)
+                  | ModVal(_)
+                  | ModType(_)
+                  | ModExp(_)
+                  | ModImport(_)
+                  | Invalid(_)
+                  | EmptyHole
+                  | MultiHole(_) => ()
+                  }
+                );
+                cont(e);
+              /* Every other expression form is traversed normally. */
+              | _ => cont(e)
+              },
+          e,
+        );
+      ();
+    };
+    walk(e);
+    found^;
+  };
+
+  /* Keep pattern annotations distinct from casts in the elaboration. */
+  let elaborated_annotations = (elab: Exp.t) => {
+    let found = ref([]);
+    let _ =
+      Exp.map_term(
+        ~f_typ=(_, t) => t,
+        ~f_exp=
+          (cont, e) => {
+            switch (e.term) {
+            | Asc(_, t) =>
+              found := [(Result(Exp.rep_id(e)), t), ...found^]
+            /* A result cast can occur inside any expression. */
+            | _ => ()
+            };
+            cont(e);
+          },
+        ~f_pat=
+          (cont, p) => {
+            switch (p.term) {
+            | Asc(_, t) =>
+              found := [(Pattern(Pat.rep_id(p)), t), ...found^]
+            /* Any other pattern form is not an ascription. */
+            | _ => ()
+            };
+            cont(p);
+          },
+        elab,
+      );
+    found^;
+  };
+
+  /* The written annotations that no pattern or result cast of the elaboration
+     keeps with their type. The written type is the one the program's own check
+     resolved, with the names elaboration gives to abstract types. */
+  let lost_annotations =
+      (m_user: Statics.Map.t, expected, elab: Exp.t): list(annotation) => {
+    let actual = elaborated_annotations(elab);
+    let equal = (a, b) =>
+      switch (a, b) {
+      | (Pattern(x), Pattern(y))
+      | (Result(x), Result(y)) => Id.equal(x, y)
+      | (Result(_), Pattern(_))
+      | (Pattern(_), Result(_)) => false
+      };
+    List.filter_map(
+      expected,
+      ~f=((annotation, written: Typ.t)) => {
+        let info =
+          switch (Id.Map.find(m_user, Typ.rep_id(written))) {
+          | Some(Info.InfoTyp(info)) => info
+          /* A type's id leads to nothing but its own info. */
+          | _ => QCheck.Test.fail_report("No info for a written annotation")
+          };
+        let ctx = info.ctx;
+        let embedded = ty => Typ.normalize(ctx, ty) |> Typ.erase_hidden(ctx);
+        /* A type family written where a type belongs, as in `[abs a -> Int]`,
+           is not the type of any value: statics and elaboration read `?`. */
+        let resolved =
+          info.ty
+          |> Kinding.erase_kind_errors(
+               ~known=Statics.Map.kind_of(m_user),
+               ctx,
+             )
+          |> embedded;
+        /* Elaboration writes out the implicit `poly` that the annotation's
+           unbound type variables stand for. A written one has to match. */
+        let rec same = (ty: Typ.t) =>
+          Typ.equal_up_to_aliases(ctx, resolved, embedded(ty))
+          || (
+            switch (ImplicitQuantification.split_implicit_poly(ty)) {
+            | Some((_, body)) => same(body)
+            | None => false
+            }
+          );
+        let kept =
+          List.filter(actual, ~f=((other, _)) => equal(annotation, other));
+        !List.is_empty(kept)
+        && List.for_all(kept, ~f=((_, ty)) => same(ty))
+          ? None : Some(annotation);
+      },
+    );
+  };
+
+  /* Every written binding annotation survives, with its type, as a pattern or
+     result cast. */
+  let written_ascription_ids_survive =
+      (m_user, expected, e: Exp.t, elab: Exp.t): unit => {
+    let lost = lost_annotations(m_user, expected, elab);
+    if (!List.is_empty(lost)) {
+      QCheck.Test.fail_reportf(
+        "[written_ascription_ids_survive] stripped or changed %d of %d written module annotation(s) in:\n%s\nelab:\n%s",
+        List.length(lost),
+        List.length(expected),
+        QCheck_Util.show_core_exp(e),
+        QCheck_Util.show_core_exp(elab),
+      );
+    };
+  };
+
+  /* Property: re-checking the elaborated module yields a type consistent with
+     the original program's type. */
+  let elaboration_keeps_consistent_type =
+      (m_user: Statics.Map.t, e: Exp.t, elab: Exp.t): unit => {
+    /* Both roots are expressions. Missing information at either is a
+       failure, even when the program itself has holes or errors. */
+    let user_ty = elaborated_type(m_user, e);
+    let (m_elab, _) =
+      Statics.mk(CoreSettings.on, Builtins.ctx_init(None), elab);
+    let elab_ty = elaborated_type(m_elab, elab);
+    if (!Typ.is_consistent(Ctx.empty, user_ty, elab_ty)) {
+      QCheck.Test.fail_reportf(
+        "[elaboration_keeps_consistent_type] program type %s disagrees with elaboration type %s in:\n%s",
+        QCheck_Util.show_core_typ(user_ty),
+        QCheck_Util.show_core_typ(elab_ty),
+        QCheck_Util.show_core_exp(e),
+      );
+    };
+  };
+
+  /* Each context has one expression named slot. Splice in the drawn term
+     directly so even syntax with no textual representation reaches statics. */
+  let member = (`Member, "{ let x : Int = slot; let y = x }");
+  let contexts = [
+    member,
+    (`Signed, "module M : { let x : ? } = { let x : Int = slot } in M.x"),
+    (
+      `Signed,
+      "module Outer = { module Inner : { let x : Int } = { let (x : Int) = slot } } in Outer.Inner.x",
+    ),
+    (`Member, "{ let (x : Int, rest) = (slot, 1) }"),
+    (`Member, "{ let x : Int = slot; let y = x; let x = 2 }"),
+    (`Member, "{ module y : (y=Int) = (y=slot) }"),
+    (
+      `Result,
+      "type S = { type T; let y : T } in module F(x : Int) : S = { type T = Int; let y = slot } in F",
+    ),
+    (
+      `Parameter,
+      "type S = { type T; let y : T } in module F(X : S) = { let y = slot } in F",
+    ),
+    (
+      `Abstract,
+      "module M : { type T; let y : T } = { type T = Int; let y : Int = slot } in M",
+    ),
+  ];
+
+  let wrap = (source, e) => {
+    let used = ref(0);
+    let program =
+      Exp.map_term(
+        ~f_exp=
+          (cont, node) =>
+            switch (node.term) {
+            | Var("slot") =>
+              incr(used);
+              e;
+            /* The rest is the enclosing program. */
+            | _ => cont(node)
+            },
+        parse_exp(source),
+      );
+    if (used^ != 1) {
+      QCheck.Test.fail_reportf("Expected one slot in %s", source);
+    };
+    program;
+  };
+
+  let slow_exp_arb = () => {
+    let full = QCheck_Util.arb_exp_full(~loose_rules=true, ());
+    let sized = QCheck_Util.arb_exp(~minimal_idents=true, 30);
+    let progs =
+      Programs.arb({
+        ...Programs.running,
+        shadows: true,
+        size: 2,
+      });
+    QCheck.make(
+      ~print=QCheck_Util.show_core_exp,
+      QCheck.Gen.oneof_weighted([
+        (2, full.gen),
+        (2, sized.gen),
+        (1, progs.gen),
+      ]),
+    );
+  };
+
+  let case_arb = (exp_arb: QCheck.arbitrary(Exp.t)) =>
+    QCheck.make(
+      ~print=((_, e, _)) => QCheck_Util.show_core_exp(e),
+      QCheck.Gen.(
+        pair(
+          exp_arb.gen,
+          oneof_list([None, ...List.map(contexts, ~f=Option.some)]),
+        )
+        |> map(((e, context)) => {
+             let wrapped = ((kind, source)) => {
+               let program = wrap(source, e);
+               (kind, program, written_annotations(program));
+             };
+             switch (context) {
+             | Some(context) => wrapped(context)
+             | None =>
+               let ids = written_annotations(e);
+               List.is_empty(ids) ? wrapped(member) : (`Own, e, ids);
+             };
+           })
+      ),
+    );
+
+  let statics_and_elab = e =>
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e);
+
+  /* Each module function has a parameter annotation. The first also has a
+     result annotation, which has a different home in the elaborated term. */
+  let fixed_annotations =
+    test_case(
+      "Parameters, results and ill-kinded types keep their annotations",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          (2, "module F(x : Int) : { let y : Int } = { let y = x } in F"),
+          (1, "module F(X : { type T; let x : T }) = X in F"),
+          (1, "module M = { let x : (abs a -> Int) = 1 } in M"),
+          (1, "module M = { let x : [abs a -> Int] = [] } in M"),
+        ],
+        ~f=((count, source)) => {
+          let e = parse_exp(source);
+          let expected = written_annotations(e);
+          check(int, source, count, List.length(expected));
+          let (m_user, elab) = statics_and_elab(e);
+          written_ascription_ids_survive(m_user, expected, e, elab);
+        },
+      )
+    );
+
+  /* The negative control: a cast that keeps its id and loses its type. */
+  let lost_result_type =
+    test_case(
+      "A result signature that elaborates to ? is reported as lost",
+      `Quick,
+      () => {
+        let e =
+          parse_exp(
+            "module F(x : Int) : { let y : Int } = { let y = x } in F",
+          );
+        let expected = written_annotations(e);
+        let result =
+          List.filter_map(expected, ~f=((annotation, _)) =>
+            switch (annotation) {
+            | Result(id) => Some(id)
+            | Pattern(_) => None
+            }
+          );
+        let (m_user, elab) = statics_and_elab(e);
+        let forgotten =
+          Exp.map_term(
+            ~f_exp=
+              (cont, node) =>
+                switch (node.term) {
+                | Asc(body, _)
+                    when List.mem(result, Exp.rep_id(node), ~equal=Id.equal) => {
+                    ...node,
+                    term:
+                      Asc(body, IdTagged.FreshGrammar.Typ.unknown(Internal)),
+                  }
+                /* Every other node is the elaboration's own. */
+                | _ => cont(node)
+                },
+            elab,
+          );
+        check(
+          list(testable(Fmt.of_to_string(Id.show), Id.equal)),
+          "lost result casts",
+          result,
+          List.map(
+            lost_annotations(m_user, expected, forgotten),
+            ~f=
+              fun
+              | Result(id)
+              | Pattern(id) => id,
+          ),
+        );
+        check(int, "one result signature", 1, List.length(result));
+      },
+    );
+
+  let laws = {
+    let checked =
+      QuickAndSlow.aim(
+        ~minimum=500,
+        "compared annotations and both root types",
+      );
+    let signed = QuickAndSlow.aim(~minimum=60, "members under signatures");
+    let result =
+      QuickAndSlow.aim(~minimum=20, "functors with result signatures");
+    let parameter =
+      QuickAndSlow.aim(~minimum=20, "functors with module parameters");
+    let abstract = QuickAndSlow.aim(~minimum=20, "modules hiding a type");
+    let count_case = kind => {
+      QuickAndSlow.reach(checked);
+      switch (kind) {
+      | `Signed => QuickAndSlow.reach(signed)
+      | `Result => QuickAndSlow.reach(result)
+      | `Parameter => QuickAndSlow.reach(parameter)
+      | `Abstract => QuickAndSlow.reach(abstract)
+      | `Own
+      | `Member => ()
+      };
+    };
+    let quick_cases =
+      case_arb(QCheck_Util.arb_exp(~minimal_idents=true, 20));
+    let slow_cases =
+      QuickAndSlow.is_quick_run ? quick_cases : case_arb(slow_exp_arb());
+    QuickAndSlow.law(
+      ~quick=20,
+      ~count=500,
+      ~slow_cases,
+      ~aims=[checked, signed, result, parameter, abstract],
+      "Module bindings keep their written annotations and consistent root types",
+      quick_cases,
+      ((kind, e, asc_ids)) => {
+        if (List.is_empty(asc_ids)) {
+          QCheck.Test.fail_report("No written module annotation to check");
+        };
+        let (m_user, elab) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e);
+        written_ascription_ids_survive(m_user, asc_ids, e, elab);
+        elaboration_keeps_consistent_type(m_user, e, elab);
+        count_case(kind);
+        true;
+      },
+    );
+  };
+};
 
 /* #3695. A repeated declaration gets a mark, but it does not take an
    extra slot in the module or displace the name that follows it. */
@@ -2128,6 +2655,8 @@ let tests = (
     repeated_signature_member,
     test_hole_signature_sealed_at_branch_meet,
     test_member_annotation_is_checked,
+    test_member_annotation_under_wrappers,
+    test_module_bindings_keep_written_types,
     retained_type_stepper_regression,
     retained_type_visibility,
     test_empty_module,
@@ -2307,6 +2836,11 @@ let tests = (
     test_sealing_with_hole_item_keeps_only_last_type_of_a_name,
     test_sealed_value_reads_back_without_capture,
   ]
+  @ [
+    ModuleBindingWrittenTypes.fixed_annotations,
+    ModuleBindingWrittenTypes.lost_result_type,
+  ]
+  @ ModuleBindingWrittenTypes.laws
   @ retained_module_interfaces
   @ [
     test_members_cast_through_unknown,

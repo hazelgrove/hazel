@@ -23,7 +23,7 @@ let repeat = (n: int, f: int => string): string =>
 
 /* A number for part i of a program, distinct from the others and from any
    the text has for another reason, so that edit_after can find it. */
-let lit = (i: int): string => string_of_int(1000 + i);
+let lit = EditorWork.edit_literal;
 let middle_lit = (n: int): string => lit(n / 2);
 
 /* let f0 : Int -> Int = fun x -> x + 1000 in
@@ -86,14 +86,6 @@ let module_patterns = (n: int): string =>
     | _ => Printf.sprintf("let x%d = %s", i, lit(i))
     }
   );
-
-/* A sum type of n constructors, and a match with a rule for each. */
-let sum_type = (n: int): string =>
-  "type T ="
-  ++ repeat(n, i => Printf.sprintf(" + C%d(Int)", i))
-  ++ " in\nlet f = fun t : T ->\ncase t\n"
-  ++ repeat(n, i => Printf.sprintf("| C%d(x) => x + %s\n", i, lit(i)))
-  ++ Printf.sprintf("end in\nf(C%d(1))", n - 1);
 
 /* type A = Int in type B = + L(A) + R(A) in type T = + C0(B) + C1(B) + ... in
    let f : Int -> T = fun x -> C0(L(x)) in
@@ -749,6 +741,15 @@ let editor_families: list(t) = [
     probed: false,
   },
   {
+    /* Grow both dimensions so a walk per binder is quadratic. */
+    name: "poly placement",
+    text: n => EditorWork.poly_placement(~leaves=32 * n, n),
+    edit_after: _ => "1",
+    largest: 16,
+    by_typing: false,
+    probed: false,
+  },
+  {
     name: "nested derivations",
     text: nested_derivations,
     edit_after: middle_lit,
@@ -767,7 +768,7 @@ let editor_families: list(t) = [
   },
   {
     name: "sum type",
-    text: sum_type,
+    text: EditorWork.sum_type,
     edit_after: middle_lit,
     largest: 64,
     by_typing: false,

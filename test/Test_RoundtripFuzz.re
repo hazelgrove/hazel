@@ -167,6 +167,8 @@ let wide_action_of = (~other_paste="^^probe()", n: int): Action.t => {
   | 2 =>
     let edits = [
       Action.Unselect,
+      Select(SetFocus(Left)),
+      Select(SetFocus(Right)),
       Cut,
       ...deletions(Left) @ deletions(Right),
     ];

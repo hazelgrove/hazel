@@ -550,6 +550,7 @@ let core_mark_string =
   | FreeConstructor(_name) => prn("Constructor is not defined")
   | CtrPatMissingArg(name) =>
     prn("Constructor %s needs an argument in a pattern", name)
+  | CtrExtraArg(name) => prn("Constructor %s takes no argument", name)
   | ExpectationMismatch({ ana, syn, written_size, is_undecided }) =>
     expectation_message(~written_size?, ~is_undecided, ctx, ~ana, ~syn)
     ++ Option.value(signature_hint(ctx, ~ana, ~syn), ~default="")
@@ -742,6 +743,7 @@ let exp_mark_to_string =
   | ExpectedSignatureName
   | CtrPatMissingArg(_) => "(internal)"
   | ExpectedTheoremName
+  | CtrExtraArg(_)
   | FreeConstructor(_)
   | BadToken(_)
   | BadLabel(_)
@@ -882,6 +884,7 @@ let typ_mark_string =
   | IsDeferral(_)
   | FreeConstructor(_)
   | CtrPatMissingArg(_)
+  | CtrExtraArg(_)
   | CompareFun(_)
   | NoMeet(_)
   | Redundant
@@ -962,6 +965,7 @@ let sig_mark_string: Mark.t => string =
   | IsDeferral(_)
   | FreeConstructor(_)
   | CtrPatMissingArg(_)
+  | CtrExtraArg(_)
   | CompareFun(_)
   | NoMeet(_)
   | Redundant
@@ -1027,6 +1031,7 @@ let tpat_mark_string: Mark.t => string =
   | IsDeferral(_)
   | FreeConstructor(_)
   | CtrPatMissingArg(_)
+  | CtrExtraArg(_)
   | CompareFun(_)
   | NoMeet(_)
   | Redundant

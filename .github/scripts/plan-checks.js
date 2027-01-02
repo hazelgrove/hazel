@@ -23,8 +23,9 @@
 // an open pull request into dev (assumed if that cannot be looked up).
 //
 // A pull request can be opened after its last push, which then ran without
-// Coverage. So coverage-pr.yml asks here when one is opened or reopened, or its
-// base becomes dev; no other check runs then. Coverage runs unless the commit
+// Coverage. So coverage-pr.yml asks here when one is opened or reopened; no
+// other check runs then. One whose base becomes dev waits for its next push: a
+// landing moves everything that stood on it at once. Coverage runs unless the commit
 // has a Coverage run already. Opened within seconds of the push, it may get two:
 // the push's run then finds the pull request too, and one more costs less than
 // waiting for it. Not for forks, whose checks are fork-ci.yml's.
@@ -126,11 +127,10 @@ async function wantsCoverage({ github, context, core }) {
 
 // Should the pull request event at hand run Coverage?
 async function prWantsCoverage({ github, context, core, attempt }) {
-  const { action, changes, pull_request: pr } = context.payload;
-  const cameIntoDev =
-    action === 'opened' || action === 'reopened' || (action === 'edited' && Boolean(changes?.base));
+  const { action, pull_request: pr } = context.payload;
+  const opened = action === 'opened' || action === 'reopened';
   const { owner, repo } = context.repo;
-  if (!cameIntoDev || pr.base.ref !== 'dev' || pr.head.repo?.full_name !== `${owner}/${repo}`) {
+  if (!opened || pr.base.ref !== 'dev' || pr.head.repo?.full_name !== `${owner}/${repo}`) {
     return false;
   }
   const sha = pr.head.sha;

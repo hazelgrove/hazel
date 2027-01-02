@@ -1163,10 +1163,11 @@ and Typ: {
         Path(Instantiate(typ_map_term(l), typ_map_term(r)))
       | Narrow(l, r) => Path(Narrow(typ_map_term(l), typ_map_term(r)))
       | This => term
-      | Hidden({ name, typ, known }) =>
+      | Hidden({ name, thing, typ, known }) =>
         Path(
           Hidden({
             name,
+            thing,
             typ: typ_map_term(typ),
             known: Known.map(~f=path => Some(typ_map_term(path)), known),
           }),

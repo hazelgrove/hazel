@@ -31,7 +31,12 @@ let local = (d: Direction.t, z: t): option(t) => {
     | []
     | [_, _, ..._] => false;
   if (inner && !growing && one_token(z.selection.content)) {
-    Some(Zipper.set_focus(z, d) |> Zipper.Caret.set(Outer));
+    /* Cross the fixed anchor to the opposite edge of its token. */
+    Some({
+      ...z,
+      caret: Outer,
+      selection: Selection.toggle_focus(z.selection),
+    });
   } else if (z.caret == Outer) {
     inner && growing ? Zipper.grow_selection_raw(z) : Zipper.select(d, z);
   } else if (!Selection.is_empty(z.selection)) {
@@ -834,6 +839,11 @@ let smart = (term_data, info_map, ~side, clicks, z: t): option(t) => {
      * unselect changes the cursor's structural position (e.g.
      * creating ancestors from multi-shard tile shards). */
     switch (z.selection.content) {
+    | [p] when Piece.is_sequence_separator(p) =>
+      /* The sequence starts at its left statement and runs through
+         the rest of the program. Stop at the clicked separator. */
+      let* (first, _) = TermData.extremes_shards(Piece.id(p), term_data);
+      shard_range(first, p, Zipper.unselect(z));
     | [p] when Piece.is_term(p) =>
       /* Single-token term: two clicks already selected the whole
        * term, so three escalates to the parent term. Unselect
@@ -895,7 +905,7 @@ let to_point =
       z: t,
     )
     : option(t) => {
-  let anchor = z |> toggle_focus |> Zipper.Caret.point(measured);
+  let anchor = Zipper.drag_anchor_point(measured, z);
   let step =
     switch (chunkiness) {
     | ByChar => local_by_char
