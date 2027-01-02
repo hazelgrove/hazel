@@ -146,7 +146,31 @@ module Update = {
                  Goal(BindingSiteOfIndicatedVar | TileId(_) | NextProblem(_)),
                )
              | Probe(StepInto(_)) => true
-             | _ => false
+             | Move(
+                 Goal(Hole(_) | AtToken(_)) | Start | End | Line(_) | Local(_) |
+                 Vertical(_) |
+                 Point(_),
+               )
+             | Probe(
+                 ToggleManual | ToggleAuto | ToggleStatics | Pin(_) | RemoveAll,
+               )
+             | Select(_)
+             | Destruct(_)
+             | Insert(_)
+             | Put_down
+             | Buffer(_)
+             | Paste(_)
+             | Copy
+             | Cut
+             | Reparse
+             | Introduce
+             | Format(_)
+             | AdjustIndent(_, _)
+             | ApplyCompletion(_)
+             | ToggleLineComment
+             | Project(_)
+             | Unselect
+             | Structural(_) => false
              },
            ~historic=Action.is_historic(action),
            /* With probe_all on, a placed probe's samples already exist
@@ -472,15 +496,16 @@ module Selection = {
     | k =>
       Keyboard.handle_key_event(~overrides, k)
       |> Option.map(~f=(action: Haz3lcore.Action.t) =>
-           switch (k, action) {
-           | ({ sys: Mac, alt: Down, _ }, Insert(" "))
-               when
-                 !
-                   ProjectorPerform.can_newline_in_string(
-                     model.editor.state.zipper,
-                   ) =>
-             Update.Perform(Insert(" "))
-           | _ => Update.Perform(action)
+           if (Poly.equal(k.sys, Mac)
+               && Poly.equal(k.alt, Down)
+               && Poly.equal(action, Insert(" "))
+               && !
+                    ProjectorPerform.can_newline_in_string(
+                      model.editor.state.zipper,
+                    )) {
+             Update.Perform(Insert(" "));
+           } else {
+             Update.Perform(action);
            }
          );
 
