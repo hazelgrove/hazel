@@ -418,8 +418,46 @@ module Update = {
     };
   };
 
+  /* Student tests extend the scope of implementation bindings. Reuse the
+     check of that scope at each warned binder, by id so shadowing counts.
+     Keep the implementation's own term, elaboration and probe targets. */
+  let implementation_warnings =
+      (impl: CachedStatics.t, tests: CachedStatics.t) => {
+    open Language;
+    let (info_map, warning_ids) =
+      List.fold_right(
+        impl.warning_ids, ~init=(impl.info_map, []), ~f=(id, (map, ids)) =>
+        switch (
+          Statics.Map.lookup_pat(id, map),
+          Statics.Map.lookup_pat(id, tests.info_map),
+        ) {
+        | (Some(binding), Some({ warnings: [], co_ctx, _ })) =>
+          let info =
+            Info.InfoPat({
+              ...binding,
+              co_ctx,
+              warnings: [],
+            });
+          (
+            Statics.Map.add_info(Pat.info_ids(binding.user_term), info, map),
+            ids,
+          );
+        | (Some(_), Some(_))
+        | (None, Some(_))
+        | (None, None)
+        | (Some(_), None) => (map, [id, ...ids])
+        }
+      );
+    {
+      ...impl,
+      info_map,
+      warning_ids,
+    };
+  };
+
   let calculate =
       (
+        ~use_worker=true,
         ~settings,
         ~autoprobe_mode,
         ~is_edited,
@@ -434,37 +472,73 @@ module Update = {
 
     let stitched_elabs = CodeExercise.stitch_term(model.editors);
     let requests = EvalRequest.mk();
-    let cells =
-      CodeExercise.map2_stitched(
+    let calculate_cell =
         (
+          ~extra_probes=?,
+          ~probe_source=?,
           pos,
           { term, editor }: CodeExercise.TermItem.t,
           cell: CellEditor.Model.t,
         ) =>
-          {
-            editor: {
-              editor,
-              statics: cell.editor.statics,
-              dynamics: EvalResult.Model.dynamics(cell.result),
-              context_menu: cell.editor.context_menu,
-            },
-            result: cell.result,
-          }
-          |> CellEditor.Update.calculate(
-               ~settings,
-               ~autoprobe_mode,
-               ~is_edited,
-               ~statics_mode,
-               ~queue_worker=
-                 Some(
+      {
+        ...cell,
+        editor: {
+          ...cell.editor,
+          editor,
+        },
+      }
+      |> CellEditor.Update.calculate(
+           ~settings,
+           ~extra_probes?,
+           ~probe_source?,
+           ~autoprobe_mode,
+           ~is_edited,
+           ~statics_mode,
+           ~queue_worker=
+             use_worker
+               ? Some(
                    EvalRequest.queue(
                      requests,
                      CodeExercise.key_for_statics(pos),
                    ),
-                 ),
-               ~stitch=_ =>
-               term
-             ),
+                 )
+               : None,
+           ~stitch=_ =>
+           term
+         );
+    /* Place automatic probes before calculating the student tests. The
+       first pass uses the last samples, as for an ordinary cell. */
+    let user_impl =
+      calculate_cell(
+        ~probe_source=model.cells.user_tests.result,
+        YourImpl,
+        stitched_elabs.user_impl,
+        model.cells.user_impl,
+      );
+    let user_tests =
+      calculate_cell(
+        ~extra_probes=user_impl.editor.statics.probe_ids,
+        YourTestsTesting,
+        stitched_elabs.user_tests,
+        model.cells.user_tests,
+      );
+    let impl_statics =
+      implementation_warnings(
+        user_impl.editor.statics,
+        user_tests.editor.statics,
+      );
+    let cells =
+      CodeExercise.map2_stitched(
+        (pos, item, cell) =>
+          switch (pos) {
+          | YourTestsTesting => user_tests
+          | YourImpl => user_impl
+          | Prelude
+          | CorrectImpl
+          | YourTestsValidation
+          | HiddenBugs(_)
+          | HiddenTests => calculate_cell(pos, item, cell)
+          },
         stitched_elabs,
         model.cells,
       );
@@ -523,8 +597,8 @@ module Update = {
         },
         your_impl:
           calculate(
-            cells.user_impl.editor.statics,
-            cells.user_impl.editor.dynamics,
+            impl_statics,
+            user_tests.editor.dynamics,
             model.editors.your_impl,
           ),
         hidden_bugs:
@@ -557,11 +631,24 @@ module Update = {
         syntax_tests: model.editors.syntax_tests,
       };
     };
+    /* The editor and view use only the student run for samples. The
+       result and stepper still belong to the implementation alone. */
+    let user_impl = {
+      ...user_impl,
+      editor: {
+        ...user_impl.editor,
+        editor: editors.your_impl,
+        statics: impl_statics,
+        dynamics: user_tests.editor.dynamics,
+      },
+    };
     {
-      spec: model.spec,
+      ...model,
       editors,
-      cells,
-      editing_flags: model.editing_flags,
+      cells: {
+        ...cells,
+        user_impl,
+      },
     };
   };
 };

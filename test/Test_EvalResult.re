@@ -496,6 +496,61 @@ let test_superseded_evaluation = () => {
   check(bool, "all marks at the end", true, reused(model) >= 2);
 };
 
+/* Expanding a result belongs to this cell and survives an evaluation. */
+let result_expansion = () => {
+  let cell = cached_result_cell();
+  let toggle = (cell: Web.CellEditor.Model.t) => {
+    let next = ref(None);
+    let inject = action => {
+      next :=
+        Some(
+          Web.CellEditor.Update.update(
+            ~settings=Web.Settings.Model.init,
+            ResultAction(action),
+            cell,
+          ).
+            model,
+        );
+      Ui_effect.Ignore;
+    };
+    let node =
+      Web.EvalResult.View.footer(
+        ~globals=Web.Globals.Model.init(),
+        ~signal=_ => Ui_effect.Ignore,
+        ~inject,
+        ~selected=None,
+        ~locked=false,
+        cell.result,
+      )
+      |> List.hd_exn
+      |> H.unsafe_convert_exn;
+    let label = cell.result.expanded ? "Collapse result" : "Expand result";
+    let selector =
+      Printf.sprintf(
+        "button[type=button][aria-label='%s'][aria-expanded='%b']",
+        label,
+        cell.result.expanded,
+      );
+    H.select_first_exn(node, ~selector) |> H.trigger(~event_name="onclick");
+    Option.value_exn(next^);
+  };
+  let expanded = toggle(cell);
+  let pending = with_result(Language.ProgramResult.evaluating, expanded);
+  check(
+    bool,
+    "pending refresh retains expansion",
+    true,
+    pending.result.expanded,
+  );
+  check(bool, "collapse", false, toggle(pending).result.expanded);
+  check(
+    bool,
+    "other cells start compact",
+    false,
+    cached_result_cell().result.expanded,
+  );
+};
+
 module IncrementalSetting = {
   open Language;
   module Model = Web.EvalResult.Model;
@@ -572,6 +627,7 @@ module IncrementalSetting = {
 let tests = (
   "EvalResult",
   [
+    test_case("expansion belongs to a cell", `Quick, result_expansion),
     test_case(
       "a timeout shows only its message, with the time limit", `Quick, () =>
       check_message_alone(
