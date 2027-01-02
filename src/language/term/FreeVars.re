@@ -42,8 +42,9 @@
    value inserted beneath it: expanding closures and inserting values puts
    those names under the binder as plain syntax. A `let` or `module` whose
    definition is a function reads back as recursive, so its definition is
-   beneath its binder too. The new name avoids every name free beneath the
-   binder.
+   beneath its binder too. If substitution makes it recursive, even an
+   existing free use in the definition can be captured. A fresh name
+   avoids every name free beneath the binder.
 
  An expression inside a type hole or inside a pattern (`Asc`,
  `MultiHole`, `Ap` head) is read where the pattern stands: outside that

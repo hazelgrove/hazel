@@ -125,9 +125,21 @@ let entering = (~memo, ~scope, ~skip=[], env, names: FreeVars.t) =>
    recursive, so that its binder scopes over it too. A module definition
    does as a `let` does (Statics). Printing can hide casts around the
    functions. */
-let recursive_def = (p: Pat.t, def: Exp.t, def': Exp.t) =>
-  Option.is_some(Exp.functions_bound(p, Exp.strip_value_wrappers(def')))
-    ? Some((def, def')) : None;
+type recursive_def =
+  | AlreadyRecursive(Exp.t, Exp.t)
+  | NewlyRecursive(Exp.t);
+
+let recursive_def = (p: Pat.t, def: Exp.t, def': Exp.t) => {
+  let recursive = e =>
+    Option.is_some(Exp.functions_bound(p, Exp.strip_value_wrappers(e)));
+  if (!recursive(def')) {
+    None;
+  } else if (recursive(def)) {
+    Some(AlreadyRecursive(def, def'));
+  } else {
+    Some(NewlyRecursive(def'));
+  };
+};
 
 /* Choose fresh names for the binders in `bound` that would capture a name
    entering `beneath`, or entering a definition that they scope over once it
@@ -137,22 +149,36 @@ let with_renamer =
     (
       memo: FreeVars.Memo.t(FreeVars.t),
       ~scope: scope,
-      ~recursive: option((Exp.t, Exp.t))=?,
+      ~recursive: option(recursive_def)=?,
       env: Environment.t(Exp.t),
       bound: list(Var.t),
       beneath: FreeVars.t,
       f: (Var.t => Var.t) => 'a,
     )
-    : ('a, scope) =>
-  if (FreeVars.Names.is_empty(scope.danger)
-      || !List.exists(~f=x => FreeVars.Names.mem(x, scope.danger), bound)) {
+    : ('a, scope) => {
+  /* Even a closed replacement can complete a tuple of functions. Names
+     already free in its other entries then come under the binder too. */
+  let newly_scoped =
+    switch (recursive) {
+    | Some(NewlyRecursive(def')) => FreeVars.all(FreeVars.exp(~memo, def'))
+    | Some(AlreadyRecursive(_))
+    | None => FreeVars.Names.empty
+    };
+  let at_risk = x =>
+    FreeVars.Names.mem(x, scope.danger)
+    || FreeVars.Names.mem(x, newly_scoped);
+  if (!List.exists(~f=at_risk, bound)) {
     (f(x => x), scope);
   } else {
     let in_scope = entering(~memo, ~scope, ~skip=bound, env, beneath);
     let (captured, others) =
       switch (recursive) {
       | None => (in_scope, FreeVars.Names.empty)
-      | Some((def, def')) => (
+      | Some(NewlyRecursive(_)) => (
+          FreeVars.Names.union(in_scope, newly_scoped),
+          FreeVars.Names.empty,
+        )
+      | Some(AlreadyRecursive(def, def')) => (
           FreeVars.Names.union(
             in_scope,
             entering(~memo, ~scope, env, FreeVars.exp(~memo, def)),
@@ -194,6 +220,7 @@ let with_renamer =
       },
     );
   };
+};
 
 /* `scope` holds every name a binder in `exp` could capture: the names sealed
    in it, those free in the values `env` inserts, and those renamed binders
@@ -552,7 +579,7 @@ and bind_pat =
       memo: FreeVars.Memo.t(FreeVars.t),
       normalized: FreeVars.Memo.t(Exp.t),
       ~scope: scope,
-      ~recursive: option((Exp.t, Exp.t))=?,
+      ~recursive: option(recursive_def)=?,
       env: Environment.t(Exp.t),
       p: Pat.t,
       beneath: FreeVars.t,

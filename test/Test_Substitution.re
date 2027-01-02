@@ -2487,6 +2487,12 @@ let tests = (
         );
       },
     ),
+    named_case(
+      "a tuple that becomes recursive must keep its outer x",
+      [("a", "fun z -> z")],
+      "fun x -> let (x, y) = (fun z -> x, a) in x(0)",
+      "fun x -> let (x', y) = (fun z -> x, fun z -> z) in x'(0)",
+    ),
     /* Function-shaped `let` and `ModLet` bindings read back as recursive in
        Hazel's surface syntax, so inserting `x` into `fun () -> z` under
        `let x = ...` must rename `x` to avoid capturing the inserted `x` on
