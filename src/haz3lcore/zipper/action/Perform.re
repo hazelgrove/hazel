@@ -1165,7 +1165,7 @@ let perform =
     let has_hash = writes_hash(a);
     let z =
       List.is_empty(resolved.refractors.manuals)
-      || !Selection.is_empty(resolved.selection)
+      || !Selection.is_empty(was.selection)
         ? resolved
         : Reassociate.before_hash(~writes_hash=has_hash, a, resolved);
     /* A written invocation can hide the edited hash inside a new argument

@@ -1533,6 +1533,33 @@ let put_down_over_partial_string =
     },
   );
 
+/* Pasting text with `#` over a multi-piece selection whose endpoint lies
+   inside a comment strips the selection in Perform.resolve before
+   before_hash runs; before_hash must check the original selection so it
+   does not run Triggers on an unsettled zipper with missing shards. */
+let paste_hash_over_partial_comment_with_probe =
+  Alcotest.test_case(
+    "paste `#` over a multi-piece partial comment selection with a probe",
+    `Quick,
+    () => {
+      let src = "let x = 1 in\n^^probe(x);\n# note\nlet y = 2 in\n^^probe(y)";
+      run(
+        ~attempt=_ => (),
+        ~observe=(_, _, _, m) => view_page(m),
+        [
+          Edit(Paste(src)),
+          Edit(Move(Point(Util.Point.mk(~row=2, ~col=3), None))),
+          Edit(
+            Select(
+              Resize(Point(Util.Point.mk(~row=0, ~col=8), Some(ByToken))),
+            ),
+          ),
+          Edit(Paste("# replaced")),
+        ],
+      );
+    },
+  );
+
 let visible_ids = source => Util.Id.Set.of_list(Segment.IDs.all(source));
 
 /* Each annotation must still refer to the same visible pieces.
@@ -2097,6 +2124,7 @@ let tests = (
     recut_ids,
     wrap_again,
     put_down_over_partial_string,
+    paste_hash_over_partial_comment_with_probe,
     select_across_pastes,
     evaluates,
     timeout_agreement,

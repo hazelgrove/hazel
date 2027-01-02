@@ -620,8 +620,14 @@ let erase_hashes = {
            ? Edit(Paste(c)) : Edit(Insert(c))
        );
   let* prefix = oneof_list([keys, [Edit(Paste(text))]]);
-  let* n = int_range(1, String.length(text));
-  let+ side = bool;
+  let* side = bool;
+  /* Deleting from the start past a bare `)` leaves an implicit hole before
+     `)`, which a subsequent Delete hits instead of `)`. Stop before it. */
+  let limit =
+    side
+      ? String.length(text)
+      : Option.value(String.index(text, ')'), ~default=String.length(text));
+  let+ n = int_range(1, max(1, limit));
   let enter = List.init(n, ~f=_ => backspace);
   side
     ? prefix @ enter @ [Undo, Redo]
