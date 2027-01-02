@@ -803,12 +803,29 @@ let act =
   | Structural(a) =>
     /* the editor's statics stand in for the tool's initial pass when they
        describe this very program (CachedStatics.for_zipper); the new
-       program's statics are computed once and offered to the editor */
+       program's statics are computed once and offered to the editor.
+       If the handoff missed an analysis editor (e.g. cache eviction or a
+       second tool call in the same turn), recompute with its expected type. */
     let run =
       switch (CachedStatics.for_zipper(~settings, z, statics)) {
       | Some(initial) when initial.info_map != Language.Id.Map.empty =>
         CompositionGo.Public.go_with_editor_statics(~settings, ~initial)
-      | _ => CompositionGo.Public.go
+      | Some(_)
+      | None =>
+        switch (statics.ana) {
+        | Some(ana) =>
+          let initial =
+            CachedStatics.init(
+              ~settings,
+              ~is_dynamic_term=false,
+              ~stitch=x => x,
+              ~root=Sort.Exp,
+              ~ana,
+              z,
+            );
+          CompositionGo.Public.go_with_editor_statics(~settings, ~initial);
+        | None => CompositionGo.Public.go
+        }
       };
     run(~syntax, ~z, ~a) |> Result.map(~f=edited);
   };

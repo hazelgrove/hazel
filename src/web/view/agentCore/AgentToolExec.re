@@ -75,13 +75,26 @@ let mk_diff =
        program's, the tool path offered the new program's — a fresh pass
        here was ~2 s of a 2.8 s update_definition */
     let mk_statics = (z: Zipper.t) =>
-      switch (CachedStatics.offered_for(~settings, z)) {
+      switch (CachedStatics.offered_for(~settings, ~ana=?old_statics.ana, z)) {
       | Some(st) => st.info_map
       | None =>
         switch (CachedStatics.for_zipper(~settings, z, old_statics)) {
         | Some(st) when !Id.Map.is_empty(st.info_map) => st.info_map
         | Some(_)
-        | None => CompositionGo.Public.mk_statics(z)
+        | None =>
+          switch (old_statics.ana) {
+          | Some(ana) =>
+            CachedStatics.init(
+              ~settings,
+              ~is_dynamic_term=false,
+              ~stitch=Fn.id,
+              ~root=Exp,
+              ~ana,
+              z,
+            ).
+              info_map
+          | None => CompositionGo.Public.mk_statics(z)
+          }
         }
       };
     switch (
