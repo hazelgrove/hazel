@@ -406,6 +406,8 @@ let prints = source => {
   | Evaluation(Calculated(Some((value, model)))) =>
     editor(results, model);
     table(value);
+  /* The fixture needs both the evaluated value for the table and
+     its result editor. No other display can exercise both drawings. */
   | _ => failwith("expected an evaluation display")
   };
   EvalResult.Model.probe_results(result)
