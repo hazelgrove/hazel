@@ -107,6 +107,8 @@ type place = {
   /* the keys it leaves to the page and to the command palette, which hear only
      what the place does not stop */
   passes_on: Key.sys => list(string),
+  /* Chords reserved here even when the editor rejects the action. */
+  stops: list(string),
   /* whether it also takes what types a character */
   types: bool,
   press: Js.t(Js_of_ocaml.Dom_html.keyboardEvent) => unit,
@@ -137,6 +139,12 @@ let page_and_palette_keys = sys =>
 let with_mods = (mods, keys) => List.map(keys, ~f=key => mods ++ key);
 let arrows = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
 
+let debug_keys =
+  with_mods(
+    "shift+",
+    ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9"],
+  );
+
 let editor_keys = (sys: Key.sys): list(string) =>
   arrows
   @ ["Home", "End", "Backspace", "Delete", "Escape", "Enter", "Tab"]
@@ -145,10 +153,8 @@ let editor_keys = (sys: Key.sys): list(string) =>
       arrows @ ["Home", "End", "Backspace", "Delete", "Enter"],
     )
   /* the context menu, and what a developer prints */
-  @ with_mods(
-      "shift+",
-      ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10"],
-    )
+  @ ["shift+F10"]
+  @ debug_keys
   @ with_mods(
       "meta+",
       ["c", "s", "v", "x", "/", ".", "[", "]"]
@@ -245,6 +251,7 @@ let editor_place = (place, view): place => {
   takes: editor_keys,
   may_take: editor_may,
   passes_on: page_and_palette_keys,
+  stops: debug_keys,
   types: true,
   press: fire(H.unsafe_convert_exn(view)),
 };
@@ -261,6 +268,7 @@ let probe_place = (~drawer_mode_active: bool): place => {
     may_take: none,
     passes_on: sys =>
       ["meta+shift+c", "meta+e", "meta+shift+s"] @ page_and_palette_keys(sys),
+    stops: [],
     types: false,
     press:
       fire(
@@ -307,6 +315,7 @@ let text_place = (~caret: int): place => {
       ),
     /* it keeps the browser's own undo from the text, and the page undoes */
     passes_on: undo_keys,
+    stops: [],
     types: false,
     press: evt =>
       FakePage.with_props(FakePage.document(), [("activeElement", text)], () =>
@@ -327,6 +336,7 @@ let menu_place = (~sub: bool): place => {
     takes: both(["ArrowUp", "ArrowDown", "Enter", "Escape"]),
     may_take: both(["ArrowLeft", "ArrowRight"]),
     passes_on: page_and_palette_keys,
+    stops: [],
     types: false,
     press: evt =>
       if_some(
@@ -346,6 +356,7 @@ let page_place: place = {
   takes: both(["shift+F7"]),
   may_take: none,
   passes_on: page_and_palette_keys,
+  stops: [],
   types: false,
   press: evt => if_some(Web.Page.View.page_action(key_of(evt))),
 };
@@ -358,6 +369,7 @@ let stack_bar_place = (): place => {
     takes: both(["ArrowLeft", "ArrowRight"]),
     may_take: both(["Enter"]),
     passes_on: page_and_palette_keys,
+    stops: [],
     types: false,
     press:
       fire(
@@ -526,12 +538,16 @@ let stays_in_hazel = (p: press, named, result) =>
 /* A surrounding handler must hear every key delegated to it. */
 let what_is_passed_on = (passed_on, result) => !(passed_on && result.stopped);
 
+/* An editor debug key must never reach the page, even in selectable code. */
+let debug_stays_in_editor = (reserved, result) => !reserved || result.stopped;
+
 let check_place = (presses, place: place, sys) => {
   Os.is_mac := Poly.equal(sys, Key.Mac);
   let set = names => Set.of_list((module String), names);
   let takes = set(place.takes(sys));
   let may_take = set(place.may_take(sys));
   let passes_on = set(place.passes_on(sys));
+  let stops = set(place.stops);
   List.iter(presses, ~f=p =>
     if (Poly.equal(p.sys, sys)) {
       let key = name(p);
@@ -552,6 +568,10 @@ let check_place = (presses, place: place, sys) => {
       require(
         "history keys stay in Hazel",
         stays_in_hazel(p, named, result),
+      );
+      require(
+        "debug keys stay in the editor",
+        debug_stays_in_editor(Set.mem(stops, key), result),
       );
       require(
         "delegated keys bubble",
@@ -604,6 +624,7 @@ let regressions = () =>
         "a",
         "meta+x",
         "meta+v",
+        "shift+F7",
         "shift+F11",
         "shift+F12",
         "shift+Enter",

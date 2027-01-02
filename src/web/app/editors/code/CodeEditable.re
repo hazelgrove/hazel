@@ -1180,7 +1180,15 @@ module View = {
               | Paste when read_only => Effect.Ignore
               | Action(action)
                   when
-                    Option.exists(accept_action, ~f=accept => !accept(action)) => Effect.Ignore
+                    Option.exists(accept_action, ~f=accept => !accept(action)) =>
+                switch (action) {
+                /* Debug keys belong to the editor even on a result. The
+                   page would start a benchmark on Shift+F7. */
+                | DebugConsole(_) => Effect.Stop_propagation
+                | Perform(_)
+                | TAB
+                | ContextMenu(_) => Effect.Ignore
+                }
               | Cut =>
                 Effect.Many([
                   copy_selection(),
