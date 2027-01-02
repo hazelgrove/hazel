@@ -35,6 +35,7 @@ type watcher = list(Js.t(Dom_html.element)) => write;
 /* Like a size watcher in the chosen batch, coalesced per pass. */
 let prepare: (change, read, unit) => unit;
 
+/* Whether any request is queued for the next pass. */
 let has_pending: unit => bool;
 
 /* [read] runs in the final batch before this frame's paint. */

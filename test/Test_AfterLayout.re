@@ -15,6 +15,7 @@ let ordering = () => {
   let second = AfterLayout.watcher(Place, _ => read("second"));
   let el = Js.Unsafe.obj([||]);
   let resized = [Js.Unsafe.inject(el)];
+  check(bool, "nothing pending initially", false, AfterLayout.has_pending());
   AfterLayout.watch(first, el);
   AfterLayout.watch(first, el);
   AfterLayout.watch(second, el);
@@ -24,8 +25,15 @@ let ordering = () => {
   let request = AfterLayout.once(() => read("last"));
   request();
   request();
+  check(bool, "queued requests are pending", true, AfterLayout.has_pending());
   check(list(string), "nothing runs at schedule", [], events^);
   layout(~resized, ());
+  check(
+    bool,
+    "pass drains pending requests",
+    false,
+    AfterLayout.has_pending(),
+  );
   check(
     list(string),
     "one pass",
