@@ -3188,18 +3188,7 @@ let close_empty_pairs =
         List.map(sg, ~f=(p: Piece.t) =>
           switch (p) {
           | Tile(t0) =>
-            let mold = Tile.mold(t0);
-            let children =
-              List.mapi(t0.children, ~f=(i, child) =>
-                go(Mold.child_sort(mold, List.nth_exn(t0.shards, i)), child)
-              );
-            let t =
-              List.for_all2_exn(children, t0.children, ~f=phys_equal)
-                ? t0
-                : {
-                  ...t0,
-                  children,
-                };
+            let t = Tile.map_children_sorted(go, t0);
             let t' =
               Id.Set.mem(completed, t.id)
                 ? Tile.close_empty_pair(~keep_hole, t) : t;
