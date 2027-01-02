@@ -2142,7 +2142,7 @@ let expanded_view =
     ~details=
       (~width, ~rows) =>
         switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
-        | None => [text("Whitespace or comment")]
+        | None => [text("Whitespace or Comment")]
         | Some(ci) =>
           let place =
             TypeOutlineView.Panel(

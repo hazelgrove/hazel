@@ -44,7 +44,7 @@ let button = (~name, ~on_escape=?, ~attrs=[], ~click, children) =>
       Attr.on_keydown_js_of_ocaml(evt =>
         switch (Key.mk(KeyDown, evt).key) {
         | D("Escape") =>
-          Option.value_map(on_escape, ~default=Effect.Ignore, ~f=f => f())
+          Option.value_map(on_escape, ~default=Effect.Ignore, ~f=f => f(evt))
         | D("Tab") => Effect.Ignore
         | _ => Effect.Stop_propagation
         }
@@ -62,7 +62,14 @@ let toggle = (~globals: Globals.t, context) => {
     context ? ["gamma"] @ (opened ? ["visible"] : []) : ["details-toggle"];
   button(
     ~name,
-    ~on_escape=() => opened ? change(~globals, context) : Effect.Ignore,
+    ~on_escape=
+      evt =>
+        if (opened) {
+          Dom.preventDefault(evt);
+          Effect.Many([Effect.Stop_propagation, change(~globals, context)]);
+        } else {
+          Effect.Ignore;
+        },
     ~attrs=[
       Attr.id(id),
       Attr.classes(classes),
@@ -102,48 +109,51 @@ let resize_grip = (~globals: Globals.t) => {
     after_draw(JsUtil.scroll_cursor_into_view_if_needed);
     globals.inject_global(Redraw);
   };
-  let start = evt => {
-    stop();
-    let bottom =
-      Option.value_map(
-        JsUtil.get_elem_by_id_opt("ci-expanded"),
-        ~default=height() - 30,
-        ~f=el =>
-        Int.of_float(Js.to_float(el##getBoundingClientRect##.bottom))
-      );
-    let move = (e: Js.t(Dom_html.mouseEvent)) => {
-      resize(bottom - Int.of_float(Js.to_float(e##.clientY)));
-      Js._true;
-    };
-    let finish = _ => {
+  let start = evt =>
+    if (evt##.button != 0) {
+      Effect.Ignore;
+    } else {
       stop();
-      Effect.Expert.handle_non_dom_event_exn(redraw());
-      Js._true;
+      let bottom =
+        Option.value_map(
+          JsUtil.get_elem_by_id_opt("ci-expanded"),
+          ~default=height() - 30,
+          ~f=el =>
+          Int.of_float(Js.to_float(el##getBoundingClientRect##.bottom))
+        );
+      let move = (e: Js.t(Dom_html.mouseEvent)) => {
+        resize(bottom - Int.of_float(Js.to_float(e##.clientY)));
+        Js._true;
+      };
+      let finish = _ => {
+        stop();
+        Effect.Expert.handle_non_dom_event_exn(redraw());
+        Js._true;
+      };
+      listeners :=
+        [
+          Dom_html.addEventListener(
+            Dom_html.document,
+            Dom_html.Event.mousemove,
+            Dom_html.handler(move),
+            Js._false,
+          ),
+          Dom_html.addEventListener(
+            Dom_html.document,
+            Dom_html.Event.mouseup,
+            Dom_html.handler(finish),
+            Js._false,
+          ),
+          Dom_html.addEventListener(
+            Dom_html.window,
+            Dom_html.Event.blur,
+            Dom_html.handler(finish),
+            Js._false,
+          ),
+        ];
+      Dom.preventDefault(evt);
+      Effect.Stop_propagation;
     };
-    listeners :=
-      [
-        Dom_html.addEventListener(
-          Dom_html.document,
-          Dom_html.Event.mousemove,
-          Dom_html.handler(move),
-          Js._false,
-        ),
-        Dom_html.addEventListener(
-          Dom_html.document,
-          Dom_html.Event.mouseup,
-          Dom_html.handler(finish),
-          Js._false,
-        ),
-        Dom_html.addEventListener(
-          Dom_html.window,
-          Dom_html.Event.blur,
-          Dom_html.handler(finish),
-          Js._false,
-        ),
-      ];
-    Dom.preventDefault(evt);
-    Effect.Stop_propagation;
-  };
   let key = evt =>
     switch (Key.mk(KeyDown, evt).key) {
     | D(("ArrowUp" | "ArrowDown") as arrow) =>
