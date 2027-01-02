@@ -73,6 +73,19 @@ let insert_shard =
   };
 };
 
+/* An unmatched delimiter can still own a probe. Transfer it only
+   when no other shard in the program keeps that ID. */
+let sole_probed_id = (d, z: t) =>
+  switch (Siblings.neighbor(d, z.relatives.siblings)) {
+  | Some(Tile(old))
+      when
+        Zipper.has_manual(z, old.id)
+        && List.count(Segment.ids(Zipper.zip(z)), ~f=Id.equal(old.id)) == 1 =>
+    Some(old.id)
+  | None
+  | Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) => None
+  };
+
 /* Replace `d`-neighbor shard with a new one based on token `t`.
  * `~id` overrides the default id choice (adjacent monotile or fresh);
  * used by merge_or_noop to keep a tile's id through a shard merge. */
@@ -82,22 +95,10 @@ let replace_shard =
   let id =
     switch (id) {
     | Some(id) => id
-    | None
-        when
-          Token.is_empty_tuple(t)
-          || Token.is_empty_list(t)
-          || Token.is_empty_module(t) =>
-      /* Retyping either end of an empty pair replaces its sole remaining
-         shard. A partner elsewhere must keep its own id. */
-      switch (Siblings.neighbor(d, z.relatives.siblings)) {
-      | Some(Tile(old))
-          when
-            Zipper.has_manual(z, old.id)
-            && List.count(Segment.ids(Zipper.zip(z)), ~f=Id.equal(old.id))
-            == 1 =>
-        old.id
-      | _ => Zipper.adjacent_monotile_or_new_id(d, z)
-      }
+    | None when Token.is_empty_pair(t) =>
+      Option.value_or_thunk(sole_probed_id(d, z), ~default=() =>
+        Zipper.adjacent_monotile_or_new_id(d, z)
+      )
     | None => Zipper.adjacent_monotile_or_new_id(d, z)
     };
   let+ z = delete(d, z);
@@ -430,9 +431,7 @@ let split =
     && (
       Token.is_potential_operator(prefix)
       || Token.is_potential_operand(prefix)
-      || Token.is_empty_tuple(prefix)
-      || Token.is_empty_list(prefix)
-      || Token.is_empty_module(prefix)
+      || Token.is_empty_pair(prefix)
     );
   let l = joined ? prefix : l;
   let id = Zipper.adjacent_monotile_or_new_id(Right, z);
@@ -510,6 +509,22 @@ let split =
   };
 };
 
+/* A single token cannot own two independent probes. */
+let separate_probes = (z: t) =>
+  switch (z.refractors.manuals) {
+  | []
+  | [_] => false
+  | [_, _, ..._] =>
+    switch (Zipper.generalized_neighbors(z)) {
+    | (Some(a), Some(b)) =>
+      Piece.id(a) != Piece.id(b)
+      && Zipper.has_manual(z, Piece.id(a))
+      && Zipper.has_manual(z, Piece.id(b))
+    | (None, None | Some(_))
+    | (Some(_), None) => false
+    }
+  };
+
 /* If the caret is precisely between two tokens, which
  * can become a valid token if merged, merge those tokens.
  * A form to the right is not taken apart for a word that is only typed before
@@ -523,6 +538,7 @@ let will_merge = (z: t): option((Token.t, Token.t)) =>
         && z.caret == Outer
         && !symbolic_edge(Left, l, z)
         && !symbolic_edge(Right, r, z)
+        && !separate_probes(z)
         && (
           !has_multishard_right_sibling(z)
           || Form.Expansion.is_leading(Token.append(l, r))
@@ -548,6 +564,14 @@ let merge_or_noop = (z: t, ~root): t =>
       | (Some(Tile(lt)), Some(Tile(rt)))
           when lt.id == rt.id && Tile.arity(lt) == 2 =>
         Some(lt.id)
+      | (Some(Tile(_)), Some(Tile(rt))) when Tile.arity(rt) > 1 =>
+        /* The suffix of 1.xif can briefly be the opener if. */
+        sole_probed_id(Right, z)
+      | (Some(Tile(lt)), Some(Tile(rt)))
+          when Tile.arity(lt) == 1 && !Zipper.has_manual(z, rt.id) =>
+        /* As in read_on, the joined run starts at the left token. A probe
+           on the right takes precedence over an unmarked prefix. */
+        Some(lt.id)
       | (Some(Tile(_)), Some(Tile(_))) => None
       | (
           None | Some(Grout(_) | Secondary(_) | Projector(_)),
@@ -558,10 +582,14 @@ let merge_or_noop = (z: t, ~root): t =>
       };
     /* We remove the left manually, and then replace the right */
     let z = Zipper.delete(Left, z) |> Option.value_exn;
-    let z =
-      replace_shard(~id?, Right, Token.append(l, r), z, ~root)
-      |> Option.value_exn;
-    Caret.set(Inner(Token.length(l) - 1), z);
+    let joined = Token.append(l, r);
+    let z = replace_shard(~id?, Right, joined, z, ~root) |> Option.value_exn;
+    /* A flag or a Hangul syllable may finish in the right piece.
+       The first boundary after the seam can be the end of the token. */
+    let pos = Token.length(l);
+    pos < Token.length(joined)
+      ? Caret.set(Inner(pos - 1), z)
+      : Zipper.move(Right, z) |> Option.value_exn;
   | None => z
   };
 

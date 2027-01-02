@@ -208,9 +208,65 @@ let undo_space =
     },
   );
 
+let empty_cut =
+  test_case(
+    "an empty word or line cut at a quote leaves both history stacks alone",
+    `Quick,
+    () => {
+      let verify = (actions, deletion) => {
+        let m = List.fold_left(actions, ~init=mk_model(), ~f=apply);
+        let cut = edit(Destruct(deletion));
+        /* As in CrashHandling, declining the key keeps the current page. */
+        let after =
+          try(apply(m, cut)) {
+          | Haz3lcore.Action.Failure.Exception(Cant_destruct) => m
+          };
+
+        check(bool, "pending redo", true, redo_len(m) > 0);
+        check(
+          bool,
+          "same undo entries",
+          true,
+          phys_equal(m.undo_stack, after.undo_stack),
+        );
+        check(
+          bool,
+          "same redo entries",
+          true,
+          phys_equal(m.redo_stack, after.redo_stack),
+        );
+        check(string, "unchanged", text_of(m), text_of(after));
+        check(
+          string,
+          "redo",
+          text_of(apply(m, redo)),
+          text_of(apply(after, redo)),
+        );
+      };
+      List.iter(
+        ["\"", "#", "`"],
+        ~f=q => {
+          let empty = [insert(q), insert("a"), undo];
+          verify(empty, Local(Left, ByToken));
+          verify(empty, Local(Right, ByToken));
+          verify(empty, Line(Right));
+          verify(
+            [insert(q), insert("a"), backspace, undo],
+            Local(Right, ByToken),
+          );
+          verify(
+            [insert(q), insert("a"), back, insert("b"), undo],
+            Local(Left, ByToken),
+          );
+        },
+      );
+    },
+  );
+
 let tests = (
   "Undo",
   [
+    empty_cut,
     hole_identity,
     undone_deletion,
     undo_space,

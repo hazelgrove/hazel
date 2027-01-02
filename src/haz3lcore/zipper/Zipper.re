@@ -573,7 +573,7 @@ let monotile_id = (piece: option(Piece.t)) =>
  * portions, setting caret appropriately. Must be called explicitly
  * by top-level actions (Destruct, Insert) — NOT from internal helpers
  * like replace_shard which set Inner caret for other purposes. */
-let normalize_selection = (z: t, ~replacement, ~root) =>
+let normalize_selection = (~prefix_id=?, z: t, ~replacement, ~root) =>
   if (!has_char_selection(z)) {
     (z, None);
   } else {
@@ -642,9 +642,15 @@ let normalize_selection = (z: t, ~replacement, ~root) =>
     let right_str = Option.value(right_remainder, ~default="");
     let is_single_piece = List.length(content) == 1;
     /* Within one token the same term survives. A cut across terms can
-       carry the probe away with the copied fragment. */
+       carry the probe away with the copied fragment, unless a caller
+       synthesizes the deletion (e.g. delete to line end) and supplies
+       ~prefix_id for the surviving prefix. */
     let mk_remainder_piece = tok => {
-      let old = is_single_piece ? monotile_id(List.hd(content)) : None;
+      let old =
+        Option.first_some(
+          prefix_id,
+          is_single_piece ? monotile_id(List.hd(content)) : None,
+        );
       let id = Option.value_or_thunk(old, ~default=Id.mk);
       typed_piece(~id, tok, z, ~root);
     };
@@ -727,8 +733,8 @@ let normalize_selection = (z: t, ~replacement, ~root) =>
     (z, parts);
   };
 
-let normalize_char_selection = (z, ~root) =>
-  fst(normalize_selection(z, ~replacement="", ~root));
+let normalize_char_selection = (~prefix_id=?, z, ~root) =>
+  fst(normalize_selection(~prefix_id?, z, ~replacement="", ~root));
 
 /* For a partial literal replacement the two sides must be read with the
    incoming text between them. Other selections leave an ordinary caret. */
@@ -964,18 +970,13 @@ let do_until =
   result^;
 };
 
-let do_to_extreme = (action: t => option(t), z: t): t =>
-  do_until(
-    action,
-    (neighbors: neighbors) =>
-      switch (neighbors) {
-      | (None, _) => true
-      | (_, None) => true
-      | _ => false
-      },
-    z,
-  )
-  |> Option.value(~default=z);
+/* Only the step knows which end we want. A missing neighbor on the
+   other side (or before an Inner caret's token) doesn't stop it. */
+let rec do_to_extreme = (step: t => option(t), z: t): t =>
+  switch (step(z)) {
+  | None => z
+  | Some(next) => do_to_extreme(step, next)
+  };
 
 let linebreak_on = (d: Direction.t, neighbors: neighbors): bool =>
   switch (neighbors) {
@@ -1227,6 +1228,16 @@ let caret_token = (z: t): option(Token.t) =>
   switch (Selection.focus_piece(z.selection)) {
   | Some(p) => Piece.token_of(p)
   | None => neighbor_token(Right, z)
+  };
+
+/* Word motion and range extension stop at the same inner offset.
+   At the delimiter itself both fall back to a structural token step. */
+let word_target = (d, z: t) =>
+  switch (z.caret, caret_token(z)) {
+  | (Inner(i), Some(t)) when Token.is_string_or_comment(t) =>
+    let target = Token.quoted_word_target(d, t, i + 1) - 1;
+    target == i ? None : Some(target);
+  | (Inner(_) | Outer, _) => None
   };
 
 /* Caret (and any selection) within one string or quoted label, where an

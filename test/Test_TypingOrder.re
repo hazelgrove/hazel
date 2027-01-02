@@ -2022,6 +2022,7 @@ let must_preserve_probes = (before: Zipper.t, a: Action.t) =>
   | Cut
   | Project(_)
   | Destruct(_)
+  | Transpose
   | Put_down
   | ApplyCompletion(_)
   | Introduce

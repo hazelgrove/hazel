@@ -16,6 +16,8 @@ let suites =
       Test_Undo.tests,
       Test_UndoDuringRun.tests,
       Test_LateResults.tests,
+      Test_WordDeletion.tests,
+      Test_Keyboard.tests,
       Test_EditSequence.tests,
       Test_HistoryLaw.tests,
       Test_TextField.tests,

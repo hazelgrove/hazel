@@ -41,6 +41,10 @@ let label_quote: string => string;
 let closing_stringlit_or_comment: (string, t) => bool;
 let is_string_or_comment: string => bool;
 let is_string_or_comment_delim: string => bool;
+/* An interior grapheme offset in the original token. */
+let quoted_word_target: (Util.Direction.t, t, int) => int;
+/* The two sides remaining after a word cut, including delimiter bytes. */
+let cut_quoted_word: (Util.Direction.t, t, int) => (string, string);
 /* Number of leading ASCII spaces in one line of a token's text. */
 let leading_spaces: t => int;
 /* Re-indent the continuation rows (every line after the first) of a
@@ -107,6 +111,7 @@ let is_empty_tuple: string => bool;
 let mod_lbl: list(string);
 let empty_module: string;
 let is_empty_module: string => bool;
+let is_empty_pair: string => bool;
 let is_opening_bracket: t => bool;
 let is_closing_bracket: t => bool;
 let label_of_opening_bracket: t => option(list(t));
