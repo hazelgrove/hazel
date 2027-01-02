@@ -51,6 +51,22 @@ module Local = {
             ),
           )
         }
+      | InfoMod({ user_term: item, _ }) =>
+        let part =
+          switch (inner_term) {
+          | Pat => Mod.pat(item)
+          | Def => Mod.def(item)
+          | Body => None
+          };
+        switch (part) {
+        | Some(part) => Any.rep_id(part)
+        | None =>
+          raise(
+            Failure(
+              "Module members end at their `;` and have no body; a bare expression or hole item has no pattern",
+            ),
+          )
+        };
       | _ =>
         raise(
           Failure(
@@ -60,14 +76,21 @@ module Local = {
       };
     };
 
-    /* Module members are nodes whose info is the statics expansion's
-       Let/TyAlias wrapper, reclassified to a Mod cls. Their pat/def ids are
-       real syntax; their "body" is the expansion continuation (the REST of
-       the members), which must never be an edit target. */
+    /* Module members are nodes of their own. Their pat/def ids are real
+       syntax; they end at their `;` and have no body to edit. */
     let is_module_member = (node: node): bool =>
       switch (node.info) {
-      | InfoExp({ cls: Mod(_), _ }) => true
-      | _ => false
+      | InfoMod(_) => true
+      | InfoDrv(_)
+      | InfoExp(_)
+      | InfoPat(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoSig(_)
+      | InfoHyp(_)
+      | InfoMPat(_)
+      | InfoLabel(_)
+      | Secondary(_) => false
       };
 
     let member_body_error = (what: string) =>
@@ -600,14 +623,18 @@ module Local = {
     let reserved_words: list(Token.t) =
       List.filter(~f=Token.is_var, Form.delims);
 
-    /* Whether a binder is still due after [token]. Punctuation binds nothing,
-       so `let (eval` and `let =eval` leave it due. Use the same operand
-       class as typing, including Unicode names and the hole alias `…`. */
+    /* Whether a binder is still due after [token]. Leading brackets and
+       other non-terminating punctuation bind nothing, so `let (eval` and
+       `let {eval` leave it due; `=`, `->` and whole operands (`()`, `[]`,
+       `{}`, names, literals) end the binder position. */
     let binder_follows = (binder, token) =>
       token == "let"
+      || token == "module"
       || token == "fun"
       || token == "type"
       || binder
+      && token != "="
+      && token != "->"
       && !Token.is_potential_operand(token)
       /* A closed pattern can contain only an implicit hole, as in `( )`. */
       && !Token.is_closing_bracket(token)
@@ -620,19 +647,75 @@ module Local = {
     let reserved = token =>
       List.mem(reserved_words, token, ~equal=String.equal);
 
-    /* For diagnostics without a segment, use the lexer's tokens. Comments
-       are gaps. */
+    /* Bound the input to Parser.recover as well as the work it
+       does. The 1,000-line function can exceed 25,000 bytes. */
+    let max_chunk_chars = 30000;
+    /* Even the diagnostic must be cheap on a rejected paste. The typing
+       tokenizer tries each longer prefix of a run. On oversized input only
+       consider complete runs in the first KiB, so cutting evalStep after
+       eval cannot turn it into a reserved name. */
+    let note_bytes = 1024;
+
+    /* Split [code] into Hazel tokens for diagnostics without requiring Menhir
+       to accept every token (so an unrelated unknown operator like `===` never
+       hides a reserved-binder note). Comments `#...#` are gaps; `"..."` and
+       `` `...` `` stay single tokens; other runs use Form.tokens_of_run. */
+    let tokens_of_code = (code: string): list(Token.t) => {
+      let oversized = String.length(code) > max_chunk_chars;
+      let n = oversized ? note_bytes : String.length(code);
+      let is_ws = c => c == ' ' || c == '\t' || c == '\n' || c == '\r';
+      let is_delim = c => c == '#' || c == '"' || c == '`';
+      let flush_run = (start, stop, acc) =>
+        stop > start
+          ? List.rev_append(
+              Form.tokens_of_run(
+                String.sub(code, ~pos=start, ~len=stop - start),
+              ),
+              acc,
+            )
+          : acc;
+      let rec scan_delim = (delim, i) =>
+        if (i >= n) {
+          n;
+        } else if (Char.equal(code.[i], delim)) {
+          i + 1;
+        } else {
+          scan_delim(delim, i + 1);
+        };
+      let rec go = (i, run_start, acc) =>
+        if (i >= n) {
+          List.rev(oversized ? acc : flush_run(run_start, n, acc));
+        } else {
+          let c = code.[i];
+          if (is_ws(c)) {
+            go(i + 1, i + 1, flush_run(run_start, i, acc));
+          } else if (is_delim(c)) {
+            let acc = flush_run(run_start, i, acc);
+            let next = scan_delim(c, i + 1);
+            let acc =
+              Char.equal(c, '#') || oversized && next == n
+                ? acc : [String.sub(code, ~pos=i, ~len=next - i), ...acc];
+            go(next, next, acc);
+          } else {
+            go(i + 1, run_start, acc);
+          };
+        };
+      go(0, 0, []);
+    };
+
+    /* For diagnostics without a segment, scan Hazel's tokens directly so
+       unrecognized tokens elsewhere in the edit do not drop the note. */
     let find_reserved_binder = (code: string): option(string) => {
-      let* lexed = FastParse.lex_with_gaps(code);
-      let rec scan = (binder, tokens: list(FastParse.tok)) =>
+      let rec scan = (binder, tokens: list(Token.t)) =>
         switch (tokens) {
         | [] => None
-        | [{ text, _ }, ...rest] =>
+        | [text, ...rest] =>
           binder && reserved(text)
             ? Some(text) : scan(binder_follows(binder, text), rest)
         };
-      switch (lexed.toks) {
-      | [{ text, _ }] when reserved(text) => Some(text)
+      switch (tokens_of_code(code)) {
+      | [text] when String.length(code) <= max_chunk_chars && reserved(text) =>
+        Some(text)
       | tokens => scan(false, tokens)
       };
     };
@@ -654,9 +737,6 @@ module Local = {
        re-indents structurally on render), then parse to a segment and
        paste it. Safe: Hazel strings and comments are single-line, so
        no token can span a linebreak. */
-    /* Bound the input to Parser.recover as well as the work it
-       does. The 1,000-line function can exceed 25,000 bytes. */
-    let max_chunk_chars = 30000;
     /* When the batch parser rejected the chunk, its position-bearing
        message is far more useful than term-level static-error soup;
        attach it to rejections. */
@@ -762,8 +842,8 @@ module Local = {
       let rec scan = (binder, pieces: Segment.t) =>
         switch (pieces) {
         | [] => None
-        | [Secondary(_) | Grout(_), ...rest] => scan(binder, rest)
-        | [Projector(_), ...rest] => scan(false, rest)
+        | [Secondary(_), ...rest] => scan(binder, rest)
+        | [Grout(_) | Projector(_), ...rest] => scan(false, rest)
         | [Tile(t), ...rest] =>
           switch (t.shards) {
           | [index] =>
@@ -925,6 +1005,7 @@ module Local = {
             ++ " bytes, limit "
             ++ string_of_int(max_chunk_chars)
             ++ "). Recovering chunks this size can stall the editor."
+            ++ reserved_word_note(code)
             ++ parse_hint()
             ++ " Fix the syntax if the code was meant to be complete, or split the edit: insert a skeleton whose complex parts are holes (?), then fill each part with its own update_definition call — nested paths (\"f/helper\") and module member paths (\"M/view\") address the parts directly.",
           ),
@@ -1295,8 +1376,11 @@ module Local = {
               |> OptUtil.get_or_fail(
                    "Failed trying to rename all occurences of the pattern. Could not find the new pattern in the statics map.",
                  );
-            let old_names = GeneralTreeUtils.get_var_names_from_pat(old_pat);
-            let new_names = GeneralTreeUtils.get_var_names_from_pat(new_pat);
+            let old_bindings = GeneralTreeUtils.pattern_bindings(old_pat);
+            let names = List.map(~f=(b: Binding.t) => b.name);
+            let old_names = names(old_bindings);
+            let new_names =
+              names(GeneralTreeUtils.pattern_bindings(new_pat));
             /* Old pattern binding no names (hole/wild) has no use sites to
                rewrite; any other bound-name count change makes old→new use
                site mapping ambiguous, so reject rather than silently leaving
@@ -1346,22 +1430,13 @@ module Local = {
                   ),
                 )
               | None =>
-                /* Hybrid refs: pre-edit [[co_ctx]] for the filter, post-edit
-                   term + [[new_info_map]] for the body, so renames see stale
-                   spellings but paths stay consistent after follow-up edits
-                   (see [[GeneralTreeUtils.get_refs_to_after_pattern_edit]]). */
                 let final_z =
                   List.is_empty(old_names)
                     ? new_z
                     : GeneralTreeUtils.update_use_sites_of_pat(
                         ~z=new_z,
-                        ~co_ctx=
-                          GeneralTreeUtils.get_refs_to_after_pattern_edit(
-                            ~pre_edit_let_info=initial_node.info,
-                            ~post_edit_let_info=new_node.info,
-                            new_info_map,
-                          ),
-                        ~old_names,
+                        ~info_map=initial_info_map,
+                        ~old_bindings,
                         ~new_names,
                       );
                 /* Belt-and-suspenders: re-validate after the use-site rewrite;

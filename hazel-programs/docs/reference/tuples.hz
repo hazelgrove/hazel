@@ -77,9 +77,9 @@ let people : [(name=String, age=Int)] = [
 ^^probe(people.name);
 # --- Type-level operators for projection and extension --- #
 
-# Type-level projection mirrors expression-level projection #
-let name_only : Person.favorite_color = "Red" in
-let age_only : Person.age = 30 in
+# Use two dots to select a type from Person, and one to select a value from alice #
+let name_only : Person..favorite_color = "Red" in
+let age_only : Person..age = 30 in
 
 # Type-level extension mirrors expression-level extension #
 type Base = (a=Int, b=Int, Int) in
@@ -99,7 +99,7 @@ in
 let entries : [(label=String, value=Int)] = [("strength", 10), ("agility", 8), ("intelligence", 7)] in
 let reconstructed = from_lvs(entries) in
 ^^probe(reconstructed);
-# Edge case: duplicate labels in from_lvs (projection is stuck) #
+# Edge case: no tuple has a label twice, so this from_lvs is stuck #
 ^^fold((
   let entries_with_dupes : [(label=String, value=Int)] = [("x", 1), ("x", 2)] in
   let ^^probe(duplicate_entries) = from_lvs(entries_with_dupes) in

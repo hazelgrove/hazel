@@ -575,23 +575,18 @@ let add_shared =
   place(0);
 };
 
-let integrate_share =
-    (~settings: Language.CoreSettings.t, model: Model.t): Model.t =>
-  switch (JsUtil.QueryParams.get_param("share")) {
-  | None => model
-  | Some(data) =>
-    let name =
-      JsUtil.QueryParams.get_param("name")
-      |> Option.value(~default="Unknown Share");
-    switch (StringUtil.decompress(data)) {
-    | text => add_shared(~settings, ~name, ~text, model)
-    /* Exceptions are an open type, and whichever one decoding raises, the
-       link has no text to open. */
-    | exception _ =>
-      prerr_endline("Ignoring share link with invalid URL encoding.");
-      model;
-    };
-  };
+let read_share = () =>
+  Option.bind(JsUtil.QueryParams.get_param("share"), ~f=data
+    /* A link cut short in the middle of an escape cannot be decoded. */
+    =>
+      Option.try_with(() => StringUtil.decompress(data))
+      |> Option.map(~f=text => {
+           let name =
+             JsUtil.QueryParams.get_param("name")
+             |> Option.value(~default="Unknown Share");
+           (name, text);
+         })
+    );
 
 module Update = {
   open Updated;
@@ -931,6 +926,7 @@ module Update = {
       };
 
     | ResetCurrent =>
+      WorkerClient.cancel();
       let scratchpad = List.nth_exn(model.scratchpads, model.current);
       switch (scratchpad.kind) {
       | Code({ agent, _ }) =>
@@ -1005,6 +1001,7 @@ module Update = {
           | saved =>
             let new_data =
               CellEditor.Model.unpersist(~settings=settings.core, saved);
+            WorkerClient.cancel();
 
             let scratchpads =
               ListUtil.put_nth(
@@ -1058,33 +1055,24 @@ module Update = {
           ~is_edited, ~schedule_refresh=() =>
           schedule_action(RefreshStatics)
         );
-      let worker_request = ref([]);
-      let queue_worker =
-        Some(
-          (req_value: WorkerServer.Request.value) => {
-            worker_request := worker_request^ @ [("", req_value)]
-          },
-        );
+      let requests = EvalRequest.mk();
       let new_ed =
         CellEditor.Update.calculate(
           ~settings,
           ~autoprobe_mode,
           ~is_edited,
           ~statics_mode,
-          ~queue_worker,
+          ~queue_worker=Some(EvalRequest.queue(requests, "")),
           ~stitch=Fn.id,
           editor,
         );
       let dispatch = (_key, action) =>
         schedule_action(CellAction(ResultAction(action)));
-      EvalRequest.request(
-        worker_request^,
+      EvalRequest.send(
+        requests,
         ~pos_of_key=Fn.id,
+        ~asked=_ => new_ed.result.asked,
         ~dispatch,
-        ~on_timeout=
-          List.iter(~f=((key, _)) =>
-            dispatch(key, UpdateResult(ResultFail(Timeout)))
-          ),
       );
       let new_sp =
         ListUtil.put_nth(

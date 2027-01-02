@@ -76,7 +76,7 @@ let tests = (
         ),
         (
           "1",
-          "let m : { let id : a -> a } = { let id = fun x -> x } in let n : (id = poly b -> b -> b) = m in n.id@<Int>(1)",
+          "let m : { let id : a -> a } = { let id = fun x -> x } in let n : { let id : b -> b } = m in n.id@<Int>(1)",
         ),
       ])
     ),
@@ -177,6 +177,36 @@ let tests = (
         (
           "1",
           "type S(t) = { let mk : t -> a -> t } in module M : S(Int) = { let mk = fun x -> fun y -> x } in M.mk@<Bool>(1)(true)",
+        ),
+      ])
+    ),
+    test_case(
+      "a module function binds the types of its arguments throughout its result",
+      `Quick,
+      () =>
+      have_values([
+        (
+          "[1, 3]",
+          {|type Order(a) = { let le : (a, a) -> Bool } in
+module IntOrder : Order(Int) = { let le(x, y) = x <= y } in
+module Sorted(O : Order(a)) : { type T; let pair : (a, a) -> T; let items : T -> [a] } = {
+  type T = [a];
+  let pair(x, y) = if O.le(x, y) then [x, y] else [y, x];
+  let items(t : T) = t
+} in
+let t : Sorted@<Int>(IntOrder).T = Sorted@<Int>(IntOrder).pair(3, 1) in
+Sorted@<Int>(IntOrder).items(t)|},
+        ),
+        (
+          {|("tea", 5)|},
+          {|type Key(k) = { let key : k } in
+type Sum(v) = { let add : (v, v) -> v } in
+module Name = { let key = "tea" } in
+module Price = { let add(x, y) = x + y } in
+module Table(K : Key(k), V : Sum(v)) = {
+  let row(x : v, y : v) : (k, v) = (K.key, V.add(x, y))
+} in
+Table@<String, Int>(Name, Price).row(2, 3)|},
         ),
       ])
     ),
@@ -471,25 +501,24 @@ len@<Bool>(Cons(true, Cons(false, Nil)))|},
       },
     ),
     test_case(
-      "a module literal with another label is an error, as the tuple is",
+      "a module literal with another label is not put into a module of the label",
       `Quick,
       () =>
       List.iter(
         [
-          "module M : { let sub : { let id : a -> a } } = { let id = fun x -> x } in M.sub.id@<Int>(1)",
-          "module M : { let sub : { let x : Int } } = { let x = 1 } in M.sub.x",
+          "module M : { let sub : { let id : a -> a } } = { let id = fun x -> x } in 1",
+          "module M : { let sub : { let x : Int } } = { let x = 1 } in 1",
           "let m : (sub = (id = poly a -> a -> a)) = (id = fun x -> x) in 1",
         ],
         ~f=src =>
         check(
           bool,
-          src,
+          src ++ " has an error",
           false,
-          List.is_empty(
-            Haz3lcore.ErrorPrint.all(
-              fst(StandaloneProgram.statics_and_elab(parse_exp(src))),
-            ),
-          ),
+          Haz3lcore.ErrorPrint.all(
+            fst(StandaloneProgram.statics_and_elab(parse_exp(src))),
+          )
+          |> List.is_empty,
         )
       )
     ),

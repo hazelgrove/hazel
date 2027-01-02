@@ -167,8 +167,31 @@ let edit_law = (~quick, ~count, ~require_comparison, programs, name) => {
   );
 };
 
-/* Where the program has another term at an id than what the user wrote there:
-   the tuple that closes a module, and a fixpoint. */
+let test_edits_around_signatures = () =>
+  List.iter(
+    [
+      "let x = 1 in type T = { ? } in fun (a:T) -> a",
+      "{ let x = 1; let f = fun (a:{ 0 @@ 2 }) -> a }",
+      "{ let x = 1; type T = { ? }; let x = 5; let f = fun (a:T) -> a }",
+      "module A = { let v = 1 } in module B = A in { let y = 0; type T = { ? } }",
+    ],
+    ~f=src => {
+      let exp = Test_Evaluator_Prelude.parse_exp(src);
+      let edited =
+        Test_Evaluator_Incremental.replace_int_lit(~from=1, ~to_=7, exp);
+      let probes: Test_Evaluator_Prelude.probes = {
+        all: true,
+        own: [],
+      };
+      check_runs(
+        ~require_comparison=true,
+        ~may_diverge=false,
+        [(probes, exp), (probes, edited)],
+      );
+    },
+  );
+
+/* An edit under a module and a fixpoint, with and without probes. */
 let test_other_term_at_id = () =>
   List.iter(
     [
@@ -284,11 +307,23 @@ let test_module_probe_captures = () => {
   );
 };
 
-/* The third law adds module types to these programs. */
-let programs: Programs.options = {
-  ...Programs.running,
-  module_types: false,
-};
+/* Exercise each edit both with aliases declared here (`Qa`) and with
+   paths to type members (`lib.a`). An edit that writes out the type can
+   change which modules the program depends on. */
+let edit_programs = (~module_types, ~shadows, name) =>
+  edit_law(
+    ~quick=1,
+    ~count=400,
+    ~require_comparison=true,
+    Programs.arb({
+      ...Programs.running,
+      size: QuickAndSlow.is_quick_run ? 2 : Programs.running.size,
+      module_types,
+      shadows,
+      stuck: shadows,
+    }),
+    name,
+  );
 
 /* `exp` with the types that `other` has, a program that is the same otherwise */
 let with_types_of = (other: Exp.t, exp: Exp.t): Exp.t => {
@@ -308,8 +343,10 @@ let test_probed_module_is_labeled = () => {
     all: true,
     own: [],
   };
-  let exp = Test_Evaluator_Prelude.parse_exp("{ let a = 7 } : (a=Int)");
-  let other = Test_Evaluator_Prelude.parse_exp("{ let a = 7 } : (b=(a=Int))");
+  let exp =
+    Test_Evaluator_Prelude.parse_exp("{ let a = 7 } : { let a : Int }");
+  let other =
+    Test_Evaluator_Prelude.parse_exp("{ let a = 7 } : (b={ let a : Int })");
   check_runs(
     ~require_comparison=true,
     ~may_diverge=false,
@@ -317,10 +354,9 @@ let test_probed_module_is_labeled = () => {
   );
 };
 
-/* The body of a `let` is evaluated directly under a closure, which gives a
-   function there its values, so it gets none of its own. The sample at the
-   function has the closure all the same (`omitted_closure` in the evaluator), or
-   it would not say what `x` is. The edit puts the function there. */
+/* The body of a `let` evaluates under its environment (`SetEnv`), and a
+   function there gets its own closure so its sample knows what `x` is. The edit
+   puts the function under a second `let`. */
 let test_sampled_function_has_closure = () => {
   let probes: Test_Evaluator_Prelude.probes = {
     all: true,
@@ -500,42 +536,21 @@ let test_labeled_test = () => {
 
 let tests = (
   "Evaluator.IncrTypes",
-  edit_law(
-    ~quick=1,
-    ~count=400,
-    ~require_comparison=true,
-    Programs.arb(
-      QuickAndSlow.is_quick_run
-        ? {
-          ...programs,
-          size: 2,
-        }
-        : programs,
-    ),
-    "programs that run",
-  )
-  @ edit_law(
-      ~quick=1,
-      ~count=400,
-      ~require_comparison=true,
-      Programs.arb({
-        ...programs,
-        shadows: true,
-        stuck: true,
-      }),
+  edit_programs(~module_types=false, ~shadows=false, "programs that run")
+  @ edit_programs(
+      ~module_types=false,
+      ~shadows=true,
       "with shadowing and stuck parts",
     )
-  /* An ascription of a module's type reads the module, and one that is written
-     out no longer does. */
-  @ edit_law(
-      ~quick=1,
-      ~count=400,
-      ~require_comparison=true,
-      Programs.arb({
-        ...programs,
-        module_types: true,
-      }),
+  @ edit_programs(
+      ~module_types=true,
+      ~shadows=false,
       "with types of modules",
+    )
+  @ edit_programs(
+      ~module_types=true,
+      ~shadows=true,
+      "with types of modules, shadowing and stuck parts",
     )
   /* Mostly ill typed, with all forms */
   @ edit_law(
@@ -546,6 +561,11 @@ let tests = (
       "any expressions",
     )
   @ [
+    Alcotest.test_case(
+      "An edit to a value beside a signature hole",
+      `Quick,
+      test_edits_around_signatures,
+    ),
     Alcotest.test_case(
       "Editing the pattern can change which arm matches",
       `Quick,

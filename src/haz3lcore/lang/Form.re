@@ -84,8 +84,7 @@ let mk_post_c = (exp, prec, sort: Sort.t, child_sorts: list(Sort.t)) =>
 let mk_parens = (sort: Sort.t) => mk_op_c(LT, sort, [sort]);
 
 /* The definition rows of each family: every mold the family's label
- * takes, one row per out sort (exception: Dot's duplicate Typ row,
- * see below). All rows of a family share its outer-nib shape-role,
+ * takes, one row per out sort. All rows of a family share its outer-nib shape-role,
  * and (out sort -> mold) is a function on them (machine-checked in
  * test/Test_FormId.re). Rows at distinct out sorts never compete when
  * the requested sort matches a row, and competition between families
@@ -167,13 +166,11 @@ let rows_of: family => list(row) =
     ]
   | Dot => [
       mk_infix(Exp, ~r=Label, P.dot),
-      mk_infix(Typ, ~r=Label, P.type_dot),
-      /* deliberately duplicated Typ row: `.` is offered twice as a
-       * remold candidate at Typ (two historically distinct forms
-       * whose molds coincide) */
+      mk_infix(Pat, ~l=Exp, ~r=Label, P.dot),
       mk_infix(Typ, ~r=Label, P.type_dot),
       mk_infix(Drv(Exp), P.dot),
     ]
+  | DoubleDot => [mk_infix(Typ, ~r=Label, P.type_dot)]
   | TupleExtension => [mk_infix(Exp, P.plus), mk_infix(Typ, P.ap)]
   | Not => [mk_prefix(Exp, P.not_), mk_pre_c(L, P.neg, Drv(Exp), [])]
   | SumSingle => [mk_prefix(Typ, P.or_)]
@@ -211,18 +208,25 @@ let rows_of: family => list(row) =
   | ApEmpty => [
       mk_post_c(LT, P.ap, Exp, []),
       mk_post_c(LT, P.ap, Pat, []),
+      mk_post_c(LT, P.ap, MPat, []),
       mk_post_c(LT, P.ap, Drv(Exp), []),
     ]
   | Ap => [
       mk_post_c(LT, P.ap, Exp, [Exp]),
       mk_post_c(LT, P.ap, Pat, [Pat]),
+      mk_post_c(LT, P.ap, MPat, [Pat]),
       mk_post_c(LT, P.type_sum_ap, Typ, [Typ]),
       /* parameterized alias head: `type T(a, b) = …` */
       mk_post_c(LT, P.ap, TPat, [TPat]),
       mk_post_c(LT, P.ap, Drv(Exp), [Drv(Exp)]),
       mk_post_c(LT, P.ap, Drv(Pat), [Drv(Pat)]),
     ]
-  | ApExpTyp => [mk_post_c(L, P.ap, Exp, [Typ])]
+  | ApExpTyp => [
+      mk_post_c(L, P.ap, Exp, [Typ]),
+      mk_post_c(L, P.type_sum_ap, Typ, [Typ]),
+      mk_post_c(L, P.ap, Pat, [TPat]),
+      mk_post_c(L, P.ap, MPat, [TPat]),
+    ]
   | Case => [mk_op_c(L, Exp, [Rul]), mk_op_c(L, Drv(Exp), [Drv(Exp)])]
   | Test => [mk_op_c(L, Exp, [Exp])]
   | HintedTest => [mk_op_c(L, Exp, [Exp, Exp])]
@@ -315,6 +319,7 @@ let rows_of: family => list(row) =
   | ModuleExp => [mk_pre_c'(L, P.let_, Exp, [MPat, Exp], Exp)]
   | ModuleMod => [mk_pre_c'(L, P.let_, Mod, [MPat], Exp)]
   | SigLet => [mk_pre_c'(L, P.let_, Sig, [], Pat)]
+  | SigTypeAbstract => [mk_pre_c'(L, P.let_, Sig, [], TPat)]
   | SigModule => [mk_pre_c'(L, P.let_, Sig, [], MPat)];
 
 /* Join a family's rows with its label (FormId.label_of_family, the
@@ -563,6 +568,12 @@ let infix_delimiter_prefix_molds: list(Mold.t) = [
   Mold.mk_bin(Precedence.concave_grout, Drv(Typ), []),
   Mold.mk_bin(Precedence.concave_grout, Drv(TPat), []),
 ];
+let concave_hole_molds =
+  infix_delimiter_prefix_molds
+  @ [
+    Mold.mk_bin(Precedence.concave_grout, Mod, []),
+    Mold.mk_bin(Precedence.concave_grout, Sig, []),
+  ];
 let is_infix_delimiter_prefix_mold = (m: Mold.t): bool =>
   List.mem(infix_delimiter_prefix_molds, m, ~equal=Mold.equal);
 
@@ -613,6 +624,8 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
         op(Drv(Typ)),
         op(Label),
         op(MPat),
+        op(Mod),
+        op(Sig),
         op(Hyp),
       ],
     )
@@ -626,6 +639,8 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
         op(Drv(Typ)),
         op(Label),
         op(MPat),
+        op(Mod),
+        op(Sig),
         op(Hyp),
       ],
     )
@@ -635,10 +650,7 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
      grout it stands for. Those are the delimiter-prefix backup molds;
      Piece.is_infix_delimiter_op_prefix also checks the token, so a
      `⧖` tile is not mistaken for a pending delimiter. */
-  | ConcaveHoleMarker => (
-      Token.is_concave_hole_marker,
-      infix_delimiter_prefix_molds,
-    )
+  | ConcaveHoleMarker => (Token.is_concave_hole_marker, concave_hole_molds)
   | LLMHole => (
       Token.is_llm_hole,
       [op(Exp), op(Pat), op(Typ), op(TPat), op(Label), op(MPat)],
@@ -1220,9 +1232,8 @@ let classify_label = (sort: Sort.t, label: FormLabel.t): (t, Sort.t) => {
  * segment (Segment.parenthesize). classify_label can't be used for
  * this: parenthesization must always produce the Parens form, and at
  * Drv(Exp)/Drv(Pat) classify_label finds the Ap form first (see
- * same_label_rank). Sorts with no registered paren row (Rul, Mod,
- * Sig, MPat, Any, remaining Drv) do fall back to classify_label:
- * (Parens, Any) with the op fallback mold. */
+ * same_label_rank). At a sort with no grouping form the same
+ * fallback applies even if the sort has an application form. */
 let parens_form = (sort: Sort.t): (t, Sort.t) =>
   switch (sort) {
   | Exp
@@ -1233,7 +1244,7 @@ let parens_form = (sort: Sort.t): (t, Sort.t) =>
   | Drv(Exp)
   | Drv(Pat)
   | Drv(Typ) => (Compound(Parens), sort)
-  | _ => classify_label(sort, Token.tuple_lbl)
+  | _ => (Compound(Parens), Sort.Any)
   };
 
 let remold_candidates =

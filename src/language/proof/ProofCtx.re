@@ -35,7 +35,11 @@ let of_ctx = (~builtins: t, ~env: Environment.t(Exp.t), ctx: Ctx.t): t => {
       ~init=([], String.Set.empty, []),
       ~f=((rebound, shadowed, rules), entry) =>
       switch (entry) {
-      | Ctx.VarEntry({ name, _ }) => ([name, ...rebound], shadowed, rules)
+      | Ctx.VarEntry({ name, _ }) => (
+          [TyVar.written(name), ...rebound],
+          shadowed,
+          rules,
+        )
       | TheoremEntry({ name, _ }) when Set.mem(shadowed, name) => (
           rebound,
           shadowed,

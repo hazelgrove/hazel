@@ -244,8 +244,10 @@ let label_programs = [|
   "(a=1, b=2)",
   "e.a",
   "f(a=x).b",
+  "let f@<a>(v=x:a) = x in f",
+  "module M@<a>(X:S) = X.v in M",
   "a=1",
-  "let t : T.a = ? in t",
+  "let t : T..a = ? in t",
   "let (a=x, b=y) : (a=Int, b=T) = e in x",
   "case x | (a=y) => y | A => 1 end",
   "{ let a = 1; .b }",
@@ -889,6 +891,9 @@ module Written = {
         "A",
         "x.a",
         "x.`a b`",
+        "of_ctx L(x) end",
+        "of_alfa_exp R(1).snd end",
+        "of_alfa_pat L(x) end",
       |]
     };
 
@@ -1195,7 +1200,16 @@ let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
     ~f_typ=
       (continue, t) =>
         switch (continue(t)) {
-        | { term: Parens({ term: Unknown(Hole(EmptyHole)), _ }), _ } as t => t
+        /* In `typfun : (A) -> 1`, the parentheses make A a type
+           pattern inside the type's hole. Bare, it would be a type. */
+        | {
+            term:
+              Parens({
+                term: Unknown(Hole(EmptyHole | MultiHole([_]))),
+                _,
+              }),
+            _,
+          } as t => t
         | { term: Parens(inner), _ } as t when groups(Typ.rep_id(t)) => inner
         | t => t
         },
@@ -1203,17 +1217,42 @@ let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
   );
 };
 
-/* An entry of a sum with a space before its argument, `A (Int)`. The term does
-   not say that the space was there, so an exact print lacks it. */
+/* An entry of a sum with a space before its argument, `A (Int)`.
+   MakeTerm.parse_sum_term collapses `TypParamAp(Var(A), Int)` into
+   `Variant(A, ann, Some(Int))`, which has no slot for secondary between the
+   constructor name and its `(`. Outside a sum (`F (Int)`), `TypParamAp` keeps
+   that secondary and must still round-trip exactly. */
 let rec has_spaced_entry = (seg: Segment.t): bool => {
+  let is_sum_plus = (p: Piece.t) =>
+    switch (p) {
+    | Tile({ form: Compound(Plus | SumSingle), sort: Typ, _ }) => true
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
+    };
+  let is_name_tile = (p: Piece.t) =>
+    switch (p) {
+    | Tile({ children: [], shards: [0], _ } as t) =>
+      let tok = Tile.token(t, 0);
+      Token.is_ctr(tok) || Token.is_var(tok);
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
+    };
   let rec has_spaced_argument = (seg: Segment.t) =>
     switch (seg) {
-    | [Secondary(_), Tile({ form: Compound(Ap), sort: Typ, _ }), ..._] =>
-      true
+    | [name, Secondary(_), ...rest] when is_name_tile(name) =>
+      switch (List.drop_while(rest, ~f=Piece.is_secondary)) {
+      | [Tile({ form: Compound(Ap), sort: Typ, _ }), ..._] => true
+      | _ => has_spaced_argument(rest)
+      }
     | [_, ...rest] => has_spaced_argument(rest)
     | [] => false
     };
-  has_spaced_argument(seg)
+  List.exists(seg, ~f=is_sum_plus)
+  && has_spaced_argument(seg)
   || List.exists(seg, ~f=(p: Piece.t) =>
        switch (p) {
        | Tile(t) => List.exists(t.children, ~f=has_spaced_entry)
@@ -1392,6 +1431,7 @@ let has_no_type_in_type = (e: Language.Exp.t): bool => {
         (continue, item) => {
           switch (item.term) {
           | MultiHole(_) => found := true
+          | SigHole(_)
           | SigLet(_)
           | SigType(_)
           | SigModule(_)
@@ -1433,6 +1473,7 @@ let broken_promise =
   let for_editing = (~inline, e) => {
     let print =
       ExpToSegment.exp_to_segment(
+        ~ctx=ExpToSegment.in_scope_everywhere,
         ~settings=ExpToSegment.Settings.editable(~inline),
       );
     let printed = print(e);
@@ -1503,6 +1544,7 @@ let keeps_promises = (~regrouped=?, seg: Segment.t): bool =>
 let broken_piece_promise = text => {
   let print =
     ExpToSegment.exp_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
       ~settings=ExpToSegment.Settings.editable(~inline=true),
     );
   let e = program_of(typed(text));
@@ -1530,6 +1572,25 @@ let nested_signs =
       None,
       broken_piece_promise("1 : (f !!! 1) -> Bool"),
     )
+  );
+
+let spaced_type_ap_not_excused =
+  Alcotest.test_case(
+    "spaced type application outside a sum is not excused and keeps its space",
+    `Quick,
+    () => {
+      let seg = typed("1 : F (Int)");
+      Alcotest.(check(bool))(
+        "not excused as spaced sum entry",
+        false,
+        has_spaced_entry(seg),
+      );
+      Alcotest.(check(option(string)))(
+        "passes all promises without excuses",
+        None,
+        broken_promise(~excusing=false, seg),
+      );
+    },
   );
 
 let printed_programs =
@@ -1635,6 +1696,17 @@ let needed_parentheses =
           )
         ),
     [
+      /* A name would bind where an expression stood. */
+      "{ module (M) = 1 }",
+      "module (M)(X) = 1 in M",
+      "1 : { module (M) }",
+      "1 : { module M : Int () }",
+      "{ module (A : Int) = 1 }",
+      /* A literal that would read as a term after the operator. */
+      "1 : !: (^lit)",
+      ": Bool === (\"s\")",
+      "{ type T = A === (1) }",
+      "x : A === (false)",
       /* A `;` would start another item. */
       "{ type t = (poly t -> a ; b) ; x }",
       "{ let x = 1 : (a -> poly t -> b ; c) ; x }",
@@ -1693,18 +1765,95 @@ let kept_promises =
       "let ( x = ( x.a , b",
       "let x = 1 x , 2",
       "test typfun ( t -> module M = ? in 2.5 end",
+      "typfun : ( ) ->",
+      "typfun : (A) -> 1",
+      /* Closing the first parenthesis can move the second out of a type.
+         The binder still has its own arrow, at any depth. */
+      "1 : ( A * ( + B( poly u -> () )",
+      "1 : ( A * ( + B( rec u -> () )",
+      "1 : ( A * ( + B( abs u -> () )",
+      "{ type t = ( SInt * ( + A( poly u -> () )",
+      "type : ( ) = in",
       "f @< rec (t -> poly t -> a >",
+      /* A blank line can move a rule outside the enclosing form. */
+      "if a case b | x",
+      "test if a case b | x",
+      "test if a case b\n| x",
+      "test if a case b\n\n| x",
+      "module M = if a case b | x",
+      "module M = if a case b\n\n| x",
+      "type T = + A((Int)",
+      "{ type T = + A((Int)",
+      "f @< Int ( + A( ( + A( ? ) + a )",
       /* A `+` would end the type. */
       ": u t(A+a)",
       ": u t(()+)",
       ": u poly -> (+ A + a) Int",
       "? ? : ? f @< Int",
+      /* An abstract member ends at the next item. A nested expression
+         inside the same braces still reads its own semicolons. */
+      "1:{type T;let x:T}",
+      "1:{type T;module N:S}",
+      "1:{x,(y;let z}",
+      "1:{x,(y;module N}",
+      "1:{x,(y;type T}",
+      /* Moving an item out of a signature can join its equals sign
+         to it. Both pieces keep their ids, even after a missing one. */
+      "use Int\n{ let x = 1",
+      "use Int\n{ module N = {}",
+      "use Int\n{ let x = 1; let y; let z =",
+      "f @< T\n{ let (x) = (1); type t",
+      /* A brace belonging to a term inside a type keeps its items. */
+      "1 : ({ let x = 1; x } && x)",
+      "f @< A && rec t -> { let x",
+      "f @< A && rec t -> {x,y;let z",
+      "f @< A && poly t -> { x,y",
+      "type u = (a = poly u -> a.b, b = ( + A(?) + a ) && rec t -> { let x",
       "type t = ? { let x : a }",
       "{ let x = 1 y }",
       "{ let ( x = test 1 end x.a",
       "{ let x : (  ) ; type t = (  ) ; x }",
+      /* Parentheses around a labeled type would turn the value
+         after its equals sign from an expression into a type. */
+      "{ type t = a = 1 + 2 }",
+      "{ type t = a = b = 1 + 2 }",
+      "1 : { type t = a = 1 + 2 }",
+      "{ type == ** = () }",
+      "1 : { type == == = () }",
+      /* Parentheses after the B would apply the type. */
+      "x : A B y : C f @< D >",
+      ": (a = ) A ? : () f @< >",
+      ": a b ? : () f + g",
+      ": Bool x.`a b` : () f @< >",
+      "x : A y.z : B f + g",
+      "x : A 1 : B f @< C >",
+      /* A hole belongs to an operator on either side of it. */
+      "{ -> ? }",
+      "{ ? -> ? }",
+      "{ let x = (a -> ?) }",
+      "{ let x = (-> ?); type T = Int }",
+      "{ module M = (a => ?) }",
+      "1 : { let x; -> ? }",
+      "{ ?; ? }",
       /* The pieces of an item's hole group as those of any other. */
       "{ type t = 1 = ( Int a.b ) ; x }",
+      "{ type u = a |> rec u -> a; let x = 1 }",
+      "{ let x = 9 : w SInt; let y = x }",
+      "1:{let x let y",
+      "1:{let x module M",
+      /* An expression operator need not end the type in parentheses. */
+      "{type T = (Int && rec a -> Float)}",
+      "{type T = (a @ a.b)}",
+      "{type T = (a == [Int])}",
+      "{type T = (a @ a @ ( ))}",
+      "{type T = (a @ {let x:Int})}",
+      /* A type after a colon is already at type sort. */
+      "{type x ?:Bool",
+      "{type x ?:A.B",
+      "{type x ?:A -> B",
+      "1:{let x:(? && rec t -> t)}",
+      "1:{module N:(a @ a.b)}",
+      "1:{type T=(a @ ( ))}",
       /* What completes it adds no word. */
       "1 : (a > (rec",
       /* No `;` between two items of one line */
@@ -1713,6 +1862,12 @@ let kept_promises =
       "{ type u = a |> rec u -> a }",
       "{ let x = 1 let y = 2 }",
       ": { type t = 1 b ; let x : Int let y : Int }",
+      "1:{let a let b}",
+      "1:{type T let x:T}",
+      "1:{let x:Int type U=Bool}",
+      "1:{let x:Int module M:{}}",
+      "1:{type T let x:T module N:{}}",
+      "1:{let a let b;let c let d}",
       /* The `in` that is missing leaves the braces an expression's, and `rec`
          takes them for a type. */
       "type t = Int ; rec {",
@@ -1783,26 +1938,11 @@ let known_to_fail =
         "no type in a type, a module's item",
         ": { let x = 1 ; module M = (c ; d) ; x }",
       ),
-      ("no type in a type, a stray operator", "1 : !: (^lit)"),
       (
         "no type in a type, an unfinished program",
         "use Float | ( + A( a = poly u -> a ) + a ) @ ( a = rec u -> Nat in 2 ( a =",
       ),
     ],
-  );
-
-/* Whether there are braces where a type belongs. A module's items in them,
-   `1 : ({ let x = 1; x } && x)`, are a hole that does not print the `{` and the
-   `;`, or that prints parentheses around an item. */
-let rec has_signature = (seg: Segment.t): bool =>
-  List.exists(seg, ~f=(p: Piece.t) =>
-    switch (p) {
-    | Tile({ form: Compound(ModBody), sort: Typ, _ }) => true
-    | Tile(t) => List.exists(t.children, ~f=has_signature)
-    | Grout(_)
-    | Secondary(_)
-    | Projector(_) => false
-    }
   );
 
 /* The laws of UnfinishedPrints: the properties are there, the programs here. */
@@ -1952,13 +2092,11 @@ module Unfinished = {
   let law = (name, ~quick, ~count, programs) => {
     let compared = QuickAndSlow.aim(~minimum=count / 4, "compared");
     let left_out = two_forms_lacking();
-    let signature =
-      QuickAndSlow.aim(~maximum=1 + count / 100, "excused for a signature");
     QuickAndSlow.law(
       ~fixed=true,
       ~quick,
       ~count,
-      ~aims=[compared, left_out, signature],
+      ~aims=[compared, left_out],
       name,
       QCheck.make(~print=Fn.id, programs),
       typed => {
@@ -1966,21 +2104,16 @@ module Unfinished = {
         /* a cut may take nothing */
         QCheck.assume(!Segment.deep_tile_complete(seg));
         assume_one_lacking(left_out, seg);
-        if (has_signature(seg)) {
-          QuickAndSlow.reach(signature);
-          true;
-        } else {
-          QuickAndSlow.reach(compared);
-          switch (UnfinishedPrints.broken(typed)) {
-          | None => true
-          | Some((property, printed)) =>
-            QCheck.Test.fail_reportf(
-              "%s: %S printed as %S",
-              property,
-              typed,
-              printed,
-            )
-          };
+        QuickAndSlow.reach(compared);
+        switch (UnfinishedPrints.broken(typed)) {
+        | None => true
+        | Some((property, printed)) =>
+          QCheck.Test.fail_reportf(
+            "%s: %S printed as %S",
+            property,
+            typed,
+            printed,
+          )
         };
       },
     );
@@ -2115,7 +2248,7 @@ let tests = [
     [stray_operators, ...needed_parentheses @ kept_promises]
     @ [items_on_lines, labels_in_a_signature, ...known_to_fail]
     @ Unfinished.tests
-    @ [nested_signs, ...sign_runs]
+    @ [nested_signs, spaced_type_ap_not_excused, ...sign_runs]
     @ printed_programs
     @ finished_beginnings
     @ unfinished_programs,

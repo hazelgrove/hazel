@@ -9,6 +9,28 @@ type deferral_position_t =
   /* Only in elaborations: it takes this one of the arguments left */
   | InApNth(int)
   | OutsideAp;
+/* A closed signature binds only the root of a path. `up` counts enclosing
+   signatures, zero for the one containing the item. The surrounding
+   selections retain their own labels, kinds and source locations. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type member_root =
+  | ValueRoot(string)
+  | TypeRoot(string);
+
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type member_ref = {
+  up: int,
+  root: member_root,
+};
+
+/* Along a module path the left side of each dot is a module.
+   A continuing dot selects a submodule, the last one a type.
+   A projection from a type (including a signature) is ProdProjection. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type selection =
+  | ModuleStep
+  | TypeStep;
+
 type any_t('a) =
   | Exp(exp_t('a))
   | Pat(pat_t('a))
@@ -91,6 +113,9 @@ and pat_term('a) =
   | Atom(Atom.t)
   | ListLit(list(pat_t('a)))
   | Constructor(string, option(option(typ_t('a))))
+  /* The path in a qualified pattern is checked as in an expression.
+     Only a bare, typed Constructor reaches matching. */
+  | Qualified(exp_t('a), label_t('a))
   | Cons(pat_t('a), pat_t('a))
   | Var(Var.t)
   | Tuple(list(tuple_entry('a, pat_t('a))))
@@ -99,6 +124,7 @@ and pat_term('a) =
   | Parens(pat_t('a))
   | Projector(projector_data, pat_t('a))
   | Ap(pat_t('a), pat_t('a))
+  | TypeParams(pat_t('a), tpat_t('a))
   | Asc(pat_t('a), typ_t('a))
 and pat_t('a) = Annotated.t(pat_term('a), 'a)
 and typ_term('a) =
@@ -129,8 +155,56 @@ and typ_term('a) =
   | Poly(tpat_t('a), typ_t('a))
   | ProdProjection(typ_t('a), label_t('a))
   | ProdExtension(typ_t('a), typ_t('a))
-  | Sig(list(sig_t('a)))
+  | Sig(signature('a))
+  /* Inside a closed signature, a type that an item before this one declares.
+     Only closing makes it; it is not written, and prints as its path. */
+  | TypeMember(member_ref)
+  | Path(path_step('a))
+and path_step('a) =
+  | Select(typ_t('a), selection, label_t('a))
+  /* The parser reads f(x) as TypParamAp. Before a module dot it is
+     a value call. Record that once, like the namespace of each dot. */
+  | Call(typ_t('a), typ_t('a))
+  | Literal(Atom.t)
+  | Instantiate(typ_t('a), typ_t('a))
+  | Narrow(typ_t('a), typ_t('a))
+  /* Only statics makes it; it is not written, and prints as its name. */
+  | Hidden(hidden('a))
+  /* In what is known of a thing, that thing: the start of a path to a part. */
+  | This
+/* RULE (the page, §6). A thing whose name has ended and that a type still speaks
+   of: an entry `h : ρ` of `H`. The name carries its entry, so that `H` is what a
+   type names, and no rule has to hand it on. Two are one if their names are: the
+   entry is what is known of it. */
+and hidden('a) = {
+  name: TyVar.t,
+  /* [name] is [Thing.name] of it. */
+  thing: Thing.t,
+  typ: typ_t('a),
+  known: known('a),
+}
+/* What is known of a value beside its type (Known): a path to it, and
+   what is known of its parts. */
+and known('a) = {
+  at: option(typ_t('a)),
+  parts: known_parts('a),
+}
+and known_parts('a) =
+  | Nothing
+  /* Of a tuple, in the order of the entries of its type. */
+  | Entries(list(known('a)))
+  /* Of a module: those of its values of which something is known. */
+  | Members(list((string, known('a))))
+  /* Of what a function gives, whatever it is given. */
+  | Result(known('a))
+  /* Of each element of a list. */
+  | Elements(known('a))
 and typ_t('a) = Annotated.t(typ_term('a), 'a)
+/* A signature type as written, its items scoping sequentially (a later item
+   may mention an earlier type member), or closed (TypeDecl.close). */
+and signature('a) =
+  | Open(list(sig_t('a)))
+  | Closed(ClosedSig.t(sig_t('a)))
 and tpat_term('a) =
   | Invalid(string)
   | EmptyHole
@@ -154,14 +228,25 @@ and mod_term('a) =
   | ModType(tpat_t('a), typ_t('a))
   | ModExp(exp_t('a))
   | ModuleMod(mpat_t('a), exp_t('a))
+  /* Dynamics only: a `let` item some of whose binders substitution renamed,
+     so that none captures a name of a value put under it. The list pairs each
+     new name with the label the member keeps. */
+  | ModRenamed(list((Var.t, Var.t)), pat_t('a), exp_t('a))
+  /* Dynamics only: a binding whose definition has been evaluated. A module
+     whose items are all ModVal is a module value. */
+  | ModVal(Var.t, exp_t('a))
 and mod_t('a) = Annotated.t(mod_term('a), 'a)
 and sig_term('a) =
   | Invalid(string)
   | EmptyHole
   | MultiHole(list(any_t('a)))
+  /* A whole item hole in a closed signature, with the type
+     arguments a filling could mention. */
+  | SigHole(list(any_t('a)), typ_t('a))
   | SigLet(pat_t('a))
-  | SigType(tpat_t('a), typ_t('a))
-  /* `module M : S` */
+  | SigType(tpat_t('a), option(typ_t('a)))
+  /* `module M : S` declares a sub-module member (the MPat carries the
+     optional signature). */
   | SigModule(mpat_t('a))
 and sig_t('a) = Annotated.t(sig_term('a), 'a)
 and mpat_term('a) =
@@ -169,6 +254,8 @@ and mpat_term('a) =
   | EmptyHole
   | MultiHole(list(any_t('a)))
   | Var(Var.t)
+  | Arguments(mpat_t('a), pat_t('a))
+  | TypeParams(mpat_t('a), tpat_t('a))
   | Asc(mpat_t('a), typ_t('a))
 and mpat_t('a) = Annotated.t(mpat_term('a), 'a)
 /* The name a theorem gives a fact. It binds in the theorem namespace, not
@@ -189,12 +276,17 @@ and type_hole('a) =
 and type_provenance('a) =
   | SynSwitch
   | Hole(type_hole('a))
+  /* A hidden type makes no runtime demand. Retain its checked
+     path, or at its declaration the public signature of the seal,
+     to typecheck an elaborated part or a displayed step. */
+  | Erased(typ_t('a))
   | Internal
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 and filter('a) = {
   pat: exp_t('a),
   act: FilterAction.t,
 };
+let map_known: (typ_t('a) => typ_t('b), known('a)) => known('b);
 let map_exp_annotation: ('a => 'b, exp_t('a)) => exp_t('b);
 let map_any_annotation: ('a => 'b, any_t('a)) => any_t('b);
 let map_pat_annotation: ('a => 'b, pat_t('a)) => pat_t('b);
@@ -738,6 +830,12 @@ module Factory:
           typ_t(DefaultAnnotation.t)
         ) =>
         tuple_entry(DefaultAnnotation.t, typ_t(DefaultAnnotation.t));
+      let type_member:
+        (~ann: DefaultAnnotation.t=?, ~up: int=?, member_root) =>
+        typ_t(DefaultAnnotation.t);
+      let sig_:
+        (~ann: DefaultAnnotation.t=?, list(sig_t(DefaultAnnotation.t))) =>
+        typ_t(DefaultAnnotation.t);
       let prod_projection:
         (
           ~ann: DefaultAnnotation.t=?,
@@ -1115,6 +1213,8 @@ module UnitGrammar: {
     let labeled':
       (~ann: unit=?, label_t(unit), typ_t(unit)) =>
       tuple_entry(unit, typ_t(unit));
+    let type_member: (~ann: unit=?, ~up: int=?, member_root) => typ_t(unit);
+    let sig_: (~ann: unit=?, list(sig_t(unit))) => typ_t(unit);
     let prod_projection:
       (~ann: unit=?, typ_t(unit), label_t(unit)) => typ_t(unit);
     let prod_extension:

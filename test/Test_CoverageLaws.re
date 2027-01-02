@@ -194,6 +194,8 @@ let rec of_example = (p: Pat.t): C.t =>
     List.fold_right(ps, ~init=C.nil, ~f=(p, tl) =>
       C.cons(of_example(p), tl)
     )
+  | Qualified(_)
+  | TypeParams(_)
   | Ap(_)
   | Invalid(_)
   | EmptyHole
@@ -434,8 +436,8 @@ let gen_match = (~min_arms=1, gen_type, gen_pat) =>
     )
   );
 
-let arb_match = (gen_type, gen_pat) =>
-  matches_from(gen_match(gen_type, gen_pat));
+let arb_match = (~min_arms=1, gen_type, gen_pat) =>
+  matches_from(gen_match(~min_arms, gen_type, gen_pat));
 
 let check = ((ty, arms)) => Coverage.check(arms, to_typ(ty));
 
@@ -757,12 +759,12 @@ let repeated_hole_free_arms_are_redundant = ((ty, arms)) => {
   );
 };
 
-let law = (name, holds) =>
+let law = (~min_arms=1, name, holds) =>
   QuickAndSlow.law(
     ~quick=60,
     ~count=3000,
     name,
-    arb_match(gen_type, gen_arm),
+    arb_match(~min_arms, gen_type, gen_arm),
     holds,
   );
 
@@ -1003,7 +1005,7 @@ let inspect = (src, arms) => {
            ~f=
              fun
              | Mark.Redundant
-             | InexhaustiveMatch(_, [], Pat(_)) => ()
+             | InexhaustiveMatch([], Pat(_)) => ()
              /* The generator supplies well-typed arms. Any other
                 diagnostic invalidates the comparison. */
              | mark => failwith(show_issue(Marks([mark]))),
@@ -1013,7 +1015,7 @@ let inspect = (src, arms) => {
   let missing =
     switch (info.marks) {
     | [] => None
-    | [InexhaustiveMatch(_, [], Pat(p))] => Some(p)
+    | [InexhaustiveMatch([], Pat(p))] => Some(p)
     /* Redundancy belongs on the arms and all branches return Int.
        Only a single missing-case mark can remain on the case. */
     | marks => failwith(show_issue(Marks(marks)))
@@ -1215,17 +1217,16 @@ let literal_examples = (ty, arms) => {
   };
 };
 
-/* Nonempty literal arms leave a fresh literal of their own type. */
+/* Even zero literal arms leave a fresh literal of their own type. */
 let literal_arms_leave_a_fresh_literal = ((ty, arms)) =>
-  List.is_empty(arms)
-  || List.for_all(literal_examples(ty, arms), ~f=(p: Pat.t) =>
-       switch (p.term) {
-       | Atom(_) =>
-         has_shape_of(ty, p) && !covered(~holes=true, arms, of_example(p))
-       /* A wildcard can witness a gap without naming a fresh literal. */
-       | _ => false
-       }
-     );
+  List.for_all(literal_examples(ty, arms), ~f=(p: Pat.t) =>
+    switch (p.term) {
+    | Atom(_) =>
+      has_shape_of(ty, p) && !covered(~holes=true, arms, of_example(p))
+    /* A wildcard can witness a gap without naming a fresh literal. */
+    | _ => false
+    }
+  );
 
 /* A case on a value of type `?` is the same case on one of the type that its
    patterns say. That type is found here from the patterns at one place at a time,
@@ -1634,7 +1635,7 @@ module Said = {
     let (map, _) = StandaloneProgram.statics_and_elab(AtOnce.exp(src));
     List.find_map(fst(the_case(map)).marks, ~f=mark =>
       switch (mark) {
-      | InexhaustiveMatch(_, _, example) => Some(example)
+      | InexhaustiveMatch(_, example) => Some(example)
       /* The arms are of one type, so there is no other mark on it. */
       | mark => failwith(Mark.show(mark))
       }
@@ -1806,7 +1807,10 @@ let tests = (
       ~quick=50,
       ~count=500,
       "literal_arms_leave_a_fresh_literal",
-      arb_match(QCheck.Gen.oneof_list([Int, SInt, Nat, Float, String]), ty =>
+      arb_match(
+        ~min_arms=0,
+        QCheck.Gen.oneof_list([Int, SInt, Nat, Float, String]),
+        ty =>
         gen_own_pat(ty)
       ),
       literal_arms_leave_a_fresh_literal,
@@ -1814,6 +1818,7 @@ let tests = (
     law("every_value_has_a_possible_arm", every_value_has_a_possible_arm),
     law("example_can_miss_all_arms", example_can_miss_all_arms),
     law(
+      ~min_arms=0,
       "example_has_the_right_shape_and_labels",
       example_has_the_right_shape_and_labels,
     ),
