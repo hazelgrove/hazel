@@ -96,6 +96,60 @@ let registry_owns_f2 = () => {
   );
 };
 
+/* The context menu shows a rebound Rename as this platform writes it. */
+let menu_shows_rebound_hotkey = () => {
+  let zipper = Test_Editing.parse_with_caret("let ¦x = 1 in x");
+  let syntax = CachedSyntax.init(zipper);
+  let (info_map, elaborated) =
+    Language.Statics.mk(
+      Language.CoreSettings.on,
+      Language.Builtins.ctx_init(None),
+      MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term,
+    );
+  let shown = (~mac, hotkey) => {
+    let was = Util.Os.is_mac^;
+    Util.Os.is_mac := mac;
+    Fun.protect(
+      ~finally=() => Util.Os.is_mac := was,
+      () =>
+        Web.ContextMenu.view(
+          ~overrides=[("Rename Symbol", Some(hotkey))],
+          ~inject=_ => Ui_effect.Ignore,
+          ~inject_menu=_ => Ui_effect.Ignore,
+          ~syntax,
+          ~info_map,
+          ~elaborated,
+          ~font_metrics=Web.FontMetrics.init,
+          ~model=Web.ContextMenu.Model.opened,
+          zipper,
+        )
+        |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
+        |> Virtual_dom_test_helpers.Node_helpers.inner_text,
+    );
+  };
+  List.iter(
+    ~f=
+      ((mac, hotkey, expected)) => {
+        let text = shown(~mac, hotkey);
+        check(
+          bool,
+          hotkey ++ " as " ++ expected ++ " in " ++ text,
+          true,
+          Core.String.is_substring(
+            text,
+            ~substring="Rename Symbol " ++ expected,
+          ),
+        );
+      },
+    [
+      (true, "cmd+shift+r", "⌘⇧R"),
+      (true, "alt+enter", "⌥↩"),
+      (false, "ctrl+shift+r", "Ctrl+Shift+R"),
+      (false, "F2", "F2"),
+    ],
+  );
+};
+
 let exercise = (~prelude, ~impl, ~student, ~hidden) => {
   open Web;
   let spec =
@@ -319,6 +373,11 @@ let tests = (
   [
     test_case("both ends of a shortened selection", `Quick, selection_ends),
     test_case("F2 respects shortcut overrides", `Quick, registry_owns_f2),
+    test_case(
+      "the menu shows a rebound shortcut",
+      `Quick,
+      menu_shows_rebound_hotkey,
+    ),
     test_case("tutorial hidden tests use implementation", `Quick, () =>
       rename_in_tutorial(~allowed=false, ~hidden="¦a", ())
     ),

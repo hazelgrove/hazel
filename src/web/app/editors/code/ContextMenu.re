@@ -74,20 +74,11 @@ module Shortcuts = {
       };
     let fmt = part =>
       switch (String.lowercase(part)) {
-      | "cmd" => Os.is_mac^ ? "⌘" : "Cmd"
-      | "ctrl" => Os.is_mac^ ? "⌃" : "Ctrl"
-      | "alt" => Os.is_mac^ ? "⌥" : "Alt"
-      | "shift" => Os.is_mac^ ? "⇧" : "Shift"
-      | "left" => "←"
-      | "right" => "→"
-      | "up" => "↑"
-      | "down" => "↓"
-      | "tab" => "⇥"
-      | "space" => "␣"
-      | "enter" => "↩"
-      | "escape" => "Esc"
-      | "backspace" => "⌫"
-      | key => String.uppercase(key)
+      | "cmd" => KeybindingProj.mod_symbol(Meta)
+      | "ctrl" => KeybindingProj.mod_symbol(Ctrl)
+      | "alt" => KeybindingProj.mod_symbol(Alt)
+      | "shift" => KeybindingProj.mod_symbol(Shift)
+      | key => KeybindingProj.key_symbol(key)
       };
     String.concat(
       ~sep=Os.is_mac^ ? "" : "+",

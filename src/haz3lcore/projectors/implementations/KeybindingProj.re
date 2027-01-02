@@ -39,6 +39,35 @@ let model_string = (b: S.binding): string =>
   |> Model.sexp_of_t
   |> Sexplib.Sexp.to_string;
 
+/* Outside M so that the context menu shows a key the way the keycaps do. */
+let is_mac = () => Util.Os.is_mac^;
+
+let mod_symbol = (m: S.key_mod): string =>
+  switch (m, is_mac()) {
+  | (Meta, true) => {js|⌘|js}
+  | (Meta, false) => "Ctrl"
+  | (Ctrl, true) => {js|⌃|js}
+  | (Ctrl, false) => "Ctrl"
+  | (Alt, true) => {js|⌥|js}
+  | (Alt, false) => "Alt"
+  | (Shift, true) => {js|⇧|js}
+  | (Shift, false) => "Shift"
+  };
+
+let key_symbol = (k: string): string =>
+  switch (k) {
+  | "left" => {js|←|js}
+  | "right" => {js|→|js}
+  | "up" => {js|↑|js}
+  | "down" => {js|↓|js}
+  | "tab" => {js|⇥|js}
+  | "space" => {js|␣|js}
+  | "enter" => {js|↩|js}
+  | "escape" => "Esc"
+  | "backspace" => {js|⌫|js}
+  | k => String.uppercase(k)
+  };
+
 module M: Projector = {
   module S = S;
 
@@ -95,40 +124,12 @@ module M: Projector = {
      the modifier chip carries a tooltip saying so, since the resolved form
      otherwise hides that the binding is portable. */
 
-  let is_mac = () => Util.Os.is_mac^;
-
-  let mod_symbol = (m: S.key_mod): string =>
-    switch (m, is_mac()) {
-    | (Meta, true) => {js|⌘|js}
-    | (Meta, false) => "Ctrl"
-    | (Ctrl, true) => {js|⌃|js}
-    | (Ctrl, false) => "Ctrl"
-    | (Alt, true) => {js|⌥|js}
-    | (Alt, false) => "Alt"
-    | (Shift, true) => {js|⇧|js}
-    | (Shift, false) => "Shift"
-    };
-
   let mod_tooltip = (m: S.key_mod): string =>
     switch (m) {
     | Meta => "Platform key: Command on macOS, Ctrl elsewhere. Portable."
     | Ctrl => "Literal Control. Does not follow the platform."
     | Alt => is_mac() ? "Option" : "Alt"
     | Shift => "Shift"
-    };
-
-  let key_symbol = (k: string): string =>
-    switch (k) {
-    | "left" => {js|←|js}
-    | "right" => {js|→|js}
-    | "up" => {js|↑|js}
-    | "down" => {js|↓|js}
-    | "tab" => {js|⇥|js}
-    | "space" => {js|␣|js}
-    | "enter" => {js|↩|js}
-    | "escape" => "Esc"
-    | "backspace" => {js|⌫|js}
-    | k => String.uppercase(k)
     };
 
   /* Canonical order, so the same chord always reads the same way. */
