@@ -35,6 +35,7 @@ let edge_speed_tests = [
 
 let reveal = (el_left, el_right) =>
   Util.JsUtil.reveal_delta(
+    WithMargin,
     ~viewport=(0., 1000.),
     ~element=(el_left, el_right),
   );
