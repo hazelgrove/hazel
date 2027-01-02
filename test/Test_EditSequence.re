@@ -1928,15 +1928,16 @@ let shows_ended_constructors =
 
 /* The distinct shards of a partly assembled let share one tile id. */
 let shared_shards = () => {
-  switch (Parser.to_segment(~root=Exp, "let x = 1 in 0") |> Option.value_exn) {
-  | [Tile(t), ..._] =>
+  switch (Parser.to_segment(~root=Exp, "let x = 1 in 0")) {
+  | Some([Tile(t), ..._]) =>
     let seen = check_segment_ids(Tile.disassemble(t));
     Alcotest.(check(int))(
       "three shards",
       3,
       List.length(Hashtbl.find_multi(seen, t.id)),
     );
-  | _ => Alcotest.fail("expected a let tile")
+  | Some(_) => Alcotest.fail("expected a let tile")
+  | None => Alcotest.fail("failed to parse let x = 1 in 0")
   };
 };
 

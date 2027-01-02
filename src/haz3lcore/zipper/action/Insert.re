@@ -29,7 +29,7 @@ let insert_indentation_spaces =
 /* Shared core for insert_shard and insert_shard_inplace.
  * The only difference is the put_down function used.
  * auto_indent applies only to linebreak insertion; the inplace
- * variant passes false since indentation insertion reassembles. */
+ * variant passes Off since indentation insertion reassembles. */
 let insert_shard_core =
     (
       ~put_down: (Segment.t, t) => t,
@@ -977,8 +977,7 @@ let go =
 
 let replace_shard = replace_shard(~auto_indent=Indent);
 let try_wrap_selection = try_wrap_selection(~auto_indent=Indent);
-let insert_inside = (~auto_indent) =>
-  insert_inside(~auto_indent=auto_indent ? Indent : Off);
+let insert_inside = insert_inside(~auto_indent=Off);
 
 /* What it leaves is not settled, and may trigger something then: see
  * Settle.trigger. */

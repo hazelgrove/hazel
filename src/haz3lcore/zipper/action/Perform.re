@@ -446,8 +446,7 @@ let paste_text =
       place(pasted, finished);
     | _ =>
       switch (parts) {
-      | Some(parts) =>
-        Insert.insert_inside(~auto_indent=false, z, clipboard, parts, ~root)
+      | Some(parts) => Insert.insert_inside(z, clipboard, parts, ~root)
       | None => Parser.to_zipper(~root, ~zipper_init=z, clipboard)
       }
     }

@@ -43,6 +43,7 @@ let go:
     ~root: Sort.t
   ) =>
   option(Zipper.t);
+/* Paste between the two surviving parts of a literal. The clipboard
+ * supplies its own indentation. */
 let insert_inside:
-  (~auto_indent: bool, Zipper.t, string, (string, string), ~root: Sort.t) =>
-  option(Zipper.t);
+  (Zipper.t, string, (string, string), ~root: Sort.t) => option(Zipper.t);
