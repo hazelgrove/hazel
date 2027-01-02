@@ -756,6 +756,21 @@ let line_at = (seg, { index, _ }) =>
     )
   };
 let pieces = line => line.pieces;
+let has_projector = line => Places.length(line.local.projectors) > 0;
+
+/* Selection ids may belong to different lines, or to the outer segment. */
+let by_line = ({ index, _ }, ids) => {
+  let groups =
+    List.fold(ids, ~init=Id.Map.empty, ~f=(acc, id) =>
+      switch (Id.Map.find(index.owners, id)) {
+      | None => acc
+      | Some(key) => Id.Map.add_multi(acc, ~key, ~data=id)
+      }
+    );
+  line =>
+    List.is_empty(ids)
+      ? [] : Id.Map.find_multi(groups, Piece.id(List.hd_exn(line.pieces)));
+};
 let line_height = line => line.local.numbering.count;
 
 /* A read-only view can pass different shapes from the editor. */

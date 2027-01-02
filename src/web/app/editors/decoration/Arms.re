@@ -700,6 +700,25 @@ module Errors = {
       }
     };
 
+  /* The single shard already describes a complete mark. Give the
+     warning and error wrappers separate identities for that shard. */
+  let warnings = PhysMemo.create();
+  let errors = PhysMemo.create();
+  let wrap = (~is_warning, nodes) => {
+    let make = () => [
+      div_c(is_warning ? "warnings-piece" : "errors-piece", nodes),
+    ];
+    switch (nodes) {
+    | [node] =>
+      PhysMemo.find_or_add(
+        is_warning ? warnings : errors,
+        node,
+        ~compute=make,
+      )
+    | _ => make()
+    };
+  };
+
   let of_ids =
       (
         ~refine_sort: (Id.t, Sort.t) => Sort.t=(_, sort) => sort,
@@ -713,8 +732,8 @@ module Errors = {
     div_c(
       is_warning ? "warnings" : "errors",
       List.map(error_ids, ~f=id =>
-        div_c(
-          is_warning ? "warnings-piece" : "errors-piece",
+        wrap(
+          ~is_warning,
           nodes_of_id(
             ~refine_sort,
             ~is_warning,
@@ -725,6 +744,14 @@ module Errors = {
             id,
           ),
         )
+      )
+      |> (
+        Measured.for_display(
+          syntax.measured,
+          syntax.shape_map,
+          syntax.refractor_rows,
+        )
+          ? SharedNodes.marks : List.concat
       ),
     );
 };

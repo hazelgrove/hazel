@@ -142,6 +142,7 @@ let drawn: PhysMemo.t(Measured.line, ref(option(rendered))) =
 
 let view =
     (
+      ~on_line=?,
       ~classes=no_classes,
       ~extras=no_extras,
       ~measured: Measured.t,
@@ -178,6 +179,7 @@ let view =
     && phys_equal(extras, no_extras)
     && Measured.for_display(measured, shape_map, refractor_rows);
   let colours = ref([]);
+  let buffer_on = Measured.by_line(measured, buffer_ids);
 
   let is_consistent = (sort: Sort.t, id) =>
     switch (Id.Map.find(term_data, id)) {
@@ -322,13 +324,44 @@ let view =
       };
     /* A line starts and ends with no deferred rows. Whitespace can
        carry the implicit constructor flag across its ends. */
+    let describe_line = (line, context) => {
+      let follows = context.follows;
+      colours := [];
+      let pieces = Measured.pieces(line);
+      let (after, rev) =
+        List.fold_left(pieces, ~init=(follows, []), ~f=step);
+      let key = Piece.id(List.hd_exn(pieces)) |> Id.to_string;
+      /* Each measured run ends in a real newline, the first group
+         in rev. Keep that break outside the box so it still breaks
+         the surrounding text. A multi-row run needs inline layout
+         throughout, and a blank line needs no box. */
+      let (attrs, body, ending) =
+        switch (rev) {
+        | [ending, ...[_, ..._] as body]
+            when Measured.line_height(line) == 1 => (
+            [Attr.classes(["code-chunk", "single-row"])],
+            body,
+            ending,
+          )
+        | []
+        | [_, ..._] => ([Attr.class_("code-chunk")], rev, [])
+        };
+      let node = span(~key, ~attrs, List.concat(List.rev(body)));
+      {
+        context,
+        colours: colours^,
+        after,
+        nodes: [node, ...ending],
+      };
+    };
     let render = (line, follows) => {
       let context = {
         font: font_metrics,
         icons: settings.secondary_icons,
         implicit: settings.core.show_implicit_quantifiers,
-        bare_folds: Id.Map.is_empty(shape_map),
-        buffer: buffer_ids,
+        bare_folds:
+          Measured.has_projector(line) && Id.Map.is_empty(shape_map),
+        buffer: buffer_on(line),
         inside: in_implicit,
         follows,
       };
@@ -336,56 +369,40 @@ let view =
         PhysMemo.find_or_add(drawn, line, ~compute=() =>
           ref(None: option(rendered))
         );
-      switch (slot^) {
-      | Some(r)
-          when
-            equal_context(r.context, context)
-            && List.for_all(r.colours, ~f=((id, out, old)) =>
-                 colour(id, out) == old
-               ) => r
-      | _ =>
-        colours := [];
-        let pieces = Measured.pieces(line);
-        let (after, rev) =
-          List.fold_left(pieces, ~init=(follows, []), ~f=step);
-        let key = Piece.id(List.hd_exn(pieces)) |> Id.to_string;
-        /* Each measured run ends in a real newline, the first group
-           in rev. Keep that break outside the box so it still breaks
-           the surrounding text. A multi-row run needs inline layout
-           throughout, and a blank line needs no box. */
-        let (attrs, body, ending) =
-          switch (rev) {
-          | [ending, ...[_, ..._] as body]
-              when Measured.line_height(line) == 1 => (
-              [Attr.classes(["code-chunk", "single-row"])],
-              body,
-              ending,
-            )
-          | []
-          | [_, ..._] => ([Attr.class_("code-chunk")], rev, [])
-          };
-        let node = span(~key, ~attrs, List.concat(List.rev(body)));
-        let r = {
-          context,
-          colours: colours^,
-          after,
-          nodes: [node, ...ending],
+      let result =
+        switch (slot^) {
+        | Some(r)
+            when
+              equal_context(r.context, context)
+              && List.for_all(r.colours, ~f=((id, out, old)) =>
+                   colour(id, out) == old
+                 ) => r
+        | _ =>
+          let r = describe_line(line, context);
+          slot := Some(r);
+          r;
         };
-        slot := Some(r);
-        r;
-      };
+      Option.iter(on_line, ~f=f => f(line, List.hd_exn(result.nodes)));
+      result;
     };
     let rec draw = (fresh, (after, acc) as state, rest) =>
       switch (rest) {
       | [] => acc
       | [p, ...tail] =>
         switch (fresh && reuse ? Measured.line_at(rest, measured) : None) {
-        | Some((line, tail)) =>
-          let r = render(line, after);
-          draw(true, (r.after, [r.nodes, ...acc]), tail);
+        | Some((line, tail)) => lines(acc, [], render(line, after), tail)
         | None => draw(Piece.is_linebreak(p), step(state, p), tail)
         }
+      }
+    and lines = (acc, rev, r, rest) => {
+      let rev = [r.nodes, ...rev];
+      switch (Measured.line_at(rest, measured)) {
+      | Some((line, tail)) => lines(acc, rev, render(line, r.after), tail)
+      | None =>
+        let nodes = SharedNodes.text(List.rev(rev));
+        draw(false, (r.after, [nodes, ...acc]), rest);
       };
+    };
     let rev_chunks = draw(false, (false, []), seg);
     List.concat(List.rev(rev_chunks));
   };

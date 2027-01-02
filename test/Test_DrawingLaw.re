@@ -65,7 +65,16 @@ let rec visible = (node: H.t) =>
       require("valid_box " ++ box, valid_box(box))
     );
     let children = List.concat_map(e.children, ~f=visible);
-    if (H.has_class(~cls="code-chunk", node)) {
+    if (H.has_class(~cls="code-run", node)
+        || H.has_class(~cls="mark-run", node)) {
+      require(
+        "plain groups",
+        List.is_empty(e.styles)
+        && List.is_empty(e.hooks)
+        && List.is_empty(e.handlers),
+      );
+      children;
+    } else if (H.has_class(~cls="code-chunk", node)) {
       if (H.has_class(~cls="single-row", node)) {
         require(
           "the break stays outside a row's box",
@@ -439,6 +448,7 @@ let pages =
 
 let draw_code =
     (
+      ~on_line=?,
       ~refine_sort=(_, x) => x,
       ~buffer_ids=[],
       ~font_metrics=Web.FontMetrics.init,
@@ -447,6 +457,7 @@ let draw_code =
       measured,
     ) =>
   Web.Code.view(
+    ~on_line?,
     ~refine_sort,
     ~settings,
     ~measured,
@@ -480,6 +491,123 @@ let pictures = (what, s: CachedSyntax.t, states, draw) => {
     Some(actual);
   };
   ignore(List.fold(states, ~init=None, ~f=step));
+};
+
+/* Match by source id, even when an inserted row moves the line. */
+let line_nodes = (s: CachedSyntax.t) => {
+  let nodes = ref(Id.Map.empty);
+  let on_line = (line, node) => {
+    let key = Piece.id(List.hd_exn(Measured.pieces(line)));
+    nodes := Id.Map.set(nodes^, ~key, ~data=(line, node));
+  };
+  ignore(draw_code(~on_line, s, s.measured));
+  nodes^;
+};
+
+let shared = QuickAndSlow.aim(~minimum=100, "unchanged spans");
+/* A line with the same pieces, layout and visible attributes keeps its node. */
+let same_nodes = (prior, current) =>
+  Id.Map.for_alli(current, ~f=(~key, ~data as (line, node)) =>
+    switch (Id.Map.find(prior, key)) {
+    | Some((old, before))
+        when
+          Poly.equal(Measured.pieces(old), Measured.pieces(line))
+          && Int.equal(
+               Measured.line_height(old),
+               Measured.line_height(line),
+             )
+          && Poly.equal(flatten([before]), flatten([node])) =>
+      QuickAndSlow.reach(shared);
+      phys_equal(before, node);
+    | _ => true
+    }
+  );
+
+/* Keep the first check on screen through a burst. Redraw with the new
+   check at the end so a mark can change far from the edit. */
+let burst = ((shape, n, actions)) => {
+  let (token, text) = EditorWork.drawing_program(~brackets=true, shape, n);
+  let model = DrawingWork.model(EditorWork.zipper_of(text), token);
+  let globals = model.current.globals;
+  let globals = {
+    ...globals,
+    settings: {
+      ...globals.settings,
+      line_numbers: true,
+    },
+  };
+  let editor = Web.Page.Update.get_editor(model.current).editor;
+  let z = editor.state.zipper;
+  let statics = EditorWork.statics(~is_dynamic_term=false, z);
+  let initial = CachedSyntax.init(z);
+  let see = (z, s, statics) =>
+    require(
+      "whole grouped picture",
+      same_picture(
+        ~globals,
+        ~statics,
+        Editor.Model.mk(~root=Exp, z),
+        s,
+        whole_for([], s),
+      ),
+    );
+  see(z, initial, statics);
+  let step = ((z, s, nodes), action) => {
+    let z = Order.perform_at(~root=Exp, ~syntax=s, z, action);
+    let next =
+      CachedSyntax.calculate(
+        ~show_implicit_quantifiers=false,
+        z,
+        statics.info_map,
+        Id.Map.empty,
+        CachedSyntax.mark_old(s),
+      );
+    see(z, next, statics);
+    let current = line_nodes(next);
+    require("same line gives the same node", same_nodes(nodes, current));
+    (z, next, current);
+  };
+  let nodes = line_nodes(initial);
+  require("at least eight measured lines", Id.Map.length(nodes) >= 8);
+  let (z, s, _) = List.fold(actions, ~init=(z, initial, nodes), ~f=step);
+  see(z, s, EditorWork.statics(~is_dynamic_term=false, z));
+  true;
+};
+
+let bursts = {
+  open QCheck.Gen;
+  let inputs = length =>
+    QCheck.make(
+      {
+        let* shape = oneof_list(["module", "chain"]);
+        let* n = int_range(11, 15);
+        let+ edits = Order.wide_edits(length);
+        (
+          shape,
+          n,
+          [
+            Action.Insert("1"),
+            Project(SetIndicated(Specific(Fold))),
+            ...edits,
+          ],
+        );
+      },
+      ~print=((shape, n, edits)) =>
+      Edit.show_edit((
+        Exp,
+        snd(EditorWork.drawing_program(~brackets=true, shape, n)),
+        edits,
+      ))
+    );
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=30,
+    ~aims=[shared],
+    ~slow_cases=inputs(int_range(2, 8)),
+    "grouped drawings agree with whole drawings and reuse unchanged lines",
+    inputs(return(1)),
+    burst,
+  );
 };
 
 /* A change of spelling at the same caret row leaves all numbers alone. */
@@ -1271,5 +1399,6 @@ let tests = (
   @ member_changes
   @ law
   @ pages
+  @ bursts
   @ wrapped_delimiters,
 );

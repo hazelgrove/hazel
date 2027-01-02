@@ -1983,6 +1983,14 @@ let before_caret: list((Sort.t, string, list(Action.t))) = {
   ];
 };
 
+/* A written probe is a command whose text disappears when it fires.
+   Paste ordinary text here and keep the probe keys in the sequence. */
+let wide_edits = length => {
+  open QCheck.Gen;
+  let+ edits = list_size(length, int_bound(1000000));
+  List.map(edits, ~f=Test_RoundtripFuzz.wide_action_of(~other_paste="()"));
+};
+
 let gen_actions = (~size) => {
   open QCheck.Gen;
   let* (root, text, first) =
@@ -1999,18 +2007,8 @@ let gen_actions = (~size) => {
         );
       },
     ]);
-  let+ edits = list_size(int_range(1, 8), int_bound(1000000));
-  (
-    root,
-    text,
-    /* A written probe is a command whose text disappears when it fires.
-       Paste ordinary text here and keep the probe keys in the sequence. */
-    first
-    @ List.map(
-        edits,
-        ~f=Test_RoundtripFuzz.wide_action_of(~other_paste="()"),
-      ),
-  );
+  let+ edits = wide_edits(int_range(1, 8));
+  (root, text, first @ edits);
 };
 
 /* Run the same observations on every prefix, including the one before
