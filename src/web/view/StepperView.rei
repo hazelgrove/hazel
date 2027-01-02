@@ -9,6 +9,7 @@ module Model: {
   type persistent = {root: StepperBase.persistent_step};
   let persist: t => persistent;
   let unpersist: persistent => t;
+  let drop_caches: t => t;
   let get_validity: t => option(bool);
 };
 module Update: {

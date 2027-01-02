@@ -1,3 +1,8 @@
+/* How many of the newest entries on each stack keep evaluation results. */
+let entries_with_results: int;
+let slim_editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t;
+let slim_cell: (~drop_results: bool, CellEditor.Model.t) => CellEditor.Model.t;
+let slim: (~drop_results: bool=?, Page.Model.t) => Page.Model.t;
 module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type state = Page.Model.t;
@@ -21,8 +26,8 @@ module Update: {
   type t = Page.Update.t;
   let update:
     (
-      ~import_log: string => unit,
-      ~get_log_and: (string => unit) => unit,
+      ~import_log: ActionLog.Entry.s => unit,
+      ~get_log_and: Page.log_reader,
       ~schedule_action: t => unit,
       t,
       Model.t
@@ -40,7 +45,7 @@ module Update: {
 module View: {
   let view:
     (
-      ~get_log_and: (string => unit) => unit,
+      ~get_log_and: Page.log_reader,
       ~inject: Update.t => Ui_effect.t(unit),
       Model.t,
       ~log_model: LogSidebar.Model.t

@@ -15,6 +15,7 @@ module Model: {
   let from_persistent_zipper:
     (~root: Language.Sort.t, Haz3lcore.PersistentZipper.t) => persistent;
   let to_string: t => string;
+  let map_editor: (Haz3lcore.Editor.t => Haz3lcore.Editor.t, t) => t;
 };
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]

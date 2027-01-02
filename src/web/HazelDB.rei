@@ -319,6 +319,13 @@ module IDBStore: {
 };
 type db = Ezjs_min.t(Ezjs_idb.Types.iDBDatabase);
 let db_name_for_branch: string => string;
+/* Opens the database, upgrading it if it is older than this build, and
+   closes it after `f`. `f` has to begin its transactions before it returns.
+   Exposed for tests, as are the messages and whether the second was shown. */
+let with_db: (db => unit) => unit;
+let blocked_message: string;
+let outdated_message: string;
+let told_outdated: ref(bool);
 let kv_save: (string, string) => unit;
 let kv_get: string => option(string);
 let kv_clear: (~callback: unit => unit=?, unit) => unit;

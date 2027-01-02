@@ -244,9 +244,9 @@ let record_syntax_counts = (syntax: Haz3lcore.CachedSyntax.t): unit =>
       };
   });
 
-/* Takes the stacks, not their depths: `List.length` on an uncapped undo stack is
- * O(n) and this runs every frame, so it belongs inside the gate. Polymorphic in
- * the entries so the collector needn't know History's types. */
+/* Takes the stacks, not their depths: `List.length` walks the whole stack and
+ * this runs every frame, so it belongs inside the gate. Polymorphic in the
+ * entries so the collector needn't know History's types. */
 let record_history = (~undo: list('a), ~redo: list('b)): unit =>
   when_enabled(() =>
     live :=

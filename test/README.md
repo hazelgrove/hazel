@@ -347,6 +347,10 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   The full run ends with a line for each law showing how many cases it tried
   and how many reached what the law is about (its `aims`). Look at it when
   you change a generator.
+- A law about random edits takes its programs from `Test_SelectionEdits.programs` and
+  `Test_RoundtripFuzz.label_programs`, and its edits from `Test_RoundtripFuzz.edit_seeds`.
+  `Test_UndoLaw.re` runs them on the whole page, with the typing timer, the worker's
+  answers, undos and redos.
 - A check that a shared helper makes on the programs of many tests adds up over
   the whole suite. `QuickAndSlow.is_quick_run` lets it wait for the full run, as
   `ProgramEntries.check_in_full_run` does.
