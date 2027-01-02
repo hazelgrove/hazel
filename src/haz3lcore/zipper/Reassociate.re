@@ -1020,7 +1020,8 @@ let recut_caret = (caret: place, start, stop, run, news) =>
     );
   };
 
-let cut_runs = (~is_probed, ~caret: place, tokens: Segment.t): joined => {
+let cut_runs =
+    (~at_edit=false, ~is_probed, ~caret: place, tokens: Segment.t): joined => {
   let free =
     fun
     | Piece.Tile({ shards: [i], _ } as t) =>
@@ -1031,6 +1032,27 @@ let cut_runs = (~is_probed, ~caret: place, tokens: Segment.t): joined => {
     | Secondary(_)
     | Projector(_) => false;
   let word = t => Tile.token(t, Tile.l_shard(t));
+  /* A correction can reunite a probed mantissa with its exponent.
+     Only the first tile keeps its id. Never absorb a second probe, or
+     change an unrelated probe boundary away from the edit. */
+  let reforms_number = (start, caret: place, t, tail: Segment.t) =>
+    at_edit
+    && caret.index >= start
+    && (
+      caret.index < start + 3 || caret.index == start + 3 && caret.into == 0
+    )
+    && Tile.arity(t) == 1
+    && is_probed(t.id)
+    && (
+      switch (tail) {
+      | [Tile(minus) as m, Tile(digits) as d, ..._] =>
+        String.equal(word(minus), "-")
+        && free(m)
+        && free(d)
+        && Token.has_negative_exponent(word(t) ++ "-" ++ word(digits))
+      | _ => false
+      }
+    );
   let rec go = (start, before, caret: place, changed, rest: Segment.t) =>
     switch (rest) {
     | [] => {
@@ -1038,8 +1060,16 @@ let cut_runs = (~is_probed, ~caret: place, tokens: Segment.t): joined => {
         caret,
         is_changed: changed,
       }
-    | [Tile(t) as p, q, ..._] when free(p) && free(q) =>
-      let (run, rest) = List.split_while(rest, ~f=free);
+    | [Tile(t) as p, ...tl]
+        when
+          (free(p) || reforms_number(start, caret, t, tl))
+          && (
+            Option.exists(List.hd(tl), ~f=free)
+            || String.contains(word(t), '-')
+            && !Form.is_potential_token(word(t))
+          ) =>
+      let (more, rest) = List.split_while(tl, ~f=free);
+      let run = [p, ...more];
       let tiles = Segment.tiles(run);
       let olds = List.map(tiles, ~f=word);
       let news = cut(String.concat(olds));
@@ -1468,6 +1498,7 @@ let finish = (~join: bool, ~root, z: t) => {
   let is_probed = id => !join || Zipper.has_manual(z, id);
   let { tokens, caret, is_changed } =
     cut_runs(
+      ~at_edit=join,
       ~is_probed,
       ~caret=place_of(~index=Relatives.tokens_before(z.relatives), z),
       apart,
@@ -1528,6 +1559,7 @@ let join_loose = (~root, ~deep, z: t): t => {
   let (pre, suf) = joined.relatives.siblings;
   let { tokens, caret, is_changed } =
     cut_runs(
+      ~at_edit=true,
       ~is_probed,
       ~caret=place_of(~index=List.length(pre), z),
       pre @ suf,

@@ -62,11 +62,15 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
       );
     let left =
       Option.exists(Zipper.neighbor_token(Left, z), ~f=t =>
-        Form.is_potential_token(Token.append(t, first_char))
+        Form.is_potential_token(
+          Token.append(Token.operand_edge(Right, t), first_char),
+        )
       );
     let right =
       Option.exists(Zipper.neighbor_token(Right, z), ~f=t =>
-        Form.is_potential_token(Token.append(last_char, t))
+        Form.is_potential_token(
+          Token.append(last_char, Token.operand_edge(Left, t)),
+        )
       );
     left || right;
   };
@@ -142,6 +146,26 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
     | (Outer | Inner(_), _, _) => (_ => false)
     };
   switch (List.split_while(cs, ~f=continues), cs) {
+  /* A minus on its own would end the operand. Look through the next
+     word, including a possible decimal point, before taking it. */
+  | (_, ["-", digit, ...rest])
+      when
+        z.caret == Outer
+        && List.is_empty(z.selection.content)
+        && String.length(digit) == 1
+        && Char.is_digit(digit.[0])
+        && Option.exists(Zipper.neighbor_token(Left, z), ~f=left =>
+             Token.has_negative_exponent(left ++ "-" ++ digit)
+           ) =>
+    let (digits, after) =
+      List.split_while(rest, ~f=c =>
+        String.length(c) == 1 && Char.is_digit(c.[0])
+      );
+    Option.exists(List.hd(after), ~f=c =>
+      Token.is_potential_operand(digit ++ c)
+    )
+      ? (["-"], [digit, ...rest]) : (["-", digit, ...digits], after);
+
   /* A delimiter the surrounding form awaits has to fill the hole at
      the caret on its first key, before the form closes. */
   | (([_, _, ..._] as keys, _), [c, ...rest])
