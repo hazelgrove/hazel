@@ -471,13 +471,21 @@ let weave =
       );
       paired;
     });
-  /* Only the inner pin survives when its invocation fills the entire
-     outer operand. In ^^probe(^^probe(x) + 1) both pins survive. */
-  let shares_target = () =>
-    trigger_is_refractor(toks[idx^].text)
-    && Option.exists(peek(2), ~f=trigger_is_refractor)
-    && peek(3) == Some("(")
-    && Lazy.force(closes_together)[idx^ + 3];
+  /* Only the outer pin survives when an inner invocation fills its entire
+     operand (pins apply in closing order). In ^^probe(^^probe(x) + 1)
+     both pins survive, and the expanded segment still starts with the
+     inner trigger tile. */
+  let matches_head_refractor = (seg: Segment.t) =>
+    switch (seg) {
+    | [Tile(t), ..._] => same_refractor(toks[idx^].text, Tile.token(t, 0))
+    | [Grout(_) | Secondary(_) | Projector(_), ..._]
+    | [] => false
+    };
+  let dropped_inner_trigger = (~at_start, seg: Segment.t) =>
+    at_start
+    && trigger_is_refractor(toks[idx^].text)
+    && Lazy.force(closes_together)[idx^ + 1]
+    && !matches_head_refractor(seg);
   /* At file load the outer segment is remolded already. Inside a child,
      a type sum or tuple extension can straddle an ascription, as in
      (1 : A + B) and (a:A ... b). Paste settles children later. */
@@ -499,51 +507,59 @@ let weave =
     /* A flat segment, such as a long list in a module member, can have
        many more pieces than fit on the JS stack. Consume tokens in order,
        recursing on the stack only to enter a child. */
-    let rec loop = (acc, seg) =>
+    let rec loop = (acc, seg: Segment.t) =>
       if (inside_trigger && peek(0) == Some(")")) {
         (List.rev(acc), seg);
       } else {
-        switch (weave_trigger(targets, seg)) {
-        | Some((head, rest)) => loop(List.rev_append(head, acc), rest)
-        | None =>
-          switch (seg) {
-          | [] => (List.rev(acc), [])
-          | [
-              Tile({ form: Form.Compound(Parens), children: [child], _ }),
-              ...rest,
-            ]
-              when literal_triggers && is_trigger_next() =>
-            /* For file positions, the invocation starts here. Only the
-               editor added these grouping parens. Written ones still
-               have an opening token in the source. */
-            loop(acc, child @ rest)
-          | [Tile(pt), ...rest]
-              when
-                Tile.has_label(pt, ["+"])
-                && Tile.mold(pt).out == Sort.Typ
-                && peek(0) != Some("+") =>
-            /* the printer emits a leading + on sums; the source may not have
-               one (both spellings read as the same Sum) — skip the piece */
-            loop(acc, rest)
-          | [Tile(t), ..._] as seg
-              when
-                Tile.mold(t).out == Sort.Typ
-                && !Tile.has_label(t, ["+"])
-                && peek(0) == Some("+") =>
-            /* the mirror case: the source spells the optional leading + on a
-               sum the printer omitted (menhir terms lose the leading-plus id
-               evidence this branch's printer reads) — land the prefix tile
-               the typing parser would make. An inserted prefix may follow
-               another plus. Let the same remolding as typing settle it. */
-            let (gap, _) = expect("+");
-            if (loading) {
-              annotation := `Ambiguous;
-            };
-            let plus =
-              Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []);
-            loop([plus, ...List.rev_append(gap_pieces(gap), acc)], seg);
-          | [p, ...rest] =>
-            loop(List.rev_append(weave_piece(p), acc), rest)
+        switch (seg) {
+        /* Expanded segments carry whitespace from earlier passes, while
+           gaps come from the source tokens. Drop secondaries first so
+           literal_triggers sees the next real piece. */
+        | [Secondary(_), ...rest] => loop(acc, rest)
+        | [
+            Tile({ form: Form.Compound(Parens), children: [child], _ }),
+            ...rest,
+          ]
+            when literal_triggers && is_trigger_next() =>
+          /* For file positions, the invocation starts here. Only the
+             editor added these grouping parens. Written ones still
+             have an opening token in the source. */
+          loop(acc, child @ rest)
+        | []
+        | [Tile(_) | Grout(_) | Projector(_), ..._] =>
+          switch (weave_trigger(~at_start=List.is_empty(acc), targets, seg)) {
+          | Some((head, rest)) => loop(List.rev_append(head, acc), rest)
+          | None =>
+            switch (seg) {
+            | [] => (List.rev(acc), [])
+            | [Tile(pt), ...rest]
+                when
+                  Tile.has_label(pt, ["+"])
+                  && Tile.mold(pt).out == Sort.Typ
+                  && peek(0) != Some("+") =>
+              /* the printer emits a leading + on sums; the source may not have
+                 one (both spellings read as the same Sum) — skip the piece */
+              loop(acc, rest)
+            | [Tile(t), ..._] as seg
+                when
+                  Tile.mold(t).out == Sort.Typ
+                  && !Tile.has_label(t, ["+"])
+                  && peek(0) == Some("+") =>
+              /* the mirror case: the source spells the optional leading + on a
+                 sum the printer omitted (menhir terms lose the leading-plus id
+                 evidence this branch's printer reads) — land the prefix tile
+                 the typing parser would make. An inserted prefix may follow
+                 another plus. Let the same remolding as typing settle it. */
+              let (gap, _) = expect("+");
+              if (loading) {
+                annotation := `Ambiguous;
+              };
+              let plus =
+                Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []);
+              loop([plus, ...List.rev_append(gap_pieces(gap), acc)], seg);
+            | [p, ...rest] =>
+              loop(List.rev_append(weave_piece(p), acc), rest)
+            }
           }
         };
       };
@@ -559,13 +575,16 @@ let weave =
      Returns the pieces the trigger contributes and the segment left over;
      None when the next source token is not a trigger this parse handles. */
   and weave_trigger =
-      (targets, seg: Segment.t): option((list(Piece.t), Segment.t)) =>
+      (~at_start, targets, seg: Segment.t)
+      : option((list(Piece.t), Segment.t)) =>
     switch (seg) {
     | [] => None
     | [_, ..._] when !is_trigger_next() => None
-    | [_, ..._] when literal_triggers && shares_target() =>
-      /* The expanded segment starts at the inner invocation. Measure
-         the missing outer one from the file, keeping the operand IDs. */
+    | [_, ..._]
+        when literal_triggers && dropped_inner_trigger(~at_start, seg) =>
+      /* The expanded segment kept the outer invocation and dropped the
+         inner one. Measure the missing inner one from the file, keeping
+         the operand IDs. */
       let (trigger, gap, inner, rest) = consume_trigger(seg);
       Some((gap_pieces(gap) @ Segment.invocation(trigger, inner), rest));
     | [_, ..._] when literal_triggers => None

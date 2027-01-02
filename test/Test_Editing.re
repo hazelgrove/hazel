@@ -9136,8 +9136,8 @@ let refractor_tests = [
   test_refractor(
     ~name="Paste nested probes on a sum under *",
     ~acts=mk("¦") @ [Paste("^^statics(^^probe(1 + 2)) * 3")],
-    /* one refractor per term: the inner trigger's stays */
-    ~printed="(^^probe(1 + 2)) * 3",
+    /* one refractor per term: pins apply in closing order, so the outer stays */
+    ~printed="(^^statics(1 + 2)) * 3",
     ~term="(1 + 2) * 3",
     (),
   ),

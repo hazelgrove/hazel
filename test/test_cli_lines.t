@@ -118,7 +118,7 @@ inside the probe and after it. Written parentheses still count.
   PASS [line 1]: test true end
 
 Two triggers on the same operand leave one editor pin. Both invocations
-still occupy space in the file. Losing the outer one used to shift the
+still occupy space in the file. Losing the inner one used to shift the
 earlier carets to columns 10 and 16 and cut the excerpt to "st true end;".
 
   $ printf '^^probe(x+2)*y; ^^statics(^^probe(1))' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors

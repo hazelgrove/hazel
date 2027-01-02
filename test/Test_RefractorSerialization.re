@@ -398,8 +398,8 @@ let grouping_tests = [
     ~printed="( ^^probe(1 + 2) ) * 3",
   ),
   /* Nested triggers add one pair, and the round trip is stable. A term
-     holds one refractor (ZipperBase.add_manual), so of two triggers on the
-     same target the inner one stays, as before. */
+     holds one refractor, and pins apply in closing order so of two
+     triggers on the same target the outer one stays. */
   test_load(
     ~name="Probe on a probed sum under *",
     ~code="^^probe(^^probe(1 + 2)) * 3",
@@ -410,13 +410,13 @@ let grouping_tests = [
     ~name="Statics on a probed sum under *",
     ~code="^^statics(^^probe(1 + 2)) * 3",
     ~term="(1 + 2) * 3",
-    ~printed="(^^probe(1 + 2)) * 3",
+    ~printed="(^^statics(1 + 2)) * 3",
   ),
   test_load(
     ~name="Probe on a statics'd sum under *",
     ~code="^^probe(^^statics(1 + 2)) * 3",
     ~term="(1 + 2) * 3",
-    ~printed="(^^statics(1 + 2)) * 3",
+    ~printed="(^^probe(1 + 2)) * 3",
   ),
   test_load(
     ~name="Probe on a product of a probed sum",

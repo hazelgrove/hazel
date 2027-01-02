@@ -195,7 +195,7 @@ let quote_left_open = (text: string): bool =>
   |> Option.is_some;
 
 /* Only one manual pin fits on a root. When the entire operand is
-   another invocation, the inner pin wins (ZipperBase.add_manual). */
+   another invocation, the outer pin wins (closing order). */
 let shares_root = tokens =>
   switch (tokens) {
   | [token, "(", ...rest]
@@ -270,13 +270,28 @@ type speed =
    Grouping parentheses do not count, but a trigger's closing edge does.
    Spaces can move outside the trigger when the editor prints a pin. */
 let probe_coverage = (~source=false, text) => {
-  let rec go = (stack, tokens) =>
+  let rec skip_shared = (stack, tokens) =>
     switch (tokens) {
     | [token, "(", ...rest]
-        when Option.is_some(Triggers.refractor_of_invoke_token(token)) =>
-      source && shares_root(rest)
-        ? go([false, ...stack], rest)
-        : [token, ...go([true, ...stack], rest)]
+        when
+          Option.is_some(Triggers.refractor_of_invoke_token(token))
+          && Option.equal(
+               String.equal,
+               List.hd(after_group(1, rest)),
+               Some(")"),
+             ) =>
+      skip_shared([false, ...stack], rest)
+    | _ => go(stack, tokens)
+    }
+  and go = (stack, tokens) =>
+    switch (tokens) {
+    | [token, "(", ...rest]
+        when Option.is_some(Triggers.refractor_of_invoke_token(token)) => [
+        token,
+        ...source
+             ? skip_shared([true, ...stack], rest)
+             : go([true, ...stack], rest),
+      ]
     | ["(", ...rest] => go([false, ...stack], rest)
     | [")", ...rest] =>
       switch (stack) {
