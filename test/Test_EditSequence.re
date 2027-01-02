@@ -1059,7 +1059,18 @@ let shrink = (keys, yield) => {
           give(Edit(Paste(String.concat(cs))))
         );
       };
-    | _ => ()
+    | PasteInTextArea(s) =>
+      if (String.length(s) <= 200) {
+        deletions(Token.to_list(s), cs =>
+          give(PasteInTextArea(String.concat(cs)))
+        );
+      }
+    /* Only pasted strings carry a payload to shrink inside a single key. */
+    | Edit(_)
+    | Tab
+    | Undo
+    | Redo
+    | PasteClipboard => ()
     };
   QCheck.Shrink.list_elems(pasted, keys, yield);
 };
@@ -2073,7 +2084,12 @@ let quote_in_textarea =
                 true,
                 String.is_substring(Test_Undo.text_of(m), ~substring="2"),
               )
-            | _ => ()
+            | Edit(Select(All) | Paste(_) | Move(_) | Insert("1")) => ()
+            | Tab
+            | PasteClipboard
+            | Edit(_) =>
+              /* quote_in_textarea only emits the setup, paste, undo, redo and insert steps below. */
+              Alcotest.fail("unexpected step in quote_in_textarea")
             };
           },
         [

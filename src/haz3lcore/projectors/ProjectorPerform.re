@@ -34,12 +34,28 @@ let seg_root_id = (seg: Base.segment): option(Id.t) =>
 let initial_model = (kind, seg, ~elaborated) => {
   let (module P) = ProjectorInit.to_module(kind);
   let* any = MakeTerm.for_projection(seg);
-  switch (P.init(any), any) {
-  | (None, Exp(exp)) when P.elaborate_syntax =>
-    let* elab_exp =
-      Language.Exp.find_by_id(Language.Exp.rep_id(exp), elaborated);
-    P.init(Exp(elab_exp));
-  | (model, _) => model
+  switch (P.init(any)) {
+  | Some(_) as model => model
+  | None when P.elaborate_syntax =>
+    switch (any) {
+    | Exp(exp) =>
+      let* elab_exp =
+        Language.Exp.find_by_id(Language.Exp.rep_id(exp), elaborated);
+      P.init(Exp(elab_exp));
+    /* Only expressions have an elaborated form (~elaborated: Language.Exp.t). */
+    | Pat(_)
+    | Typ(_)
+    | TPat(_)
+    | Rul(_)
+    | Mod(_)
+    | Sig(_)
+    | MPat(_)
+    | Label(_)
+    | Hyp(_)
+    | Drv(_)
+    | Any () => None
+    }
+  | None => None
   };
 };
 
@@ -81,7 +97,10 @@ let replace_projector = (f, id, z) => {
   let replace = (piece: Base.piece): Base.segment =>
     switch (piece) {
     | Projector(pr) when Id.equal(pr.id, id) => f(pr)
-    | _ => [piece]
+    | Projector(_)
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_) => [piece]
     };
   ZipperBase.MapPiece.fast_local_seg(replace, id, z);
 };
@@ -259,15 +278,28 @@ let model_at =
   };
 
 /* A CSV control starts on [] and can then hold the rows it loaded.
-   For every other operand ask whether we could place the projector here. */
+   Every other kind listed below accepts an operand iff we could place it there. */
 let can_show = (kind: ProjectorCore.Kind.t, seg, ~elaborated) =>
   switch (kind) {
   | Csv =>
     switch (MakeTerm.for_projection(seg)) {
     | Some(Exp({ term: ListLit(_), _ })) => true
-    | _ => false
+    /* Only list literals hold CSV rows; every other sort or expression form is rejected. */
+    | Some(_)
+    | None => false
     }
-  | _ => Option.is_some(initial_model(kind, seg, ~elaborated))
+  | Fold
+  | Probe
+  | Statics
+  | Checkbox
+  | Slider
+  | SliderF
+  | Card
+  | Livelit
+  | TextArea
+  | Table
+  | Keybinding
+  | Color => Option.is_some(initial_model(kind, seg, ~elaborated))
   };
 
 let migrate_to_operand = (z, id, inner) =>
