@@ -181,7 +181,13 @@ type value_comparison = {
   equal: (Exp.t, Exp.t) => bool,
   held: ref(String.Set.t),
 };
-let value_comparison = (): value_comparison => {
+let value_comparison =
+    (
+      ~ignore_unknown_provenance=Equality.semantic_settings.
+                                   ignore_unknown_provenance,
+      (),
+    )
+    : value_comparison => {
   /* What each name in `resolved` stands for: an environment and a name in it */
   let read = Stdlib.Hashtbl.create(256);
   /* `e` without environments, where each name that a function reads from one says
@@ -249,6 +255,7 @@ let value_comparison = (): value_comparison => {
     || Equality.(
          equality({
            ...semantic_settings,
+           ignore_unknown_provenance,
            free_var_handler: Some((_, x, e2) => equal_free(x, e2)),
          })
        ).
@@ -303,9 +310,10 @@ let value_comparison = (): value_comparison => {
 };
 
 /* Checks that two runs of the program have the same samples: at each probe, the
-   same values from the same calls with the same bindings, in the same order.
+   same values from the same calls and definitions with the same bindings,
+   in the same order.
    Not the times and the numbers of steps, which tell runs apart. Nor the id
-   of a call or of a binding outside the program's `written_ids`. */
+   of a call, definition or binding outside the program's `written_ids`. */
 let check_same_samples =
     (
       msg: string,
@@ -314,10 +322,12 @@ let check_same_samples =
       received: Sample.Map.t,
     )
     : unit => {
+  let same_site = (a, b) =>
+    Id.equal(a, b) || !Id.Set.mem(ids, a) && !Id.Set.mem(ids, b);
+  /* A probe links to the definition even when the call itself stayed put. */
   let equal_call = (c1: CallStack.frame, c2: CallStack.frame) =>
-    CallStack.equal_frame(c1, c2)
-    || !Id.Set.mem(ids, c1.id)
-    && !Id.Set.mem(ids, c2.id);
+    same_site(c1.id, c2.id)
+    && Option.equal(same_site, c1.fn_def_id, c2.fn_def_id);
   let { equal: equal_exp, held } = value_comparison();
   let equal_value = (v1: CallStack.elided_value, v2: CallStack.elided_value) =>
     switch (v1, v2) {
@@ -337,7 +347,8 @@ let check_same_samples =
   let differences = (s1: Sample.t, s2: Sample.t): list(string) =>
     List.filter_map(
       [
-        ("calls", List.equal(equal_call, s1.call_stack, s2.call_stack)),
+        ("call and definition", Option.equal(equal_call, s1.frame, s2.frame)),
+        ("call stack", List.equal(equal_call, s1.call_stack, s2.call_stack)),
         ("value", equal_exp(s1.value, s2.value)),
         ("argument", Option.equal(equal_value, s1.args, s2.args)),
         ("bindings", List.equal(equal_entry, s1.env, s2.env)),

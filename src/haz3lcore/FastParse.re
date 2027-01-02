@@ -415,9 +415,12 @@ let weave =
           /* the mirror case: the source spells the optional leading + on a
              sum the printer omitted (menhir terms lose the leading-plus id
              evidence this branch's printer reads) — land the prefix tile
-             the typing parser would make */
+             the typing parser would make. An inserted prefix may follow
+             another plus. Let the same remolding as typing settle it. */
           let (gap, _) = expect("+");
-          operator();
+          if (loading) {
+            annotation := `Ambiguous;
+          };
           let plus =
             Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []);
           loop([plus, ...List.rev_append(gap_pieces(gap), acc)], seg);

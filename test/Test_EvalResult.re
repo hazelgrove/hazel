@@ -178,13 +178,14 @@ let check_result_hidden_by_settings = () => {
   );
 };
 
-let calculate = (~queue_worker=None, model, term) => {
+let calculate = (~queue_worker=None, ~incremental_eval=true, model, term) => {
   open Language;
   let settings = {
     ...CoreSettings.off,
     statics: true,
     elaborate: true,
     dynamics: true,
+    incremental_eval,
   };
   Web.EvalResult.Update.calculate(
     ~settings,
@@ -406,7 +407,13 @@ let test_superseded_evaluation = () => {
   let requests = ref([]);
   let calculate =
     calculate(
-      ~queue_worker=Some(request => requests := [request, ...requests^]),
+      ~queue_worker=
+        Some(
+          request => {
+            requests := [request, ...requests^];
+            Web.WorkerClient.new_request_id();
+          },
+        ),
     );
   let update = (model, term, action) =>
     calculate(
@@ -487,6 +494,79 @@ let test_superseded_evaluation = () => {
 
   let model = update(model, edited(101), finish(evaluation));
   check(bool, "all marks at the end", true, reused(model) >= 2);
+};
+
+module IncrementalSetting = {
+  open Language;
+  module Model = Web.EvalResult.Model;
+  module Programs = Test_Evaluator_Incremental.Waiting;
+
+  /* Give the worker the cost of an expensive run, as in the cost gate test. */
+  let worker = (~incremental_eval, model: Model.t, term) => {
+    let prev = Model.latest_incr_eval(model);
+    let model = {
+      ...model,
+      incr_eval:
+        Calculated({
+          ...prev,
+          steps: WorkerServer.incremental_min_prev_steps,
+        }),
+    };
+    let request = ref(None);
+    ignore(
+      calculate(
+        ~queue_worker=
+          Some(
+            r => {
+              request := Some(r);
+              Web.WorkerClient.new_request_id();
+            },
+          ),
+        ~incremental_eval,
+        model,
+        term,
+      ),
+    );
+    Test_WorkerServer.run_request(Option.value_exn(request^));
+  };
+
+  let sync = (~incremental_eval, model, term) =>
+    Model.latest_incr_eval(calculate(~incremental_eval, model, term));
+
+  /* With reuse off the cache records the edited literal and no reuse marks. */
+  let from_scratch = (term, cache: EvaluatorState.incr_eval) => {
+    let edited = Test_Evaluator_Incremental.nth_top_level_rhs(1, term);
+    Id.Map.is_empty(cache.reused)
+    && Option.exists(
+         Id.Map.find(cache.entries, Exp.rep_id(edited)), ~f=entry =>
+         Exp.fast_equal(entry.value, edited)
+       );
+  };
+
+  /* The unchanged first binding makes this edit reusable on both paths. */
+  let respects_setting = (run, model, term) => {
+    let on: EvaluatorState.incr_eval =
+      run(~incremental_eval=true, model, term);
+    !Id.Map.is_empty(on.reused)
+    && from_scratch(term, run(~incremental_eval=false, model, term));
+  };
+
+  let program = defs => "let keep = 10 + 1 in " ++ Programs.source_of(defs);
+  let law =
+    QuickAndSlow.law(
+      ~quick=2,
+      ~count=40,
+      "Turning off incremental evaluation prevents reuse in the worker and on the main thread",
+      QCheck.make(~print=program, Programs.program),
+      defs => {
+        let before = Test_Evaluator_Prelude.parse_exp(program(defs));
+        let model = calculate(Model.init, before);
+        let after =
+          Test_Evaluator_Incremental.replace_int_lit(~from=2, ~to_=7, before);
+        respects_setting(worker, model, after)
+        && respects_setting(sync, model, after);
+      },
+    );
 };
 
 let tests = (
@@ -589,5 +669,6 @@ let tests = (
       `Quick,
       test_superseded_evaluation,
     ),
-  ],
+  ]
+  @ IncrementalSetting.law,
 );
