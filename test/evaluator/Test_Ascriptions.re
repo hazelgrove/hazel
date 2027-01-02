@@ -739,6 +739,7 @@ let same_site = (tree, cast, operand) =>
   switch (Exp.find_by_id(Exp.rep_id(cast), tree)) {
   | Some({ term: Asc(other, _), _ }) =>
     Id.equal(Exp.rep_id(operand), Exp.rep_id(other))
+  /* Only an ascription at the same id can preserve the cast site. */
   | _ => false
   };
 
@@ -748,6 +749,7 @@ let keeps_cast_sites = (before, after) =>
     Exp.find_subterm(before, ~f=e =>
       switch (e.term) {
       | Asc(body, _) => !same_site(after, e, body)
+      /* Only ascriptions are cast sites. */
       | _ => false
       }
     )
@@ -949,6 +951,7 @@ let has_joinable_pair = (~present=(_, _) => false, exp) =>
           | None => false
           }
         )
+      /* Only adjacent ascriptions form a joinable pair. */
       | _ => false
       }
     ),
@@ -1021,6 +1024,7 @@ let check_step = (~chain, ~stuck, ~steps, ~onto_cast, elab: Exp.t) =>
         if (has_cast_part(inner)) {
           reach(onto_cast);
         };
+      /* Only an ascription can take an ascription transition step. */
       | _ => QCheck.Test.fail_report("ascription step without a cast")
       };
       joins_in_one_step(elab, stepped);
