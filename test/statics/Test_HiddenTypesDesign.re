@@ -2263,7 +2263,7 @@ R.Val.read(R.sum(R.add(R.Key.one, R.Val.zero, R.empty)))|},
         "a pathless argument where the result needs its path",
         two ++ "let f=fun (m:Counter) -> m.start in f(if true then A else O)",
         Errors([
-          "f(if true then A else O): The result type needs this argument’s path. Give the argument a name with let first, or annotate the result with ? where it depends on the argument",
+          "f(if true then A else O): The result type needs this argument's path. Give the argument a name with let first, or annotate the result with ? where it depends on the argument",
         ]),
       ),
     ],
