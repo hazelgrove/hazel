@@ -6,6 +6,7 @@ let clear_pending_assistant_stream: AgentModel.Model.t => AgentModel.Model.t;
 let test_results_for_context: option(Language.TestResults.t) => string;
 let llm_context_snapshot_text:
   (
+    ~for_compaction: bool=?,
     ~session_mode: AgentGlobals.Model.session_mode,
     ~cell_result: EvalResult.Model.t,
     CodeWithStatics.Model.t,
