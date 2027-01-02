@@ -245,12 +245,9 @@ let rec argument = (ctx: Ctx.t, input, x) => {
                )
           };
         switch (supplied) {
-        | Some([entry])
+        | Some(entries)
             when
-              TupleEntry.may_line_up(
-                Typ.label_claim(field),
-                TupleEntry.term_claim(entry),
-              ) =>
+              LabeledTupleStaticsHelpers.sole_entry_lines_up(field, entries) =>
           None
         | Some(_) => Some((name, ty))
         | None => None
