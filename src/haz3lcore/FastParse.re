@@ -454,14 +454,16 @@ let weave =
   /* When the collecting weave ran (fast parse), `dropped` holds the exact
      token indices of replaced triggers. Only when a file fell back to the
      slow parse (`dropped = None`) fall back to checking whether the expanded
-     segment lacks a matching head refractor tile (slow-parsed files never
-     have editor-added grouping parens), or whether a same-kind trigger's
-     closing paren is immediately followed by `)` while trailing pieces remain
-     after the surviving head invocation (a dropped trigger around a surviving
-     subterm trigger of the same kind). */
-  let close_of =
+     segment lacks a matching head refractor invocation, or whether the source
+     trigger encloses strictly more non-refractor token characters than the
+     surviving head invocation's body (a dropped trigger around a surviving
+     subterm trigger of the same kind, e.g. `^^probe(^^probe(x) + 2)` inside
+     `^^probe(^^probe(^^probe(x) + 2) * 3)`). Both sides are precomputed once
+     in O(n) so each check is O(1). */
+  let (close_of, core_prefix, body_weight_of) =
     if (literal_triggers && Option.is_none(dropped)) {
-      let arr = Array.create(~len=Array.length(toks), -1);
+      let n = Array.length(toks);
+      let close = Array.create(~len=n, -1);
       let stack = ref([]);
       Array.iteri(toks, ~f=(i, t) =>
         if (String.equal(t.text, "(")) {
@@ -469,15 +471,69 @@ let weave =
         } else if (String.equal(t.text, ")")) {
           switch (stack^) {
           | [open_i, ...rest] =>
-            arr[open_i] = i;
+            close[open_i] = i;
             stack := rest;
           | [] => ()
           };
         }
       );
-      arr;
+      let is_refractor_tok = Array.create(~len=n, false);
+      for (i in 0 to n - 2) {
+        if (trigger_is_refractor(toks[i].text)
+            && String.equal(toks[i + 1].text, "(")
+            && String.equal(toks[i + 1].gap, "")
+            && close[i + 1] >= 0) {
+          is_refractor_tok[i] = true;
+          is_refractor_tok[i + 1] = true;
+          is_refractor_tok[close[i + 1]] = true;
+        };
+      };
+      let prefix = Array.create(~len=n + 1, 0);
+      for (i in 0 to n - 1) {
+        let w =
+          if (is_refractor_tok[i]) {
+            0;
+          } else {
+            let txt = toks[i].text;
+            if (String.equal(txt, "?")
+                || String.equal(txt, implicit_hole)
+                || String.equal(txt, concave_hole)) {
+              1;
+            } else {
+              String.length(txt);
+            };
+          };
+        prefix[i + 1] = prefix[i] + w;
+      };
+      let weights = ref(Id.Map.empty);
+      let rec seg_weight = (acc: int, pieces: Segment.t): int =>
+        switch (pieces) {
+        | [] => acc
+        | [Tile(t), Tile({ children: [body], _ } as arg), ...rest]
+            when
+              Tile.arity(t) == 1
+              && trigger_is_refractor(Tile.token(t, 0))
+              && Tile.has_label(arg, ["(", ")"]) =>
+          let w = seg_weight(0, body);
+          weights := Id.Map.set(weights^, ~key=arg.id, ~data=w);
+          seg_weight(acc + w, rest);
+        | [p, ...rest] => seg_weight(acc + piece_weight(p), rest)
+        }
+      and piece_weight = (p: Piece.t): int =>
+        switch (p) {
+        | Secondary(_) => 0
+        | Grout(_) => 1
+        | Projector(pr) => piece_weight(pr.syntax)
+        | Tile(t) =>
+          let label_w =
+            List.sum((module Int), Tile.label(t), ~f=String.length);
+          let kids_w = List.sum((module Int), t.children, ~f=seg_weight(0));
+          label_w + kids_w;
+        };
+      ignore(seg_weight(0, seg));
+      (close, prefix, weights^);
     } else {
-      [||];
+      ([||], [||], Id.Map.empty);
     };
   let is_dropped = (seg: Segment.t): bool =>
     switch (dropped) {
@@ -486,17 +542,15 @@ let weave =
       trigger_is_refractor(toks[idx^].text)
       && (
         switch (seg) {
-        | [Tile(t), Tile(_), ...rest]
+        | [Tile(t), Tile(arg), ..._]
             when same_refractor(toks[idx^].text, Tile.token(t, 0)) =>
-          let close = close_of[idx^ + 1];
-          List.exists(rest, ~f=p => !Piece.is_secondary(p))
-          && close >= 0
-          && close
-          + 1 < Array.length(toks)
-          && String.equal(toks[close + 1].text, ")");
-        | [Tile(t), ..._] =>
-          !same_refractor(toks[idx^].text, Tile.token(t, 0))
-        | [Grout(_) | Secondary(_) | Projector(_), ..._]
+          switch (Id.Map.find(body_weight_of, arg.id)) {
+          | Some(body_w) =>
+            let close = close_of[idx^ + 1];
+            close >= 0 && core_prefix[close] - core_prefix[idx^ + 2] > body_w;
+          | None => true
+          }
+        | [Tile(_) | Grout(_) | Secondary(_) | Projector(_), ..._]
         | [] => true
         }
       )

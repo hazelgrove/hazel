@@ -185,6 +185,43 @@ keeps its positions too.
     --> -:1:49
     --> -:1:31
     --> -:1:41
+  $ printf '^^probe(^^probe(^^probe(x) + 2) * 3); y : (1, 2)' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep ' --> ' errors
+    --> -:1:44
+    --> -:1:47
+    --> -:1:25
+    --> -:1:39
+  $ printf '^^probe(^^probe(^^probe(x) :: xs) :: ys); z : (1, 2)' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep ' --> ' errors
+    --> -:1:48
+    --> -:1:51
+    --> -:1:25
+    --> -:1:31
+    --> -:1:38
+    --> -:1:43
+  $ printf '^^probe(^^probe(1 + ^^probe(x)) * 2); y : (1, 2)' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep ' --> ' errors
+    --> -:1:44
+    --> -:1:47
+    --> -:1:29
+    --> -:1:39
+  $ printf '(^^probe(^^probe(let a = 1 in ^^probe(x)) + 2)); y : (1, 2)' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep ' --> ' errors
+    --> -:1:55
+    --> -:1:58
+    --> -:1:39
+    --> -:1:50
+  $ printf '^^statics(^^probe(1 + ^^statics(x)) * 2); y : (1, 2)' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep ' --> ' errors
+    --> -:1:48
+    --> -:1:51
+    --> -:1:33
+    --> -:1:43
 
 A pin discards an unused option. Its spelling still counts in the file,
 and must not undo the grouping correction on the earlier probe.
