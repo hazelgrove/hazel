@@ -359,6 +359,11 @@ and in_typ = (~memo: option(Memo.t(t))=?, t: Typ.t): t => {
   };
   let _ =
     Typ.map_values(
+      ~rule=
+        (bound, _, r) => {
+          note(bound, in_rul(~memo?, r));
+          r;
+        },
       ~bind=(bound, x) => [x, ...bound],
       ~root=
         (bound, x) => {

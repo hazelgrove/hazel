@@ -2649,18 +2649,35 @@ let tests = (
       "rules in a hole bind their names",
       `Quick,
       () => {
-        let rule = (
-          Pat.var("x"),
-          Exp.tuple([Exp.var("x"), Exp.var("y")]),
-        );
-        let rules: Language.Rul.t =
-          IdTagged.fresh(Rules(Exp.var("z"), [rule]): Language.Rul.term);
-        let hole = Language.Exp.fresh(MultiHole([Rul(rules)]));
-        check(
-          list(string),
-          "only x is bound",
-          ["y", "z"],
-          Language.Exp.free_vars(hole),
+        let piece = (x, y) => {
+          let rule = (Pat.var(x), Exp.tuple([Exp.var(x), Exp.var(y)]));
+          let rules: Language.Rul.t =
+            IdTagged.fresh(Rules(Exp.var("z"), [rule]): Language.Rul.term);
+          Language.Grammar.Rul(rules);
+        };
+        let in_type = r =>
+          Exp.asc(Exp.empty_hole(), Typ.unknown(Hole(MultiHole([r]))));
+        let in_expression = r => Language.Exp.fresh(MultiHole([r]));
+        let env =
+          Environment.of_list([("x", Exp.int(42)), ("y", Exp.var("x"))]);
+        List.iter(
+          [in_expression, in_type],
+          ~f=wrap => {
+            let hole = wrap(piece("x", "y"));
+            check(
+              list(string),
+              "only x is bound",
+              ["y", "z"],
+              Language.Exp.free_vars(hole),
+            );
+            Rules.free_vars_agree(QCheck_Util.show_core_exp, hole);
+            check(
+              named,
+              "the bound use follows the pattern and the inserted x stays free",
+              wrap(piece("x'", "x")),
+              Substitution.in_exp(env, hole),
+            );
+          },
         );
       },
     ),

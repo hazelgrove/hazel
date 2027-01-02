@@ -1230,6 +1230,7 @@ let free_vars = (e: t): list(Var.t) => {
   and go_typ = (bound, t) => ignore(f_typ(bound, Fn.id, t))
   and f_typ = (bound, _, t) =>
     Typ.map_values(
+      ~rule=f_rul,
       ~bind=
         (bound, x) =>
           [

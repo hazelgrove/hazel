@@ -790,6 +790,7 @@ and in_typ =
       typ: Typ.t,
     ) =>
   Typ.map_values(
+    ~rule=(env, _, r) => in_rul(memo, normalized, ~scope, env, r),
     ~bind=(env, x) => Environment.extend(env, (x, Exp.fresh(Var(x)))),
     ~root=FreeVars.root,
     ~expression=(env, e) => go(memo, normalized, ~scope, env, e),
