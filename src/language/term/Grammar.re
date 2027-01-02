@@ -336,22 +336,62 @@ and filter('a) = {
   act: FilterAction.t,
 };
 
-let rec map_known: 'a 'b. (typ_t('a) => typ_t('b), known('a)) => known('b) =
-        (f, { at, parts }) => {
-  at: Option.map(~f, at),
-  parts:
-    switch (parts) {
-    | Nothing => Nothing
-    | Entries(ks) => Entries(List.map(~f=map_known(f), ks))
-    | Members(ks) =>
-      Members(List.map(~f=((name, k)) => (name, map_known(f, k)), ks))
-    | Result(k) => Result(map_known(f, k))
-    | Elements(k) => Elements(map_known(f, k))
-    },
+type annotation_memo('a, 'b) = {
+  typs: ObjectTable.t(typ_t('a), typ_t('b)),
+  known_nodes: ObjectTable.t(known('a), known('b)),
+  known_parts: ObjectTable.t(known_parts('a), known_parts('b)),
 };
 
-let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
-        (f, e): exp_t(b) => {
+let make_annotation_memo = (): annotation_memo('a, 'b) => {
+  typs: ObjectTable.create(),
+  known_nodes: ObjectTable.create(),
+  known_parts: ObjectTable.create(),
+};
+
+/* What is known of a module (and shared type DAGs inside it) can be referenced
+   from many members (e.g. diamond aliases), so memoize [known] records,
+   non-empty [known_parts], and [typ_t] nodes per traversal, matching
+   [Known.map] and [TypWalk.once]. */
+let map_known_with =
+    (type a, type b, ~memo: annotation_memo(a, b), f: typ_t(a) => typ_t(b))
+    : (known(a) => known(b)) => {
+  let rec go = (k: known(a)): known(b) =>
+    ObjectTable.find_or_add(memo.known_nodes, k, () =>
+      {
+        at: Option.map(~f, k.at),
+        parts:
+          switch (k.parts) {
+          /* Nothing is an immediate integer in JS; never pass it to WeakMap. */
+          | Nothing => Nothing
+          | Entries(ks) =>
+            ObjectTable.find_or_add(memo.known_parts, k.parts, () =>
+              Entries(List.map(~f=go, ks))
+            )
+          | Members(ks) =>
+            ObjectTable.find_or_add(memo.known_parts, k.parts, () =>
+              Members(List.map(~f=((name, k)) => (name, go(k)), ks))
+            )
+          | Result(k') =>
+            ObjectTable.find_or_add(memo.known_parts, k.parts, () =>
+              Result(go(k'))
+            )
+          | Elements(k') =>
+            ObjectTable.find_or_add(memo.known_parts, k.parts, () =>
+              Elements(go(k'))
+            )
+          },
+      }
+    );
+  go;
+};
+
+let map_known: 'a 'b. (typ_t('a) => typ_t('b), known('a)) => known('b) =
+    (f, k) =>
+  map_known_with(~memo=make_annotation_memo(), f, k);
+
+let rec map_exp_annotation_with
+        : type a b. (annotation_memo(a, b), a => b, exp_t(a)) => exp_t(b) =
+        (memo, f, e): exp_t(b) => {
   let (term, annotation) = (e.term, e.annotation);
   let new_annotation: b = f(annotation);
   let term: exp_term(b) =
@@ -359,9 +399,9 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
     | Invalid(s) => Invalid(s)
     | EmptyHole => EmptyHole
     | MultiHole(l) =>
-      MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
+      MultiHole(List.map(~f=x => map_any_annotation_with(memo, f, x), l))
     | DynamicErrorHole(e, err) =>
-      DynamicErrorHole(map_exp_annotation(f, e), err)
+      DynamicErrorHole(map_exp_annotation_with(memo, f, e), err)
     | Deferral(pos) => Deferral(pos)
     | Undefined => Undefined
     | Atom(c) => Atom(c)
@@ -369,121 +409,184 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
     | LivelitName(s) => LivelitName(s)
     | ListLit((l, t)) =>
       ListLit((
-        List.map(~f=x => map_exp_annotation(f, x), l),
-        map_typ_annotation(f, t),
+        List.map(~f=x => map_exp_annotation_with(memo, f, x), l),
+        map_typ_annotation_with(memo, f, t),
       ))
     | Constructor(s, t) =>
       Constructor(
         s,
-        Option.map(~f=Option.map(~f=map_typ_annotation(f)), t),
+        Option.map(~f=Option.map(~f=map_typ_annotation_with(memo, f)), t),
       )
     | Fun(p, e, t, v) =>
       Fun(
-        map_pat_annotation(f, p),
-        map_exp_annotation(f, e),
-        Option.map(~f=x => map_typ_annotation(f, x), t),
+        map_pat_annotation_with(memo, f, p),
+        map_exp_annotation_with(memo, f, e),
+        Option.map(~f=x => map_typ_annotation_with(memo, f, x), t),
         v,
       )
     | TypFun(p, e, v) =>
-      TypFun(map_tpat_annotation(f, p), map_exp_annotation(f, e), v)
+      TypFun(
+        map_tpat_annotation_with(memo, f, p),
+        map_exp_annotation_with(memo, f, e),
+        v,
+      )
     | Tuple(l) =>
       Tuple(
-        List.map(~f=map_tuple_entry_annotation(f, map_exp_annotation), l),
+        List.map(
+          ~f=
+            map_tuple_entry_annotation_with(
+              memo,
+              f,
+              map_exp_annotation_with(memo),
+            ),
+          l,
+        ),
       )
     | LabelLit(l) => LabelLit(l)
     | Dot(e, l) =>
-      Dot(map_exp_annotation(f, e), map_label_annotation(f, l))
+      Dot(
+        map_exp_annotation_with(memo, f, e),
+        map_label_annotation_with(memo, f, l),
+      )
     | Var(v) => Var(v)
     | Let(p, e1, e2) =>
       Let(
-        map_pat_annotation(f, p),
-        map_exp_annotation(f, e1),
-        map_exp_annotation(f, e2),
+        map_pat_annotation_with(memo, f, p),
+        map_exp_annotation_with(memo, f, e1),
+        map_exp_annotation_with(memo, f, e2),
       )
     | Theorem(p, e1, e2) =>
       Theorem(
-        map_hyp_annotation(f, p),
-        map_exp_annotation(f, e1),
-        map_exp_annotation(f, e2),
+        map_hyp_annotation_with(memo, f, p),
+        map_exp_annotation_with(memo, f, e1),
+        map_exp_annotation_with(memo, f, e2),
       )
     | Forall(p, e) =>
-      Forall(map_pat_annotation(f, p), map_exp_annotation(f, e))
+      Forall(
+        map_pat_annotation_with(memo, f, p),
+        map_exp_annotation_with(memo, f, e),
+      )
     | FixF(p, e, _) =>
-      FixF(map_pat_annotation(f, p), map_exp_annotation(f, e), None)
+      FixF(
+        map_pat_annotation_with(memo, f, p),
+        map_exp_annotation_with(memo, f, e),
+        None,
+      )
     | TyAlias(p, t, e) =>
       TyAlias(
-        map_tpat_annotation(f, p),
-        map_typ_annotation(f, t),
-        map_exp_annotation(f, e),
+        map_tpat_annotation_with(memo, f, p),
+        map_typ_annotation_with(memo, f, t),
+        map_exp_annotation_with(memo, f, e),
       )
-    | Use(t, e) => Use(map_typ_annotation(f, t), map_exp_annotation(f, e))
+    | Use(t, e) =>
+      Use(
+        map_typ_annotation_with(memo, f, t),
+        map_exp_annotation_with(memo, f, e),
+      )
     | Ap(d, e1, e2) =>
-      Ap(d, map_exp_annotation(f, e1), map_exp_annotation(f, e2))
+      Ap(
+        d,
+        map_exp_annotation_with(memo, f, e1),
+        map_exp_annotation_with(memo, f, e2),
+      )
     | TypAp(e, t) =>
-      TypAp(map_exp_annotation(f, e), map_typ_annotation(f, t))
+      TypAp(
+        map_exp_annotation_with(memo, f, e),
+        map_typ_annotation_with(memo, f, t),
+      )
     | DeferredAp(e, l) =>
       DeferredAp(
-        map_exp_annotation(f, e),
-        List.map(~f=map_tuple_entry_annotation(f, map_exp_annotation), l),
+        map_exp_annotation_with(memo, f, e),
+        List.map(
+          ~f=
+            map_tuple_entry_annotation_with(
+              memo,
+              f,
+              map_exp_annotation_with(memo),
+            ),
+          l,
+        ),
       )
     | If(e1, e2, e3) =>
       If(
-        map_exp_annotation(f, e1),
-        map_exp_annotation(f, e2),
-        map_exp_annotation(f, e3),
+        map_exp_annotation_with(memo, f, e1),
+        map_exp_annotation_with(memo, f, e2),
+        map_exp_annotation_with(memo, f, e3),
       )
     | Seq(e1, e2) =>
-      Seq(map_exp_annotation(f, e1), map_exp_annotation(f, e2))
-    | Test(e) => Test(map_exp_annotation(f, e))
+      Seq(
+        map_exp_annotation_with(memo, f, e1),
+        map_exp_annotation_with(memo, f, e2),
+      )
+    | Test(e) => Test(map_exp_annotation_with(memo, f, e))
     | HintedTest(e1, h) =>
-      HintedTest(map_exp_annotation(f, e1), map_exp_annotation(f, h))
+      HintedTest(
+        map_exp_annotation_with(memo, f, e1),
+        map_exp_annotation_with(memo, f, h),
+      )
     | Filter(k, e) =>
       Filter(
-        map_stepper_filter_kind_annotation(f, k),
-        map_exp_annotation(f, e),
+        map_stepper_filter_kind_annotation_with(memo, f, k),
+        map_exp_annotation_with(memo, f, e),
       )
     | Closure(env, e) =>
       Closure(
-        Environment.map(map_exp_annotation(f), env),
-        map_exp_annotation(f, e),
+        Environment.map(map_exp_annotation_with(memo, f), env),
+        map_exp_annotation_with(memo, f, e),
       )
-    | Parens(e) => Parens(map_exp_annotation(f, e))
-    | Projector(data, e) => Projector(data, map_exp_annotation(f, e))
+    | Parens(e) => Parens(map_exp_annotation_with(memo, f, e))
+    | Projector(data, e) =>
+      Projector(data, map_exp_annotation_with(memo, f, e))
     | Cons(e1, e2, t) =>
       Cons(
-        map_exp_annotation(f, e1),
-        map_exp_annotation(f, e2),
-        map_typ_annotation(f, t),
+        map_exp_annotation_with(memo, f, e1),
+        map_exp_annotation_with(memo, f, e2),
+        map_typ_annotation_with(memo, f, t),
       )
     | ListConcat(e1, e2, t) =>
       ListConcat(
-        map_exp_annotation(f, e1),
-        map_exp_annotation(f, e2),
-        map_typ_annotation(f, t),
+        map_exp_annotation_with(memo, f, e1),
+        map_exp_annotation_with(memo, f, e2),
+        map_typ_annotation_with(memo, f, t),
       )
-    | UnOp(op, e) => UnOp(op, map_exp_annotation(f, e))
+    | UnOp(op, e) => UnOp(op, map_exp_annotation_with(memo, f, e))
     | BinOp(op, e1, e2) =>
-      BinOp(op, map_exp_annotation(f, e1), map_exp_annotation(f, e2))
+      BinOp(
+        op,
+        map_exp_annotation_with(memo, f, e1),
+        map_exp_annotation_with(memo, f, e2),
+      )
     | BuiltinFun(s) => BuiltinFun(s)
     | Match(e, l) =>
       Match(
-        map_exp_annotation(f, e),
+        map_exp_annotation_with(memo, f, e),
         List.map(
           ~f=
             ((p, e)) =>
-              (map_pat_annotation(f, p), map_exp_annotation(f, e)),
+              (
+                map_pat_annotation_with(memo, f, p),
+                map_exp_annotation_with(memo, f, e),
+              ),
           l,
         ),
       )
     | TupleExtension(e1, e2) =>
-      TupleExtension(map_exp_annotation(f, e1), map_exp_annotation(f, e2))
-    | Asc(e, t) => Asc(map_exp_annotation(f, e), map_typ_annotation(f, t))
-    | Module(items) => Module(List.map(~f=map_mod_annotation(f), items))
+      TupleExtension(
+        map_exp_annotation_with(memo, f, e1),
+        map_exp_annotation_with(memo, f, e2),
+      )
+    | Asc(e, t) =>
+      Asc(
+        map_exp_annotation_with(memo, f, e),
+        map_typ_annotation_with(memo, f, t),
+      )
+    | Module(items) =>
+      Module(List.map(~f=map_mod_annotation_with(memo, f), items))
     | ModuleExp(mp, def, body) =>
       ModuleExp(
-        map_mpat_annotation(f, mp),
-        map_exp_annotation(f, def),
-        map_exp_annotation(f, body),
+        map_mpat_annotation_with(memo, f, mp),
+        map_exp_annotation_with(memo, f, def),
+        map_exp_annotation_with(memo, f, body),
       )
     };
   {
@@ -492,23 +595,27 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
   };
 }
 
-and map_any_annotation: 'a 'b. ('a => 'b, any_t('a)) => any_t('b) = (f, e) => {
+and map_any_annotation_with
+    : 'a 'b. (annotation_memo('a, 'b), 'a => 'b, any_t('a)) => any_t('b) =
+    (memo, f, e) => {
   switch (e) {
-  | Exp(e) => Exp(map_exp_annotation(f, e))
-  | Pat(p) => Pat(map_pat_annotation(f, p))
-  | Typ(t) => Typ(map_typ_annotation(f, t))
-  | TPat(tp) => TPat(map_tpat_annotation(f, tp))
-  | Rul(r) => Rul(map_rul_annotation(f, r))
+  | Exp(e) => Exp(map_exp_annotation_with(memo, f, e))
+  | Pat(p) => Pat(map_pat_annotation_with(memo, f, p))
+  | Typ(t) => Typ(map_typ_annotation_with(memo, f, t))
+  | TPat(tp) => TPat(map_tpat_annotation_with(memo, f, tp))
+  | Rul(r) => Rul(map_rul_annotation_with(memo, f, r))
   | Drv(d) => Drv(DrvGrammar.map_any_annotation(f, d))
-  | Mod(m) => Mod(map_mod_annotation(f, m))
-  | Sig(s) => Sig(map_sig_annotation(f, s))
-  | MPat(mp) => MPat(map_mpat_annotation(f, mp))
-  | Hyp(h) => Hyp(map_hyp_annotation(f, h))
-  | Label(l) => Label(map_label_annotation(f, l))
+  | Mod(m) => Mod(map_mod_annotation_with(memo, f, m))
+  | Sig(s) => Sig(map_sig_annotation_with(memo, f, s))
+  | MPat(mp) => MPat(map_mpat_annotation_with(memo, f, mp))
+  | Hyp(h) => Hyp(map_hyp_annotation_with(memo, f, h))
+  | Label(l) => Label(map_label_annotation_with(memo, f, l))
   | Any(_) => Any()
   };
 }
-and map_pat_annotation: 'a 'b. ('a => 'b, pat_t('a)) => pat_t('b) = (f, e) => {
+and map_pat_annotation_with
+    : 'a 'b. (annotation_memo('a, 'b), 'a => 'b, pat_t('a)) => pat_t('b) =
+    (memo, f, e) => {
   let (term, annotation) = (e.term, e.annotation);
   let new_annotation = f(annotation);
   {
@@ -517,112 +624,205 @@ and map_pat_annotation: 'a 'b. ('a => 'b, pat_t('a)) => pat_t('b) = (f, e) => {
       | Invalid(s) => Invalid(s)
       | EmptyHole => EmptyHole
       | MultiHole(l) =>
-        MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
+        MultiHole(List.map(~f=x => map_any_annotation_with(memo, f, x), l))
       | Wild => Wild
       | Atom(c) => Atom(c)
-      | ListLit(l) => ListLit(List.map(~f=x => map_pat_annotation(f, x), l))
+      | ListLit(l) =>
+        ListLit(List.map(~f=x => map_pat_annotation_with(memo, f, x), l))
       | Qualified(e, l) =>
-        Qualified(map_exp_annotation(f, e), map_label_annotation(f, l))
+        Qualified(
+          map_exp_annotation_with(memo, f, e),
+          map_label_annotation_with(memo, f, l),
+        )
       | Constructor(s, t) =>
         Constructor(
           s,
-          Option.map(~f=Option.map(~f=map_typ_annotation(f)), t),
+          Option.map(~f=Option.map(~f=map_typ_annotation_with(memo, f)), t),
         )
       | Cons(p1, p2) =>
-        Cons(map_pat_annotation(f, p1), map_pat_annotation(f, p2))
+        Cons(
+          map_pat_annotation_with(memo, f, p1),
+          map_pat_annotation_with(memo, f, p2),
+        )
       | Var(v) => Var(v)
       | Tuple(l) =>
         Tuple(
-          List.map(~f=map_tuple_entry_annotation(f, map_pat_annotation), l),
-        )
-      | LabelLit(l) => LabelLit(l)
-      | Parens(p) => Parens(map_pat_annotation(f, p))
-      | Projector(data, p) => Projector(data, map_pat_annotation(f, p))
-      | TypeParams(p, tp) =>
-        TypeParams(map_pat_annotation(f, p), map_tpat_annotation(f, tp))
-      | Ap(p1, p2) =>
-        Ap(map_pat_annotation(f, p1), map_pat_annotation(f, p2))
-      | Asc(p, t) =>
-        Asc(map_pat_annotation(f, p), map_typ_annotation(f, t))
-      },
-    annotation: new_annotation,
-  };
-}
-and map_typ_annotation: 'a 'b. ('a => 'b, typ_t('a)) => typ_t('b) = (f, e) => {
-  let (term, annotation) = (e.term, e.annotation);
-  let new_annotation = f(annotation);
-  {
-    term:
-      switch (term) {
-      | Unknown(p) => Unknown(map_type_provenance_annotation(f, p))
-      | Atom(c) => Atom(c)
-      | DrvQuoteTy(s) => DrvQuoteTy(s)
-      | Var(s) => Var(s)
-      | List(t) => List(map_typ_annotation(f, t))
-      | Arrow(t1, t2) =>
-        Arrow(map_typ_annotation(f, t1), map_typ_annotation(f, t2))
-      | TypAbs(tp, t) =>
-        TypAbs(map_tpat_annotation(f, tp), map_typ_annotation(f, t))
-      | TypParamAp(t1, t2) =>
-        TypParamAp(map_typ_annotation(f, t1), map_typ_annotation(f, t2))
-      | TypTuple(ts) =>
-        TypTuple(List.map(~f=x => map_typ_annotation(f, x), ts))
-      | Parens(t) => Parens(map_typ_annotation(f, t))
-      | Projector(data, t) => Projector(data, map_typ_annotation(f, t))
-      | Rec(tp, t) =>
-        Rec(map_tpat_annotation(f, tp), map_typ_annotation(f, t))
-      | Poly(tp, t) =>
-        Poly(map_tpat_annotation(f, tp), map_typ_annotation(f, t))
-      | Prod(l) =>
-        Prod(
-          List.map(~f=map_tuple_entry_annotation(f, map_typ_annotation), l),
-        )
-      | Label(l) => Label(l)
-      | Deferral => Deferral
-      | Sum(m) =>
-        Sum(ConstructorMap.map_preserving(map_typ_annotation(f), m))
-      | ProdProjection(t, l) =>
-        ProdProjection(map_typ_annotation(f, t), map_label_annotation(f, l))
-      | ProdExtension(t1, t2) =>
-        ProdExtension(map_typ_annotation(f, t1), map_typ_annotation(f, t2))
-      | Sig(Open(items)) =>
-        Sig(Open(List.map(~f=map_sig_annotation(f), items)))
-      | Sig(Closed(items)) =>
-        Sig(Closed(ClosedSig.map(map_sig_annotation(f), items)))
-      | TypeMember(name) => TypeMember(name)
-      | Path(Select(p, kind, l)) =>
-        Path(
-          Select(
-            map_typ_annotation(f, p),
-            kind,
-            map_label_annotation(f, l),
+          List.map(
+            ~f=
+              map_tuple_entry_annotation_with(
+                memo,
+                f,
+                map_pat_annotation_with(memo),
+              ),
+            l,
           ),
         )
-      | Path(Literal(a)) => Path(Literal(a))
-      | Path(Call(f', x)) =>
-        Path(Call(map_typ_annotation(f, f'), map_typ_annotation(f, x)))
-      | Path(Instantiate(p, t)) =>
-        Path(
-          Instantiate(map_typ_annotation(f, p), map_typ_annotation(f, t)),
+      | LabelLit(l) => LabelLit(l)
+      | Parens(p) => Parens(map_pat_annotation_with(memo, f, p))
+      | Projector(data, p) =>
+        Projector(data, map_pat_annotation_with(memo, f, p))
+      | TypeParams(p, tp) =>
+        TypeParams(
+          map_pat_annotation_with(memo, f, p),
+          map_tpat_annotation_with(memo, f, tp),
         )
-      | Path(Narrow(p, t)) =>
-        Path(Narrow(map_typ_annotation(f, p), map_typ_annotation(f, t)))
-      | Path(This) => Path(This)
-      | Path(Hidden({ name, thing, typ, known })) =>
-        Path(
-          Hidden({
-            name,
-            thing,
-            typ: map_typ_annotation(f, typ),
-            known: map_known(map_typ_annotation(f), known),
-          }),
+      | Ap(p1, p2) =>
+        Ap(
+          map_pat_annotation_with(memo, f, p1),
+          map_pat_annotation_with(memo, f, p2),
+        )
+      | Asc(p, t) =>
+        Asc(
+          map_pat_annotation_with(memo, f, p),
+          map_typ_annotation_with(memo, f, t),
         )
       },
     annotation: new_annotation,
   };
 }
-and map_tpat_annotation: 'a 'b. ('a => 'b, tpat_t('a)) => tpat_t('b) =
-    (f, e) => {
+and map_typ_annotation_with
+    : 'a 'b. (annotation_memo('a, 'b), 'a => 'b, typ_t('a)) => typ_t('b) =
+    (memo, f, e) =>
+  ObjectTable.find_or_add(
+    memo.typs,
+    e,
+    () => {
+      let (term, annotation) = (e.term, e.annotation);
+      let new_annotation = f(annotation);
+      {
+        term:
+          switch (term) {
+          | Unknown(p) =>
+            Unknown(map_type_provenance_annotation_with(memo, f, p))
+          | Atom(c) => Atom(c)
+          | DrvQuoteTy(s) => DrvQuoteTy(s)
+          | Var(s) => Var(s)
+          | List(t) => List(map_typ_annotation_with(memo, f, t))
+          | Arrow(t1, t2) =>
+            Arrow(
+              map_typ_annotation_with(memo, f, t1),
+              map_typ_annotation_with(memo, f, t2),
+            )
+          | TypAbs(tp, t) =>
+            TypAbs(
+              map_tpat_annotation_with(memo, f, tp),
+              map_typ_annotation_with(memo, f, t),
+            )
+          | TypParamAp(t1, t2) =>
+            TypParamAp(
+              map_typ_annotation_with(memo, f, t1),
+              map_typ_annotation_with(memo, f, t2),
+            )
+          | TypTuple(ts) =>
+            TypTuple(
+              List.map(~f=x => map_typ_annotation_with(memo, f, x), ts),
+            )
+          | Parens(t) => Parens(map_typ_annotation_with(memo, f, t))
+          | Projector(data, t) =>
+            Projector(data, map_typ_annotation_with(memo, f, t))
+          | Rec(tp, t) =>
+            Rec(
+              map_tpat_annotation_with(memo, f, tp),
+              map_typ_annotation_with(memo, f, t),
+            )
+          | Poly(tp, t) =>
+            Poly(
+              map_tpat_annotation_with(memo, f, tp),
+              map_typ_annotation_with(memo, f, t),
+            )
+          | Prod(l) =>
+            Prod(
+              List.map(
+                ~f=
+                  map_tuple_entry_annotation_with(
+                    memo,
+                    f,
+                    map_typ_annotation_with(memo),
+                  ),
+                l,
+              ),
+            )
+          | Label(l) => Label(l)
+          | Deferral => Deferral
+          | Sum(m) =>
+            Sum(
+              ConstructorMap.map_preserving(
+                map_typ_annotation_with(memo, f),
+                m,
+              ),
+            )
+          | ProdProjection(t, l) =>
+            ProdProjection(
+              map_typ_annotation_with(memo, f, t),
+              map_label_annotation_with(memo, f, l),
+            )
+          | ProdExtension(t1, t2) =>
+            ProdExtension(
+              map_typ_annotation_with(memo, f, t1),
+              map_typ_annotation_with(memo, f, t2),
+            )
+          | Sig(Open(items)) =>
+            Sig(Open(List.map(~f=map_sig_annotation_with(memo, f), items)))
+          | Sig(Closed(items)) =>
+            Sig(
+              Closed(
+                ClosedSig.map(map_sig_annotation_with(memo, f), items),
+              ),
+            )
+          | TypeMember(name) => TypeMember(name)
+          | Path(Select(p, kind, l)) =>
+            Path(
+              Select(
+                map_typ_annotation_with(memo, f, p),
+                kind,
+                map_label_annotation_with(memo, f, l),
+              ),
+            )
+          | Path(Literal(a)) => Path(Literal(a))
+          | Path(Call(f', x)) =>
+            Path(
+              Call(
+                map_typ_annotation_with(memo, f, f'),
+                map_typ_annotation_with(memo, f, x),
+              ),
+            )
+          | Path(Instantiate(p, t)) =>
+            Path(
+              Instantiate(
+                map_typ_annotation_with(memo, f, p),
+                map_typ_annotation_with(memo, f, t),
+              ),
+            )
+          | Path(Narrow(p, t)) =>
+            Path(
+              Narrow(
+                map_typ_annotation_with(memo, f, p),
+                map_typ_annotation_with(memo, f, t),
+              ),
+            )
+          | Path(This) => Path(This)
+          | Path(Hidden({ name, thing, typ, known })) =>
+            Path(
+              Hidden({
+                name,
+                thing,
+                typ: map_typ_annotation_with(memo, f, typ),
+                known:
+                  map_known_with(
+                    ~memo,
+                    map_typ_annotation_with(memo, f),
+                    known,
+                  ),
+              }),
+            )
+          },
+        annotation: new_annotation,
+      };
+    },
+  )
+and map_tpat_annotation_with
+    : 'a 'b. (annotation_memo('a, 'b), 'a => 'b, tpat_t('a)) => tpat_t('b) =
+    (memo, f, e) => {
   let (term, annotation) = (e.term, e.annotation);
   let new_annotation = f(annotation);
   {
@@ -631,20 +831,23 @@ and map_tpat_annotation: 'a 'b. ('a => 'b, tpat_t('a)) => tpat_t('b) =
       | Invalid(s) => Invalid(s)
       | EmptyHole => EmptyHole
       | MultiHole(l) =>
-        MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
+        MultiHole(List.map(~f=x => map_any_annotation_with(memo, f, x), l))
       | Var(s) => Var(s)
       | Param(head, params) =>
         Param(
-          map_tpat_annotation(f, head),
-          List.map(~f=x => map_tpat_annotation(f, x), params),
+          map_tpat_annotation_with(memo, f, head),
+          List.map(~f=x => map_tpat_annotation_with(memo, f, x), params),
         )
-      | Tuple(l) => Tuple(List.map(~f=x => map_tpat_annotation(f, x), l))
-      | Parens(tp) => Parens(map_tpat_annotation(f, tp))
+      | Tuple(l) =>
+        Tuple(List.map(~f=x => map_tpat_annotation_with(memo, f, x), l))
+      | Parens(tp) => Parens(map_tpat_annotation_with(memo, f, tp))
       },
     annotation: new_annotation,
   };
 }
-and map_rul_annotation: 'a 'b. ('a => 'b, rul_t('a)) => rul_t('b) = (f, e) => {
+and map_rul_annotation_with
+    : 'a 'b. (annotation_memo('a, 'b), 'a => 'b, rul_t('a)) => rul_t('b) =
+    (memo, f, e) => {
   let (term, annotation) = (e.term, e.annotation);
   let new_annotation = f(annotation);
   {
@@ -652,14 +855,17 @@ and map_rul_annotation: 'a 'b. ('a => 'b, rul_t('a)) => rul_t('b) = (f, e) => {
       switch (term) {
       | Invalid(s) => Invalid(s)
       | MultiHole(l) =>
-        MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
+        MultiHole(List.map(~f=x => map_any_annotation_with(memo, f, x), l))
       | Rules(e, l) =>
         Rules(
-          map_exp_annotation(f, e),
+          map_exp_annotation_with(memo, f, e),
           List.map(
             ~f=
               ((p, e)) =>
-                (map_pat_annotation(f, p), map_exp_annotation(f, e)),
+                (
+                  map_pat_annotation_with(memo, f, p),
+                  map_exp_annotation_with(memo, f, e),
+                ),
             l,
           ),
         )
@@ -667,7 +873,9 @@ and map_rul_annotation: 'a 'b. ('a => 'b, rul_t('a)) => rul_t('b) = (f, e) => {
     annotation: new_annotation,
   };
 }
-and map_mod_annotation: 'a 'b. ('a => 'b, mod_t('a)) => mod_t('b) = (f, e) => {
+and map_mod_annotation_with
+    : 'a 'b. (annotation_memo('a, 'b), 'a => 'b, mod_t('a)) => mod_t('b) =
+    (memo, f, e) => {
   let (term, annotation) = (e.term, e.annotation);
   let new_annotation = f(annotation);
   {
@@ -676,26 +884,37 @@ and map_mod_annotation: 'a 'b. ('a => 'b, mod_t('a)) => mod_t('b) = (f, e) => {
       | Invalid(s) => Invalid(s)
       | EmptyHole => EmptyHole
       | MultiHole(l) =>
-        MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
+        MultiHole(List.map(~f=x => map_any_annotation_with(memo, f, x), l))
       | ModLet(p, e) =>
-        ModLet(map_pat_annotation(f, p), map_exp_annotation(f, e))
+        ModLet(
+          map_pat_annotation_with(memo, f, p),
+          map_exp_annotation_with(memo, f, e),
+        )
       | ModType(tp, t) =>
-        ModType(map_tpat_annotation(f, tp), map_typ_annotation(f, t))
-      | ModExp(e) => ModExp(map_exp_annotation(f, e))
+        ModType(
+          map_tpat_annotation_with(memo, f, tp),
+          map_typ_annotation_with(memo, f, t),
+        )
+      | ModExp(e) => ModExp(map_exp_annotation_with(memo, f, e))
       | ModuleMod(mp, e) =>
-        ModuleMod(map_mpat_annotation(f, mp), map_exp_annotation(f, e))
+        ModuleMod(
+          map_mpat_annotation_with(memo, f, mp),
+          map_exp_annotation_with(memo, f, e),
+        )
       | ModRenamed(labels, p, e) =>
         ModRenamed(
           labels,
-          map_pat_annotation(f, p),
-          map_exp_annotation(f, e),
+          map_pat_annotation_with(memo, f, p),
+          map_exp_annotation_with(memo, f, e),
         )
-      | ModVal(x, e) => ModVal(x, map_exp_annotation(f, e))
+      | ModVal(x, e) => ModVal(x, map_exp_annotation_with(memo, f, e))
       },
     annotation: new_annotation,
   };
 }
-and map_sig_annotation: 'a 'b. ('a => 'b, sig_t('a)) => sig_t('b) = (f, e) => {
+and map_sig_annotation_with
+    : 'a 'b. (annotation_memo('a, 'b), 'a => 'b, sig_t('a)) => sig_t('b) =
+    (memo, f, e) => {
   let (term, annotation) = (e.term, e.annotation);
   let new_annotation = f(annotation);
   {
@@ -704,25 +923,26 @@ and map_sig_annotation: 'a 'b. ('a => 'b, sig_t('a)) => sig_t('b) = (f, e) => {
       | Invalid(s) => Invalid(s)
       | EmptyHole => EmptyHole
       | MultiHole(l) =>
-        MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
+        MultiHole(List.map(~f=x => map_any_annotation_with(memo, f, x), l))
       | SigHole(xs, args) =>
         SigHole(
-          List.map(xs, ~f=x => map_any_annotation(f, x)),
-          map_typ_annotation(f, args),
+          List.map(xs, ~f=x => map_any_annotation_with(memo, f, x)),
+          map_typ_annotation_with(memo, f, args),
         )
-      | SigLet(p) => SigLet(map_pat_annotation(f, p))
+      | SigLet(p) => SigLet(map_pat_annotation_with(memo, f, p))
       | SigType(tp, t) =>
         SigType(
-          map_tpat_annotation(f, tp),
-          Option.map(t, ~f=map_typ_annotation(f)),
+          map_tpat_annotation_with(memo, f, tp),
+          Option.map(t, ~f=map_typ_annotation_with(memo, f)),
         )
-      | SigModule(mp) => SigModule(map_mpat_annotation(f, mp))
+      | SigModule(mp) => SigModule(map_mpat_annotation_with(memo, f, mp))
       },
     annotation: new_annotation,
   };
 }
-and map_mpat_annotation: 'a 'b. ('a => 'b, mpat_t('a)) => mpat_t('b) =
-    (f, e) => {
+and map_mpat_annotation_with
+    : 'a 'b. (annotation_memo('a, 'b), 'a => 'b, mpat_t('a)) => mpat_t('b) =
+    (memo, f, e) => {
   let (term, annotation) = (e.term, e.annotation);
   let new_annotation = f(annotation);
   {
@@ -731,88 +951,151 @@ and map_mpat_annotation: 'a 'b. ('a => 'b, mpat_t('a)) => mpat_t('b) =
       | Invalid(s) => Invalid(s)
       | EmptyHole => EmptyHole
       | MultiHole(l) =>
-        MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
+        MultiHole(List.map(~f=x => map_any_annotation_with(memo, f, x), l))
       | Var(v) => Var(v)
       | Arguments(mp, p) =>
-        Arguments(map_mpat_annotation(f, mp), map_pat_annotation(f, p))
+        Arguments(
+          map_mpat_annotation_with(memo, f, mp),
+          map_pat_annotation_with(memo, f, p),
+        )
       | TypeParams(mp, tp) =>
-        TypeParams(map_mpat_annotation(f, mp), map_tpat_annotation(f, tp))
+        TypeParams(
+          map_mpat_annotation_with(memo, f, mp),
+          map_tpat_annotation_with(memo, f, tp),
+        )
       | Asc(mp, t) =>
-        Asc(map_mpat_annotation(f, mp), map_typ_annotation(f, t))
+        Asc(
+          map_mpat_annotation_with(memo, f, mp),
+          map_typ_annotation_with(memo, f, t),
+        )
       },
     annotation: new_annotation,
   };
 }
-and map_hyp_annotation: 'a 'b. ('a => 'b, hyp_t('a)) => hyp_t('b) = (f, h) => {
+and map_hyp_annotation_with
+    : 'a 'b. (annotation_memo('a, 'b), 'a => 'b, hyp_t('a)) => hyp_t('b) =
+    (memo, f, h) => {
   term:
     switch (h.term) {
     | Invalid(s) => Invalid(s)
     | EmptyHole => EmptyHole
-    | MultiHole(l) => MultiHole(List.map(~f=map_any_annotation(f), l))
+    | MultiHole(l) =>
+      MultiHole(List.map(~f=map_any_annotation_with(memo, f), l))
     | Var(v) => Var(v)
     },
   annotation: f(h.annotation),
 }
-and map_tuple_entry_annotation
+and map_tuple_entry_annotation_with
     :
         'a 'b 'e1 'e2.
-        ('a => 'b, ('a => 'b, 'e1) => 'e2, tuple_entry('a, 'e1)) =>
+        (
+          annotation_memo('a, 'b),
+          'a => 'b,
+          ('a => 'b, 'e1) => 'e2,
+          tuple_entry('a, 'e1)
+        ) =>
         tuple_entry('b, 'e2)
        =
-    (f, map_value, entry) =>
+    (memo, f, map_value, entry) =>
   switch (entry) {
   | Labeled(a, l, v) =>
-    Labeled(f(a), map_label_annotation(f, l), map_value(f, v))
+    Labeled(f(a), map_label_annotation_with(memo, f, l), map_value(f, v))
   | Unlabeled(v) => Unlabeled(map_value(f, v))
   }
-and map_label_annotation: 'a 'b. ('a => 'b, label_t('a)) => label_t('b) =
-    (f, e) => {
+and map_label_annotation_with
+    : 'a 'b. (annotation_memo('a, 'b), 'a => 'b, label_t('a)) => label_t('b) =
+    (memo, f, e) => {
   term:
     switch (e.term) {
     | Invalid(s) => Invalid(s)
     | EmptyHole => EmptyHole
     | MultiHole(l) =>
-      MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
+      MultiHole(List.map(~f=x => map_any_annotation_with(memo, f, x), l))
     | Label(s) => Label(s)
     | ExplicitNonlabel => ExplicitNonlabel
     },
   annotation: f(e.annotation),
 }
-and map_stepper_filter_kind_annotation
+and map_stepper_filter_kind_annotation_with
     :
         'a 'b.
-        ('a => 'b, stepper_filter_kind_t('a)) => stepper_filter_kind_t('b)
+        (annotation_memo('a, 'b), 'a => 'b, stepper_filter_kind_t('a)) =>
+        stepper_filter_kind_t('b)
        =
-    (f, e) => {
+    (memo, f, e) => {
   switch (e) {
   | Filter(filter) =>
     Filter({
-      pat: map_exp_annotation(f, filter.pat),
+      pat: map_exp_annotation_with(memo, f, filter.pat),
       act: filter.act,
     })
   | Residue(i, act) => Residue(i, act)
   };
 }
 
-and map_type_provenance_annotation
-    : 'a 'b. ('a => 'b, type_provenance('a)) => type_provenance('b) =
-    (f, e) => {
+and map_type_provenance_annotation_with
+    :
+        'a 'b.
+        (annotation_memo('a, 'b), 'a => 'b, type_provenance('a)) =>
+        type_provenance('b)
+       =
+    (memo, f, e) => {
   switch (e) {
   | SynSwitch => SynSwitch
-  | Hole(h) => Hole(map_type_hole_annotation(f, h))
-  | Erased(t) => Erased(map_typ_annotation(f, t))
+  | Hole(h) => Hole(map_type_hole_annotation_with(memo, f, h))
+  | Erased(t) => Erased(map_typ_annotation_with(memo, f, t))
   | Internal => Internal
   };
 }
-and map_type_hole_annotation
-    : 'a 'b. ('a => 'b, type_hole('a)) => type_hole('b) =
-    (f, e) => {
+and map_type_hole_annotation_with
+    :
+        'a 'b.
+        (annotation_memo('a, 'b), 'a => 'b, type_hole('a)) => type_hole('b)
+       =
+    (memo, f, e) => {
   switch (e) {
   | Invalid(s) => Invalid(s)
   | EmptyHole => EmptyHole
-  | MultiHole(l) => MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
+  | MultiHole(l) =>
+    MultiHole(List.map(~f=x => map_any_annotation_with(memo, f, x), l))
   };
 };
+
+let map_exp_annotation = (f, e) =>
+  map_exp_annotation_with(make_annotation_memo(), f, e);
+let map_any_annotation = (f, e) =>
+  map_any_annotation_with(make_annotation_memo(), f, e);
+let map_pat_annotation = (f, e) =>
+  map_pat_annotation_with(make_annotation_memo(), f, e);
+let map_typ_annotation = (f, e) =>
+  map_typ_annotation_with(make_annotation_memo(), f, e);
+let map_tpat_annotation = (f, e) =>
+  map_tpat_annotation_with(make_annotation_memo(), f, e);
+let map_rul_annotation = (f, e) =>
+  map_rul_annotation_with(make_annotation_memo(), f, e);
+let map_mod_annotation = (f, e) =>
+  map_mod_annotation_with(make_annotation_memo(), f, e);
+let map_sig_annotation = (f, e) =>
+  map_sig_annotation_with(make_annotation_memo(), f, e);
+let map_mpat_annotation = (f, e) =>
+  map_mpat_annotation_with(make_annotation_memo(), f, e);
+let map_hyp_annotation = (f, e) =>
+  map_hyp_annotation_with(make_annotation_memo(), f, e);
+let map_tuple_entry_annotation = (f, map_value, entry) =>
+  map_tuple_entry_annotation_with(
+    make_annotation_memo(),
+    f,
+    map_value,
+    entry,
+  );
+let map_label_annotation = (f, e) =>
+  map_label_annotation_with(make_annotation_memo(), f, e);
+let map_stepper_filter_kind_annotation = (f, e) =>
+  map_stepper_filter_kind_annotation_with(make_annotation_memo(), f, e);
+let map_type_provenance_annotation = (f, e) =>
+  map_type_provenance_annotation_with(make_annotation_memo(), f, e);
+let map_type_hole_annotation = (f, e) =>
+  map_type_hole_annotation_with(make_annotation_memo(), f, e);
 
 module type DefaultAnnotation = {
   type t;

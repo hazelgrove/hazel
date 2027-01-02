@@ -866,5 +866,68 @@ let tests = (
         );
       },
     ),
-  ],
+  ]
+  /* Reference specification: left-to-right incremental fold using
+     Form.is_potential_token directly. */
+  @ {
+    let ref_tokens_of_run = (run: string): list(Token.t) =>
+      Token.to_list(run)
+      |> List.fold(~init=[], ~f=(tokens, char) =>
+           switch (tokens) {
+           | [last, ...before]
+               when
+                 String.equal(char, "<")
+                 && String.length(last) > 1
+                 && String.is_suffix(last, ~suffix="@") => [
+               "@<",
+               String.drop_suffix(last, 1),
+               ...before,
+             ]
+           | [last, ...before]
+               when Form.is_potential_token(Token.append(last, char)) => [
+               Token.append(last, char),
+               ...before,
+             ]
+           | _ => [char, ...tokens]
+           }
+         )
+      |> List.rev;
+    /* Property: tokens_of_run splits every run identically to the
+       left-to-right is_potential_token fold. */
+    let tokens_of_run_matches_incremental_fold = (run: string): bool =>
+      List.equal(
+        String.equal,
+        Form.tokens_of_run(run),
+        ref_tokens_of_run(run),
+      );
+    let gen_run = {
+      open QCheck.Gen;
+      let name = oneof_list(String.to_list("aZ09_'?^$"));
+      let run = chars => string_size(~gen=chars, int_range(0, 24));
+      oneof_list([run(name), run(printable)]) |> join;
+    };
+    let arb_run =
+      QCheck.make(
+        ~print=s => Printf.sprintf("%S", s),
+        ~shrink=QCheck.Shrink.string,
+        gen_run,
+      );
+    QuickAndSlow.law(
+      ~quick=50,
+      ~count=300,
+      "tokens_of_run matches the incremental is_potential_token fold",
+      arb_run,
+      run => {
+        if (!tokens_of_run_matches_incremental_fold(run)) {
+          Alcotest.fail(
+            Printf.sprintf(
+              "tokens_of_run_matches_incremental_fold failed on %S",
+              run,
+            ),
+          );
+        };
+        true;
+      },
+    );
+  },
 );

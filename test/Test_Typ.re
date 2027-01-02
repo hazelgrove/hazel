@@ -6455,9 +6455,223 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
   );
 };
 
+let known_memoization_tests = {
+  let diamond_program = (depth: int): string => {
+    let type_defs =
+      List.init(depth, ~f=i =>
+        Printf.sprintf(
+          "type T%d = { module a : T%d; module b : T%d } in ",
+          i + 1,
+          i,
+          i,
+        )
+      )
+      |> String.concat;
+    let mod_defs =
+      List.init(depth, ~f=i =>
+        Printf.sprintf(
+          "module M%d = { module a = M%d; module b = M%d } in ",
+          i + 1,
+          i,
+          i,
+        )
+      )
+      |> String.concat;
+    Printf.sprintf(
+      "type T0 = { let z : Int } in %sfun (f : T%d -> { type U; let y : U }) -> let v = (module M0 = { let z = 1 } in %sf(M%d).y) in let _ : String = v in 0",
+      type_defs,
+      depth,
+      mod_defs,
+      depth,
+    );
+  };
+  let syn_of_v = (depth: int): Typ.t => {
+    let e = Test_Statics_Prelude.parse_exp(diamond_program(depth));
+    let info_map = Test_Statics_Prelude.statics(e);
+    let found =
+      Id.Map.data(info_map)
+      |> List.find_map(
+           ~f=
+             fun
+             | Info.InfoExp({ user_term: { term: Var("v"), _ }, syn_ty, _ }) =>
+               Some(syn_ty)
+             | _ => None,
+         );
+    Option.value_exn(found);
+  };
+  let build_diamond_known = (depth: int): Grammar.known(IdTagged.IdTag.t) => {
+    let mk_leaf = (): Grammar.known(IdTagged.IdTag.t) => {
+      at: Some(Typ.fresh(Atom(Atom.Int))),
+      parts: Nothing,
+    };
+    let rec go = (n, acc) =>
+      if (n <= 0) {
+        acc;
+      } else {
+        let next: Grammar.known(IdTagged.IdTag.t) = {
+          at: Some(Typ.fresh(Atom(Atom.Int))),
+          parts: Members([("a", acc), ("b", acc)]),
+        };
+        go(n - 1, next);
+      };
+    go(depth, mk_leaf());
+  };
+  (
+    "Grammar.map_known memoization",
+    [
+      test_case(
+        "map_known and map_typ_annotation visit shared known DAGs linearly",
+        `Quick,
+        () => {
+          let count_map_known = depth => {
+            let k = build_diamond_known(depth);
+            let calls = ref(0);
+            let _ =
+              Grammar.map_known(
+                t => {
+                  incr(calls);
+                  t;
+                },
+                k,
+              );
+            calls^;
+          };
+          let (c5, c10) = (count_map_known(5), count_map_known(10));
+          check(
+            bool,
+            Printf.sprintf(
+              "map_known calls at d=10 (%d) should stay linear over d=5 (%d)",
+              c10,
+              c5,
+            ),
+            true,
+            c10 <= 3 * c5 + 8,
+          );
+          /* Distinct known records sharing the same parts keep their own `at`
+             while visiting the shared `parts` once. */
+          let shared = build_diamond_known(8);
+          let t1 = Typ.fresh(Atom(Atom.Int));
+          let t2 = Typ.fresh(Atom(Atom.Bool));
+          let pair =
+            Typ.fresh(
+              Prod([
+                Unlabeled(
+                  Typ.fresh(
+                    Path(
+                      Hidden({
+                        name: TyVar.of_written("A"),
+                        thing: Thing.Some_hidden,
+                        typ: Option.value_exn(shared.at),
+                        known: {
+                          at: Some(t1),
+                          parts: shared.parts,
+                        },
+                      }),
+                    ),
+                  ),
+                ),
+                Unlabeled(
+                  Typ.fresh(
+                    Path(
+                      Hidden({
+                        name: TyVar.of_written("B"),
+                        thing: Thing.Some_hidden,
+                        typ: Option.value_exn(shared.at),
+                        known: {
+                          at: Some(t2),
+                          parts: shared.parts,
+                        },
+                      }),
+                    ),
+                  ),
+                ),
+              ]),
+            );
+          let seen_ids = ref(Id.Set.empty);
+          let ann_calls = ref(0);
+          let _ =
+            Grammar.map_typ_annotation(
+              (ann: IdTagged.IdTag.t) => {
+                incr(ann_calls);
+                seen_ids := List.fold(ann.ids, ~init=seen_ids^, ~f=Id.Set.add);
+                ann;
+              },
+              pair,
+            );
+          check(
+            bool,
+            "saw t1 id",
+            true,
+            Id.Set.mem(seen_ids^, Typ.rep_id(t1)),
+          );
+          check(
+            bool,
+            "saw t2 id",
+            true,
+            Id.Set.mem(seen_ids^, Typ.rep_id(t2)),
+          );
+          check(
+            bool,
+            Printf.sprintf(
+              "shared parts across two Hidden nodes visited linearly (%d calls)",
+              ann_calls^,
+            ),
+            true,
+            ann_calls^ <= 64,
+          );
+        },
+      ),
+      test_case(
+        "diamond module types keep map_typ_annotation and Typ.diff linear in depth",
+        `Slow,
+        () => {
+          let measure = depth => {
+            let ty = syn_of_v(depth);
+            let ann_calls = ref(0);
+            let _ =
+              Grammar.map_typ_annotation(
+                ann => {
+                  incr(ann_calls);
+                  ann;
+                },
+                ty,
+              );
+            let diff_count =
+              List.length(Typ.diff(Typ.fresh(Atom(Atom.String)), ty));
+            (ann_calls^, diff_count);
+          };
+          let (calls4, diff4) = measure(4);
+          let (calls8, diff8) = measure(8);
+          check(
+            bool,
+            Printf.sprintf(
+              "map_typ_annotation calls(8)=%d should be linear over calls(4)=%d",
+              calls8,
+              calls4,
+            ),
+            true,
+            calls8 <= 3 * calls4 + 64,
+          );
+          check(
+            bool,
+            Printf.sprintf(
+              "Typ.diff count(8)=%d should be linear over count(4)=%d",
+              diff8,
+              diff4,
+            ),
+            true,
+            diff8 <= 3 * diff4 + 64,
+          );
+        },
+      ),
+    ],
+  );
+};
+
 let tests = [
   explicit_unlabel_tests,
   id_refresh_tests,
+  known_memoization_tests,
   binder_property_tests,
   own_binder_tests,
   member_site_tests,
