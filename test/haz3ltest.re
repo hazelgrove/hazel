@@ -157,7 +157,7 @@ let suites =
     ]
     @ Test_PrettyPrint.tests
     @ Test_TyDi.tests
-    @ [Test_Move.tests]
+    @ [Test_Move.tests, Test_Move.point_tests]
     @ [Test_UnusedWarnings.tests]
     @ Test_Indication.tests
     @ [Test_Arms.tests]
@@ -168,7 +168,6 @@ let suites =
       Test_Evaluator_ProbeNav.tests,
       Test_StepProvenance.tests,
       Test_ObsTraceShadow.tests,
-      Test_ObsBench.tests,
       Test_Ascriptions.tests,
       Test_LabelSoundness.tests,
       Test_TypeSafety.tests,

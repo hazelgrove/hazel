@@ -2425,9 +2425,83 @@ let float_ctr_decoding_tests = [
   ),
 ];
 
+/* With no arms, use the type alone to name a missing pattern. */
+let empty_case_tests = {
+  open IdTagged.FreshGrammar.Pat;
+  let zero = big_int(Bigint.of_int(0));
+  let no = bool(false);
+  let pair = (a, b) => tuple([a, b]);
+  let a = ap(constructor("A", None), wild());
+  let recursive = x => pair(x, wild());
+  [
+    (
+      "(a=Int, b=Bool)",
+      tuple_entries([labeled("a", zero), labeled("b", no)]),
+    ),
+    ("+A + ?", constructor("A", None)),
+    ("Int", zero),
+    ("String", string("")),
+    ("Bool", no),
+    ("[Int]", list_lit([])),
+    ("+A + B", constructor("A", None)),
+    ("+A(Int) + B", constructor("B", None)),
+    ("+A(Int)", a),
+    ("rec T -> +Cons(Int, T)", ap(constructor("Cons", None), wild())),
+    ("rec T -> +Nil + Cons(Int, T)", constructor("Nil", None)),
+    ("(+A(+B(Bool)), Bool)", pair(a, no)),
+    ("(+A(Int), +A(Int), +A(Int), +A(Int))", tuple([a, a, a, a])),
+    ("(Int, Bool)", pair(zero, no)),
+    (
+      "(Int, (Int, (Int, (Int, Bool))))",
+      pair(zero, pair(zero, pair(zero, pair(zero, no)))),
+    ),
+    ("rec T -> (Int, T)", recursive(zero)),
+    ("(rec T -> (Bool, T), Bool)", pair(recursive(no), no)),
+  ]
+  |> List.map(~f=((ty, pat)) =>
+       inexhaustive_witnesses(
+         "Empty case on " ++ ty,
+         "let x : " ++ ty ++ " = ? in case x end",
+         [pat],
+       )
+     );
+};
+
+/* Each sibling gets the same space, even for the same recursive alias. */
+let empty_case_limits = {
+  open IdTagged.FreshGrammar.Pat;
+  let r = tuple([int(0), wild()]);
+  let double = p => tuple([p, p]);
+  [
+    no_errors("No known tags in an open sum", "fun x : (+ ?) -> case x end"),
+    inexhaustive_witnesses(
+      "An open sum with no known tags leaves its sibling intact",
+      "fun x : ((+ ?), Bool) -> case x end",
+      [tuple([wild(), bool(false)])],
+    ),
+    inexhaustive_witnesses(
+      "Recursive siblings expand independently",
+      "type R = (Int, R) in fun x : (R, R) -> case x end",
+      [double(r)],
+    ),
+    inexhaustive_witnesses(
+      "Stop on the first recursive return",
+      "fun x : rec T -> (T,T,T) -> case x end",
+      [tuple([wild(), wild(), wild()])],
+    ),
+    inexhaustive_witnesses(
+      "Bound the expansion of repeated pairs",
+      "type P(a) = (a,a) in fun x : P(P(P(P(P(P(Int)))))) -> case x end",
+      [Fn.apply_n_times(~n=5, double, wild())],
+    ),
+  ];
+};
+
 let tests = (
   "Pattern Coverage Checker",
-  [
+  empty_case_limits
+  @ empty_case_tests
+  @ [
     bare_let,
     bare_fun,
     annotated_let,

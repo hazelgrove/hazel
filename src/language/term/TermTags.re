@@ -80,11 +80,32 @@ let traversal =
   let fresh_mod = (continue, item: Mod.t) =>
     switch (item.term) {
     | ModVal(_) => at_place(continue, item)
+    | ModType({ term: Var(_), _ } as binder, _) =>
+      /* A type member's label stays literal. Its uses in annotations
+         still refer to the place where that label was declared. */
+      let copied: Mod.t = f(continue, item);
+      switch (copied.term) {
+      | ModType(_, def) => {
+          ...copied,
+          term: ModType(at_place(Fn.id, binder), def),
+        }
+      /* Refreshing annotations preserves the outer constructor, so a
+         copy of a ModType cannot be any other kind of item. */
+      | _ => assert(false)
+      };
+    | ModType(
+        {
+          term:
+            Invalid(_) | EmptyHole | MultiHole(_) | Param(_) | Tuple(_) |
+            Parens(_),
+          _,
+        },
+        _,
+      )
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
     | ModLet(_, _)
-    | ModType(_, _)
     | ModExp(_)
     | ModuleMod(_, _)
     | ModRenamed(_, _, _) => f(continue, item)
