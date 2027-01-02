@@ -470,6 +470,95 @@ let test_stop_during_dispatch_gap_cancels_send = () => {
   );
 };
 
+/* A stale DispatchSend from a stopped turn must not consume a replacement
+   send that is waiting on its own DispatchSend in the same chat. */
+let test_stale_dispatch_does_not_consume_replacement_send = () => {
+  let agent = Agent.Utils.init();
+  let chat_id = agent.chat_system.current;
+  let sched1 = ref([]);
+  let after_first =
+    run_update(
+      Agent.Update.Action.SendMessage(
+        Message.Utils.mk_user_message("first_message"),
+        chat_id,
+      ),
+      agent,
+      sched1,
+    );
+  let first_dispatch =
+    switch (sched1^) {
+    | [Agent.Update.Action.DispatchSend(_, _) as a] => a
+    | actions =>
+      Alcotest.fail(
+        Printf.sprintf(
+          "expected one DispatchSend for first send, got %d",
+          List.length(actions),
+        ),
+      )
+    };
+  let after_stop =
+    run_update(Agent.Update.Action.StopAgenticLoop, after_first, ref([]));
+  let sched2 = ref([]);
+  let after_second =
+    run_update(
+      Agent.Update.Action.SendMessage(
+        Message.Utils.mk_user_message("second_message"),
+        chat_id,
+      ),
+      after_stop,
+      sched2,
+    );
+  let second_dispatch =
+    switch (sched2^) {
+    | [Agent.Update.Action.DispatchSend(_, _) as a] => a
+    | actions =>
+      Alcotest.fail(
+        Printf.sprintf(
+          "expected one DispatchSend for second send, got %d",
+          List.length(actions),
+        ),
+      )
+    };
+  check(
+    bool,
+    "second send has distinct flight sequence",
+    false,
+    Poly.equal(first_dispatch, second_dispatch),
+  );
+  let after_stale = run_update(first_dispatch, after_second, ref([]));
+  check(
+    bool,
+    "second send stays pending after stale first dispatch",
+    true,
+    Option.equal(Id.equal, Some(chat_id), after_stale.pending_dispatch_send),
+  );
+  check(
+    int,
+    "stale first dispatch does not fire second send early",
+    0,
+    count_substring(
+      "API key is required",
+      linear_contents(after_stale, chat_id),
+    ),
+  );
+  let after_own = run_update(second_dispatch, after_stale, ref([]));
+  check(
+    bool,
+    "second send consumes pending flag on its own dispatch",
+    true,
+    Option.is_none(after_own.pending_dispatch_send),
+  );
+  check(
+    int,
+    "second send dispatches once on its own callback",
+    1,
+    count_substring(
+      "API key is required",
+      linear_contents(after_own, chat_id),
+    ),
+  );
+};
+
 let test_handle_compaction_reply_ignored_after_stop = () => {
   let agent = with_compaction_in_flight(~seq=2, Agent.Utils.init());
   let chat_id = agent.chat_system.current;
@@ -1640,6 +1729,11 @@ let tests = [
         "DeleteChat: flushes messages queued in the remaining chat",
         `Quick,
         test_delete_chat_flushes_queue_of_remaining_chat,
+      ),
+      test_case(
+        "Stop during dispatch gap: stale DispatchSend does not consume replacement send",
+        `Quick,
+        test_stale_dispatch_does_not_consume_replacement_send,
       ),
     ]
     @ delete_law,
