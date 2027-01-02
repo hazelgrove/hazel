@@ -70,8 +70,12 @@ let page: Js.Unsafe.any =
       box.focused=false;
       const probe = {focus(){box.focused = true}};
       const query = s => {
-        if (s.includes("indicated-sample"))
-          return !s.includes(":focus") || box.focused ? sample : null;
+        if (s === ".code-editor.selected .live-offside:focus .indicated-sample")
+          return box.focused ? sample : null;
+        if (box.probeId && s === ".code-editor.selected #" + box.probeId + " .indicated-sample")
+          return sample;
+        if (!box.probeId && s === ".projector.probe.indicated .indicated-sample")
+          return sample;
         if (s.includes("cull-scope")) return code;
         if (s.includes("caret")) return caret;
         return box.probeId && s === ".code-editor.selected [id='" + box.probeId + "']"
@@ -252,6 +256,67 @@ let focus_in_drawer = () =>
     render("drawer");
     FakePage.layout();
     close("only when focus moved", 100., scroll());
+  });
+
+/* Move the sample during layout, after the toggle but before compensation. */
+let toggle_sample = (box, x, clamped) => {
+  open Test_ProbeDrawer;
+  let info = probe([G.int(1), G.int(2)]);
+  Js.Unsafe.set(box, "probeId", Js.string(Haz3lcore.Id.cls(info.id)));
+  ignore(update(info, ToggleWindowMode, plain));
+  render("probe");
+  Js.Unsafe.set(box, "sampleX", x);
+  Js.Unsafe.set(box, "scrollLeft", clamped);
+  FakePage.layout();
+};
+
+/* A sample starting behind the gutter or at the right edge cannot pull the box. */
+let offscreen_sample = () =>
+  on_page((_, box, _) =>
+    Test_ProbeDrawer.in_window(
+      Single,
+      () => {
+        Js.Unsafe.set(box, "scrollLeft", 100.);
+        List.iter(
+          [120., 660.],
+          ~f=x => {
+            Js.Unsafe.set(box, "sampleX", x);
+            toggle_sample(box, x +. 90., 100.);
+            close(
+              "offscreen sample leaves scroll alone",
+              100.,
+              Js.Unsafe.get(box, "scrollLeft"),
+            );
+          },
+        );
+      },
+    )
+  );
+
+/* Switching between Single and Many keeps the indicated sample at its screen
+   position, even if resizing the box first clamps its scroll offset. */
+let sample_position = () =>
+  on_page((_, box, _) => {
+    let left = () =>
+      Js.Unsafe.get(box, "sampleX") -. Js.Unsafe.get(box, "scrollLeft");
+    let toggle = (x, clamped) => {
+      let before = left();
+      toggle_sample(box, x, clamped);
+      close("same sample position", before, left());
+    };
+    Js.Unsafe.set(box, "sampleX", 600.);
+    Js.Unsafe.set(box, "scrollLeft", 100.);
+    Test_ProbeDrawer.in_window(
+      Single,
+      () => {
+        toggle(690., 100.);
+        toggle(600., 125.);
+      },
+    );
+    Js.Unsafe.set(box, "scrollLeft", 150.);
+    render("probe");
+    FakePage.layout();
+    close("later manual scroll", 450., left());
   });
 
 /* Undo and redo can move the sample without giving focus to a new node. */
@@ -657,6 +722,28 @@ let law =
     )
   );
 
+let sample_law =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=200,
+    "a toggle keeps a visible sample still up to the scroll limit",
+    QCheck.(triple(int_bound(700), int_bound(900), int_bound(100))),
+    ((left, next, clamped)) =>
+    on_page((_, box, _) =>
+      Test_ProbeDrawer.in_window(
+        Single,
+        () => {
+          Js.Unsafe.set(box, "scrollLeft", 100.);
+          Js.Unsafe.set(box, "sampleX", float_of_int(left + 100));
+          toggle_sample(box, float_of_int(next), float_of_int(clamped));
+          let after = next - int_of_float(Js.Unsafe.get(box, "scrollLeft"));
+          after
+          == (left >= 60 && left < 560 ? min(left, next) : next - clamped);
+        },
+      )
+    )
+  );
+
 module Breadcrumbs = {
   let show = (page: Web.Page.Model.t, ~index=(-1), call_stack) => {
     let r = Haz3lcore.Refractors.init;
@@ -829,6 +916,16 @@ let tests = (
   "CaretReveal",
   [
     test_case(
+      "a visible sample stays in place when toggled",
+      `Quick,
+      sample_position,
+    ),
+    test_case(
+      "offscreen samples leave the box in place",
+      `Quick,
+      offscreen_sample,
+    ),
+    test_case(
       "refit the call path when the bar narrows",
       `Quick,
       Breadcrumbs.resize_once,
@@ -900,5 +997,6 @@ let tests = (
       })
     ),
   ]
-  @ law,
+  @ law
+  @ sample_law,
 );
