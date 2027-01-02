@@ -62,22 +62,12 @@ let capture =
  * viewport aligns its left edge (read from the start). */
 let horizontal_delta =
     (~vp_left: float, ~vp_right: float, ~el_left: float, ~el_right: float)
-    : float => {
-  let width = vp_right -. vp_left;
-  let pad = 16.;
-  let lookahead = width *. 0.10;
-  let el_width = el_right -. el_left;
-  let m = Float.max(pad, Float.min(lookahead, width -. el_width -. pad));
-  if (Float.(el_width > width -. 2. *. pad)) {
-    el_left -. (vp_left +. pad);
-  } else if (Float.(el_left < vp_left +. m)) {
-    el_left -. (vp_left +. m);
-  } else if (Float.(el_right > vp_right -. m)) {
-    el_right -. (vp_right -. m);
-  } else {
-    0.;
-  };
-};
+    : float =>
+  JsUtil.reveal_delta(
+    WithMargin,
+    ~viewport=(vp_left, vp_right),
+    ~element=(el_left, el_right),
+  );
 
 /* Scroll the sample's code box to bring it into its comfort band
  * (horizontal_delta). Every sample is in one: the only cells without, a

@@ -393,6 +393,7 @@ let measure_editor = (family: Families.t, n: int): list((stage, float)) => {
           col_target: None,
         },
         pending_edit: false,
+        sample_source: None,
         syntax: syntax_cache,
       };
       let model = calculate(~settings, ~is_edited=false, cached, model);
