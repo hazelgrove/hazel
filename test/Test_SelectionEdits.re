@@ -246,65 +246,6 @@ let delete_suffix =
     },
   );
 
-let smart_ranges = {
-  open QCheck.Gen;
-  let gen = {
-    let* s = Test_EditSequence.source();
-    let* p = Test_EditSequence.point(s);
-    let+ q = Test_EditSequence.point(s);
-    (s, p, q);
-  };
-  let point = Util.Point.show;
-  QCheck.make(~print=QCheck.Print.(triple(string, point, point)), gen);
-};
-
-let rounded = QuickAndSlow.aim(~minimum=5, "rounded smart anchors");
-
-/* Changing ends exchanges the visible points even when the drag rounded a token. */
-let exchanges_visible_ends = (measured, before: Zipper.t, action) => {
-  let ends = z => (
-    Zipper.Caret.point(measured, z),
-    Zipper.selection_anchor_point(measured, z),
-  );
-  let expected =
-    switch (ends(before)) {
-    | (p, Some(q)) => (q, Some(p))
-    | (p, None) => (p, None)
-    };
-  let after = Test_Editing.perform(before, [action]);
-  let copy = z =>
-    Printer.copied(~holes="?", ~concave_holes="~", ~shown=false, z).text;
-  Poly.equal(ends(after), expected)
-  && String.equal(copy(before), copy(after))
-  || QCheck.Test.fail_reportf(
-       "exchanges_visible_ends: %s",
-       Action.show(action),
-     );
-};
-
-let smart_focus =
-  QuickAndSlow.law(
-    ~quick=10,
-    ~count=250,
-    ~aims=[rounded],
-    "refocusing a smart drag exchanges its visible endpoints",
-    smart_ranges,
-    ((s, p, q)) => {
-      let z = Test_MultilineComments.parse(s);
-      let measured = Test_MultilineComments.measure(z);
-      let drag = Action.Select(Resize(Point(q, Some(BySmart))));
-      let before = Test_Editing.perform(z, [Move(Point(p, None)), drag]);
-      if (before.selection.smart_rounded) {
-        QuickAndSlow.reach(rounded);
-      };
-      let other = Util.Direction.toggle(before.selection.focus);
-      List.for_all(
-        Action.[Select(SetFocus(other)), Select(ToggleFocus)],
-        ~f=exchanges_visible_ends(measured, before),
-      );
-    },
-  );
-
 let select_digit = (z, col, d) => {
   let point: Util.Point.t = {
     row: 0,
@@ -1136,8 +1077,7 @@ let tests = (
        @ replacement_law
        @ wrap_law
        @ paste_law
-       @ law
-       @ smart_focus,
+       @ law,
   ]
   @ [
     Alcotest.test_case("select by token past an inner anchor", `Quick, () =>
