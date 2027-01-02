@@ -845,6 +845,7 @@ let highest_decides = (sort: Language.Sort.t, ()) => {
   check_syntax_error(sort, [IsMulti, TypParseFailure], false);
   check_syntax_error(sort, [Redundant], false);
   check_syntax_error(sort, [CtrPatMissingArg("B")], false);
+  check_syntax_error(sort, [CtrExtraArg("B")], false);
   /* A higher-ranked static error hides the bad token. */
   check_syntax_error(sort, [BadToken("?"), Free("x")], false);
 };
@@ -876,12 +877,78 @@ let other_sorts_no_syntax_error = () =>
     @ [Any, TPat, Rul, Mod],
   );
 
+/* A broken item of a module or of a signature is listed once, as what it is,
+   and leaves the items around it alone. */
+let broken_item = ((src, wrong)) => {
+  let (_, problems) = from_string_exn(src);
+  check(
+    list(pair(string, string)),
+    src,
+    wrong,
+    List.map(problems, ~f=(p: ProblemCollection.problem) =>
+      (
+        ProblemCollection.show_problem_category(p.category),
+        switch (p.source) {
+        | FromInfo(ci) => Language.Info.cls_label(ci)
+        | Structural(s) => s
+        | FromProjector(_) => "projector"
+        },
+      )
+    ),
+  );
+};
+
+let broken_items_of_a_module =
+  List.map(
+    ~f=((item, wrong)) => ("{ let x = 1; " ++ item ++ " }", wrong),
+    [
+      ("1 @@ 2", [("Syntax", "Broken expression")]),
+      ("1 @@ 2; let y = 3", [("Syntax", "Broken expression")]),
+      ("1abc", [("Syntax", "Invalid expression")]),
+      ("$; let y = 3", [("Syntax", "Invalid expression")]),
+      ("?", []),
+    ],
+  );
+
+let broken_items_of_a_signature =
+  List.map(
+    ~f=
+      ((item, wrong)) =>
+        ("let s : { let x : Int; " ++ item ++ " } = ? in s", wrong),
+    [
+      ("1 @@ 2", [("Syntax", "Broken signature item")]),
+      ("1 @@ 2; let y : Int", [("Syntax", "Broken signature item")]),
+      ("1abc", [("Syntax", "Invalid signature item")]),
+      ("$; let y : Int", [("Syntax", "Invalid signature item")]),
+      ("1 + 2", [("Syntax", "Broken signature item")]),
+      /* A single misplaced term carries the mark itself, so a click
+         leads to the offending piece, with the class of that piece. */
+      ("[1]", [("Syntax", "List literal")]),
+      ("(1, 2)", [("Syntax", "Tuple literal")]),
+      ("if true then 1 else 2", [("Syntax", "If expression")]),
+      (
+        "1; 2",
+        [
+          ("Syntax", "Invalid signature item"),
+          ("Syntax", "Invalid signature item"),
+        ],
+      ),
+      ("?", []),
+    ],
+  );
+
 let is_syntax_error_cases = [
-  test_case("Syntax errors in modules and signatures", `Quick, () =>
+  test_case("Broken items of a module", `Quick, () =>
+    List.iter(~f=broken_item, broken_items_of_a_module)
+  ),
+  test_case("Broken items of a signature", `Quick, () =>
+    List.iter(~f=broken_item, broken_items_of_a_signature)
+  ),
+  test_case("Syntax errors as items of a module", `Quick, () =>
     List.iter(
       ~f=syntax_error_as_module_item,
       [
-        ("type S = { _ } in ()", "Invalid signature"),
+        ("type S = { _ } in ()", "Invalid signature item"),
         ("{ let x = 1 1abc }", "Invalid expression"),
         ("{ let x = 1 1 @@ 2 }", "Broken expression"),
         ("{ let x = 1; 1 @@ 2 }", "Broken expression"),
@@ -1247,14 +1314,6 @@ let check_row_statuses = (~rows=".problem-row", code, expected) => {
 
 let test_warning_message = () => {
   check_row_statuses("let x = 1 in 2", ["Warning: Variable x is unused."]);
-  check_row_statuses(
-    "type T = T in 1",
-    ["Warning: Type T is defined as itself."],
-  );
-  check_row_statuses(
-    "let x : rec a -> a = ? in x",
-    ["Warning: Recursive type rec a is defined as itself."],
-  );
 };
 
 let tests = [

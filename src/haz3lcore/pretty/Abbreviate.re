@@ -499,12 +499,12 @@ let sequence = (limit, node: Any.t): option(sequence) => {
         }),
       s => ConstructorMap.Variant(s, ConstructorMap.empty_variant_ann, None),
     )
-  | Typ({ term: Sig(xs), annotation }) =>
+  | Typ({ term: Sig(sig_), annotation }) =>
     make(
-      xs,
+      Sig.items(sig_),
       ys =>
         Typ({
-          term: Sig(ys),
+          term: Sig(Open(ys)),
           annotation: ann(annotation),
         }),
       s => IdTagged.fresh(Invalid(s): Sig.term),
@@ -691,7 +691,7 @@ let batch_first = (~cleanup, node: Any.t) =>
    overestimate at a larger budget must not discard a fitting prefix. */
 let batch = (~cleanup, room, budget, width, offer, count, build) => {
   let trial = n =>
-    switch (whole(~cleanup, room, build(n, true))) {
+    switch (whole(~cleanup, room, build(n))) {
     | None => None
     | Some(x) =>
       let fits = Option.is_some(offer(x));
@@ -726,7 +726,7 @@ let batch = (~cleanup, room, budget, width, offer, count, build) => {
       /* A quoted prefix can say more than the final count. Give its token
          the same credit as any other slot, then print it in context. */
       if (n == count - 1 && w < budget) {
-        switch (whole(~cleanup, room, build(count, true))) {
+        switch (whole(~cleanup, room, build(count))) {
         | Some(Exp({ term: ListLit((xs, ty)), _ } as list)) =>
           switch (List.rev(xs)) {
           | [{ term: Atom(String(_)), _ } as last, ...rest] =>
@@ -829,9 +829,35 @@ let group = (~cleanup, ~first, ~enclosed, room, budget, width, node, offer) => {
     };
   };
 
-  switch (sequence(room, node), first) {
-  | (None, _) => (false, trial(~complete=true, node))
-  | (Some({ count, even, numbered, _ } as seq), None) =>
+  switch (sequence(room, node), first, node) {
+  | (None, _, _)
+  /* A single declaration has no following items to elide. Its name
+     and body can take the remaining space like any other slots. */
+  | (
+      Some({ count: 1, _ }),
+      _,
+      Exp({ term: Module(_), _ }) | Typ({ term: Sig(_), _ }),
+    ) => (
+      false,
+      trial(~complete=true, node),
+    )
+  /* A run of declarations keeps a prefix of whole items. Opening
+     individual slots would produce a row of identical ellipses, or a
+     declaration with just its type missing. */
+  | (
+      Some({ count, build, _ }),
+      _,
+      Exp({ term: Module(_), _ }) | Typ({ term: Sig(_), _ }),
+    ) =>
+    if (count == 0
+        || !
+             batch(~cleanup, room, budget, width, offer, count, n =>
+               build(n, false)
+             )) {
+      ignore(offer(build(0, false)));
+    };
+    (false, None);
+  | (Some({ count, even, numbered, _ } as seq), None, _) =>
     let cap = min(count, room);
     /* Like the list fallback, try bare marks if the reservations
        themselves would displace the first item. */
@@ -850,13 +876,15 @@ let group = (~cleanup, ~first, ~enclosed, room, budget, width, node, offer) => {
       )
     | _ => (even, found)
     };
-  | (Some({ count, build, _ }), Some(first)) =>
+  | (Some({ count, build, _ }), Some(first), _) =>
     let count_only = () =>
       switch (trial(build(0, true))) {
       | Some(_) as yes => yes
       | None => trial(build(0, false))
       };
-    if (batch(~cleanup, room, budget, width, offer, count, build)) {
+    if (batch(~cleanup, room, budget, width, offer, count, n =>
+          build(n, true)
+        )) {
       (false, None);
     } else {
       /* The first item failed whole. For a record try the smallest field
@@ -953,11 +981,22 @@ let shorten = (~show_implicit_quantifiers=true, ~render, available, root) => {
           cleanup,
           Poly.(cleanup != Syntax) ? Pat(pattern(p)) : original,
         )
+      | Mod(item) => (cleanup, Mod(Mod.module_item_as_written(item)))
+      /* The last member can force a binder around the whole signature
+         to name an outer T apart from its own T. Guard the scope before
+         choosing names. If it is too large even for this trial, mark
+         the scope as a whole instead of guessing the spelling of a prefix. */
+      | Typ(t) when Poly.(cleanup != Syntax) && TermBase.holds_other_terms(t) => (
+          Syntax,
+          switch (whole(~cleanup=Syntax, limit, original)) {
+          | None => hole(original)
+          | Some(_) => Typ(Typ.written_apart(Typ.cut_to_show(t)))
+          },
+        )
       | Typ(_) => (Syntax, original)
       | TPat(_)
       | Rul(_)
       | Drv(_)
-      | Mod(_)
       | Sig(_)
       | Hyp(_)
       | MPat(_)
@@ -1060,12 +1099,14 @@ let shorten = (~show_implicit_quantifiers=true, ~render, available, root) => {
                       credit,
                     )) {
                 remaining := 0;
-                /* A list prefix, like a cut token, can spend unused room.
+                /* A sequence prefix, like a cut token, can spend unused room.
                    Credit the columns it took in this very context. */
                 let retry =
                   switch (slot.shown) {
                   /* Leave an opened field to its own pending retries. */
-                  | Exp({ term: ListLit(_), _ }) =>
+                  | Exp({ term: ListLit(_) | Tuple(_) | Module(_), _ })
+                  | Pat({ term: ListLit(_) | Tuple(_), _ })
+                  | Typ({ term: Prod(_) | TypTuple(_) | Sum(_) | Sig(_), _ }) =>
                     phys_equal(pending, cut_short^)
                   | x => Option.is_some(token(x))
                   };

@@ -362,8 +362,7 @@ async function onPullRequest({
 for (const { name, input, want } of [
   { name: 'opened', input: {}, want: 'true' },
   { name: 'reopened', input: { action: 'reopened' }, want: 'true' },
-  { name: 'base changed to dev', input: { action: 'edited', changes: { base: {} } }, want: 'true' },
-  { name: 'title or text edited', input: { action: 'edited', changes: { title: {} } }, want: 'false' },
+  { name: 'base changed to dev', input: { action: 'edited', changes: { base: {} } }, want: 'false' },
   { name: 'base other than dev', input: { base: 'feature' }, want: 'false' },
   { name: 'fork', input: { head: 'someone/r' }, want: 'false' },
   { name: 'head without coverage.yml', input: { contentError: Object.assign(new Error('nf'), { status: 404 }) }, want: 'false' },
@@ -386,6 +385,6 @@ for (const { name, input, want } of [
 }
 
 test('run(): pull request, an event it ignores asks GitHub nothing', async () => {
-  const f = await onPullRequest({ action: 'edited', changes: { body: {} } });
+  const f = await onPullRequest({ action: 'edited' });
   assert.equal(f.calls.length, 0);
 });

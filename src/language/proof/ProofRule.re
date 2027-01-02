@@ -52,7 +52,7 @@ let rec get_empty_bindings = (ctx: list(Ctx.entry)) =>
   switch (ctx) {
   | [] => []
   | [VarEntry(var_entry), ...rs] => [
-      (var_entry.name, (var_entry.typ, None)),
+      (TyVar.written(var_entry.name), (var_entry.typ, None)),
       ...get_empty_bindings(rs),
     ]
   | [

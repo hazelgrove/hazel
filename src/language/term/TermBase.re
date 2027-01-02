@@ -59,6 +59,8 @@ type typ_t = Grammar.typ_t(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type typ_term = Grammar.typ_term(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type signature = Grammar.signature(IdTagged.IdTag.t);
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type tpat_t = Grammar.tpat_t(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type tpat_term = Grammar.tpat_term(IdTagged.IdTag.t);
@@ -97,9 +99,49 @@ type filter = Grammar.filter(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type deferral_position_t = Grammar.deferral_position_t;
 
-/* The types [ty] is made of. A label is no such part, and neither are the types
-   in a signature or a hole, which substitution leaves alone, but for the type
-   that an ill-kinded one is held as. */
+/* The type a signature's item is written with: a type member's definition, or
+   what a `let` or `module` item is ascribed, under parentheses and projectors.
+   None if it is written without one. */
+let typ_of_sig_item = (item: sig_t): option(typ_t) => {
+  let rec of_pat = (p: pat_t) =>
+    switch (p.term) {
+    | Asc(_, ty) => Some(ty)
+    | Parens(p)
+    | Projector(_, p) => of_pat(p)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | Atom(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Qualified(_)
+    | Cons(_)
+    | Var(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | TypeParams(_)
+    | Ap(_) => None
+    };
+  switch (item.term) {
+  | SigLet(p) => of_pat(p)
+  | SigType(_, ty) => ty
+  | SigHole(_, ty)
+  | SigModule({ term: Asc(_, ty), _ }) => Some(ty)
+  | SigModule({
+      term:
+        Arguments(_) | TypeParams(_) | Var(_) | Invalid(_) | EmptyHole |
+        MultiHole(_),
+      _,
+    })
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => None
+  };
+};
+
+/* The types [ty] is made of, those of a signature's items among them. A label
+   is no such part. */
 let typ_parts = (ty: typ_t): list(typ_t) =>
   switch (ty.term) {
   /* The type an ill-kinded one is held as is used where the `?` is */
@@ -109,15 +151,22 @@ let typ_parts = (ty: typ_t): list(typ_t) =>
   | DrvQuoteTy(_)
   | Label(_)
   | Deferral
-  | Sig(_)
+  | TypeMember(_)
   | Var(_) => []
+  | Sig(Open(items)) => List.filter_map(items, ~f=typ_of_sig_item)
+  | Sig(Closed(items)) =>
+    List.filter_map(ClosedSig.items(items), ~f=typ_of_sig_item)
   | Parens(ty)
   | Projector(_, ty)
   | List(ty)
+  | Path(Select(ty, _, _))
   | ProdProjection(ty, _)
   | Rec(_, ty)
   | Poly(_, ty)
   | TypAbs(_, ty) => [ty]
+  | Path(Literal(_) | This) => []
+  | Path(Hidden({ typ, known, _ })) => [typ, ...Known.paths(known)]
+  | Path(Call(t1, t2) | Instantiate(t1, t2) | Narrow(t1, t2))
   | TypParamAp(t1, t2)
   | ProdExtension(t1, t2)
   | Arrow(t1, t2) => [t1, t2]
@@ -141,8 +190,9 @@ let typ_parts = (ty: typ_t): list(typ_t) =>
   };
 
 /* Whether anything but types and the names they bind is in [ty]: an expression,
-   a signature, or terms that did not parse. Found once for each type object. */
-let holds_other_terms: typ_t => bool = {
+   terms that did not parse, or a signature. If [through_signatures], what is in
+   a signature counts, and not the signature. Found once for each type object. */
+let holds_others = (~through_signatures: bool): (typ_t => bool) => {
   /* VALID for good: it depends on the type alone. */
   let table = ObjectTable.create();
   let rec in_tpat = (tp: tpat_t) =>
@@ -166,20 +216,36 @@ let holds_other_terms: typ_t => bool = {
   let in_parts = (go, ty) => List.exists(typ_parts(ty), ~f=go);
   let rec go = (ty: typ_t) =>
     switch (ty.term) {
-    | Sig(_)
-    /* Even Typ.ill_kinded(t), a hole holding just Typ(t), has an Any
-       wrapper to visit. A walk must enter the hole to reach it. */
+    | Sig(s) =>
+      !through_signatures
+      || ObjectTable.find_or_add(table, ty, () =>
+           List.exists(
+             switch (s) {
+             | Open(items) => items
+             | Closed(items) => ClosedSig.items(items)
+             },
+             ~f=in_item,
+           )
+         )
+    /* Even a hole holding just Typ(t) has an Any wrapper to visit. */
     | Unknown(Hole(MultiHole(_))) => true
     | Unknown(Hole(EmptyHole | Invalid(_)) | SynSwitch | Internal)
     | Atom(_)
     | DrvQuoteTy(_)
     | Label(_)
     | Deferral
+    | TypeMember(_)
     | Var(_) => false
+    | Unknown(Erased(ty))
     | List(ty)
     | Parens(ty)
     | Projector(_, ty) => go(ty)
+    | Path(Select(ty, _, label))
     | ProdProjection(ty, label) => in_label(label) || go(ty)
+    /* A literal in an expression in a type has a value, even
+       though its representation has no separate Exp node. */
+    | Path(Literal(_)) => !through_signatures
+    | Path(_) => ObjectTable.find_or_add(table, ty, () => in_parts(go, ty))
     | Rec(tp, ty)
     | Poly(tp, ty)
     | TypAbs(tp, ty) => in_tpat(tp) || go(ty)
@@ -199,9 +265,59 @@ let holds_other_terms: typ_t => bool = {
         )
         || in_parts(go, ty)
       )
+    }
+  and in_item = (item: sig_t) =>
+    switch (item.term) {
+    | MultiHole(_) => true
+    | Invalid(_)
+    | EmptyHole => false
+    | SigHole(xs, args) => !List.is_empty(xs) || go(args)
+    | SigLet(p) => in_pat(p)
+    | SigType(tp, ty) => in_tpat(tp) || Option.exists(ty, ~f=go)
+    | SigModule(mp) => in_mpat(mp)
+    }
+  and in_mpat = (mp: mpat_t) =>
+    switch (mp.term) {
+    | MultiHole(_) => true
+    | Invalid(_)
+    | EmptyHole
+    | Var(_) => false
+    | Arguments(mp, p) => in_mpat(mp) || in_pat(p)
+    | TypeParams(mp, tp) => in_mpat(mp) || in_tpat(tp)
+    | Asc(mp, ty) => in_mpat(mp) || go(ty)
+    }
+  and in_pat = (p: pat_t) =>
+    switch (p.term) {
+    | MultiHole(_) => true
+    | Invalid(_)
+    | EmptyHole
+    | Wild
+    | Atom(_)
+    | Var(_)
+    | LabelLit(_)
+    | Constructor(_, None | Some(None)) => false
+    | Constructor(_, Some(Some(ty))) => go(ty)
+    | ListLit(ps) => List.exists(ps, ~f=in_pat)
+    | Qualified(_) => true
+    | TypeParams(p, tp) => in_pat(p) || in_tpat(tp)
+    | Cons(p1, p2)
+    | Ap(p1, p2) => in_pat(p1) || in_pat(p2)
+    | Tuple(entries) =>
+      List.exists(
+        entries,
+        ~f=
+          fun
+          | Grammar.Labeled(_, l, p) => in_label(l) || in_pat(p)
+          | Unlabeled(p) => in_pat(p),
+      )
+    | Parens(p)
+    | Projector(_, p) => in_pat(p)
+    | Asc(p, ty) => in_pat(p) || go(ty)
     };
   go;
 };
+let holds_other_terms = holds_others(~through_signatures=false);
+let holds_expressions = holds_others(~through_signatures=true);
 
 /* map_eq maps a labeled entry's `=` annotation, which no term holds */
 let map_tuple_entry =
@@ -808,6 +924,21 @@ and Pat: {
         ~f_eq,
         ~f_any,
       );
+    let tpat_map_term =
+      TPat.map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat,
+        ~f_rul,
+        ~f_mod,
+        ~f_sig,
+        ~f_mpat,
+        ~f_hyp,
+        ~f_label,
+        ~f_eq,
+        ~f_any,
+      );
     let typ_map_term =
       Typ.map_term(
         ~f_exp,
@@ -866,6 +997,27 @@ and Pat: {
         | Var(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         | ListLit(ts) => ListLit(List.map(~f=pat_map_term, ts))
+        | Qualified(e, l) =>
+          Qualified(
+            Exp.map_term(
+              ~f_exp,
+              ~f_pat,
+              ~f_typ,
+              ~f_tpat,
+              ~f_rul,
+              ~f_mod,
+              ~f_sig,
+              ~f_mpat,
+              ~f_hyp,
+              ~f_label,
+              ~f_eq,
+              ~f_any,
+              e,
+            ),
+            label_map_term(l),
+          )
+        | TypeParams(p, tp) =>
+          TypeParams(pat_map_term(p), tpat_map_term(tp))
         | Ap(e1, e2) => Ap(pat_map_term(e1), pat_map_term(e2))
         | Cons(e1, e2) => Cons(pat_map_term(e1), pat_map_term(e2))
         | Tuple(xs) =>
@@ -996,6 +1148,52 @@ and Typ: {
         ~f_eq,
         ~f_any,
       );
+    /* Apart, as the names of every case of a function are in its frame in JavaScript,
+       and [rec_call] is on the stack once for each level of a type. */
+    let path_map_term =
+        (term: term, path: Grammar.path_step(IdTagged.IdTag.t)): term =>
+      switch (path) {
+      | Select(t, kind, l) =>
+        Path(Select(typ_map_term(t), kind, label_map_term(l)))
+      | Literal(a) => Path(Literal(a))
+      | Call(l, r) => Path(Call(typ_map_term(l), typ_map_term(r)))
+      | Instantiate(l, r) =>
+        Path(Instantiate(typ_map_term(l), typ_map_term(r)))
+      | Narrow(l, r) => Path(Narrow(typ_map_term(l), typ_map_term(r)))
+      | This => term
+      | Hidden({ name, thing, typ, known }) =>
+        Path(
+          Hidden({
+            name,
+            thing,
+            typ: typ_map_term(typ),
+            known: Known.map(~f=path => Some(typ_map_term(path)), known),
+          }),
+        )
+      };
+    let sig_map_term = (s: signature): term => {
+      let item_map_term =
+        Sig.map_term(
+          ~f_exp,
+          ~f_pat,
+          ~f_typ,
+          ~f_tpat,
+          ~f_rul,
+          ~f_mod,
+          ~f_sig,
+          ~f_mpat,
+          ~f_hyp,
+          ~f_label,
+          ~f_eq,
+          ~f_any,
+        );
+      Sig(
+        switch (s) {
+        | Open(items) => Open(List.map(~f=item_map_term, items))
+        | Closed(items) => Closed(ClosedSig.map(item_map_term, items))
+        },
+      );
+    };
     let rec_call = ({ term, _ } as exp: t) => {
       ...exp,
       term:
@@ -1008,12 +1206,16 @@ and Typ: {
         | DrvQuoteTy(_)
         | Label(_)
         | Deferral
+        | TypeMember(_)
         | Var(_) => term
         | List(t) => List(typ_map_term(t))
         | TypAbs(tp, t) => TypAbs(tpat_map_term(tp), typ_map_term(t))
         | TypParamAp(t1, t2) =>
           TypParamAp(typ_map_term(t1), typ_map_term(t2))
         | TypTuple(ts) => TypTuple(List.map(~f=typ_map_term, ts))
+        /* Erasure keeps a checked path or a public signature. It
+           has tags of its own even when evaluation sees only ?. */
+        | Unknown(Erased(t)) => Unknown(Erased(typ_map_term(t)))
         | Unknown(Hole(MultiHole(things))) =>
           Unknown(Hole(MultiHole(List.map(~f=any_map_term, things))))
         | Prod(xs) =>
@@ -1060,31 +1262,12 @@ and Typ: {
           )
         | ProdProjection(t, l) =>
           ProdProjection(typ_map_term(t), label_map_term(l))
+        | Path(path) => path_map_term(term, path)
         | ProdExtension(t1, t2) =>
           ProdExtension(typ_map_term(t1), typ_map_term(t2))
         | Rec(tp, t) => Rec(tpat_map_term(tp), typ_map_term(t))
         | Poly(tp, t) => Poly(tpat_map_term(tp), typ_map_term(t))
-        | Sig(items) =>
-          Sig(
-            List.map(
-              ~f=
-                Sig.map_term(
-                  ~f_exp,
-                  ~f_pat,
-                  ~f_typ,
-                  ~f_tpat,
-                  ~f_rul,
-                  ~f_mod,
-                  ~f_sig,
-                  ~f_mpat,
-                  ~f_hyp,
-                  ~f_label,
-                  ~f_eq,
-                  ~f_any,
-                ),
-              items,
-            ),
-          )
+        | Sig(s) => sig_map_term(s)
         },
     };
     let rec_call = node => {
@@ -1099,12 +1282,19 @@ and Typ: {
         && phys_equal(f_tpat, continue)
         && phys_equal(f_label, continue)
         && phys_equal(f_eq, continue)) {
-      if (!holds_other_terms(x)) {
+      /* A signature is gone through only for what may be in it. */
+      let has_nothing_to_map = ty =>
+        !holds_other_terms(ty)
+        || phys_equal(f_pat, continue)
+        && phys_equal(f_sig, continue)
+        && phys_equal(f_mpat, continue)
+        && !holds_expressions(ty);
+      if (has_nothing_to_map(x)) {
         x;
       } else {
         let table = ObjectTable.create();
         let f_typ = (cont, ty) =>
-          !holds_other_terms(ty)
+          has_nothing_to_map(ty)
             ? ty : ObjectTable.find_or_add(table, ty, () => cont(ty));
         Typ.map_term(
           ~f_exp,
@@ -1156,6 +1346,18 @@ and TPat: {
   let binders_of: t => list(t);
 
   let tyvars_of: t => list(TyVar.t);
+
+  /* [tp] with any enclosing parentheses removed. */
+  let unwrap_parens: t => t;
+
+  /* The name a (possibly parameterized, possibly parenthesized) alias head
+     binds: `T` for `T`, `T(a, b)` and `(T)`; None for holes and tuples. */
+  let head_name_of: t => option(TyVar.t);
+
+  /* What the pattern of a type declaration binds: the name, the pattern that
+     binds it, and the parameters, for `T`, `T(a, b)` and either in parentheses.
+     None when it names no alias. */
+  let alias_head: t => option((TyVar.t, t, list(t)));
 } = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = tpat_term;
@@ -1249,6 +1451,43 @@ and TPat: {
 
   let tyvars_of = (tpat: t): list(TyVar.t) =>
     binders_of(tpat) |> List.filter_map(~f=tyvar_of_utpat);
+
+  let rec unwrap_parens = (tp: t): t =>
+    switch (tp.term) {
+    | Parens(inner) => unwrap_parens(inner)
+    | Var(_)
+    | Param(_, _)
+    | Tuple(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => tp
+    };
+
+  let rec head_name_of = (tpat: t): option(TyVar.t) =>
+    switch (tpat.term) {
+    | Var(name) => Some(name)
+    | Param(head, _) => head_name_of(head)
+    | Parens(inner) => head_name_of(inner)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Tuple(_) => None
+    };
+
+  let alias_head = (tpat: t): option((TyVar.t, t, list(t))) => {
+    let tpat = unwrap_parens(tpat);
+    switch (tpat.term) {
+    | Var(name) => Some((name, tpat, []))
+    | Param(head, params) =>
+      let head = unwrap_parens(head);
+      head_name_of(head) |> Option.map(~f=name => (name, head, params));
+    | Tuple(_)
+    | Parens(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => None
+    };
+  };
 }
 and Rul: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -1498,8 +1737,20 @@ and Mod: {
         ~f_eq,
         ~f_any,
       );
-    let rec_call = ({ term, _ } as m: t) => {
-      ...m,
+    let rec_call = ({ term, annotation }: t): t => {
+      annotation:
+        switch (annotation.checked) {
+        | Exports(entries) => {
+            ...annotation,
+            checked:
+              Exports(
+                List.map(entries, ~f=((x, ty)) => (x, typ_map_term(ty))),
+              ),
+          }
+        | Unchecked
+        | Selected
+        | SelectedAt(_) => annotation
+        },
       term:
         switch (term) {
         | EmptyHole
@@ -1509,6 +1760,9 @@ and Mod: {
         | ModType(tp, t) => ModType(tpat_map_term(tp), typ_map_term(t))
         | ModExp(e) => ModExp(exp_map_term(e))
         | ModuleMod(mp, e) => ModuleMod(mpat_map_term(mp), exp_map_term(e))
+        | ModRenamed(labels, p, e) =>
+          ModRenamed(labels, pat_map_term(p), exp_map_term(e))
+        | ModVal(x, e) => ModVal(x, exp_map_term(e))
         },
     };
     let rec_call = node => {
@@ -1608,8 +1862,8 @@ and Sig: {
         ~f_eq,
         ~f_any,
       );
-    let mpat_map_term =
-      MPat.map_term(
+    let any_map_term =
+      Any.map_term(
         ~f_exp,
         ~f_pat,
         ~f_typ,
@@ -1623,8 +1877,8 @@ and Sig: {
         ~f_eq,
         ~f_any,
       );
-    let any_map_term =
-      Any.map_term(
+    let mpat_map_term =
+      MPat.map_term(
         ~f_exp,
         ~f_pat,
         ~f_typ,
@@ -1645,8 +1899,11 @@ and Sig: {
         | EmptyHole
         | Invalid(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
+        | SigHole(xs, args) =>
+          SigHole(List.map(~f=any_map_term, xs), typ_map_term(args))
         | SigLet(p) => SigLet(pat_map_term(p))
-        | SigType(tp, t) => SigType(tpat_map_term(tp), typ_map_term(t))
+        | SigType(tp, t) =>
+          SigType(tpat_map_term(tp), Option.map(t, ~f=typ_map_term))
         | SigModule(mp) => SigModule(mpat_map_term(mp))
         },
     };
@@ -1719,6 +1976,36 @@ and MPat: {
         ~f_eq,
         ~f_any,
       );
+    let pat_map_term =
+      Pat.map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat,
+        ~f_rul,
+        ~f_mod,
+        ~f_sig,
+        ~f_mpat,
+        ~f_hyp,
+        ~f_label,
+        ~f_eq,
+        ~f_any,
+      );
+    let tpat_map_term =
+      TPat.map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat,
+        ~f_rul,
+        ~f_mod,
+        ~f_sig,
+        ~f_mpat,
+        ~f_hyp,
+        ~f_label,
+        ~f_eq,
+        ~f_any,
+      );
     let typ_map_term =
       Typ.map_term(
         ~f_exp,
@@ -1746,6 +2033,10 @@ and MPat: {
         | Invalid(_)
         | Var(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
+        | Arguments(mp, p) =>
+          Arguments(f_mpat(rec_call, mp), pat_map_term(p))
+        | TypeParams(mp, tp) =>
+          TypeParams(f_mpat(rec_call, mp), tpat_map_term(tp))
         | Asc(inner, ty) => Asc(f_mpat(rec_call, inner), typ_map_term(ty))
         },
     };

@@ -23,7 +23,7 @@ let repeat = (n: int, f: int => string): string =>
 
 /* A number for part i of a program, distinct from the others and from any
    the text has for another reason, so that edit_after can find it. */
-let lit = (i: int): string => string_of_int(1000 + i);
+let lit = EditorWork.edit_literal;
 let middle_lit = (n: int): string => lit(n / 2);
 
 /* let f0 : Int -> Int = fun x -> x + 1000 in
@@ -72,7 +72,7 @@ let module_of = (n, member) =>
   ++ String.concat(";\n", List.init(n, member))
   ++ "\n} in M.x0";
 
-let module_members = (n: int): string =>
+let module_patterns = (n: int): string =>
   module_of(n, i =>
     switch (i mod 8) {
     | 0
@@ -86,14 +86,6 @@ let module_members = (n: int): string =>
     | _ => Printf.sprintf("let x%d = %s", i, lit(i))
     }
   );
-
-/* A sum type of n constructors, and a match with a rule for each. */
-let sum_type = (n: int): string =>
-  "type T ="
-  ++ repeat(n, i => Printf.sprintf(" + C%d(Int)", i))
-  ++ " in\nlet f = fun t : T ->\ncase t\n"
-  ++ repeat(n, i => Printf.sprintf("| C%d(x) => x + %s\n", i, lit(i)))
-  ++ Printf.sprintf("end in\nf(C%d(1))", n - 1);
 
 /* type A = Int in type B = + L(A) + R(A) in type T = + C0(B) + C1(B) + ... in
    let f : Int -> T = fun x -> C0(L(x)) in
@@ -114,6 +106,15 @@ let sum_type_values = (n: int): string =>
        List.init(4 * n, i => Printf.sprintf("f(%s)", lit(i))),
      )
   ++ "] in\nxs";
+
+/* Values of two names for one type, in turn, put together two at a time. */
+let names_that_meet = (n: int): string =>
+  "type A = (Int, Int) in type B = (Int, Int) in "
+  ++ "let a : A = (1, 2) in let b : B = (3, 4) in "
+  ++ repeat(n, i =>
+       Printf.sprintf("%s :: (%s, 1) :: ", i mod 2 == 0 ? "a" : "b", lit(i))
+     )
+  ++ "[]";
 
 /* ((0 + 1000) + 1001) ... */
 let nested_parens = (n: int): string =>
@@ -142,6 +143,244 @@ let labeled_tuple = (n: int): string =>
        List.init(n, i => Printf.sprintf("l%d=%s", i, lit(i))),
      )
   ++ ")";
+
+/* module M : { type T = Int; let x0 : T; let x1 : T; ... } =
+     { type T = Int; let x0 = 1000; let x1 = 1001; ... } in
+   [M.x0, M.x1, ...]
+   A module of n members, each checked at a type of its signature and used. */
+let module_members = (n: int): string => {
+  let each = (sep, f) => String.concat(sep, List.init(n, f));
+  Printf.sprintf(
+    "module M : { type T = Int; %s } = { type T = Int; %s } in [%s]",
+    each("; ", Printf.sprintf("let x%d : T")),
+    each("; ", i => Printf.sprintf("let x%d = %s", i, lit(i))),
+    each(", ", Printf.sprintf("M.x%d")),
+  );
+};
+
+/* Each cast member must keep its position relative to a hole. */
+let members_at_hole = n => {
+  let each = f => String.concat("; ", List.init(n, f));
+  Printf.sprintf(
+    "module M : { %s; ? } = { %s; ? } in M.x0",
+    each(Printf.sprintf("let x%d : Int")),
+    each(i => Printf.sprintf("let x%d = %s", i, lit(i))),
+  );
+};
+
+/* module M = {
+     type T0 = Int; ... type T7 = Int;
+     let x0 : (T0, ..., T7) = 1000; let x1 : (T0, ..., T7) = 1001; ... } in 0
+   A module of 8 types and n values that each mention all of the types. What an
+   item exports is said by the names of the members before it, and these are not
+   to be gone through for each: work would grow as n^2. */
+let module_exports = (n: int): string => {
+  let types = List.init(8, Printf.sprintf("T%d"));
+  let values =
+    List.init(
+      n,
+      i => {
+        let ty = String.concat(", ", types);
+        Printf.sprintf("let x%d : (%s) = %s", i, ty, lit(i));
+      },
+    );
+  Printf.sprintf(
+    "module M = { %s } in 0",
+    String.concat(
+      "; ",
+      List.map(Printf.sprintf("type %s = Int"), types) @ values,
+    ),
+  );
+};
+
+/* Both arguments name the previous call. Its path occurs twice but is one object. */
+let module_call_chain = (n: int): string =>
+  "type N = { type T; let x : T } in\n"
+  ++ "module F(a : N, b : N) : N = { type T = a.T; let x = a.x } in\n"
+  ++ "module M0 : N = { type T = Int; let x = 1000 } in\n"
+  ++ repeat(n, i =>
+       Printf.sprintf("module M%d = F(M%d, M%d) in\n", i + 1, i, i)
+     )
+  ++ Printf.sprintf("let x : F(M%d, M%d).T = M%d.x in 1", n - 1, n - 1, n);
+
+/* Each named pair has two references to the previous argument. */
+let shared_tuple_argument = n =>
+  "type P0=Int in let p0=1000 in\n"
+  ++ repeat(n, i =>
+       Printf.sprintf(
+         "type P%d=(P%d,P%d) in let p%d=(p%d,p%d) in\n",
+         i + 1,
+         i,
+         i,
+         i + 1,
+         i,
+         i,
+       )
+     )
+  ++ Printf.sprintf("fun (f:P%d -> Int) -> let _=f(p%d) in 0", n, n);
+
+/* module M0 = { type T = Int; let x : T = 1000 } in
+   module M1 = { type T = M0.T; let x : T = M0.x + 1001 } in ... M{n-1}.x
+   Each type is a path to the one before. */
+let module_type_chain = (n: int): string =>
+  repeat(n, i =>
+    i == 0
+      ? Printf.sprintf(
+          "module M0 = { type T = Int; let x : T = %s } in\n",
+          lit(0),
+        )
+      : Printf.sprintf(
+          "module M%d = { type T = M%d.T; let x : T = M%d.x + %s } in\n",
+          i,
+          i - 1,
+          i - 1,
+          lit(i),
+        )
+  )
+  ++ Printf.sprintf("M%d.x", n - 1);
+
+/* module M = { type T0 = Int; let x0 : T0 = 1000;
+     module M = { type T1 = T0; let x1 : T1 = x0 + 1001; ... } } in M.M...x{n-1}
+   What is known of a module holds all of the modules in it. */
+let modules_in_modules = (n: int): string => {
+  let rec from = i =>
+    i == n
+      ? ""
+      : Printf.sprintf(
+          "%smodule M = {\ntype T%d = %s; let x%d : T%d = %s%s%s }",
+          i == 0 ? "" : ";\n",
+          i,
+          i == 0 ? "Int" : Printf.sprintf("T%d", i - 1),
+          i,
+          i,
+          i == 0 ? "" : Printf.sprintf("x%d + ", i - 1),
+          lit(i),
+          from(i + 1),
+        );
+  from(0) ++ " in\n" ++ repeat(n, _ => "M.") ++ Printf.sprintf("x%d", n - 1);
+};
+
+/* { let a = { let a = ... 1000 } }
+   Without a type or a use: the name of each block ends inside of the next. */
+let blocks_in_blocks = (n: int): string =>
+  repeat(n, _ => "{ let a = ") ++ lit(0) ++ repeat(n, _ => " }");
+
+/* module M0 = { DEF = 1000 } in
+   module M1 = { module A = M0; module B = M0; let y = 1001 } in ...
+   M{n-1}.A.A...x
+   One module in 2^i places of M{i}: it is to be gone through once. */
+let module_held_twice = (~first, n: int): string =>
+  first
+  ++ lit(0)
+  ++ " } in\n"
+  ++ repeat(n - 1, i =>
+       Printf.sprintf(
+         "module M%d = { module A = M%d; module B = M%d; let y = %s } in\n",
+         i + 1,
+         i,
+         i,
+         lit(i + 1),
+       )
+     )
+  ++ Printf.sprintf("M%d.", n - 1)
+  ++ repeat(n - 1, _ => "A.")
+  ++ "x";
+
+/* let f = fun (m : { type T; let x : T }) -> fun (k : Int) ->
+     { module M0 = m; module M1 = { module A = M0; module B = M0; let y = 1001 }; ...;
+       let z = m.x } in 0
+   The same below an arrow, where the name m ends. */
+let functor_holds_twice = (n: int): string =>
+  "let f = fun (m : { type T; let x : T }) -> fun (k : Int) -> {\nmodule M0 = m;\n"
+  ++ repeat(n - 1, i =>
+       Printf.sprintf(
+         "module M%d = { module A = M%d; module B = M%d; let y = %s };\n",
+         i + 1,
+         i,
+         i,
+         lit(i + 1),
+       )
+     )
+  ++ "let z = m.x } in 0";
+
+/* module M = { type T = Int; let x : T = 999 } in
+   module N0 = M in let y0 : N0.T = N0.x + 1000 in
+   module N1 = M in let y1 : N1.T = N1.x + 1001 in ... y{n-1} */
+let module_of_many_names = (~first, n: int): string =>
+  first
+  ++ "999 } in\n"
+  ++ repeat(n, i =>
+       Printf.sprintf(
+         "module N%d = M in let y%d : (N%d.T, Int) = (N%d.x, %s) in\n",
+         i,
+         i,
+         i,
+         i,
+         lit(i),
+       )
+     )
+  ++ Printf.sprintf("y%d", n - 1);
+
+/* A module without a signature, whose n members each use the one before:
+   module M = { type T0 = Int; let x0 : T0 = 1000; type T1 = Int;
+     let x1 : T1 = x0 + 1001; ... } in [M.x0, M.x1, ...] */
+let members_in_turn = (n: int): string =>
+  "module M = {\n"
+  ++ String.concat(
+       ";\n",
+       List.init(n, i =>
+         Printf.sprintf(
+           "type T%d = Int; let x%d : T%d = %s%s",
+           i,
+           i,
+           i,
+           i == 0 ? "" : Printf.sprintf("x%d + ", i - 1),
+           lit(i),
+         )
+       ),
+     )
+  ++ "\n} in\n";
+let module_of_many_members = (n: int): string =>
+  members_in_turn(n)
+  ++ "["
+  ++ String.concat(", ", List.init(n, Printf.sprintf("M.x%d")))
+  ++ "]";
+
+/* The module of many members, and n modules that each use one of them. */
+let users_of_a_module = (n: int): string =>
+  members_in_turn(n)
+  ++ repeat(n, i =>
+       Printf.sprintf(
+         "module U%d = { type T = M.T%d; let y : T = M.x%d + 1 } in\n",
+         i,
+         i,
+         i,
+       )
+     )
+  ++ Printf.sprintf("U%d.y", n - 1);
+
+/* n modules beside each other. Each uses the one before, one halfway to the
+   first, and the first. */
+let modules_beside = (~signature, n: int): string =>
+  repeat(n, i =>
+    Printf.sprintf(
+      "module M%d%s = { type T = Int; let x : T = %s; %s } in\n",
+      i,
+      signature,
+      lit(i),
+      i == 0
+        ? "let f = fun (y : Int) -> y"
+        : Printf.sprintf(
+            "let f = fun (y : Int) -> let a : M%d.T = M%d.x in let b : M%d.T = M%d.x in M0.f(M%d.f(y))",
+            i - 1,
+            i - 1,
+            i / 2,
+            i / 2,
+            i / 2,
+          ),
+    )
+  )
+  ++ Printf.sprintf("M%d.x", n - 1);
 
 /* let f0 = fun PARAM -> BODY in f0(1), where BODY(0, inner) holds the same for
    f1 as INNER, and so on, down to INNERMOST. DEF is given each function's
@@ -324,6 +563,19 @@ let nested_theorems_with_types =
 let nested_type_holes =
   nested_binding(Printf.sprintf("let p = (? : test (%s) == 1 end)"));
 
+/* Modules in members of modules, each with a type that differs from its
+   signature's and a member that is of neither type:
+   (module M : { type T = Bool; let x : T; let z : Int } =
+     { type T = Int; let x = ...; let z = 1001 } in "") */
+let rec nested_mismatched_members = (n: int): string =>
+  n == 0
+    ? "\"\""
+    : Printf.sprintf(
+        "(module M : { type T = Bool; let x : T; let z : Int } =\n{ type T = Int; let x = %s; let z = %s } in \"\")",
+        nested_mismatched_members(n - 1),
+        lit(n),
+      );
+
 /* A value of a sum type that is given on from call to call, one constructor
    bigger each time: a list of n, or a tree of depth n whose halves are one
    object. A call that goes through its argument makes the evaluation of the one
@@ -345,25 +597,38 @@ let _ = mk(%d, Leaf) in 0|},
     n,
   );
 
-/* type T = (x0=FIRST, x1=(T.x0, T.x0), x2=(T.x1, T.x1), ...): each entry takes the
+/* type T = (x0=FIRST, x1=(T..x0, T..x0), x2=(T..x1, T..x1), ...): each entry takes the
    one before it twice. */
 let doubled_entries = (first: string, n: int): string =>
   Printf.sprintf(
-    "type T = (x0=%s%s) in let v : T.x%d = ? in 1",
+    "type T = (x0=%s%s) in let v : T..x%d = ? in 1",
     first,
-    repeat(n, i => Printf.sprintf(", x%d=(T.x%d, T.x%d)", i + 1, i, i)),
+    repeat(n, i => Printf.sprintf(", x%d=(T..x%d, T..x%d)", i + 1, i, i)),
     n,
   );
 
-/* type T = (x0=([T.x0], [T.x1], ...), x1=([T.x0], [T.x1], ...), ...): a syntax tree
+/* type T = (c0=Int, c1=[T..c0], ..., x0=(T..c300, Int), x1=(T..c300, T..x0), ...):
+   each of the N entries x leads into one that is 300 entries deep. */
+let deep_entries = (n: int): string => {
+  let past = 300;
+  Printf.sprintf(
+    "type T = (c0=Int%s, x0=(T..c%d, Int)%s) in let v : T..x%d = ? in 1",
+    repeat(past, i => Printf.sprintf(", c%d=[T..c%d]", i + 1, i)),
+    past,
+    repeat(n, i => Printf.sprintf(", x%d=(T..c%d, T..x%d)", i + 1, past, i)),
+    n,
+  );
+};
+
+/* type T = (x0=([T..x0], [T..x1], ...), x1=([T..x0], [T..x1], ...), ...): a syntax tree
    written as one record, with an entry for each class of terms. */
 let mutual_entries = (~family, n: int): string => {
   let (def, next, use, last) =
     family ? ("T(a)", "T([a])", "T(Int)", "a") : ("T", "T", "T", "Int");
   let all =
-    String.concat(", ", List.init(n, Printf.sprintf("[%s.x%d]", next)));
+    String.concat(", ", List.init(n, Printf.sprintf("[%s..x%d]", next)));
   Printf.sprintf(
-    "type %s = (%s, last=%s) in let v : %s.x0 = ? in 1",
+    "type %s = (%s, last=%s) in let v : %s..x0 = ? in 1",
     def,
     String.concat(
       ", ",
@@ -375,14 +640,17 @@ let mutual_entries = (~family, n: int): string => {
 };
 
 /* A sibling reached through its own recursive record. The binder of U
-   cannot change which entry T.xj is. */
+   cannot change which entry T..xj is. */
 let nested_entries = (n: int): string => {
   let all =
-    List.init(n, Printf.sprintf("[(rec U -> (data=T.x%d, tail=[U])).data]"))
+    List.init(
+      n,
+      Printf.sprintf("[(rec U -> (data=T..x%d, tail=[U]))..data]"),
+    )
     |> String.concat(", ");
   let fields = List.init(n, i => Printf.sprintf("x%d=(%s)", i, all));
   Printf.sprintf(
-    "type T = (%s) in let v : T.x0 = ? in 1",
+    "type T = (%s) in let v : T..x0 = ? in 1",
     String.concat(", ", fields),
   );
 };
@@ -398,18 +666,18 @@ let entry_circle = (~family, n: int): string => {
       "x%d=%s",
       i,
       family && i == n - 1
-        ? "[A(t).x0]" : Printf.sprintf("%s.x%d", next, (i + 1) mod n),
+        ? "[A(t)..x0]" : Printf.sprintf("%s..x%d", next, (i + 1) mod n),
     );
   "type "
   ++ def
   ++ " = ("
   ++ String.concat(", ", List.init(n, field))
   ++ ") in "
-  ++ repeat(n, i => Printf.sprintf("let x : %s.x%d = ? in ", use, i))
+  ++ repeat(n, i => Printf.sprintf("let x : %s..x%d = ? in ", use, i))
   ++ "1";
 };
 
-/* rec T0 -> (x=Int, bad=T0.x(Int), next=rec T1 -> (x=T0.x, bad=T1.x(Int), ...)):
+/* rec T0 -> (x=Int, bad=T0..x(Int), next=rec T1 -> (x=T0..x, bad=T1..x(Int), ...)):
    the entry `bad` applies what is no type function, which shows only once the
    type around it is known. */
 let nested_mistakes = (n: int): string => {
@@ -417,9 +685,9 @@ let nested_mistakes = (n: int): string => {
     i == n
       ? "Int"
       : Printf.sprintf(
-          "rec T%d -> (x=%s, bad=T%d.x(Int), next=%s)",
+          "rec T%d -> (x=%s, bad=T%d..x(Int), next=%s)",
           i,
-          i == 0 ? "Int" : Printf.sprintf("T%d.x", i - 1),
+          i == 0 ? "Int" : Printf.sprintf("T%d..x", i - 1),
           i,
           go(i + 1),
         );
@@ -473,6 +741,15 @@ let editor_families: list(t) = [
     probed: false,
   },
   {
+    /* Grow both dimensions so a walk per binder is quadratic. */
+    name: "poly placement",
+    text: n => EditorWork.poly_placement(~leaves=32 * n, n),
+    edit_after: _ => "1",
+    largest: 16,
+    by_typing: false,
+    probed: false,
+  },
+  {
     name: "nested derivations",
     text: nested_derivations,
     edit_after: middle_lit,
@@ -491,7 +768,7 @@ let editor_families: list(t) = [
   },
   {
     name: "sum type",
-    text: sum_type,
+    text: EditorWork.sum_type,
     edit_after: middle_lit,
     largest: 64,
     by_typing: false,
@@ -518,6 +795,14 @@ let editor_families: list(t) = [
     text: growing_tree,
     edit_after: _ => "n - 1",
     largest: 16,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "names that meet",
+    text: names_that_meet,
+    edit_after: middle_lit,
+    largest: 32,
     by_typing: false,
     probed: false,
   },
@@ -564,18 +849,16 @@ let editor_families: list(t) = [
     probed: false,
   },
   {
-    /* The tuple of exports reads every member, so each nested let depends
-       on the earlier exports. Edit a member halfway through. */
-    name: "module members",
-    text: module_members,
+    /* Edit a member halfway through a mix of patterns and expressions. */
+    name: "module patterns",
+    text: module_patterns,
     edit_after: middle_lit,
     largest: 256,
     by_typing: false,
     probed: false,
   },
   {
-    /* Each item extends the exports but shadows r. Earlier bindings
-       of r are outside the shared tail of free names. */
+    /* Each item extends the exports but shadows r. */
     name: "module shadowing",
     text: n =>
       module_of(n, i =>
@@ -639,6 +922,161 @@ let editor_families: list(t) = [
     text: labeled_tuple,
     edit_after: middle_lit,
     largest: 256,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "nested mismatched members",
+    text: nested_mismatched_members,
+    edit_after: middle_lit,
+    largest: 32,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "module members",
+    text: module_members,
+    edit_after: middle_lit,
+    largest: 256,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "module members at a hole",
+    text: members_at_hole,
+    edit_after: middle_lit,
+    largest: 256,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "module exports",
+    text: module_exports,
+    edit_after: middle_lit,
+    largest: 1024,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "module call chain",
+    text: module_call_chain,
+    edit_after: _ => lit(0),
+    largest: 32,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "shared tuple argument",
+    text: shared_tuple_argument,
+    edit_after: _ => lit(0),
+    largest: 16,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "module type chain",
+    text: module_type_chain,
+    edit_after: middle_lit,
+    largest: 32,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "modules in modules",
+    text: modules_in_modules,
+    edit_after: middle_lit,
+    largest: 32,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "blocks in blocks",
+    text: blocks_in_blocks,
+    edit_after: _ => lit(0),
+    largest: 32,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "module held twice",
+    text:
+      module_held_twice(~first="module M0 = { type T = Int; let x : T = "),
+    edit_after: middle_lit,
+    largest: 32,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "hidden module held twice",
+    text:
+      module_held_twice(
+        ~first="module M0 : { type T; let x : T } = { type T = Int; let x = ",
+      ),
+    edit_after: middle_lit,
+    largest: 32,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "functor of two parameters holds twice",
+    text: functor_holds_twice,
+    edit_after: middle_lit,
+    largest: 32,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "module of many names",
+    text:
+      module_of_many_names(~first="module M = { type T = Int; let x : T = "),
+    edit_after: middle_lit,
+    largest: 256,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "hidden module of many names",
+    text:
+      module_of_many_names(
+        ~first="module M : { type T; let x : T } = { type T = Int; let x = ",
+      ),
+    edit_after: middle_lit,
+    largest: 256,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "module of many members",
+    text: module_of_many_members,
+    edit_after: middle_lit,
+    largest: 1024,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "users of a module",
+    text: users_of_a_module,
+    edit_after: middle_lit,
+    largest: 256,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "modules beside each other",
+    text: modules_beside(~signature=""),
+    edit_after: middle_lit,
+    largest: 128,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "hidden modules beside each other",
+    text:
+      modules_beside(
+        ~signature=" : { type T; let x : T; let f : Int -> Int }",
+      ),
+    edit_after: middle_lit,
+    largest: 128,
     by_typing: false,
     probed: false,
   },
@@ -767,6 +1205,14 @@ let editor_families: list(t) = [
   {
     name: "doubled entries, of a variable",
     text: n => "typfun q -> " ++ doubled_entries("q", n),
+    edit_after: _ => "in 1",
+    largest: 64,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "endless entries",
+    text: deep_entries,
     edit_after: _ => "in 1",
     largest: 64,
     by_typing: false,

@@ -18,6 +18,22 @@ let is_quick_run =
       )
     }
   );
+/* What only a full run looks at, beside the examples that a quick one has too. */
+let in_full_run = (more: list('a)): list('a) => is_quick_run ? [] : more;
+
+/* The ways in which one case is looked at: all of them in a full run, and [quick] of
+   them in a quick one, where [key], the text of the case, says which. So the cases
+   of a law take turns, and one case takes the same ways each time. */
+let share = (~quick, ~key: string, ways: list('a)): list('a) => {
+  let n = List.length(ways);
+  if (!is_quick_run || n <= quick) {
+    ways;
+  } else {
+    let from = String.hash(key) % n;
+    List.filteri(ways, ~f=(i, _) => (i - from + n) % n < quick);
+  };
+};
+
 /* How many of a law's cases reached what the law is about: a law may well hold
    because nearly none did. */
 [@deriving yojson_of]
@@ -183,6 +199,17 @@ let is_fresh =
    at the end: Alcotest keeps what a test prints to itself. */
 let reports: ref(list(totals)) = ref([]);
 
+/* For laws where a draw may have no applicable comparison, count only
+   draws that had one. Still run all checks on the other draws and let
+   any failure through. The aim's minimum guards against exhaustion. */
+let count_applicable = (holds, checked: aim, draw) => {
+  let before = checked.reached;
+  let ok = holds(checked, draw);
+  if (ok) {
+    QCheck.assume(checked.reached > before);
+  };
+  ok;
+};
 /* HAZEL_LAW_PART=i/n, with 0 <= i < n: a slow law draws every case, but checks
    only each n-th one from the i-th, so n processes check exactly what one would,
    in a fraction of the time. For laws that assume no case away. */

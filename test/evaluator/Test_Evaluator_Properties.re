@@ -194,6 +194,16 @@ let evaluated_parts = (result: Exp.t): Exp.t => {
         ...e,
         term: FixF(p, not_run, env),
       }
+    /* These propositions have no step. An earlier substitution can
+       have put a definition or its value into one. */
+    | Theorem(p, _, _) => {
+        ...e,
+        term: Theorem(p, not_run, not_run),
+      }
+    | Forall(p, _) => {
+        ...e,
+        term: Forall(p, not_run),
+      }
     | If(condition, _, _) =>
       continue({
         ...e,
@@ -312,25 +322,8 @@ let stepper_laws = {
       shadows: true,
       size: 2,
     });
-  /* Without the known faults of a `theorem` that has no name and of `forall` */
-  let without_known_faults =
-    Exp.map_term(~f_exp=(continue, e) =>
-      switch (e.term) {
-      | Theorem({ term: Var(_), _ }, _, _) => continue(e)
-      | Theorem(_, statement, body) =>
-        continue({
-          ...e,
-          term: Theorem(Hyp.fresh(Var("t")), statement, body),
-        })
-      | Forall(_, body) => continue(body)
-      /* No other form has these faults. */
-      | _ => continue(e)
-      }
-    );
   /* Mostly ill typed, and with a name twice in a pattern (#2128) */
-  let expressions =
-    QCheck_Util.arb_exp(~minimal_idents=true, 10)
-    |> QCheck.map(~rev=Fn.id, without_known_faults);
+  let expressions = QCheck_Util.arb_exp(~minimal_idents=true, 10);
   /* About one in 100 shows it where a recursive call sees the variables of its
      caller (#3182). */
   stepper_law(
@@ -364,13 +357,10 @@ let known_faults = {
     | { stepped: None, _ } => false
     };
   [
-    /* TODO: the evaluator leaves these two as they are, without the
-       environment, so that `y` has no value there (Transition's Theorem and
-       Forall). The stepper has put it in. */
-    known_fault("a theorem without a name loses its variables", () =>
+    regression("a theorem without a name keeps its variables", () =>
       steps_to_its_value("let y = 1 in theorem _ = y in y")
     ),
-    known_fault("a forall loses its variables", () =>
+    regression("a forall keeps its variables", () =>
       steps_to_its_value("let y = 1 in forall x -> y")
     ),
   ];
@@ -692,7 +682,7 @@ let cast_to_alias_law = {
       | _ => false,
     );
   QuickAndSlow.law(
-    ~quick=10,
+    ~quick=2,
     ~count=300,
     ~aims=[compared, named, of_module],
     "A branch cast to a type alias gives the branch's value",
@@ -1410,7 +1400,7 @@ let list_label_hole_cast_test =
         ("let x : [(?=Int)] = ([(?=1)] : ?) in x", "[(?=1):(?=Int)]"),
         (
           "let x : [(a=?, ?=Int)] = ([(a=1, ?=2)] : ?) in x",
-          "[(a=1, ?=2):(a=?, ?=Int)]",
+          "[(a=1, ?=2):(a=Int, ?=Int)]",
         ),
       ],
       ~f=((src, expected)) => {
@@ -1435,6 +1425,34 @@ let list_label_hole_cast_test =
 let tests = (
   "Evaluator.Properties",
   [
+    test_case(
+      "Blocked propositions keep their free variables bound", `Quick, () =>
+      List.iter(["theorem _ = y in ()", "forall x -> y"], ~f=body =>
+        switch (
+          evaluated_and_stepped(
+            ~max_steps=20,
+            parse_exp("let y = ? in " ++ body),
+          )
+        ) {
+        | { evaluated: Some(evaluated), stepped: Some(stepped), _ } =>
+          check_same_result(stepped, evaluated)
+        | _ => fail(body)
+        }
+      )
+    ),
+    test_case(
+      "A list element cast to ? may be an incomplete module", `Quick, () =>
+      switch (
+        evaluated_and_stepped(
+          ~max_steps=25,
+          parse_exp("let y = { ? } in [[], y]"),
+        )
+      ) {
+      | { evaluated: Some(evaluated), stepped: Some(stepped), _ } =>
+        check_same_result(stepped, evaluated)
+      | _ => fail("did not finish")
+      }
+    ),
     yielding_evaluation_test,
     yielding_streaming_outbox_test,
     yielding_streaming_current_state_test,

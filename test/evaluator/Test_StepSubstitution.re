@@ -352,6 +352,14 @@ let tests = (
           ~justification="apply type function, substituting b1, b",
           ~hover_vars=[],
         );
+        /* Mentioning the renamed parameter must not also displace
+           its sibling. */
+        check_step(
+          "let f : ? = typfun b, ? -> fun (x : b) -> x in let g : poly a, b -> ? = f in g@<Int, Bool>",
+          ~kind=TypFunAp(["b1", "b"]),
+          ~justification="apply type function, substituting b1, b",
+          ~hover_vars=[],
+        );
       },
     ),
     test_case(
@@ -362,6 +370,30 @@ let tests = (
         ~justification="apply type function",
         ~hover_vars=[],
       )
+    ),
+    test_case(
+      "Module bindings show exported names in pattern order",
+      `Quick,
+      () => {
+        check_step(
+          "{ let (a=x,b=y) = (a=1,b=2) }",
+          ~kind=ModuleBind(["x", "y"]),
+          ~justification="module binding for x, y",
+          ~hover_vars=[],
+        );
+        check_step(
+          "{ let (alpha, beta, gamma, delta) = (1,2,3,4) }",
+          ~kind=ModuleBind(["alpha", "beta", "gamma", "delta"]),
+          ~justification="module binding for ...",
+          ~hover_vars=["alpha", "beta", "gamma", "delta"],
+        );
+        check_step(
+          "{ let _ = 1 }",
+          ~kind=ModuleBind([]),
+          ~justification="module binding",
+          ~hover_vars=[],
+        );
+      },
     ),
     test_case(
       "Non-binding steps name nothing",

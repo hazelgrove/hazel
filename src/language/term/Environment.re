@@ -143,14 +143,20 @@ let add_bindings = (type a, env: t(a), bindings: list(binding(a))): t(a) =>
 let of_bindings = (type a, bindings: list(binding(a))): t(a) =>
   add_bindings(empty, bindings);
 
-let rec map = (f: 'a => 'b, env: t('a)): t('b) =>
-  switch (env) {
-  | Empty => Empty
-  | E({ id, binding: (name, value), prev_env, cached_search_tree: _ }) =>
-    extend(~id, map(f, prev_env), (name, f(value)))
-  | Fact({ id, fact: (fact, statement), prev_env, cached_search_tree: _ }) =>
-    extend_fact(~id, map(f, prev_env), (fact, f(statement)))
-  };
+/* The old id indexes the work already done. A rebuilt node may
+   hold a different value, statement or prefix. Only deserializing
+   an existing node may restore its id. */
+let map = (~once=(_, rebuild) => rebuild(), f: 'a => 'b, env: t('a)): t('b) => {
+  let rec go = env =>
+    switch (env) {
+    | Empty => Empty
+    | E({ id, binding: (name, value), prev_env, _ }) =>
+      once(id, () => extend(go(prev_env), (name, f(value))))
+    | Fact({ id, fact: (name, statement), prev_env, _ }) =>
+      once(id, () => extend_fact(go(prev_env), (name, f(statement))))
+    };
+  go(env);
+};
 
 let rec fold = (f: ((Var.t, 'a), 'b) => 'b, init: 'b, env: t('a)): 'b =>
   switch (env) {
