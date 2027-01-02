@@ -697,6 +697,7 @@ let walk = CachedStatics.Walks.previous(~root=Exp);
 
 let frame =
     (
+      ~settings=settings,
       ~key="scratch:0",
       ~is_edited=true,
       ~statics_mode=Web.StaticsMode.Force,
@@ -784,6 +785,98 @@ let refresh = () => {
   check(bool, "replaced", true, Option.is_none(walk(a)));
   ignore(frame(~key="scratch:1", CachedStatics.empty, z));
   check(bool, "switched away", true, Option.is_none(walk(b)));
+};
+
+/* Switching between slides recovers each slide's walk, changing core settings
+   updates the answer, and catching up a deferred edit reuses the walk. */
+let slides_and_settings = () => {
+  let seg0 = segment("let a = 1 in let b = 2 in a + b");
+  let seg1 = segment("let u = 10 in let v = 20 in u + v");
+  let z0 = Zipper.unzip(seg0);
+  let z1 = Zipper.unzip(seg1);
+  let s0 = frame(~key="scratch:0", CachedStatics.empty, z0);
+  let s1 = frame(~key="scratch:1", CachedStatics.empty, z1);
+  check(bool, "slide 0 left live table", true, Option.is_none(walk(s0)));
+  let s0_back =
+    frame(~key="scratch:0", ~is_edited=false, ~statics_mode=Normal, s0, z0);
+  check(bool, "slide 0 walk recalled", true, Option.is_some(walk(s0_back)));
+  let z0_edit = Zipper.unzip(retoken(seg0, "2", "3"));
+  let s0_edited = frame(~key="scratch:0", s0_back, z0_edit);
+  ignore(WholeCheck.check(s0_edited));
+  let first_def = (s: CachedStatics.t) =>
+    switch (s.term.term) {
+    | Let(_, d, _) => Id.Map.find_exn(s.info_map, Exp.rep_id(d))
+    | _ => fail("expected a let")
+    };
+  check(
+    bool,
+    "reused after slide switch",
+    true,
+    phys_equal(first_def(s0), first_def(s0_edited)),
+  );
+  /* Changing settings updates elaboration, targets and disabled statics. */
+  let no_eval = {
+    ...settings,
+    dynamics: false,
+    elaborate: false,
+  };
+  let disabled_elab =
+    frame(~settings=no_eval, ~key="scratch:0", s0_edited, z0_edit);
+  check(
+    bool,
+    "elaboration disabled",
+    false,
+    FloatLitBits.same_exp(disabled_elab.elaborated, s0_edited.elaborated),
+  );
+  let probed =
+    frame(
+      ~settings={
+        ...settings,
+        probe_all: true,
+      },
+      ~key="scratch:0",
+      disabled_elab,
+      z0_edit,
+    );
+  check(bool, "probe_all recorded", true, probed.probe_all);
+  check(bool, "probe_all targets", false, Id.Map.is_empty(probed.targets));
+  ignore(WholeCheck.check(probed));
+  let off =
+    frame(
+      ~settings={
+        ...settings,
+        statics: false,
+      },
+      ~key="scratch:0",
+      probed,
+      z0_edit,
+    );
+  check(
+    bool,
+    "statics off empties map",
+    true,
+    Id.Map.is_empty(off.info_map),
+  );
+  /* Catching up a deferred edit reuses the walk and keeps it for the next frame. */
+  let s1_back =
+    frame(~key="scratch:1", ~is_edited=false, ~statics_mode=Normal, s1, z1);
+  let z1_edit = Zipper.unzip(retoken(seg1, "20", "30"));
+  let pending =
+    frame(~key="scratch:1", ~statics_mode=Defer, s1_back, z1_edit);
+  let caught = CachedStatics.up_to_date(z1_edit, pending);
+  ignore(WholeCheck.check(caught));
+  check(
+    bool,
+    "catch_up reused unchanged definition",
+    true,
+    phys_equal(first_def(s1), first_def(caught)),
+  );
+  check(
+    bool,
+    "catch_up published walk",
+    true,
+    Option.is_some(walk(caught)),
+  );
 };
 
 /* Replacing one token keeps its id. Check typing, then undo and redo. */
@@ -1898,6 +1991,11 @@ let tests = (
       `Quick,
       remove_parent("1; let a = 1 in a"),
     ),
+    test_case(
+      "A type declaration moves",
+      `Quick,
+      remove_parent("1; type T = Int in let x : T = 1 in x"),
+    ),
     test_case("A site moves", `Quick, moved_ids),
     test_case("A different expected type", `Quick, expected),
     test_case("A changed final expression", `Quick, statement),
@@ -1947,5 +2045,10 @@ let tests = (
       "3",
     )),
     test_case("Reuse after idle frames", `Quick, idle),
+    test_case(
+      "Slides, settings and deferred catch-up",
+      `Quick,
+      slides_and_settings,
+    ),
   ],
 );
