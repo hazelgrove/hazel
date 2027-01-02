@@ -60,6 +60,40 @@ module Shortcuts = {
   let cut = () => Os.is_mac^ ? "⌘X" : "Ctrl+X";
   let copy = () => Os.is_mac^ ? "⌘C" : "Ctrl+C";
   let paste = () => Os.is_mac^ ? "⌘V" : "Ctrl+V";
+
+  /* Format a hotkeys-js chord (e.g. "cmd+shift+r", "ctrl+r", "F2") using
+     the same convention as the static shortcuts above ("⌘⇧R", "Ctrl+R", "F2"). */
+  let format_hotkey = (chord: string): string => {
+    let rec split = (acc, s) =>
+      switch (String.lsplit2(s, ~on='+')) {
+      | Some((head, tail))
+          when !String.is_empty(head) && !String.is_empty(tail) =>
+        split([head, ...acc], tail)
+      | Some(_)
+      | None => List.rev([s, ...acc])
+      };
+    let fmt = part =>
+      switch (String.lowercase(part)) {
+      | "cmd" => Os.is_mac^ ? "⌘" : "Cmd"
+      | "ctrl" => Os.is_mac^ ? "⌃" : "Ctrl"
+      | "alt" => Os.is_mac^ ? "⌥" : "Alt"
+      | "shift" => Os.is_mac^ ? "⇧" : "Shift"
+      | "left" => "←"
+      | "right" => "→"
+      | "up" => "↑"
+      | "down" => "↓"
+      | "tab" => "⇥"
+      | "space" => "␣"
+      | "enter" => "↩"
+      | "escape" => "Esc"
+      | "backspace" => "⌫"
+      | key => String.uppercase(key)
+      };
+    String.concat(
+      ~sep=Os.is_mac^ ? "" : "+",
+      List.map(~f=fmt, split([], chord)),
+    );
+  };
 };
 
 /* What a menu row dispatches. Most rows are a plain editor action, but
@@ -177,7 +211,7 @@ let rename_data =
         ~shortcut=?
           Option.map(
             ShortcutAction.hotkey(~overrides, RenameSymbol),
-            ~f=String.uppercase,
+            ~f=Shortcuts.format_hotkey,
           ),
         ShortcutAction.label(RenameSymbol),
         RenameSymbol,
