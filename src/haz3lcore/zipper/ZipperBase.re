@@ -33,16 +33,56 @@ let update_manuals = (f, z: t): t => {
   },
 };
 
+/* Membership belongs to the immutable list. Undo can reuse an old index,
+   and a list rebuilt by a load or another edit gets its own on demand. */
+let manual_ids: PhysMemo.t(Refractors.RefractorList.t, Id.Set.t) =
+  PhysMemo.create();
+
+let index = manuals =>
+  PhysMemo.find_or_add(manual_ids, manuals, ~compute=() =>
+    List.fold(
+      manuals,
+      ~init=Id.Set.empty,
+      ~f=(ids, (id, _)) => {
+        TypingWork.add(1);
+        Id.Set.add(ids, id);
+      },
+    )
+  );
+
+let has_manual = (z: t, id) =>
+  switch (z.refractors.manuals) {
+  | [] => false
+  | [_, ..._] as manuals =>
+    TypingWork.add(1);
+    Id.Set.mem(index(manuals), id);
+  };
+
 let add_manual = (~model=?, id: Id.t, kind: ProjectorCore.Kind.t, z: t): t =>
-  /* Drop any existing entry for this id first: `manuals` is consumed both
-   * as an assoc list (first match wins) and via Id.Map.of_list (last
-   * wins), so a duplicate makes logic and rendering disagree. */
   update_manuals(
-    x =>
-      [
-        (id, Refractors.mk_entry(~model?, kind)),
-        ...List.filter(~f=((id', _)) => id' != id, x),
-      ],
+    manuals => {
+      let ids = index(manuals);
+      TypingWork.add(1);
+      /* Only a replacement needs to drop old entries. Keep the shared
+         tail on insertion and extend its index along with the list. */
+      let tail =
+        Id.Set.mem(ids, id)
+          ? List.filter(
+              manuals,
+              ~f=((key, _)) => {
+                TypingWork.add(1);
+                !Id.equal(key, id);
+              },
+            )
+          : manuals;
+      let added = [(id, Refractors.mk_entry(~model?, kind)), ...tail];
+      ignore(
+        PhysMemo.find_or_add(manual_ids, added, ~compute=() =>
+          Id.Set.add(ids, id)
+        ),
+      );
+      added;
+    },
     z,
   );
 

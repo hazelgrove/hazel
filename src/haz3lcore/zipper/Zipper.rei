@@ -9,7 +9,6 @@ let refresh_ids: t => t;
 let hole_markers:
   (~protect: Util.Id.t => bool, ~added: Util.Id.t => bool=?, unit) =>
   (Piece.t => Piece.t, t => t);
-let has_manual: (t, Util.Id.t) => bool;
 let restore_pinned_hole: (t, Util.Id.t, Segment.t) => Segment.t;
 let regrout_segment: (Refractors.t, Segment.t) => Segment.t;
 let regrout: (~grout_id: Util.Id.t=?, Util.Direction.t, t) => t;
