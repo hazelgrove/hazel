@@ -89,25 +89,28 @@ let record = (~from, page, history) =>
 /* Resolve against the live cell before switching. A removed cell must not
    cancel evaluation, change the visible slide, or focus a different cell. */
 let on_slide =
-    (slide, editors: Editors.Model.t)
+    (~settings, slide, editors: Editors.Model.t)
     : option((Editors.Model.t, Editors.Update.t)) => {
   open OptUtil.Syntax;
-  let scratch = (make, m: ScratchMode.Model.t, id) => {
+  let scratch = (prefix, make, m: ScratchMode.Model.t, id) => {
     let+ (current, _) =
       List.findi(m.scratchpads, ~f=(_, sp) => Id.equal(sp.session_id, id));
-    (
-      make({
-        ...m,
-        current,
-      }),
-      Editors.Update.Scratch(SwitchSlide(current)),
-    );
+    let m =
+      ScratchMode.Persist.hydrate_current(
+        ~settings,
+        prefix,
+        {
+          ...m,
+          current,
+        },
+      );
+    (make(m), Editors.Update.Scratch(SwitchSlide(current)));
   };
   switch (slide, editors) {
   | (Scratchpad(id), Scratch(m)) =>
-    scratch(m => Editors.Model.Scratch(m), m, id)
+    scratch("scratch", m => Editors.Model.Scratch(m), m, id)
   | (Scratchpad(id), Documentation(m)) =>
-    scratch(m => Editors.Model.Documentation(m), m, id)
+    scratch("doc", m => Editors.Model.Documentation(m), m, id)
   | (Lesson(current), Tutorial(m)) when current < List.length(m.exercises) =>
     Some((
       Tutorial({
@@ -145,7 +148,8 @@ type navigation = {
 
 let destination = (page: Page.Model.t, place: entry) => {
   open OptUtil.Syntax;
-  let* (editors, change) = on_slide(place.slide, page.editors);
+  let* (editors, change) =
+    on_slide(~settings=page.globals.settings.core, place.slide, page.editors);
   let info = cursor(place.selection, editors);
   let* editor = info.editor;
   let* goal =

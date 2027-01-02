@@ -503,7 +503,11 @@ let go =
       a: Action.move,
       z: t,
     )
-    : option(t) =>
+    : option(t) => {
+  /* A completion buffer is not part of the program; drop it before
+     pre_unselect can commit its pieces into the zipper (e.g. when assist
+     was turned off while a suggestion was still shown). */
+  let z = Zipper.clear_buffer(z);
   if (Selection.is_empty(z.selection)) {
     move_dispatch(
       ~statics,
@@ -537,3 +541,4 @@ let go =
       )
     };
   };
+};

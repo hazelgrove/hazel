@@ -412,7 +412,8 @@ module Persist = {
     };
   };
 
-  /* Swap the placeholder at [current] for the real slide, if dormant. */
+  /* Swap the placeholder at [current] for the real slide, if dormant,
+     keeping its session_id so jump history still matches across undo. */
   let hydrate_current = (~settings, prefix: string, model: Model.t): Model.t => {
     let sp = List.nth_exn(model.scratchpads, model.current);
     if (sp.dormant) {
@@ -421,7 +422,10 @@ module Persist = {
         scratchpads:
           Util.ListUtil.put_nth(
             model.current,
-            load_scratchpad(~settings, prefix, sp.name),
+            {
+              ...load_scratchpad(~settings, prefix, sp.name),
+              session_id: sp.session_id,
+            },
             model.scratchpads,
           ),
       };
@@ -962,16 +966,23 @@ module Update = {
             ),
         };
       | Drv(_) =>
-        let new_sp =
-          switch (
-            is_documentation
-              ? Init.find_documentation_drv_spec(scratchpad.name) : None
-          ) {
-          | Some(spec) =>
-            Scratchpad.mk_drv(~settings=settings.core, scratchpad.name, spec)
-          | None =>
-            Scratchpad.blank_drv(~settings=settings.core, scratchpad.name)
-          };
+        let new_sp = {
+          ...
+            switch (
+              is_documentation
+                ? Init.find_documentation_drv_spec(scratchpad.name) : None
+            ) {
+            | Some(spec) =>
+              Scratchpad.mk_drv(
+                ~settings=settings.core,
+                scratchpad.name,
+                spec,
+              )
+            | None =>
+              Scratchpad.blank_drv(~settings=settings.core, scratchpad.name)
+            },
+          session_id: scratchpad.session_id,
+        };
         {
           ...model,
           scratchpads:

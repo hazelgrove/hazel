@@ -668,9 +668,172 @@ let bounded = () => {
   );
 };
 
+/* Disabling completion while a suggestion buffer is still present must not
+   let Go Back turn that ghost suggestion into real code. */
+let back_clears_buffer_when_assist_off = () => {
+  let m0 = start(Test_Editing.mk_zipper("1¦ + 2"));
+  let jumped = jump(m0, 2);
+  let with_buf = apply(jumped, edit(Buffer(Set(LLM(" + 99")))));
+  let m_buf = {
+    ...with_buf,
+    current: {
+      ...with_buf.current,
+      globals: {
+        ...with_buf.current.globals,
+        settings: {
+          ...with_buf.current.globals.settings,
+          core: {
+            ...with_buf.current.globals.settings.core,
+            assist: false,
+          },
+        },
+      },
+    },
+  };
+  let returned = apply(m_buf, back);
+  check(
+    string,
+    "Go Back discards ghost suggestion instead of inserting it",
+    "1¦ + 2",
+    Test_Editing.printer(zipper(returned)),
+  );
+};
+
+/* Undo or Redo that crosses a mode boundary must clear jump history,
+   while same-mode Undo/Redo keeps it. */
+let undo_redo_across_mode_clears_jumps =
+  TestStore.with_clean_store(() => {
+    ScratchMode.Persist.import_all(
+      "doc",
+      Lazy.force(Test_LivePage.empty_slide),
+    );
+    let m0 = start(Test_Editing.mk_zipper("a¦bc + 1"));
+    let switched = apply(m0, Test_SaveLeft.switch_mode(Documentation));
+    let doc_edited = go(switched, [Test_Undo.insert("1 + 2")]);
+    let doc_jumped = jump(doc_edited, 0);
+    check(
+      bool,
+      "jump recorded in Documentation",
+      false,
+      Poly.equal(doc_jumped.jumps, JumpHistory.empty),
+    );
+    let after_edit_undo = apply(doc_jumped, Test_Undo.undo);
+    check(
+      bool,
+      "same-mode Undo keeps jump history",
+      false,
+      Poly.equal(after_edit_undo.jumps, JumpHistory.empty),
+    );
+    let back_in_scratch = apply(after_edit_undo, Test_Undo.undo);
+    check(
+      string,
+      "Undo returned to Scratch",
+      "Scratch",
+      Editors.Model.mode_string(back_in_scratch.current.editors),
+    );
+    check(
+      bool,
+      "cross-mode Undo clears jump history",
+      true,
+      Poly.equal(back_in_scratch.jumps, JumpHistory.empty),
+    );
+    let scratch_jumped = jump(back_in_scratch, 2);
+    check(
+      bool,
+      "jump recorded in Scratch",
+      false,
+      Poly.equal(scratch_jumped.jumps, JumpHistory.empty),
+    );
+    let redone_doc = apply(scratch_jumped, Test_Undo.redo);
+    check(
+      string,
+      "Redo returned to Documentation",
+      "Documentation",
+      Editors.Model.mode_string(redone_doc.current.editors),
+    );
+    check(
+      bool,
+      "cross-mode Redo clears jump history",
+      true,
+      Poly.equal(redone_doc.jumps, JumpHistory.empty),
+    );
+  });
+
+/* A lazily hydrated scratchpad must keep its session_id when hydrated so
+   an ordinary Undo restoring its dormant snapshot does not make Back skip it. */
+let hydrated_scratchpad_survives_undo =
+  TestStore.with_clean_store(() => {
+    let settings = Language.CoreSettings.on;
+    let a = pad("A", Test_Editing.mk_zipper("1¦"));
+    let b = pad("B", Test_Editing.mk_zipper("2 + 3¦"));
+    ScratchMode.Persist.save_current(
+      ~autosave=false,
+      "scratch",
+      {
+        current: 1,
+        scratchpads: [a, b],
+      },
+    );
+    ScratchMode.Persist.save_current(
+      ~autosave=false,
+      "scratch",
+      {
+        current: 0,
+        scratchpads: [a, b],
+      },
+    );
+    let loaded =
+      ScratchMode.Persist.load_all(
+        "scratch",
+        ~settings,
+        ~default_names=["A", "B"],
+        ~default_current=0,
+      );
+    let m0 = Test_Undo.mk_model();
+    let m0 = {
+      ...m0,
+      current: {
+        ...m0.current,
+        editors: Scratch(loaded),
+      },
+    };
+    let edited = apply(m0, Test_Undo.insert("0"));
+    let on_b = go(edited, [Test_SaveLeft.slide(1), edit(Move(End))]);
+    let back_on_a = apply(on_b, Test_SaveLeft.slide(0));
+    let undone = apply(back_on_a, Test_Undo.undo);
+    let returned = apply(undone, back);
+    check(
+      int,
+      "Back returns to hydrated slide B after Undo",
+      1,
+      Test_SaveLeft.scratchpads(returned).current,
+    );
+    check(
+      string,
+      "Back restores slide B caret",
+      "2 + 3¦",
+      Test_Editing.printer(zipper(returned)),
+    );
+  });
+
 let tests = (
   "Jump history",
   [
+    test_case(
+      "Back clears completion buffer when assist is off",
+      `Quick,
+      back_clears_buffer_when_assist_off,
+    ),
+    test_case(
+      "Undo and Redo across mode change clear jump history",
+      `Quick,
+      undo_redo_across_mode_clears_jumps,
+    ),
+    test_case(
+      "hydrated scratchpad survives Undo for Back",
+      `Quick,
+      hydrated_scratchpad_survives_undo,
+    ),
     test_case("nearest surviving neighbour", `Quick, nearest),
     test_case("bounded at fifty", `Quick, bounded),
     test_case("branch from a selected token", `Quick, branching),

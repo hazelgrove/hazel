@@ -47,6 +47,14 @@ module Update = {
     Page.Model.keep_environment(~from, state);
   };
 
+  /* Switching modes unloads the entire set of editors. */
+  let jumps_for = (~from: Model.state, ~to_: Model.state, jumps) =>
+    Poly.equal(
+      Editors.Model.mode_of(from.editors),
+      Editors.Model.mode_of(to_.editors),
+    )
+      ? jumps : JumpHistory.empty;
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
 
@@ -114,11 +122,12 @@ module Update = {
         model |> Updated.raise_invalid_action;
       | [x, ...rest] =>
         Haz3lcore.FocusEffect.restore(x.model.focus);
+        let current = restore(~from=model.current, x.model.state);
         {
           ...x,
           model: {
-            ...model,
-            current: restore(~from=model.current, x.model.state),
+            current,
+            jumps: jumps_for(~from=model.current, ~to_=current, model.jumps),
             undo_stack: rest,
             redo_stack: [
               {
@@ -141,11 +150,12 @@ module Update = {
         model |> Updated.raise_invalid_action;
       | [x, ...rest] =>
         Haz3lcore.FocusEffect.restore(x.model.focus);
+        let current = restore(~from=model.current, x.model.state);
         {
           ...x,
           model: {
-            ...model,
-            current: restore(~from=model.current, x.model.state),
+            current,
+            jumps: jumps_for(~from=model.current, ~to_=current, model.jumps),
             undo_stack: [
               {
                 ...x,
@@ -196,17 +206,7 @@ module Update = {
         if (current.jump) {
           JumpHistory.record(~from=model.current, current.model, model.jumps);
         } else {
-          /* Switching modes unloads the entire set of editors. */
-          switch (action) {
-          | Editors(SwitchMode(_) | ShowConfig(_))
-              when
-                !
-                  Poly.equal(
-                    Editors.Model.mode_of(model.current.editors),
-                    Editors.Model.mode_of(current.model.editors),
-                  ) => JumpHistory.empty
-          | _ => model.jumps
-          };
+          jumps_for(~from=model.current, ~to_=current.model, model.jumps);
         };
       if (current.historic) {
         let new_stack = [
