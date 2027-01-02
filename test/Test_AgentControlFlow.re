@@ -764,13 +764,10 @@ let test_eval_gate_waits_while_pending = () => {
     bool,
     "a retry DispatchSend was scheduled",
     true,
-    List.exists(
-      ~f=
-        fun
-        | Agent.Update.Action.DispatchSend(id, seq) =>
-          Id.equal(id, chat_id) && seq == agent.main_llm_seq
-        | _ => false,
+    List.mem(
       scheduled^,
+      Agent.Update.Action.DispatchSend(chat_id, agent.main_llm_seq),
+      ~equal=Poly.equal,
     ),
   );
 };
