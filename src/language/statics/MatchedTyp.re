@@ -125,7 +125,7 @@ type ana_ctr_decl =
 
 /* Look for the expected sum through arrows. A recursive arrow can
    grow its arguments forever, so stop at a repeated definition site. */
-let constructor = (ctx, name, ana) => {
+let constructor_sum = (ctx, ana) => {
   let rec find_sum = (seen, ty: Typ.t) =>
     switch (ty.term) {
     /* A written arrow needs no unfolding or recursion check. */
@@ -147,7 +147,10 @@ let constructor = (ctx, name, ana) => {
         }
       }
     };
-  let (result, sums) = find_sum([], ana);
+  find_sum([], ana);
+};
+let constructor = (ctx, name, ana) => {
+  let (result, sums) = constructor_sum(ctx, ana);
   let variant = (v: ConstructorMap.variant(Typ.t)) =>
     switch (v) {
     | Variant(ctr, { ids, _ }, payload) when Constructor.equal(ctr, name) =>

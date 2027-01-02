@@ -53,33 +53,24 @@ let below_alias = (name: string, exp: Exp.t): Exp.t =>
   )
   |> Exp.fresh;
 
-/* Where a declaration above [exp] that it does not mention changes a type that
-   statics records for it, or the elaborated term, compared with the names their
-   type variables have there and not up to renaming. */
-let changed_below = (name: string, exp: Exp.t): list(string) => {
-  let mk = Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)));
-  let (before, elab) = mk(exp);
-  let (after, elab') = mk(below_alias(name, exp));
-  let types = (info: Info.t): list(Typ.t) =>
-    switch (info) {
-    | InfoExp({ ana, elab_syn_ty, syn_ty, _ }) => [ana, elab_syn_ty, syn_ty]
-    | InfoPat({ ana, ty, _ }) => [ana, ty]
-    | InfoTyp({ user_term, _ }) => [user_term]
-    | InfoTPat(_)
-    | InfoMod(_)
-    | InfoSig(_)
-    | InfoHyp(_)
-    | InfoMPat(_)
-    | InfoLabel(_)
-    | InfoDrv(_)
-    | Secondary(_) => []
-    };
-  let body =
-    switch (elab'.term) {
-    | TyAlias(_, _, body) => body
-    /* Elaboration drops an alias. */
-    | _ => elab'
-    };
+let types = (info: Info.t): list(Typ.t) =>
+  switch (info) {
+  | InfoExp({ ana, elab_syn_ty, syn_ty, _ }) => [ana, elab_syn_ty, syn_ty]
+  | InfoPat({ ana, syn_ty, ty, _ }) => [ana, syn_ty, ty]
+  | InfoTyp({ user_term, ty, _ }) => [user_term, ty]
+  | InfoMod({ ty, _ }) => Option.to_list(ty)
+  | InfoSig({ member: Some(Val(_, ty) | TypeManifest(_, ty)), _ }) => [ty]
+  | InfoTPat(_)
+  | InfoSig({ member: None | Some(TypeAbstract(_)), _ })
+  | InfoHyp(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | InfoDrv(_)
+  | Secondary(_) => []
+  };
+
+/* Types at the same sites before and after inserting an alias. */
+let changed_types = (name, before, after) => {
   Id.Map.fold(before, ~init=[], ~f=(~key as id, ~data as info, changed) =>
     switch (Id.Map.find(after, id)) {
     | Some(info') when !List.equal(Typ.equal, types(info), types(info')) => [
@@ -95,9 +86,19 @@ let changed_below = (name: string, exp: Exp.t): list(string) => {
     /* The tuple that closes a module has another id each time. */
     | None => changed
     }
-  )
+  );
+};
+
+/* Where a declaration above [exp] that it does not mention changes a type that
+   statics records for it, or the elaborated term, compared with the names their
+   type variables have there and not up to renaming. */
+let changed_below = (name: string, exp: Exp.t): list(string) => {
+  let mk = Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)));
+  let (before, elab) = mk(exp);
+  let (after, elab') = mk(below_alias(name, exp));
+  changed_types(name, before, after)
   @ (
-    Equality.syntactic.exp(elab, body)
+    Equality.syntactic.exp(elab, elab')
       ? [] : ["below type " ++ name ++ ": the elaborated term"]
   );
 };

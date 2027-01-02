@@ -43,14 +43,7 @@ let bind: (~kind: Ctx.kind=?, Ctx.t, t) => Ctx.t;
    the parameters. */
 let bind_in_def: (Ctx.t, t) => Ctx.t;
 
-/* [ctx], where the alias is bound, extended with the constructors the
-   declaration brings into scope: those of the sum its definition leads to
-   through names, projections, parentheses and `rec` only. A type application
-   on the way stops it, wherever it is met: `type IntOption = Option(Int)`
-   must not hide the polymorphic `Some` behind a monomorphic one, and neither
-   must an alias of `M.IntOption`. An alias of a parameterized family,
-   `type L = M.List`, gets the constructors the family's own definition would
-   give it. */
+/* Extend the alias's scope with the constructors of its own written sum. */
 let bind_constructors: (Ctx.t, t) => Ctx.t;
 
 /* [ctx] extended with the parameters of a declaration, each abstract. */
