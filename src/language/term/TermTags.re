@@ -28,6 +28,7 @@ let traversal =
       ~keep_singletons=false,
       ~value=false,
       ~syntax_only=false,
+      ~read_only=false,
       ~on_any=_ => (),
       change,
     ) => {
@@ -339,7 +340,8 @@ let traversal =
       switch (p.term) {
       | Tuple([Labeled(eq, _, _)]) => visit(continue, p, owns(p, eq))
       /* Only a singleton tuple can own its `=`. All forms are checked below. */
-      | Var(_) => MPat.map_name(value ? at_place(continue) : f(continue), p)
+      | Var(_) when !read_only =>
+        MPat.map_name(value ? at_place(continue) : f(continue), p)
       | _ =>
         let copy = f(continue, p);
         value ? Pat.keep_inserted_cast(~original=p, copy) : copy;
@@ -387,7 +389,9 @@ let iter = (~types, ~syntax_only=?, ~on_any=?, note, any) => {
     tag;
   };
   ignore(
-    traversal(~types, ~syntax_only?, ~on_any?, keep).any(any): TermBase.Any.t,
+    traversal(~types, ~syntax_only?, ~read_only=true, ~on_any?, keep).any(
+      any,
+    ): TermBase.Any.t,
   );
 };
 

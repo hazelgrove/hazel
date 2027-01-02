@@ -951,6 +951,16 @@ let walks = [
           ),
         );
       check(bool, "a closure", true, compare_tags("a closure", closure) > 3);
+      let (_, elab_mod) =
+        StandaloneProgram.statics_and_elab(
+          parse("module M = { let a = 1 } in M.a"),
+        );
+      check(
+        bool,
+        "an elaborated module binding",
+        true,
+        compare_tags("elaborated module", elab_mod) > 3,
+      );
     },
   ),
   test_case(
