@@ -186,7 +186,7 @@ let tests = (
             },
             Exp.tuple([hole, f, hole, f]),
           );
-        EditSequence.check_ids(Zipper.unzip(seg));
+        EditSequence.check_ids(~result=true, Zipper.unzip(seg));
         let parsed = MakeTerm.go(seg);
         let folds = parsed.projector_list;
         check(int, "two folds", 2, List.length(folds));

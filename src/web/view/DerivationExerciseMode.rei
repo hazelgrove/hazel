@@ -19,23 +19,14 @@ module Model: {
     (
       ~settings: 'a,
       ~instructor_mode: bool,
+      ~scratch_mode: bool=?,
       DerivationExercise.p(Haz3lcore.Zipper.t)
     ) =>
     t;
-  let is_editable:
-    (
-      ~instructor_mode: bool,
-      ~scratch_mode: bool=?,
-      ~trees: list('a),
-      DerivationExercise.pos
-    ) =>
-    bool;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = DerivationExercise.persistent_state;
+  /* `persist` and `unpersist` are for slides, the other two for exercises. */
   let persist: t => persistent;
-  /* What a student's export holds: nothing only an instructor can edit. */
-  let students_part:
-    (persistent, ~spec: DerivationExercise.spec) => persistent;
   let unpersist:
     (
       ~settings: 'a,
@@ -44,11 +35,29 @@ module Model: {
       DerivationExercise.spec
     ) =>
     t;
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type persistent_exercise = DerivationExercise.Saved.t;
+  let persist_exercise: t => persistent_exercise;
+  let unpersist_exercise:
+    (
+      ~settings: 'a,
+      ~instructor_mode: bool,
+      persistent_exercise,
+      DerivationExercise.spec
+    ) =>
+    t;
   let get_derivation_info_at:
     (DerivationExercise.pos, t) => option(DrvGrading.VerifiedTree.info);
   let get_problem_editors:
     (~scratch_mode: bool, t) =>
-    list((option(string), list(CodeEditable.Model.t)));
+    list((option(string), list(CellEditor.Model.t)));
+  let map_editors:
+    (
+      ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t,
+      ~cell: CellEditor.Model.t => CellEditor.Model.t,
+      t
+    ) =>
+    t;
 };
 let verified_tree:
   (
@@ -70,7 +79,6 @@ module Update: {
     | Editor(DerivationExercise.pos, CellEditor.Update.t)
     | MapEditor(DerivationExercise.eds => DerivationExercise.eds)
     | Instructor(instructor)
-    | Refresh
     | RefreshStatics;
   let instructor_update:
     (~settings: Settings.t, instructor, Model.t) => Updated.t(Model.t);
@@ -110,68 +118,14 @@ module Selection: {
     (~selection: t, Model.t) => option(DrvGrading.VerifiedTree.info);
 };
 module NinjaKeys: {
-  let current_hover_rule: ref(Language.Rule.t);
-  let ( let* ):
-    (Js_of_ocaml.Js.Opt.t('a), 'a => Js_of_ocaml.Js.t(bool)) =>
-    Js_of_ocaml.Js.t(bool);
-  let loop: (~max_tries: int=?, unit => bool, float) => unit;
-  let selector: string;
-  let selector_origin: string;
-  let selector_copied: string;
-  let opt_get_origin:
-    unit =>
-    Js_of_ocaml__.Js.opt(Js_of_ocaml__.Js.t(Js_of_ocaml.Dom_html.element));
-  let opt_get_copied:
-    unit =>
-    Js_of_ocaml__.Js.opt(Js_of_ocaml__.Js.t(Js_of_ocaml.Dom_html.element));
-  let try_remove_copied: 'a => Js_of_ocaml.Js.t(bool);
-  let elem: Core.Lazy.t(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
-  let shadow_root:
-    Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) =>
-    option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
-  module Open:
-    (
-       {
-        let rule_set: Language.RuleImage.rule_set;
-        let pos: DerivationExercise.pos;
-        let schedule_action: Update.t => Ui_effect.t(unit);
-      },
-    ) =>
-     {
-      let copy_hover_rule_spec:
-        (
-          Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element),
-          Js_of_ocaml.Js.t({
-            ..
-            clientX:
-              Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.number_t }),
-            clientY:
-              Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.number_t }),
-          })
-        ) =>
-        Js_of_ocaml.Js.t(bool);
-      let bind_event_handler:
-        Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) => unit;
-      let bind_event_handler_all: unit => bool;
-      let bind_event_handler_search: unit => unit;
-      let from_rule:
-        Language.RuleImage.t =>
-        Js_of_ocaml.Js.t({
-          .
-          handler: Js_of_ocaml.Js.readonly_prop(unit => unit),
-          id: Js_of_ocaml.Js.readonly_prop(string),
-          keywords: Js_of_ocaml.Js.readonly_prop(string),
-          section:
-            Js_of_ocaml.Js.readonly_prop(Js_of_ocaml.Js.optdef(string)),
-          title: Js_of_ocaml.Js.readonly_prop(string),
-        });
-      let set_data: unit => unit;
-    };
+  let focus_search: unit => unit;
+  let active_rule: unit => option(Language.Rule.t);
   let open_command_palette:
     (
       ~rule_set: Language.RuleImage.rule_set,
       ~pos: DerivationExercise.pos,
-      ~inject: Update.t => Ui_effect.t(unit)
+      ~inject: Update.t => Ui_effect.t(unit),
+      ~inject_global: Globals.Action.t => Ui_effect.t(unit)
     ) =>
     unit;
 };

@@ -267,7 +267,6 @@ module ViewComponents = {
                           current_chat,
                         );
                       copy_text(snapshot);
-                      show_copy_toast();
                       Effect.Stop_propagation;
                     }),
                   ],
@@ -1037,6 +1036,7 @@ let view =
                 [
                   textarea(
                     ~attrs=[
+                      WebUtil.writing_assistant_opt_out,
                       clss(["user-message-input"]),
                       Attr.id(unique_id),
                       Attr.value(user_msg.content),
@@ -1797,11 +1797,6 @@ let view =
     div_c(
       "chat-messages-view",
       [
-        // Toast notification for copy
-        div(
-          ~attrs=[clss(["copy-toast"]), Attr.id("copy-toast")],
-          [text("Copied!")],
-        ),
         // Chunks display area
         div(
           ~attrs=[

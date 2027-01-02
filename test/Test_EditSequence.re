@@ -27,6 +27,16 @@ let unfinished_alias = {
   ];
 };
 
+let delete_probe = (probe, edit) => [
+  Edit(Paste("1 + 2")),
+  click(at(0)),
+  Edit(Probe(probe)),
+  Edit(Select(All)),
+  Edit(edit),
+  Undo,
+  Redo,
+];
+
 /* Include structured gestures as well as the keys independently. Follow
    them with further edits, so the next key can expose a latent error. */
 let gestures = {
@@ -39,6 +49,8 @@ let gestures = {
     backspace,
   ];
   QCheck.Gen.oneof_list([
+    [Edit(Insert("#")), backspace, Undo, Redo],
+    type_keys("th") @ [Edit(Move(Local(Right, ByChar))), Tab],
     type_keys("[a")
     @ [left, backspace, Undo, Edit(Move(Start))]
     @ type_keys("f("),
@@ -48,14 +60,42 @@ let gestures = {
       Edit(Insert("(")),
     ],
     type_keys("if a") @ [Edit(Select(All)), Edit(Insert("(")), Tab],
+    delete_probe(ToggleManual, Insert("3")),
+    delete_probe(ToggleAuto, Cut),
     across(10),
     across(11),
   ]);
 };
 
+let hashes = {
+  open QCheck.Gen;
+  let* s = CommentExamples.fragments;
+  let* p = point(s);
+  let* at_end = bool;
+  let* insert =
+    oneof_list([
+      Edit(Insert("#")),
+      Edit(Paste("#")),
+      Edit(ToggleLineComment),
+      Edit(Paste("x #( \")#\" + ^^probe(1)")),
+      Edit(Paste("a\n^^fold(2)#")),
+    ]);
+  let* step =
+    oneof_list([backspace, Edit(Destruct(Local(Right, ByChar))), Tab]);
+  let+ more = block(~slides=false, s);
+  [Edit(Paste(s)), click(p), insert, step, ...more]
+  @ [
+    Edit(Move(at_end ? End : Start)),
+    Edit(Insert("#")),
+    backspace,
+    Undo,
+    Redo,
+  ];
+};
+
 /* Delete within a quoted token, across two, or in the fragment left
    when wrapping some of its text in the same delimiters. */
-let quotes = ["#", "\"", "`"];
+let quotes = EditorKeys.quotes;
 let quoted_deletion = {
   open QCheck.Gen;
   let* q = oneof_list(quotes);
@@ -93,7 +133,7 @@ let quoted_deletion = {
   start @ [select(lo, stop), delete, Edit(Destruct(Line(Left)))];
 };
 
-let histories_of = (~max_blocks=21, ~slide=?, ()) => {
+let histories_of = (~min_blocks=6, ~max_blocks=21, ~slide=?, ()) => {
   open QCheck.Gen;
   let* s = source(~slide?, ());
   let* initial =
@@ -105,13 +145,14 @@ let histories_of = (~max_blocks=21, ~slide=?, ()) => {
         (9, return([Edit(Paste(s))])),
         (1, gestures),
         (1, unfinished_alias),
+        (3, hashes),
         (2, quoted_deletion),
       ]);
     };
   let* p = point(s);
   let+ steps =
     list_size(
-      int_range(6, max_blocks),
+      int_range(min(min_blocks, max_blocks), max_blocks),
       block(~slides=Option.is_some(slide), s),
     );
   initial @ [click(p), ...List.concat(steps)];
@@ -169,43 +210,17 @@ let check = (~start, ~evaluate=?, ~attempt, keys) => {
   };
 };
 
-/* Drop chunks anywhere, down to individual keys. Do the same inside
-   pasted text so an entire source file need not be a single step. */
-let deletions = (xs, yield) => {
-  let rec chunks = width =>
-    if (width > 0) {
-      let rec drop = (before, after) =>
-        if (!List.is_empty(after)) {
-          let (chunk, rest) = List.split_n(after, width);
-          yield(List.rev_append(before, rest));
-          drop(List.rev_append(chunk, before), rest);
-        };
-      drop([], xs);
-      chunks(width / 2);
-    };
-  chunks(List.length(xs));
-};
-
-let shrink = (keys, yield) => {
-  deletions(keys, yield);
-  let pasted = (key, give) =>
-    switch (key) {
-    | Edit(Paste(s)) =>
-      let lines = String.split(s, ~on='\n');
-      if (List.length(lines) > 1) {
-        deletions(lines, ls =>
-          give(Edit(Paste(String.concat(~sep="\n", ls))))
-        );
-      };
-      if (String.length(s) <= 200) {
-        deletions(Token.to_list(s), cs =>
-          give(Edit(Paste(String.concat(cs))))
-        );
-      };
-    | _ => ()
-    };
-  QCheck.Shrink.list_elems(pasted, keys, yield);
-};
+let shrink =
+  EditorKeys.shrink(
+    ~paste=
+      fun
+      /* Only a literal paste owns clipboard text here. PasteClipboard
+         reads an earlier copy and other keys have no paste to shrink. */
+      | Edit(Paste(s)) => Some(s)
+      | _ => None,
+    ~of_paste=s =>
+    Edit(Paste(s))
+  );
 
 /* Replaying a whole slide can be expensive. Stop shrinking when the
    replay budget runs out and keep the shortest prefix found so far. */
@@ -398,7 +413,7 @@ let multiline =
   Alcotest.test_case(
     "a probe can read every row of a pasted multiline token", `Quick, () =>
     List.iter(
-      ["\"\n", "\"a\nb\"", "#abc\ndef#", "\"a\n\nb\""],
+      ["\"\n", "\"a\nb\"", "#(abc\ndef)#", "\"a\n\nb\""],
       ~f=text => {
         let pasted = Edit(Paste(text));
         let rows = String.split(text, ~on='\n') |> List.length;
@@ -420,6 +435,32 @@ let multiline =
           [pasted, Edit(Probe(ToggleAuto)), Undo, Redo],
         );
       },
+    )
+  );
+
+let unsafe_wrap =
+  Alcotest.test_case(
+    "decline the line alternative to an unsafe block", `Quick, () =>
+    run(
+      ~attempt=_ => (),
+      ~observe=
+        (before, key, _, after) =>
+          switch (key) {
+          | Edit(Insert("#")) =>
+            Alcotest.(check(bool))(
+              "unbalanced selection",
+              true,
+              Insert.unsafe_comment_wrap(zipper(before)),
+            );
+            Alcotest.(check(bool))(
+              "unchanged selection",
+              true,
+              Zipper.equal(zipper(before), zipper(after)),
+            );
+          /* Setup keys before the disputed "#" wrap have no wrap assertion. */
+          | _ => ()
+          },
+      [Edit(Paste(")#")), Edit(Select(All)), Edit(Insert("#"))],
     )
   );
 
@@ -452,14 +493,14 @@ let split_comment =
           ],
         );
       play(
-        [Edit(Paste("#f((!  ) f((! )#"))],
-        12,
-        7,
+        [Edit(Paste("#(f((!  ) f((! ))#"))],
+        13,
+        8,
         Left,
         Edit(Destruct(Local(Right, ByChar))),
-        "f((!  #) f((#! )#",
+        "(f((!  #() f(()#! ))#",
       );
-      play(type_keys("#abc#"), 2, 3, Right, backspace, "#a#b#c");
+      play(type_keys("#(abc)#"), 3, 4, Right, backspace, "#(a#(b)#c)");
     },
   );
 
@@ -494,7 +535,7 @@ let recut_ids =
                 );
               | _ => ()
               },
-          [Edit(Paste("#   b#\n(1)(2)"))]
+          [Edit(Paste("#(   b)#\n(1)(2)"))]
           @ selection
           @ [Edit(Insert("\""))],
         );
@@ -582,7 +623,7 @@ let recut_caret =
     () => {
       let select = (a, b) => Edit(Select(PointToPoint((at(a), at(b)))));
       let caret = Alcotest.testable(Zipper.pp_caret, Zipper.equal_caret);
-      let play = (q, a, b, expected) =>
+      let play = (q, a, b, expected, after_line) =>
         run(
           ~attempt=_ => (),
           ~observe=
@@ -598,7 +639,7 @@ let recut_caret =
               | Edit(Destruct(Line(_))) =>
                 Alcotest.(check(string))(
                   "delete to start",
-                  "e,=" ++ q ++ ">=" ++ q ++ "]" ++ q,
+                  after_line,
                   Printer.of_zipper(~holes="", ~concave_holes="", z),
                 )
               | _ => ()
@@ -613,12 +654,16 @@ let recut_caret =
             Edit(Destruct(Line(Left))),
           ],
         );
-      List.iter(
-        quotes,
-        ~f=q => {
-          play(q, 4, 2, (Inner(0), Some("ee")));
-          play(q, 1, 4, (Outer, Some("e")));
-        },
+      /* Wrapping part of a line note stays inside that note. */
+      List.iter(quotes, ~f=q =>
+        if (Token.is_comment_delim(q)) {
+          play(q, 4, 2, (Inner(1), Some("#ee,=#(>=)#]")), "e,=#(>=)#]");
+          play(q, 1, 4, (Inner(0), Some("#e,=#(>=)#]")), "e,=#(>=)#]");
+        } else {
+          let after_line = "e,=" ++ q ++ ">=" ++ q ++ "]" ++ q;
+          play(q, 4, 2, (Inner(0), Some("ee")), after_line);
+          play(q, 1, 4, (Outer, Some("e")), after_line);
+        }
       );
     },
   );
@@ -980,6 +1025,21 @@ let evaluates =
     },
   );
 
+let wide_line_end =
+  Alcotest.test_case(
+    "A click can land after a wide character and the text following it",
+    `Quick,
+    () => {
+      let rand = Stdlib.Random.State.make([|42|]);
+      let points = QCheck.Gen.generate(~rand, ~n=64, point("😀x"));
+      Alcotest.(check(bool))(
+        "end of line",
+        true,
+        List.exists(points, ~f=(p: Util.Point.t) => p.col == 3),
+      );
+    },
+  );
+
 /* The function stands where the point's label should be, so the point's error
    mark is drawn at both. The result shows the function as a fold, which has
    the same id as the hidden `fun`: the mark must not look for the latter.
@@ -1050,8 +1110,8 @@ let inspect_unfinished_binding =
     },
   );
 
-/* The program's slider stands on 3, and the result's on the Float 3. that it is
-   beside `-.`, so the result has none. */
+/* The source slider stands on 3. Beside `-.` the result keeps a
+   slider for the promoted float, including after editing a line break. */
 let slider_beside_float =
   Alcotest.test_case("a slider beside a float operator, evaluated", `Quick, () =>
     List.iter(
@@ -1059,7 +1119,7 @@ let slider_beside_float =
         (
           [Edit(Paste("^^slider(3)i")), Edit(Move(Start))]
           @ type_keys("-."),
-          "? -. 3.0 i ?",
+          "? -. ^^sliderf(3.0) i ?",
         ),
         (
           [
@@ -1067,7 +1127,7 @@ let slider_beside_float =
             Edit(Move(Point(Util.Point.mk(~row=1, ~col=0), None))),
           ]
           @ type_keys("in-."),
-          "i in ? -. 3.0",
+          "i in ? -. ^^sliderf(3.0)",
         ),
       ],
       ~f=((keys, expected)) => {
@@ -1080,9 +1140,13 @@ let slider_beside_float =
               view_page(m);
               shown :=
                 Option.value_map(
-                  shown_result(m),
+                  shown_value(m),
                   ~default="",
-                  ~f=Printer.of_zipper(~holes="?"),
+                  ~f=_ => {
+                    let (_, editor) =
+                      selectable_result(Option.value_exn(scratch_cell(m)));
+                    Printer.of_zipper(~holes="?", editor.editor.state.zipper);
+                  },
                 );
             },
           keys,
@@ -1092,27 +1156,14 @@ let slider_beside_float =
     )
   );
 
-/* A result can show one thing of the program several times. */
-let shown_twice =
-  Alcotest.test_case("a result that shows one thing twice", `Quick, () =>
-    List.iter(
-      [
-        "let f = fun x -> x in (f, f)",
-        "let x = ? in (x, x)",
-        "let x = 1 2 3 in (x, x)",
-        "let t = (1, 2, 3) in (t, t)",
-      ],
-      ~f=text =>
+/* Each paste checks the selectable result and the drawer on the page. */
+let pasted_results = (name, examples) =>
+  Alcotest.test_case(name, `Quick, () =>
+    List.iter(examples, ~f=text =>
       run(
-        ~evaluate=evaluate_scratch,
+        ~evaluate=evaluate_drawer,
         ~attempt=_ => (),
-        ~observe=
-          (_, _, _, m) =>
-            Alcotest.(check(bool))(
-              "has a result",
-              true,
-              Option.is_some(shown_result(m)),
-            ),
+        ~observe=(_, _, _, m) => check_drawer(text, m),
         [Edit(Paste(text))],
       )
     )
@@ -1131,7 +1182,7 @@ let unfinished_result =
           ~observe=
             (_, _, _, m) => {
               view_page(m);
-              has_result := Option.is_some(shown_result(m));
+              has_result := Option.is_some(shown_value(m));
             },
           [Edit(Paste(text))],
         );
@@ -1166,11 +1217,24 @@ let two_livelits =
     },
   );
 
-/* The paste both expands a livelit and opens a comment after it.
-   The inner offset belongs to the comment. */
+let shown_twice =
+  pasted_results(
+    "a result that shows one thing twice",
+    ["let f = fun x -> x in (f, f)", "let t = (1, 2, 3) in (t, t)"],
+  );
+
+let holes_twice =
+  pasted_results(
+    "a result that shows the same hole twice",
+    ["let x = ? in (x, x)", "let x = 1 2 3 in (x, x)"],
+  );
+
+/* The inner offset belongs to the comment after the expanding livelit.
+   Pasting a lone hash leaves the caret outside an unfinished comment.
+   Replace it by typing the opener to put the caret inside the pair. */
 let livelit_comment =
   Alcotest.test_case(
-    "expanding a pasted livelit leaves the caret in the following comment",
+    "expanding a livelit leaves the caret in the following comment",
     `Quick,
     () => {
       let play = keys =>
@@ -1193,7 +1257,7 @@ let livelit_comment =
                 );
                 Alcotest.(check(option(string)))(
                   "inside comment",
-                  Some(Poly.equal(key, Redo) ? "##" : "#x#"),
+                  Some(Poly.equal(key, Redo) ? "#()#" : "#(x)#"),
                   Zipper.caret_token(z),
                 );
               | _ => ()
@@ -1201,15 +1265,81 @@ let livelit_comment =
           keys @ [Undo, Redo, Edit(Insert("x"))],
         );
       List.iter(["^slider", "^emotion"], ~f=name =>
-        play([Edit(Paste("=")), Edit(Paste(name ++ " #"))])
+        play([
+          Edit(Paste("=")),
+          Edit(Paste(name ++ " #")),
+          backspace,
+          Edit(Insert("#")),
+          Edit(Insert("(")),
+        ])
       );
-      let stop = Util.Point.mk(~row=1, ~col=10);
-      play([
-        Edit(Paste("#ab#\n#^slider #\n#c#")),
-        Edit(Select(PointToPoint((at(2), stop)))),
-        Edit(Copy),
-        PasteClipboard,
-      ]);
+      /* Pasting the same selection back leaves the name in the comment. */
+      let stop = Util.Point.mk(~row=1, ~col=12);
+      let text = "#(ab)#\n#(^slider )#\n#(c)#";
+      run(
+        ~attempt=_ => (),
+        ~observe=
+          (_, key, _, m) =>
+            switch (key) {
+            | Redo
+            | Edit(Insert("x")) =>
+              Alcotest.(check(string))(
+                "no trigger in a comment",
+                Poly.equal(key, Redo) ? text : "#(ab)#\n#(^slider )#x\n#(c)#",
+                Printer.of_zipper(~holes="", ~concave_holes="", zipper(m)),
+              )
+            | _ => () /* Check the restored paste and the next keystroke. */
+            },
+        [
+          Edit(Paste(text)),
+          Edit(Select(PointToPoint((at(2), stop)))),
+          Edit(Copy),
+          PasteClipboard,
+          Undo,
+          Redo,
+          Edit(Insert("x")),
+        ],
+      );
+    },
+  );
+
+/* A result can have a float where the source has an integer slider. */
+let promoted_slider =
+  Alcotest.test_case(
+    "The slider displays the literal in the result",
+    `Quick,
+    () => {
+      let has = (kind, z) =>
+        Segment.exists_deep(
+          Zipper.zip(z),
+          ~f=
+            fun
+            | Projector(p) => ProjectorCore.Kind.equal(p.kind, kind)
+            | Tile(_)
+            | Secondary(_)
+            | Grout(_) => false,
+        );
+      run(
+        ~attempt=_ => (),
+        ~evaluate=evaluate_scratch,
+        ~observe=
+          (_, _, _, m) => {
+            view_page(m);
+            Alcotest.(check(bool))("source", true, has(Slider, zipper(m)));
+            Alcotest.(check(bool))(
+              "result",
+              true,
+              Option.exists(
+                scratch_cell(m),
+                ~f=cell => {
+                  let (_, editor) = selectable_result(cell);
+                  has(SliderF, editor.editor.state.zipper);
+                },
+              ),
+            );
+          },
+        [Edit(Paste("^^slider(1)>.="))],
+      );
     },
   );
 
@@ -1233,39 +1363,98 @@ let select_across_pastes =
    ended. A card reads its constructors as text, and the declaration is new
    syntax, which has ids of its own. */
 let shows_ended_constructors =
+  pasted_results(
+    "a result with constructors whose declarations have ended",
+    [
+      /* Both the fold and B are printed from the ended declaration. */
+      "(type T=B+^^fold(1) in B)",
+      ")) in\nlet card: (+Spades, +Jack) = ^^card((Spades, Jack)) in",
+      "let (bad, Result) = (type t = Error(?) + Ok(?) in Ok)(1) in ?",
+    ],
+  );
+
+/* A fold may share the id of the outer function. Even a second function
+   inside that fold needs its own id. */
+let fold_identity =
   Alcotest.test_case(
-    "a result with constructors whose declarations have ended", `Quick, () =>
-    List.iter(
-      [
-        /* Both the fold and B are printed from the ended declaration. */
-        "(type T=B+^^fold(1) in B)",
-        ")) in\nlet card: (+Spades, +Jack) = ^^card((Spades, Jack)) in",
-        "let (bad, Result) = (type t = Error(?) + Ok(?) in Ok)(1) in ?",
-      ],
-      ~f=text =>
-      run(
-        ~evaluate=evaluate_scratch,
-        ~attempt=_ => (),
-        ~observe=
-          (_, _, _, m) => {
-            Alcotest.(check(bool))(
-              "shows a result",
-              true,
-              Option.is_some(shown_result(m)),
-            );
-            view_page(m);
-          },
-        [Edit(Paste(text))],
-      )
+    "only the function represented by a fold shares its id",
+    `Quick,
+    () => {
+      let code =
+        AtOnce.zipper("fun x -> fun y -> x") |> Zipper.unselect_and_zip;
+      let syntax = Segment.parenthesize(~sort=Exp, code);
+      let folded = piece => {
+        let p = ProjectorCore.mk(~id=Piece.id(piece), Fold, syntax, "");
+        Zipper.unzip([Piece.Projector(p)]);
+      };
+      switch (List.filter(code, ~f=p => !Piece.is_secondary(p))) {
+      | [outer, inner, body] =>
+        check_ids(~result=true, folded(outer));
+        List.iter([inner, body], ~f=p =>
+          switch (check_ids(~result=true, folded(p))) {
+          | exception (Mismatch("ids", _, _)) => ()
+          | () =>
+            Alcotest.fail("fold took the id of " ++ Printer.of_segment([p]))
+          }
+        );
+      | _ => Alcotest.fail("expected the two functions and their body")
+      };
+    },
+  );
+
+/* The distinct shards of a partly assembled let share one tile id. */
+let shared_shards = () => {
+  switch (Haz3lcore.Parser.to_segment(~root=Exp, "let x = 1 in 0")) {
+  | Some([Tile(t), ..._]) =>
+    let seen = check_segment_ids(Tile.disassemble(t));
+    Alcotest.(check(int))(
+      "three shards",
+      3,
+      List.length(Hashtbl.find_multi(seen, t.id)),
+    );
+  | _ => Alcotest.fail("expected a let tile")
+  };
+};
+
+let probe_history = (name, probe, edit, has_probe: Refractors.t => bool) =>
+  Alcotest.test_case(name, `Quick, () =>
+    run(
+      ~attempt=_ => (),
+      ~observe=
+        (_, key, _, m) => {
+          let present = has_probe(zipper(m).refractors);
+          switch (key) {
+          | Edit(Select(All))
+          | Undo => Alcotest.(check(bool))("probe present", true, present)
+          | Redo => Alcotest.(check(bool))("probe gone", false, present)
+          | Edit(a) when Poly.equal(a, edit) =>
+            Alcotest.(check(bool))("probe gone", false, present)
+          | Edit(Paste(_) | Move(_) | Probe(_)) => ()
+          | Tab
+          | PasteClipboard
+          | Edit(_) =>
+            /* delete_probe only emits the setup, edit, undo and redo steps above. */
+            Alcotest.fail("unexpected step in probe_history")
+          };
+        },
+      delete_probe(probe, edit),
     )
   );
 
 let tests = (
   "Edit Sequence",
   [
+    Alcotest.test_case("a let split into shards", `Quick, shared_shards),
+    probe_history("type over a manual probe", ToggleManual, Insert("3"), r =>
+      !List.is_empty(r.manuals)
+    ),
+    probe_history("cut an automatic probe", ToggleAuto, Cut, r =>
+      !Util.Id.Map.is_empty(r.multis.ids)
+    ),
     no_rules,
     across_forms,
     multiline,
+    unsafe_wrap,
     split_comment,
     recut_ids,
     wrap_again,
@@ -1275,15 +1464,35 @@ let tests = (
     timeout_agreement,
     different_observations,
     different_source_info,
+    wide_line_end,
     point_before_function,
     shown_twice,
     recut_caret,
     livelit_comment,
+    promoted_slider,
     shows_ended_constructors,
     slider_beside_float,
     unfinished_result,
     two_livelits,
     inspect_unfinished_binding,
+    ...law(
+         /* Every key evaluates and renders a whole page. Keep the quick
+            history short, and exercise full slides in the 500 long runs. */
+         ~quick=1,
+         ~parts=20,
+         ~cases=
+           histories_of(
+             ~min_blocks=2,
+             ~max_blocks=4,
+             ~slide=slide_slice(~max_lines=4),
+             (),
+           ),
+         ~slow_cases=histories_of(~slide=slide_source, ()),
+         ~max_shrinks=60,
+         ~evaluate=evaluate_scratch,
+         ~start=((), _, _, _, after) => view_page(after),
+         "No sequence of edits raises",
+       ),
   ]
   @ law(
       ~quick=0,
@@ -1295,15 +1504,5 @@ let tests = (
       ~start=((), _, _, _, after) => agrees_after_key(after),
       "every key agrees with a fresh check and evaluation",
     )
-  @ law(
-      ~quick=2,
-      ~parts=20,
-      ~cases=
-        histories_of(~max_blocks=10, ~slide=slide_slice(~max_lines=6), ()),
-      ~slow_cases=histories_of(~slide=slide_source, ()),
-      ~max_shrinks=60,
-      ~evaluate=evaluate_scratch,
-      ~start=((), _, _, _, after) => view_page(after),
-      "No sequence of edits raises",
-    ),
+  @ [fold_identity, holes_twice],
 );

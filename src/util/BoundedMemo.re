@@ -129,3 +129,39 @@ let by_size = (~hash=Stdlib.Hashtbl.hash, ~small, ~large, ~is_large, f) => {
   let choose = (key, value) => is_large(key, value) ? large_add : small_add;
   memo(~hash, ~find, ~choose, f);
 };
+
+module Lru = {
+  type t('k, 'v) = {
+    bound: int,
+    queue: Core.Hash_queue.t('k, 'v),
+  };
+
+  let create =
+      (~bound: int, key: (module Core.Hashtbl.Hashable.Key with type t = 'k))
+      : t('k, 'v) => {
+    bound: Int.max(0, bound),
+    queue: Core.Hash_queue.create(Core.Hashtbl.Hashable.of_key(key)),
+  };
+
+  let find = (t: t('k, 'v), key: 'k): option('v) =>
+    Core.Hash_queue.lookup_and_move_to_back(t.queue, key);
+
+  let mem = (t: t('k, 'v), key: 'k): bool =>
+    Core.Hash_queue.mem(t.queue, key);
+
+  let set = (t: t('k, 'v), ~key: 'k, ~data: 'v): unit =>
+    if (t.bound > 0) {
+      ignore(Core.Hash_queue.remove(t.queue, key));
+      while (Core.Hash_queue.length(t.queue) >= t.bound) {
+        ignore(Core.Hash_queue.dequeue_front(t.queue));
+      };
+      ignore(Core.Hash_queue.enqueue_back(t.queue, key, data));
+    };
+
+  let remove = (t: t('k, 'v), key: 'k): unit =>
+    ignore(Core.Hash_queue.remove(t.queue, key));
+
+  let clear = (t: t('k, 'v)): unit => Core.Hash_queue.clear(t.queue);
+
+  let length = (t: t('k, 'v)): int => Core.Hash_queue.length(t.queue);
+};

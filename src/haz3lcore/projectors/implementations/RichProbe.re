@@ -57,7 +57,8 @@ module type RichProbe = {
       ~info: info,
       ~exp: Exp.t,
       ~value: value,
-      ~view_seg: (Sort.t, Segment.t) => Node.t,
+      ~view_seg:
+        (~classes: Id.t => list(string), Sort.t, Segment.t) => Node.t,
       ~model: model,
       ~local: action => Ui_effect.t(unit),
       ~parent: external_action => Ui_effect.t(unit),
@@ -103,7 +104,8 @@ type packed_renderer = {
       ~editor_active: bool,
       ~info: info,
       ~exp: Exp.t,
-      ~view_seg: (Sort.t, Segment.t) => Node.t,
+      ~view_seg:
+        (~classes: Id.t => list(string), Sort.t, Segment.t) => Node.t,
       ~local: packed_action => Ui_effect.t(unit),
       ~parent: external_action => Ui_effect.t(unit),
       ~sort: Sort.t,

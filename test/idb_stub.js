@@ -2,6 +2,8 @@
 // The test suite runs in Node.js which lacks these browser APIs.
 if (typeof window === "undefined") {
   globalThis.window = globalThis;
+  // A headless editor has nobody to accept an alternative edit.
+  globalThis.confirm ??= () => false;
 }
 // Url.Current captures the location object when the bundle loads.
 globalThis.location ??= {
@@ -35,6 +37,19 @@ if (typeof document === "undefined") {
         }
       }
       for (const [observer, entries] of changes) observer.callback(entries, observer);
+    }
+  };
+  // Like ResizeObserver, this constructor is captured at bundle load.
+  globalThis.IntersectionObserver ??= class IntersectionObserver {
+    constructor(callback) { this.callback = callback; }
+    observe(target) {
+      this.target = target;
+      target.reportIntersection = isIntersecting =>
+        this.callback([{target, isIntersecting}], this);
+    }
+    disconnect() {
+      if (this.target) delete this.target.reportIntersection;
+      this.target = null;
     }
   };
   globalThis.document = {

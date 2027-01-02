@@ -16,7 +16,7 @@ let gradebook : [GradebookEntry] = (
   ]
 ) in
 
-# (benchmark) sortByColumns #
+# (benchmark) sortByColumns 
 let requires = [
   (enforced=("no"), "cs has no duplicates"),
   (enforced=("no"), "for all c in cs, c is in header(t1)"),
@@ -44,13 +44,13 @@ let int_compare =
     if first < second
     then Lt
     else if first > second then Gt else Eq in
-# Idiomatically I think we would do this with a implicit comparator on tuples and then project them #
+# Idiomatically I think we would do this with a implicit comparator on tuples and then project them 
 let sort_by_columns =
   typfun r ->
     let get_values =
       fun (r, c : [String]) ->
         (let entries = to_lvs(r) in filter_map(c,fun c -> find_opt(entries,fun (label=l, value=v) -> c == l))).value in
-    fun (t : [?], c : [String]) ->
+    fun (t : [Any], c : [String]) ->
       sort(
         (
           fun (

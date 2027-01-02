@@ -29,7 +29,7 @@ depends: [
   "ocamlformat" {= "0.29.0"}
   "junit_alcotest" {>= "2.2.0" & with-test}
   "alcotest" {>= "1.10.0" & with-test}
-  "ocaml-lsp-server" {>= "1.26.1"}
+  "ocaml-lsp-server" {>= "1.26.1" & with-dev-setup}
   "ocaml-index"
   "qcheck"
   "qcheck-alcotest"

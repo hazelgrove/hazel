@@ -20,5 +20,6 @@ let ty_subst_many: (~into_closures: bool, list(Typ.t), list(TPat.t), t) => t;
 let type_args: (TPat.t, Typ.t) => (list(TPat.t), list(Typ.t));
 let constructor_type: t => option(Typ.t);
 /* on_group receives the size of each group whose common type is computed. */
-let ty_comparable: (~on_group: int => unit=?, t, t) => bool;
+let ty_comparable:
+  (~labels_known: bool=?, ~on_group: int => unit=?, t, t) => bool;
 let poly_equal: (t, t) => option(bool);

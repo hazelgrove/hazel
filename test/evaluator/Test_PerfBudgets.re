@@ -258,7 +258,10 @@ let nodes_test = () => {
 /* The type of an annotated variable is part of what is compared to reuse an
    expression that reads it. An evaluation compares it once, so the nodes are
    49, 6 for each constructor of the type and 5 for each read: 389 on
-   2026-12-25. When each read compared it, it was 19,529. */
+   2026-12-25. When each read compared it, it was 19,529.
+   Freshening the result also visits the cached constructor type once.
+   Its arrow, sum and 40 constructor names add 42 nodes. Its payloads
+   are shared with the list type and add none. */
 let annotated_reads_test = () => {
   let constructors =
     List.init(40, ~f=i => Printf.sprintf("C%d(Int, String, [Int])", i))
@@ -280,7 +283,7 @@ let annotated_reads_test = () => {
   within_budget(
     "nodes: re-run with an annotated variable read 20 times",
     ~what=Nodes,
-    ~budget=428,
+    ~budget=431,
     rerun,
   );
 };
@@ -335,20 +338,10 @@ let typed_test = () => {
 /* Mutual recursion: a call unrolls the fixpoint and projects each function
    from it by a `let` of the pattern (Transition's FixF). A pattern that casts
    the tuple again there casts every function at every call. */
-let mutual_recursion = (~binder="(e, o)", calls: int) =>
-  Printf.sprintf(
-    {|let %s = (
-  fun n -> if n == 0 then true else o(n - 1),
-  fun n -> if n == 0 then false else e(n - 1)) in
-e(%d)|},
-    binder,
-    calls,
-  );
-
 let mutual_test = () => {
   let work = (~binder=?, ()) => {
     let (result, _, steps, nodes) =
-      work_and_nodes(parse_exp(mutual_recursion(~binder?, 200)));
+      work_and_nodes(parse_exp(Programs.mutual_recursion(~binder?, 200)));
     check(dhexp_typ, "the program's value", parse_exp("true"), result);
     (steps, nodes);
   };
@@ -409,8 +402,8 @@ let mutual_test = () => {
 };
 
 /* The same cost without a tuple to unpack: each call casts the fixpoint to the
-   inner type by a `let` (6,232 nodes vs 2,630, and 25,727 steps vs 18,532). When
-   the body was cast to it instead, it was 4,629 nodes and 21,127 steps. */
+   inner type by a `let`. Waiting for the condition before casting the chosen
+   branch reduced the extra nodes from 3,602 to 2,804. */
 let single_recursion_test = () => {
   let work = binder => {
     let program =
@@ -428,7 +421,7 @@ let single_recursion_test = () => {
   within_budget(
     "extra nodes: one function inside ?",
     ~what=Nodes,
-    ~budget=3_950,
+    ~budget=3_100,
     nested - flat,
   );
   /* 16,678 steps with SetEnv (no Closure step per body). */
@@ -1017,9 +1010,9 @@ let beside = (d, word: string, z: Haz3lcore.Zipper.t): Haz3lcore.Zipper.t => {
   Option.value_exn(Move.jump_to_side_of_id(d, z, id));
 };
 
-/* A letter or digit in an isolated word of the same kind can skip the
-   reading. Even a space, or a digit touching another token, can change
-   what comes next. Read every token once and check the settled sorts
+/* A letter or digit in a word of the same kind between whitespace,
+   separators or enclosing brackets can skip the reading.
+   For other keys read every token once and check the settled sorts
    when the reading succeeds. If it fails, the editor can still check
    whether the original was a program. */
 let middle_key_test = () => {
@@ -1035,6 +1028,60 @@ let middle_key_test = () => {
   let unfinished =
     List.fold(typed("("), ~init=beside(Left, "zz", finished), ~f=perform);
   let delete: Haz3lcore.Action.t = Destruct(Local(Right, ByChar));
+  /* Without parentheses, every other member is a sibling of the
+     number. A digit must not take those siblings apart. */
+  let at_number = brackets => {
+    let (number, code) =
+      EditorWork.drawing_program(~brackets, "module", 100);
+    beside(Right, number, perform(Haz3lcore.Zipper.init(), Paste(code)));
+  };
+  let bare = at_number(false);
+  within_budget(
+    "a digit beside a semicolon in 100 module lines",
+    ~what=Calls,
+    ~budget=73000,
+    EditorWork.function_calls(() => ignore(perform(bare, Insert("1")))),
+  );
+  /* Opening the rest of the module may touch every following let.
+     Count the prefix up to the first change and look for later shards
+     once, however many of those members need a new opener. */
+  let before = at_number(true);
+  let after = perform(before, Move(Local(Right, ByChar)));
+  let remove = (key, z, action) =>
+    within_budget(
+      key ++ " over a closing bracket before 47 more members",
+      ~what=Searched,
+      ~budget=2200,
+      counted_in(Haz3lcore.Segment.pieces_searched, z, [action]),
+    );
+  remove("Delete", before, delete);
+  remove("Backspace", after, Destruct(Local(Left, ByChar)));
+  within_budget(
+    "Enter between a number and its closing bracket",
+    ~what=Searched,
+    ~budget=0,
+    counted_in(Haz3lcore.Segment.pieces_searched, before, typed("\n")),
+  );
+  /* The new brackets temporarily change every later member.
+     Closing them must not rescan the program for each recovered '='. */
+  within_budget(
+    "pasting inside a bracket before 47 more members",
+    ~what=Searched,
+    ~budget=4500,
+    counted_in(
+      Haz3lcore.Segment.pieces_searched,
+      before,
+      [Paste(" + (2 * 3)")],
+    ),
+  );
+  /* The new opener can take the old closer. Count the repair too,
+     including its checks for crossing forms and preserved ids. */
+  within_budget(
+    "opening a bracket before the old closer in 100 module lines",
+    ~what=Calls,
+    ~budget=780000,
+    EditorWork.function_calls(() => ignore(perform(before, Insert("(")))),
+  );
   /* Three runs per line: f(1, and (2 and 3)). An edit that completes
      a form visits each of them once, including unchanged ones. */
   within_budget(
@@ -1051,8 +1098,9 @@ let middle_key_test = () => {
     [
       ("a letter", 0, Util.Direction.Right, "abc", [], typed("d")),
       ("a digit", 0, Right, "7", [], typed("5")),
-      ("a digit beside a comma", 23800, Right, "6", [], typed("5")),
-      ("a space", 23800, Right, "6", [], typed(" ")),
+      ("a digit beside a comma", 0, Right, "6", [], typed("5")),
+      ("pasting digits beside a comma", 0, Right, "6", [], [Paste("123")]),
+      ("a space", 0, Right, "6", [], typed(" ")),
       ("an operator", 23800, Right, "6", [], typed("+")),
       /* The `in` that loses its opener looks back once: 13 steps, and one
          pass over the items for the closers that have an opener. That pass
@@ -1100,6 +1148,36 @@ let loading_test = () => {
   within_budget("loading 500 definitions", ~what=Tiles, ~budget=550, count);
 };
 
+/* Moving one bracket can open a whole module of definitions. They
+   must not each cost another pass over the module. */
+let moved_signature = () => {
+  open Haz3lcore;
+  let n = 80;
+  let members = parts(~sep="; ", n, i => "let x" ++ i ++ " : Int");
+  let z = perform(Zipper.init(), Paste("module:a{" ++ members ++ "}in"));
+  let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+  let before = Segment.tiles_remolded^;
+  ignore(CanonicalCompletion.for_make_term(seg));
+  let after = Segment.tiles_remolded^;
+  let offer = CanonicalCompletion.for_editor(seg);
+  ignore(CanonicalCompletion.materialize_all(~sort=Exp, seg));
+  let equals =
+    List.sum(
+      (module Int), offer.insertions, ~f=(i: CanonicalCompletion.insertion) =>
+      List.count(i.delimiters, ~f=(d: CanonicalCompletion.delimiter_info) =>
+        String.equal(d.text, "=")
+      )
+    );
+  check(int, "the module and each member need an equals sign", n + 1, equals);
+  check(
+    int,
+    "view and All reuse the plan",
+    0,
+    Segment.tiles_remolded^ - after,
+  );
+  within_budget("the members", ~what=Tiles, ~budget=100 * n, after - before);
+};
+
 /* What a paste remolds is linear in its size, also where it is typed key by key
    (2888/F57). `budget` is the tiles for so many lines; 320 lines only where Menhir
    reads them, as typing takes seconds. */
@@ -1110,7 +1188,11 @@ let pasted = (name, ~sizes=[20, 80], ~budget, text) =>
         Printf.sprintf("%s, %d lines", name, n),
         ~what=Tiles,
         ~budget=budget(n),
-        tiles_remolded(~before="", ~after="", [Paste(text(n))]),
+        counted_in(
+          Haz3lcore.Segment.tiles_remolded,
+          Haz3lcore.Zipper.init(),
+          [Paste(text(n))],
+        ),
       )
     )
   );
@@ -1309,7 +1391,7 @@ let cold_editor_tests = {
   [
     budget(
       "Cold MakeTerm",
-      ~budget=800000,
+      ~budget=658000,
       () => {
         let z = program();
         () => ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp));
@@ -1317,11 +1399,26 @@ let cold_editor_tests = {
     ),
     budget(
       "Cold syntax after statics",
-      ~budget=350000,
+      ~budget=251500,
       () => {
         let z = program();
         let st = statics(z);
         () => ignore(syntax(z, st));
+      },
+    ),
+    budget(
+      "Print one probe in a sequence of 100 tests",
+      ~budget=145000,
+      () => {
+        let text =
+          "^^probe(0); " ++ parts(~sep="; ", 100, _ => "test true end");
+        let z = PersistentZipper.from_backup_text(text, ~root=Exp);
+        let seg = Zipper.unselect_and_zip(z);
+        let pins = z.refractors.manuals;
+        check(int, "one probe", 1, List.length(pins));
+        let print = () => Printer.of_segment(~refractors=pins, seg);
+        check(string, "the probe stays in place", text, print());
+        () => ignore(print());
       },
     ),
     budget(
@@ -1389,7 +1486,7 @@ let waiting_code_test = () =>
       within_budget(
         Printf.sprintf("waiting code: terms walked, %d definitions", n),
         ~what=Nodes,
-        ~budget=n * 9,
+        ~budget=n * 5,
         walked,
       );
     },
@@ -1471,7 +1568,7 @@ let edit_among_others_test = () => {
   open Haz3lcore;
   let parse = z => {
     ignore(MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp));
-    ignore(MakeTerm.go(Zipper.unselect_and_zip(z)));
+    ignore(MakeTerm.for_syntax(Zipper.unselect_and_zip(z)));
   };
   let versions = edit_versions("", 100);
   let round = (i: int): list(int) => {
@@ -1535,31 +1632,40 @@ let edit_among_others_test = () => {
     true,
     (hit_max - hit_min) * 100 < hit_min,
   );
+  /* Misses can be just as steady. */
+  let first =
+    List.map([0, 2, 4], ~f=idx =>
+      List.reduce_exn(List.nth_exn(series, idx), ~f=min)
+    )
+    |> List.reduce_exn(~f=min);
+  check(
+    bool,
+    Printf.sprintf(
+      "a repeat hit, %d, against a first parse, %d",
+      hit_max,
+      first,
+    ),
+    true,
+    hit_max * 50 < first,
+  );
 };
 
-/* The other whole-program memo tables (Measured.of_program_segment,
-   CanonicalCompletion.for_editor, Statics.mk) also share BoundedMemo so
+/* Whole-program memo tables share BoundedMemo so
    repeat lookups on the newest version stay constant as versions and
    unrelated programs accumulate. */
 let other_memos_among_others_test = () => {
   open Haz3lcore;
   let ctx =
     Language.Builtins.ctx_init(Some(Language.Operators.default_mode));
-  let edits = edit_versions("m", 20);
-  let versions = round =>
-    List.map(
-      edits(round),
-      ~f=z => {
-        let seg = Zipper.unselect_and_zip(z);
-        (seg, MakeTerm.go(seg).term);
-      },
-    );
-  let measure = ((seg, _)) =>
+  let measure = seg =>
     ignore(Measured.of_program_segment(seg, Id.Map.empty, Id.Map.empty));
-  let complete = ((seg, _)) => ignore(CanonicalCompletion.for_editor(seg));
-  let statics = ((_, exp)) =>
-    ignore(Statics.mk(CoreSettings.on, ctx, exp));
-  let check_table = (name, run) => {
+  let complete = seg => ignore(CanonicalCompletion.for_editor(seg));
+  let statics = exp => ignore(Statics.mk(CoreSettings.on, ctx, exp));
+  let check_table = (name, prepare, run) => {
+    /* A semantic parse also seeds the completion table. Give each
+       measurement its own ids so its first run really is cold. */
+    let edits = edit_versions(name, 20);
+    let versions = round => List.map(edits(round), ~f=prepare);
     /* Seed unrelated programs and earlier versions first. */
     List.iter([1, 2], ~f=i => List.iter(versions(i), ~f=run));
     let other = List.hd_exn(versions(2));
@@ -1568,11 +1674,11 @@ let other_memos_among_others_test = () => {
         List.map(
           versions(i),
           ~f=v => {
-            run(v);
+            let cold = function_calls(() => run(v));
             let immediate = function_calls(() => run(v));
             /* A single last-result cache would miss when two editors alternate. */
             run(other);
-            (immediate, function_calls(() => run(v)));
+            (cold, immediate, function_calls(() => run(v)));
           },
         )
       );
@@ -1589,13 +1695,44 @@ let other_memos_among_others_test = () => {
         (most - least) * 20 <= least,
       );
     };
-    let (immediate, alternating) = List.unzip(hits);
+    /* Misses can be just as steady. */
+    List.iter(hits, ~f=((cold, immediate, alternating)) =>
+      check(
+        bool,
+        Printf.sprintf(
+          "%s: hits %d and %d against %d the first time",
+          name,
+          immediate,
+          alternating,
+          cold,
+        ),
+        true,
+        max(immediate, alternating) * 5 < cold,
+      )
+    );
+    let (_, immediate, alternating) = List.unzip3(hits);
     check_hits(name, immediate);
     check_hits(name ++ " alternating", alternating);
+    /* BoundedMemo moves the entry to the back of its queue after a
+       switch. That costs 31–33 calls here, independent of program size.
+       A constant miss on every switch also passes both spread checks. */
+    List.iter(hits, ~f=((_, immediate, alternating)) =>
+      within_budget(
+        name ++ " after switching editors",
+        ~what=Calls,
+        ~budget=immediate + 40,
+        alternating,
+      )
+    );
   };
-  check_table("Measured.of_program_segment", measure);
-  check_table("CanonicalCompletion.for_editor", complete);
-  check_table("Statics.mk", statics);
+  let segment = z => Zipper.unselect_and_zip(z);
+  check_table("MakeTerm.go", segment, seg => ignore(MakeTerm.go(seg)));
+  check_table("MakeTerm.from_zip_for_sem_with_completion", Fn.id, z =>
+    ignore(MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp))
+  );
+  check_table("Measured.of_program_segment", segment, measure);
+  check_table("CanonicalCompletion.for_editor", segment, complete);
+  check_table("Statics.mk", z => MakeTerm.go(segment(z)).term, statics);
 };
 
 /* After its last read, the first a is no longer a dependency of
@@ -1628,9 +1765,203 @@ let module_cache_test = () => {
   within_budget(
     "Cache for 64 module members",
     ~what=Bytes,
-    ~budget=25400,
+    ~budget=19064,
     String.length(Stdlib.Marshal.to_string(cache, [])),
   );
+};
+
+/* Doubling mixed let depth must not double the passes at every level. */
+let nested_tuple_checks = () => {
+  let calls = depth => {
+    let src =
+      List.fold(List.init(depth, ~f=Fn.id), ~init="0", ~f=(e, i) =>
+        Printf.sprintf("let (f%d,x%d) = (fun _ -> 1,(%s)) in x%d", i, i, e, i)
+      );
+    let exp = parse_exp(src);
+    function_calls(() => ignore(StandaloneProgram.statics_and_elab(exp)));
+  };
+  let small = calls(3);
+  let large = calls(6);
+  check(
+    bool,
+    Printf.sprintf("nested tuple checks: %d to %d calls", small, large),
+    true,
+    large < 5 * small,
+  );
+};
+
+/* The extra work to compute a sibling is independent of recursion depth. */
+let sibling_work = () => {
+  let steps = (depth, sibling) => {
+    let code =
+      Printf.sprintf(
+        {|let slow = fun n -> if n < 1 then 0 else 1 + slow(n - 1) in
+          let (f, x) = (fun n -> if n < 1 then 0 else f(n - 1), %s) in f(%d) + x|},
+        sibling,
+        depth,
+      );
+    let (result, _, count) = work(parse_exp(code));
+    check(dhexp_typ, code, parse_exp("4"), result);
+    count;
+  };
+  let extra = depth => steps(depth, "slow(4)") - steps(depth, "4");
+  let first = extra(0);
+  check(bool, "the sibling does work", true, first > 0);
+  check(
+    int,
+    Printf.sprintf("extra steps at depth 0 and depth 4 (%d)", first),
+    first,
+    extra(4),
+  );
+};
+
+/* Walk the segments the renderer can ask for. Count a line only when
+   its complete run is available, including its terminating break. */
+let reused_lines = (before, after, seg) => {
+  open Haz3lcore;
+  let total = ref(0);
+  let kept = ref(0);
+  let rec scan = rest =>
+    switch (rest) {
+    | [] => ()
+    | [_, ...tail] =>
+      switch (Measured.line_at(rest, after)) {
+      | None => scan(tail)
+      | Some((line, rest')) =>
+        incr(total);
+        switch (Measured.line_at(rest, before)) {
+        | Some((old, _)) when phys_equal(line, old) => incr(kept)
+        | _ => ()
+        };
+        scan(rest');
+      }
+    };
+  ignore(
+    Segment.map_deep(
+      s => {
+        scan(s);
+        s;
+      },
+      seg,
+    ),
+  );
+  (total^, kept^);
+};
+
+/* An edit of the middle numeral changes one measured line. Each closed
+   operand outside it still contributes its original terms. */
+let definition_test = (~root=Sort.Exp, n, (name, per_line, text)) => {
+  open Haz3lcore;
+  let seg = Zipper.zip(AtOnce.zipper_at(~root, text));
+  let edited =
+    DefinitionExamples.replace(
+      seg,
+      DefinitionExamples.literal(n / 2),
+      "77777",
+    );
+  let before = MakeTerm.go(seg);
+  let after = MakeTerm.go(edited);
+  let retained = MemberWork.retained(before, after);
+  let expected =
+    List.init(n, ~f=DefinitionExamples.literal) |> String.Set.of_list;
+  let values =
+    EditingPrelude.find_tiles(
+      t =>
+        switch (Tile.label(t)) {
+        | [token] => Set.mem(expected, token)
+        | _ => false
+        },
+      seg,
+    );
+  check(int, "one value per row", n, List.length(values));
+  check(
+    int,
+    "unchanged values retained",
+    n - 1,
+    List.count(values, ~f=t =>
+      phys_equal(
+        Id.Map.find_exn(before.terms, t.id),
+        Id.Map.find_exn(after.terms, t.id),
+      )
+    ),
+  );
+  let old = Measured.of_program_segment(seg, Id.Map.empty, Id.Map.empty);
+  let fresh =
+    Measured.of_program_segment(
+      ~previous=old,
+      edited,
+      Id.Map.empty,
+      Id.Map.empty,
+    );
+  let (total, lines) = reused_lines(old, fresh, edited);
+  Printf.printf(
+    "PERF %s: %d/%d terms and %d/%d lines retained\n%!",
+    name,
+    retained,
+    Id.Map.length(before.terms),
+    lines,
+    total,
+  );
+  check(
+    bool,
+    "terms of untouched operands",
+    true,
+    retained >= per_line * (n - 1),
+  );
+  check(bool, "measured lines include all rows", true, total >= n);
+  check(int, "lines remeasured", 1, total - lines);
+};
+
+let definition_tests = {
+  open DefinitionExamples;
+  let n = 64;
+  List.map(definitions(n), ~f=((name, _, _) as item) =>
+    test_case("One changed line in a " ++ name, `Quick, () =>
+      definition_test(n, item)
+    )
+  )
+  @ [
+    test_case("One changed local definition at Mod", `Quick, () =>
+      definition_test(~root=Mod, n, ("file", 2, member(n)))
+    ),
+  ]
+  @ List.map([(1, ""), (2, "let y = x in ")], ~f=((k, prefix)) =>
+      test_case(
+        "Tables in short chains of length " ++ Int.to_string(k), `Quick, () =>
+        definition_test(
+          16,
+          (
+            "local table",
+            8,
+            "let f = fun x -> " ++ prefix ++ table(16) ++ " in 1",
+          ),
+        )
+      )
+    );
+};
+
+/* Doubling the number of error-marked projections should at most
+   triple the work of converting them, including the ill-sorted labels. */
+let nested_projection_test = () => {
+  open MenhirParser;
+  let rec nested = (n): AST.exp =>
+    n == 0
+      ? Var("y")
+      : Dot(Var("x"), DynamicErrorHole(nested(n - 1), "DivideByZero"));
+  let calls = depth => {
+    let ast = nested(depth);
+    function_calls(() => ignore(Conversion.Exp.of_menhir_ast(ast)));
+  };
+  let small = calls(4);
+  let large = calls(8);
+  let counts =
+    Printf.sprintf(
+      "error-marked projections: 4 levels %d calls, 8 levels %d calls",
+      small,
+      large,
+    );
+  Printf.printf("PERF %s\n", counts);
+  check(bool, counts ++ ", at most triple", true, large <= 3 * small);
 };
 
 let tests = (
@@ -1640,6 +1971,12 @@ let tests = (
      large program can charge their comparison to this unrelated parse. */
   cold_editor_tests
   @ [
+    test_case("Nested tuple checks", `Slow, nested_tuple_checks),
+    test_case(
+      "A recursive tuple computes its sibling once",
+      `Quick,
+      sibling_work,
+    ),
     test_case("Probe candidates stay small", `Quick, probe_test),
     test_case("Module cache size", `Quick, module_cache_test),
     test_case("Edit of a shadowed member", `Quick, shadowed_member_test),
@@ -1748,7 +2085,14 @@ let tests = (
       `Quick,
       fresh_grammar_test,
     ),
+    test_case(
+      "Nested error-marked projections",
+      `Quick,
+      nested_projection_test,
+    ),
   ]
   @ [test_case("Load a file once", `Quick, loading_test)]
-  @ pasted_tests,
+  @ pasted_tests
+  @ definition_tests
+  @ [test_case("Complete a moved signature", `Quick, moved_signature)],
 );

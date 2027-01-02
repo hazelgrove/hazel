@@ -136,16 +136,27 @@ let rec evaluate =
    * its place (EvalInfo.find_opt). Keep the last projection through
    * administrative steps; project checks the actual change of scope before
    * extending it. */
-  let (program, parent) =
+  let (program, parent, ascribed) =
     if (in_place) {
       switch (EvalInfo.find_opt(expr_id, eval_info)) {
       | Some(program) =>
-        let projected = IncrEval.project(~parent, reuse_map, program.co_ctx);
-        (Some((program, projected)), Some(projected));
-      | None => (None, parent)
+        let projected =
+          IncrEval.project(~parent, reuse_map, program.co_ctx.uses);
+        /* A push can replace the type at the inner cast's id without
+           a step there. Use the same cache key as for an explicit
+           ascription step (Transition.pushed_ascription). */
+        let ascribed =
+          switch (exp.term, program.program_term.term) {
+          | (Asc(_, ty), Asc(_, written)) when !phys_equal(ty, written) =>
+            Some(ty)
+          /* Only a replaced ascription adds a type without a step. */
+          | _ => ascribed
+          };
+        (Some((program, projected)), Some(projected), ascribed);
+      | None => (None, parent, ascribed)
       };
     } else {
-      (None, None);
+      (None, None, ascribed);
     };
   /* Outbox publication keys only on proper program nodes.
    * Administrative/stepped intermediates never publish: doing so either
@@ -289,7 +300,7 @@ let rec evaluate =
      * span-opening evaluation mints on close: full step range, post-cast
      * value, enter-data attached to the open span by the trace fold.
      * (The different-stack flavor of this smear is still handled
-     * heuristically by ascription dominance in Sample.Map.dominated,
+     * heuristically by ascription dominance in Sample.Log.add,
      * applied by the trace fold — unifying it needs delegation markers
      * that scope over subtree re-evaluation; deferred.) */
     switch (Id.Map.find(eval_info.targets, expr_id)) {
@@ -498,7 +509,7 @@ let completed =
 };
 
 let finish = (~env, e: DHExp.t): Exp.t =>
-  e |> Substitution.in_exp(env) |> Exp.replace_all_ids;
+  e |> Substitution.with_fresh_ids(env);
 
 /* Shared setup for all evaluation entry points: the (unstarted) evaluation
  * trampoline, and its final state, to be asked for once that has run. */
@@ -683,6 +694,7 @@ let evaluate_counting_work_limited =
   };
 };
 
+[@for_tests]
 let evaluate_counting_work =
     (
       ~prev: EvaluatorState.incr_eval=IncrEval.empty,
@@ -705,14 +717,13 @@ let evaluate_counting_work =
   | None => failwith("evaluate_counting_work: slice yielded")
   };
 
-let evaluate =
+let run =
     (
       ~prev: EvaluatorState.incr_eval=IncrEval.empty,
       ~eval_info: EvalInfo.t=EvalInfo.empty,
       ~env,
       d: DHExp.t,
-    )
-    : (Exp.t, EvaluatorState.t) => {
+    ) => {
   let (final_state, result) =
     prepare_evaluation(
       ~prev,
@@ -722,8 +733,15 @@ let evaluate =
       ~outbox=None,
       d,
     );
-  /* Must be sequenced before asking for the state: running the trampoline is what
-     populates it, and tuple components are evaluated right-to-left. */
-  let value = finish(~env, Trampoline.run(result));
+  /* Run the trampoline before asking for the state it populates. */
+  (Trampoline.run(result), final_state);
+};
+
+[@for_tests]
+let value_with_closures = (~env, d) => fst(run(~env, d));
+
+let evaluate = (~prev=?, ~eval_info=?, ~env, d) => {
+  let (value, final_state) = run(~prev?, ~eval_info?, ~env, d);
+  let value = finish(~env, value);
   (value, final_state());
 };

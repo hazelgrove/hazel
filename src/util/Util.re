@@ -33,6 +33,7 @@ module Point = Point;
 module Calc = Calc;
 module Maps = Maps;
 module MerkleSet = MerkleSet;
+module JoinList = JoinList;
 module Id = Id;
 module Unicode = Unicode;
 module HazelString = HazelString;

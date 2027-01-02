@@ -29,8 +29,10 @@ module Model = {
     List.nth_exn(model.configs, model.current);
   };
 
-  let get_current_config_type = (model: t): config_type => {
-    get_current_config(model) |> fst;
+  let map_editors =
+      (~cell: CellEditor.Model.t => CellEditor.Model.t, model: t): t => {
+    current: model.current,
+    configs: List.map(model.configs, ~f=((ty, c)) => (ty, cell(c))),
   };
 
   /* `configs` is built by mapping over `all_of_config_type`, so a config's
@@ -460,10 +462,6 @@ module Update = {
         model: Model.t,
       )
       : Model.t => {
-    let statics_mode =
-      CodeWithStatics.StaticsDebounce.consume(~is_edited, ~schedule_refresh=() =>
-        schedule_action(RefreshStatics)
-      );
     let (config_type, ed) = List.nth_exn(model.configs, model.current);
     let requests = EvalRequest.mk();
     let new_ed =
@@ -471,7 +469,7 @@ module Update = {
         ~settings,
         ~autoprobe_mode,
         ~is_edited,
-        ~statics_mode,
+        ~schedule_refresh=() => schedule_action(RefreshStatics),
         /* the Shortcuts slide is checked against the known action set */
         ~ana=?Model.expected_type(config_type),
         ~queue_worker=Some(EvalRequest.queue(requests, "")),

@@ -1,1 +1,1 @@
-let specs: list(Exercise.t);
+let specs: unit => list(Exercise.t);

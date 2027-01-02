@@ -98,7 +98,7 @@ let check_poly_placement = (~leaves, k, exp) => {
         },
       ~f_typ=
         (continue, ty) => {
-          switch (ty.term) {
+          switch (Typ.written_term(ty)) {
           | Poly(tp, _) =>
             binders := [Typ.pretty_print_tvar(tp), ...binders^]
           | Var(x) => uses := [TyVar.written(x), ...uses^]
@@ -303,25 +303,27 @@ let syntax = (z: Zipper.t, st: CachedStatics.t): CachedSyntax.t =>
 let take_work = (): float =>
   Js_of_ocaml.Js.Unsafe.(fun_call(js_expr("takeWork"), [||]));
 
+let perform_one = (~syntax, z: Zipper.t, a: Action.t) =>
+  switch (
+    Perform.go(
+      ~settings,
+      ~statics=CachedStatics.empty,
+      ~syntax,
+      ~root=Exp,
+      a,
+      {
+        zipper: z,
+        col_target: None,
+      },
+    )
+  ) {
+  | Ok(z) => z
+  | Error(_) => failwith("editorWork: an editor action failed")
+  };
+
 let perform = (z: Zipper.t, actions: list(Action.t)): Zipper.t =>
   List.fold_left(
-    (z, a) =>
-      switch (
-        Perform.go(
-          ~settings,
-          ~statics=CachedStatics.empty,
-          ~syntax=CachedSyntax.init(z),
-          ~root=Exp,
-          a,
-          {
-            zipper: z,
-            col_target: None,
-          },
-        )
-      ) {
-      | Ok(z) => z
-      | Error(_) => failwith("editorWork: an editor action failed")
-      },
+    (z, a) => perform_one(~syntax=CachedSyntax.init(z), z, a),
     z,
     actions,
   );
@@ -365,4 +367,65 @@ let function_calls = (run: unit => unit): int => {
     failwith("editorWork: missing function call counts");
   };
   calls;
+};
+
+/* One numeric target per row, shared by action counts and Chromium.
+   Chain and module retain the original size in lines. For a single
+   definition count its data rows, rules or local bindings. */
+let drawing_program = (~brackets, shape, n) => {
+  let literal = i => string_of_int(10000 + i);
+  let binding = (i, value) =>
+    "  let x" ++ string_of_int(i) ++ " = " ++ value;
+  let rows = (size, start, sep, row, finish) => {
+    let body =
+      List.init(
+        size,
+        i => {
+          let value = brackets ? "(" ++ literal(i) ++ ")" : literal(i);
+          row(i, value);
+        },
+      );
+    start ++ "\n" ++ String.concat(sep, body) ++ "\n" ++ finish;
+  };
+  let text =
+    switch (shape) {
+    | "module" => rows(n - 2, "module M = {", ";\n", binding, "} in 0")
+    | "chain" =>
+      rows(
+        n - 2,
+        "let f = fun z ->",
+        "\n",
+        (i, v) => binding(i, v) ++ " in",
+        "  z in 0",
+      )
+    | "table" =>
+      rows(
+        n,
+        "let f = fun z -> let t = [",
+        ",\n",
+        (i, v) => Printf.sprintf("  (%d, %s)", i, v),
+        "] in t in 0",
+      )
+    | "case" =>
+      rows(
+        n,
+        "let f = fun z -> case z",
+        "\n",
+        (i, v) => Printf.sprintf("| %d => %s", i, v),
+        "| _ => 0 end in 0",
+      )
+    | "locals" =>
+      rows(
+        n,
+        "let f = fun z ->",
+        "\n",
+        (i, v) => {
+          let prev = i == 0 ? "z" : "x" ++ string_of_int(i - 1);
+          binding(i, v) ++ " + " ++ prev ++ " in";
+        },
+        Printf.sprintf("  x%d in 0", n - 1),
+      )
+    | _ => failwith("expected module, chain, table, case or locals")
+    };
+  (literal(n / 2), text);
 };

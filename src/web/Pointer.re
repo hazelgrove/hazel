@@ -162,24 +162,32 @@ module MkState = () => {
     state.skip_count = false;
   };
 
+  /* Grid coordinates are local to the editor receiving the event. */
+  let target = ref(Js.null);
+  let gesture = ref(0);
+
   let reset = (): unit => {
+    target := Js.null;
     state.button = Up;
     state.count = 0;
     state.loc = Point.zero;
     reset_gesture_locals();
   };
 
-  let count_reset_timer = (old_count): unit =>
+  let count_reset_timer = (ended): unit =>
     JsUtil.delay(delay_ms, () =>
-      if (state.button == Up && state.count == old_count + 1) {
+      if (state.button == Up && gesture^ == ended) {
         reset();
       }
     );
 
-  let pointerdown = (loc: Point.t): unit => {
-    if (!is_init() && loc != state.loc) {
+  let pointerdown = (~cell, ~active, loc: Point.t): unit => {
+    /* A timer from another cell can see the same count in a new streak. */
+    incr(gesture);
+    if (!active || !phys_equal(cell, target^) || loc != state.loc) {
       state.count = 0;
     };
+    target := cell;
     state.button = Down;
     state.loc = loc;
     reset_gesture_locals();
@@ -190,10 +198,7 @@ module MkState = () => {
    * counter so a following plain click starts a fresh streak, and
    * marks the gesture so pointerup won't increment. */
   let pointerdown_no_count = (loc: Point.t): unit => {
-    state.button = Down;
-    state.loc = loc;
-    state.count = 0;
-    reset_gesture_locals();
+    pointerdown(~cell=Js.null, ~active=false, loc);
     state.skip_count = true;
   };
 
@@ -202,9 +207,10 @@ module MkState = () => {
       ();
         /* Gesture opted out of click-counting; leave count alone. */
     } else if (loc != state.loc) {
+      target := Js.null;
       state.count = 0;
     } else if (!is_init()) {
-      count_reset_timer(state.count);
+      count_reset_timer(gesture^);
       state.count = state.count + 1;
     };
     state.button = Up;

@@ -28,14 +28,14 @@ a schedule formats every entry
 the morning schedule
 
 @code
-# Watering Timer #
-# Formats a watering duration, given in minutes, as text. #
-# Under an hour: "45m". An hour or more: "1h 30m", with    #
-# the minutes always two digits.                           #
+# Watering Timer 
+# Formats a watering duration, given in minutes, as text. 
+# Under an hour: "45m". An hour or more: "1h 30m", with    
+# the minutes always two digits.                           
 
-# Find the failing test (✗) below. #
+# Find the failing test (✗) below. 
 
-# Two-digit minutes: 5 becomes "05" #
+# Two-digit minutes: 5 becomes "05" 
 let pad(n: Int): String =
   if n < 10 then "0" ++ string_of_int(n) else string_of_int(n)
 in
@@ -46,12 +46,12 @@ let format(minutes: Int): String =
   else string_of_int(minutes) ++ "m"
 in
 
-# Format a whole watering schedule #
+# Format a whole watering schedule 
 let schedule(times: [Int]): [String] =
   map(times, fun t -> format(t))
 in
 
-# ===== TESTS ===== #
+# ===== TESTS ===== 
 
 hint "short durations show minutes only"
 test
@@ -89,14 +89,14 @@ test
 end
 
 @solution
-# Watering Timer #
-# Formats a watering duration, given in minutes, as text. #
-# Under an hour: "45m". An hour or more: "1h 30m", with    #
-# the minutes always two digits.                           #
+# Watering Timer 
+# Formats a watering duration, given in minutes, as text. 
+# Under an hour: "45m". An hour or more: "1h 30m", with    
+# the minutes always two digits.                           
 
-# Find the failing test (✗) below. #
+# Find the failing test (✗) below. 
 
-# Two-digit minutes: 5 becomes "05" #
+# Two-digit minutes: 5 becomes "05" 
 let pad(n: Int): String =
   if n < 10 then "0" ++ string_of_int(n) else string_of_int(n)
 in
@@ -107,12 +107,12 @@ let format(minutes: Int): String =
   else string_of_int(minutes) ++ "m"
 in
 
-# Format a whole watering schedule #
+# Format a whole watering schedule 
 let schedule(times: [Int]): [String] =
   map(times, fun t -> format(t))
 in
 
-# ===== TESTS ===== #
+# ===== TESTS ===== 
 
 hint "short durations show minutes only"
 test

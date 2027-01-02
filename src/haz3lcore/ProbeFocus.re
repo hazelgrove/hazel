@@ -118,39 +118,40 @@ let resolve_pending_probe_cursor =
       z: Zipper.t,
     )
     : Zipper.t => {
-  /* A pending cursor whose ids no longer name a live probe that chooses the focus can never resolve; clear it, else it wedges (suppresses alignment, forces the double-calculate pass every action). */
+  /* Only probes that still choose the focus can resolve this request.
+     The program drawer can outlive its piece during a deferred check.
+     Drop departed ids even if another target is still waiting for samples. */
+  let pending_probe_cursor =
+    Option.bind(z.refractors.pending_probe_cursor, ~f=ids =>
+      switch (
+        List.filter(ids, ~f=id =>
+          Refractors.chooses_focus(id, z.refractors)
+          && ProbePerform.live_target(~syntax, id)
+        )
+      ) {
+      | [] => None
+      | ids => Some(ids)
+      }
+    );
   let z =
-    switch (z.refractors.pending_probe_cursor) {
-    | Some(ids)
-        when
-          !
-            List.exists(
-              ~f=id => Refractors.chooses_focus(id, z.refractors),
-              ids,
-            ) =>
-      Zipper.update_refractors(z, r =>
-        {
-          ...r,
-          pending_probe_cursor: None,
-        }
-      )
-    | _ => z
-    };
-  let (target_ids, is_pending) =
-    switch (z.refractors.pending_probe_cursor) {
-    | Some(ids) => (
-        Some(
-          List.filter(~f=Refractors.chooses_focus(_, z.refractors), ids),
-        ),
-        true,
-      )
+    Option.is_none(z.refractors.pending_probe_cursor)
+      ? z
+      : Zipper.update_refractors(z, r =>
+          {
+            ...r,
+            pending_probe_cursor,
+          }
+        );
+  let target_ids =
+    switch (pending_probe_cursor) {
+    | Some(_) => pending_probe_cursor
     | None =>
       if (cursor_is_aligned(~dynamics, z) || !ProbePerform.auto_focus(z)) {
-        (None, false);
+        None;
       } else {
         switch (Refractors.focus_probe_ids(z.refractors)) {
-        | [] => (None, false)
-        | ids => (Some(ids), false)
+        | [] => None
+        | ids => Some(ids)
         };
       }
     };
@@ -215,7 +216,7 @@ let resolve_pending_probe_cursor =
           }
         )
       };
-    | None => if (is_pending) {z} else {z}
+    | None => z
     };
   };
 };
@@ -236,6 +237,92 @@ let align_to_indicated_probe =
     | None => z
     };
   };
+
+/* A frame from a library or another cell was never in this editor. Only
+   retire calls present before the edit or when these samples were taken.
+   The term map includes folded syntax and is current even when statics
+   and the worker are still catching up. */
+let after_edit = (~sample_terms=?, ~before, ~after, z: Zipper.t) => {
+  /* Cutting just the head of f(2) can leave the application ID on (2). */
+  let is_call = (terms: TermMap.t, id) =>
+    switch (Id.Map.find(terms, id)) {
+    /* A bare module item shares its expression's IDs. */
+    | Some(Mod({ term: ModExp(e), _ }))
+    | Some(Exp(e)) =>
+      switch (e.term) {
+      | Ap(_)
+      | TypAp(_)
+      | DeferredAp(_) => true
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | Deferral(_)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Fun(_)
+      | TypFun(_)
+      | Tuple(_)
+      | LabelLit(_)
+      | Dot(_)
+      | LivelitName(_)
+      | Var(_)
+      | Let(_)
+      | Theorem(_)
+      | Forall(_)
+      | FixF(_)
+      | TyAlias(_)
+      | Use(_)
+      | If(_)
+      | Seq(_)
+      | Test(_)
+      | HintedTest(_)
+      | Filter(_)
+      | Closure(_)
+      | Cons(_)
+      | ListConcat(_)
+      | UnOp(_)
+      | BinOp(_)
+      | BuiltinFun(_)
+      | Match(_)
+      | TupleExtension(_)
+      | Asc(_)
+      | Parens(_)
+      | Projector(_)
+      | Module(_)
+      | ModuleExp(_) => false
+      }
+    /* No other item or sort records an expression frame at its own ID. */
+    | Some(_)
+    | None => false
+    };
+  let removed =
+    List.exists(~f=(frame: CallStack.frame) =>
+      !is_call(after, frame.id)
+      && (
+        is_call(before, frame.id)
+        || Option.exists(sample_terms, ~f=terms => is_call(terms, frame.id))
+      )
+    );
+  let focus = z.refractors.sample_focus;
+  let z =
+    Option.exists(focus.pinned_stack, ~f=removed)
+      ? SampleFocusPerform.update_pinned_call(z, _ => None) : z;
+  if (removed(focus.call_stack)) {
+    SampleFocusPerform.update(z, f =>
+      {
+        ...Sample.Focus.init,
+        pinned_stack: f.pinned_stack,
+        pinned_span: f.pinned_span,
+      }
+    );
+  } else {
+    z;
+  };
+};
 
 /* Drop a pinned call stack once no sample matches it (call site deleted/
  * unreached) — a dead pin darkens every probe (⍟), since recovery is gated on

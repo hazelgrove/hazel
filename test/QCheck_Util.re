@@ -31,9 +31,150 @@ let rec strip_error_hole = (continue, e: Exp.t): Exp.t =>
   | _ => continue(e)
   };
 
+/* Two readings of one text, up to parentheses and projectors. Nothing was
+   printed in between, so this is stricter than `same_term`, which takes any
+   two type holes, constructor types or function names to be equal. */
+let same_reading: (Exp.t, Exp.t) => bool =
+  Equality.(
+    equality({
+      ...syntactic_settings,
+      ignore_parens: true,
+      ignore_projectors: true,
+    })
+  ).
+    exp;
+
+/* Strip forms that Menhir intentionally leaves to the editor's parser
+   (Invalid tokens in any sort, and `test`/`hint` inside a `hint`), replacing
+   them with empty holes. Shared by Test_Menhir and Test_MenhirFuzz. */
+let clean_for_menhir = (e: Any.t): Any.t => {
+  let no_test =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (e.term) {
+          | Test(_)
+          | HintedTest(_) => {
+              ...e,
+              term: EmptyHole,
+            }
+          /* no other form has the keyword */
+          | _ => continue(e)
+          },
+      _,
+    );
+  /* Below, no other form is one Menhir leaves. */
+  Any.map_term(
+    ~f_exp=
+      (continue, e) =>
+        switch (e.term) {
+        | Invalid(_) => {
+            ...e,
+            term: EmptyHole,
+          }
+        | HintedTest(body, hint) =>
+          continue({
+            ...e,
+            term: HintedTest(body, no_test(hint)),
+          })
+        | _ => continue(e)
+        },
+    ~f_pat=
+      (continue, p) =>
+        switch (p.term) {
+        | Invalid(_) => {
+            ...p,
+            term: EmptyHole,
+          }
+        | _ => continue(p)
+        },
+    ~f_typ=
+      (continue, t) =>
+        switch (Typ.written_term(t)) {
+        | Unknown(Hole(Invalid(_))) =>
+          Typ.with_term(t, Unknown(Hole(EmptyHole)))
+        | _ => continue(t)
+        },
+    ~f_hyp=
+      (continue, h) =>
+        switch (h.term) {
+        | Invalid(_) => {
+            ...h,
+            term: EmptyHole,
+          }
+        | _ => continue(h)
+        },
+    ~f_label=
+      (continue, l) =>
+        switch (l.term) {
+        | Invalid(_) => {
+            ...l,
+            term: EmptyHole,
+          }
+        | _ => continue(l)
+        },
+    e,
+  );
+};
+
+let without_reasons_to_give_up = (e: Exp.t): Exp.t =>
+  clean_for_menhir(Exp(e)) |> Any.is_exp |> Option.value_exn;
+
+/* Draw the forms the grammar can write. The recursive AST can put
+   a parameter after a result annotation. In M:A(x) it belongs to A.
+   Keep every parameter and annotation, in the order of appliedMPat. */
+let for_printing = (e: Exp.t): Exp.t =>
+  Exp.map_term(
+    ~f_mpat=
+      (continue, mp) => {
+        let mp: MPat.t = continue(mp);
+        let rec before = (head: MPat.t, attach: MPat.t => MPat.term): MPat.t =>
+          switch (head.term) {
+          | Asc(inner, t) => {
+              ...head,
+              term: Asc(before(inner, attach), t),
+            }
+          /* A head with no outer annotation can take the parameter here. */
+          | _ => {
+              ...mp,
+              term: attach(head),
+            }
+          };
+        switch (mp.term) {
+        | Arguments(head, p) => before(head, m => Arguments(m, p))
+        | TypeParams(head, t) => before(head, m => TypeParams(m, t))
+        /* A bare or ascribed name already has its parameters in order. */
+        | _ => mp
+        };
+      },
+    /* A field that is no name keeps its error mark inside a hole.
+       The field prints without the mark. */
+    ~f_label=
+      (continue, l) =>
+        switch (l.term) {
+        | MultiHole([Exp({ term: DynamicErrorHole(field, _), _ })]) =>
+          let field =
+            Conversion.Exp.of_core(
+              Grammar.map_exp_annotation(_ => false, field),
+            );
+          let dot =
+            Conversion.Exp.of_menhir_ast(AST.Dot(Var("x"), field))
+            |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
+          switch (dot.term) {
+          | Dot(_, l) => l
+          /* Keep the original label if conversion did not make a dot. */
+          | _ => l
+          };
+        /* Keep the rest of the label syntax, including its holes. */
+        | _ => continue(l)
+        },
+    e,
+  );
+
 let generated_segment = (~settings, e: AST.exp): Segment.t =>
   Conversion.Exp.of_menhir_ast(e)
   |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
+  |> for_printing
   |> Exp.map_term(~f_exp=strip_error_hole)
   |> ExpToSegment.exp_to_segment(
        ~ctx=ExpToSegment.in_scope_everywhere,
@@ -59,14 +200,6 @@ let core_exps = (menhir_arb: arbitrary(AST.exp)): arbitrary(Exp.t) =>
     menhir_arb,
   )
   |> set_print(show_core_exp);
-
-/**
- * An arbitrary generator for expressions of type `Exp.t`.
- * This uses the generator from the menhirParser AST to produce random instances of `Exp.t`
- * for property-based testing.
- */
-let arb_exp = (~minimal_idents: bool, size: int) =>
-  core_exps(AST.arb_exp(~minimal_idents, size));
 
 /* `exp` with every second `case` as a piece of a malformed expression. The rules
    of a well-formed one are not a term of their own, and no text stands for
@@ -101,7 +234,7 @@ let with_loose_rules = (exp: Exp.t): Exp.t => {
   );
 };
 
-/* Like arb_exp, over every Menhir AST constructor; see AST.arb_exp_full for
+/* Generators over every Menhir AST constructor; see AST.arb_exp_full for
  * size and fuel. With `loose_rules`, over every sort of term: for properties
  * that neither print nor parse. With `items`, start at a module or signature
  * item in a program of its own. */
@@ -145,11 +278,59 @@ let core_typs = (menhir_arb: arbitrary(AST.typ)): arbitrary(Typ.t) =>
   )
   |> set_print(show_core_typ);
 
-let arb_typ = (~minimal_idents: bool, size: int) =>
-  core_typs(AST.arb_typ(~minimal_idents, size));
+/* The Menhir AST cannot put a projector around a type. Let a law draw
+   such an annotation (bare or parenthesized) while keeping both of the
+   original shrinkers. */
+let with_folded_type = (~ratio, types, expressions) =>
+  map(
+    ~rev=
+      (e: Exp.t) =>
+        switch (e.term) {
+        | Asc(body, ty) =>
+          let (wrapped, inner) =
+            switch (Typ.written_term(ty)) {
+            | Parens(inner) => (true, inner)
+            | _ => (false, ty)
+            };
+          switch (Typ.written_term(inner)) {
+          | Projector({ kind: Fold, _ }, typ) => (
+              body,
+              Some((wrapped, typ)),
+            )
+          | _ => (e, None)
+          };
+        /* Any other expression carries no folded-type annotation added here. */
+        | _ => (e, None)
+        },
+    fun
+    | (e, None) => e
+    | (e, Some((wrapped, ty))) => {
+        let folded =
+          Typ.fresh(
+            Projector(
+              {
+                kind: Fold,
+                model: "",
+              },
+              ty,
+            ),
+          );
+        Exp.fresh(Asc(e, wrapped ? Typ.fresh(Parens(folded)) : folded));
+      },
+    pair(expressions, option(~ratio, pair(bool, types))),
+  )
+  |> set_print(show_core_exp);
 
 let arb_typ_full = (~size=?, ~fuel=?, ()) =>
   core_typs(AST.arb_typ_full(~size?, ~fuel?, ()));
+
+/* The sized draws for binding laws can force repeated identifiers. */
+let sized = (~minimal_idents, arb: arbitrary('a)) =>
+  minimal_idents ? set_gen(AST.with_minimal_names(arb.gen), arb) : arb;
+let arb_exp = (~minimal_idents, size) =>
+  sized(~minimal_idents, arb_exp_full(~size, ~fuel=2, ()));
+let arb_typ = (~minimal_idents, size) =>
+  sized(~minimal_idents, arb_typ_full(~size, ~fuel=2, ()));
 
 /* The core grammar also has terms that cannot be printed or parsed. For
    structural laws, extend the full generators with these and with roots of
@@ -157,6 +338,64 @@ let arb_typ_full = (~size=?, ~fuel=?, ()) =>
    bound costs nothing for branches we don't take. */
 module Terms = {
   let choose = (st, forms) => Gen.oneof_list(forms, st, ());
+
+  /* A path to a free variable under binders. In ShadowPair the reference
+     uses the second binder even when both names coincide. The other arm
+     of a case shadows the variable being replaced. */
+  type scope =
+    | Fun
+    | Fix
+    | Let
+    | PairLet
+    | ShadowPair
+    | Left
+    | Right;
+  let scopes = n =>
+    Gen.list_size(
+      Gen.int_range(1, n),
+      Gen.oneof_list([Fun, Fix, Let, PairLet, ShadowPair, Left, Right]),
+    );
+
+  let under_scopes = (layers, ~binder, ~leaf) => {
+    let var = x => Drv.Exp.fresh(Var(x));
+    let pat = x => Drv.Pat.fresh(Var(x));
+    let wrap = ((i, layer), body) => {
+      let y = binder(2 * i);
+      let p = pat(y);
+      let body = Drv.Exp.fresh(Pair(var(y), body));
+      let case = (l, a, r, b) =>
+        Drv.Exp.fresh(
+          Case(
+            var(leaf),
+            Drv.Pat.fresh(InjL(l)),
+            a,
+            Drv.Pat.fresh(InjR(r)),
+            b,
+          ),
+        );
+      switch (layer) {
+      | Fun => Drv.Exp.fresh(Fun(p, body))
+      | Fix => Drv.Exp.fresh(Fix(p, body))
+      | Let => Drv.Exp.fresh(Let(p, var(leaf), body))
+      | PairLet =>
+        Drv.Exp.fresh(
+          Let(Drv.Pat.fresh(Pair(p, pat("w"))), var(leaf), body),
+        )
+      | ShadowPair =>
+        let first = pat(binder(2 * i + 1));
+        Drv.Exp.fresh(
+          Let(Drv.Pat.fresh(Pair(first, p)), var(leaf), body),
+        );
+      | Left => case(p, body, pat("x"), var("x"))
+      | Right => case(pat("x"), var("x"), p, body)
+      };
+    };
+    List.fold_right(
+      List.mapi(layers, ~f=(i, layer) => (i, layer)),
+      ~init=var(leaf),
+      ~f=wrap,
+    );
+  };
 
   /* Derivations have their own grammar, inside quotes and broken terms. */
   let rec drv = (depth, st): Drv.Any.t => {
@@ -273,6 +512,9 @@ module Terms = {
               () => InjL(e()),
               () => InjR(e()),
               () => Case(e(), p(), e(), p(), e()),
+              () =>
+                under_scopes(scopes(n, st), ~binder=_ => "y", ~leaf="x")
+                |> Drv.Exp.term_of,
               () => Roll(e()),
               () => Unroll(e()),
               () => ExpHole,
@@ -291,7 +533,7 @@ module Terms = {
   let surface_exp = arb_exp_full(~fuel=2, ~size=5, ()).gen;
   let surface_typ = arb_typ_full(~fuel=2, ~size=5, ()).gen;
   let surface_pat = st =>
-    AST.gen_pat_sized(~minimal_idents=false, 4, st)
+    AST.gen_pat_full(~fuel=2, ~size=5, (), st)
     |> Conversion.Pat.of_menhir_ast
     |> Grammar.map_pat_annotation(_ => IdTagged.IdTag.fresh());
 
@@ -518,6 +760,11 @@ module Terms = {
           () => Projector(projector, e()),
           () => Dot(e(), label()),
           () => Closure(Environment.of_list([("x", e())]), e()),
+          () =>
+            Closure(
+              Environment.extend_fact(Environment.empty, (Id.mk(), e())),
+              e(),
+            ),
           () => FixF(p(), e(), Some(Environment.of_list([("x", e())]))),
           () =>
             DeferredAp(e(), [entry(Exp.fresh(Deferral(InApNth(1))))]),
@@ -545,7 +792,7 @@ module Terms = {
   };
 };
 
-/* Types that hold one object in many places, as statics makes them. arb_typ
+/* Types that hold one object in many places, as statics makes them. arb_typ_full
    makes a new object for each place.
 
    A type is made step by step, each step of one or two of the types made
@@ -559,9 +806,12 @@ type shared_step = {
   snd: int,
 };
 
-let shared_forms: list((Typ.t, Typ.t) => Typ.term) = {
-  let labeled = (label: Label.term, ty): TupleEntry.t(Typ.t) =>
-    Labeled(IdTagged.IdTag.fresh(), IdTagged.fresh(label), ty);
+let fresh_label_hole = (): Label.t => IdTagged.fresh(EmptyHole: Label.term);
+
+let shared_forms =
+    (~label_hole: unit => Label.t): list((Typ.t, Typ.t) => Typ.term) => {
+  let labeled = (label: Label.t, ty): TupleEntry.t(Typ.t) =>
+    Labeled(IdTagged.IdTag.fresh(), label, ty);
   let var = name => Typ.fresh(Var(TyVar.of_written(name)));
   let binder = (name): TPat.t =>
     IdTagged.fresh(Var(TyVar.of_written(name)): TPat.term);
@@ -569,7 +819,11 @@ let shared_forms: list((Typ.t, Typ.t) => Typ.term) = {
     ConstructorMap.Variant(name, ConstructorMap.empty_variant_ann, ty);
   [
     (a, b) => Prod([Unlabeled(a), Unlabeled(b)]),
-    (a, b) => Prod([labeled(Label("a"), a), labeled(EmptyHole, b)]),
+    (a, b) =>
+      Prod([
+        labeled(IdTagged.fresh(Label("a"): Label.term), a),
+        labeled(label_hole(), b),
+      ]),
     (a, b) => Arrow(a, b),
     (a, b) => TypParamAp(var("F"), Typ.fresh(TypTuple([a, b]))),
     (a, b) =>
@@ -580,18 +834,20 @@ let shared_forms: list((Typ.t, Typ.t) => Typ.term) = {
   ];
 };
 
-let shared_typ = (steps: list(shared_step)): Typ.t => {
+/* Two label holes are the same unknown only at the same written place, so
+   two copies of one type take the same [label_hole]. */
+let shared_typ =
+    (~label_hole=fresh_label_hole, steps: list(shared_step)): Typ.t => {
+  let forms = shared_forms(~label_hole);
   let leaves: list(Typ.t) = [
     Typ.fresh(Atom(Int)),
     Typ.fresh(Unknown(Hole(EmptyHole))),
     Typ.fresh(Var(TyVar.of_written("x"))),
+    Typ.fresh(Unknown(Dynamic)),
   ];
   let nth = (made, n) => List.nth_exn(made, n mod List.length(made));
   List.fold(steps, ~init=leaves, ~f=(made, { form, fst, snd }) =>
-    [
-      Typ.fresh(nth(shared_forms, form, nth(made, fst), nth(made, snd))),
-      ...made,
-    ]
+    [Typ.fresh(nth(forms, form, nth(made, fst), nth(made, snd))), ...made]
   )
   |> List.hd_exn;
 };
@@ -608,7 +864,9 @@ let arb_shared_typ = (~steps: int): arbitrary(list(shared_step)) => {
           fst,
           snd,
         },
-      int_bound(List.length(shared_forms) - 1),
+      int_bound(
+        List.length(shared_forms(~label_hole=fresh_label_hole)) - 1,
+      ),
       ago,
       ago,
     );
@@ -618,6 +876,8 @@ let arb_shared_typ = (~steps: int): arbitrary(list(shared_step)) => {
     list_size(int_bound(steps), step),
   );
 };
+
+let gen_whitespace = Gen.(array_size(int_bound(24), int_bound(5)));
 
 /* Replace the i-th whitespace run according to choices[i mod len]:
    0 → single space, 1 → double space, 2 → newline, 3 → newline+indent,
@@ -659,7 +919,7 @@ let fuzz_whitespace = (choices: array(int), s: string): string => {
           | 1 => "  "
           | 2 => "\n"
           | 3 => "\n  "
-          | 5 => " #comment# "
+          | 5 => " #(comment)# "
           | _ => " \n "
           };
         Core.Buffer.add_string(buf, replacement);
@@ -679,7 +939,7 @@ let fuzz_whitespace = (choices: array(int), s: string): string => {
    out a part (`if`, `case`, `&&`). With `stuck` also what never gets a value:
    holes, unbound names, divisions by zero and a cast that fails. Every
    expression is an Int. */
-let gen_program = (~stuck: bool): Gen.t(string) => {
+let gen_program_with_fuel = (~stuck: bool, fuel): Gen.t(string) => {
   let sp = Printf.sprintf;
   rs => {
     let names = ref(0);
@@ -729,7 +989,11 @@ let gen_program = (~stuck: bool): Gen.t(string) => {
       let def = () => exp(scope, fuel / 2);
       let value = () => {
         let x = fresh("v");
-        let typ = Gen.oneof_list(["", " : ?", " : Int"], rs);
+        let typ =
+          Gen.oneof_list(
+            ["", " : ?", " : Int", " : " ++ BaseAtom.dynamic_token],
+            rs,
+          );
         (sp("let %s%s = %s", x, typ, def()), [x]);
       };
       let miscast = () => {
@@ -759,6 +1023,90 @@ let gen_program = (~stuck: bool): Gen.t(string) => {
             (2, module_),
           ]);
     };
-    exp([], Gen.int_range(4, 12, rs));
+    exp([], fuel(rs));
   };
 };
+
+let gen_program = (~stuck) =>
+  gen_program_with_fuel(~stuck, Gen.int_range(4, 12));
+
+/* Multiline blocks for typing. As in TypingOrder's gen_tree, put a
+   program in an expression slot. Here each slot starts on a line of
+   its own, so the text also gives the expected column at a cut. */
+let gen_block = (~depth) => {
+  open Gen;
+  let nest = ((first, last), body) => [
+    first,
+    ...List.map(body, ~f=line => "  " ++ line) @ last,
+  ];
+  let* member = oneof_list(["max", "x", "n"]);
+  let* inner =
+    oneof_list([
+      nest(
+        ("type IGrades = {", ["} in 1"]),
+        nest(
+          ("module Stats : {", ["}"]),
+          ["let " ++ member ++ " : Int;", "let min : Int"],
+        ),
+      ),
+      nest(
+        ("module M = {", ["} in M"]),
+        nest(
+          ("module N = {", ["}"]),
+          ["let " ++ member ++ " = 1;", "let y = 2"],
+        ),
+      ),
+    ]);
+  let frames = [
+    ("(", [")"]),
+    ("[", ["]"]),
+    ("case 1 | _ =>", ["end"]),
+    ("let x =", ["in", "x"]),
+    ("if true then", ["else", "  2"]),
+    ("if", ["then", "  1", "else", "  2"]),
+  ];
+  let* (inner, last) =
+    oneof([
+      pure((inner, 3)),
+      map(frame => (nest(frame, ["1"]), 1), oneof_list(frames)),
+    ]);
+  let+ outer = list_size(depth, oneof_list([("fun x ->", []), ...frames]));
+  (List.fold_right(outer, ~init=inner, ~f=nest), List.length(outer) + last);
+};
+
+/* Surface generators finish every tile. Add an unfinished annotation
+   with several tiles, each missing a different part. */
+let incomplete_terms = {
+  let gen = {
+    open Gen;
+    let+ n = int_range(2, 5);
+    let ids = List.init(n, ~f=_ => Id.mk());
+    let incomplete =
+      List.mapi(ids, ~f=(i, id) =>
+        (
+          id,
+          {
+            IdTagged.IdTag.present: [i],
+            prefixes: [],
+          },
+        )
+      );
+    let space = Haz3lcore.Secondary.mk_space(Id.mk());
+    let ann = IdTagged.IdTag.mk(~incomplete, ids, ([space], []));
+    IdTagged.FreshGrammar.Exp.multi_hole(
+      ~ann,
+      [Exp(Exp.fresh(EmptyHole))],
+    );
+  };
+  make(~print=Exp.show, gen);
+};
+
+/* The term with every id replaced by a fresh Id.mk one, as another process
+   building it would mint. */
+let with_fresh_ids = (e: Exp.t): Exp.t =>
+  TermTags.exp(
+    ~types=Core.Fn.id,
+    (tag: IdTagged.IdTag.t) =>
+      IdTagged.IdTag.with_ids(tag, List.map(tag.ids, ~f=_ => Id.mk())),
+    e,
+  );

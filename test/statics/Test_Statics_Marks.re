@@ -190,7 +190,7 @@ let type_case = rs => {
     Typ.map_term(
       ~f_typ=
         (go, t: Typ.t) =>
-          switch (t.term) {
+          switch (Typ.written_term(t)) {
           | Var(x) when String.equal(TyVar.written(x), "Target") => bad
           /* Only a variable is replaced. */
           | _ => go(t)
@@ -312,7 +312,11 @@ let token_case = {
     map(
       (e: Exp.t) =>
         switch (e.term) {
-        | TyAlias(_, { term: Sig(Open(members)), _ }, _) => members
+        | TyAlias(_, ty, _) =>
+          switch (Typ.written_term(ty)) {
+          | Sig(Open(members)) => members
+          | _ => []
+          }
         /* Only the alias that gen_item_exp_full makes holds a signature. */
         | _ => []
         },
@@ -327,11 +331,17 @@ let token_case = {
       Typ.fresh(Sig(Open(before @ [G.Sig.invalid("x"), ...after]))),
     );
   };
+  /* Among all forms a theorem comes up about once in 500 draws. */
+  let theorem =
+    Exp.fresh(
+      Theorem(Hyp.fresh(Var("x")), G.Exp.bool(true), G.Exp.int(0)),
+    );
   let+ (token, e) =
     oneof_weighted([
       (6, pair(token, items)),
       (3, pair(token, full)),
       (2, pair(token, signature)),
+      (1, pair(token, return(theorem))),
       /* A module item can be an expression, so use a token invalid there too. */
       (1, return(("^o^", G.Exp.module_([G.Mod.invalid("x")])))),
     ]);
@@ -342,18 +352,21 @@ let invalid = (any: Any.t) =>
   switch (any) {
   | Exp({ term: Invalid(token), _ }) => Some(("exp", token))
   | Pat({ term: Invalid(token), _ }) => Some(("pat", token))
-  | Typ({ term: Unknown(Hole(Invalid(token))), _ }) =>
-    Some(("typ", token))
+  | Typ(t) =>
+    switch (Typ.written_term(t)) {
+    | Unknown(Hole(Invalid(token))) => Some(("typ", token))
+    | _ => None
+    }
   | TPat({ term: Invalid(token), _ }) => Some(("tpat", token))
   | MPat({ term: Invalid(token), _ }) => Some(("mpat", token))
   | Mod({ term: Invalid(token), _ }) => Some(("mod", token))
   | Sig({ term: Invalid(token), _ }) => Some(("sig", token))
   | Label({ term: Invalid(token), _ }) => Some(("label", token))
+  | Hyp({ term: Invalid(token), _ }) => Some(("theorem name", token))
   /* MakeTerm reads rules as expressions. Derivations use DrvInfo. */
   | Drv(_)
   | Exp(_)
   | Pat(_)
-  | Typ(_)
   | TPat(_)
   | Hyp(_)
   | MPat(_)
@@ -368,12 +381,16 @@ let empty = (term: Any.t) =>
   switch (term) {
   | Exp({ term: EmptyHole, _ })
   | Pat({ term: EmptyHole, _ })
-  | Typ({ term: Unknown(Hole(EmptyHole)), _ })
   | TPat({ term: EmptyHole, _ })
   | MPat({ term: EmptyHole, _ })
   | Mod({ term: EmptyHole, _ })
   | Sig({ term: EmptyHole, _ })
   | Label({ term: EmptyHole, _ }) => true
+  | Typ(t) =>
+    switch (Typ.written_term(t)) {
+    | Unknown(Hole(EmptyHole)) => true
+    | _ => false
+    }
   /* Other terms still have content. */
   | _ => false
   };
@@ -431,6 +448,7 @@ let token_marks = {
         "mod",
         "sig",
         "label",
+        "theorem name",
       ],
     );
   QuickAndSlow.law(
@@ -529,7 +547,7 @@ let no_name_case = {
       p =>
         MenhirParser.Conversion.Pat.of_menhir_ast(p)
         |> Grammar.map_pat_annotation(_ => IdTagged.IdTag.fresh()),
-      MenhirParser.AST.gen_pat_sized(~minimal_idents=true, 6),
+      MenhirParser.AST.gen_pat_full(~size=5, ~fuel=2, ()),
     );
   let ap = map2((f, x) => G.Pat.ap(f, x), pat, pat);
   let names_none = (p: Pat.t) =>
@@ -568,7 +586,7 @@ let signature_name_marks = {
   let print = ((p, t)) =>
     QCheck_Util.show_core_exp(signature_let(G.Pat.asc(p, t)));
   QuickAndSlow.law(
-    ~quick=60,
+    ~quick=30,
     ~count=1500,
     "a_signature_name_error_ignores_the_type",
     QCheck.make(~print, no_name_case),
@@ -578,6 +596,150 @@ let signature_name_marks = {
       what_is_around_no_name_has_its_error(G.Pat.asc(p, t))
       || QCheck.Test.fail_report("what_is_around_no_name_has_its_error")
     )
+  );
+};
+
+/* Grow two types around a single disagreement. Keep the two names
+   for each binder together so a shared leaf can use either spelling. */
+let misfit_case = {
+  open QCheck.Gen;
+  let f = Printf.sprintf;
+  let rec shape = (scope, depth, rs) => {
+    let sub = shape(scope, depth - 1);
+    let (x, y) = oneof_list([("String", "String"), ...scope], rs);
+    let wrap = (kind, left, right) => {
+      let (a, b, _) = sub(rs);
+      (left(a), right(b), kind);
+    };
+    let both = (kind, put) => wrap(kind, put, put);
+    let bind = (kind, put) => {
+      let x = f("a%d", depth);
+      let y = int_bound(3, rs) > 0 ? f("b%d", depth) : x;
+      let (a, b, _) = shape([(x, y), ...scope], depth - 1, rs);
+      (put(x, a), put(y, b), kind);
+    };
+    if (depth == 0) {
+      /* Exercise renaming even when the only binder is outside several
+         layers of the disagreement. */
+      let expected =
+        switch (scope) {
+        | [] => "Int"
+        | [_, ..._] => fst(oneof_list(scope, rs))
+        };
+      (expected, "Bool", "leaf");
+    } else {
+      switch (int_bound(8, rs)) {
+      | 0 => both("list", f("[%s]"))
+      | 1 =>
+        let arrow =
+          bool(rs)
+            ? ((x, a) => f("(%s -> %s)", x, a))
+            : ((x, a) => f("(%s -> %s)", a, x));
+        wrap("arrow", arrow(x), arrow(y));
+      | 2 => wrap("tuple", f("(a=%s, b=%s)", x), f("(a=%s, b=%s)", y))
+      | 3 =>
+        wrap(
+          "sum",
+          a => f("(+ A(%s) + B(%s))", a, x),
+          f("(+ B(%s) + A(%s))", y),
+        )
+      | 4 => bind("poly", (v, a) => f("(poly %s -> (%s, %s))", v, v, a))
+      | 5 =>
+        bind("rec", (v, a) => f("(rec %s -> (+ N + C(%s, %s)))", v, a, v))
+      | 6 =>
+        let (left, right) =
+          oneof_list(
+            [
+              ("Ign(Int, %s)", "Ign(String, %s)"),
+              ("Ign((Int, Int), %s)", "Ign((x=Int, Int), %s)"),
+              ("First(%s, Int)", "First(%s, String)"),
+              ("Curried(Int)(%s)", "Curried(String)(%s)"),
+            ],
+            rs,
+          );
+        let put = (s, t) =>
+          String.substr_replace_all(s, ~pattern="%s", ~with_=t);
+        wrap("phantom", put(left), put(right));
+      | 7 => both("application", f("Box(%s)"))
+      /* The final choice puts parentheses around the disagreement. */
+      | _ => both("parens", f("(%s)"))
+      };
+    };
+  };
+  rs => {
+    let (ana, ann, kind) = shape([], int_range(1, 3, rs), rs);
+    let pattern = bool(rs);
+    let source =
+      "type Box(t) = (v=t) in type Ign(a, b) = b in type First(a, b) = a in type Curried(a) = abs b -> b in "
+      ++ (
+        pattern
+          ? f("let (p : %s) : %s = ? in p", ann, ana)
+          : f("let p : %s = (? : %s) in p", ana, ann)
+      );
+    (source, kind, pattern);
+  };
+};
+
+/* Only the changed Bool leaf has an error, and its expected type is
+   inconsistent with Bool and uses names in scope at that leaf. */
+let misfit_marks_the_changed_leaf = src => {
+  let bool_leaf = ty =>
+    switch (Typ.written_term(ty)) {
+    | Atom(Bool) => true
+    | _ => false
+    };
+  let info =
+    statics_unchecked(Test_Statics_ParameterizedTypes.parse_menhir_exp(src));
+  switch (marked(info)) {
+  | [
+      InfoTyp({
+        user_term,
+        ctx,
+        marks: [ExpectationMismatch({ ana, syn, _ })],
+        _,
+      }),
+    ] =>
+    bool_leaf(user_term)
+    && bool_leaf(syn)
+    && !Typ.is_consistent(ctx, ana, syn)
+    && List.for_all(Typ.free_vars(ana), ~f=v =>
+         Option.is_some(Ctx.lookup_tvar(ctx, v))
+       )
+  /* Missing, extra and misplaced marks all violate the same law. */
+  | _ =>
+    QCheck.Test.fail_reportf(
+      "expected one mismatch at Bool, got %s",
+      String.concat(~sep=", ", messages(info)),
+    )
+  };
+};
+
+let misfit_ascription_marks = {
+  let (aims, count) =
+    coverage([
+      "list",
+      "arrow",
+      "tuple",
+      "sum",
+      "poly",
+      "rec",
+      "phantom",
+      "application",
+      "parens",
+      "expression",
+      "pattern",
+    ]);
+  QuickAndSlow.law(
+    ~quick=16,
+    ~count=1000,
+    ~aims,
+    "only the changed leaf of an annotation has a mismatch",
+    QCheck.make(~print=((src, _, _)) => src, misfit_case),
+    ((src, kind, pattern)) => {
+      count(kind);
+      count(pattern ? "pattern" : "expression");
+      misfit_marks_the_changed_leaf(src);
+    },
   );
 };
 
@@ -609,7 +771,52 @@ let theorem_name_marks = {
   );
 };
 
+/* What is no path in a call leaves the errors of the rest of the call, and has
+   its own beside those of its parts. */
+let broken_calls = {
+  let not_bound = x => Mark.Free(x);
+  let want_path = Mark.TypWantPath;
+  let bad_token = x => Mark.BadToken(x);
+  Alcotest.test_case(
+    "An argument that is no path hides no other error of its call", `Quick, () =>
+    List.iter(
+      ~f=
+        ((text, expected)) => {
+          let marks = marks_of_type(parse_typ(text));
+          Alcotest.(check(list(string)))(
+            text,
+            List.map(expected, ~f=Mark.show)
+            |> List.sort(~compare=String.compare),
+            Id.Map.data(marks)
+            |> List.concat
+            |> List.map(~f=Mark.show)
+            |> List.sort(~compare=String.compare),
+          );
+        },
+      [
+        ("_(_).T", [bad_token("_"), want_path]),
+        ("Nope(Int).T", [not_bound("Nope"), want_path]),
+        ("Nope(M)(Int).T", [not_bound("Nope"), not_bound("M"), want_path]),
+        ("Nope(Int)(M).T", [not_bound("Nope"), want_path, not_bound("M")]),
+        (
+          "Nope([^o^]).T",
+          [not_bound("Nope"), bad_token("^o^"), want_path],
+        ),
+        ("?(Int -> ^o^).T", [bad_token("^o^"), want_path]),
+        /* Such an argument is alone in what is wrong. */
+        ("?(Int).T", [want_path]),
+        ("?(?).T", []),
+      ],
+    )
+  );
+};
+
 let tests = (
   "Statics.Marks",
-  type_marks @ token_marks @ signature_name_marks @ theorem_name_marks,
+  [broken_calls]
+  @ type_marks
+  @ token_marks
+  @ signature_name_marks
+  @ theorem_name_marks
+  @ misfit_ascription_marks,
 );

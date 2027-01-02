@@ -28,7 +28,7 @@ let gradebook : [GradebookEntry] = (
   ]
 ) in
 
-# (benchmark) join #
+# (benchmark) join 
 let requires = [] in
 let ensures = [
   (enforced=("static"), "schema(r1) == schema(t1)"),

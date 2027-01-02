@@ -23,9 +23,17 @@ type t = {
   multis: multi_state,
   sample_focus: Language.Sample.Focus.t,
   autoprobe_target: list(Util.Id.t),
+  /* A program's result and the exact sample being stepped are local to a cell. */
+  [@default None]
+  tail_target: option(Util.Id.t),
+  [@default None]
+  stepping: option(Language.Sample.span_ref),
   pending_probe_cursor: option(list(Util.Id.t)),
 };
 let init: t;
+let entry_at: (Id.t, t) => option(entry);
+/* Entries used to size and draw the probes. */
+let entries: t => Map.t;
 let kind_at: (Id.t, t) => option(ProjectorCore.Kind.t);
 let chooses_focus: (Id.t, t) => bool;
 let focus_probe_ids: t => list(Id.t);

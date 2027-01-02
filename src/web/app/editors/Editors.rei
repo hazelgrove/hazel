@@ -11,9 +11,23 @@ module Model: {
     | Tutorial(TutorialsMode.Model.t);
   let mode_of: t => mode;
   let mode_string: t => string;
+  let code_slide: t => option(ScratchMode.Scratchpad.code);
+  let open_editors:
+    t =>
+    option((Util.Id.t, CodeEditable.Model.t, list(CodeEditable.Model.t)));
   let tracks_visible_rows: (~settings: Settings.t, t) => bool;
+  let active_cell: t => option(Util.Id.t);
   let editor_key: t => string;
   let extra_main_classes: t => list(string);
+  /* For cache maintenance only. The store treats each mapped slide as the
+     same version, so these functions must preserve all saved edits. */
+  let map_editors:
+    (
+      ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t=?,
+      ~cell: CellEditor.Model.t => CellEditor.Model.t=?,
+      t
+    ) =>
+    t;
 };
 module StoreMode: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -63,6 +77,7 @@ module Update: {
     (
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t,
+      ~tail_probe: bool=?,
       ~is_edited: bool,
       ~schedule_action: t => unit,
       Model.t
@@ -77,6 +92,7 @@ module Selection: {
     | Tutorial(TutorialMode.Selection.t)
     | Configuration(ConfigurationMode.Selection.t)
     | Assistant;
+  let fits: (~switched: bool=?, t, Model.t) => bool;
   /** `selection`, moved to an existing cell if an edit removed its own. */
   let clamp: (~selection: t, Model.t) => t;
   let get_cursor_info:

@@ -18,7 +18,6 @@ let get_and: (string => unit) => unit;
 let sync_count: unit => unit;
 let import: string => unit;
 let update: (Page.Update.t, Updated.t('a)) => unit;
-let to_actions: unit => list(Page.Update.t);
 let flatten_imports:
   (
     ~of_data: string => list((float, Page.Update.t)),

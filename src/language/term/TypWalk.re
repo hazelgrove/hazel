@@ -15,7 +15,7 @@ let map_parts = (~made=?, f: t => t, ty: t): t => {
     };
     ty';
   };
-  let (term, rewrap) = IdTagged.unwrap(ty);
+  let (term, rewrap) = Typ.unwrap_written(ty);
   let term: Typ.term =
     switch (term) {
     | Unknown(Hole(MultiHole([Typ(ty)]))) =>
@@ -112,7 +112,7 @@ let member_depth = {
       ty,
       () => {
         let body =
-          switch (ty.term) {
+          switch (Typ.written_term(ty)) {
           | TypeMember({ up, _ }) => up + 1
           | Sig(Closed(_)) =>
             let n = deepest(-1, parts(ty));
@@ -150,7 +150,7 @@ let holds_this = {
   let table = ObjectTable.create();
   let rec go = (ty: t) =>
     ObjectTable.find_or_add(table, ty, () =>
-      switch (ty.term) {
+      switch (Typ.written_term(ty)) {
       | Path(This) => true
       /* In its entry it is another thing. */
       | Path(Hidden(_)) => false
@@ -164,7 +164,7 @@ let holds_this = {
    the head of a type application (`f` in `f(Int)`) it names a type
    function, and before a dot (`m` in `m.t`) a module, not a type. */
 let rec is_name = (ty: t): bool =>
-  switch (ty.term) {
+  switch (Typ.written_term(ty)) {
   | Var(_) => true
   | Parens(t)
   | Projector(_, t) => is_name(t)
@@ -193,7 +193,7 @@ let rec is_name = (ty: t): bool =>
    path even when there are no expressions in the type. */
 let has_module_path =
   somewhere((ty: t) =>
-    switch (ty.term) {
+    switch (Typ.written_term(ty)) {
     | Path(Select(_, _, _)) => true
     | _ => false
     }
@@ -203,19 +203,19 @@ let has_module_path =
    through value positions. A type argument or the signature of a
    view is a type in the enclosing context. Before resolution the
    parser still writes each value application as TypParamAp. */
-let map_value_path = (~written=false, ~in_type=Fn.id, f, path) => {
+let walk_value_path = (~other, ~written=false, ~in_type=Fn.id, f, path) => {
   /* A repeated argument can be a shared path,
      for example after let b = f(a)(a). */
   let shared = lazy(ObjectTable.create());
   let rec go = (p: t) =>
-    switch (p.term) {
+    switch (Typ.written_term(p)) {
     | Prod(_)
     | Path(Call(_)) =>
       ObjectTable.find_or_add(Lazy.force(shared), p, () => f(below, p))
     | _ => f(below, p)
     }
   and below = (p: t) => {
-    let (term, wrap) = IdTagged.unwrap(p);
+    let (term, wrap) = Typ.unwrap_written(p);
     let apply = (m, t, make) => {
       let q = go(m);
       let u = in_type(t);
@@ -234,11 +234,13 @@ let map_value_path = (~written=false, ~in_type=Fn.id, f, path) => {
     | Prod(_)
     | TypTuple(_)
     | TypParamAp(_) => map_parts(go, p)
-    | _ => p
+    /* No path children. The caller decides how to read a leaf. */
+    | _ => other(p)
     };
   };
   go(path);
 };
+let map_value_path = walk_value_path(~other=Fn.id);
 let map_path_types = (f, p) =>
   map_value_path(~written=true, ~in_type=f, (go, t) => go(t), p);
 
@@ -248,10 +250,11 @@ let map_path_types = (f, p) =>
 let as_expression =
     (
       ~dot=Fn.id,
-      ~view=_ => true,
+      ~view=Fn.id,
+      ~other=Result.fail,
       ~root=TyVar.written,
       ~in_type=Fn.id,
-      ~annotation=(p: t) => p.annotation,
+      ~annotation=(p: t) => Grammar.written(p).annotation,
       path,
     ) => {
   let rec go = (p: t): result(TermBase.Exp.t, t) => {
@@ -260,11 +263,13 @@ let as_expression =
       term,
     };
     let map = (t, f) => Result.map(go(t), ~f=x => wrap(f(x)));
-    switch (p.term) {
+    switch (Typ.written_term(p)) {
     | Var(x) => Ok(wrap(Var(root(x))))
     | Path(Hidden({ name, _ })) => Ok(wrap(Var(root(name))))
     | Path(Literal(a)) => Ok(wrap(Atom(a)))
-    | Path(Narrow(m, t)) when view(t) => map(m, e => Asc(e, in_type(t)))
+    | Path(Narrow(m, t)) =>
+      let at = view(p);
+      Result.map(go(m), ~f=e => wrap(~at, Asc(e, in_type(t))));
     | Parens(p) => map(p, e => Parens(e))
     | Projector(d, p) => map(p, e => Projector(d, e))
     | Path(Select(m, ModuleStep, l)) =>
@@ -279,7 +284,11 @@ let as_expression =
     | Path(Instantiate(f, t)) => map(f, f => TypAp(f, in_type(t)))
     /* `F(?).T`: a hole can be a thing, too. */
     | Unknown(Hole(EmptyHole)) => Ok(wrap(EmptyHole))
-    | _ => Error(p)
+    /* An invalid token still has a place in the expression. Preserve
+       its id so statics marks it and checks the rest of the path. */
+    | Unknown(Hole(Invalid(token))) => Ok(wrap(Invalid(token)))
+    /* Every other type is no path: only these forms are read as one. */
+    | _ => other(p)
     };
   };
   go(path);
@@ -292,7 +301,7 @@ let find_root = (~f, path) => {
   ignore(
     map_value_path(
       (go, p) =>
-        switch (found^, p.term) {
+        switch (found^, Typ.written_term(p)) {
         | (Some(_), _) => p
         | (None, Var(x)) =>
           if (f(x)) {
@@ -324,7 +333,7 @@ let path_types = p => {
 /* Those of its [parts] whose names are types: not the head of `f(Int)` nor that
    of `m.t`, nor what an unknown type was made of. */
 let types_in = (ty: t): list(t) =>
-  switch (ty.term) {
+  switch (Typ.written_term(ty)) {
   | TypParamAp(f, arg) when is_name(f) => [arg]
   | Path(Select(m, _, _)) => path_types(m)
   | ProdProjection(m, _) when is_name(m) => []
@@ -363,6 +372,7 @@ let free_vars_by =
       ~in_names=false,
       ~in_arguments=false,
       ~types_only=false,
+      ~dependencies=false,
       (),
     )
     : (t => list('x), Known.t => list('x)) => {
@@ -370,54 +380,104 @@ let free_vars_by =
   let table = ObjectTable.create();
   let named = ObjectTable.create();
   let in_known = ObjectTable.create();
-  let without = (names, xs) =>
-    List.filter(xs, ~f=x => !List.mem(names, var_of(x), ~equal=TyVar.equal));
+  /* Before name resolution M and the root of M.T can have the same
+     spelling. Keep the namespace until all binders have been removed. */
+  let without = (~root=false, names, xs) =>
+    List.filter(xs, ~f=((value, x)) =>
+      !Bool.equal(root, value)
+      || !List.mem(names, var_of(x), ~equal=TyVar.equal)
+    );
   let union = (xs, ys) =>
-    List.is_empty(ys) ? xs : xs @ without(List.map(xs, ~f=var_of), ys);
-  let rec of_parts = (ty: t): list('x) =>
-    of_types(types_only ? types_in(ty) : parts(ty))
-  and of_types = (tys: list(t)): list('x) =>
-    switch (
-      List.map(tys, ~f=free) |> List.filter(~f=xs => !List.is_empty(xs))
-    ) {
+    List.is_empty(ys)
+      ? xs
+      : xs
+        @ List.filter(ys, ~f=((value, y)) =>
+            !
+              List.exists(xs, ~f=((root, x)) =>
+                Bool.equal(root, value)
+                && TyVar.equal(var_of(x), var_of(y))
+              )
+          );
+  let rec of_parts = (ty: t): list((bool, 'x)) =>
+    switch (Typ.written_term(ty)) {
+    /* The root in M.T denotes a value. The arguments of a family
+       and the declarations of a nested signature can depend on types. */
+    | Path(Select(m, _, _)) when dependencies => of_types(path_types(m))
+    | Path(Select(m, _, _)) when !types_only =>
+      ObjectTable.find_or_add(table, ty, () => of_path(m))
+    /* All other nodes delegate to the shared traversal, which determines their children. */
+    | _ => of_types(types_only ? types_in(ty) : parts(ty))
+    }
+  and of_path = m => {
+    let uses = ref([]);
+    let add = ty => {
+      uses := [free(ty), ...uses^];
+      ty;
+    };
+    let leaf = (p: t) => {
+      let xs =
+        switch (Typ.written_term(p)) {
+        | Var(x) => [(true, found(p, x))]
+        /* Only variables denote roots. Any embedded type keeps its own binders. */
+        | _ => free_in_term(p)
+        };
+      uses := [xs, ...uses^];
+      p;
+    };
+    ignore(
+      walk_value_path(
+        ~written=true,
+        ~in_type=add,
+        ~other=leaf,
+        (go, p) => {
+          let p = go(p);
+          if (in_names || in_arguments) {
+            List.iter(inputs(p), ~f=ty => ignore(add(ty)));
+          };
+          p;
+        },
+        m,
+      ),
+    );
+    together(List.rev(uses^));
+  }
+  and of_types = tys => together(List.map(tys, ~f=free))
+  and together = lists =>
+    switch (lists |> List.filter(~f=xs => !List.is_empty(xs))) {
     | [] => []
     | [xs] => xs
     | several =>
-      let seen = Hash_set.create((module TyVar));
+      let types = Hash_set.create((module TyVar));
+      let roots = lazy(Hash_set.create((module TyVar)));
       List.concat_map(
         several,
         ~f=
-          List.filter(~f=x => {
+          List.filter(~f=((root, x)) => {
+            let seen = root ? Lazy.force(roots) : types;
             let is_new = !Hash_set.mem(seen, var_of(x));
             Hash_set.add(seen, var_of(x));
             is_new;
           }),
       );
     }
-  and free = (ty: t): list('x) =>
+  and inputs = ty =>
+    in_names
+      ? in_names_of(ty)
+      : List.concat_map(IdTagged.called(ty), ~f=({ args, _ }) => args)
+  and free = (ty: t): list((bool, 'x)) =>
     switch (IdTagged.names(ty)) {
     | Names([_, ..._])
     | Disagree(_) when in_names || in_arguments =>
-      ObjectTable.find_or_add(
-        named,
-        ty,
-        () => {
-          let inputs =
-            in_names
-              ? in_names_of(ty)
-              : List.concat_map(IdTagged.called(ty), ~f=({ args, _ }) =>
-                  args
-                );
-          List.fold(inputs, ~init=free_in_term(ty), ~f=(xs, arg) =>
-            union(xs, free(arg))
-          );
-        },
-      )
+      ObjectTable.find_or_add(named, ty, () => {
+        List.fold(inputs(ty), ~init=free_in_term(ty), ~f=(xs, arg) =>
+          union(xs, free(arg))
+        )
+      })
     | _ => free_in_term(ty)
     }
-  and free_in_term = (ty: t): list('x) =>
-    switch (ty.term) {
-    | Var(x) => [found(ty, x)]
+  and free_in_term = (ty: t): list((bool, 'x)) =>
+    switch (Typ.written_term(ty)) {
+    | Var(x) => [(false, found(ty, x))]
     | Rec(tp, _)
     | Poly(tp, _)
     | TypAbs(tp, _) =>
@@ -455,7 +515,7 @@ let free_vars_by =
     | TypeMember(_) => of_parts(ty)
     }
   /* What is known of a module is in what is known of each that holds it. */
-  and of_known = ({ at, parts }: Known.t): list('x) => {
+  and of_known = ({ at, parts }: Known.t): list((bool, 'x)) => {
     let of_parts = ks =>
       ObjectTable.find_or_add(in_known, parts, () =>
         List.fold(Lazy.force(ks), ~init=[], ~f=(xs, k) =>
@@ -473,28 +533,40 @@ let free_vars_by =
       },
     );
   }
-  /* Items as written scope sequentially, and a type's name is in scope in its
-     own definition too. */
-  and of_items = (items: list(Sig.t)): list('x) =>
+  and of_items = (items: list(Sig.t)): list((bool, 'x)) => {
+    let declarations = Sig.declarations(items);
+    let types =
+      List.concat_map(declarations, ~f=((item, declares)) =>
+        switch (declares) {
+        | Some((label, name)) when Sig.declares_type(item) => [
+            TyVar.of_written(label),
+            name,
+          ]
+        | Some(_)
+        | None => []
+        }
+      );
     List.fold_right(
-      Sig.declarations(items),
+      declarations,
       ~init=[],
       ~f=((item, declares), after) => {
         let names =
           switch (declares) {
+          | Some(_) when dependencies && !Sig.declares_type(item) => []
           | Some((written, bound)) => [TyVar.of_written(written), bound]
           | None => []
           };
         let in_type =
           switch (item.term) {
-          | SigType(tp, _) =>
+          | SigType(tp, def) =>
             let params =
               switch (TPat.alias_head(tp)) {
               | Some((_, _, params)) =>
                 List.concat_map(params, ~f=TPat.tyvars_of)
               | None => []
               };
-            names @ params;
+            Option.exists(def, ~f=TPat.in_previous_scope(tp))
+              ? params : types @ params;
           | SigLet(_)
           | SigModule(_)
           | SigHole(_)
@@ -503,10 +575,22 @@ let free_vars_by =
           | MultiHole(_) => []
           };
         let own = of_types(Option.to_list(Sig.typ_of_item(item)));
-        union(without(in_type, own), without(names, after));
+        union(
+          without(in_type, own),
+          without(~root=!Sig.declares_type(item), names, after),
+        );
       },
     );
-  (free, of_known);
+  };
+  let names = uses => {
+    let xs = List.map(uses, ~f=snd);
+    List.exists(uses, ~f=fst)
+      ? List.stable_dedup(xs, ~compare=(x, y) =>
+          TyVar.compare(var_of(x), var_of(y))
+        )
+      : xs;
+  };
+  (ty => names(free(ty)), k => names(of_known(k)));
 };
 let (first_uses, _) =
   free_vars_by(
@@ -517,6 +601,7 @@ let (first_uses, _) =
   );
 let names_by = free_vars_by(~found=(_, x) => x, ~var_of=Fn.id);
 let (free_vars_in_all, _) = names_by();
+let (type_dependencies, _) = names_by(~dependencies=true, ());
 let (free_vars_in_types, _) = names_by(~types_only=true, ());
 let unbound = (~bound: list(TyVar.t), free: list(TyVar.t)): list(TyVar.t) =>
   List.is_empty(bound)
@@ -528,10 +613,12 @@ let free_vars = (~bound=[], ~types_only=false, ty: t): list(TyVar.t) =>
     types_only ? free_vars_in_types(ty) : free_vars_in_all(ty),
   );
 let free_vars_of_ended = (entry): list(TyVar.t) =>
-  free_vars_in_all({
-    term: Path(Hidden(entry)),
-    annotation: IdTagged.IdTag.temp(),
-  });
+  free_vars_in_all(
+    Grammar.typ({
+      term: Path(Hidden(entry)),
+      annotation: IdTagged.IdTag.temp(),
+    }),
+  );
 let (substitution_vars, _) = names_by(~in_arguments=true, ());
 let (mentioned_vars_in_all, mentioned_vars_in_known) =
   names_by(~in_names=true, ());
@@ -548,7 +635,7 @@ let hidden_in: t => list(hidden) = {
   /* VALID for good: they are written in the type. */
   let table = ObjectTable.create();
   let rec go = (ty: t) =>
-    switch (ty.term) {
+    switch (Typ.written_term(ty)) {
     | Path(Hidden(it)) => [it]
     | Atom(_)
     | Var(_)
@@ -643,7 +730,7 @@ let rec table_for =
 /* What has ended is kept from the first step on: it holds all that is known of it,
    and has to stay one object in each type that it is in. */
 let is_ended = (ty: t) =>
-  switch (ty.term) {
+  switch (Typ.written_term(ty)) {
   | Path(Hidden(_)) => true
   /* The rest holds no more than what is written there. */
   | _ => false
@@ -677,7 +764,7 @@ let map_roots = (f: t => t) => {
   let visits = visits();
   let rec go = (path: t) =>
     visit(visits, path, () =>
-      switch (path.term) {
+      switch (Typ.written_term(path)) {
       | Var(_)
       | Path(This | Hidden(_)) => f(path)
       | _ => map_parts(go, path)
@@ -685,7 +772,7 @@ let map_roots = (f: t => t) => {
     );
   go;
 };
-let each = (f: t => unit, ty: t): unit => {
+let each = (~before_entry=?, f: t => unit, ty: t): unit => {
   let visits = visits();
   let rec go = ty =>
     visit(
@@ -693,7 +780,18 @@ let each = (f: t => unit, ty: t): unit => {
       ty,
       () => {
         f(ty);
-        List.iter(parts(ty), ~f=go);
+        switch (Grammar.written(ty).term, before_entry) {
+        | (Prod(entries), Some(before)) =>
+          List.iter(
+            entries,
+            ~f=entry => {
+              before(entry);
+              go(TupleEntry.value(entry));
+            },
+          )
+        /* Only a product interleaves labels with its children. */
+        | _ => List.iter(parts(ty), ~f=go)
+        };
       },
     );
   go(ty);

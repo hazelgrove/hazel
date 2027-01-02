@@ -1,15 +1,13 @@
 open Virtual_dom.Vdom;
 open Language;
 
-/* rendered on every page render, hovered or not: the deduction view
-   parses two editors and runs statics, so it is memoized on the rule
-   and the globals it reads */
+/* While the palette is open, reuse the deduction across page redraws.
+   Building it creates editors for the deduction and runs statics. */
 let memo:
   ref(option((Rule.t, FontMetrics.t, Settings.Model.t, bool, Node.t))) =
   ref(None);
 
-let view = (~globals: Globals.t) => {
-  let rule = DerivationExerciseMode.NinjaKeys.current_hover_rule^;
+let preview = (~globals: Globals.t, rule) => {
   switch (memo^) {
   | Some((r, fm, st, meta_down, node))
       when
@@ -20,7 +18,15 @@ let view = (~globals: Globals.t) => {
   | _ =>
     let node =
       Node.div(
-        ~attrs=[Attr.class_("hover-rule-spec")],
+        ~key=Rule.show(rule),
+        ~attrs=[
+          Attr.class_("hover-rule-spec"),
+          /* The page selection guard suppresses clicks after a drag. */
+          Attr.on_click_js_of_ocaml(_ => {
+            DerivationExerciseMode.NinjaKeys.focus_search();
+            Effect.Ignore;
+          }),
+        ],
         DrvExplainThis.deduction_view(
           ~spec=RuleSpec.of_spec(rule),
           ~rule=Some(RuleImage.to_image(rule)),
@@ -39,3 +45,9 @@ let view = (~globals: Globals.t) => {
     node;
   };
 };
+
+let view = (~globals: Globals.t) =>
+  switch (DerivationExerciseMode.NinjaKeys.active_rule()) {
+  | Some(rule) => preview(~globals, rule)
+  | None => Node.none
+  };

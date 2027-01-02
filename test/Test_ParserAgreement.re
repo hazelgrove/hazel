@@ -98,7 +98,7 @@ let parses_the_program = (~term, ~editor) =>
 
 /* The editor's reader keeps every character of the text, a tab as a space and
    each kind of line end as `\n`, and adds only holes. */
-let editor_keeps_the_text = (~text, ~editor) => {
+let keeps_characters = (text, printed) => {
   let is_hole = c =>
     Token.is_implicit_hole_marker(c) || Token.is_concave_hole_marker(c);
   let rec keeps = (written, printed) =>
@@ -115,9 +115,12 @@ let editor_keeps_the_text = (~text, ~editor) => {
     };
   keeps(
     Token.to_list(Util.StringUtil.unix_linebreaks(text)),
-    Token.to_list(MarkerParse.to_text(editor)),
+    Token.to_list(printed),
   );
 };
+
+let editor_keeps_the_text = (~text, ~editor) =>
+  keeps_characters(text, MarkerParse.to_text(editor));
 
 /* THE EXCEPTIONS, each to one property, and only at the places it names. */
 
@@ -185,16 +188,14 @@ let folded_entry_or_label = (text: string): bool => {
 /* `editor_keeps_the_text`, where the last quote is not closed, as in `"a\"b"`:
    the editor closes a quote as it is typed. */
 let quote_left_open = (text: string): bool =>
-  List.fold(Token.to_list(text), ~init=None, ~f=(quote, c) =>
-    switch (quote) {
-    | Some(q) => String.equal(q, c) ? None : quote
-    | None => Token.is_string_or_comment_delim(c) ? Some(c) : None
-    }
-  )
-  |> Option.is_some;
+  Language.QuotedText.split(text)
+  |> List.exists(~f=part =>
+       Token.is_quote_delim(String.prefix(part, 1))
+       && !Token.is_quoted(part)
+     );
 
 /* `parses_the_program` and `editor_keeps_the_text`, at a `^^probe(...)` around
-   an infix operator that no parentheses hold together. KNOWN FAILURE, on dev too:
+   an infix operator that no parentheses hold together. KNOWN FAILURE (#3831):
    `^^probe(x + 1) * 2` loads as `x + 1 * 2`, with the probe on all of it, as
    both readers take a saved probe for a mark on what is written, and not for
    parentheses. The editor writes
@@ -223,7 +224,7 @@ let probe_around_an_operator = (text: string): bool => {
 };
 
 /* `editor_keeps_the_text`, at a `^^probe(...)` between a `poly`, `rec` or `abs`
-   and its `->`. KNOWN FAILURE, on dev too: in `poly ^^probe(t) -> t`, where an
+   and its `->`. KNOWN FAILURE (#3831): in `poly ^^probe(t) -> t`, where an
    expression has to stand, the probe comes back around all of it. In a type it
    stays. To repair it, the editor would have to mold a type's binder before its
    `->` is there. */
@@ -241,7 +242,52 @@ let probed_type_binder = (text: string): bool => {
   go(false, tokens_of(text));
 };
 
-let exceptions = [
+/* In x^^probe(t), t can start "then" and takes the fallback infix mold.
+   The pin stays on t but prints around the whole expression. Count this
+   only when printing the same pin on that tile restores every character. */
+let probed_delimiter_prefix = (text, editor) => {
+  let moved = ref(false);
+  let at_prefix = (pins: Refractors.RefractorList.t, seg) =>
+    switch (pins) {
+    | [(id, entry)] =>
+      switch (List.split_while(seg, ~f=p => !Util.Id.equal(Piece.id(p), id))) {
+      | (before, [p, ...after]) when Piece.is_infix_delimiter_op_prefix(p) =>
+        moved := true;
+        let marked =
+          Triggers.refractor_to_invoke(~model=entry.model, entry.kind, [p]);
+        ([], before @ marked @ after);
+      | _ => (pins, seg)
+      }
+    | _ => (pins, seg)
+    };
+  let printed = MarkerParse.to_text(~refractor_seg_to_seg=at_prefix, editor);
+  moved^ && keeps_characters(text, printed);
+};
+
+/* Menhir erases an invocation as soon as it sees the parentheses.
+   The editor first asks the projector whether it can take that term.
+   A refusal (even a space at the edge of the argument suffices) leaves
+   the invocation itself in the program. In that case the fast
+   loader must give up. The grammar cannot predict the refusal. */
+let rec unexpanded = seg =>
+  Segment.exists_deep(
+    seg,
+    ~f=
+      fun
+      | Projector(p) => unexpanded(Piece.unparenthesize(p.syntax))
+      | Tile(_) as p =>
+        Option.is_some(
+          Option.bind(Piece.token_of(p), ~f=Token.of_projector_invoke),
+        )
+      | Grout(_)
+      | Secondary(_) => false,
+  );
+
+let exceptions = (~editor, ~fast) => [
+  (
+    "parses_the_program",
+    _ => Result.is_error(fast) && unexpanded(segment(editor)),
+  ),
   ("parses_the_program", hole_after_a_type_or_in_braces),
   ("parses_the_program", folded_entry_or_label),
   ("parses_the_program", probe_around_an_operator),
@@ -302,9 +348,11 @@ let outcome = (text: string): outcome => {
          holds ? None : Some(property)
        )
     |> List.partition_tf(~f=property =>
-         List.exists(exceptions, ~f=((excused, applies)) =>
+         List.exists(exceptions(~editor, ~fast), ~f=((excused, applies)) =>
            String.equal(excused, property) && applies(text)
          )
+         || String.equal(property, "editor_keeps_the_text")
+         && probed_delimiter_prefix(text, editor)
        );
   {
     speed:
@@ -342,6 +390,56 @@ let gen_changed_term = (~fuel=?, ()): QCheck.Gen.t(list(string)) => {
   |> List.map(~f=(t: FastParse.tok) => t.text);
 };
 
+let integer_spelling = {
+  open QCheck.Gen;
+  let digits = string_size(~gen=char_range('0', '9'), int_range(1, 5));
+  let+ groups = list_size(int_range(2, 5), digits);
+  String.concat(~sep="_", groups);
+};
+
+/* The AST has already discarded the spelling. Draw the source directly,
+   with indications and triggers in either order. */
+let wrapped_projection = {
+  open QCheck.Gen;
+  let* number =
+    oneof([integer_spelling, oneof_list(["007", "0_", "1.00", "1e3"])]);
+  let* base = oneof_list(["x.", "x@<Int>."]);
+  let+ wrappers =
+    list_size(
+      int_range(1, 3),
+      oneof_list([
+        ("{{{", "}}}"),
+        ("^^probe(", ")"),
+        ("^^probe_table(", ")"),
+      ]),
+    );
+  base
+  ++ List.fold(wrappers, ~init=number, ~f=(text, (l, r)) => l ++ text ++ r);
+};
+
+/* A projection parsed through wrappers must agree with the editor even
+   when the weave gives up or repeated probes print as one. */
+let parses_wrapped_projection = text => {
+  let editor = editor_zipper(text) |> Option.value_exn;
+  Option.for_all(menhir_term(text), ~f=term =>
+    parses_the_program(~term, ~editor)
+  );
+};
+
+/* Every decimal integer must load fast with the spelling and value typed. */
+let loads_integer = text =>
+  switch (outcome(text)) {
+  | { speed: Loads, broken: [], excused: [] } => true
+  | { speed: GivesUp | NotLanded, _ } =>
+    QCheck.Test.fail_reportf("fast load rejected %s", text)
+  | { broken, excused, _ } =>
+    QCheck.Test.fail_reportf(
+      "%s: %s",
+      String.concat(~sep=", ", broken @ excused),
+      text,
+    )
+  };
+
 /* A chain of operands and operators of one sort, with no parentheses around
    any two, in one of the places that sort can stand. What binds tighter, and
    where a form ends, is all there is to such a text, and full terms, being
@@ -361,17 +459,20 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
       [first, ...List.map(rest, ~f=((op, e)) => op ++ " " ++ e)],
     );
   };
-  let typ_operands = "A | A | Int | a | ? | ^o^ | A ( Int ) | A ( a = Int ) | + A | + A ( Int ) | + Int | rec t -> t | poly t -> A | abs t , u -> t | poly ( t , u ) -> t ( Int ) | a ( Int , _ ) | ( A ) ( _ ) | A . A ( Int ) | [ Int ] | ( A ) | Void | _ | `a-b` | ( a = Int ) | ( _ = A , ? = B ) | A ( ? = Int ) | [ `a-b` = Int ]";
+  let typ_operands = "A | A | Int | 1 | a | ? | ^o^ | A ( Int ) | A ( a = Int ) | + A | + + A | + A ( Int ) | + Int | rec t -> t | poly t -> A | abs t , u -> t | poly ( t , u ) -> t ( Int ) | a ( Int , _ ) | ( A ) ( _ ) | A . A ( Int ) | [ Int ] | ( A ) | Void | _ | `a-b` | ( a = Int ) | ( _ = A , ? = B ) | A ( ? = Int ) | [ `a-b` = Int ]";
   let typ =
     chain(~operands=typ_operands, ~operators="-> | ... | . | + | + | ⧖");
   /* What parentheses hold: entries, labeled or not. */
   let typ_entries =
     chain(~operands=typ_operands, ~operators="= | = | , | , | -> | . | +");
+  let* number = integer_spelling;
   let pat = {
     let* t = typ;
     chain(
       ~operands=
-        "x | y | A | 1 | 007 | - 1 | - 1.5 | ( - 1 ) ( x ) | ? | _ | ^o^ | ^o^ | A ( x ) | ^o^ ( x ) | x ( ) | [ x ] | ( x ) | `a-b` | ( a = x ) | ( _ = x , ? = y ) | A ( ? = x ) | x : "
+        "x | y | A | 1 | 007 | "
+        ++ number
+        ++ " | 1e5 | 1.0e3 | - 1 | - 1.5 | ( - 1 ) ( x ) | ? | _ | ^o^ | ^o^ | A ( x ) | ^o^ ( x ) | x ( ) | [ x ] | ( x ) | `a-b` | ( a = x ) | ( _ = x , ? = y ) | A ( ? = x ) | x : "
         ++ t,
       ~operators=":: | :: | ⧖ | = | = | ,",
     );
@@ -381,7 +482,9 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
     /* Include a nonbreaking space inside a would-be dollar name. */
     chain(
       ~operands=
-        "x | y | $x | $A | $x y | A | 1 | 007 | 1.50 | ? | _ | ^o^ | ^o^ | - x | ! x | f ( x ) | ^o^ ( x ) | x @< A > | let x = 1 in x | type t = A in x | module M = 1 in x | theorem x = 1 in x | use A in x | eval x in x | fun x -> x | if x then y else x | ( x ) | [ x ] | `a-b` | ( a = x ) | ( _ = x , ? = y ) | f ( ? = x ) | f ( a = _ ) | t . a | x : A | x : "
+        "x | y | $x | $A | $x y | A | 1 | 007 | "
+        ++ number
+        ++ " | 1e5 | 1.0e3 | 1.50 | ? | _ | ^o^ | ^o^ | - x | ! x | f ( x ) | ^o^ ( x ) | x @< A > | let x = 1 in x | type t = A in x | module M = 1 in x | theorem x = 1 in x | use A in x | eval x in x | fun x -> x | if x then y else x | ( x ) | [ x ] | `a-b` | ( a = x ) | ( _ = x , ? = y ) | f ( ? = x ) | f ( a = _ ) | t . a | x : A | x : "
         ++ t,
       ~operators="+ | - | :: | @ | ... | . | ; | && | == | ⧖ | , | , | = | =",
     );
@@ -389,12 +492,16 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
   let path_arguments = {
     let* label = choice("a = | _ = | ");
     let* value = choice("1 | B . x");
-    let+ rest = choice(" | , 2 | , b = 2");
+    let+ rest = choice(" | , 2 | , b = 2 | , Int");
     label ++ " " ++ value ++ " " ++ rest;
   };
   let places = [
     (path_arguments, "x : A (", ")"),
     (path_arguments, "x : (", ")"),
+    (path_arguments, "x : [", "]"),
+    (path_arguments, "x @<", ">"),
+    (path_arguments, "type t = (", ") in 1"),
+    (path_arguments, "type t = [", "] in 1"),
     (typ, "type t =", "in 1"),
     (typ_entries, "type t = ^^fold(¿) ,", "in 1"),
     (typ_entries, "use", ", ^^fold(¿) in 1"),
@@ -481,6 +588,18 @@ let rec close_brackets = (tokens: list((string, string))) =>
   | [] => []
   };
 
+let secondary =
+  QCheck.Gen.oneof_list([
+    "\n",
+    "\r",
+    "\r\n",
+    "  ",
+    "\t",
+    "\n\t",
+    " #( c )# ",
+    "#(c)#",
+  ]);
+
 let arb_text = (~fuel=?, ()) => {
   open QCheck;
   open Gen;
@@ -492,28 +611,49 @@ let arb_text = (~fuel=?, ()) => {
         (1, gen_marked_chain),
       ]);
     let gap =
-      oneof_weighted([
-        (12, pure(" ")),
-        (1, pure("")),
-        (
-          1,
-          oneof_list([
-            "\n",
-            "\r",
-            "\r\n",
-            "  ",
-            "\t",
-            "\n\t",
-            " # c # ",
-            "#c#",
-          ]),
-        ),
-      ]);
+      oneof_weighted([(12, pure(" ")), (1, pure("")), (1, secondary)]);
     let+ gaps = list_size(pure(List.length(tokens)), gap);
     close_brackets(List.zip_exn(tokens, gaps));
   };
+  /* Give the five reader checks the same comment programs that
+     require a fast parse and an independently chosen term. */
+  let comments =
+    map(((text, _)) => [(text, "")], CommentExamples.programs);
+  let gen = oneof_weighted([(9, gen), (1, comments)]);
   make(~print=text_of, ~shrink=Shrink.list_spine, gen);
 };
+
+/* An alias or use means the same with or without tuple parentheses. */
+let same_tuple = (bare, grouped) =>
+  switch (menhir_term(bare), menhir_term(grouped)) {
+  | (Some(a), Some(b)) => Test_MenhirFuzz.equal_terms(a, b)
+  | (None, None)
+  | (None, Some(_))
+  | (Some(_), None) => false
+  };
+
+/* Removing tuple parentheses preserves fast loading and every reading
+   of the bare tuple agrees with the editor. */
+let loads_bare_tuple = (bare, grouped) => {
+  let { speed, broken, excused } = outcome(bare);
+  let fast = PersistentZipper.fast_load(~root=Exp, grouped);
+  Bool.equal(Poly.equal(speed, Loads), Result.is_ok(fast))
+  && List.is_empty(broken @ excused);
+};
+
+let bare_tuples =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=150,
+    "loads_bare_tuple",
+    QCheck.make(~print=fst, Test_MenhirFuzz.tuple_spellings),
+    ((bare, grouped)) =>
+    (same_tuple(bare, grouped) || QCheck.Test.fail_report("same_tuple"))
+    && (
+      loads_bare_tuple(bare, grouped)
+      || QCheck.Test.fail_report("loads_bare_tuple")
+    )
+  );
 
 /* All five properties, on random texts. Giving up on everything would satisfy
    the last four, so a share of the texts has to load. */
@@ -557,8 +697,48 @@ let random_texts = {
 let found = [
   ("Folded grout in a tuple type", ["type T = ^^fold(¿), Int in 1"]),
   (
+    "negative zero in a pattern",
+    ["fun -0_->1", "case 0 | -0_0 => 1 | _ => 2 end"],
+  ),
+  (
+    "a suffix or a gap can rule out a negative exponent",
+    ["1e-5a", "1e-5.0", "1e-x", "1e- 5", "x.1e-5"],
+  ),
+  (
+    "a gap separates a trigger from its parentheses or pads its argument",
+    [
+      "^^fold(y )",
+      "^^fold( y)",
+      "^^fold (y)",
+      "^^fold(y#(comment)#)",
+      "^^fold(#(comment)#y)",
+      "^^fold(y\n)",
+      "^^slider(1\t)",
+      "^^sliderf(1.0  )",
+      "^^check(true #(comment)# )",
+      "^^fold(f(y) )",
+      "^^fold(^^fold(y ))",
+      "fun ^^fold(x ) -> x",
+      "x : ^^fold(Int )",
+      "^^probe (y)",
+    ],
+  ),
+  (
     "literals outside a call cannot form a tuple type",
     ["x:(1,2)", "x:(a=1,B)", "x:[Int,2]", "x@<A,2>"],
+  ),
+  (
+    "the editor keeps an invocation the projector refuses",
+    ["^^fold( x)", "fun ^^fold(x ) -> ^©", "x:^^fold(#(c)#T)", "^^slider(x)"],
+  ),
+  (
+    "type binders as names in a case",
+    [
+      "case poly end",
+      "case let x = 1 in rec | abs => poly end",
+      "case abs@<Int> | _ => rec end",
+      "case x : poly a -> a | _ => abs end",
+    ],
   ),
   (
     "unfinished fact names",
@@ -592,6 +772,13 @@ let found = [
       "let y = 1+-1 in let x = ^^probe(1)in x",
       "let y = 1+-1 in let x = ^^probe()in x",
       "^^probe(x)y",
+      "^^probe(1).",
+      "^^probe(1)... ",
+      "^^probe(1).x",
+      "^^statics(23)...2",
+      "^^probe(a+1)...",
+      "^^probe(a*2).x",
+      "x^^probe(t)",
       "^^probe(1)^^probe(2)",
       "\"a\"\"b\"",
       "`a``b`",
@@ -605,7 +792,7 @@ let found = [
       "case !!true\n\t| true => 1\n\t| false => 2\nend",
       "x=-\"a\tb\"",
       "x=-\"\t\"",
-      "x=-1 #a\tb#",
+      "x=-1 #a\tb",
     ],
   ),
   (
@@ -634,10 +821,10 @@ let found = [
     [
       "{ type t = _⧖\n`a-b` + rec t-> t -> A }",
       "type t = { let x ⧖\r\nA (? =\rx ) } in 1 ",
-      "{ type t = A . A ( Int )⧖\r( _ = A ,  ? = B) + Void }#c#",
+      "{ type t = A . A ( Int )⧖\r( _ = A ,  ? = B) + Void }#c",
       "type s = { type t = + A ( Int )\n⧖ + ^^probe(Int) + A } in 1",
-      "{ let x = 0 ⧖ #comment#\nlet y = 1 }",
-      "type t = {type T = Int \n #comment# ⧖ let x : T} in 1",
+      "{ let x = 0 ⧖ #comment\nlet y = 1 }",
+      "type t = {type T = Int \n #(comment)# ⧖ let x : T} in 1",
     ],
   ),
   (
@@ -703,6 +890,9 @@ let found = [
       "type t = + A(Int).b in 1",
       "type t = A -> + B(Int) -> C in 1",
       "type t = [+ Void] in 1",
+      "type t = + + A in 1",
+      "type t = + + A + B in 1",
+      "type t = [+ #(c)# + + A(Int)] in 1",
     ],
   ),
   (
@@ -778,7 +968,10 @@ let found = [
       "1 : Int ⧖ { let x = 1 }",
     ],
   ),
-  ("brackets around a gap", ["[ ]", "{ }", "[ # c # ]", "{\n}", "[]", "{}"]),
+  (
+    "brackets around a gap",
+    ["[ ]", "{ }", "[ #( c )# ]", "{\n}", "[]", "{}"],
+  ),
   (
     "derivation keywords",
     [
@@ -817,6 +1010,12 @@ let found = [
   (
     "a number as a label, by its spelling",
     [
+      "(1_000 = 1)",
+      "x . 1_000",
+      "x.^^probe_table(0_)",
+      "x.{{{0_}}}",
+      "x.^^probe_table({{{0_}}})",
+      "x@<Int>.^^probe_table(007)",
       "(007 = 1)",
       "(1, 007 = 1)",
       "x . 007",
@@ -829,10 +1028,10 @@ let found = [
       "x @< Int> . 1",
       "(x). 1e3",
       "x@<Int>.007",
-      "x@<Int>. # c # 1.00",
+      "x@<Int>. #( c )# 1.00",
       "x@<M@<Int>.T>.1e2",
       "x.007",
-      "x . # c # 007",
+      "x . #( c )# 007",
       "x . (007)",
       "x . (1.)",
       "type t = (007 = Int) in 1",
@@ -849,6 +1048,20 @@ let found = [
 
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
+  ("a livelit name outside ASCII", ["^©"]),
+  (
+    "integers and floats keep their source spelling",
+    [
+      "1_000",
+      "007",
+      "0__01_",
+      "-0_",
+      "123_456_789_012_345_678_901_234_567_890",
+      "case -1_000 | -1_000 => 1e5 | _ => 1.0e3 end",
+      "fun -1e5 -> 1_000",
+    ],
+  ),
+  ("scientific notation", ["1e-5 + 2", "2.5E-10", "1.e-5", "1e5 + 2"]),
   (
     "a type definition owns its commas up to the next member",
     [
@@ -858,6 +1071,10 @@ let agree = [
       "type S = {type T = a=Int, b=Bool -> Int; type U} in 1",
       "{let x = 1 : Int, true}",
     ],
+  ),
+  (
+    "only gaps at the edges of a projector argument prevent expansion",
+    ["^^fold(y)", "^^slider(1)", "^^fold((y ))", "^^fold(x #(c)# + y)"],
   ),
   (
     "a call in a type path can take a nested tuple of literals",
@@ -883,7 +1100,7 @@ let agree = [
     [
       "1:{type ^_^; type B}",
       "1:{type ^_^; ?}",
-      "{ type y = { type#c#?_? ; type(o(z)) } }",
+      "{ type y = { type#(c)#?_? ; type(o(z)) } }",
       "^o^ @< {type i; type ^_^; ?; ?} > @< Nat >",
     ],
   ),
@@ -1061,11 +1278,19 @@ let module_with_int_type = text => {
         term.
         term
     ) {
-    | Asc(_, { term: Sig(Open([item, ..._])), _ }) => item
+    | Asc(_, ty) =>
+      switch (Language.Typ.written_term(ty)) {
+      | Sig(Open([item, ..._])) => item
+      | _ => Alcotest.fail(text)
+      }
     | _ => Alcotest.fail(text)
     };
   switch (item.term) {
-  | SigModule({ term: Asc(name, { term: Atom(Int), _ }), _ }) => name.term
+  | SigModule({ term: Asc(name, ty), _ }) =>
+    switch (Language.Typ.written_term(ty)) {
+    | Atom(Int) => name.term
+    | _ => Alcotest.fail(text)
+    }
   | _ => Alcotest.fail(text)
   };
 };
@@ -1097,7 +1322,29 @@ let tests = (
   "MenhirParser: reads as the editor or gives up",
   table(found, ~must_load=false)
   @ table(agree, ~must_load=true)
+  @ QuickAndSlow.law(
+      ~quick=8,
+      ~count=200,
+      "integers load with their spelling and value",
+      QCheck.make(~print=Fn.id, integer_spelling),
+      loads_integer,
+    )
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=80,
+      "parses_wrapped_projection",
+      QCheck.make(~print=Fn.id, wrapped_projection),
+      parses_wrapped_projection,
+    )
   @ [
+    /* Two probes on one label print as one. Compare the grammar's
+       term directly, even where folded_entry_or_label would excuse it. */
+    Alcotest.test_case(
+      "probes keep the spelling of projection labels", `Quick, () =>
+      List.iter(["x.^^probe(0_)", "x.^^probe(^^probe_table(0_))"], ~f=text => {
+        Alcotest.(check(bool))(text, true, parses_wrapped_projection(text))
+      })
+    ),
     Alcotest.test_case(
       "A module keeps its type before a stray unit", `Quick, () =>
       List.iter(["x:{module M : Int ()}", "x:{module _ : Int ()}"], ~f=text =>
@@ -1116,5 +1363,6 @@ let tests = (
       },
     ),
   ]
+  @ bare_tuples
   @ random_texts,
 );

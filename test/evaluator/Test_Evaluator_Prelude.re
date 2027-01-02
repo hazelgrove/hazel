@@ -78,7 +78,10 @@ let targets_of_zipper =
           | None => []
           }
         };
-      let spec: Sample.capture_spec = { refs: refs };
+      let spec: Sample.capture_spec = {
+        refs,
+        full: false,
+      };
       Id.Map.set(acc, ~key=id, ~data=spec);
     },
   );
@@ -119,10 +122,7 @@ let eval_info_with_probes =
     (probes: probes, term: Exp.t, info_map: Statics.Map.t): EvalInfo.t => {
   let targets =
     Haz3lcore.CachedStatics.compute_targets(
-      ~settings={
-        ...CoreSettings.on,
-        probe_all: probes.all,
-      },
+      ~probe_all=probes.all,
       ~term,
       ~info_map,
       ~probe_ids=probe_ids(probes),
@@ -753,3 +753,46 @@ let evaluates_to_type = (src: string, expected: Typ.term) => {
     Statics.Map.ty_of(Exp.rep_id(result), statics),
   );
 };
+
+/* Load a registered slide with its probes and run its assertions. */
+let slide_tests_pass = (~check_slide=(_, _) => (), name: string) =>
+  test_case(
+    name ++ " slide passes all its tests",
+    `Quick,
+    () => {
+      let slide =
+        List.Assoc.find_exn(
+          Docslides.Slides.all_slides,
+          name,
+          ~equal=String.equal,
+        );
+      let z =
+        Haz3lcore.PersistentZipper.from_backup_text(
+          slide.backup_text,
+          ~root=Exp,
+        );
+      let statics =
+        Haz3lcore.CachedStatics.init(
+          ~settings=CoreSettings.on,
+          ~is_dynamic_term=false,
+          ~root=Exp,
+          ~stitch=Fn.id,
+          z,
+        );
+      let (_, state) =
+        Evaluator.evaluate(
+          ~eval_info=EvalInfo.of_targets(statics.targets),
+          ~env=Builtins.env_init,
+          statics.elaborated,
+        );
+      check_slide(slide.backup_text, EvaluatorState.get_probes(state));
+      let results = TestResults.mk_results(EvaluatorState.get_tests(state));
+      check(bool, "has tests", true, results.total > 0);
+      check(
+        int,
+        TestResults.test_summary_str(results),
+        results.total,
+        results.passing,
+      );
+    },
+  );

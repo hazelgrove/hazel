@@ -150,6 +150,11 @@ module Print = {
       )
     | Signature(t) =>
       Sig([
+        SigItemType(VarTPat("Entry"), ArrayType(TypVar("More"))),
+        SigItemType(
+          VarTPat("More"),
+          ArrowType(TypVar("Element"), TypVar("Entry")),
+        ),
         SigItemType(VarTPat("Element"), typ(side, t)),
         SigItemLet(AscPat(VarPat("p"), TypVar("Element"))),
         SigItemModule(
@@ -580,6 +585,14 @@ let rec ctrs_of = (scope, t: typ): list(string) => {
   };
 };
 
+/* The head that supplies constructors, as in ctrs_of. */
+let rec constructor_head: typ => typ =
+  fun
+  | TypAbs(_, t)
+  | Rec(_, t) => constructor_head(t)
+  /* Stop at the first node outside the recursive and abstraction prefix. */
+  | t => t;
+
 /* The constructor binders for [cs], as a sum's alias binds them. */
 let ctr_binders = (cs: list(string)): list(bound) =>
   List.map(cs, ~f=label(Ctor));
@@ -588,9 +601,10 @@ let ctr_binders = (cs: list(string)): list(bound) =>
    whether a `let` is recursive depends on types, so equality, which reads
    syntax, does not scope a function's name over its own definition. Nor any
    module, as equality does not rename the values that root paths in types. */
-let rec typ = (~closed, counter, scope, fuel, rs): typ => {
+let rec typ = (~signatures=true, ~closed, counter, scope, fuel, rs): typ => {
   let leaf = Gen.oneof_list([Int, Bool]);
-  let sub = (~scope=scope, rs) => typ(~closed, counter, scope, fuel / 2, rs);
+  let sub = (~scope=scope, rs) =>
+    typ(~signatures, ~closed, counter, scope, fuel / 2, rs);
   let var = rs =>
     Option.map(reference(Type([]), scope, rs), ~f=(a): typ => Var(a));
   let path = rs =>
@@ -635,7 +649,7 @@ let rec typ = (~closed, counter, scope, fuel, rs): typ => {
     let a = binder(counter, Type([]), rs);
     Some(Rec(a.names, sub(~scope=[a, ...scope], rs)));
   };
-  let sum = some(sum(~closed, counter, scope, fuel));
+  let sum = some(sum(~signatures, ~closed, counter, scope, fuel));
   let leaves = [some(leaf), var, var, path, path, ...closed ? [] : [free]];
   pick(
     rs,
@@ -650,30 +664,54 @@ let rec typ = (~closed, counter, scope, fuel, rs): typ => {
           typ_param_ap,
           rec_,
           sum,
-          some(rs => Signature(sub(rs))),
+          ...signatures ? [some(rs => Signature(sub(rs)))] : [],
         ],
     ~leaf,
   );
 }
 /* A sum of distinct constructors, each with an argument or none. */
-and sum = (~closed, counter, scope, fuel, rs): typ => {
+and sum = (~signatures=true, ~closed, counter, scope, fuel, rs): typ => {
   let cs = List.take(Gen.shuffle_list(ctrs, rs), 1 + Gen.int_bound(1, rs));
   Sum(
     List.map(cs, ~f=c =>
       (
         c,
         Gen.bool(rs)
-          ? Some(typ(~closed, counter, scope, fuel / 2, rs)) : None,
+          ? Some(typ(~signatures, ~closed, counter, scope, fuel / 2, rs))
+          : None,
       )
     ),
   );
 };
 
-/* An alias's definition in [scope], a sum one time in three. */
-let definition = (~closed, counter, scope, fuel, rs): typ =>
-  Gen.int_bound(2, rs) == 0
-    ? sum(~closed, counter, scope, fuel, rs)
-    : typ(~closed, counter, scope, fuel, rs);
+/* The alias itself is in [scope]. If a use of it alone would read
+   as a re-export on either side, put the use under a type former so
+   it remains a use of this binder. A re-export has to be drawn in
+   the outer scope instead. */
+let definition = (~head, ~params=[], ~closed, counter, scope, fuel, rs): typ => {
+  let t =
+    Gen.int_bound(2, rs) == 0
+      ? sum(~closed, counter, scope, fuel, rs)
+      : typ(~closed, counter, scope, fuel, rs);
+  let reexports = side => {
+    let matches = (name, ty: typ) =>
+      switch (ty) {
+      | Var(x) => String.equal(on(side, name), on(side, x))
+      /* Only a literal variable can repeat a binder. */
+      | _ => false
+      };
+    switch (params, t) {
+    | ([], _) => matches(head, t)
+    | (_, TypParamAp(fn, args)) =>
+      matches(head, fn)
+      && List.length(params) == List.length(args)
+      && List.for_all2_exn(params, args, ~f=matches)
+    /* Only a literal application can repeat a parameterized head. */
+    | _ => false
+    };
+  };
+  reexports(Left) || reexports(Right) ? Arrow(t, Int) : t;
+};
 
 /* An expression in [scope], a function only if [fn]. A binding's body
    continues it, so it is not shrunk as a part is: chains of bindings are
@@ -686,7 +724,7 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, rs): exp => {
   let body = (scope, rs) => exp(~closed, counter, scope, fuel - 1, rs);
   /* [scope] under [bs], newest first. */
   let under = (bs: list(bound)) => bs @ scope;
-  let reference = rs =>
+  let var = rs =>
     Option.map(reference(Value(None), scope, rs), ~f=x => Var(x));
   let path = rs =>
     Option.map(
@@ -711,7 +749,7 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, rs): exp => {
       | t => Asc(Ctr(c), t)
       }
     );
-  let vars = [reference, reference, path, ctr, ...closed ? [] : [free]];
+  let vars = [var, var, path, ctr, ...closed ? [] : [free]];
   let ascribe = some(rs => Asc(sub(~fn, rs), typ(rs)));
   let if_ = some(rs => If(sub(rs), sub(rs), sub(rs)));
   let ap = some(rs => Ap(sub(rs), sub(rs)));
@@ -738,7 +776,16 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, rs): exp => {
       let ps = binders(counter, Type([]), Gen.int_bound(2, rs), rs);
       let pns = List.map(ps, ~f=b => b.names);
       let scope_def = under(List.rev(ps) @ [a]);
-      let t = definition(~closed, counter, scope_def, fuel / 2, rs);
+      let t =
+        definition(
+          ~head=a.names,
+          ~params=pns,
+          ~closed,
+          counter,
+          scope_def,
+          fuel / 2,
+          rs,
+        );
       let cs = ctrs_of(scope_def, t);
       let a = {
         ...a,
@@ -746,6 +793,18 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, rs): exp => {
       };
       Alias(a.names, pns, t, body(under(ctr_binders(cs) @ [a]), rs));
     });
+  let reexport = rs =>
+    Option.map(
+      reference(Type([]), scope, rs),
+      ~f=names => {
+        let def: typ = Var(names);
+        let a = {
+          names,
+          sort: Type(ctrs_of(scope, def)),
+        };
+        Alias(names, [], def, body(under([a]), rs));
+      },
+    );
   let let_ =
     some(rs => {
       let (x, t) = (binder(counter, Value(None), rs), typ(rs));
@@ -815,7 +874,7 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, rs): exp => {
     fuel <= 1
       ? [some(leaf), ...vars]
       : [
-          reference,
+          var,
           path,
           ctr,
           tagged,
@@ -825,6 +884,7 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, rs): exp => {
           ap,
           typ_ap,
           alias,
+          reexport,
           alias,
           let_,
           let_,
@@ -835,20 +895,63 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, rs): exp => {
     ~leaf,
   );
 }
-/* A module's items, each in the scope of the ones before it, and the
-   labels they declare. */
+/* Pick the type labels before drawing definitions. A label cannot
+   capture an outer reference on just one side of the renaming. */
 and items = (~closed, counter, scope, fuel, rs): (list(item), members) => {
   let typ = scope => typ(~closed, counter, scope, fuel, rs);
-  let rec go = (n, scope, done_, ms) =>
-    if (n == 0) {
-      (List.rev(done_), ms);
-    } else {
+  let plan =
+    List.init(1 + Gen.int_bound(2, rs), ~f=_ =>
+      switch (Gen.int_bound(fuel > 2 ? 2 : 1, rs)) {
+      | 0 => `Type(Gen.oneof_list(types, rs))
+      | 1 => `Value
+      | _ => `Module
+      }
+    );
+  let forward =
+    List.filter_map(
+      plan,
+      ~f=
+        fun
+        | `Type(l) => Some(label(Type([]), l))
+        | `Value
+        | `Module => None,
+    );
+  let rec go = (plan, scope, done_, ms) =>
+    switch (plan) {
+    | [] => (List.rev(done_), ms)
+    | [kind, ...rest] =>
       let (item, bs, ms) =
-        switch (Gen.int_bound(fuel > 2 ? 2 : 1, rs)) {
-        | 0 =>
-          let l = Gen.oneof_list(types, rs);
-          let scope_def = [label(Type([]), l), ...scope];
-          let t = definition(~closed, counter, scope_def, fuel, rs);
+        switch (kind) {
+        | `Type(l) =>
+          let head = label(Type([]), l);
+          let later =
+            List.filter(forward, ~f=b =>
+              !List.Assoc.mem(ms.types, b.names.left, ~equal=String.equal)
+            );
+          let scope_def = [head, ...later @ scope];
+          let t =
+            definition(
+              ~head=head.names,
+              ~closed,
+              counter,
+              scope_def,
+              fuel,
+              rs,
+            );
+          /* An alias of a still undrawn sum could introduce T here,
+             hiding a module on just one side. Keep such uses under
+             a type former until we know the constructors. */
+          let t =
+            switch (constructor_head(t)) {
+            | Var(x)
+                when
+                  List.exists(later, ~f=b =>
+                    String.equal(x.left, b.names.left)
+                  ) =>
+              Arrow(t, Int)
+            /* Only a bare forward name at the head can introduce the undrawn sum here. */
+            | _ => t
+            };
           let cs = ctrs_of(scope_def, t);
           (
             TypeItem(l, t),
@@ -858,7 +961,7 @@ and items = (~closed, counter, scope, fuel, rs): (list(item), members) => {
               types: [(l, cs), ...ms.types],
             },
           );
-        | 1 =>
+        | `Value =>
           let l = Gen.oneof_list(value_labels, rs);
           let t = typ(scope);
           let d = exp(~closed, counter, scope, fuel, ~fn=false, rs);
@@ -870,7 +973,7 @@ and items = (~closed, counter, scope, fuel, rs): (list(item), members) => {
               values: [l, ...ms.values],
             },
           );
-        | _ =>
+        | `Module =>
           let l = Gen.oneof_list(module_labels, rs);
           let (inner, inner_ms) =
             items(~closed, counter, scope, fuel / 2, rs);
@@ -883,14 +986,32 @@ and items = (~closed, counter, scope, fuel, rs): (list(item), members) => {
             },
           );
         };
-      go(n - 1, bs @ scope, [item, ...done_], ms);
+      go(rest, bs @ scope, [item, ...done_], ms);
     };
+  /* Pair fresh labels so the drawn body can name either type. One
+     definition can use a binder renamed around this group. */
+  let group = Gen.int_bound(3, rs) == 0;
+  let pair = ["Entry", "More"];
+  let types = group ? List.map(pair, ~f=name => label(Type([]), name)) : [];
+  let items =
+    group
+      ? [
+        TypeItem(
+          "More",
+          Arrow(
+            typ(forward @ scope),
+            Var(label(Type([]), "Entry").names),
+          ),
+        ),
+        TypeItem("Entry", Arrow(Int, Var(label(Type([]), "More").names))),
+      ]
+      : [];
   go(
-    1 + Gen.int_bound(2, rs),
-    scope,
-    [],
+    plan,
+    types @ scope,
+    items,
     {
-      types: [],
+      types: group ? List.map(pair, ~f=name => (name, [])) : [],
       values: [],
       modules: [],
     },
@@ -948,19 +1069,12 @@ module Shrink = {
       vs,
     );
 
-  /* The head that supplies constructors, as in ctrs_of. */
-  let rec head: typ => typ =
-    fun
-    | TypAbs(_, t)
-    | Rec(_, t) => head(t)
-    | t => t;
-
   /* An alias's definition, bringing the same constructors into scope: a
      sum, under `rec` or `abs`, keeps its constructors, a reference or path to
      a type that may be a sum is kept, and anything else shrinks to none of
      those. */
   let rec definition: QCheck.Shrink.t(typ) = t =>
-    switch (head(t), t) {
+    switch (constructor_head(t), t) {
     | (Sum(_), Rec(a, t)) => definition(t) >|= (t => Rec(a, t))
     | (Sum(_), TypAbs(bs, t)) => definition(t) >|= (t => TypAbs(bs, t))
     | (Sum(_), Sum(vs)) => arguments(vs) >|= (vs => Sum(vs))
@@ -968,7 +1082,7 @@ module Shrink = {
     | _ =>
       filter(
         t =>
-          switch (head(t)) {
+          switch (constructor_head(t)) {
           | Sum(_)
           | Var(_)
           | Path(_) => false
@@ -1138,6 +1252,64 @@ let signature_root_renaming =
     },
   );
 
+/* An outer rename changes exactly the occurrences that use the outer type. */
+let later_type_shadows =
+  Alcotest.test_case(
+    "a later type shadows a renamed binder in equations", `Quick, () =>
+    List.iter(
+      [Fn.id, body => "(? : " ++ body ++ ")"],
+      ~f=wrap => {
+        let alias = (outer, later) =>
+          parse_exp(
+            "typfun "
+            ++ outer
+            ++ " -> "
+            ++ wrap("{type A=" ++ outer ++ later ++ "}"),
+          );
+        List.iter(
+          ["", "; type B=Int"],
+          ~f=later => {
+            let a = alias("A", later);
+            let b = alias("B", later);
+            List.iter([(a, b), (b, a)], ~f=((x, y)) =>
+              Alcotest.(check(bool))(
+                "only a later B captures the renamed use",
+                String.is_empty(later),
+                Equality.semantic.exp(x, y),
+              )
+            );
+          },
+        );
+        List.iter(
+          ["", "nonrec "],
+          ~f=modifier => {
+            let program = (outer, use) =>
+              parse_exp(
+                "typfun "
+                ++ outer
+                ++ " -> "
+                ++ wrap(
+                     "{type " ++ modifier ++ "U=" ++ use ++ "; type T=Int}",
+                   ),
+              );
+            let first = program("T", "T");
+            let previous = !String.is_empty(modifier);
+            Alcotest.(check(bool))(
+              "rename only the binder",
+              !previous,
+              Equality.semantic.exp(first, program("W", "T")),
+            );
+            Alcotest.(check(bool))(
+              "rename the use too",
+              previous,
+              Equality.semantic.exp(first, program("W", "W")),
+            );
+          },
+        );
+      },
+    )
+  );
+
 let constructor_capture =
   Alcotest.test_case(
     "a sum under abs can capture a module name",
@@ -1214,6 +1386,94 @@ let constructor_capture =
         List.is_empty(errors(parse_exp(program("y"))))
         && !List.is_empty(errors(parse_exp(program("T")))),
       );
+      let via_later = name =>
+        "module "
+        ++ name
+        ++ "={let q=1} in {type A=B; let p="
+        ++ name
+        ++ ".q; type B=+ T}";
+      Alcotest.(check(bool))(
+        "the alias introduces T before the sum",
+        true,
+        List.is_empty(errors(parse_exp(via_later("y"))))
+        && !List.is_empty(errors(parse_exp(via_later("T")))),
+      );
+    },
+  );
+
+let recursive_scope = QuickAndSlow.aim(~minimum=50, "rec scopes");
+let abstraction_scope = QuickAndSlow.aim(~minimum=50, "abs scopes");
+let poly_scope = QuickAndSlow.aim(~minimum=50, "poly scopes");
+
+/* The generated types are syntax before checking. Typ.subst accepts only
+   closed signatures, so this draw uses the other type forms.
+   At the marked use, the left text has a, the right text has b. The
+   intervening binder is b on the left and a separate name on the right.
+   Its own occurrences in the generated type still name it. */
+let substitution = rs => {
+  let slot = {
+    left: "a",
+    right: "b",
+  };
+  let binder = {
+    left: "b",
+    right: "c",
+  };
+  let scope =
+    List.map([slot, binder], ~f=names =>
+      {
+        names,
+        sort: Type([]),
+      }
+    );
+  let tail = typ(~closed=true, ~signatures=false, ref(0), scope, 6, rs);
+  let use: typ =
+    TypParamAp(
+      Var({
+        left: "F",
+        right: "F",
+      }),
+      [Var(slot), Var(binder)],
+    );
+  let body: typ = Arrow(use, tail);
+  Gen.oneof_list(
+    [
+      (recursive_scope, Rec(binder, body)),
+      (abstraction_scope, TypAbs([binder], body)),
+      (poly_scope, Poly([binder], body)),
+    ],
+    rs,
+  );
+};
+
+let core_type = (side, t) =>
+  Print.typ(side, t)
+  |> MenhirParser.Conversion.Typ.of_menhir_ast
+  |> Grammar.map_typ_annotation(_ => IdTagged.IdTag.fresh());
+
+/* Replacing a by b gives the type written with b free from the start. */
+let substitution_preserves_scope = t => {
+  let b = Typ.temp(Var(TyVar.of_written("b")));
+  let a = TPat.temp(Var(TyVar.of_written("a")));
+  let got = Typ.subst(b, a, core_type(Left, t));
+  Typ.fast_equal(got, core_type(Right, t))
+  || QCheck.Test.fail_reportf("substitution gave %s", Typ.pretty_print(got));
+};
+
+let scoped_substitution =
+  QuickAndSlow.law(
+    ~quick=24,
+    ~count=500,
+    ~aims=[recursive_scope, abstraction_scope, poly_scope],
+    "substitution keeps the argument free and the binder's own uses bound",
+    QCheck.make(substitution, ~print=((_, t)) =>
+      Typ.pretty_print(core_type(Left, t))
+      ++ " becomes "
+      ++ Typ.pretty_print(core_type(Right, t))
+    ),
+    ((aim, t)) => {
+      QuickAndSlow.reach(aim);
+      substitution_preserves_scope(t);
     },
   );
 
@@ -1222,5 +1482,6 @@ let tests = (
   [signature_root_renaming]
   @ qcheck_renaming_keeps_errors
   @ qcheck_renaming_keeps_equality
-  @ [constructor_capture],
+  @ [constructor_capture, later_type_shadows]
+  @ scoped_substitution,
 );

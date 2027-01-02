@@ -1,70 +1,78 @@
-# Hazel Language Quick Reference #
+# Hazel Language Quick Reference 
 
-# Empty holes stand for missing expressions, patterns, or types #
+# Enter follows the indentation of an unfinished block until a delimiter or a break between sections, such as a blank line. 
+# A leading delimiter aligns with its form (a comma with the elements), and turning off Auto re-indent limits this adjustment to the current line and any comment continuing from it. 
+
+# Empty holes stand for missing expressions, patterns, or types 
 let empty_hole = ¿ in
 
-# Non-empty holes are the red boxes around type errors #
-# (you can still run programs with non-empty holes) #
+# In a type, write ? for a type you still need to fill in. 
+# Write Any to accept any value and check its uses at run time. 
+# A list of type [Any] can hold both numbers and strings. 
+let mixed : [Any] = [1, "two"] in
+
+# Non-empty holes are the red boxes around type errors 
+# (you can still run programs with non-empty holes) 
 let non_empty_hole : Int = true in
 
 let warnings = (
-  # Warnings are orange boxes around unused variables #
+  # Warnings are orange boxes around unused variables 
   (let x = 0 in 1),
-  # Prefixing a variable name with an underscore disables the warning... #
+  # Prefixing a variable name with an underscore disables the warning... 
   (let _x = 0 in 1),
-  # ...and so does the presence of an empty hole in the unused variable's scope #
+  # ...and so does the presence of an empty hole in the unused variable's scope 
   (let x = 0 in ¿)
 ) in
 
-# Booleans #
+# Booleans 
 let bool: Bool = true in
 let operators = !true && false || true in
 
 let conditional = if !true then 1 else 2 in
 
-# Integers #
+# Integers 
 let num = 1 : Int in 
 let arithmetic = -num*1 + 2/3 - 4**5 in
 let comparison =
   (0 == 0, 0 < 1, 1 <= 1, 2 > 1, 1 >= 1 )
 in
 
-# Integers are unlimited by default #
+# Integers are unlimited by default 
 let big_num: Int = 10000000000000000000000000 in
-# Use SInt for fixed-width system integers: a number too large for one is an error #
+# Use SInt for fixed-width system integers: a number too large for one is an error 
 let bad_num: SInt = 1000000000000000000000000 in
-# Use Nat for non-negative integers #
+# Use Nat for non-negative integers 
 let nat : Nat = 5 in
 
-# Floating Point Numbers #
+# Floating Point Numbers 
 let float: Float = 0.1 in
 let arithmetic = 0. *. 1. +. 2. /. 3. -. 4. **. 5. in
 let comparison =
   (0. ==. 0., 0. <. 1., 1. <=. 1., 2. >. 1., 1. >=. 1.)
 in
 
-# "use" lets you set the default number format #
-# for literals and operators. #
+# "use" lets you set the default number format 
+# for literals and operators. 
 let natural = 
   use Nat in 
   1 + 2 * 5 
 in
 
-# Strings #
+# Strings 
 let string = "Hello, world!" in 
 let concatenation  = string ++ " Goodbye." in
 let comparison = string == "Hello, world!" in
 
-# Tuples (Destructured with let expressions) #
+# Tuples (Destructured with let expressions) 
 let tuple : (Int, Bool, (Bool, Int)) =
   (1, true, (false, 3)) in
 let (a, b, (c, d)) = tuple in
 
-# Functions (Take a single argument which can be a tuple) #
+# Functions (Take a single argument which can be a tuple) 
 let y : (Int, Int, Int) -> Int =
   fun (m, x, b) -> m * x + b in
 
-# Recursive Functions (Arrow type annotation required) #
+# Recursive Functions (Arrow type annotation required) 
 let double_recursively : Int -> Int =
   fun n ->
     if n == 0
@@ -72,14 +80,14 @@ let double_recursively : Int -> Int =
     else double_recursively(n - 1) + 2
 in
 
-# Mutual Recursion (bind tuples of functions) #
+# Mutual Recursion (bind tuples of functions) 
 let (even : Int -> Bool, odd : Int -> Bool) = (
   fun n -> if n == 0 then true else odd(n - 1),
   fun n -> if n == 0 then false else even(n - 1)
 )
 in
 
-# Lists #
+# Lists 
 let empty_list : [Int] = [] in
 let non_empty_list : [Int] = 1::2::3::[] in
 let list_literals : [Int] = [1, 2, 3] in
@@ -99,7 +107,7 @@ let has_at_least_two_elements : [Int] -> Bool =
     end 
 in
 
-# Algebraic Data Types #
+# Algebraic Data Types 
 type Exp =
   + Var(String)
   + Lam(String, Exp)
@@ -116,21 +124,21 @@ let exp_equal: (Exp, Exp) -> Bool =
     end
 in
 
-# Void is the built-in empty sum -- a type with no inhabitants. #
-# Eliminating a Void value is "absurd": it can stand in for any type. #
+# Void is the built-in empty sum -- a type with no inhabitants. 
+# Eliminating a Void value is "absurd": it can stand in for any type. 
 let absurd : Void -> Int =
   fun v -> case v end
 in
 
-# Parameterized Types #
-# (see the ADTs docs for more on these) #
+# Parameterized Types 
+# (see the ADTs docs for more on these) 
 type Option(a) =
   + None
   + Some(a) in
 let x : Option(Bool) = Some(true) in
 
-# Polymorphic Functions #
-# (see the polymorphism docs for more on these) #
+# Polymorphic Functions 
+# (see the polymorphism docs for more on these) 
 let poly_id: poly a -> a -> a =
   typfun a -> fun x: a -> x
 in
@@ -142,11 +150,11 @@ let map : poly a, b -> ([a], a -> b) -> [b] =
     end
 in
 
-# Tests, separated by semicolons #
+# Tests, separated by semicolons 
 test 2 + 2 == 4 end;
 test 3 + 3 == 6 end;
 test 2 + 2 == 5 end;
 
-# The value of the program is shown at the bottom #  
+#( The value of the program is shown at the bottom )#  
 ¿
 

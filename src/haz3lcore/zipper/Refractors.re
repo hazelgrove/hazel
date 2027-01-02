@@ -70,6 +70,11 @@ type t = {
   /* anchor ids of the top-level def being auto-probed; usually one (the body),
      but `let f(args) = body` sugar also anchors the param pattern, so it's a list. */
   autoprobe_target: list(Id.t),
+  /* A program's result and the exact sample being stepped are local to a cell. */
+  [@default None]
+  tail_target: option(Util.Id.t),
+  [@default None]
+  stepping: option(Language.Sample.span_ref),
   /* When a probe is added, this stores the target IDs (in lexical order)
      so that when evaluation results return, we can set the sample focus
      to the first sample of the first probe that has samples. */
@@ -81,15 +86,27 @@ let init = {
   multis: empty_multi_state,
   sample_focus: Language.Sample.Focus.init,
   autoprobe_target: [],
+  tail_target: None,
+  stepping: None,
   pending_probe_cursor: None,
 };
 
-let kind_at = (id: Id.t, refractors: t): option(ProjectorCore.Kind.t) =>
+let entries = (r: t) =>
+  Id.Map.merge_skewed(
+    Id.Map.of_list(r.manuals),
+    r.multis.ephemerals,
+    ~combine=(~key as _, _, b) =>
+    b
+  );
+
+let entry_at = (id: Id.t, refractors: t): option(entry) =>
   Option.first_some(
     List.Assoc.find(refractors.manuals, id, ~equal=Id.equal),
     Id.Map.find(refractors.multis.ephemerals, id),
-  )
-  |> Option.map(~f=(entry: entry) => entry.kind);
+  );
+
+let kind_at = (id: Id.t, refractors: t): option(ProjectorCore.Kind.t) =>
+  entry_at(id, refractors) |> Option.map(~f=(entry: entry) => entry.kind);
 
 /* Whether the probe on this term takes part in choosing the sample focus.
  * Every automatic choice of a call asks this, or draws from
