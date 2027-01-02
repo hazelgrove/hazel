@@ -104,7 +104,7 @@ let probes = (~globals: Globals.t, model: CodeEditable.Model.t, run) => {
   );
 };
 
-let count = (~prior=?, shape, n, label, m: History.Model.t, action) => {
+let prepare = (~prior=?, ~take, m: History.Model.t, action) => {
   let globals = m.current.globals;
   let globals = {
     ...globals,
@@ -131,11 +131,9 @@ let count = (~prior=?, shape, n, label, m: History.Model.t, action) => {
   let before = initial.editor.syntax;
   let previous = draw(initial);
   ignore(Node.to_raw(previous));
-  let output = (name, work) =>
-    Stdlib.Printf.printf(" %s=%.0f%!", name, work);
-  ignore(EditorWork.take_work());
+  ignore(take());
   let changed = Test_Undo.apply(m, action);
-  let action_work = EditorWork.take_work();
+  let action_work = take();
   let model = Page.Update.get_editor(changed.current);
   let z = model.editor.state.zipper;
   let pieces = Zipper.unselect_and_zip(z);
@@ -146,7 +144,7 @@ let count = (~prior=?, shape, n, label, m: History.Model.t, action) => {
       before.shape_map,
       before.refractor_rows,
     );
-  let layout = EditorWork.take_work();
+  let layout = take();
   let editor =
     Editor.Update.calculate(
       ~settings=globals.settings.core,
@@ -156,22 +154,36 @@ let count = (~prior=?, shape, n, label, m: History.Model.t, action) => {
       Id.Map.empty,
       model.editor,
     );
-  let syntax = EditorWork.take_work();
+  let syntax = take();
   let model = {
     ...model,
     editor,
     statics,
   };
-  let current = draw(model);
-  let render = EditorWork.take_work();
-  let patch = Node.Patch.create(~previous, ~current);
-  let diff = EditorWork.take_work();
   if (!phys_equal(measure, editor.syntax.measured)) {
     failwith("measurement was not the one displayed");
   };
-  if (Node.Patch.is_empty(patch)) {
-    failwith("edit did not affect the view");
+  let patch = () => {
+    let current = draw(model);
+    let render = take();
+    let patch = Node.Patch.create(~previous, ~current);
+    let diff = take();
+    if (Node.Patch.is_empty(patch)) {
+      failwith("edit did not affect the view");
+    };
+    (render, diff);
   };
+  (changed, patch, (action_work, layout, syntax), globals, model);
+};
+
+let count = (~prior=?, shape, n, label, m, action) => {
+  let (changed, patch, (action_work, layout, syntax), globals, model) =
+    prepare(~prior?, ~take=EditorWork.take_work, m, action);
+  let output = (name, work) =>
+    Stdlib.Printf.printf(" %s=%.0f%!", name, work);
+  let z = model.editor.state.zipper;
+  let editor = model.editor;
+  let (render, diff) = patch();
   Stdlib.Printf.printf("key %s %d %s", shape, n, label);
   output("edit", action_work);
   output("measure", layout);
@@ -232,7 +244,7 @@ let measure = (shape, n) => {
 
 /* A frame with the last type check still visible. Anchor a manual probe
    away from the key. Move a selection without changing the text as well. */
-let decorated = (shape, n) => {
+let with_marks = (shape, n) => {
   let (target, text) = EditorWork.drawing_program(~brackets=true, shape, n);
   let z = EditorWork.zipper_of(text);
   let id =
@@ -247,6 +259,11 @@ let decorated = (shape, n) => {
   let m = model(z, target);
   let z = Page.Update.get_editor(m.current).editor.state.zipper;
   let statics = EditorWork.statics(~is_dynamic_term=false, z);
+  (m, statics);
+};
+
+let decorated = (shape, n) => {
+  let (m, statics) = with_marks(shape, n);
   Stdlib.Printf.printf(
     "marks warnings=%d errors=%d\n%!",
     List.length(statics.warning_ids),
@@ -258,4 +275,25 @@ let decorated = (shape, n) => {
     );
   one("decorated", Insert("1"));
   one("select", Select(Resize(Local(Left, ByToken))));
+};
+
+/* The dev test bundle preserves names. Count virtual-dom constructors
+   and its diff walker, including visits that stop at physical equality. */
+let drawing_counts = (shape, n) => {
+  let (m, prior) = with_marks(shape, n);
+  let (after, patch, _, _, _) =
+    prepare(~prior, ~take=() => 0., m, Globals(ActiveEditor(Insert("1"))));
+  let needle = Int.to_string(10000 + n / 2) ++ "1";
+  if (!String.is_substring(Test_Undo.text_of(after), ~substring=needle)) {
+    failwith("did not edit middle row");
+  };
+  let calls =
+    EditorWork.call_counts(
+      ["describe_line", "VirtualNode", "VirtualText", "walk"], () =>
+      ignore(patch())
+    );
+  if (calls[2] == 0 || calls[3] == 0 || calls[4] == 0) {
+    failwith("missing virtual-dom counters");
+  };
+  (calls[1], calls[2] + calls[3], calls[4], calls[0]);
 };

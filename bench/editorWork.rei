@@ -28,5 +28,7 @@ let statics:
 let syntax: (Zipper.t, CachedStatics.t) => CachedSyntax.t;
 let take_work: unit => float;
 let perform: (Zipper.t, list(Action.t)) => Zipper.t;
+/* Total calls followed by the count for each named function in this bundle. */
+let call_counts: (list(string), unit => unit) => array(int);
 let function_calls: (unit => unit) => int;
 let drawing_program: (~brackets: bool, string, int) => (string, string);

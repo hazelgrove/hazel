@@ -1716,6 +1716,33 @@ let repeated_highlight = () => {
   check(bool, counts, true, large < 2 * small);
 };
 
+let drawing = (shape, n) => {
+  let (lines, nodes, compared, total) = DrawingWork.drawing_counts(shape, n);
+  let counts =
+    Printf.sprintf(
+      "%s %d lines: described=%d built=%d compared=%d calls=%d",
+      shape,
+      n,
+      lines,
+      nodes,
+      compared,
+      total,
+    );
+  Printf.printf("PERF %s\n%!", counts);
+  check(int, counts, 1, lines);
+  check(bool, counts, true, nodes <= 130);
+  check(bool, counts, true, compared <= 525);
+};
+
+let drawing_tests =
+  List.concat_map(["chain", "module"], ~f=shape =>
+    List.map([100, 500, 1000], ~f=n =>
+      test_case(Printf.sprintf("Drawing %s %d", shape, n), `Quick, () =>
+        drawing(shape, n)
+      )
+    )
+  );
+
 let tests = (
   "PerfBudgets",
   /* Measure a cold parse before other tests fill MakeTerm's program
@@ -1835,5 +1862,6 @@ let tests = (
   ]
   @ [test_case("Load a file once", `Quick, loading_test)]
   @ pasted_tests
-  @ definition_tests,
+  @ definition_tests
+  @ drawing_tests,
 );
