@@ -885,6 +885,43 @@ let invalid_type_name =
     },
   );
 
+let parenthesized_type_parameter =
+  Alcotest.test_case(
+    "parentheses explain the invalid parameter they enclose",
+    `Quick,
+    () => {
+      let explain = src => {
+        let z = Test_TabDispatch.padding_zipper(src);
+        let editor = Editor.Model.mk(~root=Exp, z);
+        let statics = Test_ProblemCollection.statics_of_editor(editor);
+        let cursor =
+          Web.CodeWithStatics.Model.mk(~statics, editor)
+          |> Web.CodeWithStatics.Model.get_cursor_info;
+        switch (
+          ET.decide(
+            ~docs,
+            ~indicated=Web.Cursor.indicated_id(cursor),
+            Web.Cursor.for_explanation(cursor),
+          )
+        ) {
+        | Prose(text) => text
+        | Doc(_)
+        | Markdown(_)
+        | NoDoc
+        | DrvSyntax(_) => Alcotest.fail(src)
+        };
+      };
+      List.iter(
+        ["type T((¦1)) = Int in 0", "type T(¦(1)) = Int in 0"], ~f=src =>
+        Alcotest.(check(string))(
+          src,
+          "A type parameter must be a name, such as `a`.",
+          explain(src),
+        )
+      );
+    },
+  );
+
 let module_name_docs =
   Alcotest.test_case(
     "Only the name of a signature member describes a declaration",
@@ -2058,6 +2095,7 @@ let tests = (
     parameterized_types_vdom_case,
     capitalized_reference_case,
     invalid_type_name,
+    parenthesized_type_parameter,
     module_name_docs,
     signature_module_item,
     ...type_name_cases @ List.map(~f=golden_case, corpus),

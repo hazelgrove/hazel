@@ -62,7 +62,7 @@ module Errors: {
       Haz3lcore.Id.t
     ) =>
     list(Util.WebUtil.Node.t);
-  let of_ids:
+  let of_targets:
     (
       ~refine_sort: (Haz3lcore.Id.t, Haz3lcore.Sort.t) => Haz3lcore.Sort.t=?,
       ~is_warning: bool=?,
@@ -71,7 +71,7 @@ module Errors: {
       ~syntax: Haz3lcore.CachedSyntax.t,
       ~completion:
         Core.Lazy.t(Haz3lcore.CanonicalCompletion.completion_result),
-      list(Haz3lcore.Id.t)
+      list(Haz3lcore.ErrorSites.target)
     ) =>
     Util.WebUtil.Node.t;
 };
