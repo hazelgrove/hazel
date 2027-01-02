@@ -815,6 +815,37 @@ let redirect = (index, exp) => {
   );
 };
 
+/* A line put before a definition, which binds nothing. What follows keeps its
+   names, in another place or with other arithmetic. */
+type line =
+  | Use_float
+  | Test_first;
+
+let put_before = (index, line, exp: Exp.t): option(Exp.t) => {
+  let added = (e: Exp.t): Exp.t =>
+    Exp.fresh(
+      switch (line) {
+      | Use_float => Use(Typ.fresh(Atom(Float)), e)
+      | Test_first =>
+        Seq(Exp.fresh(Test(Exp.fresh(Atom(Bool(true))))), e)
+      },
+    );
+  change_exp(index, e => Option.map(definition(e), ~f=_ => added(e)), exp);
+};
+
+/* One expression in the place of another, with its ids: no two sites may have
+   one id, but a check of such a program has to end as a whole check does. */
+let repeat_ids = (index, exp: Exp.t): option(Exp.t) => {
+  let all = ref([]);
+  let f_exp = (continue, e: Exp.t) => {
+    all := [e, ...all^];
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, exp));
+  let from = List.nth_exn(all^, index / 7 mod List.length(all^));
+  change_exp(index, e => phys_equal(e, from) ? None : Some(from), exp);
+};
+
 type edit =
   | Type(int, change, place)
   | Spell_out(int)
@@ -833,7 +864,9 @@ type edit =
   /* Change only a module boundary or the identity used by a call. */
   | Reseal(int)
   | Move_member(int)
-  | Redirect(int);
+  | Redirect(int)
+  | Put_before(int, line)
+  | Repeat_ids(int);
 
 let rec apply = (edit: edit, exp: Exp.t): Exp.t => {
   let (edited, otherwise) =
@@ -865,6 +898,8 @@ let rec apply = (edit: edit, exp: Exp.t): Exp.t => {
     | Reseal(index) => (reseal(index, exp), None)
     | Move_member(index) => (move_member(index, exp), None)
     | Redirect(index) => (redirect(index, exp), None)
+    | Put_before(index, line) => (put_before(index, line, exp), None)
+    | Repeat_ids(index) => (repeat_ids(index, exp), None)
     | Misplace(index) => (misplace(index, exp), None)
     };
   switch (edited, otherwise) {
@@ -923,6 +958,11 @@ let show =
   | Reseal(i) => Printf.sprintf("change seal %d", i)
   | Move_member(i) => Printf.sprintf("move member %d", i)
   | Redirect(i) => Printf.sprintf("redirect call %d", i)
+  | Put_before(i, Use_float) =>
+    Printf.sprintf("use Float before definition %d", i)
+  | Put_before(i, Test_first) =>
+    Printf.sprintf("a test before definition %d", i)
+  | Repeat_ids(i) => Printf.sprintf("ids repeated at %d", i)
   | Misplace(index) =>
     Printf.sprintf("expression %d replaced by a literal", index);
 
@@ -956,6 +996,16 @@ let gen = (st): edit => {
   } else {
     let change = pick(percent(50, st) ? written_changes : part_changes, st);
     Type(index, change, pick([Any_type, Annotation, Type_argument], st));
+  };
+};
+
+let gen_placing = (st): edit => {
+  let index = QCheck.Gen.int_range(0, 999, st);
+  switch (QCheck.Gen.int_range(0, 3, st)) {
+  | 0
+  | 1 => Put_before(index, Use_float)
+  | 2 => Put_before(index, Test_first)
+  | _ => Repeat_ids(index)
   };
 };
 

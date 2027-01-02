@@ -450,13 +450,34 @@ let terms_agree = (changed, (exp, edits, probe)) => {
   true;
 };
 
+let at_pattern = "type T = + A(Bool) in module M : {let x:Int; let y:Int} = {let A(x)=A(true); let y=x+1} in M.y";
+let nested_guide = "module M : {let m:{type T; let n:Int}} = {let m=let x=1 in {type T=Bool; let n=x}} in M.m.n";
+
+/* Change a member type while leaving the pattern or the guided literal
+   and all its sites in place. The outer signature itself is type 0. */
+let member_type = st => {
+  let (text, index) =
+    Programs.pick([(at_pattern, 1), (nested_guide, 2)], st);
+  let ty = Programs.pick(["Bool", "Float", "?"], st);
+  let edit = ProgramEdits.Type(index, Write(ty), Annotation);
+  (Programs.parse(text), [edit], ProgramEdits.gen_probing(st));
+};
+
 let edited = programs =>
   QCheck.triple(
     programs,
     QCheck.make(
       ~print=QCheck.Print.list(ProgramEdits.show),
       ~shrink=QCheck.Shrink.list,
-      QCheck.Gen.list_size(QCheck.Gen.int_range(1, 3), ProgramEdits.gen),
+      QCheck.Gen.(
+        list_size(
+          int_range(1, 3),
+          oneof_weighted([
+            (3, ProgramEdits.gen),
+            (1, ProgramEdits.gen_placing),
+          ]),
+        )
+      ),
     ),
     QCheck.make(~print=ProgramEdits.show_probing, ProgramEdits.gen_probing),
   );
@@ -505,7 +526,7 @@ let hidden = {
 
 /* A missing edit site can still exercise probes. Check that case too,
    but count only traces where undo changes the program. */
-let edit_law = (~count, ~parts, name, programs) => {
+let edit_law = (~count, ~parts, name, traces) => {
   let changed =
     QuickAndSlow.aim(~minimum=count / 5, "traces with a changed program");
   QuickAndSlow.law(
@@ -513,7 +534,7 @@ let edit_law = (~count, ~parts, name, programs) => {
     ~parts,
     ~aims=[changed],
     name,
-    edited(programs),
+    traces,
     QuickAndSlow.count_applicable(terms_agree, changed),
   );
 };
@@ -523,14 +544,30 @@ let edited_programs =
     ~count=25,
     ~parts=6,
     "All sites agree after each program edit",
-    programs(4),
+    edited(programs(4)),
   );
 let clients =
   edit_law(
     ~count=40,
     ~parts=8,
     "All sites agree in clients of hidden types",
-    hidden,
+    edited(hidden),
+  );
+
+let signatures =
+  edit_law(
+    ~count=12,
+    ~parts=1,
+    "All sites agree after editing a member type",
+    QCheck.make(
+      ~print=
+        QCheck.Print.triple(
+          Programs.show,
+          QCheck.Print.list(ProgramEdits.show),
+          ProgramEdits.show_probing,
+        ),
+      member_type,
+    ),
   );
 
 let boundaries =
@@ -1232,6 +1269,30 @@ let across = () => {
   };
 };
 
+/* A definition and the final statement can write different Infos at a
+   shared site. The whole check decides which one wins. */
+let repeated_expression = () => {
+  let e = Programs.parse("type T = Int in let x : T = 1 in x");
+  let edited: Exp.t =
+    switch (e.term) {
+    | TyAlias(t, ty, { term: Let(p, d, _), _ } as rest) => {
+        ...e,
+        term:
+          TyAlias(
+            t,
+            ty,
+            {
+              ...rest,
+              term: Let(p, d, d),
+            },
+          ),
+      }
+    | _ => fail("expected a type declaration and a binding")
+    };
+  let before = term_step(CachedStatics.empty, e);
+  ignore(term_step(before, edited));
+};
+
 /* The two bindings have the same representative id. A partial result
    cannot disambiguate the writes that the whole check orders. */
 let collision = () => {
@@ -1803,6 +1864,7 @@ let tests = (
   @ histories
   @ edited_programs
   @ clients
+  @ signatures
   @ [
     test_case("4000 lets", `Slow, () => long(false)),
     test_case("4000 members", `Slow, () => long(true)),
@@ -1840,21 +1902,16 @@ let tests = (
     test_case("A different expected type", `Quick, expected),
     test_case("A changed final expression", `Quick, statement),
     test_case("Reuse across a module", `Quick, across),
+    test_case(
+      "A repeated expression across a binding",
+      `Quick,
+      repeated_expression,
+    ),
     test_case("Colliding bindings", `Quick, collision),
     test_case("An alias is no longer bound", `Quick, alias),
     test_case("A binding is removed", `Quick, deletion),
-    replace((
-      "A signature at a binder",
-      "type T = + A(Bool) in module M : {let x:Int; let y:Int} = {let A(x)=A(true); let y=x+1} in M.y",
-      "Int",
-      "Bool",
-    )),
-    replace((
-      "A guide for a nested literal",
-      "module M : {let m:{type T; let n:Int}} = {let m=let x=1 in {type T=Bool; let n=x}} in M.m.n",
-      "Int",
-      "Bool",
-    )),
+    replace(("A signature at a binder", at_pattern, "Int", "Bool")),
+    replace(("A guide for a nested literal", nested_guide, "Int", "Bool")),
     test_case("Filter position", `Quick, filter_position),
     test_case("Quantified binder", `Quick, quantified),
     test_case("One renaming", `Quick, bijection),

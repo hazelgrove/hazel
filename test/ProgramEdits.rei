@@ -27,6 +27,9 @@ type place =
   | Annotation
   | Type_argument;
 
+type line =
+  | Use_float
+  | Test_first;
 type edit =
   | Type(int, change, place)
   /* the name of a module's type replaced by what it stands for */
@@ -50,9 +53,16 @@ type edit =
   /* Change only a module boundary or the identity used by a call. */
   | Reseal(int)
   | Move_member(int)
-  | Redirect(int);
+  | Redirect(int)
+  /* a line that binds nothing put before a definition */
+  | Put_before(int, line)
+  /* an expression in the place of another, with its ids */
+  | Repeat_ids(int);
 
 let gen: QCheck.Gen.t(edit);
+/* Put_before and Repeat_ids, which only a check of the types is asked for:
+   evaluation tells two expressions by their ids. */
+let gen_placing: QCheck.Gen.t(edit);
 let show: edit => string;
 
 /* If there is no place for an edit of a type, a label or a number in a
