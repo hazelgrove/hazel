@@ -144,10 +144,10 @@ let hole_after_a_type_or_in_braces = (text: string): bool => {
   go([false], tokens_of(text));
 };
 
-/* `parses_the_program`, at a `^^fold(...)` that is an entry of a sum, a label
-   after a `.` or beside a `⧖`: the projector makes another term of a bare name
-   there, and the grammar drops the trigger. FastParse puts it back. */
-let folded_entry_or_label = (text: string): bool => {
+/* At a missing operator, as in `fun x ⧖ ^^fold(y) -> 1`, the editor
+   puts the projected pattern inside an expression hole. Menhir drops
+   the trigger and sees two pattern children. */
+let projector_beside_missing_operator = (text: string): bool => {
   /* What follows the trigger's parentheses, and those of its arguments */
   let rec after = (depth, tokens) =>
     switch (tokens) {
@@ -168,11 +168,11 @@ let folded_entry_or_label = (text: string): bool => {
   let rec go = (before, tokens) =>
     switch (tokens) {
     | [token, ...rest] when Token.is_projector_invoke(token) =>
-      List.mem([".", "+", "⧖"], before, ~equal=String.equal)
+      Token.is_concave_hole_marker(before)
       || (
         switch (after(0, rest)) {
-        | ["+" | "⧖", ..._] => true
-        | _ => false
+        | [next, ..._] => Token.is_concave_hole_marker(next)
+        | [] => false
         }
       )
       || go(token, rest)
@@ -243,7 +243,7 @@ let probed_type_binder = (text: string): bool => {
 
 let exceptions = [
   ("parses_the_program", hole_after_a_type_or_in_braces),
-  ("parses_the_program", folded_entry_or_label),
+  ("parses_the_program", projector_beside_missing_operator),
   ("parses_the_program", probe_around_an_operator),
   ("editor_keeps_the_text", probe_around_an_operator),
   ("editor_keeps_the_text", probed_type_binder),

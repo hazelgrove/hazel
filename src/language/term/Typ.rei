@@ -123,6 +123,10 @@ let of_source: list(source) => list(t);
    shape of a type without normalizing it must look through them. */
 let strip_wrappers: t => t;
 
+/* Strip outer Projector wrappers while keeping Parens significant,
+   for positions like sum entries where parentheses change meaning. */
+let unwrap_projectors: t => t;
+
 /* What a product entry says about its label (TupleEntry.claim) */
 let label_claim: TupleEntry.t(t) => TupleEntry.claim;
 

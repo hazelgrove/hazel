@@ -305,9 +305,13 @@ let form = (any: Any.t): Any.t => {
          applied, and as a bad entry whatever else it is. */
       | BadEntry(t) =>
         let as_constructor = (t: Typ.t) => {
+          let t = Typ.unwrap_projectors(t);
           let (head, arg) =
             switch (t.term) {
-            | TypParamAp(head, arg) => (head, Some(arg))
+            | TypParamAp(head, arg) => (
+                Typ.unwrap_projectors(head),
+                Some(arg),
+              )
             /* Without an application the whole entry must be a name. */
             | _ => (t, None)
             };

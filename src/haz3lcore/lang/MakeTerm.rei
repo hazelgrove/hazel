@@ -66,3 +66,6 @@ let from_zip_for_sem: (Zipper.t, ~root: Language.Sort.t) => t;
 
 /* Hash used by the semantic zipper memo, exposed for its laws. */
 let zipper_hash: Zipper.t => int;
+
+/* Parse a form at its declared sort for coverage tests. */
+let parse_at: (Language.Sort.t, Segment.t) => (Language.Any.t, TermMap.t);
