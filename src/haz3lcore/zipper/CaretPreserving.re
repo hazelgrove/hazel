@@ -322,7 +322,9 @@ let return_goal = (~before: Relatives.t, ~caret: CaretBase.t, z: Zipper.t) => {
     Piece.id(p),
     switch (p) {
     | Tile(t) => t.shards
-    | _ => []
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => []
     },
   );
   let current = Hashtbl.Poly.create();
