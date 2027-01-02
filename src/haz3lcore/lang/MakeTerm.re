@@ -2422,38 +2422,14 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
   | (Pre(_) | Bin(_)) as tm => ret(hole(tm));
 }
 and tpat = unsorted => {
-  let term = tpat_term(unsorted);
+  let (term, inner_ids) = tpat_term(unsorted);
   let lexeme = take_lexeme();
-  /* In `T(a, b)` the commas live on the params MultiHole that
-     `tpat_term` flattens into `Param`'s list; keep their ids on the
-     `Param` so the cursor on a `,` finds the alias head. */
-  let extra_ids =
-    switch (unsorted) {
-    | Post(
-        TPat(_),
-        ([(_, (F(Compound(Ap | Parens)), [TPat(params)]))], []),
-      ) =>
-      switch (params.term) {
-      | MultiHole(_) => IdTagged.ids(params)
-      /* Only a comma list has `,` ids to carry over to the `Param`. */
-      | _ => []
-      }
-    /* Without a parameter list there are no `,` ids to carry over. */
-    | _ => []
-    };
-  let ids = ids(unsorted) @ extra_ids;
+  let ids = ids(unsorted) @ inner_ids;
   return(ty => TPat(ty), ~lexeme, ids, term);
 }
-and tpat_term: unsorted => TPat.term = {
-  let ret = (term: TPat.term) => term;
+and tpat_term: unsorted => (TPat.term, list(Id.t)) = {
+  let ret = (term: TPat.term) => (term, []);
   let hole = tm => TPat.hole(guest_or_kids(~host=Sort.TPat, tm));
-  let params_of_tpat = (tp: TPat.t): option(list(TPat.t)) =>
-    switch (tp.term) {
-    | MultiHole(things) when is_comma_tpat_list(tp) =>
-      things |> List.map(~f=Any.is_tpat) |> Option.all
-    /* Anything but a comma list is exactly one parameter. */
-    | _ => Some([tp])
-    };
   fun
   | Op(tiles) as tm =>
     switch (tiles) {
@@ -2478,9 +2454,16 @@ and tpat_term: unsorted => TPat.term = {
   | Post(TPat(head), tiles) as tm =>
     switch (tiles) {
     | ([(_id, (F(Compound(Ap | Parens)), [TPat(params)]))], []) =>
-      switch (params_of_tpat(params)) {
-      | Some(params) => ret(Param(head, params))
-      | None => ret(hole(tm))
+      switch (params.term) {
+      /* Only a flattened list gives its comma ids to the alias head.
+         A gap in T(a b) remains a parameter with its own diagnostic. */
+      | MultiHole(things) when is_comma_tpat_list(params) =>
+        switch (things |> List.map(~f=Any.is_tpat) |> Option.all) {
+        | Some(ps) => (Param(head, ps), IdTagged.ids(params))
+        | None => ret(hole(tm))
+        }
+      /* Anything but a comma list is exactly one parameter. */
+      | _ => ret(Param(head, [params]))
       }
     /* A parameter list is the only postfix a pattern head takes, so anything
        else is malformed. */
@@ -2489,7 +2472,7 @@ and tpat_term: unsorted => TPat.term = {
   | Bin(TPat(t1), tiles, TPat(t2)) as tm =>
     switch (is_tuple_tpat(tiles)) {
     | Some(between_kids) =>
-      /* A list that no binder takes (binder_of_tpat, params_of_tpat) stays a
+      /* A list that no binder takes (binder_of_tpat, Param) stays a
          hole, which prints its comma. */
       set_lexeme(",");
       ret(

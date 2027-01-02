@@ -172,6 +172,13 @@ module LetPatternLabels = {
       "fun (((x, (x, z))) : (Int, (a=(Int, Int)))) -> x + z",
       ["Duplicate variable", "Duplicate variable"],
     ),
+    marks(
+      "A missing pattern preserves nested tuple grouping",
+      "fun ((true, false), true) -> 1",
+      [
+        "Function literal is inexhaustive. An example of a missing pattern is ((true, false), false)",
+      ],
+    ),
     /* Issue 3412: only one that stood in a tuple itself was marked. */
     marks(
       "A repeated variable is marked under ascriptions",
@@ -181,12 +188,20 @@ module LetPatternLabels = {
     marks(
       "A repeated variable is marked in a cons",
       "fun (x::x) -> x",
-      ["Duplicate variable", "Duplicate variable", "Match is not exhaustive"],
+      [
+        "Duplicate variable",
+        "Duplicate variable",
+        "Function literal is inexhaustive. An example of a missing pattern is []",
+      ],
     ),
     marks(
       "A repeated variable is marked in a list",
       "fun [x, x] -> x",
-      ["Duplicate variable", "Duplicate variable", "Match is not exhaustive"],
+      [
+        "Duplicate variable",
+        "Duplicate variable",
+        "Function literal is inexhaustive. An example of a missing pattern is _:: _:: _:: _",
+      ],
     ),
     marks(
       "A repeated variable is marked under constructors",
@@ -201,7 +216,11 @@ module LetPatternLabels = {
     marks(
       "A repeated variable is marked at two depths",
       "fun (x, [(y, x : Int)]) -> y",
-      ["Duplicate variable", "Duplicate variable", "Match is not exhaustive"],
+      [
+        "Duplicate variable",
+        "Duplicate variable",
+        "Function literal is inexhaustive. An example of a missing pattern is (_, (_, _):: _:: _)",
+      ],
     ),
     marks(
       "A repeated variable is marked in a rule",
@@ -369,7 +388,10 @@ module LetPatternLabels = {
     marks(
       "A rule after one that ascribes a label is still marked, as on dev",
       "let v : ? = (b=1) in case v | ((a=x) : (a=Int)) => x | (b=y) => y end",
-      ["Match is not exhaustive", "Redundant"],
+      [
+        "Case expression is inexhaustive. An example of a missing pattern is _",
+        "Redundant",
+      ],
     ),
     /* 2782/F127: true was put at a, and 1 at the Bool */
     marks(
@@ -620,7 +642,7 @@ module ExplicitNonlabelSlots = {
       [
         "Expecting type Int but got inconsistent type String",
         "Expecting type Int but got inconsistent type String",
-        "Match is not exhaustive",
+        "Let expression is inexhaustive. An example of a missing pattern is (_, _):: _:: _",
       ],
     ),
     LetPatternLabels.marks(
@@ -641,7 +663,7 @@ module ExplicitNonlabelSlots = {
       [
         "Expecting type Int but got inconsistent type String",
         "Expecting type Int but got inconsistent type String",
-        "Match is not exhaustive",
+        "Let expression is inexhaustive. An example of a missing pattern is (_, _):: _:: _",
       ],
     ),
   ];
