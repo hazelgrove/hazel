@@ -259,8 +259,7 @@ let sum_reads_back = text => {
     || QCheck.Test.fail_report("parses_the_program")
   )
   && (
-    roundtrips(seg)
-    || QCheck.Test.fail_report("exact print changed the sum")
+    roundtrips(seg) || QCheck.Test.fail_report("exact print changed the sum")
   )
   && ReadBack.print_reads_back(term);
 };
@@ -285,7 +284,8 @@ let leading_plus = {
     ~count=40,
     "a sum preserves argument spacing",
     QCheck.make(~print=Fn.id, entries),
-    entries => sum_reads_back("type t = + " ++ entries ++ " in 1"),
+    entries =>
+    sum_reads_back("type t = + " ++ entries ++ " in 1")
   );
 };
 
