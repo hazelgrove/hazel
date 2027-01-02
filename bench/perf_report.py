@@ -131,21 +131,32 @@ def block_runs(js, scratch, side, timeout, eval_bench, families):
 def measure_blocks(js, scratch, side, timeout, eval_bench=None, families=None):
     """A fresh memo table and pinned ids for every family, as in scaling/run.js."""
     blocks, heap, skipped = {}, {}, {}
+    measured = []
     for family, data, failure in block_runs(js, scratch, side, timeout, eval_bench, families):
         if failure:
             return {"status": "failed", "failure": failure}
+        measured.append(family)
         if "blocks" not in data and side == "base":
             return {"status": "unsupported"}
         counts, errors = data.get("blocks"), data.get("skipped", {})
         if (not isinstance(counts, dict) or not isinstance(errors, dict)
-                or not (counts or errors) or not all(
+                or not all(
                     type(n) in (int, float) and 0 < n < 2**53 and n == int(n)
                     for n in counts.values())):
             return {"status": "failed", "failure": {
                 "kind": "invalid", "last_line": f"{family}: missing or invalid block counts"}}
+        # Either harness may predate the family. Keep the other measurements.
+        if not counts and not errors:
+            continue
         skipped.update(errors)
         blocks.update({name: int(n) for name, n in counts.items()})
         heap.update(data.get("heap", {}))
+    if not blocks:
+        reason = f"{', '.join(measured)}: missing or invalid block counts"
+        if skipped:
+            name = next(iter(skipped))
+            reason += f" ({name}: {skipped[name]})"
+        return {"status": "failed", "failure": {"kind": "invalid", "last_line": reason}}
     return {"status": "ok", "blocks": blocks, "heap": heap, "skipped": skipped}
 
 

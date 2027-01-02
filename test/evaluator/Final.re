@@ -40,6 +40,46 @@ let has_mark = (info, f) =>
     List.exists(Info.marks_of(Id.Map.find_exn(info, id)), ~f)
   );
 
+/* The program to run, with a name of its own at each use that statics marks as
+   free. A result has new ids, so only the name tells such a use from another
+   that should have been replaced. */
+let free_name = name => name ++ "_is_free";
+let name_free_uses = (info, elab: Exp.t): Exp.t =>
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) => {
+        let marked = f =>
+          Option.exists(Statics.Map.lookup_exp(Exp.rep_id(e), info), ~f=i =>
+            List.exists(i.marks, ~f)
+          );
+        switch (e.term) {
+        | Var(x)
+            when
+              marked(
+                fun
+                | Free(y) => String.equal(x, y)
+                | _ => false,
+              ) => {
+            ...e,
+            term: Var(free_name(x)),
+          }
+        | Constructor(c, (None | Some(None)) as ty)
+            when
+              marked(
+                fun
+                | FreeConstructor(d) => String.equal(c, d)
+                | _ => false,
+              ) => {
+            ...e,
+            term: Constructor(free_name(c), ty),
+          }
+        /* No other form is the use of a free name. */
+        | _ => continue(e)
+        };
+      },
+    elab,
+  );
+
 let marked_projection = (info, name) =>
   List.exists(Statics.Map.error_ids(info), ~f=id =>
     switch (Statics.Map.lookup_exp(id, info)) {
@@ -530,13 +570,13 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
   | MultiHole(_)
   | Invalid(_)
   | Undefined => Some(Hole)
-  /* A residual name needs a free-name mark for this very name.
-     Other marks cannot explain a missing binding. */
+  /* A residual name must come from a use that was marked as free
+     (see [name_free_uses]). */
   | Var(x) =>
     has_mark(
       info,
       fun
-      | Free(y) => String.equal(x, y)
+      | Free(y) => String.equal(x, free_name(y))
       | _ => false,
     )
       ? Some(Unbound) : stuck()
@@ -544,7 +584,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
     has_mark(
       info,
       fun
-      | FreeConstructor(d) => String.equal(c, d)
+      | FreeConstructor(d) => String.equal(c, free_name(d))
       | _ => false,
     )
       ? Some(Unbound) : stuck()
@@ -626,7 +666,13 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
      unless unboxing fails or the operation is undefined. */
   | UnOp(op, v) => operation(go(v), FinalOps.unary(op, v))
   | BinOp(op, a, b) =>
-    operation(both(go(a), go(b)), FinalOps.binary(op, a, b))
+    let why = both(go(a), go(b));
+    switch (op, FinalOps.binary(op, a, b)) {
+    /* It compares no further than two different tags, so a hole under
+       them cannot keep it waiting. */
+    | (Poly(_), Ready) => stuck()
+    | (_, demand) => operation(why, demand)
+    };
   /* Only the scrutinee is strict. A matching pattern steps.
      Otherwise [patterns] checks unboxing, coverage and marks. */
   | Let(p, v, _) => patterns([p], v, go(v))

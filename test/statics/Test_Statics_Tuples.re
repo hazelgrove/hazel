@@ -1291,7 +1291,9 @@ let tests = (
           let values = EditorWork.items("[", "]", 30);
           let exp =
             parse_exp("let p : " ++ typ ++ " = " ++ values ++ " in 0");
-          snd(WorkCount.nodes_built(() => ignore(statics(exp))));
+          let (map, nodes) = WorkCount.nodes_built(() => statics(exp));
+          check(Alcotest.int, "no errors", 0, List.length(errors(map)));
+          nodes;
         },
       )
     ),

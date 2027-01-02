@@ -938,8 +938,17 @@ test('the report and the timings list each case in execution order', runner, () 
 test('the Actions group includes the cases and their summary', runner, () => {
   const env = { CI: 'true', GITHUB_ACTIONS: 'true' };
   for (const [group, status] of [['Passes', 0], ['Fails', 1]]) {
-    const { stdout } = expectStatus(status, ['test', '^' + group + '$'], env);
-    assert.match(stdout, /^::group::.*\[(OK|FAIL)\].*tests? run\.\n::endgroup::$/ms);
+    const { stdout } = expectStatus(status, ['test', '^' + group + '$', '--color=never'], env);
+    // Stop at the first closing mark, even if another follows the summary.
+    const body = stdout.match(/^::group::[^\n]*\n(.*?)^::endgroup::$/ms);
+    assert.ok(body, stdout);
+    assert.match(body[1], /tests? run\.\n$/);
+    if (group === 'Passes') {
+      assert.match(body[1], /\[OK\]\s+Passes\s+0\s+quick\./);
+      assert.match(body[1], /\[OK\]\s+Passes\s+1\s+slow\./);
+    } else {
+      assert.match(body[1], /\[FAIL\]\s+Fails\s+0\s+always\./);
+    }
   }
 });
 

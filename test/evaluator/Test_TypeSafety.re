@@ -73,6 +73,54 @@ let with_inferred_labels = (info, e: Exp.t, from: Typ.t) =>
   | _ => from
   };
 
+/* Wrong arity is marked on the call. Its check of the argument list
+   can put an ascription around the whole list or on its tuple entries.
+   Count just that inserted cast at the marked call. In particular,
+   f() and g() have the same dummy id for their empty arguments. */
+let checks_arity = (info, cast: Exp.t) => {
+  let rec checks = arg =>
+    switch (Exp.strip_wrappers(arg)) {
+    | { term: Tuple(entries), _ } =>
+      List.exists(entries, ~f=entry => checks(TupleEntry.value(entry)))
+    | arg => phys_equal(arg, cast)
+    };
+  switch (cast.term) {
+  | Asc(v, _) when IdTagged.is_elab_ascription(cast, v) =>
+    List.exists(Statics.Map.error_ids(info), ~f=id =>
+      switch (Statics.Map.lookup_exp(id, info)) {
+      | Some({ elab_term: { term: Ap(_, _, arg), _ }, marks, _ }) =>
+        List.exists(
+          marks,
+          ~f=
+            fun
+            | BadTrivAp(_)
+            | BuiltinError(Exactly2Arguments | AtLeast2Arguments) => true
+            | _ => false,
+        )
+        && checks(arg)
+      | _ => false
+      }
+    )
+  | _ => false
+  };
+};
+
+/* A recovery cast may surround the error. Walk its own syntax only,
+   including the operand of a cast that has no source id of its own. */
+let covers_error = (info, e) => {
+  let marked = id =>
+    !Id.equal(id, Id.invalid)
+    && !Id.equal(id, Id.nullary_ap_flag)
+    && Option.exists(Statics.Map.lookup(id, info), ~f=Info.is_error);
+  let found = ref(false);
+  Exp.each_tag(
+    ({ ids, _ }) =>
+      found := found^ || List.exists(IdTagged.own_ids(ids), ~f=marked),
+    e,
+  );
+  found^ || checks_arity(info, e);
+};
+
 /* A cast can seal a module, leaving out members at any depth. Read
    the members it demands, independently of what statics chose to hide.
    A hole in a written module can supply only its own kind of member. */
@@ -170,10 +218,6 @@ let cast_fits = (e: Exp.t, from, to_) => {
 };
 
 let read = (~source=?, ~complete=false, e: Exp.t): said => {
-  let unmarked =
-    Option.filter(source, ~f=info =>
-      List.is_empty(Statics.Map.error_ids(info))
-    );
   let misfit = ref(None);
   let note = why =>
     if (Option.is_none(misfit^)) {
@@ -194,8 +238,9 @@ let read = (~source=?, ~complete=false, e: Exp.t): said => {
     | Cast(from, to_) =>
       /* Only recovery from an error may demand a type the operand
          cannot supply, even after sealing. */
-      if (Option.exists(unmarked, ~f=info =>
+      if (Option.exists(source, ~f=info =>
             !cast_fits(e, with_inferred_labels(info, e, from), to_)
+            && !covers_error(info, e)
           )) {
         note(() =>
           Printf.sprintf(
@@ -705,6 +750,7 @@ let run = (~prev, ~order=?, ~max_steps, info, exp, elab) => {
   switch (elaboration_keeps_type(info, elab, typ)) {
   | Fails(problem) => (breaks(problem), IncrEval.empty)
   | Holds =>
+    let elab = Final.name_free_uses(info, elab);
     switch (evaluate(~prev, info, exp, elab)) {
     | StepLimitExceeded => (
         check_steps(
@@ -738,7 +784,7 @@ let run = (~prev, ~order=?, ~max_steps, info, exp, elab) => {
           )
         };
       (result, EvaluatorState.get_incr_eval(state));
-    }
+    };
   };
 };
 
@@ -1178,16 +1224,50 @@ let bound_string = {|case option_bind((Some(1) : Option(Int)), fun (x : Int) -> 
 
 /* Present proposed stopping places to the judge without running them.
    A hole elsewhere cannot explain a reducible sibling or an invented error. */
-let expect_stop = (msg, expected, e) =>
+let expect_stop = (~info=Statics.Map.empty, msg, expected, e) =>
   Alcotest.(check(bool))(
     msg,
     expected,
-    switch (Final.classify(Final.observe(Statics.Map.empty, e))) {
+    switch (Final.classify(Final.observe(info, e))) {
     | Value
     | Indeterminate(_) => true
     | Unexplained(_) => false
     },
   );
+
+/* As if evaluation had left the bound x where it was. */
+let free_names = () => {
+  let exp = Test_Evaluator_Prelude.parse_exp("(x, let x = 1 in x)");
+  let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+  switch (Exp.strip_wrappers(Final.name_free_uses(info, elab)).term) {
+  | Tuple([Unlabeled(free), Unlabeled({ term: Let(_, _, bound), _ })]) =>
+    expect_stop(~info, "the free x", true, free);
+    expect_stop(~info, "the bound x beside it", false, bound);
+  | _ => Alcotest.fail("expected a pair")
+  };
+};
+
+/* The slots that are left take their arguments in the order they were
+   written in, whatever the order of the fields. A cast around the call
+   says the same, so look under it. */
+let slots = () => {
+  let exp =
+    Test_Evaluator_Prelude.parse_exp(
+      "(? : (a=Int, b=Bool, c=String) -> Int)(c=_, b=true, a=_)",
+    );
+  let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+  let rec call = (e: Exp.t) =>
+    switch (e.term) {
+    | Asc(e, _) => call(e)
+    /* The function has a cast of its own, to keep. */
+    | _ => e
+    };
+  Alcotest.(check(option(string)))(
+    "its type",
+    Some("((c=String, a=Int)) -> Int"),
+    Option.map(read(~source=info, call(elab)).typ, ~f=Typ.pretty_print),
+  );
+};
 
 let quotations = () =>
   List.iter(
@@ -1355,6 +1435,13 @@ let operations = () => {
     false,
     eq(left, wrap("B", Exp.temp(Atom(Bool(true))))),
   );
+  let hole = Exp.temp(EmptyHole);
+  expect_stop(
+    "two different tags, one over a hole",
+    false,
+    eq(wrap("A", hole), wrap("B", n(1))),
+  );
+  expect_stop("one tag, over a hole", true, eq(wrap("A", hole), left));
   expect_stop(
     "an earlier difference",
     false,
@@ -1884,6 +1971,50 @@ let cast_mark = (~expected, ~actual, src) => {
   };
 };
 
+/* A cast through Bool and back through ? keeps the pair's reported
+   type. Only the consistency check can catch the first cast. */
+let recovery_casts = () => {
+  let boolean = Typ.temp(Atom(Bool));
+  let cast = (v, ty) => IdTagged.elab_ascription(v, Asc(v, ty): Exp.term);
+  let bad = v =>
+    cast(cast(cast(v, boolean), Types.unknown), Typ.temp(Atom(Int)));
+  let check = (src, marked) => {
+    let exp = Programs.parse(src);
+    let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+    let typ = Test_Evaluator_Prelude.elaborated_type(info, exp);
+    let pair = Exp.strip_wrappers(elab);
+    let wrong: Exp.t =
+      switch (pair.term) {
+      | Tuple([left, right]) => {
+          ...pair,
+          term: Tuple([left, TupleEntry.map(bad, right)]),
+        }
+      | _ => Alcotest.fail("expected a pair")
+      };
+    let accepted = (e, ty) =>
+      switch (elaboration_keeps_type(info, e, ty)) {
+      | Holds => true
+      | Fails({ why, _ })
+          when String.is_substring(why, ~substring="unmarked cast") =>
+        false
+      | Fails({ why, _ }) => Alcotest.fail(why)
+      };
+    Alcotest.(check(bool))(
+      src ++ " in the second field",
+      false,
+      accepted(wrong, typ),
+    );
+    Alcotest.(check(bool))(
+      src ++ " around the pair",
+      marked,
+      accepted(cast(elab, boolean), boolean),
+    );
+  };
+  check("(1, 1)", false);
+  check("(nope, 1)", true);
+  check("(group_by_label(), 1)", true);
+};
+
 /* Rechecking after each step is the costly part. Keep the basic
    sharing, substitution and scope-exit cases quick and try the full
    combinations of owners and calls in the slow run. */
@@ -1901,6 +2032,17 @@ let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun
 let tests = (
   "TypeSafety",
   [
+    Alcotest.test_case(
+      "a free name explains no other use of it",
+      `Quick,
+      free_names,
+    ),
+    Alcotest.test_case("the slots of a partial call", `Quick, slots),
+    Alcotest.test_case(
+      "Recovery excuses a cast only over a mark",
+      `Quick,
+      recovery_casts,
+    ),
     Alcotest.test_case(
       "each wrong name of a theorem needs its own error",
       `Quick,
@@ -2702,6 +2844,13 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
     holds_of("group_by_label(?,`a`)"),
     holds_of("group_by_label(5,`a`)"),
     holds_of("group_by_label()"),
+    holds_of("group_by_label(1)"),
+    holds_of("group_by_label(1,2,3)"),
+    holds_of("group_by_label((1,2))"),
+    holds_of("(int_of_string(), (fun x:() -> x)())"),
+    holds_of("(group_by_label(), (fun x:() -> x)())"),
+    holds_of("group_by_label(5,_)"),
+    holds_of("group_by_label(5,_)(`a`)"),
     holds_of("group_by_label((1:?),_)(`a`)"),
     holds_of({|let t : ? = [(a="x",b=2)] in group_by_label(t,`a`)|}),
     holds_of("let t : (a=Int,b=Bool) = (1, ?=true) in t"),

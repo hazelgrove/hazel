@@ -106,6 +106,30 @@ let parts = (shown: Exp.t, whole: Exp.t): list(part) => {
         put: e => with_(Parens(e)),
       },
     ]
+  | (Cons(x, xs, ty), Cons(y, ys, _)) => [
+      {
+        shown: x,
+        whole: y,
+        put: e => with_(Cons(e, xs, ty)),
+      },
+      {
+        shown: xs,
+        whole: ys,
+        put: e => with_(Cons(x, e, ty)),
+      },
+    ]
+  | (ListConcat(xs, ys, ty), ListConcat(us, vs, _)) => [
+      {
+        shown: xs,
+        whole: us,
+        put: e => with_(ListConcat(e, ys, ty)),
+      },
+      {
+        shown: ys,
+        whole: vs,
+        put: e => with_(ListConcat(xs, e, ty)),
+      },
+    ]
   | _ => []
   };
 };
@@ -140,11 +164,21 @@ let rec one_more_part = (shown: Exp.t, whole: Exp.t): list(Exp.t) => {
      );
 };
 
-/* Texts are compared without what a cut may change: blanks, the backticks of
-   labels, the `+` before a sum type of one item (`+ …`), and how the size of a
-   number is written (`1.2…e19`), which the number tests of Test_Abbreviate
-   have. The number's digits do count. */
+/* Texts are compared without what a cut may change: blanks (but not those in a
+   string or a label), the backticks of labels, the `+` before a sum type of one
+   item (`+ …`), and how the size of a number is written (`1.2…e19`), which the
+   number tests of Test_Abbreviate have. The number's digits do count. */
 let comparable = (text: string): string => {
+  /* `1.2…e19` is two tokens and `4e-20` four: `…e19` and `e` are no names
+     there. */
+  let is_exponent = token =>
+    Str.string_match(Str.regexp({|^\(…\)?e[0-9]*$|}), token, 0);
+  let is_label = String.is_prefix(~prefix="`");
+  let is_spelled_out = token =>
+    String.is_prefix(token, ~prefix="\"")
+    || is_label(token)
+    || Token.is_var(token)
+    && !is_exponent(token);
   let replace = (pattern, by) =>
     Str.global_replace(Str.regexp(pattern), by);
   /* Before removing spaces, so the dot in `1 .x` cannot become a
@@ -154,11 +188,23 @@ let comparable = (text: string): string => {
        Token.is_float(token)
          ? String.filter(token, ~f=c => !Char.equal(c, '.')) : token
      )
+  /* A string or a name can have the text of a size in it: `"1e3"`. */
+  |> List.group(~break=(a, b) => is_spelled_out(a) || is_spelled_out(b))
+  |> List.map(~f=tokens => {
+       let text = String.concat(tokens);
+       switch (tokens) {
+       | [token] when is_spelled_out(token) =>
+         is_label(token)
+           ? String.filter(token, ~f=c => !Char.equal(c, '`')) : token
+       | _ =>
+         text
+         |> String.filter(~f=c => !Char.equal(c, ' '))
+         |> replace({|\([0-9]+\)\(…\)?e-[0-9]+|}, "…\\1…")
+         |> replace({|\([0-9]\)\(…\)?e[0-9]+|}, "\\1…")
+       };
+     })
   |> String.concat
-  |> String.filter(~f=c => !String.mem(" `", c))
-  |> replace({|\(^\|[(,=>:;{[]\)\+…|}, "\\1…")
-  |> replace({|\([0-9]+\)\(…\)?e-[0-9]+|}, "…\\1…")
-  |> replace({|\([0-9]\)\(…\)?e[0-9]+|}, "\\1…");
+  |> replace({|\(^\|[(,=>:;{[]\)\+…|}, "\\1…");
 };
 
 /* The first [n] characters, and the mark. Whole if they are all of them. */
@@ -430,11 +476,17 @@ let distinct_ids = seg => {
 };
 
 /* Printing leaves distinct pieces alone and separates repeated ones. */
-let separates_repeated_pieces = (seg: Segment.t): bool => {
-  let printed = ExpToSegment.uniquify_repeated_pieces(seg);
+let separates_repeated_pieces =
+    (~print=ExpToSegment.uniquify_repeated_pieces, seg: Segment.t): bool => {
+  let printed = print(seg);
   distinct_ids(printed)
   && List.length(printed) == List.length(seg)
-  && (!distinct_ids(seg) || Poly.equal(printed, seg));
+  && List.for_alli(List.zip_exn(seg, printed), ~f=(i, (piece, shown)) =>
+       Poly.equal(piece, shown)
+       || List.exists(List.take(seg, i), ~f=prior =>
+            !distinct_ids([prior, piece])
+          )
+     );
 };
 
 /* ===== The values ===== */
@@ -879,7 +931,8 @@ let laws =
       ~count=1000,
       "printed pieces have distinct ids, including inside folds",
       QCheck.make(~print=Segment.show, gen_pieces),
-      separates_repeated_pieces,
+      seg =>
+      separates_repeated_pieces(seg)
     );
 
 /* ===== Examples ===== */
@@ -938,7 +991,8 @@ let room_test =
   );
 
 let projection_test =
-  Alcotest.test_case("a cut needs a mark to lose a projection dot", `Quick, () =>
+  Alcotest.test_case(
+    "a cut needs a mark to lose a dot, or another character", `Quick, () =>
     List.iter(
       [
         ("tabc", "t.abc"),
@@ -948,13 +1002,74 @@ let projection_test =
         ("1.23abc", "1.23.abc"),
         ("a + b", "a +. b"),
         ({|"123"|}, {|"1.23"|}),
+        ({|"1e4"|}, {|"1e3"|}),
+        ({|"thequick…"|}, {|"the quick brown fox"|}),
+        ({|"the quic k…"|}, {|"the quick brown fox"|}),
+        ("(`ab…`=1)", "(`a bc`=1)"),
+        ("x1e4", "x1e3"),
       ],
       ~f=((shown, whole)) =>
       Alcotest.check(Alcotest.bool, whole, false, is_a_cut_of(~shown, whole))
     )
   );
 
+/* What the laws on counts and on ids must not let pass. */
+let counts_test =
+  Alcotest.(
+    test_case(
+      "a wrong count after :: or @ is caught",
+      `Quick,
+      () => {
+        let ty = Typ.unsettled;
+        let numbers = xs => values(List.map(xs, ~f=E.int));
+        let whole = numbers([1, 42, 400]);
+        let cut = n => values([E.int(1), count_mark(n)]);
+        List.iter(
+          [
+            (
+              E.cons(~ty, E.int(1), cut(2)),
+              E.cons(~ty, E.int(1), whole),
+              true,
+            ),
+            (
+              E.cons(~ty, E.int(1), cut(1)),
+              E.cons(~ty, E.int(1), whole),
+              false,
+            ),
+            (
+              E.list_concat(~ty, numbers([1]), cut(1)),
+              E.list_concat(~ty, numbers([1]), whole),
+              false,
+            ),
+          ],
+          ~f=((shown, whole, expected)) =>
+          check(
+            bool,
+            probe_render(shown),
+            expected,
+            counts_are_right(shown, whole),
+          )
+        );
+      },
+    )
+  );
+let ids_test =
+  Alcotest.(
+    test_case(
+      "a new id beside a repeated piece is caught",
+      `Quick,
+      () => {
+        let piece = () => List.hd_exn(exp_to_seg(parse("1")));
+        let (a, b) = (piece(), piece());
+        let accepts = printed =>
+          separates_repeated_pieces(~print=_ => printed, [a, a, b]);
+        check(bool, "one new id", true, accepts([a, piece(), b]));
+        check(bool, "two new ids", false, accepts([a, piece(), piece()]));
+      },
+    )
+  );
+
 let tests = (
   "AbbreviateCuts",
-  laws @ [names_test, room_test, projection_test],
+  laws @ [names_test, room_test, projection_test, counts_test, ids_test],
 );

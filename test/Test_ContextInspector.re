@@ -1,4 +1,4 @@
-/* The context panel as rendered: how it shows a type alias entry. */
+/* The context panel as rendered, including the targets of its links. */
 
 open Alcotest;
 open Language;
@@ -146,6 +146,55 @@ let kinds_of_tag = List.map(~f=text_without_tag_ids);
 let tests = (
   "ContextInspector",
   [
+    test_case(
+      "A theorem row jumps to the name declared in the program",
+      `Quick,
+      () => {
+        let program = parse_exp("theorem t = true in 1");
+        let site =
+          switch (program.term) {
+          | Theorem(h, _, _) => Hyp.rep_id(h)
+          /* Only a theorem has the name slot under test. */
+          | _ => fail("expected a theorem")
+          };
+        /* The program needs no builtins. Render only its own context. */
+        let (map, _) = Statics.mk(CoreSettings.on, Ctx.empty, program);
+        let body =
+          info_where(
+            map,
+            fun
+            | Atom(Int(_)) => true
+            /* Only the body is an integer. */
+            | _ => false,
+          );
+        let jumps = ref([]);
+        let globals = {
+          ...globals,
+          inject_global: action => {
+            jumps := [action, ...jumps^];
+            Ui_effect.Ignore;
+          },
+        };
+        let panel =
+          Web.ContextInspector.ctx_view(~globals, body.ctx)
+          |> H.unsafe_convert_exn;
+        let row =
+          switch (H.select(panel, ~selector=".context-entry")) {
+          | [row] => row
+          /* Missing and duplicate rows are both wrong. */
+          | rows =>
+            failf("expected one t:theorem row, got %d", List.length(rows))
+          };
+        check(string, "theorem row", "t:theorem", text(row));
+        H.User_actions.click_on(row);
+        switch (jumps^) {
+        | [JumpToTile(id)] =>
+          check(bool, "name tile", true, Id.equal(site, id))
+        /* No other action or number of jumps follows this link. */
+        | _ => fail("expected one jump to the theorem")
+        };
+      },
+    ),
     test_case(
       "a multi-binder recursive alias shows its head and its self-reference",
       `Quick,

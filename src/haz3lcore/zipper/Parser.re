@@ -792,13 +792,17 @@ let recover = (~limit=recovery_limit, ~observe=ignore, str, ~root) => {
     observe(spent);
     spent <= limit;
   };
-  read_segment(
-    ~loading=true,
-    ~within_budget,
-    ~min_segment_size=1,
-    str,
-    ~root,
-  );
+  open Util.Result.Syntax;
+  let* read =
+    read_segment(
+      ~loading=true,
+      ~within_budget,
+      ~min_segment_size=1,
+      str,
+      ~root,
+    );
+  /* Joining the pieces is work too. */
+  within_budget() ? Ok(read) : Error(Budget_exceeded);
 };
 
 /* An open quote or bracket needs typing at the caret: splicing a

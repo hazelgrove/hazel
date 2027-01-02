@@ -7,6 +7,7 @@ a comment that names one of these is found too, so word it otherwise."""
 import re
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 CLOCK = re.compile(
     r"\b(Sys\s*\.\s*time|gettimeofday|hrtime|cpuUsage|resourceUsage|date_now|new\s+Date|Date(?=\s*\()"
@@ -16,6 +17,10 @@ CLOCK = re.compile(
     r"|sleep|Thread\.delay|Time_ns\.pause|Atomics\.wait|set(Timeout|Interval)"
     r"|TimeUtil\.timed|JsUtil\.(precise_)?timestamp)\b"
 )
+# In Reason prose "time (" can introduce an aside. In Python it also
+# calls a directly imported function.
+PYTHON_CLOCK = re.compile(CLOCK.pattern + r"|\btime(_ns)?(?=\s+\()")
+
 # Each exemption covers one statement in one file, once.
 ALLOWED = {
     # The separate CI cost limit uses processor time directly when instruction
@@ -46,13 +51,32 @@ def clocks(path, text):
     found = []
     lines = text.split("\n")
     # Searched as a whole, as `Date` and `.now()` can stand on two lines.
-    for n in sorted({text.count("\n", 0, m.start()) + 1 for m in CLOCK.finditer(text)}):
+    pattern = PYTHON_CLOCK if path.endswith(".py") else CLOCK
+    offset, n = 0, 1
+    previous = None
+    for match in pattern.finditer(text):
+        n += text.count("\n", offset, match.start())
+        offset = match.start()
+        if n == previous:
+            continue
+        previous = n
         key = (path, lines[n - 1].strip())
         if key in allowed:
             allowed.remove(key)
         else:
             found.append((n, lines[n - 1].strip()))
     return found
+
+
+def scan(root):
+    suffixes = {".re", ".rei", ".ml", ".mli", ".js", ".cjs", ".mjs", ".sh", ".bash", ".t", ".py"}
+    return [
+        f"{path}:{n}: {line}"
+        for path in sorted(root.rglob("*"))
+        # A cram test can be a directory that ends in .t.
+        if path.is_file() and (path.name == "dune" or path.suffix in suffixes)
+        for n, line in clocks(path.as_posix(), path.read_text(encoding="utf-8"))
+    ]
 
 
 if __name__ == "__main__":
@@ -67,14 +91,19 @@ if __name__ == "__main__":
     for path, line in ALLOWED:
         assert CLOCK.search(line) and clocks(path, line + "\n" + line) == [(2, line)]
     assert not clocks("T.re", "let time = count(steps);")
-    suffixes = {".re", ".rei", ".ml", ".mli", ".js", ".cjs", ".mjs", ".sh", ".bash", ".t", ".py"}
-    found = [
-        f"{path}:{n}: {line}"
-        for root in ("test", "bench")
-        for path in sorted(Path(root).rglob("*"))
-        # A cram test can be a directory that ends in .t.
-        if path.is_file() and (path.name == "dune" or path.suffix in suffixes)
-        for n, line in clocks(path.as_posix(), path.read_text(encoding="utf-8"))
-    ]
+    for name in ("time", "time_ns"):
+        call = f"assert {name} () > 0"
+        assert clocks("test/t.py", f"from time import {name}\n{call}") == [(2, call)]
+    assert clocks("test/t.js", "performance\n.now(); Date.now(); Date.now()") == [
+        (1, "performance"), (2, ".now(); Date.now(); Date.now()")]
+    with TemporaryDirectory() as root:
+        cram = Path(root) / "example.t"
+        cram.mkdir()
+        run = cram / "run.t"
+        run.write_text("  $ echo ok\n", encoding="utf-8")
+        assert scan(Path(root)) == []
+        run.write_text("  $ sleep 1\n", encoding="utf-8")
+        assert scan(Path(root)) == [f"{run}:1: $ sleep 1"]
+    found = scan(Path("test")) + scan(Path("bench"))
     if found:
         sys.exit("A test reads a clock (scripts/check_test_clocks.py):\n" + "\n".join(found))

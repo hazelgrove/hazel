@@ -163,9 +163,10 @@ let recursive = (n: int, leaf: Typ.t): Typ.t => {
 /* [f] at a size and at twice that: [count] says how much it did, and the second
    does at most [growth] times as much. Some read only a part that all sizes
    share, and do the same. */
-let at_once = (~count: ref(int), ~n: int, ~growth=5, name, f: int => unit) =>
+let at_once =
+    (~count: ref(int), ~n: int, ~growth=5, ~grows=true, name, f: int => unit) =>
   test_case(name, `Quick, () =>
-    WorkCount.check_growth(~n, ~growth, ~grows=false, ~what=name, n =>
+    WorkCount.check_growth(~n, ~growth, ~grows, ~what=name, n =>
       snd(WorkCount.counted(count, () => f(n)))
     )
   );
@@ -640,6 +641,9 @@ let resolved =
     at_once(
       ~count=looks,
       ~n=10,
+      /* The member is shared at every leaf. This partial walk even
+         reads fewer tags at depth 20 than at 10. */
+      ~grows=false,
       "leave_scope, doubled",
       n => {
         let m = TyVar.of_written("m");
@@ -718,16 +722,26 @@ let shadowing = (shape, make) =>
           let ty = make(n, leaf());
           let y = TyVar.of_written("y");
           let newest = t(Atom(Bool));
-          let (extended, reads) =
+          let first = int_ty();
+          let ((before, extended), reads) =
             WorkCount.counted(
               looks,
               () => {
-                let ctx = Ctx.extend_alias(ctx, x, Id.invalid, int_ty());
+                let ctx = Ctx.extend_alias(ctx, x, Id.invalid, first);
                 let ctx = Ctx.extend_alias(ctx, y, Id.invalid, ty);
-                Ctx.extend_alias(ctx, x, Id.invalid, newest);
+                (ctx, Ctx.extend_alias(ctx, x, Id.invalid, newest));
               },
             );
           check(int, "type reads while extending the context", 0, reads);
+          check(
+            bool,
+            "the first type given to x",
+            true,
+            Option.exists(
+              Ctx.lookup_alias(before, x),
+              ~f=phys_equal(first),
+            ),
+          );
           check(
             bool,
             "the same type for y",
@@ -1275,6 +1289,33 @@ let shown_together = {
   ];
 };
 
+/* Head checks can stop before the growing part. In [discarded] only
+   the saved argument of the name grows, so require growth only for
+   operations that visit that argument. */
+let grows = (shape, operation) =>
+  switch (shape, operation) {
+  | (
+      "discarded",
+      "substitution" | "substitution of itself" | "deferred arguments" |
+      "an entry" |
+      "substitution in an expression's types" |
+      "equality with names" |
+      "what of a module goes through ?" |
+      "equality of expressions",
+    ) =>
+    true
+  | ("discarded", _)
+  | ("signatures", "kinds")
+  | ("functions", "a function's type" | "a list's type")
+  | (
+      "a family" | "a family of functions" | "a family of signatures",
+      "contractive",
+    ) =>
+    false
+  | (_, "a kind") => String.equal(shape, "applications")
+  | _ => true
+  };
+
 let tests = (
   "TypWalk",
   programs
@@ -1285,7 +1326,12 @@ let tests = (
   @ List.concat_map(shapes, ~f=((shape, make)) =>
       [shadowing(shape, make)]
       @ List.map(of_one, ~f=((name, f)) =>
-          at_once(~count=looks, ~n=10, name ++ ", " ++ shape, n =>
+          at_once(
+            ~grows=grows(shape, name),
+            ~count=looks,
+            ~n=10,
+            name ++ ", " ++ shape,
+            n =>
             List.iter(leaves, ~f=((_, leaf)) => f(make(n, leaf())))
           )
         )
@@ -1298,7 +1344,12 @@ let tests = (
               QuickAndSlow.is_quick_run
               && String.equal(name, "a label that a message does not show")
                 ? 4 : 10;
-            at_once(~count=looks, ~n, name ++ ", " ++ shape, n =>
+            at_once(
+              ~grows=grows(shape, name),
+              ~count=looks,
+              ~n,
+              name ++ ", " ++ shape,
+              n =>
               List.iter(
                 leaves,
                 ~f=((_, leaf)) => {

@@ -347,6 +347,24 @@ let projection_postfix =
   | ([_, _, ..._], _) => None
   };
 
+let is_projection = (any_term: Language.Any.t) =>
+  switch (any_term) {
+  | Language.Grammar.Exp({ term: Dot(_, _), _ })
+  | Typ({ term: ProdProjection(_) | Path(Select(_)), _ }) => true
+  | Exp(_)
+  | Pat(_)
+  | Typ(_)
+  | TPat(_)
+  | Rul(_)
+  | Drv(_)
+  | Mod(_)
+  | Sig(_)
+  | Hyp(_)
+  | MPat(_)
+  | Label(_)
+  | Any () => false
+  };
+
 let tiles_data =
     (
       ~term_data: TermData.t,
@@ -362,26 +380,9 @@ let tiles_data =
     let+ tile = TermData.root_tile(id, term_data);
     (id, Tile.mold(tile), Measured.find_shards(~msg, tile, measured));
   };
-  let is_projection =
-    switch (any_term) {
-    | Language.Grammar.Exp({ term: Dot(_, _), _ })
-    | Typ({ term: ProdProjection(_) | Path(Select(_)), _ }) => true
-    | Exp(_)
-    | Pat(_)
-    | Typ(_)
-    | TPat(_)
-    | Rul(_)
-    | Drv(_)
-    | Mod(_)
-    | Sig(_)
-    | Hyp(_)
-    | MPat(_)
-    | Label(_)
-    | Any () => false
-    };
   let default = () =>
     any_term |> Language.Any.form_ids |> List.filter_map(~f=of_tile);
-  switch (is_projection ? of_tile(id) : None) {
+  switch (is_projection(any_term) ? of_tile(id) : None) {
   | Some((id, dot_mold, dot_shards)) =>
     switch (
       projection_postfix(~term_data, ~measured, id, dot_mold, dot_shards)
@@ -583,6 +584,22 @@ let simple_arm =
 open Util.WebUtil;
 
 module Errors = {
+  /* A projection's error covers only the postfix. Start both the backing
+     and the arm at this dot, even in a chain or across a line break. */
+  let simple_region = (~syntax: CachedSyntax.t, tile: Tile.t) => {
+    open OptUtil.Syntax;
+    let* range = term_range(~syntax, Tile(tile));
+    let* seg = TermData.segment(tile.id, syntax.term_data);
+    if (is_projection(Id.Map.find_exn(syntax.terms, tile.id))) {
+      let+ dot = Measured.find_opt_by_id(tile.id, syntax.measured);
+      let postfix =
+        List.drop_while(seg, ~f=p => !Id.equal(Piece.id(p), tile.id));
+      ((dot.origin, snd(range)), postfix);
+    } else {
+      Some((range, seg));
+    };
+  };
+
   /* The nodes drawn for one error/warning id; empty if the id has no
    * on-screen measurements (e.g. inside a fold). */
   let nodes_of_id =
@@ -622,26 +639,18 @@ module Errors = {
        * error/warning color, over a strokeless term-shaped backing (the
        * red/orange analog of the probe refractor backing). */
       | Some(t) when simple_indication =>
-        switch (term_range(~syntax, Piece.Tile(t))) {
-        /* Not measured, e.g. inside a fold (or an exercise-mode editor that
-         * doesn't contain the term). Checking the term's two end points is
-         * enough for the backing below too: a term's segment is either
-         * entirely measured or entirely inside a fold. */
+        switch (simple_region(~syntax, t)) {
         | None => []
-        | Some(range) =>
+        | Some((range, seg)) =>
           let backing =
-            switch (TermData.segment(id, syntax.term_data)) {
-            | Some(seg) =>
-              Highlight.of_segment(
-                ~measured=syntax.measured,
-                ~shape_map=syntax.shape_map,
-                ~font_metrics,
-                ~shape_init=Some(Convex),
-                ~clss=["simple-backing", is_warning ? "warning" : "error"],
-                seg,
-              )
-            | None => []
-            };
+            Highlight.of_segment(
+              ~measured=syntax.measured,
+              ~shape_map=syntax.shape_map,
+              ~font_metrics,
+              ~shape_init=Some(Convex),
+              ~clss=["simple-backing", is_warning ? "warning" : "error"],
+              seg,
+            );
           backing
           @ simple_arm(
               ~font_metrics,

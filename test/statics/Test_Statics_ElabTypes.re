@@ -414,31 +414,55 @@ type stage =
   | Elaboration(Statics.Map.t)
   | Residual(bool); /* whether the program was complete */
 
-let owner = (env, e) =>
+type module_exports = {
+  by_owner: Ctx.TyVarMap.t((Var.t, list(Var.t))),
+  by_place: list((list(Var.t), TyVar.t)),
+};
+
+let owner = (exports, env, e) => {
+  let rec projected = (e, path) =>
+    switch (Exp.strip_wrappers(e).term) {
+    | Var(x) =>
+      Option.bind(Option.join(lookup(env, x)), ~f=ty =>
+        Option.bind(ObjectTable.find(Lazy.force(exports), ty), ~f=ex =>
+          List.Assoc.find(ex.by_place, path, ~equal=List.equal(String.equal))
+        )
+      )
+    | Dot(inner, { term: Label(l), _ }) => projected(inner, [l, ...path])
+    /* Only variables and projections from them can name an existing owner. */
+    | _ => None
+    };
   switch (Exp.strip_wrappers(e).term) {
   | Var(x) => Option.map(binding(env, x), ~f=fst)
+  | Dot(inner, { term: Label(l), _ }) when Lazy.is_val(exports) =>
+    projected(inner, [l])
+  /* Only variables and projections from them can name an existing owner. */
   | _ => None
   };
+};
 
 /* A plain alias preserves the owner. A pattern with an ascription
    can seal the module and must get its own binding. */
-let binding_of = (env, p, e, ty) =>
-  switch (Pat.strip_wrappers(p).term, owner(env, e)) {
+let binding_of = (exports, env, p, e, ty) =>
+  switch (Pat.strip_wrappers(p).term, owner(exports, env, e)) {
   | (Var(x), Some(name)) => [(x, (name, ty))]
   | _ => bound(p, ty)
   };
 
 /* Among surviving exports of the same owner use the first
-   label in path order, independent of declaration order. */
-let export_owner = (siblings, name, label) =>
+   place in path order, independent of declaration order. */
+let export_owner = (siblings, name, (head, rest) as place) =>
   Ctx.TyVarMap.update(
     siblings,
     name,
     ~f=
       fun
-      | Some(Grammar.ValueRoot(old) as root)
-          when Known.compare_places([old], [label]) <= 0 => root
-      | _ => Grammar.ValueRoot(label),
+      | Some((old_head, old_rest) as old)
+          when
+            Known.compare_places([old_head, ...old_rest], [head, ...rest])
+            <= 0 => old
+      | Some(_)
+      | None => place,
   );
 
 /* Only a signature that reaches the result can bind its siblings.
@@ -446,26 +470,66 @@ let export_owner = (siblings, name, label) =>
 let returned = (exports, outside, ty) => {
   let local = name =>
     !List.exists(outside, ~f=((_, (x, _))) => TyVar.equal(x, name));
+  /* Rewriting an outer signature allocates fresh nodes for nested signatures
+     inside it; carry their export tables forward for enclosing functions. */
+  let rec preserve = (before: Typ.t, after: Typ.t) =>
+    if (!phys_equal(before, after)) {
+      Option.iter(
+        ObjectTable.find(exports, before),
+        ~f=ObjectTable.set(exports, after),
+      );
+      let ps1 = TypWalk.parts(before);
+      let ps2 = TypWalk.parts(after);
+      if (List.length(ps1) == List.length(ps2)) {
+        List.iter2_exn(ps1, ps2, ~f=preserve);
+      };
+    };
   let close = (siblings, ty) => {
-    let leaves = name => Ctx.TyVarMap.mem(siblings, name) && local(name);
+    let place_of = name =>
+      local(name) ? Ctx.TyVarMap.find(siblings, name) : None;
     let reveal =
       TypWalk.once((go, t) =>
         switch (t.term) {
-        | Unknown(Erased(path))
-            when Option.exists(Typ.long_path_root(path), ~f=leaves) => path
+        | Unknown(Erased(path)) =>
+          switch (Option.bind(Typ.long_path_root(path), ~f=place_of)) {
+          | Some((_, rest)) =>
+            List.is_empty(rest)
+              ? path
+              : TypWalk.map_roots(
+                  root =>
+                    switch (root.term) {
+                    | Var(_) => Typ.project(~last=ModuleStep, root, rest)
+                    /* Only the root variable starts the erased path. */
+                    | _ => root
+                    },
+                  path,
+                )
+          | None => go(t)
+          }
+        /* Only an erased unknown holds a retained owner path. */
         | _ => go(t)
         }
       );
-    Typ.bind_paths(~siblings, Typ.map_term(~f_typ=reveal, ty));
+    let roots = {
+      let acc = ref(Ctx.TyVarMap.empty);
+      Ctx.TyVarMap.iteri(siblings, ~f=(~key, ~data as (head, _)) =>
+        acc := Ctx.TyVarMap.set(acc^, ~key, ~data=Grammar.ValueRoot(head))
+      );
+      acc^;
+    };
+    let closed =
+      Typ.bind_paths(~siblings=roots, Typ.map_term(~f_typ=reveal, ty));
+    preserve(ty, closed);
+    closed;
   };
   Typ.map_term(
     ~f_typ=
       TypWalk.once((go, t) =>
         switch (ObjectTable.find(exports, t)) {
-        | Some(siblings) =>
-          let closed = close(siblings, go(t));
+        | Some(ex) =>
+          let closed = close(ex.by_owner, go(t));
           /* A captured owner can leave at the enclosing function. */
-          ObjectTable.set(exports, closed, siblings);
+          ObjectTable.set(exports, closed, ex);
           closed;
         | None => go(t)
         }
@@ -497,6 +561,8 @@ let rec type_of =
     | Elaboration(_) => false
     };
   let go = type_of(~at, env);
+  let close_returned = ty =>
+    Lazy.is_val(exports) ? returned(Lazy.force(exports), env, ty) : ty;
   /* At elaboration, every argument must supply the input type. A step
      can reveal two *incompatible* types on either side of an application
      checked at ?. For example, ((let z=1 in fun x:Bool -> x):?)(3).
@@ -651,10 +717,14 @@ let rec type_of =
       Prod(List.map(entries, ~f=TupleEntry.close_type_if(true))) |> temp;
     /* It carries the type its elements were cast to. */
     | ListLit((es, ty)) =>
-      let+ ty = one([Some(ty), ...List.map(es, ~f=go)]);
+      let+ ty =
+        one([
+          Some(ty),
+          ...List.map(es, ~f=e => Option.map(go(e), ~f=close_returned)),
+        ]);
       List(ty) |> temp;
     | Cons(e1, e2, ty) =>
-      let hd = go(e1);
+      let hd = Option.map(go(e1), ~f=close_returned);
       let tl = go(e2);
       let list = Option.map(hd, ~f=ty => List(ty) |> temp);
       one([Some(List(ty) |> temp), list, tl]);
@@ -679,7 +749,7 @@ let rec type_of =
       |> one(~branches=true);
     | Let(p, def, body) =>
       let ty = go(def);
-      type_of(~at, binding_of(env, p, def, ty) @ env, body);
+      type_of(~at, binding_of(exports, env, p, def, ty) @ env, body);
     | FixF(p, def, _) =>
       /* `fix (p : T) -> def` is bound to itself, so it is of type T, or of `?`
          where its binder says none. Its names are what the pattern p makes of
@@ -692,7 +762,8 @@ let rec type_of =
         };
       let written = Some(whole);
       let names = bound(unpack, written);
-      let def = type_of(~at, names @ env, def);
+      let def =
+        Option.map(type_of(~at, names @ env, def), ~f=close_returned);
       /* Where it gives no name to itself, only its body says what it is. */
       List.is_empty(names) ? def : one([written, def]);
     /* It says what its parameter is, and has to cast its argument to that if
@@ -711,10 +782,7 @@ let rec type_of =
       /* Compare the body in its own scope. Close only the signatures
          in this function's result, where each call gets its own owners. */
       let+ out = type_of(~at, bound(p, Some(ty)) @ env, body);
-      let out =
-        Lazy.is_val(exports)
-          ? returned(Lazy.force(exports), env, out) : out;
-      Arrow(ty, out) |> temp;
+      Arrow(ty, close_returned(out)) |> temp;
     | TypFun(tp, body, _) =>
       /* One that implicit quantification put around a term is part of what
          statics records of that term (Statics.uexp_to_info_map), as is each of
@@ -733,14 +801,14 @@ let rec type_of =
             when
               phys_equal(e, wrapped(body))
               && ImplicitQuantification.is_implicit_tpat(tp) =>
-          at(e, Type(Poly(tp, ty) |> temp))
+          at(e, Type(Poly(tp, close_returned(ty)) |> temp))
         | Missing
         | Type(_)
         | Types(_)
         | Cast(_) => at(e, said)
         };
       let+ ty = type_of(~at, env, body);
-      Poly(tp, ty) |> temp;
+      Poly(tp, close_returned(ty)) |> temp;
     | TypAp(fn, arg) =>
       let* fn = go(fn);
       switch (head(fn)) {
@@ -817,9 +885,14 @@ let rec type_of =
             );
           let left =
             List.zip_exn(args, tys)
-            |> List.filter_map(~f=((arg, ty)) =>
-                 is_left(arg) ? Some(ty) : None
-               );
+            |> List.filter(~f=((arg, _)) => is_left(arg))
+            /* As they were written, not as the fields stand. */
+            |> List.stable_sort(~compare=((a, _), (b, _)) => {
+                 let number = arg =>
+                   Exp.deferral_number(TupleEntry.value(arg));
+                 Option.compare(Int.compare, number(a), number(b));
+               })
+            |> List.map(~f=snd);
           /* Nor is it known what one takes that has a hole for a label. */
           let waits = List.exists(args, ~f=TupleEntry.label_unknown);
           let ty_in =
@@ -854,7 +927,7 @@ let rec type_of =
       | (Sig(s), Label(l)) =>
         /* Still unknown to evaluation. Keep the path for a result
            that may export this same owner under a sibling name. */
-        let owner = gradual ? None : owner(env, e);
+        let owner = gradual ? None : owner(exports, env, e);
         let erased = path =>
           Option.map(owner, ~f=name =>
             temp(Unknown(Erased(Typ.project(temp(Var(name)), path))))
@@ -891,6 +964,7 @@ let rec type_of =
         };
       let field = (item, x, actual) => Sig.Val(x, checked(item, x, actual));
       let siblings = ref(Ctx.TyVarMap.empty);
+      let places = ref([]);
       let items = ModuleHelpers.exported_names(items);
       let init = (env, []);
       let (_, members) =
@@ -922,14 +996,36 @@ let rec type_of =
             let ty = type_of(~at, env, def);
             let vars =
               Option.value_map(Mod.binder(item), ~default=[], ~f=p =>
-                binding_of(env, p, def, ty)
+                binding_of(exports, env, p, def, ty)
               );
             if (!gradual) {
               List.iter(names.values, ~f=((x, label)) =>
                 switch (binding(vars, x)) {
                 | Some((name, Some(t))) when Typ.is_module(Ctx.empty, t) =>
-                  siblings := export_owner(siblings^, name, label)
-                | _ => ()
+                  siblings := export_owner(siblings^, name, (label, []));
+                  places := [([label], name), ...places^];
+                  if (Lazy.is_val(exports)) {
+                    Option.iter(
+                      ObjectTable.find(Lazy.force(exports), t),
+                      ~f=inner => {
+                        Ctx.TyVarMap.iteri(
+                          inner.by_owner,
+                          ~f=(~key as own, ~data as (head, rest)) =>
+                          siblings :=
+                            export_owner(
+                              siblings^,
+                              own,
+                              (label, [head, ...rest]),
+                            )
+                        );
+                        List.iter(inner.by_place, ~f=((place, own)) =>
+                          places := [([label, ...place], own), ...places^]
+                        );
+                      },
+                    );
+                  };
+                | Some((_, Some(_) | None))
+                | None => ()
                 }
               );
             };
@@ -961,7 +1057,14 @@ let rec type_of =
         )
         |> temp;
       if (!Ctx.TyVarMap.is_empty(siblings^)) {
-        ObjectTable.set(Lazy.force(exports), actual, siblings^);
+        ObjectTable.set(
+          Lazy.force(exports),
+          actual,
+          {
+            by_owner: siblings^,
+            by_place: places^,
+          },
+        );
       };
       /* The seal carries its public signature on the erased declaration.
          A residual branch is still at that signature. Check the fields
@@ -2600,6 +2703,51 @@ module A : Key = { type T = Int; let make = fun n -> n; let read = fun t -> t } 
 let f3 = fun (n : Int) ->
   module Local : Key = A in
   {module M = Local; let key = Local.make(n)} in
+let p = f3(1) in
+p.M.read(p.key)|},
+          {|type Key = { type T; let make : Int -> T; let read : T -> Int } in
+module A : Key = { type T = Int; let make = fun n -> n; let read = fun t -> t } in
+let f3 = typfun a ->
+  module Local : Key = A in
+  {module M = Local; let key = Local.make(1)} in
+let p = f3@<Int> in
+p.M.read(p.key)|},
+          {|type Key = { type T; let make : Int -> T; let read : T -> Int } in
+module A : Key = { type T = Int; let make = fun n -> n; let read = fun t -> t } in
+let xs = [module Local : Key = A in {module M = Local; let key = Local.make(1)}] in
+case xs | p :: _ => p.M.read(p.key) | _ => 0 end|},
+          {|type Key = { type T; let make : Int -> T; let read : T -> Int } in
+module A : Key = { type T = Int; let make = fun n -> n; let read = fun t -> t } in
+let xs = (module Local : Key = A in {module M = Local; let key = Local.make(1)}) :: [] in
+case xs | p :: _ => p.M.read(p.key) | _ => 0 end|},
+          {|type Key = { type T; let make : Int -> T; let read : T -> Int } in
+module A : Key = { type T = Int; let make = fun n -> n; let read = fun t -> t } in
+let p = fix _ ->
+  module Local : Key = A in
+  {module M = Local; let key = Local.make(1)} in
+p.M.read(p.key)|},
+          {|type Key = { type T; let make : Int -> T; let read : T -> Int } in
+module A : Key = { type T = Int; let make = fun n -> n; let read = fun t -> t } in
+let f = fun (x : Int) ->
+  module Outer : Key = A in
+  fun (y : Int) ->
+    module Mid : Key = A in
+    fun (z : Int) ->
+      { module M = Mid; module N = { module O = Outer; let km = Mid.make(y); let ko = Outer.make(x) } } in
+let p = f(1)(2)(3) in
+p.M.read(p.N.km) + p.N.O.read(p.N.ko)|},
+          {|type Key = { type T; let make : Int -> T; let read : T -> Int } in
+module A : Key = { type T = Int; let make = fun n -> n; let read = fun t -> t } in
+let f3 = fun (n : Int) ->
+  module Local : Key = A in
+  {module I = {module M = Local}; let key = Local.make(n)} in
+let p = f3(1) in
+p.I.M.read(p.key)|},
+          {|type Key = { type T; let make : Int -> T; let read : T -> Int } in
+module A : Key = { type T = Int; let make = fun n -> n; let read = fun t -> t } in
+let f3 = fun (n : Int) ->
+  module Outer = { module Local : Key = A } in
+  { module M = Outer.Local; let key = Outer.Local.make(n) } in
 let p = f3(1) in
 p.M.read(p.key)|},
           {|type C = { type T; let v : T; let read : T -> Int } in

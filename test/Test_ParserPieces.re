@@ -1338,8 +1338,14 @@ let tests = (
         let text = "1";
         let spent = ref(0);
         let observe = n => spent := n;
+        let before = Haz3lcore.TypingWork.total^;
         ignore(Recovery.recover(~observe, text, ~root=Exp));
         Alcotest.(check(bool))("one step", true, spent^ > 0);
+        Alcotest.(check(int))(
+          "all of the work is seen",
+          Haz3lcore.TypingWork.total^ - before,
+          spent^,
+        );
         switch (
           Recovery.recover(~limit=spent^, text, ~root=Exp),
           Recovery.recover(~limit=spent^ - 1, text, ~root=Exp),

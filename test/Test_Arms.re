@@ -405,6 +405,15 @@ let multiline_projection_draws_positive_shards =
         "multiline projection drew no shards",
       );
     };
+    if (!
+          List.exists(shards, ~f=((_, m: Measured.measurement)) =>
+            m.last.row == proj.term_r.row
+          )) {
+      fail_prop(
+        "multiline_projection_draws_positive_shards",
+        "no shard reaches the label's row",
+      );
+    };
     List.iter(shards, ~f=((_, m: Measured.measurement)) =>
       if (m.origin.row != m.last.row || m.last.col <= m.origin.col) {
         fail_prop(
@@ -605,6 +614,54 @@ let projection_drawing_law = {
   );
 };
 
+/* Hold the dot and label fixed and change the receiver. Both the backing
+   and the arm must stay put. Moving the dot or growing the label must
+   change each of them. Compare the rendered shapes without relying on
+   a particular font or on the SVG path notation. */
+let simple_projection_error = () => {
+  let drawing = src => {
+    let editor = editor_of_src(src);
+    let syntax = editor.syntax;
+    let statics = Test_ProblemCollection.statics_of_editor(editor);
+    let info_map = statics.info_map;
+    let error_ids = statics.error_ids;
+    let drawn =
+      ErrorSites.drawn(~info_map, ~measured=syntax.measured, error_ids);
+    let proj =
+      List.find_exn(measured_projections(editor), ~f=p =>
+        mem_id(drawn, p.dot_id)
+      );
+    let nodes =
+      Web.Arms.Errors.nodes_of_id(
+        ~simple_indication=true,
+        ~font_metrics=Web.FontMetrics.init,
+        ~syntax,
+        ~completion=Web.Arms.lazy_completion(editor.state.zipper),
+        proj.dot_id,
+      );
+    check(int, src, 2, List.length(nodes));
+    List.map(nodes, ~f=n => H.to_string_html(H.unsafe_convert_exn(n)));
+  };
+  let compare = (before, long, short, after) => {
+    let draw = body => drawing(before ++ body ++ after);
+    check(
+      list(string),
+      "same dot and label on separate rows",
+      draw(long ++ ".\n  c"),
+      draw("  " ++ short ++ ".\n  c"),
+    );
+    let expected = draw(long ++ ".c");
+    check(list(string), "same .c", expected, draw("  " ++ short ++ ".c"));
+    List.iter([" " ++ short ++ ". c", long ++ ".cc"], ~f=body =>
+      List.iter2_exn(expected, draw(body), ~f=(a, b) =>
+        check(bool, "different postfix: " ++ body, false, String.equal(a, b))
+      )
+    );
+  };
+  compare("let t = (a=(b=1)) in ", "t.a", "t", "");
+  compare("type A = (a=Int, b=Int) in let x : ", "(A)", "A", " = ? in x");
+};
+
 let test_issue_3709_examples = () =>
   List.iter(
     [
@@ -660,6 +717,11 @@ let test_issue_3709_examples = () =>
 let tests = (
   "Arms",
   [
+    test_case(
+      "A simple projection error covers just the postfix",
+      `Quick,
+      simple_projection_error,
+    ),
     test_case("connectors at every small position", `Quick, test_connectors),
     test_case(
       "issue 3709 projection examples",
