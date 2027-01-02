@@ -234,14 +234,31 @@ let label_fits_after = (shape: Nib.Shape.t): bool =>
   | Convex => false
   };
 
+/* Whether a tile opens an import list (`(`, `()`, or their application forms),
+   which has Label molds only for `M.(a, b)` and never names a single label. */
+let is_label_list_opener = (t: Tile.t): bool =>
+  switch (t.form) {
+  | Compound(Parens | Ap | ApEmpty) => true
+  | Tok(tok) => String.equal(tok, Token.empty_tuple)
+  /* Only parentheses and empty tuples open an import list;
+     any other form is a single label or non-label token. */
+  | Compound(_)
+  | TokInfix(_) => false
+  };
+/* Whether a tile is syntax of an import list (`(`, `)`, `()`, `,`),
+   which has Label molds only for `M.(a, b)` and never names a label. */
+let is_label_list_syntax = (t: Tile.t): bool =>
+  switch (t.form) {
+  | Compound(Comma) => true
+  /* Any other form is list syntax iff it opens an import list. */
+  | Compound(_)
+  | Tok(_)
+  | TokInfix(_) => is_label_list_opener(t)
+  };
 /* Whether a tile can be a label, where a dot or a tuple's `=` makes it one. */
-let is_label_list_syntax = (t: Tile.t) =>
-  Tile.is_paren_shaped(t)
-  || Tile.is_empty_tuple_shaped(t)
-  || Tile.is_comma(t);
 let can_be_label = (t: Tile.t): bool =>
-  !is_label_list_syntax(t)
-  && !List.is_empty(Form.remold_candidates(Tile.label(t), Label));
+  !List.is_empty(Form.remold_candidates(Tile.label(t), Label))
+  && !is_label_list_syntax(t);
 
 /* How many times a tile was remolded, for the performance budgets. */
 let tiles_remolded = ref(0);
@@ -507,10 +524,7 @@ and remold_one =
   /* Type and pattern paths take one name. Only an expression dot
      admits the parentheses of a selection. */
   | [Tile(t), ..._]
-      when
-        !several
-        && Sort.equal(sort, Label)
-        && (Tile.is_paren_shaped(t) || Tile.is_empty_tuple_shaped(t)) => (
+      when !several && Sort.equal(sort, Label) && is_label_list_opener(t) => (
       acc,
       shape,
       seg,
