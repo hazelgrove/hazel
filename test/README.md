@@ -62,8 +62,14 @@ shared entries. The Auto Probe work bound runs with the scaling checks.
 Evaluation and probe samples are checked on selected running examples.
 The statics law itself applies to incomplete and ill-typed inputs too.
 
-Start at `CachedStatics.from_term`. Only the last completed walk of the
-live editor is a candidate. `Statics.exp_step` continues a chain and
+Start at `CachedStatics.from_term`. A recent program can return its
+whole answer and matching walk from the bounded memo. When undo or a
+slide change restores the Info map directly, the editor can recover the
+walk for that same map. The tests also force a miss to exercise reuse
+between definitions even on a return to an earlier program.
+
+On a miss, the live editor supplies its last completed walk.
+`Statics.exp_step` continues a chain and
 `DefinitionWalk.prepare` checks a binding before the rest, then finishes
 it once its uses are known. Module signatures, shadowing and disputes
 remain in the module rule. The next binding can reuse work when the
