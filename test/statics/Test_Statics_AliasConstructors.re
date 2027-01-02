@@ -2,10 +2,7 @@ open Alcotest;
 open Language;
 open Test_Statics_Prelude;
 
-/* Which constructors a type declaration brings into scope
-   (TypeDecl.bind_constructors): those of the sum its definition leads to
-   through names and projections, and none once a type application is met. */
-
+/* Only a written sum introduces constructors. */
 let info_map = (program: string): Statics.Map.t =>
   statics(AtOnce.exp(program));
 
@@ -34,9 +31,52 @@ let undefined = (program: string): list(string) =>
   |> List.sort(~compare=String.compare);
 
 /* Uses of `+ A + B(Int)` in expressions and in patterns. */
-let uses = "case B(3) | A => 0 | B(n) => n end";
+let uses = "case (B(3) : T) | A => 0 | B(n) => n end";
+
+let shadow = "type T = + A(Int) in type V = + A(Bool) in ";
+let exported = "module M = { type O = + N + S(Int) } in ";
 
 let rows: list((string, string, expected)) = [
+  (
+    "an expected alias selects the earlier constructor and pattern",
+    shadow ++ "type U = T in let x : U = A(1) in case x | A(n) => n end",
+    Fits,
+  ),
+  (
+    "a module's own sum is visible to later items",
+    "module M = { type T(a) = (+ MadeHere(a) + Empty); let x = MadeHere(1) } in M.x",
+    Fits,
+  ),
+  (
+    "a module's alias introduces no constructors to later items",
+    "module M = { type O = + Fresh(Int) } in module P = { type U = M.O; let x = Fresh(1) } in P.x",
+    Undefined(["Fresh"]),
+  ),
+  (
+    "an alias member still exports constructors through the module",
+    exported ++ "module P = { type U = M.O } in P.S(1)",
+    Fits,
+  ),
+  (
+    "an alias outside a module introduces no constructors",
+    "module M = { type O = + Fresh(Int) } in type O = M.O in Fresh(1)",
+    Undefined(["Fresh"]),
+  ),
+  (
+    "an alias with parameters binds only the type name",
+    "module M = { type T(a) = + Build(a) } in type U(a) = M.T(a) in Build(true)",
+    Undefined(["Build"]),
+  ),
+  (
+    "a sum in a projector",
+    "type T = ^^fold((+ Packed(Int))) in Packed(3)",
+    Fits,
+  ),
+  (
+    "a written recursive sum",
+    "type T = rec X -> (+ StopHere + Again(X)) in Again(StopHere)",
+    Fits,
+  ),
   (
     "a module's sum",
     "module M = { type T = + A + B(Int) } in type T = M.T in " ++ uses,
@@ -72,12 +112,12 @@ let rows: list((string, string, expected)) = [
   ),
   (
     "a recursive sum",
-    "module M = { type T = + Z + S(T) } in type N = M.T in case S(S(Z)) | S(S(_)) => 1 | _ => 0 end",
+    "module M = { type T = + Z + S(T) } in type N = M.T in case (S(S(Z)) : N) | S(S(_)) => 1 | _ => 0 end",
     Fits,
   ),
   (
     "a recursive sum in parentheses, projected from a tuple",
-    "type T = ((t = (+ A + B(T))))..t in case B(A) | A => 0 | B(_) => 1 end",
+    "type T = ((t = (+ A + B(T))))..t in case (B(A) : T) | A => 0 | B(_) => 1 end",
     Fits,
   ),
   (
@@ -110,7 +150,7 @@ let rows: list((string, string, expected)) = [
   ),
   (
     "an application of the module's own family",
-    "module M = { type F(a) = + C(a); type I = F(Int) } in type F = M.F in type T = M.I in C(true)",
+    "module M = { type F(a) = + C(a); type I = F(Int) } in type F = M.F in type T = M.I in M.C(true)",
     Fits,
   ),
   (
@@ -137,13 +177,13 @@ let rows: list((string, string, expected)) = [
   ),
   (
     "a module's family",
-    "module M = { type L(a) = + E + C(a, L(a)) } in type L = M.L in (C(1, E), C(true, E), case C(1, E) | C(n, _) => n | E => 0 end)",
+    "module M = { type L(a) = + E + C(a, L(a)) } in type L = M.L in (M.C(1, M.E), M.C(true, M.E), case (C(1, E) : L(Int)) | C(n, _) => n | E => 0 end)",
     Fits,
   ),
   /* The parameter `a` of the family must not capture the alias. */
   (
     "a module's family under its parameter's name",
-    "module M = { type L(a) = + E + C(a, L(a)) } in type a = M.L in let x : a(Int) = C(1, E) in C(true, E)",
+    "module M = { type L(a) = + E + C(a, L(a)) } in type a = M.L in let x : a(Int) = C(1, E) in M.C(true, M.E)",
     Fits,
   ),
   ("a loop", "type T = T in A", Undefined(["A"])),
@@ -210,14 +250,8 @@ let take = (i: int, path: string, step: step): (string, string) => {
   };
 };
 
-type chain = {
-  family: bool,
-  steps: list(step),
-};
-
-/* `U` naming the sum S through the chain, or as DIRECT. The constructors
-   are used again before `U`, so that they are S's only if `U` brings them. */
-let program = (~direct=?, { family, steps }): string => {
+/* Insert a fresh alias after a second sum has reused the names. */
+let program = (family, steps, body): string => {
   let (_, declarations, path) =
     List.fold(
       steps,
@@ -232,15 +266,12 @@ let program = (~direct=?, { family, steps }): string => {
     family ? "type S(a) = + A + B(a) in " : "type S = + A + B(Int) in ",
     declarations,
     "type V = + A(Bool) + B([Bool]) in ",
-    "type U = ",
-    Option.value(direct, ~default=path),
-    " in (A, B(3), B(true), B([true]), A(true), fun B(n) -> n + 1, ",
-    uses,
-    ")",
+    "type Unused = " ++ path ++ " in ",
+    body,
   ]);
 };
 
-let chain = (~apply: bool): QCheck.arbitrary(chain) => {
+let chain = (~apply: bool): QCheck.arbitrary(string) => {
   open QCheck.Gen;
   let gen = rs => {
     /* A family is neither an argument of `Id` nor a tuple's field: both are
@@ -253,72 +284,162 @@ let chain = (~apply: bool): QCheck.arbitrary(chain) => {
       );
     let before = list_size(int_range(0, 4), step, rs);
     let after = list_size(int_range(0, 4), step, rs);
-    {
-      family,
-      steps: before @ (apply ? [Apply] : []) @ after,
-    };
+    let steps = before @ (apply ? [Apply] : []) @ after;
+    program(family, steps, bool(rs) ? "B(3)" : "B([true])");
   };
-  QCheck.make(gen, ~print=program(~direct=?None));
+  QCheck.make(gen, ~print=Fn.id);
 };
 
-let same_errors = (name, ~apply, ~direct) =>
-  QuickAndSlow.law(
-    ~quick=8,
-    ~count=30,
-    name,
-    chain(~apply),
-    chain => {
-      let through_chain = messages(program(chain));
-      let directly = messages(program(~direct=direct(chain), chain));
-      List.equal(String.equal, through_chain, directly)
-      || QCheck.Test.fail_reportf(
-           "through the chain:\n%s\ndirectly:\n%s",
-           String.concat(~sep="\n", through_chain),
-           String.concat(~sep="\n", directly),
-         );
+let typed =
+  QCheck.make(
+    ~print=Fn.id,
+    rs => {
+      let { types, typ, value, _ }: Programs.typed =
+        Programs.gen_typed(Programs.running, rs);
+      types ++ "type Unused = " ++ typ ++ " in " ++ value;
     },
   );
+
+/* Remove exactly the inserted declaration, keeping every other site's id. */
+let without_alias = exp => {
+  let removed = ref(0);
+  let before =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (e.term) {
+          | TyAlias({ term: Var(x), _ }, _, body)
+              when String.equal(TyVar.written(x), "Unused") =>
+            incr(removed);
+            body;
+          /* Only the unique inserted declaration is removed. Every other
+             node keeps its shape and may contain that declaration. */
+          | _ => continue(e)
+          },
+      exp,
+    );
+  check(int, "fresh alias", 1, removed^);
+  before;
+};
+
+let issues = infos =>
+  List.map(errors(infos), ~f=((id, ms)) =>
+    (Id.to_string(id), Marks(ms))
+  );
+
+/* Adding an unused alias preserves each error, the types at each site and the value. */
+let unused_alias = source => {
+  let exp = Programs.parse(source);
+  let (before, elab) =
+    StandaloneProgram.statics_and_elab(without_alias(exp));
+  let (after, elab') = StandaloneProgram.statics_and_elab(exp);
+  check(
+    list(pair(string, testable_issue)),
+    "errors",
+    issues(before),
+    issues(after),
+  );
+  check(
+    list(string),
+    "types",
+    [],
+    Test_Statics_TypeBinders.changed_types("Unused", before, after),
+  );
+  Test_Evaluator_Prelude.(
+    check(dhexp_typ, "value", evaluate(elab), evaluate(elab'))
+  );
+  true;
+};
+
+let examples = [
+  test_case(
+    "only the later sum supplies the unqualified constructor", `Quick, () =>
+    List.iter(
+      [
+        (shadow, "type U = T in ", "A(1)"),
+        (exported, "type O = M.O in ", "S(1)"),
+      ],
+      ~f=((prefix, alias, use)) => {
+        /* S already belongs to Html. Both programs have a payload mismatch. */
+        let expected = messages(prefix ++ use);
+        check(int, use, 1, List.length(expected));
+        check(
+          list(string),
+          use,
+          expected,
+          messages(prefix ++ alias ++ use),
+        );
+      },
+    )
+  ),
+  test_case("holes introduce no constructors", `Quick, () =>
+    List.iter(["?", ""], ~f=rhs =>
+      check(
+        list(string),
+        rhs,
+        messages("Fresh(1)"),
+        messages("type U = " ++ rhs ++ " in Fresh(1)"),
+      )
+    )
+  ),
+  test_case(
+    "only a signature's own sum binds constructors for later items",
+    `Quick,
+    () => {
+      let source = "module M = { type T = + Outside } in type P = { type U = M.T; type V = + Inside; let x : V } in 0";
+      let infos = info_map(source);
+      check(list(string), source, [], Haz3lcore.ErrorPrint.all(infos));
+      let ctx =
+        Id.Map.data(infos)
+        |> List.find_map(
+             ~f=
+               fun
+               | Info.InfoSig({ user_term: { term: SigLet(_), _ }, ctx, _ }) =>
+                 Some(ctx)
+               /* Only the fixture's single signature let records the
+                  incoming scope we are sampling. */
+               | _ => None,
+           )
+        |> Option.value_exn;
+      check(
+        bool,
+        "Inside",
+        true,
+        Option.is_some(Ctx.lookup_ctr(ctx, "Inside")),
+      );
+      check(
+        bool,
+        "Outside",
+        false,
+        Option.is_some(Ctx.lookup_ctr(ctx, "Outside")),
+      );
+    },
+  ),
+];
 
 let tests = (
   "Statics.AliasConstructors",
   List.map(rows, ~f=row)
-  @ [
-    test_case(
-      "A module member naming another module's sum keeps its constructors",
-      `Quick,
-      () =>
-      List.iter(
-        [
-          (true, [Module, Module]),
-          (true, [InnerModule, LowercaseModule]),
-          (false, [Field, Module]),
-        ],
-        ~f=((family, steps)) => {
-          let declaration = {
-            family,
-            steps,
-          };
-          let direct = family ? "abs a -> + A + B(a)" : "+ A + B(Int)";
-          check(
-            list(string),
-            program(declaration),
-            messages(program(~direct, declaration)),
-            messages(program(declaration)),
-          );
-        },
-      )
-    ),
-  ]
-  @ same_errors(
-      "a sum named through a chain gives the errors of naming it directly",
-      ~apply=false,
-      ~direct=({ family, _ }) =>
-      family ? "abs a -> + A + B(a)" : "+ A + B(Int)"
+  @ examples
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=30,
+      "unused_alias",
+      chain(~apply=false),
+      unused_alias,
     )
-  @ same_errors(
-      "an application on a chain gives the errors of naming no sum",
-      ~apply=true,
-      ~direct=_ =>
-      "Int"
+  @ QuickAndSlow.law(
+      ~quick=3,
+      ~count=30,
+      "unused_alias through an application",
+      chain(~apply=true),
+      unused_alias,
+    )
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=30,
+      "unused_alias in generated programs",
+      typed,
+      unused_alias,
     ),
 );

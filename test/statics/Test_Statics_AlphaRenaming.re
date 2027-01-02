@@ -26,7 +26,7 @@ open Test_Statics_Prelude;
    pool with type variables.
 
    Constructors are not renamed: a sum's are named the same on both sides.
-   An alias whose definition is a sum, or names one, brings them into
+   Only a definition written as a sum brings its constructors into
    scope, where a capitalized name in an expression is the newest value
    or constructor of its name, so one may hide a module named like it on
    one side only. A constructor no binding has is read against the type
@@ -264,34 +264,30 @@ let term = (side, e: exp): Exp.t =>
   |> MenhirParser.Conversion.Exp.of_menhir_ast
   |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
 
-/* A module's labels: its type members, each with the constructors an
-   alias of it brings into scope, its value members and its modules. */
+/* A module's type, value and module labels. */
 type members = {
-  types: list((string, list(string))),
+  types: list(string),
   values: list(string),
   modules: list((string, members)),
 };
 
-/* What a binder binds: a type, with the constructors an alias of it
-   brings into scope; a value, which is a module if it has members; or a
-   constructor. */
 type sort =
-  | Type(list(string))
+  | Type
   | Value(option(members))
   | Ctor
   | Fact;
 
 let same_sort = (a: sort, b: sort): bool =>
   switch (a, b) {
-  | (Type(_), Type(_))
+  | (Type, Type)
   | (Value(_), Value(_))
   | (Fact, Fact)
   | (Ctor, Ctor) => true
-  | (Fact, Type(_) | Value(_) | Ctor)
-  | (Type(_) | Value(_) | Ctor, Fact)
-  | (Type(_), Value(_) | Ctor)
-  | (Value(_), Type(_) | Ctor)
-  | (Ctor, Type(_) | Value(_)) => false
+  | (Fact, Type | Value(_) | Ctor)
+  | (Type | Value(_) | Ctor, Fact)
+  | (Type, Value(_) | Ctor)
+  | (Value(_), Type | Ctor)
+  | (Ctor, Type | Value(_)) => false
   };
 
 /* The names binders of a sort are picked from. A module bound by `module`
@@ -301,7 +297,7 @@ let values = ["x", "y"];
 let ctrs = ["A", "B", "T"];
 let pool =
   fun
-  | Type(_) => types
+  | Type => types
   | Fact
   | Value(_) => values
   | Ctor => ctrs;
@@ -342,7 +338,7 @@ let in_exp = (b: bound): bool =>
   | Value(_)
   | Ctor => true
   | Fact
-  | Type(_) => false
+  | Type => false
   };
 
 /* A single dot in a type starts from the newest value of its name. */
@@ -350,7 +346,7 @@ let in_typ = (b: bound): bool =>
   switch (b.sort) {
   | Value(_) => true
   | Fact
-  | Type(_)
+  | Type
   | Ctor => false
   };
 
@@ -438,7 +434,7 @@ let reference = (sort, scope): choice(names) => {
   let visible =
     switch (sort) {
     | Fact => []
-    | Type(_) => seen(sort, scope)
+    | Type => seen(sort, scope)
     | Value(_)
     | Ctor => List.filter(scope, ~f=in_exp)
     };
@@ -462,7 +458,7 @@ let constructor = (scope): choice(string) =>
       ) {
       | None
       | Some({ sort: Ctor, _ }) => true
-      | Some({ sort: Type(_) | Value(_) | Fact, _ }) => false
+      | Some({ sort: Type | Value(_) | Fact, _ }) => false
       }
     ),
   );
@@ -477,7 +473,7 @@ let unbound = (sort, scope): choice(names) =>
       !List.exists(seen, ~f=b => String.equal(on(side, b.names), n));
     switch (sort) {
     | Fact => None
-    | Type(_) =>
+    | Type =>
       let pool = ["free", "a", "b"];
       let pool =
         available(Left, "T") && available(Right, "T")
@@ -517,7 +513,7 @@ let path = (scope, ~root, ~want): choice((names, list(string))) =>
     List.concat_map(newest(List.filter(scope, ~f=root)), ~f=b =>
       switch (b.sort) {
       | Value(Some(ms)) => List.map(paths(ms, ~want), ~f=p => (b.names, p))
-      | Type(_)
+      | Type
       | Value(None)
       | Fact
       | Ctor => []
@@ -525,60 +521,20 @@ let path = (scope, ~root, ~want): choice((names, list(string))) =>
     ),
   );
 
-/* The constructors an alias of the member at [path] brings into scope. */
-let rec member_ctrs = (ms: members, path: list(string)): list(string) =>
-  switch (path) {
-  | [] => []
-  | [l] =>
-    List.find(ms.types, ~f=((l', _)) => String.equal(l, l'))
-    |> Option.value_map(~default=[], ~f=snd)
-  | [n, ...path] =>
-    List.find(ms.modules, ~f=((n', _)) => String.equal(n, n'))
-    |> Option.value_map(~default=[], ~f=((_, ms)) => member_ctrs(ms, path))
-  };
-
-/* The constructors an alias defined as [t], in [scope], brings into
-   scope. As for ConstructorStaticsHelpers.constructors, look under both
-   recursive binders and type abstractions. A parameter can hide an
-   outer alias that would bring constructors into scope. */
-let rec ctrs_of = (scope, t: typ): list(string) => {
-  let named = (n: names, b: bound) =>
-    String.equal(n.left, b.names.left)
-    && String.equal(n.right, b.names.right);
-  let under = (params, body) => {
-    let bound =
-      List.rev_map(params, ~f=names =>
-        {
-          sort: Type([]),
-          names,
-        }
-      );
-    ctrs_of(bound @ scope, body);
-  };
-  switch (t) {
+/* Only a written sum introduces constructors. */
+let rec ctrs_of: typ => list(string) =
+  fun
+  | TypAbs(_, t)
+  | Rec(_, t) => ctrs_of(t)
   | Sum(vs) => List.map(vs, ~f=fst)
-  | Rec(names, t) => under([names], t)
-  | TypAbs(params, t) => under(params, t)
-  | Var(a) =>
-    switch (List.find(seen(Type([]), scope), ~f=named(a))) {
-    | Some({ sort: Type(cs), _ }) => cs
-    | Some({ sort: Value(_) | Ctor | Fact, _ })
-    | None => []
-    }
-  | Path(m, path) =>
-    switch (List.find(List.filter(scope, ~f=in_typ), ~f=named(m))) {
-    | Some({ sort: Value(Some(ms)), _ }) => member_ctrs(ms, path)
-    | Some({ sort: Type(_) | Value(None) | Ctor | Fact, _ })
-    | None => []
-    }
   | Int
   | Bool
-  | Arrow(_)
+  | Var(_)
+  | Path(_)
   | Signature(_)
-  | TypParamAp(_)
-  | Poly(_) => []
-  };
-};
+  | Arrow(_)
+  | Poly(_)
+  | TypParamAp(_) => [];
 
 /* The constructor binders for [cs], as a sum's alias binds them. */
 let ctr_binders = (cs: list(string)): list(bound) =>
@@ -592,18 +548,17 @@ let rec typ = (~closed, counter, scope, fuel, rs): typ => {
   let leaf = Gen.oneof_list([Int, Bool]);
   let sub = (~scope=scope, rs) => typ(~closed, counter, scope, fuel / 2, rs);
   let var = rs =>
-    Option.map(reference(Type([]), scope, rs), ~f=(a): typ => Var(a));
+    Option.map(reference(Type, scope, rs), ~f=(a): typ => Var(a));
   let path = rs =>
     Option.map(
-      path(scope, ~root=in_typ, ~want=ms => List.map(ms.types, ~f=fst), rs),
-      ~f=((m, p)): typ =>
+      path(scope, ~root=in_typ, ~want=ms => ms.types, rs), ~f=((m, p)): typ =>
       Path(m, p)
     );
   let free = rs =>
-    Option.map(unbound(Type([]), scope, rs), ~f=(a): typ => Var(a));
+    Option.map(unbound(Type, scope, rs), ~f=(a): typ => Var(a));
   let arrow = some(rs => Arrow(sub(rs), sub(rs)));
   let multi_binding = (~poly, mk, rs) => {
-    let bs = binders(counter, Type([]), 1 + Gen.int_bound(1, rs), rs);
+    let bs = binders(counter, Type, 1 + Gen.int_bound(1, rs), rs);
     /* An expected poly also binds its names in an implicit typfun in the
        checked expression, outside this type's lexical scope. Give poly
        binders a separate pool so that insertion cannot capture an
@@ -632,7 +587,7 @@ let rec typ = (~closed, counter, scope, fuel, rs): typ => {
       TypParamAp(callee, args);
     });
   let rec_ = rs => {
-    let a = binder(counter, Type([]), rs);
+    let a = binder(counter, Type, rs);
     Some(Rec(a.names, sub(~scope=[a, ...scope], rs)));
   };
   let sum = some(sum(~closed, counter, scope, fuel));
@@ -723,7 +678,7 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, rs): exp => {
     });
   let typfun =
     some(rs => {
-      let bs = binders(counter, Type([]), 1 + Gen.int_bound(1, rs), rs);
+      let bs = binders(counter, Type, 1 + Gen.int_bound(1, rs), rs);
       let ns = List.map(bs, ~f=b => b.names);
       TypFun(ns, body(under(List.rev(bs)), rs));
     });
@@ -734,16 +689,12 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, rs): exp => {
     });
   let alias =
     some(rs => {
-      let a = binder(counter, Type([]), rs);
-      let ps = binders(counter, Type([]), Gen.int_bound(2, rs), rs);
+      let a = binder(counter, Type, rs);
+      let ps = binders(counter, Type, Gen.int_bound(2, rs), rs);
       let pns = List.map(ps, ~f=b => b.names);
       let scope_def = under(List.rev(ps) @ [a]);
       let t = definition(~closed, counter, scope_def, fuel / 2, rs);
-      let cs = ctrs_of(scope_def, t);
-      let a = {
-        ...a,
-        sort: Type(cs),
-      };
+      let cs = ctrs_of(t);
       Alias(a.names, pns, t, body(under(ctr_binders(cs) @ [a]), rs));
     });
   let let_ =
@@ -795,7 +746,7 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, rs): exp => {
         List.filter_map(newest(List.filter(scope, ~f=in_exp)), ~f=b =>
           switch (b.sort) {
           | Value(Some(ms)) => Some((b.names, ms))
-          | Type(_)
+          | Type
           | Value(None)
           | Fact
           | Ctor => None
@@ -847,15 +798,15 @@ and items = (~closed, counter, scope, fuel, rs): (list(item), members) => {
         switch (Gen.int_bound(fuel > 2 ? 2 : 1, rs)) {
         | 0 =>
           let l = Gen.oneof_list(types, rs);
-          let scope_def = [label(Type([]), l), ...scope];
+          let scope_def = [label(Type, l), ...scope];
           let t = definition(~closed, counter, scope_def, fuel, rs);
-          let cs = ctrs_of(scope_def, t);
+          let cs = ctrs_of(t);
           (
             TypeItem(l, t),
-            ctr_binders(cs) @ [label(Type(cs), l)],
+            ctr_binders(cs) @ [label(Type, l)],
             {
               ...ms,
-              types: [(l, cs), ...ms.types],
+              types: [l, ...ms.types],
             },
           );
         | 1 =>
@@ -948,42 +899,11 @@ module Shrink = {
       vs,
     );
 
-  /* The head that supplies constructors, as in ctrs_of. */
-  let rec head: typ => typ =
-    fun
-    | TypAbs(_, t)
-    | Rec(_, t) => head(t)
-    | t => t;
-
-  /* An alias's definition, bringing the same constructors into scope: a
-     sum, under `rec` or `abs`, keeps its constructors, a reference or path to
-     a type that may be a sum is kept, and anything else shrinks to none of
-     those. */
-  let rec definition: QCheck.Shrink.t(typ) = t =>
-    switch (head(t), t) {
-    | (Sum(_), Rec(a, t)) => definition(t) >|= (t => Rec(a, t))
-    | (Sum(_), TypAbs(bs, t)) => definition(t) >|= (t => TypAbs(bs, t))
-    | (Sum(_), Sum(vs)) => arguments(vs) >|= (vs => Sum(vs))
-    | (Var(_) | Path(_), _) => empty
-    | _ =>
-      filter(
-        t =>
-          switch (head(t)) {
-          | Sum(_)
-          | Var(_)
-          | Path(_) => false
-          | Int
-          | Bool
-          | Arrow(_)
-          | Poly(_)
-          | TypAbs(_)
-          | TypParamAp(_)
-          | Signature(_)
-          | Rec(_) => true
-          },
-        typ(t),
-      )
-    };
+  /* Preserve just the constructors introduced by this definition. */
+  let definition: QCheck.Shrink.t(typ) = t => {
+    let names = ctrs_of(t);
+    filter(t => List.equal(String.equal, names, ctrs_of(t)), typ(t));
+  };
 
   let not_fun = (shrink, d) => filter(d => !is_fun(d), shrink(d));
 
@@ -1143,14 +1063,14 @@ let constructor_capture =
     "a sum under abs can capture a module name",
     `Quick,
     () => {
-      let param = label(Type([]), "a");
+      let param = label(Type, "a");
       let bundle = TypAbs([param.names], Sum([("T", None)]));
       let check_shrinks = t =>
         Shrink.definition(t, shrunk =>
           Alcotest.(check(list(string)))(
             "constructors after shrinking the definition",
-            ctrs_of([], t),
-            ctrs_of([], shrunk),
+            ctrs_of(t),
+            ctrs_of(shrunk),
           )
         );
       check_shrinks(bundle);
@@ -1160,7 +1080,7 @@ let constructor_capture =
           TypAbs([param.names], Sum([("T", Some(Bool))])),
         ),
       );
-      let cs = ctrs_of([], bundle);
+      let cs = ctrs_of(bundle);
       Alcotest.(check(list(string)))("introduced constructors", ["T"], cs);
       let owner = {
         sort:
@@ -1195,12 +1115,9 @@ let constructor_capture =
         Option.is_some(choices(in_typ)),
       );
       Alcotest.(check(list(string)))(
-        "parameter hides an outer sum",
+        "a parameter is not a sum",
         [],
-        ctrs_of(
-          [label(Type(["T"]), "a")],
-          TypAbs([param.names], Var(param.names)),
-        ),
+        ctrs_of(TypAbs([param.names], Var(param.names))),
       );
       let program = name =>
         "module "

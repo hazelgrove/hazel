@@ -163,20 +163,17 @@ let instantiation_args_for =
   };
 };
 
-/* The constructors, each with its argument type, and the groups of
-   parameters that quantify them. [disputed]: also those of a type member that
-   is `?` for being declared in two ways. */
+/* Qualified selection and expected types see the family through names
+   and projections, independently of which constructors are in scope. */
 let constructors =
-    (~disputed=true, ctx: Ctx.t, typ: Typ.t)
-    : option((list(list(TPat.t)), Typ.sum_map)) => {
+    (ctx: Ctx.t, typ: Typ.t): option((list(list(TPat.t)), Typ.sum_map)) => {
   open Util.OptUtil.Syntax;
   let rec go = (opened, ctx: Ctx.t, source: Typ.t) => {
     let* ty = Typ.written_head(ctx, source);
     switch (Typ.term_of(ty)) {
     | Sum(ctrs) => Some(([], ctrs))
     /* A disputed member keeps its variants under its parameters. */
-    | Unknown(Hole(MultiHole([Typ({ term: Sum(ctrs), _ })])))
-        when disputed =>
+    | Unknown(Hole(MultiHole([Typ({ term: Sum(ctrs), _ })]))) =>
       Some(([], ctrs))
     | TypAbs(params, body) =>
       /* Returning to an abstraction without applying it can never lead to a sum. */
