@@ -144,6 +144,18 @@ let labeled_tuple = (n: int): string =>
      )
   ++ ")";
 
+/* #3057. Without an expected type the labels are already in place.
+   Here every name has to be looked up, in reverse order. */
+let reordered_tuple = (n: int): string =>
+  "let r : ("
+  ++ String.concat(
+       ", ",
+       List.init(n, i => Printf.sprintf("l%d=Int", n - 1 - i)),
+     )
+  ++ ") = "
+  ++ labeled_tuple(n)
+  ++ " in r";
+
 /* module M : { type T = Int; let x0 : T; let x1 : T; ... } =
      { type T = Int; let x0 = 1000; let x1 = 1001; ... } in
    [M.x0, M.x1, ...]
@@ -1087,6 +1099,14 @@ let editor_families: list(t) = [
     text: n => repeat(n, _ => "let _ = 0 in ") ++ labeled_tuple(n),
     edit_after: middle_lit,
     largest: 128,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "reordered tuple",
+    text: reordered_tuple,
+    edit_after: middle_lit,
+    largest: 256,
     by_typing: false,
     probed: false,
   },
