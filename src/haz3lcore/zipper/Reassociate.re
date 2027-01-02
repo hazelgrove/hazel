@@ -1949,8 +1949,16 @@ let comment_work =
   let quoted = item => Token.is_quoted(text(item));
   switch (old, now) {
   /* A pasted quote beside existing code can pair with an earlier bare
-     quote (including at EOF or inside a trailing comment) or a later one. */
-  | _ when writes_quote && (Option.is_some(before) || Option.is_some(after)) =>
+     quote (including at EOF or inside a trailing comment) or a later one.
+     A comment pasted with it can have taken in all of that code. */
+  | _
+      when
+        writes_quote
+        && (
+          Option.is_some(before)
+          || Option.is_some(after)
+          || !List.is_empty(old)
+        ) =>
     Some(`Quotes)
   /* A raw pair can also be formed inside what is currently a
      quoted literal on a later line of a recovered block. */

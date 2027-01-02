@@ -94,6 +94,21 @@ let toggles = ((text, start, stop, expected)) => {
   || QCheck.Test.fail_reportf("Second toggle changed the zipper for %S", text);
 };
 
+/* Paste into loaded code where [before] ends. Holes also stop the caret, so
+   find the place with a word the text does not have. */
+let paste_between = (before, pasted, after) => {
+  let rec go = z =>
+    if (String.equal(
+          source(perform(z, [Paste("zz")])),
+          before ++ "zz" ++ after,
+        )) {
+      perform(z, [Paste(pasted)]);
+    } else {
+      go(perform(z, [Move(Local(Right, ByChar))]));
+    };
+  go(perform(load(before ++ after), [Move(Start)]));
+};
+
 let cases = [
   example("pasting a quote at EOF pairs with an earlier bare quote", () =>
     List.iter(
@@ -115,6 +130,18 @@ let cases = [
             perform(load(before), [Move(End)]),
             [Paste("# " ++ q)],
           ),
+        );
+      },
+    )
+  ),
+  example("a note pasted behind a quote ends at the quote after it", () =>
+    List.iter(
+      ["\"", "`"],
+      ~f=q => {
+        same(q ++ "#+" ++ q, paste_between("", q ++ "#", "+" ++ q));
+        same(
+          "11" ++ q ++ "#" ++ q ++ " b",
+          paste_between("11", q ++ "#", q ++ " b"),
         );
       },
     )
