@@ -245,31 +245,6 @@
   line-height: 1.3;
 }
 
-.llm-current {
-  margin-top: 0.5em;
-  display: flex;
-  flex-direction: column;
-  gap: 0.1em;
-  font-size: 0.8em;
-  color: var(--text-default);
-}
-
-.llm-current-label {
-  font-size: 0.75em;
-  color: var(--text-accent);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-
-.llm-current-name {
-  font-weight: 500;
-}
-
-.llm-current-pricing {
-  font-size: 0.75em;
-  color: var(--text-muted);
-}
-
 /* Confirm Settings Button */
 .confirm-settings-button-container {
   display: flex;

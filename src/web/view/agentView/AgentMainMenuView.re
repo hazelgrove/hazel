@@ -24,7 +24,7 @@ let view =
     };
   };
 
-  // API Key submit button action
+  // API Key submit action (on blur, including after Enter)
   let submit_api_key = _ => {
     let api_key_input =
       Js.Opt.case(
@@ -49,12 +49,12 @@ let view =
     };
   };
 
-  // API Key keydown handler (submit on Enter)
+  // API Key keydown handler (Enter blurs the input, which submits it)
   let handle_api_key_keydown = event => {
     let key = Js.Optdef.to_option(Js.Unsafe.get(event, "key"));
     switch (key) {
     | Some("Enter") =>
-      // Blur the input after submission
+      // Blur the input; its blur handler submits the key
       Js.Opt.iter(
         Dom_html.document##getElementById(Js.string("agent-api-key-input")),
         el => {
@@ -62,7 +62,7 @@ let view =
           ();
         },
       );
-      submit_api_key();
+      Effect.Ignore;
     | _ => Effect.Ignore
     };
   };
@@ -117,19 +117,6 @@ let view =
     ]);
   };
 
-  // Current selected LLM info
-  let (current_llm_name, current_llm_pricing) =
-    switch (agent_globals.active_llm) {
-    | Some(llm) =>
-      let prompt = format_price_per_million(llm.pricing.prompt);
-      let completion = format_price_per_million(llm.pricing.completion);
-      (
-        llm.name,
-        "Prompt: " ++ prompt ++ " /M, Completion: " ++ completion ++ " /M",
-      );
-    | None => ("None selected", "Pricing: N/A")
-    };
-
   div_c(
     "agent-main-menu",
     [
@@ -171,6 +158,7 @@ let view =
                     ])
                   }),
                   Attr.on_keydown_js_of_ocaml(handle_api_key_keydown),
+                  Attr.on_blur_js_of_ocaml(submit_api_key),
                   Attr.on_copy_js_of_ocaml(_ => Effect.Stop_propagation),
                   Attr.on_paste_js_of_ocaml(_ => Effect.Stop_propagation),
                   Attr.on_cut_js_of_ocaml(_ => Effect.Stop_propagation),
@@ -180,14 +168,6 @@ let view =
                   ),
                 ],
                 (),
-              ),
-              div(
-                ~attrs=[
-                  clss(["named-menu-item"]),
-                  Attr.on_click_js_of_ocaml(submit_api_key),
-                  Attr.create("data-testid", "update-api-key-btn"),
-                ],
-                [button(None, _ => Effect.Ignore), div([text("Enter")])],
               ),
             ],
           ),
@@ -462,14 +442,6 @@ let view =
               );
             };
           },
-          div_c(
-            "llm-current",
-            [
-              div_c("llm-current-label", [text("Current model")]),
-              div_c("llm-current-name", [text(current_llm_name)]),
-              div_c("llm-current-pricing", [text(current_llm_pricing)]),
-            ],
-          ),
         ],
       ),
       // Confirm Settings Button
