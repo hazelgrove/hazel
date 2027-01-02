@@ -423,6 +423,7 @@ let same = (walk, a, b) =>
 let same_entry = same(ctx_entry);
 let same_type = same(typ);
 let same_pat = same(pat);
+let same_tpat = same(tpat);
 let same_exp = same(exp);
 
 let has_signed_zero = ({ bits, envs: _ }: t): bool =>

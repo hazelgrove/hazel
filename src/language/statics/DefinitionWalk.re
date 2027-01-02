@@ -503,7 +503,7 @@ let declaration = (~pass, ~ctx, ~mode, ~ancestors, (p, t), m, compute) => {
     };
   };
   let equal = ((p, t), (q, u)) =>
-    Poly.equal(p, q) && FloatLitBits.same_type(t, u);
+    FloatLitBits.same_tpat(p, q) && FloatLitBits.same_type(t, u);
   let (down, _) =
     analyze(
       ~pass,

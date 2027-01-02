@@ -31,4 +31,5 @@ let has_signed_zero: t => bool;
 let same_type: (Typ.t, Typ.t) => bool;
 let same_entry: (Ctx.entry, Ctx.entry) => bool;
 let same_pat: (Pat.t, Pat.t) => bool;
+let same_tpat: (TPat.t, TPat.t) => bool;
 let same_exp: (Exp.t, Exp.t) => bool;

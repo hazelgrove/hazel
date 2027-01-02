@@ -960,6 +960,39 @@ let zero = () => {
   );
 };
 
+/* A hole where a type's name belongs can hold an expression. */
+let zero_in_type_name = () => {
+  let e = Programs.parse("type T = Int in 1");
+  let literal = Exp.fresh(EmptyHole);
+  let named = f =>
+    switch (e.term) {
+    | TyAlias(p, t, body) =>
+      let zero: Exp.t = {
+        ...literal,
+        term: Atom(Float(f)),
+      };
+      let p: TPat.t = {
+        ...p,
+        term: MultiHole([Exp(zero)]),
+      };
+      (
+        {
+          ...e,
+          term: TyAlias(p, t, body),
+        }: Exp.t
+      );
+    | _ => fail("expected a type declaration")
+    };
+  ignore(
+    List.fold(
+      [named(0.0), named(-0.0), named(0.0)],
+      ~init=CachedStatics.empty,
+      ~f=(s, t) =>
+      term_step(s, t)
+    ),
+  );
+};
+
 /* A changed return must recompute warnings without rechecking a definition. */
 let uses = () => {
   let a = Programs.parse("let x = 1 in let y = x + 1 in y");
@@ -1778,6 +1811,7 @@ let tests = (
     test_case("Only the changed binding", `Quick, changed_binding),
     test_case("Drop at every boundary", `Quick, abandoned),
     test_case("Signed zero", `Quick, zero),
+    test_case("Signed zero in a type's name", `Quick, zero_in_type_name),
     test_case("Probe-only changes", `Quick, probe_only),
     test_case("Program entries after reuse", `Quick, warm_entries),
     test_case(
