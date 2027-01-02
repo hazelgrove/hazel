@@ -50,7 +50,16 @@ let share = (~avoid, def, m) => {
   let changed = e => {
     /* let_finish records the whole definition with its bindings. */
     if (!Id.equal(Exp.rep_id(e), Exp.rep_id(def))) {
-      let (_, m) = StaticsBase.in_program(~co_ctx=names^, Fn.id, e, infos^);
+      let (_, m) =
+        StaticsBase.in_program(
+          ~co_ctx={
+            ...CoCtx.empty,
+            uses: names^,
+          },
+          Fn.id,
+          e,
+          infos^,
+        );
       infos := m;
     };
     e;

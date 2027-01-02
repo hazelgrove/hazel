@@ -2032,9 +2032,13 @@ and uexp_to_info_map_core =
         let calls =
           List.filter_map(group.delayed, ~f=e =>
             Option.map(Map.lookup_exp(Exp.rep_id(e), m), ~f=(i: Info.exp) =>
-              List.filter(i.co_ctx, ~f=((x, _)) =>
-                RecursiveBinding.binds(~except=e, group, x)
-              )
+              {
+                ...CoCtx.empty,
+                uses:
+                  List.filter(i.co_ctx.uses, ~f=((x, _)) =>
+                    RecursiveBinding.binds(~except=e, group, x)
+                  ),
+              }
             )
           );
         CoCtx.union([scope_co_ctx, ...calls]);
@@ -2097,17 +2101,25 @@ and uexp_to_info_map_core =
         let reads =
           List.filter_map(group.plain, ~f=e =>
             Option.map(Map.lookup_exp(Exp.rep_id(e), m), ~f=(i: Info.exp) =>
-              List.filter(i.co_ctx, ~f=((x, _)) =>
-                RecursiveBinding.binds(group, x)
-              )
+              {
+                ...CoCtx.empty,
+                uses:
+                  List.filter(i.co_ctx.uses, ~f=((x, _)) =>
+                    RecursiveBinding.binds(group, x)
+                  ),
+              }
             )
           );
         (
-          uses =>
+          (co_ctx: CoCtx.t) =>
             CoCtx.union([
-              List.filter(uses, ~f=((x, _)) =>
-                !RecursiveBinding.binds(group, x)
-              ),
+              {
+                ...co_ctx,
+                uses:
+                  List.filter(co_ctx.uses, ~f=((x, _)) =>
+                    !RecursiveBinding.binds(group, x)
+                  ),
+              },
               ...reads,
             ])
         );
@@ -2126,7 +2138,7 @@ and uexp_to_info_map_core =
       } else {
         let whole = binder_typ(ctx, m, b.ty_p, p_elab);
         let avoid =
-          lazy(Pat.bound_vars(b.p) @ List.map(b.def.co_ctx, ~f=fst));
+          lazy(Pat.bound_vars(b.p) @ List.map(b.def.co_ctx.uses, ~f=fst));
         let (body, wrap, m) =
           !Option.exists(b.group, ~f=g => !List.is_empty(g.plain))
             ? (b.def_elab, Fn.id, m)
