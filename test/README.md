@@ -200,8 +200,9 @@ every Nth test case. Only a summary, the logs of failing shards and the names of
 all failed tests are printed; each run keeps all its logs in a directory under
 `_build/haz3ltest-shards/`.
 Alcotest numbers the cases of each shard separately, so to rerun a failure use
-the `./run_tests` command printed after it, which includes any `QCHECK_SEED`,
-`QCHECK_LONG`, `QCHECK_LONG_FACTOR`, `QCHECK_COUNT` and `HAZEL_FRESH` in effect. With
+the `./run_tests` command printed after it, which includes any `HAZEL_TEST_LAWS`,
+`QCHECK_SEED`, `QCHECK_LONG`, `QCHECK_LONG_FACTOR`, `QCHECK_COUNT` and
+`HAZEL_FRESH` in effect. With
 `--show-skips`, the `[SKIP]` lines of passing shards are printed too, with each
 shard's own numbering.
 
