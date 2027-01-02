@@ -229,9 +229,9 @@ let realign_offset = (~before: string, ~after: string, k: int): int => {
 let is_delim_char = c =>
   Char.equal(c, '#') || Char.equal(c, '"') || Char.equal(c, '`');
 
-/* A leading ASCII delimiter starts or ends a literal only when the
-   typing parser splits it from any trailing marks, keeping wide emoji
-   clusters such as `#️⃣` out of delimiter matching. */
+/* Whether the typing parser splits a leading ASCII delimiter from trailing
+   marks, keeping wide clusters such as `#️⃣` intact. Note that `#` still
+   opens a line comment while wide quote clusters do not open strings. */
 let delimiter_of_cluster = (cluster: string): option(char) =>
   if (!String.is_empty(cluster)
       && is_delim_char(cluster.[0])
