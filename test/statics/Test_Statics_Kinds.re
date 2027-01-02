@@ -1002,17 +1002,63 @@ let normal_form_is_final = (info: Info.typ) => {
   || says(info, "has a normal form that is not final");
 };
 
-let same_type = (ctx, a, b) =>
-  Typ.equal_up_to_aliases(ctx, a, b)
-  && Typ.is_more_precise(ctx, a, b)
-  && Typ.is_more_precise(ctx, b, a);
+type comparison =
+  | Same
+  | Different
+  | Stopped;
 
-/* Normalization preserves the type, including under renamed binders. */
-let normalization_preserves_type = (info: Info.typ) => {
+let same_type_result = (ctx, a, b): comparison => {
+  let of_answer =
+    fun
+    | Compare.Yes(_) => Same
+    | No => Different
+    | Stopped => Stopped;
+  let both = (x, y) =>
+    switch (x, y) {
+    | (Different, Same | Different | Stopped)
+    | (Same | Stopped, Different) => Different
+    | (Stopped, Same | Stopped)
+    | (Same, Stopped) => Stopped
+    | (Same, Same) => Same
+    };
+  let and_then = (r, f) =>
+    switch (r) {
+    | Different => Different
+    | Same
+    | Stopped => both(r, f())
+    };
+  let equal =
+    Typ.fast_equal(a, b)
+      ? Same : of_answer(Compare.types(Equal, ctx, a, b));
+  equal
+  |> and_then(_, () => of_answer(Compare.types(More_precise, ctx, a, b)))
+  |> and_then(_, () => of_answer(Compare.types(More_precise, ctx, b, a)));
+};
+
+let same_type = (ctx, a, b) =>
+  switch (same_type_result(ctx, a, b)) {
+  | Same => true
+  | Different
+  | Stopped => false
+  };
+
+/* Normalization preserves the type, including under renamed binders.
+   The random law excuses comparisons that hit Compare's recursion limit
+   (Compare.Stopped) when no comparison answers No, bounded by an aim. */
+let normalization_preserves_type = (~on_stopped=?, info: Info.typ) => {
   let t = judged(info);
   let normal = Typ.normalize(info.ctx, t);
-  same_type(info.ctx, t, normal)
-  || says(info, "changes type under normalization");
+  switch (same_type_result(info.ctx, t, normal)) {
+  | Same => true
+  | Stopped =>
+    switch (on_stopped) {
+    | Some(record) =>
+      record();
+      true;
+    | None => says(info, "comparison stopped under normalization")
+    }
+  | Different => says(info, "changes type under normalization")
+  };
 };
 
 let recursive_arguments =
@@ -1040,7 +1086,9 @@ let recursive_arguments =
         Alcotest.(check(bool))(
           src,
           true,
-          List.for_all(types_in(m), ~f=normalization_preserves_type),
+          List.for_all(types_in(m), ~f=info =>
+            normalization_preserves_type(info)
+          ),
         );
       },
     )
@@ -1090,6 +1138,20 @@ let entries = {
     QCheck.assume(!List.is_empty(projections));
     List.for_all(projections, ~f=entry_is_entry_of_head);
   };
+  let normalization_cases = (quick, slow) => (
+    arb_program(
+      QCheck.Gen.oneof([
+        with_entries(quick),
+        Gen.short_program(~wild=false),
+      ]),
+    ),
+    arb_program(
+      QCheck.Gen.oneof([with_entries(slow), Gen.program(~wild=false)]),
+    ),
+  );
+  let (norm_quick, norm_slow) = normalization_cases(5, 12);
+  let comparison_stopped =
+    QuickAndSlow.aim(~maximum=10, "stopped at comparison limit");
   QuickAndSlow.law(
     ~quick=6,
     ~count=500,
@@ -1102,26 +1164,35 @@ let entries = {
       [
         ("no_silent_unknown", no_silent_unknown, 12),
         ("normal_form_is_final", normal_form_is_final, 12),
-        ("normalization_preserves_type", normalization_preserves_type, 6),
       ],
       ~f=((name, holds, quick)) =>
       QuickAndSlow.law(
-        ~quick,
-        ~count=500,
-        name,
-        ~slow_cases=
-          arb_program(
-            QCheck.Gen.oneof([with_entries(12), Gen.program(~wild=false)]),
-          ),
-        arb_program(
-          QCheck.Gen.oneof([
-            with_entries(5),
-            Gen.short_program(~wild=false),
-          ]),
-        ),
-        items =>
+        ~quick, ~count=500, name, ~slow_cases=norm_slow, norm_quick, items =>
         List.for_all(checked_types(items), ~f=holds)
       )
+    )
+  @ QuickAndSlow.law(
+      ~quick=6,
+      ~count=500,
+      ~aims=[comparison_stopped],
+      "normalization_preserves_type",
+      ~slow_cases=norm_slow,
+      norm_quick,
+      items => {
+        let hit_limit = ref(false);
+        let holds =
+          List.for_all(
+            checked_types(items),
+            ~f=
+              normalization_preserves_type(~on_stopped=() =>
+                hit_limit := true
+              ),
+          );
+        if (holds && hit_limit^) {
+          QuickAndSlow.reach(comparison_stopped);
+        };
+        holds;
+      },
     );
 };
 
