@@ -123,9 +123,9 @@ module LetPatternLabels = {
               "(let x : (a=Int) = if true then " ++ value ++ " else 2 in x.a)"
             )
             |> parse_exp;
-          let before = IdTagged.built^;
-          let _ = statics(program);
-          Float.of_int(IdTagged.built^ - before);
+          Float.of_int(
+            snd(WorkCount.nodes_built(() => ignore(statics(program)))),
+          );
         };
         check(
           Alcotest.bool,
@@ -150,9 +150,9 @@ module LetPatternLabels = {
             parse_exp(
               "fun (x : " ++ ty ++ ") -> case x | 1 => 1 | _ => 0 end",
             );
-          let before = IdTagged.built^;
-          let _ = statics(program);
-          Float.of_int(IdTagged.built^ - before);
+          Float.of_int(
+            snd(WorkCount.nodes_built(() => ignore(statics(program)))),
+          );
         };
         check(
           Alcotest.bool,
@@ -702,7 +702,7 @@ module ProbesInLabels = {
               info.probe_targets,
               SubexpProbeTargets.add_self(
                 ~is_probed=true,
-                ~captures=() => ["x"],
+                ~captures=() => [Ctx.binding_of(info.ctx, "x")],
                 x_id,
                 SubexpProbeTargets.empty,
               ),
@@ -1277,29 +1277,23 @@ let tests = (
     ),
     /* Each lift analyzes the value once, so nesting is linear. */
     test_case(
-      "Nested lifts take time linear in their depth",
-      `Quick,
-      () => {
-        let depth = 20;
-        let typ =
-          List.fold(List.range(1, depth + 1), ~init="[Int]", ~f=(t, i) =>
-            "(l" ++ Int.to_string(i) ++ "=" ++ t ++ ")"
-          );
-        let values =
-          String.concat(~sep=", ", List.init(30, ~f=Int.to_string));
-        let start = Stdlib.Sys.time();
-        ignore(
-          statics(
-            parse_exp("let p : " ++ typ ++ " = [" ++ values ++ "] in 0"),
-          ),
-        );
-        check(
-          Alcotest.bool,
-          "under 10 s",
-          true,
-          Float.(Stdlib.Sys.time() - start < 10.0),
-        );
-      },
+      "Lifting a list builds linearly many nodes in the depth", `Quick, () =>
+      WorkCount.check_growth(
+        ~n=5,
+        ~growth=3,
+        ~strict=true,
+        ~what="nodes",
+        depth => {
+          let typ =
+            List.fold(List.range(1, depth + 1), ~init="[Int]", ~f=(t, i) =>
+              "(l" ++ Int.to_string(i) ++ "=" ++ t ++ ")"
+            );
+          let values = EditorWork.items("[", "]", 30);
+          let exp =
+            parse_exp("let p : " ++ typ ++ " = " ++ values ++ " in 0");
+          snd(WorkCount.nodes_built(() => ignore(statics(exp))));
+        },
+      )
     ),
     test_case(
       "Typechecking fails for unlabeled variable being assigned to labeled tuple",
