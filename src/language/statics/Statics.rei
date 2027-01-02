@@ -64,6 +64,20 @@ type changes =
   | Replace(Map.t)
   | Patch(list(DefinitionWalk.change));
 type cache;
+type answer = (Map.t, Exp.t, cache, changes);
+/* Call advance until it returns Some, or drop the check at any time.
+   A suspended check is single-use and never updates the previous result. */
+type check;
+let start:
+  (
+    ~ana: Typ.t=?,
+    ~probe_ids: Util.Id.Map.t(unit)=?,
+    ~previous: option(cache),
+    Ctx.t,
+    Exp.t
+  ) =>
+  check;
+let advance: check => option(answer);
 let incremental:
   (
     ~ana: Typ.t=?,
@@ -72,4 +86,4 @@ let incremental:
     Ctx.t,
     Exp.t
   ) =>
-  (Map.t, Exp.t, cache, changes);
+  answer;

@@ -526,7 +526,7 @@ let rec any_to_info_map =
   | _ when only_type => (CoCtx.empty, any, m)
   | Exp(e) =>
     let ({ co_ctx, _ }: Info.exp, elab, m) =
-      uexp_to_info_map(~ctx, ~ancestors, ~probe_ids, e, m);
+      run(exp_step(~ctx, ~ancestors, ~probe_ids, e, m));
     (co_ctx, Exp(elab), m);
   | Pat(p) =>
     let (info, elab, m) =
@@ -767,7 +767,7 @@ and drv_to_info_map =
   let m = go(drv, m, ~sort);
   (CoCtx.union(List.rev(quoted^)), m);
 }
-and uexp_to_info_map =
+and exp_step =
     (
       ~pass=None,
       ~result=false,
@@ -801,49 +801,7 @@ and uexp_to_info_map =
       uexp: Exp.t,
       m: Map.t,
     )
-    : (Info.exp, Exp.t, Map.t) => {
-  run(
-    exp_step(
-      ~pass,
-      ~result,
-      ~ctx,
-      ~ana,
-      ~is_in_filter,
-      ~ap_head,
-      ~only_type,
-      ~ana_written,
-      ~guide,
-      ~settling,
-      ~ancestors,
-      ~probe_ids,
-      ~own_tvars,
-      ~scope,
-      ~chain,
-      uexp,
-      m,
-    ),
-  );
-}
-and exp_step =
-    (
-      ~pass,
-      ~result,
-      ~ctx,
-      ~ana,
-      ~is_in_filter,
-      ~ap_head=Unapplied,
-      ~only_type,
-      ~ana_written=false,
-      ~guide,
-      ~settling,
-      ~ancestors,
-      ~probe_ids,
-      ~own_tvars=[],
-      ~scope,
-      ~chain=ImplicitQuantification.empty_chain,
-      uexp,
-      m,
-    ) => {
+    : walk((Info.exp,Exp.t,Map.t)) => {
   /* The pass is a permission to split at item boundaries. A type-only
      analysis can be incomplete. Disputed trials must write their table. */
   let pass =
@@ -881,7 +839,8 @@ and exp_step =
       /* The user sees the body of an implicit typfun. Lifting it into a
          singleton returns the tuple's types to the caller, but records the
          entry's types, marks and inferred labels on the wrapper. */
-      let (info, elab, m) = run(go(~ctx, ~ana, ~chain, wrapped, m));
+      let (let*) = bind;
+      let* (info, elab, m) = go(~ctx, ~ana, ~chain, wrapped, m);
       let entry =
         Map.lookup_exp(Exp.rep_id(wrapped), m)
         |> Option.value(~default=info);
@@ -1459,6 +1418,7 @@ and uexp_to_info_map_core =
     && !Typ.may_have_module(ctx, gives);
   let go =
       (
+        ~consume,
         ~pass=None,
         ~result=false,
         ~ctx=ctx,
@@ -1479,10 +1439,10 @@ and uexp_to_info_map_core =
         uexp: Exp.t,
         m: Map.t,
       )
-      : (Info.exp, Exp.t, Map.t) =>
+      => consume(
     ignore_part(ctx, gives, uexp)
-      ? (ignored_info(~ctx, ~ana, ~ancestors, uexp), uexp, m)
-      : uexp_to_info_map(
+      ? Done((ignored_info(~ctx, ~ana, ~ancestors, uexp), uexp, m))
+      : exp_step(
           ~pass,
           ~result,
           ~guide,
@@ -1500,7 +1460,9 @@ and uexp_to_info_map_core =
           ~chain,
           uexp,
           m,
-        );
+        ));
+  let walk = go(~consume=Fn.id);
+  let go = go(~consume=run);
   let map_m_go = (~guide=None, m, anas, es) => {
     let (pairs, m) =
       map_m2(
@@ -1616,7 +1578,7 @@ and uexp_to_info_map_core =
      at [ty_p], the definition's type met with that expectation. */
   let let_binding =
       (~pass, ~ctx, ~ancestors, ~settling, ~signature, source: binding, m)
-      : (let_binding, Map.t) => {
+      : walk((let_binding, Map.t)) => {
     let { p, def, expectation, guide, at_binder, user_pat: _ } = source;
     let (ana_pat, declared) =
       switch (expectation) {
@@ -1632,8 +1594,8 @@ and uexp_to_info_map_core =
     /* A signature that is written at a module is written at those in it. */
     let around_is_written =
       ana_written && (Option.is_some(ana_pat) || Option.is_some(guide));
-    let go =
-      go(
+    let walk =
+      walk(
         ~ancestors,
         ~settling,
         ~guide,
@@ -1643,7 +1605,7 @@ and uexp_to_info_map_core =
        `let f = fun (x : a) -> …` the definition. */
     let (p, own_tvars) = ImplicitQuantification.quantify_pat(~ctx, ~def, p);
     let go_def =
-      go(
+      walk(
         ~pass,
         ~own_tvars,
         ~scope=ImplicitQuantification.(annotate(ctx, written_type(p), def)),
@@ -1873,13 +1835,13 @@ and uexp_to_info_map_core =
       );
     let probe =
       lazy(
-        go_def(
+        run(go_def(
           ~ctx=probe_ctx,
           ~ana=def_ana,
           ~only_type=only_type || !Lazy.force(may_be_final),
           def,
           Map.empty,
-        )
+        ))
       );
     let is_rec =
       fn_shaped
@@ -1928,18 +1890,19 @@ and uexp_to_info_map_core =
       let+ def_info = Info.map_exp_ctx(retail, def_info);
       (def_info, def_elab, m);
     };
-    let (def, def_elab, def_ty, m) =
+    let (let*) = bind;
+    let* (def, def_elab, def_ty, m) =
       if (!is_rec) {
         /* The probe only if is_rec has run it: where an annotation, or an
            ascription of the definition, says that the let is not recursive,
            one pass in ctx is all it takes. */
         let probed = Lazy.is_val(probe) ? reuse_probe(ctx) : None;
-        let (def, def_elab, m) =
+        let* (def, def_elab, m) =
           switch (probed) {
-          | Some(reused) => reused
+          | Some(reused) => Done(reused)
           | None => go_def(~ctx, ~ana=def_ana, def, m)
           };
-        (def, def_elab, def.elab_syn_ty, m);
+        Done((def, def_elab, def.elab_syn_ty, m));
       } else {
         let (def_base, def_base_elab, m_base) = Lazy.force(probe);
         /* RULE. No entry speaks of itself. The probe has the names at [p_syn_ty], and
@@ -1953,7 +1916,7 @@ and uexp_to_info_map_core =
         let ended = (def, def_elab, m) => {
           let (def, m) =
             leaving_many(~ctx, ~inner=def_ctx, ~ana=def_ana, def, m);
-          (def, def_elab, def_ty, m);
+          Done((def, def_elab, def_ty, m));
         };
         /* Where the probe is reused, pass 2 would give its type, so
            ana_ty_fn would pick def_ana, and pass 3 would repeat it. */
@@ -1964,7 +1927,7 @@ and uexp_to_info_map_core =
         | Some((def, def_elab, m)) => ended(def, def_elab, m)
         | None =>
           let (def_base2, _, _) =
-            go_def(~ctx=def_ctx, ~ana=def_ana, ~only_type=true, def, m);
+            run(go_def(~ctx=def_ctx, ~ana=def_ana, ~only_type=true, def, m));
           /* What the probe found to go out of scope is not known in its type, and has
              an error that only the last pass keeps. Asked for that type, it would find
              nothing wrong. */
@@ -2022,7 +1985,7 @@ and uexp_to_info_map_core =
                 def_ana,
               )
             };
-          let (def, def_elab, m) = go_def(~ctx=def_ctx, ~ana, def, m);
+          let* (def, def_elab, m) = go_def(~ctx=def_ctx, ~ana, def, m);
           ended(def, def_elab, m);
         };
       };
@@ -2053,7 +2016,7 @@ and uexp_to_info_map_core =
         p,
         def.known,
       );
-    (
+    Done((
       {
         p,
         def,
@@ -2068,7 +2031,7 @@ and uexp_to_info_map_core =
         own_ty: Typ.match_synswitch(p_syn_ty, def.syn_ty),
       },
       m,
-    );
+    ));
   };
   /* The binding completed once its scope, of co-context [scope_co_ctx], is
      analyzed: the pattern as bound over it, and the definition as a fixpoint
@@ -2238,24 +2201,25 @@ and uexp_to_info_map_core =
       );
     switch (active(pass)) {
     | Some(walk) when !Exp.is_module(Exp.strip_wrappers(source.def)) =>
-      DefinitionWalk.prepare(
+      Done(DefinitionWalk.prepare(
         ~pass=walk,
         ~mode,
         ~ctx,
         ~ancestors,
         source,
         m,
-        compute(~pass=None),
+        m => run(compute(~pass=None,m)),
         finish,
-      )
+      ))
     | pass =>
-      let (b, m) = compute(~pass, m);
+      let (let*) = bind;
+      let* (b, m) = compute(~pass, m);
       let b =
         switch (pass) {
         | None => b
         | Some(pass) => DefinitionWalk.container(~pass, ~ctx, source.p, b)
         };
-      (b, m, finish);
+      Done((b, m, finish));
     };
   };
   let declaration = (~ctx, ~ancestors, p, t, m) => {
@@ -2990,38 +2954,6 @@ and uexp_to_info_map_core =
         ~disputed=_ => e.disputed,
         ~known=e.known,
         ~marks=e.marks,
-        ~co_ctx=e.co_ctx,
-        ~probe_targets=e.probe_targets,
-        m,
-      );
-    | Parens(e) =>
-      let (e, e_elab, m) =
-        go(~pass, ~result, ~ana, ~guide, ~ana_written, ~ap_head, e, m);
-      add(
-        ~elab_term=Parens(e_elab) |> rewrap,
-        ~elab_syn_ty=e.elab_syn_ty,
-        ~syn_ty=e.syn_ty,
-        ~disputed=_ => e.disputed,
-        ~known=e.known,
-        /* What is inside is marked. */
-        ~mark_mismatch=false,
-        ~marks=[],
-        ~co_ctx=e.co_ctx,
-        ~probe_targets=e.probe_targets,
-        m,
-      );
-    | Projector(data, e) =>
-      let (e, e_elab, m) =
-        go(~pass, ~result, ~ana, ~guide, ~ana_written, ~ap_head, e, m);
-      add(
-        ~elab_term=Projector(data, e_elab) |> rewrap,
-        ~elab_syn_ty=e.elab_syn_ty,
-        ~syn_ty=e.syn_ty,
-        ~disputed=_ => e.disputed,
-        ~known=e.known,
-        /* What is inside is marked. */
-        ~mark_mismatch=false,
-        ~marks=[],
         ~co_ctx=e.co_ctx,
         ~probe_targets=e.probe_targets,
         m,
@@ -4772,6 +4704,338 @@ and uexp_to_info_map_core =
         ~probe_targets,
         m,
       );
+    | Module(_)
+    | Parens(_)
+    | Projector(_)
+    | Filter(_)
+    | Seq(_)
+    | Let(_)
+    | Theorem(_)
+    | TyAlias(_)
+    | Use(_)
+    | ModuleExp(_) =>
+      /* These continue with the next item below. */
+      assert(false)
+    };
+  };
+
+  /* Only when the caller asks for the next definition. */
+  let rest = (~ctx=ctx, e, m, ()) => walk(~pass, ~result, ~ctx, ~ana, ~guide, e, m);
+  let (let+) = (next, finish) => Next(next, finish);
+  let default_case = () =>
+    switch (term) {
+    | Filter(Filter({ pat: cond, act }), body) =>
+      let (cond, cond_elab, m) = go(~ana=syn, cond, m, ~is_in_filter=true);
+      let+ (body, body_elab, m) = rest(body, m);
+      add(
+        ~elab_term=
+          Filter(
+            Filter({
+              act,
+              pat: cond_elab,
+            }),
+            body_elab,
+          )
+          |> rewrap,
+        ~elab_syn_ty=body.elab_syn_ty,
+        ~syn_ty=body.syn_ty,
+        ~disputed=_ => body.disputed,
+        ~known=body.known,
+        ~marks=[],
+        ~co_ctx=CoCtx.union([cond.co_ctx, body.co_ctx]),
+        ~probe_targets=
+          SubexpProbeTargets.union_all([
+            cond.probe_targets,
+            body.probe_targets,
+          ]),
+        m,
+      );
+    | Filter(Residue(i, act), body) =>
+      let+ (body, body_elab, m) = rest(body, m);
+      add(
+        ~elab_term=Filter(Residue(i, act), body_elab) |> rewrap,
+        ~elab_syn_ty=body.elab_syn_ty,
+        ~syn_ty=body.syn_ty,
+        ~disputed=_ => body.disputed,
+        ~known=body.known,
+        ~marks=[],
+        ~co_ctx=CoCtx.union([body.co_ctx]),
+        ~probe_targets=body.probe_targets,
+        m,
+      );
+    | Seq(e1, e2) =>
+      let (let*) = bind;
+      let* (e1, e1_elab, m) = walk(~pass, ~ana=syn, e1, m);
+      let+ (e2, e2_elab, m) = rest(e2, m);
+      add(
+        ~elab_term=Seq(e1_elab, e2_elab) |> rewrap,
+        ~elab_syn_ty=e2.elab_syn_ty,
+        ~syn_ty=e2.syn_ty,
+        ~disputed=_ => e2.disputed,
+        ~known=e2.known,
+        ~marks=[],
+        ~co_ctx=CoCtx.union([e1.co_ctx, e2.co_ctx]),
+        ~probe_targets=
+          SubexpProbeTargets.union_all([e1.probe_targets, e2.probe_targets]),
+        m,
+      );
+    | Let(p, def, body) =>
+      let (binder, def) = SugaredLet.desugar(p, def);
+      let (let*) = bind;
+      let* (b, m, finish) =
+        prepare(
+          ~ctx,
+          ~ancestors=ancestors_inclusive,
+          {
+            p: binder,
+            user_pat: p,
+            def,
+            expectation: None,
+            guide: None,
+            at_binder: [],
+          },
+          m,
+        );
+      let+ (body, body_elab, m) = rest(~ctx=b.ctx_scope, body, m);
+      let (f, m) = finish(b, body.co_ctx, m);
+      let leave = leaving(~inner=b.ctx_scope);
+      add(
+        ~elab_term=Let(f.p_elab, f.def_elab, body_elab) |> rewrap,
+        ~elab_syn_ty=leave.typ(body.elab_syn_ty),
+        ~syn_ty=leave.typ(body.syn_ty),
+        ~disputed=_ => ModuleHelpers.map_dispute(body.disputed, ~f=leave.typ),
+        ~known=leave.known(body.known),
+        ~marks=f.marks,
+        ~co_ctx=f.co_ctx,
+        ~probe_targets=
+          SubexpProbeTargets.union_all([f.probe_targets, body.probe_targets]),
+        m,
+      );
+    | Theorem(name, e1, e2) =>
+      let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
+      let (name_co_ctx, name_elab, m) =
+        hyp_to_info_map(
+          ~only_type,
+          ~probe_ids,
+          ~ctx,
+          ~ancestors=ancestors_inclusive,
+          name,
+          m,
+        );
+      let body_ctx =
+        switch (Hyp.name(name)) {
+        | Some(x) =>
+          Ctx.extend_theorem(
+            ctx,
+            {
+              name: x,
+              id: Hyp.rep_id(name),
+              prop: e1_elab,
+            },
+          )
+        | None => ctx
+        };
+      let+ (e2, e2_elab, m) = rest(~ctx=body_ctx, e2, m);
+      add(
+        ~elab_term=Theorem(name_elab, e1_elab, e2_elab) |> rewrap,
+        ~elab_syn_ty=e2.elab_syn_ty,
+        ~syn_ty=e2.syn_ty,
+        ~disputed=_ => e2.disputed,
+        ~known=e2.known,
+        ~marks=[],
+        ~co_ctx=CoCtx.union([name_co_ctx, e1'.co_ctx, e2.co_ctx]),
+        ~probe_targets=
+          SubexpProbeTargets.union_all([e1'.probe_targets, e2.probe_targets]),
+        m,
+      );
+    | TyAlias(typat, utyp, body) =>
+      let (d, m) =
+        declaration(~ctx, ~ancestors=ancestors_inclusive, typat, utyp, m);
+      let+ (
+        {
+          co_ctx,
+          probe_targets,
+          elab_syn_ty: ty_body,
+          syn_ty: syn_ty_body,
+          disputed,
+          known,
+          _,
+        }: Info.exp,
+        body_elab,
+        m,
+      ) =
+        rest(~ctx=d.ctx_scope, body, m);
+      /* Make sure types don't escape their scope. The elaborated body
+         mentions no alias: a type is written out where it goes into an
+         elaborated term (embedded_typ). */
+      let leave = leaving(~inner=d.ctx_scope);
+      add(
+        ~elab_term=body_elab,
+        ~elab_syn_ty=leave.typ(ty_body),
+        ~syn_ty=leave.typ(syn_ty_body),
+        ~disputed=_ => ModuleHelpers.map_dispute(disputed, ~f=leave.typ),
+        ~known=leave.known(known),
+        ~marks=[],
+        ~co_ctx=CoCtx.union([d.co_ctx, co_ctx]),
+        ~probe_targets,
+        m,
+      );
+    | Use(typ, body) =>
+      let (typ, m) =
+        utyp_to_info_map(
+          ~only_type,
+          ~ctx,
+          ~ancestors=ancestors_inclusive,
+          typ,
+          m,
+        );
+      let use_mode: option(Operators.mode) =
+        switch (typ.ty |> Typ.head(ctx) |> Typ.term_of) {
+        | Atom(Nat) => Some(Nat)
+        | Atom(Int) => Some(Int)
+        | Atom(Float) => Some(Float)
+        | Atom(SInt) => Some(SInt)
+        | Atom(Bool | String)
+        | Unknown(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | List(_)
+        | Arrow(_)
+        | TypAbs(_)
+        | TypParamAp(_)
+        | TypTuple(_)
+        | Deferral
+        | Sum(_)
+        | Prod(_)
+        | Label(_)
+        | Parens(_)
+        | Projector(_)
+        | Rec(_)
+        | Poly(_)
+        | Path(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | Sig(_)
+        | TypeMember(_) => None
+        };
+      let ctx' =
+        switch (use_mode) {
+        | Some(mode) => Ctx.set_use_mode(ctx, Some(mode))
+        | None => ctx
+        };
+      let+ (body, body_elab, m) = rest(~ctx=ctx', body, m);
+      let co_ctx = CoCtx.union([typ.co_ctx, body.co_ctx]);
+      switch (use_mode) {
+      | Some(_) =>
+        add(
+          ~elab_term=body_elab,
+          ~elab_syn_ty=body.elab_syn_ty,
+          ~syn_ty=body.syn_ty,
+          ~disputed=_ => body.disputed,
+          ~known=body.known,
+          ~marks=[],
+          ~co_ctx,
+          ~probe_targets=body.probe_targets,
+          m,
+        )
+      | None when Typ.is_unknown(Typ.head(ctx, typ.ty)) =>
+        add(
+          ~elab_term=body_elab,
+          ~elab_syn_ty=body.elab_syn_ty,
+          ~syn_ty=body.syn_ty,
+          ~disputed=_ => body.disputed,
+          ~known=body.known,
+          ~marks=[],
+          ~co_ctx,
+          ~probe_targets=body.probe_targets,
+          m,
+        )
+      | None =>
+        add(
+          ~elab_term=body_elab,
+          ~elab_syn_ty=body.elab_syn_ty,
+          ~syn_ty=body.syn_ty,
+          ~disputed=_ => body.disputed,
+          ~known=body.known,
+          ~marks=[
+            InvalidUseMode({
+              bad_typ: typ.user_term,
+              inner_typ: body.elab_syn_ty,
+            }),
+          ],
+          ~co_ctx,
+          ~probe_targets=body.probe_targets,
+          m,
+        )
+      };
+    | ModuleExp(mp, def, body) =>
+      /* Expand module M = def in body → let M = def in body. */
+      let pat = MPat.to_pat(mp);
+      let expanded =
+        IdTagged.fast_copy(
+          Exp.rep_id(uexp),
+          Exp.fresh(Let(pat, def, body)),
+        );
+      let+ (expanded_info, expanded_elab, m) = (
+        () =>
+          uexp_to_info_map_core(
+            ~pass,
+            ~guide,
+            ~result,
+            ~settling,
+            ~ctx,
+            ~ana,
+            ~is_in_filter,
+            ~only_type,
+            ~ancestors=outer_ancestors,
+            ~probe_ids,
+            ~scope,
+            ~chain,
+            expanded,
+            m,
+          )
+      );
+      /* It has the let's id, so what the program has there is the let's too. */
+      let info: Info.exp = {
+        ...expanded_info,
+        user_term: uexp,
+        cls: Exp(ModuleExp),
+      };
+      (info, expanded_elab, add_info(ids, InfoExp(info), m));
+    | Parens(e) =>
+      let (let*) = bind;
+      let* (e, e_elab, m) =
+        walk(~pass, ~result, ~ana, ~guide, ~ana_written, ~ap_head, e, m);
+      Done(add(
+        ~elab_term=Parens(e_elab) |> rewrap,
+        ~elab_syn_ty=e.elab_syn_ty,
+        ~syn_ty=e.syn_ty,
+        ~disputed=_ => e.disputed,
+        ~known=e.known,
+        /* What is inside is marked. */
+        ~mark_mismatch=false,
+        ~marks=[],
+        ~co_ctx=e.co_ctx,
+        ~probe_targets=e.probe_targets,
+        m,
+      ));
+    | Projector(data, e) =>
+      let (let*) = bind;
+      let* (e, e_elab, m) =
+        walk(~pass, ~result, ~ana, ~guide, ~ana_written, ~ap_head, e, m);
+      Done(add(
+        ~elab_term=Projector(data, e_elab) |> rewrap,
+        ~elab_syn_ty=e.elab_syn_ty,
+        ~syn_ty=e.syn_ty,
+        ~disputed=_ => e.disputed,
+        ~known=e.known,
+        /* What is inside is marked. */
+        ~mark_mismatch=false,
+        ~marks=[],
+        ~co_ctx=e.co_ctx,
+        ~probe_targets=e.probe_targets,
+        m,
+      ));
     | Module(items) =>
       /* What the signature expects of each member, read on its own, so missing
          items assumed for a hole carry their resolved types rather than leaves
@@ -5048,13 +5312,14 @@ and uexp_to_info_map_core =
               !List.mem(reached, name, ~equal=String.equal)
             ),
         };
-        let (b, m, finish) =
+        let (let*) = DefinitionWalk.bind;
+        let* (b, m, finish) =
           switch (redefined) {
           | [] => prepare(~ctx, ~ancestors, input(declared), m)
           | [_, ..._] when is_apart() => prepare(~ctx, ~ancestors, input(declared), m)
           | [_, ..._] =>
             let bind = (~settling, bindings) =>
-              let_binding(
+              run(let_binding(
                 ~pass=None,
                 ~ctx,
                 ~ancestors,
@@ -5062,7 +5327,7 @@ and uexp_to_info_map_core =
                 ~signature=expectation,
                 input(bindings),
                 m,
-              );
+              ));
             /* Each member can have the type given by either reading.
                Two members of one pattern make that choice separately.
                A single member that happens to be a tuple still has to
@@ -5166,7 +5431,7 @@ and uexp_to_info_map_core =
                 only_type || Id.Map.for_all(found^, ~f=t => t.fits)
                   ? tried : settle(found^);
               };
-            (b, m, complete(~ctx, ~ancestors, ~user_pat));
+            Done((b, m, complete(~ctx, ~ancestors, ~user_pat)));
           };
         let checked =
           (Option.is_some(b.checked_at) ? reached : [])
@@ -5728,8 +5993,9 @@ and uexp_to_info_map_core =
             /* A bare expression item is its expression: they share ids, the
                expression's info is the item's, and its parent is the
                module. */
-            let (e, e_elab, m) =
-              go(~pass, ~ctx, ~ancestors=ancestors_inclusive, ~ana=syn, e, m);
+            let (let*) = bind;
+            let* (e, e_elab, m) =
+              walk(~pass, ~ctx, ~ancestors=ancestors_inclusive, ~ana=syn, e, m);
             let+ (c, m) = go_rest(~ctx, ~siblings, m);
             let co_ctx = CoCtx.union([e.co_ctx, c.co_ctx]);
             (
@@ -5854,15 +6120,14 @@ and uexp_to_info_map_core =
             );
           };
         };
-      let (c, m) =
-        run(
+      let (let*) = bind;
+      let* (c, m) =
           go_items(
             ~ctx,
             ~siblings=Ctx.TyVarMap.empty,
             ModuleHelpers.exported_names(items),
             m,
-          ),
-        );
+          );
       /* After a step the module itself can stand in place of a
          variable. A sealed type is then erased, not a manifest
          definition of ?. Read the public view left by the seal. */
@@ -6000,7 +6265,7 @@ and uexp_to_info_map_core =
           (sealed, missing_marks, fits_without_marked);
         };
       let elab_syn_ty = full(have_items);
-      add(
+      Done(add(
         ~elab_term=Module(checked) |> rewrap,
         ~elab_syn_ty,
         ~syn_ty=
@@ -6028,322 +6293,7 @@ and uexp_to_info_map_core =
         ~co_ctx=c.co_ctx,
         ~probe_targets=c.probe_targets,
         m,
-      );
-    | Filter(_)
-    | Seq(_)
-    | Let(_)
-    | Theorem(_)
-    | TyAlias(_)
-    | Use(_)
-    | ModuleExp(_) =>
-      /* These continue with the next item below. */
-      assert(false)
-    };
-  };
-
-  /* The same arguments as go for the body of a definition. Suspend until
-     run asks for it, so even the whole reference walks long chains. */
-  let rest = (~ctx=ctx, e, m, ()) =>
-    ignore_part(ctx, ana, e)
-      ? Done((
-          ignored_info(~ctx, ~ana, ~ancestors=ancestors_inclusive, e),
-          e,
-          m,
-        ))
-      : exp_step(
-          ~pass,
-          ~result,
-          ~ctx,
-          ~ana,
-          ~is_in_filter,
-          ~only_type,
-          ~guide,
-          ~settling,
-          ~ancestors=ancestors_inclusive,
-          ~probe_ids,
-          ~scope,
-          e,
-          m,
-        );
-  let (let+) = (next, finish) => Next(next, finish);
-  let default_case = () =>
-    switch (term) {
-    | Filter(Filter({ pat: cond, act }), body) =>
-      let (cond, cond_elab, m) = go(~ana=syn, cond, m, ~is_in_filter=true);
-      let+ (body, body_elab, m) = rest(body, m);
-      add(
-        ~elab_term=
-          Filter(
-            Filter({
-              act,
-              pat: cond_elab,
-            }),
-            body_elab,
-          )
-          |> rewrap,
-        ~elab_syn_ty=body.elab_syn_ty,
-        ~syn_ty=body.syn_ty,
-        ~disputed=_ => body.disputed,
-        ~known=body.known,
-        ~marks=[],
-        ~co_ctx=CoCtx.union([cond.co_ctx, body.co_ctx]),
-        ~probe_targets=
-          SubexpProbeTargets.union_all([
-            cond.probe_targets,
-            body.probe_targets,
-          ]),
-        m,
-      );
-    | Filter(Residue(i, act), body) =>
-      let+ (body, body_elab, m) = rest(body, m);
-      add(
-        ~elab_term=Filter(Residue(i, act), body_elab) |> rewrap,
-        ~elab_syn_ty=body.elab_syn_ty,
-        ~syn_ty=body.syn_ty,
-        ~disputed=_ => body.disputed,
-        ~known=body.known,
-        ~marks=[],
-        ~co_ctx=CoCtx.union([body.co_ctx]),
-        ~probe_targets=body.probe_targets,
-        m,
-      );
-    | Seq(e1, e2) =>
-      let (e1, e1_elab, m) = go(~pass, ~ana=syn, e1, m);
-      let+ (e2, e2_elab, m) = rest(e2, m);
-      add(
-        ~elab_term=Seq(e1_elab, e2_elab) |> rewrap,
-        ~elab_syn_ty=e2.elab_syn_ty,
-        ~syn_ty=e2.syn_ty,
-        ~disputed=_ => e2.disputed,
-        ~known=e2.known,
-        ~marks=[],
-        ~co_ctx=CoCtx.union([e1.co_ctx, e2.co_ctx]),
-        ~probe_targets=
-          SubexpProbeTargets.union_all([e1.probe_targets, e2.probe_targets]),
-        m,
-      );
-    | Let(p, def, body) =>
-      let (binder, def) = SugaredLet.desugar(p, def);
-      let (b, m, finish) =
-        prepare(
-          ~ctx,
-          ~ancestors=ancestors_inclusive,
-          {
-            p: binder,
-            user_pat: p,
-            def,
-            expectation: None,
-            guide: None,
-            at_binder: [],
-          },
-          m,
-        );
-      let+ (body, body_elab, m) = rest(~ctx=b.ctx_scope, body, m);
-      let (f, m) = finish(b, body.co_ctx, m);
-      let leave = leaving(~inner=b.ctx_scope);
-      add(
-        ~elab_term=Let(f.p_elab, f.def_elab, body_elab) |> rewrap,
-        ~elab_syn_ty=leave.typ(body.elab_syn_ty),
-        ~syn_ty=leave.typ(body.syn_ty),
-        ~disputed=_ => ModuleHelpers.map_dispute(body.disputed, ~f=leave.typ),
-        ~known=leave.known(body.known),
-        ~marks=f.marks,
-        ~co_ctx=f.co_ctx,
-        ~probe_targets=
-          SubexpProbeTargets.union_all([f.probe_targets, body.probe_targets]),
-        m,
-      );
-    | Theorem(name, e1, e2) =>
-      let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
-      let (name_co_ctx, name_elab, m) =
-        hyp_to_info_map(
-          ~only_type,
-          ~probe_ids,
-          ~ctx,
-          ~ancestors=ancestors_inclusive,
-          name,
-          m,
-        );
-      let body_ctx =
-        switch (Hyp.name(name)) {
-        | Some(x) =>
-          Ctx.extend_theorem(
-            ctx,
-            {
-              name: x,
-              id: Hyp.rep_id(name),
-              prop: e1_elab,
-            },
-          )
-        | None => ctx
-        };
-      let+ (e2, e2_elab, m) = rest(~ctx=body_ctx, e2, m);
-      add(
-        ~elab_term=Theorem(name_elab, e1_elab, e2_elab) |> rewrap,
-        ~elab_syn_ty=e2.elab_syn_ty,
-        ~syn_ty=e2.syn_ty,
-        ~disputed=_ => e2.disputed,
-        ~known=e2.known,
-        ~marks=[],
-        ~co_ctx=CoCtx.union([name_co_ctx, e1'.co_ctx, e2.co_ctx]),
-        ~probe_targets=
-          SubexpProbeTargets.union_all([e1'.probe_targets, e2.probe_targets]),
-        m,
-      );
-    | TyAlias(typat, utyp, body) =>
-      let (d, m) =
-        declaration(~ctx, ~ancestors=ancestors_inclusive, typat, utyp, m);
-      let+ (
-        {
-          co_ctx,
-          probe_targets,
-          elab_syn_ty: ty_body,
-          syn_ty: syn_ty_body,
-          disputed,
-          known,
-          _,
-        }: Info.exp,
-        body_elab,
-        m,
-      ) =
-        rest(~ctx=d.ctx_scope, body, m);
-      /* Make sure types don't escape their scope. The elaborated body
-         mentions no alias: a type is written out where it goes into an
-         elaborated term (embedded_typ). */
-      let leave = leaving(~inner=d.ctx_scope);
-      add(
-        ~elab_term=body_elab,
-        ~elab_syn_ty=leave.typ(ty_body),
-        ~syn_ty=leave.typ(syn_ty_body),
-        ~disputed=_ => ModuleHelpers.map_dispute(disputed, ~f=leave.typ),
-        ~known=leave.known(known),
-        ~marks=[],
-        ~co_ctx=CoCtx.union([d.co_ctx, co_ctx]),
-        ~probe_targets,
-        m,
-      );
-    | Use(typ, body) =>
-      let (typ, m) =
-        utyp_to_info_map(
-          ~only_type,
-          ~ctx,
-          ~ancestors=ancestors_inclusive,
-          typ,
-          m,
-        );
-      let use_mode: option(Operators.mode) =
-        switch (typ.ty |> Typ.head(ctx) |> Typ.term_of) {
-        | Atom(Nat) => Some(Nat)
-        | Atom(Int) => Some(Int)
-        | Atom(Float) => Some(Float)
-        | Atom(SInt) => Some(SInt)
-        | Atom(Bool | String)
-        | Unknown(_)
-        | DrvQuoteTy(_)
-        | Var(_)
-        | List(_)
-        | Arrow(_)
-        | TypAbs(_)
-        | TypParamAp(_)
-        | TypTuple(_)
-        | Deferral
-        | Sum(_)
-        | Prod(_)
-        | Label(_)
-        | Parens(_)
-        | Projector(_)
-        | Rec(_)
-        | Poly(_)
-        | Path(_)
-        | ProdProjection(_)
-        | ProdExtension(_)
-        | Sig(_)
-        | TypeMember(_) => None
-        };
-      let ctx' =
-        switch (use_mode) {
-        | Some(mode) => Ctx.set_use_mode(ctx, Some(mode))
-        | None => ctx
-        };
-      let+ (body, body_elab, m) = rest(~ctx=ctx', body, m);
-      let co_ctx = CoCtx.union([typ.co_ctx, body.co_ctx]);
-      switch (use_mode) {
-      | Some(_) =>
-        add(
-          ~elab_term=body_elab,
-          ~elab_syn_ty=body.elab_syn_ty,
-          ~syn_ty=body.syn_ty,
-          ~disputed=_ => body.disputed,
-          ~known=body.known,
-          ~marks=[],
-          ~co_ctx,
-          ~probe_targets=body.probe_targets,
-          m,
-        )
-      | None when Typ.is_unknown(Typ.head(ctx, typ.ty)) =>
-        add(
-          ~elab_term=body_elab,
-          ~elab_syn_ty=body.elab_syn_ty,
-          ~syn_ty=body.syn_ty,
-          ~disputed=_ => body.disputed,
-          ~known=body.known,
-          ~marks=[],
-          ~co_ctx,
-          ~probe_targets=body.probe_targets,
-          m,
-        )
-      | None =>
-        add(
-          ~elab_term=body_elab,
-          ~elab_syn_ty=body.elab_syn_ty,
-          ~syn_ty=body.syn_ty,
-          ~disputed=_ => body.disputed,
-          ~known=body.known,
-          ~marks=[
-            InvalidUseMode({
-              bad_typ: typ.user_term,
-              inner_typ: body.elab_syn_ty,
-            }),
-          ],
-          ~co_ctx,
-          ~probe_targets=body.probe_targets,
-          m,
-        )
-      };
-    | ModuleExp(mp, def, body) =>
-      /* Expand module M = def in body → let M = def in body. */
-      let pat = MPat.to_pat(mp);
-      let expanded =
-        IdTagged.fast_copy(
-          Exp.rep_id(uexp),
-          Exp.fresh(Let(pat, def, body)),
-        );
-      let+ (expanded_info, expanded_elab, m) = (
-        () =>
-          uexp_to_info_map_core(
-            ~pass,
-            ~guide,
-            ~result,
-            ~settling,
-            ~ctx,
-            ~ana,
-            ~is_in_filter,
-            ~only_type,
-            ~ancestors=outer_ancestors,
-            ~probe_ids,
-            ~scope,
-            ~chain,
-            expanded,
-            m,
-          )
-      );
-      /* It has the let's id, so what the program has there is the let's too. */
-      let info: Info.exp = {
-        ...expanded_info,
-        user_term: uexp,
-        cls: Exp(ModuleExp),
-      };
-      (info, expanded_elab, add_info(ids, InfoExp(info), m));
+      ));
     | _ => Done(immediate())
     };
 
@@ -7483,7 +7433,7 @@ and upat_to_info_map =
     | Constructor(ctr, ty) => constructor(ctr, ty, m)
     | Qualified(path, label) =>
       let (owner, _, m) =
-        uexp_to_info_map(
+        run(exp_step(
           ~only_type,
           ~ctx,
           ~ap_head=BeforeDot,
@@ -7491,7 +7441,7 @@ and upat_to_info_map =
           ~probe_ids,
           path,
           m,
-        );
+        ));
       let owner_sig = Typ.head_sig(ctx, owner.elab_syn_ty);
       let (labels, labels_to_apply, selected) =
         switch (owner_sig) {
@@ -8656,13 +8606,13 @@ and resolved_utyp_to_info_map_once =
     switch (expects, ModuleHelpers.as_expression(ctx, utyp)) {
     | (ProjectionExpected, Ok((in_path, e, invalid_dot))) =>
       let (info, _, m) =
-        uexp_to_info_map(
+        run(exp_step(
           ~only_type,
           ~ctx=in_path,
           ~ancestors=ancestors_inclusive,
           e,
           m,
-        );
+        ));
       let (ty, m) =
         switch (invalid_dot(m)) {
         | None => (TypeDecl.close(ctx, utyp), m)
@@ -10206,7 +10156,7 @@ and hyp_to_info_map =
 
 /* Only a rule knows that what it goes to is applied, or written at a type. */
 let root =
-  uexp_to_info_map(
+  exp_step(
     ~result=true,
     ~ap_head=Unapplied,
     ~guide=None,
@@ -10214,7 +10164,8 @@ let root =
     ~settling=Unsettled,
   );
 
-let uexp_to_info_map = root(~pass=None);
+let uexp_to_info_map = (~ctx, ~ana=?, ~is_in_filter=?, ~only_type=?, ~ancestors, ~probe_ids=?, ~own_tvars=?, ~scope=?, ~chain=?, e, m) =>
+  run(root(~pass=None, ~ctx, ~ana?, ~is_in_filter?, ~only_type?, ~ancestors, ~probe_ids?, ~own_tvars?, ~scope?, ~chain?, e, m));
 
 /* Outside of a let's passes, every info is wanted. The other arguments say
    where in a rule a pattern stands: outside, it stands on its own. */
@@ -10241,7 +10192,8 @@ let check_program = (~pass, (ana, ctx, e, probe_ids)) => {
   TypHash.start_over();
   /* A type from outside names bindings as a program would. */
   let ana = Typ.resolve_vars(ctx, ana);
-  let (_, elab, m) =
+  let (let*) = bind;
+  let* (_, elab, m) =
     root(~pass, ~ana, ~ctx, ~ancestors=[], ~probe_ids, e, Id.Map.empty);
   let (m, cache) =
     switch (pass) {
@@ -10269,10 +10221,10 @@ let check_program = (~pass, (ana, ctx, e, probe_ids)) => {
       },
     e,
   );
-  (m_ref^, elab, cache, shards^);
+  Done((m_ref^, elab, cache, shards^));
 };
 let mk_uncached = key => {
-  let (m, elab, _, _) = check_program(~pass=None, key);
+  let (m, elab, _, _) = run(check_program(~pass=None, key));
   (m, elab);
 };
 
@@ -10280,18 +10232,42 @@ type changes =
   | Replace(Map.t)
   | Patch(list(DefinitionWalk.change));
 type cache = DefinitionWalk.cache;
-let incremental = (~ana=syn, ~probe_ids=Id.Map.empty, ~previous, ctx, e) => {
-  let pass = DefinitionWalk.start(~previous, ~probe_ids);
+type answer = (Map.t, Exp.t, cache, changes);
+type check = {mutable resume: unit => progress(answer)};
+
+/* The pass and its pending finishes belong to this cursor only. The
+   completed cache is immutable. Dropping the cursor publishes nothing. */
+let start = (~ana=syn, ~probe_ids=Id.Map.empty, ~previous, ctx, e) => {
   let key = (ana, ctx, e, probe_ids);
-  switch (check_program(~pass=Some(pass), key)) {
-  | (m, elab, cache, shards) =>
+  let first = () => {
+    let pass = DefinitionWalk.start(~previous, ~probe_ids);
+    let (let*) = bind;
+    let* (m,elab,cache,shards) = check_program(~pass=Some(pass), key);
     let (cache, edits) = DefinitionWalk.changes(pass,Option.value_exn(cache),shards);
-    (m, elab, cache, Option.is_none(previous) ? Replace(m) : Patch(edits));
-  | exception DefinitionWalk.Overlap =>
-    let (m, elab) = mk_uncached(key);
-    (m, elab, DefinitionWalk.empty(~surrounding=m, probe_ids), Replace(m));
+    Done((m, elab, cache, Option.is_none(previous) ? Replace(m) : Patch(edits)));
+  };
+  let rec protect = next =>
+    switch (next()) {
+    | Complete(_) as result => result
+    | More(next) => More(() => protect(next))
+    | exception DefinitionWalk.Overlap =>
+      let (m, elab) = mk_uncached(key);
+      Complete((m, elab, DefinitionWalk.empty(~surrounding=m, probe_ids), Replace(m)));
+    };
+  {resume:() => protect(() => begin_walk(first()))};
+};
+
+let advance = check => {
+  let resume = check.resume;
+  check.resume = () => invalid_arg("finished type check");
+  switch(resume()) {
+  | Complete(answer) => Some(answer)
+  | More(k) => check.resume = k; None
   };
 };
+
+let incremental = (~ana=?, ~probe_ids=?, ~previous, ctx, e) =>
+  drain(start(~ana?, ~probe_ids?, ~previous, ctx, e).resume());
 
 /* Polymorphic compare and hash take 0.0 and -0.0 as equal, so a key holding
    a zero float literal (in `ana`, `ctx` or `e`) must also be told apart by

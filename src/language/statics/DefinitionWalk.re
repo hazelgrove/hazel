@@ -393,28 +393,53 @@ let move_finish = (s, down, relocate) => {
   };
 };
 
-/* A chain's pending rules live on the heap. Each step asks for the
-   next item and supplies a finish to apply to its answer. Neither
-   descent nor return consumes a JS stack frame per item. */
+/* A module first returns its members, then the binding of the module,
+   then the enclosing expression. A continuation can therefore change the
+   type of the answer. Keep those frames on the same stack as let finishes. */
 type walk('a) =
   | Done('a)
-  | Next(unit => walk('a), 'a => 'a);
+  | Next(unit => walk('a), 'a => 'a)
+  | Bind(walk('b), 'b => walk('a)): walk('a);
 
-let run = step => {
-  let rec loop = (pending, step) =>
-    switch (step) {
-    | Done(result) =>
-      List.fold(pending, ~init=result, ~f=(r, finish) => finish(r))
-    | Next(next, finish) => loop([finish, ...pending], next())
-    };
-  loop([], step);
-};
+let bind = (step, f) =>
+  switch (step) {
+  | Done(r) => f(r)
+  | _ => Bind(step, f)
+  };
 
 let after_step = (step, f) =>
   switch (step) {
   | Done(r) => Done(f(r))
   | Next(next, finish) => Next(next, r => f(finish(r)))
+  | Bind(_) => bind(step, r => Done(f(r)))
   };
+
+type stack('a,'b) =
+  | Empty: stack('a,'a)
+  | Finish('a => 'a, stack('a,'b))
+  | Continue('a => walk('c), stack('c,'b)): stack('a,'b);
+
+type progress('a) =
+  | Complete('a)
+  | More(unit => progress('a));
+
+let rec drive: type a b. (walk(a), stack(a,b)) => progress(b) = (step, pending) =>
+  switch (step) {
+  | Bind(inner,k) => drive(inner,Continue(k,pending))
+  | Next(next,finish) => More(() => drive(next(),Finish(finish,pending)))
+  | Done(value) =>
+    switch(pending) {
+    | Empty => Complete(value)
+    | Continue(k,rest) => drive(k(value),rest)
+    | Finish(f,rest) => More(() => drive(Done(f(value)),rest))
+    }
+  };
+
+let begin_walk = step => drive(step, Empty);
+let rec drain = fun
+  | Complete(value) => value
+  | More(next) => drain(next());
+let run = fun | Done(value) => value | step => drain(begin_walk(step));
 
 let statement =
     (~pass, ~ctx, ~mode, ~ancestors, source: statement, m, compute) => {

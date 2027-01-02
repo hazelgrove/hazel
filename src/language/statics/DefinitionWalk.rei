@@ -78,7 +78,14 @@ type mode = {
 /* Descend and finish a chain without consuming a frame per item. */
 type walk('a) =
   | Done('a)
-  | Next(unit => walk('a), 'a => 'a);
+  | Next(unit => walk('a), 'a => 'a)
+  | Bind(walk('b), 'b => walk('a)): walk('a);
+type progress('a) =
+  | Complete('a)
+  | More(unit => progress('a));
+let bind: (walk('a), 'a => walk('b)) => walk('b);
+let begin_walk: walk('a) => progress('a);
+let drain: progress('a) => 'a;
 let run: walk('a) => 'a;
 let after_step: (walk('a), 'a => 'a) => walk('a);
 

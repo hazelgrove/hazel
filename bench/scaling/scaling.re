@@ -1113,7 +1113,12 @@ let check_key = (engine, shape, n, side) => {
       count(() =>
         switch (engine) {
         | "reuse" =>
-          let (m, elab, cache, _) = Statics.incremental(~previous, ctx, term);
+          let cursor = Statics.start(~previous,ctx,term);
+          let rec complete = () => switch(Statics.advance(cursor)) {
+            | Some(answer) => answer
+            | None => complete()
+          };
+          let (m,elab,cache,_) = complete();
           (m, elab, Some(cache));
         | "whole" =>
           let (m, elab) = Statics.whole(ctx, term);

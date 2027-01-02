@@ -229,13 +229,25 @@ let apply = (previous, changes) =>
     );
   };
 
+/* Let the caller regain control at every boundary. */
+let through = cursor => {
+  let rec loop = n =>
+    switch (Statics.advance(cursor)) {
+    | None => loop(n+1)
+    | Some(result) => (n,result)
+    };
+  loop(0);
+};
+
 /* Applying the reported changes to the previous answer gives exactly
    the sites of this check, and agrees with a fresh check. */
 let changes_agree = (previous, before, actual: CachedStatics.t, fresh) => {
-  let (m, _, cache, changes) =
-    Statics.incremental(~previous, ~probe_ids=actual.probe_ids, ctx, actual.term);
+  let (_, (m, e, cache, changes)) =
+    through(Statics.start(~previous, ~probe_ids=actual.probe_ids, ctx, actual.term));
   let rebuilt = apply(before, changes);
   require("changes_agree: all and only current sites", Id.Map.equal(phys_equal,m,rebuilt));
+  let r = relation(actual.term);
+  require("stopping at each step preserves elaboration",agrees(r,actual.elaborated,e));
   sites_agree(relation(actual.term),fresh,rebuilt);
   (Some(cache),rebuilt);
 };

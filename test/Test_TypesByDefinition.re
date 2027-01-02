@@ -1592,6 +1592,32 @@ let changed_binding = () => {
   };
 };
 
+/* Abandoning a check at any boundary leaves the previous answer intact.
+   A different edit can still start from it and agree with a whole check. */
+let abandoned = () => {
+  let a = Programs.parse("module M : {module N : {let x:Int}} = {module N = {let a=1; let b=2; let c=?; let x=a+b}} in M.N.x");
+  let previous = term_step(CachedStatics.empty,a);
+  let cache = Some(Option.value_exn(CachedStatics.Walks.previous(~root=Exp,previous)));
+  let edit = token(~keep_id=true,"2","3",a);
+  let newer = token(~keep_id=true,"1","4",a);
+  let (fresh, program) = Statics.whole(WholeCheck.ctx,newer);
+  let start = () => Statics.start(~previous=cache,WholeCheck.ctx,edit);
+  let (steps, _) = WholeCheck.through(start());
+  WholeCheck.require("pauses inside the nested literal",steps >= 8);
+  for (stop in 1 to steps) {
+    let cursor = start();
+    for (_i in 1 to stop) {
+      WholeCheck.require("unfinished prefix",Option.is_none(Statics.advance(cursor)));
+    };
+    ignore(WholeCheck.check(previous));
+    let (m,e,_,changes) = Statics.incremental(~previous=cache,WholeCheck.ctx,newer);
+    let r = WholeCheck.relation(newer);
+    WholeCheck.require("elaboration after dropping a check",WholeCheck.agrees(r,program,e));
+    WholeCheck.sites_agree(r,fresh,m);
+    WholeCheck.require("patch after dropping a check", Id.Map.equal(phys_equal,m,WholeCheck.apply(previous.info_map,changes)));
+  };
+};
+
 let tests = (
   "Types by definition",
   literal_edits
@@ -1609,6 +1635,7 @@ let tests = (
     test_case("A changed finish", `Quick, uses),
     test_case("A new spelling at the binder", `Quick, binder_spelling),
     test_case("Only the changed binding", `Quick, changed_binding),
+    test_case("Drop at every boundary", `Quick, abandoned),
     test_case("Signed zero", `Quick, zero),
     test_case("Probe-only changes", `Quick, probe_only),
     test_case("Program entries after reuse", `Quick, warm_entries),
