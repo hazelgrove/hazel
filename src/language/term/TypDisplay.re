@@ -618,32 +618,21 @@ let show_vars_in_displayed =
   };
   ty => {
     let minted = ref(Id.Set.empty);
-    let f
-        :
-            'a.
-            (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
-            IdTagged.t('a)
-           =
-        (continue, node) => {
-      let replaced = IdTagged.replace_temp(node);
-      if (IdTagged.is_temp(node)) {
-        minted := Id.Set.add(minted^, IdTagged.rep_id(replaced));
+    let replace = tag => {
+      let replaced = IdTagged.IdTag.replace_temp(tag);
+      if (!phys_equal(tag, replaced)) {
+        minted := Id.Set.add(minted^, IdTagged.IdTag.rep_id(replaced));
       };
-      continue(replaced);
+      replaced;
     };
+    let f = (go, node) =>
+      go({
+        ...node,
+        Annotated.annotation: replace(node.Annotated.annotation),
+      });
     let visit = Grammar.map_written(f);
     let (ty, repeats) =
-      map_term(
-        ~f_exp=f,
-        ~f_pat=f,
-        ~f_typ=visit,
-        ~f_tpat=f,
-        ~f_rul=f,
-        ~f_hyp=f,
-        ~f_label=f,
-        ~f_eq=IdTagged.IdTag.replace_temp,
-        ty,
-      )
+      TermTags.typ(~types=Fn.id, replace, ty)
       /* Members are told apart by the ids of their names, and what a mention
          of one is made of has no ids. */
       |> members_as_vars

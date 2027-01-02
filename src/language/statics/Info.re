@@ -796,9 +796,21 @@ let typ_is_constructor_expected = t =>
     false
   };
 
+/* Typ.bind_local keeps the original id for paths resolved before
+   substitution. Navigation follows the binder in this copy. */
+let value_site = ({ name, id, _ }: Ctx.var_entry) => {
+  let site =
+    switch (TyVar.site(name)) {
+    | Some(Binder(site) | PathRoot(site)) => site
+    | Some(Builtin)
+    | None => id
+    };
+  Id.equal(site, Id.invalid) ? None : Some(site);
+};
+
 let var_binding_site = (ctx, name) =>
   switch (Ctx.lookup_value(ctx, name)) {
-  | Some(Variable({ id, _ })) => Id.equal(id, Id.invalid) ? None : Some(id)
+  | Some(Variable(entry)) => value_site(entry)
   | Some(Constructor(_))
   | None => None
   };
@@ -843,10 +855,8 @@ let binding_site = (~written, info: t): option(Id.t) => {
       Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
     };
   };
-  let variable = (ctx, name) => {
-    let* entry = Ctx.lookup_var(ctx, name);
-    Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
-  };
+  let variable = (ctx, name) =>
+    Option.bind(Ctx.lookup_var(ctx, name), ~f=value_site);
   switch (info) {
   /* Statics records a variable use even for a capitalized module name,
      but none for the metavariables in a filter. */
@@ -897,8 +907,7 @@ let binding_site = (~written, info: t): option(Id.t) => {
       let* id =
         switch (expects) {
         | ProjectionExpected =>
-          let+ { id, _ } = Ctx.lookup_var_named(ctx, name);
-          id;
+          Option.bind(Ctx.lookup_var_named(ctx, name), ~f=value_site)
         | TypeExpected
         | AnyKindExpected
         | ProductExpected

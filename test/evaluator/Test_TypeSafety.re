@@ -124,7 +124,6 @@ let covers_error = (info, e) => {
     );
   let marked = id =>
     !Id.equal(id, Id.invalid)
-    && !Id.equal(id, Id.nullary_ap_flag)
     && (
       Option.exists(Statics.Map.lookup(id, info), ~f=Info.is_error)
       || List.mem(marked_parents, id, ~equal=Id.equal)

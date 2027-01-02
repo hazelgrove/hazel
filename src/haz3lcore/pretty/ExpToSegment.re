@@ -3699,7 +3699,7 @@ and drv_exp_operand =
   };
   let ap_suffix = (arg: Drv.Exp.t): pretty =>
     switch (arg.term) {
-    | Triv when Id.is_nullary_ap_flag(IdTagged.ids(arg)) =>
+    | Triv when IdTagged.IdTag.is_nullary_ap(arg.annotation) =>
       p_just([mk_form(ApEmpty, id, [])])
     | _ =>
       let+ arg = go(arg, ~sort=Exp);
@@ -4755,9 +4755,9 @@ and exp_to_pretty_node = (~settings: Settings.t, map_body, exp: Exp.t): pretty =
     let e = settings.inline ? e : [Secondary(mk_newline(Id.mk()))] @ e;
     wrap(exp, [mk_form(Use, id, [t])] @ e);
   | Ap(Forward, e1, { term: Tuple([]), _ } as arg)
-      when Id.is_nullary_ap_flag(IdTagged.ids(arg)) =>
-    /* f() — the flag id marks the empty argument tuple as coming from
-       the single-token nullary-ap form (see MakeTerm.exp_term), not
+      when IdTagged.IdTag.is_nullary_ap(arg.annotation) =>
+    /* f() — the nullary_ap lexeme marks the empty argument tuple as coming
+       from the single-token nullary-ap form (see MakeTerm.exp_term), not
        from a literal () argument */
     let id = exp |> Exp.rep_id;
     let+ e1 = go(e1);
@@ -5105,7 +5105,7 @@ and mpat_to_seg =
   switch (mp.term) {
   | TypeParams(inner, tp) =>
     post(inner, ApExpTyp, [tpat_to_pretty(~settings, tp)])
-  | Arguments(inner, p) when Id.is_nullary_ap_flag(IdTagged.ids(p)) =>
+  | Arguments(inner, p) when IdTagged.IdTag.is_nullary_ap(p.annotation) =>
     post(inner, ApEmpty, [])
   | Arguments(inner, p) => post(inner, Ap, [pat_to_pretty(~settings, p)])
   | Var(name) =>
@@ -5344,7 +5344,7 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
     and+ tp = tpat_to_pretty(~settings, tp);
     wrap(pat, fn @ [mk_form(ApExpTyp, Pat.rep_id(pat), [tp])]);
   | Ap(p1, { term: Tuple([]), _ } as arg)
-      when Id.is_nullary_ap_flag(IdTagged.ids(arg)) =>
+      when IdTagged.IdTag.is_nullary_ap(arg.annotation) =>
     /* C() in patterns — see the exp Ap case */
     let id = pat |> Pat.rep_id;
     let+ p1 = go(p1);
@@ -6131,43 +6131,9 @@ and label_to_pretty =
    children into the parent segment (no regrout here — consumers parse
    or measure the result, re-deriving grout). Applies in all print
    modes: the completion is a semantic device, not user-typed syntax.
-   Limitations: masks on Drv terms are not collected (drv has its own
-   traversal machinery), and projector-internal syntax is left alone. */
-
+   Quoted derivations keep their masks too. Projectors retain their own syntax. */
 let iter_annotations =
-    (
-      ~f_any=(continue: Any.t => Any.t, a: Any.t) => continue(a),
-      record: IdTagged.IdTag.t => unit,
-      any: Any.t,
-    )
-    : unit => {
-  let f = (continue, t: IdTagged.t(_)) => {
-    record(t.annotation);
-    continue(t);
-  };
-  let (visit, finish) = Exp.pending_lines();
-  let _ =
-    Any.map_term(
-      ~f_exp=
-        (continue, e) => {
-          record(e.annotation);
-          visit(continue, e);
-        },
-      ~f_pat=f,
-      /* A list or cast holds a whole type, one object at many of them. */
-      ~f_typ=TypWalk.once_in_term(Grammar.map_written(f)),
-      ~f_tpat=f,
-      ~f_rul=f,
-      ~f_mod=f,
-      ~f_sig=f,
-      ~f_mpat=f,
-      ~f_hyp=f,
-      ~f_label=f,
-      ~f_any,
-      any,
-    );
-  finish();
-};
+  TermTags.iter(~types=TypWalk.once_in_term, ~syntax_only=true);
 
 /* Collect masks and look for pieces of holes in the same walk. The root
    accounts for one Any. A nested Any can also be the type inside
@@ -6177,11 +6143,7 @@ let shard_masks_and_pieces =
   let acc = ref(Id.Map.empty);
   let count = ref(0);
   iter_annotations(
-    ~f_any=
-      (continue, a) => {
-        incr(count);
-        continue(a);
-      },
+    ~on_any=_ => incr(count),
     ann =>
       List.iter(ann.incomplete, ~f=((id, mask)) =>
         acc := Id.Map.set(acc^, ~key=id, ~data=mask)

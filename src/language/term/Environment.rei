@@ -46,10 +46,11 @@ let equal: ('a, t('b), t('b)) => bool;
 let empty: t('a);
 let add_bindings: (t('a), list(binding('a))) => t('a);
 let of_bindings: list(binding('a)) => t('a);
-/* Rebuilding creates fresh identities. Supply [once] to share
-   each prefix by its original id during a traversal of closures. */
-let map:
-  (~once: (Util.Id.t, unit => t('b)) => t('b)=?, 'a => 'b, t('a)) => t('b);
+/* Rebuilding creates fresh identities. Share one memo across a single
+   mapping, comparing prefixes by physical equality or by id. */
+type memo('a, 'b);
+let memo: (~same: (t('a), t('a)) => bool) => memo('a, 'b);
+let map: (~memo: memo('a, 'b)=?, 'a => 'b, t('a)) => t('b);
 let fold: (((Var.t, 'a), 'b) => 'b, 'b, t('a)) => 'b;
 let lookup: (t('a), Var.t) => option('a);
 let lookup_fact: (t('a), Util.Id.t) => option('a);

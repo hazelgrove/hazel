@@ -22,7 +22,7 @@ src/language/builtins/BuiltinsColor.re build,read Describe color constructors
 src/language/builtins/BuiltinsHtml.re read Read HTML declarations
 src/language/builtins/BuiltinsList.re build,read Describe list primitives
 src/language/builtins/BuiltinsTupleOperations.re build Declare tuple primitives
-src/language/builtins/BuiltinsUtil.re build,read Construct builtin signatures and assign stable ids throughout builtin implementations
+src/language/builtins/BuiltinsUtil.re build Construct builtin signatures
 src/language/builtins/LabelOperations.re build Construct label types
 src/language/dynamics/DHExp.re build,match,read Walk dynamic syntax
 src/language/dynamics/transition/Ascriptions.re build,match,read Place casts and preserve annotations
@@ -65,6 +65,7 @@ src/language/term/Printed.re build,match,read Preserve printed syntax
 src/language/term/Sig.re match,read Walk signature declarations
 src/language/term/SugaredLet.re read Read annotations on sugared bindings
 src/language/term/TermBase.re build,match,read Implement annotated terms
+src/language/term/TermTags.re match,read Rename incomplete masks on written sum constructors when copying annotations
 src/language/term/TupleEntry.re build,match,read Pack tuple entries
 src/language/term/Typ.re match,private,read Expose the public view
 src/language/term/TypBinding.re build,match,private,read Resolve bindings

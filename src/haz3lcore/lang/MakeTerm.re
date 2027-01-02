@@ -753,19 +753,6 @@ let log_projector = (pr: Base.projector): unit => {
   projector_list := [pr.id, ...projector_list^];
 };
 
-/* A constructor's payload whose `)` is still to be typed carries the parens'
-   mask, so that the application prints without one: a variant has no place for
-   it. */
-let closed_later =
-    (payload: Typ.t, incomplete: IdTagged.IdTag.incomplete_tiles): Typ.t =>
-  Grammar.typ({
-    ...Grammar.written(payload),
-    annotation: {
-      ...Grammar.written(payload).annotation,
-      incomplete: Grammar.written(payload).annotation.incomplete @ incomplete,
-    },
-  });
-
 let rec parse_sum_term = (t: Typ.t): ConstructorMap.variant(Typ.t) => {
   /* Ignore only projected names. A parenthesized head is not a name. */
   let rec token = h =>
@@ -774,7 +761,7 @@ let rec parse_sum_term = (t: Typ.t): ConstructorMap.variant(Typ.t) => {
     | term => Typ.name_token(term)
     };
   /* Check the head before changing any payload tiles in the term map. */
-  let applied = (head: Typ.t, incomplete, payload) =>
+  let applied = (head: Typ.t, payload) =>
     switch (token(head)) {
     | None => ConstructorMap.BadEntry(t)
     | Some(ctr) =>
@@ -790,7 +777,7 @@ let rec parse_sum_term = (t: Typ.t): ConstructorMap.variant(Typ.t) => {
             snd(Grammar.written(t).annotation.secondary),
           ),
         },
-        Some(closed_later(payload(), incomplete)),
+        Some(payload()),
       )
     };
   switch (Grammar.written(t)) {
@@ -811,7 +798,6 @@ let rec parse_sum_term = (t: Typ.t): ConstructorMap.variant(Typ.t) => {
   | { term: TypParamAp(head, u), _ } =>
     applied(
       head,
-      Grammar.written(t).annotation.incomplete,
       () => {
         /* `Cons(a, b)` in a sum-type position is a *constructor variant* with
            a tuple payload, not a type-level multi-argument application. The
@@ -862,7 +848,7 @@ let rec parse_sum_term = (t: Typ.t): ConstructorMap.variant(Typ.t) => {
     switch (Grammar.written(arg)) {
     | { term: Parens(u), annotation: parens }
         when IdTagged.IdTag.is_hole_parens(parens) =>
-      applied(head, parens.incomplete, () => u)
+      applied(head, () => u)
     | _ => BadEntry(t)
     }
   | {
@@ -1784,7 +1770,7 @@ and drv_exp_term: unsorted => (Drv.Exp.term, list(Id.t), option(gaps)) = {
     | F(Compound(MatchedSum)) => ret(MatchedSum(l, r))
     | _ => ret(hole(tm))
     }
-  | Post(Drv(Exp(l)), ([(_id, t)], [])) as tm => {
+  | Post(Drv(Exp(l)), ([(id, t)], [])) as tm => {
       let ap = r => {
         let head_ap = (term: Drv.Exp.term) => (
           term,
@@ -1799,7 +1785,10 @@ and drv_exp_term: unsorted => (Drv.Exp.term, list(Id.t), option(gaps)) = {
       switch (t) {
       | (F(Compound(Ap)), [Drv(Exp(r))]) => ap(r)
       | (F(f), []) when is_empty_tuple_form(f) =>
-        ap(IdTagged.mk_internal([Id.nullary_ap_flag], Triv: Drv.Exp.term))
+        ap({
+          annotation: IdTagged.IdTag.nullary_ap(id),
+          term: (Triv: Drv.Exp.term),
+        })
       | _ => ret(hole(tm))
       };
     }
@@ -2218,7 +2207,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
     }
   | Post(Exp(l), tiles) as tm =>
     switch (tiles) {
-    | ([(_id, t)], []) =>
+    | ([(id, t)], []) =>
       switch (t) {
       | (F(f), []) when is_empty_tuple_form(f) =>
         ret(
@@ -2226,9 +2215,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
             Forward,
             l,
             {
-              /* Flag id is a shared sentinel, not a tile id — looking it
-                 up in the secondary map would fetch unrelated runs */
-              annotation: IdTagged.IdTag.mk_internal([Id.nullary_ap_flag]),
+              annotation: IdTagged.IdTag.nullary_ap(id),
               term: Tuple([]),
             },
           ),
@@ -2424,14 +2411,14 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
     }
   | Post(Pat(l), tiles) as tm =>
     switch (tiles) {
-    | ([(_id, t)], []) =>
+    | ([(id, t)], []) =>
       ret(
         switch (t) {
         | (F(f), []) when is_empty_tuple_form(f) =>
           Ap(
             l,
             {
-              annotation: IdTagged.IdTag.mk_internal([Id.nullary_ap_flag]),
+              annotation: IdTagged.IdTag.nullary_ap(id),
               term: Tuple([]),
             },
           )
@@ -2573,12 +2560,7 @@ and typ = (~in_argument=false, unsorted) => {
   let mask_ids =
     switch (term) {
     | Sum(entries) when !Id.Map.is_empty(shard_masks^) =>
-      List.fold(entries, ~init=ids, ~f=(ids, entry) =>
-        switch (entry) {
-        | Variant(_, ann, _) => ann.ids @ ids
-        | BadEntry(_) => ids
-        }
-      )
+      ConstructorMap.ids(entries) @ ids
     | _ => ids
     };
   let t =
@@ -3059,11 +3041,14 @@ and mpat_term: unsorted => TermBase.MPat.term = {
     ret(TypeParams(mp, binder_of_tpat(tp)))
   | Post(MPat(mp), ([(_, (F(Compound(Ap)), [Pat(p)]))], [])) =>
     ret(Arguments(mp, p))
-  | Post(MPat(mp), ([(_, (F(f), []))], [])) when is_empty_tuple_form(f) =>
+  | Post(MPat(mp), ([(id, (F(f), []))], [])) when is_empty_tuple_form(f) =>
     ret(
       Arguments(
         mp,
-        IdTagged.mk_internal([Id.nullary_ap_flag], Tuple([]): Pat.term),
+        {
+          annotation: IdTagged.IdTag.nullary_ap(id),
+          term: (Tuple([]): Pat.term),
+        },
       ),
     )
   | Bin(MPat(mp), tiles, Typ(ty)) as tm =>

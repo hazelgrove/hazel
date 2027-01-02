@@ -140,7 +140,7 @@ let match_pattern =
       recur(p2, d2);
     | None => IndetMatch
     }
-  | Var(x) => matches_with([(x, d)])
+  | Var(x) => matches_with([(x, IdTagged.without_nullary_ap(d))])
   | LabelLit(name) =>
     let* name' = Unboxing.unbox(Label, d);
     LabeledTuple.equal_label(name, name') ? matches_with([]) : DoesNotMatch;
