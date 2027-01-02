@@ -442,6 +442,7 @@ let arb_tokens_with = (~often) => {
     "^^probe()x",
     "^^probe()^^probe()",
     "^^probe(a +)",
+    "^^probe(a, b)",
     "^^probe(- a )",
     "^^fold(",
     "^^fold(a)",
@@ -495,6 +496,8 @@ let arb_tokens_with = (~often) => {
           "f(x)",
           "let x in a",
           "a, b",
+          "a, b, c",
+          "x = 1, y = 2",
           "",
           "^^statics(a)",
         ]),
@@ -1281,19 +1284,17 @@ let tests = (
       `Slow,
       recovery_corpus,
     ),
-    Alcotest.test_case(
-      "a cut keeps the probe of a tuple whose pair goes", `Quick, () => {
-      /* The pair is the command's, so the tuple joins the one around it. Both
-         ways of reading cut at the first blank. */
+    Alcotest.test_case("a cut keeps the probed tuple in one slot", `Quick, () => {
+      /* Cutting at the first blank must keep the tuple together. */
       List.iter(
         [
-          ("1, ^^probe(a, b)", "1, a, b"),
-          ("f(1, ^^probe(a, b))", "f(1, a, b)"),
-          ("[1, ^^probe(2, 3)]", "[1, 2, 3]"),
-          ("(x = ^^probe(1, 2))", "(x = 1, 2)"),
+          ("1, ^^probe(a, b)", "1, (a, b)"),
+          ("f(1, ^^probe(a, b))", "f(1, (a, b))"),
+          ("[1, ^^probe(2, 3)]", "[1, (2, 3)]"),
+          ("(x = ^^probe(1, 2))", "(x = (1, 2))"),
         ],
         ~f=((text, expected)) =>
-        switch (Recovery.to_zipper(text, ~root=Exp)) {
+        switch (Recovery.to_zipper(~loading=true, text, ~root=Exp)) {
         | Some({ refractors: { manuals: [(id, _)], _ }, _ } as z) =>
           let seg = Zipper.zip(z);
           Alcotest.(check(string))(

@@ -1,6 +1,13 @@
 let invocations:
-  (~refractors: list((Id.t, Refractors.entry))=?, Segment.t) => Segment.t;
-let measured_no_projectors: Segment.t => Measured.t;
+  (
+    ~refractors: list((Id.t, Refractors.entry))=?,
+    ~projector_to_segment: Base.projector => Segment.t=?,
+    Segment.t
+  ) =>
+  Segment.t;
+let measured_no_projectors:
+  (~projector_to_segment: Base.projector => Segment.t=?, Segment.t) =>
+  Measured.t;
 let of_segment:
   (
     ~holes: string=?,

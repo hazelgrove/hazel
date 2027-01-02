@@ -402,16 +402,19 @@ let settle =
 let go = settle(~is_step=false);
 let step = (~was, z, ~root) => settle(~is_step=true, ~was, z, ~root);
 
-let trigger = (~loading=false, ~ci=None, z: Zipper.t, ~root): Zipper.t =>
+let trigger =
+    (~file_end=() => false, ~loading=false, ~ci=None, z: Zipper.t, ~root)
+    : Zipper.t =>
   if (!Selection.is_empty(z.selection)) {
     z;
   } else {
-    let expanded = Triggers.insert(~ci, z);
+    let expanded = Triggers.insert(~file_end, ~ci, z);
     loading ? step(~was=z, expanded, ~root) : go(~was=z, expanded, ~root);
   };
 
 let type_text =
     (
+      ~file_end=() => false,
       ~loading=false,
       ~was: option(Zipper.t)=?,
       ~auto_indent=true,
@@ -422,11 +425,11 @@ let type_text =
       ~root,
     )
     : option(Zipper.t) => {
-  let type_key = (~apart, z, c) =>
+  let type_key = (~file_end, ~apart, z, c) =>
     Insert.go(~auto_indent, ~apart, c, z, ~root)
     |> Option.map(~f=z' => {
          let z' = step(~was=z, z', ~root);
-         defer_triggers ? z' : trigger(~loading, z', ~root);
+         defer_triggers ? z' : trigger(~file_end, ~loading, z', ~root);
        });
   /* A mark pasted next to a space or literal delimiter can share its
      grapheme on readback. Type the boundary first, keeping emoji such
@@ -441,12 +444,12 @@ let type_text =
               || Char.equal(c.[0], ' ')
               && !Unicode.Width.is_wide_cluster(c)
             )) {
-          type_key(~apart, z, String.prefix(c, 1))
+          type_key(~file_end=() => false, ~apart, z, String.prefix(c, 1))
           |> Option.bind(~f=z =>
-               type_key(~apart=false, z, String.drop_prefix(c, 1))
+               type_key(~file_end, ~apart=false, z, String.drop_prefix(c, 1))
              );
         } else {
-          type_key(~apart, z, c);
+          type_key(~file_end, ~apart, z, c);
         },
       cs,
       Option.value_map(was, ~default=z, ~f=was => step(~was, z, ~root)),

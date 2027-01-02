@@ -8657,7 +8657,7 @@ let probe_survives = (name, ~start, ~edit, ~expected) =>
   );
 
 /* The probes of a program and what they show once it is evaluated. */
-let shown_probes = (z: Zipper.t): string => {
+let shown_probes = (~projector_to_segment=?, z: Zipper.t): string => {
   open Language;
   let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   let (info_map, elaborated) =
@@ -8685,6 +8685,7 @@ let shown_probes = (z: Zipper.t): string => {
       elaborated,
     );
   ProbeText.of_zipper(
+    ~projector_to_segment?,
     ~probe_map=Sample.Map.finalize(EvaluatorState.get_probes(state)),
     z,
   );

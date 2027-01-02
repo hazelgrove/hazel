@@ -483,12 +483,13 @@ let typed_zipper =
         | Outer => Parser.next_keys(z, keys)
         | Inner(_) => ([key], others)
         };
-      Settle.type_text(
+      Parser.type_run(
+        ~uncut=() => true,
         ~loading,
-        ~auto_indent=false,
-        ~apart=Parser.is_apart(~loading, ~last, z, keys),
-        [String.concat(run)],
+        ~last,
         z,
+        keys,
+        (run, rest),
         ~root,
       )
       |> Option.bind(~f=z => type_keys(~last=List.last_exn(run), z, rest));
@@ -5827,6 +5828,22 @@ let tests = [
               enter(entry, Zipper.init(), "^^probe()" ++ next ++ "()"),
             )
           )
+        )
+      ),
+      Alcotest.test_case(
+        "probed tuple after a pinned hole keeps its parentheses", `Quick, () =>
+        List.iter(
+          [
+            enter(Typed, Zipper.init(), "^^probe()^^probe(1, 2)"),
+            enter(Pasted, Zipper.init(), "^^probe()^^probe(1, 2)"),
+            Parser.to_zipper(
+              ~root=Exp,
+              ~loading=true,
+              "^^probe()^^probe(1, 2)",
+            )
+            |> Option.value_exn,
+          ],
+          ~f=check_saved_pins(2, "^^probe(¿)⧖^^probe((1, 2))"),
         )
       ),
       Alcotest.test_case(

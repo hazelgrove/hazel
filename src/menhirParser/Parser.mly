@@ -641,7 +641,7 @@ typ_no_hole:
     | t = typAtom { t }
     | c = CONSTRUCTOR_IDENT { TypVar(c) }
     | c = IDENT { TypVar(c) }
-    | PROJECTOR_INVOKE; OPEN_PAREN; t = typ; CLOSE_PAREN; { t }
+    | PROJECTOR_INVOKE; OPEN_PAREN; t = delimitedTyp; CLOSE_PAREN { t }
     | t = tupleType { t }
     | OPEN_TRIPLE_CURLY; t = typ; CLOSE_TRIPLE_CURLY { IndicationTyp(t) }
     | OPEN_CURLY; items = separated_list(MOD_SEMI, sigItem); CLOSE_CURLY { Sig(items) }
@@ -750,6 +750,9 @@ exp_asc_body:
 exp_asc_typ_inner:
     | t = typ_core(exp_asc_typ_inner, exp_asc_body) { t }
 
+%inline patTuple:
+    | hd = tupPatEntry; COMMA; tl = separated_nonempty_list(COMMA, tupPatEntry) { TuplePat(hd :: tl) }
+
 tupPatEntry:
     | p = pat {p}
     | l = expLabel; SINGLE_EQUAL; p = pat { TupLabelPat(pat_label(l), p) }
@@ -759,9 +762,10 @@ nonAscriptingPat:
     (* Trigger unwrap lives HERE (single home): every pat route,
        including fun params and ap heads/args, passes through. *)
     | PROJECTOR_INVOKE; OPEN_PAREN; p = pat; CLOSE_PAREN; { p }
+    | PROJECTOR_INVOKE; OPEN_PAREN; p = patTuple; CLOSE_PAREN { p }
     | OPEN_PAREN; p = pat; CLOSE_PAREN { ParenPat(p) }
     | OPEN_PAREN; l = expLabel; SINGLE_EQUAL; p = pat; CLOSE_PAREN { ParenPat(TuplePat([TupLabelPat(pat_label(l), p)])) }
-    | OPEN_PAREN; p = tupPatEntry; COMMA; pats = separated_nonempty_list(COMMA, tupPatEntry); CLOSE_PAREN { ParenPat(TuplePat(p :: pats)) }
+    | OPEN_PAREN; p = patTuple; CLOSE_PAREN { ParenPat(p) }
     |  P_PAT; s = STRING { InvalidPat(s) }
     | s = INVALID { InvalidPat(s) }
     | WILD { WildPat }
@@ -797,7 +801,7 @@ appliedPat:
     | UNIT { TuplePat([]) }
     (* Several arguments, labels allowed: `Down(x, y)`, `Some(value=v, count=c)`,
        as for expressions. *)
-    | OPEN_PAREN; a = tupPatEntry; COMMA; tl = separated_nonempty_list(COMMA, tupPatEntry); CLOSE_PAREN { TuplePat(a :: tl) }
+    | OPEN_PAREN; a = patTuple; CLOSE_PAREN { a }
     (* One labeled argument, as the printer writes it: `A(x=p)`, `A(_=p)`. *)
     | OPEN_PAREN; l = expLabel; SINGLE_EQUAL; a = pat; CLOSE_PAREN { TuplePat([TupLabelPat(pat_label(l), a)]) }
 
@@ -871,7 +875,7 @@ patOnlyAtom:
 rul:
     | TURNSTILE; p = pat; EQUAL_ARROW; e = exp; { (p, e) }
     (* Bare tuple rule pattern: | Var(x), Var(y) => ... *)
-    | TURNSTILE; p1 = tupPatEntry; COMMA; ps = separated_nonempty_list(COMMA, tupPatEntry); EQUAL_ARROW; e = exp; { (TuplePat(p1 :: ps), e) }
+    | TURNSTILE; p = patTuple; EQUAL_ARROW; e = exp; { (p, e) }
     | TURNSTILE; l = expLabel; SINGLE_EQUAL; p = pat; EQUAL_ARROW; e = exp; { (TuplePat([TupLabelPat(pat_label(l), p)]), e) }
 
 case:
@@ -941,6 +945,7 @@ tupExpEntry:
 exp:
     | b = binExp { b }
     | PROJECTOR_INVOKE; OPEN_PAREN; e = exp; CLOSE_PAREN { e }
+    | PROJECTOR_INVOKE; OPEN_PAREN; e = bareTupleExp; CLOSE_PAREN { e }
     | e1 = exp; CONCAVE_HOLE; e2 = exp { hole_exp e1 e2 }
     | i = INT { Atom (Int i) }
     | f = FLOAT { Atom (Float f) }
@@ -957,13 +962,13 @@ exp:
     | s = STRING { Atom (String s)}
     | OPEN_TRIPLE_CURLY; e = exp; CLOSE_TRIPLE_CURLY { IndicationExp(e) }
     | OPEN_PAREN; e = exp; CLOSE_PAREN { ParenExp(e) }
-    | OPEN_PAREN; e = tupExpEntry; COMMA; l = separated_nonempty_list(COMMA, tupExpEntry); CLOSE_PAREN { ParenExp(TupleExp(entries (e :: l))) }
+    | OPEN_PAREN; e = bareTupleExp; CLOSE_PAREN { ParenExp(e) }
     | OPEN_PAREN; l = expLabel; SINGLE_EQUAL; e = exp; CLOSE_PAREN { ParenExp(TupleExp([TupLabel(exp_label(l), e)])) }
     | UNIT { TupleExp([]) }
     | c = case { c }
     | OPEN_SQUARE_BRACKET; e = separated_list(COMMA, exp); CLOSE_SQUARE_BRACKET { ListExp(entries e) }
     | f = exp; OPEN_PAREN; a = exp; CLOSE_PAREN { ApExp(after_asc f, a) }
-    | f = exp; OPEN_PAREN; a = tupExpEntry; COMMA; tl = separated_nonempty_list(COMMA, tupExpEntry); CLOSE_PAREN { ApExp(after_asc f, TupleExp(entries (a :: tl))) }
+    | f = exp; OPEN_PAREN; a = bareTupleExp; CLOSE_PAREN { ApExp(after_asc f, a) }
     | e1 = exp; PIPELINE; e2 = exp { PipelineExp(left_exp e1, e2) }
     | f = exp; UNIT { ApExp(after_asc f, TupleExp([])) }
     | f = exp; OPEN_PAREN; l = expLabel; SINGLE_EQUAL; e = exp; CLOSE_PAREN { ApExp(after_asc f, TupleExp([TupLabel(exp_label(l), e)])) }
@@ -1009,7 +1014,7 @@ exp:
     | e1 = exp; DOT; e2 = exp { Dot(e1, e2) }
     | OPEN_CURLY; items = separated_list(MOD_SEMI, modItem); CLOSE_CURLY { Module(items) }
 
-/* The bare tuples of a let or member, shared by both. Inlined, so the
+/* A bare pattern in a binding cannot start a label. Inlined, so the
    automaton is the same as with the productions spelled out. */
 %inline bareTuplePat:
     | p1 = pat; COMMA; ps = separated_nonempty_list(COMMA, pat) { TuplePat(p1 :: ps) }
