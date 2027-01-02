@@ -179,6 +179,7 @@ ci-coverage:
 # the tests but breaks deep self tail calls under js_of_ocaml. Also verifies
 # developer docs links and docs/overview.md against src/.
 ci-check:
+	python3 scripts/check_test_clocks.py
 	scripts/check_ppx_fuse_fun.sh
 	dune build @check @scripts/test_check_docs scripts/check_docs.exe --profile release
 	_build/default/scripts/check_docs.exe

@@ -40,21 +40,41 @@ module View = {
         ~font_metrics: FontMetrics.t,
         ~inject: Update.t => Ui_effect.t(unit),
         ~selected_id: option(Id.t),
+        ~enable_proof,
         signal: event => Ui_effect.t(unit),
         model: Model.t,
       ) => {
     open WebUtil;
 
-    let next_steps =
-        (next_steps: list(Id.t), ~inject: int => Ui_effect.t(unit)) =>
-      next_steps
+    let click = (id, event, evt) =>
+      switch (Pointer.Event.button(evt)) {
+      | Left =>
+        switch (
+          TermData.extreme_measures(id, syntax.term_data, syntax.measured)
+        ) {
+        | None => Ui_effect.Ignore
+        | Some(range) =>
+          !enable_proof || selected_id == Some(id)
+            ? signal(event) : inject(Select(PointToPoint(range)))
+        }
+      | MiddleWheel
+      | Right
+      | Back
+      | Forward
+      | Unknown(_) => Ui_effect.Ignore
+      };
+
+    let targets = (cls, event, ids) =>
+      ids
       |> List.filter_mapi(~f=(i, id) =>
            TermData.root_tile(id, syntax.term_data)
            |> Option.map(~f=(t: Tile.t) =>
                 div_c(
-                  "step-next",
+                  cls,
                   Arms.term(
-                    ~attr=[Attr.on_mousedown_js_of_ocaml(_ => inject(i))],
+                    ~attr=[
+                      Attr.on_mousedown_js_of_ocaml(click(id, event(i))),
+                    ],
                     ~font_metrics,
                     ~syntax,
                     t,
@@ -70,56 +90,9 @@ module View = {
            div_c("step-taken", Arms.term(~font_metrics, ~syntax, t))
          );
 
-    let refl_steps =
-        (refl_steps: list(Id.t), ~inject: int => Ui_effect.t(unit)) =>
-      refl_steps
-      |> List.filter_mapi(~f=(i, id) =>
-           TermData.root_tile(id, syntax.term_data)
-           |> Option.map(~f=(t: Tile.t) =>
-                div_c(
-                  "step-refl",
-                  Arms.term(
-                    ~attr=[Attr.on_mousedown_js_of_ocaml(_ => inject(i))],
-                    ~font_metrics,
-                    ~syntax,
-                    t,
-                  ),
-                )
-              )
-         );
-
     taken_steps(model.taken_steps)
-    @ next_steps(model.next_steps, ~inject=x =>
-        {
-          open OptUtil.Syntax;
-          let+ range =
-            TermData.extreme_measures(
-              List.nth_exn(model.next_steps, x),
-              model.editor.editor.syntax.term_data,
-              model.editor.editor.syntax.measured,
-            );
-          Some(List.nth_exn(model.next_steps, x)) == selected_id
-            ? signal(TakeStep(x)) : inject(Select(PointToPoint(range)));
-        }
-        |> Option.value(~default=Ui_effect.Ignore)
-      )
-    @ refl_steps(model.refls, ~inject=x =>
-        {
-          open OptUtil.Syntax;
-          let+ range =
-            TermData.extreme_measures(
-              List.nth_exn(model.refls, x),
-              model.editor.editor.syntax.term_data,
-              model.editor.editor.syntax.measured,
-            );
-          Some(List.nth_exn(model.refls, x)) == selected_id
-            ? signal(Refl(x))
-            : {
-              inject(Select(PointToPoint(range)));
-            };
-        }
-        |> Option.value(~default=Ui_effect.Ignore)
-      );
+    @ targets("step-next", i => TakeStep(i), model.next_steps)
+    @ targets("step-refl", i => Refl(i), model.refls);
   };
 
   /* Steppers don't support probe dynamics - expressions shown are
@@ -158,6 +131,7 @@ module View = {
             ~font_metrics=globals.live.font_metrics,
             ~inject,
             ~selected_id,
+            ~enable_proof=globals.settings.core.evaluation.enable_proof,
             signal,
             model,
           ),
