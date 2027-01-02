@@ -673,36 +673,41 @@ let probe_on_new_term = (~probe_all, ()) => {
 };
 
 /* What the context menu shows */
-let menu_text = (cell: Web.CellEditor.Model.t): string => {
+let menu_view = (~inject_menu, cell: Web.CellEditor.Model.t) => {
   let { editor, statics, context_menu, _ }: Web.CodeWithStatics.Model.t =
     cell.editor;
   Web.ContextMenu.view(
     ~key_label=Web.ShortcutAction.key_label(~overrides=[]),
     ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
-    ~inject_menu=_ => Virtual_dom.Vdom.Effect.Ignore,
+    ~inject_menu,
     ~syntax=editor.syntax,
     ~info_map=statics.info_map,
     ~elaborated=statics.elaborated,
     ~font_metrics=Web.FontMetrics.init,
     ~model=context_menu,
     editor.state.zipper,
-  )
+  );
+};
+
+let menu_text = cell =>
+  menu_view(~inject_menu=_ => Virtual_dom.Vdom.Effect.Ignore, cell)
   |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
   |> Virtual_dom_test_helpers.Node_helpers.inner_text;
-};
+
+let toggle_menu = (~probe_all, cell) =>
+  Web.CellEditor.Update.update(
+    ~settings=probe_all_settings(probe_all),
+    MainEditor(ContextMenu(Toggle)),
+    cell,
+  ).
+    model;
 
 /* The right click toggles the menu. Opened on a term typed since statics
    last ran, it offers what it would after the pause. */
 let menu_on_new_term = (~probe_all, ()) => {
   let (_, waiting) =
     typed_and_waiting(~probe_all, "let x = 1 in x¦", ["+", "3"]);
-  let toggle = cell =>
-    Web.CellEditor.Update.update(
-      ~settings=probe_all_settings(probe_all),
-      MainEditor(ContextMenu(Toggle)),
-      cell,
-    ).
-      model;
+  let toggle = toggle_menu(~probe_all);
   let after_pause =
     waiting
     |> calculate_cell(~probe_all, ~is_edited=false, ~statics_mode=Force)

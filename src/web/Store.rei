@@ -35,6 +35,8 @@ module F:
     });
     let key_string: string;
     let serialize: t => string;
+    /* Called with a fallback for unreadable data, before any write. */
+    let deserialize: (string, unit => t) => t;
     let save: t => unit;
     let reset: unit => t;
     let load: unit => t;

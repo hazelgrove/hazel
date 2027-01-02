@@ -195,6 +195,8 @@ module Field = {
       | Edit(Select(PointToPoint((p, q)))) =>
         current := range(f.text, point(f.text, p), point(f.text, q))
       | Edit(Select(Smart(2, side))) => current := clicked_word(f, side)
+      /* Shrinking can remove the double-click that chose the token. */
+      | Edit(Select(Smart(3, _))) when f.anchor == f.focus => ()
       | Edit(Select(Smart(3, _))) =>
         current :=
           range(
@@ -224,6 +226,9 @@ module Field = {
       /* The code clipboard removes leading indentation on each line.
          Our copied selections are single lines without strings. */
       | PasteClipboard => edit(replace(f, String.lstrip(clipboard^)))
+      /* The generator defines the subset this model supports. Any key
+         without a field rule must fail here, since ignoring it would
+         compare the editor and the field after different inputs. */
       | _ => invalid_arg("no text-field rule for " ++ show_key(key))
       };
       current^;
@@ -468,8 +473,8 @@ let gestures = {
   [Edit(Paste(s)), ...edits] @ [Undo, Redo];
 };
 
-/* Triple-click selects the enclosing term. On these lines a single
-   binary expression fills the row, so the field can find it by scanning
+/* Each clicked row holds one expression, or one statement ending
+   in the clicked semicolon. The field can find either by scanning
    to the line breaks, without asking the editor for a term. */
 let clicks = {
   open QCheck.Gen;
@@ -479,7 +484,11 @@ let clicks = {
   let* r = word;
   let line = l ++ op ++ r;
   let* row = int_bound(1);
-  let* i = int_bound(String.length(line) - 1);
+  let* separator = bool;
+  let* i =
+    separator
+      ? return(String.length(line)) : int_bound(String.length(line) - 1);
+  let line = separator ? line ++ ";\ny" : line;
   let* side = oneof_list(Direction.[Left, Right]);
   let+ triple = bool;
   let col = side == Left ? i + 1 : i;
