@@ -510,6 +510,8 @@ let rules =
             List.count(spec.tests, ~f=(t: Language.RuleSpec.test) =>
               switch (t.term) {
               | Ignore(_) => false
+              /* Only Ignore suppresses a side condition. Every other
+                 formula must contribute one drawing, even for a new rule. */
               | _ => true
               }
             );
