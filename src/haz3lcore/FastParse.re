@@ -746,7 +746,9 @@ let weave =
     );
     raise(Mismatch);
   };
-  (woven, refractors^, targets^);
+  /* Apply pins as their closing parentheses were read, just as in the
+     editor. When two target the same id the last one replaces the first. */
+  (woven, List.rev(refractors^), targets^);
 };
 
 /* After expanding pins, the tokens have their original IDs but a gap
