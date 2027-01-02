@@ -68,8 +68,39 @@ module Map = {
     Info.any_of(ci);
   };
 
-  /* Where the member `x` of `m.x` is declared: the name of that item in the
-     signature of the module, which is the module's own where it has none. */
+  let lookup_exp = (id: Id.t, m: t): option(Info.exp) =>
+    switch (lookup(id, m)) {
+    | Some(InfoExp(info)) => Some(info)
+    /* This lookup unpacks InfoExp. No other sort can supply the
+       expression record stored at this id. */
+    | Some(_)
+    | None => None
+    };
+
+  let is_product_field = (m, id) =>
+    switch (parent_ci_of(m, id)) {
+    | Some(InfoTyp({ user_term: { term: Prod(_), _ }, _ })) => true
+    /* Only a label directly in a written product declares a field. */
+    | _ => false
+    };
+
+  /* Builtins can synthesize labels with fresh ids. Only a field in the
+     source map gives a projection somewhere to jump. */
+  let tuple_field_site = (m, product: Typ.tuple_type, name) =>
+    switch (product) {
+    | Entries(ts) =>
+      switch (Typ.project_entry(ts, name)) {
+      | Some(Labeled(_, label, _)) =>
+        let* id = List.hd(Label.ids(label));
+        Option.some_if(is_product_field(m, id), id);
+      | Some(Unlabeled(_))
+      | None => None
+      }
+    | MayBeTuple
+    | NoTuple => None
+    };
+
+  /* Where the member `x` of `m.x` is declared in a signature or product. */
   let member_binding_site = (m: t, info: Info.t): option(Id.t) =>
     switch (info, parent_ci_of(m, Info.id_of(info))) {
     | (
@@ -106,16 +137,26 @@ module Map = {
         }),
         Some(InfoExp({ user_term: { term: Dot(e, _), _ }, _ })),
       ) =>
-      let* e_info = lookup(Exp.rep_id(e), m);
-      let* s =
-        switch (e_info) {
-        | InfoExp({ elab_syn_ty, _ }) => Typ.head_sig(ctx, elab_syn_ty)
-        /* A module is an expression. */
-        | _ => None
-        };
+      let* receiver = lookup_exp(Exp.rep_id(e), m);
+      let* s = Typ.head_sig(ctx, receiver.elab_syn_ty);
       let* id = Sig.value_name_id(Sig.items(s), name);
       Id.equal(id, Id.invalid) ? None : Some(id);
-    /* Only a member's name in an expression is one. */
+    | (
+        InfoLabel({ user_term: { term: Label(name), _ }, ctx, _ }),
+        Some(
+          InfoExp({
+            cls: Exp(TupleProjection),
+            user_term: { term: Dot(e, _), _ },
+            _,
+          }),
+        ),
+      ) =>
+      let* receiver = lookup_exp(Exp.rep_id(e), m);
+      switch (MatchedTyp.projection(ctx, receiver.elab_syn_ty)) {
+      | Field(product)
+      | Column(product) => tuple_field_site(m, product, name)
+      };
+    /* Only checked projections and qualified constructors select members. */
     | _ => None
     };
 
@@ -178,17 +219,7 @@ module Map = {
       | None =>
         let head =
           MatchedTyp.head(ctx, Kinding.erase_kind_errors(ctx, carrier));
-        switch (Typ.tuple_type(head)) {
-        | Entries(ts) =>
-          switch (Typ.project_entry(ts, name)) {
-          | Some(Labeled(_, { annotation: { ids: [id, ..._], _ }, _ }, _)) =>
-            Some(id)
-          | Some(_)
-          | None => None
-          }
-        | MayBeTuple
-        | NoTuple => None
-        };
+        tuple_field_site(m, Typ.tuple_type(head), name);
       };
     Id.equal(id, Id.invalid) ? None : Some(id);
   };
@@ -261,6 +292,9 @@ module Map = {
       | Some(_) as b => b
       | None =>
         switch (ci) {
+        | InfoLabel({ user_term: { term: Label(_), _ }, _ })
+            when is_product_field(m, Info.id_of(ci)) =>
+          Some(Info.id_of(ci))
         | Info.InfoPat({ user_term: { term: Var(_), _ }, _ })
         | Info.InfoTPat({ user_term: { term: Var(_), _ }, _ })
         | Info.InfoMPat({ user_term: { term: Var(_), _ }, _ })
@@ -333,12 +367,6 @@ module Map = {
       };
     climb(Info.ancestors_of(ci_binder));
   };
-
-  let lookup_exp = (id: Id.t, m: t): option(Info.exp) =>
-    switch (lookup(id, m)) {
-    | Some(InfoExp(info)) => Some(info)
-    | _ => None
-    };
 
   let lookup_pat = (id: Id.t, m: t): option(Info.pat) =>
     switch (lookup(id, m)) {

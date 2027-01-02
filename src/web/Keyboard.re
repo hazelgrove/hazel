@@ -3,13 +3,15 @@ open Util;
 
 let is_f_key = s => StringUtil.(match(regexp("^F[0-9][0-9]*$"), s));
 
-let meta = (): string => {
-  let sys = Util.Os.is_mac^ ? Util.Key.Mac : PC;
+/* The hover cue and the click use the same platform shortcut. */
+let primary_modifier = (sys: Key.sys, ~meta, ~ctrl) =>
   switch (sys) {
-  | Mac => "cmd"
-  | PC => "ctrl"
+  | Mac => meta
+  | PC => ctrl
   };
-};
+
+let meta = (): string =>
+  primary_modifier(Os.is_mac^ ? Mac : PC, ~meta="cmd", ~ctrl="ctrl");
 
 /* Mouse-drag chunkiness. The "Character-level mouse" setting
  * (selection_chunkiness) sets the no-modifier default — applied in
