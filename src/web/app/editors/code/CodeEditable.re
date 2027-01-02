@@ -936,21 +936,30 @@ module View = {
        result is dispatched as the real Paste, closing the menu
        immediately. Both are Effects, so the clipboard is touched when the
        row fires rather than when its Effect is built. */
-    let perform_from_menu = (c: ContextMenu.command): Ui_effect.t(unit) =>
+    let perform_from_menu = (c: ContextMenu.command): Ui_effect.t(unit) => {
+      let in_stack = Option.is_some(stack_key);
+      let send = Option.value(stack_key, ~default=inject);
       switch (c) {
       | Perform(Copy) =>
-        Effect.Many([copy_selection(), inject(Perform(Copy))])
+        /* Copy reads the live pane; closing the menu must not jump back
+           to the pane that drew it. */
+        Effect.Many([
+          copy_selection(),
+          in_stack
+            ? send(ContextMenu(ContextMenu.Model.Close))
+            : inject(Perform(Copy)),
+        ])
       | Perform(Cut) =>
         /* Copy and deletion must take the same pane's selection. */
-        let send = Option.value(stack_key, ~default=inject);
-        Effect.Many([copy_selection(), send(Perform(Cut))]);
+        Effect.Many([copy_selection(), send(Perform(Cut))])
       | PasteFromClipboard =>
         Effect.Many([
-          paste_from_clipboard(inject),
-          inject(ContextMenu(ContextMenu.Model.Close)),
+          paste_from_clipboard(~in_stack, send),
+          send(ContextMenu(ContextMenu.Model.Close)),
         ])
       | Perform(a) => inject(Perform(a))
       };
+    };
     /* Sync document-level listeners (click-outside + keyboard) for the
      * context menu. Keys are dispatched at capture phase so the editor's
      * window-level handler doesn't see them while the menu is open. Only the

@@ -2567,8 +2567,16 @@ let queued_selection = () =>
         key(show(show(m, tail), x), Select(All)),
         act(Here(ContextMenu(Open))),
       );
-    let row = (live, k) =>
-      clipboard("", () => frame(menu, ~menu=true, live, k));
+    let row = (~read="", live, k) =>
+      clipboard(read, () => frame(menu, ~menu=true, live, k));
+    let (copied_row, text) = row(menu, "Copy");
+    check(list(string), "copy row: clipboard", [whole], text);
+    check(
+      bool,
+      "copy row: closes menu",
+      false,
+      CodeEditable.Model.context_menu_is_open(pane(copied_row, x)),
+    );
     let (cut, text) = row(menu, "Cut");
     check(list(string), "cut row: clipboard", [whole], text);
     check(string, "cut row: code", "\n0", U.text_of(cut));
@@ -2584,8 +2592,53 @@ let queued_selection = () =>
           U.text_of(m),
           U.text_of(after),
         );
+        check(
+          bool,
+          k ++ " in another pane: keeps active pane",
+          true,
+          CellStack.active(stack(after), tail),
+        );
       },
     );
+    let (pasted, _) = row(~read="9", left, "Paste");
+    check(
+      string,
+      "paste in another pane: code",
+      "let x = 12 in\n90",
+      U.text_of(pasted),
+    );
+    check(
+      bool,
+      "paste in another pane: keeps active pane",
+      true,
+      CellStack.active(stack(pasted), tail),
+    );
+    /* Paste prepares the clipboard against the live caret, so leading
+       whitespace is kept when the caret moved into a string literal. */
+    with_slide("let x = 12 in\n\"ab\"", (m, rows) => {
+      let x = List.hd_exn(rows).id;
+      let tail = List.last_exn(rows).id;
+      let menu =
+        step(
+          key(show(show(m, tail), x), Select(All)),
+          act(Here(ContextMenu(Open))),
+        );
+      let in_string = click(menu, tail, 0, 2);
+      let (after, _) =
+        clipboard("  z", () => frame(menu, ~menu=true, in_string, "Paste"));
+      check(
+        string,
+        "paste row keeps spaces in a live string pane",
+        "let x = 12 in\n\"a  zb\"",
+        U.text_of(after),
+      );
+      check(
+        bool,
+        "paste row stays in live string pane",
+        true,
+        CellStack.active(stack(after), tail),
+      );
+    });
     check(int, "menu with a selection", 0, disabled(selected));
     check(int, "menu with a bare caret", 2, disabled(bare));
     check(int, "menu with a suggestion", 2, disabled(offered));
