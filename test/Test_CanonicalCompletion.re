@@ -2065,7 +2065,7 @@ let materialize_tests = [
         CanonicalCompletion.materialize_one(~sort=Exp, seg, id("("))
         |> Option.value_exn;
       let remaining =
-        Segment.incomplete_tiles_deep(closed)
+        Segment.incomplete_tiles_deep(closed.completed_seg)
         |> List.map(~f=(t: Tile.t) => t.id);
       check(
         bool,

@@ -753,24 +753,35 @@ let place_statics_at =
     };
   };
 
-/** Remove only statics manual entries for targets of this path; leaves probes intact. */
-let remove_statics_at =
-    (id: Id.t, info_map: Statics.Map.t, z: Zipper.t): Zipper.t => {
-  let target_ids = statics_targets(id, info_map);
+let rm_manual_kind =
+    (kind: ProjectorCore.Kind.t, ids: list(Id.t), z: Zipper.t): Zipper.t =>
   Zipper.update_manuals(
     manuals =>
       List.filter(
         ~f=
           ((mid, entry: Refractors.entry)) =>
             !(
-              List.mem(target_ids, mid, ~equal=Id.equal)
-              && ProjectorCore.Kind.equal(entry.kind, Statics)
+              List.mem(ids, mid, ~equal=Id.equal)
+              && ProjectorCore.Kind.equal(entry.kind, kind)
             ),
         manuals,
       ),
     z,
   );
+
+/** Remove only runtime probe manual entries for targets of this path; leaves statics intact. */
+let remove_probe_at =
+    (id: Id.t, info_map: Statics.Map.t, z: Zipper.t): Zipper.t => {
+  let target_ids = target_subterm_ids(id, info_map);
+  rm_manual_kind(Probe, target_ids, z)
+  |> maybe_rm_pin(target_ids)
+  |> maybe_reset_cursor;
 };
+
+/** Remove only statics manual entries for targets of this path; leaves probes intact. */
+let remove_statics_at =
+    (id: Id.t, info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
+  rm_manual_kind(Statics, statics_targets(id, info_map), z);
 
 /* The term a toggle acts on: the selected one, and else the indicated one.
    No position indicates the + of n+m, so it has to be selected. */

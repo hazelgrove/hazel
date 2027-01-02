@@ -2832,7 +2832,7 @@ let materialize_all = (~sort: Sort.t, seg: Segment.t): Segment.t =>
   complete_segment_deep(~sort, seg).completed_seg;
 
 let materialize_one =
-    (~sort: Sort.t, seg: Segment.t, id: Id.t): option(Segment.t) => {
+    (~sort: Sort.t, seg: Segment.t, id: Id.t): option(completion_result) => {
   let is_obligation =
     Segment.incomplete_tiles_deep(seg)
     |> List.exists(~f=(t: Tile.t) => Id.equal(t.id, id));
@@ -2842,8 +2842,50 @@ let materialize_one =
     let result = complete_segment_deep(~sort, ~only_tile=Some(id), seg);
     Segment.incomplete_tiles_deep(result.completed_seg)
     |> List.exists(~f=(t: Tile.t) => Id.equal(t.id, id))
-      ? None : Some(result.completed_seg);
+      ? None : Some(result);
   };
+};
+
+/* A later pass can complete the same tile again. The first record
+   describes what the user wrote before any of these passes. */
+let shard_origins = (~in_source=_ => true, records) => {
+  let masks = masks_of_records(List.rev(records));
+  let originals_of = (t: Tile.t): list(int) =>
+    in_source(t.id)
+      ? switch (Id.Map.find(masks, t.id)) {
+        | Some(r) => r.present
+        | None => t.shards
+        }
+      : [];
+  let prefix_of = (t: Tile.t, i: int) =>
+    switch (Id.Map.find(masks, t.id)) {
+    | Some(r) =>
+      List.find(
+        ~f=(sp: Language.IdTagged.IdTag.shard_prefix) => sp.shard == i,
+        r.prefixes,
+      )
+    | None => None
+    };
+  /* A whole token that became a delimiter is still visible at its
+     original id. It anchors other insertions and needs none itself. */
+  let shard_original = (t: Tile.t, i: int): bool =>
+    /* Completion supplies missing parts of forms, never a single-token
+       form. A written delimiter can become one on its own, as the '='
+       of a definition re-read in a signature. Its new id cannot anchor
+       anything in the original buffer. */
+    !Tile.is_multidelimiter(t)
+    || List.mem(originals_of(t), i, ~equal=Int.equal)
+    || Option.exists(prefix_of(t, i), ~f=sp =>
+         sp.len == Token.length(Tile.token(t, i))
+       );
+  (originals_of, prefix_of, shard_original);
+};
+
+/* For spacing, a tile with no completion record needs no repair.
+   Only display anchors need to locate its id in the original buffer. */
+let synthesized_shards = records => {
+  let (_, _, original) = shard_origins(records);
+  (t, i) => !original(t, i);
 };
 
 /* === Diff-derived insertions (display) ===
@@ -2885,36 +2927,8 @@ let derive_insertions =
       sg,
     );
   collect(original);
-  let rec_of = (tid: Id.t) =>
-    List.find(~f=(r: shard_record) => Id.equal(r.tile_id, tid), records);
-  let originals_of = (t: Tile.t): list(int) =>
-    Hash_set.mem(orig_ids, t.id)
-      ? switch (rec_of(t.id)) {
-        | Some(r) => r.original_shards
-        | None => t.shards
-        }
-      : [];
-  let prefix_of = (t: Tile.t, i: int) =>
-    switch (rec_of(t.id)) {
-    | Some(r) =>
-      List.find(
-        ~f=(sp: Language.IdTagged.IdTag.shard_prefix) => sp.shard == i,
-        r.prefixes,
-      )
-    | None => None
-    };
-  /* A whole token that became a delimiter is still visible at its
-     original id. It anchors other insertions and needs none itself. */
-  let shard_original = (t: Tile.t, i: int): bool =>
-    /* Completion supplies missing parts of forms, never a single-token
-       form. A written delimiter can become one on its own, as the '='
-       of a definition re-read in a signature. Its new id cannot anchor
-       anything in the original buffer. */
-    !Tile.is_multidelimiter(t)
-    || List.mem(originals_of(t), i, ~equal=Int.equal)
-    || Option.exists(prefix_of(t, i), ~f=sp =>
-         sp.len == Token.length(Tile.token(t, i))
-       );
+  let (originals_of, prefix_of, shard_original) =
+    shard_origins(~in_source=id => Hash_set.mem(orig_ids, id), records);
   let rec leaves = (sg: Segment.t): list((leaf, bool)) =>
     List.concat_map(
       ~f=

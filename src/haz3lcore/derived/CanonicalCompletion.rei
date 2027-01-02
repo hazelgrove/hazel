@@ -52,7 +52,8 @@ let complete_segment_deep:
   completion_result;
 let materialize_all: (~sort: Sort.t, Segment.t) => Segment.t;
 let materialize_one:
-  (~sort: Sort.t, Segment.t, Util.Id.t) => option(Segment.t);
+  (~sort: Sort.t, Segment.t, Util.Id.t) => option(completion_result);
+let synthesized_shards: (list(shard_record), Tile.t, int) => bool;
 type leaf =
   | LShard(Tile.t, int)
   | LPiece(Piece.t);
