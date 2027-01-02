@@ -690,6 +690,11 @@ f@<Bool>(3)|},
           elaborate(body(Typ.int())),
           Option.value_exn(single_step(elaborate(applied))),
         );
+        evaluation_test(
+          "the broken binder matches anything",
+          parse_exp("1"),
+          elaborate(applied),
+        );
       },
     ),
     /* The closure records its parameter's type with the alias resolved

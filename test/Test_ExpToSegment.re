@@ -3213,6 +3213,10 @@ end|}),
       {|let m : { type T = Int; let x : T } = { type T = Int; let x = 1 } in m|},
     ),
     roundtrip_test(
+      {|Fun: module-typed parameter|},
+      {|fun (m : { type T; let x : T }) -> m.x|},
+    ),
+    roundtrip_test(
       {|Sig: abstract type member|},
       {|type S = { type T(a); let x : T(Int); type U } in 1|},
     ),
@@ -4718,33 +4722,40 @@ let spacing_tests = (
   ],
 );
 
-let idempotence_tests = (
-  "Print idempotence",
-  [
-    test_case(
-      "printing a parenthesized bare sum is idempotent",
-      `Quick,
-      () => {
-        let src = {|type T = + Adid in ?|};
-        switch (Parser.to_term(src, ~root=Exp)) {
-        | None => fail("failed to parse " ++ src)
-        | Some(exp) =>
-          let once = print_seg(exp_to_segment(exp));
-          switch (Parser.to_term(once, ~root=Exp)) {
-          | None => fail("failed to reparse " ++ once)
-          | Some(exp') =>
-            check(
-              string,
-              "second print equals the first",
-              once,
-              print_seg(exp_to_segment(exp')),
-            )
-          };
-        };
-      },
-    ),
-  ],
-);
+let idempotence_tests = {
+  let print = src =>
+    switch (Parser.to_term(src, ~root=Exp)) {
+    | None => fail("failed to parse " ++ src)
+    | Some(exp) => print_seg(exp_to_segment(exp))
+    };
+  (
+    "Print idempotence",
+    [
+      test_case(
+        "printing a parenthesized bare sum is idempotent",
+        `Quick,
+        () => {
+          let once = print({|type T = + Adid in ?|});
+          check(string, "second print equals the first", once, print(once));
+        },
+      ),
+      test_case(
+        "Colon and a leading-plus sum stay apart",
+        `Quick,
+        () => {
+          let once = print({|type T = { let _ : + Adid } in ?|});
+          check(
+            string,
+            "separate tokens",
+            {|type T = { let _:(+ Adid) } in ?|},
+            once,
+          );
+          check(string, "second print equals the first", once, print(once));
+        },
+      ),
+    ],
+  );
+};
 
 /* A type binder that statics named, by its site or as a renaming, prints as
    the user wrote it, so results and the stepper show the program's own

@@ -4551,6 +4551,20 @@ let tests = (
   module_annotation_edits
   @ [
     test_case(
+      "SEALING: dropping a member from a module's signature invalidates its use",
+      `Quick,
+      () => {
+        let before =
+          parse_exp(
+            {|module Stack : { let default : Int; let x : Int } = {let default = 0; let x = 1} in Stack.default|},
+          );
+        let after =
+          without_items(~signatures_only=true, ["default"], before);
+        incremental_matches_fresh(~before, ~after);
+        incremental_matches_fresh(~before=after, ~after=before);
+      },
+    ),
+    test_case(
       "only the same environment shares its clean bindings",
       `Quick,
       () => {

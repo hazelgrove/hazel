@@ -1092,6 +1092,12 @@ let suppression_tests = (
 let qualified_tests = (
   "TyDi.Qualified",
   [
+    tydi_test(
+      ~name="Qualified: sealed-away member is not suggested",
+      ~code=
+        "module Mm : {let val : Int} = {let val = 1; let aaa = 2} in let n : Int = Mm¦",
+      ~expect=Some(".val"),
+    ),
     /* Direct match: module member type matches expected type */
     tydi_test(
       ~name="Qualified: direct field match",

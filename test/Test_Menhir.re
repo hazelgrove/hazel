@@ -2561,6 +2561,10 @@ let ex5 = list_of_mylist(x) in
           {|type S = { module N : { let x : Int }; module m : (x=Int); let y : Int } in 1|},
         ),
         menhir_maketerm_equivalent_test(
+          "Module-typed function parameter",
+          {|fun (m : { type T; let x : T }) -> m.x|},
+        ),
+        menhir_maketerm_equivalent_test(
           "Sig abstract type member",
           {|module M : { type T; let x : T } = { type T = Int; let x = 1 } in M.x|},
         ),

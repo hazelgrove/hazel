@@ -2819,6 +2819,12 @@ let tests = (
       },
     ),
     test_sig_type_member_retained,
+    test_case("Sealing reorders members to signature order", `Quick, () => {
+      parse_and_evaluate_test(
+        "{ let y = 2; let x = 1 }",
+        {|module M : { let y : Int; let x : Int } = { let x = 1; let y = 2 } in M|},
+      )
+    }),
     test_sealing_drops_extras,
     test_sealing_keeps_extras_under_a_signature_hole,
     test_signature_hole_member_projected,
