@@ -31,46 +31,54 @@ let rec strip_error_hole = (continue, e: Exp.t): Exp.t =>
   | _ => continue(e)
   };
 
-/* Menhir has one tree for T() and T(()). Give generated bare unit
-   arguments the short spelling in core, where the printer can see it.
-   A parenthesized argument still exercises the long spelling. */
-let short_unit = (arg: Typ.t) =>
-  switch (arg.term) {
-  | Prod([]) => Typ.implicit_unit_arg()
-  /* Only an empty product can carry the nullary application marker. */
-  | _ => arg
-  };
-
-let unit_applications = (continue, ty: Typ.t): Typ.t => {
-  let ty: Typ.t = continue(ty);
-  switch (ty.term) {
-  | TypParamAp(f, arg) => {
-      ...ty,
-      term: TypParamAp(f, short_unit(arg)),
-    }
-  | Sum(entries) =>
-    let entries =
-      List.map(
-        entries,
-        ~f=
-          fun
-          | ConstructorMap.Variant(c, ann, Some(arg)) =>
-            ConstructorMap.Variant(c, ann, Some(short_unit(arg)))
-          | (ConstructorMap.Variant(_, _, None) | BadEntry(_)) as entry => entry,
-      );
-    {
-      ...ty,
-      term: Sum(entries),
+/* Menhir has one tree for T() and T(()). Alternate deterministically between
+   the short and long unit spellings in core so property tests exercise both
+   (a parenthesized unit prints as T((())), not T(())). */
+let unit_applications = (~seed: int) => {
+  let count = ref(seed);
+  let next_unit = (arg: Typ.t) =>
+    switch (arg.term) {
+    | Prod([]) =>
+      incr(count);
+      count^ mod 2 == 0 ? Typ.implicit_unit_arg() : arg;
+    /* Only an empty product can carry the nullary application marker. */
+    | _ => arg
     };
-  /* Only TypParamAp and Sum carry unit arguments in a converted Menhir AST. */
-  | _ => ty
+  let go = (continue, ty: Typ.t): Typ.t => {
+    let ty: Typ.t = continue(ty);
+    switch (ty.term) {
+    | TypParamAp(f, arg) => {
+        ...ty,
+        term: TypParamAp(f, next_unit(arg)),
+      }
+    | Sum(entries) =>
+      let entries =
+        List.map(
+          entries,
+          ~f=
+            fun
+            | ConstructorMap.Variant(c, ann, Some(arg)) =>
+              ConstructorMap.Variant(c, ann, Some(next_unit(arg)))
+            | (ConstructorMap.Variant(_, _, None) | BadEntry(_)) as entry => entry,
+        );
+      {
+        ...ty,
+        term: Sum(entries),
+      };
+    /* Only TypParamAp and Sum carry unit arguments in a converted Menhir AST. */
+    | _ => ty
+    };
   };
+  go;
 };
 
 let generated_segment = (~settings, e: AST.exp): Segment.t =>
   Conversion.Exp.of_menhir_ast(e)
   |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
-  |> Exp.map_term(~f_exp=strip_error_hole, ~f_typ=unit_applications)
+  |> Exp.map_term(
+       ~f_exp=strip_error_hole,
+       ~f_typ=unit_applications(~seed=Stdlib.Hashtbl.hash(e) land 1),
+     )
   |> ExpToSegment.exp_to_segment(
        ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings,
@@ -92,7 +100,10 @@ let core_exps = (menhir_arb: arbitrary(AST.exp)): arbitrary(Exp.t) =>
     (menhir_exp: AST.exp) =>
       Conversion.Exp.of_menhir_ast(menhir_exp)
       |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
-      |> Exp.map_term(~f_typ=unit_applications),
+      |> Exp.map_term(
+           ~f_typ=
+             unit_applications(~seed=Stdlib.Hashtbl.hash(menhir_exp) land 1),
+         ),
     menhir_arb,
   )
   |> set_print(show_core_exp);
@@ -178,7 +189,10 @@ let core_typs = (menhir_arb: arbitrary(AST.typ)): arbitrary(Typ.t) =>
     (menhir_typ: AST.typ) =>
       Conversion.Typ.of_menhir_ast(menhir_typ)
       |> Grammar.map_typ_annotation(_ => IdTagged.IdTag.fresh())
-      |> Typ.map_term(~f_typ=unit_applications),
+      |> Typ.map_term(
+           ~f_typ=
+             unit_applications(~seed=Stdlib.Hashtbl.hash(menhir_typ) land 1),
+         ),
     menhir_arb,
   )
   |> set_print(show_core_typ);
