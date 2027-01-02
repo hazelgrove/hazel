@@ -1055,6 +1055,8 @@ let map_dependencies_at = (~f) => {
     | Parens(p)
     | Projector(_, p)
     | Path(Narrow(p, _)) => owner(~call, up, p, labels)
+    /* Only a ValueRoot TypeMember at depth >= up under these path steps,
+       products, and wrappers supplies an enclosing signature owner. */
     | _ => None
     };
   map_refs_out(
@@ -3642,6 +3644,8 @@ let same_path = (~same_type, a, b) => {
       | (Path(Instantiate(f, x)), Path(Instantiate(g, y))) =>
         same(f, g) && same_type(x, y)
       | (Path(Hidden(h)), Path(Hidden(k))) => Thing.equal(h.thing, k.thing)
+      /* Only matching compound path steps need custom recursion, type
+         equality, or hidden identity; other pairs use ordinary equality. */
       | _ => fast_equal(a, b)
       }
     );
@@ -4056,7 +4060,12 @@ let canonical_path = {
             switch (root) {
             | Tuple(es) =>
               temp(Prod(List.map(es, ~f=TupleEntry.map(written))))
-            | _ => typ_of_path(s, Itself(root))
+            | Module(_)
+            | Ended(_)
+            | The(_)
+            | Literal(_)
+            | Unfinished(_)
+            | Nobody => typ_of_path(s, Itself(root))
             };
           List.fold_right(steps, ~init=start, ~f=(step, p) =>
             switch (step) {
@@ -5229,6 +5238,8 @@ let rec resolve_vars =
         | Path(_)
         | Parens(_)
         | Projector(_) => go(p)
+        /* Remaining forms are leaf roots or non-path types; name_token checks
+           value-namespace roots and delegates everything else to resolve_vars. */
         | _ =>
           switch (name_token(term)) {
           | None => resolve_vars(~in_hole, ~on_line, ctx, p)

@@ -212,6 +212,8 @@ let map_value_path = (~written=false, ~in_type=Fn.id, f, path) => {
     | Prod(_)
     | Path(Call(_)) =>
       ObjectTable.find_or_add(Lazy.force(shared), p, () => f(below, p))
+    /* Only branching normalized value paths (products and calls) can multiply
+       visits on a shared DAG; unary, leaf, and surface-tree forms cannot. */
     | _ => f(below, p)
     }
   and below = (p: t) => {
@@ -234,6 +236,7 @@ let map_value_path = (~written=false, ~in_type=Fn.id, f, path) => {
     | Prod(_)
     | TypTuple(_)
     | TypParamAp(_) => map_parts(go, p)
+    /* No other type constructor has child terms in the value namespace. */
     | _ => p
     };
   };
@@ -279,6 +282,8 @@ let as_expression =
     | Path(Instantiate(f, t)) => map(f, f => TypAp(f, in_type(t)))
     /* `F(?).T`: a hole can be a thing, too. */
     | Unknown(Hole(EmptyHole)) => Ok(wrap(EmptyHole))
+    /* Only the value-path forms above (and views that do not hide members)
+       correspond to Hazel value expressions; any other type form is rejected. */
     | _ => Error(p)
     };
   };

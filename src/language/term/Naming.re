@@ -481,6 +481,8 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
         ...x,
         term: Path(Select(argument(owner), ModuleStep, label)),
       }
+    /* Non-product arguments without a hidden receiver in scope follow the
+       general naming rule directly. */
     | _ => go(x)
     };
   let structure = (): Typ.t =>
