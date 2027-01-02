@@ -111,15 +111,45 @@ A valid repository passes silently.
 
   $ ./check_docs.exe .
 
-Code spans can wrap. Unmatched delimiters leave links in prose.
+Code spans can wrap. Unmatched delimiters leave links in prose, and block
+boundaries keep code spans within one block.
 
   $ cp README.md README.bak
   $ printf '%s\n' '`a' '[b](m)`' '``one `' '[x](hidden)' \
   >   '[ref]: hidden' 'two`` [y](visible)' '' '`open' \
-  >   '' '[z](also-visible)`' > README.md
+  >   '' '[z](also-visible)`' '' '# `Intro' '[heading](after-heading)`' \
+  >   '' '- `item' '- [next-item](after-item)`' > README.md
   $ ./check_docs.exe .
   README.md:6: broken link `visible` (`visible` does not exist)
   README.md:10: broken link `also-visible` (`also-visible` does not exist)
+  README.md:13: broken link `after-heading` (`after-heading` does not exist)
+  README.md:16: broken link `after-item` (`after-item` does not exist)
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
+  [1]
+  $ mv README.bak README.md
+
+Escaped backticks and escaped comment openers do not hide live links.
+
+  $ cp README.md README.bak
+  $ printf '%s\n' 'Literal \<!-- [a](escaped-comment)' \
+  >   'Real \\<!-- [b](in-comment) -->' \
+  >   '\` [c](escaped-backticks) \`' \
+  >   '\\` [d](in-code) `' > README.md
+  $ ./check_docs.exe .
+  README.md:1: broken link `escaped-comment` (`escaped-comment` does not exist)
+  README.md:3: broken link `escaped-backticks` (`escaped-backticks` does not exist)
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
+  [1]
+  $ mv README.bak README.md
+
+Multi-line code spans hide HTML comment openers and HTML anchor IDs.
+
+  $ cp README.md README.bak
+  $ printf '%s\n' 'An example: `text' 'marker <!--`' '' '[real](after-code-comment)' \
+  >   '' 'example `text' '<a id="fake"></a>`' '' '[link](#fake)' > README.md
+  $ ./check_docs.exe .
+  README.md:4: broken link `after-code-comment` (`after-code-comment` does not exist)
+  README.md:9: broken anchor `#fake` (heading not found in `README.md`)
   Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
   [1]
   $ mv README.bak README.md
@@ -197,7 +227,8 @@ Libraries without internal dependencies or users can stand alone.
   $ unlink src/solo/dune
   $ rmdir src/solo
 
-A destination can start on the next line. Report the line that introduced it.
+A destination can start on the next line, and quoting preserves both targets
+and diagnostic lines across inline and reference forms.
 
   $ cp README.md README.bak
   $ printf '%s\n' '[x](' 'a' ') [real](c)' '' '[y][z]' '' '[z]:' 'b' '' '[last](d' ')' > README.md
@@ -208,6 +239,18 @@ A destination can start on the next line. Report the line that introduced it.
   README.md:10: broken link `d` (`d` does not exist)
   Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
   [1]
+  $ sed 's/^/> /; s/^> $/>/' README.md > README.quoted && mv README.quoted README.md
+  $ ./check_docs.exe .
+  README.md:1: broken link `a` (`a` does not exist)
+  README.md:3: broken link `c` (`c` does not exist)
+  README.md:7: broken link `b` (`b` does not exist)
+  README.md:10: broken link `d` (`d` does not exist)
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
+  [1]
+  $ printf '%s\n' '> [reference][target]' '>' '> [target]:' '> README.md' > README.md
+  $ ./check_docs.exe .
+  $ printf '%s\n' '[ref]' '' "$(printf '[ref]: README.md\t"title"')" > README.md
+  $ ./check_docs.exe .
   $ mv README.bak README.md
 
 An apparent binding in a quoted Reason string is not a declaration.
@@ -229,11 +272,13 @@ Code and comments can contain examples. Quoted prose and list text still count.
   >   '> [x](d)' '' '- list' '' \
   >   '    [x](e)' '' '<!--' '[x](f)' \
   >   '-->' '' '```' '> [x](g)' \
-  >   '```' '[after](h)' > README.md
+  >   '```' '[after](h)' '' '- ```md' \
+  >   '  [example](i)' '  ```' '' '[after-list-fence](j)' > README.md
   $ ./check_docs.exe .
   README.md:9: broken link `d` (`d` does not exist)
   README.md:13: broken link `e` (`e` does not exist)
   README.md:22: broken link `h` (`h` does not exist)
+  README.md:28: broken link `j` (`j` does not exist)
   Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
   [1]
   $ mv README.bak README.md
