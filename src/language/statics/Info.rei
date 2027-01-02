@@ -205,6 +205,7 @@ let map_ctx: (Ctx.t => option(Ctx.t), t) => option(t);
    type variables are quantified implicitly: they have no syntax to go to. */
 let ancestors_of: t => ancestors;
 let all_ancestors_of: t => ancestors;
+let find_ancestor: (~f: Util.Id.t => bool, t) => option(Util.Id.t);
 let parent_id_of: t => option(Util.Id.t);
 let id_of: t => Util.Id.t;
 let marks_of: t => list(Mark.t);

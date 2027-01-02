@@ -32,6 +32,15 @@ let verbatim = (name, txt) =>
     }
   });
 
+let same_term =
+  Language.Equality.(
+    equality({
+      ...syntactic_settings,
+      ignore_parens: false,
+    }).
+      exp
+  );
+
 let semantic = (name, txt) =>
   test_case(
     name ++ " (term parity)",
@@ -49,16 +58,7 @@ let semantic = (name, txt) =>
           bool,
           "MakeTerm reads both segments identically: " ++ name,
           true,
-          Language.Equality.(
-            equality({
-              ...syntactic_settings,
-              ignore_parens: false,
-            }).
-              exp
-          )(
-            f,
-            s,
-          ),
+          same_term(f, s),
         )
       | _ => fail("a parser rejected: " ++ name)
       };
@@ -117,6 +117,12 @@ let hole_pieces = (name, program: string => string) =>
     },
   );
 
+let typed_at = (marked, typed) =>
+  Test_Editing.perform(
+    Test_TabDispatch.padding_zipper(marked),
+    Test_Editing.string_to_ltr_actions(typed),
+  );
+
 /* typed key by key at the caret (¦) of a loaded program: each `(`, `[`
    or `{` typed opens its delimited form */
 let delims_typed_in = (name, marked, typed) =>
@@ -124,11 +130,7 @@ let delims_typed_in = (name, marked, typed) =>
     name ++ " (typed in place)",
     `Quick,
     () => {
-      let z =
-        Test_Editing.perform(
-          Test_TabDispatch.padding_zipper(marked),
-          List.map(Token.to_list(typed), ~f=c => Action.Insert(c)),
-        );
+      let z = typed_at(marked, typed);
       let rec lone = seg =>
         List.exists(seg, ~f=(p: Piece.t) =>
           switch (p) {
@@ -183,10 +185,13 @@ let parameterized_type_sources = [
 ];
 
 /* On random programs, with other spaces and line breaks. */
-let reads_what_is_written =
+let reads_what_is_written = {
+  let skipped = QuickAndSlow.aim("texts left to the editor");
   QuickAndSlow.law(
-    ~quick=60,
+    ~aims=[skipped],
+    ~quick=30,
     ~count=2000,
+    ~slow_cases=Test_MenhirFuzz.arb_fuzzed_full(),
     "what is read at once is the text, each written hole too",
     Test_MenhirFuzz.arb_fuzzed,
     ((text, choices)) => {
@@ -200,10 +205,11 @@ let reads_what_is_written =
              print_seg(seg),
            )
       /* It is typed instead. */
-      | None => QCheck.assume_fail()
+      | None => QuickAndSlow.discard(skipped)
       };
     },
   );
+};
 
 let tests = (
   "FastParse",
@@ -428,6 +434,27 @@ let tests = (
       "a case's scrutinee a module, among members",
       "let m = {\n  let a = 1;\n  ¦\n} in m",
       "case {let b = a}",
+    ),
+    test_case(
+      "a case among a module's members",
+      `Quick,
+      () => {
+        let marked = "let m = {\n  let a = 1;\n  ¦\n} in m";
+        let input = "case a | _ => 1 end";
+        let typed = typed_at(marked, input);
+        let text =
+          String.substr_replace_first(marked, ~pattern="¦", ~with_=input);
+        let loaded = Parser.to_segment(~root=Exp, text) |> Option.value_exn;
+        check(
+          bool,
+          "same case typed and loaded",
+          true,
+          same_term(
+            MakeTerm.go(Zipper.unselect_and_zip(typed)).term,
+            MakeTerm.go(loaded).term,
+          ),
+        );
+      },
     ),
     semantic("case with ctor pats", "case a | Down(x, y) => x | Up => 0 end"),
     rejected("unbalanced brace", "let m = { let a = 1 in m"),

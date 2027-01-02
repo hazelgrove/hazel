@@ -52,12 +52,15 @@ let unwrap: t => (term, term => t);
 
 /* Walk the value occurrences of a type. In addition to expressions a
    written module path has a value for its root. An earlier signature
-   member can bind a root. Resolved names are already bound by site. */
+   member can bind a root. Resolved names are already bound by site.
+   A rule stranded in a hole can bind names in its branch. */
 let map_values:
   (
     ~bind: ('s, string) => 's,
     ~root: ('s, string) => string,
     ~expression: ('s, TermBase.Exp.t) => TermBase.Exp.t,
+    ~rule:
+      ('s, TermBase.Rul.t => TermBase.Rul.t, TermBase.Rul.t) => TermBase.Rul.t,
     's,
     t
   ) =>

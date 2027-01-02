@@ -303,8 +303,14 @@ let keep_entries =
     };
     continue(e);
   };
+  let (later, finish) = Exp.pending_lines();
   let _ =
-    TermBase.Exp.map_term(~f_exp=copy, ~f_mod=copy, entry.prev_program_term);
+    TermBase.Exp.map_term(
+      ~f_exp=(continue, e) => copy(later(continue), e),
+      ~f_mod=copy,
+      entry.prev_program_term,
+    );
+  finish();
   acc^;
 };
 
@@ -327,12 +333,14 @@ let ids_under =
   Id.Map.iteri(
     entries,
     ~f=(~key as root_id, ~data as entry) => {
+      let (later, finish) = Exp.pending_lines();
       let f_exp = (continue, e: Exp.t): Exp.t => {
         let id = Exp.rep_id(e);
-        acc := [id, ...acc^];
         if (!Id.equal(id, root_id) && covered(id)) {
           e;
         } else {
+          /* Report an id only in the walk that owns its children. */
+          acc := [id, ...acc^];
           switch (e.term) {
           | Module(items) =>
             /* The next cached suffix has its own walk, just like a
@@ -347,11 +355,14 @@ let ids_under =
               ...e,
               term: (Module(items): Exp.term),
             });
-          | _ => continue(e)
+          /* Only Module stores separate suffix roots on its items.
+             For every other child the entry check above stops at its own id. */
+          | _ => later(continue, e)
           };
         };
       };
       ignore(TermBase.Exp.map_term(~f_exp, ~f_mod, entry.prev_program_term));
+      finish();
     },
   );
   acc^;

@@ -226,15 +226,26 @@ let check_accept = (model, key, after) => {
             fail("opener plan", words(one));
           }
         );
-      | Some({ delimiters: [d, ..._], _ }) =>
+      | Some({ delimiters: [d, ...rest], _ }) =>
+        /* The third shard of a definition is its in. With an offered
+           separator it opens a hole before the following member. */
+        let boundary =
+          switch (d.text, d.of_shard, List.last(rest)) {
+          | ("in", Some((_, 2)), Some({ text: ";", _ })) => ";"
+          | _ => ""
+          };
         /* Type the preview's trailing space too. A leading hole is a
            placeholder, never a character to type into the call. */
         let offered =
           switch (d.typed_len) {
-          | Some(n) => String.drop_prefix(d.text, n)
+          | Some(n) =>
+            /* The new body must be separated from the word even
+               when the first letter was already in the buffer. */
+            String.drop_prefix(d.text, n)
+            ++ (String.is_empty(boundary) ? "" : " ")
           | None => d.text ++ snd(CompletionQuery.padding(z, d))
           };
-        insert("chip", offered);
+        insert("chip", offered ++ boundary);
       | None
       | Some({ delimiters: [], _ }) =>
         if (Zipper.can_put_down(z)) {
@@ -324,8 +335,20 @@ let calls = {
   @ [Tab, Undo, Redo];
 };
 
+let member_tabs = {
+  open QCheck.Gen;
+  let* (first, _) = oneof_list(Test_MemberCompletion.inner_definitions);
+  let+ paste = bool;
+  call_before(~paste, "{", first, "\nlet b=2}") @ [Tab, Undo, Redo];
+};
+
 let cases =
-  QCheck.Gen.oneof_weighted([(4, scenarios), (2, histories), (1, calls)]);
+  QCheck.Gen.oneof_weighted([
+    (4, scenarios),
+    (2, histories),
+    (1, calls),
+    (1, member_tabs),
+  ]);
 
 let close_call = (keys, check) =>
   run(
@@ -562,6 +585,17 @@ let materialized_calls =
 let tests = (
   "Completion Law",
   [
+    Alcotest.test_case(
+      "Tab leaves the next member outside the new body", `Quick, () =>
+      close_call(
+        call_before(~paste=true, "{", "let a=let x=1", "\nlet b=2}"), (_, z) =>
+        Alcotest.(check(string))(
+          "focus",
+          "{let a=let x=1 in ?¦;\n  let b=2}",
+          Test_Editing.printer(z),
+        )
+      )
+    ),
     projector,
     repeated_prefix,
     probe,

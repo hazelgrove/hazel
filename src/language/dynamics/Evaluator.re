@@ -135,6 +135,20 @@ let rec evaluate =
   /* What the program has here, if this is one of its expressions, evaluated in
    * its place (EvalInfo.find_opt). */
   let program = in_place ? EvalInfo.find_opt(expr_id, eval_info) : None;
+  /* A push can replace the type at the inner cast's id without
+     a step there. Use the same cache key as for an explicit
+     ascription step (Transition.pushed_ascription). */
+  let ascribed =
+    switch (exp.term, program) {
+    | (
+        Asc(_, ty),
+        Some({ program_term: { term: Asc(_, written), _ }, _ }),
+      )
+        when !phys_equal(ty, written) =>
+      Some(ty)
+    /* Only a replaced ascription adds a type without a step. */
+    | _ => ascribed
+    };
   /* Outbox publication keys only on proper program nodes.
    * Administrative/stepped intermediates never publish: doing so either
    * collides with StreamCollector's own Exp.temp nodes (truncating the

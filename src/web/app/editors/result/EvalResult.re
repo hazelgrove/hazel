@@ -370,6 +370,11 @@ module Update = {
         | _ when !checked || !settings.dynamics =>
           asked := None;
           ProgramResult.awaiting_worker_ack;
+        /* No request stands for this program, so a late answer to the
+           one before it is refused like any other (takes_answer). */
+        | _ when Haz3lcore.CachedStatics.is_too_deep(statics) =>
+          asked := None;
+          ProgramResult.ResultFail(NestedTooDeeply(Checking));
         // Using the webworker:
         | Some(queue_worker) =>
           asked :=
@@ -461,6 +466,7 @@ module Update = {
         switch (result, streaming_state) {
         | (ProgramResult.ResultPending(_), Some(state)) =>
           Some(dynamics_of_state(state))
+        | (ProgramResult.ResultFail(NestedTooDeeply(_)), _) => None
         | (ProgramResult.ResultPending(_), None) =>
           /* Only keep the last samples while waiting for a new run. */
           Calc.get_value(settings).dynamics
@@ -515,6 +521,7 @@ module Update = {
                      ~root=Exp,
                    ),
               ));
+            | ResultFail(NestedTooDeeply(_)) => None
             | ResultFail(_)
             | ResultPending(_) =>
               ev_display |> Calc.get_saved_opt |> Option.join
@@ -540,6 +547,9 @@ module Update = {
            )
         |> Calc.save
         |> (x => Model.Evaluation(x));
+      /* Keep the chosen display for the next edit. The placeholder for
+         failed checking has no steps. */
+      | Stepper(_) when Haz3lcore.CachedStatics.is_too_deep(statics) => display
       | Stepper(stepper) =>
         Model.Stepper(
           StepperView.Update.calculate(
@@ -587,6 +597,34 @@ module Update = {
       }: Model.t
     );
   };
+
+  /* Preparing the request or displaying the answer can exhaust the
+     stack here as well as in the worker. Keep the keys so the same
+     program is not retried on every update, and drop the stream. The proofs
+     stay, but not the list of theorems shown: it is of the program before. */
+  let calculate =
+      (
+        ~settings,
+        ~queue_worker,
+        ~is_edited,
+        statics: Haz3lcore.CachedStatics.t,
+        model: Model.t,
+      )
+      : Model.t =>
+    try(calculate(~settings, ~queue_worker, ~is_edited, statics, model)) {
+    | exn when Util.JsUtil.is_stack_overflow(exn) => {
+        ...Model.init,
+        theorems: {
+          ...model.theorems,
+          thms: Calc.Pending,
+        },
+        cached_settings: Calculated(settings),
+        cached_targets: Calculated(statics.targets),
+        elab: Calculated(statics.elaborated),
+        display: Evaluation(Calculated(None)),
+        result: OldValue(ResultFail(NestedTooDeeply(Evaluation))),
+      }
+    };
 };
 
 module Selection = {
@@ -630,6 +668,7 @@ module Selection = {
       };
     switch (Model.current(mr), selection, mr.display) {
     | (Nothing, _, _)
+    | (Message(NestedTooDeeply(Checking)), Stepper(_), Stepper(_))
     | (Message(_), Evaluation(_), Evaluation(_)) => Cursor.empty
     | (Message(_) | Editor(_), _, _) => of_selection()
     };
@@ -648,6 +687,7 @@ module View = {
     switch (err) {
     | EvaulatorError(err) => EvaluatorError.show(err)
     | UnknownException(str) => str
+    | NestedTooDeeply(stage) => ProgramResult.depth_message(stage)
     | Timeout =>
       Printf.sprintf(
         "Evaluation timed out after %d s",
@@ -760,28 +800,35 @@ module View = {
         ~selected: option(Selection.t),
         ~locked,
         model: Model.t,
-      ) =>
-    switch (model.display) {
-    | _
-        when
-          Model.shown(
-            ~dynamics=globals.settings.core.dynamics,
-            Calc.get_value(model.result),
-          )
-          == Nothing =>
-      []
-    | Evaluation(editor) => [
-        live_eval(
-          ~globals,
-          ~signal,
-          ~inject,
-          ~selected=selected == Some(Evaluation()),
+      ) => {
+    let result = Calc.get_value(model.result);
+    let evaluation = (~locked, editor) =>
+      live_eval(
+        ~globals,
+        ~signal,
+        ~inject,
+        ~selected=selected == Some(Evaluation()),
+        ~locked,
+        result,
+        editor,
+      );
+    switch (
+      Model.shown(~dynamics=globals.settings.core.dynamics, result),
+      model.display,
+    ) {
+    | (Nothing, _) => []
+    /* A failed evaluation still has a program to step through. A failed
+       check has only the message, so omit the stepper toggle too. */
+    | (Message(NestedTooDeeply(Checking)), _) => [
+        evaluation(~locked=true, None),
+      ]
+    | (Message(_) | Editor(_), Evaluation(editor)) => [
+        evaluation(
           ~locked,
-          model.result |> Calc.get_value,
           editor |> Calc.get_saved_exc(~print="result editor missing"),
         ),
       ]
-    | Stepper(s) =>
+    | (Message(_) | Editor(_), Stepper(s)) =>
       StepperView.View.view(
         ~globals,
         ~selected=
@@ -797,6 +844,7 @@ module View = {
         s,
       )
     };
+  };
 
   let test_status_icon_view =
       (~font_metrics, insts, ms: Haz3lcore.Measured.Shards.t): option(Node.t) =>
@@ -822,7 +870,7 @@ module View = {
       List.filter_map(
         ~f=
           ((id, insts)) =>
-            Id.Map.find(measured.tiles, id)
+            Haz3lcore.Measured.shards(id, measured)
             |> Option.bind(~f=ms =>
                  test_status_icon_view(~font_metrics, insts, ms)
                ),

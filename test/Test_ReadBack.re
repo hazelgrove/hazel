@@ -63,7 +63,7 @@ let cut_symbols =
         test_case("the first print keeps every word, " ++ typed, `Quick, () =>
           check(bool, typed, true, check_words(typed))
         ),
-    ["{ type t === 1 }", "type { module x : === y = 1 }"],
+    ["{ type t === 1 }", "type { module x : === y = 1 }", "x : M@<Int> .T"],
   );
 
 /* Programs with a few tokens changed, left out or put in (Mistyped). Of a
@@ -334,6 +334,18 @@ let keeps_its_grouping = (typed: string): unit => {
 let invalid_input_tests = (
   "ReadBack: invalid input",
   [
+    test_case(
+      "a recovered member stays apart from an unfinished operand", `Quick, () =>
+      List.iter(
+        [
+          "():{ ===\n let _:()}",
+          "1:{===\n type T}",
+          "{let a=1+\nlet b=2}",
+          "{let a=\n#note#\nmodule N={}}",
+        ],
+        ~f=keeps_its_grouping,
+      )
+    ),
     forms_after_a_type(
       "Binders after an ascription in a hole",
       `Quick,

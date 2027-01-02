@@ -426,18 +426,20 @@ let alias_cycle_tests = {
   );
 };
 
+/* As statics binds an alias: named by its site, its definition read
+   where the earlier aliases are in scope. */
+let bind_alias = (ctx, name, id, ty) =>
+  Typ.bind_named(
+    ctx,
+    ~name=TyVar.at(name, Binder(id)),
+    IdTagged.fast_copy(id, IdTagged.FreshGrammar.TPat.var(name)),
+    Singleton(Typ.resolve_vars(ctx, ty)),
+  );
+
 /* Typ.normalize of a type whose binder is named as something in ctx. */
 let normalize_binder_tests = {
   module F = IdTagged.FreshGrammar;
-  /* As statics binds an alias: named by its site, its definition read
-     where the earlier aliases are in scope. */
-  let alias = (ctx, name, id, ty) =>
-    Typ.bind_named(
-      ctx,
-      ~name=TyVar.at(name, Binder(id)),
-      IdTagged.fast_copy(id, F.TPat.var(name)),
-      Singleton(Typ.resolve_vars(ctx, ty)),
-    );
+  let alias = bind_alias;
   let read = Typ.resolve_vars;
   (
     "Typ.normalize under binders",
@@ -2197,7 +2199,7 @@ let written_apart_tests = {
           let written = ty =>
             ignore(
               WrittenNames.apart(
-                ~functions=_ => None,
+                ~functions_bound=(_, _) => None,
                 ~keep,
                 Typ(in_a_long_type(ty)),
               ): Any.t,
@@ -2389,18 +2391,20 @@ let show_vars_in_tests = {
   );
 };
 
+/* A type compared to itself has no differences. */
+let diff_identity = typ => List.is_empty(Typ.diff(typ, typ));
+
 let diff_tests = (
   "Typ.diff",
-  [
-    QCheck_alcotest.to_alcotest(
-      QCheck.Test.make(
-        ~name="diff identity",
-        ~count=1000,
-        QCheck_Util.arb_typ(~minimal_idents=true, 7),
-        typ =>
-        List.is_empty(Typ.diff(typ, typ))
-      ),
-    ),
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=1000,
+    ~slow_cases=QCheck_Util.arb_typ_full(),
+    "diff identity",
+    QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
+    diff_identity,
+  )
+  @ [
     test_case(
       "diff pairs repeated signature names in order within each namespace",
       `Quick,
@@ -4186,6 +4190,86 @@ let forgotten_tests = {
 let normalize_tests = (
   "Typ.normalize",
   IdTagged.FreshGrammar.Typ.[
+    test_case(
+      "A lookup follows a rebound alias through the same path",
+      `Quick,
+      () => {
+        let site = Id.mk();
+        let b = Id.mk();
+        let member_id = Id.mk();
+        let binder = Id.mk();
+        let path = Typ.project(var("M"), ["T"]);
+        let a = var("A");
+        let scope = (base, ty) => {
+          let ctx = bind_alias(Ctx.empty, "B", b, base);
+          let (ctx, _) =
+            Typ.bind_var(
+              ctx,
+              ~name="M",
+              ~id=site,
+              ~typ=
+                cs([
+                  Sig.type_item(
+                    ~id=member_id,
+                    "T",
+                    Typ.resolve_vars(ctx, ty),
+                  ),
+                ]),
+              (),
+            );
+          bind_alias(ctx, "A", binder, path);
+        };
+        let check_head = (what, ctx, expected) =>
+          check(
+            typ,
+            what,
+            expected,
+            Typ.head(ctx, Typ.resolve_vars(ctx, a)),
+          );
+        let named = var("B");
+        let ctx = scope(int(), named);
+        check_head("first", ctx, int());
+        check_head("shadow B", bind_alias(ctx, "B", Id.mk(), bool()), int());
+        check_head("edit B", scope(bool(), named), bool());
+        check_head("edit M.T", scope(int(), bool()), bool());
+        check_head("return to the first scope", ctx, int());
+        /* A type of the same name cannot provide a path's value. */
+        let both = bind_alias(ctx, "M", Id.mk(), bool());
+        check(
+          typ,
+          "M as a type",
+          bool(),
+          Typ.head(both, Typ.resolve_vars(both, var("M"))),
+        );
+        check_head("M as a path root", both, int());
+      },
+    ),
+    test_case(
+      "An unresolved link can become a type in the next scope",
+      `Quick,
+      () => {
+        let a = Id.mk();
+        let rhs = var("B");
+        let read = before => {
+          let ctx = bind_alias(before, "A", a, rhs);
+          Typ.head(ctx, Typ.resolve_vars(ctx, var("A")));
+        };
+        check(
+          Alcotest.bool,
+          "missing B",
+          true,
+          Typ.is_unknown(read(Ctx.empty)),
+        );
+        let before = bind_alias(Ctx.empty, "B", Id.mk(), int());
+        check(typ, "insert B before A", int(), read(before));
+        check(
+          Alcotest.bool,
+          "removed B",
+          true,
+          Typ.is_unknown(read(Ctx.empty)),
+        );
+      },
+    ),
     test_case(
       "The names of a module member follow siblings and external aliases once",
       `Quick,
@@ -6049,7 +6133,13 @@ module PrecisionLaw = {
           (5, map(prepare, QCheck_Util.arb_typ_full().gen)),
           (
             3,
-            map(prepare, QCheck_Util.arb_typ(~minimal_idents=true, 8).gen),
+            map(
+              prepare,
+              QCheck_Util.with_minimal_names(
+                QCheck_Util.arb_typ_full(~fuel=2, ~size=8, ()),
+              ).
+                gen,
+            ),
           ),
           (
             1,

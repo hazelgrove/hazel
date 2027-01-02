@@ -204,9 +204,16 @@ let move_to_id_anc = (z: t, (id, shard, child_idx)): option(t) => {
   go(z, None);
 };
 
+/* A loop over the tokens of the program */
 let rec seek = (found: t => bool, z: t): option(t) =>
-  found(z)
-    ? Some(z) : Option.bind(Move.local(ByToken, Right, z), ~f=seek(found));
+  if (found(z)) {
+    Some(z);
+  } else {
+    switch (Move.local(ByToken, Right, z)) {
+    | Some(z) => seek(found, z)
+    | None => None
+    };
+  };
 
 /* Whether a caret stands where the one of [before] did: beside the same
    piece or, inside a closing word as in `th|en`, at the end of the same
@@ -273,6 +280,7 @@ let try_transform =
   let before = z;
   let caret_init = Selection.is_empty(z.selection) ? z.caret : Outer;
   let refractors = z.refractors;
+  let clamped_comments = z.clamped_comments;
   let predecessor_ids = collect_predecessor_ids(z);
   let ancestor_ids =
     z.relatives.ancestors
@@ -291,6 +299,7 @@ let try_transform =
   let z = {
     ...z,
     refractors,
+    clamped_comments,
   };
 
   let reposition = () =>

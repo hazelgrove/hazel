@@ -131,8 +131,10 @@ let wrap_with_secondary =
   switch (secondary) {
   | PreserveExact =>
     let (before, after) = term.annotation.secondary;
-    /* Always emit stored secondary, even if empty ([] @ content @ [] = content) */
-    secondary_to_segment(before) @ content @ secondary_to_segment(after);
+    /* Share the printed suffix of a chain when nothing follows it. */
+    let content =
+      List.is_empty(after) ? content : content @ secondary_to_segment(after);
+    secondary_to_segment(before) @ content;
   | AutoFormat => content
   };
 
@@ -1399,6 +1401,30 @@ let rec parenthesize =
           exp: Exp.t,
         )
         : Exp.t => {
+  Grammar.map_program(
+    ~body_of=Grammar.program_body,
+    (map_body, line) =>
+      parenthesize_node(
+        ~parenthesization,
+        ~show_filters,
+        ~show_ascriptions,
+        ~already_paren=already_paren && phys_equal(line, exp),
+        map_body,
+        line,
+      ),
+    exp,
+  );
+}
+and parenthesize_node =
+    (
+      ~parenthesization,
+      ~show_filters,
+      ~show_ascriptions,
+      ~already_paren,
+      map_body,
+      exp: Exp.t,
+    )
+    : Exp.t => {
   let parenthesize =
     parenthesize(~parenthesization, ~show_filters, ~show_ascriptions);
   let parenthesize_pat =
@@ -1453,7 +1479,7 @@ let rec parenthesize =
         pat: parenthesize(pat),
         act,
       }),
-      parenthesize(x),
+      map_body(x),
     )
     |> rewrap
   | Filter(Residue(_), x) => x |> parenthesize(~already_paren)
@@ -1558,14 +1584,14 @@ let rec parenthesize =
     Let(
       parenthesize_pat(p) |> paren_pat_at(Precedence.min),
       parenthesize(e1) |> paren_at(Precedence.min),
-      parenthesize(e2) |> paren_assoc_at(Precedence.let_),
+      map_body(e2) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
   | Theorem(name, thm, e) =>
     Theorem(
       parenthesize_hyp(~parenthesization, ~show_filters, name),
       parenthesize(thm) |> paren_at(Precedence.min),
-      parenthesize(e) |> paren_assoc_at(Precedence.let_),
+      map_body(e) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
   | FixF(p, e, c) =>
@@ -1580,13 +1606,13 @@ let rec parenthesize =
       parenthesize_tpat(tp),
       parenthesize_typ(t)
       |> paren_closed_typ(~parenthesization, ~closer="in", exp.annotation),
-      parenthesize(e) |> paren_assoc_at(Precedence.let_),
+      map_body(e) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
   | Use(t, e) =>
     Use(
       parenthesize_typ(t) |> paren_typ_at(Precedence.min),
-      parenthesize(e) |> paren_assoc_at(Precedence.let_),
+      map_body(e) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
   | Ap(Forward, e1, e2) =>
@@ -1647,7 +1673,7 @@ let rec parenthesize =
   | Seq(e1, e2) =>
     Seq(
       parenthesize(e1) |> paren_at(Precedence.semi), // tempting to make this one assoc too
-      parenthesize(e2) |> paren_assoc_at(Precedence.semi),
+      map_body(e2) |> paren_assoc_at(Precedence.semi),
     )
     |> rewrap
   | Asc(e, t) when show_ascriptions =>
@@ -1775,7 +1801,7 @@ let rec parenthesize =
         mp,
       ),
       parenthesize(def),
-      parenthesize(body) |> paren_assoc_at(Precedence.let_),
+      map_body(body) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
   };
@@ -4024,17 +4050,7 @@ let rec has_exposed_semi = (seg: Segment.t): bool =>
 /* Whether an expression's print would be more than one item of a module: also
    pieces of a hole with only grout between them are items of their own. */
 let reads_as_items_printed = (seg: Segment.t): bool =>
-  has_exposed_semi(seg)
-  || List.exists(
-       seg,
-       ~f=
-         fun
-         | Piece.Grout({ shape: Concave, _ }) => true
-         | Piece.Grout({ shape: Convex, _ })
-         | Piece.Tile(_)
-         | Piece.Projector(_)
-         | Piece.Secondary(_) => false,
-     );
+  has_exposed_semi(seg) || List.exists(seg, ~f=Piece.is_missing_operator);
 
 /* The name that an item of a module defines, as it is printed. The first `=` in it
    would end it, also that of an unknown operator: `{ let x === y = 1 }`. Of a
@@ -4070,6 +4086,20 @@ let item_name =
 /* Precedence parentheses are in place. Grouping that depends on the
    printed tiles is decided here, for hints and module items. */
 let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
+  /* Defensive printing puts parentheses between a semicolon and
+     the next binding. Follow only those around program lines.
+     Parens(Fun) and Parens(FixF) print the function themselves. */
+  let body_of = (e: Exp.t) =>
+    switch (e.term) {
+    | Parens(body) when Option.is_some(Grammar.program_body(body)) =>
+      Some(body)
+    /* Ordinary parentheses print their own contents. Only the protective
+       pair above adds a step to the body walk chosen by the grammar. */
+    | _ => Grammar.program_body(e)
+    };
+  Grammar.map_program(~body_of, exp_to_pretty_node(~settings), exp);
+}
+and exp_to_pretty_node = (~settings: Settings.t, map_body, exp: Exp.t): pretty => {
   let go = (~inline=settings.inline) =>
     exp_to_pretty(
       ~settings={
@@ -4091,7 +4121,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | Filter(Filter({ pat, act }), e) =>
     let id = exp |> Exp.rep_id;
     let* p = go(pat);
-    let+ e = go(e);
+    let+ e = map_body(e);
     wrap(
       exp,
       settings.show_filters
@@ -4356,8 +4386,9 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | Let(p, e1, e2) =>
     switch (MPat.of_pat(p)) {
     | Some(m) =>
-      exp_to_pretty(
+      exp_to_pretty_node(
         ~settings,
+        map_body,
         {
           ...exp,
           term: ModuleExp(m, e1, e2),
@@ -4368,7 +4399,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       let id = exp |> Exp.rep_id;
       let+ p = pat_to_pretty(~settings: Settings.t, p)
       and+ e1 = go(e1)
-      and+ e2 = go(e2);
+      and+ e2 = map_body(e2);
       let e2 = settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
       wrap(exp, [mk_form(Let, id, [p, e1])] @ e2);
     }
@@ -4377,7 +4408,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let id = exp |> Exp.rep_id;
     let+ p = hyp_to_pretty(~settings: Settings.t, name)
     and+ thm = go(thm)
-    and+ e = go(e);
+    and+ e = map_body(e);
     let e = settings.inline ? e : [Secondary(mk_newline(Id.mk()))] @ e;
     wrap(exp, [mk_form(Theorem, id, [p, thm])] @ e);
   | FixF(p, e, _) =>
@@ -4398,13 +4429,13 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let id = exp |> Exp.rep_id;
     let+ tp = tpat_to_pretty(~settings: Settings.t, tp)
     and+ t = typ_to_pretty(~settings: Settings.t, t)
-    and+ e = go(e);
+    and+ e = map_body(e);
     let e = settings.inline ? e : [Secondary(mk_newline(Id.mk()))] @ e;
     wrap(exp, [mk_form(TypeAlias, id, [tp, t])] @ e);
   | Use(t, e) =>
     let id = exp |> Exp.rep_id;
     let+ t = typ_to_pretty(~settings: Settings.t, t)
-    and+ e = go(e);
+    and+ e = map_body(e);
     let e = settings.inline ? e : [Secondary(mk_newline(Id.mk()))] @ e;
     wrap(exp, [mk_form(Use, id, [t])] @ e);
   | Ap(Forward, e1, { term: Tuple([]), _ } as arg)
@@ -4493,7 +4524,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     // TODO: Make newline optional
     let id = exp |> Exp.rep_id;
     let+ e1 = go(e1)
-    and+ e2 = go(e2);
+    and+ e2 = map_body(e2);
     let e2 = settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
     wrap(exp, e1 @ [mk_form(CellJoin, id, [])] @ e2);
   | Test(e) =>
@@ -4520,7 +4551,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | Parens(e) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
-    let+ e = go(e);
+    let+ e = map_body(e);
     wrap(exp, [mk_form(Parens, id, [e])]);
   | Projector({ kind, model }, e) =>
     let id = exp |> Exp.rep_id;
@@ -4685,7 +4716,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let id = exp |> Exp.rep_id;
     let mp_seg = mpat_to_seg(~settings, mp);
     let+ def = go(def)
-    and+ body = go(body);
+    and+ body = map_body(body);
     let body =
       settings.inline ? body : [Secondary(mk_newline(Id.mk()))] @ body;
     wrap(exp, [mk_form(ModuleExp, id, [mp_seg, def])] @ body);
@@ -5116,11 +5147,13 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   | Path(This) =>
     wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, "this"))
   | Path(Literal(a)) =>
+    /* MakeTerm.typ reads a literal argument as an expression atom.
+       Its tile keeps that mold even in a type application. */
     wrap(
       typ,
       text_to_pretty(
         Typ.rep_id(typ),
-        Sort.Typ,
+        Sort.Exp,
         atom_lexeme(~settings, ~as_literal=true, typ.annotation, a),
       ),
     )
@@ -5733,9 +5766,14 @@ let iter_annotations =
     record(t.annotation);
     continue(t);
   };
+  let (visit, finish) = Exp.pending_lines();
   let _ =
     Any.map_term(
-      ~f_exp=f,
+      ~f_exp=
+        (continue, e) => {
+          record(e.annotation);
+          visit(continue, e);
+        },
       ~f_pat=f,
       /* A list or cast holds a whole type, one object at many of them. */
       ~f_typ=TypWalk.once_in_term(f),
@@ -5749,7 +5787,7 @@ let iter_annotations =
       ~f_any,
       any,
     );
-  ();
+  finish();
 };
 
 /* Collect masks and look for pieces of holes in the same walk. The root
@@ -6362,8 +6400,7 @@ let rec strip_synthesized_shards =
           && List.exists(after, ~f=(p: Piece.t) =>
                switch (p) {
                | Tile(t) =>
-                 (Sort.equal(t.sort, Mod) || Sort.equal(t.sort, Sig))
-                 && !Tile.has_end(Right, t)
+                 Sort.has_members(t.sort) && !Tile.has_end(Right, t)
                | _ => false
                }
              ) => (
@@ -6489,9 +6526,15 @@ let rec strip_synthesized_shards =
           x == y ? is_subsequence(xs', ys') : is_subsequence(xs, ys')
         };
       switch (Id.Map.find(masks, t.id)) {
-      /* No `;` between two items: there is a hole again. */
+      /* A missing separator can be an operator hole on the same line.
+         Keep a written break, or the next declaration can fill the
+         preceding operand instead of starting a new item. */
       | Some({ present: [], _ }) when Tile.is_semi(t) =>
-        go([Grout(Grout.mk(~id=t.id, Concave)), ...acc], rest)
+        let gap = Piece.mk_grout(~id=t.id, Concave);
+        let (acc, rest) =
+          !is_exact && starts_line(rest)
+            ? hole_ends_line(acc, gap, rest) : ([gap, ...acc], rest);
+        go(acc, rest);
       | Some({ present: [], _ }) =>
         /* Fully synthetic tile (e.g. the case/end wrapped around an
            orphaned rule chain): drop it, splice out all children */
@@ -7188,8 +7231,12 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
   let f_pat = f_pat(~hide=hidden_asc);
   let rec f_hyp = (_, h) =>
     Hyp.map_term(~f_pat=name_pat, ~f_exp=inner_exp, ~f_typ=inner_typ, h)
-  and inner_exp = (_, e) => Exp.map_term(~f_exp, ~f_pat, ~f_sig, ~f_hyp, e)
-  and inner_typ = (_, t) => Typ.map_term(~f_exp, ~f_pat, ~f_sig, ~f_hyp, t)
+  and inner_exp = (_, e) =>
+    inner(Grammar.Exp(e)) |> Any.is_exp |> Option.value_exn
+  and inner_typ = (_, t) =>
+    inner(Grammar.Typ(t)) |> Any.is_typ |> Option.value_exn
+  and inner = (any: Any.t) =>
+    TermBase.map_program(~f_exp, ~f_pat, ~f_sig, ~f_hyp, any)
   and f_sig = (continue: Sig.t => Sig.t, item: Sig.t) =>
     switch (item.term) {
     /* The types its pattern ascribes are the item's own (see
@@ -7225,7 +7272,7 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
           : go(e);
       let_definition(shown_def, e);
     };
-    Any.map_term(~f_exp, ~f_mod, any);
+    TermBase.map_program(~f_exp, ~f_mod, any);
   };
   /* Even a hidden quantifier binds the names printed in its body.
      In particular an alias in Option(X) can stand for such a name.
@@ -7239,7 +7286,7 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
        ~show_ascriptions=settings.show_ascriptions,
        ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
      )
-  |> Any.map_term(~f_exp, ~f_pat, ~f_sig, ~f_hyp);
+  |> TermBase.map_program(~f_exp, ~f_pat, ~f_sig, ~f_hyp);
 };
 let displayed = (~ctx=in_scope_everywhere, ~settings, any) =>
   displayed_by(~ctx, ~settings, any);

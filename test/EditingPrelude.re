@@ -7,20 +7,35 @@ let print_seg = Printer.of_segment(~holes="?", ~refractors=[]);
 
 /* The tokens of a text and where they start, as Menhir's lexer has them, and a
    character of which it makes none as it is. */
-let tokens_at = (text: string): list((int, string)) => {
+let fold_tokens = (~init, ~f, text: string) => {
   open MenhirParser;
   Lexer.reset();
   let lexbuf = Lexing.from_string(text);
-  let rec go = tokens =>
+  let rec go = tokens => {
+    let add = projects =>
+      f(
+        tokens,
+        Lexing.lexeme_start(lexbuf),
+        Lexing.lexeme(lexbuf),
+        projects,
+      );
     switch (Lexer.raw_token(lexbuf)) {
-    | EOF => List.rev(tokens)
-    /* Every other token, one added later too, is kept as its text. */
-    | _
-    | exception (Failure(_)) =>
-      go([(Lexing.lexeme_start(lexbuf), Lexing.lexeme(lexbuf)), ...tokens])
+    | EOF => tokens
+    /* Let the lexer track the matching angle of a type application. */
+    | token => go(add(Lexer.projects(token)))
+    | exception (Failure(_)) => go(add(false))
     };
-  go([]);
+  };
+  go(init);
 };
+
+let tokens_at = (text: string): list((int, string)) =>
+  fold_tokens(
+    ~init=[],
+    ~f=(acc, start, token, _) => [(start, token), ...acc],
+    text,
+  )
+  |> List.rev;
 
 /* Where a hole stands among spaces is not part of what was typed, nor is
    whether it stands in for one of them: a space typed between two operators

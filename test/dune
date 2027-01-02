@@ -8,7 +8,7 @@
 
 (library
  (name hazelTests)
- (modules :standard \ haz3ltest perf_budgets runner_standin)
+ (modules :standard \ haz3ltest perf_budgets runner_standin small_stack)
  (flags
   (:standard -open Core))
  (libraries
@@ -31,8 +31,8 @@
 ; (docs/performance.md). runner_standin is for test_run_node.js.
 
 (executables
- (names haz3ltest perf_budgets runner_standin)
- (modules haz3ltest perf_budgets runner_standin)
+ (names haz3ltest perf_budgets runner_standin small_stack)
+ (modules haz3ltest perf_budgets runner_standin small_stack)
  (flags
   (:standard -open Core -open HazelTests))
  (libraries core hazelTests)
@@ -65,7 +65,12 @@
 
 (alias
  (name default)
- (deps haz3ltest.bc.js perf_budgets.bc.js runner_standin.bc.js idb_stub.js))
+ (deps
+  haz3ltest.bc.js
+  perf_budgets.bc.js
+  runner_standin.bc.js
+  small_stack.bc.js
+  idb_stub.js))
 
 (rule
  (alias runtest)
@@ -182,6 +187,70 @@
     %{dep:perf_budgets.bc.js}
     (run bash %{dep:run_node.sh} test --verbose)))))
 
+; A fixed small limit makes accidental recursion along a program visible.
+
+(rule
+ (alias test-quick)
+ (targets junit_tests_small_quick.xml junit_tests_small_quick.times)
+ (deps
+  %{bin:node}
+  (env_var NODE_OPTIONS)
+  (env_var HAZEL_TEST_SHARD)
+  (env_var ALCOTEST_QUICK_TESTS)
+  (env_var ALCOTEST_TAGS)
+  (env_var ALCOTEST_BAIL)
+  (env_var HAZEL_FRESH)
+  (env_var QCHECK_SEED)
+  (env_var QCHECK_COUNT)
+  (env_var QCHECK_LONG)
+  (env_var QCHECK_LONG_FACTOR)
+  (env_var HAZEL_TEST_RERUN))
+ (action
+  (setenv
+   HAZEL_JUNIT_PATH
+   junit_tests_small_quick.xml
+   (setenv
+    QCHECK_SEED
+    %{env:QCHECK_SEED=42}
+    (run
+     node
+     --stack-size=768
+     --require
+     ./%{dep:idb_stub.js}
+     %{dep:small_stack.bc.js}
+     test
+     -q)))))
+
+(rule
+ (alias test-small-stack)
+ (targets junit_tests_small.xml)
+ (deps
+  %{bin:node}
+  (env_var NODE_OPTIONS)
+  (env_var HAZEL_TEST_SHARD)
+  (env_var ALCOTEST_QUICK_TESTS)
+  (env_var ALCOTEST_TAGS)
+  (env_var ALCOTEST_BAIL)
+  (env_var HAZEL_FRESH)
+  (env_var QCHECK_SEED)
+  (env_var QCHECK_COUNT)
+  (env_var QCHECK_LONG)
+  (env_var QCHECK_LONG_FACTOR)
+  (env_var HAZEL_TEST_RERUN))
+ (action
+  (setenv
+   HAZEL_JUNIT_PATH
+   %{targets}
+   (setenv
+    QCHECK_SEED
+    %{env:QCHECK_SEED=42}
+    (run
+     node
+     --stack-size=768
+     --require
+     ./%{dep:idb_stub.js}
+     %{dep:small_stack.bc.js})))))
+
 ; Every module here compiles, but only those a runner reaches get linked: a
 ; test file nobody references would never run (issue #2329).
 ; Read the post-PPX trees Dune compiles (foo.re.pp.ml), as expansion can add
@@ -198,7 +267,8 @@
     %{exe:../scripts/check_test_linkage.exe}
     haz3ltest
     perf_budgets
-    runner_standin))))
+    runner_standin
+    small_stack))))
 
 (alias
  (name test-linkage)
@@ -223,10 +293,13 @@
   (alias test-run-node)
   (alias test_slow_parse)))
 
+; The full CI matrix runs test-support directly, without the runtest alias.
+
 (alias
  (name test-support)
  (deps
   (alias test-support-quick)
+  (alias test-small-stack)
   (alias test_cli_lines)))
 
 (alias

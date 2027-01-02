@@ -486,8 +486,8 @@ let name_token = (term: term) =>
 
 /* The root of a written module path is a value occurrence. Each
    declaration scopes over later items, even in a signature. */
-let rec map_values = (~bind, ~root, ~expression, scope, ty: t): t => {
-  let below = map_values(~bind, ~root, ~expression);
+let rec map_values = (~bind, ~root, ~expression, ~rule, scope, ty: t): t => {
+  let below = map_values(~bind, ~root, ~expression, ~rule);
   let f_exp = (_, e) => expression(scope, e);
   /* An unfinished type can hold expressions even without a path.
      Those expressions see the same earlier members as a path root. */
@@ -523,6 +523,7 @@ let rec map_values = (~bind, ~root, ~expression, scope, ty: t): t => {
                   TermBase.Sig.map_term(
                     ~f_typ=(_, ty) => below(scope, ty),
                     ~f_exp=(_, e) => expression(scope, e),
+                    ~f_rul=rule(scope),
                     item,
                   );
                 let scope =
@@ -537,7 +538,7 @@ let rec map_values = (~bind, ~root, ~expression, scope, ty: t): t => {
         | _ => continue(ty)
         };
       });
-    map_term(~f_typ, ~f_exp, ty);
+    map_term(~f_typ, ~f_exp, ~f_rul=rule(scope), ty);
   };
 };
 
@@ -2157,25 +2158,89 @@ let map_types_in_exp =
       ~f_typ=(_, ty) => f_typ(ctx, ty),
       exp,
     )
-  and node = (ctx, continue, exp: TermBase.Exp.t): TermBase.Exp.t => {
+  and node = (ctx, continue, e) =>
+    TermBase.Exp.program(
+      ~enter,
+      ~f_exp=ordinary,
+      ~f_typ=(ctx, _, ty) => f_typ(ctx, ty),
+      ctx,
+      continue,
+      e,
+    )
+  and enter = (ctx, exp: TermBase.Exp.t) => {
+    let (term, rewrap) = IdTagged.unwrap(exp);
+    switch (term) {
+    | TyAlias(tp, def, _) =>
+      let (ctx, tp, def) = f_decl(ctx, tp, def);
+      Some((
+        ctx,
+        (body => (TyAlias(tp, def, body): TermBase.Exp.term) |> rewrap),
+      ));
+    | Let(p, def, _) =>
+      let (below, p, def) = binding(ctx, p, def);
+      Some((
+        below,
+        (body => (Let(p, def, body): TermBase.Exp.term) |> rewrap),
+      ));
+    | ModuleExp(mp, def, _) =>
+      let (below, mp, def) = module_binding(ctx, mp, def);
+      Some((
+        below,
+        (body => (ModuleExp(mp, def, body): TermBase.Exp.term) |> rewrap),
+      ));
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Theorem(_)
+    | Forall(_)
+    | FixF(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_) => None
+    };
+  }
+  and ordinary = (ctx, continue, exp: TermBase.Exp.t): TermBase.Exp.t => {
     let (term, rewrap) = IdTagged.unwrap(exp);
     switch (term) {
     | TypFun(tp, body, name) =>
       let ctx = f_binder(ctx, tp);
       (TypFun(tp, go(ctx, body), name): TermBase.Exp.term) |> rewrap;
-    | TyAlias(tp, def, body) =>
-      let (ctx, tp, def) = f_decl(ctx, tp, def);
-      (TyAlias(tp, def, go(ctx, body)): TermBase.Exp.term) |> rewrap;
     | Fun(p, body, typ, name) =>
       let (below, p) = pat(ctx, p);
       let typ = Option.map(typ, ~f=f_typ(ctx));
       (Fun(p, go(below, body), typ, name): TermBase.Exp.term) |> rewrap;
-    | Let(p, def, body) =>
-      let (below, p, def) = binding(ctx, p, def);
-      (Let(p, def, go(below, body)): TermBase.Exp.term) |> rewrap;
-    | ModuleExp(mp, def, body) =>
-      let (below, mp, def) = module_binding(ctx, mp, def);
-      (ModuleExp(mp, def, go(below, body)): TermBase.Exp.term) |> rewrap;
     | Forall(p, body) =>
       let (below, p) = pat(ctx, p);
       (Forall(p, go(below, body)): TermBase.Exp.term) |> rewrap;

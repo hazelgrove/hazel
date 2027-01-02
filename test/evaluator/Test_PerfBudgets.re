@@ -335,20 +335,10 @@ let typed_test = () => {
 /* Mutual recursion: a call unrolls the fixpoint and projects each function
    from it by a `let` of the pattern (Transition's FixF). A pattern that casts
    the tuple again there casts every function at every call. */
-let mutual_recursion = (~binder="(e, o)", calls: int) =>
-  Printf.sprintf(
-    {|let %s = (
-  fun n -> if n == 0 then true else o(n - 1),
-  fun n -> if n == 0 then false else e(n - 1)) in
-e(%d)|},
-    binder,
-    calls,
-  );
-
 let mutual_test = () => {
   let work = (~binder=?, ()) => {
     let (result, _, steps, nodes) =
-      work_and_nodes(parse_exp(mutual_recursion(~binder?, 200)));
+      work_and_nodes(parse_exp(Programs.mutual_recursion(~binder?, 200)));
     check(dhexp_typ, "the program's value", parse_exp("true"), result);
     (steps, nodes);
   };
@@ -1247,7 +1237,7 @@ let cold_editor_tests = {
     ),
     budget(
       "Cold syntax after statics",
-      ~budget=350000,
+      ~budget=251500,
       () => {
         let z = program();
         let st = statics(z);
@@ -1303,7 +1293,7 @@ let waiting_code_test = () =>
       within_budget(
         Printf.sprintf("waiting code: terms walked, %d definitions", n),
         ~what=Nodes,
-        ~budget=n * 9,
+        ~budget=n * 5,
         walked,
       );
     },
@@ -1582,6 +1572,131 @@ let edited_cache_test = () => {
   );
 };
 
+/* Walk the segments the renderer can ask for. Count a line only when
+   its complete run is available, including its terminating break. */
+let reused_lines = (before, after, seg) => {
+  open Haz3lcore;
+  let total = ref(0);
+  let kept = ref(0);
+  let rec scan = rest =>
+    switch (rest) {
+    | [] => ()
+    | [_, ...tail] =>
+      switch (Measured.line_at(rest, after)) {
+      | None => scan(tail)
+      | Some((line, rest')) =>
+        incr(total);
+        switch (Measured.line_at(rest, before)) {
+        | Some((old, _)) when phys_equal(line, old) => incr(kept)
+        | _ => ()
+        };
+        scan(rest');
+      }
+    };
+  ignore(
+    Segment.map_deep(
+      s => {
+        scan(s);
+        s;
+      },
+      seg,
+    ),
+  );
+  (total^, kept^);
+};
+
+/* An edit of the middle numeral changes one measured line. Each closed
+   operand outside it still contributes its original terms. */
+let definition_test = (~root=Sort.Exp, n, (name, per_line, text)) => {
+  open Haz3lcore;
+  let seg = Zipper.zip(AtOnce.zipper_at(~root, text));
+  let edited =
+    DefinitionExamples.replace(
+      seg,
+      DefinitionExamples.literal(n / 2),
+      "77777",
+    );
+  let before = MakeTerm.go(seg);
+  let after = MakeTerm.go(edited);
+  let retained = MemberWork.retained(before, after);
+  let expected =
+    List.init(n, ~f=DefinitionExamples.literal) |> String.Set.of_list;
+  let values =
+    EditingPrelude.find_tiles(
+      t =>
+        switch (Tile.label(t)) {
+        | [token] => Set.mem(expected, token)
+        | _ => false
+        },
+      seg,
+    );
+  check(int, "one value per row", n, List.length(values));
+  check(
+    int,
+    "unchanged values retained",
+    n - 1,
+    List.count(values, ~f=t =>
+      phys_equal(
+        Id.Map.find_exn(before.terms, t.id),
+        Id.Map.find_exn(after.terms, t.id),
+      )
+    ),
+  );
+  let old = Measured.of_program_segment(seg, Id.Map.empty, Id.Map.empty);
+  let fresh =
+    Measured.of_program_segment(
+      ~previous=old,
+      edited,
+      Id.Map.empty,
+      Id.Map.empty,
+    );
+  let (total, lines) = reused_lines(old, fresh, edited);
+  Printf.printf(
+    "PERF %s: %d/%d terms and %d/%d lines retained\n%!",
+    name,
+    retained,
+    Id.Map.length(before.terms),
+    lines,
+    total,
+  );
+  check(
+    bool,
+    "terms of untouched operands",
+    true,
+    retained >= per_line * (n - 1),
+  );
+  check(bool, "measured lines include all rows", true, total >= n);
+  check(int, "lines remeasured", 1, total - lines);
+};
+
+let definition_tests = {
+  open DefinitionExamples;
+  let n = 64;
+  List.map(definitions(n), ~f=((name, _, _) as item) =>
+    test_case("One changed line in a " ++ name, `Quick, () =>
+      definition_test(n, item)
+    )
+  )
+  @ [
+    test_case("One changed local definition at Mod", `Quick, () =>
+      definition_test(~root=Mod, n, ("file", 2, member(n)))
+    ),
+  ]
+  @ List.map([(1, ""), (2, "let y = x in ")], ~f=((k, prefix)) =>
+      test_case(
+        "Tables in short chains of length " ++ Int.to_string(k), `Quick, () =>
+        definition_test(
+          16,
+          (
+            "local table",
+            8,
+            "let f = fun x -> " ++ prefix ++ table(16) ++ " in 1",
+          ),
+        )
+      )
+    );
+};
+
 let tests = (
   "PerfBudgets",
   /* Measure a cold parse before other tests fill MakeTerm's program
@@ -1700,5 +1815,6 @@ let tests = (
     ),
   ]
   @ [test_case("Load a file once", `Quick, loading_test)]
-  @ pasted_tests,
+  @ pasted_tests
+  @ definition_tests,
 );

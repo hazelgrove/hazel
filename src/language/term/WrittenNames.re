@@ -149,7 +149,7 @@ let apart =
     (
       ~ctx=?,
       ~same_type=Equality.semantic.typ,
-      ~functions,
+      ~functions_bound,
       ~keep=(~exposed as _, _) => (),
       any: TermBase.Any.t,
     ) => {
@@ -372,11 +372,7 @@ let apart =
     };
     /* A tuple, even a single labeled entry, can be the function
        definition that makes a member recursive when read again. */
-    let recursive = (vars, def) =>
-      switch (vars, functions(def)) {
-      | (Some(n), Some(m)) => n != 0 && n == m
-      | _ => false
-      };
+    let recursive = (p, def) => Option.is_some(functions_bound(p, def));
     let parameters = (scope, p: TPat.t) => {
       let bs = List.map(TPat.tyvars_of(p), ~f=x => bind(x));
       /* A list of parameters must itself read as distinct names. */
@@ -712,7 +708,7 @@ let apart =
         expr(
           ~at_let=true,
           {
-            ...recursive(Pat.get_num_of_vars(p), d) ? below : scope,
+            ...recursive(p, d) ? below : scope,
             in_definition: true,
           },
           d,
@@ -893,7 +889,93 @@ let apart =
         }
       };
     }
-    and exp = (~let_rhs=?, scope, go, e: E.t): E.t => {
+    and exp = (~let_rhs=?, scope, go, e) =>
+      E.program(
+        ~enter,
+        ~f_exp=ordinary(~let_rhs?),
+        ~f_typ=in_type,
+        scope,
+        go,
+        e,
+      )
+    and enter = (scope, e: E.t) => {
+      let (term, wrap): (E.term, E.term => E.t) = IdTagged.unwrap(e);
+      switch (term) {
+      | Let(p, d, _) when Option.is_none(SugaredLet.detect(p)) =>
+        let (below, p, d) = definition(scope, p, d);
+        Some((below, (body => wrap(Let(p, d, body)))));
+      | ModuleExp(mp, d, _) when module_binder(mp) =>
+        let (below, p, d) = definition(scope, MPat.to_pat(mp), d);
+        Some((
+          below,
+          (
+            body =>
+              wrap(
+                ModuleExp(
+                  Option.value(MPat.of_pat(p), ~default=mp),
+                  d,
+                  body,
+                ),
+              )
+          ),
+        ));
+      | TyAlias(tp, def, _) =>
+        let (below, inside, tp) = declaration(scope, tp);
+        let member = empty();
+        let below = constructors(below, member, def);
+        Some((
+          below,
+          (
+            body =>
+              outside(member, wrap(TyAlias(tp, typ(inside, def), body)))
+          ),
+        ));
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | Deferral(_)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Fun(_)
+      | TypFun(_)
+      | Tuple(_)
+      | LabelLit(_)
+      | Dot(_)
+      | LivelitName(_)
+      | Var(_)
+      | Let(_)
+      | Theorem(_)
+      | Forall(_)
+      | FixF(_)
+      | Use(_)
+      | Ap(_)
+      | TypAp(_)
+      | DeferredAp(_)
+      | If(_)
+      | Seq(_)
+      | Test(_)
+      | HintedTest(_)
+      | Filter(_)
+      | Closure(_)
+      | Parens(_)
+      | Projector(_)
+      | Cons(_)
+      | ListConcat(_)
+      | UnOp(_)
+      | BinOp(_)
+      | BuiltinFun(_)
+      | Match(_)
+      | TupleExtension(_)
+      | Asc(_)
+      | Module(_)
+      | ModuleExp(_) => None
+      };
+    }
+    and ordinary = (~let_rhs=?, scope, go, e: E.t): E.t => {
       let (term, wrap): (E.term, E.term => E.t) = IdTagged.unwrap(e);
       let builtin = x => {
         let name = value(~free=true, scope, TyVar.of_written(x));
@@ -938,18 +1020,6 @@ let apart =
       | FixF(p, body, env) =>
         let (inside, p) = pattern(~ordinary=true, scope, p);
         wrap(FixF(p, expr(inside, body), env));
-      | Let(p, d, body) when Option.is_none(SugaredLet.detect(p)) =>
-        let (below, p, d) = definition(scope, p, d);
-        wrap(Let(p, d, expr(below, body)));
-      | ModuleExp(mp, d, body) when module_binder(mp) =>
-        let (below, p, d) = definition(scope, MPat.to_pat(mp), d);
-        wrap(
-          ModuleExp(
-            Option.value(MPat.of_pat(p), ~default=mp),
-            d,
-            expr(below, body),
-          ),
-        );
       | Forall(p, body) =>
         let (inside, p) = pattern(~ordinary=true, scope, p);
         wrap(Forall(p, expr(inside, body)));
@@ -974,14 +1044,6 @@ let apart =
           tp,
         );
         wrap(TypFun(tp, body, n));
-      | TyAlias(tp, def, body) =>
-        let (below, inside, tp) = declaration(scope, tp);
-        let member = empty();
-        let below = constructors(below, member, def);
-        outside(
-          member,
-          wrap(TyAlias(tp, typ(inside, def), expr(below, body))),
-        );
       | Module(items) =>
         let member = empty();
         let inside = {
@@ -1011,7 +1073,7 @@ let apart =
             TyVar.at(x, Binder(id))
           );
         let below = add_value(scope, bind(~member, ~site?, ~label=x, name));
-        let inside = recursive(Some(1), d) ? below : scope;
+        let inside = recursive(TempGrammar.Pat.var(x), d) ? below : scope;
         (below, Mod.with_def(item, expr(~at_let=true, inside, d)));
       | ModLet(p, d)
       | ModRenamed(_, p, d) when Option.is_none(SugaredLet.detect(p)) =>
@@ -1062,7 +1124,7 @@ let apart =
 };
 
 let typ = t =>
-  switch (apart(~functions=_ => None, Typ(t))) {
+  switch (apart(~functions_bound=(_, _) => None, Typ(t))) {
   | Typ(t) => t
   | _ => assert(false)
   };

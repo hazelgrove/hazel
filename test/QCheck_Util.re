@@ -31,9 +31,155 @@ let rec strip_error_hole = (continue, e: Exp.t): Exp.t =>
   | _ => continue(e)
   };
 
+/* Two readings of one text, up to parentheses and projectors. Nothing was
+   printed in between, so this is stricter than `same_term`, which takes any
+   two type holes, constructor types or function names to be equal. */
+let same_reading: (Exp.t, Exp.t) => bool =
+  Equality.(
+    equality({
+      ...syntactic_settings,
+      ignore_parens: true,
+      ignore_projectors: true,
+    })
+  ).
+    exp;
+
+/* Strip forms that Menhir intentionally leaves to the editor's parser
+   (Invalid tokens in any sort, and `test`/`hint` inside a `hint`), replacing
+   them with empty holes. Shared by Test_Menhir and Test_MenhirFuzz. */
+let without_unsupported_syntax = (e: Any.t): Any.t => {
+  let no_test =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (e.term) {
+          | Test(_)
+          | HintedTest(_) => {
+              ...e,
+              term: EmptyHole,
+            }
+          /* no other form has the keyword */
+          | _ => continue(e)
+          },
+      _,
+    );
+  /* Below, no other form is one Menhir leaves. */
+  Any.map_term(
+    ~f_exp=
+      (continue, e) =>
+        switch (e.term) {
+        | Invalid(_) => {
+            ...e,
+            term: EmptyHole,
+          }
+        | HintedTest(body, hint) =>
+          continue({
+            ...e,
+            term: HintedTest(body, no_test(hint)),
+          })
+        | _ => continue(e)
+        },
+    ~f_pat=
+      (continue, p) =>
+        switch (p.term) {
+        | Invalid(_) => {
+            ...p,
+            term: EmptyHole,
+          }
+        | _ => continue(p)
+        },
+    ~f_typ=
+      (continue, t) =>
+        switch (t.term) {
+        | Unknown(Hole(Invalid(_))) => {
+            ...t,
+            term: Unknown(Hole(EmptyHole)),
+          }
+        | _ => continue(t)
+        },
+    ~f_hyp=
+      (continue, h) =>
+        switch (h.term) {
+        | Invalid(_) => {
+            ...h,
+            term: EmptyHole,
+          }
+        | _ => continue(h)
+        },
+    ~f_label=
+      (continue, l) =>
+        switch (l.term) {
+        | Invalid(_) => {
+            ...l,
+            term: EmptyHole,
+          }
+        | _ => continue(l)
+        },
+    e,
+  );
+};
+
+let without_reasons_to_give_up = e =>
+  without_unsupported_syntax(Exp(e)) |> Any.is_exp |> Option.value_exn;
+
+let printable_field = ty =>
+  without_unsupported_syntax(Typ(ty)) |> Any.is_typ |> Option.value_exn;
+
+/* Draw the forms the grammar can write. The recursive AST can put
+   a parameter after a result annotation. In M:A(x) it belongs to A.
+   Keep every parameter and annotation, in the order of appliedMPat. */
+let for_printing = (e: Exp.t): Exp.t =>
+  Exp.map_term(
+    ~f_mpat=
+      (continue, mp) => {
+        let mp: MPat.t = continue(mp);
+        let rec before = (head: MPat.t, attach: MPat.t => MPat.term): MPat.t =>
+          switch (head.term) {
+          | Asc(inner, t) => {
+              ...head,
+              term: Asc(before(inner, attach), t),
+            }
+          /* A head with no outer annotation can take the parameter here. */
+          | _ => {
+              ...mp,
+              term: attach(head),
+            }
+          };
+        switch (mp.term) {
+        | Arguments(head, p) => before(head, m => Arguments(m, p))
+        | TypeParams(head, t) => before(head, m => TypeParams(m, t))
+        /* A bare or ascribed name already has its parameters in order. */
+        | _ => mp
+        };
+      },
+    /* A field that is no name keeps its error mark inside a hole.
+       The field prints without the mark. */
+    ~f_label=
+      (continue, l) =>
+        switch (l.term) {
+        | MultiHole([Exp({ term: DynamicErrorHole(field, _), _ })]) =>
+          let field =
+            Conversion.Exp.of_core(
+              Grammar.map_exp_annotation(_ => false, field),
+            );
+          let dot =
+            Conversion.Exp.of_menhir_ast(AST.Dot(Var("x"), field))
+            |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
+          switch (dot.term) {
+          | Dot(_, l) => l
+          /* Keep the original label if conversion did not make a dot. */
+          | _ => l
+          };
+        /* Keep the rest of the label syntax, including its holes. */
+        | _ => continue(l)
+        },
+    e,
+  );
+
 let generated_segment = (~settings, e: AST.exp): Segment.t =>
   Conversion.Exp.of_menhir_ast(e)
   |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
+  |> for_printing
   |> Exp.map_term(~f_exp=strip_error_hole)
   |> ExpToSegment.exp_to_segment(
        ~ctx=ExpToSegment.in_scope_everywhere,
@@ -59,14 +205,6 @@ let core_exps = (menhir_arb: arbitrary(AST.exp)): arbitrary(Exp.t) =>
     menhir_arb,
   )
   |> set_print(show_core_exp);
-
-/**
- * An arbitrary generator for expressions of type `Exp.t`.
- * This uses the generator from the menhirParser AST to produce random instances of `Exp.t`
- * for property-based testing.
- */
-let arb_exp = (~minimal_idents: bool, size: int) =>
-  core_exps(AST.arb_exp(~minimal_idents, size));
 
 /* `exp` with every second `case` as a piece of a malformed expression. The rules
    of a well-formed one are not a term of their own, and no text stands for
@@ -101,7 +239,7 @@ let with_loose_rules = (exp: Exp.t): Exp.t => {
   );
 };
 
-/* Like arb_exp, over every Menhir AST constructor; see AST.arb_exp_full for
+/* Generators over every Menhir AST constructor; see AST.arb_exp_full for
  * size and fuel. With `loose_rules`, over every sort of term: for properties
  * that neither print nor parse. With `items`, start at a module or signature
  * item in a program of its own. */
@@ -145,11 +283,12 @@ let core_typs = (menhir_arb: arbitrary(AST.typ)): arbitrary(Typ.t) =>
   )
   |> set_print(show_core_typ);
 
-let arb_typ = (~minimal_idents: bool, size: int) =>
-  core_typs(AST.arb_typ(~minimal_idents, size));
-
 let arb_typ_full = (~size=?, ~fuel=?, ()) =>
   core_typs(AST.arb_typ_full(~size?, ~fuel?, ()));
+
+/* Draw from the same grammar with repeated names for binding laws. */
+let with_minimal_names = (arb: arbitrary('a)) =>
+  set_gen(AST.with_minimal_names(arb.gen), arb);
 
 /* The core grammar also has terms that cannot be printed or parsed. For
    structural laws, extend the full generators with these and with roots of
@@ -291,7 +430,7 @@ module Terms = {
   let surface_exp = arb_exp_full(~fuel=2, ~size=5, ()).gen;
   let surface_typ = arb_typ_full(~fuel=2, ~size=5, ()).gen;
   let surface_pat = st =>
-    AST.gen_pat_sized(~minimal_idents=false, 4, st)
+    AST.gen_pat_full(~fuel=2, ~size=5, (), st)
     |> Conversion.Pat.of_menhir_ast
     |> Grammar.map_pat_annotation(_ => IdTagged.IdTag.fresh());
 
@@ -545,7 +684,7 @@ module Terms = {
   };
 };
 
-/* Types that hold one object in many places, as statics makes them. arb_typ
+/* Types that hold one object in many places, as statics makes them. arb_typ_full
    makes a new object for each place.
 
    A type is made step by step, each step of one or two of the types made
@@ -679,7 +818,7 @@ let fuzz_whitespace = (choices: array(int), s: string): string => {
    out a part (`if`, `case`, `&&`). With `stuck` also what never gets a value:
    holes, unbound names, divisions by zero and a cast that fails. Every
    expression is an Int. */
-let gen_program = (~stuck: bool): Gen.t(string) => {
+let gen_program_with_fuel = (~stuck: bool, fuel): Gen.t(string) => {
   let sp = Printf.sprintf;
   rs => {
     let names = ref(0);
@@ -759,6 +898,63 @@ let gen_program = (~stuck: bool): Gen.t(string) => {
             (2, module_),
           ]);
     };
-    exp([], Gen.int_range(4, 12, rs));
+    exp([], fuel(rs));
   };
+};
+
+let gen_program = (~stuck) =>
+  gen_program_with_fuel(~stuck, Gen.int_range(4, 12));
+
+/* Multiline blocks for typing. As in TypingOrder's gen_tree, put a
+   program in an expression slot. The lines through the last cut
+   start at the column Enter should give them. */
+let gen_block = (~depth) => {
+  open Gen;
+  let nest = ((first, last), body) => [
+    first,
+    ...List.map(body, ~f=line => "  " ++ line) @ last,
+  ];
+  let* member = oneof_list(["max", "x", "n"]);
+  let* inner =
+    oneof_list([
+      nest(
+        ("type IGrades = {", ["} in 1"]),
+        nest(
+          ("module Stats : {", ["}"]),
+          ["let " ++ member ++ " : Int;", "let min : Int"],
+        ),
+      ),
+      nest(
+        ("module M = {", ["} in M"]),
+        nest(
+          ("module N = {", ["}"]),
+          ["let " ++ member ++ " = 1;", "let y = 2"],
+        ),
+      ),
+    ]);
+  let inline = [
+    ("case 1 | 0 =>", ["| _ =>", "  2", "end"]),
+    ("let x =", ["in", "x"]),
+  ];
+  let frames =
+    inline
+    @ [
+      ("(", [")"]),
+      ("[", ["]"]),
+      ("[", ["  , 2", "]"]),
+      ("if true then", ["else", "  2"]),
+      ("if", ["then", "  1", "else", "  2"]),
+    ];
+  let* (inner, last) =
+    oneof([
+      pure((inner, 3)),
+      /* After a one-line body, Enter and the delimiter share a margin. */
+      map(
+        ((first, last)) => ([first ++ " 1", ...last], 1),
+        oneof_list(inline),
+      ),
+      map(frame => (nest(frame, ["1"]), 1), oneof_list(frames)),
+    ]);
+  let+ outer = list_size(depth, oneof_list([("fun x ->", []), ...frames]));
+  (List.fold_right(outer, ~init=inner, ~f=nest), List.length(outer) + last);
 };

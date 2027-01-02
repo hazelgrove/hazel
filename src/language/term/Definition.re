@@ -191,6 +191,7 @@ let scope: (~casts: bool=?, Ctx.t) => scope = {
 type found = {
   of_part: ObjectTable.t(Part.t, facts),
   first_names: ObjectTable.t(Typ.t, unit),
+  first_in_parts: Known.made,
   of_ended: ObjectTable.t(Grammar.hidden(IdTagged.IdTag.t), path),
   mutable module_: option(path),
 };
@@ -198,6 +199,7 @@ let found_in: (scope, list(TyVar.t)) => found = {
   let make = () => {
     of_part: ObjectTable.create(),
     first_names: ObjectTable.create(),
+    first_in_parts: Known.made(),
     of_ended: ObjectTable.create(),
     module_: None,
   };
@@ -215,6 +217,9 @@ let found_in: (scope, list(TyVar.t)) => found = {
 
 let first_names = (s, path) =>
   found_in(s, TypWalk.free_vars(path)).first_names;
+
+let first_in_parts = (s, parts) =>
+  found_in(s, TypWalk.mentioned_vars_in_parts(parts)).first_in_parts;
 
 let no_args = (): at_args => {
   closures: ObjectTable.create(),
@@ -1764,35 +1769,44 @@ let under = (s, ~at, body: Part.t, env) => {
 };
 /* The types that a path is made with, those of its arguments, too, and a `?` for each
    module in it that is a hole. An argument can be one object in many places, and is
-   gone into once. */
+   gone into once. A loop, as each definition of a long program can have the one
+   before it as an argument. */
 let types_in_path = (p: path): list(value) => {
   let seen = ObjectTable.create();
-  let rec go = p =>
-    switch (ObjectTable.find(seen, p)) {
-    | Some () => []
-    | None =>
-      ObjectTable.set(seen, p, ());
-      let root =
-        switch (p.root) {
-        | Unfinished(provenance) => [Made(Unknown(provenance))]
-        | Tuple(es) => List.concat_map(es, ~f=e => go(TupleEntry.value(e)))
-        | Module(_)
-        | Ended(_)
-        | The(_)
-        | Literal(_)
-        | Nobody => []
-        };
-      root
-      @ List.concat_map(
-          p.steps,
-          ~f=
-            fun
-            | Field(_) => []
-            | Argument(p, _) => go(p)
-            | Types(args) => args,
-        );
+  let rec go = (found, todo) =>
+    switch (todo) {
+    | [] => List.rev(found)
+    | [`Types(types), ...rest] => go(List.rev_append(types, found), rest)
+    | [`Path(p), ...rest] =>
+      switch (ObjectTable.find(seen, p)) {
+      | Some () => go(found, rest)
+      | None =>
+        ObjectTable.set(seen, p, ());
+        let root =
+          switch (p.root) {
+          | Unfinished(provenance) => [
+              `Types([Made(Unknown(provenance))]),
+            ]
+          | Tuple(es) => List.map(es, ~f=e => `Path(TupleEntry.value(e)))
+          | Module(_)
+          | Ended(_)
+          | The(_)
+          | Literal(_)
+          | Nobody => []
+          };
+        let steps =
+          List.filter_map(
+            p.steps,
+            ~f=
+              fun
+              | Field(_) => None
+              | Argument(p, _) => Some(`Path(p))
+              | Types(args) => Some(`Types(args)),
+          );
+        go(found, root @ steps @ rest);
+      }
     };
-  go(p);
+  go([], [`Path(p)]);
 };
 
 /* Whether a type with this head has a part that [is_here] holds of, in the tree

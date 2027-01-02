@@ -86,7 +86,7 @@ let regrout = (~grout_id=?, d: Direction.t, { siblings, ancestors }: t): t => {
       Siblings.regrout(siblings);
     let (trim_l, trim_r) = {
       open Segment.Trim;
-      let ((_, gs_l), (_, gs_r)) = (trim_l, trim_r);
+      let (gs_l, gs_r) = (grouts(trim_l), grouts(trim_r));
       let (seg_l, seg_r) = (to_seg(trim_l), to_seg(trim_r));
       /* Same junction principle as Trim.regrout, straddling the caret:
        * if the neighboring shapes fit each other no grout belongs here,
@@ -127,7 +127,12 @@ let regrout = (~grout_id=?, d: Direction.t, { siblings, ancestors }: t): t => {
         };
       };
     };
-    (pre @ trim_l, trim_r @ suf);
+    /* As in Segment.regrout, keep the input pieces when only the
+       wrappers around trim were rebuilt. */
+    (
+      Segment.shared(fst(siblings), pre @ trim_l),
+      Segment.shared(snd(siblings), trim_r @ suf),
+    );
   };
   {
     siblings,

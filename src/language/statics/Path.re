@@ -8,7 +8,14 @@ let by_first_name = (ctx, path) =>
   TypWalk.holds_this(path) ? path : Typ.canonical_path(ctx, path);
 
 /* What is known of the thing [this], as it is known of a thing without a name. */
-let relative = (~this: TyVar.t) =>
+let relative = (~this: TyVar.t) => {
+  let replace =
+    TypWalk.map_roots(path =>
+      switch (path.term) {
+      | Var(x) when TyVar.equal(x, this) => Typ.temp(Path(This))
+      | _ => path
+      }
+    );
   Known.map_members(
     ~through=
       parts =>
@@ -17,14 +24,14 @@ let relative = (~this: TyVar.t) =>
           this,
           ~equal=TyVar.equal,
         ),
+    /* A chain of calls can share an arbitrarily long argument path.
+       Its free names are already known, as for the members above. */
     ~f=
-      TypWalk.map_roots(path =>
-        switch (path.term) {
-        | Var(x) when TyVar.equal(x, this) => Typ.temp(Path(This))
-        | _ => path
-        }
-      ),
+      path =>
+        List.mem(TypWalk.mentioned_vars(path), this, ~equal=TyVar.equal)
+          ? replace(path) : path,
   );
+};
 
 let of_var = ({ name, known, _ }: Ctx.var_entry): Known.t => {
   ...known,
@@ -978,7 +985,12 @@ let bind = (~ctx, ~scope, names) =>
     switch (Ctx.lookup_var_named(scope, x)) {
     | Some({ name, _ }: Ctx.var_entry) =>
       let k =
-        Known.map(k, ~f=path => Some(by_first_name(ctx, path)))
+        /* A module held by two names has the same first names in both.
+           Writing them relative to the new binder is particular to it. */
+        Known.map_in(
+          k, ~made=Definition.first_in_parts(Definition.scope(ctx)), ~f=path =>
+          Some(by_first_name(ctx, path))
+        )
         |> relative(~this=name);
       Known.is_nothing(k) ? map : Ctx.TyVarMap.set(map, ~key=name, ~data=k);
     | None => map

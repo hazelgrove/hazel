@@ -76,18 +76,7 @@ let comment_indent_prefix = (z: Zipper.t) =>
    spaces. True at first-content and inside the indentation run. */
 let at_line_leading_whitespace = (z: Zipper.t): bool =>
   Option.is_some(comment_indent_prefix(z))
-  || z.caret == Outer
-  && List.is_empty(z.selection.content)
-  && {
-    let rec all_white = (ps: list(Piece.t)) =>
-      switch (ps) {
-      | [] => List.is_empty(z.relatives.ancestors)
-      | [Piece.Secondary(s), ...rest] =>
-        Secondary.is_space(s) ? all_white(rest) : Secondary.is_linebreak(s)
-      | _ => false
-      };
-    all_white(List.rev(fst(z.relatives.siblings)));
-  };
+  || Zipper.in_leading_whitespace(z);
 
 /* Backspace inverts enter: when the caret sits at first-content (or a
    blank line's position) with [linebreak ++ spaces*] immediately left
@@ -97,57 +86,9 @@ let at_line_leading_whitespace = (z: Zipper.t): bool =>
    AUTO-INDENT level: spaces the user typed beyond the indent are
    real material, deleted one per press. */
 let indent_join_run = (z: Zipper.t): option((int, Id.t)) =>
-  if (z.caret != Outer || !List.is_empty(z.selection.content)) {
-    None;
-  } else {
-    let right_is_space =
-      switch (z.relatives.siblings) {
-      | (_, [Piece.Secondary(w), ..._]) => Secondary.is_space(w)
-      | _ => false
-      };
-    if (right_is_space) {
-      None; /* inside the run: normal char-delete */
-    } else {
-      let rec scan = (n, ps: list(Piece.t)) =>
-        switch (ps) {
-        | [Piece.Secondary(s), ...rest] when Secondary.is_space(s) =>
-          scan(n + 1, rest)
-        | [Piece.Secondary(s), ..._] when Secondary.is_linebreak(s) =>
-          Some((n, s.id))
-        | _ => None
-        };
-      scan(0, List.rev(fst(z.relatives.siblings)));
-    };
-  };
-
-/* Last linebreak (textual order) within a segment, deep */
-let rec last_lb_in_seg = (seg: Segment.t): option(Id.t) =>
-  List.fold_left(
-    ~f=
-      (acc, p: Piece.t) =>
-        switch (p) {
-        | Secondary(w) when Secondary.is_linebreak(w) => Some(w.id)
-        | Tile(t) =>
-          switch (
-            List.fold_left(
-              ~f=
-                (a, ch) =>
-                  switch (last_lb_in_seg(ch)) {
-                  | Some(id) => Some(id)
-                  | None => a
-                  },
-              ~init=None,
-              t.children,
-            )
-          ) {
-          | Some(id) => Some(id)
-          | None => acc
-          }
-        | _ => acc
-        },
-    ~init=None,
-    seg,
-  );
+  Zipper.right_sibling_is_space(z)
+    ? None  /* inside the run: normal char-delete */
+    : Zipper.leading_whitespace_context(z);
 
 let rec all_lbs_in_seg = (seg: Segment.t): list(Id.t) =>
   List.concat_map(
@@ -161,23 +102,10 @@ let rec all_lbs_in_seg = (seg: Segment.t): list(Id.t) =>
     seg,
   );
 
-/* Linebreak governing the caret's line: nearest textually-preceding
-   linebreak (current level, then ancestor left segments outward);
-   None = the buffer's first line. */
-let governing_lb = (z: Zipper.t): option(Id.t) =>
-  switch (last_lb_in_seg(fst(z.relatives.siblings))) {
-  | Some(id) => Some(id)
-  | None =>
-    List.find_map(
-      z.relatives.ancestors, ~f=((_, sibs): Ancestors.generation) =>
-      last_lb_in_seg(fst(sibs))
-    )
-  };
-
 /* Indent/dedent one level (2 spaces) for the caret's line, or every
    line intersecting the selection; dedent clamps at column 0. */
 let adjust_indent = (d: Direction.t, z: Zipper.t): Zipper.t => {
-  let first_line_lb = governing_lb(z);
+  let first_line_lb = LocalReformat.governing_lb(z);
   let affected =
     Option.to_list(first_line_lb)
     @ all_lbs_in_seg(z.selection.content)
@@ -310,6 +238,7 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
     let z = {
       ...Zipper.unzip(~direction=Left, segment),
       refractors: z.refractors,
+      clamped_comments: z.clamped_comments,
     };
     let z =
       Move.to_point(~measured, ~goal=shift(anchor), z)
@@ -325,8 +254,8 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
  * before spacing normalization in Format(Spacing)). Lives here, not in
  * Indentation.re: PrettySegment depends on Indentation, and Zipper's
  * dependency cone reaches PrettySegment through ProbeProj. */
-let reindent_zipper = (z: Zipper.t): Zipper.t => {
-  let indent_map = Indentation.level_map(Zipper.unselect_and_zip(z));
+let reindent_zipper = (~root=Sort.Exp, z: Zipper.t): Zipper.t => {
+  let indent_map = Indentation.level_map(~root, Zipper.unselect_and_zip(z));
   ZipperBase.MapSegment.go(
     Indentation.fix_indentation_in_segment(indent_map),
     z,
@@ -446,8 +375,7 @@ let paste_text =
       place(pasted, finished);
     | _ =>
       switch (parts) {
-      | Some(parts) =>
-        Insert.insert_inside(~auto_indent=false, z, clipboard, parts, ~root)
+      | Some(parts) => Insert.insert_inside(z, clipboard, parts, ~root)
       | None => Parser.to_zipper(~root, ~zipper_init=z, clipboard)
       }
     }
@@ -479,8 +407,10 @@ let act =
       { zipper: z, col_target }: state,
     )
     : Action.Result.t((Zipper.t, option(Id.t))) => {
+  /* Count the same automatic spaces that Enter put before a closing brace. */
+  let new_member = settings.auto_reindent;
   let destruct = d =>
-    Destruct.go(d, z, ~root)
+    Destruct.go(~new_member, d, z, ~root)
     |> Result.of_option(~error=Action.Failure.Cant_destruct);
   switch (a) {
   | Introduce =>
@@ -561,7 +491,7 @@ let act =
     /* Spacing can move the first unfinished opener. Check the final
        layout, including within-line spacing, against the original. */
     let render = z => {
-      let indented = reindent_zipper(z);
+      let indented = reindent_zipper(~root, z);
       if (kind == Indent) {
         indented;
       } else {
@@ -741,6 +671,9 @@ let act =
           /* width gate: see indent_join_run */
           let level =
             Indentation.level_of(
+              ~root,
+              ~new_member,
+              ~local=true,
               ~target_id=lb_id,
               Zipper.unselect_and_zip(z),
             );
@@ -762,7 +695,8 @@ let act =
             ? `Space : Secondary.is_linebreak(w) ? `Linebreak : `Other
         | _ => `Other
         };
-      let delete_space = z => Destruct.go(d, z, ~root) |> Option.map(~f=fst);
+      let delete_space = z =>
+        Destruct.go(~new_member, d, z, ~root) |> Option.map(~f=fst);
       let rec del_run = (~fuel=10000, z) =>
         fuel <= 0
           ? Some(z)
@@ -806,14 +740,33 @@ let act =
       };
     };
   | Insert(char) =>
-    Insert.go(~split_literal, char, z, ~root) |> return(Cant_insert)
+    Insert.go(
+      ~auto_reindent=settings.auto_reindent,
+      ~split_literal,
+      char,
+      z,
+      ~root,
+    )
+    |> return(Cant_insert)
   | ApplyCompletion(Next) =>
+    /* Keep the caret in front of an accepted member separator so
+       the next key fills the inner definition's body. */
+    let finish = (separator, result) =>
+      (
+        switch (separator) {
+        | None => result
+        | Some(token) =>
+          result
+          |> Option.bind(~f=z => Settle.type_text([token], z, ~root))
+          |> Option.bind(~f=Move.by_char(Left))
+        }
+      )
+      |> return(Cant_put_down);
     switch (CompletionQuery.next_input(z)) {
     | None => Error(Cant_put_down)
-    | Some((z, `Plain(text))) =>
-      Settle.type_text(Token.to_list(text), z, ~root)
-      |> return(Cant_put_down)
-    | Some((z, `ProtectHoles(text, after))) =>
+    | Some((z, `Plain(text), separator)) =>
+      Settle.type_text(Token.to_list(text), z, ~root) |> finish(separator)
+    | Some((z, `ProtectHoles(text, after, protect_right), separator)) =>
       /* Parse the short completion with its leading hole as a marker TILE:
          ordinary regrouting would move an implicit hole ahead of the user's
          spaces. Restore protected holes and the new marker after all shards
@@ -834,7 +787,6 @@ let act =
         );
       /* Preserve the positions of existing operand holes and their spaces
          on both sides of the caret while the parser reassembles the tile. */
-      let protect_right = CompletionQuery.accepts_right_hole(z);
       let (mark, restore) =
         Zipper.hole_markers(
           ~protect=_ => true,
@@ -868,8 +820,8 @@ let act =
            after == ""
              ? Some(z) : type_part(after, Settle.trigger(z, ~root));
          })
-      |> return(Cant_put_down);
-    }
+      |> finish(separator);
+    };
   | ApplyCompletion(All) => ok(Materialize.all(z, ~root))
   | ApplyCompletion(One(id)) =>
     Materialize.one(z, ~root, id) |> return(Cant_put_down)
@@ -893,7 +845,7 @@ let act =
 /* The indentation to give what `a` completed or put in, from what the code is
    before. That changes only whitespace, in which no form or sort can change. */
 let reformat =
-    (~settings: Language.CoreSettings.t, a: Action.t, z: Zipper.t)
+    (~root, ~settings: Language.CoreSettings.t, a: Action.t, z: Zipper.t)
     : (Zipper.t => Zipper.t) => {
   let pieces_before = () =>
     LocalReformat.snapshot_pieces(~enabled=settings.auto_reindent, z);
@@ -901,20 +853,31 @@ let reformat =
      shards lets them come together. */
   let completed = () =>
     LocalReformat.go(
+      ~root,
       ~before=LocalReformat.snapshot(~enabled=settings.auto_reindent, z),
     );
+  /* Check leading delimiters once, after the edit has settled. This
+     also handles completion reformatting, sharing its indentation map. */
+  let delimiters = edit =>
+    LeadingDelimiter.after_edit(
+      ~root,
+      ~enabled=settings.auto_reindent,
+      ~edit,
+      ~before=z,
+    );
   switch (a) {
-  | Insert(_)
+  | Insert(_) => delimiters(Typing)
   | Cut
-  | Destruct(_)
+  | Destruct(_) => delimiters(Deletion)
+  | Buffer(Accept)
+  | ApplyCompletion(_)
+  | Put_down => delimiters(Completion)
   | Buffer(_)
-  | ApplyCompletion(Next)
-  | Put_down
   | ToggleLineComment => completed()
   /* pasted material carries its source indentation (the region trigger
      re-indents the pasted lines themselves) */
   | Paste(clipboard) =>
-    let completed = completed();
+    let completed = delimiters(Paste);
     let before_pieces = pieces_before();
     let comment_pieces =
       LocalReformat.snapshot_pieces(
@@ -931,20 +894,19 @@ let reformat =
              ~before_pieces=comment_pieces,
            )
         |> completed
-        |> LocalReformat.go_region(~before_pieces)
+        |> LocalReformat.go_region(~root, ~before_pieces)
     );
   /* agent edits funnel pasted code through introduce with indentation
      stripped; re-indent new lines like user Paste */
   | Structural(_) =>
     let completed = completed();
     let before_pieces = pieces_before();
-    (z => z |> completed |> LocalReformat.go_region(~before_pieces));
+    (z => z |> completed |> LocalReformat.go_region(~root, ~before_pieces));
   | Introduce
   | Reparse
   | Copy
   | Format(_)
   | AdjustIndent(_)
-  | ApplyCompletion(All | One(_))
   | Project(_)
   | Probe(_)
   | Move(_)
@@ -1081,15 +1043,31 @@ let settle =
   };
 };
 
+/* Saved rows belong only to live multiline comments. Any replacement
+   can remove one, even when no delimiter moves on this edit. */
+let prune_comments = (a, z: Zipper.t) =>
+  switch (z.clamped_comments) {
+  | [] => z
+  | _ when !Action.is_edit(a) => z
+  | saved =>
+    let live = Indentation.comment_columns(Zipper.unselect_and_zip(z));
+    {
+      ...z,
+      clamped_comments:
+        List.filter(saved, ~f=((id, _, _)) => Id.Map.mem(live, id)),
+    };
+  };
+
 let go =
     (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
     : Action.Result.t(Zipper.t) => {
   let run = (a, z, edit) => {
-    let reformat = reformat(~settings, a, z);
+    let reformat = reformat(~root, ~settings, a, z);
     edit()
     |> Result.map(~f=((z', grout_id)) =>
          settle(~grout_id, ~statics, ~was=state.zipper, ~root, a, z')
          |> reformat
+         |> prune_comments(a)
        );
   };
   switch (resolve(~settings, ~root, a, state.zipper)) {
