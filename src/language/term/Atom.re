@@ -32,6 +32,17 @@ type t =
   | Bool(bool)
   | String(string);
 
+/* `show` is no such text: it rounds a float to 12 digits. */
+let key = (a: t): string =>
+  switch (a) {
+  | Int(n) => "i" ++ Bigint.to_string(n)
+  | SInt(n) => "s" ++ Int.to_string(n)
+  | Nat(n) => "n" ++ Bigint.to_string(n)
+  | Float(x) => "f" ++ Int64.to_string(FloatUtil.bits(x))
+  | Bool(b) => "b" ++ Bool.to_string(b)
+  | String(s) => "t" ++ s
+  };
+
 /* The minus in the literal's spelling, including that of negative zero. */
 let is_negative = (a: t) =>
   switch (a) {

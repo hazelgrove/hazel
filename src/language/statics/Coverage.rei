@@ -40,6 +40,7 @@ module type CheckMatrix = {
   };
   let check:
     (
+      ~ctx: Ctx.t=?,
       ~on_call: unit => unit=?,
       ~concrete: bool=?,
       list(Constraint.t),
@@ -53,5 +54,11 @@ module CheckMatrix: CheckMatrix;
    [concrete]: the example of a missing case names a value where `_` would also
    stand for one that a pattern names. */
 let check:
-  (~on_call: unit => unit=?, ~concrete: bool=?, list(Constraint.t), Typ.t) =>
+  (
+    ~ctx: Ctx.t=?,
+    ~on_call: unit => unit=?,
+    ~concrete: bool=?,
+    list(Constraint.t),
+    Typ.t
+  ) =>
   CheckMatrix.t;

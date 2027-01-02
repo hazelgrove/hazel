@@ -49,12 +49,12 @@ let rows: list((string, string, expected)) = [
   ),
   (
     "a labeled tuple's sum",
-    "type P = (t = + A + B(Int), u = Int) in type T = P.t in " ++ uses,
+    "type P = (t = + A + B(Int), u = Int) in type T = P..t in " ++ uses,
     Fits,
   ),
   (
     "a sum in an extended labeled tuple",
-    "type P = (t = + A + B(Int)) in type T = (P ... (u = Int)).t in " ++ uses,
+    "type P = (t = + A + B(Int)) in type T = (P ... (u = Int))..t in " ++ uses,
     Fits,
   ),
   (
@@ -77,7 +77,7 @@ let rows: list((string, string, expected)) = [
   ),
   (
     "a recursive sum in parentheses, projected from a tuple",
-    "type T = ((t = (+ A + B(T)))).t in case B(A) | A => 0 | B(_) => 1 end",
+    "type T = ((t = (+ A + B(T))))..t in case B(A) | A => 0 | B(_) => 1 end",
     Fits,
   ),
   (
@@ -115,24 +115,24 @@ let rows: list((string, string, expected)) = [
   ),
   (
     "an application in a tuple the module projects from",
-    "module M = { type P = (a = Option(Int)); type T = P.a } in type T = M.T in Some(true)",
+    "module M = { type P = (a = Option(Int)); type T = P..a } in type T = M.T in Some(true)",
     Fits,
   ),
   /* These need a name absent from the prelude. B above is also an
      HTML element, so it would still be in scope without a projection. */
   (
     "a projection from an application",
-    "type P(a) = (t = + A + Projected(a)) in type T = P(Int).t in Projected(3)",
+    "type P(a) = (t = + A + Projected(a)) in type T = P(Int)..t in Projected(3)",
     Undefined(["Projected"]),
   ),
   (
     "a projection from an application in a module",
-    "module M = { type P(a) = (t = + A + Projected(a)); type T = P(Int).t } in type T = M.T in Projected(3)",
+    "module M = { type P(a) = (t = + A + Projected(a)); type T = P(Int)..t } in type T = M.T in Projected(3)",
     Undefined(["Projected"]),
   ),
   (
     "a projection from an extended application",
-    "type P(a) = (t = + A + Projected(a)) in type T = (P(Int) ... (u = Int)).t in Projected(3)",
+    "type P(a) = (t = + A + Projected(a)) in type T = (P(Int) ... (u = Int))..t in Projected(3)",
     Undefined(["Projected"]),
   ),
   (
@@ -148,6 +148,11 @@ let rows: list((string, string, expected)) = [
   ),
   ("a loop", "type T = T in A", Undefined(["A"])),
   ("a loop of families", "type T(a) = T in A", Undefined(["A"])),
+  (
+    "a recursive abstraction with a missing parameter gives no constructors",
+    "type x(?) = x in A",
+    Undefined(["A"]),
+  ),
   (
     "two modules that name each other",
     "module M = { type T = N.T } in module N = { type T = M.T } in type T = N.T in A",
@@ -198,7 +203,7 @@ let take = (i: int, path: string, step: step): (string, string) => {
     )
   | Field => (
       "type P" ++ n ++ " = (t = " ++ path ++ ", u = Int) in ",
-      "P" ++ n ++ ".t",
+      "P" ++ n ++ "..t",
     )
   | Parens => ("", "(" ++ path ++ ")")
   | Apply => ("type T" ++ n ++ " = Id(" ++ path ++ ") in ", "T" ++ n)
@@ -277,6 +282,33 @@ let same_errors = (name, ~apply, ~direct) =>
 let tests = (
   "Statics.AliasConstructors",
   List.map(rows, ~f=row)
+  @ [
+    test_case(
+      "A module member naming another module's sum keeps its constructors",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          (true, [Module, Module]),
+          (true, [InnerModule, LowercaseModule]),
+          (false, [Field, Module]),
+        ],
+        ~f=((family, steps)) => {
+          let declaration = {
+            family,
+            steps,
+          };
+          let direct = family ? "abs a -> + A + B(a)" : "+ A + B(Int)";
+          check(
+            list(string),
+            program(declaration),
+            messages(program(~direct, declaration)),
+            messages(program(declaration)),
+          );
+        },
+      )
+    ),
+  ]
   @ same_errors(
       "a sum named through a chain gives the errors of naming it directly",
       ~apply=false,

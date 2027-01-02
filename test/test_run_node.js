@@ -6,7 +6,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -15,14 +15,18 @@ const { merge, parse } = require('./merge_junit.js');
 // Cases 0..22: 3 fails, 4 errors and 5 is skipped if FAIL is set. CRASH=i (or
 // "all") exits shard i before it reports, KILLED=i has a signal do so, SKIP_ALL skips every case, and
 // GITHUB_ACTIONS ends the output as Alcotest does there. HANG makes every shard
-// write its process id to pid<i> and wait, the first only until there is a file
-// "go"; one that is never stopped writes "gave-up" and goes on. Written the way the junit library prints.
+// report its process id on the "ready" FIFO and block on "go" (shard 0) or
+// "hang" (the others) until signalled or released. Written the way the junit library prints.
 const CASES = 23;
 const STAND_IN = `
   const fs = require('fs');
   const env = process.env;
   const [i, n] = (env.HAZEL_TEST_SHARD || '0/1').split('/').map(Number);
   console.log('args', JSON.stringify(process.argv.slice(2)), 'shard', i, n);
+  if (env.SHOW_STACK) {
+    const soft = require('child_process').execFileSync('bash', ['-c', 'ulimit -Ss']).toString().trim();
+    console.log('limit', soft, process.execArgv.find(a => a.startsWith('--stack-size=')));
+  }
   if (env.CRASH === String(i) || env.CRASH === 'all') process.exit(7);
   if (env.KILLED === String(i)) {
     if (env.PARTIAL) {
@@ -32,14 +36,14 @@ const STAND_IN = `
     process.kill(process.pid, 'SIGKILL');
   }
   if (env.HANG) {
-    fs.writeFileSync('pid' + i, String(process.pid));
-    for (let t = 0; !(i === 0 && fs.existsSync('go')); t++) {
-      if (t === 6000) {
-        fs.writeFileSync('gave-up', '');
-        break;
-      }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-    }
+    const ready = fs.openSync('ready', 'w');
+    fs.writeSync(ready, i + ' ' + process.pid + '\\n');
+    fs.closeSync(ready);
+    const gate = fs.openSync(i === 0 ? 'go' : 'hang', 'r');
+    const why = Buffer.alloc(1);
+    fs.readSync(gate, why, 0, 1, null);
+    fs.closeSync(gate);
+    if (String(why) === 'o') fs.writeFileSync('outlived' + i, '');
   }
   if (env.HAZEL_LAW_REPORT && env.MISS_LAWS !== String(i))
     fs.writeFileSync(env.HAZEL_LAW_REPORT, '[]');
@@ -71,7 +75,7 @@ const STAND_IN = `
 
 const RUN_NODE = path.join(__dirname, 'run_node.sh');
 
-function run(env, args = [], { script = RUN_NODE, stale, command = ['bash', script] } = {}) {
+function run(env, args = [], { script = RUN_NODE, stale, timeout, command = ['bash', script] } = {}) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'run-node-test-'));
   if (stale) fs.writeFileSync(path.join(cwd, 'junit_tests.xml'), stale);
   fs.writeFileSync(path.join(cwd, 'stub.js'), '');
@@ -82,6 +86,7 @@ function run(env, args = [], { script = RUN_NODE, stale, command = ['bash', scri
   }
   const result = spawnSync(command[0], [...command.slice(1), ...args], {
     cwd,
+    timeout,
     encoding: 'utf8',
     env: { ...inherited, IDB_STUB: './stub.js', TEST_JS: './tests.js', ...env },
   });
@@ -279,44 +284,57 @@ test('the finished shards of a run that was stopped are merged', () => {
   assert.equal(parse(xml).counts.tests, CASES - 6 - 6 + 1);
 });
 
-// Runs run_node.sh in the background of a script that waits until its three
-// shards hang and then does this to it, $pid, whose output is the pipe "out".
-// Returns the script's output, the shards that run_node.sh signals and how many
-// outlive it by 5 seconds.
+// Runs run_node.sh in the background of a script that waits on the "ready" FIFO
+// until all three shards report their pids, runs ACTION on $pid (whose output
+// is the pipe "out") and waits for run_node.sh to exit. Then it opens the gates
+// that the shards wait at: one that run_node.sh has not stopped writes down that
+// it outlived it. A stopped one cannot, as its signal comes before the gate. The
+// inherited "done" FIFO ends when every shard has exited.
 // Without set -m, bash would have the script ignore INT, as it does for what it
 // starts in the background, and what is ignored from the start can't be trapped.
 function interrupt(action) {
-  const { cwd, stdout } = run({ HANG: '1', HAZEL_TEST_SHARDS: '3' }, [], {
+  const { cwd, stdout, error, status, stderr } = run({ HANG: '1', HAZEL_TEST_SHARDS: '3' }, [], {
+    // On deadlock, spawnSync signals the driver. The runner and its shards
+    // share a separate process group under job control.
+    timeout: 60000,
     command: ['bash', '-c', `
       set -m
-      mkfifo out
-      bash -x "$0" >out 2>trace &
+      mkfifo out ready go hang done
+      exec 4<>ready
+      exec 5<>go
+      exec 6<>hang
+      exec 9<>done
+      exec 7>done
+      exec 8<done
+      exec 9>&-
+      bash -x "$0" >out 2>trace 4<&- 5<&- 6<&- 8<&- &
       pid=$!
+      trap 'kill -KILL -- "-$pid" 2>/dev/null; exit 1' TERM
+      echo "waiting for shards to start" >phase
+      exec 7>&-
       exec 3<out
-      until [ -s pid0 ] && [ -s pid1 ] && [ -s pid2 ]; do sleep 0.05; done
+      for _ in 0 1 2; do
+        IFS=' ' read -r i shard_pid <&4
+        printf '%s' "$shard_pid" >"pid$i"
+      done
+      echo "waiting for runner to exit" >phase
       ${action}
       wait "$pid"
       echo "exit $?"
-      for _ in {1..100}; do
-        kill -0 "$(<pid0)" 2>/dev/null || kill -0 "$(<pid1)" 2>/dev/null ||
-          kill -0 "$(<pid2)" 2>/dev/null || break
-        sleep 0.05
-      done`, RUN_NODE],
+      echo "waiting for shards to exit" >phase
+      printf o >&5
+      printf oo >&6
+      IFS= read -r _ <&8 || true`, RUN_NODE],
   });
-  // Then the shards ended by themselves, which says nothing about run_node.sh.
-  assert.ok(!fs.existsSync(path.join(cwd, 'gave-up')), 'the shards were not stopped');
   const read = (file) => fs.readFileSync(path.join(cwd, file), 'utf8');
+  if (error || status !== 0) {
+    const phase = fs.existsSync(path.join(cwd, 'phase')) ? read('phase').trim() : 'setup';
+    assert.fail(`${action}, ${phase}: ${error || stderr}`);
+  }
   const pids = [0, 1, 2].map((i) => read(`pid${i}`));
   const [kill] = read('trace').match(/^\++ kill .*$/m) || [''];
   const signalled = [0, 1, 2].filter((i) => kill.split(' ').includes(pids[i]));
-  const left = pids.filter((pid) => {
-    try {
-      return process.kill(Number(pid), 'SIGKILL');
-    } catch (error) {
-      assert.equal(error.code, 'ESRCH');
-      return false;
-    }
-  });
+  const left = [0, 1, 2].filter((i) => fs.existsSync(path.join(cwd, `outlived${i}`)));
   return { stdout, signalled, left: left.length };
 }
 
@@ -327,7 +345,7 @@ test('an interrupted run stops its shards', () => {
   assert.deepEqual(interrupt('kill -HUP "$pid"'), { stdout: 'exit 129\n', ...all });
   // It next writes when a shard ends, so shard 0 waits until the pipe is closed.
   // As that one has ended, its id may be another process's.
-  assert.deepEqual(interrupt('exec 3<&-; : >go'),
+  assert.deepEqual(interrupt('exec 3<&-; printf x >&5'),
     { stdout: 'exit 141\n', signalled: [1, 2], left: 0 });
 });
 
@@ -468,6 +486,19 @@ test('quick runs are split, runs of named tests are not', () => {
   }
   const { stdout } = run({ HAZEL_TEST_SHARDS, HAZEL_TEST_SHARD: '1/5' });
   assert.ok(stdout.startsWith('args [] shard 1 5'));
+});
+
+test('a named group has room for skipped cases within the native stack', t => {
+  const { status, stdout, stderr } = run({ SHOW_STACK: '1' }, ['test', 'A'], {
+    command: ['bash', '-c', `
+      ulimit -Ss 8192 && ulimit -Hs 32768 || exit 77
+      exec bash "$@"
+    `, 'limit', RUN_NODE],
+  });
+  if (status === 77) return t.skip('The host cannot offer a 32 MiB stack');
+  assert.equal(status, 0, stderr);
+  const [, soft, v8] = stdout.match(/limit (\d+) --stack-size=(\d+)/);
+  assert.ok(8192 < Number(v8) && Number(v8) < Number(soft) && Number(soft) <= 32768, stdout);
 });
 
 test('runs that are not split ignore HAZEL_TEST_SHARDS', () => {
@@ -807,15 +838,41 @@ function runProgram(js, args, env = {}) {
   };
 }
 
-test('a long list waits for a slow reader of its pipe', built(REAL_IDB_STUB), () => {
+test('a long list waits for a slow reader of its pipe', built(REAL_IDB_STUB), async () => {
   // More than a pipe holds, after console.log as in haz3ltest.
   const script = `console.log("");
-    for (let i = 0; i < 5000; i++) require("fs").writeSync(1, "x".repeat(99) + "\\n");`;
-  const { status, stdout, stderr } = spawnSync('bash', ['-c',
-    '"$0" --require "$1" -e "$2" | { sleep 1; wc -c; }; exit "${PIPESTATUS[0]}"',
-    process.execPath, path.resolve(REAL_IDB_STUB), script], { encoding: 'utf8' });
+    const chunk = "x".repeat(4095) + "\\n";
+    for (let i = 0; i < 125; i++) require("fs").writeSync(1, chunk);`;
+  const child = spawn(
+    process.execPath,
+    ['--require', path.resolve(REAL_IDB_STUB), '-e', script],
+    { stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  let bytes = 0;
+  let stderr = '';
+  let ended = false;
+  child.stderr.on('data', (d) => { stderr += d; });
+  child.stdout.on('end', () => { ended = true; });
+  // Drain one small slice per turn so the OS pipe buffer fills before it empties.
+  const drain = () => {
+    const chunk = child.stdout.read(256);
+    if (chunk) {
+      bytes += chunk.length;
+      setImmediate(drain);
+    } else if (!ended) {
+      child.stdout.once('readable', drain);
+    }
+  };
+  child.stdout.once('readable', () => setImmediate(drain));
+  // When a child exits, Node throws away what is left in a stream that has no
+  // such listener just then.
+  child.stdout.on('readable', () => {});
+  const status = await new Promise((resolve, reject) => {
+    child.on('error', reject);
+    child.on('close', resolve);
+  });
   assert.equal(status, 0, stderr);
-  assert.equal(Number(stdout), 500001);
+  assert.equal(bytes, 125 * 4096 + 1);
 });
 
 // Alcotest's statuses: 124 for arguments or an environment it rejects, and 1 if

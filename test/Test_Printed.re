@@ -103,6 +103,50 @@ let quick_pat_typ = convert =>
     QCheck.int,
   );
 
+/* Attaching an unprinted element type to a list form changes neither
+   `Printed.equal` nor what the printer writes. */
+let list_type_is_unprinted = (e: Language.Exp.t, seed: int): bool => {
+  let rand = Stdlib.Random.State.make([|seed + 1|]);
+  let draw_typ = () =>
+    Language.Typ.fresh(
+      Var(
+        QCheck.Gen.generate1(
+          ~rand,
+          QCheck.Gen.oneof_list(Test_Typ.shadowing_pool),
+        ),
+      ),
+    );
+  let with_list_ty =
+    Language.Exp.map_term(
+      ~f_exp=
+        (continue, exp) => {
+          let exp = continue(exp);
+          switch (exp.term) {
+          | ListLit((xs, _)) => {
+              ...exp,
+              term: ListLit((xs, draw_typ())),
+            }
+          | Cons(x, xs, _) => {
+              ...exp,
+              term: Cons(x, xs, draw_typ()),
+            }
+          | ListConcat(xs, ys, _) => {
+              ...exp,
+              term: ListConcat(xs, ys, draw_typ()),
+            }
+          /* Only list forms carry an unprinted element type. */
+          | _ => exp
+          };
+        },
+      e,
+    );
+  Printed.equal.exp(e, with_list_ty)
+  && String.equal(
+       QCheck_Util.show_core_exp(e),
+       QCheck_Util.show_core_exp(with_list_ty),
+     );
+};
+
 let normal_form_tests =
   QuickAndSlow.law(
     ~quick=normal_form_count,
@@ -113,6 +157,33 @@ let normal_form_tests =
     ((e, seed)) =>
     is_normal_form(Exp(e)) && is_normal_form(with_shadowing(Exp(e), seed))
   )
+  @ QuickAndSlow.law(
+      ~quick=100,
+      ~count=300,
+      "an unprinted list element type changes neither form nor print",
+      quick_exp(QCheck_Util.core_exps),
+      ((e, seed)) => {
+        let a = Language.TyVar.of_written("a");
+        let wrapped =
+          Language.Exp.fresh(
+            TypFun(
+              Language.TPat.fresh(Var(a)),
+              Exp.tuple([
+                Exp.list_lit(~ty=Language.Typ.unsettled, [e]),
+                Exp.asc(Exp.int(1), Language.Typ.fresh(Var(a))),
+              ]),
+              None,
+            ),
+          );
+        let shadowed =
+          switch (with_shadowing(Exp(wrapped), seed)) {
+          | Exp(e') => e'
+          /* with_shadowing preserves the sort of its argument. */
+          | _ => wrapped
+          };
+        list_type_is_unprinted(shadowed, seed);
+      },
+    )
   /* Shallow expressions seldom contain a compound pattern or type. */
   @ QuickAndSlow.law(
       ~quick=normal_form_count,
@@ -180,13 +251,15 @@ module Law = {
 
   /* The token of each hole, in order: `??`, or the `===` of `1 === 2`, and that
      of each postfix `(…)` of a hole, whose parentheses `overlooking_parens`
-     does not see: `M(())` is a call with a unit, `M()` one with nothing. */
+     does not see: in a type hole `1(())` has a unit, `1()` has no argument. */
   let hole_tokens = (e: Language.Exp.t): list(option(string)) => {
     let tokens = ref([]);
     let hole = (ann: IdTagged.IdTag.t) => tokens := [ann.lexeme, ...tokens^];
     let postfix = (~parens, ann: IdTagged.IdTag.t) =>
       if (IdTagged.IdTag.is_hole_parens(ann)) {
         tokens := [Some(parens ? "(" : "()"), ...tokens^];
+      } else if (Util.Id.is_nullary_ap_flag(ann.ids)) {
+        tokens := [Some("()"), ...tokens^];
       };
     let _: Language.Exp.t =
       Language.Exp.map_term(
@@ -240,6 +313,8 @@ module Law = {
             | MultiHole(_) => hole(m.annotation)
             | Invalid(_)
             | ModLet(_)
+            | ModRenamed(_)
+            | ModVal(_)
             | ModType(_)
             | ModExp(_)
             | ModuleMod(_) => ()
@@ -250,6 +325,7 @@ module Law = {
           (continue, s) => {
             switch (s.term) {
             | EmptyHole
+            | SigHole(_)
             | MultiHole(_) => hole(s.annotation)
             | Invalid(_)
             | SigLet(_)
@@ -273,6 +349,8 @@ module Law = {
             switch (mp.term) {
             | EmptyHole
             | MultiHole(_) => hole(mp.annotation)
+            | Arguments(_)
+            | TypeParams(_)
             | Invalid(_)
             | Var(_)
             | Asc(_) => ()
@@ -300,6 +378,7 @@ module Law = {
   let show = (e: Language.Exp.t): string =>
     e
     |> Haz3lcore.ExpToSegment.exp_to_segment(
+         ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
          ~settings=Haz3lcore.ExpToSegment.Settings.editable(~inline=true),
          _,
        )
@@ -873,9 +952,8 @@ module Law = {
     found^;
   };
 
-  /* What ends in an ascription, or a hole, with another piece after it, as in
-     `1 : ? 1x ?a`: it prints in parentheses, `(1:?) 1x ?a`, or its type would
-     take in the next piece, and those are a type's. */
+  /* What ends in an ascription, or a hole, with another piece after it.
+     Parentheses can make one operand of a call out of two pieces. */
   let rec ends_in_ascription = (e: Language.Exp.t): bool =>
     switch (e.term) {
     | Asc(_)
@@ -886,28 +964,28 @@ module Law = {
     /* Of the others some end in one, too, but none was seen to need it. */
     | _ => false
     };
-  let groups_before_a_piece = e =>
-    some_hole(e, (_, pieces) =>
-      switch (List.drop_last(pieces)) {
-      | None => false
-      | Some(before) =>
-        List.exists(before, ~f=piece =>
-          switch (piece) {
-          | Exp(e) => ends_in_ascription(e)
-          | Pat({ term: Asc(_) | MultiHole(_), _ }) => true
-          /* A hole that ends in such a piece, as in `) - : () th` */
-          | Typ({ term: Unknown(Hole(MultiHole(pieces))), _ }) =>
-            switch (List.last(pieces)) {
-            | Some(Exp(e)) => ends_in_ascription(e)
-            /* Any other last piece keeps its sort in parentheses. */
-            | _ => false
-            }
-          /* Any other piece keeps its sort in parentheses. */
+  let hole_groups_before_piece = (pieces: list(Language.Any.t)): bool =>
+    switch (List.drop_last(pieces)) {
+    | None => false
+    | Some(before) =>
+      List.exists(before, ~f=piece =>
+        switch (piece) {
+        | Exp(e) => ends_in_ascription(e)
+        | Pat({ term: Asc(_) | MultiHole(_), _ }) => true
+        /* A hole that ends in such a piece, as in `) - : () th` */
+        | Typ({ term: Unknown(Hole(MultiHole(pieces))), _ }) =>
+          switch (List.last(pieces)) {
+          | Some(Exp(e)) => ends_in_ascription(e)
+          /* Any other last piece keeps its sort in parentheses. */
           | _ => false
           }
-        )
-      }
-    );
+        /* Any other piece keeps its sort in parentheses. */
+        | _ => false
+        }
+      )
+    };
+  let groups_before_a_piece = e =>
+    some_hole(e, (_, pieces) => hole_groups_before_piece(pieces));
 
   /* Whether some expression in a type is one of these. */
   let in_a_type = (e: Language.Exp.t, holds: Language.Exp.t => bool): bool => {
@@ -981,10 +1059,58 @@ module Law = {
   let known_to_lose_text = e => groups_a_call(e) || has_a_body_in_a_type(e);
 
   let known_open = e =>
-    has_a_body_in_a_type(e)
-    || groups_before_a_piece(e)
-    || groups_a_call(e)
-    || has_a_piece_in_a_type(e);
+    has_a_body_in_a_type(e) || groups_a_call(e) || has_a_piece_in_a_type(e);
+
+  /* Compare two terms everywhere outside the specific type or multihole that
+     triggers `known_open`, so an exception never hides a fault elsewhere in
+     the program. */
+  let same_outside_known_open = (a: Language.Exp.t, b: Language.Exp.t): bool =>
+    ReadBack.same_outside_excused(
+      ~excused_exp=
+        e =>
+          switch (e.term) {
+          | MultiHole(pieces) => hole_groups_before_piece(pieces)
+          | _ => false
+          },
+      ~excused_pat=
+        p =>
+          switch (p.term) {
+          | MultiHole(pieces) => hole_groups_before_piece(pieces)
+          | _ => false
+          },
+      ~excused_typ=
+        t =>
+          !
+            ReadBack.is_in_place(
+              Language.Exp.fresh(Asc(Language.Exp.fresh(Tuple([])), t)),
+            ),
+      ~excused_tpat=
+        tp =>
+          switch (tp.term) {
+          | MultiHole(pieces) => hole_groups_before_piece(pieces)
+          | _ => false
+          },
+      ~excused_mpat=
+        mp =>
+          switch (mp.term) {
+          | MultiHole(pieces) => hole_groups_before_piece(pieces)
+          | _ => false
+          },
+      ~excused_mod=
+        m =>
+          switch (m.term) {
+          | MultiHole(pieces) => hole_groups_before_piece(pieces)
+          | _ => false
+          },
+      ~excused_sig=
+        s =>
+          switch (s.term) {
+          | MultiHole(pieces) => hole_groups_before_piece(pieces)
+          | _ => false
+          },
+      a,
+      b,
+    );
 
   let shrink = (case, yield) => {
     let (s1, s2) = case.seeds;
@@ -1089,7 +1215,8 @@ module Law = {
           let kept = (printed, e) =>
             or_excused(
               reads_back(~read=snd(printed), e),
-              known_open,
+              e =>
+                known_open(e) && same_outside_known_open(e, snd(printed)),
               excused,
               e,
             );
@@ -1230,13 +1357,6 @@ let known_open_tests =
         "1:(Int, (let y = 1 in 1))",
         Law.has_a_body_in_a_type,
       ),
-      /* The same. */
-      (
-        "1 : ? 1x ?a",
-        "(1:?) ⧖1x ⧖?a",
-        "(1:?) ⧖1x ⧖?a",
-        Law.groups_before_a_piece,
-      ),
       /* A type would need a form for an empty call (Form.ApEmpty). */
       (
         "1 : ? el 1 : 2 () x",
@@ -1262,15 +1382,48 @@ let known_open_tests =
         check(string, "second print", second, Law.show(Law.read_back(e)));
         check(bool, "reads back", false, Law.reads_back(e));
         check(bool, "is of the shape excused", true, shape(e));
+        check(
+          bool,
+          "unchanged outside excused part",
+          true,
+          Law.same_outside_known_open(e, Law.read_back(e)),
+        );
       },
     )
-  );
+  )
+  @ [
+    test_case(
+      "known open still catches a change outside the excused part",
+      `Quick,
+      () => {
+        let ok = Law.program("let x = 1 + 2 in (1 : (Int, let y = 1 in 1))");
+        let bad = Law.program("let x = 1 * 2 in (1 : (Int, let y = 1 in 1))");
+        check(
+          bool,
+          "unchanged sibling passes",
+          true,
+          Law.same_outside_known_open(ok, Law.read_back(ok)),
+        );
+        check(
+          bool,
+          "changed sibling outside excused type is caught",
+          false,
+          Law.same_outside_known_open(ok, Law.read_back(bad)),
+        );
+      },
+    ),
+  ];
 
 /* The faults that the laws above found, and the reports before them: each
    print, and that it reads back. */
 let first_print_tests =
   List.map(
     [
+      /* The invalid piece after an ascription can be in the label
+         of a type. Closing the ascription makes an expression of it. */
+      ("1 : ? 1x ?a", "1:? ⧖1x ⧖?a"),
+      (": A 1x =", "?:A ⧖1x = ?"),
+      ("module M = : A 1x = in 0", "module M = ?:A ⧖1x = ? in 0"),
       /* Two prefix operators are no one operator. */
       ("let - - x = 1 in 1", "let - -x = 1 in 1"),
       ("let ! - x = 1 in 1", "let ! - x = 1 in 1"),
@@ -1396,19 +1549,62 @@ let entries_in_a_binder =
     )
   );
 
-/* `M()` and `M(())` differ only in the parentheses of a call. */
+/* In a type hole the two postfixes must stay distinct. A module binder
+   now accepts both spellings as a unit parameter, outside a hole. */
 let law_tells_calls_apart =
   test_case(
-    "the law tells a call with a unit from an empty one",
+    "a type hole keeps a unit argument distinct from a missing argument",
     `Quick,
     () => {
-      let (empty, unit) = (
-        read("module M() = 1 in 1"),
-        read("module M(()) = 1 in 1"),
-      );
+      let (empty, unit) = (read("?:1()"), read("?:1(())"));
       check(bool, "to the law", false, Law.same_reading(empty, unit));
       check(bool, "to the printer", false, Printed.equal.exp(empty, unit));
     },
+  );
+
+/* `M()` and `M(())` differ only in the parentheses of a call. */
+let law_tells_unit_arguments_apart =
+  test_case("the law tells a call with a unit from an empty one", `Quick, () => {
+    List.iter(
+      [
+        "module M%s = 1 in 1",
+        "{ module m%s = 1 }",
+        "let f%s = 0 in f",
+        "f%s",
+      ],
+      ~f=source => {
+        let at = args =>
+          read(
+            String.substr_replace_all(source, ~pattern="%s", ~with_=args),
+          );
+        let (empty, unit) = (at("()"), at("(())"));
+        check(
+          bool,
+          source ++ " to the law",
+          false,
+          Law.same_reading(empty, unit),
+        );
+        check(
+          bool,
+          source ++ " to the printer",
+          false,
+          Printed.equal.exp(empty, unit),
+        );
+        check(
+          bool,
+          source ++ " reads back",
+          true,
+          Law.reads_back(empty) && Law.reads_back(unit),
+        );
+      },
+    )
+  });
+
+let unit_parameter_spellings =
+  test_case("a module keeps the spelling of a unit parameter", `Quick, () =>
+    List.iter(["module M() = 1 in 1", "module M(()) = 1 in 1"], ~f=text =>
+      check(string, text, text, Law.show(read(text)))
+    )
   );
 
 let law_tells_holes_apart =
@@ -1556,6 +1752,44 @@ let tests = (
   "Printed",
   [
     test_case(
+      "An annotation on an unfinished module name keeps its outer type",
+      `Quick,
+      () => {
+        let outer = Language.Typ.fresh(Var(TyVar_Util.renamed("T", 1)));
+        let inner = Mod.mod_type(TPat.var("T"), Typ.int());
+        List.iter(
+          [
+            mp => Mod.module_mod(mp, Exp.module_([])),
+            mp =>
+              Mod.mod_exp(Exp.module_exp(mp, Exp.module_([]), Exp.int(1))),
+          ],
+          ~f=item => {
+            let with_type = t =>
+              Exp.module_([inner, item(MPat.asc(MPat.empty_hole(), t))]);
+            let program = with_type(outer);
+            let saved =
+              Exp.ty_alias(
+                TPat.var("T'"),
+                Typ.var("T"),
+                with_type(Typ.var("T'")),
+              );
+            check(
+              bool,
+              "outer T saved",
+              true,
+              Printed.equal.exp(program, saved),
+            );
+            check(
+              bool,
+              "one print settles the name",
+              true,
+              is_normal_form(Exp(program)),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
       "Bad sum entries and a singleton tuple have normal forms",
       `Quick,
       () => {
@@ -1566,6 +1800,7 @@ let tests = (
         List.iter(
           [
             bad(parens(a)),
+            bad(parens(Typ.int())),
             bad(fresh(TypParamAp(a, parens(parens(Typ.int()))))),
             fresh(Prod([Unlabeled(parens(Typ.int()))])),
           ],
@@ -1598,6 +1833,8 @@ let tests = (
     ),
     law_tells_sums_apart,
     law_tells_calls_apart,
+    law_tells_unit_arguments_apart,
+    unit_parameter_spellings,
     law_tells_holes_apart,
     slot_is_no_grouped_wildcard,
     calls_in_a_label,
@@ -1642,7 +1879,7 @@ let tests = (
             Exp.asc(
               Exp.int(1),
               Language.Typ.fresh(
-                Sig([Sig.multi_hole([Sig(Sig.invalid("x")), arg])]),
+                Sig(Open([Sig.multi_hole([Sig(Sig.invalid("x")), arg])])),
               ),
             ),
           ],
@@ -2103,11 +2340,24 @@ let tests = (
         );
         /* A list carries its element type in addition to any written cast. */
         List.iter(
-          ["[1]", "1 :: []", "[1] @ [2]"],
+          [
+            "[1]",
+            "1 :: []",
+            "[1] @ [2]",
+            "typfun a -> let x : a = ? in typfun a -> ([x], (1 : a))",
+            "typfun a -> let x : a = ? in typfun a -> (x :: [], (1 : a))",
+            "typfun a -> let x : a = ? in typfun a -> ([x] @ [x], (1 : a))",
+          ],
           ~f=src => {
             let written = read(src);
             let (_, elab) = StandaloneProgram.statics_and_elab(written);
             check(bool, src, true, Printed.equal.exp(elab, written));
+            check(
+              string,
+              src ++ " prints identically",
+              QCheck_Util.show_core_exp(written),
+              QCheck_Util.show_core_exp(elab),
+            );
           },
         );
         printing_keeps("a cast on the list", eq =>
@@ -2210,7 +2460,7 @@ let tests = (
         List.iter(
           [
             ("?", Typ.unknown(Hole(EmptyHole))),
-            ("Int", Typ.int()),
+            ("(Int)", Typ.parens(Typ.int())),
             ("[a]", Typ.list(a())),
             ("a -> a", Typ.arrow(a(), a())),
             ("(a, a)", Typ.prod([a(), a()])),
@@ -2246,9 +2496,6 @@ let tests = (
         );
         printing_loses("+ ((a)) ≈ + (a)", eq =>
           eq.typ(bad(Typ.parens(Typ.parens(a()))), bad(Typ.parens(a())))
-        );
-        printing_loses("+ (Int) ≈ + Int", eq =>
-          eq.typ(bad(Typ.parens(Typ.int())), bad(Typ.int()))
         );
       },
     ),
@@ -2318,16 +2565,25 @@ let tests = (
       )
     ),
     test_case(
-      "a builtin under a binder of its name equals the variable",
+      "a builtin stays free under a binder of its name",
       `Quick,
       () => {
-        /* Both print as `fun x -> x`. */
+        /* The local binder moves only where it would capture the
+           builtin. A print may no longer identify the two uses. */
         let fun_x = body => Exp.fn(Pat.var("x"), body, None, None);
-        printing_loses("fun x -> <builtin x> ≈ fun x -> x", eq =>
-          eq.exp(fun_x(Exp.builtin_fun("x")), fun_x(Exp.var("x")))
+        let builtin = fun_x(Exp.builtin_fun("x"));
+        let bound = fun_x(Exp.var("x"));
+        printing_keeps("free builtin and bound variable", eq =>
+          eq.exp(builtin, bound)
         );
-        printing_loses("fun x -> x ≈ fun x -> <builtin x>", eq =>
-          eq.exp(fun_x(Exp.var("x")), fun_x(Exp.builtin_fun("x")))
+        check(
+          bool,
+          "printed as a free variable",
+          true,
+          Printed.equal.exp(
+            builtin,
+            Exp.fn(Pat.var("x'"), Exp.var("x"), None, None),
+          ),
         );
       },
     ),

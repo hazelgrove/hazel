@@ -154,6 +154,45 @@ when you need to filter tests by group or number:
 
 - For more CLI options, refer to the [Alcotest documentation](https://github.com/mirage/alcotest).
 
+### Replaying one late-result history
+
+```sh
+QCHECK_SEED=42 ./run_tests test '^Late results$' 0
+```
+
+Case 0 plays just that number's history. For the full law, omit `0`.
+Each random case of the full law prints its own **history seed** on failure.
+Use that number in the command above to replay the original history. The
+failure also shows the shorter list of steps found by shrinking. For
+example, seed `155998191` replays the Caret probes on the theorem exercise.
+It also runs as a named regression. The quick law only replaces a short
+test by its own text across a queued or finished run.
+
+`LateHistory` draws both the edits and the schedule. `PlayedWorker` intercepts
+the actual requests sent to `postMessage` and plays the evaluator's answers
+through the worker client. `Hear` receives a message, `Apply` runs the actions
+it scheduled, and `Again` repeats a delivery. Indices start at the newest
+entry and wrap. The deadline fires if the live worker never answers.
+`Drain` fires any outstanding check and delivers the remaining answers.
+`FreshPage` starts with the same source zippers (including probe targets)
+and empty caches. A scripted failure is checked on both pages before retry.
+Both pages give the evaluator a deterministic deadline of one million
+transitions or 100,000 term nodes built per cell. Copying a large value
+into a probe can take many nodes in one transition.
+
+After each step a cell on Running must have a live request, a queued
+terminal reply, or a deferred check with a timer. We generate both
+an edit that overtakes a run and a probe pin that lets the run finish
+before undo. The coverage count is for histories where undo restores
+a request with no way to finish and the action is not an edit. We
+measure this before Calculate can replace it. Undoing an edit can
+also recover via the typing timer.
+
+Delivery counts are per cell message. A late message arrives after an edit, a
+crossed one after a reply to a newer request. A message can count in both.
+`twice` counts repeated deliveries, `never` counts withheld replies, and
+`after deletion` counts deliveries whose slide or exercise cell is gone.
+
 ### 3. Running in Parallel
 
 The full and quick suites are split between Node.js processes, each running
@@ -330,6 +369,9 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
 - A check that a shared helper makes on the programs of many tests adds up over
   the whole suite. `QuickAndSlow.is_quick_run` lets it wait for the full run, as
   `ProgramEntries.check_in_full_run` does.
+- `QuickAndSlow.share` looks at one case in a few of its ways in the quick run and in
+  all in the full one, and `QuickAndSlow.in_full_run` adds examples there. Use them
+  where one case is a whole matrix.
 - Utility functions for property-based testing are in `QCheck_Util.re`.
 - `Test_TypingOrder.re` compares edits, changed words and out-of-order entry with
   reading the same text whole, from left to right. There are two laws:
@@ -450,5 +492,43 @@ HAZEL_TEST_SOURCE_MAP=--source-map dune build test/haz3ltest.bc.js --profile dev
 - CI status can be viewed on the repository main page.
 - The [junit_alcotest](https://github.com/Khady/ocaml-junit) reports appear in the Fast checks job summary (quick tests) and together in the Full tests job summary.
 - Coverage information is uploaded to [Codecov](https://about.codecov.io/) to provide coverage metrics on pull requests.
-- The line-by-line report is also kept for 30 days as a run artifact, `coverage-quick` (the `Coverage` job: the quick tests, on pushes to `dev` and to branches with an open PR into `dev`, and when a PR into `dev` is opened, reopened or retargeted to it, unless its head commit has a `Coverage` run already) or `coverage-full` (Full tests: merge queue and `dev` only), except on fork PRs and pre-land runs. It is one Coveralls JSON file, `<artifact>.json`: `git.head.id` is the commit measured (a PR's head commit on a branch push, but the queue's merge commit in the merge queue), and each of `source_files` has a repo path `name` and a `coverage` entry per line (`null`: nothing instrumented; `0`: some code on the line never ran), though the lexer and parser are listed as their generated `Lexer.ml` and `Parser.ml`, whose lines don't match `Lexer.mll` and `Parser.mly`, and the build-generated `src/web/util/CoverageHook.re` isn't in the repo.
+- The line-by-line report is also kept for 30 days as a run artifact, `coverage-quick` (the `Coverage` job: the quick tests, on pushes to `dev` and to branches with an open PR into `dev`, and when a PR into `dev` is opened or reopened, unless its head commit has a `Coverage` run already) or `coverage-full` (Full tests: merge queue and `dev` only), except on fork PRs and pre-land runs. It is one Coveralls JSON file, `<artifact>.json`: `git.head.id` is the commit measured (a PR's head commit on a branch push, but the queue's merge commit in the merge queue), and each of `source_files` has a repo path `name` and a `coverage` entry per line (`null`: nothing instrumented; `0`: some code on the line never ran), though the lexer and parser are listed as their generated `Lexer.ml` and `Parser.ml`, whose lines don't match `Lexer.mll` and `Parser.mly`, and the build-generated `src/web/util/CoverageHook.re` isn't in the repo.
   Fetch it with `gh run download <run-id> -n coverage-quick`, finding the run with `gh run list --commit <full-sha>` (workflow `CI`, or `PR coverage` for a PR opened after its last push). If that lists several runs, only one that ran the job, with its quick (or full) tests passing, has the artifact; a run that reused an earlier pass skipped the job. For a commit on `dev`, look for `coverage-quick` in the push's run and `coverage-full` in the merge queue's first.
+
+### Module diagnostic contracts
+
+The module tests cover inspector/sidebar binding links, source diagnostic
+counts, CLI messages and original-source spans, and incremental annotation edits.
+The CLI tests run under `dune runtest`; to run just those tests:
+
+```sh
+dune build src/CLI/cli.bc.js
+python3 -m unittest discover -s test/cli -v
+```
+
+The alpha-renaming generator includes manifest signatures with internal member
+references and nested signatures. Member labels stay fixed during renaming.
+Run `./run_tests test 'Statics.AlphaRenaming'` without `-q` to include the property.
+
+### Type members at runtime
+
+Manifest type members survive elaboration and evaluation as inert module
+items. Their definitions are normalized in the lexical context at elaboration;
+sealing retains the signature's manifest types and hides unexported types (unless
+its hole permits extras). Runtime equality still compares only value members.
+
+`Evaluator.Modules` includes the stepper regression from PR #2493 comment
+7533270296, checks that every intermediate term is free of static errors, and
+checks its final result is `3`. A 500-case property checks the entire manifest
+interface after elaboration and every step, plus evaluator/stepper agreement.
+Additional checks cover visible type members, polymorphic instantiation,
+module-path definitions, sealing, and unchanged value equality.
+
+The synthesis law in `Statics.Properties` checks the elaboration of each
+expression on its own, in its recorded context, without an expected type.
+It includes modules and signatures. With the numeric mode switched off,
+the elaborated operators and literals keep their kinds. The law compares
+normalized types up to aliases and recursive unfolding. It counts programs
+in which an open tuple hole closed or an implicit type function supplied
+binders. See
+`Test_Statics_Properties.differing_subs` for those comparisons.

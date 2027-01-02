@@ -21,8 +21,9 @@ test id@<String>("hi") == "hi" end;
 # 3. Instantiation gives an ordinary value; id(1) without it is an error #
 let id_int : Int -> Int = id@<Int> in
 
-# 4. Without a poly annotation, annotate parameters with the type variable #
-let id2 = typfun a -> fun x : a -> x in # id2 : poly a -> a -> a #
+# 4. Write the type parameter where the call supplies its type. #
+# This means let id2 = typfun a -> fun x : a -> x #
+let id2@<a>(x : a) = x in # id2 : poly a -> a -> a #
 test id2@<Bool>(true) end;
 
 # 5. Inside typfun a, a is abstract: x : a supports no Int or String #

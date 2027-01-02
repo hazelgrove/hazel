@@ -33,7 +33,7 @@ let (&&&) = (first, second) =>
 
 /* Read a term's type from what it carries. A function names its
    parameter's type, a list that of its elements, a constructor its
-   own. A module is a tuple with labels. At elaboration only, use the
+   own. A module lists its members in order. At elaboration only, use the
    marks and inferred names to check the casts. */
 type said = {
   typ: option(Typ.t),
@@ -73,6 +73,102 @@ let with_inferred_labels = (info, e: Exp.t, from: Typ.t) =>
   | _ => from
   };
 
+/* A cast can seal a module, leaving out members at any depth. Read
+   the members it demands, independently of what statics chose to hide.
+   A hole in a written module can supply only its own kind of member. */
+let cast_fits = (e: Exp.t, from, to_) => {
+  let ctx = Final.variables(from, to_);
+  let holes =
+    switch (e.term) {
+    | Asc(v, _) =>
+      switch (Exp.strip_wrappers(v).term) {
+      | Module(items) => Mod.holes(items)
+      | _ => Sig.no_holes
+      }
+    | _ => Sig.no_holes
+    };
+  /* A seal checks a module at the signature it unfolds to. The
+     declaration can be a recursive entry even when the implementation
+     is a finite literal. Check the same members and kinds there. At a
+     repeated pair, only the same instantiations close the proof. */
+  let rec fits = (seen, holes, from, to_) =>
+    Typ.is_consistent(ctx, from, to_)
+    || (
+      switch (Typ.head_sig(ctx, from), Typ.head_sig(ctx, to_)) {
+      | (Some(s), Some(t)) =>
+        let key = ty => Typ.callee(Typ.folded_head(ctx, ty));
+        let left = key(from);
+        let right = key(to_);
+        switch (
+          List.find(seen, ~f=((a, b, _, _)) =>
+            Typ.fast_equal(a, left) && Typ.fast_equal(b, right)
+          )
+        ) {
+        | Some((_, _, a, b)) =>
+          Typ.fast_equal(a, from) && Typ.fast_equal(b, to_)
+        | None =>
+          let seen = [(left, right, from, to_), ...seen];
+          let have = Typ.sig_members(~ctx, s);
+          let holes = Sig.holes(~init=holes, Sig.items(s));
+          let rec definition = (members, path) =>
+            switch (path) {
+            | [] => None
+            | [x] => Sig.find_type_def(members, x)
+            | [x, ...rest] =>
+              Option.bind(Sig.find_value(members, x), ~f=t =>
+                Option.bind(Typ.head_sig(ctx, t), ~f=inner =>
+                  definition(Typ.sig_members(~ctx, inner), rest)
+                )
+              )
+            };
+          let instance = Types.instance(definition(have));
+          List.for_all(Typ.sig_members(~ctx, t), ~f=(m: Sig.member) =>
+            switch (m) {
+            | Val(x, ty) =>
+              Option.value_map(
+                Sig.find_value(have, x), ~default=holes.values, ~f=own =>
+                fits(seen, Sig.no_holes, own, instance(ty))
+              )
+            | TypeAbstract(x, params) =>
+              switch (Sig.lookup(have, TypeRoot(x))) {
+              | Abstract(_, _, actual) =>
+                List.length(actual) == List.length(params)
+              | Manifest(actual) =>
+                TypKind.consistent(
+                  Sig.hidden_kind(params),
+                  Kinding.kind_of_typ(ctx, actual),
+                )
+              | Missing => holes.types
+              }
+            | TypeManifest(x, ty) =>
+              switch (Sig.lookup(have, TypeRoot(x))) {
+              | Manifest(own) => Typ.is_consistent(ctx, own, instance(ty))
+              | Abstract(_, _, params) =>
+                /* When a named module witnesses its own equation,
+                   elaboration erases the selected type in the cast.
+                   A concrete representation is never that witness. */
+                let erased =
+                  Typ.type_function(params, Typ.temp(Unknown(Internal)));
+                Typ.somewhere(
+                  ty =>
+                    switch (ty.term) {
+                    | Unknown(Erased(_)) => true
+                    | _ => false
+                    },
+                  ty,
+                )
+                && Typ.equal_up_to_aliases(ctx, ty, erased);
+              | Missing => holes.types
+              }
+            }
+          );
+        };
+      | _ => false
+      }
+    );
+  fits([], holes, from, to_);
+};
+
 let read = (~source=?, ~complete=false, e: Exp.t): said => {
   let unmarked =
     Option.filter(source, ~f=info =>
@@ -96,15 +192,10 @@ let read = (~source=?, ~complete=false, e: Exp.t): said => {
         )
       )
     | Cast(from, to_) =>
-      /* Only recovery from an error can introduce an inconsistent
-         cast. Consistency already allows an unknown label. */
+      /* Only recovery from an error may demand a type the operand
+         cannot supply, even after sealing. */
       if (Option.exists(unmarked, ~f=info =>
-            !
-              Typ.is_consistent(
-                Final.variables(from, to_),
-                with_inferred_labels(info, e, from),
-                to_,
-              )
+            !cast_fits(e, with_inferred_labels(info, e, from), to_)
           )) {
         note(() =>
           Printf.sprintf(
@@ -118,7 +209,11 @@ let read = (~source=?, ~complete=false, e: Exp.t): said => {
     };
   let typ =
     Types.type_of(
-      ~stage=Option.is_none(source) ? Residual(complete) : Elaboration,
+      ~stage=
+        switch (source) {
+        | Some(info) => Elaboration(info)
+        | None => Residual(complete)
+        },
       ~at,
       Lazy.force(Types.builtins),
       e,
@@ -135,7 +230,10 @@ let has_type = (~source=?, ~complete=false, e: Exp.t, typ: Typ.t): verdict =>
   | { misfit: Some(why), _ } => fails(e, why)
   | { typ: None, _ } => fails(e, "it does not say its type")
   | { typ: Some(t), _ } =>
-    Types.at_least(t, typ)
+    Types.at_least(t, Typ.erase_hidden(Ctx.empty, typ))
+    || Option.is_none(source)
+    && Typ.hides_members(Ctx.empty, typ)
+    && Types.at_least(t, Types.published(typ))
       ? Holds
       : fails(
           e,
@@ -160,16 +258,38 @@ let has_no_static_error = (e: Exp.t): verdict => {
       e,
       Statics.Map.empty,
     );
-  has_static_error(info_map) ? fails(e, "it has a static error") : Holds;
+  has_static_error(info_map)
+    ? fails(
+        e,
+        "it has a static error\n"
+        ++ String.concat(~sep="\n", Haz3lcore.ErrorPrint.all(info_map)),
+      )
+    : Holds;
 };
 
 /* What makes a term incomplete: a hole, and a type that is `?` as written or as
    statics leaves it, which is that of a parameter that nothing says, or of an
-   empty list. For the type of a builtin see [unknown_builtins]. */
+   empty list. A missing livelit model is a hole. For the type of a
+   builtin see [unknown_builtins]. */
 type gaps = {
   hole: bool,
   typ: bool,
 };
+/* An abstract selection erased by elaboration has a known type.
+   Unknown arguments of that selection still count. */
+let has_gap =
+  Typ.somewhere(t =>
+    switch (Typ.term_of(t)) {
+    | Unknown(Erased(path)) => Typ.has_unknown(path)
+    | Unknown(_) => true
+    | Sig(s) =>
+      List.exists(Sig.items(s), ~f=item =>
+        Sig.is_hole(item) || Sig.has_unknown_type(item)
+      )
+    | _ => false
+    }
+  );
+
 let gaps = (e: Exp.t): gaps => {
   let hole = ref(false);
   let typ = ref(false);
@@ -182,7 +302,7 @@ let gaps = (e: Exp.t): gaps => {
     | Undefined => hole := true
     | DrvQuote(drv, _) when Drv.Any.contains_hole(drv) => hole := true
     | Constructor(_, Some(Some(t)))
-    | Fun(_, _, Some(t), _) when Typ.has_unknown(t) => typ := true
+    | Fun(_, _, Some(t), _) when has_gap(t) => typ := true
     /* No other form is a hole, or has a type that the walk does not visit. */
     | _ => ()
     };
@@ -213,7 +333,7 @@ let gaps = (e: Exp.t): gaps => {
   };
   let f_typ = (continue, t) => {
     /* A list as the user wrote it has a type that statics is to settle. */
-    if (Typ.has_unknown(t) && !Typ.is_syn_switch(t)) {
+    if (has_gap(t) && !Typ.is_syn_switch(t)) {
       typ := true;
     };
     continue(t);
@@ -288,7 +408,13 @@ let rec probes = (state, e: Exp.t) =>
 /* Measure the result as in EvalResult, with the ordinary display settings. */
 let result_editor = e => {
   let settings = Web.Settings.Model.init.core;
-  let editor = Web.CodeSelectable.Model.mk_from_exp(~settings, ~root=Exp, e);
+  let editor =
+    Web.CodeSelectable.Model.mk_from_exp(
+      ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
+      ~settings,
+      ~root=Exp,
+      e,
+    );
   Web.CodeSelectable.Update.calculate(
     ~settings,
     ~is_dynamic_term=true,
@@ -418,12 +544,12 @@ let property = (~after_step_from=?, name, verdict) =>
     });
   };
 
-/* The five reasons for indeterminacy. */
+/* The reasons for indeterminacy. */
 let reason =
   fun
   | Final.Hole => "A hole needs filling, as in ? + 1."
   | Failed_cast => "A value fails a type demand, as in (true : ?) + 1."
-  | Marked => "Statics marks the operation, as in let a = (a=3) in a.a."
+  | Marked => "Statics marks the operation, as in let (a=a) = (a=3) in a.a."
   | Unbound => "A name has no binding, as in nope + 1."
   | Undefined_operation => "The operation has no value on its arguments, as in 1 / 0.";
 
@@ -466,7 +592,7 @@ let progress = status =>
     },
   );
 
-/* In a complete program only an undefined operation such as 1 / 0 can block a result. */
+/* A complete program can still demand an undefined operation. */
 let progress_for_complete_programs = (e, status) =>
   property(
     "progress for complete programs",
@@ -572,7 +698,9 @@ let evaluate = (~prev, info, exp, elab) => {
 
 /* Check elaboration, the evaluator and its discarded results, then the stepper. */
 let run = (~prev, ~order=?, ~max_steps, info, exp, elab) => {
-  let typ = Test_Evaluator_Prelude.elaborated_type(info, exp);
+  let typ =
+    Test_Evaluator_Prelude.elaborated_type(info, exp)
+    |> Types.at_evaluation(info, Ctx.empty);
   let complete = is_complete(info, exp, elab);
   switch (elaboration_keeps_type(info, elab, typ)) {
   | Fails(problem) => (breaks(problem), IncrEval.empty)
@@ -651,10 +779,10 @@ let applied = (elab: Exp.t): applied => {
   };
 };
 
-/* An original and a change to try with its evaluation cache. */
+/* Each edit starts with the same program and its evaluation cache. */
 type case = {
   exp: Exp.t,
-  edit: ProgramEdits.edit,
+  edits: list(ProgramEdits.edit),
   order: option(int),
   may_diverge: bool,
 };
@@ -688,7 +816,7 @@ let gen = (~original, st): case => {
   let order =
     Programs.percent(25, st)
       ? Some(QCheck.Gen.int_bound(1_000_000, st)) : None;
-  let edit =
+  let edit = _ =>
     Programs.percent(75, st)
       ? ProgramEdits.Misplace(QCheck.Gen.int_range(0, 5999, st))
       : ProgramEdits.gen(st);
@@ -703,7 +831,7 @@ let gen = (~original, st): case => {
           : Programs.gen(~one_result=!wide, options, st);
   {
     exp: Programs.parse(src),
-    edit,
+    edits: List.init(original && !quick ? 20 : 1, ~f=edit),
     order,
     may_diverge: labeled,
   };
@@ -763,13 +891,14 @@ let coverage = (~original) => {
   let aim = QuickAndSlow.aim;
   let compared = aim(~minimum=20, "compared");
   let complete = aim(~minimum=original ? 20 : 0, "complete programs");
-  let complete_edits = aim(~minimum=original ? 5 : 0, "complete edits");
+  let complete_edits = aim(~minimum=original ? 50 : 0, "complete edits");
   let (program_counts, record_program) = trace_counts("program");
   let (edit_counts, record_edit) = trace_counts("edit");
   let left_out = aim(~minimum=2, "with a quantifier left out");
   let at_two_types = aim("with a type function at two types");
   let at_labels = aim("with one at a type with labels");
   let no_rules = aim("with a case without rules");
+  let modules = aim("with a module");
   let theorem = aim("with a theorem");
   let tested = aim(~minimum=1, "with a test");
   let with_error = aim("with an error");
@@ -787,6 +916,7 @@ let coverage = (~original) => {
       at_two_types,
       at_labels,
       no_rules,
+      modules,
       theorem,
       tested,
       with_error,
@@ -816,6 +946,7 @@ let coverage = (~original) => {
           (at_two_types, applied.at_two_types),
           (at_labels, applied.at_labels),
           (no_rules, Programs.has_empty_case(exp)),
+          (modules, Programs.has_module(exp)),
           (theorem, Programs.has_theorem(exp)),
           (tested, Programs.has_test(exp)),
         ],
@@ -829,7 +960,7 @@ let coverage = (~original) => {
     | Breaks(why) => Alcotest.fail(why)
     | Safe(trace) =>
       record_edit(~compared=edited, trace);
-      if (trace.complete) {
+      if (trace.complete && trace.evaluated) {
         reach(complete_edits);
       };
       if (has_error) {
@@ -850,6 +981,9 @@ let law = (~original) => {
   QuickAndSlow.law(
     ~quick=1,
     ~count=80,
+    /* The original stream checks twenty edits per program. Give each
+       draw a part so shards can divide the work without sharing a cache. */
+    ~parts=original ? 80 : 16,
     ~aims,
     original
       ? "Progress and preservation for complete programs"
@@ -876,12 +1010,14 @@ let law = (~original) => {
           ),
       gen(~original),
     ),
-    ({ exp, edit, order, may_diverge }) => {
+    ({ exp, edits, order, may_diverge }) => {
       let (info, elab) = StandaloneProgram.statics_and_elab(exp);
       let (judged, prev) =
         run(~prev=IncrEval.empty, ~order?, ~max_steps, info, exp, elab);
       program(~may_diverge, info, exp, elab, judged);
-      edited(judge_edit(~prev, ~order, ~max_steps, exp, edit));
+      List.iter(edits, ~f=edit =>
+        edited(judge_edit(~prev, ~order, ~max_steps, exp, edit))
+      );
       true;
     },
   );
@@ -919,16 +1055,27 @@ let recursive_let = () => {
   count("complete programs", 1);
 };
 
-let check_example = (info, exp, elab) =>
-  switch (
-    fst(run(~prev=IncrEval.empty, ~max_steps=step_limit, info, exp, elab))
-  ) {
+/* With fewer [max_steps] than [step_limit] only the first steps are asked about. */
+let check_example = (~max_steps=step_limit, info, exp, elab) =>
+  switch (fst(run(~prev=IncrEval.empty, ~max_steps, info, exp, elab))) {
   | Safe({ evaluated: false, _ }) =>
     Alcotest.fail("the example exceeded the evaluation limit")
   | Safe({ endpoint: Finished, complete, _ }) => complete
+  | Safe({ endpoint: Step_limit, complete, _ }) when max_steps < step_limit => complete
   | Safe(_) => Alcotest.fail("the example exceeded a stepper limit")
   | Breaks(why) => Alcotest.fail(why)
   };
+
+let check_client = (~max_steps=?, src) => {
+  let exp = Programs.parse(src);
+  let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+  check_example(~max_steps?, info, exp, elab)
+  || QCheck.Test.fail_report(
+       src
+       ++ "\nexpected a complete client\n"
+       ++ String.concat(~sep="\n", Haz3lcore.ErrorPrint.all(info)),
+     );
+};
 
 /* Programs normally picks exhaustive cases and safe divisors and
    exponents. Call the same function just below, at and above a
@@ -980,14 +1127,14 @@ let near_a_literal = {
   );
 };
 
-let holds_of = (~speed=`Slow, ~require_complete=false, src) =>
+let holds_of = (~speed=`Slow, ~max_steps=?, ~require_complete=false, src) =>
   Alcotest.test_case(
     src,
     speed,
     () => {
       let exp = Test_Evaluator_Prelude.parse_exp(src);
       let (info, elab) = StandaloneProgram.statics_and_elab(exp);
-      let complete = check_example(info, exp, elab);
+      let complete = check_example(~max_steps?, info, exp, elab);
       if (require_complete && !complete) {
         Alcotest.fail("expected a complete program");
       };
@@ -1169,6 +1316,36 @@ let operations = () => {
     );
   let wrap = (c, v) => Exp.temp(Ap(Forward, tag(c), v));
   let eq = (x, y) => Exp.temp(BinOp(Poly(Equals), x, y));
+  let values = (x, y) =>
+    Exp.fresh(
+      Module([Mod.fresh(ModVal(x, n(1))), Mod.fresh(ModVal(y, n(2)))]),
+    );
+  expect_stop(
+    "module members compare by name",
+    false,
+    eq(values("x", "y"), values("y", "x")),
+  );
+  let evidence = ty =>
+    Exp.fresh(
+      Module([
+        Mod.fresh(
+          ModType(
+            TPat.fresh(Var(TyVar.of_written("T"))),
+            Typ.temp(Atom(ty)),
+          ),
+        ),
+      ]),
+    );
+  expect_stop(
+    "matching manifest types",
+    false,
+    eq(evidence(Int), evidence(Int)),
+  );
+  expect_stop(
+    "incompatible manifest types",
+    true,
+    eq(evidence(Int), evidence(Bool)),
+  );
   let left = wrap("A", n(0));
   let right = wrap("A", Exp.temp(Atom(Bool(true))));
   let pair = (k, v) => Exp.temp(Tuple([Unlabeled(n(k)), Unlabeled(v)]));
@@ -1258,6 +1435,186 @@ let check_cast = (~steps, e) => {
   );
 };
 
+/* Judge possible stops before the stepper has taken the available steps.
+   A seal checks names and manifest definitions, and can forget a member.
+   A hole for a type cannot supply a missing value, or conversely. */
+let module_casts = () => {
+  let one = Exp.fresh(Atom(Int(Bigint.one)));
+  let int = Typ.temp(Atom(Int));
+  let bool = Typ.temp(Atom(Bool));
+  let signature = items =>
+    Typ.temp(Sig(Closed(ClosedSig.of_items(items))));
+  let x = Sig.val_item("x", int);
+  let t = ty => Sig.type_item(~id=Id.mk(), "T", ty);
+  let member = Mod.fresh(ModVal("x", one));
+  let value =
+    Exp.fresh(
+      Module([
+        member,
+        Mod.fresh(ModType(TPat.fresh(Var(TyVar.of_written("T"))), int)),
+      ]),
+    );
+  let cast = (v, items) => Exp.fresh(Asc(v, signature(items)));
+  check_cast(~steps=true, cast(value, [x]));
+  check_cast(~steps=true, cast(value, [t(int), x]));
+  check_cast(~steps=false, cast(value, [t(bool), x]));
+  check_cast(~steps=false, cast(value, [x, Sig.val_item("y", int)]));
+  let own = signature([x]);
+  let both = signature([x, t(int)]);
+  let fits = (msg, v, from, to_, expected) =>
+    Alcotest.(check(bool))(
+      msg,
+      expected,
+      cast_fits(Exp.fresh(Asc(v, to_)), from, to_),
+    );
+  fits("leaving out a type", value, both, own, true);
+  fits("an absent type", value, own, both, false);
+  let sealed = {
+    let ctx = Ctx.empty;
+    let written = Test_Statics_Prelude.parse_typ("{type T; let x : T}");
+    TypeDecl.close(ctx, Typ.resolve_vars(ctx, written));
+  };
+  fits("hiding a definition", value, both, sealed, true);
+  fits("a missing abstract member", value, own, sealed, false);
+  fits("a seal does not disclose its type", value, sealed, both, false);
+  fits(
+    "a plain unknown is no sharing witness",
+    value,
+    sealed,
+    signature([t(Typ.temp(Unknown(Internal))), x]),
+    false,
+  );
+  let recursive =
+    Test_Statics_Prelude.parse_typ(
+      "rec R -> { type T; let x:T; let back:[R] }",
+    )
+    |> Typ.resolve_vars(Ctx.empty)
+    |> TypeDecl.close(Ctx.empty);
+  let back = Sig.val_item("back", Typ.temp(List(recursive)));
+  fits(
+    "a finite module at a recursive signature",
+    value,
+    signature([x, t(int), back]),
+    recursive,
+    true,
+  );
+  fits(
+    "a wrong representation at a recursive signature",
+    value,
+    signature([x, t(bool), back]),
+    recursive,
+    false,
+  );
+  fits(
+    "a value at the wrong representation",
+    value,
+    signature([x, t(bool)]),
+    sealed,
+    false,
+  );
+  check_cast(~steps=true, Exp.fresh(Asc(value, sealed)));
+  check_cast(
+    ~steps=false,
+    Exp.fresh(Asc(Exp.fresh(Module([member])), sealed)),
+  );
+  fits(
+    "a different value type",
+    value,
+    both,
+    signature([Sig.val_item("x", bool)]),
+    false,
+  );
+  let type_hole = Mod.fresh(ModType(TPat.fresh(EmptyHole), int));
+  let module_hole = Exp.fresh(Module([type_hole]));
+  fits(
+    "a type name can be T",
+    module_hole,
+    signature([]),
+    signature([t(int)]),
+    true,
+  );
+  fits("a type name cannot be x", module_hole, signature([]), own, false);
+  let pending = Mod.fresh(ModLet(Pat.fresh(Var("x")), one));
+  let project = items =>
+    Exp.fresh(Dot(Exp.fresh(Module(items)), Label.temp(Label("x"))));
+  let stuck = Mod.fresh(ModLet(Pat.fresh(EmptyHole), one));
+  expect_stop(
+    "a pending shadow hides x",
+    true,
+    project([member, stuck, pending]),
+  );
+  expect_stop("a prior binding can step", false, project([member, stuck]));
+  expect_stop(
+    "a member can still bind",
+    false,
+    Exp.fresh(Module([pending])),
+  );
+  /* A module containing a hole or guarded by a signature can still lift
+     into a labeled singleton tuple (a=?). */
+  let prod_a_hole =
+    Typ.temp(
+      Prod([
+        Labeled(
+          IdTagged.IdTag.temp(),
+          Label.temp(Label("a")),
+          Typ.temp(Unknown(Hole(EmptyHole))),
+        ),
+      ]),
+    );
+  let mod_with_hole = Exp.fresh(Module([Mod.fresh(EmptyHole)]));
+  check_cast(~steps=true, Exp.fresh(Asc(mod_with_hole, prod_a_hole)));
+  let guarded_mod =
+    Exp.fresh(
+      Asc(
+        Exp.fresh(Module([member, Mod.fresh(EmptyHole)])),
+        Typ.any_module,
+      ),
+    );
+  check_cast(~steps=true, Exp.fresh(Asc(guarded_mod, prod_a_hole)));
+};
+
+/* Hiding T forgets its definition, but a client still knows how many
+   arguments T takes. Exercise the cast directly, before a guard through
+   unknown could reject the demand for a different reason. */
+let module_arities = () => {
+  let typ = Test_Statics_Prelude.parse_typ;
+  let families =
+    List.map(
+      [
+        ("Int", "{type T}"),
+        ("abs a -> a", "{type T(a)}"),
+        ("abs (a,b) -> (a,b)", "{type T(a,b)}"),
+      ],
+      ~f=((def, decl)) =>
+      (typ(def), TypeDecl.close(Ctx.empty, typ(decl)))
+    );
+  let check = (~steps, def, target) => {
+    let t =
+      Mod.fresh(ModType(TPat.fresh(Var(TyVar.of_written("T"))), def));
+    check_cast(~steps, Exp.fresh(Asc(Exp.fresh(Module([t])), target)));
+  };
+  List.iteri(families, ~f=(i, (def, hidden)) =>
+    List.iteri(
+      families,
+      ~f=(j, (want, target)) => {
+        let steps = i == j;
+        check(~steps, def, target);
+        let erased = Typ.temp(Unknown(Erased(hidden)));
+        check(~steps, erased, target);
+        let manifest =
+          Typ.temp(
+            Sig(
+              Closed(
+                ClosedSig.of_items([Sig.type_item(~id=Id.mk(), "T", want)]),
+              ),
+            ),
+          );
+        check(~steps, erased, manifest);
+      },
+    )
+  );
+};
+
 let recursive_labels = () => {
   let typ = Test_Statics_Prelude.parse_typ;
   let family = typ("rec R -> abs a -> (x=a)");
@@ -1265,9 +1622,8 @@ let recursive_labels = () => {
     n == 0 ? typ("Int") : Typ.temp(TypParamAp(family, nested(n - 1)));
   let cast = ty => Exp.fresh(Asc(Exp.fresh(Atom(Int(Bigint.one))), ty));
   check_cast(~steps=true, cast(nested(3)));
-  /* The outer field can wrap a chain of 16 further unfoldings. */
-  check_cast(~steps=true, cast(nested(17)));
-  check_cast(~steps=false, cast(nested(18)));
+  /* It does not come back to itself, so its labels end, however many. */
+  check_cast(~steps=true, cast(nested(18)));
   check_cast(~steps=false, cast(typ("rec R -> (x=R)")));
   let growing = typ("rec R -> abs a -> (x=R([a]))");
   check_cast(
@@ -1287,10 +1643,10 @@ let nested_casts = () => {
   check_cast(~steps=false, twice(one, "Bool", "Int"));
   check_cast(~steps=true, twice(one, "(Int, ?)", "(?, Bool)"));
   check_cast(~steps=true, twice(one, "[Int]", "[?]"));
-  check_cast(~steps=false, twice(hole, "[Int]", "[?]"));
+  check_cast(~steps=true, twice(hole, "[Int]", "[?]"));
   check_cast(~steps=true, twice(hole, "[?]", "[Int]"));
   check_cast(~steps=true, twice(hole, "[Int] -> Int", "[?] -> Int"));
-  check_cast(~steps=false, twice(hole, "[?] -> Int", "[Int] -> Int"));
+  check_cast(~steps=true, twice(hole, "[?] -> Int", "[Int] -> Int"));
   check_cast(~steps=false, twice(hole, "(a=Int)", "(?=Int)"));
   check_cast(~steps=true, cast(twice(one, "Bool", "Int"), "Bool"));
   check_cast(~steps=false, cast(twice(hole, "Bool", "Int"), "Bool"));
@@ -1314,14 +1670,40 @@ let observations = () => {
         Labeled(IdTagged.IdTag.temp(), Label.temp(EmptyHole), one),
       ]),
     );
-  let omit = name =>
+  let ask = (builtin, receiver, name) =>
     Exp.temp(
       Ap(
         Forward,
-        Exp.temp(BuiltinFun("omit_labels")),
-        pair(row, Exp.temp(LabelLit(name))),
+        Exp.temp(BuiltinFun(builtin)),
+        pair(receiver, Exp.temp(LabelLit(name))),
       ),
     );
+  List.iter(
+    ["project_labels", "select_labels", "omit_labels"],
+    ~f=builtin => {
+      expect_stop("a tuple supplies a", false, ask(builtin, ab, "a"));
+      expect_stop(
+        "a module cannot supply tuple entries",
+        true,
+        ask(builtin, Exp.temp(Module([])), "a"),
+      );
+      expect_stop(
+        "a label is not a tuple",
+        true,
+        ask(builtin, Exp.temp(LabelLit("b")), "a"),
+      );
+    },
+  );
+  let distinct =
+    Test_Evaluator_Prelude.parse_and_evaluate(
+      {|[(label="a", value=1), (label="b", value=1)]|},
+    );
+  expect_stop(
+    "equal values with distinct labels still form a tuple",
+    false,
+    Exp.temp(Ap(Forward, Exp.temp(BuiltinFun("from_lvs")), distinct)),
+  );
+  let omit = ask("omit_labels", row, _);
   expect_stop("the hole could supply b", true, omit("b"));
   expect_stop("the hole cannot supply another a", false, omit("a"));
   let plain =
@@ -1354,11 +1736,7 @@ let observations = () => {
   let fits = Exp.fresh(Let(lit, one, zero));
   let mark = (site, value) => {
     let (m, _) = StandaloneProgram.statics_and_elab(site);
-    Statics.set_marks_exp(
-      m,
-      site,
-      [InexhaustiveMatch(Types.unknown, [], Exp(value))],
-    );
+    Statics.set_marks_exp(m, site, [InexhaustiveMatch([], Exp(value))]);
   };
   let check = (msg, expected, shown, e) =>
     Alcotest.(check(bool))(
@@ -1506,6 +1884,20 @@ let cast_mark = (~expected, ~actual, src) => {
   };
 };
 
+/* Rechecking after each step is the costly part. Keep the basic
+   sharing, substitution and scope-exit cases quick and try the full
+   combinations of owners and calls in the slow run. */
+let calls_of = (~speed=`Slow, ~before="", body) =>
+  holds_of(
+    ~speed,
+    ~require_complete=true,
+    before
+    ++ {|type C = { type T; let v : T; let read : T -> Int } in
+let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in
+|}
+    ++ body,
+  );
+
 let tests = (
   "TypeSafety",
   [
@@ -1530,6 +1922,14 @@ let tests = (
       ~speed=`Quick,
       ~require_complete=true,
       "let f : Int -> () = fun n -> test if n / 0 == 0 then n == 0 else n == 1 end in f(1)",
+    ),
+    Alcotest.test_case(
+      "a failed cast marks the empty list with its stored type", `Quick, () =>
+      cast_mark(
+        ~expected="[Bool]",
+        ~actual="[Int]",
+        "let xs : [?] = ([] : [Int]) in xs : [Bool]",
+      )
     ),
     Alcotest.test_case(
       "a failed label cast marks the displayed tuple",
@@ -1592,13 +1992,14 @@ let tests = (
     holds_of(~speed=`Quick, "let t : ? = (1,a=2) in (t : (a=Int,Int))"),
     holds_of(~speed=`Quick, "let t : ? = (b=1,2) in (t : (Int,Int))"),
     holds_of(~speed=`Quick, "let (a=x,b=y):(a=Int)=(1,2) in x"),
-    /* In an ordinary let the matching label binds the field. Unlike a
-       module member, the dot itself is marked. */
+    /* The pattern names the field explicitly. A bare variable of
+       the same name would bind the whole tuple. */
     Alcotest.test_case(
-      "the mark on a projection after a punning let",
+      "the mark on a projection after a field pattern",
       `Quick,
       () => {
-        let exp = Test_Evaluator_Prelude.parse_exp("let a = (a=3) in a.a");
+        let exp =
+          Test_Evaluator_Prelude.parse_exp("let (a=a) = (a=3) in a.a");
         let (info, elab) = StandaloneProgram.statics_and_elab(exp);
         let body =
           switch (exp.term) {
@@ -1630,6 +2031,285 @@ let tests = (
           Poly.equal(classify(info, result), Final.Indeterminate(Marked)),
         );
       },
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "module A = { type T = (b=Int); let x : T = (b=1) } in module B=A in let y : B.T..b = B.x.b in y",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "module A : { module I : { let x : Int } } = { module I = { let h = 1; let x = 2 }; let y = 3 } in A",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "type S = { type T; let x : T } in let make : poly k -> S -> S = typfun k -> fun s -> { type T = Int; let x = 1 } in module A : { module B : S } = { module B = { type T = Int; let x = 1 } } in module N = make@<Int>(make@<Int>(A.B)) in [N.x]",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      "module M : { let x : Int; let y : Int } = { let x = 1; ? } in (M.x, M.y)",
+    ),
+    holds_of("{ type ? = Int; let x = 1; ? }"),
+    holds_of("({ let x = 1 } : ?) : { type T = Int; let x : Int }"),
+    holds_of("({ let x = 1 } : ?) : { let x : Int; let y : Int }"),
+    holds_of(
+      "let m : { type T = ?; let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "theorem x = module M={} in true in 0",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "theorem x = ({}:{}) == {} in 0",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "type R = { module Self : R; type T = [Self.Self.T] } in fun (x : R..T) -> x",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "type R(a) = { module Self : R([a]); type T = (a, [Self.Self.T]) } in fun (x : R(Int)..T) -> x",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "type S = { module I : {type T}; let x : I.T } in fun (m : S) -> m",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "type R(a)={type T;module Self:R([a]);type V=(a,T,[Self.V]);let x:V} in fun (m:R(Int)) -> let z:m.V=m.x in 1",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "type R(a)={type T;module Self:R([a]);type V=(a,T,[Self.V]);let x:V} in fun (m:R(Int)) -> let z:(Int,m.T,[m.Self.V])=m.x in 1",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "type R={type T;module Self:R;type V(a)=(a,T,[Self.V([a])]);let x:V(Int)} in fun (m:R) -> let z:m.V(Int)=m.x in 1",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "type R={type T;module Self:R;type V(a)=(a,T,[Self.V([a])]);let x:V(Int)} in fun (m:R) -> let z:(Int,m.T,[m.Self.V([Int])])=m.x in 1",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "type R={type T;module Self:R;type V=(T,[Self.V]);type W=(T,[Self.W]);let x:V} in fun (m:R) -> let y:m.W=m.x in 1",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type Outer = { module I : { type T; let rd : T -> Int }; let x : I.T } in module A : Outer = { module I = { type T = Int; let rd(k : T) = k }; let x = 1 } in A.I.rd(A.x)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { module M = A; let k = A.v }) in p.M.rd(p.k)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|let p = (let f : Int -> { type T; let v : T; let rd : T -> Int } = fun _ -> { type T = Int; let v = 1; let rd(x : T) = x } in { let f = f; let k = f(1).v }) in p.f(1).rd(p.k)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type Outer = { module I : { type T; let rd : T -> Int }; let x : I.T } in module A : Outer = { module I = { type T = Int; let rd(k : T) = k }; let x = 1 } in A|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { module M = A; let k = A.v }) in p|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { let k=A.v; module M=A }) in p.M.rd(p.k)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { module M=A; let (k,h)=(A.v,A.v) }) in p.M.rd(p.k)+p.M.rd(p.h)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { module I={ module M=A }; let k=A.v }) in p.I.M.rd(p.k)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|let p = (let f : Int -> { type T; let v : T; let rd : T -> Int } = fun _ -> { type T = Int; let v = 1; let rd(x : T) = x } in { let f = f; let k = f(1).v }) in p|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|let complex@<a>(z:a) = type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in {module M=A;let k=(z,A.v)}) in p in let p=complex@<Int>(3) in let (x,k)=p.k in p.M.rd(k)+x|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type Outer = { module I : { type T; let rd : T -> Int }; type U=I.T; let x : U } in module A : Outer = { module I = { type T = Int; let rd(k : T) = k }; type U=I.T; let x = 1 } in A.I.rd(A.x)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type Outer = { module I : { type T; let rd : T -> Int }; type U=I.T; let x : U } in module A : Outer = { module I = { type T = Int; let rd(k : T) = k }; type U=I.T; let x = 1 } in A|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { module M = A; type U=M.T;let k:U=M.v }) in p|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|let p = (let f : Int -> { type T; let v : T; let rd : T -> Int } = fun _ -> { type T = Int; let v = 1; let rd(x : T) = x } in { let f = f; type U=f(1).T;let k:U=f(1).v }) in p.f(1).rd(p.k)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { let (k, m)=(A.v,A) }) in p.m.rd(p.k)|},
+    ),
+    calls_of(
+      ~speed=`Quick,
+      {|let a = (type N = Int in mk@<N>(1)) in
+a.read(mk@<Int>(1).v)|},
+    ),
+    calls_of(
+      ~speed=`Quick,
+      {|module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+let r = (module B = A in mk@<B.T>(1)) in r.read(mk@<A.T>(1).v)|},
+    ),
+    calls_of(
+      {|let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+{ module B = B; module A = mk@<B.T>(1) }) in r.A.read(mk@<r.B.T>(1).v)|},
+    ),
+    calls_of(
+      {|let r = { type N = Int; module A = mk@<N>(1); module B = mk@<Int>(1) } in r.A.read(r.B.v)|},
+    ),
+    calls_of(
+      {|let f : C -> C = fun x -> x in let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+{ module P=f(B);module A=mk@<f(B).T>(1) }) in r.A.read(mk@<r.P.T>(1).v)|},
+    ),
+    calls_of(
+      {|let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+{ module Inner = { module B = B };module A = mk@<B.T>(1) }) in r.A.read(mk@<r.Inner.B.T>(1).v)|},
+    ),
+    calls_of(
+      {|let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+{ module H = B; module A = mk@<B.T>(1) }) in r.A.read(mk@<r.H.T>(1).v)|},
+    ),
+    calls_of(
+      {|let f : C -> C = fun x -> x in let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+module D = f(f(f(B))) in type V=D.T in { module A=mk@<V>(1);module P=f(f(f(B))) }) in r.A.read(mk@<r.P.T>(1).v)|},
+    ),
+    /* One step leaves the whole maker and its client to be
+       rechecked with the temporary ids of elaborated arguments. */
+    calls_of(
+      ~before="let _ = 0 in ",
+      {|let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+{ module H = B; let y = mk@<B.T>(1).v }) in mk@<r.H.T>(1).read(r.y)|},
+    ),
+    calls_of(
+      {|let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+{ module H = B; type V = mk@<B.T>(1).T }) in mk@<r.H.T>(1).read((mk@<r.H.T>(1).v:r.V))|},
+    ),
+    calls_of(
+      {|let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+{ module H = B; let y = mk@<B.T>(1).v }) in r|},
+    ),
+    calls_of(
+      {|let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+{ module H = B; let y = mk@<B.T>(1).v }) in r.y|},
+    ),
+    /* The maker can be substituted before either call runs.
+       The two names still select at the same hidden type. */
+    calls_of(
+      ~speed=`Quick,
+      {|let r={module A=mk@<Int>(1); module B=mk@<Int>(1)} in r.A.read(r.B.v)|},
+    ),
+    calls_of({|let (a,b)=(mk@<Int>(1),mk@<Int>(1)) in a.read(b.v)|}),
+    calls_of(
+      {|let a=mk@<Int>(1) in let b=mk@<Int>(1) in let c=a in let d=b in c.read(d.v)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type C = { type T; let v : T; let read : T -> Int } in
+module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in module P={module R=A;module S=A} in P.R.read(P.S.v)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type S = { type F(a); let mk : a -> F(a) } in module A : { module I : S } = { module I = { type F(a) = a; let mk(x) = x } } in A.I.mk@<Int>(5)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|module O : { module Inner : { type T(a); let mk : a -> T(a) } } =   { module Inner = { type T(a) = [a]; let mk = fun x -> [x] } } in O.Inner.mk@<Int>(1)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type C = { type T; let v : T } in module A : C = { type T = Int; let v = 1 } in module O : { module Inner : C; let mk : a -> Inner.T -> (a, Inner.T) } =   { module Inner = A; let mk = fun x -> fun t -> (x, t) } in O.mk@<String>("hi")(O.Inner.v)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type C = { type T; let v : T } in module A : C = { type T = Int; let v = 1 } in module O : { module Inner : C; let mk : a -> Inner.T -> (a, Inner.T) } =   { module Inner : C = A; let mk = fun x -> fun t -> (x, t) } in O.mk@<String>("hi")(O.Inner.v)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|module O : { module Inner : { type T; let v : T }; let c : + A(Inner.T) + B } = { module Inner = { type T = Int; let v = 1 }; let c = A(Inner.v) } in O.c|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|module O:{module I:{type T;let v:T};module J:{type U;let mk:a -> (a,I.T)}}={module I={type T=Int;let v=0};module J={type U=Bool;let mk(x)=(x,I.v)}} in O.J.mk@<String>("w")|},
+    ),
+    holds_of(~require_complete=true, "theorem x = use Int in true in 0"),
+    holds_of("theorem x = type x = { ? } in () in []"),
+    /* A constructor keeps its sum after its declaration leaves scope,
+       even when a module or a second sum has the same name. */
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "module M={let y=true} in type S=+M in {let x:S=M}",
+    ),
+    holds_of(
+      ~require_complete=true,
+      "type S=+M(Int) in type U=+M(Bool) in {let x:S=M(1);let y:U=M(true)}",
+    ),
+    /* The constructor keeps its sum but now holds a guarded argument. */
+    holds_of(
+      ~speed=`Quick,
+      "type Box = + B({let x:Int}) in (B({let x=2; ?}) : ?)",
+    ),
+    holds_of("type Box = + B([{let x:Int; ?}]) in (B([{let x=2; ?}]) : ?)"),
+    holds_of(
+      "type Box = + B({let x:Int; ?}) in let b : {let x:Int; ?} -> ? = B in case (b({let x=2; ?}) : Box) | B(p) => (p : {let x:Int}).x end",
+    ),
+    holds_of("({ let x = 1; ? } : ?).x"),
+    holds_of("({ ?; let x = 1 } : ?).x"),
+    holds_of(
+      ~speed=`Quick,
+      "type S=+A(?) + B in [A({type T=Int}), B] == [B, A({type T=Bool})]",
+    ),
+    holds_of(
+      "type S=+A(?) + B in [(A({type T=Int}),3),(B,2)] == [(B,3),(A({type T=Bool}),2)]",
     ),
     holds_of("{ let a = (a=false) }"),
     holds_of("{ let a = case ? | x => (a=x) end }"),
@@ -1698,9 +2378,14 @@ let tests = (
     holds_of(~require_complete=true, "(fun () -> { let a=(a=1) })().a.a"),
     holds_of(
       ~require_complete=true,
-      "let (a=x,b=y) : (a=(a=Int),b=Bool) = (fun () -> { let a=(a=1); let b=false })() in x.a",
+      "let (a=x,b=y) : (a=(a=Int),b=Bool) = (fun () -> (a=(a=1), b=false))() in x.a",
     ),
-    holds_of(~require_complete=true, "let a=(a=1) in a+1"),
+    holds_of(
+      ~require_complete=true,
+      "let m : { let a : (a=Int); let b : Bool } = (fun () -> { let a=(a=1); let b=false })() in m.a.a",
+    ),
+    holds_of(~require_complete=true, "let a=(a=1) in a.a+1"),
+    holds_of(~require_complete=true, "let (a=a)=(a=1) in a+1"),
     holds_of(
       ~speed=`Quick,
       ~require_complete=true,
@@ -1708,11 +2393,11 @@ let tests = (
     ),
     holds_of(
       ~require_complete=true,
-      "module M = { let (a=x) = (a=(x=1)) } in M.x+1",
+      "module M = { let (a=x) = (a=(x=1)) } in M.x.x+1",
     ),
     holds_of(
       ~require_complete=true,
-      "module M = { type T = Int; let (x=x,z) = (x=(x=(2:T)),true) } in M.x+1",
+      "module M = { type T = Int; let (x=x,z) = (x=(x=(2:T)),true) } in M.x.x+1",
     ),
     holds_of(~speed=`Quick, "test true end : (a=())"),
     holds_of(
@@ -1723,8 +2408,40 @@ let tests = (
     holds_of(
       "module M : { let f : ? } = { let f = fun x:Int -> x } in M.f(true)",
     ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type S = { type T; let v : T } in module A : S = { type T = Int; let v = 1 } in module B : S = { type T = Bool; let v = true } in let _ = if true then A else B in 0|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type S = { type T; let v : T } in module A : S = { type T = Int; let v = 1 } in module B : S = { type T = Bool; let v = true } in let _ = [A, B] in 0|},
+    ),
     holds_of(~speed=`Quick, "let t : (?,?) = (1,2) in let (a=_,_) = t in 1"),
     holds_of("let t : (?,?) = (a=1,2) in let (a=x,_) = t in x"),
+    Test_Evaluator_Prelude.regression(
+      "a parameter's type is retained outside of the module that has it",
+      () => {
+        let (info_map, _) =
+          Test_Evaluator_Prelude.parse_exp(
+            "(module M = { type T = Int } in fun x : M.T -> x + 1)(true)",
+          )
+          |> StandaloneProgram.statics_and_elab;
+        has_static_error(info_map);
+      },
+    ),
+    Test_Evaluator_Prelude.regression(
+      "a member's annotation beside a value of unknown type", () =>
+      String.equal(
+        {|"s":Int + 1|},
+        Types.text(
+          Test_Evaluator_Prelude.parse_and_evaluate(
+            {|module M = { let x : Int = ("s" : ?) } in M.x + 1|},
+          ),
+        ),
+      )
+    ),
     holds_of("(module M = { type T = Int } in fun x : M.T -> x + 1)(true)"),
     holds_of({|module M = { let x : Int = ("s" : ?) } in M.x|}),
     holds_of("let f = string_length in (f, 1)"),
@@ -1734,8 +2451,34 @@ let tests = (
       ~require_complete=true,
       {|module M={let n= ^slider(2); let s= ^js("1","1")} in (M.n,M.s)|},
     ),
-    holds_of("(^emotion)(50)"),
+    holds_of(~require_complete=true, "(^emotion)(50)"),
+    Alcotest.test_case(
+      "A missing livelit model is a hole",
+      `Quick,
+      () => {
+        let parse = Test_Evaluator_Prelude.parse_exp;
+        let status = src =>
+          Final.observe(Statics.Map.empty, parse(src)).status;
+        Alcotest.(check(bool))(
+          "reason for the stop",
+          true,
+          Poly.equal(status("^slider + 1"), Final.Indeterminate(Hole)),
+        );
+        Alcotest.(check(bool))(
+          "an unknown inside a supplied model",
+          true,
+          has_unknown_type(parse("(^slider)(1 : ?)")),
+        );
+        expect_stop(
+          "the other field still steps",
+          false,
+          parse("(^slider, 1 + 2)"),
+        );
+      },
+    ),
     holds_of(~speed=`Quick, {|(a= ^js(42, "1"))|}),
+    holds_of(~speed=`Quick, "fun n -> ^slider(n)"),
+    holds_of(~speed=`Quick, "fun (n : ?) -> ^slider(n)"),
     holds_of({|let n = 1 in {let t = (^slider(n), 1)}|}),
     holds_of(
       {|let (f,g):(Int -> Float, Int -> (Int, Int)) = (fun n -> 0.5, fun n -> (^slider(n), 1)) in g(2)|},
@@ -1745,7 +2488,7 @@ let tests = (
     holds_of({|case [fun x:String -> 2] | [f] => f(^js) | _ => 0 end|}),
     holds_of("range(1, _)"),
     Alcotest.test_case(
-      "holes in binders, signatures and quotations", `Slow, () =>
+      "holes in binders, signatures, quotations and livelits", `Quick, () =>
       List.iter(
         [
           "theorem ? = true in 1",
@@ -1756,6 +2499,9 @@ let tests = (
           "^slider + 1",
           "(fun s:String -> s)(^js)",
           "module M={let x= ^emotion} in M.x",
+          "test ^slider == 2 end",
+          "(^slider)(^slider)",
+          {|^js(?, "1")|},
         ],
         ~f=src => {
           let exp = Test_Evaluator_Prelude.parse_exp(src);
@@ -1805,6 +2551,10 @@ let tests = (
       "let t=(a=1,b=true) in (project_labels(t,`a`), omit_all_labels(t))",
     ),
     holds_of("to_lvs(1)"),
+    holds_of(
+      ~speed=`Quick,
+      {|from_lvs([(label="a", value=1), (label="a", value=2)])|},
+    ),
     holds_of("let (a=f,b=_):(c=(Int->Int),d=Int)=? in f(1)"),
     holds_of("let (b=x,b=y):(a=Int,b=Bool)=(a=1,b=true) in x"),
     holds_of(
@@ -1872,6 +2622,62 @@ let tests = (
       recursive_labels,
     ),
     Alcotest.test_case("adjacent casts", `Quick, nested_casts),
+    Alcotest.test_case("sealing and selecting members", `Quick, module_casts),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|{let m={};let p=fun (v:{module f:{} -> {type T};let x:f(m).T}) -> 1}|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|{module M={};let p=fun (v:{module f:{} -> {type T};let x:f(M).T}) -> 1}|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|{let (m,n)=({},{});let p=fun (v:{module f:{} -> {type T};let x:f(m).T;let y:f(n).T}) -> 1}|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|{let f=fun (m:{}) -> ({type T=Int}:{type T});let p=fun (v:{module M:{};let x:f(M).T}) -> 1}|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|{module M={module N={}};let p=fun (v:{module f:{} -> {type T};let x:f(M.N).T}) -> 1}|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|let m=1 in {let m={};let p=fun (v:{module f:{} -> {type T};let x:f(m).T}) -> 1}|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "module A:{type T}={type T=Int} in let f:{type T=A.T}->Int=fun _ -> 1 in f(A)",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "type Box(s)={type P=s;module I:P} in type H={type T;let x:T} in module A:Box(H)={type P=H;module I={type T=Int;let x=3}} in let f:{type P=H;module I:{type T=A.I.T;let x:A.I.T}}->Int=fun _ -> 0 in f(A)",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "module A:{module I:{type T(b);let x:T(Int)}}={module I={type T(b)=Int;let x=1}} in let f:{module I:{type T(b)=A.I.T(b);let x:A.I.T(Int)}}->Int=fun _ -> 0 in f(A)",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "module A:{let y:Int;type T(a,b)}={let y=0;type T(a,b)=Int} in let f:{let y:Int;type T=A.T}->Int=fun _ -> 0 in f(A)",
+    ),
+    Alcotest.test_case(
+      "sealing preserves the arity of a member",
+      `Quick,
+      module_arities,
+    ),
     Alcotest.test_case(
       "observations through patterns and casts",
       `Quick,
@@ -1885,6 +2691,12 @@ let tests = (
     Alcotest.test_case("what omit_labels leaves", `Quick, omission),
     holds_of(~speed=`Quick, "omit_labels((a=1,b=true), ?) : (a=Int)"),
     holds_of(~speed=`Quick, "omit_labels((a=1,b=true), `b`) : (a=Int)"),
+    holds_of(~speed=`Quick, "project_labels(`b`, `a`)"),
+    holds_of(
+      ~speed=`Quick,
+      "let m : ? = {let a=1} in project_labels(m, `a`)",
+    ),
+    holds_of(~speed=`Quick, "let m : ? = {let a=1} in select_labels(m, `a`)"),
     holds_of("omit_labels(((a=1,?=true):?),`b`)"),
     holds_of("omit_labels((a=1,?=true),`a`)"),
     holds_of("group_by_label(?,`a`)"),
@@ -1906,11 +2718,97 @@ let tests = (
     holds_of("(fun (x,a=y) : ? -> x)(1,2)"),
     holds_of("type T = + C(?) in case C(2) | C(1) => 0 end"),
     holds_of("type T = + C(?) in let C(1) = C(2) in 3"),
+    holds_of(~speed=`Quick, "{ let 1 = 2; let y = 3 }"),
+    holds_of(
+      ~speed=`Quick,
+      "type S = + A + B in type T = + C(?) in { let x = C(B); let C(A) = x; let z = 0 }",
+    ),
+    holds_of(
+      "{ let a = 1; let x = ((true : ?) : Int); let 1 = 2; let y = 3 }",
+    ),
     holds_of("type T = + C(?) in (fun C(1) -> 0)(C(2))"),
     holds_of("type T = + C(?) in (case C(2) | C(1) => 0 end, ?)"),
     holds_of("type T = + C(?) in let _ = (case C(2) | C(1) => 0 end) in 3"),
     holds_of("type T = + C(?) in test case C(2) | C(1) => true end end"),
     holds_of("case ((a=1):?) | (b=x) => x | (a=y) => y end"),
+    /* Those of each kind that take long have a smaller quick one at the end. */
+    holds_of(
+      ~require_complete=true,
+      {|type H={type T;let x:T} in type R(a)={module N:a;let xs:[R(a)]} in module B:{module M:R(R(H));let x:M.N.N.T}={module M={module N={module N={type T=Int;let x=1}; let xs=[]}; let xs=[]};let x=1} in 0|},
+    ),
+    holds_of(
+      ~require_complete=true,
+      {|type H={type T;let x:T} in type R(a)={module N:a;let xs:[R(a)]} in module A:R(R(H))={module N={module N={type T=Int;let x=1}; let xs=[]}; let xs=[]} in let f:{module N:{module N:{type T=A.N.N.T;let x:A.N.N.T};let xs:[R(H)]};let xs:[R(R(H))]} -> Int=fun _ -> 3 in f(A)|},
+    ),
+    holds_of(
+      ~require_complete=true,
+      {|type H={type T;let x:T} in type R(a)={module N:a;let xs:[R(a)]} in module B:{module M:R(R(R(H)));let x:M.N.N.N.T}={module M={module N={module N={module N={type T=Int;let x=1}; let xs=[]}; let xs=[]}; let xs=[]};let x=1} in 0|},
+    ),
+    holds_of(
+      ~require_complete=true,
+      {|type H={type T;let x:T} in type R(a)={module N:a;let xs:[R(a)]} in module A:R(R(R(H)))={module N={module N={module N={type T=Int;let x=1}; let xs=[]}; let xs=[]}; let xs=[]} in let f:{module N:{module N:{module N:{type T=A.N.N.N.T;let x:A.N.N.N.T};let xs:[R(H)]};let xs:[R(R(H))]};let xs:[R(R(R(H)))]} -> Int=fun _ -> 3 in f(A)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type Wrap(a)={type U=Bool;module J:a} in type S={type U;module M:Wrap({type T=U;let x:T});let g:U -> Int} in module A:S={type U=Int;module M={type U=Bool;module J={type T=Int;let x=3}};let g(x)=x+1} in A.g(A.M.J.x)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type Wrap(a)={type U=Bool;module J:a} in type S={type U;module M:Wrap(Wrap({type T=U;let x:T}));let g:U -> Int} in module A:S={type U=Int;module M={type U=Bool;module J={type U=Bool;module J={type T=Int;let x=3}}};let g(x)=x+1} in A.g(A.M.J.J.x)|},
+    ),
+    holds_of(
+      ~require_complete=true,
+      {|type H(a)={type V=a; type T; let x:T} in type R(a)={module N:a; let xs:[R(a)]} in module A:{type U;module M:R(R(H(U)));let x:M.N.N.T}={type U=Bool;module M={module N={module N={type V=Bool;type T=Int;let x=1}; let xs=[]}; let xs=[]};let x=1} in 0|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      {|type H(a)={type V=a; type T; let x:T} in type R(a)={module N:a; let xs:[R(a)]} in module A:{type U;module M:R(R(H(U)));let x:M.N.N.T}={module M={module N={module N={type V=Bool;type T=Int;let x=1}; let xs=[]}; let xs=[]};type U=Bool;let x=1} in 0|},
+    ),
+    holds_of(
+      ~require_complete=true,
+      {|type H(a)={type V=a; type T; let x:T} in type R(a)={module N:a; let xs:[R(a)]} in module A:{type U;module M:R(R({type V=U;type T;let x:T}));let x:M.N.N.T}={type U=Bool;module M={module N={module N={type V=Bool;type T=Int;let x=1}; let xs=[]}; let xs=[]};let x=1} in 0|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      {|type H(a)={type V=a; type T; let x:T} in type R(a)={module N:a; let xs:[R(a)]} in module A:{type U;module M:R(R({type V=U;type T;let x:T}));let x:M.N.N.T}={module M={module N={module N={type V=Bool;type T=Int;let x=1}; let xs=[]}; let xs=[]};type U=Bool;let x=1} in 0|},
+    ),
+    holds_of(
+      ~require_complete=true,
+      {|type H(a)={type V=a; type T; let x:T} in type R(a)={module N:a; let xs:[R(a)]} in module A:{type U;module M:R(R(R(H(U))));let x:M.N.N.N.T}={type U=Bool;module M={module N={module N={module N={type V=Bool;type T=Int;let x=1}; let xs=[]}; let xs=[]}; let xs=[]};let x=1} in 0|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      {|type H(a)={type V=a; type T; let x:T} in type R(a)={module N:a; let xs:[R(a)]} in module A:{type U;module M:R(R(R(H(U))));let x:M.N.N.N.T}={module M={module N={module N={module N={type V=Bool;type T=Int;let x=1}; let xs=[]}; let xs=[]}; let xs=[]};type U=Bool;let x=1} in 0|},
+    ),
+    holds_of(
+      ~require_complete=true,
+      {|type H(a)={type V=a; type T; let x:T} in type R(a)={module N:a; let xs:[R(a)]} in module A:{type U;module M:R(R(R({type V=U;type T;let x:T})));let x:M.N.N.N.T}={type U=Bool;module M={module N={module N={module N={type V=Bool;type T=Int;let x=1}; let xs=[]}; let xs=[]}; let xs=[]};let x=1} in 0|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      {|type H(a)={type V=a; type T; let x:T} in type R(a)={module N:a; let xs:[R(a)]} in module A:{type U;module M:R(R(R({type V=U;type T;let x:T})));let x:M.N.N.N.T}={module M={module N={module N={module N={type V=Bool;type T=Int;let x=1}; let xs=[]}; let xs=[]}; let xs=[]};type U=Bool;let x=1} in 0|},
+    ),
+    holds_of(
+      ~require_complete=true,
+      {|type R(a) = { type Slot = { module J : a; let back : [R(a)..Slot] } } in
+type B = { module K : { type U; type S = { type W = U; type T } }; module I : R(K.S)..Slot } in
+module A : B = {
+  module K = { type U = Bool; type S = { type W = U; type T } };
+  module I = { module J = { type W = Bool; type T = Int }; let back = [] }
+} in 1|},
+    ),
+    holds_of(
+      ~require_complete=true,
+      {|type R = { type Slot(a) = { module J : a; let back : [R..Slot(a)] } } in
+type B = { module K : { type U; type S = { type W = U; type T } }; type F(a) = a; module I : R..Slot(F(K.S)) } in
+module A : B = {
+  module K = { type U = Bool; type S = { type W = U; type T } };
+  type F(a) = a;
+  module I = { module J = { type W = Bool; type T = Int }; let back = [] }
+} in 1|},
+    ),
     Alcotest.test_case(
       "a recursive let can keep stepping without returning",
       `Slow,
@@ -1920,7 +2818,88 @@ let tests = (
          law(~original=true),
          law(~original=false),
          near_a_literal,
+         Programs.hidden_law(
+           ~quick=1,
+           ~parts=8,
+           ~count=80,
+           "Progress and preservation for complete clients of hidden types",
+           check_client(
+             ~max_steps=QuickAndSlow.is_quick_run ? 2 : step_limit,
+           ),
+         ),
+         Programs.SignaturePrograms.law(
+           "Each step of a computed signature client preserves its type",
+           ({ client, _ }) =>
+           ignore(check_client(client))
+         ),
          branch_examples,
+         [
+           holds_of(
+             ~speed=`Quick,
+             ~require_complete=true,
+             {|module A : { type U; type P = (x=U); type W = P..x } =
+          { type U = Bool; type P = (x=U); type W = Bool } in 1|},
+           ),
+           holds_of(
+             ~speed=`Quick,
+             ~require_complete=true,
+             {|module A : { type U; type P = (x=U); let y : P..x } =
+          { type U = Bool; type P = (x=U); let y = true } in 1|},
+           ),
+         ],
+         /* Smaller ones of the kinds that only the slow run has in full. What is wrong
+            with one of these shows in its first steps, and each step takes long. */
+         [
+           /* A module in a type that contains itself, one level down. */
+           holds_of(
+             ~speed=`Quick,
+             ~max_steps=2,
+             ~require_complete=true,
+             {|type H={type T} in type R(a)={module N:a;let xs:[R(a)]} in module B:{module M:R(H);type P=M.N.T}={module M={module N={type T=Int};let xs=[]};type P=M.N.T} in 0|},
+           ),
+           holds_of(
+             ~speed=`Quick,
+             ~max_steps=2,
+             ~require_complete=true,
+             {|type H={type T;let x:T} in type R(a)={module N:a;let xs:[R(a)]} in module A:R(H)={module N={type T=Int;let x=1};let xs=[]} in let b:{module N:{type T=A.N.T;let x:A.N.T}}=A in 0|},
+           ),
+           holds_of(
+             ~speed=`Quick,
+             ~max_steps=2,
+             ~require_complete=true,
+             {|type H(a)={type V=a;type T} in type R(a)={module N:a;let xs:[R(a)]} in module A:{type U;module M:R(H(U));type P=M.N.T}={type U=Bool;module M={module N={type V=Bool;type T=Int};let xs=[]};type P=M.N.T} in 0|},
+           ),
+           holds_of(
+             ~speed=`Quick,
+             ~max_steps=2,
+             ~require_complete=true,
+             {|type R(a)={module N:a;let xs:[R(a)]} in module A:{type U;module M:R({type V=U;type T});type P=M.N.T}={type U=Bool;module M={module N={type V=Bool;type T=Int};let xs=[]};type P=M.N.T} in 0|},
+           ),
+           /* The argument of an entry that contains itself is another member. */
+           holds_of(
+             ~speed=`Quick,
+             ~max_steps=2,
+             ~require_complete=true,
+             {|type R(a)={type Slot={module J:a;let back:[R(a)..Slot]}} in module A:{type U;type S={type W=U};module I:R(S)..Slot}={type U=Bool;type S={type W=U};module I={module J={type W=Bool};let back=[]}} in 1|},
+           ),
+           holds_of(
+             ~speed=`Quick,
+             ~max_steps=2,
+             ~require_complete=true,
+             {|type R={type Slot(a)={module J:a;let back:[R..Slot(a)]}} in module A:{type U;type S={type W=U};type F(a)=a;module I:R..Slot(F(S))}={type U=Bool;type S={type W=U};type F(a)=a;module I={module J={type W=Bool};let back=[]}} in 1|},
+           ),
+           /* A call's type argument is of a module that goes out of scope. */
+           holds_of(
+             ~speed=`Quick,
+             ~require_complete=true,
+             {|type C={type T;let v:T} in let mk=typfun a -> fun (x:Int) -> ({type T=Int;let v=x}:C) in let f:C->C=fun x -> x in let r=(module B:C={type T=Bool;let v=true} in {module P=f(B);module A=mk@<f(B).T>(1)}) in (mk@<r.P.T>(1).v:r.A.T)|},
+           ),
+           holds_of(
+             ~speed=`Quick,
+             ~require_complete=true,
+             {|let _=0 in type C={type T;let v:T} in let mk=typfun a -> fun (x:Int) -> ({type T=Int;let v=x}:C) in (module B:C={type T=Bool;let v=true} in {module H=B;let y=mk@<B.T>(1).v})|},
+           ),
+         ],
        ]),
   ],
 );
