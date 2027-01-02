@@ -2148,55 +2148,112 @@ let observe = (~root, before: Zipper.t, a: Action.t, z: Zipper.t) => {
   z;
 };
 
-/* A later edit elsewhere (or formatting, or editing the operator) still
-   prints `.2`. Supply a leading zero for the comparison only when the
-   same fraction tile survives unchanged, or a space deletion merged it
-   with the digits right after it. The rest must still read as printed. */
+/* A later edit elsewhere (or formatting, editing the operator, splitting
+   or shortening the kept fraction) still prints `.2`. Supply a leading
+   zero for the comparison only when a fraction tile from before survives
+   as a fraction, or a space deletion merged it with the digits right after
+   it. Add a space after the synthetic `0.` only when the next token joins
+   `0.2` where it did not join `.2` (such as `x` in `a!=.2⧖x`). The rest
+   must still read as printed. */
 let spell_kept_fractions = (~root, ~action, before: Zipper.t, code) => {
-  let fractions = z =>
-    reading(~root, Zipper.unselect_and_zip(z)).tokens
-    |> List.filter_map(~f=(t: Reading.token) =>
-         Token.is_fraction(t.word) ? Some((t.tile, t.word)) : None
-       );
-  let merged =
-    switch (action) {
-    | Action.Destruct(Local(side, ByChar))
-        when Selection.is_empty(before.selection) =>
-      let at = offset(before);
-      let i = Util.Direction.equal(side, Left) ? at - 1 : at;
-      let tokens = reading(~root, Zipper.unselect_and_zip(before)).tokens;
-      let left =
-        List.find(tokens, ~f=(t: Reading.token) =>
-          Reading.stop(t) == i && Token.is_fraction(t.word)
-        );
-      let right = List.find(tokens, ~f=(t: Reading.token) => t.at == i + 1);
-      switch (left, right) {
-      | (Some(l), Some(r)) when Token.is_fraction(l.word ++ r.word) => [
-          (r.tile, l.word ++ r.word),
-        ]
-      | (Some(_) | None, Some(_) | None) => []
-      };
-    /* Only deleting a single space between two tokens can merge a kept
-       fraction with the digits after it. */
-    | _ => []
-    };
-  let old = lazy(merged @ fractions(before));
-  let kept =
-    List.filter_map(fractions(code), ~f=((id, _) as frac) =>
-      List.mem(Lazy.force(old), frac, ~equal=Poly.equal) ? Some(id) : None
+  let before_tokens =
+    lazy(reading(~root, Zipper.unselect_and_zip(before)).tokens);
+  let before_ids =
+    lazy(
+      Lazy.force(before_tokens)
+      |> List.filter_map(~f=(t: Reading.token) =>
+           Token.is_fraction(t.word) ? Some(t.tile) : None
+         )
     );
-  Zipper.MapPiece.go(
-    fun
-    | Tile({ form: Tok(word), id, _ } as t)
-        when List.mem(kept, id, ~equal=Id.equal) => [
-        Tile({
-          ...t,
-          form: Tok("0" ++ word),
-        }),
-      ]
-    | (Tile(_) | Grout(_) | Projector(_) | Secondary(_)) as p => [p],
-    code,
-  );
+  let merged =
+    lazy(
+      switch (action) {
+      | Action.Destruct(Local(side, ByChar))
+          when Selection.is_empty(before.selection) =>
+        let at = offset(before);
+        let i = Util.Direction.equal(side, Left) ? at - 1 : at;
+        let tokens = Lazy.force(before_tokens);
+        let left =
+          List.find(tokens, ~f=(t: Reading.token) =>
+            Reading.stop(t) == i && Token.is_fraction(t.word)
+          );
+        let right = List.find(tokens, ~f=(t: Reading.token) => t.at == i + 1);
+        switch (left, right) {
+        | (Some(l), Some(r)) when Token.is_fraction(l.word ++ r.word) => [
+            (r.tile, l.word ++ r.word),
+          ]
+        | (Some(_) | None, Some(_) | None) => []
+        };
+      /* Only deleting a single space between two tokens can merge a kept
+         fraction with the digits after it. */
+      | _ => []
+      }
+    );
+  let char_cut_float =
+    lazy(
+      Zipper.has_char_selection(before)
+      && List.exists(Segment.ids(before.selection.content), ~f=sel_id =>
+           List.exists(Lazy.force(before_tokens), ~f=(t: Reading.token) =>
+             Id.equal(t.tile, sel_id) && Token.is_float(t.word)
+           )
+         )
+    );
+  let before_all_ids =
+    lazy(
+      List.map(Lazy.force(before_tokens), ~f=(t: Reading.token) => t.tile)
+    );
+  let after_tokens = reading(~root, Zipper.unselect_and_zip(code)).tokens;
+  let kept =
+    List.filter_map(after_tokens, ~f=(t: Reading.token) =>
+      Token.is_fraction(t.word)
+      && (
+        List.mem(Lazy.force(before_ids), t.tile, ~equal=Id.equal)
+        || List.mem(
+             Lazy.force(merged),
+             (t.tile, t.word),
+             ~equal=Poly.equal,
+           )
+        || Lazy.force(char_cut_float)
+        && !List.mem(Lazy.force(before_all_ids), t.tile, ~equal=Id.equal)
+      )
+        ? Some(t) : None
+    );
+  if (List.is_empty(kept)) {
+    code;
+  } else {
+    let kept_ids = List.map(kept, ~f=(t: Reading.token) => t.tile);
+    let needs_space =
+      List.filter_map(kept, ~f=(t: Reading.token) =>
+        List.exists(after_tokens, ~f=(next: Reading.token) =>
+          next.at == Reading.stop(t)
+          && SpaceNormalize.joins("0" ++ t.word, next.word)
+          && !SpaceNormalize.joins(t.word, next.word)
+        )
+          ? Some(t.tile) : None
+      );
+    Zipper.MapPiece.go(
+      fun
+      | Tile({ form: Tok(word), id, _ } as t)
+          when List.mem(kept_ids, id, ~equal=Id.equal) => {
+          let spelled =
+            Piece.Tile({
+              ...t,
+              form: Tok("0" ++ word),
+            });
+          List.mem(needs_space, id, ~equal=Id.equal)
+            ? [
+              spelled,
+              Piece.Secondary({
+                id: Id.mk(),
+                content: Secondary.Whitespace(Token.space),
+              }),
+            ]
+            : [spelled];
+        }
+      | (Tile(_) | Grout(_) | Projector(_) | Secondary(_)) as p => [p],
+      code,
+    );
+  };
 };
 
 /* The starting text is already typed from left to right. Compare each
@@ -5717,6 +5774,45 @@ let tests = [
           check_from("a++1.2", 4, [left, back]);
           check_from("a+1.2", 3, [left, Insert("+")]);
           check_from("a!=1.2 1", 4, [right, right, right, back]);
+          check_from(
+            "a!=1.2 1",
+            4,
+            [right, right, Destruct(Local(Right, ByChar))],
+          );
+          check([right, right, Insert("x")]);
+          check([right, Insert("1"), Insert("x")]);
+          check([right, Insert("1"), Insert("=")]);
+          check([
+            right,
+            Insert("1"),
+            Select(Resize(Local(Right, ByChar))),
+            back,
+          ]);
+          check([
+            right,
+            Insert("1"),
+            Select(Resize(Local(Right, ByChar))),
+            Cut,
+          ]);
+          check([
+            right,
+            Insert("1"),
+            Select(Resize(Local(Left, ByChar))),
+            back,
+          ]);
+          Alcotest.(check(bool))(
+            "preserved decimal after char-selection delete",
+            true,
+            action_sequence((
+              Exp,
+              "a!=1.2",
+              [
+                Action.Move(Point(Util.Point.mk(~row=0, ~col=3), None)),
+                Select(Resize(Local(Right, ByChar))),
+                back,
+              ],
+            )),
+          );
         },
       ),
     ],
