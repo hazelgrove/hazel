@@ -475,9 +475,6 @@
   border-inline-start: 1px solid var(--border-soft);
   margin-inline-start: 1ch;
 }
-.context-entry:has(.fold-outline) {
-  max-width: min(72ch, 95vw);
-}
 #cursor-inspector .fold-outline,
 .context-inspector .fold-outline {
   color: var(--text-default);
