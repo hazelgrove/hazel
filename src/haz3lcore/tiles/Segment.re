@@ -1087,17 +1087,6 @@ and remold_exp_uni =
           shape,
           seg,
         )
-      | Some(t')
-          when
-            shape == Nib.Shape.Convex
-            && fst(Tile.shapes(t')) == Nib.Shape.Convex
-            && after_linebreak(acc)
-            && List.exists(~f=Sort.equal(Sort.Mod), parent_sorts)
-            && Option.is_some(remold_item(Sort.Mod, shape, t, tl)) => (
-          acc,
-          shape,
-          seg,
-        )
       | Some(t) =>
         switch (Tile.nibs(t)) {
         | (_, { shape, sort: Pat }) =>
