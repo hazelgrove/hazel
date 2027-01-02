@@ -1,18 +1,20 @@
 /* Which definition a let sees. A projection takes its shape from the
    selected entry, even though evaluation visits every entry. */
 let rec definition =
-        (e: TermBase.Exp.t): (TermBase.Exp.t, option(TermBase.Typ.t)) =>
+        (e: TermBase.Exp.t): (TermBase.Exp.t, list(TermBase.Typ.t)) =>
   switch (e.term) {
   | Parens(inner)
   | Projector(_, inner) => definition(inner)
-  | Asc(inner, ty) => (fst(definition(inner)), Some(ty))
+  | Asc(inner, ty) =>
+    let (head, tys) = definition(inner);
+    (head, tys @ [ty]);
   | Dot(tuple, l) =>
     switch (fst(definition(tuple)).term) {
     | Tuple(entries) =>
       Option.bind(Label.name(l), ~f=name => TupleEntry.find(name, entries))
-      |> Option.value_map(~default=(e, None), ~f=definition)
+      |> Option.value_map(~default=(e, []), ~f=definition)
     /* Only a literal tuple identifies a selected definition. */
-    | _ => (e, None)
+    | _ => (e, [])
     }
   | TypFun(_)
   | Fun(_)
@@ -53,7 +55,7 @@ let rec definition =
   | LivelitName(_)
   | Constructor(_)
   | Module(_)
-  | ModuleExp(_) => (e, None)
+  | ModuleExp(_) => (e, [])
   };
 
 let definition_head = e => fst(definition(e));
@@ -199,58 +201,69 @@ let claim = ({ value, closed }: Part.entry(_)) =>
   closed ? TupleEntry.value_claim(value) : TupleEntry.term_claim(value);
 
 /* An ascription puts a definition in type order. A pattern instead
-   asks for the matching type at each of its written positions. */
-let fields = (~definition, expected, entries) =>
-  switch (Option.bind(expected, ~f=product)) {
-  | Some((s, ts)) when List.length(ts) == List.length(entries) =>
-    let (entries, ts) =
-      definition
-        ? (
-          TupleEntry.arrange(
-            ~place=claim,
-            ~entry=TupleEntry.term_claim,
+   asks for the matching type at each of its written positions.
+   Keep every enclosing annotation so a `?` or unlabeled tuple layer
+   never drops labels supplied by another layer. */
+let fields = (~definition, expected, entries) => {
+  let step = (entries, expected) =>
+    switch (product(expected)) {
+    | Some((s, ts)) when List.length(ts) == List.length(entries) =>
+      let (entries, ts) =
+        definition
+          ? (
+            TupleEntry.arrange(
+              ~place=claim,
+              ~entry=TupleEntry.term_claim,
+              ts,
+              entries,
+            ),
             ts,
+          )
+          : (
             entries,
-          ),
-          ts,
-        )
-        : (
-          entries,
-          TupleEntry.arrange(
-            ~place=TupleEntry.term_claim,
-            ~entry=claim,
-            entries,
-            ts,
-          ),
-        );
-    List.map2_exn(
-      entries,
-      ts,
-      ~f=(e, t: Part.entry(_)) => {
-        let e =
-          Option.value_map(
-            TupleEntry.known_label_name(t.value), ~default=e, ~f=l =>
-            TupleEntry.with_inferred_label(l, e)
+            TupleEntry.arrange(
+              ~place=TupleEntry.term_claim,
+              ~entry=claim,
+              entries,
+              ts,
+            ),
           );
-        TupleEntry.map(
-          x => (x, Some(lazy((s, TupleEntry.value(t.value))))),
-          e,
-        );
-      },
-    );
-  | Some(_)
-  | None => List.map(entries, ~f=TupleEntry.map(x => (x, None)))
-  };
+      List.map2_exn(
+        entries,
+        ts,
+        ~f=(e, t: Part.entry(_)) => {
+          let e =
+            Option.value_map(
+              TupleEntry.known_label_name(t.value), ~default=e, ~f=l =>
+              TupleEntry.with_inferred_label(l, e)
+            );
+          TupleEntry.map(
+            ((x, rest)) =>
+              (x, [lazy((s, TupleEntry.value(t.value))), ...rest]),
+            e,
+          );
+        },
+      );
+    | Some(_)
+    | None => entries
+    };
+  List.fold(
+    expected,
+    ~init=List.map(entries, ~f=TupleEntry.map(x => (x, []))),
+    ~f=step,
+  )
+  |> List.map(~f=TupleEntry.map(((x, rest)) => (x, List.rev(rest))));
+};
 
-let rec functions = (~read, ~expected=None, ~given=None, p, def) => {
+let rec functions = (~read, ~expected=[], ~given=[], p, def) => {
   let recur = functions(~read);
-  let (head, ty) = definition(def);
-  let given = Option.first_some(Option.map(ty, ~f=annotation(read)), given);
+  let (head, tys) = definition(def);
+  let given = List.map(tys, ~f=annotation(read)) @ given;
   let patterns = fields(~definition=false, expected);
   let definitions = fields(~definition=true, given);
   switch (Pat.strip_wrappers(p).term, head.term) {
   | (Asc(p, ty), _) =>
-    recur(~expected=Some(annotation(read, ty)), ~given, p, head)
+    recur(~expected=[annotation(read, ty), ...expected], ~given, p, head)
   | (Tuple(ps), Tuple(es)) when List.length(ps) == List.length(es) =>
     let ps = patterns(ps);
     let es =

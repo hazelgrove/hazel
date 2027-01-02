@@ -611,13 +611,39 @@ let tests = (
         "Definition annotations order recursive names",
         `Quick,
         () => {
-          let check = src =>
-            Alcotest.(check(string))(src, "7", group_result(src));
+          let check = (~expected="7", src) =>
+            Alcotest.(check(string))(src, expected, group_result(src));
           check(
             "let x = 7 in let (f,x) = ((b=9,a=fun n -> x) : (a=Int -> Int,b=Int)) in f(0)",
           );
           check(
             "type T = (a=Int -> Int,b=Int) in let x = 7 in let ((f,x),z) = (((b=9,a=fun n -> x),0) : (T,Int)) in f(0)",
+          );
+          check(
+            "let x = 7 in let (f,x) = (((b=9,a=fun n -> x) : (a=Int -> Int,b=Int)) : ?) in f(0)",
+          );
+          check(
+            "let x = 7 in let (f,x) = (((b=9,a=fun n -> x) : (a=Int -> Int,b=Int)) : (?,?)) in f(0)",
+          );
+          check(
+            "let x = 7 in let ((f,x),z) = ((((b=9,a=fun n -> x),0) : ((a=Int -> Int,b=Int),Int)) : (?,Int)) in f(0)",
+          );
+          check(
+            "let x = 7 in let ((f,x) : ?) : (a=Int -> Int,b=Int) = (b=9,a=fun n -> x) in f(0)",
+          );
+          check(
+            "let x = 7 in let ((f,x) : (?,?)) : (a=Int -> Int,b=Int) = (b=9,a=fun n -> x) in f(0)",
+          );
+          check(
+            "let x = 7 in let (((f,x) : ?),z) : ((a=Int -> Int,b=Int),Int) = ((b=9,a=fun n -> x),0) in f(0)",
+          );
+          check(
+            ~expected="1",
+            "let f = fun _ -> 8 in let (f,x) = (((b=9,a=fun n -> if n < 1 then 1 else f(n - 1)) : (a=Int -> Int,b=Int)) : ?) in f(1)",
+          );
+          check(
+            ~expected="1",
+            "let f = fun _ -> 8 in let ((f,x) : ?) : (a=Int -> Int,b=Int) = (b=9,a=fun n -> if n < 1 then 1 else f(n - 1)) in f(1)",
           );
         },
       ),
