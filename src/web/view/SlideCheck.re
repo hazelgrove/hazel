@@ -363,13 +363,13 @@ let prepare =
       )
     | None
     | Some(_) =>
-      let check_only =
+      let same_run =
         Option.exists(same, ~f=f =>
           Option.exists(f.input.question, ~f=q =>
             Bool.equal(q.show_incremental_deco, show_incremental_deco)
           )
-        )
-        && !EvalResult.Model.eval_is_pending(result);
+        );
+      let check_only = same_run && !EvalResult.Model.eval_is_pending(result);
       let (base, problems) =
         switch (slide.flight) {
         | Some(f)
@@ -505,9 +505,10 @@ let prepare =
           targets,
           probe_ids: input.probe_ids,
         },
-        /* Only a new run invalidates the value. The slide's live request
-           gates delivery, so EvalResult needs no second request number. */
-        check_only
+        /* Only a new run invalidates the value. A caret move during a pending
+           evaluation continues the same run on the worker, so keep its
+           streaming state intact. */
+        same_run
           ? result
           : {
             ...result,

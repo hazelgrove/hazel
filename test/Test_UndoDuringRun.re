@@ -1558,6 +1558,83 @@ let bad_answer = repair => {
       },
   );
 };
+let caret_keeps_stream = () => {
+  WorkerClient.slide_mode := Slides;
+  Exn.protect(
+    ~finally=
+      () => {
+        WorkerClient.slide_mode := Local;
+        SlideCheck.reset();
+      },
+    ~f=
+      () =>
+        with_page((page, ~run, ~finish) => {
+          Test_WorkerServer.Loop.now := 0.;
+          act(
+            page,
+            Globals(
+              ActiveEditor(
+                Paste(
+                  "let fib(n) = if n < 2 then n else fib(n - 1) + fib(n - 2) in let go(n) = test n == 0 end; fib(n) in go(^^probe(10))",
+                ),
+              ),
+            ),
+          );
+          run(2);
+          Test_WorkerServer.Loop.now := 500.;
+          run(1);
+          check(
+            bool,
+            "streaming outbox recorded",
+            true,
+            Option.is_some(
+              Util.Calc.get_saved(None, cell(page).result.streaming_outbox),
+            ),
+          );
+          act(page, Globals(ActiveEditor(Move(Local(Left, ByChar)))));
+          page.receive();
+          settle(page);
+          check(
+            bool,
+            "caret move keeps streaming outbox",
+            true,
+            Option.is_some(
+              Util.Calc.get_saved(None, cell(page).result.streaming_outbox),
+            ),
+          );
+          check(
+            bool,
+            "caret move stays evaluating",
+            true,
+            switch (Util.Calc.get_value(cell(page).result.result)) {
+            | ResultPending(Evaluating) => true
+            | ResultPending(AwaitingWorkerAck)
+            | ResultOk(_)
+            | ResultFail(_) => false
+            },
+          );
+          Test_WorkerServer.Loop.now := 1500.;
+          run(1);
+          check(
+            bool,
+            "streaming outbox still present after next stream",
+            true,
+            Option.is_some(
+              Util.Calc.get_saved(None, cell(page).result.streaming_outbox),
+            ),
+          );
+          finish();
+          check_shown(
+            "final value",
+            (
+              "let fib(n) = if n < 2 then n else fib(n - 1) + fib(n - 2) in let go(n) = test n == 0 end; fib(n) in go(10)",
+              "55",
+            ),
+            page,
+          );
+        }),
+  );
+};
 let without_worker = () => {
   let saved = WorkerClient.slide_mode^;
   WorkerClient.slide_mode := Unavailable;
@@ -1619,6 +1696,11 @@ let tests = (
   ]
   @ [
     test_case("every mode switch without a worker", `Slow, without_worker),
+    test_case(
+      "caret move keeps the streaming outbox while evaluating",
+      `Quick,
+      caret_keeps_stream,
+    ),
     test_case("turning evaluation off after placing a probe", `Slow, () =>
       ignore(ordered((2, [14, 19], 16)))
     ),
