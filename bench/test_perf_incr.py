@@ -246,10 +246,22 @@ class PerfWork(unittest.TestCase):
             for name, n in first.items():
                 with self.subTest(name=name):
                     self.assertAlmostEqual(n, data["blocks"][name], delta=n * 0.05)
-            # A filtered-out eval-bench must not consume ids.
-            rich, error = perf_report.run_json(cmd + ["--filter", "rich"], out, timeout)
-            self.assertIsNone(error)
-            self.assertEqual(rich["blocks"], {k: v for k, v in first.items() if k.startswith("rich/")})
+            # A filtered-out eval-bench must not consume ids or change counts.
+            for name in ("rich/cold", "rich/tydi"):
+                with self.subTest(filtered=name):
+                    part, error = perf_report.run_json(cmd + ["--filter", name], out, timeout)
+                    self.assertIsNone(error)
+                    self.assertEqual(
+                        part["blocks"],
+                        {k: v for k, v in first.items() if k.startswith(name + "/")},
+                    )
+            # Isolated type-name/int and type-name/bool start on the same id
+            # counter and memo tables, so their single-letter O/completion
+            # stages match exactly.
+            self.assertEqual(
+                first["type-name/int/O/completion"],
+                first["type-name/bool/O/completion"],
+            )
         for name in ["rich/cold/statics", "rich/tydi/completion"]:
             self.assertGreater(first[name], 100, name)
 
@@ -263,10 +275,11 @@ class PerfWork(unittest.TestCase):
                     self.assertGreater(first[f"{label}/{stage}"], 100)
 
     @unittest.skipUnless(REQUIRED or WORK_HARNESS.is_file(), "build bench/perf_work.bc.js first")
-    def test_static_errors(self):
+    def test_static_errors_and_is_value(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "ok.hz").write_text("let x = 2 + 3 in x + 41")
             (Path(tmp) / "static.hz").write_text("let x : NoSuchType = 1 in x")
+            (Path(tmp) / "no_value.hz").write_text("let x = 2 + 3 in ?")
             subprocess.run(
                 ["node", "--stack-size=8192", str(WORK_HARNESS),
                  "--out", "work.json", "."],
@@ -277,7 +290,11 @@ class PerfWork(unittest.TestCase):
             }
             self.assertEqual(results["ok.hz"]["status"], "ok")
             self.assertEqual(results["ok.hz"]["static_errors"], 0)
+            self.assertIs(results["ok.hz"]["is_value"], True)
             self.assertGreater(results["static.hz"]["static_errors"], 0)
+            self.assertEqual(results["no_value.hz"]["status"], "ok")
+            self.assertEqual(results["no_value.hz"]["static_errors"], 0)
+            self.assertIs(results["no_value.hz"]["is_value"], False)
             subprocess.run(
                 ["node", "--stack-size=8192", str(WORK_HARNESS),
                  "--step-limit", "1", "--out", "over.json", "ok.hz"],
@@ -285,6 +302,7 @@ class PerfWork(unittest.TestCase):
             over, = json.loads((Path(tmp) / "over.json").read_text())["programs"]
             self.assertEqual(over["status"], "over-limit")
             self.assertEqual(over["static_errors"], 0)
+            self.assertNotIn("is_value", over)
 
 
 if __name__ == "__main__":
