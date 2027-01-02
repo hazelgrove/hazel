@@ -456,7 +456,21 @@ module Transition = (EV: EV_MODE) => {
      expressions: it is limited to (1) resolving variable references and
      (2) context [cons]/[concat] operations. Everything else is left as-is. */
 
-  let drv_transition = (env, d: t): t => {
+  let normalize_drv = (drv: Drv.Any.t): Drv.Any.t => {
+    /* A malformed quotation is also source. Check once, since walking
+       each parenthesized subtree would revisit nested sums repeatedly. */
+    let malformed = Drv.Any.contains_hole(drv);
+    /* Stripping a group also replaces its child's annotation, losing even
+       a sibling's spelling in 1/x+(01). Keep the whole malformed source.
+       An unresolved abbreviation can also become a hole during this walk:
+       keep that hole and each enclosing pair of parentheses. */
+    let keep_grouping = (d: Drv.Any.t) =>
+      switch (d) {
+      | Exp({ term: Parens(_), _ })
+      | Typ({ term: Parens(_), _ })
+      | Pat({ term: Parens(_), _ }) => true
+      | _ => malformed || Drv.Any.is_hole(d)
+      };
     let rec go_exp = exp => {
       let (term, rewrap) = Drv.Exp.unwrap(exp);
       let term: Drv.Exp.term =
@@ -464,7 +478,10 @@ module Transition = (EV: EV_MODE) => {
         | Hole(s) => Hole(s)
         | Var(x) => Var(x)
         | Quote(_) => Hole(AbbrNotFound)
-        | Parens(e) => Drv.Exp.term_of(go_exp(e))
+        | Parens(e) =>
+          let inner = go_exp(e);
+          keep_grouping(Exp(inner))
+            ? Parens(inner) : Drv.Exp.term_of(inner);
         | Val(e) => Val(go_exp(e))
         | Eval(e1, e2) => Eval(go_exp(e1), go_exp(e2))
         | Entail(ctx, p) => Entail(go_exp(ctx), go_exp(p))
@@ -535,7 +552,10 @@ module Transition = (EV: EV_MODE) => {
         | Sum(t1, t2) => Sum(go_typ(t1), go_typ(t2))
         | Var(x) => Var(x)
         | Rec(x, t) => Rec(x, go_typ(t))
-        | Parens(t) => Drv.Typ.term_of(go_typ(t))
+        | Parens(t) =>
+          let inner = go_typ(t);
+          keep_grouping(Typ(inner))
+            ? Parens(inner) : Drv.Typ.term_of(inner);
         | TypHole => TypHole
         };
       term |> rewrap;
@@ -551,7 +571,10 @@ module Transition = (EV: EV_MODE) => {
         | InjL(p) => InjL(go_pat(p))
         | InjR(p) => InjR(go_pat(p))
         | Pair(p1, p2) => Pair(go_pat(p1), go_pat(p2))
-        | Parens(p) => Drv.Pat.term_of(go_pat(p))
+        | Parens(p) =>
+          let inner = go_pat(p);
+          keep_grouping(Pat(inner))
+            ? Parens(inner) : Drv.Pat.term_of(inner);
         };
       term |> rewrap;
     }
@@ -565,18 +588,22 @@ module Transition = (EV: EV_MODE) => {
         };
       term |> rewrap;
     };
+    switch (drv) {
+    | Exp(e) => Exp(go_exp(e))
+    | Typ(t) => Typ(go_typ(t))
+    | Pat(p) => Pat(go_pat(p))
+    | TPat(tp) => TPat(go_tpat(tp))
+    };
+  };
+
+  let drv_transition = (env, d: t): t => {
     let (term, rewrap) = IdTagged.unwrap(d);
     let term: term =
       switch (term) {
       | DrvQuote(drv, s) =>
         /* As the stepper does when it comes to the definition. What is still
            quoted after it has no definition. */
-        switch (Substitution.in_drv(env, drv)) {
-        | Exp(e) => DrvQuote(Exp(go_exp(e)), s)
-        | Typ(t) => DrvQuote(Typ(go_typ(t)), s)
-        | Pat(p) => DrvQuote(Pat(go_pat(p)), s)
-        | TPat(t) => DrvQuote(TPat(go_tpat(t)), s)
-        }
+        DrvQuote(normalize_drv(Substitution.in_drv(env, drv)), s)
       | _ => term
       };
     term |> rewrap;

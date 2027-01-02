@@ -520,6 +520,17 @@ let gen_test = (condition: string, st): string =>
 
 let digit = st => Int.to_string(QCheck.Gen.int_range(0, 9, st));
 
+/* A prefix at the end of an operand can take the operator after it.
+   Keep these quotations closed so result tests can also evaluate them alone. */
+let grouped_sum = st => {
+  let prefix =
+    pick(["fun x -> x", "if a then b else c", "let x = 1 in x"], st);
+  let left =
+    percent(50, st)
+      ? digit(st) ++ "+(" ++ prefix ++ ")" : "-(" ++ prefix ++ ")";
+  Printf.sprintf("of_alfa_exp (%s)+%s end", left, digit(st));
+};
+
 let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
   let exp = (~scope=scope, t) => gen_exp(scope, t, fuel - 1, st);
   let written = t => written(scope, t, st);
@@ -661,6 +672,7 @@ and gen_intro = (scope, t, fuel, st): string => {
       fst(pick(known, st))
     | _ => "?"
     }
+  | Quoted when percent(20, st) => grouped_sum(st)
   | Quoted =>
     let quotable = List.map(variables(scope, ~quotable=true), ~f=fst);
     let operand = () =>

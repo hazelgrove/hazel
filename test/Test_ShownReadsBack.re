@@ -1080,14 +1080,11 @@ let examples = [
       )
     )
   ),
-  /* TODO: ExpToSegment.parenthesize does not go into derivation terms. It
-     needs a case for each of their forms, with the precedences of Form.re. */
-  test_case(
-    "Known to fail: a quotation put in another loses its grouping", `Quick, () =>
+  test_case("A sum substituted into a product keeps its grouping", `Quick, () =>
     check(
       string,
-      "shown without the parentheses of (6 + 4) * 2",
-      "of_alfa_exp 6 + 4 * 2 end",
+      "the whole sum is multiplied",
+      "of_alfa_exp (6 + 4) * 2 end",
       shown_text(
         shown_with(),
         result_of("let $a = of_alfa_exp 6 + 4 end in of_alfa_exp $a * 2 end"),
@@ -1095,7 +1092,7 @@ let examples = [
     )
   ),
   test_case(
-    "Only its grouping is excused in a quotation, not what a `!` takes",
+    "Reading back a quotation detects regrouped arithmetic and a shorter scope for `!`",
     `Quick,
     () => {
       let is_excused = (shown, read) =>
@@ -1105,8 +1102,8 @@ let examples = [
         );
       check(
         bool,
-        "another grouping",
-        true,
+        "a product on the right of a sum",
+        false,
         is_excused(
           result_of(
             "let $a = of_alfa_exp 6 + 4 end in of_alfa_exp $a * 2 end",
