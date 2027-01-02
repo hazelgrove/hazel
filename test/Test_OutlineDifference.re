@@ -268,6 +268,60 @@ let type_hole_is_not_a_mismatch = () => {
   check(int, "tuple hole entry agrees", 1, tup_pair.agree);
 };
 
+let asymmetric_agree_shows_toggle = () => {
+  open Alcotest;
+  let variant = name =>
+    ConstructorMap.Variant(
+      name,
+      ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ()),
+      None,
+    );
+  let expected = Typ.fresh(Sum([variant("A")]));
+  let actual = Typ.fresh(Sum([variant("A"), variant("B")]));
+  let pair =
+    Haz3lcore.OutlineDifference.compare(~ctx=Ctx.empty, ~expected, ~actual);
+  check(int, "extra variant side folded A", 1, pair.agree);
+  let view =
+    Web.TypeComparisonView.draw(
+      ~place=Panel("asym-sum", 72, 8),
+      ~globals=Test_ContextInspector.globals,
+      ~ctx=Ctx.empty,
+      ~expected,
+      ~actual,
+      () =>
+      []
+    )
+    |> List.hd_exn
+    |> H.unsafe_convert_exn;
+  check(
+    list(string),
+    "reveal button shown for one-sided fold",
+    ["1 entry agrees"],
+    texts(view, ".agreeing"),
+  );
+  let pair_entry =
+    Test_ContextInspector.alias_entry("type Pair = (Int, Bool) in 1", "Pair");
+  let ctx = Ctx.of_entries([TVarEntry(pair_entry)]);
+  let alias_pair =
+    Haz3lcore.OutlineDifference.compare(
+      ~ctx,
+      ~expected=Typ.fresh(Var(pair_entry.name)),
+      ~actual=
+        Typ.fresh(
+          Prod([
+            Unlabeled(Typ.fresh(Atom(Int))),
+            Unlabeled(Typ.fresh(Atom(String))),
+          ]),
+        ),
+    );
+  check(
+    int,
+    "tuple alias vs inline tuple counts hidden entry",
+    1,
+    alias_pair.agree,
+  );
+};
+
 let tests = (
   "OutlineDifference",
   Alcotest.[
@@ -285,6 +339,11 @@ let tests = (
       "type hole is not a mismatch",
       `Quick,
       type_hole_is_not_a_mismatch,
+    ),
+    test_case(
+      "asymmetric agree shows toggle",
+      `Quick,
+      asymmetric_agree_shows_toggle,
     ),
   ]
   @ QuickAndSlow.law(~quick=2, ~count=40, "mismatch", examples, mismatch),

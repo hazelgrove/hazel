@@ -184,7 +184,7 @@ let compare = (~ctx, ~expected, ~actual) => {
   {
     expected,
     actual,
-    agree: min(left, right),
+    agree: max(left, right),
     noun: l && r ? "member" : "entry",
   };
 };
