@@ -384,14 +384,67 @@ let forms: list((family, def)) =
     all_of_family,
   );
 
-/* Prefixes of the grammar's operator delimiters, the operators included */
-let is_operator_prefix: Token.t => bool = {
-  let tbl =
-    delims
+/* Prefixes of the grammar's operator delimiters, the operators included.
+ * Outside a derivation, operators that exist only in derivations (such as
+ * `|-`) do not count, so `case x|-1 =>` splits `|` from `-1`. */
+let (is_operator_prefix, is_drv_only_operator, has_drv_only_operator) = {
+  let table = (~drv) =>
+    forms
+    |> List.filter_map(~f=((_, { label, mold, _ }: def)) =>
+         drv || !Sort.is_drv(mold.out) ? Some(label) : None
+       )
+    |> List.concat
     |> List.filter(~f=Token.is_potential_operator)
     |> List.concat_map(~f=Token.prefixes)
     |> Hash_set.of_list((module String));
-  t => Hash_set.mem(tbl, t);
+  let outside = table(~drv=false);
+  let inside = table(~drv=true);
+  /* Only multi-character operator prefixes can change `is_potential_token`:
+     every single-character operator is already a potential token. */
+  let drv_only =
+    Hash_set.to_list(inside)
+    |> List.filter(~f=t => String.length(t) > 1 && !Hash_set.mem(outside, t));
+  let drv_only_set = Hash_set.of_list((module String), drv_only);
+  let drv_only_first = Array.create(~len=128, false);
+  List.iter(
+    drv_only,
+    ~f=op => {
+      let c = Char.to_int(op.[0]);
+      if (c < 128) {
+        drv_only_first[c] = true;
+      };
+    },
+  );
+  let may_start_drv_only = (c: char): bool => {
+    let code = Char.to_int(c);
+    code >= 128 || drv_only_first[code];
+  };
+  let is_operator_prefix = (~sort=Sort.Exp, t) =>
+    Hash_set.mem(Sort.is_drv(sort) ? inside : outside, t);
+  let is_drv_only_operator = (t: string): bool =>
+    String.length(t) > 1
+    && may_start_drv_only(t.[0])
+    && Hash_set.mem(drv_only_set, t);
+  let has_drv_only_operator = (text: string): bool => {
+    let len = String.length(text);
+    if (len <= 1) {
+      false;
+    } else {
+      let rec scan = i =>
+        if (i >= len - 1) {
+          false;
+        } else if (may_start_drv_only(text.[i])) {
+          true;
+        } else {
+          scan(i + 1);
+        };
+      scan(0)
+      && List.exists(drv_only, ~f=op =>
+           String.is_substring(text, ~substring=op)
+         );
+    };
+  };
+  (is_operator_prefix, is_drv_only_operator, has_drv_only_operator);
 };
 
 /* The symbols that can begin an operand: `-` of a negative number, `!`, `+` of
@@ -419,7 +472,7 @@ let prefix_operators: list(Token.t) =
  *   brackets).
  * The accepted set is closed under prefixes but not under suffixes, so what
  * a run is cut into goes from left to right: see tokens_of_run. */
-let is_potential_token = (t: Token.t): bool =>
+let is_potential_token = (~sort=Sort.Exp, t: Token.t): bool =>
   if (Token.is_potential_operator(t)) {
     let operand_may_start_after_first = () => {
       let (_, rest) = Token.split_nth(t, 1);
@@ -435,7 +488,7 @@ let is_potential_token = (t: Token.t): bool =>
     || !String.contains(t, ',')
     && !String.contains(t, ';')
     && (
-      is_operator_prefix(t)
+      is_operator_prefix(~sort, t)
       || !bracket_like()
       && !operand_may_start_after_first()
     );
@@ -454,7 +507,7 @@ let is_potential_token = (t: Token.t): bool =>
 /* What symbols and words that touch come apart into, typed from left to right:
  * `=>>` is one token, `+++` is `++` `+`, and `||-1` is `||` `-` `1`. Typed in
  * another order, Settle cuts them like this too. */
-let tokens_of_run = (run: string): list(Token.t) =>
+let tokens_of_run = (~sort=Sort.Exp, run: string): list(Token.t) =>
   Token.to_list(run)
   |> List.fold(~init=[], ~f=(tokens, char) =>
        switch (tokens) {
@@ -469,7 +522,8 @@ let tokens_of_run = (run: string): list(Token.t) =>
            String.drop_suffix(last, 1),
            ...before,
          ]
-       | [last, ...before] when is_potential_token(Token.append(last, char)) => [
+       | [last, ...before]
+           when is_potential_token(~sort, Token.append(last, char)) => [
            Token.append(last, char),
            ...before,
          ]

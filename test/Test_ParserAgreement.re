@@ -92,6 +92,83 @@ let loads_the_text = (~loaded, ~editor) => {
 let weaves_the_program = (~woven, ~editor) =>
   same_term(read(segment(editor)), read(woven));
 
+/* Every token FastParse weaves is one typing can make, and no two that touch
+   (outside a stripped probe) would join when typed. */
+let tokens_stay_as_typed = (~text, ~woven, ~has_probes) => {
+  open Util.OptUtil.Syntax;
+  let rec lexed_apart = (toks: list(FastParse.tok)) =>
+    switch (toks) {
+    | []
+    | [_] => true
+    | [a, b, ...rest] =>
+      let ok =
+        !String.is_empty(b.gap)
+        || (
+          switch (a.text, b.text) {
+          | ("[", "]")
+          | ("{", "}") => true
+          /* Every other pair of touching tokens obeys the editor's joining
+             rule unless the second opens a saved trigger invocation. */
+          | _ =>
+            !SpaceNormalize.joins(a.text, b.text)
+            || (
+              switch (rest) {
+              | [c, ..._]
+                  when
+                    String.is_empty(c.gap)
+                    && String.equal(c.text, "(")
+                    && (
+                      Token.is_projector_invoke(b.text)
+                      || Triggers.is_refractor_trigger(b.text)
+                    ) =>
+                true
+              | []
+              | [_, ..._] => false
+              }
+            )
+          }
+        );
+      ok && lexed_apart([b, ...rest]);
+    };
+  let rec go = (before, seg: Segment.t) =>
+    List.fold(
+      seg,
+      ~init=Some(before),
+      ~f=(before, p) => {
+        let* before = before;
+        switch (p) {
+        | Piece.Secondary(_)
+        | Grout(_)
+        | Projector(_) => Some(None)
+        | Tile(t) =>
+          let shard = (before, i) => {
+            let token = Tile.token(t, i);
+            let valid = Tile.arity(t) > 1 || Form.is_potential_token(token);
+            let joined =
+              !has_probes
+              && Option.exists(before, ~f=prev =>
+                   SpaceNormalize.joins(prev, token)
+                 );
+            valid && !joined ? Some(Some(token)) : None;
+          };
+          Util.Aba.mk(t.shards, t.children)
+          |> Util.Aba.fold_left(
+               shard(before),
+               (before, child, i) => {
+                 let* before = before;
+                 let* before = go(before, child);
+                 shard(before, i);
+               },
+             );
+        };
+      },
+    );
+  Option.for_all(FastParse.lex_with_gaps(text), ~f=({ toks, _ }) =>
+    lexed_apart(toks)
+  )
+  && Option.is_some(go(None, woven));
+};
+
 /* The grammar's own term is the program that the editor makes of the text. */
 let parses_the_program = (~term, ~editor) =>
   same_term(read(segment(editor)), term);
@@ -294,6 +371,16 @@ let outcome = (text: string): outcome => {
         || on_loading((woven, _) => weaves_the_program(~woven, ~editor)),
       ),
       (
+        "tokens_stay_as_typed",
+        on_loading((woven, loaded) =>
+          tokens_stay_as_typed(
+            ~text,
+            ~woven,
+            ~has_probes=!List.is_empty(loaded.refractors.manuals),
+          )
+        ),
+      ),
+      (
         "parses_the_program",
         Option.for_all(term, ~f=term => parses_the_program(~term, ~editor)),
       ),
@@ -361,7 +448,7 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
       [first, ...List.map(rest, ~f=((op, e)) => op ++ " " ++ e)],
     );
   };
-  let typ_operands = "A | A | Int | a | ? | ^o^ | A ( Int ) | A ( a = Int ) | + A | + A ( Int ) | + Int | rec t -> t | poly t -> A | abs t , u -> t | poly ( t , u ) -> t ( Int ) | a ( Int , _ ) | ( A ) ( _ ) | A . A ( Int ) | [ Int ] | ( A ) | Void | _ | `a-b` | ( a = Int ) | ( _ = A , ? = B ) | A ( ? = Int ) | [ `a-b` = Int ]";
+  let typ_operands = "A | A | Int | a | ? | ^o^ | A ( Int ) | A ( a = Int ) | + A | + A ( Int ) | + Int | rec t -> t | poly t -> A | abs t , u -> t | abs ^^probe -> A | abs ^^foo -> A | poly ( t , u ) -> t ( Int ) | a ( Int , _ ) | ( A ) ( _ ) | A . A ( Int ) | [ Int ] | ( A ) | Void | _ | `a-b` | ( a = Int ) | ( _ = A , ? = B ) | A ( ? = Int ) | [ `a-b` = Int ]";
   let typ =
     chain(~operands=typ_operands, ~operators="-> | ... | . | + | + | ⧖");
   /* What parentheses hold: entries, labeled or not. */
@@ -515,8 +602,8 @@ let arb_text = (~fuel=?, ()) => {
   make(~print=text_of, ~shrink=Shrink.list_spine, gen);
 };
 
-/* All five properties, on random texts. Giving up on everything would satisfy
-   the last four, so a share of the texts has to load. */
+/* All six properties, on random texts. Giving up on everything would satisfy
+   the last five, so a share of the texts has to load. */
 let random_texts = {
   let loads = QuickAndSlow.aim(~minimum=7000, "load fast");
   let not_landed = QuickAndSlow.aim("parse, and are left to the editor");
@@ -760,6 +847,10 @@ let found = [
       "if x then^x else x",
       "fun?-> x",
       "f@<A>==1",
+      "type t = abs^^foo -> Int in 1",
+      "type t = abs^^probe -> Int in 1",
+      "typfun^^probe -> 1",
+      "type t = abs^^slider_bad(Int) -> Int in 1",
     ],
   ),
   (
@@ -930,7 +1021,16 @@ let agree = [
   ),
   (
     "symbols that touch and that the editor keeps apart",
-    ["let x=-1 in x", "[1,-2]", "1+-1", "a&&!b", "!!x", "a::-b"],
+    [
+      "let x=-1 in x",
+      "[1,-2]",
+      "1+-1",
+      "a&&!b",
+      "!!x",
+      "a::-b",
+      "case x|-1 => 1 end",
+      "case -1|-1=>1|_=>0 end",
+    ],
   ),
   (
     "A missing module binder",
@@ -1070,7 +1170,7 @@ let module_with_int_type = text => {
   };
 };
 
-/* Each text of a table has all five properties, and loads fast if it must. */
+/* Each text of a table has all six properties, and loads fast if it must. */
 let table = (~must_load, rows) =>
   List.map(rows, ~f=((name, texts)) =>
     Alcotest.test_case(name, `Quick, () =>

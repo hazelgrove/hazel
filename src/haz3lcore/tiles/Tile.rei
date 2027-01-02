@@ -19,6 +19,7 @@ let is_dot: t => bool;
 let is_tuple_label_eq: t => bool;
 let is_paren_shaped: t => bool;
 let is_empty_tuple_shaped: t => bool;
+let is_empty_brackets: t => bool;
 let is_explicit_hole: t => bool;
 let is_multidelimiter: t => bool;
 let ends_with_in: t => bool;
@@ -36,6 +37,7 @@ let to_piece: tile => piece;
 /* the tile with its children mapped; the same tile when every child comes
    back as the same object */
 let map_children: (segment => segment, t) => t;
+let map_children_sorted: ((Sort.t, segment) => segment, t) => t;
 let sorted_children: t => list((Sort.t, segment));
 let contained_children: t => list((t, Base.segment, t));
 let shard_of: (t, int) => t;
@@ -50,3 +52,4 @@ let disassemble: t => segment;
 let reassemble: Util.Aba.t(t, segment) => t;
 let pop_l: t => (piece, segment);
 let pop_r: t => (segment, piece);
+let close_empty_pair: (~keep_hole: Util.Id.t => bool, t) => t;

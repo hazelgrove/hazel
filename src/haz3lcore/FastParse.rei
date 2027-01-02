@@ -43,6 +43,6 @@ let of_text:
     string
   ) =>
   option(Segment.t);
-/* A parsed segment as typing its text at `place` would give it, or None if that
-   has other tokens. */
+/* A parsed segment settled at `place`, or None if typing its opening
+   delimiters there would open other forms. */
 let as_typed: (~place: Form.Expansion.place, Segment.t) => option(Segment.t);

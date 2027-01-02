@@ -516,7 +516,14 @@ let split_char_selection =
     /* What a token leaves can be several: the `..a` of `1...a` is `..` and `a`.
        A label in quotes that is cut stays as it is. */
     let seg = (tok: Token.t): Segment.t =>
-      (String.contains(tok, '`') ? [tok] : Form.tokens_of_run(tok))
+      (
+        String.contains(tok, '`')
+          ? [tok]
+          : Form.tokens_of_run(
+              ~sort=Relatives.token_sort(~root, ~text=tok, z.relatives),
+              tok,
+            )
+      )
       |> List.map(~f=tok => typed_piece(~id=Id.mk(), tok, z, ~root));
     /* Offsets are token positions of the caret, one past the char they name */
     let cut = (tok: Token.t, n: int) =>

@@ -125,6 +125,7 @@ let unparenthesize: t => t;
 let split_space_run: t => (list(Piece.t), t);
 let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));
 let map_deep: (t => t, Piece.segment) => t;
+let map_deep_with_sort: ((Sort.t, t) => t, Sort.t, Piece.segment) => t;
 let exists_deep: (~f: Piece.t => bool, t) => bool;
 let without_owed_spaces: t => t;
 let map_indents: (~f: (Secondary.t, t) => t, t) => t;

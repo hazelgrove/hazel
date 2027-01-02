@@ -3280,6 +3280,11 @@ let edits_out_of_order = [
   ("let x : Int} in a", Complete_all(4)),
   /* Also around a hole, `=>` and `|` are two tokens. */
   ("case 1|b(x|x=>1 end", Complete_all(5)),
+  /* 2888/1017: accept-all must not glue `|` and `->` into `|->`. */
+  (
+    "forall (a = x, c = _) | case {} | A => a -> x => ^x end",
+    Complete_all(40),
+  ),
   /* The selection ends between the two brackets of an empty pair. */
   ("?? @< }{ >", Wrap(0, 7, "{")),
   ("1...a", Wrap(2, 5, "(")),
@@ -3803,6 +3808,13 @@ let in_any_order = [
   entered_case(["case a | ", "(b | c)", " => d end"], [1, 3, 2]),
   entered_case(["of_alfa_typ ", "rec a -> a + 1 end"], [2, 1]),
   entered_case(["1 : ", "{ let x : Int; type T = Int -> Int }"], [2, 1]),
+  entered_case(~speed=`Quick, ["case -1", "|-1 => 1 end"], [2, 1]),
+  entered_case(~speed=`Quick, ["of_jdmt ", "G |- 1 end"], [2, 1]),
+  entered_case(
+    ~speed=`Quick,
+    ["of_jdmt ", "G |- 1 end", " + case x|-1 => 1 end"],
+    [2, 1, 3],
+  ),
 ];
 
 /* As it can come from a file. Enter in a string makes a text box instead. */
@@ -3812,39 +3824,59 @@ let string_over_lines = "\"b\n  c\"";
    begins an operand: a negative number, a negation or a sum type. */
 let compact_source = {
   open QCheck.Gen;
-  let* sum = int_bound(3) >|= Int.equal(0);
+  let* kind = int_bound(4);
+  let sum = kind == 0;
+  let case_neg = kind == 1;
   let* tree =
     int_bound(4)
     >>= (
       size =>
-        sum
-          ? pure(leaf(T, "A+B"))
-          : oneof_weighted([
-              (4, gen_tree(E, size)),
-              (1, pure(leaf(E, string_over_lines))),
-            ])
+        if (sum) {
+          pure(leaf(T, "A+B"));
+        } else if (case_neg) {
+          oneof_list(["1", "2", "1.5"]) >|= leaf(E);
+        } else {
+          oneof_weighted([
+            (4, gen_tree(E, size)),
+            (1, pure(leaf(E, string_over_lines))),
+          ]);
+        }
     );
-  let* op = sum ? pure("+") : oneof_list(["-", "!"]);
+  let* op =
+    if (sum) {
+      pure("+");
+    } else if (case_neg) {
+      pure("-");
+    } else {
+      oneof_list(["-", "!"]);
+    };
   let* (around, tail) =
-    sum
-      ? oneof_list([
-          ("type t=", " in 1"),
-          ("let x:", "=? in x"),
-          ("let x:Int->", "=? in x"),
-          ("let x:(Int,", ")=? in x"),
-          ("let x:[", "]=? in x"),
-        ])
-      : oneof_list([
-          ("let x=", " in x"),
-          /* The inner in belongs to an expression used as a module item. */
-          ("let m={let x=", " in x}in m"),
-          ("[1,", "]"),
-          ("(1,", ")"),
-          ("(fun x->", ")(2)"),
-          ("case 1|x=>", " end"),
-          ("1+", ""),
-          ("", ""),
-        ]);
+    if (sum) {
+      oneof_list([
+        ("type t=", " in 1"),
+        ("let x:", "=? in x"),
+        ("let x:Int->", "=? in x"),
+        ("let x:(Int,", ")=? in x"),
+        ("let x:[", "]=? in x"),
+      ]);
+    } else if (case_neg) {
+      oneof_list([
+        ("case x|", "=>1|_=>0 end"),
+        ("case -1|", "=>1|x=>x end"),
+      ]);
+    } else {
+      oneof_list([
+        ("let x=", " in x"),
+        /* The inner in belongs to an expression used as a module item. */
+        ("let m={let x=", " in x}in m"),
+        ("[1,", "]"),
+        ("(1,", ")"),
+        ("(fun x->", ")(2)"),
+        ("case 1|x=>", " end"),
+        ("1+", ""),
+        ("", ""),
+      ]);
+    };
   let text = text_of(tree);
   let rec compact = tokens =>
     switch (tokens) {
@@ -3854,12 +3886,13 @@ let compact_source = {
       let space = SpaceNormalize.joins(a, b);
       a ++ (space ? " " : "") ++ compact([b, ...rest]);
     };
-  return(
+  return((
+    case_neg,
     around
     ++ (String.is_empty(around) ? "" : op)
     ++ compact(tokens_in(read_whole(text)))
     ++ tail,
-  );
+  ));
 };
 /* A child has the same pieces and term on load and paste as when typed. */
 let reads_as_typed = text => {
@@ -4060,17 +4093,20 @@ let compact_code = {
       ~count=800,
       ~aims=[compared, skipped],
       name,
-      QCheck.make(~print=Fn.id, compact_source),
-      text =>
+      QCheck.make(~print=snd, compact_source),
+      ((must_parse, text)) =>
       switch (
         Test_MenhirFuzz.menhir_parse(text),
         FastParse.of_text(~root=Exp, text),
       ) {
       | (None, _)
-      | (_, None) =>
+      | (_, None) when !must_parse =>
         QuickAndSlow.reach(skipped);
         QCheck.assume(false);
         true;
+      | (None, _)
+      | (_, None) =>
+        QCheck.Test.fail_reportf("compact_code: file parser refused %S", text)
       | (Some(_), Some(_)) =>
         QuickAndSlow.reach(compared);
         reads_as_in_a_file(enter, text);
@@ -4106,6 +4142,8 @@ let touching_symbols = [
   ("!!!true", "false"),
   ("let f=fun x->-x in f(-1)", "1"),
   ("case 1|a=>-a end", "-1"),
+  ("case -1|-1=>1|x=>0 end", "1"),
+  ("case 1|-1=>0|x=>x end", "1"),
   ("type T=+A+B in (A:T)", "A"),
   ("let x:+A+Other=Other in x", "Other"),
   ("let f:Int->+A+B=fun x->A in f(-1)", "A"),
@@ -6060,6 +6098,58 @@ let tests = [
         "of_alfa_exp matched_prodval ( rec a -> a with aa end) end",
         Folded(30, 33, Unfold),
       ),
+      no_fault_case(~speed=`Quick, "of_jdmt G |- 1 end", Cut(0, 8)),
+      no_fault_case(
+        ~speed=`Quick,
+        "of_alfa_exp [] |- _ / 1 |- true end",
+        Cut(22, 23),
+      ),
+      Alcotest.test_case(
+        "Relatives.token_sort keeps derivation sort without ~text across stray operators",
+        `Quick,
+        () => {
+          let z = enter(Typed, Zipper.init(), "of_alfa_exp [] |- _ / 1");
+          Alcotest.(check(bool))(
+            "unclosed derivation after stray / stays Drv",
+            true,
+            Sort.is_drv(Relatives.token_sort(~root=Exp, z.relatives)),
+          );
+        },
+      ),
+      Alcotest.test_case(
+        "editing inside parens in an unclosed derivation keeps later |- whole",
+        `Quick,
+        () => {
+          let check_edit = (text, col, actions, expected) => {
+            let at = Action.Move(Point(Util.Point.mk(~row=0, ~col), None));
+            let z =
+              List.fold(
+                [at, ...actions],
+                ~init=enter(Typed, Zipper.init(), text),
+                ~f=(z, a) =>
+                perform_at(~root=Exp, ~syntax=CachedSyntax.init(z), z, a)
+              );
+            let want = enter(Typed, Zipper.init(), expected);
+            Alcotest.(check(list(string)))(
+              text,
+              tokens_in(Zipper.zip(want)),
+              tokens_in(Zipper.zip(z)),
+            );
+          };
+          check_edit(
+            "of_jdmt G (1) |- 2",
+            12,
+            [Insert("+")],
+            "of_jdmt G (1+) |- 2",
+          );
+          check_edit(
+            "of_alfa_exp [] |- _ / 1 |- true",
+            22,
+            [Select(Resize(Local(Right, ByChar))), Insert("(")],
+            "of_alfa_exp [] |- _ / (1) |- true",
+          );
+        },
+      ),
       Alcotest.test_case(
         "reading an operator waits for its settled sort", `Quick, () =>
         List.iter(
@@ -6543,6 +6633,53 @@ let tests = [
             "module M={module M={let ?::[]=1<=.true}}",
             25,
             [Insert("x"), Insert("=")],
+          );
+        },
+      ),
+      Alcotest.test_case(
+        "deleting a selected delimiter remolds the exposed items",
+        `Quick,
+        () => {
+          let edit = (root, text, col, actions) => {
+            let at = Action.Move(Point(Util.Point.mk(~row=0, ~col), None));
+            ignore(action_sequence((root, text, [at, ...actions])));
+          };
+          edit(
+            Exp,
+            "1 : { type T; let x : T = }",
+            25,
+            [
+              Select(Resize(Local(Left, ByToken))),
+              Destruct(Local(Right, BySmart)),
+            ],
+          );
+          edit(
+            Exp,
+            "module M : { module N : { type T; let x : T = } }",
+            45,
+            [
+              Select(Resize(Local(Left, ByToken))),
+              Destruct(Local(Right, BySmart)),
+            ],
+          );
+        },
+      ),
+      Alcotest.test_case(
+        "typing an operand on a new line in a module or signature remolds at item sort",
+        `Quick,
+        () => {
+          let edit = (root, text, col, actions) => {
+            let at = Action.Move(Point(Util.Point.mk(~row=0, ~col), None));
+            ignore(action_sequence((root, text, [at, ...actions])));
+          };
+          edit(Mod, "type ?,?=poly t->a", 18, [Insert("\n"), Insert("c")]);
+          edit(Mod, "type T = Int", 12, [Insert("\n"), Insert("c")]);
+          edit(Sig, "let x", 5, [Insert("\n"), Insert("c")]);
+          edit(
+            Mod,
+            "let x = 1;\nlet y",
+            10,
+            [Destruct(Local(Left, ByChar))],
           );
         },
       ),

@@ -30,19 +30,21 @@ module Any = TermBase.Any;
  */
 
 /* Two quoted derivation terms are equal when they have the same forms and
-   names, whatever their ids and whitespace. What only the printer shows
-   ([IdTagged.annotation_entry]) is compared here, as [same_annotations] does
-   not look inside a quote. Not [Drv.Any.eq], which rule checking uses: it
-   compares holes by id and renames [rec] binders. */
-let drv_equal = (d1: Drv.Any.t, d2: Drv.Any.t): bool =>
+   names, whatever their ids and whitespace. When [compare_annotations] is set,
+   what only the printer shows ([IdTagged.annotation_entry]) is compared too.
+   Not [Drv.Any.eq], which rule checking uses: it compares holes by id and
+   renames [rec] binders. */
+let drv_equal =
+    (~compare_annotations: bool, d1: Drv.Any.t, d2: Drv.Any.t): bool =>
   DrvGrammar.equal_any_t(
     (a, b) =>
-      IdTagged.IdTag.(
-        equal_annotation_entry(
-          annotation_entry_of(~leading_plus=false, a),
-          annotation_entry_of(~leading_plus=false, b),
-        )
-      ),
+      !compare_annotations
+      || IdTagged.IdTag.(
+           equal_annotation_entry(
+             annotation_entry_of(~leading_plus=false, a),
+             annotation_entry_of(~leading_plus=false, b),
+           )
+         ),
     d1,
     d2,
   );
@@ -75,9 +77,10 @@ module Alphas = {
 };
 
 /* The names that they quote are variables of the expression around. */
-let drv_equal_under = (alphas, d1: Drv.Any.t, d2: Drv.Any.t): bool =>
+let drv_equal_under =
+    (~compare_annotations: bool, alphas, d1: Drv.Any.t, d2: Drv.Any.t): bool =>
   switch (alphas) {
-  | [] => drv_equal(d1, d2)
+  | [] => drv_equal(~compare_annotations, d1, d2)
   | [_, ..._] =>
     let same_name = (x, y) =>
       switch (Alphas.are_alpha_equiv(~equal=String.equal, x, y, alphas)) {
@@ -91,7 +94,7 @@ let drv_equal_under = (alphas, d1: Drv.Any.t, d2: Drv.Any.t): bool =>
       Drv.Any.quoted_names(d1),
       Drv.Any.quoted_names(d2),
     )
-    && drv_equal(without_names(d1), without_names(d2));
+    && drv_equal(~compare_annotations, without_names(d1), without_names(d2));
   };
 
 type equality = {
@@ -659,7 +662,7 @@ let equality_with =
       };
     | (ModuleExp(_, _, _), _) => false
     | (DrvQuote(d1, s1), DrvQuote(d2, s2)) =>
-      s1 == s2 && drv_equal_under(alphas_exp, d1, d2)
+      s1 == s2 && drv_equal_under(~compare_annotations, alphas_exp, d1, d2)
     | (DrvQuote(_, _), _) => false
     };
   }
@@ -1705,7 +1708,7 @@ let equality_with =
     | (Hyp(_), _) => false
     | (Any (), Any ()) => true
     | (Any (), _) => false
-    | (Drv(d1), Drv(d2)) => drv_equal(d1, d2)
+    | (Drv(d1), Drv(d2)) => drv_equal(~compare_annotations, d1, d2)
     | (Drv(_), _) => false
     };
   };
@@ -1848,6 +1851,25 @@ let annotations_to_types =
     entries := IdTagged.trace_node(~leading_plus=false, entries^, t);
     continue(t);
   };
+  let trace_drv = (d: Drv.Any.t) => {
+    let _ =
+      DrvGrammar.map_any_annotation(
+        annotation => {
+          entries :=
+            IdTagged.trace_node(
+              ~leading_plus=false,
+              entries^,
+              {
+                annotation,
+                term: (),
+              },
+            );
+          annotation;
+        },
+        d,
+      );
+    ();
+  };
   let is_any = (ty: Typ.t) =>
     switch (any) {
     | Typ(whole) => phys_equal(whole, ty)
@@ -1875,8 +1897,7 @@ let annotations_to_types =
   let f_any = (continue, a: Any.t) =>
     switch (a) {
     | Drv(d) =>
-      let _ =
-        DrvTermBase.Any.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, d);
+      trace_drv(d);
       a;
     | Exp(_)
     | Pat(_)
@@ -1892,14 +1913,19 @@ let annotations_to_types =
     };
   /* A qualified constructor also shows the path and type arguments
      recorded in its result. They must survive an incremental edit. */
-  let f_exp = (go, e: Exp.t) => {
+  let f_exp = (continue, e: Exp.t) => {
+    entries := IdTagged.trace_node(~leading_plus=false, entries^, e);
     switch (e.term) {
+    | DrvQuote(d, _) =>
+      trace_drv(d);
+      e;
     | Constructor(_, Some(Some(schema)))
         when IdTagged.IdTag.selected(e.annotation) =>
-      types := [schema, ...types^]
-    | _ => ()
+      types := [schema, ...types^];
+      continue(e);
+    /* Every other expression form is walked by [continue]. */
+    | _ => continue(e)
     };
-    f(go, e);
   };
   let _ =
     TermBase.Any.map_term(

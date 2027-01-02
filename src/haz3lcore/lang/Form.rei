@@ -20,9 +20,12 @@ type row = (expansion, Mold.t);
 let same_label_rank: (family, Sort.t) => int;
 let forms: list((family, def));
 /* Whether typing, deletion and paste make one token of this string: the one
- * place that says where a run of symbols comes apart. */
-let is_potential_token: Token.t => bool;
-let tokens_of_run: string => list(Token.t);
+ * place that says where a run of symbols comes apart. Outside a derivation,
+ * derivation-only operators such as `|-` do not join. */
+let is_potential_token: (~sort: Sort.t=?, Token.t) => bool;
+let tokens_of_run: (~sort: Sort.t=?, string) => list(Token.t);
+let is_drv_only_operator: Token.t => bool;
+let has_drv_only_operator: string => bool;
 let is_annoying_delim: string => bool;
 /* Returns a list of all strings which are proper prefixes of
  * a non-leading alphanumeric concave delimiter of a compount form.

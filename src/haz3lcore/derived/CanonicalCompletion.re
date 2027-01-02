@@ -1000,22 +1000,40 @@ let opener_schedule =
         | _ => None
         };
       };
+    /* Skip leading whitespace and zero-space placeholder grouts so an opener
+       lands against the content (or closer) it wraps, regardless of whether
+       regrout placed a placeholder grout before or after a newline. */
+    let rec skip_leading = j =>
+      j < Array.length(pieces)
+        ? switch (pieces[j]) {
+          | Secondary(_)
+          | Grout({ spaces: 0, _ }) => skip_leading(j + 1)
+          | Grout(_)
+          | Tile(_)
+          | Projector(_) => j
+          }
+        : j;
     leading_incomplete
     |> List.filter_map(~f=t =>
          index_of(t)
          |> Option.map(~f=idx => {
               let at =
-                clamp_definitions(
-                  t,
-                  clamp_sort(
-                    t,
-                    clamp(
-                      clamp_lines(clamp_walls(t, at_of(idx), idx), idx),
+                min(
+                  idx,
+                  skip_leading(
+                    clamp_definitions(
+                      t,
+                      clamp_sort(
+                        t,
+                        clamp(
+                          clamp_lines(clamp_walls(t, at_of(idx), idx), idx),
+                          idx,
+                        ),
+                        idx,
+                      ),
                       idx,
                     ),
-                    idx,
                   ),
-                  idx,
                 );
               let at = clamp_continuation(t, at, idx);
               switch (witness_for(t, at, idx)) {
@@ -2708,7 +2726,10 @@ and complete_deep =
       seg: Segment.t,
     )
     : completion_result => {
-  let seg = Segment.take_back(seg);
+  let seg = {
+    let taken = Segment.take_back(seg);
+    phys_equal(taken, seg) ? seg : Segment.settle(~was=seg, taken, sort);
+  };
   let seg =
     Sort.equal(sort, Mod) || Sort.equal(sort, Sig)
       ? item_lines(~only_tile, sort, seg) : seg;
@@ -2942,10 +2963,20 @@ let derive_insertions =
       sg,
     );
   let ls = leaves(completed);
-  /* a leaf that can carry an anchor from the given side */
+  /* a leaf that can carry an anchor from the given side; a partial-prefix
+     witness shard is still visible in the buffer at its absorbed token id,
+     so later synthesized runs (`end` after `=>` in `case|()=`) anchor on
+     that token instead of walking backwards past it */
   let anchor_of = (~right: bool, (l, orig): (leaf, bool)): option(Id.t) =>
     if (!orig) {
-      None;
+      switch (l) {
+      | LShard(t, i) =>
+        prefix_of(t, i)
+        |> Option.map(~f=(sp: Language.IdTagged.IdTag.shard_prefix) =>
+             sp.token_id
+           )
+      | LPiece(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) => None
+      };
     } else {
       switch (l) {
       | LPiece(Secondary(_))
@@ -3012,6 +3043,17 @@ let derive_insertions =
         | None => walkable(arr[j]) ? anchor_right(j + 1) : None
         }
       );
+  /* A synthesized shard that completes a written prefix (`=` -> `=>`) anchors
+     at that visible prefix token, so synthesized closers before it (`)` in
+     `case|(=`) belong to their own earlier run, before the prefix. */
+  let is_witness_leaf = ((l, orig): (leaf, bool)): bool =>
+    !orig
+    && (
+      switch (l) {
+      | LShard(t, i) => Option.is_some(prefix_of(t, i))
+      | LPiece(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) => false
+      }
+    );
   /* runs: [start, stop) of consecutive synthesized leaves */
   let rec runs = (j: int, acc) =>
     if (j >= n) {
@@ -3019,7 +3061,9 @@ let derive_insertions =
     } else if (snd(arr[j])) {
       runs(j + 1, acc);
     } else {
-      let rec stop = k => k < n && !snd(arr[k]) ? stop(k + 1) : k;
+      let rec stop = k =>
+        k < n && !snd(arr[k]) && (k == j || !is_witness_leaf(arr[k]))
+          ? stop(k + 1) : k;
       let k = stop(j);
       runs(k, [(j, k), ...acc]);
     };
@@ -3109,6 +3153,67 @@ let derive_insertions =
 
 /* === Integration Points === */
 
+/* Collapse brackets completed around nothing (`f(`, `let x = (`) into their
+   atomic empty-pair tokens (`f()`, `let x = ()`), matching `Settle.close_empty_pairs`
+   so virtual completion agrees with acceptance. Only tiles completed by this
+   pass collapse, leaving any pre-existing probed `( ? )` or spaced hole
+   (`( ` after backspacing `)` in `( )`) alone. */
+let close_empty_pairs =
+    (~original: Segment.t, ~records: list(shard_record), seg: Segment.t)
+    : Segment.t =>
+  if (List.is_empty(records)) {
+    seg;
+  } else {
+    let completed =
+      List.fold(records, ~init=Id.Set.empty, ~f=(s, r: shard_record) =>
+        Id.Set.add(s, r.tile_id)
+      );
+    let spaced_holes = {
+      let rec collect = (acc, sg: Segment.t) =>
+        List.fold(sg, ~init=acc, ~f=(acc, p: Piece.t) =>
+          switch (p) {
+          | Grout({ id, spaces, _ }) when spaces > 0 => Id.Set.add(acc, id)
+          | Tile(t) => List.fold(t.children, ~init=acc, ~f=collect)
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => acc
+          }
+        );
+      collect(Id.Set.empty, original);
+    };
+    let keep_hole = id => Id.Set.mem(spaced_holes, id);
+    let rec go = (sort: Sort.t, sg: Segment.t): Segment.t => {
+      let collapsed_here = ref(false);
+      let sg' =
+        List.map(sg, ~f=(p: Piece.t) =>
+          switch (p) {
+          | Tile(t0) =>
+            let t = Tile.map_children_sorted(go, t0);
+            let t' =
+              Id.Set.mem(completed, t.id)
+                ? Tile.close_empty_pair(~keep_hole, t) : t;
+            if (!phys_equal(t', t)) {
+              collapsed_here := true;
+            };
+            phys_equal(t', t0) ? p : Piece.Tile(t');
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => p
+          }
+        );
+      /* Collapsing empty brackets changes their label and nibs (`["(", ")"]`
+         to `["()"]`); remold and regrout the enclosing segment at its sort
+         just as Settle does when the closing bracket is typed (e.g. `?:?(`,
+         `type x(`, `of_alfa_typ(d(`). */
+      collapsed_here^
+        ? sg'
+          |> Segment.remold(_, sort)
+          |> Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave()))
+        : sg';
+    };
+    go(Sort.Exp, seg);
+  };
+
 /* The completion of a program that stays as it is. The spaces that its holes
    owe (Grout.t) are not in it yet, so a hole that the completion does without
    does not give them back here, as it does when the completion is committed
@@ -3116,18 +3221,38 @@ let derive_insertions =
 let complete_virtually = (seg: Segment.t): completion_result =>
   complete_segment_deep(~sort=Sort.Exp, Segment.without_owed_spaces(seg));
 
-let for_make_term = complete_virtually;
-
-let for_editor = (seg: Segment.t): completion_result => {
+let for_make_term = (seg: Segment.t): completion_result => {
   let result = complete_virtually(seg);
   {
     ...result,
-    insertions:
-      derive_insertions(
+    completed_seg:
+      close_empty_pairs(
         ~original=seg,
         ~records=result.shard_records,
         result.completed_seg,
       ),
+  };
+};
+
+let for_editor = (seg: Segment.t): completion_result => {
+  let result = complete_virtually(seg);
+  /* Derive display/Tab insertions before closing empty pairs so `(` still
+     emits its closing `)` chip. */
+  let insertions =
+    derive_insertions(
+      ~original=seg,
+      ~records=result.shard_records,
+      result.completed_seg,
+    );
+  {
+    ...result,
+    completed_seg:
+      close_empty_pairs(
+        ~original=seg,
+        ~records=result.shard_records,
+        result.completed_seg,
+      ),
+    insertions,
   };
 };
 

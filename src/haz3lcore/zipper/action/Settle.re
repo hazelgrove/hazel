@@ -25,8 +25,14 @@ let at_form_delimiter = (z: Zipper.t): bool =>
 let selected_code = (z: Zipper.t): Segment.t =>
   Zipper.clear_buffer(z).selection.content;
 
-let program = (z: Zipper.t): Segment.t =>
-  Relatives.zip(~sel=selected_code(z), z.relatives);
+/* Reassemble across the selection so a tile split by selecting one of its
+ * delimiters still appears complete in `was`, and deleting that delimiter
+ * remolds the newly exposed pieces instead of treating them as already settled. */
+let program = (z: Zipper.t): Segment.t => {
+  let z = Zipper.clear_buffer(z);
+  Selection.is_empty(z.selection)
+    ? Zipper.zip(z) : Zipper.unselect_and_zip(z);
+};
 
 /* Put together, with the delimiters that lost their form set free (the `=`,
  * where the `let` before it became `letter`), molded and grouted around the
@@ -156,7 +162,14 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
     | [t] => is_symbol(t)
     | [_, _, ..._] => List.exists(tokens, ~f=is_symbol)
     };
-  let wanted = is_run ? Form.tokens_of_run(String.concat(tokens)) : tokens;
+  let wanted =
+    if (is_run) {
+      let run = String.concat(tokens);
+      let sort = Relatives.token_sort(~root, ~text=run, z.relatives);
+      Form.tokens_of_run(~sort, run);
+    } else {
+      tokens;
+    };
   if (List.equal(String.equal, tokens, wanted)) {
     z;
   } else {
@@ -238,7 +251,7 @@ let merging =
     : Zipper.t => {
   let seam = deleted ? without_gap(~was, z) : z;
   (
-    switch (Insert.will_merge(seam)) {
+    switch (Insert.will_merge(~root, seam)) {
     | Some(_) =>
       seam
       |> Insert.merge_or_noop(~root)
@@ -316,25 +329,11 @@ let around_selection =
 let close_empty_pairs = (z: Zipper.t): Zipper.t =>
   Zipper.MapPiece.go(
     fun
-    | Tile({ children: [[Grout(hole) as p]], sort, _ } as t)
-        when
-          Tile.is_complete(t)
-          && Piece.is_gap(p)
-          && Token.is_opening_bracket(Tile.token(t, 0))
-          && !Zipper.has_manual(z, hole.id) => {
-        let (form, sort) =
-          Form.classify_label(sort, [String.concat(Tile.label(t))]);
-        let token: Piece.t =
-          Tile({
-            ...t,
-            form,
-            sort,
-            shards: [0],
-            children: [],
-          });
-        [token];
+    | Tile(t) as p => {
+        let t' = Tile.close_empty_pair(~keep_hole=Zipper.has_manual(z), t);
+        phys_equal(t', t) ? [p] : [Tile(t')];
       }
-    | (Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p => [p],
+    | (Grout(_) | Secondary(_) | Projector(_)) as p => [p],
     z,
   );
 

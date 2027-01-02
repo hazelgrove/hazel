@@ -53,6 +53,16 @@ let is_paren_shaped = (t: t): bool =>
 let is_empty_tuple_shaped = (t: t): bool =>
   t.form == Form.Compound(ApEmpty) || t.form == Form.Tok(Token.empty_tuple);
 
+let is_empty_brackets = (t: t): bool =>
+  List.equal(Int.equal, t.shards, [0])
+  && (
+    switch (single_token(t)) {
+    | Some("()" | "[]" | "{}") => true
+    | Some(_)
+    | None => false
+    }
+  );
+
 let is_explicit_hole = (t: t): bool =>
   t.form == Form.Tok(Token.explicit_hole);
 
@@ -147,6 +157,31 @@ let map_children = (f: Base.segment => Base.segment, t: t): t => {
       children,
     };
 };
+
+let map_children_sorted = (f: (Sort.t, Base.segment) => Base.segment, t: t): t =>
+  switch (t.children) {
+  | [] => t
+  | _ =>
+    let mold = mold(t);
+    let rec go = (shards, children) =>
+      switch (shards, children) {
+      | ([i, ...shards], [c, ...rest]) =>
+        let c' = f(Mold.child_sort(mold, i), c);
+        let rest' = go(shards, rest);
+        phys_equal(c', c) && phys_equal(rest', rest)
+          ? children : [c', ...rest'];
+      | (_, []) => []
+      /* Shards always outnumber children by one in a valid tile. */
+      | ([], _) => children
+      };
+    let children = go(t.shards, t.children);
+    phys_equal(children, t.children)
+      ? t
+      : {
+        ...t,
+        children,
+      };
+  };
 
 /* Where a delimiter is missing, a child has the sort of the slot that it
    starts in, as for Segment.remold. */
@@ -256,3 +291,49 @@ let pop_r = (tile: t): (segment, piece) =>
   disassemble(tile)
   |> ListUtil.split_last_opt
   |> OptUtil.get_or_raise(Empty_tile);
+
+/* Brackets with only an unspaced, unprobed operand hole between them collapse
+ * into their atomic empty-pair token (`()`, `[]`, `{}`). Shared by settling
+ * and virtual completion so offers and acceptance agree on `f(` and `let x = (`. */
+let close_empty_pair = (~keep_hole: Id.t => bool, t: t): t =>
+  switch (t) {
+  | { children: [[Base.Grout(hole)]], sort, _ }
+      when
+        hole.spaces == 0
+        && is_complete(t)
+        && Token.is_opening_bracket(token(t, 0))
+        && !keep_hole(hole.id) =>
+    let tok = String.concat(label(t));
+    let (form, sort) =
+      switch (t.form, sort) {
+      | (Form.Compound(Ap), (Exp | Pat | MPat | Drv(Exp)) as s) => (
+          Form.Compound(ApEmpty),
+          s,
+        )
+      | (
+          Form.Compound(Ap),
+          Typ | TPat | Rul | Mod | Sig | Hyp | Label | Any |
+          Drv(Jdmt | Ctx | Prop | Pat | Typ | TPat),
+        ) => (
+          Form.Tok(tok),
+          Sort.Any,
+        )
+      /* Non-application brackets (`()`, `[]`, `{}`) classify as atomic tokens;
+         never let a missing sort row (such as `TPat` for `type(`) fall back to
+         postfix `ApEmpty`. */
+      | (Form.Tok(_) | Form.TokInfix(_) | Form.Compound(_), _) =>
+        switch (Form.classify_label(sort, [tok])) {
+        | (Form.Compound(ApEmpty), _) => (Form.Tok(tok), Sort.Any)
+        | fs => fs
+        }
+      };
+    {
+      ...t,
+      form,
+      sort,
+      shards: [0],
+      children: [],
+    };
+  /* Incomplete tiles, non-brackets, or brackets with content/spaces stay as-is. */
+  | _ => t
+  };

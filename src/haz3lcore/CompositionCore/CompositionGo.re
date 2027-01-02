@@ -268,7 +268,12 @@ module Local = {
       };
       let fuses = (l: option(Token.t), r: option(Token.t)): bool =>
         switch (l, r) {
-        | (Some(l), Some(r)) => Form.is_potential_token(Token.append(l, r))
+        | (Some(l), Some(r)) =>
+          let joined = Token.append(l, r);
+          Form.is_potential_token(
+            ~sort=Relatives.token_sort(~root=Exp, ~text=joined, z.relatives),
+            joined,
+          );
         | _ => false
         };
       let space = () =>

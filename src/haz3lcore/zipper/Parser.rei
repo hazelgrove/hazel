@@ -3,7 +3,7 @@ let segment_cache: ref(option((string, Segment.t)));
    including fragments pasted at an existing comment's inner caret. */
 let prepare_clipboard: (ZipperBase.t, string) => string;
 let set_segment_cache: (option(Segment.t), string) => unit;
-let boundary_merges: (string, Zipper.t) => bool;
+let boundary_merges: (~sort: Sort.t=?, string, Zipper.t) => bool;
 /* The keys to type at once, and those after them: a pasted name before existing
    code is typed whole, as is more of a string, a comment or a quoted label. */
 let next_keys: (Zipper.t, list(string)) => (list(string), list(string));

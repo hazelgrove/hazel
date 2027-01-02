@@ -72,6 +72,42 @@ let sort =
     List.rev(pre),
   );
 
+let has_unclosed_drv = (seg: Segment.t): bool =>
+  List.exists(seg, ~f=p =>
+    switch (p) {
+    | Piece.Tile(t) when !Tile.has_end(Right, t) =>
+      Sort.is_drv(snd(Tile.nibs(t)).sort)
+    | Piece.Tile(_)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
+    }
+  );
+
+/* Sort governing token boundaries: inside a derivation, a stray expression
+ * operator like `/` does not leave the derivation's token rules (as in
+ * `Segment.remold_template`). When `text` contains no derivation-only
+ * operator, token cutting is identical in every sort, so return `Sort.Exp`
+ * without walking `pre`. */
+let token_sort = (~root, ~text=?, r: t): Sort.t =>
+  switch (text) {
+  | Some(text) when !Form.has_drv_only_operator(text) => Sort.Exp
+  | _ =>
+    let enclosing = Ancestors.sort(root, r.ancestors);
+    if (Sort.is_drv(enclosing)) {
+      enclosing;
+    } else {
+      let s = sort(~root, r);
+      if (Sort.is_drv(s)) {
+        s;
+      } else if (has_unclosed_drv(fst(r.siblings))) {
+        Sort.Drv(Exp);
+      } else {
+        s;
+      };
+    };
+  };
+
 let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
   siblings: Siblings.remold(siblings, Ancestors.sort(root, ancestors)),
   ancestors,

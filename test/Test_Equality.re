@@ -1669,20 +1669,40 @@ let tests = (
         );
       },
     ),
-    /* A recompute gate must see a change that only the printer can see. */
+    /* A recompute gate must see a change that only the printer can see,
+       while annotation-blind equality ignores completion masks inside quotes
+       just as it does outside them. */
     test_case(
-      "A tile completed inside a derivation quote counts with annotations",
+      "A tile completed inside a derivation quote counts only with annotations",
       `Quick,
-      () =>
-      check(
-        bool,
-        "with annotations",
-        false,
-        Equality.syntactic_with_annotations.exp(
-          parse("of_alfa_exp (1 + 2 end"),
-          parse("of_alfa_exp (1 + 2) end"),
-        ),
-      )
+      () => {
+        let incomplete = parse("of_alfa_exp (1 + 2 end");
+        let complete = parse("of_alfa_exp (1 + 2) end");
+        check(
+          bool,
+          "syntactic ignores completion mask",
+          true,
+          Equality.syntactic.exp(incomplete, complete),
+        );
+        check(
+          bool,
+          "semantic ignores completion mask",
+          true,
+          Equality.semantic.exp(incomplete, complete),
+        );
+        check(
+          bool,
+          "syntactic with annotations sees completion mask",
+          false,
+          Equality.syntactic_with_annotations.exp(incomplete, complete),
+        );
+        check(
+          bool,
+          "semantic with annotations sees completion mask",
+          false,
+          Equality.semantic_with_annotations.exp(incomplete, complete),
+        );
+      },
     ),
     /* Equality stops at a type that is one object on both sides, or that it
        has found equal before (StaticsBase.embedded_typ makes such types). */

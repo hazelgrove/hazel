@@ -124,6 +124,121 @@ let keep_pair =
    Identity-preserving: each part of the zipper, up to the zipper itself, comes
    back as the same object when [f] gives all its segments back as the same
    objects. */
+let map_segments_with_sort =
+    (
+      ~ancestor_id=Fun.id,
+      ~root: Sort.t,
+      f: (Sort.t, Segment.t) => Segment.t,
+      z: t,
+    )
+    : t => {
+  let suf_sort = (parent_sort: Sort.t, a: Ancestor.t, pre: Segment.t): Sort.t =>
+    if (Sort.is_drv(parent_sort)) {
+      parent_sort;
+    } else {
+      let after_a = snd(Ancestor.nibs(a)).sort;
+      if (Sort.is_drv(after_a)) {
+        after_a;
+      } else {
+        let after_pre =
+          Relatives.token_sort(
+            ~root=parent_sort,
+            {
+              siblings: (pre, []),
+              ancestors: [],
+            },
+          );
+        Sort.is_drv(after_pre) ? after_pre : parent_sort;
+      };
+    };
+  let of_ancestor_siblings = (parent_sort, a, (pre, suf) as sibs) =>
+    keep_pair(
+      f(parent_sort),
+      List.is_empty(suf)
+        ? f(parent_sort) : f(suf_sort(parent_sort, a, pre)),
+      sibs,
+    );
+  let map_kids = (mold, shards, kids) => {
+    let rec go = (shards, kids) =>
+      switch (shards, kids) {
+      | ([i, ...shards], [c, ...rest]) =>
+        let c' = f(Mold.child_sort(mold, i), c);
+        let rest' = go(shards, rest);
+        phys_equal(c', c) && phys_equal(rest', rest)
+          ? kids : [c', ...rest'];
+      | (_, []) => []
+      /* Shards always outnumber children by one in a valid ancestor. */
+      | ([], _) => kids
+      };
+    go(shards, kids);
+  };
+  let of_ancestor = (ancestor: Ancestor.t): Ancestor.t => {
+    let mold = Ancestor.mold(ancestor);
+    let (shards_l, shards_r) = ancestor.shards;
+    let children =
+      keep_pair(
+        map_kids(mold, shards_l),
+        map_kids(mold, shards_r),
+        ancestor.children,
+      );
+    let id = ancestor_id(ancestor.id);
+    phys_equal(id, ancestor.id) && phys_equal(children, ancestor.children)
+      ? ancestor
+      : {
+        ...ancestor,
+        id,
+        children,
+      };
+  };
+  let rec of_ancestors = (ancestors: Ancestors.t): (Sort.t, Ancestors.t) =>
+    switch (ancestors) {
+    | [] => (root, [])
+    | [(a, _) as gen, ...rest] =>
+      let (parent_sort, rest') = of_ancestors(rest);
+      let gen' =
+        keep_pair(of_ancestor, of_ancestor_siblings(parent_sort, a), gen);
+      (
+        Ancestor.sort(a),
+        phys_equal(gen', gen) && phys_equal(rest', rest)
+          ? ancestors : [gen', ...rest'],
+      );
+    };
+  let (sib_sort, ancestors) = of_ancestors(z.relatives.ancestors);
+  let content =
+    List.is_empty(z.selection.content)
+      ? f(sib_sort, z.selection.content)
+      : f(Relatives.token_sort(~root, z.relatives), z.selection.content);
+  let siblings =
+    keep_pair(
+      f(sib_sort),
+      List.is_empty(snd(z.relatives.siblings))
+        ? f(sib_sort) : f(Relatives.token_sort(~root, z.relatives)),
+      z.relatives.siblings,
+    );
+  let selection: Selection.t =
+    phys_equal(content, z.selection.content)
+      ? z.selection
+      : {
+        ...z.selection,
+        content,
+      };
+  let relatives: Relatives.t =
+    phys_equal(ancestors, z.relatives.ancestors)
+    && phys_equal(siblings, z.relatives.siblings)
+      ? z.relatives
+      : {
+        ancestors,
+        siblings,
+      };
+  phys_equal(selection, z.selection) && phys_equal(relatives, z.relatives)
+    ? z
+    : {
+      ...z,
+      selection,
+      relatives,
+    };
+};
+
 let map_segments = (~ancestor_id=Fun.id, f: Segment.t => Segment.t, z: t): t => {
   let of_siblings = keep_pair(f, f);
   let of_ancestor = (ancestor: Ancestor.t): Ancestor.t => {
@@ -252,4 +367,8 @@ module MapSegment = {
 
   /* Maps the updater over all segments in the zipper */
   let go = (f: updater): (t => t) => map_segments(Segment.map_deep(f));
+
+  let go_with_sort =
+      (~root: Sort.t, f: (Sort.t, Segment.t) => Segment.t): (t => t) =>
+    map_segments_with_sort(~root, Segment.map_deep_with_sort(f));
 };

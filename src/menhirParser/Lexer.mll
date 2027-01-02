@@ -45,11 +45,25 @@ let last_token = ref ("", 0, false, false)
 
 let reset () = delim_stack := []; open_hints := 0; last_token := ("", 0, false, false)
 
+let is_trigger_token next =
+  Language.Token.is_projector_invoke next
+  || Option.exists
+       (Option.bind
+          (Language.Token.of_projector_invoke_base next)
+          ~f:Language.ProjectorKind.of_name_opt)
+       ~f:Language.ProjectorKind.is_refractor
+
+let next_is_paren lexbuf =
+  if lexbuf.lex_curr_pos = lexbuf.lex_buffer_len && not lexbuf.lex_eof_reached then
+    lexbuf.refill_buff lexbuf;
+  lexbuf.lex_curr_pos < lexbuf.lex_buffer_len
+  && Char.equal (Bytes.get lexbuf.lex_buffer lexbuf.lex_curr_pos) '('
+
 (* Whether the editor reads two tokens otherwise for the gap between them.
    Without one, it goes on with a token as long as it can: `a|=>b` has the
    operator `|=`, and `test$_$` is one name. With one, brackets hold a hole:
    `[ ]` is a list of one. *)
-let gap_matters ~is_potential_token ~gap last next =
+let gap_matters ~is_potential_token ~gap ~is_trigger last next =
   if gap then
     match last, next with
     | "[", "]" | "{", "}" -> true
@@ -59,12 +73,14 @@ let gap_matters ~is_potential_token ~gap last next =
     | "", _ | _, "" | "[", "]" | "{", "}" -> false
     | _ ->
       let first =
-        if Char.to_int next.[0] < 128 then String.prefix next 1
+        if Char.to_int next.[0] < 128
+           && (String.length next = 1 || Char.to_int next.[1] < 128)
+        then String.prefix next 1
         else fst (Language.Token.split_nth next 1) in
-      (* A trigger separates its argument from its neighbours, even in
-         `in^^probe((x))`. Check here, before the weave removes the trigger. *)
-      is_potential_token (last ^ first)
-      && Option.is_none (Language.Token.of_projector_invoke next)
+      (* A saved trigger invocation (`^^kind(`) separates its argument from its
+         neighbours, even in `in^^probe((x))`. Check here, before the weave
+         removes the trigger. *)
+      is_potential_token (last ^ first) && not (is_trigger next)
 
 (* Keywords matched after lexing an identifier rather than as rules of their
    own: one more literal rule per keyword overflows ocamllex's transition
@@ -350,7 +366,8 @@ let token ~is_potential_token lexbuf =
   let token = raw_token lexbuf in
   let text = lexeme lexbuf in
   let last, last_end, fact_name, label = !last_token in
-  if gap_matters ~is_potential_token ~gap:(lexeme_start lexbuf > last_end) last text then
+  let is_trigger next = is_trigger_token next && next_is_paren lexbuf in
+  if gap_matters ~is_potential_token ~gap:(lexeme_start lexbuf > last_end) ~is_trigger last text then
     raise (Failure ("Lex error: the editor reads '" ^ last ^ "' and '" ^ text ^ "' otherwise here"));
   if label && spelling_lost text token then
     raise (Failure ("Lex error: the editor keeps the spelling of the label '" ^ text ^ "'"));

@@ -335,6 +335,22 @@ let map_item_lines = (seg: t, ~f) =>
     f(false, seg);
   };
 
+/* Whether `acc` (reversed) has a line break since the previous non-secondary
+   piece, so a convex-left piece after a convex shape leaves a concave grout
+   beside a line break (an implicit item separator) when regrouted. */
+let rec after_linebreak = (acc: t): bool =>
+  switch (acc) {
+  | [Secondary(w), ...tl] =>
+    Secondary.is_linebreak(w) || after_linebreak(tl)
+  | [Grout(_) | Tile(_) | Projector(_), ..._]
+  | [] => false
+  };
+
+let in_item_list = (parent_sorts: list(Sort.t)): bool =>
+  List.exists(parent_sorts, ~f=s =>
+    Sort.equal(s, Sort.Mod) || Sort.equal(s, Sort.Sig)
+  );
+
 /* A dot in a pattern changes the preceding application into an
    expression. In make(A).N.C(x) this includes A and the earlier dot,
    but not (x). Stop at the preceding dot, whose receiver is already an
@@ -387,7 +403,6 @@ let skip_secondary_and_grout = (p: Piece.t): bool =>
   | Tile(_)
   | Projector(_) => false
   };
-
 /* The [remold_*] functions go over a segment with [acc], what is already
    remolded, last piece first. Each recursion along the segment is a tail call:
    a segment can have tens of thousands of pieces, and a browser's stack does
@@ -818,12 +833,19 @@ and remold_typ_uni =
     | Secondary(_)
     | Grout(_) => remold_typ_uni([hd, ...acc], shape, tl, parent_sorts)
     | Projector(p) =>
-      remold_typ_uni(
-        [hd, ...acc],
-        snd(ProjectorCore.shapes(p)),
-        tl,
-        parent_sorts,
-      )
+      if (shape == Nib.Shape.Convex
+          && fst(ProjectorCore.shapes(p)) == Nib.Shape.Convex
+          && after_linebreak(acc)
+          && in_item_list(parent_sorts)) {
+        (acc, shape, seg);
+      } else {
+        remold_typ_uni(
+          [hd, ...acc],
+          snd(ProjectorCore.shapes(p)),
+          tl,
+          parent_sorts,
+        );
+      }
     | Tile(t) =>
       switch (remold_type_operand(acc, shape, t, tl)) {
       | None when is_unmolded(t) =>
@@ -856,6 +878,19 @@ and remold_typ_uni =
             ) => (
           acc,
           Nib.Shape.concave(),
+          seg,
+        )
+      /* A convex-left token on a new line after a convex type will leave an
+         implicit item separator when regrouted; return to the enclosing
+         module or signature now so molds match after regrouting. */
+      | Some(t)
+          when
+            shape == Nib.Shape.Convex
+            && fst(Tile.shapes(t)) == Nib.Shape.Convex
+            && after_linebreak(acc)
+            && in_item_list(parent_sorts) => (
+          acc,
+          shape,
           seg,
         )
       | Some(t) when !Tile.has_end(Right, t) => remold_unclosed(acc, t, tl)
@@ -893,12 +928,19 @@ and remold_pat_uni =
     | Secondary(_)
     | Grout(_) => remold_pat_uni([hd, ...acc], shape, tl, parent_sorts)
     | Projector(p) =>
-      remold_pat_uni(
-        [hd, ...acc],
-        snd(ProjectorCore.shapes(p)),
-        tl,
-        parent_sorts,
-      )
+      if (shape == Nib.Shape.Convex
+          && fst(ProjectorCore.shapes(p)) == Nib.Shape.Convex
+          && after_linebreak(acc)
+          && in_item_list(parent_sorts)) {
+        (acc, shape, seg);
+      } else {
+        remold_pat_uni(
+          [hd, ...acc],
+          snd(ProjectorCore.shapes(p)),
+          tl,
+          parent_sorts,
+        );
+      }
     | Tile(t) =>
       switch (remold_operand(Pat, shape, t, tl)) {
       | None when is_unmolded(t) =>
@@ -909,6 +951,16 @@ and remold_pat_uni =
           parent_sorts,
         )
       | None => (acc, shape, seg)
+      | Some(t)
+          when
+            shape == Nib.Shape.Convex
+            && fst(Tile.shapes(t)) == Nib.Shape.Convex
+            && after_linebreak(acc)
+            && in_item_list(parent_sorts) => (
+          acc,
+          shape,
+          seg,
+        )
       | Some(t) when !Tile.has_end(Right, t) => remold_unclosed(acc, t, tl)
       | Some({ form: Compound(Dot), _ } as t) =>
         let (acc, shape, rest) =
@@ -3018,6 +3070,22 @@ let rec map_deep = (f: t => t, seg: t): t => {
          switch (p) {
          | Tile(t) =>
            let t' = Tile.map_children(map_deep(f), t);
+           phys_equal(t', t) ? p : Piece.Tile(t');
+         | Grout(_)
+         | Projector(_)
+         | Secondary(_) => p
+         }
+       );
+  ptr_eq(out, seg) ? seg : out;
+};
+
+let rec map_deep_with_sort = (f: (Sort.t, t) => t, sort: Sort.t, seg: t): t => {
+  let out =
+    f(sort, seg)
+    |> List.map(~f=(p: Piece.t) =>
+         switch (p) {
+         | Tile(t) =>
+           let t' = Tile.map_children_sorted(map_deep_with_sort(f), t);
            phys_equal(t', t) ? p : Piece.Tile(t');
          | Grout(_)
          | Projector(_)

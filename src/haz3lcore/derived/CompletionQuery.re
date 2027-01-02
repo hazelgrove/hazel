@@ -5,9 +5,21 @@
 
 open Util;
 
-/* These gapless pairs are single atomic tokens, with no child hole. */
+/* These gapless pairs are single atomic tokens, with no child hole.
+   Zero-space operand grouts between the opener and caret (`{` after
+   deleting ` }`) are invisible placeholders, not written whitespace. */
 let fuses_empty = (left: Segment.t, text: string): bool =>
-  List.last(left)
+  List.rev(left)
+  |> List.drop_while(
+       ~f=
+         fun
+         | Piece.Grout({ spaces: 0, _ }) => true
+         | Piece.Grout(_)
+         | Piece.Tile(_)
+         | Piece.Secondary(_)
+         | Piece.Projector(_) => false,
+     )
+  |> List.hd
   |> Option.bind(~f=SpaceNormalize.last_token)
   |> Option.exists(~f=token =>
        List.mem(
@@ -131,9 +143,29 @@ let chips_at_caret =
            )
       | _ => false
       };
+    /* A closer whose completed tile collapsed into an atomic empty pair
+       (`()`, `[]`, `{}`) only lands in that same program when typed right
+       against its opener: past written whitespace (`( |`), typing `)` keeps
+       the space and produces a hole `(?)` instead of `()`. Missing openers
+       (shard 0) use ApplyCompletion(One) and must not be filtered here. */
+    let fits_empty_pair = (ins: CanonicalCompletion.insertion) =>
+      switch (ins.delimiters) {
+      | [{ of_shard: Some((id, shard)), text, typed_len: None, _ }, ..._]
+          when shard > 0 =>
+        switch (Segment.find_ctx(result.completed_seg, id)) {
+        | Some((_, _, Piece.Tile(t))) when Tile.is_empty_brackets(t) =>
+          fuses_empty(l, text)
+        | Some((_, _, Piece.Tile(_) | Grout(_) | Secondary(_) | Projector(_)))
+        | None => true
+        }
+      | []
+      | [{ of_shard: None | Some((_, _)), _ }, ..._] => true
+      };
     probe(List.rev(l), ~facing=Direction.Right, ~adjacent=true)
     @ probe(r, ~facing=Direction.Left, ~adjacent=false)
-    |> List.filter(~f=((_, ins)) => same_reading(ins))
+    |> List.filter(~f=((_, ins)) =>
+         same_reading(ins) && fits_empty_pair(ins)
+       )
     |> List.sort(~compare=((i, _), (j, _)) => Int.compare(i, j))
     |> List.map(~f=snd)
     |> List.mapi(~f=(k, ins: CanonicalCompletion.insertion) =>
@@ -152,13 +184,34 @@ let chips_at_caret =
                      Piece.nibs(p),
                      Segment.find_ctx(result.completed_seg, id),
                    ) {
-                   | (Some((_, rn)), Some((_, _, Piece.Tile(t)))) =>
+                   | (Some((_, rn)), Some((_, _, Piece.Tile(t))))
+                       when shard < Tile.arity(t) =>
                      let (ln, _) = Mold.nibs(~index=shard, Tile.mold(t));
                      switch (rn.shape, ln.shape) {
                      | (Concave(_), Concave(_)) => !fuses_empty(l, d.text)
-                     | _ => false
+                     | (Convex, Convex | Concave(_))
+                     | (Concave(_), Convex) => false
                      };
-                   | _ => d.leading_hole
+                   | (Some((_, _)), Some((_, _, Piece.Tile(_)))) => false
+                   | (
+                       None,
+                       Some((
+                         _,
+                         _,
+                         Piece.Tile(_) | Grout(_) | Secondary(_) | Projector(_),
+                       )) |
+                       None,
+                     )
+                   | (
+                       Some(_),
+                       Some((
+                         _,
+                         _,
+                         Piece.Grout(_) | Secondary(_) | Projector(_),
+                       )) |
+                       None,
+                     ) =>
+                     d.leading_hole
                    }
                  | _ => d.leading_hole
                  };
@@ -238,13 +291,14 @@ let accepts_right_hole = (z: Zipper.t): bool =>
         Zipper.unselect_and_zip(~erase_buffer=true, z),
       );
     switch (Segment.find_ctx(result.completed_seg, id)) {
-    | Some((_, _, Tile(t))) =>
+    | Some((_, _, Tile(t))) when shard < Tile.arity(t) =>
       let (_, rn) = Mold.nibs(~index=shard, Tile.mold(t));
       switch (rn.shape) {
       | Concave(_) => true
       | Convex => false
       };
-    | _ => false
+    | Some((_, _, Tile(_) | Grout(_) | Secondary(_) | Projector(_)))
+    | None => false
     };
   | _ => false
   };
@@ -279,17 +333,21 @@ let padding =
     | None => None
     };
   let before =
-    switch (beside(Left, relatives)) {
-    | Some(Piece.Secondary(_))
-    | None => ""
-    | Some(p) =>
-      switch (SpaceNormalize.last_token(p)) {
-      | Some(t) =>
-        !List.mem(SpaceNormalize.tight_after, t, ~equal=String.equal)
-        && (word || SpaceNormalize.needs_space(t, d.text))
-          ? " " : ""
-      | None => word ? " " : ""
-      }
+    if (fuses_empty(fst(relatives.siblings), d.text)) {
+      "";
+    } else {
+      switch (beside(Left, relatives)) {
+      | Some(Piece.Secondary(_))
+      | None => ""
+      | Some(p) =>
+        switch (SpaceNormalize.last_token(p)) {
+        | Some(t) =>
+          !List.mem(SpaceNormalize.tight_after, t, ~equal=String.equal)
+          && (word || SpaceNormalize.needs_space(t, d.text))
+            ? " " : ""
+        | None => word ? " " : ""
+        }
+      };
     };
   let after =
     switch (beside(Right, relatives)) {

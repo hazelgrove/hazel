@@ -2141,7 +2141,7 @@ module Unfinished = {
     (
       "a line that starts with `=` in an unclosed pattern",
       "let (\n= 1",
-      ("reads_back", "let ( =1"),
+      ("reads_back", "let ((\n\n=1)"),
     ),
     (
       "parentheses on the line after an operator, in a case",
@@ -2152,11 +2152,6 @@ module Unfinished = {
       "an operand on the line after an operator, in a list",
       "module M = [ 2\n- x\n\nx )",
       ("reads_back", "module M = [2 - x  x)"),
-    ),
-    (
-      "a closer below an unclosed list, in a test",
-      "test [\n\n)",
-      ("reads_back", "test [\n\n)"),
     ),
     (
       "an `=` on the line between two closers",

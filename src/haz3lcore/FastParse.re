@@ -37,7 +37,7 @@ type tok = {
   text: string,
 };
 
-let is_potential_token = Form.is_potential_token;
+let is_potential_token = t => Form.is_potential_token(t);
 let token = MenhirParser.Lexer.token(~is_potential_token);
 let parse_program = MenhirParser.Interface.parse_program(~is_potential_token);
 
@@ -691,87 +691,57 @@ let attempt =
     }
   };
 
-/* `seg` as typing its text at `place`, from left to right, would give it, or
-   None if that has other tokens or forms. Typed, a character joins the token
-   before it if the two can be one: `in^x` is a name, and two to Menhir.
-   What a token opens is asked of the function that typing asks, so a `let` in a
-   signature opens a signature's; Menhir takes a word that it does not know for a
-   variable, as the derivations' `of_prop`.
-   Nor may there be a token that typing never makes.
-   What a symbol is where, remolding says: Menhir has another `+` in
-   `(1 : A + B)`. */
+/* `seg`, settled at `place`, or None if a tile's opening delimiter would open
+   another form when typed there (as a `let` inside a signature, or `|` inside
+   a `case`). Token boundaries are enforced by Menhir's lexer via
+   `Form.is_potential_token` and verified by `tokens_stay_as_typed` in the
+   tests, so this check only asks what each opener opens at `place`. */
 let as_typed =
     (~place: Form.Expansion.place, seg: Segment.t): option(Segment.t) => {
-  open OptUtil.Syntax;
-  /* `before` is the token that the next one would stand against, if any; and
-     `place.local` what comes after the last tile, as in Relatives.sort */
-  let rec go =
-          ((before, place: Form.Expansion.place), seg: Segment.t)
-          : option((option(Token.t), Form.Expansion.place)) =>
-    List.fold(
+  /* `place.local` is what comes after the last tile, as in Relatives.sort. */
+  let rec opens = (place: Form.Expansion.place, seg: Segment.t): bool =>
+    List.fold_until(
       seg,
-      ~init=Some((before, place)),
-      ~f=(state, p) => {
-        let* (before, place) = state;
-        switch (p) {
-        | Piece.Secondary(_)
-        | Grout(_)
-        | Projector(_) => Some((None, place))
-        | Tile(t) =>
-          let shard = (before, i) => {
-            let token = Tile.token(t, i);
-            let is_token =
-              Tile.arity(t) > 1 || Form.is_potential_token(token);
-            let fused =
-              Option.exists(before, ~f=prev =>
-                SpaceNormalize.joins(prev, token)
+      ~init=place,
+      ~finish=_ => true,
+      ~f=
+        (place, p) =>
+          switch (p) {
+          | Piece.Secondary(_)
+          | Grout(_)
+          | Projector(_) => Continue(place)
+          | Tile(t) =>
+            let ok =
+              (!Tile.has_end(Left, t) || Segment.opens_as_typed(place, t))
+              && List.for_all2_exn(
+                   List.drop_last_exn(t.shards),
+                   t.children,
+                   ~f=(shard, child) =>
+                   opens(
+                     Segment.place_inside(~in_case=place.in_case, t, shard),
+                     child,
+                   )
+                 );
+            if (ok) {
+              let local = Segment.next_sort(place.local, t);
+              Continue(
+                Sort.equal(local, place.local)
+                  ? place
+                  : {
+                    ...place,
+                    local,
+                  },
               );
-            fused || !is_token || i == 0 && !Segment.opens_as_typed(place, t)
-              ? None : Some(Some(token));
-          };
-          let+ (before, _) =
-            Aba.mk(t.shards, t.children)
-            |> Aba.fold_left(
-                 i => {
-                   let+ before = shard(before, i);
-                   (before, i);
-                 },
-                 (state, child, i) => {
-                   let* (before, last) = state;
-                   let* (before, _) =
-                     go(
-                       (
-                         before,
-                         Segment.place_inside(
-                           ~in_case=place.in_case,
-                           t,
-                           last,
-                         ),
-                       ),
-                       child,
-                     );
-                   let+ before = shard(before, i);
-                   (before, i);
-                 },
-               );
-          let local = Segment.next_sort(place.local, t);
-          (
-            before,
-            Sort.equal(local, place.local)
-              ? place
-              : {
-                ...place,
-                local,
-              },
-          );
-        };
-      },
+            } else {
+              Stop(false);
+            };
+          },
     );
   let seg = Segment.settle(~was=[], seg, place.local);
-  switch (go((None, place), seg)) {
-  | Some(_) => Some(seg)
-  | None =>
-    note("typed, it has other tokens");
+  if (opens(place, seg)) {
+    Some(seg);
+  } else {
+    note("typed, it opens other forms");
     None;
   };
 };

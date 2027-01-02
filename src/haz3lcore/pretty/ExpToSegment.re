@@ -6446,6 +6446,35 @@ let rec strip_synthesized_shards =
       | [] => go([], inside)
       };
     | [Tile(t), ...rest] =>
+      /* Empty bracket pair collapsed from a completed opener or closer:
+         restore its two-shard form so the general mask arm emits the
+         surviving bracket with full layout/partition handling. */
+      let t =
+        switch (Id.Map.find(masks, t.id)) {
+        | Some({ present: [0 | 1], _ }) when Tile.is_empty_brackets(t) =>
+          let tok = Tile.single_token(t) |> Option.value_exn;
+          let open_delim = String.sub(tok, ~pos=0, ~len=1);
+          let close_delim = String.sub(tok, ~pos=1, ~len=1);
+          let (form, sort) =
+            switch (t.form) {
+            | Compound(ApEmpty) => (Form.Compound(Ap), t.sort)
+            | Tok(tok) when String.equal(tok, Token.empty_tuple) =>
+              Form.parens_form(t.sort)
+            | Tok(_)
+            | TokInfix(_)
+            | Compound(_) =>
+              Form.classify_label(t.sort, [open_delim, close_delim])
+            };
+          {
+            id: t.id,
+            form,
+            sort,
+            shards: [0, 1],
+            children: [[]],
+          };
+        | Some(_)
+        | None => t
+        };
       let children = (~flattened_definition, ~is_outside) =>
         List.mapi(
           ~f=

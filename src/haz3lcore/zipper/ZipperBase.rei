@@ -36,4 +36,5 @@ module MapPiece: {
 module MapSegment: {
   type updater = Segment.t => Segment.t;
   let go: (updater, t) => t;
+  let go_with_sort: (~root: Sort.t, (Sort.t, Segment.t) => Segment.t, t) => t;
 };

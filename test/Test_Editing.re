@@ -8573,10 +8573,20 @@ let token_splitting_tests = [
     "every operator prefix is a token; other runs aren't",
     `Quick,
     () => {
-      Form.delims
+      Form.forms
+      |> List.filter_map(~f=((_, { label, mold, _ }: Form.def)) =>
+           Sort.is_drv(mold.out) ? None : Some(label)
+         )
+      |> List.concat
       |> List.filter(~f=Token.is_potential_operator)
       |> List.concat_map(~f=Token.prefixes)
       |> List.iter(~f=t => check(bool, t, true, Form.is_potential_token(t)));
+      Form.delims
+      |> List.filter(~f=Token.is_potential_operator)
+      |> List.concat_map(~f=Token.prefixes)
+      |> List.iter(~f=t =>
+           check(bool, t, true, Form.is_potential_token(~sort=Drv(Exp), t))
+         );
       /* any single operator character is a token by itself */
       List.iter(["%", "~", "&", "\\", "≠"], ~f=t =>
         check(bool, t, true, Form.is_potential_token(t))
@@ -8588,6 +8598,7 @@ let token_splitting_tests = [
           ":,",
           "+-",
           "=-",
+          "|-",
           "=+",
           ":+",
           "+++",
@@ -8630,11 +8641,15 @@ let token_splitting_tests = [
     ~acts=string_to_ltr_actions("map@<a>==1"),
     ~goal=["map", "@<", "a", ">", "==", "1"],
   ),
-  /* Known leftover, pinned so a change to it is deliberate */
   test_tokens(
-    ~name="leftover: |- before an operand reads as the turnstile",
+    ~name="|- outside a derivation splits into | and -",
     ~acts=string_to_ltr_actions("case x |-1"),
-    ~goal=["case", "x", "|-", "1"],
+    ~goal=["case", "x", "|", "-", "1"],
+  ),
+  test_tokens(
+    ~name="|- inside a derivation stays the turnstile",
+    ~acts=string_to_ltr_actions("of_jdmt G |- 1 end"),
+    ~goal=["of_jdmt", "G", "|-", "1", "end"],
   ),
 ];
 

@@ -243,18 +243,30 @@ let step_over_hole = (char: string, z: t): t =>
 
 /* Prefer the left sibling unless a quote or trigger just ended it.
    The next character can still join the token on the right. */
-let sibling_appendability = (~apart, char: string, z: t): appendability =>
+let sibling_appendability = (~apart, ~root, char: string, z: t): appendability =>
   switch (neighbor_tokens(z)) {
   | (Some(t), _)
       when
         !apart
-        && Form.is_potential_token(Token.append(t, char))
+        && {
+          let joined = Token.append(t, char);
+          Form.is_potential_token(
+            ~sort=Relatives.token_sort(~root, ~text=joined, z.relatives),
+            joined,
+          );
+        }
         && !parens_edge_case(char, z)
         && !symbolic_edge(Left, t, z) =>
     Some((Left, Token.append(t, char)))
   | (_, Some(t))
       when
-        Form.is_potential_token(Token.append(char, t))
+        {
+          let joined = Token.append(char, t);
+          Form.is_potential_token(
+            ~sort=Relatives.token_sort(~root, ~text=joined, z.relatives),
+            joined,
+          );
+        }
         && !parens_edge_case(char, z)
         && !has_multishard_right_sibling(z) =>
     Some((Right, Token.append(char, t)))
@@ -345,6 +357,7 @@ let move_into_string_or_comment = (char: string, z: t): t =>
  * rest of a token need not be one: `1.b.2` is, as a number that is not finished,
  * and `b.2` is the field `2` of `b`. */
 let read_on = (z: t, ~root): t => {
+  let sort_of = text => Relatives.token_sort(~root, ~text, z.relatives);
   let token_alone = (p: Piece.t) =>
     switch (p) {
     | Tile({ shards: [shard], _ } as t) => Some((t, Tile.token(t, shard)))
@@ -372,7 +385,8 @@ let read_on = (z: t, ~root): t => {
       ) {
       | (Some((t, token)), Some((t', next)))
           when !Zipper.has_manual(z, t'.id) && goes_on(token, next) =>
-        switch (Form.tokens_of_run(Token.append(token, next))) {
+        let joined = Token.append(token, next);
+        switch (Form.tokens_of_run(~sort=sort_of(joined), joined)) {
         | [joined] => go([typed(t.id, joined), ...List.tl_exn(rest)])
         | [token', next'] when !String.equal(token, token') => [
             typed(t.id, token'),
@@ -381,7 +395,7 @@ let read_on = (z: t, ~root): t => {
         | [_, _]
         | [_, _, _, ..._]
         | [] => [first, ...gaps] @ rest
-        }
+        };
       | (Some(_) | None, _) => seg
       };
     };
@@ -390,8 +404,10 @@ let read_on = (z: t, ~root): t => {
     | [] => []
     | [first, ...rest] =>
       switch (token_alone(first)) {
-      | Some((t, token)) when !Form.is_potential_token(token) =>
-        List.mapi(Form.tokens_of_run(token), ~f=(i, token) =>
+      | Some((t, token))
+          when !Form.is_potential_token(~sort=sort_of(token), token) =>
+        List.mapi(
+          Form.tokens_of_run(~sort=sort_of(token), token), ~f=(i, token) =>
           typed(i == 0 ? t.id : Id.mk(), token)
         )
         @ rest
@@ -425,8 +441,9 @@ let split =
   /* Join on the left as at an outer caret. Inserting = in >|= gives
      >= followed by =. Inserting a in _|. makes _a followed by a dot. */
   let prefix = Token.append(l, char);
+  let sort = Relatives.token_sort(~root, ~text=prefix, z.relatives);
   let joined =
-    Form.is_potential_token(prefix)
+    Form.is_potential_token(~sort, prefix)
     && (
       Token.is_potential_operator(prefix)
       || Token.is_potential_operand(prefix)
@@ -515,11 +532,17 @@ let split =
  * A form to the right is not taken apart for a word that is only typed before
  * its first delimiter, as `ty` before `fun`: a space may follow. But `typfun`
  * opens a form itself, and takes over what the `fun` had. */
-let will_merge = (z: t): option((Token.t, Token.t)) =>
+let will_merge = (~root, z: t): option((Token.t, Token.t)) =>
   switch (Zipper.neighbor_tokens(z)) {
   | (Some(l), Some(r))
       when
-        Form.is_potential_token(Token.append(l, r))
+        {
+          let joined = Token.append(l, r);
+          Form.is_potential_token(
+            ~sort=Relatives.token_sort(~root, ~text=joined, z.relatives),
+            joined,
+          );
+        }
         && z.caret == Outer
         && !symbolic_edge(Left, l, z)
         && !symbolic_edge(Right, r, z)
@@ -534,7 +557,7 @@ let will_merge = (z: t): option((Token.t, Token.t)) =>
 /* If the caret is precisely between two tokens, which
  * can become a valid token if merged, merge those tokens */
 let merge_or_noop = (z: t, ~root): t =>
-  switch (will_merge(z)) {
+  switch (will_merge(~root, z)) {
   | Some((l, r)) =>
     /* The merged token takes the place of both neighbors. When they are the
      * two shards of one tile (e.g. the `(` and `)` of an ap collapsing into
@@ -570,7 +593,7 @@ let merge_or_noop = (z: t, ~root): t =>
 let insert_or_append =
     (~auto_indent: bool, ~apart, char: string, z: t, ~root): option(t) => {
   let z = apart ? z : step_over_hole(char, z);
-  switch (sibling_appendability(~apart, char, z)) {
+  switch (sibling_appendability(~apart, ~root, char, z)) {
   | Some((Right, t))
       when
         Option.is_some(Zipper.adjacent_monotile_id(Right, z))
@@ -661,7 +684,11 @@ let wrap_balanced = (char: string, z: t, ~root): option(t) => {
     ...outside,
     siblings: (
       pre,
-      Reassociate.join_run(~is_probed=Zipper.has_manual(z), suf),
+      Reassociate.join_run(
+        ~sort=Relatives.token_sort(~root, outside),
+        ~is_probed=Zipper.has_manual(z),
+        suf,
+      ),
     ),
   };
   let label = delimiter_label(char);
@@ -764,7 +791,8 @@ let is_valid_quote_content = (delim: string, text: string): bool =>
 let insert_inside = (~auto_indent, z, text, (before, after), ~root) => {
   let prefix = before ++ text;
   let new_token = prefix ++ after;
-  if (Form.is_potential_token(new_token)) {
+  let sort = Relatives.token_sort(~root, ~text=new_token, z.relatives);
+  if (Form.is_potential_token(~sort, new_token)) {
     /* A leading combining mark merges into the preceding cluster. */
     z
     |> Caret.set(Inner(max(0, Token.length(prefix) - 1)))
