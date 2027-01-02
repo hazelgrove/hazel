@@ -31,6 +31,7 @@ type stage =
   | Parse
   /* zipper to term */
   | MakeTerm
+  | Format
   /* term to info map and elaboration */
   | Statics
   /* zipper to CachedSyntax */
@@ -42,17 +43,24 @@ type stage =
      editor recomputes (CodeWithStatics.Update.calculate) */
   | Edit
   /* evaluating the edited program with the cache of the evaluation before */
-  | Reeval;
+  | Reeval
+  | ProbeValue
+  | ProbeWidth(string)
+  | ProbeSamples;
 
 let stage_name = (stage: stage): string =>
   switch (stage) {
   | Parse => "parse"
   | MakeTerm => "make term"
+  | Format => "format"
   | Statics => "statics"
   | Syntax => "syntax"
   | Eval => "eval"
   | Edit => "edit"
   | Reeval => "re-eval"
+  | ProbeValue => "parts at width 20"
+  | ProbeWidth(kind) => "columns for " ++ kind
+  | ProbeSamples => "samples at width 20"
   };
 
 /* The exponent k a stage should have, work growing like n^k. */
@@ -60,6 +68,7 @@ let expected = (stage: stage): float =>
   switch (stage) {
   | Parse
   | MakeTerm
+  | Format
   | Statics
   | Syntax
   | Eval => 1.
@@ -69,7 +78,10 @@ let expected = (stage: stage): float =>
      this when it no longer does. */
   | Edit => 1.
   /* The evaluator goes through everything on the way to the edit again. */
-  | Reeval => 1.
+  | Reeval
+  | ProbeWidth(_)
+  | ProbeSamples => 1.
+  | ProbeValue => 0.
   };
 
 /* Room above the expected exponent. n log n work, such as filling a map, fits
@@ -106,71 +118,47 @@ let known: list(exception_) = {
         },
       families,
     );
+  /* Every level of nesting goes through all the definition holds again:
+     Statics' reuse_probe repairs the ctx of each info in it, and a let that
+     calls itself takes two passes over it for its type alone. An edit runs
+     statics again. */
+  let nested = [
+    "nested functions",
+    "nested recursive",
+    "nested shadowed",
+    "nested labeled result",
+    "nested labeled parameter",
+    "nested annotated functions",
+    "nested derivations",
+  ];
   List.concat([
-    /* CanonicalCompletion.complete_segment_deep regrouts at every level,
-       and Segment.regrout goes through everything inside the level again. */
-    hold(
-      2.,
-      MakeTerm,
-      [
-        "nested parens",
-        "nested lets",
-        "nested functions",
-        "nested recursive",
-        "nested shadowed",
-        "nested ascribed",
-        "nested labeled result",
-        "nested labeled parameter",
-        "nested annotated functions",
-        "nested annotated lets",
-        "nested labeled arguments",
-        "nested labeled definition",
-        "nested signatures",
-        "nested derivations",
-        "nested proof types",
-      ],
-    ),
-    hold(
-      2.,
-      Edit,
-      [
-        "nested parens",
-        "nested lets",
-        "nested functions",
-        "nested recursive",
-        "nested shadowed",
-        "nested ascribed",
-        "nested labeled result",
-        "nested labeled parameter",
-        "nested annotated functions",
-        "nested annotated lets",
-        "nested labeled arguments",
-        "nested labeled definition",
-        "nested signatures",
-        "nested derivations",
-        "nested proof types",
-      ],
-    ),
-    /* Every level of nesting goes through all the definition holds again:
-       Statics' reuse_probe repairs the ctx of each info in it, and a let that
-       calls itself takes two passes over it for its type alone. */
-    hold(
-      2.,
-      Statics,
-      [
-        "nested functions",
-        "nested recursive",
-        "nested shadowed",
-        "nested labeled result",
-        "nested labeled parameter",
-        "nested annotated functions",
-        "nested signatures",
-        "nested derivations",
-      ],
-    ),
-    /* The fast parser (menhirParser) has no proof types or derivations, so
-       these are typed in a character at a time. */
-    hold(2., Parse, ["nested proof types", "nested derivations"]),
+    /* M_i.T is a path to M_{i-1}.T, and so on to the first: to compare it,
+       all of them are gone through (Definition.look). */
+    hold(2., Statics, ["module type chain"]),
+    /* M_i uses M_(i/2) for i > 0, so a changing range of modules is free
+       in each remaining body. IncrEval.project reads all those names at
+       each let to record exactly which bindings its cached result needs. */
+    hold(2., Eval, ["modules beside each other"]),
+    hold(2., Edit, nested),
+    /* n scopes end, one in the other, and what is known of each module in them is
+       written anew where a name that it has ends. */
+    hold(2., Statics, ["modules in modules"]),
+    hold(2., Edit, ["modules in modules"]),
+    /* What is known of a module is one object for each that is in it, and all of
+       them are gone through where it gets a name (Path.bind). */
+    hold(2., Statics, ["module held twice", "hidden module held twice"]),
+    /* Even before the call, each binding has the nested type of the
+       preceding pairs. The call must not visit both copies recursively. */
+    hold(2., Statics, ["shared tuple argument"]),
+    /* The same where the function ends (Path.result), and an edit runs statics again. */
+    hold(2., Statics, ["functor of two parameters holds twice"]),
+    hold(2., Edit, ["functor of two parameters holds twice"]),
+    /* The edit of nested signatures no longer doubles back through the
+       signatures. Statics still repairs every inner context. */
+    hold(2., Statics, ["nested signatures", ...nested]),
+    /* The fast parser (menhirParser) has no derivations, so these are typed in a
+       character at a time. */
+    hold(2., Parse, ["nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
@@ -191,27 +179,31 @@ let known: list(exception_) = {
       ["circle of entries", "circle with growing arguments"],
     ),
     /* Statics judges the type at each level (Kinding.recursive_body), and there
-       the head of `T.x` goes through every level around it. */
+       the head of `T..x` goes through every level around it. */
     hold(3., Statics, ["nested mistakes"]),
   ]);
 };
 
-/* Families of which only the statics is measured. The fast parser reads no
-   expression in a type, so each program is typed in a character at a time,
-   which takes far longer than what is measured; and it is statics alone that
-   goes into a type hole. And those that are one type, and a use of it. */
+/* Families of which only the statics is measured: poly placement; programs
+   whose type hole holds an expression (the fast parser reads no type hole with
+   an expression in it, so each program is typed in a character at a time, which
+   takes far longer than what is measured; and it is statics alone that goes
+   into a type hole); and those that are one type, and a use of it. */
 let statics_only = [
+  "poly placement",
   "nested type holes",
-  "nested proof types with types",
+  "shared tuple argument",
   "doubled entries",
   "doubled entries, of a hole",
   "doubled entries, of a variable",
+  "endless entries",
   "mutual entries",
   "mutual entries at arguments",
   "nested entries",
   "circle of entries",
   "circle with growing arguments",
   "nested mistakes",
+  "nested mismatched members",
 ];
 
 /* Families of which only the evaluation is measured: their text is as long at
@@ -226,11 +218,36 @@ let eval_only = ["growing list", "growing tree"];
    Work that does not grow over the last doubling fits as 0. */
 let exponent = (works: list(float)): option(float) =>
   switch (List.rev(works)) {
-  | [w4, w2, w1, ..._] =>
-    let (late, early) = (w4 -. w2, w2 -. w1);
-    Some(
-      late <= 0.01 *. w2 ? 0. : Float.log2(late /. Float.max(early, 1.)),
-    );
+  | [w4, w2, w1, ...smaller] =>
+    let flat = (a, b) => b -. a <= 0.01 *. a;
+    let fit = (a, b, c) =>
+      Float.log2(Float.max(c -. b, 1.) /. Float.max(b -. a, 1.));
+    if (flat(w2, w4)) {
+      Some(0.);
+    } else {
+      switch (smaller) {
+      /* A flat preceding doubling makes the denominator unreliable.
+         Fit the same curve at 4x spacing, keeping the last doubling
+         as a lower bound in case growth only just started. Work does not
+         fall as the program grows, so where a count does, it says how
+         unsteady the counts are. An earlier rise within that says nothing
+         either, and the last doubling is all there is to go by. */
+      | [_, quarter, ..._] when flat(w1, w2) =>
+        let last = Float.log2(w4 /. w2);
+        let (_, unsteady) =
+          List.fold_left(
+            ((before, most), w) => (w, Float.max(most, before -. w)),
+            (0., 0.),
+            works,
+          );
+        Some(
+          unsteady > 0. && w1 -. quarter <= unsteady
+            ? last : Float.max(last, fit(quarter, w1, w4) /. 2.),
+        );
+      /* With a clear increase or fewer than five points use 2x spacing. */
+      | _ => Some(fit(w1, w2, w4))
+      };
+    };
   | [_, _]
   | [_]
   | [] => None
@@ -312,7 +329,7 @@ let with_caret_at =
 
 /* The work of each stage on the family's program of size n, or of statics
    alone (`statics_only`). */
-let measure = (family: Families.t, n: int): list((stage, float)) => {
+let measure_editor = (family: Families.t, n: int): list((stage, float)) => {
   let settings = {
     ...EditorWork.settings,
     probe_all: family.probed,
@@ -342,10 +359,12 @@ let measure = (family: Families.t, n: int): list((stage, float)) => {
   skip_uncounted();
   let (zipper, parse) =
     count(() =>
-      PersistentZipper.parse_text(~source="scaling", ~root=Exp, text)
+      family.by_typing
+        ? Parser.to_zipper(~root=Exp, text)
+        : PersistentZipper.parse_text(~source="scaling", ~root=Exp, text)
     );
   let zipper = Option.get(zipper);
-  let (_, make_term) =
+  let (parsed, make_term) =
     count(() => MakeTerm.from_zip_for_sem(zipper, ~root=Exp));
   /* EditorWork.statics makes the term again, which the memo table answers. */
   let ((cached, info), statics) =
@@ -354,6 +373,9 @@ let measure = (family: Families.t, n: int): list((stage, float)) => {
       (cached, eval_info(cached));
     });
   if (List.mem(family.name, statics_only)) {
+    if (family.name == "poly placement") {
+      EditorWork.check_poly_placement(~leaves=32 * n, n, parsed.term);
+    };
     [(Statics, statics)];
   } else {
     let (state, eval) = count(() => evaluate(info, cached));
@@ -370,6 +392,7 @@ let measure = (family: Families.t, n: int): list((stage, float)) => {
           zipper: with_caret_at(caret, syntax_cache.measured, zipper),
           col_target: None,
         },
+        pending_edit: false,
         syntax: syntax_cache,
       };
       let model = calculate(~settings, ~is_edited=false, cached, model);
@@ -397,6 +420,24 @@ let measure = (family: Families.t, n: int): list((stage, float)) => {
     };
   };
 };
+
+/* Count just Menhir here. Loading a zipper would hide the cost of
+   checking each operand under the cost of building the editor model. */
+let measure = (family: Families.t, n: int) =>
+  if (List.exists(
+        (f: Families.t) => f.name == family.name,
+        Families.menhir_only,
+      )) {
+    let text = family.text(n);
+    skip_uncounted();
+    /* Require a tree even though we keep only the count. A partially
+       applied parser would otherwise count as a constant-time parse. */
+    let (_, work): (MenhirParser.AST.exp, float) =
+      count(() => FastParse.parse_program(text));
+    [(Parse, work)];
+  } else {
+    measure_editor(family, n);
+  };
 
 /* --- Checking --- */
 
@@ -569,6 +610,28 @@ let problem = (row: row): option(string) => {
   };
 };
 
+let probe = "probe display";
+let measure_row = (family, stage, sizes, measure) => {
+  let rec next = (row, sizes) =>
+    switch (sizes) {
+    | [] => row
+    | [n, ...rest] =>
+      let row = {
+        ...row,
+        points: row.points @ [(n, measure(n))],
+      };
+      runaway(row) ? row : next(row, rest);
+    };
+  next(
+    {
+      family,
+      stage,
+      points: [],
+    },
+    sizes,
+  );
+};
+
 /* Moving the caret from in x| to in |x leaves the list tile physically
    shared. MakeTerm should hit both caches without walking the list. */
 let caret_work = n => {
@@ -583,6 +646,38 @@ let caret_work = n => {
   let seg = Zipper.unselect_and_zip(moved);
   skip_uncounted();
   snd(count(() => make(moved, seg)));
+};
+
+/* A proof step saves the place of x and uses it to find x again. Neither
+   search should visit the tuple that follows it. */
+let proof_work = n => {
+  let (x, term) = {
+    open IdTagged.FreshGrammar;
+    let x = Exp.var("x");
+    let rest = Exp.tuple(List.init(n, _ => Exp.var("x")));
+    (x, Exp.tuple([x, rest]));
+  };
+  skip_uncounted();
+  let (found, work) =
+    count(() => ProofHacks.nth_exp(x, ProofHacks.exp_idx(x, term), term));
+  if (!Id.equal(Exp.rep_id(x), Exp.rep_id(Option.get(found)))) {
+    failwith("Proof step found a different occurrence");
+  };
+  work;
+};
+
+let check_constant = (name, work) => {
+  let small = work(50);
+  let large = work(500);
+  if (large > 2. *. small) {
+    Printf.eprintf(
+      "%s grew from %.0f blocks (50 items) to %.0f (500)\n",
+      name,
+      small,
+      large,
+    );
+    exit(1);
+  };
 };
 
 let tile = (sort, label, children) =>
@@ -649,17 +744,50 @@ let nested_members = n => {
   [nest(n, token(Exp, "1")), space(), token(Exp, "+"), space(), bracket];
 };
 
-let check_read = (name, make, sizes) => {
-  let read = exponent(List.map(n => read_work(make(n)), sizes));
-  if (Option.fold(~none=true, ~some=k => k > 1. +. tolerance, read)) {
-    Printf.eprintf(
-      "Reading %s: work grows like %s\n",
-      name,
-      show_exponent(read),
-    );
+/* Moving between a list and the next row must cost at most a linear
+   pass in either direction. Keep the semantic and drawing work outside. */
+let list_clicks = (~parse, ~sep, n) => {
+  let text = EditorWork.items(~sep, "let xs = [", "] in\n1", n);
+  let z = parse(text);
+  let measured =
+    Measured.of_segment(Zipper.zip(z), Id.Map.empty, Id.Map.empty);
+  let click = (z, goal) => {
+    skip_uncounted();
+    let (result, work) = count(() => Move.to_point(~measured, ~goal, z));
+    let z = Option.get(result);
+    if (!Util.Point.equals(Zipper.Caret.point(measured, z), goal)) {
+      failwith("List click missed its goal");
+    };
+    (z, work);
+  };
+  let outside = point_after(~sub="in\n1", text);
+  if (!Util.Point.equals(Zipper.Caret.point(measured, z), outside)) {
+    failwith("Expected the caret after the final 1");
+  };
+  let (inside, into) = click(z, point_after(~sub="[0", text));
+  let (_, out) = click(inside, outside);
+  (into, out);
+};
+
+let check_linear = (name, counts) => {
+  let growth = exponent(counts);
+  if (Option.fold(~none=true, ~some=k => k > 1. +. tolerance, growth)) {
+    Printf.eprintf("%s: work grows like %s\n", name, show_exponent(growth));
     exit(1);
   };
 };
+
+let check_clicks = (~parse=EditorWork.zipper_of, ~sep, name) => {
+  let clicks = List.map(list_clicks(~parse, ~sep), [32, 64, 128]);
+  check_linear("Click into " ++ name, List.map(fst, clicks));
+  check_linear("Click out of " ++ name, List.map(snd, clicks));
+};
+
+let check_read = (name, make, sizes) =>
+  check_linear(
+    "Reading " ++ name,
+    List.map(n => read_work(make(n)), sizes),
+  );
 
 /* Checks the check: if V8 stopped counting loops, say, every stage would
    look cheap and nothing would ever fail; and a stale entry would go unseen if
@@ -693,6 +821,31 @@ let self_test = () => {
       show_exponent(two),
     );
     exit(2);
+  };
+  /* Stop on the first runaway doubling even if later counts would flatten. */
+  let jump =
+    measure_row(probe, ProbeValue, [1, 2, 4], n => n == 1 ? 100. : 800.);
+  if (List.length(jump.points) != 2 || Option.is_none(problem(jump))) {
+    prerr_endline("scaling: probe row missed a runaway doubling");
+    exit(2);
+  };
+  /* A map lookup can vary by a few comparisons. A flat doubling
+     between two small increases is no evidence of superlinear work. */
+  List.iter(
+    smallest => {
+      let steady = exponent([smallest, 3840., 3950., 3948., 4024.]);
+      if (!near(0., steady)) {
+        failwith(
+          "scaling: nearly constant work fitted as " ++ show_exponent(steady),
+        );
+      };
+    },
+    [3876., 3950., 3940.],
+  );
+  /* A fixed setup cost can also hide the first few doublings of n².
+     The last doubling is above the noise band, the preceding one below. */
+  if (!near(2., exponent([10001., 10004., 10016., 10064., 10256.]))) {
+    failwith("scaling: lost quadratic growth under fixed work");
   };
   /* The last difference exceeds a signed JS integer in js_of_ocaml. */
   if (!near(2., exponent([250000000., 1000000000., 4000000000.]))) {
@@ -728,18 +881,100 @@ let self_test = () => {
   );
 };
 
+/* Probe samples already are values. Grow the samples, the list behind
+   one sample and the number of columns independently. Measure a redraw
+   after the linked list's exact length is known. */
+let probe_rows = () => {
+  module E = IdTagged.FreshGrammar.Exp;
+  let list = n =>
+    E.list_lit(~ty=Typ.unsettled, List.init(n, i => E.int(i mod 10)));
+  let show = (w, x) =>
+    ignore(ProbeUtil.abbreviated_seg_of(ProjectorInfo.utility_shown, w, x));
+  let row = (stage, sizes, prepare) =>
+    measure_row(
+      probe,
+      stage,
+      sizes,
+      n => {
+        let run = prepare(n);
+        skip_uncounted();
+        snd(count(run));
+      },
+    );
+  let widths = (kind, sizes, data) => {
+    show(20, data);
+    row(ProbeWidth(kind), sizes, (n, ()) => show(n, data));
+  };
+  let samples = (kind, item) =>
+    widths(
+      kind,
+      [20, 40, 80, 160, 320],
+      E.list_lit(~ty=Typ.unsettled, List.init(400, item)),
+    );
+
+  [
+    row(
+      ProbeValue,
+      [625, 1250, 2500, 5000, 10000],
+      n => {
+        let x = list(n);
+        show(12, x);
+        () => show(20, x);
+      },
+    ),
+    widths("10000 numbers", [8, 16, 32, 64, 128], list(10000)),
+    samples("400 strings", _ => E.string("Alexandria")),
+    samples("400 records", i =>
+      E.tuple_entries([
+        E.labeled("id", E.int(i)),
+        E.labeled("name", E.string("Alexandria")),
+      ])
+    ),
+    row(
+      ProbeSamples,
+      [16, 32, 64, 128, 256],
+      n => {
+        let xs = List.init(n, i => E.tuple([E.int(i), E.bool(true)]));
+        () => List.iter(show(20), xs);
+      },
+    ),
+  ];
+};
+
+/* A gap is one secondary piece per space. Looking past it from each
+   piece instead of just a sign used to cost the square of its length. */
+let spaces = "spaces before an operator";
+let format_spaces = n => {
+  let seg =
+    EditorWork.zipper_of("1" ++ String.make(n, ' ') ++ "+2")
+    |> Zipper.unselect_and_zip;
+  skip_uncounted();
+  let (_, work): (Segment.t, float) =
+    count(() => PrettySegment.prettify(seg));
+  work;
+};
+
 let check = (~verbose: bool, name: string) => {
-  let family =
-    switch (List.find_opt((f: Families.t) => f.name == name, Families.all)) {
-    | Some(family) => family
-    | None =>
-      Printf.eprintf("scaling: no family named \"%s\"\n", name);
-      exit(2);
+  let rows =
+    if (name == probe) {
+      probe_rows();
+    } else if (name == spaces) {
+      [measure_row(spaces, Format, [1000, 2000, 4000], format_spaces)];
+    } else {
+      let family =
+        switch (
+          List.find_opt((f: Families.t) => f.name == name, Families.all)
+        ) {
+        | Some(family) => family
+        | None =>
+          Printf.eprintf("scaling: no family named \"%s\"\n", name);
+          exit(2);
+        };
+      /* What the pipeline sets up on first use (the builtins' context, say)
+         should not count towards the smallest size. */
+      ignore(measure(family, 2));
+      climb(family, smallest(family), []);
     };
-  /* What the pipeline sets up on first use (the builtins' context, say)
-     should not count towards the smallest size. */
-  ignore(measure(family, 2));
-  let rows = climb(family, smallest(family), []);
   if (verbose) {
     List.iter(
       row =>
@@ -762,26 +997,111 @@ let check = (~verbose: bool, name: string) => {
   };
 };
 
+/* Isolate export collection and assigning each pattern its expected
+   type. A module now has a signature and no intermediate tuple of lets. */
+let export_work = (~signed, n) => {
+  module F = IdTagged.FreshGrammar;
+  let name = i => "x" ++ string_of_int(i);
+  let items =
+    List.init(n, i => F.Mod.mod_let(F.Pat.var(name(i)), F.Exp.int(i)));
+  let members = List.init(n, i => Sig.Val(name(i), F.Typ.int()));
+  let ctx = Builtins.ctx_init(Some(Int));
+  let collect = () => {
+    let by_item = ModuleHelpers.exported_names(items);
+    let lookup = Sig.find_value(signed ? members : []);
+    List.concat_map(
+      ((item, exports: ModuleHelpers.exported)) =>
+        if (signed) {
+          let expected =
+            List.map(
+              ((x, label)) => Sig.Val(x, Option.get(lookup(label))),
+              exports.values,
+            );
+          let exp =
+            ModuleHelpers.expected_pat_type(
+              ~ctx,
+              expected,
+              Option.get(Mod.binder(item)),
+            );
+          Option.get(exp).names;
+        } else {
+          List.map(fst, exports.values);
+        },
+      by_item,
+    );
+  };
+  skip_uncounted();
+  let (exports, work) = count(collect);
+  if (List.length(exports) != n) {
+    Printf.eprintf(
+      "exported_names (n=%d): expected %d exports, got %d\n",
+      n,
+      n,
+      List.length(exports),
+    );
+    exit(1);
+  };
+  work;
+};
+
 let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
   | ["--list"] =>
     self_test();
-    let small = caret_work(50);
-    let large = caret_work(500);
-    if (large > 2. *. small) {
+    /* The graph module must take the batch path. Typing its characters
+       one at a time can still reproduce the text verbatim (Test_FastParse). */
+    skip_uncounted();
+    let (segment, blocks) =
+      count(() => FastParse.of_text(~root=Exp, EditorWork.graph_module));
+    if (Option.is_none(segment)) {
+      failwith("FastParse rejected the graph module");
+    };
+    let budget = 380000.;
+    if (blocks > budget || blocks < 0.75 *. budget) {
       Printf.eprintf(
-        "Caret move: MakeTerm grew from %.0f blocks (50 items) to %.0f (500)\n",
-        small,
-        large,
+        "FastParse: graph module took %.0f blocks (budget %.0f). Check for a regression or lower a stale budget.\n",
+        blocks,
+        budget,
       );
       exit(1);
     };
+    check_constant("Caret move: MakeTerm", caret_work);
+    check_clicks(~sep=", ", "single-line list");
+    check_clicks(~sep=",\n", "list with one number per line");
+    /* The typing parser puts implicit holes between adjacent commas. */
+    check_clicks(
+      ~parse=text => Option.get(Parser.to_zipper(~root=Exp, text)),
+      ~sep=", , ",
+      "list with missing entries",
+    );
+    /* For four times the input allow 4^1.5 for the set of exports.
+       With a signature most work is linear, so even a quadratic scan
+       of remaining labels can hide under that limit. */
+    List.iter(
+      ((label, signed, limit)) => {
+        let small = export_work(~signed, 32);
+        let large = export_work(~signed, 128);
+        if (large > limit *. small) {
+          Printf.eprintf(
+            "%s: grew from %.0f blocks (32 items) to %.0f (128)\n",
+            label,
+            small,
+            large,
+          );
+          exit(1);
+        };
+      },
+      [("exported_names", false, 8.), ("pattern expectations", true, 5.)],
+    );
+    check_constant("Finding the first occurrence in a proof", proof_work);
     check_read(
       "unfinished definitions",
       open_definitions,
       [512, 1024, 2048],
     );
     check_read("nested module expressions", nested_members, [128, 256, 512]);
+    print_endline(probe);
+    print_endline(spaces);
     List.iter((f: Families.t) => print_endline(f.name), Families.all);
   | ["--verbose", name] => check(~verbose=true, name)
   | [name] => check(~verbose=false, name)

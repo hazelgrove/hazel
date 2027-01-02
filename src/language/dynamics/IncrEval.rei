@@ -38,7 +38,7 @@ type t('state) = {
   entries: Util.Id.Map.t(entry('state)),
   /* The expressions whose entries that evaluation took from the cache before
      it instead of evaluating them. What is inside one of them is not named
-     here, though it has an entry too. */
+     here, though its own entry is kept. */
   reused: Util.Id.Map.t(unit),
   steps: int,
 };
@@ -71,18 +71,21 @@ let copy_descendant_entries:
   t('state);
 let visible_ids: (~finished: t('state), t('state)) => list(Util.Id.t);
 let frozen_ids: t('state) => list(Util.Id.t);
-let equal_provenance:
-  (~same_typ: (Typ.t, Typ.t) => bool, provenance, provenance) => bool;
-let make_clean: reuse_map => reuse_map;
-/* Whether an entry's reuse map, given first, is the one there is now. */
+/* Whether two reuse maps bind the same names in the same way. */
 let equal_reuse_map:
   (~same_typ: (Typ.t, Typ.t) => bool, reuse_map, reuse_map) => bool;
-let restrict_to_co_ctx: (reuse_map, CoCtx.t) => reuse_map;
 let clean_reuse_map_of_env: Environment.t(Exp.t) => reuse_map;
 let pat_provenance: (~source_id: Util.Id.t, ~flag: flag, Pat.t) => reuse_map;
 let update_maps_after_binding:
   (~rhs_reused: bool, ~source_id: Util.Id.t, Pat.t, ~reuse_map: reuse_map) =>
   reuse_map;
+/* A projection is local to evaluation. Only its clean bindings go into
+   the cache. A parent's projection may save work, never change the result. */
+type projected;
+let project: (~parent: option(projected), reuse_map, CoCtx.t) => projected;
+let bindings: projected => reuse_map;
+let is_dirty: projected => bool;
+
 /* The previous run's entry for an expression, if it still holds. `program` is
    what the program has there now, and `ascribed` the type of the ascription
    pushed into it, if one was. `same` says whether terms are what they were. The
@@ -102,7 +105,7 @@ let reuse_check:
   (
     ~same: Equality.equality,
     ~prev: t('state),
-    ~reuse_map: reuse_map,
+    ~projected: projected,
     ~program: EvalInfo.entry,
     ~ascribed: option(Typ.t),
     ~id: Util.Id.t

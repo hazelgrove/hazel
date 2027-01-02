@@ -1,5 +1,6 @@
 [@coverage exclude_file];
 open Js_of_ocaml;
+open OptUtil.Syntax;
 
 /* Grapheme-indexed string operations, backing Hazel's string builtins.
 
@@ -119,6 +120,14 @@ let escaped = (s: string): string => {
 
 let compile = StringUtil.unicode_regexp(~global=true);
 
+/* Only a user-supplied pattern can be ill-formed. The separator of
+   split is literal, so we can always compile its quoted form. */
+let pattern = s =>
+  try(Some(compile(s))) {
+  | Js.Js_error.Exn(e) when String.equal(Js.Js_error.name(e), "SyntaxError") =>
+    None
+  };
+
 /* Escape the regex metacharacters so a literal string matches itself. Every
    character escaped here is a legal identity escape under the `u` flag, and
    none of them can occur as a UTF-8 continuation byte. */
@@ -152,16 +161,16 @@ let quote = (s: string): string => {
 };
 
 /* Does [pattern] match anywhere in [s]? */
-let matches = (pattern: string, s: string): bool => {
-  let re = compile(pattern);
+let matches = (src: string, s: string): option(bool) => {
+  let+ re = pattern(src);
   re##.lastIndex := 0;
   Js.to_bool(re##test(Js.string(s)));
 };
 
 /* Replace every match of [pattern]. [by] is literal: `$` in it is escaped so
    JS's `$1`/`$&` substitutions don't leak into Hazel. */
-let replace = (pattern: string, s: string, by: string): string => {
-  let re = compile(pattern);
+let replace = (src: string, s: string, by: string): option(string) => {
+  let+ re = pattern(src);
   let by = String.concat(~sep="$$", String.split(by, ~on='$'));
   Js.to_string(Js.string(s)##replace(re, Js.string(by)));
 };
@@ -180,8 +189,8 @@ let split = (sep: string, s: string): list(string) =>
   };
 
 /* Grapheme index of the first match at or after grapheme [start]; -1 if none. */
-let search = (pattern: string, s: string, start: int): int => {
-  let re = compile(pattern);
+let search = (src: string, s: string, start: int): option(int) => {
+  let+ re = pattern(src);
   re##.lastIndex := utf16_of_grapheme(s, start);
   switch (Js.Opt.to_option(re##exec(Js.string(s)))) {
   | None => (-1)

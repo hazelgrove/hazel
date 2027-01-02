@@ -19,4 +19,5 @@
 
 (menhir
  (modules Parser)
- (flags --explain --dump))
+ ; A conflict in the grammar fails the build.
+ (flags --strict --explain --dump))

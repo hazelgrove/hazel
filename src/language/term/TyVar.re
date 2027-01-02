@@ -3,7 +3,8 @@ open Util;
 [@deriving (sexp, yojson)]
 type site =
   | Builtin
-  | Binder(Id.t);
+  | Binder(Id.t)
+  | PathRoot(Id.t);
 
 [@deriving (sexp, yojson)]
 type t =
@@ -41,13 +42,18 @@ let site =
   | Written(_)
   | Renamed(_) => None;
 
-let compare_site = (s: site, t: site): int =>
+let compare_site = (s: site, t: site): int => {
+  let rank =
+    fun
+    | Builtin => 0
+    | Binder(_) => 1
+    | PathRoot(_) => 2;
   switch (s, t) {
-  | (Binder(i), Binder(j)) => Id.compare(i, j)
-  | (Builtin, Builtin) => 0
-  | (Builtin, Binder(_)) => (-1)
-  | (Binder(_), Builtin) => 1
+  | (Binder(i), Binder(j))
+  | (PathRoot(i), PathRoot(j)) => Id.compare(i, j)
+  | (Builtin | Binder(_) | PathRoot(_), _) => Int.compare(rank(s), rank(t))
   };
+};
 
 let equal_site = (s: site, t: site): bool => compare_site(s, t) == 0;
 
@@ -139,7 +145,8 @@ let pp = (fmt: Format.formatter, x: t): unit =>
   | Written(x) => Format.fprintf(fmt, "%s", x)
   | Renamed(x, n) => Format.fprintf(fmt, "%s/%d", x, n)
   | At(x, Builtin) => Format.fprintf(fmt, "%s@builtin", x)
-  | At(x, Binder(id)) => Format.fprintf(fmt, "%s@%s", x, Id.to_string(id))
+  | At(x, Binder(id) | PathRoot(id)) =>
+    Format.fprintf(fmt, "%s@%s", x, Id.to_string(id))
   };
 
 let show = (x: t): string => Format.asprintf("%a", pp, x);

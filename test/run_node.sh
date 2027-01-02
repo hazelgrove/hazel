@@ -13,8 +13,6 @@ export QCHECK_SEED="${QCHECK_SEED:-42}"
 # build directory alongside the compiled JS.
 #
 # Node.js flags:
-#  --stack-size=8192: increase stack to 8MB for deeply recursive tests
-#    (e.g., Pattern Coverage Checker)
 #  --require idb_stub.js: provide minimal IndexedDB globals for Node.js
 #    (Ezjs_idb captures IDBKeyRange at module init time), and make writes to
 #    a full pipe wait
@@ -25,7 +23,19 @@ if [ -z "$IDB_STUB" ] || [ -z "$TEST_JS" ]; then
   : "${TEST_JS:=$BUILD_DIR/haz3ltest.bc.js}"
 fi
 
-TEST_CMD=(node --stack-size=8192 --require "$IDB_STUB" "$TEST_JS")
+# Even a single named test traverses the skipped cases in Alcotest. The
+# full list now exceeds an 8 MiB stack. Allow up to 60000 KiB for V8,
+# leaving a quarter of the native stack for Node and its callers.
+stack=80000
+hard=$(ulimit -Hs)
+soft=$(ulimit -Ss)
+if [[ "$hard" != unlimited ]] && (( hard < stack )); then
+  stack=$hard
+fi
+if [[ "$soft" != unlimited ]] && (( soft < stack )); then
+  ulimit -Ss "$stack" || stack=$soft
+fi
+TEST_CMD=(node --stack-size=$((stack * 3 / 4)) --require "$IDB_STUB" "$TEST_JS")
 
 # Node keeps the bundle's compiled code, which saves each process about a second
 # of its start (Node 22.1 on; older ones ignore this). Kept in _build but outside

@@ -286,6 +286,7 @@ module View = {
               }),
         ~overlays=overlays(model.editor.editor),
         ~lines,
+        ~gutter=true,
         ~cull,
         ~dynamics=EvalResult.Model.dynamics(model.result),
         ~incr_eval=EvalResult.Model.latest_incr_eval(model.result),

@@ -380,21 +380,28 @@ module Update = {
     | FinishImportAll(Some(data)) =>
       /* A file need not replace everything that is open. */
       Store.save(model);
-      Export.import_all(
-        ~import_log,
-        data,
-        ~exercise_specs=ExerciseSettings.exercises,
-        ~tutorial_lessons=TutorialSettings.lessons,
-      );
-      /* the imported color scheme: the theme is applied at startup, not
-         by whichever mode is open */
-      ConfigurationMode.apply_theme_at_startup();
-      /* Not the live culling range: the imported program may be shorter,
-         and the range would hide its probes until the scroll position
-         caught up. */
-      Store.load()
-      |> Model.keep_environment(~live_rows=false, ~from=model)
-      |> return;
+      switch (
+        Export.import_all(
+          ~import_log,
+          data,
+          ~exercise_specs=ExerciseSettings.exercises,
+          ~tutorial_lessons=TutorialSettings.lessons,
+        )
+      ) {
+      | exception (Settings.Store.Unsupported_format(message)) =>
+        Dom_html.window##alert(Js.string(message));
+        return_quiet(model);
+      | () =>
+        /* the imported color scheme: the theme is applied at startup, not
+           by whichever mode is open */
+        ConfigurationMode.apply_theme_at_startup();
+        /* Not the live culling range: the imported program may be shorter,
+           and the range would hide its probes until the scroll position
+           caught up. */
+        Store.load()
+        |> Model.keep_environment(~live_rows=false, ~from=model)
+        |> return;
+      };
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {
@@ -698,7 +705,10 @@ module Update = {
         switch (globals.live.visible_rows) {
         | Some(_) as rows when tracked => rows
         | None when tracked =>
-          Globals.VisibleRows.measure(~font_metrics=globals.live.font_metrics)
+          JsUtil.code_viewport_geometry()
+          |> Globals.VisibleRows.of_viewport(
+               ~font_metrics=globals.live.font_metrics,
+             )
         | Some(_)
         | None => None
         };
@@ -831,7 +841,7 @@ module View = {
         Bool.equal(model.globals.live.meta_down, meta_down)
           ? [] : [inject(Globals(SetMetaDown(meta_down)))];
       /* Page-level keys only. Editor-specific keys are handled by
-       * each editor's own Key.handler and won't bubble here
+       * each editor's own Key.listener and won't bubble here
        * (they call Stop_propagation). */
       let page_action =
         switch (key) {
@@ -1068,14 +1078,26 @@ module View = {
   /* Calculate can still see the previous slide. Once the view is drawn,
      a missing scroll container means the whole editor fits, so clear any
      previous range, even if the editor key stayed the same. */
-  let follow_rows = ({ globals, editors, _ }: Model.t): option(Update.t) =>
+  let follow =
+      (~scrolled=?, { globals, editors, _ }: Model.t): option(Update.t) =>
     if (Editors.Model.tracks_visible_rows(~settings=globals.settings, editors)) {
       let rows =
-        Globals.VisibleRows.measure(~font_metrics=globals.live.font_metrics);
+        JsUtil.code_viewport_geometry(~scrolled?, ())
+        |> Globals.VisibleRows.of_viewport(
+             ~font_metrics=globals.live.font_metrics,
+           );
       Globals.VisibleRows.changed(globals.live.visible_rows, rows)
         ? Some(Update.Globals(UpdateVisibleRows(rows))) : None;
     } else {
       None;
+    };
+
+  /* A visible-row change already redraws the bar. Otherwise a resize
+     can be the only reason to refit the displayed call path. */
+  let follow_rows = page =>
+    switch (follow(page)) {
+    | None when SampleFocusBar.needs_reflow() => Some(Update.Globals(Redraw))
+    | action => action
     };
 
   let main_view =
@@ -1139,9 +1161,9 @@ module View = {
         ~indicated_id,
       );
 
-    let on_scroll = (_evt: Js.t(Dom_html.event)) =>
+    let on_scroll = (evt: Js.t(Dom_html.event)) =>
       Option.value_map(
-        follow_rows(model),
+        follow(~scrolled=?Js.Opt.to_option(evt##.currentTarget), model),
         ~default=Effect.Ignore,
         ~f=inject,
       );
@@ -1174,6 +1196,7 @@ module View = {
         ~inject: Update.t => Ui_effect.t(unit),
         model: Model.t,
       ) => {
+    ProjectorView.ViewCache.new_frame();
     /* projector views can only dispatch external_actions, so toggles that
      * update global Settings call out through these refs */
     Haz3lcore.ProbeProj.Settings.on_sticky_toggle :=

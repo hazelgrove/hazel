@@ -43,6 +43,7 @@ module M: Projector = {
     | Sig(_)
     | MPat(_)
     | Any(_) => Some(default)
+    | Hyp(_)
     | Label(_) => None
     };
 

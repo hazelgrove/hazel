@@ -9,6 +9,9 @@ type label_inference('a) =
   | MultiLabelInference({
       reordered: bool,
       introduced_labels: list(LabeledTuple.label),
+      /* The values of the entries, by their ids, in the order of the fields
+         they were matched with. */
+      matched: list(Util.Id.t),
     });
 
 /* That of a value lifted into a tuple of each of these labels, one in the other,
@@ -37,6 +40,12 @@ type exp = {
   ctx: Ctx.t,
   typ_ctx: Ctx.t,
   ana: Typ.t,
+  /* For a containing module still being checked. Where this literal
+     disagrees with its signature, its type as defined and with those
+     members left unknown to the items that follow. */
+  disputed: option((Typ.t, Typ.t)),
+  /* Which thing it is, and which its parts are (Path). */
+  known: Known.t,
   elab_syn_ty: Typ.t,
   syn_ty: Typ.t,
   marks: list(Mark.t),
@@ -54,13 +63,14 @@ type pat = {
   elab_term: Pat.t,
   ancestors,
   ctx: Ctx.t,
-  co_ctx: CoCtx.t,
-  probe_targets: SubexpProbeTargets.t,
+  co_ctx: CoCtx.t, /* of the pattern's scope */
+  typ_co_ctx: CoCtx.t, /* what the types written in the pattern use */
+  probe_targets: SubexpProbeTargets.t, /* Equality witness for incremental eval cache invalidation */
   ana: Typ.t,
   syn_ty: Typ.t, /* What the pattern demands on its own, built from its parts' syn_ty */
   marks: list(Mark.t),
   cls: Cls.t,
-  message: Message.t,
+  message: Message.t, /* DERIVED: non-error inspector payload (Pat only) */
   warnings: list(Warning.list_item),
   ty: Typ.t, /* The type of the value it matches: settled on ana, and what parents build from */
   constraint_: Coverage.Constraint.t,
@@ -70,50 +80,70 @@ type pat = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type typ = {
   user_term: Typ.t,
+  ty: Typ.t, /* the type the annotation denotes: [user_term] closed (TypeDecl.close) */
   ancestors,
   ctx: Ctx.t,
+  /* What the type uses of the values in scope: the modules its paths start at,
+     and what the expressions in it use. */
+  co_ctx: CoCtx.t,
   expects: TypExpectation.t,
   typ_kind: TypKind.t,
   cls: Cls.t,
   marks: list(Mark.t),
-  message: option(Message.t),
-  warnings: list(Warning.list_item),
+  message: option(Message.t) /* Some(TypOk(_)) when marks = [] */
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type tpat = {
   user_term: TPat.t,
   ancestors,
   ctx: Ctx.t,
+  co_ctx: CoCtx.t, /* what the terms in a hole in it use */
   cls: Cls.t,
   marks: list(Mark.t),
-  message: option(Message.t),
-  warnings: list(Warning.list_item),
+  message: option(Message.t) /* Some(TPatOk(_)) when marks = [] */
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type mod_ = {
-  id: Util.Id.t,
+  id: Id.t,
   user_term: Mod.t,
   cls: Cls.t,
   sort: Sort.t,
   ctx: Ctx.t,
   ancestors,
+  marks: list(Mark.t),
+  ty: option(Typ.t), /* of the binder a let or module item declares; a type item's definition */
+  co_ctx: CoCtx.t, /* of the item and the items after it, its bindings consumed */
+  scope_co_ctx: CoCtx.t /* of the items after it, which its bindings scope over */
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type sig_ = {
-  id: Util.Id.t,
+  id: Id.t,
   user_term: Sig.t,
   cls: Cls.t,
   sort: Sort.t,
   ctx: Ctx.t,
   ancestors,
   marks: list(Mark.t),
+  member: option(Sig.member) /* the member the item declares, closed */
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type mpat = {
+  in_signature: bool,
   id: Util.Id.t,
   user_term: MPat.t,
   cls: Cls.t,
   sort: Sort.t,
+  ctx: Ctx.t,
+  ancestors,
+  marks: list(Mark.t),
+};
+
+/* The name of a fact has no type. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type hyp = {
+  id: Util.Id.t,
+  user_term: Hyp.t,
+  cls: Cls.t,
   ctx: Ctx.t,
   ancestors,
   marks: list(Mark.t),
@@ -125,11 +155,12 @@ type label = {
   ctx: Ctx.t,
   ancestors,
   marks: list(Mark.t),
-  /* Available labels when in dot-access position */
-  dot_labels: list(string),
+  /* Available labels when in dot-access position. Made when they are shown: each
+     dot after a module can offer all that is in it. */
+  dot_labels: lazy_t(list(string)),
   /* Those of them that name a type function where a type is expected, and so
      are to be applied */
-  labels_to_apply: list(string),
+  labels_to_apply: lazy_t(list(string)),
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type secondary = {
@@ -147,6 +178,7 @@ type t =
   | InfoTPat(tpat)
   | InfoMod(mod_)
   | InfoSig(sig_)
+  | InfoHyp(hyp)
   | InfoMPat(mpat)
   | InfoLabel(label)
   | Secondary(secondary);
@@ -183,7 +215,6 @@ let is_typable_term: option(t) => bool;
 let exp_co_ctx: exp => CoCtx.t;
 let exp_probe_targets: exp => SubexpProbeTargets.t;
 let pat_probe_targets: pat => SubexpProbeTargets.t;
-let pat_ctx: pat => Ctx.t;
 let pat_constraint: pat => Coverage.Constraint.t;
 let is_syntax_error: t => bool;
 let is_label: t => bool;

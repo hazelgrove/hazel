@@ -525,6 +525,7 @@ let binder_names = (tpat: TPat.t): list((string, Id.t)) =>
 let rec bypass_parens_typ = (typ: Typ.t) => {
   switch (typ.term) {
   | Parens(t) => bypass_parens_typ(t)
+  /* Any form but parentheses is what they would be around. */
   | _ => typ
   };
 };
@@ -878,11 +879,27 @@ let decide =
     | Mod(ModLet) => message_single(ModLetDecl.single)
     | Mod(ModType) => message_single(ModTypeDecl.single)
     | Mod(ModuleMod) => message_single(ModuleKeywordDecl.single)
-    | _ => Prose("Module item")
+    | Mod(ModExp) =>
+      Prose(
+        "An expression in a module runs in order with its definitions. It defines no member.",
+      )
+    | Mod(Invalid | EmptyHole | MultiHole | ModVal)
+    | Drv(_)
+    | Exp(_)
+    | Pat(_)
+    | Typ(_)
+    | TPat(_)
+    | Rul(_)
+    | Secondary(_)
+    | Sig(_)
+    | Hyp(_)
+    | MPat(_)
+    | Label(_) => Prose("Module item")
     }
   | Some(InfoSig({ cls, _ })) =>
     switch (cls) {
     | Sig(SigLet) => message_single(SigLetDecl.single)
+    | Sig(SigTypeAbstract) => message_single(SigTypeAbstractDecl.single)
     | Sig(SigType) => message_single(SigTypeDecl.single)
     | Sig(SigModule) => message_single(SigModuleDecl.single)
     | Sig(Invalid | EmptyHole | MultiHole)
@@ -895,26 +912,46 @@ let decide =
     | Rul(_)
     | Secondary(_)
     | Mod(_)
+    | Hyp(_)
     | MPat(_)
     | Label(_) => Prose("Signature item")
     }
+  /* During recovery a definition can sit in a hole, without the enclosing
+     module that normally checks its name as a value pattern. */
+  | Some(
+      InfoMPat({
+        in_signature: true,
+        user_term:
+          { term: Arguments(_) | TypeParams(_) | Var(_) | Asc(_), _ },
+        _,
+      }),
+    ) =>
+    message_single(SigModuleDecl.single)
   | Some(InfoMPat(_)) => Prose("Module name")
+  | Some(InfoHyp(_)) => Prose("Theorem name")
   | Some(InfoLabel({ user_term, cls, _ })) =>
-    switch (user_term.term) {
-    | Label(name) => get_message(LabelTerm.labels(name))
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | ExplicitNonlabel => Prose(Cls.show(cls))
+    switch (user_term.term, cls) {
+    | (Label(name), Exp(ModuleMember)) =>
+      get_message(LabelTerm.module_member(name, ~what="member"))
+    | (Label(name), Typ(ModuleMember)) =>
+      get_message(
+        LabelTerm.module_member(
+          name,
+          ~what=TypExpectation.module_member_to_string(TypeMember),
+        ),
+      )
+    | (Label(name), Typ(ModuleRef)) =>
+      get_message(
+        LabelTerm.module_member(
+          name,
+          ~what=TypExpectation.module_member_to_string(SubModule),
+        ),
+      )
+    | (Label(name), _) => get_message(LabelTerm.labels(name))
+    | (Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel, _) =>
+      Prose(Cls.show(cls))
     }
-  | Some(InfoExp({ cls: Mod(ModLet), _ })) =>
-    message_single(ModLetDecl.single)
-  | Some(InfoExp({ cls: Mod(ModType), _ })) =>
-    message_single(ModTypeDecl.single)
-  | Some(InfoExp({ cls: Mod(ModuleMod), _ })) =>
-    message_single(ModuleKeywordDecl.single)
-  | Some(InfoExp({ cls: Mod(_), _ })) => Prose("Module item")
-  | Some(InfoExp({ user_term: term, _ })) =>
+  | Some(InfoExp({ user_term: term, cls, _ })) =>
     let rec get_message_exp = (term): decision =>
       switch ((term: Exp.term)) {
       | DrvQuote(_) =>
@@ -1121,6 +1158,7 @@ let decide =
             ~fallback=basic,
             FunctionExp.functions_ap(~con_id, ~arg_id, ~pat_id, ~body_id),
           );
+        | Qualified(_, { term: Label(v), _ })
         | Constructor(v, _) =>
           leveled(
             ~fallback=basic,
@@ -1130,16 +1168,25 @@ let decide =
         | Parens(_)
         | LabelLit(_)
         | Projector(_)
+        | Qualified(_)
+        | TypeParams(_)
         | Asc(_) => NoDoc // Shouldn't get hit?
         };
       | LabelLit(name) => get_message(LabelTerm.labels(name))
-      | Dot(tup, lab) =>
-        get_message(
-          DotExp.dot_exp(
-            ~lab_id=Label.rep_id(lab),
-            ~tup_id=Exp.rep_id(tup),
-          ),
-        )
+      | Dot(left, lab) =>
+        Cls.equal(cls, Exp(ModuleProjection))
+          ? get_message(
+              DotExp.module_dot_exp(
+                ~member_id=Label.rep_id(lab),
+                ~module_id=Exp.rep_id(left),
+              ),
+            )
+          : get_message(
+              DotExp.dot_exp(
+                ~lab_id=Label.rep_id(lab),
+                ~tup_id=Exp.rep_id(left),
+              ),
+            )
       | Tuple(entries) =>
         switch (indicated_labeled_entry(~indicated, entries)) {
         /* the cursor is on this labeled entry's `=` */
@@ -1317,6 +1364,7 @@ let decide =
               LetExp.lets_funap(~def_id, ~x_id, ~arg_id, ~pat_id)
             };
           leveled(~fallback=basic, lets_ap);
+        | Qualified(_, { term: Label(v), _ })
         | Constructor(v, _) =>
           leveled(
             ~fallback=basic,
@@ -1326,16 +1374,15 @@ let decide =
         | Invalid(_) => NoDoc // Shouldn't get hit
         | Parens(_)
         | Projector(_)
+        | Qualified(_)
+        | TypeParams(_)
         | Asc(_) => NoDoc // Shouldn't get hit?
         };
-      | Theorem(pat, thm, body) =>
-        let pat_id = IdTagged.rep_id(pat);
+      | Theorem(name, thm, body) =>
+        let name_id = IdTagged.rep_id(name);
         let thm_id = IdTagged.rep_id(thm);
         let body_id = IdTagged.rep_id(body);
-        get_message(TheoremExp.tests(~pat_id, ~thm_id, ~body_id));
-      | ProofObject(exp) =>
-        let typ_id = IdTagged.rep_id(exp);
-        get_message(ProofObjectExp.proof_of_exps(~typ_id));
+        get_message(TheoremExp.tests(~name_id, ~thm_id, ~body_id));
       | Forall(pat, typ) =>
         let pat_id = IdTagged.rep_id(pat);
         let body_id = IdTagged.rep_id(typ);
@@ -1547,7 +1594,12 @@ let decide =
       | Match(scrut, _rules) =>
         let scrut_id = IdTagged.rep_id(scrut);
         get_message(CaseExp.case(~scrut_id));
-      | Constructor(v, _) => get_message(TerminalExp.ctr(v))
+      | Constructor(v, _) =>
+        /* A capitalized name statics resolved to a variable (a module
+           bound by `module M = …`) is a variable, not a constructor. */
+        Cls.equal(cls, Exp(Var))
+          ? get_message(TerminalExp.var_exps(v))
+          : get_message(TerminalExp.ctr(v))
       | Module(_) => message_single(ModuleExp.single)
       | ModuleExp(_) => message_single(ModuleKeywordExp.single)
       | Projector(_, e) => get_message_exp(e.term)
@@ -1629,6 +1681,7 @@ let decide =
         | _ => basic(TuplePat.tuple(~n))
         };
       }
+    | TypeParams(_) => Prose("Type parameters of a definition")
     | Ap(x, arg) =>
       let x_id = IdTagged.rep_id(x);
       let arg_id = IdTagged.rep_id(arg);
@@ -1643,7 +1696,9 @@ let decide =
         )
       | (None, None) => get_message(AppPat.funaps(~x_id, ~arg_id))
       };
+    | Qualified(_, { term: Label(con), _ })
     | Constructor(con, _) => get_message(TerminalPat.ctr(con))
+    | Qualified(_) => NoDoc
     | Asc(pat, typ) =>
       let pat_id = IdTagged.rep_id(pat);
       /* the annotation as written: an implicit `poly` is not on screen */
@@ -1655,12 +1710,12 @@ let decide =
       /* Already stripped. */
       NoDoc
     };
-  | Some(InfoTyp({ user_term: term, _ } as typ_info)) =>
+  | Some(InfoTyp({ user_term: term, cls, _ } as typ_info)) =>
     let typ = bypass_parens_typ(term);
     switch (typ.term) {
     | _ when Typ.is_void(typ) => get_message(TerminalTyp.void)
     | Unknown(SynSwitch)
-    | Unknown(Internal)
+    | Unknown(Erased(_) | Internal)
     | Unknown(Hole(EmptyHole)) => get_message(HoleTyp.empty_hole)
     | Unknown(Hole(MultiHole(_))) => get_message(HoleTyp.multi_hole)
     | Atom(Int) => get_message(TerminalTyp.int)
@@ -1713,9 +1768,6 @@ let decide =
       let tpat_id = IdTagged.rep_id(tpat);
       let tbody_id = IdTagged.rep_id(typ);
       get_message(RecTyp.rec_(~tpat_id, ~tbody_id, ~kind=typ_info.typ_kind));
-    | ProofOf(exp) =>
-      let body_id = IdTagged.rep_id(exp);
-      get_message(ProofOfTyp.proof_of(~body_id));
     | Arrow(arg, result) =>
       let arg_id = IdTagged.rep_id(arg);
       let result_id = IdTagged.rep_id(result);
@@ -1738,6 +1790,7 @@ let decide =
             ~arrow_result_id=result_id,
           ),
         );
+      /* The function takes one argument, whatever it returns. */
       | _ => basic(ArrowTyp.arrow(~arg_id, ~result_id))
       };
     | Label(name) => get_message(LabelTerm.labels(name))
@@ -1787,6 +1840,8 @@ let decide =
       }
     | Var(c) when Info.typ_is_constructor_expected(typ_info) =>
       get_message(SumTyp.sum_typ_nullary_constructor_defs(TyVar.written(c)))
+    | Var(v) when Cls.equal(cls, Typ(ModuleRef)) =>
+      get_message(ModulePathTyp.module_ref(TyVar.written(v)))
     | Var(v) =>
       get_message(
         TerminalTyp.var(
@@ -1794,8 +1849,12 @@ let decide =
           TyVar.written(v),
         ),
       )
+    | TypeMember({ root: TypeRoot(name), _ }) =>
+      get_message(TerminalTyp.var(~is_variable=false, name))
+    | TypeMember(_) => get_message(DotTyp.module_dot)
     | Sum(_) => get_message(SumTyp.labelled_sum_typs)
     | Unknown(Hole(Invalid(_))) => Prose("Not a type or type operator")
+    | Path(_) => get_message(DotTyp.module_dot)
     | ProdProjection(_) => get_message(DotTyp.dot)
     | Deferral => get_message(TypParamApTyp.deferral_typs)
     | ProdExtension(_) =>

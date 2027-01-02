@@ -299,7 +299,9 @@ module Update = {
      * (during which `result` itself is ResultPending). What an evaluation
      * that an edit cut short has sent is not added: entries hold for each
      * other only when one evaluation made or reused them all. */
-    let prev_incr = incr_eval |> Calc.get_saved(IncrEval.empty);
+    let prev_incr =
+      Calc.get_value(settings).incremental_eval
+        ? Calc.get_saved(IncrEval.empty, incr_eval) : IncrEval.empty;
     /* Project statics to the serializable slice the incremental evaluator
      * needs. The raw info_map can't cross postMessage because LivelitCtx
      * entries contain OCaml closures. Lazy so unchanged updates skip
@@ -443,10 +445,20 @@ module Update = {
               /* Evaluation always produces an Exp-sorted value (Drv-sorted
                  subterms only appear wrapped in DrvQuote, which is itself Exp),
                  so the result editor is rooted at Exp. */
+              let ctx =
+                Haz3lcore.ExpToSegment.result_context(
+                  statics.term,
+                  statics.info_map,
+                );
               Some((
                 exp,
-                exp |> CodeSelectable.Model.mk_from_exp(~settings, ~root=Exp),
-              ))
+                exp
+                |> CodeSelectable.Model.mk_from_exp(
+                     ~ctx,
+                     ~settings,
+                     ~root=Exp,
+                   ),
+              ));
             | ResultFail(_)
             | ResultPending(_) =>
               ev_display |> Calc.get_saved_opt |> Option.join
@@ -836,6 +848,7 @@ module View = {
           elab
           |> Haz3lcore.ExpToSegment.(
                exp_to_segment(
+                 ~ctx=in_scope_everywhere,
                  ~settings=
                    Settings.of_core(~inline=false, globals.settings.core),
                )

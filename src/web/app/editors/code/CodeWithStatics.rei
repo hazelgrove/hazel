@@ -18,6 +18,7 @@ module Model: {
     t;
   let mk_from_exp:
     (
+      ~ctx: Language.Ctx.t,
       ~settings: Language.CoreSettings.t,
       ~inline: bool=?,
       ~root: Haz3lcore.Sort.t,

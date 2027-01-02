@@ -27,17 +27,15 @@ let rec collect_stream_state_for =
     | None =>
       let (req_state, rule) =
         CollectStreamTransition.transition(
-          (~in_closure=?, _env, child) => {
-            ignore(in_closure);
-            (collect_stream_state_for(stream, child), Indet);
-          },
+          (_env, child) => (collect_stream_state_for(stream, child), Indet),
           ~mode=`Environment,
           ~targets=Sample.no_targets,
           Builtins.env_init,
           d,
         );
       switch (rule) {
-      | Step({ expr, is_value: false, _ }) =>
+      | Step({ expr, is_value: false, _ })
+      | ModuleStep({ rest: expr, _ }) =>
         EvaluatorState.append(
           req_state,
           collect_stream_state_for(stream, expr),

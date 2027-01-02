@@ -76,11 +76,7 @@ let rescan = ((pre, suf): t): option(t) => {
   let suf = Segment.presplit_orphans(suf);
   let split = pre @ suf;
   let combined = Segment.rescan(split);
-  List.equal(
-    (p, q) => phys_equal(p, q) || Poly.equal(p, q),
-    combined,
-    split,
-  )
+  phys_equal(combined, split)
     ? None : Some(ListUtil.split_n(List.length(pre), combined));
 };
 

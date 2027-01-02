@@ -16,6 +16,7 @@ let non_drv_sorts: list(Sort.t) = [
   Mod,
   Sig,
   MPat,
+  Hyp,
 ];
 
 let sort_strings = () =>
@@ -172,9 +173,7 @@ let constructor_map_pairs = () => {
     eq(repeated(2), [a(Some(4)), a(Some(2)), b(None)]),
   );
   let meet =
-    ConstructorMap.meet(~size=Fn.const(0), Int.equal, (x, y) =>
-      x == y ? Some(x) : None
-    );
+    ConstructorMap.meet(Int.equal, (x, y) => x == y ? Some(x) : None);
   check(
     option(map),
     "meet: same payload",
@@ -252,6 +251,7 @@ let info_kind: Info.t => string =
   | InfoTPat(_) => "tpat"
   | InfoMod(_) => "mod"
   | InfoSig(_) => "sig"
+  | InfoHyp(_) => "hyp"
   | InfoMPat(_) => "mpat"
   | InfoLabel(_) => "label"
   | Secondary(_) => "secondary"
@@ -376,6 +376,7 @@ let info_classes_modules = () => {
         | InfoMod(_)
         | InfoSig(_)
         | InfoMPat(_) => true
+        | InfoHyp(_)
         | InfoExp(_)
         | InfoPat(_)
         | InfoTyp(_)
@@ -392,15 +393,15 @@ let info_classes_modules = () => {
     |> List.dedup_and_sort(~compare=String.compare),
   );
   check(
-    bool,
-    "module infos are never errors",
-    false,
-    List.exists(module_infos, ~f=Info.is_error),
+    list(string),
+    "of module infos, only the broken signature item is an error",
+    ["Sig"],
+    List.filter(module_infos, ~f=Info.is_error) |> List.map(~f=Info.class_of),
   );
 };
 
-/* has_fun_up_to_aliases looks through an alias into a sum, where only a
-   constructor carrying a function counts. */
+/* fun_in looks through an alias into a sum, where only a constructor
+   carrying a function counts. */
 let sum_up_to_aliases = () => {
   module F = IdTagged.FreshGrammar;
   let arrow = F.Typ.arrow(F.Typ.int(), F.Typ.int());
@@ -408,7 +409,7 @@ let sum_up_to_aliases = () => {
   let sum = (entries): Typ.t => Typ.temp(Sum(entries));
   let ctx =
     Ctx.extend_alias(Ctx.empty, TyVar.of_written("F"), Id.mk(), arrow);
-  let has = Typ.has_fun_up_to_aliases(ctx);
+  let has = ty => Option.is_some(Typ.fun_in(ctx, ty));
   check(
     bool,
     "BadEntry arrow",
@@ -551,7 +552,7 @@ let tests = (
       `Quick,
       info_classes_modules,
     ),
-    test_case("Typ.has_fun_up_to_aliases sums", `Quick, sum_up_to_aliases),
+    test_case("Typ.fun_in sums", `Quick, sum_up_to_aliases),
     test_case("EvaluatorState effect fold", `Quick, reuse_effects),
   ],
 );

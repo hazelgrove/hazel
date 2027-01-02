@@ -1,6 +1,6 @@
 # Scroll Behavior
 
-Last updated 2026-12-22
+Last updated 2026-12-29
 
 ## The Problem
 
@@ -29,14 +29,27 @@ scrolls sideways in a box of its own (`.code-scroll`, `JsUtil.CodeScroll`),
 so that a long line doesn't widen the cell; any line numbers stick to the
 box's left edge. A derivation's conclusion has no such box. It never holds a
 probe sample either, so moving between samples (`SampleAnchor`) only ever
-scrolls a code box sideways.
+scrolls a code box sideways. When a probe with keyboard focus moves
+between its line and a drawer, check its sample again after layout. Leave
+it alone if it fits and bring it back if the new box clips it. Undo and
+redo can move the focused sample without a focus event. They ask for
+this check once, leaving a later manual scroll alone.
+
+Each tutorial slide remembers its own scroll position. On a switch, save
+the position of the slide the user saw. The restore takes effect after
+layout. A second switch before then skips a slide. That slide keeps its
+previous position because it never owned the position on screen.
 
 A probe drawer that opens, closes or changes height moves the code below it.
 `RefractorShift` scrolls `#main` so that the caret, or the probe that has the
 keyboard, stays where it was on screen. The browser's own scroll anchoring may
 already have done so (Chromium and Firefox have it, Safari doesn't), so it
-measures where that stood before the render and after it, and scrolls by what
-is left of the difference.
+measures the position before the first drawer change and again after layout.
+Several renders can precede one paint. Only the net movement counts, even if
+a drawer opens and closes again. Switching editors cancels a pending correction.
+The page scrolls by the part the browser has left uncompensated. If all the
+code still fits where it started, it stays there so that its first line
+does not scroll away.
 
 Conflating these cases causes scroll jumps: you scroll away from the
 caret, click somewhere visible, and the viewport snaps back. Or you start
@@ -93,36 +106,37 @@ from mouse position — do not scroll.** Everything else does:
 
 ### How scroll-to-caret works
 
-After rendering, the `after_display` hook in `Main.re` calls
-`JsUtil.scroll_cursor_into_view_if_needed`, which:
+After rendering, `Main.re` calls `EditorLayout.after_display`. It schedules
+`JsUtil.scroll_cursor_into_view_if_needed` when the caret should be brought into view. In the
+layout pass, display placement and corrections for drawer and focus bar
+movement come first. Before menus and the caret glide measure their
+destinations, the scroll request takes these steps.
 
-1. Finds the `#caret` SVG element in the DOM
+1. Finds the `#caret` SVG element in the selected cell
 2. Scrolls the caret's code box sideways, if it has one, by the least that
    brings the caret within the visible code (the box less its line numbers),
-   with a **margin** of 10% of that width on each side
+   with a **margin** of up to 10% of that width on each side
 3. Finds the nearest ancestor that the user can scroll vertically (walks up
    the DOM looking for an element with `scrollHeight > clientHeight` whose
    `overflow-y` is `auto` or `scroll`)
-4. Computes a **margin** of 10% of the container height
+4. Computes a **margin** of up to 10% of the container height
 5. If the caret is above `container.top + margin`, scrolls up just enough
    to place it at that boundary. If below `container.bottom - margin`,
    scrolls down. Otherwise does nothing.
 
-The margin means the caret never ends up flush against the viewport edge —
-there's always context visible above or below. This is a one-shot
-adjustment: it fires once per action, scrolls the minimum amount needed,
-and doesn't continuously track.
+On each axis, let the two margins share the spare space equally, up to
+10% each. When the caret itself is larger than the pane, align its start
+with the near edge. Moving along the same row in a short window then
+leaves the vertical scroll still. Each request runs once.
 
 **Key files:**
 - `CodeEditable.re` — `scroll_active` in `Updated.return`
 - `Main.re` — `scroll_to_caret` ref, `after_display` hook
-- `JsUtil.re` — `scroll_cursor_into_view_if_needed`,
-  `find_scroll_container`, `adjust_scroll`, `CodeScroll.scroll_into_view`
+- `EditorLayout.re` — keeps the requests for the selected cell until layout
+- `AfterLayout.re` — places displays, scrolls, then measures and writes the final positions
+- `JsUtil.re` — `find_scroll_container`, `adjust_scroll`, `reveal_delta`
 
-**Tuning:** The margin is 10% both ways: in `scroll_vertically_into_view`,
-and in `CodeScroll.reveal_delta` for the code box. Increase for more context around the
-caret after scroll; decrease to allow the caret closer to the viewport
-edge before triggering.
+The maximum margin on each axis lives in `JsUtil.reveal_delta`.
 
 ## Edge-Scrolling (Mouse Drag)
 

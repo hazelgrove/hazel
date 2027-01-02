@@ -159,8 +159,25 @@ let term_is_hole = (term: Language.Any.t): bool =>
   | Exp({ term: EmptyHole | MultiHole(_), _ })
   | Pat({ term: EmptyHole | MultiHole(_), _ })
   | Typ({ term: Unknown(Hole(EmptyHole | MultiHole(_))), _ })
-  | TPat({ term: EmptyHole | MultiHole(_), _ }) => true
-  | _ => false
+  | TPat({ term: EmptyHole | MultiHole(_), _ })
+  | MPat({ term: EmptyHole | MultiHole(_), _ })
+  | Label({ term: EmptyHole | MultiHole(_), _ })
+  /* A MultiHole of items is a sequence of them. */
+  | Mod({ term: EmptyHole, _ })
+  | Sig({ term: EmptyHole, _ }) => true
+  /* Whatever has another form is no hole, in each of the sorts. */
+  | Exp(_)
+  | Pat(_)
+  | Typ(_)
+  | TPat(_)
+  | Hyp(_)
+  | MPat(_)
+  | Label(_)
+  | Mod(_)
+  | Sig(_)
+  | Rul(_)
+  | Drv(_)
+  | Any(_) => false
   };
 
 let term_is_parens = (term: Language.Any.t): bool =>
@@ -168,6 +185,7 @@ let term_is_parens = (term: Language.Any.t): bool =>
   | Exp({ term: Parens(_), _ })
   | Pat({ term: Parens(_), _ })
   | Typ({ term: Parens(_), _ }) => true
+  /* Whether the term is itself in parentheses: no other form is. */
   | _ => false
   };
 
@@ -191,12 +209,6 @@ let term_is_if = (term: Language.Any.t): bool =>
   | _ => false
   };
 
-let term_is_let = (term: Language.Any.t): bool =>
-  switch (term) {
-  | Exp({ term: Let(_, _, _), _ }) => true
-  | _ => false
-  };
-
 /* Module definitions (ModLet, ModType, ModuleMod) don't have runtime
  * values — they're items, not expressions. Auto-probe should
  * never probe them; it should probe their definition subexpression
@@ -207,12 +219,30 @@ let term_is_mod_definition = (term: Language.Any.t): bool =>
   switch (term) {
   | Mod({ term: ModLet(_, _) | ModType(_, _) | ModuleMod(_, _), _ }) =>
     true
-  | _ => false
+  | Mod({
+      term:
+        Invalid(_) | EmptyHole | MultiHole(_) | ModExp(_) |
+        ModRenamed(_, _, _) |
+        ModVal(_, _),
+      _,
+    })
+  | Exp(_)
+  | Pat(_)
+  | Typ(_)
+  | TPat(_)
+  | Rul(_)
+  | Drv(_)
+  | Sig(_)
+  | Hyp(_)
+  | MPat(_)
+  | Label(_)
+  | Any(_) => false
   };
 
 let let_body_is_hole = (term: Language.Any.t): bool =>
   switch (term) {
-  | Exp({ term: Let(_, _, body), _ }) => term_is_hole(Exp(body))
+  | Exp({ term: Let(_, _, body) | ModuleExp(_, _, body), _ }) =>
+    term_is_hole(Exp(body))
   | _ => false
   };
 
@@ -406,10 +436,33 @@ let candidate_allowed_by_container =
 let candidate_allowed_by_let_hole =
     (candidate_id: Id.t, row: row_context, env: selection_env): bool =>
   switch (get_term(candidate_id, env.terms)) {
-  | Some(term) when term_is_let(term) && let_body_is_hole(term) =>
+  | Some(term) when let_body_is_hole(term) =>
     !row_has_non_hole_alternative(candidate_id, row.ids, env.terms, env.data)
   | _ => true
   };
+
+/* A pattern can be a declaration inside a signature, including the
+   name under its type ascription. Look through the pattern to the
+   construct that owns it. A value binding gets samples, a declaration
+   has no evaluation. */
+let can_sample =
+    (info_map: Language.Statics.Map.t, info: option(Language.Info.t)) => {
+  let rec binding = ids =>
+    switch (ids) {
+    | [] => true
+    | [id, ...outer] =>
+      switch (Language.Statics.Map.lookup(id, info_map)) {
+      | Some(InfoPat(_) | InfoMPat(_))
+      | None => binding(outer)
+      | Some(InfoSig(_) | InfoTyp(_)) => false
+      | _ => true
+      }
+    };
+  switch (info) {
+  | Some(InfoPat({ ancestors, _ })) => binding(ancestors)
+  | _ => Language.Info.is_typable_term(info)
+  };
+};
 
 /* Filter out terms that should never have probes. When the info_map
  * is empty (e.g. during the initial post-reload calculate, before
@@ -419,7 +472,8 @@ let candidate_allowed_by_let_hole =
 let candidate_allowed_by_term_sort =
     (candidate_id: Id.t, env: selection_env): bool =>
   Id.Map.is_empty(env.info_map)
-  || Language.Info.is_typable_term(
+  || can_sample(
+       env.info_map,
        Language.Statics.Map.lookup(candidate_id, env.info_map),
      );
 

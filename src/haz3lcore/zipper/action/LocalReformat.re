@@ -187,7 +187,7 @@ let apply_plans =
                    (i, ch) =>
                      switch (List.nth(child_plans, i)) {
                      | Some(Fix) =>
-                       Indentation.fix_indentation_in_segment(
+                       Indentation.fix_leading_indentation(
                          Lazy.force(indent_map),
                          ch,
                        )

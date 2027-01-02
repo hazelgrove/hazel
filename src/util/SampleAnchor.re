@@ -30,7 +30,12 @@ type anchor = {
   fallback: string,
 };
 
-let pending: ref(option(anchor)) = ref(None);
+type request =
+  | Navigate(anchor)
+  | RestoreFocus;
+let pending: ref(option(request)) = ref(None);
+
+let restore_focus = () => pending := Some(RestoreFocus);
 
 let find = (sel: string): option(Js.t(Dom_html.element)) =>
   Js.Opt.to_option(Dom_html.document##querySelector(Js.string(sel)));
@@ -44,10 +49,12 @@ let find_anchor = (a: anchor): option(Js.t(Dom_html.element)) =>
 let capture =
     (~scope: option(string)=?, ~sample_id: option(int)=?, ()): unit =>
   pending :=
-    Some({
-      primary: selector_for(~scope, ~sample_id),
-      fallback: selector_for(~scope, ~sample_id=None),
-    });
+    Some(
+      Navigate({
+        primary: selector_for(~scope, ~sample_id),
+        fallback: selector_for(~scope, ~sample_id=None),
+      }),
+    );
 
 /* How far to scroll sideways to bring a sample into a comfort band of the
  * viewport, with minimal motion. Margin adapts to width: small samples get a
@@ -76,27 +83,47 @@ let horizontal_delta =
  * (horizontal_delta). Every sample is in one: the only cells without, a
  * derivation's conclusions, have nothing to probe. Scrolls directly: smooth
  * scrolling queues badly. */
-let scroll_horizontally = (el: Js.t(Dom_html.element)): unit =>
+let scroll_horizontally =
+    (~only_if_clipped, el: Js.t(Dom_html.element)): unit =>
   switch (JsUtil.CodeScroll.containing(el)) {
   | None => ()
   | Some(scroller) =>
     let (vp_left, vp_right) = JsUtil.CodeScroll.visible_x(scroller);
     let el_rect = el##getBoundingClientRect;
-    JsUtil.CodeScroll.scroll_by(
-      scroller,
-      horizontal_delta(
-        ~vp_left,
-        ~vp_right,
-        ~el_left=Js.to_float(el_rect##.left),
-        ~el_right=Js.to_float(el_rect##.right),
-      ),
-    );
+    let el_left = Js.to_float(el_rect##.left);
+    let el_right = Js.to_float(el_rect##.right);
+    if (!only_if_clipped || Float.(el_left < vp_left || el_right > vp_right)) {
+      JsUtil.CodeScroll.scroll_by(
+        scroller,
+        horizontal_delta(~vp_left, ~vp_right, ~el_left, ~el_right),
+      );
+    };
   };
 
-let consume = (): unit =>
-  switch (pending^) {
-  | None => ()
-  | Some(a) =>
-    pending := None;
-    Option.iter(~f=scroll_horizontally, find_anchor(a));
+/* The browser can focus a probe before its drawer has its final place.
+   Follow a clipped sample once in that case. Explicit navigation also
+   asks for a margin and has a more specific target. */
+let take = (~focused) => {
+  let target = pending^;
+  pending := None;
+  switch (target) {
+  | Some(Navigate(a)) =>
+    Some(
+      () =>
+        Option.iter(
+          find_anchor(a),
+          ~f=scroll_horizontally(~only_if_clipped=false),
+        ),
+    )
+  | None when !focused => None
+  | Some(RestoreFocus)
+  | None =>
+    Some(
+      () =>
+        Option.iter(
+          find(cell ++ ".live-offside:focus .indicated-sample"),
+          ~f=scroll_horizontally(~only_if_clipped=true),
+        ),
+    )
   };
+};

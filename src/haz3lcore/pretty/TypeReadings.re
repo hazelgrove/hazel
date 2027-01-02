@@ -77,13 +77,17 @@ let common =
 
 /* Some errors describe a problem with a part of the term and give no
    reading of the term itself. Keep its statics available to the projector. */
+let available = (syn, ana) =>
+  Typ.is_syn(ana)
+    ? Self(own(None, syn))
+    : Typ.fast_equal(syn, ana)
+        ? Equal(syn) : Consistent(own(None, syn), ana);
+
 let marked = (mark: Mark.t, syn, ana) =>
   switch (mark) {
   | ExpectationMismatch({ syn, ana, _ }) => Inconsistent(syn, ana)
   /* Marks other than ExpectationMismatch carry no type pair of their own. */
-  | _ when Typ.is_syn(ana) => Self(own(None, syn))
-  | _ when Typ.fast_equal(syn, ana) => Equal(syn)
-  | _ => Consistent(own(None, syn), ana)
+  | _ => available(syn, ana)
   };
 
 let rec introduced = (next, inference) =>
@@ -187,6 +191,10 @@ let exp = (~with_subject=false, info: Info.exp) => {
         );
       switch (msg) {
       | AnaDeferralConsistent(ana) => Expected(ana)
+      /* The cursor repeats a diagnostic on the label. Keep both
+         readings here just as if the dot had the mark itself. */
+      | ModuleMemberNotFound(_)
+      | ModuleMemberIsType(_) => available(info.syn_ty, info.ana)
       | Default => view(Syn(info.syn_ty))
       | Common(ok) => view(ok)
       };

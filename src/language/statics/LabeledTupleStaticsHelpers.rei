@@ -83,8 +83,8 @@ let is_constructed_exp: (Ctx.t, Exp.t) => bool;
 let is_constructed_pat: Pat.t => bool;
 /* The type of a tuple's entry that is written without a label, given its value
    and that value's type. It has none when the program runs either, so none may
-   be expected of it, unless it is a hole, which may be filled with one. */
-let type_of_unlabeled: (Exp.t, Typ.t) => TupleEntry.t(Typ.t);
+   be expected of it, unless it is a hole before elaboration. */
+let type_of_unlabeled: (Ctx.t, Exp.t, Typ.t) => TupleEntry.t(Typ.t);
 
 type partial_application = {
   /* The function's fields, each with the argument or deferral that goes there,

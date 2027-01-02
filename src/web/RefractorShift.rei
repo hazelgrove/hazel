@@ -28,8 +28,8 @@ let shift:
   float;
 
 /* Call before each render, with the drawer rows about to be drawn, those of
-   the selected cell (`own`) and of all cells on the page: measures, if any
-   changed, where the locus stands. */
+   the selected cell (`own`) and of all cells on the page. Measure only
+   before the first change until layout. Changing editors cancels it. */
 let before_render:
   (
     ~editor_key: string,
@@ -38,7 +38,8 @@ let before_render:
   ) =>
   unit;
 
-/* Call after each render, ahead of anything else that scrolls #main. */
+/* AfterLayout compensates from the first measurement to the latest
+   render before following a caret or a sample. */
 let update:
   (
     ~editor_key: string,

@@ -33,7 +33,8 @@ let rec is_deferral = (slot: Typ.t): bool =>
   | Parens(_)
   | Rec(_)
   | Poly(_)
-  | ProofOf(_)
+  | TypeMember(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => false
@@ -60,7 +61,8 @@ let group = (arg: Typ.t): option(list(Typ.t)) =>
   | Projector(_)
   | Rec(_)
   | Poly(_)
-  | ProofOf(_)
+  | TypeMember(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => None
@@ -84,17 +86,25 @@ let map_slots = (~f: Typ.t => Typ.t, arg: Typ.t): Typ.t =>
 let has_deferral = (arg: Typ.t): bool =>
   List.exists(slots(arg), ~f=is_deferral);
 
-/* Every type variable named anywhere in [tys], bound or free: a superset
-   of their free variables, so a name outside it captures nothing. */
+/* Every type variable named anywhere in [tys], bound or free, or free in the
+   arguments of the names they were written by: a superset of what a binder
+   could capture, so a name outside it captures nothing. */
 let mentioned = (tys: list(Typ.t)): list(TyVar.t) => {
   let names = ref([]);
-  let add = (ty: Typ.t) =>
+  let named = TypWalk.visits();
+  let rec add = (ty: Typ.t) => {
+    /* A name's arguments have names in them too. */
+    List.iter(IdTagged.called(ty), ~f=({ args, _ }) =>
+      List.iter(args, ~f=arg => TypWalk.visit(named, arg, () => go(arg)))
+    );
     switch (ty.term) {
     | Var(x) => names := [x, ...names^]
     /* Only a variable is a name. */
     | _ => ()
     };
-  List.iter(tys, ~f=TypWalk.each(add));
+  }
+  and go = ty => TypWalk.each(add, ty);
+  List.iter(tys, ~f=go);
   names^;
 };
 
@@ -197,7 +207,8 @@ let expand_ap = (ty: Typ.t): option(Typ.t) =>
   | Projector(_)
   | Rec(_)
   | Poly(_)
-  | ProofOf(_)
+  | TypeMember(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => None

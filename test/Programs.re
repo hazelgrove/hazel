@@ -5,7 +5,6 @@ type options = {
   shadows: bool,
   stuck: bool,
   quotations: bool,
-  own_label: bool,
   module_types: bool,
   quantifiers: bool,
   unknowns: bool,
@@ -15,7 +14,6 @@ let running = {
   shadows: false,
   stuck: false,
   quotations: true,
-  own_label: true,
   module_types: true,
   quantifiers: true,
   unknowns: true,
@@ -310,12 +308,9 @@ let new_name = (scope: scope, prefix, few, st): string =>
   scope.options.shadows && !List.is_empty(few) && percent(50, st)
     ? pick(few, st) : prefix ++ Int.to_string(scope.count);
 let module_name = scope => {
-  let is_kept = m =>
-    scope.options.own_label
-    || !Option.equal(String.equal, scope.within, Some(m));
   /* A module that hides a constructor leaves some types without a value. */
   let few = scope.options.unknowns ? ["M", "N"] : ["O", "W"];
-  new_name(scope, "M", List.filter(few, ~f=is_kept));
+  new_name(scope, "M", few);
 };
 let alias_name = scope => new_name(scope, "T", ["T", "U"]);
 
@@ -332,7 +327,8 @@ let labeled_members = (scope: scope) =>
    times one that is in scope, and often one of a few */
 let name = (~avoid="", scope: scope, t: ty, st): string => {
   let quotable = Poly.equal(t, Quoted);
-  let few = quotable ? ["$x", "$y"] : ["x", "y", "f"];
+  let few =
+    quotable ? ["$x", "$y"] : ["x", "y", "f", "slider", "emotion", "js"];
   let few = List.filter(few, ~f=x => String.(x != avoid));
   /* Of a parameter's type there is no value but in variables. */
   let is_free = x =>
@@ -583,8 +579,23 @@ let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
       | `Projector => Printf.sprintf("^^fold(%s)", exp(t))
       | `Use => Printf.sprintf("(use Int in\n%s)", exp(t))
       | `Test =>
-        let test = gen_test(exp(Bool), st);
-        Printf.sprintf("(%s;\n%s)", test, exp(t));
+        /* State and test the same proposition. The theorem does not
+           displace a test, and a variable in the proposition must mean
+           the same thing on both sides of the fact binding. */
+        let fact =
+          switch (variables(scope, ~quotable=false)) {
+          | [(x, _), ..._] when scope.options.shadows => x
+          | _ => "t" ++ Int.to_string(scope.count)
+          };
+        let statement = exp(Bool);
+        let test = gen_test(statement, st);
+        Printf.sprintf(
+          "(theorem %s = %s in %s;\n%s)",
+          fact,
+          statement,
+          test,
+          exp(t),
+        );
       }
     | `Field =>
       let other = exp(gen_ty(scope, 0, st));
@@ -625,8 +636,21 @@ let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
 /* What a value of type `t` is written as */
 and gen_intro = (scope, t, fuel, st): string => {
   let exp = (~scope=scope, t) => gen_exp(scope, t, fuel - 1, st);
+  /* A model of the right type need not expand unless it is literal. */
+  let model = (t, literal) =>
+    scope.options.stuck && fuel > 0 && percent(50, st) ? exp(t) : literal;
   switch (t) {
+  | Int when percent(25, st) =>
+    Printf.sprintf("^slider(%s)", model(Int, digit(st)))
   | Int => digit(st)
+  | String when percent(25, st) =>
+    percent(50, st)
+      ? Printf.sprintf(
+          "^js(%s, %s)",
+          model(String, {|"1"|}),
+          model(String, {|"1"|}),
+        )
+      : Printf.sprintf("^emotion(%s)", model(Int, "50"))
   | String => pick(["\"s\"", "\"t\""], st)
   | Bool => pick(["true", "false"], st)
   | Float => float(st)
@@ -705,24 +729,16 @@ and gen_intro = (scope, t, fuel, st): string => {
       };
     let body = exp(~scope=bind(scope, x, t1), t2);
     Printf.sprintf("(fun %s -> %s)", binder, body);
-  /* A module has that type too. */
-  | Labeled(fields)
-      when
-        percent(25, st)
-        && List.for_all(fields, ~f=((label, t)) =>
-             switch (label, t) {
-             | ("_" | "?", _) => false
-             | (_, Labeled([(own, _)])) =>
-               scope.options.own_label || String.(own != label)
-             /* Only a value with a single field can be taken for the field. */
-             | _ => true
-             }
-           ) =>
-    let member = ((label, t)) => "let " ++ label ++ " = " ++ exp(t);
-    "{ " ++ String.concat(~sep="; ", List.map(fields, ~f=member)) ++ " }";
   | Labeled(fields) =>
     let field = ((label, t)) => label ++ "=" ++ exp(t);
-    "(" ++ String.concat(~sep=", ", List.map(fields, ~f=field)) ++ ")";
+    let tuple =
+      "(" ++ String.concat(~sep=", ", List.map(fields, ~f=field)) ++ ")";
+    /* A projection synthesizes its receiver. When the tuple is read
+       through a module, tell the member its type here. In gen_typed a
+       constructor may be known only from that type (e.g. L.S), and
+       the expectation on .a cannot reach its definition. */
+    percent(25, st)
+      ? Printf.sprintf("({ let a : %s = %s }.a)", show(t), tuple) : tuple;
   };
 }
 /* What does not say itself which type it is of, all of `t`: ascribed, mostly,
@@ -794,8 +810,34 @@ and gen_stuck = (t: ty, st): string => {
       let value = Poly.equal(target, Int) ? "true" : "1";
       Printf.sprintf("((%s : ?) : %s)", value, show(t));
     };
+  let partial =
+    switch (t) {
+    /* A missing livelit model is a hole. Only the stuck stream
+       draws the name on its own. */
+    | Int =>
+      pick(
+        ["(1 / 0)", "(2 ** (-1))", {|int_of_string("a")|}, "(^slider)"],
+        st,
+      )
+    | String => pick(["(^emotion)", "(^js)"], st)
+    | Bool => "(forall x -> true)"
+    /* For other types use the failing cast or the parameter hole above. */
+    | _ => miscast
+    };
   pick(
-    ["?", "nope", Poly.equal(t, Int) ? "(1 / 0)" : miscast, miscast],
+    [
+      "?",
+      "nope",
+      partial,
+      miscast,
+      "(let t = (a=1, b=2) in t.c)",
+      "(module M = { let x = 1 } in M.y)",
+      "(let t = (a=(b=1)) in t.a.c)",
+      "(let n = 1 in n.b)",
+      "(type A = (a=Int, b=Int) in (? : A..c))",
+      "(type A = (a=A..b, b=A..a) in 0)",
+      "(a=1, a=2)",
+    ],
     st,
   );
 }
@@ -1136,9 +1178,16 @@ and gen_function_definition = (scope, fuel, st) => {
     [Printf.sprintf("let %s(%s)%s = %s", f, binder, result, body)],
   );
 }
-/* A member of a module, read by its label. Through the type `?` statics does not
-   know of it. */
+/* Read the members into a labeled tuple for the pattern. A module
+   itself does not match a tuple pattern. */
 and gen_read_by_label = (scope, (m, members, (label, t)), st) => {
+  let tuple =
+    "("
+    ++ String.concat(
+         ~sep=", ",
+         List.map(members, ~f=((l, _)) => l ++ "=" ++ m ++ "." ++ l),
+       )
+    ++ ")";
   let pattern = read =>
     List.map(members, ~f=((l, _)) =>
       l ++ "=" ++ (String.equal(l, label) ? read : "_")
@@ -1149,11 +1198,11 @@ and gen_read_by_label = (scope, (m, members, (label, t)), st) => {
     bind(scope, x, t),
     [
       !scope.options.unknowns || percent(50, st)
-        ? Printf.sprintf("let (%s) = %s", pattern(x), m)
+        ? Printf.sprintf("let (%s) = %s", pattern(x), tuple)
         : Printf.sprintf(
             "let %s = case (%s : ?) | (%s) => %sm | _ => %s end",
             x,
-            m,
+            tuple,
             pattern(x ++ "m"),
             x,
             gen_exp(defining(scope, [x], t), t, 0, st),
@@ -1425,7 +1474,18 @@ and gen_thrown_away = (scope, st): string => {
 }
 /* A test that runs once, or once for each of two numbers */
 and gen_tested = (scope, st): string =>
-  if (percent(50, st)) {
+  if (scope.options.stuck && percent(25, st)) {
+    /* A blocked guard leaves the branches closed over the argument. */
+    let x = name(scope, Int, st);
+    let condition =
+      Printf.sprintf("if %s / 0 == 0 then %s == 0 else %s == 1", x, x, x);
+    Printf.sprintf(
+      "let _ = (fun (%s : Int) -> %s)(%s)",
+      x,
+      gen_test(condition, st),
+      digit(st),
+    );
+  } else if (percent(50, st)) {
     "let _ = " ++ gen_test(gen_exp(scope, Bool, 1, st), st);
   } else {
     let x = name(scope, Int, st);
@@ -1460,13 +1520,40 @@ and gen_module_definition = (scope, fuel, st) => {
     };
   };
   let t = gen_ty(scope, 1, st);
-  let member =
-    switch (t) {
-    | Labeled([("a", _)]) when !scope.options.own_label => "m"
-    /* Only the single field of a value can have the member's name. */
-    | _ => "a"
-    };
-  switch (pick([`Type, `Thrown_away, `Definitions], st)) {
+  let member = "a";
+  switch (pick([`Type, `Thrown_away, `Definitions, `Signed], st)) {
+  | `Signed =>
+    /* Observe the member through a parameter, a second name, or a
+       nested module. A second name can carry the type member too. */
+    /* The type member is in scope in the following definition and
+       shadows an outer T there, including inside a local annotation. */
+    let value = gen_exp(add_alias(scope, "T", t), t, 1, st);
+    let signature = "{ type T = " ++ show(t) ++ "; let a : T }";
+    let body = "{ type T = " ++ show(t) ++ "; let a = " ++ value ++ " }";
+    let x = name(scope, t, st);
+    let def =
+      if (!scope.options.module_types || percent(40, st)) {
+        Printf.sprintf(
+          "let %s = (fun (arg : %s) -> arg.a)(%s)",
+          x,
+          signature,
+          body,
+        );
+      } else {
+        let (second, path) =
+          percent(50, st)
+            ? ("A", "B") : ("{ module Inner = A }", "B.Inner");
+        Printf.sprintf(
+          "let %s = (module A : %s = %s in module B = %s in (%s.a : %s.T))",
+          x,
+          signature,
+          body,
+          second,
+          path,
+          path,
+        );
+      };
+    (bind(scope, x, t), [def]);
   | `Type =>
     let value = gen_exp(scope, t, 1, st);
     let t2 = gen_ty(scope, QCheck.Gen.int_range(0, 1, st), st);
@@ -1511,17 +1598,41 @@ and gen_module_definition = (scope, fuel, st) => {
       ],
     );
   | `Thrown_away =>
-    let value = gen_exp(scope, t, 1, st);
-    let thrown_away = gen_thrown_away(scope, st);
+    /* With shadowing, a member can go out of use before being bound again,
+       and a name can be bound from itself (possibly unbound when stuck). */
+    let has_prefix = scope.options.shadows && percent(50, st);
+    let inner = has_prefix ? hide([member, "b"], scope) : scope;
+    let prefix =
+      has_prefix
+        ? Printf.sprintf(
+            "let (%s, b) = (1, 2); let _ = %s; ",
+            member,
+            member,
+          )
+        : "";
+    let value = gen_exp(inner, t, 1, st);
+    let thrown_away = gen_thrown_away(inner, st);
+    let rebind = "let r = r + 5; let c = r";
+    let (extra_vars, suffix) =
+      if (scope.options.shadows) {
+        let choices =
+          ["let c = 0", "let r = 1; " ++ rebind]
+          @ (scope.options.stuck ? [rebind] : []);
+        ([(m ++ ".c", Int)], "; " ++ pick(choices, st));
+      } else {
+        ([], "");
+      };
     (
-      add_vars(after(scope, []), [(m ++ "." ++ member, t)]),
+      add_vars(after(scope, []), [(m ++ "." ++ member, t), ...extra_vars]),
       [
         Printf.sprintf(
-          "module %s = { %s; let %s = %s }",
+          "module %s = { %s%s; let %s = %s%s }",
           m,
+          prefix,
           thrown_away,
           member,
           value,
+          suffix,
         ),
       ],
     );
@@ -1710,7 +1821,22 @@ let gen_types = (options: options, st): (scope, list(string)) => {
 let written_out = definitions =>
   String.concat(List.map(definitions, ~f=d => d ++ " in\n"));
 
-let gen = (options: options, st): string => {
+/* Exercise a member read as the result of the program. A suspended
+   match can otherwise be hidden behind an unused binding. */
+let gen_member_read = st => {
+  let (scope, types) = gen_types(running, st);
+  let field = ("target", Some(Int));
+  let (body, members) =
+    percent(50, st)
+      ? ("let target=7", [field])
+      : ("let z=true; let target=7", [("z", Some(Bool)), field]);
+  let (scope, definitions) =
+    gen_read_by_label(scope, ("Owner", members, ("target", Int)), st);
+  written_out(types @ ["module Owner={" ++ body ++ "}", ...definitions])
+  ++ fst(List.hd_exn(vars(scope)));
+};
+
+let gen = (~one_result=false, options: options, st): string => {
   let (scope, types) = gen_types(options, st);
   let fuel = min(options.size, 3);
   let (scope, definitions) = gen_definitions(scope, options.size, fuel, st);
@@ -1735,12 +1861,10 @@ let gen = (options: options, st): string => {
       | _ => []
       }
     );
-  /* The result shows an expression, and all that was defined. */
-  let program =
-    written_out(types @ definitions)
-    ++ "("
-    ++ String.concat(~sep=", ", shown)
-    ++ ")";
+  /* Showing one result avoids unrolling every recursive call at once. */
+  let result =
+    one_result ? pick(shown, st) : String.concat(~sep=", ", shown);
+  let program = written_out(types @ definitions) ++ "(" ++ result ++ ")";
   let (prefix, aliases) = quantified_aliases(options);
   String.is_substring(program, ~substring=prefix)
     ? written_out(aliases) ++ program : program;
@@ -1791,10 +1915,17 @@ and gen_two = (scope, part, types, st) => {
   let (scope, outer) = gen_alias(scope, t, st);
   let types = types @ [outer];
   let typ = named(scope, t, st);
+  let wrap = percent(25, st);
+  let typ = wrap ? "{ let a : " ++ typ ++ " }" : typ;
+  let generate = fuel => {
+    let e = gen_exp(scope, t, fuel, st);
+    wrap ? "{ let a = " ++ e ++ " }" : e;
+  };
+
   if (percent(30, st)) {
     /* Even without fuel a value can carry an annotation. Only [alone]
        sees the type names outside L. */
-    let value = gen_exp(scope, t, 0, st);
+    let value = generate(0);
     let of_module =
       Str.global_replace(
         Str.regexp({|\b\([TU][0-9]*\|R\|S\|P\)\b|}),
@@ -1804,135 +1935,1116 @@ and gen_two = (scope, part, types, st) => {
       types: "module L = { " ++ String.concat(~sep="; ", types) ++ " } in\n",
       typ: of_module(typ),
       value: Printf.sprintf("(%s : %s)", of_module(value), of_module(typ)),
-      other: of_module(gen_exp(scope, t, 0, st)),
+      other: of_module(generate(0)),
       alone: written_out(types) ++ value,
     };
   } else {
     let types = written_out(types);
-    let value = gen_exp(scope, t, 1, st);
+    let value = generate(1);
     {
       types,
       typ,
       value,
-      other: gen_exp(scope, t, 1, st),
+      other: generate(1),
       alone: types ++ value,
     };
   };
 };
 
-/* The fast parser has no derivation terms and no names with $, and the other
-   parser is slow. So for the fast one a quotation is written as a call, which
-   here becomes the quotation, and $ is written d, which starts no other name. */
-let without_quotations = (src: string): string => {
-  /* Only encode operands understood by quoted_typ. Leave other
-     derivation types to the full parser. */
-  let atom = {|\(Num\|\$[a-zA-Z][a-zA-Z0-9_']*\)|};
-  src
-  |> Str.global_replace(
-       Str.regexp("of_alfa_typ " ++ atom ++ " -> " ++ atom ++ " end"),
-       {|of_alfa_typ(\1, \2)|},
-     )
-  |> Str.global_replace(
-       Str.regexp("of_alfa_typ " ++ atom ++ " end"),
-       {|of_alfa_typ(\1)|},
-     )
-  |> Str.global_replace(
-       Str.regexp({|of_alfa_exp \([^ ]+\) \+ \([^ ]+\) end|}),
-       {|of_alfa_exp(\1, \2)|},
-     )
-  |> String.tr(~target='$', ~replacement='d');
-};
-let with_quotations = (exp: Exp.t): Exp.t => {
-  let named = (x: Var.t): Var.t =>
-    switch (String.chop_prefix(x, ~prefix="d")) {
-    | Some(rest) => "$" ++ rest
-    | None => x
-    };
-  let operand = (e: Exp.t): Drv.Exp.t =>
-    switch (e.term) {
-    | Var(x) => IdTagged.fresh(Quote(named(x)): Drv.Exp.term)
-    | Atom(Int(n)) => IdTagged.fresh(NumLit(n): Drv.Exp.term)
-    /* gen_exp writes only these two, so any other form means that a
-       quotation was not read as meant. */
-    | _ => failwith("not an operand of a quotation: " ++ Exp.show(e))
-    };
-  let rec quoted_typ = (e: Exp.t): Drv.Typ.t => {
-    let term: Drv.Typ.term =
-      switch (e.term) {
-      | Constructor("Num", _) => Num
-      | Var(x) => Quote(named(x))
-      | Tuple([Unlabeled(a), Unlabeled(b)]) =>
-        Arrow(quoted_typ(a), quoted_typ(b))
-      /* These are all the type forms gen_thrown_away quotes. */
-      | _ => failwith("not a quoted type: " ++ Exp.show(e))
-      };
-    IdTagged.fresh(term);
+let parse = (src: string): Exp.t =>
+  switch (
+    FastParse.of_text(~materialize=Triggers.invoked_projector, ~root=Exp, src)
+  ) {
+  | Some(segment) => MakeTerm.go(segment).term
+  /* Derivation quotations still require the editor. */
+  | None => Test_Evaluator_Prelude.parse_exp(src)
   };
-  Exp.map_term(
-    ~f_pat=
-      (continue, p) =>
-        switch (p.term) {
-        | Var(x) => {
-            ...p,
-            term: Var(named(x)),
-          }
-        /* No other form of a pattern is a name. */
-        | _ => continue(p)
-        },
-    ~f_typ=
-      (continue, t) =>
-        switch (t.term) {
-        | Var(x) when TyVar.equal(x, TyVar.of_written("ALFAExp")) => {
-            ...t,
-            term: DrvQuoteTy(Exp),
-          }
-        /* Only this name stands for something else, whatever forms there
-           are. */
-        | _ => continue(t)
-        },
-    ~f_exp=
-      (continue, e) =>
-        switch (e.term) {
-        | Ap(
-            _,
-            { term: Var("of_alfa_exp"), _ },
-            { term: Tuple([Unlabeled(a), Unlabeled(b)]), _ },
-          ) =>
-          let sum: Drv.Exp.term = BinOp(Plus, operand(a), operand(b));
-          {
-            ...e,
-            term: DrvQuote(Exp(IdTagged.fresh(sum)), Exp),
-          };
-        | Ap(_, { term: Var("of_alfa_typ"), _ }, arg) => {
-            ...e,
-            term: DrvQuote(Typ(quoted_typ(arg)), Typ),
-          }
-        | Var("of_alfa_typ")
-        | Var("of_alfa_exp") => failwith("a quotation not read as a call")
-        | Var(x) => {
-            ...e,
-            term: Var(named(x)),
-          }
-        /* Only these calls stand for something else, whatever forms there
-           are. */
-        | _ => continue(e)
-        },
-    exp,
+
+/* Match a value after the local signature that names its recursive
+   type has left scope. The empty list and Leaf use no hidden value. */
+let projected = (~family, ~nested, result) => {
+  let (member, label, value, pattern) =
+    family
+      ? ("type T(a) = + Leaf + Node(T(a), a)", "T(Int)", "Leaf", "Leaf")
+      : ("type T = [T]", "T", "[]", "[]");
+  let signature = nested ? "module P : { " ++ member ++ " }" : member;
+  let prefix = nested ? "S..P.." : "S..";
+  Printf.sprintf(
+    "case (type S = { %s } in (%s : %s%s)) | %s => (%s) | _ => 0 end",
+    signature,
+    value,
+    prefix,
+    label,
+    pattern,
+    result,
   );
 };
 
-let parse = (src: string): Exp.t =>
-  switch (
-    FastParse.of_text(
-      ~materialize=Triggers.invoked_projector,
-      ~root=Exp,
-      without_quotations(src),
-    )
-  ) {
-  | Some(segment) => with_quotations(MakeTerm.go(segment).term)
-  /* It does not know every form, such as `fun x : (a=Int) -> x`. */
-  | None => Test_Evaluator_Prelude.parse_exp(src)
+/* How the inner module of Box(s) gets its signature. The parameter can
+   be hidden behind a previous declaration of the same signature. */
+type box_path =
+  | Direct
+  | Alias
+  | Identity
+  | NamedApplication
+  | Deferred
+  | Member
+  | NestedMember
+  | AppliedMember
+  | DependentMember
+  | Projection
+  | Field
+  | Extension;
+type entry =
+  | Whole
+  | TupleEntry
+  | SignatureEntry
+  | AppliedEntry;
+type family =
+  | Wraps({
+      entry,
+      inside: box_path,
+      depth: int,
+      cycle: int,
+    })
+  | Shifts(int);
+type route = {
+  steps: list(box_path),
+  family: option(family),
+};
+type box = {
+  intro: string,
+  view: string,
+  impl: option(string),
+  suffix: string,
+  hides_beside: bool,
+  written: string => string,
+};
+let box_paths = [
+  (Direct, "direct parameter"),
+  (Alias, "sibling alias S"),
+  (Identity, "sibling identity F(s)"),
+  (NamedApplication, "sibling alias of F(s)"),
+  (Deferred, "deferred application"),
+  (Member, "sibling path K.S"),
+  (NestedMember, "sibling path K.L.S"),
+  (AppliedMember, "sibling path K.S via F(s)"),
+  (DependentMember, "sibling path K.S beside a hidden type"),
+  (Projection, "sibling projection F(s)..S"),
+  (Field, "sibling tuple field"),
+  (Extension, "overriding tuple field"),
+];
+let entries = [
+  (Whole, "recursive family"),
+  (TupleEntry, "recursive tuple entry"),
+  (SignatureEntry, "recursive signature entry"),
+  (AppliedEntry, "applied recursive entry"),
+];
+let gen_box = QCheck.Gen.oneof_list(List.map(box_paths, ~f=fst));
+let routes = (~finite) => {
+  open QCheck.Gen;
+  let all =
+    List.filter_map(box_paths, ~f=((step, _)) =>
+      Option.some_if(Poly.(step != Direct), step)
+    );
+  let step = oneof_list(all);
+  /* A family has no hidden type of its own. */
+  let step_inside =
+    oneof_list(List.filter(all, ~f=x => Poly.(x != DependentMember)));
+  let wraps = {
+    let* entry = oneof_list(List.map(entries, ~f=fst))
+    and* inside = oneof_weighted([(1, pure(Direct)), (2, step_inside)])
+    and* depth = oneof_list_weighted([(4, 1), (3, 2), (2, 3)]);
+    let+ cycle =
+      Poly.(entry == Whole)
+        ? pure(1) : oneof_list_weighted([(3, 1), (2, 2), (1, 3)]);
+    Wraps({
+      entry,
+      inside,
+      depth,
+      cycle,
+    });
   };
+  let shifts = map(n => Shifts(n), int_range(1, 3));
+  let family = finite ? wraps : oneof_weighted([(4, wraps), (1, shifts)]);
+  let+ steps =
+    oneof_weighted([
+      (1, pure([Direct])),
+      (12, list_size(int_range(1, 3), step)),
+    ])
+  and+ family = option(~ratio=0.7, family);
+  {
+    steps,
+    family,
+  };
+};
+
+let gen_route = routes(~finite=false);
+let gen_finite_route = routes(~finite=true);
+
+/* Shrink the derivation, preserving its declarations and owner paths. */
+let shrink_route = ({ steps, family }, yield) => {
+  if (List.length(steps) > 1) {
+    List.iteri(steps, ~f=(i, _) =>
+      yield({
+        steps: List.filteri(steps, ~f=(j, _) => i != j),
+        family,
+      })
+    );
+  };
+  if (Poly.(steps != [Direct])) {
+    yield({
+      steps: [Direct],
+      family,
+    });
+  };
+  let smaller = f =>
+    yield({
+      steps,
+      family: Some(f),
+    });
+  switch (family) {
+  | None => ()
+  | Some(f) =>
+    yield({
+      steps,
+      family: None,
+    });
+    switch (f) {
+    | Shifts(n) =>
+      if (n > 1) {
+        smaller(Shifts(n - 1));
+      }
+    | Wraps(w) =>
+      if (w.depth > 1) {
+        smaller(
+          Wraps({
+            ...w,
+            depth: w.depth - 1,
+          }),
+        );
+      };
+      if (w.cycle > 1) {
+        smaller(
+          Wraps({
+            ...w,
+            cycle: w.cycle - 1,
+          }),
+        );
+      };
+      if (Poly.(w.inside != Direct)) {
+        smaller(
+          Wraps({
+            ...w,
+            inside: Direct,
+          }),
+        );
+      };
+    };
+  };
+};
+let is_computed_inside = "a step inside the family";
+let is_nested = "the family at itself";
+let is_deep = "the family at itself twice";
+let is_mutual = "entries naming one another";
+let is_shifting = "arguments that change at each call";
+let describe = ({ steps, family }) => {
+  let used = x => List.mem(steps, x, ~equal=Poly.equal);
+  List.filter_map(box_paths, ~f=((step, name)) =>
+    Option.some_if(used(step), name)
+  )
+  @ [
+    List.length(steps) == 1
+      ? "1 signature step"
+      : Int.to_string(List.length(steps)) ++ " signature steps",
+  ]
+  @ (
+    switch (family) {
+    | None => []
+    | Some(Shifts(_)) => [is_shifting]
+    | Some(Wraps({ entry, inside, depth, cycle })) =>
+      [List.Assoc.find_exn(entries, entry, ~equal=Poly.equal)]
+      @ (Poly.(inside != Direct) ? [is_computed_inside] : [])
+      @ (depth > 1 ? [is_nested] : [])
+      @ (depth > 2 ? [is_deep] : [])
+      @ (cycle > 1 ? [is_mutual] : [])
+    }
+  );
+};
+
+/* One step: the items that go before, named by [id], and what then
+   computes to [t], or to [around(t)] if the step puts [t] in a larger
+   signature. The items are those of a signature if [declared], else of a
+   module that implements it. */
+let signature_step = (~declared, ~id, step, t) => {
+  let fmt = Printf.sprintf;
+  let (p, q, k) = ("P" ++ id, "Q" ++ id, "K" ++ id);
+  let is = declared ? ":" : "=";
+  switch (step) {
+  | Direct => ("", t)
+  | Alias => (fmt("type %s=%s; ", p, t), p)
+  | Identity => (fmt("type %s(a)=a; ", p), fmt("%s(%s)", p, t))
+  | NamedApplication => (
+      fmt("type %s(a)=a; type %s=%s(%s); ", p, q, p, t),
+      q,
+    )
+  | Deferred => (fmt("type %s(a,b)=b; ", p), fmt("%s(Int, _)(%s)", p, t))
+  | Field => (fmt("type %s=(field=%s); ", p, t), p ++ "..field")
+  | Extension => (
+      fmt("type %s=(field=Bool) ... (field=%s); ", p, t),
+      p ++ "..field",
+    )
+  | Member => (fmt("module %s%s{type S=%s }; ", k, is, t), k ++ ".S")
+  | NestedMember => (
+      fmt("module %s%s{module L%s{type S=%s } }; ", k, is, is, t),
+      k ++ ".L.S",
+    )
+  | AppliedMember =>
+    let family = fmt("type %s(a)={type S=a}; ", p);
+    let member =
+      declared
+        ? fmt("module %s:%s(%s); ", k, p, t)
+        : fmt("module %s={type S=%s }; ", k, t);
+    (family ++ member, k ++ ".S");
+  | DependentMember => (
+      fmt(
+        "module %s%s{type U%s; type S={type W=U; module L:%s } }; ",
+        k,
+        is,
+        declared ? "" : "=Bool",
+        t,
+      ),
+      k ++ ".S",
+    )
+  | Projection => (
+      fmt("type %s(a)={type S=a}; ", p),
+      fmt("%s(%s)..S", p, t),
+    )
+  };
+};
+let around = (~declared, ~id, step, t) =>
+  switch (step) {
+  | DependentMember =>
+    declared
+      ? Printf.sprintf("{type W=K%s.U; module L:%s }", id, t)
+      : Printf.sprintf("{type W=Bool; module L=%s }", t)
+  | Direct
+  | Alias
+  | Identity
+  | NamedApplication
+  | Deferred
+  | Member
+  | NestedMember
+  | AppliedMember
+  | Projection
+  | Field
+  | Extension => t
+  };
+
+/* What a family needs to know: its definition, the instance at a type, the
+   signature (or the module, unless [declared]) that this instance is around
+   [inner], and the way from there to [inner]. */
+type instance = {
+  definition: string,
+  at: string => string,
+  spelled: (~declared: bool, ~argument: string, string) => string,
+  way: string,
+};
+let instance_of = family => {
+  let fmt = Printf.sprintf;
+  let is = declared => declared ? ":" : "=";
+  switch (family) {
+  | None => {
+      definition: "",
+      at: Fn.id,
+      spelled: (~declared as _, ~argument as _, inner) => inner,
+      way: "",
+    }
+  /* R(a0,a1)={module J:a0;module Next:R(a1,a1)} has the last argument at
+     J after one call. No module implements it, as it never ends. */
+  | Some(Shifts(n)) =>
+    let calls = args => fmt("R(%s)", String.concat(~sep=",", args));
+    let a = i => "a" ++ Int.to_string(i);
+    let level = (first, next) =>
+      fmt("{module J:%s;module Next:%s }", first, next);
+    {
+      definition:
+        fmt(
+          "type %s=%s in ",
+          calls(List.init(n + 1, ~f=a)),
+          level(a(0), calls(List.init(n, ~f=i => a(i + 1)) @ [a(n)])),
+        ),
+      at: t => calls(List.init(n, ~f=_ => "{}") @ [t]),
+      spelled: (~declared as _, ~argument, inner) =>
+        Fn.apply_n_times(
+          ~n,
+          level("{}"),
+          level(inner, calls(List.init(n + 1, ~f=_ => argument))),
+        ),
+      way: String.concat(List.init(n, ~f=_ => ".Next")) ++ ".J",
+    };
+  | Some(Wraps({ entry, inside, depth, cycle })) =>
+    let within = (~declared, t) =>
+      signature_step(~declared, ~id="", inside, t);
+    let level = (~declared, ~back, t, inner) =>
+      fmt(
+        "{%smodule J%s%s;let back%s%s }",
+        fst(within(~declared, t)),
+        is(declared),
+        inner,
+        is(declared),
+        back,
+      );
+    /* The entries before the last only lead to the next one. */
+    let leading = (~declared, inner) =>
+      fmt("{module J%s%s }", is(declared), inner);
+    let name = (first, i) => i == 0 ? first : first ++ Int.to_string(i);
+    let at = (i, t) =>
+      switch (entry) {
+      | Whole => fmt("R(%s)", t)
+      | TupleEntry => fmt("R(%s)..%s", t, name("slot", i))
+      | SignatureEntry => fmt("R(%s)..%s", t, name("Slot", i))
+      | AppliedEntry => fmt("R..%s(%s)", name("Slot", i), t)
+      };
+    /* Inside its own definition an entry has the same spelling. */
+    let last =
+      level(
+        ~declared=true,
+        ~back="[" ++ at(0, "a") ++ "]",
+        "a",
+        snd(within(~declared=true, "a")),
+      );
+    let bodies =
+      List.init(cycle, ~f=i =>
+        i == cycle - 1 ? last : leading(~declared=true, at(i + 1, "a"))
+      );
+    let each = (~sep, define) =>
+      String.concat(~sep, List.mapi(bodies, ~f=define));
+    let define = (head, i, body) => fmt("%s=%s", name(head, i), body);
+    let definition =
+      switch (entry) {
+      | Whole => "type R(a)=" ++ last
+      | TupleEntry => fmt("type R(a)=(%s)", each(~sep=", ", define("slot")))
+      | SignatureEntry =>
+        fmt("type R(a)={%s }", each(~sep="; ", define("type Slot")))
+      | AppliedEntry =>
+        let define = (i, body) =>
+          fmt("type %s(a)=%s", name("Slot", i), body);
+        fmt("type R={%s }", each(~sep="; ", define));
+      };
+    let nested = (t, n) => Fn.apply_n_times(~n, at(0), t);
+    let rec spelled = (~declared, ~argument, n, inner) =>
+      if (n == 0) {
+        inner;
+      } else {
+        let t = nested(argument, n - 1);
+        level(
+          ~declared,
+          ~back=declared ? "[" ++ at(0, t) ++ "]" : "[]",
+          t,
+          spelled(~declared, ~argument, n - 1, inner),
+        )
+        |> Fn.apply_n_times(~n=cycle - 1, leading(~declared));
+      };
+    {
+      definition: definition ++ " in ",
+      at: t => nested(t, depth),
+      spelled: (~declared, ~argument, inner) =>
+        spelled(~declared, ~argument, depth, inner),
+      way: String.concat(List.init(depth * cycle, ~f=_ => ".J")),
+    };
+  };
+};
+
+/* A space before a closing brace, as the reader of the menhir grammar
+   takes three in a row for the end of a livelit's model.
+
+   Write each step twice, once for Box's parameter and once for
+   the implementing value. Only the type of I changes between the
+   computed signature and the one written out. Even the recursive
+   entries have a finite inhabitant because back can be empty. */
+let computed_box = (~direct=false, ~argument, ~body, { steps, family }) => {
+  let fmt = Printf.sprintf;
+  let prefix = (~declared, t) =>
+    List.foldi(
+      steps,
+      ~init=("", t),
+      ~f=(i, (before, t), step) => {
+        let (items, next) =
+          signature_step(~declared, ~id=Int.to_string(i), step, t);
+        (before ++ items, next);
+      },
+    );
+  let around = (~declared, t) =>
+    List.foldi(steps, ~init=t, ~f=(i, t, step) =>
+      around(~declared, ~id=Int.to_string(i), step, t)
+    );
+  let { definition, at, spelled, way } = instance_of(family);
+  let spelled = (~declared, ~argument, inner) =>
+    spelled(
+      ~declared,
+      ~argument=around(~declared=true, argument),
+      around(~declared, inner),
+    );
+  let (declared, computed) = prefix(~declared=true, "s");
+  let (supplied, _) = prefix(~declared=false, argument);
+  let view =
+    direct ? spelled(~declared=true, ~argument="s", "s") : at(computed);
+  let dependent = List.count(steps, ~f=step => Poly.(step == DependentMember));
+  {
+    intro:
+      definition ++ fmt("type Box(s)={%smodule I:%s } in ", declared, view),
+    view: fmt("Box(%s)", argument),
+    impl:
+      switch (family) {
+      | Some(Shifts(_)) => None
+      | Some(Wraps(_))
+      | None =>
+        Some(
+          fmt(
+            "{%smodule I=%s }",
+            supplied,
+            spelled(~declared=false, ~argument, body),
+          ),
+        )
+      },
+    suffix: ".I" ++ way ++ String.concat(List.init(dependent, ~f=_ => ".L")),
+    hides_beside: dependent > 0,
+    written: leaf =>
+      fmt(
+        "{%smodule I:%s }",
+        fst(prefix(~declared=true, argument)),
+        spelled(~declared=true, ~argument, leaf),
+      ),
+  };
+};
+let box = (~argument, ~body, path) => {
+  let b =
+    computed_box(
+      ~argument,
+      ~body,
+      {
+        steps: [path],
+        family: None,
+      },
+    );
+  (
+    b.intro,
+    b.view,
+    Option.value_exn(
+      ~message="a route without a family has a module",
+      b.impl,
+    ),
+    b.suffix,
+  );
+};
+
+let route_aims = (~finite, ~minimum) => {
+  let paths = List.map(box_paths, ~f=snd);
+  let others =
+    ["1 signature step", "2 signature steps", "3 signature steps"]
+    @ (finite ? [] : [is_shifting])
+    @ List.map(entries, ~f=snd)
+    @ [is_computed_inside, is_nested, is_deep, is_mutual];
+  List.map(paths @ others, ~f=what =>
+    (what, QuickAndSlow.aim(~minimum, what))
+  );
+};
+let drawn = (aims, route) => {
+  let names = describe(route);
+  List.filter_map(aims, ~f=((name, goal)) =>
+    Option.some_if(List.mem(names, name, ~equal=String.equal), goal)
+  );
+};
+
+/* The forms that revealed bugs in signatures also occur outside Box.
+   Draw the same families for the static observations and for the stepper.
+   A negative example comes with its well-typed client, keeping the same
+   declarations and changing the disputed use. */
+module SignaturePrograms = {
+  type observation =
+    | Accept
+    | Mismatch(string)
+    | Unbound(string, string)
+    | Gap(string)
+    | Captured(string);
+  type example = {
+    source: string,
+    observation,
+    client: string,
+  };
+  let accept = source => {
+    source,
+    client: source,
+    observation: Accept,
+  };
+  let dispute = (ty, source, client) => {
+    source,
+    observation: Mismatch(ty),
+    client,
+  };
+
+  let examples = (int_, n, inner, name) => {
+    let fmt = Printf.sprintf;
+    let literal = Int.to_string(n);
+    let (rep, x, read) =
+      int_
+        ? ("Int", literal, "z + 1") : ("Bool", "true", "if z then 1 else 0");
+    let h = "{type T;let x:T}";
+    let body = fmt("{type T=%s;let x=%s}", rep, x);
+    let named = "type H=" ++ h ++ " in ";
+    let bind = (b: box) =>
+      b.intro ++ fmt("module A:%s=%s in ", b.view, Option.value_exn(b.impl));
+    let reseal = (b: box) => {
+      let use = owner =>
+        bind(b)
+        ++ fmt(
+             "module N:%s=A in let v:%s%s.T=N%s.x in 1",
+             b.view,
+             owner,
+             b.suffix,
+             b.suffix,
+           );
+      dispute("N" ++ b.suffix ++ ".T", use("A"), use("N"));
+    };
+    let share = (b: box) => {
+      let t = "A" ++ b.suffix ++ ".T";
+      let view = b.written(fmt("{type T=%s;let x:%s}", t, t));
+      accept(bind(b) ++ fmt("let f:%s -> Int=fun _ -> 1 in f(A)", view));
+    };
+    let supply = (b: box, value) => {
+      let t = "M" ++ b.suffix ++ ".T";
+      let (intro, m, input, use, finish) =
+        switch (b.impl) {
+        | Some(m) => (b.intro, m, value, read, "")
+        | None => (
+            b.intro ++ fmt("let f=fun (a:%s) -> ", b.view),
+            "a",
+            "a" ++ b.suffix ++ ".x",
+            literal,
+            " in 0",
+          )
+        };
+      let with_x = x =>
+        intro
+        ++ fmt(
+             "module B:{module M:%s;let y:%s;let run:%s -> Int}={module M=%s;let y=%s;let run(z)=%s} in B.run(B.y)",
+             b.view,
+             t,
+             t,
+             m,
+             x,
+             use,
+           )
+        ++ finish;
+      dispute("String", with_x("\"bad\""), with_x(input));
+    };
+
+    let sibling = (step, alias) => {
+      let b =
+        computed_box(
+          ~argument=alias ? "H" : h,
+          ~body,
+          {
+            steps: [step],
+            family: None,
+          },
+        );
+      {
+        ...b,
+        intro: (alias ? named : "") ++ b.intro,
+      };
+    };
+    let by_name = sibling(Alias, true);
+    let tuple = sibling(Field, true);
+    let call = arg =>
+      bind(by_name)
+      ++ fmt(
+           "let f=fun (m:%s) -> ({type R=Int;let v=1}:{type R;let v:R}) in let p=f(%s) in let q=f(%s) in let v:p.R=q.v in 0",
+           by_name.view,
+           arg,
+           arg,
+         );
+
+    /* The recursive binder is on the tuple or signature itself.
+       No type argument supplies the entry or carries its binder. */
+    let mutual = (~tuple, length): box => {
+      let key = i => (tuple ? "slot" : "Slot") ++ Int.to_string(i);
+      let at = i => "R.." ++ key(i);
+      let child = (~is, next) => fmt("{module Next%s%s }", is, next);
+      let wrap = (~is, t) => Fn.apply_n_times(~n=length - 1, child(~is), t);
+      let leaf = t =>
+        fmt(
+          "%s;let back:[%s]}",
+          String.chop_suffix_exn(t, ~suffix="}"),
+          at(0),
+        );
+      let items =
+        List.init(
+          length,
+          ~f=i => {
+            let next =
+              i == length - 1 ? leaf(h) : child(~is=":", at(i + 1));
+            (tuple ? "" : "type ") ++ key(i) ++ "=" ++ next;
+          },
+        );
+      let def =
+        tuple
+          ? "(" ++ String.concat(~sep=",", items) ++ ")"
+          : "{" ++ String.concat(~sep=";", items) ++ " }";
+      {
+        intro: "type R=" ++ def ++ " in ",
+        view: at(0),
+        impl:
+          Some(
+            wrap(~is="=", fmt("{type T=%s;let x=%s;let back=[]}", rep, x)),
+          ),
+        suffix: String.concat(List.init(length - 1, ~f=_ => ".Next")),
+        hides_beside: false,
+        written: t => wrap(~is=":", leaf(t)),
+      };
+    };
+    let pair = mutual(~tuple=true, 2);
+    let three = mutual(~tuple=false, 3);
+
+    /* With each call one more argument reaches the first position.
+       There is no finite inhabitant, so check the client under a binder. */
+    let shifts = (two): box => {
+      let next = two ? "R(H,H)" : "R(H)";
+      let level = (head, tail) =>
+        fmt("{module I:%s;module Next:%s }", head, tail);
+      let depth = two ? 2 : 1;
+      {
+        intro:
+          named
+          ++ (two ? "type R(a,b)=" : "type R(a)=")
+          ++ level("a", two ? "R(b,H)" : next)
+          ++ " in ",
+        view: two ? "R({},{})" : "R({})",
+        impl: None,
+        suffix: String.concat(List.init(depth, ~f=_ => ".Next")) ++ ".I",
+        hides_beside: false,
+        written: t =>
+          Fn.apply_n_times(~n=depth, level("{}"), level(t, next)),
+      };
+    };
+    let r = shifts(true);
+    let under = rest =>
+      r.intro ++ fmt("let f=fun (a:%s) -> %s in 0", r.view, rest);
+    let fresh = owner =>
+      under(
+        fmt(
+          "module N:%s=a in let v:%s%s.T=N%s.x in 0",
+          r.view,
+          owner,
+          r.suffix,
+          r.suffix,
+        ),
+      );
+
+    /* R({},R(H,{})) has a finite spine even with a recursive back edge. */
+    let chain = (depth): box => {
+      let rec at = n => n == 0 ? "R(H,{})" : "R({}," ++ at(n - 1) ++ ")";
+      let rec go = (~declared, t, n) => {
+        let first = n == 0 ? t : "{}";
+        let next = n == 0 ? "{}" : go(~declared, t, n - 1);
+        declared
+          ? fmt(
+              "{module I:%s;module Next:%s;let xs:[%s]}",
+              first,
+              next,
+              at(n),
+            )
+          : fmt("{module I=%s;module Next=%s;let xs=[]}", first, next);
+      };
+      {
+        intro:
+          named ++ "type R(a,b)={module I:a;module Next:b;let xs:[R(a,b)]} in ",
+        view: at(depth),
+        impl: Some(go(~declared=false, body, depth)),
+        suffix: String.concat(List.init(depth, ~f=_ => ".Next")) ++ ".I",
+        hides_beside: false,
+        written: t => go(~declared=true, t, depth),
+      };
+    };
+
+    let independent =
+      fmt(
+        "type S={module K:{type U;type R={type W=U;type T=%s} };module I:K.R} in ",
+        rep,
+      );
+    let use = t => fmt("let v:%s=%s in v", t, x);
+    let parameter = "fun (m:{type U}) -> ";
+    let ignored = fmt("type Tag(a)=%s in ", rep) ++ parameter;
+    let item = fmt("(%s:Tag(m.U))", x);
+    let path = fmt("%s(%s).T", inner, name);
+    let view = t => fmt("{module %s:{} -> {type T};let x:%s}", inner, t);
+    let captures =
+      fmt("{let %s={};let g=fun (v:%s) -> %s}", name, view(path), literal);
+    let escape = t =>
+      fmt(
+        "type t'=%s in {let %s={};let g=fun (v:%s):%s -> %s}",
+        t,
+        name,
+        view("t'"),
+        view("t'"),
+        literal,
+      );
+    let gap = indent => {
+      let first = "let x = " ++ literal;
+      let src =
+        fmt(
+          "{\n  let x =%s%s\n%s# c #\n%slet y = x + 1\n}",
+          indent ? "\n    " : " ",
+          literal,
+          indent ? "    " : "  ",
+          indent ? "    " : "  ",
+        );
+      {
+        source: src,
+        client: src,
+        observation: Gap(first),
+      };
+    };
+    [
+      ("named sibling, wrong representation", supply(by_name, x)),
+      (
+        "a call bound between two scopes",
+        {
+          source: captures,
+          client: captures,
+          observation: Captured(path),
+        },
+      ),
+      (
+        "a call outside both scopes",
+        {
+          source: escape(path),
+          client: escape(rep),
+          observation: Unbound(inner, name),
+        },
+      ),
+      ("a comment between members", gap(false)),
+      ("a comment below a continued member", gap(true)),
+      (
+        "tuple field, wrong representation",
+        supply(sibling(Field, false), x),
+      ),
+      ("recursive tuple, wrong representation", supply(pair, x)),
+      ("recursive tuple, second seal", reseal(pair)),
+      ("tuple field, sharing", share(tuple)),
+      (
+        "recursive signature, wrong representation",
+        supply(mutual(~tuple=false, 2), x),
+      ),
+      ("recursive signature, second seal", reseal(three)),
+      ("recursive signature, sharing", share(three)),
+      (
+        "sum through a recursive submodule",
+        accept(
+          fmt(
+            "type R={type T;module Next:R;type U=+ Nil + Cons(T,Next.U);let u:U} in fun (m:R) -> case m.u | m.Nil => 0 | m.Cons(_,_) => %s end",
+            literal,
+          ),
+        ),
+      ),
+      (
+        "independent member through a module",
+        accept(
+          independent
+          ++ fmt(
+               "module A:S={module K={type U=Bool;type R={type W=Bool;type T=%s} };module I={type W=Bool;type T=%s} } in ",
+               rep,
+               rep,
+             )
+          ++ use("A.I.T"),
+        ),
+      ),
+      (
+        "independent member through a signature",
+        accept(independent ++ use("S..I..T")),
+      ),
+      (
+        "override drops a hidden type",
+        accept(parameter ++ fmt("((a=%s):((a=m.U) ... (a=%s)))", x, rep)),
+      ),
+      (
+        "inline sibling, wrong representation",
+        supply(sibling(Alias, false), x),
+      ),
+      ("sibling, second seal", reseal(by_name)),
+      (
+        "sibling, seal at each call",
+        dispute("q.R", call("A:" ++ by_name.view), call("A")),
+      ),
+      ("sibling, sharing", share(by_name)),
+      (
+        "recursive projection drops its argument",
+        accept("type F(a)={type T=[T]} in " ++ parameter ++ "([]:F(m.U)..T)"),
+      ),
+      ("argument changes, wrong representation", supply(shifts(false), x)),
+      (
+        "arguments shift, second seal",
+        dispute("N" ++ r.suffix ++ ".T", fresh("a"), fresh("N")),
+      ),
+      (
+        "arguments shift, sharing",
+        accept(
+          under(
+            fmt(
+              "let g:%s -> Int=fun _ -> 0 in g(a)",
+              r.written("{type T=a" ++ r.suffix ++ ".T;let x:T}"),
+            ),
+          ),
+        ),
+      ),
+      (
+        "nested family, implementation",
+        {
+          let b = chain(1);
+          accept(
+            b.intro
+            ++ fmt(
+                 "module B:{module M:%s;let y:M%s.T}={module M=%s;let y=%s} in 0",
+                 b.view,
+                 b.suffix,
+                 Option.value_exn(b.impl),
+                 x,
+               ),
+          );
+        },
+      ),
+      ("nested family, sharing", share(chain(2))),
+      (
+        "unused parameter in a list",
+        accept(ignored ++ "[" ++ item ++ "," ++ x ++ "]"),
+      ),
+      (
+        "unused parameter in a branch",
+        accept(ignored ++ "if true then " ++ item ++ " else " ++ x),
+      ),
+    ];
+  };
+  /* A full draw visits every shape once. Sample a single shape at a
+     time for the quick check so a new client adds no fixed cost to it. */
+  let law = (name, holds) => {
+    let count = 8;
+    let aims =
+      List.map(examples(true, 1, "f", "m"), ~f=((what, _)) =>
+        (what, QuickAndSlow.aim(~minimum=count, what))
+      );
+    let gen = {
+      open QCheck.Gen;
+      let+ int_ = bool
+      and+ n = int_range(1, 9)
+      and+ inner = oneof_list(["f", "make", "pack"])
+      and+ name = oneof_list(["m", "arg", "base"]);
+      examples(int_, n, inner, name);
+    };
+    let single = {
+      open QCheck.Gen;
+      let* cases = gen;
+      let+ example = oneof_list(cases);
+      [example];
+    };
+    QuickAndSlow.law(
+      ~quick=2,
+      ~parts=count,
+      ~count,
+      ~aims=List.map(aims, ~f=snd),
+      ~slow_cases=QCheck.make(gen),
+      name,
+      QCheck.make(single),
+      cases => {
+        List.iter(
+          cases,
+          ~f=((what, example)) => {
+            holds(example);
+            QuickAndSlow.reach(
+              List.Assoc.find_exn(aims, what, ~equal=String.equal),
+            );
+          },
+        );
+        true;
+      },
+    );
+  };
+};
+
+/* A complete client of a module with one hidden type. The selection
+   and the annotation may take different paths to the same owner. The
+   generator needs no casts through unknown to inhabit the type. */
+let hidden_law = (~quick, ~count, ~parts=?, name, holds) => {
+  let plain = QuickAndSlow.aim(~minimum=1, "recursive S..T");
+  let inner = QuickAndSlow.aim(~minimum=1, "recursive S..P..T");
+  let applied = QuickAndSlow.aim(~minimum=1, "recursive S..T(Int)");
+  let both = QuickAndSlow.aim(~minimum=1, "recursive S..P..T(Int)");
+  let wrapped = QuickAndSlow.aim(~minimum=1, "Box of a hidden signature");
+  let named =
+    QuickAndSlow.aim(~minimum=1, "Box of a hidden signature by name");
+  let siblings = QuickAndSlow.aim(~minimum=1, "signature through a sibling");
+  let routes = route_aims(~finite=false, ~minimum=0);
+  let gen = st => {
+    let fmt = Printf.sprintf;
+    let (rep, value, read) =
+      pick(
+        [
+          ("Int", "3", "n"),
+          ("Bool", "true", "if n then 3 else 0"),
+          ("(k=Int, b=Bool)", "(k=3,b=true)", "n.k"),
+          ("Int -> Int", "(fun (z:Int) -> z + 3)", "n(0)"),
+        ],
+        st,
+      );
+    let (read, features) =
+      if (percent(80, st)) {
+        let nested = percent(50, st);
+        let family = percent(50, st);
+        let aim = family ? nested ? both : applied : nested ? inner : plain;
+        (projected(~family, ~nested, read), [aim]);
+      } else {
+        (read, []);
+      };
+    let (head, use) = percent(40, st) ? ("T(a)", "T(Int)") : ("T", "T");
+    let sig_ =
+      fmt(
+        "{ type %s; type V = [%s]; let x : %s; let read : %s -> Int }",
+        head,
+        use,
+        use,
+        use,
+      );
+    let body =
+      fmt(
+        "{ type %s = %s; type V = [%s]; let x = %s; let read(n : %s) = %s }",
+        head,
+        rep,
+        rep,
+        value,
+        use,
+        read,
+      );
+    let alias = percent(50, st);
+    let (pre, view) =
+      alias ? ("type H = " ++ sig_ ++ " in ", "H") : ("", sig_);
+    let (decl, m, features, finish) =
+      if (percent(60, st)) {
+        let route =
+          percent(30, st)
+            ? {
+              steps: [gen_box(st)],
+              family: None,
+            }
+            : gen_route(st);
+        let b = computed_box(~argument=view, ~body, route);
+        let features = [wrapped, ...drawn(routes, route) @ features];
+        let features = alias ? [named, ...features] : features;
+        let (intro, finish) =
+          switch (b.impl) {
+          | Some(impl) => (
+              fmt("module A : %s = %s in ", b.view, impl),
+              Fn.id,
+            )
+          /* A changing family has no finite inhabitant. The client
+             runs under a binder. Consume its result while all its
+             owners are in scope, including a local maker of modules. */
+          | None => (
+              fmt("fun (a:%s) -> module A=a in ", b.view),
+              (use => "let _=(" ++ use ++ ") in 0"),
+            )
+          };
+        (
+          b.intro ++ intro,
+          "A" ++ b.suffix,
+          Poly.(route.steps == [Direct])
+            ? features : [siblings, ...features],
+          finish,
+        );
+      } else if (percent(50, st)) {
+        (fmt("module A : %s = %s in ", view, body), "A", features, Fn.id);
+      } else {
+        (
+          fmt(
+            "module A : { module B : %s } = { module B = %s } in ",
+            view,
+            body,
+          ),
+          "A.B",
+          features,
+          Fn.id,
+        );
+      };
+    /* Check the same clients at applications. The expression and its
+       annotation can choose the maker, its alias or the result's name.
+       Neither a repeated call nor a second name is a fresh seal. */
+    let (decl, m) =
+      if (percent(35, st)) {
+        let header =
+          switch (pick([`Long, `ShortLet, `ShortModule], st)) {
+          | `Long =>
+            fmt(
+              "let make: poly k -> %s -> %s = typfun k -> fun arg -> ",
+              view,
+              view,
+            )
+          | `ShortLet => fmt("let make@<k>(arg:%s):%s = ", view, view)
+          | `ShortModule => fmt("module make@<k>(Arg:%s):%s = ", view, view)
+          };
+        let maker = header ++ body ++ " in let f=make in ";
+        let arg = percent(50, st) ? m : fmt("f@<Int>(%s)", m);
+        (decl ++ maker, fmt("make@<Int>(%s)", arg));
+      } else {
+        (decl, m);
+      };
+    let names = fmt("module N = %s in ", m);
+    let which = () => pick([m, "N"], st);
+    let x = which() ++ ".x";
+    let ty = which() ++ "." ++ use;
+    let at = (e, t) => fmt("(%s : %s)", e, t);
+    let v =
+      pick(
+        [x, at(x, ty), fmt("(if true then %s else %s.x)", x, which())],
+        st,
+      );
+    let client =
+      pick(
+        [
+          which(),
+          v,
+          "[" ++ v ++ "]",
+          at("[" ++ v ++ "]", which() ++ ".V"),
+          fmt("%s.read(%s)", which(), v),
+          fmt("let y : %s = %s in %s.read(y)", ty, v, which()),
+          fmt("(fun (p : %s) -> p.read(p.x))(N)", view),
+          fmt("module C : %s = N in C.read(C.x)", view),
+        ],
+        st,
+      );
+    (pre ++ decl ++ names ++ finish(client), features);
+  };
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    ~parts?,
+    ~aims=[
+      plain,
+      inner,
+      applied,
+      both,
+      wrapped,
+      named,
+      siblings,
+      ...List.map(routes, ~f=snd),
+    ],
+    name,
+    QCheck.make(~print=fst, gen),
+    ((src, features)) => {
+      let ok = holds(src);
+      List.iter(features, ~f=QuickAndSlow.reach);
+      ok;
+    },
+  );
+};
 
 let has = (is_one: Exp.term => bool, exp: Exp.t): bool => {
   let found = ref(false);
@@ -1945,11 +3057,25 @@ let has = (is_one: Exp.term => bool, exp: Exp.t): bool => {
   ignore(Exp.map_term(~f_exp, exp));
   found^;
 };
+let has_quotation =
+  has(
+    fun
+    | DrvQuote(_) => true
+    /* Derivation types alone do not require quotation syntax. */
+    | _ => false,
+  );
 let has_empty_case =
   has(
     fun
     | Match(_, []) => true
     /* No other form is a `case`. */
+    | _ => false,
+  );
+let has_theorem =
+  has(
+    fun
+    | Theorem(_) => true
+    /* Only a theorem names a fact. */
     | _ => false,
   );
 let has_test =
@@ -1958,6 +3084,15 @@ let has_test =
     | Test(_)
     | HintedTest(_) => true
     /* No other form is a test. */
+    | _ => false,
+  );
+
+let has_module =
+  has(
+    fun
+    | Module(_)
+    | ModuleExp(_) => true
+    /* A module comes from no other form. */
     | _ => false,
   );
 
@@ -2027,7 +3162,7 @@ let smaller = (info_map: Statics.Map.t, e: Exp.t): list(Exp.t) => {
   let ty =
     Statics.Map.lookup_exp(Exp.rep_id(e), info_map)
     |> Option.map(~f=(info: Statics.Info.exp) =>
-         Typ.weak_head_normalize(info.ctx, info.elab_syn_ty)
+         Typ.head(info.ctx, info.elab_syn_ty)
        );
   let literals =
     switch (e.term, ty) {
@@ -2090,6 +3225,7 @@ let show =
   Fn.compose(
     Printer.of_segment(~holes="?"),
     ExpToSegment.exp_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
       ~settings=ExpToSegment.Settings.editable(~inline=false),
     ),
   );

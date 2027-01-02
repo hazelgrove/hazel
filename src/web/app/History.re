@@ -39,6 +39,7 @@ module Update = {
 
   /* Undo and redo replace the page without Editors.Update.update. */
   let restore = (~from: Model.state, state: Model.state): Model.state => {
+    SampleAnchor.restore_focus();
     Editors.Store.save_left(~from=from.editors, state.editors);
     Page.Model.keep_environment(~from, state);
   };
@@ -110,11 +111,10 @@ module Update = {
           },
         };
       }
-    /* An undo entry holds the page, not what the store has for the other
-       modes and the slides not opened, all of which an import replaces. So
-       what came before it cannot be brought back. */
-    | Globals(FinishImportAll(Some(_))) =>
-      let current =
+    /* Undo and redo restore snapshots. All other actions go through Page,
+       which tells us whether to record the previous state. */
+    | action =>
+      let updated =
         Page.Update.update(
           ~import_log,
           ~get_log_and,
@@ -122,59 +122,52 @@ module Update = {
           action,
           model.current,
         );
-      print_endline("Import All cannot be undone: undo history cleared");
-      {
-        ...current,
-        model: {
-          current: current.model,
+      let* current = updated;
+      switch (action) {
+      /* Only a successful import replaces stored pages outside the snapshot,
+         so the earlier history cannot be restored. */
+      | Globals(FinishImportAll(Some(_))) when updated.is_edit =>
+        print_endline("Import All cannot be undone: undo history cleared");
+        Model.{
+          current,
           undo_stack: [],
           redo_stack: [],
-        },
-      };
-    | action =>
-      let current =
-        Page.Update.update(
-          ~import_log,
-          ~get_log_and,
-          ~schedule_action,
-          action,
-          model.current,
-        );
-      if (current.historic) {
-        let new_stack = [
-          {
-            ...current,
-            model:
-              Model.{
-                state: model.current,
-                focus,
-              },
-          },
-          ...model.undo_stack,
-        ];
-        let undo_stack =
-          if (model.current.globals.settings.cap_undo_stack) {
-            List.filteri(~f=(i, _) => i < capped_undo_stack_size, new_stack);
-          } else {
-            new_stack;
-          };
-        {
-          ...current,
-          model: {
-            current: current.model,
+        };
+      /* Page owns the history decision for every other update, including
+         a rejected import, which returns a quiet update. */
+      | _ =>
+        if (updated.historic) {
+          let new_stack = [
+            {
+              ...updated,
+              model:
+                Model.{
+                  state: model.current,
+                  focus,
+                },
+            },
+            ...model.undo_stack,
+          ];
+          let undo_stack =
+            if (model.current.globals.settings.cap_undo_stack) {
+              List.filteri(
+                ~f=(i, _) => i < capped_undo_stack_size,
+                new_stack,
+              );
+            } else {
+              new_stack;
+            };
+          Model.{
+            current,
             undo_stack,
             redo_stack: [],
-          },
-        };
-      } else {
-        {
-          ...current,
-          model: {
-            current: current.model,
-            undo_stack: model.undo_stack,
-            redo_stack: model.redo_stack,
-          },
-        };
+          };
+        } else {
+          {
+            ...model,
+            current,
+          };
+        }
       };
     };
   };
