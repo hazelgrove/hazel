@@ -118,39 +118,34 @@ let resolve_pending_probe_cursor =
       z: Zipper.t,
     )
     : Zipper.t => {
-  /* A pending cursor whose ids no longer name a live probe that chooses the focus can never resolve; clear it, else it wedges (suppresses alignment, forces the double-calculate pass every action). */
+  /* Only probes that still choose the focus can resolve this request.
+     Drop departed ids even if another target is still waiting for samples. */
+  let pending_probe_cursor =
+    Option.bind(z.refractors.pending_probe_cursor, ~f=ids =>
+      switch (List.filter(ids, ~f=Refractors.chooses_focus(_, z.refractors))) {
+      | [] => None
+      | ids => Some(ids)
+      }
+    );
   let z =
-    switch (z.refractors.pending_probe_cursor) {
-    | Some(ids)
-        when
-          !
-            List.exists(
-              ~f=id => Refractors.chooses_focus(id, z.refractors),
-              ids,
-            ) =>
-      Zipper.update_refractors(z, r =>
-        {
-          ...r,
-          pending_probe_cursor: None,
-        }
-      )
-    | _ => z
-    };
-  let (target_ids, is_pending) =
-    switch (z.refractors.pending_probe_cursor) {
-    | Some(ids) => (
-        Some(
-          List.filter(~f=Refractors.chooses_focus(_, z.refractors), ids),
-        ),
-        true,
-      )
+    Option.is_none(z.refractors.pending_probe_cursor)
+      ? z
+      : Zipper.update_refractors(z, r =>
+          {
+            ...r,
+            pending_probe_cursor,
+          }
+        );
+  let target_ids =
+    switch (pending_probe_cursor) {
+    | Some(_) => pending_probe_cursor
     | None =>
       if (cursor_is_aligned(~dynamics, z) || !ProbePerform.auto_focus(z)) {
-        (None, false);
+        None;
       } else {
         switch (Refractors.focus_probe_ids(z.refractors)) {
-        | [] => (None, false)
-        | ids => (Some(ids), false)
+        | [] => None
+        | ids => Some(ids)
         };
       }
     };
@@ -215,7 +210,7 @@ let resolve_pending_probe_cursor =
           }
         )
       };
-    | None => if (is_pending) {z} else {z}
+    | None => z
     };
   };
 };
