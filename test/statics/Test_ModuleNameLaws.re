@@ -93,6 +93,7 @@ let shrink = (d, yield) => {
 };
 
 let ground = d => d.int_ ? "Int" : "Bool";
+let applied_name = d => "T(" ++ ground(d) ++ ")";
 let opposite = d => d.int_ ? "Bool" : "Int";
 let witness = d => d.int_ ? "1" : "true";
 
@@ -101,7 +102,7 @@ let witness = d => d.int_ ? "1" : "true";
 let type_dot = "..";
 let leaf = d => {
   let t = ground(d);
-  let applied = "T(" ++ t ++ ")";
+  let applied = applied_name(d);
   let field = type_dot ++ "key";
   switch (d.head) {
   | Simple => ("type T = " ++ t, "T")
@@ -383,11 +384,7 @@ let escape = d => {
      Moving the same definition out of a module must preserve it. */
   let (decl, arg, want) =
     d.shadow
-      ? (
-        "type T(a)=[a]",
-        "T(" ++ ground(d) ++ ")",
-        "[" ++ ground(d) ++ "]",
-      )
+      ? ("type T(a)=[a]", applied_name(d), "[" ++ ground(d) ++ "]")
       : ("type T=" ++ ground(d), "T", ground(d));
   let see = (local, arg) => {
     let result =
@@ -934,7 +931,7 @@ let signature_projection = d => {
     switch (d.head) {
     | Simple
     | Field => ("type T=A", "T")
-    | Apply => ("type T(b)=b", "T(" ++ ground(d) ++ ")")
+    | Apply => ("type T(b)=b", applied_name(d))
     | Family
     | Member
     | Both => ("type T(b)=(key=A,other=b)", "T(Bool)" ++ type_dot ++ "key")
@@ -956,11 +953,7 @@ let signature_projection = d => {
      alias. Selecting the entry and leaving that alias must terminate. */
   let (entry, selected, example) =
     d.other_first
-      ? (
-        "type T(a)=+ Leaf + Node(T(a),a)",
-        "T(" ++ ground(d) ++ ")",
-        "Leaf",
-      )
+      ? ("type T(a)=+ Leaf + Node(T(a),a)", applied_name(d), "Leaf")
       : ("type T=[T]", "T", "[]");
   let view = subviews(d, "{" ++ entry ++ "}");
   let t = from_type(d, "S") ++ selected;
@@ -2091,6 +2084,98 @@ let result_in_scope = c =>
   )
   |> Test_ModuleDesign.on_one_line;
 
+type returned = {
+  local: string,
+  path: string,
+  module_result: string,
+  selected: string,
+  hidden: string,
+};
+
+/* Put the annotated function inside the module that defines its type.
+   A second literal has the same types and distinct declarations. */
+let returned_function = d => {
+  let (def, t) =
+    switch (d.head) {
+    | Simple
+    | Apply => leaf(d)
+    | Field => ("type T=+ Leaf + Node(T,T)", "T")
+    | Family
+    | Member
+    | Both => (fst(leaf(d)), applied_name(d))
+    };
+  let module_ =
+    wrap(d, ~declared=false, fmt("{%s; let f=fun (x:%s) -> x}", def, t));
+  let owner = path(d, "A");
+  let prefix = fmt("module A=%s in ", module_);
+  let select = b => b ++ ".f";
+  let rhs = Poly.(d.alias == Direct) ? select(owner) : by(d, owner, select);
+  let saved = prefix ++ fmt("let f=(%s) in ", rhs);
+  let view = fmt("module B=%s in ", module_);
+  let shadow = d.shadow ? "type T=Bool in " : "";
+  {
+    local: t,
+    path: owner ++ "." ++ t,
+    module_result: prefix ++ shadow ++ owner,
+    selected: (d.other_first ? view ++ saved : saved ++ view) ++ shadow ++ "f",
+    hidden: saved ++ prefix ++ "f",
+  };
+};
+
+let identity = name => fmt("fun (x:%s):%s -> x", name, name);
+
+/* Inside the returned module its type has its local name. */
+let local_name = ({ local: t, module_result: source, _ }) => {
+  let text = result_in_scope(clean(source));
+  if (!String.is_substring(text, ~substring=identity(t))) {
+    fail(
+      source,
+      "expected the local name in " ++ identity(t) ++ " in " ++ text,
+    );
+  };
+  ignore(clean(text));
+};
+
+/* Outside the module both annotations use the path to their own declaration. */
+let declared_path = ({ path, selected: source, _ }) =>
+  expect(
+    source,
+    "the declaring path",
+    identity(path),
+    result_in_scope(clean(source)),
+  );
+
+/* Hiding the path leaves the same spelling as leaving the module's scope. */
+let hidden_path = ({ hidden: source, _ }) => {
+  let hidden = clean(source);
+  let text = result_in_scope(hidden);
+  expect(source, "the declaring path is shadowed", value(hidden), text);
+  ignore(clean(text));
+};
+
+/* A second call shares the declaration, but its path is usable only
+   when the type argument gives T the same meaning. */
+let factory_path = d => {
+  let same = Poly.(d.head == Simple);
+  let make = "let m=typfun a -> fun _ -> {type T=a;let f=fun (x:T)->x} in ";
+  let a = fmt("module A=m@<%s>(1) in ", ground(d));
+  let b = fmt("module B=m@<%s>(2) in ", same ? ground(d) : opposite(d));
+  let source = make ++ (d.other_first ? b ++ a : a ++ b) ++ "A.f";
+  let text = result_in_scope(clean(source));
+  let paths = same ? ["A.T", "B.T"] : ["A.T"];
+  if (!List.mem(List.map(paths, ~f=identity), text, ~equal=String.equal)) {
+    fail(source, "expected a path with the right type argument in " ++ text);
+  };
+};
+
+let returned_alias = d => {
+  let cases = returned_function(d);
+  local_name(cases);
+  declared_path(cases);
+  hidden_path(cases);
+  factory_path(d);
+};
+
 /* A dot can mean a submodule or a constructor. Choose independently
    which sum to declare last, where the module is nested, whether its
    name is shadowed and how the path to it is copied. No declaration
@@ -2437,13 +2522,93 @@ let local_types =
     },
   );
 
+let cast_at_hidden_type =
+  Alcotest.test_case(
+    "a sealed argument shows the cast at its hidden type's definition",
+    `Quick,
+    () =>
+    List.iter(
+      ["T", "U"],
+      ~f=name => {
+        let source =
+          fmt(
+            {|let f(m : { module %s : {}; let x : ? }) = m.x("hello") in
+          f({ type T = Int; module %s = {}; let x : T -> Int = fun y -> y + 1 })|},
+            name,
+            name,
+          );
+        expect(
+          source,
+          "cast at the hidden type",
+          {|"hello":Int + 1|},
+          value(clean(source)),
+        );
+      },
+    )
+  );
+
 let visible =
   [
-    [member_annotations, local_types],
+    [member_annotations, local_types, cast_at_hidden_type],
+    law(
+      ~paths=false,
+      "a visible module namesake does not change the cast for a hidden type",
+      d => {
+        let run = name => {
+          let member =
+            wrap(d, ~declared=true, fmt("{ module %s : {} }", name));
+          let body =
+            wrap(
+              d,
+              ~declared=false,
+              fmt("{ type T = %s; module %s = {} }", ground(d), name),
+            );
+          /* Give M its full type before applying the outer seal. A literal
+             checked against the view would pass that view down to M. */
+          let source =
+            fmt(
+              {|let it = { module M = %s; let x : %s.T -> Int = fun y -> %s } in
+                (it : { module M : %s; let x : ? }).x("hello")|},
+              body,
+              path(d, "M"),
+              d.int_ ? "y + 1" : "if y then 0 else 1",
+              member,
+            );
+          /* A named receiver can supply the missing type again at run time.
+             Check the sealed member before evaluating the selection. */
+          let c = clean(source);
+          let (ctx, ty) = at_it(c);
+          let x =
+            Typ.head_sig(ctx, ty)
+            |> Option.bind(~f=s =>
+                 Sig.find_value(Sig.members(Sig.items(s)), "x")
+               )
+            |> Option.value_exn(~message=source);
+          if (Typ.needs_owner(x)) {
+            fail(source, "the hidden type still needs its owner");
+          };
+          value(c);
+        };
+        expect(print(d), "same cast after renaming", run("U"), run("T"));
+      },
+    ),
     law(
       ~more=[shadow],
       "a signature checks x like a local annotation",
       annotation_program,
+    ),
+    law(
+      ~paths=false,
+      ~more=[
+        shadow,
+        ("nested", d => !List.is_empty(d.inside)),
+        ("recursive sums", d => Poly.(d.head == Field)),
+        ("same type argument", d => Poly.(d.head == Simple)),
+        ("other module first", d => d.other_first),
+        ("selection through an alias", d => Poly.(d.alias != Direct)),
+      ],
+      "a returned function uses its local type name or its visible path",
+      returned_alias,
     ),
     law(
       ~paths=false,

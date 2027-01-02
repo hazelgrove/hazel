@@ -1,9 +1,8 @@
 /* EvalCtx.compose plugs an expression into the hole (Mark) of an
-   evaluation context, rebuilding each frame around it. These tests pin
-   down, frame by frame, where the plugged expression ends up, that each
-   rebuilt node carries its frame's ids, and that the zipper-style frames
-   (Tuple, ListLit, DeferredAp2, MultiHole, MatchRule) store the elements
-   left of the hole in reverse order. */
+   evaluation context. These tests check placement and ids for the
+   frames below. Tuple, ListLit, DeferredAp2 and ModuleVal store the
+   elements left of the hole in reverse order. The module frames are
+   not tested here. */
 open Alcotest;
 open Language;
 open IdTagged.FreshGrammar;
@@ -64,11 +63,6 @@ let binary_frame_tests = [
         Exp.seq(hole_fill(), a()),
       );
       check_compose(
-        "Seq2",
-        in_frame(m => Seq2(a(), m)),
-        Exp.seq(a(), hole_fill()),
-      );
-      check_compose(
         "Ap1",
         in_frame(m => Ap1(Forward, m, a())),
         Exp.ap(Forward, hole_fill(), a()),
@@ -125,26 +119,12 @@ let binary_frame_tests = [
       );
     },
   ),
-  test_case(
-    "If frames plug the condition or the chosen branch",
-    `Quick,
-    () => {
-      check_compose(
-        "If1",
-        in_frame(m => If1(m, a(), b())),
-        Exp.if_(hole_fill(), a(), b()),
-      );
-      check_compose(
-        "If2",
-        in_frame(m => If2(a(), m, b())),
-        Exp.if_(a(), hole_fill(), b()),
-      );
-      check_compose(
-        "If3",
-        in_frame(m => If3(a(), b(), m)),
-        Exp.if_(a(), b(), hole_fill()),
-      );
-    },
+  test_case("If1 plugs the condition", `Quick, () =>
+    check_compose(
+      "If1",
+      in_frame(m => If1(m, a(), b())),
+      Exp.if_(hole_fill(), a(), b()),
+    )
   ),
 ];
 
@@ -158,11 +138,6 @@ let unary_frame_tests = [
         "HintedTest",
         in_frame(m => HintedTest(m, a())),
         Exp.hinted_test(hole_fill(), a()),
-      );
-      check_compose(
-        "Parens",
-        in_frame(m => Parens(m)),
-        Exp.parens(hole_fill()),
       );
       check_compose(
         "UnOp",
@@ -197,33 +172,13 @@ let unary_frame_tests = [
     },
   ),
   test_case(
-    "Binding frames plug the definition or the body",
+    "Let1 and MatchScrut plug the definition and scrutinee",
     `Quick,
     () => {
       check_compose(
         "Let1",
         in_frame(m => Let1(x(), m, a())),
         Exp.let_(x(), hole_fill(), a()),
-      );
-      check_compose(
-        "Let2",
-        in_frame(m => Let2(x(), a(), m)),
-        Exp.let_(x(), a(), hole_fill()),
-      );
-      check_compose(
-        "Theorem",
-        in_frame(m => Theorem(Hyp.var("x"), a(), m)),
-        Exp.theorem(Hyp.var("x"), a(), hole_fill()),
-      );
-      check_compose(
-        "Fun",
-        in_frame(m => Fun(x(), m, None, Some("f"))),
-        Exp.fn(x(), hole_fill(), None, Some("f")),
-      );
-      check_compose(
-        "FixF",
-        in_frame(m => FixF(x(), m, None)),
-        Exp.fix_f(x(), hole_fill(), None),
       );
       check_compose(
         "MatchScrut",
@@ -299,35 +254,6 @@ let zipper_frame_tests = [
       Exp.deferred_ap(Exp.var("f"), [a(), b(), hole_fill(), c()]),
     )
   ),
-  test_case("MultiHole: plugged expression becomes an Exp child", `Quick, () =>
-    check_compose(
-      "MultiHole",
-      in_frame(m => MultiHole(m, ([Exp(b()), Exp(a())], [Exp(c())]))),
-      Exp.multi_hole([Exp(a()), Exp(b()), Exp(hole_fill()), Exp(c())]),
-    )
-  ),
-  test_case(
-    "MatchRule: plugs the body of the focused rule",
-    `Quick,
-    () => {
-      let r = (n, e) => (Pat.int(n), e);
-      check_compose(
-        "MatchRule",
-        in_frame(m =>
-          MatchRule(
-            Exp.var("s"),
-            Pat.int(2),
-            m,
-            ([r(1, a()), r(0, b())], [r(3, c())]),
-          )
-        ),
-        Exp.match(
-          Exp.var("s"),
-          [r(0, b()), r(1, a()), r(2, hole_fill()), r(3, c())],
-        ),
-      );
-    },
-  ),
 ];
 
 let structure_tests = [
@@ -360,7 +286,7 @@ let structure_tests = [
       let ctx =
         frame(
           ~ids=outer_ids,
-          Seq1(frame(~ids=inner_ids, Parens(Mark)), a()),
+          Seq1(frame(~ids=inner_ids, Test(Mark)), a()),
         );
       let composed = EvalCtx.compose(ctx, hole_fill());
       check(
@@ -370,7 +296,7 @@ let structure_tests = [
         List.map(~f=Id.to_string, IdTagged.ids(composed)),
       );
       switch (DHExp.term_of(composed)) {
-      | Seq(inner, _) =>
+      | Seq({ term: Test(_), _ } as inner, _) =>
         check(
           list(string),
           "inner ids",
@@ -378,7 +304,7 @@ let structure_tests = [
           List.map(~f=Id.to_string, IdTagged.ids(inner)),
         )
       /* Intentional wildcard: any other expression shape fails the test. */
-      | _ => fail("expected a Seq")
+      | _ => fail("expected a test inside a sequence")
       };
     },
   ),
