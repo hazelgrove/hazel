@@ -153,6 +153,33 @@ let is_typ_sum = (t: Typ.term) =>
 
 let sort_tests = [
   test_case(
+    "Parentheses keep the alias name and kind",
+    `Quick,
+    () => {
+      let binder =
+        tpat_where(
+          infos("type (T(a)) = a in 0"),
+          fun
+          | Parens(_) => true
+          /* Intentional: matches only the parenthesized type pattern. */
+          | _ => false,
+        );
+      switch (binder) {
+      | InfoTPat({
+          message:
+            Some(
+              TPatOk(TypeAlias({ name: "T", kind: Arrow([Type], Type) })),
+            ),
+          _,
+        }) =>
+        ()
+      /* Fails the test: any other info or message is a regression. */
+      | _ =>
+        fail("expected the alias T of kind Type -> Type on its parentheses")
+      };
+    },
+  ),
+  test_case(
     "sort_of and class_of follow the info's kind",
     `Quick,
     () => {

@@ -222,18 +222,12 @@ let beside_members = (marks: list(t)): list(t) =>
   | None => []
   };
 
-/* The marks that report malformed syntax rather than a static (type) error.
-   Exhaustive so that a new mark must be classified explicitly. */
-type syntax_mark =
-  | Token
-  | Multi
-  | TypParse;
-
-let syntax_mark: t => option(syntax_mark) =
+/* Classify new marks explicitly when they are added. */
+let is_syntax_mark: t => bool =
   fun
-  | BadToken(_) => Some(Token)
-  | IsMulti => Some(Multi)
-  | TypParseFailure => Some(TypParse)
+  | BadToken(_)
+  | IsMulti
+  | TypParseFailure => true
   | BuiltinError(_)
   | Free(_)
   | IsBadPartialAp(_)
@@ -288,40 +282,8 @@ let syntax_mark: t => option(syntax_mark) =
   | ExpectedTheoremName
   | ExpectedStringLiteral
   | DuplicateLabel(_)
-  | DuplicateVar(_) => None;
+  | DuplicateVar(_) => false;
 
-/* Determines whether a set of marks represents a syntax error (bad token or
-   parse failure) as opposed to a static type error. Dispatches on sort because
-   Exp/Pat/Label/Sig look at the highest-ranked mark, while Typ looks for any BadToken or
-   TypParseFailure anywhere in the list. */
-let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
-  switch (sort) {
-  | Exp
-  | Pat
-  | Sig
-  | Hyp
-  | MPat
-  | Label =>
-    switch (Option.bind(highest(marks), ~f=syntax_mark)) {
-    | Some(Token | Multi) => true
-    | Some(TypParse)
-    | None => false
-    }
-  | Typ =>
-    List.exists(
-      ~f=
-        m =>
-          switch (syntax_mark(m)) {
-          | Some(Token | TypParse) => true
-          | Some(Multi)
-          | None => false
-          },
-      marks,
-    )
-  /* No other sort's statics emits BadToken, IsMulti or TypParseFailure. */
-  | Drv(_)
-  | Any
-  | TPat
-  | Rul
-  | Mod => false
-  };
+/* The Problems panel puts broken syntax first even when a static
+   error has higher priority for the message. */
+let is_syntax_error = marks => List.exists(marks, ~f=is_syntax_mark);
