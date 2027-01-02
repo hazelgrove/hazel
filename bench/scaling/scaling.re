@@ -32,6 +32,7 @@ type stage =
   /* zipper to term */
   | MakeTerm
   | Format
+  | Jump(string)
   /* term to info map and elaboration */
   | Statics
   /* zipper to CachedSyntax */
@@ -52,6 +53,7 @@ let stage_name = (stage: stage): string =>
   switch (stage) {
   | Parse => "parse"
   | MakeTerm => "make term"
+  | Jump(name) => name
   | Format => "format"
   | Statics => "statics"
   | Syntax => "syntax"
@@ -69,6 +71,7 @@ let expected = (stage: stage): float =>
   | Parse
   | MakeTerm
   | Format
+  | Jump(_)
   | Statics
   | Syntax
   | Eval => 1.
@@ -954,10 +957,57 @@ let format_spaces = n => {
   work;
 };
 
+/* Start one token inside the list. Include collecting the IDs for
+   Select All, as the editor does when it highlights the selection. */
+let jumps = "actions on a long list";
+let jump_rows = () => {
+  let row = (name, start, action: Action.t) =>
+    measure_row(
+      jumps,
+      Jump(name),
+      [16, 32, 64],
+      n => {
+        let text =
+          "[\n"
+          ++ String.concat(
+               ",\n",
+               List.init(n, i => "  " ++ Families.lit(i)),
+             )
+          ++ "\n]";
+        let seg = EditorWork.zipper_of(text) |> Zipper.unselect_and_zip;
+        let z =
+          Zipper.unzip(~direction=start, seg)
+          |> Move.by_token(Util.Direction.toggle(start))
+          |> Option.get;
+        let syntax = CachedSyntax.init(z);
+        skip_uncounted();
+        let result = EditorWork.perform_one(~syntax, z, action);
+        let ids =
+          action == Select(All)
+            ? Selection.selection_ids(result.selection) : [];
+        let work = take_work();
+        if (action == Select(All)
+            && (List.length(ids) < n || ids != Segment.ids(seg))) {
+          failwith("Select All missed part of the list");
+        };
+        work;
+      },
+    );
+  [
+    row("move to start", Right, Move(Start)),
+    row("move to end", Left, Move(End)),
+    row("select to start", Right, Select(Resize(Start))),
+    row("select to end", Left, Select(Resize(End))),
+    row("select all", Right, Select(All)),
+  ];
+};
+
 let check = (~verbose: bool, name: string) => {
   let rows =
     if (name == probe) {
       probe_rows();
+    } else if (name == jumps) {
+      jump_rows();
     } else if (name == spaces) {
       [measure_row(spaces, Format, [1000, 2000, 4000], format_spaces)];
     } else {
@@ -1102,6 +1152,7 @@ let () =
     check_read("nested module expressions", nested_members, [128, 256, 512]);
     print_endline(probe);
     print_endline(spaces);
+    print_endline(jumps);
     List.iter((f: Families.t) => print_endline(f.name), Families.all);
   | ["--verbose", name] => check(~verbose=true, name)
   | [name] => check(~verbose=false, name)

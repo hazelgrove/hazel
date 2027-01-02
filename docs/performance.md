@@ -296,6 +296,11 @@ exposes a walk of the expression per binder as quadratic growth. Keeping
 either fixed would hide that product. Families that grow a value while
 keeping the text size fixed can measure just evaluation (`eval_only`).
 
+The `actions on a long list` family starts one token inside a multiline
+list and measures moving and extending a selection to the opposite end.
+It also measures Select All, including collecting the selected IDs, and
+checks them against the source. Loading and syntax setup are outside the count.
+
 The `spaces before an operator` family measures formatting alone, with one
 piece per space between `1` and `+2`. The three hole chains (expression,
 pattern and binder) measure just the Menhir parse.

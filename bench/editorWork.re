@@ -279,25 +279,27 @@ let syntax = (z: Zipper.t, st: CachedStatics.t): CachedSyntax.t =>
 let take_work = (): float =>
   Js_of_ocaml.Js.Unsafe.(fun_call(js_expr("takeWork"), [||]));
 
+let perform_one = (~syntax, z: Zipper.t, a: Action.t) =>
+  switch (
+    Perform.go(
+      ~settings,
+      ~statics=CachedStatics.empty,
+      ~syntax,
+      ~root=Exp,
+      a,
+      {
+        zipper: z,
+        col_target: None,
+      },
+    )
+  ) {
+  | Ok(z) => z
+  | Error(_) => failwith("editorWork: an editor action failed")
+  };
+
 let perform = (z: Zipper.t, actions: list(Action.t)): Zipper.t =>
   List.fold_left(
-    (z, a) =>
-      switch (
-        Perform.go(
-          ~settings,
-          ~statics=CachedStatics.empty,
-          ~syntax=CachedSyntax.init(z),
-          ~root=Exp,
-          a,
-          {
-            zipper: z,
-            col_target: None,
-          },
-        )
-      ) {
-      | Ok(z) => z
-      | Error(_) => failwith("editorWork: an editor action failed")
-      },
+    (z, a) => perform_one(~syntax=CachedSyntax.init(z), z, a),
     z,
     actions,
   );

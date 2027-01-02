@@ -8,8 +8,12 @@ let programs = [|
   "^^fold(tu) + 25",
   "^^fold(t)&&uv",
   "f(abc, \"st\")",
+  "let a =",
+  "f(α, # β # é)",
+  "^^fold(t)",
   "let y = ^^fold(ab) in\n(y, 12)",
   "fun xy -> [xy, 10]",
+  "module M = {let x = 1; let y = 2} in M.y",
   "#abc#",
 |];
 
@@ -290,6 +294,94 @@ let delete_suffix =
         !Selection.is_empty(z.selection),
       );
       Alcotest.(check(list(string)))("deletions agree", [], faults(z));
+    },
+  );
+
+/* Only failure in the requested direction ends the reference walk. */
+let rec walk = (step, z) =>
+  switch (step(z)) {
+  | None => z
+  | Some(next) => walk(step, next)
+  };
+
+/* Select All must reach the same end with every piece of a walked selection
+   (ids, holes, spaces and projector contents) and cover the original source. */
+let select_all_matches_walked_and_covers_source = (z: Zipper.t): bool => {
+  let all = Select.all(z);
+  let walked =
+    z
+    |> Zipper.unselect
+    |> walk(Move.local(ByToken, Left))
+    |> walk(Select.local(Right));
+  Poly.equal(all, walked)
+  && String.equal(print(all.selection.content), text(z));
+};
+
+let select_all_law =
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=1000,
+    "Select All covers the source and keeps every piece of a walked selection",
+    Test_RoundtripFuzz.edits_of(programs),
+    ((start, _, _) as case) => {
+      let (actions, z) =
+        Test_RoundtripFuzz.(
+          edited(programs, ~edit=n => [wide_action_of(n)], case)
+        );
+      select_all_matches_walked_and_covers_source(z)
+      || QCheck.Test.fail_reportf(
+           "select_all_matches_walked_and_covers_source failed on %s, after %s: `%s`",
+           programs[start],
+           Test_RoundtripFuzz.show_actions(actions),
+           Test_Editing.printer(z),
+         );
+    },
+  );
+
+/* `{let }y = 1 in y`: the braces cut the `let` off from its `=` and `in`. */
+let select_all_crossing = () => {
+  let z =
+    List.fold(
+      [
+        Action.Select(Resize(Local(Left, ByToken))),
+        Select(Resize(Local(Left, ByToken))),
+        Insert("{"),
+      ],
+      ~init=
+        Test_Editing.perform(
+          Zipper.init(),
+          Test_Editing.mk("let ¦y = 1 in y"),
+        ),
+      ~f=Test_RoundtripFuzz.apply,
+    );
+  Alcotest.(check(string))("program", "{let }y = 1 in y", text(z));
+  Alcotest.(check(bool))(
+    "as walked",
+    true,
+    select_all_matches_walked_and_covers_source(z),
+  );
+};
+
+/* A selection that already reaches the start, made by going left. */
+let select_all_from_start = (): unit =>
+  List.iter(
+    [
+      "fun x -> x¦",
+      "1 + 2¦",
+      "let x = 1 in x¦",
+      "1 + ¦23 + 4",
+      "let abx = 1 in ¦22 + abx",
+      "(1, 2)¦",
+    ],
+    ~f=prog => {
+      let z =
+        Test_Editing.parse_zipper(prog)
+        |> Test_Editing.perform(_, [Select(Resize(Start))]);
+      Alcotest.(check(bool))(
+        prog,
+        true,
+        select_all_matches_walked_and_covers_source(z),
+      );
     },
   );
 
@@ -1141,7 +1233,26 @@ let tests = (
        @ paste_law
        @ law,
   ]
+  @ select_all_law
   @ [
+    Alcotest.test_case(
+      "Select All preserves focus when there are no pieces", `Quick, () =>
+      Alcotest.(check(bool))(
+        "as walked",
+        true,
+        select_all_matches_walked_and_covers_source(Zipper.unzip([])),
+      )
+    ),
+    Alcotest.test_case(
+      "Select All from a selection that reaches the start",
+      `Quick,
+      select_all_from_start,
+    ),
+    Alcotest.test_case(
+      "Select All with a form that crosses another",
+      `Quick,
+      select_all_crossing,
+    ),
     Alcotest.test_case("select by token past an inner anchor", `Quick, () =>
       List.iter(
         [
