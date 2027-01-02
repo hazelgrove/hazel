@@ -8,14 +8,9 @@ open Haz3lcore;
 open Language;
 open ReadBack;
 
-/* The printer chooses whether to quote a label. */
-let words = text => List.map(ungrouped_tokens(text), ~f=unquote_label);
-
-/* Printing can insert separators between items, but must keep those typed. */
 let rec same_words = (typed, printed) =>
   switch (typed, printed) {
   | ([a, ...xs], [b, ...ys]) when String.equal(a, b) => same_words(xs, ys)
-  | (_, [";", ...ys]) => same_words(typed, ys)
   /* A form that waits for the start of a symbol takes it: the first `=` of `===`
      ends the name in `{ type t === 1 }`. */
   | ([a, ...xs], [b, ...ys])
@@ -29,8 +24,7 @@ let rec same_words = (typed, printed) =>
   };
 
 /* The first print keeps every word in order, even in an unfinished program. */
-let keeps_words = (typed, printed) =>
-  same_words(words(typed), words(printed));
+let keeps_words = keeps(~same=same_words);
 
 let check_words = typed => {
   let printed =
@@ -330,6 +324,40 @@ let keeps_its_grouping = (typed: string): unit => {
     check_prints(~typed, prints(term)) && same_term_over_lines(term),
   );
 };
+
+let separators =
+  List.map(
+    [
+      ("{a;``b}", "{``;ab}", false),
+      ("{a;``}", "{a``;}", false),
+      ("{a``;}", "{a;``}", false),
+      ("1;2", "12", false),
+      ("{let x=1+\n2}", "{let x=1;+2}", false),
+      ("1\n2", "1;2", false),
+      ("{let x=1 2}", "{let x=1;2}", false),
+      ("{a b}", "{a;b}", false),
+      ("{a\nb}", "{a;;b}", false),
+      ("{a;b\nc}", "{a b;c}", false),
+      ("1;2", "1`;`2", false),
+      /* A break between items, including one moved by bracket completion. */
+      ("{a;{b\nc}}", "{a;{b;c}}", true),
+      ("1:{let x:Int\nlet y:Int}", "1:{let x:Int;let y:Int}", true),
+      ("^^fold({a\nb})", "^^fold({a;b})", true),
+      ("{[c\na}", "{[c;a}", true),
+      /* Recovery splits a multihole into two items on the same line. */
+      ("{let x=9:w SInt}", "{let x=9:w;SInt}", true),
+      ("1:{let w x}", "1:{let w;x}", true),
+    ],
+    ~f=((typed, printed, kept)) =>
+    test_case(
+      Printf.sprintf("separators in %S and %S", typed, printed),
+      `Quick,
+      () => {
+        check(bool, "characters", kept, keeps_the_text(typed, printed));
+        check(bool, "words", kept, keeps_words(typed, printed));
+      },
+    )
+  );
 
 let invalid_input_tests = (
   "ReadBack: invalid input",
@@ -1519,6 +1547,7 @@ let module_definition = (i, (kind, value)) => {
 let semicolon_cases = {
   open QCheck.Gen;
   let expressions = [
+    "``",
     "test true end",
     "f(1)",
     "2",
@@ -1558,6 +1587,26 @@ let semicolon_cases = {
     gap ++ String.concat(~sep="; ", right) ++ " }",
   );
 };
+
+/* The same separator may be restored when missing but never dropped when written. */
+let keeps_separator = ((left, right)) => {
+  let written = left ++ ";" ++ right;
+  let missing = left ++ right;
+  let check = keeps => keeps(missing, written) && !keeps(written, missing);
+  check(keeps_the_text) && check(keeps_words);
+};
+
+let item_pairs =
+  QCheck.make(~print=((l, r)) => l ++ ";¦" ++ r, semicolon_cases);
+
+let separator_law =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=150,
+    "a print can restore an item separator but cannot lose it",
+    item_pairs,
+    keeps_separator,
+  );
 
 let missing_semicolon =
   [
@@ -1636,7 +1685,7 @@ let missing_semicolon =
       ~quick=4,
       ~count=150,
       "deleting a semicolon preserves module and signature items",
-      QCheck.make(~print=((l, r)) => l ++ ";¦" ++ r, semicolon_cases),
+      item_pairs,
       pair =>
       same_items(pair)
     );
@@ -1682,6 +1731,7 @@ let item_gaps = {
 };
 
 let tests = [
+  ("ReadBack: separators", separators @ separator_law),
   (
     "ReadBack: item gaps",
     QuickAndSlow.law(
