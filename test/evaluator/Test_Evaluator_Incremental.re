@@ -142,22 +142,26 @@ let test_populates_entries = () => {
 
 /* The body of a let inherits the changed name that the let's check found,
    up to the last let that reads it: what follows is reused. */
-let test_reuses_after_the_last_read = () =>
+let test_reuses_after_the_last_read = () => {
+  let rec let_z = (code, e: Exp.t) =>
+    switch (e.term) {
+    | Let({ term: Var("z"), _ }, _, _) => e
+    | Let(_, _, body)
+    | ModuleExp(_, _, body) => let_z(code, body)
+    | _ => fail("no let binds z in " ++ code)
+    };
   List.iter(
     [
       "let edit = 1 in let y = 0 in let w = edit in let z = 5 in z + y",
       "let edit = 1 in let y = 0 in let edit = edit in let z = 5 in z + y",
       "let edit = 1 in let y = 0 in let (w, edit) = (edit, 2) in let z = 5 in z + y",
+      "module M = { type T = Int; let v = 1 } in let y : M.T = 0 in let z = 5 in z + y",
+      "module M = { type T = Int; let v = 1 } in let a = 10 in let y : M.T = 0 in let z = 5 in z + y + a",
+      "module A = { type T = +C(Int) } in module M = { type T = A.T; let v = 1 } in let c = A.C(0) in let M.C(y) = c in let z = 5 in z + y",
     ],
     ~f=code => {
       let exp = parse_exp(code);
       let edited = replace_int_lit(~from=1, ~to_=7, exp);
-      let rec let_z = (e: Exp.t) =>
-        switch (e.term) {
-        | Let({ term: Var("z"), _ }, _, _) => e
-        | Let(_, _, body) => let_z(body)
-        | _ => fail("no let binds z in " ++ code)
-        };
       let (_, _, prev) = eval_incr(exp);
       let (_, _, incr) = eval_incr(~prev, edited);
       let reused = e => Id.Map.mem(incr.reused, Exp.rep_id(e));
@@ -167,9 +171,35 @@ let test_reuses_after_the_last_read = () =>
         false,
         reused(edited),
       );
-      check(bool, "let z is reused: " ++ code, true, reused(let_z(edited)));
+      check(
+        bool,
+        "let z is reused: " ++ code,
+        true,
+        reused(let_z(code, edited)),
+      );
     },
   );
+  /* When both the pattern and the body read the changed module, stopping
+     stale propagation at the pattern must still re-evaluate the body. */
+  let code = "module M = { type T = Int; let v = 1 } in let y : M.T = 0 in let z = 5 in M.v + z + y";
+  let exp = parse_exp(code);
+  let edited = replace_int_lit(~from=1, ~to_=7, exp);
+  let (_, _, prev) = eval_incr(exp);
+  let (incr_val, _, incr) = eval_incr(~prev, edited);
+  let (fresh_val, _, _) = eval_incr(edited);
+  check(
+    bool,
+    "let z is not reused when body also reads M",
+    false,
+    Id.Map.mem(incr.reused, Exp.rep_id(let_z(code, edited))),
+  );
+  check(
+    bool,
+    "body result matches fresh evaluation",
+    true,
+    DHExp.fast_equal(fresh_val, incr_val),
+  );
+};
 
 let eval_info_of_statics = StandaloneProgram.eval_info;
 

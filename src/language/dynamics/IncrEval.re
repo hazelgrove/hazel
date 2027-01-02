@@ -642,11 +642,17 @@ let reuse_check =
                ),
            )
         |> Option.exists(~f=((name, _)) => !bound_here(name));
-      /* What the let reads and the definition does not, the body reads. */
+      /* What the let reads and neither the definition nor the pattern does,
+         the body reads. */
       let pass_on = name =>
         if (Option.exists(definition_reads(), ~f=reads =>
               !VarMap.contains(reads, name)
             )
+            && !
+                 VarMap.contains(
+                   EvalInfo.pat_reads(Pat.rep_id(pat), eval_info),
+                   name,
+                 )
             && !bound_here(name)) {
           Stdlib.Hashtbl.replace(stale, Exp.rep_id(body), name);
         };
