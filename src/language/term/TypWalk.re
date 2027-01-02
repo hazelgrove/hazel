@@ -329,8 +329,7 @@ let types_in = (ty: t): list(t) =>
   | Path(Select(m, _, _)) => path_types(m)
   | ProdProjection(m, _) when is_name(m) => []
   | Unknown(_) => []
-  /* Each of its lines quantifies its own (ImplicitQuantification). */
-  | Sig(_) => []
+  | Sig(_)
   | Atom(_)
   | DrvQuoteTy(_)
   | Var(_)
@@ -363,9 +362,10 @@ let free_vars_by =
       ~in_names=false,
       ~in_arguments=false,
       ~types_only=false,
+      ~outside_signatures=false,
       (),
     )
-    : (t => list('x), Known.t => list('x)) => {
+    : (t => list('x), Known.t => list('x), list(t) => list('x)) => {
   /* VALID for good: by name, whatever the names mean around the type. */
   let table = ObjectTable.create();
   let named = ObjectTable.create();
@@ -418,6 +418,7 @@ let free_vars_by =
   and free_in_term = (ty: t): list('x) =>
     switch (ty.term) {
     | Var(x) => [found(ty, x)]
+    | Sig(_) when outside_signatures => []
     | Rec(tp, _)
     | Poly(tp, _)
     | TypAbs(tp, _) =>
@@ -440,7 +441,7 @@ let free_vars_by =
       ObjectTable.find_or_add(table, ty, () =>
         union(free(typ), of_known(known))
       )
-    | Sig(Open(items)) when !types_only =>
+    | Sig(Open(items)) =>
       ObjectTable.find_or_add(table, ty, () => of_items(items))
     | Unknown(_)
     | Atom(_)
@@ -451,7 +452,6 @@ let free_vars_by =
     | Projector(_)
     | Path(_)
     | ProdProjection(_)
-    | Sig(Open(_))
     | TypeMember(_) => of_parts(ty)
     }
   /* What is known of a module is in what is known of each that holds it. */
@@ -482,6 +482,7 @@ let free_vars_by =
       ~f=((item, declares), after) => {
         let names =
           switch (declares) {
+          | Some(_) when types_only && !Sig.declares_type(item) => []
           | Some((written, bound)) => [TyVar.of_written(written), bound]
           | None => []
           };
@@ -506,18 +507,33 @@ let free_vars_by =
         union(without(in_type, own), without(names, after));
       },
     );
-  (free, of_known);
+  (free, of_known, of_types);
 };
-let (first_uses, _) =
+let names_by = free_vars_by(~found=(_, x) => x, ~var_of=Fn.id);
+let (free_vars_in_all, _, _) = names_by();
+let (_, _, outside_signatures) =
+  names_by(~types_only=true, ~outside_signatures=true, ());
+let (_, _, type_uses) =
   free_vars_by(
     ~found=(ty, x) => (x, ty),
     ~var_of=fst,
     ~types_only=true,
     (),
   );
-let names_by = free_vars_by(~found=(_, x) => x, ~var_of=Fn.id);
-let (free_vars_in_all, _) = names_by();
-let (free_vars_in_types, _) = names_by(~types_only=true, ());
+/* A signature line can quantify its own names. Only a name also used
+   outside belongs to the enclosing binder, but its first use can be
+   inside, even in an earlier parameter's annotation. */
+let first_uses = tys => {
+  let uses = type_uses(tys);
+  if (List.is_empty(uses) || !List.exists(tys, ~f=TermBase.holds_other_terms)) {
+    uses;
+  } else {
+    let outer = Hash_set.of_list((module TyVar), outside_signatures(tys));
+    List.filter(uses, ~f=((x, _)) => Hash_set.mem(outer, x));
+  };
+};
+let free_type_vars = (ty: t): list(TyVar.t) =>
+  List.map(type_uses([ty]), ~f=fst);
 let unbound = (~bound: list(TyVar.t), free: list(TyVar.t)): list(TyVar.t) =>
   List.is_empty(bound)
     ? free
@@ -525,15 +541,15 @@ let unbound = (~bound: list(TyVar.t), free: list(TyVar.t)): list(TyVar.t) =>
 let free_vars = (~bound=[], ~types_only=false, ty: t): list(TyVar.t) =>
   unbound(
     ~bound,
-    types_only ? free_vars_in_types(ty) : free_vars_in_all(ty),
+    types_only ? List.map(first_uses([ty]), ~f=fst) : free_vars_in_all(ty),
   );
 let free_vars_of_ended = (entry): list(TyVar.t) =>
   free_vars_in_all({
     term: Path(Hidden(entry)),
     annotation: IdTagged.IdTag.temp(),
   });
-let (substitution_vars, _) = names_by(~in_arguments=true, ());
-let (mentioned_vars_in_all, mentioned_vars_in_known) =
+let (substitution_vars, _, _) = names_by(~in_arguments=true, ());
+let (mentioned_vars_in_all, mentioned_vars_in_known, _) =
   names_by(~in_names=true, ());
 let mentioned_vars_in_parts = parts =>
   mentioned_vars_in_known({
