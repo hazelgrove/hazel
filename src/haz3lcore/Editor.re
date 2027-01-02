@@ -167,6 +167,7 @@ module Update = {
     open Result.Syntax;
 
     /* 1. Clear the autocomplete buffer when relevant */
+    let before = state.zipper;
     let (state, syntax) =
       clear_buffer(
         ~settings,
@@ -183,7 +184,20 @@ module Update = {
 
     /* 3. Update the zipper */
     let+ zipper =
-      Perform.go(~settings, ~statics=old_statics, ~syntax, a, state, ~root);
+      switch (
+        Perform.go(~settings, ~statics=old_statics, ~syntax, a, state, ~root)
+      ) {
+      /* At the edge the caret stays put, but the move still dismissed
+         the inline suggestion. Returning the error would undo that too. */
+      | Error(Cant_move)
+          when
+            before.selection.mode == Buffer(Unparsed)
+            && !Selection.is_buffer(state.zipper.selection) =>
+        Ok(state.zipper)
+      /* Every other outcome (any Ok or any failure other than Cant_move
+         after dismissing an inline suggestion) passes through unchanged. */
+      | (Ok(_) | Error(_)) as result => result
+      };
 
     Model.{
       root,

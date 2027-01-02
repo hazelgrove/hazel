@@ -44,6 +44,7 @@ module Model = {
         ~ctx,
         ~settings: Language.CoreSettings.t,
         ~inline=false,
+        ~preserve=?,
         ~root: Sort.t,
         term: Language.Exp.t,
       ) => {
@@ -55,7 +56,42 @@ module Model = {
       )
       |> ExpToSegment.with_operand_holes;
     let seg = inline ? seg : PrettySegment.prettify(seg);
-    seg |> Zipper.unzip |> Editor.Model.mk(~root) |> mk;
+    let zipper =
+      switch (preserve) {
+      | None => Zipper.unzip(seg)
+      | Some(before) => CaretPreserving.transform(before, _ => seg)
+      };
+    zipper |> Editor.Model.mk(~root) |> mk;
+  };
+
+  /* What an editor whose syntax was dropped holds until calculate rebuilds
+     it: shared, and marked old. */
+  let stale_syntax =
+    lazy(
+      CachedSyntax.mark_old(
+        CachedSyntax.init(
+          Zipper.unzip(
+            ~direction=Left,
+            [
+              Piece.Grout({
+                id: Id.mk(),
+                shape: Convex,
+                spaces: 0,
+              }),
+            ],
+          ),
+        ),
+      )
+    );
+
+  let drop_caches = (model: t): t => {
+    ...model,
+    editor: {
+      ...model.editor,
+      syntax: Lazy.force(stale_syntax),
+    },
+    statics: CachedStatics.empty,
+    dynamics: Language.Dynamics.Map.empty,
   };
 
   let get_statics = (model: t) => model.statics;
@@ -253,7 +289,10 @@ module Update = {
       : Model.t => {
     /* Throttle gate for full statics recompute. Bypass the debounce when probe
      * ids change, else stale info_map probe_targets let IncrEval.reuse_check
-     * reuse old probes and a new probe shows ∅ until the next refresh. */
+     * reuse old probes and a new probe shows ∅ until the next refresh. Bypass
+     * it too when there are no statics yet, as in a restored undo entry
+     * (History.slim): there is nothing to show meanwhile, so types and errors
+     * would blink off. */
     let probes_differ = (z, statics: CachedStatics.t) =>
       !
         Language.Id.Map.equal(
@@ -291,6 +330,7 @@ module Update = {
       };
     let needs_refresh =
       statics_mode == StaticsMode.Force
+      || phys_equal(statics, CachedStatics.empty)
       /* Undoing a non-edit (e.g. a pin) can restore a deferred check
          after its timer has fired. No further edit will be needed. */
       || Option.is_some(statics.catch_up)

@@ -47,6 +47,14 @@ let to_point:
     Zipper.t
   ) =>
   option(Zipper.t);
+let point_to_point:
+  (
+    ~measured: Measured.t,
+    ~anchor: Util.Point.t,
+    ~focus: Util.Point.t,
+    Zipper.t
+  ) =>
+  option(Zipper.t);
 let to_start: Zipper.t => Zipper.t;
 let to_end: Zipper.t => Zipper.t;
 let all: Zipper.t => Zipper.t;

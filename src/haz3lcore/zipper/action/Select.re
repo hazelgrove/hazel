@@ -917,6 +917,19 @@ let to_point =
   );
 };
 
+/* Precise range selection from two exact points — always char-level
+ * regardless of the smart-selection setting. Smart rounding would
+ * overshoot the intended endpoints. Start from a bare caret, as a
+ * click does, so offsets inside the previous range stay with their
+ * own tokens when the walk to anchor begins. */
+let point_to_point =
+    (~measured: Measured.t, ~anchor: Point.t, ~focus: Point.t, z: t)
+    : option(t) =>
+  z
+  |> Move.unselect_at_focus
+  |> Move.to_point(~measured, ~goal=anchor)
+  |> Option.bind(~f=to_point(~chunkiness=ByChar, ~measured, ~goal=focus));
+
 let to_start: t => t = Zipper.do_to_extreme(local(Left));
 
 let to_end: t => t = Zipper.do_to_extreme(local(Right));
