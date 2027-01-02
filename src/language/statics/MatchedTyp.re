@@ -124,7 +124,10 @@ let constructor = (ctx, name, ana) => {
     /* A written arrow needs no unfolding or recursion check. */
     | Some(Arrow(_, out)) => find_sum(seen, out)
     | Some(Sum(sums)) => (ty, Some(sums))
-    /* Ask for the sum first so a named sum is only unfolded once. */
+    | Some(Unknown(Hole(MultiHole(_)))) => (
+        ty,
+        get_sum_constructors(ctx, ty),
+      )
     | Some(
         Unknown(_) | Atom(_) | DrvQuoteTy(_) | Label(_) | List(_) | Prod(_) |
         TypAbs(_) |
@@ -133,7 +136,11 @@ let constructor = (ctx, name, ana) => {
         TypTuple(_) |
         Variable(_) |
         Hidden(_),
+      ) => (
+        ty,
+        None,
       )
+    /* Ask for the sum first so a named sum is only unfolded once. */
     | None =>
       switch (get_sum_constructors(ctx, ty)) {
       | Some(_) as sums => (ty, sums)

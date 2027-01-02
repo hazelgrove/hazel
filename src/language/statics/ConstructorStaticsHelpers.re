@@ -507,7 +507,30 @@ let typ_if_unsaid = (info: Info.t) =>
   | _ => None
   };
 
-let takes_no_argument = (ctx, ty) => !Typ.is_function(ctx, ty);
+/* Fast-path concrete heads so ordinary constructor applications avoid
+   building a Definition scope; delegate named/recursive types to
+   Typ.is_function, which handles cyclic `poly` definitions. */
+let rec takes_no_argument = (ctx, ty) =>
+  if (Typ.is_own_head(ty)) {
+    switch (Typ.view(ctx, ty)) {
+    | Unknown(_)
+    | Arrow(_) => false
+    | Poly(tp, body) => takes_no_argument(Typ.bind_apart(ctx, tp), body)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | List(_)
+    | Prod(_)
+    | Sum(_)
+    | TypAbs(_)
+    | Sig(_)
+    | TypTuple(_)
+    | Variable(_)
+    | Hidden(_) => true
+    };
+  } else {
+    !Typ.is_function(ctx, ty);
+  };
 
 let applied_marks = (~applied, ctx, name, typ, marks) =>
   applied && List.is_empty(marks) && takes_no_argument(ctx, typ)
