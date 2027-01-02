@@ -6335,7 +6335,10 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
       QCheck.(
         pair(
           pair(arb_prepared_typ, arb_prepared_typ),
-          pair(make(Gen.oneof_list(forms)), pair(nat_small, nat_small)),
+          pair(
+            make(~print=QCheck_Util.show_core_typ, Gen.oneof_list(forms)),
+            pair(nat_small, nat_small),
+          ),
         )
       ),
       (((ty, other), (form, (first, second)))) => {
@@ -6449,9 +6452,82 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
       },
     );
 
+  /* A synthetic sum variant (with empty_variant_ann, no source ids) inside a
+     signature's manifest type member closes and compares without raising. */
+  let synthetic_sum_in_sig =
+    test_case(
+      "Precision on a signature with a synthetic sum",
+      `Quick,
+      () => {
+        let sum =
+          Typ.fresh(
+            Sum([
+              ConstructorMap.Variant(
+                "A",
+                ConstructorMap.empty_variant_ann,
+                None,
+              ),
+            ]),
+          );
+        let form =
+          Test_Statics_Prelude.parse_typ("{ type W = Q; let y : W }");
+        let name = TyVar.at("AliasName", Binder(Id.mk()));
+        let ctx =
+          Typ.bind_named(
+            named_ctx,
+            ~name,
+            F.TPat.var("AliasName"),
+            Singleton(sum),
+          );
+        let written = fill(ctx, form, sum);
+        let named = fill(ctx, form, Typ.temp(Var(name)));
+        check(
+          bool,
+          "written and named signatures are equally precise",
+          true,
+          equiv(ctx, written, named),
+        );
+        check(
+          bool,
+          "antisymmetry",
+          true,
+          antisymmetry_agrees_with_equality(ctx, written, named),
+        );
+        check(
+          bool,
+          "meet",
+          true,
+          precision_agrees_with_meet(ctx, written, named),
+        );
+        /* Binding the synthetic constructor records Id.invalid (no editor site). */
+        let scopes =
+          TypeDecl.sig_item_scopes(
+            ctx,
+            [
+              Sig.fresh(SigType(F.TPat.var("W"), Some(sum))),
+              Sig.fresh(SigLet(F.Pat.var("y"))),
+            ],
+          );
+        let after = List.nth_exn(scopes, 1).ctx;
+        switch (Ctx.lookup_ctr(after, "A")) {
+        | Some(entry) =>
+          check(
+            testable(Fmt.using(Id.show, Fmt.string), Id.equal),
+            "no source site",
+            Id.invalid,
+            entry.id,
+          )
+        | None => fail("expected constructor A in scope")
+        };
+      },
+    );
+
   let tests = (
     "Typ.is_more_precise laws",
-    single_type_law @ pair_law @ order_law @ [repeated_label],
+    single_type_law
+    @ pair_law
+    @ order_law
+    @ [repeated_label, synthetic_sum_in_sig],
   );
 };
 
