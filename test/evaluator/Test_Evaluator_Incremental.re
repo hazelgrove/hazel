@@ -2160,7 +2160,7 @@ let test_cast_has_the_entry_of_its_term = () =>
             list(string),
             what ++ ": what it reads",
             reads,
-            List.map(Util.VarMap.to_list(entry.co_ctx), ~f=fst),
+            List.map(Util.VarMap.to_list(entry.co_ctx.uses), ~f=fst),
           );
         }
       };
@@ -4005,7 +4005,7 @@ let test_quoted_variables_are_free = () => {
         );
       List.sort(
         ~compare=String.compare,
-        List.map(Util.VarMap.to_list(co_ctx), ~f=fst),
+        List.map(Util.VarMap.to_list(co_ctx.uses), ~f=fst),
       );
     },
   );
