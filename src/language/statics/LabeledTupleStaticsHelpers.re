@@ -277,6 +277,8 @@ let value_positions = (e: Exp.t): list(Exp.t) =>
   | Filter(_, e)
   | ModuleExp(_, _, e) => [e]
   | Invalid(_)
+  | FilterAction(_)
+  | Wildcard(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
@@ -316,6 +318,8 @@ let literal_entries = (e: Exp.t): option(list(TupleEntry.t(Exp.t))) =>
   switch (e.term) {
   | Tuple(entries) => Some(entries)
   | Invalid(_)
+  | FilterAction(_)
+  | Wildcard(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
@@ -427,6 +431,8 @@ let is_constructed_exp = (ctx: Ctx.t, e: Exp.t): bool => {
     | Ap(_, fn, _)
     | DeferredAp(fn, _) => Exp.ctr_name(fn)
     | Invalid(_)
+    | FilterAction(_)
+    | Wildcard(_)
     | EmptyHole
     | MultiHole(_)
     | DynamicErrorHole(_)

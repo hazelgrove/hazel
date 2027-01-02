@@ -2316,7 +2316,7 @@ let tests = (
         wrapped("a projector", Projector(fold, one()));
         wrapped("a dynamic error", DynamicErrorHole(one(), DivideByZero));
         wrapped("a closure", Closure(Environment.empty, one()));
-        wrapped("a residue", Filter(Residue(0, (Step, One)), one()));
+        wrapped("a residue", Filter(Residue(Step, 0), one()));
         printing_loses("a projector on a pattern", eq =>
           eq.pat(
             Language.Pat.fresh(Projector(fold, Pat.var("x"))),
@@ -2394,6 +2394,7 @@ let tests = (
                 Filter({
                   pat: one(),
                   act: (Step, One),
+                  ids: Language.IdTagged.IdTag.fresh(),
                 }),
                 one(),
               ),

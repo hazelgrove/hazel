@@ -1719,7 +1719,11 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         ret(Atom(Float(float_of_string(t))));
       | (F(Tok(t)), []) when Token.is_livelit(t) =>
         ret(LivelitName(Token.parse_livelit(t)))
-      | (F(Tok(t)), []) when Token.is_var(t) => ret(Var(t))
+      | (F(Tok(t)), []) when Token.is_var(t) =>
+        switch (Wildcard.of_token(t)) {
+        | Some(w) => ret(Wildcard(w))
+        | None => ret(Var(t))
+        }
       | (F(Tok(t)), []) when Token.is_ctr(t) => ret(Constructor(t, None))
       | (F(Compound(ModBody)), [Mod(body)]) =>
         /* ModBody absorption: inner Mod's semicolon IDs become part of Module.
@@ -1847,38 +1851,8 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
           ModuleExp(mp, def, r)
         | (F(Compound(Theorem)), [Hyp(name), Exp(thm)]) =>
           Theorem(name, thm, r)
-        | (F(Compound(FilterHide)), [Exp(filter)]) =>
-          Filter(
-            Filter({
-              act: (Eval, One),
-              pat: filter,
-            }),
-            r,
-          )
-        | (F(Compound(FilterEval)), [Exp(filter)]) =>
-          Filter(
-            Filter({
-              act: (Eval, All),
-              pat: filter,
-            }),
-            r,
-          )
-        | (F(Compound(FilterPause)), [Exp(filter)]) =>
-          Filter(
-            Filter({
-              act: (Step, One),
-              pat: filter,
-            }),
-            r,
-          )
-        | (F(Compound(FilterDebug)), [Exp(filter)]) =>
-          Filter(
-            Filter({
-              act: (Step, All),
-              pat: filter,
-            }),
-            r,
-          )
+        | (F(Compound(Filter)), [Exp(filter)]) =>
+          Filter(Unresolved(Grammar.filter_condition(filter)), r)
         | (F(Compound(Use)), [Typ(ty)]) => Use(ty, r)
         | (F(Compound(TypeAlias)), [TPat(tpat), Typ(def)]) =>
           TyAlias(tpat, def, r)

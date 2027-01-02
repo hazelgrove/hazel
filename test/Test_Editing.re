@@ -3874,7 +3874,7 @@ let unfinished_forms = [
   ("test 1", " end"),
   ("hint 1 test 2", " end"),
   ("use Int", " in 1"),
-  ("hide 1", " in 2"),
+  ("debug hide(1)", " in 2"),
   ("(1", ")"),
   ("[1", "]"),
   ("{let a = 1", "}"),

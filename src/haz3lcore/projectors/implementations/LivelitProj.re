@@ -29,6 +29,8 @@ module Shape = {
     | Parens(_)
     | Projector(_)
     | Invalid(_)
+    | FilterAction(_)
+    | Wildcard(_)
     | EmptyHole
     | MultiHole(_)
     | DynamicErrorHole(_)

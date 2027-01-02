@@ -191,11 +191,11 @@ let unary_frame_tests = [
     "Filter keeps its filter",
     `Quick,
     () => {
-      let flt: TermBase.StepperFilterKind.t = Residue(0, (Step, One));
+      let flt: TermBase.StepperFilterKind.t = Residue(Step, 0);
       check_compose(
         "Filter",
         in_frame(m => Filter(flt, m)),
-        Exp.filter(flt, hole_fill()),
+        Language.Exp.fresh(Filter(flt, hole_fill())),
       );
     },
   ),

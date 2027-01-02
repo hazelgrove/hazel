@@ -3070,8 +3070,8 @@ let finished_by = [
   ("()", [Wrap(1, 2, "(")]),
   ("f(f())", [Wrap(5, 6, "(")]),
   ("let x = 1 i)n x", [Key(12, Left)]),
-  ("use 1 in 2", [Type(0, "pa")]),
-  ("use 1 in 2", [Over(Pasted, 0, 0, "pa")]),
+  ("bug stop(1) in 2", [Type(0, "de")]),
+  ("bug stop(1) in 2", [Over(Pasted, 0, 0, "de")]),
   ("fun t -> 1", [Type(0, "typ")]),
   ("fun t -> 1", [Over(Pasted, 0, 0, "typ")]),
   ("{x let y=1}", [Key(2, Left)]),
@@ -3283,7 +3283,7 @@ let edits_out_of_order = [
   /* The selection ends between the two brackets of an empty pair. */
   ("?? @< }{ >", Wrap(0, 7, "{")),
   ("1...a", Wrap(2, 5, "(")),
-  ("pause 1...a in [] ++ ?", Wrap(8, 20, "{")),
+  ("debug 1...a in [] ++ ?", Wrap(8, 20, "{")),
   /* All delimiters are there, once read from left to right: no form is kept
      that was there before. */
   ("(a, c)", Wrap(0, 2, "(")),
@@ -6232,7 +6232,7 @@ let tests = [
       ),
       no_fault_case(
         ~speed=`Quick,
-        "test (_of_alfa_tpat undefined end,eval {} in {}) end",
+        "test (_of_alfa_tpat undefined end,debug eval({}) in {}) end",
         Folded(9, 25, Unfold),
       ),
       no_fault_case(

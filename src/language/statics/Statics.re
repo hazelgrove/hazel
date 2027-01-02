@@ -132,6 +132,8 @@ let custom_statics_of_head =
     Ctx.lookup_var(Builtins.ctx_init(None), name)
     |> Option.bind(_, ~f=(e: Ctx.var_entry) => e.custom_statics)
   | Invalid(_)
+  | FilterAction(_)
+  | Wildcard(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
@@ -478,6 +480,8 @@ let parts_type_ignores = (ctx: Ctx.t, e: Exp.t): list(Exp.t) => {
      does it for those builtins, which read a type only once they have all. */
   | DeferredAp(_, args) => List.map(args, ~f=TupleEntry.value)
   | Invalid(_)
+  | FilterAction(_)
+  | Wildcard(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
@@ -1647,7 +1651,7 @@ and uexp_to_info_map_core =
       };
     /* The type the Asc rule gives a definition, before checking its body. */
     let ascription = (~ctx, def) =>
-      switch (Exp.strip_wrappers(def).term) {
+      switch (Exp.strip_value_layers(~casts=false, def).term) {
       | Asc(_, ty) =>
         let (_, ty, _) =
           utyp_to_ty_and_info_map(
@@ -1678,7 +1682,7 @@ and uexp_to_info_map_core =
             List.length(ps) == List.length(tys)
             && List.length(ps) == List.length(es) =>
         let defs =
-          switch (Option.map(def, ~f=Exp.strip_wrappers)) {
+          switch (Option.map(def, ~f=Exp.strip_value_layers(~casts=false))) {
           | Some({ term: Tuple(ds), _ })
               when List.length(ds) == List.length(ps) =>
             TupleEntry.arrange(
@@ -2846,16 +2850,6 @@ and uexp_to_info_map_core =
           m,
         )
       };
-    | Var(("$e" | "$v") as name) when is_in_filter =>
-      /* Inside a filter, the meta-variables `$e` and `$v` stand for any
-         expression/value, so we synthesize to `?` without consulting the ctx. */
-      add(
-        ~elab_term=Var(name) |> rewrap,
-        ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-        ~marks=[],
-        ~co_ctx=CoCtx.empty,
-        m,
-      )
     | Var(name) =>
       let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
 
@@ -2879,6 +2873,22 @@ and uexp_to_info_map_core =
         ~co_ctx,
         m,
       );
+    | Wildcard(sel) =>
+      add(
+        ~elab_term=Wildcard(sel) |> rewrap,
+        ~elab_syn_ty=SynTy.unknown_internal(),
+        ~marks=is_in_filter ? [] : [WildcardOutsidePattern],
+        ~co_ctx=CoCtx.empty,
+        m,
+      )
+    | FilterAction(act) =>
+      add(
+        ~elab_term=FilterAction(act) |> rewrap,
+        ~elab_syn_ty=SynTy.unknown_internal(),
+        ~marks=is_in_filter ? [] : [InvalidFilter],
+        ~co_ctx=CoCtx.empty,
+        m,
+      )
     | DynamicErrorHole(e, err) =>
       let (e, e_elab, m) = go(~ana, e, m);
       add(
@@ -3826,43 +3836,71 @@ and uexp_to_info_map_core =
           SubexpProbeTargets.union_all([e.probe_targets, hint.probe_targets]),
         m,
       );
-    | Filter(Filter({ pat: cond, act }), body) =>
-      let (cond, cond_elab, m) = go(~ana=syn, cond, m, ~is_in_filter=true);
-      let (body, body_elab, m) = go(~result, ~guide, ~ana, body, m);
-      add(
-        ~elab_term=
-          Filter(
+    | Filter(kind, body) =>
+      let (kind, refs, probes, m): (TermBase.stepper_filter_kind_t, _, _, _) =
+        switch (kind) {
+        | Residue(_) => (kind, CoCtx.empty, SubexpProbeTargets.empty, m)
+        | Filter(f) =>
+          let (info, pat, m) = go(~ana=syn, f.pat, m, ~is_in_filter=true);
+          (
             Filter({
-              act,
-              pat: cond_elab,
+              ...f,
+              pat,
             }),
-            body_elab,
-          )
-          |> rewrap,
-        ~elab_syn_ty=body.elab_syn_ty,
-        ~syn_ty=body.syn_ty,
-        ~disputed=_ => body.disputed,
-        ~known=body.known,
-        ~marks=[],
-        ~co_ctx=CoCtx.union([cond.co_ctx, body.co_ctx]),
-        ~probe_targets=
-          SubexpProbeTargets.union_all([
-            cond.probe_targets,
-            body.probe_targets,
-          ]),
-        m,
-      );
-    | Filter(Residue(i, act), body) =>
-      let (body, body_elab, m) = go(~result, ~guide, ~ana, body, m);
+            info.co_ctx,
+            info.probe_targets,
+            m,
+          );
+        | Unresolved(cond) =>
+          let (info, elab, m) = go(~ana=syn, cond, m, ~is_in_filter=true);
+          let (kind, m): (TermBase.stepper_filter_kind_t, _) =
+            switch (
+              Exp.filter_of_condition(elab),
+              Exp.strip_wrappers(cond).term,
+            ) {
+            | (Some(f), _) => (Filter(f), m)
+            | (None, EmptyHole) => (Unresolved(elab), m)
+            /* Every other condition needs an action unless statics has
+               already marked it or one of its parts, including bad tokens
+               and multi-holes. */
+            | _ =>
+              let marked = ref(false);
+              Exp.each_tag(
+                ({ ids, _ }) =>
+                  if (List.exists(ids, ~f=id =>
+                        Option.exists(Map.lookup(id, m), ~f=Info.is_error)
+                      )) {
+                    marked := true;
+                  },
+                cond,
+              );
+              let m =
+                marked^
+                  ? m
+                  : add_info(
+                      Exp.info_ids(cond),
+                      Info.InfoExp({
+                        ...info,
+                        marks: [InvalidFilter],
+                      }),
+                      m,
+                    );
+              (Unresolved(elab), m);
+            };
+          (kind, info.co_ctx, info.probe_targets, m);
+        };
+      let (body, body_elab, m) =
+        go(~result, ~guide, ~ana, ~ana_written, ~ap_head, body, m);
       add(
-        ~elab_term=Filter(Residue(i, act), body_elab) |> rewrap,
+        ~elab_term=Filter(kind, body_elab) |> rewrap,
         ~elab_syn_ty=body.elab_syn_ty,
         ~syn_ty=body.syn_ty,
         ~disputed=_ => body.disputed,
         ~known=body.known,
         ~marks=[],
-        ~co_ctx=CoCtx.union([body.co_ctx]),
-        ~probe_targets=body.probe_targets,
+        ~co_ctx=CoCtx.union([refs, body.co_ctx]),
+        ~probe_targets=
+          SubexpProbeTargets.union_all([probes, body.probe_targets]),
         m,
       );
     | Seq(e1, e2) =>
@@ -7080,6 +7118,10 @@ and upat_to_info_map =
             Option.to_list(mark),
           );
         };
+      /* A use of either spelling reads as a wildcard, never this binder. */
+      let marks =
+        Option.is_some(Wildcard.of_token(name))
+          ? [Mark.WildcardOutsidePattern, ...marks] : marks;
       let (ctx_bound, bound) =
         Typ.bind_local(
           ctx,

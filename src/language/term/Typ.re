@@ -2004,6 +2004,7 @@ let rec may_be_recursive = (def: TermBase.Exp.t): bool =>
   | Fun(_)
   | TypFun(_)
   | BuiltinFun(_) => true
+  | Filter(_, def)
   | Parens(def)
   | Projector(_, def)
   | Asc(def, _) => may_be_recursive(def)
@@ -2038,7 +2039,6 @@ let rec may_be_recursive = (def: TermBase.Exp.t): bool =>
   | Seq(_)
   | Test(_)
   | HintedTest(_)
-  | Filter(_)
   | Cons(_)
   | ListConcat(_)
   | Closure(_)
@@ -2047,6 +2047,8 @@ let rec may_be_recursive = (def: TermBase.Exp.t): bool =>
   | Match(_)
   | LivelitName(_)
   | Constructor(_)
+  | FilterAction(_)
+  | Wildcard(_)
   | Module(_)
   | ModuleExp(_) => false
   };

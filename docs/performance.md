@@ -322,10 +322,11 @@ grow like `n`: the families hold finished programs only.
 **The growth rate** is the `k` for which `a + b * n^k` passes through the last
 three sizes. Including the fixed cost `a` lets small programs show their growth.
 The fit compares successive increases. A final increase of at most 1% counts
-as flat. If only the preceding increase is flat, dividing by it magnifies small
-changes in map lookup depth. With five sizes available, the check then fits
-every other size (two quadruplings), keeping the exponent of the last
-doubling alone as a lower bound. Where the counts also fall from one size to
+as flat. Otherwise a small preceding increase can magnify noise from map
+lookups. With five sizes available, the check fits every other size when the
+preceding increase is at most 1%, or up to 2% if the three increases leading
+up to the final doubling did not grow successively. The exponent of the last
+doubling alone is a lower bound. Where the counts also fall from one size to
 the next by as much as they rose before, only the last doubling counts.
 A stage fails when `k` exceeds its expected exponent by more than
 `tolerance`. The default exponent is 1 for linear growth. The fixed-width probe redraw expects constant work. Even edits still

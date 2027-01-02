@@ -53,8 +53,8 @@ let expected = (~wrapped, sexp) => {
       }
     | List([Atom("MultiHole"), List(pieces)]) =>
       List.iter(pieces, ~f=wrapper)
-    /* A tag that annotates no term. Only a labeled entry has one, its `=`: any
-       other that a form gets is wanted here, and so has to be visited. */
+    /* A tag that annotates no term. These include a labeled entry’s
+       `=` and the action of a resolved filter. */
     | List([Atom("tag"), _]) as tag => add(Equals(tag))
     /* A sum's constructor name is presented as a type variable so its tile
        can be renamed along with the types. */
@@ -375,7 +375,13 @@ module Coverage = {
     | Exp(LivelitAp) => ["Exp.Ap"]
     /* The same dot, classified by its receiver and its member. */
     | Exp(TupleProjection | ModuleProjection | ModuleMember) => ["Exp.Dot"]
-    | Exp(Filter) => ["Exp.Filter", "Filter.Filter", "Filter.Residue"]
+    | Exp(Filter) => [
+        "Exp.Filter",
+        "Exp.FilterAction",
+        "Filter.Filter",
+        "Filter.Unresolved",
+        "Filter.Residue",
+      ]
     | Exp(c) => ["Exp." ++ name(Exp.sexp_of_cls(c))]
     | Pat(ApCons) => ["Pat.Ap"]
     | Pat(ApFunc) => ["Pat.Ap", "Pat.TypeParams"]
@@ -476,6 +482,7 @@ module Coverage = {
       | Filter(kind, _) =>
         switch (kind) {
         | Filter(_) => seen("Filter.Filter")
+        | Unresolved(_) => seen("Filter.Unresolved")
         | Residue(_) => seen("Filter.Residue")
         }
       /* Every form is noted below. A kind of filter that is held elsewhere and

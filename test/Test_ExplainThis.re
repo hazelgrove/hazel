@@ -1975,6 +1975,86 @@ let float_spelling = () =>
     },
   );
 
+let filter_docs_case =
+  Alcotest.test_case(
+    "filter docs select matching action and handle unresolved filters",
+    `Quick,
+    () => {
+      let top_doc = (~call=false, src: string): ET.doc => {
+        let exp =
+          switch (Haz3lcore.Parser.to_term(src, ~root=Exp)) {
+          | Some(e) => e
+          | None => Alcotest.fail("Failed to parse: " ++ src)
+          };
+        let info_map = statics(exp);
+        let target =
+          if (call) {
+            switch (exp.term) {
+            | Filter(Unresolved(cond), _) => cond
+            /* The call in the fixture must be the source condition. */
+            | _ => Alcotest.fail("Expected a debug condition")
+            };
+          } else {
+            exp;
+          };
+        let info = Id.Map.find_exn(info_map, Exp.rep_id(target));
+        switch (doc_of(~docs, info)) {
+        | Some(d) =>
+          Alcotest.(check(list(string)))(
+            src ++ ": no stray colorings",
+            [],
+            stray_colorings(info_map, d),
+          );
+          d;
+        | None => Alcotest.fail("Expected Doc for: " ++ src)
+        };
+      };
+      let call = top_doc(~call=true, "debug ^^fold(hide)($e) in 1");
+      Alcotest.(check(string))(
+        "folded action call",
+        Web.ExplainThisForm.show_form_id(FilterAction),
+        Web.ExplainThisForm.show_form_id(call.group.id),
+      );
+      List.iter(
+        ~f=
+          ((src, expected_id)) => {
+            let d = top_doc(src);
+            Alcotest.(check(string))(
+              src ++ ": group id",
+              Web.ExplainThisForm.show_form_id(expected_id),
+              Web.ExplainThisForm.show_form_id(d.group.id),
+            );
+            Alcotest.(check(string))(
+              src ++ ": selected form id",
+              Web.ExplainThisForm.show_form_id(expected_id),
+              Web.ExplainThisForm.show_form_id(d.form.id),
+            );
+          },
+        [
+          ("debug eval($e) in 1", Web.ExplainThisForm.FilterExp((Eval, All))),
+          (
+            "debug hide($e) in 1",
+            Web.ExplainThisForm.FilterExp((Eval, One)),
+          ),
+          (
+            "debug step($e) in 1",
+            Web.ExplainThisForm.FilterExp((Step, All)),
+          ),
+          (
+            "debug stop($e) in 1",
+            Web.ExplainThisForm.FilterExp((Step, One)),
+          ),
+          (
+            "debug ^^fold(hide($e)) in 1",
+            Web.ExplainThisForm.FilterExp((Eval, One)),
+          ),
+          ("debug foo(1) in 2", Web.ExplainThisForm.FilterUnresolved),
+          ("debug ? in 2", Web.ExplainThisForm.FilterUnresolved),
+        ],
+      );
+    },
+  );
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
@@ -2053,6 +2133,7 @@ let tests = (
     Alcotest.test_case("explanations spell floats in full", `Quick, () =>
       float_spelling()
     ),
+    filter_docs_case,
     coverage_case,
     pairing_case,
     parameterized_types_vdom_case,

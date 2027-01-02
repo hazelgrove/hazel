@@ -86,10 +86,6 @@ let readable = d => {
 let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
         (request, expr) => {
   switch (request, DHExp.term_of(expr)) {
-  /* $e and $v could have any type, but are indet */
-  | (_, Constructor(c, _)) when String.is_prefix(c, ~prefix="$") =>
-    IndetMatch
-
   | (Label, LabelLit(l)) => Matches(l)
   | (LabeledTupleProjection(l), Tuple(ds)) =>
     switch (TupleEntry.find(l, ds)) {
@@ -242,6 +238,8 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
       _,
       Invalid(_) | Undefined | EmptyHole | MultiHole(_) | DynamicErrorHole(_) |
       Var(_) |
+      FilterAction(_) |
+      Wildcard(_) |
       Let(_) |
       Theorem(_) |
       Forall(_) |

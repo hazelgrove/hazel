@@ -520,6 +520,8 @@ let hidden_type = (error: Mark.hidden_error) =>
     )
   };
 
+let wildcard_binder = "$e and $v are wildcards. Choose a different variable name.";
+
 let core_mark_string =
     (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   switch (m) {
@@ -541,6 +543,7 @@ let core_mark_string =
     )
   | DuplicateLabel(_, _) => "Duplicate label"
   | DuplicateVar(_, _) => "Duplicate variable"
+  | WildcardOutsidePattern => wildcard_binder
   | ExpectedSignatureName => "Expected a variable name in a signature"
   | ExpectedTheoremName => "Not a valid theorem name"
   | UnexpectedLabelSort(_) => "Unexpected label sort"
@@ -621,6 +624,7 @@ let core_mark_string =
   | IsDeferral(_)
   | Redundant
   | ExpectedConstructor
+  | InvalidFilter
   | ExpectedStringLiteral => "(static error)"
   };
 };
@@ -692,6 +696,8 @@ let exp_mark_to_string =
   | TupleExtensionRequiresTuples => "Expected tuples for both arguments"
   | BadOperator(_) => "Invalid operator"
   | BadLivelitModel(_) => "Bad internal livelit model"
+  | WildcardOutsidePattern => "Use $e and $v only in a debug filter pattern or a proof selector"
+  | InvalidFilter => "Expected a filter action (eval, hide, step, or stop)"
   | LabelNotFound(name, labels) =>
     string_of_parts(ctx, label_not_found_parts(name, labels))
   | HiddenType(error) => hidden_type(error)
@@ -889,6 +895,8 @@ let typ_mark_string =
   | ExpectedConstructor
   | ExpectedSignatureName
   | ExpectedTheoremName
+  | WildcardOutsidePattern
+  | InvalidFilter
   | ExpectedStringLiteral
   | IsMulti
   | ModuleMissingMembers(_)
@@ -968,6 +976,8 @@ let sig_mark_string: Mark.t => string =
   | ExpectedConstructor
   | ExpectedSignatureName
   | ExpectedTheoremName
+  | WildcardOutsidePattern
+  | InvalidFilter
   | DuplicateLabel(_)
   | DuplicateVar(_) => "(static error)";
 
@@ -1033,6 +1043,8 @@ let tpat_mark_string: Mark.t => string =
   | ExpectedConstructor
   | ExpectedSignatureName
   | ExpectedTheoremName
+  | WildcardOutsidePattern
+  | InvalidFilter
   | ExpectedStringLiteral
   | IsMulti
   | DuplicateLabel(_) => "(static error)";

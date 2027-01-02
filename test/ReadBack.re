@@ -715,6 +715,15 @@ let as_read =
           term: (UnOp(Int(Minus), Exp.fresh(Atom(a))): Exp.term),
         };
         switch (e.term) {
+        | Filter(Filter({ act, pat, ids }), body) =>
+          let condition =
+            IdTagged.FreshGrammar.Exp.(
+              ap(Forward, filter_action(~ann=ids, act), pat)
+            );
+          continue({
+            ...e,
+            term: Filter(Unresolved(condition), body),
+          });
         | UnOp(Float(Minus), x) =>
           continue({
             ...e,
@@ -974,7 +983,7 @@ let reads_back =
 /* The program without what the switches of a display are for:
    - casts: every ascription, and the argument type that a function records,
    - fixpoints: one around a definition that binds the same names,
-   - filters: `pause`, `hide` and so on,
+   - filters: `debug action(pattern) in body`,
    - quantifiers: what implicit quantification adds.
    Hidden in any display is a constructor's cast to its own type. This is
    written apart from ExpToSegment.displayed, which it judges. */
@@ -1023,7 +1032,7 @@ let without_hidden =
         ...e,
         term: Fun(p, body, None, name),
       }
-    | Filter(Filter(_), x) when !display.show_filters => x
+    | Filter(Unresolved(_) | Filter(_), x) when !display.show_filters => x
     /* -. x can be shown as -0.0 -. x, the same number. */
     | BinOp(
         Float(Minus),

@@ -243,6 +243,8 @@ let mark_dynamic_errors = (term, info_map) => {
     | ListLit((vs, _)) => List.fold(vs, ~init=m, ~f=visit)
     /* No match is attempted inside a function, suspended term, or leaf value. */
     | Invalid(_)
+    | FilterAction(_)
+    | Wildcard(_)
     | EmptyHole
     | MultiHole(_)
     | DynamicErrorHole(_)

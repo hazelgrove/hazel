@@ -126,6 +126,8 @@ and exp_term('a) =
   | Dot(exp_t('a), label_t('a))
   | LivelitName(string)
   | Var(Var.t)
+  | FilterAction(FilterAction.t)
+  | Wildcard(Wildcard.t)
   | Let(pat_t('a), exp_t('a), exp_t('a))
   | Theorem(hyp_t('a), exp_t('a), exp_t('a))
   | Forall(pat_t('a), exp_t('a))
@@ -317,8 +319,10 @@ and hyp_term('a) =
   | Var(Var.t)
 and hyp_t('a) = Annotated.t(hyp_term('a), 'a)
 and stepper_filter_kind_t('a) =
+  | Unresolved(exp_t('a))
   | Filter(filter('a))
-  | Residue(int, FilterAction.t)
+  /* The number of intervening resolved filters, zero for the nearest. */
+  | Residue(FilterAction.action, int)
 and type_hole('a) =
   | Invalid(string)
   | EmptyHole
@@ -334,6 +338,41 @@ and type_provenance('a) =
 and filter('a) = {
   pat: exp_t('a),
   act: FilterAction.t,
+  ids: 'a,
+};
+
+/* Only a direct action call is special after debug. A projector can
+   cover the call or its head. Keep each source node and annotation. */
+let filter_condition = (cond: exp_t('a)): exp_t('a) => {
+  let rec under_projectors = (e: exp_t('a), f) =>
+    switch (e.term) {
+    | Projector(data, inner) => {
+        ...e,
+        term: Projector(data, under_projectors(inner, f)),
+      }
+    | _ => f(e)
+    };
+  let promote = (head: exp_t('a)) =>
+    switch (head.term) {
+    | Var(name) =>
+      switch (FilterAction.t_of_string(name)) {
+      | Some(act) => {
+          ...head,
+          term: FilterAction(act),
+        }
+      | None => head
+      }
+    | _ => head
+    };
+  under_projectors(cond, call =>
+    switch (call.term) {
+    | Ap(Forward, head, pat) => {
+        ...call,
+        term: Ap(Forward, under_projectors(head, promote), pat),
+      }
+    | _ => call
+    }
+  );
 };
 
 let rec map_known: 'a 'b. (typ_t('a) => typ_t('b), known('a)) => known('b) =
@@ -394,6 +433,8 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
     | Dot(e, l) =>
       Dot(map_exp_annotation(f, e), map_label_annotation(f, l))
     | Var(v) => Var(v)
+    | FilterAction(act) => FilterAction(act)
+    | Wildcard(sel) => Wildcard(sel)
     | Let(p, e1, e2) =>
       Let(
         map_pat_annotation(f, p),
@@ -785,12 +826,14 @@ and map_stepper_filter_kind_annotation
        =
     (f, e) => {
   switch (e) {
+  | Unresolved(exp) => Unresolved(map_exp_annotation(f, exp))
   | Filter(filter) =>
     Filter({
       pat: map_exp_annotation(f, filter.pat),
       act: filter.act,
+      ids: f(filter.ids),
     })
-  | Residue(i, act) => Residue(i, act)
+  | Residue(act, i) => Residue(act, i)
   };
 }
 
@@ -980,6 +1023,14 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: Var(v),
       annotation: default_annotation(ann),
     };
+    let filter_action = (~ann=?, act): exp_t(DefaultAnnotation.t) => {
+      term: FilterAction(act),
+      annotation: default_annotation(ann),
+    };
+    let wildcard = (~ann=?, sel): exp_t(DefaultAnnotation.t) => {
+      term: Wildcard(sel),
+      annotation: default_annotation(ann),
+    };
     let livelit_name = (~ann=?, s): exp_t(DefaultAnnotation.t) => {
       term: LivelitName(s),
       annotation: default_annotation(ann),
@@ -1041,8 +1092,24 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: HintedTest(e, h),
       annotation: default_annotation(ann),
     };
-    let filter = (~ann=?, k, e): exp_t(DefaultAnnotation.t) => {
-      term: Filter(k, e),
+    let filter_unresolved = (~ann=?, p, e): exp_t(DefaultAnnotation.t) => {
+      term: Filter(Unresolved(p), e),
+      annotation: default_annotation(ann),
+    };
+    let filter = (~ann=?, ~act, ~pat, e): exp_t(DefaultAnnotation.t) => {
+      term:
+        Filter(
+          Filter({
+            act,
+            pat,
+            ids: default_annotation(None),
+          }),
+          e,
+        ),
+      annotation: default_annotation(ann),
+    };
+    let residue = (~ann=?, ~index, ~act, e): exp_t(DefaultAnnotation.t) => {
+      term: Filter(Residue(act, index), e),
       annotation: default_annotation(ann),
     };
     let closure = (~ann=?, env, e): exp_t(DefaultAnnotation.t) => {
@@ -1486,18 +1553,6 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     let var = (~ann=?, v): hyp_t(DefaultAnnotation.t) => {
       term: Var(v),
       annotation: default_annotation(ann),
-    };
-  };
-
-  module StepperFilter = {
-    let filter = (f): stepper_filter_kind_t(DefaultAnnotation.t) => {
-      Filter({
-        pat: map_exp_annotation(x => x, f.pat),
-        act: f.act,
-      });
-    };
-    let residue = (i, act): stepper_filter_kind_t(DefaultAnnotation.t) => {
-      Residue(i, act);
     };
   };
 

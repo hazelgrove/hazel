@@ -262,6 +262,8 @@ let rec normalize_row = (~ctx: Ctx.t, e: Exp.t): Exp.t =>
   | BuiltinFun(_)
   | Match(_)
   | TupleExtension(_)
+  | FilterAction(_)
+  | Wildcard(_)
   | Module(_)
   | ModuleExp(_) => e
   };

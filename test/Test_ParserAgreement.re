@@ -371,7 +371,7 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
     let* t = typ;
     chain(
       ~operands=
-        "x | y | A | 1 | 007 | - 1 | - 1.5 | ( - 1 ) ( x ) | ? | _ | ^o^ | ^o^ | A ( x ) | ^o^ ( x ) | x ( ) | [ x ] | ( x ) | `a-b` | ( a = x ) | ( _ = x , ? = y ) | A ( ? = x ) | x : "
+        "x | y | $e . C | $v . C | A | 1 | 007 | - 1 | - 1.5 | ( - 1 ) ( x ) | ? | _ | ^o^ | ^o^ | A ( x ) | ^o^ ( x ) | x ( ) | [ x ] | ( x ) | `a-b` | ( a = x ) | ( _ = x , ? = y ) | A ( ? = x ) | x : "
         ++ t,
       ~operators=":: | :: | ⧖ | = | = | ,",
     );
@@ -381,7 +381,7 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
     /* Include a nonbreaking space inside a would-be dollar name. */
     chain(
       ~operands=
-        "x | y | $x | $A | $x y | A | 1 | 007 | 1.50 | ? | _ | ^o^ | ^o^ | - x | ! x | f ( x ) | ^o^ ( x ) | x @< A > | let x = 1 in x | type t = A in x | module M = 1 in x | theorem x = 1 in x | use A in x | eval x in x | fun x -> x | if x then y else x | ( x ) | [ x ] | `a-b` | ( a = x ) | ( _ = x , ? = y ) | f ( ? = x ) | f ( a = _ ) | t . a | x : A | x : "
+        "x | y | $e | $v | $x | $A | $x y | A | 1 | 007 | 1.50 | ? | _ | ^o^ | ^o^ | - x | ! x | f ( x ) | ^o^ ( x ) | x @< A > | let x = 1 in x | type t = A in x | module M = 1 in x | theorem x = 1 in x | use A in x | debug eval(x) in x | fun x -> x | if x then y else x | ( x ) | [ x ] | `a-b` | ( a = x ) | ( _ = x , ? = y ) | f ( ? = x ) | f ( a = _ ) | t . a | x : A | x : "
         ++ t,
       ~operators="+ | - | :: | @ | ... | . | ; | && | == | ⧖ | , | , | = | =",
     );
@@ -721,9 +721,9 @@ let found = [
       "(theorem x = 1 in x, 2)",
       "[let x = 1 in x, 2]",
       "(let x=a in a, b)",
-      "(hide x in a, b)",
-      "(eval x in a, b)",
-      "(debug x in a, b)",
+      "(debug hide(x) in a, b)",
+      "(debug eval(x) in a, b)",
+      "(debug stop(x) in a, b)",
       "f(use Int in x, 2)",
       "(a=type t = Int in x, 2)",
       "[fun y -> let x = 1 in x, 2]",
@@ -849,6 +849,8 @@ let found = [
 
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
+  ("wildcard spellings as projection labels", ["($e=1).$e", "($v=1).$v"]),
+  ("wildcards in pattern receivers", ["fun $e.C -> 1", "fun $v.C -> 1"]),
   (
     "a type definition owns its commas up to the next member",
     [
@@ -892,7 +894,7 @@ let agree = [
     [
       "let x=1 in^^probe((x))",
       "type t = Int in^^fold(1)",
-      "eval^^probe(x) in x",
+      "debug^^probe(step(x)) in x",
       "if true then^^probe_table((1))else^^statics((2))",
     ],
   ),

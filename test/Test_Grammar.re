@@ -68,8 +68,8 @@ let exp_constructors = {
       ++ "Cons ListConcat If InvalidExp TypAp DynamicErrorHole TyAlias Use "
       ++ "IndicationExp TupleExtension Module ModuleExp ModItemLet "
       ++ "ModItemType ModItemExp ModItemModule "
-      ++ "Filter(Pause) Filter(Debug) "
-      ++ "Filter(Hide) Filter(Eval) IntOp IntOp(Plus) IntOp(Minus) "
+      ++ "FilterAction FilterAction(stop) FilterAction(step) FilterAction(hide) FilterAction(eval) "
+      ++ "Wildcard Wildcard(AnyExp) Wildcard(AnyValue) IntOp IntOp(Plus) IntOp(Minus) "
       ++ "IntOp(Times) IntOp(Power) IntOp(Divide) IntOp(LessThan) "
       ++ "IntOp(LessThanOrEqual) IntOp(GreaterThan) "
       ++ "IntOp(GreaterThanOrEqual) FloatOp FloatOp(Plus) FloatOp(Minus) "
@@ -168,12 +168,17 @@ let check_generator_coverage = (~reached, ~unreached, draw) => {
       ])
     | List([Atom("Fun" as c), _, _, List([_, ..._])]) =>
       Hash_set.add(filled_in, c)
+    | List([Atom("FilterAction"), act]) => {
+        Hash_set.add(applied, "FilterAction");
+        let name = FilterAction.string_of_t(FilterAction.t_of_sexp(act));
+        Hash_set.add(applied, "FilterAction(" ++ name ++ ")");
+      }
     /* The constructors around operators, filter actions and provenances. One
        around a new type of that kind belongs here too. */
     | List([
         Atom(
           (
-            "UnknownType" | "Filter" | "IntOp" | "FloatOp" | "StringOp" |
+            "UnknownType" | "Wildcard" | "IntOp" | "FloatOp" | "StringOp" |
             "BoolOp" |
             "PolyOp" |
             "Int" |
@@ -356,8 +361,8 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | Seq => seq(empty_hole(), empty_hole())
       | Test => test(empty_hole())
       | HintedTest => hinted_test(empty_hole(), empty_hole())
-      | Filter =>
-        filter(StepperFilter.residue(0, (Step, One)), empty_hole())
+      | Wildcard => wildcard(AnyExp)
+      | Filter => residue(~index=0, ~act=Step, empty_hole())
       | Closure => closure(Environment.empty, empty_hole())
       | Parens => parens(empty_hole())
       | Cons => cons(~ty=Typ.unknown(SynSwitch), empty_hole(), empty_hole())

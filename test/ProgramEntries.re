@@ -90,10 +90,6 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
       };
       let missing =
         reads
-        /* These two stand for any term in the pattern of a filter. */
-        |> List.filter(~f=x =>
-             !List.mem(["$e", "$v"], x, ~equal=String.equal)
-           )
         |> List.filter(~f=x => !CoCtx.contains(co_ctx, x))
         |> List.dedup_and_sort(~compare=String.compare);
       if (!List.is_empty(missing)) {

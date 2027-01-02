@@ -146,6 +146,14 @@ let kinds_of_tag = List.map(~f=text_without_tag_ids);
 let tests = (
   "ContextInspector",
   [
+    test_case("ordinary dollar names remain visible", `Quick, () =>
+      check(
+        string,
+        "a user binding",
+        "$cost : Int",
+        render(VarEntry(value_entry("let $cost = 1 in $cost", "$cost"))),
+      )
+    ),
     test_case(
       "a multi-binder recursive alias shows its head and its self-reference",
       `Quick,

@@ -80,6 +80,8 @@ type t =
   | SigDuplicateMember(Sig.member)
   | BadOperator(string)
   | BadLivelitModel(Typ.t)
+  | WildcardOutsidePattern
+  | InvalidFilter
   | IsLivelitName({
       name: string,
       exp_t: Typ.t,

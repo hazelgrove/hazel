@@ -1,13 +1,6 @@
 open Sexplib.Std;
 
 [@deriving (show({ with_path: false }), sexp, qcheck, eq)]
-type filter_action =
-  | Pause
-  | Debug
-  | Hide
-  | Eval;
-
-[@deriving (show({ with_path: false }), sexp, qcheck, eq)]
 type op_bin_float =
   | Plus
   | Minus
@@ -428,6 +421,26 @@ let gen_ppx_binders = {
     (1, map(tp => ParenTPat(tp), binders)),
   ]);
 };
+/* Both the derived and the size-bounded generator mix ordinary action
+   calls with incomplete conditions. */
+let gen_condition = (~action, ~wildcard, exp) =>
+  QCheck.Gen.(
+    oneof_weighted([
+      (
+        4,
+        map2(
+          action,
+          oneof_list(Language.FilterAction.all),
+          oneof_weighted([
+            (1, map(wildcard, oneof_list(Language.Wildcard.all))),
+            (2, exp),
+          ]),
+        ),
+      ),
+      (1, exp),
+    ])
+  );
+
 /* And below, this for each payload. */
 let not_generated: 'a. QCheck.Gen.t('a) = _ =>
   failwith("AST.not_generated: drew a constructor at [@weight 0]");
@@ -564,6 +577,9 @@ and exp =
   | ParenExp(exp)
   | Atom([@gen gen_ppx_atom] Language.Atom.t)
   | Var([@gen Var.gen] string)
+  /* Drawn only in the condition of a filter, below. */
+  | [@weight 0] FilterAction([@gen not_generated] Language.FilterAction.t)
+  | [@weight 0] Wildcard([@gen not_generated] Language.Wildcard.t)
   | LivelitName([@gen gen_ppx_livelit_ident] string) /* lexeme with the leading caret */
   /* No type, as for `ConstructorPat`. A variable of the same name, such as a
      module, is found only this way. */
@@ -625,7 +641,16 @@ and exp =
   | EmptyHole
   /* Not generated, like `BinHoleTPat`. */
   | [@weight 0] BinHole([@gen not_generated] exp, [@gen not_generated] exp) /* concave grout: an operator hole (the `⧖` marker) */
-  | Filter(filter_action, exp, exp)
+  | Filter(
+      [@gen
+        gen_condition(
+          ~action=(act, pat) => ApExp(FilterAction(act), pat),
+          ~wildcard=sel => Wildcard(sel),
+          gen_exp_sized(n / 2),
+        )
+      ] exp,
+      exp,
+    )
   /* Prints as a bare name. */
   | BuiltinFun([@gen Var.gen] string)
   | Undefined
@@ -1297,10 +1322,14 @@ let rec gen_exp_sized =
             FixF(p, e);
           },
           {
-            let* fa = gen_filter_action;
-            let* e1 = self((n - 1) / 2);
+            let* e1 =
+              gen_condition(
+                ~action=(act, pat) => ApExp(FilterAction(act), pat),
+                ~wildcard=sel => Wildcard(sel),
+                self((n - 1) / 2),
+              );
             let+ e2 = self((n - 1) / 2);
-            Filter(fa, e1, e2);
+            Filter(e1, e2);
           },
           {
             let* e1 = self((n - 1) / 2);
@@ -1814,6 +1843,8 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
             | _ => Iter.empty
             }
           )
+        | FilterAction(_) => Iter.empty
+        | Wildcard(_) => Iter.empty
         | Var(x) =>
           return(TupleExp([]))
           <+> (shrink_ident(x) >|= ((x: string) => Var(x)))
@@ -2046,17 +2077,17 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
             let* shrunk = shrink_typ(t);
             return(Asc(e, shrunk));
           }
-        | Filter(fa, e1, e2) =>
+        | Filter(e1, e2) =>
           {
             of_list([e1, e2]);
           }
           <+> {
             let* shrunk = shrink_exp(e1);
-            return(Filter(fa, shrunk, e2));
+            return(Filter(shrunk, e2));
           }
           <+> {
             let* shrunk = shrink_exp(e2);
-            return(Filter(fa, e1, shrunk));
+            return(Filter(e1, shrunk));
           }
         | Seq(e1, e2) =>
           {
@@ -2574,6 +2605,17 @@ let arb_exp = (~with_makers=?, ~minimal_idents=false, size) =>
     ~print=show_exp,
     ~shrink=shrink_exp,
     gen_exp_sized(~with_makers?, ~minimal_idents, size),
+  );
+
+let arb_filter_condition = size =>
+  QCheck.make(
+    ~print=show_exp,
+    ~shrink=shrink_exp,
+    gen_condition(
+      ~action=(act, pat) => ApExp(FilterAction(act), pat),
+      ~wildcard=sel => Wildcard(sel),
+      gen_exp_sized(~minimal_idents=false, size),
+    ),
   );
 
 /* Every constructor, to a fixed depth (see full_fuel). `size` is the term's

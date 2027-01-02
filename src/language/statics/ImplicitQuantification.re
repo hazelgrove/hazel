@@ -31,6 +31,8 @@ let is_implicit_typap = (e: Exp.t): bool =>
     switch (fn.term) {
     | Constructor(_, _) => has_implicit_id(fn.annotation.ids)
     | Invalid(_)
+    | FilterAction(_)
+    | Wildcard(_)
     | EmptyHole
     | MultiHole(_)
     | DynamicErrorHole(_)
@@ -75,6 +77,8 @@ let is_implicit_typap = (e: Exp.t): bool =>
     | ModuleExp(_) => false
     }
   | Invalid(_)
+  | FilterAction(_)
+  | Wildcard(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
@@ -229,14 +233,17 @@ let rec annotated = (p: Pat.t): annotated =>
   | Ap(_) => Never
   };
 
-/* The function literal [e] is, looking through parentheses and
+/* The function literal [e] is, looking through filters, parentheses and
    projectors: its parameter pattern and body. */
 let rec fun_of = (e: Exp.t): option((Pat.t, Exp.t)) =>
   switch (e.term) {
   | Fun(p, body, _, _) => Some((p, body))
+  | Filter(_, e)
   | Parens(e)
   | Projector(_, e) => fun_of(e)
   | Invalid(_)
+  | FilterAction(_)
+  | Wildcard(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
@@ -265,7 +272,6 @@ let rec fun_of = (e: Exp.t): option((Pat.t, Exp.t)) =>
   | Seq(_)
   | Test(_)
   | HintedTest(_)
-  | Filter(_)
   | Closure(_)
   | Cons(_)
   | ListConcat(_)
@@ -287,11 +293,14 @@ let rec fun_signature = (p: Pat.t, body: Exp.t): list(Typ.t) =>
   pat_annotations(p) @ returned(body)
 and returned = (body: Exp.t): list(Typ.t) =>
   switch (body.term) {
+  | Filter(_, b)
   | Parens(b)
   | Projector(_, b) => returned(b)
   | Fun(p, b, _, _) => fun_signature(p, b)
   | Asc(_, t) => [t]
   | Invalid(_)
+  | FilterAction(_)
+  | Wildcard(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
@@ -320,7 +329,6 @@ and returned = (body: Exp.t): list(Typ.t) =>
   | Seq(_)
   | Test(_)
   | HintedTest(_)
-  | Filter(_)
   | Closure(_)
   | Cons(_)
   | ListConcat(_)
@@ -479,6 +487,13 @@ let rec written_type = (p: Pat.t): Typ.t =>
 let rec annotated_parts =
         (ty: Typ.t, def: Exp.t): list((Exp.t, list((TyVar.t, Id.t)))) =>
   switch (Typ.strip_wrappers(ty).term, Exp.strip_wrappers(def).term) {
+  /* The product annotates the tuple in the body. The condition can
+     mention outer type names, but no entry's binder scopes over it. */
+  | (Prod(_), Filter(Unresolved(cond) | Filter({ pat: cond, _ }), body)) => [
+      (cond, []),
+      ...annotated_parts(ty, body),
+    ]
+  | (Prod(_), Filter(Residue(_), body)) => annotated_parts(ty, body)
   | (Prod(tys), Tuple(es)) when List.length(tys) <= List.length(es) =>
     /* Those too many, by their labels if they have any, come last. */
     let too_many = List.length(es) - List.length(tys);
@@ -598,6 +613,8 @@ and compute_names_in = (part: Any.t): Names.t => {
     | Dot(_)
     | LivelitName(_)
     | Var(_)
+    | FilterAction(_)
+    | Wildcard(_)
     | Theorem(_)
     | Forall(_)
     | FixF(_)
@@ -731,7 +748,7 @@ let place = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): place =>
   | Match(scrut, rules) =>
     Inside([Exp(scrut), ...List.map(rules, ~f=((p, _)): Any.t => Pat(p))])
   | Seq(first, _) => Inside([Exp(first)])
-  | Filter(Filter({ pat, _ }), _) => Inside([Exp(pat)])
+  | Filter(Unresolved(pat) | Filter({ pat, _ }), _) => Inside([Exp(pat)])
   | Filter(Residue(_), _)
   | Parens(_)
   | Projector(_) => Inside([])
@@ -740,6 +757,8 @@ let place = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): place =>
   /* have the type of something else, which can be a `poly` */
   | Var(_)
   | BuiltinFun(_)
+  | FilterAction(_)
+  | Wildcard(_)
   | LivelitName(_)
   | Dot(_)
   | TypAp(_)
@@ -903,6 +922,8 @@ let example_instantiation =
     /* No name, and can be too long to repeat. */
     | Dot(_)
     | Invalid(_)
+    | FilterAction(_)
+    | Wildcard(_)
     | EmptyHole
     | MultiHole(_)
     | DynamicErrorHole(_)
@@ -993,29 +1014,32 @@ let type_arguments_message =
 type scope = {
   outside: Ctx.t,
   here: list((TyVar.t, Id.t)),
-  parts: list((Id.t, list((TyVar.t, Id.t)))),
+  parts: Id.Map.t(list((TyVar.t, Id.t))),
 };
 let empty_scope: scope = {
   outside: Ctx.empty,
   here: [],
-  parts: [],
+  parts: Id.Map.empty,
 };
 
 let annotate = (outside: Ctx.t, ty: Typ.t, def: Exp.t): scope => {
   outside,
   here: [],
+  /* Every filter around a tuple is visited before any entry is reached.
+     Index the parts once so each wrapper need not scan every condition. */
   parts:
     List.map(annotated_parts(ty, def), ~f=((part, variables)) =>
       (Exp.rep_id(part), variables)
-    ),
+    )
+    |> Id.Map.of_alist_reduce(~f=(first, _) => first),
 };
 
 let enter = (scope: scope, e: Exp.t): scope =>
-  switch (List.Assoc.find(scope.parts, Exp.rep_id(e), ~equal=Id.equal)) {
+  switch (Id.Map.find(scope.parts, Exp.rep_id(e))) {
   | Some(here) => {
       ...scope,
       here,
-      parts: [],
+      parts: Id.Map.empty,
     }
   | None => scope
   };
@@ -1282,6 +1306,8 @@ let split_implicit_typfun = (e: Exp.t): option(Exp.t) =>
   switch (e.term) {
   | TypFun(tp, body, _) => is_implicit_tpat(tp) ? Some(body) : None
   | Invalid(_)
+  | FilterAction(_)
+  | Wildcard(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
@@ -1339,6 +1365,8 @@ let strip_layer = (~keep=_ => false, recurse, continue, e: Exp.t): Exp.t =>
       annotation: e.annotation,
     };
   | Invalid(_)
+  | FilterAction(_)
+  | Wildcard(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)

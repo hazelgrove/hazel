@@ -97,6 +97,8 @@ type t =
   | SigDuplicateMember(Sig.member)
   | BadOperator(string)
   | BadLivelitModel(Typ.t)
+  | WildcardOutsidePattern
+  | InvalidFilter
   | IsLivelitName({
       name: string,
       exp_t: Typ.t,
@@ -287,6 +289,8 @@ let syntax_mark: t => option(syntax_mark) =
   | ExpectedSignatureName
   | ExpectedTheoremName
   | ExpectedStringLiteral
+  | WildcardOutsidePattern
+  | InvalidFilter
   | DuplicateLabel(_)
   | DuplicateVar(_) => None;
 

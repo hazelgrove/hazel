@@ -301,10 +301,7 @@ rule raw_token =
     (* DHExp Annotations *)
     | "()" { UNIT }
     (* Filters *)
-    | "pause" {PAUSE}
     | "debug" {DEBUG}
-    | "hide" {HIDE}
-    | "eval" {EVAL}
     (* Other *)
     | ";" { semi_token () }
     | "test" { test_token () }

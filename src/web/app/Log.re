@@ -36,19 +36,17 @@ module Entry = {
       (ts, action) |> sexp_of_t |> Sexplib.Sexp.to_string,
     );
 
-  let s_of_sexp_opt = (sexp: Sexplib.Sexp.t): list(option(t)) =>
+  /* Skip individual actions that no longer decode, but require a log. */
+  let for_replay = sexp =>
     switch (sexp) {
-    | Sexplib.Sexp.List(lst) =>
-      List.rev_map(
-        ~f=
-          entry_sexp =>
-            try(Some(t_of_sexp(entry_sexp))) {
-            | _ => None
-            },
-        lst,
+    | Sexplib.Sexp.Atom(_) => raise(ExportFormat.Refused)
+    | List(entries) =>
+      List.filter_map(entries, ~f=entry =>
+        try(Some(t_of_sexp(entry))) {
+        /* An action's decoder can fail at any field. */
+        | _ => None
+        }
       )
-      |> List.rev
-    | _ => []
     };
 };
 
@@ -102,24 +100,23 @@ let to_actions = () => {
   actions^;
 };
 
-// If the user switched browsers or devices, they may have imported a save state from another device, this includes the log from the previous device in a complete stitched log.
-let flatten_imports =
-    (
-      ~of_data: string => list((float, Page.Update.t)),
-      log: list((float, Page.Update.t)),
-    )
-    : list((float, Page.Update.t)) => {
-  let rec inner =
-          (
-            log: list((float, Page.Update.t)),
-            acc: list((float, Page.Update.t)),
-          ) => {
+let read_for_replay = file => {
+  let of_data = data =>
+    Export.read(data, all =>
+      all.log |> Sexplib.Sexp.of_string |> Entry.for_replay
+    );
+  let rec inner = (log: Entry.s, acc: Entry.s) => {
     switch (log) {
     | [] => acc
     | [(_t, Globals(FinishImportAll(Some(data)))), ..._rest] =>
-      inner(List.rev(of_data(data)), acc)
+      /* An embedded import replaces everything before it. If its format
+         is unreadable, only the actions since that import survive. */
+      switch (of_data(data)) {
+      | entries => inner(List.rev(entries), acc)
+      | exception ExportFormat.Refused => acc
+      }
     | [x, ...rest] => inner(rest, [x, ...acc])
     };
   };
-  log |> List.rev |> inner(_, []);
+  of_data(file) |> List.rev |> inner(_, []);
 };

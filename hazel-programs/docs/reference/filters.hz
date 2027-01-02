@@ -1,0 +1,40 @@
+# Evaluate most expressions silently so we can focus on specific steps. #
+debug eval($e) in
+
+# A buggy factorial implementation: fac(3) returns 0 instead of 6. #
+let fac : Int -> Int =
+  fun n ->
+    case n
+    | 0 => 0
+    | n => n * fac(n - 1)
+    end
+in
+
+let step_into_fac_3 = fun () ->
+  # Step through the entire evaluation of fac(3) inside fac(5). #
+  debug step(fac(3)) in
+  fac(5)
+in
+
+# A map function that applies f to every element of xs. #
+let map : ([Int], Int -> Int) -> [Int] =
+  fun xs, f ->
+    case xs
+    | [] => []
+    | hd::tl => f(hd)::map(tl, f)
+    end
+in
+let square : Int -> Int = fun x -> x * x in
+
+let stop_at_square = fun () ->
+  # Stop at each application of square to a value, #
+  debug stop(square($v)) in
+  # except hide the step for square(2). #
+  debug hide(square(2)) in
+  map([1, 2, 3], fun x -> square(x))
+in
+
+(
+  step_into_fac_3(),
+  stop_at_square()
+)

@@ -28,6 +28,8 @@
  */
 
 type avoid = {
+  /* Resolved filters crossed on the way to a substituted name. */
+  mutable filters: int,
   /* The names a renamed binder must not take, besides those the environment
      lists: the ones free in the expression. */
   names: list(Var.t),
@@ -97,6 +99,7 @@ let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
   let (free, names, paths) = names(exp);
   let (env, put_in) = prepare(env, free);
   let avoid = {
+    filters: 0,
     names,
     put_in,
   };
@@ -160,7 +163,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | Var(x) =>
           switch (Environment.lookup(env, x)) {
           | Some({ term: Var(y), _ }) when String.equal(y, x) => e
-          | Some(value) => Exp.replace_all_ids(value)
+          | Some(value) => Exp.copy_under_filters(avoid.filters, value)
           | None => e
           }
 
@@ -255,6 +258,11 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
           let (env', pat') = in_pat(avoid, env, env, pat);
           Forall(pat', go(avoid, env', e)) |> rewrap;
         | Module(items) => Module(go_mod_items(avoid, env, items)) |> rewrap
+        | Filter(Filter(_), _) =>
+          avoid.filters = avoid.filters + 1;
+          let result = cont(e);
+          avoid.filters = avoid.filters - 1;
+          result;
         // Other cases: recurse
         | Constructor(_)
         | Invalid(_)
@@ -278,7 +286,9 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | Seq(_)
         | Test(_)
         | HintedTest(_)
-        | Filter(_)
+        | Filter(Unresolved(_) | Residue(_), _)
+        | FilterAction(_)
+        | Wildcard(_)
         | Parens(_)
         | Projector(_)
         | Cons(_)
@@ -548,6 +558,7 @@ let rec with_items_in_front = (items: list(Mod.t), rest: Exp.t): Exp.t =>
       if (List.mem(free, x, ~equal=String.equal)) {
         let (_, names, _) = names(body);
         let avoid = {
+          filters: 0,
           names: free @ names,
           put_in: Set.empty((module String)),
         };

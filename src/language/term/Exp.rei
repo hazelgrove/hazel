@@ -36,6 +36,7 @@ type cls =
   | Test
   | HintedTest
   | Filter
+  | Wildcard
   | Closure
   | Parens
   | Projector
@@ -67,6 +68,7 @@ let strip_projectors: t => t;
 let split_wrappers: t => (t, t => t);
 /* The first half of split_wrappers. */
 let strip_wrappers: t => t;
+let filter_of_condition: t => option(TermBase.filter);
 /* A value can also be under closures, filters and casts. */
 let strip_value_layers: (~casts: bool, t) => t;
 let strip_value_wrappers: t => t;
@@ -88,6 +90,8 @@ let deferral_number: t => option(int);
 let number_deferrals: list(TupleEntry.t(t)) => list(TupleEntry.t(t));
 let get_num_of_functions: t => option(int);
 let replace_all_ids: t => t;
+/* As replace_all_ids, crossing this many resolved filters in substitution. */
+let copy_under_filters: (int, t) => t;
 let replace_all_ids_typ: Typ.t => Typ.t;
 let value_path: t => list(t);
 let get_fn_name: t => option(Var.t);

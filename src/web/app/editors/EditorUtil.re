@@ -22,6 +22,8 @@ let rec fold_cell = (~modules, ~f, ~last, e1: Exp.t) => {
   | Deferral(_)
   | Atom(_)
   | DrvQuote(_)
+  | FilterAction(_)
+  | Wildcard(_)
   | ListLit(_)
   | TupleExtension(_)
   | Constructor(_)

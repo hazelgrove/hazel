@@ -61,6 +61,8 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   switch (e.term) {
   | Atom(a) => atom(acc, a)
   | Invalid(_)
+  | FilterAction(_)
+  | Wildcard(_)
   | EmptyHole
   | Deferral(_)
   | Undefined
@@ -303,7 +305,8 @@ and any = (acc, a: TermBase.any_t) =>
   }
 and stepper_filter_kind = (acc, k: TermBase.stepper_filter_kind_t) =>
   switch (k) {
-  | Filter({ pat, act: _ }) => exp(acc, pat)
+  | Unresolved(e) => exp(acc, e)
+  | Filter({ pat, act: _, ids: _ }) => exp(acc, pat)
   | Residue(_, _) => acc
   }
 and type_provenance = (acc, prov: TermBase.type_provenance) =>

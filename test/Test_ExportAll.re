@@ -46,7 +46,7 @@ let import = (all: Export.all) => {
   };
   Export.import_all(
     ~import_log=_ => (),
-    all |> Export.yojson_of_all |> Yojson.Safe.to_string,
+    all |> Export.to_json |> Yojson.Safe.to_string,
     ~exercise_specs=ExerciseSettings.exercises,
     ~tutorial_lessons=TutorialSettings.lessons,
   );
@@ -311,49 +311,56 @@ let untouched_configuration_stays_untouched = () => {
   );
 };
 
-let drop_configuration = (json: Yojson.Safe.t): Yojson.Safe.t =>
-  switch (json) {
-  | `Assoc(fields) =>
-    `Assoc(
-      List.filter(
-        ~f=((k, _)) => !String.equal(k, "configuration"),
-        fields,
-      ),
-    )
-  | _ => fail("export is not a JSON object")
-  };
-
-/* exports made before the configuration field existed still import */
-let pre_configuration_export_imports = () => {
-  HazelDB.kv_clear();
-  leave_out_lessons();
-  let all =
-    export()
-    |> Export.yojson_of_all
-    |> drop_configuration
-    |> Export.all_of_yojson;
-  check(string, "configuration defaults to empty", "", all.configuration);
-};
-
-/* ...and leave the Configuration already stored alone */
-let pre_configuration_import_keeps_configuration = () => {
-  HazelDB.kv_clear();
-  leave_out_lessons();
-  let old_export =
-    export()
-    |> Export.yojson_of_all
-    |> drop_configuration
-    |> Export.all_of_yojson;
-  let edited = edited_config();
-  CM.StoreConfig.save(edited);
-  import(old_export);
-  check(
-    string,
-    "stored configuration is unchanged",
-    CM.StoreConfig.serialize(edited),
-    CM.StoreConfig.export(),
-  );
-};
+/* Both import paths must reject another format before saving or replaying. */
+let refuse_other_formats =
+  TestStore.with_clean_store(() => {
+    let all = Test_LivePage.small_export(Off);
+    let data = Yojson.Safe.Util.member("data", Export.to_json(all));
+    let refused = file => {
+      let called = ref(false);
+      let mark = () => called := true;
+      check_raises("all", ExportFormat.Refused, () =>
+        Export.import_all(
+          ~before=mark,
+          ~import_log=_ => mark(),
+          ~exercise_specs=[],
+          ~tutorial_lessons=[],
+          Yojson.Safe.to_string(file),
+        )
+      );
+      check(bool, "page and log unchanged", false, called^);
+      check(
+        option(string),
+        "settings untouched",
+        None,
+        HazelDB.kv_get(Store.key_to_string(Settings)),
+      );
+    };
+    List.iter(
+      [data, `Assoc([("format", `Int(1)), ("data", data)])],
+      ~f=file => {
+        check_raises("log", ExportFormat.Refused, () =>
+          ignore(Log.read_for_replay(Yojson.Safe.to_string(file)))
+        );
+        refused(file);
+      },
+    );
+    let inner =
+      ExplainThisModel.sexp_of_t(ExplainThisModel.init)
+      |> Sexplib.Sexp.to_string;
+    refused(
+      Export.to_json({
+        ...all,
+        explainThisModel: inner,
+      }),
+    );
+    refused(
+      Export.to_json({
+        ...all,
+        explainThisModel: "((format 1)(data " ++ inner ++ "))",
+      }),
+    );
+  });
 
 /* Share sets `name` only together with `share`. A derivation slide has no
    text to share, so it removes both: a previously shared slide's link must
@@ -589,10 +596,107 @@ let malformed_share = () =>
     );
   });
 
+let replay_after_import =
+  TestStore.with_clean_store(() => {
+    let all = Test_LivePage.small_export(Off);
+    let with_log = log =>
+      Export.to_json({
+        ...all,
+        log,
+      });
+    let export_log = entries =>
+      Log.Entry.sexp_of_s(entries) |> Sexplib.Sexp.to_string |> with_log;
+    let file = export_log([(1., Page.Update.Start)]);
+    let check_history = (embedded, expected) => {
+      let history: Log.Entry.s = [
+        (0., Page.Update.Save),
+        (
+          2.,
+          Globals(FinishImportAll(Some(Yojson.Safe.to_string(embedded)))),
+        ),
+        (3., Refresh),
+      ];
+      let actions =
+        export_log(history) |> Yojson.Safe.to_string |> Log.read_for_replay;
+      check(
+        list(int),
+        "replayed timestamps",
+        expected,
+        List.map(actions, ~f=entry => Int.of_float(fst(entry))),
+      );
+    };
+    check_history(file, [1, 3]);
+    /* A single unreadable action must leave both its neighbors intact. */
+    let mixed =
+      Sexplib.Sexp.List([
+        Log.Entry.sexp_of_t((1., Page.Update.Start)),
+        Atom("bad"),
+        Log.Entry.sexp_of_t((2., Page.Update.Save)),
+      ]);
+    check_history(with_log(Sexplib.Sexp.to_string(mixed)), [1, 2, 3]);
+    List.iter(
+      ["(", "atom"],
+      ~f=log => {
+        let damaged = with_log(log);
+        check_raises("selected log", ExportFormat.Refused, () =>
+          ignore(Log.read_for_replay(Yojson.Safe.to_string(damaged)))
+        );
+        check_history(damaged, [3]);
+      },
+    );
+    check_history(Yojson.Safe.Util.member("data", file), [3]);
+  });
+
+/* Only the current Explain This schema can replace saved feedback. */
+let feedback_format = () => {
+  open ExplainThisModel;
+  let action = Web.ExplainThisForm.FilterExp((Eval, One));
+  let selected = {
+    ...init,
+    groups: [
+      {
+        group: action,
+        selected: action,
+      },
+    ],
+    forms: [
+      {
+        group: action,
+        form: action,
+        explanation_feedback: Some(ThumbsUp),
+        examples: [
+          {
+            sub_id: Filter((Eval, One)),
+            feedback: ThumbsDown,
+          },
+        ],
+      },
+    ],
+  };
+  let saved = Store.serialize(selected);
+  let decode = s => Store.t_of_sexp(Sexplib.Sexp.of_string(s));
+  check(
+    string,
+    "feedback round trip",
+    saved,
+    Store.serialize(decode(saved)),
+  );
+  let unversioned = sexp_of_t(selected);
+  check_raises("unversioned feedback", ExportFormat.Refused, () =>
+    ignore(Store.t_of_sexp(unversioned))
+  );
+};
+
 let tests = (
   "ExportAll",
   share_roundtrip
   @ [
+    test_case(
+      "replay keeps actions after an unreadable import",
+      `Quick,
+      replay_after_import,
+    ),
+    test_case("feedback format", `Quick, feedback_format),
     test_case(
       "reload keeps edits after opening a link",
       `Quick,
@@ -640,14 +744,9 @@ let tests = (
       untouched_configuration_stays_untouched,
     ),
     test_case(
-      "exports without a configuration field still parse",
+      "import refuses incompatible formats",
       `Quick,
-      pre_configuration_export_imports,
-    ),
-    test_case(
-      "importing an export without configuration keeps the stored one",
-      `Quick,
-      pre_configuration_import_keeps_configuration,
+      refuse_other_formats,
     ),
     test_case(
       "Share on a derivation slide removes the share params",

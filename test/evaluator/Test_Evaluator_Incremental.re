@@ -3760,7 +3760,7 @@ let test_module_suffix = () => {
 
 /* The meta-variables of a filter's pattern are not in the environment. */
 let test_filter_reuses = () => {
-  let exp = parse_exp("eval $e in let x = 1 + 2 in x");
+  let exp = parse_exp("debug eval($e) in let x = 1 + 2 in x");
   let (_, _, prev) = eval_incr(exp);
   check(
     bool,

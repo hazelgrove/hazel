@@ -224,9 +224,309 @@ let run_step_chain =
   };
 };
 
+let fac_stop_program = {|
+debug eval($e) in
+let fac : Int -> Int =
+  fun n ->
+    if n < 2 then 1 else n * fac(n - 1)
+in
+debug stop(fac($v)) in
+fac(3)|};
+
+let map_stop_program = {|
+debug eval($e) in
+let map : ([Int], Int -> Int) -> [Int] =
+  fun (xs, f) ->
+    case xs
+    | [] => []
+    | hd :: tl => f(hd) :: map((tl, f))
+    end
+in
+let square : Int -> Int = fun x -> x * x in
+debug stop(square($v)) in
+map(([1, 2], square))|};
+
+let stepper_ctx =
+  SemanticCtx.of_ctx_and_env(Builtins.ctx_init(None), Builtins.env_init);
+
+let calculate_stepper_view = (~fresh, elab, model) =>
+  Web.StepperView.Update.calculate(
+    ~settings=Calc.OldValue(CoreSettings.on),
+    ~ctx=Calc.OldValue(stepper_ctx),
+    fresh ? Calc.NewValue(elab) : Calc.OldValue(elab),
+    model,
+  );
+
+let update_stepper_view = (action, model) =>
+  Web.StepperView.Update.update(
+    ~settings=Web.Settings.Model.init,
+    action,
+    model,
+  ).
+    model;
+
+let missing_available_steps = (m: Web.MissingStep.Model.t) =>
+  m.next_steps
+  |> Calc.get_saved_exc(~print="expected calculated missing step")
+  |> (
+    fun
+    | EvaluatorStep.AutoStep(_) => []
+    | EvaluatorStep.AvailableSteps(steps) => steps
+  );
+
+let stepper_pure_exp = elab =>
+  elab |> Substitution.in_exp(Builtins.env_init) |> Exp.replace_all_ids;
+
+/* ============================================================
+   Locating a step again (hazelgrove/hazel#2331 and its Asc variant)
+
+   When the stepper records a step it stores the redex together with its
+   index among the expressions structurally equal to it
+   (`EvaluatorStep.persist` → `ProofHacks.exp_idx`), and later finds it
+   again by that index (`refresh_step` → `ProofHacks.nth_exp`). A wrapper
+   node sitting directly on the redex (a filter, or an ascription inserted
+   by evaluation) used to compare equal to the redex, so the search stopped
+   at the wrapper and raised `exp_idx: e1 not found in e2`.
+   ============================================================ */
+
+let rec last_step_model = (m: StepperBase.step_model) =>
+  switch (m.next_step) {
+  | Some(next) => last_step_model(next)
+  | None => m
+  };
+
+/* Take the available step chosen
+   by `pick` (given the number of available steps), so that steps other
+   than the first, e.g. a second occurrence of a duplicated redex, are
+   exercised too. */
+let action_at_deepest_available_by =
+    (~pick, model: StepperBase.step_model): option(StepperBase.step_action) => {
+  let action_at_current = (model: StepperBase.step_model) =>
+    switch (model.step_kind) {
+    | StepperBase.MissingStep(m) =>
+      switch (missing_available_steps(m)) {
+      | [] => None
+      | [_, ..._] as steps =>
+        Some(StepperBase.StepForward(pick(List.length(steps))))
+      }
+    | SingleStep(_)
+    | InductionStep(_)
+    | ForallStep(_)
+    | AxiomStep(_)
+    | AlgebriteStep(_) => None
+    };
+  let rec loop = (model: StepperBase.step_model) =>
+    switch (model.next_step) {
+    | Some(next) =>
+      switch (loop(next)) {
+      | Some(action) => Some(StepperBase.NextStep(action))
+      | None => action_at_current(model)
+      }
+    | None => action_at_current(model)
+    };
+  loop(model);
+};
+
+let pick_first = _ => 0;
+let pick_last = n => n - 1;
+
+/* Drive the stepper view the way the UI does (take a visible step, then
+   recalculate, which persists and refreshes every recorded step) until no
+   visible step is left. Returns the final expression and the number of
+   visible steps taken. Any `exp_idx`/`nth_exp` failure surfaces as an
+   exception here. */
+let run_stepper_view = (~limit=300, ~pick=pick_first, source) => {
+  let elab = source |> parse_exp |> elaborate;
+  let rec go = (taken, model: Web.StepperView.Model.t) =>
+    switch (action_at_deepest_available_by(~pick, model.root)) {
+    | None => (model, taken)
+    | Some(_) when taken >= limit =>
+      Alcotest.fail("stepper view did not finish within the step limit")
+    | Some(action) =>
+      model
+      |> update_stepper_view(action)
+      |> calculate_stepper_view(~fresh=false, elab)
+      |> go(taken + 1)
+    };
+  let (model, taken) =
+    Web.StepperView.Model.init
+    |> calculate_stepper_view(~fresh=true, elab)
+    |> go(0);
+  let final =
+    last_step_model(model.root).expr
+    |> Calc.get_saved_exc(~print="expected a final expression");
+  (DHExp.strip_ascriptions(final), taken);
+};
+
+/* Steps the view to the end (taking the first and, separately, the last
+   available step each time) and checks the final value. */
+let stepper_view_test = (~visible=?, ~speed=`Quick, name, source, expected) =>
+  test_case(name, speed, () =>
+    List.iter(
+      ~f=
+        ((which, pick)) => {
+          let (final, taken) = run_stepper_view(~pick, source);
+          check(
+            dhexp_typ,
+            "final result (" ++ which ++ " step each time)",
+            parse_exp(expected),
+            final,
+          );
+          switch (visible) {
+          | Some(n) => check(int, "visible steps (" ++ which ++ ")", n, taken)
+          | None => ()
+          };
+        },
+      [("first", pick_first), ("last", pick_last)],
+    )
+  );
+
+/* Both the saved step and an independent lookup of its redex must
+   return to the very same occurrence, including under a filter. */
+let check_steps_relocatable = source => {
+  let env = Builtins.env_init;
+  let on_state = (exp, steps) =>
+    List.iter(
+      steps,
+      ~f=step => {
+        Test_Stepper.check_refreshes_to_itself(~env, exp, step);
+        let redex = Test_Stepper.step_redex(exp, step);
+        let idx = ProofHacks.exp_idx(redex, exp);
+        let found = ProofHacks.nth_exp(redex, idx, exp);
+        check(
+          option(Test_Stepper.id_testable),
+          source,
+          Some(Exp.rep_id(redex)),
+          Option.map(found, ~f=Exp.rep_id),
+        );
+      },
+    );
+  ignore(
+    Test_Stepper.step_through(
+      ~env,
+      ~limit=500,
+      ~on_state,
+      source |> parse_exp |> elaborate |> stepper_pure_exp,
+    ),
+  );
+};
+
+/* Issue #2331's program, completed so that it runs (the issue's `eval`
+   had no pattern), in the `debug act(pat) in` syntax. Note the base case
+   returns 2, so fac(3) = 3 * 2 * 2. */
+let issue_2331_program = {|
+debug eval($e) in
+let fac : Int -> Int =
+  fun n ->
+    if n < 2 then 2 else n * fac(n - 1)
+in
+debug stop(fac($v)) in
+fac(3)|};
+
+/* The annotated recursive function raised in review of #2332: evaluation
+   wraps each recursive call's result in an ascription, directly on the
+   redex. */
+let annotated_rec_program = "let f : Int -> Int = fun n -> if n < 1 then 0 else f(n - 1) in f(2)";
+
+let relocation_corpus = [
+  fac_stop_program,
+  map_stop_program,
+  issue_2331_program,
+  annotated_rec_program,
+  "let f : Int -> Int = fun n -> if n < 1 then 0 else f(n - 1) in debug stop(f($v)) in f(3)",
+  "debug eval($e) in let f : Int -> Int = fun n -> if n < 1 then 0 else f(n - 1) in debug stop(f($v)) in f(3)",
+  "debug eval($e) in let sum = fun n -> if n < 1 then 0 else n + sum(n - 1) in debug stop(sum($v)) in sum(3)",
+  "let g : Int -> Int = fun n -> (n + 1 : Int) in g((g(1) : Int))",
+  "((1 + 2 : Int) : Int) + ((1 + 2 : Int) : Int)",
+  "(((1 + 2 : Int) : Int) : Int)",
+  "((fun x -> x + 1 : Int -> Int) : Int -> Int)(1 + 1)",
+  "(([1 + 1, 2] : [Int]) : [Int])",
+  "let h : Int -> Int = fun n -> ((n : Int) : Int) in (h(h(1)) : Int)",
+  "let x : Int = 1 + 2 in x + x",
+  "([1 + 1, 2] : [Int])",
+  "debug stop(1 + 2) in (1 + 2) * (1 + 2)",
+  "debug eval($e) in debug stop($e + $e) in (1 + 2) + (1 + 2)",
+  "debug step($e) in debug eval(1 + 2) in (1 + 2) + (1 + 2)",
+  "debug hide($e + 1) in (fun x -> x + 1)(2) + (fun x -> x + 1)(2)",
+  "(2 + 3) + (debug stop($e) in 2 + 3)",
+  "(2 + 3) + (debug hide($e) in 2 + 3)",
+  "(2 + 3) + (debug step($e) in 2 + 3)",
+  "(2 + 3) + (debug eval($e) in 2 + 3)",
+  "(2 + 3) + (debug eval($e) in debug stop($e) in 2 + 3)",
+  "debug eval($e) in debug step($e * $e) in debug stop($e + $e) in (1 + 2) * (3 + 4)",
+  "(1 + 2) + (debug stop($e) in (1 + 2) + (1 + 2))",
+  "debug 1 in (1 + 2) + (1 + 2)",
+];
+
+/* Unit-level form of the same invariant, on hand-built trees where a
+   wrapper sits directly on the target. `mk_target()` builds a fresh copy of
+   the target (same structure, new ids); `mk(target)` places one copy as the
+   target inside the whole expression, alongside further fresh copies. */
+let relocation_case = (name, ~expected_idx, ~mk_target, mk) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let target = mk_target();
+      let whole = mk(target);
+      let idx = ProofHacks.exp_idx(target, whole);
+      check(int, "exp_idx", expected_idx, idx);
+      switch (ProofHacks.nth_exp(target, idx, whole)) {
+      | Some(found) =>
+        check(
+          bool,
+          "nth_exp finds the target by id",
+          true,
+          Id.equal(Exp.rep_id(found), Exp.rep_id(target)),
+        )
+      | None => Alcotest.fail("nth_exp found nothing")
+      };
+      /* `nth_exp` is also used on a copy of the expression with new ids
+         (`refresh_step` after recalculation): the same index must find a
+         node with the same shape. */
+      switch (ProofHacks.nth_exp(target, idx, Exp.replace_all_ids(whole))) {
+      | Some(found) =>
+        check(
+          bool,
+          "nth_exp on a re-id'd copy finds a node identical to the target",
+          true,
+          Equality.syntactic.exp(found, target),
+        )
+      | None => Alcotest.fail("nth_exp found nothing in the re-id'd copy")
+      };
+    },
+  );
+
+/* `copy() + x + copy()`: each copy and its ascriptions count in preorder. */
+let between_copies = (copy, x) =>
+  Exp.fresh(
+    BinOp(Int(Plus), Exp.fresh(BinOp(Int(Plus), copy(), x)), copy()),
+  );
+let int_exp = n => Exp.fresh(Atom(Int(Bigint.of_int(n))));
+let plus_exp = (a, b) => Exp.fresh(BinOp(Int(Plus), a, b));
+let two_plus_three = () => plus_exp(int_exp(2), int_exp(3));
+let asc_int = e => Exp.fresh(Asc(e, IdTagged.FreshGrammar.Typ.int()));
+let user_filter = (act, e) =>
+  Exp.fresh(
+    Filter(
+      Filter({
+        act,
+        pat: Exp.fresh(Wildcard(Wildcard.AnyExp)),
+        ids: IdTagged.IdTag.fresh(),
+      }),
+      e,
+    ),
+  );
+
 let tests = (
   "StepperBase",
   [
+    stepper_view_test(
+      ~visible=1,
+      "stop at a call when its module argument has finished",
+      "debug eval($e) in let g = fun m -> m.x + 1 in debug stop(g($v)) in g({ let x = 1 + 2 })",
+      "4",
+    ),
     // ============================================================
     // Basic calculation tests
     // ============================================================
@@ -245,6 +545,250 @@ let tests = (
           Calc.get_value(final_exp),
         );
       },
+    ),
+    test_case(
+      "nth_exp can find residue filter target",
+      `Quick,
+      () => {
+        let target =
+          Exp.fresh(
+            Filter(
+              Residue(FilterAction.Eval, 0),
+              Exp.fresh(Atom(Int(Bigint.of_int(18)))),
+            ),
+          );
+        let exp =
+          Exp.fresh(
+            Filter(
+              Filter({
+                act: (FilterAction.Eval, FilterAction.All),
+                pat: Exp.fresh(Wildcard(Wildcard.AnyExp)),
+                ids: IdTagged.IdTag.fresh(),
+              }),
+              target,
+            ),
+          );
+        check(
+          int,
+          "residue target index",
+          0,
+          ProofHacks.exp_idx(target, exp),
+        );
+        switch (ProofHacks.nth_exp(target, 0, exp)) {
+        | Some(found) =>
+          check(
+            bool,
+            "found residue target by id",
+            true,
+            Id.equal(Exp.rep_id(found), Exp.rep_id(target)),
+          )
+        | None => Alcotest.fail("expected nth_exp to find residue target")
+        };
+      },
+    ),
+    relocation_case(
+      "exp_idx/nth_exp: user filter on the target, between equal copies",
+      ~expected_idx=1,
+      ~mk_target=two_plus_three,
+      target =>
+      between_copies(
+        two_plus_three,
+        user_filter((FilterAction.Step, FilterAction.One), target),
+      )
+    ),
+    relocation_case(
+      "exp_idx/nth_exp: nested user filters on the target",
+      ~expected_idx=1,
+      ~mk_target=two_plus_three,
+      target =>
+      between_copies(
+        two_plus_three,
+        user_filter(
+          (FilterAction.Eval, FilterAction.All),
+          user_filter((FilterAction.Step, FilterAction.One), target),
+        ),
+      )
+    ),
+    relocation_case(
+      "exp_idx/nth_exp: ascription on the target, between ascribed copies",
+      ~expected_idx=3,
+      ~mk_target=two_plus_three,
+      target =>
+      between_copies(() => asc_int(two_plus_three()), asc_int(target))
+    ),
+    relocation_case(
+      "exp_idx/nth_exp: ascription and filter on the target",
+      ~expected_idx=1,
+      ~mk_target=two_plus_three,
+      target =>
+      asc_int(
+        user_filter((FilterAction.Step, FilterAction.All), asc_int(target)),
+      )
+    ),
+    relocation_case(
+      "exp_idx/nth_exp: target is an ascription under an ascription",
+      ~expected_idx=1,
+      ~mk_target=() => asc_int(two_plus_three()),
+      target => asc_int(target),
+    ),
+    relocation_case(
+      "exp_idx/nth_exp: target is an ascription between doubly ascribed copies",
+      ~expected_idx=3,
+      ~mk_target=() => asc_int(two_plus_three()),
+      target =>
+        between_copies(() => asc_int(asc_int(two_plus_three())), target),
+    ),
+    /* Compare the pure stepper's count in the view's environment with
+       the two view runs below. The map example puts a cast on the call. */
+    test_case("pure recursive stops in the stepper environment", `Quick, () =>
+      List.iter(
+        [(fac_stop_program, 3), (map_stop_program, 2)], ~f=((source, n)) =>
+        check(
+          int,
+          source,
+          n,
+          Test_Stepper.count_available_steps(
+            ~env=Builtins.env_init,
+            ~limit=2000,
+            source |> parse_exp |> elaborate |> stepper_pure_exp,
+            0,
+          ),
+        )
+      )
+    ),
+    // ============================================================
+    // Stepping to the end through the stepper view (#2331, #2332)
+    // ============================================================
+    stepper_view_test(
+      ~visible=3,
+      ~speed=`Slow,
+      "recursive stop under eval steps to the end (#2332)",
+      fac_stop_program,
+      "6",
+    ),
+    stepper_view_test(
+      ~visible=3,
+      ~speed=`Slow,
+      "issue #2331 program steps to the end",
+      issue_2331_program,
+      "12",
+    ),
+    stepper_view_test(
+      ~visible=2,
+      ~speed=`Slow,
+      "annotated map with stop steps to the end",
+      map_stop_program,
+      "[1, 4]",
+    ),
+    stepper_view_test(
+      ~speed=`Slow,
+      "annotated recursive function steps to the end (Asc on the redex)",
+      annotated_rec_program,
+      "0",
+    ),
+    stepper_view_test(
+      ~visible=4,
+      ~speed=`Slow,
+      "stop filter on an annotated recursive function steps to the end",
+      "debug eval($e) in let f : Int -> Int = fun n -> if n < 1 then 0 else f(n - 1) in debug stop(f($v)) in f(3)",
+      "0",
+    ),
+    stepper_view_test(
+      "nested annotations around duplicated redexes",
+      "((1 + 2 : Int) : Int) + ((1 + 2 : Int) : Int)",
+      "6",
+    ),
+    stepper_view_test(
+      "annotated body and argument",
+      "let g : Int -> Int = fun n -> (n + 1 : Int) in g((g(1) : Int))",
+      "3",
+    ),
+    stepper_view_test(
+      ~visible=3,
+      "debug stop directly around a redex with an equal sibling",
+      "(2 + 3) + (debug stop($e) in 2 + 3)",
+      "10",
+    ),
+    stepper_view_test(
+      ~visible=2,
+      "debug hide directly around a redex with an equal sibling",
+      "(2 + 3) + (debug hide($e) in 2 + 3)",
+      "10",
+    ),
+    stepper_view_test(
+      ~visible=3,
+      "debug step directly around a redex with an equal sibling",
+      "(2 + 3) + (debug step($e) in 2 + 3)",
+      "10",
+    ),
+    stepper_view_test(
+      ~visible=2,
+      "debug eval directly around a redex with an equal sibling",
+      "(2 + 3) + (debug eval($e) in 2 + 3)",
+      "10",
+    ),
+    stepper_view_test(
+      "nested filters directly around a redex with an equal sibling",
+      "(2 + 3) + (debug eval($e) in debug stop($e) in 2 + 3)",
+      "10",
+    ),
+    stepper_view_test(
+      "nested filters of three actions",
+      "debug eval($e) in debug step($e * $e) in debug stop($e + $e) in (1 + 2) * (3 + 4)",
+      "21",
+    ),
+    stepper_view_test(
+      "same expression twice under a stop filter",
+      "debug stop(1 + 2) in (1 + 2) * (1 + 2)",
+      "9",
+    ),
+    stepper_view_test(
+      "same expression twice under a filter, with an equal copy outside",
+      "(1 + 2) + (debug stop($e) in (1 + 2) + (1 + 2))",
+      "9",
+    ),
+    stepper_view_test(
+      ~visible=1,
+      "an unresolved filter does not get in the way",
+      "debug 1 in 1 + 2",
+      "3",
+    ),
+    test_case(
+      "Stepper Filters documentation slide steps to completion",
+      `Slow,
+      () => {
+        let source =
+          List.Assoc.find_exn(
+            Docslides.Slides.all_slides,
+            ~equal=String.equal,
+            "Stepper Filters",
+          ).Haz3lcore.PersistentZipper.backup_text;
+        List.iter(
+          ~f=
+            ((which, pick)) => {
+              let (final, taken) = run_stepper_view(~pick, source);
+              check(
+                dhexp_typ,
+                "final result (" ++ which ++ " step each time)",
+                parse_exp("(0, [1, 4, 9])"),
+                final,
+              );
+              check(
+                bool,
+                "takes visible steps (" ++ which ++ ")",
+                true,
+                taken > 0,
+              );
+            },
+          [("first", pick_first), ("last", pick_last)],
+        );
+      },
+    ),
+    test_case(
+      "every offered step can be located again (filters and ascriptions)",
+      `Slow,
+      () =>
+      List.iter(~f=check_steps_relocatable, relocation_corpus)
     ),
     /* A theorem's context has the program's use mode. */
     test_case(

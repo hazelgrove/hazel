@@ -143,11 +143,8 @@ type example_id =
   | CaseBool
   | VoidAbsurd
   | Pipeline1
-  | FilterStep
-  | FilterEval
-  | FilterHide
-  | FilterDebug
-  | FilterSelector
+  | Filter(Language.FilterAction.t)
+  | Wildcard(Language.Wildcard.t)
   | Undefined1
   | Undefined2
   | Asc1
@@ -307,11 +304,10 @@ type form_id =
   | ParamTPat
   | TupleTPat
   | PipelineExp
-  | FilterPause
-  | FilterEval
-  | FilterDebug
-  | FilterHide
-  | FilterSelector
+  | FilterExp(Language.FilterAction.t)
+  | FilterUnresolved
+  | FilterAction
+  | Wildcard(Language.Wildcard.t)
   | AscExp
   | TupleExtensionExp
   | ModuleExp

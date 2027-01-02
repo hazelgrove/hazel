@@ -12,3 +12,5 @@ let match_exp:
     Exp.t
   ) =>
   option(match_ctx);
+
+let matches_pattern: (~env: Environment.t(Exp.t)=?, Exp.t, Exp.t) => bool;

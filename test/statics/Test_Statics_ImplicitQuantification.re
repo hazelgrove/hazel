@@ -2469,7 +2469,7 @@ let y : O.I.T = ? in y|},
       List.iter(
         [
           /* the pattern of a filter */
-          {|let f : poly a -> a -> a = hide (? : a) in fun x -> x in f@<Int>(1)|},
+          {|let f : poly a -> a -> a = debug hide(? : a) in fun x -> x in f@<Int>(1)|},
           /* a type whose name is not written yet */
           {|let f : poly a -> a -> a = type ? = a in fun x -> x in f@<Int>(1)|},
         ],

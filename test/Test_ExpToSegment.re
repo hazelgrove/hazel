@@ -865,7 +865,7 @@ let tests = (
               "theorem x = 1 in y : A",
               "type t = A in y : A",
               "use A in y : A",
-              "eval x in y : A",
+              "debug eval(x) in y : A",
               "module M = 1 in y : A",
               "if x then 1 else y : A",
               "1 + y : A",
@@ -1247,6 +1247,63 @@ let tests = (
       },
     ),
     test_case(
+      "Folded FixF hides recursive marker",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let settings = {
+          ...exp_to_segment_settings,
+          fold_fn_bodies: `Fold,
+          hide_fixpoints: true,
+        };
+        let check_label = (name, expected) => {
+          let exp =
+            Exp.(
+              fix_f(
+                Pat.var("fac"),
+                fn(Pat.var("n"), var("n"), None, Some(name)),
+                None,
+              )
+            );
+          let expected_model =
+            FoldProj.sexp_of_t({
+              text: expected,
+              expanded: false,
+              always_render: true,
+            })
+            |> Sexplib.Sexp.to_string;
+          let seg =
+            ExpToSegment.exp_to_segment(
+              ~settings,
+              ~ctx=Builtins.ctx_init(None),
+              exp,
+            );
+          switch (seg) {
+          | [Projector({ kind: Fold, model, _ })] =>
+            check(string, "fold label", expected_model, model)
+          /* Only a singleton fold projector can supply the label being
+             checked. */
+          | _ => Alcotest.fail("expected folded FixF projector")
+          };
+          let seg =
+            ExpToSegment.exp_to_segment(
+              ~settings,
+              ~ctx=Builtins.ctx_init(None),
+              Exp.parens(exp),
+            );
+          switch (seg) {
+          | [Projector({ kind: Fold, model, _ })] =>
+            check(string, "parenthesized fold label", expected_model, model)
+          /* Only a singleton fold projector can supply the parenthesized
+             label. */
+          | _ => Alcotest.fail("expected folded Parens(FixF) projector")
+          };
+        };
+        check_label("fac+", "<fac>");
+        check_label("fac+@<Int>", "<fac@<Int>>");
+      },
+    ),
+    test_case(
       "Tuple",
       `Quick,
       () => {
@@ -1330,7 +1387,7 @@ let tests = (
                 ),
               ),
             ),
-        ["fix", "typfun", "hide", "eval", "pause", "debug", "use"],
+        ["fix", "typfun", "debug", "use"],
       )
     ),
     test_case("Labels in types with single quotes", `Quick, () => {
@@ -1970,18 +2027,12 @@ let tests = (
         let segment =
           exp_to_segment(
             IdTagged.FreshGrammar.Exp.(
-              filter(
-                Filter({
-                  pat: int(1),
-                  act: (Step, One),
-                }),
-                int(2),
-              )
+              filter(~pat=int(1), ~act=(Step, One), int(2))
             ),
           );
         let serialized = print_seg(segment);
 
-        check(string, "Pause", serialized, {|pause 1 in 2|});
+        check(string, "Stop", serialized, {|debug stop(1) in 2|});
       },
     ),
     test_case(
@@ -1993,14 +2044,7 @@ let tests = (
           ...exp_to_segment_settings,
           show_filters: false,
         };
-        let field =
-          filter(
-            Filter({
-              pat: int(1),
-              act: (Step, One),
-            }),
-            int(2),
-          );
+        let field = filter(~pat=int(1), ~act=(Step, One), int(2));
         check(
           Alcotest.string,
           "filter body",
@@ -2583,6 +2627,80 @@ let exp_to_segment_roundtrip =
     ~settings=exp_to_segment_roundtrip_settings,
   );
 
+let rec tile_ids = (seg: Segment.t): list(Id.t) =>
+  seg
+  |> List.concat_map(
+       ~f=
+         fun
+         | Tile(t) => [t.id, ...List.concat_map(~f=tile_ids, t.children)]
+         | Projector(p) => tile_ids([p.syntax])
+         | Secondary(_)
+         | Grout(_) => [],
+     );
+
+/* Only a top-level tile can belong to the outer filter. */
+let debug_tile_id = seg =>
+  Segment.tiles(seg)
+  |> List.find(~f=tile =>
+       FormLabel.equal(Tile.label(tile), ["debug", "in"])
+     )
+  |> Option.map(~f=(tile: Tile.t) => tile.id);
+
+let distinct_tile_ids = seg =>
+  !List.contains_dup(tile_ids(seg), ~compare=Id.compare);
+
+let unresolved_filter_ids_test =
+  test_case({|Filter: unresolved uses outer id|}, `Quick, () => {
+    switch (Parser.to_term({|debug unknown($e) in x|}, ~root=Exp)) {
+    | Some(term) =>
+      switch (Exp.term_of(term)) {
+      | Filter(Unresolved(filt_exp), _) =>
+        let seg = exp_to_segment_roundtrip(term);
+        switch (debug_tile_id(seg)) {
+        | Some(debug_id) =>
+          check(
+            bool,
+            "debug tile uses the outer filter id",
+            true,
+            Id.equal(debug_id, Exp.rep_id(term)),
+          );
+          check(
+            bool,
+            "debug tile does not reuse the child filter id",
+            false,
+            Id.equal(debug_id, Exp.rep_id(filt_exp)),
+          );
+        | None => Alcotest.fail("Missing debug/in tile")
+        };
+
+        check(
+          bool,
+          "pretty-printed filter tile ids are unique",
+          true,
+          distinct_tile_ids(seg),
+        );
+      /* The test needs both the outer and unresolved condition identities,
+         so any other shape must fail. */
+      | _ => Alcotest.fail("Expected unresolved filter term")
+      }
+    | None => Alcotest.fail("Failed to parse unresolved filter")
+    }
+  });
+
+/* Printing any filter gives each tile a distinct id and the outer id to debug. */
+let filter_tile_ids = condition => {
+  let ast =
+    MenhirParser.AST.Filter(condition, Atom(Int(Bigint.of_int(1))));
+  let term =
+    Grammar.map_exp_annotation(
+      _ => IdTagged.IdTag.fresh(),
+      MenhirParser.Conversion.Exp.of_menhir_ast(ast),
+    );
+  let seg = exp_to_segment_roundtrip(term);
+  distinct_tile_ids(seg)
+  && Option.exists(debug_tile_id(seg), ~f=Id.equal(Exp.rep_id(term)));
+};
+
 /* Text-only roundtrip: for forms with known segment-level infidelities
    (drv printers hardcode child sorts, e.g. Truth printed at Drv Prop where
    the parser molded it Drv Exp) where secondary preservation is still
@@ -2983,15 +3101,23 @@ in f(42)|},
       {|Sum type: no leading prefix, args|},
       {|type T = A(Int) + B in T|},
     ),
-    /* Filter expressions (hide/eval/pause/debug ... in) and unquote ($) */
-    roundtrip_test({|Filter: hide|}, {|hide 1 in 2|}),
-    roundtrip_test({|Filter: hide spaced|}, {|hide 1  in  2|}),
-    roundtrip_test({|Filter: eval|}, {|eval 1 in 2|}),
-    roundtrip_test({|Filter: eval spaced|}, {|eval 1  in  2|}),
-    roundtrip_test({|Filter: pause|}, {|pause 1 in 2|}),
-    roundtrip_test({|Filter: pause spaced|}, {|pause 1  in  2|}),
-    roundtrip_test({|Filter: debug|}, {|debug 1 in 2|}),
-    roundtrip_test({|Filter: debug spaced|}, {|debug 1  in  2|}),
+    /* Filter expressions: debug <action>(<pat>) in <body> */
+    roundtrip_test({|Filter: hide|}, {|debug hide(1) in 2|}),
+    roundtrip_test({|Filter: hide spaced|}, {|debug hide(1)  in  2|}),
+    roundtrip_test({|Filter: eval|}, {|debug eval(1) in 2|}),
+    roundtrip_test({|Filter: eval spaced|}, {|debug eval(1)  in  2|}),
+    roundtrip_test({|Filter: stop|}, {|debug stop(1) in 2|}),
+    roundtrip_test({|Filter: stop spaced|}, {|debug stop(1)  in  2|}),
+    roundtrip_test({|Filter: step|}, {|debug step(1) in 2|}),
+    roundtrip_test({|Filter: step spaced|}, {|debug step(1)  in  2|}),
+    /* Wildcard ($e, $v) within filter expressions */
+    roundtrip_test({|Wildcard: $e in eval|}, {|debug eval($e) in x|}),
+    roundtrip_test(
+      {|Wildcard: $e preserves spacing|},
+      {|debug eval( $e ) in x|},
+    ),
+    roundtrip_test({|Wildcard: $v in hide|}, {|debug hide($v) in 2|}),
+    roundtrip_test({|Wildcard: in step|}, {|debug step($v) in 2|}),
     /* Drv (of_* end) forms: drv builders/printers thread secondary; without
        this, PreserveExact printed glommed unparseable text (of_propTruthend) */
     roundtrip_text_test({|Drv: of_prop|}, {|of_prop Truth end|}),
@@ -3003,6 +3129,7 @@ in f(42)|},
       {|Drv: of_alfa_exp spaced|},
       {|of_alfa_exp 1  +  2 end|},
     ),
+    unresolved_filter_ids_test,
     roundtrip_text_test({|Drv: of_ctx L|}, {|of_ctx L(x) end|}),
     roundtrip_text_test({|Drv: of_ctx comment L|}, {|of_ctx#note#L(x) end|}),
     roundtrip_text_test(
@@ -3228,6 +3355,13 @@ end|}),
       {|Sig: invalid name|},
       {|type S = { let x : Int; y } in 1|},
     ),
+    ...QuickAndSlow.law(
+         ~quick=60,
+         ~count=500,
+         "Filter: tile ids are unique and debug tile uses outer id",
+         MenhirParser.AST.arb_filter_condition(5),
+         filter_tile_ids,
+       ),
   ],
 );
 

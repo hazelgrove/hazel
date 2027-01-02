@@ -130,6 +130,13 @@ let rec match_exp =
   | (Undefined, _) => None
   | (Atom(a1), Atom(a2)) when Atom.equal(a1, a2) => Some(ctx)
   | (Atom(_), _) => None
+  | (FilterAction(act1), FilterAction(act2))
+      when FilterAction.equal(act1, act2) =>
+    Some(ctx)
+  | (FilterAction(_), _) => None
+  | (Wildcard(sel1), Wildcard(sel2)) when Wildcard.equal(sel1, sel2) =>
+    Some(ctx)
+  | (Wildcard(_), _) => None
   | (ListLit((xs, _)), ListLit((ys, _)))
       when List.length(xs) == List.length(ys) =>
     OptUtil.fold_left_opt(
@@ -215,8 +222,24 @@ let rec match_exp =
     let* ctx = match_exp(alphas, ctx, e1, e3);
     match_exp(alphas, ctx, e2, e4);
   | (HintedTest(_), _) => None
-  | (Filter(f1, e1), Filter(f2, e2)) when f1 == f2 =>
-    match_exp(alphas, ctx, e1, e2)
+  | (Filter(f1, e1), Filter(f2, e2)) =>
+    let* ctx =
+      switch (f1, f2) {
+      | (Unresolved(u1), Unresolved(u2)) => match_exp(alphas, ctx, u1, u2)
+      | (
+          Filter({ pat: p1, act: a1, ids: _ }),
+          Filter({ pat: p2, act: a2, ids: _ }),
+        )
+          when FilterAction.equal(a1, a2) =>
+        match_exp(alphas, ctx, p1, p2)
+      | (Residue(a1, l1), Residue(a2, l2))
+          when FilterAction.equal_action(a1, a2) && l1 == l2 =>
+        Some(ctx)
+      | (Unresolved(_), _)
+      | (Filter(_), _)
+      | (Residue(_), _) => None
+      };
+    match_exp(alphas, ctx, e1, e2);
   | (Filter(_, _), _) => None
   // Note: This code should never be called with closures
   | (Closure(_, e1), Closure(_, e2)) => match_exp(alphas, ctx, e1, e2)
@@ -408,3 +431,19 @@ let match_exp =
   let exp = Substitution.in_exp(exp_env, exp);
   match_exp(~info_map, alphas, exp_r_ctx, exp_r, exp);
 };
+
+/* A selector in a proof goal has no metavariable assignments. Only
+   selectors opt into wildcards, never the two sides of a proof rule. */
+let matches_pattern = (~env=Environment.empty, pat, exp) =>
+  Equality.equality({
+    ...Equality.semantic_settings,
+    ignore_ascriptions: true,
+    ignore_function_types: true,
+    ignore_constructor_types: true,
+    use_expr_wildcards:
+      Some((_, e) => FilterMatcher.is_filter_value(env, e)),
+  }).
+    exp(
+    pat,
+    exp,
+  );

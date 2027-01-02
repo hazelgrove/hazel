@@ -350,12 +350,10 @@ let equality_with =
     | (_, Filter(_, x)) when ignore_filters => exp'(e1, x)
 
     // Expression Wildcards:
-    | (Constructor("$v", _), _) when Option.is_some(use_expr_wildcards) =>
+    | (Wildcard(AnyValue), _) when Option.is_some(use_expr_wildcards) =>
       let check_value = Option.value_exn(use_expr_wildcards);
       check_value(Option.value(env2, ~default=Environment.empty), e2);
-    | (EmptyHole, _) when Option.is_some(use_expr_wildcards) => true
-    | (Constructor("$e", _), _) when Option.is_some(use_expr_wildcards) =>
-      true
+    | (Wildcard(AnyExp), _) when Option.is_some(use_expr_wildcards) => true
 
     /* These variable cases are quite complicated because they account for a lot of concerns.
         * 1. Alpha equivalence :  if either of the variables are bound, we need to check if they are alpha equivalent.
@@ -398,6 +396,13 @@ let equality_with =
           };
         }
       )
+    | (Var(x), _)
+        when
+          List.exists(
+            ~f=((bound, _)) => String.equal(bound, x),
+            alphas_exp,
+          ) =>
+      false
     | (Var(x), _) =>
       open OptUtil.Syntax;
       let lookup1 = {
@@ -412,6 +417,13 @@ let equality_with =
         | None => false // If no handler, just check if they are equal.
         }
       };
+    | (_, Var(y))
+        when
+          List.exists(
+            ~f=((_, bound)) => String.equal(bound, y),
+            alphas_exp,
+          ) =>
+      false
     | (_, Var(y)) =>
       open OptUtil.Syntax;
       let lookup2 = {
@@ -661,6 +673,11 @@ let equality_with =
     | (DrvQuote(d1, s1), DrvQuote(d2, s2)) =>
       s1 == s2 && drv_equal_under(alphas_exp, d1, d2)
     | (DrvQuote(_, _), _) => false
+    | (FilterAction(act1), FilterAction(act2)) =>
+      FilterAction.equal(act1, act2)
+    | (FilterAction(_), _) => false
+    | (Wildcard(sel1), Wildcard(sel2)) => Wildcard.equal(sel1, sel2)
+    | (Wildcard(_), _) => false
     };
   }
   /* A type definition `type T(a, b) = t`: [T] scopes over [t] and over what
@@ -1654,10 +1671,18 @@ let equality_with =
       : bool => {
     let exp' = exp(alphas_exp, alphas_typ);
     switch (f1, f2) {
-    | (Filter({ pat: pat1, act: act1 }), Filter({ pat: pat2, act: act2 })) =>
-      exp'(pat1, pat2) && act1 == act2
+    | (Unresolved(e1), Unresolved(e2)) => exp'(e1, e2)
+    | (Unresolved(_), _) => false
+    /* `ids` is the annotation slot of the filter record; annotations are
+       excluded from equality throughout this module. */
+    | (
+        Filter({ pat: pat1, act: act1, ids: _ }),
+        Filter({ pat: pat2, act: act2, ids: _ }),
+      ) =>
+      exp'(pat1, pat2) && FilterAction.equal(act1, act2)
     | (Filter(_), _) => false
-    | (Residue(_), Residue(_)) => f1 == f2
+    | (Residue(act1, idx1), Residue(act2, idx2)) =>
+      FilterAction.equal_action(act1, act2) && idx1 == idx2
     | (Residue(_), _) => false
     };
   }

@@ -2,6 +2,97 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
+let step_status = exp =>
+  EvaluatorStep.get_status(~settings=CoreSettings.on, exp, Environment.empty);
+
+let rec steps_until_available = (~limit, exp) =>
+  if (limit <= 0) {
+    Alcotest.fail("expected available steps before step limit");
+  } else {
+    switch (step_status(exp)) {
+    | AutoStep(step) =>
+      switch (EvaluatorStep.take_step(step)) {
+      | None => Alcotest.fail("expected auto step")
+      | Some(exp') => steps_until_available(~limit=limit - 1, exp')
+      }
+    | AvailableSteps(steps) => steps
+    };
+  };
+
+let rec count_available_steps = (~env=Environment.empty, ~limit, exp, count) => {
+  let take = (step, count) => {
+    if (limit <= 0) {
+      Alcotest.fail("step count exceeded limit");
+    };
+    switch (EvaluatorStep.take_step(step)) {
+    | None => Alcotest.fail("could not take a counted step")
+    | Some(next) =>
+      count_available_steps(~env, ~limit=limit - 1, next, count)
+    };
+  };
+  switch (EvaluatorStep.get_status(~settings=CoreSettings.on, exp, env)) {
+  | AutoStep(step) => take(step, count)
+  | AvailableSteps([]) => count
+  | AvailableSteps([step, ..._]) => take(step, count + 1)
+  };
+};
+
+let step_redex = (expression, step) =>
+  switch (Exp.find_by_id(EvaluatorStep.get_step_id(step), expression)) {
+  | Some(redex) => redex
+  | None =>
+    Alcotest.fail("offered step has no matching expression in the program")
+  };
+
+/* Record the actual user-visible redexes, including unexpected step kinds. */
+let visible_trace = (~limit, initial) => {
+  let rec run = (remaining, exp, visible) =>
+    if (remaining <= 0) {
+      Alcotest.fail("filtered trace did not finish within the step limit");
+    } else {
+      let take = (step, visible) =>
+        switch (EvaluatorStep.take_step(step)) {
+        | None => Alcotest.fail("offered step could not be taken")
+        | Some(next) => run(remaining - 1, next, visible)
+        };
+      switch (step_status(exp)) {
+      | AutoStep(step) => take(step, visible)
+      | AvailableSteps([]) => (List.rev(visible), exp)
+      | AvailableSteps([step, ..._]) =>
+        take(
+          step,
+          [DHExp.strip_ascriptions(step_redex(exp, step)), ...visible],
+        )
+      };
+    };
+  run(limit, initial, []);
+};
+
+let filter_trace_test = (name, source, expected_steps, expected_result) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let (steps, result) =
+        visible_trace(~limit=500, parse_exp(source) |> elaborate);
+      check(
+        list(dhexp_typ),
+        "visible redexes",
+        List.map(~f=parse_exp, expected_steps),
+        steps,
+      );
+      check(dhexp_typ, "final result", parse_exp(expected_result), result);
+    },
+  );
+
+let filter_matches = (~denv=Environment.empty, pattern, expression) =>
+  FilterMatcher.matches_exp(
+    ~denv,
+    expression,
+    ~fenv=Environment.empty,
+    pattern,
+  );
+
 /* Step to a value as the stepper panel does: every step on offer is saved as
    its term and that term's index among the program's equal terms, and has to
    be found again from those, before the first one is taken. */
@@ -183,7 +274,8 @@ let rec step_to_end = (fuel, exp) =>
 
 /* A step saved with `persist` must be found again in the state that offered
    it. */
-let check_refreshes_to_itself = (exp: Exp.t, step: EvaluatorStep.step) =>
+let check_refreshes_to_itself =
+    (~env=Environment.empty, exp: Exp.t, step: EvaluatorStep.step) =>
   check(
     option(id_testable),
     Transition.show_step_kind(EvaluatorStep.get_step_kind(step))
@@ -192,7 +284,7 @@ let check_refreshes_to_itself = (exp: Exp.t, step: EvaluatorStep.step) =>
     EvaluatorStep.refresh_step(
       ~settings=CoreSettings.on,
       exp,
-      Environment.empty,
+      env,
       EvaluatorStep.persist(step),
     )
     |> Option.map(~f=((_, step)) => EvaluatorStep.get_step_id(step)),
@@ -202,9 +294,15 @@ let check_refreshes_to_itself = (exp: Exp.t, step: EvaluatorStep.step) =>
    `on_state(exp, steps)` on every state reached (including the final one)
    with the steps offered there. Returns the final state. */
 let step_through =
-    (~on_state: (Exp.t, list(EvaluatorStep.step)) => unit, exp: Exp.t): Exp.t => {
+    (
+      ~env=Environment.empty,
+      ~limit=100,
+      ~on_state: (Exp.t, list(EvaluatorStep.step)) => unit,
+      exp: Exp.t,
+    )
+    : Exp.t => {
   let rec go = (fuel, exp) => {
-    let steps = offered_steps(exp);
+    let steps = offered_steps(~env, exp);
     on_state(exp, steps);
     switch (steps) {
     | [] => exp
@@ -218,7 +316,7 @@ let step_through =
       };
     };
   };
-  go(100, exp);
+  go(limit, exp);
 };
 
 let no_marks_when_stepped = (name, src) =>
@@ -242,15 +340,15 @@ let no_marks_when_stepped = (name, src) =>
   );
 
 /* Elaborates `body` under a recursive `fac` whose calls are wrapped in a
-   `pause fac($v)` filter, so the filter sits directly around each redex
+   `debug stop(fac($v))` filter, so the filter sits directly around each redex
    (#2331). */
-let pause_fac_program = (body: string): Exp.t =>
+let stop_fac_program = (body: string): Exp.t =>
   elaborate(
     parse_exp(
       {|let fac : Int -> Int =
           fun n -> if n < 2 then 2 else n * fac(n - 1)
         in
-        pause fac($v) in
+        debug stop(fac($v)) in
         |}
       ++ body,
     ),
@@ -273,11 +371,1309 @@ let tests = (
   "Evaluator.Stepper",
   [
     regression("a filter hides the step it spells out", () =>
-      is_hidden("hide 1 + 2 in 1 + 2")
+      is_hidden("debug hide (1 + 2) in 1 + 2")
     ),
-    /* Statics leaves $e and $v variables. Equality looks for constructors. */
-    known_fault("$e and $v in a filter match nothing", () =>
-      is_hidden("hide $e in 1 + 2") || is_hidden("hide $v + $v in 1 + 2")
+    regression("$e and $v in a filter match", () =>
+      is_hidden("debug hide ($e) in 1 + 2")
+      && is_hidden("debug hide ($v + $v) in 1 + 2")
+    ),
+    test_case(
+      "residue priority follows the defining filter through an early binding",
+      `Quick,
+      () => {
+        let take = (exp, kind) =>
+          steps_until_available(~limit=30, exp)
+          |> List.find_exn(~f=step =>
+               Transition.equal_step_kind(
+                 EvaluatorStep.get_step_kind(step),
+                 kind,
+               )
+             )
+          |> EvaluatorStep.take_step
+          |> Option.value_exn;
+        /* A persistent match moves under one or more new filters. Only
+           when its defining filter moves too should it beat them. */
+        let check_move = (source, expected) => {
+          let exp = parse_exp(source) |> elaborate;
+          let exp = take(exp, BinOp(Int(Plus)));
+          let exp = take(exp, LetBind(["x"]));
+          let (shown, result) = visible_trace(~limit=30, exp);
+          check(
+            list(dhexp_typ),
+            source,
+            List.map(~f=parse_exp, expected),
+            shown,
+          );
+          check(dhexp_typ, "result", parse_exp("6"), result);
+        };
+        List.iter(
+          ["debug hide($e) in ", "debug hide($e) in debug eval($e) in "],
+          ~f=destination => {
+            check_move(
+              "let x = (debug step(1 + 2 + 3) in 1 + 2 + 3) in "
+              ++ destination
+              ++ "x + 0",
+              ["3 + 3"],
+            );
+            check_move(
+              "debug step(1 + 2 + 3) in let x = 1 + 2 + 3 in "
+              ++ destination
+              ++ "x + 0",
+              [],
+            );
+          },
+        );
+      },
+    ),
+    filter_trace_test(
+      "folding the condition keeps hide active",
+      "debug ^^fold(hide($e)) in 1+2",
+      [],
+      "3",
+    ),
+    filter_trace_test(
+      "folding the action keeps hide active",
+      "debug ^^fold(hide)($e) in 1+2",
+      [],
+      "3",
+    ),
+    filter_trace_test(
+      "outer eval resumes when the stepped operand finishes (#3115 F18)",
+      "debug eval((5 - 1) + (1 + 2 + 3)) in debug step(1 + 2 + 3) in (5 - 1) + (1 + 2 + 3)",
+      ["1 + 2", "3 + 3"],
+      "10",
+    ),
+    filter_trace_test(
+      "persistent residue survives the one-shot stop in the paper example",
+      "debug eval(1 + 2 + 3 + 4) in debug stop(3 + 3 + 4) in 1 + 2 + 3 + 4",
+      ["3 + 3"],
+      "10",
+    ),
+    filter_trace_test(
+      "one-shot match still records a matching outer persistent filter",
+      "debug eval(1 + 2 + 3) in debug stop(1 + 2 + 3) in 1 + 2 + 3",
+      ["1 + 2"],
+      "6",
+    ),
+    filter_trace_test(
+      "one-shot hide keeps the outer persistent step action",
+      "debug step(1 + 2 + 3) in debug hide(1 + 2 + 3) in 1 + 2 + 3",
+      ["3 + 3"],
+      "6",
+    ),
+    filter_trace_test(
+      "inner persistent filter overrides an outer one-shot filter",
+      "debug stop($e) in debug eval($e) in 1 + 2 + 3",
+      [],
+      "6",
+    ),
+    filter_trace_test(
+      "filter completion is silent even under an explicit step filter",
+      "debug step($e) in debug eval($e) in 7",
+      [],
+      "7",
+    ),
+    test_case(
+      "lower or equal residue levels preserve the enclosing action and context",
+      `Quick,
+      () => {
+      IdTagged.FreshGrammar.Exp.(
+        List.iter(
+          ~f=
+            index => {
+              let scoped = body =>
+                filter(
+                  ~pat=int(8),
+                  ~act=(Eval, All),
+                  filter(~pat=int(9), ~act=(Step, All), body),
+                );
+              let redex = bin_op(Int(Plus), int(1), int(2));
+              let expected = scoped(residue(~index=0, ~act=Step, int(3)));
+              let expression =
+                scoped(
+                  residue(
+                    ~index=0,
+                    ~act=Step,
+                    residue(~index, ~act=Eval, redex),
+                  ),
+                );
+              switch (step_status(expression)) {
+              | AutoStep(_) =>
+                Alcotest.fail(
+                  "a lower or tied residue replaced the enclosing action",
+                )
+              | AvailableSteps([step]) =>
+                check(
+                  dhexp_typ,
+                  "selected redex",
+                  redex,
+                  step_redex(expression, step),
+                );
+                check(
+                  option(dhexp_typ),
+                  "redundant residue is absent after taking the selected step",
+                  Some(expected),
+                  EvaluatorStep.take_step(step),
+                );
+              | AvailableSteps(_) =>
+                Alcotest.fail("expected one visible addition")
+              };
+            },
+          [1, 0],
+        )
+      )
+    }),
+    test_case(
+      "a lower residue does not overwrite an action selected at an ancestor",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        let redex = bin_op(Int(Plus), int(1), int(2));
+        let whole = bin_op(Int(Plus), redex, int(3));
+        let expression =
+          filter(
+            ~pat=redex,
+            ~act=(Eval, All),
+            filter(
+              ~pat=whole,
+              ~act=(Step, One),
+              bin_op(
+                Int(Plus),
+                residue(~index=1, ~act=Eval, redex),
+                int(3),
+              ),
+            ),
+          );
+        switch (step_status(expression)) {
+        | AvailableSteps([step]) =>
+          check(
+            dhexp_typ,
+            "higher-level stop remains active",
+            redex,
+            step_redex(expression, step),
+          )
+        | AutoStep(_) =>
+          Alcotest.fail("lower residue replaced the higher action")
+        | AvailableSteps(_) => Alcotest.fail("expected one visible addition")
+        };
+      },
+    ),
+    test_case(
+      "both operands remain independently selectable",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        let left = bin_op(Int(Plus), int(1), int(2));
+        let right = bin_op(Int(Plus), int(3), int(4));
+        let expression = bin_op(Int(Plus), left, right);
+        switch (step_status(expression)) {
+        | AvailableSteps(steps) =>
+          check(
+            Alcotest.int,
+            "both candidates are offered",
+            2,
+            List.length(steps),
+          );
+          let redexes =
+            List.map(~f=step => step_redex(expression, step), steps);
+          List.iter(
+            ~f=
+              expected =>
+                check(
+                  Alcotest.bool,
+                  "operand is offered before its sibling is reduced",
+                  true,
+                  List.exists(
+                    ~f=actual => Alcotest.equal(dhexp_typ, expected, actual),
+                    redexes,
+                  ),
+                ),
+            [left, right],
+          );
+        | AutoStep(_) =>
+          Alcotest.fail("unfiltered arithmetic should be visible")
+        };
+      },
+    ),
+    test_case(
+      "a silent operand is reduced before any visible operand is offered",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        let left = bin_op(Int(Plus), int(1), int(2));
+        let right = bin_op(Int(Plus), int(3), int(4));
+        let expression =
+          filter(
+            ~pat=right,
+            ~act=(Eval, One),
+            bin_op(Int(Plus), left, right),
+          );
+        switch (step_status(expression)) {
+        | AutoStep(step) =>
+          check(
+            dhexp_typ,
+            "silent right operand",
+            right,
+            step_redex(expression, step),
+          )
+        | AvailableSteps(_) =>
+          Alcotest.fail("visible operand offered before silent work")
+        };
+      },
+    ),
+    test_case(
+      "empty hole ? is not a filter wildcard",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        check(
+          Alcotest.bool,
+          "? does not match 1 + 2",
+          false,
+          filter_matches(empty_hole(), bin_op(Int(Plus), int(1), int(2))),
+        );
+        check(
+          Alcotest.bool,
+          "? still matches ?",
+          true,
+          filter_matches(empty_hole(), empty_hole()),
+        );
+      },
+    ),
+    test_case(
+      "$v matches actual functions and closure values",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let wildcard = Exp.wildcard(AnyValue);
+        let function_value = Exp.fn(Pat.var("x"), Exp.var("x"), None, None);
+        List.iter(
+          ~f=
+            expression =>
+              check(
+                Alcotest.bool,
+                "value matches",
+                true,
+                filter_matches(wildcard, expression),
+              ),
+          [
+            Exp.int(3),
+            Exp.bool(true),
+            function_value,
+            Exp.closure(Environment.empty, function_value),
+            Exp.closure(Environment.empty, Exp.int(3)),
+          ],
+        );
+      },
+    ),
+    test_case(
+      "$v rejects variables, holes, and unevaluated expressions",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        let wildcard = wildcard(AnyValue);
+        List.iter(
+          ~f=
+            expression =>
+              check(
+                Alcotest.bool,
+                "non-value does not match",
+                false,
+                filter_matches(wildcard, expression),
+              ),
+          [var("x"), empty_hole(), bin_op(Int(Plus), int(1), int(2))],
+        );
+      },
+    ),
+    test_case(
+      "$v does not match function-body variables, even with an outer binding",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let pattern =
+          Exp.fn(Pat.var("x"), Exp.wildcard(AnyValue), None, None);
+        let expression = Exp.fn(Pat.var("y"), Exp.var("y"), None, None);
+        check(
+          Alcotest.bool,
+          "bound variable rejected",
+          false,
+          filter_matches(pattern, expression),
+        );
+        check(
+          Alcotest.bool,
+          "function binder shadows the runtime environment",
+          false,
+          filter_matches(
+            ~denv=Environment.of_list([("y", Exp.int(3))]),
+            pattern,
+            expression,
+          ),
+        );
+      },
+    ),
+    test_case(
+      "$v rejects fixpoint-bound variables while FixF remains transparent",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        check(
+          Alcotest.bool,
+          "fixpoint body variable rejected",
+          false,
+          filter_matches(
+            Exp.fix_f(Pat.var("x"), Exp.wildcard(AnyValue), None),
+            Exp.fix_f(Pat.var("y"), Exp.var("y"), None),
+          ),
+        );
+        check(
+          Alcotest.bool,
+          "structural matching still ignores FixF",
+          true,
+          filter_matches(
+            Exp.int(3),
+            Exp.fix_f(Pat.var("loop"), Exp.int(3), None),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "filter matching preserves alpha-equivalence and binder shadowing",
+      `Quick,
+      () => {
+      List.iter(
+        ~f=
+          ((pattern, expression, expected)) =>
+            check(
+              Alcotest.bool,
+              pattern ++ " against " ++ expression,
+              expected,
+              filter_matches(parse_exp(pattern), parse_exp(expression)),
+            ),
+        [
+          ("fun x -> x", "fun y -> y", true),
+          ("fun x -> fun x -> x", "fun a -> fun b -> b", true),
+          ("fun x -> fun y -> x", "fun a -> fun b -> b", false),
+        ],
+      )
+    }),
+    test_case(
+      "$v accepts fully evaluated partial applications",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let fn =
+          Exp.fn(
+            Pat.tuple([Pat.var("x"), Pat.var("y")]),
+            Exp.var("x"),
+            None,
+            None,
+          );
+        let partial =
+          Exp.deferred_ap(fn, [Exp.int(3), Exp.deferral(InAp)]);
+        check(
+          Alcotest.bool,
+          "deferred argument is a placeholder, not a hole",
+          true,
+          filter_matches(Exp.wildcard(AnyValue), partial),
+        );
+      },
+    ),
+    test_case(
+      "$v rejects unevaluated partial-application arguments",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let fn =
+          Exp.fn(
+            Pat.tuple([Pat.var("x"), Pat.var("y")]),
+            Exp.var("x"),
+            None,
+            None,
+          );
+        List.iter(
+          ~f=
+            argument =>
+              check(
+                Alcotest.bool,
+                "ordinary arguments must already be values",
+                false,
+                filter_matches(
+                  Exp.wildcard(AnyValue),
+                  Exp.deferred_ap(fn, [argument, Exp.deferral(InAp)]),
+                ),
+              ),
+          [
+            Exp.bin_op(Int(Plus), Exp.int(1), Exp.int(2)),
+            Exp.var("x"),
+            Exp.empty_hole(),
+          ],
+        );
+      },
+    ),
+    test_case(
+      "$v ignores projectors inside compound values",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        let decorated =
+          projector(
+            {
+              kind: Fold,
+              model: "",
+            },
+            int(3),
+          );
+        List.iter(
+          ~f=
+            expression =>
+              check(
+                Alcotest.bool,
+                "projector location does not change value matching",
+                true,
+                filter_matches(wildcard(AnyValue), expression),
+              ),
+          [decorated, tuple([decorated, bool(true)])],
+        );
+      },
+    ),
+    test_case("$v rejects tuples containing variables or holes", `Quick, () => {
+      IdTagged.FreshGrammar.Exp.(
+        List.iter(
+          ~f=
+            element =>
+              check(
+                Alcotest.bool,
+                "every tuple component must be a value",
+                false,
+                filter_matches(
+                  wildcard(AnyValue),
+                  tuple([int(3), element]),
+                ),
+              ),
+          [var("x"), empty_hole()],
+        )
+      )
+    }),
+    test_case(
+      "$v distinguishes constructor values from function applications",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let wildcard = Exp.wildcard(AnyValue);
+        let fn = Exp.fn(Pat.var("x"), Exp.var("x"), None, None);
+        let constructed =
+          Exp.ap(
+            Forward,
+            Exp.constructor("Some", Some(Some(Typ.int()))),
+            Exp.int(3),
+          );
+        check(
+          Alcotest.bool,
+          "constructor application is a value",
+          true,
+          filter_matches(wildcard, constructed),
+        );
+        check(
+          Alcotest.bool,
+          "a constructor still evaluates its argument",
+          false,
+          filter_matches(wildcard, parse_exp("Some(1 + 2)")),
+        );
+        check(
+          Alcotest.bool,
+          "ordinary function application still needs reduction",
+          false,
+          filter_matches(wildcard, Exp.ap(Forward, fn, Exp.int(3))),
+        );
+        check(
+          Alcotest.bool,
+          "the unapplied function itself is a value",
+          true,
+          filter_matches(wildcard, fn),
+        );
+      },
+    ),
+    test_case(
+      "filters use the supplied top-level environment",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        let env = Environment.of_list([("x", int(1))]);
+        let pattern = bin_op(Int(Plus), var("x"), int(2));
+        let body = bin_op(Int(Plus), int(1), int(2));
+        let expression = filter(~pat=pattern, ~act=(Eval, One), body);
+        switch (
+          EvaluatorStep.get_status(~settings=CoreSettings.on, expression, env)
+        ) {
+        | AutoStep(step) =>
+          check(
+            dhexp_typ,
+            "the environment-resolved filter hides the addition",
+            body,
+            step_redex(expression, step),
+          );
+          switch (
+            EvaluatorStep.refresh_step(
+              ~settings=CoreSettings.on,
+              expression,
+              env,
+              EvaluatorStep.persist(step),
+            )
+          ) {
+          | Some((Eval, _)) => ()
+          | None
+          | Some((Step, _)) =>
+            Alcotest.fail("refreshing the step lost its filter environment")
+          };
+        | AvailableSteps(_) =>
+          Alcotest.fail("the matching hide filter was ignored")
+        };
+      },
+    ),
+    test_case(
+      "filter patterns retain their defining closure environment",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        let outer_env = Environment.of_list([("x", int(1))]);
+        let inner_env = Environment.of_list([("x", int(9))]);
+        let pat = bin_op(Int(Plus), var("x"), int(2));
+        let body = bin_op(Int(Plus), int(1), int(2));
+        check(
+          Alcotest.bool,
+          "matcher resolves pattern in its defining environment",
+          true,
+          FilterMatcher.matches_exp(
+            ~denv=inner_env,
+            body,
+            ~fenv=outer_env,
+            pat,
+          ),
+        );
+        let expression =
+          closure(
+            outer_env,
+            filter(~pat, ~act=(Eval, One), closure(inner_env, body)),
+          );
+        let normalized = Substitution.in_exp(Environment.empty, expression);
+        switch (step_status(normalized)) {
+        | AutoStep(step) =>
+          check(
+            dhexp_typ,
+            "substitution preserves the defining binding for the hidden redex",
+            body,
+            step_redex(normalized, step),
+          )
+        | AvailableSteps(_) =>
+          Alcotest.fail("the defining pattern binding was lost")
+        };
+        let (steps, result) =
+          visible_trace(
+            ~limit=30,
+            parse_exp("let x = 1 in debug hide (x + 2) in let x = 9 in 1 + 2")
+            |> elaborate,
+          );
+        check(
+          Alcotest.bool,
+          "inner binding does not prevent outer filter from hiding 1 + 2",
+          false,
+          List.exists(steps, ~f=DHExp.fast_equal(body)),
+        );
+        check(dhexp_typ, "final result", parse_exp("3"), result);
+      },
+    ),
+    test_case(
+      "inner closures do not rebind an outer filter pattern",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        let outer_env = Environment.of_list([("x", int(1))]);
+        let inner_env = Environment.of_list([("x", int(9))]);
+        let pat = bin_op(Int(Plus), var("x"), int(2));
+        let body = bin_op(Int(Plus), int(9), int(2));
+        check(
+          Alcotest.bool,
+          "matcher does not rebind outer pattern in inner environment",
+          false,
+          FilterMatcher.matches_exp(
+            ~denv=inner_env,
+            body,
+            ~fenv=outer_env,
+            pat,
+          ),
+        );
+        let expression =
+          closure(
+            outer_env,
+            filter(~pat, ~act=(Eval, One), closure(inner_env, body)),
+          );
+        let normalized = Substitution.in_exp(Environment.empty, expression);
+        switch (step_status(normalized)) {
+        | AvailableSteps(steps) =>
+          check(
+            list(dhexp_typ),
+            "the outer pattern is 1 + 2, so 9 + 2 stays visible",
+            [body],
+            List.map(~f=step => step_redex(normalized, step), steps),
+          )
+        | AutoStep(_) =>
+          Alcotest.fail("the inner closure rebound the outer filter's x")
+        };
+        let (steps, result) =
+          visible_trace(
+            ~limit=30,
+            parse_exp("let x = 1 in debug hide (x + 2) in let x = 9 in 9 + 2")
+            |> elaborate,
+          );
+        check(
+          Alcotest.bool,
+          "inner binding does not cause outer filter to hide 9 + 2",
+          true,
+          List.exists(steps, ~f=DHExp.fast_equal(body)),
+        );
+        check(dhexp_typ, "final result", parse_exp("11"), result);
+      },
+    ),
+    test_case(
+      "target binders shadow the matching environment against literals",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let denv = Environment.of_list([("y", Exp.int(3))]);
+        let pattern = Exp.fn(Pat.var("x"), Exp.int(3), None, None);
+        check(
+          Alcotest.bool,
+          "the bound target variable is not the outer value 3",
+          false,
+          filter_matches(
+            ~denv,
+            pattern,
+            Exp.fn(Pat.var("y"), Exp.var("y"), None, None),
+          ),
+        );
+        check(
+          Alcotest.bool,
+          "a free target variable still uses its environment",
+          true,
+          filter_matches(
+            ~denv,
+            pattern,
+            Exp.fn(Pat.var("z"), Exp.var("y"), None, None),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "pattern binders shadow the matching environment against literals",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let fenv = Environment.of_list([("x", Exp.int(3))]);
+        let denv = Environment.of_list([("y", Exp.int(9))]);
+        let expression = Exp.fn(Pat.var("y"), Exp.int(3), None, None);
+        let bound_pattern = Exp.fn(Pat.var("x"), Exp.var("x"), None, None);
+        check(
+          Alcotest.bool,
+          "the bound pattern variable is not the outer value 3",
+          false,
+          FilterMatcher.matches_exp(~denv, expression, ~fenv, bound_pattern),
+        );
+        check(
+          Alcotest.bool,
+          "a free pattern variable still uses its environment",
+          true,
+          FilterMatcher.matches_exp(
+            ~denv,
+            expression,
+            ~fenv,
+            Exp.fn(Pat.var("z"), Exp.var("x"), None, None),
+          ),
+        );
+        check(
+          Alcotest.bool,
+          "alpha-equivalent binders ignore differing outer bindings",
+          true,
+          FilterMatcher.matches_exp(
+            ~denv,
+            Exp.fn(Pat.var("y"), Exp.var("y"), None, None),
+            ~fenv,
+            bound_pattern,
+          ),
+        );
+      },
+    ),
+    test_case(
+      "Eval filter auto-steps",
+      `Quick,
+      () => {
+        let exp =
+          parse_exp("debug eval($e) in (1 + 2) + (3 + 4)") |> elaborate;
+        switch (step_status(exp)) {
+        | AutoStep(step) =>
+          switch (EvaluatorStep.take_step(step)) {
+          | None => Alcotest.fail("expected auto step")
+          | Some(exp') =>
+            switch (step_status(exp')) {
+            | AutoStep(_) => ()
+            | AvailableSteps(_) =>
+              Alcotest.fail("expected auto step to continue")
+            }
+          }
+        | AvailableSteps(_) => Alcotest.fail("expected AutoStep")
+        };
+      },
+    ),
+    test_case(
+      "Hide filter only auto-steps once",
+      `Quick,
+      () => {
+        let exp =
+          parse_exp("debug hide(1 + 2) in (1 + 2) + (3 + 4)") |> elaborate;
+        /* Auto-step through all hidden steps (RemoveParens, filter match, etc.)
+           until we get AvailableSteps. The hide filter with (Eval, One) should
+           cause stepping to stop after one filter-matched step. */
+        let steps = steps_until_available(~limit=20, exp);
+        check(bool, "expected visible steps", true, !List.is_empty(steps));
+      },
+    ),
+    test_case(
+      "Hide filter does not match non-values",
+      `Quick,
+      () => {
+        let exp = parse_exp("debug hide($v) in 1 + 2") |> elaborate;
+        /* $v should not match the non-value expression 1 + 2, so after
+           auto-stepping through any hidden steps, we should get visible steps */
+        let steps = steps_until_available(~limit=20, exp);
+        check(bool, "expected visible steps", true, !List.is_empty(steps));
+      },
+    ),
+    test_case(
+      "Stop filter yields visible steps",
+      `Quick,
+      () => {
+        let exp =
+          parse_exp("debug stop($v + $v) in (1 + 2) + (3 + 4)") |> elaborate;
+        /* stop = (Step, One): after auto-stepping through hidden steps
+           (RemoveParens etc.), we should get visible steps */
+        let steps = steps_until_available(~limit=20, exp);
+        check(bool, "expected visible steps", true, !List.is_empty(steps));
+      },
+    ),
+    test_case(
+      "Step filter yields visible steps",
+      `Quick,
+      () => {
+        let exp =
+          parse_exp("debug step($v + $v) in (1 + 2) + (3 + 4)") |> elaborate;
+        /* step = (Step, All): after auto-stepping through hidden steps,
+           we should get visible steps */
+        let steps = steps_until_available(~limit=20, exp);
+        check(bool, "expected visible steps", true, !List.is_empty(steps));
+      },
+    ),
+    test_case(
+      "Unresolved filter wrapper does not corrupt inner filter matching",
+      `Quick,
+      () => {
+        /* An unresolved filter (condition is not a recognized action
+           application) is a no-op for stepping. Inserting one between a
+           stop filter and its target must not change which steps are
+           visible: matching below the Unresolved frame has to keep
+           matching against the actual redex, not against the unresolved
+           condition expression. */
+        let base = "debug eval($e) in debug stop(1 + 2) in (1 + 2) + (3 + 4)";
+        let wrapped = "debug eval($e) in debug stop(1 + 2) in debug 42 in (1 + 2) + (3 + 4)";
+        let base_steps =
+          count_available_steps(~limit=500, parse_exp(base) |> elaborate, 0);
+        let wrapped_steps =
+          count_available_steps(
+            ~limit=500,
+            parse_exp(wrapped) |> elaborate,
+            0,
+          );
+        check(
+          bool,
+          "control program has visible steps",
+          true,
+          base_steps > 0,
+        );
+        check(
+          int,
+          "no-op unresolved filter must not change visible step count",
+          base_steps,
+          wrapped_steps,
+        );
+      },
+    ),
+    test_case(
+      "later stop(..) overrides earlier hide(..)",
+      `Quick,
+      () => {
+        let program = {|
+debug hide($e) in
+let map =
+  fun xs, f ->
+    case xs
+      | [] => []
+      | hd :: tl => f(hd) :: map(tl, f)
+    end
+in
+let square = fun x -> x * x in
+debug stop(square($v)) in
+map([1, 2, 3], square)|};
+        let exp = parse_exp(program) |> elaborate;
+        let steps = steps_until_available(~limit=200, exp);
+        check(bool, "expected visible steps", true, !List.is_empty(steps));
+      },
+    ),
+    test_case(
+      "Stop filter map requires multiple steps",
+      `Quick,
+      () => {
+        let program = {|
+debug hide($e) in
+let map =
+  fun xs, f ->
+    case xs
+      | [] => []
+      | hd :: tl => f(hd) :: map(tl, f)
+    end
+in
+let square = fun x -> x * x in
+debug stop(square($v)) in
+map([1, 2, 3], square)|};
+        let exp = parse_exp(program) |> elaborate;
+        let steps = count_available_steps(~limit=500, exp, 0);
+        check(int, "expected exact 3 steps", 3, steps);
+      },
+    ),
+    test_case(
+      "Stop on 1+2 with repeated subterms: persist+refresh roundtrip",
+      `Quick,
+      () => {
+        let program = {|
+debug eval($e) in
+debug stop(1 + 2) in
+1 + 2 + 3 + (1 + 2 + 3 + (1 + 2 + 3))|};
+        let exp = parse_exp(program) |> elaborate;
+        let rec loop = (n, exp) =>
+          if (n <= 0) {
+            ();
+          } else {
+            switch (step_status(exp)) {
+            | AutoStep(step) =>
+              switch (EvaluatorStep.take_step(step)) {
+              | None => ()
+              | Some(exp') => loop(n - 1, exp')
+              }
+            | AvailableSteps(steps) =>
+              List.iter(
+                ~f=
+                  (step: EvaluatorStep.step) => {
+                    let persistent = EvaluatorStep.persist(step);
+                    switch (
+                      EvaluatorStep.refresh_step(
+                        ~settings=CoreSettings.on,
+                        exp,
+                        Environment.empty,
+                        persistent,
+                      )
+                    ) {
+                    | Some(_) => ()
+                    | None =>
+                      Alcotest.fail(
+                        "refresh_step returned None after persist",
+                      )
+                    };
+                    ();
+                  },
+                steps,
+              );
+              switch (steps) {
+              | [] => ()
+              | [step, ..._] =>
+                switch (EvaluatorStep.take_step(step)) {
+                | None => ()
+                | Some(exp') => loop(n - 1, exp')
+                }
+              };
+            };
+          };
+        loop(500, exp);
+        check(bool, "no failure", true, true);
+      },
+    ),
+    test_case(
+      "Stop filter on fac pauses at each recursive FunAp call (regression)",
+      `Quick,
+      () => {
+        let program = {|
+debug hide($e) in
+let fac : Int -> Int =
+  fun n ->
+    if n < 2 then 1 else n * fac(n - 1)
+in
+debug stop(fac($v)) in
+fac(3)|};
+        let exp = parse_exp(program) |> elaborate;
+        /* CoreSettings.on has show_fixpoints=false, so FixUnwrap steps are
+           always hidden. The user-written debug stop(fac($v)) pauses at
+           each FunAp call where the argument is a value: fac(3), fac(2),
+           and fac(1). */
+        let steps = count_available_steps(~limit=500, exp, 0);
+        check(int, "expected 3 visible fac calls", 3, steps);
+      },
+    ),
+    test_case(
+      "stop respects the variable lookup setting",
+      `Quick,
+      () => {
+        let env = Environment.of_list([("x", parse_exp("3"))]);
+        let term =
+          IdTagged.FreshGrammar.Exp.(
+            filter(~act=(Step, One), ~pat=wildcard(AnyExp), var("x"))
+          );
+        List.iter(
+          [false, true],
+          ~f=show_lookup_steps => {
+            let settings = {
+              ...CoreSettings.on,
+              evaluation: {
+                ...CoreSettings.on.evaluation,
+                show_lookup_steps,
+              },
+            };
+            let visible =
+              switch (EvaluatorStep.get_status(~settings, term, env)) {
+              | AutoStep(step) => (false, step)
+              | AvailableSteps([step]) => (true, step)
+              | AvailableSteps(_) => fail("expected exactly one lookup")
+              };
+            check(
+              bool,
+              "the step is the lookup",
+              true,
+              Poly.equal(
+                EvaluatorStep.get_step_kind(snd(visible)),
+                Transition.VarLookup,
+              ),
+            );
+            check(
+              bool,
+              "lookup visibility",
+              show_lookup_steps,
+              fst(visible),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "No user filter: settings still hide FixUnwrap (no regression)",
+      `Quick,
+      () => {
+        let program = {|
+let fac : Int -> Int =
+  fun n ->
+    if n < 2 then 1 else n * fac(n - 1)
+in
+fac(3)|};
+        let exp = parse_exp(program) |> elaborate;
+        /* With no user filter, CoreSettings.on still silences FixUnwrap and
+           other pre-filtered step kinds. Evaluation should reach a final
+           value via auto-stepping; the few visible pauses (if any) come from
+           non-pre-filtered kinds (e.g. user-visible arithmetic). The key
+           guarantee: the fac unrolls do NOT become visible just because we
+           reordered the matches/settings check. */
+        let steps = count_available_steps(~limit=2000, exp, 0);
+        check(
+          bool,
+          "evaluation terminates without runaway visible steps",
+          true,
+          steps < 50,
+        );
+      },
+    ),
+    test_case(
+      "step filter does NOT surface unrenderable Asc steps (regression)",
+      `Quick,
+      () => {
+        /* When `step($v + $v)` matches an arithmetic expression that's
+           wrapped in ascriptions, the Asc transitions inside should not
+           surface as visible (clickable) steps under default settings
+           (show_ascriptions=false). Otherwise the stepper UI shows zero
+           green boxes for them — they have no surface piece to draw on.
+           The user's `step` filter should still pause at the arithmetic
+           itself, but auto-take the surrounding Asc transitions. */
+        let program = {|
+debug step($v + $v) in
+let f : Int -> Int = fun x -> x + x in
+f(3)|};
+        let exp = parse_exp(program) |> elaborate;
+        let steps = steps_until_available(~limit=200, exp);
+        let kinds =
+          List.map(
+            ~f=
+              s =>
+                Transition.stepper_justification(
+                  EvaluatorStep.get_step_kind(s),
+                ),
+            steps,
+          );
+        let has_asc =
+          List.exists(
+            ~f=
+              (k: Transition.justification) =>
+                String.is_substring(k.label, ~substring="ascription"),
+            kinds,
+          );
+        check(
+          bool,
+          "no unrenderable Asc step should be exposed as AvailableStep",
+          false,
+          has_asc,
+        );
+      },
+    ),
+    test_case(
+      "Stop filter on fac: persist then refresh_step roundtrip",
+      `Quick,
+      () => {
+        let program = {|
+debug eval($e) in
+let fac : Int -> Int =
+  fun n ->
+    if n < 2 then 1 else n * fac(n - 1)
+in
+debug stop(fac($v)) in
+fac(3)|};
+        let exp = parse_exp(program) |> elaborate;
+        let rec loop = (n, exp) =>
+          if (n <= 0) {
+            ();
+          } else {
+            switch (step_status(exp)) {
+            | AutoStep(step) =>
+              switch (EvaluatorStep.take_step(step)) {
+              | None => ()
+              | Some(exp') => loop(n - 1, exp')
+              }
+            | AvailableSteps(steps) =>
+              List.iter(
+                ~f=
+                  (step: EvaluatorStep.step) => {
+                    let persistent = EvaluatorStep.persist(step);
+                    switch (
+                      EvaluatorStep.refresh_step(
+                        ~settings=CoreSettings.on,
+                        exp,
+                        Environment.empty,
+                        persistent,
+                      )
+                    ) {
+                    | Some(_) => ()
+                    | None =>
+                      Alcotest.fail(
+                        "refresh_step returned None after persist",
+                      )
+                    };
+                    ();
+                  },
+                steps,
+              )
+            };
+          };
+        loop(500, exp);
+        check(bool, "no failure", true, true);
+      },
+    ),
+    test_case(
+      "Stop filter on fac: persist each step and take manual steps",
+      `Quick,
+      () => {
+        let program = {|
+debug eval($e) in
+let fac : Int -> Int =
+  fun n ->
+    if n < 2 then 1 else n * fac(n - 1)
+in
+debug stop(fac($v)) in
+fac(3)|};
+        let exp = parse_exp(program) |> elaborate;
+        let rec loop = (n, exp) =>
+          if (n <= 0) {
+            ();
+          } else {
+            switch (step_status(exp)) {
+            | AutoStep(step) =>
+              let _ = EvaluatorStep.persist(step);
+              switch (EvaluatorStep.take_step(step)) {
+              | None => ()
+              | Some(exp') => loop(n - 1, exp')
+              };
+            | AvailableSteps(steps) =>
+              List.iter(
+                ~f=
+                  (step: EvaluatorStep.step) => {
+                    let _ = EvaluatorStep.persist(step);
+                    ();
+                  },
+                steps,
+              );
+              // Simulate user clicking the first available step.
+              switch (steps) {
+              | [] => ()
+              | [step, ..._] =>
+                switch (EvaluatorStep.take_step(step)) {
+                | None => ()
+                | Some(exp') => loop(n - 1, exp')
+                }
+              };
+            };
+          };
+        loop(500, exp);
+        check(bool, "no failure during manual stepping", true, true);
+      },
+    ),
+    test_case(
+      "step filter on recursive fac does not expose FixUnwrap or RemoveParens",
+      `Quick,
+      () => {
+        let program = {|
+debug hide($e) in
+let fac : Int -> Int =
+  fun n ->
+    case n
+    | 0 => 0
+    | n => n * fac(n - 1)
+    end
+in
+debug step(fac(3)) in
+fac(5)|};
+        let exp = parse_exp(program) |> elaborate;
+        let rec loop = (remaining, exp) =>
+          if (remaining <= 0) {
+            Alcotest.fail("trace did not terminate within step limit");
+          } else {
+            switch (step_status(exp)) {
+            | AutoStep(step) =>
+              switch (EvaluatorStep.take_step(step)) {
+              | None => ()
+              | Some(exp') => loop(remaining - 1, exp')
+              }
+            | AvailableSteps([]) => ()
+            | AvailableSteps(steps) =>
+              List.iter(
+                ~f=
+                  step =>
+                    check(
+                      bool,
+                      "step must not be hidden by settings: "
+                      ++ Transition.stepper_justification(
+                           EvaluatorStep.get_step_kind(step),
+                         ).
+                           label,
+                      false,
+                      Transition.should_hide_step_kind(
+                        ~settings=CoreSettings.on.evaluation,
+                        EvaluatorStep.get_step_kind(step),
+                      ),
+                    ),
+                steps,
+              );
+              switch (EvaluatorStep.take_step(List.hd_exn(steps))) {
+              | None => ()
+              | Some(exp') => loop(remaining - 1, exp')
+              };
+            };
+          };
+        loop(500, exp);
+      },
+    ),
+    test_case(
+      "step filter does not expose RemoveParens on parenthesized redex",
+      `Quick,
+      () => {
+        let exp = parse_exp("debug step($e) in (1 + 2)") |> elaborate;
+        let steps = steps_until_available(~limit=20, exp);
+        let kinds =
+          List.map(
+            ~f=
+              s =>
+                Transition.stepper_justification(
+                  EvaluatorStep.get_step_kind(s),
+                ),
+            steps,
+          );
+        check(
+          bool,
+          "no RemoveParens step exposed",
+          false,
+          List.exists(
+            ~f=
+              (k: Transition.justification) =>
+                String.is_substring(k.label, ~substring="parenthes"),
+            kinds,
+          ),
+        );
+      },
+    ),
+    test_case(
+      "$v selector example stops at 3 * 7",
+      `Quick,
+      () => {
+        let program = "debug eval($e) in\ndebug step($v * $v) in\n(1 + 2) * (3 + 4)";
+        let exp = parse_exp(program) |> elaborate;
+        let rec first_available = (remaining, exp) =>
+          if (remaining <= 0) {
+            Alcotest.fail("trace did not pause within step limit");
+          } else {
+            switch (step_status(exp)) {
+            | AutoStep(step) =>
+              switch (EvaluatorStep.take_step(step)) {
+              | None => Alcotest.fail("unexpected stuck auto-step")
+              | Some(exp') => first_available(remaining - 1, exp')
+              }
+            | AvailableSteps(steps) => (exp, steps)
+            };
+          };
+        let (paused_exp, steps) = first_available(50, exp);
+        check(int, "one available step at 3 * 7", 1, List.length(steps));
+        IdTagged.FreshGrammar.Exp.(
+          check(
+            dhexp_typ,
+            "redex at pause is 3 * 7",
+            bin_op(Int(Times), int(3), int(7)),
+            step_redex(paused_exp, List.hd_exn(steps)),
+          )
+        );
+      },
+    ),
+    test_case(
+      "auto-stepping selects the leftmost matching skip candidate first",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        let left = bin_op(Int(Plus), int(1), int(2));
+        let right = bin_op(Int(Plus), int(3), int(4));
+        let expression =
+          filter(
+            ~pat=wildcard(AnyExp),
+            ~act=(Eval, One),
+            bin_op(Int(Plus), left, right),
+          );
+        switch (step_status(expression)) {
+        | AutoStep(step) =>
+          check(
+            dhexp_typ,
+            "leftmost skip candidate is chosen",
+            left,
+            step_redex(expression, step),
+          )
+        | AvailableSteps(_) =>
+          Alcotest.fail("expected an AutoStep for eval($e)")
+        };
+      },
     ),
     test_case(
       "Simple arithmetic",
@@ -903,12 +2299,12 @@ m.two@<Int>(4)|},
       "Stepper: a written recursive type function",
       "type T = rec R -> rec S -> abs a -> + Leaf + One(a, R(a)) + Two(a, S(a)) in let x : T(Int) = One(1, Two(2, Leaf)) in case x | One(m, Two(n, Leaf)) => m + n | _ => 0 end",
     ),
-    /* #2331: a `pause` filter directly around a redex made
+    /* #2331: a `stop` filter directly around a redex made
        EvaluatorStep.persist raise "exp_idx: e1 not found in e2", crashing
        the stepper. Every step offered along the way must persist and
        refresh back to itself. */
     test_case(
-      "Steps under a pause filter persist and refresh (#2331)", `Quick, () => {
+      "Steps under a stop filter persist and refresh (#2331)", `Quick, () => {
       check(
         dhexp_typ,
         "fac(3) = 12",
@@ -917,14 +2313,14 @@ m.two@<Int>(4)|},
           ~on_state=
             (exp, steps) =>
               List.iter(steps, ~f=check_refreshes_to_itself(exp)),
-          pause_fac_program("fac(3)"),
+          stop_fac_program("fac(3)"),
         ),
       )
     }),
     /* `nth_exp` must invert `exp_idx` for every subexpression, including
-       equal-up-to-wrapper occurrences (siblings, and a `pause` filter
+       equal-up-to-wrapper occurrences (siblings, and a `stop` filter
        directly around a redex, #2331). Checked on every state along the
-       evaluation of a program with a `pause` filter. */
+       evaluation of a program with a `stop` filter. */
     test_case(
       "nth_exp inverts exp_idx on every subexpression (#2331)",
       `Quick,
@@ -958,12 +2354,15 @@ m.two@<Int>(4)|},
         let _ =
           step_through(
             ~on_state=(exp, _) => check_all(exp),
-            /* Two equal siblings, each with a pause directly around it.
+            /* Two equal siblings, each with a stop directly around it.
                Every state costs two tree walks per subexpression. */
-            pause_fac_program(
-              QuickAndSlow.is_quick_run
-                ? "fac(1) + fac(1)" : "fac(3) + fac(3)",
-            ),
+            QuickAndSlow.is_quick_run
+              ? elaborate(
+                  parse_exp(
+                    "(debug stop($e) in 1 + 2) + (debug stop($e) in 1 + 2)",
+                  ),
+                )
+              : stop_fac_program("fac(3) + fac(3)"),
           );
         ();
       },

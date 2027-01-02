@@ -490,6 +490,7 @@ module Terms = {
             Filter({
               pat: Exp.fresh(Module([item()])),
               act,
+              ids: IdTagged.IdTag.fresh(),
             }),
           () =>
             Filter({
@@ -499,8 +500,21 @@ module Terms = {
                 depth <= 0
                   ? Exp.fresh(Module([Mod.fresh(ModExp(e()))])) : e(),
               act,
+              ids: IdTagged.IdTag.fresh(),
             }),
-          () => Residue(0, act),
+          () =>
+            Unresolved(
+              Exp.fresh(
+                Ap(
+                  Forward,
+                  Exp.fresh(FilterAction(act)),
+                  Exp.fresh(
+                    Wildcard(QCheck.Gen.oneof_list(Wildcard.all, st)),
+                  ),
+                ),
+              ),
+            ),
+          () => Residue(fst(act), 0),
         ]);
       Exp.fresh(Filter(kind, e()));
     };

@@ -978,9 +978,6 @@ module Written = {
         (["type", "=", "in"], [TPat, Typ]),
         (["use", "in"], [Typ]),
         (["module M =", "in"], [Exp]),
-        (["eval", "in"], [Exp]),
-        (["hide", "in"], [Exp]),
-        (["pause", "in"], [Exp]),
         (["debug", "in"], [Exp]),
         (["if", "then", "else"], [Exp, Exp]),
       |]

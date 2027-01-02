@@ -140,6 +140,8 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
     String.equal(n1, n2) && typ_equal(e1, e2) && typ_equal(a1, a2)
   | (BadOperator(s1), BadOperator(s2)) => String.equal(s1, s2)
   | (BadLivelitModel(t1), BadLivelitModel(t2)) => typ_equal(t1, t2)
+  | (WildcardOutsidePattern, WildcardOutsidePattern) => true
+  | (InvalidFilter, InvalidFilter) => true
   | (Redundant, Redundant) => true
   | (CtrPatMissingArg(a), CtrPatMissingArg(b)) => Constructor.equal(a, b)
   | (CtrExtraArg(a), CtrExtraArg(b)) => Constructor.equal(a, b)
@@ -253,6 +255,8 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       ExpectedSignatureName |
       ExpectedTheoremName |
       ExpectedStringLiteral |
+      WildcardOutsidePattern |
+      InvalidFilter |
       IsMulti |
       DuplicateLabel(_) |
       DuplicateVar(_),
@@ -716,6 +720,40 @@ module FTemp =
     let default_value = (): IdTagged.IdTag.t => IdTagged.IdTag.temp();
   });
 
+/* Collect every id present in the surface expression by walking all
+   sub-term annotations (exp / pat / typ / tpat / ...). */
+let collect_ids = (exp: Exp.t): list(Id.t) => {
+  let acc = ref([]);
+  let collect = (a: IdTagged.IdTag.t) => {
+    acc := a.ids @ acc^;
+    a;
+  };
+  let _ = Grammar.map_exp_annotation(collect, exp);
+  acc^;
+};
+
+/* Every id that appears in the surface term must resolve to some Info.t
+   in the map produced by statics. */
+let info_map_preserves_ids = (name, src) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let exp = parse_exp(src);
+      let m = statics(exp);
+      let missing =
+        collect_ids(exp)
+        |> List.filter(~f=id =>
+             !Id.equal(id, Id.invalid)
+             && Option.is_none(Statics.Map.lookup(id, m))
+           );
+      Alcotest.(check(list(string)))(
+        src ++ " — every surface id appears in the info map",
+        [],
+        List.map(~f=Id.show, missing),
+      );
+    },
+  );
 /* Every marked node, of any kind: a tuple entry's label is its own node. */
 let marked = (map: Statics.Map.t): list(Info.t) =>
   Statics.Map.error_ids(map)

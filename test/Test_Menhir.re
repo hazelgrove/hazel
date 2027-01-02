@@ -1507,15 +1507,60 @@ let (parse_cases, agreement_cases, read_back_cases) =
           "test 3 == 3 end",
         ),
         full_parser_test(
-          "Filter",
-          filter(
-            Filter({
-              act: (Eval, All),
-              pat: int(3),
-            }),
+          "Filter (eval)",
+          filter_unresolved(
+            ap(Forward, filter_action((Eval, All)), int(3)),
             int(3),
           ),
-          "eval 3 in 3" // TODO Use other filter commands
+          "debug eval(3) in 3",
+        ),
+        full_parser_test(
+          "Filter (hide)",
+          filter_unresolved(
+            ap(Forward, filter_action((Eval, One)), int(3)),
+            int(3),
+          ),
+          "debug hide(3) in 3",
+        ),
+        full_parser_test(
+          "Filter (step)",
+          filter_unresolved(
+            ap(Forward, filter_action((Step, All)), int(3)),
+            int(3),
+          ),
+          "debug step(3) in 3",
+        ),
+        full_parser_test(
+          "Filter (stop)",
+          filter_unresolved(
+            ap(Forward, filter_action((Step, One)), int(3)),
+            int(3),
+          ),
+          "debug stop(3) in 3",
+        ),
+        full_parser_test(
+          "Wildcard exp in pattern",
+          filter_unresolved(
+            ap(Forward, filter_action((Eval, All)), wildcard(AnyExp)),
+            bin_op(Int(Plus), int(1), int(2)),
+          ),
+          "debug eval($e) in 1 + 2",
+        ),
+        full_parser_test(
+          "Wildcard val pattern",
+          filter_unresolved(
+            ap(
+              Forward,
+              filter_action((Step, One)),
+              bin_op(Int(Plus), wildcard(AnyValue), wildcard(AnyValue)),
+            ),
+            bin_op(
+              Int(Plus),
+              bin_op(Int(Plus), int(1), int(2)),
+              bin_op(Int(Plus), int(3), int(4)),
+            ),
+          ),
+          "debug stop($v + $v) in (1 + 2) + (3 + 4)",
         ),
         full_parser_test(
           "List Concat",
@@ -3660,6 +3705,27 @@ let shrink_and_convert_group = {
               ),
             ],
           )
+        )
+      ),
+      test_case("Conversion.Exp.of_core handles resolved Filter", `Quick, () =>
+        List.iter(
+          ~f=
+            act => {
+              let resolved =
+                Fresh.Exp.(filter(~pat=wildcard(AnyExp), ~act, int(1)))
+                |> Grammar.map_exp_annotation(_ => false);
+              let expected =
+                AST.Filter(
+                  ApExp(FilterAction(act), Wildcard(AnyExp)),
+                  Atom(Int(Bigint.of_int(1))),
+                );
+              Alcotest.(check(bool))(
+                "resolved filter converts to ApExp(FilterAction(act), pat)",
+                true,
+                Poly.equal(expected, Conversion.Exp.of_core(resolved)),
+              );
+            },
+          FilterAction.all,
         )
       ),
       test_case("Modules and theorems convert back to the AST", `Quick, () =>

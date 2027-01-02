@@ -413,6 +413,8 @@ module Transition = (EV: EV_MODE) => {
     /* Nothing else is a function that is written somewhere. */
     | BuiltinFun(_)
     | Invalid(_)
+    | FilterAction(_)
+    | Wildcard(_)
     | EmptyHole
     | MultiHole(_)
     | DynamicErrorHole(_)
@@ -1195,6 +1197,8 @@ module Transition = (EV: EV_MODE) => {
       let. _ = otherwise(env, d);
       Constructor;
     | Atom(_)
+    | FilterAction(_)
+    | Wildcard(_)
     | LivelitName(_)
     | LabelLit(_)
     | BuiltinFun(_) =>
@@ -1638,6 +1642,8 @@ module Transition = (EV: EV_MODE) => {
       | BuiltinFun(_)
       | Match(_)
       | TupleExtension(_)
+      | FilterAction(_)
+      | Wildcard(_)
       | Asc(_)
       | Module(_)
       | ModuleExp(_) => Indet
@@ -1957,10 +1963,10 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | ModuleDiscardExp
   | RemoveTypeAlias
   | RemoveUse
-  | InvalidStep
-  | VarLookup => false
+  | InvalidStep => false
+  | VarLookup => !settings.show_lookup_steps
   | AscriptionAp
-  | Ascription => !settings.show_ascription_steps
+  | Ascription => !settings.show_ascriptions || !settings.show_ascription_steps
   | FixUnwrap(_) => !settings.show_fixpoints
   | CompleteClosure
   | CompleteFilter

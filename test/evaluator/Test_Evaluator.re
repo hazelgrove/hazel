@@ -33,6 +33,7 @@ let tests =
     Test_EvalCtx.tests,
     Test_ValueChecker.tests,
     Test_Stepper.tests,
+    Test_FilterLaws.tests,
     Test_StepSubstitution.tests,
     Test_Stepper_TypeNames.tests,
     Test_StepperBase.tests,

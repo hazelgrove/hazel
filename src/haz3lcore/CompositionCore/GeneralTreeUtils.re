@@ -41,6 +41,8 @@ let subtree_of =
           Exp.rep_id(body),
         )
       | Invalid(_)
+      | FilterAction(_)
+      | Wildcard(_)
       | EmptyHole
       | MultiHole(_)
       | DynamicErrorHole(_)

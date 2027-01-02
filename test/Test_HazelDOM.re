@@ -2188,7 +2188,7 @@ let strip_tests = {
   let wrappers = [
     ("parentheses", Exp.parens(one)),
     ("a closure", Exp.closure(Environment.empty, one)),
-    ("a filter", Exp.filter(Residue(0, (Step, One)), one)),
+    ("a filter", Exp.residue(~index=0, ~act=Step, one)),
     ("a cast", Exp.asc(one, Typ.int())),
     ("a projector", Exp.projector(fold, one)),
     (
@@ -2197,7 +2197,7 @@ let strip_tests = {
         Exp.asc(
           Exp.closure(
             Environment.empty,
-            Exp.filter(Residue(0, (Step, One)), Exp.projector(fold, one)),
+            Exp.residue(~index=0, ~act=Step, Exp.projector(fold, one)),
           ),
           Typ.int(),
         ),

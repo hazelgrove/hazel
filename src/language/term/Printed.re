@@ -205,6 +205,8 @@ let form = (any: Any.t): Any.t => {
       | _ => formed
       };
     | Invalid(_)
+    | FilterAction(_)
+    | Wildcard(_)
     | Undefined
     | DrvQuote(_)
     | Tuple(_)
@@ -224,7 +226,7 @@ let form = (any: Any.t): Any.t => {
     | Seq(_)
     | Test(_)
     | HintedTest(_)
-    | Filter(Filter(_), _)
+    | Filter(Unresolved(_) | Filter(_), _)
     | Match(_)
     | TupleExtension(_)
     | Asc(_)

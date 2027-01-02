@@ -192,7 +192,6 @@ let is_base_typ: TyVar.t => bool;
 /* ctx_after must extend ctx_before. */
 let added_bindings: (t, t) => t;
 let filter_shadowed: t => t;
-let filter_stepper_filter_variables: t => t;
 
 let pp_custom_statics: (Format.formatter, custom_statics) => unit;
 let pp_entry: (Format.formatter, entry) => unit;

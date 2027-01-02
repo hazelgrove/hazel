@@ -327,10 +327,25 @@ module FreshGrammar: {
     let hinted_test:
       (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
       Grammar.exp_t(IdTag.t);
+    let filter_action:
+      (~ann: IdTag.t=?, FilterAction.t) => Grammar.exp_t(IdTag.t);
+    let wildcard: (~ann: IdTag.t=?, Wildcard.t) => Grammar.exp_t(IdTag.t);
+    let filter_unresolved:
+      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
+      Grammar.exp_t(IdTag.t);
     let filter:
       (
         ~ann: IdTag.t=?,
-        Grammar.stepper_filter_kind_t(IdTag.t),
+        ~act: FilterAction.t,
+        ~pat: Grammar.exp_t(IdTag.t),
+        Grammar.exp_t(IdTag.t)
+      ) =>
+      Grammar.exp_t(IdTag.t);
+    let residue:
+      (
+        ~ann: IdTag.t=?,
+        ~index: int,
+        ~act: FilterAction.action,
         Grammar.exp_t(IdTag.t)
       ) =>
       Grammar.exp_t(IdTag.t);
@@ -613,12 +628,6 @@ module FreshGrammar: {
       (~ann: IdTag.t=?, list(Grammar.any_t(IdTag.t))) =>
       Grammar.hyp_t(IdTag.t);
     let var: (~ann: IdTag.t=?, Var.t) => Grammar.hyp_t(IdTag.t);
-  };
-  module StepperFilter: {
-    let filter:
-      Grammar.filter(IdTag.t) => Grammar.stepper_filter_kind_t(IdTag.t);
-    let residue:
-      (int, FilterAction.t) => Grammar.stepper_filter_kind_t(IdTag.t);
   };
   module TypeHole: {
     let invalid: string => Grammar.type_hole(IdTag.t);

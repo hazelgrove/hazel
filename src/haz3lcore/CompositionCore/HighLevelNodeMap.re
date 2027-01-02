@@ -63,7 +63,9 @@ module Utils = {
     | Forall(_, _)
     | Projector(_, _)
     | Var(_)
-    | Module(_) => []
+    | Module(_)
+    | FilterAction(_)
+    | Wildcard(_) => []
     | ModuleExp(_, def, body) => [def, body]
     | DrvQuote(_) => []
     };

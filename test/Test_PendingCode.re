@@ -233,7 +233,7 @@ let forms_before = () => {
     [
       "type T = Int in ",
       "use Int in ",
-      "hide $e in ",
+      "debug hide($e) in ",
       "theorem t = 1 == 1 in ",
     ],
     ~f=before =>

@@ -2396,7 +2396,7 @@ let clippable_guard_tests = {
            families still missing, patterns remain clippable. Module names
            take parameter groups and fact names take identifiers. Neither
            accepts anything close to the expression frontier. */
-        "Exp 68/90 | Pat 13/90 | Typ 19/90 | TPat 7/90 | Rul 1/90 | MPat 7/90 | Hyp 3/90",
+        "Exp 65/87 | Pat 13/87 | Typ 19/87 | TPat 7/87 | Rul 1/87 | MPat 7/87 | Hyp 3/87",
         table,
       )
     ),

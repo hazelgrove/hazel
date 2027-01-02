@@ -348,6 +348,7 @@ let core_mark_err_view =
       ]
     | IsMulti => [text("Broken expression")]
 
+    | WildcardOutsidePattern => [text(Haz3lcore.ErrorPrint.wildcard_binder)]
     | DuplicateVar(name, _) => [text("Duplicate Variable:"), code(name)]
     | DuplicateLabel(name, _) => duplicate_label_view(name)
     | CompareFun(c) =>
@@ -419,6 +420,7 @@ let core_mark_err_view =
     | ModuleTypeMemberMismatch(_)
     | BadOperator(_)
     | BadLivelitModel(_)
+    | InvalidFilter
     | Redundant
     | ExpectedConstructor
     | ExpectedStringLiteral
@@ -896,6 +898,8 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
   | ExpectedSignatureName
   | ExpectedTheoremName
   | ExpectedStringLiteral
+  | WildcardOutsidePattern
+  | InvalidFilter
   | IsMulti
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
@@ -1006,6 +1010,8 @@ let exp_mark_err_view =
           ExpectedConstructor |
           ExpectedTheoremName |
           ExpectedStringLiteral |
+          WildcardOutsidePattern |
+          InvalidFilter |
           IsMulti |
           DuplicateLabel(_) |
           DuplicateVar(_),
@@ -1157,6 +1163,14 @@ let exp_mark_err_view =
       ),
     )
   | BadLivelitModel(_) => div_err([text("Bad internal livelit model")])
+  | WildcardOutsidePattern =>
+    div_err([
+      text(
+        "Use $e and $v only in a debug filter pattern or a proof selector",
+      ),
+    ])
+  | InvalidFilter =>
+    div_err([text("Expected a filter action (eval, hide, step, or stop)")])
   | TypFreeTypeVariable(_)
   | TypVariableCalled(_)
   | TypKindMismatch(_)
@@ -1435,6 +1449,8 @@ let mod_view =
       ExpectedConstructor |
       IsMulti |
       DuplicateLabel(_) |
+      WildcardOutsidePattern |
+      InvalidFilter |
       DuplicateVar(_),
     ) =>
     div_err([text("Type error")])
@@ -1590,6 +1606,8 @@ let tpat_view =
       | ExpectedSignatureName
       | ExpectedTheoremName
       | ExpectedStringLiteral
+      | WildcardOutsidePattern
+      | InvalidFilter
       | IsMulti
       | ModuleMissingMembers(_)
       | ModuleMemberNotFound(_)
@@ -1737,6 +1755,8 @@ let label_info_view =
       Redundant |
       ExpectedTheoremName |
       ExpectedStringLiteral |
+      WildcardOutsidePattern |
+      InvalidFilter |
       DuplicateVar(_),
     ) =>
     div_err([text("Invalid label")])
@@ -1833,6 +1853,8 @@ let sig_view =
       ExpectedTheoremName |
       ExpectedConstructor |
       DuplicateLabel(_) |
+      WildcardOutsidePattern |
+      InvalidFilter |
       DuplicateVar(_),
     ) =>
     div_err([text("Signature error")])
@@ -1904,6 +1926,8 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       Redundant |
       ExpectedConstructor |
       ExpectedStringLiteral |
+      WildcardOutsidePattern |
+      InvalidFilter |
       DuplicateLabel(_) |
       DuplicateVar(_),
     ) =>

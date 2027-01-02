@@ -1,12 +1,4 @@
 [@deriving (show({ with_path: false }), sexp, eq)]
-type filter_action =
-  | Pause
-  | Debug
-  | Hide
-  | Eval;
-let gen_filter_action: QCheck.Gen.t(filter_action);
-let arb_filter_action: QCheck.arbitrary(filter_action);
-[@deriving (show({ with_path: false }), sexp, eq)]
 type op_bin_float =
   | Plus
   | Minus
@@ -160,6 +152,8 @@ and exp =
   | ParenExp(exp)
   | Atom(Language.Atom.t)
   | Var(string)
+  | FilterAction(Language.FilterAction.t)
+  | Wildcard(Language.Wildcard.t)
   | LivelitName(string)
   | Constructor(string, option(option(typ)))
   | ListExp(list(exp))
@@ -181,7 +175,7 @@ and exp =
   | Asc(exp, typ)
   | EmptyHole
   | BinHole(exp, exp)
-  | Filter(filter_action, exp, exp)
+  | Filter(exp, exp)
   | BuiltinFun(string)
   | Undefined
   | Seq(exp, exp)
@@ -256,6 +250,8 @@ let arb_typ: (~minimal_idents: bool=?, int) => QCheck.arbitrary(typ);
 let arb_exp:
   (~with_makers: bool=?, ~minimal_idents: bool=?, int) =>
   QCheck.arbitrary(exp);
+
+let arb_filter_condition: int => QCheck.arbitrary(exp);
 
 /* How many more list-like elements the term being generated may have. */
 let ppx_size_budget: ref(int);

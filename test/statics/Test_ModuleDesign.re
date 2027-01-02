@@ -2249,6 +2249,22 @@ f({ module I = (m : Wider); let y = I.h })|},
       Runs("{ module I = { let x = 2 }; let y = 1 }"),
     ),
     (
+      "a filter preserves the wider signature inside the module",
+      {|module A : { let i : { let x : Int }; let y : Int } = {
+  let i = debug hide($e) in ({ let h = 1; let x = 2 } : { let h : Int; let x : Int });
+  let y = i.h
+} in A|},
+      Runs("{ let i = { let x = 2 }; let y = 1 }"),
+    ),
+    (
+      "a filter around a tuple preserves its entry's wider signature",
+      {|module A : { let i : { let x : Int }; let y : Int } = {
+  let (i, n) = debug hide($e) in (({ let h = 1; let x = 2 } : { let h : Int; let x : Int }), 3);
+  let y = i.h + n
+} in A|},
+      Runs("{ let i = { let x = 2 }; let y = 4 }"),
+    ),
+    (
       "a recursive signature inside, with a wider one written",
       "type S = { let x : Int; let self : S -> Int } in type W = { let x : Int; let h : Int; let self : S -> Int } in let w : W = { let h = 1; let x = 2; let self = fun s -> s.x } in module M : { module P : S } = { module P : W = w } in M",
       Runs(

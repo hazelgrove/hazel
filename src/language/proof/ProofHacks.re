@@ -4,10 +4,20 @@ open OptUtil.Syntax;
 // Find a subexpression by id (delegates to Exp.find_by_id)
 let find_exp_id = Exp.find_by_id;
 
+/* Keep filter bookkeeping distinct from the redex it wraps, while
+   retaining the usual tolerance for ascriptions and alpha-renaming. */
+let structurally_equal: (Exp.t, Exp.t) => bool =
+  Equality.equality({
+    ...Equality.semantic_settings,
+    ignore_ascriptions: true,
+    ignore_filters: false,
+  }).
+    exp;
+
 /* The subterms of [e2] that are equal to [e1] up to ascriptions, each before
    those inside it. A term equal to [e1] may hold others, and either can be the
    one meant: `x : Int` and the `x` in it are both occurrences of `x`, and so
-   are a `pause` filter directly around a redex and the redex (#2331), or the
+   are `e` and the
    `e : t` that substitution into a mismatched annotation leaves around a copy
    of `e` (#2790).
 
@@ -16,7 +26,7 @@ let find_exp_id = Exp.find_by_id;
 let find_occurrence = (e1: Exp.t, e2: Exp.t, ~f) => {
   let index = ref(0);
   let is_meant = exp =>
-    if (Equality.ignoring_ascriptions.exp(exp, e1)) {
+    if (structurally_equal(exp, e1)) {
       let found = f(index^, exp);
       if (!found) {
         incr(index);
@@ -114,6 +124,8 @@ let rec exp_to_pat = (exp: Exp.t): Pat.t => {
   | BuiltinFun(_)
   | Match(_)
   | TupleExtension(_)
+  | FilterAction(_)
+  | Wildcard(_)
   | Module(_)
   | ModuleExp(_) => MultiHole([Exp(exp)]) |> Pat.fresh
   };
@@ -482,6 +494,8 @@ let rec replace_exp =
         | BinOp(_, _, _)
         | BuiltinFun(_)
         | Asc(_, _)
+        | FilterAction(_)
+        | Wildcard(_)
         | Module(_)
         | ModuleExp(_) => continue(exp)
         };

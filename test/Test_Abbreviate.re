@@ -2341,15 +2341,8 @@ let runtime_values = {
           x,
         ),
       x => E.asc(x, Typ.unsettled),
-      x => E.filter(Residue(0, (Step, One)), x),
-      x =>
-        E.filter(
-          Filter({
-            act: (Eval, All),
-            pat: E.int(0),
-          }),
-          x,
-        ),
+      x => E.residue(~index=0, ~act=Step, x),
+      x => E.filter(~act=(Eval, All), ~pat=E.int(0), x),
     ]);
   map2((wrap, x) => (wrap(x), x), wrap, raw);
 };

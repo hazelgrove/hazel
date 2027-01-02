@@ -504,7 +504,42 @@ module PlainTests = {
     test_case(message, `Quick, () =>
       ignore(dhexp_of_uexp(parse_exp(expression)))
     );
+  let filter_detection = (act, ()) => {
+    let filter_detection_program: Exp.t =
+      Exp.filter_unresolved(
+        Exp.ap(Forward, Exp.filter_action(act), Exp.int(1)),
+        Exp.int(0),
+      );
+    alco_check(
+      "Filter detection (" ++ FilterAction.string_of_t(act) ++ ")",
+      {
+        Exp.filter(~act, ~pat=Exp.int(1), Exp.int(0));
+      },
+      dhexp_of_uexp(filter_detection_program),
+    );
+  };
+
   let examples = [
+    test_case(
+      "Filter detection (eval)",
+      `Quick,
+      filter_detection((Eval, All)),
+    ),
+    test_case(
+      "Filter detection (hide)",
+      `Quick,
+      filter_detection((Eval, One)),
+    ),
+    test_case(
+      "Filter detection (step)",
+      `Quick,
+      filter_detection((Step, All)),
+    ),
+    test_case(
+      "Filter detection (stop)",
+      `Quick,
+      filter_detection((Step, One)),
+    ),
     test_case(
       "Let alignment preserves written unknown labels",
       `Quick,
@@ -1428,17 +1463,16 @@ module MenhirElaborationTests = {
   let test_menhir = () =>
     alco_check_menhir("Test failed (menhir)", test_str, test_uexp);
 
-  let filter_str = "eval 1 in 0";
-  let stepper_filter_kind: TermBase.stepper_filter_kind_t =
-    StepperFilter.(
-      filter({
-        pat: Exp.int(1),
-        act: (FilterAction.Eval, FilterAction.All),
-      })
-    );
-  let filter_uexp: Exp.t = Exp.(filter(stepper_filter_kind, int(0)));
+  /* The printed action application only becomes a resolved filter
+     during elaboration, so compare after that step on the Menhir side. */
   let filter_menhir = () =>
-    alco_check_menhir("Filter test (menhir)", filter_str, filter_uexp);
+    alco_check(
+      "Filter test (menhir)",
+      Exp.filter(~act=(Eval, All), ~pat=Exp.int(1), Exp.int(0)),
+      Test_Menhir.menhir_read("debug eval(1) in 0")
+      |> Option.value_exn
+      |> dhexp_of_uexp,
+    );
 
   let undefined_str = "
 undefined

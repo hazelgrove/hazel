@@ -159,6 +159,54 @@ let tests = (
   "ProofHacks",
   [
     test_case(
+      "proof selectors share the filter wildcard rules",
+      `Quick,
+      () => {
+        open Language;
+        let elaborate = (~is_in_filter=false, pattern) => {
+          let (_, pat, map) =
+            Statics.uexp_to_info_map(
+              ~is_in_filter,
+              ~ancestors=[],
+              ~ctx=Builtins.ctx_init(None),
+              parse_exp(pattern),
+              Statics.Map.empty,
+            );
+          check(
+            int,
+            "selector errors",
+            0,
+            List.length(Statics.Map.error_ids(map)),
+          );
+          pat;
+        };
+        let source = "(Some(1 + 2), Some(3), 4)";
+        let goal = elaborate(source);
+        let selected = (pattern, expected) => {
+          let pat = elaborate(~is_in_filter=true, pattern);
+          let selected =
+            Exp.find_subterm(goal, ~f=MatchExp.matches_pattern(pat));
+          check(
+            bool,
+            pattern ++ " picks " ++ expected,
+            true,
+            Option.exists(
+              selected,
+              ~f=Equality.ignoring_ascriptions.exp(elaborate(expected)),
+            ),
+          );
+        };
+        selected("$e", source);
+        selected("Some($v)", "Some(3)");
+        check(
+          bool,
+          "a hole is literal",
+          false,
+          MatchExp.matches_pattern(parse_exp("?"), parse_exp("1")),
+        );
+      },
+    ),
+    test_case(
       "find_subterm stops at the first matching subterm",
       `Quick,
       find_subterm_stops_early,

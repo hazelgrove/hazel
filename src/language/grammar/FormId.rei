@@ -84,10 +84,7 @@ type family =
   | Rec
   | Rule
   | Pipeline
-  | FilterHide
-  | FilterEval
-  | FilterPause
-  | FilterDebug
+  | Filter
   | Use
   | OfProp
   | OfCtx

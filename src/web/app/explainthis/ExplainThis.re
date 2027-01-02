@@ -952,6 +952,15 @@ let decide =
       Prose(Cls.show(cls))
     }
   | Some(InfoExp({ user_term: term, cls, _ })) =>
+    let filter_help = ({ act, pat, ids }: TermBase.filter, body) =>
+      get_message(
+        FilterExp.filter_exp(
+          ~act,
+          ~act_id=List.hd(ids.ids) |> Option.value(~default=Id.invalid),
+          ~pat_id=Exp.rep_id(pat),
+          ~body_id=Exp.rep_id(body),
+        ),
+      );
     let rec get_message_exp = (term): decision =>
       switch ((term: Exp.term)) {
       | DrvQuote(_) =>
@@ -994,6 +1003,8 @@ let decide =
           get_message(TyAliasExp.tyalias_exps(~tpat_id, ~def_id));
         };
       | Undefined => get_message(UndefinedExp.undefined_exps)
+      | FilterAction(act) => get_message(FilterExp.filter_action_exps(act))
+      | Wildcard(sel) => get_message(FilterExp.wildcard_exps(sel))
       | Deferral(_) => get_message(TerminalExp.deferral_exps)
       | Atom(Bool(b)) => get_message(TerminalExp.bool_exps(b))
       | Atom(Int(i)) => get_message(TerminalExp.int_exps(i))
@@ -1413,10 +1424,16 @@ let decide =
         let x_id = IdTagged.rep_id(x);
         let arg_id = IdTagged.rep_id(arg);
         let basic = group => get_message(group);
-        switch (Exp.ctr_name(x), x.term) {
-        | (Some(v), _) => basic(AppExp.conaps(~name=v, ~x_id, ~arg_id))
-        | (None, LivelitName(_)) => basic(AppExp.livelitaps(~x_id, ~arg_id))
-        | (None, _) => basic(AppExp.funaps(~x_id, ~arg_id))
+        switch (Exp.strip_wrappers(x).term, x.term, Exp.ctr_name(x)) {
+        | (FilterAction(act), _, _) =>
+          get_message(FilterExp.filter_action_exps(act))
+        | (_, _, Some(v)) => basic(AppExp.conaps(~name=v, ~x_id, ~arg_id))
+        | (_, LivelitName(_), None) =>
+          basic(AppExp.livelitaps(~x_id, ~arg_id))
+        /* Once actions, constructors and livelits are accounted for,
+           application evaluates any other head as a function, whatever
+           expression computes it. */
+        | (_, _, None) => basic(AppExp.funaps(~x_id, ~arg_id))
         };
       | DeferredAp(x, args) =>
         /* A partial application's arguments are its own entries, so their
@@ -1479,35 +1496,19 @@ let decide =
         let exp1_id = IdTagged.rep_id(left);
         let exp2_id = IdTagged.rep_id(right);
         get_message(SeqExp.seqs(~exp1_id, ~exp2_id));
-      | Filter(Filter({ act: (Step, One), pat }), body) =>
-        message_single(
-          FilterExp.filter_pause(
-            ~p_id=Exp.rep_id(pat),
-            ~body_id=Exp.rep_id(body),
-          ),
-        )
-      | Filter(Filter({ act: (Step, All), pat }), body) =>
-        message_single(
-          FilterExp.filter_debug(
-            ~p_id=Exp.rep_id(pat),
-            ~body_id=Exp.rep_id(body),
-          ),
-        )
-      | Filter(Filter({ act: (Eval, All), pat }), body) =>
-        message_single(
-          FilterExp.filter_eval(
-            ~p_id=Exp.rep_id(pat),
-            ~body_id=Exp.rep_id(body),
-          ),
-        )
-      | Filter(Filter({ act: (Eval, One), pat }), body) =>
-        message_single(
-          FilterExp.filter_hide(
-            ~p_id=Exp.rep_id(pat),
-            ~body_id=Exp.rep_id(body),
-          ),
-        )
-      | Filter(_) => Prose("Internal expression")
+      | Filter(Filter(f), body) => filter_help(f, body)
+      | Filter(Unresolved(cond), body) =>
+        switch (Exp.filter_of_condition(cond)) {
+        | Some(f) => filter_help(f, body)
+        | None =>
+          get_message(
+            FilterExp.filter_unresolved_exp(
+              ~cond_id=Exp.rep_id(cond),
+              ~body_id=Exp.rep_id(body),
+            ),
+          )
+        }
+      | Filter(Residue(_), _) => Prose("Internal expression")
       | Test(body) =>
         let body_id = IdTagged.rep_id(body);
         get_message(TestExp.tests(~body_id));
