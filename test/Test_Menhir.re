@@ -449,6 +449,7 @@ type rare_form =
   | AscribedMember
   | ConstructorLabel
   | PlusVoid
+  | AppliedVoid
   | FieldNoName;
 let rare_forms_in = (e: Exp.t): list(rare_form) => {
   let found = ref([]);
@@ -475,7 +476,8 @@ let rare_forms_in = (e: Exp.t): list(rare_form) => {
       ~f_typ=
         (continue, t) => {
           switch (t.term) {
-          | Sum([BadEntry({ term: Sum([]), _ })]) => note(PlusVoid)
+          | Sum([Variant("Void", _, None)]) => note(PlusVoid)
+          | Sum([Variant("Void", _, Some(_))]) => note(AppliedVoid)
           | _ => ()
           };
           continue(t);
@@ -517,7 +519,8 @@ let printed_programs_read_back = {
     QuickAndSlow.[
       (AscribedMember, aim(~minimum=5, "with an ascribed member")),
       (ConstructorLabel, aim(~minimum=30, "with a constructor as a label")),
-      (PlusVoid, aim(~minimum=3, "with `+ Void`")),
+      (PlusVoid, aim(~minimum=3, "with bare `+ Void`")),
+      (AppliedVoid, aim(~minimum=3, "with applied `+ Void`")),
       (FieldNoName, aim(~minimum=30, "with a field that is no name")),
     ];
   QuickAndSlow.law(
@@ -545,6 +548,26 @@ let printed_programs_read_back = {
     },
   );
 };
+
+let base_constructor = {
+  open QCheck.Gen;
+  let* name = oneof_list(BaseAtom.base_typs);
+  let+ payload = option(AST.gen_typ_full(~size=4, ~fuel=2, ()));
+  AST.Asc(Atom(Int(Bigint.one)), SumTyp([Variant(name, payload)]));
+};
+
+/* A base name in a sum reads back as a constructor with its original payload. */
+let constructor_reads_back = program =>
+  has_the_print_properties(print_and_read(for_printing(program)));
+
+let base_constructors_read_back =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=300,
+    "base names in sums read back as constructors",
+    QCheck_Util.core_exps(QCheck.make(base_constructor)),
+    constructor_reads_back,
+  );
 
 /* The programs above seldom have a theorem. */
 let theorem_names_read_back = {
@@ -3552,7 +3575,6 @@ let shrink_and_convert_group = {
             menhir_matches(expected, text);
             alco_check(text, expected, make_term_read(text));
             check(typ, name, TypVar(name), of_core(t));
-            /* In a sum such a name is a bad entry, not a constructor. */
             List.iter(
               [name, name ++ "(Int)", name ++ "(Int, Bool)"],
               ~f=entry => {
@@ -4093,7 +4115,7 @@ let found_agreement = [
     {|(()) @< (+ (())) >|},
   ),
   menhir_maketerm_equivalent_test(
-    "BadEntry sum term Int",
+    "Constructor named Int",
     {|undefined @< (+ Int) >|},
   ),
   menhir_maketerm_equivalent_test(
@@ -4225,14 +4247,6 @@ let found_agreement = [
     "Nested singleton tuple pattern in case rule",
     {|case _ | (_=(_=?)) => ? end|},
   ),
-  /* `Void` is the empty sum, so this is a sum entry that is itself a sum:
-     both parsers keep it as one bad entry. */
-  menhir_maketerm_equivalent_test(
-    "Void as a bare sum entry",
-    {|1 : (+ Void)|},
-  ),
-  /* Other bare sum entries agree. */
-  menhir_maketerm_equivalent_test("bare sum entry Int", {|1 : (+ Int)|}),
   menhir_maketerm_equivalent_test("bare sum entry hole", {|1 : (+ ?)|}),
   /* Parenthesizing or nesting the item is fine. */
   menhir_maketerm_equivalent_test(
@@ -4369,6 +4383,26 @@ let found_agreement = [
 ];
 
 let found_read_back = [
+  test_case("Both parsers read the printed recursive JSON type", `Quick, () =>
+    check_printed_term(Fresh.Exp.asc(Fresh.Exp.int(1), BuiltinsADT.JSON.t))
+  ),
+  test_case(
+    "Every base name survives as a sum constructor",
+    `Quick,
+    () => {
+      let variants =
+        List.map(BaseAtom.base_typs, ~f=name =>
+          ConstructorMap.Variant(
+            name,
+            ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ()),
+            None,
+          )
+        );
+      check_printed_term(
+        Fresh.Exp.asc(Fresh.Exp.int(1), Fresh.Typ.sum(variants)),
+      );
+    },
+  ),
   /* Singleton TuplePat([p]) prints as `_=p`. */
   menhir_ast_roundtrip_test(
     "TuplePat([EmptyHole]) theorem round-trip",
@@ -4653,6 +4687,7 @@ let tests = [
     "MenhirParser: printed terms read back",
     read_back_cases
     @ found_read_back
+    @ base_constructors_read_back
     @ printed_programs_read_back
     @ theorem_names_read_back,
   ),

@@ -722,6 +722,71 @@ module Session = {
 
   let refused = model => Option.is_some(Mode.Model.redefinitions(model));
 
+  /* A reply queued before a redefinition cannot advance the hidden goal. */
+  let reply_to_hidden_goal = () => {
+    Web.WorkerClient.cancel();
+    let open_goal = Mode.Model.of_spec(spec) |> calculate(~is_edited=true);
+    let id = Option.value_exn(open_goal.cells.theorem.result.asked);
+    let hidden =
+      {
+        ...open_goal,
+        cells: {
+          ...open_goal.cells,
+          lemmas: Test_LineNumbers.cell("let same = 0 in ?"),
+        },
+      }
+      |> calculate(~is_edited=true);
+    check(bool, "goal hidden", true, refused(hidden));
+    let batch_keys =
+      Option.value_map(
+        Web.WorkerClient.latest_request^,
+        ~default=[],
+        ~f=(latest: Web.WorkerClient.latest) =>
+        List.map(latest.request.batch, ~f=fst)
+      );
+    check(
+      bool,
+      "hidden goal excluded from worker batch",
+      false,
+      List.mem(batch_keys, "theorem", ~equal=String.equal),
+    );
+    check(
+      bool,
+      "unchanged visible prelude stays in worker batch",
+      true,
+      List.mem(batch_keys, "prelude", ~equal=String.equal),
+    );
+    let delivered =
+      Mode.Update.update(
+        ~settings,
+        Theorem(ResultAction(Answer(id, StartStreamingEval))),
+        hidden,
+      ).
+        model;
+    let resumed =
+      {
+        ...delivered,
+        cells: {
+          ...delivered.cells,
+          lemmas: open_goal.cells.lemmas,
+        },
+      }
+      |> calculate(~is_edited=true);
+    Web.WorkerClient.cancel();
+    check(
+      bool,
+      "visible goal asks again",
+      true,
+      Option.exists(resumed.cells.theorem.result.asked, ~f=next => next != id),
+    );
+    check(
+      bool,
+      "hidden goal unchanged",
+      true,
+      phys_equal(hidden.cells.theorem.result, delivered.cells.theorem.result),
+    );
+  };
+
   let reload = model =>
     Mode.Model.persist(model)
     |> Mode.Model.sexp_of_persistent
@@ -1146,6 +1211,11 @@ k(false); h(true)|},
       "student export replays the proof of a folded goal",
       `Slow,
       Session.exported_proof(~fold=true),
+    ),
+    test_case(
+      "a hidden goal ignores a queued reply",
+      `Quick,
+      Session.reply_to_hidden_goal,
     ),
     test_case("a proof stays while a name is refused", `Quick, () =>
       Session.keeps_the_proof(~name="sam", ~typed="es", ~refuses=0, ())
