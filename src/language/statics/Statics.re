@@ -357,9 +357,10 @@ let rec needs_tuple_cast = (~in_field=false, ctx, p: Pat.t, ty: Typ.t): bool => 
              TupleEntry.value(t_entry),
            )
       )
-    /* The preliminary pass keeps the outer tuple size. Only a field
-       can have lost its size when we left its label open. Casting a
-       whole tuple again can move a signature's cast off its binder. */
+    /* Only a nested tuple field can have lost its closed type in the
+       preliminary pass when we left its label open. Flat unannotated
+       tuples are not cast here so a bare hole stays bare and a flat
+       tuple's signature casts stay on its binders. */
     | MayBeTuple =>
       in_field
       || List.exists(ps, ~f=entry =>
