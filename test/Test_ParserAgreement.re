@@ -515,6 +515,38 @@ let arb_text = (~fuel=?, ()) => {
   make(~print=text_of, ~shrink=Shrink.list_spine, gen);
 };
 
+/* An alias or use means the same with or without tuple parentheses. */
+let same_tuple = (bare, grouped) =>
+  switch (menhir_term(bare), menhir_term(grouped)) {
+  | (Some(a), Some(b)) => Test_MenhirFuzz.equal_terms(a, b)
+  | (None, None)
+  | (None, Some(_))
+  | (Some(_), None) => false
+  };
+
+/* Removing tuple parentheses preserves fast loading and every reading
+   of the bare tuple agrees with the editor. */
+let loads_bare_tuple = (bare, grouped) => {
+  let { speed, broken, excused } = outcome(bare);
+  let fast = PersistentZipper.fast_load(~root=Exp, grouped);
+  Bool.equal(Poly.equal(speed, Loads), Result.is_ok(fast))
+  && List.is_empty(broken @ excused);
+};
+
+let bare_tuples =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=150,
+    "loads_bare_tuple",
+    QCheck.make(~print=fst, Test_MenhirFuzz.bare_tuple),
+    ((bare, grouped)) =>
+    (same_tuple(bare, grouped) || QCheck.Test.fail_report("same_tuple"))
+    && (
+      loads_bare_tuple(bare, grouped)
+      || QCheck.Test.fail_report("loads_bare_tuple")
+    )
+  );
+
 /* All five properties, on random texts. Giving up on everything would satisfy
    the last four, so a share of the texts has to load. */
 let random_texts = {
@@ -1116,5 +1148,6 @@ let tests = (
       },
     ),
   ]
+  @ bare_tuples
   @ random_texts,
 );
