@@ -1832,5 +1832,289 @@ let tests = (
         );
       },
     ),
-  ],
+    test_case(
+      "Abstract type parameters in signatures are bound locally and alpha-equivalent",
+      `Quick,
+      () => {
+        let parse_typ = Test_Statics_Prelude.parse_typ;
+        let close = ty => TypeDecl.close(Ctx.empty, ty);
+        let check_both = (label, expected, a, b) => {
+          check(
+            bool,
+            label ++ " (raw)",
+            expected,
+            Equality.semantic.typ(parse_typ(a), parse_typ(b)),
+          );
+          check(
+            bool,
+            label ++ " (closed)",
+            expected,
+            Equality.semantic.typ(
+              close(parse_typ(a)),
+              close(parse_typ(b)),
+            ),
+          );
+        };
+        check_both(
+          "{ type T(a) } == { type T(b) }",
+          true,
+          "{ type T(a) }",
+          "{ type T(b) }",
+        );
+        check_both(
+          "two copies of { type T(a) }",
+          true,
+          "{ type T(a) }",
+          "{ type T(a) }",
+        );
+        check_both(
+          "{ type T(a, b) } == { type T(c, d) }",
+          true,
+          "{ type T(a, b) }",
+          "{ type T(c, d) }",
+        );
+        check_both(
+          "{ type T(a) } != { type T(a, b) }",
+          false,
+          "{ type T(a) }",
+          "{ type T(a, b) }",
+        );
+        check_both(
+          "{ type T(a) } != { type U(a) }",
+          false,
+          "{ type T(a) }",
+          "{ type U(a) }",
+        );
+        check_both(
+          "poly a -> { type T(a); let x : a } == poly b -> { type T(a); let x : b }",
+          true,
+          "poly a -> { type T(a); let x : a }",
+          "poly b -> { type T(a); let x : b }",
+        );
+        check_both(
+          "poly a -> poly b -> { type T(a); let x : a } != poly b -> poly a -> { type T(a); let x : a }",
+          false,
+          "poly a -> poly b -> { type T(a); let x : a }",
+          "poly b -> poly a -> { type T(a); let x : a }",
+        );
+        check(
+          bool,
+          "syntactic equality still distinguishes { type T(a) } and { type T(b) }",
+          false,
+          Equality.syntactic.typ(
+            parse_typ("{ type T(a) }"),
+            parse_typ("{ type T(b) }"),
+          ),
+        );
+      },
+    ),
+  ]
+  /* Property law for Equality.semantic.typ vs Compare.types on closed
+     hole-free types with parameterized abstract type declarations. */
+  @ {
+    let compare_equal = (t1, t2) =>
+      switch (Compare.types(Equal, Ctx.empty, t1, t2)) {
+      | Yes(_) => true
+      | No => false
+      | Stopped => fail("comparison stopped on a closed signature")
+      };
+    /* Renaming abstract type parameters leaves a closed hole-free type equal
+       to itself under both Equality.semantic.typ and Compare.types. */
+    let abstract_param_renaming_preserves_equality = (t, t') =>
+      compare_equal(t, t') && Equality.semantic.typ(t, t');
+    /* On closed hole-free types with matching signature order and no manifest
+       aliases, Equality.semantic.typ agrees with Compare.types(Equal). */
+    let semantic_agrees_with_compare = (t1, t2) =>
+      Bool.equal(Equality.semantic.typ(t1, t2), compare_equal(t1, t2));
+    let fresh_tvar = name =>
+      Language.TPat.fresh(Var(TyVar.of_written(name)));
+    let param_tpat = (name, params) =>
+      switch (params) {
+      | [] => fresh_tvar(name)
+      | ps =>
+        Language.TPat.fresh(
+          Param(fresh_tvar(name), List.map(ps, ~f=fresh_tvar)),
+        )
+      };
+    let rename_abstract_params = (names: array(string), ty: Language.Typ.t) => {
+      let i = ref(0);
+      let next = () => {
+        let name = names[i^ mod Array.length(names)];
+        incr(i);
+        name;
+      };
+      let rec go_tpat = (tp: Language.TPat.t): Language.TPat.t =>
+        switch (tp.term) {
+        | Param(head, ps) =>
+          Language.TPat.fresh(
+            Param(head, List.map(ps, ~f=_ => fresh_tvar(next()))),
+          )
+        | Parens(inner) => Language.TPat.fresh(Parens(go_tpat(inner)))
+        | Var(_)
+        | Tuple(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => tp
+        };
+      Language.Typ.map_term(
+        ~f_sig=
+          (continue, item) =>
+            switch (item.term) {
+            | SigType(tp, None) =>
+              Language.Sig.fresh(SigType(go_tpat(tp), None))
+            | SigType(_, Some(_))
+            | SigLet(_)
+            | SigModule(_)
+            | SigHole(_)
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_) => continue(item)
+            },
+        ty,
+      );
+    };
+    let gen_closed_sig_pair = {
+      open QCheck.Gen;
+      let ( let* ) = bind;
+      let (let+) = (g, f) => map(f, g);
+      let var_pool = ["a", "b", "c", "d"];
+      let alt_pool = [|"p", "q", "r", "s"|];
+      let base_typ = scope =>
+        oneof_list(
+          [Typ.int(), Typ.bool(), Typ.string()]
+          @ List.map(scope, ~f=v => Typ.var(v)),
+        );
+      let rec gen_typ = (depth, scope) =>
+        if (depth <= 0) {
+          base_typ(scope);
+        } else {
+          oneof([
+            base_typ(scope),
+            {
+              let+ t = gen_typ(depth - 1, scope);
+              Typ.list(t);
+            },
+            {
+              let* t1 = gen_typ(depth - 1, scope);
+              let+ t2 = gen_typ(depth - 1, scope);
+              Typ.arrow(t1, t2);
+            },
+            {
+              let* v = oneof_list(var_pool);
+              let+ body = gen_typ(depth - 1, [v, ...scope]);
+              Language.Typ.fresh(Poly(fresh_tvar(v), body));
+            },
+            gen_sig(depth - 1, scope),
+          ]);
+        }
+      and gen_sig = (depth, scope) => {
+        let gen_abs = name => {
+          let* arity = int_bound(2);
+          let+ names = shuffle_list(var_pool);
+          let ps = List.take(names, arity);
+          Language.Sig.fresh(SigType(param_tpat(name, ps), None));
+        };
+        let* t_item = gen_abs("T");
+        let* extra_abs = bool;
+        let* u_items =
+          extra_abs
+            ? {
+              let+ u = gen_abs("U");
+              [u];
+            }
+            : return([]);
+        let* x_ty = gen_typ(depth, scope);
+        let x_item =
+          Language.Sig.fresh(
+            SigLet(Language.Pat.fresh(Asc(Pat.var("x"), x_ty))),
+          );
+        let+ include_sub = depth > 0 ? bool : return(false);
+        let items = [t_item, ...u_items] @ [x_item];
+        let items =
+          include_sub
+            ? items
+              @ [
+                Language.Sig.fresh(
+                  SigModule(
+                    Language.MPat.fresh(
+                      Asc(
+                        MPat.var("M"),
+                        Language.Typ.fresh(Sig(Open([t_item, x_item]))),
+                      ),
+                    ),
+                  ),
+                ),
+              ]
+            : items;
+        Language.Typ.fresh(Sig(Open(items)));
+      };
+      /* Always wrap in 0..2 outer poly binders so abstract params can collide
+         with outer type variables. */
+      let* outer_n = int_bound(2);
+      let* outer = list_size(return(outer_n), oneof_list(var_pool));
+      let* inner = gen_sig(2, outer);
+      let wrap = (vs, body) =>
+        List.fold_right(vs, ~init=body, ~f=(v, acc) =>
+          Language.Typ.fresh(Poly(fresh_tvar(v), acc))
+        );
+      let t1 = TypeDecl.close(Ctx.empty, wrap(outer, inner));
+      let t_renamed =
+        TypeDecl.close(Ctx.empty, rename_abstract_params(alt_pool, t1));
+      /* Perturb either by keeping renamed params (equal), swapping outer
+         polys (often unequal when body uses them), or changing a leaf. */
+      let+ mode = int_bound(2);
+      let t2 =
+        switch (mode, outer) {
+        | (1, [a, b]) =>
+          TypeDecl.close(
+            Ctx.empty,
+            rename_abstract_params(alt_pool, wrap([b, a], inner)),
+          )
+        | (2, _) =>
+          let other_sig =
+            Language.Typ.fresh(
+              Sig(
+                Open([
+                  Language.Sig.fresh(
+                    SigType(param_tpat("T", ["a", "b"]), None),
+                  ),
+                ]),
+              ),
+            );
+          TypeDecl.close(Ctx.empty, wrap(outer, other_sig));
+        | _ => t_renamed
+        };
+      (t1, t_renamed, t2);
+    };
+    QuickAndSlow.law(
+      ~quick=25,
+      ~count=200,
+      "Abstract type parameters in closed hole-free types: Equality.semantic.typ agrees with Compare.types",
+      QCheck.make(
+        ~print=
+          ((t1, _, t2)) =>
+            Language.Typ.pretty_print(t1)
+            ++ "  vs  "
+            ++ Language.Typ.pretty_print(t2),
+        gen_closed_sig_pair,
+      ),
+      ((t1, t_renamed, t2)) => {
+        if (!abstract_param_renaming_preserves_equality(t1, t_renamed)) {
+          Alcotest.fail(
+            "abstract_param_renaming_preserves_equality failed on "
+            ++ Language.Typ.pretty_print(t1),
+          );
+        };
+        if (!semantic_agrees_with_compare(t1, t2)) {
+          Alcotest.fail(
+            "semantic_agrees_with_compare failed on "
+            ++ Language.Typ.pretty_print(t1)
+            ++ " vs "
+            ++ Language.Typ.pretty_print(t2),
+          );
+        };
+        true;
+      },
+    );
+  },
 );

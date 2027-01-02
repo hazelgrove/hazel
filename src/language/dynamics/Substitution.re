@@ -914,7 +914,11 @@ and start =
 };
 
 let in_exp = (env: Environment.t(Exp.t), exp: Exp.t): Exp.t =>
-  start(FreeVars.Memo.create(16), FreeVars.Memo.create(16), env, exp);
+  switch (exp.term) {
+  | Atom(_) => exp
+  /* Other values can contain names or closures, including in their types. */
+  | _ => start(FreeVars.Memo.create(16), FreeVars.Memo.create(16), env, exp)
+  };
 
 let in_drv = (env: Environment.t(Exp.t), drv: Drv.Any.t): Drv.Any.t =>
   in_drv_with(~normalize=in_exp(Environment.empty), env, drv);
