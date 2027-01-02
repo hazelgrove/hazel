@@ -157,6 +157,16 @@ module Model = {
   type persistent = t;
 };
 
+/* Only the show-all preference outlives the links on the current page. */
+let clear_link_targets =
+    (highlight: ExplainThisModel.Settings.highlight)
+    : ExplainThisModel.Settings.highlight =>
+  switch (highlight) {
+  | All => All
+  | NoHighlight
+  | One(_, _, _) => NoHighlight
+  };
+
 module Store = {
   exception Unsupported_format(string);
 
@@ -175,12 +185,21 @@ module Store = {
     /* The settings record is also the settings section of Export All.
        Check its format before decoding any preferences. */
     let format = Sexplib.Sexp.List([Atom("format"), Atom(version)]);
-    let sexp_of_t = settings =>
+    let sexp_of_t = (settings: t) => {
+      let explainThis = settings.explainThis;
+      let settings = {
+        ...settings,
+        explainThis: {
+          ...explainThis,
+          highlight: clear_link_targets(explainThis.highlight),
+        },
+      };
       switch (Model.sexp_of_persistent(settings)) {
       | List(fields) => Sexplib.Sexp.List([format, ...fields])
       /* The derived serializer for the settings record emits a field list. */
       | Atom(_) => assert(false)
       };
+    };
     let t_of_sexp = (data: Sexplib.Sexp.t) =>
       switch (data) {
       | List([header, ...fields]) when Sexplib.Sexp.equal(header, format) =>
@@ -188,7 +207,6 @@ module Store = {
       | List(_)
       | Atom(_) => reject()
       };
-
     let key = Store.Settings;
     let default = () => Model.init;
   });
@@ -566,11 +584,32 @@ module Update = {
         let highlight: ExplainThisModel.Settings.highlight =
           switch (a, settings.explainThis.highlight) {
           | (Toggle, All) => NoHighlight
-          | (Toggle, _) => All
-          | (Hover(_), All) => All
-          | (Hover(id), _) => One(id)
-          | (UnsetHover, All) => All
-          | (UnsetHover, _) => NoHighlight
+          | (Toggle, NoHighlight | One(_, _, _)) => All
+          | (Clear, highlight) => clear_link_targets(highlight)
+          | (Enter(_, _) | Leave(_), All) => All
+          | (Leave(_), NoHighlight) => NoHighlight
+          | (Enter(input, id), NoHighlight) => One(input, id, None)
+          | (Enter(input, id), One(active, current, other)) =>
+            One(
+              input,
+              id,
+              Poly.equal(input, active) ? other : Some(current),
+            )
+          | (Leave(input), One(active, current, other)) =>
+            if (!Poly.equal(input, active)) {
+              One(active, current, None);
+            } else {
+              switch (other) {
+              | None => NoHighlight
+              | Some(id) =>
+                let remaining: ExplainThisModel.Settings.input =
+                  switch (active) {
+                  | Pointer => Focus
+                  | Focus => Pointer
+                  };
+                One(remaining, id, None);
+              };
+            }
           };
         let explainThis = {
           ...settings.explainThis,

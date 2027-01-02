@@ -1,5 +1,6 @@
 // Run with playwright-core and a Chromium executable. Serve the two release
 // builds separately, then run node test/layout_browser.js URL [DEV_URL].
+// Run just the sidebar hit test with node test/layout_browser.js URL --diagram.
 // Each browser counts its own layouts. Read positions only after the count.
 "use strict";
 const assert = require("node:assert/strict");
@@ -926,10 +927,111 @@ async function editorMenu(page) {
   await editor.evaluate(e => e.style.removeProperty("isolation"));
 }
 
+// Exercise the actual stacking order, including the text and expander.
+async function diagramLinks(page) {
+  await scratch(page, "let x = 1 in x", "let");
+  await focus(page, "let");
+  if (!await page.locator("#explain-this").count())
+    await page.locator(".explain-this-button").first().click();
+  const form = page.locator("#explain-this .syntactic-form");
+  const highlights = page.locator(".code-editor.selected .color-highlights svg");
+  for (const color of ["a", "b", "c"]) {
+    const svg = form.locator("svg.highlight-code-" + color);
+    const center = await svg.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      return {x, y, path: document.elementFromPoint(x, y) === el.querySelector("path"),
+        events: getComputedStyle(el).pointerEvents};
+    });
+    assert(center.path, "painted center receives pointer for " + color);
+    assert.equal(center.events, "none", "empty corners pass through");
+    await page.mouse.move(center.x, center.y);
+    await settle(page);
+    assert.equal(await highlights.count(), 1);
+    await page.mouse.move(0, 0);
+    await settle(page);
+    assert.equal(await highlights.count(), 0);
+  }
+  await form.locator(".highlight-a").first().hover();
+  await settle(page);
+  assert.equal(await highlights.count(), 1);
+  await form.locator(".arrow").click();
+  await settle(page);
+  await form.locator(".specificity-options-menu .selected").click();
+  await settle(page);
+  await form.locator("svg.highlight-code-a path").click();
+  await settle(page);
+  assert.doesNotMatch(await form.innerText(), /^LET EXPRESSION/i);
+  await focus(page, "let");
+  assert.equal(await highlights.count(), 0, "a removed path must not leave a hover");
+  await diagramKeyboard(page, form, highlights);
+  await page.locator("#explain-this .header .toggle-switch").click();
+  await settle(page);
+  assert.equal(await highlights.count(), 3);
+  await form.locator("svg.highlight-code-a path").click();
+  await settle(page);
+  await focus(page, "let");
+  assert.equal(await highlights.count(), 3, "a jump preserves show all");
+}
+
+async function diagramKeyboard(page, form, highlights) {
+  const links = form.locator("svg").getByRole("link");
+  const names = await links.evaluateAll(nodes => nodes.map(el => el.getAttribute("aria-label")));
+  assert.deepEqual(names.sort(), ["Jump to e_body", "Jump to e_def", "Jump to x"]);
+  const definition = form.locator("svg.highlight-code-a path");
+  const variable = form.locator(".explanation-contents .highlight-b").first();
+  await definition.focus();
+  await variable.hover();
+  await page.mouse.move(0, 0);
+  await settle(page);
+  assert.equal(await highlights.and(page.locator(".highlight-code-a")).count(), 1,
+    "leaving the variable restores the focused definition");
+  await variable.hover();
+  await definition.blur();
+  await settle(page);
+  assert.equal(await highlights.and(page.locator(".highlight-code-b")).count(), 1,
+    "blurring the definition keeps the hovered variable");
+  await page.mouse.move(0, 0);
+  await settle(page);
+  await links.first().focus();
+  await settle(page);
+  assert.equal(await highlights.count(), 1, "focus highlights the term");
+  await links.first().hover();
+  await page.mouse.move(0, 0);
+  await settle(page);
+  assert.equal(await highlights.count(), 1, "the pointer leaves, the focus stays");
+  await links.first().hover();
+  await links.first().blur();
+  await settle(page);
+  assert.equal(await highlights.count(), 1, "the focus leaves, the pointer stays");
+  await page.mouse.move(0, 0);
+  await settle(page);
+  assert.equal(await highlights.count(), 0, "both have left");
+  await links.first().focus();
+  await links.first().blur();
+  await settle(page);
+  assert.equal(await highlights.count(), 0, "blur clears the highlight");
+  await links.first().focus();
+  await page.keyboard.press("Tab");
+  await settle(page);
+  assert(await links.nth(1).evaluate(el => el === document.activeElement));
+  assert.equal(await highlights.count(), 1);
+  await page.keyboard.press("Enter");
+  await settle(page);
+  assert.doesNotMatch(await form.innerText(), /^LET EXPRESSION/i);
+  await focus(page, "let");
+  assert.equal(await highlights.count(), 0, "keyboard jump clears focus highlight");
+}
+
 async function run(url, check) {
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM || "/usr/bin/chromium"});
   try {
     const h = await harness(browser, url, check);
+    if (process.argv[3] === "--diagram") {
+      await diagramLinks(h.page);
+      assert.deepEqual(h.errors, [], "page errors");
+      return;
+    }
     if (check) await statementClicks(h.page);
     if (check) await firstRow(h.page);
     await editing(h);
@@ -976,6 +1078,7 @@ async function run(url, check) {
 async function main() {
   const [url, dev] = process.argv.slice(2);
   assert(url, "node test/layout_browser.js URL [DEV_URL]");
+  if (dev === "--diagram") return run(url, true);
   const [branch, base] = await Promise.all([run(url, true), dev && run(dev, false)]);
   if (!dev) return;
   for (const [name, keys] of Object.entries(branch.counts)) {
