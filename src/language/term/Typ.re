@@ -5536,7 +5536,8 @@ and receiver_sig =
     | Parens(e)
     | Projector(_, e) => expr_ty(e)
     | Asc(_, ty) => Some(resolve_vars(ctx, ty))
-    | Var(x) =>
+    | Var(x)
+    | Constructor(x, _) =>
       Option.map(Ctx.lookup_var(ctx, x), ~f=(v: Ctx.var_entry) => v.typ)
     | Dot(e1, { term: Label(name), _ }) =>
       Option.bind(receiver_sig(ctx, e1), ~f=s =>

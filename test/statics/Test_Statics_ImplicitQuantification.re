@@ -182,6 +182,7 @@ let exp_forms: list((string, bool, Exp.term)) = {
     ("a variable", false, Var("x")),
     ("a typfun", false, TypFun(tpat_var("a"), e, None)),
     ("a let", false, Let(p, one, e)),
+    ("an import", false, Import(e, e)),
     ("a module binding", false, ModuleExp(MPat.fresh(Var("M")), e, e)),
     ("a type alias", false, TyAlias(tpat_var("T"), t, e)),
     ("a use", false, Use(t, e)),
@@ -2660,6 +2661,107 @@ let y : O.I.T = ? in y|},
           messages(
             "module M = {type a = Int} in let f = import M.(a) in fun (x : a) -> x + 1 in f(1)",
           ),
+        );
+        /* When the imported name `a` is a type in the receiver's signature,
+           `a` is locally bound inside the condition, so `if (...) then id else id`
+           keeps `id`'s polymorphism without wrapping the `if` in a second `typfun`. */
+        let check_local_type_import = (~parse=parse_exp, src) => {
+          no_errors(~parse, src);
+          let (_, elab) =
+            Statics.mk(
+              CoreSettings.on,
+              Builtins.ctx_init(Some(Int)),
+              parse(src),
+            );
+          let typfuns = ref([]);
+          let _ =
+            Exp.map_term(
+              ~f_exp=
+                (continue, e) => {
+                  switch (e.term) {
+                  | TypFun(tp, _, _)
+                      when ImplicitQuantification.is_implicit_tpat(tp) =>
+                    typfuns :=
+                      [(Typ.pretty_print_tvar(tp), true), ...typfuns^]
+                  /* Only implicit typfuns are collected here. */
+                  | _ => ()
+                  };
+                  continue(e);
+                },
+              elab,
+            );
+          check(
+            binders,
+            src ++ " does not wrap `if` in an extra typfun",
+            [("a", true)],
+            List.rev(typfuns^),
+          );
+        };
+        let cond_if = cond =>
+          "let id : a -> a = fun x -> x in let f : a -> a = if ("
+          ++ cond
+          ++ ") then id else id in (f@<Int>(1), f@<Bool>(true))";
+        List.iter(
+          ~f=check_local_type_import,
+          [
+            "module M = {type a = Int} in "
+            ++ cond_if("import M.(a) in ((1 : a) == 1)"),
+            "module M = {type a = Int} in "
+            ++ cond_if("({import M.(a); let x : a = 1}).x == 1"),
+            "module M = {module N = {type a = Int}} in "
+            ++ cond_if("import M.N.(a) in ((1 : a) == 1)"),
+            "module M = {type a = Int} in "
+            ++ cond_if("import (M).(a) in ((1 : a) == 1)"),
+            "module M = {type a = Int} in "
+            ++ cond_if("import (M : ({type a = Int})).(a) in ((1 : a) == 1)"),
+            "type S = {type a = Int} in module M : S = {type a = Int} in "
+            ++ cond_if("import (M : S).(a) in ((1 : a) == 1)"),
+            "let mk : Int -> {type a = Int} = fun _ -> {type a = Int} in "
+            ++ cond_if("import mk(1).(a) in ((1 : a) == 1)"),
+            "let mk : Int -> {type a = Int} = fun _ -> {type a = Int} in "
+            ++ cond_if("import (mk)(1).(a) in ((1 : a) == 1)"),
+            "let pmk : poly b -> Int -> {type a = Int} = typfun b -> fun _ -> {type a = Int} in "
+            ++ cond_if("import pmk@<Int>(1).(a) in ((1 : a) == 1)"),
+            "type Mk = Int -> {type a = Int} in let mk : Mk = fun _ -> {type a = Int} in "
+            ++ cond_if("import mk(1).(a) in ((1 : a) == 1)"),
+            "type PMk = poly b -> Int -> {type a = Int} in let pmk : PMk = typfun b -> fun _ -> {type a = Int} in "
+            ++ cond_if("import pmk@<Int>(1).(a) in ((1 : a) == 1)"),
+          ],
+        );
+        check_local_type_import(
+          ~parse=Test_Statics_Prelude.parse_exp,
+          "module M = {type a = Int} in "
+          ++ cond_if("import ^^fold(M).(a) in ((1 : a) == 1)"),
+        );
+        /* An import directly around a polymorphic lambda passes the poly inside. */
+        no_errors(
+          "module M = {let y = 1} in let f : a -> a = import M.(y) in fun x -> x in (f@<Int>(1), f@<Bool>(true))",
+        );
+        /* A malformed import without a member list still quantifies `a` around `if`. */
+        check(
+          list(string),
+          "malformed import leaves outer quantification intact",
+          ["List the names to import, as in import M.(a, b) in …"],
+          messages(
+            "module M = {let a = 1} in let f : a -> a = if (import M in ((? : a) == ?)) then fun x -> x else fun x -> x in f",
+          ),
+        );
+        /* Applying a non-function as an import receiver does not bind `a`. */
+        check(
+          bool,
+          "non-function import receiver does not hide free type variable",
+          true,
+          !
+            List.exists(
+              marks(
+                "let bad : Int = 1 in let f : a -> a = if (import bad(1).(a) in ((? : a) == ?)) then fun x -> x else fun x -> x in f",
+              ),
+              ~f=
+                fun
+                | TypFreeTypeVariable("a") => true
+                /* Other marks come from applying a non-function receiver, not `a`. */
+                | _ => false,
+            ),
         );
       },
     ),

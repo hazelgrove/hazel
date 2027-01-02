@@ -31,6 +31,10 @@ type t = {
    [tpat] names no alias. */
 let resolve: (Ctx.t, TPat.t, Typ.t) => option(t);
 
+/* Like [resolve] when the alias name is already known (e.g. an imported
+   type name), so the declaration cannot fail for lack of a binder name. */
+let resolve_named: (~id: Id.t, Ctx.t, TyVar.t, Typ.t) => t;
+
 /* The name is abstract in ctx while its definition is checked. */
 let needs_entries_of_itself: (Ctx.t, TyVar.t, Typ.t) => list(list(Typ.t));
 

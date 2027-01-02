@@ -1526,6 +1526,113 @@ let tests = (
         };
       },
     ),
+    test_case(
+      "Imported constructor label highlights its sum declaration",
+      `Quick,
+      () => {
+        let map =
+          statics(
+            parse_exp(
+              "module M = {type T = + A(Int)} in import M.(A) in A(1)",
+            ),
+          );
+        let (def_id, _) = Option.value_exn(find_ctr_def(map, "A"));
+        let label =
+          Id.Map.fold(
+            nodes(map), ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+            switch (info) {
+            | InfoLabel({ user_term: { term: Label("A"), _ }, _ }) => [
+                info,
+                ...acc,
+              ]
+            /* Only the imported label A is collected here. */
+            | _ => acc
+            }
+          )
+          |> first("imported label A");
+        let ids = highlight_ids(map, label);
+        check(bool, "highlights constructor def", true, has_id(ids, def_id));
+      },
+    ),
+    test_case(
+      "Imported type label highlights its type declaration",
+      `Quick,
+      () => {
+        let map =
+          statics(
+            parse_exp("module M = {type T = Int} in import M.(T) in (1 : T)"),
+          );
+        let (tvar_id, _) = Option.value_exn(find_tvar_binding(map, "T"));
+        let label =
+          Id.Map.fold(
+            nodes(map), ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+            switch (info) {
+            | InfoLabel({ user_term: { term: Label("T"), _ }, _ }) => [
+                info,
+                ...acc,
+              ]
+            /* Only the imported label T is collected here. */
+            | _ => acc
+            }
+          )
+          |> first("imported label T");
+        let ids = highlight_ids(map, label);
+        check(bool, "highlights type def", true, has_id(ids, tvar_id));
+      },
+    ),
+    test_case(
+      "Imported submodule in a type path highlights the module, not a same-named type",
+      `Quick,
+      () => {
+        let map =
+          statics(
+            parse_exp(
+              "module M = {type T = Int; module T = {type U = Bool}} in import M.(T) in (true : T.U)",
+            ),
+          );
+        let (tvar_id, _) = Option.value_exn(find_tvar_binding(map, "T"));
+        let (m_id, _) =
+          Id.Map.fold(
+            nodes(map), ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
+            switch (info) {
+            | InfoMPat({ user_term: { term: Var("T"), _ }, _ })
+            | InfoPat({ user_term: { term: Var("T"), _ }, _ }) => [
+                (id, info),
+                ...acc,
+              ]
+            /* Only the module T binder is collected here. */
+            | _ => acc
+            }
+          )
+          |> first("module T binder");
+        let root_ref =
+          Id.Map.fold(
+            nodes(map), ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+            switch (info) {
+            | InfoTyp({
+                user_term: { term: Var(n), _ },
+                expects: ProjectionExpected,
+                _,
+              })
+                when String.equal(TyVar.written(n), "T") => [
+                info,
+                ...acc,
+              ]
+            /* Only the type-path root T is collected here. */
+            | _ => acc
+            }
+          )
+          |> first("path root T in T.U");
+        let ids = highlight_ids(map, root_ref);
+        check(bool, "highlights module T", true, has_id(ids, m_id));
+        check(
+          bool,
+          "does not highlight type T",
+          false,
+          has_id(ids, tvar_id),
+        );
+      },
+    ),
     test_sig_literal_projection_label_highlight,
     test_projection_label_disambiguates_module_and_type,
     test_sig_module_binder_highlights_projection_label,

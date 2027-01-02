@@ -33,8 +33,10 @@ let read = (~ctx, receiver: Info.exp, labels) => {
     switch (signature, Typ.head(ctx, receiver.elab_syn_ty).term) {
     | (Some(_), _)
     | (None, Unknown(_)) => []
-    | _ when !List.is_empty(receiver.marks) => []
-    | _ => [Mark.ImportError("Expected a module to import from.")]
+    /* Any other non-module receiver type reports a single import error
+       unless the receiver already carries a mark of its own. */
+    | (None, _) when !List.is_empty(receiver.marks) => []
+    | (None, _) => [Mark.ImportError("Expected a module to import from.")]
     };
   let seen = Hash_set.create((module String));
   let read_one = label =>
@@ -60,13 +62,17 @@ let read = (~ctx, receiver: Info.exp, labels) => {
       let constructor =
         switch (selected) {
         | Variant(q) => Some(q)
-        | _ => None
+        | Field(_)
+        | NeedsPath
+        | Missing => None
         };
       let missing = !field && !type_member && Option.is_none(constructor);
       let marks =
         switch (selected) {
         | NeedsPath => [Mark.TypWantPath]
-        | _
+        | Variant(_)
+        | Field(_)
+        | Missing
             when
               missing
               && Option.is_some(signature)
@@ -77,8 +83,14 @@ let read = (~ctx, receiver: Info.exp, labels) => {
               members: names,
             }),
           ]
-        | _ when type_member && Option.is_none(self) => [Mark.TypWantPath]
-        | _ => []
+        | Variant(_)
+        | Field(_)
+        | Missing when type_member && Option.is_none(self) => [
+            Mark.TypWantPath,
+          ]
+        | Variant(_)
+        | Field(_)
+        | Missing => []
         };
       let type_ =
         if (type_member) {
@@ -141,14 +153,10 @@ let aliases = (~source_ctx, ctx, member: member) => {
   let ctx =
     switch (member.type_) {
     | None => ctx
+    /* Bind the alias itself. Only a listed constructor is imported,
+       even when the type on the right is a sum. */
     | Some(ty) =>
-      let tp: TPat.t = IdTagged.mk_internal([id], Var(name): TPat.term);
-      switch (TypeDecl.resolve(source_ctx, tp, ty)) {
-      | None => ctx
-      /* Bind the alias itself. Only a listed constructor is imported,
-         even when the type on the right is a sum. */
-      | Some(decl) => TypeDecl.bind(ctx, decl)
-      };
+      TypeDecl.bind(ctx, TypeDecl.resolve_named(~id, source_ctx, name, ty))
     };
   switch (member.constructor) {
   | None => ctx
@@ -190,6 +198,8 @@ let warnings = (members, scope_co_ctx, m: StaticsBase.Map.t) => {
           Option.value_map(Ctx.lookup_ctr(ctx, name), ~default=ids, ~f=e =>
             Id.Set.add(ids, e.id)
           )
+        /* Only type variables and constructor uses can reference an imported
+           type alias or constructor. */
         | _ => ids
         }
       )
@@ -225,6 +235,7 @@ let warnings = (members, scope_co_ctx, m: StaticsBase.Map.t) => {
               constructor_site,
             }),
         );
+      /* Only unmarked, resolved labels carry unused-import warnings. */
       | _ => m
       };
     },

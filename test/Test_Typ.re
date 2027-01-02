@@ -1406,14 +1406,14 @@ let bind_tvar_tests = {
             names(hole(t1, t)),
             names(Typ.resolve_vars(in_scope([t1]), hole(t, t))),
           );
-          let import_source =
+          let import_source = receiver =>
             E.dot(
-              E.var("M"),
+              receiver,
               IdTagged.fresh(
                 Many([IdTagged.fresh(Label("T"): Label.term)]): Label.term,
               ),
             );
-          let import_hole = (x, inner) =>
+          let import_hole = (receiver, x, inner) =>
             Typ.fresh(
               Unknown(
                 Hole(
@@ -1422,7 +1422,7 @@ let bind_tvar_tests = {
                       E.tuple([
                         E.asc(E.int(1), var(x)),
                         E.import(
-                          import_source,
+                          import_source(receiver),
                           E.asc(E.string("s"), var(inner)),
                         ),
                       ]),
@@ -1431,7 +1431,7 @@ let bind_tvar_tests = {
                 ),
               ),
             );
-          let mod_import_hole = (x, inner) =>
+          let mod_import_hole = (receiver, x, inner) =>
             Typ.fresh(
               Unknown(
                 Hole(
@@ -1441,7 +1441,9 @@ let bind_tvar_tests = {
                         IdTagged.fresh(
                           ModExp(E.asc(E.int(1), var(x))): Mod.term,
                         ),
-                        IdTagged.fresh(ModImport(import_source): Mod.term),
+                        IdTagged.fresh(
+                          ModImport(import_source(receiver)): Mod.term,
+                        ),
                         IdTagged.fresh(
                           ModExp(E.asc(E.string("s"), var(inner))): Mod.term,
                         ),
@@ -1497,23 +1499,47 @@ let bind_tvar_tests = {
                 (),
               ),
             );
-          check(
-            list(tyvar),
-            "T imported as type stays written in import body",
-            names(import_hole(t1, t)),
-            names(Typ.resolve_vars(ctx_with_type_m, import_hole(t, t))),
-          );
-          check(
-            list(tyvar),
-            "T imported as type stays written in later module items",
-            names(mod_import_hole(t1, t)),
-            names(Typ.resolve_vars(ctx_with_type_m, mod_import_hole(t, t))),
-          );
-          check(
-            list(tyvar),
-            "value-only imported T still resolves outer type T",
-            names(import_hole(t1, t1)),
-            names(Typ.resolve_vars(ctx_with_val_m, import_hole(t, t))),
+          List.iter(
+            [
+              ("Var", E.var("M")),
+              ("Constructor", E.constructor("M", None)),
+            ],
+            ~f=((kind, receiver)) => {
+              check(
+                list(tyvar),
+                kind ++ ": T imported as type stays written in import body",
+                names(import_hole(receiver, t1, t)),
+                names(
+                  Typ.resolve_vars(
+                    ctx_with_type_m,
+                    import_hole(receiver, t, t),
+                  ),
+                ),
+              );
+              check(
+                list(tyvar),
+                kind
+                ++ ": T imported as type stays written in later module items",
+                names(mod_import_hole(receiver, t1, t)),
+                names(
+                  Typ.resolve_vars(
+                    ctx_with_type_m,
+                    mod_import_hole(receiver, t, t),
+                  ),
+                ),
+              );
+              check(
+                list(tyvar),
+                kind ++ ": value-only imported T still resolves outer type T",
+                names(import_hole(receiver, t1, t1)),
+                names(
+                  Typ.resolve_vars(
+                    ctx_with_val_m,
+                    import_hole(receiver, t, t),
+                  ),
+                ),
+              );
+            },
           );
         },
       ),

@@ -313,7 +313,7 @@ let tests = (
             Util.Id.invalid,
             Language.Typ.temp(Unknown(Internal)),
           );
-        let run = src => {
+        let run = (~blacklist=[], src) => {
           let exp = parse_exp(src);
           let (m, _) =
             Language.Statics.mk(
@@ -327,7 +327,7 @@ let tests = (
             uses("x"),
             parse_exp("k"),
             uses("k"),
-            [],
+            blacklist,
             exp,
           );
         };
@@ -359,6 +359,22 @@ let tests = (
             Language.Equality.semantic.exp,
             run("import f(x).(y) in x"),
             Some(parse_exp("import f(k).(y) in k")),
+          ),
+        );
+        check(
+          Alcotest.bool,
+          "shadowed import rejects body that still uses a blacklisted variable",
+          true,
+          Option.is_none(run(~blacklist=["b"], "import M.(x) in b")),
+        );
+        check(
+          Alcotest.bool,
+          "import that also binds the blacklisted variable allows body",
+          true,
+          Option.equal(
+            Language.Equality.semantic.exp,
+            run(~blacklist=["b"], "import M.(x, b) in b"),
+            Some(parse_exp("import M.(x, b) in b")),
           ),
         );
       },

@@ -298,91 +298,92 @@ let rec argument = (ctx: Ctx.t, input, x) => {
    like a parameter. Unlike a parameter it can have entries. Carry these
    names through a signature, including into each member's definition,
    until the complete definition is available to Kinding. */
-let rec resolve_in =
-        (~scope, ~own, ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
+let rec resolve_head =
+        (~scope, ~own, ctx: Ctx.t, def: Typ.t, (written, head, params)): t => {
+  /* The definition may refer to the alias itself and to the head's
+     parameters. Both are bound before the definition is resolved, so
+     that it names them, and not outer types of their names. */
+  let (ctx_self, name, binder) =
+    Typ.bind_tvar(
+      ctx,
+      ~name=written,
+      ~typ_kind=TypKind.Unknown,
+      head,
+      Abstract,
+    );
+  let (ctx_def, rev_params) =
+    List.fold_left(
+      params,
+      ~init=(ctx_self, []),
+      ~f=((ctx, acc), p) => {
+        let (ctx, p) =
+          Typ.bind_tpat_abstract(~site=true, ~skip_base=true, ctx, p);
+        (ctx, [p, ...acc]);
+      },
+    );
+  let params = List.rev(rev_params);
+  let def = ImplicitQuantification.resolve_written(ctx_def, def);
+  /* What a line of a signature quantifies is that line's own binder by now,
+     and no name that closing could mean by another. */
+  let kind_of = ty => {
+    let k = Kinding.kind_of_typ(ctx_def, ty);
+    switch (params) {
+    | [] => k
+    | [_, ..._] => TypKind.arrows(List.map(params, ~f=_ => TypKind.Type), k)
+    };
+  };
+  let (kind, ctx_def, closed) =
+    close_recursive(
+      ~scope,
+      ~binder,
+      ~names=[name],
+      ~kind_of,
+      ~bind=
+        typ_kind =>
+          bind_params(
+            Typ.bind_named(ctx, ~name, ~typ_kind, binder, Abstract),
+            params,
+          ),
+      ~read=ctx => close_in(~scope, ~own=[name, ...own], ctx, def),
+      def,
+    );
+  let (inside, body, is_contractive) =
+    Kinding.recursive_body(~own, ctx_def, binder, params, kind, closed);
+  let typ_fun = Typ.type_function(params, body);
+  let meaning = Typ.recursive_def(binder, typ_fun);
+  let (typ, needs_entries_of_itself) =
+    switch (meaning) {
+    | Plain => (typ_fun, lazy([]))
+    | Recursive(typ_rec) => (
+        typ_rec,
+        lazy(needs_entries_of_itself(ctx_def, name, body)),
+      )
+    };
+  let typ = Typ.unbound_to_unknown(ctx, typ);
+  {
+    written,
+    name,
+    binder,
+    params,
+    def,
+    kind,
+    meaning,
+    is_contractive,
+    needs_entries_of_itself,
+    typ,
+    inside:
+      phys_equal(inside, body)
+        ? typ
+        : Typ.unbound_to_unknown(
+            ctx,
+            Typ.temp(Rec(binder, Typ.type_function(params, inside))),
+          ),
+  };
+}
+and resolve_in =
+    (~scope, ~own, ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
   TPat.alias_head(tpat)
-  |> Option.map(~f=((written, head, params)) => {
-       /* The definition may refer to the alias itself and to the head's
-          parameters. Both are bound before the definition is resolved, so
-          that it names them, and not outer types of their names. */
-       let (ctx_self, name, binder) =
-         Typ.bind_tvar(
-           ctx,
-           ~name=written,
-           ~typ_kind=TypKind.Unknown,
-           head,
-           Abstract,
-         );
-       let (ctx_def, rev_params) =
-         List.fold_left(
-           params,
-           ~init=(ctx_self, []),
-           ~f=((ctx, acc), p) => {
-             let (ctx, p) =
-               Typ.bind_tpat_abstract(~site=true, ~skip_base=true, ctx, p);
-             (ctx, [p, ...acc]);
-           },
-         );
-       let params = List.rev(rev_params);
-       let def = ImplicitQuantification.resolve_written(ctx_def, def);
-       /* What a line of a signature quantifies is that line's own binder by now,
-          and no name that closing could mean by another. */
-       let kind_of = ty => {
-         let k = Kinding.kind_of_typ(ctx_def, ty);
-         switch (params) {
-         | [] => k
-         | [_, ..._] =>
-           TypKind.arrows(List.map(params, ~f=_ => TypKind.Type), k)
-         };
-       };
-       let (kind, ctx_def, closed) =
-         close_recursive(
-           ~scope,
-           ~binder,
-           ~names=[name],
-           ~kind_of,
-           ~bind=
-             typ_kind =>
-               bind_params(
-                 Typ.bind_named(ctx, ~name, ~typ_kind, binder, Abstract),
-                 params,
-               ),
-           ~read=ctx => close_in(~scope, ~own=[name, ...own], ctx, def),
-           def,
-         );
-       let (inside, body, is_contractive) =
-         Kinding.recursive_body(~own, ctx_def, binder, params, kind, closed);
-       let typ_fun = Typ.type_function(params, body);
-       let meaning = Typ.recursive_def(binder, typ_fun);
-       let (typ, needs_entries_of_itself) =
-         switch (meaning) {
-         | Plain => (typ_fun, lazy([]))
-         | Recursive(typ_rec) => (
-             typ_rec,
-             lazy(needs_entries_of_itself(ctx_def, name, body)),
-           )
-         };
-       let typ = Typ.unbound_to_unknown(ctx, typ);
-       {
-         written,
-         name,
-         binder,
-         params,
-         def,
-         kind,
-         meaning,
-         is_contractive,
-         needs_entries_of_itself,
-         typ,
-         inside:
-           phys_equal(inside, body)
-             ? typ
-             : Typ.unbound_to_unknown(
-                 ctx,
-                 Typ.temp(Rec(binder, Typ.type_function(params, inside))),
-               ),
-       };
-     })
+  |> Option.map(~f=resolve_head(~scope, ~own, ctx, def))
 and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
   if (!needs_closing(ty)) {
     ty;
@@ -650,6 +651,10 @@ and sig_item_scopes_in =
 
 let resolve = (ctx, tp, def) =>
   resolve_in(~scope=closing(), ~own=[], ctx, tp, def);
+let resolve_named = (~id, ctx, name, def) => {
+  let tp: TPat.t = IdTagged.mk_internal([id], Var(name): TPat.term);
+  resolve_head(~scope=closing(), ~own=[], ctx, def, (name, tp, []));
+};
 let close = (~known=?, ctx, ty) =>
   close_in(~scope=closing(), ~own=[], ~known?, ctx, ty);
 let sig_item_scopes = (~known=?, ctx, items) =>

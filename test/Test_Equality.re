@@ -1934,6 +1934,39 @@ let tests = (
             parse("typfun U -> import M.(T) in (? : U)"),
           ),
         );
+        check(
+          bool,
+          "imports from different receivers are not equal",
+          false,
+          Equality.semantic.exp(
+            parse("import M.(x) in x"),
+            parse("import N.(x) in x"),
+          ),
+        );
+        check(
+          bool,
+          "module import is not equal to module let",
+          false,
+          Equality.semantic.exp(
+            parse("{ import M.(x) }"),
+            parse("{ let x = 1 }"),
+          ),
+        );
+        check(
+          bool,
+          "member list dot is not equal to single label dot",
+          false,
+          Equality.semantic.exp(parse("M.(x)"), parse("M.x")),
+        );
+        check(
+          bool,
+          "hole beside imported name does not cancel shadowing",
+          false,
+          Equality.semantic.exp(
+            parse("fun x -> import M.(x, ?) in x"),
+            parse("fun y -> import M.(x, ?) in y"),
+          ),
+        );
       },
     ),
   ]

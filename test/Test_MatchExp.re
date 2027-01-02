@@ -133,6 +133,39 @@ let tests = [
         match_check("(a=1).?", "(a=1).?", None),
       ),
       test_case(
+        "Dot with matching member lists",
+        `Quick,
+        match_check("M.(a, b)", "M.(a, b)", Some([])),
+      ),
+      test_case(
+        "Dot with different or incomplete member lists",
+        `Quick,
+        () => {
+          match_check("M.(a, b)", "M.(a, c)", None, ());
+          match_check("M.(a, ?)", "M.(a, ?)", None, ());
+        },
+      ),
+      test_case(
+        "Import matches the same import and rejects other forms",
+        `Quick,
+        () => {
+          match_check(
+            "import M.(a) in a",
+            "import M.(a) in a",
+            Some([]),
+            (),
+          );
+          match_check(
+            ~ctx_in=[("x", (hole_typ, None))],
+            "import M.(a) in (a, x)",
+            "import M.(a) in (a, 5)",
+            None,
+            (),
+          );
+          match_check("import M.(a) in a", "M.a", None, ());
+        },
+      ),
+      test_case(
         "A label hole is not an absent label",
         `Quick,
         match_check("(?=1, b=2)", "(1, b=2)", None),

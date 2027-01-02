@@ -2117,6 +2117,100 @@ module Imports = {
         "module M = { module M = { type T = Bool }; type T = Int; let x : T = 1 } in import M.(M, T, x) in (x : T)",
         "1",
       ),
+      example(
+        "let import_receiver = 10 in module M = {let x = 1} in import M.(x) in import_receiver + x",
+        "11",
+      ),
+      example(
+        "module M = {let import_receiver = 1; let x = 2} in import M.(import_receiver, x) in import_receiver + x",
+        "3",
+      ),
+      marked(
+        "module M = {let x = 1} in import M.(x) in import_receiver",
+        ["import_receiver"],
+      ),
+      example(
+        "module M = {type T(a) = + A(a)} in import M.(A) in case A(7) | A(x) => x end",
+        "7",
+      ),
+      example(
+        "module M = {let x = 1} in module N = import M.(x) in {let y = x} in N.y",
+        "1",
+      ),
+      test_case(
+        "Import diagnostics report the exact reason without cascading",
+        `Quick,
+        () => {
+          let marks_of = text => {
+            let (map, _) =
+              Statics.mk(
+                CoreSettings.on,
+                Lazy.force(builtins),
+                parse_exp(text),
+              );
+            Statics.Map.error_ids(map)
+            |> List.concat_map(~f=id =>
+                 Option.value_map(
+                   Statics.Map.lookup(id, map),
+                   ~default=[],
+                   ~f=Info.marks_of,
+                 )
+               );
+          };
+          /* A receiver that already carries a mark does not also get ImportError. */
+          switch (marks_of("import case 1 | 1 => 1 end.(x) in 0")) {
+          | [InexhaustiveMatch(_, _)] => ()
+          | ms =>
+            fail(
+              "expected only InexhaustiveMatch, got "
+              ++ String.concat(~sep=", ", List.map(ms, ~f=Mark.show)),
+            )
+          };
+          /* Quoted labels with whitespace are not valid imported names. */
+          switch (marks_of("module M = {let x = 1} in import M.(`a b`) in 0")) {
+          | [BadLabel(_)] => ()
+          | ms =>
+            fail(
+              "expected BadLabel on quoted name, got "
+              ++ String.concat(~sep=", ", List.map(ms, ~f=Mark.show)),
+            )
+          };
+          /* Importing a constructor or type from an unpathed module literal requires a path. */
+          List.iter(
+            [
+              "import {type T = + A}.(A) in 0",
+              "import {type T = Int}.(T) in 0",
+            ],
+            ~f=text =>
+            switch (marks_of(text)) {
+            | [TypWantPath] => ()
+            | ms =>
+              fail(
+                text
+                ++ ": expected TypWantPath, got "
+                ++ String.concat(~sep=", ", List.map(ms, ~f=Mark.show)),
+              )
+            }
+          );
+          /* An empty import list and a member list outside import are both BadLabel. */
+          List.iter(
+            [
+              "module M = {let x = 1} in import M.() in 0",
+              "module M = {let x = 1} in M.(x)",
+            ],
+            ~f=text =>
+            switch (marks_of(text)) {
+            | [BadLabel(_)] => ()
+            | ms =>
+              fail(
+                text
+                ++ ": expected BadLabel, got "
+                ++ String.concat(~sep=", ", List.map(ms, ~f=Mark.show)),
+              )
+            }
+          );
+        },
+      ),
     ]
     @ QuickAndSlow.law(
         ~quick=1,

@@ -4077,6 +4077,22 @@ let found_parse = [
         Exp.[
           deferred_ap(var("f"), [deferral(InAp)]),
           tuple_extension(var("a"), var("b")),
+          import(
+            dot(
+              var("m"),
+              Label.many([Label.label("a"), Label.label("b")]),
+            ),
+            var("a"),
+          ),
+          import(
+            dot(var("m"), Label.many([Label.label("a")])),
+            var("a"),
+          ),
+          import(dot(var("m"), Label.many([])), int(0)),
+          module_([
+            Mod.mod_import(dot(var("m"), Label.many([Label.label("a")]))),
+            Mod.mod_let(Pat.var("x"), var("a")),
+          ]),
         ],
       )
     )
