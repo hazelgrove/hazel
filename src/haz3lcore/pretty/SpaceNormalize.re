@@ -88,7 +88,8 @@ let is_infix_op = (p: Piece.t): bool =>
 /* Typing the first character of the next token can already join it to
    the previous one, as the dot in `1 . x` joins the number. */
 let joins = (prev, next) =>
-  Form.is_potential_token(
+  Form.extends_token(
+    prev,
     Token.append(prev, fst(Token.split_nth(next, 1))),
   );
 

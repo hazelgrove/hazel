@@ -249,7 +249,7 @@ let sibling_appendability = (~apart, char: string, z: t): appendability =>
   | (Some(t), _)
       when
         !apart
-        && Form.is_potential_token(Token.append(t, char))
+        && Form.extends_token(t, Token.append(t, char))
         && !parens_edge_case(char, z)
         && !symbolic_edge(Left, t, z) =>
     Some((Left, Token.append(t, char)))
@@ -391,7 +391,10 @@ let read_on = (z: t, ~root): t => {
     | [] => []
     | [first, ...rest] =>
       switch (token_alone(first)) {
-      | Some((t, token)) when !Form.is_potential_token(token) =>
+      | Some((t, token))
+          when
+            !Form.is_potential_token(token)
+            && !(z.caret != Outer && Token.is_fraction(token)) =>
         List.mapi(Form.tokens_of_run(token), ~f=(i, token) =>
           typed(i == 0 ? t.id : Id.mk(), token)
         )
@@ -520,7 +523,7 @@ let will_merge = (z: t): option((Token.t, Token.t)) =>
   switch (Zipper.neighbor_tokens(z)) {
   | (Some(l), Some(r))
       when
-        Form.is_potential_token(Token.append(l, r))
+        Form.extends_token(l, Token.append(l, r))
         && z.caret == Outer
         && !symbolic_edge(Left, l, z)
         && !symbolic_edge(Right, r, z)
@@ -765,7 +768,7 @@ let is_valid_quote_content = (delim: string, text: string): bool =>
 let insert_inside = (~auto_indent, z, text, (before, after), ~root) => {
   let prefix = before ++ text;
   let new_token = prefix ++ after;
-  if (Form.is_potential_token(new_token)) {
+  if (Form.extends_token(t, new_token)) {
     /* A leading combining mark merges into the preceding cluster. */
     z
     |> Caret.set(Inner(max(0, Token.length(prefix) - 1)))

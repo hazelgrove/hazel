@@ -1205,21 +1205,23 @@ let mark_probed_holes = z => {
   p => [mark(p)];
 };
 
+let without_grout_ids = (~keep=_ => false, seg) =>
+  Zipper.MapPiece.of_segment(
+    fun
+    | Grout(g) when !keep(g.id) => [
+        Grout({
+          ...g,
+          id: Id.invalid,
+        }),
+      ]
+    | p => [p],
+    seg,
+  );
+
 /* A second pass on the same pieces must preserve even the sorts, the
    placement of holes among spaces and the spaces owed. Only the IDs of
    newly made holes can differ. */
 let unsettled = (~root, ~z: Zipper.t, seg) => {
-  let without_grout_ids =
-    Zipper.MapPiece.of_segment(
-      fun
-      | Grout(g) => [
-          Grout({
-            ...g,
-            id: Id.invalid,
-          }),
-        ]
-      | p => [p],
-    );
   let operands = Zipper.MapPiece.of_segment(mark_probed_holes(z), seg);
   let outside = Nib.Shape.concave();
   if (!Poly.equal(seg, Segment.remold_deep(seg, root))) {
@@ -1263,7 +1265,10 @@ type tally = {
 let tally = () => {
   finished: QuickAndSlow.aim("finished, each the program of its text"),
   alike: QuickAndSlow.aim("unfinished and as typed from left to right"),
-  hysteresis: QuickAndSlow.aim("unfinished, where a form kept its partners"),
+  hysteresis:
+    QuickAndSlow.aim(
+      "a form kept its partners or a shortened number kept its point",
+    ),
 };
 let aims = ({ finished, alike, hysteresis }) => [
   finished,
@@ -1383,9 +1388,84 @@ let with_fold_as_operand = (~root: Sort.t=Exp, text, z) =>
     (text, Zipper.MapPiece.of_segment(mask, read), z);
   };
 
+/* An exposed point alone is a projection with missing operands.
+   A fraction is still a number, with no change even to the hole ids. */
+let with_remainder = (before, id, rest, z) => {
+  let dot = String.equal(rest, ".");
+  let expected =
+    Zipper.MapPiece.of_segment(
+      fun
+      | Tile(old) when Id.equal(old.id, id) => [
+          Tile({
+            ...old,
+            form: dot ? Compound(Dot) : Tok(rest),
+          }),
+        ]
+      | p => [p],
+      before,
+    );
+  let got = Zipper.unselect_and_zip(z);
+  if (dot) {
+    let outside = Nib.Shape.concave();
+    let old = Id.Set.of_list(Segment.ids(before));
+    let mask = without_grout_ids(~keep=Id.Set.mem(old));
+    Poly.equal(
+      mask(Segment.regrout((outside, outside), expected)),
+      mask(got),
+    );
+  } else {
+    Poly.equal(expected, got);
+  };
+};
+
+let adjacent_operator = (tokens, t: Reading.token) =>
+  List.find(tokens, ~f=(left: Reading.token) =>
+    Reading.stop(left) == t.at && Token.is_potential_operator(left.word)
+  );
+
+/* Both insertion and deletion must leave the operator and all other
+   pieces intact when the fraction disagrees with a fresh reading. */
+let only_number_changed = (~root, ~start, z, ~change) => {
+  let before = Zipper.unselect_and_zip(start);
+  let tokens = reading(~root, before).tokens;
+  List.exists(tokens, ~f=t =>
+    Option.exists(change(t), ~f=rest =>
+      (
+        Token.is_fraction(t.word)
+        || Option.is_some(adjacent_operator(tokens, t))
+      )
+      && with_remainder(before, t.tile, rest, z)
+    )
+  );
+};
+
+/* Deleting the 1 from x!=1.2 can leave != and .2 where a fresh parse
+   sees !=. and 2. In that case require the entire original segment
+   with just that one digit removed, including all surviving ids. */
+let only_digit_changed = (~root=Sort.Exp, ~start, edit, z) =>
+  switch (edit) {
+  | Key(at, side) =>
+    let i = Util.Direction.equal(side, Left) ? at - 1 : at;
+    only_number_changed(~root, ~start, z, ~change=t =>
+      if (t.at <= i
+          && i < Reading.stop(t)
+          && Token.is_float(t.word)
+          && Char.is_digit(t.word.[i - t.at])) {
+        let rest = Token.rm_nth(t.word, i - t.at);
+        String.equal(rest, ".") || Token.is_fraction(rest)
+          ? Some(rest) : None;
+      } else {
+        None;
+      }
+    );
+  /* Only Key specifies a single character to delete. Any other edit
+     must satisfy the ordinary comparison without this exception. */
+  | _ => false
+  };
+
 /* Even an edit that restores the same text may have changed the forms
    in between. A fold, for example, hid its delimiters until unfolded. */
-let edit_obeys_its_text = (edit, text, z): Reading.verdict => {
+let edit_obeys_its_text = (~start, edit, text, z): Reading.verdict => {
   let (text, read, z) =
     switch (edit) {
     | Folded(_) => with_fold_as_operand(text, z)
@@ -1399,7 +1479,10 @@ let edit_obeys_its_text = (edit, text, z): Reading.verdict => {
     | Complete_all(_)
     | Suggested(_) => (text, read_whole(text), z)
     };
-  against_whole(text, read, z);
+  switch (against_whole(text, read, z)) {
+  | Otherwise(_) when only_digit_changed(~start, edit, z) => Hysteresis
+  | verdict => verdict
+  };
 };
 
 /* Whatever edit finishes an unfinished text gives its program: here the one that
@@ -1616,7 +1699,7 @@ let fault_after = (~observe=(_, _) => (), text, edit): option(fault) =>
           switch (fault_of(now, z)) {
           | Some(fault) => Some(fault)
           | None =>
-            let verdict = edit_obeys_its_text(edit, now, z);
+            let verdict = edit_obeys_its_text(~start, edit, now, z);
             if (i == observe_at) {
               observe(now, verdict);
             };
@@ -2093,6 +2176,114 @@ let observe = (~root, before: Zipper.t, a: Action.t, z: Zipper.t) => {
   z;
 };
 
+/* A later edit elsewhere (or formatting, editing the operator, splitting
+   or shortening the kept fraction) still prints `.2`. Supply a leading
+   zero for the comparison only when a fraction tile from before survives
+   as a fraction, or a space deletion merged it with the digits right after
+   it. Add a space after the synthetic `0.` only when the next token joins
+   `0.2` where it did not join `.2` (such as `x` in `a!=.2⧖x`). The rest
+   must still read as printed. */
+let spell_kept_fractions = (~root, ~action, before: Zipper.t, code) => {
+  let before_tokens =
+    lazy(reading(~root, Zipper.unselect_and_zip(before)).tokens);
+  let before_ids =
+    lazy(
+      Lazy.force(before_tokens)
+      |> List.filter_map(~f=(t: Reading.token) =>
+           Token.is_fraction(t.word) ? Some(t.tile) : None
+         )
+    );
+  let merged =
+    lazy(
+      switch (action) {
+      | Action.Destruct(Local(side, ByChar))
+          when Selection.is_empty(before.selection) =>
+        let at = offset(before);
+        let i = Util.Direction.equal(side, Left) ? at - 1 : at;
+        let tokens = Lazy.force(before_tokens);
+        let left =
+          List.find(tokens, ~f=(t: Reading.token) =>
+            Reading.stop(t) == i && Token.is_fraction(t.word)
+          );
+        let right = List.find(tokens, ~f=(t: Reading.token) => t.at == i + 1);
+        switch (left, right) {
+        | (Some(l), Some(r)) when Token.is_fraction(l.word ++ r.word) => [
+            (r.tile, l.word ++ r.word),
+          ]
+        | (Some(_) | None, Some(_) | None) => []
+        };
+      /* Only deleting a single space between two tokens can merge a kept
+         fraction with the digits after it. */
+      | _ => []
+      }
+    );
+  let char_cut_float =
+    lazy(
+      Zipper.has_char_selection(before)
+      && List.exists(Segment.ids(before.selection.content), ~f=sel_id =>
+           List.exists(Lazy.force(before_tokens), ~f=(t: Reading.token) =>
+             Id.equal(t.tile, sel_id) && Token.is_float(t.word)
+           )
+         )
+    );
+  let before_all_ids =
+    lazy(
+      List.map(Lazy.force(before_tokens), ~f=(t: Reading.token) => t.tile)
+    );
+  let after_tokens = reading(~root, Zipper.unselect_and_zip(code)).tokens;
+  let kept =
+    List.filter_map(after_tokens, ~f=(t: Reading.token) =>
+      Token.is_fraction(t.word)
+      && (
+        List.mem(Lazy.force(before_ids), t.tile, ~equal=Id.equal)
+        || List.mem(
+             Lazy.force(merged),
+             (t.tile, t.word),
+             ~equal=Poly.equal,
+           )
+        || Lazy.force(char_cut_float)
+        && !List.mem(Lazy.force(before_all_ids), t.tile, ~equal=Id.equal)
+      )
+        ? Some(t) : None
+    );
+  if (List.is_empty(kept)) {
+    code;
+  } else {
+    let kept_ids = List.map(kept, ~f=(t: Reading.token) => t.tile);
+    let needs_space =
+      List.filter_map(kept, ~f=(t: Reading.token) =>
+        List.exists(after_tokens, ~f=(next: Reading.token) =>
+          next.at == Reading.stop(t)
+          && SpaceNormalize.joins("0" ++ t.word, next.word)
+          && !SpaceNormalize.joins(t.word, next.word)
+        )
+          ? Some(t.tile) : None
+      );
+    Zipper.MapPiece.go(
+      fun
+      | Tile({ form: Tok(word), id, _ } as t)
+          when List.mem(kept_ids, id, ~equal=Id.equal) => {
+          let spelled =
+            Piece.Tile({
+              ...t,
+              form: Tok("0" ++ word),
+            });
+          List.mem(needs_space, id, ~equal=Id.equal)
+            ? [
+              spelled,
+              Piece.Secondary({
+                id: Id.mk(),
+                content: Secondary.Whitespace(Token.space),
+              }),
+            ]
+            : [spelled];
+        }
+      | (Tile(_) | Grout(_) | Projector(_) | Secondary(_)) as p => [p],
+      code,
+    );
+  };
+};
+
 /* The starting text is already typed from left to right. Compare each
    change with that reading before the next action can repair it. */
 let action_sequence = ((root, text, actions)) => {
@@ -2116,11 +2307,12 @@ let action_sequence = ((root, text, actions)) => {
   let edit = (before, a) => {
     let z = step(before, a);
     /* A suggestion becomes code only when accepted. */
-    let code = Zipper.clear_buffer(z);
-    if (!String.equal(printed(Zipper.clear_buffer(before)), printed(code))) {
-      let code = Zipper.MapPiece.go(mark_probed_holes(code), code);
+    let before_code = Zipper.clear_buffer(before);
+    let code_raw = Zipper.clear_buffer(z);
+    if (!String.equal(printed(before_code), printed(code_raw))) {
+      let marked = Zipper.MapPiece.go(mark_probed_holes(code_raw), code_raw);
       let (text, read, code) =
-        with_fold_as_operand(~root, printed(code), code);
+        with_fold_as_operand(~root, printed(marked), marked);
       let read_r = reading(~root, read);
       if (String.equal(text, read_r.text)
           && (
@@ -2143,7 +2335,50 @@ let action_sequence = ((root, text, actions)) => {
            as in `fun1.2->[]` after deleting the blank. In that case
            check the second law about what the form can keep. */
         switch (against_whole(~root, ~pieces, text, read, code)) {
-        | Otherwise(what) => fail(what)
+        | Otherwise(what) =>
+          let preserved =
+            switch (a) {
+            | Action.Destruct(Local(side, ByChar))
+                when Selection.is_empty(before_code.selection) =>
+              only_digit_changed(
+                ~root,
+                ~start=before_code,
+                Key(offset(before_code), side),
+                code_raw,
+              )
+            | Action.Insert(s)
+            | Action.Paste(s) when Selection.is_empty(before_code.selection) =>
+              let at = offset(before_code);
+              only_number_changed(
+                ~root, ~start=before_code, code_raw, ~change=t =>
+                if (Token.is_fraction(t.word)
+                    && t.at < at
+                    && at <= Reading.stop(t)) {
+                  let next = Token.insert_nth(at - t.at, s, t.word);
+                  Token.is_fraction(next) ? Some(next) : None;
+                } else {
+                  None;
+                }
+              );
+            /* Only an explicit character edit proves which digit may
+               change. Every other action, including a new one, must
+               satisfy the ordinary comparison until it has such a proof. */
+            | _ => false
+            };
+          if (!preserved) {
+            let spelled =
+              spell_kept_fractions(~root, ~action=a, before_code, marked);
+            if (phys_equal(spelled, marked)) {
+              fail(what);
+            };
+            let (text, read, code) =
+              with_fold_as_operand(~root, printed(spelled), spelled);
+            switch (against_whole(~root, ~pieces, text, read, code)) {
+            | Otherwise(_) => fail(what)
+            | Alike
+            | Hysteresis => ()
+            };
+          };
         | Alike
         | Hysteresis => ()
         };
@@ -5219,6 +5454,111 @@ let compare_probe_edit = ((prefix, target, i, actions)) => {
   && probe_is_on_operand(prefix, target, final);
 };
 
+/* Put a digit between an operator and the point of a float. */
+let decimal_edit = {
+  open QCheck.Gen;
+  let* op = oneof_list(Operators.all_of_op_bin_float);
+  let* comparison = oneof_list(Operators.all_of_op_bin_poly);
+  let* (left, symbol, suffix) =
+    oneof_list([
+      ("let a ", "=", " in a"),
+      ("1.", Form.bin_op_to_string(Float(op)), ""),
+      ("x", Form.bin_op_to_string(Poly(comparison)), ""),
+    ]);
+  let* digit = int_bound(9);
+  let* tail = oneof([return(""), int_bound(999) >|= Int.to_string]);
+  let+ side = oneof_list(Util.Direction.[Left, Right]);
+  (
+    left ++ symbol,
+    symbol,
+    Int.to_string(digit),
+    "." ++ tail ++ suffix,
+    side,
+  );
+};
+
+/* The symbol before the cut retains its form, shards, id and probe. */
+let same_neighbor = (before: Reading.token, z: Zipper.t) =>
+  List.length(z.refractors.manuals) == 1
+  && Zipper.has_manual(z, before.tile)
+  && List.exists(reading(Zipper.zip(z)).tokens, ~f=t =>
+       Id.equal(t.tile, before.tile)
+       && String.equal(t.word, before.word)
+       && Poly.equal(t.form, before.form)
+       && Poly.equal(t.shards, before.shards)
+     )
+  || QCheck.Test.fail_reportf("same_neighbor: %s", MarkerParse.to_text(z));
+
+/* Extending the fraction after the cut must give the same code with or
+   without the probe, changing just the number in the original segment. */
+let extend_fraction = (before, neighbor, old: Reading.token, bare, cut) => {
+  let rest = String.drop_prefix(old.word, 1);
+  let check = offset => {
+    let extend = z =>
+      Test_Editing.perform(z, Test_Editing.mv_r(offset) @ [Insert("3")]);
+    let (left, right) = Token.split_nth(rest, offset);
+    let expected = with_remainder(before, old.tile, left ++ "3" ++ right);
+    let extended = extend(cut);
+    same_neighbor(neighbor, extended)
+    && expected(extended)
+    && expected(extend(bare))
+    || QCheck.Test.fail_reportf(
+         "extend_fraction: %s",
+         Test_Editing.printer(extended),
+       );
+  };
+  String.equal(rest, ".") || check(String.length(rest)) && check(1);
+};
+
+/* Putting the deleted character back at the resulting caret restores the program.
+   Shortening -. can add holes beside the standalone dot, so only a
+   decimal must keep every other piece through the intermediate step. */
+let decimal_roundtrip = ((prefix, symbol, digit, rest, side)) => {
+  let text = prefix ++ digit ++ rest;
+  let z = Option.value_exn(Parser.to_zipper(~root=Exp, text));
+  let tokens = reading(Zipper.zip(z)).tokens;
+  let neighbor = List.find_exn(tokens, ~f=t => String.equal(t.word, symbol));
+  let old = List.find_exn(tokens, ~f=t => t.at == String.length(prefix));
+  let at = old.at + (Poly.equal(side, Util.Direction.Left) ? 1 : 0);
+  let z = move_to(~side, at, z);
+  let delete = Action.Destruct(Local(side, ByChar));
+  let bare = perform(z, delete);
+  let cut = perform(Zipper.add_manual(neighbor.tile, Probe, z), delete);
+  let back = perform(cut, Insert(digit));
+  same_neighbor(neighbor, cut)
+  && same_neighbor(neighbor, back)
+  && extend_fraction(Zipper.zip(z), neighbor, old, bare, cut)
+  && (
+    String.equal(digit, "-")
+    || only_digit_changed(~start=z, Key(at, side), cut)
+    && only_digit_changed(~start=z, Key(at, side), bare)
+    || QCheck.Test.fail_reportf(
+         "only_digit_changed: %s",
+         Test_Editing.printer(cut),
+       )
+  )
+  && (
+    EditingPrelude.equal_segment(Zipper.zip(bare), Zipper.zip(cut))
+    && String.equal(print(Zipper.zip(cut)), prefix ++ rest)
+    && Option.is_none(difference(text, read_whole(text), back))
+    || QCheck.Test.fail_reportf(
+         "decimal_roundtrip: %s",
+         Test_Editing.printer(back),
+       )
+  );
+};
+
+let decimal_edits =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=100,
+    "deleting a leading digit leaves the adjacent symbol and probe in place",
+    QCheck.make(decimal_edit, ~print=((prefix, _, digit, rest, side)) =>
+      prefix ++ digit ++ rest ++ " " ++ key_name(side)
+    ),
+    decimal_roundtrip,
+  );
+
 let with_probed_hole = z =>
   Zipper.add_manual(
     List.last_exn(Segment.holes(Zipper.zip(z))).id,
@@ -5780,6 +6120,246 @@ let tests = [
             "released",
             read_whole("1"),
             Zipper.zip(z),
+          );
+        },
+      ),
+    ]
+    @ decimal_edits
+    @ [
+      Alcotest.test_case("extend a shortened comparison operand", `Quick, () =>
+        ignore(decimal_roundtrip(("x!=", "!=", "1", ".2", Left)))
+      ),
+      Alcotest.test_case(
+        "shorten a preserved fraction to a bare point",
+        `Quick,
+        () => {
+          let text = "x!=1.2";
+          let z0 = Option.value_exn(Parser.to_zipper(~root=Exp, text));
+          let before = Zipper.zip(z0);
+          let tokens = reading(before).tokens;
+          let neighbor =
+            List.find_exn(tokens, ~f=t => String.equal(t.word, "!="));
+          let old =
+            List.find_exn(tokens, ~f=t => String.equal(t.word, "1.2"));
+          let check_dir = (moves, dir) => {
+            let z = move_to(~side=Left, old.at + 1, z0);
+            let step1 = Action.Destruct(Local(Left, ByChar));
+            let step2 = moves @ [Action.Destruct(Local(dir, ByChar))];
+            let run = z => Test_Editing.perform(perform(z, step1), step2);
+            let bare = run(z);
+            let cut = run(Zipper.add_manual(neighbor.tile, Probe, z));
+            Alcotest.(check(bool))(
+              "neighbor keeps id and probe",
+              true,
+              same_neighbor(neighbor, cut),
+            );
+            Alcotest.(check(bool))(
+              "probed and bare match",
+              true,
+              EditingPrelude.equal_segment(
+                Zipper.zip(bare),
+                Zipper.zip(cut),
+              ),
+            );
+            Alcotest.(check(bool))(
+              "only the number became a dot",
+              true,
+              with_remainder(before, old.tile, ".", cut)
+              && with_remainder(before, old.tile, ".", bare),
+            );
+          };
+          check_dir(Test_Editing.mv_r(2), Left);
+          check_dir(Test_Editing.mv_r(1), Right);
+        },
+      ),
+      Alcotest.test_case(
+        "paste and space deletion extend a preserved fraction",
+        `Quick,
+        () => {
+          let text = "x!=1.2";
+          let z0 = Option.value_exn(Parser.to_zipper(~root=Exp, text));
+          let before = Zipper.zip(z0);
+          let tokens = reading(before).tokens;
+          let neighbor =
+            List.find_exn(tokens, ~f=t => String.equal(t.word, "!="));
+          let old =
+            List.find_exn(tokens, ~f=t => String.equal(t.word, "1.2"));
+          let cut = z =>
+            Test_Editing.perform(
+              move_to(~side=Left, old.at + 1, z),
+              [Action.Destruct(Local(Left, ByChar))],
+            );
+          let check_paste = pasted => {
+            let run = z =>
+              Test_Editing.perform(
+                cut(z),
+                Test_Editing.mv_r(2) @ [Action.Paste(pasted)],
+              );
+            let bare = run(z0);
+            let probed = run(Zipper.add_manual(neighbor.tile, Probe, z0));
+            Alcotest.(check(bool))(
+              "neighbor keeps id and probe on paste",
+              true,
+              same_neighbor(neighbor, probed),
+            );
+            Alcotest.(check(bool))(
+              "pasting extends the fraction without a hole",
+              true,
+              with_remainder(before, old.tile, ".2" ++ pasted, bare)
+              && with_remainder(before, old.tile, ".2" ++ pasted, probed),
+            );
+          };
+          check_paste("1");
+          check_paste("12");
+          let z1 = Option.value_exn(Parser.to_zipper(~root=Exp, "x!=1.2 1"));
+          let neighbor1 =
+            List.find_exn(reading(Zipper.zip(z1)).tokens, ~f=t =>
+              String.equal(t.word, "!=")
+            );
+          let run_merge = z =>
+            Test_Editing.perform(
+              cut(z),
+              Test_Editing.mv_r(3) @ [Action.Destruct(Local(Left, ByChar))],
+            );
+          let merged = run_merge(z1);
+          let merged_probed =
+            run_merge(Zipper.add_manual(neighbor1.tile, Probe, z1));
+          let words =
+            reading(Zipper.zip(merged)).tokens
+            |> List.map(~f=(t: Reading.token) => t.word);
+          Alcotest.(check(list(string)))(
+            "deleting the space merges into one fraction",
+            ["x", "!=", ".21"],
+            words,
+          );
+          Alcotest.(check(int))(
+            "merged fraction leaves no holes",
+            0,
+            List.length(Segment.holes(Zipper.zip(merged))),
+          );
+          Alcotest.(check(bool))(
+            "neighbor keeps id and probe when merging fraction",
+            true,
+            same_neighbor(neighbor1, merged_probed),
+          );
+          let z2 = Option.value_exn(Parser.to_zipper(~root=Exp, "x!=1.2+3"));
+          let check_paste_before_op = (pasted, expected_words) => {
+            let base = Test_Editing.perform(cut(z2), Test_Editing.mv_r(2));
+            let pasted_z =
+              Test_Editing.perform(base, [Action.Paste(pasted)]);
+            let typed_z =
+              Test_Editing.perform(
+                base,
+                Token.to_list(pasted) |> List.map(~f=c => Action.Insert(c)),
+              );
+            let words_of = z =>
+              reading(Zipper.zip(z)).tokens
+              |> List.map(~f=(t: Reading.token) => t.word);
+            Alcotest.(check(list(string)))(
+              "pasting before an operator extends the fraction as typing does",
+              expected_words,
+              words_of(pasted_z),
+            );
+            Alcotest.(check(list(string)))(
+              "pasting matches typing before an operator",
+              words_of(typed_z),
+              words_of(pasted_z),
+            );
+          };
+          check_paste_before_op("4x", ["x", "!=", ".24", "x", "+", "3"]);
+          check_paste_before_op("4^x", ["x", "!=", ".24", "^x", "+", "3"]);
+        },
+      ),
+    ]
+    /* A projection already had its own dot. Deleting its receiver
+       is a different edit from exposing the point of a number. */
+    @ List.concat_map(["+1.", "+a.", "+a.b"], ~f=text =>
+        [
+          no_fault_case(~speed=`Quick, text, Key(2, Left)),
+          no_fault_case(~speed=`Quick, text, Key(1, Right)),
+        ]
+      )
+    @ [
+      Alcotest.test_case("shorten a minus beside a definition", `Quick, () =>
+        ignore(decimal_roundtrip(("let a =", "=", "-", ". in a", Left)))
+      ),
+      Alcotest.test_case(
+        "action sequences keep shortened fractions through later edits",
+        `Quick,
+        () => {
+          let left = Action.Move(Local(Left, ByChar));
+          let right = Action.Move(Local(Right, ByChar));
+          let back = Action.Destruct(Local(Left, ByChar));
+          let check_from = (text, col, more) => {
+            let cut = [
+              Action.Move(Point(Util.Point.mk(~row=0, ~col), None)),
+              back,
+            ];
+            Alcotest.(check(bool))(
+              "preserved decimal",
+              true,
+              action_sequence((Exp, text, cut @ more)),
+            );
+          };
+          let check = more => check_from("a!=1.2", 4, more);
+          check([right, right, Insert("2"), back, back]);
+          check([right, right, back]);
+          check([right, Insert("1"), back]);
+          check([right, Destruct(Local(Right, ByChar))]);
+          check([right, right, Insert(" ")]);
+          check([
+            Move(Local(Left, ByToken)),
+            Move(Local(Left, ByToken)),
+            Insert("x"),
+          ]);
+          check([Format(Spacing), right, right, Insert("3"), back]);
+          check([Format(Pretty)]);
+          check([left, Insert("=")]);
+          check([left, back]);
+          check([right, Paste("1")]);
+          check([right, right, Paste("1")]);
+          check([right, right, Paste("12")]);
+          check_from("a++1.2", 4, [left, back]);
+          check_from("a+1.2", 3, [left, Insert("+")]);
+          check_from("a!=1.2 1", 4, [right, right, right, back]);
+          check_from(
+            "a!=1.2 1",
+            4,
+            [right, right, Destruct(Local(Right, ByChar))],
+          );
+          check([right, right, Insert("x")]);
+          check([right, Insert("1"), Insert("x")]);
+          check([right, Insert("1"), Insert("=")]);
+          check([
+            right,
+            Insert("1"),
+            Select(Resize(Local(Right, ByChar))),
+            back,
+          ]);
+          check([
+            right,
+            Insert("1"),
+            Select(Resize(Local(Right, ByChar))),
+            Cut,
+          ]);
+          check([
+            right,
+            Insert("1"),
+            Select(Resize(Local(Left, ByChar))),
+            back,
+          ]);
+          Alcotest.(check(bool))(
+            "preserved decimal after char-selection delete",
+            true,
+            action_sequence((
+              Exp,
+              "a!=1.2",
+              [
+                Action.Move(Point(Util.Point.mk(~row=0, ~col=3), None)),
+                Select(Resize(Local(Right, ByChar))),
+                back,
+              ],
+            )),
           );
         },
       ),

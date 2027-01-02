@@ -62,7 +62,7 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
       );
     let left =
       Option.exists(Zipper.neighbor_token(Left, z), ~f=t =>
-        Form.is_potential_token(Token.append(t, first_char))
+        Form.extends_token(t, Token.append(t, first_char))
       );
     let right =
       Option.exists(Zipper.neighbor_token(Right, z), ~f=t =>
@@ -131,10 +131,12 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
          another word. */
       switch (Zipper.neighbor_token(Left, z)) {
       | Some(left)
-          when String.contains(left, '.') && Token.is_potential_operand(left) => (
+          when
+            String.contains(left, '.')
+            && (Token.is_potential_operand(left) || Token.is_fraction(left)) => (
           c =>
             Token.is_potential_operand(c)
-            && Token.is_potential_operand(Token.append(left, c))
+            && Form.extends_token(left, Token.append(left, c))
         )
       | Some(_)
       | None => Token.is_potential_operand

@@ -451,6 +451,13 @@ let is_potential_token = (t: Token.t): bool =>
     || Token.is_quoted_label(t);
   };
 
+/* An existing fraction can take another digit even though starting
+   from scratch the same text would be two tokens. */
+let extends_token = (old: Token.t, next: Token.t): bool =>
+  is_potential_token(next)
+  || Token.is_fraction(old)
+  && Token.is_fraction(next);
+
 /* What symbols and words that touch come apart into, typed from left to right:
  * `=>>` is one token, `+++` is `++` `+`, and `||-1` is `||` `-` `1`. Typed in
  * another order, Settle cuts them like this too. */

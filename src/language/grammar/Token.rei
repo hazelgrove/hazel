@@ -84,6 +84,7 @@ let operator_extends: (~delimiter: t, t) => bool;
 let begins_with_potential_operator: string => bool;
 let is_int: string => bool;
 let is_float: string => bool;
+let is_fraction: t => bool;
 let is_livelit: string => bool;
 let parse_livelit: string => string;
 let is_var: string => bool;
