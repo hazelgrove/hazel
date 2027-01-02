@@ -4024,17 +4024,7 @@ let rec has_exposed_semi = (seg: Segment.t): bool =>
 /* Whether an expression's print would be more than one item of a module: also
    pieces of a hole with only grout between them are items of their own. */
 let reads_as_items_printed = (seg: Segment.t): bool =>
-  has_exposed_semi(seg)
-  || List.exists(
-       seg,
-       ~f=
-         fun
-         | Piece.Grout({ shape: Concave, _ }) => true
-         | Piece.Grout({ shape: Convex, _ })
-         | Piece.Tile(_)
-         | Piece.Projector(_)
-         | Piece.Secondary(_) => false,
-     );
+  has_exposed_semi(seg) || List.exists(seg, ~f=Piece.is_missing_operator);
 
 /* The name that an item of a module defines, as it is printed. The first `=` in it
    would end it, also that of an unknown operator: `{ let x === y = 1 }`. Of a
@@ -6362,8 +6352,7 @@ let rec strip_synthesized_shards =
           && List.exists(after, ~f=(p: Piece.t) =>
                switch (p) {
                | Tile(t) =>
-                 (Sort.equal(t.sort, Mod) || Sort.equal(t.sort, Sig))
-                 && !Tile.has_end(Right, t)
+                 Sort.has_members(t.sort) && !Tile.has_end(Right, t)
                | _ => false
                }
              ) => (

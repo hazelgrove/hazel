@@ -46,6 +46,7 @@ let operators = ((at_module, op, n)) => {
             id: old.id,
           }),
         ]
+      /* Only the plus changes operator and gains padding. */
       | p => [p],
       before.segment,
     );

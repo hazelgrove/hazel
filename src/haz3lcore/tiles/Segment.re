@@ -242,26 +242,51 @@ let can_be_label = (t: Tile.t): bool =>
 let tiles_remolded = ref(0);
 let pieces_searched = ref(0);
 
-/* A declaration recovered after a missing separator also starts
-   a new item on the same line. It cannot continue a type. */
-let starts_declaration = (p: Piece.t) =>
-  switch (p) {
-  | Tile({
-      form: Compound(SigLet | SigModule | SigTypeAbstract | ModType),
-      sort: Sig,
-      _,
-    }) =>
+/* A header written in the enclosing sort starts its own item even
+   when erasing an operand and a separator put it beside an operator.
+   A module needs both delimiters. In a signature the declaration is
+   already identifiable at its keyword. */
+let written_member = (sort, p: Piece.t) =>
+  switch (sort, p) {
+  | (
+      Sort.Sig,
+      Tile({
+        form: Compound(SigLet | SigModule | SigTypeAbstract | ModType),
+        sort: Sig,
+        _,
+      }),
+    ) =>
     true
-  | _ => false
+  | (
+      Mod,
+      Tile(
+        { sort: Mod, form: Compound(ModLet | ModType | ModuleMod), _ } as t,
+      ),
+    ) =>
+    Tile.is_complete(t)
+  /* Only the prefix bindings of Mod and Sig in Form.rows_of are
+     headers. Separators and expressions can also stand in a body.
+     A header temporarily at a different sort needs remolding first. */
+  | (Mod | Sig, Tile(_)) => false
+  | (
+      Exp | Any | Drv(_) | Pat | Typ | TPat | Rul | Hyp | MPat | Label,
+      Tile(_),
+    )
+  | (_, Grout(_) | Secondary(_) | Projector(_)) => false
   };
+
+/* A recovered declaration cannot continue a type on the same line. */
+let starts_declaration = written_member(Sig);
 
 /* During a recovering parse a printed gap is still a marker tile.
    Both spellings start the next item at the same sort. */
 let item_hole = (p: Piece.t) =>
   switch (p) {
-  | Grout({ shape: Concave, _ }) => true
   | Tile({ form: Tok(token), _ }) => Token.is_concave_hole_marker(token)
-  | _ => false
+  | Grout(_) => Piece.is_missing_operator(p)
+  | Tile({ form: Compound(_) | TokInfix(_), _ })
+  | Secondary(_)
+  | Projector(_) => false
   };
 
 /* A missing semicolon can sit on either side of the line break, with
@@ -300,8 +325,7 @@ let after_item_gap = (place: Form.Expansion.place, before: t) => {
     | [p, ...ps] when !gap && item_hole(p) => scan(true, line, ps)
     | _ => gap && line
     };
-  (Sort.equal(place.parent, Mod) || Sort.equal(place.parent, Sig))
-  && scan(false, false, before);
+  Sort.has_members(place.parent) && scan(false, false, before);
 };
 
 /* At module or signature sort, give each run of items between
@@ -394,7 +418,7 @@ let skip_secondary_and_grout = (p: Piece.t): bool =>
    not take that many frames. A [_uni] function stops at the first tile that
    another sort's run has, and also returns the shape there and the rest. */
 let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t): t =>
-  if (Sort.equal(s, Mod) || Sort.equal(s, Sig)) {
+  if (Sort.has_members(s)) {
     /* The sort restarts, but there is still an operand on the
        left. If the next token can continue it, as in 1 followed
        by (2), that reading removes the gap when regrouted. */
@@ -1729,21 +1753,7 @@ let after_tile = (~skip_labels, t: Tile.t): option(Sort.t) =>
     let right = snd(Tile.nibs(t)).sort;
     skip_labels && Sort.equal(right, Label) ? None : Some(right);
   };
-let in_item = (sort: Sort.t): Sort.t =>
-  switch (sort) {
-  | Mod
-  | Sig => Exp
-  | Drv(_)
-  | Any
-  | Pat
-  | Typ
-  | TPat
-  | Rul
-  | Exp
-  | Hyp
-  | MPat
-  | Label => sort
-  };
+let in_item = (sort: Sort.t): Sort.t => Sort.has_members(sort) ? Exp : sort;
 
 let next_sort = (sort, t) =>
   switch (after_tile(~skip_labels=true, t)) {
@@ -3267,7 +3277,7 @@ let to_string = Base.segment_to_string;
    Collects (before, after) secondary runs for each term based on skeleton structure. */
 module SecondaryCollection = {
   type secondary_runs = Language.IdTagged.IdTag.secondary_runs;
-  type secondary_map = Id.Map.t(secondary_runs);
+  type secondary_map = Stdlib.Hashtbl.t(Id.t, secondary_runs);
 
   /* A segment as an array, since a skeleton names its pieces by index:
      List.nth for each of them would be quadratic. */
@@ -3292,7 +3302,9 @@ module SecondaryCollection = {
       switch (a, b) {
       | (Tile(a), Tile(b)) => Tile.same_header(a, b)
       | (Secondary(_), Secondary(_)) => true
-      | _ => false
+      /* Different kinds, new grout and new projectors give no proof
+         of the same grouping. Build the skeleton again. */
+      | (Tile(_) | Secondary(_) | Grout(_) | Projector(_), _) => false
       }
     );
 
@@ -3362,11 +3374,12 @@ module SecondaryCollection = {
 
   /* Recursively collect secondary from a segment (for compound tile children). */
   let rec collect_from_seg =
-          (levels: levels, child_seg: t, acc: secondary_map): secondary_map => {
+          (levels: levels, child_seg: t, into: secondary_map): unit => {
     let level = read(levels, child_seg);
     switch (level.skel) {
-    | Some(skel) => collect_from_skel(Some(levels), level.pieces, skel, acc)
-    | None => acc
+    | Some(skel) =>
+      collect_from_skel(Some(levels), level.pieces, skel, into)
+    | None => ()
     };
   }
   /* Recursively collect secondary for all terms in the skeleton.
@@ -3387,8 +3400,13 @@ module SecondaryCollection = {
      An owned boundary is at the node's own root, so there is no need to walk
      down the skeleton for its range. */
   and collect_from_skel =
-      (levels: option(levels), seg: pieces, skel: Skel.t, acc: secondary_map)
-      : secondary_map => {
+      (
+        levels: option(levels),
+        seg: pieces,
+        skel: Skel.t,
+        into: secondary_map,
+      )
+      : unit => {
     let root = Skel.root(skel);
 
     /* Determine which boundaries this node "owns" based on skeleton type */
@@ -3405,79 +3423,48 @@ module SecondaryCollection = {
     let after =
       collect_after_boundary ? collect_after(seg, Aba.last_a(root)) : [];
 
-    /* Add secondary for the root pieces of this skeleton node */
-    let acc =
-      Id.Map.set(
-        acc,
-        ~key=Piece.id(seg[Aba.first_a(root)]),
-        ~data=(before, after),
-      );
+    Stdlib.Hashtbl.replace(
+      into,
+      Piece.id(seg[Aba.first_a(root)]),
+      (before, after),
+    );
 
-    /* Process children segments of compound tiles.
-       For tiles like Let, Fun, etc., the children are in separate segments
-       inside the tile's `children` field. We need to collect secondary from
-       those segments too. */
-    let acc =
-      switch (levels) {
-      | None => acc
-      | Some(levels) =>
-        List.fold_left(
-          ~f=
-            (acc, idx) =>
-              switch (seg[idx]) {
-              | Tile({ children, _ }) =>
-                List.fold_left(
-                  ~f=
-                    (acc, child_seg) =>
-                      collect_from_seg(levels, child_seg, acc),
-                  ~init=acc,
-                  children,
-                )
-              | Projector({ syntax, _ }) =>
-                /* Projectors wrap their content in parentheses. Extract the inner
-                   segment and recursively collect secondary from it. */
-                let inner_seg = Piece.unparenthesize(syntax);
-                collect_from_seg(levels, inner_seg, acc);
-              | Grout(_)
-              | Secondary(_) => acc
-              },
-          ~init=acc,
-          Aba.get_as(root),
-        )
-      };
+    /* The full reader collects all levels together. The incremental
+       reader enters children itself on a miss. */
+    Option.iter(levels, ~f=levels =>
+      List.iter(Aba.get_as(root), ~f=idx =>
+        switch (seg[idx]) {
+        | Tile({ children, _ }) =>
+          List.iter(children, ~f=child =>
+            collect_from_seg(levels, child, into)
+          )
+        | Projector({ syntax, _ }) =>
+          collect_from_seg(levels, Piece.unparenthesize(syntax), into)
+        | Grout(_)
+        | Secondary(_) => ()
+        }
+      )
+    );
 
-    /* Process children of this skeleton node (operands between operators) */
-    let children = Aba.get_bs(root);
-    let acc =
-      List.fold_left(
-        ~f=(acc, child) => collect_from_skel(levels, seg, child, acc),
-        ~init=acc,
-        children,
-      );
-
-    /* Process left/right sub-skeletons for Pre/Post/Bin */
+    let collect = child => collect_from_skel(levels, seg, child, into);
+    List.iter(Aba.get_bs(root), ~f=collect);
     switch (skel) {
-    | Skel.Op(_) => acc
-    | Skel.Pre(_, right) => collect_from_skel(levels, seg, right, acc)
-    | Skel.Post(left, _) => collect_from_skel(levels, seg, left, acc)
+    | Skel.Op(_) => ()
+    | Skel.Pre(_, right) => collect(right)
+    | Skel.Post(left, _) => collect(left)
     | Skel.Bin(left, _, right) =>
-      let acc = collect_from_skel(levels, seg, left, acc);
-      collect_from_skel(levels, seg, right, acc);
+      collect(left);
+      collect(right);
     };
   };
 
-  /* The incremental reader enters children itself on a miss. */
-  let one_level = (~previous, ~levels, seg, acc) => {
+  let one_level = (~previous, ~levels, seg, into) => {
     let level = read(~previous, levels, seg);
-    let acc =
-      switch (level.skel) {
-      | Some(skel) => collect_from_skel(None, level.pieces, skel, acc)
-      | None => acc
-      };
-    (level, acc);
+    Option.iter(level.skel, ~f=skel =>
+      collect_from_skel(None, level.pieces, skel, into)
+    );
+    level;
   };
 
-  /* Main entry point: collect outer secondary for all terms in segment */
-  let collect = (~levels: levels, seg: t): secondary_map =>
-    collect_from_seg(levels, seg, Id.Map.empty);
+  let collect = (~levels, seg, into) => collect_from_seg(levels, seg, into);
 };

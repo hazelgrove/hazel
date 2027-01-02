@@ -42,28 +42,27 @@ let interact = (p: Base.projector, z, n) => {
     sent := [a, ...sent^];
     Ui_effect.Ignore;
   };
-  let indicated =
-    switch (p.kind) {
-    | Fold =>
-      Some(
-        Indicated.{
-          piece: Projector(p),
-          side: Left,
-          relation: Sibling,
-        },
-      )
-    | _ => None
-    };
-  let view = frame(~inject, ~indicated, z) |> H.unsafe_convert_exn;
+  let view = indicated =>
+    frame(~inject, ~indicated, z) |> H.unsafe_convert_exn;
   switch (p.kind) {
   | Slider =>
-    let inputs = H.select(view, ~selector="input");
+    let inputs = H.select(view(None), ~selector="input");
     H.User_actions.input_text(List.nth_exn(inputs, n), ~text="75");
   | Fold =>
-    let toggle = H.select_first_exn(view, ~selector=".indicated div");
+    let target =
+      Indicated.{
+        piece: Projector(p),
+        side: Left,
+        relation: Sibling,
+      };
+    let toggle =
+      H.select_first_exn(view(Some(target)), ~selector=".indicated div");
     H.trigger(toggle, ~event_name="ondblclick");
+  /* These are the only two controls with gestures in this fixture. */
   | _ => fail("expected a slider or a fold")
   };
+  /* Each gesture sends exactly one action of its own kind. An extra
+     callback could update a neighbour as well as the intended control. */
   switch (p.kind, sent^) {
   | (Slider, [Project(SetSyntax(i, Slider, _))])
   | (Fold, [Project(SetModel(i, Fold, _))]) => i

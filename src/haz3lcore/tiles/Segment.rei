@@ -29,6 +29,8 @@ let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
 let label_fits_after: Nib.Shape.t => bool;
 /* A complete definition ending in in, or a written semicolon. */
 let ends_item: Piece.t => bool;
+/* A declaration or a complete definition header at its own sort. */
+let written_member: (Sort.t, Piece.t) => bool;
 /* A declaration already at signature sort starts an item, even after
    a missing separator on the same line. */
 let starts_declaration: Piece.t => bool;
@@ -175,7 +177,7 @@ let to_string:
 let has_more_pieces: (~than: int, t) => bool;
 module SecondaryCollection: {
   type secondary_runs = Language.IdTagged.IdTag.secondary_runs;
-  type secondary_map = Util.Id.Map.t(secondary_runs);
+  type secondary_map = Stdlib.Hashtbl.t(Util.Id.t, secondary_runs);
   /* A segment as collection read it: its pieces as an array, and its
      skeleton at sort Exp unless it is nonconvex. */
   type level = {
@@ -187,9 +189,8 @@ module SecondaryCollection: {
   type levels = Stdlib.Hashtbl.t(Util.Id.t, level);
   /* Collect just this level, leaving the children to their reader. */
   let one_level:
-    (~previous: levels, ~levels: levels, t, secondary_map) =>
-    (level, secondary_map);
+    (~previous: levels, ~levels: levels, t, secondary_map) => level;
   /* Adds every segment it reads to [levels]. */
-  let collect: (~levels: levels, t) => secondary_map;
+  let collect: (~levels: levels, t, secondary_map) => unit;
 };
 let ptr_eq: (t, t) => bool;

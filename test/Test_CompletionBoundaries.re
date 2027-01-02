@@ -23,28 +23,28 @@ let press =
       )
     ) {
     | Ok(z) => z
-    | Error(Cant_move) =>
-      switch (action) {
-      | Move(_) => z
-      | _ => fail("No change on " ++ Action.show(action))
-      }
-    | Error(e) => fail(Action.Failure.show(e))
+    | Error(e) =>
+      fail(Action.show(action) ++ " failed with " ++ Action.Failure.show(e))
     };
+  /* Moving to the current point already succeeds. A move to a nearby
+     point would erase the wrong shard, even if the edit succeeded. */
+  switch (action) {
+  | Move(Point(point, _)) =>
+    check(
+      testable(Fmt.using(Util.Point.show, Fmt.string), Util.Point.equals),
+      "edit point",
+      point,
+      Zipper.Caret.point(CachedSyntax.init(next).measured, next),
+    )
+  /* Only absolute moves name a position to check. */
+  | _ => ()
+  };
   observe(~root, next);
   next;
 };
 
-let move = (~observe=after_key, ~root, z, point) => {
-  let at = press(~observe, ~root, z, Move(Point(point, None)));
-  let actual = Zipper.Caret.point(CachedSyntax.init(at).measured, at);
-  check(
-    testable(Fmt.using(Util.Point.show, Fmt.string), Util.Point.equals),
-    "edit point",
-    point,
-    actual,
-  );
-  at;
-};
+let move = (~observe=after_key, ~root, z, point) =>
+  press(~observe, ~root, z, Move(Point(point, None)));
 
 let back = n => List.init(n, ~f=_ => Action.Destruct(Local(Left, ByChar)));
 
@@ -196,6 +196,7 @@ let grout = () => {
             ...g,
             shape: Concave,
           })
+        /* Change only hole shapes. Keep every surrounding piece intact. */
         | p => p,
     );
   let print = s =>

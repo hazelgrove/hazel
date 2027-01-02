@@ -428,7 +428,18 @@ let broken = size => {
     switch (kind) {
     | E => "let v = (" ++ child ++ ") in v"
     | M => "module M = { " ++ child ++ " }; let w = M"
-    | _ => "module M : { " ++ child ++ " }; let w : Int"
+    | S => "module M : { " ++ child ++ " }; let w : Int"
+    | P
+    | T
+    | TP
+    | MP
+    | H
+    | DE
+    | DT
+    | DP =>
+      Alcotest.fail(
+        "the delimiter generator needs an expression, a module or a signature",
+      )
     };
   (root, text, index, side);
 };

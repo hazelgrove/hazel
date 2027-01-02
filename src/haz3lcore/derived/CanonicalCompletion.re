@@ -455,10 +455,7 @@ let middle_split_plan =
       let junctions =
         indexed
         |> List.filter_map(~f=((j, pc): (int, Piece.t)) =>
-             switch (pc) {
-             | Grout({ shape: Concave, _ }) => legal(j)
-             | _ => None
-             }
+             Piece.is_missing_operator(pc) ? legal(j) : None
            );
       switch (token_sites, junctions) {
       | ([(pc, (left, right))], _) =>
@@ -578,31 +575,17 @@ let rec opener_insertion_index = (sk: Skel.t, idx: int): option(int) => {
   };
 };
 
-let has_members = sort => Sort.equal(sort, Mod) || Sort.equal(sort, Sig);
-
-/* After erasing the operand and separator before a member its header
-   can already have its final form. It cannot be the missing operand. */
-let written_member = (sort, p: Piece.t) =>
-  switch (sort, p) {
-  | (Sort.Sig, _) => Segment.starts_declaration(p)
-  | (
-      Mod,
-      Tile(
-        { sort: Mod, form: Compound(ModLet | ModType | ModuleMod), _ } as t,
-      ),
-    ) =>
-    Tile.is_complete(t)
-  | _ => false
-  };
-
 /* A member's definition sits beside its header in the same segment.
    Neither the header nor a member separator can become part of the
    expression or type an inserted opener would enclose. */
 let member_boundary = (p: Piece.t) =>
   switch (p) {
-  | Tile(t) when has_members(t.sort) =>
-    Tile.is_semi(t) || written_member(t.sort, p)
-  | _ => false
+  | Tile(t) =>
+    Sort.has_members(t.sort)
+    && (Tile.is_semi(t) || Segment.written_member(t.sort, p))
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
   };
 
 /* How a scheduled opener lands at its position */
@@ -772,7 +755,7 @@ let opener_schedule =
           | Tile(t)
               when
                 Segment.is_cut_at(place, t)
-                || !has_members(inside.parent)
+                || !Sort.has_members(inside.parent)
                 && member_boundary(pieces[j]) =>
             let next = skip_space(idx, j + 1);
             /* Around nothing, the two braces stay as far apart as the
@@ -925,15 +908,7 @@ let opener_schedule =
             );
           let candidates =
             List.init(max(idx - at, 0), ~f=k => at + k)
-            |> List.filter(~f=j =>
-                 switch (pieces[j]) {
-                 | Grout({ shape: Concave, _ }) => true
-                 | Grout({ shape: Convex, _ })
-                 | Tile(_)
-                 | Secondary(_)
-                 | Projector(_) => false
-                 }
-               )
+            |> List.filter(~f=j => Piece.is_missing_operator(pieces[j]))
             |> List.filter(~f=j => {
                  let left = slice(at, j);
                  let right = slice(j + 1, idx);
@@ -1350,28 +1325,21 @@ let level =
 /* The editor can leave the missing operator between two operands
    before or among the spaces. It occupies no column. A missing
    operand starts the content of the line. */
-let junction = (p: Piece.t) =>
-  switch (p) {
-  | Grout({ shape: Concave, _ }) => true
-  | Grout(_)
-  | Tile(_)
-  | Secondary(_)
-  | Projector(_) => false
-  };
-
 let next_line = (line, p) =>
   Piece.is_linebreak(p)
     ? Spaces(0)
     : (
       switch (line) {
       | Spaces(n) =>
-        Piece.is_space(p) ? Spaces(n + 1) : junction(p) ? line : Content(n)
+        Piece.is_space(p)
+          ? Spaces(n + 1) : Piece.is_missing_operator(p) ? line : Content(n)
       | Content(_) => line
       }
     );
 
 let after_break = (~skip=Piece.is_secondary, rest) => {
-  let (gap, next) = List.split_while(rest, ~f=p => skip(p) || junction(p));
+  let (gap, next) =
+    List.split_while(rest, ~f=p => skip(p) || Piece.is_missing_operator(p));
   (gap, level(List.fold(gap, ~init=Spaces(0), ~f=next_line)), next);
 };
 
@@ -1379,14 +1347,7 @@ let starts_rule = seg =>
   List.hd(seg) |> Option.exists(~f=Piece.is_case_rule);
 
 let open_body = t =>
-  !Tile.has_end(Right, t)
-  && (
-    switch (snd(Tile.nibs(t)).sort) {
-    | Mod
-    | Sig => true
-    | _ => false
-    }
-  );
+  !Tile.has_end(Right, t) && Sort.has_members(snd(Tile.nibs(t)).sort);
 
 /* A bar can belong to an open case through blank lines and comments.
    Only whitespace is empty when finding the next indented member. */
@@ -1521,7 +1482,8 @@ let partition_segment =
         incomplete_indent,
       )
 
-    | [p, ...rest] when Piece.is_secondary(p) || junction(p) =>
+    | [p, ...rest]
+        when Piece.is_secondary(p) || Piece.is_missing_operator(p) =>
       go(
         parts,
         rest,
@@ -1753,15 +1715,7 @@ let find_trailing_site =
     | Concave(_) =>
       let legal =
         List.init(max(strong_end - cursor, 0), ~f=k => cursor + k)
-        |> List.filter(~f=j =>
-             switch (pieces[j]) {
-             | Grout({ shape: Concave, _ }) => true
-             | Grout({ shape: Convex, _ })
-             | Tile(_)
-             | Secondary(_)
-             | Projector(_) => false
-             }
-           )
+        |> List.filter(~f=j => Piece.is_missing_operator(pieces[j]))
         |> List.filter(~f=j => {
              let left = slice(cursor, j, seg);
              let right = slice(j + 1, strong_end, seg);
@@ -2216,6 +2170,10 @@ let declaration = (sort, t: Tile.t) =>
       switch (sort, t.form, Tile.r_shard(t)) {
       /* "type" alone would choose the abstract form. */
       | (Sort.Sig, Compound(TypeAlias), 1) => Some(["type", "="])
+      /* A definition has the shape keyword, =, in. With no written
+         in, the initial keyword at this sort selects the item, if any.
+         Only signature type has two choices distinguished by the =.
+         Below we check that all written shards fit that choice. */
       | _ =>
         Option.map(Form.Expansion.try_get(sort, Tile.token(t, 0)), ~f=fst)
       };
@@ -2327,13 +2285,28 @@ let end_member = (~reserve_id, ~sort, ~next, result, written) => {
   };
 };
 
+/* An orphaned chain of rules can grow a case around it only in these
+   two sorts. Derivations have their own rule forms. */
+let wraps_rules =
+  fun
+  | Sort.Exp
+  | Any => true
+  | Pat
+  | Typ
+  | TPat
+  | Rul
+  | Mod
+  | Sig
+  | Hyp
+  | MPat
+  | Label
+  | Drv(_) => false;
+
 /* A missing delimiter can reach across a separator. So can a declaration
    away from the start of its item, or a gap read at the preceding sort.
    Let the whole level decide. Damage inside a child stays in the child. */
 let needs_level = (~sort, seg) =>
-  switch (sort) {
-  | Sort.Mod
-  | Sig =>
+  if (Sort.has_members(sort)) {
     let rec go = (start, ps) =>
       switch (ps) {
       | [] => false
@@ -2341,14 +2314,15 @@ let needs_level = (~sort, seg) =>
         !Piece.is_complete(p)
         || Segment.item_hole(p)
         || !start
-        && written_member(sort, p)
+        && Segment.written_member(sort, p)
         || go(Piece.is_semi(p) || start && Piece.is_secondary(p), rest)
       };
     go(true, seg);
-  | Exp
-  | Any =>
-    List.exists(seg, ~f=p => !Piece.is_complete(p) || Piece.is_case_rule(p))
-  | _ => List.exists(seg, ~f=p => !Piece.is_complete(p))
+  } else {
+    let rules = wraps_rules(sort);
+    List.exists(seg, ~f=p =>
+      !Piece.is_complete(p) || rules && Piece.is_case_rule(p)
+    );
   };
 
 /* Complete an unfinished member before the next line's declaration.
@@ -2366,7 +2340,7 @@ let before_declarations =
     | [Piece.Tile(t), ..._] when open_body(t) =>
       List.rev([finish(parts, before, rest), ...parts])
     | [Piece.Tile(t) as p, ...rest]
-        when Tile.is_definition_form(t) || written_member(sort, p) =>
+        when Tile.is_definition_form(t) || Segment.written_member(sort, p) =>
       let (trim, left) =
         List.split_while(before, ~f=Segment.skip_secondary_and_grout);
       let again = open_ =>
@@ -2377,14 +2351,14 @@ let before_declarations =
       | (None, _)
       | (_, []) => again(!Tile.is_complete(t))
       | (Some(h), [last, ...earlier]) =>
-        let written = Option.filter(Piece.is_tile(last), ~f=Tile.is_semi);
+        let previous = Piece.is_tile(last);
+        let written = Option.filter(previous, ~f=Tile.is_semi);
         let separated =
           Option.is_some(written) || List.exists(trim, ~f=Piece.is_grout);
         let body =
-          switch (last) {
-          | Tile(b) => Tile.is_definition_form(b) && Tile.has_end(Right, b)
-          | _ => false
-          };
+          Option.exists(previous, ~f=b =>
+            Tile.is_definition_form(b) && Tile.has_end(Right, b)
+          );
         if (body
             || !List.exists(trim, ~f=Piece.is_linebreak)
             || separated
@@ -2456,7 +2430,7 @@ let complete_children = (~line, ~complete, seg: Segment.t) => {
         Tile.sorted_children(t)
         |> List.map(~f=((sort, child)) => {
              let line =
-               has_members(sort)
+               Sort.has_members(sort)
                  ? Content(member_level(level(current^))) : current^;
              complete(~line, ~sort, child);
            });
@@ -2499,7 +2473,7 @@ let complete_level =
       seg,
     ) => {
   let seg = Segment.take_back(seg);
-  let members = has_members(sort);
+  let members = Sort.has_members(sort);
   let read = (~after_gap, seg) => {
     let seg = members ? item_lines(~only_tile, ~after_gap, sort, seg) : seg;
     /* A missing delimiter beside a brace may decide whether the
@@ -2513,10 +2487,10 @@ let complete_level =
       Segment.exists_deep(
         ~f=
           fun
-          | Piece.Tile(t) =>
-            (Sort.equal(t.sort, Mod) || Sort.equal(t.sort, Sig))
-            && !Tile.is_complete(t)
-          | _ => false,
+          | Piece.Tile(t) => Sort.has_members(t.sort) && !Tile.is_complete(t)
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => false,
       );
     let child = (~line, ~sort, seg) =>
       if (outer_first && has_unfinished_item(seg)) {
@@ -2577,8 +2551,8 @@ let rec complete_segment =
         : completion_result => {
   let first =
     switch (line) {
-    | Content(n) when has_members(sort) => Some(n)
-    | _ => None
+    | Content(n) => Sort.has_members(sort) ? Some(n) : None
+    | Spaces(_) => None
     };
   let partitioned = partition_segment(~use_indent_heuristic, ~first?, seg);
   /* boundary sanitation only matters once a split actually happened */
@@ -2590,34 +2564,18 @@ let rec complete_segment =
              (drop_dangling_grout(subseg), inc)
            );
 
-  /* Orphaned rule chains: per-partition case/end wrap spans (Exp/Any
-     sort only; drv has its own rule forms) */
+  /* A chain needs a rule at this level. Leave building the skeleton
+     to MakeTerm when there is none. */
   let wraps_of = subseg =>
-    switch (sort) {
-    | Exp
-    | Any =>
-      /* A chain needs a rule at this level. Leave building the skeleton
-         to MakeTerm when there is none. */
-      if (List.exists(subseg, ~f=Piece.is_case_rule)) {
-        switch (Segment.skel(subseg)) {
-        /* As for an opener, a partition may still lack operands.
-           Without a skeleton we cannot infer any rule spans. */
-        | exception _ => []
-        | skel => rule_chain_spans(~reserve_id, subseg, skel)
-        };
-      } else {
-        [];
-      }
-    | Pat
-    | Typ
-    | TPat
-    | Rul
-    | Mod
-    | Sig
-    | Hyp
-    | MPat
-    | Label
-    | Drv(_) => []
+    if (wraps_rules(sort) && List.exists(subseg, ~f=Piece.is_case_rule)) {
+      switch (Segment.skel(subseg)) {
+      /* As for an opener, a partition may still lack operands.
+         Without a skeleton we cannot infer any rule spans. */
+      | exception _ => []
+      | skel => rule_chain_spans(~reserve_id, subseg, skel)
+      };
+    } else {
+      [];
     };
   let partitioned =
     partitioned
@@ -2883,7 +2841,7 @@ let rec complete_segment =
                 Let item_lines read it there before supplying an in. */
              let after_body =
                after_body
-               || (Sort.equal(sort, Mod) || Sort.equal(sort, Sig))
+               || Sort.has_members(sort)
                && List.exists(chosen, ~f=open_body);
              (
                after_body,
@@ -3280,25 +3238,27 @@ type leaf =
   | LShard(Tile.t, int)
   | LPiece(Piece.t);
 
-let derive_insertions =
+/* Projection takes the first record for each id. masks_of_records
+   keeps the last, so build it in reverse and share it across levels. */
+let projection_masks = records => masks_of_records(List.rev(records));
+
+let project_level =
     (
       ~original: Segment.t,
-      ~records: list(shard_record),
+      ~masks: Id.Map.t(Language.IdTagged.IdTag.incomplete_mask),
       completed: Segment.t,
     )
     : list(insertion) => {
   let orig_ids = EditIdentity.originals(original);
-  let rec_of = (tid: Id.t) =>
-    List.find(~f=(r: shard_record) => Id.equal(r.tile_id, tid), records);
   let originals_of = (t: Tile.t): list(int) =>
     Hashtbl.mem(orig_ids, t.id)
-      ? switch (rec_of(t.id)) {
-        | Some(r) => r.original_shards
+      ? switch (Id.Map.find(masks, t.id)) {
+        | Some(r) => r.present
         | None => t.shards
         }
       : [];
   let prefix_of = (t: Tile.t, i: int) =>
-    switch (rec_of(t.id)) {
+    switch (Id.Map.find(masks, t.id)) {
     | Some(r) =>
       List.find(
         ~f=(sp: Language.IdTagged.IdTag.shard_prefix) => sp.shard == i,
@@ -3312,7 +3272,7 @@ let derive_insertions =
     /* A delimiter read on its own can get a new id. Only an explicit
        repair record makes a single token (a supplied separator) new. */
     !Tile.is_multidelimiter(t)
-    && Option.is_none(rec_of(t.id))
+    && !Id.Map.mem(masks, t.id)
     || List.mem(originals_of(t), i, ~equal=Int.equal)
     || Option.exists(prefix_of(t, i), ~f=sp =>
          sp.len == Token.length(Tile.token(t, i))
@@ -3511,11 +3471,14 @@ let derive_insertions =
      });
 };
 
+let derive_insertions = (~original, ~records, completed) =>
+  project_level(~original, ~masks=projection_masks(records), completed);
+
 /* Inside a complete tile the shard on the left is never its last,
    and the shard on the right is never its first. Both stop the anchor
    search. If nothing changed outside it, project only its children.
    Otherwise the whole level decides, including across an item end. */
-let rec project = (~original, ~records, completed) => {
+let rec project = (~original, ~masks, completed) => {
   let rec inside = (before: Segment.t, after: Segment.t) =>
     switch (before, after) {
     | ([p, ...ps], [q, ...qs]) when phys_equal(p, q) => inside(ps, qs)
@@ -3524,21 +3487,18 @@ let rec project = (~original, ~records, completed) => {
           Id.equal(t.id, u.id)
           && Tile.same_header(t, u)
           && Tile.is_complete(t)
-          && !
-               List.exists(records, ~f=(r: shard_record) =>
-                 Id.equal(t.id, r.tile_id)
-               )
+          && !Id.Map.mem(masks, t.id)
           && Segment.ptr_eq(ps, qs) =>
       Some((t.children, u.children))
     | _ => None
     };
   switch (inside(original, completed)) {
-  | None => derive_insertions(~original, ~records, completed)
+  | None => project_level(~original, ~masks, completed)
   | Some((before, after)) =>
     List.zip_exn(before, after)
     |> List.concat_map(~f=((original, completed)) =>
          phys_equal(original, completed)
-           ? [] : project(~original, ~records, completed)
+           ? [] : project(~original, ~masks, completed)
        )
   };
 };
@@ -3694,7 +3654,7 @@ let preview = seg => {
           insertions:
             project(
               ~original=seg,
-              ~records=result.shard_records,
+              ~masks=projection_masks(result.shard_records),
               result.completed_seg,
             ),
         }

@@ -198,33 +198,60 @@ let damaged = size => {
         ++ block
         ++ "\n}"
         ++ (Sort.equal(root, Mod) ? ";\nlet z=M.a0" : " in M.a0");
-  (root, text, names);
+  ((root, nested), text, names);
 };
 
-let member_body = (~root, z) => {
+/* The three wrappers are exactly the choices made by damaged. */
+let member_body = (~root, ~nested, z) => {
   let term = Test_ItemCompletionLaw.completed_term(~root, z);
-  switch (term.term) {
-  | ModuleExp(_, body, _)
-  | Module([{ term: ModuleMod(_, body), _ }, { term: ModLet(_), _ }]) => body
-  | _ => term
+  switch (root, nested, term.term) {
+  | (Exp, true, ModuleExp(_, body, _))
+  | (
+      Mod,
+      true,
+      Module([{ term: ModuleMod(_, body), _ }, { term: ModLet(_), _ }]),
+    ) => body
+  | (Mod, false, Module(_)) => term
+  | _ =>
+    QCheck.Test.fail_reportf(
+      "wrong wrapper for %s at %s in %S",
+      nested ? "a nested module" : "bare members",
+      Sort.show(root),
+      Test_ModulePrinting.printed(term),
+    )
   };
 };
 
 /* Even with several missing delimiters, each written binder is a
    separate member, in order, by deletion and by typing the surviving text. */
-let every_member = ((root, text, names)) => {
+let every_member = (((root, nested), text, names)) => {
   let check = (how, z) => {
-    let body = member_body(~root, z);
+    let body = member_body(~root, ~nested, z);
     let actual =
       switch (body.term) {
       | Module(items) =>
-        List.map(items, ~f=(item: Mod.t) =>
+        List.mapi(items, ~f=(i, item: Mod.t) =>
           switch (item.term) {
           | ModLet(_) => Mod.bound_names(item)
-          | _ => []
+          /* Every generated row starts with let, including damaged rows. */
+          | _ =>
+            QCheck.Test.fail_reportf(
+              "%s expected a let at item %d in %S, got %s",
+              how,
+              i,
+              text,
+              Mod.show_cls(Mod.cls_of_term(item.term)),
+            )
           }
         )
-      | _ => []
+      /* Damage is confined to the definitions and their separators. */
+      | _ =>
+        QCheck.Test.fail_reportf(
+          "%s expected a module body in %S, got %S",
+          how,
+          text,
+          Test_ModulePrinting.printed(body),
+        )
       };
     List.equal(
       List.equal(String.equal),
@@ -246,7 +273,7 @@ let every_member = ((root, text, names)) => {
 };
 
 let damaged_cases = size =>
-  QCheck.make(damaged(size), ~print=((root, text, _)) =>
+  QCheck.make(damaged(size), ~print=(((root, _), text, _)) =>
     Sort.show(root) ++ " " ++ text
   );
 

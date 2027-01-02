@@ -80,7 +80,7 @@ let definitions = n => {
   ];
 };
 
-/* Keep the id and the untouched pieces. Require that the edit lands once. */
+/* Require exactly one replacement with the original id. */
 let replace = (seg, needle, replacement) => {
   let hits = ref(0);
   let changed =
@@ -95,6 +95,7 @@ let replace = (seg, needle, replacement) => {
             }),
           ];
         }
+      /* Only the chosen token changes. Keep all other pieces and ids. */
       | p => [p],
       seg,
     );

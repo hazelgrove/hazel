@@ -260,7 +260,8 @@ let after_delimiter =
         )
       ) {
       | Some((_, _, Tile(t))) => Some((t, shard))
-      | _ => None
+      | Some((_, _, Grout(_) | Secondary(_) | Projector(_))) => None
+      | None => None
       }
     );
   switch (tile) {

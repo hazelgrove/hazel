@@ -315,7 +315,7 @@ let shard_index = (p: Piece.t) =>
 /* Those holes in the order of the program */
 let item_holes = (seg: Segment.t): list((Id.t, bool)) => {
   let rec go = (~sort, holes, seg: Segment.t) => {
-    let has_items = Sort.equal(sort, Mod) || Sort.equal(sort, Sig);
+    let has_items = Sort.has_members(sort);
     let pieces = Array.of_list(seg);
     List.foldi(seg, ~init=holes, ~f=(i, holes, p) =>
       switch (p) {

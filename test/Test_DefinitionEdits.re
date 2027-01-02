@@ -11,7 +11,9 @@ let act = (state, key) => {
   | Select(_) =>
     require("selected text", !String.is_empty(Order.selected(z)))
   | Move(_) => ()
-  | _ =>
+  | Insert(_)
+  | Paste(_)
+  | Destruct(_) =>
     require(
       "edit changed the definition: " ++ Action.show(key),
       !
@@ -19,6 +21,11 @@ let act = (state, key) => {
           Order.print(s.segment),
           Order.print(snd(state).segment),
         ),
+    )
+  /* A new action needs its own postcondition in this fixture. */
+  | _ =>
+    Alcotest.fail(
+      "unexpected action in a definition edit " ++ Action.show(key),
     )
   };
   next;

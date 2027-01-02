@@ -324,10 +324,10 @@ let kids_of_tiles = (tiles: tiles) =>
   |> List.concat;
 /* Shard provenance from canonical completion: tile id -> shard mask
  * (physically present indices + partially-typed prefixes). Empty
- * unless parsing a canonically completed segment. Written only by
- * go_impl; read via get_incomplete. */
-let shard_masks: ref(Id.Map.t(IdTagged.IdTag.incomplete_mask)) =
-  ref(Id.Map.empty);
+ * unless parsing a canonically completed segment or split_items
+ * has supplied a separator. Read via get_incomplete. */
+type masks = Id.Map.t(IdTagged.IdTag.incomplete_mask);
+let shard_masks: ref(masks) = ref(Id.Map.empty);
 
 /* The subset of this term's tiles that were completed, with their
  * originally-present shards, for the annotation. */
@@ -501,19 +501,11 @@ let level_of = (seg: Segment.t): level => {
 /* Segment.skel(~sort, level.seg). The collected skeleton is at sort Exp, and
  * only Mod and Sig read a segment differently: at a concave grout. */
 let skel_of = (~sort: Sort.t, level: level): Skel.t => {
-  let has_concave_grout =
-    Array.exists(~f=(p: Piece.t) =>
-      switch (p) {
-      | Grout({ shape: Concave, _ }) => true
-      | Grout({ shape: Convex, _ })
-      | Tile(_)
-      | Secondary(_)
-      | Projector(_) => false
-      }
-    );
   switch (level.skel) {
   | Some(skel)
-      when sort != Mod && sort != Sig || !has_concave_grout(level.pieces) => skel
+      when
+        !Sort.has_members(sort)
+        || !Array.exists(level.pieces, ~f=Piece.is_missing_operator) => skel
   | Some(_)
   | None => Segment.skel(~sort, level.seg)
   };
@@ -538,15 +530,16 @@ let record_term_data = (sort: Sort.t, level: level, skel: Skel.t): unit =>
 let projectors: ref(Id.Map.t(Piece.projector)) = ref(Id.Map.empty);
 let projector_list: ref(list(Id.t)) = ref([]);
 
-/* Map from tile IDs to their outer secondary (before, after) */
-let secondary_map: ref(Segment.SecondaryCollection.secondary_map) =
-  ref(Id.Map.empty);
+/* The operand key and the annotation consult the same outer whitespace.
+   It lives for just this parse. As for levels, keep one entry per id. */
+let secondary_map: Segment.SecondaryCollection.secondary_map =
+  Stdlib.Hashtbl.create(16);
 
 /* Look up outer secondary for a term by its representative ID */
 let get_secondary = (ids: list(Id.t)): IdTagged.IdTag.secondary_runs =>
   switch (ids) {
   | [id, ..._] =>
-    Id.Map.find(secondary_map^, id)
+    Stdlib.Hashtbl.find_opt(secondary_map, id)
     |> Option.value(~default=IdTagged.IdTag.empty_secondary)
   | [] => IdTagged.IdTag.empty_secondary
   };
@@ -897,9 +890,7 @@ let adopt_literal = (~minus_id: Id.t, literal: Pat.t): list(Id.t) => {
     literal.annotation;
   let (before, _) = get_secondary([minus_id]);
   let data = (before, inside @ after);
-  Writes.put(() =>
-    secondary_map := Id.Map.set(secondary_map^, ~key=minus_id, ~data)
-  );
+  Writes.put(() => Stdlib.Hashtbl.replace(secondary_map, minus_id, data));
   Option.iter(lexeme, ~f=digits =>
     set_lexeme(
       String.concat(
@@ -1175,7 +1166,7 @@ let item_body = (sort: Sort.t, skel: Skel.t, level: level) =>
   switch (skel) {
   | Bin(first, (ops, middle), last)
       when
-        (sort == Mod || sort == Sig)
+        Sort.has_members(sort)
         && List.for_all(ops, ~f=i => Piece.is_grout(level.pieces[i])) =>
     let (line_ends, on_one_line) =
       List.partition_tf(ops, ~f=Segment.is_item_gap(level.pieces));
@@ -1314,7 +1305,7 @@ type reading = {
     | `Parens
   ],
   secondary: IdTagged.IdTag.secondary_runs,
-  masks: IdTagged.IdTag.incomplete_tiles,
+  masks,
   value: Any.t,
   replay: unit => unit,
 };
@@ -1350,11 +1341,45 @@ and same_piece = (a: Piece.t, b: Piece.t) =>
   || (
     switch (a, b) {
     | (Tile(a), Tile(b)) => same_tile(a, b)
-    | _ => Poly.equal(a, b)
+    | (Tile(_), _) => false
+    /* The reader needs every field, including ids in projector
+       syntax. Piece.equal deliberately ignores some of those ids. */
+    | (Grout(_) | Secondary(_) | Projector(_), _) => Poly.equal(a, b)
     }
   );
 
 let saved = t => PhysMemo.find_or_add(memo, t, ~compute=() => ref(None));
+
+/* Only incoming masks are inputs to a saved read. A missing separator
+   found by split_items is an output, replayed with the other writes.
+   For this parse alone, share the mask map of each child with its
+   ancestors. A projector and its syntax may share the same id. */
+let no_masks = (_: Tile.t): masks => Id.Map.empty;
+let masks_below = ref(no_masks);
+let index_masks = (masks: masks) => {
+  let seen = ObjectTable.create();
+  let include_id = (acc, key) =>
+    switch (Id.Map.find(masks, key)) {
+    | None => acc
+    | Some(data) => Id.Map.set(acc, ~key, ~data)
+    };
+  let rec tile = (t: Tile.t) =>
+    ObjectTable.find_or_add(seen, t, () =>
+      List.fold(
+        t.children, ~init=include_id(Id.Map.empty, t.id), ~f=(acc, s) =>
+        List.fold(s, ~init=acc, ~f=piece)
+      )
+    )
+  and piece = (acc, p: Piece.t) =>
+    switch (p) {
+    | Tile(t) =>
+      Id.Map.merge_skewed(acc, tile(t), ~combine=(~key as _, a, _) => a)
+    | Projector(pr) => piece(include_id(acc, pr.id), pr.syntax)
+    | Secondary(_)
+    | Grout(_) => include_id(acc, Piece.id(p))
+    };
+  tile;
+};
 
 let operand = (~inside, sort, t: Tile.t, read) => {
   let slot =
@@ -1366,16 +1391,14 @@ let operand = (~inside, sort, t: Tile.t, read) => {
       }
     );
   let secondary = get_secondary([t.id]);
-  let masks =
-    Id.Map.is_empty(shard_masks^)
-      ? [] : get_incomplete(Segment.IDs.all_piece(Piece.Tile(t)));
+  let masks = masks_below^(t);
   switch (slot^) {
   | Some(old)
       when
         Sort.equal(sort, old.sort)
         && inside == old.inside
         && Poly.equal(secondary, old.secondary)
-        && Poly.equal(masks, old.masks) =>
+        && Id.Map.equal(Poly.equal, masks, old.masks) =>
     Writes.put(old.replay);
     old.value;
   | _ =>
@@ -1397,15 +1420,12 @@ let operand = (~inside, sort, t: Tile.t, read) => {
    a level only on entering it, once per segment, even on a cold read. */
 let enter = seg =>
   if (reusing^) {
-    let (level, map) =
-      Segment.SecondaryCollection.one_level(
-        ~previous=snd(previous^),
-        ~levels=levels^,
-        seg,
-        secondary_map^,
-      );
-    secondary_map := map;
-    level;
+    Segment.SecondaryCollection.one_level(
+      ~previous=snd(previous^),
+      ~levels=levels^,
+      seg,
+      secondary_map,
+    );
   } else {
     level_of(seg);
   };
@@ -1428,8 +1448,13 @@ let rec go_s =
     | Tile(t) =>
       record_term_data(s, level, skel);
       operand(~inside, s, t, () => read(false));
-    | _ => read(true)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => read(true)
     }
+  /* Only a single tile at a supported sort has all the inputs to
+     replay. Every other shape and the full pass need the grammar
+     and its normal recording of term data. */
   | _ => read(true)
   };
 }
@@ -3179,8 +3204,9 @@ let reset = (~masks=Id.Map.empty, ()) => {
   projector_list := [];
   adopted_ids := [];
   levels := Stdlib.Hashtbl.create(1);
-  secondary_map := Id.Map.empty;
+  Stdlib.Hashtbl.reset(secondary_map);
   shard_masks := masks;
+  masks_below := no_masks;
   gaps := Id.Set.empty;
   pending_lexeme := None;
   Writes.current := None;
@@ -3192,20 +3218,21 @@ let reset = (~masks=Id.Map.empty, ()) => {
  * completion (tile id -> originally-present shard indices); it cannot be
  * folded into a segment-keyed memo because the same completed segment can
  * arise from different visible segments with different masks. */
-let parse =
-    (
-      ~reuse,
-      ~masks: Id.Map.t(IdTagged.IdTag.incomplete_mask)=Id.Map.empty,
-      seg,
-    ) => {
+let parse = (~reuse, ~masks: masks=Id.Map.empty, seg) => {
   reset(~masks, ());
   reusing := reuse;
   Fun.protect(
     ~finally=() => reset(),
     () => {
+      if (reuse && !Id.Map.is_empty(masks)) {
+        masks_below := index_masks(masks);
+      };
       if (!reuse) {
-        secondary_map :=
-          Segment.SecondaryCollection.collect(~levels=levels^, seg);
+        Segment.SecondaryCollection.collect(
+          ~levels=levels^,
+          seg,
+          secondary_map,
+        );
       };
       let level = enter(seg);
       let term = exp(unsorted_at(Exp, skel_of(~sort=Exp, level), level));

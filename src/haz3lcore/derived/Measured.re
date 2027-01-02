@@ -72,55 +72,56 @@ module Shards = {
       };
 };
 
+/* Each measurement fills fresh tables. Once a line is published we
+   only read its positions, including when it moves to another row.
+   Only the map of line owners needs persistent updates across edits.
+   Id.t is a sixteen-byte string. The standard table compares those
+   same bytes and avoids a hash callback on each position. */
+module Places = Stdlib.Hashtbl;
+
 type local = {
-  tiles: Id.Map.t(Shards.t),
-  grout: Id.Map.t(measurement),
-  secondary: Id.Map.t(measurement),
-  projectors: Id.Map.t(measurement),
+  tiles: Places.t(Id.t, Shards.t),
+  grout: Places.t(Id.t, measurement),
+  secondary: Places.t(Id.t, measurement),
+  projectors: Places.t(Id.t, measurement),
   rows: Rows.t,
   piece_rows: list(list(Piece.t)) /* NOTE: sublists are reversed */
 };
 
-let empty_local = {
-  tiles: Id.Map.empty,
-  grout: Id.Map.empty,
-  secondary: Id.Map.empty,
-  projectors: Id.Map.empty,
+let empty_local = () => {
+  tiles: Places.create(1),
+  grout: Places.create(1),
+  secondary: Places.create(1),
+  projectors: Places.create(1),
   rows: Rows.empty,
   piece_rows: [],
 };
 
 let add_s = (id: Id.t, i: int, m, map) => {
-  ...map,
-  tiles:
-    map.tiles
-    |> Id.Map.change(
-         _,
-         id,
-         ~f=
-           fun
-           | None => Some([(i, m)])
-           | Some(ms) =>
-             Some(
-               [(i, m), ...ms]
-               |> List.sort(~compare=((i, _), (j, _)) => Int.compare(i, j)),
-             ),
-       ),
+  let shards =
+    switch (Places.find_opt(map.tiles, id)) {
+    | None => [(i, m)]
+    | Some(ms) =>
+      List.sort([(i, m), ...ms], ~compare=((i, _), (j, _)) =>
+        Int.compare(i, j)
+      )
+    };
+  Places.replace(map.tiles, id, shards);
+  map;
 };
 
 let add_g = (g: Grout.t, m, map) => {
-  ...map,
-  grout: map.grout |> Id.Map.set(~key=g.id, ~data=m),
+  Places.replace(map.grout, g.id, m);
+  map;
 };
 let add_w = (w: Secondary.t, m, map) => {
-  ...map,
-  secondary: map.secondary |> Id.Map.set(~key=w.id, ~data=m),
+  Places.replace(map.secondary, w.id, m);
+  map;
 };
 let add_pr = (p: Base.projector, m, map) => {
-  ...map,
-  projectors: map.projectors |> Id.Map.set(~key=p.id, ~data=m),
+  Places.replace(map.projectors, p.id, m);
+  map;
 };
-
 let add_row = (row: int, shape: Rows.shape, map) => {
   ...map,
   rows: Rows.add(row, shape, map.rows),
@@ -158,10 +159,9 @@ type line = {
   height: int,
 };
 
-module Places = Stdlib.Hashtbl.Make(Id);
 type index = {
   outside: local,
-  places: Places.t((int, line)),
+  places: Places.t(Id.t, (int, line)),
   owners: Id.Map.t(Id.t),
   shapes: Id.Map.t(ProjectorCore.Shape.t),
   drawers: Id.Map.t(int),
@@ -185,7 +185,7 @@ let plain = (outside: local): t => {
   piece_rows: outside.piece_rows,
 };
 
-let empty = plain(empty_local);
+let empty = plain(empty_local());
 
 let placed = (id, { index, _ }) =>
   switch (Id.Map.find(index.owners, id)) {
@@ -214,26 +214,34 @@ let shards_at = (start, shards) =>
 
 let shards = (id, map) => {
   let (start, local) = placed(id, map);
-  Option.map(Id.Map.find(local.tiles, id), ~f=shards_at(start));
+  Option.map(Places.find_opt(local.tiles, id), ~f=shards_at(start));
 };
+/* Only callers enumerating positions need id order within each run.
+   Places.replace gives one binding per id. */
+let ordered_tiles = positions =>
+  Places.fold((id, data, acc) => [(id, data), ...acc], positions, [])
+  |> Id.Map.of_unique_keys
+  |> Option.value_exn;
+
 let tile_positions = ({ index, _ }) =>
   Places.fold(
     (_, (start, line), acc) =>
-      Id.Map.fold(line.local.tiles, ~init=acc, ~f=(~key, ~data, acc) =>
+      Id.Map.fold(
+        ordered_tiles(line.local.tiles), ~init=acc, ~f=(~key, ~data, acc) =>
         [(key, shards_at(start, data)), ...acc]
       ),
     index.places,
-    Id.Map.to_alist(index.outside.tiles),
+    Id.Map.to_alist(ordered_tiles(index.outside.tiles)),
   );
 let tile_count = ({ index, _ }) =>
   Places.fold(
-    (_, (_, line), acc) => acc + Id.Map.length(line.local.tiles),
+    (_, (_, line), acc) => acc + Places.length(line.local.tiles),
     index.places,
-    Id.Map.length(index.outside.tiles),
+    Places.length(index.outside.tiles),
   );
 let position = (id, t, select) => {
   let (start, local) = placed(id, t);
-  Option.map(Id.Map.find(select(local), id), ~f=at(start));
+  Option.map(Places.find_opt(select(local), id), ~f=at(start));
 };
 
 let secondary = (id, map) => position(id, map, m => m.secondary);
@@ -293,21 +301,21 @@ let find_p = (~msg="", p: Piece.t, map): measurement =>
 let is_laid_out = (p: Piece.t, map: t): bool => {
   let (_, map) = placed(Piece.id(p), map);
   Piece.get(
-    w => Id.Map.mem(map.secondary, w.id),
-    g => Id.Map.mem(map.grout, g.id),
-    t => Id.Map.mem(map.tiles, t.id),
-    p => Id.Map.mem(map.projectors, p.id),
+    w => Places.mem(map.secondary, w.id),
+    g => Places.mem(map.grout, g.id),
+    t => Places.mem(map.tiles, t.id),
+    p => Places.mem(map.projectors, p.id),
     p,
   );
 };
 let find_local = (id: Id.t, map: local): option(measurement) => {
-  switch (Id.Map.find(map.secondary, id)) {
+  switch (Places.find_opt(map.secondary, id)) {
   | Some(m) => Some(m)
   | None =>
-    switch (Id.Map.find(map.grout, id)) {
+    switch (Places.find_opt(map.grout, id)) {
     | Some(m) => Some(m)
     | None =>
-      switch (Id.Map.find(map.tiles, id)) {
+      switch (Places.find_opt(map.tiles, id)) {
       | Some(shards) =>
         let first =
           ListUtil.assoc_err(
@@ -325,7 +333,7 @@ let find_local = (id: Id.t, map: local): option(measurement) => {
           origin: first.origin,
           last: last.last,
         });
-      | None => Id.Map.find(map.projectors, id)
+      | None => Places.find_opt(map.projectors, id)
       }
     }
   };
@@ -677,7 +685,7 @@ let of_segment_inner =
   let initial_acc = {
     seg: [],
     pos: Point.zero,
-    map: empty_local,
+    map: empty_local(),
     row_content: empty_row_content_,
   };
   go(~top_level, initial_acc, seg).map;
@@ -738,16 +746,24 @@ let for_display = ({ index, _ }, shapes, drawers) =>
     || Id.Map.equal(Int.equal, drawers, index.drawers)
   );
 
+let each_key = (positions, f) =>
+  if (Places.length(positions) > 0) {
+    Places.iter((id, _) => f(id), positions);
+  };
+
 let each_id = (local: local, f) => {
-  Id.Map.iter_keys(local.tiles, ~f);
-  Id.Map.iter_keys(local.grout, ~f);
-  Id.Map.iter_keys(local.secondary, ~f);
-  Id.Map.iter_keys(local.projectors, ~f);
+  each_key(local.tiles, f);
+  each_key(local.grout, f);
+  each_key(local.secondary, f);
+  each_key(local.projectors, f);
 };
+
+let all_keys = (positions, f) =>
+  Places.fold((id, _, ok) => ok && f(id), positions, true);
 
 let unchanged = (before, after, keys) =>
   phys_equal(before, after)
-  || Id.Map.for_alli(keys, ~f=(~key, ~data as _) =>
+  || all_keys(keys, key =>
        Poly.equal(Id.Map.find(before, key), Id.Map.find(after, key))
      );
 
@@ -757,7 +773,8 @@ exception Shared_id;
    leaving the same ids on each line. The positions are new. The index
    from id to line need only change where the membership did. */
 let same_ids = (a: local, b: local) => {
-  let same = (x, y) => Id.Map.equal((_, _) => true, x, y);
+  let same = (x, y) =>
+    Places.length(x) == Places.length(y) && all_keys(x, Places.mem(y));
   same(a.tiles, b.tiles)
   && same(a.secondary, b.secondary)
   && same(a.projectors, b.projectors)
@@ -865,13 +882,27 @@ let program = (~previous, seg, shapes, drawers) => {
   try({
     let outside = of_segment_inner(~take, seg, shapes, drawers);
     let owners = index_lines(old, places, retained^, added^);
-    if (!Id.Map.is_empty(owners)) {
-      each_id(outside, id =>
-        if (Id.Map.mem(owners, id)) {
-          raise(Shared_id);
-        }
-      );
-    };
+    /* A few saved lines in a nested definition can leave most ids
+       outside. In a chain of definitions the opposite is true. In
+       either case, look up only the smaller side of each pair. */
+    let disjoint = positions =>
+      if (Places.length(positions) < Id.Map.length(owners)) {
+        each_key(positions, id =>
+          if (Id.Map.mem(owners, id)) {
+            raise(Shared_id);
+          }
+        );
+      } else {
+        Id.Map.iter_keys(owners, ~f=id =>
+          if (Places.mem(positions, id)) {
+            raise(Shared_id);
+          }
+        );
+      };
+    disjoint(outside.tiles);
+    disjoint(outside.grout);
+    disjoint(outside.secondary);
+    disjoint(outside.projectors);
     {
       index: {
         outside,

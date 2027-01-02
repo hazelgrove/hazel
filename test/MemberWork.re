@@ -7,6 +7,8 @@ open Test_ItemCompletionLaw;
 
 let name = i => "v" ++ Int.to_string(i);
 
+/* Each v ends just before a closing parenthesis. The probe types a
+   letter there and deletes that parenthesis in a separate edit. */
 let program = (shape, lines) => {
   let rows = (sep, row) =>
     List.init(lines - 2, ~f=i => row(Int.to_string(i), name(i)))
@@ -22,11 +24,11 @@ let program = (shape, lines) => {
     ++ "\n] in table in f(1)"
   | "case" =>
     "case x\n"
-    ++ rows("\n", (n, v) => "| " ++ n ++ " => (" ++ v ++ ", x)")
+    ++ rows("\n", (n, v) => "| " ++ n ++ " => ((" ++ v ++ "), x)")
     ++ "\nend"
   | "local" =>
     "let f=fun x ->\n"
-    ++ rows("\n", (n, v) => "let y" ++ n ++ "=(" ++ v ++ ",x) in")
+    ++ rows("\n", (n, v) => "let y" ++ n ++ "=((" ++ v ++ "),x) in")
     ++ "\ny0 in f(2)"
   | _ => failwith("expected members, table, case or local")
   };
