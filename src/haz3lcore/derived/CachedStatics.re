@@ -364,8 +364,11 @@ module Walks = {
     && Option.is_none(ctx)
     && Option.is_none(ana);
 
-  type saved = (Sort.t, Statics.cache);
-  type table = ObjectTable.t(Statics.Map.t, option(saved));
+  type entry =
+    | Saved(Sort.t, Statics.cache)
+    | Absent
+    | Forgotten;
+  type table = ObjectTable.t(Statics.Map.t, entry);
   let live: ref(table) = ref(ObjectTable.create());
   let incoming: ref(option(table)) = ref(None);
   let owner = ref(None);
@@ -381,7 +384,12 @@ module Walks = {
     owner := Some(key);
     Exn.protect(~finally=() => incoming := None, ~f=calculate);
   };
-  let lookup = (table, m) => Option.join(ObjectTable.find(table, m));
+  let lookup = (table, m) =>
+    switch (ObjectTable.find(table, m)) {
+    | Some(Saved(root, walk)) => Some((root, walk))
+    | Some(Absent | Forgotten)
+    | None => None
+    };
   let saved = (s: t) =>
     switch (lookup(live^, s.info_map)) {
     | Some(_) as hit => hit
@@ -389,9 +397,9 @@ module Walks = {
     };
   let forget = (s: t) =>
     if (!Id.Map.is_empty(s.info_map)) {
-      ObjectTable.set(live^, s.info_map, None);
+      ObjectTable.set(live^, s.info_map, Forgotten);
       Option.iter(incoming^, ~f=table =>
-        ObjectTable.set(table, s.info_map, None)
+        ObjectTable.set(table, s.info_map, Forgotten)
       );
     };
   let previous = (~root, s) =>
@@ -400,7 +408,7 @@ module Walks = {
     );
   let publish = (~root, m, cache) =>
     if (!Id.Map.is_empty(m)) {
-      ObjectTable.set(live^, m, Some((root, cache)));
+      ObjectTable.set(live^, m, Saved(root, cache));
     };
   /* Undo or a slide change can restore the displayed answer directly.
      Only recover its own walk, never an older version with the same ids. */
@@ -416,9 +424,28 @@ module Walks = {
         s.info_map,
       )
     };
+  /* Remember when an active map has no walk (e.g. stitched cells or
+     evicted maps) so idle frames do not repeat Statics.recalled. */
   let keep = (~root, s: t) =>
-    if (Option.is_none(lookup(live^, s.info_map))) {
-      Option.iter(restore(~root, s), ~f=publish(~root, s.info_map));
+    if (!Id.Map.is_empty(s.info_map)) {
+      switch (ObjectTable.find(live^, s.info_map)) {
+      | Some(Saved(_) | Absent) => ()
+      | Some(Forgotten)
+      | None =>
+        let entry =
+          switch (Option.bind(incoming^, ~f=ObjectTable.find(_, s.info_map))) {
+          | Some(Saved(old, walk)) when Sort.equal(root, old) =>
+            Saved(old, walk)
+          | Some(Absent) => Absent
+          | Some(Saved(_) | Forgotten)
+          | None =>
+            switch (restore(~root, s)) {
+            | Some(walk) => Saved(root, walk)
+            | None => Absent
+            }
+          };
+        ObjectTable.set(live^, s.info_map, entry);
+      };
     };
 };
 
