@@ -1724,6 +1724,7 @@ let places =
          let quantified =
            switch (MatchedTyp.head(ctx, ana).term) {
            | Poly(tp, ty) => List.map(TPat.binders_of(tp), ~f=b => (b, ty))
+           /* Any other type has no variable for the `typfun`. */
            | _ => []
            };
          of_inserted(~quantified, tp, lazy(types_written(body)));
