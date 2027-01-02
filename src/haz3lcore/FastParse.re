@@ -462,10 +462,23 @@ let weave =
     | (Some(_), Some(_) | None)
     | (None, Some(_) | None) => false
     };
-  let head_is_trigger = (seg: Segment.t, trigger: string): bool =>
+  /* An unexpanded trigger in `seg` still sits immediately before its
+     argument paren tile (an incomplete `(` for an unclosed trigger, or `()`
+     for an empty trigger). Checking only the head tile would misread an
+     expanded trigger whose operand happens to be a bare trigger token, as
+     in `^^probe(^^probe)`. */
+  let head_is_unexpanded_trigger = (seg: Segment.t, trigger: string): bool =>
     switch (seg) {
-    | [Tile(t), ..._] => Tile.has_label(t, [trigger])
+    | [Tile(t), Tile(arg), ..._] =>
+      Tile.has_label(t, [trigger])
+      && (
+        !Tile.is_complete(arg)
+        && String.equal(Tile.token(arg, 0), "(")
+        || Tile.is_empty_tuple_shaped(arg)
+      )
     | []
+    | [Tile(_)]
+    | [Tile(_), Grout(_) | Secondary(_) | Projector(_), ..._]
     | [Grout(_) | Secondary(_) | Projector(_), ..._] => false
     };
   /* At file load the outer segment is remolded already. Inside a child,
@@ -574,14 +587,15 @@ let weave =
          invocations reinserted): consume every expanded refractor trigger
          directly from the source, leaving any unexpanded trigger tile in
          `seg` to match literally. */
-      if (is_empty_refractor_next() && !head_is_trigger(seg, toks[idx^].text)) {
+      if (is_empty_refractor_next()
+          && !head_is_unexpanded_trigger(seg, toks[idx^].text)) {
         let trigger = toks[idx^].text;
         let (trig_gap, _) = expect(trigger);
         let (_, _) = expect("()");
         Some((gap_pieces(trig_gap) @ Segment.invocation(trigger, []), seg));
       } else if (is_trigger_next()
                  && trigger_is_refractor(toks[idx^].text)
-                 && !head_is_trigger(seg, toks[idx^].text)) {
+                 && !head_is_unexpanded_trigger(seg, toks[idx^].text)) {
         let (_, gap, invocation, rest) = consume_trigger(seg);
         Some((gap_pieces(gap) @ invocation, rest));
       } else {
