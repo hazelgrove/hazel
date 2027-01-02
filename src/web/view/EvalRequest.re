@@ -1,45 +1,77 @@
-/* Shared wiring for modes that evaluate cells on the worker: translates
- * worker keys back to mode positions and turns the worker's lifecycle
- * callbacks into EvalResult actions. `dispatch` delivers one action to one
- * position; `on_timeout` handles a timed-out batch (exercise modes mark
- * every stitched cell, not just the batch items). */
-let request =
-    (
-      batch: WorkerServer.Request.batch,
-      ~pos_of_key: WorkerServer.key => 'pos,
-      ~dispatch: ('pos, EvalResult.Update.t) => unit,
-      ~on_timeout: WorkerServer.Request.batch => unit,
-    )
-    : unit =>
-  WorkerClient.request(
-    batch,
-    ~on_result=
-      List.iter(~f=((key, result)) => {
-        let result: Language.ProgramResult.t(Language.ProgramResult.inner) =
-          switch (result) {
-          | Ok((r, s)) =>
-            ResultOk({
-              result: r,
-              state: s,
-            })
-          | Error(e) => ResultFail(e)
-          };
-        dispatch(pos_of_key(key), EvalResult.Update.UpdateResult(result));
-      }),
-    ~on_timeout,
-    ~on_ack=
-      List.iter(~f=((key, _)) =>
-        dispatch(pos_of_key(key), EvalResult.Update.StartStreamingEval)
-      ),
-    ~on_stream=(key, stream) =>
-    dispatch(pos_of_key(key), EvalResult.Update.MergeStreamingEval(stream))
-  );
+type t = ref(option(WorkerServer.Request.t));
+
+let mk = (): t => ref(None);
+
+let queue = (t: t, key, value) => {
+  let (request_id, batch) =
+    switch (t^) {
+    | Some({ request_id, batch }) => (request_id, batch)
+    | None => (WorkerClient.new_request_id(), [])
+    };
+  /* The last pass over a cell owns its entry. */
+  t :=
+    Some({
+      request_id,
+      batch: List.Assoc.add(batch, ~equal=String.equal, key, value),
+    });
+  request_id;
+};
+
+let send =
+    (~keep_other=(_, _) => false, t: t, ~pos_of_key, ~asked, ~dispatch) =>
+  switch (t^) {
+  | None => ()
+  | Some({ request_id, batch }) =>
+    let answer = (key, action) =>
+      dispatch(
+        pos_of_key(key),
+        EvalResult.Update.Answer(request_id, action),
+      );
+    WorkerClient.request(
+      {
+        request_id,
+        batch: List.rev(batch),
+      },
+      ~keep=
+        (key, owner_id) =>
+          keep_other(key, owner_id)
+          || Option.equal(
+               Int.equal,
+               Option.bind(Option.try_with(() => pos_of_key(key)), ~f=asked),
+               Some(owner_id),
+             ),
+      ~on_result=
+        List.iter(~f=((key, result)) =>
+          answer(
+            key,
+            UpdateResult(
+              switch (result) {
+              | Ok((r, s)) =>
+                ResultOk({
+                  result: r,
+                  state: s,
+                })
+              | Error(e) => ResultFail(e)
+              },
+            ),
+          )
+        ),
+      ~on_timeout=
+        List.iter(~f=((key, _)) =>
+          answer(key, UpdateResult(ResultFail(Timeout)))
+        ),
+      ~on_ack=List.iter(~f=((key, _)) => answer(key, StartStreamingEval)),
+      ~on_stream=(key, stream) => answer(key, MergeStreamingEval(stream)),
+    );
+  };
 
 /* A single code slide can be evaluated while another one is visible.
-   Distinct keys let WorkerClient.supersede carry both requests. */
+   Distinct keys let WorkerClient.supersede carry both requests while each
+   slide still owns its request number. */
 let calculate_slide =
     (
       ~key,
+      ~asked,
       ~dispatch,
       ~settings,
       ~autoprobe_mode,
@@ -48,7 +80,7 @@ let calculate_slide =
       ~ana=?,
       editor,
     ) => {
-  let batch = ref([]);
+  let requests = mk();
   let editor =
     CellEditor.Update.calculate(
       ~settings,
@@ -57,15 +89,14 @@ let calculate_slide =
       ~statics_mode,
       ~ana?,
       ~stitch=Fun.id,
-      ~queue_worker=Some(value => batch := [(key, value), ...batch^]),
+      ~queue_worker=Some(queue(requests, key)),
       editor,
     );
-  let dispatch = dispatch(editor.result.evaluation_id);
-  request(
-    batch^,
+  send(
+    requests,
     ~pos_of_key=Fun.id,
+    ~asked=k => String.equal(k, key) ? editor.result.asked : asked(k),
     ~dispatch=(_, action) => dispatch(action),
-    ~on_timeout=_ => dispatch(UpdateResult(ResultFail(Timeout))),
   );
   editor;
 };

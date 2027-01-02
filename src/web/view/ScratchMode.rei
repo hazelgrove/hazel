@@ -86,7 +86,7 @@ module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | CellAction(CellEditor.Update.t)
-    | SlideResult(Util.Id.t, Util.Id.t, EvalResult.Update.t)
+    | SlideResult(Util.Id.t, EvalResult.Update.t)
     | RefreshStatics
     | AgentAction(Util.Id.t, Agent.Update.Action.t)
     | DrvAction(DerivationExerciseMode.Update.t)

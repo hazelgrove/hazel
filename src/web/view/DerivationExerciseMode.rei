@@ -88,6 +88,7 @@ module Update: {
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t,
       ~is_edited: bool,
+      ~keep_other: (WorkerServer.key, int) => bool=?,
       ~schedule_action: t => unit,
       Model.t
     ) =>

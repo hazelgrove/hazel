@@ -11,8 +11,6 @@ let create = editor => {
   agent: Agent.Utils.init(),
 };
 
-/* Worker results also need the calculation that derives test and probe
-   data before the assistant builds its next context. */
 let finish =
     (
       ~settings: Settings.t,
@@ -43,15 +41,53 @@ let finish =
   };
 };
 
-let result = (~settings, ~background, ~calculate, action, slide: t) =>
-  finish(
-    ~settings,
-    ~background,
-    ~calculate,
-    slide.agent,
-    slide,
-    CellEditor.Update.update(~settings, ResultAction(action), slide.editor),
-  );
+/* Worker results for a background slide need the EvalResult calculation
+   that derives test and probe data before the assistant builds its next
+   context, without recalculating statics under another slide's autoprobe
+   mode. */
+let result = (~settings: Settings.t, ~background, action, slide: t) => {
+  let updated =
+    CellEditor.Update.update(~settings, ResultAction(action), slide.editor);
+  if (phys_equal(updated.model.result, slide.editor.result)) {
+    {
+      ...updated,
+      model: slide,
+      scroll: background ? Updated.Never : updated.scroll,
+    };
+  } else {
+    let editor: CellEditor.Model.t =
+      if (background) {
+        let result =
+          EvalResult.Update.calculate(
+            ~settings={
+              ...settings.core,
+              assist: false,
+            },
+            ~queue_worker=None,
+            ~is_edited=false,
+            updated.model.editor.statics,
+            updated.model.result,
+          );
+        {
+          editor: {
+            ...updated.model.editor,
+            dynamics: EvalResult.Model.dynamics(result),
+          },
+          result,
+        };
+      } else {
+        updated.model;
+      };
+    {
+      ...updated,
+      model: {
+        agent: slide.agent,
+        editor,
+      },
+      scroll: background ? Updated.Never : updated.scroll,
+    };
+  };
+};
 
 let update =
     (
@@ -73,9 +109,10 @@ let update =
   finish(~settings, ~background, ~calculate, agent, slide, updated);
 };
 
-/* A later edit may have superseded this snapshot's request. Recalculate
-   only work that actually started, leaving unopened editors alone. */
-let restore = (~settings: Settings.t, ~calculate, slide: t) => {
+/* Undo and redo cancel the worker; the visible slide re-asks in calculate,
+   while hidden slides that had started evaluating must re-ask here so their
+   pending work resumes. Unopened editors stay untouched. */
+let restore = (~settings: Settings.t, ~background, ~calculate, slide: t) => {
   let agent = AgentFlight.restore(slide.agent);
   let slide =
     phys_equal(agent, slide.agent)
@@ -88,19 +125,17 @@ let restore = (~settings: Settings.t, ~calculate, slide: t) => {
   let result = editor.result;
   switch (result.cached_settings) {
   | Calculated({ dynamics: true, _ })
-      when EvalResult.Model.eval_is_pending(result) =>
+      when
+        background
+        && settings.core.dynamics
+        && Option.is_none(editor.editor.statics.catch_up)
+        && EvalResult.Model.must_ask_again(result) =>
     let editor =
       calculate(
         ~settings=settings.core,
         ~autoprobe_mode=settings.autoprobe_mode,
         ~is_edited=false,
-        {
-          ...editor,
-          result: {
-            ...result,
-            cached_settings: Pending,
-          },
-        },
+        editor,
       );
     {
       ...slide,

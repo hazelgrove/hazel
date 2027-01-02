@@ -507,34 +507,13 @@ let apply_color_theme = (model: Model.t, value: Language.Exp.t): unit => {
   applied_theme := Some(value);
 };
 
-let perform_side_effect =
-    (
-      ~schedule_global: Globals.Update.t => unit,
-      model: Model.t,
-      config_type: Model.config_type,
-      value: Language.Exp.t,
-    )
-    : unit => {
-  switch (config_type) {
-  | ColorScheme => apply_color_theme(model, value)
-  | Shortcuts =>
-    schedule_global(
-      Set(
-        SetShortcutOverrides(
-          ShortcutConfiguration.overrides_of_value(value),
-        ),
-      ),
-    )
-  };
-};
-
 module Update = {
   open Updated;
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | CellAction(CellEditor.Update.t)
-    | SlideResult(Model.config_type, Util.Id.t, EvalResult.Update.t)
+    | SlideResult(Model.config_type, EvalResult.Update.t)
     /* Routed by slide rather than to the current one: agent replies arrive
        asynchronously, possibly after you switched slides. */
     | AgentAction(Model.config_type, Agent.Update.Action.t)
@@ -542,19 +521,22 @@ module Update = {
     | ResetCurrent
     | RefreshStatics;
 
-  let calculate_slide = (~schedule_action, config_type) =>
+  let asked_of = (model: Model.t, key: WorkerServer.key): option(int) =>
+    Model.type_of_persistence_key(key)
+    |> Option.bind(~f=ct => Model.get_slide(ct, model).editor.result.asked);
+
+  let calculate_slide = (~schedule_action, ~asked, config_type) =>
     EvalRequest.calculate_slide(
       ~key=Model.persistence_key(config_type),
-      ~dispatch=
-        (version, a) =>
-          schedule_action(SlideResult(config_type, version, a)),
+      ~asked,
+      ~dispatch=a => schedule_action(SlideResult(config_type, a)),
       ~ana=?Model.expected_type(config_type),
     );
 
   let update =
       (
         ~schedule_action,
-        ~schedule_global: Globals.Update.t => unit,
+        ~apply_settings: Settings.Update.t => unit,
         ~settings: Settings.t,
         action: t,
         model: Model.t,
@@ -563,12 +545,44 @@ module Update = {
     let background = ct =>
       !Poly.equal(ct, Model.get_current_config_type(model));
     let calculate = ct =>
-      calculate_slide(~schedule_action, ct, ~statics_mode=StaticsMode.Normal);
+      calculate_slide(
+        ~schedule_action,
+        ~asked=asked_of(model),
+        ct,
+        ~statics_mode=StaticsMode.Normal,
+      );
     let update_result = (ct, action: EvalResult.Update.t) => {
+      let slide = Model.get_slide(ct, model);
+      let* updated_slide =
+        AgentSlide.result(
+          ~settings,
+          ~background=background(ct),
+          action,
+          slide,
+        );
+      /* Only an accepted final answer changes the configuration. */
       switch (action) {
-      | UpdateResult(ResultOk({ result, _ })) =>
-        perform_side_effect(~schedule_global, model, ct, result)
-      | UpdateResult(ResultFail(_) | ResultPending(_))
+      | Answer(request_id, UpdateResult(ResultOk({ result, _ })))
+          when EvalResult.Model.takes_answer(request_id, slide.editor.result) =>
+        switch (ct) {
+        | ColorScheme => apply_color_theme(model, result)
+        | Shortcuts =>
+          apply_settings(
+            SetShortcutOverrides(
+              ShortcutConfiguration.overrides_of_value(result),
+            ),
+          )
+        }
+      | Answer(
+          _,
+          UpdateResult(_) | ToggleStepper | StepperAction(_) |
+          EvalEditorAction(_) |
+          StartStreamingEval |
+          MergeStreamingEval(_) |
+          Answer(_) |
+          TheoremsAction(_),
+        )
+      | UpdateResult(_)
       | ToggleStepper
       | StepperAction(_)
       | EvalEditorAction(_)
@@ -576,15 +590,8 @@ module Update = {
       | MergeStreamingEval(_)
       | TheoremsAction(_) => ()
       };
-      let* slide =
-        AgentSlide.result(
-          ~settings,
-          ~background=background(ct),
-          ~calculate=calculate(ct),
-          action,
-          Model.get_slide(ct, model),
-        );
-      Model.put_slide(ct, slide, model);
+      phys_equal(updated_slide, slide)
+        ? model : Model.put_slide(ct, updated_slide, model);
     };
     switch (action) {
     | CellAction(ResultAction(a)) =>
@@ -597,15 +604,7 @@ module Update = {
           Model.get_current_config(model) |> snd,
         );
       Model.put_current_editor(editor, model);
-    | SlideResult(ct, version, a) =>
-      if (Util.Id.equal(
-            version,
-            Model.get_slide(ct, model).editor.result.evaluation_id,
-          )) {
-        update_result(ct, a);
-      } else {
-        return_quiet(model);
-      }
+    | SlideResult(ct, a) => update_result(ct, a)
     | AgentAction(ct, _) when AgentStore.dormant(model, ct) =>
       return_quiet(model)
     | AgentAction(ct, a) =>
@@ -626,6 +625,7 @@ module Update = {
       })
       |> Updated.return
     | ResetCurrent =>
+      WorkerClient.cancel();
       let (config_type, _) = Model.get_current_config(model);
       let source = Model.default_source(config_type);
       /* resets the program, not the conversation about it */
@@ -651,23 +651,52 @@ module Update = {
   };
 
   let restore = (~settings, ~schedule_action, model: Model.t) => {
-    ...model,
-    configs:
-      List.map(model.configs, ~f=((ct, slide)) =>
-        (
-          ct,
-          AgentSlide.restore(
-            ~settings,
-            ~calculate=
-              calculate_slide(
-                ~schedule_action,
-                ct,
-                ~statics_mode=StaticsMode.Normal,
-              ),
-            slide,
-          ),
-        )
-      ),
+    let current_ct = Model.get_current_config_type(model);
+    let restored_asked = ref([]);
+    let asked = key =>
+      switch (List.Assoc.find(restored_asked^, key, ~equal=String.equal)) {
+      | Some(a) => a
+      | None => asked_of(model, key)
+      };
+    {
+      ...model,
+      configs:
+        List.map(
+          model.configs,
+          ~f=((ct, slide)) => {
+            let key = Model.persistence_key(ct);
+            let restored =
+              AgentSlide.restore(
+                ~settings,
+                ~background=!Poly.equal(ct, current_ct),
+                ~calculate=
+                  (~settings, ~autoprobe_mode, ~is_edited, editor) => {
+                    let editor =
+                      calculate_slide(
+                        ~schedule_action,
+                        ~asked,
+                        ct,
+                        ~settings,
+                        ~autoprobe_mode,
+                        ~is_edited,
+                        ~statics_mode=StaticsMode.Normal,
+                        editor,
+                      );
+                    restored_asked :=
+                      List.Assoc.add(
+                        restored_asked^,
+                        ~equal=String.equal,
+                        key,
+                        editor.result.asked,
+                      );
+                    editor;
+                  },
+                slide,
+              );
+            (ct, restored);
+          },
+        ),
+    };
   };
 
   let calculate =
@@ -687,6 +716,7 @@ module Update = {
     let new_ed =
       calculate_slide(
         ~schedule_action,
+        ~asked=asked_of(model),
         config_type,
         ~settings,
         ~autoprobe_mode,

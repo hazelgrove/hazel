@@ -205,7 +205,7 @@ let background_slide_persists = () => {
 let finish_worker = () => {
   let latest = Option.value_exn(Web.WorkerClient.latest_request^);
   let batch = latest.request.batch;
-  Web.WorkerClient.cancel();
+  Web.WorkerClient.latest_request := None;
   latest.callbacks.on_ack(batch);
   List.iter(batch, ~f=((key, _)) =>
     latest.callbacks.on_stream(key, Language.IncrEval.empty_outbox)

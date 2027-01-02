@@ -565,7 +565,7 @@ module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | CellAction(CellEditor.Update.t)
-    | SlideResult(Util.Id.t, Util.Id.t, EvalResult.Update.t)
+    | SlideResult(Util.Id.t, EvalResult.Update.t)
     | RefreshStatics
     | AgentAction(Id.t, Agent.Update.Action.t)
     | DrvAction(DerivationExerciseMode.Update.t)
@@ -707,11 +707,22 @@ module Update = {
     };
   };
 
-  let calculate_slide = (~schedule_action, id) =>
+  let asked_of = (model: Model.t, key: WorkerServer.key): option(int) =>
+    List.find_map(model.scratchpads, ~f=(sp: Scratchpad.t) =>
+      switch (sp.kind) {
+      | Code({ editor, _ })
+          when !sp.dormant && String.equal(Id.to_string(sp.id), key) =>
+        editor.result.asked
+      | Code(_)
+      | Drv(_) => None
+      }
+    );
+
+  let calculate_slide = (~schedule_action, ~asked, id) =>
     EvalRequest.calculate_slide(
       ~key=Id.to_string(id),
-      ~dispatch=
-        (version, a) => schedule_action(SlideResult(id, version, a)),
+      ~asked,
+      ~dispatch=a => schedule_action(SlideResult(id, a)),
       ~ana=?None,
     );
 
@@ -728,45 +739,49 @@ module Update = {
     let retain_code = slides =>
       WorkerClient.retain(key =>
         List.exists(slides, ~f=(sp: Scratchpad.t) =>
-          String.equal(key, Id.to_string(sp.id))
+          switch (sp.kind) {
+          | Code(_) => !sp.dormant && String.equal(key, Id.to_string(sp.id))
+          | Drv(_) => false
+          }
         )
       );
-    let update_code = (~version=?, i, f) => {
+    let update_code = (i, f) => {
       let sp = List.nth_exn(model.scratchpads, i);
       switch (sp.kind) {
       | Drv(_) => model |> return_quiet
-      | Code(code)
-          when
-            Option.exists(version, ~f=v =>
-              !Id.equal(v, code.editor.result.evaluation_id)
-            ) =>
-        return_quiet(model)
       | Code(code) =>
-        let* code = f(code);
-        {
-          ...model,
-          scratchpads:
-            ListUtil.put_nth(
-              i,
-              {
-                ...sp,
-                kind: Code(code),
-              },
-              model.scratchpads,
-            ),
-        };
+        let* next = f(code);
+        phys_equal(next, code)
+          ? model
+          : {
+            ...model,
+            scratchpads:
+              ListUtil.put_nth(
+                i,
+                {
+                  ...sp,
+                  kind: Code(next),
+                },
+                model.scratchpads,
+              ),
+          };
       };
     };
     let background = id =>
       !Id.equal(id, List.nth_exn(model.scratchpads, model.current).id);
     let calculate = id =>
-      calculate_slide(~schedule_action, id, ~statics_mode=StaticsMode.Normal);
-    let on_slide = (~version=?, id, f) =>
+      calculate_slide(
+        ~schedule_action,
+        ~asked=asked_of(model),
+        id,
+        ~statics_mode=StaticsMode.Normal,
+      );
+    let on_slide = (id, f) =>
       switch (Model.index_of_id(id, model)) {
       | None => model |> return_quiet
       | Some(i) when List.nth_exn(model.scratchpads, i).dormant =>
         model |> return_quiet
-      | Some(i) => update_code(~version?, i, f)
+      | Some(i) => update_code(i, f)
       };
     let update_cell = (a, code: Scratchpad.code) => {
       let* editor = CellEditor.Update.update(~settings, a, code.editor);
@@ -777,16 +792,10 @@ module Update = {
     };
     switch (action) {
     | CellAction(a) => update_code(model.current, update_cell(a))
-    | SlideResult(id, version, a) =>
+    | SlideResult(id, a) =>
       on_slide(
-        ~version,
         id,
-        AgentSlide.result(
-          ~settings,
-          ~background=background(id),
-          ~calculate=calculate(id),
-          a,
-        ),
+        AgentSlide.result(~settings, ~background=background(id), a),
       )
     | AgentAction(id, a) =>
       on_slide(
@@ -929,6 +938,7 @@ module Update = {
       };
 
     | ResetCurrent =>
+      WorkerClient.cancel();
       let scratchpad = List.nth_exn(model.scratchpads, model.current);
       switch (scratchpad.kind) {
       | Code({ agent, _ }) =>
@@ -993,6 +1003,7 @@ module Update = {
             |> Sexplib.Sexp.of_string
             |> CellEditor.Model.persistent_of_sexp
             |> CellEditor.Model.unpersist(~settings=settings.core);
+          WorkerClient.cancel();
 
           let scratchpads =
             ListUtil.put_nth(
@@ -1025,32 +1036,58 @@ module Update = {
   };
 
   let restore = (~settings, ~schedule_action, model: Model.t) => {
-    ...model,
-    scratchpads:
-      List.map(model.scratchpads, ~f=(sp: Scratchpad.t) =>
-        switch (sp.kind) {
-        | Code(slide) when !sp.dormant =>
-          let restored =
-            AgentSlide.restore(
-              ~settings,
-              ~calculate=
-                calculate_slide(
-                  ~schedule_action,
-                  sp.id,
-                  ~statics_mode=StaticsMode.Normal,
-                ),
-              slide,
-            );
-          phys_equal(restored, slide)
-            ? sp
-            : {
-              ...sp,
-              kind: Code(restored),
-            };
-        | Code(_)
-        | Drv(_) => sp
-        }
-      ),
+    let restored_asked = ref([]);
+    let asked = key =>
+      switch (List.Assoc.find(restored_asked^, key, ~equal=String.equal)) {
+      | Some(a) => a
+      | None => asked_of(model, key)
+      };
+    {
+      ...model,
+      scratchpads:
+        List.mapi(model.scratchpads, ~f=(i, sp: Scratchpad.t) =>
+          switch (sp.kind) {
+          | Code(slide) when !sp.dormant =>
+            let key = Id.to_string(sp.id);
+            let restored =
+              AgentSlide.restore(
+                ~settings,
+                ~background=i != model.current,
+                ~calculate=
+                  (~settings, ~autoprobe_mode, ~is_edited, editor) => {
+                    let editor =
+                      calculate_slide(
+                        ~schedule_action,
+                        ~asked,
+                        sp.id,
+                        ~settings,
+                        ~autoprobe_mode,
+                        ~is_edited,
+                        ~statics_mode=StaticsMode.Normal,
+                        editor,
+                      );
+                    restored_asked :=
+                      List.Assoc.add(
+                        restored_asked^,
+                        ~equal=String.equal,
+                        key,
+                        editor.result.asked,
+                      );
+                    editor;
+                  },
+                slide,
+              );
+            phys_equal(restored, slide)
+              ? sp
+              : {
+                ...sp,
+                kind: Code(restored),
+              };
+          | Code(_)
+          | Drv(_) => sp
+          }
+        ),
+    };
   };
 
   let calculate =
@@ -1077,6 +1114,7 @@ module Update = {
       let new_ed =
         calculate_slide(
           ~schedule_action,
+          ~asked=asked_of(model),
           scratchpad.id,
           ~settings,
           ~autoprobe_mode,
@@ -1107,6 +1145,9 @@ module Update = {
           ~settings,
           ~autoprobe_mode,
           ~is_edited,
+          ~keep_other=
+            (key, owner_id) =>
+              Option.equal(Int.equal, asked_of(model, key), Some(owner_id)),
           ~schedule_action=a => schedule_action(DrvAction(a)),
           m,
         );

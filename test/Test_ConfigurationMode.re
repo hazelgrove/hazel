@@ -239,7 +239,7 @@ let the_table_is_only_for_the_committed_slide = () => {
 
 /* ── The theme follows the model, not the event ────────────────────────
 
-   `perform_side_effect` paints the theme when an evaluation ARRIVES. Undo
+   `ConfigurationMode.Update.update` paints the theme when an evaluation ARRIVES. Undo
    installs a whole `Page.Model.t` from the history stack and never replays the
    actions that produced it, so no `UpdateResult` is sent and nothing repaints
    -- the buffer and the printed result went back while the document kept the
@@ -292,6 +292,74 @@ let config_model = (): CM.Model.t => {
     ),
 };
 
+/* Tiny user programs stand in for the two long built-in slides. */
+let small_slides = () => (
+  0,
+  List.mapi(CM.Model.all_of_config_type, ~f=(i, slide) =>
+    (
+      CM.Model.persistence_key(slide),
+      Some(
+        Web.CellEditor.Model.from_persistent_zipper(
+          ~root=Exp,
+          {
+            zipper: "",
+            backup_text: Int.to_string(i + 1),
+          },
+        ),
+      ),
+    )
+  ),
+);
+
+/* The page handles the answer to its request number `answers`, when the open
+   slide waits for number `asked`. What is sent to the rest of the page. */
+let handle_answer =
+    (~slide=CM.Model.ColorScheme, ~asked, ~answers, result: Language.Exp.t)
+    : list(Web.Settings.Update.t) => {
+  let sent = ref([]);
+  let model =
+    CM.Model.switch_config(
+      slide,
+      CM.Model.unpersist(~settings=Language.CoreSettings.on, small_slides()),
+    );
+  let waits = (slide: CM.Model.slide): CM.Model.slide => {
+    ...slide,
+    editor: {
+      ...slide.editor,
+      result: {
+        ...slide.editor.result,
+        asked: Some(asked),
+      },
+    },
+  };
+  let _ =
+    CM.Update.update(
+      ~schedule_action=_ => (),
+      ~apply_settings=a => sent := [a, ...sent^],
+      ~settings=Web.Settings.Model.init,
+      CellAction(
+        ResultAction(
+          Answer(
+            answers,
+            UpdateResult(
+              ResultOk({
+                result,
+                state: Language.EvaluatorState.empty,
+              }),
+            ),
+          ),
+        ),
+      ),
+      {
+        ...model,
+        configs:
+          List.map(model.configs, ~f=((t, slide)) => (t, waits(slide))),
+      },
+    );
+  sent^;
+};
+let cached_theme = () => Util.JsUtil.get_local_storage("HAZEL_THEME");
+
 /* Every evaluation of the slide arrives here, those of a half-finished edit
    included, and such a slide may be no theme at all. The cached theme has to
    survive it, or a reload before the slide is repaired loses the colors. */
@@ -300,28 +368,12 @@ let a_non_theme_keeps_the_cached_theme = () => {
   let cached =
     CM.encode_theme(~key="k", [("ui-bkg", "oklch(18% 0.02 250)")]);
   Util.JsUtil.set_local_storage("HAZEL_THEME", cached);
-  let _ =
-    CM.Update.update(
-      ~schedule_action=_ => (),
-      ~schedule_global=_ => (),
-      ~settings=Web.Settings.Model.init,
-      CellAction(
-        ResultAction(
-          UpdateResult(
-            ResultOk({
-              result: Language.Exp.fresh(EmptyHole),
-              state: Language.EvaluatorState.empty,
-            }),
-          ),
-        ),
-      ),
-      config_model(),
-    );
+  let _ = handle_answer(~asked=1, ~answers=1, Language.Exp.fresh(EmptyHole));
   check(
     option(string),
     "the cache still holds the last theme",
     Some(cached),
-    Util.JsUtil.get_local_storage("HAZEL_THEME"),
+    cached_theme(),
   );
 };
 
@@ -424,7 +476,7 @@ let slide_models = () => {
 let update = (action: CM.Update.t, model: CM.Model.t) =>
   CM.Update.update(
     ~schedule_action=_ => (),
-    ~schedule_global=_ => (),
+    ~apply_settings=_ => (),
     ~settings={
       ...Web.Settings.Model.init,
       core: {
@@ -538,7 +590,7 @@ let editor_update = (a, m) => {
   let globals = Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
   Web.Editors.Update.update(
     ~globals,
-    ~schedule_global=_ => (),
+    ~apply_settings=_ => (),
     ~schedule_action=_ => (),
     a,
     m,
@@ -553,7 +605,7 @@ let background_worker = (~navigate=false, ~undo=false, model, ct, segment) => {
     m :=
       CM.Update.update(
         ~schedule_action=send,
-        ~schedule_global=
+        ~apply_settings=
           _ =>
             if (undo) {
               fail("applied undone settings");
@@ -588,23 +640,42 @@ let background_worker = (~navigate=false, ~undo=false, model, ct, segment) => {
 let restore_hidden_colors = () => {
   Test_HazelDB.fake_storage();
   let paint = dark => {
-    let result =
-      Test_ColorConfiguration.uniform_value(
-        ~dark,
-        Web.ColorConfiguration.CS.palette,
-      );
+    let result = Test_ColorConfiguration.uniform_value(~dark, Transparent);
+    let model = config_model();
+    let model = {
+      ...model,
+      configs:
+        List.map(model.configs, ~f=((ct, slide: CM.Model.slide)) =>
+          (
+            ct,
+            {
+              ...slide,
+              editor: {
+                ...slide.editor,
+                result: {
+                  ...slide.editor.result,
+                  asked: Some(1),
+                },
+              },
+            },
+          )
+        ),
+    };
     update(
       CellAction(
         ResultAction(
-          UpdateResult(
-            ResultOk({
-              result,
-              state: Language.EvaluatorState.empty,
-            }),
+          Answer(
+            1,
+            UpdateResult(
+              ResultOk({
+                result,
+                state: Language.EvaluatorState.empty,
+              }),
+            ),
           ),
         ),
       ),
-      config_model(),
+      model,
     );
   };
   let cache = () =>
@@ -898,6 +969,45 @@ let missing_chat = () => {
   );
 };
 
+/* An answer can come after an undo, or after the next edit. What it says is
+   then of another text than the slide has. */
+let an_old_answer_is_not_applied = () => {
+  Test_HazelDB.fake_storage();
+  let shows = color =>
+    cached_theme()
+    |> Option.exists(
+         ~f=
+           String.is_substring(
+             ~substring=Web.ColorConfiguration.C.to_css(color),
+           ),
+       );
+  let (now, old) = Web.ColorConfiguration.C.(Rgb(1, 2, 3), Rgb(4, 5, 6));
+  let _ =
+    handle_answer(
+      ~asked=2,
+      ~answers=2,
+      Test_ColorConfiguration.uniform_value(now),
+    );
+  check(bool, "its own colors", true, shows(now));
+  let _ =
+    handle_answer(
+      ~asked=2,
+      ~answers=1,
+      Test_ColorConfiguration.uniform_value(old),
+    );
+  check(
+    pair(bool, bool),
+    "and not the old ones after",
+    (true, false),
+    (shows(now), shows(old)),
+  );
+  let sent = answers =>
+    Language.Exp.fresh(EmptyHole)
+    |> handle_answer(~slide=Shortcuts, ~asked=2, ~answers)
+    |> List.length;
+  check(pair(int, int), "nor old shortcuts", (1, 0), (sent(2), sent(1)));
+};
+
 let tests = [
   (
     "ConfigurationMode.agent",
@@ -1005,6 +1115,11 @@ let tests = [
         "a slide that is no theme keeps the cached one",
         `Quick,
         a_non_theme_keeps_the_cached_theme,
+      ),
+      test_case(
+        "an old answer is not applied",
+        `Quick,
+        an_old_answer_is_not_applied,
       ),
     ],
   ),

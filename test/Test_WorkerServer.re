@@ -176,10 +176,12 @@ let test_supersede_keeps_other_keys = () =>
         },
         callbacks: callbacks("old"),
         ack_retries: 0,
+        owners: [("hidden", 1), ("impl", 1)],
       };
-      let (batch, merged) =
+      let (batch, merged, _) =
         Web.WorkerClient.supersede(
           Some(prev),
+          ~request_id=2,
           [("impl", value)],
           callbacks("new"),
         );
@@ -228,6 +230,7 @@ let latest_of = (id, keys, callbacks): Web.WorkerClient.latest => {
   },
   callbacks,
   ack_retries: 0,
+  owners: List.map(keys, ~f=key => (key, id)),
 };
 
 /* Fire every callback for [keys], in a fixed order. */
@@ -247,9 +250,10 @@ let test_supersede_routes_all_callbacks = () =>
       let log = ref([]);
       let prev =
         latest_of(1, ["hidden", "impl"], logging_callbacks(log, "old"));
-      let (_, merged) =
+      let (_, merged, _) =
         Web.WorkerClient.supersede(
           Some(prev),
+          ~request_id=2,
           [("impl", supersede_value())],
           logging_callbacks(log, "new"),
         );
@@ -282,12 +286,14 @@ let test_supersede_nothing_to_carry = () =>
       let batch = [("a", supersede_value()), ("b", supersede_value())];
       let keys = b => List.map(b, ~f=fst);
       /* no request in flight */
-      let (b0, c0) = Web.WorkerClient.supersede(None, batch, fresh);
+      let (b0, c0, _) =
+        Web.WorkerClient.supersede(None, ~request_id=2, batch, fresh);
       check(list(string), "no prev: batch", ["a", "b"], keys(b0));
       fire_all(c0, ["a"]);
       /* the new batch covers every old key: old callbacks are dropped */
       let prev = latest_of(1, ["a"], logging_callbacks(log, "old"));
-      let (b1, c1) = Web.WorkerClient.supersede(Some(prev), batch, fresh);
+      let (b1, c1, _) =
+        Web.WorkerClient.supersede(Some(prev), ~request_id=2, batch, fresh);
       check(list(string), "covered: batch", ["a", "b"], keys(b1));
       fire_all(c1, ["a"]);
       check(
@@ -307,9 +313,10 @@ let test_supersede_twice = () =>
     () => {
       let log = ref([]);
       let a = latest_of(1, ["x", "y", "z"], logging_callbacks(log, "A"));
-      let (batch_b, cb_b) =
+      let (batch_b, cb_b, owners_b) =
         Web.WorkerClient.supersede(
           Some(a),
+          ~request_id=2,
           [("y", supersede_value())],
           logging_callbacks(log, "B"),
         );
@@ -320,13 +327,21 @@ let test_supersede_twice = () =>
         },
         callbacks: cb_b,
         ack_retries: 0,
+        owners: owners_b,
       };
-      let (batch_c, cb_c) =
+      let (batch_c, cb_c, owners_c) =
         Web.WorkerClient.supersede(
           Some(b),
+          ~request_id=3,
           [("z", supersede_value())],
           logging_callbacks(log, "C"),
         );
+      check(
+        list(pair(string, int)),
+        "owners follow each key's original request",
+        [("z", 3), ("y", 2), ("x", 1)],
+        owners_c,
+      );
       check(
         list(string),
         "keys: C's first, then B's y, then A's x",
@@ -363,9 +378,10 @@ let retain_law = {
       List.filter_map(keys, ~f=((key, keep)) => keep ? Some(key) : None);
     let prev =
       latest_of(-1, List.map(keys, ~f=fst), logging_callbacks(log, "old"));
-    let (batch, callbacks) =
+    let (batch, callbacks, owners) =
       Client.supersede(
         Some(prev),
+        ~request_id=2,
         [("new", supersede_value())],
         logging_callbacks(log, "new"),
       );
@@ -376,6 +392,7 @@ let retain_law = {
         batch,
       },
       callbacks,
+      owners,
     };
     Client.cancel();
     Client.latest_request := Some(before);
@@ -386,6 +403,10 @@ let retain_law = {
         Client.retain(key => List.mem(expected, key, ~equal=String.equal));
         let after = Option.value_exn(Client.latest_request^);
         let actual = List.map(after.request.batch, ~f=fst);
+        let expected_owners =
+          List.map(expected, ~f=key =>
+            (key, String.equal(key, "new") ? 2 : (-1))
+          );
         fire_all(after.callbacks, actual);
         let events =
           List.concat_map(actual, ~f=key =>
@@ -395,6 +416,11 @@ let retain_law = {
           );
         after.request.request_id != before.request.request_id
         && List.equal(String.equal, actual, expected)
+        && List.equal(
+             Tuple2.equal(~eq1=String.equal, ~eq2=Int.equal),
+             after.owners,
+             expected_owners,
+           )
         && Poly.equal(
              List.sort(log^, ~compare=Poly.compare),
              List.sort(events, ~compare=Poly.compare),
@@ -410,6 +436,42 @@ let retain_law = {
     holds,
   );
 };
+
+let test_supersede_drops_unowned_keys = () =>
+  test_case(
+    "supersede carries only keys whose cells still own their request",
+    `Quick,
+    () => {
+      let log = ref([]);
+      let a =
+        latest_of(
+          1,
+          ["prelude", "lemmas", "theorem"],
+          logging_callbacks(log, "A"),
+        );
+      let (batch_b, _, owners_b) =
+        Web.WorkerClient.supersede(
+          ~keep=
+            (key, owner_id) => String.equal(key, "prelude") && owner_id == 1,
+          Some(a),
+          ~request_id=2,
+          [("lemmas", supersede_value())],
+          logging_callbacks(log, "B"),
+        );
+      check(
+        list(string),
+        "only owned keys ride along",
+        ["lemmas", "prelude"],
+        List.map(batch_b, ~f=fst),
+      );
+      check(
+        list(pair(string, int)),
+        "carried prelude keeps original owner",
+        [("lemmas", 2), ("prelude", 1)],
+        owners_b,
+      );
+    },
+  );
 
 let test_cancel_drops_in_flight = () =>
   test_case(
@@ -437,9 +499,10 @@ let test_cancel_drops_in_flight = () =>
         true,
         Option.is_none(Web.WorkerClient.latest_request^),
       );
-      let (batch, cb) =
+      let (batch, cb, _) =
         Web.WorkerClient.supersede(
           Web.WorkerClient.latest_request^,
+          ~request_id=2,
           [("new_cell", supersede_value())],
           logging_callbacks(log, "new"),
         );
@@ -674,6 +737,7 @@ let tests = [
       test_supersede_routes_all_callbacks(),
       test_supersede_nothing_to_carry(),
       test_supersede_twice(),
+      test_supersede_drops_unowned_keys(),
       test_cancel_drops_in_flight(),
     ]
     @ retain_law,

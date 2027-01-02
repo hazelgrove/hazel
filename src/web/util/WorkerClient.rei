@@ -9,6 +9,7 @@ type latest = {
   request: WorkerServer.Request.t,
   callbacks,
   ack_retries: int,
+  owners: list((WorkerServer.key, int)),
 };
 let worker_coverage: unit => list(string);
 let latest_request: ref(option(latest));
@@ -19,7 +20,23 @@ type deadline_check =
   | Expire
   | Postpone;
 let check_deadline: (~late_ms: float, ~postponed: int) => deadline_check;
+/* Drops the request in flight, and lets every cell that still waits for an
+   answer ask again when it is next calculated (EvalResult.must_ask_again).
+
+   To be called by whatever replaces cells of the page other than by editing
+   them, if
+   - a cell that waits can leave the page and come back as it was: undo and
+     redo (History), a crash (CrashHandling), another slide or mode. Its
+     request may have been overtaken meanwhile, and it would wait for ever; or
+   - a cell can go for good, or its key pass to another: [supersede] would
+     carry the key along, and the page wait for a program it no longer has.
+   A reset or an edit that keeps the keys needs none: the new cells ask under
+   the same keys. */
 let cancel: unit => unit;
+/* A number for a new request. */
+let new_request_id: unit => int;
+/* Whether the page has cancelled since this request. */
+let is_abandoned: int => bool;
 let get_worker:
   unit =>
   WorkerServer.Js.t(
@@ -29,11 +46,18 @@ let get_worker:
     ),
   );
 let supersede:
-  (option(latest), WorkerServer.Request.batch, callbacks) =>
-  (WorkerServer.Request.batch, callbacks);
+  (
+    ~keep: (WorkerServer.key, int) => bool=?,
+    option(latest),
+    ~request_id: int,
+    WorkerServer.Request.batch,
+    callbacks
+  ) =>
+  (WorkerServer.Request.batch, callbacks, list((WorkerServer.key, int)));
 let request:
   (
-    WorkerServer.Request.batch,
+    WorkerServer.Request.t,
+    ~keep: (WorkerServer.key, int) => bool,
     ~on_result: WorkerServer.Response.t => unit,
     ~on_timeout: WorkerServer.Request.batch => unit,
     ~on_ack: WorkerServer.Request.batch => unit,

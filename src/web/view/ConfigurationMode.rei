@@ -65,7 +65,7 @@ module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | CellAction(CellEditor.Update.t)
-    | SlideResult(Model.config_type, Util.Id.t, EvalResult.Update.t)
+    | SlideResult(Model.config_type, EvalResult.Update.t)
     | AgentAction(Model.config_type, Agent.Update.Action.t)
     | SwitchConfig(int)
     | ResetCurrent
@@ -73,7 +73,7 @@ module Update: {
   let update:
     (
       ~schedule_action: t => unit,
-      ~schedule_global: Globals.Update.t => unit,
+      ~apply_settings: Settings.Update.t => unit,
       ~settings: Settings.t,
       t,
       Model.t

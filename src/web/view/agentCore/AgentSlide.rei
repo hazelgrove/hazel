@@ -5,20 +5,7 @@ type t = {
 };
 let create: CellEditor.Model.t => t;
 let result:
-  (
-    ~settings: Settings.t,
-    ~background: bool,
-    ~calculate:
-      (
-        ~settings: Language.CoreSettings.t,
-        ~autoprobe_mode: Haz3lcore.AutoProbe.t,
-        ~is_edited: bool,
-        CellEditor.Model.t
-      ) =>
-      CellEditor.Model.t,
-    EvalResult.Update.t,
-    t
-  ) =>
+  (~settings: Settings.t, ~background: bool, EvalResult.Update.t, t) =>
   Updated.t(t);
 let update:
   (
@@ -40,6 +27,7 @@ let update:
 let restore:
   (
     ~settings: Settings.t,
+    ~background: bool,
     ~calculate:
       (
         ~settings: Language.CoreSettings.t,
