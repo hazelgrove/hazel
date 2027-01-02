@@ -573,6 +573,12 @@ let tests = (
         );
         let single = in_window(Single, () => drawer(info, model));
         check(int, "Single: one table", 1, count(single, "table"));
+        check(
+          int,
+          "Single: one anchor",
+          1,
+          count(single, ".indicated-sample"),
+        );
       },
     ),
     test_case(
@@ -596,28 +602,36 @@ let tests = (
         let small = drawn(3, 3);
         check(int, "3 x 3: all of them", 9, cells(small));
         check(list(string), "3 x 3: none left out", [], left_out(small));
-        let large = drawn(10, 100);
-        check(int, "10 x 100: the live one is whole", 100, live(large));
-        /* beside the header, and the line that says so */
+        /* One live table and a preview on each side when the focus moves. */
+        let tall = 2 * rows;
+        let large = drawn(3, tall);
+        check(int, "the live table is whole", tall, live(large));
+        /* Leave room for the header and the line counting the omitted rows. */
         let preview = rows - 2;
-        check(int, "10 x 100", 100 + 9 * preview, cells(large));
+        check(
+          int,
+          "live table and two previews",
+          tall + 2 * preview,
+          cells(large),
+        );
         check(
           list(string),
-          "10 x 100: what the previews say",
-          List.init(9, ~f=_ => Printf.sprintf("+%d rows", 100 - preview)),
+          "what the previews say",
+          List.init(2, ~f=_ => Printf.sprintf("+%d rows", tall - preview)),
           left_out(large),
         );
+        let taller = 2 * tall;
         check(
           int,
-          "10 x 300: the previews are no longer",
-          9 * preview,
-          cells(drawn(10, 300)) - 300,
+          "taller tables give no longer previews",
+          2 * preview,
+          cells(drawn(3, taller)) - taller,
         );
         check(
           int,
-          "focus on 8: is whole at once",
-          100,
-          live(drawn(~focus=8, 10, 100)),
+          "the newly focused table is whole at once",
+          tall,
+          live(drawn(~focus=1, 3, tall)),
         );
         check(
           list(string),
@@ -627,9 +641,9 @@ let tests = (
         );
         let single =
           in_window(Single, () =>
-            drawer(probe([table(100)]), model_of("table"))
+            drawer(probe([table(tall)]), model_of("table"))
           );
-        check(int, "One mode: all rows", 100, cells(single));
+        check(int, "One mode: all rows", tall, cells(single));
       },
     ),
     test_case(
