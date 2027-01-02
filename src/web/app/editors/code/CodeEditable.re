@@ -628,6 +628,8 @@ module View = {
     | Cut
     | Paste
     | Action(Update.t)
+    /* Copy or cut with nothing selected: the key ends here. */
+    | NothingSelected
     | Ignore;
 
   /* Whether nothing is beside a bare caret on this side in the whole editor. */
@@ -705,7 +707,10 @@ module View = {
    * navigation handoffs, clipboard shortcuts, then normal editor handling.
    * Extracted from the Vdom listener so arrow-key behavior is directly
    * testable. */
-  let dispatch_key = (model: Model.t, key: Key.t): key_dispatch =>
+  let dispatch_key = (model: Model.t, key: Key.t): key_dispatch => {
+    let sel = model.editor.state.zipper.selection;
+    let nothing_selected =
+      Haz3lcore.Selection.is_empty(sel) || Haz3lcore.Selection.is_buffer(sel);
     /* 1. Check bare-caret navigation handoffs FIRST.
      *    Keyboard.handle_key_event always returns Some for arrows and End,
      *    so handoffs must be checked before delegation. */
@@ -732,7 +737,7 @@ module View = {
           alt: Up,
           _,
         } =>
-        Copy
+        nothing_selected ? NothingSelected : Copy
       | {
           key: D("x" | "X"),
           sys: Mac,
@@ -751,7 +756,7 @@ module View = {
           alt: Up,
           _,
         } =>
-        Cut
+        nothing_selected ? NothingSelected : Cut
       | {
           key: D("v" | "V"),
           sys: Mac,
@@ -783,6 +788,7 @@ module View = {
         }
       }
     };
+  };
 
   let view =
       (
@@ -1241,6 +1247,8 @@ module View = {
         Key.listener(~f=key =>
           switch (dispatch_key(model, key)) {
           | Escape(dir) => Effect.Many([Effect.Prevent_default, escape(dir)])
+          | NothingSelected =>
+            Effect.Many([Effect.Prevent_default, Effect.Stop_propagation])
           | Copy =>
             Effect.Many([
               copy_selection(),
