@@ -18,8 +18,7 @@ type node('source);
 let from: ('source, node('source)) => node('source);
 /* Preserve a labeled row's prefix segment (plus its plain separator) so
    mismatch marks on a tuple label survive multiline layout. */
-let with_label_segment:
-  (Lazy.t(Segment.t), string, node('source)) => node('source);
+let with_label_segment: (Segment.t, string, node('source)) => node('source);
 let leaf:
   (
     ~reveal: bool=?,

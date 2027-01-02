@@ -140,8 +140,8 @@ let rec make = (~compare, ~reveal, ~settings, ~ctx, ty: Typ.t) => {
     switch (it) {
     | Unlabeled(_) => (single ? "_ = " : "", body)
     | Labeled(_, l, _) =>
-      let seg = lazy(ExpToSegment.any_to_segment(~settings, ~ctx, Label(l)));
-      let label = text(Lazy.force(seg)) ++ " = ";
+      let seg = ExpToSegment.any_to_segment(~settings, ~ctx, Label(l));
+      let label = text(seg) ++ " = ";
       (label, compare ? with_label_segment(seg, " = ", body) : body);
     };
   };

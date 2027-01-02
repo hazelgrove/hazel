@@ -40,14 +40,13 @@ let child_key = (key, i) =>
    for the tail nor asks a printer about its members. */
 type node('source) = {
   origin: option('source),
-  segment: option(Lazy.t(Segment.t)),
-  label_segment: option((Lazy.t(Segment.t), string)),
+  label_segment: option((Segment.t, string)),
   reveal: bool,
   inline: int => option(string),
   shape: shape('source),
 }
 and shape('source) =
-  | Leaf(int => Segment.t)
+  | Leaf(option(Lazy.t(Segment.t)), int => Segment.t)
   | Group(group('source))
 and group('source) = {
   /* An alias is a reference. Never infer a request to follow it from the
@@ -73,10 +72,9 @@ let with_label_segment = (seg, sep, n) => {
 let leaf = (~reveal=false, ~segment=?, ~inline, pretty) => {
   reveal,
   origin: None,
-  segment,
   label_segment: None,
   inline,
-  shape: Leaf(pretty),
+  shape: Leaf(segment, pretty),
 };
 let group_by =
     (
@@ -92,7 +90,6 @@ let group_by =
       items,
     ) => {
   origin: None,
-  segment: None,
   label_segment: None,
   reveal,
   inline,
@@ -241,10 +238,7 @@ let layout = (~width, ~rows, ~folds, root) => {
       && Option.is_none(choice)
       && Option.is_none(flat(n, room));
     let opened = Option.value(choice, ~default=auto || reveal);
-    let label_seg =
-      Option.map(n.label_segment, ~f=((seg, sep)) =>
-        (Lazy.force(seg), sep)
-      );
+    let label_seg = n.label_segment;
     let row = body => Row(label, label_seg, body, suffix);
     switch (n.shape) {
     | Group(g) when opened =>
@@ -296,10 +290,10 @@ let layout = (~width, ~rows, ~folds, root) => {
       | Some(s) => row(Text(s, n.origin))
       | None => row(Summary(key, g.brief))
       }
-    | Leaf(pretty) =>
+    | Leaf(segment, pretty) =>
       switch (flat(n, room)) {
       | Some(s) =>
-        switch (n.segment) {
+        switch (segment) {
         | Some(seg) => row(Segment(Lazy.force(seg)))
         | None => row(Text(s, n.origin))
         }
