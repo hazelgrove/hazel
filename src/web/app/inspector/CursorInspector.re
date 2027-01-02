@@ -269,6 +269,16 @@ let for_label_view = (label: option(LabeledTuple.label)): list(Node.t) =>
   | Some(l) => [span([text(" for label "), label_view(l)])]
   };
 
+/* The types of elements that have no common one, as those of the branches. */
+let inconsistent_elements_view = (~globals, ~ctx, cls, tys: list(Typ.t)) => [
+  text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
+  ...List.intersperse(
+       List.map(tys, ~f=view_type(~globals, ~ctx, ~together=tys)),
+       ~sep=text(","),
+     )
+     @ hidden_label_view(~globals, ~ctx, tys),
+];
+
 let core_mark_err_view =
     (
       ~globals,
@@ -360,30 +370,13 @@ let core_mark_err_view =
           ),
           ~f=text,
         )
-    | NoMeet(_, tys)
-        when
-          Typ.is_syn_switch(ana)
-          && Haz3lcore.ErrorPrint.is_stopped(ctx, Typ.of_source(tys)) => [
-        text(Haz3lcore.ErrorPrint.comparison_stopped),
-      ]
-    | NoMeet(PolyEq, tys)
-    | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
-      let tys = Typ.of_source(tys);
-      [
-        text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
-        ...List.intersperse(
-             List.map(~f=ty => view_type(~together=tys, ty), tys),
-             ~sep=text(","),
-           ),
-      ]
-      @ hidden_label_view(~globals, ~ctx, tys);
-    | NoMeet(wrap, _) =>
-      let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
-      switch (Typ.meet(ctx, ana, syn)) {
-      | Some(_) => [text("Type error")]
-      | None =>
-        switch (ana.term, syn.term) {
-        | (Label(_), _) => [
+    | NoMeet(wrap, tys) =>
+      switch (Haz3lcore.ErrorPrint.no_meet(ctx, ~ana, wrap, tys)) {
+      | Stopped => [text(Haz3lcore.ErrorPrint.comparison_stopped)]
+      | Elements(tys) => inconsistent_elements_view(~globals, ~ctx, cls, tys)
+      | Whole(syn) =>
+        switch (ana.term) {
+        | Label(_) => [
             text("Malformed label: "),
             view_any(Typ(Typ.as_shown(syn))),
           ]
@@ -397,7 +390,7 @@ let core_mark_err_view =
             ~syn,
           )
         }
-      };
+      }
     | ExpectedSignatureName => [
         text("Expected a variable name in a signature"),
       ]
@@ -951,9 +944,13 @@ let exp_mark_err_view =
     let cls_str = Cls.show(cls);
     let additional =
       switch (Mark.highest(inner_marks)) {
-      | Some(NoMeet(PolyEq, tys)) => Some(Typ.of_source(tys))
-      | Some(NoMeet(Id | List, tys)) =>
-        Typ.is_syn_switch(ana) ? Some(Typ.of_source(tys)) : None
+      | Some(NoMeet(wrap, tys)) =>
+        switch (Haz3lcore.ErrorPrint.no_meet(ctx, ~ana, wrap, tys)) {
+        | Elements(tys) =>
+          Some(inconsistent_elements_view(~globals, ~ctx, cls, tys))
+        | Stopped => Some([text(Haz3lcore.ErrorPrint.comparison_stopped)])
+        | Whole(_) => None
+        }
       | Some(
           BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
           InvalidUseMode(_) |
@@ -1014,17 +1011,9 @@ let exp_mark_err_view =
       };
     switch (additional) {
     | None => div_err(inexhaustive_view(~globals, cls_str, example))
-    | Some(tys) =>
+    | Some(view) =>
       div_err([
-        div_err([
-          text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
-          ...List.intersperse(
-               List.map(~f=ty => view_type(~together=tys, ty), tys),
-               ~sep=text(","),
-             )
-             @ hidden_label_view(~globals, ~ctx, tys),
-        ])
-        |> code_box_container,
+        div_err(view) |> code_box_container,
         text(". "),
         ...inexhaustive_view(~globals, cls_str, example),
       ])
@@ -1850,7 +1839,8 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
     | TypeParams(_)
     | Asc(_) => div_ok([text(Cls.show(cls))])
     }
-  | Some(BadToken(_) | IsMulti) => div_err([text("Invalid module name")])
+  | Some(BadToken(_) | IsMulti | ExpectedSignatureName) =>
+    div_err([text("Invalid module name")])
   /* Not marks statics puts on a module's name. */
   | Some(
       InvalidLabel(_) | LabelNotFound(_) | BadLabel(_) | BuiltinError(_) |
@@ -1865,7 +1855,6 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
       SigDuplicateMember(_) |
-      ExpectedSignatureName |
       ExpectedTheoremName |
       BadOperator(_) |
       BadLivelitModel(_) |
