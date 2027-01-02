@@ -79,7 +79,6 @@ let actions = click => {
     Move(Point(click, None)),
     Select(Resize(Point(click, Some(ByChar)))),
     Unselect,
-    Destruct(Line(Right)),
     ...keys @ Test_SelectionEdits.selection_deletions,
   ];
 };

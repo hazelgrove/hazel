@@ -84,11 +84,15 @@ let check = ((z: Zipper.t, left, right), d: Direction.t) => {
     fail("got " ++ actual);
   };
   /* Re-lexing can combine neighbors into one token (e.g. = and -)
-     or split an operator. Compare the unchanged tokens from each end. */
+     or split an operator, and breaking a multi-shard form releases its
+     other shards with fresh ids (Segment.set_free). Compare unchanged
+     tokens of other pieces from each end. */
+  let edited_id =
+    Zipper.generalized_neighbor(Right, z) |> Option.map(~f=Piece.id);
   let rec unchanged = (xs, ys) =>
     switch (xs, ys) {
     | ([(i, t), ...xs], [(j, u), ...ys]) when t == u =>
-      if (i != j) {
+      if (i != j && !Option.equal(Id.equal, Some(i), edited_id)) {
         fail("lost the id of " ++ Option.value(t, ~default="a projector"));
       };
       unchanged(xs, ys);

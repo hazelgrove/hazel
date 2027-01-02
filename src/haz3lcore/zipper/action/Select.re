@@ -917,28 +917,16 @@ let to_point =
   );
 };
 
-/* Keep an inner anchor when extending out to a line or document
-   boundary. A character step records it and handles crossing back over
-   it. When growing we can go straight to the far side of that token. */
-let to_token_edge = (d, z: t) =>
-  if (z.caret == Outer && !Zipper.has_char_selection(z)) {
-    local(d, z);
-  } else {
-    let+ next = local_by_char(d, z);
-    Selection.is_empty(z.selection) || d == z.selection.focus
-      ? Caret.set(Outer, next) : next;
-  };
+let to_start: t => t = Zipper.do_to_extreme(local(Left));
 
-let to_start: t => t = Zipper.do_to_extreme(to_token_edge(Left));
-let to_end: t => t = Zipper.do_to_extreme(to_token_edge(Right));
+let to_end: t => t = Zipper.do_to_extreme(local(Right));
 
 let all = (z: t): t => z |> Move.unselect_at_focus |> Move.to_start |> to_end;
 
 let to_linebreak = (d: Direction.t, z: t): option(t) =>
   Zipper.do_until_text_linebreak(
     (d, z) =>
-      Zipper.multiline_step(d, z)
-        ? local_by_char(d, z) : to_token_edge(d, z),
+      Zipper.multiline_step(d, z) ? local_by_char(d, z) : local(d, z),
     d,
     z,
   );
