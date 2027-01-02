@@ -4,7 +4,7 @@
 (env
  (dev
   ; Disable some unused warnings.
-  ; -w -53: under bisect_ppx (make ci-quick/coverage, which use this profile)
+  ; -w -53: under bisect_ppx (make ci-coverage/coverage, which use this profile)
   ; ppx_sexp_conv v0.18's `[@inlined never]` applications end up wrapped in
   ; bisect's visit calls, where OCaml 5.4 reports the attribute as misplaced.
   ; The release profile still makes warning 53 an error.

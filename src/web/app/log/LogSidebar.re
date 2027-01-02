@@ -105,15 +105,9 @@ let controls_section = (~globals: Globals.t, ~model: Model.t) => {
             ~tooltip="Export current submission",
             ~onclick=
               _ => {
-                globals.get_log_and(log => {
-                  let data =
-                    globals.export_all(
-                      ~settings=globals.settings.core,
-                      ~instructor_mode=globals.settings.instructor_mode,
-                      ~log,
-                    );
-                  JsUtil.download_json(ExerciseSettings.filename, data);
-                });
+                globals.export_submission(
+                  ~filename=ExerciseSettings.filename,
+                );
                 Ui_effect.Ignore;
               },
             [text("Export Submission")],

@@ -13,3 +13,7 @@ type a =
 include
   RichProbe.RichProbe with
     type model = m and type action = a and type value = CardTypes.collection;
+
+/* The syntax that picking `card` in the renderer sends as SetSyntax
+   (exposed for tests). */
+let put: (ProjectorBase.info, CardTypes.card) => option(Base.segment);

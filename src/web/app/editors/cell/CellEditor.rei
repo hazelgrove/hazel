@@ -28,7 +28,7 @@ module Update: {
       ~autoprobe_mode: Haz3lcore.AutoProbe.t=?,
       ~is_edited: bool,
       ~statics_mode: StaticsMode.t=?,
-      ~queue_worker: option(WorkerServer.Request.value => unit),
+      ~queue_worker: option(WorkerServer.Request.value => int),
       ~stitch: Language.Exp.t => Language.Exp.t,
       ~ana: Language.Typ.t=?,
       Model.t
@@ -67,8 +67,9 @@ module View: {
         ]
           =?,
       ~locked: bool=?,
-      ~lines: bool=?,
+      ~lines: bool,
       ~cull: bool=?,
+      ~scroll_code: bool=?,
       Model.t
     ) =>
     Virtual_dom.Vdom.Node.t;

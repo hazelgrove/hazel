@@ -1,4 +1,5 @@
 module Model = CodeWithStatics.Model;
+
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
@@ -40,6 +41,12 @@ module Selection: {
     (~selection: unit, Model.t, Util.Key.t) => option(Update.t);
   let jump_to_tile: (Util.Id.t, Model.t) => option(Update.t);
 };
+/* Always exactly one node, so the siblings after it keep their positions. */
+let incr_eval_overlay:
+  option(Virtual_dom.Vdom.Node.t) => list(Virtual_dom.Vdom.Node.t);
+let incr_eval_overlay_for:
+  (~incr_eval: option('a), ~show: bool, 'a => Virtual_dom.Vdom.Node.t) =>
+  list(Virtual_dom.Vdom.Node.t);
 module View: {
   type event =
     | MakeActive;
@@ -132,19 +139,33 @@ module View: {
       Haz3lcore.Zipper.t
     ) =>
     list(Util.WebUtil.Node.t);
+  type key_dispatch =
+    | Escape(Util.Direction.t)
+    | Copy
+    | Cut
+    | Paste
+    | Action(Update.t)
+    | /** Copy or cut with nothing selected: the key ends here. */
+      NothingSelected
+    | Ignore;
+  let dispatch_key: (Model.t, Util.Key.t) => key_dispatch;
   let view:
     (
       ~globals: Globals.t,
       ~signal: event => Ui_effect.t(unit),
       ~edit_mode: EditMode.t(Update.t, unit),
       ~overlays: list(Virtual_dom.Vdom.Node.t)=?,
-      ~lines: bool=?,
+      ~lines: bool,
+      ~gutter: bool=?,
       ~cull: bool=?,
+      ~read_only: bool=?,
       ~dynamics: Language.Dynamics.Map.t,
-      ~predicted_reuse: Language.EvaluatorState.incr_eval=?,
-      ~pending_eval_ids: list(Util.Id.t)=?,
+      ~incr_eval: Language.EvaluatorState.incr_eval=?,
+      ~pending_eval_ids: Language.EvalWorklist.t=?,
       ~show_active_eval: bool=?,
       ~expand_selection: bool=?,
+      /* The code is a result, not a program: see CutTypes. */
+      ~shown: bool,
       Model.t
     ) =>
     Virtual_dom.Vdom.Node.t;

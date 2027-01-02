@@ -51,14 +51,17 @@ module M: Projector = {
   let view = ({ info, parent, _ }: View.args(model, action)) =>
     View.mk(
       Node.input(
-        ~attrs=
-          [
-            Attr.create("type", "checkbox"),
-            Attr.on_input_js_of_ocaml((_, _) =>
-              parent(SetSyntax(toggle(info)))
-            ),
-          ]
-          @ (info |> get ? [Attr.checked] : []),
+        ~attrs=[
+          Attr.create("type", "checkbox"),
+          WebUtil.bool_property("checked", get(info)),
+          /* The box never toggles itself: it shows what the program says, also
+           * in a cell that drops the edit, which the projector is not told.
+           * The browser sends `click` for the mouse and for Space. */
+          Attr.on_click(evt => {
+            evt##preventDefault;
+            parent(SetSyntax(toggle(info)));
+          }),
+        ],
         (),
       ),
     );

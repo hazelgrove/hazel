@@ -32,7 +32,7 @@ module Model = {
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
-    spec: CodeExercise.spec, // The spec that the model will be reset to on ResetExercise
+    spec: CodeExercise.spec, // The spec that individual editors are reset to on ResetEditor
     /* We keep a separate editors field below (even though each cell technically also has its own editor)
        for two reasons:
           1. There are two synced cells that have the same internal `editor` model
@@ -67,12 +67,11 @@ module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = CodeExercise.persistent_state;
 
-  let persist = (exercise: t, ~instructor_mode: bool) =>
-    CodeExercise.persist({ eds: exercise.editors }, ~instructor_mode);
+  let persist = (exercise: t) =>
+    CodeExercise.persist({ eds: exercise.editors }, ~spec=exercise.spec);
 
-  let unpersist = (~instructor_mode, spec, persistent) => {
-    let editors =
-      CodeExercise.unpersist(~spec, ~instructor_mode, persistent).eds;
+  let unpersist = (spec, persistent) => {
+    let editors = CodeExercise.unpersist(~spec, persistent).eds;
     let term_item_to_cell =
         (item: CodeExercise.TermItem.t): CellEditor.Model.t => {
       CellEditor.Model.mk(item.editor);
@@ -161,7 +160,6 @@ module Update = {
     | Editor(CodeExercise.pos, CellEditor.Update.t)
     | RefreshStatics
     | ResetEditor(CodeExercise.pos)
-    | ResetExercise
     | Instructor(instructor);
 
   let instructor_update =
@@ -248,6 +246,7 @@ module Update = {
         },
       })
     | DeleteBuggyImplementation(i) =>
+      WorkerClient.cancel();
       Updated.return({
         ...model,
         editors:
@@ -257,7 +256,7 @@ module Update = {
           hidden_bugs:
             List.filteri(~f=(j, _) => j != i, model.cells.hidden_bugs),
         },
-      })
+      });
     | UpdatePrompt(prompt) =>
       Updated.return({
         ...model,
@@ -415,18 +414,6 @@ module Update = {
           ),
       }
       |> Updated.return;
-    | ResetExercise =>
-      let new_editors =
-        CodeExercise.map(
-          model.spec,
-          Editor.Model.mk(~root=Exp),
-          Editor.Model.mk(~root=Exp),
-        );
-      {
-        ...model,
-        editors: new_editors,
-      }
-      |> Updated.return;
     | Instructor(action) => instructor_update(~settings, action, model)
     };
   };
@@ -446,11 +433,7 @@ module Update = {
       );
 
     let stitched_elabs = CodeExercise.stitch_term(model.editors);
-    let worker_request = ref([]);
-    let queue_worker = (pos, req_value: WorkerServer.Request.value) => {
-      worker_request :=
-        worker_request^ @ [(pos |> CodeExercise.key_for_statics, req_value)];
-    };
+    let requests = EvalRequest.mk();
     let cells =
       CodeExercise.map2_stitched(
         (
@@ -472,7 +455,13 @@ module Update = {
                ~autoprobe_mode,
                ~is_edited,
                ~statics_mode,
-               ~queue_worker=Some(queue_worker(pos)),
+               ~queue_worker=
+                 Some(
+                   EvalRequest.queue(
+                     requests,
+                     CodeExercise.key_for_statics(pos),
+                   ),
+                 ),
                ~stitch=_ =>
                term
              ),
@@ -480,26 +469,13 @@ module Update = {
         model.cells,
       );
 
-    EvalRequest.request(
-      worker_request^,
+    EvalRequest.send(
+      requests,
       ~pos_of_key=CodeExercise.pos_of_key,
+      ~asked=pos => CodeExercise.get_stitched(pos, cells).result.asked,
       ~dispatch=
         (pos, action) =>
           schedule_action(Editor(pos, ResultAction(action))),
-      ~on_timeout=
-        _ =>
-          ignore(
-            CodeExercise.map_stitched(
-              (pos, _) =>
-                schedule_action(
-                  Editor(
-                    pos,
-                    ResultAction(UpdateResult(ResultFail(Timeout))),
-                  ),
-                ),
-              model.cells,
-            ),
-          ),
     );
 
     /* The following section pulls statics back from cells into the editors
@@ -731,6 +707,7 @@ module View = {
               },
             ~inject=a => inject(Editor(this_pos, a)),
             ~result_kind=result_kind(),
+            ~lines=true,
             ~caption=
               switch (this_pos) {
               | HiddenBugs(n) =>
@@ -742,7 +719,6 @@ module View = {
                 )
               | _ => CellCommon.caption(caption, ~rest=?subcaption)
               },
-            ~lines=true,
             cell,
           ),
         ]
@@ -814,16 +790,13 @@ module View = {
             Some(correct_impl_trailing_hole_ctx),
             Some(prelude_trailing_hole_ctx),
           ) =>
+          /* The implementation comes after the prelude. */
           let specific_ctx =
-            Language.Ctx.subtract_prefix(
+            Language.Ctx.added_bindings(
               correct_impl_trailing_hole_ctx,
               prelude_trailing_hole_ctx,
             );
-          switch (specific_ctx) {
-          | None => Node.div([text("No context available")]) // TODO show exercise configuration error
-          | Some(specific_ctx) =>
-            ContextInspector.ctx_view(~globals, specific_ctx)
-          };
+          ContextInspector.ctx_view(~globals, specific_ctx);
         };
       };
       CellCommon.simple_cell_view([

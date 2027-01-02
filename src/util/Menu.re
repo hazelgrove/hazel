@@ -512,33 +512,46 @@ let space_from =
   };
 };
 
-let direction_of =
+/* For a menu measured after render: flip only toward
+ * the side with more room, so a menu too big for either side keeps opening
+ * down and right. */
+let fit_direction =
     (~menu_height: float, ~menu_width: float, space: available_space)
     : open_direction => {
-  vertical: Float.(space.below >= menu_height) ? `Down : `Up,
-  horizontal: Float.(space.right >= menu_width) ? `Right : `Left,
+  vertical:
+    Float.(space.below >= menu_height || space.below >= space.above)
+      ? `Down : `Up,
+  horizontal:
+    Float.(space.right >= menu_width || space.right >= space.left)
+      ? `Right : `Left,
 };
 
-let direction_from_elem =
-    (~menu_height: float, ~menu_width: float, elem: Js.t(Dom_html.element))
-    : open_direction => {
-  let rect = elem##getBoundingClientRect;
-  let space =
-    space_from(
-      ~anchor_top=Js.to_float(rect##.top),
-      ~anchor_bot=Js.to_float(rect##.bottom),
-      ~anchor_left=Js.to_float(rect##.left),
-      ~anchor_right=Js.to_float(rect##.right),
-    );
-  direction_of(~menu_height, ~menu_width, space);
-};
+/* For menus whose direction is set on the DOM after render, once measured. */
+let open_classes = [
+  "open-down-right",
+  "open-down-left",
+  "open-up-right",
+  "open-up-left",
+];
 
-let direction_from_id =
-    (~menu_height: float, ~menu_width: float, id: string): open_direction =>
-  switch (JsUtil.get_elem_by_id_opt(id)) {
-  | Some(elem) => direction_from_elem(~menu_height, ~menu_width, elem)
-  | None => {
-      vertical: `Down,
-      horizontal: `Right,
-    }
+let open_class = (dir: open_direction): string =>
+  switch (dir) {
+  | { vertical: `Down, horizontal: `Right } => "open-down-right"
+  | { vertical: `Down, horizontal: `Left } => "open-down-left"
+  | { vertical: `Up, horizontal: `Right } => "open-up-right"
+  | { vertical: `Up, horizontal: `Left } => "open-up-left"
   };
+
+/* Give `elem` the class for `dir`, dropping the others (None: drop all). */
+let set_open_class =
+    (elem: Js.t(Dom_html.element), dir: option(open_direction)): unit => {
+  let keep = Option.map(~f=open_class, dir);
+  List.iter(
+    ~f=
+      c =>
+        Option.equal(String.equal, keep, Some(c))
+          ? elem##.classList##add(Js.string(c))
+          : elem##.classList##remove(Js.string(c)),
+    open_classes,
+  );
+};

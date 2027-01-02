@@ -3,6 +3,7 @@ type current_exception =
   | Calculate(string)
   | View(string);
 let current_exception: ref(option(current_exception));
+let last_known_good: ref(option(Logged.Model.t));
 module Model: {
   [@deriving (sexp, yojson)]
   type state = Logged.Model.t;
@@ -42,6 +43,8 @@ module View: {
       ~inject_rethrow: Ui_effect.t(unit)
     ) =>
     Util.WebUtil.Node.t;
+  /* Page.View.follow_rows, for after each display */
+  let follow_rows: Model.t => option(Update.t);
   let view:
     (
       ~get_log_and: (string => unit) => unit,

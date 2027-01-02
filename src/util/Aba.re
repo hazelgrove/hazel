@@ -32,14 +32,16 @@ let get_bs: t(_, 'b) => list('b) = snd;
 
 let hd = ((as_, _): t('a, 'b)): 'a => List.hd_exn(as_);
 
-let rec aba_triples = (aba: t('a, 'b)): list(('a, 'b, 'a)) =>
-  switch (aba) {
-  | ([a1, a2, ...as_], [b, ...bs]) => [
-      (a1, b, a2),
-      ...aba_triples(([a2, ...as_], bs)),
-    ]
-  | _ => []
-  };
+/* Stack-safe (see split): a long juxtaposition or list is one long aba. */
+let aba_triples = (aba: t('a, 'b)): list(('a, 'b, 'a)) => {
+  let rec go = (acc, aba) =>
+    switch (aba) {
+    | ([a1, a2, ...as_], [b, ...bs]) =>
+      go([(a1, b, a2), ...acc], ([a2, ...as_], bs))
+    | _ => List.rev(acc)
+    };
+  go([], aba);
+};
 let map_a = (f_a: 'a => 'c, (as_, bs): t('a, 'b)): t('c, 'b) => (
   List.map(~f=f_a, as_),
   bs,

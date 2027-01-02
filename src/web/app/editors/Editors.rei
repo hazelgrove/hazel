@@ -11,7 +11,7 @@ module Model: {
     | Tutorial(TutorialsMode.Model.t);
   let mode_of: t => mode;
   let mode_string: t => string;
-  let supports_viewport_culling: t => bool;
+  let tracks_visible_rows: (~settings: Settings.t, t) => bool;
   let editor_key: t => string;
   let extra_main_classes: t => list(string);
 };
@@ -34,7 +34,10 @@ module Store: {
   let load_config: (~settings: 'a) => ConfigurationMode.Model.t;
   let load:
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
-  let save: (~instructor_mode: bool, Model.t) => unit;
+  let save: (~autosave: bool=?, Model.t) => unit;
+  let link_followed: Model.t => unit;
+  /* Saves what left the screen when `from` became the given model. */
+  let save_left: (~from: Model.t, Model.t) => unit;
   let reset:
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
 };
@@ -51,7 +54,7 @@ module Update: {
     (
       ~globals: Globals.t,
       ~schedule_action: t => unit,
-      ~schedule_global: Globals.Update.t => unit,
+      ~apply_settings: Settings.Update.t => unit,
       t,
       Model.t
     ) =>
@@ -74,6 +77,8 @@ module Selection: {
     | Tutorial(TutorialMode.Selection.t)
     | Configuration(ConfigurationMode.Selection.t)
     | Assistant;
+  /** `selection`, moved to an existing cell if an edit removed its own. */
+  let clamp: (~selection: t, Model.t) => t;
   let get_cursor_info:
     (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
     Cursor.cursor(Update.t);

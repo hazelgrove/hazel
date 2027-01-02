@@ -11,7 +11,54 @@ open Poly;
 
 include Grading;
 
+let int_input = (~id, ~value, ~on_focus) =>
+  input(
+    ~attrs=[
+      Attr.type_("number"),
+      Attr.class_("point-num-input"),
+      Attr.id(id),
+      Attr.value(string_of_int(value)),
+      Attr.create("min", "0"),
+      /* Past this the number is not an [int] in the browser. */
+      Attr.create("max", string_of_int(Int.max_value)),
+      Attr.create("step", "1"),
+      Attr.create("required", ""),
+      Attr.on_focus_js_of_ocaml(_ => on_focus),
+    ],
+    (),
+  );
+
+/* The number in a box made by [int_input], if the browser accepts it; if not,
+   the browser says why at the box. The number is read as the browser reads it,
+   so "1.0" is 1 and "1e2" is 100. It accepts a number a hair off a whole one,
+   such as "2.99999999", hence the rounding. */
+let int_of_box =
+    (el: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.inputElement)): option(int) => {
+  let valid =
+    Js_of_ocaml.Js.to_bool(
+      Js_of_ocaml.Js.Unsafe.meth_call(el, "reportValidity", [||]),
+    );
+  valid
+    ? Some(
+        Js_of_ocaml.Js.Unsafe.get(el, "valueAsNumber")
+        |> Js_of_ocaml.Js.float_of_number
+        |> Float.iround_nearest_exn,
+      )
+    : None;
+};
+
+let read_int_input = (id: string): option(int) =>
+  int_of_box(
+    Js_of_ocaml.Js.Opt.get(
+      Js_of_ocaml.Dom_html.CoerceTo.input(JsUtil.get_elem_by_id(id)), () =>
+      assert(false)
+    ),
+  );
+
 module TestValidationReport = {
+  /* Its own, as other panels' point editors can be open at the same time. */
+  let points_input_id = "test-val-point-max-input";
+
   type t = {
     test_results: option(TestResults.t),
     required: int,
@@ -117,18 +164,10 @@ module TestValidationReport = {
                         ~attrs=[Attr.class_("input-field")],
                         [
                           label([text("Points:")]),
-                          input(
-                            ~attrs=[
-                              Attr.type_("number"),
-                              Attr.class_("point-num-input"),
-                              Attr.id("point-max-input"),
-                              Attr.create("min", "0"),
-                              Attr.value(string_of_int(max_points)),
-                              Attr.on_focus_js_of_ocaml(_ =>
-                                signal_textbox_active
-                              ),
-                            ],
-                            (),
+                          int_input(
+                            ~id=points_input_id,
+                            ~value=max_points,
+                            ~on_focus=signal_textbox_active,
                           ),
                         ],
                       ),
@@ -136,51 +175,29 @@ module TestValidationReport = {
                         ~attrs=[Attr.class_("input-field")],
                         [
                           label([text("Tests required:")]),
-                          input(
-                            ~attrs=[
-                              Attr.type_("number"),
-                              Attr.class_("point-num-input"),
-                              Attr.id("test-required-input"),
-                              Attr.create("min", "0"),
-                              Attr.value(string_of_int(max_tests)),
-                              Attr.on_focus_js_of_ocaml(_ =>
-                                signal_textbox_active
-                              ),
-                            ],
-                            (),
+                          int_input(
+                            ~id="test-required-input",
+                            ~value=max_tests,
+                            ~on_focus=signal_textbox_active,
                           ),
                         ],
                       ),
                       div(
                         ~attrs=[Attr.class_("edit-icon")],
                         [
-                          Widgets.button(
-                            Icons.confirm,
-                            _ => {
-                              let new_dist =
-                                Obj.magic(
-                                  Js_of_ocaml.Js.some(
-                                    JsUtil.get_elem_by_id("point-max-input"),
-                                  ),
-                                )##.value;
-                              let new_test_num =
-                                Obj.magic(
-                                  Js_of_ocaml.Js.some(
-                                    JsUtil.get_elem_by_id(
-                                      "test-required-input",
-                                    ),
-                                  ),
-                                )##.value;
-
-                              let update_events = [
-                                signal_editing_test_val_rep,
-                                signal_update_test_val(
-                                  int_of_string(new_test_num),
-                                  int_of_string(new_dist),
-                                ),
-                              ];
-                              Virtual_dom.Vdom.Effect.Many(update_events);
-                            },
+                          Widgets.button(Icons.confirm, _ =>
+                            switch (read_int_input(points_input_id)) {
+                            | None => Virtual_dom.Vdom.Effect.Ignore
+                            | Some(dist) =>
+                              switch (read_int_input("test-required-input")) {
+                              | None => Virtual_dom.Vdom.Effect.Ignore
+                              | Some(test_num) =>
+                                Virtual_dom.Vdom.Effect.Many([
+                                  signal_editing_test_val_rep,
+                                  signal_update_test_val(test_num, dist),
+                                ])
+                              }
+                            }
                           ),
                         ],
                       ),
@@ -233,6 +250,9 @@ module TestValidationReport = {
 };
 
 module MutationTestingReport = {
+  /* Its own, as other panels' point editors can be open at the same time. */
+  let points_input_id = "mut-test-point-max-input";
+
   type t = {results: list((TestStatus.t, hint))};
 
   let hidden_bug_status =
@@ -348,32 +368,19 @@ module MutationTestingReport = {
                 ~attrs=[Attr.class_("input-field")],
                 [
                   label([text("Points:")]),
-                  input(
-                    ~attrs=[
-                      Attr.type_("number"),
-                      Attr.class_("point-num-input"),
-                      Attr.id("point-max-input"),
-                      Attr.value(string_of_int(max_points)),
-                      Attr.create("min", "0"),
-                      Attr.on_focus_js_of_ocaml(_ => select_textbox),
-                    ],
-                    (),
+                  int_input(
+                    ~id=points_input_id,
+                    ~value=max_points,
+                    ~on_focus=select_textbox,
                   ),
                 ],
               ),
               div(
                 ~attrs=[Attr.class_("edit-icon")],
                 [
-                  Widgets.button(
-                    Icons.confirm,
-                    _ => {
-                      let new_dist =
-                        Obj.magic(
-                          Js_of_ocaml.Js.some(
-                            JsUtil.get_elem_by_id("point-max-input"),
-                          ),
-                        )##.value;
-
+                  Widgets.button(Icons.confirm, _ =>
+                    switch (read_int_input(points_input_id)) {
+                    | Some(dist) =>
                       let new_hints =
                         List.init(total, ~f=i =>
                           Obj.magic(
@@ -384,16 +391,12 @@ module MutationTestingReport = {
                             ),
                           )##.value
                         );
-
-                      let update_events = [
+                      Virtual_dom.Vdom.Effect.Many([
                         inject_editing_mut_test_rep,
-                        inject_update_mut_test_rep(
-                          int_of_string(new_dist),
-                          new_hints,
-                        ),
-                      ];
-                      Virtual_dom.Vdom.Effect.Many(update_events);
-                    },
+                        inject_update_mut_test_rep(dist, new_hints),
+                      ]);
+                    | None => Virtual_dom.Vdom.Effect.Ignore
+                    }
                   ),
                 ],
               ),
@@ -832,6 +835,9 @@ module SyntaxReport = {
 };
 
 module ImplGradingReport = {
+  /* Its own, as other panels' point editors can be open at the same time. */
+  let points_input_id = "impl-grd-point-max-input";
+
   type t = {
     hints: list(hint),
     test_results: option(TestResults.t),
@@ -1087,36 +1093,19 @@ module ImplGradingReport = {
                               ~attrs=[Attr.class_("input-field")],
                               [
                                 label([text("Points:")]),
-                                input(
-                                  ~attrs=[
-                                    Attr.type_("number"),
-                                    Attr.class_("point-num-input"),
-                                    Attr.id("point-max-input"),
-                                    Attr.value(string_of_int(max_points)),
-                                    Attr.create("min", "0"),
-                                    Attr.on_focus_js_of_ocaml(_ =>
-                                      select_textbox
-                                    ),
-                                  ],
-                                  (),
+                                int_input(
+                                  ~id=points_input_id,
+                                  ~value=max_points,
+                                  ~on_focus=select_textbox,
                                 ),
                               ],
                             ),
                             div(
                               ~attrs=[Attr.class_("edit-icon")],
                               [
-                                Widgets.button(
-                                  Icons.confirm,
-                                  _ => {
-                                    let new_dist =
-                                      Obj.magic(
-                                        Js_of_ocaml.Js.some(
-                                          JsUtil.get_elem_by_id(
-                                            "point-max-input",
-                                          ),
-                                        ),
-                                      )##.value;
-
+                                Widgets.button(Icons.confirm, _ =>
+                                  switch (read_int_input(points_input_id)) {
+                                  | Some(dist) =>
                                     let new_hints =
                                       List.init(
                                         List.length(report.hinted_results),
@@ -1130,18 +1119,15 @@ module ImplGradingReport = {
                                           ),
                                         )##.value
                                       );
-
-                                    let update_events = [
+                                    Virtual_dom.Vdom.Effect.Many([
                                       inject_set_editing_impl_grd_rep,
                                       inject_update_impl_grd_rep(
-                                        int_of_string(new_dist),
+                                        dist,
                                         new_hints,
                                       ),
-                                    ];
-                                    Virtual_dom.Vdom.Effect.Many(
-                                      update_events,
-                                    );
-                                  },
+                                    ]);
+                                  | None => Virtual_dom.Vdom.Effect.Ignore
+                                  }
                                 ),
                               ],
                             ),

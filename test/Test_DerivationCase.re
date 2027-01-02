@@ -252,11 +252,18 @@ let prettyprint_settings: ExpToSegment.Settings.t = {
   show_unknown_as_hole: true,
   use_literal_lexemes: true,
   hole_tiles: false,
+  show_implicit_quantifiers: true,
+  cut_types: false,
   project_tables: false,
 };
 
 let prettyprint_exp = (exp: Language.Exp.t): unit => {
-  let seg = ExpToSegment.exp_to_segment(~settings=prettyprint_settings, exp);
+  let seg =
+    ExpToSegment.exp_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
+      ~settings=prettyprint_settings,
+      exp,
+    );
   let _ = PrettySegment.prettify(seg);
   ();
 };

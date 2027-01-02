@@ -44,40 +44,30 @@ let jump_to = (~globals: Globals.t, id: Id.t, _) =>
 
 let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
   switch (ci) {
-  | InfoExp({ cls, message, _ } as ie) =>
-    CursorInspector.exp_view(
-      ~globals,
-      ~show_type_colon=false,
-      cls,
-      message,
-      ie,
+  /* Warnings share one rendering across all sorts. Errors take precedence. */
+  | _ when Language.Info.is_warning(ci) && !Language.Info.is_error(ci) =>
+    CursorInspector.warning_view(
+      ~in_sidebar=true,
+      Language.Info.warnings_of(ci),
     )
-  | InfoPat({ cls, message, _ } as ip) =>
-    CursorInspector.pat_view(
-      ~globals,
-      ~show_type_colon=false,
-      cls,
-      message,
-      ip,
-    )
-  | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
-    CursorInspector.typ_view(~globals, ~ctx, cls, ~marks, ~message, ~warnings)
-  | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
-    CursorInspector.tpat_view(
-      ~globals,
-      ~ctx,
-      cls,
-      ~marks,
-      ~message,
-      ~warnings,
-    )
+  | InfoExp(ie) =>
+    CursorInspector.exp_view(~globals, ~show_type_colon=false, ie)
+  | InfoPat(ip) =>
+    CursorInspector.pat_view(~globals, ~show_type_colon=false, ip)
+  | InfoTyp(info) => CursorInspector.typ_view(~globals, info)
+  | InfoTPat({ cls, marks, message, ctx, _ }) =>
+    CursorInspector.tpat_view(~globals, ~ctx, cls, ~marks, ~message)
   /* InfoDrv has no marks and routes errors through its own renderer, so
      defer entirely to the cursor inspector's drv_view rather than building
      a generic problem-row from cls/marks/message like the cases above. */
   | InfoDrv(ci) => DrvCursorInspector.drv_view(~globals, ci)
-  | InfoMod({ cls, _ })
-  | InfoSig({ cls, _ })
-  | InfoMPat({ cls, _ }) =>
+  | InfoLabel(info) => CursorInspector.label_info_view(~globals, info)
+  | InfoMPat({ cls, user_term, marks, _ }) =>
+    CursorInspector.mpat_view(cls, user_term, marks)
+  | InfoMod({ cls, user_term, marks, ty, ctx, _ }) =>
+    CursorInspector.mod_view(~globals, ~ctx, cls, ~user_term, ~marks, ~ty)
+  | InfoSig(info) => CursorInspector.sig_view(~globals, info)
+  | InfoHyp({ cls, _ }) =>
     span_c("problem-description", [text(Language.Cls.show(cls))])
   | Secondary(_) => div([])
   };
@@ -279,7 +269,9 @@ let view =
       ~collection: Haz3lcore.ProblemCollection.problem_collection,
     )
     : Node.t => {
-  let cursor_id = Option.map(cursor.info, ~f=Language.Info.id_of);
+  /* What the inspector describes: for a projection with a wrong label that is
+     the label, which has the problem. */
+  let cursor_id = Option.map(cursor.inspected, ~f=Language.Info.id_of);
   let problems_settings = globals.settings.sidebar.problems;
   let group_has_problems = (g: problem_group) =>
     List.exists(

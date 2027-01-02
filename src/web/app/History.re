@@ -27,8 +27,8 @@ module Model = {
     redo_stack: [],
   };
 
-  let reset = (~font_metrics=?, ()) => {
-    current: Page.Model.reset(~font_metrics?, ()),
+  let reset = () => {
+    current: Page.Model.reset(),
     undo_stack: [],
     redo_stack: [],
   };
@@ -37,38 +37,52 @@ module Model = {
 module Update = {
   open Updated;
 
-  /* Undo/redo keep the live environment (font metrics, held modifiers,
-     viewport) rather than the snapshot's: a snapshot from before the first
-     font measurement, or before a zoom, holds stale metrics. The culling
-     range belongs to the live editor, so it is kept only when the restored
-     state shows the same editor; otherwise it is reset to None for
-     Main.seed_visible_rows to re-measure, as Page.update_model does on a
-     slide or mode switch. */
-  let keep_environment = (~from: Model.state, state: Model.state): Model.state => {
-    let (f, g) = (from.globals, state.globals);
-    let visible_rows =
-      String.equal(
-        Editors.Model.editor_key(from.editors),
-        Editors.Model.editor_key(state.editors),
-      )
-        ? f.visible_rows : None;
-    FontMetrics.equal(f.font_metrics, g.font_metrics)
-    && Bool.equal(f.meta_down, g.meta_down)
-    && Option.equal(Globals.VisibleRows.equal, visible_rows, g.visible_rows)
-      ? state
-      : {
-        ...state,
-        globals: {
-          ...g,
-          font_metrics: f.font_metrics,
-          meta_down: f.meta_down,
-          visible_rows,
-        },
-      };
+  /* Undo and redo replace the page without Editors.Update.update. */
+  let restore = (~from: Model.state, state: Model.state): Model.state => {
+    SampleAnchor.restore_focus();
+    Editors.Store.save_left(~from=from.editors, state.editors);
+    Page.Model.keep_environment(~from, state);
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
+
+  let navigate = (~focus, ~undo, model: Model.t) => {
+    let (source, destination) =
+      undo
+        ? (model.undo_stack, model.redo_stack)
+        : (model.redo_stack, model.undo_stack);
+    switch (source) {
+    | [] =>
+      print_endline(undo ? "Cannot undo" : "Cannot redo");
+      model |> Updated.raise_invalid_action;
+    | [{ model: entry, _ } as x, ...rest] =>
+      WorkerClient.cancel();
+      Haz3lcore.FocusEffect.restore(entry.focus);
+      let current = restore(~from=model.current, entry.state);
+      let left =
+        Model.{
+          state: model.current,
+          focus,
+        };
+      let destination = [
+        {
+          ...x,
+          model: left,
+        },
+        ...destination,
+      ];
+      {
+        ...x,
+        model:
+          Model.{
+            current,
+            undo_stack: undo ? rest : destination,
+            redo_stack: undo ? destination : rest,
+          },
+      };
+    };
+  };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   let update =
@@ -82,60 +96,12 @@ module Update = {
       : Updated.t(Model.t) => {
     let focus = Haz3lcore.FocusEffect.capture();
     switch (action) {
-    | Globals(Undo) =>
-      switch (model.undo_stack) {
-      | [] =>
-        print_endline("Cannot undo");
-        model |> Updated.raise_invalid_action;
-      | [x, ...rest] =>
-        Haz3lcore.FocusEffect.restore(x.model.focus);
-        {
-          ...x,
-          model: {
-            current: keep_environment(~from=model.current, x.model.state),
-            undo_stack: rest,
-            redo_stack: [
-              {
-                ...x,
-                model:
-                  Model.{
-                    state: model.current,
-                    focus,
-                  },
-              },
-              ...model.redo_stack,
-            ],
-          },
-        };
-      }
-    | Globals(Redo) =>
-      switch (model.redo_stack) {
-      | [] =>
-        print_endline("Cannot redo");
-        model |> Updated.raise_invalid_action;
-      | [x, ...rest] =>
-        Haz3lcore.FocusEffect.restore(x.model.focus);
-        {
-          ...x,
-          model: {
-            current: keep_environment(~from=model.current, x.model.state),
-            undo_stack: [
-              {
-                ...x,
-                model:
-                  Model.{
-                    state: model.current,
-                    focus,
-                  },
-              },
-              ...model.undo_stack,
-            ],
-            redo_stack: rest,
-          },
-        };
-      }
+    | Globals(Undo) => navigate(~focus, ~undo=true, model)
+    | Globals(Redo) => navigate(~focus, ~undo=false, model)
+    /* Undo and redo restore snapshots. All other actions go through Page,
+       which tells us whether to record the previous state. */
     | action =>
-      let current =
+      let updated =
         Page.Update.update(
           ~import_log,
           ~get_log_and,
@@ -143,41 +109,52 @@ module Update = {
           action,
           model.current,
         );
-      if (current.historic) {
-        let new_stack = [
-          {
-            ...current,
-            model:
-              Model.{
-                state: model.current,
-                focus,
-              },
-          },
-          ...model.undo_stack,
-        ];
-        let undo_stack =
-          if (model.current.globals.settings.cap_undo_stack) {
-            List.filteri(~f=(i, _) => i < capped_undo_stack_size, new_stack);
-          } else {
-            new_stack;
-          };
-        {
-          ...current,
-          model: {
-            current: current.model,
+      let* current = updated;
+      switch (action) {
+      /* Only a successful import replaces stored pages outside the snapshot,
+         so the earlier history cannot be restored. */
+      | Globals(FinishImportAll(Some(_))) when updated.is_edit =>
+        print_endline("Import All cannot be undone: undo history cleared");
+        Model.{
+          current,
+          undo_stack: [],
+          redo_stack: [],
+        };
+      /* Page owns the history decision for every other update, including
+         a rejected import, which returns a quiet update. */
+      | _ =>
+        if (updated.historic) {
+          let new_stack = [
+            {
+              ...updated,
+              model:
+                Model.{
+                  state: model.current,
+                  focus,
+                },
+            },
+            ...model.undo_stack,
+          ];
+          let undo_stack =
+            if (model.current.globals.settings.cap_undo_stack) {
+              List.filteri(
+                ~f=(i, _) => i < capped_undo_stack_size,
+                new_stack,
+              );
+            } else {
+              new_stack;
+            };
+          Model.{
+            current,
             undo_stack,
             redo_stack: [],
-          },
-        };
-      } else {
-        {
-          ...current,
-          model: {
-            current: current.model,
-            undo_stack: model.undo_stack,
-            redo_stack: model.redo_stack,
-          },
-        };
+          };
+        } else {
+          {
+            ...model,
+            current,
+          };
+        }
       };
     };
   };

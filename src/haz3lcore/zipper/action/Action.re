@@ -46,7 +46,8 @@ type select =
   | All
   | PointToPoint((Point.t, Point.t))
   | Resize(move)
-  | Smart(int)
+  /* A number of clicks, with the mouse on this side of the caret */
+  | Smart(int, Direction.t)
   | Tile(rel)
   | Term(rel)
   | ToggleFocus
@@ -55,7 +56,7 @@ type select =
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type sample_focus =
   | Capture(Language.Sample.Capture.t, option(Id.t))
-  | TogglePin(Language.CallStack.t, option(Language.Sample.Capture.t))
+  | TogglePin(Language.CallStack.t)
   | SetIndex(int) /* Navigate to a specific depth in the call stack */
   | Reset;
 
@@ -175,7 +176,7 @@ type t =
   | Project(project)
   | Move(move)
   | Select(select)
-  | Unselect(option(Direction.t))
+  | Unselect
   | Destruct(destruct)
   | Insert(string)
   | Put_down
@@ -201,10 +202,16 @@ module Failure = {
     | Cant_project
     | CantPaste
     | CantReparse
+    | CantFormat
     | CantAccept
     | CantIntroduce
     | Composition_action_failure(string)
     | Cant_derive_local_AST_information;
+
+  let message =
+    fun
+    | CantFormat => "Hazel couldn't format this program because it might read an unfinished part differently."
+    | err => show(err);
 
   exception Exception(t);
 };
@@ -232,7 +239,7 @@ let is_edit: t => bool =
   | Copy
   | Move(_)
   | Select(_)
-  | Unselect(_) => false
+  | Unselect => false
   | Project(p) =>
     switch (p) {
     | SetSyntax(_)
@@ -259,7 +266,7 @@ let is_historic: t => bool =
   | Copy
   | Move(_)
   | Select(_)
-  | Unselect(_) => false
+  | Unselect => false
   | Cut
   | Buffer(Accept | Clear | Set(_))
   | Paste(_)
@@ -301,7 +308,7 @@ let should_animate: t => bool =
     | ToggleFocus
     | SetFocus(_) => true
     }
-  | Unselect(_)
+  | Unselect
   | Paste(_)
   | Cut
   | Reparse

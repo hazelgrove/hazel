@@ -1,5 +1,3 @@
-open Sexplib.Std;
-open Ppx_yojson_conv_lib.Yojson_conv;
 open Virtual_dom.Vdom;
 
 module Node = Node;
@@ -7,6 +5,17 @@ module Attr = Attr;
 open Node;
 open JsUtil;
 open Js_of_ocaml;
+
+/* A bool property, set again on every draw, as virtual_dom sets value: it
+   sets any other property only when the drawing changes, so a click that the
+   model turns down would stay on the page. */
+let bool_property = (name: string, b: bool): Attr.t =>
+  Attr.property(
+    name,
+    Js_of_ocaml.Js.Unsafe.(
+      meth_call(global, "SoftSetHook", [|inject(Js_of_ocaml.Js.bool(b))|])
+    ),
+  );
 
 let clss = Attr.classes;
 
@@ -33,81 +42,18 @@ let range = (~attrs=[], ~min="0", ~max="100", value) =>
 module TextArea = {
   type t = Js.t(Dom_html.textAreaElement);
 
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type pos = {
-    row: int,
-    col: int,
-  };
-
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type rel =
-    | First
-    | Middle
-    | Last;
-
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type rel_pos = {
-    rows: rel,
-    cols: rel,
-  };
-
   let get = (id: string): Js.t(Dom_html.textAreaElement) =>
-    id
-    |> get_elem_by_id
-    |> Dom_html.CoerceTo.textarea
-    |> Js.Opt.get(_, _ => failwith("TextArea.get"));
-
-  let content = (textarea: t): string => Js.to_string(textarea##.value);
-
-  let lines = (textarea: t): list(string) =>
-    textarea |> content |> StringUtil.to_lines;
-
-  let caret_pos = (textarea: t): pos => {
-    let rec find_position = (lines, cur_pos, row, col) => {
-      switch (lines) {
-      | [] => {
-          row,
-          col,
-        }
-      | [line, ...rest] =>
-        let line_length = Js.string(line)##.length;
-        if (cur_pos <= line_length) {
-          {
-            row,
-            col: cur_pos,
-          };
-        } else {
-          find_position(rest, cur_pos - line_length - 1, row + 1, 0);
-        };
-      };
-    };
-    let lines = lines(textarea);
-    let caret_position =
-      try(textarea##.selectionStart) {
-      | _ => 0
-      };
-    find_position(lines, caret_position, 0, 0);
-  };
-
-  let rel = (current: int, max: int): rel =>
-    if (current == 0) {
-      First;
-    } else if (current == max) {
-      Last;
-    } else {
-      Middle;
-    };
-
-  let caret_rel_pos = (textarea: t): rel_pos => {
-    /* precondition: lines nonempty */
-    let lines = textarea |> lines;
-    let { row, col } = caret_pos(textarea);
-    let full_row = List.nth_exn(lines, row);
-    {
-      rows: rel(row, List.length(lines) - 1),
-      cols: rel(col, Js.string(full_row)##.length),
-    };
-  };
+    (
+      switch (Js.Opt.to_option(Dom_html.document##.activeElement)) {
+      | Some(el) when String.equal(Js.to_string(el##.id), id) => Some(el)
+      | Some(_)
+      | None => get_elem_in_selected_cell(id)
+      }
+    )
+    |> Option.bind(~f=el =>
+         Js.Opt.to_option(Dom_html.CoerceTo.textarea(el))
+       )
+    |> Option.value_or_thunk(~default=() => failwith("TextArea.get"));
 
   /* DOM selection offsets are UTF-16, and a range at a boundary is still a
    * selection: arrows should collapse/extend it before leaving the field. */

@@ -24,14 +24,6 @@ module ValueCheckerEVMode: {
   let otherwise: (Environment.t(Exp.t), 'a) => requirements(unit, 'a);
 };
 module CV: {
-  let wrap_closure_when_done:
-    (
-      ~in_closure: option(unit => unit),
-      Grammar.exp_t(IdTagged.IdTag.t),
-      Environment.t(Grammar.exp_t(IdTagged.IdTag.t)),
-      Transition.rule
-    ) =>
-    Transition.rule;
   let get_fn_name_from_expr: DHExp.t => option(string);
   let get_fn_def_id_from_expr: DHExp.t => option(Util.Id.t);
   let drv_transition:
@@ -39,20 +31,22 @@ module CV: {
     IdTagged.FreshGrammar.Exp.t;
   let transition:
     (
-      (~in_closure: unit => unit=?, Environment.t(Exp.t), DHExp.t) =>
-      ValueCheckerEVMode.inner_result,
+      (Environment.t(Exp.t), DHExp.t) => ValueCheckerEVMode.inner_result,
       ~mode: [
         | `Environment
         | `Substitution
       ],
       ~targets: Sample.targets=?,
-      ~in_closure: unit => unit=?,
       Environment.t(Exp.t),
       DHExp.t
     ) =>
     ValueCheckerEVMode.result;
 };
+/* As the evaluator sees it: a function or a stuck form without its closure is
+   still able to step. */
 let check_value:
-  (~in_closure: unit => unit=?, Environment.t(Exp.t), DHExp.t) =>
-  ValueCheckerEVMode.inner_result;
+  (Environment.t(Exp.t), DHExp.t) => ValueCheckerEVMode.inner_result;
+/* Value, stuck (Indet), or still able to step (Expr), for both raw
+   samples and results with their environments substituted. */
+let classify: Exp.t => t;
 let is_value: Exp.t => bool;

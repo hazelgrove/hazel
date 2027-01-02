@@ -1,0 +1,47 @@
+# Fill gaps on open or reopen after an ordinary branch push. CI covers
+# working branches on open, reopen and synchronize.
+name: PR coverage
+
+on:
+  pull_request:
+    # Not when only the base changes: a landing moves everything that stood on it
+    # to dev at once, and the next push measures each.
+    types: [opened, reopened]
+    branches: [dev]
+
+jobs:
+  plan:
+    name: Plan coverage
+    # Forks have fork-ci.yml.
+    if: ${{ !github.event.pull_request.head.repo.fork }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      run-coverage: ${{ steps.plan.outputs.run-coverage }}
+    steps:
+      - name: Checkout the planner
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Look for a Coverage run of this commit
+        id: plan
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await require('./.github/scripts/plan-checks.js').runCoverage({ github, context, core });
+
+  coverage:
+    name: checks
+    needs: plan
+    if: ${{ needs.plan.outputs.run-coverage == 'true' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/coverage.yml
+    with:
+      ref: ${{ github.event.pull_request.head.sha }}
+    secrets: inherit

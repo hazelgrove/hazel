@@ -18,6 +18,8 @@ type t = {
   ancestors,
   sort: DrvSort.t,
   status,
+  /* Of the program at the quotation, to show the type of what it quotes. */
+  ctx: Ctx.t,
 };
 let sort_of: t => DrvSort.t;
 let cls_of: t => Cls.t;
@@ -25,4 +27,5 @@ let id_of: t => Util.Id.t;
 let error_of: t => option(error);
 let is_error: t => bool;
 let ancestors_of: t => ancestors;
-let derived: (Drv.Any.t, ~ancestors: ancestors, ~sort: DrvSort.t) => t;
+let derived:
+  (Drv.Any.t, ~ctx: Ctx.t, ~ancestors: ancestors, ~sort: DrvSort.t) => t;

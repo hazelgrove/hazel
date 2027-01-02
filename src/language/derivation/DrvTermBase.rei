@@ -18,6 +18,13 @@ type tpat_t = DrvGrammar.tpat_t(IdTagged.IdTag.t);
 type tpat_term = DrvGrammar.tpat_term(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type type_hole = DrvGrammar.type_hole(IdTagged.IdTag.t);
+
+/* What to put in place of a name that is quoted, `$x` */
+type unquoted =
+  | Name(Var.t)
+  /* a term, which has to be of the sort that is quoted there */
+  | Term(any_t)
+  | NoTerm(type_hole);
 module rec Any: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = any_t;
@@ -33,6 +40,10 @@ module rec Any: {
     t;
   let eq: (t, t, ~skip_hole: bool) => bool;
   let sort: t => DrvSort.t;
+  /* The term with something else for each name that is quoted in it, of any
+     sort. A term of another sort than the name gives a hole. */
+  let map_quoted: (Var.t => unquoted, t) => t;
+  let quoted_names: t => list(Var.t);
 }
 
 and Exp: {

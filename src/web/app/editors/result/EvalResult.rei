@@ -14,13 +14,13 @@ module Model: {
       Util.Calc.t(Language.ProgramResult.t(Language.ProgramResult.inner)),
     dynamics: Util.Calc.saved(option(Language.Dynamics.t)),
     incr_eval: Util.Calc.saved(Language.EvaluatorState.incr_eval),
-    predicted_reuse: Language.EvaluatorState.incr_eval,
     streaming_outbox:
       Util.Calc.saved(
         option(Language.IncrEval.outbox(Language.EvaluatorState.t)),
       ),
     streaming_state: Util.Calc.saved(option(Language.EvaluatorState.t)),
-    pending_eval_ids: list(Language.Id.t),
+    pending_eval_ids: Language.EvalWorklist.t,
+    asked: option(int),
     display,
     theorems: Theorems.Model.t,
   };
@@ -35,9 +35,20 @@ module Model: {
   let probe_results: t => option(Language.Sample.Map.t);
   let test_results: t => option(Language.TestResults.t);
   let dynamics: t => Language.Dynamics.Map.t;
-  let predicted_reuse: t => Language.EvaluatorState.incr_eval;
+  type shown =
+    | Nothing
+    | Message(Language.ProgramResult.error)
+    | Editor(option(Language.ProgramResult.pending_phase));
+  let shown:
+    (
+      ~dynamics: bool,
+      Language.ProgramResult.t(Language.ProgramResult.inner)
+    ) =>
+    shown;
+  let latest_incr_eval: t => Language.EvaluatorState.incr_eval;
   let eval_is_pending: t => bool;
-  let pending_eval_ids: t => list(Language.Id.t);
+  let pending_eval_ids: t => Language.EvalWorklist.t;
+  let takes_answer: (int, t) => bool;
   let get_elaboration: t => option(Language.Exp.t);
   let get_value: t => option(Language.Exp.t);
 };
@@ -48,17 +59,17 @@ module Update: {
     | StepperAction(StepperView.Update.t)
     | EvalEditorAction(CodeSelectable.Update.t)
     | UpdateResult(Language.ProgramResult.t(Language.ProgramResult.inner))
-    | UpdateStreamingEval(
-        Language.IncrEval.outbox(Language.EvaluatorState.t),
-      )
+    | StartStreamingEval
     | MergeStreamingEval(Language.IncrEval.outbox(Language.EvaluatorState.t))
+    /* Each worker action carries the number of the request it answers. */
+    | Answer(int, t)
     | TheoremsAction(Theorems.Update.t);
   let applies_to_read_only: t => bool;
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
   let calculate:
     (
       ~settings: Language.CoreSettings.t,
-      ~queue_worker: option(WorkerServer.Request.value => unit),
+      ~queue_worker: option(WorkerServer.Request.value => int),
       ~is_edited: bool,
       Haz3lcore.CachedStatics.t,
       Model.t
@@ -80,8 +91,12 @@ module View: {
     | MakeActive(Selection.t)
     | JumpTo(Language.Id.t);
   let error_msg: Language.ProgramResult.error => string;
-  let result_status_of: Language.ProgramResult.t('a) => string;
-  let status_classes_of: Language.ProgramResult.t('a) => list(string);
+  let result_bar:
+    (
+      ~code_view: unit => option(Virtual_dom.Vdom.Node.t),
+      Language.ProgramResult.t(Language.ProgramResult.inner)
+    ) =>
+    list(Virtual_dom.Vdom.Node.t);
   let live_eval:
     (
       ~globals: Globals.t,

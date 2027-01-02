@@ -27,6 +27,14 @@ type output =
   | OSpace
   | ONewline;
 let layout: (int, int, list((int, mode, doc))) => list(output);
+/* Apply a layout only if unfinished syntax keeps its completion and
+   a second application would leave the layout unchanged. */
+let try_layout: (~segment: 'a => Segment.t, 'a => 'a, 'a) => option('a);
+/* None when the proposed layout of unfinished code fails its reading
+   or stability check. prettify keeps the original segment in that case. */
+let try_prettify:
+  (~width: int=?, ~settings: settings=?, Segment.t) => option(Segment.t);
+let is_compound_prefix: Piece.t => bool;
 let prettify: (~width: int=?, ~settings: settings=?, Segment.t) => Segment.t;
 type pretty = Segment.t;
 let p_just: Segment.t => pretty;

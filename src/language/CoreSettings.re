@@ -54,6 +54,11 @@ type t = {
   assist: bool,
   dynamics: bool,
   probe_all: bool,
+  /* Reuse the previous evaluation's cache. Off forces every evaluation
+     from scratch. When on, the main thread offers the previous cache.
+     The worker considers reuse only for large or expensive programs (see
+     WorkerServer.wants_incremental). */
+  incremental_eval: bool,
   /* Completion-triggered local re-indentation (experimental) */
   auto_reindent: bool,
   format_shortcut: FormatShortcut.t,
@@ -64,6 +69,11 @@ type t = {
   indentation_ux: bool,
   flip_animations: bool,
   display_warnings: bool,
+  /* Show the `poly`s, `typfun`s, and `@<...>` type instantiations that
+     elaboration inserts (ImplicitQuantification / polymorphic constructors),
+     dimmed. Off hides them: `a -> a` rather than `poly a -> a -> a`, and
+     `Some(1)` rather than `Some@<Int>(1)`. */
+  show_implicit_quantifiers: bool,
   /* "Character-level mouse". When false (default), a mouse drag does
    * smart-rounded selection (char inside the starting token, whole-token
    * beyond) and the modifier (Alt/Ctrl) does pure char; when true, that
@@ -79,11 +89,13 @@ let off: t = {
   assist: false,
   dynamics: false,
   probe_all: false,
+  incremental_eval: true,
   auto_reindent: false,
   format_shortcut: FormatShortcut.Spaces,
   indentation_ux: false,
   flip_animations: false,
   display_warnings: false,
+  show_implicit_quantifiers: false,
   selection_chunkiness: false,
   evaluation: Evaluation.init,
 };
@@ -94,11 +106,13 @@ let on: t = {
   assist: true,
   dynamics: true,
   probe_all: false, /* Off by default even in "on" config - opt-in feature */
+  incremental_eval: true,
   auto_reindent: true,
   format_shortcut: FormatShortcut.Spaces,
   indentation_ux: true,
   flip_animations: true,
   display_warnings: true,
+  show_implicit_quantifiers: false,
   selection_chunkiness: false,
   evaluation: Evaluation.init,
 };

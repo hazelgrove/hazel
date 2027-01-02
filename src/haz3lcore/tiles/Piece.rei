@@ -5,6 +5,7 @@ let secondary: Secondary.t => piece;
 let get:
   (Secondary.t => 'a, Grout.t => 'a, tile => 'a, projector => 'a, t) => 'a;
 let id: t => Util.Id.t;
+let is_gap: t => bool;
 let sort: t => (Sort.t, list(Sort.t));
 let nibs: t => option((Nib.t, Nib.t));
 let nib_sorts: t => (Sort.t, Sort.t);
@@ -22,6 +23,7 @@ let is_tile: t => option(Tile.t);
 let is_complete: t => bool;
 let is_comma: t => bool;
 let is_semi: t => bool;
+let is_sequence_separator: t => bool;
 let is_dot: t => bool;
 let is_case_rule: t => bool;
 let mk_secondary: (Util.Id.t, string) => piece;

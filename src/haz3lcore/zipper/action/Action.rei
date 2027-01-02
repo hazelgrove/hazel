@@ -31,7 +31,7 @@ type select =
   | All
   | PointToPoint((Util.Point.t, Util.Point.t))
   | Resize(move)
-  | Smart(int)
+  | Smart(int, Util.Direction.t)
   | Tile(rel)
   | Term(rel)
   | ToggleFocus
@@ -39,7 +39,7 @@ type select =
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type sample_focus =
   | Capture(Language.Sample.Capture.t, option(Util.Id.t))
-  | TogglePin(Language.CallStack.t, option(Language.Sample.Capture.t))
+  | TogglePin(Language.CallStack.t)
   | SetIndex(int)
   | Reset;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
@@ -127,7 +127,7 @@ type t =
   | Project(project)
   | Move(move)
   | Select(select)
-  | Unselect(option(Util.Direction.t))
+  | Unselect
   | Destruct(destruct)
   | Insert(string)
   | Put_down
@@ -149,10 +149,12 @@ module Failure: {
     | Cant_project
     | CantPaste
     | CantReparse
+    | CantFormat
     | CantAccept
     | CantIntroduce
     | Composition_action_failure(string)
     | Cant_derive_local_AST_information;
+  let message: t => string;
   exception Exception(t);
 };
 module Result: {

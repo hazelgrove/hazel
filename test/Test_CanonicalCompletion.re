@@ -8,15 +8,10 @@ open Poly;
    output as-is instead of as one escaped line. */
 let string_testable = testable(Fmt.string, String.equal);
 
-let segment_testable =
-  testable(Fmt.using(Segment.show, Fmt.string), Segment.equal);
-
 /* Parse a string to a segment */
 let parse_segment = (s: string): option(Segment.t) => {
-  /* Parser.to_segment (not bare to_zipper): the final rescan_reassemble
-     is what gloms |/=> shards into rule tiles, and Zipper.init's
-     trailing grout is stripped — matching what the editor's sem path
-     actually feeds completion. */
+  /* Parser.to_segment (not bare to_zipper) strips Zipper.init's trailing
+     grout, matching what the editor's sem path actually feeds completion. */
   switch (Parser.to_segment(~root=Exp, s)) {
   | exception _ => None
   | seg => seg
@@ -208,7 +203,7 @@ let regrout_debug_tests = [
             | Piece.Tile(t) =>
               print_endline(
                 "  ["
-                ++ string_of_int(i)
+                ++ Int.to_string(i)
                 ++ "]: Tile("
                 ++ String.concat(~sep=",", Tile.label(t))
                 ++ ") shards=["
@@ -227,7 +222,7 @@ let regrout_debug_tests = [
                   (ci, child) => {
                     print_endline(
                       "    child["
-                      ++ string_of_int(ci)
+                      ++ Int.to_string(ci)
                       ++ "]: "
                       ++ print_seg(child),
                     )
@@ -237,7 +232,7 @@ let regrout_debug_tests = [
             | Piece.Secondary(s) =>
               print_endline(
                 "  ["
-                ++ string_of_int(i)
+                ++ Int.to_string(i)
                 ++ "]: Secondary("
                 ++ (Secondary.is_linebreak(s) ? "linebreak" : "space/other")
                 ++ ")",
@@ -337,11 +332,7 @@ let regrout_tests = [
       let incomplete_let = must_parse("let x = 1");
       let let_tile = List.hd_exn(Segment.incomplete_tiles(incomplete_let));
       let shard_2 = make_shard(let_tile, 2);
-      let grout: Piece.t =
-        Grout({
-          id: Id.mk(),
-          shape: Convex,
-        });
+      let grout: Piece.t = Grout(Grout.mk(Convex));
 
       /* Try: incomplete_let @ [shard_2, grout] */
       let with_shard_and_grout =
@@ -836,6 +827,80 @@ let leading_tests = [
     ~input="(1, 2]",
     ~expected="([1, 2])",
   ),
+  /* #2820: the maximal span `map : Int, Int -> Int` crosses the `:`,
+     and a paren there would make the pattern `(map : ...)` with the
+     trailing `-> Int` dangling. The largest WELL-FORMED placement is
+     after the `:`. */
+  test(
+    ~name="deleted annotation paren restores after the colon",
+    ~input="let map : Int, Int -> Int) -> Int = 1 in map",
+    ~expected="let map : (Int, Int -> Int) -> Int = 1 in map",
+  ),
+  /* The annotation ends at this closer, so the maximal span wins. */
+  test(
+    ~name="deleted pattern paren still wraps the annotation",
+    ~input="let map : Int, Int -> Int) = 1 in map",
+    ~expected="let (map : Int, Int -> Int) = 1 in map",
+  ),
+  /* the clamp is not `)`-specific: a `]` closer restores after the `:` */
+  test(
+    ~name="deleted annotation bracket restores after the colon",
+    ~input="let map : Int, Int -> Int] -> Int = 1 in map",
+    ~expected="let map : [Int, Int -> Int] -> Int = 1 in map",
+  ),
+  /* ...and in a case-rule pattern annotation */
+  test(
+    ~name="deleted annotation paren restores after the colon in case rule",
+    ~input="case 1 | x : Int, Int -> Int) -> Int => 1 end",
+    ~expected="case 1 | x : (Int, Int -> Int) -> Int => 1 end",
+  ),
+  test(
+    ~name="second annotated pattern",
+    ~input="let x:?,?)->?,y:?=? in x",
+    ~expected="let x:(?,?)->?,y:?=? in x",
+  ),
+  test(
+    ~name="cons pattern",
+    ~input="case [] | x:Int,Int)->Int::xs => 1 | _ => 0 end",
+    ~expected="case [] | x:(Int,Int)->Int::xs => 1 | _ => 0 end",
+  ),
+  test(
+    ~name="folded binder",
+    ~input="let ^^fold(x):A,B)->C=0 in x",
+    ~expected="let ^^fold(x):(A,B)->C=0 in x",
+  ),
+  test(
+    ~name="folded type",
+    ~input="let x:^^fold(A),B)->C=0 in x",
+    ~expected="let x:(^^fold(A),B)->C=0 in x",
+  ),
+  test(
+    ~name="implicit type hole",
+    ~input="let x:,B)->C=0 in x",
+    ~expected="let x:(?,B)->C=0 in x",
+  ),
+  test(
+    ~name="arrow before a literal pattern",
+    ~input="case ? | x:Int,Int)->Int,0 => 1 | _ => 0 end",
+    ~expected="case ? | x:(Int,Int)->Int,0 => 1 | _ => 0 end",
+  ),
+  test(
+    ~name="list domain before a boolean pattern",
+    ~input="case ? | x:Int,Int]->Int,true => 1 | _ => 0 end",
+    ~expected="case ? | x:[Int,Int]->Int,true => 1 | _ => 0 end",
+  ),
+  test(
+    ~name="second annotation keeps its binder",
+    ~input="let x:Int,y:Int,Int)->Int=? in x",
+    ~expected="let x:Int,y:(Int,Int)->Int=? in x",
+  ),
+  /* negative: no inner start makes the tail well-formed, so the maximal
+     placement is kept */
+  test(
+    ~name="deleted annotation paren keeps maximal span when none fits",
+    ~input="let map : Int, Int) + 1 = 1 in map",
+    ~expected="let (map : Int, Int) + 1 = 1 in map",
+  ),
 ];
 
 let middle_tests = [
@@ -1205,6 +1270,123 @@ let nth_crash_tests = [
       );
     },
   ),
+  test_case(
+    "a middle hole avoids IDs held outside the incomplete tile",
+    `Quick,
+    () => {
+      /* A materialized hole can outlive the delimiter that introduced it.
+         Give its ID to the enclosing piece, outside this recursive call. */
+      let play = text => {
+        let child = must_parse(text);
+        let tile = List.hd_exn(Segment.incomplete_tiles_deep(child));
+        let taken = Id.next(tile.id);
+        let seg = [
+          Piece.Tile({
+            id: taken,
+            form: Form.Compound(Parens),
+            sort: Sort.Exp,
+            shards: [0, 1],
+            children: [child],
+          }),
+        ];
+        let ids = () =>
+          CanonicalCompletion.complete_segment_deep(~sort=Exp, seg).
+            completed_seg
+          |> Segment.IDs.all;
+        let completed = ids();
+        check(int, text, 1, List.count(completed, ~f=Id.equal(taken)));
+        check(
+          bool,
+          "fresh hole",
+          true,
+          List.mem(completed, Id.next(taken), ~equal=Id.equal),
+        );
+        check(
+          bool,
+          "stable hole",
+          true,
+          List.equal(Id.equal, completed, ids()),
+        );
+      };
+      play("let x in 2");
+      play("if true else 2");
+    },
+  ),
+  test_case(
+    "case wrap avoids colliding with an existing materialized case ID",
+    `Quick,
+    () => {
+      /* Regression: Materialize.all keeps the synthetic case wrap ID
+         Id.next(rule.id). If a later edit separates the case opener from
+         its rule across a blank line and breaks `end`, partition 1 completes
+         the original case while partition 2 wraps the rule — reusing
+         Id.next(rule.id) caused Segment.reassemble -> Tile.reassemble to
+         fail with shards=[0;1;0;1]. */
+      let rule_id = Id.mk();
+      let wrap_id = Id.next(rule_id);
+      let rule_tile =
+        Piece.Tile({
+          id: rule_id,
+          form: Form.Compound(Rule),
+          sort: Sort.Rul,
+          shards: [0, 1],
+          children: [
+            [Piece.mk_tile(Form.classify_label(Sort.Pat, ["1"]), [])],
+          ],
+        });
+      let broken_case =
+        Piece.Tile({
+          id: wrap_id,
+          form: Form.Compound(Case),
+          sort: Sort.Exp,
+          shards: [0],
+          children: [],
+        });
+      let nl = () => Piece.mk_secondary(Id.mk(), Token.linebreak);
+      let seg = [
+        broken_case,
+        Piece.mk_tile(Form.classify_label(Sort.Exp, ["x"]), []),
+        nl(),
+        nl(),
+        Piece.mk_tile(Form.classify_label(Sort.Exp, ["y"]), []),
+        rule_tile,
+        Piece.mk_tile(Form.classify_label(Sort.Exp, ["2"]), []),
+      ];
+      let result =
+        CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
+      /* A case that was not there before has no shards of its own. */
+      check(
+        list(bool),
+        "one new case, with an ID of its own",
+        [true],
+        List.filter(
+          result.shard_records, ~f=(r: CanonicalCompletion.shard_record) =>
+          List.is_empty(r.original_shards)
+        )
+        |> List.map(~f=(r: CanonicalCompletion.shard_record) =>
+             !Id.equal(r.tile_id, wrap_id)
+           ),
+      );
+      check(
+        Alcotest.bool,
+        "no incomplete tiles remain",
+        true,
+        List.is_empty(Segment.incomplete_tiles_deep(result.completed_seg)),
+      );
+      let result2 =
+        CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
+      check(
+        bool,
+        "the same cases in a second completion",
+        true,
+        List.equal(
+          Id.equal,
+          List.map(result.shard_records, ~f=r => r.tile_id),
+          List.map(result2.shard_records, ~f=r => r.tile_id),
+        ),
+      );
+    },
+  ),
 ];
 
 let case_repair_tests = [
@@ -1262,10 +1444,12 @@ let entry_experience_tests = [
   ),
   edit_case(
     ~name="new let typed at start of fun body",
+    /* mk types the newline with auto-indent. The new binding and the
+       expression below it are siblings at that same body indent. */
     ~acts=
-      Test_Editing.mk("let f = fun q ->\n  ¦q * 2 in\nf(1)")
+      Test_Editing.mk("let f = fun q ->\n¦q * 2 in\nf(1)")
       @ Test_Editing.string_to_ltr_actions("let y = 1\n"),
-    ~expected="let f = fun q ->\n    let y = 1in\n    q * 2 in\nf(1)",
+    ~expected="let f = fun q ->\n  let y = 1in\n  q * 2 in\nf(1)",
   ),
 ];
 
@@ -1407,16 +1591,11 @@ let leading_witness_tests = [
   ),
 ];
 
-/* Provenance: leading-prefix masks REPRINT the typed prefix token +
-   its junction debris — but with a KNOWN one-space layout gap: the
-   buffer has [tok][grout][sp] while the reprint produces
-   [tok][sp][grout][sp] (the shard-boundary secondary run lands
-   before the re-emitted debris). Strict roundtrip is therefore OPEN
-   for leading-witness states (plans/completion-heuristics.md); these
-   pins surface any movement in either direction. */
+/* Provenance: leading-prefix masks reprint the typed prefix token and
+   its junction debris just as the buffer has them. */
 let leading_witness_roundtrip_tests = [
   Alcotest.test_case(
-    "broken type head: reprint text (KNOWN one-space gap)",
+    "broken type head: reprint text",
     `Quick,
     () => {
       let z =
@@ -1433,8 +1612,8 @@ let leading_witness_roundtrip_tests = [
       check(string_testable, "buffer", "typ~ T = Int in 2", print_seg(seg));
       check(
         string_testable,
-        "reprint (one extra space: OPEN)",
-        "typ ~ T = Int in 2",
+        "reprint",
+        "typ~ T = Int in 2",
         print_seg(seg2),
       );
     },
@@ -1569,6 +1748,37 @@ let ins_case = (~name, ~acts, ~expected) =>
     check(string_testable, name, expected, probe_ins(acts))
   );
 let ordering_tests = [
+  test_case(
+    "a declaration moved out of a signature keeps its equals sign",
+    `Quick,
+    () => {
+      let check_insertions = (text, expected) => {
+        let source = must_parse(text);
+        let r = CanonicalCompletion.for_editor(source);
+        let inserted =
+          List.concat_map(r.insertions, ~f=(i: CanonicalCompletion.insertion) =>
+            List.map(i.delimiters, ~f=(d: CanonicalCompletion.delimiter_info) =>
+              d.text
+            )
+          );
+        check(list(string), text, expected, inserted);
+        switch (List.last(Segment.tiles(source)), List.last(r.insertions)) {
+        | (Some(t), Some(i)) when Tile.label(t) == ["="] =>
+          check(
+            bool,
+            "the brace follows the written =",
+            true,
+            Util.Id.equal(t.id, i.adjacent_id),
+          )
+        | _ => ()
+        };
+      };
+      check_insertions("use Int\n{ let x = 1; module N = {}", ["in", "}"]);
+      check_insertions("use Int\n{ let x; module N =", ["in", "=", "}"]);
+      check_insertions("use Int\n{ let x =", ["in", "}"]);
+      check_insertions("use Int\n{ module N", ["in", "=", "}"]);
+    },
+  ),
   ins_case(
     ~name="end witness + in coalesce in nesting order",
     /* backspace the in, then the d of end: the en witness completes
@@ -1594,13 +1804,8 @@ let ordering_tests = [
    Editor.calculate's exact call. */
 let probe_tydi = (acts: list(Action.t)): string => {
   let z = Test_Editing.perform(Zipper.init(), acts);
-  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   let statics =
-    CachedStatics.init_from_term(
-      ~settings=Test_Editing.default_settings,
-      ~is_dynamic_term=true,
-      term,
-    );
+    Test_Editing.statics_of(~settings=Test_Editing.default_settings, z);
   let ci = Indicated.ci_for_completion(z, statics.info_map);
   let tok = "tok:" ++ Option.value(TyDi.token_to_left(z), ~default="NONE");
   let ci_s =
@@ -1683,27 +1888,23 @@ let rule_selection_tests = [
     ~name="triple-click mid rule selects rule sans trailing whitespace",
     ~acts=
       Test_Editing.mk("case x\n| 1 =>¦ 2\n| 3 => 4\nend")
-      @ [Select(Smart(2)), Select(Smart(3))],
+      @ [Select(Smart(2, Right)), Select(Smart(3, Right))],
     ~expected="| 1 => 2",
   ),
   sel_case(
     ~name="triple-click last rule stops at body end",
     ~acts=
       Test_Editing.mk("case x\n| 1 => 2\n| 3 =>¦ 4\nend")
-      @ [Select(Smart(2)), Select(Smart(3))],
+      @ [Select(Smart(2, Right)), Select(Smart(3, Right))],
     ~expected="| 3 => 4",
   ),
 ];
 
-/* Tab dispatch: the caret pinned to a quiver chip discharges that
-   obligation via ApplyCompletion(One) — no
-   inline buffer needed (buffers only appear on edits; Tab must work
-   after pure movement too). */
+/* The chip stays available after a move, even without an inline buffer. */
 let move_l = Action.Move(Local(Left, ByChar));
 let move_r = Action.Move(Local(Right, ByChar));
-/* mirrors the editor's TAB policy exactly: paste the chip's next
-   chunk through the normal pipeline. Output is the CARET-MARKED
-   printer (¦), so these pin text, spacing, AND caret together. */
+/* Dispatch through the same query as the editor. The printer marks the
+   caret (¦), so these pin text, spacing and caret together. */
 let tab_once = (z: Zipper.t): option(Zipper.t) =>
   CompletionQuery.tab_action(z)
   |> Option.map(~f=a => Test_Editing.perform(z, [a]));
@@ -1722,8 +1923,14 @@ let tab_case = (~name, ~acts, ~tabs=1, ~expected, ()) =>
 
 let tab_dispatch_tests = [
   tab_case(
+    ~name="Tab puts then at the focus of the wrapped selection",
+    ~acts=Test_Editing.mk("if a¦") @ [Action.Select(All), Insert("(")],
+    ~expected="(if a then ¦?)",
+    (),
+  ),
+  tab_case(
     /* the left neighbor is a case TILE whose effective last token is
-       `end`: the junction predicate must see it (tab pasted "in " and
+       `end`: the junction predicate must see it (Tab once inserted "in " and
        produced endin) */
     ~name="chip after a multi-token tile spaces the junction",
     ~acts=Test_Editing.mk("let x = case y | _ => 1 end¦"),
@@ -1843,6 +2050,31 @@ let tab_materialize_equiv_tests = [
 /* Materialization: ALL = the joint result; ONE discharges a single
    tile and moves nothing else. */
 let materialize_tests = [
+  test_case(
+    "Closing a parenthesis leaves the module declaration open",
+    `Quick,
+    () => {
+      let seg = must_parse("({let x=1 let y=2}");
+      let tiles = Segment.incomplete_tiles_deep(seg);
+      let id = token =>
+        List.find_exn(tiles, ~f=(t: Tile.t) =>
+          String.equal(Tile.token(t, 0), token)
+        ).
+          id;
+      let closed =
+        CanonicalCompletion.materialize_one(~sort=Exp, seg, id("("))
+        |> Option.value_exn;
+      let remaining =
+        Segment.incomplete_tiles_deep(closed)
+        |> List.map(~f=(t: Tile.t) => t.id);
+      check(
+        bool,
+        "only the same let remains",
+        true,
+        List.equal(Id.equal, [id("let")], remaining),
+      );
+    },
+  ),
   test_case(
     "materialize all commits the joint completion",
     `Quick,
@@ -1964,6 +2196,118 @@ let placement_guard_tests = [
 /* Inline deleted form heads: the sort clamp lands a restored head
    at the nearest span fitting its interior slot (clippable sorts),
    while Exp-slot wrappers keep their maximal span. */
+/* Deleting the opening bracket of an arrow domain preserves both
+   parts of a tuple pattern when the editor completes it. */
+let restores_domain = ((((left, right), (before, tail)), a, b)) => {
+  let after = a ++ "," ++ b ++ right ++ "->Int" ++ tail;
+  let actual =
+    edit_complete(
+      Test_Editing.mk(before ++ left ++ "¦" ++ after) @ [destruct_l],
+    );
+  String.equal(actual, before ++ left ++ after)
+  || QCheck.Test.fail_reportf("restores_domain: got %s", actual);
+};
+
+let domain_law = {
+  let atom = QCheck.oneof_list(["Int", "Bool", "?"]);
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=20,
+    "restores_domain",
+    QCheck.triple(
+      QCheck.pair(
+        QCheck.oneof_list([("(", ")"), ("[", "]")]),
+        QCheck.oneof_list([
+          ("let x:", ",y:Int=? in x"),
+          ("let x:Int,y:", "=? in x"),
+          ("case ? | x:", ",0 => 1 | _ => 0 end"),
+        ]),
+      ),
+      atom,
+      atom,
+    ),
+    restores_domain,
+  );
+};
+
+/* A partial edit can leave adjacent pieces molded at different sorts.
+   Keep the pattern and type molds of x:A while changing one shard. */
+let placement_after_edit = (name, change, expected) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let seg = Option.value_exn(Parser.to_segment(~root=Pat, "x:A,B)->C"));
+      let edited =
+        List.map(seg, ~f=p =>
+          switch (p) {
+          | Piece.Tile(t) => Piece.Tile(change(t))
+          | Secondary(_)
+          | Grout(_)
+          | Projector(_) => p
+          }
+        );
+      let result =
+        CanonicalCompletion.complete_segment_deep(~sort=Pat, edited);
+      check(
+        string_testable,
+        name,
+        expected,
+        print_seg(result.completed_seg),
+      );
+    },
+  );
+
+let continuation_guards = [
+  edit_case(
+    ~name="qualified constructor before an annotated binder",
+    ~acts=
+      Test_Editing.mk("case ? | (M.C,x:(¦Int,Int)->Int) => 1 | _ => 0 end")
+      @ [destruct_l],
+    ~expected="case ? | (M.C,x:(Int,Int)->Int) => 1 | _ => 0 end",
+  ),
+  edit_case(
+    ~name="qualified constructor inside a labeled field",
+    ~acts=
+      Test_Editing.mk(
+        "case ? | (a=M.C,b=x:(¦Int,Int)->Int) => 1 | _ => 0 end",
+      )
+      @ [destruct_l],
+    ~expected="case ? | (a=M.C,b=x:(Int,Int)->Int) => 1 | _ => 0 end",
+  ),
+  edit_case(
+    ~name="labeled pattern keeps the arrow inside its annotation",
+    ~acts=
+      Test_Editing.mk("case ? | (a=x:(¦Int,Int)->Int,b=y) => 1 | _ => 0 end")
+      @ [destruct_l],
+    ~expected="case ? | (a=x:(Int,Int)->Int,b=y) => 1 | _ => 0 end",
+  ),
+  placement_after_edit(
+    "a type comma cannot start the wrapped operand",
+    t =>
+      Tile.has_label(t, [":"])
+        ? {
+          ...t,
+          form: Compound(Comma),
+          sort: Typ,
+        }
+        : t,
+    "x,(A,B)->C",
+  ),
+  placement_after_edit(
+    "a function arrow opens a body",
+    t =>
+      Tile.is_paren_shaped(t)
+        ? {
+          ...t,
+          form: Compound(Fun),
+          sort: Exp,
+        }
+        : t,
+    "funx:A,B->?->C",
+  ),
+];
+
 let head_restoration_tests = [
   edit_case(
     ~name="inline second let head restores at its pattern",
@@ -2004,9 +2348,9 @@ let joint_tests = [
 ];
 
 /* === Clippable-sort guard ===
- * clip_position clips only Pat/TPat/Typ slots; the justification is
- * statistical: an Exp frontier is vacuous (nearly every label has an
- * Exp mold) while Pat/TPat/Typ frontiers are real signal, and Rul
+ * clip_position clips only Pat/TPat/Typ/MPat/Hyp slots; the justification
+ * is statistical: an Exp frontier is vacuous (nearly every label has an
+ * Exp mold) while the others' frontiers are real signal, and Rul
  * defers to the case-wrap machinery. This pins the form-table
  * coverage those decisions rest on — if the table drifts, re-decide
  * clippable_sort rather than repinning blindly. */
@@ -2024,7 +2368,7 @@ let clippable_guard_tests = {
        )
     |> List.length;
   let table =
-    [Sort.Exp, Sort.Pat, Sort.Typ, Sort.TPat, Sort.Rul]
+    [Sort.Exp, Pat, Typ, TPat, Rul, MPat, Hyp]
     |> List.map(~f=s =>
          Printf.sprintf("%s %d/%d", Sort.to_string(s), covered(s), n)
        )
@@ -2040,8 +2384,19 @@ let clippable_guard_tests = {
            backup molds (Form.symbolic_delim_prefixes = `-`, `=`) reach
            the InfixDelimiterPrefix atomic, which molds at all four
            sorts. Re-decided: both frontiers stay far from vacuous, so
-           clippable_sort stands. */
-        "Exp 67/88 | Pat 9/88 | Typ 15/88 | TPat 4/88 | Rul 1/88",
+           clippable_sort stands.
+           88 -> 89 families, Typ 15 -> 16, TPat 4 -> 5: #2254 split the
+           value-level `typfun` (Exp) from the type-level `abs` (now Typ),
+           and gave tpats comma and application molds (`T(a, b)`).
+           89 -> 90 labels, one more at each sort but Rul: a signature's
+           `module M`, whose bare `module` is an identifier's token too. The same holds for the new single-token `type`.
+           Typ 18 -> 19 adds `@<...>` in a module path.
+           Pat 11 -> 12 adds type parameters in a definition.
+           Pat 12 -> 13 adds `.` for a qualified constructor. With 77
+           families still missing, patterns remain clippable. Module names
+           take parameter groups and fact names take identifiers. Neither
+           accepts anything close to the expression frontier. */
+        "Exp 68/90 | Pat 13/90 | Typ 19/90 | TPat 7/90 | Rul 1/90 | MPat 7/90 | Hyp 3/90",
         table,
       )
     ),
@@ -2049,10 +2404,10 @@ let clippable_guard_tests = {
       "clippable = the meaningfully partial sorts", `Quick, () =>
       Alcotest.(check(list(bool)))(
         "clippable",
-        [false, true, true, true, false],
+        [false, true, true, true, false, true, true],
         List.map(
           ~f=CanonicalCompletion.clippable_sort,
-          [Sort.Exp, Sort.Pat, Sort.Typ, Sort.TPat, Sort.Rul],
+          [Sort.Exp, Pat, Typ, TPat, Rul, MPat, Hyp],
         ),
       )
     ),
@@ -2104,8 +2459,9 @@ let severance_tests = [
   ),
 ];
 
-/* Completion recurses while the incomplete count strictly decreases —
-   no fixed pass ceiling. 30 obligations (the old fuel of 24 left 5). */
+/* Each pass either closes a form, wraps a rule, or reaches a
+   previously unseen opener. There is no fixed pass ceiling.
+   30 obligations (the old fuel of 24 left 5). */
 let depth_tests = [
   test(
     ~name="30 nested openers complete fully",
@@ -2114,6 +2470,37 @@ let depth_tests = [
   ),
 ];
 let depth_count_tests = [
+  test_case(
+    "a completed rule is wrapped even on the last pass",
+    `Quick,
+    () => {
+      let complete =
+        CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp);
+      List.iter(
+        [
+          "if a case b | x",
+          "test if a case b | x",
+          "test if a case b | x => 1",
+        ],
+        ~f=text => {
+          let r = complete(must_parse(text));
+          check(int, text, 0, count_incomplete_deep(r.completed_seg));
+          check(
+            bool,
+            "no rule outside a case",
+            false,
+            List.exists(r.completed_seg, ~f=Piece.is_case_rule),
+          );
+          check(
+            string_testable,
+            "already complete",
+            print_seg(r.completed_seg),
+            print_seg(complete(r.completed_seg).completed_seg),
+          );
+        },
+      );
+    },
+  ),
   /* Slow: completion grows faster than quadratically in this nesting, and
      parsing the prefixes with the typing parser costs more still */
   test_case(
@@ -2174,7 +2561,10 @@ let tests: list((string, list(Alcotest.test_case(unit)))) = [
     "CanonicalCompletion: multi-incomplete",
     run_completion_tests(multi_incomplete_tests),
   ),
-  ("CanonicalCompletion: leading", run_completion_tests(leading_tests)),
+  (
+    "CanonicalCompletion: leading",
+    run_completion_tests(leading_tests) @ domain_law @ continuation_guards,
+  ),
   ("CanonicalCompletion: middle", run_completion_tests(middle_tests)),
   ("CanonicalCompletion: junction", run_completion_tests(junction_tests)),
   ("CanonicalCompletion: frontier", run_completion_tests(frontier_tests)),

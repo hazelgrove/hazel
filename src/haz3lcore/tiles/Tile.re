@@ -9,9 +9,12 @@ exception Empty_tile;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = tile;
 
-let label = (t: t): Label.t => Form.label_of(t.form);
-let mold = (t: t): Mold.t => Form.mold_of(t.form, t.sort);
-let has_label = (t: t, lbl: Label.t): bool => label(t) == lbl;
+let label = (t: t): FormLabel.t => Form.label_of(t.form);
+let mold = (t: t): Mold.t => {
+  TypingWork.add(1);
+  Form.mold_of(t.form, t.sort);
+};
+let has_label = (t: t, lbl: FormLabel.t): bool => label(t) == lbl;
 let arity = (t: t): int => List.length(label(t));
 let token = (t: t, i: int): Token.t => List.nth_exn(label(t), i);
 /* The token of a single-token tile */
@@ -37,7 +40,8 @@ let is_case = (t: t): bool => t.form == Form.Compound(Case);
 
 let is_semi = (t: t): bool => t.form == Form.Compound(CellJoin);
 
-let is_dot = (t: t): bool => t.form == Form.Compound(Dot);
+let is_dot = (t: t): bool =>
+  t.form == Form.Compound(Dot) || t.form == Form.Compound(DoubleDot);
 
 let is_tuple_label_eq = (t: t): bool =>
   t.form == Form.Compound(TupleLabeled);
@@ -113,9 +117,14 @@ let has_end = (d: Direction.t, t) =>
   };
 
 let nibs = (t: t) => {
-  let (l, _) = Mold.nibs(~index=l_shard(t), mold(t));
-  let (_, r) = Mold.nibs(~index=r_shard(t), mold(t));
-  (l, r);
+  let mold = mold(t);
+  switch (t.shards) {
+  | [index] => Mold.nibs(~index, mold)
+  | _ =>
+    let (l, _) = Mold.nibs(~index=l_shard(t), mold);
+    let (_, r) = Mold.nibs(~index=r_shard(t), mold);
+    (l, r);
+  };
 };
 
 let shapes = (t: t) => {
@@ -123,24 +132,29 @@ let shapes = (t: t) => {
   (l.shape, r.shape);
 };
 
-/* Whole-form left nib (unlike [nibs], ignores which shards are present) */
-let has_concave_left_nib = (t: t): bool =>
-  switch (mold(t).nibs) {
-  | ({ shape: Concave(_), _ }, _) => true
-  | _ => false
-  };
-
 let to_piece = t => Tile(t);
 
+/* Map a tile's children, keeping the tile itself (the same object) when
+   every child comes back as the same object. Segment.map_deep and
+   EditIdentity.restore share this rule, so callers can detect change with
+   phys_equal. */
+let map_children = (f: Base.segment => Base.segment, t: t): t => {
+  let children = ListUtil.map_keep(f, t.children);
+  phys_equal(children, t.children)
+    ? t
+    : {
+      ...t,
+      children,
+    };
+};
+
+/* Where a delimiter is missing, a child has the sort of the slot that it
+   starts in, as for Segment.remold. */
 let sorted_children = (t: t) => {
   let mold = mold(t);
   Aba.mk(t.shards, t.children)
   |> Aba.aba_triples
-  |> List.map(~f=((l, child, r)) => {
-       let (_, l) = Mold.nibs(~index=l, mold);
-       let (r, _) = Mold.nibs(~index=r, mold);
-       (l.sort == r.sort ? l.sort : Any, child);
-     });
+  |> List.map(~f=((l, child, _)) => (Mold.child_sort(mold, l), child));
 };
 
 let contained_children = (t: t): list((t, Base.segment, t)) =>

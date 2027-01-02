@@ -48,7 +48,8 @@ let add_abbr:
 let del_abbr: (p('a), ~index: int) => p('a);
 let del_premise: (p('a), ~pos: pos) => p('a);
 let pop_premise: (p('a), ~pos: pos) => p('a);
-let push_premise: (p('a), ~pos: pos) => p('a);
+let push_premise:
+  (p(Haz3lcore.Editor.Model.t), ~pos: pos) => p(Haz3lcore.Editor.Model.t);
 let switch_rule:
   (
     p(Haz3lcore.Editor.Model.t),
@@ -94,7 +95,8 @@ type stitched('a) = {
   trees: list(Util.Tree.p(option('a))),
 };
 let map_stitched: ((pos, 'a) => 'b, stitched('a)) => stitched('b);
-let get_stitched: (pos, stitched('a)) => 'a;
+/** `None` when `pos` names no cell. */
+let get_stitched_opt: (pos, stitched('a)) => option('a);
 let put_stitched: (pos, stitched('a), 'a) => stitched('a);
 let term_of: Haz3lcore.Editor.t => Language.Exp.t;
 let stitch_term: Core.Memo.fn(p(Haz3lcore.Editor.t), stitched(TermItem.t));

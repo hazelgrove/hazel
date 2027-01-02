@@ -32,11 +32,15 @@ type t = {
   assist: bool,
   dynamics: bool,
   probe_all: bool,
+  incremental_eval: bool,
   auto_reindent: bool,
   format_shortcut: FormatShortcut.t,
   indentation_ux: bool,
   flip_animations: bool,
   display_warnings: bool,
+  /* Show the `poly`s, `typfun`s and `@<…>` that implicit quantification
+     inserts, dimmed; see ImplicitQuantification. */
+  show_implicit_quantifiers: bool,
   selection_chunkiness: bool,
   evaluation: Evaluation.t,
 };

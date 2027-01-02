@@ -13,7 +13,7 @@ let eval_timeout_ms = 20000; // Evaluation timeout in ms
 type callbacks = {
   on_result: Response.t => unit,
   on_timeout: Request.batch => unit,
-  on_ack: ServerMessage.reuse_predictions => unit,
+  on_ack: Request.batch => unit,
   on_stream: (key, ServerMessage.stream_update) => unit,
 };
 
@@ -21,6 +21,8 @@ type latest = {
   request: Request.t,
   callbacks,
   ack_retries: int,
+  /* The request_id that originally asked for each key in [request.batch]. */
+  owners: list((key, int)),
 };
 
 /* The live worker's latest coverage, and the last from each worker
@@ -31,7 +33,16 @@ let retired_coverage: ref(list(string)) = ref([]);
 let worker_coverage = (): list(string) =>
   Option.to_list(live_coverage^) @ retired_coverage^;
 
-let next_request_id = ref(0);
+/* The last number given to a request. */
+let last_request_id = ref(0);
+/* The last there was when the page last cancelled. */
+let last_abandoned = ref(0);
+
+let new_request_id = (): int => {
+  last_request_id := last_request_id^ + 1;
+  last_request_id^;
+};
+let is_abandoned = (request_id: int): bool => request_id <= last_abandoned^;
 let latest_request: ref(option(latest)) = ref(None);
 let ack_timeout_id = ref(None);
 let eval_timeout_id = ref(None);
@@ -135,14 +146,13 @@ let fail_latest = latest => {
   latest.callbacks.on_timeout(latest.request.batch);
 };
 
-/* Drop the in-flight request without invoking timeout/result callbacks.
- * Used when navigating away (slide/exercise switch) so stale stream chunks
- * cannot land on the newly selected editor. The worker may still finish the
- * abandoned request; client-side with_latest ignores its messages. A
+/* Drop the in-flight request without invoking timeout/result callbacks. The
+ * worker may still finish it; client-side with_latest ignores its messages. A
  * subsequent request() posts Evaluate and the server abandons stale slices. */
 let cancel = (): unit => {
   clear_timeouts();
   latest_request := None;
+  last_abandoned := last_request_id^;
 };
 
 let setup_worker_message_handler = worker => {
@@ -152,10 +162,13 @@ let setup_worker_message_handler = worker => {
       let now = Util.JsUtil.precise_timestamp();
       switch (Active.decode_response(evt##.data)) {
       | ServerMessage.Ack({ request_id }) =>
-        /* Liveness only — reuse tinting arrives next via ReusePlan. */
-        with_latest(request_id, _ => clear_timer(ack_timeout_id))
-      | ServerMessage.ReusePlan({ request_id, initial }) =>
-        with_latest(request_id, latest => latest.callbacks.on_ack(initial))
+        with_latest(
+          request_id,
+          latest => {
+            clear_timer(ack_timeout_id);
+            latest.callbacks.on_ack(latest.request.batch);
+          },
+        )
       | ServerMessage.Stream({ request_id, key, update }) =>
         with_latest(request_id, latest =>
           latest.callbacks.on_stream(key, update)
@@ -253,29 +266,44 @@ let rec start_ack_timeout = (~cold_start, latest) => {
   );
 };
 
+let owner_of = (prev: latest, key: key): int =>
+  List.Assoc.find(prev.owners, key, ~equal=String.equal)
+  |> Option.value(~default=prev.request.request_id);
+
 /* A request supersedes the one in flight only for the keys it carries:
-   the rest of the old batch rides along, its replies still going to the
-   old callbacks. Otherwise a cell whose inputs have not changed since
-   never hears back (Next onto a task slide: the slide's Auto Probe
-   default re-requests YourImpl alone, and HiddenTests stayed empty). */
+   the rest of the old batch rides along when its cell still owns that
+   request, its replies still going to the old callbacks. Otherwise a cell
+   whose inputs have not changed since never hears back (Next onto a task
+   slide: the slide's Auto Probe default re-requests YourImpl alone, and
+   HiddenTests stayed empty), while a cell whose request was cleared (such
+   as a hidden theorem goal) is dropped rather than holding back the batch.
+
+   The old callbacks answer with the old request's number (EvalRequest), as
+   they must: it is the one that a carried cell has kept. */
 let supersede =
-    (prev: option(latest), batch: Request.batch, callbacks: callbacks)
-    : (Request.batch, callbacks) =>
+    (
+      ~keep=(_, _) => true,
+      prev: option(latest),
+      ~request_id: int,
+      batch: Request.batch,
+      callbacks: callbacks,
+    )
+    : (Request.batch, callbacks, list((key, int))) => {
+  let fresh_owners = List.map(batch, ~f=((key, _)) => (key, request_id));
   switch (prev) {
-  | None => (batch, callbacks)
+  | None => (batch, callbacks, fresh_owners)
   | Some(prev) =>
-    /* Invariant: a key is absent from [batch] only because its inputs did not
-       change, so the old request's expr/prev for it are still current. A
-       caller that omits a cell for any other reason (say, after an edit)
-       would get the stale value evaluated and delivered as if fresh. */
     let carried =
       List.filter(prev.request.batch, ~f=((key, _)) =>
         !List.Assoc.mem(batch, key, ~equal=String.equal)
+        && keep(key, owner_of(prev, key))
       );
     switch (carried) {
-    | [] => (batch, callbacks)
+    | [] => (batch, callbacks, fresh_owners)
     | [_, ..._] =>
       let is_old = key => List.Assoc.mem(carried, key, ~equal=String.equal);
+      let carried_owners =
+        List.map(carried, ~f=((key, _)) => (key, owner_of(prev, key)));
       let split = (old_f, new_f, items) => {
         let (old, fresh) =
           List.partition_tf(items, ~f=((key, _)) => is_old(key));
@@ -298,53 +326,55 @@ let supersede =
               update,
             ),
         },
+        fresh_owners @ carried_owners,
       );
     };
   };
+};
 
 let request =
     (
-      batch: Request.batch,
+      request: Request.t,
+      ~keep: (key, int) => bool,
       ~on_result: Response.t => unit,
       ~on_timeout: Request.batch => unit,
-      ~on_ack: ServerMessage.reuse_predictions => unit,
+      ~on_ack: Request.batch => unit,
       ~on_stream: (key, ServerMessage.stream_update) => unit,
     )
-    : unit =>
-  switch (batch) {
-  | [] => ()
-  | _ =>
-    clear_timeouts();
-    let (batch, callbacks) =
-      supersede(
-        latest_request^,
-        batch,
-        {
-          on_result,
-          on_timeout,
-          on_ack,
-          on_stream,
-        },
-      );
-    next_request_id := next_request_id^ + 1;
-    let request: Request.t = {
-      request_id: next_request_id^,
-      batch,
-    };
-    /* The request id doubles as the metrics row id, so the two panels correlate.
-     * Benchmarking the request-side encodings happens before the post, keeping
-     * that (heavy) work outside the latency clock. */
-    WorkerMetrics.record_request(
-      request.request_id,
-      ClientMessage.Evaluate(request),
+    : unit => {
+  clear_timeouts();
+  let (batch, callbacks, owners) =
+    supersede(
+      ~keep,
+      latest_request^,
+      ~request_id=request.request_id,
+      request.batch,
+      {
+        on_result,
+        on_timeout,
+        on_ack,
+        on_stream,
+      },
     );
-    let latest = {
-      request,
-      callbacks,
-      ack_retries: 0,
-    };
-    latest_request := Some(latest);
-    post_evaluate(get_worker(), latest.request);
-    start_eval_timeout(latest);
-    start_ack_timeout(~cold_start=false, latest);
+  let request = {
+    ...request,
+    batch,
   };
+  /* The request id doubles as the metrics row id, so the two panels correlate.
+   * Benchmarking the request-side encodings happens before the post, keeping
+   * that (heavy) work outside the latency clock. */
+  WorkerMetrics.record_request(
+    request.request_id,
+    ClientMessage.Evaluate(request),
+  );
+  let latest = {
+    request,
+    callbacks,
+    ack_retries: 0,
+    owners,
+  };
+  latest_request := Some(latest);
+  post_evaluate(get_worker(), latest.request);
+  start_eval_timeout(latest);
+  start_ack_timeout(~cold_start=false, latest);
+};

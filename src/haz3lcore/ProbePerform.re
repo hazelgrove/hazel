@@ -42,12 +42,14 @@ let maybe_rm_pin = (ids: list(Id.t)): (Zipper.t => Zipper.t) =>
       }
     );
 
-let has_no_probes = (z: Zipper.t): bool =>
-  List.is_empty(z.refractors.manuals)
-  && Id.Map.is_empty(z.refractors.multis.ids);
+let has_no_focus_probes = (z: Zipper.t): bool =>
+  Id.Map.is_empty(z.refractors.multis.ids)
+  && List.is_empty(Refractors.focus_probe_ids(z.refractors));
 
+/* Without a probe that chooses the focus, a call left in it could neither
+ * follow an edit nor be changed. */
 let maybe_reset_cursor = (z: Zipper.t): Zipper.t =>
-  has_no_probes(z) ? SampleFocusPerform.reset(z) : z;
+  has_no_focus_probes(z) ? SampleFocusPerform.reset(z) : z;
 
 let rm_multi =
     (
@@ -103,12 +105,49 @@ let rm_manual = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
   |> maybe_rm_pin(ids)
   |> maybe_reset_cursor;
 
-/* After edits, probes can reflow onto the same line; keep the rightmost, drop the rest. */
+/* A saved program can have a probe on a labeled entry: put it on the value. */
+let move_probes_to_values = (~info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
+  List.fold_left(
+    ~f=
+      (z, (id, entry)) => {
+        let value_id = ProbeTargets.entry_to_value(id, info_map);
+        Id.equal(id, value_id)
+          ? z
+          : Zipper.update_manuals(
+              manuals =>
+                List.Assoc.add(
+                  List.Assoc.remove(manuals, id, ~equal=Id.equal),
+                  value_id,
+                  entry,
+                  ~equal=Id.equal,
+                ),
+              z,
+            );
+      },
+    ~init=z,
+    z.refractors.manuals,
+  );
+
+/* Statics may lag an edit. Only look inside projectors if both indexes
+   miss: a folded comment has neither a term nor a visible measurement.
+   Nested projectors have their own entries in syntax.projectors. */
+let live_target = (~syntax: CachedSyntax.t, id) =>
+  Id.Map.mem(syntax.term_data, id)
+  || Option.is_some(Measured.find_opt_by_id(id, syntax.measured))
+  || Id.Map.exists(syntax.projectors, ~f=p =>
+       Segment.exists_deep(
+         ~f=piece => Id.equal(Piece.id(piece), id),
+         [p.syntax],
+       )
+     );
+
+/* Drop probes whose syntax was deleted. Of those that reflow onto the
+   same line, keep the rightmost. */
 let remove_colliding_probes = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t => {
-  let row_to_probes =
+  let (row_to_probes, departed) =
     List.fold_right(
       ~f=
-        ((probe_id, _), acc) =>
+        ((probe_id, _), (acc, departed)) =>
           switch (
             TermData.extreme_measures(
               probe_id,
@@ -119,15 +158,19 @@ let remove_colliding_probes = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =
           | Some((_, end_pt)) =>
             let existing =
               IntMap.find_opt(end_pt.row, acc) |> Option.value(~default=[]);
-            IntMap.add(
-              end_pt.row,
-              [(probe_id, end_pt.col), ...existing],
-              acc,
+            (
+              IntMap.add(
+                end_pt.row,
+                [(probe_id, end_pt.col), ...existing],
+                acc,
+              ),
+              departed,
             );
-          | None => acc
+          | None when live_target(~syntax, probe_id) => (acc, departed)
+          | None => (acc, [probe_id, ...departed])
           },
       z.refractors.manuals,
-      ~init=IntMap.empty,
+      ~init=(IntMap.empty, []),
     );
 
   let ids_to_remove =
@@ -143,10 +186,8 @@ let remove_colliding_probes = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =
           to_remove @ acc;
         },
       row_to_probes,
-      [],
+      departed,
     );
-
-  /* 3. Remove colliding probes */
   rm_manual(ids_to_remove, z);
 };
 
@@ -239,17 +280,27 @@ let rm_suppression = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
 
 let add_ids_from_multi_term =
     (~syntax: CachedSyntax.t, ~info_map: Statics.Map.t, z: Zipper.t): Zipper.t => {
-  let auto_ids =
-    Id.Map.to_alist(z.refractors.multis.ids) |> List.map(~f=fst);
+  /* Prune anchors before rebuilding their ephemerals and suppressions. */
+  let anchors =
+    Id.Map.filter_keys(z.refractors.multis.ids, ~f=live_target(~syntax));
   let all_ids =
-    List.concat_map(~f=ids_from_term(~syntax, ~info_map), auto_ids);
+    List.concat_map(
+      ~f=ids_from_term(~syntax, ~info_map),
+      Id.Map.keys(anchors),
+    );
   let z =
-    Zipper.update_suppressed(
-      suppressed =>
-        Id.Map.filteri(suppressed, ~f=(~key as id, ~data as _) =>
-          List.mem(all_ids, id, ~equal=Id.equal)
-        ),
-      z,
+    Zipper.update_refractors(z, r =>
+      {
+        ...r,
+        multis: {
+          ...r.multis,
+          ids: anchors,
+          suppressed:
+            Id.Map.filter_keys(r.multis.suppressed, ~f=id =>
+              List.mem(all_ids, id, ~equal=Id.equal)
+            ),
+        },
+      }
     );
   let manual_ids = List.map(~f=fst, z.refractors.manuals);
   let ids =
@@ -372,18 +423,27 @@ let toggle_multi =
     }
   };
 
-/* Definition forms (Let/Test): the unified probe action uses a multi probe (per-line expansion) rather than manual. */
+/* A definition can span several lines. Toggle one probe per line. */
 let is_definition_form = (id: Id.t, info_map: Statics.Map.t): bool =>
   switch (Statics.Map.lookup(id, info_map)) {
-  | Some(InfoExp({ user_term: { term: Let(_, _, _), _ }, _ })) => true
   | Some(
-      InfoExp({ user_term: { term: Test(_) | HintedTest(_, _), _ }, _ }),
+      InfoExp({
+        user_term:
+          { term: Let(_) | ModuleExp(_) | Test(_) | HintedTest(_), _ },
+        _,
+      }),
+    )
+  | Some(
+      InfoMod({
+        user_term: { term: ModLet(_) | ModuleMod(_) | ModRenamed(_), _ },
+        _,
+      }),
     ) =>
     true
   | _ => false
   };
 
-/* Unified probe toggle: on definition forms (Let, Test), adds/removes multi
+/* Unified probe toggle: on definitions and tests, adds/removes multi
    probes; on other terms, adds/removes manual probes. This merges the
    previously separate ToggleManual/ToggleMulti actions into a single
    context-sensitive action behind one keyboard shortcut (Cmd+E). */
@@ -478,26 +538,42 @@ let toggle_probe =
 /* For function-sugar (`let f(args) = body`, or curried `let f(x)(y) = body`),
    params live in the surface binder outside the body's rows, so return their
    pattern ids (one per argument group) to anchor separately.
-   Climb to the enclosing Let (not parent_term_of: desugaring inserts Fun parents). */
+   Desugaring inserts Fun parents. Climb past them to the enclosing let
+   expression or module item. */
 let function_sugar_param_anchors =
     (info_map: Statics.Map.t, def_id: Id.t): list(Id.t) => {
   let anchors = {
     let* ci = Statics.Map.lookup(def_id, info_map);
+    /* A call in the continuation belongs to its caller. Only the
+       definition itself receives the written value parameters. */
+    let anchor = (pat, def: Exp.t) =>
+      if (Id.equal(def_id, Exp.rep_id(def))) {
+        SugaredLet.detect(pat)
+        |> Option.map(~f=((_, args, _)) =>
+             List.map(SugaredLet.value_params(args), ~f=Pat.rep_id)
+           );
+      } else {
+        None;
+      };
     let rec climb = (ancs: list(Id.t)): option(list(Id.t)) =>
       switch (ancs) {
       | [] => None
       | [anc_id, ...rest] =>
         switch (Statics.Map.lookup(anc_id, info_map)) {
-        | Some(InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ })) =>
-          /* Anchor params only when def_id is THIS let's def (the fn body); if it's the `in` body (a call site) the params are someone else's. Stop at the first let either way. */
-          if (Id.equal(def_id, IdTagged.rep_id(def))) {
-            FunctionSugar.detect(pat)
-            |> Option.map(~f=((_, args, _)) =>
-                 List.map(args, ~f=Pat.rep_id)
-               );
-          } else {
-            None;
-          }
+        | Some(InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ }))
+        | Some(
+            InfoMod({
+              user_term:
+                { term: ModLet(pat, def) | ModRenamed(_, pat, def), _ },
+              _,
+            }),
+          ) =>
+          anchor(pat, def)
+        | Some(
+            InfoExp({ user_term: { term: ModuleExp(mp, def, _), _ }, _ }),
+          )
+        | Some(InfoMod({ user_term: { term: ModuleMod(mp, def), _ }, _ })) =>
+          anchor(MPat.to_pat(mp), def)
         | _ => climb(rest)
         }
       };
@@ -611,11 +687,23 @@ let step_into_call_stack =
   /* Schedule focus back to the main editor after render */
   FocusEffect.schedule_editor();
 
-  Move.jump_to_id_indicated(z, jump_target);
+  Move.jump_to_tile(z, jump_target);
 };
 
-let can_statics = (id: Id.t, info_map: Statics.Map.t): bool =>
-  Info.is_typable_term(Statics.Map.lookup(id, info_map));
+/* An item of a module has no type, but what it defines does: its type probe is
+   there, as its value probe is. */
+let can_statics = (id: Id.t, info_map: Statics.Map.t): bool => {
+  let id = ProbeTargets.entry_to_value(id, info_map);
+  let typable = id => Info.is_typable_term(Statics.Map.lookup(id, info_map));
+  switch (Statics.Map.lookup(id, info_map)) {
+  | Some(InfoMod(_)) =>
+    switch (statics_targets(id, info_map)) {
+    | [] => false
+    | targets => List.for_all(~f=typable, targets)
+    }
+  | _ => typable(id)
+  };
+};
 
 /* Type annotations don't support auto mode or pins. */
 let toggle_statics =
@@ -624,7 +712,7 @@ let toggle_statics =
   if (!can_statics(id, info_map)) {
     z;
   } else {
-    let target_ids = target_subterm_ids(id, info_map);
+    let target_ids = statics_targets(id, info_map);
     let add_statics = z =>
       List.fold_left(
         ~f=(z, id) => Zipper.add_manual(id, Statics, z),
@@ -648,7 +736,7 @@ let place_statics_at =
   if (!can_statics(id, info_map)) {
     z;
   } else {
-    let target_ids = target_subterm_ids(id, info_map);
+    let target_ids = statics_targets(id, info_map);
     let add_statics = z =>
       List.fold_left(
         ~f=(z, tid) => Zipper.add_manual(tid, Statics, z),
@@ -668,7 +756,7 @@ let place_statics_at =
 /** Remove only statics manual entries for targets of this path; leaves probes intact. */
 let remove_statics_at =
     (id: Id.t, info_map: Statics.Map.t, z: Zipper.t): Zipper.t => {
-  let target_ids = target_subterm_ids(id, info_map);
+  let target_ids = statics_targets(id, info_map);
   Zipper.update_manuals(
     manuals =>
       List.filter(
@@ -684,6 +772,21 @@ let remove_statics_at =
   );
 };
 
+/* The term a toggle acts on: the selected one, and else the indicated one.
+   No position indicates the + of n+m, so it has to be selected. */
+let toggle_target =
+    (~syntax: CachedSyntax.t, z: Zipper.t): option((Id.t, Zipper.t)) =>
+  switch (z.selection.content) {
+  | [] => Indicated.index(z) |> Option.map(~f=id => (id, z))
+  | [_, ..._] as selected =>
+    TermData.get_root_id_using_ranges(
+      selected,
+      syntax.term_data,
+      syntax.measured,
+    )
+    |> Option.map(~f=id => (id, Move.unselect_at_focus(z)))
+  };
+
 let go =
     (
       ~statics as { info_map, _ }: CachedStatics.t,
@@ -694,25 +797,9 @@ let go =
     : Zipper.t =>
   switch (a) {
   | ToggleManual =>
-    switch (z.selection.content) {
-    | [] =>
-      switch (Indicated.index(z)) {
-      | None => z
-      | Some(id) => toggle_probe(~syntax, id, ~info_map, z)
-      }
-    | _ =>
-      switch (
-        TermData.get_root_id_using_ranges(
-          z.selection.content,
-          syntax.term_data,
-          syntax.measured,
-        )
-      ) {
-      | Some(id) =>
-        let z = Zipper.unselect(z);
-        toggle_probe(~syntax, id, ~info_map, z);
-      | None => z
-      }
+    switch (toggle_target(~syntax, z)) {
+    | Some((id, z)) => toggle_probe(~syntax, id, ~info_map, z)
+    | None => z
     }
   | ToggleAuto =>
     switch (Indicated.index(z)) {
@@ -720,8 +807,8 @@ let go =
     | None => z
     }
   | ToggleStatics =>
-    switch (Indicated.index(z)) {
-    | Some(id) => toggle_statics(~syntax, id, info_map, z)
+    switch (toggle_target(~syntax, z)) {
+    | Some((id, z)) => toggle_statics(~syntax, id, info_map, z)
     | None => z
     }
   | StepInto(call_stack, frame) =>
@@ -740,7 +827,7 @@ let go =
       };
     /* Pin actions carry no sample (the pinned CALL may not itself be
      * probed); the span ref comes from stack decomposition, opened=None. */
-    SampleFocusPerform.toggle_pin_call(z, call_stack, None);
+    SampleFocusPerform.toggle_pin_call(z, call_stack);
   | RemoveAll =>
     z
     |> Zipper.update_manuals(_ => [])
@@ -757,13 +844,8 @@ let go =
     |> SampleFocusPerform.reset
   };
 
-let refractor_kind = (id: Id.t, z: Zipper.t): option(ProjectorCore.Kind.t) => {
-  Option.first_some(
-    List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal),
-    Id.Map.find(z.refractors.multis.ephemerals, id),
-  )
-  |> Option.map(~f=(entry: Refractors.entry) => entry.kind);
-};
+let refractor_kind = (id: Id.t, z: Zipper.t): option(ProjectorCore.Kind.t) =>
+  Refractors.kind_at(id, z.refractors);
 
 let can_probe = (id: Id.t, info_map: Statics.Map.t): bool =>
   !List.is_empty(target_subterm_ids(id, info_map));

@@ -91,9 +91,4 @@ let export_transitionary_module: ('a, state) => string;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent_tutorial_mode = list((pos, Haz3lcore.PersistentZipper.t));
 let unpersist:
-  (
-    ~instructor_mode: bool,
-    Core.List.Assoc.t(pos, Haz3lcore.PersistentZipper.t),
-    spec
-  ) =>
-  spec;
+  (Core.List.Assoc.t(pos, Haz3lcore.PersistentZipper.t), spec) => spec;

@@ -551,6 +551,30 @@ let tests = (
       },
     ),
     test_case(
+      "split_at_nones keeps leading and trailing empty lists",
+      `Quick,
+      () => {
+        check(
+          list(list(int)),
+          "Leading None",
+          [[], [1, 2]],
+          ListUtil.split_at_nones([None, Some(1), Some(2)]),
+        );
+        check(
+          list(list(int)),
+          "Trailing and repeated Nones",
+          [[1], [], [2], []],
+          ListUtil.split_at_nones([Some(1), None, None, Some(2), None]),
+        );
+        check(
+          list(list(int)),
+          "Empty",
+          [[]],
+          ListUtil.split_at_nones([]),
+        );
+      },
+    ),
+    test_case(
       "group_consecutive with custom predicate",
       `Quick,
       () => {
@@ -565,5 +589,89 @@ let tests = (
         );
       },
     ),
-  ],
+    test_case(
+      "forall_opt and forall2_opt: Some(false) decides despite None",
+      `Quick,
+      () => {
+        check(
+          option(bool),
+          "forall_opt empty",
+          Some(true),
+          ListUtil.forall_opt(Fn.id, []),
+        );
+        check(
+          option(bool),
+          "forall_opt Some(false) before None",
+          Some(false),
+          ListUtil.forall_opt(Fn.id, [Some(false), None]),
+        );
+        check(
+          option(bool),
+          "forall_opt None before Some(false)",
+          Some(false),
+          ListUtil.forall_opt(Fn.id, [None, Some(false)]),
+        );
+        check(
+          option(bool),
+          "forall_opt None and Some(true)",
+          None,
+          ListUtil.forall_opt(Fn.id, [Some(true), None, Some(true)]),
+        );
+        check(
+          option(bool),
+          "forall2_opt None before Some(false)",
+          Some(false),
+          ListUtil.forall2_opt(
+            (a, _) => a,
+            [None, Some(false)],
+            [(), ()],
+          ),
+        );
+        check(
+          option(bool),
+          "forall2_opt different lengths after None",
+          Some(false),
+          ListUtil.forall2_opt((a, _) => a, [None], [(), ()]),
+        );
+      },
+    ),
+  ]
+  @ QuickAndSlow.law(
+      ~quick=30,
+      ~count=200,
+      "A definite difference decides in every order",
+      QCheck.make(
+        ~print=QCheck.Print.list(QCheck.Print.option(QCheck.Print.bool)),
+        QCheck.Gen.(
+          list_size(
+            int_bound(20),
+            oneof_list([None, Some(true), Some(false)]),
+          )
+        ),
+      ),
+      xs => {
+        let expected =
+          if (List.mem(xs, Some(false), ~equal=Option.equal(Bool.equal))) {
+            Some(false);
+          } else if (List.exists(xs, ~f=Option.is_none)) {
+            None;
+          } else {
+            Some(true);
+          };
+        List.for_all(
+          [xs, List.rev(xs)],
+          ~f=ys => {
+            let units = List.map(ys, ~f=_ => ());
+            let same = Option.equal(Bool.equal, expected);
+            same(ListUtil.forall_opt(Fn.id, ys))
+            && same(ListUtil.forall2_opt((x, ()) => x, ys, units))
+            && Option.equal(
+                 Bool.equal,
+                 Some(false),
+                 ListUtil.forall2_opt((x, ()) => x, ys, [(), ...units]),
+               );
+          },
+        );
+      },
+    ),
 );

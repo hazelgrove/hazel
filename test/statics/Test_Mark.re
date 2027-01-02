@@ -19,25 +19,26 @@ let ordered = (): list(Mark.t) => [
   BuiltinError(ArgumentMustBeTuple),
   Free("x"),
   IsBadPartialAp(NoDeferredArgs),
-  InexhaustiveMatch(Typ.int(), [Redundant], hole_any()),
+  InexhaustiveMatch([Redundant], hole_any()),
   BadTrivAp(Typ.int()),
   BadOperator("+++"),
   ExpectationMismatch({
     ana: Typ.int(),
     syn: Typ.bool(),
     written_size: None,
+    is_undecided: false,
   }),
   BadToken("@"),
   BadLabel(hole_any()),
+  InvalidLabel("b", ["a"]),
+  UnexpectedLabelSort("a"),
   TPatNotAVar(NotCapitalized),
   TypFreeTypeVariable("a"),
-  TypParseFailure,
-  TupleLabelError({
-    malformed_labels: [hole_any()],
-    duplicate_labels: ["a"],
-    invalid_labels: ["b"],
-    typ: Typ.int(),
+  TypVariableCalled({
+    name: "a",
+    called: "b",
   }),
+  TypParseFailure,
   IsDeferral(InAp),
   FreeConstructor("C"),
   NoMeet(
@@ -55,7 +56,11 @@ let ordered = (): list(Mark.t) => [
   ),
   Redundant,
   ExpectedConstructor,
+  ExpectedSignatureName,
+  ExpectedTheoremName,
+  ExpectedStringLiteral,
   IsMulti,
+  DuplicateLabel("a", Typ.int()),
   DuplicateVar("x", Typ.int()),
 ];
 
@@ -91,11 +96,13 @@ let compare_tests = [
             ana: Typ.int(),
             syn: Typ.bool(),
             written_size: None,
+            is_undecided: false,
           }),
           ExpectationMismatch({
             ana: Typ.string(),
             syn: Typ.float(),
             written_size: None,
+            is_undecided: false,
           }),
         ),
       );
@@ -156,10 +163,9 @@ let highest_tests = [
 ];
 
 let syntax_error_tests = [
-  test_case(
-    "Exp/Pat: a bad token or multi-hole on top is a syntax error", `Quick, () => {
+  test_case("A bad token or multi-hole on top is a syntax error", `Quick, () => {
     List.iter(
-      [Sort.Exp, Sort.Pat],
+      [Sort.Exp, Sort.Pat, Sort.Label, Sort.Sig, Sort.MPat],
       ~f=sort => {
         let s = Sort.show(sort);
         check(
@@ -229,8 +235,6 @@ let syntax_error_tests = [
         Sort.TPat,
         Sort.Rul,
         Sort.Mod,
-        Sort.Sig,
-        Sort.MPat,
       ],
       ~f=sort =>
       check(

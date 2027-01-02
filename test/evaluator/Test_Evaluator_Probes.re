@@ -3,46 +3,21 @@ open Util;
 open Haz3lcore;
 open Language;
 
-/* Line-based probe testing infrastructure.
- *
- * Tests probes by line number. Assumes at most one probed term ending per line.
- *
- * Usage:
- *   probe_line_test(
- *     "test name",
- *     {|let x = ^^probe(1 + 2)
- *       in x|},
- *     [(0, ["3"])],  // Line 0 has probe with value "3"
- *   )
- *
- * Known limitations / cases not pursued:
- *
- * - Parens inside probe: ^^probe((expr)) loses the ID due to parens stripping
- *   during elaboration. Parens *outside* probe are fine.
- *
- * - TypFun: Hits `[failure] patterns should be handled separately in substitution`
- *   - a polymorphism evaluation bug, not a probe issue.
- *
- * - Fun with ascription: Function values get Fold projectors automatically
- *   applied in output. The ID preservation is in place but untested.
- *
- * - Floats: Printed representation varies (4. vs 4.0) - didn't bother
- *
- * - Test expressions: Always return unit - didn't bother
- *
- * - Multiple probed terms ending on same line: Not supported. Use multi-line
- *   constructs (lists, lets) to ensure probed terms end on different lines.
- */
+/* Compare by the first line of each probed term. A probe on an untaken
+   branch has an empty list. A missing probe has no row. Probes sharing a
+   line are pooled, so use separate lines to distinguish their values. */
 
 /* Convert a sample value to a string for comparison */
 let format_sample_value = (value: Exp.t): string => {
   let seg =
     ExpToSegment.exp_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
       ~settings={
         ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.off),
         show_unknown_as_hole: false,
         use_literal_lexemes: true,
         hole_tiles: false,
+        show_implicit_quantifiers: true,
       },
       value |> DHExp.strip_ascriptions,
     );
@@ -56,7 +31,7 @@ let format_sample_value = (value: Exp.t): string => {
 let get_samples_by_line = (code: string): IntMap.t(list(string)) => {
   /* Parse to zipper */
   switch (Parser.to_zipper(~root=Exp, code)) {
-  | None => IntMap.empty
+  | None => fail("Failed to parse: " ++ code)
   | Some(z) =>
     let MakeTerm.{ term, term_data, _ } =
       MakeTerm.from_zip_for_sem(z, ~root=Exp);
@@ -81,84 +56,56 @@ let get_samples_by_line = (code: string): IntMap.t(list(string)) => {
         Id.Map.empty,
       );
 
-    /* Build map from line number to samples using TermData */
+    /* Include unevaluated targets, and keep unexpected samples visible. */
+    let all =
+      Id.Map.merge_skewed(
+        probes,
+        Id.Map.map(targets, ~f=_ => []),
+        ~combine=(~key as _, samples, _) =>
+        samples
+      );
     Sample.Map.fold(
-      (probe_id, samples, acc) => {
-        switch (TermData.extreme_measures(probe_id, term_data, measured)) {
+      (id, samples, acc) => {
+        switch (TermData.extreme_measures(id, term_data, measured)) {
+        | None => fail("probe has no source location in " ++ code)
         | Some((start, _)) =>
-          let line = start.row;
-          let formatted_values =
-            List.map(
-              ~f=(s: Sample.t) => format_sample_value(s.value),
-              samples,
+          let values =
+            List.map(samples, ~f=(s: Sample.t) =>
+              format_sample_value(s.value)
             );
           let existing =
-            IntMap.find_opt(line, acc) |> Option.value(~default=[]);
-          IntMap.add(line, existing @ formatted_values, acc);
-        | None => acc
+            IntMap.find_opt(start.row, acc) |> Option.value(~default=[]);
+          IntMap.add(start.row, existing @ values, acc);
         }
       },
-      probes,
+      all,
       IntMap.empty,
     );
   };
 };
 
-/* Main test function: check that probes on specified lines have expected values */
-let probe_line_test =
-    (name: string, code: string, expected: list((int, list(string)))) => {
+let check_rows = (testable, observe, name, code, expected) =>
   test_case(
     name,
     `Quick,
     () => {
-      let actual_by_line = get_samples_by_line(code);
-
-      List.iter(
-        ~f=
-          ((line, expected_values)) => {
-            let actual_values =
-              IntMap.find_opt(line, actual_by_line)
-              |> Option.value(~default=[]);
-            check(
-              list(string),
-              sprintf("Line %d", line),
-              expected_values,
-              actual_values,
-            );
-          },
-        expected,
+      let rows =
+        get_samples_by_line(code)
+        |> IntMap.bindings
+        |> List.map(~f=((line, samples)) => (line, observe(samples)));
+      let ordered =
+        List.sort(~compare=((i, _), (j, _)) => Int.compare(i, j));
+      check(
+        list(pair(int, testable)),
+        code,
+        ordered(expected),
+        ordered(rows),
       );
     },
   );
-};
 
-/* Test function: check that probes on specified lines have expected sample COUNTS */
-let probe_count_test =
-    (name: string, code: string, expected: list((int, int))) => {
-  test_case(
-    name,
-    `Quick,
-    () => {
-      let actual_by_line = get_samples_by_line(code);
-
-      List.iter(
-        ~f=
-          ((line, expected_count)) => {
-            let actual_values =
-              IntMap.find_opt(line, actual_by_line)
-              |> Option.value(~default=[]);
-            check(
-              int,
-              sprintf("Line %d sample count", line),
-              expected_count,
-              List.length(actual_values),
-            );
-          },
-        expected,
-      );
-    },
-  );
-};
+let probe_line_test = check_rows(list(string), Fn.id);
+let probe_count_test = check_rows(int, List.length);
 
 /* ===== Test Groups ===== */
 
@@ -394,8 +341,9 @@ in x + y|},
   probe_line_test(
     "Probes in both if branches",
     {|let x = true
-in if x then ^^probe(1) else ^^probe(2)|},
-    [(1, ["1"])],
+in if x then ^^probe(1)
+else ^^probe(2)|},
+    [(1, ["1"]), (2, [])],
   ),
   probe_line_test(
     "Outer probe on if with inner probe",
@@ -448,29 +396,29 @@ in f(A(42))|},
   /* Integration tests - complex real-world scenarios (originally from user bug report) */
   probe_line_test(
     "Probe on case containing if inside multiarg function with type annotation",
-    {|type Exp = + Var(String) in
+    {|type Exp = + Ident(String) in
 let subst: (Exp, String, Exp) -> Exp =
 fun (v, name, e) ->
 ^^probe(case e
-| Var(x) =>
+| Ident(x) =>
 if x == name then v else e
 end)
-in subst(Var("foo"), "foo", Var("bar"))|},
-    /* x="bar", name="foo", so x==name is false, result is e=Var("bar") */
-    [(3, ["Var(\"bar\")"])],
+in subst(Ident("foo"), "foo", Ident("bar"))|},
+    /* x="bar", name="foo", so x==name is false, result is e=Ident("bar") */
+    [(3, ["Ident(\"bar\")"])],
   ),
   probe_line_test(
     "Probe on if inside case inside function with type annotation",
-    {|type Exp = + Var(String) in
+    {|type Exp = + Ident(String) in
 let subst: (Exp, String, Exp) -> Exp =
 fun (v, name, e) ->
 case e
-| Var(x) =>
+| Ident(x) =>
 ^^probe(if x == name then v else e)
 end
-in subst(Var("foo"), "foo", Var("bar"))|},
-    /* x="bar", name="foo", so x==name is false, result is e=Var("bar") */
-    [(5, ["Var(\"bar\")"])],
+in subst(Ident("foo"), "foo", Ident("bar"))|},
+    /* x="bar", name="foo", so x==name is false, result is e=Ident("bar") */
+    [(5, ["Ident(\"bar\")"])],
   ),
   /* Case inside function (without type annotation for contrast) */
   probe_line_test(
@@ -736,7 +684,21 @@ f(5)|},
 ];
 
 let ascription_tests = [
-  /* Basic ascriptions with unknown type (?) */
+  /* A probe on the written expression sees its value once, before
+     the inferred label is added. A probe on the binding, its use or
+     the whole ascription sees the tuple. */
+  probe_line_test(
+    "Probe on a value lifted into a labeled tuple",
+    {|let y = 1 in let r : (a=Int) = ^^probe(y + 1)
+in ^^probe(r)|},
+    [(0, ["2"]), (1, ["(a=2)"])],
+  ),
+  probe_line_test(
+    "Probe on a value of the wrong type lifted into a labeled tuple",
+    {|let y = 1 in let r : (a=String) = ^^probe(y + 1)
+in ^^probe(r)|},
+    [(0, ["2"]), (1, ["(a=2)"])],
+  ),
   probe_line_test(
     "Probe with unknown type ascription",
     {|^^probe(1 + 2) : ?|},
@@ -805,13 +767,32 @@ in f(1)|},
   /* Value coercions via ascription */
   probe_line_test(
     "Probe in let with labeled tuple type (value coercion)",
-    {|let x : (l=String) = ^^probe("a") in x|},
-    [(0, ["(l=\"a\")"])],
+    {|let ^^probe(x) : (l=String) =
+  ^^probe("a") in x|},
+    [(0, [{|(l="a")|}]), (1, [{|"a"|}])],
   ),
   probe_line_test(
     "Probe with outer ascription (singleton tuple coercion)",
     {|^^probe("a") : (l=String)|},
-    [(0, ["(l=\"a\")"])],
+    [(0, [{|"a"|}])],
+  ),
+  probe_line_test(
+    "Probe on the whole ascription sees the added label",
+    {|^^probe("a" : (l=String))|},
+    [(0, [{|(l="a")|}])],
+  ),
+  probe_line_test(
+    "Probe on a test under two inferred labels",
+    {|let t : (a=(b=())) = ^^probe(test true end)
+in ^^probe(t)|},
+    [(0, ["()"]), (1, ["(a=(b=()))"])],
+  ),
+  probe_line_test(
+    "Probe on a constructor argument before its field is cast",
+    {|type T = + C((a=?)) in
+let t = C(^^probe(1))
+in ^^probe(t)|},
+    [(1, ["1"]), (2, ["C(a=1)"])],
   ),
   /* Compound expressions with ascriptions */
   probe_line_test(
@@ -992,26 +973,21 @@ g(f(x))|},
     {|^^probe(x)|},
     [(0, ["x"])],
   ),
-  /* Function value at top level: wrap_closure_when_done wraps Fun in
-   * Closure, causing re-evaluation of inner expression with same target ID */
+  /* Closing a function must sample its source id just once. */
   probe_line_test(
     "Probe on function value produces single sample",
     {|^^probe(fun x -> x)|},
     [(0, ["^^fold(fun x -> x)"])],
   ),
-  /* Indet case with no rules: wrap_closure_when_done wraps the indet
-   * Match in Closure, causing re-evaluation with same target ID */
+  /* A stuck match also keeps its environment without a second sample. */
   probe_line_test(
     "Probe on case with no rules produces single sample",
     {|^^probe(case 1 end)|},
     [(0, ["case 1 end"])],
   ),
-  /* wrap_closure re-evaluation bug: when a recursive function returns an
-   * indeterminate value (e.g. if with hole condition), and the caller's
-   * let-destructuring fails (IndetMatch), wrap_closure_when_done wraps in
-   * Closure and re-evaluates. The re-evaluation traverses into the return
-   * value from the deeper call, re-evaluating probed sub-expressions at
-   * the wrong call stack. This produces spurious samples.
+  /* A failed let match closes over the recursive call's stuck result.
+   * Evaluating that result again would sample the deeper call's
+   * subexpressions on the caller's stack.
    *
    * Minimal case: partition_at([5, 10], 7)
    * - partition_at([10], 7): let succeeds, evaluates `10 < ?` → 1 sample
@@ -1087,13 +1063,11 @@ let module_tests = [
     {|let m = { let x = ^^probe(1 + 2) } in m.x|},
     [(0, ["3"])],
   ),
-  /* ^^probe({ let x = 1 }) captures the module's value (x=1). The elaborator
-     places the Module's ID on the labeled tuple so the evaluator records
-     samples under the correct ID. */
+  /* ^^probe(m) captures the module's value, a module literal. */
   probe_line_test(
     "Probe on module value via variable",
     {|let m = { let x = 5 } in ^^probe(m)|},
-    [(0, ["(x=5)"])],
+    [(0, ["{ let x = 5 }"])],
   ),
   probe_line_test(
     "Probe on module dot access",
@@ -1122,7 +1096,32 @@ in m.f(5)|},
   probe_line_test(
     "Probe on module expression collects sample",
     {|let m = ^^probe({ let x = 5 }) in m.x|},
-    [(0, ["(x=5)"])],
+    [(0, ["{ let x = 5 }"])],
+  ),
+  probe_line_test(
+    "Probe on module expression samples once after an expression item",
+    {|let m = ^^probe({ 1; let x = 2 }) in m.x|},
+    [(0, ["{ let x = 2 }"])],
+  ),
+  probe_line_test(
+    "Probe on module expression samples once after a hole item",
+    {|let m = ^^probe({ ?; let x = 2 }) in m.x|},
+    [(0, ["{ ?; let x = 2 }"])],
+  ),
+  probe_line_test(
+    "Probed literal member samples once",
+    {|let m = { let y = ^^probe(2); type T = Int } in m.y|},
+    [(0, ["2"])],
+  ),
+  probe_line_test(
+    "Probed literal member samples once after an expression item",
+    {|let m = { let y = ^^probe(2); 3; type T = Int } in m.y|},
+    [(0, ["2"])],
+  ),
+  probe_line_test(
+    "Probed literal member samples once after a hole item",
+    {|let m = { let y = ^^probe(2); ?; type T = Int } in m.y|},
+    [(0, ["2"])],
   ),
 ];
 
@@ -1330,6 +1329,44 @@ in f((a=5, b=6))|},
   ),
 ];
 
+let polymorphic_constructor_tests = [
+  probe_line_test(
+    "Probe on polymorphic nullary constructor (None)",
+    {|let x : Option(Int) = ^^probe(None) in x|},
+    [(0, ["None"])],
+  ),
+  probe_line_test(
+    "Probe on polymorphic payload constructor (Some)",
+    {|let x : Option(Int) = ^^probe(Some)(1) in x|},
+    [(0, ["Some"])],
+  ),
+  probe_line_test(
+    "Probe on polymorphic constructor application (Some(1))",
+    {|let x : Option(Int) = ^^probe(Some(1)) in x|},
+    [(0, ["Some(1)"])],
+  ),
+  probe_line_test(
+    "Probe on multi-parameter polymorphic constructor (L)",
+    {|let x : Either(Int, Bool) = ^^probe(L)(1) in x|},
+    [(0, ["L"])],
+  ),
+  probe_line_test(
+    "Probe on synthetic polymorphic constructor (None)",
+    {|let x = ^^probe(None) in x|},
+    [(0, ["None"])],
+  ),
+  probe_line_test(
+    "Probe on explicit type application of constructor (None@<Int>)",
+    {|let x : Option(Int) = ^^probe(None@<Int>) in x|},
+    [(0, ["None"])],
+  ),
+  probe_line_test(
+    "Probe on constructor before explicit type application (Some@<Int>)",
+    {|let x : Option(Int) = ^^probe(Some)@<Int>(1) in x|},
+    [(0, ["Some"])],
+  ),
+];
+
 let tests = [
   ("Evaluator.Probes.Basic", basic_tests),
   ("Evaluator.Probes.Operators", operator_tests),
@@ -1342,4 +1379,5 @@ let tests = [
   ("Evaluator.Probes.Modules", module_tests),
   ("Evaluator.Probes.Spread", spread_tests),
   ("Evaluator.Probes.CustomStaticsTupleOps", custom_statics_tuple_op_tests),
+  ("Evaluator.Probes.PolymorphicConstructors", polymorphic_constructor_tests),
 ];

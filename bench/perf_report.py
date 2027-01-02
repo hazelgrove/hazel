@@ -1,52 +1,41 @@
 #!/usr/bin/env python3
 """Compare two builds of Hazel's performance measurements and render the
 report. What is measured, and what counts as significant:
-docs/performance.md, which names the constants below rather than restating
-them.
+docs/performance.md. Pass --time for the separate, calibrated local experiment.
 
 Each side is a directory into which bench/perf-compare.sh copied the
 perf_work.bc.js, perf_incr.bc.js and hazel_bench.bc.js it built; any may be
-missing, which makes that measurement unavailable rather than an error.
+missing, which makes that measurement unavailable. Whether that, or anything
+else, fails the run: `failures`.
 
 Writes OUT/report.json, OUT/report.md (for the job summary), OUT/comment.md
-(the same without the per-program list, for the PR comment) and
-OUT/significant (see `verdict`). Standard library only; tested by
+(counts and findings for the PR comment) and
+OUT/significant (see `verdict`), and then exits with 1 if there are failures. Standard library only; tested by
 bench/test_perf_report.py.
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+from pathlib import Path
 import statistics
 import subprocess
 import sys
+import time
 
-# Replaying #2993 added only ~9.6% calls on let500/move despite a much
-# larger time regression. Identical builds varied by less than 0.1%.
-EDITOR_CALL_PCT = 5.0
+# See docs/performance.md for the calibration.
+BLOCK_PCT = 1
+COUNTER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scaling", "count_work.js")
 WORK_PCT = 1.0
 WORK_MIN_STEPS = 20
-TIME_PCT = 10.0
-# The smallest benchmarks take 1-6 ms, where a 10% move is well inside
-# what a shared runner's jitter can do even with disjoint ranges.
-TIME_MIN_MS = 1.0
 # Per harness invocation. A full work-count run takes seconds, an
 # incremental round one to two minutes and a timing round well under one, so
 # this is only hit by a hang; three of them (work, incremental and timings)
 # still leave the job inside its 60-minute limit.
 RUN_TIMEOUT_S = 10 * 60
-# Editor profiling takes seconds and runs once a side, so it gets less.
-EDITOR_TIMEOUT_S = 2 * 60
-# Fewer rounds than this and timings are shown but never flagged. With 5
-# rounds a side, two identical builds have disjoint ranges for a benchmark
-# 2 times in 252 (0.8%); with 2 a side, 1 time in 3.
-TIME_MIN_ROUNDS = 5
-
-# Incremental re-evaluation (bench/perf_incr.re): a program counts as slower
-# incrementally when its incremental time is over its from-scratch time by
-# more than TIME_PCT. Fewer rounds than the timings, as each round evaluates
-# the whole corpus several times over: they are compared through medians
-# over all programs, which a few noisy programs cannot move much.
+# Limit each family separately.
+BLOCK_TIMEOUT_S = 2 * 60
 INCR_ROUNDS = 1
 INCR_REPS = 1
 # Per program and round: reps stop once it has taken this long, parsing
@@ -68,9 +57,12 @@ def last_line(text):
 
 def run_json(cmd, out_path, timeout):
     """Run a harness that writes JSON to out_path. Returns (data, None), or
-    (None, failure) if it exits non-zero or outlives the timeout; failure
-    says which, with the last line it wrote to stderr (the harnesses name
-    the program or benchmark they start on there)."""
+    (None, failure) on a crash, timeout or missing or invalid output."""
+    # A successful exit without a write must not reuse a previous run's counts.
+    try:
+        Path(out_path).unlink(missing_ok=True)
+    except OSError as error:
+        return None, {"kind": "invalid", "last_line": str(error)}
     print("+ " + " ".join(cmd), file=sys.stderr, flush=True)
     try:
         result = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
@@ -84,8 +76,11 @@ def run_json(cmd, out_path, timeout):
         print(result.stderr[-4000:], file=sys.stderr)
         return None, {"kind": "crash", "exit": result.returncode,
                       "last_line": last_line(result.stderr)}
-    with open(out_path) as f:
-        return json.load(f), None
+    try:
+        with open(out_path) as f:
+            return json.load(f), None
+    except (OSError, ValueError) as error:
+        return None, {"kind": "invalid", "last_line": str(error)}
 
 
 # A side's run of one harness: "unbuilt" (no bundle), "failed" (it crashed or
@@ -100,40 +95,90 @@ def measure_work(js, programs, scratch, side, timeout):
     data, failure = run_json(NODE + [js, "--out", out] + programs, out, timeout)
     if data is None:
         return {"status": "failed", "failure": failure}
-    return {"status": "ok", "programs": {p["program"]: p for p in data["programs"]},
-            "editor_supported": data.get("editor_calls_supported", False)}
+    return {"status": "ok", "programs": {p["program"]: p for p in data["programs"]}}
 
 
-def measure_editor(js, scratch, side, timeout):
-    """One side's editor call counts, in a process of their own so that no
-    failure here touches the evaluator's counts."""
-    out = os.path.join(scratch, f"editor-{side}.json")
-    try:
-        data, failure = run_json(NODE + [js, "--editor-calls", "--out", out], out, timeout)
-        if data is not None:
-            return {"status": "ok", "calls": dict(data["editor_calls"])}
-    except (OSError, ValueError, KeyError, TypeError) as e:
-        # exited 0 without writing usable counts
-        failure = {"kind": "crash", "exit": 0, "last_line": repr(e)}
-    return {"status": "failed", "failure": failure}
+def block_runs(js, scratch, side, timeout, eval_bench, families):
+    def measure(family):
+        out = os.path.join(scratch, f"blocks-{side}-{family.replace('/', '-')}.json")
+        cmd = NODE + ["--expose-gc", "-r", COUNTER, js, "--filter", family, "--out", out]
+        if family == "eval-bench":
+            cmd += ["--eval-bench", eval_bench]
+        return family, *run_json(cmd, out, timeout)
+
+    # Read the program names from a small benchmark we already run. Older
+    # PR heads have just the two let chains and no list in their output.
+    if families is None:
+        family, data, failure = measure("rich")
+        yield family, data, failure
+        programs = data.get("editor_programs", ["let100", "let500"])
+        # Each worker needs its own filter and output file.
+        reserved = {"rich", "eval-bench", "type-name", "paste-list", "paste-tuple"}
+        if (not isinstance(programs, list) or not programs
+                or not all(isinstance(p, str) and p and "/" not in p and "\0" not in p
+                           for p in programs)
+                or len(set(programs) - reserved) != len(programs)):
+            yield family, None, {"kind": "invalid", "last_line": "invalid editor program list"}
+            return
+        families = (*programs, "type-name", "paste/list", "paste/tuple")
+    if eval_bench:
+        families = ("eval-bench", *families)
+    # Like scaling/run.js, overlap independent counters only.
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        yield from pool.map(measure, families)
 
 
-def editor_sides(base, head, measure):
-    """Both sides' editor counts, measure(side) running one, given both
-    sides' evaluator runs. A head without the counters counts as measuring
-    nothing, so that dropping a counter shows."""
-    if "unbuilt" in (base["status"], head["status"]):
-        return {"status": base["status"]}, {"status": head["status"]}
-    if not (base["status"] == head["status"] == "ok"):
-        return {"status": "not-run"}, {"status": "not-run"}
-    if not base.get("editor_supported"):
-        return {"status": "unsupported"}, {"status": "not-run"}
-    b = measure("base")
-    if b["status"] != "ok":
-        return b, {"status": "not-run"}
-    if not head.get("editor_supported"):
-        return b, {"status": "ok", "calls": {}}
-    return b, measure("head")
+def measure_blocks(js, scratch, side, timeout, eval_bench=None, families=None):
+    """A fresh memo table and pinned ids for every family, as in scaling/run.js."""
+    blocks, heap, skipped = {}, {}, {}
+    for family, data, failure in block_runs(js, scratch, side, timeout, eval_bench, families):
+        if failure:
+            return {"status": "failed", "failure": failure}
+        if "blocks" not in data and side == "base":
+            return {"status": "unsupported"}
+        counts, errors = data.get("blocks"), data.get("skipped", {})
+        if (not isinstance(counts, dict) or not isinstance(errors, dict)
+                or not (counts or errors) or not all(
+                    type(n) in (int, float) and 0 < n < 2**53 and n == int(n)
+                    for n in counts.values())):
+            return {"status": "failed", "failure": {
+                "kind": "invalid", "last_line": f"{family}: missing or invalid block counts"}}
+        skipped.update(errors)
+        blocks.update({name: int(n) for name, n in counts.items()})
+        heap.update(data.get("heap", {}))
+    return {"status": "ok", "blocks": blocks, "heap": heap, "skipped": skipped}
+
+
+# Round-validation failure statuses returned by incr_round_status.
+INCR_ROUND_FAILURES = {
+    "counts": "invalid counts",
+    "edit": "edit mismatch",
+    "count_mismatch": "count mismatch",
+}
+# Status prefixes that always mean a bug on the head (crashes/mismatches from
+# perf_work.re and perf_incr.re, plus round-validation failures above) rather
+# than an ordinary skipped program.
+HEAD_BROKEN_PREFIXES = ("error:", "mismatch:", *INCR_ROUND_FAILURES.values())
+
+
+def head_broken(h):
+    """A head status that is always a bug on the head (a crash, an
+    incremental/from-scratch mismatch, or inconsistent rounds), not a
+    program the harness simply skips."""
+    statuses = h.get("round_statuses") or [h["status"]]
+    return any(s.startswith(HEAD_BROKEN_PREFIXES) for s in statuses)
+
+
+def as_read(b, h):
+    """The base's result for a program, given the head's. Both sides run the
+    head's programs, so a base with more static errors than the head (syntax
+    the PR adds, say) evaluated another program than the head did: its
+    result is nothing to compare with, unless the head itself crashed or
+    mismatched."""
+    if (not head_broken(h)
+            and b.get("static_errors", 0) > h.get("static_errors", float("inf"))):
+        return {**b, "status": "static-errors", "steps": None}
+    return b
 
 
 def head_failed_where_base_ran(base, head):
@@ -153,20 +198,32 @@ def not_made(base, head):
             "significant": head_failed_where_base_ran(base, head)}
 
 
-def compare_editor(base, head):
+def compare_blocks(base, head):
     if base["status"] != "ok" or head["status"] != "ok":
         return not_made(base, head)
+    # A benchmark can have several stages. Report its exception only once,
+    # even when it failed during setup and the entire family was skipped.
+    b_errors, h_errors = base.get("skipped", {}), head.get("skipped", {})
+    lost = set()
     rows = []
-    for name, b in sorted(base["calls"].items()):
-        h = head["calls"].get(name)
-        pct = 100.0 * (h - b) / b if h is not None else None
-        # Held to the threshold as displayed, so that two rows which read the
-        # same are flagged the same.
-        rows.append(
-            {"name": name, "base": b, "head": h, "pct": pct,
-             "significant": pct is None or abs(float(f"{pct:.1f}")) >= EDITOR_CALL_PCT})
-    return {"available": bool(rows), "passes": rows,
-            "significant": any(r["significant"] for r in rows)}
+    for name, b in sorted(base["blocks"].items()):
+        key = skip_key(h_errors, name)
+        if key is not None:
+            lost.add(key)
+            continue
+        h = head["blocks"].get(name)
+        rows.append({
+            "name": name, "base": b, "head": h,
+            "pct": 100 * (h - b) / b if h is not None else None,
+            "significant": h is None or 100 * abs(h - b) >= BLOCK_PCT * b,
+        })
+    skipped = [{"name": key, "base": b_errors.get(key), "head": h_errors.get(key),
+                "significant": key in lost} for key in sorted(b_errors.keys() | h_errors.keys())]
+    b, h = base.get("heap", {}), head.get("heap", {})
+    heap = [{"name": name, "base": int(b[name]), "head": int(h[name])}
+            for name in sorted(b.keys() & h.keys())]
+    return {"available": bool(base["blocks"]), "passes": rows, "heap": heap,
+            "skipped": skipped, "significant": bool(lost) or any(r["significant"] for r in rows)}
 
 
 def work_sides(work_js, measure):
@@ -193,6 +250,7 @@ def compare_work(base, head):
     for program in sorted(set(base) | set(head)):
         b = base.get(program, {"status": "absent", "steps": None})
         h = head.get(program, {"status": "absent", "steps": None})
+        b = as_read(b, h)
         row = {"program": program, "base": b["steps"], "head": h["steps"],
                "base_status": b["status"], "head_status": h["status"],
                "significant": False}
@@ -255,23 +313,27 @@ def incr_sides(incr_js, rounds, reps, programs, scratch, timeout):
 
 INCR_COUNTS = ("statics", "prev_steps", "scratch_steps", "incr_steps",
                "reused_entries", "reused_nodes")
-INCR_TIMES = ("scratch_ms", "incr_ms", "pass_ms")
+INCR_TIMES = ("scratch_ms", "incr_ms")
+
+
+# How perf_incr.re's status starts where evaluating with the cache and from
+# scratch give different results: a fault in the evaluator, not a measurement.
+STALE = "mismatch: "
 
 
 def incr_round_status(p, kept):
     """Validate a run against the first successful round, before pooling."""
     if p["status"] != "ok":
         return p["status"]
-    if not p.get("scratch_ms") or len({len(p.get(k, [])) for k in INCR_TIMES}) != 1:
-        return "invalid timing samples"
     if not all(isinstance(p.get(k), int) for k in INCR_COUNTS):
-        return "invalid counts"
+        return INCR_ROUND_FAILURES["counts"]
     if "literal" not in kept:
         return "ok"
     if kept["literal"] != p["literal"]:
-        return "edit mismatch"
+        return INCR_ROUND_FAILURES["edit"]
     changed = [f"{k} {kept[k]} → {p[k]}" for k in INCR_COUNTS if kept[k] != p[k]]
-    return "count mismatch (" + ", ".join(changed) + ")" if changed else "ok"
+    return (f"{INCR_ROUND_FAILURES['count_mismatch']} (" + ", ".join(changed) + ")"
+            if changed else "ok")
 
 
 def add_incr_round(side, programs):
@@ -285,6 +347,13 @@ def add_incr_round(side, programs):
             "round_ratios": []})
         statuses = kept["round_statuses"]
         statuses.append(incr_round_status(p, kept))
+        if p["status"].startswith(STALE):
+            # A fault in one round is a fault. Older harnesses give no details.
+            kept.setdefault("stale", {
+                "program": name, "what": p["status"][len(STALE):],
+                "literal": p.get("literal"), "difference": p.get("difference")})
+        if "static_errors" in p:
+            kept["static_errors"] = p["static_errors"]
         if statuses[-1] == "ok" and "literal" not in kept:
             kept.update({k: p[k] for k in ("literal", *INCR_COUNTS)})
         if len(set(statuses)) == 1:
@@ -293,9 +362,10 @@ def add_incr_round(side, programs):
             kept["status"] = ", ".join(f"round {i} {s}" for i, s in enumerate(statuses, 1))
         if kept["status"] != "ok":
             continue
+        valid = p.get("scratch_ms") and len(p["scratch_ms"]) == len(p.get("incr_ms", []))
         for k in INCR_TIMES:
-            kept.setdefault(k, []).extend(p[k])
-        kept["round_ratios"].append(time_ratio(p))
+            kept.setdefault(k, []).extend(p[k] if valid else [])
+        kept["round_ratios"].append(time_ratio(p) if valid else None)
     side["rounds"] += 1
 
 
@@ -307,20 +377,17 @@ def time_ratio(p):
 
 def incr_stats(p):
     """One side's numbers for one measured program."""
-    scratch, incr = statistics.median(p["scratch_ms"]), statistics.median(p["incr_ms"])
-    ratio = incr / scratch if scratch > 0 else None
+    scratch, incr = (statistics.median(p[k]) if p[k] else None for k in INCR_TIMES)
+    ratio = incr / scratch if scratch and scratch > 0 else None
     return {
         "literal": p["literal"],
         "scratch_steps": p["scratch_steps"], "incr_steps": p["incr_steps"],
         "reused_nodes": p["reused_nodes"], "statics": p["statics"],
         "scratch_ms": scratch, "incr_ms": incr,
-        "pass_ms": statistics.median(p["pass_ms"]),
         "samples": len(p["incr_ms"]),
         "ratio": ratio,
         "step_ratio": (p["incr_steps"] / p["scratch_steps"]
                        if p["scratch_steps"] else None),
-        "pass_share": statistics.median(p["pass_ms"]) / incr if incr > 0 else None,
-        "slower": ratio is not None and ratio > 1 + TIME_PCT / 100,
     }
 
 
@@ -332,27 +399,33 @@ def incr_aggregate(rows, side):
         xs = [s[key] for s in stats if s[key] is not None]
         return statistics.median(xs) if xs else None
 
-    scratch = sum(s["scratch_ms"] for s in stats)
+    scratch = sum(s["scratch_ms"] for s in stats if s["samples"])
     return {
         "programs": len(stats),
-        "slower": sum(1 for s in stats if s["slower"]),
         "ratio": med("ratio"),
         "step_ratio": med("step_ratio"),
-        "pass_share": med("pass_share"),
-        "total_ratio": (sum(s["incr_ms"] for s in stats) / scratch
-                        if scratch > 0 else None),
+        "total_ratio": (sum(s["incr_ms"] for s in stats if s["samples"]) / scratch
+                        if scratch and scratch > 0 else None),
     }
 
 
 def compare_incr(base, head):
+    """A wrong result (`stale`) is a finding of its own: it stands even if a
+    later round stopped, so that the comparison as a whole was not made."""
+    stale = {key: [p["stale"] for _, p in sorted(side.get("programs", {}).items())
+                   if "stale" in p]
+             for key, side in (("base", base), ("head", head))}
     if base["status"] != "ok" or head["status"] != "ok":
-        return not_made(base, head)
+        made = not_made(base, head)
+        return {**made, "stale": stale,
+                "significant": made["significant"] or bool(stale["head"])}
     rows = []
     skipped = {}
     names = sorted(set(base["programs"]) | set(head["programs"]))
     for program in names:
         b = base["programs"].get(program, {"status": "absent"})
         h = head["programs"].get(program, {"status": "absent"})
+        b = as_read(b, h)
         if b["status"] != "ok" and h["status"] != "ok":
             status = h["status"] if b["status"] == h["status"] else (
                 f"base {b['status']}, head {h['status']}")
@@ -374,11 +447,8 @@ def compare_incr(base, head):
             # Deterministic, so held to the work counts' rule.
             row["significant"] = (abs(delta) >= WORK_MIN_STEPS
                                   and abs(pct) >= WORK_PCT)
-            row["newly_slower"] = hs["slower"] and not bs["slower"]
-            row["no_longer_slower"] = bs["slower"] and not hs["slower"]
         else:
             row["counts_changed"] = True
-            row["newly_slower"] = row["no_longer_slower"] = False
             # measured on the base and not on the head: a regression
             row["significant"] = row["base"] is not None
         rows.append(row)
@@ -399,41 +469,31 @@ def compare_incr(base, head):
             else ["absent"] * side["rounds"] for name in names}
         ratios = [programs[name]["round_ratios"] for name in paired]
         ranges[key] = [statistics.median(xs) for xs in zip(*ratios)]
-    # The headline: the median of the rounds' medians, so that it lies in
-    # the range shown beside it and flagged on.
+    # The headline uses the same program population in every round.
     for side in ("base", "head"):
         agg[side]["round_ratio"] = (statistics.median(ranges[side])
                                     if ranges[side] else None)
-    b_med, h_med = agg["base"]["round_ratio"], agg["head"]["round_ratio"]
-    ratio_pct = (100.0 * (h_med - b_med) / b_med
-                 if b_med and h_med is not None else None)
-    disjoint = bool(ranges["base"] and ranges["head"]) and (
-        max(ranges["base"]) < min(ranges["head"])
-        or max(ranges["head"]) < min(ranges["base"]))
-    # The aggregate time ratio, flagged as the timings are: only with enough
-    # rounds, by more than TIME_PCT, with disjoint per-round ranges.
-    ratio_significant = (rounds >= TIME_MIN_ROUNDS and ratio_pct is not None
-                         and abs(ratio_pct) > TIME_PCT and disjoint)
     return {
-        "available": any(r["base"] for r in rows),
+        # A wrong result is something found, even if no program could be timed.
+        "available": any(r["base"] for r in rows) or bool(stale["head"]),
         "rounds": rounds,
+        "stale": stale,
         "programs": rows,
         "skipped": skipped,
         "round_statuses": round_statuses,
         "aggregate": agg,
         "ratio_programs": len(paired),
         "round_medians": ranges,
-        "ratio_pct": ratio_pct,
-        "ratio_disjoint": disjoint,
-        "ratio_significant": ratio_significant,
-        "significant": ratio_significant or any(r["significant"] for r in rows),
+        # A wrong result on the head counts even if the base has it too.
+        "significant": (bool(stale["head"])
+                        or any(r["significant"] for r in rows)),
     }
 
 
 # --- Timings ---
 
 
-def measure_timings(js_by_side, rounds, reps, eval_bench, scratch, timeout):
+def measure_timings(js_by_side, rounds, reps, eval_bench, scratch, timeout, *, manual=False):
     """Alternating rounds. Stops at the first round that fails: a harness
     that crashed or hung once will again, and each hang costs a timeout."""
     sides = {s: {"status": "ok", "samples": {}, "skipped": {}, "rounds": 0}
@@ -441,6 +501,8 @@ def measure_timings(js_by_side, rounds, reps, eval_bench, scratch, timeout):
     for r in range(rounds):
         order = ["base", "head"] if r % 2 == 0 else ["head", "base"]
         for side in order:
+            if manual:
+                quiet_machine()
             out = os.path.join(scratch, f"time-{side}-{r}.json")
             cmd = (["node", "--expose-gc", "--stack-size=8192", js_by_side[side],
                     "--reps", str(reps), "--out", out]
@@ -481,10 +543,8 @@ def skip_key(skipped, name):
 
 def compare_timings(base, head, rounds, reps):
     if base["status"] != "ok" or head["status"] != "ok":
-        return not_made(base, head)
+        return {"available": False, "base": base, "head": head, "significant": False}
     rows = []
-    # With few rounds, disjoint ranges are too likely by chance to flag.
-    flaggable = rounds >= TIME_MIN_ROUNDS
     names = list(base["samples"]) + [n for n in head["samples"]
                                      if n not in base["samples"]]
     grouped = {}  # (side, skipped benchmark) -> its row
@@ -509,8 +569,6 @@ def compare_timings(base, head, rounds, reps):
                 # the side that has it: its result, or for a skipped
                 # benchmark's several results, none
                 "value": statistics.median(b or h) if key is None else None,
-                # A benchmark the base ran and the head could not.
-                "significant": missing == "head" and key is not None,
             }
             if key is not None:
                 grouped[(missing, key)] = row
@@ -520,11 +578,6 @@ def compare_timings(base, head, rounds, reps):
         (b_lo, b_hi), (h_lo, h_hi) = (min(b), max(b)), (min(h), max(h))
         pct = 100.0 * (mh - mb) / mb if mb else 0.0
         disjoint = b_hi < h_lo or h_hi < b_lo
-        is_sum = name.endswith("/total")
-        # Ran on both sides, but raised in some rounds: compared on the
-        # rounds where it ran, and the skips are shown. Skipped on the head
-        # in rounds where the base never skipped it is significant, as
-        # skipping it altogether would be.
         b_skips, h_skips = skipped_rounds(base, name), skipped_rounds(head, name)
         rows.append({
             "benchmark": name,
@@ -533,29 +586,91 @@ def compare_timings(base, head, rounds, reps):
             "base_rounds": b, "head_rounds": h,
             "pct": pct,
             "ranges_disjoint": disjoint,
-            "sum": is_sum,
             "base_skipped_rounds": b_skips,
             "head_skipped_rounds": h_skips,
-            "significant": ((h_skips > 0 and b_skips == 0) or (
-                flaggable and not is_sum and abs(pct) > TIME_PCT
-                and abs(mh - mb) >= TIME_MIN_MS and disjoint)),
         })
     # Skipped on both sides: no row above, but still worth a line.
     seen = set(base["samples"]) | set(head["samples"])
     neither = sorted(k for k in set(base["skipped"]) | set(head["skipped"])
                      if not any(n == k or n.startswith(k + "/") for n in seen))
     return {
-        "available": any(r["significant"] or "missing" not in r for r in rows),
+        "available": any("missing" not in r for r in rows),
         "rounds": rounds,
         "reps": reps,
-        "flaggable": flaggable,
         "benchmarks": rows,
         "skipped_both": [{"benchmark": k,
                           "base": base["skipped"].get(k, {}).get("reason"),
                           "head": head["skipped"].get(k, {}).get("reason")}
                          for k in neither],
-        "significant": any(r["significant"] for r in rows),
+        "significant": False,
     }
+
+
+# Only the local --time experiment uses a timing to draw a conclusion.
+MAX_LOAD = 2.0
+# How long to wait for the load of the builds just before to go.
+SETTLE_S = 5 * 60
+
+
+def quiet_machine():
+    load = os.getloadavg()[0]
+    if load > MAX_LOAD:
+        raise SystemExit(f"Use a quiet machine. One-minute load {load:.2f} exceeds {MAX_LOAD:g}.")
+
+
+def settle():
+    """perf-compare.sh has just built both sides, which alone puts the load
+    over the limit. Later samples refuse at once: that load is not ours."""
+    deadline = time.monotonic() + SETTLE_S
+    while os.getloadavg()[0] > MAX_LOAD and time.monotonic() < deadline:
+        time.sleep(5)
+
+
+def manual_difference(control, trial):
+    """Require a complete pair of experiments and a change larger than
+    twice the entire same-build range, even if its two medians coincide."""
+    if not trial["ranges_disjoint"]:
+        return False
+    samples = control["base_rounds"] + control["head_rounds"]
+    if min(samples + trial["base_rounds"] + trial["head_rounds"]) <= 0:
+        return False
+    noise = 100 * (max(samples) - min(samples)) / statistics.median(samples)
+    return abs(trial["pct"]) > max(5, 2 * noise, 2 * abs(control["pct"]))
+
+
+def timing_experiment(args, scratch, label, base, other):
+    print(label, flush=True)
+    path = os.path.join(scratch, label)
+    os.makedirs(path, exist_ok=True)
+    sides = measure_timings({"base": base, "head": other}, args.rounds,
+                            args.reps, args.eval_bench, path, args.timeout, manual=True)
+    quiet_machine()
+    if any(s["status"] != "ok" or s["skipped"] for s in sides.values()):
+        raise SystemExit("Timing failed or skipped a benchmark. No comparison.")
+    rows = compare_timings(**sides, rounds=args.rounds, reps=args.reps)["benchmarks"]
+    if not rows or any("missing" in r or len(r["base_rounds"]) != args.rounds
+                       or len(r["head_rounds"]) != args.rounds for r in rows):
+        raise SystemExit("Missing benchmark in timing experiment.")
+    return {r["benchmark"]: r for r in rows}
+
+
+def manual_timing(args, js, scratch):
+    if not all(js.values()) or args.base_time_harness != "head":
+        raise SystemExit("Timing needs the same harness built on both revisions.")
+    print(f"Use a quiet machine. Maximum one-minute load is {MAX_LOAD:g}.", flush=True)
+    settle()
+
+    control = timing_experiment(args, scratch, "base-base", js["base"], js["base"])
+    trial = timing_experiment(args, scratch, "base-head", js["base"], js["head"])
+    if control.keys() != trial.keys():
+        raise SystemExit("Incomplete timing experiment.")
+    for name, row in trial.items():
+        same = control[name]
+        answer = fmt_pct(row["pct"]) if manual_difference(same, row) else "no difference seen"
+        samples = same["base_rounds"] + same["head_rounds"]
+        print(f"{name}  base/base {fmt_pct(same['pct'])} "
+              f"({fmt_ms(min(samples))}–{fmt_ms(max(samples))} ms)  "
+              f"{fmt_ms(row['base_median'])} → {fmt_ms(row['head_median'])} ms  {answer}")
 
 
 # --- Rendering ---
@@ -597,16 +712,18 @@ def fmt_pct(p):
 
 
 def fmt_ms(x):
-    return f"{x:.1f}" if x >= 10 else f"{x:.2f}"
+    return "–" if x is None else f"{x:.1f}" if x >= 10 else f"{x:.2f}"
 
 
 def failure_kind(f):
-    if f["kind"] not in ("timeout", "crash"):
+    if f["kind"] not in ("timeout", "crash", "invalid"):
         raise ValueError(f"unknown harness failure kind {f['kind']!r}")
     return f["kind"]
 
 
 def fmt_failure(f):
+    if failure_kind(f) == "invalid":
+        return "returned invalid output"
     if failure_kind(f) == "timeout":
         return f"timed out after {f['timeout'] / 60:g} min"
     return f"crashed (exit code {f['exit']})"
@@ -620,15 +737,15 @@ def fmt_last_line(f):
     return f" The last line it wrote: “{md(f['last_line'])}”."
 
 
-HARNESS_FILE = {"editor": "bench/perf_work.re", "work": "bench/perf_work.re",
+HARNESS_FILE = {"blocks": "bench/hazel_bench.re", "work": "bench/perf_work.re",
                 "incr": "bench/perf_incr.re", "time": "bench/hazel_bench.re"}
 
 
 # The comparisons, in the report's order, as the opening line names them.
-NAME = {"editor": "editor work", "work": "evaluator work",
-        "incr": "incremental re-evaluation", "time": "timings"}
-NOUN = {"editor": "editor profiling", "work": "work counter",
-        "incr": "incremental harness", "time": "timing harness"}
+NAME = {"blocks": "stage work", "work": "evaluator work",
+        "incr": "incremental re-evaluation"}
+NOUN = {"blocks": "block counter", "work": "work counter",
+        "incr": "incremental harness"}
 
 
 def unavailable(m, harness):
@@ -654,9 +771,9 @@ def unavailable(m, harness):
                f"(e.g. the base predates an API it uses), and the base has no "
                f"harness of its own")
     elif base["status"] == "unsupported":
-        why = "the base's harness has no call counters"
+        why = "the base's harness has no block counters"
     else:
-        why = "it is measured only once the work counter has run on both sides"
+        raise ValueError(f"no reason for {base['status']!r} and {head['status']!r}")
     return f"**⚠️ Not compared:** {why}.{last_line}"
 
 
@@ -668,31 +785,87 @@ def harness_note(harness):
             f"Where the two harnesses differ, their numbers may not be comparable.")
 
 
-def render_editor(editor, lines, harness):
-    lines.extend(["### Editor work (V8 function calls)", ""])
-    if not editor["available"]:
-        lines.extend([unavailable(editor, harness), ""])
+def better(row):
+    """Only a significant reduction in measured work is an improvement."""
+    return row["significant"] and (row.get("steps_pct", row.get("pct")) or 0) < 0
+
+
+class Tables:
+    """Keep each table's units and columns when moving findings to the top."""
+
+    def __init__(self):
+        self.worse, self.better, self.details = [], [], []
+
+    def add(self, header, rows, cells):
+        worse, improved, rest = [], [], []
+        for row in rows:
+            if not row["significant"]:
+                rest.append(f"| {cells(row)} |  |")
+            elif better(row):
+                improved.append(f"| {cells(row)} |  |")
+            else:
+                worse.append(f"| {cells(row)} | ⚠️ |")
+        for lines, body in ((self.worse, worse), (self.better, improved), (self.details, rest)):
+            if body:
+                lines.extend([*header, *body, ""])
+
+    def not_compared(self, m, harness):
+        """Why m was not compared: above everything else if the head broke it."""
+        if "base" in m and head_failed_where_base_ran(m["base"], m["head"]):
+            self.worse.extend([unavailable(m, harness), ""])
+            self.details.extend(["The failure is at the top.", ""])
+        else:
+            self.details.extend([unavailable(m, harness), ""])
+
+    def render(self):
+        lines = self.worse.copy()
+        if self.better:
+            lines.extend(["<details><summary>Better</summary>", "", *self.better, "</details>", ""])
+        return lines + self.details
+
+
+def render_blocks(blocks, tables, full, harness):
+    lines = tables.details
+    lines.extend(["### Stage work (V8 block counts)", ""])
+    if blocks.get("skipped"):
+        tables.add(["| Skipped benchmark | Base error | Head error | |", "|:--|:--|:--|:-:|"],
+                   blocks["skipped"], lambda r:
+                   f"{code(r['name'])} | {md(r['base'] or '—')} | {md(r['head'] or '—')}")
+    if not blocks["available"]:
+        tables.not_compared(blocks, harness)
         return  # the base has no pass to show
     note = harness_note(harness)
     if note:
         lines.extend([note, ""])
-    lines.extend([f"Primed statics and syntax passes. Changes of at least "
-                  f"{EDITOR_CALL_PCT:g}% are significant independently of timing.", "",
-                  "| Pass | Base | Head | Δ% | |", "|:--|--:|--:|--:|:-:|"])
-    for r in editor["passes"]:
+    rows = [r for r in blocks["passes"] if full or r["base"] != r["head"]]
+    if not rows:
+        if blocks["passes"]:
+            lines.extend(["No stage counts changed.", ""])
+        return
+    lines.extend([f"A change of at least {BLOCK_PCT}% before rounding in either direction is significant.", ""])
+
+    def cells(r):
         head = fmt_int(r["head"]) if r["head"] is not None else "absent"
-        flag = "⚠️" if r["significant"] else ""
-        lines.append(f"| {code(r['name'])} | {fmt_int(r['base'])} | {head} | "
-                     f"{fmt_pct(r['pct'])} | {flag} |")
-    lines.append("")
+        return f"{code(r['name'])} | {fmt_int(r['base'])} | {head} | {fmt_pct(r['pct'])}"
+
+    tables.add(["| Stage (V8 blocks) | Base | Head | Δ% | |", "|:--|--:|--:|--:|:-:|"],
+               rows, cells)
+    if full and blocks["heap"]:
+        lines.extend(["### Live JS heap after full collection (bytes)", "",
+                      "Process totals for information only.", "",
+                      "| Stage | Base | Head | Δ% |", "|:--|--:|--:|--:|"])
+        for row in blocks["heap"]:
+            b, h = row["base"], row["head"]
+            lines.append(f"| {code(row['name'])} | {fmt_int(b)} | {fmt_int(h)} | {fmt_rel(b, h)} |")
+        lines.append("")
 
 
-def render_work(work, lines, full, harness):
+def render_work(work, tables, full, harness):
+    lines = tables.details
     lines.append("### Evaluator work (steps)")
     lines.append("")
     if not work["available"]:
-        lines.append(unavailable(work, harness))
-        lines.append("")
+        tables.not_compared(work, harness)
         if "base" in work:
             return
     note = harness_note(harness)
@@ -723,20 +896,14 @@ def render_work(work, lines, full, harness):
         lines.append("No program's step count changed.")
         lines.append("")
     else:
-        lines.append(f"{len(changed)} program(s) changed:")
-        lines.append("")
-        lines.append("| Program | Base | Head | Δ | Δ% | |")
-        lines.append("|:--|--:|--:|--:|--:|:-:|")
-        for r in sorted(changed, key=lambda r: (not r["significant"],
-                                                -abs(r["pct"] or 0))):
-            if r["delta"] is None:
-                delta = pct = "–"
-            else:
-                delta, pct = f"{r['delta']:+,}", fmt_pct(r["pct"])
-            flag = "⚠️" if r["significant"] else ""
-            lines.append(f"| {code(r['program'])} | {cell(r, 'base')} | "
-                         f"{cell(r, 'head')} | {delta} | {pct} | {flag} |")
-        lines.append("")
+        def cells(r):
+            delta = "–" if r["delta"] is None else f"{r['delta']:+,}"
+            return (f"{code(r['program'])} | {cell(r, 'base')} | {cell(r, 'head')} | "
+                    f"{delta} | {fmt_pct(r['pct'])}")
+
+        tables.add(["| Program (cold steps) | Base | Head | Δ | Δ% | |",
+                    "|:--|--:|--:|--:|--:|:-:|"],
+                   sorted(changed, key=lambda r: -abs(r["pct"] or 0)), cells)
     if not full:
         return
     lines.append("<details><summary>All programs</summary>")
@@ -754,21 +921,46 @@ def fmt_ratio(x):
     return "–" if x is None else f"{x:.2f}×"
 
 
-def fmt_share(x):
-    return "–" if x is None else f"{100 * x:.0f}%"
-
-
 def fmt_rel(b, h):
     """head against base, as a percentage."""
     return "–" if not b or h is None else fmt_pct(100.0 * (h - b) / b)
 
 
-def render_incr(incr, lines, full, harness):
+def render_stale(stale, lines):
+    """The programs whose results the cache changes, before any number."""
+    head, base = stale["head"], stale["base"]
+    if head:
+        known = {s["program"] for s in base}
+        verb = "gives" if len(head) == 1 else "give"
+        lines.append(f"**❌ Wrong results on the head: after an edit, {n_programs(len(head))} "
+                     f"{verb} another result with the cache than from scratch.** "
+                     "`make test-perf`, a step of the required `Fast checks`, fails on this.")
+        lines.append("")
+        for s in head:
+            edit = f", after the edit {code(s['literal'])}" if s["literal"] else ""
+            detail = f": {code(s['difference'])}" if s["difference"] else ""
+            lines.append(f"- {code(s['program'])}{edit}, in the {md(s['what'])}{detail}"
+                         + (" (on the base too)" if s["program"] in known else ""))
+        lines.append("")
+    gone = [s for s in base if s["program"] not in {h["program"] for h in head}]
+    if gone:
+        lines.append("Wrong results with the cache on the base, and not on the head: "
+                     + ", ".join(code(s["program"]) for s in gone) + ".")
+        lines.append("")
+
+
+def n_programs(n, kind=""):
+    return f"{n} {kind}program{'s' if n != 1 else ''}"
+
+
+def render_incr(incr, tables, full, harness):
+    lines = tables.details
     lines.append("### Incremental re-evaluation")
     lines.append("")
+    if "stale" in incr:
+        render_stale(incr["stale"], tables.worse if wrong_results(incr) else lines)
     if not incr["available"]:
-        lines.append(unavailable(incr, harness))
-        lines.append("")
+        tables.not_compared(incr, harness)
         if "base" in incr:
             return
     note = harness_note(harness)
@@ -787,74 +979,30 @@ def render_incr(incr, lines, full, harness):
     lines.append(
         f"{intro} harness edits "
         f"the last number or string literal in each corpus program, "
-        f"keeping ids. Both paths time evaluation after statics and elaboration. "
-        f"Incremental time includes the reuse pre-pass against the unedited "
-        f"program's cache. The comparison covers {h['programs']} programs "
-        f"measured in all {incr['rounds']} rounds on both sides "
+        f"keeping ids. The incremental run has the unedited program's cache. "
+        f"The comparison covers {n_programs(h['programs'])} measured on both sides "
         f"(`hazel-programs/`, tutorial solutions, `bench/eval-bench.hz`). "
-        f"Ratios below 1× favor incremental evaluation. *Slower* means by "
-        f"more than {TIME_PCT:g}%. Steps are counted separately. The harness "
-        f"exercises both paths regardless of the eval worker's size threshold "
-        f"(`WorkerServer.wants_incremental`).")
+        f"A change of at least {WORK_PCT:g}% and {WORK_MIN_STEPS} incremental steps "
+        f"is significant.")
     lines.append("")
-    if incr["ratio_programs"] != h["programs"]:
-        lines.append(f"The median time ratio uses the {incr['ratio_programs']} "
-                     "programs with a positive from-scratch time in every "
-                     "round on both sides.")
-        lines.append("")
-    rng = incr["round_medians"]
-
-    def rounds_range(side):
-        xs = rng[side]
-        return f" ({fmt_ratio(min(xs))}–{fmt_ratio(max(xs))})" if len(xs) > 1 else ""
-
-    flag = "⚠️" if incr["ratio_significant"] else ""
-    lines.append("| | Base | Head | Δ | |")
-    lines.append("|:--|--:|--:|--:|:-:|")
-    lines.append(f"| Median time ratio (range over rounds) | "
-                 f"{fmt_ratio(b['round_ratio'])}{rounds_range('base')} | "
-                 f"{fmt_ratio(h['round_ratio'])}{rounds_range('head')} | "
-                 f"{fmt_pct(incr['ratio_pct'])} | {flag} |")
-    lines.append(f"| Programs where incremental is slower | {b['slower']} | "
-                 f"{h['slower']} | {h['slower'] - b['slower']:+d} | |")
-    lines.append(f"| Median step ratio | {fmt_ratio(b['step_ratio'])} | "
-                 f"{fmt_ratio(h['step_ratio'])} | "
-                 f"{fmt_rel(b['step_ratio'], h['step_ratio'])} | |")
-    lines.append(f"| Median share of incremental time in the reuse pre-pass | "
-                 f"{fmt_share(b['pass_share'])} | {fmt_share(h['pass_share'])} | "
-                 f"{fmt_rel(b['pass_share'], h['pass_share'])} | |")
-    lines.append(f"| Total time ratio (all programs summed) | "
-                 f"{fmt_ratio(b['total_ratio'])} | {fmt_ratio(h['total_ratio'])} | "
-                 f"{fmt_rel(b['total_ratio'], h['total_ratio'])} | |")
-    lines.append("")
-    if incr["rounds"] < TIME_MIN_ROUNDS:
-        lines.append(f"With fewer than {TIME_MIN_ROUNDS} rounds a side the "
-                     f"time ratio is shown but not flagged; changes in the "
-                     f"incremental run's steps (by the work counts' rule) are.")
-        lines.append("")
-    else:
-        lines.append(f"The median time ratio is flagged when it moves by more "
-                     f"than {TIME_PCT:g}% and the sides' ranges of round "
-                     f"medians do not overlap; the incremental run's steps by "
-                     f"the work counts' rule.")
+    if full:
+        lines.extend(["Times are for information only. Ratios below 1× favor reuse.", "",
+                      "| Incremental / scratch | Base | Head | Δ |", "|:--|--:|--:|--:|"])
+        for label, key in [("Median time", "round_ratio"), ("Total time", "total_ratio"),
+                           ("Median steps", "step_ratio")]:
+            lines.append(f"| {label} ratio | {fmt_ratio(b[key])} | {fmt_ratio(h[key])} | "
+                         f"{fmt_rel(b[key], h[key])} |")
         lines.append("")
 
     def program_cells(r, side):
         st = r[side]
         if st is None:
             return [md(r[side + "_status"])] * 2
-        return [f"{fmt_ms(st['incr_ms'])} / {fmt_ms(st['scratch_ms'])}",
-                fmt_ratio(st["ratio"]) + (" 🐢" if st["slower"] else "")]
+        return [f"{fmt_ms(st['incr_ms'])} / {fmt_ms(st['scratch_ms'])}", fmt_ratio(st["ratio"])]
 
     changed = [r for r in rows if r["counts_changed"]]
     if changed:
-        lines.append(f"{len(changed)} program(s) whose counts changed "
-                     f"(incremental steps; reused nodes):")
-        lines.append("")
-        lines.append("| Program | Base | Head | Δ steps | Δ% | Δ reused | |")
-        lines.append("|:--|--:|--:|--:|--:|--:|:-:|")
-        for r in sorted(changed, key=lambda r: (not r["significant"],
-                                                -abs(r.get("steps_pct") or 0))):
+        def counts(r):
             cells = []
             for side in ("base", "head"):
                 st = r[side]
@@ -865,24 +1013,13 @@ def render_incr(incr, lines, full, harness):
                      f"{r['reused_delta']:+,}")
             else:
                 d = "– | – | –"
-            lines.append(f"| {code(r['program'])} | {cells[0]} | {cells[1]} | "
-                         f"{d} | {'⚠️' if r['significant'] else ''} |")
-        lines.append("")
+            return f"{code(r['program'])} | {cells[0]} | {cells[1]} | {d}"
+
+        tables.add(["| Program (incremental steps, reused nodes) | Base | Head | Δ steps | Δ% | Δ reused | |",
+                    "|:--|--:|--:|--:|--:|--:|:-:|"],
+                   sorted(changed, key=lambda r: -abs(r.get("steps_pct") or 0)), counts)
     else:
         lines.append("No program's step or reuse counts changed.")
-        lines.append("")
-    # Near a ratio of 1 noise moves programs across the line, so only the
-    # job summary lists them.
-    flipped = [r for r in rows if r["newly_slower"] or r["no_longer_slower"]]
-    if flipped and full:
-        lines.append("Programs that crossed the line (🐢: incremental slower), "
-                     "incremental / from scratch ms and their ratio:")
-        lines.append("")
-        lines.append("| Program | Base | | Head | |")
-        lines.append("|:--|--:|--:|--:|--:|")
-        for r in sorted(flipped, key=lambda r: -(r["head"]["ratio"] or 0)):
-            cells = program_cells(r, "base") + program_cells(r, "head")
-            lines.append(f"| {code(r['program'])} | " + " | ".join(cells) + " |")
         lines.append("")
     for status, programs in sorted(incr["skipped"].items()):
         lines.append(f"Not measured ({md(status)}): "
@@ -893,18 +1030,18 @@ def render_incr(incr, lines, full, harness):
     lines.append("<details><summary>All programs</summary>")
     lines.append("")
     lines.append("Incremental / from-scratch ms, and their ratio, a side; then "
-                 "the head's steps from scratch → incremental, nodes reused, "
-                 "and the pre-pass's ms; 🐢 incremental slower.")
+                 "the head's steps from scratch → incremental, and nodes "
+                 "reused.")
     lines.append("")
-    lines.append("| Program | Edit | Base | | Head | | Steps | Reused | Pre-pass |")
-    lines.append("|:--|:--|--:|--:|--:|--:|--:|--:|--:|")
+    lines.append("| Program | Edit | Base | | Head | | Steps | Reused |")
+    lines.append("|:--|:--|--:|--:|--:|--:|--:|--:|")
     for r in sorted(rows, key=lambda r: -((r["head"] or r["base"])["ratio"] or 0)):
         st = r["head"] or r["base"]
         cells = program_cells(r, "base") + program_cells(r, "head")
         head = r["head"]
-        work = "– | – | –" if head is None else (
+        work = "– | –" if head is None else (
             f"{fmt_int(head['scratch_steps'])} → {fmt_int(head['incr_steps'])}"
-            f" | {fmt_int(head['reused_nodes'])} | {fmt_ms(head['pass_ms'])}")
+            f" | {fmt_int(head['reused_nodes'])}")
         lines.append(
             f"| {code(r['program'])} | {code(st['literal'])} | "
             + " | ".join(cells) + f" | {work} |")
@@ -921,7 +1058,7 @@ def render_timings(timings, lines, harness):
     lines.append("### Timings (ms)")
     lines.append("")
     if not timings["available"]:
-        lines.append(unavailable(timings, harness))
+        lines.append("Timings unavailable. See the harness log for details.")
         lines.append("")
         if "base" in timings:
             return
@@ -933,24 +1070,9 @@ def render_timings(timings, lines, harness):
         f"js_of_ocaml under node, release profile. {timings['rounds']} rounds per "
         f"side, alternating base and head; each round is the median of "
         f"{timings['reps']} runs. Shown: the median of the round medians, with "
-        f"their range (min–max). Wall time on a shared runner is noisy, so a "
-        f"change is significant only when it exceeds {TIME_PCT:g}% and "
-        f"{TIME_MIN_MS:g} ms **and** the two ranges do not overlap; a `total` "
-        f"is never flagged on its own. `letN` is a chain of N `let`s through "
-        f"the editor's `CachedStatics` and `CachedSyntax` passes: `cold` a "
-        f"program no cache has seen, `move` and `edit` one action after priming (whole passes, not the editor's "
-        f"incremental update path). `eval-bench` is `bench/eval-bench.hz` "
-        f"evaluated as `hazel bench-eval` times it.")
-    lines.append("")
-    if not timings["flaggable"]:
-        lines.append(f"With fewer than {TIME_MIN_ROUNDS} rounds a side, ranges "
-                     f"are too often disjoint by chance, so no timing is "
-                     f"flagged.")
-        lines.append("")
-    lines.append("| Benchmark | Base | Head | Δ% | |")
-    lines.append("|:--|--:|--:|--:|:-:|")
+        "their range (min–max). Times are for information only.")
+    lines.extend(["", "| Benchmark | Base | Head | Δ% |", "|:--|--:|--:|--:|"])
     for r in timings["benchmarks"]:
-        flag = "⚠️" if r["significant"] else ""
         if "missing" in r:
             gone = ("skipped: " if r["skipped"] else "") + md(r["reason"])
             ran = (fmt_ms(r["value"]) if r["value"] is not None
@@ -958,13 +1080,13 @@ def render_timings(timings, lines, harness):
             b = gone if r["missing"] == "base" else ran
             h = gone if r["missing"] == "head" else ran
             name = r["benchmark"] + ("/…" if r["results"] > 1 else "")
-            lines.append(f"| {code(name)} | {b} | {h} | – | {flag} |")
+            lines.append(f"| {code(name)} | {b} | {h} | – |")
             continue
         b = f"{fmt_ms(r['base_median'])} ({fmt_ms(r['base_range'][0])}–{fmt_ms(r['base_range'][1])})"
         h = f"{fmt_ms(r['head_median'])} ({fmt_ms(r['head_range'][0])}–{fmt_ms(r['head_range'][1])})"
         b += skipped_note(r["base_skipped_rounds"], timings["rounds"])
         h += skipped_note(r["head_skipped_rounds"], timings["rounds"])
-        lines.append(f"| {code(r['benchmark'])} | {b} | {h} | {fmt_pct(r['pct'])} | {flag} |")
+        lines.append(f"| {code(r['benchmark'])} | {b} | {h} | {fmt_pct(r['pct'])} |")
     lines.append("")
     for s in timings["skipped_both"]:
         lines.append(f"{code(s['benchmark'])} was skipped on both sides "
@@ -973,43 +1095,118 @@ def render_timings(timings, lines, harness):
         lines.append("")
 
 
+def wrong_results(m):
+    """The programs whose results the head's cache changes, in comparison m."""
+    return {s["program"] for s in m.get("stale", {}).get("head", [])}
+
+
 def summary(report):
-    """The significant findings, one phrase each."""
+    """Count each significant stage, program or failed harness once."""
     sig = []
+    worse = improved = 0
     for key in NAME:
         m = report[key]
         if not m["significant"]:
             continue
+        wrong = wrong_results(m)
+        worse += len(wrong)
         if not m["available"]:
-            how = ("timed out" if failure_kind(m["head"]["failure"]) == "timeout"
-                   else "crashed")
-            sig.append(f"the head's {NOUN[key]} {how} where the base's ran")
-        elif key == "editor":
+            if wrong:
+                sig.append(f"{NAME[key]} (❌ wrong results in {n_programs(len(wrong))})")
+            if head_failed_where_base_ran(m["base"], m["head"]):
+                worse += 1
+                how = {"timeout": "timed out", "crash": "crashed", "invalid": "returned invalid output"}[
+                    failure_kind(m["head"]["failure"])]
+                sig.append(f"the head's {NOUN[key]} {how} where the base's ran")
+            continue
+        rows = m["passes"] + m["skipped"] if key == "blocks" else m["programs"]
+        # A wrong result also leaves its program without a measurement.
+        changed = [r for r in rows if r["significant"] and r.get("program") not in wrong]
+        n = sum(map(better, changed))
+        improved += n
+        worse += len(changed) - n
+        if key == "blocks":
             sig.append(NAME[key])
-        elif key == "time":
-            n = sum(1 for r in m["benchmarks"] if r["significant"])
-            sig.append(f"{NAME[key]} ({n} benchmark{'s' if n != 1 else ''})")
         else:
-            n = sum(1 for r in m["programs"] if r["significant"])
-            parts = ([f"{n} program{'s' if n != 1 else ''}"] if n else []) + (
-                ["the median time ratio"] if m.get("ratio_significant") else [])
+            parts = ([f"❌ wrong results in {n_programs(len(wrong))}"] if wrong else []) + (
+                [n_programs(len(changed), "other " if wrong else "")] if changed else [])
             sig.append(f"{NAME[key]} ({', '.join(parts)})")
-    return sig
+    if not sig:
+        return ""
+    counts = f"⚠️ Worse: {worse}, better: {improved}" if worse else f"Better: {improved}"
+    return counts + " — " + ", ".join(sig)
 
 
 def not_compared(report):
     """The names of the comparisons that were not made. A head that failed
     where the base ran is in `summary` instead."""
-    return [NAME[key] for key in NAME
-            if not (report[key]["available"] or report[key]["significant"])]
+    return [NAME[key] for key, m in ((key, report[key]) for key in NAME)
+            if not m["available"] and not (
+                "base" in m and head_failed_where_base_ran(m["base"], m["head"]))]
+
+
+# The harnesses, and the comparisons each one's bundle is needed for.
+TARGETS = {"perf_work": ("work",), "perf_incr": ("incr",),
+           "hazel_bench": ("blocks",)}
+LOG_TAIL_LINES = 30
+
+
+def nothing_compared(report):
+    return not any(report[key]["available"] for key in NAME)
+
+
+def log_tail(out, name):
+    """The end of the build log OUT/build-NAME.log, or None."""
+    try:
+        with open(os.path.join(out, f"build-{name}.log"), errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    return "\n".join(l[-300:] for l in lines[-LOG_TAIL_LINES:])
+
+
+def failures(report, built, base_own, out):
+    """Why the run did not do its work, which makes it fail: a harness that
+    did not build on the head, or on the base although the base has one of its
+    own to fall back on; or nothing compared. built[side] holds the harnesses
+    with a bundle, base_own those the base has files for. A base from before
+    the harness existed is no failure, even if that leaves nothing compared."""
+    found = []
+
+    def add(message, targets, logs):
+        found.append({"message": message, "targets": targets,
+                      "logs": [{"name": f"build-{n}.log", "tail": tail}
+                               for n in logs
+                               for tail in [log_tail(out, n)] if tail is not None]})
+
+    for target in TARGETS:
+        if target not in built["head"]:
+            add(f"`bench/{target}.re` did not build on the head", [target],
+                [f"head-{target}"])
+        elif target not in built["base"] and target in base_own:
+            add(f"`bench/{target}.re` did not build on the base, neither the "
+                f"head's nor the base's own", [target],
+                [f"base-own-{target}", f"base-{target}"])
+    too_old = not base_own and not built["base"]
+    if nothing_compared(report) and not found and not too_old:
+        add("no comparison could be made", [], [])
+    return found
 
 
 def verdict(report):
-    """What perf_comment.js acts on: "true" if anything is significant;
-    otherwise "false" if everything was compared, or "incomplete: " and the
-    names of what was not, in which case an alert must not be resolved."""
+    """What perf_comment.js acts on: "unmeasured" if nothing was compared, or
+    the run failed and found nothing significant in the rest (an earlier
+    comment's findings then stay); "true" if anything is significant; "false" if
+    everything was compared, or "incomplete: " and the names of what was not,
+    in which case an alert must not be resolved."""
+    if wrong_results(report["incr"]):
+        return "true"
+    if nothing_compared(report):
+        return "unmeasured"
     if summary(report):
         return "true"
+    if report.get("failures"):
+        return "unmeasured"
     missing = not_compared(report)
     return "incomplete: " + ", ".join(missing) if missing else "false"
 
@@ -1019,13 +1216,32 @@ def render(report, full=True):
     comment (the job summary has it)."""
     lines = []
     sig = summary(report)
-    lines.append(f"Head `{report['head_label']}` against its merge base with "
-                 f"`dev`, `{report['base_label']}`.")
-    lines.append("")
+    head_line = (f"Head `{report['head_label']}` against its merge base, "
+                 f"`{report['base_label']}`.")
     missing = not_compared(report)
     advisory = "Advisory only: this check never blocks a merge."
-    if sig:
-        lines.append("**⚠️ Significant change: " + "; ".join(sig) + ".** "
+    failed = report.get("failures", [])
+    unmeasured = bool(failed) or nothing_compared(report)
+    if not unmeasured:
+        lines.extend([head_line, ""])
+    if unmeasured:
+        # The first line, which perf_comment.js puts above its heading.
+        keys = [k for f in failed for t in f["targets"] for k in TARGETS[t]]
+        which = ("" if nothing_compared(report)
+                 else " for " + ", ".join(NAME[k] for k in NAME if k in keys))
+        why = [f["message"] for f in failed]
+        lines.append(f"**⚠️ Nothing was measured{which}.** "
+                     + "".join(f"{m[0].upper()}{m[1:]}. " for m in why)
+                     + (f"Significant change. {sig}. " if sig else "") + advisory)
+        lines.extend(["", head_line])
+        for log in (log for f in failed for log in f["logs"]):
+            # Build output is the pull request's: keep it inside its fence, and
+            # free of the comment's markers.
+            tail = log["tail"].replace("<!--", "<! --").replace("```", "` ` `")
+            lines.extend(["", f"<details><summary>End of {log['name']}</summary>",
+                          "", "```", tail, "```", "", "</details>"])
+    elif sig:
+        lines.append(f"**{sig}.** "
                      + (f"Not compared: {', '.join(missing)}. " if missing else "")
                      + advisory + " The deterministic budgets in "
                      "`test/evaluator/Test_PerfBudgets.re` are the gate.")
@@ -1037,10 +1253,13 @@ def render(report, full=True):
         lines.append("No significant change. " + advisory)
     lines.append("")
     harness = report["harness"]
-    render_editor(report["editor"], lines, harness["editor"])
-    render_work(report["work"], lines, full, harness["work"])
-    render_incr(report["incr"], lines, full, harness["incr"])
-    render_timings(report["time"], lines, harness["time"])
+    tables = Tables()
+    render_blocks(report["blocks"], tables, full, harness["blocks"])
+    render_work(report["work"], tables, full, harness["work"])
+    render_incr(report["incr"], tables, full, harness["incr"])
+    lines.extend(tables.render())
+    if full:
+        render_timings(report["time"], lines, harness["time"])
     lines.append("What this measures and how to run it locally: "
                  "[docs/performance.md](https://github.com/hazelgrove/hazel/blob/dev/docs/performance.md).")
     return "\n".join(lines) + "\n"
@@ -1051,6 +1270,23 @@ def positive_int(text):
     if n <= 0:
         raise argparse.ArgumentTypeError("must be a positive integer")
     return n
+
+
+def parse_options(ap):
+    ap.add_argument("--time", action="store_true",
+                    help="time on a quiet machine, first comparing the base with itself")
+    ap.add_argument("--rounds", type=positive_int)
+    ap.add_argument("--reps", type=positive_int, default=1)
+    ap.add_argument("--incr-rounds", type=positive_int, default=INCR_ROUNDS)
+    ap.add_argument("--incr-reps", type=positive_int, default=INCR_REPS)
+    ap.add_argument("--timeout", type=float, default=RUN_TIMEOUT_S,
+                    help="seconds per harness run before it counts as hung")
+    args = ap.parse_args()
+    if args.rounds is None:
+        args.rounds = 5 if args.time else 1
+    if args.time and args.rounds < 5:
+        ap.error("Use at least five rounds for --time.")
+    return args
 
 
 def main():
@@ -1066,41 +1302,39 @@ def main():
                     default="head", help="whose perf_incr.re the base's bundle is")
     ap.add_argument("--base-time-harness", choices=["head", "base", "none"],
                     default="head", help="whose hazel_bench.re the base's bundle is")
-    ap.add_argument("--base-has-harness", action="store_true",
-                    help="the base has bench/ harness files of its own")
+    ap.add_argument("--base-own-harness", action="append", default=[],
+                    choices=list(TARGETS), metavar="TARGET",
+                    help="the base has this harness among its own bench/ files "
+                         "(repeatable)")
     ap.add_argument("--programs", nargs="+", required=True,
                     help="programs or directories of .hz files to count work on")
     ap.add_argument("--eval-bench", help="program to time evaluation of")
-    ap.add_argument("--rounds", type=positive_int, default=5)
-    ap.add_argument("--reps", type=positive_int, default=1)
-    ap.add_argument("--incr-rounds", type=positive_int, default=INCR_ROUNDS)
-    ap.add_argument("--incr-reps", type=positive_int, default=INCR_REPS)
-    ap.add_argument("--timeout", type=float, default=RUN_TIMEOUT_S,
-                    help="seconds per harness run before it counts as hung")
     ap.add_argument("--base-label", default="base")
     ap.add_argument("--head-label", default="head")
     ap.add_argument("--out", required=True)
-    args = ap.parse_args()
+    args = parse_options(ap)
 
     os.makedirs(args.out, exist_ok=True)
     scratch = os.path.join(args.out, "raw")
     os.makedirs(scratch, exist_ok=True)
     dirs = {"base": args.base_bundles, "head": args.head_bundles}
 
+    time_js = {s: bundle(d, "hazel_bench.bc.js") for s, d in dirs.items()}
+    if args.time:
+        return manual_timing(args, time_js, scratch)
+
     work_js = {s: bundle(d, "perf_work.bc.js") for s, d in dirs.items()}
     base_work, head_work = work_sides(
         work_js, lambda side: measure_work(work_js[side], args.programs, scratch,
                                            side, args.timeout))
-    editor = compare_editor(*editor_sides(
-        base_work, head_work, lambda side: measure_editor(
-            work_js[side], scratch, side, min(args.timeout, EDITOR_TIMEOUT_S))))
     work = compare_work(base_work, head_work)
 
     incr_js = {s: bundle(d, "perf_incr.bc.js") for s, d in dirs.items()}
     incr = compare_incr(*incr_sides(incr_js, args.incr_rounds, args.incr_reps,
                                     args.programs, scratch, args.timeout))
 
-    time_js = {s: bundle(d, "hazel_bench.bc.js") for s, d in dirs.items()}
+    blocks = compare_blocks(*work_sides(time_js, lambda side: measure_blocks(
+        time_js[side], scratch, side, min(args.timeout, BLOCK_TIMEOUT_S), args.eval_bench)))
     if time_js["base"] and time_js["head"]:
         sides = measure_timings(time_js, args.rounds, args.reps,
                                 args.eval_bench, scratch, args.timeout)
@@ -1112,16 +1346,19 @@ def main():
     report = {
         "base_label": args.base_label,
         "head_label": args.head_label,
-        "harness": {key: {"key": key, "used": used, "own": args.base_has_harness}
-                    for key, used in (("editor", args.base_work_harness),
+        "harness": {key: {"key": key, "used": used, "own": bool(args.base_own_harness)}
+                    for key, used in (("blocks", args.base_time_harness),
                                       ("work", args.base_work_harness),
                                       ("incr", args.base_incr_harness),
                                       ("time", args.base_time_harness))},
-        "editor": editor,
+        "blocks": blocks,
         "work": work,
         "incr": incr,
         "time": timings,
     }
+    built = {side: [t for t in TARGETS if bundle(d, f"{t}.bc.js")]
+             for side, d in dirs.items()}
+    report["failures"] = failures(report, built, args.base_own_harness, args.out)
     report["verdict"] = verdict(report)
     with open(os.path.join(args.out, "report.json"), "w") as f:
         json.dump(report, f, indent=2)
@@ -1131,7 +1368,18 @@ def main():
         f.write(render(report, full=False))
     with open(os.path.join(args.out, "significant"), "w") as f:
         f.write(report["verdict"] + "\n")
-    print(render(report))
+    print(render(report), flush=True)
+    for failure in report["failures"]:
+        print(f"::error::Not measured: {failure['message']}", flush=True)
+        for log in failure["logs"]:
+            print(f"--- end of {log['name']} ---\n{log['tail']}", flush=True)
+    # The one finding that fails the run: not a measurement, but a wrong result.
+    wrong = sorted(wrong_results(incr))
+    for program in wrong:
+        print(f"::error::Wrong result with the evaluator's cache after an edit: {program}",
+              flush=True)
+    if report["failures"] or wrong:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

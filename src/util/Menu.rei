@@ -105,6 +105,9 @@ type available_space = {
   left: float,
   right: float,
 };
+/* The box of `#main`, or without one of the window. */
+let main_viewport_rect:
+  unit => Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.clientRect);
 /* The room around an anchor rectangle, within `#main`. */
 let space_from:
   (
@@ -114,15 +117,12 @@ let space_from:
     ~anchor_right: float
   ) =>
   available_space;
-let direction_of:
+/* For a menu measured after render: flips only toward the side with more
+   room, so a menu too big for either side keeps opening down and right. */
+let fit_direction:
   (~menu_height: float, ~menu_width: float, available_space) => open_direction;
-let direction_from_elem:
-  (
-    ~menu_height: float,
-    ~menu_width: float,
-    Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)
-  ) =>
-  open_direction;
-/* Opens down and right when no element has the id. */
-let direction_from_id:
-  (~menu_height: float, ~menu_width: float, string) => open_direction;
+/* Give the element the open-* class for the direction (None: no such
+   class). */
+let set_open_class:
+  (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), option(open_direction)) =>
+  unit;

@@ -1,8 +1,8 @@
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
-  test_map: TestMap.t,
+  test_map: list(TestMap.report),
   statuses: list(TestStatus.t),
-  hints: list(string),
+  hints: list(option(string)),
   descriptions: list(string),
   total: int,
   passing: int,

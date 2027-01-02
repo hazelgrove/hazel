@@ -9,7 +9,9 @@ type t =
   | Exp
   | Mod
   | Sig
-  | MPat;
+  | MPat
+  | Label
+  | Hyp;
 let to_string: t => string;
 let class_of: t => string;
 let is_drv: t => bool;

@@ -42,7 +42,7 @@ module M_Id: {
       | Impl(exp_t('a), exp_t('a))
       | Truth
       | Falsity
-      | NumLit(int)
+      | NumLit(Util.Bigint.t)
       | Neg(exp_t('a))
       | BinOp(DrvGrammar.op_bin, exp_t('a), exp_t('a))
       | True

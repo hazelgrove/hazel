@@ -746,9 +746,14 @@ and Stepper: {
       |> {
         let.calc settings = settings
         and.calc expr = expr
-        and.calc _ctx = ctx
+        and.calc scope = ctx
         and.calc _ana = ana;
-        expr |> CodeWithStatics.Model.mk_from_exp(~settings, ~root=Exp);
+        expr
+        |> CodeWithStatics.Model.mk_from_exp(
+             ~ctx=SemanticCtx.get_ctx(scope),
+             ~settings,
+             ~root=Exp,
+           );
       };
     let info_map =
       info_map
@@ -811,12 +816,17 @@ and Stepper: {
       || Calc.is_new(settings)
       || Calc.is_new(ctx)
       || Calc.is_new(ana);
+    /* The expression is already elaborated, so its operators and literals are
+       decided. A theorem's context comes from the program's and has its use
+       mode, which would decide them again. */
+    let elaborated_ctx =
+      Ctx.set_use_mode(Calc.get_value(ctx) |> SemanticCtx.get_ctx, None);
     let editor =
       CodeSelectable.Update.calculate(
         ~is_dynamic_term=true,
         ~settings=Calc.get_value(settings),
         ~is_edited,
-        ~ctx=Calc.get_value(ctx) |> SemanticCtx.get_ctx,
+        ~ctx=elaborated_ctx,
         ~dynamics=Dynamics.Map.empty,
         ~ana=Calc.get_value(ana),
         ~stitch=_ => Calc.get_value(expr),
@@ -920,10 +930,10 @@ and Stepper: {
             |> List.map(~f=step => step |> EvaluatorStep.get_step_id)
           | _ => []
           };
-        let selected_exp =
+        let selected_id =
           switch (model.step_kind) {
           | MissingStep(m) =>
-            m.selected_exp |> Calc.get_saved_opt |> Option.join
+            m.selected_id |> Calc.get_saved_opt |> Option.join
           | _ => None
           };
         let refls =
@@ -968,7 +978,7 @@ and Stepper: {
               | Some(Here(_)) => true
               | _ => false
               },
-            ~selected_id=selected_exp |> Option.map(~f=Exp.rep_id),
+            ~selected_id,
             ~overlays=
               switch (model.step_kind) {
               | MissingStep(m)

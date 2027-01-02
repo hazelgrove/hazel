@@ -6,9 +6,21 @@ let remove_projector: Piece.t => Segment.t =
   | Projector(pr) => Triggers.projector_to_invoke(pr)
   | x => [x];
 
-let measured_no_projectors = (segment: Segment.t) =>
+/* Restore the invocation text with the original term IDs. As in
+   Base.segment_to_string, restore manual triggers before descending
+   into children. Each pin wraps its target only once. */
+let invocations = (~refractors=[], segment: Segment.t) => {
+  let pending = ref(refractors);
   segment
-  |> ZipperBase.MapPiece.of_segment(remove_projector)
+  |> Segment.map_deep(seg => {
+       let (rest, seg) = Triggers.refractor_seg_to_seg(pending^, seg);
+       pending := rest;
+       List.concat_map(seg, ~f=remove_projector);
+     });
+};
+
+let measured_no_projectors = segment =>
+  invocations(segment)
   |> Measured.of_segment(_, ProjectorCore.Shape.Map.empty, Id.Map.empty);
 
 let insert_string = (s: string, point: Point.t, rows: list(string)) => {
@@ -76,23 +88,35 @@ let of_segment =
   |> add_caret(~caret, ~selection_anchor)
   |> String.concat(~sep="\n");
 
-/* The selection as it goes on the clipboard. A multiline comment on its
-   first row moves to the clipboard's frame, where that row starts at
-   column 0, so its continuation rows keep their place relative to `#`. */
-let copied_segment = (z: Zipper.t): Segment.t => {
-  let content = z.selection.content;
-  Id.Map.is_empty(Indentation.comment_columns(content))
-    ? content
-    : Indentation.follow_comments(
-        ~before=Indentation.comment_columns(Zipper.unselect_and_zip(z)),
-        content,
-      );
+type copied = {
+  segment: Segment.t,
+  text: string,
+  is_whole: bool,
 };
 
-let selected_text = (~holes=" ", ~refractors=[], z: Zipper.t): string => {
-  let printed = copied_segment(z);
-  let full = of_segment(~holes, ~refractors, printed);
-  Zipper.trim_selected_text(~printed, z, full);
+let copied = (~holes=?, ~concave_holes=?, ~shown, z: Zipper.t): copied => {
+  let content = z.selection.content;
+  let content = shown ? CutTypes.to_copy(content) : content;
+  let segment =
+    Id.Map.is_empty(Indentation.comment_columns(content))
+      ? content
+      : Indentation.follow_comments(
+          ~before=Indentation.comment_columns(Zipper.unselect_and_zip(z)),
+          content,
+        );
+  let full =
+    of_segment(
+      ~holes?,
+      ~concave_holes?,
+      ~refractors=z.refractors.manuals,
+      segment,
+    );
+  let text = Zipper.trim_selected_text(~printed=segment, z, full);
+  {
+    segment,
+    text,
+    is_whole: String.equal(text, full),
+  };
 };
 
 /* Use this to pretty-print zippers. See above comments on holes */

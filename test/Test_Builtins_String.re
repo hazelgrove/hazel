@@ -51,7 +51,7 @@ let as_strings = (d: option(DHExp.t)): list(string) =>
   switch (d) {
   | Some(d) =>
     switch (DHExp.term_of(d)) {
-    | ListLit(ds) => List.map(~f=d => as_string(Some(d)), ds)
+    | ListLit((ds, _)) => List.map(~f=d => as_string(Some(d)), ds)
     | _ => failwith("expected a list result, got " ++ DHExp.show(d))
     }
   | None => failwith("builtin did not reduce")
@@ -204,6 +204,12 @@ let search_tests = {
           "past the end counts graphemes",
           -1,
           as_int(search("$", grin ++ "a", 3)),
+        );
+        check(
+          bool,
+          "malformed pattern past the end still fails",
+          true,
+          Option.is_none(search("[", "abc", 4)),
         );
       },
     ),

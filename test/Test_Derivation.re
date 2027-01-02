@@ -263,6 +263,111 @@ let test_parse_dollar_in_conjunction = () => {
   };
 };
 
+/* Parse a derivation quotation expression (`of_alfa_exp ... end`,
+   `of_alfa_pat ... end`, `of_alfa_typ ... end`, `of_alfa_tpat ... end`,
+   `of_prop ... end`, etc.): the expression and the `Drv.Any.t` in it. */
+let parse_drv_quote = (code: string): (Exp.t, Drv.Any.t) =>
+  switch (Parser.to_zipper(~root=Exp, code)) {
+  | None => Alcotest.failf("Parser.to_zipper failed for %S", code)
+  | Some(z) =>
+    let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+    switch (IdTagged.term_of(term)) {
+    | DrvQuote(d, _) => (term, d)
+    | _ =>
+      Alcotest.failf(
+        "expected DrvQuote for %S, got %s",
+        code,
+        Exp.show(term),
+      )
+    };
+  };
+
+let test_printed_quote_sort = () => {
+  let settings = ExpToSegment.Settings.editable(~inline=true);
+  List.iter(
+    [
+      ("of_alfa_typ $t end", Sort.Drv(Typ)),
+      ("of_alfa_tpat $a end", Sort.Drv(TPat)),
+    ],
+    ~f=((code, expected)) => {
+      let (_, drv) = parse_drv_quote(code);
+      switch (
+        ExpToSegment.any_to_segment(
+          ~ctx=ExpToSegment.in_scope_everywhere,
+          ~settings,
+          Drv(drv),
+        )
+      ) {
+      | [Tile(tile)] =>
+        check(string, code, Sort.show(expected), Sort.show(tile.sort))
+      | _ => failf("expected one abbreviation tile for %s", code)
+      };
+    },
+  );
+};
+
+let test_quoted_vars = () => {
+  let cases = [
+    ("of_alfa_exp fun x -> (x, 1) end", []),
+    /* expression quotes */
+    ("of_alfa_exp fun x -> $e end", ["$e"]),
+    ("of_alfa_exp case x | L(a) => $e | R(b) => b end", ["$e"]),
+    ("of_alfa_exp ($e, 1) end", ["$e"]),
+    ("of_prop $e : Num end", ["$e"]),
+    /* pattern quotes */
+    ("of_alfa_exp fun $p -> 1 end", ["$p"]),
+    ("of_alfa_exp case x | L($p) => 1 | R(b) => b end", ["$p"]),
+    ("of_alfa_exp fun ($p, y) -> y end", ["$p"]),
+    ("of_alfa_pat $p : Num end", ["$p"]),
+    /* type quotes */
+    ("of_alfa_exp fun (x : $t) -> x end", ["$t"]),
+    ("of_alfa_exp case x | L(a : $t) => a | R(b) => b end", ["$t"]),
+    ("of_alfa_typ $t * Num end", ["$t"]),
+    ("of_prop 1 : $t end", ["$t"]),
+    /* type pattern quotes */
+    ("of_alfa_tpat $a end", ["$a"]),
+    ("of_alfa_exp fun (x : rec $a -> Num) -> x end", ["$a"]),
+    (
+      "of_alfa_exp case x | L(a : rec $a -> Num) => a | R(b) => b end",
+      ["$a"],
+    ),
+    ("of_alfa_typ (rec $a -> Num) * Bool end", ["$a"]),
+    ("of_prop 1 : rec $a -> Num end", ["$a"]),
+    /* multiple quotes */
+    ("of_alfa_exp ($a, $b) end", ["$a", "$b"]),
+    ("of_alfa_pat ($p, $q) end", ["$p", "$q"]),
+    ("of_alfa_typ $t1 -> $t2 end", ["$t1", "$t2"]),
+    ("of_alfa_exp fun ($p : $t) -> $e end", ["$e", "$p", "$t"]),
+  ];
+  List.iter(
+    cases,
+    ~f=((code, expected)) => {
+      let (quote, drv) = parse_drv_quote(code);
+      check(
+        bool,
+        code ++ " parses without holes",
+        false,
+        DrvTerm.Any.contains_hole(drv),
+      );
+      let (info, _, _) =
+        Statics.uexp_to_info_map(
+          ~only_type=false,
+          ~ctx=Builtins.ctx_init(Some(Int)),
+          ~ancestors=[],
+          quote,
+          Statics.Map.empty,
+        );
+      let sort = List.sort(~compare=String.compare);
+      check(
+        list(string),
+        code,
+        sort(expected),
+        sort(List.map(Util.VarMap.to_list(info.co_ctx.uses), ~f=fst)),
+      );
+    },
+  );
+};
+
 /* ----------------------- rule verification helpers ----------------------- */
 
 let verify_rule =
@@ -575,6 +680,245 @@ let test_add_abbr_shifts_references = () => {
   };
 };
 
+/* Pushing an abbreviation back inline copies its tree into a second place
+   on the slide; the copy must get fresh piece ids, since ids are resolved
+   slide-wide (jump-to-tile, cursor inspector) and a shared id would always
+   resolve to the abbreviation's source (#2277). */
+let test_push_premise_fresh_ids = () => {
+  let ids = (ed: Editor.t) => Segment.IDs.all(Zipper.zip(ed.state.zipper));
+  /* Tree 0 is abbreviation d0; tree 1 has a premise referring to it. */
+  let eds = Web.DerivationExercise.add_abbr(eds_of_blank_spec(), ~index=0);
+  /* Give the abbreviation a premise too, so the copy is a tree, not a node. */
+  let eds =
+    Web.DerivationExercise.add_premise(eds, ~pos=Trees(0, Value), ~index=0);
+  let eds =
+    eds
+    |> Web.DerivationExercise.add_premise(_, ~pos=Trees(1, Value), ~index=0)
+    |> Web.DerivationExercise.switch_abbr(
+         _,
+         ~pos=Trees(1, Children(0, Value)),
+         ~index=Some(0),
+       );
+  let eds =
+    Web.DerivationExercise.push_premise(
+      eds,
+      ~pos=Trees(1, Children(0, Value)),
+    );
+  let tree_ids = tree =>
+    Tree.flatten(tree)
+    |> List.concat_map(~f=a =>
+         switch (a) {
+         | Web.DerivationExercise.Abbr.Just(d) =>
+           ids(d.Web.DerivationExercise.jdmt)
+         | Abbr(_) => []
+         }
+       );
+  let source_ids = tree_ids(List.nth_exn(eds.trees, 0));
+  let inlined_ids =
+    tree_ids(
+      Tree.nth_node(List.nth_exn(eds.trees, 1), Children(0, Value)),
+    );
+  check(
+    int,
+    "inlined tree has the abbreviation's premise too",
+    2,
+    List.length(
+      Tree.flatten(
+        Tree.nth_node(List.nth_exn(eds.trees, 1), Children(0, Value)),
+      ),
+    ),
+  );
+  check(
+    bool,
+    "no id in the inlined tree occurs in the abbreviation's tree",
+    true,
+    List.for_all(inlined_ids, ~f=id =>
+      !List.mem(source_ids, id, ~equal=Id.equal)
+    ),
+  );
+};
+
+/* Editor.Model.refresh_ids makes a copy to live beside the original: it has
+   the same text and no id in common, keeps the probes on their pieces (and
+   drops one whose piece is gone), and takes along no completion that was not
+   accepted. A deletion may have freed a delimiter that completion
+   needs to give back to its owner, even in the fresh copy. */
+type copy_source =
+  | Plain
+  | Selected
+  | Completing(Selection.buffer);
+
+let copy_cases =
+  QCheck.(
+    quad(
+      oneof_list(Sort.[Exp, Drv(Exp)]),
+      oneof([
+        map(
+          ts => (Test_ParserPieces.tokens_text(ts), None),
+          Test_ParserPieces.arb_tokens,
+        ),
+        map(
+          keyword =>
+            (keyword ++ " x = 1 in x", Some(String.length(keyword))),
+          oneof_list(["let", "type", "module"]),
+        ),
+      ]),
+      list_small(nat_small),
+      oneof_list([
+        Plain,
+        Selected,
+        Completing(Unparsed),
+        Completing(Parsed),
+      ]),
+    )
+    |> set_print(((root, (text, deletion), probes, source)) =>
+         Printf.sprintf(
+           "%S%s at %s, probes %s, %s",
+           text,
+           Option.value_map(
+             deletion,
+             ~default="",
+             ~f=Printf.sprintf(" backspace at %d"),
+           ),
+           Sort.show(root),
+           String.concat(~sep=" ", List.map(probes, ~f=Int.to_string)),
+           switch (source) {
+           | Plain => "plain"
+           | Selected => "selected"
+           | Completing(Unparsed) => "completing a word"
+           | Completing(Parsed) => "completing code"
+           },
+         )
+       )
+  );
+
+let pieces = (z: Zipper.t) => Segment.IDs.all(Zipper.zip(z));
+
+let edited_source = (~root, (text, deletion)) => {
+  let parse = text => Option.value_exn(Parser.to_zipper(~root, text));
+  switch (deletion) {
+  | None => parse(text)
+  | Some(at) =>
+    let (text, at) =
+      Sort.equal(root, Exp) ? (text, at) : ("{" ++ text ++ "}", at + 1);
+    let z = parse(text) |> Test_TypingOrder.move_to(at);
+    let after =
+      Test_TypingOrder.perform_at(
+        ~root,
+        ~syntax=CachedSyntax.init(z),
+        z,
+        Destruct(Local(Left, ByChar)),
+      );
+    if (String.equal(Printer.of_zipper(z), Printer.of_zipper(after))) {
+      QCheck.Test.fail_report("backspace did not edit the source");
+    };
+    after;
+  };
+};
+
+let program_with = (z, probes, source) => {
+  let ids = pieces(z);
+  let piece_at = n => List.nth(ids, Int.rem(n, max(1, List.length(ids))));
+  /* The first probe is on no piece */
+  let probed = [Id.mk(), ...List.filter_map(probes, ~f=piece_at)];
+  let z =
+    List.fold(probed, ~init=z, ~f=(z, id) =>
+      Zipper.add_manual(id, Probe, z)
+    );
+  switch (source) {
+  | Selected => Option.value(Zipper.select(Left, z), ~default=z)
+  | Plain
+  | Completing(_) => z
+  };
+};
+
+let copy_with_suggestion = (~root, z, source) => {
+  let parse = text => Option.value_exn(Parser.to_zipper(~root, text));
+  let buffered =
+    switch (source) {
+    | Plain
+    | Selected => z
+    | Completing(mode) =>
+      let content =
+        switch (mode) {
+        | Unparsed => [
+            Piece.Secondary({
+              id: Id.mk(),
+              content: Comment("b"),
+            }),
+          ]
+        | Parsed => Zipper.zip(parse("+ 2"))
+        };
+      Zipper.set_buffer(z, ~mode, ~content);
+    };
+  let model = Editor.Model.mk(z, ~root);
+
+  Editor.Model.refresh_ids({
+    ...model,
+    state: {
+      ...model.state,
+      zipper: buffered,
+    },
+  }).
+    state.
+    zipper;
+};
+
+/* A probe as the place of its piece in the program, not its id */
+let probes_at = (z: Zipper.t) =>
+  List.filter_map(z.refractors.manuals, ~f=((id, entry)) =>
+    List.findi(pieces(z), ~f=(_, id') => Id.equal(id, id'))
+    |> Option.map(~f=((i, _)) => (i, Refractors.show_entry(entry)))
+  )
+  |> List.sort(~compare=Poly.compare);
+
+let completion = z =>
+  CanonicalCompletion.for_make_term(MakeTerm.semantic_source(z)).
+    completed_seg;
+
+/* Fresh ids must leave the text and the completed program unchanged. */
+let same_program = (z, copy) => {
+  let text = Printer.of_zipper(~holes="?");
+  String.equal(text(z), text(copy))
+  && EditingPrelude.equal_segment(completion(z), completion(copy))
+  || QCheck.Test.fail_reportf(
+       "same_program: %S became %S (was an unaccepted suggestion copied?)",
+       text(z),
+       text(copy),
+     );
+};
+
+/* No piece id survives the copy. */
+let fresh_ids = (z, copy) => {
+  let ids = pieces(z);
+  List.for_all(pieces(copy), ~f=id => !List.mem(ids, id, ~equal=Id.equal))
+  || QCheck.Test.fail_report("fresh_ids");
+};
+
+/* Keep every live probe at its old position and drop every dead one. */
+let same_live_probes = (z, copy: Zipper.t) => {
+  let live = probes_at(z);
+  live == probes_at(copy)
+  && List.length(copy.refractors.manuals) == List.length(live)
+  || QCheck.Test.fail_report("same_live_probes");
+};
+
+/* Refreshing ids copies the edited program without an unaccepted suggestion. */
+let refresh_ids = ((root, text, probes, source)) => {
+  let z = program_with(edited_source(~root, text), probes, source);
+  let copy = copy_with_suggestion(~root, z, source);
+  same_program(z, copy) && fresh_ids(z, copy) && same_live_probes(z, copy);
+};
+
+let prop_refresh_ids =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=300,
+    "a copy: same accepted text and completion, fresh ids, same live probes",
+    copy_cases,
+    refresh_ids,
+  );
+
 /* A repeat call hits; 8 newer exercise states evict the entry. */
 let test_stitch_term_memo_bounded = () => {
   let eds = eds_of_blank_spec();
@@ -596,11 +940,555 @@ let test_stitch_term_memo_bounded = () => {
   );
 };
 
+/* ----------------------- number literals ----------------------- */
+
+let print_drv = (d: Drv.Exp.t): string =>
+  Grammar.DrvQuote(Exp(d), Jdmt)
+  |> IdTagged.fresh
+  |> ExpToSegment.exp_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
+       ~settings=ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on),
+     )
+  |> Printer.of_segment;
+
+/* The browser's machine integers are 32 bits wide, so the first is already
+   too big for one there, and the second is too big for 64 bits. */
+let test_parse_large_numbers = () =>
+  List.iter(
+    ~f=
+      n =>
+        check(
+          string,
+          n,
+          "of_jdmt " ++ n ++ " end",
+          print_drv(parse_prop(n)),
+        ),
+    ["12345678901", "123456789012345678901234567890"],
+  );
+
+let check_evaluates =
+    (
+      check_rule,
+      ~msg,
+      rule,
+      op: DrvGrammar.op_bin,
+      e1: string,
+      e2: string,
+      value: string,
+    ) => {
+  let eval = (e, v) => Drv.Exp.fresh(Eval(e, v));
+  let (n1, n2) = (parse_prop(e1), parse_prop(e2));
+  check_rule(
+    ~msg,
+    rule,
+    eval(Drv.Exp.fresh(BinOp(op, n1, n2)), parse_prop(value)),
+    [eval(n1, n1), eval(n2, n2)],
+  );
+};
+
+/* 1410065408 is what 100000 * 100000 wraps to in 32 bits. */
+let test_times_is_exact = () => {
+  check_evaluates(
+    check_correct,
+    ~msg="exact product",
+    E_Times,
+    Times,
+    "100000",
+    "100000",
+    "10000000000",
+  );
+  check_evaluates(
+    check_incorrect,
+    ~msg="wrapped product",
+    E_Times,
+    Times,
+    "100000",
+    "100000",
+    "1410065408",
+  );
+};
+
+let test_compare_large_numbers = () =>
+  check_evaluates(
+    check_correct,
+    ~msg="numbers past 64 bits that differ by one",
+    E_Lt_T,
+    Lt,
+    "99999999999999999999",
+    "100000000000000000000",
+    "True",
+  );
+
+/* Its premises once bound one name for both numbers while its side condition
+   read two others, so checking a correct step raised. */
+let test_equal_numbers = () => {
+  check_evaluates(
+    check_correct,
+    ~msg="equal numbers",
+    E_Eq_T,
+    Eq,
+    "2",
+    "2",
+    "True",
+  );
+  check_evaluates(
+    check_incorrect,
+    ~msg="unequal numbers",
+    E_Eq_T,
+    Eq,
+    "2",
+    "3",
+    "True",
+  );
+};
+
+/* Every other rule that reads a number, on a step that holds and on one that
+   does not. */
+let test_number_rules = () => {
+  List.iter(
+    ~f=
+      ((rule, op, e1, e2, value, holds)) =>
+        check_evaluates(
+          holds ? check_correct : check_incorrect,
+          ~msg=Rule.show(rule) ++ " on " ++ e1 ++ ", " ++ e2 ++ ": " ++ value,
+          rule,
+          op,
+          e1,
+          e2,
+          value,
+        ),
+    [
+      (Rule.E_Plus, DrvGrammar.Plus, "2", "3", "5", true),
+      (E_Plus, Plus, "2", "3", "6", false),
+      (E_Minus, Minus, "2", "3", "-1", true),
+      (E_Minus, Minus, "2", "3", "1", false),
+      (E_Lt_F, Lt, "2", "2", "False", true),
+      (E_Lt_F, Lt, "2", "3", "False", false),
+      (E_Gt_T, Gt, "3", "2", "True", true),
+      (E_Gt_T, Gt, "2", "2", "True", false),
+      (E_Gt_F, Gt, "2", "2", "False", true),
+      (E_Gt_F, Gt, "3", "2", "False", false),
+      (E_Eq_F, Eq, "2", "3", "False", true),
+      (E_Eq_F, Eq, "2", "2", "False", false),
+    ],
+  );
+  let five = parse_prop("5");
+  let negated = value =>
+    Drv.Exp.fresh(Eval(Drv.Exp.fresh(Neg(five)), parse_prop(value)));
+  let prems = [Drv.Exp.fresh(Eval(five, five))];
+  check_correct(~msg="E_Neg", E_Neg, negated("-5"), prems);
+  check_incorrect(~msg="E_Neg, wrong sign", E_Neg, negated("5"), prems);
+};
+
+/* A side condition can only read what matching the conclusion and premises
+   bound. Matching each against itself binds exactly those names. */
+let test_side_conditions_are_bound = () => {
+  let unbound = rule => {
+    let { concl, prems, tests }: RuleSpec.t = RuleSpec.of_spec(rule);
+    let (bound, _) =
+      List.fold(
+        [concl, ...prems], ~init=(String.Map.empty, []), ~f=(acc, e) =>
+        RuleVerify.go_spec(acc, (Exp(e), Exp(e)))
+      );
+    List.concat_map(tests, ~f=RuleFormula.get_symbols)
+    |> List.filter(~f=name => !Map.mem(bound, name))
+    |> List.map(~f=name => Rule.show(rule) ++ ": " ++ name);
+  };
+  check(
+    list(string),
+    "side-condition variables that nothing binds",
+    [],
+    List.concat_map(Rule.all, ~f=unbound),
+  );
+};
+
+/* Synthesis for a pair let under gradual typing gives the body's type. */
+let test_gradual_let_pair = () => {
+  let typ = Drv.Typ.fresh;
+  let pat = x => Drv.Pat.fresh(Var(x));
+  let syn = (ctx, e, t) => d_entail(ctx, Drv.Exp.fresh(Syn(e, t)));
+  let num = typ(Num);
+  let bool = typ(Bool);
+  let has = (x, t) => Drv.Exp.fresh(HasType(d_var(x), t));
+  let gamma = d_ctx([]);
+  let inner = d_ctx(Drv.Exp.cons_ctx([has("x", num)], has("y", bool)));
+  let let_pair =
+    Drv.Exp.fresh(
+      Let(
+        Drv.Pat.fresh(Pair(pat("x"), pat("y"))),
+        d_var("p"),
+        d_var("x"),
+      ),
+    );
+  let pair = typ(Prod(num, bool));
+  let prems = [
+    syn(gamma, d_var("p"), pair),
+    Drv.Exp.fresh(MatchedProd(pair, pair)),
+    syn(inner, d_var("x"), num),
+  ];
+  check_correct(
+    ~msg="the body's type",
+    S_LetPair_GT,
+    syn(gamma, let_pair, num),
+    prems,
+  );
+  check_incorrect(
+    ~msg="another type",
+    S_LetPair_GT,
+    syn(gamma, let_pair, bool),
+    prems,
+  );
+};
+
+/* Regression for #3025: editing a derivation cell must go through the cell's
+   own model. It used to update a fresh, empty `CodeEditable.Model.mk`, so
+   everything but the editor (context menu, and the statics/dynamics that
+   completion and go-to-definition read) was thrown away. */
+let test_edit_updates_cell_model = () => {
+  module M = Web.DerivationExerciseMode;
+  let settings = Web.Settings.Model.init;
+  let model =
+    M.Model.of_spec(
+      ~settings,
+      ~instructor_mode=false,
+      Web.DerivationExercise.blank_spec(~title="t", ~module_name="t"),
+    );
+  let pos = Web.DerivationExercise.Prelude;
+  let updated =
+    M.Update.update(
+      ~settings,
+      ~schedule_action=_ => (),
+      ~scratch_mode=true,
+      Editor(pos, MainEditor(ContextMenu(Util.Menu.Open))),
+      model,
+    );
+  let cell =
+    Web.DerivationExercise.get_stitched_opt(pos, updated.model.cells)
+    |> Option.value_exn;
+  check(
+    bool,
+    "context menu opened in the cell's model",
+    true,
+    Option.is_some(cell.editor.context_menu),
+  );
+};
+
+let cell_test_model = () => {
+  let settings = Web.Settings.Model.init;
+  (
+    settings,
+    Web.DerivationExerciseMode.Model.of_spec(
+      ~settings,
+      ~instructor_mode=false,
+      Web.DerivationExercise.blank_spec(~title="t", ~module_name="t"),
+    ),
+  );
+};
+
+/* An edit must keep the statics the cell already has. */
+let test_edit_preserves_cell_statics = () => {
+  module M = Web.DerivationExerciseMode;
+  let (settings, model) = cell_test_model();
+  let pos = Web.DerivationExercise.Prelude;
+  let marker = Id.mk();
+  let cell =
+    Web.DerivationExercise.get_stitched_opt(pos, model.cells)
+    |> Option.value_exn;
+  let model = {
+    ...model,
+    cells:
+      Web.DerivationExercise.put_stitched(
+        pos,
+        model.cells,
+        {
+          ...cell,
+          editor: {
+            ...cell.editor,
+            statics: {
+              ...cell.editor.statics,
+              error_ids: [marker],
+            },
+          },
+        },
+      ),
+  };
+  let updated =
+    M.Update.update(
+      ~settings,
+      ~schedule_action=_ => (),
+      ~scratch_mode=true,
+      Editor(pos, MainEditor(ContextMenu(Util.Menu.Open))),
+      model,
+    );
+  let cell' =
+    Web.DerivationExercise.get_stitched_opt(pos, updated.model.cells)
+    |> Option.value_exn;
+  check(
+    bool,
+    "statics survive an edit",
+    true,
+    List.equal(Id.equal, cell'.editor.statics.error_ids, [marker]),
+  );
+};
+
+/* Evaluation results reach a cell the user can't edit; other result actions
+   (e.g. toggling the stepper) don't. */
+let test_read_only_result_action = () => {
+  module M = Web.DerivationExerciseMode;
+  let (settings, model) = cell_test_model();
+  let pos = Web.DerivationExercise.Prelude;
+  let send = action =>
+    M.Update.update(
+      ~settings,
+      ~schedule_action=_ => (),
+      ~scratch_mode=false,
+      Editor(pos, ResultAction(action)),
+      model,
+    );
+  check(
+    bool,
+    "prelude is read-only for a student",
+    false,
+    M.Model.is_editable(
+      ~instructor_mode=false,
+      ~trees=model.editors.trees,
+      pos,
+    ),
+  );
+  let result_of =
+      (cells: Web.DerivationExercise.stitched(Web.CellEditor.Model.t)) =>
+    Calc.get_value(
+      (
+        Web.DerivationExercise.get_stitched_opt(pos, cells) |> Option.value_exn
+      ).
+        result.
+        result,
+    );
+  check(
+    bool,
+    "UpdateResult lands in a read-only cell",
+    true,
+    phys_equal(
+      result_of(send(UpdateResult(ProgramResult.evaluating)).model.cells),
+      ProgramResult.evaluating,
+    ),
+  );
+  check_raises(
+    "ToggleStepper is invalid in a read-only cell",
+    Web.Updated.InvalidAction,
+    () =>
+    ignore(send(ToggleStepper))
+  );
+};
+
+/* An edit aimed at a position that no longer names a cell is dropped
+   quietly, the same rule as a late worker result (#3121 + #3129). */
+let test_edit_missing_cell_dropped = () => {
+  module M = Web.DerivationExerciseMode;
+  let (settings, model) = cell_test_model();
+  let missing = Web.DerivationExercise.Trees(0, Children(0, Value));
+  let updated =
+    M.Update.update(
+      ~settings,
+      ~schedule_action=_ => (),
+      ~scratch_mode=true,
+      Editor(missing, MainEditor(ContextMenu(Util.Menu.Open))),
+      model,
+    );
+  check(
+    bool,
+    "missing-cell edit leaves model untouched",
+    true,
+    phys_equal(updated.model, model),
+  );
+};
+
+/* After a debounced edit on a Scratch/Doc derivation slide, RefreshStatics
+   must reach DerivationExerciseMode.Update.calculate (not be swallowed by
+   ScratchMode.Update.calculate) so statics and judgement status catch up. */
+let test_scratch_drv_refresh_statics = () => {
+  module S = Web.ScratchMode;
+  let settings = Web.Settings.Model.init;
+  let core_no_dyn = {
+    ...settings.core,
+    elaborate: true,
+    dynamics: false,
+  };
+  let pad = S.Scratchpad.blank_drv(~settings=core_no_dyn, "D");
+  let scratch: S.Model.t = {
+    current: 0,
+    scratchpads: [pad],
+  };
+  let drv_of = (s: S.Model.t) =>
+    switch (List.nth_exn(s.scratchpads, 0).kind) {
+    | Drv(m) => m
+    | Code(_) => fail("expected a derivation scratchpad")
+    };
+  let goal = Web.DerivationExercise.Trees(0, Value);
+  /* Pick Truth_I and enter `[] |- Truth` in the goal judgement. */
+  let scratch =
+    S.Update.update(
+      ~settings,
+      ~is_documentation=false,
+      ~schedule_action=_ => (),
+      DrvAction(
+        MapEditor(
+          Web.DerivationExercise.switch_rule(~pos=goal, ~rule=Some(Truth_I)),
+        ),
+      ),
+      scratch,
+    ).
+      model;
+  let drv = drv_of(scratch);
+  let edited_goal =
+    Editor.Model.mk(
+      ~root=Drv(Exp),
+      Web.DerivationExercise.zipper_of_code(~root=Drv(Exp), "[] |- Truth"),
+    );
+  let drv = {
+    ...drv,
+    editors:
+      Web.DerivationExercise.put_main_editor(
+        ~selection=goal,
+        drv.editors,
+        edited_goal,
+      ),
+  };
+  let scratch: S.Model.t = {
+    ...scratch,
+    scratchpads: [
+      {
+        ...List.nth_exn(scratch.scratchpads, 0),
+        kind: Drv(drv),
+      },
+    ],
+  };
+  Fun.protect(
+    ~finally=
+      () => {
+        Web.CodeWithStatics.StaticsDebounce.timer_id := None;
+        Web.CodeWithStatics.StaticsDebounce.force_on_next := false;
+      },
+    () => {
+      /* Deliver RefreshStatics (what the 225ms debounce timer fires) and
+         recalculate through ScratchMode with is_edited=false. */
+      let scratch =
+        S.Update.update(
+          ~settings,
+          ~is_documentation=false,
+          ~schedule_action=_ => (),
+          DrvAction(RefreshStatics),
+          scratch,
+        ).
+          model;
+      let scratch =
+        S.Update.calculate(
+          ~settings=core_no_dyn,
+          ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
+          ~is_edited=false,
+          ~schedule_action=_ => (),
+          scratch,
+        );
+      let goal_cell =
+        Web.DerivationExercise.get_stitched_opt(goal, drv_of(scratch).cells)
+        |> Option.value_exn;
+      let elab = goal_cell.editor.statics.elaborated;
+      let eval_result =
+        switch (
+          WorkerServer.evaluate_sync({
+            expr: elab,
+            eval_info_map:
+              EvalInfo.of_info_map(
+                ~targets=goal_cell.editor.statics.targets,
+                ~probe_all=false,
+                goal_cell.editor.statics.info_map,
+              ),
+            prev: IncrEval.empty,
+          })
+        ) {
+        | Ok((result, state)) =>
+          ProgramResult.ResultOk(
+            ProgramResult.{
+              result,
+              state,
+            },
+          )
+        | Error(e) => ProgramResult.ResultFail(e)
+        };
+      /* Deliver the evaluated judgement back and recalculate: verified_tree
+         must now mark the goal Correct (not left stale). */
+      let scratch =
+        S.Update.update(
+          ~settings,
+          ~is_documentation=false,
+          ~schedule_action=_ => (),
+          DrvAction(Editor(goal, ResultAction(UpdateResult(eval_result)))),
+          scratch,
+        ).
+          model;
+      let scratch =
+        S.Update.calculate(
+          ~settings=core_no_dyn,
+          ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
+          ~is_edited=false,
+          ~schedule_action=_ => (),
+          scratch,
+        );
+      let info =
+        Web.DerivationExerciseMode.Model.get_derivation_info_at(
+          goal,
+          drv_of(scratch),
+        )
+        |> Option.value_exn;
+      check(
+        string,
+        "goal judgement is verified Correct after RefreshStatics",
+        Web.DrvGrading.VerifiedTree.show_res(Correct),
+        Web.DrvGrading.VerifiedTree.show_res(info.res),
+      );
+    },
+  );
+};
+
+/* RefreshStatics asks for a recalculation and forces the next statics run. */
+let test_refresh_statics_forces = () => {
+  module M = Web.DerivationExerciseMode;
+  let (settings, model) = cell_test_model();
+  Web.CodeWithStatics.StaticsDebounce.force_on_next := false;
+  /* Reset the global flag even if a check fails, so it can't leak into later
+     tests. */
+  Fun.protect(
+    ~finally=() => Web.CodeWithStatics.StaticsDebounce.force_on_next := false,
+    () => {
+      let updated =
+        M.Update.update(
+          ~settings,
+          ~schedule_action=_ => (),
+          RefreshStatics,
+          model,
+        );
+      check(
+        bool,
+        "force_on_next set",
+        true,
+        Web.CodeWithStatics.StaticsDebounce.force_on_next^,
+      );
+      check(bool, "recalculate requested", true, updated.recalculate);
+    },
+  );
+};
+
 /* ----------------------- test registration ----------------------- */
 
 let tests = (
   "Derivation",
   [
+    test_case(
+      "side conditions read only bound variables",
+      `Quick,
+      test_side_conditions_are_bound,
+    ),
+    test_case("S_LetPair_GT", `Quick, test_gradual_let_pair),
     /* syntax */
     test_case("parse Truth", `Quick, test_parse_truth),
     test_case("parse Falsity", `Quick, test_parse_falsity),
@@ -622,7 +1510,21 @@ let tests = (
     test_case("parse |- as Entail", `Quick, test_parse_entail),
     test_case("parse [A, B] as Ctx", `Quick, test_parse_ctx_literal),
     test_case("parse [] as empty Ctx", `Quick, test_parse_empty_ctx),
+    test_case("a quotation keeps its single dollar", `Quick, () =>
+      check(
+        string,
+        "printed",
+        "of_jdmt $a end",
+        print_drv(parse_prop("$a")),
+      )
+    ),
+    test_case("parse large numbers", `Quick, test_parse_large_numbers),
     /* abbreviations */
+    test_case(
+      "Printed abbreviations keep their sort",
+      `Quick,
+      test_printed_quote_sort,
+    ),
     test_case("parse $a as Quote", `Quick, test_parse_dollar_var_is_quote),
     test_case(
       "parse $foo (longer name) as Quote",
@@ -638,6 +1540,11 @@ let tests = (
       "parse $a /\\ $b without spaces around $",
       `Quick,
       test_parse_dollar_in_conjunction,
+    ),
+    test_case(
+      "The co_ctx of a quotation has what it quotes, in all sorts",
+      `Quick,
+      test_quoted_vars,
     ),
     /* rule verification */
     test_case("Truth_I correct", `Quick, test_truth_i_correct),
@@ -669,6 +1576,10 @@ let tests = (
     ),
     test_case("Implies_E (modus ponens)", `Quick, test_implies_e_correct),
     test_case("Falsity_E correct", `Quick, test_falsity_e_correct),
+    test_case("E_Times is exact", `Quick, test_times_is_exact),
+    test_case("E_Lt_T on large numbers", `Quick, test_compare_large_numbers),
+    test_case("E_Eq_T checks its numbers", `Quick, test_equal_numbers),
+    test_case("the other number rules", `Quick, test_number_rules),
     /* rule_set membership */
     test_case(
       "PropositionalLogic rule_set membership",
@@ -685,9 +1596,45 @@ let tests = (
       test_add_abbr_shifts_references,
     ),
     test_case(
+      "push_premise gives the inlined copy fresh ids",
+      `Quick,
+      test_push_premise_fresh_ids,
+    ),
+    test_case(
       "stitch_term memo is bounded",
       `Quick,
       test_stitch_term_memo_bounded,
     ),
-  ],
+    test_case(
+      "edit updates the cell model (#3025)",
+      `Quick,
+      test_edit_updates_cell_model,
+    ),
+    test_case(
+      "edit preserves the cell's statics (#3025)",
+      `Quick,
+      test_edit_preserves_cell_statics,
+    ),
+    test_case(
+      "read-only cells take only evaluation results (#3025)",
+      `Quick,
+      test_read_only_result_action,
+    ),
+    test_case(
+      "RefreshStatics forces a statics run (#3025)",
+      `Quick,
+      test_refresh_statics_forces,
+    ),
+    test_case(
+      "editing a missing cell is dropped quietly (#3121 + #3129)",
+      `Quick,
+      test_edit_missing_cell_dropped,
+    ),
+    test_case(
+      "Scratch Drv slide refreshes statics and status after RefreshStatics",
+      `Quick,
+      test_scratch_drv_refresh_statics,
+    ),
+  ]
+  @ prop_refresh_ids,
 );

@@ -9,7 +9,8 @@ type t = {
   shards: (list(int), list(int)),
   children: (list(Segment.t), list(Segment.t)),
 };
-let label: t => Label.t;
+let label: t => FormLabel.t;
+let mold: t => Mold.t;
 let l_shard: t => int;
 let nibs: t => (Nib.t, Nib.t);
 let zip: (Segment.t, t) => Tile.t;
