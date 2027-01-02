@@ -553,7 +553,7 @@ let journal_tests = [
 
 /* A database whose opening ends as the test says: `event` is the handler that
    the browser calls. `calls` is what Hazel did with it, in order. */
-let open_ending_in = (event, ~times) => {
+let open_ending_in = (~error="VersionError", event, ~times) => {
   module Js = Js_of_ocaml.Js;
   let calls = ref([]);
   let note = call =>
@@ -561,13 +561,13 @@ let open_ending_in = (event, ~times) => {
   let fake =
     Js.Unsafe.fun_call(
       Js.Unsafe.eval_string(
-        {|((event, close) => {
+        {|((event, errorName, close) => {
           const requests = [];
           return {
             open() {
               const request = {
                 result: {close},
-                error: {name: "VersionError"},
+                error: {name: errorName},
               };
               requests.push(request);
               return request;
@@ -576,7 +576,11 @@ let open_ending_in = (event, ~times) => {
           };
         })|},
       ),
-      [|Js.Unsafe.inject(Js.string(event)), note("close")|],
+      [|
+        Js.Unsafe.inject(Js.string(event)),
+        Js.Unsafe.inject(Js.string(error)),
+        note("close"),
+      |],
     );
   let alert =
     Js.wrap_callback(m =>
@@ -601,20 +605,29 @@ let open_tests =
     (
       "a used connection is closed, so it can't block another tab's upgrade",
       "onsuccess",
+      "VersionError",
       ["use", "close"],
     ),
     (
       "an upgrade that an older tab blocks says so",
       "onblocked",
+      "VersionError",
       ["alert: " ++ HazelDB.blocked_message],
     ),
     (
       "a tab older than the database says so once",
       "onerror",
+      "VersionError",
       ["alert: " ++ HazelDB.outdated_message],
     ),
+    (
+      "other open errors do not warn that the tab is outdated",
+      "onerror",
+      "UnknownError",
+      [],
+    ),
   ]
-  |> List.map(~f=((name, event, expected)) =>
+  |> List.map(~f=((name, event, error, expected)) =>
        test_case(
          name,
          `Quick,
@@ -624,7 +637,7 @@ let open_tests =
              list(string),
              event,
              expected,
-             open_ending_in(event, ~times),
+             open_ending_in(~error, event, ~times),
            );
          },
        )
