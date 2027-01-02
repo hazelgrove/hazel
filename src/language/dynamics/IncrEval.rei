@@ -102,13 +102,17 @@ let selections: unit => selections;
    (`in_place`) keeps to that: elsewhere no entry is recorded or reused, and
    the reuse map is not kept up. And the term that is checked at an id is the
    one evaluated there, with the names that one depends on: EvalInfo takes both
-   from the Info at the id, where statics keeps to that (Statics.in_program). */
+   from the Info at the id, where statics keeps to that (Statics.in_program).
+   `observes_env` reports whether a cached state captured the whole environment
+   (for example, recorded a theorem), which rules out reuse across dirty
+   bindings. */
 let reuse_check:
   (
     ~same: Equality.equality,
     ~prev: t('state),
     ~projected: projected,
     ~select: selections,
+    ~observes_env: 'state => bool,
     ~env: Environment.t(Exp.t),
     ~cache: t('state),
     ~program: EvalInfo.entry,

@@ -456,6 +456,8 @@ let rec evaluate =
             ~prev,
             ~projected,
             ~select,
+            ~observes_env=
+              state => !List.is_empty(EvaluatorState.get_theorems(state)),
             ~env,
             ~cache=cache^,
             ~program,
