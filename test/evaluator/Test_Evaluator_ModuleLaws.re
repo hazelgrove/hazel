@@ -1984,6 +1984,34 @@ module Imports = {
     let (left, right) = List.split_n(names, 2);
     let two = header(left) ++ header(right);
     split(imported, run(two ++ body));
+    /* Inside a module, imported names agree with paths and stay private. */
+    let listed = String.concat(~sep=", ", names);
+    let mod_import =
+      "module ImportedScope = { import Q.("
+      ++ listed
+      ++ "); let imported_result = "
+      ++ body
+      ++ " } in ImportedScope.imported_result";
+    same("module import", imported, run(mod_import));
+    let private_text =
+      program(
+        d,
+        "module ImportedScope = { import Q.("
+        ++ listed
+        ++ ") } in ImportedScope.first",
+      );
+    let (pm, _) =
+      Statics.mk(
+        CoreSettings.on,
+        Lazy.force(builtins),
+        parse_exp(private_text),
+      );
+    check(
+      bool,
+      "imported member is private to module",
+      false,
+      List.is_empty(Statics.Map.error_ids(pm)),
+    );
     mismatch(d, "", "Q.first");
     List.iter([header(names), header(List.rev(names)), two], ~f=start =>
       mismatch(d, start, "first")
