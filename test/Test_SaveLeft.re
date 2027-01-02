@@ -689,7 +689,7 @@ let rejected_import_keeps_history =
         ...Test_LivePage.small_export(Off),
         settings: "(",
       }
-      |> Export.yojson_of_all
+      |> Export.to_json
       |> Yojson.Safe.to_string;
     let before = with_undo_and_redo();
     let alerted = ref(false);
