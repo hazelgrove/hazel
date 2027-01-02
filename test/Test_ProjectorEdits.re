@@ -376,6 +376,13 @@ let tests = (
       "[]",
       "let rows = ^^csv([]) in rows",
     ),
+    resyntax_case(
+      "a loaded CSV holds its rows",
+      Csv,
+      "^^csv([])",
+      "[(a=1, b=2)]",
+      "^^csv([(a=1, b=2)])",
+    ),
     probe_card_case(
       "probe card renderer pick",
       "^^probe((Spades, Jack))",
@@ -411,5 +418,23 @@ let tests = (
       info => info.utility.lift_syntax(~inline=false, Fun.id, info.syntax),
       "^^probe((1, 2))",
     ),
+    ...List.map(
+      [
+        (ProjectorCore.Kind.Checkbox, "true"),
+        (Slider, "5"),
+        (SliderF, "0.5"),
+        (Color, "Rgb(1, 2, 3)"),
+        (Card, "(Spades, Jack)"),
+      ],
+      ~f=((kind, operand)) => {
+        let name = ProjectorCore.Kind.name(kind);
+        resyntax_case(
+          "expose an incompatible edit under " ++ name,
+          kind,
+          "1 + ^^" ++ name ++ "(" ++ operand ++ ")",
+          "x",
+          "1 + x",
+        );
+      }),
   ],
 );
