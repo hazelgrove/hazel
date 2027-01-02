@@ -367,6 +367,7 @@ let other_views = (result, source, info_map) => {
            ~f=
              fun
              | Language.Info.InfoExp(_) => true
+             /* Only InfoExp can open the debug path selected above. */
              | _ => false,
          )
       |> Option.iter(~f=info => {
