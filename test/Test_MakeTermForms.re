@@ -514,6 +514,10 @@ let folded_ctor_tests = [
     "folded whole ctor application typechecks",
     "type T = ^^fold(A(Int)) + B in let a : T = A(1) in a",
   ),
+  no_static_errors(
+    "folded built-in type names as sum constructors typecheck",
+    "type T = ^^fold(Int) + ^^fold(Void)(String) + ^^fold(Bool(Int)) in (Int : T, Void(\"a\") : T, Bool(1) : T)",
+  ),
 ];
 
 /* Folding the literal of a negative-literal pattern keeps it a literal
@@ -847,14 +851,15 @@ let folded_children = {
     ]);
   let ctor =
     bool >>= (minimal_idents => gen_constructor_ident(~minimal_idents));
+  let sum_ctor = oneof([ctor, oneof_list(Language.BaseAtom.base_typs)]);
   let number = map(Int.to_string, nat_small);
   let decimal = map2((a, b) => a ++ "." ++ b, number, number);
   let op = oneof_list([" + ", " - ", " * "]);
   let bin = map3((a, op, b) => a ++ op ++ b, number, op, number);
   oneof([
-    child("type T = ", ctor, " + B in ?"),
-    child("type T = ", ctor, "(Int) + B in ?"),
-    child("type T = ", map(c => c ++ "(Int)", ctor), " + B in ?"),
+    child("type T = ", sum_ctor, " + B in ?"),
+    child("type T = ", sum_ctor, "(Int) + B in ?"),
+    child("type T = ", map(c => c ++ "(Int)", sum_ctor), " + B in ?"),
     child("case 0 | -", oneof([number, decimal]), " => 1 | _ => 0 end"),
     child("t.", label, ""),
     child("(", label, " = 1, y = 2)"),
