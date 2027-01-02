@@ -107,7 +107,7 @@ let mk =
     let change = (key, choice) => {
       switch (close, key, choice) {
       | (Some(close), "", ValueOutline.Open(false)) => close()
-      | (Some(_) | None, _, _) =>
+      | (Some(_) | None, _, ValueOutline.Open(_) | Show(_)) =>
         state.folds = ValueOutline.change(state.folds, key, choice)
       };
       redraw();
@@ -174,8 +174,7 @@ let mk =
       |> ValueOutline.layout(~width, ~rows, ~folds=state.folds);
     let main =
       switch (layout) {
-      | Row("", _, Text(_, Some(t)) | Reference(_, _, _, Some(t)), "") =>
-        view_inline(t)
+      | Row("", _, Text(_, Some(t)), "") => view_inline(t)
       | Row(_, _, Summary(_, s), _) when Poly.(place == Bar) =>
         Node.span(
           ~attrs=[Attr.classes(["code", "compact-type"])],
@@ -184,8 +183,7 @@ let mk =
       | Row(
           _,
           _,
-          Text(_, _) | Segment(_) | Reference(_, _, _, _) | Summary(_, _) |
-          Pretty(_, _, _) |
+          Text(_, _) | Segment(_) | Summary(_, _) | Pretty(_, _, _) |
           More(_, _, _, _),
           _,
         )

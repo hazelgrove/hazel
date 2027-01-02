@@ -61,15 +61,16 @@ let rec make =
   let e = unwrap(e);
   let value = make(~text, ~print, ~show_implicit_quantifiers);
   let render = e => print(~inline=true, e) |> text;
+  let one_line = (limit, any) => {
+    let shown =
+      print(~inline=false, any)
+      |> PrettySegment.prettify(~width=limit)
+      |> text;
+    String.mem(shown, '\n') ? None : Some(shown);
+  };
   let inline = limit =>
     Abbreviate.whole_value(~show_implicit_quantifiers, ~limit, e)
-    |> Option.bind(~f=e => {
-         let shown =
-           print(~inline=false, Exp(e))
-           |> PrettySegment.prettify(~width=limit)
-           |> text;
-         String.mem(shown, '\n') ? None : Some(shown);
-       });
+    |> Option.bind(~f=e => one_line(limit, Exp(e)));
   let entries = (~noun=?, ~opener, ~closer, ~separator, ~child, xs) =>
     group(~noun?, ~inline, ~opener, ~closer, ~separator, ~child, xs);
   let one = e => ("", value(e));
@@ -136,13 +137,7 @@ let rec make =
           ~inline=
             limit =>
               Abbreviate.whole_mod(~limit, m)
-              |> Option.bind(~f=m => {
-                   let shown =
-                     print(~inline=false, Mod(m))
-                     |> PrettySegment.prettify(~width=limit)
-                     |> text;
-                   String.mem(shown, '\n') ? None : Some(shown);
-                 }),
+              |> Option.bind(~f=m => one_line(limit, Mod(m))),
           width =>
             print(~inline=false, Mod(DHExp.strip_mod_ascriptions(m)))
             |> PrettySegment.prettify(~width),

@@ -54,15 +54,13 @@ let strip_ascriptions =
     _,
   );
 
-let strip_mod_ascriptions = (m: Mod.t): Mod.t =>
-  Any.map_term(
+let strip_mod_ascriptions: Mod.t => Mod.t =
+  Mod.map_term(
     ~f_pat=strip_pat_ascriptions,
     ~f_exp=strip_exp_ascriptions,
     ~f_sig=strip_sig_ascriptions,
-    Mod(m),
-  )
-  |> Any.is_mod
-  |> Option.value_exn;
+    _,
+  );
 
 let assign_name_if_none = (t, name) =>
   map_fn_name(

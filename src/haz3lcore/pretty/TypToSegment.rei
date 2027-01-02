@@ -61,5 +61,4 @@ let ids_sufficient: (~settings: ExpToSegment.Settings.t, Typ.t) => bool;
 
 /* A part of an outline, already named in the scope of the whole. */
 let named_to_segment:
-  (~already_paren: bool=?, ~settings: ExpToSegment.Settings.t, Typ.t) =>
-  Base.segment;
+  (~settings: ExpToSegment.Settings.t, Typ.t) => Base.segment;

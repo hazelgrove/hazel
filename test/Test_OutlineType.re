@@ -9,7 +9,8 @@ let named = ty =>
 let source = ty => OutlineType.make(~settings, ~ctx=Ctx.empty, named(ty));
 
 /* Click every disclosure and count on the current page, then its children.
-   Aliases name definitions and are tested separately, with bindings in scope. */
+   Aliases name definitions and are tested separately, with bindings in scope.
+   Each row shows something, or a button on it would have no height. */
 let opened = ty => {
   let root = source(ty);
   let rec open_next = folds => {
@@ -22,11 +23,18 @@ let opened = ty => {
       | _ => acc
       };
     let clicked = next(folds, drawn);
-    phys_equal(clicked, folds)
-      ? Test_ValueOutline.lines(drawn)
-        |> String.concat(~sep=" ")
-        |> String.strip
-      : open_next(clicked);
+    if (phys_equal(clicked, folds)) {
+      let lines = Test_ValueOutline.lines(drawn);
+      check(
+        bool,
+        "no empty row",
+        false,
+        List.exists(lines, ~f=Fn.compose(String.is_empty, String.strip)),
+      );
+      String.concat(~sep=" ", lines) |> String.strip;
+    } else {
+      open_next(clicked);
+    };
   };
   open_next(no_folds);
 };
@@ -35,13 +43,17 @@ let print = ty =>
   TypToSegment.typ_to_segment(~settings, ~ctx=Ctx.empty, ty)
   |> Printer.of_segment(~holes="?");
 
-/* The full outline and the type printed in one piece read as the same type. */
+/* The full outline and the type printed in one piece read as the same type.
+   Their spelling differs by the parentheses around a function type on rows. */
 let outline_reads_back = ty => {
   let expected = print(ty);
   let actual = opened(ty);
   let inline = read(expected);
   let outline = read(actual);
-  let spelling = String.filter(~f=Fn.non(Char.is_whitespace));
+  let spelling =
+    String.filter(~f=c =>
+      !(Char.is_whitespace(c) || Char.equal(c, '(') || Char.equal(c, ')'))
+    );
   Typ.fast_equal(inline, outline)
   && String.equal(spelling(expected), spelling(actual))
   || QCheck.Test.fail_reportf(
@@ -479,6 +491,61 @@ let sum_bad_entry_and_large_operands = () => {
   );
 };
 
+/* Places where the outline prints a part of a type apart from the rest:
+   operands, those too large to print in one piece too, payloads, and the
+   patterns and holes of a signature. */
+let places: list(Typ.t => Typ.t) = {
+  let int_ = () => Typ.fresh(Atom(Int));
+  let arrow = (a, b) => Typ.fresh(Arrow(a, b));
+  let sum = vs => Typ.fresh(Sum(vs));
+  let variant = (name, t) =>
+    ConstructorMap.Variant(name, ConstructorMap.empty_variant_ann, Some(t));
+  let large = t =>
+    Typ.fresh(
+      Prod(List.init(17, ~f=i => Grammar.Unlabeled(i == 0 ? t : int_()))),
+    );
+  let poly = t =>
+    Typ.fresh(Poly(TPat.fresh(Var(TyVar.of_written("a"))), t));
+  let signature = t =>
+    Typ.map_term(
+      ~f_sig=(_, item) => Sig.map_typ(_ => t, item),
+      read("{ let (x : Int); let y : Int; ? }"),
+    );
+  let operands = t => [
+    arrow(arrow(t, int_()), t),
+    arrow(sum([variant("A", t)]), t),
+    sum([BadEntry(arrow(t, int_())), variant("A", t)]),
+    sum([
+      variant("A", arrow(t, int_())),
+      BadEntry(sum([variant("B", t)])),
+    ]),
+    Typ.fresh(Prod([Unlabeled(poly(t)), Unlabeled(t)])),
+  ];
+  let count = List.length(operands(int_()));
+  let nth = (i, t) => List.nth_exn(operands(t), i);
+  [Fn.id, signature, t => signature(arrow(t, t))]
+  @ List.init(count, ~f=nth)
+  @ List.init(count, ~f=(i, t) => nth(i, large(t)));
+};
+let in_some_place =
+  QCheck.map(
+    ~rev=t => (0, t),
+    ((i, t)) => List.nth_exn(places, i, t),
+    QCheck.pair(
+      QCheck.int_bound(List.length(places) - 1),
+      QCheck_Util.arb_typ_full(~size=5, ~fuel=2, ()),
+    ),
+  );
+let in_every_place = () =>
+  List.iter(places, ~f=place =>
+    check(
+      bool,
+      "a function",
+      true,
+      outline_reads_back(place(read("Int -> Bool"))),
+    )
+  );
+
 let uncovered_outline_paths = () => {
   module H = Virtual_dom_test_helpers.Node_helpers;
   module Js = Js_of_ocaml.Js;
@@ -651,7 +718,7 @@ let uncovered_outline_paths = () => {
   check(bool, "Enter on jump link prevents default", true, p_j_enter);
   check(int, "Enter on jump link dispatches jump", 1, jumped^);
 
-  /* ValueOutlineView Reference row, More row, and Pretty row (view_seg) */
+  /* ValueOutlineView More row and Pretty row (view_seg) */
   let age_entry =
     Test_ContextInspector.alias_entry("type Age = Int in 1", "Age");
   let age_ctx = Ctx.of_entries([TVarEntry(age_entry)]);
@@ -676,15 +743,6 @@ let uncovered_outline_paths = () => {
       sig_ty,
     )
     |> H.unsafe_convert_exn;
-  check(
-    bool,
-    "Reference row renders definition-name head",
-    true,
-    !
-      List.is_empty(
-        H.select(sig_view, ~selector=".fold-head.definition-name"),
-      ),
-  );
   check(
     bool,
     "More row rendered when signature exceeds page",
@@ -712,9 +770,105 @@ let uncovered_outline_paths = () => {
   );
 };
 
+/* A name on a row of its own is the same as in the middle of a type: each
+   name in it is coloured, opens its definition and links to its binding. */
+let names_on_rows = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let entry = Test_ContextInspector.alias_entry;
+  let ctx =
+    Ctx.of_entries([
+      TVarEntry(entry(Test_ContextInspector.tree, "Tree")),
+      TVarEntry(entry("type Age = Int in 1", "Age")),
+    ]);
+  let type_of = src =>
+    ImplicitQuantification.resolve_written(ctx, read(src));
+  let view = src =>
+    Web.CodeViewable.view_typ(
+      ~globals=Test_ContextInspector.globals,
+      ~ctx,
+      ~settings,
+      ~outline=Panel("names", 28, 12),
+      ~link=_ => [Virtual_dom.Vdom.Attr.class_("binding-link")],
+      type_of(src),
+    )
+    |> H.unsafe_convert_exn;
+  List.iter(
+    [
+      (
+        "signature",
+        "{let t : Tree(Age, Bool); let u : Age -> Tree(Age, Int)}",
+      ),
+      ("sum", "+ Here(Tree(Age, Bool)) + There(Age, Tree(Age, Int))"),
+      ("function", "Tree(Age, Bool) -> Age -> Tree(Age, Int)"),
+    ],
+    ~f=((label, src)) => {
+      let outline = view(src);
+      let count = selector => List.length(H.select(outline, ~selector));
+      check(bool, label ++ ": on rows", true, count(".fold-row") > 2);
+      check(int, label ++ ": names", 5, count(".definition-name"));
+      check(int, label ++ ": links", 5, count(".definition-jump"));
+      /* What is drawn in colour is the text the row was measured by, up to
+         the zero-width spaces that carry the links. */
+      check(
+        list(string),
+        label ++ ": text",
+        Naming.called_applied(ctx, type_of(src))
+        |> OutlineType.make(~settings, ~ctx)
+        |> layout(~width=28, ~rows=12, ~folds=no_folds)
+        |> Test_ValueOutline.lines,
+        H.select(outline, ~selector=".fold-row")
+        |> List.map(~f=row =>
+             Test_ContextInspector.text(row)
+             |> String.substr_replace_all(~pattern="\u{200b}", ~with_="")
+           ),
+      );
+    },
+  );
+};
+
+/* A folded function type still shows that it is one. */
+let folded_function = () => {
+  let folded = src =>
+    layout(~width=10, ~rows=1, ~folds=no_folds, source(read(src)))
+    |> Test_ValueOutline.lines;
+  check(
+    list(string),
+    "a function",
+    ["… -> …"],
+    folded("(Int, String) -> Bool"),
+  );
+  check(
+    list(string),
+    "opened, with a function as argument",
+    ["(", "(… -> …) ->", "Bool", ")"],
+    layout(
+      ~width=14,
+      ~rows=4,
+      ~folds=no_folds,
+      source(read("((Int, String) -> Bool) -> Bool")),
+    )
+    |> Test_ValueOutline.lines,
+  );
+  check(
+    list(string),
+    "a payload",
+    ["+", "F(… -> …) +", "G"],
+    layout(
+      ~width=14,
+      ~rows=4,
+      ~folds=no_folds,
+      source(read("+ F(Int -> (Bool, String)) + G")),
+    )
+    |> Test_ValueOutline.lines,
+  );
+};
+
 let tests = (
   "OutlineType",
   [
+    test_case("in_every_place", `Quick, in_every_place),
+    test_case("names_on_rows", `Quick, names_on_rows),
+    test_case("folded_function", `Quick, folded_function),
     test_case("uncovered_outline_paths", `Quick, uncovered_outline_paths),
     test_case(
       "sum_bad_entry_and_large_operands",
@@ -739,7 +893,7 @@ let tests = (
       ~quick=10,
       ~count=200,
       "outline_reads_back",
-      QCheck_Util.arb_typ_full(~size=5, ~fuel=2, ()),
+      in_some_place,
       outline_reads_back,
     ),
 );
