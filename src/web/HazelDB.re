@@ -12,7 +12,6 @@
    directly — they just use kv_save/kv_get/kv_clear. */
 
 open Ezjs_idb;
-module Js = Js_of_ocaml.Js;
 
 module IDBStore = Ezjs_idb.Store(StringTr, StringTr);
 
@@ -36,7 +35,6 @@ let db_name_for_branch = (branch: string): string =>
 let db_name = db_name_for_branch(BuildInfo.branch);
 let log_table = "log";
 let kv_table = "kv";
-let db_version = 2;
 
 let log_store = (db: db): IDBStore.store =>
   IDBStore.store(~mode=READWRITE, db, log_table);
@@ -54,20 +52,12 @@ let with_db = (~failed=() => (), f): unit => {
       failed();
       print_endline("ERROR: HazelDB.open");
     };
-  /* Format version 2 stores a (writer, seq) stamp with every KV value.
-     Upgrading from version 1 drops the old unstamped kv store. */
-  let upgrade = (db: db, e: db_upgrade): unit => {
-    if (e.old_version < 1) {
+  let upgrade = (db: db, e: db_upgrade): unit =>
+    if (e.new_version >= 1 && e.old_version == 0) {
       ignore(IDBStore.create(db, log_table));
-    };
-    if (e.old_version < db_version) {
-      if (e.old_version >= 1) {
-        db##deleteObjectStore(Js.string(kv_table));
-      };
       ignore(IDBStore.create(db, kv_table));
     };
-  };
-  try(openDB(~upgrade, ~error=_ => error(), ~version=db_version, db_name, f)) {
+  try(openDB(~upgrade, ~error=_ => error(), ~version=1, db_name, f)) {
   | _ => error()
   };
 };
@@ -75,32 +65,49 @@ let with_db = (~failed=() => (), f): unit => {
 /* === KV operations === */
 
 module KV = Util.Maps.StringMap;
+module Js = Js_of_ocaml.Js;
 
-/* Every stored KV record carries the (writer, seq) stamp of the page that
-   produced it. Unstamped records do not parse and are ignored. */
+/* Every newly written KV record carries a leading-NUL header:
+     "\000" ++ writer ++ ":" ++ seq ++ "\000" ++ value
+   where writer is a non-empty UUID (no ':' or '\000') and seq >= 1.
+   S-expressions, JSON, and ItemPersist records never begin with '\000',
+   so pre-existing unstamped values — even if their body contains '\000' —
+   decode with the sentinel stamp ("", 0), which no tab can produce. Such
+   a record stays an ordinary base until the key is next saved with a
+   stamp; any newly written value (even one starting with '\000') is
+   always prefixed with a fresh header and round-trips losslessly. */
 [@deriving sexp]
 type stamp = (string, int);
+
+let unstamped: stamp = ("", 0);
 
 let stamp_equal = ((w1, s1): stamp, (w2, s2): stamp) =>
   Int.equal(s1, s2) && String.equal(w1, w2);
 
 let encode_record = ((writer, seq): stamp, value: string): string =>
-  writer ++ ":" ++ Int.to_string(seq) ++ "\000" ++ value;
+  "\000" ++ writer ++ ":" ++ Int.to_string(seq) ++ "\000" ++ value;
 
-let decode_record = (raw: string): option((stamp, string)) =>
-  switch (String.lsplit2(raw, ~on='\000')) {
-  | None => None
-  | Some((header, value)) =>
-    switch (String.rsplit2(header, ~on=':')) {
-    | None => None
-    | Some((writer, seq_str)) =>
-      switch (Int.of_string_opt(seq_str)) {
-      | Some(seq) when seq > 0 && !String.is_empty(writer) =>
-        Some(((writer, seq), value))
-      | Some(_)
-      | None => None
+let decode_record = (raw: string): (stamp, string) =>
+  if (String.is_prefix(raw, ~prefix="\000")) {
+    let rest = String.drop_prefix(raw, 1);
+    switch (String.lsplit2(rest, ~on='\000')) {
+    | None => (unstamped, raw)
+    | Some((header, value)) =>
+      switch (String.rsplit2(header, ~on=':')) {
+      | None => (unstamped, raw)
+      | Some((writer, seq_str)) =>
+        switch (Int.of_string_opt(seq_str)) {
+        | Some(seq) when seq > 0 && !String.is_empty(writer) => (
+            (writer, seq),
+            value,
+          )
+        | Some(_)
+        | None => (unstamped, raw)
+        }
       }
-    }
+    };
+  } else {
+    (unstamped, raw);
   };
 
 /* The one rule by which a page decides, on open or save, whether the store
@@ -410,7 +417,7 @@ let queue_requests =
   let get = (key, f) =>
     IDBStore.get(
       st,
-      raw => safely(() => f(Option.bind(raw, ~f=decode_record))),
+      raw => safely(() => f(Option.map(raw, ~f=decode_record))),
       IDBStore.K(key),
     );
   let changes = batch.changes;
@@ -921,10 +928,7 @@ let kv_load_all = (~unreferenced, ~replay_list, callback) => {
       let recover = (keys, raw_values) => {
         let view =
           List.fold2_exn(keys, raw_values, ~init=KV.empty, ~f=(acc, k, raw) =>
-            switch (decode_record(raw)) {
-            | Some(entry) => KV.set(acc, ~key=k, ~data=entry)
-            | None => acc
-            }
+            KV.set(acc, ~key=k, ~data=decode_record(raw))
           );
         let rec next =
           fun

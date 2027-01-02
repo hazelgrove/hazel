@@ -127,7 +127,7 @@ module DB = {
     ignore(
       Js_of_ocaml.Js.Unsafe.fun_call(
         Js_of_ocaml.Js.Unsafe.pure_js_expr(
-          "(function(k,v){ globalThis.disk.set(k, 'foreign:1\\0' + v); })",
+          "(function(k,v){ globalThis.disk.set(k, '\\0foreign:1\\0' + v); })",
         ),
         [|
           Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.string(k)),
@@ -508,10 +508,32 @@ let batch_tests = {
       kv_journal(() => kv_save("setting", "hidden"));
       kv_save("setting", "new");
       check(int, "visible undo dropped journal", 1, DB.entries());
-      /* Unstamped records are ignored (no old-format compatibility). */
+      /* Pre-existing unstamped records are kept with the sentinel stamp ("", 0),
+         and newly saved payloads containing or starting with NUL round-trip. */
       DB.js("disk.set('legacy', 'unstamped')");
+      DB.js("disk.set('with_nul', 'a:1\\0b')");
       DB.crash();
-      check(option(string), "unstamped dropped", None, kv_get("legacy"));
+      check(
+        option(string),
+        "unstamped kept",
+        Some("unstamped"),
+        kv_get("legacy"),
+      );
+      check(
+        option(string),
+        "unstamped with NUL kept",
+        Some("a:1\000b"),
+        kv_get("with_nul"),
+      );
+      kv_save("leading_nul", "\000fake:1\000payload");
+      DB.drain();
+      DB.crash();
+      check(
+        option(string),
+        "leading NUL payload round-trips",
+        Some("\000fake:1\000payload"),
+        kv_get("leading_nul"),
+      );
       blocked_storage();
       kv_journal(() => kv_save("setting", "blocked"));
       DB.crash();
@@ -565,7 +587,9 @@ let batch_tests = {
         int,
         "can still save",
         1,
-        DB.count("+(disk.get('setting').split('\\0')[1]==='new')"),
+        DB.count(
+          "+(disk.get('setting').slice(disk.get('setting').indexOf('\\0',1)+1)==='new')",
+        ),
       );
     }),
     case("a reset before reload suspends all saves", () => {
