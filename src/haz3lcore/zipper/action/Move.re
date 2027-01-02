@@ -547,7 +547,20 @@ let go =
       a: Action.move,
       z: t,
     )
-    : option(t) =>
+    : option(t) => {
+  /* AtToken indexes tokens in the buffer-free program (CaretPreserving.return_goal).
+     Discard any lingering completion buffer before pre_unselect can commit it. */
+  let z =
+    switch (a) {
+    | Goal(AtToken(_)) => Zipper.clear_buffer(z)
+    | Local(_)
+    | Start
+    | End
+    | Line(_)
+    | Vertical(_)
+    | Point(_)
+    | Goal(Hole(_) | NextProblem(_) | TileId(_) | BindingSiteOfIndicatedVar) => z
+    };
   if (Selection.is_empty(z.selection)) {
     move_dispatch(
       ~statics,
@@ -581,3 +594,4 @@ let go =
       )
     };
   };
+};

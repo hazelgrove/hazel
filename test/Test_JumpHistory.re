@@ -668,12 +668,34 @@ let bounded = () => {
   );
 };
 
+let completion_buffer_disabled = () => {
+  let m = start(Test_Editing.mk_zipper("1 + ab¦c"));
+  let jumped = jump(m, 0);
+  let buffered = apply(jumped, edit(Buffer(Set(LLM("999")))));
+  let disabled = apply(buffered, Globals(Set(Assist)));
+  check(
+    bool,
+    "completion is disabled with a visible buffer",
+    true,
+    !disabled.current.globals.settings.core.assist
+    && Selection.is_buffer(zipper(disabled).selection)
+    && !Selection.is_empty(zipper(disabled).selection),
+  );
+  let returned = back_preserves_program(disabled);
+  same_place("Back discards the buffer and returns to origin", m, returned);
+};
+
 let tests = (
   "Jump history",
   [
     test_case("nearest surviving neighbour", `Quick, nearest),
     test_case("bounded at fifty", `Quick, bounded),
     test_case("branch from a selected token", `Quick, branching),
+    test_case(
+      "completion buffer with assist disabled",
+      `Quick,
+      completion_buffer_disabled,
+    ),
     test_case("independent undo and redo", `Quick, undo_redo),
     test_case("skip a deleted slide", `Quick, slides),
     test_case("a problem in another exercise cell", `Quick, cells),
