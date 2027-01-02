@@ -156,16 +156,32 @@ let resets_element = (b: bool, ()) => {
 
 /* The browser toggles the box before it calls `onclick` (for the mouse and for
    Space alike), and toggles it back if the handler prevents the default */
-let click_is_cancelled = () => {
+let click_is_cancelled = b => {
   let sent = ref(0);
   let node =
     checkbox_view(
       ~parent=
-        _ => {
+        action => {
+          switch (action) {
+          | SetSyntax(seg) =>
+            check(
+              string,
+              "click sends the opposite literal",
+              Bool.to_string(!b),
+              Printer.of_segment(seg),
+            )
+          | SampleFocus(_)
+          | Probe(_)
+          | Remove
+          | Escape(_)
+          | EscapeToLineEnd(_)
+          | JoinTextLines(_)
+          | FocusById(_) => fail("expected a checkbox edit")
+          };
           incr(sent);
           Ui_effect.Ignore;
         },
-      false,
+      b,
     );
   let onclick: Js.Unsafe.any =
     Js.Unsafe.get(
@@ -215,6 +231,9 @@ let tests = (
       resets_element(true),
     ),
     test_case("each render compares anew", `Quick, new_each_render),
-    test_case("a click leaves the box as it was", `Quick, click_is_cancelled),
+    test_case(
+      "a click sends the opposite literal and cancels the default", `Quick, () =>
+      List.iter([false, true], ~f=click_is_cancelled)
+    ),
   ],
 );

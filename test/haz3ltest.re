@@ -61,6 +61,7 @@ let suites =
       Test_LongSegments.tests,
       Test_Memo.tests,
       Test_ProjectorEdits.tests,
+      Test_ProjectorLaws.tests,
       Test_Menhir.concave_marker_group,
       Test_Menhir.shrink_and_convert_group,
       Test_StringUtil.tests,

@@ -169,17 +169,13 @@ let insert_text_in_string = (~parts=?, z: Zipper.t, text: string, ~elaborated) =
   let suffix = String.drop_suffix(right, 1);
   let inserted = StringUtil.escape_linebreaks(text);
   let source = prefix ++ inserted ++ suffix;
-  let token = Token.string_quote(source);
   /* Until general escaping lands, some text (quotes and literal backslash-n)
    * cannot round-trip through this representation. Refuse a lossy paste. */
   let expected =
     StringUtil.unescape_linebreaks(prefix)
     ++ text
     ++ StringUtil.unescape_linebreaks(suffix);
-  let* () =
-    Token.is_string(token)
-    && String.equal(StringUtil.unescape_linebreaks(source), expected)
-      ? Some() : None;
+  let* token = TextAreaProj.validated_token(~source, ~text=expected);
   let offset =
     HazelString.utf16_length(
       StringUtil.unescape_linebreaks(prefix ++ inserted),
@@ -258,16 +254,12 @@ let model_at =
     : option(string) =>
   if (ProjectorCore.Kind.is_refractor(kind)) {
     let* id = List.nth(refractor_list(z), idx);
-    switch (List.Assoc.find(z.refractors.manuals, ~equal=Id.equal, id)) {
-    | Some(entry) => Some(entry.model)
-    | None =>
-      Id.Map.find(z.refractors.multis.ephemerals, id)
-      |> Option.map(~f=(entry: Refractors.entry) => entry.model)
-    };
+    let* entry = Refractors.entry_at(id, z.refractors);
+    ProjectorCore.Kind.equal(entry.kind, kind) ? Some(entry.model) : None;
   } else {
     let* id = List.nth(projector_list, idx);
-    let+ pr = Id.Map.find(projectors, id);
-    pr.model;
+    let* pr = Id.Map.find(projectors, id);
+    ProjectorCore.Kind.equal(pr.kind, kind) ? Some(pr.model) : None;
   };
 
 let go =
@@ -291,6 +283,24 @@ let go =
   let idx_to_id = (kind: ProjectorCore.Kind.t, idx: int): option(Id.t) =>
     ProjectorCore.Kind.is_refractor(kind)
       ? refractor_idx_to_id(idx) : projector_idx_to_id(idx);
+
+  /* A delayed callback (for example, a CSV file read) may still have
+     an in-range index but now point at a different kind of widget.
+     Its serialized model and its syntax belong to the old kind. */
+  let edit_target = (kind, idx) => {
+    let* id = idx_to_id(kind, idx);
+    if (ProjectorCore.Kind.is_refractor(kind)) {
+      let* current = Refractors.kind_at(id, z.refractors);
+      ProjectorCore.Kind.equal(current, kind) ? Some(id) : None;
+    } else {
+      switch (TermData.root_piece(id, term_data)) {
+      | Some(Projector(p)) when ProjectorCore.Kind.equal(p.kind, kind) =>
+        Some(id)
+      | Some(Projector(_) | Tile(_) | Grout(_) | Secondary(_))
+      | None => None
+      };
+    };
+  };
 
   let select_term =
     Select.current_term(
@@ -404,7 +414,7 @@ let go =
     | None => Error(Cant_project)
     }
   | SetSyntax(idx, kind, seg) =>
-    switch (idx_to_id(kind, idx)) {
+    switch (edit_target(kind, idx)) {
     | None => Error(Cant_project)
     | Some(id) =>
       Util.AgentPulse.projector_commit := true;
@@ -473,7 +483,7 @@ let go =
       };
     }
   | SetModel(idx, kind, new_model) =>
-    switch (idx_to_id(kind, idx)) {
+    switch (edit_target(kind, idx)) {
     | None => Error(Cant_project)
     | Some(id) =>
       Ok(
@@ -736,7 +746,8 @@ let revalidate_projectors_in_segment =
     | Projector(pr) =>
       let inner0 = Piece.unparenthesize(pr.syntax);
       let (z1, inner_seg, inner_ch) = go_seg(z, inner0);
-      switch (MakeTerm.for_projection(inner_seg)) {
+      let (module P) = ProjectorInit.to_module(pr.kind);
+      switch (Option.bind(MakeTerm.for_projection(inner_seg), ~f=P.init)) {
       | None =>
         let z2 =
           switch (seg_root_id(inner_seg)) {
@@ -744,19 +755,21 @@ let revalidate_projectors_in_segment =
           | None => z1
           };
         (z2, inner_seg, true);
-      | Some(any) =>
-        switch (
-          ProjectorInit.init(pr.kind, Segment.parenthesize(inner_seg), any)
-        ) {
-        | None =>
-          let z2 =
-            switch (seg_root_id(inner_seg)) {
-            | Some(tid) => migrate_refractor(pr.id, tid, z1)
-            | None => z1
-            };
-          (z2, inner_seg, true);
-        | Some(syn) => inner_ch ? (z1, [syn], true) : (z1, [piece], false)
-        }
+      | Some(_) when inner_ch =>
+        /* Only a descendant changed. The enclosing view is still valid,
+           including its model and any probe attached to its ID. */
+        let syntax = Segment.parenthesize(inner_seg);
+        (
+          z1,
+          [
+            Projector({
+              ...pr,
+              syntax,
+            }),
+          ],
+          true,
+        );
+      | Some(_) => (z1, [piece], false)
       };
     };
 

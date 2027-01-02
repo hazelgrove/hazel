@@ -37,23 +37,39 @@ let edit_card = (~idx, z, update) => {
   let parsed = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let id = List.nth_exn(parsed.projector_list, idx);
   let before_info = info(Id.Map.find_exn(parsed.projectors, id));
+  let (sort, cards) = CardProj.SyntaxTerm.get(before_info);
+  let (index, card) =
+    switch ((update: CardProj.update)) {
+    | ReplaceCard(card) => (None, card)
+    | ReplaceCardInHand(i, card) => (Some(i), card)
+    };
   let expected =
-    CardProj.update(CardProj.SyntaxTerm.get(before_info), update);
-  let seg =
-    CardProj.SyntaxTerm.put(before_info, expected) |> Option.value_exn;
-  let z =
-    ProjectorPerform.go(
-      parsed.term_data,
-      SetSyntax(idx, Card, seg),
-      z,
-      parsed.projector_list,
-      [],
-      ~elaborated=parsed.term,
-      ~root=Exp,
-    )
-    |> Result.ok
-    |> Option.value_exn
-    |> Settle.go(~was=z, ~root=Exp);
+    switch (cards, index) {
+    | (Card(_), None) => (sort, Card(card))
+    | (Hand(hand), Some(i)) =>
+      ignore(List.nth_exn(hand, i));
+      (sort, Hand(List.mapi(hand, ~f=(j, c) => i == j ? card : c)));
+    | (Card(_), Some(_))
+    | (Hand(_), None) => fail("pick must address an existing card")
+    };
+  let sent = ref([]);
+  let parent = action => {
+    switch (action) {
+    | ProjectorBase.SetSyntax(seg) => sent := [seg, ...sent^]
+    | SampleFocus(_)
+    | Probe(_)
+    | Remove
+    | Escape(_)
+    | EscapeToLineEnd(_)
+    | JoinTextLines(_)
+    | FocusById(_) => fail("expected a card edit")
+    };
+    Ui_effect.Ignore;
+  };
+  ignore(CardProj.Chooser.on_pick(before_info, parent, index, card));
+  check(int, "one pick sends one edit", 1, List.length(sent^));
+  let seg = List.hd_exn(sent^);
+  let z = Test_Editing.perform(z, [Project(SetSyntax(idx, Card, seg))]);
   let (after_id, actual) = read(z, idx);
   check(projector_id, "projector identity retained", id, after_id);
   check(state, "chosen card remains readable", expected, actual);
@@ -303,7 +319,8 @@ let multi_survives = (save, original, z) => {
    ordered by when the probes were added, independently of their position. */
 let reload_law =
   QuickAndSlow.law(
-    ~quick=2,
+    ~quick=1,
+    ~parts=20,
     ~count=200,
     "a reload changes nothing, and changing any model survives a save",
     Test_MenhirFuzz.arb_fuzzed,
@@ -313,11 +330,8 @@ let reload_law =
         ++ QCheck_Util.fuzz_whitespace(choices, text)
         ++ ") in\n^^probe_table(^^fold(x)) + (^^fold(^^probe(2) + ^^fold(1)))";
       let original = parse(source);
-      QCheck.assume(
-        String.equal(PersistentZipper.to_string(original), source),
-      );
       let save = PersistentZipper.persist_changed(~original);
-      let reloaded = parse(source);
+      let reloaded = parse(PersistentZipper.to_string(original));
       let reordered = ZipperBase.update_manuals(List.rev, reloaded);
       let parsed = MakeTerm.from_zip_for_sem(reordered, ~root=Exp);
       let survives = model_survives(save, reordered, parsed);
