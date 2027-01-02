@@ -929,6 +929,8 @@ let seam_unchanged =
         && same_piece(p1.syntax, p2.syntax)
       | (Grout(g1), Grout(g2)) =>
         Id.equal(g1.id, g2.id) && Poly.equal(g1.shape, g2.shape)
+      /* Every same-constructor pair is handled above, and listing every
+         Piece.t constructor on the left keeps this exhaustive if one is added. */
       | (Tile(_) | Secondary(_) | Projector(_) | Grout(_), _) => false
       }
     );
