@@ -2836,6 +2836,7 @@ let clear_masks = (~only_first: bool, e: Exp.t): Exp.t => {
             ...t,
             annotation: {
               ...t.annotation,
+              after_name: [],
               incomplete: [],
             },
           });

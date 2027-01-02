@@ -621,7 +621,7 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
       },
     ),
     test_case(
-      "parenthesized and folded sum variants report TypWantConstructorFoundType",
+      "parentheses disqualify a constructor but folding preserves it",
       `Quick,
       () => {
         let editor_marks = (src: string): list(Mark.t) =>
@@ -658,19 +658,13 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
             editor_marks({|type A = Int in type T = + (A) + B in 1|}),
           ),
         );
-        check(
-          bool,
-          "folded sum variant: + ^^fold(A) + B",
-          true,
-          has_want_ctr(editor_marks({|type T = + ^^fold(A) + B in 1|})),
+        no_errors(
+          "folded sum variant",
+          {|type T = + ^^fold(A) + B in (A : T)|},
         );
-        check(
-          bool,
-          "folded sum variant naming alias in scope: type A = Int in + ^^fold(A) + B",
-          true,
-          has_want_ctr(
-            editor_marks({|type A = Int in type T = + ^^fold(A) + B in 1|}),
-          ),
+        no_errors(
+          "folded sum variant naming an alias in scope",
+          {|type A = Int in type T = + ^^fold(A) + B in (A : T)|},
         );
       },
     ),

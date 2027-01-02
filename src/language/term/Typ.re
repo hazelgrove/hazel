@@ -455,6 +455,32 @@ let rec strip_wrappers = (ty: t): t =>
   | TypeMember(_) => ty
   };
 
+let rec unwrap_projectors = (ty: t): t =>
+  switch (term_of(ty)) {
+  | Projector(_, ty) => unwrap_projectors(ty)
+  | Parens(_)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | Deferral
+  | Label(_)
+  | Rec(_)
+  | Poly(_)
+  | Path(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Sig(_)
+  | TypeMember(_) => ty
+  };
+
 /* A module root or a sum constructor can be spelled with a token
    that the type parser already read as a built-in type. */
 let name_token = (term: term) =>
