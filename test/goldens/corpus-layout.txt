@@ -29,6 +29,8 @@ type ColorOverrides = ^^fold((
   `chrome-faint-text` = ColorValue,
   `chrome-toggle-track` = ColorValue,
   `editor-cell` = ColorValue,
+  # hue of surface-1, shared with the high-contrast scheme #
+  `surface-hue` = Float,
   # the sort plate's chroma factor, and the lightness it is pinned to #
   `cursor-tint` = Float, `cursor-level` = Float,
   # the lightness the stepper's next-step plate is pinned to #
@@ -80,12 +82,17 @@ let wash(c, t, sat) = at(color_saturate(c, sat), t) in
 let code_l = color_lightness(p.`code-background`) in
 let on_code(c, t, sat) =
   toward(code_l, color_saturate(c, sat), t) in
-# the plate behind an indicated tile: the sort's own hue, desaturated #
-# and pinned to one lightness. All three sorts share the pair. #
 # sample text: its shared place on the axis, moved on toward the ink by #
 # the scheme's own amount #
 let probe_text(c, t, sat) =
   wash(c, t +. (1. -. t) *. role.`probe-text-toward-ink`, sat) in
+# Add chroma even to a gray high-contrast surface. At the same hue and #
+# lightness, twice the chroma of a halfway mix is the sum. #
+let tint_surface(c, by) =
+  let tint = Oklch(color_lightness(c), by, role.`surface-hue`) in
+  color_saturate(color_mix(c, tint, 0.5), 2.) in
+# the plate behind an indicated tile: the sort's own hue, desaturated #
+# and pinned to one lightness. All three sorts share the pair. #
 let sort_plate(c) =
   color_with_lightness(
     color_saturate(c, role.`cursor-tint`), role.`cursor-level`) in
@@ -139,7 +146,7 @@ let sort_plate(c) =
       `type-pattern` = sort_plate(p.`type-pattern`),
       `label` = sort_plate(p.`label`),
       `derivation` = wash(p.`success`, 0.04, 0.25),
-      `module` = wash(p.`label`, 0.04, 0.25),
+      `module` = color_rotate(tint_surface(p.`surface-2`, 0.02), 25.),
       `signature` = wash(p.`type`, 0.04, 0.25),
       `module-pattern` = wash(p.`pattern`, 0.04, 0.25)
     ),
@@ -256,6 +263,7 @@ let light_roles(p : ColorPalette) : ColorOverrides = ^^fold((
   `chrome-faint-text` = p.`frame-1`,
   `chrome-toggle-track` = p.`frame-3`,
   `editor-cell` = p.`code-background`,
+  `surface-hue` = 90.,
   `cursor-tint` = 0.25,
   `cursor-level` = 95.,
   `step-next-level` = 85.,
@@ -338,6 +346,7 @@ let dark_roles(p : ColorPalette) : ColorOverrides = ^^fold((
   `chrome-toggle-track` = p.`frame-3`,
   `editor-cell` =
   color_with_lightness(color_saturate(p.`code-background`, 4. /. 3.), 30.),
+  `surface-hue` = 250.,
   `cursor-tint` = 0.3333,
   `cursor-level` = 40.,
   `step-next-level` = 31.,
@@ -5123,18 +5132,83 @@ module Bob = {
 let g2 = greet(Bob) in
 
 # Writing the signature at the module leaves out the others #
-let g3 = greet((Bob : {let name : String})) in
+let g3 = greet(Bob : {let name : String}) in
 module Named : {let name : String} = Bob in
 let g4 = greet(Named) in
 
 # Bob keeps all of its own #
 let e = Bob.email in
 
+# 4. TYPES THAT LOSE THEIR NAME #
+
+# An abstract type is named after its module, as in A.T. A value can #
+# outlive that name. Hazel still knows its type, but there is no way left #
+# to write it. #
+type Key = {
+  type T;
+  let make : Int -> T;
+  let read : T -> Int
+} in
+module A
+  : Key = {
+  type T = Int;
+  let make(n) = n;
+  let read(k) = k
+} in
+
+# Local exists only inside this definition. The cursor inspector shows #
+# the type of lost with a name like Local~1a2.T. #
+let lost =
+  module Local : Key = A in
+  Local.make(1) in
+
+# Error: no module in scope has this type, so nothing can read it #
+let k1 = A.read(lost) in
+
+# If the module has another name that is still in scope, nothing is lost #
+let kept =
+  module Local = A in
+  Local.make(1) in
+let k2 = A.read(kept) in
+
+# Return the module together with the value to keep the type usable #
+let (m, key) =
+  module Local : Key = A in
+  (Local, Local.make(1)) in
+let k3 = m.read(key) in
+
+# A shadowed module has lost its name too #
+module B : Key = A in
+let old = B.make(1) in
+module B : Key = A in
+
+# Error: B is the second module here, and old belongs to the first #
+let k4 = B.read(old) in
+
+# Error: each call of a function makes a new Local, so its types must not #
+# leave the function #
+let f1 = fun (n : Int) ->
+  module Local : Key = A in
+  Local.make(n) in
+
+# Error: the same holds for the types of a parameter #
+let f2 = fun (k : Key) -> k.make(1) in
+
+# The module can leave the function together with the value #
+let f3 = fun (n : Int) ->
+  module Local : Key = A in
+  {
+    module M = Local;
+    let key = Local.make(n)
+  } in
+let p = f3(1) in
+let k5 = p.M.read(p.key) in
+
+# Error: another call gives another module #
+let k6 = p.M.read(f3(2).key) in
+
 === modules.hz
 # MODULES #
-
-# Hazel also runs programs that have errors. Five lines on this page #
-# contain an error on purpose. #
 
 # 1. MODULES #
 
@@ -5179,20 +5253,20 @@ let distance : Units.Length.T = Units.marathon in
 
 # The type of a module is called a signature. It lists the members and #
 # their types. A signature can be given a name, like any other type. #
-type STACK = {
+type Stack = {
   let empty : [Int];
   let push : (Int, [Int]) -> [Int]
 } in
-module Stack
-  : STACK = {
+module ListStack
+  : Stack = {
   let count = 0;
   let empty = [];
   let push(x, s) = x :: s
 } in
-test Stack.push(1, Stack.empty) == [1] end;
+test ListStack.push(1, ListStack.empty) == [1] end;
 
-# STACK does not list count, so count is private. This is an error. #
-let error1 = Stack.count in
+# Stack does not list count, so count is private. This is an error. #
+let error1 = ListStack.count in
 
 # 3. ABSTRACT TYPES #
 
@@ -5263,7 +5337,7 @@ module N = {
 
 # A type annotation coerces N to the signature Counter. #
 # A coercion can make types abstract and leave out members. #
-test count_to_two((N : Counter)) == 7 end;
+test count_to_two(N : Counter) == 7 end;
 
 # Without it, the call is an error. #
 let error4 = count_to_two(N) in
@@ -5294,10 +5368,6 @@ module Up : Order(Int) = {let less(x, y) = x < y} in
 # In a call, @<Int> passes the type Int for it. #
 let max(o : Order(a), x : a, y : a) = if o.less(x, y) then y else x in
 test max@<Int>(Up, 3, 5) == 5 end;
-
-# A type parameter can also be declared, with @<a> after the name. #
-let min@<a>(o : Order(a), x : a, y : a) = if o.less(x, y) then x else y in
-test min@<Int>(Up, 3, 5) == 3 end;
 
 # 9. MODULE FUNCTIONS WITH TYPE PARAMETERS #
 
@@ -5375,20 +5445,7 @@ test Sorted@<Int>(Up).to_list(again) == [3, 4, 5] end;
 module Down : Order(Int) = {let less(x, y) = y < x} in
 let error5 = Sorted@<Int>(Down).to_list(sorted) in
 
-# 11. TYPES WITH PARAMETERS #
-
-module Box = {
-  type T(a) = + Empty + Full(a);
-  let get(b : T(a), default : a) =
-    case b
-    | Empty => default
-    | Full(x) => x
-    end
-} in
-let box : Box.T(Int) = Box.Full(5) in
-test Box.get@<Int>(box, 0) == 5 end;
-
-# 12. ONE DOT OR TWO #
+# 11. ONE DOT OR TWO #
 
 # In a type, one dot selects a type from a module. Two dots select a #
 # component from a type. #
@@ -5397,20 +5454,7 @@ let alice : Person = (name = "Alice", age = 41) in
 let next_year : Person..age = alice.age + 1 in
 test next_year == 42 end;
 
-# 13. UNFINISHED MODULES #
-
-# A module can have holes, and it still runs. A hole never causes a #
-# type error. #
-module Unfinished
-  : Counter = {
-  type T = Int;
-  let start = 0;
-  let next(n) = ?;
-  let read(n) = n
-} in
-test Unfinished.read(Unfinished.start) == 0 end;
-
-# 14. SCOPE AND SHADOWING #
+# 12. SCOPE AND SHADOWING #
 
 # A type stays the same when its name goes out of scope or is shadowed. #
 # Hazel finds another name for it. Put the cursor on a variable and look #
@@ -5432,8 +5476,7 @@ test m.read(three) == 3 end;
 # This A shadows the first one. The type of one is now shown as B.T. #
 module A : Counter = Tens in
 test B.read(one) == 1 end;
-test A.read(A.next(A.start)) == 10 end;
-
+test A.read(A.next(A.start)) == 10 end
 === polymorphism.hz
 # POLYMORPHISM #
 
@@ -6272,7 +6315,7 @@ let entries
   ] = [("strength", 10), ("agility", 8), ("intelligence", 7)] in
 let reconstructed = from_lvs(entries) in
 reconstructed;
-# Edge case: duplicate labels in from_lvs (projection is stuck) #
+# Edge case: no tuple has a label twice, so this from_lvs is stuck #
 ^^fold((
   let entries_with_dupes : [(label=String, value=Int)] = [("x", 1), ("x", 2)] in
   let duplicate_entries = from_lvs(entries_with_dupes) in
