@@ -371,11 +371,11 @@ let tests = (
   "Evaluator.Stepper",
   [
     regression("a filter hides the step it spells out", () =>
-      is_hidden("hide 1 + 2 in 1 + 2")
+      is_hidden("debug hide (1 + 2) in 1 + 2")
     ),
-    /* Statics leaves $e and $v variables. Equality looks for constructors. */
-    known_fault("$e and $v in a filter match nothing", () =>
-      is_hidden("hide $e in 1 + 2") || is_hidden("hide $v + $v in 1 + 2")
+    regression("$e and $v in a filter match", () =>
+      is_hidden("debug hide ($e) in 1 + 2")
+      && is_hidden("debug hide ($v + $v) in 1 + 2")
     ),
     test_case(
       "residue priority follows the defining filter through an early binding",
@@ -937,33 +937,49 @@ let tests = (
         open IdTagged.FreshGrammar.Exp;
         let outer_env = Environment.of_list([("x", int(1))]);
         let inner_env = Environment.of_list([("x", int(9))]);
+        let pat = bin_op(Int(Plus), var("x"), int(2));
         let body = bin_op(Int(Plus), int(1), int(2));
+        check(
+          Alcotest.bool,
+          "matcher resolves pattern in its defining environment",
+          true,
+          FilterMatcher.matches_exp(
+            ~denv=inner_env,
+            body,
+            ~fenv=outer_env,
+            pat,
+          ),
+        );
         let expression =
           closure(
             outer_env,
-            filter(
-              ~pat=bin_op(Int(Plus), var("x"), int(2)),
-              ~act=(Eval, One),
-              closure(inner_env, body),
-            ),
+            filter(~pat, ~act=(Eval, One), closure(inner_env, body)),
           );
         let normalized = Substitution.in_exp(Environment.empty, expression);
-        List.iter(
-          ~f=
-            program =>
-              switch (step_status(program)) {
-              | AutoStep(step) =>
-                check(
-                  dhexp_typ,
-                  "closure representation preserves the hidden redex",
-                  body,
-                  step_redex(program, step),
-                )
-              | AvailableSteps(_) =>
-                Alcotest.fail("the defining pattern binding was lost")
-              },
-          [expression, normalized],
+        switch (step_status(normalized)) {
+        | AutoStep(step) =>
+          check(
+            dhexp_typ,
+            "substitution preserves the defining binding for the hidden redex",
+            body,
+            step_redex(normalized, step),
+          )
+        | AvailableSteps(_) =>
+          Alcotest.fail("the defining pattern binding was lost")
+        };
+        let (steps, result) =
+          visible_trace(
+            ~limit=30,
+            parse_exp("let x = 1 in debug hide (x + 2) in let x = 9 in 1 + 2")
+            |> elaborate,
+          );
+        check(
+          Alcotest.bool,
+          "inner binding does not prevent outer filter from hiding 1 + 2",
+          false,
+          List.exists(steps, ~f=DHExp.fast_equal(body)),
         );
+        check(dhexp_typ, "final result", parse_exp("3"), result);
       },
     ),
     test_case(
@@ -973,27 +989,49 @@ let tests = (
         open IdTagged.FreshGrammar.Exp;
         let outer_env = Environment.of_list([("x", int(1))]);
         let inner_env = Environment.of_list([("x", int(9))]);
+        let pat = bin_op(Int(Plus), var("x"), int(2));
         let body = bin_op(Int(Plus), int(9), int(2));
+        check(
+          Alcotest.bool,
+          "matcher does not rebind outer pattern in inner environment",
+          false,
+          FilterMatcher.matches_exp(
+            ~denv=inner_env,
+            body,
+            ~fenv=outer_env,
+            pat,
+          ),
+        );
         let expression =
           closure(
             outer_env,
-            filter(
-              ~pat=bin_op(Int(Plus), var("x"), int(2)),
-              ~act=(Eval, One),
-              closure(inner_env, body),
-            ),
+            filter(~pat, ~act=(Eval, One), closure(inner_env, body)),
           );
-        switch (step_status(expression)) {
+        let normalized = Substitution.in_exp(Environment.empty, expression);
+        switch (step_status(normalized)) {
         | AvailableSteps(steps) =>
           check(
             list(dhexp_typ),
             "the outer pattern is 1 + 2, so 9 + 2 stays visible",
             [body],
-            List.map(~f=step => step_redex(expression, step), steps),
+            List.map(~f=step => step_redex(normalized, step), steps),
           )
         | AutoStep(_) =>
           Alcotest.fail("the inner closure rebound the outer filter's x")
         };
+        let (steps, result) =
+          visible_trace(
+            ~limit=30,
+            parse_exp("let x = 1 in debug hide (x + 2) in let x = 9 in 9 + 2")
+            |> elaborate,
+          );
+        check(
+          Alcotest.bool,
+          "inner binding does not cause outer filter to hide 9 + 2",
+          true,
+          List.exists(steps, ~f=DHExp.fast_equal(body)),
+        );
+        check(dhexp_typ, "final result", parse_exp("11"), result);
       },
     ),
     test_case(

@@ -1642,6 +1642,8 @@ module Transition = (EV: EV_MODE) => {
       | BuiltinFun(_)
       | Match(_)
       | TupleExtension(_)
+      | FilterAction(_)
+      | Wildcard(_)
       | Asc(_)
       | Module(_)
       | ModuleExp(_) => Indet

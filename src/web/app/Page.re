@@ -417,7 +417,7 @@ module Update = {
         imported
         |> Model.keep_environment(~live_rows=false, ~from=model)
         |> return;
-      };
+      }
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {

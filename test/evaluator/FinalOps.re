@@ -303,6 +303,8 @@ let rec evidence_agrees = (~payload=false, values) => {
     | BuiltinFun(_)
     | Match(_)
     | TupleExtension(_)
+    | FilterAction(_)
+    | Wildcard(_)
     | Asc(_)
     | ModuleExp(_) => false
     };
