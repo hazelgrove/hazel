@@ -2843,16 +2843,44 @@ M.x + 1|},
   );
 
 let test_error_sig_module_member_roots_path =
-  single_mark_test(
+  Alcotest.test_case(
     "A definition is checked against a path rooted at the signature's own sub-module",
-    {|module P = { type U = Bool } in
+    `Quick,
+    () => {
+      let src = {|module P = { type U = Bool } in
 module M : { module P : { type U = Int }; let x : P.U } = { module P = { type U = Int }; let x = true } in
-M.x|},
-    fun
-    | Language.Mark.ExpectationMismatch({ ana, syn, _ }) =>
-      String.equal(Language.Typ.pretty_print(ana), "P.U")
-      && String.equal(Language.Typ.pretty_print(syn), "Bool")
-    | _ => false,
+M.x|};
+      let map = statics(parse_exp(src));
+      let marked =
+        Language.Id.Map.data(map)
+        |> List.filter_map(~f=(info: Language.Info.t) =>
+             switch (Language.Info.marks_of(info)) {
+             | [] => None
+             | marks => Some((info, marks))
+             }
+           );
+      switch (marked) {
+      | [(info, [Language.Mark.ExpectationMismatch({ ana, syn, _ })])] =>
+        let ctx = Language.Info.ctx_of(info);
+        Alcotest.(check(string))(
+          "expected type spelling",
+          "P.U",
+          Language.Typ.pretty_print(ana),
+        );
+        Alcotest.(check(string))(
+          "synthesized type spelling",
+          "Bool",
+          Language.Typ.pretty_print(syn),
+        );
+        Alcotest.(check(bool))(
+          "expected type resolves to signature's Int, not outer Bool",
+          true,
+          Language.Typ.fast_equal(Language.Typ.normalize(ctx, ana), int()),
+        );
+      /* Only a single expectation mismatch can establish which type was recorded. */
+      | _ => Alcotest.fail("Expected a single expectation mismatch on true")
+      };
+    },
   );
 
 /* The middle of a path names a sub-module; only its end names a type. */

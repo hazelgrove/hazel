@@ -225,11 +225,8 @@ let rec argument = (ctx: Ctx.t, input, x) => {
   | Projector(d, a) => wrap(Projector(d, argument(ctx, input, a)))
   | _ =>
     let lift =
-      switch (
-        LabeledTupleStaticsHelpers.sole_labeled_field(ctx, input),
-        term,
-      ) {
-      | (Some((field, name, ty)), _) =>
+      switch (LabeledTupleStaticsHelpers.sole_labeled_field(ctx, input)) {
+      | Some((field, name, ty)) =>
         let supplied =
           switch (term) {
           | Prod(es) => Some(es)
@@ -245,17 +242,13 @@ let rec argument = (ctx: Ctx.t, input, x) => {
                )
           };
         switch (supplied) {
-        | Some([entry])
-            when
-              TupleEntry.may_line_up(
-                Typ.label_claim(field),
-                TupleEntry.term_claim(entry),
-              ) =>
+        | Some(es)
+            when LabeledTupleStaticsHelpers.is_only_entry_for(field, es) =>
           None
         | Some(_) => Some((name, ty))
         | None => None
         };
-      | _ => None
+      | None => None
       };
     switch (lift) {
     | Some((name, ty)) =>
