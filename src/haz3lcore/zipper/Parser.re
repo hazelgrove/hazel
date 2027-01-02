@@ -1037,6 +1037,12 @@ let seam_unchanged =
     pasted_starts_trigger ? Some("^") : edge_token(Left, pasted);
   let (l_b, r_b) = before.relatives.siblings;
   let (l_a, r_a) = after.relatives.siblings;
+  let probed_hole_right =
+    switch (r_b) {
+    | [Piece.Grout(g), ..._] => Zipper.has_manual(before, g.id)
+    | []
+    | [Piece.Tile(_) | Piece.Secondary(_) | Piece.Projector(_), ..._] => false
+    };
   after.caret == Outer
   && Selection.is_empty(after.selection)
   && List.equal(
@@ -1050,6 +1056,7 @@ let seam_unchanged =
     List.is_empty(r_b)
     || Sort.equal(before_sort, Relatives.sort(~root, after.relatives))
   )
+  && !probed_hole_right
   && !probed_grout_clash(false, false, l_a @ r_a)
   && !joins(neighbor_at(Left), left_edge)
   && !joins(edge_token(Right, pasted), neighbor_at(Right));

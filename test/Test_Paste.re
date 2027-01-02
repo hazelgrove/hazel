@@ -857,6 +857,31 @@ let edge_cases =
         true,
         Result.is_error(Parser.paste_apart("1", z_probed_hole, ~root=Exp)),
       );
+      /* Probed implicit hole (Grout) before caret declines linear path even
+         when the paste ends in a trailing hole (e.g. `1 +`), so typing fills
+         and migrates its probe onto `1`. */
+      let z_probed_grout = {
+        let z = Option.value_exn(Parser.to_zipper(~root=Exp, "let a = "));
+        switch (snd(z.relatives.siblings)) {
+        | [Piece.Grout(g), ..._] =>
+          ZipperBase.add_manual(g.id, ProjectorCore.Kind.Probe, z)
+        | _ => Alcotest.fail("expected trailing grout after `let a = `")
+        };
+      };
+      check(
+        bool,
+        "probed implicit hole declines linear path for 1",
+        true,
+        Result.is_error(Parser.paste_apart("1", z_probed_grout, ~root=Exp)),
+      );
+      check(
+        bool,
+        "probed implicit hole declines linear path for trailing-hole paste",
+        true,
+        Result.is_error(
+          Parser.paste_apart("1 +", z_probed_grout, ~root=Exp),
+        ),
+      );
       /* Pasting a projector before a probed token takes the linear path and
          preserves the existing probe id (typing steals it onto ^^probe(?)). */
       let z_probed_a =
