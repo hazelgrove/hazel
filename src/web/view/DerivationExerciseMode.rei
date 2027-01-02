@@ -72,10 +72,23 @@ module Update: {
     | UpdateTitle(string)
     | UpdateModuleName(string)
     | UpdatePrompt(string);
+  /* These actions go into the submission log. Store each operation and its
+     arguments so replay can apply it to the tree at that step. */
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type tree_edit =
+    | AddPremise(DerivationExercise.pos, int)
+    | DeletePremise(DerivationExercise.pos)
+    | PopPremise(DerivationExercise.pos)
+    | PushPremise(DerivationExercise.pos)
+    | AddAbbr(int)
+    | SwitchAbbr(DerivationExercise.pos, int)
+    | SwitchRule(DerivationExercise.pos, option(Language.RuleImage.t))
+    | SetRuleSet(Language.RuleImage.rule_set);
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Editor(DerivationExercise.pos, CellEditor.Update.t)
-    | MapEditor(DerivationExercise.eds => DerivationExercise.eds)
+    | MapEditor(tree_edit)
     | Instructor(instructor)
     | Refresh
     | RefreshStatics;

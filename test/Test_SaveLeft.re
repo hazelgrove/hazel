@@ -1443,6 +1443,24 @@ let quick = (name, f) => test_case(name, `Quick, f);
 let tests = (
   "SaveLeft",
   [
+    quick("derivation tree edits survive submission and replay", () => {
+      let edit =
+        DerivationExerciseMode.Update.MapEditor(
+          AddPremise(Trees(0, Value), 0),
+        );
+      let entries: Log.Entry.s = [
+        (1., Editors(Scratch(DrvAction(edit)))),
+        (2., Editors(Exercises(Derivation(edit)))),
+      ];
+      let log = Log.Entry.sexp_of_s(entries) |> Sexplib.Sexp.to_string;
+      let file =
+        Export.to_json({
+          ...Test_LivePage.small_export(Off),
+          log,
+        })
+        |> Yojson.Safe.to_string;
+      check(bool, "same edits", true, Poly.equal(entries, Log.read(file)));
+    }),
     quick(
       "incompatible imports leave history and storage alone",
       incompatible_import,

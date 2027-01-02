@@ -16,7 +16,7 @@ let cells_that_go = {
     Editors(Scratch(DrvAction(MapEditor(f))));
   let derivation: list(Page.Update.t) = [
     Editors(Scratch(AddDrvSlide)),
-    map_drv(DerivationExercise.add_abbr(~index=0)),
+    map_drv(AddAbbr(0)),
   ];
   let import =
     lazy(
@@ -46,7 +46,7 @@ let cells_that_go = {
       "a tree is deleted",
       `Quick,
       derivation,
-      () => map_drv(DerivationExercise.del_premise(~pos=Trees(0, Value))),
+      () => map_drv(DeletePremise(Trees(0, Value))),
     ),
     (
       "a derivation is reset",

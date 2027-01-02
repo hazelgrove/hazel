@@ -28,14 +28,9 @@ let map_editors = (f, m: DerivationExerciseMode.Model.t) =>
    is now tree 2, and its premise is at Trees(2, Children(0, Value)). */
 let deep_pad = () =>
   blank_pad()
-  |> map_editors(
-       DerivationExercise.add_premise(
-         ~pos=DerivationExercise.Trees(0, Value),
-         ~index=0,
-       ),
-     )
-  |> map_editors(DerivationExercise.add_abbr(~index=0))
-  |> map_editors(DerivationExercise.add_abbr(~index=0));
+  |> map_editors(AddPremise(DerivationExercise.Trees(0, Value), 0))
+  |> map_editors(AddAbbr(0))
+  |> map_editors(AddAbbr(0));
 
 let premise_of_goal = DerivationExercise.Trees(2, Children(0, Value));
 
@@ -86,16 +81,9 @@ let missing_path_on_fresh_pad = () =>
 let abbreviation_leaf_selects_nothing = () => {
   let m =
     blank_pad()
+    |> map_editors(AddPremise(DerivationExercise.Trees(0, Value), 0))
     |> map_editors(
-         DerivationExercise.add_premise(
-           ~pos=DerivationExercise.Trees(0, Value),
-           ~index=0,
-         ),
-       )
-    |> map_editors(
-         DerivationExercise.pop_premise(
-           ~pos=DerivationExercise.Trees(0, Children(0, Value)),
-         ),
+         PopPremise(DerivationExercise.Trees(0, Children(0, Value))),
        );
   check(
     bool,
@@ -250,16 +238,9 @@ let info_on_fresh_pad = () =>
 let info_on_abbreviation_leaf = () => {
   let m =
     blank_pad()
+    |> map_editors(AddPremise(DerivationExercise.Trees(0, Value), 0))
     |> map_editors(
-         DerivationExercise.add_premise(
-           ~pos=DerivationExercise.Trees(0, Value),
-           ~index=0,
-         ),
-       )
-    |> map_editors(
-         DerivationExercise.pop_premise(
-           ~pos=DerivationExercise.Trees(0, Children(0, Value)),
-         ),
+         PopPremise(DerivationExercise.Trees(0, Children(0, Value))),
        )
     |> verified;
   check(
@@ -331,7 +312,7 @@ let first_premise = DerivationExercise.Trees(0, Children(0, Value));
    selection in it. */
 type derivation_mode = {
   enter: Page.Model.t => Page.Model.t,
-  edit: (DerivationExercise.eds => DerivationExercise.eds) => Page.Update.t,
+  edit: DerivationExerciseMode.Update.tree_edit => Page.Update.t,
   select: DerivationExercise.pos => Editors.Selection.t,
 };
 
@@ -375,9 +356,7 @@ let check_selection = (mode, ~pos, ~edit, ~expected) =>
     let page =
       OneLessonPage.first()
       |> mode.enter
-      |> page_update(
-           mode.edit(DerivationExercise.add_premise(~pos=goal, ~index=0)),
-         )
+      |> page_update(mode.edit(AddPremise(goal, 0)))
       |> page_update(MakeActive(mode.select(pos)))
       |> page_update(edit);
     check(
@@ -392,7 +371,7 @@ let deleting_the_selected_premise = (mode, ()) =>
   check_selection(
     mode,
     ~pos=first_premise,
-    ~edit=mode.edit(DerivationExercise.del_premise(~pos=first_premise)),
+    ~edit=mode.edit(DeletePremise(first_premise)),
     ~expected=goal,
   );
 
@@ -402,7 +381,7 @@ let popping_out_the_selected_premise = () =>
   check_selection(
     scratch,
     ~pos=first_premise,
-    ~edit=scratch.edit(DerivationExercise.pop_premise(~pos=first_premise)),
+    ~edit=scratch.edit(PopPremise(first_premise)),
     ~expected=goal,
   );
 
@@ -419,7 +398,7 @@ let adding_a_second_premise = () =>
   check_selection(
     scratch,
     ~pos=first_premise,
-    ~edit=scratch.edit(DerivationExercise.add_premise(~pos=goal, ~index=1)),
+    ~edit=scratch.edit(AddPremise(goal, 1)),
     ~expected=first_premise,
   );
 
