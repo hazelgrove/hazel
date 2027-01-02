@@ -168,13 +168,11 @@ let rec match_exp =
     let* ctx = match_exp(alphas, ctx, d1, d2);
     match_exp(alphas' @ alphas, ctx, e1, e2);
   | (Let(_, _, _), _) => None
-  | (Theorem(p1, e3, e1), Theorem(p2, e4, e2)) =>
-    let* alphas' = match_pat(p1, p2);
+  | (Theorem(h1, e3, e1), Theorem(h2, e4, e2))
+      when Option.equal(String.equal, Hyp.name(h1), Hyp.name(h2)) =>
     let* ctx = match_exp(alphas, ctx, e3, e4);
-    match_exp(alphas' @ alphas, ctx, e1, e2);
+    match_exp(alphas, ctx, e1, e2);
   | (Theorem(_), _) => None
-  | (ProofObject(e1), ProofObject(e2)) => match_exp(alphas, ctx, e1, e2)
-  | (ProofObject(_), _) => None
   | (FixF(p1, e1, _), FixF(p2, e2, _)) =>
     let* alphas' = match_pat(p1, p2);
     match_exp(alphas' @ alphas, ctx, e1, e2);
@@ -268,9 +266,36 @@ let rec match_exp =
     let* ctx = match_exp(alphas, ctx, e, e2);
     Some(ctx);
   | (Use(_, _), _) => None
-  | (Module(_), _) => None // TODO (Phase 1.3): Implement module matching
+  /* A module is matched as a whole, not item by item: its items bind names
+     for one another. */
+  | (Module(_), Module(_))
+  | (ModuleExp(_), ModuleExp(_)) =>
+    equal_modules(alphas, ctx, exp_r, exp) ? Some(ctx) : None
+  | (Module(_), _)
   | (ModuleExp(_), _) => None
   };
+}
+
+/* Whether the two are one program, where [alphas] says which variables bound
+   around them are the same. No variable to be matched may occur in [exp_r],
+   as [ctx] would not learn what it stands for. */
+and equal_modules =
+    (alphas: alphas, ctx: match_ctx, exp_r: Exp.t, exp: Exp.t): bool => {
+  let to_be_matched = x =>
+    match_ctx_has(ctx, x) && !is_in_alphas_l(alphas, x);
+  let same_variable = (x, e: Exp.t) =>
+    switch (e.term) {
+    | Var(y) => are_alpha_equiv(alphas, x, y)
+    /* airtight: only a variable is the same as a variable */
+    | _ => false
+    };
+  let equality =
+    Equality.equality({
+      ...Equality.ignoring_ascriptions_settings,
+      free_var_handler: Some((_, x, e) => same_variable(x, e)),
+    });
+  !List.exists(~f=to_be_matched, Exp.free_vars(exp_r))
+  && equality.exp(exp_r, exp);
 }
 
 and match_any = (_: match_ctx, _: Any.t, _: Any.t): option(unit) => None
@@ -288,6 +313,11 @@ and match_pat = (pat_r: Pat.t, pat: Pat.t): option(alphas) =>
   | (EmptyHole, EmptyHole) => Some([])
   | (EmptyHole, _) => None
   // Note: not attempting to match multi-pattern-holes
+  | (Qualified(a, l), Qualified(b, k))
+      when Exp.fast_equal(a, b) && Label.equal(l, k) =>
+    Some([])
+  | (Qualified(_), _) => None
+  | (TypeParams(_), _)
   | (MultiHole(_), _) => None
   | (Wild, Wild) => Some([])
   | (Wild, Var(x)) => Some([("_", x)])

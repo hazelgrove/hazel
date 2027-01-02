@@ -2,7 +2,6 @@ include TermBase.Any;
 
 let fast_equal = Equality.syntactic.any;
 let equal = fast_equal;
-let annotation_trace = Equality.annotation_trace;
 let fast_equal_with_annotations = Equality.syntactic_with_annotations.any;
 
 let is_exp: t => option(TermBase.Exp.t) =
@@ -51,6 +50,11 @@ let is_sig: t => option(TermBase.Sig.t) =
   | Sig(s) => Some(s)
   | _ => None;
 
+let is_hyp: t => option(TermBase.Hyp.t) =
+  fun
+  | Hyp(h) => Some(h)
+  | _ => None;
+
 let is_mpat: t => option(TermBase.MPat.t) =
   fun
   | MPat(x) => Some(x)
@@ -80,6 +84,7 @@ let is_module_or_sig: t => bool =
   | Sig(_)
   | MPat(_)
   | Label(_)
+  | Hyp(_)
   | Any () => false;
 
 let rec ids: TermBase.any_t => list(Id.t) =
@@ -94,6 +99,7 @@ let rec ids: TermBase.any_t => list(Id.t) =
   | Sig(tm) => IdTagged.ids(tm)
   | MPat(tm) => IdTagged.ids(tm)
   | Label(tm) => IdTagged.ids(tm)
+  | Hyp(tm) => IdTagged.ids(tm)
   | Any () => [];
 
 /* The ids of the tiles of any's form, which are drawn together when the caret
@@ -104,7 +110,10 @@ let form_ids = (any: t): list(Id.t) =>
   (
     switch (any) {
     | Exp({ term: Dot(_, label), _ })
-    | Typ({ term: ProdProjection(_, label), _ }) =>
+    | Typ({
+        term: ProdProjection(_, label) | Path(Select(_, _, label)),
+        _,
+      }) =>
       ids(any) @ Label.ids(label)
     | Exp(tm) => Exp.info_ids(tm)
     | Pat(tm) => Pat.info_ids(tm)
@@ -114,6 +123,7 @@ let form_ids = (any: t): list(Id.t) =>
     | Drv(_)
     | Mod(_)
     | Sig(_)
+    | Hyp(_)
     | MPat(_)
     | Label(_)
     | Any () => ids(any)
@@ -144,6 +154,7 @@ let rep_id =
   | Sig(tm) => IdTagged.rep_id(tm)
   | MPat(tm) => IdTagged.rep_id(tm)
   | Label(tm) => IdTagged.rep_id(tm)
+  | Hyp(tm) => IdTagged.rep_id(tm)
   | Any () => raise(Invalid_argument("Term.rep_id"));
 
 let value_at_label = (id: Id.t, any: t): option(t) =>
@@ -176,10 +187,5 @@ let value_at_eq = (id: Id.t, any: t): option(t) =>
 let with_types_cut = (any: t): t =>
   map_term(~f_typ=(_, ty) => Typ.cut_to_show(ty), any);
 
-/* The term with the type variables in its types printed apart (see
-   Typ.written_apart_by). */
-let written_apart =
-  Typ.written_apart_by(
-    ~exp_binder=Exp.tpat_binder, (~f_exp, ~f_typ, ~f_tpat, any) =>
-    map_term(~f_exp, ~f_typ, ~f_tpat, any)
-  );
+let written_apart = any =>
+  WrittenNames.apart(~functions=Exp.get_num_of_functions, any);

@@ -102,87 +102,24 @@ let keep_probed_holes = (f, z: t) =>
     MapPiece.go(p => [mark(p)], z) |> f |> restore;
   };
 
-let regrout = (d: Direction.t, z: t): t => {
+let regrout = (~grout_id=?, d: Direction.t, z: t): t => {
   assert(Selection.is_empty(z.selection));
   keep_probed_holes(
     (z: t) =>
       {
         ...z,
-        relatives: Relatives.regrout(d, z.relatives),
+        relatives: Relatives.regrout(~grout_id?, d, z.relatives),
       },
     z,
   );
 };
-
-/* Remolding normally reads parentheses after an operand as
-   application. A probe on the group still owns only that group.
-   A probe that was already on a call keeps the call. */
-let keep_probe_groups = (~was=[], before: t, z: t) =>
-  if (List.is_empty(z.refractors.manuals)) {
-    z;
-  } else {
-    let old = lazy(zip(before));
-    MapPiece.go(
-      p =>
-        switch (p) {
-        | Tile({ form: Compound(Ap | ApEmpty), id, _ } as t)
-            when has_manual(z, id) =>
-          /* If the function was just typed (or retyped), let it
-             take the parentheses. A group placed after an existing
-             operand keeps the missing operator between them. */
-          switch (Segment.find_ctx(Lazy.force(old), id)) {
-          | Some((scope, i, Tile(orig)))
-              when Tile.label(t) == Tile.label(orig) =>
-            let call =
-              switch (Segment.find_ctx(was, id)) {
-              | Some((_, _, Tile({ form: Compound(Ap | ApEmpty), _ }))) =>
-                true
-              /* A stray closer is not a group. Retyping its opener
-                 in f() restores an application, even with the same id. */
-              | Some((_, _, Tile(previous)))
-                  when !Tile.has_end(Left, previous) =>
-                true
-              | Some(_) =>
-                Option.exists(
-                  Segment.prev_content(
-                    ~skip=Segment.skip_secondary_and_grout,
-                    scope,
-                    i,
-                  ),
-                  ~f=((_, fn)) =>
-                  Option.is_none(Segment.find_ctx(was, Piece.id(fn)))
-                )
-              | None => false
-              };
-            [
-              call
-                ? p
-                : Piece.Tile({
-                    ...t,
-                    form: orig.form,
-                  }),
-            ];
-          | None
-          | Some((_, _, Tile(_) | Grout(_) | Secondary(_) | Projector(_))) => [
-              p,
-            ]
-          }
-        | Tile(_)
-        | Grout(_)
-        | Secondary(_)
-        | Projector(_) => [p]
-        },
-      z,
-    );
-  };
 
 let remold = (z: t, ~root): t => {
   assert(Selection.is_empty(z.selection));
   {
     ...z,
     relatives: Relatives.remold(z.relatives, root),
-  }
-  |> keep_probe_groups(z);
+  };
 };
 
 let remold_regrout = (d: Direction.t, z: t, ~root): t =>
@@ -198,7 +135,7 @@ let keep_inside = (z: t): t =>
 
 /* Finish an edit or a reassociation. Either can displace a delimiter,
  * and its new mold decides whether it can stand on its own. */
-let settle = (~was, ~settled=[], ~root, ~d: Direction.t, z: t): t => {
+let settle = (~grout_id=?, ~was, ~settled=[], ~root, ~d: Direction.t, z: t): t => {
   let relatives = Relatives.settle(~was, ~settled, ~root, z.relatives);
   /* What can stand where the delimiter is, the molds say. */
   let relatives =
@@ -207,13 +144,32 @@ let settle = (~was, ~settled=[], ~root, ~d: Direction.t, z: t): t => {
     | Some(freed) =>
       Relatives.settle(~was=Relatives.zip(relatives), ~root, freed)
     };
-  {
-    ...z,
-    relatives,
-  }
-  |> keep_probe_groups(~was, z)
-  |> regrout(Direction.toggle(d))
-  |> keep_inside;
+  let d = Direction.toggle(d);
+  let z =
+    regrout(
+      ~grout_id?,
+      d,
+      {
+        ...z,
+        relatives,
+      },
+    );
+  /* At "type T = Int" followed by a line break, the first letter
+     typed can still be a type until regrouting puts a missing
+     operator before it. Only now can remolding see the start of
+     the next item. Removing the line break leaves the same hole
+     but makes the two sides one item again. */
+  let z =
+    switch (Ancestors.sort(root, z.relatives.ancestors)) {
+    | Mod
+    | Sig =>
+      let (l, r) = z.relatives.siblings;
+      List.exists(l, ~f=Segment.item_hole)
+      || List.exists(r, ~f=Segment.item_hole)
+        ? remold_regrout(d, z, ~root) : z;
+    | _ => z
+    };
+  keep_inside(z);
 };
 
 /* Rescan ancestor-level siblings: converts standalone monotiles that
@@ -278,17 +234,21 @@ let rescan_parent_shards = (relatives: Relatives.t): Relatives.t => {
   };
 };
 
+let next_of = (a: Ancestor.t): Token.t =>
+  List.nth_exn(Ancestor.label(a), List.hd_exn(snd(a.shards)));
+/* The delimiter after the caret of the innermost form around it. */
+let next_delimiter = (z: t): option(Token.t) =>
+  Option.map(List.hd(z.relatives.ancestors), ~f=((a, _)) => next_of(a));
+
 /* A nearer delimiter displaces the one the form had. Release it as
    the same kind of standalone token, then rescan. Each released closer
    may displace the next one out, as in f((a| b)) followed by ')'. */
 let reopen_pair = (z: t): Relatives.t => {
   let rs = z.relatives;
-  let next = (a: Ancestor.t) =>
-    List.nth_exn(Ancestor.label(a), List.hd_exn(snd(a.shards)));
   let rec release = (t: Tile.t, rs: Relatives.t): Relatives.t =>
     switch (rs.ancestors) {
     | [(a, outside), ...ancestors]
-        when Tile.effective_label(t) == [next(a)] =>
+        when Tile.effective_label(t) == [next_of(a)] =>
       let (left, right) = Ancestor.disassemble(a);
       let right = [
         Piece.Tile({
@@ -315,11 +275,13 @@ let reopen_pair = (z: t): Relatives.t => {
   switch (rs.ancestors) {
   | [] => rs
   | [(a, _), ..._] =>
-    let tok = next(a);
+    let tok = next_of(a);
     let matches = (
       fun
       | Piece.Tile(t) => Tile.effective_label(t) == [tok]
-      | _ => false
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false
     );
     let (l, r) = rs.siblings;
     switch (
@@ -381,46 +343,43 @@ let clear_unparsed_buffer = (z: t) =>
   | Normal => z
   };
 
+/* Put a segment on one side of the caret. An inner offset belongs
+   to the token on the right. Inserting on the left (e.g. expanding
+   a livelit before a comment) does not select the inserted pieces. */
+let put_segment = (~reassemble=true, side, seg, z: t): t => {
+  let relatives = Relatives.prepend(side, seg, z.relatives);
+  {
+    ...z,
+    selection: Selection.empty,
+    relatives: reassemble ? Relatives.reassemble(relatives) : relatives,
+  };
+};
+
 let unselect = (~erase_buffer=false, z: t): t => {
   /* NOTE(andrew): Erase buffer flag only applies to unparsed buffer,
    * that is, the buffer style that just contains a single flat token.
    * Erasing a buffer that contains arbitrary tiles would be more complex
    * as we can't just empty the selection without regrouting */
   let z = erase_buffer ? clear_unparsed_buffer(z) : z;
-  let relatives =
-    z.relatives
-    |> Relatives.prepend(z.selection.focus, z.selection.content)
-    |> Relatives.reassemble;
-  let selection = Selection.empty;
-  {
-    ...z,
-    selection,
-    relatives,
-  };
+  put_segment(z.selection.focus, z.selection.content, z);
 };
 
-/* What Form.Expansion.typed asks about the place of the caret. */
+/* What Form.Expansion.typed asks about the place of the caret: the same as
+   Segment.settle about the places in a form that it reads again. */
 let place = (z: t, ~root): Form.Expansion.place => {
-  local: Relatives.sort(~root, z.relatives),
-  parent: Ancestors.sort(root, z.relatives.ancestors),
-  in_case:
-    lazy(
-      List.exists(
-        ~f=
-          (p: Piece.t) =>
-            switch (p) {
-            | Tile({ shards: [0], _ } as t) => Tile.is_case(t)
-            | Tile(_)
-            | Grout(_)
-            | Secondary(_)
-            | Projector(_) => false
-            },
-        fst(z.relatives.siblings),
-      )
-      || Option.exists(Ancestors.parent(z.relatives.ancestors), ~f=a =>
-           Form.has_label_of(a.form, Case)
-         )
-    ),
+  let after_open_case = ((before, _): Siblings.t) =>
+    List.exists(before, ~f=Segment.is_open_case);
+  {
+    local: Relatives.sort(~root, z.relatives),
+    parent: Ancestors.sort(root, z.relatives.ancestors),
+    in_case:
+      lazy(
+        after_open_case(z.relatives.siblings)
+        || List.exists(z.relatives.ancestors, ~f=((a, siblings)) =>
+             Form.has_label_of(a.form, Case) || after_open_case(siblings)
+           )
+      ),
+  };
 };
 
 /* Typed tokens and the parts of tokens left by a selection have the
@@ -467,6 +426,11 @@ let refresh_ids = (z: t): t => {
   };
 };
 
+/* Smart selection remembers the original offset for shrinking, but the
+   visible range reaches the edge of the starting token. */
+let visible_anchor = (s: Selection.t): CaretBase.t =>
+  s.smart_rounded ? Outer : s.anchor_caret;
+
 /* Inner offsets of a char selection's boundaries, in the frame of the first
  * and last selected pieces; `None` means that side reaches the piece's outer
  * boundary. smart_rounded reads as Outer: the anchor is displayed at its
@@ -477,8 +441,7 @@ let char_selection_offsets = (z: t): (option(int), option(int)) => {
     | CaretBase.Inner(n) => Some(n)
     | CaretBase.Outer => None
     };
-  let anchor: CaretBase.t =
-    z.selection.smart_rounded ? Outer : z.selection.anchor_caret;
+  let anchor: CaretBase.t = visible_anchor(z.selection);
   switch (z.selection.focus) {
   | Right => (inner(anchor), inner(z.caret))
   | Left => (inner(z.caret), inner(anchor))
@@ -497,6 +460,25 @@ let has_char_selection = (z: t): bool =>
     }
   );
 
+/* An inner boundary is in the first or last token, even when selection
+   has put its form back together. Expose just the ends that are cut. */
+let selected_pieces = (z: t) => {
+  let (left, right) = char_selection_offsets(z);
+  let content =
+    switch (left, z.selection.content) {
+    | (Some(_), [p, ...rest]) => Piece.disassemble(p) @ rest
+    | (None, content)
+    | (Some(_), [] as content) => content
+    };
+  let content =
+    switch (right, ListUtil.split_last_opt(content)) {
+    | (Some(_), Some((rest, p))) => rest @ Piece.disassemble(p)
+    | (None, _)
+    | (Some(_), None) => content
+    };
+  (left, content, right);
+};
+
 /* Splitting a string/comment literal would strand its delimiters, so those
  * boundary tokens are kept whole; everything else splits on the offset. */
 let splittable_token = (p: Piece.t): option(Token.t) =>
@@ -513,10 +495,12 @@ let split_char_selection = (z: t, ~root): (Segment.t, Segment.t, Segment.t) =>
   if (!has_char_selection(z)) {
     ([], z.selection.content, []);
   } else {
-    let content = z.selection.content;
-    let (left_offset, right_offset) = char_selection_offsets(z);
+    let (left_offset, content, right_offset) = selected_pieces(z);
+    /* What a token leaves can be several: the `..a` of `1...a` is `..` and `a`.
+       A label in quotes that is cut stays as it is. */
     let seg = (tok: Token.t): Segment.t =>
-      tok == "" ? [] : [typed_piece(~id=Id.mk(), tok, z, ~root)];
+      (String.contains(tok, '`') ? [tok] : Form.tokens_of_run(tok))
+      |> List.map(~f=tok => typed_piece(~id=Id.mk(), tok, z, ~root));
     /* Offsets are token positions of the caret, one past the char they name */
     let cut = (tok: Token.t, n: int) =>
       Token.split_nth(tok, max(0, min(n, Token.length(tok))));
@@ -566,42 +550,18 @@ let normalize_char_selection = (z: t, ~root): t =>
   if (!has_char_selection(z)) {
     z;
   } else {
-    let content = z.selection.content;
-    let (left_offset, right_offset) = char_selection_offsets(z);
+    let (left_offset, content, right_offset) = selected_pieces(z);
 
-    /* Compute left remainder (exterior chars before left boundary) */
-    let left_remainder =
-      switch (left_offset) {
-      | None => None
-      | Some(n) =>
-        switch (content) {
-        | [] => None
-        | [p, ..._] =>
-          switch (Piece.token_of(p)) {
-          | Some(tok) =>
-            let (rest, _) = Token.split_nth(tok, n + 1);
-            String.equal(rest, "") ? None : Some(rest);
-          | None => None
-          }
-        }
+    let outside = (edge, offset, keep) =>
+      switch (Option.bind(edge, ~f=Piece.token_of), offset) {
+      | (Some(tok), Some(n)) =>
+        let rest = keep(Token.split_nth(tok, n + 1));
+        String.is_empty(rest) ? None : Some(rest);
+      | (None, _)
+      | (Some(_), None) => None
       };
-
-    /* Compute right remainder (exterior chars after right boundary) */
-    let right_remainder =
-      switch (right_offset) {
-      | None => None
-      | Some(n) =>
-        switch (List.last(content)) {
-        | None => None
-        | Some(p) =>
-          switch (Piece.token_of(p)) {
-          | Some(tok) =>
-            let (_, rest) = Token.split_nth(tok, n + 1);
-            String.equal(rest, "") ? None : Some(rest);
-          | None => None
-          }
-        }
-      };
+    let left_remainder = outside(List.hd(content), left_offset, fst);
+    let right_remainder = outside(List.last(content), right_offset, snd);
 
     /* A string or comment cut by a selection boundary must stay closed:
      * add back each of its delimiters that falls inside the selection.
@@ -784,75 +744,61 @@ let shrink_selection = (z: t): option(t) => {
   };
 };
 
-let toggle_focus = (z: t): t => {
-  /* Swap caret and anchor_caret so each end retains its position.
-   * Both are CaretBase.t so no conversion needed. */
-  let new_anchor_caret = z.caret;
-  let new_caret = z.selection.anchor_caret;
-  {
-    ...z,
-    caret: new_caret,
-    selection: {
-      ...Selection.toggle_focus(z.selection),
-      anchor_caret: new_anchor_caret,
-    },
-  };
-};
-
-let set_focus = (z: t, d: Direction.t): t => {
-  let selection = {
-    ...z.selection,
-    focus: d,
-  };
-  {
-    ...z,
-    selection,
-  };
-};
-
-let directional_unselect = (d: Direction.t, z: t): t => {
-  let landing_at_anchor = d != z.selection.focus;
-  /* Determine the target caret after unselect.
-   * Both caret and anchor_caret are CaretBase.t so no conversion needed. */
-  let target_caret =
-    if (landing_at_anchor) {
-      z.selection.anchor_caret;
-    } else {
-      z.caret;
-    };
-  let selection = {
-    ...z.selection,
-    focus: Direction.toggle(d),
-  };
-  let z =
-    unselect({
+/* Exchange the visible ends. A remembered smart offset belongs
+   to the old anchor and cannot follow the new one. */
+let toggle_focus = (z: t): t =>
+  if (Selection.is_empty(z.selection)) {
+    z;
+  } else {
+    {
       ...z,
-      selection,
-    });
-  let z = {
+      caret: visible_anchor(z.selection),
+      selection: {
+        ...Selection.toggle_focus(z.selection),
+        anchor_caret: z.caret,
+        smart_rounded: false,
+      },
+    };
+  };
+
+let set_focus = (z: t, d: Direction.t): t =>
+  d == z.selection.focus ? z : toggle_focus(z);
+
+/* An Inner offset belongs to the shard immediately to the right of
+   the caret. At the left end the selection already starts there. At
+   the right end put its last shard on the right before reassembling.
+   That shard may become an enclosing delimiter, with no right sibling. */
+let directional_unselect = (d: Direction.t, z: t): t => {
+  let caret = d == z.selection.focus ? z.caret : z.selection.anchor_caret;
+  let (selection, relatives) =
+    switch (d, caret) {
+    | (Right, Inner(_)) =>
+      switch (
+        Selection.pop({
+          ...z.selection,
+          focus: Right,
+        })
+      ) {
+      | Some((last, rest)) => (
+          rest,
+          Relatives.push(Right, last, z.relatives),
+        )
+      | None => (z.selection, z.relatives)
+      }
+    | (Left, _)
+    | (Right, Outer) => (z.selection, z.relatives)
+    };
+  unselect({
     ...z,
-    caret: target_caret,
-  };
-  /* Inner(n) references the right neighbor. After unselect, if the
-   * referenced piece ended up in left siblings instead, move it right. */
-  switch (target_caret) {
-  | Inner(_)
-      when Option.is_none(Siblings.neighbor(Right, z.relatives.siblings)) =>
-    switch (Relatives.pop(Left, z.relatives)) {
-    | Some((p, relatives)) =>
-      let relatives = Relatives.push(Right, p, relatives);
-      {
-        ...z,
-        relatives,
-      };
-    | None => z
-    }
-  | _ => z
-  };
+    caret,
+    relatives,
+    selection: {
+      ...selection,
+      focus: Direction.toggle(d),
+    },
+  });
 };
 
-/* Leaves an Inner caret uncorrected: for callers that set the caret next, as a
-   jump does. Otherwise use Move.unselect_at_focus. */
 let unselect = (z: t): t =>
   List.is_empty(z.selection.content)
     ? z : directional_unselect(z.selection.focus, z);
@@ -990,11 +936,6 @@ let linebreak_on = (d: Direction.t, neighbors: neighbors): bool =>
   | _ => false
   };
 
-let do_until_linebreak =
-    (f: t => option(t), d: Direction.t, z: t): option(t) =>
-  linebreak_on(d, generalized_neighbors(z))
-    ? Some(z) : do_until(f, linebreak_on(d), z);
-
 let local_missing_shards = (z: t): list(Tile.t) =>
   Relatives.local_missing_shards(z.relatives);
 
@@ -1002,37 +943,34 @@ let missing_shards_hd = (z: t): option(Tile.t) =>
   z |> local_missing_shards |> List.hd;
 
 let find_missing_shard = (tok: Token.t, z: t): option(Tile.t) => {
-  /* These tokens can also start a form or stand alone: the `test` of
-     `hint … test … end`, the `->` of several forms. As a later delimiter of a
-     form they complete only the one on top of the stack, and otherwise start
-     their own.
-
-     That holds for a later delimiter only. A new opener starts where it
-     stands, whatever is unfinished before it. But a closer that waits for its
-     opener belongs to the last one open, so a retyped opener takes it back
-     past whatever else is missing. */
-  let can_start =
-    Form.is_ambiguous_polymorph(tok) || Form.Expansion.is_leading(tok);
+  /* Which later delimiter it is, Expansion.is_taken says. A new opener starts
+     where it stands, whatever is unfinished before it. But a closer that waits for
+     its opener belongs to the last one open, so a retyped opener takes it back past
+     whatever else is missing. */
   local_missing_shards(z)
   |> List.findi(~f=(depth, t) =>
        Tile.effective_label(t) == [tok]
-       && (depth == 0 || Tile.l_shard(t) == 0 || !can_start)
+       && (
+         Tile.l_shard(t) == 0
+         || Form.Expansion.is_taken(~is_next=depth == 0, tok)
+       )
      )
   |> Option.map(~f=snd);
 };
 
 /* Put `seg` where the caret is, or in place of what is selected. */
-let insert_segment = (z: t, seg: Segment.t): t =>
-  z |> replace_selection(Right, seg) |> directional_unselect(Right);
+let insert_segment = (z: t, seg: Segment.t): t => put_segment(Left, seg, z);
 
 /* Put `seg` in place of what is selected, with the caret on its `d` side. */
 let replace_selected = (d: Direction.t, seg: Segment.t, z: t): t =>
-  {
-    ...z,
-    caret: Outer,
-  }
-  |> replace_selection(d, seg)
-  |> directional_unselect(d);
+  put_segment(
+    Direction.toggle(d),
+    seg,
+    {
+      ...z,
+      caret: Outer,
+    },
+  );
 
 /* Put `seg` in place of what is selected, selected too. */
 let replace_and_select = (d: Direction.t, seg: Segment.t, z: t): t => {
@@ -1047,54 +985,19 @@ let adj_pos = (d: Direction.t, z: t): t =>
   | Right => OptUtil.replace(move(Left), z)
   };
 
-/* Unselect with the caret Outer: directional_unselect would step an Inner
- * caret one piece right, and the caller's adj_pos(Right) already does that,
- * leaving Inner(n) indexing the wrong token. */
-let put_down_core = (seg: Segment.t, z: t): t => {
-  ...
-    insert_segment(
-      {
-        ...z,
-        caret: Outer,
-      },
-      seg,
-    ),
-  caret: z.caret,
-};
-
-/* Like put_down_core but skips Relatives.reassemble.
- * Used for Inner-caret edits where the replaced token would
- * otherwise be absorbed back into an ancestor tile during
- * reassembly, leaving the caret pointing at the wrong piece.
- * Settle does so once the caret can stand outside. */
-let put_down_no_reassemble = (seg: Segment.t, z: t): t => {
-  let z = z |> replace_selection(Right, seg);
-  let relatives =
-    z.relatives |> Relatives.prepend(z.selection.focus, z.selection.content);
-  let selection = Selection.empty;
-  {
-    ...z,
-    selection,
-    relatives,
-  };
-};
+/* An inner-caret edit must not absorb the replaced token back into
+   an ancestor while it is still being edited. Settle reassembles it. */
+let put_down_no_reassemble = (seg: Segment.t, z: t): t =>
+  put_segment(~reassemble=false, Right, seg, z);
 
 let put_down_seg = (d: Direction.t, seg: Segment.t, z: t): t =>
-  z |> put_down_core(seg) |> adj_pos(d);
+  insert_segment(z, seg) |> adj_pos(d);
 
 let can_put_down = z =>
   switch (local_missing_shards(z)) {
   | [] => false
   | _ => z.caret == Outer
   };
-
-let put_down = (z: t): option(t) =>
-  z.caret == Outer
-    ? {
-      let+ target = missing_shards_hd(z);
-      put_down_seg(Left, [Tile(target)], z);
-    }
-    : None;
 
 let delete = (d: Direction.t, z: t): option(t) =>
   z |> select(d) |> Option.map(~f=destroy_selection);
@@ -1252,6 +1155,27 @@ module Caret = {
   type t = ZipperBase.caret;
 };
 
+/* Move the caret over `n` characters of the tokens that touch it, to between
+ * two tokens or into one. */
+let rec move_over = (d: Direction.t, n: int, z: t): option(t) =>
+  if (n < 0) {
+    move_over(Direction.toggle(d), - n, z);
+  } else if (n == 0) {
+    Some(z);
+  } else {
+    let length =
+      neighbor_token(d, z) |> Option.value_map(~default=0, ~f=Token.length);
+    if (length <= n) {
+      Option.bind(move(d, z), ~f=move_over(d, n - length));
+    } else {
+      switch (d) {
+      | Right => Some(Caret.set(Inner(n - 1), z))
+      | Left =>
+        move(Left, z) |> Option.map(~f=Caret.set(Inner(length - n - 1)))
+      };
+    };
+  };
+
 /* The token containing an Inner caret, including a partial selection. */
 let caret_token = (z: t): option(Token.t) =>
   switch (Selection.focus_piece(z.selection)) {
@@ -1260,7 +1184,7 @@ let caret_token = (z: t): option(Token.t) =>
   };
 
 /* Caret (and any selection) within one string or quoted label, where an
-   inserted linebreak would split the token. */
+   Enter makes a text box or does nothing. */
 let within_string_or_label = (z: t): bool =>
   switch (z.caret, z.selection.content, caret_token(z)) {
   | (Inner(_), [] | [_], Some(t)) =>
@@ -1276,10 +1200,12 @@ let text_linebreak_on = (d: Direction.t, z: t): bool =>
     | Left => String.is_suffix(before, ~suffix="\n")
     | Right => String.is_prefix(after, ~prefix="\n")
     };
-  | _ => linebreak_on(d, generalized_neighbors(z))
+  /* A linebreak beside this token is still beyond its edge. */
+  | (Inner(_), _) => false
+  | (Outer, _) => linebreak_on(d, generalized_neighbors(z))
   };
 
-/* Token-wise Home/End remains cheap on code; within multiline comments
+/* Token-wise Home/End remains cheap on code; within multiline tokens
    the caller steps by grapheme so internal line boundaries are reachable. */
 let rec do_until_text_linebreak = (step, d: Direction.t, z: t): option(t) =>
   if (text_linebreak_on(d, z)) {
@@ -1298,7 +1224,7 @@ let multiline_step = (d: Direction.t, z: t): bool => {
     | Outer => neighbor_token(d, z)
     };
   switch (token) {
-  | Some(token) => String.contains(token, '\n') && Token.is_comment(token)
+  | Some(token) => String.contains(token, '\n')
   | None => false
   };
 };
@@ -1314,16 +1240,10 @@ let selection_trim_offsets =
   let content = z.selection.content;
   let printed = Option.value(printed, ~default=content);
   let boundary = (side: Direction.t, seg: Segment.t): option(Token.t) => {
-    let p =
-      switch (side) {
-      | Left => List.hd_exn(seg)
-      | Right => List.last_exn(seg)
-      };
-    let shards = Piece.disassemble(p);
     Piece.token_of(
       switch (side) {
-      | Left => List.hd_exn(shards)
-      | Right => List.last_exn(shards)
+      | Left => Piece.l_shard_of(List.hd_exn(seg))
+      | Right => Piece.r_shard_of(List.last_exn(seg))
       },
     );
   };
@@ -1492,17 +1412,11 @@ let do_towards_point =
     ? None : Some(res);
 };
 
-let selection_anchor_point = (measured, z: t): option(Point.t) => {
+let anchor_point =
+    (measured, z: t, anchor_caret: CaretBase.t): option(Point.t) => {
   switch (Selection.anchor_piece(z.selection)) {
   | None => None
   | Some(anchor_piece) =>
-    /* In smart-rounded mode, render the anchor at the outer boundary
-     * of the anchor piece regardless of anchor_caret's inner position.
-     * This lets the partial-token anchor be preserved internally (so
-     * dragging back in restores it) while the current visible
-     * selection rounds up to the whole token. */
-    let anchor_caret: CaretBase.t =
-      z.selection.smart_rounded ? Outer : z.selection.anchor_caret;
     let seg = Piece.disassemble(anchor_piece);
     switch (z.selection.focus) {
     | Right =>
@@ -1543,6 +1457,17 @@ let selection_anchor_point = (measured, z: t): option(Point.t) => {
     };
   };
 };
+
+let selection_anchor_point = (measured, z: t) =>
+  anchor_point(measured, z, visible_anchor(z.selection));
+
+/* The pointer started at the stored offset, even while smart selection
+   displays the anchor at the token edge. Before the first step use the caret. */
+let drag_anchor_point = (measured, z: t) =>
+  switch (anchor_point(measured, z, z.selection.anchor_caret)) {
+  | Some(p) => p
+  | None => Caret.point(measured, z)
+  };
 
 let set_buffer = (z: t, ~mode: Selection.buffer, ~content: Segment.t): t => {
   ...z,

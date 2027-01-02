@@ -109,20 +109,25 @@ let compute_targets =
   Id.Map.fold(
     effective_probe_ids,
     ~init=Id.Map.empty,
-    ~f=(~key as id, ~data as (), acc) => {
+    ~f=(~key as raw_id, ~data as (), acc) => {
+      let id = FunctionSugar.sample_id(raw_id, info_map);
       let refs =
         switch (Statics.Map.lookup_exp(id, info_map)) {
-        | Some(_) when ambient(id) => []
+        | Some(_) when ambient(raw_id) => []
         | Some(_) => Statics.Map.refs_in(info_map, id)
         | None =>
           switch (Statics.Map.lookup_pat(id, info_map)) {
-          | Some(_) when ambient(id) => []
+          | Some(_) when ambient(raw_id) => []
           | Some(_) => Statics.Map.bound_in(info_map, id)
           | None => []
           }
         };
       let spec: Sample.capture_spec = { refs: refs };
-      Id.Map.set(acc, ~key=id, ~data=spec);
+      if (List.is_empty(refs) && Id.Map.mem(acc, id)) {
+        acc;
+      } else {
+        Id.Map.set(acc, ~key=id, ~data=spec);
+      };
     },
   );
 };
@@ -136,6 +141,205 @@ let probe_ids_of_zipper = (z: Zipper.t): Id.Map.t(unit) =>
     ~combine=(~key as _, _, _) =>
     ()
   );
+
+/* Checking source against an expected type can supply labels, rearrange
+   fields or insert a type abstraction. A value in the result has already
+   been elaborated. If a cast failed but that inference hid the error,
+   show the value's own type, synthesized without the expectation. */
+let mark_cast = (m, cast, v: Exp.t, ana) => {
+  /* A tuple already has its shape even when a field is unfinished.
+     A cast waiting for a label hole has not failed. */
+  let ready = () =>
+    switch (v.term, Ascriptions.head_of(ana)) {
+    | (Tuple(es), { term: Prod(ts), _ }) =>
+      switch (
+        TupleEntry.line_up_all(
+          List.map(es, ~f=TupleEntry.value_claim),
+          List.map(ts, ~f=Typ.label_claim),
+        )
+      ) {
+      | MayFit(_) => false
+      | Fit(_)
+      | Misfit => true
+      }
+    | (Tuple(_), _) => true
+    | _ => Ascriptions.is_finished(v)
+    };
+  /* A callable can itself retain a cast. Only its value is visible. */
+  let site = List.last_exn(Exp.value_path(v));
+  switch (Statics.Map.lookup_exp(Exp.rep_id(site), m)) {
+  | Some({ marks: [], ctx, _ })
+      when
+        !Ascriptions.is_finished(cast)
+        && ready()
+        && Option.is_none(Ascriptions.transition(cast)) =>
+    let (own, _, _) =
+      Statics.uexp_to_info_map(
+        ~ctx,
+        ~ancestors=[],
+        ~only_type=true,
+        v,
+        Statics.Map.empty,
+      );
+    let written_size =
+      switch (v.term) {
+      | Tuple(es) => Some(List.length(es))
+      | _ => None
+      };
+    Statics.set_marks_exp(
+      m,
+      site,
+      [
+        ExpectationMismatch({
+          ana,
+          syn: own.syn_ty,
+          written_size,
+          is_undecided: false,
+        }),
+      ],
+    );
+  | _ => m
+  };
+};
+
+/* Only inspect strict positions of the displayed term. */
+let mark_dynamic_errors = (term, info_map) => {
+  let rec visit = (m, e: Exp.t) => {
+    switch (e.term) {
+    | Match(v, rules) =>
+      check(m, Exp.rep_id(e), List.map(rules, ~f=fst), v)
+    | Let(p, v, _) => check(m, Exp.rep_id(e), [p], v)
+    | Ap(_, { term: Fun(p, _, _, _), _ } as fn, v) =>
+      check(m, Exp.rep_id(fn), [p], v)
+    | Module(items) =>
+      /* Later definitions are suspended until the first pending pattern
+         matches. An already bound value can still contain a failed check. */
+      let (prefix, pending) = Mod.split_pending(items);
+      let m = List.fold(Mod.modval_defs(prefix), ~init=m, ~f=visit);
+      switch (pending) {
+      | Some(({ term: ModLet(p, v) | ModRenamed(_, p, v), _ } as item, _)) =>
+        check(m, Mod.rep_id(item), [p], v)
+      | Some(({ term: ModExp(v), _ }, _)) => visit(m, v)
+      /* The other items have no definition to evaluate here. */
+      | _ => m
+      };
+    | Asc(v, t) => mark_cast(visit(m, v), e, v, t)
+    | If(v, _, _)
+    | Seq(v, _)
+    | Test(v)
+    | HintedTest(v, _)
+    | TypAp(v, _)
+    | Dot(v, _)
+    | UnOp(_, v)
+    | Filter(_, v)
+    | BinOp(Bool(And | Or), v, _) => visit(m, v)
+    | BinOp(_, a, b)
+    | Cons(a, b, _)
+    | ListConcat(a, b, _)
+    | TupleExtension(a, b)
+    | Ap(_, a, b) => visit(visit(m, a), b)
+    | DeferredAp(f, es) => fields(visit(m, f), es)
+    | Tuple(es) => fields(m, es)
+    | ListLit((vs, _)) => List.fold(vs, ~init=m, ~f=visit)
+    /* No match is attempted inside a function, suspended term, or leaf value. */
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | LabelLit(_)
+    | LivelitName(_)
+    | Var(_)
+    | Theorem(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Closure(_)
+    | BuiltinFun(_)
+    | Parens(_)
+    | Projector(_)
+    | ModuleExp(_) => m
+    };
+  }
+  and fields = (m, es) =>
+    List.fold(es, ~init=m, ~f=(m, e) => visit(m, TupleEntry.value(e)))
+  /* A case that coverage could not refute can miss the value actually
+     shown. For instance C(L) still has type + C(?) in the result of
+     matching it against C(K), and K is all there is of its own sum. Report the existing missing-case error
+     with the value that failed, leaving source coverage alone. */
+  and check = (m, id, patterns, value) => {
+    /* A partial application can be a value and have a supplied argument
+       that needs a mark of its own. */
+    let m = visit(m, value);
+    let misses = p =>
+      switch (PatternMatch.matches(Sample.no_targets, p, value).matches) {
+      | DoesNotMatch => true
+      | Matches(_)
+      | IndetMatch => false
+      };
+    if (!Ascriptions.is_finished(value) || !List.for_all(patterns, ~f=misses)) {
+      m;
+    } else {
+      let missed = marks => [Mark.InexhaustiveMatch(marks, Exp(value))];
+      switch (Statics.Map.lookup(id, m)) {
+      | Some(
+          InfoExp({ marks: [InexhaustiveMatch(_), ..._], _ }) |
+          InfoMod({ marks: [InexhaustiveMatch(_), ..._], _ }),
+        ) => m
+      /* A call can still take a step that supplies a required label. */
+      | Some(InfoExp({ user_term, marks, _ })) =>
+        Option.is_some(Ascriptions.cast_to_labels(~fn=user_term, value))
+          ? m : Statics.set_marks_exp(m, user_term, missed(marks))
+      | Some(InfoMod(item)) =>
+        Statics.Map.add_info(
+          IdTagged.ids(item.user_term),
+          InfoMod({
+            ...item,
+            marks: missed(item.marks),
+          }),
+          m,
+        )
+      /* Only an expression or a module binding can match a value. */
+      | _ => m
+      };
+    };
+  };
+  /* A displayed term can still have written annotations, for instance
+     while editing a pattern. The matcher and the cast rules read
+     signatures by their closed member references. Keep the displayed
+     value exactly as it is, including its labels, and supply just the
+     checked annotations to those rules. */
+  let written =
+    Id.Map.exists(info_map, ~f=info =>
+      switch (info) {
+      | Info.InfoTyp({ user_term: { term: Sig(Open(_)), _ }, _ }) => true
+      | _ => false
+      }
+    );
+  let term =
+    if (written) {
+      let f_typ = (_, t) =>
+        if (!Typ.has_open_sig(t)) {
+          t;
+        } else {
+          switch (Statics.Map.lookup_typ(Typ.rep_id(t), info_map)) {
+          | Some({ ctx, ty, _ }) => StaticsBase.embedded_typ(ctx, ty)
+          | None => TypeDecl.close(Ctx.empty, t)
+          };
+        };
+      Exp.map_term(~f_typ, term);
+    } else {
+      term;
+    };
+  visit(info_map, term);
+};
 
 let init_from_term =
     (
@@ -154,6 +358,9 @@ let init_from_term =
     );
   let (info_map, elaborated) =
     Statics.mk(~ana?, ~probe_ids, settings, ctx_init, term);
+  let info_map =
+    is_dynamic_term && settings.statics
+      ? mark_dynamic_errors(term, info_map) : info_map;
   let error_ids = Statics.Map.error_ids(info_map);
   let warning_ids = Statics.Map.warning_ids(info_map);
   let elaborated =

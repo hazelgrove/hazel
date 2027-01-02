@@ -83,6 +83,7 @@ type family =
   | TypeAsc
   | TupleLabeled
   | Dot
+  | DoubleDot
   | TupleExtension
   | Not
   | SumSingle
@@ -95,8 +96,6 @@ type family =
   | ApExpTyp
   | Case
   | Test
-  | ProofOf
-  | ProofObject
   | HintedTest
   | Fun
   | Fix
@@ -139,6 +138,9 @@ type family =
   | TypeAlias
   | ModBody
   | ModLet
+  /* Form.Expansion takes the first family that matches. A signature's
+     `type` starts bare and Segment.reopen_forms reads a following `=`. */
+  | SigTypeAbstract
   | ModType
   | ModuleExp
   | ModuleMod
@@ -202,6 +204,7 @@ let label_of_family: family => FormLabel.t =
   | TypeAsc => [":"]
   | TupleLabeled => ["="]
   | Dot => ["."]
+  | DoubleDot => [".."]
   | TupleExtension => ["..."]
   | Not => ["!"]
   | SumSingle => ["+"]
@@ -214,8 +217,6 @@ let label_of_family: family => FormLabel.t =
   | ApExpTyp => ["@<", ">"]
   | Case => ["case", "end"]
   | Test => ["test", "end"]
-  | ProofOf => ["proof_of", "end"]
-  | ProofObject => ["proof_object", "end"]
   | HintedTest => ["hint", "test", "end"]
   | Fun => ["fun", "->"]
   | Fix => ["fix", "->"]
@@ -258,22 +259,12 @@ let label_of_family: family => FormLabel.t =
   | TypeAlias => ["type", "=", "in"]
   | ModBody => Token.mod_lbl
   | ModLet => ["let", "="]
+  | SigTypeAbstract => ["type"]
   | ModType => ["type", "="]
   | ModuleExp => ["module", "=", "in"]
   | ModuleMod => ["module", "="]
   | SigLet => ["let"]
   | SigModule => ["module"];
-
-/* The words in compound forms, plus the word literals. After a type
-   even a prefix of one can continue an unfinished form. */
-let begins_word = {
-  let words =
-    List.concat_map(all_of_family, ~f=label_of_family)
-    |> List.filter(~f=Token.is_wordish)
-    |> List.append([Token.true_, Token.false_, Token.undefined])
-    |> List.dedup_and_sort(~compare=String.compare);
-  name => List.exists(words, ~f=String.is_prefix(~prefix=name));
-};
 
 let label_of: t => FormLabel.t =
   fun

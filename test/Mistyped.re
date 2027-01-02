@@ -10,8 +10,9 @@ let stray_tokens =
       "( ) () [ ] [] { } {} , ; : :: -> . ... + - * / ** ! = | => @ @< > |>",
       "< == +. -. && ++ ? ? ¿ ¿ ⧖ ⧖ ⧖ _ ^o^ $_$ ?_? x a' x1 A Ab1 Int Void",
       "Unknown Internal 1 007 1_0 1. 1.5 1e3 true \"s\" \"a\nb\" \"a\\\" `l` `a-b` ^x ^^fold(",
+      "é Ćtr ^é ^Ć x\xc2\xa0y",
       "let in type module theorem use fun fix forall poly abs rec typfun if then",
-      "else case end test hint eval proof_of proof_object undefined",
+      "else case end test hint eval undefined",
     ],
   );
 
@@ -27,7 +28,8 @@ let delimiters = [
   "=>",
   "end",
 ];
-let strays = ["zz", "7", {|"s"|}, "true"];
+let quoted = [{|"s"|}, "`l`", "#c#"];
+let strays = ["zz", "7", "true"] @ quoted;
 
 let change = (~loose=false, seed, render): list(FastParse.tok) => {
   let st = Stdlib.Random.State.make([|seed|]);
@@ -74,16 +76,19 @@ let change = (~loose=false, seed, render): list(FastParse.tok) => {
         };
       | 1 =>
         let stray = List.nth_exn(strays, int(List.length(strays)));
-        let is_string = String.is_prefix(~prefix="\"");
-        let after_strings =
-          List.filter_mapi(tokens, ~f=(i, t) =>
-            is_string(t.text) ? Some(i + 1) : None
+        let is_quoted = text =>
+          List.exists(["\"", "`", "#"], ~f=prefix =>
+            String.is_prefix(text, ~prefix)
           );
-        /* A string often comes right after another, `"a""s"`: seldom so by
-           chance, and a quote there has to open it. */
-        is_string(stray) && !List.is_empty(after_strings) && int(2) == 0
+        let after_quoted =
+          List.filter_mapi(tokens, ~f=(i, t) =>
+            is_quoted(t.text) ? Some(i + 1) : None
+          );
+        /* A string, label or comment often comes right after another,
+           `"a""s"`: seldom so by chance, and a quote there has to open it. */
+        is_quoted(stray) && !List.is_empty(after_quoted) && int(2) == 0
           ? insert_at(
-              List.nth_exn(after_strings, int(List.length(after_strings))),
+              List.nth_exn(after_quoted, int(List.length(after_quoted))),
               {
                 gap: "",
                 text: stray,
@@ -91,7 +96,7 @@ let change = (~loose=false, seed, render): list(FastParse.tok) => {
               tokens,
             )
           : insert_at(int(n + 1), token(stray), tokens);
-      | 2 => insert_at(int(n + 1), token("!!!"), tokens)
+      | 2 => insert_at(int(n + 1), token("==="), tokens)
       | 3 =>
         /* A second rule started in a pattern, or a stray item before
            the end of a module. Neither needs a valid program of its own. */
@@ -159,3 +164,29 @@ let text = (seed, exp) =>
       : ReadBack.defensive_print(exp)
   )
   |> text_of;
+
+/* Start another definition before the generated item. A stray word before
+   its keyword can make it an expression among signature items. */
+let interrupt_item = (seed, exp) => {
+  let printed = ReadBack.defensive_print(exp);
+  let keyword = List.nth_exn(["let", "module", "type"], seed mod 3);
+  String.substr_replace_first(
+    printed,
+    ~pattern="{ ",
+    ~with_="{ w " ++ keyword ++ "\n",
+  );
+};
+
+let programs = (~size, ~fuel=?, ()) => {
+  let changed = (~items, edit) =>
+    QCheck.pair(
+      QCheck_Util.arb_exp_full(~size, ~fuel?, ~items, ()),
+      QCheck.nat_small,
+    )
+    |> QCheck.map(((exp, seed)) => edit(seed, exp));
+  QCheck.oneof([
+    changed(~items=false, text),
+    changed(~items=true, interrupt_item),
+  ])
+  |> QCheck.set_print(Fn.id);
+};

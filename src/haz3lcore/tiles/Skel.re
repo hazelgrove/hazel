@@ -96,6 +96,7 @@ module Stacks = {
         | TPat
         | Rul
         | Exp
+        | Hyp
         | MPat
         | Label => Precedence.concave_grout
         };
@@ -186,19 +187,14 @@ module Stacks = {
   let finish = (~sort: Sort.t, stacks) => push_output(~sort, stacks);
 };
 
-let shunt = (~sort, seg: list(ip)) =>
-  List.fold_left(
-    seg,
-    ~f=Fun.flip(Stacks.push_shunted(~sort)),
-    ~init=Stacks.empty,
-  );
-
-/* Stop before the final flush. Only the operators still on this
-   stack can take operands from a continuation of the prefix. */
-let pending = (~sort, seg) => shunt(~sort, seg).shunted |> List.map(~f=snd);
-
 let mk = (~sort=Sort.Exp, seg: list(ip)): t => {
-  let stacks = Stacks.finish(~sort, shunt(~sort, seg));
+  let stacks =
+    seg
+    |> List.fold_left(
+         ~f=Fun.flip(Stacks.push_shunted(~sort)),
+         ~init=Stacks.empty,
+       )
+    |> Stacks.finish(~sort);
   List.hd(stacks.output) |> OptUtil.get_or_raise(Nonconvex_segment);
 };
 

@@ -33,7 +33,7 @@ let arrows = (args: list(t), result: t): t =>
 
 /* The kind of one application of a callee of kind [fn_kind] to argument
    slots [slots], consuming the entire argument list of a tuple-arrow kind
-   in one step. A slot is the kind of a supplied argument, or None for a
+   in one step. A slot is Some for a supplied argument, or None for a
    deferred one (`_` in `T(String, _)`): the application then has the
    arrow kind of its deferred slots, `Type -> r` for one and
    `(Type, Type) -> r` for two, taking them in order. The callee and the
@@ -45,7 +45,7 @@ let arrows = (args: list(t), result: t): t =>
    kind is unknown, so that nothing it is part of (`Int(_)(Bool)`, an
    alias of it) is marked again for it. `Unknown` callee absorbs any
    number of arguments. */
-let apply_slots_kind = (fn_kind: t, slots: list(option(t))): t =>
+let apply_slots_kind = (fn_kind: t, slots: list(option('a))): t =>
   switch (fn_kind) {
   | Unknown
   | Type => Unknown

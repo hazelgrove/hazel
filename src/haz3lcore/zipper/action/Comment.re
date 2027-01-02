@@ -100,8 +100,7 @@ let uncomment = (z: t, ~root): option(t) =>
 let select_blank_comment_row = (z: t): t =>
   switch (z.selection.content, z.caret, Zipper.caret_token(z)) {
   | ([], Inner(_), Some(token)) when Token.is_comment(token) =>
-    Zipper.select(Right, Zipper.Caret.set(Outer, z))
-    |> Option.value(~default=z)
+    Select.whole_piece(z) |> Option.value(~default=z)
   | _ => z
   };
 
@@ -114,15 +113,7 @@ let toggle_single = (z: t, ~root): option(t) => {
     switch (classify(z.selection.content)) {
     | Code =>
       Insert.try_wrap_selection("#", z, ~root)
-      |> Option.map(
-           ~f=
-             Settle.go(
-               ~was=z,
-               ~d=Left,
-               ~reassociate=Reassociate.go(~root),
-               ~root,
-             ),
-         )
+      |> Option.map(~f=Settle.go(~was=z, ~d=Left, ~root))
     | Comment => uncomment(z, ~root)
     | Empty
     | Mixed => Some(Move.unselect_at_focus(z))
@@ -203,7 +194,7 @@ let toggle_multi = (z: t, ~root): option(t) => {
   /* Extend selection to cover full lines.
    * Must set focus to match the extension direction,
    * since to_linebreak moves the focus end. */
-  let z = z.selection.focus == Left ? z : Zipper.toggle_focus(z);
+  let z = Zipper.set_focus(z, Left);
   let z = OptUtil.replace(Select.to_linebreak(Left), z);
   let z = Zipper.toggle_focus(z);
   let z = OptUtil.replace(Select.to_linebreak(Right), z);

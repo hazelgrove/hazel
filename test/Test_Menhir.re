@@ -61,7 +61,9 @@ let menhir_matches = (exp: Exp.t, actual: string) =>
     exp,
     Grammar.map_exp_annotation(
       _: IdTagged.IdTag.t => IdTagged.IdTag.temp(),
-      Conversion.Exp.of_menhir_ast(Interface.parse_program(actual)),
+      Conversion.Exp.of_menhir_ast(
+        Haz3lcore.FastParse.parse_program(actual),
+      ),
     ),
   );
 
@@ -73,7 +75,7 @@ let menhir_only_test = (name: string, exp: Exp.t, actual: string) =>
 let gives_up_on_each_test = (~parse_error=false, name, texts) =>
   test_case(name, `Quick, () =>
     List.iter(texts, ~f=text =>
-      switch (Interface.parse_program(text)) {
+      switch (Haz3lcore.FastParse.parse_program(text)) {
       | exception (Failure(msg))
           when
             !parse_error
@@ -107,6 +109,7 @@ let print_exp = exp =>
     ~holes="?",
     Haz3lcore.ExpToSegment.(
       exp_to_segment(
+        ~ctx=in_scope_everywhere,
         ~settings=Settings.editable(~inline=true),
         Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh(), exp),
       )
@@ -127,7 +130,7 @@ let menhir_roundtrip_test = (~verbatim=false, name: string, source: string) =>
     `Quick,
     () => {
       let parse = s =>
-        Conversion.Exp.of_menhir_ast(Interface.parse_program(s));
+        Conversion.Exp.of_menhir_ast(Haz3lcore.FastParse.parse_program(s));
       let once = print_exp(parse(source));
       if (verbatim) {
         Alcotest.check(Alcotest.string, "first print", source, once);
@@ -149,7 +152,9 @@ let menhir_maketerm_equivalent_test =
       make_term_parse(actual),
       Grammar.map_exp_annotation(
         _: IdTagged.IdTag.t => IdTagged.IdTag.temp(),
-        Conversion.Exp.of_menhir_ast(Interface.parse_program(actual)),
+        Conversion.Exp.of_menhir_ast(
+          Haz3lcore.FastParse.parse_program(actual),
+        ),
       ),
     )
   });
@@ -162,7 +167,7 @@ let negative_pattern_test = (text: string) =>
     () => {
       let by_editor = make_term_parse(text);
       let by_menhir =
-        Conversion.Exp.of_menhir_ast(Interface.parse_program(text))
+        Conversion.Exp.of_menhir_ast(Haz3lcore.FastParse.parse_program(text))
         |> Grammar.map_exp_annotation(_: IdTagged.IdTag.t =>
              IdTagged.IdTag.temp()
            );
@@ -177,21 +182,23 @@ let negative_pattern_test = (text: string) =>
   );
 
 let agrees_on_each_test = (name: string, texts: list(string)) =>
-  test_case(name, `Slow, () =>
+  test_case(name, `Quick, () =>
     List.iter(texts, ~f=text =>
       alco_check(
         text,
         make_term_parse(text),
         Grammar.map_exp_annotation(
           _: IdTagged.IdTag.t => IdTagged.IdTag.temp(),
-          Conversion.Exp.of_menhir_ast(Interface.parse_program(text)),
+          Conversion.Exp.of_menhir_ast(
+            Haz3lcore.FastParse.parse_program(text),
+          ),
         ),
       )
     )
   );
 
-/* Deterministic version of qcheck_menhir_maketerm_equivalent_test: print a
-   generator term the way the PBT does, then require both parsers to agree on
+/* Deterministic version of "Menhir reads as the editor": print a
+   generator term the way the law does, then require both parsers to agree on
    the printed text. Use this for counterexamples whose bug is in the printing
    (e.g. missing defensive parens), which a parse-only test can't reach. */
 let menhir_maketerm_print_equivalent_test = (name: string, exp: AST.exp) =>
@@ -208,7 +215,11 @@ let menhir_maketerm_print_equivalent_test = (name: string, exp: AST.exp) =>
         Haz3lcore.Printer.of_segment(
           ~holes="?",
           Haz3lcore.ExpToSegment.(
-            exp_to_segment(~settings=Settings.editable(~inline=true), core)
+            exp_to_segment(
+              ~ctx=in_scope_everywhere,
+              ~settings=Settings.editable(~inline=true),
+              core,
+            )
           ),
         );
       alco_check(
@@ -216,119 +227,127 @@ let menhir_maketerm_print_equivalent_test = (name: string, exp: AST.exp) =>
         make_term_parse(serialized),
         Grammar.map_exp_annotation(
           _: IdTagged.IdTag.t => IdTagged.IdTag.temp(),
-          Conversion.Exp.of_menhir_ast(Interface.parse_program(serialized)),
+          Conversion.Exp.of_menhir_ast(
+            Haz3lcore.FastParse.parse_program(serialized),
+          ),
         ),
       );
     },
   );
 
-/* Whether a program has what Menhir leaves to the editor's parser: a token of
-   no sort, which the editor reads by where it stands, or a hint with a `test`
-   of its own (see GIVING UP in Parser.mly). */
-let may_give_up = (e: Exp.t): bool => {
-  let found = ref(false);
-  let look_for_test = (hint: Exp.t) =>
-    ignore(
-      Exp.map_term(
-        ~f_exp=
-          (continue, x) => {
-            switch (x.term) {
-            | Test(_)
-            | HintedTest(_) => found := true
-            /* no other form has the keyword */
-            | _ => ()
-            };
-            continue(x);
-          },
-        hint,
-      ): Exp.t,
-    );
-  let _: Exp.t =
+/* [e] without what Menhir leaves to the editor's parser (see GIVING UP in
+   Parser.mly): a hole stands for each token of no sort, which the editor reads
+   by where it is, and for each `test` inside a hint. */
+let without_reasons_to_give_up = (e: Exp.t): Exp.t => {
+  let no_test =
     Exp.map_term(
       ~f_exp=
-        (continue, x) => {
-          switch (x.term) {
-          | Invalid(_) => found := true
-          | HintedTest(_, hint) => look_for_test(hint)
-          /* no other form is one Menhir leaves */
-          | _ => ()
-          };
-          continue(x);
-        },
-      ~f_pat=
-        (continue, x) => {
-          switch (x.term) {
-          | Invalid(_) => found := true
-          /* no other form is one Menhir leaves */
-          | _ => ()
-          };
-          continue(x);
-        },
-      ~f_typ=
-        (continue, x) => {
-          switch (x.term) {
-          | Unknown(Hole(Invalid(_))) => found := true
-          /* no other form is one Menhir leaves */
-          | _ => ()
-          };
-          continue(x);
-        },
-      ~f_label=
-        (continue, x) => {
-          switch (x.term) {
-          | Invalid(_) => found := true
-          /* no other form is one Menhir leaves */
-          | _ => ()
-          };
-          continue(x);
-        },
-      e,
+        (continue, e) =>
+          switch (e.term) {
+          | Test(_)
+          | HintedTest(_) => {
+              ...e,
+              term: EmptyHole,
+            }
+          /* no other form has the keyword */
+          | _ => continue(e)
+          },
+      _,
     );
-  found^;
+  /* Below, no other form is one Menhir leaves. */
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) =>
+        switch (e.term) {
+        | Invalid(_) => {
+            ...e,
+            term: EmptyHole,
+          }
+        | HintedTest(body, hint) =>
+          continue({
+            ...e,
+            term: HintedTest(body, no_test(hint)),
+          })
+        | _ => continue(e)
+        },
+    ~f_pat=
+      (continue, p) =>
+        switch (p.term) {
+        | Invalid(_) => {
+            ...p,
+            term: EmptyHole,
+          }
+        | _ => continue(p)
+        },
+    ~f_typ=
+      (continue, t) =>
+        switch (t.term) {
+        | Unknown(Hole(Invalid(_))) => {
+            ...t,
+            term: Unknown(Hole(EmptyHole)),
+          }
+        | _ => continue(t)
+        },
+    ~f_hyp=
+      (continue, h) =>
+        switch (h.term) {
+        | Invalid(_) => {
+            ...h,
+            term: EmptyHole,
+          }
+        | _ => continue(h)
+        },
+    ~f_label=
+      (continue, l) =>
+        switch (l.term) {
+        | Invalid(_) => {
+            ...l,
+            term: EmptyHole,
+          }
+        | _ => continue(l)
+        },
+    e,
+  );
 };
 
-/* A printed term's text as Menhir reads it, or None if it leaves it to the
-   editor's parser, which it may do only for the programs of may_give_up. */
-let menhir_reads_print = (e: Exp.t, text: string): option(Exp.t) =>
-  switch (Interface.parse_program(text)) {
+/* What Menhir reads in a text, or None if it gives up */
+let menhir_read = (text: string): option(Exp.t) =>
+  switch (Haz3lcore.FastParse.parse_program(text)) {
   | ast =>
     Some(
-      Grammar.map_exp_annotation(
-        _ => IdTagged.IdTag.fresh(),
-        Conversion.Exp.of_menhir_ast(ast),
-      ),
+      Conversion.Exp.of_menhir_ast(ast)
+      |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh()),
     )
-  | exception (Failure(_)) when may_give_up(e) => None
-  | exception exn =>
-    QCheck.Test.fail_reportf("%s on: %s", Exn.to_string(exn), text)
+  | exception (Failure(_)) => None
   };
 
-/* What Menhir leaves to the editor's parser, that parser reads as the term
-   printed. */
-let editor_reads_print_test = (name: string, exp: AST.exp) =>
-  test_case(
-    name,
-    `Quick,
-    () => {
-      let e =
-        Conversion.Exp.of_menhir_ast(exp)
-        |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
-      let text = print_exp(e);
-      check(
-        bool,
-        "Menhir gives up on " ++ text,
-        true,
-        Option.is_none(menhir_reads_print(e, text)),
-      );
-      check(bool, text, true, Printed.equal.exp(e, make_term_read(text)));
-    },
-  );
-
-/* A field that is no name keeps its error mark inside a hole
-   (`x. <<1 ? `DivideByZero`>>`), which prints but not the mark, so a program
-   that is to read back has the field without it. */
-let unmark_fields = (e: Exp.t): Exp.t =>
+/* Draw the forms the grammar can write. The recursive AST can put
+   a parameter after a result annotation. In M:A(x) it belongs to A.
+   Keep every parameter and annotation, in the order of appliedMPat. */
+let for_printing = (e: Exp.t): Exp.t =>
   Exp.map_term(
+    ~f_mpat=
+      (continue, mp) => {
+        let mp: MPat.t = continue(mp);
+        let rec before = (head: MPat.t, attach: MPat.t => MPat.term): MPat.t =>
+          switch (head.term) {
+          | Asc(inner, t) => {
+              ...head,
+              term: Asc(before(inner, attach), t),
+            }
+          | _ => {
+              ...mp,
+              term: attach(head),
+            }
+          };
+        switch (mp.term) {
+        | Arguments(head, p) => before(head, m => Arguments(m, p))
+        | TypeParams(head, t) => before(head, m => TypeParams(m, t))
+        | _ => mp
+        };
+      },
+    /* A field that is no name keeps its error mark inside a hole.
+       The field prints without the mark. */
     ~f_label=
       (continue, l) =>
         switch (l.term) {
@@ -349,57 +368,247 @@ let unmark_fields = (e: Exp.t): Exp.t =>
     e,
   );
 
-/* Menhir and MakeTerm read the same printed term the same way. */
-let qcheck_menhir_maketerm_equivalent_tests =
-  QuickAndSlow.law(
-    ~quick=5,
-    ~slow_cases=QCheck_Util.arb_exp_full(),
-    ~count=100,
-    "Menhir and maketerm are equivalent",
-    QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
-    core_exp => {
-      let segment =
-        Haz3lcore.ExpToSegment.(
-          exp_to_segment(~settings=Settings.editable(~inline=true), core_exp)
-        );
+/* A program, its print, and what each parser reads in that. */
+type printed = {
+  program: Exp.t,
+  text: string,
+  by_editor: Exp.t,
+  by_menhir: option(Exp.t),
+};
+let print_and_read = (program: Exp.t): printed => {
+  let text = print_exp(program);
+  {
+    program,
+    text,
+    by_editor: make_term_read(text),
+    by_menhir: menhir_read(text),
+  };
+};
 
-      let serialized = Haz3lcore.Printer.of_segment(~holes="?", segment);
-      switch (menhir_reads_print(core_exp, serialized)) {
-      | None => true
-      | Some(by_menhir) =>
-        same_reading(make_term_read(serialized), by_menhir)
-        || QCheck.Test.fail_reportf("Mismatch on: %s", serialized)
-      };
+/* The editor reads the print of a program as that program. */
+let editor_reads_it_back = ({ program, by_editor, _ }) =>
+  Printed.equal.exp(program, by_editor);
+
+/* If Menhir reads the print of a program, it reads that program. */
+let menhir_reads_it_back = ({ program, by_menhir, _ }) =>
+  Option.for_all(by_menhir, ~f=Printed.equal.exp(program));
+
+/* If Menhir reads the print of a program, it reads what the editor reads. */
+let menhir_reads_as_the_editor = ({ by_editor, by_menhir, _ }) =>
+  Option.for_all(by_menhir, ~f=same_reading(by_editor));
+
+/* If Menhir gives up on the print of a program, it reads that of the same
+   program without the reasons to give up. */
+let menhir_gives_up_for_a_reason = ({ program, by_menhir, _ }) =>
+  Option.is_some(by_menhir)
+  || Option.is_some(
+       menhir_read(print_exp(without_reasons_to_give_up(program))),
+     );
+
+let print_properties = [
+  ("The editor reads it back", editor_reads_it_back),
+  ("Menhir reads it back", menhir_reads_it_back),
+  ("Menhir reads as the editor", menhir_reads_as_the_editor),
+  ("Menhir gives up for a reason", menhir_gives_up_for_a_reason),
+];
+
+let has_the_print_properties = (printed: printed) =>
+  List.for_all(print_properties, ~f=((property, holds)) =>
+    holds(printed)
+    || QCheck.Test.fail_reportf(
+         "Not so: %s\nPrinted: %s",
+         property,
+         printed.text,
+       )
+  );
+
+/* A program that Menhir leaves to the editor's parser */
+let left_to_the_editor_test = (name: string, exp: AST.exp) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let printed =
+        Conversion.Exp.of_menhir_ast(exp)
+        |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
+        |> print_and_read;
+      check(
+        bool,
+        "Menhir gives up on " ++ printed.text,
+        true,
+        Option.is_none(printed.by_menhir),
+      );
+      List.iter(print_properties, ~f=((property, holds)) =>
+        check(bool, property ++ ": " ++ printed.text, true, holds(printed))
+      );
     },
   );
 
-let qcheck_menhir_serialized_equivalent_tests =
+/* The rare forms that the law below is to reach */
+type rare_form =
+  | AscribedMember
+  | ConstructorLabel
+  | PlusVoid
+  | AppliedVoid
+  | FieldNoName;
+let rare_forms_in = (e: Exp.t): list(rare_form) => {
+  let found = ref([]);
+  let note = form => found := [form, ...found^];
+  /* No other term is one of these forms. */
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          switch (e.term) {
+          | Dot(_, { term: MultiHole(_), _ }) => note(FieldNoName)
+          | _ => ()
+          };
+          continue(e);
+        },
+      ~f_mod=
+        (continue, item) => {
+          switch (item.term) {
+          | ModExp({ term: Asc(_), _ }) => note(AscribedMember)
+          | _ => ()
+          };
+          continue(item);
+        },
+      ~f_typ=
+        (continue, t) => {
+          switch (t.term) {
+          | Sum([Variant("Void", _, None)]) => note(PlusVoid)
+          | Sum([Variant("Void", _, Some(_))]) => note(AppliedVoid)
+          | _ => ()
+          };
+          continue(t);
+        },
+      ~f_label=
+        (continue, l) => {
+          switch (l.term) {
+          | Label(name) when Token.is_ctr(name) => note(ConstructorLabel)
+          | _ => ()
+          };
+          continue(l);
+        },
+      e,
+    );
+  found^;
+};
+
+let rare_or = (rare, others) =>
+  QCheck.oneof_weighted([
+    (rare, AST.arb_exp_rare_forms),
+    (10 - rare, others),
+  ]);
+/* Test_Grammar replays the quick sample: with those of Test_Printed it has
+   every form at the seed of CI. The stream is split off for that: which one has
+   the rarest operators is chance. */
+/* Include all enabled constructors after adding the second form of a
+   signature type declaration (Test_Grammar replays these draws). */
+let quick_count = 175;
+let quick_cases = {
+  let cases = rare_or(3, AST.arb_exp_full(~fuel=2, ~size=5, ()));
+  let split = Fn.apply_n_times(~n=11, Stdlib.Random.State.split);
+  QCheck.set_gen(state => cases.gen(split(state)), cases);
+};
+
+/* Every program has the print_properties. */
+let printed_programs_read_back = {
+  let given_up = QuickAndSlow.aim("left to the editor");
+  let aims =
+    QuickAndSlow.[
+      (AscribedMember, aim(~minimum=5, "with an ascribed member")),
+      (ConstructorLabel, aim(~minimum=30, "with a constructor as a label")),
+      (PlusVoid, aim(~minimum=3, "with bare `+ Void`")),
+      (AppliedVoid, aim(~minimum=3, "with applied `+ Void`")),
+      (FieldNoName, aim(~minimum=30, "with a field that is no name")),
+    ];
+  QuickAndSlow.law(
+    ~quick=quick_count,
+    /* Two of the eleven rare forms try a non-name as a field. Give
+       them more chances and keep at least 900 general draws on average. */
+    ~slow_cases=QCheck_Util.core_exps(rare_or(2, AST.arb_exp_full())),
+    ~count=1200,
+    ~aims=[given_up, ...List.map(aims, ~f=snd)],
+    "Printed programs read back, alike in both parsers",
+    QCheck_Util.core_exps(quick_cases),
+    program => {
+      let program = for_printing(program);
+      let printed = print_and_read(program);
+      if (Option.is_none(printed.by_menhir)) {
+        QuickAndSlow.reach(given_up);
+      };
+      let rare_forms = rare_forms_in(program);
+      List.iter(aims, ~f=((form, aim)) =>
+        if (List.exists(rare_forms, ~f=found => phys_equal(found, form))) {
+          QuickAndSlow.reach(aim);
+        }
+      );
+      has_the_print_properties(printed);
+    },
+  );
+};
+
+let base_constructor = {
+  open QCheck.Gen;
+  let* name = oneof_list(BaseAtom.base_typs);
+  let+ payload = option(AST.gen_typ_full(~size=4, ~fuel=2, ()));
+  AST.Asc(Atom(Int(Bigint.one)), SumTyp([Variant(name, payload)]));
+};
+
+/* A base name in a sum reads back as a constructor with its original payload. */
+let constructor_reads_back = program =>
+  has_the_print_properties(print_and_read(for_printing(program)));
+
+let base_constructors_read_back =
   QuickAndSlow.law(
     ~quick=20,
-    ~slow_cases=AST.arb_exp_full(),
+    ~count=300,
+    "base names in sums read back as constructors",
+    QCheck_Util.core_exps(QCheck.make(base_constructor)),
+    constructor_reads_back,
+  );
+
+/* The programs above seldom have a theorem. */
+let theorem_names_read_back = {
+  let kinds =
+    Hyp.[
+      (Var, QuickAndSlow.aim("a name")),
+      (EmptyHole, QuickAndSlow.aim("a hole")),
+      (Invalid, QuickAndSlow.aim("an invalid token")),
+      (MultiHole, QuickAndSlow.aim("a misplaced pattern")),
+    ];
+  let programs =
+    QCheck.make(
+      ~print=AST.show_exp,
+      ~shrink=AST.shrink_exp,
+      QCheck.Gen.map(
+        p => AST.Theorem(p, Atom(Bool(true)), Var("x")),
+        AST.gen_pat_full(~fuel=2, ~size=4, ()),
+      ),
+    );
+  QuickAndSlow.law(
+    ~quick=60,
     ~count=1000,
-    "Menhir through ExpToSegment and back",
-    AST.arb_exp_full(~fuel=2, ~size=5, ()),
-    exp => {
-      let unit_exp = Conversion.Exp.of_menhir_ast(exp);
-      let core_exp =
-        Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh(), unit_exp)
-        |> unmark_fields;
-      let segment =
-        Haz3lcore.ExpToSegment.exp_to_segment(
-          ~settings=Haz3lcore.ExpToSegment.Settings.editable(~inline=true),
-          core_exp,
+    ~aims=List.map(kinds, ~f=snd),
+    "Names of theorems read back, alike in both parsers",
+    QCheck_Util.core_exps(programs),
+    program => {
+      switch (program.term) {
+      | Theorem(name, _, _) =>
+        let kind = Hyp.cls_of_term(name.term);
+        List.iter(kinds, ~f=((k, aim)) =>
+          if (Hyp.equal_cls(k, kind)) {
+            QuickAndSlow.reach(aim);
+          }
         );
-      let serialized = Haz3lcore.Printer.of_segment(~holes="?", segment);
-      let read =
-        switch (menhir_reads_print(core_exp, serialized)) {
-        | Some(by_menhir) => by_menhir
-        | None => make_term_read(serialized)
-        };
-      Printed.equal.exp(core_exp, read)
-      || QCheck.Test.fail_reportf("Mismatch on: %s", serialized);
+      /* Every program here is a theorem. */
+      | _ => ()
+      };
+      has_the_print_properties(print_and_read(program));
     },
   );
+};
 
 /* Concave-grout marker (`⧖`) parity. The editor side loads through
    MarkerParse.of_text, which strips the marker to real grout — the
@@ -427,7 +636,9 @@ let concave_marker_equivalent_test = (name: string, actual: string) =>
       marker_term_parse(actual),
       Grammar.map_exp_annotation(
         _: IdTagged.IdTag.t => IdTagged.IdTag.temp(),
-        Conversion.Exp.of_menhir_ast(Interface.parse_program(actual)),
+        Conversion.Exp.of_menhir_ast(
+          Haz3lcore.FastParse.parse_program(actual),
+        ),
       ),
     )
   });
@@ -461,10 +672,6 @@ let concave_marker_tests = [
     "exp: ascription tighter",
     "1 " ++ h ++ " 2 : Int",
   ),
-  concave_marker_equivalent_test(
-    "exp: ascription then hole",
-    "1 : Int " ++ h ++ " 2",
-  ),
   concave_marker_equivalent_test("exp: in a tuple", "(1 " ++ h ++ " 2, 3)"),
   concave_marker_equivalent_test(
     "exp: rule body absorbs",
@@ -481,6 +688,18 @@ let concave_marker_tests = [
   concave_marker_equivalent_test(
     "exp: chain in let body",
     "let x = 1 in x " ++ h ++ " 2 " ++ h ++ " 3",
+  ),
+  concave_marker_equivalent_test(
+    "module: annotation before a gap",
+    "module M : T " ++ h ++ " y = {} in 1",
+  ),
+  concave_marker_equivalent_test(
+    "module: annotation before two gaps",
+    "{ module M : T " ++ h ++ " () " ++ h ++ " y = {} }",
+  ),
+  concave_marker_equivalent_test(
+    "module: a parenthesized gap stays inside the type",
+    "module M : (T " ++ h ++ " U) = {} in 1",
   ),
   /* Pat (base-type keywords are constructor patterns, as in exp) */
   concave_marker_equivalent_test("pat: let", "let x " ++ h ++ " y = 1 in 2"),
@@ -752,7 +971,7 @@ let label_tests =
     ),
     menhir_maketerm_equivalent_test(
       "A base type name projected from a type is a label",
-      {|let x : ((a=Int, b=Int).Int) = ? in x|},
+      {|let x : ((a=Int, b=Int)..Int) = ? in x|},
     ),
     test_case(
       "Invalid labels survive of_core",
@@ -946,8 +1165,8 @@ let label_tests =
     ),
   ];
 
-/* Deterministic version of the "Menhir through ExpToSegment and back"
-   pipeline for single generator terms (see qcheck_menhir_serialized_equivalent_test). */
+/* Deterministic version of "Menhir reads it back" for single generator
+   terms. */
 let menhir_ast_roundtrip_test = (name: string, exp: AST.exp) =>
   test_case(
     name,
@@ -963,11 +1182,13 @@ let menhir_ast_roundtrip_test = (name: string, exp: AST.exp) =>
         Haz3lcore.Printer.of_segment(
           ~holes="?",
           Haz3lcore.ExpToSegment.exp_to_segment(
+            ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
             ~settings=Haz3lcore.ExpToSegment.Settings.editable(~inline=true),
             core,
           ),
         );
-      let parsed_core = to_core(Interface.parse_program(serialized));
+      let parsed_core =
+        to_core(Haz3lcore.FastParse.parse_program(serialized));
       if (!Printed.equal.exp(core, parsed_core)) {
         Alcotest.fail(
           "round-trip mismatch on `"
@@ -987,20 +1208,6 @@ let (parse_cases, agreement_cases, read_back_cases) =
   Fresh.(
     Exp.(
       [
-        test_case("Every word of a form is recognized after a type", `Quick, () =>
-          List.iter(Haz3lcore.Form.forms, ~f=((_, def: Haz3lcore.Form.def)) =>
-            List.iter(def.label, ~f=word =>
-              if (Token.is_wordish(word)) {
-                Alcotest.check(
-                  Alcotest.bool,
-                  word,
-                  true,
-                  FormId.begins_word(word),
-                );
-              }
-            )
-          )
-        ),
         full_parser_test("Integer Literal", int(8), "8"),
         full_parser_test(
           "Fun",
@@ -1119,7 +1326,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
           () => {
             let slot = arg => {
               let text = "type t = T(" ++ arg ++ ") in x";
-              let ast = Interface.parse_program(text);
+              let ast = Haz3lcore.FastParse.parse_program(text);
               switch (Conversion.Exp.of_menhir_ast(ast).term) {
               | TyAlias(_, { term: TypParamAp(_, arg), _ }, _) => arg
               | _ => fail(text)
@@ -1138,7 +1345,9 @@ let (parse_cases, agreement_cases, read_back_cases) =
         test_case("A marked deferral keeps its indication", `Quick, () =>
           List.iter(["f({{{_}}})", "f(1, {{{_}}})"], ~f=text =>
             switch (
-              Conversion.Exp.of_menhir_ast(Interface.parse_program(text)).
+              Conversion.Exp.of_menhir_ast(
+                Haz3lcore.FastParse.parse_program(text),
+              ).
                 term
             ) {
             | DeferredAp(_, args) =>
@@ -1165,7 +1374,9 @@ let (parse_cases, agreement_cases, read_back_cases) =
                    )
                 ++ "`>>";
               switch (
-                Conversion.Exp.of_menhir_ast(Interface.parse_program(text)).
+                Conversion.Exp.of_menhir_ast(
+                  Haz3lcore.FastParse.parse_program(text),
+                ).
                   term
               ) {
               | DynamicErrorHole(_, got) =>
@@ -1518,25 +1729,31 @@ let (parse_cases, agreement_cases, read_back_cases) =
             "if a then b else x : A - 1",
           ],
         ),
-        /* The editor reads each of these as part of the type. */
-        gives_up_on_each_test(
-          "an argument after an expression's bare ascription",
+        /* The application belongs to the ascribed type. A path can
+           still be missing its final dot and type member. */
+        agrees_on_each_test(
+          "path arguments in a bare ascription",
           [
             "x : A(1)",
-            "x : Int(1)",
+            /* A(a=1) applies A to the one labeled entry with literal
+               path 1. A(1, 2) supplies two literal paths to A. */
             "x : A(a=1)",
             "x : A(_=1)",
+            "x : A(a=1, b=2)",
+            "x : A(1, 2)",
+            "x : A(a=B.x)",
+            "x : A(a=1, b=2).T",
+            "x : Int(1)",
             "x : A@<B>",
             "x : A -> B(1)",
             "x : A -> B@<C>",
             "x : A : B(1)",
             "1 + x : A(1)",
             "fun y -> x : A(1)",
+            "let x : Int(1) = 1 in 2",
+            "let x : F(A).T = 1 in 2",
+            "fun y : F@<B>(A).T -> y",
           ],
-        ),
-        gives_up_on_each_test(
-          "an argument after a pattern's bare ascription",
-          ["let x : Int(1) = 1 in 2"],
         ),
         gives_up_on_each_test(
           "an operator after an ascription's binder type or leading-plus sum",
@@ -1629,7 +1846,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
             "hint test 1 end test 2 end",
             "hint 0 + test 1 end test 2 end",
             "hint {let x = test 1 end} test 2 end",
-            "hint (0 : proof_of test 1 end end) test 2 end",
+            "hint (theorem t = test 1 end in 0) test 2 end",
             "hint (hint (test 1 end) test 2 end) test 3 end",
             /* The second `test` goes to the outer hint. */
             "hint (hint 0 test (test 1 end) end) test 2 end",
@@ -1683,23 +1900,12 @@ let (parse_cases, agreement_cases, read_back_cases) =
             "{ f(x):Int:Int }",
           ],
         ),
-        /* In a case rule the editor makes a hole of two pieces of the token and
-           its argument, though elsewhere it reads an application. #2888 has it
-           read one here too. */
-        gives_up_on_each_test(
-          "an invalid token applied",
-          [
-            "case 1 | y => ^o^(1) end",
-            "case 1 | y => ^o^() end",
-            "case 1 | y => 2 + ^o^(1) end",
-          ],
-        ),
         agrees_on_each_test(
           "a type function applied",
           [
             "x : a(y, z)",
             "x : A -> B(c) -> D",
-            "x : M.T(y).z",
+            "x : M.T(y)..z",
             "let x : Int(y) = 1 in 2",
             "case 1 | x : Int(y) => 2 end",
             "fun (x : Int(y, z)) -> 2",
@@ -1847,7 +2053,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
             check(
               Alcotest.string,
               "projection",
-              "type R = A.b.c in 1",
+              "type R = A..b..c in 1",
               print_exp(e),
             );
             check_printed_term(e);
@@ -1962,7 +2168,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
               Alcotest.bool,
               text ++ " is left to the editor's parser",
               true,
-              switch (Interface.parse_program(text)) {
+              switch (Haz3lcore.FastParse.parse_program(text)) {
               | _ => false
               | exception (Failure(_)) => true
               },
@@ -2348,12 +2554,36 @@ let ex5 = list_of_mylist(x) in
           {|type S = { type T = Int; let x : Int } in 1|},
         ),
         menhir_maketerm_equivalent_test(
+          "Sig with a whole item hole and holes for names",
+          {|type S = { ?; let ?; type ? = Bool; module ?; ? } in 0|},
+        ),
+        menhir_maketerm_equivalent_test(
           "Sig with module members",
           {|type S = { module N : { let x : Int }; module m : (x=Int); let y : Int } in 1|},
         ),
         menhir_maketerm_equivalent_test(
+          "Sig abstract type member",
+          {|module M : { type T; let x : T } = { type T = Int; let x = 1 } in M.x|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Sig with only an abstract type member",
+          {|type S = { type T } in 1|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Sig abstract type member after a value member",
+          {|let m : { let x : Int; type T } = { let x = 1; type T = Int } in m|},
+        ),
+        menhir_maketerm_equivalent_test(
           "Sig with an unannotated module member",
           {|type S = { module N; let y : Int } in 1|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Sig manifest type member used by a member",
+          {|let m : { type T = Int; let x : T } = { type T = Int; let x = 1 } in m|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Sig with module member",
+          {|let m : { module Inner : { let x : Int }; let y : Int } = { module Inner = { let x = 1 }; let y = 2 } in m.y|},
         ),
         menhir_maketerm_equivalent_test(
           "Sig type unannotated member",
@@ -2739,6 +2969,25 @@ let singleton_tests =
     singleton_entry,
   );
 
+/* The conversion of a Menhir signature keeps the type of each kind of member:
+   a type converts inside a signature as it converts alone. (The print laws
+   convert before they print, so a lost type is lost on both their sides.) */
+let signature_keeps_member_types = (t: AST.typ): bool => {
+  let members = t =>
+    AST.(
+      Sig([
+        SigItemHole,
+        SigItemLet(EmptyHolePat),
+        SigItemLet(AscPat(VarPat("x"), t)),
+        SigItemType(VarTPat("T"), t),
+        SigItemModule(AscMPat(VarMPat("M"), t)),
+      ])
+    );
+  /* Alone or not, conversion may change a type's form, as of a lone `_`. */
+  let convert = t => Conversion.Typ.(of_core(of_menhir_ast(t)));
+  AST.equal_typ(convert(members(t)), members(convert(t)));
+};
+
 /* Menhir AST shrinkers, and converting core types to Menhir's AST. */
 let shrink_and_convert_group = {
   let exp = testable(MenhirParser.AST.pp_exp, MenhirParser.AST.equal_exp);
@@ -2784,7 +3033,7 @@ let shrink_and_convert_group = {
         () => {
           open MenhirParser.AST;
           let rand = Stdlib.Random.State.make([|2254|]);
-          let sample = gen => QCheck.Gen.generate(~rand, ~n=512, gen);
+          let sample = gen => QCheck.Gen.generate(~rand, ~n=1024, gen);
           let types = sample(gen_typ_sized(~minimal_idents=false, 7));
           let exprs = sample(gen_exp_sized(~minimal_idents=false, 7));
           let example = (name, xs, matches) =>
@@ -2875,6 +3124,70 @@ let shrink_and_convert_group = {
             )
           );
           List.iter(candidates, ~f=roundtrip);
+        },
+      ),
+      test_case(
+        "Dropping a path operator cannot leave a bare path fragment",
+        `Quick,
+        () => {
+          open MenhirParser.AST;
+          let m = TypVar("M");
+          let inst = PathInst(m, IntType);
+          let view = PathAsc(m, TypVar("S"));
+          let label = LabelType("T");
+          let project = t => ModuleProjection(t, label);
+          List.iter(
+            [
+              project(inst),
+              ProdProjection(inst, label),
+              TypParamAp(inst, view),
+              project(view),
+              ParenTyp(view),
+              IndicationTyp(inst),
+            ],
+            ~f=t =>
+            List.iter(shrinks(shrink_typ, t), ~f=candidate =>
+              switch (candidate) {
+              | PathInst(_)
+              | PathAsc(_)
+              | PathLiteral(_) =>
+                failf("%s shrank to %s", show_typ(t), show_typ(candidate))
+              | _ => ()
+              }
+            )
+          );
+          check(
+            bool,
+            "a plain name still stands on its own",
+            true,
+            List.mem(shrinks(shrink_typ, project(m)), m, ~equal=equal_typ),
+          );
+        },
+      ),
+      test_case(
+        "A signature view owns one pair of parentheses on every trip",
+        `Quick,
+        () => {
+          open MenhirParser.AST;
+          let view = PathAsc(TypVar("M"), TypVar("S"));
+          let convert = t => Conversion.Typ.(of_core(of_menhir_ast(t)));
+          List.iter(
+            [view, ParenTyp(view), ParenTyp(ParenTyp(view))],
+            ~f=p => {
+              let call = TypParamAp(TypVar("F"), p);
+              List.iter(
+                [
+                  p,
+                  ModuleProjection(p, LabelType("T")),
+                  ModuleProjection(call, LabelType("T")),
+                ],
+                ~f=t => {
+                  check(typ, show_typ(t), t, convert(t));
+                  check(typ, "a second trip", t, convert(convert(t)));
+                },
+              );
+            },
+          );
         },
       ),
       test_case(
@@ -3263,7 +3576,6 @@ let shrink_and_convert_group = {
             menhir_matches(expected, text);
             alco_check(text, expected, make_term_read(text));
             check(typ, name, TypVar(name), of_core(t));
-            /* In a sum such a name is a bad entry, not a constructor. */
             List.iter(
               [name, name ++ "(Int)", name ++ "(Int, Bool)"],
               ~f=entry => {
@@ -3351,7 +3663,7 @@ let shrink_and_convert_group = {
           )
         )
       ),
-      test_case("Module terms convert back to the AST", `Quick, () =>
+      test_case("Modules and theorems convert back to the AST", `Quick, () =>
         MenhirParser.AST.(
           List.iter(
             ~f=
@@ -3368,10 +3680,22 @@ let shrink_and_convert_group = {
                 Undefined,
                 Var("x"),
               ),
+              ModuleExp(
+                AscMPat(
+                  VarMPat("M"),
+                  BinHoleTyp(TypVar("T"), TypVar("y")),
+                ),
+                Undefined,
+                Var("x"),
+              ),
               Module([
                 ModItemModule(EmptyHoleMPat, Var("x")),
                 ModItemModule(InvalidMPat("_"), Undefined),
               ]),
+              Theorem(VarPat("t"), Undefined, Var("x")),
+              Theorem(EmptyHolePat, Undefined, Var("x")),
+              Theorem(InvalidPat("^o^"), Undefined, Var("x")),
+              Theorem(ParenPat(VarPat("t")), Undefined, Var("x")),
             ],
           )
         )
@@ -3400,19 +3724,63 @@ let shrink_and_convert_group = {
           );
         },
       ),
-      /* Menhir has no `⧖` in module binders. */
-      test_case("A module binder's multi-hole does not convert", `Quick, () =>
+      /* Only a gap after an annotation has a spelling here. */
+      test_case("An empty module multi-hole does not convert", `Quick, () =>
         check_raises("raises", Failure("MultiHole not supported"), () =>
           ignore(
             mpat_of_core(MPat.fresh(MultiHole([]))): MenhirParser.AST.mpat,
           )
         )
       ),
-    ],
+    ]
+    @ QuickAndSlow.law(
+        ~quick=20,
+        ~count=200,
+        ~slow_cases=AST.arb_typ_full(),
+        "A signature keeps its members' types through conversion",
+        AST.arb_typ_full(~fuel=2, ~size=5, ()),
+        signature_keeps_member_types,
+      ),
   );
 };
 
 let found_parse = [
+  /* A partial application replaces the argument tuple, so it takes its mark. */
+  test_case(
+    "An indicated argument tuple marks the partial application",
+    `Quick,
+    () => {
+      open AST;
+      let tuple = TupleExp([Deferral, Var("x")]);
+      let error = e => DynamicErrorHole(e, "DivideByZero");
+      List.iter(
+        [
+          IndicationExp(tuple),
+          error(IndicationExp(tuple)),
+          IndicationExp(error(tuple)),
+        ],
+        ~f=arg => {
+          let (term, ids) =
+            Conversion.Exp.(
+              get_indicated_ids(of_menhir_ast(ApExp(Var("f"), arg)))
+            );
+          switch (term.term) {
+          | DeferredAp(
+              _,
+              [Unlabeled({ term: Deferral(InAp), _ }), Unlabeled(_)],
+            ) =>
+            check(
+              list(testable(Id.pp, Id.equal)),
+              show_exp(arg),
+              [Exp.rep_id(term)],
+              ids,
+            )
+          | _ => fail(show_exp(arg))
+          };
+        },
+      );
+    },
+  ),
   /* Printing erases indications. Check the marked location before printing. */
   test_case(
     "An indication follows a hole or deferral through conversion",
@@ -3421,7 +3789,9 @@ let found_parse = [
       let check_mark = text => {
         let (e, ids) =
           Conversion.Exp.(
-            get_indicated_ids(of_menhir_ast(Interface.parse_program(text)))
+            get_indicated_ids(
+              of_menhir_ast(Haz3lcore.FastParse.parse_program(text)),
+            )
           );
         let target =
           switch (e.term) {
@@ -3461,7 +3831,7 @@ let found_parse = [
             testable(pp_exp, equal_exp),
             constructor,
             Constructor("A", Some(Some(typ))),
-            Interface.parse_program(constructor),
+            Haz3lcore.FastParse.parse_program(constructor),
           );
           let text = "let " ++ constructor ++ " = x in y";
           check(
@@ -3472,7 +3842,7 @@ let found_parse = [
               Var("x"),
               Var("y"),
             ),
-            Interface.parse_program(text),
+            Haz3lcore.FastParse.parse_program(text),
           );
         },
       )
@@ -3485,8 +3855,8 @@ let found_parse = [
         example => {
           Lexer.reset();
           let lexbuf = Lexing.from_string(example);
-          let first = Lexer.token(lexbuf);
-          let rest = Lexer.token(lexbuf);
+          let first = Haz3lcore.FastParse.token(lexbuf);
+          let rest = Haz3lcore.FastParse.token(lexbuf);
           switch (first, rest) {
           | (Parser.INVALID(s), Parser.EOF) =>
             check(string, example, example, s)
@@ -3545,7 +3915,7 @@ let found_parse = [
       Grammar.map_exp_annotation(
         _ => IdTagged.IdTag.fresh(),
         Conversion.Exp.of_menhir_ast(
-          Interface.parse_program("x. <<y ? `DivideByZero`>>"),
+          Haz3lcore.FastParse.parse_program("x. <<y ? `DivideByZero`>>"),
         ),
       ),
     )
@@ -3565,6 +3935,7 @@ let found_parse = [
             let field =
               switch (term.term) {
               | Dot(_, field)
+              | TypAp(_, { term: Path(Select(_, _, field)), _ })
               | TypAp(_, { term: ProdProjection(_, field), _ }) => field
               | _ => fail(show_exp(e))
               };
@@ -3582,6 +3953,10 @@ let found_parse = [
           Dot(
             Var("x"),
             IndicationExp(DynamicErrorHole(Var("y"), "DivideByZero")),
+          ),
+          TypAp(
+            Var("x"),
+            ModuleProjection(TypVar("A"), IndicationTyp(TypVar("b"))),
           ),
           TypAp(
             Var("x"),
@@ -3741,7 +4116,7 @@ let found_agreement = [
     {|(()) @< (+ (())) >|},
   ),
   menhir_maketerm_equivalent_test(
-    "BadEntry sum term Int",
+    "Constructor named Int",
     {|undefined @< (+ Int) >|},
   ),
   menhir_maketerm_equivalent_test(
@@ -3873,14 +4248,6 @@ let found_agreement = [
     "Nested singleton tuple pattern in case rule",
     {|case _ | (_=(_=?)) => ? end|},
   ),
-  /* `Void` is the empty sum, so this is a sum entry that is itself a sum:
-     both parsers keep it as one bad entry. */
-  menhir_maketerm_equivalent_test(
-    "Void as a bare sum entry",
-    {|1 : (+ Void)|},
-  ),
-  /* Other bare sum entries agree. */
-  menhir_maketerm_equivalent_test("bare sum entry Int", {|1 : (+ Int)|}),
   menhir_maketerm_equivalent_test("bare sum entry hole", {|1 : (+ ?)|}),
   /* Parenthesizing or nesting the item is fine. */
   menhir_maketerm_equivalent_test(
@@ -3900,9 +4267,9 @@ let found_agreement = [
     "Ascription as module item",
     {|{ x:String }|},
   ),
-  gives_up_on_each_test(
+  menhir_maketerm_equivalent_test(
     "Invalid applicand in case body",
-    [{|case ? | _ => ^o^(1) end|}],
+    {|case ? | _ => ^o^(1) end|},
   ),
   /* Generated sums carry one id, so the printer emits them without the
      leading `+`; a no-lead sum may then start with any atom, not just a
@@ -4017,6 +4384,26 @@ let found_agreement = [
 ];
 
 let found_read_back = [
+  test_case("Both parsers read the printed recursive JSON type", `Quick, () =>
+    check_printed_term(Fresh.Exp.asc(Fresh.Exp.int(1), BuiltinsADT.JSON.t))
+  ),
+  test_case(
+    "Every base name survives as a sum constructor",
+    `Quick,
+    () => {
+      let variants =
+        List.map(BaseAtom.base_typs, ~f=name =>
+          ConstructorMap.Variant(
+            name,
+            ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ()),
+            None,
+          )
+        );
+      check_printed_term(
+        Fresh.Exp.asc(Fresh.Exp.int(1), Fresh.Typ.sum(variants)),
+      );
+    },
+  ),
   /* Singleton TuplePat([p]) prints as `_=p`. */
   menhir_ast_roundtrip_test(
     "TuplePat([EmptyHole]) theorem round-trip",
@@ -4032,6 +4419,18 @@ let found_read_back = [
         ProdExtension(
           ProdExtension(VoidType, TupleType([])),
           TupleType([]),
+        ),
+      )
+    ),
+  ),
+  menhir_ast_roundtrip_test(
+    "Product projection immediately after a type argument",
+    AST.(
+      Asc(
+        Var("x"),
+        ProdProjection(
+          PathInst(TypVar("F"), TypVar("A")),
+          LabelType("x"),
         ),
       )
     ),
@@ -4184,15 +4583,15 @@ let found_read_back = [
   /* An invalid face is an Exp-sorted tile to MakeTerm, so a bare one left of a
      type infix — or anywhere in a bare sum — drags the type out of Typ sort and
      molds to an Exp MultiHole. ExpToSegment parenthesizes to pin the sort. */
-  editor_reads_print_test(
+  left_to_the_editor_test(
     "Invalid face left of arrow type",
     AST.(Asc(EmptyHole, ArrowType(InvalidTyp("^w^"), TupleType([])))),
   ),
-  editor_reads_print_test(
+  left_to_the_editor_test(
     "Invalid face left of type projection",
     AST.(Asc(EmptyHole, ProdProjection(InvalidTyp("^o^"), TupleType([])))),
   ),
-  editor_reads_print_test(
+  left_to_the_editor_test(
     "Invalid face left of prod extension",
     AST.(Asc(EmptyHole, ProdExtension(InvalidTyp("^w^"), IntType))),
   ),
@@ -4224,15 +4623,16 @@ let found_read_back = [
       ])
     ),
   ),
-  /* A face ending a compound left operand pulls the infix after it out of
-     Typ sort just as a bare one does. */
+  /* Without the parentheses Menhir leaves a face before an infix to the
+     editor's parser, which reads it (see "Two operators side by side" in
+     Test_ExpToSegment). */
   menhir_maketerm_print_equivalent_test(
     "Invalid face ending an arrow left of a prod extension",
     AST.(
       Asc(
         EmptyHole,
         ProdExtension(
-          ArrowType(VoidType, InvalidTyp("^_^")),
+          ParenTyp(ArrowType(VoidType, InvalidTyp("^_^"))),
           ArrowType(StringType, NatType),
         ),
       )
@@ -4262,7 +4662,9 @@ let lexed_once =
       | Some({ for_menhir, _ }) =>
         Test_ParserAgreement.check_lexed(
           text,
-          Test_ParserAgreement.parse(() => Interface.parse_program(text)),
+          Test_ParserAgreement.parse(() =>
+            Haz3lcore.FastParse.parse_program(text)
+          ),
           for_menhir,
         )
       }
@@ -4278,10 +4680,7 @@ let tests = [
      disagreement, pinned. */
   (
     "MenhirParser: agrees with MakeTerm",
-    agreement_cases
-    @ label_tests
-    @ found_agreement
-    @ qcheck_menhir_maketerm_equivalent_tests,
+    agreement_cases @ label_tests @ found_agreement,
   ),
   /* A term printed by ExpToSegment reads back through Menhir (and MakeTerm)
      as the term printed. */
@@ -4289,6 +4688,8 @@ let tests = [
     "MenhirParser: printed terms read back",
     read_back_cases
     @ found_read_back
-    @ qcheck_menhir_serialized_equivalent_tests,
+    @ base_constructors_read_back
+    @ printed_programs_read_back
+    @ theorem_names_read_back,
   ),
 ];

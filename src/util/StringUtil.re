@@ -67,8 +67,6 @@ let plain_search: (string, string, int) => int = (needle, str, idx) =>
   | None => (-1)
   };
 
-let to_lines = s => String.split(s, ~on='\n');
-
 let num_linebreaks = (s: string) => {
   String.count(s, ~f=Char.equal('\n'));
 };

@@ -10,6 +10,5 @@ exception Input_contains_secondary;
 exception Nonconvex_segment;
 [@deriving show({ with_path: false })]
 type ip = (int, Piece.t);
-let pending: (~sort: Sort.t, list(ip)) => list(Piece.t);
 let mk: (~sort: Sort.t=?, list(ip)) => t;
 let range: t => (int, int);

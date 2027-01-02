@@ -2,19 +2,19 @@ open Haz3lcore;
 open Language;
 open MenhirParser;
 
-/* The law of the fast parser: it reads a text as the editor does, or gives up
-   and the editor's own parser takes over. Never a third thing: a text it reads
-   otherwise loads as another program than the one that was saved.
+/* The fast parser reads a text as the editor does, or it gives up and the
+   editor's own reader takes over. Never a third thing: a text it reads otherwise
+   loads as another program than the one that was saved.
 
-   Every successful fast load must agree with the editor. Check Menhir's
-   term and the segment before loading too, except where loading is known
-   to change them. Only a successful fast load counts toward coverage. */
+   A text has up to four readings: the editor's, the grammar's own term, what
+   FastParse weaves of that and the text, and what loads. The properties below
+   say how they agree. [broken] composes them, and the tables and the random
+   texts at the end of the file are held to it. */
 
 /* What the editor makes of a text, as it loads one with hole markers. */
-let editor_segment = (text: string): option(Segment.t) =>
-  MarkerParse.of_text(text, ~root=Exp)
-  |> Option.map(~f=Zipper.unselect_and_zip(~erase_buffer=true));
-
+let editor_zipper = (text: string): option(Zipper.t) =>
+  MarkerParse.of_text(text, ~root=Exp);
+let segment = Zipper.unselect_and_zip(~erase_buffer=true);
 let read = (seg: Segment.t): Exp.t => MakeTerm.go(seg).term;
 
 /* FastParse may give up after parsing, but handing Menhir the tokens
@@ -37,7 +37,7 @@ let check_lexed = (text, expected, tokens) => {
 };
 
 let menhir_term = (text: string): option(Exp.t) => {
-  let parsed = parse(() => Interface.parse_program(text));
+  let parsed = parse(() => Haz3lcore.FastParse.parse_program(text));
   Option.iter(FastParse.lex_with_gaps(text), ~f=lexed =>
     check_lexed(text, parsed, lexed.for_menhir)
   );
@@ -51,7 +51,8 @@ let menhir_term = (text: string): option(Exp.t) => {
   };
 };
 
-/* Parentheses count; projectors do not, as Menhir drops their triggers. */
+/* Parentheses count. Projectors do not, as the grammar drops their triggers:
+   [loads_the_text] looks at those. */
 let same_term: (Exp.t, Exp.t) => bool =
   Equality.(
     equality({
@@ -61,65 +62,261 @@ let same_term: (Exp.t, Exp.t) => bool =
   ).
     exp;
 
-/* The tokens of a text, as Menhir's lexer has them. */
-let tokens_of = (text: string): list(string) => {
-  Lexer.reset();
-  let lexbuf = Lexing.from_string(text);
-  let rec go = tokens =>
-    switch (Lexer.raw_token(lexbuf)) {
-    | EOF => List.rev(tokens)
-    /* Every other token, one added later too, is kept as its text. */
-    | _ => go([Lexing.lexeme(lexbuf), ...tokens])
+let tokens_of = text => List.map(EditingPrelude.tokens_at(text), ~f=snd);
+
+/* THE PROPERTIES */
+
+/* What loads is the program that the editor makes of the text. */
+let loads_the_program = (~loaded, ~editor) =>
+  same_term(read(segment(editor)), read(segment(loaded)));
+
+/* What loads prints as what the editor makes of the text prints: with every
+   token as it is spelled, blank, comment, probe and projector. */
+let loads_the_text = (~loaded, ~editor) => {
+  /* Only where an empty `¿` stands between blanks may differ. */
+  let text = z =>
+    MarkerParse.to_text(z)
+    |> String.substr_replace_all(
+         ~pattern=Token.implicit_hole_marker,
+         ~with_="",
+       );
+  String.equal(
+    text(loaded),
+    text(Zipper.remold_regrout(Left, ~root=Exp, editor)),
+  );
+};
+
+/* What FastParse weaves is that program already, before loading molds it. Of a
+   text that parses only with a hole after it, the last operand is not there
+   yet. */
+let weaves_the_program = (~woven, ~editor) =>
+  same_term(read(segment(editor)), read(woven));
+
+/* The grammar's own term is the program that the editor makes of the text. */
+let parses_the_program = (~term, ~editor) =>
+  same_term(read(segment(editor)), term);
+
+/* The editor's reader keeps every character of the text, a tab as a space and
+   each kind of line end as `\n`, and adds only holes. */
+let editor_keeps_the_text = (~text, ~editor) => {
+  let is_hole = c =>
+    Token.is_implicit_hole_marker(c) || Token.is_concave_hole_marker(c);
+  let rec keeps = (written, printed) =>
+    switch (written, printed) {
+    | ([w, ...written], [p, ...printed])
+        when
+          String.equal(w, p)
+          || String.equal(w, "\t")
+          && String.equal(p, Token.space) =>
+      keeps(written, printed)
+    | (_, [p, ...printed]) when is_hole(p) => keeps(written, printed)
+    | ([], []) => true
+    | _ => false
     };
-  go([]);
+  keeps(
+    Token.to_list(Util.StringUtil.unix_linebreaks(text)),
+    Token.to_list(MarkerParse.to_text(editor)),
+  );
 };
 
-/* Where Menhir's term is known to say something else than the editor, for one
-   and the same segment: only what loads counts there.
-   - `⧖` in a type annotation, a module or a signature. The marker is read so
-     that saved programs load fast, and loading molds what is around it.
-   - `^^fold(x)`, whose trigger Menhir's term drops and FastParse puts back. */
-let only_loading_counts = (text: string): bool => {
-  let tokens = tokens_of(text);
-  let has = token => List.mem(tokens, token, ~equal=String.equal);
-  has(Token.concave_hole_marker)
-  && (has(":") || has("{"))
-  || List.exists(tokens, ~f=Token.is_projector_invoke);
+/* THE EXCEPTIONS, each to one property, and only at the places it names. */
+
+/* `parses_the_program`, at a `⧖` that stands after a `:` or among the members
+   of a `{`, in the same brackets: the editor has the hole around the whole
+   pattern in `fun x : A ⧖ B -> 1`, or two members in `{ let x = 1 ⧖ A }`. The
+   grammar has it inside. FastParse makes the same tokens of both, so what loads
+   is right. */
+let hole_after_a_type_or_in_braces = (text: string): bool => {
+  /* For each bracket around the token, whether a `⧖` there is such a one. */
+  let rec go = (around, tokens) =>
+    switch (around, tokens) {
+    | (_, ["(" | "[", ...rest]) => go([false, ...around], rest)
+    | (_, ["{", ...rest]) => go([true, ...around], rest)
+    | ([_, ...[_, ..._] as around], [")" | "]" | "}", ...rest]) =>
+      go(around, rest)
+    | ([_, ...around], [":", ...rest]) => go([true, ...around], rest)
+    | ([true, ..._], [token, ..._])
+        when Token.is_concave_hole_marker(token) =>
+      true
+    | (_, [_, ...rest]) => go(around, rest)
+    | (_, []) => false
+    };
+  go([false], tokens_of(text));
 };
 
-type verdict =
-  | GivesUp
-  | NotLanded
-  | Agrees
-  | Disagrees(string);
+/* `parses_the_program`, at a `^^fold(...)` that is an entry of a sum, a label
+   after a `.` or beside a `⧖`: the projector makes another term of a bare name
+   there, and the grammar drops the trigger. FastParse puts it back. */
+let folded_entry_or_label = (text: string): bool => {
+  /* What follows the trigger's parentheses, and those of its arguments */
+  let rec after = (depth, tokens) =>
+    switch (tokens) {
+    | [_, ..._]
+        when
+          depth == 0
+          && !
+               List.mem(
+                 ["(", "()"],
+                 List.hd_exn(tokens),
+                 ~equal=String.equal,
+               ) => tokens
+    | [")", ...rest] => after(depth - 1, rest)
+    | ["(", ...rest] => after(depth + 1, rest)
+    | [_, ...rest] => after(depth, rest)
+    | [] => []
+    };
+  let rec go = (before, tokens) =>
+    switch (tokens) {
+    | [token, ...rest] when Token.is_projector_invoke(token) =>
+      List.mem([".", "+", "⧖"], before, ~equal=String.equal)
+      || (
+        switch (after(0, rest)) {
+        | ["+" | "⧖", ..._] => true
+        | _ => false
+        }
+      )
+      || go(token, rest)
+    | [token, ...rest] => go(token, rest)
+    | [] => false
+    };
+  go("", tokens_of(text));
+};
 
-let verdict = (text: string): verdict =>
-  switch (menhir_term(text)) {
-  | None => GivesUp
-  | Some(term) =>
-    switch (editor_segment(text)) {
-    | None => Disagrees("the editor does not read it")
-    | Some(seg) =>
-      let agrees = same_term(read(seg));
-      switch (PersistentZipper.fast_load(~root=Exp, text)) {
-      | Error(_) =>
-        agrees(term) || only_loading_counts(text)
-          ? NotLanded : Disagrees("Menhir disagrees before fallback")
-      | Ok((landed, loaded)) =>
-        /* Remolding can change even a segment the readers agreed on. */
-        let after = Zipper.unselect_and_zip(~erase_buffer=true, loaded);
-        if (!agrees(read(after))) {
-          Disagrees("another program loads");
-        } else if (agrees(term)
-                   && agrees(read(landed))
-                   || only_loading_counts(text)) {
-          Agrees;
-        } else {
-          Disagrees("only loading makes it the same program");
-        };
-      };
+/* `editor_keeps_the_text`, where the last quote is not closed, as in `"a\"b"`:
+   the editor closes a quote as it is typed. */
+let quote_left_open = (text: string): bool =>
+  List.fold(Token.to_list(text), ~init=None, ~f=(quote, c) =>
+    switch (quote) {
+    | Some(q) => String.equal(q, c) ? None : quote
+    | None => Token.is_string_or_comment_delim(c) ? Some(c) : None
     }
+  )
+  |> Option.is_some;
+
+/* `parses_the_program` and `editor_keeps_the_text`, at a `^^probe(...)` around
+   an infix operator that no parentheses hold together. KNOWN FAILURE, on dev too:
+   `^^probe(x + 1) * 2` loads as `x + 1 * 2`, with the probe on all of it, as
+   both readers take a saved probe for a mark on what is written, and not for
+   parentheses. The editor writes
+   `^^probe((x + 1)) * 2`. */
+let probe_around_an_operator = (text: string): bool => {
+  let rec holds_operator = (depth, tokens) =>
+    switch (tokens) {
+    | ["(" | "[" | "{", ...rest] => holds_operator(depth + 1, rest)
+    | [")" | "]" | "}", ...rest] =>
+      depth > 1 && holds_operator(depth - 1, rest)
+    | [token, ...rest] =>
+      depth == 1
+      && Token.is_potential_operator(token)
+      || holds_operator(depth, rest)
+    | [] => false
+    };
+  let rec go = tokens =>
+    switch (tokens) {
+    | [token, ...rest] =>
+      Option.is_some(Triggers.refractor_of_invoke_token(token))
+      && holds_operator(0, rest)
+      || go(rest)
+    | [] => false
+    };
+  go(tokens_of(text));
+};
+
+/* `editor_keeps_the_text`, at a `^^probe(...)` between a `poly`, `rec` or `abs`
+   and its `->`. KNOWN FAILURE, on dev too: in `poly ^^probe(t) -> t`, where an
+   expression has to stand, the probe comes back around all of it. In a type it
+   stays. To repair it, the editor would have to mold a type's binder before its
+   `->` is there. */
+let probed_type_binder = (text: string): bool => {
+  let rec go = (in_binder, tokens) =>
+    switch (tokens) {
+    | ["poly" | "rec" | "abs", ...rest] => go(true, rest)
+    | ["->", ...rest] => go(false, rest)
+    | [token, ...rest] =>
+      in_binder
+      && Option.is_some(Triggers.refractor_of_invoke_token(token))
+      || go(in_binder, rest)
+    | [] => false
+    };
+  go(false, tokens_of(text));
+};
+
+let exceptions = [
+  ("parses_the_program", hole_after_a_type_or_in_braces),
+  ("parses_the_program", folded_entry_or_label),
+  ("parses_the_program", probe_around_an_operator),
+  ("editor_keeps_the_text", probe_around_an_operator),
+  ("editor_keeps_the_text", probed_type_binder),
+  ("editor_keeps_the_text", quote_left_open),
+];
+
+type speed =
+  | Loads
+  /* The grammar reads the text, and FastParse or loading refuses it */
+  | NotLanded
+  /* The grammar refuses the text */
+  | GivesUp;
+
+/* How a text loads, the properties that fail for it, and those that fail as an
+   exception says. */
+type outcome = {
+  speed,
+  broken: list(string),
+  excused: list(string),
+};
+
+let outcome = (text: string): outcome => {
+  let term = menhir_term(text);
+  let fast = PersistentZipper.fast_load(~root=Exp, text);
+  let editor =
+    editor_zipper(text)
+    |> Option.value_or_thunk(~default=() =>
+         failwith("the editor does not read " ++ text)
+       );
+  let on_loading = holds =>
+    Option.for_all(Result.ok(fast), ~f=((woven, loaded)) =>
+      holds(woven, loaded)
+    );
+  let (excused, broken) =
+    [
+      ("editor_keeps_the_text", editor_keeps_the_text(~text, ~editor)),
+      (
+        "loads_the_program",
+        on_loading((_, loaded) => loads_the_program(~loaded, ~editor)),
+      ),
+      (
+        "loads_the_text",
+        on_loading((_, loaded) => loads_the_text(~loaded, ~editor)),
+      ),
+      (
+        "weaves_the_program",
+        Option.is_none(term)
+        || on_loading((woven, _) => weaves_the_program(~woven, ~editor)),
+      ),
+      (
+        "parses_the_program",
+        Option.for_all(term, ~f=term => parses_the_program(~term, ~editor)),
+      ),
+    ]
+    |> List.filter_map(~f=((property, holds)) =>
+         holds ? None : Some(property)
+       )
+    |> List.partition_tf(~f=property =>
+         List.exists(exceptions, ~f=((excused, applies)) =>
+           String.equal(excused, property) && applies(text)
+         )
+       );
+  {
+    speed:
+      switch (fast, term) {
+      | (Ok(_), _) => Loads
+      | (Error(_), Some(_)) => NotLanded
+      | (Error(_), None) => GivesUp
+      },
+    broken,
+    excused,
   };
+};
 
 /* Texts: a term over the whole grammar, printed with only the parentheses it
    has, so that forms meet at every precedence, then changed at a few tokens,
@@ -133,7 +330,11 @@ let print_loose = (e: AST.exp): string =>
     e,
   );
 
-let gen_changed_term = (~fuel=?, ()) => {
+let text_of = (tokens: list((string, string))): string =>
+  String.concat(List.map(~f=((token, gap)) => token ++ gap, tokens));
+
+/* A full term, changed at up to two tokens. */
+let gen_changed_term = (~fuel=?, ()): QCheck.Gen.t(list(string)) => {
   open QCheck.Gen;
   let* term = AST.gen_exp_full(~size=4, ~fuel?, ());
   let+ seed = int_bound(1000);
@@ -185,8 +386,18 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
       ~operators="+ | - | :: | @ | ... | . | ; | && | == | ⧖ | , | , | = | =",
     );
   };
+  let path_arguments = {
+    let* label = choice("a = | _ = | ");
+    let* value = choice("1 | B . x");
+    let+ rest = choice(" | , 2 | , b = 2");
+    label ++ " " ++ value ++ " " ++ rest;
+  };
   let places = [
+    (path_arguments, "x : A (", ")"),
+    (path_arguments, "x : (", ")"),
     (typ, "type t =", "in 1"),
+    (typ_entries, "type t = ^^fold(¿) ,", "in 1"),
+    (typ_entries, "use", ", ^^fold(¿) in 1"),
     (typ, "let x :", "= 1 in 2"),
     (typ, "fun x :", "-> 1"),
     (typ, "case 1 | x :", "=> 1 end"),
@@ -236,65 +447,107 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
   |> List.filter(~f=token => !String.is_empty(token));
 };
 
+/* A chain with one of its names or literals in a projector or a probe. The
+   trigger is one token, as a gap inside it is no trigger. */
+let gen_marked_chain: QCheck.Gen.t(list(string)) = {
+  open QCheck.Gen;
+  let is_operand =
+    List.mem(["x", "y", "A", "1", "Int", "a", "t"], ~equal=String.equal);
+  let* tokens = gen_chain;
+  let* mark =
+    oneof_list([
+      t => "^^fold(" ++ t ++ ")",
+      t => "^^probe(" ++ t ++ ")",
+      t => "^^probe(" ++ t ++ " :: " ++ t ++ ")",
+    ]);
+  switch (
+    List.filter_mapi(tokens, ~f=(i, t) => is_operand(t) ? Some(i) : None)
+  ) {
+  | [] => pure(tokens)
+  | places =>
+    let+ place = oneof_list(places);
+    List.mapi(tokens, ~f=(i, t) => i == place ? mark(t) : t);
+  };
+};
+
+/* Empty brackets mostly stay `[]`: with a gap in them Menhir gives up. */
+let rec close_brackets = (tokens: list((string, string))) =>
+  switch (tokens) {
+  | [(("[" | "{") as l, " "), (("]" | "}") as r, gap), ...rest] => [
+      (l, ""),
+      ...close_brackets([(r, gap), ...rest]),
+    ]
+  | [token, ...rest] => [token, ...close_brackets(rest)]
+  | [] => []
+  };
+
 let arb_text = (~fuel=?, ()) => {
   open QCheck;
   open Gen;
   let gen = {
-    let* tokens = oneof([gen_changed_term(~fuel?, ()), gen_chain]);
+    let* tokens =
+      oneof_weighted([
+        (4, gen_changed_term(~fuel?, ())),
+        (3, gen_chain),
+        (1, gen_marked_chain),
+      ]);
     let gap =
       oneof_weighted([
         (12, pure(" ")),
         (1, pure("")),
-        (1, oneof_list(["\n", "  ", " # c # ", "#c#"])),
+        (
+          1,
+          oneof_list([
+            "\n",
+            "\r",
+            "\r\n",
+            "  ",
+            "\t",
+            "\n\t",
+            " # c # ",
+            "#c#",
+          ]),
+        ),
       ]);
     let+ gaps = list_size(pure(List.length(tokens)), gap);
-    List.map2_exn(tokens, gaps, ~f=(text, gap): FastParse.tok =>
-      {
-        text,
-        gap,
-      }
-    );
+    close_brackets(List.zip_exn(tokens, gaps));
   };
-  make(~print=Mistyped.text_of, ~shrink=Shrink.list_spine, gen);
+  make(~print=text_of, ~shrink=Shrink.list_spine, gen);
 };
 
-/* The law over random texts. It also fails if both paths read fewer than
-   [min_read_percent] of them, as giving up on everything would satisfy it. */
-let law = (~fuel=?, ~speed_level, ~count, ~min_read_percent, ()) => {
-  let (total, was_read) = (ref(0), ref(0));
-  let (name, speed, run) =
-    QCheck_alcotest.to_alcotest(
-      ~speed_level,
-      QCheck.Test.make(
-        ~name=Printf.sprintf("random texts (%d)", count),
-        ~count,
-        arb_text(~fuel?, ()),
-        tokens => {
-          let text = Mistyped.text_of(tokens);
-          Int.incr(total);
-          switch (verdict(text)) {
-          | GivesUp
-          | NotLanded => true
-          | Agrees =>
-            Int.incr(was_read);
-            true;
-          | Disagrees(how) => QCheck.Test.fail_reportf("%s: %S", how, text)
-          };
+/* All five properties, on random texts. Giving up on everything would satisfy
+   the last four, so a share of the texts has to load. */
+let random_texts = {
+  let loads = QuickAndSlow.aim(~minimum=7000, "load fast");
+  let not_landed = QuickAndSlow.aim("parse, and are left to the editor");
+  let gives_up = QuickAndSlow.aim("are left to the editor by the grammar");
+  let excused = QuickAndSlow.aim(~maximum=600, "excused from a property");
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=20000,
+    ~slow_cases=arb_text(),
+    ~aims=[loads, not_landed, gives_up, excused],
+    "random texts",
+    arb_text(~fuel=2, ()),
+    tokens => {
+      let text = text_of(tokens);
+      let outcome = outcome(text);
+      QuickAndSlow.reach(
+        switch (outcome.speed) {
+        | Loads => loads
+        | NotLanded => not_landed
+        | GivesUp => gives_up
         },
-      ),
-    );
-  Alcotest.test_case(
-    name,
-    speed,
-    args => {
-      total := 0;
-      was_read := 0;
-      run(args);
-      Alcotest.(check(bool))(
-        Printf.sprintf("Both paths read enough: %d of %d", was_read^, total^),
-        true,
-        was_read^ * 100 >= total^ * min_read_percent,
       );
+      if (!List.is_empty(outcome.excused)) {
+        QuickAndSlow.reach(excused);
+      };
+      List.is_empty(outcome.broken)
+      || QCheck.Test.fail_reportf(
+           "%s: %S",
+           String.concat(~sep=", ", outcome.broken),
+           text,
+         );
     },
   );
 };
@@ -302,6 +555,91 @@ let law = (~fuel=?, ~speed_level, ~count, ~min_read_percent, ()) => {
 /* What the law found, or a review did, by the reason in Parser.mly or
    Lexer.mll. Giving up is as good as agreeing, so either passes. */
 let found = [
+  ("Folded grout in a tuple type", ["type T = ^^fold(¿), Int in 1"]),
+  (
+    "literals outside a call cannot form a tuple type",
+    ["x:(1,2)", "x:(a=1,B)", "x:[Int,2]", "x@<A,2>"],
+  ),
+  (
+    "unfinished fact names",
+    [
+      "theorem 1 = true in 0",
+      "theorem _ = true in 0",
+      "theorem (x, y) = true in 0",
+      "theorem (t) = true in 0",
+      "theorem t : Bool = true in 0",
+      "theorem t@<a> = true in 0",
+      "theorem M.C = true in 0",
+      "theorem M.N.C(x) = true in 0",
+      "theorem ^^fold(x) = 1 in x",
+      "( A :: theorem ^^fold(x) = 1 in x )",
+      "{let x=1 ; theorem ^^fold(x) = 1 in x }",
+      "theorem ^^fold(?) = true in ()",
+      "theorem ^^fold(^o^) = true in ()",
+      "theorem ^^fold(^^fold(x)) = true in ()",
+      "theorem ^^probe(^^fold(x)) = true in ()",
+    ],
+  ),
+  ("A wildcard module binder", ["x : {module _ : Int}"]),
+  (
+    "An invalid module name agrees when accepted",
+    ["x : { module $_$ : Int }"],
+  ),
+  (
+    "what stands right after a probe or a quote joins neither",
+    [
+      "let x = ^^probe(1)in x",
+      "let y = 1+-1 in let x = ^^probe(1)in x",
+      "let y = 1+-1 in let x = ^^probe()in x",
+      "^^probe(x)y",
+      "^^probe(1)^^probe(2)",
+      "\"a\"\"b\"",
+      "`a``b`",
+    ],
+  ),
+  (
+    "a tab, in code, in a string and in a comment",
+    [
+      "let x=-1 in\n\tx + 2",
+      "\tx\t+\t1",
+      "case !!true\n\t| true => 1\n\t| false => 2\nend",
+      "x=-\"a\tb\"",
+      "x=-\"\t\"",
+      "x=-1 #a\tb#",
+    ],
+  ),
+  (
+    "every kind of line end",
+    ["let x=-1 in\rx + 2", "let x=-1 in\r\nx + 2", "x\r+ 1"],
+  ),
+  (
+    "a name with a character that the editor takes for no letter",
+    ["x\xc2\xa0y", "x\xc2\xa0+ 1", "A\xc2\xa0b", "^Ć"],
+  ),
+  ("an error of no known name", ["<<1 ? `NoSuchError`>>"]),
+  (
+    "an operator hole with a hole after it",
+    [
+      "5 ⧖ ¿",
+      "5 ⧖ ",
+      "x ⧖",
+      "¿ ⧖ x",
+      "1 + 2 ⧖ ¿",
+      "(x ⧖ ¿)",
+      "let y = x ⧖ ¿ in y",
+    ],
+  ),
+  (
+    "a missing operator at a line break can start another item",
+    [
+      "{ type t = _⧖\n`a-b` + rec t-> t -> A }",
+      "type t = { let x ⧖\r\nA (? =\rx ) } in 1 ",
+      "{ type t = A . A ( Int )⧖\r( _ = A ,  ? = B) + Void }#c#",
+      "type s = { type t = + A ( Int )\n⧖ + ^^probe(Int) + A } in 1",
+      "{ let x = 0 ⧖ #comment#\nlet y = 1 }",
+      "type t = {type T = Int \n #comment# ⧖ let x : T} in 1",
+    ],
+  ),
   (
     "a hole before an ambiguous tile must survive loading",
     [
@@ -382,6 +720,10 @@ let found = [
       "[theorem x = 1 in x, 2]",
       "(theorem x = 1 in x, 2)",
       "[let x = 1 in x, 2]",
+      "(let x=a in a, b)",
+      "(hide x in a, b)",
+      "(eval x in a, b)",
+      "(debug x in a, b)",
       "f(use Int in x, 2)",
       "(a=type t = Int in x, 2)",
       "[fun y -> let x = 1 in x, 2]",
@@ -400,16 +742,6 @@ let found = [
       "{ module M = 1 in 2 }",
       "{ let y = 1; x : A }",
       "{ let y = 1; 2 + x : A }",
-    ],
-  ),
-  (
-    "an invalid token before an argument or `-`",
-    [
-      "case 1 | y => ^o^(1) end",
-      "case 1 | y => ^o^() end",
-      "case 1 | y => 2 + ^o^(1) end",
-      "case x . ^o^ (1) | y => 1 end",
-      "case ^o^ - 1 end",
     ],
   ),
   (
@@ -439,8 +771,7 @@ let found = [
       "x : A ⧖ (a)",
       "x : A ⧖ -x",
       "x : A ⧖ y ⧖ (x)",
-      /* at the start of a program, where loading molds the name again: one
-         that begins a keyword would lose the `⧖` */
+      "let y = 1 in x : A ⧖ y",
       "x : A ⧖ t",
       "x : A ⧖ t . a",
       "1 : Int ⧖ abs",
@@ -465,9 +796,9 @@ let found = [
   (
     "multi-token type operand after a dot",
     [
-      "type t = A . proof_of 1 end in 1",
-      "type t = (A . proof_of 1 end) in 1",
-      "x : A . proof_of 1 end",
+      "type t = A . poly a -> a in 1",
+      "type t = (A . poly a -> a) in 1",
+      "x : A . poly a -> a",
       "type t = A . Unknown Internal in 1",
       "x : A . Unknown Internal",
     ],
@@ -482,17 +813,7 @@ let found = [
       "type t = (`a\nb` = Int) in 1",
     ],
   ),
-  (
-    "a string across a line break, or with a quote in it",
-    [
-      "\"a\nb\"",
-      "\"a\rb\"",
-      "let s = \"a\nb\" in test false end",
-      "test true end; \"a; test false end\n\"; test true end",
-      "case 1 | \"a\nb\" => 1 end",
-      {|"a\"b"|},
-    ],
-  ),
+  ("a string with a quote in it", [{|"a\"b"|}]),
   (
     "a number as a label, by its spelling",
     [
@@ -501,6 +822,15 @@ let found = [
       "x . 007",
       "x . 1.00",
       "x . 1.",
+      "x @< Int>. 1e3 ",
+      "x @< Int> . 1e3",
+      "M@<Int>.1e3",
+      "x@<Int>.1",
+      "x @< Int> . 1",
+      "(x). 1e3",
+      "x@<Int>.007",
+      "x@<Int>. # c # 1.00",
+      "x@<M@<Int>.T>.1e2",
       "x.007",
       "x . # c # 007",
       "x . (007)",
@@ -522,6 +852,93 @@ let agree = [
   (
     "unit arguments and payloads",
     ["1 : T()", "type S = + A() + B(()) in 1", "1 : M.T()()"],
+  ),
+  (
+    "a type definition owns its commas up to the next member",
+    [
+      "module M = {type T = Int, Bool} in 1",
+      "module M : {type T = Int, Bool} = {} in 1",
+      "{type T = a=Int, b=Bool -> Int; let x = 1}",
+      "type S = {type T = a=Int, b=Bool -> Int; type U} in 1",
+      "{let x = 1 : Int, true}",
+    ],
+  ),
+  (
+    "a call in a type path can take a nested tuple of literals",
+    ["x:F((1,2),3).T", "x:F(A,(a=1,b=B.x)).T"],
+  ),
+  (
+    "a floating-point comparison keeps a numeric operand",
+    ["x >. 1e3", "x@<Int> >. 1.00"],
+  ),
+  (
+    "fact names and ordinary identifiers",
+    [
+      "theorem t = true in t",
+      "theorem ? = false in ()",
+      "theorem ^^probe(t) = true in t",
+      "theorem ^^statics(t) = true in t",
+      "theorem (^^fold(t)) = true in ()",
+      "let proof_of = 1 in let proof_object = 2 in proof_of + proof_object",
+    ],
+  ),
+  (
+    "a separator after a broken abstract type still starts the next item",
+    [
+      "1:{type ^_^; type B}",
+      "1:{type ^_^; ?}",
+      "{ type y = { type#c#?_? ; type(o(z)) } }",
+      "^o^ @< {type i; type ^_^; ?; ?} > @< Nat >",
+    ],
+  ),
+  (
+    "a saved trigger separates its argument from the preceding keyword",
+    [
+      "let x=1 in^^probe((x))",
+      "type t = Int in^^fold(1)",
+      "eval^^probe(x) in x",
+      "if true then^^probe_table((1))else^^statics((2))",
+    ],
+  ),
+  (
+    "an invalid token before an argument or `-`",
+    [
+      "case 1 | y => ^o^(1) end",
+      "case 1 | y => ^o^() end",
+      "case 1 | y => 2 + ^o^(1) end",
+      "case x . ^o^ (1) | y => 1 end",
+      "case ^o^ - 1 end",
+    ],
+  ),
+  (
+    "names of other alphabets, of either case",
+    ["let é = 1 in é", "Ćtr", "Été(1)", "let 日本 = 1 in 日本", "^é"],
+  ),
+  (
+    "a `;` in parentheses among a module's members",
+    ["{ (1; 2) }", "{ let x = (1; 2) }"],
+  ),
+  (
+    "a hole that loading keeps",
+    ["f(¿, 1)", "[¿]", "x ⧖ y", "^^probe(¿)", "x ⧖ ^^fold(¿)", "1 + ¿"],
+  ),
+  (
+    "a string across a line break",
+    [
+      "\"a\nb\"",
+      "\"a\rb\"",
+      "let s = \"a\nb\" in test false end",
+      "test true end; \"a; test false end\n\"; test true end",
+      "case 1 | \"a\nb\" => 1 end",
+    ],
+  ),
+  (
+    "symbols that touch and that the editor keeps apart",
+    ["let x=-1 in x", "[1,-2]", "1+-1", "a&&!b", "!!x", "a::-b"],
+  ),
+  (
+    "A missing module binder",
+    ["x : {module ? : Int}", "x : {module ¿ : Int}"],
   ),
   (
     "a string with a backslash, which is a character like any other",
@@ -637,61 +1054,71 @@ let agree = [
   ),
 ];
 
-let tests = (
-  "MenhirParser: reads as the editor or gives up",
-  List.map(found, ~f=((name, texts)) =>
-    Alcotest.test_case(name, `Slow, () =>
-      List.iter(texts, ~f=text =>
-        switch (verdict(text)) {
-        | GivesUp
-        | NotLanded
-        | Agrees => ()
-        | Disagrees(how) => Alcotest.fail(how ++ ": " ++ text)
-        }
-      )
-    )
-  )
-  @ List.map(agree, ~f=((name, texts)) =>
-      Alcotest.test_case(name, `Quick, () =>
-        List.iter(texts, ~f=text =>
-          switch (verdict(text)) {
-          | Agrees => ()
-          | GivesUp => Alcotest.fail("Menhir gives up: " ++ text)
-          | NotLanded => Alcotest.fail("FastParse gives up: " ++ text)
-          | Disagrees(how) => Alcotest.fail(how ++ ": " ++ text)
-          }
-        )
-      )
-    )
-  @ [
-    Alcotest.test_case(
-      "Loading keeps the hole before an ambiguous tile", `Quick, () =>
+/* The fast parser can give up. Check what the editor kept either way. */
+let module_with_int_type = text => {
+  let item =
+    switch (
+      MakeTerm.from_zip_for_sem(
+        Option.value_exn(editor_zipper(text)),
+        ~root=Exp,
+      ).
+        term.
+        term
+    ) {
+    | Asc(_, { term: Sig(Open([item, ..._])), _ }) => item
+    | _ => Alcotest.fail(text)
+    };
+  switch (item.term) {
+  | SigModule({ term: Asc(name, { term: Atom(Int), _ }), _ }) => name.term
+  | _ => Alcotest.fail(text)
+  };
+};
+
+/* Each text of a table has all five properties, and loads fast if it must. */
+let table = (~must_load, rows) =>
+  List.map(rows, ~f=((name, texts)) =>
+    Alcotest.test_case(name, `Quick, () =>
       List.iter(
-        ["¿(x)", "¿ ()", "^o^ ⧖ (x)", "`a-b` ⧖ t"],
+        texts,
         ~f=text => {
-          let loaded = PersistentZipper.from_backup_text(~root=Exp, text);
-          Alcotest.check(
-            Alcotest.string,
-            text,
-            text,
-            MarkerParse.to_text(loaded),
-          );
+          let { broken, speed, _ } = outcome(text);
+          Alcotest.(check(list(string)))(text, [], broken);
+          switch (speed) {
+          | Loads => ()
+          | GivesUp when must_load =>
+            Alcotest.fail("the grammar gives up: " ++ text)
+          | NotLanded when must_load =>
+            Alcotest.fail("FastParse gives up: " ++ text)
+          | GivesUp
+          | NotLanded => ()
+          };
         },
       )
-    ),
-    /* Menhir reads these, but FastParse can decline the changed spelling. */
-    Alcotest.test_case("Leading zeros survive fallback", `Quick, () =>
-      List.iter(["007", "let 007 = 1 in 2", "case 1 | 007 => 1 end"], ~f=text =>
-        switch (verdict(text)) {
-        | Agrees
-        | NotLanded => ()
-        | GivesUp => Alcotest.fail(text)
-        | Disagrees(how) => Alcotest.fail(how ++ ": " ++ text)
-        }
+    )
+  );
+
+let tests = (
+  "MenhirParser: reads as the editor or gives up",
+  table(found, ~must_load=false)
+  @ table(agree, ~must_load=true)
+  @ [
+    Alcotest.test_case(
+      "A module keeps its type before a stray unit", `Quick, () =>
+      List.iter(["x:{module M : Int ()}", "x:{module _ : Int ()}"], ~f=text =>
+        ignore(module_with_int_type(text))
       )
     ),
-    /* Measure the acceptance rate on the full sample. */
-    law(~fuel=2, ~speed_level=`Quick, ~count=10, ~min_read_percent=0, ()),
-    law(~speed_level=`Slow, ~count=20000, ~min_read_percent=20, ()),
-  ],
+    Alcotest.test_case(
+      "An invalid module name keeps its annotation",
+      `Quick,
+      () => {
+        let text = "x : { module $_$ : Int }";
+        switch (module_with_int_type(text)) {
+        | Invalid("$_$") => ()
+        | _ => Alcotest.fail(text)
+        };
+      },
+    ),
+  ]
+  @ random_texts,
 );

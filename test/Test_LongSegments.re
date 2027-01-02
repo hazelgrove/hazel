@@ -3,15 +3,17 @@ open Haz3lcore;
 /* A paste can make a segment of tens of thousands of pieces, and a browser's
    stack has room for a few thousand frames. So no function that a paste goes
    through may recurse along a segment. The tests run with eight times that
-   stack (run_node.sh), so each case first fills it but for what a browser has:
-   there a frame for each of the [n] pieces overflows. That may also end the
-   process, where the system's own limit is no higher. */
-let n = 12_500;
+   stack (run_node.sh), so leave about 1 MB for the test. Each of 28 calls
+   takes about a quarter MB. Allow for native frames and apply's temporary
+   stack too: filling more can crash Node before it calls f.
 
-/* Each call takes a quarter megabyte. Leave room for the native
-   frames and the temporary stack used by apply as well as the test.
-   Filling seven of eight MB can crash Node before it calls f. */
-let on_a_browser_s_stack: (unit => unit) => unit =
+   We test that Hazel finishes. Stack capacity varies even between runs:
+   with 28 calls on arm64, one frame per piece overflowed by 10,644 pieces
+   on Node 24 and by 13,000 on 27.0.0-alpha.0.6.0, even with compilation.
+   To recount, vary the depth of nested [list] around 0 under this filler
+   in fresh node --stack-size=8192 runs of len = l => l ? 1 + len(l[0]) : 0. */
+let n = 17_000;
+let on_limited_stack: (unit => unit) => unit =
   Js_of_ocaml.Js.Unsafe.js_expr(
     {|(function (f) {
         const args = new Array(32500).fill(0);
@@ -19,7 +21,7 @@ let on_a_browser_s_stack: (unit => unit) => unit =
           calls === 0
             ? f(0)
             : (function () { return go(calls - 1); }).apply(null, args);
-        return go(26);
+        return go(28);
       })|},
   );
 
@@ -33,26 +35,25 @@ let opening = label => {
 let space = () => Piece.Secondary(Secondary.mk_space(Id.mk()));
 let linebreak = () => Piece.mk_secondary(Id.mk(), Token.linebreak);
 
-let repeat = (mk: unit => Segment.t): Segment.t =>
-  List.concat(List.init(n / 2, ~f=_ => mk()));
+let repeat = (~count=n / 2, mk: unit => Segment.t): Segment.t =>
+  List.concat(List.init(count, ~f=_ => mk()));
 /* Built by the first test that needs them: a run of other suites must not
    pay for hundreds of thousands of pieces. */
-let words = lazy(repeat(() => [tile(["a"]), space()]));
+let names = count => repeat(~count, () => [tile(["a"]), space()]);
+let words = lazy(names(n / 2));
+let spaces = lazy(List.init(n, ~f=_ => space()));
 let lines = lazy(repeat(() => [linebreak(), space()]));
 let definition = lazy([opening(["let", "=", "in"]), ...Lazy.force(words)]);
 /* Definitions with neither `=` nor `in`, one on each line */
-let unfinished =
-  lazy(
-    List.concat(
-      List.init(n, ~f=_ =>
-        [opening(["let", "=", "in"]), space(), tile(["a"]), linebreak()]
-      ),
-    )
+let open_definitions = count =>
+  repeat(~count, () =>
+    [opening(["let", "=", "in"]), space(), tile(["a"]), linebreak()]
   );
+let unfinished = lazy(open_definitions(n));
 
-let safe = (~speed_level=`Quick, name, f) =>
-  Alcotest.test_case(name, speed_level, () =>
-    switch (on_a_browser_s_stack(f)) {
+let safe = (~speed=`Quick, name, f) =>
+  Alcotest.test_case(name, speed, () =>
+    switch (on_limited_stack(f)) {
     | () => ()
     | exception Stack_overflow => Alcotest.fail("stack overflow")
     }
@@ -63,15 +64,90 @@ let on_each = (segs: list(Lazy.t(Segment.t)), f, ()) =>
 let remold_tests =
   List.map(
     ~f=
-      sort =>
+      ((speed, sort)) =>
         safe(
+          ~speed,
           "remold at " ++ Sort.show(sort),
           on_each([words, lines, definition], Segment.remold(_, sort)),
         ),
-    [Sort.Exp, Pat, Typ, TPat, Rul, Mod, Sig, MPat, Label, Drv(Exp)],
+    /* A program has mostly the first three. */
+    [
+      (`Quick, Sort.Exp),
+      (`Quick, Pat),
+      (`Quick, Typ),
+      (`Slow, TPat),
+      (`Slow, Rul),
+      (`Slow, Mod),
+      (`Slow, Sig),
+      (`Slow, MPat),
+      (`Slow, Hyp),
+      (`Slow, Label),
+      (`Slow, Drv(Exp)),
+    ],
   );
 
+let read_after_an_edit = n => {
+  let a_let = () => [
+    Piece.mk_tile(
+      Form.classify_label(Exp, ["let", "=", "in"]),
+      [
+        [space(), tile(~sort=Pat, ["a"]), space()],
+        [space(), tile(["1"]), space()],
+      ],
+    ),
+    space(),
+  ];
+  let count = n / 2;
+  List.iter(
+    [
+      names(count),
+      [tile(["-"]), ...repeat(~count, () => [tile([","]), tile(["-"])])],
+      repeat(~count, a_let) @ [tile(["a"])],
+      open_definitions(n),
+    ],
+    ~f=seg => {
+      ignore(Reassociate.read(~root=Exp, seg));
+      ignore(
+        Reassociate.go(
+          ~was=seg @ [tile(["+"])],
+          ~join=true,
+          ~root=Exp,
+          Zipper.unzip(seg),
+        ),
+      );
+    },
+  );
+};
+
 let concave = Nib.Shape.(concave(), concave());
+
+/* Keep all three sorts on the same shard as the pieces they share. */
+let labels = (name, seg) =>
+  safe(
+    "remold labels, and a child with none: " ++ name,
+    on_each([seg], seg =>
+      List.iter([Sort.Typ, Pat, Exp], ~f=sort =>
+        ignore(Segment.remold(seg, sort))
+      )
+    ),
+  );
+
+/* All three sorts traverse trailing spaces. Keep the shorter examples
+   cheap while still making them [n] pieces long. */
+let pad = seg => seg @ List.drop(Lazy.force(spaces), List.length(seg));
+
+let repeated_labels = (name, pattern) => {
+  let quick = QuickAndSlow.is_quick_run;
+  let count = (quick ? 4_800 : n) / List.length(pattern);
+  labels(
+    name,
+    lazy({
+      let seg =
+        repeat(~count, () => List.map(pattern, ~f=word => tile([word])));
+      quick ? pad(seg) : seg;
+    }),
+  );
+};
 
 let tests = (
   "Long segments",
@@ -81,38 +157,28 @@ let tests = (
       "remold a pattern and a type inside an expression",
       on_each(
         [
-          lazy([tile(["a"]), tile([":"]), ...repeat(() => [tile(["B"])])]),
+          lazy([
+            tile(["a"]),
+            tile([":"]),
+            ...pad(repeat(() => [tile(["B"])])),
+          ]),
           lazy([opening(["fun", "->"]), ...Lazy.force(words)]),
         ],
         Segment.remold(_, Sort.Exp),
       ),
     ),
-    safe(
-      "remold labels, and a child with none",
-      on_each(
-        [
-          lazy(repeat(() => [tile(["."]), tile(["a"])])),
-          lazy(
-            repeat(() =>
-              [tile(["a"]), tile(["="]), tile(["b"]), tile([","])]
-            )
-            |> List.take(_, n)
-          ),
-          lazy([
-            Piece.mk_tile(
-              Form.classify_label(Exp, ["(", ")"]),
-              [Lazy.force(words)],
-            ),
-          ]),
-          lazy([tile(["a"]), ...repeat(() => [space(), space()])]),
-        ],
-        seg => {
-          ignore(Segment.remold(seg, Sort.Typ));
-          ignore(Segment.remold(seg, Sort.Pat));
-          Segment.remold(seg, Sort.Exp);
-        },
-      ),
+    repeated_labels("projections", [".", "a"]),
+    repeated_labels("entries", ["a", "=", "b", ","]),
+    labels(
+      "child",
+      lazy([
+        Piece.mk_tile(
+          Form.classify_label(Exp, ["(", ")"]),
+          [Lazy.force(words)],
+        ),
+      ]),
     ),
+    labels("trailing spaces", lazy([tile(["a"]), ...Lazy.force(spaces)])),
     safe("regrout", on_each([words, lines], Segment.regrout(concave))),
     safe(
       "reassemble and rescan",
@@ -124,7 +190,7 @@ let tests = (
         },
       ),
     ),
-    safe(~speed_level=`Slow, "put unfinished forms together", () =>
+    safe(~speed=`Slow, "put unfinished forms together", () =>
       ignore(
         Relatives.reassemble({
           siblings: ([], Lazy.force(unfinished)),
@@ -133,9 +199,72 @@ let tests = (
       )
     ),
     safe(
-      ~speed_level=`Slow,
+      ~speed=`Slow,
       "rescan unfinished forms",
       on_each([unfinished], Segment.rescan),
+    ),
+    Alcotest.test_case(
+      "loose in shards without an opener stop a backward search",
+      `Quick,
+      () => {
+        let (form, sort) =
+          Form.classify_label(Sort.Exp, ["let", "=", "in"]);
+        let loose = () =>
+          List.hd_exn(Tile.split_shards(Id.mk(), form, sort, [2]))
+          |> Tile.to_piece;
+        let n = 512;
+        let orphans = List.init(n, ~f=_ => loose());
+        let before = Segment.pieces_searched^;
+        let scanned = Segment.rescan(orphans);
+        let searched = Segment.pieces_searched^ - before;
+        Alcotest.(check(bool))(
+          "unchanged",
+          true,
+          phys_equal(orphans, scanned),
+        );
+        Alcotest.(check(bool))("linear search", true, searched <= 3 * n);
+      },
+    ),
+    Alcotest.test_case(
+      "a loose in passes a nested definition all the way to its first shard",
+      `Quick,
+      () => {
+        let (form, sort) =
+          Form.classify_label(Sort.Exp, ["let", "=", "in"]);
+        let (member, mod_sort) =
+          Form.classify_label(Sort.Mod, ["let", "="]);
+        let loose = () =>
+          List.hd_exn(Tile.split_shards(Id.mk(), form, sort, [2]))
+          |> Tile.to_piece;
+        let outer = Id.mk();
+        let inner = Id.mk();
+        let binding = (id, f, s, x) => {
+          let shard = i =>
+            List.hd_exn(Tile.split_shards(id, f, s, [i])) |> Tile.to_piece;
+          [shard(0), tile([x]), shard(1)];
+        };
+        let first = binding(outer, member, mod_sort, "x");
+        let check = (name, inside) => {
+          let pieces =
+            Segment.rescan(first @ inside @ [tile(["y"]), loose()]);
+          Alcotest.(check(bool))(
+            name,
+            true,
+            Id.equal(Piece.id(List.last_exn(pieces)), outer),
+          );
+        };
+        let last =
+          List.hd_exn(Tile.split_shards(inner, form, sort, [2]))
+          |> Tile.to_piece;
+        check(
+          "already paired",
+          binding(inner, form, sort, "y") @ [tile(["1"]), last],
+        );
+        check(
+          "both loose",
+          binding(inner, member, mod_sort, "y") @ [tile(["1"]), loose()],
+        );
+      },
     ),
     Alcotest.test_case(
       "a form takes each delimiter once",
@@ -187,6 +316,71 @@ let tests = (
         ],
         CanonicalCompletion.partition_segment(_),
       ),
+    ),
+    /* No sort has a form for `===`, so what was before it says the sort. */
+    safe(
+      "the sort at the caret, after unknown operators",
+      on_each(
+        [lazy(repeat(() => [tile(["==="]), space()]))],
+        seg => {
+          let sort_in = root =>
+            Relatives.sort(
+              ~root,
+              {
+                siblings: (seg, []),
+                ancestors: [],
+              },
+            );
+          Alcotest.(check(bool))(
+            "in a module and in a type",
+            true,
+            Sort.equal(sort_in(Mod), Exp) && Sort.equal(sort_in(Typ), Typ),
+          );
+        },
+      ),
+    ),
+    safe(
+      "space the tokens of a list",
+      on_each(
+        [words, lazy(repeat(() => [tile([","]), tile(["-2"])])), spaces],
+        seg => {
+          ignore(SpaceNormalize.go(seg));
+          SpaceNormalize.go(~canonicalize=true, seg);
+        },
+      ),
+    ),
+    /* `{` with definitions in it, and a `:` typed before: a signature's. */
+    safe(
+      ~speed=`Slow,
+      "read definitions again as a signature's",
+      () => {
+        let definition =
+          Piece.mk_tile(
+            Form.classify_label(Mod, ["let", "="]),
+            [[tile(~sort=Pat, ["a"])]],
+          );
+        let braces =
+          Piece.mk_tile(
+            Form.classify_label(Exp, ["{", "}"]),
+            [List.init(n, ~f=_ => definition)],
+          );
+        let (a, colon) = (tile(["a"]), tile([":"]));
+        let (_, read_again) =
+          Segment.settle_reading(
+            ~was=[a, braces],
+            [a, colon, braces],
+            Sort.Exp,
+          );
+        Alcotest.(check(bool))("read again", true, read_again);
+      },
+    ),
+    /* The short ones show that they are read, the long ones that a stack is
+       enough. That the work is linear, bench/scaling checks. */
+    Alcotest.test_case("read a whole text after an edit", `Quick, () =>
+      read_after_an_edit(200)
+    ),
+    safe(~speed=`Slow, "read a long text after an edit", () =>
+      read_after_an_edit(n)
     ),
     safe("triples of a long chain", () =>
       ignore(

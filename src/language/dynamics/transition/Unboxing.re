@@ -22,13 +22,13 @@ open Util;
     */
 
 type unboxed_tfun =
-  | TypFun(TPat.t, Exp.t, option(string));
+  | TypFun(TPat.t, Exp.t, option(string), option(Environment.t(Exp.t)));
 
 [@deriving show({ with_path: false })]
 type unboxed_fun =
   | Constructor(string)
-  | FunEnv(Pat.t, Exp.t, [@show.opaque] Environment.t(Exp.t))
-  | FunNoEnv(Pat.t, Exp.t)
+  /* With the environment of the closure it came in, if any. */
+  | Fun(Pat.t, Exp.t, [@show.opaque] option(Environment.t(Exp.t)))
   | BuiltinFun(string)
   | DeferredAp(DHExp.t, list(TupleEntry.t(DHExp.t)));
 
@@ -48,6 +48,7 @@ type unbox_request('a) =
   | Cons: unbox_request((DHExp.t, DHExp.t))
   | SumNoArg(string): unbox_request(unit)
   | SumWithArg(string): unbox_request(DHExp.t)
+  | Variant: unbox_request((string, option(DHExp.t)))
   | TypFun: unbox_request(unboxed_tfun)
   | Fun: unbox_request(unboxed_fun)
   | TupleElementPivot(LabeledTuple.label)
@@ -69,6 +70,14 @@ let ( let* ) = (x: unboxed('a), f: 'a => unboxed('b)): unboxed('b) =>
   | Matches(x) => f(x)
   };
 
+/* Data can have value wrappers around it, but a failed cast must
+   never reveal a constructor or payload as though it had succeeded. */
+let readable = d => {
+  let v = DHExp.strip_value_layers(~casts=false, d);
+  let data = DHExp.strip_value_wrappers(v);
+  phys_equal(data, v) || Ascriptions.is_finished(v) ? Some(data) : None;
+};
+
 /* This function has a different return type depending on what kind of request
    it is given. This unfortunately uses a crazy OCaml feature called GADTS, but
    it avoids having to write a separate unbox function for each kind of request.
@@ -80,9 +89,6 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
   /* $e and $v could have any type, but are indet */
   | (_, Constructor(c, _)) when String.is_prefix(c, ~prefix="$") =>
     IndetMatch
-
-  /* proofs can also have any type, but are indet */
-  | (_, ProofObject(_)) => IndetMatch
 
   | (Label, LabelLit(l)) => Matches(l)
   | (LabeledTupleProjection(l), Tuple(ds)) =>
@@ -148,6 +154,19 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
   | (TupleEntriesN(_), Tuple(_)) => IndetMatch
   /* Sum constructors can be either sum constructors or sum constructors
      applied to some value  */
+  /* A known function still waiting for its argument is no data. */
+  | (Variant, Constructor(_, Some(Some(_))))
+      when !Ascriptions.is_nullary(expr) =>
+    IndetMatch
+  | (Variant, Constructor(name, _)) => Matches((name, None))
+  | (Variant, Ap(_, fn, arg)) =>
+    switch (readable(fn)) {
+    | Some({ term: Constructor(name, _), _ } as ctor)
+        when !Ascriptions.is_nullary(ctor) =>
+      Matches((name, Some(arg)))
+    | Some(_)
+    | None => IndetMatch
+    }
   | (SumNoArg(name1), Constructor(name2, _))
       when String.equal(name1, name2) =>
     Matches()
@@ -172,16 +191,16 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
   /* Function-like things can look like the following when values */
   | (Fun, Constructor(name, _)) => Matches(Constructor(name)) // Perhaps we should check if the constructor actually is a function?
   | (Fun, Closure(env', { term: Fun(dp, d3, _, _), _ })) =>
-    Matches(FunEnv(dp, d3, env'))
-  | (Fun, Fun(dp, d3, _, _)) => Matches(FunNoEnv(dp, d3))
+    Matches(Fun(dp, d3, Some(env')))
+  | (Fun, Fun(dp, d3, _, _)) => Matches(Fun(dp, d3, None))
   | (Fun, BuiltinFun(name)) => Matches(BuiltinFun(name))
   | (Fun, DeferredAp(d1, ds)) => Matches(DeferredAp(d1, ds))
 
   /* TypFun-like things can look like the following when values */
   | (TypFun, Closure(env', { term: TypFun(utpat, tfbody, name), _ })) =>
-    Matches(TypFun(utpat, Closure(env', tfbody) |> Exp.fresh, name))
+    Matches(TypFun(utpat, tfbody, name, Some(env')))
   | (TypFun, TypFun(utpat, tfbody, name)) =>
-    Matches(TypFun(utpat, tfbody, name))
+    Matches(TypFun(utpat, tfbody, name, None))
   /* Forms that are the wrong type of value - these cases indicate an error */
   | (
       _,
@@ -213,6 +232,7 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
     | LabeledTupleProjection(_)
     | TupleEntries
     | SumWithArg(_)
+    | Variant
     | Fun
     | TypFun => IndetMatch
     }
@@ -251,4 +271,69 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
     ) =>
     IndetMatch
   };
+};
+
+let read_data = (request: unbox_request('a), d): option('a) =>
+  Option.bind(readable(d), ~f=data =>
+    switch (unbox(request, data)) {
+    | Matches(x) => Some(x)
+    | DoesNotMatch
+    | IndetMatch => None
+    }
+  );
+
+/* Positional payloads used by the Html mapper and the renderer.
+   The tuple request enforces both the arity and absence of labels. */
+let read_pair = d =>
+  switch (read_data(Tuple(2), d)) {
+  | Some([a, b]) => Some((a, b))
+  /* The request rejects every other length. */
+  | Some(_)
+  | None => None
+  };
+
+let read_triple = d =>
+  switch (read_data(Tuple(3), d)) {
+  | Some([a, b, c]) => Some((a, b, c))
+  /* The request rejects every other length. */
+  | Some(_)
+  | None => None
+  };
+
+/* Evaluation can leave a cons spine or a concatenation when its tail
+   cannot be read. Keep the unknown remainder intact for html_map. */
+let list_prefix = d => {
+  let rec loop = (rev, d) =>
+    switch (readable(d)) {
+    | Some({ term: ListConcat(left, right, ty), _ } as concat) =>
+      switch (read_data(ListLit, left)) {
+      | Some((xs, from)) =>
+        /* Apply the same element casts as Transition's ListConcat. */
+        loop(
+          List.rev_append(Ascriptions.cast_elements(xs, ~from, ty), rev),
+          right,
+        )
+      | None =>
+        let (known, tail) = loop(rev, left);
+        switch (tail) {
+        | Some(rest) => (
+            known,
+            Some({
+              ...concat,
+              term: Grammar.ListConcat(rest, right, ty),
+            }),
+          )
+        | None => loop(List.rev(known), right)
+        };
+      }
+    | Some({ term: Cons(x, xs, _), _ }) => loop([x, ...rev], xs)
+    | Some({ term: ListLit((xs, _)), _ }) => (
+        List.rev_append(rev, xs),
+        None,
+      )
+    /* No more items are known, even if the tail is an error. */
+    | Some(_)
+    | None => (List.rev(rev), Some(d))
+    };
+  loop([], d);
 };

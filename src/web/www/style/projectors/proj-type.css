@@ -50,6 +50,8 @@
 
 .projector.statics .offside {
   display: flex;
+  width: max-content;
+  white-space: nowrap;
   align-items: center;
   justify-content: center;
   gap: 0.6em;

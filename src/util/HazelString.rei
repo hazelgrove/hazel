@@ -35,13 +35,14 @@ let trim: string => string;
    Scanf.unescaped still inverts it. */
 let escaped: string => string;
 
+/* matches, replace and search give None for a malformed pattern. */
 /* Does `pattern` match anywhere in the string? */
-let matches: (string, string) => bool;
+let matches: (string, string) => option(bool);
 /* `replace(pattern, s, by)` replaces every match; `by` is literal. */
-let replace: (string, string, string) => string;
+let replace: (string, string, string) => option(string);
 /* `split(sep, s)` splits on a literal separator; an empty one splits into
    graphemes. */
 let split: (string, string) => list(string);
 /* `search(pattern, s, start)`: the grapheme index of the first match at or
    after grapheme `start`, or -1. */
-let search: (string, string, int) => int;
+let search: (string, string, int) => option(int);

@@ -62,51 +62,22 @@ let parent =
   |> Ancestors.parent
   |> Option.map(~f=p => Base.Tile(Ancestor.zip(l_sibs @ sel @ r_sibs, p)));
 
-/* The sort at the current insertion point, accounting for
- * infix operators with heterogeneous child sorts (e.g. type
- * annotation ':' in patterns). This looks at the right nib
- * of the last tile to the left, which determines what sort
- * should come next - the same logic used by Segment.remold.
- * As there, a tile that no sort has a form for has no say:
- * the `rec` of `1 : ^w^ rec t -> t` is a type's. But an item
- * of a module or a signature that starts with one is an
- * expression, as it is with the missing operand written: the
- * `type` of `{ !!! type t = Int }` and of `{ ? !!! type t = Int }`. */
-let after_tile = (~skip_labels, before, t: Tile.t) =>
-  if (Segment.is_unmolded(t)) {
-    switch (before()) {
-    | Sort.Mod
-    | Sig => Sort.Exp
-    | sort => sort
-    };
-  } else {
-    /* A dot takes just one label. For the token after it, keep the
-       surrounding sort across both the dot and its label. */
-    let right = snd(Tile.nibs(t)).sort;
-    skip_labels && Sort.equal(right, Label) ? before() : right;
-  };
-
-let next_sort = (sort, t) => after_tile(~skip_labels=true, () => sort, t);
-
+/* The sort at the current insertion point */
 let sort =
     (~root, ~skip_labels=false, { siblings: (pre, _), ancestors }: t)
-    : Sort.t => {
-  /* Read only as far back as needed at a keystroke. */
-  let rec go = (before: Segment.t): Sort.t =>
-    switch (before) {
-    | [Tile(t), ...rest] => after_tile(~skip_labels, () => go(rest), t)
-    | [Grout(_) | Secondary(_) | Projector(_), ...rest] => go(rest)
-    | [] => Ancestors.sort(root, ancestors)
-    };
-  go(List.rev(pre));
-};
+    : Sort.t =>
+  Segment.sort_after(
+    ~skip_labels,
+    Ancestors.sort(root, ancestors),
+    List.rev(pre),
+  );
 
 let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
   siblings: Siblings.remold(siblings, Ancestors.sort(root, ancestors)),
   ancestors,
 };
 
-let regrout = (d: Direction.t, { siblings, ancestors }: t): t => {
+let regrout = (~grout_id=?, d: Direction.t, { siblings, ancestors }: t): t => {
   /* Direction is side of grout caret will end up on */
 
   let ancestors = Ancestors.regrout(ancestors);
@@ -145,15 +116,14 @@ let regrout = (d: Direction.t, { siblings, ancestors }: t): t => {
         | (Some(gl), _) when fits(gl) => (seg_l, ws(trim_r))
         | (_, Some(gr)) when fits(gr) => (ws(trim_l), seg_r)
         | _ =>
-          // no fitting grout present: mint one on the caret's side
-          switch (d) {
-          | Left =>
-            let trim = add_grout(s_r, strip_grout(trim_r));
-            (ws(trim_l), to_seg(trim));
-          | Right =>
-            let trim = add_grout(s_l, strip_grout(trim_l));
-            (to_seg(trim), ws(trim_r));
-          }
+          /* A hole inheriting the deleted piece's id takes its place at
+             the caret. Other new holes precede their run of whitespace. */
+          let hole = Piece.Grout(Grout.mk_fits_shape(~id=?grout_id, s_l));
+          switch (d, grout_id) {
+          | (Left, _) => (ws(trim_l), [hole, ...ws(trim_r)])
+          | (Right, Some(_)) => (ws(trim_l) @ [hole], ws(trim_r))
+          | (Right, None) => ([hole, ...ws(trim_l)], ws(trim_r))
+          };
         };
       };
     };
@@ -165,43 +135,12 @@ let regrout = (d: Direction.t, { siblings, ancestors }: t): t => {
   };
 };
 
-/* The molds of all of the program, which was `was` before the edit and had them
- * (Segment.settle). */
-let settle =
-    (~was: Segment.t, ~settled: Segment.t=[], ~root: Sort.t, rs: t): t => {
-  let (inside, ancestors) =
-    List.fold_right(
-      rs.ancestors,
-      ~init=(Segment.settle(~was, ~settled, zip(rs), root), []),
-      ~f=((a: Ancestor.t, (pre, _)), (seg, outer)) =>
-      switch (ListUtil.split_n(List.length(pre), seg)) {
-      | (pre, [Piece.Tile({ form, sort, children, _ }), ...suf]) =>
-        let (kids_l, kids) =
-          ListUtil.split_n(List.length(fst(a.children)), children);
-        let (inside, kids_r) = ListUtil.split_first(kids);
-        let a = {
-          ...a,
-          form,
-          sort,
-          children: (kids_l, kids_r),
-        };
-        (inside, [(a, (pre, suf)), ...outer]);
-      | (_, [] | [Grout(_) | Secondary(_) | Projector(_), ..._]) =>
-        failwith("Relatives.settle: settling keeps every piece")
-      }
-    );
-  {
-    siblings: ListUtil.split_n(List.length(fst(rs.siblings)), inside),
-    ancestors,
-  };
-};
-
 /* Segment.set_free beside the caret and beside each form around it. None if
  * there is nothing to set free. */
 let set_free = (~root: Sort.t, { siblings, ancestors }: t): option(t) => {
   let freed = ref(false);
   let set_free = (~opened, seg, sort) => {
-    let seg' = Segment.set_free(~next_sort, ~opened, seg, sort);
+    let seg' = Segment.set_free(~opened, seg, sort);
     if (!phys_equal(seg, seg')) {
       freed := true;
     };
@@ -351,4 +290,54 @@ let reassemble = (rs: t): t => {
   }
   |> reassemble_parent
   |> go;
+};
+
+let tokens_before = ({ siblings: (pre, _), ancestors }: t): int =>
+  List.sum((module Int), ancestors, ~f=((a: Ancestor.t, (pre, _))) =>
+    Segment.count_tokens(pre)
+    + List.length(fst(a.shards))
+    + List.sum((module Int), fst(a.children), ~f=Segment.count_tokens)
+  )
+  + Segment.count_tokens(pre);
+
+/* The molds of all of the program, which was `was` before the edit and had them
+ * (Segment.settle). */
+let settle =
+    (~was: Segment.t, ~settled: Segment.t=[], ~root: Sort.t, rs: t): t => {
+  let (settled, read_again) =
+    Segment.settle_reading(~was, ~settled, zip(rs), root);
+  if (read_again) {
+    /* Forms around the caret can be others. */
+    let siblings = Segment.split_tokens(tokens_before(rs), settled);
+    reassemble({
+      siblings,
+      ancestors: [],
+    });
+  } else {
+    let (inside, ancestors) =
+      List.fold_right(
+        rs.ancestors,
+        ~init=(settled, []),
+        ~f=((a: Ancestor.t, (pre, _)), (seg, outer)) =>
+        switch (ListUtil.split_n(List.length(pre), seg)) {
+        | (pre, [Piece.Tile({ form, sort, children, _ }), ...suf]) =>
+          let (kids_l, kids) =
+            ListUtil.split_n(List.length(fst(a.children)), children);
+          let (inside, kids_r) = ListUtil.split_first(kids);
+          let a = {
+            ...a,
+            form,
+            sort,
+            children: (kids_l, kids_r),
+          };
+          (inside, [(a, (pre, suf)), ...outer]);
+        | (_, [] | [Grout(_) | Secondary(_) | Projector(_), ..._]) =>
+          failwith("Relatives.settle: settling keeps every piece")
+        }
+      );
+    {
+      siblings: ListUtil.split_n(List.length(fst(rs.siblings)), inside),
+      ancestors,
+    };
+  };
 };

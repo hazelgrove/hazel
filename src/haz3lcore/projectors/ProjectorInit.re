@@ -40,6 +40,7 @@ let init_or_noop =
 
 let init_or_noop_from_str =
     (
+      ~id=?,
       kind: ProjectorCore.Kind.t,
       syntax: syntax,
       any: Language.Any.t,
@@ -49,6 +50,6 @@ let init_or_noop_from_str =
   let (module P) = to_module(kind);
   switch (P.init(any)) {
   | None => syntax
-  | Some(_) => Projector(ProjectorCore.mk(kind, syntax, model_str))
+  | Some(_) => Projector(ProjectorCore.mk(~id?, kind, syntax, model_str))
   };
 };

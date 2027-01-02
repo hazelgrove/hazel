@@ -80,6 +80,10 @@ let rec shallow_complete_segment = (seg: Segment.t): Segment.t => {
     | [Tile(t), ...rest]
         when
           !Tile.is_complete(t)
+          /* An unfinished item still ends at its separator or closing
+             brace. Absorbing the rest would indent all its siblings. */
+          && t.sort != Mod
+          && t.sort != Sig
           && !Tile.is_case_rule(t)
           && Tile.l_shard(t) == 0 =>
       List.rev([
@@ -149,7 +153,9 @@ let is_incrementor = (p: Piece.t): bool =>
   | Tile(t) =>
     switch (Tile.shapes(t)) {
     | _ when Tile.ends_with_in(t) => false
-    | (_, Concave(_)) when Tile.is_multidelimiter(t) => true
+    /* A leftover delimiter such as `->` after deleting `fun` opens no block. */
+    | (_, Concave(_)) when Tile.is_multidelimiter(t) =>
+      Tile.has_end(Left, t)
     | _ => false
     }
   | _ => false
@@ -157,6 +163,16 @@ let is_incrementor = (p: Piece.t): bool =>
 
 /* Exception for short-circuit lookup of single linebreak's indentation */
 exception Found_indent(int);
+
+/* On the first row of a child the partitioner counts from the child's
+   start, not from the column on the screen: a line after `( ` stays out of
+   the unfinished part only if it is no deeper than that. */
+let first_row_limit = (part: Segment.t): int => {
+  let (spaces, rest) = Segment.split_space_run(part);
+  let (row, _) = List.split_while(rest, ~f=p => !Piece.is_linebreak(p));
+  List.for_all(row, ~f=Piece.is_complete)
+    ? Int.max_value : List.length(spaces);
+};
 
 /* The walk consumes the canonical completion's partitioner — the same
    layout-intent reading that decides what the surfaced completion
@@ -186,7 +202,17 @@ let rec go =
        ~init=(into, None),
        ~f=((into, boundary), (part, incomplete)) => {
          let first = List.hd(incomplete);
-         go_part(~not_top, ~target_id?, ~into, ~boundary, ~first, base, part);
+         let (into, next) =
+           go_part(
+             ~not_top,
+             ~target_id?,
+             ~into,
+             ~boundary,
+             ~first,
+             base,
+             part,
+           );
+         (into, Option.map(next, ~f=min(first_row_limit(part))));
        },
      )
   |> fst;

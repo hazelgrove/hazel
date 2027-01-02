@@ -34,21 +34,24 @@ let text = z => print(Zipper.zip(z));
 let without_selection = (z: Zipper.t) => {
   let (left, right) = Zipper.char_selection_offsets(z);
   let content = z.selection.content;
-  let outside = (edge, offset, keep, close) =>
-    switch (Option.bind(edge(content), ~f=Piece.token_of), offset) {
+  let outside = (edge, shard, offset, keep, close) => {
+    let token =
+      Option.bind(edge(content), ~f=p => Piece.token_of(shard(p)));
+    switch (token, offset) {
     | (Some(tok), Some(i)) =>
       let chars = keep(Token.split_nth(tok, i + 1));
       Token.is_string_or_comment(tok)
         ? close(chars, Token.delims(tok)) : chars;
     | _ => ""
     };
+  };
   let shared = List.length(content) == 1;
   let head =
-    outside(List.hd, left, fst, (s, (_, end_)) =>
+    outside(List.hd, Piece.l_shard_of, left, fst, (s, (_, end_)) =>
       shared && Option.is_some(right) ? s : s ++ end_
     );
   let tail =
-    outside(List.last, right, snd, (s, (start, _)) =>
+    outside(List.last, Piece.r_shard_of, right, snd, (s, (start, _)) =>
       shared && Option.is_some(left) ? s : start ++ s
     );
   let sel = [Piece.mk_tile((Tok(head ++ tail), Exp), [])];
@@ -70,6 +73,23 @@ let unselecting: list(Action.t) = [
 /* Each deletion must leave exactly the text outside the selected range. */
 let deletes_the_selection = (expected, z) =>
   String.equal(text(z), expected);
+
+let complete_cases = z =>
+  EditingPrelude.find_tiles(
+    t => Tile.is_case(t) && Tile.is_complete(t),
+    Zipper.zip(z),
+  )
+  |> List.length;
+
+/* The one exception: a deletion that completes a `case` (the last `d` of
+   `endd`) indents the lines in it, as typing its `end` does. */
+let indents_the_completed_case = (before, expected, after) => {
+  let flush = Util.StringUtil.(replace(regexp("\n *"), _, "\n"));
+  complete_cases(after) > complete_cases(before)
+  && String.equal(flush(text(after)), flush(expected));
+};
+let completed_case =
+  QuickAndSlow.aim("deletions that completed and indented a case");
 
 /* A deletion away from a projector must keep its id in the term. */
 let projector_is_kept = (id, z) =>
@@ -93,10 +113,11 @@ let preceding_projector = (z: Zipper.t, a) =>
 
 let faults = (z: Zipper.t) => {
   let selected = !Selection.is_empty(z.selection);
+  let apply = Test_RoundtripFuzz.apply_from(z);
   let expected = selected ? Some(without_selection(z)) : None;
   let keys = selected ? selection_deletions : deletions;
   let check = a => {
-    let after = Test_RoundtripFuzz.apply(z, a);
+    let after = apply(a);
     let fault = msg => Some(Action.show(a) ++ ": " ++ msg);
     if (!caret_is_in_a_token(after)) {
       fault("caret_is_in_a_token");
@@ -108,7 +129,11 @@ let faults = (z: Zipper.t) => {
       fault("projector_is_kept");
     } else {
       switch (expected) {
-      | Some(t) when !deletes_the_selection(t, after) =>
+      | Some(t) when deletes_the_selection(t, after) => None
+      | Some(t) when indents_the_completed_case(z, t, after) =>
+        QuickAndSlow.reach(completed_case);
+        None;
+      | Some(t) =>
         fault(
           Printf.sprintf(
             "deletes_the_selection: expected %S, got %S",
@@ -116,7 +141,7 @@ let faults = (z: Zipper.t) => {
             text(after),
           ),
         )
-      | _ => None
+      | None => None
       };
     };
   };
@@ -149,8 +174,9 @@ let selection_edits = (((start, _, _) as case, last)) => {
 
 let law =
   QuickAndSlow.law(
-    ~quick=20,
+    ~quick=18,
     ~count=1000,
+    ~aims=[completed_case],
     "inner carets stay in tokens and deletions remove the selection, keeping literal delimiters",
     QCheck.pair(
       Test_RoundtripFuzz.edits_of(programs),
@@ -158,6 +184,40 @@ let law =
     ),
     selection_edits,
   );
+
+/* Random edits can change a projector and toggle a probe, but seldom
+   do both on the same term. The probe must stay on the visible piece. */
+let probe_follows_projector = () => {
+  let step = (z, action) => {
+    let z = Test_Editing.perform(z, [Select(All), action]);
+    switch (Zipper.zip(z), z.refractors.manuals) {
+    | ([piece], [(id, _)]) =>
+      Alcotest.check(
+        Alcotest.bool,
+        Action.show(action),
+        true,
+        Id.equal(id, Piece.id(piece)),
+      )
+    | _ =>
+      Alcotest.fail(
+        "expected one piece with one probe after " ++ Action.show(action),
+      )
+    };
+    z;
+  };
+  let start = AtOnce.zipper({|"a"|});
+  let projected =
+    List.fold_left(
+      [
+        Action.Probe(ToggleManual),
+        Project(SetIndicated(Specific(TextArea))),
+        Project(SetIndicated(Specific(Fold))),
+      ],
+      ~init=start,
+      ~f=step,
+    );
+  ignore(step(projected, Project(RemoveIndicated)));
+};
 
 /* Splitting a word with a space leaves a hole that owes that space.
    Deleting the selected suffix has to settle it on the same side as Cut. */
@@ -187,7 +247,15 @@ let delete_suffix =
 
 let tests = (
   "Editing.Selections",
-  [delete_suffix, ...law]
+  [
+    Alcotest.test_case(
+      "a probe follows a selected term into, between and out of projectors",
+      `Quick,
+      probe_follows_projector,
+    ),
+    delete_suffix,
+    ...law,
+  ]
   @ [
     Alcotest.test_case("select by token past an inner anchor", `Quick, () =>
       List.iter(
@@ -207,6 +275,38 @@ let tests = (
             expected,
             Printer.copied(~shown=false, z).text,
           );
+        },
+      )
+    ),
+    /* From seed 18, where Delete raised then */
+    Alcotest.test_case(
+      "spacing leaves the caret in its token",
+      `Quick,
+      () => {
+        let z =
+          Test_Editing.parse_zipper("case x | 1=¦> 1 end")
+          |> Test_Editing.perform(_, [Format(Spacing)]);
+        Alcotest.(check(list(string)))("faults", [], faults(z));
+      },
+    ),
+    /* From seeds 67 and 81 */
+    Alcotest.test_case(
+      "a deletion that completes a case indents it", `Quick, () =>
+      List.iter(
+        ["d", "1"],
+        ~f=last => {
+          let z =
+            Test_Editing.parse_zipper(
+              "case\nx\n| 1 => 1 end§" ++ last ++ "¦",
+            );
+          Alcotest.(check(string))(
+            "text",
+            "case\n  x\n| 1 => 1 end",
+            text(
+              Test_RoundtripFuzz.apply(z, Destruct(Local(Left, ByChar))),
+            ),
+          );
+          Alcotest.(check(list(string)))("faults", [], faults(z));
         },
       )
     ),

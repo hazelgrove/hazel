@@ -2,3 +2,8 @@
    not time. Parser stops the assistant's edits by it. */
 let total: ref(int);
 let add: int => unit;
+
+/* Included in total. Count separately so other typing work cannot hide
+   repeated checks of saved pieces on short inputs. */
+let cut_checks: ref(int);
+let check_cut: unit => unit;

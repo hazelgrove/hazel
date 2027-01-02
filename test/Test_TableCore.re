@@ -260,6 +260,80 @@ let tests = (
       },
     ),
     test_case(
+      "the same row is named in the scope where it is shown",
+      `Quick,
+      () => {
+        open Language;
+        let src = "let id@<a>(x:a)=x in type T=Int in let f=id@<T> in type T=Bool in f";
+        let (statics, elab) =
+          Statics.mk(
+            CoreSettings.on,
+            Builtins.ctx_init(Some(Int)),
+            parse_exp(src),
+          );
+        let cell =
+          switch (elab.term) {
+          | Let(_, _, { term: Let(_, cell, _), _ }) => cell
+          | _ => fail(Exp.show(elab))
+          };
+        let value = ([Some("x")], [[cell]]);
+        let info_at = x => {
+          let use =
+            Id.Map.data(statics)
+            |> List.find_exn(
+                 ~f=
+                   fun
+                   | Info.InfoExp({ user_term: { term: Var(y), _ }, _ }) =>
+                     String.equal(x, y)
+                   | _ => false,
+               );
+          let p: Piece.projector = {
+            id: Info.id_of(use),
+            kind: Probe,
+            model: "",
+            syntax:
+              Secondary({
+                id: Id.invalid,
+                content: Whitespace(""),
+              }),
+          };
+          ProjectorInfo.mk_info(
+            ~show_implicit_quantifiers=true,
+            p,
+            ~sample_focus=Sample.Focus.init,
+            ~statics,
+            ~dynamics=Id.Map.empty,
+            ~elaborated=None,
+          );
+        };
+        let render = x => {
+          let info = info_at(x);
+          module H = Virtual_dom_test_helpers.Node_helpers;
+          let view_seg = (_, seg) =>
+            Virtual_dom.Vdom.Node.text(info.utility.seg_to_string(seg));
+          TableRenderer.render(
+            ~scope="test",
+            ~max_rows=None,
+            ~editor_active=false,
+            ~info,
+            ~exp=cell,
+            ~value,
+            ~view_seg,
+            ~model=(),
+            ~local=_ => Ui_effect.Ignore,
+            ~parent=_ => Ui_effect.Ignore,
+            ~sort=Pat,
+            (),
+          )
+          |> H.unsafe_convert_exn
+          |> H.select(~selector="td")
+          |> List.map(~f=H.inner_text);
+        };
+        check(list(string), "T in scope", ["id @< T >"], render("id"));
+        check(list(string), "T shadowed", ["id @< Int >"], render("f"));
+      },
+    ),
+    test_case(
       "a number column is marked in its header and its cells alike",
       `Quick,
       () => {
@@ -283,15 +357,8 @@ let tests = (
             info,
             local: _ => Ui_effect.Ignore,
             parent: _ => Ui_effect.Ignore,
-            view_seg:
-              (
-                ~background as _=?,
-                ~classes as _=?,
-                ~text_only as _=?,
-                ~bare as _=?,
-                _,
-                _,
-              ) => Virtual_dom.Vdom.Node.none,
+            view_typ: ProjectorStubs.view_typ,
+            view_seg: ProjectorStubs.view_seg,
             status: {
               kind: Table,
               sort: Exp,
@@ -342,6 +409,7 @@ let tests = (
             info,
             local: _ => Ui_effect.Ignore,
             parent: _ => Ui_effect.Ignore,
+            view_typ: ProjectorStubs.view_typ,
             view_seg:
               (
                 ~background as _=?,

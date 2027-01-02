@@ -4,6 +4,18 @@ let settings = CoreSettings.on;
 
 /* --- Programs --- */
 
+/* Surroundings for a chain of bindings, shared by the scaling check and
+   the reader laws. The form stays open as the chain grows. */
+let open_forms = [
+  ("function", "let f = fun x ->\n"),
+  ("bracket", "let f = fun x -> ("),
+  ("case rule", "case x\n| 1 =>\n"),
+  ("module member", "module M = {\nlet y =\n"),
+  ("signature", "1 : {\n"),
+  ("definition", "let y =\n"),
+  ("if", "let y = if x then\n"),
+];
+
 /* let x0 = 0 in let x1 = x0 + 1 in ... in x{n-1} + 0. The trailing 0 is
    what the edit scenario changes. */
 let let_chain = (n: int): string => {
@@ -21,8 +33,8 @@ let let_chain = (n: int): string => {
 };
 
 /* 0, 1, ..., n-1 between LEFT and RIGHT: a list or a tuple literal. */
-let items = (left: string, right: string, n: int): string =>
-  left ++ String.concat(", ", List.init(n, string_of_int)) ++ right;
+let items = (~sep=", ", left: string, right: string, n: int): string =>
+  left ++ String.concat(sep, List.init(n, string_of_int)) ++ right;
 
 /* fun x : Int -> let f1 = fun x : Int -> ... in f1(x):
    n let-bound functions inside a first, each holding the next. NAME names
@@ -45,6 +57,181 @@ let nested_functions = (~name: int => string, n: int): string => {
   );
 };
 
+/* The last binder is used after a balanced expression. Walking that
+   expression for each variable at each poly layer costs k^2 * leaves. */
+let poly_placement = (~leaves, k) => {
+  let rec tree = n =>
+    n <= 1
+      ? "1"
+      : {
+        let sub = tree(n / 2);
+        "(" ++ sub ++ " + " ++ sub ++ ")";
+      };
+  let polys =
+    List.init(k, i => Printf.sprintf("poly a%d", i + 1))
+    |> String.concat(" -> ");
+  Printf.sprintf(
+    "let f : %s -> Int -> Int = (%s + (let _ : [a%d] = [] in 1)); fun x -> x in f",
+    polys,
+    tree(leaves),
+    k,
+  );
+};
+
+/* Both callers measure a parsed program. Check the binders, the sole type
+   variable use and the size of the expression before it there, before any
+   implicit quantification. */
+let check_poly_placement = (~leaves, k, exp) => {
+  let binders = ref([]);
+  let uses = ref([]);
+  let numbers = ref(0);
+  let _ =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          switch (e.term) {
+          | Atom(Int(_)) => incr(numbers)
+          /* Only the leaves are numbers. */
+          | _ => ()
+          };
+          continue(e);
+        },
+      ~f_typ=
+        (continue, ty) => {
+          switch (ty.term) {
+          | Poly(tp, _) =>
+            binders := [Typ.pretty_print_tvar(tp), ...binders^]
+          | Var(x) => uses := [TyVar.written(x), ...uses^]
+          /* Other types can contain binders or uses in their children. */
+          | _ => ()
+          };
+          continue(ty);
+        },
+      exp,
+    );
+  let name = i => "a" ++ string_of_int(i);
+  if (List.rev(binders^) != List.init(k, i => name(i + 1))
+      || uses^ != [name(k)]
+      /* One more stands below the use. */
+      || numbers^ != leaves
+      + 1) {
+    failwith(
+      Printf.sprintf(
+        "expected %d poly binders, %d leaves and a use of a%d",
+        k,
+        leaves,
+        k,
+      ),
+    );
+  };
+};
+
+/* A module chunk, the realistic agent insert: type members, annotated values
+   and functions with a multi-line case. */
+let graph_module = {|module Graph = {
+  type Model = ([(Int, Int)], Int);
+  type Action = + Down(Int, Int) + Clear;
+  let init : Model = ([(40, 40), (150, 40)], -1);
+  let len : [(Int, Int)] -> Int = fun xs -> case xs | [] => 0 | _ :: tl => 1 + len(tl) end;
+  let update = fun (m, a) : (Model, Action) ->
+    let (nodes, sel) = m in
+    case a
+    | Clear => ([], -1)
+    | Down(x, y) => (nodes @ [(x, y)], len(nodes))
+    end;
+  let view = fun m : Model -> Text("graph");
+  let expand = fun m : Model -> m
+} in ?|};
+
+/* The scaling check uses these distinct literals to locate the edit. */
+let edit_literal = (i: int): string => string_of_int(1000 + i);
+
+/* A sum type of n constructors, and a match with a rule for each. */
+let sum_type = (n: int): string =>
+  "type T ="
+  ++ String.concat("", List.init(n, i => Printf.sprintf(" + C%d(Int)", i)))
+  ++ " in\nlet f = fun t : T ->\ncase t\n"
+  ++ String.concat(
+       "",
+       List.init(n, i =>
+         Printf.sprintf("| C%d(x) => x + %s\n", i, edit_literal(i))
+       ),
+     )
+  ++ Printf.sprintf("end in\nf(C%d(1))", n - 1);
+
+/* A list of n records with labels, and a function of labeled arguments
+   applied to each of their fields, in one order and another. */
+let labeled_records = (n: int): string =>
+  "type Item = (name=String, price=Int, count=Int) in\n"
+  ++ "let cost : (price=Int, count=Int, tax=Int) -> Int =\n"
+  ++ "fun price=p, count=c, tax=t -> p * c + t in\n"
+  ++ "let items : [Item] = [\n"
+  ++ String.concat(
+       ",\n",
+       List.init(n, i =>
+         Printf.sprintf(
+           "(name=\"item%d\", price=%d, count=%d)",
+           i,
+           100 + i,
+           1 + i mod 7,
+         )
+       ),
+     )
+  ++ "\n] in\n"
+  ++ "let first : Item = (name=\"first\", price=5, count=2) in\n"
+  ++ "let a = cost(price=first.price, count=first.count, tax=1) in\n"
+  ++ "let b = cost(tax=2, count=first.count, price=first.price) in\n"
+  ++ "let costs = map(items, fun i -> cost(price=i.price, count=i.count, tax=a)) in\n"
+  ++ "b + 0";
+
+/* A module of `members` members, every other one a function of the value
+   before it, then uses of `uses` of them, spread through it (`uses` even,
+   and at most `members`). */
+let module_uses = (~members: int, ~uses: int): string => {
+  let member = i =>
+    i mod 2 == 0
+      ? Printf.sprintf("let v%d = %d", i, 1000 + i)
+      : Printf.sprintf("let f%d = fun x : Int -> x + v%d", i, i - 1);
+  /* the i-th use: a value, then the function after it applied to it */
+  let use = i => {
+    let m = i / 2 * (members / uses) * 2;
+    i mod 2 == 0
+      ? Printf.sprintf("let u%d = M.v%d in\n", i, m)
+      : Printf.sprintf("let u%d = M.f%d(u%d) in\n", i, m + 1, i - 1);
+  };
+  "module M = {\n"
+  ++ String.concat(";\n", List.init(members, member))
+  ++ "\n} in\n"
+  ++ String.concat("", List.init(uses, use))
+  ++ Printf.sprintf("u%d + 0", uses - 1);
+};
+
+/* `functions` top-level functions, each holding others `depth` levels deep,
+   every one annotated. Each calls the top-level one before it. */
+let annotated_nest = (~functions: int, ~depth: int): string => {
+  let rec level = (f, d) =>
+    d == depth
+      ? f == 0 ? "x" : Printf.sprintf("g%d(x)", f - 1)
+      : Printf.sprintf(
+          "\nlet h%d : Int -> Int = fun x -> %s in\nh%d(x) + %d",
+          d,
+          level(f, d + 1),
+          d,
+          d,
+        );
+  String.concat(
+    "",
+    List.init(functions, f =>
+      Printf.sprintf(
+        "let g%d : Int -> Int = fun x -> %s in\n",
+        f,
+        level(f, 1),
+      )
+    ),
+  )
+  ++ Printf.sprintf("g%d(1) + 0", functions - 1);
+};
+
 /* A zipper with the caret after the whole program, as if just typed. */
 let zipper_of = (text: string): Zipper.t =>
   switch (FastParse.of_text(~root=Exp, text)) {
@@ -53,6 +240,18 @@ let zipper_of = (text: string): Zipper.t =>
     |> Zipper.remold_regrout(Left, ~root=Exp)
   | None => failwith("editorWork: cannot parse a generated program")
   };
+
+/* The same program with every id fresh. Every memo table along the
+   pipeline is keyed on syntax that includes ids, so this is a program
+   none of them has seen, without clearing anything. */
+let fresh_copy =
+    (~make=Util.Id.mk, ~renaming=ref(Util.Id.Map.empty), z: Zipper.t)
+    : Zipper.t =>
+  ZipperBase.map_segments(
+    ~ancestor_id=Segment.IDs.fresh(~make, ~renaming),
+    seg => fst(Segment.IDs.replace(~make, ~renaming, seg)),
+    z,
+  );
 
 /* --- The pipeline --- */
 
@@ -79,12 +278,6 @@ let syntax = (z: Zipper.t, st: CachedStatics.t): CachedSyntax.t =>
    so a long evaluation cannot wrap at the OCaml integer limit. */
 let take_work = (): float =>
   Js_of_ocaml.Js.Unsafe.(fun_call(js_expr("takeWork"), [||]));
-
-/* The same program with every id fresh. Every memo table along the
-   pipeline is keyed on syntax that includes ids, so this is a program
-   none of them has seen, without clearing anything. */
-let fresh_copy = (z: Zipper.t): Zipper.t =>
-  ZipperBase.MapPiece.go(p => fst(Segment.IDs.replace([p])), z);
 
 let perform = (z: Zipper.t, actions: list(Action.t)): Zipper.t =>
   List.fold_left(

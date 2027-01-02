@@ -32,28 +32,31 @@ type sample = {
   heap: float,
 };
 
-let stage = (samples, label, run) => {
-  if (!counting) {
-    gc();
-  };
-  let start = counting ? take_work() : now();
-  let result = run();
-  let value = counting ? take_work() : now() -. start;
-  let heap =
-    if (counting) {
+let stage = (samples, label, run) =>
+  switch (samples) {
+  | None => run() /* warm-up needs neither coverage snapshots nor heap samples */
+  | Some(samples) =>
+    if (!counting) {
       gc();
-      Js_of_ocaml.Js.Unsafe.js_expr("process.memoryUsage().heapUsed");
-    } else {
-      0.;
     };
-  let sample = {
-    label,
-    value,
-    heap,
+    let start = counting ? take_work() : now();
+    let result = run();
+    let value = counting ? take_work() : now() -. start;
+    let heap =
+      if (counting) {
+        gc();
+        Js_of_ocaml.Js.Unsafe.js_expr("process.memoryUsage().heapUsed");
+      } else {
+        0.;
+      };
+    let sample = {
+      label,
+      value,
+      heap,
+    };
+    samples := [sample, ...samples^];
+    result;
   };
-  samples := [sample, ...samples^];
-  result;
-};
 
 /* --- Statistics --- */
 
@@ -68,13 +71,22 @@ let median = (xs: list(float)): float => {
 
 type bench = {
   name: string,
-  run: ref(list(sample)) => unit,
+  run: option(ref(list(sample))) => unit,
 };
 
 let statics = z => EditorWork.statics(~is_dynamic_term=false, z);
 
+/* A recovered program is a different workload. Check outside the count,
+   only on complete programs (not between deletion and insertion). */
+let check_program = (st: CachedStatics.t) =>
+  switch (List.length(st.error_ids)) {
+  | 0 => ()
+  | n => failwith(Printf.sprintf("%d static error(s)", n))
+  };
+
 let pipeline = (samples, z) => {
   let st = stage(samples, "statics", () => statics(z));
+  check_program(st);
   ignore(stage(samples, "syntax", () => syntax(z, st)));
   st;
 };
@@ -133,13 +145,13 @@ let perform = (samples, label, zipper, statics, syntax, action) => {
   );
 };
 
-let program_benches = (label, n) => {
-  let text = let_chain(n);
+let program_benches = (label, text) => {
   let action = (name, ~edited) => {
     name: label ++ "/" ++ name,
     run: samples => {
       let z = zipper_of(text);
       let st = statics(z);
+      check_program(st);
       let syn = syntax(z, st);
       let prev = edited ? evaluate(samples, "eval", st) : IncrEval.empty;
       let changed =
@@ -164,6 +176,40 @@ let program_benches = (label, n) => {
   ];
 };
 
+let complete = (z, st: CachedStatics.t) =>
+  TyDi.set_buffer(~ci=Indicated.ci_for_completion(z, st.info_map), z);
+
+/* The first two letters of a name typed at the end of [before], one
+   keystroke at a time. Each expected type asks for other suggestions: any
+   type, a number, and Bool, where the operands of comparisons count too. */
+let name_bench = ((name, before)) => {
+  name: "type-name/" ++ name,
+  run: samples => {
+    let z = zipper_of(before ++ "zz");
+    let st = statics(z);
+    /* Warm the completion tables before measuring either letter. */
+    ignore(complete(z, st));
+    let delete = Action.Destruct(Local(Left, ByChar));
+    let z = EditorWork.perform(z, [delete, delete]);
+    let type_letter = (z, letter) => {
+      let st = statics(z);
+      let z =
+        perform(
+          samples,
+          letter ++ "/insert",
+          z,
+          st,
+          syntax(z, st),
+          Insert(letter),
+        );
+      let st = stage(samples, letter ++ "/statics", () => statics(z));
+      ignore(stage(samples, letter ++ "/completion", () => complete(z, st)));
+      z;
+    };
+    ignore(type_letter(type_letter(z, "O"), "n"));
+  },
+};
+
 let rich =
   "module Numbers = {let answer = 42} in\n"
   ++ "let identity = typfun A -> fun x : A -> x in\n"
@@ -183,15 +229,7 @@ let rich_benches = () => [
     run: samples => {
       let z = zipper_of(rich ++ "Numbers.an");
       let st = statics(z);
-      let result =
-        stage(
-          samples,
-          "completion",
-          () => {
-            let ci = Indicated.ci_for_completion(z, st.info_map);
-            TyDi.set_buffer(~ci, z);
-          },
-        );
+      let result = stage(samples, "completion", () => complete(z, st));
       if (Option.is_none(result)) {
         failwith("missing module completion");
       };
@@ -230,19 +268,19 @@ let read_file = (path: string): string => {
   s;
 };
 
-/* What `hazel bench-eval` does (src/CLI/Cli.re): parse and statics once,
-   then time evaluation alone. */
+/* What `hazel bench-eval` does (src/CLI/Cli.re), but parsed and checked for
+   each run, outside the count. */
 let eval_benchmark = (path: string): bench => {
   let text = read_file(path) |> Util.StringUtil.strip_final_newline;
-  let exp =
-    switch (FastParse.of_text(~root=Exp, text)) {
-    | Some(seg) => MakeTerm.go(seg).term
-    | None => failwith("hazel_bench: cannot parse " ++ path)
-    };
-  let (elab, eval_info) = StandaloneProgram.prepare(exp);
   {
     name: "eval-bench",
     run: samples => {
+      let exp =
+        switch (FastParse.of_text(~root=Exp, text)) {
+        | Some(seg) => MakeTerm.go(seg).term
+        | None => failwith("hazel_bench: cannot parse " ++ path)
+        };
+      let (elab, eval_info) = StandaloneProgram.prepare(exp);
       ignore(
         stage(samples, "plain", () =>
           Evaluator.evaluate(~env=Builtins.env_init, elab)
@@ -257,16 +295,20 @@ let eval_benchmark = (path: string): bench => {
   };
 };
 
+/* Some work is done once for all programs: what is found of the builtins'
+   types, say, when a program first needs it. The run before the measured one
+   does it, whichever benchmarks ran before this one. The measured run has its
+   program anew, with fresh ids, so its own work is not done yet. */
 let run_bench = (~reps, b: bench) => {
+  b.run(None);
   let once = () => {
     let samples = ref([]);
-    b.run(samples);
+    b.run(Some(samples));
     List.rev_map(s => (b.name ++ "/" ++ s.label, s), samples^);
   };
   if (counting) {
     once();
   } else {
-    ignore(once());
     let runs = List.init(reps, _ => once());
     List.map(
       ((name, s)) => {
@@ -316,26 +358,37 @@ let () = {
      exception). Recorded and left out, so one bad benchmark does not cost
      the round the others. */
   let skipped = ref([]);
-  let guard = (~record=true, name, f, ~default) =>
+  let guard = (name, f, ~default) =>
     try(f()) {
     | e =>
       let msg = Printexc.to_string(e);
       Printf.eprintf("%s: skipped: %s\n%!", name, msg);
-      if (record) {
-        skipped := [(name, msg), ...skipped^];
-      };
+      skipped := [(name, msg), ...skipped^];
       default;
     };
   let selected = name =>
     Option.fold(~none=true, ~some=sub => contains(~sub, name), filter);
-  /* Preparing eval-bench allocates ids, so only do it if selected. */
+  let programs =
+    /* End with a zero for the replacement in the edit scenario. */
+    [
+      ("let100", () => let_chain(100)),
+      ("let500", () => let_chain(500)),
+      ("labeled-records", () => labeled_records(25)),
+      ("module", () => module_uses(~members=50, ~uses=10)),
+      ("sum-type", () => sum_type(25) ++ " + 0"),
+      ("nested-functions", () => annotated_nest(~functions=7, ~depth=6)),
+    ];
   let benches =
     List.concat_map(
-      ((label, n)) =>
-        guard(label, () => program_benches(label, n), ~default=[]),
-      [("let100", 100), ("let500", 500)],
+      ((label, text)) =>
+        guard(label, () => program_benches(label, text()), ~default=[]),
+      programs,
     )
     @ guard("rich", rich_benches, ~default=[])
+    @ List.map(
+        name_bench,
+        [("alone", ""), ("int", "1 + "), ("bool", "true && ")],
+      )
     @ List.concat_map(
         n =>
           [
@@ -352,17 +405,6 @@ let () = {
       }
     );
   let benches = List.filter(b => selected(b.name), benches);
-  /* As in scaling.check, let a tiny program pay for process-wide setup.
-     The measured programs still have fresh ids and cold memo tables. */
-  if (counting) {
-    /* Only real benchmarks belong in skipped, even if setup fails. */
-    guard(
-      ~record=false,
-      "warmup",
-      () => cold("warmup", let_chain(2)).run(ref([])),
-      ~default=(),
-    );
-  };
   let results =
     List.concat_map(
       b => {
@@ -375,6 +417,10 @@ let () = {
     Yojson.Safe.pretty_to_string(
       `Assoc([
         ("reps", `Int(counting ? 1 : reps)),
+        (
+          "editor_programs",
+          `List(List.map(((name, _)) => `String(name), programs)),
+        ),
         (
           counting ? "blocks" : "results",
           `Assoc(

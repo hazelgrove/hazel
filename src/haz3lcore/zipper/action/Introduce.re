@@ -105,7 +105,27 @@ module IntroducePat: Introducable with type t = Pat.t = {
               ),
             )
 
-          | _ => None
+          | Sum(_)
+          | Unknown(_)
+          | Atom(_)
+          | DrvQuoteTy(_)
+          | Var(_)
+          | List(_)
+          | Arrow(_)
+          | TypAbs(_)
+          | TypParamAp(_)
+          | TypTuple(_)
+          | Deferral
+          | Label(_)
+          | Parens(_)
+          | Projector(_)
+          | Rec(_)
+          | Poly(_)
+          | Path(_)
+          | ProdProjection(_)
+          | ProdExtension(_)
+          | Sig(_)
+          | TypeMember(_) => None
           }
         )
       ):
@@ -114,6 +134,7 @@ module IntroducePat: Introducable with type t = Pat.t = {
     |> Option.map(~f=((a, b)) => (a, b, false));
   let to_segment = (~settings, pattern, already_parenthesized) =>
     ExpToSegment.any_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
       ~already_paren=already_parenthesized,
       ~settings,
       Pat(pattern),
@@ -222,13 +243,31 @@ module IntroduceExp: Introducable with type t = Exp.t = {
             string("")
             |> (exp => (exp, List.hd_exn(exp.annotation.ids), true)),
           )
-        | _ => None
+        | Atom(Int | SInt | Nat | Float | Bool)
+        | Sum(_)
+        | Unknown(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | TypAbs(_)
+        | TypParamAp(_)
+        | TypTuple(_)
+        | Deferral
+        | Label(_)
+        | Parens(_)
+        | Projector(_)
+        | Rec(_)
+        | Path(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | Sig(_)
+        | TypeMember(_) => None
         }
       )
     )
     |> Option.map(~f=((a, b, c)) => (a, b, c));
   let to_segment = (~settings, expression, already_parenthesized) =>
     ExpToSegment.exp_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
       ~already_paren=already_parenthesized,
       ~settings,
       expression,
@@ -266,7 +305,9 @@ module Make =
       List.concat_map(z.selection.content, ~f=(p: Piece.t) =>
         switch (p) {
         | Grout(g) => List.map(Grout.owed_spaces(g), ~f=Piece.secondary)
-        | _ => []
+        | Tile(_)
+        | Secondary(_)
+        | Projector(_) => []
         }
       );
     let seg = owed @ seg;
@@ -355,6 +396,8 @@ let introduce = (ci: option(Info.t), z: Zipper.t) => {
     ) =>
     module IP = Make(IntroducePat);
     IP.introduce(z, MatchedTyp.head(ctx, ana));
+  /* What is introduced follows from the type that is expected, and only a
+     hole for an expression or a pattern has one. */
   | _ => None
   };
 };
