@@ -84,6 +84,25 @@ let pend = (key: string, d: int): unit =>
 let settled = (key: string): bool =>
   pending_clears^ == 0 && !Util.Maps.StringMap.mem(pending^, key);
 
+/* What waits until the database holds all that was saved (when_all_saved). */
+let waiting: ref(list(unit => unit)) = ref([]);
+
+/* A write that failed leaves `committed` behind `cache` at its key. */
+let run_waiting = (): unit =>
+  if (!List.is_empty(waiting^)
+      && pending_clears^ == 0
+      && Util.Maps.StringMap.is_empty(pending^)
+      && Util.Maps.StringMap.equal(String.equal, committed^, cache^)) {
+    let fs = List.rev(waiting^);
+    waiting := [];
+    List.iter(fs, ~f=f => f());
+  };
+
+let when_all_saved = (f: unit => unit): unit => {
+  waiting := [f, ...waiting^];
+  run_waiting();
+};
+
 /* `committed` runs once the transaction commits; `aborted` if it fails. */
 let on_settle =
     (st: IDBStore.store, ~aborted: unit => unit, committed: unit => unit)
@@ -184,6 +203,7 @@ let kv_committed = (key: string, value: string): unit => {
   | Some(v) => journal_set(key, v)
   | None => ()
   };
+  run_waiting();
 };
 
 /* A clear committed: entries journaled since it began were based on the
