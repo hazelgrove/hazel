@@ -705,6 +705,136 @@ let shifted_slash = () => {
   };
 };
 
+/* Empty Copy/Cut returns NothingSelected only for the exact Meta+C/X chords,
+   and a read-only editor ignores Cut/Paste even when nothing is selected. */
+let empty_and_read_only_clipboard = () => {
+  let empty = editor_model();
+  let selected =
+    Web.CodeWithStatics.Model.mk(
+      Editor.Model.mk(
+        ~root=Exp,
+        Test_Editing.perform(
+          Test_TabDispatch.padding_zipper("1 + ¦2"),
+          [Select(All)],
+        ),
+      ),
+    );
+  let show_dispatch: Web.CodeEditable.View.key_dispatch => string =
+    fun
+    | Copy => "Copy"
+    | Cut => "Cut"
+    | Paste => "Paste"
+    | NothingSelected => "NothingSelected"
+    | Escape(_) => "Escape"
+    | Action(_) => "Action"
+    | Ignore => "Ignore";
+  let meta_key = (~shift=false, ~alt=false, sys: Key.sys, name) => {
+    let base = {
+      ...Test_ArrowEscape.plain_key(name),
+      sys,
+      shift: shift ? Down : Up,
+      alt: alt ? Down : Up,
+    };
+    switch (sys) {
+    | Mac => {
+        ...base,
+        meta: Down,
+      }
+    | PC => {
+        ...base,
+        ctrl: Down,
+      }
+    };
+  };
+  let expect = (~read_only=false, label, model, key, expected) =>
+    check(
+      string,
+      label,
+      show_dispatch(expected),
+      show_dispatch(
+        Web.CodeEditable.View.dispatch_key(~read_only, model, key),
+      ),
+    );
+  List.iter(
+    [Key.Mac, PC],
+    ~f=sys => {
+      List.iter(
+        ["c", "C"],
+        ~f=c => {
+          expect("empty copy", empty, meta_key(sys, c), NothingSelected);
+          expect("selected copy", selected, meta_key(sys, c), Copy);
+          expect(
+            "read-only empty copy",
+            ~read_only=true,
+            empty,
+            meta_key(sys, c),
+            NothingSelected,
+          );
+          expect(
+            "read-only selected copy",
+            ~read_only=true,
+            selected,
+            meta_key(sys, c),
+            Copy,
+          );
+          expect(
+            "extra shift on copy",
+            empty,
+            meta_key(~shift=true, sys, c),
+            Ignore,
+          );
+          expect(
+            "extra alt on copy",
+            empty,
+            meta_key(~alt=true, sys, c),
+            Ignore,
+          );
+        },
+      );
+      List.iter(
+        ["x", "X"],
+        ~f=x => {
+          expect("empty cut", empty, meta_key(sys, x), NothingSelected);
+          expect("selected cut", selected, meta_key(sys, x), Cut);
+          expect(
+            "read-only empty cut",
+            ~read_only=true,
+            empty,
+            meta_key(sys, x),
+            Ignore,
+          );
+          expect(
+            "read-only selected cut",
+            ~read_only=true,
+            selected,
+            meta_key(sys, x),
+            Ignore,
+          );
+          expect(
+            "extra shift on cut",
+            empty,
+            meta_key(~shift=true, sys, x),
+            Ignore,
+          );
+          expect(
+            "extra alt on cut",
+            empty,
+            meta_key(~alt=true, sys, x),
+            Ignore,
+          );
+        },
+      );
+      expect(
+        "read-only paste",
+        ~read_only=true,
+        empty,
+        meta_key(sys, "v"),
+        Ignore,
+      );
+    },
+  );
+};
+
 let tests = (
   "KeyChords",
   [
@@ -722,6 +852,11 @@ let tests = (
       "Shift can produce the slash for comments",
       `Quick,
       shifted_slash,
+    ),
+    test_case(
+      "empty Copy/Cut matches exact chords and read-only leaves Cut/Paste",
+      `Quick,
+      empty_and_read_only_clipboard,
     ),
     test_case("a keydown without a key does nothing", `Quick, no_key),
     test_case(

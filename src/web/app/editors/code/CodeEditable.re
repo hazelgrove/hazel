@@ -148,11 +148,25 @@ module Update = {
            ~recalculate=true,
            ~scroll={
              switch (action) {
-             | Move(Point(_)) => Updated.Never
+             | Move(move)
+             | Select(Resize(move)) =>
+               switch (move) {
+               | Point(_) => Updated.Never
+               /* Every goal names a destination independently of the
+                  local stepping rules, so it needs surrounding context. */
+               | Goal(_)
+               | Start
+               | End => Jump
+               | Local(_)
+               | Line(_)
+               | Vertical(_) => Always
+               }
              | Select(All) => Never
-             | Select(Resize(Point(_))) => Never
-             | Move(_)
-             | Select(_)
+             | Probe(StepInto(_)) => Jump
+             | Select(
+                 PointToPoint(_) | Smart(_) | Tile(_) | Term(_) | ToggleFocus |
+                 SetFocus(_),
+               )
              | Destruct(_)
              | Insert(_)
              | Put_down
@@ -162,7 +176,6 @@ module Update = {
              | Cut
              | Reparse
              | Introduce
-             | Probe(StepInto(_))
              | Format(_)
              | AdjustIndent(_, _)
              | ApplyCompletion(_)
@@ -179,7 +192,10 @@ module Update = {
                )
              | Unselect
              | Structural(_)
-             | Probe(_) => Never
+             | Probe(
+                 ToggleManual | ToggleAuto | ToggleStatics | Pin(_) | RemoveAll,
+               ) =>
+               Never
              };
            },
          )
@@ -610,6 +626,8 @@ module View = {
     | Cut
     | Paste
     | Action(Update.t)
+    /* Copy or cut with nothing selected: the key ends here. */
+    | NothingSelected
     | Ignore;
 
   /* Whether nothing is beside a bare caret on this side in the whole editor. */
@@ -667,7 +685,12 @@ module View = {
    * navigation handoffs, clipboard shortcuts, then normal editor handling.
    * Extracted from the Vdom listener so arrow-key behavior is directly
    * testable. */
-  let dispatch_key = (~overrides=[], model: Model.t, key: Key.t): key_dispatch =>
+  let dispatch_key =
+      (~overrides=[], ~read_only=false, model: Model.t, key: Key.t)
+      : key_dispatch => {
+    let sel = model.editor.state.zipper.selection;
+    let nothing_selected =
+      Haz3lcore.Selection.is_empty(sel) || Haz3lcore.Selection.is_buffer(sel);
     /* 1. Check bare-caret navigation handoffs FIRST.
      *    Keyboard.handle_key_event always returns Some for arrows and End,
      *    so handoffs must be checked before delegation. */
@@ -676,9 +699,10 @@ module View = {
     | None =>
       /* 2. Cmd/Ctrl + C/X/V, via the clipboard helpers below. */
       switch (Key.chord(key)) {
-      | Some(([Meta], "c")) => Copy
-      | Some(([Meta], "x")) => Cut
-      | Some(([Meta], "v")) => Paste
+      | Some(([Meta], "c")) => nothing_selected ? NothingSelected : Copy
+      | Some(([Meta], "x")) =>
+        read_only ? Ignore : nothing_selected ? NothingSelected : Cut
+      | Some(([Meta], "v")) => read_only ? Ignore : Paste
       /* Key.t carries open DOM key name strings, not a closed variant; any
        * key other than bare-caret handoffs and clipboard shortcuts goes to
        * normal editor handling. */
@@ -693,6 +717,7 @@ module View = {
         }
       }
     };
+  };
 
   let view =
       (
@@ -837,17 +862,6 @@ module View = {
           @ (
             switch (model.context_menu) {
             | Some(_) => [
-                /* Backdrop for scroll-close. Click handling is done via
-                   ContextMenuListener's document-level event listener. */
-                Node.div(
-                  ~attrs=[
-                    Attr.classes(["context-menu-backdrop"]),
-                    Attr.on_wheel_js_of_ocaml(_ =>
-                      inject(ContextMenu(ContextMenu.Model.Close))
-                    ),
-                  ],
-                  [],
-                ),
                 ContextMenu.view(
                   ~key_label=
                     ShortcutAction.key_label(
@@ -1062,6 +1076,16 @@ module View = {
         /* Check how many clicks have happened recently
          * and cycle between options on-click */
         switch (click_count mod 3 + 1) {
+        | 1
+            when
+              click_count > 0
+              && Option.exists(
+                   List.last(model.editor.state.zipper.selection.content),
+                   ~f=Piece.is_sequence_separator,
+                 ) =>
+          /* A fourth click extends the statement to its sequence. */
+          MouseState.pointerdown_no_count(loc(mouse));
+          inject(Perform(Select(Term(Current))));
         | 1 =>
           /* prepare to drag if the mouse moves */
           PointerCapture.set(mouse.current_target, pointer_id);
@@ -1162,33 +1186,21 @@ module View = {
               switch (
                 dispatch_key(
                   ~overrides=globals.settings.shortcut_overrides,
+                  ~read_only,
                   model,
                   key,
                 )
               ) {
               | Escape(dir) =>
                 Effect.Many([Effect.Prevent_default, escape(dir)])
+              | NothingSelected =>
+                Effect.Many([Effect.Prevent_default, Effect.Stop_propagation])
               | Copy =>
                 Effect.Many([
                   copy_selection(),
                   Effect.Prevent_default,
                   Effect.Stop_propagation,
                 ])
-              /* Check before touching the clipboard or cancelling the event.
-                 In particular Tab must leave a selection-only editor. */
-              | Cut
-              | Paste when read_only => Effect.Ignore
-              | Action(action)
-                  when
-                    Option.exists(accept_action, ~f=accept => !accept(action)) =>
-                switch (action) {
-                /* Debug keys belong to the editor even on a result. The
-                   page would start a benchmark on Shift+F7. */
-                | DebugConsole(_) => Effect.Stop_propagation
-                | Perform(_)
-                | TAB
-                | ContextMenu(_) => Effect.Ignore
-                }
               | Cut =>
                 Effect.Many([
                   copy_selection(),
@@ -1202,6 +1214,19 @@ module View = {
                   Effect.Prevent_default,
                   Effect.Stop_propagation,
                 ])
+              /* Check before cancelling the event. In particular Tab must
+                 leave a selection-only editor. */
+              | Action(action)
+                  when
+                    Option.exists(accept_action, ~f=accept => !accept(action)) =>
+                switch (action) {
+                /* Debug keys belong to the editor even on a result. The
+                   page would start a benchmark on Shift+F7. */
+                | DebugConsole(_) => Effect.Stop_propagation
+                | Perform(_)
+                | TAB
+                | ContextMenu(_) => Effect.Ignore
+                }
               | Action(action) =>
                 Effect.Many([
                   Effect.Prevent_default,

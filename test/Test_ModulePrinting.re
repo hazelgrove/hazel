@@ -101,6 +101,8 @@ let signature_items = [
   "1abc",
 ];
 let around_modules = [
+  "let v : F(One, Two).T = x in v",
+  "let v : F@<Int>(a=One, b=G(Two, 1)).T = x in v",
   "module N () = 1 in N()",
   "module N () = 1 in ??, true",
   "module m() = 1 in m()",
