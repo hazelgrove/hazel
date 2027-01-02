@@ -186,6 +186,63 @@ let reselect_lines = (z: t, num_newlines: int): t => {
   );
 };
 
+/* Keep the surrounding rows commented when both ends are inside a comment. */
+let interior_comment_rows = (z: t): option((string, string, string)) =>
+  switch (z.selection.content, Zipper.char_selection_offsets(z)) {
+  | (
+      [Piece.Secondary({ content: Language.Secondary.Comment(token), _ })],
+      (Some(left), Some(right)),
+    ) =>
+    let (before, rest) = Token.split_nth(token, left + 1);
+    let (selected, after) = Token.split_nth(rest, right - left);
+    switch (
+      String.rsplit2(before, ~on='\n'),
+      String.lsplit2(after, ~on='\n'),
+    ) {
+    | (Some((head, start)), Some((finish, tail))) =>
+      Some((head, start ++ selected ++ finish, tail))
+    | (None, None | Some(_))
+    | (Some(_), None) => None
+    };
+  | (
+      [Piece.Secondary({ content: Comment(_), _ })],
+      (None, None | Some(_)) | (Some(_), None),
+    )
+  | ([Piece.Secondary({ content: Whitespace(_), _ })], _)
+  | ([Piece.Tile(_) | Piece.Grout(_) | Piece.Projector(_)], _)
+  | ([] | [_, _, ..._], _) => None
+  };
+
+let uncomment_interior_rows =
+    (z: t, ~head: string, ~rows: string, ~tail: string, ~root): option(t) => {
+  open OptUtil.Syntax;
+  let was = z;
+  let z =
+    Zipper.destroy_selection(z)
+    |> Zipper.Caret.set(Outer)
+    |> Zipper.insert_segment(_, [Piece.mk_secondary(Id.mk(), head ++ "#")])
+    |> Settle.step(~was, _, ~root);
+  let+ z =
+    Settle.type_text(
+      ~auto_indent=false,
+      Token.to_list("\n" ++ rows ++ "\n"),
+      z,
+      ~root,
+    );
+  let z =
+    Zipper.insert_segment(z, [Piece.mk_secondary(Id.mk(), "#" ++ tail)])
+    |> Settle.go(~was, _, ~root);
+  /* Move back over the retained comment before selecting the code rows. */
+  let z =
+    String.split(tail, ~on='\n')
+    |> List.fold_left(~init=z, ~f=(z, _) =>
+         Move.to_linebreak_raw(Left, z)
+         |> Option.bind(~f=Move.by_char(Left))
+         |> Option.value(~default=z)
+       );
+  reselect_lines(z, List.length(String.split(rows, ~on='\n')) - 1);
+};
+
 /* Toggle comment for multiple lines spanned by the current selection.
  * Extends selection to cover full lines, then processes each line
  * individually from top to bottom. Result remains selected. */
@@ -234,5 +291,12 @@ let toggle_multi = (z: t, ~root): option(t) => {
  * No selection → toggle current line.
  * With selection → toggle all lines the selection spans. */
 let go = (z: t, ~root): option(t) =>
-  !List.is_empty(z.selection.content)
-    ? toggle_multi(z, ~root) : toggle_single(z, ~root);
+  if (List.is_empty(z.selection.content)) {
+    toggle_single(z, ~root);
+  } else {
+    switch (interior_comment_rows(z)) {
+    | Some((head, rows, tail)) =>
+      uncomment_interior_rows(z, ~head, ~rows, ~tail, ~root)
+    | None => toggle_multi(z, ~root)
+    };
+  };
