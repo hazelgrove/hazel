@@ -18,8 +18,11 @@ type lexed = {
 let lex_with_gaps: string => option(lexed);
 /* Convert Menhir's parse directly, retaining the source's hole tokens. */
 let term_of_lexed: lexed => option(Language.Exp.t);
+/* Restore source gaps and dropped triggers in an expanded segment. Pass
+   `Some(dropped)` from a fast parse (which may have editor-added grouping
+   parens), or `None` for a slow parse (which never adds grouping parens). */
 let with_source_gaps:
-  (~dropped: Core.Int.Set.t=?, string, Segment.t) => Segment.t;
+  (~dropped: option(Core.Int.Set.t), string, Segment.t) => Segment.t;
 type materialize = (string, Segment.t) => option(Piece.t);
 /* Whether two float tokens spell the same float */
 let float_equal_toks: (string, string) => bool;
