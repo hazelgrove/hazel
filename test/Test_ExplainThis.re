@@ -251,8 +251,6 @@ let corpus = [
   ("tuple3", "(1, 2, 3)"),
   ("unop-not", "!true"),
   ("power", "2 ** 4"),
-  /* Partial application — its doc links a synthesized id that is not a real
-     term, which shows up as <unmapped>. */
   ("deferred-ap", "let plus = fun (x, y) -> x + y in plus(1, _)"),
   /* Module paths and member access, in types and terms, and a tuple type
      projection for contrast. */
@@ -1630,14 +1628,49 @@ let narrow_with = (~highlight, ~sidebar_show) => {
 let narrow_result =
   Alcotest.(pair(bool, option(list(pair(string, string)))));
 
+let saved_highlight = () => {
+  open Web;
+  let settings = Settings.Model.init;
+  let check = (highlight, expected) => {
+    let stored =
+      Settings.Store.serialize({
+        ...settings,
+        explainThis: {
+          ...settings.explainThis,
+          highlight,
+        },
+      })
+      |> Sexplib.Sexp.of_string
+      |> Settings.Store.t_of_sexp;
+    Alcotest.check(
+      Alcotest.testable(ExplainThisModel.Settings.pp_highlight, Poly.equal),
+      "highlight after reload",
+      expected,
+      stored.explainThis.highlight,
+    );
+  };
+  check(One(Focus, Id.mk(), None), NoHighlight);
+  check(One(Pointer, Id.mk(), Some(Id.mk())), NoHighlight);
+  check(All, All);
+  check(NoHighlight, NoHighlight);
+};
+
 let narrow_color_map_tests = [
+  Alcotest.test_case(
+    "only show all survives a reload",
+    `Quick,
+    saved_highlight,
+  ),
   Alcotest.test_case(
     "narrow_color_map One(id) keeps only that entry", `Quick, () =>
     Alcotest.check(
       narrow_result,
       "result",
       (true, Some([("b", "blue")])),
-      narrow_with(~highlight=One(Id.mk_str("b")), ~sidebar_show=true),
+      narrow_with(
+        ~highlight=One(Pointer, Id.mk_str("b"), None),
+        ~sidebar_show=true,
+      ),
     )
   ),
   Alcotest.test_case(
@@ -1646,7 +1679,10 @@ let narrow_color_map_tests = [
       narrow_result,
       "result",
       (true, Some([])),
-      narrow_with(~highlight=One(Id.mk_str("zzz")), ~sidebar_show=true),
+      narrow_with(
+        ~highlight=One(Pointer, Id.mk_str("zzz"), None),
+        ~sidebar_show=true,
+      ),
     )
   ),
   Alcotest.test_case("narrow_color_map All keeps every entry", `Quick, () =>
@@ -1975,10 +2011,222 @@ let float_spelling = () =>
     },
   );
 
+module HoverNode = Virtual_dom_test_helpers.Node_helpers;
+
+/* Each link highlights its target. Show All also colors the other
+   arguments in that group, which have no link of their own. */
+let partial_application_links = () => {
+  let check = (source, expected) => {
+    let info_map = info_map_of(source);
+    let doc =
+      Id.Map.data(info_map)
+      |> List.filter_map(~f=doc_of(~docs))
+      |> List.find_exn(~f=(d: ET.doc) =>
+           Poly.equal(d.form.id, Web.ExplainThisForm.DeferredApExp)
+         );
+    let (colors, _) = ET.color_map_of(~globals, Doc(doc));
+    let (_, (links, _)) =
+      ET.mk_translation(~globals, ~inject=_ => (), doc.explanation);
+    let targets =
+      Id.Map.to_alist(links)
+      |> List.map(~f=((id, color)) => {
+           Alcotest.(check(option(string)))(
+             "editor color",
+             Some(color),
+             Id.Map.find(colors, id),
+           );
+           let others =
+             Id.Map.to_alist(colors)
+             |> List.filter_map(~f=((arg, c)) =>
+                  String.equal(c, color) && !Id.equal(arg, id)
+                    ? Some(canonical_id(info_map, arg)) : None
+                )
+             |> List.sort(~compare=String.compare);
+           (canonical_id(info_map, id), others);
+         })
+      |> List.sort(~compare=Poly.compare);
+    Alcotest.(check(list(pair(string, list(string)))))(
+      source,
+      expected,
+      targets,
+    );
+  };
+  check(
+    "let plus = fun (x, y) -> x + y in plus(1, _)",
+    [("1", []), ("_", []), ("plus", [])],
+  );
+  check(
+    "let f = fun (a, b, c) -> a in f(_, 2, 3)",
+    [("2", ["3"]), ("_", []), ("f", [])],
+  );
+  check("let f = fun (a, b) -> a in f(_, _)", [("_", ["_"]), ("f", [])]);
+};
+
+/* Check what the editor will show by applying the real settings update. */
+let watch_highlight = (injected: ref(list(Web.Globals.Action.t))) => {
+  let settings = ref(Web.Settings.Model.init);
+  (link, event_name) => {
+    injected := [];
+    HoverNode.trigger(link, ~event_name);
+    switch (injected^) {
+    | [Set(ExplainThis(SetHighlight(change)))] =>
+      settings :=
+        Web.Settings.Update.update(
+          ~mode=Scratch,
+          ~tutorial_reference_available=false,
+          ~settings=settings^,
+          ~action=ExplainThis(SetHighlight(change)),
+        ).
+          model
+    /* Each focus or pointer event must dispatch exactly one highlight change.
+       Every other action or sequence is a test failure. */
+    | _ => Alcotest.fail("expected a highlight change")
+    };
+    switch (settings^.explainThis.highlight) {
+    | One(_, id, _) => Some(id)
+    | NoHighlight => None
+    | All => Alcotest.fail("unexpected show all")
+    };
+  };
+};
+
+/* The sidebar for `let x = 1 in x`, on its `let`, and what its links do. */
+let let_sidebar = () => {
+  let injected = ref([]);
+  let globals = {
+    ...globals,
+    inject_global: action =>
+      Ui_effect.of_sync_fun(() => injected := [action, ...injected^], ()),
+  };
+  let exp = AtOnce.exp("let x = 1 in x");
+  let info = Id.Map.find(statics(exp), Exp.rep_id(exp)) |> Option.value_exn;
+  let d = doc_of(~docs, info) |> Option.value_exn;
+  let node =
+    ET.view(
+      ~globals,
+      ~inject=_ => Ui_effect.Ignore,
+      ~explainThisModel=docs,
+      {
+        cursor: Some(info),
+        indicated: None,
+        deduction: None,
+      },
+    )
+    |> HoverNode.unsafe_convert_exn;
+  Alcotest.(check(int))("colored pieces", 3, List.length(d.colorings));
+  let colors = ET.color_map_of(~globals, Doc(d));
+  let links =
+    List.map(
+      d.colorings,
+      ~f=((_, id)) => {
+        let (color, _) = Web.ColorSteps.get_color(id, colors);
+        let select = selector => HoverNode.select_first_exn(node, ~selector);
+        let piece =
+          select(".syntactic-form svg.highlight-code-" ++ color ++ " > path");
+        let prose = select(".explanation-contents .highlight-" ++ color);
+        (color, id, piece, prose);
+      },
+    );
+  (links, injected);
+};
+
+/* The last link entered wins. When either input leaves, only the
+   other input can still have a target, possibly on a different link. */
+let link_highlight_law =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=200,
+    "leaving a link restores the term under the other input",
+    QCheck.(list_small(pair(bool, int_bound(5)))),
+    moves => {
+      let (pairs, injected) = let_sidebar();
+      let links =
+        List.concat_map(pairs, ~f=((_, id, piece, prose)) =>
+          [(piece, id), (prose, id)]
+        );
+      let trigger = watch_highlight(injected);
+      let term = Alcotest.(option(testable(Id.pp, Id.equal)));
+      let pointer = ref(None);
+      let focus = ref(None);
+      List.iter(
+        moves,
+        ~f=((of_pointer, index)) => {
+          let (current, other, enter, leave) =
+            of_pointer
+              ? (pointer, focus, "onmouseenter", "onmouseleave")
+              : (focus, pointer, "onfocus", "onblur");
+          switch (current^) {
+          | None =>
+            let (link, id) = List.nth_exn(links, index);
+            Alcotest.check(term, enter, Some(id), trigger(link, enter));
+            current := Some((link, id));
+          | Some((link, _)) =>
+            Alcotest.check(
+              term,
+              leave,
+              Option.map(other^, ~f=snd),
+              trigger(link, leave),
+            );
+            current := None;
+          };
+        },
+      );
+      true;
+    },
+  );
+
+let syntax_form_hover = () => {
+  let (pairs, injected) = let_sidebar();
+  List.iter(
+    pairs,
+    ~f=((color, id, piece, _)) => {
+      let check_events = (events, expected) => {
+        injected := [];
+        List.iter(events, ~f=event_name =>
+          HoverNode.trigger(piece, ~event_name)
+        );
+        let action =
+          Alcotest.testable(
+            Fmt.of_to_string(Web.Globals.Action.show),
+            Poly.equal,
+          );
+        Alcotest.check(
+          Alcotest.list(action),
+          color ++ " " ++ String.concat(~sep=", ", events),
+          expected,
+          List.rev(injected^),
+        );
+      };
+      let set = change =>
+        Web.Globals.Action.Set(ExplainThis(SetHighlight(change)));
+      check_events(
+        ["onmouseenter", "onmouseleave"],
+        [set(Enter(Pointer, id)), set(Leave(Pointer))],
+      );
+      check_events(
+        ["onfocus", "onblur"],
+        [set(Enter(Focus, id)), set(Leave(Focus))],
+      );
+      /* The jump may remove the link before a leave event. */
+      check_events(
+        ["onmouseenter", "onclick"],
+        [set(Enter(Pointer, id)), set(Clear), JumpToTile(id)],
+      );
+    },
+  );
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
+  @ link_highlight_law
   @ [
+    Alcotest.test_case("syntax form hover", `Quick, syntax_form_hover),
+    Alcotest.test_case(
+      "partial application links",
+      `Quick,
+      partial_application_links,
+    ),
     Alcotest.test_case(
       "member explanations cover a projection from a signature",
       `Quick,

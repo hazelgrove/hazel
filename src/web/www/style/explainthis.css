@@ -125,8 +125,29 @@
   z-index: var(--explainthis-expander-z);
 }
 
+/* Let the pointer pass through the diagram text and the expander box. */
+#explain-this .syntactic-form > .code-container > .code,
+#explain-this .expandable-target {
+  pointer-events: none;
+}
+
+#explain-this .arrow,
+#explain-this .specificity-options-menu {
+  pointer-events: auto;
+}
+
+/* Only painted paths opt back in, so overlapping boxes do not steal hover. */
+#explain-this .syntactic-form .color-highlights svg {
+  pointer-events: none;
+}
+
 #explain-this .clickable {
   cursor: pointer;
+}
+
+#explain-this .clickable:focus-visible {
+  outline: 2px solid var(--primary-accent);
+  outline-offset: -2px;
 }
 
 /* https://css-tricks.com/snippets/css/css-triangle/ */
