@@ -24,43 +24,45 @@ let equal_terms =
       exp
   );
 
+/* Printing a generated term puts parentheses back around tuples.
+   Also draw the bare commas that the editor saves. */
+let bare_tuple = {
+  open QCheck.Gen;
+  let field =
+    map(
+      QCheck_Util.show_core_typ,
+      QCheck_Util.arb_typ(~minimal_idents=false, 2).gen,
+    );
+  let* (prefix, suffix) =
+    oneof_list([
+      ("type T = ", " in 1"),
+      ("use ", " in 1"),
+      ("module M = {type T = ", "} in 1"),
+      ("module M : {type T = ", "} = {} in 1"),
+    ]);
+  let entry = {
+    let* label = option(MenhirParser.AST.gen_ident(~minimal_idents=true));
+    let+ ty = field;
+    switch (label) {
+    | Some(l) => l ++ "=" ++ ty
+    | None => ty
+    };
+  };
+  let+ entries = list_size(int_range(2, 5), entry);
+  let fields = String.concat(~sep=", ", entries);
+  (prefix ++ fields ++ suffix, prefix ++ "(" ++ fields ++ ")" ++ suffix);
+};
+
 let fuzzed = size => {
   open QCheck;
   let gen = {
     open Gen;
-    /* Printing a generated term puts parentheses back around tuples.
-       Also draw the bare commas that the editor saves. */
-    let bare_tuple = {
-      let field =
-        map(
-          QCheck_Util.show_core_typ,
-          QCheck_Util.arb_typ(~minimal_idents=false, 2).gen,
-        );
-      let* (prefix, suffix) =
-        oneof_list([
-          ("type T = ", " in 1"),
-          ("use ", " in 1"),
-          ("module M = {type T = ", "} in 1"),
-          ("module M : {type T = ", "} = {} in 1"),
-        ]);
-      let entry = {
-        let* label =
-          option(MenhirParser.AST.gen_ident(~minimal_idents=true));
-        let+ ty = field;
-        switch (label) {
-        | Some(l) => l ++ "=" ++ ty
-        | None => ty
-        };
-      };
-      let+ entries = list_size(int_range(2, 5), entry);
-      prefix ++ String.concat(~sep=", ", entries) ++ suffix;
-    };
     let printed =
       map(
         QCheck_Util.show_core_exp,
         QCheck_Util.arb_exp(~minimal_idents=false, size).gen,
       );
-    let* text = oneof_weighted([(9, printed), (1, bare_tuple)]);
+    let* text = oneof_weighted([(9, printed), (1, map(fst, bare_tuple))]);
     let+ choices = array_size(int_bound(24), int_bound(5));
     (text, choices);
   };
@@ -76,7 +78,8 @@ let parses_the_printed_program = text => {
   let fail = what => QCheck.Test.fail_reportf("%s:\n%s", what, text);
   switch (make_term_parse(text), menhir_parse(text)) {
   | (Some(editor), Some(grammar)) =>
-    equal_terms(editor, grammar) || fail("The two read different programs")
+    Equality.syntactic.exp(editor, grammar)
+    || fail("The two read different programs")
   | (Some(_), None) => fail("The grammar doesn't read what the editor reads")
   | (None, _) => fail("The editor doesn't read")
   };
