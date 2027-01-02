@@ -688,6 +688,14 @@ let rec get_num_of_functions = (e: t) =>
     };
   };
 
+let get_num_of_defined_functions = (p: Pat.t, def: t): option(int) =>
+  switch (Pat.get_num_of_vars(p), get_num_of_functions(def)) {
+  | (Some(num_vars), Some(num_fns))
+      when num_vars != 0 && num_vars == num_fns =>
+    Some(num_vars)
+  | (Some(_) | None, Some(_) | None) => None
+  };
+
 let (replace_all_ids, replace_all_ids_typ) = {
   /* fresh ids, implicit nodes staying implicit (Id.derive_implicit);
      keep the lexeme (hole flavor, unknown-op tokens) and a type's names,
