@@ -19,6 +19,14 @@ let text_of = (z: Zipper.t): string =>
 let run = (actions: list(Action.t)): string =>
   Test_Editing.perform(~settings, Zipper.init(), actions) |> text_of;
 
+/* Enter already suggests the canonical indent. Start with deliberately
+   misplaced lines so only the completion trigger can repair them. */
+let complete = (~before, actions) => {
+  let z = Test_Editing.parse_text(before);
+  check(string, "misindented before completion", before, text_of(z));
+  Test_Editing.perform(~settings, z, actions) |> text_of;
+};
+
 let reformat_tests = [
   test_case(
     "Automatic indentation keeps trailing spaces inside a completed form",
@@ -42,8 +50,7 @@ let reformat_tests = [
     "closing paren re-indents multiline contents",
     `Quick,
     () => {
-      /* ( newline 1 + 2 — unindented because typed flat — then ) */
-      let got = run(type_all("(\n1\n+ 2)"));
+      let got = complete(~before="(\n1\n    + 2", [Insert(")")]);
       check(
         string,
         "child shifted to continuation indent",
@@ -56,9 +63,7 @@ let reformat_tests = [
     "dropped `in` re-indents the definition",
     `Quick,
     () => {
-      /* let x = <newline> 1 + 2 <newline> then complete with in;
-         the definition lines were typed flat */
-      let got = run(type_all("let x =\n1\n+ 2\nin 3"));
+      let got = complete(~before="let x =\n    1\n+ 2\n", type_all("in 3"));
       check(
         string,
         "definition shifted under let",
@@ -81,12 +86,13 @@ let reformat_tests = [
     "setting off leaves indentation alone",
     `Quick,
     () => {
-      /* enter-indent still fires (it is not this setting), but the
-         continuation line stays un-fixed after the paren completes */
+      /* enter-indent still fires (it is not this setting): it keeps the
+         continuation line inside the open paren. With the setting off,
+         completing the paren does not touch the over-indented `+ 3` */
       let got =
-        Test_Editing.perform(Zipper.init(), type_all("(\n1\n+ 2)"))
+        Test_Editing.perform(Zipper.init(), type_all("(\n1\n+ 2\n  + 3)"))
         |> text_of;
-      check(string, "no fix when disabled", "(\n  1\n+ 2)", got);
+      check(string, "no fix when disabled", "(\n  1\n  + 2\n    + 3)", got);
     },
   ),
   test_case(
@@ -95,12 +101,13 @@ let reformat_tests = [
     () => {
       /* the let never gets its `in`, so the child is unsettled and no
          per-line re-derivation happens: the as-typed indentation — the
-         user's completion signal — is preserved (delta here is 0) */
+         user's completion signal — is preserved (delta here is 0).
+         Enter after `1` stays in the definition (its `in` is pending) */
       let got = run(type_all("(\nlet y =\n1\n3)"));
       check(
         string,
         "unsettled child preserved as typed",
-        "(\n  let y =\n    1\n   3)",
+        "(\n  let y =\n    1\n     3)",
         got,
       );
     },
@@ -109,6 +116,38 @@ let reformat_tests = [
 
 /* === Region trigger: pasted lines re-indent === */
 let paste_tests = [
+  test_case(
+    "a paste restores each comment's own margin when its line moves back",
+    `Quick,
+    () => {
+      let clipboard = "\n  #( first\nb )#\n  #( second\n c )#";
+      let pasted =
+        Test_Editing.perform(
+          ~settings,
+          Test_Editing.parse_text("1"),
+          [Paste(clipboard)],
+        );
+      check(
+        string,
+        "both clamped",
+        "1\n#( first\nb )#\n#( second\nc )#",
+        text_of(pasted),
+      );
+      let before_seg = Zipper.unselect_and_zip(pasted);
+      let targets =
+        Indentation.level_map(before_seg) |> Id.Map.map(~f=_ => 2);
+      let restored =
+        LocalReformat.set_lb_indents(targets, pasted)
+        |> LocalReformat.follow_auto_comments(~before_seg);
+      check(string, "original margins", "1" ++ clipboard, text_of(restored));
+      check(
+        int,
+        "originals consumed",
+        0,
+        List.length(restored.clamped_comments),
+      );
+    },
+  ),
   test_case(
     "pasted flat lines re-indent to target depth (settled)",
     `Quick,
@@ -139,9 +178,7 @@ let paste_tests = [
     "paste that completes a tile re-indents its contents",
     `Quick,
     () => {
-      /* flat-typed multiline parens completed by PASTING the closer:
-         the completion trigger fires exactly as if it were typed */
-      let got = run(type_all("(\n1\n+ 2") @ [Action.Paste(")")]);
+      let got = complete(~before="(\n1\n    + 2", [Paste(")")]);
       check(
         string,
         "children re-indented on completion-by-paste",

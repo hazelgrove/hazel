@@ -273,6 +273,7 @@ let try_transform =
   let before = z;
   let caret_init = Selection.is_empty(z.selection) ? z.caret : Outer;
   let refractors = z.refractors;
+  let clamped_comments = z.clamped_comments;
   let predecessor_ids = collect_predecessor_ids(z);
   let ancestor_ids =
     z.relatives.ancestors
@@ -291,6 +292,7 @@ let try_transform =
   let z = {
     ...z,
     refractors,
+    clamped_comments,
   };
 
   let reposition = () =>

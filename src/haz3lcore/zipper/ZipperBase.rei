@@ -26,6 +26,13 @@ type t = {
   caret,
   refractors: Refractor.t,
   reversal: reversal(t),
+  [@sexp.default []] [@sexp_drop_if _ => true] [@yojson.default []] [@yojson_drop_if
+                                                                    _ => true
+                                                                    ] [@equal
+                                                                    (_, _) =>
+                                                                    true
+                                                                    ]
+  clamped_comments: list((Util.Id.t, int, string)),
 };
 let update_refractors: (t, Refractor.t => Refractor.t) => t;
 let update_manuals:

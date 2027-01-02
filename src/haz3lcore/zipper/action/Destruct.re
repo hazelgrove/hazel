@@ -41,25 +41,6 @@ let delete_selection = (z: t, ~root) =>
     Some(remove_selection(z));
   };
 
-/* Caret sits in a line's leading whitespace: only spaces between it
-   and an actual linebreak (segment start doesn't count). Returns the
-   space count and the linebreak's id. */
-let leading_whitespace_context = (z: t): option((int, Id.t)) =>
-  if (!List.is_empty(z.selection.content) || z.caret != Outer) {
-    None;
-  } else {
-    let (left_sibs, _) = z.relatives.siblings;
-    let rec count_spaces = (sibs, n) =>
-      switch (sibs) {
-      | [] => None /* Start of segment is not a line start */
-      | [p, ...rest] when Piece.is_space(p) => count_spaces(rest, n + 1)
-      | [Piece.Secondary(w), ..._] when Piece.is_linebreak(Secondary(w)) =>
-        Some((n, w.id))
-      | _ => None
-      };
-    count_spaces(List.rev(left_sibs), 0);
-  };
-
 let left_neighbor_is_whitespace = (z: t): bool =>
   Zipper.generalized_neighbor(Left, z)
   |> Option.exists(~f=Piece.is_whitespace);
@@ -240,7 +221,11 @@ let go_local = (d: Direction.t, chunk: Action.chunkiness, z: t, ~root) => {
       switch (d, leading_whitespace_context(z)) {
       | (Left, Some((n, lb_id))) when n > 0 =>
         let level =
-          Indentation.level_of(~target_id=lb_id, Zipper.unselect_and_zip(z));
+          Indentation.level_of(
+            ~local=true,
+            ~target_id=lb_id,
+            Zipper.unselect_and_zip(z),
+          );
         delete_spaces(n > level ? 1 : min(2, n), z)
         |> Option.map(~f=without_id);
       | (Left | Right, None | Some(_)) => destruct(d, z, ~root)

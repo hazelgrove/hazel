@@ -679,7 +679,7 @@ let fuzz_whitespace = (choices: array(int), s: string): string => {
    out a part (`if`, `case`, `&&`). With `stuck` also what never gets a value:
    holes, unbound names, divisions by zero and a cast that fails. Every
    expression is an Int. */
-let gen_program = (~stuck: bool): Gen.t(string) => {
+let gen_program_with_fuel = (~stuck: bool, fuel): Gen.t(string) => {
   let sp = Printf.sprintf;
   rs => {
     let names = ref(0);
@@ -759,6 +759,63 @@ let gen_program = (~stuck: bool): Gen.t(string) => {
             (2, module_),
           ]);
     };
-    exp([], Gen.int_range(4, 12, rs));
+    exp([], fuel(rs));
   };
+};
+
+let gen_program = (~stuck) =>
+  gen_program_with_fuel(~stuck, Gen.int_range(4, 12));
+
+/* Multiline blocks for typing. As in TypingOrder's gen_tree, put a
+   program in an expression slot. The lines through the last cut
+   start at the column Enter should give them. */
+let gen_block = (~depth) => {
+  open Gen;
+  let nest = ((first, last), body) => [
+    first,
+    ...List.map(body, ~f=line => "  " ++ line) @ last,
+  ];
+  let* member = oneof_list(["max", "x", "n"]);
+  let* inner =
+    oneof_list([
+      nest(
+        ("type IGrades = {", ["} in 1"]),
+        nest(
+          ("module Stats : {", ["}"]),
+          ["let " ++ member ++ " : Int;", "let min : Int"],
+        ),
+      ),
+      nest(
+        ("module M = {", ["} in M"]),
+        nest(
+          ("module N = {", ["}"]),
+          ["let " ++ member ++ " = 1;", "let y = 2"],
+        ),
+      ),
+    ]);
+  let inline = [
+    ("case 1 | 0 =>", ["| _ =>", "  2", "end"]),
+    ("let x =", ["in", "x"]),
+  ];
+  let frames =
+    inline
+    @ [
+      ("(", [")"]),
+      ("[", ["]"]),
+      ("[", ["  , 2", "]"]),
+      ("if true then", ["else", "  2"]),
+      ("if", ["then", "  1", "else", "  2"]),
+    ];
+  let* (inner, last) =
+    oneof([
+      pure((inner, 3)),
+      /* After a one-line body, Enter and the delimiter share a margin. */
+      map(
+        ((first, last)) => ([first ++ " 1", ...last], 1),
+        oneof_list(inline),
+      ),
+      map(frame => (nest(frame, ["1"]), 1), oneof_list(frames)),
+    ]);
+  let+ outer = list_size(depth, oneof_list([("fun x ->", []), ...frames]));
+  (List.fold_right(outer, ~init=inner, ~f=nest), List.length(outer) + last);
 };

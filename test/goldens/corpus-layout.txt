@@ -4712,6 +4712,9 @@ test Some@<Int>(1) == Some(1) end;
 === basic-reference.hz
 # Hazel Language Quick Reference 
 
+# Enter follows the indentation of an unfinished block until a delimiter or a break between sections, such as a blank line.
+# A leading delimiter aligns with its form (a comma with the elements), and turning off Auto re-indent limits this adjustment to the current line and any comment continuing from it.
+
 # Empty holes stand for missing expressions, patterns, or types 
 let empty_hole =  in
 
