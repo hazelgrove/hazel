@@ -18,9 +18,10 @@
 //   "Re-run all jobs" is to try again, e.g. after a network failure.
 // - If the check runs cannot be listed, every wanted check runs.
 //
-// `Full tests` is wanted only when `wantFull` is set (the merge queue and dev),
-// and `Coverage` only when `wantCoverage` is: CI on dev, or on a branch with
-// an open pull request into dev (assumed if that cannot be looked up).
+// `Full tests` and `Browser tests` are wanted only when `wantFull` is set
+// (the merge queue and dev), and `Coverage` only when `wantCoverage` is: CI on
+// dev, or on a branch with an open pull request into dev (assumed if that
+// cannot be looked up).
 //
 // A pull request can be opened after its last push, which then ran without
 // Coverage. On open or reopen, coverage-pr.yml fills that gap for ordinary
@@ -74,6 +75,7 @@ const CHECKS = [
   { output: 'run-static', name: 'checks / Static checks' },
   { output: 'run-fast', name: 'checks / Fast checks' },
   { output: 'run-full', name: 'checks / Full tests' },
+  { output: 'run-browser', name: 'checks / Browser tests' },
   { output: 'run-coverage', name: COVERAGE },
 ];
 
@@ -106,7 +108,11 @@ function latestVerdicts(checkRuns) {
 // Pure decision. `checkRuns` is the commit's check runs, or null if they could
 // not be listed. Returns { outputs, log } where log is human-readable lines.
 function planChecks({ wantFull, wantCoverage, attempt, checkRuns }) {
-  const unwanted = { 'run-full': !wantFull, 'run-coverage': !wantCoverage };
+  const unwanted = {
+    'run-full': !wantFull,
+    'run-browser': !wantFull,
+    'run-coverage': !wantCoverage,
+  };
   const wanted = CHECKS.filter((c) => !unwanted[c.output]);
   const outputs = Object.fromEntries(CHECKS.map((c) => [c.output, 'false']));
   const log = [];

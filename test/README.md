@@ -124,6 +124,12 @@ Only returned results count as compared.
     make test-perf
     ```
 
+- **Run the browser tests (`test/layout_browser.js` and `test/fold_browser.js`):**
+    ```sh
+    make test-browser
+    ```
+    Builds the release web app, serves it on a free loopback port, and runs both suites in headless Chromium (`$CHROMIUM`, or the pinned browser installed by `npx playwright-core install chromium`). Pass a part name on the command line (such as `node test/layout_browser.js URL undoDrawer` or `node test/run_browser.js undoDrawer`) to run one part alone.
+
 ### 2. Using the run_tests Script
 
 The `run_tests` script builds with dune and then invokes the test runner,
