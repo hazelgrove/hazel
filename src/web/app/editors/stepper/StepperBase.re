@@ -812,7 +812,8 @@ and Stepper: {
                 e.editor.syntax,
                 Lazy.force(CodeWithStatics.Model.stale_syntax),
               ) => Calc.Pending
-        | _ => editor
+        | Calculated(_)
+        | Pending => editor
         }
       )
       |> {
