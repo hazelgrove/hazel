@@ -578,6 +578,72 @@ let monotile_id = (piece: option(Piece.t)) =>
   | _ => None
   };
 
+let delimited_delims = (p: Piece.t): option((Token.t, Token.t)) =>
+  switch (Piece.token_of(p)) {
+  | Some(tok) when Token.is_string_or_comment(tok) =>
+    Some(Token.delims(tok))
+  | Some(_)
+  | None => None
+  };
+
+/* Unselected exterior token text for a char-level selection, with
+ * delimiters re-closed on any cut string, comment, or quoted label. */
+let selection_remainders =
+    (z: t): (Segment.t, option(Token.t), option(Token.t)) => {
+  let (left_offset, content, right_offset) = selected_pieces(z);
+  let outside = (edge, offset, keep) =>
+    switch (Option.bind(edge, ~f=Piece.token_of), offset) {
+    | (Some(tok), Some(n)) =>
+      let rest = keep(Token.split_nth(tok, n + 1));
+      String.is_empty(rest) ? None : Some(rest);
+    | (None, _)
+    | (Some(_), None) => None
+    };
+  let left_remainder = outside(List.hd(content), left_offset, fst);
+  let right_remainder = outside(List.last(content), right_offset, snd);
+  /* A string or comment cut by a selection boundary must stay closed:
+   * add back each of its delimiters that falls inside the selection.
+   * Within one piece, the opening delimiter is selected iff the
+   * selection starts at the piece's edge, and likewise the closing one.
+   * Across pieces, a first piece cut partway loses its closing
+   * delimiter and a last piece cut partway loses its opening one. */
+  let with_opening = (opening, rem) =>
+    Some(opening ++ Option.value(rem, ~default=""));
+  let with_closing = (rem, closing) =>
+    Some(Option.value(rem, ~default="") ++ closing);
+  let (left_remainder, right_remainder) =
+    switch (content) {
+    | [] => (left_remainder, right_remainder)
+    | [p] =>
+      switch (delimited_delims(p)) {
+      | None => (left_remainder, right_remainder)
+      | Some((opening, closing)) => (
+          Option.is_none(left_offset)
+            ? with_opening(opening, left_remainder) : left_remainder,
+          Option.is_none(right_offset)
+            ? with_closing(right_remainder, closing) : right_remainder,
+        )
+      }
+    | [first, ...rest] =>
+      let (_, last) = ListUtil.split_last(rest);
+      (
+        switch (left_offset, delimited_delims(first)) {
+        | (Some(_), Some((_, closing))) =>
+          with_closing(left_remainder, closing)
+        | (None, _)
+        | (_, None) => left_remainder
+        },
+        switch (right_offset, delimited_delims(last)) {
+        | (Some(_), Some((opening, _))) =>
+          with_opening(opening, right_remainder)
+        | (None, _)
+        | (_, None) => right_remainder
+        },
+      );
+    };
+  (content, left_remainder, right_remainder);
+};
+
 /* Ids of boundary pieces in a char-level selection that retain unselected
    text after the selection is normalized. Releasing an empty definition
    uses these so surviving partial operands still count even when a cut
@@ -586,25 +652,16 @@ let partial_selection_ids = (z: t): list(Id.t) =>
   if (!has_char_selection(z)) {
     [];
   } else {
-    let (left_offset, content, right_offset) = selected_pieces(z);
-    let kept = (edge, offset, keep) =>
-      switch (edge, offset) {
-      | (Some(p), Some(n)) =>
-        switch (Piece.token_of(p)) {
-        | Some(tok)
-            when
-              Token.is_string_or_comment(tok)
-              || !String.is_empty(keep(Token.split_nth(tok, n + 1))) =>
-          Some(Piece.id(p))
-        | Some(_)
-        | None => None
-        }
+    let (content, left_remainder, right_remainder) = selection_remainders(z);
+    let kept = (edge, rem) =>
+      switch (edge, rem) {
+      | (Some(p), Some(_)) => Some(Piece.id(p))
       | (None, _)
       | (Some(_), None) => None
       };
     List.filter_opt([
-      kept(List.hd(content), left_offset, fst),
-      kept(List.last(content), right_offset, snd),
+      kept(List.hd(content), left_remainder),
+      kept(List.last(content), right_remainder),
     ]);
   };
 
@@ -617,66 +674,7 @@ let normalize_selection = (z: t, ~replacement, ~root) =>
   if (!has_char_selection(z)) {
     (z, None);
   } else {
-    let (left_offset, content, right_offset) = selected_pieces(z);
-
-    let outside = (edge, offset, keep) =>
-      switch (Option.bind(edge, ~f=Piece.token_of), offset) {
-      | (Some(tok), Some(n)) =>
-        let rest = keep(Token.split_nth(tok, n + 1));
-        String.is_empty(rest) ? None : Some(rest);
-      | (None, _)
-      | (Some(_), None) => None
-      };
-    let left_remainder = outside(List.hd(content), left_offset, fst);
-    let right_remainder = outside(List.last(content), right_offset, snd);
-
-    /* A string or comment cut by a selection boundary must stay closed:
-     * add back each of its delimiters that falls inside the selection.
-     * Within one piece, the opening delimiter is selected iff the
-     * selection starts at the piece's edge, and likewise the closing one.
-     * Across pieces, a first piece cut partway loses its closing
-     * delimiter and a last piece cut partway loses its opening one. */
-    let delims = (p: Piece.t): option((Token.t, Token.t)) =>
-      switch (Piece.token_of(p)) {
-      | Some(tok) when Token.is_string_or_comment(tok) =>
-        Some(Token.delims(tok))
-      | Some(_)
-      | None => None
-      };
-    let with_opening = (opening, rem) =>
-      Some(opening ++ Option.value(rem, ~default=""));
-    let with_closing = (rem, closing) =>
-      Some(Option.value(rem, ~default="") ++ closing);
-    let (left_remainder, right_remainder) =
-      switch (content) {
-      | [] => (left_remainder, right_remainder)
-      | [p] =>
-        switch (delims(p)) {
-        | None => (left_remainder, right_remainder)
-        | Some((opening, closing)) => (
-            Option.is_none(left_offset)
-              ? with_opening(opening, left_remainder) : left_remainder,
-            Option.is_none(right_offset)
-              ? with_closing(right_remainder, closing) : right_remainder,
-          )
-        }
-      | [first, ...rest] =>
-        let (_, last) = ListUtil.split_last(rest);
-        (
-          switch (left_offset, delims(first)) {
-          | (Some(_), Some((_, closing))) =>
-            with_closing(left_remainder, closing)
-          | (None, _)
-          | (_, None) => left_remainder
-          },
-          switch (right_offset, delims(last)) {
-          | (Some(_), Some((opening, _))) =>
-            with_opening(opening, right_remainder)
-          | (None, _)
-          | (_, None) => right_remainder
-          },
-        );
-      };
+    let (content, left_remainder, right_remainder) = selection_remainders(z);
 
     let left_str = Option.value(left_remainder, ~default="");
     let right_str = Option.value(right_remainder, ~default="");
@@ -693,7 +691,10 @@ let normalize_selection = (z: t, ~replacement, ~root) =>
        literal under the caret until its replacement is ready to be read. */
     let parts =
       switch (content) {
-      | [p] when !String.is_empty(replacement) && Option.is_some(delims(p)) =>
+      | [p]
+          when
+            !String.is_empty(replacement)
+            && Option.is_some(delimited_delims(p)) =>
         Some((left_str, right_str))
       | _ => None
       };
