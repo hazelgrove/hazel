@@ -2187,19 +2187,26 @@ let tests = (
       "every key agrees with a fresh check and evaluation",
     )
   @ law(
-      ~quick=1,
+      ~quick=2,
       ~parts=20,
-      /* Short histories: a native quote paste, or a few keys on a slide. */
+      /* Short histories: a native quote paste with follow-up edits, or a few keys on a slide. */
       ~cases=
-        QCheck.Gen.oneof([
-          textarea_pastes(QCheck.Gen.return("\"")),
-          histories_of(
-            ~min_blocks=2,
-            ~max_blocks=4,
-            ~slide=slide_slice(~max_lines=4),
-            (),
-          ),
-        ]),
+        QCheck.Gen.(
+          oneof([
+            {
+              let* paste = textarea_pastes(return("\""));
+              let+ steps =
+                list_size(int_range(2, 4), block(~slides=true, "\"\""));
+              paste @ List.concat(steps);
+            },
+            histories_of(
+              ~min_blocks=2,
+              ~max_blocks=4,
+              ~slide=slide_slice(~max_lines=4),
+              (),
+            ),
+          ])
+        ),
       ~slow_cases=histories_of(~slide=slide_source, ()),
       ~max_shrinks=60,
       ~evaluate=evaluate_scratch,
