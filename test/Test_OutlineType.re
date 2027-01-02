@@ -109,6 +109,7 @@ let printed_forms = () =>
   List.iter(
     [
       "{ let x : (Int, String); module N : {type A; let y : A} }",
+      "{ let (x : Int) }",
       "(_ = String)",
       "(Int -> Bool) -> String",
       "Int -> Bool -> Int",
@@ -431,9 +432,18 @@ let single_line_signature_keeps_diff = () => {
   );
 };
 
+let parenthesized_sig_item = () =>
+  check(
+    bool,
+    "{ let (x : Int) }",
+    true,
+    outline_reads_back(read("{ let (x : Int) }")),
+  );
+
 let tests = (
   "OutlineType",
   [
+    test_case("parenthesized_sig_item", `Quick, parenthesized_sig_item),
     test_case(
       "single_line_signature_keeps_diff",
       `Quick,

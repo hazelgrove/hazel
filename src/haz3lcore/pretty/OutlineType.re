@@ -13,7 +13,7 @@ let prefix = (~settings, item) => {
   |> String.chop_prefix_if_exists(~prefix="{")
   |> String.chop_suffix_if_exists(~suffix="}")
   |> String.strip
-  |> String.chop_suffix_if_exists(~suffix="…");
+  |> String.chop_suffix(~suffix="…");
 };
 
 /* Ask the parenthesizer about just the exposed operator. A shared
@@ -61,19 +61,23 @@ let rec make = (~already_paren=false, ~settings, ~ctx, ty: Typ.t) => {
     group(~noun?, ~inline, ~opener, ~closer, ~separator, ~child, xs);
   let one = t => ("", child(t));
   let enclosed = t => ("", child(~already_paren=true, t));
-  let entry = (ctx, item: Sig.t) =>
+  let entry = (ctx, item: Sig.t) => {
+    let whole = () => (
+      "",
+      fragment(
+        lazy(ExpToSegment.any_to_segment(~settings, ~ctx, Sig(item))),
+      ),
+    );
     switch (Sig.typ_of_item(item)) {
-    | Some(t) when !Sig.has_unknown_type(item) => (
-        prefix(~settings, item),
-        child(~ctx, t),
-      )
-    | _ => (
-        "",
-        fragment(
-          lazy(ExpToSegment.any_to_segment(~settings, ~ctx, Sig(item))),
-        ),
-      )
+    | Some(t) when !Sig.has_unknown_type(item) =>
+      switch (prefix(~settings, item)) {
+      | Some(p) => (p, child(~ctx, t))
+      | None => whole()
+      }
+    | Some(_)
+    | None => whole()
     };
+  };
   let component = (~single, it: TupleEntry.t(Typ.t)) => {
     let label =
       switch (it) {
