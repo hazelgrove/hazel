@@ -1587,6 +1587,8 @@ let law_tells_unit_arguments_apart =
         "{ module m%s = 1 }",
         "let f%s = 0 in f",
         "f%s",
+        "1 : T%s",
+        "type S = + A%s in 1",
       ],
       ~f=source => {
         let at = args =>
