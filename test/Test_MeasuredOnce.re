@@ -27,6 +27,8 @@ let count_action =
   | Redo => QuickAndSlow.reach(redone)
   | Edit(Project(_)) => QuickAndSlow.reach(projected)
   | Edit(Probe(_)) => QuickAndSlow.reach(probed)
+  /* Only the gestures named above have counters. Every key, including
+     any new edit, still goes through check_edit. */
   | Edit(_)
   | Tab => ();
 
