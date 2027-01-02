@@ -312,6 +312,56 @@ let empty_module_inline = () => {
   );
 };
 
+/* An empty search reports status text; clicking a local name jumps to it. */
+let search_empty_and_jump = () => {
+  module Js = Js_of_ocaml.Js;
+  let nothing = Js.Unsafe.inject(Js.wrap_callback(() => ()));
+  let jumped = ref([]);
+  let globals = {
+    ...Test_ContextInspector.globals,
+    inject_global: action => {
+      jumped := [action, ...jumped^];
+      Ui_effect.Ignore;
+    },
+  };
+  let id = Id.mk();
+  let ctx = Typ.bind_var(builtin, ~name="alpha", ~typ=int, ~id, ()) |> fst;
+  let empty =
+    Web.ContextInspector.tree(
+      ~globals,
+      ~width=76,
+      ~rows=10,
+      ~query="zzzz_no_such_name",
+      ctx,
+    )
+    |> H.unsafe_convert_exn;
+  check(
+    bool,
+    "empty search shows status message",
+    true,
+    String.is_substring(
+      Test_ContextInspector.text(empty),
+      ~substring="No matching names",
+    ),
+  );
+  let shown =
+    Web.ContextInspector.tree(~globals, ~width=76, ~rows=10, ~query="", ctx)
+    |> H.unsafe_convert_exn;
+  H.User_actions.click_on(
+    H.select_first_exn(shown, ~selector=".context-entry button.name"),
+    ~extra_event_fields=[("stopPropagation", nothing)],
+  );
+  check(
+    bool,
+    "clicking local name jumps to its binding id",
+    true,
+    switch (jumped^) {
+    | [Web.Globals.Update.JumpToTile(target)] => Id.equal(target, id)
+    | _ => false
+    },
+  );
+};
+
 let tests = (
   "ScopeOutline",
   [
@@ -320,6 +370,7 @@ let tests = (
     test_case("sibling_type_in_search", `Quick, sibling_type_in_search),
     test_case("prelude_pages", `Quick, prelude_pages),
     test_case("empty_module_inline", `Quick, empty_module_inline),
+    test_case("search_empty_and_jump", `Quick, search_empty_and_jump),
   ]
   @ QuickAndSlow.law(
       ~quick=4,

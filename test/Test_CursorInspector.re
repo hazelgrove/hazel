@@ -3845,5 +3845,106 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "expanded panel lists all member suggestions and names type member mismatches",
+      `Quick,
+      () => {
+        module Js = Js_of_ocaml.Js;
+        let win = Js_of_ocaml.Dom_html.window;
+        let saved_raf: Js.Unsafe.any =
+          Js.Unsafe.get(win, "requestAnimationFrame");
+        let nothing = Js.Unsafe.inject(Js.wrap_callback(() => ()));
+        Js.Unsafe.set(win, "requestAnimationFrame", nothing);
+        let globals =
+          Web.Globals.Model.{
+            ...init(~settings=Web.Settings.Model.init, ()),
+            inject_global: _ => Ui_effect.Ignore,
+          };
+        let click_toggle = info => {
+          let view =
+            Web.CursorInspector.view(
+              ~globals,
+              {
+                ...Web.Cursor.empty,
+                inspected: Some(info),
+              },
+            )
+            |> H.unsafe_convert_exn;
+          H.User_actions.click_on(
+            H.select_first_exn(view, ~selector="#details-toggle"),
+            ~extra_event_fields=[("stopPropagation", nothing)],
+          );
+        };
+        let panel_text = info =>
+          Web.CursorInspector.expanded_view(
+            ~globals,
+            {
+              ...Web.Cursor.empty,
+              inspected: Some(info),
+            },
+          )
+          |> H.unsafe_convert_exn
+          |> H.inner_text;
+        let missing =
+          find(
+            infos(
+              "module M = { let v1 = 1; let v2 = 2; let v3 = 3; let v4 = 4; let v5 = 5; let v6 = 6; let v7 = 7 } in M.none",
+            ),
+            ~f=
+              fun
+              | InfoLabel({ user_term: { term: Label("none"), _ }, _ }) =>
+                true
+              | _ => false,
+          );
+        let mismatch =
+          find(
+            infos(
+              "module M : { type T = { let x : Int } } = { type T = { let x : Bool } } in M",
+            ),
+            ~f=
+              fun
+              | InfoTyp({ marks, _ })
+              | InfoExp({ marks, _ }) =>
+                List.exists(
+                  marks,
+                  ~f=
+                    fun
+                    | ModuleTypeMemberMismatch(_) => true
+                    | _ => false,
+                )
+              | _ => false,
+          );
+        Exn.protect(
+          ~f=
+            () => {
+              click_toggle(missing);
+              let shown = panel_text(missing);
+              check(
+                bool,
+                "expanded panel lists all members: " ++ shown,
+                true,
+                String.is_substring(shown, ~substring="v6")
+                && String.is_substring(shown, ~substring="v7")
+                && !String.is_substring(shown, ~substring="more"),
+              );
+              let compared = panel_text(mismatch);
+              check(
+                bool,
+                "expanded panel names mismatched type member: " ++ compared,
+                true,
+                String.is_substring(
+                  compared,
+                  ~substring="Type mismatch at type T · x",
+                ),
+              );
+            },
+          ~finally=
+            () => {
+              click_toggle(missing);
+              Js.Unsafe.set(win, "requestAnimationFrame", saved_raf);
+            },
+        );
+      },
+    ),
   ],
 );
