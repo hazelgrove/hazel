@@ -598,7 +598,7 @@ let with_sidebar_fields =
     };
   switch (Settings.Store.sexp_of_t(settings)) {
   | List(fields) => List(List.map(fields, ~f=rewrite)) |> to_string
-  | _ => fail("expected versioned settings")
+  | Atom(_) => fail("expected versioned settings")
   };
 };
 
@@ -641,15 +641,24 @@ let incompatible_settings = () => {
   );
 };
 
-/* Missing modes get defaults, and a saved mode keeps its panel. */
-let partial_settings_load = () => {
+let without_field = (name: string, fields: list(Sexplib.Sexp.t)) =>
+  List.filter(
+    fields,
+    ~f=
+      fun
+      | Sexplib.Sexp.List([Atom(k), _]) => !String.equal(k, name)
+      | Atom(_)
+      | List(_) => true,
+  );
+
+/* Incomplete settings are not filled in with invented defaults: unreadable
+   local settings fall back as a whole, and imports are refused before saving. */
+let incomplete_settings_rejected = () => {
   HazelDB.kv_clear();
   Exn.protect(
     ~f=
       () => {
-        /* A blob whose by_mode lacks some modes defaults just those */
-        HazelDB.kv_save(
-          settings_key,
+        let partial_by_mode =
           customized
           |> with_sidebar_fields(
                List.map(~f=(field: Sexplib.Sexp.t) =>
@@ -669,14 +678,48 @@ let partial_settings_load = () => {
                      )
                    : field
                ),
-             ),
-        );
-        check_all_modes(
-          "partial by_mode defaults missing modes",
-          m =>
-            EditorMode.equal(m, Scratch)
-              ? state(Probes, true) : default_for(m),
-          Settings.Store.load(),
+             );
+        let missing_sidebar_field =
+          customized |> with_sidebar_fields(without_field("settings_folded"));
+        let missing_flagpole =
+          switch (Settings.Store.sexp_of_t(customized)) {
+          | List(fields) =>
+            Sexplib.Sexp.List(without_field("quiver_flagpole", fields))
+            |> Sexplib.Sexp.to_string
+          | Atom(_) => fail("expected versioned settings")
+          };
+        List.iter(
+          [
+            ("partial by_mode", partial_by_mode),
+            ("missing settings_folded", missing_sidebar_field),
+            ("missing quiver_flagpole", missing_flagpole),
+          ],
+          ~f=((label, data)) => {
+            HazelDB.kv_save(settings_key, data);
+            check(
+              string,
+              label ++ " falls back as a whole",
+              Settings.Store.serialize(Settings.Store.default()),
+              Settings.Store.serialize(Settings.Store.load()),
+            );
+            Settings.Store.save(customized);
+            let refused =
+              try(
+                {
+                  Settings.Store.import(data);
+                  false;
+                }
+              ) {
+              | Settings.Store.Unsupported_format(_) => true
+              };
+            check(bool, label ++ " refused on import", true, refused);
+            check(
+              string,
+              label ++ " kept saved settings",
+              Settings.Store.serialize(customized),
+              Settings.Store.serialize(Settings.Store.load()),
+            );
+          },
         );
       },
     ~finally=() => HazelDB.kv_clear(),
@@ -1205,9 +1248,9 @@ let tests = (
       incompatible_settings,
     ),
     test_case(
-      "added modes get their own defaults",
+      "incomplete settings fall back to defaults and are refused on import",
       `Quick,
-      partial_settings_load,
+      incomplete_settings_rejected,
     ),
     test_case(
       "TaskReference outside Tutorial is normalized on load",

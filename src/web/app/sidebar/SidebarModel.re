@@ -197,19 +197,13 @@ module Settings = {
 
   /* Each mode remembers its own sidebar, so switching modes shows the target
      mode's sidebar and leaves the one being left as it was. On first visit
-     only Tutorial opens a sidebar (its task reference). Per-field defaults
-     let a blob written before a mode existed still load. */
+     only Tutorial opens a sidebar (its task reference). */
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type by_mode = {
-    [@sexp.default tutorial_default] [@yojson.default tutorial_default]
     tutorial: panel_state,
-    [@sexp.default closed] [@yojson.default closed]
     scratch: panel_state,
-    [@sexp.default closed] [@yojson.default closed]
     documentation: panel_state,
-    [@sexp.default closed] [@yojson.default closed]
     exercises: panel_state,
-    [@sexp.default closed] [@yojson.default closed]
     config: panel_state,
   };
 
@@ -270,7 +264,6 @@ module Settings = {
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
-    [@sexp.default init_by_mode] [@yojson.default init_by_mode]
     by_mode,
     problems: problems_settings,
     debug_show_raw: bool,
@@ -279,21 +272,12 @@ module Settings = {
        the instrumented sections only collect while expanded. Persists across
        cursor moves, so expanding e.g. "ctx" keeps it open regardless of the term
        under the cursor. */
-    [@sexp.default []] [@yojson.default []]
     debug_expanded: list(string),
     /* Encodings (WorkerServer.encoding) enabled in the Worker Messaging panel;
-       only these are benchmarked. Defaults to just the active encoding
-       (Marshal) — Direct and Sexp start off — and is defaulted on load so
-       existing persisted settings (which lack this field) still load. */
-    [@sexp.default [WorkerServer.Marshal]] [@yojson.default
-                                              [WorkerServer.Marshal]
-                                            ]
+       only these are benchmarked. Starts with just the active encoding
+       (Marshal) in Settings.Model.init. */
     worker_encodings: list(WorkerServer.encoding),
-    /* Settings panel sections folded shut, by name; defaulted on load so
-       settings saved before the panel existed still load */
-    [@sexp.default ["Stepper", "Developer"]] [@yojson.default
-                                                ["Stepper", "Developer"]
-                                              ]
+    /* Settings panel sections folded shut, by name. */
     settings_folded: list(string),
   };
 

@@ -568,6 +568,28 @@ let incompatible_import =
         settings: "(999 ())",
       }),
     );
+    let incomplete_settings =
+      switch (Sexplib.Sexp.of_string(all.settings)) {
+      | List(fields) =>
+        Sexplib.Sexp.List(
+          List.filter(
+            fields,
+            ~f=
+              fun
+              | Sexplib.Sexp.List([Atom("quiver_flagpole"), _]) => false
+              | Atom(_)
+              | List(_) => true,
+          ),
+        )
+        |> Sexplib.Sexp.to_string
+      | Atom(_) => fail("expected settings field list")
+      };
+    refuse(
+      Export.to_json({
+        ...all,
+        settings: incomplete_settings,
+      }),
+    );
   });
 
 let saved_log_version =
