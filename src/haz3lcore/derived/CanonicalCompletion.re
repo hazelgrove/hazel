@@ -2435,7 +2435,10 @@ let complete_children = (~line, ~complete, seg: Segment.t) => {
              complete(~line, ~sort, child);
            });
       let children = List.map(~f=r => r.completed_seg, results);
-      let same = List.equal(phys_equal, children, t.children);
+      /* A memo hit can return an older list of these very pieces.
+         Keep the current parent, or projecting chips after a paste
+         walks unchanged siblings all the way to the end. */
+      let same = List.equal(Segment.ptr_eq, children, t.children);
       (
         same
           ? p

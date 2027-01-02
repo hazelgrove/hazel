@@ -52,6 +52,34 @@ let saved_copy = () => {
   check_current(source, one.id);
 };
 
+/* A new list of the same pieces must not turn their parent into a
+   change for the chip projector. A paste can rebuild many such lists. */
+let rebuilt_child = () => {
+  let source = parse("(0)");
+  let copy =
+    switch (source) {
+    | [Tile(t)] =>
+      let fresh = Tile.map_children(List.map(~f=Fn.id), t);
+      check(bool, "new child list", false, phys_equal(fresh, t));
+      [Piece.Tile(fresh)];
+    | _ => fail("expected a parenthesis")
+    };
+  let read = make_completer();
+  List.iter(
+    [source, copy, source],
+    ~f=seg => {
+      check_read(~sort=Exp, seg);
+      let result = read(~sort=Exp, seg);
+      check(
+        bool,
+        "keep this parent",
+        true,
+        phys_equal(seg, result.completed_seg),
+      );
+    },
+  );
+};
+
 /* A written tile bounds a chip only when all repairs lie inside it. */
 let separate_repairs = () => {
   let source = parse("module A={1;(} in 0; module B={2;(} in 3");
@@ -546,6 +574,7 @@ let tests = (
     test_case("a sibling owns the proposed hole id", `Quick, reserved_hole),
     test_case("two previews at a non-expression root", `Quick, suggested),
     test_case("a saved module has its own intact member", `Quick, saved_copy),
+    test_case("same pieces in a new child list", `Quick, rebuilt_child),
     test_case(
       "a repair preserves a following break and hole",
       `Quick,
