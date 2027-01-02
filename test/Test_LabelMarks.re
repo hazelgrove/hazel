@@ -237,6 +237,158 @@ let unmarked = (name: string, program: string) =>
 
 let none_expected = "Unexpected label a; no labels were expected";
 
+module Gen = QCheck.Gen;
+let ( let* ) = Gen.(>>=);
+type misfit = {
+  src: string,
+  /* the one that is not expected */
+  label: string,
+  /* the messages for what else is wrong, sorted */
+  others: list(string),
+};
+/* The labels with an error, by name, and the messages of the other errors */
+let errors_by_label = (info_map: Statics.Map.t) =>
+  Id.Map.data(info_map)
+  |> List.filter(~f=Info.is_error)
+  |> List.partition_map(~f=(info: Info.t) =>
+       switch (info) {
+       | InfoLabel({ user_term: { term: Label(name), _ }, _ })
+           when
+             switch (Info.marks_of(info)) {
+             | [InvalidLabel(bad, _)] => String.equal(name, bad)
+             /* A different mark, or two, must count against the law. */
+             | _ => false
+             } =>
+         First(name)
+       | InfoLabel(_)
+       | InfoExp(_)
+       | InfoPat(_)
+       | InfoTyp(_)
+       | InfoDrv(_)
+       | InfoTPat(_)
+       | InfoMod(_)
+       | InfoSig(_)
+       | InfoHyp(_)
+       | InfoMPat(_)
+       | Secondary(_) => Second(message(info))
+       }
+     )
+  /* A tuple's error is at each of its commas. */
+  |> (
+    ((labels, others)) => (
+      labels,
+      List.dedup_and_sort(others, ~compare=String.compare),
+    )
+  );
+/* PROPERTY. A label that is not expected has an error of its own, and hides none:
+   the others are those for what else is wrong. Every id is looked at, so one
+   at an `=` would be seen. */
+let label_has_its_own_error = ({ src, label, others }: misfit): bool => {
+  let info_map = Test_Statics_Prelude.(statics(parse_exp(src)));
+  let (labels', others') = errors_by_label(info_map);
+  List.equal(String.equal, [label], labels')
+  && List.equal(String.equal, others, others')
+  || QCheck.Test.fail_reportf(
+       "errors at the labels (%s), and: %s",
+       String.concat(~sep=", ", labels'),
+       String.concat(~sep="; ", others'),
+     );
+};
+
+/* A tuple with an entry too many, whose label is not expected, and a text where a
+   number is expected. The others may have no label written. */
+let one_label_too_many: Gen.t(misfit) = {
+  let* n = Gen.int_range(2, 3);
+  let expected = List.take(["a", "b", "c"], n);
+  let* label = Gen.oneof_list(["z", "d"]);
+  let* order = Gen.shuffle_list(expected);
+  let* wrong = Gen.int_bound(n - 1);
+  let* labeled = Gen.bool;
+  let* at = Gen.int_bound(n);
+  let entries =
+    List.mapi(order, ~f=(i, l) =>
+      (labeled || i == wrong ? l ++ "=" : "") ++ (i == wrong ? "\"s\"" : "1")
+    );
+  let (before, after) = List.split_n(entries, at);
+  let tuple = es => "(" ++ String.concat(~sep=", ", es) ++ ")";
+  Gen.return({
+    label,
+    others: [
+      Printf.sprintf(
+        "Expecting a tuple of %d elements but got %d elements",
+        n,
+        n + 1,
+      ),
+      "Expecting type Int but got inconsistent type String",
+    ],
+    src:
+      Printf.sprintf(
+        "let p : %s = %s in p",
+        tuple(List.map(expected, ~f=l => l ++ "=Int")),
+        tuple(before @ [label ++ "=0", ...after]),
+      ),
+  });
+};
+
+/* An expected type and the ascribed one: where the first has an entry without a
+   label or, if it is the only one, with another or none, the second has a fresh name. */
+let ascribed_label: Gen.t(misfit) = {
+  let* label = Gen.oneof_list(["z", "d"]);
+  let tuple = ls =>
+    "(" ++ String.concat(~sep=", ", List.map(ls, ~f=l => l ++ "Int")) ++ ")";
+  let of_several = {
+    let* others = Gen.shuffle_list(["", "a=", "b="]);
+    let* n = Gen.int_range(1, 3);
+    let* at = Gen.int_bound(n);
+    let (before, after) = List.split_n(List.take(others, n), at);
+    let with_ = l => tuple(before @ [l, ...after]);
+    Gen.return((with_(""), with_(label ++ "=")));
+  };
+  let of_one =
+    Gen.map(
+      expected => (expected, tuple([label ++ "="])),
+      Gen.oneof_list(["(a=Int)", "Int"]),
+    );
+  let* (expected, ascribed) =
+    Gen.oneof_weighted([(3, of_several), (1, of_one)]);
+  let* within =
+    Gen.oneof_list([
+      Fn.id,
+      ty => "[" ++ ty ++ "]",
+      ty => ty ++ " -> Int",
+      ty => "Int -> " ++ ty,
+    ]);
+  Gen.return({
+    label,
+    others: [],
+    src:
+      Printf.sprintf(
+        "let p : %s = (? : %s) in p",
+        within(expected),
+        within(ascribed),
+      ),
+  });
+};
+
+let properties = {
+  let law = (name, gen) =>
+    QuickAndSlow.law(
+      ~quick=20,
+      ~count=400,
+      name,
+      QCheck.make(~print=({ src, _ }) => src, gen),
+      label_has_its_own_error,
+    );
+  law(
+    "A label that is not expected hides no error beside it",
+    one_label_too_many,
+  )
+  @ law(
+      "A type with one label that is not expected has the error there alone",
+      ascribed_label,
+    );
+};
+
 let tests = [
   (
     "Label Marks: Expressions",
@@ -607,4 +759,5 @@ let tests = [
       ),
     ],
   ),
+  ("Label Marks: Properties", properties),
 ];

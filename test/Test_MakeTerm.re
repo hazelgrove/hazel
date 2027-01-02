@@ -2483,6 +2483,49 @@ x",
         },
       ),
       test_case(
+        "A constructor payload and its slots have their final types in TermMap",
+        `Quick,
+        () => {
+          open Language;
+          let z = AtOnce.zipper("type T = + Int(_, ^^fold(_)) in ?");
+          let Haz3lcore.MakeTerm.{ term, terms, _ } =
+            Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
+          let payload =
+            switch (term.term) {
+            | TyAlias(_, { term: Sum([Variant("Int", _, Some(t))]), _ }, _) => t
+            /* A rejected entry has no payload to inspect. */
+            | _ => fail(Exp.show(term))
+            };
+          let types =
+            switch (payload.term) {
+            | Prod([
+                Unlabeled(
+                  { term: Unknown(Hole(Invalid("_"))), _ } as slot,
+                ),
+                Unlabeled({ term: Projector(_, inner), _ } as folded),
+              ])
+                when Poly.equal(slot.term, inner.term) => [
+                payload,
+                slot,
+                folded,
+                inner,
+              ]
+            /* A plain and a folded underscore must both be invalid types. */
+            | _ => fail(Typ.show(payload))
+            };
+          let at_tile = (t: Language.Typ.t) =>
+            Id.Map.find_exn(terms, Typ.rep_id(t));
+          check(
+            Alcotest.list(
+              Alcotest.testable(Fmt.using(Any.show, Fmt.string), Poly.equal),
+            ),
+            "the editor sees the parsed types",
+            List.map(types, ~f=t => Grammar.Typ(t)),
+            List.map(types, ~f=at_tile),
+          );
+        },
+      ),
+      test_case(
         "labeled constructor payload `=` tiles stay owned by the payload tuple in TermMap and TermData",
         `Quick,
         () => {

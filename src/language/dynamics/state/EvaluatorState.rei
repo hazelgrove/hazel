@@ -19,7 +19,8 @@ type effect =
       samples: PatternMatch.sample_closures,
     })
   | RecordTheorem(Util.Id.t, string, Environment.t(Exp.t), Exp.t)
-  | RecordPrint(DHExp.t);
+  | RecordPrint(DHExp.t)
+  | SetEnv(Environment.t(Exp.t));
 let empty: t;
 let get_step_count: t => int;
 let append: (t, t) => t;
@@ -42,7 +43,7 @@ let update:
     DHExp.t,
     list(effect)
   ) =>
-  (CallStack.t, t);
+  (CallStack.t, t, Environment.t(Exp.t));
 let update_reuse_map_after_effects:
   (
     ~rhs_reused: Util.Id.t => bool,
