@@ -454,7 +454,7 @@ let view =
                     "llm-free-footnote",
                     [
                       text(
-                        "* Free models tend to be heavily rate-limited and often don't support tool calling, which is required by the Hazel coding agent.",
+                        "* Free models often have strict rate limits and may lack the tool calling support Filbert needs.",
                       ),
                     ],
                   ),
