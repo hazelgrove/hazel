@@ -9,16 +9,22 @@ type t =
   | One(TyVar.t)
   /* Of this branching. None is a gap. */
   | Vector(Id.t, list(option(t)))
+  /* What a place has where the branch has no value of such a thing, and no hole for one:
+     `[-|k]` is k beside `[]`. It is joined to any thing there, and is no gap, as
+     nothing can fill it: where there is a thing, it is k. */
+  | No_thing
   /* `[·]`, nothing but gaps: a hidden thing, not known which. What has a gap is this
      where its name ends. */
   | Some_hidden;
 
-/* The vector of a thing that one of the branches hides. */
-let at_place: (~branching: Id.t, ~of_: int, int, t) => t;
+/* The vector of a thing that one of the branches hides, the one at this place. */
+let at_place: (~branching: Id.t, ~has_holes: list(bool), int, t) => t;
 let is_of: (Id.t, t) => bool;
 /* [of_other]: a gap that a place of this branching has only because it is another
    branch's is none. */
 let has_a_gap: (~of_other: Id.t=?, t) => bool;
+/* Whether a place of it has [No_thing]. */
+let has_an_empty_place: t => bool;
 let is_vector: t => bool;
 
 /* RULE. Two agree if they have the same at each place, or one has a gap there. Then they

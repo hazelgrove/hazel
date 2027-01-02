@@ -228,8 +228,10 @@ let tuple_argument = (s, ~used, types, xs, q: path) => {
 
    RULE (the page, §6, branches). Where the things that the branches of one [branching]
    hide are put together, two agree as in [Thing.union], if their types do, with what is
-   known of them forgotten. */
-let same_steps = (s, ~branching, p: path, q: path): option(list(question)) => {
+   known of them forgotten. So do two without a gap, one of which has no thing where the
+   other has one, if the question is whether they [can_be_one]. */
+let same_steps =
+    (s, ~branching, ~can_be_one, p: path, q: path): option(list(question)) => {
   let is_own = (it: Grammar.hidden(_)) =>
     Option.exists(branching, ~f=Thing.is_of(_, it.thing));
   let same_root =
@@ -237,7 +239,13 @@ let same_steps = (s, ~branching, p: path, q: path): option(list(question)) => {
     | (Ended(h), Ended(k)) when TyVar.equal(h.name, k.name) => Some([])
     | (Ended(h), Ended(k)) =>
       when_(
-        is_own(h) && Option.is_some(Thing.union(h.thing, k.thing)),
+        (
+          is_own(h)
+          || can_be_one
+          && !Thing.has_a_gap(h.thing)
+          && !Thing.has_a_gap(k.thing)
+        )
+        && Option.is_some(Thing.union(h.thing, k.thing)),
         [Types(Consistent, of_typ(s, h.typ), of_typ(s, k.typ))],
       )
     | (Module(x), Module(y)) => when_(TyVar.equal(x, y), [])
@@ -286,7 +294,8 @@ let same_steps = (s, ~branching, p: path, q: path): option(list(question)) => {
    At the end of [branching] itself what is of one branch only has no gap by that: it is
    known that the others do not have it. */
 let same_path =
-    (s, ~branching, ~by_a_gap, p: path, q: path): option(list(question)) => {
+    (s, ~branching, ~can_be_one, ~by_a_gap, p: path, q: path)
+    : option(list(question)) => {
   let has_a_gap =
     path_speaks_of(s, ~f=Thing.has_a_gap(~of_other=?branching));
   let is_from_outside = (hidden: path, other: path) =>
@@ -306,11 +315,11 @@ let same_path =
     | _ => is_from_outside(p, q) || is_from_outside(q, p)
     };
   if (!has_a_gap(p) && !has_a_gap(q)) {
-    same_steps(s, ~branching, p, q);
+    same_steps(s, ~branching, ~can_be_one, p, q);
   } else if (are_different) {
     None;
   } else {
-    switch (same_steps(s, ~branching, p, q)) {
+    switch (same_steps(s, ~branching, ~can_be_one, p, q)) {
     | Some(_) as questions => questions
     | None => when_(by_a_gap(), [])
     };
@@ -708,7 +717,12 @@ let run = (~branching=?, s, question): answer => {
       };
       can_be_one;
     };
-    same_path(s, ~branching=can_be_one ? branching : None, ~by_a_gap);
+    same_path(
+      s,
+      ~branching=can_be_one ? branching : None,
+      ~can_be_one,
+      ~by_a_gap,
+    );
   };
   let not_gone_into = ref([]);
   let same = v =>
@@ -886,7 +900,7 @@ let run = (~branching=?, s, question): answer => {
       Stopped;
     } else {
       let (head1, head2) = (head_of(s, a), head_of(s, b));
-      if (is_a_hole(head1) || is_a_hole(head2)) {
+      if (can_be_filled(head1) || can_be_filled(head2)) {
         used := true;
       };
       switch (head1, head2) {
@@ -921,18 +935,21 @@ let types =
     : answer => {
   let written = (ty: TermBase.Typ.t) =>
     switch (ty.term) {
+    | Unknown(Of_no_value) => `Empty
     | Unknown(_) => `Hole
     | Atom(c) => `Atom(c)
     | _ =>
       let part = Part.of_typ(ty);
       switch (part.form) {
+      | Unknown(Of_no_value) => `Empty
       | Unknown(_) => `Hole
       | _ => `Part(part)
       };
     };
   let is_hole =
     fun
-    | `Hole => true
+    | `Hole
+    | `Empty => true
     | `Atom(_)
     | `Part(_) => false;
   switch (written(a), written(b)) {
@@ -940,13 +957,14 @@ let types =
     Yes(Lazy.from_val(false))
   | (x, y)
       when agree_by_a_hole(judgment, ~first=is_hole(x), ~second=is_hole(y)) =>
-    Yes(Lazy.from_val(true))
+    Yes(Lazy.from_val(Poly.equal(x, `Hole) || Poly.equal(y, `Hole)))
   | (x, y) =>
     let s = scope(~casts, ctx);
     let of_written = (ty, written) =>
       switch (written) {
       | `Part(part) => value(s, part, [])
       | `Hole
+      | `Empty
       | `Atom(_) => of_typ(s, ty)
       };
     run(
@@ -1233,8 +1251,8 @@ let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => 
             let (head1, head2) = (head_of(s, a), head_of(s, b));
             use(
               lazy(
-                is_a_hole(head1)
-                || is_a_hole(head2)
+                can_be_filled(head1)
+                || can_be_filled(head2)
                 || holes.values
                 || holes.types
               ),

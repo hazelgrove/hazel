@@ -310,7 +310,8 @@ and type_provenance = (acc, prov: TermBase.type_provenance) =>
   switch (prov) {
   | Erased(t) => typ(acc, t)
   | SynSwitch
-  | Internal => acc
+  | Internal
+  | Of_no_value => acc
   | Hole(Invalid(_) | EmptyHole) => acc
   | Hole(MultiHole(l)) => list(any, acc, l)
   };

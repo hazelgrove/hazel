@@ -350,7 +350,9 @@ let form = (any: Any.t): Any.t => {
       | _ => formed
       };
     | Sum(variants) => rewrap(Sum(List.map(~f=variant, variants)))
-    | Unknown(Internal | Erased(_) | SynSwitch | Hole(EmptyHole)) => {
+    | Unknown(
+        Internal | Of_no_value | Erased(_) | SynSwitch | Hole(EmptyHole),
+      ) => {
         ...t,
         term: Unknown(Hole(EmptyHole)),
       }

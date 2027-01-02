@@ -259,7 +259,12 @@ let first_named = (ctx, (path, place: place)) => (
 /* `[·]` is no name that a scope hides: it ends nowhere. */
 let names =
   List.filter_map(~f=(it: Grammar.hidden(_)) =>
-    Option.some_if(!Thing.equal(it.thing, Some_hidden), it.name)
+    switch (it.thing) {
+    | One(_)
+    | Vector(_) => Some(it.name)
+    | Some_hidden
+    | No_thing => None
+    }
   );
 let speaks_of = (own, ty) =>
   List.exists(TypWalk.hidden_in(ty), ~f=(it: Grammar.hidden(_)) =>
@@ -513,6 +518,21 @@ let is_unfinished = path =>
   List.exists(TypWalk.hidden_in(path), ~f=(it: Grammar.hidden(_)) =>
     TyVar.equal(it.name, unfinished_name)
   );
+/* What an element of `[]` is. Whatever is said of the elements of another list holds of
+   those of both. */
+let no_thing: Known.t =
+  vector(
+    No_thing,
+    ~typ=Typ.temp(Unknown(Of_no_value)),
+    ~known=Known.nothing,
+  )
+  |> Known.at;
+let is_no_thing = ({ at, _ }: Known.t) =>
+  switch (at) {
+  | Some({ term: Path(Hidden({ thing: No_thing, _ })), _ }) => true
+  | Some(_)
+  | None => false
+  };
 
 /* A type of what is gone, where nothing asks for it. */
 let rec forget =
@@ -554,6 +574,9 @@ let rec forget =
 let rec join =
         (~joining: Typ.joining, ~branching=?, ctx, typ, ks: list(Known.t))
         : Known.t => {
+  let ks =
+    List.for_all(ks, ~f=is_no_thing)
+      ? ks : List.filter(ks, ~f=k => !is_no_thing(k));
   let is_from_a_branch = path =>
     Option.exists(branching, ~f=id =>
       List.exists(TypWalk.hidden_in(path), ~f=(it: Grammar.hidden(_)) =>
@@ -907,9 +930,9 @@ let joining = (~branching=?, ctx) =>
   );
 
 /* RULE (the page, §6, branches). What the branch at [place] hides is a vector outside,
-   with gaps for all the others, also in the entry of another such thing and in what is
-   known. */
-let outside = (ctx, ~branching, ~of_, ~hidden, place, ty): Typ.leaving => {
+   with gaps for the others that have a hole and no thing for the rest, also in the entry
+   of another such thing and in what is known. */
+let outside = (ctx, ~branching, ~has_holes, ~hidden, place, ty): Typ.leaving => {
   let made = Ctx.TyVarMap.empty |> ref;
   let through = Known.made();
   let rec typ = ty =>
@@ -931,7 +954,7 @@ let outside = (ctx, ~branching, ~of_, ~hidden, place, ty): Typ.leaving => {
     | Some(path) => path
     | None =>
       let path =
-        Thing.at_place(~branching, ~of_, place, it.thing)
+        Thing.at_place(~branching, ~has_holes, place, it.thing)
         |> vector(~typ=typ(it.typ), ~known=known(it.known));
       made := Ctx.TyVarMap.set(made^, ~key=it.name, ~data=path);
       path;
@@ -951,18 +974,29 @@ let branches = (ctx, ~ana, ~branching, es: list((Typ.t, Known.t))): branches => 
     |> TypWalk.with_entries
     |> names
     |> from_inside(ctx, ~ana);
+  let scope = Definition.scope(ctx);
+  let has_holes =
+    List.map(es, ~f=((ty, k)) =>
+      !List.is_empty(hidden)
+      && (
+        Definition.has_a_hole_or_gap(scope, Definition.of_typ(scope, ty))
+        || List.exists(Known.paths(k), ~f=path =>
+             Known.is_a_hole(path) || Typ.has_a_gap(path)
+           )
+      )
+    );
   {
     joining: joining(~branching, ctx),
     branching,
     outside:
       List.mapi(es, ~f=(i, (ty, _)) =>
-        outside(ctx, ~branching, ~of_=List.length(es), ~hidden, i, ty)
+        outside(ctx, ~branching, ~has_holes, ~hidden, i, ty)
       ),
   };
 };
 let common = (~branches=?, ctx, typ, ks: list(Known.t)) =>
   switch (ks) {
-  | [] => Known.nothing
+  | [] => no_thing
   | [k] => Option.exists(k.at, ~f=is_unfinished) ? Known.nothing : k
   | [_, _, ..._] =>
     switch (branches) {
@@ -1025,7 +1059,21 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
       | Open => Open
       };
     } else {
-      same(p, path) ? Is : Is_not;
+      let joined = () =>
+        Typ.join_paths(
+          ~part=(t, _) => t,
+          ~joining=joining(ctx),
+          ctx,
+          p,
+          path,
+        );
+      /* `[-|k]` is `[h|k]` wherever it is a thing at all. */
+      let is =
+        same(p, path)
+        || Typ.has_an_empty_place(path)
+        && Poly.equal(choice_of(Compare.paths(ctx, p, path)), Is)
+        && same(p, joined());
+      is ? Is : Is_not;
     };
   let has = (name, part: part, place) =>
     switch (head_at(part, place)) {

@@ -1437,6 +1437,7 @@ let in_one_order = (members: list((string, Part.member))) =>
    order. */
 let rec parts_of = (~casts, head: head): (string, list(child)) =>
   switch (head) {
+  | Unknown(Of_no_value) => ("?-", [])
   | Unknown(_) => ("?", [])
   | Atom(c) => ("a" ++ Atom.show_cls(c), [])
   | DrvQuoteTy(q) => ("d" ++ DrvSort.show(q), [])
@@ -1850,6 +1851,10 @@ let rec is_a_hole =
   | Hidden(_)
   | Abs(Some(_), _, _)
   | Poly(Some(_), _, _) => false;
+let can_be_filled =
+  fun
+  | Unknown(Of_no_value) => false
+  | head => is_a_hole(head);
 /* This [look] does not ask whether a path is open. */
 let has_a_hole =
   is_in_tree(
@@ -1929,7 +1934,7 @@ let has_a_hole_or_gap =
     ~look,
     ~is_open=(_, _) => false,
     ~in_paths=true,
-    ~is_here=head => is_a_hole(head) || is_of_a_gap(head),
+    ~is_here=head => can_be_filled(head) || is_of_a_gap(head),
   );
 
 /* RULE (the page on holes, §1). `σ@•`: which thing it is depends on a hole. A path is

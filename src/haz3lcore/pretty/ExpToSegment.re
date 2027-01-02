@@ -449,7 +449,7 @@ let rec stays_type = (typ: Typ.t): bool =>
   | Rec(_, t)
   | Poly(_, t)
   | TypAbs(_, t) => stays_type(t)
-  | Unknown(Hole(EmptyHole) | Erased(_) | Internal | SynSwitch)
+  | Unknown(Hole(EmptyHole) | Erased(_) | Internal | Of_no_value | SynSwitch)
   | Var(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -601,7 +601,8 @@ let rec sides = (piece: Any.t): sides => {
     | Poly(_)
     | TypAbs(_) => prefix(Precedence.fun_)
     | Unknown(
-        Hole(Invalid(_) | EmptyHole) | Erased(_) | Internal | SynSwitch,
+        Hole(Invalid(_) | EmptyHole) | Erased(_) | Internal | Of_no_value |
+        SynSwitch,
       )
     | Deferral
     | TypeMember(_)
@@ -753,7 +754,7 @@ let rec holds_other_sort = (~in_binder=false, typ: Typ.t): bool => {
         | Variant(_) => false,
     )
   /* Atomic, or in brackets of its own, which the outer ones don't change */
-  | Unknown(Hole(EmptyHole) | Erased(_) | Internal | SynSwitch)
+  | Unknown(Hole(EmptyHole) | Erased(_) | Internal | Of_no_value | SynSwitch)
   | Deferral
   | Var(_)
   | Atom(_)
@@ -2094,7 +2095,7 @@ and parenthesize_typ =
   | TypeMember(_)
   | Var(_)
   | Unknown(Hole(Invalid(_)))
-  | Unknown(Erased(_) | Internal)
+  | Unknown(Erased(_) | Internal | Of_no_value)
   | Unknown(SynSwitch)
   | Unknown(Hole(EmptyHole))
   | Atom(_)
@@ -5032,7 +5033,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     wrap(typ, invalid_to_pretty(typ |> Typ.rep_id, Sort.Typ, s))
   | Deferral =>
     wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, Token.wild))
-  | Unknown(Erased(_) | Internal)
+  | Unknown(Erased(_) | Internal | Of_no_value)
   | Unknown(SynSwitch)
   | Unknown(Hole(EmptyHole)) =>
     wrap(

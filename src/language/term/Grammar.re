@@ -331,6 +331,8 @@ and type_provenance('a) =
      to typecheck an elaborated part or a displayed step. */
   | Erased(typ_t('a))
   | Internal
+  /* What `[]` has for its elements: there is no value of it. */
+  | Of_no_value
 and filter('a) = {
   pat: exp_t('a),
   act: FilterAction.t,
@@ -802,6 +804,7 @@ and map_type_provenance_annotation
   | Hole(h) => Hole(map_type_hole_annotation(f, h))
   | Erased(t) => Erased(map_typ_annotation(f, t))
   | Internal => Internal
+  | Of_no_value => Of_no_value
   };
 }
 and map_type_hole_annotation

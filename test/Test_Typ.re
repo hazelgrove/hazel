@@ -2042,7 +2042,8 @@ let references = (ty: Typ.t): list(reference) => {
     | Rec(tp, body) => under(tp, body)
     | Unknown(
         Hole(Invalid(_) | EmptyHole | MultiHole(_)) | SynSwitch | Erased(_) |
-        Internal,
+        Internal |
+        Of_no_value,
       )
     | Atom(_)
     | DrvQuoteTy(_)

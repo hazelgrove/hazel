@@ -1225,8 +1225,9 @@ let equality_with =
     | (Unknown(Hole(MultiHole(_))), _) => false
     | (Unknown(Erased(a)), Unknown(Erased(b))) => typ'(a, b)
     | (Unknown(Erased(_)), _) => false
-    | (Unknown(Internal), Unknown(Internal)) => true
-    | (Unknown(Internal), _) => false
+    | (Unknown(Internal | Of_no_value), Unknown(Internal | Of_no_value)) =>
+      true
+    | (Unknown(Internal | Of_no_value), _) => false
 
     // Other forms: compare.
     | (Atom(a1), Atom(a2)) => a1 == a2

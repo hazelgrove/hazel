@@ -281,6 +281,8 @@ and type_provenance('a) =
      to typecheck an elaborated part or a displayed step. */
   | Erased(typ_t('a))
   | Internal
+  /* What `[]` has for its elements: there is no value of it. */
+  | Of_no_value
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 and filter('a) = {
   pat: exp_t('a),
