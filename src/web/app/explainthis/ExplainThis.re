@@ -883,7 +883,9 @@ let decide =
       Prose(
         "An expression in a module runs in order with its definitions. It defines no member.",
       )
-    | Mod(Invalid | EmptyHole | MultiHole | ModVal)
+    | Mod(MultiHole) =>
+      Prose(HoleTemplate.multi_hole_explanation("module item"))
+    | Mod(Invalid | EmptyHole | ModVal)
     | Drv(_)
     | Exp(_)
     | Pat(_)
@@ -902,7 +904,9 @@ let decide =
     | Sig(SigTypeAbstract) => message_single(SigTypeAbstractDecl.single)
     | Sig(SigType) => message_single(SigTypeDecl.single)
     | Sig(SigModule) => message_single(SigModuleDecl.single)
-    | Sig(Invalid | EmptyHole | MultiHole)
+    | Sig(MultiHole) =>
+      Prose(HoleTemplate.multi_hole_explanation("signature item"))
+    | Sig(Invalid | EmptyHole)
     /* Not classes of a signature item. */
     | Drv(_)
     | Exp(_)
@@ -927,7 +931,11 @@ let decide =
       }),
     ) =>
     message_single(SigModuleDecl.single)
+  | Some(InfoMPat({ user_term: { term: MultiHole(_), _ }, _ })) =>
+    Prose(HoleTemplate.multi_hole_explanation("module name"))
   | Some(InfoMPat(_)) => Prose("Module name")
+  | Some(InfoHyp({ user_term: { term: MultiHole(_), _ }, _ })) =>
+    Prose(HoleTemplate.multi_hole_explanation("theorem name"))
   | Some(InfoHyp(_)) => Prose("Theorem name")
   | Some(InfoLabel({ user_term, cls, _ })) =>
     switch (user_term.term, cls) {
@@ -948,10 +956,11 @@ let decide =
         ),
       )
     | (Label(name), _) => get_message(LabelTerm.labels(name))
-    | (Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel, _) =>
-      Prose(Cls.show(cls))
+    | (MultiHole(_), _) =>
+      Prose(HoleTemplate.multi_hole_explanation("label"))
+    | (Invalid(_) | EmptyHole | ExplicitNonlabel, _) => Prose(Cls.show(cls))
     }
-  | Some(InfoExp({ user_term: term, cls, _ })) =>
+  | Some(InfoExp({ user_term: term, cls, ctx, syn_ty, _ })) =>
     let rec get_message_exp = (term): decision =>
       switch ((term: Exp.term)) {
       | DrvQuote(_) =>
@@ -969,7 +978,6 @@ let decide =
         message_single(
           UseExp.single(~typ_id=Typ.rep_id(t), ~body_id=Exp.rep_id(e)),
         )
-      | BuiltinFun(_) => Prose("Internal expression")
       | LivelitName(n) => get_message(TerminalExp.livelit_name_exps(n))
       | EmptyHole => get_message(HoleExp.empty_hole_exps)
       | MultiHole(_children) => get_message(HoleExp.multi_hole_exps)
@@ -1224,7 +1232,27 @@ let decide =
           | _ => basic(TupleExp.tuples(~n))
           };
         }
-      | Var(n) => get_message(TerminalExp.var_exps(n))
+      | Var(n)
+      | BuiltinFun(n) =>
+        switch (Info.builtin_function_type(~ctx, ~syn_ty, term)) {
+        | Some(ty) =>
+          get_message(
+            ~explanation=
+              sprintf(
+                "`%s` is a built-in function of type `%s`. Hazel provides it without a definition in your program.",
+                n,
+                Typ.pretty_print(ty),
+              ),
+            TerminalExp.var_exps(n),
+          )
+        | None =>
+          switch (term) {
+          | BuiltinFun(_) => Prose("Unknown built-in function")
+          /* The enclosing arm admits only Var and BuiltinFun, leaving
+             precisely the source variable here. */
+          | _ => get_message(TerminalExp.var_exps(n))
+          }
+        }
       | Let(pat, def, body) =>
         let pat = Pat.unannotated(pat);
         let pat_id = IdTagged.rep_id(pat);

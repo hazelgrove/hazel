@@ -1975,10 +1975,191 @@ let float_spelling = () =>
     },
   );
 
+/* Each primitive function has the same label, name and type before and
+   after lookup. Its written name can still be rebound locally. */
+let builtin_explanations = () => {
+  let describe = term => {
+    let info = Id.Map.find_exn(statics(term), Exp.rep_id(term));
+    (
+      Info.cls_label(info),
+      (doc_of(~docs, info) |> Option.value_exn).explanation,
+    );
+  };
+  let primitives =
+    List.filter_map(Builtins.builtins, ~f=BuiltinsUtil.form_of_builtin);
+  Alcotest.(check(bool))(
+    "string_compare covered",
+    true,
+    List.Assoc.mem(primitives, "string_compare", ~equal=String.equal),
+  );
+  List.iter(
+    primitives,
+    ~f=((name, _)) => {
+      let source = describe(Exp.fresh(Var(name)));
+      Alcotest.(check(string))(name, "Built-in Function", fst(source));
+      Alcotest.(check(pair(string, string)))(
+        name,
+        source,
+        describe(Exp.fresh(BuiltinFun(name))),
+      );
+      let entry =
+        Ctx.lookup_var(Builtins.ctx_init(None), name) |> Option.value_exn;
+      List.iter([name, Typ.pretty_print(entry.typ)], ~f=substring =>
+        Alcotest.(check(bool))(
+          substring,
+          true,
+          String.is_substring(snd(source), ~substring),
+        )
+      );
+    },
+  );
+};
+
+/* Each example has one source use of the requested name. Neither its binder
+   nor a variable in the definition is the reference being explained. */
+let reference = (~name="string_compare", src) =>
+  info_map_of(src)
+  |> Id.Map.data
+  |> List.find_exn(
+       ~f=
+         fun
+         | Info.InfoExp({ user_term: { term: Var(n), _ }, _ }) =>
+           String.equal(name, n)
+         | _ => false,
+     );
+
+/* The name of a primitive is ordinary inside a local definition. */
+let shadowed_builtin = () => {
+  let source = reference("string_compare(\"a\", \"b\")");
+  Alcotest.(check(string))(
+    "builtin",
+    "Built-in Function",
+    Info.cls_label(source),
+  );
+  let explanation = info =>
+    Option.value_exn(doc_of(~docs, info)).explanation;
+  let ordinary = explanation(reference(~name="f", "let f = 4 in f"));
+  List.iter(
+    ["4", "fun x -> x"],
+    ~f=definition => {
+      let local =
+        reference(
+          "let string_compare = " ++ definition ++ " in string_compare",
+        );
+      Alcotest.(check(string))(
+        definition,
+        "Variable reference",
+        Info.cls_label(local),
+      );
+      Alcotest.(check(bool))(
+        "local binding",
+        true,
+        Option.is_some(Info.get_binding_site(local)),
+      );
+      Alcotest.(check(string))(
+        "ordinary variable explanation",
+        ordinary,
+        explanation(local),
+      );
+    },
+  );
+};
+
+/* Parenthesizing a primitive's type preserves its classification and spelling. */
+let wrapped_arrow = () => {
+  let name = "string_compare";
+  let entry =
+    Ctx.lookup_var(Builtins.ctx_init(None), name) |> Option.value_exn;
+  let typ = Typ.fresh(Parens(entry.typ));
+  let ctx =
+    Ctx.of_entries([
+      VarEntry({
+        ...entry,
+        typ,
+      }),
+    ]);
+  let check = (label, ctx, syn_ty, term) =>
+    Alcotest.(check(bool))(
+      label,
+      true,
+      Info.builtin_function_type(~ctx, ~syn_ty, term)
+      |> Option.exists(~f=Typ.equal(typ)),
+    );
+  check("source binding", ctx, Typ.fresh(Unknown(Internal)), Var(name));
+  check("evaluated primitive", Ctx.empty, typ, BuiltinFun(name));
+};
+
+/* A recovered term names the expected sort and offers both syntax checks. */
+let has_guidance = (sort, info) => {
+  let message =
+    switch (ET.decide(~docs, ~indicated=None, Some(info))) {
+    | Doc(d) => d.explanation
+    | Prose(s) => s
+    | Markdown(_)
+    | DrvSyntax(_)
+    | NoDoc => Alcotest.fail("Missing guidance for " ++ sort)
+    };
+  List.iter(["one " ++ sort ++ ".", "operator", "delimiter"], ~f=substring =>
+    Alcotest.(check(bool))(
+      sort ++ ": " ++ message,
+      true,
+      String.is_substring(message, ~substring),
+    )
+  );
+};
+
+let broken_expression = () =>
+  info_map_of("let x = 1 2 in x")
+  |> Id.Map.data
+  |> List.find_exn(~f=i => Cls.equal(Info.cls_of(i), Exp(MultiHole)))
+  |> has_guidance("expression");
+
+/* Give every sort its own id, distinct from the enclosing recovery hole
+   and its parts. A stranded rule has no Info of its own. */
+let broken_terms = {
+  let parts = (): list(Any.t) => [
+    Exp(Exp.fresh(EmptyHole)),
+    Exp(Exp.fresh(EmptyHole)),
+  ];
+  let cases: list((string, Any.t)) = [
+    ("signature item", Sig(Sig.fresh(Sig.hole(parts())))),
+    ("module item", Mod(Mod.fresh(Mod.hole(parts())))),
+    ("module name", MPat(MPat.fresh(MPat.hole(parts())))),
+    ("theorem name", Hyp(Hyp.fresh(Hyp.hole(parts())))),
+    ("label", Label(IdTagged.fresh(Label.hole(parts())))),
+    ("type pattern", TPat(TPat.fresh(TPat.hole(parts())))),
+    ("pattern", Pat(Pat.fresh(Pat.hole(parts())))),
+    ("type", Typ(Typ.fresh(Typ.hole(parts())))),
+  ];
+  List.map(cases, ~f=((sort, term)) =>
+    Alcotest.test_case(
+      "broken " ++ sort ++ " guidance",
+      `Quick,
+      () => {
+        let infos = statics(Exp.fresh(MultiHole([term])));
+        has_guidance(sort, Id.Map.find_exn(infos, Any.rep_id(term)));
+      },
+    )
+  );
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
+  @ broken_terms
   @ [
+    Alcotest.test_case(
+      "broken expression guidance",
+      `Quick,
+      broken_expression,
+    ),
+    Alcotest.test_case("parenthesized primitive type", `Quick, wrapped_arrow),
+    Alcotest.test_case("a shadowed string_compare", `Quick, shadowed_builtin),
+    Alcotest.test_case(
+      "primitive functions before and after lookup",
+      `Quick,
+      builtin_explanations,
+    ),
     Alcotest.test_case(
       "member explanations cover a projection from a signature",
       `Quick,
