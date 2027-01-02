@@ -19,6 +19,8 @@ let is_module_dot = (m, id) =>
       }
     | None => true
     }
+  /* Any other expression class or absent info entry is not a valid named
+     projection in a module path. */
   | _ => false
   };
 

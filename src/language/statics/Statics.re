@@ -4959,6 +4959,8 @@ and uexp_to_info_map_core =
               ...t,
               term: Var(x),
             }
+          /* Without an undisputed sibling export of this member root,
+             substituting a local name would capture an unrelated binding. */
           | _ => t
           };
         };
@@ -5081,6 +5083,8 @@ and uexp_to_info_map_core =
                 && Typ.equal_up_to_aliases(ctx, local, resolved)
                   ? local : resolved,
               );
+            /* Only a distinct raw declaration with member references can
+               restore a local spelling lost to unfolding; keep resolved. */
             | _ => Some(resolved)
             };
           };
@@ -5457,6 +5461,8 @@ and uexp_to_info_map_core =
               ty_p: ty,
               own_ty: ty,
             }
+          /* Only an unannotated single-variable binder checked against a
+             member-ref declaration restores that spelling; other patterns keep b. */
           | _ => b
           };
         let (f, m) =

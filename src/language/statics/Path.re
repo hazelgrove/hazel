@@ -794,6 +794,8 @@ and join_members = (~join, ~joined, ~branching, ctx, typ, ks): Known.t => {
                     ys,
                   ) =>
               Some(List.map(ys, ~f=TupleEntry.value))
+            /* Any non-product argument, or a product with different arity or
+               labels, has no matching field columns to join entrywise. */
             | _ => None
             };
           Option.all(List.map(xs, ~f=entries))
@@ -801,6 +803,8 @@ and join_members = (~join, ~joined, ~branching, ctx, typ, ks): Known.t => {
                Option.all(List.map(List.transpose_exn(rows), ~f=argument))
              )
           |> Option.map(~f=tuple_argument(es));
+        /* Every non-product argument occupies a single path position (and an
+           empty list has nothing to join), so compare them as whole paths. */
         | _ => path(xs)
         };
       Option.map2(path(fs), argument(xs), ~f=(f, x) =>
