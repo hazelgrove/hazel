@@ -288,21 +288,27 @@ let prints = (term: Exp.t): prints => {
 
 /* Menhir's lexer cuts a symbol that it doesn't know: `===` is `==` and `=`. */
 let whole_symbols = text =>
-  tokens_at(text)
-  |> List.fold(~init=[], ~f=(tokens, (start, token)) =>
-       switch (tokens) {
-       | [(prev_start, prev), ...rest]
-           when
-             prev_start
-             + String.length(prev) == start
-             && Token.is_potential_operator(prev)
-             && Token.is_potential_operator(prev ++ token) => [
-           (prev_start, prev ++ token),
-           ...rest,
-         ]
-       | _ => [(start, token), ...tokens]
-       }
-     )
+  fold_tokens(text, ~init=[], ~f=(tokens, start, token, projects) =>
+    switch (tokens) {
+    /* At the close of @<...> the dot projects, just as it does
+       with a space before it. Elsewhere >. is one comparison. */
+    | _ when projects && String.equal(token, ">.") => [
+        (start + 1, "."),
+        (start, ">"),
+        ...tokens,
+      ]
+    | [(prev_start, prev), ...rest]
+        when
+          prev_start
+          + String.length(prev) == start
+          && Token.is_potential_operator(prev)
+          && Token.is_potential_operator(prev ++ token) => [
+        (prev_start, prev ++ token),
+        ...rest,
+      ]
+    | _ => [(start, token), ...tokens]
+    }
+  )
   |> List.rev_map(~f=snd);
 
 /* The lexer skips comments and whitespace. Ignore grouping and hole
