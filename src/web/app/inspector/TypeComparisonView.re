@@ -106,5 +106,9 @@ let draw =
         ],
       ),
     ];
-  | _ => ordinary()
+  | Bar
+  | Context(_)
+  | Probe(_)
+  | Scope(_)
+  | Comparison(_) => ordinary()
   };

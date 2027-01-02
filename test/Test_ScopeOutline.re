@@ -28,7 +28,10 @@ let examples =
   |> List.filter_map(~f=(entry: Ctx.entry) =>
        switch (entry) {
        | VarEntry(_) => Some(ScopeOutline.name(entry))
-       | _ => None
+       | TVarEntry(_)
+       | ConstructorEntry(_)
+       | TheoremEntry(_)
+       | LivelitEntry(_) => None
        }
      )
   |> QCheck.Gen.oneof_list
@@ -44,7 +47,11 @@ let hits = (name, ctx) => {
        | VarEntry({ name: found, id, _ })
            when String.equal(name, TyVar.written(found)) =>
          Some(id)
-       | _ => None
+       | VarEntry(_)
+       | TVarEntry(_)
+       | ConstructorEntry(_)
+       | TheoremEntry(_)
+       | LivelitEntry(_) => None
        }
      );
 };

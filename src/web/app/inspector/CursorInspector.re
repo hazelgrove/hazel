@@ -8,7 +8,11 @@ module Readings = Haz3lcore.TypeReadings;
 let expanded = (place: TypeOutlineView.place) =>
   switch (place) {
   | Panel(_) => true
-  | _ => false
+  | Bar
+  | Context(_)
+  | Probe(_)
+  | Scope(_)
+  | Comparison(_) => false
   };
 let errc = "error";
 let warnc = "warning";
@@ -2205,7 +2209,11 @@ let expanded_view =
                 width,
                 rows,
               )
-            | _ => place
+            | Bar
+            | Context(_)
+            | Probe(_)
+            | Scope(_)
+            | Comparison(_) => place
             };
           snd(inspector_contents(~place, ~globals, cursor, ci));
         },

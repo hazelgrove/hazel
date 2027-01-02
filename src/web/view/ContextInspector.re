@@ -358,7 +358,8 @@ let tree = (~globals: Globals.t, ~query, ~width, ~rows, ctx) => {
     let prelude =
       switch (kind) {
       | ScopeOutline.Prelude => true
-      | _ => false
+      | ScopeOutline.Local
+      | ScopeOutline.Modules => false
       };
     let change = (key, choice) => {
       state := ValueOutline.change(state^, key, choice);
@@ -432,6 +433,7 @@ let view =
         ),
       ],
     )
-  | _ => div([text("Place the cursor on a term to see its context.")])
+  | Some(_)
+  | None => div([text("Place the cursor on a term to see its context.")])
   };
 };

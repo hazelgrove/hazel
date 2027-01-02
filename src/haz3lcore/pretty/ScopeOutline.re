@@ -30,12 +30,17 @@ let name = (entry: Ctx.entry) =>
 let signature = (ctx, typ: Typ.t) =>
   switch (typ.term) {
   | Sig(s) => Some(s)
+  /* Direct signatures need no head lookup; every other type delegates
+     to Typ.head_sig. */
   | _ => Typ.head_sig(ctx, typ)
   };
 let is_module = (ctx, entry: Ctx.entry) =>
   switch (entry) {
   | VarEntry({ typ, _ }) => Option.is_some(signature(ctx, typ))
-  | _ => false
+  | TVarEntry(_)
+  | ConstructorEntry(_)
+  | TheoremEntry(_)
+  | LivelitEntry(_) => false
   };
 
 /* Filter names, never printed types. As in Naming.definitions_in, follow
@@ -66,7 +71,8 @@ let search = (~reveal=?, ~ctx, ~query) => {
               Sig.typ_of_item(item)
               |> Option.bind(~f=inside(seen, parents, path))
               |> Option.map(~f=t => Sig.map_typ(_ => t, item));
-            | _ => None
+            | Some(_)
+            | None => None
             };
           let items =
             switch (s) {
@@ -110,7 +116,10 @@ let search = (~reveal=?, ~ctx, ~query) => {
                   })
                 )
               )
-            | _ => None
+            | TVarEntry(_)
+            | ConstructorEntry(_)
+            | TheoremEntry(_)
+            | LivelitEntry(_) => None
             };
           }
         );
@@ -150,7 +159,11 @@ let bindings = rows => {
     switch (row) {
     | Row(_, Text(_, Some(entry)), _) => [entry, ...acc]
     | Block({ kids, _ }) => List.fold(kids, ~init=acc, ~f=loop)
-    | Row(_) => acc
+    | Row(
+        _,
+        Text(_, None) | Summary(_) | Reference(_) | Pretty(_) | More(_),
+        _,
+      ) => acc
     };
   List.fold(rows, ~init=[], ~f=loop) |> List.rev;
 };

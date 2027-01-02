@@ -98,7 +98,10 @@ let mk =
     switch (place) {
     | Comparison(_, _, _, side, root) => (true, side.reveal, root)
     | Scope({ reveal, _ }) => (false, reveal, original)
-    | _ => (false, Id.Set.empty, original)
+    | Bar
+    | Context(_)
+    | Probe(_)
+    | Panel(_) => (false, Id.Set.empty, original)
     };
   let (modules, fit_rows) =
     switch (place) {
@@ -106,12 +109,19 @@ let mk =
     /* Like a scope entry, a projector can open a full page from
        a single line. It starts with the same reading as the bar. */
     | Probe(_) => (false, 1)
-    | _ => (false, rows)
+    | Bar
+    | Context(_)
+    | Panel(_)
+    | Comparison(_) => (false, rows)
     };
   let redraw = () => {
     switch (place) {
     | Probe(_) => incr(ProbeProj.Settings.version)
-    | _ => ()
+    | Bar
+    | Context(_)
+    | Scope(_)
+    | Panel(_)
+    | Comparison(_) => ()
     };
     globals.inject_global(Redraw);
   };

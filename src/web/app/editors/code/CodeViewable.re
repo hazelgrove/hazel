@@ -316,7 +316,8 @@ let view_typ =
             switch (outline) {
             | Some(TypeOutlineView.Comparison(_, _, _, side, _)) =>
               side.marks
-            | _ => Id.Set.empty
+            | Some(Bar | Context(_) | Probe(_) | Scope(_) | Panel(_))
+            | None => Id.Set.empty
             },
           ~activate?,
           ~globals,
@@ -368,7 +369,12 @@ let view_typ =
                     when Id.Set.mem(side.marks, id) => [
                     "mismatch-part",
                   ]
-                | _ => []
+                | Bar
+                | Context(_)
+                | Probe(_)
+                | Scope(_)
+                | Panel(_)
+                | Comparison(_) => []
                 };
               view_segment(~classes, ~globals, seg);
             },
