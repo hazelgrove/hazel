@@ -178,6 +178,7 @@ ci-coverage:
 # First, that every stanza uses ppx_fuse_fun: a missing one builds and passes
 # the tests but breaks deep self tail calls under js_of_ocaml.
 ci-check:
+	python3 scripts/check_test_clocks.py
 	scripts/check_ppx_fuse_fun.sh
 	dune build @check --profile release
 
