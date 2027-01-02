@@ -332,6 +332,33 @@ module Update = {
               ~selection=pos,
               model.editors,
             );
+          let check_rename = (ids, zipper) => {
+            let proposed =
+              DerivationExercise.put_main_editor(
+                ~selection=pos,
+                model.editors,
+                {
+                  ...editor,
+                  state: {
+                    ...editor.state,
+                    zipper,
+                  },
+                },
+              );
+            let before = DerivationExercise.stitch_term(model.editors);
+            let after = DerivationExercise.stitch_term(proposed);
+            let pairs = ref([]);
+            DerivationExercise.map_stitched(
+              (p, b: DerivationExercise.TermItem.t) =>
+                switch (DerivationExercise.get_stitched_opt(p, after)) {
+                | Some(a) => pairs := [(b.term, a.term), ...pairs^]
+                | None => ()
+                },
+              before,
+            )
+            |> ignore;
+            Rename.check_programs(ids, List.rev(pairs^));
+          };
           /* Update the cell's own model, not a fresh one: statics, dynamics
              and the context menu live there, and actions like completion,
              go-to-definition and the context menu read and write them. */
@@ -341,7 +368,7 @@ module Update = {
               ...cell.editor,
               editor,
             }
-            |> CodeEditable.Update.update(~settings, action);
+            |> CodeEditable.Update.update(~check_rename, ~settings, action);
           {
             ...model,
             pos,

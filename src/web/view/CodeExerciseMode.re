@@ -342,32 +342,15 @@ module Update = {
           },
         },
       );
-    let checked = ref([]);
-    let changed = Id.Set.to_list(ids);
-    let safe = ref(true);
-    let verify =
-        (_, before: CodeExercise.TermItem.t, after: CodeExercise.TermItem.t) =>
-      if (safe^
-          && !
-               List.exists(checked^, ~f=((a, b)) =>
-                 phys_equal(before.term, a) && phys_equal(after.term, b)
-               )) {
-        checked := [(before.term, after.term), ...checked^];
-        let old_map = Rename.check_term(before.term);
-        if (List.exists(changed, ~f=Id.Map.mem(old_map))) {
-          let new_map = Rename.check_term(after.term);
-          safe :=
-            Rename.preserves_bindings(~before=old_map, new_map)
-            && !Rename.adds_errors(~before=old_map, new_map);
-        };
-      };
+    let pairs = ref([]);
     CodeExercise.map2_stitched(
-      verify,
+      (_, before: CodeExercise.TermItem.t, after: CodeExercise.TermItem.t) =>
+        pairs := [(before.term, after.term), ...pairs^],
       CodeExercise.stitch_term(editors),
       CodeExercise.stitch_term(proposed),
     )
     |> ignore;
-    safe^;
+    Rename.check_programs(ids, List.rev(pairs^));
   };
 
   let update =

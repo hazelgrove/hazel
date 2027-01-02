@@ -21,7 +21,14 @@ module Update: {
   type t =
     | MainEditor(CodeEditable.Update.t)
     | ResultAction(EvalResult.Update.t);
-  let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
+  let update:
+    (
+      ~check_rename: Haz3lcore.Rename.check=?,
+      ~settings: Settings.t,
+      t,
+      Model.t
+    ) =>
+    Updated.t(Model.t);
   let calculate:
     (
       ~settings: Language.CoreSettings.t,

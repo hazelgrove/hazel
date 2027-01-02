@@ -170,6 +170,30 @@ let fix_caret = (ids: Id.Set.t, name, z: Zipper.t): Zipper.t => {
    contains one of the renamed tiles. */
 type check = (Id.Set.t, Zipper.t) => bool;
 
+/* Whether every distinct stitched program containing a renamed tile keeps its
+   bindings and acquires no new static errors. */
+let check_programs =
+    (ids: Id.Set.t, programs: list((Language.Exp.t, Language.Exp.t))): bool => {
+  let changed = Id.Set.to_list(ids);
+  let checked = ref([]);
+  List.for_all(programs, ~f=((before, after)) =>
+    if (List.exists(checked^, ~f=((a, b)) =>
+          phys_equal(before, a) && phys_equal(after, b)
+        )) {
+      true;
+    } else {
+      checked := [(before, after), ...checked^];
+      let old_map = check_term(before);
+      !List.exists(changed, ~f=Id.Map.mem(old_map))
+      || {
+        let new_map = check_term(after);
+        preserves_bindings(~before=old_map, new_map)
+        && !adds_errors(~before=old_map, new_map);
+      };
+    }
+  );
+};
+
 let go =
     (
       ~check_rename: check=(_, _) => true,

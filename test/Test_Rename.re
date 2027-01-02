@@ -177,11 +177,169 @@ let rename_in_exercise =
   };
 };
 
+let rename_in_tutorial = (~allowed, ~wrapper=false, ~hidden, ()) => {
+  open Web;
+  let parse = Test_Editing.parse_with_caret;
+  let spec: Tutorial.spec = {
+    title: "Rename",
+    module_name: "Rename",
+    id: Id.mk(),
+    version: 1,
+    prompt: "",
+    display_hint: "",
+    task_reference: None,
+    show_report: false,
+    wrapper,
+    your_impl: parse("let ¦a = 1 in a"),
+    solution: None,
+    hidden_tests: {
+      tests: parse(hidden),
+      hints: [],
+    },
+  };
+  let model =
+    TutorialMode.Model.of_spec(~settings=(), ~instructor_mode=false, spec);
+  switch (
+    TutorialMode.Update.update(
+      ~settings=Settings.Model.init,
+      ~schedule_action=(),
+      Editor(YourImpl, MainEditor(Perform(Rename("b")))),
+      model,
+    )
+  ) {
+  | updated =>
+    check(bool, "no edit across tutorial cells", true, allowed);
+    check(
+      string,
+      "renamed definition",
+      "let ¦b = 1 in b",
+      Test_Editing.printer(updated.model.editors.your_impl.state.zipper),
+    );
+  | exception (Action.Failure.Exception(CantRename(reason))) =>
+    check(bool, "local tutorial edits succeed", false, allowed);
+    check(
+      string,
+      "does not disclose hidden tests",
+      "This change would affect another cell.",
+      reason,
+    );
+  };
+};
+
+let rename_in_derivation = (~allowed, ~jdmt, ()) => {
+  open Web;
+  let parse = Test_Editing.parse_with_caret;
+  let spec = DerivationExercise.blank_spec(~title="Rename", ~module_name="R");
+  let model =
+    DerivationExerciseMode.Model.of_spec(
+      ~settings=Language.CoreSettings.on,
+      ~instructor_mode=false,
+      {
+        ...spec,
+        setup: parse("let ¦a = 1 in a"),
+        trees: [
+          Util.Tree.Node(
+            DerivationExercise.Abbr.Just({
+              jdmt: parse(jdmt),
+              rule: None,
+            }),
+            [],
+          ),
+        ],
+      },
+    );
+  switch (
+    DerivationExerciseMode.Update.update(
+      ~settings=Settings.Model.init,
+      ~schedule_action=(),
+      Editor(Setup, MainEditor(Perform(Rename("b")))),
+      model,
+    )
+  ) {
+  | updated =>
+    check(bool, "no edit across derivation cells", true, allowed);
+    check(
+      string,
+      "renamed definition",
+      "let ¦b = 1 in b",
+      Test_Editing.printer(updated.model.editors.setup.state.zipper),
+    );
+  | exception (Action.Failure.Exception(CantRename(reason))) =>
+    check(bool, "local derivation edits succeed", false, allowed);
+    check(
+      string,
+      "refusal message",
+      "This change would affect another cell.",
+      reason,
+    );
+  };
+};
+
+let rename_in_theorem = (~allowed, ~theorem, ()) => {
+  open Web;
+  let parse = Test_Editing.parse_with_caret;
+  let spec =
+    TheoremExercise.{
+      ...blank_spec(~title="Rename", ~module_name="R"),
+      prelude: parse("¦0"),
+      lemmas: parse("let ¦a = 1 in a"),
+      theorem: parse(theorem),
+    };
+  let model = TheoremExerciseMode.Model.of_spec(spec);
+  switch (
+    TheoremExerciseMode.Update.update(
+      ~settings=Settings.Model.init,
+      Lemmas(MainEditor(Perform(Rename("b")))),
+      model,
+    )
+  ) {
+  | updated =>
+    check(bool, "no edit across theorem cells", true, allowed);
+    check(
+      string,
+      "renamed definition",
+      "let ¦b = 1 in b",
+      Test_Editing.printer(
+        updated.model.cells.lemmas.editor.editor.state.zipper,
+      ),
+    );
+  | exception (Action.Failure.Exception(CantRename(reason))) =>
+    check(bool, "local theorem edits succeed", false, allowed);
+    check(
+      string,
+      "refusal message",
+      "This change would affect another cell.",
+      reason,
+    );
+  };
+};
+
 let tests = (
   "Rename",
   [
     test_case("both ends of a shortened selection", `Quick, selection_ends),
     test_case("F2 respects shortcut overrides", `Quick, registry_owns_f2),
+    test_case("tutorial hidden tests use implementation", `Quick, () =>
+      rename_in_tutorial(~allowed=false, ~hidden="¦a", ())
+    ),
+    test_case("tutorial private definition", `Quick, () =>
+      rename_in_tutorial(~allowed=true, ~hidden="¦0", ())
+    ),
+    test_case("wrapped tutorial local definition", `Quick, () =>
+      rename_in_tutorial(~allowed=true, ~wrapper=true, ~hidden="¦answer", ())
+    ),
+    test_case("derivation judgment uses setup", `Quick, () =>
+      rename_in_derivation(~allowed=false, ~jdmt="¦a", ())
+    ),
+    test_case("derivation private setup definition", `Quick, () =>
+      rename_in_derivation(~allowed=true, ~jdmt="¦0", ())
+    ),
+    test_case("theorem uses lemma definition", `Quick, () =>
+      rename_in_theorem(~allowed=false, ~theorem="¦a", ())
+    ),
+    test_case("theorem private lemma definition", `Quick, () =>
+      rename_in_theorem(~allowed=true, ~theorem="¦0", ())
+    ),
     test_case("student tests use implementation", `Quick, () =>
       rename_in_exercise(~allowed=false, ~student="¦a", ())
     ),

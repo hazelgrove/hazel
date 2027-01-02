@@ -131,6 +131,29 @@ module Update = {
       // Redirect to editors
       let editor =
         Tutorial.main_editor_of_state(~selection=pos, model.editors);
+      let check_rename = (ids, zipper) => {
+        let proposed =
+          Tutorial.put_main_editor(
+            ~selection=pos,
+            model.editors,
+            {
+              ...editor,
+              state: {
+                ...editor.state,
+                zipper,
+              },
+            },
+          );
+        let before = Tutorial.stitch_term(model.editors);
+        let after = Tutorial.stitch_term(proposed);
+        Rename.check_programs(
+          ids,
+          [
+            (before.user_impl.term, after.user_impl.term),
+            (before.hidden_tests.term, after.hidden_tests.term),
+          ],
+        );
+      };
       let cell =
         switch (Tutorial.get_stitched(pos, model.cells)) {
         | cell_editor => cell_editor
@@ -142,7 +165,7 @@ module Update = {
           ...cell.editor,
           editor,
         }
-        |> CodeEditable.Update.update(~settings, action);
+        |> CodeEditable.Update.update(~check_rename, ~settings, action);
       {
         ...model,
         editors:

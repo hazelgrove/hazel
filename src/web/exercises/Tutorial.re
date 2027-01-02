@@ -222,13 +222,28 @@ let stitch_term = (eds: p('a)): stitched(TermItem.t) => {
     eds.your_impl |> term_of;
   };
 
-  let wrapped_user_impl =
-    Let(
-      Var("answer") |> Language.Pat.fresh,
-      user_impl_term,
-      EmptyHole |> Language.Exp.fresh,
-    )
-    |> Language.Exp.fresh;
+  /* These generated nodes participate in rename checks. Derive their ids
+     from the cell so before/after stitches agree on the wrapper. */
+  let wrapped_user_impl = {
+    let root_id = Language.Exp.rep_id(user_impl_term);
+    Language.IdTagged.derived(
+      ~salt="tutorial-wrapper-let",
+      root_id,
+      Let(
+        Language.IdTagged.derived(
+          ~salt="tutorial-wrapper-answer",
+          root_id,
+          Var("answer"): Language.Pat.term,
+        ),
+        user_impl_term,
+        Language.IdTagged.derived(
+          ~salt="tutorial-wrapper-hole",
+          root_id,
+          EmptyHole: Language.Exp.term,
+        ),
+      ): Language.Exp.term,
+    );
+  };
 
   let hidden_tests_term =
     eds.wrapper

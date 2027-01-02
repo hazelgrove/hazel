@@ -56,11 +56,16 @@ module Update = {
     | MainEditor(CodeEditable.Update.t)
     | ResultAction(EvalResult.Update.t);
 
-  let update = (~settings, action, model: Model.t) => {
+  let update = (~check_rename=?, ~settings, action, model: Model.t) => {
     switch (action) {
     | MainEditor(action) =>
       let* editor =
-        CodeEditable.Update.update(~settings, action, model.editor);
+        CodeEditable.Update.update(
+          ~check_rename?,
+          ~settings,
+          action,
+          model.editor,
+        );
       {
         ...model,
         editor,

@@ -11,14 +11,10 @@ let occurrences:
   (Language.Statics.Map.t, Zipper.t) =>
   result((Util.Id.Set.t, Token.t), string);
 
-/* The statics that a rename compares before and after */
-let check_term: Language.Exp.t => Language.Statics.Map.t;
-/* Every term resolves to the binder that it resolved to before. */
-let preserves_bindings:
-  (~before: Language.Statics.Map.t, Language.Statics.Map.t) => bool;
-/* Some term is in error that was not before. */
-let adds_errors:
-  (~before: Language.Statics.Map.t, Language.Statics.Map.t) => bool;
+/* Whether every distinct stitched program containing a renamed tile keeps its
+   bindings and acquires no new static errors. */
+let check_programs:
+  (Util.Id.Set.t, list((Language.Exp.t, Language.Exp.t))) => bool;
 
 /* The name a rename at the caret would replace, or why there is none */
 let current_name: (~root: Sort.t, Zipper.t) => result(Token.t, string);

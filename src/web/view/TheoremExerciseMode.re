@@ -210,12 +210,37 @@ module Update = {
       Updated.return_quiet(model);
     };
 
+  let check_rename = (~cell, cells: Model.cells, ids, zipper) => {
+    let term_of = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+    let z_of = (c: CellEditor.Model.t) => c.editor.editor.state.zipper;
+    let prelude = term_of(z_of(cells.prelude));
+    let lemmas = term_of(z_of(cells.lemmas));
+    let theorem = term_of(z_of(cells.theorem));
+    let (b_scratch, b_theorem) = stitch(~prelude, ~lemmas, ~theorem);
+    let proposed = term_of(zipper);
+    let (a_scratch, a_theorem) =
+      switch (cell) {
+      | `Prelude => stitch(~prelude=proposed, ~lemmas, ~theorem)
+      | `Lemmas => stitch(~prelude, ~lemmas=proposed, ~theorem)
+      | `Theorem => stitch(~prelude, ~lemmas, ~theorem=proposed)
+      };
+    Rename.check_programs(
+      ids,
+      [(b_scratch, a_scratch), (b_theorem, a_theorem)],
+    );
+  };
+
   let update = (~settings: Settings.t, action: t, model: Model.t) => {
     switch (action) {
     | Instructor(action) => instructor_update(~settings, action, model)
     | Prelude(action) when settings.instructor_mode =>
       let* new_cell =
-        CellEditor.Update.update(~settings, action, model.cells.prelude);
+        CellEditor.Update.update(
+          ~check_rename=check_rename(~cell=`Prelude, model.cells),
+          ~settings,
+          action,
+          model.cells.prelude,
+        );
       {
         ...model,
         cells: {
@@ -243,7 +268,12 @@ module Update = {
       Updated.return_quiet(model);
     | Lemmas(action) =>
       let* new_cell =
-        CellEditor.Update.update(~settings, action, model.cells.lemmas);
+        CellEditor.Update.update(
+          ~check_rename=check_rename(~cell=`Lemmas, model.cells),
+          ~settings,
+          action,
+          model.cells.lemmas,
+        );
       {
         ...model,
         cells: {
@@ -253,7 +283,12 @@ module Update = {
       };
     | Theorem(action) when settings.instructor_mode =>
       let* new_cell =
-        CellEditor.Update.update(~settings, action, model.cells.theorem);
+        CellEditor.Update.update(
+          ~check_rename=check_rename(~cell=`Theorem, model.cells),
+          ~settings,
+          action,
+          model.cells.theorem,
+        );
       {
         ...model,
         cells: {
