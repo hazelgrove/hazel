@@ -3531,12 +3531,9 @@ module Abstract = {
     ignore(reject(use({|"wrong"|})));
   };
 
-  /* Naming a hidden family supplies exactly its own type function.
-     Check both forms of the sharing equation at a written signature
-     and at a function call, including a path through submodules. */
-  let sharing = e => {
-    let d = e.d;
-    let (params, args) = d.int_ ? ("a", "Int") : ("a,b", "Int,Bool");
+  let hidden_family = d => {
+    let params = d.int_ ? "a" : "a,b";
+    let args = t => d.int_ ? t : t ++ ",Bool";
     let form = "F(" ++ params ++ ")";
     let view = equation =>
       wrap(
@@ -3545,8 +3542,8 @@ module Abstract = {
         fmt(
           "{type %s; let x:F(%s); let read:F(%s) -> Int}",
           equation,
-          args,
-          args,
+          args("Int"),
+          args("Int"),
         ),
       );
     let body =
@@ -3555,6 +3552,51 @@ module Abstract = {
         ~declared=false,
         fmt("{type %s=a;let x=5;let read(x:Int)=x}", form),
       );
+    (form, args, view, body);
+  };
+
+  /* After the maker is shadowed, the diagnostic can still name the family
+     at its arguments through an alias with equal type arguments, including
+     when a module argument is narrowed by a signature view. */
+  let family_alias = e => {
+    let d = e.d;
+    let (form, args, view, body) = hidden_family(d);
+    let (setup, param, arg) =
+      d.shadow
+        ? (
+          "type Key={let tag:Int} in let g:poly t -> Int -> {let tag:Int; let extra:Int}=fun _ -> {let tag=1; let extra=2} in ",
+          "Key",
+          t =>
+            fmt(
+              "(g@<%s>(1):%s)",
+              t,
+              String.equal(t, "Int") ? "Key" : "{let tag:N}",
+            ),
+        )
+        : ("", "Int", _ => "1");
+    let owner = t => path(d, fmt("f@<%s>(%s)", t, arg(t)));
+    let member = (t, u) => fmt("%s.F(%s)", owner(t), args(u));
+    let (a, b) = d.other_first ? ("Int", "N") : ("N", "Int");
+    let source =
+      fmt(
+        "type N=Int in %slet f:poly t -> %s -> %s=fun _ -> %s in type Alias=%s in let x:%s=%s.x in let f=0 in (x:Int)",
+        setup,
+        param,
+        view(form),
+        body,
+        member(a, b),
+        member(b, a),
+        owner(b),
+      );
+    read_mismatch("Alias", source);
+  };
+
+  /* Naming a hidden family supplies exactly its own type function.
+     Check both forms of the sharing equation at a written signature
+     and at a function call, including a path through submodules. */
+  let sharing = e => {
+    let d = e.d;
+    let (form, _, view, body) = hidden_family(d);
     let source = path(d, "A");
     let equation =
       d.shadow ? fmt("%s=%s.%s", form, source, form) : "F=" ++ source ++ ".F";
@@ -4734,6 +4776,15 @@ module Abstract = {
       ],
       "a module witnesses sharing of its own hidden family",
       sharing,
+    ),
+    law(
+      ~aims=[
+        ("inside submodules", e => !List.is_empty(e.d.inside)),
+        ("multiple parameters", e => !e.d.int_),
+        ("through a signature view", e => e.d.shadow),
+      ],
+      "a mismatch names a hidden family through its surviving alias",
+      family_alias,
     ),
     law(
       ~aims=[

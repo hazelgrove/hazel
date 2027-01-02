@@ -3618,13 +3618,19 @@ let reproject = (ty: t, operand, label): t => {
 
 let fast_equal = Equality.semantic.typ;
 /* Binder identity and literal value for the value parts of a path.
-   Only explicit type arguments admit type equality, including aliases. */
+   Signature views install no new identity, and only explicit type
+   arguments admit type equality, including aliases. */
 let same_path = (~same_type, a, b) => {
   let comparisons = lazy(TypWalk.visits());
   let rec same = (a, b) =>
     phys_equal(a, b)
     || (
       switch (term_of(a), term_of(b)) {
+      /* In the one match, so that a path without views costs no more looks. */
+      | (Path(Narrow(p, _)) | Parens(p) | Projector(_, p), _) =>
+        same(p, b)
+      | (_, Path(Narrow(q, _)) | Parens(q) | Projector(_, q)) =>
+        same(a, q)
       | (Path(Select(p, k, l)), Path(Select(q, j, r))) =>
         Grammar.equal_selection(k, j) && Label.equal(l, r) && same(p, q)
       | (Prod(xs), Prod(ys)) =>

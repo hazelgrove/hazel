@@ -177,18 +177,19 @@ let aliases_in = (ctx, definitions) =>
   );
 
 /* One step along an alias, including one at a prefix. Equivalence of
-   definitions does not introduce an edge. Only arguments to the same
-   written function are compared by type. Each with what was put in for it. */
+   definitions does not introduce an edge. Compare type arguments both
+   along the path and at its end, as in f@<N>(1).F(Int). */
 let other_names = (definitions, ctx: Ctx.t, called: IdTagged.IdTag.called) => {
   let path = applied(called);
+  let same_path = Typ.same_path(~same_type=same_type(ctx));
   let via = (from, to_) => {
     let (head, args) = Typ.head_and_args(from);
     let matches = name =>
-      Typ.same_path(~same_type=same_type(ctx), from, name)
+      same_path(from, name)
       || !List.is_empty(args)
       && {
         let (fn, given) = Typ.head_and_args(name);
-        Typ.fast_equal(head, fn) && List.equal(same_type(ctx), args, given);
+        same_path(head, fn) && List.equal(same_type(ctx), args, given);
       };
     Typ.rebase(~find=name => Option.some_if(matches(name), to_), path)
     |> Option.bind(~f=written_name)
