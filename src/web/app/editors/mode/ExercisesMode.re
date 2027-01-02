@@ -8,39 +8,37 @@ open Poly;
 /* This file follows conventions in [docs/ui-architecture.md] */
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type exercise =
     | Code(CodeExerciseMode.Model.t)
     | Derivation(DerivationExerciseMode.Model.t)
     | Theorem(TheoremExerciseMode.Model.t);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     current: int,
     exercises: list(exercise),
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type exercise_spec = Exercise.t;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent_exercise =
     | PCode(CodeExerciseMode.Model.persistent)
     | PDerivation(DerivationExerciseMode.Model.persistent)
     | PTheorem(TheoremExerciseMode.Model.persistent);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     cur_exercise: Haz3lcore.Id.t,
     exercise_data: list((Haz3lcore.Id.t, persistent_exercise)),
   };
 
-  let persist_exercise =
-      (~instructor_mode, exercise: exercise): persistent_exercise =>
+  let persist_exercise = (exercise: exercise): persistent_exercise =>
     switch (exercise) {
-    | Code(e) => PCode(CodeExerciseMode.Model.persist(~instructor_mode, e))
-    | Derivation(e) =>
-      PDerivation(DerivationExerciseMode.Model.persist(~instructor_mode, e))
+    | Code(e) => PCode(CodeExerciseMode.Model.persist(e))
+    | Derivation(e) => PDerivation(DerivationExerciseMode.Model.persist(e))
     | Theorem(e) => PTheorem(TheoremExerciseMode.Model.persist(e))
     };
 
@@ -67,8 +65,7 @@ module Model = {
       )
       : exercise =>
     switch (spec, persistent) {
-    | (Code(s), PCode(p)) =>
-      Code(CodeExerciseMode.Model.unpersist(~instructor_mode, s, p))
+    | (Code(s), PCode(p)) => Code(CodeExerciseMode.Model.unpersist(s, p))
     | (Code(s), _) =>
       Code(CodeExerciseMode.Model.of_spec(~settings, ~instructor_mode, s))
     | (Derivation(s), PDerivation(p)) =>
@@ -97,13 +94,10 @@ module Model = {
         ~f=unpersist_exercise(~settings, ~instructor_mode),
       );
     let current =
-      ListUtil.findi_opt(
-        (spec: exercise_spec) =>
-          Id.equal(id_of_spec(spec), persistent.cur_exercise),
-        ExerciseSettings.exercises,
+      List.findi(ExerciseSettings.exercises, ~f=(_, spec: exercise_spec) =>
+        Id.equal(id_of_spec(spec), persistent.cur_exercise)
       )
-      |> Option.map(~f=fst)
-      |> Option.value(~default=0);
+      |> Option.value_map(~default=0, ~f=fst);
     {
       current,
       exercises,
@@ -133,8 +127,8 @@ module Model = {
 
   let export_exercise_module = (e: exercise): string =>
     switch (e) {
-    | Code(e) => CodeExercise.export_module({eds: e.editors})
-    | Derivation(e) => DerivationExercise.export_module({eds: e.editors})
+    | Code(e) => CodeExercise.export_module({ eds: e.editors })
+    | Derivation(e) => DerivationExercise.export_module({ eds: e.editors })
     | Theorem(t) => TheoremExerciseMode.Model.export_module(t)
     };
 
@@ -143,12 +137,12 @@ module Model = {
     | Code(e) =>
       CodeExercise.export_transitionary_module(
         e.editors.module_name,
-        {eds: e.editors},
+        { eds: e.editors },
       )
     | Derivation(e) =>
       DerivationExercise.export_transitionary_module(
-        e.spec.module_name,
-        {eds: e.editors},
+        e.editors.module_name,
+        { eds: e.editors },
       )
     | Theorem(_) => "(* Theorem exercises do not have an exportable transitionary module *)\n"
     };
@@ -187,20 +181,20 @@ module Model = {
 
 module StoreExerciseKey =
   Store.F({
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = Haz3lcore.Id.t;
     let default = () =>
-      List.nth_exn(ExerciseSettings.exercises, 0) |> Model.id_of_spec;
+      List.hd_exn(ExerciseSettings.exercises) |> Model.id_of_spec;
     let key = Store.CurrentExercise;
   });
 
 module Store = {
-  let save_exercise = (exercise: Model.exercise, ~instructor_mode) => {
+  let save_exercise = (exercise: Model.exercise) => {
     let key = Model.get_exercise_id(exercise);
-    let value = Model.persist_exercise(exercise, ~instructor_mode);
+    let value = Model.persist_exercise(exercise);
     module S =
       Store.F({
-        [@deriving (show({with_path: false}), sexp, yojson)]
+        [@deriving (show({ with_path: false }), sexp, yojson)]
         type t = Model.persistent_exercise;
         let default = () => failwith("default should not be used in save");
         let key = Store.Exercise(key);
@@ -211,7 +205,7 @@ module Store = {
   let init_exercise = (~settings, spec, ~instructor_mode) => {
     let key = Model.id_of_spec(spec);
     let exercise = Model.exercise_of_spec(spec, ~settings, ~instructor_mode);
-    save_exercise(exercise, ~instructor_mode);
+    save_exercise(exercise);
     StoreExerciseKey.save(key);
     exercise;
   };
@@ -220,25 +214,32 @@ module Store = {
       (~settings, key, spec, ~instructor_mode): Model.persistent_exercise => {
     module S =
       Store.F({
-        [@deriving (show({with_path: false}), sexp, yojson)]
+        [@deriving (show({ with_path: false }), sexp, yojson)]
         type t = Model.persistent_exercise;
         let default = () =>
           spec
           |> Model.exercise_of_spec(~settings, ~instructor_mode)
-          |> Model.persist_exercise(~instructor_mode);
+          |> Model.persist_exercise;
         let key = Store.Exercise(key);
       });
     S.load();
   };
 
-  let save = (model: Model.t, ~instructor_mode) => {
+  let save = (model: Model.t) => {
     let exercise = List.nth_exn(model.exercises, model.current);
     let key = Model.get_exercise_id(exercise);
-    save_exercise(exercise, ~instructor_mode);
+    save_exercise(exercise);
     StoreExerciseKey.save(key);
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  let save_left = (~from: Model.t, to_: Model.t) =>
+    Store.off_screen_unsaved(
+      ~from=(from.current, from.exercises),
+      (to_.current, to_.exercises),
+    )
+    |> List.iter(~f=save_exercise);
+
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type exercise_export = Model.persistent;
 
   let load = (~settings, ~instructor_mode): Model.persistent => {
@@ -258,7 +259,26 @@ module Store = {
     };
   };
 
-  let export = (~settings, ~instructor_mode) =>
+  let export = (~settings, ~instructor_mode) => {
+    let exported =
+        (spec: Model.exercise_spec, saved: Model.persistent_exercise)
+        : Model.persistent_exercise =>
+      switch (spec, saved) {
+      | _ when instructor_mode => saved
+      | (Code(spec), PCode(saved)) =>
+        PCode(CodeExercise.students_part(~spec, saved))
+      | (Derivation(spec), PDerivation(saved)) =>
+        PDerivation(DerivationExerciseMode.Model.students_part(~spec, saved))
+      /* no instructor's edits to a theorem are saved */
+      | (Theorem(_), PTheorem(_)) => saved
+      /* saved work of another kind than the exercise's */
+      | (
+          Code(_) | Derivation(_) | Theorem(_),
+          PCode(_) | PDerivation(_) | PTheorem(_),
+        ) =>
+        Model.exercise_of_spec(~settings, ~instructor_mode, spec)
+        |> Model.persist_exercise
+      };
     {
       cur_exercise: StoreExerciseKey.load(),
       exercise_data:
@@ -266,13 +286,18 @@ module Store = {
           ~f=
             spec => {
               let key = Model.id_of_spec(spec);
-              (key, load_exercise(~settings, key, spec, ~instructor_mode));
+              (
+                key,
+                load_exercise(~settings, key, spec, ~instructor_mode)
+                |> exported(spec),
+              );
             },
           ExerciseSettings.exercises,
         ),
     }
     |> sexp_of_exercise_export
     |> Sexplib.Sexp.to_string;
+  };
 
   let import = (data, ~exercise_specs, ~settings, ~instructor_mode) => {
     let exercise_export =
@@ -282,9 +307,8 @@ module Store = {
       ~f=
         ((key, value)) => {
           let n =
-            ListUtil.findi_opt(
-              spec => Model.id_of_spec(spec) == key,
-              exercise_specs,
+            List.findi(exercise_specs, ~f=(_, spec) =>
+              Model.id_of_spec(spec) == key
             )
             |> Option.value_exn
             |> fst;
@@ -292,7 +316,6 @@ module Store = {
           save_exercise(
             value
             |> Model.unpersist_exercise(~settings, ~instructor_mode, spec),
-            ~instructor_mode,
           );
         },
       exercise_export.exercise_data,
@@ -315,12 +338,13 @@ module Store = {
 module Update = {
   open Updated;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | SwitchExercise(int)
     | Exercise(CodeExerciseMode.Update.t)
     | Derivation(DerivationExerciseMode.Update.t)
     | TheoremExercise(TheoremExerciseMode.Update.t)
+    | ResetExercise
     | ExportModule
     | ExportSubmission
     | ExportTransitionary;
@@ -336,17 +360,6 @@ module Update = {
     let contents = Model.export_exercise_module(exercise);
     JsUtil.download_string_file(~filename, ~content_type, ~contents);
   };
-
-  let export_submission = (~globals: Globals.t) =>
-    globals.get_log_and(log => {
-      let data =
-        globals.export_all(
-          ~settings=globals.settings.core,
-          ~instructor_mode=globals.settings.instructor_mode,
-          ~log,
-        );
-      JsUtil.download_json(ExerciseSettings.filename, data);
-    });
 
   let export_transitionary = (exercises: Model.t) => {
     let exercise = Model.get_current(exercises);
@@ -421,6 +434,23 @@ module Update = {
         exercises: new_exercises,
       };
     | (_, Derivation(_)) => model |> raise_invalid_action
+    | (Code(_) | Derivation(_) | Theorem(_), ResetExercise) =>
+      WorkerClient.cancel();
+      /* Rebuild the current exercise from its registered spec, whatever
+         its kind. `exercises` is index-aligned with
+         `ExerciseSettings.exercises` (see `Model.unpersist`). */
+      let spec = List.nth_exn(ExerciseSettings.exercises, model.current);
+      let exercise =
+        Model.exercise_of_spec(
+          ~settings=globals.settings.core,
+          ~instructor_mode=globals.settings.instructor_mode,
+          spec,
+        );
+      Model.{
+        current: model.current,
+        exercises: ListUtil.put_nth(model.current, exercise, model.exercises),
+      }
+      |> return;
     | (_, SwitchExercise(n)) =>
       WorkerClient.cancel();
       Model.{
@@ -429,15 +459,14 @@ module Update = {
       }
       |> return(~historic=false);
     | (_, ExportModule) =>
-      Store.save(~instructor_mode=globals.settings.instructor_mode, model);
+      Store.save(model);
       export_exercise_module(model);
       model |> return_quiet;
     | (_, ExportSubmission) =>
-      Store.save(~instructor_mode=globals.settings.instructor_mode, model);
-      export_submission(~globals);
+      globals.export_submission(~filename=ExerciseSettings.filename);
       model |> return_quiet;
     | (_, ExportTransitionary) =>
-      Store.save(~instructor_mode=globals.settings.instructor_mode, model);
+      Store.save(model);
       export_transitionary(model);
       model |> return_quiet;
     };
@@ -497,11 +526,24 @@ module Update = {
 module Selection = {
   open Cursor;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Code(CodeExerciseMode.Selection.t)
     | Derivation(DerivationExerciseMode.Selection.t)
     | TheoremExercise(TheoremExerciseMode.Selection.t);
+
+  let clamp = (~selection: t, model: Model.t): t =>
+    switch (selection) {
+    | Derivation(s) =>
+      switch (List.nth_exn(model.exercises, model.current)) {
+      | Derivation(e) =>
+        Derivation(DerivationExerciseMode.Selection.clamp(~selection=s, e))
+      | Code(_)
+      | Theorem(_) => selection
+      }
+    | Code(_)
+    | TheoremExercise(_) => selection
+    };
 
   let get_cursor_info =
       (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
@@ -663,7 +705,7 @@ module View = {
               "Are you SURE you want to reset this exercise? You will lose any existing code that you have written, and course staff have no way to restore it!",
             );
           if (confirmed) {
-            inject(Exercise(ResetExercise));
+            inject(ResetExercise);
           } else {
             Virtual_dom.Vdom.Effect.Ignore;
           };

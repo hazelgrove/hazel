@@ -1,3 +1,4 @@
+open Js_of_ocaml;
 open Haz3lcore;
 open Util;
 open Util.OptUtil.Syntax;
@@ -17,45 +18,31 @@ open Poly;
  * `ContextMenu.Model.{t, action, Open, Close, Toggle}` keep working. */
 module Model = Menu;
 
-/* Menu dimensions for viewport calculations */
-let menu_height_estimate = 260.0; /* px */
-let menu_width_estimate = 180.0; /* px - based on min-width: 160px + padding */
-
-/* CSS class for the editor menu's open direction. The column menu has its
- * own `cm-*` class scheme keyed to th-anchored transforms, so this mapping
- * stays local to the editor menu. */
-let direction_class = (dir: Menu.open_direction): string =>
-  switch (dir) {
-  | {vertical: `Down, horizontal: `Right} => "open-down-right"
-  | {vertical: `Down, horizontal: `Left} => "open-down-left"
-  | {vertical: `Up, horizontal: `Right} => "open-up-right"
-  | {vertical: `Up, horizontal: `Left} => "open-up-left"
-  };
-
-let caret_menu_gap = 0.0;
-
-let caret_bottom_offset = (font_metrics: FontMetrics.t): float => {
+let caret_line_height = (font_metrics: FontMetrics.t): float => {
   let row_height = font_metrics.row_height;
   let shadow = ShardDec.shadow_dy *. row_height;
   row_height +. shadow;
 };
 
-let pos_style =
-    (
-      point: Point.t,
-      font_metrics: FontMetrics.t,
-      direction: Menu.open_direction,
-    )
-    : string => {
+/* The menu hangs from the caret's line, below it or, where there is no room,
+ * above it. In pixels from the code container's origin. It is position: fixed
+ * (see FloatingElement): it usually extends past the code's top or bottom edge,
+ * where the box a cell's code scrolls in (cell.css) would clip it. */
+let pos_attrs = (point: Point.t, font_metrics: FontMetrics.t): list(Attr.t) => {
   let left = Float.of_int(point.col) *. font_metrics.col_width;
-  let caret_top = Float.of_int(point.row) *. font_metrics.row_height;
-  let caret_bottom = caret_top +. caret_bottom_offset(font_metrics);
-  let top =
-    switch (direction.vertical) {
-    | `Down => caret_bottom +. caret_menu_gap
-    | `Up => caret_top -. caret_menu_gap
-    };
-  sprintf("position: absolute; left: %fpx; top: %fpx;", left, top);
+  let top = Float.of_int(point.row) *. font_metrics.row_height;
+  let line_height = caret_line_height(font_metrics);
+  [
+    Attr.create("data-float-anchor-class", "code-container"),
+    Attr.create("data-float-local-top", Float.to_string(top)),
+    Attr.create("data-float-local-height", Float.to_string(line_height)),
+    Attr.create("data-float-local-left", Float.to_string(left)),
+    Attr.create("data-float-flip", "true"),
+    Attr.create(
+      "style",
+      "position: fixed; visibility: hidden; top: 0; left: 0;",
+    ),
+  ];
 };
 
 /* ============================================================
@@ -111,7 +98,7 @@ let probe_data =
     )
     : list(Menu.item(command)) =>
   switch (ci) {
-  | Some(InfoExp(_) | InfoPat(_)) when can_probe => [
+  | Some(InfoExp(_) | InfoPat(_) | InfoLabel(_)) when can_probe => [
       action_item(
         ~shortcut=Shortcuts.manual_probe(),
         if (is_def) {
@@ -147,7 +134,7 @@ let type_annotation_data =
     )
     : list(Menu.item(command)) =>
   switch (ci) {
-  | Some(InfoExp(_) | InfoPat(_)) when can_type => [
+  | Some(InfoExp(_) | InfoPat(_) | InfoLabel(_)) when can_type => [
       action_item(
         ~shortcut=Shortcuts.type_annotation(),
         switch (probe_status) {
@@ -165,8 +152,9 @@ let type_annotation_data =
   };
 
 let jump_to_binding_data =
-    (ci: option(Language.Info.t)): list(Menu.item(command)) =>
-  switch (OptUtil.and_then(Language.Info.get_binding_site, ci)) {
+    (info_map: Language.Statics.Map.t, ci: option(Language.Info.t))
+    : list(Menu.item(command)) =>
+  switch (Option.bind(ci, ~f=Language.Statics.Map.binding_site_of(info_map))) {
   | Some(_) => [
       action_item(
         ~shortcut=Shortcuts.goto_definition,
@@ -183,13 +171,13 @@ let introduce_data =
   | Some(
       Language.Info.InfoExp({
         cls: Exp(EmptyHole),
-        message: Language.Message.Exp(Common(Ana(Consistent({ana, _})))),
+        message: Language.Message.Exp(Common(Ana(Consistent({ ana, _ })))),
         ctx,
         _,
       }),
     )
       when
-        Introduce.can_introduce_exp_type(Language.MatchedTyp.head(ctx, ana)) => [
+        Introduce.can_introduce_exp_type(Introduce.introduced_type(ctx, ana)) => [
       action_item(
         ~shortcut=Shortcuts.introduce(),
         "Introduce",
@@ -199,7 +187,7 @@ let introduce_data =
   | Some(
       Language.Info.InfoPat({
         cls: Pat(EmptyHole),
-        message: Language.Message.Pat(Common(Ana(Consistent({ana, _})))),
+        message: Language.Message.Pat(Common(Ana(Consistent({ ana, _ })))),
         ctx,
         _,
       }),
@@ -212,6 +200,8 @@ let introduce_data =
         Action.Introduce,
       ),
     ]
+  /* As in Introduce.introduce: only these holes have an expected type to go
+     by. */
   | _ => []
   };
 
@@ -259,13 +249,13 @@ module Projectors = {
     switch (z.selection.content) {
     | [] =>
       switch (Indicated.for_index(z)) {
-      | Some({piece: Projector({syntax, _}), _}) =>
+      | Some({ piece: Projector({ syntax, _ }), _ }) =>
         MakeTerm.for_projection(Piece.unparenthesize(syntax))
       | _ =>
         let* info = Indicated.ci_of(z, info_map);
         Language.Info.any_of(info);
       }
-    | [Projector({syntax, _})] =>
+    | [Projector({ syntax, _ })] =>
       MakeTerm.for_projection(Piece.unparenthesize(syntax))
     | seg => MakeTerm.for_projection(seg)
     };
@@ -302,9 +292,9 @@ module Projectors = {
   };
 
   let indicated_kind = (z: Zipper.t): option(ProjectorCore.Kind.t) => {
-    let* {piece, _} = Indicated.for_index(z);
+    let* { piece, _ } = Indicated.for_index(z);
     switch (piece) {
-    | Projector({kind, _}) => Some(kind)
+    | Projector({ kind, _ }) => Some(kind)
     | _ => None
     };
   };
@@ -437,7 +427,7 @@ let get_sections =
   let ci = Indicated.ci_of(z, info_map);
   [
     /* Section 1: Navigation & Selection */
-    jump_to_binding_data(ci) @ select_current_term_data(),
+    jump_to_binding_data(info_map, ci) @ select_current_term_data(),
     /* Section 2: Clipboard */
     clipboard_data(z),
     /* Section 3: Refactoring */
@@ -453,17 +443,10 @@ let get_sections =
 /* Flatten sections by interspersing `Menu.Divider` between non-empty ones. */
 let flatten_sections =
     (sections: list(list(Menu.item(command)))): list(Menu.item(command)) =>
-  List.fold_left(
-    ~f=
-      (acc, section) =>
-        switch (acc, section) {
-        | (_, []) => acc
-        | ([], items) => items
-        | (acc, items) => acc @ [Menu.divider] @ items
-        },
-    ~init=[],
-    sections,
-  );
+  sections
+  |> List.filter(~f=section => !List.is_empty(section))
+  |> List.intersperse(~sep=[Menu.divider])
+  |> List.concat;
 
 let get_all_items =
     (
@@ -520,40 +503,71 @@ module WithContext = {
  * View
  * ============================================================ */
 
-/* Pick a direction by treating the caret as a zero-size anchor at
- * (caret_left, caret_bottom) in viewport coordinates, then routing
- * through the shared `Menu.{space_from, direction_of}` helpers. */
-let get_direction =
-    (point: Point.t, font_metrics: FontMetrics.t): Menu.open_direction => {
-  let container_opt =
-    try(Some(JsUtil.get_elem_by_selector(".code-container"))) {
-    | _ => None
+/* A result cell isolates its descendants, so even a fixed menu can paint
+ * behind a neighbouring panel. Lift the backdrop and menu together, keeping
+ * the editor ancestor that FloatingElement uses for the caret coordinates. */
+module Layer =
+  Attr.Hooks.Make_js_of_ocaml({
+    module State = Unit;
+    module Input = {
+      type t = unit;
+      let sexp_of_t = Sexplib0.Sexp_conv.sexp_of_unit;
+      let combine = ((), ()) => ();
     };
-  switch (container_opt) {
-  | None => {
-      vertical: `Down,
-      horizontal: `Right,
+    let init = ((), _) => ();
+    let show = el =>
+      if (JsUtil.connected(el)
+          && Js.Optdef.test(Js.Unsafe.get(el, "showPopover"))
+          && !Js.to_bool(el##matches(Js.string(":popover-open")))) {
+        Js.Unsafe.meth_call(el, "showPopover", [||]) |> ignore;
+        /* A closed popover has no box for the first layout pass. */
+        FloatingElement.update_all();
+      };
+    let on_mount = `Schedule_animation_frame(((), (), el) => show(el));
+    let update = (~old_input as (), ~new_input as (), (), el) => show(el);
+    let destroy = ((), (), _) => ();
+  });
+
+/* Whether a press landed on the backdrop itself (not the menu) outside
+ * the editor that owns the menu. */
+let press_outside_editor = (evt: Js.t(Dom_html.pointerEvent)): bool =>
+  switch (
+    Js.Opt.to_option(evt##.target),
+    Js.Opt.to_option(evt##.currentTarget),
+  ) {
+  | (Some(target), Some(layer)) when target == layer =>
+    switch (JsUtil.find_ancestor_with_class(layer, "code-editor")) {
+    | None => true
+    | Some(editor) =>
+      /* The editor rectangle can extend behind panels and clips. Skip
+       * the backdrop and ask which editor owns the first visible hit. */
+      let hits: Js.t(Js.js_array(Js.t(Dom_html.element))) =
+        Js.Unsafe.meth_call(
+          Dom_html.document,
+          "elementsFromPoint",
+          [|
+            Js.Unsafe.inject(evt##.clientX),
+            Js.Unsafe.inject(evt##.clientY),
+          |],
+        );
+      switch (Js.Optdef.to_option(Js.array_get(hits, 1))) {
+      | None => true
+      | Some(hit) =>
+        !
+          Option.exists(
+            Js.Opt.to_option(hit##closest(Js.string(".code-editor"))),
+            ~f=phys_equal(editor),
+          )
+      };
     }
-  | Some(container) =>
-    let rect = container##getBoundingClientRect;
-    let caret_left =
-      rect##.left +. Float.of_int(point.col) *. font_metrics.col_width;
-    let caret_top =
-      rect##.top +. Float.of_int(point.row + 1) *. font_metrics.row_height;
-    let space =
-      Menu.space_from(
-        ~anchor_top=caret_top,
-        ~anchor_bot=caret_top,
-        ~anchor_left=caret_left,
-        ~anchor_right=caret_left,
-      );
-    Menu.direction_of(
-      ~menu_height=menu_height_estimate,
-      ~menu_width=menu_width_estimate,
-      space,
-    );
+  | (Some(_), Some(_))
+  | (Some(_), None)
+  | (None, Some(_))
+  | (None, None) => false
   };
-};
+
+/* The selected cell draws the menu, and no other. */
+let element_id = "editor-context-menu";
 
 let view =
     (
@@ -581,16 +595,33 @@ let view =
   if (List.is_empty(menu_items)) {
     div([]);
   } else {
-    let direction = get_direction(caret_point, font_metrics);
-    let dir_class = direction_class(direction);
-    let style = pos_style(caret_point, font_metrics, direction);
-
     div(
       ~attrs=[
-        Attr.classes(["context-menu", "nut-menu", dir_class]),
-        Attr.create("style", style),
+        Attr.classes(["context-menu-backdrop"]),
+        Attr.create("popover", "manual"),
+        Attr.create_hook("context-menu-layer", Layer.create()),
+        Attr.on_wheel_js_of_ocaml(evt =>
+          phys_equal(evt##.target, evt##.currentTarget)
+            ? inject_menu(Menu.Close) : Virtual_dom.Vdom.Effect.Ignore
+        ),
+        /* The document listener closes on capture. Only clicks within
+         * this editor should continue to its caret handler. */
+        Attr.on_pointerdown_js_of_ocaml(evt =>
+          press_outside_editor(evt)
+            ? Virtual_dom.Vdom.Effect.Stop_propagation
+            : Virtual_dom.Vdom.Effect.Ignore
+        ),
       ],
-      [div_c("group", [div_c("contents", menu_items)])],
+      [
+        div(
+          ~attrs=[
+            Attr.id(element_id),
+            Attr.classes(["context-menu", "nut-menu", "floating-fixed"]),
+            ...pos_attrs(caret_point, font_metrics),
+          ],
+          [div_c("group", [div_c("contents", menu_items)])],
+        ),
+      ],
     );
   };
 };

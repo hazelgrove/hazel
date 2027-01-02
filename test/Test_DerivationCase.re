@@ -187,10 +187,7 @@ let test_drv_case_mid_rule_body = () => {
     List.fold_left(
       ~f=
         (z, _) =>
-          switch (Haz3lcore.Move.local(ByToken, Left, z)) {
-          | Some(z) => z
-          | None => z
-          },
+          Haz3lcore.Move.local(ByToken, Left, z) |> Option.value(~default=z),
       ~init=z,
       [(), ()],
     );
@@ -255,11 +252,18 @@ let prettyprint_settings: ExpToSegment.Settings.t = {
   show_unknown_as_hole: true,
   use_literal_lexemes: true,
   hole_tiles: false,
+  show_implicit_quantifiers: true,
+  cut_types: false,
   project_tables: false,
 };
 
 let prettyprint_exp = (exp: Language.Exp.t): unit => {
-  let seg = ExpToSegment.exp_to_segment(~settings=prettyprint_settings, exp);
+  let seg =
+    ExpToSegment.exp_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
+      ~settings=prettyprint_settings,
+      exp,
+    );
   let _ = PrettySegment.prettify(seg);
   ();
 };
@@ -338,7 +342,8 @@ let test_drv_case_insert_bar_after_complete_case = () => {
     List.find_map(
       ~f=
         fun
-        | Piece.Tile({id, _} as t: Tile.t) when Tile.is_case(t) => Some(id)
+        | Piece.Tile({ id, _ } as t: Tile.t) when Tile.is_case(t) =>
+          Some(id)
         | _ => None,
       seg,
     );
@@ -346,18 +351,12 @@ let test_drv_case_insert_bar_after_complete_case = () => {
   let z =
     switch (id_opt) {
     | Some(id) =>
-      switch (Haz3lcore.Move.jump_to_side_of_id(Util.Direction.Left, z, id)) {
-      | Some(z) => z
-      | None => z
-      }
+      Haz3lcore.Move.jump_to_side_of_id(Util.Direction.Left, z, id)
+      |> Option.value(~default=z)
     | None => z
     };
   /* Now caret is at start of "end". Move one token left to be before end. */
-  let z =
-    switch (Haz3lcore.Move.local(ByToken, Left, z)) {
-    | Some(z) => z
-    | None => z
-    };
+  let z = Haz3lcore.Move.local(ByToken, Left, z) |> Option.value(~default=z);
   let _z = perform_chars_editor(~root=Drv(Exp), "| B => 2 ", z);
   check(bool, "no crash", true, true);
 };

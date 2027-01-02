@@ -40,7 +40,7 @@ let rec translate_inline = (inline: Omd.inline(_)): list(Node.t) => {
   | Omd.Strong(_, d) => [strong(~attrs=[], translate_inline(d))]
   | Omd.Hard_break(_) => [br(~attrs=[], ())]
   | Omd.Soft_break(_) => [text(" ")]
-  | Omd.Link(_, {label, destination, title: _}) =>
+  | Omd.Link(_, { label, destination, title: _ }) =>
     let inner = translate_inline(label);
     switch (href_if_safe(destination)) {
     | Some(href) => [
@@ -56,7 +56,7 @@ let rec translate_inline = (inline: Omd.inline(_)): list(Node.t) => {
       ]
     | None => inner
     };
-  | Omd.Image(_, {label, destination, title}) =>
+  | Omd.Image(_, { label, destination, title }) =>
     switch (img_src_if_safe(destination)) {
     | Some(src) =>
       let attrs =
@@ -191,7 +191,7 @@ let view = (markdown: string): Node.t => {
     } else {
       translate_blocks(Omd.of_string(markdown));
     };
-  div(~attrs=[clss(["agent-message-markdown"])], children);
+  div_c("agent-message-markdown", children);
 };
 
 /** Best-effort virtual closers for a streaming buffer, so `**bold` renders
@@ -202,10 +202,10 @@ let view = (markdown: string): Node.t => {
     end-of-input). Single * and _ are left alone (math, snake_case). */
 let close_dangling_inline = (s: string): string => {
   let inside_fence =
-    String.split(s, ~on='\n')
-    |> List.filter(~f=l => String.is_prefix(String.strip(l), ~prefix="```"))
-    |> List.length
-    |> (n => n mod 2 == 1);
+    List.count(String.split(s, ~on='\n'), ~f=l =>
+      String.is_prefix(String.strip(l), ~prefix="```")
+    )
+    mod 2 == 1;
   if (inside_fence) {
     s;
   } else {

@@ -37,6 +37,15 @@ let names_function_test = (name, src, expected) =>
 let tests = (
   "Evaluator.Functions",
   [
+    /* An elaborated negation keeps its kind when a step re-checks it. */
+    test_case("Preservation: - undefined:Float:?_?", `Quick, () =>
+      one_step_preserves("- undefined:Float:?_?")
+    ),
+    /* The step drops the scrutinee's ascription, so the case goes from `?` to
+       Float under a negation elaborated as Int's. */
+    test_case("Preservation: negating a case that yields a float", `Quick, () =>
+      one_step_preserves("- case 1.5 : ? | x => x end")
+    ),
     test_case("Function deferral", `Quick, () =>
       evaluation_test(
         "string_sub(\"hello\", 1, _)(2)",
@@ -87,8 +96,25 @@ let tests = (
         );
         parse_and_evaluate_test(
           {|[1.0 : Int, 2.0 : Int]|},
-          {|let f : [Int] -> ? = map(_, fun i -> i) in f([1.0, 2.0] : ?)|},
+          {|let f : [Int] -> ? = map(_, fun i -> i) in f([1.0 : ?, 2.0 : ?] : ?)|},
         );
+        /* A known conflict stops before map can take the list apart. */
+        switch (
+          parse_and_evaluate(
+            {|let f : [Int] -> ? = map(_, fun i -> i) in f([1.0, 2.0] : ?)|},
+          ).
+            term
+        ) {
+        | Match(v, _) =>
+          check(
+            testable_core_exp,
+            "the input cast",
+            parse_exp("[1.0, 2.0] : [Int]"),
+            v,
+          )
+        /* Only a suspended match exposes the input map is waiting on. */
+        | _ => fail("map must wait for its input")
+        };
         parse_and_evaluate_test(
           {|[1.0 : Int, 2.0 : Int]|},
           {|let f : ? ->  [Int]  = map(_, fun i -> i) in f([1.0, 2.0] : ?)|},

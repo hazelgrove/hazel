@@ -8,7 +8,7 @@ open Poly;
 let print =
     (~settings: Settings.t, editor: CodeWithStatics.Model.t, key: string)
     : unit => {
-  let {editor: {state: {zipper, _}, _}, statics, _}: CodeWithStatics.Model.t = editor;
+  let { editor: { state: { zipper, _ }, _ }, statics, _ }: CodeWithStatics.Model.t = editor;
   let term = statics.term;
   let map = statics.info_map;
   let print = print_endline;
@@ -37,7 +37,7 @@ let print =
   | "F7" => print(Haz3lcore.BuiltinsPrinter.builtin_value_signatures())
   | "F8" =>
     let collect_print_samples =
-        ({probes, _}: Language.EvaluatorState.t): list(Language.Sample.t) =>
+        ({ probes, _ }: Language.EvaluatorState.t): list(Language.Sample.t) =>
       Id.Map.fold(probes, ~init=[], ~f=(~key as _, ~data as samples, acc) =>
         List.fold_left(
           ~f=
@@ -55,9 +55,11 @@ let print =
       |> List.sort(~compare=(a, b) =>
            Int.compare(a.Language.Sample.seq, b.Language.Sample.seq)
          )
-      |> List.map(~f=sample =>
-           sample.Language.Sample.value
+      |> List.map(~f=(sample: Language.Sample.t) =>
+           sample.value
            |> ExpToSegment.exp_to_segment(
+                ~ctx=
+                  ExpToSegment.context_at(sample.syntax_id, statics.info_map),
                 ~settings=
                   ExpToSegment.Settings.of_core(
                     ~inline=true,
@@ -89,6 +91,7 @@ let print =
     let probe_map = state.probes |> Language.Sample.Map.finalize;
     let text =
       ProbeText.of_zipper(
+        ~info_map=statics.info_map,
         ~window=ProbeProj.Settings.s^.window,
         ~probe_map,
         zipper,

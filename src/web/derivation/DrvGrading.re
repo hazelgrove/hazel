@@ -13,7 +13,7 @@ open Util;
 /* Errors that arise from the surrounding exercise context rather than from
    rule verification itself (missing rule choice, unparseable conclusion, …). */
 module ExternalError = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | NoRule
     | NotAvailable
@@ -62,7 +62,7 @@ module ProofTree = {
          ~f=
            Tree.map(
              fun
-             | (Some(result), Abbr.Just({rule, _})) =>
+             | (Some(result), Abbr.Just({ rule, _ })) =>
                Abbr.Just({
                  jdmt: conclusion_of_result(result),
                  rule,
@@ -80,7 +80,7 @@ module ProofTree = {
 /* Verified trees: each node carries the rule the user selected (if any) and
    a per-node verification result. */
 module VerifiedTree = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = list(Tree.p(info))
   and info = {
     rule: option(rule),
@@ -115,11 +115,11 @@ module VerifiedTree = {
           res: Pending(NoAbbr),
           rule: None,
         }
-      | Just({rule: None, _}) => {
+      | Just({ rule: None, _ }) => {
           res: Pending(NoRule),
           rule: None,
         }
-      | Just({rule: Some(rule), jdmt: concl}) =>
+      | Just({ rule: Some(rule), jdmt: concl }) =>
         switch (RuleImage.to_rule(rule_set, rule)) {
         | None => {
             res: Pending(NotAvailable),
@@ -162,24 +162,23 @@ module VerifiedTree = {
     let concl =
       switch (concl) {
       | Abbr(Some(i)) => List.nth_exn(acc, i) |> snd
-      | Just({jdmt: Ok(jdmt), _}) => Some(jdmt)
+      | Just({ jdmt: Ok(jdmt), _ }) => Some(jdmt)
       | _ => None
       };
     (Tree.Node(res, sub_trees), concl);
   };
 
-  let verify: (RuleImage.rule_set, ProofTree.t) => t =
-    (rule_set, ts) => {
-      let folded =
-        List.fold_left(
-          ~f=
-            (acc, tree) =>
-              acc @ [Tree.fold_deep(verify_single(rule_set, acc), tree)],
-          ~init=[],
-          ts,
-        );
-      List.map(~f=fst, folded);
-    };
+  let verify: (RuleImage.rule_set, ProofTree.t) => t = (rule_set, ts) => {
+    let folded =
+      List.fold_left(
+        ~f=
+          (acc, tree) =>
+            acc @ [Tree.fold_deep(verify_single(rule_set, acc), tree)],
+        ~init=[],
+        ts,
+      );
+    List.map(~f=fst, folded);
+  };
 
   let mk =
       (eds: p(Editor.t), ~stitched_results: stitched(option(Exp.t))): t => {

@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type spec = {
   id: Haz3lcore.Id.t,
   title: string,
@@ -15,7 +15,7 @@ type spec = {
 /* Persistent counterpart of [spec] (see CodeExercise.persistent_spec):
  * serialized zippers with plaintext fallback; the shipped format for
  * example modules. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent_spec = {
   id: Haz3lcore.Id.t,
   title: string,

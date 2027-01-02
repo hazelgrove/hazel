@@ -2,13 +2,13 @@
    does more bookkeeping than you might expect it to - particularly around stepper
    filters. Expose other functions from within EvaluatorStep.re at your own peril. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type step;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type status =
   | AutoStep(step)
   | AvailableSteps(list(step)); // No automatic steps

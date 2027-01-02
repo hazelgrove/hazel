@@ -6,11 +6,9 @@
 // path string used in headers, a Measured.t for id->position lookups, and
 // either an `Info.t` (for the error/warning variants) or a raw message.
 
-let lines_of_string = (s: string): array(string) => {
-  /* Handle both \n and \r\n line endings */
-  let s = Core.String.substr_replace_all(s, ~pattern="\r\n", ~with_="\n");
-  Array.of_list(String.split(s, ~on='\n'));
-};
+/* Use the same line endings as the parser that assigned the rows. */
+let lines_of_string = (s: string): array(string) =>
+  Array.of_list(String.split(Util.StringUtil.unix_linebreaks(s), ~on='\n'));
 
 /* `Measured` positions are display COLUMNS (a wide cluster counts two, same
    as a terminal cell), so padding by `col` spaces lines the carets up. Raw
@@ -46,9 +44,6 @@ let suffix_from_column = (line: string, start_col: int): string =>
 let warning_string = (item: Language.Warning.list_item): string =>
   switch (item) {
   | Pat(UnusedVar(name)) => "unused variable: " ++ name
-  | TPat(NonContractive(name)) => "type " ++ name ++ " is defined as itself"
-  | Typ(NonContractive(name)) =>
-    "recursive type rec " ++ name ++ " is defined as itself"
   };
 
 /* Format a single diagnostic (error or warning) in Rust-style with source
@@ -68,7 +63,7 @@ let format_diagnostic_with_location =
     : string => {
   let header = severity ++ ": " ++ message;
   switch (Haz3lcore.Measured.find_by_id(id, measured)) {
-  | Some({origin, last}) =>
+  | Some({ origin, last }) =>
     let lines = lines_of_string(source);
     let row = origin.row;
     let col = origin.col;
@@ -110,8 +105,8 @@ let format_diagnostic_with_location =
   };
 };
 
-/* Syntax a projector folds away has no position of its own: report it where
-   the editor shows it, at the nearest enclosing term that has one. */
+/* Prefer the term itself, including inside a fold. Implicit syntax can
+   still need the nearest enclosing term with a source position. */
 let located_id =
     (
       ~info_map: Language.Statics.Map.t,

@@ -16,12 +16,12 @@ let single: Simple.t = {
     ],
     [],
   ),
-  explanation: "A type declaration in a module defines a type alias available to subsequent declarations.",
+  explanation: "A type definition in a module defines a type alias available to the definitions below it.",
   examples: [
     {
       sub_id: ModType1,
       term: mk_example("let m = {\ntype T = Int;\nlet x : T = 5\n} in m.x"),
-      message: "A module with a type alias T for Int, used to annotate the field x.",
+      message: "A module with a type alias T for Int, used to annotate the member x.",
     },
   ],
 };

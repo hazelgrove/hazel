@@ -15,13 +15,13 @@
 open DrvTermBase;
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type ctx_t = list(exp_t);
 
 module M =
        (
          W: {
-           [@deriving (show({with_path: false}), sexp, yojson, eq)]
+           [@deriving (show({ with_path: false }), sexp, yojson, eq)]
            type t('a, 'b);
          },
        ) => {
@@ -32,7 +32,7 @@ module M =
     | LookUpTyp(Var.t): term(typ_t, 'b)
     | LookUpTPat(Var.t): term(tpat_t, 'b)
     | UnboxCtx(t(exp_t, 'b)): term(ctx_t, 'b)
-    | UnboxNumLit(t(exp_t, 'b)): term(int, 'b)
+    | UnboxNumLit(t(exp_t, 'b)): term(Bigint.t, 'b)
     | UnboxExpVar(t(exp_t, 'b)): term(Var.t, 'b)
     | UnboxPatVar(t(pat_t, 'b)): term(Var.t, 'b)
     | UnboxTypVar(t(typ_t, 'b)): term(Var.t, 'b)
@@ -44,21 +44,21 @@ module M =
     | Subst(t(exp_t, 'b), t(Var.t, 'b), t(exp_t, 'b)): term(exp_t, 'b)
     | Ctx(t(ctx_t, 'b)): term(exp_t, 'b)
     | Cons(t(exp_t, 'b), t(ctx_t, 'b)): term(ctx_t, 'b)
-    | Neg(t(int, 'b)): term(int, 'b)
-    | Plus(t(int, 'b), t(int, 'b)): term(int, 'b)
-    | Minus(t(int, 'b), t(int, 'b)): term(int, 'b)
-    | Times(t(int, 'b), t(int, 'b)): term(int, 'b)
+    | Neg(t(Bigint.t, 'b)): term(Bigint.t, 'b)
+    | Plus(t(Bigint.t, 'b), t(Bigint.t, 'b)): term(Bigint.t, 'b)
+    | Minus(t(Bigint.t, 'b), t(Bigint.t, 'b)): term(Bigint.t, 'b)
+    | Times(t(Bigint.t, 'b), t(Bigint.t, 'b)): term(Bigint.t, 'b)
     | TypVar(t(Var.t, 'b)): term(typ_t, 'b)
     | Rec(t(tpat_t, 'b), t(typ_t, 'b)): term(typ_t, 'b)
     | Glb(t(typ_t, 'b), t(typ_t, 'b)): term(typ_t, 'b)
     | SubstTy(t(typ_t, 'b), t(Var.t, 'b), t(typ_t, 'b)): term(typ_t, 'b)
     | Ignore(t('a, 'b)): term(bool, 'b)
-    | Gt(t(int, 'b), t(int, 'b)): term(bool, 'b)
-    | Lt(t(int, 'b), t(int, 'b)): term(bool, 'b)
-    | Eq(t(int, 'b), t(int, 'b)): term(bool, 'b)
-    | NotGt(t(int, 'b), t(int, 'b)): term(bool, 'b)
-    | NotLt(t(int, 'b), t(int, 'b)): term(bool, 'b)
-    | NotEq(t(int, 'b), t(int, 'b)): term(bool, 'b)
+    | Gt(t(Bigint.t, 'b), t(Bigint.t, 'b)): term(bool, 'b)
+    | Lt(t(Bigint.t, 'b), t(Bigint.t, 'b)): term(bool, 'b)
+    | Eq(t(Bigint.t, 'b), t(Bigint.t, 'b)): term(bool, 'b)
+    | NotGt(t(Bigint.t, 'b), t(Bigint.t, 'b)): term(bool, 'b)
+    | NotLt(t(Bigint.t, 'b), t(Bigint.t, 'b)): term(bool, 'b)
+    | NotEq(t(Bigint.t, 'b), t(Bigint.t, 'b)): term(bool, 'b)
     | EqExp(t(exp_t, 'b), t(exp_t, 'b)): term(bool, 'b)
     | EqCtx(t(ctx_t, 'b), t(ctx_t, 'b)): term(bool, 'b)
     | EqTyp(t(typ_t, 'b), t(typ_t, 'b)): term(bool, 'b)
@@ -84,16 +84,14 @@ module M =
 
 module M_Annotated = M(Annotated);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = M_Annotated.t('a, IdTagged.IdTag.t);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type term('a) = M_Annotated.term('a, IdTagged.IdTag.t);
 
-
-let rec get_symbols: type a. t(a) => list(string) = {
-  ({term, _}) => term |> get_symbols_term;
-}
+let rec get_symbols: type a. t(a) => list(string) = ({ term, _ }) =>
+  term |> get_symbols_term
 
 and get_symbols_term: type a. term(a) => list(string) =
   fun
@@ -138,11 +136,10 @@ and get_symbols_term: type a. term(a) => list(string) =
 module M_Id = {
   module M_Id =
     M({
-      [@deriving (show({with_path: false}), sexp, yojson, eq)]
+      [@deriving (show({ with_path: false }), sexp, yojson, eq)]
       type t('a, 'b) = 'a;
     });
   include M_Id;
-
 
   let rec tag_term:
     type a. term(a, unit) => M_Annotated.term(a, IdTagged.IdTag.t) =
@@ -185,6 +182,6 @@ module M_Id = {
     | Mem(a, b) => Mem(a |> tag, b |> tag)
     | Subset(a, b) => Subset(a |> tag, b |> tag)
 
-  and tag: type a. t(a, unit) => M_Annotated.t(a, IdTagged.IdTag.t) =
-    e => e |> tag_term |> IdTagged.fresh;
+  and tag: type a. t(a, unit) => M_Annotated.t(a, IdTagged.IdTag.t) = e =>
+    e |> tag_term |> IdTagged.fresh;
 };
