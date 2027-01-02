@@ -58,8 +58,7 @@ let theorem_name = (input): Info.hyp => {
 /* A random program binds modules one after another, each of a few names, so that
    they shadow each other, and mentions them in every place that a type or an
    expression can stand. The model is which binding each mention is of; the
-   others are the unused ones. No expression is a hole, beside which nothing is
-   called unused. */
+   others are unused unless a hole in the final body can still mention them. */
 module Mentions = {
   module Gen = QCheck.Gen;
   open Gen;
@@ -230,6 +229,7 @@ module Mentions = {
 
   type program = {
     text: string,
+    has_hole: bool,
     /* Position in the outer bindings, spelling, and mention count. */
     mentions: list(((int, string), int)),
   };
@@ -243,10 +243,16 @@ module Mentions = {
   let program: t(program) = {
     let rec go = (n, scope: scope, text, used) =>
       if (n == 4) {
-        let+ (body, used_there) = exp(3, scope);
+        let+ (body, used_there) = exp(3, scope)
+        and+ gap = oneof_list([None, None, Some(", ?"), Some(" 2")]);
         let used = used_there @ used;
         {
-          text: text ++ body,
+          text:
+            text
+            ++ Option.value_map(gap, ~default=body, ~f=g =>
+                 "(" ++ body ++ g ++ ")"
+               ),
+          has_hole: Option.is_some(gap),
           mentions: {
             let times = n => List.count(used, ~f=Int.equal(n));
             sorted(
@@ -331,14 +337,14 @@ module Mentions = {
 
   let law =
     QuickAndSlow.law(
-      ~quick=4,
+      ~quick=1,
       ~count=500,
-      "what mentions a module refers to its name, and it is unused if nothing does",
+      "Every mention refers to its binder and only a complete scope can leave it unused",
       QCheck.make(
-        ~print=({ text, mentions }) => text ++ "\n" ++ show(mentions),
+        ~print=({ text, mentions, _ }) => text ++ "\n" ++ show(mentions),
         program,
       ),
-      ({ text, mentions }) => {
+      ({ text, mentions, has_hole }) => {
         let exp = parse_exp(text);
         let key = key_of(exp);
         let m = statics_unchecked(exp);
@@ -349,7 +355,7 @@ module Mentions = {
           |> sorted;
         let unmentioned =
           List.filter_map(mentions, ~f=((name, n)) =>
-            n == 0 ? Some(name) : None
+            n == 0 && !has_hole ? Some(name) : None
           );
         if (!Poly.equal(unused, unmentioned)) {
           QCheck.Test.fail_reportf(
@@ -580,6 +586,38 @@ let tests = (
        what it will eventually become — it might use
        the variable. So suppress the warning.
        ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
+    test_case(
+      "A broken expression keeps the uses inside it",
+      `Quick,
+      () => {
+        let map = statics(parse_exp("let x = 1 in x 2"));
+        let broken =
+          info_where(
+            map,
+            fun
+            | MultiHole(_) => true
+            /* Intentional: only the MultiHole expression is selected. */
+            | _ => false,
+          );
+        check(bool, "use of x", true, CoCtx.has_any(broken.co_ctx, ["x"]));
+      },
+    ),
+    test_case(
+      "A broken expression can use exactly the names in scope", `Quick, () =>
+      List.iter(
+        [("let x = 1 in 1 2", []), ("fun x -> let y = 1 2 in 0", ["y"])],
+        ~f=((src, expected)) => {
+          let map = statics(parse_exp(src));
+          check(
+            list(testable_issue),
+            src,
+            [Marks([IsMulti])],
+            List.map(errors(map), ~f=((_, marks)) => Marks(marks)),
+          );
+          check(list(string), src, expected, unused_warnings(map));
+        },
+      )
+    ),
     check_unused(
       "let: hole in body suppresses warning",
       "let x = 1 in 0 + ?",
