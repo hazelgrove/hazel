@@ -132,7 +132,32 @@ let map_segments_with_sort =
       z: t,
     )
     : t => {
-  let of_siblings = sort => keep_pair(f(sort), f(sort));
+  let suf_sort = (parent_sort: Sort.t, a: Ancestor.t, pre: Segment.t): Sort.t =>
+    if (Sort.is_drv(parent_sort)) {
+      parent_sort;
+    } else {
+      let after_a = snd(Ancestor.nibs(a)).sort;
+      if (Sort.is_drv(after_a)) {
+        after_a;
+      } else {
+        let after_pre =
+          Relatives.token_sort(
+            ~root=parent_sort,
+            {
+              siblings: (pre, []),
+              ancestors: [],
+            },
+          );
+        Sort.is_drv(after_pre) ? after_pre : parent_sort;
+      };
+    };
+  let of_ancestor_siblings = (parent_sort, a, (pre, suf) as sibs) =>
+    keep_pair(
+      f(parent_sort),
+      List.is_empty(suf)
+        ? f(parent_sort) : f(suf_sort(parent_sort, a, pre)),
+      sibs,
+    );
   let map_kids = (mold, shards, kids) => {
     let rec go = (shards, kids) =>
       switch (shards, kids) {
@@ -170,7 +195,8 @@ let map_segments_with_sort =
     | [] => (root, [])
     | [(a, _) as gen, ...rest] =>
       let (parent_sort, rest') = of_ancestors(rest);
-      let gen' = keep_pair(of_ancestor, of_siblings(parent_sort), gen);
+      let gen' =
+        keep_pair(of_ancestor, of_ancestor_siblings(parent_sort, a), gen);
       (
         Ancestor.sort(a),
         phys_equal(gen', gen) && phys_equal(rest', rest)
@@ -182,7 +208,13 @@ let map_segments_with_sort =
     List.is_empty(z.selection.content)
       ? f(sib_sort, z.selection.content)
       : f(Relatives.token_sort(~root, z.relatives), z.selection.content);
-  let siblings = of_siblings(sib_sort, z.relatives.siblings);
+  let siblings =
+    keep_pair(
+      f(sib_sort),
+      List.is_empty(snd(z.relatives.siblings))
+        ? f(sib_sort) : f(Relatives.token_sort(~root, z.relatives)),
+      z.relatives.siblings,
+    );
   let selection: Selection.t =
     phys_equal(content, z.selection.content)
       ? z.selection

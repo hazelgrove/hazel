@@ -6117,6 +6117,40 @@ let tests = [
         },
       ),
       Alcotest.test_case(
+        "editing inside parens in an unclosed derivation keeps later |- whole",
+        `Quick,
+        () => {
+          let check_edit = (text, col, actions, expected) => {
+            let at = Action.Move(Point(Util.Point.mk(~row=0, ~col), None));
+            let z =
+              List.fold(
+                [at, ...actions],
+                ~init=enter(Typed, Zipper.init(), text),
+                ~f=(z, a) =>
+                perform_at(~root=Exp, ~syntax=CachedSyntax.init(z), z, a)
+              );
+            let want = enter(Typed, Zipper.init(), expected);
+            Alcotest.(check(list(string)))(
+              text,
+              tokens_in(Zipper.zip(want)),
+              tokens_in(Zipper.zip(z)),
+            );
+          };
+          check_edit(
+            "of_jdmt G (1) |- 2",
+            12,
+            [Insert("+")],
+            "of_jdmt G (1+) |- 2",
+          );
+          check_edit(
+            "of_alfa_exp [] |- _ / 1 |- true",
+            22,
+            [Select(Resize(Local(Right, ByChar))), Insert("(")],
+            "of_alfa_exp [] |- _ / (1) |- true",
+          );
+        },
+      ),
+      Alcotest.test_case(
         "reading an operator waits for its settled sort", `Quick, () =>
         List.iter(
           [
