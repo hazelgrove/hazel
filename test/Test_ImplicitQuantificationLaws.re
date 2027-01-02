@@ -2000,11 +2000,12 @@ let read_as = (ctx: Ctx.t, ~left_out: list(TyVar.t), body: Typ.t): Typ.t => {
    `Int -> Int` outside of M. None if a variable of the program has a tag, which
    is not in the text that is read. */
 let in_message = (ctx: Ctx.t, ty: Typ.t): option((string, Typ.t, Typ.t)) => {
+  let named = Naming.called_applied(ctx, ty);
   let (left_out, body) =
-    ImplicitQuantification.leave_out_poly(ctx, ty)
-    |> Option.value(~default=([], ty));
+    ImplicitQuantification.leave_out_poly(ctx, named)
+    |> Option.value(~default=([], named));
   let is_left_out = List.mem(left_out, ~equal=TyVar.equal);
-  let (_, shown) = Typ.show_vars_in(~ctx, [ty], body);
+  let (_, shown) = Typ.show_vars_in(~ctx, [named], body);
   Id.Map.for_all(shown, ~f=({ var, tag, _ }: Typ.shown_var) =>
     Option.is_none(tag) || is_left_out(var)
   )
@@ -2156,11 +2157,10 @@ let message_reads_back = p =>
         QuickAndSlow.reach(beside_nameless);
       };
       let read = read_back(ctx, text);
-      let named = Naming.called_applied(ctx, body);
       Typ.fast_equal(Typ.normalize(ctx, expected), Typ.normalize(ctx, read))
       && Bool.equal(
            String.is_prefix(text, ~prefix="poly "),
-           String.is_prefix(Typ.pretty_print(named), ~prefix="poly "),
+           String.is_prefix(Typ.pretty_print(body), ~prefix="poly "),
          )
       || QCheck.Test.fail_reportf(
            "%s\nis shown as:\n%s\nwhich reads as:\n%s",

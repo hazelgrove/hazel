@@ -835,6 +835,23 @@ let g : b -> a -> ? = f in g|},
           ~f=((msg, of_, src, expected)) =>
           check(string, msg, expected, shown(of_, src))
         );
+        /* Error messages also choose names before hiding an implicit `poly`. */
+        let joined = {|type S(a) = { let x : a } in type K(a) = Int in let g1 : S(a) -> Int = fun m -> 1 in let g2 : { let x : a } -> K(a) = fun m -> 1 in let h = if true then g1 else g2 in (h : Int)|};
+        check(
+          string,
+          "in-scope aliases recovered at a join hide the outer poly in the inspector",
+          ": S ( a ) -> K ( a ) inconsistent with expected type Int",
+          shown("h", joined),
+        );
+        check(
+          bool,
+          "and in error messages",
+          true,
+          List.exists(
+            ErrorPrint.all(statics(parse_exp(joined))),
+            ~f=String.is_suffix(_, ~suffix="inconsistent type S(a) -> K(a)"),
+          ),
+        );
         /* The context panel, of `id` where the program names it */
         let panel = src => {
           let ctx = find_exp_info(src, ~f=is_var("id")).ctx;
