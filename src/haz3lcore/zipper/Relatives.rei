@@ -6,6 +6,9 @@ type t = {
 let push: (Util.Direction.t, Piece.t, t) => t;
 let prepend: (Util.Direction.t, Segment.t, t) => t;
 let pop: (Util.Direction.t, t) => option((Piece.t, t));
+/* The facing shard, including an enclosing delimiter at a child boundary.
+   Empty gaps can be skipped. A gap holding spaces always stops the search. */
+let neighbor: (~skip_gaps: bool, Util.Direction.t, t) => option(Piece.t);
 let zip: (~sel: Segment.t=?, t) => Segment.t;
 let local_missing_shards: t => list(Tile.t);
 let parent: (~sel: list(Base.piece)=?, t) => option(Piece.t);

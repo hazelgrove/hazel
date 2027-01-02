@@ -2377,9 +2377,8 @@ and parenthesize_sig_item =
     )
     : Sig.t => {
   switch (item.term) {
-  /* No delimiter ends the pattern, and grout between signature items
-     separates them, so a pattern at grout level or looser takes
-     parens (`{ let x y }` would read as two items). */
+  /* Only `;` and a missing operator end a signature item. Surrounding
+     the whole pattern `x == b = 1` would make `b` a label. */
   | SigLet(p) =>
     let p =
       parenthesize_pat(
@@ -2388,14 +2387,16 @@ and parenthesize_sig_item =
         /* The type here is what the item says, not one that elaboration
            added. */
         ~show_ascriptions=true,
+        ~already_paren=true,
         ~in_signature=true,
         p,
       );
     let p =
       switch (p.term) {
-      /* The next item ends the type, whatever that leaves open. */
-      | Asc(_) => p
-      | _ => paren_pat_at(~parenthesization, Precedence.concave_grout, p)
+      | MultiHole(pieces) when reads_as_items(p.annotation, pieces) =>
+        paren_pat_at(~parenthesization, Precedence.concave_grout, p)
+      /* Only MultiHole can expose a missing operator between adjacent item-level pattern pieces. */
+      | _ => p
       };
     {
       ...item,

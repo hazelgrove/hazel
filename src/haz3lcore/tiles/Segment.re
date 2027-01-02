@@ -1171,7 +1171,12 @@ and has_type_definition = (seg: t) =>
   switch (seg) {
   | [Grout(_) | Secondary(_), ...rest] => has_type_definition(rest)
   | [Tile(t), ...rest] =>
-    if (Tile.effective_label(t) == ["="] || t.form == Compound(ModBody)) {
+    if (Tile.effective_label(t) == ["="]
+        || t.form == Compound(ModBody)
+        || Option.exists(
+             Tile.single_token(t),
+             ~f=Token.operator_extends(~delimiter="="),
+           )) {
       true;
     } else {
       Tile.is_complete(t)
@@ -2023,6 +2028,25 @@ let place_inside = (~in_case, t: Tile.t, i: int): Form.Expansion.place => {
   };
 };
 
+let at_item = (place: Form.Expansion.place, before) =>
+  after_item_gap(place, before)
+    ? {
+      ...place,
+      local: place.parent,
+    }
+    : place;
+
+/* The rest is inside an open form even before its last delimiter
+   arrives. A stray operator can change the local sort without
+   ending that context, as in `of_jdmt 1 / val 1 end end`. */
+let after_form = (place: Form.Expansion.place, t) =>
+  Tile.has_end(Right, t)
+    ? {
+      ...place,
+      local: next_sort(place.local, t),
+    }
+    : place_inside(~in_case=place.in_case, t, Tile.r_shard(t));
+
 let is_open_case = (p: Piece.t): bool =>
   switch (p) {
   | Tile(t) => Tile.is_case(t) && !Tile.has_end(Right, t)
@@ -2048,23 +2072,36 @@ let opens_as_typed = (place: Form.Expansion.place, t: Tile.t): bool => {
   && Form.is_compound(Tile.label(t), sort);
 };
 
-/* Whether a form that has all its delimiters is cut if it comes to stand at
-   `place`, because one that ends earlier opens there. In a module the `=` of
-   `let x =` is its last delimiter, and so takes the first half of the `==` in
-   `let x == y = 1 in x`. */
-let is_cut_at = (place: Form.Expansion.place, t: Tile.t): bool => {
-  let (_, label, _) = Form.Expansion.typed(place, Tile.token(t, 0));
+/* Whether a form at `place` takes its last delimiter from an operator
+   before the intended end. In a module, `let x == y = 1 in x` opens a
+   definition and the first half of the `==` ends it. For a form that
+   has just opened, `following` is what it can still take. */
+let is_cut_by = (~following=[], label, t: Tile.t): bool => {
   let last = List.length(label) - 1;
   last > 0
-  && Tile.is_complete(t)
-  && List.length(label) < Tile.arity(t)
+  && Tile.has_end(Left, t)
   && List.is_prefix(Tile.label(t), ~prefix=label, ~equal=String.equal)
-  && List.exists(List.nth_exn(t.children, last - 1), ~f=p =>
-       Option.exists(
-         Piece.token_of(p),
-         ~f=Token.operator_extends(~delimiter=List.nth_exn(label, last)),
-       )
-     );
+  && {
+    let child =
+      /* A definition can already have its equals sign while the
+         expression it came from was still waiting for an in. */
+      switch (List.nth(t.children, last - 1)) {
+      | Some(child) => child
+      | None => Tile.r_shard(t) == last - 1 ? following : []
+      };
+    let delimiter = List.nth_exn(label, last);
+    List.exists(child, ~f=p =>
+      Option.exists(
+        Piece.token_of(p),
+        ~f=Token.operator_extends(~delimiter),
+      )
+    );
+  };
+};
+
+let is_cut_at = (~following=?, place: Form.Expansion.place, t: Tile.t) => {
+  let (_, label, _) = Form.Expansion.typed(place, Tile.token(t, 0));
+  is_cut_by(~following?, label, t);
 };
 
 /* How many tokens there are, with those inside of others, and gaps. */
@@ -2152,6 +2189,25 @@ let can_continue_or_open: Token.t => bool = {
 let freed_id = (t: Tile.t) =>
   Id.derive(~salt="freed-shard-" ++ Int.to_string(Tile.l_shard(t)), t.id);
 
+/* Read the delimiters after the opener as tokens in their own right. */
+let release_children = (sort, t: Tile.t): t =>
+  List.concat_map(
+    Tile.contained_children(t),
+    ~f=((_, child, right)) => {
+      let (form, sort) =
+        Form.classify_label(sort, Tile.effective_label(right));
+      child
+      @ [
+        Piece.Tile({
+          ...Tile.shard_of(t, 0),
+          id: freed_id(right),
+          form,
+          sort,
+        }),
+      ];
+    },
+  );
+
 /* The molded `seg` as typing its tokens at `place`, from left to right, would
    read them: a form that its first token does not open there is taken apart, that
    token opens the one it does open, and the forms find their delimiters again
@@ -2211,24 +2267,9 @@ let reopen_forms =
       go(~is_open, [p, ...seen], waiting, place, [p, ...acc], tl)
     | [Tile(t) as p, ...tl] =>
       incr(pieces_searched);
-      let place =
-        after_item_gap(place, acc)
-          ? {
-            ...place,
-            local: place.parent,
-          }
-          : place;
+      let place = at_item(place, acc);
       let is_open = is_open || !Tile.has_end(Right, t);
-      /* The rest is inside an open form even before its last delimiter
-         arrives. A stray operator can change the local sort without
-         ending that context, as in `of_jdmt 1 / val 1 end end`. */
-      let place_after =
-        Tile.has_end(Right, t)
-          ? {
-            ...place,
-            local: next_sort(place.local, t),
-          }
-          : place_inside(~in_case=place.in_case, t, Tile.r_shard(t));
+      let place_after = after_form(place, t);
       let definition =
         t.form == Compound(SigTypeAbstract)
         && place.local == Sig
@@ -2279,31 +2320,13 @@ let reopen_forms =
           ],
           children: [],
         };
-        let rest =
-          List.map2_exn(
-            List.tl_exn(t.shards),
-            t.children,
-            ~f=(shard, child) => {
-              let (form, sort) =
-                Form.classify_label(place.parent, [Tile.token(t, shard)]);
-              child
-              @ [
-                Piece.Tile({
-                  id: freed_id(Tile.shard_of(t, shard)),
-                  form,
-                  sort,
-                  shards: [0],
-                  children: [],
-                }),
-              ];
-            },
-          );
+        let rest = release_children(place.parent, t);
         go(
           ~is_open=true,
           [p, ...seen],
           waiting,
           place_after,
-          List.rev_append([Piece.Tile(opener), ...List.concat(rest)], acc),
+          List.rev_append([Piece.Tile(opener), ...rest], acc),
           tl,
         );
       };

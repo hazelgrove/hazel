@@ -1923,6 +1923,12 @@ let tab_case = (~name, ~acts, ~tabs=1, ~expected, ()) =>
 
 let tab_dispatch_tests = [
   tab_case(
+    ~name="Finish after the matched closer when its operand is full",
+    ~acts=Test_Editing.mk("¦x)"),
+    ~expected="(x)¦",
+    (),
+  ),
+  tab_case(
     ~name="Tab puts then at the focus of the wrapped selection",
     ~acts=Test_Editing.mk("if a¦") @ [Action.Select(All), Insert("(")],
     ~expected="(if a then ¦?)",
@@ -1959,14 +1965,14 @@ let tab_dispatch_tests = [
     ~name="multi-delimiter chip: second tab takes the next",
     ~acts=Test_Editing.mk("let _: (Int, Bool) ¦"),
     ~tabs=2,
-    ~expected="let _: (Int, Bool) = ? in ¦?",
+    ~expected="let _: (Int, Bool) = ¦? in ?",
     (),
   ),
   tab_case(
     ~name="witness: tab completes the arrow like typing",
     ~acts=
       Test_Editing.mk("case x | 1 =¦") @ [move_l, move_l, move_r, move_r],
-    ~expected="case x | 1 =>¦?",
+    ~expected="case x | 1 => ¦?",
     (),
   ),
   tab_case(
@@ -1978,7 +1984,7 @@ let tab_dispatch_tests = [
   tab_case(
     ~name="coalesced end+paren: innermost only, symbolic spacing",
     ~acts=Test_Editing.mk("(case x | 1 => 2¦"),
-    ~expected="(case x | 1 => 2 end¦",
+    ~expected="(case x | 1 => 2 end ¦",
     (),
   ),
 ];
