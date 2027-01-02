@@ -34,17 +34,14 @@ let settings =
     project_tables: false,
   };
 
-let f_jdmt: exp_t => Segment.t =
-  ExpToSegment.drv_exp_to_pretty(~settings, ~sort=Jdmt);
-let f_ctx: exp_t => Segment.t =
-  ExpToSegment.drv_exp_to_pretty(~settings, ~sort=Ctx);
-let f_prop: exp_t => Segment.t =
-  ExpToSegment.drv_exp_to_pretty(~settings, ~sort=Prop);
-let f_exp: exp_t => Segment.t =
-  ExpToSegment.drv_exp_to_pretty(~settings, ~sort=Exp);
-let f_pat: pat_t => Segment.t = ExpToSegment.drv_pat_to_pretty(~settings);
-let f_typ: typ_t => Segment.t = ExpToSegment.drv_typ_to_pretty(~settings);
-let f_tpat: tpat_t => Segment.t = ExpToSegment.drv_tpat_to_pretty(~settings);
+let display = ExpToSegment.drv_to_segment(~settings);
+let f_jdmt = e => display(Exp(e), ~sort=Jdmt);
+let f_ctx = e => display(Exp(e), ~sort=Ctx);
+let f_prop = e => display(Exp(e), ~sort=Prop);
+let f_exp = e => display(Exp(e), ~sort=Exp);
+let f_pat = p => display(Pat(p), ~sort=Pat);
+let f_typ = t => display(Typ(t), ~sort=Typ);
+let f_tpat = p => display(TPat(p), ~sort=TPat);
 
 let exp_form: exp_t => (Segment.t, string) = exp =>
   switch (Drv.Exp.term_of(exp)) {
