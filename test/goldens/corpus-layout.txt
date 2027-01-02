@@ -615,8 +615,7 @@ let build_column
 let incorrect =
   let eat_black_and_white = fun r : JellyAnon -> r.`black and white` == true in
   build_column@<JellyAnon>@<(
-    `eat black and white` =
-    Bool
+    `eat black and white` = Bool
   )>@<(
     get_acne = Bool,
     red = Bool,
@@ -638,8 +637,7 @@ let correct =
   let eat_black_and_white = fun r : JellyAnon ->
     r.black == true && r.white == true in
   build_column@<JellyAnon>@<(
-    `eat black and white` =
-    Bool
+    `eat black and white` = Bool
   )>@<(
     get_acne = Bool,
     red = Bool,
@@ -1217,8 +1215,7 @@ let fisherTest = (
         zipped,
         fun (
           ((a, b), (c, d)),
-          e
-          : (Bool, Bool)
+          e : (Bool, Bool)
         ) ->
           case e
           | (false, false) => ((a + 1, b), (c, d))
@@ -1298,8 +1295,7 @@ let fisherTest = (
         zipped,
         fun (
           ((a, b), (c, d)),
-          e
-          : (Bool, Bool)
+          e : (Bool, Bool)
         ) ->
           case e
           | (false, false) => ((a + 1, b), (c, d))
@@ -1859,8 +1855,7 @@ let count = typfun row ->
         case find_opt(counts, fun entry -> k == entry.value)
         | None => (value = k, count = 1) :: counts
         | Some((value=key,count=c)) =>
-          (value = key, count = c + 1)
-          :: filter(counts, fun entry -> k != entry.value)
+          (value = key, count = c + 1) :: filter(counts, fun entry -> k != entry.value)
         end
       end
       : [(value = key, count = Int)] in
@@ -2934,8 +2929,7 @@ let pivot_wider = fun (t1, c1, c2) ->
               fun r ->
                 let entries = to_lvs(r) in
                 if (
-                  filter(entries, fun (label = l, value = v) -> ! mem([c1, c2], l))
-                  |> from_lvs
+                  filter(entries, fun (label = l, value = v) -> ! mem([c1, c2], l)) |> from_lvs
                 )
                   == kept
                   && find_map(
@@ -4314,8 +4308,7 @@ let select_many
           ) in
 test
   select_many@<GradebookEntry>@<GradebookEntry>@<(
-    midterm =
-    Int
+    midterm = Int
   )>(
     gradebook,
     fun (
@@ -4904,8 +4897,7 @@ let insert(card : Card, hand : Hand) : Hand =
   case hand
   | [] => [card]
   | hd :: tl =>
-    case value(card)
-      <= value(hd)
+    case value(card) <= value(hd)
     | true => card :: hand
     | false => hd :: insert((card, tl))
     end
@@ -4923,8 +4915,7 @@ let filter_le(pivot : Card, hand : Hand) : Hand =
   case hand
   | [] => []
   | hd :: tl =>
-    case value(hd)
-      <= value(pivot)
+    case value(hd) <= value(pivot)
     | true => hd :: filter_le(pivot, tl)
     | false => filter_le(pivot, tl)
     end
@@ -4934,8 +4925,7 @@ let filter_gt(pivot : Card, hand : Hand) : Hand =
   case hand
   | [] => []
   | hd :: tl =>
-    case value(hd)
-      <= value(pivot)
+    case value(hd) <= value(pivot)
     | true => filter_gt(pivot, tl)
     | false => hd :: filter_gt(pivot, tl)
     end
@@ -5375,8 +5365,7 @@ test max@<Int>(Up, 3, 5) == 5 end;
 # T is abstract, so other code can build a T only with empty and insert. #
 # If less is an ordering, every T is sorted. #
 module Sorted(
-  O
-  : Order(a)
+  O : Order(a)
 ) : {
   type T;
   let empty : T;
