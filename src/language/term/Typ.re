@@ -4410,7 +4410,7 @@ type normal_forms = {
   /* Inside of an ill-kinded type, which a `?` holds ([ill_kinded]). */
   is_held: bool,
 };
-let new_normal_forms = (~is_held=false, ~expanding=?, ~in_name=false, own) => {
+let new_normal_forms = (~is_held, ~in_name, ~expanding=?, own) => {
   let tables = in_names => {
     expanding,
     is_held,
@@ -4426,14 +4426,19 @@ let new_normal_forms = (~is_held=false, ~expanding=?, ~in_name=false, own) => {
 };
 /* Replace both roots together
    so live objects and fresh copies still share a normal form after a reset. */
-let of_empty_scope = TypHash.global_cache(() => new_normal_forms([]));
+let of_empty_scope =
+  TypHash.global_cache(() =>
+    new_normal_forms(~is_held=false, ~in_name=false, [])
+  );
 let normal_forms_in: Ctx.t => normal_forms = {
   let of_scope = TypHash.global_cache(ObjectTable.create);
   ctx =>
     switch (Ctx.normal_scope(ctx)) {
     | [] => of_empty_scope^
     | [_, ..._] as scope =>
-      ObjectTable.find_or_add(of_scope^, scope, () => new_normal_forms([]))
+      ObjectTable.find_or_add(of_scope^, scope, () =>
+        new_normal_forms(~is_held=false, ~in_name=false, [])
+      )
     };
 };
 let forms_held = (ctx: Ctx.t): int => {
@@ -4554,6 +4559,14 @@ let ids_in = (ty: t): Id.Set.t => {
   ids^;
 };
 
+let for_expansion = (forms, ty) =>
+  new_normal_forms(
+    ~expanding=lazy(ids_in(ty)),
+    ~is_held=forms.is_held,
+    ~in_name=Option.is_none(forms.in_names),
+    forms.own,
+  );
+
 /* Unfolding can put different constructors around the same input on
    different paths through a definition. Only those intermediate sites
    can differ, never a leaf, a site in the input or a display name. */
@@ -4643,7 +4656,7 @@ let normalize = (scope: Ctx.t, ty: t): t => {
     | Unknown(Hole(MultiHole([Typ(_)]))) when forms.is_held =>
       return(temp(Unknown(Internal)))
     | Unknown(Hole(MultiHole([Typ(held)]))) =>
-      let forms = new_normal_forms(~is_held=true, forms.own);
+      let forms = new_normal_forms(~is_held=true, ~in_name=false, forms.own);
       let.trampoline held = Trampoline.Next(() => out(forms, ctx, held));
       typ({
         ...ty,
@@ -4661,15 +4674,7 @@ let normalize = (scope: Ctx.t, ty: t): t => {
     | Path(_)
     | ProdProjection(_) =>
       switch (forms.expanding) {
-      | None =>
-        let local =
-          new_normal_forms(
-            ~expanding=lazy(ids_in(ty)),
-            ~is_held=forms.is_held,
-            ~in_name=Option.is_none(forms.in_names),
-            forms.own,
-          );
-        by_head(local, ctx, ty);
+      | None => by_head(~callee=forms, for_expansion(forms, ty), ctx, ty)
       | Some(input_ids) =>
         switch (TypHash.hash(ty)) {
         | Some(hash) =>
@@ -4714,12 +4719,18 @@ let normalize = (scope: Ctx.t, ty: t): t => {
     }
   and out_parts = (forms, ctx, ty: t): Trampoline.t(t) =>
     map_in_steps(TypWalk.map_parts(_, ty), out(forms, ctx))
-  and by_head = (forms, ctx, ty: t): Trampoline.t(t) => {
+  and by_head = (~callee=?, forms, ctx, ty: t): Trampoline.t(t) => {
     let (s, seen) = look(ctx, ty);
     let.trampoline made =
       switch (own_name(forms, ctx, seen), recursive_call(s, seen)) {
       | (Some(x), _) => return(temp(Var(x)))
-      | (None, Some(c)) => call(forms, ctx, typ_of(s, Closure(c)))
+      | (None, Some(c)) =>
+        call(
+          forms,
+          Option.value(callee, ~default=forms),
+          ctx,
+          typ_of(s, Closure(c)),
+        )
       | (None, None) =>
         /* One object, whatever led to it. */
         let head = head(ctx, ty);
@@ -4794,20 +4805,34 @@ let normalize = (scope: Ctx.t, ty: t): t => {
     };
   }
   /* A call that comes back to itself. */
-  and call = (forms, ctx, ty: t): Trampoline.t(t) =>
+  and call = (forms, callee, ctx, ty: t): Trampoline.t(t) =>
     switch (ty.term) {
     | Parens(ty)
-    | Projector(_, ty) => call(forms, ctx, ty)
+    | Projector(_, ty) => call(forms, callee, ctx, ty)
     | Var(x) =>
       Ctx.lookup_alias(ctx, x)
-      |> Option.value_map(~default=return(ty), ~f=call(forms, ctx))
+      |> Option.value_map(~default=return(ty), ~f=call(forms, callee, ctx))
     | Rec(tp, body) =>
       let forms = forms_for(forms, ty);
-      visit_in_steps(forms.recursive, ty, () =>
-        recursive(forms, ctx, ty, tp, body)
+      visit_in_steps(
+        forms.recursive,
+        ty,
+        () => {
+          /* The calls in one definition can share their substitutions. */
+          let inside =
+            switch (forms.expanding) {
+            | None => for_expansion(forms, ty)
+            | Some(_) => forms
+            };
+          recursive(inside, ctx, ty, tp, body);
+        },
       );
     | TypParamAp(fn, arg) =>
-      let.trampoline fn = Trampoline.Next(() => out(forms, ctx, fn));
+      /* The recursive function is written out before its arguments are
+         supplied. At the start of an expansion it can use the enclosing
+         scope's completed definitions. Keep the arguments and any nested
+         calls in the expansion that owns their input sites. */
+      let.trampoline fn = Trampoline.Next(() => out(callee, ctx, fn));
       let.trampoline arg =
         map_in_steps(f => TypDeferral.map_slots(~f, arg), out(forms, ctx));
       return(
