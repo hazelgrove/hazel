@@ -148,6 +148,16 @@ let label_tests = [
     "let v : ? = [((a=1, b=2) : ?)] in let h = fun (xs : [(a=Int, c=Int)]) -> xs in h(v)",
   ),
   cast_case(
+    "a list carrying a label hole keeps later demands across a waiting cast",
+    ~expect="[]:[(a=Int)]:[(b=Int)]:[(a=Int)]",
+    "let xs : ? = ([] : [(?=Int)]) in let ys : ? = (xs : [(a=Int)]) in let zs : ? = (ys : [(b=Int)]) in zs : [(a=Int)]",
+  ),
+  cast_case(
+    "refining a field beside a carried label hole checks that field",
+    ~expect={|[(a="bad":Int, ?=2)]|},
+    {|let y : ? = "bad" in let xs = [(a=y, ?=2)] in (xs : ?) : [(a=Int, ?)]|},
+  ),
+  cast_case(
     "a cast to a tuple type with a different label fails",
     ~expect="(a=2):(b=Int)",
     "let f = fun (x : (b=Int)) -> x in f((a=2) : ?)",

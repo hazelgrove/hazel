@@ -597,7 +597,11 @@ let in_order_of_names =
 
 let cast_order = (~place, ~entry, places, entries) =>
   switch (
-    line_up_all(List.map(places, ~f=place), List.map(entries, ~f=entry))
+    line_up_all(
+      ~shared_holes=true,
+      List.map(places, ~f=place),
+      List.map(entries, ~f=entry),
+    )
   ) {
   | Fit(_) => Some(entries)
   | MayFit(_) => None

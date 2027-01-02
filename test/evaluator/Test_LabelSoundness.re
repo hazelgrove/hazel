@@ -3129,6 +3129,7 @@ let sums_with_hole: Gen.t(string) = {
           ["[N]", "[]", "[N, " ++ s ++ "]"],
           "[N]",
         ),
+        (ty => "[" ++ ty ++ "]", ["[]", "[" ++ labeled ++ "]"], "[_]"),
       ]);
     let* v = pick(values);
     let* v' = pick(values);
@@ -4855,6 +4856,17 @@ let tests = (
     waits(
       "the two holes in a constructor's types can be filled differently",
       sums ++ "let x : O((?=Int)) = N in let y : O((?=Int)) = (x : ?) in y",
+    ),
+    waits(
+      "A list cast with independent label holes waits on the whole list",
+      "let x : [(?=Int)] = ([(?=1)] : ?) in case x | [_] => 1 | _ => 0 end",
+    ),
+    holds(
+      "An untyped list hands a label-hole cast to its elements and keeps filling",
+      () =>
+      filling(
+        "let x : [(?=Int)] = ([((?=1) : ?)] : ?) in case x | [_] => 1 | _ => 0 end",
+      )
     ),
     waits(
       "It waits with the two filled apart",

@@ -203,11 +203,11 @@ let rec settled = (v: Exp.t) => {
   | Tuple(es) => !List.exists(es, ~f=TupleEntry.label_unknown)
   | Atom(_)
   | LabelLit(_)
-  | ListLit(_)
   | Cons(_)
   | ListConcat(_)
   | Fun(_)
   | TypFun(_) => true
+  | ListLit((_, t)) => known(t)
   | Constructor(_, Some(Some(t))) =>
     known(t) && !arrow(t) && Option.is_none(parameters(v))
   | Ap(_, { term: Constructor(_, Some(Some(t))), _ }, _) => known(t)

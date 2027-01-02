@@ -984,23 +984,24 @@ let rec list_element_type = (ds, from, ty) => {
         let* columns = List.transpose(rows);
         /* Combine labels before replacing the types. An open slot
            may take the other entry's name in either direction. */
+        let* slots =
+          switch (
+            TupleEntry.line_up_all(
+              ~shared_holes=true,
+              List.map(ordered, ~f=Typ.label_claim),
+              List.map(fields, ~f=Typ.label_claim),
+            )
+          ) {
+          | Fit(slots) => Some(slots)
+          | MayFit(_)
+          | Misfit => None
+          };
         let+ entries =
           List.map3_exn(
             columns,
-            ordered,
+            List.zip_exn(slots, ordered),
             fields,
-            ~f=(column, old, field) => {
-              let* slot =
-                switch (
-                  TupleEntry.line_up(
-                    Typ.label_claim(old),
-                    Typ.label_claim(field),
-                  )
-                ) {
-                | Agree(slot) => Some(slot)
-                | Differ
-                | NotKnownYet(_) => None
-                };
+            ~f=(column, (slot, old), field) => {
               let+ ty =
                 list_element_type(
                   List.map(column, ~f=TupleEntry.value),
@@ -1150,12 +1151,12 @@ let rec has_failed = (d: DHExp.t): bool =>
   | Asc(d, ty) => !Typ.has_label_hole(ty) && has_failed(d)
   | Atom(_)
   | LabelLit(_)
-  | ListLit(_)
   | Cons(_)
   | ListConcat(_)
   | Fun(_)
   | TypFun(_)
   | Closure(_, { term: Fun(_) | TypFun(_), _ }) => true
+  | ListLit((_, ty)) => !Typ.has_label_hole(ty)
   | Tuple(entries) => !List.exists(entries, ~f=TupleEntry.label_unknown)
   /* One that takes an argument is a function, on which casts stay. */
   | Constructor(_, Some(Some(ty))) =>
@@ -1351,9 +1352,25 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (Atom(_), Atom(_)) => has_type(e, t_head) ? Some(e) : None
     | (LabelLit(l), Label(l')) when String.equal(l, l') => Some(e)
     | (DrvQuote(_, s), DrvQuoteTy(s')) when DrvSort.equal(s, s') => Some(e)
-    /* A list's elements have been cast to the type it carries. Without
-       ~recursive this is a step the stepper shows, on each element. */
-    | (ListLit(_), List(_)) when recursive && has_type(e, t_head) => Some(e)
+    /* A list hands a cast to its elements with the combined element type
+       when its stored element type and the cast's refine for good (directly
+       or by rearranging record fields), and keeps the cast on the whole
+       list otherwise. */
+    | (ListLit((ds, from)), List(ty)) when leaves_as_is(~from, ty) =>
+      if (recursive) {
+        Some(e);
+      } else {
+        /* Hand `ty` rather than `from` so a label hole carried by `from`
+           cannot stick on elements in the stepper while the evaluator
+           leaves the list alone. */
+        let ds' = List.map(~f=cast_part(_, ty), ds);
+        Some(
+          IdTagged.fast_copy(
+            DHExp.rep_id(e),
+            ListLit((ds', from)) |> DHExp.fresh,
+          ),
+        );
+      }
     | (ListLit((ds, from)), List(ty)) =>
       let+ stored = list_element_type(ds, from, ty);
       let ds' = List.map(~f=cast_part(_, stored), ds);

@@ -138,7 +138,8 @@ let in_order_of_names:
   option(list('e));
 
 /* A cast or its module guard can only use a definite order. Wait on
-   uncertain labels and move entries only by a complete set of names. */
+   uncertain labels (other than copies of one shared hole site) and move
+   entries only by a complete set of names. */
 let cast_order:
   (~place: 'p => claim, ~entry: 'e => claim, list('p), list('e)) =>
   option(list('e));
