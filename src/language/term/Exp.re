@@ -1079,8 +1079,7 @@ let map_constructor_pat_typ = (f: Typ.t => Typ.t, pat: Pat.t): Pat.t =>
 let free_vars_with_paths = (~path, e: t): list(Var.t) => {
   let found = ref([]);
   let find = (~members=[], bound, x) => {
-    let free =
-      !List.exists(bound, ~f=(b: Binding.t) => String.equal(b.name, x));
+    let free = !Set.mem(bound, x);
     if (free) {
       found := [x, ...found^];
     };
@@ -1088,7 +1087,9 @@ let free_vars_with_paths = (~path, e: t): list(Var.t) => {
       path(members, Option.some_if(free, x));
     };
   };
-  let rec f_exp = (bound: Binding.s, cont, e: t): t => {
+  let bind_pat = (bound, p) =>
+    List.fold(Pat.bound_vars(p), ~init=bound, ~f=Set.add);
+  let rec f_exp = (bound: String.Set.t, cont, e: t): t => {
     let under = (bound', es) => List.iter(~f=go(bound'), es);
     switch (e |> term_of) {
     | Var(x) => find(bound, x)
@@ -1099,30 +1100,30 @@ let free_vars_with_paths = (~path, e: t): list(Var.t) => {
     | Fun(p, body, t, _) =>
       Option.iter(~f=go_typ(bound), t);
       go_pat(bound, p);
-      under(Pat.bindings(p) @ bound, [body]);
+      under(bind_pat(bound, p), [body]);
     | FixF(p, body, _) =>
       go_pat(bound, p);
-      under(Pat.bindings(p) @ bound, [body]);
+      under(bind_pat(bound, p), [body]);
     | Let(p, def, body) =>
       let (p, def) = SugaredLet.desugar(p, def);
       go_pat(bound, p);
       go(bound, def);
-      under(Pat.bindings(p) @ bound, [body]);
+      under(bind_pat(bound, p), [body]);
     | ModuleExp(mp, def, body) =>
       let (p, def) = SugaredLet.desugar(MPat.to_pat(mp), def);
       go_pat(bound, p);
       go(bound, def);
-      under(Pat.bindings(p) @ bound, [body]);
+      under(bind_pat(bound, p), [body]);
     | Forall(p, body) =>
       go_pat(bound, p);
-      under(Pat.bindings(p) @ bound, [body]);
+      under(bind_pat(bound, p), [body]);
     | Match(scrut, cases) =>
       go(bound, scrut);
       List.iter(
         ~f=
           ((p, body)) => {
             go_pat(bound, p);
-            under(Pat.bindings(p) @ bound, [body]);
+            under(bind_pat(bound, p), [body]);
           },
         cases,
       );
@@ -1149,8 +1150,10 @@ let free_vars_with_paths = (~path, e: t): list(Var.t) => {
           | Invalid(_)
           | EmptyHole
           | MultiHole(_) =>
-            Option.value_map(Mod.binder(item), ~default=bound, ~f=p =>
-              Pat.bindings(p) @ bound
+            Option.value_map(
+              Mod.binder(item),
+              ~default=bound,
+              ~f=bind_pat(bound),
             )
           };
         },
@@ -1202,18 +1205,7 @@ let free_vars_with_paths = (~path, e: t): list(Var.t) => {
   and go_typ = (bound, t) => ignore(f_typ(bound, Fn.id, t))
   and f_typ = (bound, _, t) =>
     Typ.map_values(
-      ~bind=
-        ((bound, members), x) =>
-          (
-            [
-              {
-                Binding.name: x,
-                id: Id.invalid,
-              },
-              ...bound,
-            ],
-            [x, ...members],
-          ),
+      ~bind=((bound, members), x) => (Set.add(bound, x), [x, ...members]),
       ~root=
         ((bound, members), x) => {
           find(~members, bound, x);
@@ -1227,7 +1219,7 @@ let free_vars_with_paths = (~path, e: t): list(Var.t) => {
       (bound, []),
       t,
     );
-  go([], e);
+  go(String.Set.empty, e);
   List.dedup_and_sort(~compare=String.compare, found^);
 };
 let free_vars = free_vars_with_paths(~path=(_, _) => ());
