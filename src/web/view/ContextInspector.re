@@ -212,14 +212,7 @@ let context_entry_view =
 };
 
 let ctx_sorts_view = (~width=?, ~globals, ctx: Language.Ctx.t): list(Node.t) => {
-  let entries =
-    (
-      ctx
-      |> Language.Ctx.filter_shadowed
-      |> Language.Ctx.filter_stepper_filter_variables
-    ).
-      entries
-    |> List.rev;
+  let entries = ScopeOutline.visible(ctx) |> List.rev;
   let beside =
     CodeViewable.names_beside(
       ~globals,

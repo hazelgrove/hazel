@@ -1,5 +1,6 @@
 open Language;
 open ValueOutline;
+let visible: Ctx.t => list(Ctx.entry);
 let split: Ctx.t => (list(Ctx.entry), option(Lazy.t(list(Ctx.entry))));
 let name: Ctx.entry => string;
 let is_module: (Ctx.t, Ctx.entry) => bool;
