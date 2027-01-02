@@ -5,7 +5,13 @@ module Model: {
   type t = {
     root: Language.Sort.t,
     state,
-    pending_edit: bool,
+    /* A successful action replaces the previous request. Only a new edit
+       triggers probe effects. A deferred edit still awaits its completion. */
+    pending_edit: [
+      | `Idle
+      | `Edited
+      | `Awaiting_statics
+    ],
     syntax: CachedSyntax.t,
   };
   let mk: (Zipper.t, ~root: Language.Sort.t) => t;

@@ -76,6 +76,7 @@ let put_down_no_reassemble: (Segment.t, t) => t;
 let put_down_seg: (Util.Direction.t, Segment.t, t) => t;
 let can_put_down: t => bool;
 let delete: (Util.Direction.t, t) => option(t);
+let adjacent_monotile: (Util.Direction.t, t) => option(Tile.t);
 let adjacent_monotile_id: (Util.Direction.t, t) => option(Util.Id.t);
 let adjacent_monotile_or_new_id: (Util.Direction.t, t) => Util.Id.t;
 let representative_piece: t => option((Piece.t, Util.Direction.t));
