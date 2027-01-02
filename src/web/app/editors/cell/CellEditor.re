@@ -205,85 +205,108 @@ module Update = {
           cell,
         );
       let current: ref(option(CachedStatics.t)) = ref(None: option(_));
+      let other_refusal: ref(option(string)) = ref(None: option(_));
       let memo = ref([]);
       let check = (c: Model.t, term) => {
         let local = Int.equal(c.editor.view_id, cell.editor.view_id);
-        let source = c.editor.editor;
-        let z = source.state.zipper;
-        /* The same program can have two views. Only the completion comes
-           from the individual zipper. A different probe set changes the
-           statics request and needs its own result. */
-        let probes = CachedStatics.probe_ids_of_zipper(z);
-        let updated =
-          switch (
-            List.find(memo^, ~f=(s: CachedStatics.t) =>
-              phys_equal(term, s.term)
-              && Util.Id.Map.equal(Unit.equal, probes, s.probe_ids)
-            )
-          ) {
-          | Some(s) =>
-            let (_, completion) =
-              MakeTerm.from_zip_for_sem_with_completion(z, ~root=source.root);
-            {
-              ...s,
-              completion: Some(completion),
-            };
-          | None =>
-            let before =
-              local ? initial : CachedStatics.up_to_date(z, c.editor.statics);
-            if (before.outdated || Util.Id.Map.is_empty(before.info_map)) {
-              raise(Refused("Wait for the exercise to finish checking."));
-            } else if (!Util.Id.Map.mem(before.info_map, target.site)) {
-              before;
-            } else {
-              let checked =
-                CachedStatics.init(
-                  ~settings=settings.core,
-                  ~is_dynamic_term=false,
-                  ~root=source.root,
-                  ~stitch=_ => term,
+        if (!local && Option.is_some(other_refusal^)) {
+          c;
+        } else {
+          let source = c.editor.editor;
+          let z = source.state.zipper;
+          /* The same program can have two views. Only the completion comes
+             from the individual zipper. A different probe set changes the
+             statics request and needs its own result. */
+          let probes = CachedStatics.probe_ids_of_zipper(z);
+          let updated =
+            switch (
+              List.find(memo^, ~f=(s: CachedStatics.t) =>
+                phys_equal(term, s.term)
+                && Util.Id.Map.equal(Unit.equal, probes, s.probe_ids)
+              )
+            ) {
+            | Some(s) =>
+              let (_, completion) =
+                MakeTerm.from_zip_for_sem_with_completion(
                   z,
+                  ~root=source.root,
                 );
-              switch (
-                Rename.verify(
-                  ~before=before.info_map,
-                  ~after=checked.info_map,
-                  ~uses_before=?local ? Some(target.ids) : None,
-                  ~site=target.site,
-                  ~old_name=target.name,
-                  name,
-                )
-              ) {
-              | Ok () =>
-                memo := [checked, ...memo^];
-                checked;
-              | Error(reason) =>
-                /* A refusal must not reveal a name from a hidden test. */
-                raise(
-                  Refused(
-                    local ? reason : "This change would affect another cell.",
-                  ),
-                )
+              {
+                ...s,
+                completion: Some(completion),
+              };
+            | None =>
+              let before =
+                local
+                  ? initial : CachedStatics.up_to_date(z, c.editor.statics);
+              if (before.outdated || Util.Id.Map.is_empty(before.info_map)) {
+                let reason = "Wait for the exercise to finish checking.";
+                if (local) {
+                  raise(Refused(reason));
+                } else {
+                  other_refusal := Some(reason);
+                  before;
+                };
+              } else if (!Util.Id.Map.mem(before.info_map, target.site)) {
+                before;
+              } else {
+                let checked =
+                  CachedStatics.init(
+                    ~settings=settings.core,
+                    ~is_dynamic_term=false,
+                    ~root=source.root,
+                    ~stitch=_ => term,
+                    z,
+                  );
+                switch (
+                  Rename.verify(
+                    ~before=before.info_map,
+                    ~after=checked.info_map,
+                    ~uses_before=?local ? Some(target.ids) : None,
+                    ~site=target.site,
+                    ~old_name=target.name,
+                    name,
+                  )
+                ) {
+                | Ok () =>
+                  memo := [checked, ...memo^];
+                  checked;
+                | Error(reason) =>
+                  if (local) {
+                    raise(Refused(reason));
+                  } else {
+                    /* A refusal must not reveal a name from a hidden test.
+                       Record it rather than raising immediately so the edited
+                       cell's own reason still wins when another cell runs first. */
+                    other_refusal :=
+                      Some("This change would affect another cell.");
+                    before;
+                  }
+                };
               };
             };
+          if (local) {
+            current := Some(updated);
           };
-        if (local) {
-          current := Some(updated);
-        };
-        {
-          ...c,
-          editor: {
-            ...c.editor,
-            statics: updated,
-            checked_edit: true,
-          },
+          {
+            ...c,
+            editor: {
+              ...c.editor,
+              statics: updated,
+              checked_edit: true,
+            },
+          };
         };
       };
       switch (map_programs(put(model, proposed), check)) {
       | exception (Refused(reason)) => Error(reason)
       | verified =>
-        approved := Some((verified, Option.value_exn(current^)));
-        Ok();
+        switch (other_refusal^) {
+        | Some(reason) => Error(reason)
+        | None =>
+          approved := Some((verified, Option.value_exn(current^)));
+          Ok();
+        }
       };
     };
     let* changed =

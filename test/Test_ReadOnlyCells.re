@@ -2093,9 +2093,107 @@ let exercise_rename = (hidden, allowed) => {
   );
 };
 
+let local_rename_reason = () => {
+  let local_ed =
+    Editor.Model.mk(
+      Test_Editing.parse_with_caret("let y = 1 in let ¦x = 2 in x + y"),
+      ~root=Exp,
+    );
+  let expected =
+    Some(
+      "Not renaming \"x\" to \"y\": a use of \"y\" would refer to this definition instead.",
+    );
+  let submit_y = (cell: CellEditor.Model.t): CellEditor.Update.t => {
+    let current = cell.editor;
+    let impl = current.editor;
+    let target =
+      Rename.target(current.statics.info_map, impl.state.zipper)
+      |> Result.ok_or_failwith;
+    let draft = RenameField.start(Some(target.site), impl, current.statics);
+    MainEditor(RenameField(Submit(draft, "y")));
+  };
+  let start_tut =
+    TutorialMode.Model.of_spec(
+      ~settings=(),
+      ~instructor_mode=false,
+      Lazy.force(List.hd_exn(TutorialSettings.lessons).spec),
+    );
+  let tut_editors = {
+    ...start_tut.editors,
+    wrapper: false,
+    your_impl: local_ed,
+    hidden_tests: {
+      ...start_tut.editors.hidden_tests,
+      tests: editor_at_end("test true end"),
+    },
+  };
+  let tut_cells =
+    Tutorial.stitch_term(tut_editors)
+    |> Tutorial.map_stitched((_, item: Tutorial.TermItem.t) =>
+         checked_cell(item.editor, item.term)
+       );
+  let tut_res =
+    TutorialMode.Update.update(
+      ~settings,
+      ~schedule_action=(),
+      Editor(YourImpl, submit_y(tut_cells.user_impl)),
+      {
+        ...start_tut,
+        editors: tut_editors,
+        cells: tut_cells,
+      },
+    );
+  check(
+    option(string),
+    "tutorial reports local capture reason",
+    expected,
+    Option.bind(tut_res.model.cells.user_impl.editor.rename, ~f=r => r.error),
+  );
+  let start_ce = code_exercise();
+  let ce_editors = {
+    ...start_ce.editors,
+    your_impl: local_ed,
+    your_tests: {
+      ...start_ce.editors.your_tests,
+      tests: editor_at_end("test true end"),
+    },
+    hidden_tests: {
+      ...start_ce.editors.hidden_tests,
+      tests: editor_at_end("test true end"),
+    },
+  };
+  let ce_cells =
+    CodeExercise.stitch_term(ce_editors)
+    |> CodeExercise.map_stitched((_, item: CodeExercise.TermItem.t) =>
+         checked_cell(item.editor, item.term)
+       );
+  let ce_res =
+    CodeExerciseMode.Update.update(
+      ~settings,
+      ~schedule_action=_ => (),
+      Editor(YourImpl, submit_y(ce_cells.user_impl)),
+      {
+        ...start_ce,
+        editors: ce_editors,
+        cells: ce_cells,
+      },
+    );
+  check(
+    option(string),
+    "code exercise reports local capture reason",
+    expected,
+    Option.bind(ce_res.model.cells.user_impl.editor.rename, ~f=r => r.error),
+  );
+};
+
 let tests = (
   "ReadOnlyCells",
   [
+    test_case(
+      "local rename refusals keep their own reason in exercises",
+      `Quick,
+      local_rename_reason,
+    ),
     test_case("renaming preserves a tutorial test", `Quick, tutorial_rename),
     test_case("renaming preserves a theorem", `Quick, theorem_rename),
     test_case(
