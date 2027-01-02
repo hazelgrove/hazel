@@ -1029,7 +1029,8 @@ let cut_runs = (~is_probed, ~caret: place, tokens: Segment.t): joined => {
     | [Tile({ shards: [i, ..._], _ } as next), ..._]
         when String.equal(Tile.token(next, i), "(") =>
       Triggers.is_trigger(token)
-    | _ => false
+    | [Tile(_) | Grout(_) | Secondary(_) | Projector(_), ..._]
+    | [] => false
     };
   let free = (pieces: Segment.t) =>
     switch (pieces) {
@@ -1039,7 +1040,8 @@ let cut_runs = (~is_probed, ~caret: place, tokens: Segment.t): joined => {
       && !(Tile.has_end(Left, t) && is_probed(t.id))
       && !starts_invocation(token, rest);
     | [Grout(g), ..._] => g.spaces == 0 && !is_probed(g.id)
-    | _ => false
+    | [Tile(_) | Secondary(_) | Projector(_), ..._]
+    | [] => false
     };
   let rec take = (rev, pieces) =>
     switch (pieces) {

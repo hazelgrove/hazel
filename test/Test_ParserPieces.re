@@ -1062,8 +1062,11 @@ let tests = (
             Zipper.zip(load("1^^fold(2)")),
             ~f=
               fun
-              | Projector({ kind: Fold, _ }) => true
-              | _ => false,
+              | Projector({ kind, _ }) =>
+                ProjectorCore.Kind.equal(kind, Fold)
+              | Tile(_)
+              | Grout(_)
+              | Secondary(_) => false,
           ),
         );
       },
