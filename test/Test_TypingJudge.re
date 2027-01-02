@@ -469,91 +469,76 @@ let show_history = ({ words, _ } as history: history): string => {
 
 /* --- Ids --- */
 
-/* The forms with several delimiters, by the words that these are */
-let forms = (there: list(word), z: Zipper.t): list((list(int), Tile.t)) => {
-  let words =
-    List.folding_map(
-      there,
-      ~init=0,
-      ~f=(at, w) => {
-        let stop = at + String.length(w.text);
-        (stop, (w.id, at, stop));
-      },
-    );
-  let words_at = (at, stop) =>
-    List.filter_map(words, ~f=((id, from, until)) =>
-      from < stop && at < until ? Some(id) : None
-    );
+/* History words survive edits by name. Within one word, distinguish
+   characters by offset, including repeated symbols such as >>>. */
+let forms = (~paste, there: list(word), z) => {
+  let origins =
+    List.concat_map(there, ~f=w =>
+      List.init(String.length(w.text), ~f=i => (w.id, i))
+    )
+    |> Array.of_list;
   let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-  let tiles = EditingPrelude.find_tiles(Tile.is_multidelimiter, seg);
-  let tokens = Order.reading(seg).tokens;
-  List.map(
-    tiles,
-    ~f=t => {
-      let own =
-        List.filter(tokens, ~f=(token: Reading.token) =>
-          Id.equal(token.tile, t.id)
-        );
-      (
-        List.concat_map(own, ~f=token =>
-          words_at(token.at, Reading.stop(token))
-        ),
-        t,
-      );
+  Order.check_ids(seg);
+  Order.tiles_by_place(
+    ~paste,
+    ~moved=i => Some(origins[i]),
+    Order.reading(seg),
+  );
+};
+
+/* A wrap that divides a form requires distinct IDs inside and outside.
+   Continue checking every other form in the same edit. */
+let splits_a_form = (after, edit, places) =>
+  switch (edit) {
+  | Wrap(first, last) =>
+    let inside =
+      List.drop_while(after, ~f=w => w.id != first)
+      |> List.take_while(~f=w => w.id != last);
+    let selected = ((chars, _, _)) =>
+      List.exists(inside, ~f=w => w.id == fst(List.hd_exn(chars)));
+    List.exists(places, ~f=selected) && !List.for_all(places, ~f=selected);
+  | Add(_)
+  | Remove(_)
+  | Move(_)
+  | Copy(_)
+  | Over(_)
+  | Undo(_) => false
+  };
+
+let lost_id = (before, now, there, after, edit) =>
+  List.find_map(
+    before,
+    ~f=((places, form: list(Reading.token))) => {
+      let old = List.hd_exn(form);
+      switch (List.Assoc.find(now, places, ~equal=Poly.equal)) {
+      | Some(form: list(Reading.token))
+          when
+            !Id.equal(List.hd_exn(form).tile, old.tile)
+            && !splits_a_form(after, edit, places) =>
+        let describe = (token: Reading.token) =>
+          Printf.sprintf(
+            "%S at %d (%s of %s)",
+            token.word,
+            token.at,
+            String.concat(
+              ~sep=",",
+              List.map(token.shards, ~f=Int.to_string),
+            ),
+            String.concat(~sep=" ", Form.label_of(token.form)),
+          );
+        Some((
+          describe(old) ++ " became " ++ describe(List.hd_exn(form)),
+          Printf.sprintf("%S -> %S", text_of(there), text_of(after)),
+        ));
+      | Some(_)
+      | None => None
+      };
     },
   );
-};
 
-/* A finished form that has the same words before and after an edit has the same
-   id: what hangs on it, as a probe, stays there. The first that has not */
-let lost_id =
-    (
-      (there, z): (list(word), Zipper.t),
-      (after, z'): (list(word), Zipper.t),
-    )
-    : option(string) => {
-  let before = forms(there, z);
-  List.find_map(forms(after, z'), ~f=((words, t')) =>
-    List.find(before, ~f=((words', t)) =>
-      List.equal(Int.equal, words, words')
-      && Tile.is_complete(t)
-      && Tile.is_complete(t')
-      && List.equal(String.equal, Tile.label(t), Tile.label(t'))
-      && !Id.equal(t.id, t'.id)
-    )
-    |> Option.map(~f=_ => String.concat(~sep=" ", Tile.label(t')))
-  );
-};
-
-/* Wrapping part of a form separates the ids of the delimiters inside
-   and outside the new brackets (Insert.wrap_balanced). */
-let splits_a_form = ((there, z): (list(word), Zipper.t), after, edit): bool => {
-  let selected =
-    switch (edit) {
-    | Wrap(first, last) =>
-      List.drop_while(after, ~f=w => w.id != first)
-      |> List.take_while(~f=w => w.id != last)
-      |> List.map(~f=w => w.id)
-    | Add(_)
-    | Remove(_)
-    | Move(_)
-    | Copy(_)
-    | Over(_)
-    | Undo(_) => []
-    };
-  let is_selected = id => List.mem(selected, id, ~equal=Int.equal);
-  List.exists(forms(there, z), ~f=((words, _)) =>
-    List.exists(words, ~f=is_selected)
-    && !List.for_all(words, ~f=is_selected)
-  );
-};
-
-/* The first edit after which a form has another id, and the form. Not of an edit
-   of several keys, where the form can be another one in between, nor of an undo,
-   which brings the ids of then. */
-let first_lost_id =
-    (~observe=_ => (), ~known=(_, _, _) => false, history)
-    : option((string, string)) =>
+/* Compare one editor action at a time. Several typed keys can change a
+   token and change it back. Undo restores the earlier snapshot's IDs. */
+let first_lost_id = (~observe=_ => (), history): option((string, string)) =>
   List.folding_map(
     stages(history),
     ~init=([], Zipper.init()),
@@ -570,13 +555,23 @@ let first_lost_id =
     /* A quote can cut a stage short. Only the full text has the word
        positions in `after`. */
     | (_, [{ z: z', now }]) when String.equal(now, text_of(after)) =>
-      observe(List.length(forms(after, z')));
+      let paste =
+        switch (edit) {
+        | Add(Pasted, _)
+        | Over(Pasted, _, _)
+        | Copy(_) => true
+        | Add(Typed, _)
+        | Over(Typed, _, _)
+        | Remove(_)
+        | Move(_)
+        | Wrap(_)
+        | Undo(_) => false
+        };
+      let now = forms(~paste, after, z');
+      observe(List.length(now));
       (
         (after, z'),
-        known((there, z), after, edit)
-          ? None
-          : lost_id((there, z), (after, z'))
-            |> Option.map(~f=form => (form, text_of(after))),
+        lost_id(forms(~paste, there, z), now, there, after, edit),
       );
     | (_, [_, ..._]) => ((after, List.last_exn(steps).z), None)
     }
@@ -1138,16 +1133,15 @@ let finished_texts = {
   );
 };
 
-/* A finished form that has the same words before and after an edit keeps its
-   id, except when wrapped in part. */
+/* Every tile made of the same characters keeps its ID across one action. */
 let forms_keep_their_ids = (~observe, history): bool =>
-  switch (first_lost_id(~observe, ~known=splits_a_form, history)) {
+  switch (first_lost_id(~observe, history)) {
   | None => true
   | Some((form, text)) =>
     fail(
       "forms_keep_their_ids",
       history,
-      Printf.sprintf("%s has another id in %S", form, text),
+      Printf.sprintf("%s with another ID in %s", form, text),
     )
   };
 
@@ -1155,11 +1149,11 @@ let same_ids = {
   let several =
     QuickAndSlow.aim(~minimum=400, "edits that leave two forms or more");
   QuickAndSlow.law(
-    ~quick=1,
+    ~quick=3,
     ~count=400,
     ~aims=[several],
     ~slow_cases=histories(~size=6, ~upto=6, ()),
-    "a form that is the same before and after an edit keeps its id",
+    "a key, paste, copy or move preserves the IDs of unchanged tiles",
     histories(~size=3, ~upto=3, ()),
     forms_keep_their_ids(~observe=n =>
       if (n > 1) {
@@ -2030,7 +2024,12 @@ let move_across_a_delimiter =
   Alcotest.test_case(
     "cut and paste check the forms on each side of the cut", `Quick, () =>
     List.iter(
-      [("let", "_=in"), ("fun", "x->x"), ("type", "t=Int in 1")],
+      [
+        ("let", "_=in"),
+        ("fun", "x->x"),
+        ("type", "t=Int in 1"),
+        ("1", "./x"),
+      ],
       ~f=((keyword, body)) => {
         let history = {
           ...typed_in_order([keyword, " ", " ", body]),
@@ -2107,11 +2106,19 @@ let paste_before_form =
         };
         let old_form = ({ after, steps, _ }: stage) => {
           let { z, _ } = List.last_exn(steps);
-          let (ids, tile) =
-            List.find_exn(forms(after, z), ~f=((ids, t)) =>
-              Poly.equal(List.hd(ids), Some(2)) && Tile.is_complete(t)
+          let (places, form) =
+            List.find_exn(
+              forms(~paste=true, after, z),
+              ~f=((places, form)) => {
+                let t = List.hd_exn(form);
+                let (chars, _, _) = List.hd_exn(places);
+                fst(List.hd_exn(chars)) == 2
+                && List.length(t.shards)
+                == List.length(Form.label_of(t.form))
+                && List.length(t.shards) > 1;
+              },
             );
-          (ids, tile.id);
+          (places, List.hd_exn(form).tile);
         };
         let stages = stages(history);
         Alcotest.(check(bool))(
