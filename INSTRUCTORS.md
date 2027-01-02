@@ -52,6 +52,16 @@ current zipper datatype; the shipped examples are instead stored as
 changes. See `src/web/exercises/examples/A-Guide-To-Zipper-Transitions.md`
 for converting between the two.
 
+# What students can see in the bundle
+
+Hazel encodes bundled exercise data during compilation so a text search
+of `hazel.js` does not reveal solutions, mutants or hidden tests. The
+browser decodes it for local grading. Anyone with the bundle can recover
+the data. Keep confidential material out of client-side exercises.
+
+After building, run `bash test/check_exercise_bundle.sh` to check the
+shipped Oddly Recursive example.
+
 # Building
 
 `make` and `make release` create instructor mode versions of Hazel.

@@ -97,7 +97,9 @@ let load =
     }
   );
   let Haz3lcore.CachedStatics.{ targets, _ } =
-    Haz3lcore.CachedStatics.with_targets(~settings, z, statics);
+    Haz3lcore.CachedStatics.(
+      with_targets(~settings, ~probe_ids=probe_ids_of_zipper(z), statics)
+    );
   let (_, state) =
     Evaluator.evaluate(
       ~eval_info=EvalInfo.of_info_map(~probe_all, ~targets, info_map),
