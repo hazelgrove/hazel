@@ -208,6 +208,8 @@
 (cram
  (applies_to test_slow_parse test_cli_lines)
  (deps
+  cli/theorem_submission.json
+  cli/grade_report.expected
   ../src/CLI/cli.bc.js
   ../src/CLI/polyfill.js
   %{bin:node}
