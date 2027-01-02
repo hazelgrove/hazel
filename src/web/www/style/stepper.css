@@ -154,14 +154,8 @@
   z-index: var(--proof-step-panel-z);
 }
 
-/* A context menu opened inside a proof (in a case pattern, the induction
- * scrutinee or a rewrite box) shares the proof's stacking context with the
- * raised rows, so it and its backdrop have to clear their popups too. */
-.cell-result .context-menu-backdrop {
-  z-index: calc(var(--proof-step-popup-z) + 1);
-}
-
-.cell-result .context-menu {
+/* Column menus still share the proof stacking context. */
+.cell-result .column-menu {
   z-index: calc(var(--proof-step-popup-z) + 2);
 }
 
