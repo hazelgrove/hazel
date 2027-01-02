@@ -3481,7 +3481,7 @@ let postfix_parens = (t: Tile.t): Tile.t =>
   |> Option.value(~default=t);
 
 /* A hole's pieces with grout between them, except before the parens
-   MakeTerm keeps for a postfix `(…)` (MakeTerm.hole_parens_annotation):
+   MakeTerm keeps for a postfix `(…)` (IdTagged.IdTag.hole_parens):
    those follow their head with nothing between, as typed (`1(?`), and
    print as the paren tile they came from, under its id. */
 let join_hole_pieces =
