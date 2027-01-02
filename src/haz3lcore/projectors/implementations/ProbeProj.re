@@ -1620,7 +1620,7 @@ let nav_bar_view = (ctx: probe_ctx, ~num_total, ~show_arrows: bool) => {
             Js.Opt.to_option(evt##.target)
             |> Option.exists(~f=FocusEffect.is_on(ctx.id));
           if (has_focus) {
-            FocusEffect.schedule(ctx.id);
+            FocusEffect.schedule_stay(~probe=ctx.id, ());
           } else {
             FocusEffect.schedule_stay();
           };
