@@ -785,20 +785,10 @@ let gen_probed_expression = {
    enclosing precedence-dropped inner triggers. */
 let gen_slow_probed_expression = {
   open QCheck.Gen;
-  let mark =
-    oneof_list(["^^probe", "^^statics", "^^probe_table", "^^probe_card"]);
-  let pad =
-    oneof_weighted([(4, pure("")), (1, pure(" ")), (1, pure("\n  "))]);
-  let wrap1 = body => {
-    let* m = mark;
-    let* l = pad;
-    let+ r = pad;
-    m ++ "(" ++ l ++ body ++ r ++ ")";
-  };
   let* x = oneof_list(["1", "x", "f()"]);
   let* depth = int_range(2, 4);
   let step = (acc, k) => {
-    let* wrapped = wrap1(acc);
+    let* wrapped = wrap_triggers(1, acc);
     if (k == 0) {
       pure(wrapped);
     } else {
