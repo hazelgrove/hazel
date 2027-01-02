@@ -18,13 +18,14 @@ const superseded = ({ runs, pushed, pushedAt }) =>
 async function run({ github, context, core }) {
   const { owner, repo } = context.repo;
   const own = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: context.runId });
-  const branch = context.ref.replace('refs/heads/', '');
+  const head = context.payload?.pull_request?.head;
+  const branch = head ? head.ref : context.ref.replace('refs/heads/', '');
   // The newest 100 are plenty: there are a few for each branch.
   const { data } = await github.rest.actions.listWorkflowRuns({
     owner, repo, workflow_id: WORKFLOW, branch, per_page: 100,
   });
   const old = superseded({
-    runs: data.workflow_runs, pushed: context.sha, pushedAt: own.data.created_at,
+    runs: data.workflow_runs, pushed: head ? head.sha : context.sha, pushedAt: own.data.created_at,
   });
   for (const { id, head_sha } of old) {
     try {
