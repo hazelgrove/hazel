@@ -553,7 +553,7 @@ type step =
   | ChangeMode
   | OpenStepper
   | SelectStep
-  | SelectResult
+  | SelectResult(int, int)
   | Forward
   | Prove
   | Pause
@@ -679,8 +679,24 @@ let step = (w: world, step: step): (world, option(Page.Model.t)) => {
       act(w.model, Test_SaveLeft.switch_mode(Documentation)),
     )
   | (OpenStepper, _, _) => result(ToggleStepper)
-  | (SelectResult, _, _) =>
-    let (w, _) as next = result(EvalEditorAction(Select(All)));
+  | (SelectResult(anchor, focus), _, _) =>
+    let (w, _) as next =
+      result(
+        EvalEditorAction(
+          Select(
+            PointToPoint((
+              {
+                row: 0,
+                col: anchor,
+              },
+              {
+                row: 0,
+                col: focus,
+              },
+            )),
+          ),
+        ),
+      );
     if (Option.is_none(
           result_selection(List.hd_exn(cells(w.model.current)).result),
         )) {
@@ -907,26 +923,42 @@ let across = {
   );
 };
 
-/* Cross the result cache boundary with an ordinary selected value. */
+/* Cross the result cache boundary with forward, backward, and partial-token
+   selections on the evaluated value, both by deep undo and by deep redo. */
 let selected_results = {
   open QCheck.Gen;
-  let+ n = int_range(1, 9)
-  and+ depth = int_range(9, 12);
+  let+ n = int_range(100000, 999999)
+  and+ depth = int_range(9, 12)
+  and+ a = int_range(0, 6)
+  and+ delta = int_range(1, 6)
+  and+ backward = bool
+  and+ by_redo = bool;
+  let b = (a + delta) mod 7;
+  let (lo, hi) = a < b ? (a, b) : (b, a);
+  let (anchor, focus) = backward ? (hi, lo) : (lo, hi);
   let repeat = a => List.init(depth, ~f=_ => a);
-  (
-    (depth mod 2 == 0 ? "1 + " : "") ++ Int.to_string(n),
-    [SelectResult, ...repeat(Edit(Insert("2")))]
-    @ repeat(Undo)
-    /* Leave while the selection awaits its rebuilt value, then return. */
-    @ [Redo, Undo],
-  );
+  let program =
+    depth mod 2 == 0 ? "1 + " ++ Int.to_string(n - 1) : Int.to_string(n);
+  let steps =
+    by_redo
+      ? repeat(Edit(Insert("2")))
+        @ [Wait, SelectResult(anchor, focus)]
+        @ repeat(Undo)
+        @ repeat(Redo)
+        /* Leave while the selection awaits its rebuilt value, then return. */
+        @ [Undo, Redo]
+      : [SelectResult(anchor, focus), ...repeat(Edit(Insert("2")))]
+        @ repeat(Undo)
+        /* Leave while the selection awaits its rebuilt value, then return. */
+        @ [Redo, Undo];
+  (program, steps);
 };
 
 let tests = (
   "UndoLaw",
   QuickAndSlow.law(
     ~quick=1,
-    ~count=6,
+    ~count=12,
     "undo restores the selection on the evaluated result",
     QCheck.make(~print=show_steps, selected_results),
     case =>
