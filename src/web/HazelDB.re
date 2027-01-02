@@ -95,7 +95,7 @@ type tab = {
   mutable unsaved: KV.t(tx),
   journaling: bool,
   mutable entries: list(string),
-  mutable journaled: KV.t(unit),
+  mutable journaled: KV.t(int),
   suspended: bool,
   mutable warned: bool,
 };
@@ -218,7 +218,11 @@ let rec flush = (t, todo) =>
           let keep = Option.filter(~f=c => c.seq != b.seq);
           t.unsaved = KV.change(t.unsaved, b.id, ~f=keep);
           t.committed = apply_ops(written^, t.committed);
-          t.journaled = List.fold(b.read, ~init=t.journaled, ~f=KV.remove);
+          let still_dirty = Option.filter(~f=j => b.seq < j);
+          t.journaled =
+            List.fold(b.read, ~init=t.journaled, ~f=(a, k) =>
+              KV.change(a, k, ~f=still_dirty)
+            );
         };
         flush(t, List.filter(ordered(t), ~f=c => c.seq > b.seq));
       };
@@ -414,13 +418,19 @@ let kv_journal = save => {
   drop_entries(t);
   let write = ls => {
     let group = journal_prefix ++ Util.Id.to_string(Util.Id.mk());
-    let add = (a, k) => KV.set(a, ~key=k, ~data=());
     let one = (i, b) => {
       let key = group ++ Printf.sprintf(" %08d", i);
-      let cs = b.journal(mk_ctx(t, b, next_seq(t), _ => None));
+      let jseq = next_seq(t);
+      let cs = b.journal(mk_ctx(t, b, jseq, _ => None));
       if (put_journal(ls, key, cs)) {
         t.entries = [key, ...t.entries];
-        t.journaled = List.fold(b.read, ~init=t.journaled, ~f=add);
+        let mark =
+          Option.exists(KV.find(t.unsaved, b.id), ~f=u => u.seq == b.seq)
+            ? b.seq : jseq;
+        t.journaled =
+          List.fold(b.read, ~init=t.journaled, ~f=(a, k) =>
+            KV.set(a, ~key=k, ~data=mark)
+          );
       } else {
         warn(t);
       };

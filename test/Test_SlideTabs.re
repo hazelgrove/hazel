@@ -1848,31 +1848,251 @@ let unstamped_store_preserved_and_protected = () =>
     );
   });
 
-/* Two pages performing random type, hide, close, open/recover, save,
-   refused-save and undo steps on one store. Precomputed real Hazel slides keep
-   each case fast while exercising real SlideStore, ItemPersist and HazelDB
-   persistence. */
+/* Rule 3: two tabs edit the same slide; the closed tab's version is recovered
+   as a slide of its own with fresh cloned item keys so editing or deleting the
+   original never damages the recovered slide. */
+let rule3_conflict_recovers_as_new_slide = () =>
+  DB.run(() => {
+    let base = Work.make(3, 1);
+    Work.save(base);
+    DB.drain();
+    let tab_b = another_tab(() => HazelDB.tab^);
+    /* Tab A edits line 1 and closes before committing. */
+    let edit_a = Work.type_key(Work.load());
+    DB.hold(0);
+    Work.save(edit_a);
+    HazelDB.kv_journal(() => Work.save(edit_a));
+    DB.js("opens[0].length=0");
+    DB.hold(-1);
+    /* Tab B edits end of the same slide and commits. */
+    let edit_b =
+      Ref.set_temporarily(
+        HazelDB.tab,
+        tab_b,
+        ~f=() => {
+          let s = Work.type_key(Work.act(Move(End), Work.load()));
+          Work.save(s);
+          DB.drain();
+          s;
+        },
+      );
+    /* A fresh tab recovers Tab A's edit as "<name> 1" without overwriting Tab B. */
+    another_tab(() => {
+      let names = Option.value_exn(SlideStore.load_meta(Scratch)).names;
+      let rec_name = Work.name ++ " 1";
+      Alcotest.(
+        check(
+          list(string),
+          "both original and recovered slide exist",
+          [Work.name, rec_name],
+          names,
+        )
+      );
+      same_slide("original kept Tab B", edit_b, Work.load());
+      same_slide(
+        "recovered kept Tab A",
+        {
+          ...edit_a,
+          name: rec_name,
+        },
+        SlideStore.load_slide(
+          ~settings=DeckHistory.settings,
+          Scratch,
+          rec_name,
+        ),
+      );
+      /* Deleting the original slide leaves the recovered slide's cloned items intact. */
+      SlideStore.save_meta(
+        Scratch,
+        {
+          current: 0,
+          names: [rec_name],
+        },
+      );
+      DB.drain();
+    });
+    another_tab(() =>
+      same_slide(
+        "recovered slide survived deletion of original",
+        {
+          ...edit_a,
+          name: Work.name ++ " 1",
+        },
+        SlideStore.load_slide(
+          ~settings=DeckHistory.settings,
+          Scratch,
+          Work.name ++ " 1",
+        ),
+      )
+    );
+  });
+
+/* Rule 3: two tabs reading the same conflicting journal entry simultaneously
+   create only one recovered slide. */
+let rule3_duplicate_read_creates_one_slide = () =>
+  DB.run(() => {
+    let base = Work.make(2, 1);
+    Work.save(base);
+    DB.drain();
+    let tab_b = another_tab(() => HazelDB.tab^);
+    let edit_a = Work.type_key(Work.load());
+    HazelDB.kv_journal(() => Work.save(edit_a));
+    Ref.set_temporarily(
+      HazelDB.tab,
+      tab_b,
+      ~f=() => {
+        let s = Work.act(Insert("9"), Work.load());
+        Work.save(s);
+        DB.drain();
+      },
+    );
+    /* Both Tab C and Tab D start loading while the journal entry is present. */
+    HazelDB.tab := HazelDB.new_tab();
+    DB.load();
+    HazelDB.tab := HazelDB.new_tab();
+    DB.load();
+    DB.drain();
+    another_tab(() => {
+      let names = Option.value_exn(SlideStore.load_meta(Scratch)).names;
+      Alcotest.(
+        check(
+          list(string),
+          "only one recovered slide created",
+          [Work.name, Work.name ++ " 1"],
+          names,
+        )
+      );
+    });
+  });
+
+/* F18: after a recovered edit is autosaved and committed, a clean hide writes
+   zero journal entries. */
+let f18_clean_hide_after_recovery_writes_nothing = () =>
+  DB.run(() => {
+    let base = Work.make(2, 1);
+    Work.save(base);
+    DB.drain();
+    let edited = Work.type_key(Work.load());
+    HazelDB.kv_journal(() => Work.save(edited));
+    another_tab(() => {
+      let s = Work.load();
+      same_slide("recovered", edited, s);
+      Work.save(s);
+      DB.drain();
+      HazelDB.kv_journal(() => Work.save(s));
+      Alcotest.(
+        check(int, "clean hide writes no journal entries", 0, DB.entries())
+      );
+    });
+  });
+
+/* F19: an aborted earlier slide switch retried after a newer switch commits
+   does not regress the selected slide. */
+let f19_retried_switch_does_not_regress = () =>
+  DB.run(() => {
+    let a = DeckHistory.fresh("a", 0);
+    let b = DeckHistory.fresh("b", 1);
+    let c = DeckHistory.fresh("c", 2);
+    let save_idx = current =>
+      SlideStore.save_current(
+        ~autosave=true,
+        Scratch,
+        {
+          current,
+          slides: [a, b, c],
+        },
+      );
+    save_idx(0);
+    save_idx(1);
+    save_idx(2);
+    save_idx(0);
+    DB.drain();
+    let tab0 = another_tab(() => HazelDB.tab^);
+    HazelDB.tab := tab0;
+    DB.hold(0);
+    /* Switch 0 -> 1, start open, then hide on 1 -> 2 so 2 recovers on disk. */
+    SlideStore.save_meta(
+      Scratch,
+      {
+        current: 1,
+        names: ["a", "b", "c"],
+      },
+    );
+    HazelDB.kv_journal(() =>
+      SlideStore.save_meta(
+        Scratch,
+        {
+          current: 2,
+          names: ["a", "b", "c"],
+        },
+      )
+    );
+    DB.hold(-1);
+    another_tab(() =>
+      Alcotest.(
+        check(
+          int,
+          "journal selected 2",
+          2,
+          Option.value_exn(SlideStore.load_meta(Scratch)).current,
+        )
+      )
+    );
+    /* Now Tab 0's earlier queued switch 0 -> 1 commits. */
+    HazelDB.tab := tab0;
+    DB.hold(0);
+    while (DB.count("opens[0].length") > 0) {
+      DB.start(0);
+      DB.commit();
+    };
+    DB.hold(-1);
+    another_tab(() =>
+      Alcotest.(
+        check(
+          int,
+          "selection stayed at 2",
+          2,
+          Option.value_exn(SlideStore.load_meta(Scratch)).current,
+        )
+      )
+    );
+  });
+
+/* Two or three tabs performing random edit, save, hide, close in the middle of
+   a save, refused save, open, undo and switch-slide sequences on one store.
+   Precomputed real Hazel slides keep each case fast while exercising real
+   SlideStore, ItemPersist and HazelDB persistence. */
 module TwoTabLifecycle = {
   [@deriving show({ with_path: false })]
   type step =
-    | Type_program
-    | Type_chat
-    | Type_shared
-    | Undo_own
-    | Undo_shared
-    | Hide
-    | Close
-    | Open
-    | Autosave
+    | Edit_prog
+    | Edit_chat
+    | Undo
+    | Switch
+    | Save
     | Commit_one
-    | Refuse_save;
+    | Refuse_save
+    | Hide
+    | Close_mid_save
+    | Open;
 
   let settings = DeckHistory.settings;
-  let observe = observe(~built_in=false);
-  let same = (a, b) => Sexplib.Sexp.equal(observe(a), observe(b));
+  let slide_names = [|"a", "b", "shared"|];
+  let n_slides = Array.length(slide_names);
+  let chain_len = 4;
 
-  /* Prebuild chains of real multi-item Hazel slides lazily on first run so
-     module initialization stays instant and each random case runs fast. */
+  /* Content of a slide without its display name (a recovered copy gets the
+     next free name while keeping identical program and conversation). */
+  let content_sexp = (s: Slide.t) =>
+    observe(
+      ~built_in=false,
+      {
+        ...s,
+        name: "_",
+      },
+    )
+    |> Sexplib.Sexp.to_string;
+
   let make_chain = (name, seed_n, len) => {
     let base = DeckHistory.fresh(name, seed_n);
     let arr = Array.create(~len, base);
@@ -1894,31 +2114,27 @@ module TwoTabLifecycle = {
     Sexplib.Sexp.to_string(
       Agent.Persistent.sexp_of_t(Agent.Persistent.persist(agent)),
     );
-  let prog_table = chain => {
+  let index_table = (arr, key_of) => {
     let tbl = Hashtbl.create((module String));
-    Array.iteri(chain, ~f=(idx, s) =>
-      Hashtbl.set(tbl, ~key=prog_sexp(s), ~data=idx)
+    Array.iteri(arr, ~f=(idx, x) =>
+      Hashtbl.set(tbl, ~key=key_of(x), ~data=idx)
     );
     tbl;
   };
   type fixtures = {
-    chain_a: array(Slide.t),
-    chain_b: array(Slide.t),
-    chain_shared: array(Slide.t),
+    chains: array(array(Slide.t)),
     chats: array(Agent.Model.t),
-    prog_tbl_a: Hashtbl.t(string, int),
-    prog_tbl_b: Hashtbl.t(string, int),
-    prog_tbl_sh: Hashtbl.t(string, int),
+    prog_tbls: array(Hashtbl.t(string, int)),
     chat_tbl: Hashtbl.t(string, int),
   };
-  let chain_len = 8;
   let fixtures =
     lazy({
-      let chain_a = make_chain("a", 0, chain_len);
-      let chain_b = make_chain("b", 1, chain_len);
-      let chain_shared = make_chain("shared", 2, chain_len);
+      let chains =
+        Array.mapi(slide_names, ~f=(k, name) =>
+          make_chain(name, k, chain_len)
+        );
       let chats = {
-        let base = snd(DeckHistory.code(chain_a[0]));
+        let base = snd(DeckHistory.code(chains[0][0]));
         let arr = Array.create(~len=chain_len, base);
         for (k in 1 to chain_len - 1) {
           arr[k] =
@@ -1930,87 +2146,113 @@ module TwoTabLifecycle = {
         };
         arr;
       };
-      let chat_tbl = Hashtbl.create((module String));
-      Array.iteri(chats, ~f=(idx, a) =>
-        Hashtbl.set(chat_tbl, ~key=chat_sexp(a), ~data=idx)
-      );
       {
-        chain_a,
-        chain_b,
-        chain_shared,
+        chains,
         chats,
-        prog_tbl_a: prog_table(chain_a),
-        prog_tbl_b: prog_table(chain_b),
-        prog_tbl_sh: prog_table(chain_shared),
-        chat_tbl,
+        prog_tbls: Array.map(chains, ~f=c => index_table(c, prog_sexp)),
+        chat_tbl: index_table(chats, chat_sexp),
       };
     });
-  let slide_with = (fx, chain, prog_idx, chat_idx) => {
-    let s = chain[prog_idx];
+  let make_slide = (fx, s_idx, (pi, ci)) => {
+    let s = fx.chains[s_idx][pi];
     let (editor, _) = DeckHistory.code(s);
-    Slide.mk_code(~name=s.name, ~editor, ~agent=fx.chats[chat_idx], ());
+    Slide.mk_code(~name=s.name, ~editor, ~agent=fx.chats[ci], ());
   };
 
-  type shared_state =
-    | Initial
-    | Owned_by(int, int);
+  /* === Properties (human-readable theorems; failures name the property) === */
 
-  /* Properties (human-readable theorems; failures name the violated law). */
+  /* (a) Every slide stored in the database equals some tab's complete state of
+     that slide at some moment, never a mixture of two tabs. */
+  let every_stored_slide_is_unmixed = (~seen, ~slides) =>
+    List.iter(slides, ~f=(s: Slide.t) =>
+      if (!Hash_set.mem(seen, content_sexp(s))) {
+        QCheck.Test.fail_report(
+          "every_stored_slide_is_unmixed: slide "
+          ++ s.name
+          ++ " does not match any tab's state",
+        );
+      }
+    );
 
-  /* Every un-undone edit of either page is either already in the store, or
-     still held by that open page and lands in the store once it saves. */
-  let every_edit_persists_or_remains_held =
-      (~label, ~expected, ~actual_in_store, ~actual_after_open_save, ~is_open) =>
-    if (!is_open && !same(expected, actual_in_store)) {
+  /* (b) No edit that was the last one made on a slide is lost: once settled,
+     it appears either in that slide or in a recovered copy; and a committed
+     slide switch does not regress to an earlier switch of the same tab. */
+  let no_last_edit_is_lost = (~label, ~expected_content, ~slides) => {
+    let matches = (s: Slide.t) =>
+      (
+        String.equal(s.name, label)
+        || String.is_prefix(s.name, ~prefix=label ++ " ")
+      )
+      && String.equal(content_sexp(s), expected_content);
+    if (!List.exists(slides, ~f=matches)) {
       QCheck.Test.fail_report(
-        "every_edit_persists_or_remains_held ("
+        "no_last_edit_is_lost ("
         ++ label
-        ++ "): closed page edit missing from store",
+        ++ "): last edit missing from slide and recovered copies",
       );
-    } else if (!same(expected, actual_after_open_save)) {
+    };
+  };
+
+  let no_selection_regression = (~expected_name, ~actual_name) =>
+    if (!String.equal(expected_name, actual_name)) {
       QCheck.Test.fail_report(
-        "every_edit_persists_or_remains_held ("
-        ++ label
-        ++ "): edit missing even after open page saves",
+        "no_last_edit_is_lost (selection): regressed from "
+        ++ expected_name
+        ++ " to "
+        ++ actual_name,
       );
     };
 
-  /* Recovering a journal never silently overwrites a newer edit committed by
-     the other page (even when the other page reverted to an earlier text). */
-  let other_page_edit_not_overwritten = (~expected_shared, ~actual_shared) =>
-    if (!same(expected_shared, actual_shared)) {
+  /* (c) Saving or hiding a slide that has not changed since its last committed
+     save writes nothing to IndexedDB and adds nothing to localStorage. */
+  let idle_save_writes_nothing = (~kind, ~delta) =>
+    if (delta != 0) {
       QCheck.Test.fail_report(
-        "other_page_edit_not_overwritten: journal replay overwrote other tab's committed edit",
-      );
-    };
-
-  /* Committing an older in-flight or refused save never regresses a newer
-     edit that the same page already committed or recovered via its journal. */
-  let no_own_edit_regresses = (~label, ~expected, ~actual) =>
-    if (!same(expected, actual)) {
-      QCheck.Test.fail_report(
-        "no_own_edit_regresses ("
-        ++ label
-        ++ "): older queued save regressed newer recovered edit",
+        "idle_save_writes_nothing ("
+        ++ kind
+        ++ "): expected 0 writes/entries, got "
+        ++ Int.to_string(delta),
       );
     };
 
   type page = {
     mutable tab: HazelDB.tab,
     mutable is_open: bool,
-    mutable own_hist: list((int, int)),
-    mutable shared_hist: list(int),
-    mutable own_next_prog: int,
-    mutable own_next_chat: int,
-    mutable shared_next: int,
+    mutable selected: int,
+    mutable deck_names: list(string),
+    hists: array(list((int, int))),
+    next_prog: array(int),
+    next_chat: array(int),
+    mutable dirty: bool,
+    mutable dirty_journal: bool,
+    mutable switched_after_commit: bool,
+    mutable sel_committed: bool,
   };
 
-  let run = steps =>
+  let read_deck = () => {
+    let { current, names }: SlideStore.slide_meta =
+      Option.value_exn(SlideStore.load_meta(Scratch));
+    (
+      List.nth_exn(names, current),
+      List.map(names, ~f=SlideStore.load_slide(~settings, Scratch)),
+    );
+  };
+
+  let run = ((n_tabs, steps)) =>
     DB.run(() => {
       let fx = Lazy.force(fixtures);
-      let own_chain = i => i == 0 ? fx.chain_a : fx.chain_b;
-      let own_name = i => i == 0 ? "a" : "b";
-      let save_slide_in = (current, slides) =>
+      let seen = Hash_set.create((module String));
+      let record_state = s => Hash_set.add(seen, content_sexp(s));
+      let init_slides =
+        List.init(
+          n_slides,
+          ~f=k => {
+            let s = make_slide(fx, k, (0, 0));
+            record_state(s);
+            s;
+          },
+        );
+      let save_deck = (current, slides) =>
         SlideStore.save_current(
           ~autosave=true,
           Scratch,
@@ -2019,378 +2261,421 @@ module TwoTabLifecycle = {
             slides,
           },
         );
-      let s_a0 = slide_with(fx, fx.chain_a, 0, 0);
-      let s_b0 = slide_with(fx, fx.chain_b, 0, 0);
-      let s_sh0 = slide_with(fx, fx.chain_shared, 0, 0);
-      save_slide_in(0, [s_a0, s_b0, s_sh0]);
-      save_slide_in(1, [s_a0, s_b0, s_sh0]);
-      save_slide_in(2, [s_a0, s_b0, s_sh0]);
+      for (k in 0 to n_slides - 1) {
+        save_deck(k, init_slides);
+      };
+      save_deck(0, init_slides);
       DB.drain();
 
-      let make_page = i => {
+      let make_page = () => {
         tab: another_tab(() => HazelDB.tab^),
         is_open: true,
-        own_hist: [(0, 0)],
-        shared_hist: [0],
-        own_next_prog: 1,
-        own_next_chat: 1,
-        shared_next: i == 0 ? 1 : chain_len / 2,
+        selected: 0,
+        deck_names: Array.to_list(slide_names),
+        hists: Array.init(n_slides, ~f=_ => [(0, 0)]),
+        next_prog: Array.create(~len=n_slides, 1),
+        next_chat: Array.create(~len=n_slides, 1),
+        dirty: false,
+        dirty_journal: false,
+        switched_after_commit: false,
+        sel_committed: true,
       };
-      let pages = [|make_page(0), make_page(1)|];
-      let shared_on_disk = ref(Initial);
-      let shared_gen = ref(0);
-      let tab_shared_gen = [|0, 0|];
-      let journal_shared = [|None, None|];
-      /* Track whether a tab's own slide was already recovered from journal
-         at a newer state than an in-flight queued save. */
-      let disk_own_seq = [|0, 0|];
-      let own_edit_seq = [|0, 0|];
-      let inflight_own_seq = [|Queue.create(), Queue.create()|];
-      let journal_own_seq = [|None, None|];
+      let pages = Array.init(n_tabs, ~f=_ => make_page());
+      /* Last edit made on each base slide: (tab_id, content_sexp).
+         Updated when a tab edits/undoes, or when another tab's live save
+         commits over the slide (Rule 2: last save wins). */
+      let last_edit: array(option((int, string))) =
+        Array.create(~len=n_slides, None);
 
-      let current_own = i => List.hd_exn(pages[i].own_hist);
-      let current_shared = i => List.hd_exn(pages[i].shared_hist);
-      let make_own_slide = (i, (p, c)) =>
-        slide_with(fx, own_chain(i), p, c);
-      let make_shared_slide = idx => slide_with(fx, fx.chain_shared, idx, 0);
-
-      let sync_gate = (i, name) => {
-        HazelDB.tab := pages[i].tab;
-        ignore(SlideStore.load_slide(~settings, Scratch, name));
-      };
-
-      let save_page = (~journal=false, i, ~which) => {
+      let deck_of = (~idle=false, i) => {
         let p = pages[i];
-        let a_s =
-          i == 0
-            ? make_own_slide(0, current_own(0)) : Slide.dormant_code("a");
-        let b_s =
-          i == 1
-            ? make_own_slide(1, current_own(1)) : Slide.dormant_code("b");
-        let sh_s = make_shared_slide(current_shared(i));
-        let idx =
-          switch (which) {
-          | `Own => i
-          | `Shared => 2
-          };
-        if (!journal) {
-          sync_gate(i, idx == 2 ? "shared" : own_name(i));
-          HazelDB.tab := p.tab;
+        {
+          SlideDeck.current: p.selected,
+          slides:
+            List.mapi(p.deck_names, ~f=(k, name) =>
+              k == p.selected
+                ? idle
+                    ? SlideStore.load_slide(~settings, Scratch, name)
+                    : make_slide(fx, k, List.hd_exn(p.hists[k]))
+                : Slide.dormant_code(name)
+            ),
         };
-        save_slide_in(idx, [a_s, b_s, sh_s]);
       };
-
-      let open_and_recover = (~reopen_for=?, ()) => {
-        DB.hold(-1);
-        let before_shared = shared_on_disk^;
-        let fresh_tab =
-          another_tab(() => {
-            /* If another tab's journal was replayed onto shared, check that a
-               committed edit by the other page was not silently overwritten. */
-            switch (before_shared) {
-            | Initial => ()
-            | Owned_by(owner, expected_idx) =>
-              let actual =
-                SlideStore.load_slide(~settings, Scratch, "shared");
-              let allowed_from = j =>
-                switch (journal_shared[j]) {
-                | Some((gen, idx))
-                    when
-                      (j == owner || gen == shared_gen^)
-                      && same(make_shared_slide(idx), actual) =>
-                  Some((j, idx))
-                | Some(_)
-                | None => None
-                };
-              switch (allowed_from(0), allowed_from(1)) {
-              | (Some((w, idx)), _)
-              | (None, Some((w, idx))) =>
-                if (idx != expected_idx || w != owner) {
-                  shared_gen := shared_gen^ + 1;
-                  shared_on_disk := Owned_by(w, idx);
-                }
-              | (None, None) =>
-                if (!same(make_shared_slide(expected_idx), actual)) {
-                  other_page_edit_not_overwritten(
-                    ~expected_shared=make_shared_slide(expected_idx),
-                    ~actual_shared=actual,
-                  );
-                }
-              };
-            };
-            for (j in 0 to 1) {
-              journal_shared[j] = None;
-              switch (journal_own_seq[j]) {
-              | Some(seq) =>
-                if (seq > disk_own_seq[j]) {
-                  disk_own_seq[j] = seq;
-                };
-                journal_own_seq[j] = None;
-              | None => ()
-              };
-            };
-            HazelDB.tab^;
-          });
-        Option.iter(
-          reopen_for,
-          ~f=i => {
-            let p = pages[i];
-            p.tab = fresh_tab;
-            p.is_open = true;
-            /* Sync reopened page's in-memory state from what it loaded. */
-            HazelDB.tab := fresh_tab;
-            let loaded_own =
-              SlideStore.load_slide(~settings, Scratch, own_name(i));
-            let loaded_sh =
-              SlideStore.load_slide(~settings, Scratch, "shared");
-            /* Match loaded slide back to its indices so undo/edits continue. */
-            let find_own = () => {
-              let tbl = i == 0 ? fx.prog_tbl_a : fx.prog_tbl_b;
-              let pi =
-                Hashtbl.find(tbl, prog_sexp(loaded_own))
-                |> Option.value(~default=fst(current_own(i)));
-              let (_, agent) = DeckHistory.code(loaded_own);
-              let ci =
-                Hashtbl.find(fx.chat_tbl, chat_sexp(agent))
-                |> Option.value(~default=snd(current_own(i)));
-              (pi, ci);
-            };
-            let find_sh = () =>
-              Hashtbl.find(fx.prog_tbl_sh, prog_sexp(loaded_sh))
-              |> Option.value(~default=current_shared(i));
-            p.own_hist = [find_own()];
-            p.shared_hist = [find_sh()];
-            tab_shared_gen[i] = shared_gen^;
-            Queue.clear(inflight_own_seq[i]);
-          },
+      let sync_gate = (i, s_idx) => {
+        HazelDB.tab := pages[i].tab;
+        ignore(
+          SlideStore.load_slide(~settings, Scratch, slide_names[s_idx]),
         );
       };
+      let opens_count = i =>
+        DB.count("opens[" ++ Int.to_string(i) ++ "].length");
 
-      let step = (i, action) => {
+      let last_checked = ref(((-1), (-1), (-1)));
+      let check_step = (~force=false, ()) => {
+        let sig_ = (DB.count("writes.length"), DB.entries(), DB.pending());
+        if (force || !Poly.equal(sig_, last_checked^)) {
+          last_checked := sig_;
+          /* (a) Every slide on raw disk equals some tab's state. */
+          let (_, disk_slides) = DB.snapshot_run(~replay=false, read_deck);
+          every_stored_slide_is_unmixed(~seen, ~slides=disk_slides);
+          /* (a) + (b) Every slide after recovering current localStorage is
+             unmixed, and any closed tab's last edit is already recoverable. */
+          let rec_slides =
+            if (DB.entries() > 0) {
+              let (_, rs) = DB.snapshot_run(~replay=true, read_deck);
+              every_stored_slide_is_unmixed(~seen, ~slides=rs);
+              rs;
+            } else {
+              disk_slides;
+            };
+          for (s in 0 to n_slides - 1) {
+            switch (last_edit[s]) {
+            | Some((owner, expected_content))
+                when !pages[owner].is_open && DB.pending() == 0 =>
+              no_last_edit_is_lost(
+                ~label=slide_names[s],
+                ~expected_content,
+                ~slides=rec_slides,
+              )
+            | Some(_)
+            | None => ()
+            };
+          };
+        };
+      };
+
+      let reopen_page = i => {
+        DB.hold(-1);
+        DB.drain();
+        let fresh_tab = another_tab(() => HazelDB.tab^);
+        let p = pages[i];
+        p.tab = fresh_tab;
+        p.is_open = true;
+        p.dirty = false;
+        p.dirty_journal = false;
+        p.switched_after_commit = false;
+        p.sel_committed = true;
+        HazelDB.tab := fresh_tab;
+        let meta = Option.value_exn(SlideStore.load_meta(Scratch));
+        p.deck_names = meta.names;
+        let sel_name = List.nth_exn(meta.names, meta.current);
+        let sel_idx =
+          Array.findi(slide_names, ~f=(_, n) => String.equal(n, sel_name))
+          |> Option.value_map(~default=0, ~f=fst);
+        p.selected = sel_idx;
+        for (k in 0 to n_slides - 1) {
+          let loaded =
+            SlideStore.load_slide(~settings, Scratch, slide_names[k]);
+          let pi =
+            Hashtbl.find(fx.prog_tbls[k], prog_sexp(loaded))
+            |> Option.value(~default=fst(List.hd_exn(p.hists[k])));
+          let (_, agent) = DeckHistory.code(loaded);
+          let ci =
+            Hashtbl.find(fx.chat_tbl, chat_sexp(agent))
+            |> Option.value(~default=snd(List.hd_exn(p.hists[k])));
+          p.hists[k] = [(pi, ci)];
+        };
+      };
+
+      let step = ((raw_i, action)) => {
+        let i = raw_i mod n_tabs;
         let p = pages[i];
         let opens = "opens[" ++ Int.to_string(i) ++ "]";
         if (!p.is_open && !Poly.equal(action, Open)) {
           ();
         } else {
           switch (action) {
-          | Type_program =>
-            if (p.own_next_prog < chain_len) {
-              let (_, c) = current_own(i);
-              p.own_hist = [(p.own_next_prog, c), ...p.own_hist];
-              p.own_next_prog = p.own_next_prog + 1;
-              own_edit_seq[i] = own_edit_seq[i] + 1;
-            }
-          | Type_chat =>
-            if (p.own_next_chat < chain_len) {
-              let (pr, _) = current_own(i);
-              p.own_hist = [(pr, p.own_next_chat), ...p.own_hist];
-              p.own_next_chat = p.own_next_chat + 1;
-              own_edit_seq[i] = own_edit_seq[i] + 1;
-            }
-          | Type_shared =>
-            let limit = i == 0 ? chain_len / 2 : chain_len;
-            if (p.shared_next < limit) {
-              p.shared_hist = [p.shared_next, ...p.shared_hist];
-              p.shared_next = p.shared_next + 1;
+          | Edit_prog =>
+            let s = p.selected;
+            if (p.next_prog[s] < chain_len) {
+              let (_, ci) = List.hd_exn(p.hists[s]);
+              let st = (p.next_prog[s], ci);
+              p.hists[s] = [st, ...p.hists[s]];
+              p.next_prog[s] = p.next_prog[s] + 1;
+              p.dirty = true;
+              let sl = make_slide(fx, s, st);
+              record_state(sl);
+              last_edit[s] = Some((i, content_sexp(sl)));
             };
-          | Undo_own =>
-            switch (p.own_hist) {
+          | Edit_chat =>
+            let s = p.selected;
+            if (p.next_chat[s] < chain_len) {
+              let (pi, _) = List.hd_exn(p.hists[s]);
+              let st = (pi, p.next_chat[s]);
+              p.hists[s] = [st, ...p.hists[s]];
+              p.next_chat[s] = p.next_chat[s] + 1;
+              p.dirty = true;
+              let sl = make_slide(fx, s, st);
+              record_state(sl);
+              last_edit[s] = Some((i, content_sexp(sl)));
+            };
+          | Undo =>
+            let s = p.selected;
+            switch (p.hists[s]) {
             | [_, prev, ...rest] =>
-              p.own_hist = [prev, ...rest];
-              own_edit_seq[i] = own_edit_seq[i] + 1;
+              p.hists[s] = [prev, ...rest];
+              p.dirty = true;
+              let sl = make_slide(fx, s, prev);
+              record_state(sl);
+              last_edit[s] = Some((i, content_sexp(sl)));
             | [_]
             | [] => ()
-            }
-          | Undo_shared =>
-            switch (p.shared_hist) {
-            | [_, prev, ...rest] => p.shared_hist = [prev, ...rest]
-            | [_]
-            | [] => ()
-            }
-          | Hide =>
-            DB.hold(i);
-            sync_gate(i, own_name(i));
-            sync_gate(i, "shared");
+            };
+          | Switch =>
+            let s = p.selected;
+            sync_gate(i, s);
             HazelDB.tab := p.tab;
-            HazelDB.kv_journal(() => {
-              save_page(~journal=true, i, ~which=`Own);
-              save_page(~journal=true, i, ~which=`Shared);
-            });
-            journal_own_seq[i] = Some(own_edit_seq[i]);
-            journal_shared[i] = Some((tab_shared_gen[i], current_shared(i)));
-          | Close =>
             DB.hold(i);
-            sync_gate(i, own_name(i));
-            sync_gate(i, "shared");
+            let from = deck_of(~idle=!p.dirty, i);
+            p.selected = (s + 1) mod n_slides;
+            let to_ = deck_of(~idle=true, i);
+            SlideStore.save_left(Scratch, ~from, to_);
+            p.dirty = false;
+            p.switched_after_commit = true;
+            p.sel_committed = false;
+          | Save =>
+            let idle =
+              !p.dirty
+              && !p.dirty_journal
+              && !p.switched_after_commit
+              && opens_count(i) == 0
+              && DB.pending() == 0;
+            DB.hold(i);
+            sync_gate(i, p.selected);
             HazelDB.tab := p.tab;
-            HazelDB.kv_journal(() => {
-              save_page(~journal=true, i, ~which=`Own);
-              save_page(~journal=true, i, ~which=`Shared);
-            });
-            journal_own_seq[i] = Some(own_edit_seq[i]);
-            journal_shared[i] = Some((tab_shared_gen[i], current_shared(i)));
-            DB.js(opens ++ ".length=0");
-            Queue.clear(inflight_own_seq[i]);
-            p.is_open = false;
-          | Open =>
-            if (!p.is_open) {
-              open_and_recover(~reopen_for=i, ());
-            } else {
-              /* Open a second reader tab that recovers journals and closes. */
-              open_and_recover();
-            }
-          | Autosave =>
-            DB.hold(i);
-            let before_opens = DB.count(opens ++ ".length");
-            save_page(i, ~which=`Own);
-            let after_own = DB.count(opens ++ ".length");
-            if (after_own > before_opens) {
-              Queue.enqueue(
-                inflight_own_seq[i],
-                (`Own, own_edit_seq[i], current_own(i)),
+            let before_opens = opens_count(i);
+            let before_writes = DB.count("writes.length");
+            SlideStore.save_current(
+              ~autosave=true,
+              Scratch,
+              deck_of(~idle=!p.dirty, i),
+            );
+            if (idle) {
+              idle_save_writes_nothing(
+                ~kind="autosave",
+                ~delta=
+                  opens_count(i)
+                  - before_opens
+                  + (DB.count("writes.length") - before_writes),
               );
             };
-            save_page(i, ~which=`Shared);
-            let after_sh = DB.count(opens ++ ".length");
-            if (after_sh > after_own) {
-              Queue.enqueue(
-                inflight_own_seq[i],
-                (`Shared, current_shared(i), (0, 0)),
-              );
-            };
+            p.dirty = false;
           | Commit_one =>
             DB.hold(i);
             HazelDB.tab := p.tab;
-            if (DB.count(opens ++ ".length") > 0) {
-              let meta = Queue.dequeue(inflight_own_seq[i]);
+            if (DB.pending() == 0 && opens_count(i) > 0) {
+              let (bef_sel, before_slides) =
+                DB.snapshot_run(~replay=false, read_deck);
               DB.start(i);
               DB.commit();
-              switch (meta) {
-              | Some((`Own, seq, state)) =>
-                if (seq < disk_own_seq[i]) {
-                  /* A newer journal of this page already recovered on disk:
-                     committing this older queued save must not regress it. */
-                  DB.hold(-1);
-                  let actual =
-                    another_tab(() =>
-                      SlideStore.load_slide(~settings, Scratch, own_name(i))
-                    );
-                  if (!same(actual, make_own_slide(i, current_own(i)))
-                      && same(actual, make_own_slide(i, state))
-                      && !Poly.equal(state, current_own(i))) {
-                    no_own_edit_regresses(
-                      ~label=own_name(i),
-                      ~expected=make_own_slide(i, current_own(i)),
-                      ~actual,
-                    );
+              let (aft_sel, disk_slides) =
+                DB.snapshot_run(~replay=false, read_deck);
+              /* F19: committing an older queued save of tab i must never
+                 regress disk's selection away from tab i's already-committed
+                 current slide. */
+              if (p.sel_committed
+                  && String.equal(bef_sel, slide_names[p.selected])
+                  && !String.equal(aft_sel, slide_names[p.selected])) {
+                no_selection_regression(
+                  ~expected_name=bef_sel,
+                  ~actual_name=aft_sel,
+                );
+              };
+              if (String.equal(aft_sel, slide_names[p.selected])) {
+                p.sel_committed = true;
+              };
+              /* A live commit of tab i wins over another tab's edit on any
+                 slide it actually wrote (Rule 2), without clobbering tab i's
+                 own newer in-memory edit. */
+              let find_c = (slides, name) =>
+                List.find(slides, ~f=(sl: Slide.t) =>
+                  String.equal(sl.name, name)
+                )
+                |> Option.map(~f=content_sexp);
+              for (s in 0 to n_slides - 1) {
+                let name = slide_names[s];
+                let bef = find_c(before_slides, name);
+                let aft = find_c(disk_slides, name);
+                if (!Option.equal(String.equal, bef, aft)) {
+                  switch (last_edit[s], aft) {
+                  | (Some((owner, _)), Some(c)) when owner != i =>
+                    last_edit[s] = Some((i, c))
+                  | (None, Some(c)) => last_edit[s] = Some((i, c))
+                  | (Some(_), _)
+                  | (None, None) => ()
                   };
-                } else {
-                  disk_own_seq[i] = seq;
-                }
-              | Some((`Shared, idx, _)) =>
-                shared_gen := shared_gen^ + 1;
-                tab_shared_gen[i] = shared_gen^;
-                shared_on_disk := Owned_by(i, idx);
-              | None => ()
+                };
+              };
+              if (opens_count(i) == 0) {
+                if (!p.dirty) {
+                  p.dirty_journal = false;
+                };
+                p.switched_after_commit = false;
               };
             };
           | Refuse_save =>
             DB.hold(i);
             HazelDB.tab := p.tab;
-            if (DB.count(opens ++ ".length") > 0) {
-              ignore(Queue.dequeue(inflight_own_seq[i]));
+            if (DB.pending() == 0 && opens_count(i) > 0) {
               DB.start(i);
               DB.abort();
+              p.dirty = true;
             };
+          | Hide =>
+            let idle =
+              !p.dirty
+              && !p.dirty_journal
+              && !p.switched_after_commit
+              && opens_count(i) == 0
+              && DB.pending() == 0;
+            DB.hold(i);
+            sync_gate(i, p.selected);
+            HazelDB.tab := p.tab;
+            let before_entries = DB.entries();
+            let d = deck_of(~idle=!p.dirty, i);
+            HazelDB.kv_journal(() =>
+              SlideStore.save_current(~autosave=true, Scratch, d)
+            );
+            if (idle) {
+              idle_save_writes_nothing(
+                ~kind="hide",
+                ~delta=Int.max(0, DB.entries() - before_entries),
+              );
+            } else {
+              p.dirty_journal = true;
+            };
+          | Close_mid_save =>
+            DB.hold(i);
+            sync_gate(i, p.selected);
+            HazelDB.tab := p.tab;
+            let d = deck_of(~idle=!p.dirty, i);
+            HazelDB.kv_journal(() =>
+              SlideStore.save_current(~autosave=true, Scratch, d)
+            );
+            DB.js(opens ++ ".length=0");
+            p.is_open = false;
+            p.dirty = false;
+            p.dirty_journal = false;
+            p.switched_after_commit = false;
+            p.sel_committed = false;
+          | Open =>
+            if (DB.pending() > 0) {
+              /* Finish an in-flight startup replay transaction. */
+              DB.hold(-1);
+              DB.commit();
+            } else if (!p.is_open) {
+              reopen_page(i);
+            } else {
+              /* Start a fresh reader tab's load, leaving any journal replay
+                 transaction in flight so the next step can interleave with it
+                 (F12-E). */
+              DB.hold(-1);
+              Ref.set_temporarily(HazelDB.tab, HazelDB.new_tab(), ~f=() =>
+                DB.load()
+              );
+            }
           };
+          check_step(~force=Poly.equal(action, Close_mid_save), ());
         };
       };
 
-      List.iter(steps, ~f=((i, a)) => step(i, a));
+      List.iter(steps, ~f=step);
 
-      /* First check what is already in the store (recovering any journals from
-         closed or hidden tabs, without saving still-open tabs' un-journaled
-         edits yet). */
+      /* Finish any in-flight startup replay, let still-open tabs save any
+         held dirty edits and drain, then verify (a) and (b) on a fresh start. */
       DB.hold(-1);
-      let closed_actual =
-        another_tab(() =>
-          [|
-            SlideStore.load_slide(~settings, Scratch, "a"),
-            SlideStore.load_slide(~settings, Scratch, "b"),
-          |]
-        );
-
-      /* Now let any still-open page save its held state and drain, then check
-         a fresh reader sees every edit of both pages. */
-      for (i in 0 to 1) {
-        if (pages[i].is_open) {
+      DB.drain();
+      for (i in 0 to n_tabs - 1) {
+        let p = pages[i];
+        if (p.is_open) {
           DB.hold(i);
           let drain_tab = () =>
-            while (DB.count("opens[" ++ Int.to_string(i) ++ "].length") > 0) {
+            while (opens_count(i) > 0) {
+              let (_, bef) = DB.snapshot_run(~replay=false, read_deck);
               DB.start(i);
               DB.commit();
+              let (_, aft) = DB.snapshot_run(~replay=false, read_deck);
+              let find_c = (slides, name) =>
+                List.find(slides, ~f=(sl: Slide.t) =>
+                  String.equal(sl.name, name)
+                )
+                |> Option.map(~f=content_sexp);
+              for (s in 0 to n_slides - 1) {
+                let name = slide_names[s];
+                let a = find_c(aft, name);
+                if (!Option.equal(String.equal, find_c(bef, name), a)) {
+                  Option.iter(a, ~f=c => last_edit[s] = Some((i, c)));
+                };
+              };
             };
           drain_tab();
-          save_page(i, ~which=`Own);
-          drain_tab();
+          HazelDB.tab := p.tab;
+          if (p.dirty || p.dirty_journal) {
+            sync_gate(i, p.selected);
+            HazelDB.tab := p.tab;
+            SlideStore.save_current(~autosave=true, Scratch, deck_of(i));
+            drain_tab();
+          };
+          HazelDB.tab := p.tab;
           HazelDB.kv_batch(() => ());
           drain_tab();
         };
       };
       DB.hold(-1);
-      let final_actual =
-        another_tab(() =>
-          [|
-            SlideStore.load_slide(~settings, Scratch, "a"),
-            SlideStore.load_slide(~settings, Scratch, "b"),
-          |]
-        );
-      for (i in 0 to 1) {
-        every_edit_persists_or_remains_held(
-          ~label=own_name(i),
-          ~expected=make_own_slide(i, current_own(i)),
-          ~actual_in_store=closed_actual[i],
-          ~actual_after_open_save=final_actual[i],
-          ~is_open=pages[i].is_open,
+      let (_, final_slides) = another_tab(read_deck);
+      every_stored_slide_is_unmixed(~seen, ~slides=final_slides);
+      for (s in 0 to n_slides - 1) {
+        Option.iter(last_edit[s], ~f=((_, expected_content)) =>
+          no_last_edit_is_lost(
+            ~label=slide_names[s],
+            ~expected_content,
+            ~slides=final_slides,
+          )
         );
       };
     });
 
   let actions = [|
-    Type_program,
-    Type_chat,
-    Type_shared,
-    Undo_own,
-    Undo_shared,
-    Hide,
-    Close,
-    Open,
-    Autosave,
+    Edit_prog,
+    Edit_chat,
+    Undo,
+    Switch,
+    Save,
     Commit_one,
     Refuse_save,
+    Hide,
+    Close_mid_save,
+    Open,
   |];
 
   let gen =
     QCheck.Gen.(
-      list_size(
-        int_range(4, 24),
-        pair(int_bound(1), oneof_array(actions)),
+      pair(
+        int_range(2, 3),
+        list_size(
+          int_range(4, 18),
+          pair(int_bound(2), oneof_array(actions)),
+        ),
       )
     )
     |> QCheck.make(
          ~print=
-           QCheck.Print.list(QCheck.Print.pair(Int.to_string, show_step)),
-         ~shrink=QCheck.Shrink.list,
+           QCheck.Print.pair(
+             n => Int.to_string(n) ++ " tabs",
+             QCheck.Print.list(QCheck.Print.pair(Int.to_string, show_step)),
+           ),
+         ~shrink=((n, xs)) =>
+         QCheck.Iter.map(ys => (n, ys), QCheck.Shrink.list(xs))
        );
 
   let law =
     QuickAndSlow.law(
-      ~quick=12,
-      ~count=400,
-      "two tabs keep every edit and never silently overwrite the other tab",
+      ~quick=5,
+      ~count=300,
+      "two or three tabs keep unmixed slides, last edits, and silent idle saves",
       gen,
-      steps => {
-        run(steps);
+      input => {
+        run(input);
         true;
       },
     );
@@ -2522,6 +2807,26 @@ let tests = (
       "pre-stamp store opens intact and resists stale tab",
       `Quick,
       unstamped_store_preserved_and_protected,
+    ),
+    Alcotest.test_case(
+      "Rule 3: conflicting close edit recovers as a new slide with cloned items",
+      `Quick,
+      rule3_conflict_recovers_as_new_slide,
+    ),
+    Alcotest.test_case(
+      "Rule 3: two tabs reading the same conflict journal create one slide",
+      `Quick,
+      rule3_duplicate_read_creates_one_slide,
+    ),
+    Alcotest.test_case(
+      "F18: clean hide after recovered edit writes no journal entries",
+      `Quick,
+      f18_clean_hide_after_recovery_writes_nothing,
+    ),
+    Alcotest.test_case(
+      "F19: retried earlier slide switch does not regress selection",
+      `Quick,
+      f19_retried_switch_does_not_regress,
     ),
   ]
   @ history

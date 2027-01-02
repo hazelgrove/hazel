@@ -147,6 +147,54 @@ module DB = {
     HazelDB.tab := HazelDB.new_tab();
     load();
   };
+  /* Observe a snapshot of disk (and optionally replayed localStorage)
+     without disturbing pending opens, transactions, writes or alerts. */
+  let snapshot_run = (~replay=true, f) => {
+    let saved_tab = HazelDB.tab^;
+    js(
+      {|
+      globalThis.__snap = {
+        disk: new Map(disk),
+        ls: Object.fromEntries(Array.from({length: localStorage.length}, (_, i) => { const k = localStorage.key(i); return [k, localStorage.getItem(k)]; })),
+        txs: transactions.slice(),
+        opens: opens.map(a => a.slice()),
+        writes: writes.slice(),
+        alerts: alerts.slice(),
+        hold: hold
+      };
+      globalThis.disk = new Map(__snap.disk);
+      globalThis.transactions = [];
+      globalThis.opens = [[], [], []];
+      globalThis.hold = -1;
+      |}
+      ++ (replay ? "" : "localStorage.clear();"),
+    );
+    Fun.protect(
+      ~finally=
+        () => {
+          HazelDB.tab := saved_tab;
+          js(
+            {|
+          globalThis.disk = __snap.disk;
+          localStorage.clear();
+          for (const [k, v] of Object.entries(__snap.ls)) localStorage.setItem(k, v);
+          globalThis.transactions = __snap.txs;
+          globalThis.opens = __snap.opens;
+          globalThis.writes = __snap.writes;
+          globalThis.alerts = __snap.alerts;
+          globalThis.hold = __snap.hold;
+          delete globalThis.__snap;
+          |},
+          );
+        },
+      () => {
+        HazelDB.tab := HazelDB.new_tab();
+        load();
+        drain();
+        f();
+      },
+    );
+  };
   let run = test => {
     let before = HazelDB.tab^;
     HazelDB.tab := HazelDB.new_tab();
