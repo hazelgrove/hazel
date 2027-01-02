@@ -949,25 +949,30 @@ module Scoping = {
       );
     };
 
-  /* The names that each definition among `nodes` also binds in itself when it
-     is read back, with the definition. */
-  let recursive_definitions = nodes => {
-    let of_binding = (p, def) =>
-      reads_as_recursive(p, def) ? [(binders(p), def)] : [];
+  /* Each definition among `nodes` with whether it reads back as recursive,
+     its bound names, and its definition expression. */
+  let definitions = nodes => {
+    let of_binding = (p, def) => (
+      reads_as_recursive(p, def),
+      binders(p),
+      def,
+    );
     List.concat_map(nodes, ~f=((_, e: Language.Exp.t)) =>
       switch (e.term) {
       | Let(p, def, _) =>
         let (p, def) = SugaredLet.desugar(p, def);
-        of_binding(p, def);
+        [of_binding(p, def)];
       | ModuleExp(mp, def, _) =>
         let (mp, def) = SugaredLet.desugar_module(mp, def);
-        of_binding(Language.MPat.to_pat(mp), def);
+        [of_binding(Language.MPat.to_pat(mp), def)];
       | Module(items) =>
         List.concat_map(items, ~f=item =>
           switch (SugaredLet.desugar_item(item).term) {
           | ModLet(p, def)
-          | ModRenamed(_, p, def) => of_binding(p, def)
-          | ModuleMod(mp, def) => of_binding(Language.MPat.to_pat(mp), def)
+          | ModRenamed(_, p, def) => [of_binding(p, def)]
+          | ModuleMod(mp, def) => [
+              of_binding(Language.MPat.to_pat(mp), def),
+            ]
           | ModVal(_)
           | ModExp(_)
           | ModType(_)
@@ -981,6 +986,13 @@ module Scoping = {
       }
     );
   };
+
+  /* The names that each definition among `nodes` also binds in itself when it
+     is read back, with the definition. */
+  let recursive_definitions = nodes =>
+    List.filter_map(definitions(nodes), ~f=((is_rec, names, def)) =>
+      is_rec ? Some((names, def)) : None
+    );
 
   /* In order of occurrence, each variable keeps its binder or its free
      name, with a marker exactly where a free target used to be. */
@@ -1048,6 +1060,42 @@ module Scoping = {
       );
     };
 
+  /* Property: when substituting a closed function makes a previously
+     non-recursive definition read back as recursive, no existing free use
+     in that definition may be captured by its binders. Returns true when
+     the definition had a free use matching one of its original binders. */
+  let newly_recursive_never_captures =
+      (target: string, ~before, e: Language.Exp.t): bool => {
+    let closed_fn = Exp.fn(Pat.wild(), Exp.int(1), None, None);
+    let result =
+      Substitution.in_exp(Environment.of_list([(target, closed_fn)]), e);
+    let risked_capture = ref(false);
+    List.iter2_exn(
+      definitions(before),
+      definitions(scoped([], result)),
+      ~f=((was_rec, was_names, _), (is_rec, names, def')) =>
+      if (!was_rec && is_rec) {
+        let def_nodes = scoped([], def');
+        if (List.exists(was_names, ~f=name =>
+              List.exists(def_nodes, ~f=is_free(name))
+            )) {
+          risked_capture := true;
+        };
+        List.iter(names, ~f=name =>
+          if (List.exists(def_nodes, ~f=is_free(name))) {
+            QCheck.Test.fail_reportf(
+              "[newly_recursive_never_captures] `%s` became recursive and captures `%s` in: %s",
+              name,
+              name,
+              QCheck_Util.show_core_exp(result),
+            );
+          }
+        );
+      }
+    );
+    risked_capture^;
+  };
+
   /* --- Small-alphabet generator (Matt's generator) --- */
 
   let rec gen_term = (depth: int): QCheck.Gen.t(Language.Exp.t) => {
@@ -1076,6 +1124,23 @@ module Scoping = {
           QCheck.Gen.map2((p, body) => Exp.fix_f(p, body, None), pat, sub),
         ),
         (2, QCheck.Gen.map3(Exp.let_, pat, sub, sub)),
+        /* A tuple definition with one function and one variable: replacing
+           the variable with a closed function can make it recursive. */
+        (
+          2,
+          QCheck.Gen.map4(
+            ((x, y), (p, fn_body), other, body) =>
+              Exp.let_(
+                Pat.tuple([Pat.var(x), Pat.var(y)]),
+                Exp.tuple([Exp.fn(p, fn_body, None, None), Exp.var(other)]),
+                body,
+              ),
+            QCheck.Gen.pair(gen_name, gen_name),
+            QCheck.Gen.pair(pat, sub),
+            gen_name,
+            sub,
+          ),
+        ),
         (
           1,
           QCheck.Gen.map3(
@@ -1172,7 +1237,8 @@ module Scoping = {
 
   /* When there is no free occurrence, add one alongside the draw.
      Every case then tests a real substitution, including closed programs. */
-  let check_case = (~recursive=?, needed, target, inserted, e) => {
+  let check_case =
+      (~recursive=?, ~became_recursive=?, needed, target, inserted, e) => {
     let before = scoped([], e);
     let (e, before) =
       if (List.exists(before, ~f=is_free(target))) {
@@ -1203,6 +1269,9 @@ module Scoping = {
     never_captures_inserted_name(inserted, ~after, result);
     keeps_every_binding(target, inserted, ~before, ~after, result);
     never_captures_on_read_back(inserted, ~after, result);
+    if (newly_recursive_never_captures(target, ~before, e)) {
+      Option.iter(became_recursive, ~f=QuickAndSlow.reach);
+    };
     true;
   };
 
@@ -1225,14 +1294,19 @@ module Scoping = {
         ~minimum=10,
         "put a name into the function that it names",
       );
+    let became_recursive =
+      QuickAndSlow.aim(
+        ~minimum=10,
+        "turned a definition recursive with a closed function",
+      );
     QuickAndSlow.law(
       ~quick=90,
       ~parts=2,
       ~count=2000,
-      ~aims=[needed_rename, recursive],
+      ~aims=[needed_rename, recursive, became_recursive],
       "Substitution replaces free uses in order and captures no name",
       QCheck.make(~print=QCheck_Util.show_core_exp, gen_term(4)),
-      check_case(~recursive, needed_rename, "a", "q"),
+      check_case(~recursive, ~became_recursive, needed_rename, "a", "q"),
     );
   };
 
