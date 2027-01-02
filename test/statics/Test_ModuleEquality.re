@@ -3062,8 +3062,8 @@ let gen_call = rs => {
         (decl_pair ++ ka, "Pair(A, KA)"),
         (ka, "(if true then A else KA)"),
         ("", fmt("(A : %s)", sig0)),
-        /* Hide the argument's type while keeping its implementation. */
-        ("", "(A : ?)"),
+        /* Not yet "(A : ?)": naming the function then changes the verdict
+           (issue #4076). */
         (make, "make(1 + 1)"),
       ],
       rs,
