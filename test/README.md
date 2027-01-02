@@ -200,8 +200,9 @@ every Nth test case. Only a summary, the logs of failing shards and the names of
 all failed tests are printed; each run keeps all its logs in a directory under
 `_build/haz3ltest-shards/`.
 Alcotest numbers the cases of each shard separately, so to rerun a failure use
-the `./run_tests` command printed after it, which includes any `QCHECK_SEED`,
-`QCHECK_LONG`, `QCHECK_LONG_FACTOR`, `QCHECK_COUNT` and `HAZEL_FRESH` in effect. With
+the `./run_tests` command printed after it, which includes any `HAZEL_TEST_LAWS`,
+`QCHECK_SEED`, `QCHECK_LONG`, `QCHECK_LONG_FACTOR`, `QCHECK_COUNT` and
+`HAZEL_FRESH` in effect. With
 `--show-skips`, the `[SKIP]` lines of passing shards are printed too, with each
 shard's own numbering.
 
@@ -283,7 +284,26 @@ Other useful QCheck env vars:
 When the suite is split, both are printed to the shards' logs (see above), of
 which only failing ones are shown.
 
-### 5. The Nightly Extended Run
+### 5. The Random Seed on a Pull Request
+
+When the workflow in `bench/pr_laws_workflows.patch` is installed,
+**Random laws, seed N** tries just the QCheck laws at their usual counts.
+It runs each full law once, including all its parts. Laws marked `~fixed`
+keep their own seed. Rerunning the job draws the same cases. The fixed
+run at seed 42 still blocks as before. Copy the command under the shrunk program in the
+job summary to replay a failure, or run
+`QCHECK_SEED=N HAZEL_TEST_LAWS=all ./run_tests` to try the whole seed.
+
+CI replays each failing law by suite and name at the merge base. A new
+or newly failing law fails the check, as does an incomplete comparison.
+A law that already failed there leaves the check green, even when the two
+counterexamples differ. CI reports failures confirmed on `dev` through
+the **Extended Tests** issues. Forks get the
+summary and artifact only, so check for an open issue and file one if
+missing. A failure inherited only from a stacked PR's parent belongs on
+that parent branch.
+
+### 6. The Nightly Extended Run
 
 `make ci-extended` is the whole suite in long mode: it sets `QCHECK_LONG=1` and
 leaves `QCHECK_LONG_FACTOR` to the caller, so
@@ -294,8 +314,8 @@ QCHECK_LONG_FACTOR=100 make ci-extended
 
 runs every property a hundred times over. The `Extended Tests` workflow
 (`.github/workflows/extended-tests.yml`) runs it against `dev` every night with
-four new seeds, at factor 25, and at factor 100 on Sundays. This is where new
-counterexamples are looked for, since Full tests keeps the fixed seed.
+four new seeds, at factor 25, and at factor 100 on Sundays. It tries many more
+cases than the single extra seed on a pull request.
 
 Be aware of what the factor does *not* touch when you size it. Only the QCheck
 properties scale, but for the `~fixed` laws; the other `Slow`-tagged tests and the three "stats only"

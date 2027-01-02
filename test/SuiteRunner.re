@@ -120,7 +120,8 @@ let name = "HazelTests";
 type t = list((string, list(Alcotest.test_case(unit))));
 
 let prepare = suites =>
-  keep_shard(suites)
+  LawCases.select(name, suites)
+  |> keep_shard
   |> List.map(~f=((title, cases)) =>
        (
          title,

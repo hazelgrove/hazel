@@ -366,7 +366,7 @@ test('dune reruns the suite when a setting that changes its result does', () => 
   assert.equal(rules.length, 3);
   for (const rule of rules) {
     const suite = rule.includes('(alias test-perf)')
-      ? [] : ['HAZEL_TEST_SHARD', 'QCHECK_SEED', 'QCHECK_COUNT', 'QCHECK_LONG',
+      ? [] : ['HAZEL_TEST_SHARD', 'HAZEL_TEST_LAWS', 'QCHECK_SEED', 'QCHECK_COUNT', 'QCHECK_LONG',
         'QCHECK_LONG_FACTOR', 'HAZEL_FRESH'];
     const names = [...suite, 'NODE_OPTIONS', 'ALCOTEST_QUICK_TESTS',
       'ALCOTEST_TAGS', 'ALCOTEST_BAIL', 'HAZEL_TEST_RERUN'];
@@ -753,9 +753,13 @@ test('a missed minimum fails the whole law and names its range', runner, () => {
   assert.equal(runLaw(1, '5', ['test', '^Laws$', '3']).status, 0);
 });
 
-test('a maximum that is exceeded fails the whole law', runner, () => {
+test('a split law checks its maximum across all parts, both in the PR run and on replay', runner, () => {
   for (const shards of [1, 2]) {
-    const { status, stdout, stderr } = runLaw(shards, 'at most 4');
+    const which = shards === 1 ? 'HazelTests.Laws :: a law, more' : 'all';
+    const { status, stdout, stderr, xml } =
+      runLaw(shards, 'at most 4', [], { HAZEL_TEST_LAWS: which });
+    // Only the three slow parts. Shards add a separate failure for the missed aim.
+    assert.equal(parse(xml).counts.tests, shards === 1 ? 3 : 4);
     assert.equal(status, 1);
     assert.match(stdout + stderr, /7 of 15 even, expected at most 4 in 10/);
     assert.equal(runLaw(shards, 'at most 5').status, 0);
@@ -803,6 +807,7 @@ function runProgram(js, args, env = {}) {
   const inherited = { ...process.env };
   // These would change which tests run.
   delete inherited.HAZEL_TEST_SHARD;
+  delete inherited.HAZEL_TEST_LAWS;
   delete inherited.ALCOTEST_QUICK_TESTS;
   delete inherited.ALCOTEST_TAGS;
   const report = path.join(cwd, 'junit_tests.xml');
@@ -914,10 +919,13 @@ test('a whole run in which no test ran fails', runner, () => {
   assert.match(stderr, /no tests ran/);
 });
 
-test('an empty HAZEL_JUNIT_PATH means the default', runner, () => {
-  const { xml } =
-    expectStatus(0, ['test', '^Passes$'], { HAZEL_JUNIT_PATH: '' });
-  assert.ok(parse(xml).counts.tests > 0);
+test('the default report with law selection keeps standalone laws and the full run of a pair', runner, () => {
+  // An empty HAZEL_JUNIT_PATH means the default. Check the selection
+  // in this same invocation to spare the quick suite another node startup.
+  const { xml, times } =
+    expectStatus(0, [], { HAZEL_JUNIT_PATH: '', HAZEL_TEST_LAWS: 'all', STANDIN_LAW: 'pair' });
+  assert.equal(parse(xml).counts.tests, 2);
+  assert.match(times, /^Passes\tquick\t[0-9.]+\nPair\tboth, more\t[0-9.]+\n$/);
 });
 
 test('an empty HAZEL_LAW_REPORT counts as unset', runner, () => {

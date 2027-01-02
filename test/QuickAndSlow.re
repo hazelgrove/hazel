@@ -320,7 +320,10 @@ let law =
     let share = count / parts + (i < count mod parts ? 1 : 0);
     let slow_name =
       parts == 1 ? full : Printf.sprintf("%s (%d/%d)", full, i + 1, parts);
-    (slow_name, `Slow, reported(i, slow_name, share));
+    LawCases.register(
+      ~full,
+      (slow_name, `Slow, reported(i, slow_name, share)),
+    );
   };
   let slow = List.init(parts, ~f=part);
   quick == 0

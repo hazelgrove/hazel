@@ -1,5 +1,14 @@
 (include_subdirs unqualified)
 
+; Make every QCheck_alcotest conversion visible to SuiteRunner.
+
+(library
+ (name lawCases)
+ (modules LawCases)
+ (libraries qcheck-alcotest)
+ (preprocess
+  (pps ppx_fuse_fun)))
+
 ; The test modules are a library, which js_of_ocaml compiles in one go, in a few
 ; seconds. As modules of the executables, they would all be compiled one by one
 ; after every edit in src/, as dune makes each depend on the JavaScript of every
@@ -8,11 +17,12 @@
 
 (library
  (name hazelTests)
- (modules :standard \ haz3ltest perf_budgets runner_standin)
+ (modules :standard \ LawCases haz3ltest perf_budgets runner_standin)
  (flags
-  (:standard -open Core))
+  (:standard -open Core -open LawCases))
  (libraries
   core
+  lawCases
   editorWork
   sameResults
   web
@@ -34,8 +44,8 @@
  (names haz3ltest perf_budgets runner_standin)
  (modules haz3ltest perf_budgets runner_standin)
  (flags
-  (:standard -open Core -open HazelTests))
- (libraries core hazelTests)
+  (:standard -open Core -open HazelTests -open LawCases))
+ (libraries core hazelTests lawCases)
  (modes js)
  ; No source map: it is nearly half the bundle, every test process reads it,
  ; and node does not use it unless asked. To have it (test/README.md):
@@ -79,6 +89,7 @@
   ; (HAZEL_TEST_SHARDS, DUNE_JOBS) is left out, as it changes no result.
   %{bin:node}
   (env_var NODE_OPTIONS)
+  (env_var HAZEL_TEST_LAWS)
   (env_var HAZEL_TEST_SHARD)
   (env_var ALCOTEST_QUICK_TESTS)
   (env_var ALCOTEST_TAGS)
@@ -117,6 +128,7 @@
   ; (HAZEL_TEST_SHARDS, DUNE_JOBS) is left out, as it changes no result.
   %{bin:node}
   (env_var NODE_OPTIONS)
+  (env_var HAZEL_TEST_LAWS)
   (env_var HAZEL_TEST_SHARD)
   (env_var ALCOTEST_QUICK_TESTS)
   (env_var ALCOTEST_TAGS)

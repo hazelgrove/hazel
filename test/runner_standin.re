@@ -78,6 +78,22 @@ let fixed_law = () => {
 let suites =
   switch (Stdlib.Sys.getenv_opt("STANDIN_LAW")) {
   | None => cases
+  | Some("pair") => [
+      (
+        "Passes",
+        [
+          QCheck_alcotest.to_alcotest(
+            ~speed_level=`Quick,
+            QCheck.Test.make(~name="quick", ~count=1, QCheck.unit, () => true),
+          ),
+          Alcotest.test_case("slow", `Slow, () => ()),
+        ],
+      ),
+      (
+        "Pair",
+        QuickAndSlow.law(~quick=1, ~count=2, "both", QCheck.unit, () => true),
+      ),
+    ]
   | Some("twice") => [("Laws", two_laws())]
   | Some("at most 4") => [("Laws", law(~maximum=4, "0"))]
   | Some("at most 5") => [("Laws", law(~maximum=5, "0"))]

@@ -21,6 +21,7 @@ _build/
 _serve/
 # bench/perf-compare.sh: the base checkout it builds, and its report
 _perf/
+_laws/
 _opam/
 
 # ocamlbuild targets

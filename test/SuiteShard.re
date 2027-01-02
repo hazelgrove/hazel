@@ -80,7 +80,7 @@ let draw_variables = [
 
 let rerun_command = (~getenv, ~title, ~index) => {
   let env =
-    List.filter_map(draw_variables, ~f=name =>
+    List.filter_map(["HAZEL_TEST_LAWS", ...draw_variables], ~f=name =>
       Option.map(getenv(name), ~f=value =>
         name ++ "=" ++ Filename.quote(value) ++ " "
       )
