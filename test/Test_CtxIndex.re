@@ -239,11 +239,21 @@ let gen_entry: QCheck.Gen.t(Ctx.entry) =
     let atom = oneof_list([(Int: Atom.cls), Bool]) >|= Typ.fresh_atom;
     /* Values that may be modules and values that are not. */
     let typ = oneof([atom, return(Typ.fresh(Unknown(Internal)))]);
-    /* A local sum can have the same written name as a builtin. */
-    let local_result =
+    /* A local type binding can carry a binder site with the same written
+       name as a builtin (e.g. a user's `type $Meta = ...`). */
+    let local_tyvar =
       map(
-        name => Typ.fresh(Var(TyVar.named_at(name, Id.mk()))),
-        gen_tyvar,
+        x => TyVar.at(x, Binder(Id.mk())),
+        oneof_list(["A", "B", "$Meta"]),
+      );
+    /* A local sum can have the same written name as a builtin. */
+    let local_result = map(name => Typ.fresh(Var(name)), local_tyvar);
+    /* A constructor whose payload is the builtin `$Meta` type still
+       belongs to its local result type, not to `$Meta`. */
+    let meta_payload =
+      map(
+        res => Typ.fresh(Arrow(Typ.fresh(Var(Ctx.stepper_meta)), res)),
+        local_result,
       );
     let var = (name, typ): Ctx.var_entry => {
       name: TyVar.of_written(name),
@@ -272,7 +282,7 @@ let gen_entry: QCheck.Gen.t(Ctx.entry) =
         map2(
           (c, ty) => Ctx.ConstructorEntry(var(c, ty)),
           gen_name,
-          oneof([typ, local_result]),
+          oneof([typ, local_result, meta_payload]),
         ),
       ),
       (
@@ -282,7 +292,12 @@ let gen_entry: QCheck.Gen.t(Ctx.entry) =
             Ctx.TVarEntry({
               name,
               in_term,
-              id: Id.mk(),
+              id:
+                switch (TyVar.site(name)) {
+                | Some(Binder(id)) => id
+                | Some(Builtin | PathRoot(_))
+                | None => Id.mk()
+                },
               written_at: None,
               kind:
                 switch (ty) {
@@ -291,7 +306,7 @@ let gen_entry: QCheck.Gen.t(Ctx.entry) =
                 },
               typ_kind: Type,
             }),
-          gen_tyvar,
+          oneof([gen_tyvar, local_tyvar]),
           gen_tyvar,
           option(typ),
         ),
