@@ -28,6 +28,17 @@ let rec entry_to_value = (id: Id.t, info_map: Statics.Map.t): Id.t => {
   };
 };
 
+let written_params = pat =>
+  SugaredLet.detect(pat)
+  |> Option.map(~f=((_, args, _)) =>
+       SugaredLet.value_params_with_sites(args)
+     );
+
+let param_anchors = params =>
+  List.map(params, ~f=(param: SugaredLet.value_parameter) =>
+    Pat.rep_id(param.pattern)
+  );
+
 let rec targets =
         (~accept, ~drill_let=true, id: Id.t, info_map: Statics.Map.t) => {
   let id = entry_to_value(id, info_map);
@@ -35,11 +46,12 @@ let rec targets =
      A function written with arguments on its binder also probes them. */
   let definition = (~pat=?, def) => {
     let ids = targets(~accept, ~drill_let=false, Exp.rep_id(def), info_map);
-    switch (Option.bind(pat, ~f=SugaredLet.detect)) {
-    | Some((_, args, _)) =>
-      ids @ List.map(SugaredLet.value_params(args), ~f=Pat.rep_id)
-    | None => ids
-    };
+    ids
+    @ Option.value_map(
+        Option.bind(pat, ~f=written_params),
+        ~default=[],
+        ~f=param_anchors,
+      );
   };
   let binding = (~pat=?, binding, def) =>
     switch (Statics.Map.parent_term_of(info_map, Exp.rep_id(binding))) {
@@ -253,3 +265,130 @@ let sort_ids_lexically =
     );
   List.map(~f=((id, _, _)) => id, sorted);
 };
+
+/* Resolve a named call just as Go to Definition does, then look for
+   the binding's defining expression. A parameter has no such expression. */
+let static_callee_body_id = (statics: Statics.Map.t, info) => {
+  open Util.OptUtil.Syntax;
+  let* head = Sample.Focus.named_call_head(info);
+  let* fn = Statics.Map.lookup(Exp.rep_id(head), statics);
+  let* binding_id = Statics.Map.binding_site_of(statics, fn);
+  Statics.Map.enclosing_let_of_binding(~statics, ~binding_id);
+};
+
+/* For function-sugar (`let f(args) = body`, or curried `let f(x)(y) = body`),
+   params live in the surface binder outside the body's rows, so keep their
+   patterns for probes and their written sites for the caret.
+   Desugaring inserts Fun parents. Climb past them to the enclosing let
+   expression or module item. */
+let enclosing_sugar = (info_map: Statics.Map.t, id: Id.t) => {
+  open Util.OptUtil.Syntax;
+  let* ci = Statics.Map.lookup(id, info_map);
+  let anchor = (pat, def) => {
+    let+ params = written_params(pat);
+    (Exp.rep_id(def), params);
+  };
+  let rec climb = (ancs: list(Id.t)) =>
+    switch (ancs) {
+    | [] => None
+    | [anc_id, ...rest] =>
+      switch (Statics.Map.lookup(anc_id, info_map)) {
+      | Some(InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ }))
+      | Some(
+          InfoMod({
+            user_term:
+              { term: ModLet(pat, def) | ModRenamed(_, pat, def), _ },
+            _,
+          }),
+        ) =>
+        anchor(pat, def)
+      | Some(InfoExp({ user_term: { term: ModuleExp(mp, def, _), _ }, _ }))
+      | Some(InfoMod({ user_term: { term: ModuleMod(mp, def), _ }, _ })) =>
+        anchor(MPat.to_pat(mp), def)
+      /* Only a declaration can own written parameters. Other ancestors cannot terminate the search. */
+      | _ => climb(rest)
+      }
+    };
+  climb(Info.ancestors_of(ci));
+};
+
+/* A call in the continuation belongs to its caller. Only the
+   definition itself receives the written value parameters. */
+let function_sugar_params = (info_map, def_id) =>
+  switch (enclosing_sugar(info_map, def_id)) {
+  | Some((body, params)) when Id.equal(body, def_id) => params
+  | Some(_)
+  | None => []
+  };
+
+let function_sugar_param_anchors = (info_map, def_id) =>
+  param_anchors(function_sugar_params(info_map, def_id));
+
+type step_target = {
+  body_id: Id.t,
+  param_anchors: list(Id.t),
+  jump_target: Id.t,
+  body_target: Id.t,
+};
+
+/* A parameter can refer to a recorded user function even when its name
+   shadows a builtin. Library definitions have no local syntax. Folds keep
+   the statics of their contents, but hide them from the caret. */
+let step_target = (~measured, ~info_map, app_id, fn_def_id) => {
+  open Util.OptUtil.Syntax;
+  let static_id =
+    Statics.Map.lookup(app_id, info_map)
+    |> Option.bind(~f=static_callee_body_id(info_map));
+  let definition = id => {
+    let* { user_term, _ } = Statics.Map.lookup_exp(id, info_map);
+    let def = Exp.strip_wrappers(user_term);
+    switch (def.term) {
+    | Fun(pat, _, _, _) =>
+      let param = Pat.rep_id(pat);
+      if (Option.is_some(Measured.find_opt_by_id(param, measured))) {
+        Some((Exp.rep_id(def), [], Some(param)));
+      } else {
+        /* A recorded Fun can come from a header like f(). Match its
+           generated pattern, so a hidden literal cannot borrow the
+           parameter of a function that returned it. */
+        let* (body, params) = enclosing_sugar(info_map, Exp.rep_id(def));
+        let* written =
+          List.find(params, ~f=p => Id.equal(Pat.rep_id(p.pattern), param));
+        Some((body, [written], None));
+      };
+    /* Only a literal supplies a parameter inside the expression. */
+    | _ => Some((id, [], None))
+    };
+  };
+  /* Written parameters belong to the named binding. A recording of
+     the literal returned by let make(x) = fun y -> ... binds only y. */
+  let binding = {
+    let* id = static_id;
+    switch (function_sugar_params(info_map, id)) {
+    | [] => definition(id)
+    | [_, ..._] as params => Some((id, params, None))
+    };
+  };
+  let* (body_id, params, literal_param) =
+    switch (binding) {
+    /* An indirect binding can select any function or none at all.
+       Only a local recording identifies a body to enter. */
+    | None
+    | Some((_, [], None)) => Option.bind(fn_def_id, ~f=definition)
+    | Some((_, [_, ..._], _))
+    | Some((_, [], Some(_))) => binding
+    };
+  let body_target = Option.value(literal_param, ~default=body_id);
+  let jump_target =
+    Option.value_map(List.hd(params), ~default=body_target, ~f=p => p.site);
+  let* _ = Measured.find_opt_by_id(jump_target, measured);
+  Some({
+    body_id,
+    param_anchors: param_anchors(params),
+    jump_target,
+    body_target,
+  });
+};
+
+let can_step_into = (~measured, ~info_map, app_id, fn_def_id) =>
+  Option.is_some(step_target(~measured, ~info_map, app_id, fn_def_id));

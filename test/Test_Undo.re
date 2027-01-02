@@ -447,6 +447,7 @@ let tests = (
         let m1 = apply(mk_model(), insert("1"));
         let m2 = apply(m1, pin);
         let capture: Language.Sample.Capture.t = {
+          frame: None,
           probe_id: Haz3lcore.Id.mk(),
           time: 1.0,
           seq: 7,
