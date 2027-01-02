@@ -291,11 +291,25 @@ let roundtrip =
     },
   );
 
+/* The two headers place the same marks at different sites. */
+let same_marks = (ms, ns) => {
+  let count = (xs, m) => List.count(xs, ~f=equal_mark(m));
+  List.for_all(ms @ ns, ~f=m => count(ms, m) == count(ns, m))
+  || QCheck.Test.fail_reportf(
+       "marks differ: %s vs %s",
+       show_issue(Marks(ms)),
+       show_issue(Marks(ns)),
+     );
+};
+
+let marks_of = m => List.concat_map(marked(m), ~f=Info.marks_of);
+
 /* What follows the binding structure of a term that is not elaborated sees
    the sugar as the `fun` it stands for. */
 let sugar_binds_as_fun =
   QuickAndSlow.law(
-    ~quick=10,
+    ~quick=5,
+    ~parts=2,
     ~count=100,
     "function sugar binds as the fun it stands for",
     QCheck.make(
@@ -315,6 +329,8 @@ let sugar_binds_as_fun =
         );
       let law = (what, holds) =>
         holds || QCheck.Test.fail_reportf("not the same: %s", what);
+      let m_sugar = statics(sugar);
+      let m_fn = statics(fn);
       law(
         "free_vars",
         List.equal(
@@ -327,7 +343,16 @@ let sugar_binds_as_fun =
       && law(
            "substitution",
            Equality.semantic.exp(substitute(sugar), substitute(fn)),
-         );
+         )
+      && law(
+           "statics warnings",
+           List.equal(
+             String.equal,
+             Test_UnusedWarnings.unused_warnings(m_sugar),
+             Test_UnusedWarnings.unused_warnings(m_fn),
+           ),
+         )
+      && same_marks(marks_of(m_sugar), marks_of(m_fn));
     },
   );
 
@@ -347,12 +372,11 @@ let same_statement = (name, ~equal, theirs, ours) =>
     },
   );
 
-/* Compare marks as a multiset. The two headers put them in different places. */
 let meaning = src => {
   let term = AtOnce.exp(src);
   let (m, elab) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  let marks = List.concat_map(errors(m), ~f=snd);
+  let marks = marks_of(m);
   (synthesized_type(m, term), marks, elab);
 };
 
@@ -366,14 +390,7 @@ let parity =
       let (t, ms, e) = meaning(s);
       let (u, ns, d) = meaning(l);
       Alcotest.check(Alcotest.option(testable_typ), "type", u, t);
-      let count = (xs, m) => List.count(xs, ~f=equal_mark(m));
-      if (!List.for_all(ms @ ns, ~f=m => count(ms, m) == count(ns, m))) {
-        QCheck.Test.fail_reportf(
-          "marks differ: %s vs %s",
-          show_issue(Marks(ms)),
-          show_issue(Marks(ns)),
-        );
-      };
+      ignore(same_marks(ms, ns));
       if (List.is_empty(ns)) {
         Test_Evaluator_Prelude.(
           Alcotest.check(dhexp_typ, "value", evaluate(d), evaluate(e))
