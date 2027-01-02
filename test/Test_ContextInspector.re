@@ -147,6 +147,28 @@ let tests = (
   "ContextInspector",
   [
     test_case(
+      "a theorem may start with $",
+      `Quick,
+      () => {
+        let term =
+          parse_exp("theorem $t = 1 == 1 in theorem g = 1 == 1 in ()");
+        let info = statics(term);
+        let statement =
+          switch (term.term) {
+          | Theorem(_, _, { term: Theorem(_, statement, _), _ }) => statement
+          /* Any other term shape means the hardcoded two-theorem input failed
+             to parse as expected. */
+          | _ => fail("expected two theorems")
+          };
+        let ctx = Info.ctx_of(Id.Map.find_exn(info, Exp.rep_id(statement)));
+        let thm =
+          List.find_exn(Ctx.get_theorem_entries(ctx), ~f=t =>
+            String.equal(t.name, "$t")
+          );
+        check(string, "in g", "$t : theorem", render(TheoremEntry(thm)));
+      },
+    ),
+    test_case(
       "a multi-binder recursive alias shows its head and its self-reference",
       `Quick,
       () => {

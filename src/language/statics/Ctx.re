@@ -851,15 +851,17 @@ let filter_shadowed = (ctx: t): t =>
   |> (((ctx, _, _, _)) => List.rev(ctx))
   |> of_entries(~use_mode=ctx.use_mode);
 
+let stepper_meta = TyVar.at("$Meta", Builtin);
+
 let filter_stepper_filter_variables = (ctx: t): t =>
   List.filter(ctx.entries, ~f=entry =>
     switch (entry) {
-    | TheoremEntry({ name, _ })
-    | LivelitEntry({ name, _ }) => !String.is_prefix(name, ~prefix="$")
-    | VarEntry({ name, _ })
-    | ConstructorEntry({ name, _ })
-    | TVarEntry({ name, _ }) =>
-      !String.is_prefix(TyVar.written(name), ~prefix="$")
+    | TVarEntry({ name, _ }) => !TyVar.equal(name, stepper_meta)
+    | ConstructorEntry({ typ, _ }) =>
+      !Option.exists(result_head_name_of(typ), ~f=TyVar.equal(stepper_meta))
+    | VarEntry(_)
+    | TheoremEntry(_)
+    | LivelitEntry(_) => true
     }
   )
   |> of_entries(~use_mode=ctx.use_mode);
