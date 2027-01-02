@@ -475,7 +475,7 @@ let tokens_of_run = (run: string): list(Token.t) => {
   Token.to_list(run)
   |> List.fold(~init=[], ~f=(tokens, char)
        /* Keep a bare quote separate from trailing combining marks, matching
-          Settle.type_text and Parser.bare_quote (Token.quote_of_cluster). */
+          Settle.type_text and Parser.literal (Token.quote_of_cluster). */
        =>
          if (String.length(char) > 1
              && Option.is_some(Token.quote_of_cluster(char))) {

@@ -248,30 +248,57 @@ let is_apart = (~loading, ~last, z: Zipper.t, cs) =>
   (ended(~last, z) || loading && z.caret == Outer && starts_trigger(cs))
   && Option.is_none(Zipper.in_comment(z));
 
-/* Only a typed quote supplies its own mate. Keep an unmatched quote
-   in a file or paste as written, with the following code still live. */
-let bare_quote = (~following="", ~root, z, key, rest) =>
-  switch (Token.quote_of_cluster(key)) {
-  | Some(q)
-      when
-        Token.length(key) == 1
-        && !Zipper.within_string_or_label(z)
-        && Option.is_none(Zipper.in_comment(z))
-        && !List.exists(rest, ~f=s => String.contains(s, q))
-        && !String.contains(following, q) =>
-    let q_str = String.make(1, q);
-    let next =
-      Settle.step(
-        ~was=z,
-        Zipper.insert_segment(z, Zipper.exposed(q_str, z, ~root)),
-        ~root,
-      );
-    let tail = String.drop_prefix(key, 1) ++ String.concat(rest);
-    /* QuotedText.split kept the tail together. Read it as code. */
-    Some((next, keys_of(tail)));
-  | Some(_)
-  | None => None
-  };
+/* Only a typed quote supplies its own mate, or steps over the one beside the
+   caret. In a file or paste a quote is written as it stands: with its close as
+   a whole literal, or alone, with the following code still live. */
+let literal = (~following="", ~root, z: Zipper.t, key, rest) => {
+  Util.OptUtil.Syntax.(
+    switch (Token.quote_of_cluster(key)) {
+    | Some(q)
+        when
+          Token.length(key) == 1
+          && !Zipper.within_string_or_label(z)
+          && Option.is_none(Zipper.in_comment(z)) =>
+      let q_str = String.make(1, q);
+      let marks = String.drop_prefix(key, 1);
+      let has_quote = s => String.contains(s, q);
+      let* (text, rest) =
+        switch (List.split_while(rest, ~f=s => !has_quote(s))) {
+        | (body, [close, ...rest]) =>
+          /* Marks can share the key of the closing quote. */
+          let (last, after) = String.lsplit2_exn(close, ~on=q);
+          let text = String.concat([q_str, marks, ...body]) ++ last ++ q_str;
+          Some((
+            text,
+            String.is_empty(after)
+              ? rest : keys_of(String.concat([after, ...rest])),
+          ));
+        | (_, []) when has_quote(following) => None
+        /* QuotedText.split kept the tail together. Read it as code. */
+        | (_, []) =>
+          Some((q_str, keys_of(String.concat([marks, ...rest]))))
+        };
+      /* Typing parts the token around the caret. Its pair gives way to
+         [text], which would otherwise land before the whole token. */
+      let+ at =
+        switch (z.caret) {
+        | Outer => Some(z)
+        | Inner(_) =>
+          let* z = Insert.go(~auto_indent=false, q_str, z, ~root);
+          Zipper.delete(Right, Zipper.Caret.set(Outer, z));
+        };
+      let next =
+        Settle.step(
+          ~was=z,
+          Zipper.insert_segment(at, Zipper.exposed(text, at, ~root)),
+          ~root,
+        );
+      (next, rest);
+    | Some(_)
+    | None => None
+    }
+  );
+};
 
 /* Type the first of `cs`, after `last`, without auto_indent, so that the input
    is reproduced faithfully, with no spaces added. Also what was typed and what is
@@ -289,7 +316,7 @@ let type_keys =
   let (keys, rest) = next_keys(z, cs);
   let key = String.concat(keys);
   try(
-    switch (bare_quote(~following, ~root, z, key, rest)) {
+    switch (literal(~following, ~root, z, key, rest)) {
     | Some((next, rest)) => Some((next, keys, rest))
     | None =>
       Settle.type_text(

@@ -134,6 +134,22 @@ let cases = [
       },
     )
   ),
+  example(
+    "pasting a quote inside a word or beside a literal keeps the text", () =>
+    List.iter(
+      [
+        ("b", "\"", "b"),
+        ("1 + b", "1`", "b * 2"),
+        ("x", "\"s\"", "y"),
+        ("", "\"\"", "\" a"),
+        ("", "\"s\"", "\"t\""),
+        ("\"s\"", "\"t\"", ""),
+        ("x + `a`", "`b` + 1", ""),
+      ],
+      ~f=((before, pasted, after)) =>
+      same(before ++ pasted ++ after, paste_between(before, pasted, after))
+    )
+  ),
   example("a note pasted behind a quote ends at the quote after it", () =>
     List.iter(
       ["\"", "`"],
@@ -1260,6 +1276,27 @@ let rec strip_comment_indents = seg =>
         ) as p => p,
   );
 
+/* No line break: one in a string asks for a text projector instead. */
+let quote_between = {
+  let text =
+    QCheck.Gen.(
+      map(
+        String.concat,
+        list_size(
+          int_range(0, 3),
+          oneof_list(["b", "1", "+", "\"", "`", "#", "\"s\""]),
+        ),
+      )
+    );
+  QCheck.Gen.triple(text, text, text);
+};
+
+/* Quotes in the pasted text pair as in a file, wherever they land. */
+let paste_between_agrees_with_load = ((before, pasted, after)) => {
+  same(before ++ pasted ++ after, paste_between(before, pasted, after));
+  true;
+};
+
 /* Pasting the second part behind the loaded first part gives the same
    pieces and text as loading their concatenation, up to continuation-row
    alignment of newly pasted multiline block comments. */
@@ -1321,6 +1358,23 @@ let tests = (
         quote_cut,
       ),
       paste_behind_agrees_with_load,
+    )
+  @ QuickAndSlow.law(
+      ~quick=25,
+      ~count=1000,
+      "Pasting between loaded texts agrees with loading the whole",
+      QCheck.make(
+        ~print=
+          QCheck.Print.(
+            triple(
+              Printf.sprintf("%S"),
+              Printf.sprintf("%S"),
+              Printf.sprintf("%S"),
+            )
+          ),
+        quote_between,
+      ),
+      paste_between_agrees_with_load,
     )
   @ QuickAndSlow.law(
       ~quick=4,

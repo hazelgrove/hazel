@@ -491,7 +491,7 @@ let typed_zipper =
         | Inner(_) => ([key], others)
         };
       let text = String.concat(run);
-      switch (Parser.bare_quote(~root, z, text, rest)) {
+      switch (Parser.literal(~root, z, text, rest)) {
       | Some((next, rest)) => type_keys(~last=text, next, rest)
       | None =>
         Settle.type_text(
