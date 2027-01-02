@@ -416,6 +416,10 @@ let tests = (
     restored_offer,
     probe_cursor,
     ...law(
+         ~quick=1,
+         ~parts=20,
+         ~cases=histories_of(~min_blocks=2, ~max_blocks=6, ()),
+         ~slow_cases=histories,
          ~start,
          ~kinds=["history"],
          "Undo and redo restore every editor state",
