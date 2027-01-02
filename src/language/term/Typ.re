@@ -1042,7 +1042,38 @@ let map_dependencies_at = (~f) => {
     | Parens(p)
     | Projector(_, p)
     | Path(Narrow(p, _)) => owner(~call, up, p, labels)
-    | _ => None
+    | TypeMember({ up: _, root: ValueRoot(_) | TypeRoot(_) })
+    | Path(
+        Select(_, TypeStep, _) |
+        Select(
+          _,
+          ModuleStep,
+          {
+            term: Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel,
+            _,
+          },
+        ) |
+        Literal(_) |
+        Hidden(_) |
+        This,
+      )
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Deferral
+    | Sum(_)
+    | Label(_)
+    | Rec(_)
+    | Poly(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => None
     };
   map_refs_out(
     ~f=
@@ -3629,6 +3660,8 @@ let same_path = (~same_type, a, b) => {
       | (Path(Instantiate(f, x)), Path(Instantiate(g, y))) =>
         same(f, g) && same_type(x, y)
       | (Path(Hidden(h)), Path(Hidden(k))) => Thing.equal(h.thing, k.thing)
+      /* Every pair without a path rule requires full semantic equality,
+         which also rejects unlike constructors. */
       | _ => fast_equal(a, b)
       }
     );
@@ -4043,7 +4076,12 @@ let canonical_path = {
             switch (root) {
             | Tuple(es) =>
               temp(Prod(List.map(es, ~f=TupleEntry.map(written))))
-            | _ => typ_of_path(s, Itself(root))
+            | Module(_)
+            | Ended(_)
+            | The(_)
+            | Literal(_)
+            | Unfinished(_)
+            | Nobody => typ_of_path(s, Itself(root))
             };
           List.fold_right(steps, ~init=start, ~f=(step, p) =>
             switch (step) {
@@ -5214,7 +5252,22 @@ let rec resolve_vars =
         | Path(_)
         | Parens(_)
         | Projector(_) => go(p)
-        | _ =>
+        | Unknown(_)
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | List(_)
+        | Arrow(_)
+        | TypAbs(_)
+        | Deferral
+        | Sum(_)
+        | Label(_)
+        | Rec(_)
+        | Poly(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | Sig(_)
+        | TypeMember(_) =>
           switch (module_root_name(term)) {
           | None => resolve_vars(~in_hole, ~on_line, ctx, p)
           | Some(x) =>

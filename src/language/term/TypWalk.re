@@ -212,6 +212,7 @@ let map_value_path = (~written=false, ~in_type=Fn.id, f, path) => {
     | Prod(_)
     | Path(Call(_)) =>
       ObjectTable.find_or_add(Lazy.force(shared), p, () => f(below, p))
+    /* Caching only changes sharing; every uncached node gets the same visitor. */
     | _ => f(below, p)
     }
   and below = (p: t) => {
@@ -234,7 +235,22 @@ let map_value_path = (~written=false, ~in_type=Fn.id, f, path) => {
     | Prod(_)
     | TypTuple(_)
     | TypParamAp(_) => map_parts(go, p)
-    | _ => p
+    | Path(Literal(_) | Hidden(_) | This)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | TypAbs(_)
+    | Deferral
+    | Sum(_)
+    | Label(_)
+    | Rec(_)
+    | Poly(_)
+    | ProdExtension(_)
+    | Sig(_)
+    | TypeMember(_) => p
     };
   };
   go(path);
@@ -279,7 +295,26 @@ let as_expression =
     | Path(Instantiate(f, t)) => map(f, f => TypAp(f, in_type(t)))
     /* `F(?).T`: a hole can be a thing, too. */
     | Unknown(Hole(EmptyHole)) => Ok(wrap(EmptyHole))
-    | _ => Error(p)
+    | Unknown(
+        SynSwitch | Erased(_) | Internal | Hole(Invalid(_) | MultiHole(_)),
+      )
+    | Path(Select(_, TypeStep, _) | Narrow(_, _) | This)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Deferral
+    | Sum(_)
+    | Label(_)
+    | Rec(_)
+    | Poly(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_)
+    | TypeMember(_) => Error(p)
     };
   };
   go(path);

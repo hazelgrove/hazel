@@ -522,19 +522,22 @@ let rec gives_labeled_literal = (e: Exp.t): bool =>
    help: where no tuple is expected within them, or none with the label of the
    literal's one entry. In (b=(x=1, y=2)) for (a=(x=Int, y=Int)), b is written
    for a. */
+let is_only_entry_for =
+    (field: TupleEntry.t(Typ.t), entries: list(TupleEntry.t('e))): bool =>
+  switch (entries) {
+  | [entry] =>
+    TupleEntry.may_line_up(
+      Typ.label_claim(field),
+      TupleEntry.term_claim(entry),
+    )
+  | []
+  | [_, _, ..._] => false
+  };
+
 let rec labels_missing_around =
         (ctx: Ctx.t, ana: Typ.t, entries: list(TupleEntry.t('e)))
         : option((list(LabeledTuple.label), Typ.t)) => {
-  let is_only_entry_for = field =>
-    switch (entries) {
-    | [entry] =>
-      TupleEntry.may_line_up(
-        Typ.label_claim(field),
-        TupleEntry.term_claim(entry),
-      )
-    | []
-    | [_, _, ..._] => false
-    };
+  let is_only_entry_for = field => is_only_entry_for(field, entries);
   switch (sole_labeled_field(ctx, ana)) {
   | Some((field, _, _)) when is_only_entry_for(field) => Some(([], ana))
   | Some((_, label, ty)) =>

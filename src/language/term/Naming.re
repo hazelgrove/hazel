@@ -481,6 +481,8 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
         ...x,
         term: Path(Select(argument(owner), ModuleStep, label)),
       }
+    /* Only tuple entries and hidden owners need argument spelling here;
+       all other forms get their names from the general traversal. */
     | _ => go(x)
     };
   let structure = (): Typ.t =>
