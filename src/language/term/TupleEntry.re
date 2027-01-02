@@ -71,6 +71,14 @@ type claim =
   | Open
   | Closed;
 
+/* What a claim says of the label, None if it is open. `_` is no label. */
+let claim_status = (c: claim) =>
+  switch (c) {
+  | Open => None
+  | Closed => Some(Label.NoLabel)
+  | Written(_, l) => Some(Label.status(l))
+  };
+
 let claim = (~unwritten: 'e => claim, entry: t('e)): claim =>
   switch (entry) {
   | Labeled(eq, l, _) => Written(eq, l)
