@@ -1505,6 +1505,26 @@ let bad_answer = repair => {
                 ),
               );
             } else {
+              let problems_status = () => {
+                let editor = cell(page).editor;
+                let make = () =>
+                  Haz3lcore.ProblemCollection.make(
+                    ~display_warnings=true,
+                    [
+                      {
+                        label: None,
+                        sources: [
+                          {
+                            statics: editor.statics,
+                            syntax: editor.editor.syntax,
+                          },
+                        ],
+                      },
+                    ],
+                  );
+                fst(SlideCheck.problems(~make, ~inspected=None, editor)).
+                  checking;
+              };
               finish();
               let editor = cell(page).editor;
               check(
@@ -1514,6 +1534,12 @@ let bad_answer = repair => {
                 Haz3lcore.PageStatics.checking(
                   Haz3lcore.PageStatics.of_cache(editor.statics),
                 ),
+              );
+              check(
+                option(string),
+                "terminal Problems status",
+                Some("This program could not be checked."),
+                problems_status(),
               );
               check(
                 bool,
@@ -1543,6 +1569,12 @@ let bad_answer = repair => {
                 ),
               );
               act(page, insert("+"));
+              check(
+                option(string),
+                "next edit clears failed Problems status",
+                Some("Checking…"),
+                problems_status(),
+              );
               check(
                 bool,
                 "input unblocked",

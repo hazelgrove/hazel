@@ -374,15 +374,13 @@ let prepare =
         switch (slide.flight) {
         | Some(f)
             when
-              f.view_id == view_id && !WorkerClient.is_abandoned(f.request_id) => (
-            switch (f.answer) {
-            | Answered(reply) => Some((f.request_id, reply))
-            | Asked(base) => base
-            | Retry
-            | Failed => None
-            },
-            f.problems,
-          )
+              f.view_id == view_id && !WorkerClient.is_abandoned(f.request_id) =>
+          switch (f.answer) {
+          | Answered(reply) => (Some((f.request_id, reply)), f.problems)
+          | Asked(base) => (base, f.problems)
+          | Retry => (None, f.problems)
+          | Failed => (None, None)
+          }
         | None
         | Some(_) => (None, None)
         };
