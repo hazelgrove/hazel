@@ -414,19 +414,10 @@ x,
   1
 ) in 1|},
   ),
-  /* TODO: Comma indentation in tuples needs more thought. The old expected
-        behavior had the comma at 4 spaces (aligned with `fun`), but current
-        behavior puts it at 2 spaces (aligned with tuple content). Not sure
-        which is correct - leaving as-is for now but flagging for review.
-        Old expected:
-          let a =
-            (
-              fun x ->
-                x
-              ,
-              2
-            ) in 1
-     */
+  /* A comma typed at the start of a line is a leading delimiter: the
+     line moves to the tuple's element level (with `fun x ->`), and the
+     next element follows there. (Before, the line kept the paren's
+     level, 2, which the next element did not follow.) */
   test_indent(
     ~name="Indentation of Complete Tuples 3 (Commas on own line)",
     ~init={|let a =
@@ -440,7 +431,7 @@ x
   (
     fun x ->
       x
-  ,
+    ,
     2
   ) in 1|},
   ),
@@ -689,8 +680,9 @@ end|},
     ~goal={|case 1
 |?|},
   ),
-  /* Pattern position after incomplete bar: no indent. Patterns are typically
-   * on the same line as `|`, and if multiline, staying at bar level is fine. */
+  /* Pattern position after incomplete bar: the line after `|` is in its
+   * pattern (the `=>` is pending), indented like the pattern after
+   * `let` on its own line. */
   test_indent(
     ~name="Case: incomplete rule (just bar)",
     ~init={|case 1
@@ -698,7 +690,7 @@ end|},
 |},
     ~goal={|case 1
 |
-?|},
+  ?|},
   ),
   test_indent(
     ~name="Case: after arrow, expecting rule body",
@@ -727,7 +719,7 @@ end|},
 | A => 1
 |?|},
   ),
-  /* Same as above - pattern position stays at bar level */
+  /* Same as above - pattern position is inside the bar's pattern */
   test_indent(
     ~name="Case: second incomplete rule",
     ~init={|case 1
@@ -737,7 +729,7 @@ end|},
     ~goal={|case 1
 | A => 1
 |
-?|},
+  ?|},
   ),
   /* COMPLETE CASE (with `end`) */
   test_indent(
@@ -818,7 +810,9 @@ end|},
   ),
   /* CONTINUATION LINES IN RULE BODIES */
   test_indent(
-    ~name="Case: rule body continuation - auto-indent conservative",
+    /* Enter after `1` stays in the rule body (no `|` or `end` typed on
+       the new line yet), so typing gives what Format gives */
+    ~name="Case: rule body continuation - Enter keeps the body level",
     ~init={|case 1
 | A =>
 1
@@ -827,7 +821,7 @@ end|},
     ~goal={|case 1
 | A =>
   1
-+ 2
+  + 2
 end|},
   ),
   test_indent_after_format(
@@ -1237,6 +1231,1027 @@ let level_map_tests = [
   ),
 ];
 
+/* Typing-time indentation follows two rules.
+   1. Pending delimiters come last: while a tile is incomplete, lines
+      after its last typed shard belong to that shard's child, so Enter
+      keeps the level of the block being typed in.
+   2. A typed leading delimiter dedents its line: when the first token
+      on a line becomes a shard of an enclosing tile, the line moves to
+      that tile's level.
+   Each case starts from `init` (¦ marks the caret), types `typed`, and
+   checks the text with the caret. Settings are the tests' defaults
+   (auto_reindent off): only the current line follows a changed delimiter. */
+let typed_with = (~settings, ~name, ~init, ~typed, ~expected) =>
+  test_case(name, `Quick, () =>
+    check(
+      string,
+      name,
+      expected,
+      string_to_ltr_actions(typed)
+      |> perform(~settings, parse_with_caret(init))
+      |> Test_Editing.printer,
+    )
+  );
+
+let typed = typed_with(~settings=Test_Editing.default_settings);
+
+let reindent_on = {
+  ...Test_Editing.default_settings,
+  Language.CoreSettings.auto_reindent: true,
+};
+
+let first_expression = (~typed, ~expected, ~completed) =>
+  test_case("first expression: " ++ String.escaped(typed), `Quick, () =>
+    List.iter(
+      [default_settings, reindent_on],
+      ~f=settings => {
+        let z =
+          perform(~settings, Zipper.init(), string_to_ltr_actions(typed));
+        check(string, "typed indentation", expected, printer(z));
+        check(
+          string,
+          "completion closes after the identifier",
+          completed,
+          Test_TabDispatch.completed_text(z),
+        );
+      },
+    )
+  );
+
+let pending_delimiter_tests = [
+  test_case(
+    "Wrapping through a linebreak aligns the closer at the selection focus",
+    `Quick,
+    () => {
+      let z = parse_zipper("  §1\n¦");
+      check(
+        string,
+        "wrapped selection",
+        "  (§1\n  ¦)",
+        perform(z, [Insert("(")]) |> printer,
+      );
+    },
+  ),
+  test_case(
+    "Pasting a newline and spaces before an existing closer is an exact splice",
+    `Quick,
+    () => {
+      let widths = ["", " ", "  "];
+      let check_line = ((margin, existing)) => {
+        let before = margin ++ "(\n" ++ margin ++ "  1";
+        let after = existing ++ ")";
+        let z = parse_with_caret(before ++ "¦" ++ after);
+        List.iter(
+          widths,
+          ~f=spaces => {
+            let pasted = "\n" ++ spaces;
+            check(
+              string,
+              "only the clipboard text was inserted",
+              before ++ pasted ++ "¦" ++ after,
+              perform(z, [Paste(pasted)]) |> printer,
+            );
+          },
+        );
+      };
+      List.iter(List.cartesian_product(widths, widths), ~f=check_line);
+    },
+  ),
+  test_case(
+    "Backspace uses Enter's width in a manually indented block",
+    `Quick,
+    () => {
+      let z = parse_with_caret("  (\n    1¦");
+      let entered = perform(~settings=ux_settings, z, [Insert("\n")]);
+      check(
+        string,
+        "an extra space comes off alone",
+        printer(entered),
+        perform(~settings=ux_settings, entered, [Insert(" "), bsp])
+        |> printer,
+      );
+      check(
+        string,
+        "one press joins the lines",
+        printer(z),
+        perform(~settings=ux_settings, entered, [bsp]) |> printer,
+      );
+      check(
+        string,
+        "without join, one press removes an indent unit",
+        "  (\n    1\n  ¦",
+        perform(entered, [bsp]) |> printer,
+      );
+    },
+  ),
+  test_case(
+    "A pasted closer aligns only the caret line with Auto re-indent off",
+    `Quick,
+    () => {
+      let z = parse_with_caret("  (\n    1¦");
+      let clipboard = Parser.prepare_clipboard(z, "\n    + 2\n    )");
+      check(
+        string,
+        "align the closer and leave the other pasted row alone",
+        "  (\n    1\n+ 2\n  )¦",
+        perform(z, [Paste(clipboard)]) |> printer,
+      );
+    },
+  ),
+  typed(
+    ~name="Enter stays inside a manually indented block",
+    ~init="  (\n    1¦",
+    ~typed="\n",
+    ~expected="  (\n    1\n    ¦",
+  ),
+  typed(
+    ~name="An opener after a multiline comment uses its last row",
+    ~init="  # hi\n      # (\n        1\n        ¦",
+    ~typed=")",
+    ~expected="  # hi\n      # (\n        1\n      )¦",
+  ),
+  test_case(
+    "The caret line can start inside an earlier child",
+    `Quick,
+    () => {
+      let z =
+        perform(
+          parse_with_caret("let x\n= ¦1 in x"),
+          [AdjustIndent(Right, Always)],
+        );
+      check(
+        string,
+        "indent the equals line",
+        "let x\n  = ¦1 in x",
+        printer(z),
+      );
+    },
+  ),
+  typed(
+    ~name="A fold before a closer owns the start of the line",
+    ~init="(\n    ^^fold(1)¦",
+    ~typed=")",
+    ~expected="(\n    ^^fold(1))¦",
+  ),
+  typed(
+    ~name="Match a manually indented opening bracket",
+    ~init="  (\n  ¦",
+    ~typed=")",
+    ~expected="  (?\n  )¦",
+  ),
+  typed(
+    ~name="A comma stays with manually indented elements",
+    ~init="  [\n    1\n    ¦",
+    ~typed=",",
+    ~expected="  [\n    1\n    ,¦?",
+  ),
+  test_case(
+    "A pasted keyword becoming a name restores clamped comment rows",
+    `Quick,
+    () => {
+      let z = parse_with_caret("let x =\n  1¦ # a\nb\n c\n    d #");
+      let pasted = perform(~settings=reindent_on, z, [Paste("\n  in")]);
+      check(
+        string,
+        "the keyword moves left with its comment",
+        "let x =\n  1\nin¦? # a\nb\nc\n  d #",
+        printer(pasted),
+      );
+      check(
+        string,
+        "each row returns to its original column",
+        "let x =\n  1\n  ~inp¦ # a\nb\n c\n    d #",
+        perform(~settings=reindent_on, pasted, [Insert("p")]) |> printer,
+      );
+    },
+  ),
+  test_case(
+    "Backspacing a keyword restores the line and comment",
+    `Quick,
+    () => {
+      let z = parse_with_caret("let x =\n  1\n  i¦ #a\n   b#");
+      let restored = perform(z, [Insert("n"), bsp]);
+      check(string, "back to i", printer(z), printer(restored));
+      check(
+        string,
+        "continue with it",
+        printer(perform(z, [Insert("t")])),
+        printer(perform(restored, [Insert("t")])),
+      );
+    },
+  ),
+  test_case(
+    "Backspace forming a keyword aligns it again",
+    `Quick,
+    () => {
+      let z =
+        perform(
+          parse_with_caret("let x =\n  1¦"),
+          [
+            Insert("\n"),
+            Insert("i"),
+            Insert("n"),
+            Insert("p"),
+            bsp,
+            Insert(" "),
+            Insert("x"),
+          ],
+        );
+      check(string, "corrected in", "let x =\n  1\nin x¦", printer(z));
+    },
+  ),
+  test_case(
+    "Deleting the buffer discards clamped comment originals",
+    `Quick,
+    () => {
+      let z =
+        perform(parse_with_caret("let x =\n  i¦ #a\nb#"), [Insert("n")]);
+      check(int, "clamped", 1, List.length(z.clamped_comments));
+      let empty = perform(z, [Select(All), bsp]);
+      check(int, "discarded", 0, List.length(empty.clamped_comments));
+    },
+  ),
+  test_case(
+    "Jumping to either end and Select All keep clamped comment originals",
+    `Quick,
+    () => {
+      let z =
+        perform(parse_with_caret("let x =\n  i¦ #a\nb#"), [Insert("n")]);
+      List.iter(
+        [
+          ("start", Action.Move(Start)),
+          ("end", Move(End)),
+          ("select to start", Select(Resize(Start))),
+          ("select to end", Select(Resize(End))),
+          ("select all", Select(All)),
+        ],
+        ~f=((name, action)) =>
+        check(
+          int,
+          name,
+          1,
+          List.length(perform(z, [action]).clamped_comments),
+        )
+      );
+    },
+  ),
+  /* Cyrus's example: the second Enter used to land at column 0, as if
+     the pending `in` sat right after `+ A` */
+  typed(
+    ~name="type: Enter after a summand keeps the summand level",
+    ~init="¦",
+    ~typed="type A =\n+ A\n",
+    ~expected="type A =\n  + A\n  ¦",
+  ),
+  typed(
+    ~name="type: the next summand stays at the summand level",
+    ~init="¦",
+    ~typed="type A =\n+ A\n+ B",
+    ~expected="type A =\n  + A\n  + B¦",
+  ),
+  typed(
+    ~name="type: `in` typed at line start goes to column 0",
+    ~init="¦",
+    ~typed="type A =\n+ A\n+ B\nin",
+    ~expected="type A =\n  + A\n  + B\nin¦?",
+  ),
+  typed(
+    ~name="type: the body after `in` is at column 0",
+    ~init="¦",
+    ~typed="type A =\n+ A\n+ B\nin\n1",
+    ~expected="type A =\n  + A\n  + B\nin\n1¦",
+  ),
+  typed(
+    ~name="let: Enter after the definition keeps its level",
+    ~init="¦",
+    ~typed="let x =\n1\n",
+    ~expected="let x =\n  1\n  ¦",
+  ),
+  typed(
+    ~name="let: `in` typed at line start dedents",
+    ~init="¦",
+    ~typed="let x =\n1\nin",
+    ~expected="let x =\n  1\nin¦?",
+  ),
+  typed(
+    ~name="let: same-line definition, Enter stays at the line's level",
+    ~init="¦",
+    ~typed="let x = 1\n",
+    ~expected="let x = 1\n¦",
+  ),
+  typed(
+    ~name="let: missing equals with in already present has no pending closer",
+    ~init="¦",
+    ~typed="let x in\n1\n",
+    ~expected="let x in\n1\n¦",
+  ),
+  typed(
+    ~name="nested lets: inner `in` dedents to the inner let",
+    ~init="¦",
+    ~typed="let x =\nlet y =\n1\n",
+    ~expected="let x =\n  let y =\n    1\n    ¦",
+  ),
+  typed(
+    ~name="nested lets: inner `in`, then the inner body at its level",
+    ~init="¦",
+    ~typed="let x =\nlet y =\n1\nin\ny\n",
+    ~expected="let x =\n  let y =\n    1\n  in\n  y\n  ¦",
+  ),
+  typed(
+    ~name="nested lets: outer `in` dedents to column 0",
+    ~init="¦",
+    ~typed="let x =\nlet y =\n1\nin\ny\nin",
+    ~expected="let x =\n  let y =\n    1\n  in\n  y\nin¦?",
+  ),
+  typed(
+    ~name="if: Enter in the then branch keeps its level",
+    ~init="¦",
+    ~typed="if c then\n1\n",
+    ~expected="if c then\n  1\n  ¦",
+  ),
+  typed(
+    ~name="if: `else` at line start dedents, its branch indents",
+    ~init="¦",
+    ~typed="if c then\n1\nelse\n2",
+    ~expected="if c then\n  1\nelse\n  2¦",
+  ),
+  typed(
+    ~name="if: `then` at line start dedents",
+    ~init="¦",
+    ~typed="if c\nthen\n1",
+    ~expected="if c\nthen\n  1¦",
+  ),
+  typed(
+    ~name="list: Enter after an element keeps the element level",
+    ~init="¦",
+    ~typed="[\n1,\n2\n",
+    ~expected="[\n  1,\n  2\n  ¦",
+  ),
+  typed(
+    ~name="list: `]` at line start dedents",
+    ~init="¦",
+    ~typed="[\n1,\n2\n]",
+    ~expected="[\n  1,\n  2\n]¦",
+  ),
+  typed(
+    ~name="tuple: `)` at line start dedents",
+    ~init="¦",
+    ~typed="(\n1,\n2\n)",
+    ~expected="(\n  1,\n  2\n)¦",
+  ),
+  typed(
+    ~name="module: Enter after a member keeps the member level",
+    ~init="¦",
+    ~typed="module M = {\nlet a = 1;\nlet b = 2;\n",
+    ~expected="module M = {\n  let a = 1;\n  let b = 2;\n  ¦?",
+  ),
+  typed(
+    ~name="module: `}` at line start dedents",
+    ~init="¦",
+    ~typed="module M = {\nlet a = 1;\nlet b = 2\n}",
+    ~expected="module M = {\n  let a = 1;\n  let b = 2\n}¦",
+  ),
+  typed(
+    ~name="case: align the second bar as soon as it is typed",
+    ~init="¦",
+    ~typed="case []\n| [] =>\n1 + 2\n|",
+    ~expected="case []\n| [] =>\n  1 + 2\n|¦?",
+  ),
+  typed(
+    ~name="case: rule of a function defined inline",
+    ~init="¦",
+    ~typed="let f = fun x -> case x | 0 => 5\n|",
+    ~expected="let f = fun x -> case x | 0 => 5\n  |¦?",
+  ),
+  /* case, closed */
+  typed(
+    ~name="case: Enter after an arm body keeps the body level",
+    ~init="case x\n| A =>\n  1¦\nend",
+    ~typed="\n",
+    ~expected="case x\n| A =>\n  1\n  ¦\nend",
+  ),
+  typed(
+    ~name="case: continuing an arm above the next rule keeps the body level",
+    ~init="case x\n| A =>\n  1¦\n| B => 2\nend",
+    ~typed="\n+ 2",
+    ~expected="case x\n| A =>\n  1\n  + 2¦\n| B => 2\nend",
+  ),
+  /* Slow cases type an entire second rule, checking each incomplete arrow. */
+  slow @@
+  typed(
+    ~name="case: `| B =>` at line start moves to arm level",
+    ~init="case x\n| A =>\n  1¦\nend",
+    ~typed="\n| B =>",
+    ~expected="case x\n| A =>\n  1\n| B =>¦?\nend",
+  ),
+  slow @@
+  typed(
+    ~name="case: the new rule's body follows at body level",
+    ~init="case x\n| A =>\n  1¦\nend",
+    ~typed="\n| B =>\n2",
+    ~expected="case x\n| A =>\n  1\n| B =>\n  2¦\nend",
+  ),
+  typed(
+    ~name="case: a bare `|` aligns immediately above end",
+    ~init="case x\n| A =>\n  1¦\nend",
+    ~typed="\n|",
+    ~expected="case x\n| A =>\n  1\n|¦?\nend",
+  ),
+  test_case(
+    "Format agrees with the typed bar before the arrow",
+    `Quick,
+    () => {
+      let z = parse_with_caret("case x\n| A =>\n  1¦\nend");
+      let z = perform(z, string_to_ltr_actions("\n|"));
+      check(
+        string,
+        "after Format",
+        printer(z),
+        printer(perform(z, [Format(Indent)])),
+      );
+    },
+  ),
+  test_case(
+    "pasting a rule dedents its existing line",
+    `Quick,
+    () => {
+      let z = parse_with_caret("case x\n| A =>\n  1\n  ¦\nend");
+      check(
+        string,
+        "pasted header and body",
+        "case x\n| A =>\n  1\n| B =>\n  2¦\nend",
+        perform(~settings=reindent_on, z, [Paste("| B =>\n2")]) |> printer,
+      );
+    },
+  ),
+  test_case(
+    "accepting a rule arrow preserves the rule margin",
+    `Slow,
+    () => {
+      /* Typing leaves the caret immediately after the equals, before
+         the implicit operand hole. */
+      let z =
+        perform(
+          parse_with_caret("case x\n| A =>\n  1\n  ¦\nend"),
+          string_to_ltr_actions("| B ="),
+        );
+      let expected = "case x\n| A =>\n  1\n| B =>¦?\nend";
+      let tab = CompletionQuery.tab_action(z) |> Option.value_exn;
+      check(string, "Tab", expected, perform(z, [tab]) |> printer);
+      check(
+        string,
+        "ApplyCompletion",
+        expected,
+        perform(z, [ApplyCompletion(Next)]) |> printer,
+      );
+      let z =
+        Zipper.set_buffer(
+          z,
+          ~mode=Unparsed,
+          ~content=TyDi.mk_unparsed_buffer(">"),
+        );
+      check(
+        string,
+        "accepted buffer",
+        expected,
+        perform(~settings=reindent_on, z, [Buffer(Accept)]) |> printer,
+      );
+    },
+  ),
+  typed(
+    ~name="case: Enter after a one-line arm stays at arm level",
+    ~init="case x\n| A => 1¦\nend",
+    ~typed="\n",
+    ~expected="case x\n| A => 1\n¦\nend",
+  ),
+  /* case, unclosed: the same rules, with `end` pending */
+  typed(
+    ~name="unclosed case: Enter after an arm body keeps the body level",
+    ~init="¦",
+    ~typed="case x\n| A =>\n1\n",
+    ~expected="case x\n| A =>\n  1\n  ¦",
+  ),
+  slow @@
+  typed(
+    ~name="unclosed case: `| B =>` moves to arm level, body follows",
+    ~init="¦",
+    ~typed="case x\n| A =>\n1\n| B =>\n2",
+    ~expected="case x\n| A =>\n  1\n| B =>\n  2¦",
+  ),
+  typed(
+    ~name="unclosed case: `end` at line start dedents",
+    ~init="¦",
+    ~typed="case x\n| A =>\n1\nend",
+    ~expected="case x\n| A =>\n  1\nend¦",
+  ),
+  typed(
+    ~name="nested unclosed cases: a rule goes to the innermost case",
+    ~init="¦",
+    ~typed="case x\n| A =>\ncase y\n| C =>\n1\n| D =>",
+    ~expected="case x\n| A =>\n  case y\n  | C =>\n    1\n  | D =>¦?",
+  ),
+  /* A case rule ends the pending child of an open tile before it: the
+     next rule is the case's, not part of an unfinished `let`'s
+     definition, nor of a bare `|`'s pattern */
+  /* A flush 1 starts a new partition, even inside the case. Its
+     indentation is the arm body's, outside the unfinished let. */
+  test_case("an open `let` in an arm does not nest the next rule", `Quick, () =>
+    check(
+      string,
+      "Format leaves the next rule at arm level",
+      "case x\n| A =>\n  let y =\n  1\n| B => 2\nend",
+      [Action.Format(Indent)]
+      |> perform(
+           parse_with_caret("case x\n| A =>\nlet y =\n1\n| B => 2\nend¦"),
+         )
+      |> Printer.of_zipper(~holes="", ~concave_holes=""),
+    )
+  ),
+  test_case("a bare `|` in an unclosed case", `Quick, () =>
+    check(
+      string,
+      "Format leaves the rules after a bare `|` at arm level",
+      "case x\n| A => 1\n|\n| B =>\n  2\n| C => 3",
+      [Action.Format(Indent)]
+      |> perform(
+           parse_with_caret("case x\n| A => 1\n|\n| B =>\n  2\n| C => 3¦"),
+         )
+      |> Printer.of_zipper(~holes="", ~concave_holes=""),
+    )
+  ),
+  /* a keyword that turns out to start an identifier: the line moves to
+     column 0 at `in`, and back to the block's level at `inp` */
+  first_expression(
+    ~typed="let x =\ninput",
+    ~expected="let x =\n  input¦",
+    ~completed="letx=inputin",
+  ),
+  first_expression(
+    ~typed="if c then\nelsewhere",
+    ~expected="if c then\n  elsewhere¦",
+    ~completed="ifcthenelsewhereelse",
+  ),
+  typed(
+    ~name="let: an identifier starting with `in` stays in the block",
+    ~init="¦",
+    ~typed="let x =\n1\ninput",
+    ~expected="let x =\n  1\n  ~input¦",
+  ),
+  typed(
+    ~name="case: an identifier starting with `end` stays in the body",
+    ~init="¦",
+    ~typed="case x\n| A =>\n1\nending",
+    ~expected="case x\n| A =>\n  1\n  ~ending¦",
+  ),
+  /* a hand-placed line is not moved back on the next keystroke */
+  test_case("a dedented line stays where the user puts it", `Quick, () =>
+    check(
+      string,
+      "re-indented by hand after `in`",
+      "let x =\n  1\n  in 2¦",
+      string_to_ltr_actions(" 2")
+      |> perform(parse_with_caret("let x =\n  1\n  in¦"))
+      |> Test_Editing.printer,
+    )
+  ),
+  /* #2708 (Enter on a block's last line, closer already below) */
+  typed(
+    ~name="2708: sum type: new line above `in` gets the summand level",
+    ~init="type A =\n  + X\n  + Y¦\nin\n1",
+    ~typed="\n+ Z",
+    ~expected="type A =\n  + X\n  + Y\n  + Z¦\nin\n1",
+  ),
+  typed(
+    ~name="2708: let definition: new line above `in` gets definition level",
+    ~init="let x =\n  1¦\nin\nx",
+    ~typed="\n+ 2",
+    ~expected="let x =\n  1\n  + 2¦\nin\nx",
+  ),
+  typed(
+    ~name="2708: nested: new line keeps the deeper level of the line above",
+    ~init="let f =\n  fun y ->\n    y¦\nin\nf",
+    ~typed="\n+ 1",
+    ~expected="let f =\n  fun y ->\n    y\n    + 1¦\nin\nf",
+  ),
+  slow @@
+  typed(
+    ~name="2708: case: last arm still goes to arm level for the next `|`",
+    ~init="case x\n| A => 1\n| B => 2¦\nend",
+    ~typed="\n| C => 3",
+    ~expected="case x\n| A => 1\n| B => 2\n| C => 3¦\nend",
+  ),
+  typed(
+    ~name="2708: empty line: Enter on a blank line above `in`",
+    ~init="let x =\n  1\n¦\nin\nx",
+    ~typed="\n+ 2",
+    ~expected="let x =\n  1\n\n  + 2¦\nin\nx",
+  ),
+  typed(
+    ~name="2708: module member: new line stays inside the braces",
+    ~init="module M = {\n  let a = 1;\n  let b = 2;¦\n}\nin\n1",
+    ~typed="\nlet c = 3;",
+    ~expected=
+      "module M = {\n  let a = 1;\n  let b = 2;\n  let c = 3;¦?\n}\nin\n1",
+  ),
+  typed(
+    ~name="2708: list: new element above `]` gets the element level",
+    ~init="[\n  1,\n  2¦\n]",
+    ~typed="\n, 3",
+    ~expected="[\n  1,\n  2\n  , 3¦\n]",
+  ),
+  /* #2708 (case rule typed on its own line), now from rule 2 */
+  typed_with(
+    ~settings=reindent_on,
+    ~name="2708: typed rule moves to arm level",
+    ~init="case x\n| A =>\n  1¦\n# todo #\nend",
+    ~typed="\n| B =>\n2",
+    ~expected="case x\n| A =>\n  1\n| B =>\n  2¦\n# todo #\nend",
+  ),
+  slow @@
+  typed_with(
+    ~settings=reindent_on,
+    ~name="2708: typed rule moves to arm level when nested tiles are complete",
+    ~init="case x\n| A =>\n  f(let y = 1 in y)\n| C =>\n  3¦\n# todo #\nend",
+    ~typed="\n| B =>\n2",
+    ~expected=
+      "case x\n| A =>\n  f(let y = 1 in y)\n| C =>\n  3\n| B =>\n  2¦\n# todo #\nend",
+  ),
+  /* changed from #2708, which kept these at body level */
+  slow @@
+  typed_with(
+    ~settings=reindent_on,
+    ~name=
+      "2708 changed: typed rule moves even when a nested tile is incomplete",
+    ~init="case x\n| A =>\n  f(let y = 1)\n| C =>\n  3¦\n# todo #\nend",
+    ~typed="\n| B =>\n2",
+    ~expected=
+      "case x\n| A =>\n  f(let y = 1)\n| C =>\n  3\n| B =>\n  2¦\n# todo #\nend",
+  ),
+  slow @@
+  typed(
+    ~name="2708 changed: typed rule moves with auto_reindent off",
+    ~init="case x\n| A =>\n  1¦\n# todo #\nend",
+    ~typed="\n| B =>\n2",
+    ~expected="case x\n| A =>\n  1\n| B =>\n  2¦\n# todo #\nend",
+  ),
+  slow @@
+  typed_with(
+    ~settings=reindent_on,
+    ~name="2708 changed: typed rule in an unclosed case moves to arm level",
+    ~init="case x\n| A =>\n  1\n  ¦",
+    ~typed="| B =>",
+    ~expected="case x\n| A =>\n  1\n| B =>¦?",
+  ),
+  /* F1: an enclosing tile's typed closer ends any unfinished inner tile's
+     pending child, so the closer lands at the enclosing tile's level */
+  typed(
+    ~name="unfinished let in case arm: `end` dedents to case level",
+    ~init="¦",
+    ~typed="case x\n| A =>\nlet y =\n1\nend",
+    ~expected="case x\n| A =>\n  let y =\n    1\nend¦",
+  ),
+  typed(
+    ~name="unfinished let in parens: `)` dedents to paren level",
+    ~init="¦",
+    ~typed="(let y =\n1\n)",
+    ~expected="(let y =\n  1\n)¦",
+  ),
+  typed(
+    ~name="unfinished let in list: `]` dedents to list level",
+    ~init="¦",
+    ~typed="[\nlet y =\n1\n]",
+    ~expected="[\n  let y =\n    1\n]¦",
+  ),
+  typed(
+    ~name="unfinished let in if-then: `else` dedents to if level",
+    ~init="¦",
+    ~typed="if c then\nlet y =\n1\nelse",
+    ~expected="if c then\n  let y =\n    1\nelse¦?",
+  ),
+  typed(
+    ~name="unfinished let in test: `end` dedents to test level",
+    ~init="¦",
+    ~typed="test\nlet y =\n1\nend",
+    ~expected="test\n  let y =\n    1\nend¦",
+  ),
+  typed(
+    ~name="unfinished if in parens: `)` dedents to paren level",
+    ~init="¦",
+    ~typed="(\nif c then\n1\n)",
+    ~expected="(\n  if c then\n    1\n)¦",
+  ),
+  typed(
+    ~name="unfinished if in case arm: `end` dedents to case level",
+    ~init="¦",
+    ~typed="case x\n| A =>\nif c then\n1\nend",
+    ~expected="case x\n| A =>\n  if c then\n    1\nend¦",
+  ),
+  typed(
+    ~name="nested unfinished lets in case arm: `end` dedents to case level",
+    ~init="¦",
+    ~typed="case x\n| A =>\nlet y =\nlet z =\n1\nend",
+    ~expected="case x\n| A =>\n  let y =\n    let z =\n      1\nend¦",
+  ),
+  typed(
+    ~name=
+      "unfinished let with blank line above `end`: blank line stays inside",
+    ~init="¦",
+    ~typed="case x\n| A =>\nlet y =\n1\n\nend",
+    ~expected="case x\n| A =>\n  let y =\n    1\n    \nend¦",
+  ),
+  test_case(
+    "Format: unfinished let in case arm puts `end` at case level", `Quick, () =>
+    check(
+      string,
+      "Format puts `end` at column 0",
+      "case x\n| A =>\n  let y =\n  1\nend",
+      [Action.Format(Indent)]
+      |> perform(parse_with_caret("case x\n| A =>\nlet y =\n1\nend¦"))
+      |> Printer.of_zipper(~holes="", ~concave_holes=""),
+    )
+  ),
+  /* F4: a comment directly above a case rule stays in the open let's
+     pending child (matching where Enter placed it) while the rule goes
+     to arm level */
+  slow @@
+  typed(
+    ~name="comment above a rule after an open let stays in the let",
+    ~init="¦",
+    ~typed="case x\n| A =>\nlet y =\n1\n# c #\n| B =>",
+    ~expected="case x\n| A =>\n  let y =\n    1\n    # c #\n| B =>¦?",
+  ),
+  test_case(
+    "Format: a comment above a rule stays with the preceding expression",
+    `Quick,
+    () => {
+      let check_body = (input, expected) =>
+        check(
+          string,
+          "the next rule starts at arm level",
+          "case x\n| A =>\n  let y =\n" ++ expected ++ "\n| B => 2\nend",
+          [Action.Format(Indent)]
+          |> perform(
+               parse_with_caret(
+                 "case x\n| A =>\nlet y =\n" ++ input ++ "\n| B => 2\nend¦",
+               ),
+             )
+          |> Printer.of_zipper(~holes="", ~concave_holes=""),
+        );
+      check_body("1\n# c #", "  1\n  # c #");
+      check_body("  1\n  # c #", "    1\n    # c #");
+    },
+  ),
+  test_case(
+    "Backspace reopens a paren at continuation level",
+    `Quick,
+    () => {
+      let z = perform(Zipper.init(), string_to_ltr_actions("(\n1\n)"));
+      check(string, "closed", "(\n  1\n)¦", printer(z));
+      check(
+        string,
+        "reopened",
+        "(\n  1\n  ¦",
+        perform(z, [bsp]) |> printer,
+      );
+    },
+  ),
+  test_case(
+    "Undo restores the line before the closing paren",
+    `Quick,
+    () => {
+      let m = Test_Undo.mk_model();
+      let closed =
+        List.fold_left(Token.to_list("(\n1\n)"), ~init=m, ~f=(m, s) =>
+          Test_Undo.apply(m, Test_Undo.insert(s))
+        );
+      let show = (m: Web.History.Model.t) =>
+        printer(Web.Page.Update.get_editor(m.current).editor.state.zipper);
+      check(string, "closed", "(\n  1\n)¦", show(closed));
+      check(
+        string,
+        "undone",
+        "(\n  1\n  ¦",
+        Test_Undo.apply(closed, Test_Undo.undo) |> show,
+      );
+    },
+  ),
+  /* Merely exposing an existing delimiter leaves its line alone. */
+  test_case(
+    "Backspace leaving `in` at line start does not dedent it", `Quick, () =>
+    check(
+      string,
+      "Backspace does not trigger rule 2",
+      "let x =\n  1\n  ¦in x",
+      [bsp, bsp]
+      |> perform(parse_with_caret("let x =\n  1\n  y ¦in x"))
+      |> Test_Editing.printer,
+    )
+  ),
+  typed(
+    ~name="leave a distant closing parenthesis alone",
+    ~init="¦\n  1\n  )",
+    ~typed="(",
+    ~expected="(¦\n  1\n  )",
+  ),
+  typed(
+    ~name="leave a distant in alone",
+    ~init="¦\n  1\n  in x",
+    ~typed="let x =",
+    ~expected="let x =¦\n  1\n  in x",
+  ),
+  typed_with(
+    ~settings=reindent_on,
+    ~name="typing `(` above moves a distant `)` line to column 0",
+    ~init="¦\n  1\n  )",
+    ~typed="(",
+    ~expected="(¦\n  1\n)",
+  ),
+  typed_with(
+    ~settings=reindent_on,
+    ~name="typing `let x =` above moves a distant `in` line to column 0",
+    ~init="¦\n  1\n  in x",
+    ~typed="let x =",
+    ~expected="let x =¦\n  1\nin x",
+  ),
+  /* F13: multiline comment continuation rows follow any line moved by rule 2 */
+  typed_with(
+    ~settings=reindent_on,
+    ~name="multiline comment follows a distant closer moved by rule 2",
+    ~init="¦\n  1\n  ) # a\n    b #",
+    ~typed="(",
+    ~expected="(¦\n  1\n) # a\n  b #",
+  ),
+  typed_with(
+    ~settings=reindent_on,
+    ~name="multiline comment follows a typed rule moved by rule 2",
+    ~init="case x\n| A =>\n  1\n  ¦ # a\n     b #",
+    ~typed="|",
+    ~expected="case x\n| A =>\n  1\n|¦? # a\n   b #",
+  ),
+  typed(
+    ~name="multiline comment follows a typed `in` moved by rule 2",
+    ~init="let x =\n  1\n  i¦ # a\n     b #",
+    ~typed="n",
+    ~expected="let x =\n  1\nin¦ # a\n   b #?",
+  ),
+  typed(
+    ~name="multiline comment follows a lost delimiter moved back by rule 2",
+    ~init="let x =\n  1\nin¦ # a\n    b #",
+    ~typed="p",
+    ~expected="let x =\n  1\n  ~inp¦ # a\n      b #",
+  ),
+  typed(
+    ~name="temporary keyword preserves a comment at the left margin",
+    ~init="let x =\n  1\n  i¦ # a\nb #",
+    ~typed="np",
+    ~expected="let x =\n  1\n  ~inp¦ # a\nb #",
+  ),
+  typed_with(
+    ~settings=reindent_on,
+    ~name="temporary keyword preserves each comment row's indentation",
+    ~init="let x =\n  1\n  i¦ # a\n b\n  c\n    d #",
+    ~typed="np",
+    ~expected="let x =\n  1\n  ~inp¦ # a\n b\n  c\n    d #",
+  ),
+  typed_with(
+    ~settings=reindent_on,
+    ~name=
+      "multiline comment is not double-shifted when LocalReformat and rule 2 both run",
+    ~init="let x =\n1\n  i¦ # a\n     b #",
+    ~typed="n",
+    ~expected="let x =\n  1\nin¦ # a\n   b #?",
+  ),
+  test_case(
+    "F15: clamped comment survives an unrelated delimiter edit elsewhere",
+    `Quick,
+    () => {
+      let z0 =
+        parse_with_caret("let x =\n  1\n  i¦ # a\nb #\nlet y =\n  2\n  i");
+      let z1 = perform(z0, [Insert("n")]);
+      let z2 = perform(z1, [move_point(~row=6, ~col=3, ()), Insert("n")]);
+      let z3 = perform(z2, [move_point(~row=2, ~col=2, ()), Insert("p")]);
+      check(
+        string,
+        "comment stays at left margin",
+        "let x =\n  1\n  ~inp¦~ # a\nb #\nlet y =\n  2\nin?",
+        printer(z3),
+      );
+    },
+  ),
+  test_case(
+    "clamped comment edited before moving back shifts normally",
+    `Quick,
+    () => {
+      let z0 = parse_with_caret("let x =\n  1\n  i¦ # a\nb #");
+      let z1 = perform(z0, [Insert("n")]);
+      /* edit the clamped comment so the saved original no longer matches */
+      let z2 = perform(z1, [move_point(~row=3, ~col=1, ()), Insert("z")]);
+      let z3 = perform(z2, [move_point(~row=2, ~col=2, ()), Insert("p")]);
+      check(
+        string,
+        "edited comment shifts right with its line",
+        "let x =\n  1\n  ~inp¦ # a\n  bz #",
+        printer(z3),
+      );
+    },
+  ),
+  typed(
+    ~name="rule directly after open let with no body moves to arm level",
+    ~init="case x\n| A =>\n  let y =\n    ¦\nend",
+    ~typed="| B =>",
+    ~expected="case x\n| A =>\n  let y =?\n| B =>¦?\nend",
+  ),
+  typed(
+    ~name=
+      "rule after comment in open let moves to arm level while comment stays",
+    ~init="case x\n| A =>\n  let y =\n    1\n    # c #\n    ¦\nend",
+    ~typed="| B =>",
+    ~expected="case x\n| A =>\n  let y =\n    1\n    # c #\n| B =>¦?\nend",
+  ),
+  test_case(
+    "uncommenting a closer triggers LocalReformat.go and follows comments",
+    `Quick,
+    () => {
+      let z0 = parse_with_caret("(\n1\n    + 2 # a\n        b #\n#)#¦");
+      let z1 = perform(~settings=reindent_on, z0, [ToggleLineComment]);
+      check(
+        string,
+        "contents re-indented and multiline comment shifted with its row",
+        "(\n  1\n  + 2 # a\n      b #\n)¦",
+        printer(z1),
+      );
+    },
+  ),
+  test_case(
+    "F17: clamped comment survives materialization and caret_to_start",
+    `Quick,
+    () => {
+      let z0 = parse_with_caret("let x =\n  1\n  i¦ # a\nb #");
+      let z1 = perform(z0, [Insert("n")]);
+      let z2 = perform(z1, [ApplyCompletion(All)]);
+      let z3 = perform(z2, [Insert("p")]);
+      check(
+        string,
+        "comment stays at left margin after ApplyCompletion(All)",
+        "let x =\n  1\n  ~inp¦ # a\nb #",
+        printer(z3),
+      );
+      let z4 = Zipper.caret_to_start(z1);
+      let z5 = perform(z4, [move_point(~row=2, ~col=2, ()), Insert("p")]);
+      check(
+        string,
+        "comment stays at left margin after caret_to_start",
+        "let x =\n  1\n  ~inp¦ # a\nb #",
+        printer(z5),
+      );
+    },
+  ),
+  test_case(
+    "F18: Cut of a closing paren restores continuation indentation",
+    `Quick,
+    () => {
+      let z = perform(Zipper.init(), string_to_ltr_actions("(\n1\n)"));
+      let z = perform(z, [Select(Resize(Local(Left, ByChar))), Cut]);
+      check(string, "reopened after Cut", "(\n  1\n  ¦", printer(z));
+    },
+  ),
+  test_case(
+    "F19: Backspace merging a leading delimiter across whitespace restores block indent",
+    `Quick,
+    () => {
+      let z1 = perform(parse_with_caret("let x =\n  1\nin ¦x"), [bsp]);
+      check(
+        string,
+        "space deletion merges `in` and `x` at block indent",
+        "let x =\n  1~\n  in¦x",
+        printer(z1),
+      );
+      let z2 = perform(parse_with_caret("let x =\n  1\nin\n¦x"), [bsp]);
+      check(
+        string,
+        "linebreak deletion merges `in` and `x` at block indent",
+        "let x =\n  1~\n  in¦x",
+        printer(z2),
+      );
+      let z3 =
+        perform(
+          ~settings={
+            ...default_settings,
+            Language.CoreSettings.indentation_ux: true,
+          },
+          parse_with_caret("let a =\n  let x =\n    1\n  in\n  ¦x"),
+          [bsp],
+        );
+      check(
+        string,
+        "indentation_ux line join merges `in` and `x` at block indent",
+        "let a =\n  let x =\n    1~\n    in¦x",
+        printer(z3),
+      );
+    },
+  ),
+];
+
 /* Issue 1783: a leftover closing delimiter or middle shard (its opener
    deleted) must not open a block over the code after it when indentation is
    recomputed. */
@@ -1305,6 +2320,7 @@ let deleted_opener_tests = [
 ];
 
 let tests = [
+  Test_EnterAbove.tests,
   ("Editing.IndentationLevelMap", level_map_tests),
   ("Editing.Indentation", indentation_tests),
   ("Editing.Indentation.DeletedOpener", deleted_opener_tests),
@@ -1312,4 +2328,5 @@ let tests = [
   ("Editing.GroutIndent", grout_indent_tests),
   ("Editing.SelectiveReindent", selective_reindent_tests),
   ("Editing.Indentation.Modules", module_indentation_tests),
+  ("Editing.Indentation.PendingDelimiters", pending_delimiter_tests),
 ];
