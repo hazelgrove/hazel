@@ -523,7 +523,7 @@ Single-argument cases (`Some(3) : Option(Int)`) keep a bare
 
 Naming the family again leaves its arguments unchanged. After
 `type B = Box`, a constructor expected at `Box(Int)`, `B(Int)` or a field
-of that type takes `Int` in all three cases (`Typ.unfold_to_family`).
+of that type takes `Int` in all three cases (`Typ.called_by_family`).
 
 A constructor holds its argument as it is, and evaluation does not look at it.
 So `C(e)` is elaborated with `e` cast to what `C` takes, and a constructor
