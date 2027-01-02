@@ -1942,18 +1942,28 @@ let comment_work = (~writes_hash, (before, (old, now), after)) => {
     let part = s => String.drop_suffix(tail(s), max(0, suffix - 1));
     touches(part(a)) || touches(part(b));
   };
+  let quoted = item => Token.is_quoted(text(item));
   switch (old, now) {
   /* A raw pair can also be formed inside what is currently a
      quoted literal on a later line of a recovered block. */
-  | ([a], [b])
-      when (comment(a) || Token.is_quoted(text(a))) && changed_pair(a, b) =>
+  | ([a], [b]) when (comment(a) || quoted(a)) && changed_pair(a, b) =>
     Some(`Pair)
   | ([a], [b])
       when unfinished(a) && unfinished(b) || comment(a) && closed(b) =>
     None
   | (_, [b]) when closed(b) && Option.is_none(before) => None
-  /* A released or pasted bare quote can pair with a later quote. */
-  | _ when List.exists(now, ~f=quote) => Some(`Quotes)
+  /* A released quote, or a bare quote inserted before existing code, can
+     pair with a later quote. */
+  | _
+      when
+        List.exists(now, ~f=quote)
+        && (
+          List.exists(old, ~f=comment)
+          && cut_comment(comment, old, now)
+          || Option.is_some(after)
+          && !List.exists(old, ~f=quote)
+        ) =>
+    Some(`Quotes)
   /* Closing a known unfinished end exposes its tail as code.
      No later delimiter existed, so the tail cannot contain another. */
   | ([a], _) when unfinished(a) && !List.exists(now, ~f=unfinished) => None

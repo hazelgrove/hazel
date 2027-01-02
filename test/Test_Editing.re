@@ -7765,7 +7765,7 @@ let inner_destruct_tests = [
     ~name="A bracket replaces a selection extending beyond a block comment",
     ~init={|#(ab§c)# ¦1|},
     ~insert="(",
-    ~goal={|#(ab(¦1?|},
+    ~goal={|?#(ab(¦1|},
   ),
   test_case(
     "Wrapping a probed number keeps its probe",
