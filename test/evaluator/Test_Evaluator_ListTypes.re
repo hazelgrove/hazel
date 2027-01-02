@@ -1206,18 +1206,7 @@ let complementary_casts = ((a, b, other)) => {
 
 let law = QuickAndSlow.law;
 
-let incomparable = (~ignore_constructor_types=?, expected, src) =>
-  Test_Evaluator_Prelude.evaluation_test(
-    ~ignore_constructor_types?,
-    src,
-    IdTagged.FreshGrammar.Exp.dynamic_error_hole(
-      AtOnce.exp(expected),
-      Incomparable,
-    ),
-    Test_Evaluator_Prelude.elaborate(AtOnce.exp(src)),
-  );
-
-let cast_result = (~marked=false, (expected, src)) =>
+let cast_result = (~error=?, (expected, src)) =>
   Alcotest.test_case(
     src,
     `Quick,
@@ -1234,13 +1223,9 @@ let cast_result = (~marked=false, (expected, src)) =>
       );
       Test_Evaluator_Prelude.stepper_agrees(src);
       Test_Evaluator_Prelude.evaluation_test(
+        ~error?,
         src,
-        marked
-          ? IdTagged.FreshGrammar.Exp.dynamic_error_hole(
-              AtOnce.exp(expected),
-              Incomparable,
-            )
-          : AtOnce.exp(expected),
+        AtOnce.exp(expected),
         elab,
       );
     },
@@ -1253,7 +1238,7 @@ let tests = (
     "A list of mixed tuples cast through ? agrees with its annotation and waits for a missing label",
   )
   @ List.map(
-      ~f=cast_result(~marked=false),
+      ~f=pair => cast_result(pair),
       [
         ("[(a=1,(b=2))]", "([(a=1,2)] : ?) : [(?,(b=Int))]"),
         ("false", "[? : Int] == ([] : [Int])"),
@@ -1289,11 +1274,11 @@ let tests = (
     )
   @ [
     cast_result(
-      ~marked=true,
+      ~error=Incomparable,
       ("[true] == []", "let x : ? = true in ([x] : ?) == (([] : [Int]) : ?)"),
     ),
     cast_result(
-      ~marked=true,
+      ~error=Incomparable,
       ("[] == []", "let x:[(?,{?})]=[]:[(Int,?)] in x==([]:[(Bool,?)]:?)"),
     ),
     Alcotest.test_case(
@@ -1425,26 +1410,37 @@ let tests = (
           "[] : [String]",
           "let xs : [?] = ([] : [Int]) in xs : [String]",
         );
-        incomparable(
+        check(
+          ~error=Incomparable,
           "[] == []",
           "(([] : [Int -> Int]) : ?) == (([] : [?]) : ?)",
         );
         check("false", "let xs = [] in xs == [1]");
         check("[] == []", "(([] : [(?=Int)]) : ?) == (([] : [(a=Int)]) : ?)");
         check("true", "(([] : [Int]) : ?) == (([] : [?]) : ?)");
-        incomparable("[] == []", "(([] : [Int]) : ?) == (([] : [Bool]) : ?)");
-        incomparable("[] == [1]", "(([] : [Bool]) : ?) == (([1] : [?]) : ?)");
+        check(
+          ~error=Incomparable,
+          "[] == []",
+          "(([] : [Int]) : ?) == (([] : [Bool]) : ?)",
+        );
+        check(
+          ~error=Incomparable,
+          "[] == [1]",
+          "(([] : [Bool]) : ?) == (([1] : [?]) : ?)",
+        );
         check(
           "([] : [Bool]) == []",
           "(((([] : [Int]) : ?) : [Bool]) : ?) == (([] : [Int]) : ?)",
         );
-        incomparable(
+        check(
           ~ignore_constructor_types=true,
+          ~error=Incomparable,
           "A([]) == A([])",
           "type S=+A(?) in A([] : [Int]) == A([] : [Bool])",
         );
-        incomparable(
+        check(
           ~ignore_constructor_types=true,
+          ~error=Incomparable,
           "A(None) == A(None)",
           "type S=+A(?) in A(None@<Int>) == A(None@<Bool>)",
         );

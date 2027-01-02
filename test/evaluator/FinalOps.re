@@ -5,13 +5,13 @@ open Language;
 /* Node permits up to 2^30 bits. For q = floor(limit / n), only a
    base between 2^q and 2^(q+1) can need a closer look. Shifting to
    that bit avoids counting every bit of a very large base in JS. */
-let oversized_power = (~limit=1073741824, base, exponent) => {
+let oversized_power = (~limit=1073741824, ~multiply=Z.mul, base, exponent) => {
   let x = Z.abs(Bigint.to_zarith_bigint(base));
   /* The caller has already ruled out exponents outside machine range. */
   let n = Option.value_exn(Bigint.to_int(exponent));
   let q = n == 0 ? 0 : limit / n;
   let leading = Z.shift_right(x, q);
-  if (n == 0 || Z.equal(leading, Z.zero)) {
+  if (n == 0 || Z.equal(x, Z.one) || Z.equal(leading, Z.zero)) {
     false;
   } else if (Z.gt(leading, Z.one) || limit mod n == 0) {
     true;
@@ -35,19 +35,36 @@ let oversized_power = (~limit=1073741824, base, exponent) => {
           (top, 0);
         } else {
           let (a, e) = power(k / 2);
-          let a = Z.mul(a, a);
-          let a = k mod 2 == 0 ? a : Z.mul(a, top);
+          let a = multiply(a, a);
+          let a = k mod 2 == 0 ? a : multiply(a, top);
           let drop = Int.max(0, Z.numbits(a) - precision);
           (round(a, drop), 2 * e + drop);
         };
       let (a, e) = power(n);
       Z.numbits(a) + e > limit - n * shift;
     };
-    /* Refine only when the two bounds straddle the limit. */
+    /* Rounding up can add a bit. Even before rounding the product,
+       the square times the top must fit. If the next refinement
+       could cross the limit, compare by division instead. */
+    let exact = () => {
+      /* x < 2^(q+1) and q >= 1, so x^(n/2) fits in q*n bits.
+         Build the largest allowed integer without forming 2^limit. */
+      let high = Z.shift_left(Z.one, limit - 1);
+      let largest = Z.logor(high, Z.pred(high));
+      let half = Z.pow(x, n / 2);
+      let room = Z.div(largest, half);
+      Z.gt(half, n mod 2 == 0 ? room : Z.div(room, x));
+    };
+    /* The JS implementation of numbits shifts one bit at a time.
+       Keep it on small mantissas even for a near tie at a huge limit. */
     let rec decide = precision =>
-      exceeds(precision, ~up=false)
-      || exceeds(precision, ~up=true)
-      && decide(precision * 2);
+      if (precision > 1024 || precision + 1 > limit / 3) {
+        exact();
+      } else {
+        exceeds(precision, ~up=false)
+        || exceeds(precision, ~up=true)
+        && decide(precision * 2);
+      };
     decide(32);
   };
 };
@@ -120,11 +137,41 @@ let exhausted = (name, arg: Exp.t): option(InvalidOperationError.t) =>
   | _ => None
   };
 
+let color_builtin = name =>
+  List.exists(BuiltinsColor.builtins, ~f=(fn: BuiltinsUtil.fn) =>
+    String.equal(name, fn.name)
+  );
+
+/* An RGB channel must fit a machine integer, also under a fade. */
+let rec wide_rgb = color =>
+  switch (DHExp.strip_ascriptions(color).term) {
+  | Tuple(args) => List.exists(args, ~f=e => wide_rgb(TupleEntry.value(e)))
+  | Ap(
+      _,
+      { term: Constructor("Rgb", _), _ },
+      { term: Tuple(channels), _ },
+    ) =>
+    List.exists(channels, ~f=channel =>
+      switch (TupleEntry.value(channel).term) {
+      | Atom(Int(n)) => Option.is_none(Bigint.to_int(n))
+      | _ => false
+      }
+    )
+  | Ap(
+      _,
+      { term: Constructor("Fade", _), _ },
+      { term: Tuple([Unlabeled(inner), _]), _ },
+    ) =>
+    wide_rgb(inner)
+  | _ => false
+  };
+
 /* Why a primitive has no result on data it can unbox. */
 let outside_domain = (name, arg: Exp.t): option(InvalidOperationError.t) => {
   let error = (undefined, err) =>
     Option.some_if(undefined, err: InvalidOperationError.t);
   switch (name, arg.term) {
+  | _ when color_builtin(name) => error(wide_rgb(arg), IntegerTooBig)
   | ("string_unescaped", Atom(String(s))) =>
     /* The whole input must be readable as the contents of a string. */
     error(
@@ -622,47 +669,41 @@ let tuple_input = (kind: Ctx.custom_statics, v: Exp.t) =>
   | _ => false
   };
 
-let repeated_fields = (name, arg: Exp.t) =>
-  switch (name, arg.term) {
-  | ("from_lvs", ListLit((pairs, _))) =>
-    /* The declared input type checks each pair. It cannot say that the
-       strings in different pairs must be distinct. */
-    let field = (pair: Exp.t) =>
-      switch (pair.term) {
-      | Tuple(fields) => TupleEntry.find("label", fields)
-      /* A non-pair fails the input type check. */
-      | _ => None
-      };
-    let labels =
-      List.filter_map(pairs, ~f=pair =>
-        switch (field(pair)) {
-        | Some({ term: Atom(String(s)), _ }) => Some(s)
-        /* Only a known string witnesses a repeated name. */
-        | _ => None
-        }
-      );
-    List.contains_dup(labels, ~compare=String.compare);
-  | _ => false
+let accepts_input = (name, arg) =>
+  switch (Ctx.lookup_var(Builtins.ctx_init(None), name)) {
+  | Some({ custom_statics: Some(kind), _ }) => tuple_input(kind, arg)
+  | Some({ typ, _ }) =>
+    switch (Types.head(Typ.normalize(Builtins.ctx_init(None), typ))) {
+    | Arrow(input, _) =>
+      supplies(~from_lvs=String.equal(name, "from_lvs"), arg, input)
+    /* No declaration of a demand cannot justify a stop. */
+    | _ => true
+    }
+  | None => true
   };
 
-let accepts_input = (name, arg) =>
-  !repeated_fields(name, arg)
-  && (
-    switch (Ctx.lookup_var(Builtins.ctx_init(None), name)) {
-    | Some({ custom_statics: Some(kind), _ }) => tuple_input(kind, arg)
-    | Some({ typ, _ }) =>
-      switch (Types.head(Typ.normalize(Builtins.ctx_init(None), typ))) {
-      | Arrow(input, _) =>
-        supplies(~from_lvs=String.equal(name, "from_lvs"), arg, input)
-      /* No declaration of a demand cannot justify a stop. */
-      | _ => true
-      }
-    | None => true
-    }
-  );
+/* Color operations inspect every channel, even under Fade. The
+   constructor alone cannot supply a color with a hole in it. */
+let builtin = (~complete, name, arg) =>
+  Option.is_some(exhausted(name, arg))
+  || (complete || !color_builtin(name))
+  && accepts_input(name, arg);
 
-let builtin = (name, arg) =>
-  Option.is_some(exhausted(name, arg)) || accepts_input(name, arg);
+/* A reported name must occur in at least two different pairs. */
+let repeated = (name, pairs) =>
+  List.count(pairs, ~f=(pair: Exp.t) =>
+    switch (pair.term) {
+    | Tuple(fields) =>
+      Option.exists(TupleEntry.find("label", fields), ~f=label =>
+        switch (DHExp.strip_ascriptions(label).term) {
+        | Atom(String(s)) => String.equal(name, s)
+        | _ => false
+        }
+      )
+    | _ => false
+    }
+  )
+  >= 2;
 
 /* The operation and its operands must explain this particular error. */
 let domain_error = (op: Exp.t, err: InvalidOperationError.t) => {
@@ -671,9 +712,14 @@ let domain_error = (op: Exp.t, err: InvalidOperationError.t) => {
     | BinOp(op, { term: Atom(x), _ }, { term: Atom(y), _ }) =>
       arithmetic(op, x, y)
     | Ap(_, { term: BuiltinFun(name), _ }, arg) =>
-      switch (exhausted(name, arg)) {
-      | Some(_) as reason => reason
-      | None => accepts_input(name, arg) ? outside_domain(name, arg) : None
+      switch (name, arg.term, err) {
+      | ("from_lvs", ListLit((pairs, _)), RepeatedLabel(label)) =>
+        Option.some_if(repeated(label, pairs), err)
+      | _ =>
+        switch (exhausted(name, arg)) {
+        | Some(_) as reason => reason
+        | None => accepts_input(name, arg) ? outside_domain(name, arg) : None
+        }
       }
     /* Nothing else is an operation on data. */
     | _ => None

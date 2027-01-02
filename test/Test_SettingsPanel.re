@@ -120,7 +120,25 @@ let settings_format =
         incremental_eval: false,
       },
     };
+    let off =
+      Settings.Update.update(
+        ~mode=Scratch,
+        ~tutorial_reference_available=false,
+        ~action=Sidebar(Problems(ToggleCollapsed("", Runtime))),
+        ~settings=off,
+      ).
+        model;
     Settings.Store.import(Settings.Store.serialize(off));
+    check(
+      bool,
+      "runtime section stays collapsed",
+      true,
+      SidebarModel.Settings.is_collapsed(
+        "",
+        Runtime,
+        Settings.Store.load().sidebar.problems,
+      ),
+    );
     check(
       bool,
       "switch round trip",
@@ -131,22 +149,23 @@ let settings_format =
     let with_header = (settings, header) =>
       String.substr_replace_first(
         Settings.Store.serialize(settings),
-        ~pattern="(format 2)",
+        ~pattern="(format 3)",
         ~with_=header,
       );
     List.iter(
       [
         with_header(initial, ""),
         with_header(initial, "(format 1)"),
-        with_header(initial, "(format 3)"),
+        with_header(initial, "(format 2)"),
+        with_header(initial, "(format 4)"),
         "(",
-        "((format 2))",
+        "((format 3))",
       ],
       ~f=data => {
         check_raises(
           "reject unsupported format",
           Settings.Store.Unsupported_format(
-            "Unsupported settings format. Expected format 2.",
+            "Unsupported settings format. Expected format 3.",
           ),
           () =>
           Settings.Store.import(data)
@@ -161,7 +180,7 @@ let settings_format =
     );
     HazelDB.kv_save(
       Settings.Store.key_string,
-      with_header(off, "(format 1)"),
+      with_header(off, "(format 2)"),
     );
     check(
       bool,

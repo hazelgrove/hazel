@@ -14,6 +14,7 @@ type t =
   | ListIndexOutOfBounds
   | NoMatchingElement
   | MissingKey
+  | RepeatedLabel([@enumerate.custom ["a"]] string)
   | Incomparable;
 
 let err_msg: t => string;

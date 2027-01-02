@@ -3395,19 +3395,33 @@ let from_lvs_undoes_to_lvs = (tuple: string): verdict =>
      );
 
 /* PROPERTY. to_lvs gives back the pairs that from_lvs made a tuple of. If a label
-   is in two of them, from_lvs stays unapplied to the original pairs. */
+   is in two of them, the error names such a label on the original call. */
 let to_lvs_undoes_from_lvs = ({ labels, pairs }: label_value_pairs): verdict =>
   if (List.contains_dup(labels, ~compare=String.compare)) {
     switch (result("from_lvs(" ++ pairs ++ ")"), result(pairs)) {
     | (
-        Some({ term: Ap(_, { term: BuiltinFun("from_lvs"), _ }, arg), _ }),
+        Some({
+          term:
+            DynamicErrorHole(
+              { term: Ap(_, { term: BuiltinFun("from_lvs"), _ }, arg), _ },
+              RepeatedLabel(name),
+            ),
+          _,
+        }),
         Some(input),
       )
         when
-          Option.value(same_value(~holes=false, input, arg), ~default=false) =>
+          List.count(labels, ~f=String.equal(name)) >= 2
+          && Option.value(
+               same_value(~holes=false, input, arg),
+               ~default=false,
+             ) =>
       Holds
     | (Some(v), _) =>
-      Fails("expected from_lvs on the original pairs, got " ++ show(v))
+      Fails(
+        "expected a repeated label on the original from_lvs call, got "
+        ++ show(v),
+      )
     | (None, _) => Fails("from_lvs has static errors")
     };
   } else {
@@ -4053,7 +4067,7 @@ let tests = (
     ),
     law(
       ~tries=8,
-      "to_lvs gives back the pairs, or a label is in two of them",
+      "to_lvs gives back the pairs, or from_lvs names a repeated label",
       ~count=160,
       ~enough=160,
       ~print=({ pairs, _ }) => pairs,

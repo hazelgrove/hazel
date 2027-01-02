@@ -35,6 +35,7 @@ let dhexp_typ = testable_exp();
 
 let evaluation_test =
     (
+      ~error=?,
       ~ignore_constructor_types=?,
       ~ignore_dynamic_errors=?,
       msg,
@@ -44,7 +45,11 @@ let evaluation_test =
   check(
     testable_exp(~ignore_constructor_types?, ~ignore_dynamic_errors?, ()),
     msg,
-    expected,
+    switch (error) {
+    | None => expected
+    | Some(reason) =>
+      IdTagged.FreshGrammar.Exp.dynamic_error_hole(expected, reason)
+    },
     evaluate(unevaluated),
   );
 
@@ -451,6 +456,7 @@ let parse_and_evaluate = (s: string) => evaluate(elaborate(parse_exp(s)));
 
 let parse_and_evaluate_test =
     (
+      ~error=?,
       ~msg: option(string)=?,
       ~ignore_constructor_types=?,
       ~ignore_dynamic_errors=?,
@@ -458,6 +464,7 @@ let parse_and_evaluate_test =
       actual: string,
     ) =>
   evaluation_test(
+    ~error?,
     ~ignore_constructor_types?,
     ~ignore_dynamic_errors?,
     Option.value(~default=expected ++ " == " ++ actual, msg),

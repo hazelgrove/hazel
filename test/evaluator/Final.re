@@ -711,7 +711,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
     | Constructor(_) => callable(f) ? why : Option.first_some(why, failed)
     | Fun(p, _, _, _) => patterns(~site=Exp.rep_id(f), [p], v, why)
     | BuiltinFun(name) =>
-      if (!FinalOps.builtin(name, v)) {
+      if (!FinalOps.builtin(~complete=Option.is_none(why), name, v)) {
         Option.first_some(why, failed);
       } else {
         /* Outside its domain it must step too, to an error hole. */

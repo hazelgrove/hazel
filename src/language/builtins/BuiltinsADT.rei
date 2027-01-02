@@ -108,6 +108,8 @@ module Color: {
     | Transparent;
   let ctr: string => Exp.t;
   let exp_of: t => Exp.t;
+  /* None needs more data. A complete color can exceed the machine range. */
+  let read: Exp.t => option(result(t, InvalidOperationError.t));
   let of_exp: Exp.t => option(t);
   let num: float => string;
   let to_css: t => string;

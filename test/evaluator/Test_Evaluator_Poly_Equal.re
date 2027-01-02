@@ -45,8 +45,8 @@ let tests = (
       `Quick,
       () =>
       parse_and_evaluate_test(
-        ~ignore_dynamic_errors=true,
         ~ignore_constructor_types=true,
+        ~error=Incomparable,
         "Some(a=1, b=2) == Some(a=3, c=2)",
         "type T = + Some(?) in Some((a=1, b=2)) == Some((a=3, c=2))",
       )
@@ -265,13 +265,11 @@ let tests = (
       `Quick,
       () => {
         evaluation_test(
-          ~ignore_dynamic_errors=true,
           "Hidden inconsistency caught in dynamics",
           dynamic_error_hole(elaborate(parse_exp("1 == 1.")), Incomparable),
           elaborate(parse_exp("let x: ? = 1 in let y: ? = 1. in x == y")),
         );
         evaluation_test(
-          ~ignore_dynamic_errors=true,
           "Hidden containing arrow caught in dynamics",
           dynamic_error_hole(
             elaborate(parse_exp("(fun x -> x) == (fun x -> x)")),
@@ -280,7 +278,6 @@ let tests = (
           elaborate(parse_exp("let f = fun x -> x in f == f")),
         );
         evaluation_test(
-          ~ignore_dynamic_errors=true,
           "Labeled tuple with different labels",
           dynamic_error_hole(
             elaborate(parse_exp("(a=1, b=2) == (a=1, c=2)")),
@@ -289,7 +286,6 @@ let tests = (
           elaborate(parse_exp("(a=1, b=2) == (a=1, c=2)")),
         );
         evaluation_test(
-          ~ignore_dynamic_errors=true,
           "Labeled tuple with rearragned labels",
           dynamic_error_hole(
             elaborate(parse_exp("(a=1, b=2) == (b=2, a=1)")),
@@ -298,7 +294,6 @@ let tests = (
           elaborate(parse_exp("(a=1, b=2) == (b=2, a=1)")),
         );
         evaluation_test(
-          ~ignore_dynamic_errors=true,
           "Typfun is not comparable",
           ~ignore_constructor_types=true,
           dynamic_error_hole(
@@ -308,7 +303,6 @@ let tests = (
           elaborate(parse_exp("let f = typfun X -> 1 in f == f")),
         );
         evaluation_test(
-          ~ignore_dynamic_errors=true,
           "Hidden containing arrow in tuple caught in dynamics",
           ~ignore_constructor_types=true,
           dynamic_error_hole(

@@ -1236,8 +1236,100 @@ let near_a_literal = {
   );
 };
 
-/* Every operation that can fail, at operands on both sides of what it accepts
-   and at holes, also when it ends up in a function's body. */
+/* Draw the operands independently, including values at both ends of
+   each range. Keep large exponents outside machine range so the
+   evaluator rejects them before attempting to allocate a huge result. */
+let partial_call = st => {
+  module Lists = Test_Evaluator_Builtins_Lists;
+  let pick = choices => Programs.pick(choices, st);
+  let text = () =>
+    pick([{|""|}, {|"a"|}, {|"1"|}, {|"true"|}, {|"-1"|}, "?"]);
+  let pattern = () => pick([{|"["|}, {|"a"|}, "?"]);
+  let small = () => pick(["0", "1", "(-1)", "?"]);
+  let integer = () => pick([small(), "2147483648", "(-2147483649)"]);
+  let decimal = () =>
+    pick(["0.", "1.", "(-1.)", "2147483648.", "nan", "infinity", "?"]);
+  let xs = () => pick(["[]", Lists.literal(Lists.lists.gen(st))]);
+  let pairs = () => Test_LabelSoundness.label_value_pairs(st).pairs;
+  let color = () => {
+    let rgb = "Rgb(" ++ integer() ++ ", " ++ small() ++ ", 0)";
+    pick(["Transparent", rgb, "Fade(" ++ rgb ++ ", 50.)"]);
+  };
+  let nat = () => pick(["0", "1", "?"]);
+  let (names, args) =
+    pick([
+      (["from_lvs"], [pairs]),
+      (["head", "tail"], [xs]),
+      (["nth"], [xs, () => pick([small(), "8", "1 / 0"])]),
+      (["find"], [xs, () => "fun x -> " ++ pick(["false", "true", "?"])]),
+      (["assoc"], [() => pick(["[]", "[(0,1)]", "[(0,1),(0,2)]"]), small]),
+      (["string_match"], [pattern, text]),
+      (["string_replace"], [pattern, text, text]),
+      (["string_search"], [pattern, text, integer]),
+      (["string_sub"], [text, integer, integer]),
+      (["string_unescaped"], [() => pick([text(), {|"\q"|}, {|"\123"|}])]),
+      (
+        [
+          "int_of_string",
+          "sint_of_string",
+          "nat_of_string",
+          "float_of_string",
+          "bool_of_string",
+        ],
+        [text],
+      ),
+      (["nat_of_int", "sint_of_int"], [integer]),
+      (["nat_of_sint"], [small]),
+      (["sint_of_nat"], [() => pick([nat(), "2147483648"])]),
+      (["int_of_float", "sint_of_float", "nat_of_float"], [decimal]),
+      (["int_divide", "int_mod"], [integer, small]),
+      (["int_power"], [small, () => pick([small(), "2147483648"])]),
+      (["sint_divide", "sint_mod", "sint_power"], [small, small]),
+      (["nat_divide", "nat_mod"], [nat, nat]),
+      (["nat_power"], [nat, () => pick([nat(), "2147483648"])]),
+      (["float_mod"], [decimal, decimal]),
+      (["color_lightness"], [color]),
+      (
+        [
+          "color_lighten",
+          "color_darken",
+          "color_saturate",
+          "color_rotate",
+          "color_with_lightness",
+          "color_fade",
+        ],
+        [color, decimal],
+      ),
+      (["color_mix"], [color, color, decimal]),
+    ]);
+  let name = pick(names);
+  let call =
+    name
+    ++ "("
+    ++ String.concat(~sep=", ", List.map(args, ~f=f => f()))
+    ++ ")";
+  switch (name) {
+  | "sint_power"
+  | "sint_divide"
+  | "sint_mod"
+  | "nat_of_sint" => "(use SInt in " ++ call ++ ")"
+  | "nat_power"
+  | "nat_divide"
+  | "nat_mod"
+  | "sint_of_nat" => "(use Nat in " ++ call ++ ")"
+  | _ => call
+  };
+};
+
+/* Each operation must progress and preserve its type, including when
+   it stops at a hole or a marked error inside a larger result. */
+let operations_progress = src => {
+  let exp = Programs.parse(src);
+  let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+  ignore(check_example(info, exp, elab));
+  true;
+};
+
 let operations_on_any_operands = {
   let gen = st => {
     let pick = options => Programs.pick(options, st);
@@ -1260,67 +1352,53 @@ let operations_on_any_operands = {
         "string_length",
         "B",
       ]);
-    let text = () => pick([{|"a"|}, {|"1"|}, "?"]);
-    let pattern = () => pick([{|"["|}, {|"["|}, {|"a"|}, "?"]);
     let number = () => pick(["0", "1", "(-1)", "?"]);
-    let call = (name, args) =>
-      name ++ "(" ++ String.concat(~sep=", ", args) ++ ")";
+    let comparison = operand =>
+      Printf.sprintf(
+        "((%s) : ?) %s ((%s) : ?)",
+        operand(),
+        pick(["==", "!="]),
+        operand(),
+      );
     let operation = () =>
-      switch (
-        pick([
-          `Compare,
-          `Compare,
-          `ModuleComparison,
-          `Lookup,
-          `Match,
-          `Replace,
-          `Search,
-          `Sub,
-          `Parse,
-          `Arithmetic,
-        ])
-      ) {
-      | `Compare =>
-        Printf.sprintf(
-          "((%s) : ?) %s ((%s) : ?)",
-          value(),
-          pick(["==", "!="]),
-          value(),
-        )
-      | `ModuleComparison =>
-        let operand = () => "{type U=(" ++ pick(["?", "a", "b"]) ++ "=Int)}";
-        Printf.sprintf(
-          "(%s : ?) %s (%s : ?)",
-          operand(),
-          pick(["==", "!="]),
-          operand(),
-        );
-      | `Lookup =>
-        call("nth", [pick(["[]", "[1]"]), pick([number(), "?", "1 / 0"])])
-      | `Match => call("string_match", [pattern(), text()])
-      | `Replace => call("string_replace", [pattern(), text(), text()])
-      | `Search => call("string_search", [pattern(), text(), number()])
-      | `Sub => call("string_sub", [text(), number(), number()])
-      | `Parse =>
-        call(
-          pick([
-            "int_of_string",
-            "sint_of_string",
-            "nat_of_string",
-            "float_of_string",
-            "bool_of_string",
-          ]),
-          [text()],
+      switch (pick([`Compare, `Compare, `Module, `List, `Arithmetic])) {
+      | `Compare => comparison(value)
+      | `Module =>
+        let label = () => pick(["?", "a", "b"]);
+        let member = () => "type U=(" ++ label() ++ "=Int)";
+        if (Programs.percent(50, st)) {
+          comparison(() => "{" ++ member() ++ "}");
+        } else {
+          /* Differing siblings can settle the data comparison even when
+             the payloads disagree. The label can then matter again. */
+          "(type S = + C(?) in "
+          ++ comparison(() =>
+               Printf.sprintf(
+                 "{%s; let x=C(%s); let y=%s}",
+                 member(),
+                 pick(["1", "true"]),
+                 pick(["0", "1"]),
+               )
+             )
+          ++ ")";
+        };
+      | `List =>
+        /* An empty list can supply the only evidence of a label or function. */
+        comparison(() =>
+          Test_Evaluator_ListTypes.empty(
+            pick(["?", "Int -> Int", "(?=Int)", "(a=Int)", "(b=Int)"]),
+          )
         )
       | `Arithmetic =>
-        let (a, b) = (number(), number());
-        pick([a ++ " / " ++ b, a ++ " ** " ++ b, call("int_mod", [a, b])]);
+        let mode = pick(["", "use SInt in ", "use Nat in "]);
+        "(" ++ mode ++ number() ++ pick([" / ", " ** "]) ++ number() ++ ")";
       };
     let payload = pick(["?", "Int", "(a=Int)", "(?=Int)", "(?=Int)"]);
     Printf.sprintf("type T = + A + B(%s) in ", payload)
     ++ {
       let operations =
-        List.init(4, ~f=_ => operation()) |> String.concat(~sep=", ");
+        [operation(), partial_call(st), partial_call(st), partial_call(st)]
+        |> String.concat(~sep=", ");
       Programs.percent(30, st)
         ? "let x = (" ++ operations ++ ") in fun y -> (x, y)"
         : "(" ++ operations ++ ")";
@@ -1331,12 +1409,7 @@ let operations_on_any_operands = {
     ~count=150,
     "Progress and preservation for an operation on any operands",
     QCheck.make(~print=Fn.id, gen),
-    src => {
-      let exp = Programs.parse(src);
-      let (info, elab) = StandaloneProgram.statics_and_elab(exp);
-      ignore(check_example(info, exp, elab));
-      true;
-    },
+    operations_progress,
   );
 };
 
@@ -1497,29 +1570,40 @@ let branch_examples = [
   ),
 ];
 
-/* Small limits let us check both sides of the exact bit count.
-   Shifting the base also exercises rounding before multiplication. */
+/* Compare against a small exact power. Every intermediate used by
+   the estimate must itself fit the simulated host limit. */
+let power_fits = ((x, shift, n)) => {
+  let base = Z.shift_left(Z.of_int(x), shift);
+  let bits = Z.numbits(Z.pow(base, n));
+  let too_big = limit => {
+    let multiply = (a, b) => {
+      let product = Z.mul(a, b);
+      if (Z.numbits(product) > limit) {
+        QCheck.Test.fail_reportf("a product exceeds the %d-bit limit", limit);
+      };
+      product;
+    };
+    FinalOps.oversized_power(
+      ~limit,
+      ~multiply,
+      Bigint.of_zarith_bigint(base),
+      Bigint.of_int(n),
+    );
+  };
+  !too_big(bits) && too_big(bits - 1);
+};
+
 let power_size =
   QuickAndSlow.law(
     ~quick=24,
     ~count=120,
-    "A power fits in its exact bit count and no fewer bits",
+    "A power fits in its exact bit count and testing it stays within the limit",
     QCheck.triple(
       QCheck.int_range(2, 1000),
       QCheck.int_range(0, 64),
       QCheck.int_range(1, 24),
     ),
-    ((x, shift, n)) => {
-      let base = Z.shift_left(Z.of_int(x), shift);
-      let bits = Z.numbits(Z.pow(base, n));
-      let too_big = limit =>
-        FinalOps.oversized_power(
-          ~limit,
-          Bigint.of_zarith_bigint(base),
-          Bigint.of_int(n),
-        );
-      !too_big(bits) && too_big(bits - 1);
-    },
+    power_fits,
   );
 
 let operations = () => {
@@ -1740,6 +1824,13 @@ let operations = () => {
     "an earlier difference",
     false,
     eq(pair(1, left), pair(2, right)),
+  );
+  let reversed = (k, v) =>
+    Exp.temp(Tuple([Unlabeled(v), Unlabeled(n(k))]));
+  expect_stop(
+    "a later difference",
+    false,
+    eq(reversed(1, left), reversed(2, right)),
   );
   expect_stop("the same prefix", true, eq(pair(1, left), pair(1, right)));
   expect_stop(
@@ -2387,6 +2478,15 @@ let undefined_marks = {
     /* Only the operation, not what is around it. */
     check("[1 / 0, 2]", [("1 / 0", zero)]),
     says("head([])", "An empty list has no head or tail"),
+    check(
+      {|from_lvs([("a", 1), ("a", 2)])|},
+      [
+        (
+          {|from_lvs(^^table([(label="a", value=1), (label="a", value=2)]))|},
+          {|The label "a" occurs more than once|},
+        ),
+      ],
+    ),
     says("tail([])", "An empty list has no head or tail"),
     check("undefined", []),
     check("(1 / 0, true)", [("1 / 0", zero)]),

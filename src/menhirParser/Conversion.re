@@ -612,7 +612,7 @@ module rec Exp: {
     | DynamicErrorHole(e, s) =>
       dynamic_error_hole(
         of_menhir_ast(e),
-        Language.InvalidOperationError.t_of_sexp(sexp_of_string(s)),
+        Language.InvalidOperationError.t_of_sexp(Sexplib.Sexp.of_string(s)),
       )
     | IndicationExp(e) => {
         annotation: true,
