@@ -1599,6 +1599,25 @@ x",
           )
         }
       ),
+      test_case("Module-typed function parameter", `Quick, () =>
+        exp_check(
+          fn(
+            Pat.parens(
+              Pat.asc(
+                Pat.var("m"),
+                Typ.sig_([
+                  Language.Sig.fresh(SigType(TPat.var("T"), None)),
+                  Sig.sig_let(Pat.asc(Pat.var("x"), Typ.var("T"))),
+                ]),
+              ),
+            ),
+            dot(var("m"), Label.label("x")),
+            None,
+            None,
+          ),
+          {|fun (m : { type T; let x : T }) -> m.x|},
+        )
+      ),
       test_case("Signature with abstract type member", `Quick, () =>
         exp_check(
           let_(

@@ -1138,6 +1138,33 @@ in 1|},
         dhexp_of_uexp(parse_exp({|let m = { let x = 1 } in m.x|})),
       )
     ),
+    test_case(
+      "Module-typed function parameter keeps the signature",
+      `Quick,
+      () => {
+        let s_tx =
+          Test_Statics_Prelude.expected_typ(
+            Typ.sig_([
+              Language.Sig.fresh(SigType(TPat.var("T"), None)),
+              Sig.sig_let(Pat.asc(Pat.var("x"), Typ.var("T"))),
+            ]),
+          );
+        alco_check(
+          {|fun (m : { type T; let x : T }) -> m.x|},
+          Exp.(
+            fn(
+              Pat.asc(Pat.var("m"), s_tx),
+              dot(var("m"), Label.label("x")),
+              Some(s_tx),
+              None,
+            )
+          ),
+          dhexp_of_uexp(
+            parse_exp({|fun (m : { type T; let x : T }) -> m.x|}),
+          ),
+        );
+      },
+    ),
     test_case("Module with sig annotation keeps the signature", `Quick, () =>
       alco_check(
         {|let m : { let x : Int } = { let x = 1 } in m|},
