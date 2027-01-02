@@ -32,6 +32,7 @@ type t = {
   assist: bool,
   dynamics: bool,
   probe_all: bool,
+  incremental_eval: bool,
   auto_reindent: bool,
   format_shortcut: FormatShortcut.t,
   indentation_ux: bool,

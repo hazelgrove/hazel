@@ -362,6 +362,7 @@ let other_marks_on_a_typ =
           IsDeferral(InAp),
           FreeConstructor("A"),
           CtrPatMissingArg("A"),
+          CtrExtraArg("A"),
           CompareFun({
             ty,
             found: {
@@ -1163,10 +1164,10 @@ let tests = (
     ),
     marks_by_sort(
       "A sum with an entry that is not a constructor is marked whole",
-      "let x : (A + B(Int)) = (? : (A + B(String) + Int)) in x",
+      "let x : (A + B(Int)) = (? : (A + B(String) + [Int])) in x",
       [
-        "Typ: Expected a constructor, found type Int",
-        "Typ: Expecting type + A + B(Int) but got inconsistent type + A + B(String) + Int",
+        "Typ: Expected a constructor, found type [Int]",
+        "Typ: Expecting type + A + B(Int) but got inconsistent type + A + B(String) + [Int]",
       ],
     ),
     marks_by_sort(
@@ -1303,30 +1304,95 @@ let tests = (
       "type T = A(Int) + B in case A(1) | A(x) => x | B => 0 end",
       [],
     ),
+    marked_once(
+      "A nullary constructor of the expected sum, applied, is marked once",
+      "let x : + U = U(3) in 1",
+      "Constructor U takes no argument",
+    ),
+    marked_once(
+      "A nullary constructor of the expected family, applied, is marked once",
+      "type T(a) = N + S(a) in let x : T(Int) = N(3) in 1",
+      "Constructor N takes no argument",
+    ),
+    marked_once(
+      "A nullary constructor of the matched sum, applied, is marked once",
+      "module M = { type T = + A } in fun (x : M.T) -> case x | A(n) => 1 end",
+      "Constructor A takes no argument",
+    ),
+    marked_once(
+      "A deferred constructor keeps its expected payload",
+      "(Some(_) : Bool -> Option(Int))",
+      "Expecting type Bool -> Option(Int) but got inconsistent type Int -> Option(Int)",
+    ),
+    marked_once(
+      "A supplied field of a deferred constructor is checked at its instance",
+      "type T(a) = + B((a,a)) in let f : Int -> T(Int) = B(true,_) in f(0)",
+      "Expecting type Int but got inconsistent type Bool",
+    ),
+    marked_once(
+      "An explicitly instantiated nullary constructor cannot be deferred",
+      "None@<Int>(_)",
+      "Constructor None takes no argument",
+    ),
+    marked_once(
+      "A nullary constructor given its types and applied is marked once",
+      "(None@<Int>)(3)",
+      "Constructor None takes no argument",
+    ),
+    marked_once(
+      "A nullary constructor given too many types and applied is not marked for the argument",
+      "None@<Int, Int>(3)",
+      "The polymorphic value takes 1 type argument, got 2",
+    ),
+    marked_once(
+      "A module of a constructor's looks, given a type and applied, is no function",
+      "module M = typfun a -> 1 in M@<Int>(3)",
+      "Expecting type ? -> ? but got inconsistent type Int",
+    ),
+    marked_once(
+      "A nullary constructor in parentheses, partially applied, is marked once",
+      "let x : + U = (U)(_) in 1",
+      "Constructor U takes no argument",
+    ),
+    marked_once(
+      "An unapplied constructor where a function of two arguments is expected does not fit",
+      "let f : Int -> Int -> (+ S(Int)) = S in 1",
+      "Expecting type Int -> Int -> (+ S(Int)) but got inconsistent type Int -> (+ S(Int))",
+    ),
+    marked_once(
+      "Parentheses around an applied term that is no function do not repeat its mark",
+      "(1)(2)",
+      "Expecting type ? -> ? but got inconsistent type Int",
+    ),
+    marked_once(
+      "A nullary constructor where a function is expected does not fit",
+      "let f : Int -> (+ U) = U in 1",
+      "Expecting type Int -> (+ U) but got inconsistent type (+ U)",
+    ),
     marks_by_sort(
       "An applied nullary constructor pattern is marked on its head and matches as a hole",
       "type T = A(Int) + B in case B | B(x) => 1 | A(y) => y end",
-      ["Pat: Expecting type ? -> ? but got inconsistent type T"],
+      ["Pat: Constructor B takes no argument"],
     ),
     marks_by_sort(
       "A constructor in the scrutinee's module is known even with an extra argument",
       "module M = { type T = + B } in case (? : M.T) | B(_) => 1 end",
-      ["Pat: Expecting type ? -> ? but got inconsistent type M.T"],
+      ["Pat: Constructor B takes no argument"],
     ),
     marks_by_sort(
       "An outer constructor with a payload cannot take a nullary pattern's place",
       "type U = + B(Int) in module M = { type T = + B } in case (? : M.T) | (B)(_) => 1 end",
-      ["Pat: Expecting type ? -> ? but got inconsistent type M.T"],
+      ["Pat: Constructor B takes no argument"],
     ),
     marks_by_sort(
       "An outer constructor with a payload cannot take a nullary expression's place",
       "type U = + B(Int) in module M = { type T = + B } in let x : M.T = B(1) in x",
-      ["Exp: Expecting type ? -> ? but got inconsistent type M.T"],
+      ["Exp: Constructor B takes no argument"],
     ),
     marks_by_sort(
       "A folded constructor of an anonymous sum is known even with an extra argument",
       "case (? : (+ B)) | ^^fold(B)(_) => 1 end",
-      ["Pat: Expecting type ? -> ? but got inconsistent type (+ B)"],
+      ["Pat: Constructor B takes no argument"],
     ),
     marks_by_sort(
       "A nullary constructor in an expected result type is known even at an arrow",
@@ -1341,12 +1407,12 @@ let tests = (
     marks_by_sort(
       "Parentheses around a nullary constructor head do not repeat its mark",
       "type T = A(Int) + B in case B | ((B))(x) => 1 | A(y) => y end",
-      ["Pat: Expecting type ? -> ? but got inconsistent type T"],
+      ["Pat: Constructor B takes no argument"],
     ),
     marks_by_sort(
       "A folded nullary constructor head is marked once and matches as a hole",
       "type T = A(Int) + B in case B | ^^fold(B)(x) => 1 end",
-      ["Pat: Expecting type ? -> ? but got inconsistent type T"],
+      ["Pat: Constructor B takes no argument"],
     ),
     marks_by_sort(
       "A parenthesized free constructor head still matches as a hole",
@@ -2175,12 +2241,12 @@ let tests = (
              ],
            ),
            (
-             "(+ A + Int)",
-             "(+ A(Int) + Int)",
+             "(+ A + [Int])",
+             "(+ A(Int) + [Int])",
              [
-               "Typ: Expected a constructor, found type Int",
-               "Typ: Expected a constructor, found type Int",
-               "Typ: Expecting type + A + Int but got inconsistent type + A(Int) + Int",
+               "Typ: Expected a constructor, found type [Int]",
+               "Typ: Expected a constructor, found type [Int]",
+               "Typ: Expecting type + A + [Int] but got inconsistent type + A(Int) + [Int]",
              ],
            ),
            (

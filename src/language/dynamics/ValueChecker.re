@@ -49,13 +49,13 @@ module ValueCheckerEVMode: {
 
 module CV = Transition(ValueCheckerEVMode);
 
-let rec check = (~mode, ~in_closure=?, env, d) =>
-  CV.transition(check(~mode), ~mode, ~in_closure?, env, d);
+let rec check = (~mode, env, d) =>
+  CV.transition(check(~mode), ~mode, env, d);
 
-let check_value = (~in_closure=?, env, d) =>
-  check(~mode=`Environment, ~in_closure?, env, d);
+let check_value = (env, d) => check(~mode=`Environment, env, d);
 
-/* In a result a function has no closure around it, which it would still get
-   where variables are kept in environments. */
-let is_value = (exp: Exp.t): bool =>
-  Poly.equal(check(~mode=`Substitution, Environment.empty, exp), Value);
+/* A displayed result can contain bare functions. Substitution mode
+   classifies them without taking a step to close them. */
+let classify = check(~mode=`Substitution, Environment.empty);
+
+let is_value = exp => Poly.equal(classify(exp), Value);

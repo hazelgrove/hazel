@@ -420,7 +420,7 @@ let apart =
       let rec head = (tp: TPat.t) =>
         switch (tp.term) {
         | Var(x) =>
-          let site = TyVar.named_at(x, TPat.rep_id(tp));
+          let site = TPat.declared_name(tp, x);
           let b = bind(~member?, ~sibling?, ~definition?, ~site, x);
           let below = add(scope, b);
           (below, below, TPat.rename(TyVar.of_written(b.text), tp));

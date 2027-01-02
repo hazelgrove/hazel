@@ -1412,7 +1412,7 @@ let list_label_hole_cast_test =
         ("let x : [(?=Int)] = ([(?=1)] : ?) in x", "[(?=1):(?=Int)]"),
         (
           "let x : [(a=?, ?=Int)] = ([(a=1, ?=2)] : ?) in x",
-          "[(a=1, ?=2):(a=?, ?=Int)]",
+          "[(a=1, ?=2):(a=Int, ?=Int)]",
         ),
       ],
       ~f=((src, expected)) => {

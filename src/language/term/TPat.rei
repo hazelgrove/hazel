@@ -22,6 +22,8 @@ let temp: term => t;
 let to_written: t => t;
 
 let place_of_name: t => option(Id.t);
+/* The name bound by a declaration, including in a copy of it. */
+let declared_name: (t, TyVar.t) => TyVar.t;
 
 /* Whether a binder list does not say how many it binds. A hole alone, as in
    `poly ? -> …`, is a list not yet written: it stands for any binders, one or
