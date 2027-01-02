@@ -3626,7 +3626,34 @@ let same_path = (~same_type, a, b) => {
         )
       | (Path(Instantiate(f, x)), Path(Instantiate(g, y))) =>
         same(f, g) && same_type(x, y)
-      | _ => fast_equal(a, b)
+      /* Matching pairs of path steps and products are handled above and
+         wrappers are stripped first, so pairing them with any other form
+         cannot be equal. */
+      | (Path(Select(_) | Call(_) | Instantiate(_)) | Prod(_), _)
+      | (_, Path(Select(_) | Call(_) | Instantiate(_)) | Prod(_)) => false
+      /* Every remaining form is a leaf or non-path type on both sides
+         (wrappers and recursive path forms on the right are handled above). */
+      | (
+          Path(Literal(_) | Hidden(_) | This) | Unknown(_) | Atom(_) |
+          DrvQuoteTy(_) |
+          Var(_) |
+          List(_) |
+          Arrow(_) |
+          Sum(_) |
+          Deferral |
+          Label(_) |
+          Rec(_) |
+          Poly(_) |
+          ProdProjection(_) |
+          ProdExtension(_) |
+          TypAbs(_) |
+          TypParamAp(_) |
+          TypTuple(_) |
+          Sig(_) |
+          TypeMember(_),
+          _,
+        ) =>
+        fast_equal(a, b)
       }
     );
   same(a, b);
