@@ -22,24 +22,28 @@ let persist = (zipper: Zipper.t) => {
   };
 };
 
-/* A multi probe has no printed trigger. Compare its anchors and the
-   probes hidden by the user by piece position, ignoring automatic anchors
-   that follow the caret. Do no extra walk in the common case. */
-let multi_positions = (z: Zipper.t) => {
+/* A multi probe has no printed trigger. Even a manual trigger can
+   reattach to a different piece when a delimiter is unmatched.
+   Compare positions, ignoring automatic anchors that follow the caret. */
+let probe_positions = (z: Zipper.t) => {
   let r = z.refractors;
   let anchors =
     Id.Map.filteri(r.multis.ids, ~f=(~key, ~data as _) =>
       !List.mem(r.autoprobe_target, key, ~equal=Id.equal)
     );
-  if (Id.Map.is_empty(anchors)) {
+  let has_multi = !Id.Map.is_empty(anchors);
+  if (!has_multi && List.is_empty(r.manuals)) {
     [];
   } else {
+    let manuals = Id.Map.of_list(r.manuals);
     Zipper.unselect_and_zip(~erase_buffer=true, z)
     |> Segment.IDs.all
     |> List.filter_mapi(~f=(i, id) => {
+         let manual = Id.Map.mem(manuals, id);
          let anchor = Id.Map.mem(anchors, id);
-         let hidden = Id.Map.mem(r.multis.suppressed, id);
-         anchor || hidden ? Some((i, anchor, hidden)) : None;
+         let hidden = has_multi && Id.Map.mem(r.multis.suppressed, id);
+         manual || anchor || hidden
+           ? Some((i, manual, anchor, hidden)) : None;
        });
   };
 };
@@ -61,7 +65,7 @@ let text_and_models = (z: Zipper.t) => {
     );
   let text =
     MarkerParse.to_text(~projector_to_segment, ~refractor_seg_to_seg, z);
-  (text, (models^, multi_positions(z)));
+  (text, (models^, probe_positions(z)));
 };
 
 let changed = (~text, ~models, z) => {
@@ -70,12 +74,15 @@ let changed = (~text, ~models, z) => {
   || !Poly.equal(current_models, Lazy.force(models));
 };
 
+let changed_from_zipper = (~original, zipper) => {
+  let (text, models) = text_and_models(original);
+  changed(~text, ~models=lazy(models), zipper);
+};
+
 /* Leave untouched instructor cells to the exercise so later changes to
    the exercise are seen. Ignore caret, selection and transient probes. */
 let persist_changed = (~original: Zipper.t, zipper: Zipper.t): option(t) => {
-  let (text, models) = text_and_models(original);
-  changed(~text, ~models=lazy(models), zipper)
-    ? Some(persist(zipper)) : None;
+  changed_from_zipper(~original, zipper) ? Some(persist(zipper)) : None;
 };
 
 /* A text-backed slide: the program text (a committed .hz file) is the

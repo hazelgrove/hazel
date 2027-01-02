@@ -87,14 +87,15 @@ module Model = {
     };
 
   let unpersist = (~settings, ~instructor_mode, persistent: persistent) => {
+    let specs = ExerciseSettings.exercises();
     let exercises =
       List.map2_exn(
-        ExerciseSettings.exercises, // TODO: Move this
+        specs, // TODO: Move this
         persistent.exercise_data |> List.map(~f=snd),
         ~f=unpersist_exercise(~settings, ~instructor_mode),
       );
     let current =
-      List.findi(ExerciseSettings.exercises, ~f=(_, spec: exercise_spec) =>
+      List.findi(specs, ~f=(_, spec: exercise_spec) =>
         Id.equal(id_of_spec(spec), persistent.cur_exercise)
       )
       |> Option.value_map(~default=0, ~f=fst);
@@ -125,27 +126,74 @@ module Model = {
     | Theorem(e) => e.module_name
     };
 
-  let export_exercise_module = (e: exercise): string =>
+  let module_name_or_default = (e: exercise): string => {
+    let name =
+      ExerciseText.sanitize_module_name(get_exercise_module_name(e));
+    String.is_empty(name) ? "UnnamedExerciseModule" : name;
+  };
+
+  /* (filename, contents) of "Export Exercise Module": a code or theorem
+     exercise's .hzt source, for hazel-programs/exercises/ (see
+     ExerciseText); a derivation exercise's OCaml module. */
+  let export_exercise_file =
+      (~confirm, e: exercise): option((string, string)) => {
+    let module_name = module_name_or_default(e);
+    let to_hzt = ExerciseText.to_file(~confirm);
     switch (e) {
-    | Code(e) => CodeExercise.export_module({ eds: e.editors })
-    | Derivation(e) => DerivationExercise.export_module({ eds: e.editors })
-    | Theorem(t) => TheoremExerciseMode.Model.export_module(t)
+    | Code(c) =>
+      to_hzt(
+        Code(
+          CodeExercise.map(
+            {
+              ...c.editors,
+              module_name,
+            },
+            ed => ed.state.zipper,
+            ed => ed.state.zipper,
+          ),
+        ),
+      )
+    | Theorem(t) =>
+      to_hzt(
+        Theorem({
+          ...TheoremExerciseMode.Model.spec_of_t(t),
+          module_name,
+        }),
+      )
+    | Derivation(d) =>
+      Some((
+        module_name ++ ".ml",
+        DerivationExercise.export_module({ eds: d.editors }),
+      ))
+    };
+  };
+
+  /* "Export Transitionary Exercise Module": a derivation exercise as
+     program strings, to carry it across a Zipper.t change. Code and
+     theorem exercises are text already (their "Export Exercise Module"
+     survives the change), so they have no such export and the instructor
+     menus only offer it for derivations. */
+  let transitionary_export = (e: exercise) =>
+    switch (e) {
+    | Derivation(d) =>
+      Some(
+        () =>
+          (
+            module_name_or_default(e) ++ ".ml",
+            DerivationExercise.export_transitionary_module(
+              d.spec.module_name,
+              { eds: d.editors },
+            ),
+          ),
+      )
+    | Code(_)
+    | Theorem(_) => None
     };
 
-  let export_transitionary_module = (e: exercise): string =>
-    switch (e) {
-    | Code(e) =>
-      CodeExercise.export_transitionary_module(
-        e.editors.module_name,
-        { eds: e.editors },
-      )
-    | Derivation(e) =>
-      DerivationExercise.export_transitionary_module(
-        e.editors.module_name,
-        { eds: e.editors },
-      )
-    | Theorem(_) => "(* Theorem exercises do not have an exportable transitionary module *)\n"
-    };
+  let has_transitionary_export = e =>
+    Option.is_some(transitionary_export(e));
+  let export_transitionary_file = e =>
+    Option.map(transitionary_export(e), ~f=export => export());
 
   // Used for the assistant or something
   let get_editor = (model: t): CodeEditable.Model.t => {
@@ -184,7 +232,7 @@ module StoreExerciseKey =
     [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = Haz3lcore.Id.t;
     let default = () =>
-      List.hd_exn(ExerciseSettings.exercises) |> Model.id_of_spec;
+      List.hd_exn(ExerciseSettings.exercises()) |> Model.id_of_spec;
     let key = Store.CurrentExercise;
   });
 
@@ -251,7 +299,7 @@ module Store = {
             let key = Model.id_of_spec(spec);
             (key, load_exercise(~settings, key, spec, ~instructor_mode));
           },
-        ExerciseSettings.exercises,
+        ExerciseSettings.exercises(),
       );
     {
       cur_exercise,
@@ -292,7 +340,7 @@ module Store = {
                 |> exported(spec),
               );
             },
-          ExerciseSettings.exercises,
+          ExerciseSettings.exercises(),
         ),
     }
     |> sexp_of_exercise_export
@@ -330,7 +378,7 @@ module Store = {
           let _ = init_exercise(~settings, spec, ~instructor_mode);
           ();
         },
-      ExerciseSettings.exercises,
+      ExerciseSettings.exercises(),
     );
   };
 };
@@ -348,32 +396,25 @@ module Update = {
     | ExportModule
     | ExportSubmission
     | ExportTransitionary;
-  let export_exercise_module = (exercises: Model.t): unit => {
-    let exercise = Model.get_current(exercises);
-    let module_name =
-      StringUtil.isEmptyOrWhitespace(
-        exercise |> Model.get_exercise_module_name,
+  let download = file =>
+    Option.iter(file, ~f=((filename, contents)) =>
+      JsUtil.download_string_file(
+        ~filename,
+        ~content_type="text/plain",
+        ~contents,
       )
-        ? "UnnamedExerciseModule" : exercise |> Model.get_exercise_module_name;
-    let filename = module_name ++ ".ml";
-    let content_type = "text/plain";
-    let contents = Model.export_exercise_module(exercise);
-    JsUtil.download_string_file(~filename, ~content_type, ~contents);
-  };
+    );
 
-  let export_transitionary = (exercises: Model.t) => {
-    let exercise = Model.get_current(exercises);
-    let module_name =
-      StringUtil.isEmptyOrWhitespace(
-        exercise |> Model.get_exercise_module_name,
-      )
-        ? "UnnamedExerciseModule" : exercise |> Model.get_exercise_module_name;
-    // .ml files because show uses OCaml syntax (dune handles seamlessly)
-    let filename = module_name ++ ".ml";
-    let content_type = "text/plain";
-    let contents = Model.export_transitionary_module(exercise);
-    JsUtil.download_string_file(~filename, ~content_type, ~contents);
-  };
+  let export_exercise_module = exercises =>
+    download(
+      Model.export_exercise_file(
+        ~confirm=JsUtil.confirm,
+        Model.get_current(exercises),
+      ),
+    );
+
+  let export_transitionary = exercises =>
+    download(Model.export_transitionary_file(Model.get_current(exercises)));
 
   let update =
       (~globals: Globals.t, ~schedule_action, action: t, model: Model.t) => {
@@ -439,7 +480,7 @@ module Update = {
       /* Rebuild the current exercise from its registered spec, whatever
          its kind. `exercises` is index-aligned with
          `ExerciseSettings.exercises` (see `Model.unpersist`). */
-      let spec = List.nth_exn(ExerciseSettings.exercises, model.current);
+      let spec = List.nth_exn(ExerciseSettings.exercises(), model.current);
       let exercise =
         Model.exercise_of_spec(
           ~settings=globals.settings.core,
@@ -594,11 +635,19 @@ module Selection = {
                  ~action=inject(ExportModule),
                  ExportExerciseModule,
                ),
-               ContextualAction.of_shortcut(
-                 ~action=inject(ExportTransitionary),
-                 ExportTransitionaryExerciseModule,
-               ),
-             ];
+             ]
+             @ (
+               if (Model.has_transitionary_export(current)) {
+                 [
+                   ContextualAction.of_shortcut(
+                     ~action=inject(ExportTransitionary),
+                     ExportTransitionaryExerciseModule,
+                   ),
+                 ];
+               } else {
+                 [];
+               }
+             );
            } else {
              [];
            }
@@ -695,7 +744,8 @@ module View = {
     };
   };
 
-  let file_menu = (~globals: Globals.t, ~inject: Update.t => 'a, _: Model.t) => {
+  let file_menu =
+      (~globals: Globals.t, ~inject: Update.t => 'a, model: Model.t) => {
     let reset_button =
       Widgets.button_named(
         Icons.trash,
@@ -795,7 +845,9 @@ module View = {
     let dev_group_exercises = () =>
       NutMenu.item_group(
         "Developer Export",
-        [instructor_export, instructor_transitionary_export],
+        Model.has_transitionary_export(Model.get_current(model))
+          ? [instructor_export, instructor_transitionary_export]
+          : [instructor_export],
       );
 
     if (globals.settings.instructor_mode) {
