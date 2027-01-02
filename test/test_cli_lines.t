@@ -171,6 +171,20 @@ keeps its positions too.
     --> -:1:32
     --> -:1:19
     --> -:1:24
+  $ printf '^^probe(^^probe(^^probe(x) + 1)); y : (1, 2)' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep ' --> ' errors
+    --> -:1:40
+    --> -:1:43
+    --> -:1:25
+    --> -:1:35
+  $ printf '^^probe(^^probe_table(^^probe(x) + 1)); y : (1, 2)' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep ' --> ' errors
+    --> -:1:46
+    --> -:1:49
+    --> -:1:31
+    --> -:1:41
 
 A pin discards an unused option. Its spelling still counts in the file,
 and must not undo the grouping correction on the earlier probe.
