@@ -1905,7 +1905,15 @@ let gen_edit = (~size) => {
       Key(Util.Direction.equal(side, Left) ? at + 1 : at, side),
     );
   };
-  oneof_weighted([(24, gen_local_edit(~size)), (1, after_annotation)]);
+  let keyword = {
+    let+ (text, at, part) = Test_EditSequence.keyword_paste;
+    (text, Over(Pasted, at, at, part));
+  };
+  oneof_weighted([
+    (24, gen_local_edit(~size)),
+    (1, after_annotation),
+    (1, keyword),
+  ]);
 };
 
 /* A later edit can change a tile before the caret. Start some runs

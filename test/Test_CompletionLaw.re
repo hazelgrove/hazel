@@ -569,7 +569,12 @@ let tests = (
     exposed_spaces,
     materialized_calls,
     ...law(
-         ~cases,
+         ~quick=2,
+         ~parts=20,
+         /* Both short generators always try Tab. Longer histories can
+            make an offer in the middle of an unrelated edit. */
+         ~cases=QCheck.Gen.oneof([scenarios, calls]),
+         ~slow_cases=cases,
          ~start,
          ~kinds=["offer", "tokens"],
          "Tab and accept-all keep code and insert the offer where shown",

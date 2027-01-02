@@ -3271,6 +3271,7 @@ and line = {
   typed: bool,
 }
 and ty =
+  | Unit
   | Int
   | Bool
   | List(ty)
@@ -3289,6 +3290,7 @@ and fault =
 
 let rec ty_text =
   fun
+  | Unit => "()"
   | Int => "Int"
   | Bool => "Bool"
   | List(ty) => "[" ++ ty_text(ty) ++ "]"
@@ -3325,6 +3327,7 @@ let rec signature_text = (members: list(member)): string => {
 /* What a type of a signature is where [types] are those declared above it. */
 let rec meant = (types, ty) =>
   switch (ty) {
+  | Unit => Unit
   | Int => Int
   | Bool => Bool
   | List(ty) => List(meant(types, ty))
@@ -3378,6 +3381,7 @@ let reorder = (order: list(int), items: list((member, 'a))): list('a) => {
 let rec module_text = (~order=[], types, members: list(member)): string => {
   let rec value = (types, ty) =>
     switch (ty) {
+    | Unit => "()"
     | Int => "1"
     | Bool => "true"
     | List(ty) => "[" ++ value(types, ty) ++ "]"
@@ -3436,7 +3440,7 @@ let type_names = (member: member): list(string) =>
     )
   };
 
-let gen_members: QCheck.Gen.t(list(member)) = {
+let (gen_members, gen_siblings) = {
   open QCheck.Gen;
   let fault =
     oneof_weighted([
@@ -3448,7 +3452,7 @@ let gen_members: QCheck.Gen.t(list(member)) = {
     ]);
   let ty = types =>
     oneof([
-      oneof_list([Int, Bool, List(Int)]),
+      oneof_list([Unit, Int, Bool, List(Int)]),
       List.is_empty(types)
         ? return(Int)
         : map2(
@@ -3521,7 +3525,47 @@ let gen_members: QCheck.Gen.t(list(member)) = {
         let+ rest = members(~depth, ~types, ~i=i + 1, n - 1);
         [member, ...rest];
       };
-  int_range(1, 4) >>= members(~depth=1, ~types=[], ~i=0);
+  /* Choose the type once, so a second member of that type is common
+     even for (). Either implementation can have a fault of its own. */
+  let siblings = {
+    let+ t = oneof([return(Unit), ty([])])
+    and+ first = fault
+    and+ second = fault;
+    let value = (name, fault) =>
+      Value(
+        {
+          keyword: "let",
+          name,
+          typed: true,
+        },
+        t,
+        fault,
+      );
+    [value("a", first), value("b", second)];
+  };
+  let all =
+    oneof_weighted([
+      (9, int_range(1, 4) >>= members(~depth=1, ~types=[], ~i=0)),
+      (1, siblings),
+      /* Repeat the names in a fresh scope. Choose its type and faults
+         independently, so looking up a member one level out can matter. */
+      (
+        1,
+        {
+          let+ outer = siblings
+          and+ inner = siblings;
+          /* module_lines compares upper-case X and Y names with
+             their lower-case let bindings. This is the third outer item. */
+          let nested = {
+            keyword: "module",
+            name: "X2",
+            typed: true,
+          };
+          outer @ [Module(nested, inner, Right)];
+        },
+      ),
+    ]);
+  (all, siblings);
 };
 
 /* The value of a program, and its errors, each as its term and its kind: a
@@ -3657,6 +3701,7 @@ let rec names_no_type_in_itself = (members: list(member)): bool =>
     | Type(name, ty, _) =>
       let rec free = (
         fun
+        | Unit
         | Int
         | Bool
         | Implicit => true
@@ -3673,8 +3718,9 @@ let rec names_no_type_in_itself = (members: list(member)): bool =>
    signature of a member. The right module has no error. */
 let named_signature =
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=1,
     ~count=1000,
+    ~parts=48,
     "A module checked at a signature and at a name for it is the same",
     QCheck.make(
       QCheck.Gen.(
@@ -3762,9 +3808,9 @@ type second_names = {
   route: alias_route,
   binders: (string, string),
 };
-let gen_second_names: QCheck.Gen.t(second_names) = {
+let second_names_for = members => {
   open QCheck.Gen;
-  let+ members = map(without_faults, gen_members)
+  let+ members = map(without_faults, members)
   and+ own = bool
   and+ ty = int_range(0, 9)
   and+ x = int_range(0, 9)
@@ -3806,6 +3852,8 @@ let gen_second_names: QCheck.Gen.t(second_names) = {
     binders: (first, second),
   };
 };
+
+let gen_second_names = second_names_for(gen_members);
 
 let with_alias = (binder, name, body) => {
   let alias = List.last_exn(String.split(binder, ~on=' '));
@@ -3888,13 +3936,15 @@ let type_shown =
    the types are known would do for this; that the name is one for `A`
    (Ctx.var_entry's known) shows where it is hidden, as its types go by `A`
    then. */
-let second_names =
+let second_names = {
+  let cases = gen => QCheck.make(gen, ~print=by_names(~at=0, ~value=0));
   QuickAndSlow.law(
-    ~quick=2,
+    ~slow_cases=cases(gen_second_names),
+    ~quick=1,
     ~count=1000,
     ~parts=40,
     "A module by a second name is the same module",
-    QCheck.make(gen_second_names, ~print=by_names(~at=0, ~value=0)),
+    cases(second_names_for(gen_siblings)),
     drawn => {
       QCheck.assume(names_no_type_in_itself(drawn.members));
       QCheck.assume(declares_types_once(drawn.members));
@@ -3909,7 +3959,7 @@ let second_names =
         value_and_errors(~by_term=false, by_names(drawn, ~at=0, ~value=0));
       List.for_all(
         QuickAndSlow.share(
-          ~quick=4,
+          ~quick=2,
           ~key=by_names(drawn, ~at=0, ~value=0),
           List.cartesian_product([0, 1, 2], [0, 1, 2]),
         ),
@@ -3930,19 +3980,26 @@ let second_names =
       );
     },
   );
+};
+
+/* Present a generated signature and its implementation in different
+   orders and binding forms. */
+let module_cases = members =>
+  QCheck.make(
+    QCheck.Gen.(pair(pair(members, gen_order), oneof_list(ways))),
+    ~print=(((members, order), (_, program))) =>
+    program(signature_text(members), "", module_text(~order, [], members))
+  );
 
 /* A name that a `let` can bind is said of a module as of a value, but for what a
    `let` line quantifies. */
 let module_lines =
   QuickAndSlow.law(
-    ~quick=20,
+    ~quick=3,
     ~count=1000,
+    ~parts=10,
     "A `module` line is read as the `let` line of its name and type",
-    QCheck.make(
-      QCheck.Gen.(pair(pair(gen_members, gen_order), oneof_list(ways))),
-      ~print=(((members, order), (_, program))) =>
-      program(signature_text(members), "", module_text(~order, [], members))
-    ),
+    module_cases(gen_members),
     (((members, order), (_, program))) => {
       let rec as_let = (members: list(member)): list(member) =>
         List.map(
@@ -3964,6 +4021,7 @@ let module_lines =
         switch (ty) {
         | List(ty) => List(let_ty(ty))
         | Named(path) => Named(in_lower_case(path))
+        | Unit
         | Int
         | Bool
         | Implicit => ty
@@ -4030,6 +4088,7 @@ type reading =
 
 let rec reading = (scope: list(member), ty: ty): reading =>
   switch (ty) {
+  | Unit
   | Int
   | Bool
   | Implicit
@@ -4071,6 +4130,7 @@ and reading_at = (scope, path) =>
    for U. That is an error too where the signature says something else of U. */
 let rec takes_another = (scope: list(member), ty: ty): bool =>
   switch (ty) {
+  | Unit
   | Int
   | Bool
   | Implicit => false
@@ -4236,14 +4296,11 @@ let errors_by_term = (program: string): list(string) => {
 
 let faults_are_errors =
   QuickAndSlow.law(
-    ~quick=20,
+    ~quick=12,
     ~count=1000,
+    ~parts=10,
     "Each fault of a module is one error, at the member, in any order",
-    QCheck.make(
-      QCheck.Gen.(pair(pair(gen_members, gen_order), oneof_list(ways))),
-      ~print=(((members, order), (_, program))) =>
-      program(signature_text(members), "", module_text(~order, [], members))
-    ),
+    module_cases(gen_members),
     (((members, order), (_, program))) => {
       QCheck.assume(names_no_type_in_itself(members));
       /* A type declared twice is an error of the signature. */
@@ -4321,14 +4378,12 @@ let faults_apart =
    alone (only_type in Statics). */
 let in_a_recursive_function =
   QuickAndSlow.law(
-    ~quick=7,
+    ~quick=1,
     ~count=1000,
+    ~parts=29,
+    ~slow_cases=module_cases(gen_members),
     "A module in a recursive function has the type and errors it has alone",
-    QCheck.make(
-      QCheck.Gen.(pair(pair(gen_members, gen_order), oneof_list(ways))),
-      ~print=(((members, order), (_, program))) =>
-      program(signature_text(members), "", module_text(~order, [], members))
-    ),
+    module_cases(gen_siblings),
     (((members, order), (_, program))) => {
       let alone =
         program(
