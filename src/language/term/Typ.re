@@ -4387,19 +4387,20 @@ let operands_of_variable =
    HELD no longer than the types, as the scope without names and that of the
    builtins last as long as the page. The tables by object let go of a type that
    nothing else holds. Those by name or hash do not. So [named] has only names of
-   the scope, and the others are for one call ([for_one_call]). */
+   the scope, and the application tables belong to a single expansion. */
 type normal_forms = {
   /* The names that recursive types on the way have for themselves, which stay. */
   own: list(TyVar.t),
   made: TypWalk.visits(t),
   /* By the names of the scope. */
   named: Hashtbl.t(TyVar.t, t),
-  /* A normal form can carry sites from its arguments. Keep separately
-     written applications, entries and members apart. Each way through a
-     substitution can make a new copy at the same site, so share those
-     by their type hash. Names of [own] belong to that binder alone. */
-  applied: Hashtbl.Poly.t((TypHash.t, Id.t), t),
-  applied_to_own: Hashtbl.Poly.t((TypHash.t, Id.t), t),
+  /* The same call in a definition can receive arguments from different
+     sites even at the same type hash. Share copies by site and hash only
+     inside one expansion, with its own object tables so that a partial
+     expansion cannot escape or be skipped by a later caller. */
+  expanding: option(t),
+  applied: Hashtbl.Poly.t((TypHash.t, Id.t), list((t, t))),
+  applied_to_own: Hashtbl.Poly.t((TypHash.t, Id.t), list((t, t))),
   /* Recursive types that are a call. */
   recursive: TypWalk.visits(t),
   /* For the arguments of a name that a type was called by, None in there: the
@@ -4409,8 +4410,9 @@ type normal_forms = {
   /* Inside of an ill-kinded type, which a `?` holds ([ill_kinded]). */
   is_held: bool,
 };
-let new_normal_forms = (~is_held=false, own) => {
+let new_normal_forms = (~is_held=false, ~expanding=?, ~in_name=false, own) => {
   let tables = in_names => {
+    expanding,
     is_held,
     own,
     made: TypWalk.visits_keeping(~after=0),
@@ -4420,9 +4422,9 @@ let new_normal_forms = (~is_held=false, own) => {
     recursive: TypWalk.visits_keeping(~after=0),
     in_names,
   };
-  tables(Some(lazy(tables(None))));
+  tables(in_name ? None : Some(lazy(tables(None))));
 };
-/* Applications are local to one call. Replace both roots together
+/* Replace both roots together
    so live objects and fresh copies still share a normal form after a reset. */
 let of_empty_scope = TypHash.global_cache(() => new_normal_forms([]));
 let normal_forms_in: Ctx.t => normal_forms = {
@@ -4452,14 +4454,6 @@ let map_forms = (forms: normal_forms, ~f) => {
   in_names:
     Option.map(forms.in_names, ~f=inner => lazy(f(Lazy.force(inner)))),
 };
-let for_one_call = forms =>
-  map_forms(forms, ~f=forms =>
-    {
-      ...forms,
-      applied: Hashtbl.Poly.create(),
-      applied_to_own: Hashtbl.Poly.create(),
-    }
-  );
 /* A type that names nothing is the same in every scope, so it is made once for all
    (as Definition.facts). Not one that is held, or inside a recursive type, which it
    can have written out in it. */
@@ -4470,9 +4464,9 @@ let forms_for = (forms: normal_forms, ty: t): normal_forms =>
   && List.is_empty(TypWalk.hidden_in(ty))
   && !needs_owner(ty)
     ? switch (forms.in_names, of_empty_scope^.in_names) {
-      | (None, Some(in_names)) => for_one_call(Lazy.force(in_names))
+      | (None, Some(in_names)) => Lazy.force(in_names)
       | (None, None)
-      | (Some(_), None | Some(_)) => for_one_call(of_empty_scope^)
+      | (Some(_), None | Some(_)) => of_empty_scope^
       }
     : forms;
 
@@ -4551,6 +4545,36 @@ let find_or_add_in_steps = (table, key, find: unit => Trampoline.t('a)) =>
     )
   };
 
+/* Unfolding can put different constructors around the same input on
+   different paths through a definition. Only those intermediate sites
+   can differ, never a leaf, a site in the input or a display name. */
+let same_inputs = (input, a, b) => {
+  let from_input = ty => {
+    let id = rep_id(ty);
+    TypWalk.somewhere(~in_names=true, t => Id.equal(rep_id(t), id), input);
+  };
+  let visits = TypWalk.visits();
+  let rec same = (a, b) =>
+    phys_equal(a, b)
+    || TypWalk.visit_pair(visits, a, b, () => compare_parts(a, b))
+  and compare_parts = (a, b) => {
+    let xs = TypWalk.parts(a);
+    let same_site =
+      Id.equal(rep_id(a), rep_id(b))
+      || !List.is_empty(xs)
+      && !from_input(a)
+      && !from_input(b);
+    same_site
+    && (
+      phys_equal(IdTagged.names(a), IdTagged.names(b))
+      || is_nameless(a)
+      && is_nameless(b)
+    )
+    && List.equal(same, xs, TypWalk.parts(b));
+  };
+  same(a, b);
+};
+
 /* RULE. [ty] written out, with no name of ctx for a type: by its head, with its
    parts written out, unless a call of it comes back to itself
    (Question.recursive_call). Then it stays the first that does, with its arguments
@@ -4602,9 +4626,9 @@ let normalize = (scope: Ctx.t, ty: t): t => {
     | Var(x)
         when List.mem(forms.own, x, ~equal=TyVar.equal) || !is_bound(ctx, x) =>
       return(ty)
-    /* Only type bindings belong here. A value can root a path, but a
-       non-module value need not even be in Ctx.normal_scope. */
-    | Var(x) when Option.is_some(Ctx.lookup_tvar(scope, x)) =>
+    /* Only a plain alias gets its sites entirely from the definition.
+       Abstract variables and display names belong to the use. */
+    | Var(x) when Ctx.is_alias(scope, x) && is_nameless(ty) =>
       find_or_add_in_steps(forms.named, x, () => by_head(forms, ctx, ty))
     /* A binder inside the type has a fresh name on each reading. */
     | Var(_) => by_head(forms, ctx, ty)
@@ -4630,19 +4654,40 @@ let normalize = (scope: Ctx.t, ty: t): t => {
     | TypParamAp(_)
     | Path(_)
     | ProdProjection(_) =>
-      switch (TypHash.hash(ty)) {
-      | Some(hash) =>
-        let has_own =
-          !List.is_empty(forms.own)
-          && List.exists(
-               free_vars(ty),
-               ~f=List.mem(forms.own, ~equal=TyVar.equal),
-             );
-        let table = has_own ? forms.applied_to_own : forms.applied;
-        find_or_add_in_steps(table, (hash, rep_id(ty)), () =>
-          by_head(forms, ctx, ty)
-        );
-      | None => by_head(forms, ctx, ty)
+      switch (forms.expanding) {
+      | None =>
+        let local =
+          new_normal_forms(
+            ~expanding=ty,
+            ~is_held=forms.is_held,
+            ~in_name=Option.is_none(forms.in_names),
+            forms.own,
+          );
+        by_head(local, ctx, ty);
+      | Some(input) =>
+        switch (TypHash.hash(ty)) {
+        | Some(hash) =>
+          let has_own =
+            !List.is_empty(forms.own)
+            && List.exists(
+                 mentioned_vars(ty),
+                 ~f=List.mem(forms.own, ~equal=TyVar.equal),
+               );
+          let table = has_own ? forms.applied_to_own : forms.applied;
+          let key = (hash, rep_id(ty));
+          switch (
+            List.find(Hashtbl.find_multi(table, key), ~f=((source, _)) =>
+              same_inputs(input, source, ty)
+            )
+          ) {
+          | Some((_, made)) => return(made)
+          | None =>
+            let.trampoline made = by_head(forms, ctx, ty);
+            Hashtbl.add_multi(table, ~key, ~data=(ty, made));
+            return(made);
+          };
+        | None => by_head(forms, ctx, ty)
+        }
       }
     | Atom(_)
     | DrvQuoteTy(_)
@@ -4866,7 +4911,7 @@ let normalize = (scope: Ctx.t, ty: t): t => {
     | _ => out_parts(forms, ctx, ty)
     };
   };
-  Trampoline.run(out(for_one_call(normal_forms_in(scope)), scope, ty));
+  Trampoline.run(out(normal_forms_in(scope), scope, ty));
 };
 
 /* The type of the module at a path, unreduced. A maker is never run to find it:
