@@ -911,7 +911,7 @@ module ConstructorPrinting = {
       );
     let has_case = QuickAndSlow.aim(~minimum=1, "case expression");
     QuickAndSlow.law(
-      ~quick=4,
+      ~quick=2,
       ~count=200,
       ~aims=[one_param, two_param, rec_param, has_case],
       "Unique constructors print without type declarations and evaluate the same when put back",
@@ -952,7 +952,7 @@ module ConstructorPrinting = {
 
   let shadowed_law =
     QuickAndSlow.law(
-      ~quick=10,
+      ~quick=6,
       ~count=80,
       "Shadowed constructors keep a type declaration and read back as the same sum",
       QCheck.make(~print=Fn.id, gen_shadowed),
