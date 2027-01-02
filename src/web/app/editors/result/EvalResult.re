@@ -597,6 +597,29 @@ module Selection = {
     | Stepper(StepperView.Focus.t)
     | Theorems(Theorems.Focus.t);
 
+  /* A pending run can still show the last editor. A failure replaces
+     that editor with a message, and disabling evaluation hides all results. */
+  let is_valid = (~selection: t, mr: Model.t) =>
+    switch (Model.current(mr), selection, mr.display) {
+    | (
+        Nothing,
+        Evaluation(_) | Stepper(_) | Theorems(_),
+        Evaluation(_) | Stepper(_),
+      ) =>
+      false
+    | (Editor(_), Evaluation(_), Evaluation(Calculated(Some(_)))) => true
+    | (
+        Editor(_),
+        Evaluation(_),
+        Evaluation(Pending | Calculated(None)) | Stepper(_),
+      )
+    | (Message(_), Evaluation(_), Evaluation(_) | Stepper(_)) => false
+    | (Editor(_) | Message(_), Stepper(_), Stepper(_)) => true
+    | (Editor(_) | Message(_), Stepper(_), Evaluation(_)) => false
+    | (Editor(_) | Message(_), Theorems(_), Evaluation(_) | Stepper(_)) =>
+      true
+    };
+
   let get_cursor_info =
       (~inject, ~selection: t, mr: Model.t): cursor(Update.t) => {
     let of_selection = () =>
@@ -628,11 +651,7 @@ module Selection = {
           );
         Update.TheoremsAction(ci);
       };
-    switch (Model.current(mr), selection, mr.display) {
-    | (Nothing, _, _)
-    | (Message(_), Evaluation(_), Evaluation(_)) => Cursor.empty
-    | (Message(_) | Editor(_), _, _) => of_selection()
-    };
+    is_valid(~selection, mr) ? of_selection() : Cursor.empty;
   };
 };
 

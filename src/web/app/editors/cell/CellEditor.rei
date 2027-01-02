@@ -40,6 +40,7 @@ module Selection: {
   type t =
     | MainEditor
     | Result(EvalResult.Selection.t);
+  let clamp: (~selection: t, Model.t) => t;
   let get_cursor_info:
     (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
     Cursor.cursor(Update.t);

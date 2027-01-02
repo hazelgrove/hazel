@@ -19,7 +19,144 @@ let text_of = (z: Zipper.t): string =>
 let run = (actions: list(Action.t)): string =>
   Test_Editing.perform(~settings, Zipper.init(), actions) |> text_of;
 
+/* A new shape map alone cannot certify a different zipper. */
+let stale_syntax = () => {
+  let z = Test_Editing.perform(Zipper.init(), type_all("(\n1\n+ 2"));
+  let close = syntax =>
+    Test_Editing.perform_one(~settings, ~syntax, Insert(")"), z)
+    |> Result.ok
+    |> Option.value_exn
+    |> text_of;
+  let old = CachedSyntax.init(Zipper.init());
+  let refreshed =
+    CachedSyntax.calculate(
+      ~show_implicit_quantifiers=true,
+      z,
+      Id.Map.empty,
+      Id.Map.empty,
+      old,
+    );
+  let expected = "(\n  1\n  + 2)";
+  check(string, "pending", expected, close(CachedSyntax.mark_old(old)));
+  check(string, "another zipper", expected, close(old));
+  check(string, "shape refresh", expected, close(refreshed));
+};
+
+/* Editor.Update.update runs clear_buffer before Perform.go; under default
+   settings (assist + statics), auto-reindent must still reuse cached
+   missing_shards instead of walking the whole program on every keystroke. */
+let editor_update_reuses_missing_shards = () => {
+  let z = EditorWork.zipper_of(EditorWork.let_chain(999));
+  let statics = CachedStatics.empty;
+  let measure = (~auto_reindent, ed) => {
+    let settings = {
+      ...Language.CoreSettings.on,
+      auto_reindent,
+    };
+    EditorWork.function_calls(() =>
+      check(
+        bool,
+        "edit succeeded",
+        true,
+        Result.is_ok(
+          Editor.Update.update(
+            ~settings,
+            Insert("1"),
+            statics,
+            Id.Map.empty,
+            ed,
+          ),
+        ),
+      )
+    );
+  };
+  let check_overhead = (label, ed) => {
+    ignore(measure(~auto_reindent=false, ed));
+    let with_reindent = measure(~auto_reindent=true, ed);
+    let without_reindent = measure(~auto_reindent=false, ed);
+    let overhead = with_reindent - without_reindent;
+    Printf.printf("LocalReformat %s overhead: %d calls\n%!", label, overhead);
+    check(
+      bool,
+      label ++ " reuses cached missing_shards (< 200 calls)",
+      true,
+      overhead < 200,
+    );
+  };
+  check_overhead("Normal", Editor.Model.mk(z, ~root=Language.Sort.Exp));
+  let z_tydi =
+    Zipper.set_buffer(
+      z,
+      ~mode=Selection.Unparsed,
+      ~content=[Piece.Secondary(Secondary.mk(Id.mk(), "#x#"))],
+    );
+  check_overhead(
+    "Buffer(Unparsed)",
+    Editor.Model.mk(z_tydi, ~root=Language.Sort.Exp),
+  );
+};
+
+/* Dismissing a parsed suggestion buffer can reopen a form that the buffer
+   completed; Editor.Update.update and CachedSyntax.missing_shards_for must
+   not reuse the pre-clear missing_shards. */
+let dismissed_parsed_buffer_reindents = () => {
+  let z = Test_Editing.perform(Zipper.init(), type_all("(\n1\n+ 2"));
+  let closing =
+    List.map(CachedSyntax.init(z).missing_shards, ~f=t => Piece.Tile(t));
+  let z_parsed =
+    Zipper.set_buffer(z, ~mode=Selection.Parsed, ~content=closing);
+  let ed = Editor.Model.mk(z_parsed, ~root=Language.Sort.Exp);
+  check(
+    bool,
+    "parsed buffer closes the open form in cached syntax",
+    true,
+    List.is_empty(ed.syntax.missing_shards),
+  );
+  check(
+    bool,
+    "missing_shards_for rejects cleared parsed buffer",
+    true,
+    Option.is_none(
+      CachedSyntax.missing_shards_for(
+        Zipper.clear_buffer(z_parsed),
+        ed.syntax,
+      ),
+    ),
+  );
+  let settings = {
+    ...Language.CoreSettings.on,
+    auto_reindent: true,
+  };
+  let updated =
+    Editor.Update.update(
+      ~settings,
+      Insert(")"),
+      CachedStatics.empty,
+      Id.Map.empty,
+      ed,
+    )
+    |> Result.ok
+    |> Option.value_exn;
+  check(
+    string,
+    "closing after dismissing parsed buffer re-indents",
+    "(\n  1\n  + 2)",
+    text_of(updated.state.zipper),
+  );
+};
+
 let reformat_tests = [
+  test_case("indent a new form with stale syntax", `Quick, stale_syntax),
+  test_case(
+    "editor update reuses cached missing_shards under default settings",
+    `Quick,
+    editor_update_reuses_missing_shards,
+  ),
+  test_case(
+    "dismissing a parsed buffer does not reuse pre-clear missing_shards",
+    `Quick,
+    dismissed_parsed_buffer_reindents,
+  ),
   test_case(
     "Automatic indentation keeps trailing spaces inside a completed form",
     `Quick,

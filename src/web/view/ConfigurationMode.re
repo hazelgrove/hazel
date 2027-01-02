@@ -514,6 +514,18 @@ module Selection = {
     | Cell(CellEditor.Selection.t)
     | TextBox;
 
+  let clamp = (~selection: t, model: Model.t): t =>
+    switch (selection) {
+    | TextBox => TextBox
+    | Cell(s) =>
+      Cell(
+        CellEditor.Selection.clamp(
+          ~selection=s,
+          Model.get_current_config(model) |> snd,
+        ),
+      )
+    };
+
   let get_cursor_info =
       (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
       : cursor(Update.t) => {

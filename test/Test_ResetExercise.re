@@ -148,6 +148,25 @@ let kind_name = (spec: Exercise.t): string =>
   | Theorem(_) => "theorem"
   };
 
+/* Reset can make new editors from exactly the same saved zippers.
+   A stitched item carries its editor, including that editor's syntax. */
+let stitch_reset = () => {
+  let (_, spec) = List.hd_exn(Init.documentation_drv_slides);
+  let make = () =>
+    DerivationExercise.mapi(spec, pos =>
+      Haz3lcore.Editor.Model.mk(~root=DerivationExercise.root_of_pos(pos))
+    );
+  ignore(DerivationExercise.stitch_term(make()));
+  let reset = make();
+  let cells = DerivationExercise.stitch_term(reset);
+  check(
+    bool,
+    "reset cell carries the new editor",
+    true,
+    phys_equal(cells.prelude.editor, reset.prelude),
+  );
+};
+
 let doc_drv_reset_test = () => {
   /* Another test in this process may have stored slides of its own. */
   HazelDB.kv_clear();
@@ -249,6 +268,7 @@ let tests = (
       )
     )
   @ [
+    test_case("stitching after a reset", `Quick, stitch_reset),
     test_case("Documentation: reset a derivation slide", `Quick, () =>
       doc_drv_reset_test()
     ),

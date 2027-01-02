@@ -1,6 +1,7 @@
 type t = {
   old: bool,
   segment: Segment.t,
+  zipped: (Relatives.t, Selection.t),
   measured: Measured.t,
   selection_ids: list(Id.t),
   term_data: TermData.t,
@@ -35,6 +36,7 @@ let mk:
   ) =>
   t;
 let init: Zipper.t => t;
+let missing_shards_for: (Zipper.t, t) => option(list(Tile.t));
 let mark_old: t => t;
 let elaborated_phys_eq:
   (option(Language.Exp.t), option(Language.Exp.t)) => bool;

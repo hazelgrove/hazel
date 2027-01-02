@@ -422,7 +422,87 @@ let state_tests = [
   ),
 ];
 
+module Js = Js_of_ocaml.Js;
+
+/* Neither DOM order nor its reverse matches the rows and columns. */
+let probes = (first, second, third) => {
+  let make =
+    Js.Unsafe.pure_js_expr(
+      {|((first, second, third) => {
+        const selector = ".live-offside[tabindex]";
+        const editor = {querySelectorAll: s => {
+          const nodes = s === selector ? [bottom, top, right] : [];
+          return {length: nodes.length, item: i => nodes[i]};
+        }};
+        const probe = (id, y, x) => ({
+          parentNode: null,
+          closest(s) { return s === selector ? this : s === ".code-editor" ? editor : null; },
+          getBoundingClientRect: () => ({top: y, left: x}),
+          getAttribute: name => name === "data-probe-id" ? id : null,
+          focus() { document.activeElement = this; }
+        });
+        const top = probe(first, 10, 0), right = probe(second, 10, 20);
+        const bottom = probe(third, 30, 0);
+        return {top, right, bottom};
+      })|},
+    );
+  let id = i => Js.Unsafe.inject(Js.string(Util.Id.to_string(i)));
+  Js.Unsafe.fun_call(make, [|id(first), id(second), id(third)|]);
+};
+
+let probe_target_and_navigation = () => {
+  let first = Util.Id.mk();
+  let second = Util.Id.mk();
+  let third = Util.Id.mk();
+  let nodes = probes(first, second, third);
+  let doc = FakePage.document();
+  let move = (direction, expected, focused) => {
+    let actual = Util.JsUtil.navigate_probes(direction);
+    check(
+      option(string),
+      "probe id",
+      Option.map(expected, ~f=Util.Id.to_string),
+      Option.map(actual, ~f=Util.Id.to_string),
+    );
+    check(
+      bool,
+      "DOM focus",
+      true,
+      phys_equal(Js.Unsafe.get(doc, "activeElement"), focused),
+    );
+  };
+  let top = Js.Unsafe.get(nodes, "top");
+  let right = Js.Unsafe.get(nodes, "right");
+  let bottom = Js.Unsafe.get(nodes, "bottom");
+  let none = Js.Unsafe.inject(Js.null);
+  FakePage.with_props(
+    doc,
+    [("activeElement", none)],
+    () => {
+      move(`Down, None, none);
+      Js.Unsafe.set(doc, "activeElement", top);
+      move(`Down, Some(second), right);
+      move(`Down, Some(third), bottom);
+      move(`Down, None, bottom);
+      move(`Up, Some(second), right);
+      move(`Up, Some(first), top);
+      move(`Up, None, top);
+    },
+  );
+};
+
 let tests = (
   "ProbeUiHelpers",
-  List.concat([fit_tests, listener_tests, state_tests]),
+  List.concat([
+    fit_tests,
+    listener_tests,
+    state_tests,
+    [
+      test_case(
+        "probe navigation in visual order",
+        `Quick,
+        probe_target_and_navigation,
+      ),
+    ],
+  ]),
 );

@@ -116,6 +116,58 @@ let with_result =
      );
 };
 
+let result_page = (cell): Web.Page.Model.t => {
+  globals: Web.Globals.Model.init(),
+  editors:
+    Scratch({
+      current: 0,
+      scratchpads: [
+        Web.ScratchMode.Scratchpad.mk_code(~name="S", ~editor=cell, ()),
+      ],
+    }),
+  explain_this: Web.ExplainThisModel.init,
+  selection: Scratch(Cell(Result(Evaluation()))),
+};
+
+let check_selection = (name, expected, page: Web.Page.Model.t) =>
+  check(
+    string,
+    name,
+    Web.Editors.Selection.show(Scratch(Cell(expected))),
+    Web.Editors.Selection.show(page.selection),
+  );
+
+let fail_while_selected = () => {
+  let update = (result, page) =>
+    Web.Page.Update.update(
+      ~import_log=_ => (),
+      ~get_log_and=_ => (),
+      ~schedule_action=_ => (),
+      Editors(Scratch(CellAction(ResultAction(UpdateResult(result))))),
+      page,
+    ).
+      model;
+  let pending =
+    result_page(cached_result_cell()) |> update(ResultPending(Evaluating));
+  check_selection("cached result", Result(Evaluation()), pending);
+  check_selection(
+    "timeout",
+    MainEditor,
+    update(ResultFail(Timeout), pending),
+  );
+};
+
+let disable_while_selected = () => {
+  let page =
+    Web.Page.Update.calculate(
+      ~schedule_action=_ => (),
+      ~is_edited=false,
+      ~dynamics=false,
+      result_page(cached_result_cell()),
+    );
+  check_selection("evaluation disabled", MainEditor, page);
+};
+
 let check_hidden_result = () => {
   let cell_ok = cached_result_cell();
   let cell_pending = with_result(ResultPending(Evaluating), cell_ok);
@@ -572,6 +624,12 @@ module IncrementalSetting = {
 let tests = (
   "EvalResult",
   [
+    test_case("timeout with a selected result", `Quick, fail_while_selected),
+    test_case(
+      "disable evaluation with a selected result",
+      `Quick,
+      disable_while_selected,
+    ),
     test_case(
       "a timeout shows only its message, with the time limit", `Quick, () =>
       check_message_alone(

@@ -1,6 +1,7 @@
 type t = {
   old: bool,
   segment: Segment.t,
+  zipped: (Relatives.t, Selection.t),
   measured: Measured.t,
   selection_ids: list(Id.t),
   /* May differ from the term used for semantics: with shards missing,
@@ -141,6 +142,7 @@ let mk =
     Measured.of_program_segment(segment, projector_shapes, refractor_rows);
   {
     old: false,
+    zipped: (z.relatives, z.selection),
     segment,
     term_data,
     measured,
@@ -169,6 +171,27 @@ let init = (z: Zipper.t) =>
     ~info_map=Id.Map.empty,
     ~dyn_map=Id.Map.empty,
   );
+
+/* A shape refresh reuses the segment. Only its original zipper inputs
+   certify the cached shards, including any selection an action may replace
+   (clearing a TyDi unparsed comment buffer leaves every tile and missing
+   shard unchanged). */
+let missing_shards_for = (z: Zipper.t, syntax: t) => {
+  let (relatives, selection) = syntax.zipped;
+  let same_selection =
+    phys_equal(z.selection, selection)
+    || (
+      switch (selection.mode) {
+      | Buffer(Unparsed) =>
+        Selection.is_empty(z.selection)
+        && List.for_all(selection.content, ~f=Piece.is_secondary)
+      | Buffer(Parsed)
+      | Normal => false
+      }
+    );
+  !syntax.old && phys_equal(z.relatives, relatives) && same_selection
+    ? Some(syntax.missing_shards) : None;
+};
 
 let mark_old: t => t = old => {
   ...old,

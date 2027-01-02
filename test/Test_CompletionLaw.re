@@ -152,7 +152,30 @@ let call_result = z => {
   (Test_TypingOrder.canonical_ids(seg), pins, read(z));
 };
 
+/* Reindentation must see every unfinished form, even when the editor
+   still has syntax from before the last key. */
+let unfinished_forms = (model: Web.History.Model.t, after) => {
+  let syntax = Web.Page.Update.get_editor(model.current).editor.syntax;
+  let check = z => {
+    let full = Zipper.unselect_and_zip(z);
+    let expected =
+      Segment.incomplete_tiles_deep(full)
+      |> List.map(~f=(tile: Tile.t) => tile.id)
+      |> Id.Set.of_list;
+    let snapshot = LocalReformat.snapshot(~enabled=true, ~syntax, z);
+    if (!
+          Option.exists(snapshot, ~f=ids =>
+            Id.Set.equal(expected, Id.Set.of_list(Id.Map.keys(ids)))
+          )) {
+      wrong("indentation", "unfinished forms", code(full));
+    };
+  };
+  check(zipper(model));
+  check(after);
+};
+
 let check_accept = (model, key, after) => {
+  unfinished_forms(model, after);
   let z = zipper(model);
   let seg = segment(z);
   let plan = CanonicalCompletion.for_editor(seg);
@@ -571,8 +594,8 @@ let tests = (
     ...law(
          ~cases,
          ~start,
-         ~kinds=["offer", "tokens"],
-         "Tab and accept-all keep code and insert the offer where shown",
+         ~kinds=["offer", "tokens", "indentation"],
+         "Tab and accept-all preserve code, insert the offer and track unfinished forms",
        ),
   ],
 );

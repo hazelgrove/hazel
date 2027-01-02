@@ -1266,6 +1266,24 @@ let cold_editor_tests = {
         () => ignore(perform(z, paste));
       },
     ),
+    budget(
+      "Both local indentation passes on 1,000 complete lines",
+      ~budget=18,
+      () => {
+        let z = zipper_of(let_chain(999));
+        let syntax = CachedSyntax.init(z);
+        check(
+          bool,
+          "complete form",
+          true,
+          List.is_empty(syntax.missing_shards),
+        );
+        () => {
+          let before = LocalReformat.snapshot(~enabled=true, ~syntax, z);
+          ignore(LocalReformat.go(~before, z));
+        };
+      },
+    ),
   ];
 };
 

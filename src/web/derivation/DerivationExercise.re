@@ -485,15 +485,27 @@ let stitch_term = (eds: p('a)): stitched(TermItem.t) => {
          ),
   };
 };
-/* Hits come from calculate re-stitching editors stitched a call or two
-   earlier (by of_spec or MapEditor's update, or by calculate itself as
-   worker results land), so 8 entries keep them. Keys hold whole exercises. */
-let stitch_term =
-  Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=8,
-    stitch_term,
-  );
+
+/* Stitched items carry their editors. A reset can build distinct editors
+   from the same zippers, so reuse only this exact set of editors. */
+let stitch_term = {
+  /* Keep the eight most recently used states. Scan these few keys
+     by identity so we never hash the editors. */
+  let recent = ref([]);
+  editors => {
+    let result =
+      switch (List.Assoc.find(recent^, editors, ~equal=phys_equal)) {
+      | Some(hit) => hit
+      | None => stitch_term(editors)
+      };
+    recent :=
+      List.take(
+        List.Assoc.add(recent^, editors, result, ~equal=phys_equal),
+        8,
+      );
+    result;
+  };
+};
 
 let prelude_key = "prelude";
 let setup_key = "setup";

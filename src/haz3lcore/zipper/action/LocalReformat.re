@@ -3,15 +3,25 @@
  * (a shard gloms onto its form, via typed delimiter or put-down), the
  * children it absorbed are re-indented per the child_plan policy below. */
 
-let incomplete_ids = (seg: Segment.t): Id.Map.t(unit) =>
-  Segment.incomplete_tiles_deep(seg)
+let ids_of_tiles = tiles =>
+  tiles
   |> List.fold_left(
        ~f=(acc, t: Tile.t) => Id.Map.set(acc, ~key=t.id, ~data=()),
        ~init=Id.Map.empty,
      );
 
-let snapshot = (~enabled: bool, z: Zipper.t): option(Id.Map.t(unit)) =>
-  enabled ? Some(incomplete_ids(Zipper.unselect_and_zip(z))) : None;
+let incomplete_ids = seg => ids_of_tiles(Segment.incomplete_tiles_deep(seg));
+
+/* All missing shards of a form carry that form's id. */
+let snapshot = (~enabled, ~syntax, z) =>
+  if (!enabled) {
+    None;
+  } else {
+    switch (CachedSyntax.missing_shards_for(z, syntax)) {
+    | Some(shards) => Some(ids_of_tiles(shards))
+    | None => Some(incomplete_ids(Zipper.unselect_and_zip(z)))
+    };
+  };
 
 /* First linebreak (textual order, descending into children) and the
  * count of space pieces following it at its own level */
@@ -296,6 +306,7 @@ let go_region =
 let go = (~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
   switch (before) {
   | None => z
+  | Some(before) when Id.Map.is_empty(before) => z
   | Some(before) =>
     let full = Zipper.unselect_and_zip(z);
     let after = incomplete_ids(full);
