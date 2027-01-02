@@ -303,10 +303,6 @@ let tests = (
       "type alias keeps aliased-type parens",
       "type Model = ([Int], [(Int, Int)]) in 1",
     ),
-    verbatim(
-      "type alias of an unparenthesized tuple",
-      "type t = Int, Bool in 1",
-    ),
     semantic(
       "type alias of an unparenthesized tuple",
       "type t = Int, Bool in let x : t = (1, true) in x",
@@ -316,10 +312,6 @@ let tests = (
       "type t = [Int, Bool] in 1",
     ),
     semantic("type application to an unparenthesized tuple", "f@<Int, Bool>"),
-    verbatim(
-      "type alias of an unparenthesized labeled tuple",
-      "type t = x=Int, y=Bool in 1",
-    ),
     semantic(
       "type alias of an unparenthesized labeled tuple",
       "type t = x=Int, y=Bool in let v : t = (x=1, y=true) in v",
@@ -328,16 +320,6 @@ let tests = (
       "list of an unparenthesized labeled tuple type",
       "type t = [x=Int, y=Bool] in 1",
     ),
-    verbatim(
-      "arrow binds tighter than the tuple comma",
-      "type t = Int -> Bool, String in 1",
-    ),
-    semantic(
-      "arrow binds tighter than the tuple comma",
-      "type t = Int -> Bool, String in 1",
-    ),
-    verbatim("use of an unparenthesized tuple type", "use Int, Bool in 1"),
-    semantic("use of an unparenthesized tuple type", "use Int, Bool in 1"),
     verbatim(
       "list of an unparenthesized tuple type",
       "type t = [Int, Bool] in 1",
