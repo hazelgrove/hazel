@@ -512,6 +512,11 @@ let rec outcome_of = (e: Exp.t): option(outcome) => {
   | Ap(_, { term: Constructor(c, _), _ }, e) =>
     all([e], vs => Constructor(c, List.hd(vs)))
   | Ap(_) => Some(Failed)
+  /* Beside_in_list puts the rest of the program in a match on `m :: [v]`,
+     which waits if casting `[v]` failed or waited on a label hole. */
+  | Match({ term: Cons(_, tail, _), _ }, _)
+      when Poly.equal(outcome_of(tail), Some(Failed)) =>
+    Some(Failed)
   | Fun(_)
   | Closure(_, { term: Fun(_), _ }) => Some(Value(Fun(Hole, Int(0))))
   /* The programs make no other value. */
