@@ -75,6 +75,8 @@ let fixed_law = () => {
   );
 };
 
+let wrap_case = ((name, speed, run)) => (name, speed, () => run());
+
 let suites =
   switch (Stdlib.Sys.getenv_opt("STANDIN_LAW")) {
   | None => cases
@@ -93,6 +95,63 @@ let suites =
         "Pair",
         QuickAndSlow.law(~quick=1, ~count=2, "both", QCheck.unit, () => true),
       ),
+    ]
+  | Some("wrapped") => [
+      (
+        "Wrapped",
+        [
+          wrap_case(
+            QCheck_alcotest.to_alcotest(
+              ~speed_level=`Quick,
+              QCheck.Test.make(~name="standalone", ~count=1, QCheck.unit, () =>
+                true
+              ),
+            ),
+          ),
+          Alcotest.test_case("unit", `Quick, () => ()),
+          Alcotest.test_case("shared", `Quick, () => ()),
+        ]
+        @ List.map(
+            QuickAndSlow.law(
+              ~quick=1, ~count=4, ~parts=2, "split", QCheck.unit, () =>
+              true
+            ),
+            ~f=wrap_case,
+          )
+        @ List.map(
+            QuickAndSlow.law(
+              ~quick=1, ~count=4, ~parts=2, "slow-only", QCheck.unit, () =>
+              true
+            ),
+            ~f=((_, speed, _) as case) =>
+            Poly.equal(speed, `Slow) ? wrap_case(case) : case
+          ),
+      ),
+      (
+        "Other",
+        [
+          QCheck_alcotest.to_alcotest(
+            ~speed_level=`Quick,
+            QCheck.Test.make(~name="shared", ~count=1, QCheck.unit, () =>
+              true
+            ),
+          ),
+        ],
+      ),
+    ]
+  | Some("wrapped-collision") => [
+      (
+        "Wrapped",
+        [
+          wrap_case(
+            QCheck_alcotest.to_alcotest(
+              ~speed_level=`Quick,
+              QCheck.Test.make(~name="dup", ~count=1, QCheck.unit, () => true),
+            ),
+          ),
+        ],
+      ),
+      ("Other", [Alcotest.test_case("dup", `Quick, () => ())]),
     ]
   | Some("twice") => [("Laws", two_laws())]
   | Some("at most 4") => [("Laws", law(~maximum=4, "0"))]

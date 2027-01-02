@@ -928,6 +928,26 @@ test('the default report with law selection keeps standalone laws and the full r
   assert.match(times, /^Passes\tquick\t[0-9.]+\nPair\tboth, more\t[0-9.]+\n$/);
 });
 
+test('law selection keeps wrapped runners, drops their quick counterparts, and refuses ambiguity', runner, () => {
+  const { xml, times } =
+    expectStatus(0, [], { HAZEL_TEST_LAWS: 'all', STANDIN_LAW: 'wrapped' });
+  assert.equal(parse(xml).counts.tests, 6);
+  assert.match(
+    times,
+    /^Wrapped\tstandalone\t[0-9.]+\nWrapped\tsplit, more \(1\/2\)\t[0-9.]+\nWrapped\tsplit, more \(2\/2\)\t[0-9.]+\nWrapped\tslow-only, more \(1\/2\)\t[0-9.]+\nWrapped\tslow-only, more \(2\/2\)\t[0-9.]+\nOther\tshared\t[0-9.]+\n$/,
+  );
+  const one = expectStatus(0, [], {
+    HAZEL_TEST_LAWS: 'HazelTests.Wrapped :: split, more',
+    STANDIN_LAW: 'wrapped',
+  });
+  assert.equal(parse(one.xml).counts.tests, 2);
+  const ambiguous = expectStatus(2, [], {
+    HAZEL_TEST_LAWS: 'all',
+    STANDIN_LAW: 'wrapped-collision',
+  });
+  assert.match(ambiguous.stderr, /cannot resolve wrapped law "dup"/);
+});
+
 test('an empty HAZEL_LAW_REPORT counts as unset', runner, () => {
   const { stdout } = expectStatus(
     0, ['test', '^Laws$', '1-3'], { STANDIN_LAW: '0', HAZEL_LAW_REPORT: '' });
