@@ -74,14 +74,16 @@ module Shards = {
 
 /* Each measurement fills fresh tables. Once a line is published we
    only read its positions, including when it moves to another row.
-   Only the map of line owners needs persistent updates across edits. */
-module Places = Stdlib.Hashtbl.Make(Id);
+   Only the map of line owners needs persistent updates across edits.
+   Id.t is a sixteen-byte string. The standard table compares those
+   same bytes and avoids a hash callback on each position. */
+module Places = Stdlib.Hashtbl;
 
 type local = {
-  tiles: Places.t(Shards.t),
-  grout: Places.t(measurement),
-  secondary: Places.t(measurement),
-  projectors: Places.t(measurement),
+  tiles: Places.t(Id.t, Shards.t),
+  grout: Places.t(Id.t, measurement),
+  secondary: Places.t(Id.t, measurement),
+  projectors: Places.t(Id.t, measurement),
   rows: Rows.t,
   piece_rows: list(list(Piece.t)) /* NOTE: sublists are reversed */
 };
@@ -159,7 +161,7 @@ type line = {
 
 type index = {
   outside: local,
-  places: Places.t((int, line)),
+  places: Places.t(Id.t, (int, line)),
   owners: Id.Map.t(Id.t),
   shapes: Id.Map.t(ProjectorCore.Shape.t),
   drawers: Id.Map.t(int),
