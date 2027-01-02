@@ -98,9 +98,9 @@ from mouse position — do not scroll.** Everything else does:
     and Linux, Control+Shift+minus on Mac) brings you back to the place
     you left with Back. Ctrl+Left and Ctrl+Right still move by token on PC.
 
-  Following a definition, problem or outline link, stepping into a call,
-  switching slides or opening a new scratchpad counts as a jump when the
-  slide, cell or caret changes. A new jump clears Forward. A failed lookup
+  Following a definition, problem, context, probe or test link, stepping
+  into a call, switching slides or opening a new scratchpad counts as a
+  jump when the slide, cell or caret changes. A new jump clears Forward. A failed lookup
   or another visit to the current problem leaves both lists alone, as do
   ordinary moves, typing, scrolling, Undo and Redo.
   Returning clears the selection and reveals the caret in its cell. Hazel
