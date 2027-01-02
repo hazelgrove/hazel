@@ -1287,7 +1287,17 @@ let quote_between = {
         String.concat,
         list_size(
           int_range(0, 3),
-          oneof_list(["b", "1", "+", "\"", "`", "#", "\"s\""]),
+          oneof_list([
+            "b",
+            "1",
+            "+",
+            "\"",
+            "`",
+            "#",
+            "\"s\"",
+            "\"\xcc\x81\"",
+            "`\xcc\x81`",
+          ]),
         ),
       )
     );
