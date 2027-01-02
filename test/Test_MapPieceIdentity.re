@@ -272,7 +272,7 @@ module Case = {
     text: string,
     /* tokens from the program's end to the caret */
     left: int,
-    edits: list(int),
+    edits: list(Action.t),
     /* pieces under projectors, pieces selected, and the piece to change */
     picks: (int, int, int),
   };
@@ -298,7 +298,7 @@ module Case = {
       "`%s`, left %d, edits [%s], picks (%d, %d, %d)",
       text,
       left,
-      String.concat(~sep="; ", List.map(edits, ~f=Int.to_string)),
+      String.concat(~sep="; ", List.map(edits, ~f=Action.show)),
       p,
       s,
       t,
@@ -342,7 +342,7 @@ module Case = {
           texts,
           triple(
             int_bound(40),
-            list_size(int_bound(4), n),
+            list_size(int_bound(4), EditorKeys.plain),
             triple(n, n, n),
           ),
         )
@@ -360,27 +360,11 @@ module Case = {
   let times = (n, f, z) =>
     List.fold(List.init(n, ~f=Fn.id), ~init=z, ~f=(z, _) => f(z));
 
-  let edit = (z, n): Zipper.t => {
-    let k = n / 6;
-    switch (n mod 6) {
-    | 0
-    | 1 => try_(Move.by_char(k mod 2 == 0 ? Left : Right), z)
-    | 2 => try_(Move.by_token(k mod 2 == 0 ? Left : Right), z)
-    | 3
-    | 4 =>
-      /* A raw deletion can leave an operator without its operand. Settle
-         the edit before the next action reads the term. */
-      let dir: Util.Direction.t = k mod 2 == 0 ? Left : Right;
-      Test_RoundtripFuzz.apply(z, Destruct(Local(dir, ByToken)));
-    | _ => Test_RoundtripFuzz.apply(z, Test_RoundtripFuzz.action_of(k))
-    };
-  };
-
   let zipper =
       ({ text, left, edits, picks: (under, selected, _) }): Zipper.t => {
     let z = Option.value_exn(Parser.to_zipper(~root=Exp, text));
     let z = times(left, try_(Move.by_token(Left)), z);
-    let z = List.fold(edits, ~init=z, ~f=edit);
+    let z = List.fold(edits, ~init=z, ~f=Test_RoundtripFuzz.apply);
     let z =
       times(
         selected mod 6,
@@ -726,7 +710,7 @@ let tests = (
           Case.zipper({
             text: "_:: c",
             left: 4,
-            edits: [9, 845], /* delete right, then type 2 */
+            edits: [Destruct(Local(Right, ByToken)), Insert("2")],
             picks: (0, 0, 0),
           });
         check(

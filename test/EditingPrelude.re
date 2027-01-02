@@ -3,6 +3,8 @@ open Haz3lcore;
 open Base;
 open Poly;
 
+let unindent = Util.StringUtil.(replace(regexp("\n *"), _, "\n"));
+
 let print_seg = Printer.of_segment(~holes="?", ~refractors=[]);
 
 /* The tokens of a text and where they start, as Menhir's lexer has them, and a

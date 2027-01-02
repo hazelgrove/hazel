@@ -16,6 +16,39 @@ a person does, ids kept, and puts probes on it. If a law misses a fault as no
 program or edit has the shape, add the shape there: every law gains it.
 `QCheck_Util.arb_exp` draws expressions of all forms, most of them ill typed.
 
+### Random editing
+
+Typing a spelling one key at a time must keep its text, allowing indentation
+after a newline. Each key and subsequent edit must leave the caret and both
+selection ends in bounds and the pieces with valid ids.
+
+`EditorKeys.re` gets the actions of Mac and PC shortcuts from
+`Web.Keyboard.handle_key_event`. It supplies the other commands, paste
+examples and walks too. Add a new named key there if one gets a binding.
+Character keys cover printable ASCII and examples of other graphemes.
+`Test_EditSequence` handles the clipboard, history and Tab on a scratch page.
+Use its player for commands that need the state left by earlier keys.
+
+Run the two groups and read the counts after the tests with
+
+```sh
+HAZEL_FRESH=1 QCHECK_SEED=42 bash test/run_node.sh test '^Editor keys$|^Round-Trip: Fuzz$'
+```
+
+The full `Editor keys` run shuffles the commands among spellings from
+`Test_TypingOrder`. Each spelling and dealt action must occur at least once. A spelling counts
+after the last key and the text check. This covers each form family and
+atomic form, including spellings whose delimiters stay separate. Recognition
+of the form is a different question for the typing tests. Keys and actions
+count attempts, including declined edits. Shortcuts with the same effect
+share a row. Other characters and pastes from follow-up gestures have
+separate totals. A "New model" row counts attempts that returned a different
+page model. This can happen without changing the text. The separate cases on an unfinished tile, a text area and a
+probe require the commands to be accepted. The quick case types a module
+with a comment, then tries a random gesture.
+
+### Specialized generators
+
 The specialized generators keep inputs or relationships that these laws need.
 
 - `Test_RoundtripFuzz` draws editing actions on segments. `ProgramEdits` works
@@ -374,8 +407,10 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   reads. It also checks ids, values, and that accepting what completion offers
   leaves the program that ran. `wrong_offers` and the examples beside it name the
   faults it still lets by: strike one when its example fails.
-- A walk that loses text in `Test_RoundtripFuzz.re` must be one of its
-  `known_losses`, which have examples too.
+- `Test_RoundtripFuzz.re` compares a walk with the print of its term. It counts
+  walks left out because more than one form lacks a delimiter. It discounts
+  spaces held by holes and allows inserted semicolons between lines of a module.
+  A failure prints the actions and shrinks both the walk and its pastes.
 - Full tests use one fixed seed. `extended-tests.yml` runs the suite every night
   on four new seeds, which it prints. Turn a failure it finds into an example.
 
