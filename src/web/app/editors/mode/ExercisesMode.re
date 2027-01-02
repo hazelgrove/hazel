@@ -118,6 +118,11 @@ module Model = {
 
   let get_current = (m: t) => List.nth_exn(m.exercises, m.current);
 
+  module Slides =
+    Store.Slides({
+      type t = exercise;
+    });
+
   /* `restored`, a state from the undo history, with the title, module name and
      prompt editors open as they are now in `live`, and closed where `live` does
      not have the exercise. */
@@ -169,10 +174,18 @@ module Model = {
     let exercises =
       switch (live) {
       | Some(live) =>
-        List.map2_exn(restored.exercises, live.exercises, ~f=(e, l) =>
-          exercise(e, Some(l))
-        )
-      | None => List.map(restored.exercises, ~f=e => exercise(e, None))
+        let live = Array.of_list(live.exercises);
+        let i = ref(0);
+        Slides.map_caches(
+          restored.exercises,
+          ~f=e => {
+            let l = live[i^];
+            incr(i);
+            exercise(e, Some(l));
+          },
+        );
+      | None =>
+        Slides.map_caches(restored.exercises, ~f=e => exercise(e, None))
       };
     List.for_all2_exn(exercises, restored.exercises, ~f=phys_equal)
       ? restored
@@ -241,11 +254,6 @@ module Model = {
     | Theorem(e) => TheoremExerciseMode.Model.get_problem_editors(e)
     };
   };
-
-  module Slides =
-    Store.Slides({
-      type t = exercise;
-    });
 
   let map_editors =
       (

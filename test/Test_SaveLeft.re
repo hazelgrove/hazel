@@ -474,6 +474,38 @@ let untouched_instructor_cells_are_not_stored =
     };
   });
 
+/* Restoring live instructor editing flags on an off-screen exercise keeps
+   its slide version, so further undos do not rewrite it to the store. */
+let undo_keeps_unchanged_exercise_out_of_store =
+  with_clean_store(() => {
+    let i = index_of_kind(`Code);
+    let j = index_of_kind(`Derivation);
+    let m =
+      run_all(
+        open_in(Exercises) |> instructor_mode(true),
+        [
+          exercise(i),
+          exercise(j),
+          answer(`Derivation),
+          paste,
+          paste,
+          paste,
+          exercise(i),
+          Editors(Exercises(Exercise(Instructor(EditingTitle)))),
+          exercise(j),
+          undo,
+        ],
+      );
+    let stored = HazelDB.cache^;
+    let _: History.Model.t = run(m, undo);
+    check(
+      bool,
+      "unchanged off-screen exercise not rewritten",
+      true,
+      phys_equal(stored, HazelDB.cache^),
+    );
+  });
+
 /* A file of a small saved state, but no documentation. */
 let file_without_documentation = () => {
   let file =
@@ -2135,6 +2167,10 @@ let tests = (
     quick(
       "untouched instructor cells are not stored",
       untouched_instructor_cells_are_not_stored,
+    ),
+    quick(
+      "undo does not rewrite an unchanged exercise with open instructor controls",
+      undo_keeps_unchanged_exercise_out_of_store,
     ),
     quick(
       "Import All ends the undo history",
