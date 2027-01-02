@@ -1518,10 +1518,15 @@ module Definition = {
     CodeWithStatics.Model.mk(~statics, Editor.Model.mk(z, ~root=Exp));
   };
 
-  /* Observe the mark and the dispatched actions through the editor's
-     mousemove and pointerdown handlers. */
-  let view = (~inject=_ => Ui_effect.Ignore, model) => {
+  let raw_view = (~meta_down=true, ~inject=_ => Ui_effect.Ignore, model) => {
     let ignore = _ => Ui_effect.Ignore;
+    let globals = {
+      ...globals,
+      live: {
+        ...globals.live,
+        meta_down,
+      },
+    };
     CodeEditable.View.view(
       ~globals,
       ~signal=ignore,
@@ -1536,9 +1541,13 @@ module Definition = {
       ~shown=false,
       ~dynamics=Dynamics.Map.empty,
       model,
-    )
-    |> H.unsafe_convert_exn;
+    );
   };
+
+  /* Observe the mark and the dispatched actions through the editor's
+     mousemove and pointerdown handlers. */
+  let view = (~inject=_ => Ui_effect.Ignore, model) =>
+    raw_view(~inject, model) |> H.unsafe_convert_exn;
 
   /* Handler.trigger wraps object fields in fresh proxies. A function
      object lets the code node and event share the very same container. */
@@ -1926,6 +1935,157 @@ module Definition = {
       },
     );
 
+  let stationary_refresh =
+    test_case(
+      "Pressing Command over a stationary pointer keeps fractional coordinates",
+      `Quick,
+      () => {
+        let source = "let x = 1 in (x,x)";
+        let model = editor(source);
+        let tokens = measured_tokens(model);
+        let (_, _, comma_m) =
+          List.find_exn(tokens, ~f=((_, tok, _)) => String.equal(tok, ","));
+        let (_, _, x_m) =
+          List.find_exn(tokens, ~f=((_, tok, m)) =>
+            String.equal(tok, "x") && m.origin.col > comma_m.origin.col
+          );
+        let FontMetrics.{ col_width, row_height } = globals.live.font_metrics;
+        let px = Float.of_int(x_m.origin.col) *. col_width -. 0.5;
+        let py = (Float.of_int(x_m.origin.row) +. 0.5) *. row_height +. 0.5;
+        let make_stationary =
+          Js.Unsafe.eval_string(
+            {|((inset, px, py, commaLeft, xLeft, top, bottom) => {
+          const box = Object.assign(() => {}, {
+            classList: {contains: c => c === "code-container"},
+            getBoundingClientRect: () => ({top:0, left:inset})
+          });
+          const code = {parentElement:box};
+          const marks = new Set();
+          const mkTok = left => {
+            const rect = {left:left + inset, top, bottom};
+            const el = {closest: () => code,
+              getClientRects: () => ({item:i => i === 0 ? rect : null}),
+              classList: {add:c => c === "ref" && marks.add(el),
+                          remove:c => c === "ref" && marks.delete(el)}};
+            return el;
+          };
+          const comma = mkTok(commaLeft);
+          const name = mkTok(xLeft);
+          return {
+            firstChild: box,
+            nameTarget: {closest: () => name},
+            // Only the exact fractional pixel hits x; any truncated integer hits the comma.
+            hit: (x, y) => ({closest: () => (x === px && y === py) ? name : comma}),
+            nameMarked: () => marks.has(name),
+            commaMarked: () => marks.has(comma),
+          };
+        })|},
+          );
+        let top = Float.of_int(x_m.origin.row) *. row_height;
+        let editor_el =
+          Js.Unsafe.fun_call(
+            make_stationary,
+            [|
+              Js.Unsafe.inject(inset),
+              Js.Unsafe.inject(px),
+              Js.Unsafe.inject(py),
+              Js.Unsafe.inject(
+                Float.of_int(comma_m.origin.col) *. col_width,
+              ),
+              Js.Unsafe.inject(Float.of_int(x_m.origin.col) *. col_width),
+              Js.Unsafe.inject(top),
+              Js.Unsafe.inject(top +. row_height),
+            |],
+          );
+        let name_marked = () =>
+          Js.to_bool(Js.Unsafe.meth_call(editor_el, "nameMarked", [||]));
+        let comma_marked = () =>
+          Js.to_bool(Js.Unsafe.meth_call(editor_el, "commaMarked", [||]));
+        /* Pointer moves while Command is up, stopping on the half-pixel edge of x. */
+        let before_meta =
+          raw_view(~meta_down=false, model) |> H.unsafe_convert_exn;
+        H.trigger(
+          before_meta,
+          ~event_name="onpointermove",
+          ~extra_fields=[
+            ("currentTarget", editor_el),
+            ("clientX", Js.Unsafe.inject(px)),
+            ("clientY", Js.Unsafe.inject(py)),
+          ],
+        );
+        let hook_of = raw =>
+          Js.Unsafe.get(
+            Js.Unsafe.get(Virtual_dom.Vdom.Node.to_raw(raw), "properties"),
+            "definition-hover",
+          );
+        let raw1 = raw_view(~meta_down=true, model);
+        let raw2 = raw_view(~meta_down=true, model);
+        let hook1 = hook_of(raw1);
+        let hook2 = hook_of(raw2);
+        let hook_name = Js.Unsafe.inject(Js.string("definition-hover"));
+        let cancels = ref(0);
+        let window = FakePage.window;
+        FakePage.with_props(
+          FakePage.document(),
+          [("elementFromPoint", Js.Unsafe.get(editor_el, "hit"))],
+          () =>
+          FakePage.with_props(
+            window,
+            [
+              ("Window", Js.Unsafe.get(window, "constructor")),
+              (
+                "requestAnimationFrame",
+                Js.Unsafe.eval_string("(f => {f(0); return 1})"),
+              ),
+              (
+                "cancelAnimationFrame",
+                Js.Unsafe.inject(Js.wrap_callback(_ => incr(cancels))),
+              ),
+            ],
+            () => {
+              Js.Unsafe.meth_call(hook1, "hook", [|editor_el, hook_name|])
+              |> ignore;
+              check(
+                pair(bool, bool),
+                "keydown refresh marks x at fractional pixel, not comma",
+                (true, false),
+                (name_marked(), comma_marked()),
+              );
+              Js.Unsafe.meth_call(
+                hook2,
+                "hook",
+                [|editor_el, hook_name, hook1|],
+              )
+              |> ignore;
+              check(int, "update cancels prior frame", 1, cancels^);
+              check(
+                pair(bool, bool),
+                "post-render refresh keeps mark on x",
+                (true, false),
+                (name_marked(), comma_marked()),
+              );
+              let node2 = H.unsafe_convert_exn(raw2);
+              H.trigger(node2, ~event_name="onmouseleave");
+              check(bool, "mouseleave clears mark", false, name_marked());
+              H.trigger(
+                node2,
+                ~event_name="onmouseover",
+                ~extra_fields=[
+                  ("currentTarget", editor_el),
+                  ("target", Js.Unsafe.get(editor_el, "nameTarget")),
+                ],
+              );
+              check(bool, "mouseover marks target", true, name_marked());
+              Js.Unsafe.meth_call(hook2, "unhook", [|editor_el, hook_name|])
+              |> ignore;
+              check(int, "unhook cancels frame", 2, cancels^);
+              check(bool, "unhook clears mark", false, name_marked());
+            },
+          )
+        );
+      },
+    );
+
   let no_token =
     test_case(
       "A Command-click that misses the text only places the caret",
@@ -2078,6 +2238,7 @@ let tests = (
     test_projection_label_disambiguates_module_and_type,
     test_sig_module_binder_highlights_projection_label,
     Definition.examples,
+    Definition.stationary_refresh,
     Definition.no_token,
   ]
   @ Definition.law,
