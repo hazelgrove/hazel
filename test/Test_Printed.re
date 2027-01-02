@@ -2442,13 +2442,81 @@ let tests = (
         );
       },
     ),
-    test_case("a sum's bad entry of a name equals the variant", `Quick, () =>
-      printing_loses("+ a as a bad entry ≈ + a as a variant", eq =>
-        eq.typ(
-          Typ.sum([BadEntry(Typ.var("a"))]),
-          Typ.sum([Variant("a", ConstructorMap.empty_variant_ann, None)]),
-        )
-      )
+    test_case(
+      "a sum's bad entry of a name equals the variant",
+      `Quick,
+      () => {
+        printing_loses("+ a as a bad entry ≈ + a as a variant", eq =>
+          eq.typ(
+            Typ.sum([BadEntry(Typ.var("a"))]),
+            Typ.sum([Variant("a", ConstructorMap.empty_variant_ann, None)]),
+          )
+        );
+        let fold = t =>
+          Language.Typ.fresh(
+            Projector(
+              {
+                kind: Fold,
+                model: "",
+              },
+              t,
+            ),
+          );
+        let ap = (head, arg) => Language.Typ.fresh(TypParamAp(head, arg));
+        let check_reads_back = (msg, ty, expected) => {
+          let e = Exp.asc(Exp.int(1), ty);
+          let printed = QCheck_Util.show_core_exp(e);
+          let back = read(printed);
+          check(
+            bool,
+            msg ++ " (" ++ printed ++ "): Printed.equal(e, read(print(e)))",
+            true,
+            Printed.equal.exp(e, back),
+          );
+          printing_loses(msg, eq => eq.typ(ty, expected));
+        };
+        let variant_a =
+          Typ.sum([Variant("A", ConstructorMap.empty_variant_ann, None)]);
+        let variant_a_int =
+          Typ.sum([
+            Variant("A", ConstructorMap.empty_variant_ann, Some(Typ.int())),
+          ]);
+        let variant_int =
+          Typ.sum([Variant("Int", ConstructorMap.empty_variant_ann, None)]);
+        check_reads_back(
+          "+ ^^fold(A) as a bad entry ≈ + A",
+          Typ.sum([BadEntry(fold(Typ.var("A")))]),
+          variant_a,
+        );
+        check_reads_back(
+          "+ ^^fold(A(Int)) as a bad entry ≈ + A(Int)",
+          Typ.sum([BadEntry(fold(ap(Typ.var("A"), Typ.int())))]),
+          variant_a_int,
+        );
+        check_reads_back(
+          "+ ^^fold(A)(Int) as a bad entry ≈ + A(Int)",
+          Typ.sum([BadEntry(ap(fold(Typ.var("A")), Typ.int()))]),
+          variant_a_int,
+        );
+        check_reads_back(
+          "+ ^^fold(Int) as a bad entry ≈ + Int",
+          Typ.sum([BadEntry(fold(Typ.int()))]),
+          variant_int,
+        );
+        /* Parentheses inside or outside a fold still prevent a constructor reading. */
+        printing_keeps("+ ^^fold((A)) as a bad entry vs + A", eq =>
+          eq.typ(
+            Typ.sum([BadEntry(fold(Typ.parens(Typ.var("A"))))]),
+            variant_a,
+          )
+        );
+        printing_keeps("+ (^^fold(A)) as a bad entry vs + A", eq =>
+          eq.typ(
+            Typ.sum([BadEntry(Typ.parens(fold(Typ.var("A"))))]),
+            variant_a,
+          )
+        );
+      },
     ),
     test_case(
       "a sum's bad entry that is not a name stays a bad entry",

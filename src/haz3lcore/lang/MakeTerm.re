@@ -691,36 +691,11 @@ let closed_later =
 };
 
 let rec parse_sum_term = (t: Typ.t): ConstructorMap.variant(Typ.t) => {
-  /* A projected head keeps its visible id and spacing. Parentheses
+  /* Check the head before changing any payload tiles in the term map.
+     A projected head keeps its visible id and spacing; parentheses
      remain significant, unlike Typ.strip_wrappers. */
-  let rec head_name = (term: Typ.term): option(TyVar.t) =>
-    switch (term) {
-    | Projector(_, inner) => head_name(inner.term)
-    | Var(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Sum(_)
-    | TypeMember(_)
-    | Unknown(_)
-    | Deferral
-    | Label(_)
-    | Rec(_)
-    | Poly(_)
-    | TypAbs(_)
-    | TypTuple(_)
-    | TypParamAp(_)
-    | Parens(_)
-    | List(_)
-    | Path(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | Arrow(_)
-    | Prod(_)
-    | Sig(_) => Typ.name_token(term)
-    };
-  /* Check the head before changing any payload tiles in the term map. */
   let applied = (head: Typ.t, incomplete, payload) =>
-    switch (head_name(head.term)) {
+    switch (Typ.name_token(Typ.unwrap_projectors(head).term)) {
     | None => ConstructorMap.BadEntry(t)
     | Some(ctr) =>
       let (inner_before, after_name) = head.annotation.secondary;
