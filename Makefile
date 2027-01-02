@@ -145,9 +145,9 @@ RERUN = HAZEL_TEST_RERUN="$$(date +%s)-$$$$"
 # --auto-promote: a violation in CI should be reported, not rewritten into a
 # checkout that is thrown away.
 
-# No `dune build --profile dev` first: dev is the lax profile (`-warn-error -A`,
-# see the (env) stanzas in src/*/dune), so it caught nothing the release build
-# misses, and runtest builds its own dependencies.
+# No `dune build --profile dev` first: dev is the laxer profile
+# (`-w -53-56 -warn-error +A-26-27-K` in dune-workspace), so it caught nothing
+# the release build misses, and runtest builds its own dependencies.
 ci:
 	$(RERUN) dune build @runtest @test-perf
 

@@ -138,7 +138,7 @@ To turn it on, open Settings (the gear) and switch on "Debug sidebar" under Deve
 A right click on code opens Hazel's own menu. Hold Ctrl to get the browser's menu instead, with "Inspect" in it: Ctrl + right click, or on a Mac also Ctrl + click. In Chrome, Ctrl + Shift + C (on a Mac, Cmd + Option + C) also lets you pick an element to inspect.
 
 ### Source Maps
-Source maps for `js_of_ocaml` are generated when making locally with the dev profile (`make`). This is configured using the env stanzas present in the `dune` files for each top-level directory.
+Source maps for `js_of_ocaml` are generated when making locally with the dev profile (`make`). This is configured using the env stanza in `src/dune`.
 
 Since source maps are generated, browser developer tools should show reason code in the debugger and source tree. Stack traces should also include reason line numbers. This isn't always perfect.
 
