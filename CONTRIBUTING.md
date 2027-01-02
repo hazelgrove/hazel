@@ -260,9 +260,8 @@ packages installed; a commit with other packages (another lock file, overlay or
 toolchain action) finds none there. If no pool qualifies or the lookup
 fails, both checks use GitHub's `ubuntu-24.04-arm`. Before a landing, the four parts
 of Full tests choose in the same way between four runners of their own on `iphito`
-and GitHub; this workflow can be started by hand on any branch, `dev` too.
-Working-branch PRs, fork PRs, merge groups, re-runs, Coverage and the
-Full tests that a push to `dev` starts always use GitHub. The choice is made by
+and GitHub. Working-branch PRs, fork PRs, merge groups, re-runs, Coverage and the
+Full tests of `dev` always use GitHub. The choice is made by
 `.github/scripts/choose-runner.js`; the planner's test command above also runs its tests.
 
 If a runner disappears during a check, the job can fail early or time out

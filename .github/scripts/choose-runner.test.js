@@ -91,6 +91,7 @@ test('full tests use our runners only on a first run started for code of ours', 
     ['1', 'mm/queue/own-4120-ff18b28b', true],
     ['2', 'feature', false],
     ['1', 'mm/queue/4120-ff18b28b', false],
+    ['1', 'dev', false],
   ]) {
     const github = { event_name: 'workflow_dispatch', run_attempt, ref: `refs/heads/${branch}` };
     const asks = workflowValue(step, 'if', github);
@@ -101,14 +102,15 @@ test('full tests use our runners only on a first run started for code of ours', 
   }
   // Check FullPart's own guard with the original self-hosted labels still
   // supplied, as when only a failed part is re-run.
-  for (const [event_name, run_attempt, eligible] of [
-    ['workflow_dispatch', '1', true],
-    ['workflow_dispatch', '2', false],
-    ['push', '1', false],
-    ['merge_group', '1', false],
-    ['pull_request', '1', false],
+  for (const [event_name, run_attempt, branch, eligible] of [
+    ['workflow_dispatch', '1', 'feature', true],
+    ['workflow_dispatch', '1', 'dev', false],
+    ['workflow_dispatch', '2', 'feature', false],
+    ['push', '1', 'feature', false],
+    ['merge_group', '1', 'feature', false],
+    ['pull_request', '1', 'feature', false],
   ]) {
-    const github = { event_name, run_attempt, ref: 'refs/heads/feature' };
+    const github = { event_name, run_attempt, ref: `refs/heads/${branch}` };
     const inputs = { 'full-runs-on': JSON.stringify(IPHITO_FULL) };
     assert.deepEqual([select(github, inputs, JSON.parse)].flat(), eligible ? IPHITO_FULL : HOSTED);
   }
