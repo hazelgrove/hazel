@@ -753,9 +753,25 @@ let count_tests =
           Sig(Open([sig_item()])) |> Typ.temp,
         );
         check_count(
+          "a one-item sig with a final semicolon needs two ids",
+          2,
+          IdTagged.mk_internal(
+            [Id.mk(), Id.mk()],
+            Sig(Open([sig_item()])): Typ.term,
+          ),
+        );
+        check_count(
           "a three-item sig needs two separators plus rep_id",
           3,
           Sig(Open([sig_item(), sig_item(), sig_item()])) |> Typ.temp,
+        );
+        check_count(
+          "a three-item sig with a final semicolon needs four ids",
+          4,
+          IdTagged.mk_internal(
+            [Id.mk(), Id.mk(), Id.mk(), Id.mk()],
+            Sig(Open([sig_item(), sig_item(), sig_item()])): Typ.term,
+          ),
         );
       },
     ),

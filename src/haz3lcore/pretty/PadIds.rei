@@ -21,6 +21,10 @@ let pad_ids:
    preparing ids for it cannot disagree. */
 let necessary_ids: Typ.t => int;
 
+/* How many ids printing a module or signature body consumes: the braces plus
+   one per semicolon, including a written final one. */
+let body_ids: (~items: int, list(Id.t)) => int;
+
 /* Give every node the ids printing it consumes, so the printer uses these
    rather than minting its own. */
 let pad_typ_ids: Typ.t => Typ.t;

@@ -3477,6 +3477,16 @@ x + y¦|},
    `{` is an instant-expanding delimiter that creates `{¦}`.
    Inside braces is Mod sort, where `let` creates ModLet forms. */
 let module_tests = [
+  test_complete(
+    ~name="A member can follow a final semicolon",
+    ~acts=mk({|{1; ¦}|}) @ [Insert("2")],
+    ~goal={|{1; 2¦}|},
+  ),
+  test_complete(
+    ~name="Deleting the last member leaves a final semicolon",
+    ~acts=mk({|{1; 2¦}|}) @ [Destruct(Local(Left, ByChar))],
+    ~goal={|{1; ¦}|},
+  ),
   /* { is an instant expander: typing { puts } in the backpack.
      The printer shows backpack contents as missing, so } doesn't
      appear until Put_down. The ? inside is the empty Mod hole. */
@@ -3639,7 +3649,9 @@ let sig_abstract_tests = [
   test(
     ~name="Sig abstract: no upgrade across a semicolon",
     ~acts=mk({|let m : { type T; ¦} = 1 in m|}) @ [Insert("=")],
-    ~goal={|let m : { type T;? =¦?} = 1 in m|},
+    /* The missing operand appears at the new operator, after the
+       space. Before the operator arrives the item list is complete. */
+    ~goal={|let m : { type T; ?=¦?} = 1 in m|},
   ),
   /* The declaration between the pattern and the signature is a term. */
   test(

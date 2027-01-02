@@ -145,7 +145,8 @@ type family =
   | ModuleExp
   | ModuleMod
   | SigLet
-  | SigModule;
+  | SigModule
+  | CellEnd;
 
 /* A form identity, sort-free: label is derived from the form alone;
  * the mold is derived from (form, sort) where sort is the tile's
@@ -172,7 +173,8 @@ type t =
 let label_of_family: family => FormLabel.t =
   fun
   | TypeArrow => ["->"]
-  | CellJoin => [";"]
+  | CellJoin
+  | CellEnd => [";"]
   | Plus => ["+"]
   | Minus => ["-"]
   | Times => ["*"]
@@ -271,6 +273,15 @@ let label_of: t => FormLabel.t =
   | Compound(fam) => label_of_family(fam)
   | Tok(t)
   | TokInfix(t) => [t];
+
+let is_semi: t => bool =
+  fun
+  | Compound(CellJoin | CellEnd) => true
+  /* Only CellJoin and CellEnd carry semicolon item boundaries; no other
+     form family or raw token is a separator. */
+  | Compound(_)
+  | Tok(_)
+  | TokInfix(_) => false;
 
 /* Does this form spell the same label as family fam?
  * Label-family check: labels are shared between families (e.g.

@@ -4995,8 +4995,8 @@ let current_mood = ^^livelit(^emotion(0)) in
 # Write a signature in curly braces in type position. #
 # { let name : Type; type T = Type; module Name : Type } #
 # Name can have any type, including another signature. #
-# A final `;` leaves a hole that can declare more members. #
-# To keep only x, write { let x : Int } with no final `;`. #
+# The final `;` is optional. #
+# Both { let x : Int } and { let x : Int; } declare only x. #
 
 # Empty signature #
 module M : {} = {} in

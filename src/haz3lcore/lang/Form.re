@@ -100,6 +100,10 @@ let rows_of: family => list(row) =
       mk_infix(Typ, P.type_arrow),
       mk_infix(Drv(Typ), P.type_arrow),
     ]
+  | CellEnd => [
+      mk_post_c(Non, P.mod_seq, Mod, []),
+      mk_post_c(Non, P.mod_seq, Sig, []),
+    ]
   | CellJoin => [
       mk_infix(Exp, P.semi),
       mk_infix(Mod, P.mod_seq),
@@ -344,13 +348,10 @@ let defs_of_rows = (fam: family): list(def) => {
      });
 };
 
-/* Priority between families that share a label. Four labels each
- * belong to two families — ["(", ")"] to Parens/Ap, ["-"] to
- * Minus/UnaryMinus, ["+"] to Plus/SumSingle, ["|-"] to
- * Entail/UnaryEntail. Where both families have a row at the same out
- * sort, classify_label stores the lower-ranked family and remold
- * offers candidates in rank order (ties keep family declaration
- * order); the intended orders are pinned in
+/* Priority between families that share a label. Where both families have
+ * a row at the same out sort, classify_label stores the lower-ranked
+ * family and remold offers candidates in rank order (ties keep family
+ * declaration order); the intended orders are pinned in
  * Test_FormId.check_same_label_order. NOTE(andrew): parens below aps
  * at Drv sorts is load-bearing — a Drv `(...)` group classifies as
  * Ap, and explicit parenthesization there goes through parens_form
@@ -369,6 +370,8 @@ let same_label_rank = (fam: family, out: Sort.t): int =>
    * separator, reached by remold shape-fitting) */
   | (Plus, _) => 0
   | (SumSingle, _) => 1
+  /* A semicolon is infix until the end of an item list is known. */
+  | (CellEnd, _) => 1
   /* ["|-"]: bin Entail over prefix UnaryEntail */
   | (Entail, _) => 0
   | (UnaryEntail, _) => 1

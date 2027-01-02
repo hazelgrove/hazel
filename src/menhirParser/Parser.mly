@@ -636,6 +636,12 @@ typ_no_hole:
     | t1 = typ_inner; TUPLE_EXTENSION; t2 = typ_no_hole { ProdExtension(left_typ t1, t2) }
     | t = typ_inner { t } %prec TYP_END
 
+(* A separator needs an item on its left. Nothing has to follow the last one. *)
+items(X):
+    | { [] }
+    | x = X { [x] }
+    | x = X; MOD_SEMI; xs = items(X) { x :: xs }
+
 (* A type with no infix operator, sum or binder at its top. *)
 %inline typ_operand:
     | t = typAtom { t }
@@ -644,7 +650,7 @@ typ_no_hole:
     | PROJECTOR_INVOKE; OPEN_PAREN; t = typ; CLOSE_PAREN; { t }
     | t = tupleType { t }
     | OPEN_TRIPLE_CURLY; t = typ; CLOSE_TRIPLE_CURLY { IndicationTyp(t) }
-    | OPEN_CURLY; items = separated_list(MOD_SEMI, sigItem); CLOSE_CURLY { Sig(items) }
+    | OPEN_CURLY; items = items(sigItem); CLOSE_CURLY { Sig(items) }
 
 (* Module paths and type projections bind more tightly than application.
    `A -> M.T(Int)` is `A -> ((M.T)(Int))`. *)
@@ -1007,7 +1013,7 @@ exp:
     | u = unExp { u }
     | e1 = exp; TUPLE_EXTENSION; e2 = exp { TupleExtension(left_exp e1, e2) } %prec PLUS
     | e1 = exp; DOT; e2 = exp { Dot(e1, e2) }
-    | OPEN_CURLY; items = separated_list(MOD_SEMI, modItem); CLOSE_CURLY { Module(items) }
+    | OPEN_CURLY; items = items(modItem); CLOSE_CURLY { Module(items) }
 
 /* The bare tuples of a let or member, shared by both. Inlined, so the
    automaton is the same as with the productions spelled out. */

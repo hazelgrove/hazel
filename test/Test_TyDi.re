@@ -1255,8 +1255,8 @@ let ci_sort_tests = (
   "CI.ModuleHoleSort",
   [
     ci_sort_test(
-      ~name="Hole in module body has Mod sort",
-      ~code="{ let x = 1; ¦ }",
+      ~name="A missing member between separators has Mod sort",
+      ~code="{ let x = 1; ¦; let y = 2 }",
       ~expect=Some(Mod),
     ),
     ci_sort_test(

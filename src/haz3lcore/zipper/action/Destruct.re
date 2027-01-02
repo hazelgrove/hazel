@@ -224,7 +224,11 @@ let go_local = (d: Direction.t, chunk: Action.chunkiness, z: t, ~root) => {
       switch (d, leading_whitespace_context(z)) {
       | (Left, Some((n, lb_id))) when n > 0 =>
         let level =
-          Indentation.level_of(~target_id=lb_id, Zipper.unselect_and_zip(z));
+          Indentation.level_of(
+            ~enter=true,
+            ~target_id=lb_id,
+            Zipper.unselect_and_zip(z),
+          );
         delete_spaces(n > level ? 1 : min(2, n), z)
         |> Option.map(~f=without_id);
       | (Left | Right, None | Some(_)) => destruct(d, z, ~root)

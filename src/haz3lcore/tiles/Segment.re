@@ -335,17 +335,20 @@ let map_item_lines = (seg: t, ~f) =>
     f(false, seg);
   };
 
+/* Grout and secondary pieces do not decide how another tile is molded. */
+let is_gap = (p: Piece.t) =>
+  switch (p) {
+  | Grout(_)
+  | Secondary(_) => true
+  | Tile(_)
+  | Projector(_) => false
+  };
+
 /* A dot in a pattern changes the preceding application into an
    expression. In make(A).N.C(x) this includes A and the earlier dot,
    but not (x). Stop at the preceding dot, whose receiver is already an
    expression. The same boundary applies when an edit takes a dot away. */
 let qualifier = (pre: t) => {
-  let gap = (p: Piece.t) =>
-    switch (p) {
-    | Secondary(_)
-    | Grout(_) => true
-    | _ => false
-    };
   let rec take = (pre: t, tail: t) =>
     switch (pre) {
     | [(Secondary(_) | Grout(_)) as p, ...rest] => take(rest, [p, ...tail])
@@ -355,7 +358,7 @@ let qualifier = (pre: t) => {
       ] =>
       take(rest, [p, ...tail])
     | [Tile({ sort: Label, _ }) as p, ...rest] =>
-      switch (List.split_while(rest, ~f=gap)) {
+      switch (List.split_while(rest, ~f=is_gap)) {
       | (
           spaces,
           [
@@ -562,6 +565,14 @@ and with_form = (t: Tile.t, form: Form.t, sort: Sort.t): Tile.t => {
         },
       ),
   };
+}
+/* Both forms have the same left nib. The next item alone decides
+   which right nib to use. Grout is implicit, a written hole is an item. */
+and semi_form = tail =>
+  Form.Compound(List.for_all(tail, ~f=is_gap) ? CellEnd : CellJoin)
+and remold_semi = (sort, t: Tile.t, form) => {
+  incr(tiles_remolded);
+  t.form == form && t.sort == sort ? t : with_form(t, form, sort);
 }
 and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
   open OptUtil.Syntax;
@@ -1187,6 +1198,8 @@ and has_type_definition = (seg: t) =>
    just as it is before one. */
 and remold_item = (sort, shape: Nib.Shape.t, t: Tile.t, tl: t) =>
   switch (t.form) {
+  | Compound(CellJoin | CellEnd) =>
+    Some(remold_semi(sort, t, semi_form(tl)))
   /* The word of a declaration still introduces a pattern if the
      enclosing signature is temporarily in expression position. Leave
      its delimiters to settle: an '=' can already follow the pattern. */
@@ -1224,7 +1237,10 @@ and remold_item = (sort, shape: Nib.Shape.t, t: Tile.t, tl: t) =>
     | Convex
     | Concave(_) => None
     };
-  | _ => remold_tile(sort, shape, t)
+  /* Forms without item-specific syntax use the shared shape and sort rule. */
+  | Compound(_)
+  | Tok(_)
+  | TokInfix(_) => remold_tile(sort, shape, t)
   }
 and remold_mod = (acc: t, shape, seg: t): t =>
   switch (seg) {
@@ -1488,7 +1504,12 @@ let remold_after = (pre: t, seg: t, s: Sort.t): t => {
     | [Grout(_) | Secondary(_) | Projector(_), ...ps] =>
       restart(i + 1, found, ps)
     | [Tile(t), ...ps] =>
-      let found = Sort.equal(t.sort, s) ? i : found;
+      /* A settled item separator already has the enclosing sort on
+         its right. Resume after it, as at a cut in the typing parser. */
+      let found =
+        !Sort.equal(t.sort, s)
+          ? found
+          : (s == Mod || s == Sig) && t.form == Compound(CellJoin) ? i + 1 : i;
       let after = snd(Tile.nibs(t)).sort;
       switch (after) {
       | Rul => found
@@ -2575,6 +2596,16 @@ let settle_reading =
     | ([p, ...tl], [q, ...before]) when molds_alike(p, q) =>
       let p =
         switch (p, q) {
+        /* A new or deleted last item can change the semicolon at the
+           end of the reused prefix. Its left operand stays settled. */
+        | (
+            Tile(
+              { form: Compound(CellJoin | CellEnd), sort: Mod | Sig, _ } as t,
+            ),
+            _,
+          ) =>
+          let form = semi_form(tl);
+          form == t.form ? p : Piece.Tile(remold_semi(t.sort, t, form));
         | (Tile(t), Tile(u)) when !phys_equal(t, u) =>
           let was = List.map(children(u), ~f=snd);
           let level = lazy(List.rev(pre));

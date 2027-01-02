@@ -533,15 +533,30 @@ let weave =
             ((children_acc, label_acc), label_tok, child_seg) => {
               /* each child sits between consecutive shards; the gap
                  before the closing token belongs inside the child */
+              let sort = () =>
+                Mold.child_sort(Tile.mold(t), List.length(children_acc));
               let (child, (gap, tok)) =
                 weave_child(
-                  () =>
-                    Mold.child_sort(
-                      Tile.mold(t),
-                      List.length(children_acc),
-                    ),
+                  sort,
                   () => {
                     let child = weave_seg(child_seg);
+                    /* A terminal separator left no item in the scaffold.
+                       Recover its token and the gap before it. */
+                    let child =
+                      if (t.form == Compound(ModBody)
+                          && peek(0) == Some(";")) {
+                        let (gap, _) = expect(";");
+                        child
+                        @ gap_pieces(gap)
+                        @ [
+                          Piece.mk_tile(
+                            (Form.Compound(CellEnd), sort()),
+                            [],
+                          ),
+                        ];
+                      } else {
+                        child;
+                      };
                     (child, expect(label_tok));
                   },
                 );

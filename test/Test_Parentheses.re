@@ -192,7 +192,7 @@ module Exceptions = {
     excuses: ({ left, right, first, _ }) => {
       let ends_item =
         Option.exists(first, ~f=is([SigLet], [Sig]))
-        && Option.for_all(right, ~f=is([CellJoin], [Sig]));
+        && Option.for_all(right, ~f=is([CellJoin, CellEnd], [Sig]));
       Option.exists(left, ~f=is([TypeAsc], [Pat])) && !ends_item;
     },
   };

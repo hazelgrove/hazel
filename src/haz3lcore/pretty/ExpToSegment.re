@@ -4067,6 +4067,26 @@ let item_name =
     : seg;
 };
 
+/* Both kinds of body have the brace id followed by one id for each
+   semicolon, including a written final one. */
+let item_body = (~secondary, ~sort, ids, items) => {
+  let (@) = concat_segment(~secondary);
+  let semi = (form, id) => [mk_form(~secondary, ~sort, form, id, [])];
+  let n = List.length(items);
+  let count = PadIds.body_ids(~items=n, ids);
+  let (brace, ids) = ListUtil.split_first(PadIds.pad_ids(count, ids));
+  let (between, trailing) = List.split_n(ids, n - 1);
+  let (first, rest) = ListUtil.split_first(items);
+  let body =
+    first
+    @ List.concat(
+        List.map2_exn(between, rest, ~f=(id, item) =>
+          semi(CellJoin, id) @ item
+        ),
+      );
+  (brace, body @ List.concat_map(trailing, ~f=semi(CellEnd)));
+};
+
 /* Precedence parentheses are in place. Grouping that depends on the
    printed tiles is decided here, for hints and module items. */
 let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
@@ -4655,31 +4675,15 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Token.empty_module),
     )
   | Module(items) =>
-    /* Non-empty module: { item1; item2; ... } */
-    let id = exp |> Exp.rep_id;
     let+ items_pretty =
       items |> List.map(~f=mod_to_pretty(~settings)) |> all;
-    /* Join items with semicolons and wrap in braces */
-    let brace_id = IdTagged.ids(exp) |> List.hd_exn;
-    let ids =
-      IdTagged.ids(exp)
-      |> List.tl_exn
-      |> PadIds.pad_ids(
-           ~forbidden=[brace_id],
-           ~base=brace_id,
-           List.length(items) - 1,
-         );
-    let body =
-      switch (items_pretty) {
-      | [] => []
-      | [first, ...rest] =>
-        first
-        @ List.concat(
-            List.map2_exn(ids, rest, ~f=(semi_id, item) =>
-              [mk_form(~sort=Sort.Mod, CellJoin, semi_id, [])] @ item
-            ),
-          )
-      };
+    let (id, body) =
+      item_body(
+        ~secondary=settings.secondary,
+        ~sort=Sort.Mod,
+        IdTagged.ids(exp),
+        items_pretty,
+      );
     wrap(exp, [mk_form(ModBody, id, [body])]);
   | ModuleExp(mp, def, body) =>
     let id = exp |> Exp.rep_id;
@@ -5246,25 +5250,15 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       text_to_pretty(typ |> Typ.rep_id, Sort.Typ, Token.empty_module),
     )
   | Sig(s) =>
-    /* Non-empty sig: { let x : Int; type T = Bool; ... } */
-    let ids =
-      IdTagged.ids(typ) |> PadIds.pad_ids(PadIds.necessary_ids(typ));
-    let id = List.hd_exn(ids);
-    let ids = List.tl_exn(ids);
     let+ items_pretty =
       Sig.items(s) |> List.map(~f=sig_to_pretty(~settings)) |> all;
-    /* Join items with semicolons and wrap in braces */
-    let body =
-      switch (items_pretty) {
-      | [] => []
-      | [first, ...rest] =>
-        first
-        @ List.concat(
-            List.map2_exn(ids, rest, ~f=(semi_id, item) =>
-              [mk_form(~sort=Sort.Sig, CellJoin, semi_id, [])] @ item
-            ),
-          )
-      };
+    let (id, body) =
+      item_body(
+        ~secondary=settings.secondary,
+        ~sort=Sort.Sig,
+        IdTagged.ids(typ),
+        items_pretty,
+      );
     wrap(typ, [mk_form(ModBody, id, [body])]);
   };
 }

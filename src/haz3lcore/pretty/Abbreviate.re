@@ -410,6 +410,16 @@ let sequence = (limit, node: Any.t): option(sequence) => {
     ...a,
     ids: List.take(a.ids, limit + 1),
   };
+  /* An ellipsis replaces the rest of the body. Keep the brace and
+     the separators up to that mark. A further id would print a final
+     semicolon that belonged to an omitted item. */
+  let body_ann = (a: IdTagged.IdTag.t, original, shown) =>
+    phys_equal(original, shown)
+      ? ann(a)
+      : {
+        ...a,
+        ids: List.take(a.ids, List.length(shown)),
+      };
   let e = s => as_exp(exp(s));
   let p = s => as_pat(pat(s));
   let t = s => as_typ(typ(s));
@@ -500,22 +510,23 @@ let sequence = (limit, node: Any.t): option(sequence) => {
       s => ConstructorMap.Variant(s, ConstructorMap.empty_variant_ann, None),
     )
   | Typ({ term: Sig(sig_), annotation }) =>
+    let xs = Sig.items(sig_);
     make(
-      Sig.items(sig_),
+      xs,
       ys =>
         Typ({
           term: Sig(Open(ys)),
-          annotation: ann(annotation),
+          annotation: body_ann(annotation, xs, ys),
         }),
       s => IdTagged.fresh(Invalid(s): Sig.term),
-    )
+    );
   | Exp({ term: Module(xs), annotation }) =>
     make(
       xs,
       ys =>
         Exp({
           term: Module(ys),
-          annotation: ann(annotation),
+          annotation: body_ann(annotation, xs, ys),
         }),
       s => IdTagged.fresh(Invalid(s): Mod.term),
     )

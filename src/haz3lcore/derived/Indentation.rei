@@ -1,7 +1,9 @@
 let shallow_complete_segment: Segment.t => Segment.t;
 exception Found_indent(int);
 let level_map: Segment.t => Id.Map.t(int);
-let level_of: (~target_id: Id.t, Segment.t) => int;
+/* Enter and Backspace open or undo a new item where format would put the
+   closing brace. */
+let level_of: (~enter: bool=?, ~target_id: Id.t, Segment.t) => int;
 /* Column of each multiline comment's opening `#` */
 let comment_columns:
   (~restart: Tile.piece => bool=?, Segment.t) => Id.Map.t(int);

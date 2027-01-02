@@ -45,7 +45,7 @@ let typed_as_it_is_read = (text: string): bool =>
 /* Each member and item alone and beside each neighbour, on both sides. */
 let beside = (items: list(string), neighbours: list(string)): list(string) =>
   List.concat_map(items, ~f=item =>
-    [item]
+    [item, item ++ ";"]
     @ List.concat_map(neighbours, ~f=n =>
         [item ++ "; " ++ n, n ++ "; " ++ item]
       )
@@ -304,9 +304,63 @@ let missing_braces =
       )
     )
   );
+/* A final semicolon changes neither the items nor their completeness. */
+let ends_the_last_item = (before, after) => {
+  let plain = before ++ after;
+  let text = before ++ ";" ++ after;
+  let term = AtOnce.exp(text);
+  let same = Printed.equal.exp(AtOnce.exp(plain));
+  let kept = s =>
+    String.count(s, ~f=Char.equal(';'))
+    == String.count(text, ~f=Char.equal(';'));
+  same(term)
+  && ReadBack.is_in_place(term)
+  && kept(printed(term))
+  && kept(format_twice(text))
+  && (
+    switch (PersistentZipper.fast_load(~root=Exp, text)) {
+    | Error(_) => false
+    | Ok((_, z)) => same(MakeTerm.from_zip_for_sem(z, ~root=Exp).term)
+    }
+  );
+};
 let tests = (
   "ModulePrinting",
   [
+    Alcotest.test_case(
+      "A comment before the final semicolon stays in place", `Quick, () =>
+      List.iter(["{1 #k# ;}", "1 : {type T #k# ;}"], ~f=text =>
+        switch (PersistentZipper.fast_load(~root=Exp, text)) {
+        | Error(why) => Alcotest.fail(why)
+        | Ok((_, z)) =>
+          Alcotest.(check(string))(text, text, Printer.of_zipper(z))
+        }
+      )
+    ),
+    Alcotest.test_case("A terminal semicolon ends the last item", `Quick, () =>
+      List.iter(
+        [
+          ("{ let a = 1; let b = 2", " }"),
+          ("{ 1", "#last# }"),
+          ("1 : { let a : Int", " }"),
+          ("1 : { module M : {}; type T", " }"),
+        ],
+        ~f=((before, after)) =>
+        Alcotest.(check(bool))(
+          before ++ ";" ++ after,
+          true,
+          ends_the_last_item(before, after),
+        )
+      )
+    ),
+    Alcotest.test_case(
+      "A final semicolon leaves the closing brace at its own level", `Quick, () =>
+      Alcotest.(check(string))(
+        "two members",
+        "{\n  let a = 1;\n  let b = 2;\n}",
+        format_twice("{ let a = 1; let b = 2; }"),
+      )
+    ),
     missing_braces,
     gaps,
     comments_at_gaps,

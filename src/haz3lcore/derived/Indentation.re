@@ -136,12 +136,12 @@ let is_complete_case_rule_with_body = (p: Piece.t): bool =>
 
 /* Module members: `;`-separated ModLets have no `in` to exempt them from
    the incrementor rule, so without a reset each member's body indent
-   compounds diagonally. A linebreak after a module semicolon returns to
+   compounds diagonally. A linebreak between members returns to
    member level (one step inside the braces). The Exp `;` (Seq) shares the
    label but not the sort, and keeps its level as before. */
 let is_module_semi = (p: Piece.t): bool =>
   switch (p) {
-  | Tile(t) when Tile.is_semi(t) => Tile.mold(t).out == Sort.Mod
+  | Tile({ form: Compound(CellJoin), sort: Mod, _ }) => true
   | _ => false
   };
 
@@ -191,6 +191,7 @@ let first_row_limit = (part: Segment.t): int => {
 let rec go =
         (
           ~not_top,
+          ~enter=false,
           ~target_id: option(Id.t)=?,
           ~into=Id.Map.empty,
           base: int,
@@ -205,6 +206,7 @@ let rec go =
          let (into, next) =
            go_part(
              ~not_top,
+             ~enter,
              ~target_id?,
              ~into,
              ~boundary,
@@ -220,6 +222,7 @@ let rec go =
 and go_part =
     (
       ~not_top,
+      ~enter,
       ~target_id=?,
       ~into,
       ~boundary,
@@ -268,6 +271,10 @@ and go_part =
               /* module members: reset to member level, one step inside
                  the braces (their `;` has no `in` to exempt it) */
               | (Some(prev), _) when is_module_semi(prev) => base + 2
+              /* Enter opens a line for another member and Backspace inverts
+                 it. On format this same break can belong to the closing brace. */
+              | (Some(Tile({ form: Compound(CellEnd), _ })), _) when enter =>
+                base + 2
               /* Incomplete case rules (just `|`) shouldn't increment.
                * An incomplete `|` is Concave on right, so would match
                * is_incrementor without this check. */
@@ -333,7 +340,9 @@ and go_part =
               List.iter(
                 ~f=
                   child =>
-                    ignore(go(~not_top=true, ~target_id?, level, child)),
+                    ignore(
+                      go(~not_top=true, ~enter, ~target_id?, level, child),
+                    ),
                 t.children,
               );
               (level, map);
@@ -360,10 +369,10 @@ let level_map = (seg: Segment.t): Id.Map.t(int) =>
 
 /* Look up indentation for a single linebreak by ID.
  * Uses exception-based short-circuit for efficiency. */
-let level_of = (~target_id: Id.t, seg: Segment.t): int =>
+let level_of = (~enter=false, ~target_id: Id.t, seg: Segment.t): int =>
   try(
     {
-      ignore(go(~not_top=false, ~target_id, 0, seg));
+      ignore(go(~not_top=false, ~enter, ~target_id, 0, seg));
       0;
     }
   ) {
