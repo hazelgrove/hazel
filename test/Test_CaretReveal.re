@@ -301,6 +301,63 @@ let switch_glide = () =>
     },
   );
 
+let disable_glide = () =>
+  on_page(
+    ~glide=true,
+    (main, _, caret) => {
+      let plays = (): int => Js.Unsafe.get(caret, "plays");
+      Web.Animation.request([Web.Animation.Actions.move("caret")]);
+      render(~restore=97., ~animate=true, "here");
+      render(~animate=false, "here");
+      FakePage.layout();
+      check(
+        int,
+        "disabling animation drops a queued glide for the same editor",
+        0,
+        plays(),
+      );
+      close(
+        "disabling animation keeps a pending scroll for the same editor",
+        97.,
+        Js.Unsafe.get(main, "scrollTop"),
+      );
+      /* Re-enabling animation in the same frame must not revive a dropped glide. */
+      Web.Animation.request([Web.Animation.Actions.move("caret")]);
+      render(~animate=true, "here");
+      render(~animate=false, "here");
+      render(~animate=true, "here");
+      FakePage.layout();
+      check(
+        int,
+        "re-enabling animation does not replay a dropped glide",
+        0,
+        plays(),
+      );
+      /* Switching editors with animation off still drops the previous editor's glide. */
+      Web.Animation.request([Web.Animation.Actions.move("caret")]);
+      render(~animate=true, "first");
+      render(~animate=false, "second");
+      FakePage.layout();
+      check(
+        int,
+        "switching editors with animation off drops the old glide",
+        0,
+        plays(),
+      );
+      /* A redraw of the same editor with animation still on preserves the glide. */
+      Web.Animation.request([Web.Animation.Actions.move("caret")]);
+      render(~animate=true, "here");
+      render(~animate=true, "here");
+      FakePage.layout();
+      check(
+        int,
+        "redrawing the same editor with animation on keeps its glide",
+        1,
+        plays(),
+      );
+    },
+  );
+
 /* The viewport reader and another client see the same laid-out pane. */
 let viewport = () =>
   on_page((main, _, _) => {
@@ -381,6 +438,95 @@ let viewport = () =>
       Some((260., 240.)),
       scroll(),
     );
+  });
+
+/* A width resize or growth above the code without a model update must not
+   leave the next scroll computing visible rows from a stale origin. */
+let viewport_resize = () =>
+  on_page((main, _, _) => {
+    let reads = (): int => Js.Unsafe.get(main, "reads");
+    let scroll = () =>
+      JsUtil.code_viewport_geometry(~scrolled=Js.Unsafe.coerce(main), ());
+    Js.Unsafe.set(main, "clientWidth", 800);
+    Js.Unsafe.set(main, "clientHeight", 300);
+    Js.Unsafe.set(main, "scrollHeight", 2000);
+    Js.Unsafe.set(main, "inset", 150.);
+    Js.Unsafe.set(main, "scrollTop", 120.);
+    render(
+      ~follow_rows=
+        () => {
+          ignore(JsUtil.code_viewport_geometry());
+          () => ();
+        },
+      "here",
+    );
+    FakePage.layout();
+    check(int, "initial layout reads once", 1, reads());
+    Js.Unsafe.set(main, "scrollTop", 215.);
+    check(
+      option(pair(float(0.), float(0.))),
+      "ordinary scroll reuses the cached origin",
+      Some((65., 300.)),
+      scroll(),
+    );
+    check(int, "ordinary scroll reads no rectangle", 1, reads());
+    /* Narrowing the pane wraps content above the code without a model update;
+       the next scroll remeasures the origin and subsequent scrolls reuse it. */
+    Js.Unsafe.set(main, "clientWidth", 500);
+    Js.Unsafe.set(main, "scrollHeight", 2100);
+    Js.Unsafe.set(main, "inset", 250.);
+    Js.Unsafe.set(main, "scrollTop", 300.);
+    check(
+      option(pair(float(0.), float(0.))),
+      "scroll after a narrowing resize sees the new origin",
+      Some((50., 300.)),
+      scroll(),
+    );
+    check(int, "narrowing resize remeasures once", 2, reads());
+    Js.Unsafe.set(main, "scrollTop", 340.);
+    check(
+      option(pair(float(0.), float(0.))),
+      "ordinary scroll at the new width reuses the origin",
+      Some((90., 300.)),
+      scroll(),
+    );
+    check(
+      int,
+      "ordinary scroll at the new width reads no rectangle",
+      2,
+      reads(),
+    );
+    /* Width change alone (even if scrollHeight stays the same) remeasures. */
+    Js.Unsafe.set(main, "clientWidth", 600);
+    Js.Unsafe.set(main, "inset", 220.);
+    Js.Unsafe.set(main, "scrollTop", 300.);
+    check(
+      option(pair(float(0.), float(0.))),
+      "width change alone refreshes the origin on scroll",
+      Some((80., 300.)),
+      scroll(),
+    );
+    check(int, "width change remeasures once", 3, reads());
+    /* Content above the code growing without a pane resize changes
+       scrollHeight and remeasures on the next scroll. */
+    Js.Unsafe.set(main, "scrollHeight", 2200);
+    Js.Unsafe.set(main, "inset", 350.);
+    Js.Unsafe.set(main, "scrollTop", 400.);
+    check(
+      option(pair(float(0.), float(0.))),
+      "scroll after content above grows sees the new origin",
+      Some((50., 300.)),
+      scroll(),
+    );
+    check(int, "growth above remeasures once", 4, reads());
+    Js.Unsafe.set(main, "scrollTop", 440.);
+    check(
+      option(pair(float(0.), float(0.))),
+      "ordinary scroll after growth reuses the new origin",
+      Some((90., 300.)),
+      scroll(),
+    );
+    check(int, "ordinary scroll after growth reads no rectangle", 4, reads());
   });
 
 let visible_above_shadow = () =>
@@ -657,6 +803,276 @@ let law =
     )
   );
 
+module Glide_law = {
+  let steps =
+    QCheck.(list_size(Gen.int_range(1, 10), triple(bool, bool, bool)));
+
+  /* Whether the last rendered editor still owns an enabled glide request. */
+  let expected_plays = steps => {
+    let rec last_owner = (owner, pending) =>
+      fun
+      | [] => pending ? 1 : 0
+      | [(is_second, request_move, animate), ...rest] => {
+          let switched =
+            Option.exists(owner, ~f=prev => !Bool.equal(prev, is_second));
+          let pending =
+            if (!animate) {
+              false;
+            } else if (request_move) {
+              true;
+            } else if (switched) {
+              false;
+            } else {
+              pending;
+            };
+          last_owner(Some(is_second), pending, rest);
+        };
+    last_owner(None, false, steps);
+  };
+
+  /* A glide plays on layout iff a move was queued with animation on and
+     neither an editor switch nor turning animation off cancelled it. */
+  let glide_matches_final_editor = steps =>
+    on_page(
+      ~glide=true,
+      (_, _, caret) => {
+        List.iter(
+          steps,
+          ~f=((is_second, request_move, animate)) => {
+            if (request_move) {
+              Web.Animation.request([Web.Animation.Actions.move("caret")]);
+            };
+            render(~animate, is_second ? "second" : "first");
+          },
+        );
+        FakePage.layout();
+        let got: int = Js.Unsafe.get(caret, "plays");
+        let want = expected_plays(steps);
+        got == want
+        || QCheck.Test.fail_reportf(
+             "glide_matches_final_editor: expected %d plays, got %d",
+             want,
+             got,
+           );
+      },
+    );
+
+  let law =
+    QuickAndSlow.law(
+      ~quick=20,
+      ~count=200,
+      "glide plays iff queued and still allowed for the final editor",
+      steps,
+      glide_matches_final_editor,
+    );
+};
+
+module Viewport_law = {
+  type step =
+    | Scroll(int)
+    | Resize_width(int, int, int, int)
+    | Grow_above(int, int)
+    | Taller_before_layout(int)
+    | Render(int, int);
+
+  let step_gen =
+    QCheck.Gen.(
+      oneof([
+        map(s => Scroll(s), int_range(0, 900)),
+        map(
+          ((w, h, inset, sh)) => Resize_width(w, h, inset, sh),
+          quad(
+            int_range(300, 1000),
+            int_range(200, 700),
+            int_range(0, 400),
+            int_range(1600, 2600),
+          ),
+        ),
+        map(
+          ((inset, sh)) => Grow_above(inset, sh),
+          pair(int_range(0, 400), int_range(1600, 2600)),
+        ),
+        map(h => Taller_before_layout(h), int_range(200, 800)),
+        map(
+          ((inset, h)) => Render(inset, h),
+          pair(int_range(0, 400), int_range(200, 700)),
+        ),
+      ])
+    );
+
+  let show_step =
+    fun
+    | Scroll(s) => sprintf("Scroll(%d)", s)
+    | Resize_width(w, h, inset, sh) =>
+      sprintf("Resize_width(w=%d, h=%d, inset=%d, sh=%d)", w, h, inset, sh)
+    | Grow_above(inset, sh) =>
+      sprintf("Grow_above(inset=%d, sh=%d)", inset, sh)
+    | Taller_before_layout(h) => sprintf("Taller_before_layout(h=%d)", h)
+    | Render(inset, h) => sprintf("Render(inset=%d, h=%d)", inset, h);
+
+  let steps =
+    QCheck.(
+      make(
+        ~print=Print.list(show_step),
+        ~shrink=Shrink.list(~shrink=Shrink.nil),
+        Gen.list_size(Gen.int_range(2, 12), step_gen),
+      )
+    );
+
+  /* A scroll reports the pane's live height and its top relative to the code. */
+  let viewport_matches_page = (~scroll_top, ~inset, ~height, got) => {
+    let want_top = Float.max(0., scroll_top -. inset);
+    let want_height = float_of_int(height);
+    switch (got) {
+    | Some((t1, h1))
+        when
+          Float.(abs(t1 - want_top) < 0.001 && abs(h1 - want_height) < 0.001) =>
+      true
+    | Some((t, h)) =>
+      QCheck.Test.fail_reportf(
+        "viewport_matches_page: scrollTop=%.0f inset=%.0f height=%d, expected (%.1f, %.1f), got Some(%.1f, %.1f)",
+        scroll_top,
+        inset,
+        height,
+        want_top,
+        want_height,
+        t,
+        h,
+      )
+    | None =>
+      QCheck.Test.fail_reportf(
+        "viewport_matches_page: scrollTop=%.0f inset=%.0f height=%d, got None",
+        scroll_top,
+        inset,
+        height,
+      )
+    };
+  };
+
+  /* An ordinary scroll reads no bounding rectangle. */
+  let ordinary_scroll_reads_no_bounds = (~before, ~after) =>
+    before == after
+    || QCheck.Test.fail_reportf(
+         "ordinary_scroll_reads_no_bounds: reads rose from %d to %d",
+         before,
+         after,
+       );
+
+  let run = steps =>
+    on_page((main, _, _) => {
+      let reads = (): int => Js.Unsafe.get(main, "reads");
+      let scroll = () =>
+        JsUtil.code_viewport_geometry(~scrolled=Js.Unsafe.coerce(main), ());
+      let width = ref(800);
+      let height = ref(300);
+      let inset = ref(150.);
+      let scroll_height = ref(2000);
+      let scroll_top = ref(120.);
+      let sync = () => {
+        Js.Unsafe.set(main, "clientWidth", width^);
+        Js.Unsafe.set(main, "clientHeight", height^);
+        Js.Unsafe.set(main, "scrollHeight", scroll_height^);
+        Js.Unsafe.set(main, "inset", inset^);
+        Js.Unsafe.set(main, "scrollTop", scroll_top^);
+      };
+      sync();
+      render(
+        ~follow_rows=
+          () => {
+            ignore(JsUtil.code_viewport_geometry());
+            () => ();
+          },
+        "here",
+      );
+      FakePage.layout();
+      List.for_all(steps, ~f=step =>
+        switch (step) {
+        | Scroll(s) =>
+          scroll_top := float_of_int(s);
+          sync();
+          let before = reads();
+          let got = scroll();
+          ordinary_scroll_reads_no_bounds(~before, ~after=reads())
+          && viewport_matches_page(
+               ~scroll_top=scroll_top^,
+               ~inset=inset^,
+               ~height=height^,
+               got,
+             );
+        | Resize_width(w, h, i, sh) =>
+          let w = w == width^ ? w + 1 : w;
+          width := w;
+          height := h;
+          inset := float_of_int(i);
+          scroll_height := sh;
+          sync();
+          let got = scroll();
+          viewport_matches_page(
+            ~scroll_top=scroll_top^,
+            ~inset=inset^,
+            ~height=height^,
+            got,
+          );
+        | Grow_above(i, sh) =>
+          let sh = sh == scroll_height^ ? sh + 1 : sh;
+          inset := float_of_int(i);
+          scroll_height := sh;
+          sync();
+          let got = scroll();
+          viewport_matches_page(
+            ~scroll_top=scroll_top^,
+            ~inset=inset^,
+            ~height=height^,
+            got,
+          );
+        | Taller_before_layout(h) =>
+          height := h;
+          sync();
+          let before = reads();
+          let got = scroll();
+          ordinary_scroll_reads_no_bounds(~before, ~after=reads())
+          && viewport_matches_page(
+               ~scroll_top=scroll_top^,
+               ~inset=inset^,
+               ~height=height^,
+               got,
+             );
+        | Render(i, h) =>
+          inset := float_of_int(i);
+          height := h;
+          sync();
+          render(
+            ~follow_rows=
+              () => {
+                ignore(JsUtil.code_viewport_geometry());
+                () => ();
+              },
+            "here",
+          );
+          FakePage.layout();
+          let before = reads();
+          let got = scroll();
+          ordinary_scroll_reads_no_bounds(~before, ~after=reads())
+          && viewport_matches_page(
+               ~scroll_top=scroll_top^,
+               ~inset=inset^,
+               ~height=height^,
+               got,
+             );
+        }
+      );
+    });
+
+  let law =
+    QuickAndSlow.law(
+      ~quick=20,
+      ~count=200,
+      "scrolled viewport matches live geometry without extra bounds reads",
+      steps,
+      run,
+    );
+};
+
 module Breadcrumbs = {
   let show = (page: Web.Page.Model.t, ~index=(-1), call_stack) => {
     let r = Haz3lcore.Refractors.init;
@@ -858,6 +1274,11 @@ let tests = (
     test_case("the jump margin", `Quick, band),
     test_case("a burst of new lines", `Quick, burst),
     test_case("one reading of the visible pane", `Quick, viewport),
+    test_case(
+      "resized pane refreshes the viewport origin",
+      `Quick,
+      viewport_resize,
+    ),
     test_case("a reveal before paint, after layout", `Quick, frame),
     test_case("only the requesting cell follows the caret", `Quick, () =>
       switch_cells(key => render(~reveal=WithMargin, key))
@@ -884,6 +1305,11 @@ let tests = (
       undo_drawer,
     ),
     test_case("a glide belongs to one cell", `Quick, switch_glide),
+    test_case(
+      "disabling animation drops a queued glide",
+      `Quick,
+      disable_glide,
+    ),
     test_case("glide to the revealed position", `Quick, glide),
     test_case(
       "a previous editor's missing textarea cannot focus a probe", `Quick, () =>
@@ -900,5 +1326,7 @@ let tests = (
       })
     ),
   ]
-  @ law,
+  @ law
+  @ Glide_law.law
+  @ Viewport_law.law,
 );
