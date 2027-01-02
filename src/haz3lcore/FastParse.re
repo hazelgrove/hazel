@@ -314,7 +314,14 @@ let weave =
       tokens: list(tok),
       seg: Segment.t,
     )
-    : (Segment.t, list((Id.t, string)), Int.Set.t, Id.Set.t, list(target)) => {
+    : (
+        Segment.t,
+        list((Id.t, string)),
+        Int.Set.t,
+        Id.Set.t,
+        Id.Set.t,
+        list(target),
+      ) => {
   let toks = Array.of_list(tokens);
   let idx = ref(0);
   /* Refractor triggers (^^probe/^^statics, optionally ^^kind_opt) consumed
@@ -325,6 +332,7 @@ let weave =
      keeping FastParse below the action layer. */
   let refractors = ref([]);
   let wrapped_parens = ref(Id.Set.empty);
+  let invisible_grout = ref(Id.Set.empty);
   /* RETIREMENT LIST for the planned completion-provenance work (tiles
      retaining their source lexemes/shards, making print∘parse the
      identity on tokens). These token equivalences (and the hole_tiles
@@ -635,9 +643,10 @@ let weave =
     | Secondary(_) => []
     | Grout(g) =>
       /* In literal_triggers mode, an editor-synthesized Grout (from a
-         recovering slow parse, e.g. `1 +`) has no hole marker in the
-         source; keep it only when the source spells `¿` or `⧖`. Written
-         `?` stays an explicit hole Tile. */
+         recovering slow parse, e.g. `1 +` or `1 2`) has no hole marker in
+         the source; keep it at zero width so its ID stays measurable for
+         diagnostics without shifting later columns. Keep written `¿`/`⧖`
+         at width 1. Written `?` stays an explicit hole Tile. */
       if (literal_triggers) {
         let marker =
           switch (g.shape) {
@@ -648,7 +657,8 @@ let weave =
           let (gap, _) = expect_hole();
           gap_pieces(gap) @ [Piece.Grout(g)];
         } else {
-          [];
+          invisible_grout := Id.Set.add(invisible_grout^, g.id);
+          [Piece.Grout(g)];
         };
       } else {
         /* residual structural grout: either hole spelling is acceptable */
@@ -718,7 +728,9 @@ let weave =
                  current member. A missing semicolon restarts the sort,
                  and can even split a form such as rec t -> t. Only
                  the editor has read those tokens at their new sort. */
-              if (t.form == Compound(ModBody) && Segment.has_item_gap(child)) {
+              if (!literal_triggers
+                  && t.form == Compound(ModBody)
+                  && Segment.has_item_gap(child)) {
                 note("line break at a missing item separator");
                 raise(Mismatch);
               };
@@ -804,19 +816,28 @@ let weave =
         (Id.Set.add(seen, id), [(id, trigger), ...kept], dropped);
       }
     );
-  (woven, surviving, dropped_refractors, wrapped_parens^, targets^);
+  (
+    woven,
+    surviving,
+    dropped_refractors,
+    wrapped_parens^,
+    invisible_grout^,
+    targets^,
+  );
 };
 
 /* Measure a bare segment (with projectors expanded and refractor triggers
    absent) against the source text, consuming every expanded refractor
    trigger in place and unwrapping only the recorded grouping parentheses.
-   Returns None if the source does not lex or cannot be matched. */
+   Returns the woven segment and the IDs of editor-synthesized grouts that
+   have no marker in `text` (so they measure at zero width), or None if
+   the source does not lex or cannot be matched. */
 let with_source_gaps = (~grouping_parens=Id.Set.empty, text, segment) =>
   switch (lex_with_gaps(StringUtil.unix_linebreaks(text))) {
   | None => None
   | Some({ toks, trailing_gap, _ }) =>
     try({
-      let (woven, _, _, _, _) =
+      let (woven, _, _, _, invisible_grout, _) =
         weave(
           ~literal_triggers=true,
           ~grouping_parens,
@@ -826,7 +847,7 @@ let with_source_gaps = (~grouping_parens=Id.Set.empty, text, segment) =>
           toks,
           segment,
         );
-      Some(woven @ gap_pieces(trailing_gap));
+      Some((woven @ gap_pieces(trailing_gap), invisible_grout));
     }) {
     | Mismatch => None
     }
@@ -862,7 +883,7 @@ let attempt =
       | seg =>
         switch (weave(~materialize, ~loading, ~collect_refractors, toks, seg)) {
         | exception _ => None
-        | (woven, refractors, dropped_refractors, grouping_parens, targets) =>
+        | (woven, refractors, dropped_refractors, grouping_parens, _, targets) =>
           Some({
             segment: woven @ gap_pieces(trailing_gap),
             refractors,

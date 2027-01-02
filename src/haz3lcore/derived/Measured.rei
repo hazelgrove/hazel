@@ -70,7 +70,13 @@ module MkDeferredLinebreaks:
 let small_cache_bound: int;
 let program_cache_bound: int;
 let of_segment:
-  (Segment.t, Util.Id.Map.t(ProjectorCore.Shape.t), Util.Id.Map.t(int)) => t;
+  (
+    ~invisible_grout: Util.Id.Set.t=?,
+    Segment.t,
+    Util.Id.Map.t(ProjectorCore.Shape.t),
+    Util.Id.Map.t(int)
+  ) =>
+  t;
 let of_program_segment:
   (Segment.t, Util.Id.Map.t(ProjectorCore.Shape.t), Util.Id.Map.t(int)) => t;
 let start_row_width: (measurement, t) => int;

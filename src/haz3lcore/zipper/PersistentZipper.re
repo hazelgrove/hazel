@@ -161,16 +161,21 @@ let source_positions =
   let refractors = zipper.refractors.manuals;
   let raw = Zipper.unselect_and_zip(~erase_buffer=true, zipper);
   let bare = Printer.invocations(raw);
-  let segment =
+  let (segment, invisible_grout) =
     if (List.is_empty(refractors)) {
-      bare;
+      (bare, Id.Set.empty);
     } else {
       switch (FastParse.with_source_gaps(~grouping_parens, source, bare)) {
-      | Some(woven) => woven
-      | None => Printer.invocations(~refractors, raw)
+      | Some((woven, invisible_grout)) => (woven, invisible_grout)
+      | None => (Printer.invocations(~refractors, raw), Id.Set.empty)
       };
     };
-  Measured.of_segment(segment, ProjectorCore.Shape.Map.empty, Id.Map.empty);
+  Measured.of_segment(
+    ~invisible_grout,
+    segment,
+    ProjectorCore.Shape.Map.empty,
+    Id.Map.empty,
+  );
 };
 
 /* Fast-first text→zipper, shared by persistence load and the CLI:

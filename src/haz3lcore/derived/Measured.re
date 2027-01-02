@@ -333,6 +333,7 @@ module MkDeferredLinebreaks = () => {
 
 let of_segment_inner =
     (
+      ~invisible_grout=Id.Set.empty,
       seg: Segment.t,
       shape_map: Id.Map.t(ProjectorCore.Shape.t),
       refractor_rows: Id.Map.t(int),
@@ -426,7 +427,9 @@ let of_segment_inner =
   };
 
   let add_grout = (acc: measure_acc, g: Grout.t): measure_acc => {
-    let size = Point.mk(~row=0, ~col=1);
+    let size =
+      Id.Set.mem(invisible_grout, g.id)
+        ? Point.zero : Point.mk(~row=0, ~col=1);
     let (measure, map) = calc_inline(acc.pos, acc.map, size);
     {
       seg: [Piece.Grout(g), ...acc.seg],
@@ -607,6 +610,7 @@ let of_program_memo =
 
 let of_segment =
     (
+      ~invisible_grout=Id.Set.empty,
       seg: Segment.t,
       shape_map: Id.Map.t(ProjectorCore.Shape.t),
       refractor_rows: Id.Map.t(int),
@@ -614,7 +618,9 @@ let of_segment =
     : t =>
   /* Indentation is real whitespace in the segment, so no indent map
    * or single-line flag is needed here. */
-  of_segment_memo((seg, shape_map, refractor_rows));
+  Id.Set.is_empty(invisible_grout)
+    ? of_segment_memo((seg, shape_map, refractor_rows))
+    : of_segment_inner(~invisible_grout, seg, shape_map, refractor_rows);
 
 let of_program_segment =
     (

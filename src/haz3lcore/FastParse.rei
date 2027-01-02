@@ -21,9 +21,12 @@ let term_of_lexed: lexed => option(Language.Exp.t);
 /* Restore source gaps and refractor triggers in a bare segment (with
    projectors expanded and refractor triggers absent), unwrapping only the
    editor-added grouping parentheses recorded in `grouping_parens`. Returns
-   None if the source cannot be lexed or does not match the segment. */
+   the woven segment together with the IDs of editor-synthesized grouts that
+   have no marker in the source (measured at zero width), or None if the
+   source cannot be lexed or does not match the segment. */
 let with_source_gaps:
-  (~grouping_parens: Util.Id.Set.t=?, string, Segment.t) => option(Segment.t);
+  (~grouping_parens: Util.Id.Set.t=?, string, Segment.t) =>
+  option((Segment.t, Util.Id.Set.t));
 type materialize = (string, Segment.t) => option(Piece.t);
 /* Whether two float tokens spell the same float */
 let float_equal_toks: (string, string) => bool;
