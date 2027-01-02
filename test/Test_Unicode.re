@@ -885,6 +885,32 @@ let nfc_tests = [
         "#\xcc\x81\xef\xb8\x8f\nx",
         Token.trim_leading_code_whitespace("#\xcc\x81\xef\xb8\x8f\n  x"),
       );
+      check(
+        string,
+        "a wide quote cluster does not open a string in nfc_outside_strings",
+        "\"\xcc\x81\xef\xb8\x8f ++ \"e\xcc\x81\"",
+        go("\"\xcc\x81\xef\xb8\x8f ++ \"e\xcc\x81\""),
+      );
+      check(
+        string,
+        "trim_leading_code_whitespace ignores a wide quote cluster",
+        "\"\xcc\x81\xef\xb8\x8f\n\"a\"",
+        Token.trim_leading_code_whitespace(
+          "  \"\xcc\x81\xef\xb8\x8f\n    \"a\"",
+        ),
+      );
+      check(
+        string,
+        "trim_leading_code_whitespace trims code after a lone quote",
+        "\"a\nb",
+        Token.trim_leading_code_whitespace("  \"a\n    b"),
+      );
+      check(
+        string,
+        "trim_leading_code_whitespace keeps relative indent in block comments",
+        "#(a\n  b\n)#",
+        Token.trim_leading_code_whitespace("  #(a\n    b\n  )#"),
+      );
     },
   ),
 ];

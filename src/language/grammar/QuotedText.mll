@@ -49,6 +49,27 @@ let record_failed p stack completed =
       List.iter frame.openers ~f:(fun op ->
         Stdlib.Hashtbl.replace table op.pos (Unmatched (op.first_depth - op.d0))))
   end
+
+(* A quote byte followed by non-ASCII bytes can start a wide grapheme cluster
+   that the typing parser does not treat as a delimiter. Scan only until the
+   next ASCII byte so the check is O(cluster) and ASCII pays one byte test. *)
+let wide_quote_prefix (lexbuf : Lexing.lexbuf) pos =
+  let next = pos + 1 in
+  if next < lexbuf.lex_buffer_len
+     && Char.to_int (Bytes.get lexbuf.lex_buffer next) >= 128
+  then begin
+    let i = ref next in
+    while
+      !i < lexbuf.lex_buffer_len
+      && Char.to_int (Bytes.get lexbuf.lex_buffer !i) >= 128
+    do
+      incr i
+    done;
+    let chunk = Bytes.To_string.sub lexbuf.lex_buffer ~pos ~len:(!i - pos) in
+    let first, _ = Util.Unicode.split_nth chunk 1 in
+    if Util.Unicode.Width.is_wide_cluster first then Some first else None
+  end else
+    None
 }
 
 (* Only raw pairs count inside a block. Remember the depth at the first
@@ -142,12 +163,77 @@ and after_hash_raw pairs = parse
     }
   | "" { (line lexbuf, 0) }
 
+and dquote = parse
+  | [^ '"']* '"' {
+      let close = lexbuf.lex_curr_pos - 1 in
+      match wide_quote_prefix lexbuf close with
+      | Some _ -> None
+      | None -> Some (Lexing.lexeme lexbuf)
+    }
+  | "" { None }
+
+and bquote = parse
+  | [^ '`']* '`' {
+      let close = lexbuf.lex_curr_pos - 1 in
+      match wide_quote_prefix lexbuf close with
+      | Some _ -> None
+      | None -> Some (Lexing.lexeme lexbuf)
+    }
+  | "" { None }
+
 and next_raw pairs = parse
   | '#' { "#" ^ fst (after_hash_raw pairs lexbuf) }
-  | ('"' [^ '"']* '"'
-  | '`' [^ '`']* '`'
-  | ['"' '`']
-  | [' ' '\t' '\n' '\r']
+  | '"' {
+      let start = lexbuf.lex_start_pos in
+      match wide_quote_prefix lexbuf start with
+      | Some cluster ->
+          let stop = start + String.length cluster in
+          lexbuf.lex_curr_pos <- stop;
+          lexbuf.lex_curr_p <-
+            { lexbuf.lex_curr_p with pos_cnum = lexbuf.lex_abs_pos + stop };
+          cluster
+      | None ->
+          let saved_start_p = lexbuf.lex_start_p in
+          let saved_pos = lexbuf.lex_curr_pos in
+          let saved_p = lexbuf.lex_curr_p in
+          let result =
+            match dquote lexbuf with
+            | Some tail -> "\"" ^ tail
+            | None ->
+                lexbuf.lex_curr_pos <- saved_pos;
+                lexbuf.lex_curr_p <- saved_p;
+                "\""
+          in
+          lexbuf.lex_start_pos <- start;
+          lexbuf.lex_start_p <- saved_start_p;
+          result
+    }
+  | '`' {
+      let start = lexbuf.lex_start_pos in
+      match wide_quote_prefix lexbuf start with
+      | Some cluster ->
+          let stop = start + String.length cluster in
+          lexbuf.lex_curr_pos <- stop;
+          lexbuf.lex_curr_p <-
+            { lexbuf.lex_curr_p with pos_cnum = lexbuf.lex_abs_pos + stop };
+          cluster
+      | None ->
+          let saved_start_p = lexbuf.lex_start_p in
+          let saved_pos = lexbuf.lex_curr_pos in
+          let saved_p = lexbuf.lex_curr_p in
+          let result =
+            match bquote lexbuf with
+            | Some tail -> "`" ^ tail
+            | None ->
+                lexbuf.lex_curr_pos <- saved_pos;
+                lexbuf.lex_curr_p <- saved_p;
+                "`"
+          in
+          lexbuf.lex_start_pos <- start;
+          lexbuf.lex_start_p <- saved_start_p;
+          result
+    }
+  | ([' ' '\t' '\n' '\r']
   | [^ '#' '"' '`' ' ' '\t' '\n' '\r']+)
     { Lexing.lexeme lexbuf }
   | eof { "" }

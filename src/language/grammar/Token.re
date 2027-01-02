@@ -288,9 +288,12 @@ let trim_leading_code_whitespace = (s: string): string => {
   let result = Buffer.create(String.length(s));
   let line_start = ref(true);
   let line_cut = ref(0);
-  List.iter(
-    QuotedText.split(s),
-    ~f=part => {
+  let lexbuf = Lexing.from_string(s);
+  let pairs = QuotedText.pairs();
+  let rec go = () =>
+    switch (QuotedText.next(~pairs, lexbuf)) {
+    | "" => ()
+    | part =>
       let cut =
         if (is_comment(part)) {
           line_cut^;
@@ -313,8 +316,9 @@ let trim_leading_code_whitespace = (s: string): string => {
           line_start := false;
         }
       );
-    },
-  );
+      go();
+    };
+  go();
   Buffer.contents(result);
 };
 
