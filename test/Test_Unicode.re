@@ -851,7 +851,7 @@ let nfc_tests = [
     "nfc_outside_strings leaves literal contents intact",
     `Quick,
     () => {
-      let go = Unicode.nfc_outside_strings;
+      let go = Token.nfc_outside_strings;
       check(
         string,
         "identifier normalizes",
@@ -872,15 +872,27 @@ let nfc_tests = [
       );
       check(
         string,
-        "unterminated literal runs to end of line",
-        "\"e\xcc\x81\n\xc3\xa9",
-        go("\"e\xcc\x81\ne\xcc\x81"),
+        "a newline stays inside a string",
+        "\"e\xcc\x81\ne\xcc\x81\" ++ \xc3\xa9",
+        go("\"e\xcc\x81\ne\xcc\x81\" ++ e\xcc\x81"),
       );
       check(
         string,
-        "escaped quote stays inside the literal",
-        {|"a\"e|} ++ "\xcc\x81\" x",
-        go({|"a\"e|} ++ "\xcc\x81\" x"),
+        "a backslash does not escape the closing quote",
+        {|"a\" ++ é ++ "|} ++ "e\xcc\x81\"",
+        go({|"a\" ++ |} ++ "e\xcc\x81 ++ \"e\xcc\x81\""),
+      );
+      check(
+        string,
+        "a wide cluster with a mark before VS16 does not open a comment",
+        "#\xcc\x81\xef\xb8\x8f ++ \"e\xcc\x81\"",
+        go("#\xcc\x81\xef\xb8\x8f ++ \"e\xcc\x81\""),
+      );
+      check(
+        string,
+        "trim_leading_code_whitespace ignores a wide cluster with a mark before VS16",
+        "#\xcc\x81\xef\xb8\x8f\nx",
+        Token.trim_leading_code_whitespace("#\xcc\x81\xef\xb8\x8f\n  x"),
       );
     },
   ),

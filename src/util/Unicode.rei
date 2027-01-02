@@ -29,7 +29,6 @@ let to_list: string => list(string);
 let of_list: list(string) => string;
 let is_invisible_cluster: string => bool;
 let normalize_nfc: string => string;
-let nfc_outside_strings: string => string;
 module Width: {
   type t =
     | One
