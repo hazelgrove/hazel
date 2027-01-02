@@ -316,19 +316,28 @@ module Update = {
         ? do_init(~previous=statics, editor)
         : is_edited
             ? {
-              ...statics,
-              completion: None,
-              catch_up:
-                Some(
-                  zipper =>
-                    do_init({
-                      ...editor,
-                      state: {
-                        ...editor.state,
-                        zipper,
-                      },
-                    }),
-                ),
+              let previous = {
+                ...statics,
+                catch_up: None,
+              };
+              {
+                ...statics,
+                completion: None,
+                catch_up:
+                  Some(
+                    zipper =>
+                      do_init(
+                        ~previous,
+                        {
+                          ...editor,
+                          state: {
+                            ...editor.state,
+                            zipper,
+                          },
+                        },
+                      ),
+                  ),
+              };
             }
             : statics;
     PerfMetrics.record_statics_counts(
