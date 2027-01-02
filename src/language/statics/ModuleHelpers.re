@@ -13,9 +13,9 @@ let is_module_dot = (m, id) =>
     }) =>
     switch (StaticsBase.Map.lookup_exp(Exp.rep_id(receiver), m)) {
     | Some({ ctx, elab_syn_ty, _ }) =>
-      switch (MatchedTyp.head(ctx, elab_syn_ty).term) {
-      | List(_) => false
-      | _ => true
+      switch (MatchedTyp.projection(ctx, elab_syn_ty)) {
+      | Column(_) => false
+      | Field(_) => true
       }
     | None => true
     }

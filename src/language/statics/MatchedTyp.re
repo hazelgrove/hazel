@@ -102,6 +102,21 @@ let rec list_strict = (ctx, ty) =>
 let list_tolerant = (ctx, ty) =>
   list_strict(ctx, ty) |> Option.value(~default=Unknown(Internal) |> temp);
 
+/* A single list layer turns a field projection into a column projection.
+   Both the typing rule and navigation look up the label in this product. */
+type projection =
+  | Field(Typ.tuple_type)
+  | Column(Typ.tuple_type);
+let projection = (ctx, ty) => {
+  let receiver = head(ctx, ty);
+  switch (receiver.term) {
+  | List(elem) => Column(tuple_type(head(ctx, elem)))
+  /* Only a list introduces a column. For every other receiver tuple_type
+     decides exhaustively whether the receiver itself is a product. */
+  | _ => Field(tuple_type(receiver))
+  };
+};
+
 /* Ok: the component types at the requested arity. Error: the arity the type
    actually has, when it disagrees. */
 let rec args = (ctx, ty, arity): result(list(TupleEntry.t(Typ.t)), int) => {
