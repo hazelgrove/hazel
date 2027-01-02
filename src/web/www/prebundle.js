@@ -66,6 +66,17 @@ hotkeys.filter = event => {
 // `update` with one that releases the handlers it bound the previous time.
 const boundHotkeys = new WeakMap();
 NinjaKeys.prototype.update = function (changedProperties) {
+  // Ninja-keys compiles the query on every render, even when closing.
+  // An incomplete pattern should match nothing until the next keystroke.
+  // The header keeps the user's text so they can finish the pattern.
+  if (changedProperties.has('_search')) {
+    try {
+      new RegExp(this._search, 'gi');
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      this._search = '(?!)';
+    }
+  }
   if (changedProperties.has('data')) {
     this._flatData = this._flattern(this.data);
     if (!this.disableHotkeys) {
@@ -88,4 +99,7 @@ NinjaKeys.prototype.update = function (changedProperties) {
     }
   }
   Object.getPrototypeOf(NinjaKeys.prototype).update.call(this, changedProperties);
+  // Rendering settles the highlighted action, including after filtering or
+  // replacing the list. The "selected" event only fires on confirmation.
+  this.onRuleRender?.();
 };
