@@ -3448,13 +3448,15 @@ module SecondaryCollection = {
 
     let collect = child => collect_from_skel(levels, seg, child, into);
     List.iter(Aba.get_bs(root), ~f=collect);
+    /* Call directly in tail position. Going through collect takes a
+       JavaScript frame for every definition or semicolon in a chain. */
     switch (skel) {
     | Skel.Op(_) => ()
-    | Skel.Pre(_, right) => collect(right)
-    | Skel.Post(left, _) => collect(left)
+    | Skel.Pre(_, right) => collect_from_skel(levels, seg, right, into)
+    | Skel.Post(left, _) => collect_from_skel(levels, seg, left, into)
     | Skel.Bin(left, _, right) =>
       collect(left);
-      collect(right);
+      collect_from_skel(levels, seg, right, into);
     };
   };
 
