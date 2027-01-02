@@ -179,13 +179,19 @@ let rec token_positions_match = (reported, expected) =>
 /* The position reported for every term's tokens equals their place in the
    source text, whatever marks stand around them. */
 let positions_match_source = (~dropped, ~text, ~loaded) => {
-  let measured =
-    PersistentZipper.source_positions(~dropped=Some(dropped), text, loaded);
+  let measured = PersistentZipper.source_positions(~dropped, text, loaded);
   switch (reported_tokens(measured, segment(loaded))) {
   | Some(reported) => token_positions_match(reported, source_tokens(text))
   | None => false
   };
 };
+
+let slow_positions_match_source = (text: string) =>
+  switch (editor_zipper(text)) {
+  | Some(typed) =>
+    positions_match_source(~dropped=None, ~text, ~loaded=typed)
+  | None => false
+  };
 
 /* What loads is the program that the editor makes of the text. */
 let loads_the_program = (~loaded, ~editor) =>
@@ -510,7 +516,11 @@ let outcome = (text: string): outcome => {
       (
         "positions_match_source",
         on_loading(({ zipper: loaded, dropped_refractors, _ }) =>
-          positions_match_source(~dropped=dropped_refractors, ~text, ~loaded)
+          positions_match_source(
+            ~dropped=Some(dropped_refractors),
+            ~text,
+            ~loaded,
+          )
         ),
       ),
       (
@@ -713,30 +723,32 @@ let gen_marked_chain: QCheck.Gen.t(list(string)) = {
   };
 };
 
-/* Random programs with random nested marks (including renderer options),
-   written parentheses, tuples, applications and extendible operands. */
-let gen_probed_expression = {
+let wrap_triggers = (n, body) => {
   open QCheck.Gen;
   let mark =
     oneof_list(["^^probe", "^^statics", "^^probe_table", "^^probe_card"]);
   let pad =
     oneof_weighted([(4, pure("")), (1, pure(" ")), (1, pure("\n  "))]);
-  let wrap = (n, body) => {
-    let rec go = (k, acc) =>
-      if (k <= 0) {
-        pure(acc);
-      } else {
-        let* m = mark;
-        let* l = pad;
-        let* r = pad;
-        go(k - 1, m ++ "(" ++ l ++ acc ++ r ++ ")");
-      };
-    go(n, body);
-  };
+  let rec go = (k, acc) =>
+    if (k <= 0) {
+      pure(acc);
+    } else {
+      let* m = mark;
+      let* l = pad;
+      let* r = pad;
+      go(k - 1, m ++ "(" ++ l ++ acc ++ r ++ ")");
+    };
+  go(n, body);
+};
+
+/* Random programs with random nested marks (including renderer options),
+   written parentheses, tuples, applications and extendible operands. */
+let gen_probed_expression = {
+  open QCheck.Gen;
   let* x = oneof_list(["1", "x", "f()"]);
   let* inner_depth =
     oneof_weighted([(2, pure(0)), (2, pure(1)), (1, pure(2))]);
-  let* sub = wrap(inner_depth, x);
+  let* sub = wrap_triggers(inner_depth, x);
   let* operand =
     oneof_list([
       sub,
@@ -750,7 +762,7 @@ let gen_probed_expression = {
     ]);
   let* outer_depth =
     oneof_weighted([(1, pure(1)), (3, pure(2)), (2, pure(3))]);
-  let* marked = wrap(outer_depth, operand);
+  let* marked = wrap_triggers(outer_depth, operand);
   let* prefix =
     oneof_list([
       [],
@@ -760,6 +772,28 @@ let gen_probed_expression = {
   let* suffix =
     oneof_list([["+", "3"], ["*", "3"], ["-", "3"], [";", "z"]]);
   pure(prefix @ [marked] @ suffix);
+};
+
+/* Slow-parsed programs with nested triggers whose outer trigger encloses any
+   precedence-dropped inner trigger so every surviving trigger keeps its span. */
+let gen_slow_probed_expression = {
+  open QCheck.Gen;
+  let* x = oneof_list(["1", "x", "f()"]);
+  let* inner_depth =
+    oneof_weighted([(1, pure(0)), (2, pure(1)), (1, pure(2))]);
+  let* sub = wrap_triggers(inner_depth, x);
+  let* mid_depth = oneof_weighted([(2, pure(1)), (1, pure(2))]);
+  let* body =
+    oneof([
+      wrap_triggers(mid_depth, sub ++ " + 2") |> map(s => s ++ " * 3"),
+      wrap_triggers(mid_depth, "1 + " ++ sub) |> map(s => s ++ " * 2"),
+      wrap_triggers(mid_depth, sub ++ " :: xs") |> map(s => s ++ " :: ys"),
+      wrap_triggers(mid_depth, sub ++ " + 1"),
+      wrap_triggers(mid_depth, sub),
+    ]);
+  let* outer_depth = oneof_weighted([(2, pure(1)), (2, pure(2))]);
+  let* wrapped = wrap_triggers(outer_depth, body);
+  pure(wrapped ++ "; y : (1, 2)");
 };
 
 /* Empty brackets mostly stay `[]`: with a gap in them Menhir gives up. */
@@ -1440,6 +1474,41 @@ let tests = (
         };
       },
     ),
+    Alcotest.test_case(
+      "slow-parse parse_with_positions matches source on nested triggers",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "^^probe(^^probe(^^probe(x) + 1)); y : (1, 2)",
+          "^^probe(^^probe(^^probe(x) + 2) * 3); y : (1, 2)",
+          "^^probe(^^probe(^^probe(x) :: xs) :: ys); z : (1, 2)",
+          "^^probe(^^probe(1 + ^^probe(x)) * 2); y : (1, 2)",
+          "(^^probe(^^probe(let a = 1 in ^^probe(x)) + 2)); y : (1, 2)",
+          "^^statics(^^probe(1 + ^^statics(x)) * 2); y : (1, 2)",
+        ],
+        ~f=text =>
+        switch (
+          PersistentZipper.parse_with_positions(
+            ~source="test",
+            ~root=Exp,
+            text,
+          )
+        ) {
+        | Some((zipper, measured)) =>
+          switch (reported_tokens(measured, segment(zipper))) {
+          | Some(reported) =>
+            Alcotest.(check(bool))(
+              text,
+              true,
+              token_positions_match(reported, source_tokens(text)),
+            )
+          | None => Alcotest.fail("lost tile: " ++ text)
+          }
+        | None => Alcotest.fail("parse failed: " ++ text)
+        }
+      )
+    ),
   ]
   @ QuickAndSlow.law(
       ~quick=4,
@@ -1453,6 +1522,13 @@ let tests = (
         check_agreement(~must_load=true, text);
         true;
       },
+    )
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=100,
+      "slow-parse positions match source on nested triggers",
+      QCheck.make(~print=Fn.id, gen_slow_probed_expression),
+      slow_positions_match_source,
     )
   @ random_texts,
 );
